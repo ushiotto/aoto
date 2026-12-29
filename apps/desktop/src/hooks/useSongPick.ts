@@ -1,9 +1,12 @@
 import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
-import type { Chosen } from "../logic/slots";
-import { placementAt, pickedIn, stepFrom, framing, type Step } from "../logic/songPick";
+import type { Action } from "../logic/action";
+import { sameChosen, type Chosen, type Placed } from "../logic/slots";
+import { besidePicked, pickedIn, removePlacement, stepFrom, framing, type Step } from "../logic/songPick";
 import { SONG_ROW, songTracks } from "../logic/songSight";
-import type { PlacementSummary, Track, View } from "../types";
+import type { Sight } from "../logic/window";
+import type { ClipId, PlacementSummary, View } from "../types";
 import { focusRegion } from "./useFocusKeeper";
+import { useLatest } from "./useLatest";
 import type { SongHand } from "./useSongHand";
 
 /** 画面で選んでいるものと、選び直す口。 */
@@ -13,12 +16,14 @@ export interface Choosing {
 }
 
 export interface SongPick {
-  /** トラックの行の、左から `x` px を押した。 */
-  press: (track: Track, x: number) => void;
   /** 選んでいる配置。 */
   own: PlacementSummary | null;
+  /** 曲のそこを、見えるようにする。 */
+  show: (place: Sight) => void;
   /** キーの操作: 隣へ、開いた中身へ移る、選ぶのをやめる。 */
   step: (step: Step) => () => void;
+  /** 選んでいる配置を消して、隣を選ぶ。続けて押せば、答えを待たずに、順に消える。 */
+  remove: () => void;
   open: () => void;
   giveUp: () => void;
 }
@@ -42,6 +47,7 @@ export function useSongPick(
   { selected, select }: Choosing,
   hand: SongHand,
   box: RefObject<HTMLElement | null>,
+  run: (action: Action) => void,
 ): SongPick {
   const chosen = pickedIn(project, selected);
   const own = chosen?.own ?? null;
@@ -52,6 +58,10 @@ export function useSongPick(
     if (wasThere.current && !isThere && document.activeElement === document.body) focusSong();
     wasThere.current = isThere;
   }, [isThere]);
+  /** 消すと送って、まだ答えの来ていない配置。 */
+  const going = useRef(new Set<ClipId>());
+  /** いま選んでいるもの (答えが来たときに見る)。 */
+  const latest = useLatest(selected);
   // 選んだ行を見せるのは、下の欄が開いて、行のところが低くなったあと。
   const row = songTracks(project).findIndex(({ track }) => track.id === chosen?.track.id);
   const reveal = useEffectEvent(() => {
@@ -61,21 +71,38 @@ export function useSongPick(
   useLayoutEffect(() => {
     if (shown !== undefined) reveal();
   }, [shown]);
-  const step = (towards: Step) => {
-    const next = stepFrom(project, selected, towards, hand.seen);
+  const show = (place: Sight) => {
+    hand.show((seen) => framing(place, { seen, width: hand.width }, Math.max(hand.end, place.end)));
+  };
+  const goTo = (next: Placed | null) => {
     const found = pickedIn(project, next);
     if (next === null || found === null) return;
     select(next);
-    hand.show((seen) => framing(found.own, { seen, width: hand.width }, hand.end));
+    show(found.own);
   };
   return {
     own,
-    press: (track, x) => {
-      const clip = placementAt(track.song?.placements ?? [], hand, x);
-      if (clip !== null) select({ track: track.id, clip });
-    },
+    show,
     step: (towards) => () => {
-      step(towards);
+      goTo(stepFrom(project, selected, towards, hand.seen));
+    },
+    remove: () => {
+      if (chosen === null) return;
+      const gone = { track: chosen.track.id, clip: chosen.own.clip.id };
+      going.current.add(gone.clip);
+      const next = besidePicked(project, selected, going.current);
+      if (next === null) select(null);
+      else goTo(next);
+      latest.mark(next);
+      const settle = () => {
+        going.current.delete(gone.clip);
+      };
+      const back = () => {
+        settle();
+        // そのあいだに別のものを選んでいたら、そのまま。
+        if (sameChosen(latest.read(), next)) select(gone);
+      };
+      run({ alone: removePlacement(gone), passed: settle, refused: back });
     },
     open: () => {
       if (own !== null) focusRegion(document.querySelector<HTMLElement>(".roll-place section"));

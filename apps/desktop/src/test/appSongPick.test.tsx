@@ -1,9 +1,9 @@
 // 曲の配置を選んで、下の欄で中身を開くこと。
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { Clip, Project } from "../types";
 import { external, renderApp, requests, serve } from "./appHarness";
-import { settled } from "./chainHarness";
+import { down, settled, up } from "./chainHarness";
 import { clip, note, playhead, project, track, view } from "./fixtures";
 import { summaryOf } from "./summary";
 
@@ -32,7 +32,8 @@ async function openSong(song = SONG) {
 /** `name` の行の、左から `x` px を押す (32 拍 = 800 px)。 */
 async function pressLane(name: string, x: number) {
   const list = screen.getByRole("list", { name: new RegExp(`^${name} の曲`, "u") });
-  fireEvent.click(list, { clientX: x });
+  down(list, x);
+  up(list, x);
   await settled();
 }
 const panel = (): HTMLElement => {
@@ -85,7 +86,7 @@ test("the arrows choose, Enter goes to the notes, Escape gives the choice up", a
   act(() => {
     song().focus();
   });
-  await user.keyboard("{Delete}{Escape}");
+  await user.keyboard("{Escape}");
   await settled();
   expect([title(), document.activeElement]).toEqual([undefined, song()]);
   expect(sentCommands()).toEqual([]);
@@ -174,4 +175,17 @@ test("on the page of the session, Delete leaves the placement that is open", asy
   await user.keyboard("{Delete}");
   await settled();
   expect([title(), sentCommands()]).toEqual(["Bass › Verse", []]);
+});
+
+test("the offset of the open placement is typed in beats, and only sent when it is changed", async () => {
+  const user = await openSong();
+  await pressLane("Bass", 300);
+  const field = within(panel()).getByRole<HTMLInputElement>("textbox", { name: "中身の始まり (拍)" });
+  await user.click(field);
+  await user.keyboard("{Enter}");
+  expect([field.value, sentCommands()]).toEqual(["0", []]);
+  await user.clear(field);
+  await user.keyboard("1.5{Enter}");
+  await settled();
+  expect(sentCommands()).toEqual([{ type: "arrange_offset", track: { id: 10 }, placement: { clip: 61 }, beats: 1.5 }]);
 });

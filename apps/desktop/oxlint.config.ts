@@ -79,6 +79,7 @@ export default defineConfig({
     "aoto/no-hand-table": "error",
     "aoto/no-raw-drag": "error",
     "aoto/no-raw-input": "error",
+    "aoto/no-broken-text": "error",
     "aoto/button-needs-operation": "error",
     "aoto/disable-needs-description": "error",
     "unicorn/no-abusive-eslint-disable": "error",
@@ -209,7 +210,7 @@ export default defineConfig({
     },
     {
       // エンジンの答えの表 (画面の式の答え合わせ) の、唯一の入口。アプリには入れないので、src/test/ に置く。
-      files: ["src/test/{eqResponse,sampleRegions,clipRegions,warpRooms,lfoSwings}.ts"],
+      files: ["src/test/{eqResponse,sampleRegions,clipRegions,warpRooms,lfoSwings,songCuts}.ts"],
       rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
     },
     {

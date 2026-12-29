@@ -54,7 +54,7 @@ async function show(name: string) {
 
 /**
  * 1 つの画面を、いくつのテストに分けて押すか。ボタンごとに画面を作り直すので、部品が増えるほど長くかかる。
- * 分けておけば、どの 1 件も制限時間から遠い。押すボタンは減らない (番号を PARTS で割った余りで、どれかに必ず入る)。
+ * 分けておけば、どの 1 件も制限時間から遠い (マシンが忙しいときのために、時間も長くしてある)。押すボタンは減らない (番号を PARTS で割った余りで、どれかに必ず入る)。
  */
 const PARTS = 4;
 const PRESSES = Object.keys(SCREENS).flatMap((name) =>
@@ -118,6 +118,7 @@ async function pressAll(name: string, part: number, signal: AbortSignal): Promis
 
 test.for(PRESSES)(
   "pressing any button on $name sends only what its operation says (part $part of $of)",
+  { timeout: 20_000 },
   async ({ name, part }, { signal }) => {
     const work = pressAll(name, part, signal);
     running = work;

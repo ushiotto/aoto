@@ -3,6 +3,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { definePlugin, defineRule, type ESTree } from "@oxlint/plugins";
+import { noBrokenText } from "./brokenText.ts";
+import { disableNeedsDescription } from "./disableReason.ts";
 import { noHandTable } from "./handTable.ts";
 import { buttonNeedsOperation, noKeyListener } from "./operations.ts";
 import { noPositionIdentity } from "./positionIdentity.ts";
@@ -28,8 +30,6 @@ const COLOR_STYLE = /colou?r|background|border|outline|fill|stroke|shadow|radius
 const COLOR_LITERAL =
   /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?![0-9a-z])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\(/iu;
 const NUMBER_FORMATTERS = new Set(["toFixed", "toPrecision", "toLocaleString", "padStart", "padEnd"]);
-const DISABLE_DIRECTIVE = /^\s*(?:eslint|oxlint)-disable(?:-next-line|-line)?\b/u;
-const DIRECTIVE_REASON = /\s--\s+\S/u;
 
 /** `foo.bar` や `{ bar: ... }` の `bar`。計算されたキーは undefined。 */
 function staticName(node: ESTree.Node, computed: boolean): string | undefined {
@@ -141,33 +141,14 @@ export default definePlugin({
       },
     }),
 
-    "disable-needs-description": defineRule({
-      meta: {
-        type: "problem",
-        schema: [],
-        messages: {
-          missing:
-            "ルールを止めるコメントには理由を書く: `// oxlint-disable-next-line <ルール名> -- <なぜここでは正しいのか>`。理由が書けないなら、止めずにコードを直す。",
-        },
-      },
-      create(context) {
-        return {
-          Program() {
-            for (const comment of context.sourceCode.getAllComments()) {
-              if (DISABLE_DIRECTIVE.test(comment.value) && !DIRECTIVE_REASON.test(comment.value)) {
-                context.report({ loc: comment.loc, messageId: "missing" });
-              }
-            }
-          },
-        };
-      },
-    }),
+    "disable-needs-description": disableNeedsDescription,
 
     "no-position-identity": noPositionIdentity,
     "no-key-listener": noKeyListener,
     "no-hand-table": noHandTable(bindingTypes),
     "no-raw-drag": noRawDrag,
     "no-raw-input": noRawInput,
+    "no-broken-text": noBrokenText,
     "button-needs-operation": buttonNeedsOperation,
 
     "no-command-literal-in-component": defineRule({

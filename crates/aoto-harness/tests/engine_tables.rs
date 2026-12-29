@@ -17,11 +17,16 @@
 //! - `WARP_TEMPOS.ts` — ワープのマーカーのあいだの、もとのテンポの範囲 (画面の式が読む)。
 //! - `QUANTIZE_GRIDS.ts` — ノートをそろえる格子と、その間隔 (画面の欄が並べ、そろえることがあるかを見る)。
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
+//! - `SONG_CUTS.ts` — 曲の配置を置いたとき、下にあるものがどう切られるか (コマンドの答え)。画面の式は `apps/desktop/src/logic/songCut.ts`。
+//! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
 //! コミット済みのものと違えば `scripts/check.sh types` が落ちる。
 
 #![cfg(test)]
+
+#[path = "engine_tables/song_cuts.rs"]
+mod song_cuts;
 
 use std::path::PathBuf;
 
@@ -1132,6 +1137,8 @@ fn export_bindings_engine_tables() {
         ("WARP_TEMPOS.ts", warp_tempos()),
         ("QUANTIZE_GRIDS.ts", quantize_grids()),
         ("WARP_ROOMS.ts", warp_rooms()),
+        ("SONG_CUTS.ts", song_cuts::song_cuts(header())),
+        ("MIN_PLACEMENT.ts", song_cuts::min_placement(header())),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;

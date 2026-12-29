@@ -18,11 +18,19 @@ test("wide placements are blocks with a name; notes and sounds are told apart", 
     ],
     bands: [],
     named: [
-      { x: 0, width: 40, clip: 1, name: "C1", kind: "notes" },
-      { x: 40, width: 40, clip: 2, name: "C2", kind: "notes" },
-      { x: 160, width: 40, clip: 3, name: "Loop", kind: "audio" },
+      { x: 0, width: 40, clip: 1, name: "C1", kind: "notes", opens: true, closes: true },
+      { x: 40, width: 40, clip: 2, name: "C2", kind: "notes", opens: true, closes: true },
+      { x: 160, width: 40, clip: 3, name: "Loop", kind: "audio", opens: true, closes: true },
     ],
   });
+});
+
+test("only an edge that is in sight can be taken", () => {
+  const { named } = drawingOf([placement(1, 0, 12), placement(2, 12, 40)], { start: 8, end: 16 }, 320);
+  expect(named.map(({ opens, closes }) => [opens, closes])).toEqual([
+    [false, true],
+    [true, false],
+  ]);
 });
 
 test("one long placement is a block; many narrow neighbours of the same extent are a band", () => {

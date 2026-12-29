@@ -1,6 +1,6 @@
 // 曲の画面の、見ている範囲 (拍) と、上の目盛り。範囲は画面だけのもの: プロジェクトにも Undo にも CLI にも入らない。DOM に依存しない。
 import { lacksPlacements, lacksSongs } from "./songContent";
-import type { Project, TimeSignature, Track, View } from "../types";
+import type { Project, TimeSignature, Track, View, TrackId } from "../types";
 import { shareAt, type Sight } from "./window";
 
 /** いちばん拡大したときの、1 拍の幅 (px)。 */
@@ -18,6 +18,12 @@ export const songTracks = ({ tracks }: Project): { track: Track; number: number 
   tracks
     .map((track, at) => ({ track, number: at + 1 }))
     .filter(({ track: { role } }) => role === "track" || role === "audio");
+
+/** `home` の行から、下へ `rows` 行のトラック。行の無いところなら、もとのトラック。 */
+export function rowFrom(project: Project, home: TrackId, rows: number): TrackId {
+  const all = songTracks(project).map(({ track }) => track.id);
+  return all[all.indexOf(home) + rows] ?? home;
+}
 
 /** どのトラックにも配置が無いか。まだ届いていない曲があるうちは、言わない。 */
 export const isSongEmpty = (view: View): boolean =>
@@ -93,6 +99,22 @@ export function marksIn(seen: Sight, width: number, signature: TimeSignature): M
 export function spanIn(seen: Sight, width: number, from: number, to: number): { left: number; width: number } | null {
   const [left, right] = [Math.max(0, shareAt(seen, from)), Math.min(1, shareAt(seen, to))];
   return right > left ? { left: left * width, width: (right - left) * width } : null;
+}
+
+/**
+ * 行 `row` (0 始まり) の区間に添える言葉の場所。行の並ぶ、スクロールする要素の中での位置。行のすぐ下か、`low` なら上の端に合わせる。横は、左の
+ * 半分にある区間なら左の端から、右の半分なら右の端まで: どちらへも、はみ出さない。
+ */
+export function wordsAt(
+  { row, low }: { row: number; low: boolean },
+  span: { left: number; width: number } | null,
+  width: number,
+): { top: number; left?: string; right?: number } {
+  // 上に目盛りの 1 行がある。
+  const top = (row + (low ? 1 : 2)) * SONG_ROW;
+  const left = span?.left ?? 0;
+  const right = Math.max(0, width - left - (span?.width ?? width));
+  return left <= right || span === null ? { top, left: `calc(var(--song-head-w) + ${left}px)` } : { top, right };
 }
 
 /** 再生位置の線の、左の端。見ている範囲の外なら、空。 */

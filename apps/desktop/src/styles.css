@@ -3722,6 +3722,50 @@ body.mapping [data-map],
   pointer-events: none;
 }
 
+/* 掴んで動かしている配置。もとのところは薄く、行き先は枠。 */
+.song-lifted,
+.song-landing,
+.song-lost {
+  position: absolute;
+  inset: 4px auto 4px 0;
+  pointer-events: none;
+}
+
+.song-lifted {
+  background: var(--bg);
+  opacity: 0.6;
+}
+
+.song-landing {
+  background: var(--clip);
+  border: 2px solid var(--accent);
+}
+
+.song-landing.refused {
+  background: none;
+  border: 2px dashed var(--error);
+}
+
+/* 離すと無くなるところ。行き先の枠の上に描く。 */
+.song-lost {
+  background: repeating-linear-gradient(135deg, var(--ink) 0 2px, transparent 2px 6px);
+}
+
+/* 失うもの、置けない理由。行のすぐ下 (下の端の行では、すぐ上) に出す。 */
+.song-told {
+  position: absolute;
+  z-index: 1;
+  max-width: calc(100% - var(--song-head-w));
+  padding: 2px 6px;
+  color: var(--panel);
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.song-told.above {
+  transform: translateY(-100%);
+}
+
 .song-lane.dim {
   padding: 5px 8px;
 }
@@ -3752,6 +3796,25 @@ body.mapping [data-map],
   position: absolute;
   top: 6px;
   padding: 0 5px;
+}
+
+/* 掴める端 (src/logic/songMove.ts の GRAB と同じ幅)。 */
+.song-name.opens::before,
+.song-name.closes::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.song-name.opens::before {
+  left: 0;
+}
+
+.song-name.closes::after {
+  right: 0;
 }
 
 /* 曲から離れているトラック: 配置は鳴っていない。枠を破線に、文字を薄くする (左の列に、いつも言葉が出る)。 */

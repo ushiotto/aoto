@@ -9,7 +9,7 @@ import { SAMPLER_SHOTS } from "./samplerShots";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { SCRIPTS } from "./scripts/index";
-import type { Arranged, AudioStep, NoteAct, Press, Script } from "./stage";
+import type { Arranged, AudioStep, NoteAct, Press, Script, SongAct } from "./stage";
 
 export interface Shot {
   /** 画像の名前 (visual/baseline/<窓の大きさ>/<名前>.png)。 */
@@ -36,8 +36,8 @@ export interface Shot {
   marker?: number;
   /** そのあと、選んだマーカーを掴み、これだけ (px) 右へ運んだところを撮る (離さない)。何も送らない。 */
   drags?: number;
-  /** そのあと、曲の画面で、目盛りの幅の `from` の割合のところを掴んで `to` まで引く (離さない) か、矢印を順に押して配置を選ぶ。何も送らない。 */
-  song?: { from: number; to: number } | { keys: string[] };
+  /** そのあと、曲の画面で、目盛りの幅の `from` の割合のところを掴んで `to` まで引く (離さない) か、矢印を順に押して配置を選ぶか、配置を掴んで引く (離さない)。何も送らない。 */
+  song?: SongAct;
   /** そのあと、開いているクリップのノートを選ぶ。何も送らない。 */
   notes?: NoteAct;
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */

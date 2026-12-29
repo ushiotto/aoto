@@ -91,12 +91,16 @@ export function stillLifted(lifted: Lifted | null, project: Project): Lifted | n
   return there ? lifted : null;
 }
 
-/** `clip` を、そのスロットに置けない理由。置けるなら null。 */
-function refusal(clip: ClipSummary | PlacedClipSummary, track: Track, there: ClipSummary | null): string | null {
+/** 種類が違って、`clip` をそのトラックに置けない理由。置けるなら null。 */
+export function wrongTrack(clip: ClipSummary | PlacedClipSummary, track: Track): string | null {
   if (isNoteClip(clip) && track.role === "audio") return "ノートのクリップは、オーディオトラックに置けません";
   if (!isNoteClip(clip) && track.role !== "audio") return "オーディオクリップは、オーディオトラックにだけ置けます";
-  return there === null ? null : "もうクリップがあります (先に消すと置けます)";
+  return null;
 }
+
+/** `clip` を、そのスロットに置けない理由。置けるなら null。 */
+const refusal = (clip: ClipSummary | PlacedClipSummary, track: Track, there: ClipSummary | null): string | null =>
+  wrongTrack(clip, track) ?? (there === null ? null : "もうクリップがあります (先に消すと置けます)");
 
 /** 画面に見せる、運んでいるクリップと、いまの行き先。 */
 export interface Carry extends Held {

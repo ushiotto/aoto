@@ -3,6 +3,7 @@ import { view } from "../test/fixtures";
 import { resolve } from "./keymap";
 import type { Area } from "./keyPress";
 import { registryProblems } from "./keyGuard";
+import { PLACE_KEYS } from "./keymapPlace";
 import { SONG_KEYS, SONGS } from "./keymapSong";
 
 const pressed = (key: string, area: Area, metaKey = false) =>
@@ -26,5 +27,5 @@ test("+, - and 0 zoom the song only while the focus is in it", () => {
     ui("song_whole", { type: "local", op: "zoom_whole" }),
   ]);
   expect(["=", "-", "0"].map((key) => pressed(key, "grid"))).toEqual([null, null, null]);
-  expect(registryProblems([...SONG_KEYS, ...SONGS])).toEqual([]);
+  expect(registryProblems([...SONG_KEYS, ...PLACE_KEYS, ...SONGS])).toEqual([]);
 });
