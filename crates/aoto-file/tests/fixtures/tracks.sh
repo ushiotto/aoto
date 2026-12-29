@@ -18,7 +18,7 @@ a track-move 2 1
 a track-move 4 1
 a track-duplicate 3
 a track-move 5 1
-a track-remove 3
+a track-remove 2
 a track-move 1 3
 a undo
 a undo
