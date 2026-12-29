@@ -1,9 +1,9 @@
 import type { RefObject } from "react";
 import type { ChainHost } from "../logic/host";
-import { laneRow } from "../logic/racks";
+import { laneRow, membersOf, racksOf } from "../logic/racks";
 import { placeOf, titleOf, type Place } from "../logic/presetRows";
-import { deviceNow, type PresetAim } from "../logic/presetTrail";
-import type { Device, DeviceId, RackChainId } from "../types";
+import { deviceNow, rackNow, type PresetAim } from "../logic/presetTrail";
+import type { Device, DeviceId, RackChainId, RackId } from "../types";
 import { useBound } from "./useBound";
 import { usePresetOpener } from "./usePresetOpener";
 import type { PresetActions } from "./usePresets";
@@ -25,7 +25,7 @@ export interface Browsing {
 
 export interface PresetAiming {
   browsing: Browsing | null;
-  /** デバイス 1 つか、チェーン全体か、ラックのチェーンに足す、プリセットの欄を開く。 */
+  /** デバイスかラック 1 つか、チェーン全体か、足すための、プリセットの欄を開く。 */
   browse: (at: Omit<PresetAim, "host">) => void;
   /** 閉じる。フォーカスは、開いたボタンに戻る。 */
   close: () => void;
@@ -37,41 +37,66 @@ export interface PresetAiming {
 interface Held extends Pick<Browsing, "aim" | "place"> {
   before: readonly DeviceId[];
 }
-/** 欄に出すもの。`id` は、当てる先のデバイスの、いまのもの。 */
-function browsingOf(host: ChainHost, { aim, place, before }: Held, id: DeviceId | null): Browsing {
-  const { into } = aim;
-  const device = host.devices.find((own) => own.id === id);
-  const inside = into === undefined ? [] : (laneRow(host, into.chain)?.chain.devices ?? []);
+
+/** 当てる先の、いまのもの。 */
+interface Now {
+  device: DeviceId | null;
+  rack: RackId | null;
+}
+
+/** 当てたものが入るところの、いまのデバイス。 */
+function insideOf(host: ChainHost, { into }: PresetAim, now: Now): readonly DeviceId[] {
+  if (into === "end") return host.devices.map(({ id }) => id);
+  if (into !== undefined) return laneRow(host, into.chain)?.chain.devices ?? [];
+  const rack = racksOf(host).find(({ id }) => id === now.rack);
+  return rack === undefined ? [] : membersOf(rack);
+}
+
+/** 欄に出すもの。 */
+function browsingOf(host: ChainHost, { aim, place, before }: Held, now: Now): Browsing {
+  const { into, rack } = aim;
+  const device = host.devices.find((own) => own.id === now.device);
+  const inside = insideOf(host, aim, now);
   return {
     aim,
     place,
     device,
-    lane: into?.chain ?? null,
+    lane: into === undefined || into === "end" ? null : into.chain,
     opens: device?.id ?? inside.findLast((own) => !before.includes(own)),
-    title: titleOf(host, aim, device),
+    title: titleOf(host, rack === undefined ? aim : { ...aim, rack: now.rack ?? rack }, device),
   };
 }
 
-/** チェーンの欄で、プリセットの欄を開いているか・どこに当てるか。当てる先のデバイスが (当てたのではなく) 消えたら、閉じる。 */
+/** チェーンの欄で、プリセットの欄を開いているか・どこに当てるか。当てる先が (当てたのではなく) 消えたら、閉じる。 */
 export function usePresetAim(host: ChainHost, { waiting, heirs }: PresetActions): PresetAiming {
-  const now = (device: DeviceId | null) => (device === null ? null : deviceNow(host, device, heirs));
+  const now = ({ device, rack }: PresetAim): Now => ({
+    device: device === null ? null : deviceNow(host, device, heirs),
+    rack: rack === undefined ? null : rackNow(racksOf(host), rack, heirs),
+  });
   // 当てている途中は、デバイスが入れ替わるところなので、まだ見つからなくても閉じない。
   const [held, hold] = useBound<Held>((own) => {
-    const { device, into } = own.aim;
+    const { device, rack, into } = own.aim;
+    if (into === "end") return own;
     if (into !== undefined) return laneRow(host, into.chain) === undefined ? null : own;
-    return device === null || waiting.length > 0 || now(device) !== null ? own : null;
+    const there = now(own.aim);
+    const gone = (device ?? rack) !== undefined && there.device === null && there.rack === null;
+    return gone && waiting.length === 0 ? null : own;
   });
   const { root, land } = usePresetOpener();
   return {
-    browsing: held && browsingOf(host, held, now(held.aim.device)),
+    browsing: held && browsingOf(host, held, now(held.aim)),
     browse: (at) => {
       hold({ aim: { host: host.id, ...at }, place: placeOf(host, at), before: host.devices.map(({ id }) => id) });
     },
     close: () => {
       hold(null);
       if (held === null) return;
-      const { device, into } = held.aim;
-      land(into === undefined ? { device: now(device) } : { lane: into.chain });
+      const { rack, into } = held.aim;
+      const there = now(held.aim);
+      if (into === "end") land("end");
+      else if (into) land({ lane: into.chain });
+      else if (rack === undefined) land({ device: there.device });
+      else land({ rack: there.rack });
     },
     root,
   };

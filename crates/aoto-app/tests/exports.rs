@@ -13,12 +13,12 @@ use aoto_app::{
 };
 use aoto_core::{
     ActiveReport, Beats, ClipOrigin, Command, Identity, LaneReport, LaunchMode, LaunchReport,
-    Runtime, SceneRef, Session, SongPosition,
+    MixParam, Runtime, SceneRef, Session, SongPosition,
 };
 use aoto_file::{Before, ExportError, Identify as _, Progress};
 use aoto_ipc::{
-    AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportTail, ExportWhat, FileIdentity,
-    Heard, JobId, JobKind, JobState, Request,
+    AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat,
+    FileIdentity, Heard, JobId, JobKind, JobState, Request, StemSilence, StemsReport,
 };
 use aoto_pcm::Samples;
 
@@ -165,6 +165,7 @@ impl Rig {
             seed: None,
             sample_rate: 8_000,
             format: ExportFormat::F32,
+            stems: false,
         };
         let view = self.app.execute(&Request::Export { order })?;
         assert!(view.exported.is_none());
@@ -391,6 +392,7 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
             click: false,
             sample_rate: 8_000,
             format: WavFormat::F32,
+            stems: false,
         };
         let (from, before) = ((session.project(), None), Before::at(&out));
         let runtime = Runtime::default();
@@ -409,6 +411,36 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
     let progress = Arc::new(Progress::default());
     assert_eq!(render(&progress).expect("written").stats.frames, 4_000);
     assert_eq!(progress.bytes(), (total, Some(total)));
+}
+
+/// ステムも、書き始める前の、鳴らして捨てるところで止まる。何も残さない。
+#[test]
+fn stems_stop_on_the_way_to_the_start_of_a_range() {
+    let mut rig = Rig::new("stems-range");
+    placed(&mut rig, 20.0);
+    let out = rig.dir.join("stems");
+    let order = Rendering {
+        out: &out,
+        span: Span::Song {
+            from: Some(SongPosition::Beats(19.0)),
+            to: None,
+        },
+        tail: ExportTail::NONE,
+        click: false,
+        sample_rate: 8_000,
+        format: WavFormat::F32,
+        stems: true,
+    };
+    let progress = Arc::new(Progress::default());
+    assert!(progress.cancel());
+    let from = (rig.app.document().session().project(), None);
+    let own = (&progress, Before::at(&out));
+    let refused = order.write(Disk, from, &Runtime::default(), &Samples::NONE, own);
+    let refused = refused.expect_err("cancelled");
+    assert!(matches!(refused, RenderError::File(ExportError::Cancelled)));
+    let total = 2 * (20 * 4_000 * 8 + 44);
+    assert_eq!(progress.bytes(), (0, Some(total)));
+    assert_eq!(rig.files(), [""; 0]);
 }
 
 /// #282: A を押し、toggle の B、もう一度 B。A が待っていただけなら、何も鳴らない。もう鳴っていたなら、A が鳴り続ける。
@@ -467,4 +499,108 @@ fn a_project_saved_onto_the_target_of_an_export_stays() {
         assert_eq!(why.to_string(), changed.to_string());
         assert!(std::fs::read(rig.out()).expect("the project") == saved);
     }
+}
+
+/// ステムのレポートは、どのファイルが、どこへ行き、なぜ無音で、どこで割れ、どこで切れたかを言う。
+#[test]
+fn the_report_of_the_stems_says_what_became_of_each_track() {
+    let mut rig = Rig::new("stems");
+    // トラック 2 はグループ 3 の中、4 はリターン。
+    let name = |own: &str| own.to_owned();
+    rig.run(Command::TrackAdd { name: name("In") });
+    rig.run(Command::GroupAdd { name: name("Bus") });
+    rig.run(Command::ReturnAdd { name: name("Echo") });
+    rig.run(Command::TrackSetOutput {
+        track: 2.into(),
+        group: Some(3.into()),
+    });
+    rig.run(Command::ClipSet {
+        track: 2.into(),
+        scene: 1.into(),
+        name: name("C"),
+    });
+    // 0 dB を超える和音。
+    for pitch in [40, 41, 42, 43, 44, 45] {
+        rig.run(Command::NoteAdd {
+            track: 2.into(),
+            scene: 1.into(),
+            pitch,
+            start: 0.0,
+            length: 4.0,
+            velocity: 127,
+        });
+    }
+    rig.run(Command::TrackSetMix {
+        track: 2.into(),
+        param: MixParam::VolumeDb,
+        value: 6.0,
+    });
+    let mut at = 0;
+    let mut export = |rig: &mut Rig, tail| -> (ExportReport, StemsReport) {
+        at += 1;
+        let order = ExportOrder {
+            out: rig.dir.join(format!("stems {at}")),
+            what: scene(1),
+            tail,
+            click: false,
+            seed: None,
+            sample_rate: 8_000,
+            format: ExportFormat::I16,
+            stems: true,
+        };
+        let started = rig.app.execute(&Request::Export { order });
+        assert!(started.expect("started").started.is_some());
+        let done = rig.works.recv().expect("the work").run();
+        let view = rig.app.execute(done).expect("written");
+        let report = *view.exported.expect("a report");
+        let stems = report.stems.clone().expect("the stems");
+        (report, stems)
+    };
+    let cut = ExportTail::Seconds { seconds: 0.01 };
+
+    let (_, plain) = export(&mut rig, ExportTail::NONE);
+    let files: Vec<_> = plain.files.iter().map(|own| own.file.as_str()).collect();
+    assert_eq!(plain.mix, "00 Master.wav");
+    assert_eq!(
+        files,
+        ["01 T.wav", "02 In.wav", "03 Bus.wav", "04 Echo.wav"]
+    );
+    let tracks = &rig.app.document().session().project().tracks;
+    let ids: Vec<_> = tracks.iter().map(|track| track.id).collect();
+    assert_eq!(
+        plain.files.iter().map(|own| own.track).collect::<Vec<_>>(),
+        ids
+    );
+    let groups: Vec<_> = plain.files.iter().map(|own| own.group).collect();
+    assert_eq!(groups, [None, Some(ids[2]), None, None]);
+    assert!(!plain.mastered);
+    // 聞こえないわけがあるときだけ、わけを言う。送られていないリターンは、ただ無音。
+    assert!(plain.files.iter().all(|own| own.silenced.is_none()));
+    assert_eq!(plain.files[3].peak_db, None);
+    assert!(plain.files[1].samples_over_0db > 0, "{plain:?}");
+    // 余韻のない書き出しは、切れたと言わない。
+    assert!(plain.files.iter().all(|own| own.cut_off_db.is_none()));
+
+    // マスターを絞ると、ミックスは割れも切れもしないのに、ステムは割れて切れる。
+    rig.run(Command::MasterSetVolume { volume_db: -60.0 });
+    let (mix, quiet) = export(&mut rig, cut);
+    assert_eq!((mix.samples_over_0db, mix.cut_off_db), (0, None));
+    assert!(quiet.mastered);
+    assert!(quiet.files[1].samples_over_0db > 0);
+    assert!(quiet.files[1].cut_off_db.is_some(), "{quiet:?}");
+    rig.run(Command::MasterSetVolume { volume_db: 0.0 });
+
+    rig.run(Command::TrackSetMute {
+        track: 1.into(),
+        muted: true,
+    });
+    rig.run(Command::TrackSetSolo {
+        track: 1.into(),
+        soloed: true,
+    });
+    let (_, silent) = export(&mut rig, cut);
+    let why: Vec<_> = silent.files.iter().map(|own| own.silenced).collect();
+    let solo = Some(StemSilence::Solo);
+    assert_eq!(why, [Some(StemSilence::Muted), solo, solo, None]);
+    assert!(silent.files.iter().all(|own| own.peak_db.is_none()));
 }

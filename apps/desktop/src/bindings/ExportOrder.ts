@@ -8,7 +8,7 @@ import type { ExportWhat } from "./ExportWhat";
  */
 export type ExportOrder = { 
 /**
- * 書き出す先 (WAV)。あれば置き換える。
+ * 書き出す先 (WAV)。あれば置き換える。`stems` なら、新しく作るフォルダ (何かあれば断る)。
  */
 out: string, what: ExportWhat, 
 /**
@@ -22,4 +22,8 @@ click: boolean,
 /**
  * フォローアクションの選び方の種。省くと、`playing` ではアプリの種、ほかでは 0。
  */
-seed?: number, sample_rate: number, format: ExportFormat, };
+seed?: number, sample_rate: number, format: ExportFormat, 
+/**
+ * ミックスのほかに、トラック (リターンとグループも) を 1 本ずつのファイルにするか。
+ */
+stems?: boolean, };

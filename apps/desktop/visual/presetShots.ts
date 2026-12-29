@@ -50,6 +50,20 @@ export const PRESET_SHOTS: Shot[] = [
     ...at("presets_racks", [...CHAIN, "Parallel Dirt を当てる"]),
   },
   {
+    name: "presets-one-rack",
+    shows: "ラック 1 つを、プリセットと入れ替えたところ。ラックではないものは、わけと一緒にうしろに並ぶ",
+    ...at("presets_one_rack", ["Bass のデバイスチェーン", "Bass ラック 1 のプリセット", "Dirt Rack を当てる"]),
+  },
+  {
+    name: "presets-end",
+    shows: "チェーンの末尾に、ラックのプリセットを足したところ。保存はない",
+    ...at("presets_end", [
+      "Bass のデバイスチェーン",
+      { list: "デバイスを足す", option: "プリセット…" },
+      "Dirt Rack を当てる",
+    ]),
+  },
+  {
     name: "presets-save",
     shows: "いまのチェーンを保存する名前を打つ欄",
     ...at("presets", [...CHAIN, "保存…"]),

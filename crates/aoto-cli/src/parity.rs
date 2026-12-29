@@ -71,6 +71,7 @@ fn export_words(order: &ExportOrder) -> Vec<String> {
         ExportFormat::I16 => "i16",
     };
     rest.push(format!("--format={format}"));
+    rest.extend(order.stems.then(|| "--stems".to_owned()));
     rest
 }
 
@@ -2109,10 +2110,18 @@ impl Rig {
         }
         if is_export {
             // どちらも、同じバイト列を書く。
-            let out = Path::new(aoto_ipc::strategies::EXPORT_OUT);
+            let written = |files: &Files| -> Files {
+                let folder = Path::new(aoto_ipc::strategies::EXPORT_FOLDER);
+                let out = Path::new(aoto_ipc::strategies::EXPORT_OUT);
+                let own = files.iter();
+                own.filter(|(name, _)| *name == out || name.starts_with(folder))
+                    .map(|(name, bytes)| (name.clone(), bytes.clone()))
+                    .collect()
+            };
             if from_file.is_ok() {
-                let written = self.file_side.files().remove(out);
-                prop_assert!(written == live_files.get(out).cloned(), "{:?}", arguments);
+                let from_file = written(&self.file_side.files());
+                prop_assert!(!from_file.is_empty(), "{:?}", arguments);
+                prop_assert!(from_file == written(&live_files), "{:?}", arguments);
             }
         } else if let Ok(output) = &from_file {
             let json: serde_json::Value = serde_json::from_str(output).expect("json");
@@ -4057,6 +4066,7 @@ fn export(what: ExportWhat) -> Request {
             seed: None,
             sample_rate: 8_000,
             format: ExportFormat::I24,
+            stems: false,
         },
     }
 }

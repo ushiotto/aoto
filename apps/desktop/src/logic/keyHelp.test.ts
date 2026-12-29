@@ -83,5 +83,7 @@ const cellsOf = (line: string) => line.split(/(?<!\\)\|/u).length;
 test("every row has the cells of the head, also where a command has a bar in it", () => {
   const [head = "", ...rows] = shortcutMarkdown().split("\n");
   expect(rows.filter((row) => cellsOf(row) !== cellsOf(head))).toEqual([]);
-  expect(shortcutMarkdown()).toContain("[--replaces <DEVICE> \\| --chain <RACK.CHAIN>]");
+  expect(shortcutMarkdown()).toContain(
+    "[--replaces <DEVICE> \\| --replaces-rack <RACK> \\| --chain <none \\| RACK.CHAIN>]",
+  );
 });

@@ -3,7 +3,7 @@
 #
 # 1. main への直接 push を止める。変更は必ずプルリクエストと CI を通す
 #    (GitHub の無料プランではプライベートリポジトリにブランチ保護を掛けられない)。
-# 2. 整形と clippy を通す (CI で落ちると分かっているものを push しない)。
+# 2. 整形と clippy と、アプリ本体の型の検査を通す (CI で落ちると分かっているものを push しない)。
 #    テストまで含めた全部は scripts/check.sh。
 deleting_only=1
 while read -r _local_ref local_sha remote_ref _remote_sha; do
@@ -17,4 +17,4 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
   esac
 done
 [ "$deleting_only" = 0 ] || exit 0
-exec "$(git rev-parse --show-toplevel)/scripts/check.sh" fmt clippy </dev/null
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh" fmt clippy desktop-types </dev/null

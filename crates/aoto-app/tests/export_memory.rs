@@ -7,10 +7,11 @@
 use std::alloc::System;
 use std::ffi::OsStr;
 use std::fs::File;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use aoto_app::{Disk, Rendering, Span, WavFormat};
-use aoto_core::{Command, Session};
+use aoto_core::{Command, Session, MAX_TRACKS};
 use aoto_file::removal::Permit;
 use aoto_file::{Before, Dir, Files, Replace};
 use aoto_ipc::ExportTail;
@@ -28,7 +29,9 @@ impl Files for Nowhere {
         Ok(())
     }
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
+        let file = Disk.create(dir, name, mode);
+        OPEN.fetch_max(open_files(), Ordering::Relaxed);
+        file
     }
     fn sync(&self, file: &File) -> std::io::Result<()> {
         Disk.sync(file)
@@ -47,66 +50,100 @@ impl Files for Nowhere {
     }
 }
 
-#[test]
-fn an_hour_takes_no_more_memory_than_ten_seconds() {
+/// 同時に開いていたファイルの、いちばん多い数 (このプロセスがほかに持つものも)。
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+fn open_files() -> usize {
+    std::fs::read_dir("/dev/fd").expect("list").count()
+}
+
+/// `tracks` 本が鳴り続けるセッション。
+fn ringing(tracks: usize) -> Session {
     let mut session = Session::default();
-    for command in [
-        Command::TrackAdd {
+    let mut run = |command: Command| {
+        session.dispatch(&command).expect("setup");
+    };
+    run(Command::SceneAdd {
+        name: "A".to_owned(),
+    });
+    for track in 1..=tracks {
+        let track = track.into();
+        run(Command::TrackAdd {
             name: "T".to_owned(),
-        },
-        Command::SceneAdd {
-            name: "A".to_owned(),
-        },
-        Command::ClipSet {
-            track: 1.into(),
+        });
+        run(Command::ClipSet {
+            track,
             scene: 1.into(),
             name: "C".to_owned(),
-        },
-        Command::NoteAdd {
-            track: 1.into(),
+        });
+        run(Command::NoteAdd {
+            track,
             scene: 1.into(),
             pitch: 41,
             start: 0.0,
             length: 3.0,
             velocity: 100,
-        },
-        Command::ClipLaunch {
-            track: 1.into(),
+        });
+        run(Command::ClipLaunch {
+            track,
             scene: 1.into(),
-        },
-    ] {
-        session.dispatch(&command).expect("setup");
+        });
     }
-    let out = std::env::temp_dir().join(format!("aoto-export-hour-{}.wav", std::process::id()));
-    // 120 BPM の 1 小節は 2 秒。返すのは、書き出した秒数と、このプロセスがここまでに持った量のいちばん大きい値。
-    let render = |bars: f64| {
-        let order = Rendering {
-            out: &out,
-            span: Span::Launched { bars },
-            tail: ExportTail::NONE,
-            click: false,
-            sample_rate: 8_000,
-            format: WavFormat::F32,
-        };
-        let from = (session.project(), None);
-        let done = order.write(
-            Nowhere,
-            from,
-            session.runtime(),
-            &Samples::NONE,
-            (&Arc::default(), Before::at(order.out)),
-        );
-        let stats = done.expect("render").stats;
-        assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");
-        (stats.seconds, HEAP.max_allocated())
+    session
+}
+
+/// 書き出した秒数と、このプロセスがここまでに持った量のいちばん大きい値。120 BPM の 1 小節は 2 秒。
+fn render(session: &Session, bars: f64, stems: bool) -> (f64, usize) {
+    let out = std::env::temp_dir().join(format!("aoto-export-hour-{}", std::process::id()));
+    let order = Rendering {
+        out: &out,
+        span: Span::Launched { bars },
+        tail: ExportTail::NONE,
+        click: false,
+        sample_rate: 8_000,
+        format: WavFormat::F32,
+        stems,
     };
-    let (short, least) = render(5.0);
-    let (long, most) = render(1_800.0);
-    let _ = std::fs::remove_file(&out);
+    let from = (session.project(), None);
+    let own = (&Arc::default(), Before::at(order.out));
+    let done = order.write(Nowhere, from, session.runtime(), &Samples::NONE, own);
+    let stats = done.expect("render").stats;
+    assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");
+    let most = HEAP.max_allocated();
+    if stems {
+        std::fs::remove_dir_all(&out).expect("the folder");
+    } else {
+        std::fs::remove_file(&out).expect("the file");
+    }
+    (stats.seconds, most)
+}
+
+#[test]
+fn an_hour_takes_no_more_memory_than_ten_seconds() {
+    let one = ringing(1);
+    let (short, least) = render(&one, 5.0, false);
+    let (long, most) = render(&one, 1_800.0, false);
     assert_eq!((short, long), (10.0, 3_600.0));
     // 1 秒ぶんの音でも 64,000 バイト。
     assert!(
         most <= least + 1_024,
         "10 秒では {least} バイト、1 時間では {most} バイト"
+    );
+
+    // ステムも同じ。いちばん多いトラックで、ファイルは 65。最適化なしでも動かすので、短く済ませる。
+    let all = ringing(MAX_TRACKS);
+    let before = open_files();
+    let (short, least) = render(&all, 1.0, true);
+    let (long, most) = render(&all, 5.0, true);
+    assert_eq!((short, long), (2.0, 10.0));
+    assert!(
+        most <= least + 1_024,
+        "2 秒のステムでは {least} バイト、10 秒では {most} バイト"
+    );
+    // 全部を同時に開く。macOS がアプリに許すのは、ふつう 256 まで: アプリが持つぶんを、3 分の 2 は残す。
+    let open = OPEN.load(Ordering::Relaxed) - before;
+    assert!(
+        (MAX_TRACKS + 1..85).contains(&open),
+        "{open} 個のファイルを開いた"
     );
 }

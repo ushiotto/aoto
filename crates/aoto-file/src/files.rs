@@ -86,6 +86,24 @@ pub trait Files {
     /// 消せないとき。
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()>;
 
+    /// `dir` の `name` に、空のフォルダを作る。その名前にもう何かあれば失敗する (`AlreadyExists`)。
+    ///
+    /// # Errors
+    ///
+    /// 作れないとき。
+    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        dir.make(name)
+    }
+
+    /// `dir` の `name` の空のフォルダを消す。`permit` を作れるのは [`crate::removal`] だけ。
+    ///
+    /// # Errors
+    ///
+    /// 消せないとき。空でないとき (`DirectoryNotEmpty`)。
+    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        dir.unlink_folder(name, permit)
+    }
+
     /// `dir` のあるボリュームで、この利用者があと何バイト書けるか。
     ///
     /// # Errors
@@ -147,6 +165,14 @@ impl<F: Files> Files for Heard<F> {
         self.answered(self.files.unlink(dir, name, permit))
     }
 
+    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        self.answered(self.files.make(dir, name))
+    }
+
+    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        self.answered(self.files.unlink_folder(dir, name, permit))
+    }
+
     fn free(&self, dir: &Dir) -> std::io::Result<u64> {
         self.answered(self.files.free(dir))
     }
@@ -202,6 +228,19 @@ macro_rules! forward {
 
             fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
                 (**self).unlink(dir, name, permit)
+            }
+
+            fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+                (**self).make(dir, name)
+            }
+
+            fn unlink_folder(
+                &self,
+                dir: &Dir,
+                name: &OsStr,
+                permit: Permit,
+            ) -> std::io::Result<()> {
+                (**self).unlink_folder(dir, name, permit)
             }
 
             fn free(&self, dir: &Dir) -> std::io::Result<u64> {

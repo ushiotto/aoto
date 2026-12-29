@@ -2,20 +2,22 @@
 //
 // 当たるかどうかは、アプリの答え (`misfits`・`state`) をそのまま使う。画面は、チェーンの決まりを持たない。
 import { CHAIN_PARTS } from "../parameters";
-import type { Device, PresetEntry, PresetReport } from "../types";
+import type { Device, PresetEntry, PresetMisfit, PresetReport } from "../types";
 import { KIND_NAMES, nameOf } from "./devices";
 import type { ChainHost } from "./host";
 import { isFactory, labelOf, shownName } from "./presetName";
 import type { PresetAim } from "./presetTrail";
-import { laneRow } from "./racks";
+import { laneRow, rackName } from "./racks";
 
-/** 当てる先の種類: チェーンの持ち主の種類と、入れ替えるデバイスの部分 (チェーンごとなら null)。 */
+/** 当てる先の種類: チェーンの持ち主の種類と、入れ替えるデバイスの部分。ラックなら `rack`、末尾に足すなら `end`、チェーンごとなら null。 */
 export interface Place {
   host: ChainHost["role"];
-  part: (typeof CHAIN_PARTS)[keyof typeof CHAIN_PARTS] | null;
+  part: (typeof CHAIN_PARTS)[keyof typeof CHAIN_PARTS] | "rack" | "end" | null;
 }
 
-export function placeOf(host: ChainHost, { device, into }: Omit<PresetAim, "host">): Place {
+export function placeOf(host: ChainHost, { device, rack, into }: Omit<PresetAim, "host">): Place {
+  if (rack !== undefined) return { host: host.role, part: "rack" };
+  if (into === "end") return { host: host.role, part: "end" };
   // ラックのチェーンに入るのは、エフェクトと入れ替えられるものだけ (突き合わせ: crates/aoto-app/tests/presets.rs)。
   if (into !== undefined) return { host: host.role, part: "audio" };
   const own = host.devices.find(({ id }) => id === device);
@@ -23,14 +25,29 @@ export function placeOf(host: ChainHost, { device, into }: Omit<PresetAim, "host
 }
 
 /** 当てる先の名前。入れ替わっている途中のデバイスは、まだ名前がない。 */
-export function titleOf(host: ChainHost, { device: asked, into }: PresetAim, device: Device | undefined): string {
+export function titleOf(host: ChainHost, { device: asked, rack, into }: PresetAim, device: Device | undefined): string {
+  if (rack !== undefined) return rackName(host, rack);
+  if (into === "end") return `${host.name} の末尾に足す`;
   if (into !== undefined) return `${laneRow(host, into.chain)?.label ?? host.name} に足す`;
   if (asked === null) return `${host.name} のチェーン全体`;
   return device === undefined ? `${host.name} のデバイス` : nameOf(host, device);
 }
 
+/**
+ * 当たるチェーンでも、`part` には当てられない理由。足すだけのとき (`end`) に当たるのは、ラックと、ノートかエフェクトのデバイスの 1 つ: 音源と
+ * チェーンごとのものは、どちらとも入れ替えられない (突き合わせ: crates/aoto-app/tests/preset_one_rack.rs)。
+ */
+function misfitIn({ kind, misfits = [] }: PresetEntry, part: Place["part"]): PresetMisfit | undefined {
+  if (part === null) return undefined;
+  if (part === "rack") return misfits.find(({ rack }) => rack === true);
+  const to = (own: "notes" | "audio") => misfits.find(({ parts }) => parts.includes(own));
+  if (part !== "end") return misfits.find(({ parts }) => parts.includes(part));
+  return kind === "rack" || to("notes") === undefined ? undefined : to("audio");
+}
+
 /** `entry` を `place` に当てられない理由。当てられるなら null。 */
-function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, part }: Place): string | null {
+function whyNotAt(entry: PresetEntry, { host, part }: Place): string | null {
+  const { state, problem = "", misfits = [] } = entry;
   switch (state) {
     case "newer":
       return `aoto を更新すると使えます: ${problem}`;
@@ -43,9 +60,7 @@ function whyNotAt({ state, problem = "", misfits = [] }: PresetEntry, { host, pa
     case "sound_unreadable":
       return `音のファイルを調べられないので、当てられません: ${problem}`;
     case "ready": {
-      const misfit =
-        misfits.find(({ hosts }) => hosts.includes(host)) ??
-        (part === null ? undefined : misfits.find(({ parts }) => parts.includes(part)));
+      const misfit = misfits.find(({ hosts }) => hosts.includes(host)) ?? misfitIn(entry, part);
       return misfit?.reason ?? null;
     }
     default:

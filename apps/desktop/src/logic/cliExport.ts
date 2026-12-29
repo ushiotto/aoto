@@ -44,4 +44,5 @@ export const exportWords = (order: ExportOrder): string[] => [
   ...(order.click ? ["--click"] : []),
   `--sample-rate=${order.sample_rate}`,
   `--format=${order.format}`,
+  ...(order.stems === true ? ["--stems"] : []),
 ];
