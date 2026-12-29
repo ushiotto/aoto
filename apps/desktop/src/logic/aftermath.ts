@@ -1,33 +1,34 @@
 // いちばん新しい編集が、頼まれたことのほかに起こしたこと (Rust の `Aftermath`) の、画面の言葉。下の帯に 1 行で出す: 何かがいなくなった場所は、
-// もう画面にないかもしれない。どれも「だれ: 何が どうなった」の形で、次の編集 (Undo を含む) で、答えごと消える。
+// もう画面にないかもしれない。どれも「何がいくつどうなった: だれの何」の形で、次の編集 (Undo を含む) で、答えごと消える。
 import type { Aftermath, DroppedMapping, MixParam, Project, TrackId } from "../types";
 import { masterOf } from "./host";
 import type { LaneTarget } from "./laneScale";
 import { captionOf, paramText } from "./macros";
 import { sourceText } from "./mapWords";
 
-/** 1 行に並べる数。残りは、いくつあるかだけを言う。 */
+/** 1 種類に並べる名前の数。残りは、いくつあるかだけを言う。 */
 const SHOWN = 3;
 
 interface Told {
-  who: string;
-  what: readonly string[];
-  /** 何がどうなったか (「が外れた」)。 */
-  end: string;
+  /** 何がいくつ、どうなったか。帯に入りきらないと後ろから欠けるので、名前より前に置く。 */
+  what: string;
+  names: readonly string[];
 }
 
-const listed = (what: readonly string[]): string =>
-  [...what.slice(0, SHOWN), ...(what.length > SHOWN ? [`ほか ${what.length - SHOWN}`] : [])].join("、");
-
-/** `items` を、だれのものかでまとめる (はじめに出た順)。 */
-function byWho<T>(items: readonly T[], who: (item: T) => string, what: (item: T) => string, end: string): Told[] {
-  const names = [...new Set(items.map((item) => who(item)))];
-  return names.map((name) => ({
-    who: name,
-    what: items.filter((item) => who(item) === name).map((item) => what(item)),
-    end,
-  }));
+/** `items` の名前。続けて同じもの (`who`) が持っていれば、1 度だけ言う。 */
+function named<T>(items: readonly T[], what: (item: T) => string, who?: (item: T) => string): string[] {
+  const shown = items.slice(0, SHOWN);
+  const owners = who ? [...new Set(shown.map((item) => who(item)))] : [""];
+  const lists = owners.map((owner) => {
+    const own = shown.filter((item) => (who?.(item) ?? "") === owner).map((item) => what(item));
+    return `${owner === "" ? "" : `${owner}: `}${own.join("、")}`;
+  });
+  return items.length > SHOWN ? [...lists, `ほか ${items.length - SHOWN}`] : lists;
 }
+
+/** 種類 1 つぶん。何もなければ、何も言わない。 */
+const tell = <T>(items: readonly T[], what: string, ...names: [(item: T) => string, ((item: T) => string)?]): Told[] =>
+  items.length === 0 ? [] : [{ what, names: named(items, ...names) }];
 
 const MIX: Readonly<Record<MixParam, string>> = { volume_db: "音量", pan: "パン" };
 
@@ -81,67 +82,76 @@ function goneText(project: Project, { target, track, name }: DroppedMapping): st
   }
 }
 
+const racksOf = (project: Project) => [...project.tracks, masterOf(project)].flatMap(({ racks = [] }) => racks);
+
 type Seen = Aftermath & { project: Project };
 type Kind = keyof Aftermath;
 
 /** なくしたもの (Undo で戻る)。種類を足したら、ここか {@link KEPT} に書くまで型が通らない。 */
 const LOST: Readonly<Record<Exclude<Kind, "stayed_targets">, (seen: Seen) => readonly Told[]>> = {
   dropped_envelopes: ({ project, dropped_envelopes: lost = [] }) =>
-    byWho(
+    tell(
       lost,
-      ({ track }) => `${trackName(project, track)} のクリップ`,
+      `先のない線 ${lost.length} 本が外れた`,
       ({ target }) => lineText(project, target),
-      "の線は、置いた先にないので外れた",
+      ({ track }) => `${trackName(project, track)} のクリップ`,
     ),
   dropped_macro_targets: ({ project, dropped_macro_targets: lost = [] }) => {
-    const racks = [...project.tracks, masterOf(project)].flatMap(({ racks: own = [] }) => own);
-    const named = racks.flatMap(({ macros = [] }) =>
+    const all = racksOf(project).flatMap(({ macros = [] }) =>
       macros.map((one, index) => [one.id, captionOf(one, index)] as const),
     );
-    const names = new Map(named);
-    return byWho(
+    const captions = new Map(all);
+    return tell(
       lost,
-      ({ macro }) => names.get(macro) ?? "マクロ",
+      `マクロの先 ${lost.length} 個が外れた`,
       ({ param }) => paramText(param),
-      "が外れた",
+      ({ macro }) => captions.get(macro) ?? "マクロ",
     );
   },
   dropped_mappings: ({ project, dropped_mappings: lost = [] }) =>
-    byWho(
+    tell(
       lost,
-      () => "MIDI の割り当て",
+      `MIDI の割り当て ${lost.length} 個が消えた`,
       (own) => `${sourceText(own.source)} (${goneText(project, own)})`,
-      "が消えた",
     ),
 };
 
 /** もとに残したもの (なくしてはいない)。 */
 const KEPT: Readonly<Record<Extract<Kind, "stayed_targets">, (seen: Seen) => readonly Told[]>> = {
   stayed_targets: ({ project, stayed_targets: stayed = [] }) => {
-    const racks = [...project.tracks, masterOf(project)].flatMap(({ racks: own = [] }) => own);
-    const chains = new Map(racks.flatMap((rack) => rack.chains).map(({ id, name }) => [id, name] as const));
-    return stayed.map(({ chain, envelopes, lfo_targets, mappings }) => {
-      const counts = [
-        ["エンベロープ", envelopes],
-        ["LFO", lfo_targets],
-        ["MIDI の割り当て", mappings],
-      ] as const;
-      const name = chains.get(chain) ?? "";
-      return {
-        who: name === "" ? "チェーンの写し" : `${name} の写し`,
-        what: counts.filter(([, count]) => count > 0).map(([kind, count]) => `${kind} ${count}`),
-        end: "は、もとのチェーンに残した",
-      };
-    });
+    const chains = racksOf(project).flatMap((rack) => rack.chains);
+    const names = new Map(chains.map(({ id, name }) => [id, name] as const));
+    const total = stayed.reduce((sum, own) => sum + own.envelopes + own.lfo_targets + own.mappings, 0);
+    return tell(
+      stayed,
+      `もとのチェーンに ${total} 個を残した`,
+      ({ envelopes, lfo_targets, mappings }) =>
+        (
+          [
+            ["エンベロープ", envelopes],
+            ["LFO", lfo_targets],
+            ["MIDI の割り当て", mappings],
+          ] as const
+        )
+          .filter(([, count]) => count > 0)
+          .map(([kind, count]) => `${kind} ${count}`)
+          .join("、"),
+      ({ chain }) => {
+        const name = names.get(chain) ?? "";
+        return name === "" ? "チェーンの写し" : `${name} の写し`;
+      },
+    );
   },
 };
 
-const said = (all: readonly Told[]) => all.map(({ who, what, end }) => `${who}: ${listed(what)} ${end}`);
+const said = (told: readonly Told[]) => told.map(({ what }) => what).join("、");
 
-/** 下の帯に出す 1 行。何も起きていなければ null。 */
+/** 下の帯に出す 1 行: 起きたことと数がすべて先、名前はあと。何も起きていなければ null。 */
 export function aftermathText(seen: Seen): string | null {
-  const lost = said(Object.values(LOST).flatMap((tell) => tell(seen)));
-  const kept = said(Object.values(KEPT).flatMap((tell) => tell(seen)));
-  const all = [...lost, ...(lost.length > 0 ? ["⌘Z で戻る"] : []), ...kept];
-  return all.length === 0 ? null : all.join("。");
+  const lost = Object.values(LOST).flatMap((of) => of(seen));
+  const kept = Object.values(KEPT).flatMap((of) => of(seen));
+  const all = [...lost, ...kept];
+  if (all.length === 0) return null;
+  const heads = [lost.length > 0 ? `${said(lost)} (⌘Z で戻る)` : "", said(kept)].filter((head) => head !== "");
+  return `${heads.join("、")}: ${all.flatMap(({ names }) => names).join("、")}`;
 }

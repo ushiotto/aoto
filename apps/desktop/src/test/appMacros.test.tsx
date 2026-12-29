@@ -102,7 +102,7 @@ test("a target lost by an edit from anywhere is told until the next edit", async
   act(() => {
     external({ project: songWith([RACK]), revision: 9, dropped_macro_targets: [lost] }, { op: "show" });
   });
-  expect(aftermath()).toBe("Push: Crush Bits が外れた。⌘Z で戻る");
+  expect(aftermath()).toBe("マクロの先 1 個が外れた (⌘Z で戻る): Push: Crush Bits");
   act(() => {
     external({ project: songWith([RACK]), revision: 10, dropped_macro_targets: [] }, { op: "show" });
   });

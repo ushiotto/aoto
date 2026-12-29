@@ -57,7 +57,7 @@ test("what stayed with the original is told until the next edit", async () => {
   act(() => {
     external({ project: songWith([copied]), revision: 9, stayed_targets: [stayed] }, { op: "show" });
   });
-  expect(aftermath()).toBe("チェーンの写し: エンベロープ 1、LFO 2 は、もとのチェーンに残した");
+  expect(aftermath()).toBe("もとのチェーンに 3 個を残した: チェーンの写し: エンベロープ 1、LFO 2");
   act(() => {
     external({ project: songWith([copied]), revision: 10, stayed_targets: [] }, { op: "show" });
   });

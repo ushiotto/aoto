@@ -26,7 +26,7 @@ test("the lines a moved clip left are told by the track it came from", () => {
     line({ type: "send_level", to: 11 }),
   ];
   expect(told({ dropped_envelopes: lost })).toBe(
-    "Bass のクリップ: Filter Cutoff、パン、→ Space の線は、置いた先にないので外れた。⌘Z で戻る",
+    "先のない線 3 本が外れた (⌘Z で戻る): Bass のクリップ: Filter Cutoff、パン、→ Space",
   );
 });
 
@@ -34,10 +34,10 @@ test("the targets of each macro stand together, and only three are named", () =>
   const lost = { track: 10, rack: 70, macro: 90, device: 3, param: "cutoff_hz" } as const;
   const more = [lost, { ...lost, macro: 91, param: "drive_db" }, { ...lost, param: "resonance" }] as const;
   expect(told({ dropped_macro_targets: [...more] })).toBe(
-    "Push: Filter Cutoff、Filter Resonance が外れた。M2: Drive Drive が外れた。⌘Z で戻る",
+    "マクロの先 3 個が外れた (⌘Z で戻る): Push: Filter Cutoff、Filter Resonance、M2: Drive Drive",
   );
   expect(told({ dropped_macro_targets: Array.from({ length: 5 }, () => lost) })).toBe(
-    "Push: Filter Cutoff、Filter Cutoff、Filter Cutoff、ほか 2 が外れた。⌘Z で戻る",
+    "マクロの先 5 個が外れた (⌘Z で戻る): Push: Filter Cutoff、Filter Cutoff、Filter Cutoff、ほか 2",
   );
 });
 
@@ -54,12 +54,23 @@ test.each<[DroppedMapping["target"], string | null, string | null, string]>([
   [{ type: "track_solo", track: 99 }, "Kick", null, "Kick · ソロ"],
 ])("a mapping that went with %o is told with the names of what is gone", (target, on, name, text) => {
   const lost = { source: { input: null, channel: 1, control: { cc: 74 } }, target, track: on, name };
-  expect(told({ dropped_mappings: [lost] })).toBe(`MIDI の割り当て: 1/cc/74 (${text}) が消えた。⌘Z で戻る`);
+  expect(told({ dropped_mappings: [lost] })).toBe(`MIDI の割り当て 1 個が消えた (⌘Z で戻る): 1/cc/74 (${text})`);
 });
 
 test("what stayed with a copied chain is not lost, so nothing is promised to come back", () => {
   const stayed = { track: 10, rack: 70, chain: 71, envelopes: 2, lfo_targets: 0, mappings: 1 } as const;
   expect(told({ stayed_targets: [stayed] })).toBe(
-    "Dirt の写し: エンベロープ 2、MIDI の割り当て 1 は、もとのチェーンに残した",
+    "もとのチェーンに 3 個を残した: Dirt の写し: エンベロープ 2、MIDI の割り当て 1",
+  );
+});
+
+test("everything one edit did comes before any name, and only what was lost comes back", () => {
+  const target = { track: 10, rack: 70, macro: 90, device: 3, param: "cutoff_hz" } as const;
+  const source = { input: null, channel: 1, control: { cc: 74 } } as const;
+  const mapping = { source, target: { type: "track_mute", track: 99 }, track: "Kick", name: null } as const;
+  const stayed = { track: 10, rack: 70, chain: 71, envelopes: 0, lfo_targets: 2, mappings: 0 } as const;
+  expect(told({ stayed_targets: [stayed], dropped_mappings: [mapping], dropped_macro_targets: [target] })).toBe(
+    "マクロの先 1 個が外れた、MIDI の割り当て 1 個が消えた (⌘Z で戻る)、もとのチェーンに 2 個を残した: " +
+      "Push: Filter Cutoff、1/cc/74 (Kick · ミュート)、Dirt の写し: LFO 2",
   );
 });
