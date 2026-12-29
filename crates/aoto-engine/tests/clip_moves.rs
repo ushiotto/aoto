@@ -9,8 +9,9 @@
 
 mod sampler_support;
 
-use aoto_core::{ClipRef, Command, LaunchQuantize};
+use aoto_core::{ClipRef, Command, FollowDeed, FollowUnit, LaunchQuantize};
 use aoto_engine::Engine;
+use proptest::prelude::*;
 use sampler_support::*;
 
 const STEREO: usize = 2;
@@ -332,4 +333,143 @@ fn a_sampler_plays_on_through_a_move_and_plays_a_copy_alike() {
         out
     };
     assert_same("copied", &copied, &still);
+}
+
+/// シーンの並びを変える編集。順で選ぶフォローアクションがなければ、どれも、鳴っている音に関わらない。
+fn rearranging() -> impl Strategy<Value = Command> {
+    let row = || 1_usize..5;
+    let name = || "x".to_owned();
+    prop_oneof![
+        6 => (row(), row()).prop_map(|(scene, position)| Command::SceneMove {
+            scene: scene.into(),
+            position,
+        }),
+        1 => row().prop_map(move |position| Command::SceneInsert { position, name: name() }),
+        1 => row().prop_map(move |scene| Command::SceneRename { scene: scene.into(), name: name() }),
+        1 => row().prop_map(|scene| Command::SceneDuplicate { scene: scene.into() }),
+        2 => Just(Command::Undo),
+    ]
+}
+
+/// 名指しと「もう一度」で移り続け、別のシーンも待っている曲。
+fn restless() -> Vec<Command> {
+    let deed = |scene: usize| FollowDeed::Clip { clip: at(scene) };
+    let mut commands = vec![Command::LaunchSetQuantize {
+        quantize: LaunchQuantize::Quarter,
+    }];
+    for (track, scene, other) in [(1, 1, 2), (1, 2, 1), (2, 1, 2), (2, 2, 1)] {
+        commands.push(Command::ClipSetFollow {
+            track: track.into(),
+            scene: at(scene),
+            count: 1,
+            unit: FollowUnit::Beats,
+            a: deed(other),
+            chance_a: 60,
+            b: FollowDeed::Again,
+            chance_b: 40,
+        });
+    }
+    // 曲も鳴らす: もう 1 本のトラックに置く。
+    commands.push(copy(1, 1, 3, 1));
+    commands.push(Command::ArrangeAdd {
+        track: 3.into(),
+        scene: at(1),
+        start: 0.0,
+        length: Some(8.0),
+    });
+    commands
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// シーンをいつ、何度動かしても、鳴っているもの・待っているもの・これから移る先の音が、1 ビットも変わらない。
+    #[test]
+    fn rearranging_scenes_changes_no_sound(
+        edits in prop::collection::vec((rearranging(), 1_usize..30_000), 1..10),
+    ) {
+        let first = [restless(), vec![Command::SceneLaunch { scene: 1.into() }]].concat();
+        let listen = |edited: bool| {
+            let mut studio = studio();
+            studio.run(&first);
+            let id = studio.session.project().scenes[1].id;
+            let mut engine = Engine::new(SR);
+            let mut heard = Vec::new();
+            // 編集が、上の支度まで取り消さないように。
+            let floor = studio.session.undo_depth();
+            for (number, (edit, frames)) in edits.iter().enumerate() {
+                if edited && (*edit != Command::Undo || studio.session.undo_depth() > floor) {
+                    let _ = studio.session.dispatch(edit);
+                }
+                // 途中で、もう 1 つの行も起動する。どこへ動いていても、同じ行を。
+                if number == 3 {
+                    studio.run(&[Command::SceneLaunch { scene: id.into() }]);
+                }
+                let mut out = vec![0.0_f32; frames * STEREO];
+                engine.render(&studio.plan(), &mut out);
+                heard.extend(out);
+            }
+            let mut out = vec![0.0_f32; 3 * BEAT * STEREO];
+            engine.render(&studio.plan(), &mut out);
+            heard.extend(out);
+            heard
+        };
+        let still = listen(false);
+        prop_assert!(is_heard(&still));
+        assert_same("scenes", &listen(true), &still);
+    }
+}
+
+/// 鳴っている行を消すと、その行のクリップを 1 つずつ消したのと同じ音で終わり、Undo では鳴り出さない。
+#[test]
+fn a_removed_scene_ends_as_its_clips_would() {
+    let start = [Command::SceneLaunch { scene: 1.into() }];
+    let remove = [Command::SceneRemove { scene: 1.into() }];
+    let gone = play(&[(&start, 10_000), (&remove, 8 * BEAT)]);
+    let cleared = play(&[(&start, 10_000), (&[clear(1, 1), clear(2, 1)], 8 * BEAT)]);
+    assert_same("removed", &gone, &cleared);
+    assert!(is_heard(&gone[..10_000]));
+    assert!(gone[7 * BEAT..].iter().all(|x| *x == 0.0));
+    let undone = play(&[
+        (&start, 10_000),
+        (&remove, 2_000),
+        (&[Command::Undo], 8 * BEAT - 2_000),
+    ]);
+    assert_same("undone", &undone, &gone);
+}
+
+/// 複製した行は、もとと同じ音。「次」は、動かしたあとの並びで選ぶ。
+#[test]
+fn a_duplicated_scene_sounds_the_same_and_next_follows_the_new_order() {
+    let row = |scene: usize| Command::SceneLaunch {
+        scene: scene.into(),
+    };
+    let original = play(&[(&[row(1)], 5 * BEAT)]);
+    let copied = play(&[(
+        &[Command::SceneDuplicate { scene: 1.into() }, row(2)],
+        5 * BEAT,
+    )]);
+    assert_same("duplicate", &copied, &original);
+
+    let next = Command::ClipSetFollow {
+        track: 1.into(),
+        scene: at(1),
+        count: 1,
+        unit: FollowUnit::Beats,
+        a: FollowDeed::Next,
+        chance_a: 100,
+        b: FollowDeed::Nothing,
+        chance_b: 0,
+    };
+    // いちばん下へ動かすと、組にひとりなので、「次」は自分の頭から。
+    let down = Command::SceneMove {
+        scene: 1.into(),
+        position: 4,
+    };
+    let start = [next, launch(1, 1)];
+    let as_before = play(&[(&start, 10_000), (&[], 3 * BEAT)]);
+    let moved = play(&[(&start, 10_000), (&[down], 3 * BEAT)]);
+    let same = as_before.iter().zip(&moved).take_while(|(a, b)| a == b);
+    let same = same.count();
+    assert!((BEAT..BEAT + 100).contains(&same), "{same}");
 }

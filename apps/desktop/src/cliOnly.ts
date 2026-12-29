@@ -11,6 +11,9 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** ドラムのパッド。 */
 const PADS = "ドラムのパッドの画面は、まだない (GitHub の issue 47)。音も、まだ出ない";
 
+/** シーンの並び。 */
+const SCENES = "シーンを並べ替える・消す・名前を変える画面は、まだない (GitHub の issue 369)";
+
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
   asset_remove: HOUSEKEEPING,
@@ -27,6 +30,11 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   pad_set_keys: PADS,
   pad_set_sample: PADS,
   pads_clear: PADS,
+  scene_duplicate: SCENES,
+  scene_insert: SCENES,
+  scene_move: SCENES,
+  scene_remove: SCENES,
+  scene_rename: SCENES,
 };
 
 /**

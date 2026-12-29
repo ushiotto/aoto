@@ -86,6 +86,10 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
       // 音の中の場所は、見ていた音の中でだけ意味がある。
       return deviceThere(command, between) && (!isPlace(command.param) || sameSound(command, between));
     case "scene_launch":
+    case "scene_rename":
+    case "scene_remove":
+    case "scene_move":
+    case "scene_duplicate":
       return sceneThere(command, between);
     case "clip_set":
     case "clip_clear":
@@ -121,6 +125,7 @@ function holds(command: Exclude<SentCommand, ApartCommand | RackCommand | SongCo
     case "return_add":
     case "group_add":
     case "scene_add":
+    case "scene_insert":
     case "tempo_set":
     case "time_signature_set":
     case "loop_set":
