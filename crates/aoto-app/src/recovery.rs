@@ -309,6 +309,17 @@ impl Recovery {
         Ok(())
     }
 
+    /// いまの文書 `document` の記録を、`session` から始め直す。いま書いている記録には、もう足さない: その出どころ (文書の場所) は
+    /// 古いかもしれず、置き換えたあとで失敗したなら、フォルダにないファイルかもしれない。
+    ///
+    /// 書けなければ、守りが弱まったと知らせ、次の編集が記録を作り直す。それまでは、ディスクに前の記録が残っていれば、そこまでを取り戻せる。
+    pub(crate) fn restart(&mut self, document: DocumentId, origin: &Origin, session: &Session) {
+        self.journal = None;
+        if let Err(problem) = self.start(document, origin, session) {
+            self.fault = Some(problem);
+        }
+    }
+
     /// 文書 `document` で通った編集 `entries` を、順に書き留める。`session` は、そのすべてのあとの状態。
     ///
     /// 記録がまだなければ (保存してから最初の編集)、`session` から始める。あれば、編集 1 つに 1 行足す。
