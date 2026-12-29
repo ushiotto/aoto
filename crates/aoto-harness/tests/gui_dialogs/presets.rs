@@ -60,6 +60,7 @@ impl Shelf {
             name: name.to_owned(),
             track: TRACK.into(),
             device: device.map(Into::into),
+            rack: None,
             overwrite: None,
             expected: expecting(&self.app.view()),
         };
@@ -139,6 +140,7 @@ impl Shelf {
             replaces: device.map(|at| track.devices[at - 1].id.into()),
             expected: expecting(&view),
             chain: None,
+            replaces_rack: None,
         }
     }
 

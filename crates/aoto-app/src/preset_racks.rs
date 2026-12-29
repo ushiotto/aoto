@@ -1,9 +1,17 @@
 //! プリセットのラックを、いつもの編集で組み立てる ([`crate::presets`] の「当てるのは、いつもの編集」)。
 //!
 //! デバイスを前から挿していき、ラックの最初の 1 つが入ったところで、それだけをくくってチェーンをそろえる。残りは、行き先の
-//! チェーンを名指しして挿す。前のラックはもう抜けているので、ラックもチェーンも番号で指せる。
+//! チェーンを名指しして挿す。プリセットより前にあるデバイスとラックの数 ([`Base`]) は、組み立てるあいだ変わらないので、ラックもチェーンも
+//! 番号で指せる。
 
 use aoto_core::{ChainPlace, Command, HostRef, RackChainRef, RackLane, RackPlan, RackRef};
+
+/// プリセットの前に、もうあるものの数。プリセットの中の番号に足すと、チェーンの中の番号になる。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Base {
+    pub(crate) devices: usize,
+    pub(crate) racks: usize,
+}
 
 /// 並びの中の 1 つが入るところ。
 #[derive(Clone, Copy)]
@@ -15,9 +23,9 @@ pub(crate) struct Seat<'a> {
     first: bool,
 }
 
-/// 位置 `position` のデバイスの入るところ。ラックの外なら `None`。
-pub(crate) fn seat(racks: &[RackPlan], position: usize) -> Option<Seat<'_>> {
-    (1..).zip(racks).find_map(|(rack, plan)| {
+/// プリセットの中の `position` のデバイスの入るところ。ラックの外なら `None`。
+pub(crate) fn seat(racks: &[RackPlan], base: Base, position: usize) -> Option<Seat<'_>> {
+    (base.racks + 1..).zip(racks).find_map(|(rack, plan)| {
         let mut chains = (1_usize..).zip(&plan.chains);
         let (chain, _) = chains.find(|(_, own)| own.devices.contains(&position))?;
         let mut devices = plan.chains.iter().flat_map(|own| &own.devices);

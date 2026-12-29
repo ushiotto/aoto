@@ -21,8 +21,8 @@ use aoto_file::library::LibraryError;
 use aoto_file::removal::Permit;
 use aoto_file::{AssetError, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
-    Expected, FailureKind, JobKind, PresetDone, PresetEntry, PresetHost, PresetSeen, PresetState,
-    Request, View,
+    Expected, FailureKind, JobKind, PresetDone, PresetEntry, PresetHost, PresetKind, PresetSeen,
+    PresetState, Request, View,
 };
 
 const ANY: Expected = Expected::NOTHING;
@@ -124,6 +124,7 @@ fn load_at(
         replaces: replaces.map(Into::into),
         expected: ANY,
         chain: None,
+        replaces_rack: None,
     }
 }
 
@@ -217,11 +218,11 @@ fn the_library_requests_leave_the_project_alone() {
         .collect();
     assert_eq!(
         own.iter()
-            .map(|it| (it.name.as_str(), it.chain, it.state))
+            .map(|it| (it.name.as_str(), it.kind, it.state))
             .collect::<Vec<_>>(),
         [
-            ("One", true, PresetState::Ready),
-            ("Three", false, PresetState::Ready)
+            ("One", Some(PresetKind::Chain), PresetState::Ready),
+            ("Three", Some(PresetKind::Device), PresetState::Ready)
         ]
     );
     assert_eq!(own[0].devices, kinds(&project(&app).tracks[0].devices));

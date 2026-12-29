@@ -72,6 +72,7 @@ fn load(name: &str, track: HostRef) -> Request {
         replaces: None,
         expected: Expected::NOTHING,
         chain: None,
+        replaces_rack: None,
     }
 }
 

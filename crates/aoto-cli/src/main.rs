@@ -168,7 +168,7 @@ enum TakeAction {
 /// プリセット (利用者のライブラリ)。別の型なのは、[`TakeAction`] と同じ理由。
 #[derive(Debug, PartialEq, Subcommand)]
 enum PresetAction {
-    /// トラック・リターン・グループ・マスターのチェーン (--device があれば、そのデバイス 1 つ) を、プリセットとしてライブラリに保存する。
+    /// トラック・リターン・グループ・マスターのチェーン (--device があれば、そのデバイス 1 つ、--rack があれば、そのラック 1 つ) を、プリセットとしてライブラリに保存する。
     /// プロジェクトは変わらない。サンプラーの音も、ライブラリに写す。コンプレッサーの鍵 (ほかのトラック) は入らず、入れなかったことを
     /// "presets" の "done" の `key_left_out` で言う。チェーンには、ラックと、そのデバイスを動かす LFO も入る (ラックのあるものは、
     /// 前の aoto では読めない)。入れなかった先 (音量・パン・センド。
@@ -181,17 +181,21 @@ enum PresetAction {
         /// チェーンの中のデバイス (番号か id:<n>)
         #[arg(long, value_name = "DEVICE")]
         device: Option<DeviceRef>,
+        /// チェーンの中のラック (番号か id:<n>)。そのラックだけを、チェーン・デバイス・マクロと、中を動かす LFO ごと保存する
+        #[arg(long, value_name = "RACK", conflicts_with = "device")]
+        rack: Option<RackRef>,
         /// 同じ名前の、このしるし (preset-list の "seen") のプリセットを置き換える。もう別のものに替わっていれば、断る
         #[arg(long, value_name = "SEEN")]
         overwrite: Option<PresetSeen>,
     },
     /// ライブラリのプリセットと、aoto に入っているプリセット (factory: で始まる) を "presets" に並べる: 名前、使えるか ("state")、
-    /// 入っているデバイスと、ラックの数 ("racks")。壊れたもの・新しい aoto のものも、そういうものとして並ぶ。音は、あるかと長さだけを見る ("`sound_checked`" が
+    /// 何のプリセットか ("kind": device・chain・rack)、入っているデバイスと、ラックの数 ("racks")。壊れたもの・新しい aoto のものも、そういうものとして並ぶ。音は、あるかと長さだけを見る ("`sound_checked`" が
     /// "length"): "ready" でも、中身が壊れていれば、当てるときに断る。--live なら、当てたときに読んで分かったこと
     /// ("content" は終わりまで、"header" はヘッダーが使えず、そこまで) を、音のファイルが変わるまで覚えている
     PresetList,
     /// プリセットを当てる (Undo 1 回で戻る)。チェーンのプリセットは、チェーンをラックごと置き換える (音源のあるものは、
     /// 音源のあるトラックにだけ)。
+    /// ラックのプリセットは、いつも 1 つのラックとして、チェーンの末尾 (か --position) に入る。
     /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当てと、
     /// そのデバイスを動かすクリップのエンベロープは、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)。
     /// LFO がそのデバイスを動かすのもやめ (数は `lfo_targets_removed`)、チェーンのプリセットなら、それで先のなくなった LFO を消して、
@@ -201,12 +205,15 @@ enum PresetAction {
         name: String,
         /// トラック (番号か id:<n>) か master
         track: HostRef,
-        /// デバイスのプリセットを挿す位置 (1 始まり)
+        /// デバイスかラックのプリセットを挿す位置 (1 始まり)
         #[arg(long, value_name = "N")]
         position: Option<usize>,
         /// デバイスのプリセットと入れ替えるデバイス (番号か id:<n>)
         #[arg(long, value_name = "DEVICE")]
         replaces: Option<DeviceRef>,
+        /// ラックのプリセットと入れ替えるラック (番号か id:<n>)。省けば、ラックは 1 つ増える
+        #[arg(long, value_name = "RACK", conflicts_with = "replaces")]
+        replaces_rack: Option<RackRef>,
         /// デバイスのプリセットを挿す、ラックのチェーン (`1.2`、`id:30.id:31`)。--position を省くと、そのチェーンの末尾。`none` は、ラックの外
         #[arg(long, value_name = "RACK.CHAIN")]
         chain: Option<ChainPlace>,
@@ -895,11 +902,13 @@ impl PresetAction {
                 name,
                 track,
                 device,
+                rack,
                 overwrite,
             } => Request::PresetSave {
                 name: name.clone(),
                 track: *track,
                 device: *device,
+                rack: *rack,
                 overwrite: overwrite.clone(),
                 expected,
             },
@@ -909,12 +918,14 @@ impl PresetAction {
                 track,
                 position,
                 replaces,
+                replaces_rack,
                 chain,
             } => Request::PresetLoad {
                 name: name.clone(),
                 track: *track,
                 position: *position,
                 replaces: *replaces,
+                replaces_rack: *replaces_rack,
                 chain: *chain,
                 expected,
             },

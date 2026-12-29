@@ -336,12 +336,16 @@ fn arguments(request: &Request) -> Vec<String> {
             name,
             track,
             device,
+            rack,
             overwrite,
             expected,
         } => {
             let mut rest = vec!["preset-save".to_owned()];
             if let Some(device) = device {
                 rest.extend(["--device".to_owned(), device.to_string()]);
+            }
+            if let Some(rack) = rack {
+                rest.extend(["--rack".to_owned(), rack.to_string()]);
             }
             if let Some(seen) = overwrite {
                 rest.extend(["--overwrite".to_owned(), seen.to_string()]);
@@ -355,6 +359,7 @@ fn arguments(request: &Request) -> Vec<String> {
             track,
             position,
             replaces,
+            replaces_rack,
             chain,
             expected,
         } => {
@@ -364,6 +369,9 @@ fn arguments(request: &Request) -> Vec<String> {
             }
             if let Some(device) = replaces {
                 rest.extend(["--replaces".to_owned(), device.to_string()]);
+            }
+            if let Some(rack) = replaces_rack {
+                rest.extend(["--replaces-rack".to_owned(), rack.to_string()]);
             }
             rest.extend(placed(chain.as_ref()));
             rest.extend(["--".to_owned(), name.clone(), track.to_string()]);
@@ -4060,6 +4068,7 @@ fn preset_load(name: &str, track: HostRef, position: Option<usize>) -> Request {
         replaces: None,
         expected: Expected::NOTHING,
         chain: None,
+        replaces_rack: None,
     }
 }
 

@@ -67,6 +67,7 @@ fn load(name: &str, track: impl Into<HostRef>) -> Request {
         replaces: None,
         chain: None,
         expected: Expected::NOTHING,
+        replaces_rack: None,
     }
 }
 
