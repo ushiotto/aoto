@@ -1,18 +1,19 @@
-import { launchScene } from "../logic/trackCommands";
 import type { MeterFeed } from "../hooks/useMeters";
+import type { Way } from "../hooks/useOnWay";
+import { useSceneWork } from "../hooks/useSceneWork";
+import type { SceneOrder } from "../logic/sceneDrag";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
 import type { HostId, StripFold } from "../logic/session";
-import { mapScene } from "../logic/mapTargets";
-import { sceneToSong, whyNotPut } from "../logic/songPut";
 import { MasterStrip } from "./MasterStrip";
-import { OpButton } from "./OpButton";
-import { WhyButton } from "./WhyButton";
+import { SceneRow } from "./SceneRow";
 
 interface Props {
   /** トラックの見出しの下に、音の行き先の行があるか (同じ高さを空けて、行をそろえる)。 */
   routed: boolean;
   view: View;
+  /** 描いているシーンの並び。 */
+  way: Way<SceneOrder>;
   meters: MeterFeed;
   fold: StripFold;
   /** マスターのデバイスチェーンの欄が開いているか。 */
@@ -21,40 +22,17 @@ interface Props {
   showChain: (host: HostId | null) => void;
 }
 
-/** 右端の列: シーンをまとめて再生するボタンと、マスター。 */
-export function SceneColumn({ routed, view, meters, fold, chained, run, showChain }: Props) {
+/** 右端の列: シーンの行と、マスター。 */
+export function SceneColumn({ routed, view, way, meters, fold, chained, run, showChain }: Props) {
+  const { project } = view;
+  const work = useSceneWork(project, way, run);
   return (
     <section className="column scenes">
       <div className="head plain">Scenes</div>
       {routed && <div className="route plain">Out / Sends</div>}
-      <div className="slots">
-        {view.project.scenes.map((scene, si) => (
-          <div className="scene-row" key={scene.id}>
-            <OpButton
-              operation="scene_launch"
-              {...mapScene(scene.id)}
-              className="scene"
-              title={scene.name}
-              onClick={() => {
-                run(launchScene(scene));
-              }}
-            >
-              <span className="fit">{scene.name}</span>
-              <span className="dim">{si + 1}</span>
-            </OpButton>
-            <WhyButton
-              operation="scene_to_song"
-              className="scene-put"
-              aria-label={`曲の終わりに ${scene.name} を置く`}
-              title={`${scene.name} のクリップを、曲の終わりに置く (鳴らさない)`}
-              why={whyNotPut(view.project, scene)}
-              onClick={() => {
-                run(sceneToSong(scene));
-              }}
-            >
-              +曲
-            </WhyButton>
-          </div>
+      <div ref={work.root} className="slots">
+        {project.scenes.map((scene, si) => (
+          <SceneRow key={scene.id} project={project} scene={scene} number={si + 1} work={work} run={run} />
         ))}
       </div>
       <MasterStrip

@@ -84,10 +84,19 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のミュート` | クリック | `track_set_mute` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn | button | `<scene> 1` | クリック | `scene_launch` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › WhyButton | button | `曲の終わりに <scene> を置く` | クリック | `arrange_scene` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn | button | `<scene> 2` | クリック | `scene_launch` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › WhyButton | button | `曲の終わりに <scene> を置く` | クリック (いまは押せない) | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | ダブルクリックして入力、Enter | `scene_rename` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | Enter か F2 を押して入力、Enter | `scene_rename` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | ダブルクリックして入力、Escape | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | 上下にドラッグ | `scene_move` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `<scene>` | クリック | `scene_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons › WhyButton | button | `曲の終わりに <scene> を置く` | クリック | `arrange_scene` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `シーン <scene> を消す` | クリックして Yes | `scene_remove` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `シーン <scene> を消す` | クリックして No | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 2 <scene> の名前を変える・動かす` | ダブルクリックして入力、Enter | `scene_rename` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 2 <scene> の名前を変える・動かす` | Enter か F2 を押して入力、Enter | `scene_rename` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 2 <scene> の名前を変える・動かす` | ダブルクリックして入力、Escape | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 2 <scene> の名前を変える・動かす` | 上下にドラッグ | `scene_move` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons › WhyButton | button | `曲の終わりに <scene> を置く` | クリック (いまは押せない) | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
@@ -153,6 +162,12 @@
 | (ウィンドウ全体) | (キー) | `⌘D` | セッションにフォーカスを置いて押す | `clip_duplicate` |
 | (ウィンドウ全体) | (キー) | `⇧⌘D` | セッションにフォーカスを置いて押す | `arrange_add` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↓` | シーンの番号にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↑` | シーンの番号にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘↑ / ⌘↓` | シーンの番号にフォーカスを置いて押す | `scene_move` |
+| (ウィンドウ全体) | (キー) | `⌘D` | シーンの番号にフォーカスを置いて押す | `scene_duplicate` |
+| (ウィンドウ全体) | (キー) | `⇧⌘M` | シーンの番号にフォーカスを置いて押す | `scene_insert` |
+| (ウィンドウ全体) | (キー) | `⌫ / ⌦` | シーンの番号にフォーカスを置いて押し、Yes | `scene_remove` |
 | (ウィンドウ全体) | (キー) | `⌘1` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘2` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |

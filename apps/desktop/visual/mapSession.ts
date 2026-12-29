@@ -5,7 +5,7 @@ import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
 import { keyRows, SHORTCUTS, type Act, type Gesture } from "./mapKeys";
-import { carryGestures } from "./mapCarry";
+import { carryGestures, headGestures } from "./mapHeads";
 import { centerOf, drag, gridRows, NOTE } from "./mapNotes";
 import { SLICE, type Survey } from "./mapParts";
 import type { Script } from "./stage";
@@ -75,8 +75,8 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
     return [{ gesture: "クリック (いまは押せない)", act: () => element.click({ force: true }) }];
   const click = { gesture: "クリック", act: () => element.click() };
   const classes = await element.evaluate((node) => Array.from(node.classList));
-  if (classes.includes("track-name")) return renameGestures(element);
-  if (classes.includes("track-remove")) return removeGestures(element);
+  const head = headGestures(classes, element);
+  if (head !== null) return head;
   // 空のスロット: 1 度押すと止めるだけで、ダブルクリックで作る。
   if (classes.includes("empty")) return [click, { gesture: "ダブルクリック", act: () => element.dblclick() }];
   if (classes.includes("clip")) return [click, ...carryGestures(element)];
@@ -86,38 +86,6 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
     { gesture: "ダブルクリック", act: () => element.dblclick() },
     { gesture: "ドラッグ", act: drag(center, 100, 0) },
     { gesture: "右端をドラッグ", act: drag({ x: center.right - 2, y: center.y }, 100, 0) },
-  ];
-}
-
-/** 名前の入力欄を `start` で開き、入力して、`end` のキーで終える。 */
-const type =
-  (start: Act, end: string): Act =>
-  async (page) => {
-    await start(page);
-    await page.getByRole("textbox", { name: /の新しい名前$/u }).fill("renamed");
-    await page.keyboard.press(end);
-  };
-
-/** トラックの名前: その場で入力欄に替わる。Enter で確定、Escape でやめる。 */
-function renameGestures(name: Locator): Gesture[] {
-  return [
-    { gesture: "ダブルクリックして入力、Enter", act: type(() => name.dblclick(), "Enter") },
-    { gesture: "Enter か F2 を押して入力、Enter", act: type(() => name.press("F2"), "Enter") },
-    { gesture: "ダブルクリックして入力、Escape", act: type(() => name.dblclick(), "Escape") },
-  ];
-}
-
-/** トラックを消すボタン: 見出しがその場で確認 (Yes / No) に替わる。 */
-function removeGestures(remove: Locator): Gesture[] {
-  const answer =
-    (choice: string): Act =>
-    async (page) => {
-      await remove.click();
-      await page.getByRole("alertdialog").getByRole("button", { name: choice, exact: true }).click();
-    };
-  return [
-    { gesture: "クリックして Yes", act: answer("Yes") },
-    { gesture: "クリックして No", act: answer("No") },
   ];
 }
 
