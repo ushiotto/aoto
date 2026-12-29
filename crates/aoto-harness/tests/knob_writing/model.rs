@@ -11,6 +11,15 @@ const HANDS: [&str; 3] = ["mouse", "midi", "key"];
 enum Step {
     /// ブロックの数と、何ブロックごとに見回るか。
     Play(u64, u64),
+    /// 次の境目の、何ブロックか手前まで。何ブロックごとに報告を読むか。そこで触って、見ないで何ブロックか鳴らし、音が途切れる (ms)。
+    /// 境目をちょうど読んだすぐあとに途切れるのは、でたらめに鳴らすだけでは、まず起きない (#330)。
+    Turn {
+        short: u64,
+        looks: u64,
+        value: i8,
+        unseen: u64,
+        stall: u64,
+    },
     /// 音が途切れる (ms)。小さいものは、時計の進み方の違い。
     Stall(u64),
     /// 手、つまみ (2 なら両方)、掴んでいるか、動き (どれだけ前に、どの値か)。
@@ -48,7 +57,9 @@ fn step() -> impl Strategy<Value = Step> {
     let looks = prop_oneof![3 => 1_u64..6, 1 => 6_u64..200];
     prop_oneof![
         10 => (1_u64..40, looks.clone()).prop_map(|(own, looks)| Step::Play(own, looks)),
-        2 => (60_u64..120, looks).prop_map(|(own, looks)| Step::Play(own, looks)),
+        2 => (60_u64..120, looks.clone()).prop_map(|(own, looks)| Step::Play(own, looks)),
+        4 => (0_u64..3, looks, -10_i8..=10, 0_u64..3, prop_oneof![Just(0_u64), 60_u64..400])
+            .prop_map(|(short, looks, value, unseen, stall)| Step::Turn { short, looks, value, unseen, stall }),
         1 => prop_oneof![1_u64..5, 60_u64..400].prop_map(Step::Stall),
         14 => (0_usize..3, 0_usize..3, any::<bool>(), moves)
             .prop_map(|(hand, knob, held, moves)| Step::Touch(hand, knob, held, moves)),
@@ -281,6 +292,30 @@ fn play(rig: &mut Rig, model: &mut Model, blocks: u64, looks: u64) -> Result<(),
     Ok(())
 }
 
+/// 音が `ms` だけ途切れる。
+fn stall(rig: &mut Rig, model: &mut Model, ms: u64) {
+    if ms > 0 && model.may_stall(ms) {
+        rig.deck.0.lock().expect("stage").stalled += ms;
+        model.stall(ms);
+    }
+}
+
+/// 次に、起動や移動の起きうる境目 (4 拍ごと: 小節の頭で、シーン 1 のクリップの 2 周) まで、何ブロックか。
+fn to_turn(rig: &Rig) -> u64 {
+    const EVERY: f64 = 4.0;
+    let Some(own) = rig.sounded() else {
+        return 0;
+    };
+    let left = EVERY - own.elapsed.rem_euclid(EVERY);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "正で、数百まで"
+    )]
+    let blocks = (left / (own.pace * f64::from(10_u8)) + 1e-6) as u64;
+    blocks
+}
+
 /// つまみを動かさないコマンドと、変わるもの。
 fn plain(step: &Step, now: u64) -> Option<(Command, Option<Part>)> {
     let own = match step {
@@ -333,10 +368,28 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
             continue;
         }
         if let Step::Stall(ms) = step {
-            if model.may_stall(ms) {
-                rig.deck.0.lock().expect("stage").stalled += ms;
-                model.stall(ms);
+            stall(&mut rig, &mut model, ms);
+            continue;
+        }
+        if let Step::Turn {
+            short,
+            looks,
+            value,
+            unseen,
+            stall: ms,
+        } = step
+        {
+            let blocks = to_turn(&rig).saturating_sub(short);
+            play(&mut rig, &mut model, blocks, looks)?;
+            rig.app.tend_writing();
+            model.look(&rig);
+            model.check(&rig)?;
+            let now = rig.now();
+            if !model.is_unclear(&rig, now) {
+                touch(&mut rig, &mut model, (Some(0), &[0], true), &[(now, value)])?;
             }
+            (0..unseen).for_each(|_| rig.block());
+            stall(&mut rig, &mut model, ms);
             continue;
         }
         // どの依頼も、先に、いま何が鳴っているかを読む。
