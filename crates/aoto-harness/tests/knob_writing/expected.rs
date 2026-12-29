@@ -59,6 +59,8 @@ pub struct After {
 struct Step {
     id: u64,
     parts: BTreeMap<Part, After>,
+    /// この段が捨てた、やり直せる段。できたあと 1 度めに見るまで: 何も変わっていなければ、段はできず、捨ててもいない。
+    replaced: Option<Vec<Step>>,
 }
 
 /// 手 1 つの、先 1 つの、1 度。
@@ -449,8 +451,8 @@ impl Model {
         self.steps.push(Step {
             id: self.count,
             parts,
+            replaced: Some(std::mem::take(&mut self.undone)),
         });
-        self.undone.clear();
         self.gesture = None;
     }
 
@@ -464,6 +466,13 @@ impl Model {
     /// 編集 1 つ。同じ手が続けて同じつまみを動かしたなら、前の段にまとまる。
     pub fn edit(&mut self, parts: impl IntoIterator<Item = (Part, After)>, hand: Option<usize>) {
         let mut parts: BTreeMap<Part, After> = parts.into_iter().collect();
+        let same =
+            |own: &(&Part, &After)| own.1.exact.is_some() && own.1.exact == self.now(*own.0).exact;
+        if parts.iter().all(|own| same(&own)) {
+            self.gesture = self.gesture.filter(|own| Some(*own) == hand);
+            return;
+        }
+        let mut merged = false;
         if hand.is_some() && hand == self.gesture {
             let mut last = self
                 .steps
@@ -475,9 +484,14 @@ impl Model {
                 for (part, own) in last.parts {
                     parts.entry(part).or_insert(own);
                 }
+                merged = true;
             }
         }
         self.push(parts);
+        // はじめの値に戻っても、まとまった段は残る。
+        if let Some(last) = self.steps.last_mut().filter(|_| merged) {
+            last.replaced = None;
+        }
         self.gesture = hand;
     }
 
@@ -662,11 +676,28 @@ impl Model {
             let mut own = steps.filter_map(|own| own.parts.get_mut(&part));
             own.next().expect("a step changed it").exact = Some(found);
         }
+        self.settle();
         let writing = rig.app.playhead().playhead.writing;
         let hands = writing.map_or_default(|own| own.hands);
         let going = self.passes.iter().filter(|own| own.is_going(self.looked));
         prop_assert_eq!(hands.len(), going.count(), "{:?} {:?}", hands, self.passes);
         Ok(())
+    }
+
+    /// できたばかりの段から、変わらなかったものを外す。何も残らなければ、段はできていない。
+    fn settle(&mut self) {
+        let Some(mut last) = self.steps.pop() else {
+            return;
+        };
+        if let Some(replaced) = last.replaced.take() {
+            last.parts
+                .retain(|part, own| own.exact.is_none() || own.exact != self.now(*part).exact);
+            if last.parts.is_empty() {
+                self.undone = replaced;
+                return;
+            }
+        }
+        self.steps.push(last);
     }
 
     fn check_line(

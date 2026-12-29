@@ -210,9 +210,10 @@ proptest! {
             }
             if session.undo_depth() == SETUP + model.steps.len() && !drawn.is_empty() {
                 // 集めたつまみが、触る前の値に戻っていて、線も変わらなかった。段は残らず、あいだの段は、新しい位置になる。
-                match model.steps.last_mut() {
-                    Some(last) => last.0 = session.position(),
-                    None => prop_assert_eq!(session.position(), origin),
+                if let Some(last) = model.steps.last_mut() {
+                    last.0 = session.position();
+                } else {
+                    prop_assert_eq!(session.position(), origin);
                 }
                 model.check(&session)?;
                 continue;

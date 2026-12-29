@@ -689,6 +689,15 @@ impl Saved {
 
     /// 通った新しい編集 (Undo / Redo ではないもの) のあと。`was` は実行する前。
     fn after_an_edit(&mut self, was: &Session, now: &Session) {
+        // 何も変えない編集は、履歴のどこも変えない。
+        if now.position() == was.position() {
+            assert_eq!(now.project(), was.project());
+            assert_eq!(
+                (now.undo_depth(), now.redo_depth()),
+                (was.undo_depth(), was.redo_depth())
+            );
+            return;
+        }
         // 新しい編集は、いまの位置より先 (Redo の側) を捨てる。ジェスチャーの続きは、いまの位置の状態を書き換える。
         let merged = now.undo_depth() == was.undo_depth();
         if self
@@ -1891,7 +1900,8 @@ proptest! {
                             if !matches!(command, Command::Undo | Command::Redo) {
                                 saved.after_an_edit(was, session);
                             }
-                            journalled = true;
+                            // 何も変えない編集は、保存したままの文書の記録を始めない。
+                            journalled |= document.dirty() || session.position() != was.position();
                         }
                         CommandClass::Runtime => {
                             prop_assert_eq!(document.dirty(), before.dirty(), "{:?}", command);
@@ -1912,7 +1922,8 @@ proptest! {
                     prop_assert!(!commands.is_empty());
                     prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
                     prop_assert!(session.undo_depth() <= was.undo_depth() + 1);
-                    prop_assert_eq!(session.redo_depth(), 0);
+                    let changed = session.project() != was.project();
+                    prop_assert_eq!(session.redo_depth(), if changed { 0 } else { was.redo_depth() });
                     // 同じコマンドを 1 つずつ実行したのと同じプロジェクトになる。
                     let mut one_by_one = was.clone();
                     for command in commands {
@@ -1920,7 +1931,7 @@ proptest! {
                     }
                     prop_assert_eq!(session.project(), one_by_one.project());
                     saved.after_an_edit(was, session);
-                    journalled = true;
+                    journalled |= document.dirty() || changed;
                 }
                 Request::New { .. } => {
                     prop_assert_eq!(session, &Session::default());

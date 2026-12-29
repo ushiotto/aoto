@@ -47,6 +47,11 @@ fn grown(start: &Session, batch: &[Command]) -> usize {
     let mut read = decode(&text).expect("open");
     validate(&read).expect("valid");
     assert_eq!(read, session);
+    if session.project() == start.project() {
+        // 何も変わらなければ、段もできない。
+        assert_eq!(read.undo_depth(), start.undo_depth());
+        return text.len() - encode(start).expect("encode").len();
+    }
     read.dispatch(&Command::Undo).expect("undo");
     assert_eq!(read.project(), start.project());
     read.dispatch(&Command::Redo).expect("redo");
