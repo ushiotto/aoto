@@ -7,7 +7,24 @@ const SOUND = { click: false, sample_rate: 48000, format: "f32" } as const;
 
 /** 書き出し。 */
 const EXPORTS: Request[] = [
-  { op: "export", order: { out: "/Volumes/Mixes/a b.wav", what: { type: "song", tail: 2.5 }, ...SOUND } },
+  {
+    op: "export",
+    order: {
+      out: "/Volumes/Mixes/a b.wav",
+      what: { type: "song", from: 16, to: { bar: 9, beat: 1, tick: 0 } },
+      tail: { type: "seconds", seconds: 2.5 },
+      ...SOUND,
+    },
+  },
+  {
+    op: "export",
+    order: {
+      out: "/Volumes/Mixes/song.wav",
+      what: { type: "song" },
+      tail: { type: "silent", limit: 60 },
+      ...SOUND,
+    },
+  },
   { op: "export", order: { out: "/Volumes/Mixes/-now.wav", what: { type: "playing", bars: 4 }, ...SOUND } },
   {
     op: "export",

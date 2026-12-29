@@ -1132,6 +1132,26 @@ impl RenderPlan {
         self
     }
 
+    /// 続きの計画 (印は新しくなる): すべてのトラックを、当てたフレームで止める (`track-stop-now` と同じ)。曲の時計は進み続け、
+    /// メトロノームの次の拍は鳴らない。ほかは何も変わらない。
+    pub(crate) fn stopping(&self) -> Self {
+        let mut own = self.clone();
+        own.stamp = Stamp::next();
+        own.transport.click = false;
+        own.launches = self.launches.saturating_add(1);
+        for track in &mut own.tracks {
+            track.launches.push(PlannedLaunch {
+                launch: own.launches,
+                deed: Deed::Stop,
+                quantize: LaunchQuantize::None,
+                seeks: own.transport.seeks,
+                pressed: None,
+                moved: None,
+            });
+        }
+        own
+    }
+
     pub(crate) const fn master_db(&self) -> f32 {
         self.master_db
     }

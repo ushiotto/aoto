@@ -5,8 +5,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ChainPart, Command, DeviceKind, Filter, Generation, LaunchQuantize, MixParam, ParamId,
-    ParamValue, Session, SongPosition,
+    ChainPart, Command, DelaySync, DeviceKind, Filter, Generation, HostRef, LaunchQuantize,
+    MixParam, ParamId, ParamValue, Session, SongPosition, MAX_GROUP_DEPTH, MAX_RETURNS,
 };
 use aoto_engine::chain::{TailBound, INAUDIBLE};
 use aoto_engine::plan::RenderPlan;
@@ -990,4 +990,92 @@ proptest! {
         let (again, fresh) = (heard(&before), heard(&never));
         prop_assert!(again == fresh, "{:e} / {:e}", peak(&again), peak(&fresh));
     }
+}
+
+// ---- 道の全体 (#131) ----
+
+/// いちばん長い道: トラック → グループ 8 段 → リターン 12 本 → マスター。どの段にも、鳴りやまないディレイが 1 つある。
+/// 前の段が鳴り終わるまで、次の段の余韻は始まらない。
+fn the_longest_path() -> (Session, usize) {
+    let own = |track: HostRef, position: usize| {
+        let set = move |param, value: ParamValue| Command::DeviceSetParam {
+            track,
+            device: position.into(),
+            param,
+            value,
+        };
+        [
+            Command::DeviceInsert {
+                track,
+                position,
+                kind: DeviceKind::Delay,
+                chain: None,
+            },
+            set(ParamId::DelaySync, DelaySync::Free.into()),
+            set(ParamId::DelayTimeMs, 5.0.into()),
+            set(ParamId::DelayFeedback, 1.2.into()),
+        ]
+    };
+    let name = || "Bus".to_owned();
+    let buses = MAX_GROUP_DEPTH + MAX_RETURNS;
+    let mut commands: Vec<Command> = (0..MAX_GROUP_DEPTH)
+        .map(|_| Command::GroupAdd { name: name() })
+        .chain((0..MAX_RETURNS).map(|_| Command::ReturnAdd { name: name() }))
+        .collect();
+    commands.extend(own(1.into(), 2));
+    for bus in 2..=buses + 1 {
+        commands.extend(own(bus.into(), 1));
+    }
+    // トラック 1 → グループ 2 → … → 9。いちばん外のグループ → リターン 10 → … → 21。
+    for track in 1..=MAX_GROUP_DEPTH {
+        commands.push(Command::TrackSetOutput {
+            track: track.into(),
+            group: Some((track + 1).into()),
+        });
+    }
+    for track in MAX_GROUP_DEPTH + 1..=buses {
+        commands.push(Command::SendSet {
+            track: track.into(),
+            to: (track + 1).into(),
+            level_db: 0.0,
+        });
+    }
+    commands.extend(own(HostRef::Master, 1));
+    (edited(&playing(&[]), &commands), buses + 2)
+}
+
+/// 止めてから、出力と仕事がどちらもちょうど 0 になるまでの上限は、段の数 × (上限 + 消す時間) と、発音の余韻。
+/// いちばん長い道 (22 段) では、本当にそこまでかかる。鳴り終わったあとは、何フレーム待っても 0。
+#[test]
+fn the_longest_path_ends_after_every_stage_has_had_its_limit() {
+    const SLOW: u32 = 8_000;
+    let bound = TailBound {
+        limit: 2_400,
+        fade: 80,
+    };
+    let (session, stages) = the_longest_path();
+    assert_eq!(stages, 22);
+    let mut player = Player::bounded(SLOW, bound);
+    let before = player.hear_both(&session, SLOW as usize / 2);
+    assert!(peak(&before) > 0.1, "前提: 鳴っている");
+    let stopped = edited(&session, &[stop_now()]);
+    // 発音の余韻 5 ms (40 フレーム)。
+    let each = (bound.limit + bound.fade) as usize;
+    let most = 40 + stages * each;
+    let plan = plan_at(&stopped, SLOW);
+    let mut end = None;
+    for frame in 0..(most + 2 * each) / 8 {
+        let mut out = [0.0f32; 16];
+        player.engine.render(&plan, &mut out);
+        let busy = player.engine.work().mixed_frames > 0 || out.iter().any(|x| *x != 0.0);
+        if busy {
+            end = Some((frame + 1) * 8);
+        }
+    }
+    let end = end.expect("a tail");
+    assert!(end <= most, "{end} フレーム。上限は {most}");
+    assert!(
+        end > most - each / 2,
+        "{end} フレーム: 道が、上限まで鳴っていない ({most})"
+    );
 }

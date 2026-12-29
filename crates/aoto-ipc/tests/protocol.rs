@@ -13,14 +13,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Command, GapReason, MappingId, MidiMessage, Session, TakeEnd, TakeGap, TakeSummary, TakeTurn,
+    Command, GapReason, MappingId, MidiMessage, Session, SongPosition, TakeEnd, TakeGap,
+    TakeSummary, TakeTurn,
 };
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
     AssetReport, AssetState, AssetStatus, AudioChange, AudioDevice, AudioEvent, AudioEventKind,
     AudioFailure, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus, AudioStream,
     BufferChoice, BufferRange, ChannelPair, DeviceChoice, DocumentId, EditCount, Envelope,
-    Expected, ExportClip, ExportFormat, ExportOrder, ExportReport, ExportWhat, Failure,
+    Expected, ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, Failure,
     FileIdentity, Greeting, HandGrip, HandMove, Hello, ImportTarget, Job, JobId, JobKind, JobState,
     LeftAsset, LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
     PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
@@ -989,7 +990,15 @@ fn samples() -> Vec<String> {
             },
             ExportFormat::I24,
         ),
-        export(ExportWhat::Song { tail: 0.5 }, ExportFormat::I16),
+        export(
+            ExportWhat::Song {
+                from: Some(SongPosition::Beats(0.5)),
+                to: Some(SongPosition::Beats(1.5)),
+            },
+            ExportFormat::I16,
+        ),
+        tailed(ExportTail::Seconds { seconds: 0.5 }),
+        tailed(ExportTail::Silent { limit: 0.5 }),
         Request::SoundPlay {
             path: "a".into(),
             seen: None,
@@ -1171,11 +1180,20 @@ fn bindings() -> Vec<String> {
     lines
 }
 
+fn tailed(tail: ExportTail) -> Request {
+    let mut request = export(ExportWhat::SONG, ExportFormat::I16);
+    if let Request::Export { order } = &mut request {
+        order.tail = tail;
+    }
+    request
+}
+
 fn export(what: ExportWhat, format: ExportFormat) -> Request {
     Request::Export {
         order: ExportOrder {
             out: "a".into(),
             what,
+            tail: ExportTail::NONE,
             click: true,
             seed: Some(1),
             sample_rate: 1,

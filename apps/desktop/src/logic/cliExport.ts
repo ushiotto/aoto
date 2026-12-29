@@ -1,5 +1,5 @@
 // 音の書き出しを、CLI の行にする (`aoto --live render`)。
-import type { ExportOrder, ExportWhat } from "../types";
+import type { ExportOrder, ExportTail, ExportWhat } from "../types";
 import { argument } from "./cliWords";
 
 /** 何を、どれだけ鳴らすか。 */
@@ -14,15 +14,32 @@ function whatWords(what: ExportWhat): string[] {
         ...(what.clips ?? []).flatMap((clip) => ["--clip", argument(clip.track), argument(clip.scene)]),
       ];
     case "song":
-      return ["--song", `--tail=${what.tail}`];
+      return [
+        "--song",
+        ...(what.from === undefined ? [] : [`--from=${argument(what.from)}`]),
+        ...(what.to === undefined ? [] : [`--to=${argument(what.to)}`]),
+      ];
     default:
       return what satisfies never;
+  }
+}
+
+/** 終わりのあとに足すもの。 */
+function tailWords(tail: ExportTail): string[] {
+  switch (tail.type) {
+    case "seconds":
+      return tail.seconds === 0 ? [] : [`--tail=${tail.seconds}`];
+    case "silent":
+      return ["--tail=silent", `--tail-limit=${tail.limit}`];
+    default:
+      return tail satisfies never;
   }
 }
 
 /** 書き出す先のほかの、注文の書き方。 */
 export const exportWords = (order: ExportOrder): string[] => [
   ...whatWords(order.what),
+  ...(order.tail === undefined ? [] : tailWords(order.tail)),
   ...(order.seed === undefined ? [] : [`--seed=${order.seed}`]),
   ...(order.click ? ["--click"] : []),
   `--sample-rate=${order.sample_rate}`,

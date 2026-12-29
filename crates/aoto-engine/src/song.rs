@@ -244,13 +244,29 @@ impl Spot {
     }
 }
 
+/// `project` の、最後の配置の終わり。配置がなければ `None`。
+#[must_use]
+pub fn song_end(project: &Project) -> Option<Beats> {
+    let ends = project.tracks.iter().flat_map(|track| &track.song);
+    ends.map(|own| own.end).max()
+}
+
+/// 書き出しの時計で、`beat` を含むフレーム。そこで始まるものは、このフレームから鳴る。
+#[must_use]
+pub fn frame_of(project: &Project, beat: Beats, sample_rate: u32) -> u64 {
+    clock(project, sample_rate).frame_at(beat).get()
+}
+
+fn clock(project: &Project, sample_rate: u32) -> Timeline {
+    let rate = aoto_core::SampleRate::clamped(sample_rate);
+    Timeline::new(rate, Bpm::clamped(project.tempo))
+}
+
 /// `project` の曲の長さ (フレーム)。拍 0 から、最後の配置の終わりまでで、端数は次のフレームへ切り上げる。配置がなければ `None`。
 #[must_use]
 pub fn song_frames(project: &Project, sample_rate: u32) -> Option<u64> {
-    let ends = project.tracks.iter().flat_map(|track| &track.song);
-    let end = ends.map(|own| own.end).max()?;
-    let rate = aoto_core::SampleRate::clamped(sample_rate);
-    let clock = Timeline::new(rate, Bpm::clamped(project.tempo));
+    let end = song_end(project)?;
+    let clock = clock(project, sample_rate);
     let frame = clock.frame_at(end);
     Some(frame.get() + u64::from(clock.beats_at(frame) < end))
 }
