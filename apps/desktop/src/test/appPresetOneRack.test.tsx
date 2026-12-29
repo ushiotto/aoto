@@ -93,17 +93,30 @@ test("the rack is saved by its own", async () => {
   ]);
 });
 
-test("a rack that changed elsewhere after it was seen is not replaced, whatever changed in it", async () => {
-  const mixed = songWith([FIRST, { ...SECOND, chains: SECOND.chains.map((own) => ({ ...own, gain_db: -3 })) }]);
-  const turned = songWith([FIRST, SECOND], TURNED);
+const MIXED = songWith([FIRST, { ...SECOND, chains: SECOND.chains.map((own) => ({ ...own, gain_db: -3 })) }]);
+
+test.each([
+  ["the mix of a chain", MIXED],
+  ["a device in it", songWith([FIRST, SECOND], TURNED)],
+])("a rack that changed elsewhere after it was seen is not replaced: %s", async (_what, project) => {
   await openRack(2);
-  for (const [at, project] of [mixed, turned].entries()) {
-    external({ project, revision: at + 1 }, { op: "show" }, false);
-    // oxlint-disable-next-line no-await-in-loop -- 1 つずつ、順に押す
-    await click("Push を当てる");
-    expect(loads()).toEqual([]);
-    expect(panel().getByRole("alert").textContent).toContain("ほかで変わりました");
-  }
+  external({ project, revision: 1 }, { op: "show" }, false);
+  await click("Push を当てる");
+  expect(loads()).toEqual([]);
+  expect(panel().getByRole("alert").textContent).toContain("ほかで変わりました");
+});
+
+test("what was done to a rack is not told in the panel of the chain, nor of another rack", async () => {
+  await openRack(2);
+  await click("Push を当てる");
+  expect(panel().getByRole("status").textContent).toContain("「Push」を当てました");
+  await click("プリセットの欄を閉じる");
+  await press("Bass のチェーンのプリセット");
+  expect(panel().queryByRole("status")).toBeNull();
+  await click("プリセットの欄を閉じる");
+  fireEvent.click(pre(1));
+  await settled();
+  expect(panel().queryByRole("status")).toBeNull();
 });
 
 test("a change in another rack does not stop it", async () => {
@@ -114,7 +127,7 @@ test("a change in another rack does not stop it", async () => {
   expect(loads()).toHaveLength(1);
 });
 
-test("the panel closes when its rack is gone, with the focus on the presets of the chain", async () => {
+test("the panel closes when its rack is gone", async () => {
   await openRack(2);
   await act(async () => {
     external({ project: songWith([FIRST]), revision: 1 }, { op: "dispatch", command: { type: "undo" } });
