@@ -107,7 +107,7 @@ fn a_failure_at_any_step_leaves_all_or_nothing() {
     let (_, fine, log) = run(Fault::None);
     fine.expect("no fault");
     let mut unnoted = 0;
-    for at in 0..log.len() {
+    for (at, op) in log.iter().enumerate() {
         for fault in [
             Fault::Fail { at, after: false },
             Fault::Fail { at, after: true },
@@ -117,7 +117,7 @@ fn a_failure_at_any_step_leaves_all_or_nothing() {
             // 作ったのに「作れなかった」と言う (操作のあとの失敗) と、自分のものだと分からない。
             let left = entries(&folder.dir);
             let is_lie = matches!(fault, Fault::Fail { after: true, .. })
-                && matches!(log[at], super::faults::Op::Make | super::faults::Op::Create);
+                && matches!(op, super::faults::Op::Make | super::faults::Op::Create);
             if is_lie {
                 assert!(!left.contains(&"stems".to_owned()), "{fault:?} {left:?}");
             } else {
@@ -225,5 +225,5 @@ fn a_folder_made_meanwhile_is_not_replaced() {
     std::fs::create_dir(&path).expect("theirs");
     assert!(matches!(own.finish(), Err(ExportError::Exists { .. })));
     assert_eq!(entries(&folder.dir), ["stems"]);
-    assert!(entries(&path).is_empty());
+    assert_eq!(entries(&path), [""; 0]);
 }

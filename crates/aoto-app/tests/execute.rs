@@ -1812,7 +1812,12 @@ proptest! {
                 Request::Export { order } => {
                     prop_assert_eq!(&document, &before);
                     prop_assert!(exported.is_some());
-                    std::fs::remove_file(&order.out).expect("the audio was written");
+                    let removed = if order.stems {
+                        std::fs::remove_dir_all(&order.out)
+                    } else {
+                        std::fs::remove_file(&order.out)
+                    };
+                    removed.expect("the audio was written");
                     prop_assert_eq!(workspace.files(), files);
                 }
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。

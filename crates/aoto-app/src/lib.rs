@@ -133,6 +133,7 @@ mod recovery;
 mod samples;
 mod searches;
 mod sounds;
+mod stems;
 pub mod surface;
 mod writing;
 

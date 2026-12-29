@@ -35,7 +35,7 @@ fn cut(session: &Session, play: Play, extent: Extent) -> (Vec<f32>, usize) {
         match piece {
             Piece::Passed(frames) => passed += frames,
             Piece::Heard(samples) => out.extend_from_slice(samples),
-            Piece::Stem { .. } => unreachable!("頼んでいない"),
+            Piece::Stem { .. } => panic!("頼んでいない"),
         }
         Ok::<_, std::convert::Infallible>(())
     };

@@ -600,6 +600,7 @@ fn an_export_runs_beside_the_other_jobs_and_is_waited_for_at_the_end() {
             seed: None,
             sample_rate: 8_000,
             format: ExportFormat::F32,
+            stems: false,
         },
     };
     handle(&bench.state, &bench.import()).expect("an import");
