@@ -4,7 +4,6 @@ import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import { isUndoable, performedText, progressText } from "../logic/performing";
 import { returnAll } from "../logic/songSource";
-import { UNDO } from "../logic/trackCommands";
 import type { SongRecording, View } from "../types";
 import { OpButton } from "./OpButton";
 
@@ -12,7 +11,7 @@ interface Props {
   view: View;
   /** 片づけた結果。 */
   putAway: readonly string[];
-  performing: Pick<Performing, "putAway" | "drop">;
+  performing: Pick<Performing, "putAway" | "drop" | "undo">;
   performed: PerformedFeed;
   run: (action: Action) => void;
 }
@@ -61,8 +60,7 @@ function Ended({ view, putAway, performing, run }: Props) {
           operation="undo"
           title="並べる前の曲に戻す"
           onClick={() => {
-            run(UNDO);
-            performing.putAway(result);
+            performing.undo(result);
           }}
         >
           取り消す

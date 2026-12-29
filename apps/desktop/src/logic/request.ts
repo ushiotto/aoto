@@ -83,6 +83,19 @@ export type PerformRequest = { expected_document: DocumentId } & (
 );
 
 /**
+ * 曲に並べた演奏だけを取り消す依頼。revision は、演奏が終わったときのもの: そのあとに誰かの (自分でも) 編集が 1 つでもあれば、アプリが断る。
+ * ふつうの Undo は、続けて押した自分の操作のあとの状態に送るので、待っていた操作のほうを取り消しうる。
+ */
+export type UndoPerformanceRequest = { op: "dispatch"; command: { type: "undo" } } & Required<Expected>;
+
+/** 文書 `document` の、revision `revision` で終わった演奏 (`SongRecorded`) を取り消す。 */
+export const undoPerformance = ({ document, revision }: Believed): UndoPerformanceRequest => ({
+  op: "dispatch",
+  command: { type: "undo" },
+  ...expecting({ document, revision }),
+});
+
+/**
  * ドラムのパッドを 1 度鳴らす依頼。何も変えない。文書を必ず書く: 送るまでに別の曲に替わっていたら、アプリが断る (パッドは ID で指すので、
  * 同じ文書の中で別のものを鳴らすことはない)。
  */
@@ -90,7 +103,13 @@ export type PadPlayRequest = Extract<Request, { op: "pad_play" }> & { expected_d
 
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
 export type AsideRequest =
-  OutsideRequest | LearnRequest | StopRequest | ListenRequest | PerformRequest | PadPlayRequest;
+  | OutsideRequest
+  | LearnRequest
+  | StopRequest
+  | ListenRequest
+  | PerformRequest
+  | UndoPerformanceRequest
+  | PadPlayRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る

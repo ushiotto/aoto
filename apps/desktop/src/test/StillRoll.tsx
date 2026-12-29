@@ -27,7 +27,7 @@ const takes: TakeActions = {
   putAway: nothing,
   list: null,
   problem: null,
-  performing: { start: nothing, stop: nothing, drop: nothing, putAway: nothing },
+  performing: { start: nothing, stop: nothing, drop: nothing, undo: nothing, putAway: nothing },
 };
 const grasp: Grasp = { drag: null, turn: nothing };
 

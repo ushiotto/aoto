@@ -3391,8 +3391,8 @@ body.mapping [data-map],
   background: var(--warn);
 }
 
-/* 狭い窓では、間を詰める: 設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts)。 */
-@media (width < 1100px) {
+/* 狭い窓では、間を詰める: いちばん混んでいても、設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts が、幅を変えて確かめる)。 */
+@media (width < 1200px) {
   .bar {
     gap: 6px;
   }
