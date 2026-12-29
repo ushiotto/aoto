@@ -57,7 +57,7 @@ use std::time::{Duration, Instant};
 use aoto_core::{
     AssetId, AssetRef, ChainPlace, Clip, ClipRef, Command, CommandClass, DeviceRef,
     DroppedEnvelope, DroppedMacroTarget, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView,
-    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
+    RackRef, RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
     TrackRef,
 };
 use serde::{Deserialize, Serialize};
@@ -84,8 +84,8 @@ pub use midi::{
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
-    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, SoundDepth, SoundUse,
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetKind, PresetMisfit, PresetReport,
+    PresetSeen, PresetState, SoundDepth, SoundUse,
 };
 pub use preview::{
     Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
@@ -447,7 +447,8 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
-    /// チェーン `track` (マスターも) を、プリセット `name` として利用者のライブラリに保存する。`device` があれば、そのデバイス 1 つだけ。
+    /// チェーン `track` (マスターも) を、プリセット `name` として利用者のライブラリに保存する。`device` があれば、そのデバイス 1 つだけ。`rack` があれば、
+    /// そのラック 1 つだけ: チェーン・デバイス・マクロと、中を動かす LFO。`device` と `rack` は、一緒には書けない。
     /// プロジェクトは変わらない。サンプラーの音も、ライブラリに写す。コンプレッサーの鍵 (ほかのトラック) は入らない
     /// ([`PresetDone::Saved`])。同じ名前があれば断る。
     ///
@@ -459,6 +460,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         device: Option<DeviceRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        rack: Option<RackRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         overwrite: Option<PresetSeen>,
@@ -474,6 +478,8 @@ pub enum Request {
     ///   (オーディオトラック・リターン・グループ・マスター) にだけ当てられる。
     /// - デバイスのプリセットは、`position` に挿す (省くと、そのデバイスを置ける部分の末尾)。`replaces` があれば、そのデバイスと入れ替える
     ///   (ラックの中のものなら、同じチェーンの同じ場所に入る)。`chain` があれば、そのラックのチェーンに挿す (`position` を省くと、末尾)。
+    /// - ラックのプリセットは、いつも 1 つのラックとして `position` に入る (省くと、チェーンの末尾)。`replaces_rack` があれば、そのラックと
+    ///   入れ替える。デバイスとは入れ替えられず、ほかのラックの中にも入らない。
     /// - 音源は、入れ替えずに設定だけを変える (ID も、割り当ても残る)。ほかのデバイスは新しい ID になり、抜けたデバイスへの
     ///   MIDI の割り当ては、`device_remove` と同じく一緒に外れる。
     PresetLoad {
@@ -485,6 +491,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         replaces: Option<DeviceRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        replaces_rack: Option<RackRef>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",

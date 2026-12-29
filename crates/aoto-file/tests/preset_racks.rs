@@ -167,7 +167,7 @@ fn racks_that_break_a_rule_are_refused_when_read() {
                 file["payload"]["kind"] = json!("device");
                 file["payload"]["devices"] = json!([file["payload"]["devices"][1]]);
             }),
-            "only a chain has racks",
+            "a device preset has no racks",
         ),
     ] {
         assert!(
@@ -210,4 +210,79 @@ fn the_largest_racks_leave_room_for_the_devices() {
         "{}",
         written.len()
     );
+}
+
+/// 見本の 1 つめのラックだけのもの。
+fn alone() -> Value {
+    let mut file: Value = serde_json::from_str(SAMPLE).expect("json");
+    let payload = &mut file["payload"];
+    payload["kind"] = json!("rack");
+    let devices = [1, 2].map(|at: usize| payload["devices"][at].clone());
+    payload["devices"] = json!(devices);
+    let mut rack = payload["racks"][0].clone();
+    rack["chains"][1]["devices"] = json!([1, 2]);
+    payload["racks"] = json!([rack]);
+    if let Some(fields) = payload.as_object_mut() {
+        fields.remove("lfos");
+    }
+    file
+}
+
+/// ラック 1 つのプリセットは、書いて読めば同じに戻る。版は、ラックのあるチェーンと同じ。
+#[test]
+fn a_preset_of_one_rack_comes_back() {
+    let preset = decode(&alone().to_string()).expect("open");
+    let Preset::Rack {
+        devices,
+        lfos,
+        rack,
+    } = &preset
+    else {
+        panic!("a rack");
+    };
+    assert_eq!((devices.len(), lfos.len()), (2, 0));
+    assert_eq!(rack.chains[1], lane("Dirt", -9.5, true, &[1, 2]));
+    let written = encode(&preset);
+    assert_eq!(decode(&written).expect("read back"), preset);
+    let written: Value = serde_json::from_str(&written).expect("json");
+    assert_eq!(written["payload"]["kind"], "rack");
+    assert_eq!(written["version"], 3);
+}
+
+/// ラックは、ちょうど 1 つ。中のデバイスは、どれもラックの中で、どれもエフェクト。
+#[test]
+fn a_preset_of_one_rack_holds_that_rack_and_nothing_else() {
+    let refused = |change: &dyn Fn(&mut Value)| {
+        let mut file = alone();
+        change(&mut file["payload"]);
+        let error = decode(&file.to_string()).expect_err("refused");
+        assert!(!matches!(error, PresetError::Newer(_)), "{error}");
+        error.to_string()
+    };
+    let one = "holds exactly one rack";
+    for (why, words) in [
+        (refused(&|own| own["racks"] = json!([])), one),
+        (
+            refused(&|own| {
+                own.as_object_mut().expect("fields").remove("racks");
+            }),
+            one,
+        ),
+        (
+            refused(&|own| own["racks"] = json!([own["racks"][0], own["racks"][0]])),
+            one,
+        ),
+        (
+            refused(&|own| own["racks"][0]["chains"][1]["devices"] = json!([1])),
+            "a device outside its rack",
+        ),
+        (
+            refused(&|own| {
+                own["devices"][0] = json!({"kind": "instrument", "bypassed": false, "params": {}});
+            }),
+            "only an effect can be in a rack",
+        ),
+    ] {
+        assert!(why.contains(words), "{why:?} does not say {words:?}");
+    }
 }

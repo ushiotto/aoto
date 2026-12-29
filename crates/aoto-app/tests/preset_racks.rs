@@ -54,6 +54,7 @@ fn save(name: &str, track: impl Into<HostRef>) -> Request {
         name: name.to_owned(),
         track: track.into(),
         device: None,
+        rack: None,
         overwrite: None,
         expected: Expected::NOTHING,
     }
@@ -67,6 +68,7 @@ fn load(name: &str, track: impl Into<HostRef>) -> Request {
         replaces: None,
         chain: None,
         expected: Expected::NOTHING,
+        replaces_rack: None,
     }
 }
 

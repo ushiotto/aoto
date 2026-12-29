@@ -6,7 +6,7 @@ const entry = (name: string, change: Partial<PresetEntry> = {}): PresetEntry => 
   name,
   seen: `${name}-1`,
   state: "ready",
-  chain: false,
+  kind: "device",
   devices: ["filter"],
   ...change,
 });

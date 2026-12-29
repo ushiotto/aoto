@@ -548,6 +548,7 @@ fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() 
         name: "Bass".to_owned(),
         track: 1.into(),
         device: None,
+        rack: None,
         overwrite: None,
         expected: Expected::NOTHING,
     };
@@ -556,6 +557,7 @@ fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() 
         track: 1.into(),
         position: None,
         replaces: None,
+        replaces_rack: None,
         expected: Expected::NOTHING,
         chain: None,
     };
