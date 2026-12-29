@@ -10,9 +10,9 @@ use aoto_core::{ParamValue, Revision};
 use proptest::prelude::*;
 
 use crate::{
-    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, HandGrip, HandMove,
-    ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request,
-    SlotRef, SoundQuery,
+    AudioChange, BufferChoice, ChannelPair, DeviceChoice, DocumentId, Expected, ExportClip,
+    ExportFormat, ExportOrder, ExportWhat, HandGrip, HandMove, ImportTarget, InputChange, JobId,
+    MidiInputs, OutlinePart, PreviewChange, RateChoice, Request, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -55,6 +55,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::Export { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
         | Request::SoundPlaySet { .. } => {}
@@ -546,6 +547,59 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     ]
 }
 
+/// 書き出し先の名前。プロジェクトの場所 (`paths`) とは別にする: 書き出しは、保存とは違って、そこにあるものを確かめずに置き換える。
+pub const EXPORT_OUT: &str = "mix.wav";
+
+/// 書き出しの注文。通るものは短い (テストのたびに鳴らすので)。
+pub fn export() -> impl Strategy<Value = Request> {
+    let bars = || prop::sample::select(vec![0.02, 0.1, 0.0, -1.0, 1.0e9]);
+    let clips = prop::collection::vec(
+        (1usize..4, 1usize..4).prop_map(|(track, scene)| ExportClip {
+            track: track.into(),
+            scene: scene.into(),
+        }),
+        0..3,
+    );
+    let launched = (prop::option::of(1usize..4), clips, bars());
+    let what = prop_oneof![
+        1 => bars().prop_map(|bars| ExportWhat::Playing { bars }),
+        // 何も指さない注文は、書けない (CLI は、何を鳴らすかを必ず聞く)。
+        3 => launched
+            .prop_filter("something to play", |(scene, clips, _)| scene.is_some() || !clips.is_empty())
+            .prop_map(|(scene, clips, bars)| ExportWhat::Launched {
+                scene: scene.map(Into::into),
+                clips,
+                bars,
+            }),
+        // 曲の長さは、置いてある配置で決まる。いちばん低いレートで、短く済ませる。
+        1 => prop::sample::select(vec![0.0, 0.25, -1.0]).prop_map(|tail| ExportWhat::Song { tail }),
+    ];
+    let format = prop::sample::select(vec![
+        ExportFormat::F32,
+        ExportFormat::I24,
+        ExportFormat::I16,
+    ]);
+    let rate = prop::sample::select(vec![8_000, 11_025, 1]);
+    (
+        what,
+        any::<bool>(),
+        prop::option::of(any::<u32>()),
+        rate,
+        format,
+    )
+        .prop_map(|(what, click, seed, sample_rate, format)| Request::Export {
+            order: ExportOrder {
+                out: EXPORT_OUT.into(),
+                // 曲は、フォローアクションで選ばない。
+                seed: seed.filter(|_| !matches!(what, ExportWhat::Song { .. })),
+                what,
+                click,
+                sample_rate,
+                format,
+            },
+        })
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
@@ -566,6 +620,7 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => assets(paths.clone()).boxed(),
         2 => audio().boxed(),
         1 => jobs().boxed(),
+        1 => export().boxed(),
         1 => recording().boxed(),
         1 => presets(paths.clone()).boxed(),
         1 => sounds(paths).boxed(),

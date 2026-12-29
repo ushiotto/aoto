@@ -100,6 +100,8 @@ pub enum JobKind {
     Scan,
     /// 見つけた音を読んで、波形の絵にする。ほかの仕事とも、音のフォルダの仕事とも並んで進む ([`View::read`])。
     Outline,
+    /// 音を書き出す。ほかのどの仕事とも並んで進む ([`View::export`])。
+    Export,
 }
 
 impl JobKind {
@@ -123,6 +125,7 @@ impl JobKind {
             Self::Sounds => "sounds",
             Self::Scan => "scan",
             Self::Outline => "outline",
+            Self::Export => "export",
         }
     }
 }
@@ -175,6 +178,10 @@ pub struct JobChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub read: Option<Job>,
+    /// 進んでいる書き出し。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub export: Option<Job>,
 }
 
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベント。`view` か `refusal` の、どちらか 1 つがある。

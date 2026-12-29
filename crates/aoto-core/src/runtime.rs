@@ -707,9 +707,30 @@ impl Runtime {
 
     /// いま `clip` をもう一度押せば取り下げになる起動: `clip` が待っているか、何も待たずに `clip` が鳴っている。
     ///
+    fn on_top(&self, track: TrackId, clip: ClipId) -> Option<u64> {
+        let (launch, on) = self.outcome(track)?;
+        (on == Some(clip)).then_some(launch)
+    }
+
+    /// いま鳴っているものと、待っているものだけにした再生の状態: このまま待てば、トラックごとに何が鳴るか。
+    ///
+    /// 書き出し (`aoto --live render`) が使う。依頼の並びだけを見る [`launch_of`](Self::launch_of) は、待っているうちに置き換えられた
+    /// 起動を、鳴っていたものと取り違える: 報告を受け取った再生の状態 ([`crate::Session::runtime_as_of`]) から作ること。
+    #[must_use]
+    pub fn outcomes(&self) -> Self {
+        let mut own = self.clone();
+        own.requests.retain(|entry| {
+            let outcome = self.outcome(entry.track);
+            outcome.is_some_and(|(launch, clip)| launch == entry.launch && clip.is_some())
+        });
+        own
+    }
+
+    /// `track` で、このまま待てば鳴るものの世代とクリップ (止まるか、曲に戻るなら、クリップは `None`)。何もなければ `None`。
+    ///
     /// 依頼を、エンジンと同じに、古い順に当てて決める。待っていたものは、あとの依頼に置き換えられたら、そのあとの依頼が
     /// 取り下げられても戻らない。鳴っているものは、あとの依頼が起きるまで鳴っている。
-    fn on_top(&self, track: TrackId, clip: ClipId) -> Option<u64> {
+    fn outcome(&self, track: TrackId) -> Option<(u64, Option<ClipId>)> {
         let sounding = self.sounding_on(track);
         // 鳴っているものと、待っているもの。それぞれ世代とクリップ (止めるか、曲に戻すなら `None`)。
         let mut playing = sounding.map(|own| (own.launch, Some(own.clip)));
@@ -741,8 +762,7 @@ impl Runtime {
                 LaunchAction::Cut => (playing, waiting) = (None, None),
             }
         }
-        let (launch, on) = waiting.or(playing)?;
-        (on == Some(clip)).then_some(launch)
+        waiting.or(playing)
     }
 
     /// `request` を、そのトラックの並びの最後に入れる。

@@ -467,6 +467,45 @@ fn pressing_a_queued_toggle_clip_again_withdraws_only_that_launch() {
     assert_eq!(phases(&s), [(one, SlotPhase::Stopping)]);
 }
 
+/// 待っているうちに置き換えられた起動は、置き換えたものが取り下げられても戻らない (#282)。もう鳴っていたのなら、鳴り続ける。
+/// 書き出すのは、このまま待てば鳴るもの。
+#[test]
+fn a_launch_replaced_while_it_waited_does_not_come_back() {
+    let mut s = rolling();
+    run(&mut s, toggle(1, 2));
+    let (id, one, two) = (track(&s, 1), clip(&s, 1, 1), clip(&s, 1, 2));
+    let heard = |s: &Session, report: &LaunchReport| {
+        let runtime = s.runtime_as_of(report).outcomes();
+        assert_eq!(
+            runtime.requests_of(id).len(),
+            runtime.clip_of(id).iter().count()
+        );
+        runtime.clip_of(id)
+    };
+    // まだ 1 つも当たっていないエンジンと、最初の起動がもう鳴っているエンジン。
+    let waiting = LaunchReport {
+        applied: 0,
+        lanes: Vec::new(),
+    };
+    let sounding = LaunchReport {
+        applied: 1,
+        lanes: vec![LaneReport {
+            song: None,
+            track: id,
+            active: Some(playing(1, ClipOrigin::SONG_START)),
+            queued: None,
+        }],
+    };
+    launch(&mut s, 1, 1);
+    assert_eq!(heard(&s, &waiting), Some(one));
+    launch(&mut s, 1, 2);
+    assert_eq!(heard(&s, &waiting), Some(two));
+    assert_eq!(heard(&s, &sounding), Some(two));
+    launch(&mut s, 1, 2);
+    assert_eq!(heard(&s, &waiting), None);
+    assert_eq!(heard(&s, &sounding), Some(one));
+}
+
 /// 曲が止まっているあいだは、鳴っていた toggle のクリップを押しても、始まる (止める依頼にならない)。
 #[test]
 fn a_toggle_clip_pressed_while_the_song_is_stopped_starts() {
