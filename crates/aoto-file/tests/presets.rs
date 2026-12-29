@@ -294,7 +294,7 @@ fn a_parameter_the_file_does_not_name_gets_its_default() {
 fn what_a_newer_aoto_wrote_is_refused_as_newer() {
     let newer = [
         json!({"format": "aoto-preset", "version": CURRENT_VERSION + 1, "new": 1}).to_string(),
-        file("rack", &json!([device("gain", &json!({}))])),
+        file("bundle", &json!([device("gain", &json!({}))])),
         file("device", &json!([device("vocoder", &json!({}))])),
         file(
             "device",

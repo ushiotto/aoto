@@ -19,7 +19,7 @@ use aoto_core::{
     rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
     CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
     Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan,
-    Track, TrackId, TrackRef, TrackRole,
+    RackRef, Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -28,12 +28,12 @@ use aoto_file::library::{
 use aoto_file::presets::{Preset, PresetDevice, PresetError, PresetLfo, PresetPull};
 use aoto_file::Verdict;
 use aoto_ipc::{
-    LeftSound, PresetDone, PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen,
-    PresetState, SoundDepth, SoundUse,
+    LeftSound, PresetDone, PresetEntry, PresetHost, PresetKind, PresetMisfit, PresetReport,
+    PresetSeen, PresetState, SoundDepth, SoundUse,
 };
 
 use crate::jobs::{AssetsOf, Disk, Stopped};
-use crate::preset_racks::{seat, turn, Seat};
+use crate::preset_racks::{seat, turn, Base, Seat};
 use crate::Error;
 
 /// プリセットを当てられない理由。何も変えていない。
@@ -48,13 +48,17 @@ pub enum Misfit {
     )]
     WholeChain,
     #[error(
-        "give either the device to replace or where to put it (a position, a chain), not both"
+        "give either what to replace (a device, a rack) or where to put it (a position, a chain), not both"
     )]
     TwoPlaces,
     #[error("an instrument preset sets the instrument that the track has: it takes no position, and replaces no other device")]
     InstrumentIsFixed,
     #[error("it goes to another part of the chain (note devices come before the instrument, effects after it), so it cannot take the place of that device")]
     OtherPart,
+    #[error("it is a rack, and it goes in as a rack of its own: into no chain of a rack, and in the place of no single device (--replaces-rack takes the place of a rack)")]
+    WholeRack,
+    #[error("only the preset of a rack takes the place of a rack: to have this one instead, remove the rack (rack-remove) and load it without --replaces-rack")]
+    NotARack,
     #[error("it has an LFO, and the master has no place for one")]
     NoLfoHere,
     #[error(transparent)]
@@ -246,7 +250,11 @@ fn entry(entry: Entry) -> PresetEntry {
         name: entry.name,
         seen: entry.seen.map(|seen| PresetSeen(seen.as_str().to_owned())),
         state,
-        chain: matches!(preset, Some(Preset::Chain { .. })),
+        kind: preset.as_ref().map(|own| match own {
+            Preset::Device(_) => PresetKind::Device,
+            Preset::Chain { .. } => PresetKind::Chain,
+            Preset::Rack { .. } => PresetKind::Rack,
+        }),
         devices: devices.iter().map(|own| own.settings.kind()).collect(),
         racks: (preset.as_ref()).map_or(0, |own| {
             u32::try_from(own.racks().len()).unwrap_or(u32::MAX)
@@ -274,9 +282,17 @@ struct Place {
     sways: bool,
 }
 
-/// `preset` を、`place` のチェーンに当てられない理由。`replaces` は、置き換えるデバイスの部分。
+/// 置き換えるもの。
+#[derive(Clone, Copy)]
+enum Gone {
+    /// この部分のデバイス。
+    Device(ChainPart),
+    Rack,
+}
+
+/// `preset` を、`place` のチェーンに当てられない理由。`replaces` は、置き換えるもの。
 /// 中身だけで決まるもの: 読み込み ([`edits`]) も、並べる答え ([`misfits`]) も、これに尋ねる。
-fn misfit(preset: &Preset, place: Place, replaces: Option<ChainPart>) -> Option<Misfit> {
+fn misfit(preset: &Preset, place: Place, replaces: Option<Gone>) -> Option<Misfit> {
     let Place { plays, sways } = place;
     let own = match preset {
         Preset::Chain { .. } => {
@@ -284,14 +300,25 @@ fn misfit(preset: &Preset, place: Place, replaces: Option<ChainPart>) -> Option<
                 (false, true) => Some(Misfit::NoInstrumentHere),
                 (true, false) => Some(Misfit::NeedsInstrument),
                 _ if !sways && !preset.lfos().is_empty() => Some(Misfit::NoLfoHere),
-                _ => replaces.map(|_| Misfit::WholeChain),
+                _ => replaces.map(|gone| match gone {
+                    Gone::Device(_) => Misfit::WholeChain,
+                    Gone::Rack => Misfit::NotARack,
+                }),
+            }
+        }
+        Preset::Rack { lfos, .. } => {
+            return match replaces {
+                _ if !sways && !lfos.is_empty() => Some(Misfit::NoLfoHere),
+                Some(Gone::Device(_)) => Some(Misfit::WholeRack),
+                Some(Gone::Rack) | None => None,
             }
         }
         Preset::Device(device) => device.settings.kind().part(),
     };
-    let other = replaces.is_some_and(|part| part != own);
+    let other = matches!(replaces, Some(Gone::Device(part)) if part != own);
     match own {
         ChainPart::Instrument if !plays => Some(Misfit::NoInstrumentHere),
+        _ if matches!(replaces, Some(Gone::Rack)) => Some(Misfit::NotARack),
         ChainPart::Instrument => other.then_some(Misfit::InstrumentIsFixed),
         ChainPart::Notes if !plays => Some(Misfit::Refused(ChainError::NoPlaceForNotes.into())),
         ChainPart::Notes | ChainPart::Audio => other.then_some(Misfit::OtherPart),
@@ -312,6 +339,7 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
             None => found.push(PresetMisfit {
                 hosts,
                 parts,
+                rack: false,
                 reason,
             }),
         }
@@ -331,11 +359,18 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
             None => fitting = fitting.or(Some(place)),
         }
     }
+    let instead = |gone| fitting.and_then(|place| misfit(preset, place, Some(gone)));
     for part in [ChainPart::Notes, ChainPart::Instrument, ChainPart::Audio] {
-        if let Some(why) = fitting.and_then(|place| misfit(preset, place, Some(part))) {
+        if let Some(why) = instead(Gone::Device(part)) {
             add(why, None, Some(part));
         }
     }
+    found.extend(instead(Gone::Rack).map(|why| PresetMisfit {
+        hosts: Vec::new(),
+        parts: Vec::new(),
+        rack: true,
+        reason: why.to_string(),
+    }));
     found
 }
 
@@ -433,11 +468,35 @@ fn device_in(
     })
 }
 
-/// チェーン `host` (か、その中の `device` 1 つ) の、いまの設定と、入れなかった LFO の先の数。
+fn rack_in(host: HostRef, racks: &[Rack], rack: RackRef) -> Result<&Rack, CommandError> {
+    let found = match rack {
+        RackRef::Position(position) => position.checked_sub(1).and_then(|index| racks.get(index)),
+        RackRef::Id { id } => racks.iter().find(|own| own.id == id),
+    };
+    found.ok_or(CommandError::NoSuchRack { track: host, rack })
+}
+
+/// `rack` の中のデバイス。チェーンの中で、隣り合っている。
+fn within<'a>(devices: &'a [Device], rack: &Rack) -> &'a [Device] {
+    let place = |own: &Device| rack.devices().any(|id| id == own.id);
+    let first = devices.iter().position(place).unwrap_or(devices.len());
+    let last = devices.iter().rposition(place).map_or(first, |at| at + 1);
+    devices.get(first..last).unwrap_or_default()
+}
+
+/// 保存するもの。
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    Chain,
+    Device(DeviceRef),
+    Rack(RackRef),
+}
+
+/// チェーン `host` の `part` の、いまの設定と、入れなかった LFO の先の数。
 pub(crate) fn snapshot(
     project: &Project,
     host: HostRef,
-    device: Option<DeviceRef>,
+    part: Part,
 ) -> Result<(Preset, usize), CommandError> {
     let (owner, devices) = chain(project, host)?;
     let lfos = lfos(project, owner);
@@ -446,13 +505,35 @@ pub(crate) fn snapshot(
         let asset = sample.and_then(|id| project.assets.iter().find(|asset| asset.id == id));
         PresetDevice::of(device, asset.map(|asset| asset.source.clone()))
     };
-    if let Some(device) = device {
+    if let Part::Device(device) = part {
         let device = device_in(host, devices, device)?;
         let targets = lfos.iter().flat_map(|lfo| &lfo.targets);
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
     }
     let racks = racks(project, owner);
+    if let Part::Rack(rack) = part {
+        let rack = rack_in(host, racks, rack)?;
+        let devices = within(devices, rack);
+        let mut left_out = 0;
+        let carried = lfos.iter().filter_map(|lfo| {
+            let own = carried(lfo, devices)?;
+            left_out += lfo.targets.len() - own.targets.len();
+            Some(own)
+        });
+        let carried = carried.collect();
+        let plans = RackPlan::of(devices, std::slice::from_ref(rack));
+        let plan = plans.into_iter().next();
+        let preset = Preset::Rack {
+            devices: devices.iter().map(own).collect(),
+            lfos: carried,
+            rack: plan.ok_or(CommandError::NoSuchRack {
+                track: host,
+                rack: rack.id.into(),
+            })?,
+        };
+        return Ok((preset, left_out));
+    }
     let racks = RackPlan::of(devices, racks);
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
     let carried: Vec<_> = carried.collect();
@@ -479,6 +560,7 @@ pub(crate) struct Spot {
     racks: Vec<Rack>,
     position: Option<usize>,
     replaces: Option<DeviceId>,
+    replaces_rack: Option<RackId>,
     /// 挿す先のチェーン。ID で持つ。
     into: Option<ChainPlace>,
 }
@@ -501,16 +583,20 @@ impl Spot {
         project: &Project,
         host: HostRef,
         position: Option<usize>,
-        replaces: Option<DeviceRef>,
+        replaces: (Option<DeviceRef>, Option<RackRef>),
         into: Option<ChainPlace>,
     ) -> Result<Self, CommandError> {
+        let (replaces, replaces_rack) = replaces;
         let (track, devices) = chain(project, host)?;
         // 位置を省いたら、そのチェーンの末尾。
         let mut position = position;
         let into = match into {
             Some(ChainPlace::Within { rack, chain }) => {
                 let room = project.room_in_rack(host, rack, chain)?;
-                position = position.or_else(|| replaces.is_none().then_some(room.last));
+                position = position.or_else(|| {
+                    let adds = replaces.is_none() && replaces_rack.is_none();
+                    adds.then_some(room.last)
+                });
                 Some(ChainPlace::Within {
                     rack: room.rack.into(),
                     chain: room.chain.into(),
@@ -519,6 +605,7 @@ impl Spot {
             other => other,
         };
         let replaces = replaces.map(|device| device_in(host, devices, device));
+        let rack = replaces_rack.map(|rack| rack_in(host, racks(project, track), rack));
         Ok(Self {
             host: track,
             chain: devices.to_vec(),
@@ -527,6 +614,7 @@ impl Spot {
             into,
             position,
             replaces: replaces.transpose()?.map(|own| own.id),
+            replaces_rack: rack.transpose()?.map(|own| own.id),
         })
     }
 
@@ -541,14 +629,25 @@ impl Spot {
 
     /// `preset` を当てると、頼まれたあとの編集を消すことになるか。置き換えないデバイスの変更は、数えない。
     pub(crate) fn overwrites_an_edit(&self, project: &Project, preset: &Preset) -> bool {
+        let rack = |racks: &[Rack]| {
+            let mut racks = racks.iter();
+            racks
+                .find(|own| Some(own.id) == self.replaces_rack)
+                .cloned()
+        };
+        let gone = rack(&self.racks);
         let replaced = |own: &Device| match preset {
             Preset::Chain { .. } => true,
+            Preset::Rack { .. } => gone
+                .as_ref()
+                .is_some_and(|rack| rack.devices().any(|id| id == own.id)),
             Preset::Device(_) if preset.plays() => own.kind().part() == ChainPart::Instrument,
             Preset::Device(_) => Some(own.id) == self.replaces,
         };
         let Ok((_, now)) = chain(project, self.host.into()) else {
             return true;
         };
+        let mixed = gone != rack(racks(project, self.host));
         // 抜くデバイスを動かす LFO も、一緒に変わる。
         let gone: Vec<DeviceId> = self
             .chain
@@ -567,6 +666,7 @@ impl Spot {
         let whole = matches!(preset, Preset::Chain { .. });
         let mut before = self.chain.iter().filter(|own| replaced(own));
         (whole && self.racks != racks(project, self.host))
+            || mixed
             || before.any(|own| !now.contains(own))
             || moving(&self.lfos) != moving(lfos(project, self.host))
     }
@@ -585,12 +685,16 @@ pub(crate) fn edits(
         .iter()
         .position(|own| own.kind().part() == ChainPart::Instrument);
     let replaced = devices.iter().find(|own| Some(own.id) == spot.replaces);
-    let part = replaced.map(|own| own.kind().part());
+    let gone = replaced.map(|own| Gone::Device(own.kind().part()));
+    let gone = gone.or(spot.replaces_rack.map(|_| Gone::Rack));
     let place = Place {
         plays: instrument.is_some(),
         sways: spot.host != Host::Master,
     };
-    if let Some(why) = misfit(preset, place, part) {
+    if spot.replaces.is_some() && spot.replaces_rack.is_some() {
+        return Err(Misfit::TwoPlaces);
+    }
+    if let Some(why) = misfit(preset, place, gone) {
         return Err(why);
     }
     let mut edits = Vec::new();
@@ -613,7 +717,7 @@ pub(crate) fn edits(
                     let own = instrument.and_then(|index| devices.get(index));
                     edits.extend(own.map_or_default(|own| tune(project, host, own, device, sound)));
                 } else {
-                    let seat = seat(wanted_racks, position);
+                    let seat = seat(wanted_racks, Base::default(), position);
                     let into = seat.and_then(Seat::into);
                     insert(&mut edits, host, (position, into), device);
                     if let Some(own) = seat {
@@ -622,17 +726,70 @@ pub(crate) fn edits(
                 }
             }
             // 先が、どれも入ってから。
-            turn(&mut edits, host, wanted_racks, |device, param| {
-                let own = wanted.get(device.checked_sub(1)?)?;
-                own.settings.get(param)
-            });
+            turn(
+                &mut edits,
+                host,
+                wanted_racks,
+                Base::default(),
+                |device, param| {
+                    let own = wanted.get(device.checked_sub(1)?)?;
+                    own.settings.get(param)
+                },
+            );
             if let Host::Track(track) = host {
                 sway(
                     &mut edits,
                     track,
                     (lfos(project, spot.host), devices),
                     swaying,
+                    Base::default(),
                 );
+            }
+        }
+        Preset::Rack {
+            devices: wanted,
+            lfos: swaying,
+            rack,
+        } => {
+            let own = racks(project, spot.host);
+            let (at, gone) = rack_place(spot, devices, own)?;
+            edits.extend(spot.replaces_rack.map(|id| Command::RackRemove {
+                track: host,
+                rack: id.into(),
+            }));
+            // 前にあるラックは、その最初のデバイスが前にあるもの。
+            let mut firsts = own.iter().filter_map(|own| own.devices().next());
+            let place = |id: DeviceId| devices.iter().position(|own| own.id == id);
+            let ahead = firsts
+                .by_ref()
+                .filter(|id| place(*id).is_some_and(|own| own + 1 < at));
+            let base = Base {
+                devices: at.saturating_sub(1),
+                racks: ahead.count(),
+            };
+            let plan = std::slice::from_ref(rack);
+            for (inside, device) in (1..).zip(wanted) {
+                // 位置 0 は、0 のまま挿して、いつもの決まりに断らせる。
+                let position = at.saturating_add(inside - 1);
+                let seat = seat(plan, base, inside);
+                insert(
+                    &mut edits,
+                    host,
+                    (position, seat.and_then(Seat::into)),
+                    device,
+                );
+                if let Some(own) = seat {
+                    own.raise(&mut edits, host, position);
+                }
+            }
+            // 先が、どれも入ってから。
+            turn(&mut edits, host, plan, base, |device, param| {
+                let own = wanted.get(device.checked_sub(1)?)?;
+                own.settings.get(param)
+            });
+            if let Host::Track(track) = host {
+                let lfos = lfos(project, spot.host);
+                sway(&mut edits, track, (lfos, gone), swaying, base);
             }
         }
         Preset::Device(device) if device.settings.kind().part() == ChainPart::Instrument => {
@@ -681,12 +838,36 @@ pub(crate) fn edits(
     Ok(edits)
 }
 
+/// ラックのプリセットの入る位置 (1 始まり) と、抜くデバイス。
+fn rack_place<'a>(
+    spot: &Spot,
+    devices: &'a [Device],
+    racks: &[Rack],
+) -> Result<(usize, &'a [Device]), Misfit> {
+    let inside = matches!(spot.into, Some(ChainPlace::Within { .. }));
+    let Some(id) = spot.replaces_rack else {
+        if inside {
+            return Err(Misfit::WholeRack);
+        }
+        return Ok((spot.position.unwrap_or(devices.len() + 1), &[]));
+    };
+    if spot.position.is_some() || spot.into.is_some() {
+        return Err(Misfit::TwoPlaces);
+    }
+    let rack = racks.iter().find(|own| own.id == id);
+    let gone = rack.map_or(&[][..], |own| within(devices, own));
+    let first = gone.first().map(|own| own.id);
+    let at = devices.iter().position(|own| Some(own.id) == first);
+    Ok((at.unwrap_or(devices.len()) + 1, gone))
+}
+
 /// `devices` を抜いて先のなくなる LFO を消し、`wanted` を、うしろに足す。はじめから先のなかった LFO には、触らない。
 fn sway(
     edits: &mut Vec<Command>,
     track: TrackRef,
     (lfos, devices): (&[Lfo], &[Device]),
     wanted: &[PresetLfo],
+    base: Base,
 ) {
     let emptied = lfos.iter().filter(|lfo| {
         let mut targets = lfo.targets.iter();
@@ -723,7 +904,7 @@ fn sway(
             track,
             lfo,
             target: EnvelopeTargetRef::DeviceParam {
-                device: pull.device.into(),
+                device: base.devices.saturating_add(pull.device).into(),
                 param: pull.param,
             },
             depth: pull.depth,
@@ -857,28 +1038,33 @@ mod tests {
         let mut session = Session::demo();
         let seed = RackSeed::of(0, 0, &[0, 2, 1]).turned(&[2, 0]);
         seed.place(&mut session).expect("rack");
-        let (preset, _) = snapshot(session.project(), 1.into(), None).expect("a chain");
-        let spot = Spot::find(session.project(), 1.into(), None, None, None).expect("a spot");
-        let edits = edits(session.project(), &spot, &preset, None).expect("edits");
-        let grouped = |own: &Command| matches!(own, Command::RackGroup { .. });
-        assert!(edits.iter().any(grouped));
-        let turned = edits
-            .iter()
-            .filter(|own| matches!(own, Command::MacroSet { .. }));
-        assert_eq!(turned.count(), 2);
-        for step in 0..=edits.len() {
-            let mut broken = edits.clone();
-            broken.insert(step, remove(1.into(), spot.chain[0].id));
-            let mut tried = session.clone();
-            let error = tried
-                .transact(&broken, None, None)
-                .expect_err("the instrument stays");
-            assert!(matches!(error, CommandError::InBatch { .. }), "{error}");
-            assert_eq!(tried.project(), session.project(), "step {step}");
-            assert_eq!(tried.undo_depth(), session.undo_depth());
+        let rack = RackRef::Position(1);
+        for (part, rack) in [(Part::Chain, None), (Part::Rack(rack), Some(rack))] {
+            let (preset, _) = snapshot(session.project(), 1.into(), part).expect("a preset");
+            let spot =
+                Spot::find(session.project(), 1.into(), None, (None, rack), None).expect("a spot");
+            let edits = edits(session.project(), &spot, &preset, None).expect("edits");
+            let grouped = |own: &Command| matches!(own, Command::RackGroup { .. });
+            assert!(edits.iter().any(grouped));
+            let turned = edits
+                .iter()
+                .filter(|own| matches!(own, Command::MacroSet { .. }));
+            assert_eq!(turned.count(), 2);
+            for step in 0..=edits.len() {
+                let mut broken = edits.clone();
+                broken.insert(step, remove(1.into(), spot.chain[0].id));
+                let mut tried = session.clone();
+                let error = tried
+                    .transact(&broken, None, None)
+                    .expect_err("the instrument stays");
+                assert!(matches!(error, CommandError::InBatch { .. }), "{error}");
+                assert_eq!(tried.project(), session.project(), "step {step}");
+                assert_eq!(tried.undo_depth(), session.undo_depth());
+            }
+            session
+                .clone()
+                .transact(&edits, None, None)
+                .expect("the whole load");
         }
-        session
-            .transact(&edits, None, None)
-            .expect("the whole load");
     }
 }

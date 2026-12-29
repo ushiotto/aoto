@@ -21,6 +21,7 @@ import type { MapTarget } from "./MapTarget";
 import type { MidiInputs } from "./MidiInputs";
 import type { OutlinePart } from "./OutlinePart";
 import type { PresetSeen } from "./PresetSeen";
+import type { RackId } from "./RackId";
 import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
@@ -201,7 +202,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "preset_save", name: string, track: Host<Ref<TrackId>>, device?: Ref<DeviceId>, overwrite?: PresetSeen, 
+expected_revision?: Revision, } | { "op": "preset_save", name: string, track: Host<Ref<TrackId>>, device?: Ref<DeviceId>, rack?: Ref<RackId>, overwrite?: PresetSeen, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
@@ -209,7 +210,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "preset_list" } | { "op": "preset_load", name: string, track: Host<Ref<TrackId>>, position?: number, replaces?: Ref<DeviceId>, chain?: ChainPlace, 
+expected_revision?: Revision, } | { "op": "preset_list" } | { "op": "preset_load", name: string, track: Host<Ref<TrackId>>, position?: number, replaces?: Ref<DeviceId>, replaces_rack?: Ref<RackId>, chain?: ChainPlace, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
