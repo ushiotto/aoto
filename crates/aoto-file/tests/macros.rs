@@ -362,7 +362,7 @@ fn a_mapping_to_a_macro_needs_version_31_and_an_own_macro() {
     let session = opens(&sample).expect("open");
     let count = |file: &Value, part: &str| {
         // 割り当てが 1 つもなければ、項目ごとない。
-        let part = file.pointer(part).map(Value::to_string).unwrap_or_default();
+        let part = file.pointer(part).map_or_default(Value::to_string);
         part.matches("\"type\":\"macro\"").count()
     };
     let parts = [
@@ -375,7 +375,7 @@ fn a_mapping_to_a_macro_needs_version_31_and_an_own_macro() {
             assert_eq!(count(&file, part) > 0, part == only, "{part} {only}");
         }
         file["version"] = 30.into();
-        let error = opens(&file).expect_err("refused").to_string();
+        let error = opens(&file).expect_err("refused");
         assert!(error.contains("a MIDI mapping turns a macro"), "{error}");
     };
     refused(without_history(&sample), parts[0]);
