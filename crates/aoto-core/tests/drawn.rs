@@ -160,6 +160,7 @@ proptest! {
                 Step::Rename(_) => vec![Part::Name],
                 Step::Draw(knobs, ..) => knobs.iter().map(|own| Part::Line(own.0)).collect(),
             };
+            let (before, position) = (state(&session), session.position());
             match step {
                 Step::Turn(knob, value, key) => {
                     let command = turn(knob, f32::from(value) / 10.0);
@@ -184,7 +185,15 @@ proptest! {
                 }
             }
             let now = state(&session);
-            let mut own: State = now.into_iter().filter(|(part, _)| touched.contains(part)).collect();
+            // 何も変えず、集めるものもなければ、段は増えない。
+            if session.position() == position {
+                prop_assert_eq!(&now, &before);
+                model.check(&session)?;
+                continue;
+            }
+            // 同じ線を書き直しても、線はこの段のものにならない。
+            let changed = |part: &Part, value: &String| touched.contains(part) && before.get(part) != Some(value);
+            let mut own: State = now.into_iter().filter(|(part, value)| changed(part, value)).collect();
             // 線にしたつまみの、触り始めてからの値は、この段のものになる。
             for (knob, since) in &drawn {
                 let mut back = model.steps.len();
@@ -198,6 +207,15 @@ proptest! {
             // 何も残らなかった段は、もうない。合言葉でまとまった段は、1 つの段。
             if !drawn.is_empty() {
                 model.steps.retain(|(_, step)| !step.is_empty());
+            }
+            if session.undo_depth() == SETUP + model.steps.len() && !drawn.is_empty() {
+                // 集めたつまみが、触る前の値に戻っていて、線も変わらなかった。段は残らず、あいだの段は、新しい位置になる。
+                match model.steps.last_mut() {
+                    Some(last) => last.0 = session.position(),
+                    None => prop_assert_eq!(session.position(), origin),
+                }
+                model.check(&session)?;
+                continue;
             }
             if session.undo_depth() == SETUP + model.steps.len() {
                 own = model.steps.pop().expect("a step").1.into_iter().chain(own).collect();

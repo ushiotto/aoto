@@ -63,7 +63,8 @@ fn turn(target: &MacroTarget, value: f32) -> Command {
     }
 }
 
-fn line(target: &MacroTarget) -> Command {
+/// `beat` を替えれば、いつも違う線になる: 前と同じ線を書いた段は、残らないことがある。
+fn line(target: &MacroTarget, beat: usize) -> Command {
     Command::EnvelopeSet {
         track: 1.into(),
         scene: 1.into(),
@@ -71,7 +72,9 @@ fn line(target: &MacroTarget) -> Command {
             device: Ref::Id { id: target.device },
             param: target.param,
         },
-        points: vec![format!("0:{}", target.at(0.5)).parse().expect("point")],
+        points: vec![format!("{}:{}", beat as f64 / 8.0, target.at(0.5))
+            .parse()
+            .expect("point")],
     }
 }
 
@@ -197,7 +200,9 @@ fn a_turn_is_its_targets_turned_by_hand_and_one_step_with_its_lines() {
                     let mut by_hand = session.clone();
                     let done = session.transact(&[set(&own, value)], None, key.as_deref());
                     assert!(done.is_ok(), "{done:?}");
-                    add(if session.undo_depth() == depth {
+                    add(if json(session.project()) == json(&before) {
+                        "nothing changed"
+                    } else if session.undo_depth() == depth {
                         "joined the turn before"
                     } else {
                         "a step of its own"
@@ -241,7 +246,7 @@ fn a_turn_is_its_targets_turned_by_hand_and_one_step_with_its_lines() {
                     },
                 ),
                 Step::Rename(name) => {
-                    // 同じ名前にする段は、表を変えないのに、表の段になる。ここでは、いつも違う名前にする ([`start`] が見分ける)。
+                    // 同じ名前にしても段にならないので、いつも違う名前にする。
                     let name = format!("{name} {}", positions.len());
                     let r#macro = MacroRef::Id { id: own(0).id };
                     let track = 1.into();
@@ -265,7 +270,7 @@ fn a_turn_is_its_targets_turned_by_hand_and_one_step_with_its_lines() {
                     let since = positions[positions.len().saturating_sub(1 + ago)];
                     let (from, stopped) = start(&session, since);
                     let lines = drawn.iter().map(|target| Drawn {
-                        command: line(target),
+                        command: line(target, positions.len()),
                         since,
                     });
                     let done = session.draw(&lines.collect::<Vec<_>>());
@@ -317,6 +322,7 @@ fn a_turn_is_its_targets_turned_by_hand_and_one_step_with_its_lines() {
     for what in [
         "a step of its own",
         "joined the turn before",
+        "nothing changed",
         "no target",
         "8 targets",
         "the macro went back with its lines",

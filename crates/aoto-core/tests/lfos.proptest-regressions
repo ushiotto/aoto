@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8cecdbce9a5d3692eef65db58dd27e12287bbb0ed3a1ce4e9848020470efe0f4 # shrinks to commands = [ClipClear { track: Position(2), scene: Scene(Position(1)) }]

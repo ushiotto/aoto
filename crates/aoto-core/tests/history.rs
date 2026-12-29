@@ -259,7 +259,7 @@ proptest! {
         // 直前に履歴へ残った編集の合言葉 (Undo / Redo で切れる)。
         let mut open_key: Option<String> = None;
         for step in &steps {
-            let depth = s.undo_depth();
+            let (depth, before) = (s.undo_depth(), bytes(&s));
             if run(&mut s, step).is_ok() {
                 match step {
                     Step::One(Command::Undo, _) => {
@@ -271,6 +271,10 @@ proptest! {
                         open_key = None;
                     }
                     Step::One(command, _) if command.class() == CommandClass::Runtime => {}
+                    // 何も変えない編集: 段も Redo もそのまま。違う合言葉なら、続きは切れる。
+                    Step::One(_, key) | Step::Batch(_, key) if bytes(&s) == before => {
+                        open_key = open_key.filter(|own| Some(own) == key.as_ref());
+                    }
                     Step::One(_, key) | Step::Batch(_, key) => {
                         states.truncate(cursor + 1);
                         if s.undo_depth() == depth {
@@ -424,11 +428,14 @@ proptest! {
         if passes {
             prop_assert_eq!(differ(&bytes(&s), &bytes(&one_by_one)), None);
             prop_assert_eq!(s.revision().get(), untouched.revision().get() + 1);
-            prop_assert_eq!(s.undo_depth(), untouched.undo_depth() + 1);
-            prop_assert_eq!(s.redo_depth(), 0);
+            let changed = differ(&bytes(&s), &bytes(&untouched)).is_some();
+            prop_assert_eq!(s.undo_depth(), untouched.undo_depth() + usize::from(changed));
+            prop_assert_eq!(s.redo_depth(), if changed { 0 } else { untouched.redo_depth() });
             // 再生の状態も、1 つずつ実行したときと同じ (もうないクリップは止まり、鳴り出すものはない)。
             prop_assert_eq!(s.runtime().playing(), one_by_one.runtime().playing());
-            s.dispatch(&Command::Undo).expect("undo");
+            if changed {
+                s.dispatch(&Command::Undo).expect("undo");
+            }
             prop_assert_eq!(differ(&bytes(&s), &bytes(&untouched)), None);
             prop_assert_eq!(s.position(), untouched.position());
         } else {
@@ -468,6 +475,8 @@ proptest! {
             },
             _ => Command::ClipSetLength { track: track.into(), scene: scene.into(), beats: f64::from(value) },
         };
+        // はじめの 1 回が、必ず何かを変えるように (あとの回は、同じ値が続くこともある)。
+        s.dispatch(&command(59)).expect("prepare");
         let untouched = s.clone();
         for (done, value) in values.iter().enumerate() {
             s.dispatch_with(&command(*value), None, Some("drag")).expect("edit");
@@ -484,7 +493,7 @@ proptest! {
         prop_assert_eq!(differ(&bytes(&s), &after), None);
         prop_assert_eq!(s.history_bytes(), size, "まとめても、履歴は大きくならない");
         // Undo / Redo のあとは、同じ合言葉でも新しい段になる。
-        s.dispatch_with(&command(100), None, Some("drag")).expect("edit");
+        s.dispatch_with(&command(200), None, Some("drag")).expect("edit");
         prop_assert_eq!(s.undo_depth(), untouched.undo_depth() + 2);
     }
 
@@ -505,6 +514,7 @@ proptest! {
         let set = |param, value: f32| Command::DeviceSetParam {
             track: track.into(), device: 2.into(), param, value: value.into(),
         };
+        s.dispatch(&set(ParamId::EqBell1Db, -1.0)).expect("prepare");
         let untouched = s.clone();
         for (hz, db) in &values {
             let moved = [
@@ -520,6 +530,151 @@ proptest! {
         s.dispatch(&Command::Redo).expect("redo");
         prop_assert_eq!(differ(&bytes(&s), &after), None);
     }
+}
+
+/// いまの `session` を、何も変えない依頼。どれも、いまの値から作る。
+fn idle(session: &Session, which: u8) -> Step {
+    let project = session.project();
+    let tempo = Command::TempoSet { bpm: project.tempo };
+    let volume = Command::MasterSetVolume {
+        volume_db: project.master.volume_db,
+    };
+    let there_and_back = [90.0, 91.0].map(|bpm| Command::TempoSet { bpm });
+    let first = project.tracks.first();
+    let named = first.map(|own| Command::TrackRename {
+        track: 1.into(),
+        name: own.name.clone(),
+    });
+    match (which % 5, named) {
+        (0, _) => Step::One(tempo, None),
+        (1, _) => Step::One(volume, None),
+        (2, _) => Step::Batch([&there_and_back[..], &[tempo]].concat(), None),
+        (3, Some(named)) => Step::One(named, None),
+        (_, Some(named)) => Step::Batch(vec![volume, named], None),
+        (_, None) => Step::One(volume, None),
+    }
+}
+
+/// 履歴の、JSON の形。段も、位置も、続いている合言葉も入る。
+fn history_of(session: &Session) -> serde_json::Value {
+    serde_json::to_value(session).expect("json")["history"].clone()
+}
+
+proptest! {
+    /// 何も変えない依頼を、どこにいくつはさんでも、はさまないときと、履歴 (Undo も Redo も位置も) もプロジェクトも同じになる。
+    /// 進むのは revision だけ。はさむものには、続いているジェスチャーと同じ合言葉を付ける (付けなければ、そこで続きが切れる)。
+    #[test]
+    fn requests_that_change_nothing_leave_no_trace_in_the_history(
+        steps in prop::collection::vec((prop_oneof![2 => close_step(), 1 => step()], any::<u8>()), 0..30),
+    ) {
+        let mut plain = small_playing();
+        let mut mixed = plain.clone();
+        for (step, which) in &steps {
+            prop_assert_eq!(run(&mut plain, step).is_ok(), run(&mut mixed, step).is_ok());
+            let open = history_of(&mixed)["gesture"].as_str().map(str::to_owned);
+            let (revision, position) = (mixed.revision().get(), mixed.position());
+            let own = match idle(&mixed, *which) {
+                Step::One(command, _) => Step::One(command, open),
+                Step::Batch(commands, _) => Step::Batch(commands, open),
+            };
+            prop_assert!(run(&mut mixed, &own).is_ok(), "{:?}", own);
+            prop_assert_eq!((mixed.revision().get(), mixed.position()), (revision + 1, position));
+            prop_assert_eq!(history_of(&mixed), history_of(&plain));
+            prop_assert_eq!(mixed.history_bytes(), plain.history_bytes());
+            prop_assert_eq!(differ(&bytes(&mixed), &bytes(&plain)), None);
+        }
+    }
+}
+
+/// 何も変えない編集は、続いていたジェスチャーを、違う合言葉なら終わらせる。その合言葉のものにもしない: 直前の段は、別の手のもの。
+#[test]
+fn an_edit_that_changes_nothing_never_joins_another_hand_to_the_step_before() {
+    let mut s = Session::demo();
+    let depth = s.undo_depth();
+    let tempo = |s: &mut Session, bpm: f64, key: Option<&str>| {
+        s.dispatch_with(&Command::TempoSet { bpm }, None, key)
+            .expect("tempo");
+        s.undo_depth() - depth
+    };
+    assert_eq!(tempo(&mut s, 130.0, Some("a")), 1);
+    assert_eq!(tempo(&mut s, 130.0, Some("b")), 1);
+    assert_eq!(tempo(&mut s, 131.0, Some("b")), 2, "a の段には、足さない");
+    assert_eq!(tempo(&mut s, 131.0, Some("b")), 2);
+    assert_eq!(tempo(&mut s, 132.0, Some("b")), 2, "同じ合言葉なら、続く");
+    assert_eq!(tempo(&mut s, 132.0, None), 2);
+    assert_eq!(
+        tempo(&mut s, 133.0, Some("b")),
+        3,
+        "合言葉のない編集で切れた"
+    );
+    // はじめの値に戻った続きは、段のまま残る。取り消したあとの何も変えない編集は、Redo を消さず、合言葉も始めない。
+    assert_eq!(tempo(&mut s, 132.0, Some("b")), 3);
+    s.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(tempo(&mut s, 132.0, Some("b")), 2);
+    assert_eq!(s.redo_depth(), 1);
+    s.validate_history().expect("history");
+    s.dispatch(&Command::Redo).expect("redo");
+}
+
+/// まとめて書き換えたうち、値の変わらなかったノートは、段に残らない。それでも、同じノートを続けて書き換えれば、1 段のまま。
+#[test]
+fn a_run_goes_on_past_a_note_that_does_not_change() {
+    let mut s = Session::default();
+    let note = |pitch, velocity| Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch,
+        start: 0.0,
+        length: 1.0,
+        velocity,
+    };
+    let clip = Command::ClipSet {
+        track: 1.into(),
+        scene: 1.into(),
+        name: "c".to_owned(),
+    };
+    let (track, scene) = ("T".to_owned(), "S".to_owned());
+    let setup = [
+        Command::TrackAdd { name: track },
+        Command::SceneAdd { name: scene },
+        clip,
+        note(60, 127),
+        note(62, 100),
+    ];
+    s.transact(&setup, None, None).expect("setup");
+    let velocity = |note: usize, velocity| Command::NoteSetVelocity {
+        track: 1.into(),
+        scene: 1.into(),
+        note: note.into(),
+        velocity,
+    };
+    for louder in 101..104 {
+        s.transact(
+            &[velocity(1, 127), velocity(2, louder)],
+            None,
+            Some("louder"),
+        )
+        .expect("louder");
+        assert_eq!(s.undo_depth(), 2);
+        let changes = &history_of(&s)["undo"][1]["changes"];
+        assert_eq!(changes.as_array().map(Vec::len), Some(1), "{changes}");
+    }
+}
+
+/// 0.0 と -0.0 は、保存したバイトが違う: 値として等しいだけでは「何も変えない」と数えない。
+#[test]
+fn the_sign_of_zero_is_a_change() {
+    let mut s = Session::default();
+    let track = "T".to_owned();
+    s.dispatch(&Command::TrackAdd { name: track })
+        .expect("track");
+    let text = serde_json::to_string(&s).expect("json");
+    let forged = text.replace("\"gain_db\":0.0", "\"gain_db\":-0.0");
+    let mut s: Session = serde_json::from_str(&forged).expect("session");
+    let depth = s.undo_depth();
+    s.dispatch(&Command::tune(1, ParamId::GainDb, 0.0))
+        .expect("gain");
+    assert_eq!(s.undo_depth(), depth + 1);
 }
 
 /// バッチがまとまるのは、直前の段のつまみをすべて含むときだけ。
@@ -610,16 +765,29 @@ proptest! {
                 });
             }
             let (before, depth) = (s.project().clone(), s.undo_depth());
+            // 段に残るのは、値の変わったつまみだけ。
+            let changed: Vec<usize> = dials.iter().zip(&commands).filter_map(|(dial, command)| {
+                let mut own = s.clone();
+                own.dispatch(command).expect("turn");
+                (own.project() != s.project()).then_some(*dial)
+            }).collect();
             let key = format!("midi:{gesture}");
             s.transact(&commands, None, Some(&key)).expect("turn");
             // まとまるのは、同じ回しの、前の段のつまみをすべて含むときだけ。
             let merges = steps.last().is_some_and(|(_, own, known)| {
                 *own == gesture && known.iter().all(|dial| dials.contains(dial))
             });
+            if changed.is_empty() {
+                prop_assert_eq!(s.undo_depth(), depth);
+                if let Some((_, own, _)) = steps.last_mut().filter(|own| own.1 != gesture) {
+                    *own = u8::MAX; // 違う回しが、続きを切った。
+                }
+                continue;
+            }
             prop_assert_eq!(s.undo_depth(), depth + usize::from(!merges));
             match steps.last_mut().filter(|_| merges) {
-                Some((_, _, known)) => *known = dials,
-                None => steps.push((before, gesture, dials)),
+                Some((_, _, known)) => known.extend(changed),
+                None => steps.push((before, gesture, changed)),
             }
         }
         let end = s.project().clone();
@@ -972,7 +1140,7 @@ fn a_history_that_only_matches_the_project_up_to_the_sign_of_zero_is_refused() {
     back.dispatch(&Command::Undo).expect("undo");
     back.dispatch(&Command::Redo).expect("redo");
     assert_eq!(differ(&bytes(&back), &after), None);
-    // コマンドは -0.0 を保存しない (0.0 にする)。値を変えない編集として、履歴に残る。
+    // コマンドは -0.0 を保存しない (0.0 にする)。
     s.dispatch(&Command::tune(1, ParamId::GainDb, -0.0))
         .expect("gain");
     assert!(!bytes(&s).0.contains("-0.0"));

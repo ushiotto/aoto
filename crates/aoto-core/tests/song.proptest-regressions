@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ac21d4f4a59ea6b6319f3616a1d3687b497871d7c654ea6f9a4ae97ab2178d1b # shrinks to commands = [CountInSet { bars: 0 }, ArrangeAdd { track: Position(1), scene: Scene(Position(2)), start: Beats(0.0), length: None }]
+cc b0a42127674810eab7a39b262694401f37befc057b9be1d23f7b3025fa00ae36 # shrinks to laid = [(0, 0, 604800)], (mask, by, tracks) = (255, 0, 0)
