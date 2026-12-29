@@ -12,6 +12,7 @@ import {
   lowestFor,
   noteToward,
   padsOutside,
+  readKeys,
   shiftPads,
   strengthText,
 } from "./padGrid";
@@ -98,4 +99,18 @@ test("pads out of sight are counted, and a choice lasts as long as its track", (
   expect(liveChoice(choice, drumTrack([]))).toBe(choice);
   expect(liveChoice(choice, null)).toBeNull();
   expect(liveChoice({ ...choice, track: 11 }, track)).toBeNull();
+});
+
+test("typed keys are read only when they make a range that a pad can have", () => {
+  const own = { note: 36, low: 10, high: 100 };
+  expect(readKeys(own, "note", " 40 ")).toEqual({ note: 40, low: 10, high: 100 });
+  expect(readKeys(own, "low", "100")).toEqual({ note: 36, low: 100, high: 100 });
+  expect(readKeys(own, "high", "127")).toEqual({ note: 36, low: 10, high: 127 });
+  expect(readKeys(own, "note", "0")).toEqual({ note: 0, low: 10, high: 100 });
+  for (const typed of ["", "x", "-1", "1.5", "128", "36"]) expect(readKeys(own, "note", typed)).toBeNull();
+  expect([readKeys(own, "low", "0"), readKeys(own, "low", "101"), readKeys(own, "high", "9")]).toEqual([
+    null,
+    null,
+    null,
+  ]);
 });

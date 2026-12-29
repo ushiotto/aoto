@@ -1,7 +1,7 @@
 // ドラムのパッドの 4×4: どのノートが見えていて、どのマスを選んでいて、マスに何を書くか。DOM に依存しない。
 //
 // 1 マスは、パッドではなくノート 1 つ。空のマスも選べ (そこに足す)、強さで分けた何枚かは、1 マスに重なる。
-import type { Pad, Project, SampleStatus, Track, View } from "../types";
+import type { Pad, PadId, Project, SampleStatus, Track, View } from "../types";
 import { padsOf } from "./pads";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
@@ -59,6 +59,9 @@ export const chosenOn = (track: Track, { note, pad }: Pick<PadChoice, "note" | "
 export const padName = (project: Project, pad: Pad): string =>
   plain(pad.name || (assetOf(project, pad.sample)?.source.name ?? noteName(pad.note)));
 
+/** ノートと名前 (`C1 Kick`)。 */
+export const padLabel = (project: Project, pad: Pad): string => `${noteName(pad.note)} ${padName(project, pad)}`;
+
 /** 音の読み込みの状態を、マスに出す短い言葉。鳴らせるなら null。詳しいことは、選ぶと下に出る (src/logic/sampleState.ts)。 */
 const STATES: Readonly<Record<SampleStatus, string | null>> = {
   ready: null,
@@ -86,6 +89,8 @@ export const strengthText = ({ low, high }: Pick<Pad, "low" | "high">): string |
   low === 1 && high === 127 ? null : `強さ ${low}–${high}`;
 
 export interface PadCell {
+  /** 見えているパッド。空なら null。 */
+  pad: PadId | null;
   note: number;
   /** `C1` */
   key: string;
@@ -120,7 +125,17 @@ export function cellsOf(view: Seen, track: Track, lowest: number, choice: PadCho
         ...(trouble === null ? [] : [trouble]),
         ...(layers > 1 ? [`${layers} 枚`] : []),
       ];
-      cells.push({ note, key, name, group, trouble, layers, chosen: mine, words: `${key} ${said.join("、")}` });
+      cells.push({
+        pad: pad?.id ?? null,
+        note,
+        key,
+        name,
+        group,
+        trouble,
+        layers,
+        chosen: mine,
+        words: `${key} ${said.join("、")}`,
+      });
     }
   return cells;
 }
@@ -137,3 +152,16 @@ export function padsOutside(track: Track, lowest: number): { below: number; abov
 /** 選んでいるところが、まだあるか。パッドが消えても、マスは選んだまま (フォーカスもそこに残る)。 */
 export const liveChoice = (choice: PadChoice, track: Track | null): PadChoice | null =>
   track?.id === choice.track ? choice : null;
+
+/** 打った文字 (0〜127 か 1〜127 の数) を、ノートか、強さの端にしたもの。読めない・範囲が逆になる・変わらないなら null。 */
+export function readKeys(
+  { note, low, high }: Pick<Pad, "note" | "low" | "high">,
+  part: "note" | "low" | "high",
+  typed: string,
+): Pick<Pad, "note" | "low" | "high"> | null {
+  if (!/^\d{1,3}$/u.test(typed.trim())) return null;
+  const value = Number(typed);
+  const next = { note, low, high, [part]: value };
+  const isRead = value <= 127 && next.low >= 1 && next.low <= next.high;
+  return isRead && value !== { note, low, high }[part] ? next : null;
+}

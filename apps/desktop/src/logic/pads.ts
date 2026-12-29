@@ -1,7 +1,8 @@
 // ドラムのパッド: どれを指しているか、鳴らす音、値を決める Command。DOM に依存しない。
-import type { Asset, Pad, PadId, ParamId, ParamValue, Project, Track } from "../types";
+import type { Asset, Pad, PadId, ParamId, ParamValue, Project, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
 import { padKey } from "./owner";
+import type { PadPlayRequest } from "./request";
 import { assetOf } from "./sampler";
 
 /** `track` の音源がドラムか。パッドは、ほかの音源を選んでいるあいだも残っているが、鳴らない。 */
@@ -41,6 +42,16 @@ export const setPadParam = <P extends ParamId>(
 });
 
 const at = (track: Track, pad: Pad) => ({ track: { id: track.id }, pad: { id: pad.id } });
+
+/** 画面から鳴らす強さ。CLI の既定と同じ。 */
+const VELOCITY = 100;
+/** パッドを 1 度鳴らす。 */
+export const playPad = (view: Pick<View, "document">, track: Track, pad: Pad): PadPlayRequest => ({
+  op: "pad_play",
+  ...at(track, pad),
+  velocity: VELOCITY,
+  expected_document: view.document,
+});
 
 /** ノート `note` に、音 `asset` (なければ、音のない) のパッドを足す。 */
 export const addPad = (track: Track, note: number, asset: Asset | null): ScreenCommand => ({

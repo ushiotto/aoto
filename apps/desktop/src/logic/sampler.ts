@@ -1,11 +1,14 @@
 // サンプラーが鳴らす音声ファイル: どれを選んでいるか、選ぶ・外す Command、一覧の探し方と書き方。DOM に依存しない。
-import type { Asset, AssetId, AssetSource, Device, Pad, ParamId, Project, Track } from "../types";
+import type { Asset, AssetId, AssetSource, Device, ParamId, Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
 import type { HostId } from "./slots";
 
 /** 音源のデバイス。サンプラーの設定も、ここに入っている (ほかの音源を選んでいても、残っている)。 */
 export type Source = Extract<Device, { kind: "instrument" }>;
+
+/** 音声ファイルの鳴らし方: サンプラーの音源か、ドラムのパッド。 */
+export type Sampled = Pick<Source, "sample" | Extract<keyof Source, `smp_${string}`>>;
 
 const isSourceDevice = (device: Device): device is Source => device.kind === "instrument";
 const sourceIn = (track: Track | undefined): Source | undefined =>
@@ -14,12 +17,6 @@ const sourceIn = (track: Track | undefined): Source | undefined =>
 /** `device` がサンプラーとして鳴るなら、その設定。 */
 export const samplerIn = (device: Device): Source | null =>
   isSourceDevice(device) && device.instrument === "sampler" ? device : null;
-
-/** 音源がドラムのときの案内: パッドを作って直すのは、まだ CLI だけ。ほかの音源なら null。 */
-export const drumsNote = (device: Device, pads: readonly Pad[] = []): string | null =>
-  isSourceDevice(device) && device.instrument === "drums"
-    ? `パッド ${pads.length} 枚 (足す・直すのは、いまは CLI の pad-add など)`
-    : null;
 
 export const assetOf = (project: Project, id: AssetId | null): Asset | null =>
   project.assets?.find((asset) => asset.id === id) ?? null;

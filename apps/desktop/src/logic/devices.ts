@@ -105,9 +105,14 @@ const headOf = (row: ParamRow): string => row.choice?.label ?? row.numbers[0]?.l
  * そのデバイスの部品を、表の順のまま行にまとめる。名前が「前にあるパラメータの名前 + 何か」のもの (EQ のバンドの
  * 周波数・ゲイン・Q、コードの足す音の強さ) は、そのパラメータの行に入り、ほかは 1 つで 1 行になる。
  */
-export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] {
+export const rowsOf = (device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] =>
+  rowsFrom(paramsOf(device.kind).filter(({ id }) => applies(device, id)));
+/** ドラムのパッドの部品の行。 */
+export const padRows = (): ParamRow[] => rowsFrom(PARAMETERS.filter(({ pads }) => pads !== "never"));
+
+function rowsFrom(parameters: readonly ParamDescriptor[]): ParamRow[] {
   const rows: (ParamRow & { numbers: Dial[] })[] = [];
-  for (const parameter of paramsOf(device.kind).filter(({ id }) => applies(device, id))) {
+  for (const parameter of parameters) {
     const { id, label } = parameter;
     if ("choices" in parameter.range) {
       rows.push({ key: id, choice: parameter, numbers: [] });

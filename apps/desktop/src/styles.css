@@ -3605,6 +3605,123 @@ body.mapping [data-map],
   margin-right: auto;
 }
 
+/* ドラムのパッド: 4×4 のマス目、選んだマスの操作、そのパッドの値。 */
+.pad-kit,
+.pad-face {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pad-board,
+.pad-grid {
+  display: grid;
+  gap: var(--gap);
+}
+
+.pad-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pad-cell {
+  position: relative;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  padding: 3px 4px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: left;
+  text-transform: none;
+  background: var(--clip);
+  border: var(--bw) solid var(--ink);
+}
+
+.pad-cell.empty {
+  background: none;
+  border-color: var(--grid-step);
+}
+
+.pad-cell[aria-selected="true"] {
+  border-color: var(--accent);
+  outline: var(--bw) solid var(--accent);
+}
+
+.pad-cell.landing {
+  background: var(--clip);
+  outline: 3px dashed var(--accent);
+  outline-offset: -3px;
+}
+
+.pad-cell.refused {
+  outline: 3px dashed var(--warn);
+  outline-offset: -3px;
+}
+
+.pad-marks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.pad-cell.silent .fit {
+  color: var(--dim);
+}
+
+.pad-trouble {
+  position: absolute;
+  right: 4px;
+  top: 16px;
+  max-width: 100%;
+  font-size: 9px;
+  line-height: 10px;
+}
+
+.pad-pages,
+.pad-actions,
+.pad-layers,
+.pad-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.pad-pages {
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.pad-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.pad-layers {
+  flex-wrap: wrap;
+}
+
+.pad-pages button,
+.pad-actions button,
+.pad-layers button,
+.pad-kit > button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.pad-keys .range {
+  flex: 1;
+  min-width: 0;
+}
+
+.pad-keys .range:first-child {
+  flex: 3;
+}
+
 .dialog-buttons button:focus-visible,
 .recovery-list button:focus-visible {
   outline: 2px solid var(--ink);

@@ -1,0 +1,71 @@
+import type { Pads } from "../hooks/usePads";
+import type { Action } from "../logic/action";
+import { layersOn, padName, strengthText } from "../logic/padGrid";
+import { clearPads, padsOf } from "../logic/pads";
+import { noteName } from "../logic/rollMath";
+import type { Track, View } from "../types";
+import { OpButton } from "./OpButton";
+
+interface Props {
+  view: View;
+  track: Track;
+  pads: Pads;
+  run: (action: Action) => void;
+}
+
+/** 選んだマスの名前と、聞く・消すボタン。強さで分けたパッドが重なっていれば、どれを直すかも選ぶ。 */
+export function PadBar({ view, track, pads, run }: Props) {
+  const { choice, pad, pick } = pads;
+  const key = noteName(choice.note);
+  const layers = layersOn(track, choice.note);
+  return (
+    <>
+      <div className="pad-actions">
+        <strong className="pad-name fit">{pad === null ? key : `${key} ${padName(view.project, pad)}`}</strong>
+        <OpButton
+          operation="pad_play"
+          disabled={pad === null}
+          title="選んだパッドを、トラックを通して 1 度鳴らす (マス目の上では Enter)"
+          onClick={pads.hear}
+        >
+          ▶ 聞く
+        </OpButton>
+        <OpButton
+          operation="pad_remove"
+          disabled={pad === null}
+          title="選んだパッドを消す (Delete)"
+          onClick={pads.remove}
+        >
+          消す
+        </OpButton>
+        <OpButton
+          operation="pads_clear"
+          disabled={padsOf(track).length === 0}
+          title="このトラックのパッドを、すべて消す (Undo で戻る)"
+          onClick={() => {
+            run(clearPads(track));
+          }}
+        >
+          すべて消す
+        </OpButton>
+      </div>
+      {layers.length > 1 && (
+        <div className="pad-layers">
+          {layers.map((layer) => (
+            <OpButton
+              key={layer.id}
+              operation="pad_choose"
+              aria-pressed={layer.id === pad?.id}
+              title={padName(view.project, layer)}
+              onClick={() => {
+                pick(choice.note, layer.id);
+              }}
+            >
+              {strengthText(layer) ?? "強さ 1–127"}
+            </OpButton>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

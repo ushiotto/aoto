@@ -17,9 +17,10 @@ export { createNoteClipboard } from "./noteCopies";
 
 export type { Chord, Press } from "./chord";
 
+/** 開いているクリップの欄の中。 */
+type InClip = "roll" | "clip" | "lane" | "warp";
 /** キーが効く場所。フォーカスのある要素が、どの欄の中にあるかで決まる (src/logic/keyFocus.ts)。 */
-export type Area =
-  "global" | "grid" | "song" | "roll" | "clip" | "lane" | "line" | "warp" | "lfo" | "browser" | "chain" | "dialog";
+export type Area = "global" | "grid" | "song" | InClip | "line" | "lfo" | "browser" | "pads" | "chain" | "dialog";
 
 /** 開いているクリップの欄の中か。 */
 export const inRoll = (area: Area): boolean => area === "roll" || area === "clip" || area === "lane" || area === "warp";
