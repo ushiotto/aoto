@@ -1494,8 +1494,10 @@ proptest! {
             orders.sort_by_key(|order| !matches!(order, Some(Command::TempoSet { .. })));
             for order in orders {
                 if let Some(command) = order {
-                    // 断られる命令 (同じ値など) は、何も変えない。
-                    let done = session.dispatch(&command).is_ok();
+                    // 断られる命令 (同じ値など) は、何も変えない。空のクリップを消すのは、通っても何も変えない: それを Undo すると、
+                    // 代わりに音量が戻ってしまう (動かして戻すことになる。`a_level_moved_and_taken_back_in_silence_glides_once`)。
+                    let before = session.project().clone();
+                    let done = session.dispatch(&command).is_ok() && *session.project() != before;
                     let first = Command::ClipClear { track: 1.into(), scene: 1.into() };
                     let second = Command::ClipClear { track: 1.into(), scene: 2.into() };
                     // 2 つめのクリップは、消したままにもする。
@@ -1585,4 +1587,46 @@ fn ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline() {
         .position_at(SampleFrame::new(LAST))
         .expect("position");
     assert_eq!(end, exact(LAST));
+}
+
+/// 上の性質に 1 つだけある例外と、その大きさ。何も鳴っていないマスターの音量は、新しい値をすぐに取る
+/// (`Master::settle` の `silent`。傾けても、聞こえない)。だから、黙っている
+/// あいだに音量を動かして戻し、同じところで鳴らし始めると、あいだの計画も受け取ったエンジンだけが、動かした値から 5 ms かけて戻る。
+/// 違うのは、その 5 ms だけで、動かしたぶんより大きくは違わない。鳴っているあいだなら、どちらもいまの値から向かうので、違わない。
+#[test]
+fn a_level_moved_and_taken_back_in_silence_glides_once() {
+    for (quiet, differs) in [(4_375, true), (100, false)] {
+        let mut session = song(&[(0.0, 0.25, 48), (0.5, 3.0, 57)]);
+        run(&mut session, &[launch()]);
+        let mut engines = [Engine::new(SR), Engine::new(SR)];
+        let mut heard = |plans: &[RenderPlan], frames: usize| {
+            let mut out = [vec![0.0_f32; frames * 2], vec![0.0_f32; frames * 2]];
+            for (index, (engine, out)) in engines.iter_mut().zip(&mut out).enumerate() {
+                deliver(engine, plans, index == 0);
+                engine.render(&plans[plans.len() - 1].clone(), out);
+            }
+            out
+        };
+        let [each, last] = heard(&[plan_of(Generation::FIRST, &session)], 1_865 + quiet);
+        assert_eq!(each, last);
+
+        let mut plans = Vec::new();
+        for command in [
+            Command::MasterSetVolume { volume_db: -1.0 },
+            Command::TransportSeek { position: at(0.75) },
+            Command::Undo,
+        ] {
+            run(&mut session, &[command]);
+            plans.push(plan_of(Generation::FIRST, &session));
+        }
+        let [each, last] = heard(&plans, 4_800);
+        assert_eq!(each != last, differs, "{quiet}");
+        let glide = 2 * 240;
+        assert_eq!(each[glide..], last[glide..]);
+        let least = 10.0_f32.powf(-1.0 / 20.0);
+        for (each, last) in each.iter().zip(&last) {
+            let (each, last) = (each.abs(), last.abs());
+            assert!(each <= last + 1e-6 && each >= last * least - 1e-6);
+        }
+    }
 }
