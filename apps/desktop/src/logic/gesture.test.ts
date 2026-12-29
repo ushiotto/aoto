@@ -70,9 +70,11 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     .filter(([, kind]) => kind === "steps")
     .map(([variant]) => variant);
   expect(stepped.length).toBeGreaterThan(0);
-  // エンベロープの点とワープのマーカーとノートを動かすのも、値の書き換え。
+  // エンベロープの点とワープのマーカーとノートを動かすのも、曲の配置を動かす・端を引くのも、値の書き換え。
   for (const variant of stepped)
-    expect(variant).toMatch(/_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$/u);
+    expect(variant).toMatch(
+      /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^arrange_(move|trim)$|^placements_move$/u,
+    );
   expect(new Set(Object.keys(STEPPED))).toEqual(new Set(commandVariants()));
 });
 
@@ -132,6 +134,22 @@ test("steps on the same point of an envelope are one gesture, another point or a
   ];
   expect(new Set(names.map((command) => gestureTarget(command))).size).toBe(names.length);
   expect(gestureTarget(line({ beat: 3, value: 1 }))).toBe(gestureTarget(line()));
+});
+
+test("steps of a placement are one gesture; its edges, another placement and several are others", () => {
+  const own = { track: { id: 10 }, placement: { clip: 30 } };
+  const step = (start: number): SentCommand => ({ type: "arrange_move", ...own, start, to_track: null });
+  const others: SentCommand[] = [
+    step(4),
+    { ...own, type: "arrange_trim", start: 4, end: 8 },
+    { type: "arrange_move", track: own.track, placement: { clip: 31 }, start: 4, to_track: null },
+    { type: "placements_move", placements: [own.placement, { clip: 31 }], beats: 4, tracks: 0 },
+  ];
+  expect(new Set(others.map((command) => gestureTarget(command))).size).toBe(others.length);
+  expect(gestureTarget(step(8))).toBe(gestureTarget(step(4)));
+  // 写しと、消すのは、1 回が 1 段。
+  expect(gestureTarget({ type: "arrange_duplicate", ...own, at: null })).toBeNull();
+  expect(gestureTarget({ type: "arrange_remove", ...own })).toBeNull();
 });
 
 test("the same line moved for another selection is another gesture, there and back", () => {
