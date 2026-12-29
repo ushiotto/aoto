@@ -2309,10 +2309,7 @@ impl App {
     fn restart_journal(&mut self) {
         if let Ok(recovery) = &mut self.recovery {
             let document = &self.document;
-            let started = recovery.start(document.id(), &document.origin(), document.session());
-            if let Err(problem) = started {
-                recovery.keep_fault(problem);
-            }
+            recovery.restart(document.id(), &document.origin(), document.session());
         }
     }
 
