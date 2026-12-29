@@ -12,6 +12,7 @@ const CONCRETE_AREAS: readonly Area[] = [
   "roll",
   "clip",
   "lane",
+  "line",
   "warp",
   "lfo",
   "browser",

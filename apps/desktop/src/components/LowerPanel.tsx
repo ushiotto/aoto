@@ -1,3 +1,5 @@
+import { useKeyTarget } from "../hooks/useKeyTarget";
+import { useLineDoor } from "../hooks/useLineDoor";
 import { useRollMemory } from "../hooks/useRollMemory";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
@@ -12,10 +14,13 @@ interface Props {
 /** 下の欄: 選んでいるクリップの中身。曲の画面で線の欄 (src/components/SongLinePanel.tsx) を開いているあいだは、出さない。 */
 export function LowerPanel({ session, view, selected }: Props) {
   const memory = useRollMemory();
-  const { roll, unopened, assets, takes, song, songLine, grasp } = session;
+  const { roll, unopened, assets, takes, song, songLine, showLine, grasp } = session;
+  const { toggle } = useLineDoor(songLine, showLine);
+  // クリップの線からも、A で曲の線へ。
+  const target = useKeyTarget({ toggle_line: toggle }, { active: song });
   if (song && songLine.open) return null;
   return (
-    <div className="roll-place">
+    <div className="roll-place" {...target}>
       <PianoRoll
         memory={memory}
         view={roll.view ?? view}

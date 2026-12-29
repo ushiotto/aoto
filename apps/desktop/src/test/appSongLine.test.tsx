@@ -1,5 +1,5 @@
 // 曲の画面の下の、線の欄: だれが下の欄を持つか、どの線を見せるか、フォーカスがどこへ行くか、手の動き 1 つが依頼 1 つか。
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import * as api from "../api";
 import { yOf } from "../logic/laneDrawing";
@@ -79,6 +79,33 @@ test("Enter and a double click open the clip in the place of the line, and A bri
   await settled();
   expect(panel()).toBeNull();
   expect(roll()?.contains(document.activeElement)).toBe(true);
+});
+
+const clipLane = () => screen.getByRole("region", { name: /のエンベロープ$/u });
+const inClipLane = () => {
+  act(() => {
+    within(clipLane()).getByRole("listbox").focus();
+  });
+};
+
+test("A in the lane of a clip opens the line on the song page, and does nothing on the session page", async () => {
+  const user = await openSong(lined([LINE]));
+  await pressRow("Lead", 300);
+  await user.selectOptions(screen.getByRole("combobox", { name: "エンベロープ" }), "track_mix/pan");
+  inClipLane();
+  await user.keyboard("a");
+  await settled();
+  expect(plot()).toBe(document.activeElement);
+  expect(rollShown()).toBe(false);
+  await user.keyboard("a");
+  expect(song()).toBe(document.activeElement);
+  await user.click(screen.getByRole("button", { name: "Session" }));
+  inClipLane();
+  await user.keyboard("a");
+  expect(clipLane().contains(document.activeElement)).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Song" }));
+  await settled();
+  expect(panel()).toBeNull();
 });
 
 test("a return has no row, but its line opens from the list", async () => {

@@ -1,5 +1,5 @@
 // クリップのエンベロープを描く欄 (レーン): 何を動かせるか、いま開いているのは何か。DOM に依存しない。
-import { PARAMETERS } from "../parameters";
+import { PARAMETERS, SONG_LIMIT } from "../parameters";
 import type { Automation, Clip, ClipId, ParamValue, Project, Track, TrackId } from "../types";
 import { clipIn, contentOf, isNoteClip } from "./clips";
 import { KIND_NAMES, valueOf } from "./devices";
@@ -90,9 +90,6 @@ export interface LanePick {
   shown: string | null;
   show: (key: string | null) => void;
 }
-
-/** 曲の限り (拍。Rust の `aoto_core::MAX_SONG_BEATS`)。 */
-const MAX_SONG_BEATS = 1_000_000;
 
 /** 線のある場所: トラックと、クリップか曲。 */
 export interface LaneHome {
@@ -189,7 +186,7 @@ export function songLaneOf(
   const mine = open?.track === track.id && laneKey(open.line.target) === value.key ? open.line.points : null;
   const points = drawn.has(value.key) ? mine : [];
   if (points === null) return "unread";
-  return { ...value, ...sight, at: { track: track.id, clip: "song" }, points, length: MAX_SONG_BEATS, onWave: false };
+  return { ...value, ...sight, at: { track: track.id, clip: "song" }, points, length: SONG_LIMIT, onWave: false };
 }
 
 /** いまの中身での、同じレーン。クリップか先が、もう無い・中身を持っていないなら null。 */

@@ -57,6 +57,7 @@ const WINDOW_ONLY: &[&str] = &[
     "WARP_ROOMS",
     "SONG_CUTS",
     "MIN_PLACEMENT",
+    "SONG_LIMIT",
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",

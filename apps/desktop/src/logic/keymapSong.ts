@@ -37,7 +37,7 @@ export const SONG_KEYS = [
     id: "song_zoom_in",
     label: "曲を拡大する (曲の上でピンチか、⌘ を押してホイール)",
     chords: [shift("+"), key("+"), key("=")],
-    areas: ["song", "lane"],
+    areas: ["song", "line"],
     repeat: true,
     produces: { kind: "ui", reason: SIGHT, build: local("zoom_in") },
   },
@@ -45,7 +45,7 @@ export const SONG_KEYS = [
     id: "song_zoom_out",
     label: "曲を縮小する",
     chords: [key("-")],
-    areas: ["song", "lane"],
+    areas: ["song", "line"],
     repeat: true,
     produces: { kind: "ui", reason: SIGHT, build: local("zoom_out") },
   },
@@ -53,7 +53,7 @@ export const SONG_KEYS = [
     id: "song_whole",
     label: "曲の全体を見せる",
     chords: [key("0")],
-    areas: ["song", "lane"],
+    areas: ["song", "line"],
     repeat: false,
     produces: { kind: "ui", reason: SIGHT, build: local("zoom_whole") },
   },
@@ -91,9 +91,9 @@ export const SONG_KEYS = [
   {
     id: "song_line",
     label:
-      "曲の時間の線の欄を、クリップの欄と入れ替えて開く・閉じる (配置で Enter かダブルクリックなら、クリップの欄に戻る。線の欄で Escape なら、開いたまま曲へ)",
+      "曲の時間の線の欄を、クリップの欄と入れ替えて開く・閉じる (配置で Enter かダブルクリックなら、クリップの欄に戻る。線の欄で Escape なら、開いたまま曲へ。エンベロープの欄からは、曲の画面で)",
     chords: [key("a")],
-    areas: ["song", "lane"],
+    areas: ["song", "line", "lane"],
     repeat: false,
     produces: {
       kind: "ui",

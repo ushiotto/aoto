@@ -20,7 +20,7 @@ export function SongLinePanel(props: LineDesk) {
       tabIndex={-1}
       aria-label={`${name} の、曲の線`}
       aria-busy={lane === "unread"}
-      {...keyArea("lane")}
+      {...keyArea("line")}
       {...target}
     >
       {lane === "unread" ? (
