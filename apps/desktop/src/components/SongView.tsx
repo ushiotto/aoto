@@ -1,6 +1,7 @@
 import type { LineDesk } from "../hooks/useSongLine";
 import { useSongWindow, type SongDesk } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
+import type { HostId } from "../logic/slots";
 import { SongLinePanel } from "./SongLinePanel";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
@@ -13,12 +14,18 @@ const EMPTY =
   "曲はまだ空です。Session の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。" +
   "置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。";
 
+interface Props extends SongDesk, Pick<LineDesk, "unread"> {
+  /** 右の欄を開いているトラックか、マスター。閉じていれば null。 */
+  host: HostId | null;
+  showChain: (host: HostId | null) => void;
+}
+
 /**
  * 曲の画面: トラックごとの行に、並べてある配置。配置は、押せば選んで下の欄に開き、引けば動かす。いくつも選ぶのは、⇧ か ⌘ を押しながら押すか、空いたところから囲む。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
  * 下の欄には、開いていれば、曲の時間の線 (src/components/SongLinePanel.tsx)。無ければ、クリップの欄。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
  */
-export function SongView({ unread, ...props }: SongDesk & Pick<LineDesk, "unread">) {
+export function SongView({ unread, host, showChain, ...props }: Props) {
   const { view, selected, run, line, showLine } = props;
   const { project } = view;
   const { box, hand, hold, frame, count, moving, leave, ruler, target, rows, shown, away, isEmpty, ...lower } =
@@ -41,6 +48,10 @@ export function SongView({ unread, ...props }: SongDesk & Pick<LineDesk, "unread
               {...row}
               run={run}
               selected={selected?.track === row.track.id}
+              paneled={host === row.track.id}
+              togglePanel={() => {
+                showChain(host === row.track.id ? null : row.track.id);
+              }}
               seen={seen}
               width={width}
               hold={hold}

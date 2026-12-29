@@ -1,5 +1,8 @@
-// 音の書き出しを撮る状態。一覧 (visual/shots.ts) に並ぶ。台本は visual/scripts/dialogs.ts。
+// 音の書き出しと、トラックのバウンスを撮る状態。一覧 (visual/shots.ts) に並ぶ。台本は visual/scripts/dialogs.ts。
 import type { Shot } from "./shots";
+
+const PANEL = ["Bass のデバイスチェーン", "行き先の面", "Bass をバウンスする"];
+const SONG_PANEL = ["Bass の欄 (デバイスチェーンと行き先)", "行き先の面", "Bass をバウンスする"];
 
 export const EXPORT_SHOTS: Shot[] = [
   {
@@ -45,6 +48,32 @@ export const EXPORT_SHOTS: Shot[] = [
     dialogs: {
       script: "exports_stems",
       presses: ["音を書き出す", { list: "形式", option: "24 bit" }, "トラックごとにも分ける", "書き出す…"],
+      shows: null,
+    },
+  },
+  {
+    name: "bounce-dialog",
+    shows: "トラックをバウンスするダイアログ: クリップの、4 周めだけを、もとを消して書く",
+    script: "demo",
+    dialogs: {
+      script: "bounces",
+      presses: [...PANEL, "最後の 1 周だけ", "もとのトラックを消す"],
+      shows: "Bass をバウンス",
+    },
+  },
+  {
+    name: "bounce-dialog-song",
+    shows: "曲の画面から: 曲の配置すべてを、もとを残して書く",
+    script: "demo",
+    dialogs: { script: "bounces", presses: ["Song", ...SONG_PANEL], shows: "Bass をバウンス" },
+  },
+  {
+    name: "bounce-done",
+    shows: "バウンスの結果の帯: できたトラックと長さとピーク、割れたこと、一緒になくしたもの、「見る」",
+    script: "demo",
+    dialogs: {
+      script: "bounces",
+      presses: [...PANEL, "最後の 1 周だけ", "もとのトラックを消す", "バウンス"],
       shows: null,
     },
   },

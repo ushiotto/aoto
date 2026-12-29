@@ -58,18 +58,20 @@ export function useSongPick(
   const going = useRef(new Set<ClipId>());
   /** いま選んでいるもの (答えが来たときに見る)。 */
   const latest = useLatest(selected);
+  const show = (place: Sight) => {
+    hand.show((seen) => framing(place, { seen, width: hand.width }, Math.max(hand.end, place.end)));
+  };
   // 選んだ行を見せるのは、下の欄が開いて、行のところが低くなったあと。
   const row = songTracks(project).findIndex(({ track }) => track.id === chosen?.track.id);
   const reveal = useEffectEvent(() => {
     showRow(box.current, row);
+    // 選んだものが、いま見ている拍と重ならないところにあれば (バウンスでできたもの)、そこも見せる。
+    if (own !== null && (own.start >= hand.seen.end || own.end <= hand.seen.start)) show(own);
   });
   const shown = own?.clip.id;
   useLayoutEffect(() => {
     if (shown !== undefined) reveal();
   }, [shown]);
-  const show = (place: Sight) => {
-    hand.show((seen) => framing(place, { seen, width: hand.width }, Math.max(hand.end, place.end)));
-  };
   const goTo = (next: Placed | null) => {
     const found = pickedIn(project, next);
     if (next === null || found === null) return;

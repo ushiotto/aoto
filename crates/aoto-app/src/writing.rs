@@ -376,6 +376,30 @@ impl App {
         heard.flatten().map(|heard| heard.unix_ms)
     }
 
+    /// `request` が、書いているつまみの手を、再生位置を動かして終わらせるなら、待っている動き ([`crate::surface::Surface::take_turn`]) を先に
+    /// 当てたあとで実行するもの。前提の revision は、ここで、当てる前のいまと比べ、返すものからは除く: 当てると進むので。前提がいまと違うなら
+    /// `None`: 先に何も当てずに、`request` をそのまま渡せば、断られる。
+    #[must_use]
+    pub fn after_moves(&self, request: &Request) -> Option<Request> {
+        let Request::Dispatch {
+            command,
+            expected,
+            gesture,
+        } = request
+        else {
+            return None;
+        };
+        let ends = jumps(command) && self.document.session().runtime().is_writing();
+        (ends && self.document.expect(*expected).is_ok()).then(|| Request::Dispatch {
+            command: command.clone(),
+            expected: Expected {
+                revision: None,
+                ..*expected
+            },
+            gesture: gesture.clone(),
+        })
+    }
+
     /// 見回りで分かった、書かなかった理由。まだ知らせていなければ、いまの表示を返す。
     pub fn writing_refused(&mut self) -> Option<PlayheadChange> {
         std::mem::take(&mut self.writer.news).then(|| self.playhead())

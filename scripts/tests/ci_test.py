@@ -902,7 +902,7 @@ class Unoptimised(unittest.TestCase):
 
 
 class DesktopTypes(unittest.TestCase):
-    """push の前に、Rust を変えたブランチでは、アプリ本体の型の検査がテストまで動く。比べる main が分からないときも動く。"""
+    """push の前に、Rust を変えたブランチでは、アプリ本体の clippy がテストまで動く。比べる main が分からないときも動く。"""
 
     def cargo_runs(self, system, diff):
         with tempfile.TemporaryDirectory() as directory:
@@ -916,7 +916,7 @@ class DesktopTypes(unittest.TestCase):
             return log.read_text().splitlines()
 
     def test_it_runs_when_rust_changed_and_says_nothing_elsewhere(self):
-        check = ["check -p aoto-desktop --tests --locked"]
+        check = ["clippy -p aoto-desktop --all-targets --locked -- -D warnings"]
         for system, diff, runs in (("Darwin", 1, check), ("Darwin", 128, check), ("Darwin", 0, []), ("Linux", 1, [])):
             with self.subTest(system=system, diff=diff):
                 self.assertEqual(self.cargo_runs(system, diff), runs)

@@ -3,28 +3,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
-import { removeGestures, renameChain, typeIn } from "./mapActs";
-import { keyRows, type Act, type Gesture } from "./mapKeys";
+import { drag, pastNext, removeGestures, renameChain, typeIn } from "./mapActs";
+import { keyRows, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
 import { presetSurveys } from "./mapPresets";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Script } from "./stage";
-
-/** 部品を (dx, dy) だけドラッグする。`key` を押したままにもできる。 */
-export const drag =
-  (element: Locator, dx: number, dy: number, key?: string): Act =>
-  async (page) => {
-    await element.scrollIntoViewIfNeeded();
-    const box = await element.boundingBox();
-    if (!box) throw new Error("部品が画面に出ていません");
-    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-    if (key !== undefined) await page.keyboard.down(key);
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x + dx, y + dy, { steps: 2 });
-    await page.mouse.up();
-    if (key !== undefined) await page.keyboard.up(key);
-  };
 
 /** 数のつまみ: 左右にドラッグ、打ち込み、既定値に戻す。 */
 const dialGestures = (dial: Locator): Gesture[] => [
@@ -71,7 +55,7 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
   // ラックは、うしろの行をまとめて越えて、いちばんうしろまで。
   if (classes.includes("rack-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 900) }];
-  if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
+  if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: pastNext(element) }];
   if (classes.includes("range")) return [{ gesture: "入力して Enter", act: typeIn(element) }];
   if (role === "combobox") {
     // 次のもの。マクロの先の一覧は、はじめのものが、もう先なので、最後のもの。
@@ -138,7 +122,7 @@ async function openRouting(page: Page, state: Script) {
 export function routingSurveys(state: Script): Survey[] {
   return [
     controlSurvey("routing-rows", (page) => open(page, state, { lenient: true }), ".route-open"),
-    controlSurvey("routing-panel", (page) => openRouting(page, state), `.routing :is(${CONTROLS})`),
+    controlSurvey("routing-panel", (page) => openRouting(page, state), `.routing :is(${CONTROLS}), .chain-add`),
   ];
 }
 

@@ -301,9 +301,15 @@ fn handle(
 ) -> Result<Numbered, aoto_app::Error> {
     let mut view = {
         let mut app = state.app();
-        let view = app.run(request)?;
-        state.job_started(&view, request, from);
-        view
+        // 止める・頭出しする前に届いていた動きは、その前のもの。
+        let (after, applied) = state.play_before(&mut app, request).unzip();
+        let view = app.run(after.as_ref().unwrap_or(request));
+        if let Ok(view) = &view {
+            state.job_started(view, request, from);
+        }
+        drop(app);
+        applied.map(deck::Applied::told);
+        view?
     };
     if matches!(request, Request::MidiSend { .. }) {
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
