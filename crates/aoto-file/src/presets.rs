@@ -1,4 +1,4 @@
-//! プリセット (`.aotopreset`) の中身の形: デバイス 1 つか、チェーン 1 本の設定。ここは文字列だけを扱い、ファイルには触れない
+//! プリセット (`.aotopreset`) の中身の形: デバイス 1 つか、チェーン 1 本か、ラック 1 つの設定。ここは文字列だけを扱い、ファイルには触れない
 //! (置き場は [`crate::library`])。
 //!
 //! ```json
@@ -12,6 +12,8 @@
 //!   先 (音量・パン・センド) は入らない。中に先の残らない LFO は、入らない。
 //! - チェーンのプリセットには、ラックも入る (`racks`)。中のデバイスは、LFO の先と同じ番号で指す。チェーンの名前・音量・ミュートも入る。
 //!   決まりは、プロジェクトのラックと同じ 1 つの関数 ([`check_plan`]) が見る。
+//! - ラックのプリセット (`"kind":"rack"`) は、ラック 1 つと、その中のデバイスだけのチェーンと同じ形。ラックの外のデバイスはない。版は上げない:
+//!   ラックを読める aoto (版 3 から) は、知らない種類を「新しい aoto のもの」として断る。
 //! - コンプレッサーの鍵 (ほかのトラック) は、持ち運べないので入らない。入れなかったことは残す (`key_left_out`)。
 //!
 //! # 前とあとの版
@@ -79,6 +81,12 @@ pub enum Preset {
         devices: Vec<PresetDevice>,
         lfos: Vec<PresetLfo>,
         racks: Vec<RackPlan>,
+    },
+    /// ラック 1 つ。`devices` は、どれもその中のもの。番号は、ラックの中で数えたもの。
+    Rack {
+        devices: Vec<PresetDevice>,
+        lfos: Vec<PresetLfo>,
+        rack: RackPlan,
     },
 }
 
@@ -195,6 +203,7 @@ impl Preset {
         match self {
             Self::Device(_) => &[],
             Self::Chain { racks, .. } => racks.as_slice(),
+            Self::Rack { rack, .. } => std::slice::from_ref(rack),
         }
     }
 
@@ -202,7 +211,7 @@ impl Preset {
     pub fn devices(&self) -> &[PresetDevice] {
         match self {
             Self::Device(device) => std::slice::from_ref(&**device),
-            Self::Chain { devices, .. } => devices,
+            Self::Chain { devices, .. } | Self::Rack { devices, .. } => devices,
         }
     }
 
@@ -210,7 +219,7 @@ impl Preset {
     pub fn lfos(&self) -> &[PresetLfo] {
         match self {
             Self::Device(_) => &[],
-            Self::Chain { lfos, .. } => lfos,
+            Self::Chain { lfos, .. } | Self::Rack { lfos, .. } => lfos,
         }
     }
 
@@ -243,7 +252,7 @@ impl Preset {
             return Err(broken("it has more devices than a chain can hold"));
         }
         let notes = devices.iter().any(|own| own.part() == ChainPart::Notes);
-        if matches!(self, Self::Chain { .. }) && notes && instruments == 0 {
+        if !matches!(self, Self::Device(_)) && notes && instruments == 0 {
             return Err(broken("it has note devices but no instrument"));
         }
         if !devices.is_sorted_by_key(PresetDevice::part) {
@@ -253,6 +262,13 @@ impl Preset {
         }
         let settings: Vec<DeviceSettings> = devices.iter().map(|own| own.settings).collect();
         check_plan(&settings, self.racks())?;
+        if let Self::Rack { devices, rack, .. } = self {
+            // 中のデバイスがどれも違うことは、上の決まりが見た。
+            let held: usize = rack.chains.iter().map(|own| own.devices.len()).sum();
+            if held != devices.len() {
+                return Err(broken("a rack preset has a device outside its rack"));
+            }
+        }
         // 鍵はファイルに入らないので、上の決まりからは見えない。
         let lanes = self.racks().iter().flat_map(|rack| &rack.chains);
         let mut inside = lanes.flat_map(|lane| &lane.devices);
@@ -274,6 +290,7 @@ pub fn encode(preset: &Preset) -> String {
     let kind = match preset {
         Preset::Device(_) => "device",
         Preset::Chain { .. } => "chain",
+        Preset::Rack { .. } => "rack",
     };
     let mut payload = json!({ "kind": kind, "devices": devices });
     let lfos: Vec<Value> = preset.lfos().iter().map(encode_lfo).collect();
@@ -386,17 +403,28 @@ pub fn decode(text: &str) -> Result<Preset, PresetError> {
     let devices = devices.into_iter().map(decode_device);
     let mut devices = devices.collect::<Result<Vec<_>, _>>()?;
     let preset = match kind.as_str() {
-        Some("chain") => {
+        Some(own @ ("chain" | "rack")) => {
             let lfos = lfos.map_or_else(|| Ok(Vec::new()), |lfos| decode_lfos(lfos, &devices))?;
-            let racks = racks.map_or_else(|| Ok(Vec::new()), decode_racks)?;
-            Preset::Chain {
-                devices,
-                lfos,
-                racks,
+            let mut racks = racks.map_or_else(|| Ok(Vec::new()), decode_racks)?;
+            if own == "chain" {
+                Preset::Chain {
+                    devices,
+                    lfos,
+                    racks,
+                }
+            } else {
+                let (Some(rack), true) = (racks.pop(), racks.is_empty()) else {
+                    return Err(broken("a rack preset holds exactly one rack"));
+                };
+                Preset::Rack {
+                    devices,
+                    lfos,
+                    rack,
+                }
             }
         }
-        Some("device") if racks.is_some() => return Err(broken("only a chain has racks")),
-        Some("device") if lfos.is_some() => return Err(broken("only a chain has LFOs")),
+        Some("device") if racks.is_some() => return Err(broken("a device preset has no racks")),
+        Some("device") if lfos.is_some() => return Err(broken("a device preset has no LFOs")),
         Some("device") => match (devices.pop(), devices.is_empty()) {
             (Some(device), true) => Preset::Device(Box::new(device)),
             _ => return Err(broken("a device preset holds exactly one device")),
