@@ -79,6 +79,7 @@ export default defineConfig({
     "aoto/no-hand-table": "error",
     "aoto/no-raw-drag": "error",
     "aoto/no-raw-input": "error",
+    "aoto/no-broken-text": "error",
     "aoto/button-needs-operation": "error",
     "aoto/disable-needs-description": "error",
     "unicorn/no-abusive-eslint-disable": "error",

@@ -209,6 +209,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |
 | いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
 | 文字を打つ欄は `src/components/TextFields.tsx` だけが描く。範囲の欄が送るのは、打った側だけ | lint `aoto/no-raw-input`、`src/logic/draft.test.ts`、`src/test/appDrafts.test.tsx` | 2 |
+| 日本語の文を JSX の行の折り返しで切らない (画面では空白になる)。1 つの文字列の定数にする | lint `aoto/no-broken-text` | 2 |
 | フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |
 | テストは、画面が描き終わる前に読まない。`user.*`・`findBy*`・`waitFor` は、React の仕事が残らず片付いてから返る | `src/test/reactWork.ts` (`setup.ts` が Testing Library に渡す)、`reactWork.test.ts` | 3 |
