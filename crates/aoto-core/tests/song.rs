@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use aoto_core::strategies::{any_command, arrangement, edit};
 use aoto_core::{
     AssetSource, Clip, ClipId, ClipRef, Command, CommandError, EnvelopePoint, Identity, LaunchMode,
-    ParamId, ParamValue, Placement, PlacementRef, PointShape, Project, Ref, Session, SongPosition,
-    MAX_PLACEMENTS, TICKS_PER_BEAT,
+    ParamId, ParamValue, Placement, PlacementRef, PlacementsRef, PointShape, Project, Ref, Session,
+    SongPosition, MAX_PLACEMENTS, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -848,6 +848,158 @@ fn the_number_of_placements_is_capped_by_what_would_be_there() {
     assert_eq!(session.project().placements(), MAX_PLACEMENTS);
 }
 
+fn all_by(beats: f64, tracks: i32) -> Command {
+    Command::PlacementsMove {
+        placements: PlacementsRef::All,
+        beats,
+        tracks,
+    }
+}
+
+/// 上限いっぱいの曲も、丸ごと動かせる: 途中の数は、前と後の多いほうを超えない。写すほうは断る。
+#[test]
+fn a_full_song_moves_as_a_whole() {
+    let mut session = stage();
+    let many: Vec<Command> = (0..MAX_PLACEMENTS)
+        .map(|index| add(1, index as f64, 1.0))
+        .collect();
+    session.transact(&many, None, None).expect("many");
+    let steps = session.undo_depth();
+    run(&mut session, &[all_by(0.25, 0), all_by(-0.25, 1)]);
+    assert!(song(&session).is_empty());
+    assert_eq!(spans_of(&session, 2).len(), MAX_PLACEMENTS);
+    assert_eq!(spans_of(&session, 2)[1], (1.0, 2.0, 0.0));
+    assert_eq!(session.undo_depth(), steps + 2);
+    refused(
+        &mut session,
+        &Command::PlacementsCopy {
+            placements: PlacementsRef::All,
+            beats: 5_000.0,
+            tracks: 0,
+        },
+    );
+    // もとを覆う写しなら、増えない。
+    let onto = Command::PlacementsCopy {
+        placements: PlacementsRef::All,
+        beats: 0.0,
+        tracks: 0,
+    };
+    run(
+        &mut session,
+        &[onto, Command::Undo, Command::Undo, Command::Undo],
+    );
+    assert_eq!(spans(&session)[1], (1.0, 2.0, 0.0));
+    run(&mut session, &[Command::Redo, Command::Redo]);
+    assert_eq!(session.project().placements(), MAX_PLACEMENTS);
+    let everything = Command::PlacementsRemove {
+        placements: PlacementsRef::All,
+    };
+    run(&mut session, std::slice::from_ref(&everything));
+    assert_eq!(session.project().placements(), 0);
+    assert_eq!(refused(&mut session, &everything), CommandError::EmptySong);
+}
+
+/// 断るときは、どの配置がなぜかを言う。どれか 1 つでも通らなければ、ほかも動かない。
+#[test]
+fn several_placements_are_refused_together_and_by_name() {
+    let mut session = stage();
+    run(
+        &mut session,
+        &[add(1, 1.0, 2.0), add(1, 8.0, 2.0), add(3, 4.0, 2.0)],
+    );
+    let clips: Vec<ClipId> = session
+        .project()
+        .tracks
+        .iter()
+        .flat_map(|track| &track.song)
+        .map(|own| own.clip.id)
+        .collect();
+    let slot = session.project().tracks[0].clips[0]
+        .as_ref()
+        .expect("slot")
+        .id;
+    let by = |own: &[ClipId], beats: f64, tracks: i32| Command::PlacementsMove {
+        placements: PlacementsRef::These(own.to_vec()),
+        beats,
+        tracks,
+    };
+    let mut why = |command: &Command| refused(&mut session, command).to_string();
+    let first = format!("clip:{}", clips[0].get());
+    let texts = [
+        (
+            by(&clips[..2], -1.5, 0),
+            format!("placement {first}: it starts at beat 1, so it cannot go 1.5 beats earlier"),
+        ),
+        (
+            by(&clips[..2], 0.0, -1),
+            format!("placement {first}: there is no track that far to put it on"),
+        ),
+        (
+            by(&[clips[1], clips[0], clips[1]], 1.0, 0),
+            format!("placement clip:{} is named more than once", clips[1].get()),
+        ),
+        (
+            by(&[], 1.0, 0),
+            "no placements were named: name at least one".to_owned(),
+        ),
+        // スロットのクリップは、曲の配置ではない。
+        (
+            by(&[clips[0], slot], 1.0, 0),
+            format!("clip:{} is not in the song", slot.get()),
+        ),
+    ];
+    for (command, expected) in texts {
+        let found = why(&command);
+        assert!(found.ends_with(&expected), "{found}");
+    }
+    // 音源の 1 本めから、オーディオの 3 本めへは置けない。
+    let audio = refused(&mut session, &by(&clips[..1], 0.0, 2));
+    assert!(
+        matches!(audio, CommandError::NeedsInstrumentTrack { .. }),
+        "{audio}"
+    );
+    let bad = by(&clips[..1], f64::NAN, 0);
+    refused(&mut session, &bad);
+}
+
+/// 写しは、もとの並びと間隔をそのままに、新しい ID で増える。もとに掛かれば、もとが切られる。
+#[test]
+fn copies_keep_their_gaps_and_cut_only_what_lies_under_them() {
+    let mut session = stage();
+    run(
+        &mut session,
+        &[add(1, 0.0, 2.0), add(1, 3.0, 2.0), offset(2, 1.5)],
+    );
+    let copy = |beats: f64| Command::PlacementsCopy {
+        placements: PlacementsRef::All,
+        beats,
+        tracks: 0,
+    };
+    run(&mut session, &[copy(5.0)]);
+    let four = [
+        (0.0, 2.0, 0.0),
+        (3.0, 5.0, 1.5),
+        (5.0, 7.0, 0.0),
+        (8.0, 10.0, 1.5),
+    ];
+    assert_eq!(spans(&session), four);
+    let seen: BTreeSet<u64> = song(&session)
+        .iter()
+        .flat_map(|own| ids(&own.clip))
+        .collect();
+    assert_eq!(seen.len(), 4 * 3);
+    assert!(song(&session).iter().all(|own| own.stem.is_none()));
+    run(&mut session, &[Command::Undo, copy(1.0)]);
+    let cut = [
+        (0.0, 1.0, 0.0),
+        (1.0, 3.0, 0.0),
+        (3.0, 4.0, 1.5),
+        (4.0, 6.0, 1.5),
+    ];
+    assert_eq!(spans(&session), cut);
+    there_and_back(&mut session);
+}
+
 /// 中身の数の上限は、増やす編集だけを断る。
 #[test]
 fn the_number_of_parts_is_capped_for_edits_that_grow_it() {
@@ -1082,9 +1234,9 @@ impl World {
     }
 
     /// `newest` を塗ったあと: 短い残りを消し、離れてしまった右側に新しい名前を付ける。
-    fn settle(&mut self, newest: usize, rows: &mut Vec<usize>) {
+    fn settle(&mut self, newest: &[usize], rows: &mut Vec<usize>) {
         for (name, start, end, _) in self.runs() {
-            if name != newest && end - start < MIN {
+            if !newest.contains(&name) && end - start < MIN {
                 self.paint(start, end, None);
             }
         }
@@ -1110,6 +1262,54 @@ enum Step {
     Offset(usize, usize, u64),
     /// 行、始まり、長さ、休みも置くか。
     Scene(usize, u64, Option<u64>, bool),
+    /// いくつもの配置 (2 本を通した並びの、立っているビット。すべて立っていれば `all`) を、拍とトラックの差だけ動かす・写す。
+    Several(u8, i64, i32, bool),
+    /// いくつもの配置を消す。
+    Clear(u8),
+}
+
+/// `mask` の立っているビットの配置。2 本のトラックを通した並びで数える。
+fn masked<T>(mask: u8, every: impl Iterator<Item = T>) -> Vec<T> {
+    let every = every.enumerate();
+    let own = every.filter(|(index, _)| mask == u8::MAX || (*index < 8 && mask >> index & 1 == 1));
+    own.map(|(_, own)| own).collect()
+}
+
+/// `mask` の配置を指す書き方。
+fn named(mask: u8, session: &Session) -> PlacementsRef {
+    if mask == u8::MAX {
+        return PlacementsRef::All;
+    }
+    let every = session
+        .project()
+        .tracks
+        .iter()
+        .flat_map(|track| &track.song);
+    PlacementsRef::These(masked(mask, every.map(|own| own.clip.id)))
+}
+
+/// 名前のついたところと、そのトラック。
+fn chosen(mask: u8, worlds: &[World; 2]) -> Option<Vec<(usize, Run)>> {
+    let every = worlds.iter().enumerate();
+    let every =
+        every.flat_map(|(track, world)| world.runs().into_iter().map(move |run| (track, run)));
+    let own = masked(mask, every);
+    (!own.is_empty()).then_some(own)
+}
+
+/// 進む向き (戻る向き) の差。動かないことも、頭より前へ出ることもある。
+fn difference() -> impl Strategy<Value = i64> {
+    (tick(), any::<bool>()).prop_map(|(by, back)| {
+        if back {
+            -by.cast_signed()
+        } else {
+            by.cast_signed()
+        }
+    })
+}
+
+fn mask() -> impl Strategy<Value = u8> {
+    prop_oneof![1 => Just(u8::MAX), 4 => any::<u8>(), 1 => Just(0)]
 }
 
 /// 1/16 拍の格子の上か、そこから数 tick ずれた位置。
@@ -1141,11 +1341,14 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (on(), which(), tick()).prop_map(|(t, n, by)| Step::Offset(t, n, by)),
         3 => (0usize..4, tick(), prop::option::of(span()), any::<bool>())
             .prop_map(|(row, at, long, rests)| Step::Scene(row, at, long, rests)),
+        5 => (mask(), difference(), -1i32..2, any::<bool>())
+            .prop_map(|(mask, by, tracks, copy)| Step::Several(mask, by, tracks, copy)),
+        1 => mask().prop_map(Step::Clear),
     ]
 }
 
 impl Step {
-    fn command(self) -> Command {
+    fn command(self, session: &Session) -> Command {
         let own =
             |track: usize, index: usize| (Ref::Position(track + 1), PlacementRef::from(index + 1));
         match self {
@@ -1207,6 +1410,26 @@ impl Step {
                 length: long.map(|long| long as f64 / TICKS_PER_BEAT as f64),
                 rests,
             },
+            Self::Several(mask, by, tracks, copy) => {
+                let placements = named(mask, session);
+                let beats = by as f64 / TICKS_PER_BEAT as f64;
+                if copy {
+                    Command::PlacementsCopy {
+                        placements,
+                        beats,
+                        tracks,
+                    }
+                } else {
+                    Command::PlacementsMove {
+                        placements,
+                        beats,
+                        tracks,
+                    }
+                }
+            }
+            Self::Clear(mask) => Command::PlacementsRemove {
+                placements: named(mask, session),
+            },
         }
     }
 
@@ -1218,7 +1441,7 @@ impl Step {
                 rows.push(row);
                 let name = rows.len() - 1;
                 worlds[track].paint(start, start + long, Some((name, start.cast_signed())));
-                worlds[track].settle(name, rows);
+                worlds[track].settle(&[name], rows);
             }
             Self::Remove(track, index) => {
                 let (_, start, end, _) = *worlds[track].runs().get(index)?;
@@ -1229,7 +1452,7 @@ impl Step {
                 worlds[track].paint(start, end, None);
                 let head = head + to.cast_signed() - start.cast_signed();
                 worlds[other].paint(to, to + end - start, Some((name, head)));
-                worlds[other].settle(name, rows);
+                worlds[other].settle(&[name], rows);
             }
             Self::Trim(track, index, to, until) => {
                 let (name, start, end, mut head) = *worlds[track].runs().get(index)?;
@@ -1239,7 +1462,7 @@ impl Step {
                     head -= PERIODS[rows[name]].cast_signed();
                 }
                 worlds[track].paint(to, until, Some((name, head)));
-                worlds[track].settle(name, rows);
+                worlds[track].settle(&[name], rows);
             }
             Self::Split(track, index, cut) => {
                 let (name, start, end, head) = *worlds[track].runs().get(index)?;
@@ -1254,7 +1477,7 @@ impl Step {
                 let copy = rows.len() - 1;
                 let head = head + to.cast_signed() - start.cast_signed();
                 worlds[track].paint(to, to + end - start, Some((copy, head)));
-                worlds[track].settle(copy, rows);
+                worlds[track].settle(&[copy], rows);
             }
             Self::Offset(track, index, by) => {
                 let (name, start, end, _) = *worlds[track].runs().get(index)?;
@@ -1278,11 +1501,41 @@ impl Step {
                         rows.push(row);
                         let name = rows.len() - 1;
                         world.paint(start, start + long, Some((name, start.cast_signed())));
-                        world.settle(name, rows);
+                        world.settle(&[name], rows);
                     } else if rests {
                         world.paint(start, start + long, None);
-                        world.settle(usize::MAX, rows);
+                        world.settle(&[], rows);
                     }
+                }
+            }
+            Self::Several(mask, by, tracks, copy) => {
+                let own = chosen(mask, worlds)?;
+                if !copy {
+                    for (track, (_, start, end, _)) in &own {
+                        worlds[*track].paint(*start, *end, None);
+                    }
+                }
+                let mut newest = Vec::new();
+                for (track, (name, start, end, head)) in own {
+                    let to = usize::try_from(i32::try_from(track).ok()? + tracks).ok()?;
+                    let world = worlds.get_mut(to)?;
+                    let name = if copy {
+                        rows.push(rows[name]);
+                        rows.len() - 1
+                    } else {
+                        name
+                    };
+                    newest.push(name);
+                    let from = start.checked_add_signed(by)?;
+                    world.paint(from, from + end - start, Some((name, head + by)));
+                }
+                for world in worlds {
+                    world.settle(&newest, rows);
+                }
+            }
+            Self::Clear(mask) => {
+                for (track, (_, start, end, _)) in chosen(mask, worlds)? {
+                    worlds[track].paint(start, end, None);
                 }
             }
         }
@@ -1383,7 +1636,7 @@ proptest! {
         let mut known: BTreeMap<usize, ClipId> = BTreeMap::new();
         for step in steps {
             let (mut next, mut next_rows) = (worlds.clone(), rows.clone());
-            let command = step.command();
+            let command = step.command(&session);
             if step.apply(&mut next, &mut next_rows).is_none() {
                 refused(&mut session, &command);
                 continue;
@@ -1448,6 +1701,79 @@ proptest! {
         prop_assert_eq!(session.project(), start.project());
         session.dispatch(&Command::Redo).expect("redo");
         prop_assert_eq!(session.project(), one_by_one.project());
+    }
+
+    /// まとめて動かすのは、進む向きの先にあるものから 1 つずつ動かすのと同じところに着く。通るか断られるかも、持っていけない線も同じ。
+    #[test]
+    fn moving_several_is_the_ordered_batch_of_the_single_moves(
+        laid in prop::collection::vec((0usize..3, tick(), span()), 1..12),
+        (mask, by, tracks) in (mask(), difference(), -2i32..3),
+    ) {
+        let mut start = stage();
+        run(&mut start, &[
+            Command::ClipSet { track: 2.into(), scene: 1.into(), name: name("other") },
+            Command::EnvelopeSet {
+                track: 1.into(),
+                scene: 1.into(),
+                target: aoto_core::EnvelopeTarget::DeviceParam { device: 5.into(), param: ParamId::GainDb },
+                points: vec![point(0.0, -6.0)],
+            },
+        ]);
+        for (track, from, long) in laid {
+            // 短すぎるものは断られるので、置かれない。
+            let _ = start.dispatch(&Command::ArrangeAdd {
+                track: (track + 1).into(),
+                scene: 1.into(),
+                start: at(from),
+                length: Some(long as f64 / TICKS_PER_BEAT as f64),
+            });
+        }
+        let placements = named(mask, &start);
+        let every = start.project().tracks.iter().enumerate();
+        let every = every.flat_map(|(row, track)| track.song.iter().map(move |own| (row, own)));
+        let mut own = masked(mask, every);
+        prop_assume!(!own.is_empty());
+        own.sort_by_key(|(row, own)| {
+            let (row, from) = (i64::try_from(*row).unwrap_or(0), own.start.ticks().cast_signed());
+            (-row * i64::from(tracks.signum()), -from * by.signum())
+        });
+        let one_by_one: Option<Vec<Command>> = own.iter().map(|(row, own)| {
+            Some(Command::ArrangeMove {
+                track: (row + 1).into(),
+                placement: own.clip.id.into(),
+                start: at(own.start.ticks().checked_add_signed(by)?),
+                to_track: Some(row.checked_add_signed(isize::try_from(tracks).ok()?)?.checked_add(1)?.into()),
+            })
+        }).collect();
+        let moved: BTreeSet<ClipId> = own.iter().map(|(_, own)| own.clip.id).collect();
+        let mut expected = start.clone();
+        let passes = one_by_one.is_some_and(|commands| expected.transact(&commands, None, None).is_ok());
+        let mut session = start.clone();
+        let command = Command::PlacementsMove { placements, beats: by as f64 / TICKS_PER_BEAT as f64, tracks };
+        if !passes {
+            refused(&mut session, &command);
+            return Ok(());
+        }
+        session.dispatch(&command).expect("the batch passed");
+        sound_song(session.project())?;
+        prop_assert!(session.validate_history().is_ok());
+        // 割れた右の ID だけは、当てる順で変わる。
+        let seen = |session: &Session| -> Vec<Vec<_>> {
+            let own = |own: &Placement| {
+                let notes: Vec<_> = own.clip.notes().iter().map(|note| (note.pitch, note.start.to_bits())).collect();
+                let id = moved.contains(&own.clip.id).then_some(own.clip.id);
+                (own.start, own.end, own.offset, id, notes, own.clip.envelopes.clone())
+            };
+            session.project().tracks.iter().map(|track| track.song.iter().map(own).collect()).collect()
+        };
+        prop_assert_eq!(seen(&session), seen(&expected));
+        let dropped = |session: &Session| {
+            let own = session.dropped().iter().map(|own| (own.clip, own.track));
+            own.collect::<BTreeSet<_>>()
+        };
+        prop_assert_eq!(dropped(&session), dropped(&expected));
+        prop_assert_eq!(session.undo_depth(), start.undo_depth() + 1);
+        rewind(&mut session)?;
     }
 
     /// ほかの編集が混ざっても、曲の決まりは崩れず、断られた依頼は次の ID も変えず、取り消しは同じ道を戻る。

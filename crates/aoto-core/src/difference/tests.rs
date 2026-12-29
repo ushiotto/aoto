@@ -128,7 +128,7 @@ pub(crate) fn stage() -> Session {
 fn nearby() -> impl Strategy<Value = Command> {
     let nothing = || json!({"type": "nothing"});
     let numbers = (1u8..11, 1u8..11, 1u8..6, 1u8..6, -12i8..7);
-    (0usize..44, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
+    (0usize..45, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
         let own = track.min(3);
         let host = if track > 7 { json!("master") } else { json!(1 + track % 2) };
         let kinds = ["gain", "eq", "compressor", "delay", "scale"];
@@ -189,6 +189,7 @@ fn nearby() -> impl Strategy<Value = Command> {
                 pan["points"][0]["value"] = json!(f64::from(value) / 16.0);
                 pan
             }
+            43 => json!({"type": "track_set_mute", "track": own, "muted": value > 0}),
             _ => json!({"type": "scene_add", "name": "new"}),
         })
     })

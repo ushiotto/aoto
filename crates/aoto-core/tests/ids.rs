@@ -384,6 +384,7 @@ proptest! {
             let before = ids(s.project());
             let notes = s.project().tracks.iter().flat_map(aoto_core::Track::every_clip);
             let notes = notes.map(|clip| clip.notes().len()).max().unwrap_or(0);
+            let placements = s.project().placements();
             let newest = ever.keys().next_back().copied().unwrap_or(0);
             if s.dispatch(c).is_err() {
                 continue;
@@ -402,6 +403,10 @@ proptest! {
                     // 曲では、下にあったものが割れれば、その右も新しい写しになる。
                     Command::ArrangeAdd { .. } | Command::ArrangeDuplicate { .. } => {
                         2 * (1 + notes)
+                    }
+                    // 写したものと、割れた右。
+                    Command::PlacementsMove { .. } | Command::PlacementsCopy { .. } => {
+                        2 * (1 + notes) * placements
                     }
                     Command::ArrangeScene { .. } => 2 * (1 + notes) * s.project().tracks.len(),
                     Command::ClipCopy { .. }
@@ -434,6 +439,7 @@ proptest! {
             // 残ったものは、同じ ID・同じ種類・同じ親のまま。中身が変わるのは、コマンドが指した 1 つまで。
             // クリップを移したときだけ、そのクリップ 1 つと中のノートの、トラックが変わる (ノートは、同じクリップの中に残る)。
             let moving = matches!(c, Command::ClipMove { .. } | Command::ArrangeMove { .. });
+            let moving_many = matches!(c, Command::PlacementsMove { .. });
             let mut moved = BTreeSet::new();
             // まとめて直すコマンドが変えるのは、1 つのクリップの中の、いくつかのノート。
             let several = matches!(
@@ -448,7 +454,7 @@ proptest! {
                 let Some(now) = after.get(id) else { continue };
                 prop_assert_eq!((was.kind, was.clip), (now.kind, now.clip), "{:?}: id {}", c, id);
                 if was.track != now.track {
-                    prop_assert!(moving, "{:?}: id {}", c, id);
+                    prop_assert!(moving || moving_many, "{:?}: id {}", c, id);
                     moved.insert(was.clip.unwrap_or(*id));
                 }
                 if was.own != now.own {
@@ -456,7 +462,7 @@ proptest! {
                     changed.insert(if several { was.clip } else { Some(*id) });
                 }
             }
-            prop_assert!(moved.len() <= 1, "{c:?} が {moved:?} を移しました");
+            prop_assert!(moving_many || moved.len() <= 1, "{c:?} が {moved:?} を移しました");
             // リターンを消すと、そこへのセンドも、どのトラックからも消える。
             if !matches!(c, Command::TrackRemove { .. }) {
                 prop_assert!(changed.len() <= 1, "{c:?} が {changed:?} の中身を変えました");
@@ -553,7 +559,10 @@ proptest! {
                 | Command::ArrangeMove { .. }
                 | Command::ArrangeTrim { .. }
                 | Command::ArrangeDuplicate { .. }
-                | Command::ArrangeScene { .. } => {
+                | Command::ArrangeScene { .. }
+                | Command::PlacementsMove { .. }
+                | Command::PlacementsCopy { .. }
+                | Command::PlacementsRemove { .. } => {
                     // 曲のクリップ (下にあって覆われたものなら、いくつでも) と、そのノートだけ。スロットのものは消えない。
                     let songs = project.tracks.iter().flat_map(|track| &track.song);
                     let songs: BTreeSet<u64> = songs.map(|own| own.clip.id.get()).collect();

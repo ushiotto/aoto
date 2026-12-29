@@ -68,3 +68,24 @@ test("an offset needs its placement on its track, starting where it was seen to 
     ),
   ).toEqual([[true], [true], [false], [false], [false]]);
 });
+
+test("several at once need every song as it was seen; a removal by name only what it removes", () => {
+  const named = [{ clip: 1 }, { clip: 2 }];
+  const several: ScreenCommand[] = [
+    { type: "placements_move", placements: named, beats: 4, tracks: 1 },
+    { type: "placements_copy", placements: "all", beats: 4, tracks: 0 },
+    { type: "placements_remove", placements: "all" },
+    { type: "placements_remove", placements: named },
+  ];
+  const sent = (now: Project) =>
+    several.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  const [first, second, third] = [placement(1, 0, 4), placement(2, 0, 4), placement(3, 0, 4)];
+  expect(sent(SEEN)).toEqual([true, true, true, true]);
+  // 選んでいないトラックに増えた・動いただけでも、見せたもののほかを切るかもしれない。
+  expect(sent(songProject([first], [second], [third, placement(5, 8, 9)]))).toEqual([false, false, false, true]);
+  expect(sent(songProject([first], [second], []))).toEqual([false, false, false, true]);
+  expect(sent(songProject([first], [], [third]))).toEqual([false, false, false, false]);
+  // トラックが増えた・入れ替わった。
+  expect(sent({ ...SEEN, tracks: SEEN.tracks.slice(0, 2) })).toEqual([false, false, false, true]);
+  expect(sent({ ...SEEN, tracks: SEEN.tracks.toReversed() })).toEqual([false, false, false, true]);
+});

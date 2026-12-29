@@ -3127,6 +3127,51 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "placements_move",
+        "placements": [
+          {
+            "clip": 17
+          },
+          {
+            "clip": 21
+          }
+        ],
+        "beats": -4.5,
+        "tracks": 1
+      }
+    },
+    "line": "aoto --live placements-move --beats=-4.5 --tracks=1 'clip:17,clip:21'"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "placements_copy",
+        "placements": "all",
+        "beats": 32,
+        "tracks": 0
+      }
+    },
+    "line": "aoto --live placements-copy --beats=32 --tracks=0 all"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "placements_remove",
+        "placements": [
+          {
+            "clip": 17
+          }
+        ]
+      }
+    },
+    "line": "aoto --live placements-remove clip:17"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "arrange_scene",
         "scene": 1,
         "start": 0,
@@ -6402,6 +6447,57 @@
       "expected_revision": 12
     },
     "line": "aoto --live arrange-offset 1 2 1.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "placements_move",
+        "placements": [
+          {
+            "clip": 17
+          },
+          {
+            "clip": 21
+          }
+        ],
+        "beats": -4.5,
+        "tracks": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live placements-move --beats=-4.5 --tracks=1 'clip:17,clip:21' --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "placements_copy",
+        "placements": "all",
+        "beats": 32,
+        "tracks": 0
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live placements-copy --beats=32 --tracks=0 all --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "placements_remove",
+        "placements": [
+          {
+            "clip": 17
+          }
+        ]
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live placements-remove clip:17 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

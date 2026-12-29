@@ -28,6 +28,7 @@ import type { NotesRef } from "./NotesRef";
 import type { ParamId } from "./ParamId";
 import type { ParamValue } from "./ParamValue";
 import type { PlacementRef } from "./PlacementRef";
+import type { PlacementsRef } from "./PlacementsRef";
 import type { QuantizeGrid } from "./QuantizeGrid";
 import type { RackChainId } from "./RackChainId";
 import type { RackId } from "./RackId";
@@ -99,7 +100,23 @@ b: FollowDeed<ClipRef>,
 /**
  * B を選ぶ重み (0〜100)
  */
-chance_b: number, } | { "type": "clip_clear_follow", track: Ref<TrackId>, scene: ClipRef, } | { "type": "follow_set_seed", seed: number, } | { "type": "tempo_set", bpm: number, } | { "type": "asset_add", source: AssetSource, } | { "type": "asset_remove", asset: Ref<AssetId>, } | { "type": "asset_replace", asset: Ref<AssetId>, source: AssetSource, } | { "type": "time_signature_set", numerator: number, denominator: number, } | { "type": "loop_set", start: SongPosition, end: SongPosition, } | { "type": "loop_set_enabled", enabled: boolean, } | { "type": "punch_set", start: SongPosition, end: SongPosition, } | { "type": "punch_set_enabled", enabled: boolean, } | { "type": "metronome_set_enabled", enabled: boolean, } | { "type": "metronome_set_level", db: number, } | { "type": "count_in_set", bars: number, } | { "type": "transport_start" } | { "type": "transport_stop" } | { "type": "transport_toggle" } | { "type": "transport_seek", position: SongPosition, } | { "type": "arrange_add", track: Ref<TrackId>, scene: ClipRef, start: SongPosition, 
+chance_b: number, } | { "type": "clip_clear_follow", track: Ref<TrackId>, scene: ClipRef, } | { "type": "follow_set_seed", seed: number, } | { "type": "tempo_set", bpm: number, } | { "type": "asset_add", source: AssetSource, } | { "type": "asset_remove", asset: Ref<AssetId>, } | { "type": "asset_replace", asset: Ref<AssetId>, source: AssetSource, } | { "type": "time_signature_set", numerator: number, denominator: number, } | { "type": "loop_set", start: SongPosition, end: SongPosition, } | { "type": "loop_set_enabled", enabled: boolean, } | { "type": "punch_set", start: SongPosition, end: SongPosition, } | { "type": "punch_set_enabled", enabled: boolean, } | { "type": "metronome_set_enabled", enabled: boolean, } | { "type": "metronome_set_level", db: number, } | { "type": "count_in_set", bars: number, } | { "type": "transport_start" } | { "type": "transport_stop" } | { "type": "transport_toggle" } | { "type": "transport_seek", position: SongPosition, } | { "type": "placements_move", placements: PlacementsRef, 
+/**
+ * 始まりの差 (拍)
+ */
+beats: number, 
+/**
+ * トラックの差。クリップを置けるトラックだけを数える (リターンとグループは数えない)。下が正
+ */
+tracks: number, } | { "type": "placements_copy", placements: PlacementsRef, 
+/**
+ * 始まりの差 (拍)
+ */
+beats: number, 
+/**
+ * トラックの差。クリップを置けるトラックだけを数える (リターンとグループは数えない)。下が正
+ */
+tracks: number, } | { "type": "placements_remove", placements: PlacementsRef, } | { "type": "arrange_add", track: Ref<TrackId>, scene: ClipRef, start: SongPosition, 
 /**
  * 長さ (拍)。省くと、クリップ 1 周ぶん
  */

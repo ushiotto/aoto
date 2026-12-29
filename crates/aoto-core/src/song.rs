@@ -281,71 +281,84 @@ pub(crate) fn put_song(
 
 /// トラック 1 本の曲の、変わった配置だけ。どちらも始まりの順。
 #[derive(Debug, Default)]
-struct Laid {
-    removed: Vec<Placement>,
-    added: Vec<Placement>,
+pub(crate) struct Laid {
+    pub(crate) removed: Vec<Placement>,
+    pub(crate) added: Vec<Placement>,
 }
 
-/// 下にあって切られる配置 1 つの、残るところ: 新しい始まりと終わり。
-type Rest = (Beats, Beats);
+impl Laid {
+    /// トラックごとの変更。数の上限は、変更を 1 つ当てるたびに見る。減るトラックから当てれば、途中の数は、前と後の多いほうを超えない
+    /// (取り消すときも)。
+    pub(crate) fn changes(mut each: Vec<(TrackId, Self)>) -> Vec<Change> {
+        each.sort_by_key(|(_, laid)| laid.added.len() > laid.removed.len());
+        let changes = each.into_iter().map(|(track_id, laid)| Change::Song {
+            track_id,
+            removed: laid.removed,
+            added: laid.added,
+        });
+        changes.collect()
+    }
+}
 
-/// `song` の `from` から `to` までを空ける。`own` があれば、その配置は丸ごと消す。
+/// 曲の上の範囲: 始まりと終わり。
+type Span = (Beats, Beats);
+
+/// `under` の、`holes` (始まりの順で、重ならない) に掛からないところ。[`MIN_PLACEMENT`] より短い残りは、残さない。
+fn rests(under: &Placement, holes: &[Span]) -> Vec<Span> {
+    let mut rests = Vec::new();
+    let mut from = under.start;
+    for (start, end) in holes {
+        rests.push((from, *start));
+        from = *end;
+    }
+    rests.push((from, under.end));
+    rests.retain(|(from, to)| *from < *to && between(*from, *to) >= MIN_PLACEMENT);
+    rests
+}
+
+/// `song` の `holes` (始まりの順で、重ならない) を空ける。
 ///
-/// 残りが 1 つなら、クリップもノートも、もとの ID のまま。2 つに分かれるなら、左が ID を受け継ぎ、右には新しい ID を振る。
-fn clear(
-    song: &[Placement],
-    own: Option<ClipId>,
-    (from, to): (Beats, Beats),
+/// 残りが 1 つなら、クリップもノートも、もとの ID のまま。いくつかに分かれるなら、いちばん左が ID を受け継ぎ、ほかには新しい ID を振る。
+fn clear<'a>(
+    song: impl IntoIterator<Item = &'a Placement>,
+    holes: &[Span],
     ids: &mut IdAllocator,
 ) -> Result<Laid, CommandError> {
-    let mut cut: Vec<(&Placement, Vec<Rest>)> = Vec::new();
-    for under in song {
-        if Some(under.clip.id) == own {
-            cut.push((under, Vec::new()));
-        } else if under.start < to && from < under.end {
-            let rests = [(under.start, from), (to, under.end)];
-            let long = |(from, to): &Rest| *from < *to && between(*from, *to) >= MIN_PLACEMENT;
-            cut.push((under, rests.into_iter().filter(long).collect()));
-        }
-    }
     let mut laid = Laid::default();
-    for (under, rests) in cut {
-        laid.added.extend(match rests.as_slice() {
-            [(_, end), (start, _)] => under.divided(*end, *start, ids)?.to_vec(),
-            [(start, end)] => vec![Placement {
-                end: *end,
-                ..under.starting_at(*start)
-            }],
-            _ => Vec::new(),
-        });
+    for under in song {
+        let first = holes.partition_point(|(_, end)| *end <= under.start);
+        let last = holes.partition_point(|(start, _)| *start < under.end);
+        let Some(over) = holes.get(first..last).filter(|over| !over.is_empty()) else {
+            continue;
+        };
+        laid.added.extend(under.parted(&rests(under, over), ids)?);
         laid.removed.push(under.clone());
     }
     laid.added.iter().try_for_each(Placement::check_times)?;
     Ok(laid)
 }
 
-/// `song` の上に `new` を置く。`own` は、`new` のもと (動かす・縮める配置) で、`new` に替わる。
+/// `song` の上に `new` (始まりの順で、重ならない) を置く。下のものは、`new` の範囲だけなくなる ([`clear`])。
 ///
-/// 下のものは、`new` の範囲だけなくなる ([`clear`])。数の上限は、当てるとき ([`put_song`]) に、置いたあとの姿で見る。
-fn lay(
-    song: &[Placement],
-    own: Option<ClipId>,
-    new: Placement,
+/// 数の上限は、当てるとき ([`put_song`]) に、置いたあとの姿で見る。
+pub(crate) fn lay<'a>(
+    song: impl IntoIterator<Item = &'a Placement>,
+    new: Vec<Placement>,
     ids: &mut IdAllocator,
 ) -> Result<Laid, CommandError> {
-    new.check_times()?;
-    let mut laid = clear(song, own, (new.start, new.end), ids)?;
-    let at = laid.added.partition_point(|other| other.start < new.start);
-    laid.added.insert(at, new);
+    new.iter().try_for_each(Placement::check_times)?;
+    let holes: Vec<Span> = new.iter().map(|own| (own.start, own.end)).collect();
+    let mut laid = clear(song, &holes, ids)?;
+    laid.added.extend(new);
+    laid.added.sort_by_key(|own| own.start);
     Ok(laid)
 }
 
 impl Placement {
     /// `clip` の写しを、`start` から `end` まで、頭から鳴らすもの。起動の設定は写さない。
-    fn of(
+    pub(crate) fn of(
         clip: &Clip,
-        start: Beats,
-        end: Beats,
+        (start, end): (Beats, Beats),
         ids: &mut IdAllocator,
     ) -> Result<Self, CommandError> {
         Ok(Self {
@@ -360,27 +373,31 @@ impl Placement {
         })
     }
 
-    /// `end` までの左と、`start` からの右。同じ株を持ち、右のクリップとノートは新しい ID になる。
-    fn divided(
-        &self,
-        end: Beats,
-        start: Beats,
-        ids: &mut IdAllocator,
-    ) -> Result<[Self; 2], CommandError> {
-        let stem = Some(self.stem.unwrap_or(self.clip.id));
-        let right = self.starting_at(start);
-        Ok([
-            Self {
-                end,
+    /// この配置の `spans` (始まりの順で、重ならない) だけを残したもの。
+    ///
+    /// 2 つ以上に分かれるなら、どれも同じ株を持ち、2 つめからのクリップとノートは新しい ID になる。
+    fn parted(&self, spans: &[Span], ids: &mut IdAllocator) -> Result<Vec<Self>, CommandError> {
+        let stem = match spans {
+            [_, _, ..] => Some(self.stem.unwrap_or(self.clip.id)),
+            _ => self.stem,
+        };
+        let mut parts = Vec::with_capacity(spans.len());
+        for (start, end) in spans {
+            let own = Self {
+                end: *end,
                 stem,
-                ..self.clone()
-            },
-            Self {
-                stem,
-                clip: right.clip.replica(ids)?,
-                ..right
-            },
-        ])
+                ..self.starting_at(*start)
+            };
+            parts.push(if parts.is_empty() {
+                own
+            } else {
+                Self {
+                    clip: own.clip.replica(ids)?,
+                    ..own
+                }
+            });
+        }
+        Ok(parts)
     }
 }
 
@@ -443,14 +460,18 @@ impl Project {
         Ok((own, found))
     }
 
-    /// `track` の曲に `new` を置く変更。`own` は [`lay`] と同じ。
+    /// `track` の曲に `new` を置く変更。`own` があれば、`new` のもと (動かす・縮める配置) で、`new` に替わる。
     fn laying(
         track: &Track,
-        own: Option<ClipId>,
+        own: Option<&Placement>,
         new: Placement,
         ids: &mut IdAllocator,
     ) -> Result<Change, CommandError> {
-        let laid = lay(&track.song, own, new, ids)?;
+        let gone = |other: &&Placement| own.is_some_and(|own| own.clip.id == other.clip.id);
+        let stay = track.song.iter().filter(|other| !gone(other));
+        let mut laid = lay(stay, vec![new], ids)?;
+        laid.removed.extend(own.cloned());
+        laid.removed.sort_by_key(|own| own.start);
         Ok(Change::Song {
             track_id: track.id,
             removed: laid.removed,
@@ -491,25 +512,17 @@ impl Project {
             let laid = match clip {
                 Some(clip) => lay(
                     &track.song,
-                    None,
-                    Placement::of(clip, start, end, ids)?,
+                    vec![Placement::of(clip, (start, end), ids)?],
                     ids,
                 )?,
-                None if rests => clear(&track.song, None, (start, end), ids)?,
+                None if rests => clear(&track.song, &[(start, end)], ids)?,
                 None => continue,
             };
             if !(laid.removed.is_empty() && laid.added.is_empty()) {
                 changes.push((track.id, laid));
             }
         }
-        // 数の上限は、変更を 1 つ当てるたびに見る。減るトラックから当てれば、途中の数は、前と後の多いほうを超えない (取り消すときも)。
-        changes.sort_by_key(|(_, laid)| laid.added.len() > laid.removed.len());
-        let changes = changes.into_iter().map(|(track_id, laid)| Change::Song {
-            track_id,
-            removed: laid.removed,
-            added: laid.added,
-        });
-        Ok(changes.collect())
+        Ok(Laid::changes(changes))
     }
 
     /// 配置の写しを `at` (省くと、もとのすぐ後ろ) に置く変更。分けた片方ではないので、株は継がない。
@@ -525,8 +538,7 @@ impl Project {
             offset: found.offset,
             ..Placement::of(
                 &found.clip,
-                start,
-                start.saturating_add(found.length()),
+                (start, start.saturating_add(found.length())),
                 ids,
             )?
         };
@@ -561,7 +573,7 @@ impl Project {
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
         let length = length.unwrap_or_else(|| clip.period());
-        let new = Placement::of(clip, start, start.saturating_add(length), ids)?;
+        let new = Placement::of(clip, (start, start.saturating_add(length)), ids)?;
         Ok(vec![Self::laying(track, None, new, ids)?])
     }
 
@@ -614,7 +626,7 @@ impl Project {
             self.track_holding(found.clip.content.role(), to)
         })?;
         if to.id == own.id {
-            let change = Self::laying(own, Some(found.clip.id), moved, ids)?;
+            let change = Self::laying(own, Some(found), moved, ids)?;
             return Ok(vec![change]);
         }
         let moved = Placement {
@@ -646,7 +658,7 @@ impl Project {
             end,
             ..found.starting_at(start)
         };
-        Ok(vec![Self::laying(own, Some(found.clip.id), new, ids)?])
+        Ok(vec![Self::laying(own, Some(found), new, ids)?])
     }
 
     /// 配置を `at` で 2 つに分ける変更。
@@ -664,12 +676,12 @@ impl Project {
                 found.end.to_f64()
             )));
         }
-        let parts = found.divided(at, at, ids)?;
+        let parts = found.parted(&[(found.start, at), (at, found.end)], ids)?;
         parts.iter().try_for_each(Placement::check_times)?;
         Ok(vec![Change::Song {
             track_id: own.id,
             removed: vec![found.clone()],
-            added: parts.into(),
+            added: parts,
         }])
     }
 }

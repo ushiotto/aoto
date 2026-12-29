@@ -28,6 +28,7 @@ use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::placements::Shift;
 use crate::racks::{self, check_outside, check_racks, Rack, RackChain, RackError, Room};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
 use crate::song::{check_placement_count, check_song, ClipAt, Placement};
@@ -2597,6 +2598,23 @@ impl Project {
                 start,
                 to_track,
             } => self.arrange_move((*track, *placement), self.beats_of(*start)?, *to_track, ids),
+            Command::PlacementsMove {
+                placements,
+                beats,
+                tracks,
+            } => {
+                let (beats, tracks) = (*beats, *tracks);
+                self.placements_moved(placements, Shift { beats, tracks }, ids)
+            }
+            Command::PlacementsCopy {
+                placements,
+                beats,
+                tracks,
+            } => {
+                let (beats, tracks) = (*beats, *tracks);
+                self.placements_copied(placements, Shift { beats, tracks }, ids)
+            }
+            Command::PlacementsRemove { placements } => self.placements_removed(placements),
             Command::ArrangeTrim {
                 track,
                 placement,

@@ -2,7 +2,7 @@
 import type { SentCommand } from "./action";
 import { placementIn } from "./clips";
 import { sameClip, sceneThere, trackIn, type Between } from "./premiseParts";
-import { sameSpans } from "./songSpans";
+import { sameSongs, sameSpans } from "./songSpans";
 import { endOfSong } from "./songSight";
 
 /** 曲に置く操作。 */
@@ -44,10 +44,20 @@ const holdsOffset = ({ track, placement }: OffsetCommand, { seen, now }: Between
   return offsetIn(now) === offsetIn(seen);
 };
 
-export type SongCommand = PutCommand | MoveCommand | OffsetCommand;
+type SeveralCommand = Extract<SentCommand, { placements: unknown }>;
+const isSeveral = (command: SentCommand): command is SeveralCommand => "placements" in command;
+/** どのトラックの曲も、見ていたまま。名指しで消すだけなら、消すものが、まだ曲にあれば足りる。 */
+const holdsSeveral = (command: SeveralCommand, { seen, now }: Between): boolean => {
+  const { type, placements } = command;
+  if (type !== "placements_remove" || placements === "all") return sameSongs(seen, now);
+  return placements.every(({ clip }) => now.tracks.some((track) => placementIn(track, clip) !== undefined));
+};
+
+export type SongCommand = PutCommand | MoveCommand | OffsetCommand | SeveralCommand;
 export const isSong = (command: SentCommand): command is SongCommand =>
-  isPut(command) || isMove(command) || isOffset(command);
+  isPut(command) || isMove(command) || isOffset(command) || isSeveral(command);
 export function holdsSong(command: SongCommand, between: Between): boolean {
   if (isPut(command)) return holdsPut(command, between);
+  if (isSeveral(command)) return holdsSeveral(command, between);
   return isOffset(command) ? holdsOffset(command, between) : holdsMove(command, between);
 }
