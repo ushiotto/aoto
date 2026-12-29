@@ -6,6 +6,7 @@
 
 mod assets;
 mod audio_clip;
+mod bounce;
 mod command;
 mod devices;
 mod difference;

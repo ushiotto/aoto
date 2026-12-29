@@ -1,0 +1,55 @@
+//! トラックの音を、チェーンを出たところで取り出すための、プロジェクトの写し。
+//!
+//! エンジンに、新しい取り出し口は要らない: ストリップが何もしなければ、ストリップのあとの音 (ステム) が、チェーンを出た音。
+
+use crate::envelope::{Automated, EnvelopeTarget};
+use crate::ids::TrackId;
+use crate::mixer::{Master, Strip};
+use crate::project::{Project, Track};
+use crate::routing::feeding;
+
+impl Project {
+    /// `track` のステムが、チェーンを出たところの音になる写し。
+    ///
+    /// - `track` は、音量・パンが初めの値で、ミュートもセンドもなく、マスターへ出る。それを動かす線と LFO もない。
+    /// - 残すのは、`track` に音が着くもの (鍵と、そこへ入るもの) だけ。鍵のミュートは、そのまま: そこへ入る音に効く。
+    /// - ソロは、どこにもない。ほかのトラックがソロでも、音は変わらない。
+    #[must_use]
+    pub fn up_to_chain(&self, track: TrackId) -> Self {
+        let kept = feeding(self, track);
+        let mut own = self.clone();
+        own.master = Master::default();
+        own.mappings.clear();
+        own.tracks.retain(|it| kept.contains(&it.id));
+        for it in &mut own.tracks {
+            it.strip.soloed = false;
+            // `track` の行き先は、ここで必ず外れる: 音が `track` へ戻る道はない。
+            it.output = it.output.filter(|to| kept.contains(to));
+            it.sends.retain(|send| kept.contains(&send.to));
+            let is_source = it.id == track;
+            if is_source {
+                it.strip = Strip::default();
+            }
+            it.keep_moving(|target| match target {
+                EnvelopeTarget::DeviceParam { .. } => true,
+                EnvelopeTarget::TrackMix { .. } => !is_source,
+                EnvelopeTarget::SendLevel { to } => kept.contains(to),
+            });
+        }
+        own
+    }
+}
+
+impl Track {
+    /// `keeps` の選ぶ先のほかを動かす、線と LFO の量を外す。
+    fn keep_moving(&mut self, keeps: impl Fn(&Automated) -> bool) {
+        let slots = self.clips.iter_mut().flatten();
+        let song = self.song.iter_mut().map(|it| &mut it.clip);
+        for clip in slots.chain(song) {
+            clip.envelopes.retain(|own| keeps(&own.target));
+        }
+        for lfo in &mut self.lfos {
+            lfo.targets.retain(|own| keeps(&own.target));
+        }
+    }
+}
