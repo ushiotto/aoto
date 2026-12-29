@@ -314,7 +314,8 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
                         now.validate_history().expect("history");
                         let stayed = staying(&project, chain);
                         let copy = hosts(now.project())[index].2[rack].chains[at + 1].id;
-                        let told: Vec<_> = now.stayed_targets().iter().map(counts).collect();
+                        let told: Vec<_> =
+                            now.aftermath().stayed_targets.iter().map(counts).collect();
                         let some = stayed != [0; 3];
                         prop_assert_eq!(
                             told,
@@ -342,12 +343,12 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
                         };
                         removed.dispatch(&gone).expect("remove the copy");
                         prop_assert_eq!(removed.project(), &project);
-                        prop_assert_eq!(removed.stayed_targets(), []);
+                        prop_assert_eq!(&removed.aftermath().stayed_targets, &[]);
 
                         let after = saved(&now);
                         now.dispatch(&Command::Undo).expect("undo");
                         prop_assert_eq!(now.project(), &project);
-                        prop_assert_eq!(now.stayed_targets(), []);
+                        prop_assert_eq!(&now.aftermath().stayed_targets, &[]);
                         now.dispatch(&Command::Redo).expect("redo");
                         prop_assert_eq!(saved(&now), after);
                     }

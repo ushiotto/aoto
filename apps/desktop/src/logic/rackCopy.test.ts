@@ -5,7 +5,7 @@ import { RACK_LIMITS } from "../parameters";
 import { saturatorDevice } from "../test/deviceFixtures";
 import { track } from "../test/fixtures";
 import { chainOfRack, rackOf } from "../test/rackFixtures";
-import { duplicateRefusal, stayedText } from "./rackEdit";
+import { duplicateRefusal } from "./rackEdit";
 import { racksOf } from "./racks";
 
 const hostOf = (at: number) => track({ devices: RACK_PLACES[at]?.devices ?? [], racks: RACK_PLACES[at]?.racks ?? [] });
@@ -41,11 +41,4 @@ test("each reason names its limit, and the macro that has no room", () => {
   // 5 つめの先は、ほかのチェーンのデバイス。写す 4 つと合わせて 9 つになる。
   const over = { ...rackOf(70, half, chainOfRack(72, [5])), macros: [macro(90, "Push", 4), macro(91, "", 5)] };
   expect(duplicateRefusal(host, over, half)).toMatch(/^M2 の先が.*8 個を超えます/u);
-});
-
-test("only the copy tells what stayed with the original, and only what there was", () => {
-  const own = { track: 10, rack: 70, chain: 72, envelopes: 2, lfo_targets: 0, mappings: 1 } as const;
-  expect(stayedText([own], chainOfRack(72, []))).toBe("もとのチェーンに残したもの: エンベロープ 2、MIDI の割り当て 1");
-  expect(stayedText([own], chainOfRack(71, []))).toBe("");
-  expect(stayedText([], chainOfRack(72, []))).toBe("");
 });

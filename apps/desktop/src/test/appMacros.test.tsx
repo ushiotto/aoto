@@ -2,7 +2,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { external, requests, sent } from "./appHarness";
-import { CHAIN, dial, down, move, panel, press, settled, up } from "./chainHarness";
+import { aftermath, CHAIN, dial, down, move, panel, press, settled, up } from "./chainHarness";
 import { NEW_MACRO } from "./macroRole";
 import { chainOfRack, macroOf, rackOf } from "./rackFixtures";
 import { openRacks, songWith } from "./rackScene";
@@ -102,9 +102,9 @@ test("a target lost by an edit from anywhere is told until the next edit", async
   act(() => {
     external({ project: songWith([RACK]), revision: 9, dropped_macro_targets: [lost] }, { op: "show" });
   });
-  expect(panel().getByRole("status").textContent).toBe("Push: Crush Bits が外れた。⌘Z で戻る");
+  expect(aftermath()).toBe("Push: Crush Bits が外れた。⌘Z で戻る");
   act(() => {
     external({ project: songWith([RACK]), revision: 10, dropped_macro_targets: [] }, { op: "show" });
   });
-  expect(document.querySelector(".macro-loss")).toBeNull();
+  expect(aftermath()).toBeUndefined();
 });

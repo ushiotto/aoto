@@ -457,7 +457,7 @@ fn a_clip_moved_to_another_track_leaves_what_has_no_target_there() {
         assert!(kept
             .iter()
             .all(|own| !matches!(own, Automated::DeviceParam { .. })));
-        let dropped = s.dropped();
+        let dropped = &s.aftermath().dropped_envelopes;
         assert_eq!(dropped.len(), 1);
         assert_eq!(
             (dropped[0].clip, dropped[0].track),
@@ -465,14 +465,14 @@ fn a_clip_moved_to_another_track_leaves_what_has_no_target_there() {
         );
         assert!(matches!(dropped[0].target, Automated::DeviceParam { .. }));
         s.dispatch(&Command::Undo).unwrap();
-        assert_eq!(s.dropped(), []);
+        assert_eq!(s.aftermath().dropped_envelopes, []);
         assert_eq!(*s.project(), before);
     }
     // 同じトラックの中の写しは、すべて持っていく。
     s.dispatch(&Command::SceneAdd { name: "t".into() }).unwrap();
     s.dispatch(&Command::ClipDuplicate { track, scene })
         .unwrap();
-    assert_eq!(s.dropped(), []);
+    assert_eq!(s.aftermath().dropped_envelopes, []);
     let copy = s.project().tracks[0].clips[1].clone().unwrap();
     assert_eq!(copy.envelopes, source.envelopes);
 }

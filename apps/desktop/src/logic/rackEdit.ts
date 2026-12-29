@@ -2,7 +2,7 @@
 //
 // わけは、モデル (crates/aoto-core/src/racks.rs) が断るときと同じことを、次に何をすればよいかと一緒に言う。
 import { CHAIN_PARTS, RACK_LIMITS } from "../parameters";
-import type { Device, Macro, Rack, RackChain, RackChainId, StayedTargets } from "../types";
+import type { Device, Macro, Rack, RackChain, RackChainId } from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, pointAt, type ChainHost } from "./host";
 import { captionOf, macrosOf } from "./macros";
@@ -79,22 +79,6 @@ export const duplicateChain = (host: On, rack: Rack, chain: RackChain): ScreenCo
   type: "rack_chain_duplicate",
   ...inside(host, rack, chain),
 });
-
-/**
- * いちばん新しい編集で `chain` が複製されてできたなら、もとのチェーンに残ったもののことわり。なければ空。
- * 次の編集で、答えの一覧ごと空になる。
- */
-export function stayedText(stayed: readonly StayedTargets[], { id }: RackChain): string {
-  const own = stayed.find(({ chain }) => chain === id);
-  if (own === undefined) return "";
-  const counts: [string, number][] = [
-    ["エンベロープ", own.envelopes],
-    ["LFO", own.lfo_targets],
-    ["MIDI の割り当て", own.mappings],
-  ];
-  const words = counts.filter(([, count]) => count > 0).map(([name, count]) => `${name} ${count}`);
-  return `もとのチェーンに残したもの: ${words.join("、")}`;
-}
 
 /** `after` にだけある、足したチェーン。 */
 export function chainAdded(before: Rack, after?: Rack): RackChainId | null {

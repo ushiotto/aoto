@@ -531,7 +531,7 @@ fn every_macro_command_keeps_its_promises() {
             assert_eq!(after.validate().map_err(|own| own.to_string()), Ok(()));
             let Some(command) = command else {
                 if done.is_ok() && matches!(turn, Ok(RackTurn::Undo | RackTurn::Redo)) {
-                    assert_eq!(session.dropped_macro_targets(), []);
+                    assert_eq!(session.aftermath().dropped_macro_targets, []);
                 }
                 continue;
             };
@@ -566,7 +566,7 @@ fn every_macro_command_keeps_its_promises() {
                 continue;
             }
             if own {
-                assert_eq!(session.dropped_macro_targets(), [], "{command:?}");
+                assert_eq!(session.aftermath().dropped_macro_targets, [], "{command:?}");
                 if let Err(_aim) = turn {
                     told(&command, &before, &after, &mut seen);
                 }
@@ -575,20 +575,20 @@ fn every_macro_command_keeps_its_promises() {
                     own.sort_by_key(|own| (own.rack, own.r#macro, own.device, own.param.name()));
                     own
                 };
-                let told = sorted(session.dropped_macro_targets().to_vec());
+                let told = sorted(session.aftermath().dropped_macro_targets.clone());
                 assert_eq!(told, sorted(lost(&before, &after)), "{command:?}");
                 if !told.is_empty() {
                     *seen.entry("told what was lost".to_owned()).or_default() += 1;
                     for step in [Command::Undo, Command::Redo] {
                         run(&mut session, &step);
-                        assert_eq!(session.dropped_macro_targets(), [], "{step:?}");
+                        assert_eq!(session.aftermath().dropped_macro_targets, [], "{step:?}");
                     }
                 }
             }
             if json(&after) != json(&before) && own {
                 run(&mut session, &Command::Undo);
                 assert_eq!(json(session.project()), json(&before), "undo {command:?}");
-                assert_eq!(session.dropped_macro_targets(), []);
+                assert_eq!(session.aftermath().dropped_macro_targets, []);
                 run(&mut session, &Command::Redo);
                 assert_eq!(json(session.project()), json(&after), "redo {command:?}");
             }

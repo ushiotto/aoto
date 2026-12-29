@@ -513,9 +513,7 @@ button[aria-disabled="true"] {
   background: var(--ink);
 }
 
-.device-note,
-.chain-stayed {
-  display: block;
+.device-note {
   margin: 0;
   padding: 3px 8px;
   font-size: 11px;
@@ -813,13 +811,6 @@ button[aria-disabled="true"] {
   font-size: 9px;
   color: var(--dim);
   border: var(--bw) solid var(--dim);
-}
-
-.macro-loss {
-  display: block;
-  padding: 4px 8px;
-  font-size: 11px;
-  background: var(--warn);
 }
 
 .dial.typing {
