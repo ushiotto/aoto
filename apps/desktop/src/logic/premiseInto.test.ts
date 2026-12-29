@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
-import { asset, SAMPLER, samplerDevice } from "../test/samplerFixture";
+import { padOn as pad } from "../test/padFixture";
+import { asset, samplerDevice } from "../test/samplerFixture";
 import type { ImportTarget, Instrument, Pad, Project } from "../types";
 import { intoObjection } from "./premiseInto";
 
@@ -12,18 +13,6 @@ const songOf = (sample: number | null, filled: boolean) => project({ tracks: [dr
 const SEEN = songOf(70, false);
 const why = (into: ImportTarget, now: Project) => intoObjection(into, view({ project: SEEN }), view({ project: now }));
 
-const pad = (id: number, note: number, sample: number | null): Pad => ({
-  ...SAMPLER,
-  id,
-  name: "",
-  note,
-  low: 1,
-  high: 127,
-  sample,
-  pad_pan: 0,
-  pad_mute: "disabled",
-  pad_choke: 0,
-});
 const at = (id: number): ImportTarget => ({ type: "new_audio_track", scene: { id } });
 
 test("a slot must still be empty", () => {

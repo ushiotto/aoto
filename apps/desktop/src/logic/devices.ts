@@ -1,6 +1,16 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
 import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
-import type { Device, DeviceId, DeviceKind, Instrument, ParamDescriptor, ParamId, ParamValue, Project } from "../types";
+import type {
+  Device,
+  DeviceId,
+  DeviceKind,
+  Instrument,
+  Pad,
+  ParamDescriptor,
+  ParamId,
+  ParamValue,
+  Project,
+} from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
 import { canSit } from "./racks";
@@ -56,8 +66,8 @@ export const isEq = (device: Device): device is Extract<Device, { kind: "eq" }> 
 /** 音源か。音源は、消す・動かす・バイパスすることができない。 */
 export const isSource = (device: Device): boolean => device.kind === "instrument";
 
-/** `device` のパラメータ `param` の、いまの値。その種類に無いパラメータなら undefined。 */
-export function valueOf(device: Device, param: ParamId): ParamValue | undefined {
+/** `device` (ドラムのパッドも同じ) のパラメータ `param` の、いまの値。その種類に無いパラメータなら undefined。 */
+export function valueOf(device: Device | Pad, param: ParamId): ParamValue | undefined {
   const fields: Readonly<Record<string, unknown>> = device;
   const value = fields[param];
   if (typeof value === "number") return value;

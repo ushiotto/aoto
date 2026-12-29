@@ -40,4 +40,11 @@ export const WHOLE_STEPS = {
   rack_move: "once",
   rack_remove: "once",
   rack_ungroup: "once",
+  // ドラムのパッド: 足す・消す・名前・ノートと強さ・音は、どれも 1 回が 1 段 (値は、ほかの音作りの値と同じ `device_set_param`)。
+  pad_add: "once",
+  pad_remove: "once",
+  pads_clear: "once",
+  pad_rename: "once",
+  pad_set_keys: "once",
+  pad_set_sample: "once",
 } as const;
