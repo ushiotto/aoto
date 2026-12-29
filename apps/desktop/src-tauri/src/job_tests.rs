@@ -5,13 +5,15 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{LibraryHome, Read, Scan, Search, SoundHome, Work};
+use aoto_app::{Exporting, LibraryHome, Read, Scan, Search, SoundHome, Work};
 use aoto_core::Command;
 use aoto_engine::plan::RenderPlan;
 use aoto_ipc::{
-    AudioChange, Expected, FailureKind, Job, JobKind, JobState, RateChoice, Request, SampleStatus,
-    SoundIndex, View,
+    AudioChange, Expected, ExportFormat, ExportOrder, ExportWhat, FailureKind, Job, JobKind,
+    JobState, RateChoice, Request, SampleStatus, SoundIndex, View,
 };
+
+use objc2_foundation::{NSQualityOfService, NSThread};
 
 use super::audio_devices::mock::device;
 use super::jobs::{Feed, From, Told};
@@ -26,6 +28,7 @@ pub(super) struct Bench {
     pub(super) scans: Receiver<Scan>,
     reads: Receiver<Read>,
     pub(super) searches: Receiver<Search>,
+    exports: Receiver<Exporting>,
 }
 
 impl Bench {
@@ -40,6 +43,7 @@ impl Bench {
         let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
         let (state, reads) = state.with_reads();
         let (state, searches) = state.with_searches();
+        let (state, exports) = state.with_exports();
         let bench = Self {
             dir,
             state,
@@ -47,6 +51,7 @@ impl Bench {
             scans,
             reads,
             searches,
+            exports,
         };
         // 音声ファイルの置き場所は、保存したファイルの隣。
         handle(&bench.state, &bench.save("song.aoto")).expect("save");
@@ -423,6 +428,7 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     let (state, scans) = state.with_sounds(Ok(SoundHome::at(&dir.join("sounds"))));
     let (state, reads) = state.with_reads();
     let (state, searches) = state.with_searches();
+    let (state, exports) = state.with_exports();
     let bench = Bench {
         dir,
         state,
@@ -430,6 +436,7 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
         scans,
         reads,
         searches,
+        exports,
     };
     handle(&bench.state, &bench.save("song.aoto")).expect("save");
     handle(&bench.state, &bench.import()).expect("begin");
@@ -563,4 +570,59 @@ fn presets_are_saved_and_loaded_by_the_worker_while_other_requests_go_through() 
     undone.expect("the load is one step");
     let more = handle(&bench.state, &dispatch(Command::Undo));
     more.expect_err("the save is not in the history");
+}
+
+/// 書き出しは、取り込みと並んで進む。終える前には、書きかけを消し終えるのを待つ。結果は、頼んだ画面に届く。
+#[test]
+fn an_export_runs_beside_the_other_jobs_and_is_waited_for_at_the_end() {
+    let bench = Bench::new("export");
+    for command in [
+        Command::TrackAdd {
+            name: "T".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "S".to_owned(),
+        },
+    ] {
+        handle(&bench.state, &Request::dispatch(command)).expect("setup");
+    }
+    let out = bench.dir.join("mix.wav");
+    let export = Request::Export {
+        order: ExportOrder {
+            out: out.clone(),
+            what: ExportWhat::Launched {
+                scene: Some(1.into()),
+                clips: Vec::new(),
+                bars: 1.0,
+            },
+            click: true,
+            seed: None,
+            sample_rate: 8_000,
+            format: ExportFormat::F32,
+        },
+    };
+    handle(&bench.state, &bench.import()).expect("an import");
+    super::handle(&bench.state, &export, From::Window).expect("an export beside it");
+    bench.state.work_through(bench.work());
+    let work = bench.exports.try_recv().expect("an export was started");
+    assert!(!bench.state.jobs_settle(Duration::from_millis(20)));
+    let told = bench.state.export_through(work);
+    let Told::Ended(ended) = told else {
+        panic!("{told:?}");
+    };
+    let view = ended.view.expect("the result").into_view();
+    assert_eq!(view.exported.as_ref().expect("a report").frames, 11_034);
+    assert!(out.is_file());
+    assert!(bench.state.jobs_settle(Duration::from_millis(20)));
+}
+
+/// 書き出しは、音声のスレッドと画面より後に回るスレッドで動く。
+#[test]
+fn the_export_runs_behind_the_other_threads() {
+    let (sender, quality) = std::sync::mpsc::channel();
+    super::jobs::behind_the_others(move || {
+        let _ = sender.send(NSThread::currentThread().qualityOfService());
+    });
+    let quality = quality.recv_timeout(Duration::from_secs(10));
+    assert_eq!(quality.expect("it ran"), NSQualityOfService::Utility);
 }

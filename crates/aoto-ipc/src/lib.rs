@@ -31,6 +31,7 @@
 //! 依頼を読み解いてハンドラーを呼ぶのは 1 本のスレッドだけで、リクエストは届いた順に 1 つずつ渡る。
 
 mod audio;
+mod export;
 mod identity;
 mod job;
 mod meters;
@@ -68,6 +69,7 @@ pub use audio::{
     InputChannels, InputDevice, InputSettings, MonitorState, Monitoring, NotAPair, NotAnInput,
     RateChoice,
 };
+pub use export::{ExportClip, ExportFormat, ExportOrder, ExportReport, ExportWhat};
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
@@ -563,6 +565,13 @@ pub enum Request {
     /// 答えるのは、いつも最後の頼み: 新しいものが来たら、前のものはすぐに [`Failure::Replaced`] で終わる。ディスクが答えなければ、
     /// 待たせずに [`Failure::NotAnswering`] で終わる。
     SoundOutline { path: PathBuf, seen: SoundSeen },
+    /// 音を WAV に書き出す。書くのは、頼まれたときのプロジェクトの音: 書いているあいだに編集しても、変わらない。文書は変わらない。
+    ///
+    /// ほかのどの仕事とも、再生とも並んで進む仕事になる ([`View::export`])。結果は [`View::exported`]。1 度に 1 つで、前のものが
+    /// 進んでいれば断る ([`Failure::JobRunning`])。やめるときは、名前を書く ([`Request::JobCancel`])。
+    ///
+    /// 隣に書いてから置き換えるので、やめても、失敗しても、前のファイルはそのまま残る。
+    Export { order: ExportOrder },
     /// 取り込んでいない音を、起動中のアプリの出力で鳴らす (試し聞き)。**スピーカーから音が出る**。答えは待たせずに返り、どうなったかは
     /// [`AudioStatus::preview`] に出る。音のファイルは読むだけで、文書も、書き出しも、録音も、マスターのメーターも変わらない。
     ///
@@ -646,8 +655,10 @@ impl Expected {
 pub enum RequestClass {
     /// 読むだけ。何も変えない。
     Read,
-    /// 何も変えないが、音声ファイルの中身をすべて読む。長くかかるので、起動中のアプリでは仕事になる
+    /// プロジェクトも再生も変えないが、長くかかる。起動中のアプリでは仕事になる
     /// (1 つしか動かないので、読むだけの依頼と違って `id` が要り、知らないうちに 2 度は始まらない)。
+    ///
+    /// 繰り返してよいという意味ではない: 音の書き出し ([`Request::Export`]) もここに入り、書き出す先のファイルを置き換える。
     Check,
     /// プロジェクト (編集) か再生の状態を変える [`Command`]。
     Command(CommandClass),
@@ -742,7 +753,8 @@ impl Request {
             | Self::PresetList
             | Self::SoundFolders
             | Self::SoundSearch { .. }
-            | Self::SoundOutline { .. } => RequestClass::Check,
+            | Self::SoundOutline { .. }
+            | Self::Export { .. } => RequestClass::Check,
             Self::PresetSave { .. }
             | Self::PresetRename { .. }
             | Self::PresetDelete { .. }
@@ -993,6 +1005,12 @@ pub struct AssetAnswer {
     /// 進んでいる、見つけた音を読む仕事 ([`View::read`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<Job>,
+    /// 進んでいる書き出し ([`View::export`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<Job>,
+    /// 終わった書き出しの結果 ([`View::exported`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported: Option<Box<ExportReport>>,
 }
 
 impl Answer {
@@ -1002,7 +1020,11 @@ impl Answer {
     pub fn of_finished_job(mut self) -> Self {
         // 並んで進んでいるものは、残す。
         self.job.take_if(|job| job.state == JobState::Done);
-        for beside in [&mut self.files.scan, &mut self.files.read] {
+        for beside in [
+            &mut self.files.scan,
+            &mut self.files.read,
+            &mut self.files.export,
+        ] {
             beside.take_if(|job| job.state == JobState::Done);
         }
         let now = ResultOf {
@@ -1038,6 +1060,8 @@ impl From<&View> for AssetAnswer {
             sounds: view.sounds.clone(),
             scan: view.scan.clone(),
             read: view.read.clone(),
+            export: view.export.clone(),
+            exported: view.exported.clone(),
         }
     }
 }
@@ -1575,7 +1599,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 61;
+pub const PROTOCOL_VERSION: u32 = 62;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -1994,6 +2018,15 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub read: Option<Job>,
+    /// 進んでいる書き出し (`export`)。ほかのどの仕事とも並んで進む。`job_cancel` には、いつもこの `id` を書く。
+    /// どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub export: Option<Job>,
+    /// 終わった `export` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub exported: Option<Box<ExportReport>>,
 }
 
 /// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと

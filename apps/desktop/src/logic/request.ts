@@ -40,6 +40,7 @@ export type OutsideRequest = Extract<
       | "sound_play"
       | "sound_stop"
       | "sound_play_set"
+      | "export"
       | "job_status"
       | "job_cancel"
       | "audio_status"
