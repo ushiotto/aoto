@@ -49,6 +49,18 @@ test("a rack is dragged as one: past another rack, which is one line, and never 
   expect(requests()).toHaveLength(before);
 });
 
+test("a rack with one device is carried whole: no rack refuses it, and the device in it is not shown as carried", async () => {
+  await openRacks(TWO);
+  const drop = dragTo("ラック 2", () => rowOf(1));
+  expect(document.querySelectorAll(".refusing")).toHaveLength(0);
+  const carried = document.querySelectorAll(".dragging");
+  expect(carried).toHaveLength(1);
+  expect(carried[0]?.contains(grip("5 Gain"))).toBe(true);
+  expect(carried[0]?.contains(grip("ラック 2"))).toBe(true);
+  drop();
+  expect(sent()).toEqual(rackMove(75, 2));
+});
+
 test("command and the arrows move the rack from its head, and the focus stays on it", async () => {
   const user = await openRacks(TWO);
   const held = button("Bass ラック 1 にマクロを足す");
