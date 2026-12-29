@@ -6,6 +6,7 @@ import type { Project } from "../types";
 import { commandsOf } from "./action";
 import { crossBorder, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
 import type { Context, Focus } from "./keyPress";
+import { chainKey, rackKey, type Owner } from "./owner";
 
 const { gain, crush } = fullChain();
 const eq = eqDevice({ eq_bell1_hz: 1000, eq_bell1_db: 3 });
@@ -75,6 +76,19 @@ test("shift, command and an arrow take the focused device into the chain of a ra
     crossBorder(at(key, { owner })).flatMap((action) => commandsOf(action, racked));
   expect(crossed("ArrowUp", gain.id)).toMatchObject([{ type: "device_move", chain: { chain: { id: 72 } } }]);
   expect(crossed("ArrowUp", crush.id)).toMatchObject([{ type: "device_move", chain: "none" }]);
+});
+
+test("command and an arrow move the rack whose head is focused; its dials and chains do not", () => {
+  const racked = project({ tracks: [track({ racks: [rackOf(70, chainOfRack(71, [crush.id]))] })] });
+  const moved = (key: string, owner: Owner) =>
+    nudgeDevice(at(key, { owner })).flatMap((action) => commandsOf(action, racked));
+  expect(moved("ArrowUp", rackKey(70))).toEqual([
+    { type: "rack_move", track: { id: 10 }, rack: { id: 70 }, position: 2 },
+  ]);
+  expect(moved("ArrowDown", rackKey(70))).toMatchObject([{ type: "rack_move", position: 4 }]);
+  expect(moved("ArrowUp", rackKey(99))).toEqual([]);
+  expect(moved("ArrowUp", chainKey(71))).toEqual([]);
+  expect(crossBorder(at("ArrowUp", { owner: rackKey(70) }))).toEqual([]);
 });
 
 test("without a focused dial or device nothing is sent", () => {

@@ -1008,6 +1008,11 @@ fn command_arguments(command: &Command) -> Vec<String> {
         }
         Command::RackUngroup { track, rack } => ("rack-ungroup", vec![s(track), s(rack)]),
         Command::RackRemove { track, rack } => ("rack-remove", vec![s(track), s(rack)]),
+        Command::RackMove {
+            track,
+            rack,
+            position,
+        } => ("rack-move", vec![s(track), s(rack), s(position)]),
         Command::RackChainAdd { track, rack, name } => {
             let named = name.iter().map(s);
             let words = [s(track), s(rack)].into_iter().chain(named).collect();
@@ -3447,6 +3452,17 @@ fn table() -> Vec<(Request, bool)> {
         no(Command::RackUngroup {
             track: Host::Master,
             rack: 1.into(),
+        }),
+        // まるごと動かす。
+        ok(Command::RackMove {
+            track: Host::Master,
+            rack: 1.into(),
+            position: 1,
+        }),
+        no(Command::RackMove {
+            track: Host::Master,
+            rack: 1.into(),
+            position: 20,
         }),
         // 挿す、チェーンをまたぐ、外へ出す。最後の 1 つは出せない。書かなければ、いまのチェーンから出ない。
         ok(Command::DeviceInsert {

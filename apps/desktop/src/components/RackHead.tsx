@@ -1,6 +1,8 @@
+import type { ChainDragging } from "../hooks/useChainDrag";
 import type { RackWork } from "../hooks/useRackWork";
 import type { ChainHost } from "../logic/host";
 import { addMacroRefusal } from "../logic/macros";
+import { keyRack } from "../logic/keyFocus";
 import { addRefusal, rackAsk, ungroupRefusal } from "../logic/rackEdit";
 import type { RackLine } from "../logic/racks";
 import { HeadConfirm } from "./HeadConfirm";
@@ -11,14 +13,15 @@ interface Props {
   host: ChainHost;
   line: RackLine;
   work: RackWork;
+  dragging: ChainDragging;
   /** ドラッグしているデバイスを、入れられない・外へ出せないわけ。なければ null。 */
   refusal: string | null;
   /** このラックのプリセットの欄を開く。 */
   onPresets: () => void;
 }
 
-/** ラックの見出し: 番号、プリセット、マクロを足す、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
-export function RackHead({ host, line, work, refusal, onPresets }: Props) {
+/** ラックの見出し: 並べ替えのつまみ、番号、プリセット、マクロを足す、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
+export function RackHead({ host, line, work, dragging, refusal, onPresets }: Props) {
   const { rack, number } = line;
   if (work.askingRack)
     return (
@@ -38,7 +41,19 @@ export function RackHead({ host, line, work, refusal, onPresets }: Props) {
     );
   const name = `${host.name} ラック ${number}`;
   return (
-    <div className="rack-head">
+    <div className="rack-head" {...keyRack(rack.id)}>
+      <OpButton
+        operation="rack_move"
+        className="rack-grip"
+        aria-label={`${name} を並べ替える`}
+        title="ドラッグで、中のデバイスごと並べ替える (見出しの中で ⌘↑ / ⌘↓ でも動く)"
+        onPointerDown={(e) => {
+          dragging.begin(e, rack);
+        }}
+        {...dragging.handlers}
+      >
+        ≡
+      </OpButton>
       <strong>Rack {number}</strong>
       <OpButton
         operation="presets_open"

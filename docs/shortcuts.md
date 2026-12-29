@@ -82,7 +82,7 @@
 | フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン) | ← / → / ↑ / ↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live macro-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを細かく動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live macro-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | フォーカスのあるつまみを既定値に戻す | ⌫ / ⌦ | デバイスチェーン・オーディオクリップの欄 | `aoto --live device-set-param / aoto --live send-set / aoto --live rack-chain-set-gain / aoto --live macro-set / aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
-| フォーカスのあるデバイスを、チェーンの中で 1 つ前・1 つうしろへ動かす | ⌘↑ / ⌘↓ | デバイスチェーン | `aoto --live device-move` |
+| フォーカスのあるデバイスか、見出しにフォーカスのあるラックを、1 つ前・1 つうしろへ動かす | ⌘↑ / ⌘↓ | デバイスチェーン | `aoto --live device-move / aoto --live rack-move` |
 | フォーカスのあるデバイスを、ラックのチェーンへ入れる・次のチェーンへ移す・外へ出す | ⇧⌘↑ / ⇧⌘↓ | デバイスチェーン | `aoto --live device-move` |
 | 音声の設定を開く・閉じる | ⌘, | どこでも | — |
 | ショートカットの一覧を開く (Esc で閉じる) | ⌘/ | どこでも | — |
@@ -147,6 +147,7 @@
 | ライブラリのフォルダを、既定に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set` |
 | エフェクトをラック (並列のチェーン) にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-group` |
 | ラックをほどく | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-ungroup` |
+| ラックを、中のデバイスごと並べ替える (つまみをドラッグ) | — | ラックの見出しへ Tab で移り、⌘↑ / ⌘↓ | `aoto --live rack-move` |
 | ラックを、中のデバイスごと消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-remove` |
 | ラックにチェーンを足す (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-add` |
 | ラックのチェーンを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-remove` |

@@ -60,6 +60,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   rack_group: ["track", "first", "last"],
   rack_ungroup: ["track", "rack"],
   rack_remove: ["track", "rack"],
+  rack_move: ["track", "rack", "position"],
   rack_chain_add: ["track", "rack", "name"],
   rack_chain_remove: ["track", "rack", "chain"],
   rack_chain_rename: ["track", "rack", "chain", "name"],

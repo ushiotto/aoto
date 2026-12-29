@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { ChainDragging } from "../hooks/useChainDrag";
 import type { Removal } from "../hooks/useRemoval";
-import { landsAt } from "../logic/chainDrag";
+import { carries, landsAt } from "../logic/chainDrag";
 import { nameOf } from "../logic/devices";
 import { keyOwner } from "../logic/keyFocus";
 import { homeOf, takesRack } from "../logic/racks";
@@ -33,7 +33,7 @@ export function DeviceCard(props: Props) {
     "device",
     open ? "open" : "",
     device.bypassed ? "bypassed" : "",
-    drag?.device === device.id ? "dragging" : "",
+    carries(drag, device) ? "dragging" : "",
     landsAt(drag, home, device.id) ? "drop-before" : "",
   ];
   return (
