@@ -1,8 +1,8 @@
 import type { ComponentProps } from "react";
+import type { ChainDragging } from "../hooks/useChainDrag";
 import { useRackFold } from "../hooks/useRackFold";
 import { useRackWork } from "../hooks/useRackWork";
-import { landsAt, type ChainDrag } from "../logic/chainDrag";
-import { rackRefusal } from "../logic/rackMoves";
+import { carries, landsAt, refusedBy } from "../logic/chainDrag";
 import { chainRows, type RackLine, type Spot } from "../logic/racks";
 import type { ChainHost } from "../logic/host";
 import { RackHead } from "./RackHead";
@@ -14,7 +14,7 @@ interface Props extends Pick<ComponentProps<typeof RackLane>, "run" | "grasp" | 
   line: RackLine;
   /** つまみの開いているデバイス。 */
   opened: RackLine["lead"] | undefined;
-  drag: ChainDrag | null;
+  dragging: ChainDragging;
   /** いちばん新しい編集で、マクロが失った先。 */
   dropped: ComponentProps<typeof RackMacros>["dropped"];
   /** 入ってきたデバイス。 */
@@ -32,7 +32,7 @@ export function RackCard({
   host,
   line,
   opened,
-  drag,
+  dragging,
   dropped,
   guest,
   lane: first,
@@ -41,12 +41,13 @@ export function RackCard({
   ...lane
 }: Props) {
   const { rack, number, lead } = line;
+  const { drag } = dragging;
   const { open, toggle, show } = useRackFold(rack, opened, guest, first);
   const work = useRackWork(host, line, lane.run, { land, show });
   return (
     <li
       ref={work.root}
-      className={`rack${landsAt(drag, null, lead) ? " drop-before" : ""}`}
+      className={`rack${carries(drag, rack) ? " dragging" : ""}${landsAt(drag, null, lead) ? " drop-before" : ""}`}
       data-lead={lead}
       data-rack={rack.id}
     >
@@ -54,7 +55,8 @@ export function RackCard({
         host={host}
         line={line}
         work={work}
-        refusal={drag && rackRefusal(host, drag.device, rack)}
+        dragging={dragging}
+        refusal={refusedBy(host, drag, rack)}
         onPresets={() => {
           onRackPresets(rack.id);
         }}

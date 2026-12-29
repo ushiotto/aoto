@@ -1,11 +1,14 @@
-// つまみの持ち主の名前: デバイス、センド、ラックのチェーンとマクロ、オーディオクリップ。文書の中で 1 つに決まる。
-import type { ClipId, DeviceId, MacroId, RackChainId, TrackId } from "../types";
+// つまみやキーの対象の名前: デバイス、センド、ラックと、そのチェーンとマクロ、オーディオクリップ。文書の中で 1 つに決まる。
+import type { ClipId, DeviceId, MacroId, RackChainId, RackId, TrackId } from "../types";
 
 /** センドの名前 (`send:<送り元>:<宛先>`)。宛先 1 つにつき、センドは 1 つ。 */
 export type SendKey = `send:${TrackId}:${TrackId}`;
 
 /** オーディオクリップの名前。 */
 export type ClipKey = `clip:${ClipId}`;
+
+/** ラックの名前。つまみは持たず、見出しにフォーカスのあるとき、キーで動かす対象になる。 */
+export type RackKey = `rack:${RackId}`;
 
 /** ラックのチェーンの名前。 */
 export type ChainKey = `chain:${RackChainId}`;
@@ -14,12 +17,19 @@ export type ChainKey = `chain:${RackChainId}`;
 export type MacroKey = `macro:${MacroId}`;
 
 /** つまみの持ち主。文書の中で 1 つに決まる。 */
-export type Owner = DeviceId | SendKey | ChainKey | MacroKey | ClipKey;
+export type Owner = DeviceId | SendKey | RackKey | ChainKey | MacroKey | ClipKey;
 
 export const clipKey = (clip: ClipId): ClipKey => `clip:${clip}`;
 /** `owner` がオーディオクリップなら、その ID。 */
 export function clipOwner(owner: Owner): ClipId | null {
   const { id } = /^clip:(?<id>\d+)$/u.exec(String(owner))?.groups ?? {};
+  return id === undefined ? null : Number(id);
+}
+
+export const rackKey = (rack: RackId): RackKey => `rack:${rack}`;
+/** `owner` がラックなら、その ID。 */
+export function rackOwner(owner: Owner): RackId | null {
+  const { id } = /^rack:(?<id>\d+)$/u.exec(String(owner))?.groups ?? {};
   return id === undefined ? null : Number(id);
 }
 
@@ -33,6 +43,8 @@ export function parseOwner(text: string): Owner | null {
   if (/^\d+$/u.test(text)) return Number(text);
   const { clip } = /^clip:(?<clip>\d+)$/u.exec(text)?.groups ?? {};
   if (clip !== undefined) return clipKey(Number(clip));
+  const { rack } = /^rack:(?<rack>\d+)$/u.exec(text)?.groups ?? {};
+  if (rack !== undefined) return rackKey(Number(rack));
   const { chain } = /^chain:(?<chain>\d+)$/u.exec(text)?.groups ?? {};
   if (chain !== undefined) return chainKey(Number(chain));
   const { macro } = /^macro:(?<macro>\d+)$/u.exec(text)?.groups ?? {};

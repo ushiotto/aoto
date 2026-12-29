@@ -45,9 +45,8 @@ function misfitIn({ kind, misfits = [] }: PresetEntry, part: Place["part"]): Pre
   return kind === "rack" || to("notes") === undefined ? undefined : to("audio");
 }
 
-/** `entry` を `place` に当てられない理由。当てられるなら null。 */
-function whyNotAt(entry: PresetEntry, { host, part }: Place): string | null {
-  const { state, problem = "", misfits = [] } = entry;
+/** どこに当てても使えない理由。使えるものなら null。 */
+function brokenBy({ state, problem = "" }: PresetEntry): string | null {
   switch (state) {
     case "newer":
       return `aoto を更新すると使えます: ${problem}`;
@@ -59,13 +58,37 @@ function whyNotAt(entry: PresetEntry, { host, part }: Place): string | null {
       return `音のファイルが壊れているので、当てられません: ${problem}`;
     case "sound_unreadable":
       return `音のファイルを調べられないので、当てられません: ${problem}`;
-    case "ready": {
-      const misfit = misfits.find(({ hosts }) => hosts.includes(host)) ?? misfitIn(entry, part);
-      return misfit?.reason ?? null;
-    }
+    case "ready":
+      return null;
     default:
       return state satisfies never;
   }
+}
+
+/** デバイス 1 つのプリセットの、部分ごとの呼び名。 */
+const PART_WORDS = { notes: "ノートのデバイス", instrument: "音源", audio: "エフェクト" } as const;
+
+/** 欄のチェーンに、そもそも居場所のないものの呼び名。理由は 4 つ: 音源がある・ない、ノートのデバイス、LFO。 */
+function strangerWords({ kind, devices }: PresetEntry, host: Place["host"]): string {
+  if (devices.includes("instrument")) return "音源のあるプリセット";
+  if (kind === "chain" && host === "track") return "音源のないチェーンのプリセット";
+  return devices.some((own) => CHAIN_PARTS[own] === "notes") ? "ノートのデバイスのプリセット" : "LFO のあるプリセット";
+}
+
+/**
+ * `place` には当てられないものの呼び名。当てられるなら null。当てられるかはアプリの答えで決め、呼び名は、種類と場所から選ぶ: アプリの文は CLI の
+ * ためのもので、画面で打たないオプションを言う。
+ */
+function misplacedAs(entry: PresetEntry, { host, part }: Place): string | null {
+  const { kind, devices, misfits = [] } = entry;
+  if (misfits.some(({ hosts }) => hosts.includes(host))) return strangerWords(entry, host);
+  if (misfitIn(entry, part) === undefined) return null;
+  if (kind === "chain") return "チェーン全体のプリセット";
+  if (kind === "rack") return "ラックのプリセット";
+  const [own] = devices;
+  return own === undefined || part === "rack"
+    ? "デバイス 1 つのプリセット"
+    : `${PART_WORDS[CHAIN_PARTS[own]]}のプリセット`;
 }
 
 /** 一覧の 1 行。 */
@@ -78,16 +101,25 @@ export interface PresetRow {
   factory: boolean;
   /** 何が入っているか。 */
   detail: string;
-  /** 当てられない理由。当てられるなら null。 */
-  why: string | null;
+  /** 当てられるか、ここでは使えないか、どこでも使えないか。 */
+  use: "fits" | "misplaced" | "broken";
+  /** 当てられない理由。ここでは使えないものなら、まとまりの呼び名。当てられるなら空。 */
+  why: string;
   /** 名前を変える・消すことができるか (アプリが、しるしを付けて並べたか)。 */
   editable: boolean;
   /** 行の高さ (px)。styles.css の `.preset-row` と同じ。 */
   height: number;
 }
 
-/** 行の高さ (px)。当てられない行は、理由のぶんだけ高い。 */
-const HEIGHTS = { fits: 38, refused: 82 } as const;
+/** 当てられないもののまとまりの、見出し。 */
+export interface PresetHeading {
+  heading: string;
+  /** 高さ (px)。styles.css の `.preset-heading` と同じ。 */
+  height: number;
+}
+
+/** 高さ (px)。ここでは使えないものは 1 行。どこでも使えないものは、1 つずつ違う理由のぶんだけ高い。 */
+const HEIGHTS = { heading: 24, fits: 38, misplaced: 24, broken: 82 } as const;
 
 /** 何のプリセットかの、画面での名前。 */
 const HOLDS: Record<NonNullable<PresetEntry["kind"]>, string> = {
@@ -107,26 +139,54 @@ export function contentsOf({ kind: holds, devices, racks, sound }: PresetEntry):
 
 function rowOf(entry: PresetEntry, place: Place): PresetRow {
   const { name } = entry;
-  const why = whyNotAt(entry, place);
+  const broken = brokenBy(entry);
+  const misplaced = broken === null ? misplacedAs(entry, place) : null;
+  const unused = misplaced === null ? "fits" : "misplaced";
+  const use = broken === null ? unused : "broken";
   const factory = isFactory(name);
   return {
     name,
     label: shownName(name),
     factory,
     detail: contentsOf(entry),
-    why,
+    use,
+    why: broken ?? misplaced ?? "",
     editable: entry.seen !== undefined,
-    height: why === null ? HEIGHTS.fits : HEIGHTS.refused,
+    height: HEIGHTS[use],
   };
 }
 
 const folded = (text: string): string => text.normalize("NFC").toLowerCase();
 
-/** 名前に `typed` を含むものの行。当てられるものが先で、その中の順は、アプリの並べた順。 */
-export function presetRows(entries: readonly PresetEntry[], typed: string, place: Place): PresetRow[] {
+const under = (heading: string, rows: readonly PresetRow[]): (PresetHeading | PresetRow)[] =>
+  rows.length === 0 ? [] : [{ heading, height: HEIGHTS.heading }, ...rows];
+
+/**
+ * 名前に `typed` を含むものの行。当てられるものが先。ここでは使えないものは、うしろに、わけごとに見出し 1 つでまとめ、どこでも使えないものが
+ * 最後。どのまとまりの中も、アプリの並べた順。
+ */
+export function presetRows(
+  entries: readonly PresetEntry[],
+  typed: string,
+  place: Place,
+): (PresetHeading | PresetRow)[] {
   const wanted = folded(typed.trim());
   const rows = entries.filter(({ name }) => folded(labelOf(name)).includes(wanted)).map((entry) => rowOf(entry, place));
-  return [...rows.filter(({ why }) => why === null), ...rows.filter(({ why }) => why !== null)];
+  const misplaced = rows.filter(({ use }) => use === "misplaced");
+  const reasons = [...new Set(misplaced.map(({ why }) => why))];
+  return [
+    ...rows.filter(({ use }) => use === "fits"),
+    ...reasons.flatMap((why) =>
+      under(
+        `ここでは使えない: ${why}`,
+        misplaced.filter((row) => row.why === why),
+      ),
+    ),
+    ...under(
+      "どこでも使えない",
+      rows.filter(({ use }) => use === "broken"),
+    ),
+  ];
 }
 
 /** 並べなかった数の言葉。無ければ null。 */

@@ -1091,6 +1091,7 @@ pub const fn needs_racks(command: &Command) -> bool {
         Command::RackGroup { .. }
             | Command::RackUngroup { .. }
             | Command::RackRemove { .. }
+            | Command::RackMove { .. }
             | Command::RackChainAdd { .. }
             | Command::RackChainRemove { .. }
             | Command::RackChainRename { .. }
@@ -1566,6 +1567,8 @@ pub fn racking() -> impl Strategy<Value = Command> {
         // チェーンが 2 つ以上あると断られるので、多めに。
         4 => (host(), rack()).prop_map(|(track, rack)| Command::RackUngroup { track, rack }).boxed(),
         1 => (host(), rack()).prop_map(|(track, rack)| Command::RackRemove { track, rack }).boxed(),
+        3 => (host(), rack(), 1usize..10)
+            .prop_map(|(track, rack, position)| Command::RackMove { track, rack, position }).boxed(),
         4 => (host(), rack(), prop::option::of(name()))
             .prop_map(|(track, rack, name)| Command::RackChainAdd { track, rack, name }).boxed(),
         2 => (host(), rack(), chain())
