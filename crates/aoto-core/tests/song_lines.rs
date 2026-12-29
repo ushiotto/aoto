@@ -7,7 +7,7 @@ use aoto_core::{
     Automated, Automation, Command, CommandError, DeviceKind, Envelope, EnvelopeError,
     EnvelopePoint, Host, HostRef, LineHome, LineHomeRef, MixParam, ParamId, ParamValue,
     PlacementRef, PointShape, Session, SongPosition, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
-    MAX_SONG_BEATS,
+    MAX_PARTS, MAX_SONG_BEATS,
 };
 use proptest::prelude::*;
 
@@ -507,8 +507,7 @@ fn the_points_along_the_song_count_as_parts_of_the_document() {
     let tracks = MAX_PARTS / 8_000;
     assert_eq!(tracks * 8_000, MAX_PARTS);
     for track in 1..=tracks {
-        s.dispatch(&Command::ReturnAdd { name: "r".into() })
-            .unwrap();
+        s.dispatch(&Command::TrackAdd { name: "t".into() }).unwrap();
         s.dispatch(&line(track, PAN, 4_000)).unwrap();
         s.dispatch(&line(track, VOLUME, 4_000)).unwrap();
     }
