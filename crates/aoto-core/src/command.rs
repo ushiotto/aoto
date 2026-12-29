@@ -285,7 +285,7 @@ commands! {
         TrackClearSample { track: TrackRef },
     }
     Pads {
-        /// ドラムのパッドを足して、トラックの音源をドラムにする (まだ音は出ない)。note を弾くと asset の音を鳴らす (アセットの足し方は asset-import。省くと、音のないパッド)。
+        /// ドラムのパッドを足して、トラックの音源をドラムにする。note を弾くと asset の音を鳴らす (アセットの足し方は asset-import。省くと、音のないパッド)。
         /// 前に作ったパッドが残っていれば、一緒に戻る。1 トラックに 64 枚まで
         PadAdd {
             track: TrackRef,
@@ -337,7 +337,7 @@ commands! {
             #[cfg_attr(feature = "cli", arg(long))]
             high: Option<u8>,
         },
-        /// ドラムのパッドの音を asset にする (まだ音は出ない)。省くと、音を外す
+        /// ドラムのパッドの音を asset にする。省くと、音を外す
         PadSetSample {
             track: TrackRef,
             pad: PadRef,

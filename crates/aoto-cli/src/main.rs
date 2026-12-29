@@ -937,26 +937,7 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
     if let Some(report) = &shown.files.exported {
         return Ok(serde_json::to_string_pretty(report)?);
     }
-    if cli.action == Action::Show {
-        if let Some(note) = silent_drums(&shown.view.project) {
-            // 書けなくても、答えには関わらない。
-            let _ = writeln!(std::io::stderr(), "{note}");
-        }
-    }
     Ok(serde_json::to_string_pretty(&Answered::of(shown))?)
-}
-
-/// ドラムを選んだトラックがあれば、まだ鳴らないことの断り。
-fn silent_drums(project: &aoto_core::Project) -> Option<String> {
-    let tracks = (1..).zip(&project.tracks);
-    let drums = tracks.filter(|(_, own)| own.instrument() == aoto_core::Instrument::Drums);
-    let numbers: Vec<String> = drums.map(|(number, _)| number.to_string()).collect();
-    (!numbers.is_empty()).then(|| {
-        format!(
-            "note: the instrument drums makes no sound yet (track {}): its pads can be set up and are saved",
-            numbers.join(", ")
-        )
-    })
 }
 
 /// コマンドと `show` の結果。
