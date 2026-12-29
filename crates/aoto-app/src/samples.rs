@@ -133,14 +133,14 @@ pub(crate) struct Library {
     waiting: bool,
 }
 
-/// サンプラーとオーディオクリップが使っている音。同じ音は 1 度だけ。スロットのものが先 (トラックの順) で、曲だけが使うものは後ろ:
+/// サンプラーと、ドラムのパッドと、オーディオクリップが使っている音。同じ音は 1 度だけ。スロットのものが先 (トラックの順) で、曲だけが使うものは後ろ:
 /// 曲に置いたもののために、スロットの音が上限からあふれることはない。
 fn needed(project: &Project) -> Vec<&AssetSource> {
     let mut seen = BTreeSet::new();
     let slots = project.tracks.iter().flat_map(|track| {
         let clips = track.clips.iter().flatten();
         let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
-        track.sample().into_iter().chain(clips)
+        track.played().chain(clips)
     });
     let used = slots.chain(project.tracks.iter().flat_map(aoto_core::Track::sounds));
     let assets = used.filter_map(|id| project.assets.iter().find(|asset| asset.id == id));

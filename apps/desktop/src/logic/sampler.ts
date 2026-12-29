@@ -15,10 +15,10 @@ const sourceIn = (track: Track | undefined): Source | undefined =>
 export const samplerIn = (device: Device): Source | null =>
   isSourceDevice(device) && device.instrument === "sampler" ? device : null;
 
-/** 音源がドラムのときの断り: パッドは CLI で作れるが、まだ鳴らない。ほかの音源なら null。 */
+/** 音源がドラムのときの案内: パッドを作って直すのは、まだ CLI だけ。ほかの音源なら null。 */
 export const drumsNote = (device: Device, pads: readonly Pad[] = []): string | null =>
   isSourceDevice(device) && device.instrument === "drums"
-    ? `ドラムは、まだ鳴りません (パッド ${pads.length} 枚)`
+    ? `パッド ${pads.length} 枚 (足す・直すのは、いまは CLI の pad-add など)`
     : null;
 
 export const assetOf = (project: Project, id: AssetId | null): Asset | null =>

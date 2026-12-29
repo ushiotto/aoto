@@ -18,7 +18,8 @@
 //! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Patch::line_up`])。
 
 use aoto_core::{
-    AudioClip, DeviceSettings, FrameSpan, SampleMode, SampleRate, SamplerSettings, MAX_ASSET_FRAMES,
+    AudioClip, DeviceSettings, FrameSpan, Pad, SampleMode, SampleRate, SamplerSettings,
+    MAX_ASSET_FRAMES,
 };
 use aoto_pcm::{Sample, PAD_FRAMES};
 
@@ -26,6 +27,7 @@ use super::kernel::{Kernel, Kernels};
 use super::map::Map;
 use super::source::{Fade, RELEASE_SECONDS};
 use crate::chain::Frame;
+use crate::strip::balance;
 
 /// 音の途中から鳴らし始めるときと、鳴らす区間の終わりで、音量を動かす時間 (秒)。区間が短ければ、その 1/4 まで。
 pub const EDGE_SECONDS: f64 = 0.001;
@@ -33,6 +35,8 @@ pub const EDGE_SECONDS: f64 = 0.001;
 /// そのままつなぐ。
 pub const LONG_LOOP_SECONDS: f64 = 0.05;
 
+/// ドラムのパッドを、どのノートで弾いても読む高さ (ノート番号)。`smp_root` の既定値と同じなので、足したままのパッドは、もとの速さで鳴る。
+const PAD_KEY: u8 = 60;
 /// 減り方の曲がり具合。指数で -60 dB まで落ちる形を、終わりでちょうど目標に着くように伸ばす。
 const CURVE_END: f64 = 0.001;
 /// 位置の 1 フレーム。
@@ -91,6 +95,10 @@ pub(crate) struct Patch {
     pub(super) release: u32,
     sustain: f64,
     pub(super) gain: f64,
+    /// 左右の音量 (パン)。ドラムのパッドだけ (ほかは、いつも 1)。
+    sides: Frame,
+    /// どのノートも、このノート番号として読むか。ドラムのパッドだけ: ノートはパッドを選ぶだけで、音の高さは変えない。
+    key: Option<u8>,
     /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
     pub(super) map: Option<Map>,
 }
@@ -249,6 +257,20 @@ impl Patch {
         }
     }
 
+    /// ドラムのパッドから作る。音がまだなければ `None`。
+    pub(super) fn of_pad(pad: &Pad, sample: Option<&Sample>, rate: SampleRate) -> Option<Self> {
+        Some(Self {
+            sides: balance(f64::from(pad.settings.pad_pan)),
+            key: Some(PAD_KEY),
+            ..Self::new(&pad.sampler, sample?, rate)?
+        })
+    }
+
+    /// ノート番号 `key` を弾いたときの、読む速さ。
+    fn speed_at(&self, key: u8) -> f64 {
+        self.speed * (f64::from(self.key.unwrap_or(key)) / 12.0).exp2()
+    }
+
     /// `settings` と `sample` から、`rate` のエンジンのための 1 組を作る。鳴らす区間が空なら `None`。
     fn new(settings: &SamplerSettings, sample: &Sample, rate: SampleRate) -> Option<Self> {
         let Regions {
@@ -298,6 +320,8 @@ impl Patch {
             release: frames(settings.smp_release_ms, rate).max(1),
             sustain: f64::from(settings.smp_sustain),
             gain: gain_of(settings.smp_gain_db),
+            sides: [1.0; 2],
+            key: None,
             map: None,
         })
     }
@@ -330,6 +354,8 @@ impl Patch {
                 .max(1),
             sustain: 1.0,
             gain: 1.0,
+            sides: [1.0; 2],
+            key: None,
             map: None,
         })
     }
@@ -822,7 +848,7 @@ impl Sampler {
         velocity: f64,
         age: u64,
     ) -> Option<Self> {
-        let speed = patch.speed * (f64::from(key) / 12.0).exp2();
+        let speed = patch.speed_at(key);
         let step = step_of(speed);
         let kernel = kernels.at(speed)?;
         let far = u128::from(step) * u128::from(age);
@@ -959,7 +985,7 @@ impl Sampler {
 
     /// 高さが、ノート番号 `key` の `ratio` 倍に変わった。位置は途切れない (進み方だけが変わる)。
     pub(super) fn retune(&mut self, key: u8, ratio: f64) {
-        let speed = self.patch.speed * (f64::from(key) / 12.0).exp2() * ratio;
+        let speed = self.patch.speed_at(key) * ratio;
         let step = step_of(speed);
         if step == self.head.step {
             return;
@@ -990,6 +1016,8 @@ impl Sampler {
     /// 次の `out.len()` フレームを `out` に足す。`fade` があれば、その倍率で消しながら。鳴り終わったら、そこでやめる。
     /// 足したフレーム数を返す。
     pub(super) fn render(&mut self, mut fade: Option<&mut Fade>, out: &mut [Frame]) -> usize {
+        // 1 フレームごとの掛け算を増やさない: パンは、ここで音量に掛けておく。
+        let sides = self.patch.sides.map(|side| self.amp * side);
         for (count, frame) in out.iter_mut().enumerate() {
             if self.done() {
                 if let Some(fade) = fade {
@@ -997,17 +1025,18 @@ impl Sampler {
                 }
                 return count;
             }
-            let mut gain = self.amp;
+            let [mut to_left, mut to_right] = sides;
             if let Some(fade) = fade.as_deref_mut() {
                 let Some(scale) = fade.tick() else {
                     return count;
                 };
-                gain *= scale;
+                to_left *= scale;
+                to_right *= scale;
             }
             let [left, right] = self.tick();
             let [l, r] = frame;
-            *l += left * gain;
-            *r += right * gain;
+            *l += left * to_left;
+            *r += right * to_right;
         }
         out.len()
     }
