@@ -1,5 +1,5 @@
 // 曲の画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { external } from "./appHarness";
 import { down, move, settled, up } from "./chainHarness";
@@ -28,6 +28,15 @@ export function ruler(): HTMLElement {
 }
 const LOOPED = (start: number, end: number) =>
   project({ tracks: [track()], transport: transport({ loop: { enabled: true, start, end } }) });
+
+/** 曲の画面へ戻って、⌘D。 */
+const copyByKey = () => {
+  const song = screen.getByRole("main", { name: "曲" });
+  act(() => {
+    song.focus();
+  });
+  fireEvent.keyDown(song, { key: "d", metaKey: true });
+};
 
 export const SONG_CASES: Unfinished[] = [
   {
@@ -65,5 +74,21 @@ export const SONG_CASES: Unfinished[] = [
     trace: ".song-landing",
     from: songProject([placement(1, 0, 8)]),
     gone: songProject([]),
+  },
+  {
+    what: "a key on a placement that waits for its second press",
+    owner: "hooks/useSongEdit.ts",
+    begin: async () => {
+      await press("Song");
+      await settled();
+      const row = screen.getByRole("list", { name: /^T1 の曲/u });
+      down(row, 110);
+      up(row, 110);
+      copyByKey();
+      return copyByKey;
+    },
+    trace: ".song-landing",
+    from: songProject([placement(1, 0, 8), placement(2, 8, 16)]),
+    gone: songProject([placement(2, 8, 16)]),
   },
 ];

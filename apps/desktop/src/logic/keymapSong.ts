@@ -1,17 +1,6 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import {
-  ARROWS,
-  cmd,
-  DELETE,
-  key,
-  option,
-  pointer,
-  screenOnly,
-  shift,
-  TAB_THEN_ENTER,
-  type Operation,
-} from "./keyPress";
+import { ARROWS, cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
@@ -82,14 +71,6 @@ export const SONG_KEYS = [
         return op === undefined ? null : local(op)(context);
       },
     },
-  },
-  {
-    id: "placement_remove",
-    label: "選んだ配置を、曲から消す (選択は、次の配置へ)",
-    chords: DELETE,
-    areas: ["song"],
-    repeat: false,
-    produces: { kind: "pointer", commands: ["arrange_remove"], how: ON_SONG, build: local("remove") },
   },
   {
     id: "song_line_back",

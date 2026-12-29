@@ -34,10 +34,15 @@
 | 曲を縮小する | - | 曲 | — |
 | 曲の全体を見せる | 0 | 曲 | — |
 | 選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる) | ← / → / ↑ / ↓ | 曲 | — |
-| 選んだ配置を、曲から消す (選択は、次の配置へ) | ⌫ / ⌦ | 曲 | `aoto --live arrange-remove` |
 | 再生位置を、前の目盛りの線へ移す | , | 曲 | `aoto --live transport-seek` |
 | 再生位置を、次の目盛りの線へ移す | . | 曲 | `aoto --live transport-seek` |
 | 境界を待たずに、曲に戻す | ⌥Enter | 曲 | `aoto --live arrange-return` |
+| 選んだ配置を、曲から消す (選択は、次の配置へ) | ⌫ / ⌦ | 曲 | `aoto --live arrange-remove` |
+| 選んだ配置を、すぐ後ろに複製して、そちらを選ぶ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌘D | 曲 | `aoto --live arrange-duplicate` |
+| 選んだ配置を、再生位置で分ける | ⌘E | 曲 | `aoto --live arrange-split` |
+| 選んだ配置を、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥← / ⌥→ / ⌥↑ / ⌥↓ | 曲 | `aoto --live arrange-move` |
+| 選んだ配置の終わりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥⇧← / ⌥⇧→ | 曲 | `aoto --live arrange-trim` |
+| 選んだ配置の始まりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⇧⌘← / ⇧⌘→ | 曲 | `aoto --live arrange-trim` |
 | 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
 | 選んだノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
 | 選んだノートを 1 オクターブ動かす | ⇧↑ / ⇧↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |

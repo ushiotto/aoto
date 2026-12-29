@@ -13,10 +13,10 @@ import { SongZoom } from "./SongZoom";
 export function SongView(props: SongDesk) {
   const { view, selected, run } = props;
   const { project } = view;
-  const { box, hand, move, ruler, target, rows, shown, away, isEmpty } = useSongWindow(props);
+  const { box, hand, move, moving, leave, ruler, target, rows, shown, away, isEmpty } = useSongWindow(props);
   const { seen, width } = hand;
   return (
-    <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target}>
+    <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target} {...leave}>
       <div className="song-rows" {...box}>
         <div className="song-top">
           <SongZoom hand={hand} view={view} away={away} run={run} />
@@ -42,7 +42,7 @@ export function SongView(props: SongDesk) {
           />
         ))}
         <div style={{ height: rows.after }} />
-        <SongTold moving={move.moving} seen={seen} width={width} />
+        <SongTold moving={moving} seen={seen} width={width} />
       </div>
       <div className="song-over">
         <SongPlayhead view={view} seen={seen} width={width} />

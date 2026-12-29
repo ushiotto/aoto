@@ -14,9 +14,12 @@ const holdsPut = (command: PutCommand, between: Between): boolean =>
   command.start === endOfSong(between.now) &&
   (command.type === "arrange_scene" ? sceneThere(command, between) : sameClip(command, between));
 
-type MoveCommand = Extract<SentCommand, { type: "arrange_move" | "arrange_trim" | "arrange_remove" }>;
+type MoveCommand = Extract<
+  SentCommand,
+  { type: "arrange_move" | "arrange_trim" | "arrange_remove" | "arrange_duplicate" | "arrange_split" }
+>;
 const isMove = (command: SentCommand): command is MoveCommand =>
-  command.type === "arrange_move" || command.type === "arrange_trim" || command.type === "arrange_remove";
+  ["arrange_move", "arrange_trim", "arrange_remove", "arrange_duplicate", "arrange_split"].includes(command.type);
 /** もとのトラックと行き先の曲が、見ていたまま: 離す前に見せたもののほかは、切らない。消すのは、見ていた配置がまだあれば足りる。 */
 const holdsMove = (command: MoveCommand, { seen, now }: Between): boolean => {
   const { track, placement } = command;

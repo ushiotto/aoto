@@ -11,7 +11,7 @@ import { crossBorder, KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } fro
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { NOTE_KEYS } from "./keymapNotes";
-import { PART_KEYS, SONG_KEYS, SONGS } from "./keymapParts";
+import { PART_KEYS, PLACE_KEYS, SONG_KEYS, SONGS } from "./keymapParts";
 import { local } from "./localOps";
 import {
   ARROWS,
@@ -84,6 +84,7 @@ const TABLE = [
     produces: { kind: "ui", reason: "選択は画面だけの状態 (CLI は、対象を番号か ID で直に指す)", build: moveSelection },
   },
   ...SONG_KEYS,
+  ...PLACE_KEYS,
   ...NOTE_KEYS,
   ...PART_KEYS,
   {

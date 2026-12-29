@@ -21,7 +21,7 @@ import type { SongHand } from "./useSongHand";
 
 export interface SongMove {
   /** 見えている行。離して答えを待っている配置は、もう行き先にある。`chosen` は、選んでいる配置のクリップ。 */
-  rows: (range: { from: number; to: number }, chosen: ClipId | undefined) => SongRowShown[];
+  rows: (range: { from: number; to: number }, chosen: ClipId | undefined, waiting: Moving | null) => SongRowShown[];
   moving: Moving | null;
   press: (track: Track, e: Pointer) => void;
   handlers: LineDrag<PlaceHold>["handlers"];
@@ -75,7 +75,7 @@ export function useSongMove(
   const lifted = drag?.to ? drag.own.clip.id : undefined;
   return {
     moving,
-    rows: (range, chosen) => songRows(view, { tracks, lifted, moving }, chosen, range),
+    rows: (range, chosen, waiting) => songRows(view, { tracks, lifted, moving: moving ?? waiting }, chosen, range),
     press: (track, e) => {
       const { left } = boxOf(e);
       const hold = e.button === 0 ? gripPlace(tracks, track, { x: e.clientX - left, y: e.clientY }, scale) : null;

@@ -48,3 +48,11 @@ test("a trim needs its song as it was seen; a removal only the placement itself"
   expect(sent(songProject([placement(5, 0, 4)]))).toEqual([false, false]);
   expect(sent(songProject([], [placement(1, 0, 4)]))).toEqual([false, false]);
 });
+
+test("a copy that was confirmed needs its song as it was seen", () => {
+  const copies: ScreenCommand[] = [{ type: "arrange_duplicate", track: { id: 10 }, placement: { clip: 1 }, at: null }];
+  const sent = (now: Project) =>
+    copies.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  expect(sent(SEEN)).toEqual([true]);
+  expect(sent(songProject([placement(1, 0, 4), placement(5, 6, 9)]))).toEqual([false]);
+});

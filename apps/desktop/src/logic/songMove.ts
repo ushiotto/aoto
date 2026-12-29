@@ -137,7 +137,10 @@ export const sameLanding = (a: Landing | null, b: Landing | null): boolean =>
   a === b || (a?.track.id === b?.track.id && a?.start === b?.start && a?.end === b?.end);
 
 /** 配置を、見せていた行き先へ動かすか、見せていた端まで縮める・延ばす。 */
-export function movePlacement({ own, home, edge }: PlaceHold, { track, start, end }: Landing): ScreenCommand {
+export function movePlacement(
+  { own, home, edge }: Pick<PlaceHold, "own" | "home" | "edge">,
+  { track, start, end }: Landing,
+): ScreenCommand {
   const which = { track: { id: home }, placement: { clip: own.clip.id } };
   if (edge !== null) return { type: "arrange_trim", ...which, start, end };
   return { type: "arrange_move", ...which, start, to_track: track.id === home ? null : { id: track.id } };

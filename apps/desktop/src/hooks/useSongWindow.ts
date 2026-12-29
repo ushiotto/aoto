@@ -25,15 +25,19 @@ export function useSongWindow({ view, sight, keep, run, ...choice }: SongDesk) {
   useLayoutEffect(() => (ref.current === null ? undefined : keep(ref.current)), [keep, ref]);
   const hand = useSongHand(sight, songEnd(project), box.ref);
   const move = useSongMove(view, hand, choice.select, run);
-  const { pick, target } = useSongKeys(view, choice, hand, ref, run);
+  const { pick, edit, target } = useSongKeys(view, choice, hand, ref, run);
   return {
     box,
     hand,
     move,
+    /** 行き先に見せるもの: 引いているものか、もう 1 度押すのを待っているもの。 */
+    moving: move.moving ?? edit.waiting,
+    /** フォーカスが動くか、どこかを押したら、待つのをやめる。 */
+    leave: { onBlur: edit.drop, onPointerDownCapture: edit.drop },
     ruler: useSongRuler(project.transport, hand, run),
     target,
     rows,
-    shown: move.rows(rows, pick.own?.clip.id),
+    shown: move.rows(rows, pick.own?.clip.id, edit.waiting),
     /** 曲から離れているか、離れようとしているトラックがあるか。 */
     away: (view.playhead.sources ?? []).length > 0,
     /** どのトラックにも配置が無いか。まだ届いていない曲があるうちは、言わない。 */

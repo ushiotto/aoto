@@ -15,7 +15,7 @@ export interface Frame {
 
 /** 1 拍の幅 (px)。 */
 const scaleOf = ({ seen, width }: Frame): number => width / widthOf(seen);
-const lengthOf = ({ start, end }: PlacementSummary): number => end - start;
+const lengthOf = ({ start, end }: Sight): number => end - start;
 
 /** `x` (px) に描いてある配置。何も無いか、狭くて帯にまとまっているものなら null (どれを押したのか、見えていない)。 */
 export function placementAt(song: readonly PlacementSummary[], frame: Frame, x: number): ClipId | null {
@@ -90,7 +90,7 @@ export const removePlacement = ({ track, clip }: Placed): ScreenCommand => ({
 });
 
 /** 配置 `own` が 1 つの箱として見える範囲。もう読めるだけ見えていれば、そのまま。帯にまとまる狭さなら、名前の出る幅まで拡大する。 */
-export function framing(own: PlacementSummary, { seen, width }: Frame, whole: number): Sight {
+export function framing(own: Sight, { seen, width }: Frame, whole: number): Sight {
   const scale = scaleOf({ seen, width });
   const long = lengthOf(own);
   const isBox = long * scale >= NARROW;
