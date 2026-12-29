@@ -44,6 +44,7 @@ mod preview;
 mod recorded;
 mod recording;
 mod server;
+mod song_recording;
 mod sounds;
 #[cfg(feature = "proptest")]
 pub mod strategies;
@@ -97,6 +98,7 @@ pub use recording::{
     TakeList, TakeResult, UnreadableTake,
 };
 pub use server::{serve, serve_with, Reply, Server};
+pub use song_recording::{beats as song_beats, SongRecorded, SongRecording};
 pub use sounds::{
     SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
     SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
@@ -445,6 +447,36 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         take: Option<String>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 演奏を曲に録り始める ([`View::song_recording`])。起動・停止・フォローアクションで替わっていくものを、鳴ったとおりに曲の配置にする。
+    ///
+    /// 曲は動かさない。止まっていれば、動き出したフレームから録る。動いていれば、いまから。いま起動してあるものは、途中から入る。
+    /// 曲を鳴らし続けたトラックには、触らない。入力の録音とは、同時にできない。
+    SongRecordStart {
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 演奏を録るのを、いま終えて、曲に並べる。1 つの編集で、Undo 1 回で戻る。結果は、この答えの [`View::song_recorded`] にある。
+    /// 演奏した範囲にあった配置は切られる。止めていたところは空く。ループしていたら、最後の周が残る。トラックは、起動したもののまま。
+    ///
+    /// `turn` があれば、終えるのはその演奏だけ ([`SongRecording::turn`]): もう終わって、別の演奏を録っていたら断る。
+    ///
+    /// 曲を止める・位置を動かす・出力のデバイスがいなくなると、頼まなくても、そこで終わって並ぶ。録り始めてから並ぶまでは、保存していない
+    /// 変更がある ([`View::dirty`]): 別の文書にすると、ほかの変更と一緒に捨て、アプリを終えるのは、`discard` を付けなければ断る。
+    SongRecordStop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        turn: Option<u32>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 録っている演奏を捨てる。曲は変わらない。`turn` は [`Request::SongRecordStop`] と同じ。
+    SongRecordCancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        turn: Option<u32>,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -858,6 +890,9 @@ impl Request {
             | Self::JobCancel { .. }
             | Self::RecordStart { .. }
             | Self::RecordStop { .. }
+            | Self::SongRecordStart { .. }
+            | Self::SongRecordStop { .. }
+            | Self::SongRecordCancel { .. }
             | Self::TakeRecover { .. }
             | Self::TakeDiscard { .. }
             | Self::Quit { .. } => RequestClass::Document,
@@ -1050,6 +1085,12 @@ pub struct AssetAnswer {
     /// 進んでいる録音 ([`View::recording`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<Recording>,
+    /// 曲に録っている演奏 ([`View::song_recording`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_recording: Option<SongRecording>,
+    /// 最後に曲に録った演奏の結果 ([`View::song_recorded`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_recorded: Option<Box<SongRecorded>>,
     /// 最後に終わった録音の結果 ([`View::take`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub take: Option<Box<TakeResult>>,
@@ -1121,6 +1162,8 @@ impl From<&View> for AssetAnswer {
             asset_report: view.asset_report.clone(),
             result_of: view.result_of.clone(),
             recording: view.recording.clone(),
+            song_recording: view.song_recording.clone(),
+            song_recorded: view.song_recorded.clone(),
             take: view.take.clone(),
             takes: view.takes.clone(),
             presets: view.presets.clone(),
@@ -2051,6 +2094,14 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub recording: Option<Recording>,
+    /// 曲に録っている演奏。どの答えにも出る。なければ、項目ごと出ない。クリップの数は、通し番号が同じでも増える。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub song_recording: Option<SongRecording>,
+    /// このアプリで最後に曲に録った演奏の結果。どの答えにも出る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub song_recorded: Option<Box<SongRecorded>>,
     /// このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

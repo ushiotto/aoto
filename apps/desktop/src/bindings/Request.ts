@@ -189,6 +189,30 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
+expected_revision?: Revision, } | { "op": "song_record_start", 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "song_record_stop", turn?: number, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "song_record_cancel", turn?: number, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
 expected_revision?: Revision, } | { "op": "take_status", take: string, } | { "op": "take_list" } | { "op": "take_recover", take: string, slot: SlotRef, 
 /**
  * この文書のときだけ。JSON では `expected_document`。

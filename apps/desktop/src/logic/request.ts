@@ -92,7 +92,17 @@ export type DocumentRequest = Exclude<
   | ReadRequest
   | ClipRequest
   | LineRequest
-  | { op: "midi_learn" | "record_stop" | "monitor_listen" | "pad_play" | "dispatch" | "batch" | "touch" }
+  | {
+      op:
+        | "midi_learn"
+        | "record_stop"
+        | `song_record_${string}`
+        | "monitor_listen"
+        | "pad_play"
+        | "dispatch"
+        | "batch"
+        | "touch";
+    }
 >;
 
 /** いまの状態を読む。何も変えないので、前提は要らない。 */

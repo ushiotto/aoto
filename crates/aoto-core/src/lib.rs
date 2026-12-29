@@ -30,6 +30,7 @@ mod notes;
 mod overrides;
 mod pads;
 mod parameters;
+mod performed;
 mod placements;
 mod points;
 mod project;
@@ -108,6 +109,7 @@ pub use parameters::{
     ParamValue, Range, Scaling, Smoothing, Unit, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES,
     MAX_DELAY_MS, MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS, MIN_ARP_GATE,
 };
+pub use performed::{Laying, Performed, PerformedClip, PerformedStretch};
 pub use placements::PlacementsRef;
 pub use project::{
     check_velocity, BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject,
