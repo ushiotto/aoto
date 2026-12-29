@@ -111,6 +111,11 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   );
 }
 
+/** 確かめたうえで置き換える版の指紋 (CLI では `sha256:<16 進 64 桁>:<バイト数>`)。 */
+function overwriteWords(seen: Extract<Request, { op: "save" }>["overwrite"]): string[] {
+  return seen === undefined ? [] : ["--overwrite", `sha256:${seen.sha256}:${seen.bytes}`];
+}
+
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
 export function requestToCli(request: Request): string {
   if (isLibraryRequest(request)) return libraryLine(request);
@@ -154,10 +159,7 @@ export function requestToCli(request: Request): string {
         request.op,
         request.path === null ? [] : [request.path],
         optionWords(request),
-        // 確かめたうえで置き換える版の指紋 (CLI では `sha256:<16 進 64 桁>:<バイト数>`)。
-        request.overwrite === undefined
-          ? []
-          : ["--overwrite", `sha256:${request.overwrite.sha256}:${request.overwrite.bytes}`],
+        overwriteWords(request.overwrite),
       );
     case "recover":
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
