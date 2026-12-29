@@ -7,14 +7,17 @@ use std::path::PathBuf;
 
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
 use aoto_core::PadRef;
-use aoto_core::{EnvelopeTargetRef, MixParam, ParamId, ParamValue, Revision, SongPosition};
+use aoto_core::{
+    AssetSource, Command, EnvelopeTargetRef, Identity, MixParam, ParamId, ParamValue, Revision,
+    SongPosition,
+};
 use proptest::prelude::*;
 
 use crate::{
     AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
     ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request,
-    SlotRef, SoundQuery,
+    SliceBy, SliceOrder, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -72,6 +75,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::RecoveryDiscard { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
+        | Request::ClipSlice { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::AssetRestore { expected, .. }
@@ -427,6 +431,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             },
         ),
         1 => bounce(),
+        1 => slice(),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
@@ -721,6 +726,95 @@ fn bounce() -> impl Strategy<Value = Request> {
             expected,
         },
     )
+}
+
+/// オーディオクリップを切る依頼。
+fn slice() -> impl Strategy<Value = Request> {
+    let by = prop_oneof![
+        Just(SliceBy::Hits),
+        prop::sample::select(vec![0.0, 0.25, 1.0]).prop_map(|beats| SliceBy::Grid { beats }),
+        prop::collection::vec(0_u64..100_000, 1..4).prop_map(|frames| SliceBy::At { frames }),
+    ];
+    (0_usize..4, 0_usize..3, by, any::<bool>(), expected()).prop_map(
+        |(track, scene, by, dry_run, expected)| Request::ClipSlice {
+            order: SliceOrder {
+                track: track.into(),
+                scene: scene.into(),
+                by,
+                dry_run,
+            },
+            expected,
+        },
+    )
+}
+
+/// 新しい文書にオーディオクリップを置き、切る。そのあとに、Undo・Redo・保存が続く。ほとんどが通る: でたらめな依頼の並びでは、
+/// 切れるクリップは、まずできない。
+///
+/// # Panics
+///
+/// `paths` が空のとき。
+pub fn sliced_and_saved(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Request>> {
+    let start = Request::New {
+        expected: Expected::NOTHING,
+    };
+    let source = AssetSource {
+        name: "break.wav".to_owned(),
+        content: Identity::from_digest(400_000, [5; 32]),
+        channels: 2,
+        sample_rate: 48_000,
+        frames: 96_000,
+    };
+    let place = Request::Batch {
+        commands: vec![
+            Command::SceneAdd {
+                name: "S".to_owned(),
+            },
+            Command::AssetAdd {
+                source: Box::new(source),
+            },
+            Command::AudioTrackAdd {
+                name: "Loop".to_owned(),
+            },
+            Command::ClipSetAudio {
+                track: 1.into(),
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+        ],
+        expected: Expected::NOTHING,
+        gesture: None,
+    };
+    let by = prop_oneof![
+        prop::sample::select(vec![0.01, 0.25, 1.0]).prop_map(|beats| SliceBy::Grid { beats }),
+        prop::collection::vec(0_u64..96_000, 1..4).prop_map(|frames| SliceBy::At { frames }),
+    ];
+    let slice = (by, any::<bool>()).prop_map(|(by, dry_run)| Request::ClipSlice {
+        order: SliceOrder {
+            track: 1.into(),
+            scene: 1.into(),
+            by,
+            dry_run,
+        },
+        expected: Expected::NOTHING,
+    });
+    let save = prop::sample::select(paths).prop_map(|path| Request::Save {
+        path: Some(path),
+        overwrite: None,
+        expected: Expected::NOTHING,
+    });
+    let after = prop_oneof![
+        Just(Request::dispatch(Command::Undo)),
+        Just(Request::dispatch(Command::Redo)),
+        save,
+        slice.clone(),
+    ];
+    let after = prop::collection::vec(after, 1..5);
+    (slice, after).prop_map(move |(slice, after)| {
+        let first = [start.clone(), place.clone(), slice];
+        first.into_iter().chain(after).collect()
+    })
 }
 
 /// 通るバウンスのあとに、`paths` のどこかか、いまのファイルへの保存が続く。バウンスした音が、ディスクに届く道。

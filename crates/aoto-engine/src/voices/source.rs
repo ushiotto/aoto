@@ -119,6 +119,17 @@ fn hit<'a>(drums: &'a [Drum], note: &PlannedNote) -> Option<&'a Patch> {
     (drum.note == note.pitch && note.velocity <= drum.high).then_some(&drum.patch)
 }
 
+/// 隣どうしのスライスを見つける: 終わりが、別のパッドの頭とちょうど同じで、鳴らし方も同じもの ([`Patch::leads_to`])。
+fn look_onward(drums: &mut [Drum]) {
+    for index in 0..drums.len() {
+        let (before, rest) = drums.split_at_mut(index);
+        if let Some((own, after)) = rest.split_first_mut() {
+            let others = before.iter().chain(after.iter()).map(|drum| &drum.patch);
+            own.patch.look_onward(others);
+        }
+    }
+}
+
 impl Source {
     /// ドラムのパッド `pad` の音作り。鳴らないパッド (ミュート、音がない) と、ドラムでない音源には、ない。
     pub(crate) fn pad(&self, pad: PadId) -> Option<&Patch> {
@@ -180,7 +191,9 @@ impl Source {
                         patch,
                     })
                 });
-                Self::Drums(drums.collect())
+                let mut drums: Vec<Drum> = drums.collect();
+                look_onward(&mut drums);
+                Self::Drums(drums)
             }
             Instrument::Sampler => {
                 let asset = track.sample().and_then(|id| project.asset(id.into()).ok());
@@ -772,6 +785,19 @@ impl Voice {
     pub(super) fn hush(&mut self, tuning: &Tuning) {
         if let Self::Sampler(sampler) = self {
             sampler.hush(tuning.release_frames);
+        }
+    }
+
+    /// 音の途中から始まるパッドか。頭から始まるものは、どの音の続きでもない。
+    pub(super) fn starts_inside(&self) -> bool {
+        matches!(self, Self::Sampler(sampler) if sampler.starts_inside())
+    }
+
+    /// これから鳴り始めるこの音が、鳴っている `before` の続きなら、引き継ぐ ([`Sampler::follow`])。引き継いだかを返す。
+    pub(super) fn follow(&mut self, before: &Self) -> bool {
+        match (self, before) {
+            (Self::Sampler(own), Self::Sampler(before)) => own.follow(before),
+            _ => false,
         }
     }
 

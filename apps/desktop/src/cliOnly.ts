@@ -32,6 +32,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_purge: HOUSEKEEPING,
   asset_restore: HOUSEKEEPING,
   asset_unused: HOUSEKEEPING,
+  clip_slice: "切れ目を波形の上で見て動かす画面は、次の PR (GitHub の issue 47)。それまでは aoto clip-slice",
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   midi_send:
