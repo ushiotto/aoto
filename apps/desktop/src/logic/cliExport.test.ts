@@ -41,5 +41,7 @@ describe("exportWords", () => {
     expect(words({ what, seed: 0, click: true, format: "i16" })).toBe(
       "--bars=1 --seed=0 --click --sample-rate=48000 --format=i16",
     );
+    expect(words({ what, stems: true })).toBe("--bars=1 --sample-rate=48000 --format=f32 --stems");
+    expect(words({ what, stems: false })).toBe("--bars=1 --sample-rate=48000 --format=f32");
   });
 });

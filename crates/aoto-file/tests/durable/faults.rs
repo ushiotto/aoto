@@ -21,6 +21,8 @@ pub enum Op {
     SyncDir,
     Relocate,
     Remove,
+    Make,
+    RemoveFolder,
 }
 
 /// 差し込む失敗。`at` は、何番めの操作か (0 始まり)。
@@ -117,6 +119,14 @@ impl Files for Faulty {
 
     fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
         self.run(Op::Relocate, || Disk.relocate(from, name, to, new))
+    }
+
+    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        self.run(Op::Make, || Disk.make(dir, name))
+    }
+
+    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        self.run(Op::RemoveFolder, || Disk.unlink_folder(dir, name, permit))
     }
 
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {

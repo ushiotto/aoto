@@ -6,6 +6,7 @@
 //! 古い版のファイルは、読むときにいまの版まで上げる ([`migrations`])。保存はいつもいまの版で書く。
 
 pub mod assets;
+mod bundle;
 mod dir;
 mod export;
 mod files;
@@ -42,6 +43,7 @@ pub use assets::{
     AssetCheck, AssetError, AssetFolder, Depth, Held, LeftFile, References, Unused, UnusedFile,
     Verdict,
 };
+pub use bundle::{Bundle, Part};
 pub use dir::Dir;
 pub use export::{Before, Export, ExportError};
 pub use files::{Disk, Files, Heard, Replace};

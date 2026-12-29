@@ -496,6 +496,50 @@ fn tails_that_cancel_on_the_master_after_its_device_left_do_not_depend_on_the_bl
     }
 }
 
+/// シーン 2 が、何も鳴らないクリップだけの [`desk`] を、`edits` でつないだもの。
+fn loud(edits: &[Vec<Command>]) -> Session {
+    let mut commands = vec![Command::SceneAdd { name: name() }];
+    commands.extend((1..=VOICES).map(|voice| Command::ClipSet {
+        track: voice.into(),
+        scene: 2.into(),
+        name: name(),
+    }));
+    wired(&edited(&desk(), &commands), edits)
+}
+
+/// すべての声を、すぐに止める。
+fn stopped(session: &Session) -> Session {
+    let stop = (1..=VOICES).map(|voice| Command::TrackStopNow {
+        track: voice.into(),
+    });
+    edited(session, &stop.collect::<Vec<_>>())
+}
+
+/// 声を止めてから、全員が黙るまでのフレーム数の上界。音は送り元から順に 1 段ずつ終わり、1 段が足すのは、余韻を消しきるまで
+/// (`bound`) と、遅れをそろえる線を出しきるまで。線を持つトラックは、出しきるまで、どの道の先にも「まだ鳴っている」と伝える
+/// (`Route::extent` と `Edge::reach`) ので、線の長さも段ごとに足す。マスターは線を持たない。
+fn silent_after(session: &Session, bound: TailBound) -> usize {
+    let tails = (STRIPS + 1) * (bound.limit + bound.fade) as usize;
+    SWITCH + tails + STRIPS * plan(session).latency_frames() as usize
+}
+
+/// `first` を鳴らして止め、黙ってから `rest` フレーム休み、`then` を加えてシーン 1 を鳴らした音。
+fn heard_again(first: &Session, bound: TailBound, rest: usize, then: &[Vec<Command>]) -> Vec<f32> {
+    let stopped = stopped(first);
+    let mut engine = Engine::new(RATE).with_tail(bound);
+    play(&mut engine, first, 3_000);
+    play(&mut engine, &stopped, silent_after(first, bound));
+    let after = play(&mut engine, &stopped, rest);
+    assert_eq!(peak(&after), 0.0);
+    let again = [Command::SceneLaunch { scene: 1.into() }];
+    play(&mut engine, &edited(&wired(&stopped, then), &again), 2_500)
+}
+
+/// `loud` と同じつなぎ方で、1 度も音を出していないもの。
+fn never_sounded(loud: &Session) -> Session {
+    edited(loud, &[Command::SceneLaunch { scene: 2.into() }])
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(300))]
 
@@ -510,32 +554,34 @@ proptest! {
         rest in 0usize..200,
         then in prop::option::of(wiring()),
     ) {
-        let mut session = desk();
-        for commands in [Command::SceneAdd { name: name() }].into_iter().chain((1..=VOICES).map(
-            |voice| Command::ClipSet { track: voice.into(), scene: 2.into(), name: name() },
-        )) {
-            session.dispatch(&commands).expect("an empty clip");
-        }
-        let loud = wired(&session, &edits);
-        // シーン 2 は、何も鳴らないクリップだけ。
-        let never = edited(&loud, &[Command::SceneLaunch { scene: 2.into() }]);
-        let stop = (1..=VOICES).map(|voice| Command::TrackStopNow { track: voice.into() });
-        let stop: Vec<Command> = stop.collect();
-        // 余韻は、送り元から順に 1 段ずつ終わる。
-        let stages = (STRIPS + 1) * (limit + fade) as usize;
-        let end = SWITCH + stages + plan(&loud).latency_frames() as usize;
-        let heard = |first: &Session| {
-            let stopped = edited(first, &stop);
-            let mut engine = Engine::new(RATE).with_tail(TailBound { limit, fade });
-            play(&mut engine, first, 3_000);
-            play(&mut engine, &stopped, end);
-            let after = play(&mut engine, &stopped, rest);
-            assert_eq!(peak(&after), 0.0);
-            let changed = wired(&stopped, then.as_slice());
-            play(&mut engine, &edited(&changed, &[Command::SceneLaunch { scene: 1.into() }]), 2_500)
-        };
-        prop_assert!(bits(&heard(&loud)) == bits(&heard(&never)));
+        let (loud, bound) = (loud(&edits), TailBound { limit, fade });
+        let heard = |first: &Session| bits(&heard_again(first, bound, rest, then.as_slice()));
+        prop_assert!(heard(&loud) == heard(&never_sounded(&loud)));
     }
+}
+
+/// 上の決まりの、でたらめな入力が見つけた例 (#336)。5 は、9 のサチュレーターに合わせてマスターへの道を遅らせ、その線を
+/// 出しきるまで、遅れのない 9 への道にも、まだ鳴っていると伝える。だから 9 は、声が止まって線 1 本ぶん遅れて、終わり始める。
+#[test]
+fn a_return_fed_by_a_delayed_one_ends_a_line_later_and_leaves_nothing() {
+    let loud = loud(&[
+        vec![insert(9, 1, DeviceKind::Saturator)],
+        vec![send(1, 5, 0.0)],
+        vec![send(5, 9, 0.0)],
+    ]);
+    let bound = TailBound { limit: 0, fade: 0 };
+    let mut engine = Engine::new(RATE).with_tail(bound);
+    play(&mut engine, &loud, 3_000);
+    let end = silent_after(&loud, bound);
+    let after = play(&mut engine, &stopped(&loud), 2 * end);
+    let sounds = |frame: &[f32]| frame.iter().any(|x| *x != 0.0);
+    let last = after.chunks(2).rposition(sounds).expect("the fade") + 1;
+    assert!((SWITCH + LATE + 1..=end).contains(&last), "{last} {end}");
+    let heard = |first: &Session| bits(&heard_again(first, bound, 0, &[]));
+    assert!(
+        heard(&loud) == heard(&never_sounded(&loud)),
+        "鳴り終わった音が、次の音を変えました"
+    );
 }
 
 /// 閉じきった道は、計画がもう 1 つ届いて片付いたかどうかによらず、もうないもの (つなぎ戻すと、新しい道として開く)。
