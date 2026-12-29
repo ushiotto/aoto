@@ -1,4 +1,4 @@
-// いま、エンベロープが動かしている値と、手で上書きした値。つまみに出すのは、しまってある値のまま: 動かしているあいだは聞こえないので、
+// いま、エンベロープ (クリップのものと、曲の時間の線) が動かしている値と、手で上書きした値。つまみに出すのは、しまってある値のまま: 動かしているあいだは聞こえないので、
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
 import type { Playhead, TrackId, View } from "../types";
 import { pointingAt } from "./lane";
@@ -21,13 +21,20 @@ export type Drive = "driven" | "by_hand";
 export function drives(view: Pick<View, "project" | "playhead">): ReadonlyMap<string, Drive> {
   const { overrides = [] } = view.playhead;
   return new Map<string, Drive>([
-    ...linesOf(view).map((name) => [name, "driven"] as const),
+    ...[...clipLinesOf(view), ...songLinesOf(view)].map((name) => [name, "driven"] as const),
     ...overrides.map(({ track, target }) => [nameOf(track, target), "by_hand"] as const),
   ]);
 }
 
+/** 曲を鳴らしているトラックの、曲の時間の線の先。曲が止まっていても、線は値を動かしている (Rust の `Playhead::is_on_the_song`)。 */
+function songLinesOf({ project, playhead: { sources = [] } }: Pick<View, "project" | "playhead">): readonly string[] {
+  const away = new Set(sources.filter(({ source }) => source !== "song").map(({ track }) => track));
+  const onTheSong = project.tracks.filter(({ id }) => !away.has(id));
+  return onTheSong.flatMap(({ id, lines = [] }) => lines.map(({ target }) => nameOf(id, target)));
+}
+
 /** 鳴っているクリップの、何かを動かす線の先。 */
-function linesOf({ project, playhead }: Pick<View, "project" | "playhead">): readonly string[] {
+function clipLinesOf({ project, playhead }: Pick<View, "project" | "playhead">): readonly string[] {
   return soundingIn(playhead).flatMap(({ track: id, clip }) => {
     const track = project.tracks.find((one) => one.id === id);
     const playing = track?.clips.find((one) => one?.id === clip);

@@ -7,7 +7,7 @@
 //! トラックの曲 ([`crate::SongSummary`]) も同じ決まり: 配置は何千にもなるので、並びは、番号が変わったときにだけ付ける。画面が
 //! 持っていない番号なら、画面は [`crate::Request::Show`] で読み直す (その答えには、いつもすべての並びが付く: [`Opened::read_all`])。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use aoto_core::{
 
 use serde::{Serialize, Serializer};
 
+use crate::summary::LineAt;
 use crate::{AudioReport, DocumentId, ProjectSummary, View};
 
 /// クリップが最後に変わった revision。同じ文書の同じクリップで、番号が同じなら、中身も同じ。
@@ -29,6 +30,8 @@ pub struct Changes {
     clips: Arc<BTreeMap<ClipId, Revision>>,
     /// トラックの曲が最後に変わった revision。消えたトラックのものは残さない: 戻ったトラックの曲は、戻ったときに変わったもの。
     songs: Arc<BTreeMap<TrackId, Revision>>,
+    /// 曲の時間の線が最後に変わった revision。`songs` と同じで、消えたものは残さない。
+    lines: Arc<HashMap<LineAt, Revision>>,
 }
 
 impl Changes {
@@ -39,6 +42,7 @@ impl Changes {
             since,
             clips: Arc::default(),
             songs: Arc::default(),
+            lines: Arc::default(),
         }
     }
 
@@ -52,6 +56,12 @@ impl Changes {
     #[must_use]
     pub fn of_song(&self, id: TrackId) -> Revision {
         self.songs.get(&id).copied().unwrap_or(self.since)
+    }
+
+    /// 曲の時間の線 `at` が最後に変わった revision。
+    #[must_use]
+    pub(crate) fn of_line(&self, at: LineAt) -> Revision {
+        self.lines.get(&at).copied().unwrap_or(self.since)
     }
 
     /// `before` から `now` (revision `revision`) までに変わったものに、番号を付ける。
@@ -78,8 +88,34 @@ impl Changes {
             .map(|clip| clip.id)
             .collect();
         self.follow_songs(before, now, revision, &changed);
+        self.follow_lines(before, now, revision);
         if !changed.is_empty() {
             Arc::make_mut(&mut self.clips).extend(changed.into_iter().map(|id| (id, revision)));
+        }
+    }
+
+    /// 変わった曲の時間の線に、番号を付ける。
+    fn follow_lines(&mut self, before: &Project, now: &Project, revision: Revision) {
+        // たいていは、どの線もそのまま。変わったものがあるときだけ、場所で探す。
+        let mut beside = lines(before);
+        let same = |(at, line)| {
+            let old = beside.next();
+            old.is_some_and(|(was, old)| was == at && is_same_line(old, line))
+        };
+        if lines(now).all(same) && beside.next().is_none() {
+            return;
+        }
+        let old: HashMap<LineAt, &Envelope> = lines(before).collect();
+        let here: HashSet<LineAt> = lines(now).map(|(at, _)| at).collect();
+        let changed: Vec<LineAt> = lines(now)
+            .filter(|(at, line)| !old.get(at).is_some_and(|old| is_same_line(old, line)))
+            .map(|(at, _)| at)
+            .collect();
+        let gone = self.lines.keys().any(|at| !here.contains(at));
+        if gone || !changed.is_empty() {
+            let own = Arc::make_mut(&mut self.lines);
+            own.retain(|at, _| here.contains(at));
+            own.extend(changed.into_iter().map(|at| (at, revision)));
         }
     }
 
@@ -110,6 +146,15 @@ impl Changes {
             songs.extend(changed.into_iter().map(|id| (id, revision)));
         }
     }
+}
+
+/// どのトラックの、どの曲の時間の線も。
+fn lines(project: &Project) -> impl Iterator<Item = (LineAt, &Envelope)> {
+    let tracks = project.tracks.iter();
+    tracks.flat_map(|own| {
+        let lines = own.lines.iter();
+        lines.map(|line| ((own.id, line.target), line))
+    })
 }
 
 /// 画面には同じ並びか。`changed` は、中身の変わったクリップ。
@@ -149,15 +194,20 @@ fn is_same(one: &Clip, other: &Clip) -> bool {
         (ClipContent::Notes(a), ClipContent::Notes(b)) => Arc::ptr_eq(a, b) || a == b,
         (a, b) => a == b,
     };
-    let is_line = |(Envelope { target, points }, other): (&Envelope, &Envelope)| {
-        *target == other.target && (Arc::ptr_eq(points, &other.points) || *points == other.points)
-    };
     content
         && *name == other.name
         && length_beats.to_bits() == other.length_beats.to_bits()
         && *launch == other.launch
         && envelopes.len() == other.envelopes.len()
-        && envelopes.iter().zip(&other.envelopes).all(is_line)
+        && envelopes
+            .iter()
+            .zip(&other.envelopes)
+            .all(|(a, b)| is_same_line(a, b))
+}
+
+/// 同じ先の、同じ点か。
+fn is_same_line(Envelope { target, points }: &Envelope, other: &Envelope) -> bool {
+    *target == other.target && (Arc::ptr_eq(points, &other.points) || *points == other.points)
 }
 
 /// クリップに番号を付ける側。アプリと同じ錠の中に置く: 番号は、状態を取り出した順に付く。
@@ -230,7 +280,7 @@ impl Numbered {
         self.view.audio.as_mut()
     }
 
-    fn opening(self, open: Option<ClipId>, songs: BTreeSet<TrackId>) -> Windowed {
+    fn opening(self, open: (Option<ClipId>, Option<LineAt>), songs: BTreeSet<TrackId>) -> Windowed {
         let Self { view, changes } = self;
         Windowed {
             view,
@@ -254,7 +304,8 @@ impl Deref for Numbered {
 pub struct Windowed {
     view: View,
     changes: Changes,
-    open: Option<ClipId>,
+    /// 中身を付けるクリップと、曲の時間の線。
+    open: (Option<ClipId>, Option<LineAt>),
     /// 曲の並びを付けるトラック。
     songs: BTreeSet<TrackId>,
 }
@@ -294,6 +345,8 @@ impl Serialize for Windowed {
 pub struct Opened {
     /// 画面が最後に読んだクリップと、渡した中身の番号。
     given: Option<(DocumentId, ClipId, Revision)>,
+    /// 画面が最後に読んだ曲の時間の線と、渡した点の番号。
+    line: Option<(DocumentId, LineAt, Revision)>,
     /// どの文書の、どのトラックの曲を、いつの並びまで渡したか。
     songs: Option<(DocumentId, BTreeMap<TrackId, Revision>)>,
 }
@@ -310,8 +363,20 @@ impl Opened {
                 open = Some(*clip);
             }
         }
+        let line = self.unsent_line(&view);
         let songs = self.unsent_songs(&view);
-        view.opening(open, songs)
+        view.opening((open, line), songs)
+    }
+
+    /// 最後に読まれた線が、渡したあとに変わっていれば、その場所。渡したことにする。
+    fn unsent_line(&mut self, view: &Numbered) -> Option<LineAt> {
+        let (document, at, given) = self.line.as_mut()?;
+        let now = view.changes.of_line(*at);
+        if *document != view.document || *given == now {
+            return None;
+        }
+        *given = now;
+        Some(*at)
     }
 
     /// 画面が、いまの状態を読んだ答え: [`Opened::show`] と同じ表示に、すべての曲の並びを付けたもの。
@@ -341,14 +406,63 @@ impl Opened {
         unsent
     }
 
-    /// 画面がクリップを読んだ答え: 読んだのと同じ状態の表示に、その中身を付けたもの。画面は、それを開いている。
+    /// 画面がクリップか、曲の時間の線を読んだ答え: 読んだのと同じ状態の表示に、その中身を付けたもの。画面は、それを開いている。
     #[must_use]
     pub fn read(&mut self, mut view: Numbered) -> Windowed {
         let open = view.view.clip_detail.take().map(|clip| clip.id);
         if let Some(id) = open {
             self.given = Some((view.document, id, view.changed_at(id)));
         }
+        let line = view.view.line_detail.take();
+        let line = line.map(|own| (own.track, own.line.target));
+        if let Some(at) = line {
+            self.line = Some((view.document, at, view.changes.of_line(at)));
+        }
         let songs = self.unsent_songs(&view);
-        view.opening(open, songs)
+        view.opening((open, line), songs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Command, LineHome, Session};
+
+    use super::*;
+
+    /// 消えた線の番号は、残さない。線を描いては消しても、覚えは増えず、残った線の番号も動かない。
+    #[test]
+    fn the_number_of_a_line_that_is_gone_is_not_kept() {
+        let mut session = Session::default();
+        let mut run = |command: Command| {
+            session.dispatch(&command).expect("ran");
+            session.project().clone()
+        };
+        let before = run(Command::TrackAdd { name: "a".into() });
+        let set = |target: &str| Command::EnvelopeSet {
+            track: 1.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("a target"),
+            points: vec!["0:-1".parse().expect("a point")],
+        };
+        let one = run(set("track_mix/pan"));
+        let two = run(set("track_mix/volume_db"));
+        let mut changes = Changes::since(Revision::default());
+        changes.follow(&before, &one, Revision::from(1));
+        changes.follow(&one, &two, Revision::from(2));
+        let places: Vec<LineAt> = lines(&two).map(|(at, _)| at).collect();
+        let numbers = |changes: &Changes| {
+            places
+                .iter()
+                .map(|at| changes.of_line(*at))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(&changes), [1.into(), 2.into()]);
+        changes.follow(&two, &one, Revision::from(3));
+        assert_eq!(
+            (changes.lines.len(), changes.of_line(places[0])),
+            (1, 1.into())
+        );
+        changes.follow(&one, &before, Revision::from(4));
+        assert!(changes.lines.is_empty());
     }
 }

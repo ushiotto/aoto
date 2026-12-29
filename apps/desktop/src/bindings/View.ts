@@ -12,6 +12,7 @@ import type { Imported } from "./Imported";
 import type { Job } from "./Job";
 import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
+import type { LineDetail } from "./LineDetail";
 import type { Playhead } from "./Playhead";
 import type { PresetReport } from "./PresetReport";
 import type { ProjectSummary } from "./ProjectSummary";
@@ -132,6 +133,10 @@ sample_outline?: SampleOutline,
  * `clip_detail` の答え: クリップ 1 つの中身。ほかの依頼への答えには無い。
  */
 clip_detail?: Clip, 
+/**
+ * `line_detail` の答え: 曲の時間の線 1 つ。ほかの依頼への答えには無い。
+ */
+line_detail?: LineDetail, 
 /**
  * 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
  */

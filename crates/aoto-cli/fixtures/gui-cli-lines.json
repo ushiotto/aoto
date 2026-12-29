@@ -286,6 +286,22 @@
   },
   {
     "request": {
+      "op": "line_detail",
+      "track": {
+        "id": 10
+      },
+      "target": {
+        "type": "device_param",
+        "device": {
+          "id": 40
+        },
+        "param": "cutoff_hz"
+      }
+    },
+    "line": "aoto --live line-detail id:10 device_param/id:40/cutoff_hz"
+  },
+  {
+    "request": {
       "op": "sample_outline",
       "asset": 2
     },

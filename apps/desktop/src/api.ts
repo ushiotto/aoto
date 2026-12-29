@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type SentOutcome } from "./logic/refusal";
-import type { ClipRequest, ReadRequest } from "./logic/request";
+import type { ClipRequest, LineRequest, ReadRequest } from "./logic/request";
 import type {
   AudioStatus,
   ExternalChange,
@@ -137,6 +137,9 @@ export const execute = (request: Request): Promise<SentOutcome> =>
 
 /** クリップを読む依頼を、{@link execute} と同じ入口に送る。呼ぶのは、開いているクリップの持ち主 (src/logic/openClip.ts) だけ。 */
 export const readClip = (request: ClipRequest): Promise<SentOutcome> => execute(request);
+
+/** 曲の時間の線を読む依頼を、{@link execute} と同じ入口に送る。呼ぶのは、開いている線の持ち主 (src/logic/openLine.ts) だけ。 */
+export const readLine = (request: LineRequest): Promise<SentOutcome> => execute(request);
 
 /** 波形の絵を読む依頼を、{@link execute} と同じ入口に送る。答えに、表示の全体は付かない。断られたら null。 */
 export const read = (request: ReadRequest): Promise<ReadAnswer | null> =>

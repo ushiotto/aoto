@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { execute, readClip } from "../api";
+import { execute, readClip, readLine } from "../api";
 import { createArrival, type Arrival } from "../logic/arrival";
 import type { Courier } from "../logic/courier";
 import { createEditor, type Editor } from "../logic/editor";
@@ -33,6 +33,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
     const arrival = createArrival({
       execute,
       readClip,
+      readLine,
       after,
       opened: (view) => {
         editor.opened(view);
@@ -41,6 +42,8 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       unread: (why) => {
         emit({ kind: "unopened", why });
       },
+      // 線を開く欄は、まだない (#50)。
+      unreadLine: () => {},
     });
     const { execute: ask, seen: arrived, openClip } = arrival;
     const waiting = (request: Request) => {

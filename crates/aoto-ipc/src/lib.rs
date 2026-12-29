@@ -56,8 +56,9 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{
     Aftermath, AssetId, AssetRef, ChainPlace, Clip, ClipRef, Command, CommandClass, DeviceRef,
-    FrameSpan, HostRef, Identity, MapTargetRef, ProjectView, RackRef, RefusedAdd, RefusedKeys,
-    RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId, TrackRef,
+    EnvelopeTargetRef, FrameSpan, HostRef, Identity, MapTargetRef, ProjectView, RackRef,
+    RefusedAdd, RefusedKeys, RefusedRoutes, Revision, Runtime, SceneId, SceneRef, TrackId,
+    TrackRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -100,7 +101,7 @@ pub use sounds::{
     SoundSkip,
 };
 pub use summary::{
-    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, LineSummary, OnScreen,
+    AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, LineDetail, LineSummary, OnScreen,
     PlacedClipSummary, ProjectSummary, SongSummary, TrackSummary, SWUNG_POINTS,
 };
 pub use touch::{
@@ -322,6 +323,12 @@ pub enum Request {
     /// クリップ 1 つの中身の全部 (ノートか音、エンベロープ、起動の設定) を返す ([`View::clip_detail`])。何も変えない。
     /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
     ClipDetail { track: TrackRef, scene: ClipRef },
+    /// 曲の時間の線 ([`aoto_core::Track::lines`]) 1 つの、点の全部を返す ([`View::line_detail`])。何も変えない。画面に渡る表示には、
+    /// 先と点の数だけが並ぶので、画面は、開いた線の点を、これで読む。
+    LineDetail {
+        track: TrackRef,
+        target: EnvelopeTargetRef,
+    },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
     /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果
     /// ([`View::left_behind`]・[`View::asset_report`]・中身まで確かめた [`View::assets`]) が載る。
@@ -753,6 +760,7 @@ impl Request {
             | Self::JobStatus { .. }
             | Self::SampleOutline { .. }
             | Self::ClipDetail { .. }
+            | Self::LineDetail { .. }
             | Self::AudioStatus
             | Self::AudioDevices
             | Self::Meters
@@ -975,6 +983,9 @@ pub struct AssetAnswer {
     /// `clip-detail` の答え: クリップ 1 つの中身。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip_detail: Option<Box<Clip>>,
+    /// `line-detail` の答え: 曲の時間の線 1 つ。ほかの依頼への答えにはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_detail: Option<Box<LineDetail>>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_help: Option<String>,
@@ -1054,6 +1065,7 @@ impl From<&View> for AssetAnswer {
             samples: view.samples.clone(),
             sample_outline: view.sample_outline.clone(),
             clip_detail: view.clip_detail.clone(),
+            line_detail: view.line_detail.clone(),
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             imported: view.imported,
@@ -1935,6 +1947,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub clip_detail: Option<Box<Clip>>,
+    /// `line_detail` の答え: 曲の時間の線 1 つ。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub line_detail: Option<Box<LineDetail>>,
     /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

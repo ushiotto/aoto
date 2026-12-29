@@ -2,6 +2,7 @@
 import type { Asset } from "./Asset";
 import type { Clip } from "./Clip";
 import type { LaunchSettings } from "./LaunchSettings";
+import type { LineDetail } from "./LineDetail";
 import type { Mapping } from "./Mapping";
 import type { Master } from "./Master";
 import type { Scene } from "./Scene";
@@ -16,4 +17,8 @@ export type ProjectSummary = { tempo: number, transport: TransportSettings, laun
  * 画面が開いているクリップの、中身の全部。要約と同じ revision のもの。画面にもう渡した中身から変わっていなければ、
  * 項目ごと出ない。
  */
-open?: Clip, };
+open?: Clip, 
+/**
+ * 画面が開いている、曲の時間の線の、点の全部。`open` と同じ決まりで付く。
+ */
+open_line?: LineDetail, };
