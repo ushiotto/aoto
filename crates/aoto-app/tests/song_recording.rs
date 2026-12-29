@@ -248,7 +248,7 @@ fn cancelling_or_never_beginning_changes_nothing() {
     assert_eq!((result.from, result.to), (None, None));
     assert_eq!((result.placed, result.changed), (0, false));
     assert_eq!(stage.app.document().session().revision(), revision);
-    assert!(stage.song().is_empty());
+    assert_eq!(stage.song(), []);
 }
 
 /// 録り始めてから並べるまでは、保存していない変更がある。断られた終了は、何も変えない。
@@ -281,7 +281,7 @@ fn a_performance_counts_as_unsaved_work() {
     let view = stage.ask(&quit(true)).expect("quit");
     assert!(view.song_recording.is_none());
     assert_eq!(result(view).end, TakeEnd::Quit);
-    assert!(stage.song().is_empty());
+    assert_eq!(stage.song(), []);
 }
 
 /// 別の文書にすると、ほかの変更と一緒に捨てる。尋ねずに終わるときは、並べてから終わる。
@@ -296,7 +296,7 @@ fn a_performance_never_lands_in_another_document() {
         (TakeEnd::DocumentReplaced, false)
     );
     assert!(!stage.device.0.lock().expect("lock").marking);
-    assert!(stage.song().is_empty());
+    assert_eq!(stage.song(), []);
 
     let mut stage = Stage::rolling();
     stage.at(4.0);
@@ -333,7 +333,7 @@ fn a_full_song_ends_the_recording_with_everything_that_fits() {
         let clips = [stage.clip(1), stage.clip(2)];
         for turn in 1..6_000_u32 {
             stage.launch(f64::from(turn) / 4.0, clips[turn as usize % 2]);
-            if turn as usize % at_once == 0 {
+            if (turn as usize).is_multiple_of(at_once) {
                 if let Some((view, _)) = stage.app.tend_performance() {
                     let result = result(view);
                     assert_eq!((result.end, result.problem), (TakeEnd::SongFull, None));
@@ -350,4 +350,24 @@ fn a_full_song_ends_the_recording_with_everything_that_fits() {
         "{placed}"
     );
     assert_eq!(play(1_000), placed);
+}
+
+/// 曲が空のトラックを止めただけなら、変えるものはない。失敗でもない。
+#[test]
+fn stopping_an_empty_track_changes_nothing_and_is_no_problem() {
+    let mut stage = Stage::new();
+    stage.ask(&START).expect("started");
+    stage.hear(0.0, Marked::Began);
+    let (track, now) = (stage.track(), Played::Stopped);
+    stage.hear(0.0, Marked::Source { track, now });
+    // ほかの依頼が先に印を読んでも、録り始めたことは、画面に知らされる。
+    stage.edit(Command::TempoSet { bpm: 130.0 });
+    let (_, told) = stage.app.tend_performance().expect("told");
+    assert_eq!(told, START);
+    stage.ask(&dispatch(Command::Undo)).expect("undone");
+    stage.at(4.0);
+    let result = result(stage.ask(&STOP).expect("stopped"));
+    assert_eq!((result.placed, result.left_out), (0, 0));
+    assert_eq!((result.changed, result.problem), (false, None));
+    assert_eq!(stage.song(), []);
 }

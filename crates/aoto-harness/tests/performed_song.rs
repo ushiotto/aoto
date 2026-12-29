@@ -4,7 +4,8 @@
 
 use aoto_app::performance::Performance;
 use aoto_core::{
-    Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session, SongPosition,
+    Command, CommandError, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session,
+    SongPosition,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::record::AskedAt;
@@ -115,7 +116,11 @@ fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
     assert!(performance.ended().is_some());
     let performed = performance.performed(session.project());
     if !performed.is_empty() {
-        session.perform(&performed).expect("perform");
+        // 曲が空のトラックを止めただけなら、変えるものがない。
+        match session.perform(&performed) {
+            Ok(_) | Err(CommandError::EmptyBatch) => {}
+            Err(error) => panic!("perform: {error}"),
+        }
         session.project().validate().expect("valid");
     }
     (sound, session)

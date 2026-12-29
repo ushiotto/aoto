@@ -17,7 +17,7 @@ type Song = Vec<(String, f64, f64, f64)>;
 impl Studio {
     /// トラック 2 に、4 拍のクリップが 2 つ (A と B)。
     fn with_clips(name: &str) -> Self {
-        let studio = Self::new(name);
+        let studio = Self::new(&format!("performing-{name}"));
         studio.edit(Command::TrackAdd {
             name: "Lead".to_owned(),
         });
@@ -44,9 +44,8 @@ impl Studio {
         for _ in 0..blocks {
             self.roll(1);
             if self.blocks.is_multiple_of(5) {
-                let (_, request) = match self.state.tend_performance() {
-                    Some(now) => now,
-                    None => continue,
+                let Some((_, request)) = self.state.tend_performance() else {
+                    continue;
                 };
                 told.push(request);
             }

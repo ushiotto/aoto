@@ -419,6 +419,26 @@
   },
   {
     "request": {
+      "op": "song_record_start",
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live song-record-start --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "song_record_stop",
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live song-record-stop --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "song_record_cancel"
+    },
+    "line": "aoto --live song-record-cancel"
+  },
+  {
+    "request": {
       "op": "record_stop"
     },
     "line": "aoto --live record-stop"

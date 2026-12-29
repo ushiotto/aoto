@@ -7,7 +7,7 @@
 //!   尋ねずに終わるとき ([`App::leave`]) は、並べてから終わる。
 //! - 曲の上限には、録りながら気をつける: 入りきらなくなる印の手前で終える。
 
-use aoto_core::{Performed, TakeEnd};
+use aoto_core::{CommandError, Laying, Performed, TakeEnd};
 use aoto_engine::marks::{Marked, PlayedMark};
 use aoto_ipc::{song_beats, DocumentId, Expected, Request, SongRecorded, SongRecording, View};
 
@@ -21,6 +21,8 @@ const MARKS_AT_ONCE: usize = 64;
 #[derive(Default)]
 pub(crate) struct Performing {
     live: Option<(DocumentId, Performance)>,
+    /// 録り始めたことを、画面に知らせたか。
+    told: bool,
     last: Option<SongRecorded>,
 }
 
@@ -76,6 +78,7 @@ impl App {
         }
         self.sound.start_performance(&self.document)?;
         self.performing.live = Some((self.document.id(), Performance::default()));
+        self.performing.told = false;
         Ok(())
     }
 
@@ -125,7 +128,6 @@ impl App {
 
     /// 届いた印を読む。アプリ本体が、短い間隔で呼ぶ。返すのは、録り始めた・終わって曲に並べたときの、画面に知らせるもの。待たない。
     pub fn tend_performance(&mut self) -> Option<(View, Request)> {
-        let waiting = !self.performing.has_begun();
         if !self.performing.is_live() {
             return None;
         }
@@ -135,7 +137,8 @@ impl App {
         let told = if let Some(end) = end {
             self.settle_performance(end);
             Request::SongRecordStop { expected }
-        } else if waiting && self.performing.has_begun() {
+        } else if self.performing.has_begun() && !self.performing.told {
+            self.performing.told = true;
             Request::SongRecordStart { expected }
         } else {
             return None;
@@ -190,15 +193,11 @@ impl App {
         let performed = own.performed(self.document.session().project());
         if !performed.is_empty() {
             match self.lay(performed) {
-                Ok(laying) => {
+                Ok((laying, changed)) => {
                     result.placed = laying.placed;
                     result.from_copies = laying.from_copies;
                     result.left_out = laying.left_out;
-                    result.changed = true;
-                }
-                // 並べるものが、もう 1 つもない (トラックが消えた)。
-                Err(Error::Command(aoto_core::CommandError::EmptyBatch)) => {
-                    result.left_out = own.clips();
+                    result.changed = changed;
                 }
                 Err(error) => result.problem = Some(error.to_string()),
             }
@@ -206,13 +205,18 @@ impl App {
         self.performing.last = Some(result);
     }
 
-    fn lay(&mut self, performed: Vec<Performed>) -> Result<aoto_core::Laying, Error> {
+    /// 曲に並べる。返すのは、その結果と、曲が変わったか (曲が空のトラックを止めただけなら、変わらない)。
+    fn lay(&mut self, performed: Vec<Performed>) -> Result<(Laying, bool), Error> {
         let project = self.document.session().project();
         let laying = project.would_lay(&performed)?;
-        self.edit_with(Entry::Perform { performed })?;
+        match self.edit_with(Entry::Perform { performed }) {
+            Ok(()) => {}
+            Err(Error::Command(CommandError::EmptyBatch)) => return Ok((laying, false)),
+            Err(error) => return Err(error),
+        }
         self.hold_assets();
         self.lend_samples();
         self.sound.publish(&self.document);
-        Ok(laying)
+        Ok((laying, true))
     }
 }

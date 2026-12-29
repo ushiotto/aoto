@@ -8,29 +8,16 @@ import type {
   OutlinePart,
   Request,
   ResumeScope,
-  SlotRef,
 } from "../types";
 import { bouncePlaces, bounceWords } from "./cliBounce";
 import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
+import { isRecordingRequest, recordingLine } from "./cliRecording";
 import { argument, audioWords, quote, touchWords } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
 import { flagWords, POSITIONALS } from "./cliOrder";
-import type { FileAction } from "./fileRequests";
-
-/**
- * ファイル操作と同じことをする CLI の書き方 (引数の形つき)。ショートカットの一覧 (src/logic/keymap.ts) に出す。
- * 実際に送った依頼の行は、{@link requestToCli} が作る。
- */
-export const FILE_CLI: Readonly<Record<FileAction, string>> = {
-  new: "aoto --live new",
-  open: "aoto --live open <PATH>",
-  save: "aoto --live save",
-  save_as: "aoto --live save <PATH>",
-  close: "aoto --live quit [--discard]",
-};
 
 /** 音声ファイルの中身 (`asset_add` / `asset_replace` の `source`) は、CLI では 5 つの引数。 */
 const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: AssetSource): string[] => [
@@ -69,14 +56,9 @@ function compound(command: Command): Readonly<Record<string, readonly string[]>>
   return command.type === "mapping_set_source" ? { source: [sourceText(command.source)] } : {};
 }
 
-/** 聞き始めるときに見ていた番号。無ければ空。 */
-const turnWords = (turn: number | undefined): string[] => (turn === undefined ? [] : [`--turn ${turn}`]);
-
-/** 録音する、またはテイクを戻すスロットの番号。 */
 /** 波形の絵の、尋ねる範囲。書かなければ、全体。 */
 const partWords = (part: OutlinePart | undefined): string[] =>
   part === undefined ? [] : [`--start=${part.start}`, `--end=${part.end}`, `--points=${part.points}`];
-const placeWords = (slot: SlotRef): string[] => [argument(slot.track), argument(slot.scene)];
 
 /** 取り込んだ音の行き先の書き方。無ければ空。 */
 function intoWords(into: ImportTarget | undefined): string[] {
@@ -119,6 +101,7 @@ function overwriteWords(seen: Extract<Request, { op: "save" }>["overwrite"]): st
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
 export function requestToCli(request: Request): string {
   if (isLibraryRequest(request)) return libraryLine(request);
+  if (isRecordingRequest(request)) return recordingLine(request);
   switch (request.op) {
     case "dispatch":
       return toCli(request.command, request, request.gesture);
@@ -135,7 +118,6 @@ export function requestToCli(request: Request): string {
     case "midi_status":
     case "asset_verify":
     case "asset_unused":
-    case "take_list":
       return liveLine(request.op.replaceAll("_", "-"), []);
     case "audio_set":
       return liveLine("audio-set", [], audioWords(request));
@@ -196,26 +178,8 @@ export function requestToCli(request: Request): string {
       return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
     case "asset_collect":
       return liveLine("asset-collect", [request.folder], optionWords(request));
-    case "record_start":
-      return liveLine("record-start", placeWords(request.slot), optionWords(request));
-    case "monitor_listen":
-      return liveLine("monitor-listen", [String(request.listening)], optionWords(request), turnWords(request.turn));
-    case "record_stop":
-      return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
-    case "song_record_start":
-      return liveLine("song-record-start", [], optionWords(request));
-    case "song_record_stop":
-      return liveLine("song-record-stop", [], optionWords(request));
-    case "song_record_cancel":
-      return liveLine("song-record-cancel", [], optionWords(request));
-    case "take_status":
-      return liveLine("take-status", [request.take]);
     case "job_status":
       return liveLine("job-status", [request.job]);
-    case "take_recover":
-      return liveLine("take-recover", [request.take, ...placeWords(request.slot)], optionWords(request));
-    case "take_discard":
-      return liveLine("take-discard", [request.take], optionWords(request));
     case "recovery_discard":
       return liveLine("recovery-discard", [request.journal], optionWords(request));
     case "quit":
