@@ -532,10 +532,14 @@ fn keep_ticking(handle: tauri::AppHandle) {
             let now = {
                 let state = handle.state::<AppState>();
                 let app = state.app();
-                let (job, scan, read) = (app.job(), app.scan(), app.read());
-                JobChange { job, scan, read }
+                JobChange {
+                    job: app.job(),
+                    scan: app.scan(),
+                    read: app.read(),
+                    export: app.export(),
+                }
             };
-            let running = [&now.job, &now.scan, &now.read]
+            let running = [&now.job, &now.scan, &now.read, &now.export]
                 .into_iter()
                 .any(Option::is_some);
             if let Err(e) = feed.tell(now, running, |now| handle.emit(jobs::JOB_CHANGED, now)) {
@@ -682,6 +686,7 @@ fn main() -> ExitCode {
             ));
             let (state, reads) = state.with_reads();
             let (state, searches) = state.with_searches();
+            let (state, exports) = state.with_exports();
             let rung = state.audio().previews().0.connect();
             previews::keep_previewing(Arc::clone(&state.audio), rung);
             state.launch_audio();
@@ -695,6 +700,7 @@ fn main() -> ExitCode {
             jobs::keep_scanning(handle.clone(), scans);
             jobs::keep_reading(handle.clone(), reads);
             jobs::keep_searching(handle.clone(), searches);
+            jobs::keep_exporting(handle.clone(), exports);
             jobs::keep_loading(handle.clone(), loads);
             recorder::keep_recording(handle.clone(), scribings);
             closing::listen(&handle);

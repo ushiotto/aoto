@@ -16,6 +16,8 @@ aoto-ipc.workspace = true
 aoto-recording.workspace = true
 cpal = "0.18"
 coremidi = "0.9"
+# 書き出しを、音声のスレッドより後に回す (QoS の列)。`unsafe` なしで呼べる。tauri がもう使っている版。
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
 rtrb = "0.4"
 tauri = { version = "2", features = [] }
 serde.workspace = true
@@ -26,6 +28,8 @@ tauri-plugin-dialog = "2"
 # 読み込んだ音が計画に入ったことを確かめる。
 aoto-pcm.workspace = true
 assert_no_alloc = "1"
+# スレッドの QoS を読み返す。
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObjCRuntime", "NSThread"] }
 aoto-ipc = { workspace = true, features = ["proptest"] }
 proptest = "1"
 

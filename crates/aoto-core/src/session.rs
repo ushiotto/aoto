@@ -5,14 +5,14 @@ use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
 use crate::envelope::DroppedEnvelope;
 use crate::history::{
-    apply_all, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
+    apply_all, Dial, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
     MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
 use crate::macros::{self, DroppedMacroTarget};
 use crate::mixer::MixCatalog;
-use crate::overrides::{hand_of, Hand};
-use crate::parameters::{Catalog, ParamValue};
+use crate::overrides::{hands_of, Hand};
+use crate::parameters::Catalog;
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
@@ -169,17 +169,7 @@ impl Session {
     /// `commands` を実行する手。通らないコマンドのものは、入らない。
     pub fn hands_of<'a>(&'a self, commands: &'a [Command]) -> impl Iterator<Item = Hand> + 'a {
         let hands = commands.iter().enumerate();
-        hands.filter_map(|(index, own)| hand_of(&self.project, index, own))
-    }
-
-    /// つまみを動かすコマンド `command` に、途中の値として `value` を渡せるか。つまみを動かさないコマンドなら、何も確かめない。
-    ///
-    /// # Errors
-    ///
-    /// そのつまみが取れない値のとき。
-    pub fn check_hand(&self, command: &Command, value: ParamValue) -> Result<(), CommandError> {
-        let hand = hand_of(&self.project, 0, command);
-        hand.map_or(Ok(()), |hand| hand.target.accept(value).map(drop))
+        hands.flat_map(|(index, own)| hands_of(&self.project, index, own))
     }
 
     /// `commands` が、手の動きを添えられる並びか: どれもつまみを動かすコマンドで、同じつまみを 2 度は動かさない。2 度動かすと、どの動きが
@@ -198,18 +188,17 @@ impl Session {
                 )));
             }
             // 通らないコマンドは、実行のときに断られる。マスターの値は、エンベロープの先にならない。
-            let Some(hand) = hand_of(&self.project, index, command) else {
-                continue;
-            };
-            let same = |own: &&Hand| (own.track, own.target) == (hand.track, hand.target);
-            if let Some(first) = known.iter().find(same) {
-                return Err(CommandError::InvalidValue(format!(
-                    "commands {} and {} turn the same knob; put all its moves on one command",
-                    first.command + 1,
-                    index + 1
-                )));
+            for hand in hands_of(&self.project, index, command) {
+                let same = |own: &&Hand| (own.track, own.target) == (hand.track, hand.target);
+                if let Some(first) = known.iter().find(same) {
+                    return Err(CommandError::InvalidValue(format!(
+                        "commands {} and {} turn the same knob; put all its moves on one command",
+                        first.command + 1,
+                        index + 1
+                    )));
+                }
+                known.push(hand);
             }
-            known.push(hand);
         }
         Ok(())
     }
@@ -562,7 +551,11 @@ impl Session {
                 return Err(CommandError::NotAnEdit);
             };
             let target = self.project.envelope_target(*track, *target)?;
-            turned.push((self.project.track(*track)?.id, target, *since));
+            let own = self.project.track(*track)?;
+            turned.push((Dial::value_of(own.id, target), *since));
+            // 集める段は、ラックの表を変えていない。だから、いま先を回すマクロが、そのときに回したもの。
+            let turning = macros::turning(&own.racks, target);
+            turned.extend(turning.map(|own| (Dial::Macro(own.id), *since)));
         }
         let commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
         self.commit(&commands, Grouping::Since(&turned))
@@ -610,7 +603,7 @@ impl Session {
         let mut hands = Vec::new();
         for (index, command) in commands.iter().enumerate() {
             dropped.extend(self.project.left_behind(command));
-            let hand = hand_of(&self.project, index, command);
+            let touched = hands_of(&self.project, index, command);
             let applied = match command.route() {
                 Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
@@ -622,7 +615,7 @@ impl Session {
                     lost.extend(macros::dropped(&planned));
                     // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、動かしたことにしない。
                     let moved = |own: &Hand| commands.len() == 1 || own.moved_in(&self.project);
-                    hands.extend(hand.map(|own| Hand {
+                    hands.extend(touched.into_iter().map(|own| Hand {
                         moved: moved(&own),
                         ..own
                     }));

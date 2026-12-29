@@ -22,9 +22,12 @@ use crate::command::CommandError;
 use crate::devices::{Device, DeviceSettings};
 use crate::envelope::Automated;
 use crate::history::{apply_all, broken, Change, Direction, Places};
-use crate::ids::{AssetId, ClipId, DeviceId, Host, LfoId, MappingId, NoteId, SceneId, TrackId};
+use crate::ids::{
+    AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, SceneId, TrackId,
+};
 use crate::launch::ClipLaunchSettings;
 use crate::lfo::Lfo;
+use crate::macros;
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::project::{Clip, ClipContent, Note, Project, SameBits, Track};
 use crate::racks::Rack;
@@ -48,6 +51,7 @@ enum Thing {
     Sample(DeviceId),
     Key(DeviceId),
     Racks(Host<TrackId>),
+    MacroValue(MacroId),
     Output(TrackId),
     Send(TrackId, TrackId),
     Strip(TrackId, MixParam),
@@ -98,6 +102,7 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
         Change::Sample { device_id, .. } => Thing::Sample(*device_id),
         Change::Key { device_id, .. } => Thing::Key(*device_id),
         Change::Racks { track_id, .. } => Thing::Racks(*track_id),
+        Change::MacroValue { macro_id, .. } => Thing::MacroValue(*macro_id),
         Change::Output { track_id, .. } => Thing::Output(*track_id),
         Change::Send { track_id, to, .. } => Thing::Send(*track_id, *to),
         Change::StripValue {
@@ -219,7 +224,8 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::Param { track_id, .. }
         | Change::Sample { track_id, .. }
         | Change::Key { track_id, .. }
-        | Change::Racks { track_id, .. } => id(track_id),
+        | Change::Racks { track_id, .. }
+        | Change::MacroValue { track_id, .. } => id(track_id),
         Change::Output { track_id, .. }
         | Change::Send { track_id, .. }
         | Change::StripValue { track_id, .. }
@@ -1134,7 +1140,17 @@ impl<'a> Walk<'a> {
             }
         }
         let [before, after] = rig.racks;
-        if before != after {
+        if let Some(turned) = macros::only_turned(before, after) {
+            // マクロの位置だけなら、表を丸ごと覚えない。
+            for (macro_id, before, after) in turned {
+                self.make(Change::MacroValue {
+                    track_id,
+                    macro_id,
+                    before,
+                    after,
+                })?;
+            }
+        } else {
             self.make(Change::Racks {
                 track_id,
                 before: before.clone(),

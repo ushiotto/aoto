@@ -189,6 +189,8 @@ dependencies = [
  "assert_no_alloc",
  "coremidi",
  "cpal",
+ "dispatch2",
+ "objc2-foundation",
  "proptest",
  "rtrb",
  "serde",

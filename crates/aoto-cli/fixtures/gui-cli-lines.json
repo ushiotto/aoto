@@ -482,6 +482,72 @@
   },
   {
     "request": {
+      "op": "export",
+      "order": {
+        "out": "/Volumes/Mixes/a b.wav",
+        "what": {
+          "type": "song",
+          "tail": 2.5
+        },
+        "click": false,
+        "sample_rate": 48000,
+        "format": "f32"
+      }
+    },
+    "line": "aoto --live render --song --tail=2.5 --sample-rate=48000 --format=f32 '/Volumes/Mixes/a b.wav'"
+  },
+  {
+    "request": {
+      "op": "export",
+      "order": {
+        "out": "/Volumes/Mixes/-now.wav",
+        "what": {
+          "type": "playing",
+          "bars": 4
+        },
+        "click": false,
+        "sample_rate": 48000,
+        "format": "f32"
+      }
+    },
+    "line": "aoto --live render --bars=4 --sample-rate=48000 --format=f32 /Volumes/Mixes/-now.wav"
+  },
+  {
+    "request": {
+      "op": "export",
+      "order": {
+        "out": "/Volumes/Mixes/drop.wav",
+        "what": {
+          "type": "launched",
+          "scene": {
+            "id": 7
+          },
+          "clips": [
+            {
+              "track": 1,
+              "scene": 2
+            },
+            {
+              "track": {
+                "id": 3
+              },
+              "scene": {
+                "id": 9
+              }
+            }
+          ],
+          "bars": 0.5
+        },
+        "click": true,
+        "seed": 12,
+        "sample_rate": 44100,
+        "format": "i24"
+      }
+    },
+    "line": "aoto --live render --bars=0.5 --scene id:7 --clip 1 2 --clip id:3 id:9 --seed=12 --click --sample-rate=44100 --format=i24 /Volumes/Mixes/drop.wav"
+  },
+  {
+    "request": {
       "op": "preset_save",
       "name": "Acid, slow",
       "track": 3
@@ -3483,6 +3549,21 @@
       }
     },
     "line": "aoto --live macro-unmap 1 id:30.1 5 gain_db"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "macro_set",
+        "track": 1,
+        "macro": {
+          "rack": 1,
+          "macro": 1
+        },
+        "value": 0.25
+      }
+    },
+    "line": "aoto --live macro-set 1 1.1 0.25"
   },
   {
     "request": {
@@ -6974,6 +7055,23 @@
       "expected_revision": 12
     },
     "line": "aoto --live macro-unmap 1 id:30.1 5 gain_db --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "macro_set",
+        "track": 1,
+        "macro": {
+          "rack": 1,
+          "macro": 1
+        },
+        "value": 0.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live macro-set 1 1.1 0.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

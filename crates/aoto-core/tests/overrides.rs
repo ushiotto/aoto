@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use aoto_core::{
     driven_values, ActiveReport, Automated, ClipOrigin, Command, DeviceKind, EnvelopeTargetRef,
-    Host, LaneReport, LaunchReport, MixParam, ParamId, ParamValue, ResumeScope, Session,
+    Host, HostRef, LaneReport, LaunchReport, MacroRef, MixParam, ParamId, ParamValue, Ref,
+    ResumeScope, Session,
 };
 use proptest::prelude::*;
 
@@ -584,4 +585,116 @@ proptest! {
             prop_assert_eq!(found, by_hand.clone().into_iter().collect::<Vec<_>>(), "{:?}", deed);
         }
     }
+}
+
+/// 手の動きの値が通るのは、同じつまみのコマンドが、その値で通るとき。どのデバイスの、どのパラメータでも、マスターのものでも同じ。
+#[test]
+fn a_move_is_accepted_exactly_when_its_command_is() {
+    let mut session = Session::default();
+    let hosts: [HostRef; 2] = [1.into(), Host::Master];
+    let mut build = vec![
+        Command::TrackAdd { name: "a".into() },
+        Command::ReturnAdd { name: "r".into() },
+    ];
+    for track in hosts {
+        let kinds = DeviceKind::ALL.into_iter();
+        build.extend(kinds.map(|kind| Command::DeviceInsert {
+            track,
+            position: if track == Host::Master { 1 } else { 2 },
+            kind,
+            chain: None,
+        }));
+        let position: usize = if track == Host::Master { 1 } else { 2 };
+        build.push(Command::DeviceInsert {
+            track,
+            position,
+            kind: DeviceKind::Gain,
+            chain: None,
+        });
+        build.push(Command::RackGroup {
+            track,
+            first: position.into(),
+            last: position.into(),
+        });
+        build.push(Command::MacroAdd {
+            track,
+            rack: 1.into(),
+            name: None,
+        });
+    }
+    for command in build {
+        // 音源とノートのデバイスは、置けないところがある。
+        let _ = session.dispatch(&command);
+    }
+    let project = session.project().clone();
+    let chains = [&project.tracks[0].devices, &project.master.devices];
+    let mut knobs: Vec<Box<dyn Fn(f32) -> Command>> = vec![
+        Box::new(|volume_db| Command::MasterSetVolume { volume_db }),
+        Box::new(|level_db| Command::SendSet {
+            track: 1.into(),
+            to: 2.into(),
+            level_db,
+        }),
+    ];
+    for param in MixParam::ALL {
+        knobs.push(Box::new(move |value| Command::TrackSetMix {
+            track: 1.into(),
+            param,
+            value,
+        }));
+    }
+    for (track, chain) in hosts.into_iter().zip(chains) {
+        knobs.push(Box::new(move |value| Command::MacroSet {
+            track,
+            r#macro: MacroRef::Within {
+                rack: 1.into(),
+                r#macro: 1.into(),
+            },
+            value,
+        }));
+        for own in chain {
+            let device = Ref::Id { id: own.id };
+            for param in own.kind().params() {
+                knobs.push(Box::new(move |value| Command::DeviceSetParam {
+                    track,
+                    device,
+                    param: *param,
+                    value: value.into(),
+                }));
+            }
+        }
+    }
+    let mut met = [[0; 2]; 2];
+    for knob in &knobs {
+        for value in [
+            f32::NEG_INFINITY,
+            -100.0,
+            -12.0,
+            -1.0,
+            -0.1,
+            0.0,
+            0.5,
+            1.0,
+            1.5,
+            100.0,
+            1e9,
+            f32::NAN,
+        ] {
+            let command = knob(value);
+            assert!(command.turns_a_knob());
+            let passes = session.clone().dispatch(&command).is_ok();
+            assert_eq!(
+                command.check_move(value.into()).is_ok(),
+                passes,
+                "{command:?}"
+            );
+            let json = serde_json::to_string(&command).expect("json");
+            met[usize::from(json.contains("master"))][usize::from(passes)] += 1;
+        }
+    }
+    println!(
+        "tracks {:?}, master {:?} (refused, accepted)",
+        met[0], met[1]
+    );
+    assert!(met.iter().flatten().all(|count| *count > 50), "{met:?}");
 }

@@ -3,7 +3,35 @@ import type { Request } from "../types";
 
 const SEEN = { expected_document: "9f3c2a1b00e4d571.0", expected_revision: 12 } as const;
 
+const SOUND = { click: false, sample_rate: 48000, format: "f32" } as const;
+
+/** 書き出し。 */
+const EXPORTS: Request[] = [
+  { op: "export", order: { out: "/Volumes/Mixes/a b.wav", what: { type: "song", tail: 2.5 }, ...SOUND } },
+  { op: "export", order: { out: "/Volumes/Mixes/-now.wav", what: { type: "playing", bars: 4 }, ...SOUND } },
+  {
+    op: "export",
+    order: {
+      out: "/Volumes/Mixes/drop.wav",
+      what: {
+        type: "launched",
+        scene: { id: 7 },
+        clips: [
+          { track: 1, scene: 2 },
+          { track: { id: 3 }, scene: { id: 9 } },
+        ],
+        bars: 0.5,
+      },
+      click: true,
+      seed: 12,
+      sample_rate: 44100,
+      format: "i24",
+    },
+  },
+];
+
 export const PRESETS: Request[] = [
+  ...EXPORTS,
   { op: "preset_save", name: "Acid, slow", track: 3 },
   {
     op: "preset_save",

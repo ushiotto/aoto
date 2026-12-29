@@ -340,6 +340,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 試し聞きで聞こえるのは、最後に頼んだ、止めていない音だけ。`over` と頼まないかぎり、0 dBFS を超えて出ない。文書は変わらず、答えないディスクに誰も待たされない | `apps/desktop/src-tauri/src/previews_tests.rs`、`aoto-harness/tests/hung_read.rs` | 3 |
 | WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
 | 音の書き出しは、どこで失敗しても・どのバイトでディスクがいっぱいになっても、前のファイルを変えず、何も残さない | `aoto-file/tests/durable/export.rs` | 3 |
+| 進んでいる書き出しは、あとの編集・開く・再生で変わらない。やめれば書きかけも残らず、前のファイルが残る。ほかの仕事を待たせず、2 つめは断る | `aoto-app/tests/exports.rs`、`apps/desktop/src-tauri/src/job_tests.rs` の `an_export_runs_beside_the_other_jobs_and_is_waited_for_at_the_end` | 3 |
+| 書き出しを頼んだあとで、その先へ保存したものは、書き出しに置き換えられない | `aoto-app/tests/exports.rs` の `a_project_saved_onto_the_target_of_an_export_stays` | 3 |
+| いま鳴っているものの書き出しは、始まる前に替わった起動を鳴らさない | `aoto-app/tests/exports.rs` の `what_is_playing_is_what_the_app_will_play` | 3 |
+| 書き出しのスレッドは、音声と画面より後に回る | `apps/desktop/src-tauri/src/job_tests.rs` の `the_export_runs_behind_the_other_threads` | 3 |
 | 書き出しに使うメモリは、10 秒でも 1 時間でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
 | 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |

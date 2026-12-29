@@ -7,7 +7,10 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use aoto_app::{App, Document, Load, SampleLoader, SAMPLE_BUDGET_BYTES};
 use aoto_core::{AssetId, AssetSource, Command, Identity, Session};
 use aoto_file::Identify;
-use aoto_ipc::{OutlinePart, Request, SampleStatus, View, MAX_OUTLINE_POINTS};
+use aoto_ipc::{
+    ExportFormat, ExportOrder, ExportWhat, OutlinePart, Request, SampleStatus, View,
+    MAX_OUTLINE_POINTS,
+};
 use proptest::prelude::*;
 
 use crate::studio::*;
@@ -994,4 +997,59 @@ fn a_document_swapped_in_the_middle_of_a_load_never_gets_the_other_ones_sound() 
     desk.run(&open(song));
     assert_eq!(status(&desk.settle()), [SampleStatus::Ready]);
     assert_eq!(desk.first("kick.wav"), Some(value(1)));
+}
+
+/// 書き出しは、アプリがもう読んである音を使う (読み直さない)。読み終わっていなければ、自分で読む。どちらでも同じ音になる。
+#[test]
+fn an_export_borrows_the_sounds_the_app_has_read() {
+    let mut desk = Desk::with_song("export", 1);
+    for command in [
+        Command::SceneAdd {
+            name: "S".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "C".to_owned(),
+        },
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 60,
+            start: 0.0,
+            length: 1.0,
+            velocity: 100,
+        },
+    ] {
+        desk.edit(command);
+    }
+    assert_eq!(status(&desk.choose(1, 1)), [SampleStatus::Loading]);
+    let out = desk.workspace.at("mix.wav");
+    let export = Request::Export {
+        order: ExportOrder {
+            out: out.clone(),
+            what: ExportWhat::Launched {
+                scene: Some(1.into()),
+                clips: Vec::new(),
+                bars: 0.25,
+            },
+            click: false,
+            seed: None,
+            sample_rate: 48_000,
+            format: ExportFormat::F32,
+        },
+    };
+    let written = |view: &View| {
+        let report = view.exported.as_ref().expect("a report");
+        assert_eq!(report.samples[0].state, SampleStatus::Ready);
+        assert!(
+            report.peak_db.is_some_and(|peak| peak > -60.0),
+            "{report:?}"
+        );
+        std::fs::read(&out).expect("the file")
+    };
+    let gathered = written(&desk.run(&export));
+    assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
+    std::fs::remove_file(desk.stored("kick.wav")).expect("gone from the disk");
+    assert!(written(&desk.run(&export)) == gathered);
 }
