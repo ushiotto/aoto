@@ -1,6 +1,6 @@
 // クリップを別のスロットへ移す・写す・下へ複製する操作: ドラッグの途中、切り取り・コピーで持っているもの、置けるかどうか、送る Command。
 // DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ。
-import type { ClipId, ClipSummary, Project, Request, Scene, Track, View } from "../types";
+import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { clipIn, isNoteClip } from "./clips";
 import { isSelected, slotAt, type Slot } from "./slots";
@@ -92,7 +92,7 @@ export function stillLifted(lifted: Lifted | null, project: Project): Lifted | n
 }
 
 /** `clip` を、そのスロットに置けない理由。置けるなら null。 */
-function refusal(clip: ClipSummary, track: Track, there: ClipSummary | null): string | null {
+function refusal(clip: ClipSummary | PlacedClipSummary, track: Track, there: ClipSummary | null): string | null {
   if (isNoteClip(clip) && track.role === "audio") return "ノートのクリップは、オーディオトラックに置けません";
   if (!isNoteClip(clip) && track.role !== "audio") return "オーディオクリップは、オーディオトラックにだけ置けます";
   return there === null ? null : "もうクリップがあります (先に消すと置けます)";
@@ -108,7 +108,7 @@ export interface Carry extends Held {
   landing: { at: Slot; track: Track; scene: Scene; number: number; refusal: string | null } | null;
 }
 
-function landingAt(project: Project, clip: ClipSummary, at: Slot): Carry["landing"] {
+function landingAt(project: Project, clip: ClipSummary | PlacedClipSummary, at: Slot): Carry["landing"] {
   const found = slotAt(project, at);
   if (found === null) return null;
   const { track, slot } = found;

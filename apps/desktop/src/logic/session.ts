@@ -9,7 +9,7 @@ import { corrected } from "./playhead";
 import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
 export type { RecordingNotice } from "./recording";
-export type { HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
+export type { Chosen, HostId, Lifted, PanelFace, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 

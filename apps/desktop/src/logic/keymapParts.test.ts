@@ -15,6 +15,7 @@ test("every operation that repeats is relative or local, never a file action", (
     "slot_select",
     "song_zoom_in",
     "song_zoom_out",
+    "song_pick",
     "song_line_back",
     "song_line_next",
     "note_nudge",

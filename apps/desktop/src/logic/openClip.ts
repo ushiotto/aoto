@@ -10,12 +10,12 @@ import { contentIn, lacks, withContent, type Content } from "./clipContent";
 import { clipIn } from "./clips";
 import { refusalText, type Outcome } from "./refusal";
 import type { ClipRequest } from "./request";
-import { openClip, type Slot } from "./slots";
+import { openClip, type Chosen } from "./slots";
 import { isNewer } from "./viewOrder";
 
 export interface OpenClip {
-  /** 画面が `view` で、スロット `selected` のクリップを開いている。中身が無ければ、届くまで読む。 */
-  want: (view: View | null, selected: Slot | null) => void;
+  /** 画面が `view` で、スロットか配置 `selected` のクリップを開いている。中身が無ければ、届くまで読む。 */
+  want: (view: View | null, selected: Chosen | null) => void;
   /** 画面に届いた表示に、開いているクリップの中身を入れて返す。待たない。 */
   seen: (view: View) => View;
   /** 送る依頼の元にする表示 `view` に、クリップ `clip` の、`view` のときの中身を足す。もう読めなければ null。 */

@@ -74,6 +74,7 @@ const ON_CLIP: SentCommand[] = [
   { type: "clip_move", ...CLIP, ...TO },
   { type: "clip_copy", ...CLIP, ...TO },
   { type: "clip_duplicate", ...CLIP },
+  { type: "arrange_add", ...CLIP, start: 0, length: null },
 ];
 const ON_NOTE: SentCommand[] = [
   { type: "note_remove", ...NOTE },

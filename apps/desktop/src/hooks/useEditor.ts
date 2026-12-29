@@ -5,7 +5,7 @@ import type { Courier } from "../logic/courier";
 import { createEditor, type Editor } from "../logic/editor";
 import { EMPTY_HAND, type Hand } from "../logic/hand";
 import { createOutbox, type Outbox } from "../logic/outbox";
-import type { SessionEvent, Slot } from "../logic/session";
+import type { Chosen, SessionEvent } from "../logic/session";
 import type { Request, View } from "../types";
 import { useAfter } from "./useAfter";
 
@@ -53,8 +53,8 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
   return { ...desk, after, hand };
 }
 
-/** 選んでいるスロットのクリップを、`owner` に開かせる。手元に中身があれば、描く前に入る (欄が空になる瞬間を見せない)。 */
-export function useOpenClip(owner: Arrival["openClip"], view: View | null, selected: Slot | null): void {
+/** 選んでいるスロットか配置のクリップを、`owner` に開かせる。手元に中身があれば、描く前に入る (欄が空になる瞬間を見せない)。 */
+export function useOpenClip(owner: Arrival["openClip"], view: View | null, selected: Chosen | null): void {
   useLayoutEffect(() => {
     owner.want(view, selected);
   }, [owner, view, selected]);

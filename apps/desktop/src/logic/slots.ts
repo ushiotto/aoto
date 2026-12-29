@@ -6,6 +6,7 @@ import type {
   ClipId,
   ClipSummary,
   Host,
+  PlacedClipSummary,
   Project,
   Scene,
   SceneId,
@@ -16,7 +17,7 @@ import type {
   View,
 } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { contentOf, hasClips, takesNotes } from "./clips";
+import { contentOf, hasClips, placementIn, takesNotes } from "./clips";
 
 /** デバイスのチェーンの持ち主の名前: トラック (リターン・グループも) の ID か、マスター。 */
 export type HostId = Host<TrackId>;
@@ -25,6 +26,24 @@ export type HostId = Host<TrackId>;
 export interface Slot {
   track: TrackId;
   scene: SceneId;
+}
+
+/** 曲に置いた配置 1 つ。クリップの ID で指す: 動いても、同じ配置を指し続ける。 */
+export interface Placed {
+  track: TrackId;
+  clip: ClipId;
+}
+
+/** 選んでいるもの: スロットか、曲の配置。 */
+export type Chosen = Slot | Placed;
+export const isPlaced = (chosen: Chosen | null): chosen is Placed => chosen !== null && "clip" in chosen;
+/** 選んでいるのがスロットなら、それ。配置か、何も選んでいなければ null。 */
+export const chosenSlot = (chosen: Chosen | null): Slot | null => (chosen === null || isPlaced(chosen) ? null : chosen);
+
+export function sameChosen(a: Chosen | null, b: Chosen | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.track !== b.track) return false;
+  return isPlaced(a) ? isPlaced(b) && a.clip === b.clip : !isPlaced(b) && a.scene === b.scene;
 }
 
 /** 依頼に書く、スロットの指し方。 */
@@ -90,16 +109,24 @@ export function parseSlot(name: string | null | undefined): Slot | null {
 }
 
 /**
- * 選ばれているスロットのトラックとクリップ。トラックかシーンがなくなっていたら、またはスロットが空なら null
+ * 選ばれているスロットか配置の、トラックとクリップ。トラックかシーンか配置がなくなっていたら、またはスロットが空なら null
  * (CLI が消したあと、消えたものを編集しない)。
  */
-export function openClip(project: Project, selected: Slot | null): { track: Track; clip: ClipSummary } | null {
+export function openClip(
+  project: Project,
+  selected: Chosen | null,
+): { track: Track; clip: ClipSummary | PlacedClipSummary } | null {
+  if (isPlaced(selected)) {
+    const track = project.tracks.find(({ id }) => id === selected.track);
+    const placed = track && placementIn(track, selected.clip);
+    return placed ? { track, clip: placed.clip } : null;
+  }
   const at = selected && slotAt(project, selected);
   return at?.slot.clip ? { track: at.track, clip: at.slot.clip } : null;
 }
 
 /** {@link openClip} の、中身の全部。まだ中身を読んでいなければ null。 */
-export function openContent(project: Project, selected: Slot | null): { track: Track; clip: Clip } | null {
+export function openContent(project: Project, selected: Chosen | null): { track: Track; clip: Clip } | null {
   const open = openClip(project, selected);
   const clip = open && contentOf(project, open.clip.id);
   return open && clip && { track: open.track, clip };
@@ -114,8 +141,8 @@ export function openEmpty(project: Project, selected: Slot | null): { track: Tra
 }
 
 /** 下の欄に、案内でないもの (クリップの中身か、置く音の一覧) が出るか。 */
-export const opensBelow = (project: Project, selected: Slot | null): boolean =>
-  openClip(project, selected) !== null || openEmpty(project, selected) !== null;
+export const opensBelow = (project: Project, selected: Chosen | null): boolean =>
+  openClip(project, selected) !== null || openEmpty(project, chosenSlot(selected)) !== null;
 
 /** 空のスロットに、音声ファイル `asset` のクリップを置く。空でなければ、アプリが断る。 */
 export const putSound = (at: Slot, asset: Asset): ScreenCommand => ({

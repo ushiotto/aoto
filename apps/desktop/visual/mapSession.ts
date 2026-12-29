@@ -70,6 +70,9 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
   }
   const center = await centerOf(element);
   if (role === "slider") return [{ gesture: "上下にドラッグ", act: drag(center, 0, -12) }];
+  // 押せないときは、わけを言うだけ。
+  if ((await element.getAttribute("aria-disabled")) === "true")
+    return [{ gesture: "クリック (いまは押せない)", act: () => element.click({ force: true }) }];
   const click = { gesture: "クリック", act: () => element.click() };
   const classes = await element.evaluate((node) => Array.from(node.classList));
   if (classes.includes("track-name")) return renameGestures(element);
