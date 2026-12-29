@@ -2922,17 +2922,40 @@ fn the_answer_names_the_targets_a_macro_lost() {
         device: at.into(),
         param: ParamId::Resonance,
     });
-    assert_eq!(unmapped.dropped_macro_targets, []);
+    assert_eq!(unmapped.aftermath.dropped_macro_targets, []);
     let removed = edit(Command::DeviceRemove {
         track: 1.into(),
         device: at.into(),
     });
-    let told = removed.dropped_macro_targets.iter();
+    let told = removed.aftermath.dropped_macro_targets.iter();
     let told: Vec<_> = told.map(|own| (own.device, own.param)).collect();
     assert_eq!(told, [(device, ParamId::CutoffHz)]);
     let undone = edit(Command::Undo);
-    assert_eq!(undone.dropped_macro_targets, []);
+    assert_eq!(undone.aftermath.dropped_macro_targets, []);
     let project = app.document().session().project();
     let back = &project.tracks[0].racks[0].macros[0].targets;
     assert_eq!(back.len(), 1, "Undo で戻る");
+}
+
+/// 先と一緒に消えた MIDI の割り当ては、画面への答えにも CLI への答えにも、名前と一緒に、同じ階層に出る。次の編集で、項目ごと消える。
+#[test]
+fn a_mapping_that_went_with_its_track_is_in_both_answers() {
+    let mut app = App::new(Session::demo(), |_| {});
+    let mut edit = |command: Command| app.execute(&dispatch(command)).expect("edit");
+    edit(Command::MappingAdd {
+        source: "1/cc/7".parse().expect("source"),
+        target: "track_mix/1/pan".parse().expect("target"),
+    });
+    let removed = edit(Command::TrackRemove { track: 1.into() });
+    let told = serde_json::json!([{
+        "source": { "input": null, "channel": 1, "control": { "cc": 7 } },
+        "target": { "type": "track_mix", "track": 7, "param": "pan" },
+        "track": "Kick",
+        "name": null,
+    }]);
+    let shown = serde_json::to_value(aoto_app::response(&Ok(removed))).expect("json");
+    assert_eq!(shown["ok"]["dropped_mappings"], told);
+    let undone = edit(Command::Undo);
+    let shown = serde_json::to_value(aoto_app::response(&Ok(undone))).expect("json");
+    assert!(shown["ok"].is_object() && shown["ok"].get("dropped_mappings").is_none());
 }

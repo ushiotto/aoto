@@ -1,0 +1,65 @@
+import { expect, test } from "vitest";
+import { project, track } from "../test/fixtures";
+import { chainOfRack, macroOf, rackOf } from "../test/rackFixtures";
+import type { DroppedEnvelope, DroppedMapping, Project } from "../types";
+import { aftermathText } from "./aftermath";
+
+const macros = [macroOf(90, [], { name: "Push" }), macroOf(91)];
+const rack = { ...rackOf(70, chainOfRack(71, [], { name: "Dirt" })), macros };
+const SONG: Project = project({
+  tracks: [track({ id: 10, name: "Bass", racks: [rack] }), track({ id: 11, name: "Space" })],
+});
+const told = (after: Omit<Parameters<typeof aftermathText>[0], "project">) =>
+  aftermathText({ project: SONG, ...after });
+
+const line = (target: DroppedEnvelope["target"]): DroppedEnvelope => ({ clip: 5, track: 10, target });
+
+test("an edit that left nothing behind says nothing", () => {
+  expect(told({})).toBeNull();
+  expect(told({ dropped_mappings: [], stayed_targets: [] })).toBeNull();
+});
+
+test("the lines a moved clip left are told by the track it came from", () => {
+  const lost = [
+    line({ type: "device_param", device: 3, param: "cutoff_hz" }),
+    line({ type: "track_mix", param: "pan" }),
+    line({ type: "send_level", to: 11 }),
+  ];
+  expect(told({ dropped_envelopes: lost })).toBe(
+    "Bass のクリップ: Filter Cutoff、パン、→ Space の線は、置いた先にないので外れた。⌘Z で戻る",
+  );
+});
+
+test("the targets of each macro stand together, and only three are named", () => {
+  const lost = { track: 10, rack: 70, macro: 90, device: 3, param: "cutoff_hz" } as const;
+  const more = [lost, { ...lost, macro: 91, param: "drive_db" }, { ...lost, param: "resonance" }] as const;
+  expect(told({ dropped_macro_targets: [...more] })).toBe(
+    "Push: Filter Cutoff、Filter Resonance が外れた。M2: Drive Drive が外れた。⌘Z で戻る",
+  );
+  expect(told({ dropped_macro_targets: Array.from({ length: 5 }, () => lost) })).toBe(
+    "Push: Filter Cutoff、Filter Cutoff、Filter Cutoff、ほか 2 が外れた。⌘Z で戻る",
+  );
+});
+
+test.each<[DroppedMapping["target"], string | null, string | null, string]>([
+  [{ type: "device_param", track: 99, device: 3, param: "cutoff_hz" }, "Kick", null, "Kick · Filter Cutoff"],
+  [{ type: "device_param", track: "master", device: 3, param: "gain_db" }, null, null, "Master · Gain Gain"],
+  [{ type: "macro", track: 99, macro: 1 }, "Kick", "Push", "Kick · Push"],
+  [{ type: "send_level", track: 99, to: 98 }, "Kick", "Echo", "Kick → Echo"],
+  [{ type: "track_mix", track: 99, param: "volume_db" }, "Kick", null, "Kick · 音量"],
+  [{ type: "clip_launch", track: 99, scene: 1 }, "Kick", null, "Kick · クリップ"],
+  [{ type: "track_stop", track: 99 }, "Kick", null, "Kick · クリップを止める"],
+  [{ type: "track_arm", track: 99 }, "Kick", null, "Kick · R"],
+  [{ type: "track_mute", track: 99 }, "Kick", null, "Kick · ミュート"],
+  [{ type: "track_solo", track: 99 }, "Kick", null, "Kick · ソロ"],
+])("a mapping that went with %o is told with the names of what is gone", (target, on, name, text) => {
+  const lost = { source: { input: null, channel: 1, control: { cc: 74 } }, target, track: on, name };
+  expect(told({ dropped_mappings: [lost] })).toBe(`MIDI の割り当て: 1/cc/74 (${text}) が消えた。⌘Z で戻る`);
+});
+
+test("what stayed with a copied chain is not lost, so nothing is promised to come back", () => {
+  const stayed = { track: 10, rack: 70, chain: 71, envelopes: 2, lfo_targets: 0, mappings: 1 } as const;
+  expect(told({ stayed_targets: [stayed] })).toBe(
+    "Dirt の写し: エンベロープ 2、MIDI の割り当て 1 は、もとのチェーンに残した",
+  );
+});

@@ -164,6 +164,13 @@ export const SHOTS: Shot[] = [
     path: LONG_PATH,
     saveAs: true,
   },
+  {
+    name: "long-status-lost",
+    shows: "下の帯に、消えたトラックの MIDI の割り当てのことわりと、長い CLI の行 (長い場所へ保存した)",
+    script: "mappings_lost",
+    path: LONG_PATH,
+    saveAs: true,
+  },
   { name: "grid-32x32", shows: "32 トラック × 32 シーン。左上", script: "grid_32x32" },
   {
     name: "grid-32x32-scrolled",

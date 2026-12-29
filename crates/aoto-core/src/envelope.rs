@@ -614,7 +614,7 @@ impl Project {
     }
 
     /// `command` がクリップを別のトラックに置くなら、先がそこになくて持っていけないエンベロープ。
-    pub(crate) fn left_behind(&self, command: &Command) -> Vec<DroppedEnvelope> {
+    pub(crate) fn envelopes_left_by(&self, command: &Command) -> Vec<DroppedEnvelope> {
         let (clip, to) = match command {
             Command::ClipMove {
                 track,

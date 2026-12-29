@@ -368,7 +368,12 @@ fn a_placement_moves_between_tracks_of_the_same_kind_and_leaves_lines_behind() {
     );
     let moved = song(&session)[0].clip.clone();
     run(&mut session, &[shift(1, 1.0, Some(2))]);
-    let dropped: Vec<_> = session.dropped().iter().map(|own| own.clip).collect();
+    let dropped: Vec<_> = session
+        .aftermath()
+        .dropped_envelopes
+        .iter()
+        .map(|own| own.clip)
+        .collect();
     assert_eq!(dropped, [moved.id]);
     assert_eq!(spans(&session), [(20.0, 24.0, 0.0)]);
     let there = &session.project().tracks[1].song;
@@ -1029,7 +1034,12 @@ fn rows_skip_the_returns_and_a_copy_leaves_lines_behind() {
     };
     refused(&mut session, &copy(4));
     run(&mut session, &[copy(3)]);
-    let dropped: Vec<_> = session.dropped().iter().map(|own| own.clip).collect();
+    let dropped: Vec<_> = session
+        .aftermath()
+        .dropped_envelopes
+        .iter()
+        .map(|own| own.clip)
+        .collect();
     assert_eq!(dropped, [song(&session)[0].clip.id]);
     assert_eq!(spans_of(&session, 5), [(1.0, 3.0, 0.0)]);
     let there = &session.project().tracks[4].song[0].clip;
@@ -1865,7 +1875,7 @@ proptest! {
         };
         prop_assert_eq!(seen(&session), seen(&expected));
         let dropped = |session: &Session| {
-            let own = session.dropped().iter().map(|own| (own.clip, own.track));
+            let own = session.aftermath().dropped_envelopes.iter().map(|own| (own.clip, own.track));
             own.collect::<BTreeSet<_>>()
         };
         prop_assert_eq!(dropped(&session), dropped(&expected));

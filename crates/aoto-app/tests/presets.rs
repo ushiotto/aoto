@@ -323,7 +323,7 @@ fn loading_a_chain_is_one_edit_that_undo_and_redo_restore_to_the_ids() {
     }
     let before = project(&app);
     let depth = app.document().session().undo_depth();
-    run(&mut app, &load("bass", 1));
+    let view = run(&mut app, &load("bass", 1));
     let after = project(&app);
     assert_eq!(app.document().session().undo_depth(), depth + 1);
     let now = &after.tracks[0].devices;
@@ -347,6 +347,11 @@ fn loading_a_chain_is_one_edit_that_undo_and_redo_restore_to_the_ids() {
         "the instrument stays"
     );
     assert_eq!(after.mappings.len(), 1, "a mapping goes with its device");
+    // 消えたほうだけを、答えが言う。音源のものは残る。
+    let told = &view.aftermath.dropped_mappings;
+    let told: Vec<_> = told.iter().map(|own| (&own.source, own.target)).collect();
+    let gone = &before.mappings[1];
+    assert_eq!(told, [(&gone.source, gone.target)]);
     edit(&mut app, Command::Undo);
     assert_eq!(project(&app), before);
     edit(&mut app, Command::Redo);
@@ -1749,7 +1754,8 @@ fn an_old_preset_sets_every_parameter_that_it_does_not_mention_to_its_default() 
     let old = r#"{"format":"aoto-preset","version":1,"payload":{"kind":"device","devices":
         [{"kind":"instrument","bypassed":false,"params":{"smp_gain_db":-6.0}}]}}"#;
     std::fs::write(presets.join("old.aotopreset"), old).expect("write");
-    run(&mut app, &load("old", 1));
+    let view = run(&mut app, &load("old", 1));
+    assert_eq!(view.aftermath, aoto_core::Aftermath::default());
     let after = project(&app);
     let now = after.tracks[0].devices[0];
     for param in kind.params() {

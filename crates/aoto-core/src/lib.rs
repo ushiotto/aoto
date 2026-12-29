@@ -4,6 +4,7 @@
 //! 状態は 2 つに分かれている: 保存されて Undo で戻る [`Project`] (文書) と、保存されない [`Runtime`] (再生)。
 //! どのコマンドがどちらを変えるかは [`Command::class`] が決める。
 
+mod aftermath;
 mod assets;
 mod audio_clip;
 mod chain_copy;
@@ -44,6 +45,7 @@ mod time;
 mod transport;
 mod warp;
 
+pub use aftermath::Aftermath;
 pub use assets::{
     asset_file_name, Asset, AssetSource, MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS,
     MAX_ASSET_NAME_BYTES,
@@ -90,8 +92,8 @@ pub use macros::{
     MAX_MACRO_TARGETS,
 };
 pub use mapping::{
-    control_of, share_of, MapControl, MapRange, MapSource, MapTarget, MapTargetRef, MappedTo,
-    Mapping, MAX_INPUT_BYTES, MAX_MAPPED_CC, MAX_MAPPINGS, PRESSED_FROM,
+    control_of, share_of, DroppedMapping, MapControl, MapRange, MapSource, MapTarget, MapTargetRef,
+    MappedTo, Mapping, MAX_INPUT_BYTES, MAX_MAPPED_CC, MAX_MAPPINGS, PRESSED_FROM,
 };
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};

@@ -4,7 +4,6 @@ import { chainOfRack, macroOf, rackOf } from "../test/rackFixtures";
 import {
   addMacro,
   addMacroRefusal,
-  lossText,
   macroAdded,
   macroViews,
   removeMacro,
@@ -62,14 +61,4 @@ test("a macro is called by its name, or by its number; its targets say the devic
     ["2 Drive Drive", "dB"],
     ["4 Filter Cutoff", "Hz"],
   ]);
-});
-
-test("what a macro of this rack lost is told by name, without the number of a device that is gone", () => {
-  const lost = { track: { id: host.id }, rack: 70, macro: 90, device: filter, param: "cutoff_hz" } as const;
-  const at = { ...lost, track: host.id };
-  expect(lossText([at], RACK)).toBe("Push: Filter Cutoff が外れた。⌘Z で戻る");
-  const more = [at, { ...at, macro: 91, param: "drive_db" }, { ...at, param: "resonance" }] as const;
-  expect(lossText(more, RACK)).toBe("Push: Filter Cutoff、Filter Resonance。M2: Drive Drive が外れた。⌘Z で戻る");
-  expect(lossText([{ ...at, macro: 99 }], RACK)).toBe("");
-  expect(lossText([], RACK)).toBe("");
 });

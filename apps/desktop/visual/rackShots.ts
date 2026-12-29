@@ -81,13 +81,13 @@ export const RACK_SHOTS: Shot[] = [
   },
   {
     name: "chain-rack-macros-dropped",
-    shows: "先のあったデバイスを消したところ。マクロの下に、失った先のことわり",
+    shows: "先のあったデバイスを消したところ。下の帯に、失った先のことわり",
     script: "chain_rack_macros_dropped",
     chain: { track: "Kick", device: "1 Source", folded: true },
   },
   {
     name: "chain-rack-copied",
-    shows: "チェーンを複製したところ: 写しはミュート中。もとのチェーンに残った線と LFO のことわり",
+    shows: "チェーンを複製したところ: 写しはミュート中。下の帯に、もとのチェーンに残した線と LFO のことわり",
     script: "chain_rack_copied",
     chain: { track: "Kick", device: "1 Source", folded: true, press: "Kick ラック 1 チェーン 2 Dirt" },
   },
