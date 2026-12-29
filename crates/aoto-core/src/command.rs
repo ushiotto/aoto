@@ -16,6 +16,7 @@ use crate::mixer::{MixError, MixParam, Monitor};
 use crate::notes::{NewNote, NotesRef, QuantizeGrid};
 use crate::overrides::{macro_share, ResumeScope};
 use crate::parameters::{ParamError, ParamId, ParamValue};
+use crate::placements::PlacementsRef;
 use crate::project::Location;
 use crate::racks::RackError;
 use crate::routing::{RoutingError, TrackRole};
@@ -724,6 +725,37 @@ commands! {
         /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
         TransportSeek { position: SongPosition },
     }
+    SeveralPlacements {
+        /// 曲のいくつもの配置を、同じだけ動かす。placements は clip:<n> をコンマで並べたもの、または all (トラックは書かない)。選んだものどうしは
+        /// 切り合わず、下にあるほかの配置だけが切られる。1 つでも曲の頭より前か、置けないトラックに出るなら、全体を断る。
+        /// 例: `placements-move clip:17,clip:21 --beats 4 --tracks -1`
+        PlacementsMove {
+            placements: PlacementsRef,
+            /// 始まりの差 (拍)
+            #[serde(default)]
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0.0))]
+            beats: f64,
+            /// トラックの差。クリップを置けるトラックだけを数える (リターンとグループは数えない)。下が正
+            #[serde(default)]
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0))]
+            tracks: i32,
+        },
+        /// 曲のいくつもの配置の写しを、同じだけずらしたところに置く。クリップとノートの ID は新しくなり、長さと offset は同じ。もとは残るが、
+        /// 写しの下になるところは切られる。例: `placements-copy all --beats 32`
+        PlacementsCopy {
+            placements: PlacementsRef,
+            /// 始まりの差 (拍)
+            #[serde(default)]
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0.0))]
+            beats: f64,
+            /// トラックの差。クリップを置けるトラックだけを数える (リターンとグループは数えない)。下が正
+            #[serde(default)]
+            #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0))]
+            tracks: i32,
+        },
+        /// 曲のいくつもの配置を消す
+        PlacementsRemove { placements: PlacementsRef },
+    }
     Song {
         /// スロットのクリップの写しを、同じトラックの曲 (SONG) の start に置く。クリップとノートの ID は新しくなり、起動の設定は写さない。
         /// 長さを省くとクリップ 1 周ぶん。長ければ、クリップがくり返す。下にある配置は切られる (真ん中なら 2 つに分かれ、覆われれば消える)
@@ -1162,6 +1194,9 @@ impl Command {
             | Self::ArrangeDuplicate { .. }
             | Self::ArrangeOffset { .. }
             | Self::ArrangeScene { .. }
+            | Self::PlacementsMove { .. }
+            | Self::PlacementsCopy { .. }
+            | Self::PlacementsRemove { .. }
             | Self::EnvelopeSet { .. }
             | Self::EnvelopeClear { .. }
             | Self::EnvelopeSetPoint { .. }
@@ -1265,6 +1300,18 @@ pub enum CommandError {
          (use arrange-move, arrange-remove)"
     )]
     InTheSong { track: TrackRef, clip: ClipRef },
+    /// まとめて直す配置を、1 つも書いていない。何も変えていない。
+    #[error("no placements were named: name at least one")]
+    NoPlacementsNamed,
+    /// `all` と書いたが、曲に配置がない。何も変えていない。
+    #[error("the song is empty, so there is nothing to edit")]
+    EmptySong,
+    /// 同じ配置を 2 度書いた。何も変えていない。
+    #[error("placement {0} is named more than once")]
+    PlacementNamedTwice(PlacementRef),
+    /// その ID のクリップは、曲にない。何も変えていない。
+    #[error("{0} is not in the song")]
+    NotInTheSong(PlacementRef),
     /// ノート・線の点・ワープのマーカーが、文書の全体で多すぎる。何も変えていない。
     #[error(
         "a project holds at most {MAX_PARTS} notes, envelope points and warp markers, and this would make {found}"

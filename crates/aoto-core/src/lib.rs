@@ -26,6 +26,7 @@ mod note_devices;
 mod notes;
 mod overrides;
 mod parameters;
+mod placements;
 mod project;
 mod rack_plan;
 mod racks;
@@ -98,6 +99,7 @@ pub use parameters::{
     Range, Scaling, Smoothing, Unit, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES, MAX_DELAY_MS,
     MAX_DELAY_OFFSET_MS, MAX_PRE_DELAY_MS, MIN_ARP_GATE,
 };
+pub use placements::PlacementsRef;
 pub use project::{
     BandSwitch, Clip, ClipContent, Distortion, Filter, Instrument, InvalidProject, Location, Note,
     Project, SampleMode, SatShape, Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,

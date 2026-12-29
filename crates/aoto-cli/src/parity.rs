@@ -20,10 +20,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::tests::run_with;
 use aoto_app::{App, Document};
 use aoto_core::{
-    ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, CommandClass, DeviceKind, Distortion,
-    EmptySlots, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument, LaunchMode,
-    LaunchQuantize, MixParam, NotesRef, ParamId, QuantizeGrid, ResumeScope, SatShape, ScaleRoot,
-    ScaleType, Session,
+    ArpStyle, BandSwitch, ChainPlace, ClipId, ClipParam, ClipRef, CommandClass, DeviceKind,
+    Distortion, EmptySlots, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument,
+    LaunchMode, LaunchQuantize, MixParam, NotesRef, ParamId, PlacementsRef, QuantizeGrid,
+    ResumeScope, SatShape, ScaleRoot, ScaleType, Session,
 };
 use aoto_file::sounds::Query;
 use aoto_file::Progress;
@@ -499,6 +499,11 @@ fn command_flags(command: &Command) -> Vec<String> {
         Command::NotesMove { beats, pitch, .. } | Command::NotesCopy { beats, pitch, .. } => {
             [flag("beats", Some(s(beats))), flag("pitch", Some(s(pitch)))]
         }
+        Command::PlacementsMove { beats, tracks, .. }
+        | Command::PlacementsCopy { beats, tracks, .. } => [
+            flag("beats", Some(s(beats))),
+            flag("tracks", Some(s(tracks))),
+        ],
         Command::MacroMap { from, to, .. } => [
             flag("from", from.as_ref().map(s)),
             flag("to", to.as_ref().map(s)),
@@ -773,6 +778,9 @@ fn command_arguments(command: &Command) -> Vec<String> {
             beats,
         } => ("arrange-offset", vec![s(track), s(placement), s(beats)]),
         Command::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
+        Command::PlacementsMove { placements, .. } => ("placements-move", vec![s(placements)]),
+        Command::PlacementsCopy { placements, .. } => ("placements-copy", vec![s(placements)]),
+        Command::PlacementsRemove { placements } => ("placements-remove", vec![s(placements)]),
         Command::ArrangeReturn { track, .. } => ("arrange-return", track.iter().map(s).collect()),
         Command::FollowSetSeed { seed } => ("follow-set-seed", vec![s(seed)]),
         Command::SceneAdd { name } => ("scene-add", vec![name.clone()]),
@@ -3640,6 +3648,32 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::ArrangeRemove {
             track,
             placement: 1.into(),
+        }),
+        ok(Command::PlacementsMove {
+            placements: PlacementsRef::All,
+            beats: 1.5,
+            tracks: 0,
+        }),
+        no(Command::PlacementsMove {
+            placements: PlacementsRef::All,
+            beats: -1000.0,
+            tracks: 0,
+        }),
+        ok(Command::PlacementsCopy {
+            placements: PlacementsRef::All,
+            beats: 200.0,
+            tracks: 0,
+        }),
+        no(Command::PlacementsCopy {
+            placements: PlacementsRef::These(vec![ClipId::from_number(9_999)]),
+            beats: 0.0,
+            tracks: -1,
+        }),
+        no(Command::PlacementsRemove {
+            placements: PlacementsRef::These(Vec::new()),
+        }),
+        ok(Command::PlacementsRemove {
+            placements: PlacementsRef::All,
         }),
         no(Command::ArrangeRemove {
             track,

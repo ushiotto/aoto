@@ -151,6 +151,7 @@ export type { PlacedClipSummary } from "./PlacedClipSummary";
 export type { Placement } from "./Placement";
 export type { PlacementRef } from "./PlacementRef";
 export type { PlacementSummary } from "./PlacementSummary";
+export type { PlacementsRef } from "./PlacementsRef";
 export type { Playhead } from "./Playhead";
 export type { PlayheadChange } from "./PlayheadChange";
 export type { PointShape } from "./PointShape";
