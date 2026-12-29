@@ -700,10 +700,10 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 をほどく` | クリック | `rack_ungroup` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 を消す` | クリックして Yes | `rack_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1 <macro>` | 左右にドラッグ | `macro_set` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1 <macro>` | ダブルクリックか Enter で入力、Enter | `macro_set` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1 <macro>` | ⌥ クリック | `macro_set` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob | button | `<track> ラック 1 マクロ 1 <macro> の設定` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1` | 左右にドラッグ | `macro_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1` | ダブルクリックか Enter で入力、Enter | `macro_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1` | ⌥ クリック | `macro_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob | button | `<track> ラック 1 マクロ 1 の設定` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainRowHead | button | `<track> ラック 1 チェーン 1 <chain>` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainRowHead | button | `<track> ラック 1 チェーン 1 <chain> をミュートする` | クリック | `rack_chain_set_mute` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › ParamDial › Knob | slider | `<track> ラック 1 チェーン 1 <chain> の音量` | 左右にドラッグ | `rack_chain_set_gain` |
@@ -717,10 +717,10 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 をほどく` | クリック (いまは押せない) | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を消す` | クリックして Yes | `rack_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を消す` | クリックして No | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1` | 左右にドラッグ | `macro_set` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1` | ダブルクリックか Enter で入力、Enter | `macro_set` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1` | ⌥ クリック | `macro_set` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob | button | `<track> ラック 2 マクロ 1 の設定` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1 <macro>` | 左右にドラッグ | `macro_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1 <macro>` | ダブルクリックか Enter で入力、Enter | `macro_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1 <macro>` | ⌥ クリック | `macro_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob | button | `<track> ラック 2 マクロ 1 <macro> の設定` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainRowHead | button | `<track> ラック 2 チェーン 1 (名前なし)` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainRowHead | button | `<track> ラック 2 チェーン 1 (名前なし) をミュートする` | クリック | `rack_chain_set_mute` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › ParamDial › Knob | slider | `<track> ラック 2 チェーン 1 (名前なし) の音量` | 左右にドラッグ | `rack_chain_set_gain` |
@@ -732,9 +732,14 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 2 チェーン 1 (名前なし) を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainRowHead | button | `<track> ラック 2 チェーン 2 (名前なし)` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainRowHead | button | `<track> ラック 2 チェーン 2 (名前なし) をミュートする` | クリック | `rack_chain_set_mute` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer | button | `<track> ラック 1 マクロ 1 <macro> の名前を変える` | クリックして入力、Enter | `macro_rename` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer | button | `<track> ラック 1 マクロ 1 <macro> を消す` | クリック | `macro_remove` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer | button | `<track> ラック 1 マクロ 1 <macro> から <target> を外す` | クリック | `macro_unmap` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer | button | `<track> ラック 2 マクロ 1 <macro> の名前を変える` | クリックして入力、Enter | `macro_rename` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer | button | `<track> ラック 2 マクロ 1 <macro> を消す` | クリック | `macro_remove` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer › MacroPicker | button | `<track> ラック 2 マクロ 1 <macro> の先を、つまみを押して選ぶ` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer › MacroPicker | combobox | `<track> ラック 2 マクロ 1 <macro> の先を選ぶ` | 選択 | `macro_map` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer › MacroTargets › RangeInputs | textbox | `<track> ラック 2 マクロ 1 <macro> が 0 % のときの <target>` | 入力して Enter | `macro_map` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer › MacroTargets › RangeInputs | textbox | `<track> ラック 2 マクロ 1 <macro> が 100 % のときの <target>` | 入力して Enter | `macro_map` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer › MacroTargets | button | `<track> ラック 2 マクロ 1 <macro> の <target> の向きを逆にする` | クリック | `macro_map` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroDrawer › MacroTargets | button | `<track> ラック 2 マクロ 1 <macro> から <target> を外す` | クリック | `macro_unmap` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › HeadConfirm | button | `Yes` | クリック | `rack_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › HeadConfirm | button | `No` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SamplerFace | button | `音を選ぶ…` | クリック | — (画面の中だけ) |

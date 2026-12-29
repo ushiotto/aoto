@@ -2,10 +2,10 @@
 import { RACK_LIMITS } from "../parameters";
 import type { DeviceId, DroppedMacroTarget, Macro, MacroId, MacroTarget, ParamId, Rack } from "../types";
 import type { IntentCommand, ScreenCommand } from "./action";
-import { descriptor } from "./chain";
+import { descriptor, gaugeOf } from "./chain";
 import { KIND_NAMES } from "./devices";
 import { pointAt, type ChainHost } from "./host";
-import { showParam } from "./paramValue";
+import { unitText } from "./paramValue";
 
 type On = Pick<ChainHost, "id">;
 const at = (host: On, macro: Macro) => ({ track: pointAt(host.id), macro: { id: macro.id } });
@@ -68,14 +68,15 @@ export const macroViews = (host: ChainHost, number: number, rack: Rack): MacroVi
     label: `${host.name} ラック ${number} マクロ ${index + 1}${macro.name === "" ? "" : ` ${macro.name}`}`,
   }));
 
+export const targetKey = ({ device, param }: Pick<MacroTarget, "device" | "param">): string => `${device}:${param}`;
+
 /** 先 1 つの行。 */
 export interface TargetRow {
   key: string;
   target: MacroTarget;
   /** デバイスの番号と種類と、パラメータ (`3 Drive Drive`)。 */
   name: string;
-  /** マクロが 0 のときと、1 のときの値。 */
-  range: string;
+  unit: string;
 }
 
 const wordsOf = (param: ParamId) => {
@@ -92,10 +93,10 @@ function deviceText({ devices }: ChainHost, id: DeviceId, param: ParamId): strin
 
 export const targetRows = (host: ChainHost, { targets }: Macro): TargetRow[] =>
   targets.map((target) => ({
-    key: `${target.device}:${target.param}`,
+    key: targetKey(target),
     target,
     name: `${deviceText(host, target.device, target.param)} ${wordsOf(target.param).label}`,
-    range: `${showParam(target.param, target.from).text} – ${showParam(target.param, target.to).text}`,
+    unit: unitText(gaugeOf(target.param).unit),
   }));
 
 /**

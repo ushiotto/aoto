@@ -600,7 +600,7 @@ fn macro_of(
     commands
 }
 
-/// [`chain_racks`] のはじめのラックに、マクロが 3 つ: 先が 3 つのもの、長い名前のもの、名前も先もないもの。
+/// [`chain_racks`] のはじめのラックに、マクロが 3 つ: 先が 3 つのもの (1 つは、ずれている)、長い名前のもの、名前も先もないもの。
 fn chain_rack_macros() -> Vec<Command> {
     let track = Host::Track(1.into());
     let mut commands = chain_racks();
@@ -616,6 +616,13 @@ fn chain_rack_macros() -> Vec<Command> {
     ));
     commands.extend(macro_of(track, 1, (2, "Darker and darker", 1.0), &[]));
     commands.extend(macro_of(track, 1, (3, "", 0.0), &[]));
+    // 先の 1 つを、手で直に回したところ: マクロの位置から、ずれている。
+    commands.push(Command::DeviceSetParam {
+        track,
+        device: 3.into(),
+        param: ParamId::DriveDb,
+        value: 20.0.into(),
+    });
     commands
 }
 
@@ -1257,16 +1264,17 @@ fn scripts() -> Vec<Script> {
             // ノートのデバイスと音源のうしろ。
             commands.extend(racked(Host::Track(1.into()), 1, (5, 5), 1));
             commands.extend(rack_chain(Host::Track(1.into()), 1, "<chain>", 0.0, false));
-            commands.extend(macro_of(
-                Host::Track(1.into()),
-                1,
-                (1, "<macro>", 0.5),
-                &[(5, ParamId::DriveDb, 0.0, 24.0)],
-            ));
+            // 名前のないマクロ。
+            commands.extend(macro_of(Host::Track(1.into()), 1, (1, "", 0.0), &[]));
             // チェーンを消せるのは、ほかにデバイスのあるチェーンがあるとき。
             commands.extend(racked(Host::Track(1.into()), 2, (6, 7), 2));
-            // 名前のないマクロ。
-            commands.extend(macro_of(Host::Track(1.into()), 2, (1, "", 0.0), &[]));
+            // まだ選べる先のあるマクロ。
+            commands.extend(macro_of(
+                Host::Track(1.into()),
+                2,
+                (1, "<macro>", 0.5),
+                &[(7, ParamId::CutoffHz, 8_000.0, 200.0)],
+            ));
             commands
         }),
         // エンベロープの欄の部品: 線の引ける値と、選ぶ値。

@@ -52,15 +52,15 @@ test("the ninth macro is refused with the reason; an added one is found by what 
   expect(macroAdded(RACK)).toBeNull();
 });
 
-test("a macro is called by its name, or by its number; its targets say the device, the parameter and the range", () => {
+test("a macro is called by its name, or by its number; its targets say the device, the parameter and the unit", () => {
   expect(macroViews(host, 2, RACK).map(({ caption, label }) => [caption, label])).toEqual([
     ["Push", `${host.name} ラック 2 マクロ 1 Push`],
     ["M2", `${host.name} ラック 2 マクロ 2`],
   ]);
   expect(macroViews(host, 1, rackOf(70))).toEqual([]);
-  expect(targetRows(host, PUSH).map(({ name, range }) => [name, range])).toEqual([
-    ["2 Drive Drive", "0 dB – 24 dB"],
-    ["4 Filter Cutoff", "8000 Hz – 200 Hz"],
+  expect(targetRows(host, PUSH).map(({ name, unit }) => [name, unit])).toEqual([
+    ["2 Drive Drive", "dB"],
+    ["4 Filter Cutoff", "Hz"],
   ]);
 });
 

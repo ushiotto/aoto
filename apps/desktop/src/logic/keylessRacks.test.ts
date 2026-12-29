@@ -16,6 +16,9 @@ test("the operations on a rack are complete rows, one for each command; opening 
     ["macro_add", { commands: ["macro_add"] }],
     ["macro_remove", { commands: ["macro_remove"] }],
     ["macro_rename", { commands: ["macro_rename"] }],
+    ["macro_map", { commands: ["macro_map"] }],
+    ["macro_range", { commands: ["macro_map"] }],
+    ["macro_map_end", { kind: "ui" }],
     ["macro_unmap", { commands: ["macro_unmap"] }],
     ["macro_open", { kind: "ui" }],
   ]);

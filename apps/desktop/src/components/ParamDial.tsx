@@ -16,7 +16,7 @@ interface Props extends Shown {
  * 打ちかけのあいだに、鳴らす音が替わったら、打ちかけは捨てる (別の音には当てない)。
  * 左右にドラッグ (⇧ で細かく)、矢印 (⇧ で細かく)、ダブルクリックか Enter で値を打つ、⌥ クリックか Delete で既定値に戻す。
  */
-export function ParamDial({ param, caption, value, turning, label, map, run }: Props) {
+export function ParamDial({ param, caption, value, turning, label, map, drift, run }: Props) {
   const { held } = turning;
   const { root, land } = useLanding<HTMLDivElement, null>((knob) => knob);
   // 打ち込みは、はじめたときに見ていたものに対してだけのもの。
@@ -56,6 +56,7 @@ export function ParamDial({ param, caption, value, turning, label, map, run }: P
       value={value}
       label={label}
       map={map}
+      drift={drift}
       turning={turning}
       edit={() => {
         setTyping(held);

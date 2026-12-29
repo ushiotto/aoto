@@ -759,6 +759,11 @@ button[aria-disabled="true"] {
   border: 0;
 }
 
+.macro-line > button.on {
+  color: var(--bg);
+  background: var(--ink);
+}
+
 .macro-line > .macro-name {
   flex: 1;
   text-align: left;
@@ -770,11 +775,37 @@ button[aria-disabled="true"] {
   padding-left: 8px;
 }
 
-.macro-empty {
-  margin: 0;
-  padding: 0 8px 6px;
-  font-size: 11px;
+.macro-line > .macro-note {
+  flex: 1;
+}
+
+.macro-line > .macro-pick {
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+}
+
+.macro-unit {
+  width: 2ch;
+}
+
+/* このつまみを回しているマクロ。 */
+.macro-mark {
+  max-width: 9ch;
+  margin-left: 4px;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding: 0 3px;
+  font-size: 9px;
   color: var(--dim);
+  border: var(--bw) solid var(--dim);
 }
 
 .macro-loss {
@@ -3371,6 +3402,12 @@ body.mapping [data-map],
 
 .mapping-range .range {
   width: 8ch;
+}
+
+.macro-line > .range {
+  width: 7ch;
+  height: 20px;
+  flex: none;
 }
 
 .warp-bar .range {

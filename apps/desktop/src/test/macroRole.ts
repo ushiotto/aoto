@@ -1,4 +1,5 @@
 // マクロの Command を、本物と同じく中身に当てるアプリ役 (src/test/rackRole.ts の一部)。画面の指し方 (ID) だけを受け付ける。
+import { numberRange } from "../logic/chain";
 import { reached } from "../logic/macroKnobs";
 import { macrosOf } from "../logic/macros";
 import type { Command, Device, Macro, Rack } from "../types";
@@ -10,14 +11,25 @@ export const isMacroCommand = (command: Command): command is MacroCommand => com
 /** 足すマクロの ID (ラックにいくつあるかを足す)。 */
 export const NEW_MACRO = 100;
 
+const idOf = (device: number | { id: number }) => (typeof device === "number" ? device : device.id);
+
 function edited(macro: Macro, command: MacroCommand): Macro {
   if (command.type === "macro_rename") return { ...macro, name: command.name };
   if (command.type === "macro_set") return { ...macro, value: command.value };
-  if (command.type !== "macro_unmap") return macro;
+  if (command.type !== "macro_unmap" && command.type !== "macro_map") return macro;
   const { device, param } = command;
-  const gone = (target: Macro["targets"][number]) =>
-    target.param === param && typeof device !== "number" && target.device === device.id;
-  return { ...macro, targets: macro.targets.filter((target) => !gone(target)) };
+  const isIt = (target: Macro["targets"][number]) => target.param === param && target.device === idOf(device);
+  const others = macro.targets.filter((target) => !isIt(target));
+  if (command.type === "macro_unmap") return { ...macro, targets: others };
+  const before = macro.targets.find((target) => isIt(target));
+  const { min = 0, max = 1 } = numberRange(param) ?? {};
+  const added = {
+    device: idOf(device),
+    param,
+    from: command.from ?? before?.from ?? min,
+    to: command.to ?? before?.to ?? max,
+  };
+  return { ...macro, targets: [...others, added].toSorted((one, other) => one.device - other.device) };
 }
 
 export function applyMacro<T extends { devices: Device[]; racks?: Rack[] }>(own: T, command: MacroCommand): T {

@@ -21,7 +21,7 @@ export function rackSurveys(state: Script): Survey[] {
   };
   const drawer = async (page: Page) => {
     await opened(page);
-    await page.getByRole("button", { name: "<track> ラック 1 マクロ 1 <macro> の設定", exact: true }).click();
+    await page.getByRole("button", { name: "<track> ラック 2 マクロ 1 <macro> の設定", exact: true }).click();
   };
   const parts = `${PANEL} :is(.rack-head, .macro-knobs, .rack-row, .chain-tools) :is(${CONTROLS})`;
   const crossing: Survey = {

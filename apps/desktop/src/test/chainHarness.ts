@@ -26,8 +26,8 @@ const withDevices = (current: Project, id: number, change: Change, placed: Place
 /** 並べ替え・消したあとの表: デバイスはチェーンの順で、最後の 1 つが消えたラックは消える。 */
 const racksAfter = (racks: readonly Rack[], devices: readonly Device[]): Rack[] =>
   racks
-    .map(({ id, chains }) => ({
-      id,
+    .map(({ chains, ...rest }) => ({
+      ...rest,
       chains: chains.map((chain) => ({
         ...chain,
         devices: devices.map((device) => device.id).filter((device) => chain.devices.includes(device)),
@@ -48,8 +48,6 @@ function apply(current: Project, command: Command): Project {
     const on = idOf(command.track);
     return { ...current, tracks: current.tracks.map((one) => (one.id === on ? applyRack(one, command) : one)) };
   }
-  // マクロの画面は、まだない。
-  if ("macro" in command) return current;
   if (!("device" in command) && command.type !== "device_insert") return current;
   const at = "device" in command ? idOf(command.device) : -1;
   const change = (devices: Device[]): Device[] => {

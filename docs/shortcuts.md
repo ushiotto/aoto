@@ -145,6 +145,9 @@
 | ラックにマクロを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-add` |
 | マクロを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-remove` |
 | マクロの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-rename` |
+| マクロの先を、つまみを押して選ぶ | — | マクロの設定の「＋ 先を選ぶ」の一覧へ Tab で移り、矢印で選ぶ | `aoto --live macro-map` |
+| マクロの先の範囲を変える | — | 範囲の欄へ Tab で移り、書いて Enter | `aoto --live macro-map` |
+| マクロの先を、つまみで選ぶのを終える | — | Tab でボタンへ移り、Enter か Space | — |
 | マクロの先を外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-unmap` |
 | マクロの設定を開く・たたむ | — | Tab でボタンへ移り、Enter か Space | — |
 | エンベロープの欄を開く・閉じる・先を選ぶ | — | Tab でボタンへ移り、Enter か Space | — |

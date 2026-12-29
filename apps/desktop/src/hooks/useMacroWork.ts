@@ -6,6 +6,7 @@ import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import { racksOf } from "../logic/racks";
 import type { Macro, MacroId, MacroTarget, Rack } from "../types";
 import { useBound } from "./useBound";
+import { useMacroMap, type MacroMap } from "./useMacroMap";
 
 /** 設定を開いているマクロ。`naming` は、名前を書き換えているか。 */
 interface Drawer {
@@ -27,10 +28,17 @@ export interface MacroWork {
   add: () => void;
   remove: (macro: Macro) => void;
   unmap: (macro: Macro, target: MacroTarget) => void;
+  /** 先を、つまみを押して選ぶ。 */
+  map: MacroMap;
+  /** もう先のパラメータの行へ、フォーカスを移す。 */
+  reveal: (key: string) => void;
 }
 
 const knobOf = (macro: MacroId) => `[${OWNER_ATTRIBUTE}="${macroKey(macro)}"] [role=slider]`;
 const NAME = ".macro-name";
+/** 先 1 つの行の印。 */
+export const TARGET_ATTRIBUTE = "data-target";
+const rangeOf = (key: string) => `[${TARGET_ATTRIBUTE}="${key}"] input`;
 
 /** ラック 1 つのマクロを直す。`land` は、ラックの枠の中の、その CSS セレクターの部品にフォーカスを置く。 */
 export function useMacroWork(
@@ -42,10 +50,16 @@ export function useMacroWork(
   const [drawer, setDrawer] = useBound<Drawer>((held) =>
     macrosOf(rack).some(({ id }) => id === held.macro) ? held : null,
   );
+  const reveal = (key: string) => {
+    land(rangeOf(key));
+  };
+  const map = useMacroMap(host, rack, drawer?.macro ?? null, run, reveal);
   const settle = () => {
     setDrawer((held) => held && { ...held, naming: false });
   };
   return {
+    map,
+    reveal,
     open: drawer?.macro ?? null,
     naming: drawer?.naming ?? false,
     toggle: ({ id }) => {

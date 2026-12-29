@@ -96,4 +96,17 @@ export const RACK_CASES: Unfinished[] = [
     from: withMacro,
     gone: song(true),
   },
+  {
+    what: "the targets being chosen for a macro",
+    owner: "hooks/useMacroMap.ts",
+    begin: async () => {
+      await press("Bass 2 Drive", "Bass ラック 1 マクロ 1 の設定", "Bass ラック 1 マクロ 1 の先を、つまみを押して選ぶ");
+      return () => {
+        for (const part of document.querySelectorAll('[data-map$="/drive_db"]')) fireEvent.click(part);
+      };
+    },
+    trace: ".rack .pickable",
+    from: withMacro,
+    gone: song(true),
+  },
 ];

@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import type { MacroWork } from "../hooks/useMacroWork";
 import type { ChainHost } from "../logic/host";
+import { driftText } from "../logic/macroDrift";
 import { lossText, macroViews } from "../logic/macros";
 import type { RackLine } from "../logic/racks";
 import type { DroppedMacroTarget } from "../types";
@@ -25,10 +26,18 @@ export function RackMacros({ host, line, work, dropped, run, grasp }: Props) {
     <div className="rack-macros">
       <div className="macro-knobs">
         {views.map((shown) => (
-          <MacroKnob key={shown.macro.id} shown={shown} open={shown === opened} work={work} run={run} grasp={grasp} />
+          <MacroKnob
+            key={shown.macro.id}
+            shown={shown}
+            drift={driftText(host, shown.macro)}
+            open={shown === opened}
+            work={work}
+            run={run}
+            grasp={grasp}
+          />
         ))}
       </div>
-      {opened && <MacroDrawer host={host} shown={opened} work={work} />}
+      {opened && <MacroDrawer host={host} rack={line.rack} shown={opened} work={work} run={run} />}
       {loss !== "" && <output className="macro-loss">{loss}</output>}
     </div>
   );

@@ -28,7 +28,7 @@ test("an added macro has the focus and its drawer is open; a rack without macros
   expect(sent()).toEqual({ type: "macro_add", track: { id: 10 }, rack: { id: 70 }, name: null });
   expect(document.activeElement).toBe(dial("Bass ラック 1 マクロ 1"));
   expect(document.activeElement?.closest(`[data-key-owner="macro:${NEW_MACRO}"]`)).not.toBeNull();
-  expect(panel().getByText("回す先は、まだない")).toBeDefined();
+  expect(button("Bass ラック 1 マクロ 1 の先を、つまみを押して選ぶ")).toBeDefined();
 });
 
 test("the ninth is refused with the reason, and nothing is sent", async () => {
@@ -46,7 +46,7 @@ test("a drag turns the macro and, on the screen, its target, in one gesture", as
   down(knob, 0);
   move(knob, 50);
   expect(dial(NAME).getAttribute("aria-valuetext")).toBe("50 %");
-  expect(dial("Bass 2 Drive Drive").getAttribute("aria-valuetext")).toBe("12 dB");
+  expect(dial("Bass 2 Drive Drive").getAttribute("aria-valuetext")).toBe("12 dB。マクロ Push が回す");
   move(knob, 100);
   up(knob, 100);
   await settled();
@@ -74,7 +74,6 @@ test("the drawer names, unmaps and removes; the focus always has a place", async
   await openRacks([RACK]);
   press(`${NAME} の設定`);
   expect(button(`${NAME} の設定`).getAttribute("aria-expanded")).toBe("true");
-  expect(panel().getByText("0 dB – 24 dB")).toBeDefined();
   press(`${NAME} の名前を変える`);
   const field = screen.getByRole("textbox", { name: `${NAME} の新しい名前` });
   fireEvent.change(field, { target: { value: "Pull" } });

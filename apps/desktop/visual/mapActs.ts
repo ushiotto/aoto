@@ -20,3 +20,11 @@ export const renameChain =
     await page.getByRole("textbox", { name: /の新しい名前$/u }).fill("Low");
     await page.keyboard.press("Enter");
   };
+
+/** 数の欄に書いて、確定する。 */
+export const typeIn =
+  (field: Locator): Act =>
+  async (page) => {
+    await field.fill("7");
+    await page.keyboard.press("Enter");
+  };

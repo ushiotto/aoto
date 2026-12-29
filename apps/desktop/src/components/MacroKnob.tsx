@@ -9,6 +9,8 @@ import { ParamDial } from "./ParamDial";
 
 interface Props {
   shown: MacroView;
+  /** 先がずれていれば、そのこと。 */
+  drift: string;
   /** 設定を開いているか。 */
   open: boolean;
   work: MacroWork;
@@ -17,13 +19,21 @@ interface Props {
 }
 
 /** マクロ 1 つ: 位置のつまみと、設定を開くボタン。 */
-export function MacroKnob({ shown, open, work, run, grasp }: Props) {
+export function MacroKnob({ shown, drift, open, work, run, grasp }: Props) {
   const { macro, caption, label } = shown;
   const held = holdingMacro(macro.id);
   const turning = useTurn(held, grasp);
   return (
     <div className="macro" {...keyOwner(held.owner)}>
-      <ParamDial param="share" caption={caption} value={macro.value} turning={turning} label={label} run={run} />
+      <ParamDial
+        param="share"
+        caption={caption}
+        value={macro.value}
+        turning={turning}
+        label={label}
+        drift={drift}
+        run={run}
+      />
       <OpButton
         operation="macro_open"
         className="macro-more"

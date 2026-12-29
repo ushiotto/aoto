@@ -1,22 +1,22 @@
-import type { MacroWork } from "../hooks/useMacroWork";
-import type { ChainHost } from "../logic/host";
-import { targetRows, type MacroView } from "../logic/macros";
+import type { ComponentProps } from "react";
+import { useHeir } from "../hooks/useHeir";
+import { partMark } from "../logic/lfo";
+import { addTargetRefusal } from "../logic/macroTargets";
+import { MacroPicker, PICK_PART } from "./MacroPicker";
+import { MacroTargets } from "./MacroTargets";
 import { OpButton } from "./OpButton";
 import { EditInput } from "./TextFields";
 
-interface Props {
-  host: ChainHost;
-  shown: MacroView;
-  work: MacroWork;
-}
+const NAME_PART = "name";
 
-/** マクロ 1 つの設定: 名前、消すボタン、回す先の一覧 (範囲と、外すボタン)。 */
-export function MacroDrawer({ host, shown, work }: Props) {
+/** マクロ 1 つの設定: 名前、消すボタン、先を足す段、回す先の一覧。 */
+export function MacroDrawer({ host, rack, shown, work, run }: ComponentProps<typeof MacroPicker>) {
   const { macro, caption, label } = shown;
-  const rows = targetRows(host, macro);
+  // Map を始める・終えるとボタンが入れ替わり、先が上限まで来ると足す段が押せなくなる: フォーカスは、その代わりのものへ。
+  const heir = useHeir<HTMLDivElement>(addTargetRefusal(macro) === null ? [PICK_PART, NAME_PART] : [NAME_PART]);
   return (
-    <div className="macro-drawer">
-      <div className="macro-line">
+    <div {...heir} className="macro-drawer">
+      <div className="macro-line" {...partMark(NAME_PART)}>
         {work.naming ? (
           <EditInput
             className="chain-name-input"
@@ -50,29 +50,8 @@ export function MacroDrawer({ host, shown, work }: Props) {
           ×
         </OpButton>
       </div>
-      {rows.length === 0 && <p className="macro-empty">回す先は、まだない</p>}
-      {rows.length > 0 && (
-        <ul className="macro-targets" aria-label={`${label} の先`}>
-          {rows.map(({ key, target, name, range }) => (
-            <li key={key} className="macro-line">
-              <span className="macro-target fit" title={name}>
-                {name}
-              </span>
-              <span className="dim">{range}</span>
-              <OpButton
-                operation="macro_unmap"
-                aria-label={`${label} から ${name} を外す`}
-                title="先を外す。値は、いまのまま (Undo で戻せる)"
-                onClick={() => {
-                  work.unmap(macro, target);
-                }}
-              >
-                ×
-              </OpButton>
-            </li>
-          ))}
-        </ul>
-      )}
+      <MacroPicker host={host} rack={rack} shown={shown} work={work} run={run} />
+      {macro.targets.length > 0 && <MacroTargets host={host} shown={shown} work={work} run={run} />}
     </div>
   );
 }

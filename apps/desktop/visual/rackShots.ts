@@ -48,9 +48,20 @@ export const RACK_SHOTS: Shot[] = [
   },
   {
     name: "chain-rack-macros",
-    shows: "ラックの下に、マクロが 3 つ。はじめのものの設定を開いて、名前と、回す先 3 つの範囲が見える",
+    shows:
+      "ラックの下に、マクロが 3 つ。はじめのものの設定を開いて、名前と、回す先 3 つの範囲と、ずれている先の印が見える",
     script: "chain_rack_macros",
     chain: { track: "Kick", device: "1 Source", folded: true, press: "Kick ラック 1 マクロ 1 Push の設定" },
+  },
+  {
+    name: "chain-rack-macros-mapping",
+    shows: "マクロの先を、つまみを押して選んでいるところ: 選べるつまみに印。もう回しているつまみに、マクロの名前",
+    script: "chain_rack_macros",
+    chain: {
+      track: "Kick",
+      device: "3 Drive",
+      press: ["Kick ラック 1 マクロ 1 Push の設定", "Kick ラック 1 マクロ 1 Push の先を、つまみを押して選ぶ"],
+    },
   },
   {
     name: "chain-rack-macros-full",

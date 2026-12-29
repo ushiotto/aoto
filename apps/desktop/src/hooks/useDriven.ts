@@ -15,14 +15,23 @@ export const Swung = createContext<{ view: View | null; swings: ReadonlyMap<stri
   swings: new Map(),
 });
 
+/** マクロが回しているつまみと、そのマクロの名前 (src/logic/macroMarks.ts)。 */
+export const Turned = createContext<ReadonlyMap<string, string>>(new Map());
+
 /** 部品 `map` の値を、いまエンベロープが動かしているか、手が上書きしているか、LFO が揺らしているなら、その印: 部品の class と、ツールチップや読み上げに足す文。 */
 export function useDriven(map: ScreenTarget | undefined) {
   const names = useContext(Driven);
   const { swings } = useContext(Swung);
+  const turned = useContext(Turned);
   const name = map && targetText(map);
   const swing = name === undefined ? undefined : swings.get(name);
+  const macro = name === undefined ? undefined : turned.get(name);
+  const mark = markOf(name === undefined ? undefined : names.get(name), swing && swingText(swing));
   return {
-    ...markOf(name === undefined ? undefined : names.get(name), swing && swingText(swing)),
+    ...mark,
+    say: (text: string) => mark.say(macro === undefined ? text : `${text}。マクロ ${macro} が回す`),
+    /** 回しているマクロの名前。なければ undefined。 */
+    macro,
     /** LFO が揺らしていれば、そのこと (つまみの上に、帯を描く)。 */
     swing,
     /** LFO の先を選んでいるあいだ、選べる部品に付ける class。 */

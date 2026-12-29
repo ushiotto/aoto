@@ -127,7 +127,7 @@ export interface Arranged {
   /** ラックは、どれもたたむ。 */
   folded?: true;
   /** そのあと、押すボタン。 */
-  press?: string;
+  press?: string | string[];
   /** そのあと、掴んだままにするデバイス。 */
   holds?: HeldDevice;
 }
