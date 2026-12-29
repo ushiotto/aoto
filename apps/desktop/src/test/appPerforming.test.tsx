@@ -35,7 +35,7 @@ async function performing(change = rolling()) {
 test("pressing starts, pressing again before the song moves ends the wait, and the focus stays on the button", async () => {
   serve(view({ project: STAGE }));
   const user = await renderApp();
-  answering({ song_recording: { turn: 1, clips: 0 } });
+  answering({ song_recording: { turn: 1, clips: 0, knobs: 0 } });
   await user.click(button("曲に録る"));
   expect(await screen.findByText("再生すると録りはじめます")).toBeDefined();
   expect(button("曲に録る").getAttribute("aria-pressed")).toBe("true");
@@ -133,7 +133,7 @@ test("nothing stays behind after the end, however it ended, and a late change do
   tellPerformed(2, tracks);
   expect(spans()).toEqual([]);
   // 次の演奏は、待っているあいだも、前のものを出さない。
-  performingBecomes({ turn: 2, clips: 0 });
+  performingBecomes({ turn: 2, clips: 0, knobs: 0 });
   performingBecomes(live({ turn: 2 }));
   expect(spans()).toEqual([]);
 });

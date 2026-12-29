@@ -1845,7 +1845,7 @@ impl Change {
     /// 前と後が、保存したバイトまで同じか。当てても当てなくても、同じ状態になる: 段から外してよい。
     ///
     /// `==` は、小数をビットまで見る (`SameBits`)。素の小数と [`ParamValue`] だけは、ここで `same_bits` を呼ぶ。
-    fn changes_nothing(&self) -> bool {
+    pub(crate) fn changes_nothing(&self) -> bool {
         match self {
             Self::Tempo { before, after } | Self::ClipLength { before, after, .. } => {
                 before.same_bits(after)
@@ -2738,11 +2738,13 @@ pub(crate) enum Dial {
 
 impl Dial {
     /// `target` の、つまみの値。
-    pub(crate) const fn value_of(track: TrackId, target: Automated) -> Self {
-        match target {
-            Automated::DeviceParam { device, param } => Self::Param(device, param),
-            Automated::TrackMix { param } => Self::Strip(track, param),
-            Automated::SendLevel { to } => Self::Send(track, to),
+    pub(crate) const fn value_of(host: Host<TrackId>, target: Automated) -> Self {
+        match (host, target) {
+            (_, Automated::DeviceParam { device, param }) => Self::Param(device, param),
+            (Host::Track(track), Automated::TrackMix { param }) => Self::Strip(track, param),
+            (Host::Track(track), Automated::SendLevel { to }) => Self::Send(track, to),
+            // マスターのつまみは、音量だけ。
+            (Host::Master, _) => Self::Master,
         }
     }
 }

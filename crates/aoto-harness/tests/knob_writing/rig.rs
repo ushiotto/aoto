@@ -8,8 +8,10 @@ pub use aoto_app::{
 };
 pub use aoto_core::{
     Automated, ClipId, Command, EnvelopeTarget, Generation, MidiMessage, MixParam, ParamValue,
-    PointShape, Project, Ref, Runtime, Session,
+    PointShape, Project, Ref, Runtime, Session, TakeEnd,
 };
+pub use aoto_engine::marks::{Marked, PlayedMark};
+pub use aoto_engine::record::AskedAt;
 pub use aoto_engine::{Engine, Play};
 pub use aoto_ipc::{
     AudioRefusal, AudioReport, Expected, HandGrip, HandMove, Heard, Request, View,
@@ -37,6 +39,8 @@ pub struct Stage {
     pub stalled: u64,
     /// 音声の流れがあるか。
     pub open: bool,
+    /// まだ読まれていない、演奏の印。
+    pub marks: Vec<PlayedMark>,
 }
 
 impl Stage {
@@ -80,6 +84,39 @@ impl Sound for Deck {
                 aoto_core::LaunchReport::default()
             },
         })
+    }
+
+    fn start_performance(&mut self, document: &Document) -> Result<(), AudioRefusal> {
+        let transport = document.session().runtime().transport();
+        let mut stage = self.0.lock().expect("stage");
+        stage.marks.clear();
+        stage.engine.mark_played(AskedAt {
+            document: document.generation(),
+            starts: transport.starts(),
+            seeks: transport.seeks(),
+            stops: transport.stops(),
+        });
+        Ok(())
+    }
+
+    /// 終わりの印は、流れが最後に書いた位置に付く。
+    fn end_performance(&mut self, why: TakeEnd) -> Vec<PlayedMark> {
+        let mut stage = self.0.lock().expect("stage");
+        let mut left = std::mem::take(&mut stage.marks);
+        let ended = |own: &PlayedMark| matches!(own.what, Marked::Ended(_));
+        let at = stage.engine.resume_point();
+        if let Some(at) = at.filter(|_| !left.iter().any(ended)) {
+            left.push(PlayedMark {
+                frame: aoto_core::SampleFrame::ZERO,
+                beat: at.position.beats(),
+                what: Marked::Ended(why),
+            });
+        }
+        left
+    }
+
+    fn performed(&mut self) -> Vec<PlayedMark> {
+        std::mem::take(&mut self.0.lock().expect("stage").marks)
     }
 
     fn launches(&self, document: &Document) -> Acknowledged {
@@ -180,6 +217,7 @@ impl Rig {
             skew: 0,
             stalled: 0,
             open: true,
+            marks: Vec::new(),
         })));
         Self {
             app: App::with_sound(session, deck.clone()),
@@ -207,6 +245,8 @@ impl Rig {
         stage
             .engine
             .render_project(*generation, project, runtime, &mut stage.out[from..]);
+        let marks = stage.engine.played_marks().to_vec();
+        stage.marks.extend(marks);
         stage.frames += BLOCK;
         stage.late = 0;
     }
@@ -245,6 +285,7 @@ impl Rig {
         for turn in 0..ms / BLOCK_MS {
             self.block();
             if turn % 5 == 4 {
+                told.extend(self.app.tend_performance());
                 told.extend(self.app.tend_writing());
             }
         }

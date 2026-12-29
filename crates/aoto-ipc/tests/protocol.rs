@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Command, GapReason, MappingId, MidiMessage, Session, SongPosition, TakeEnd, TakeGap,
-    TakeSummary, TakeTurn,
+    Automated, Command, GapReason, Host, MappingId, MidiMessage, MixParam, Session, SongPosition,
+    TakeEnd, TakeGap, TakeSummary, TakeTurn,
 };
 use aoto_ipc::{
     default_socket_name, default_socket_path, Answer, AssetAnswer, AssetDepth, AssetFile,
@@ -23,15 +23,16 @@ use aoto_ipc::{
     BounceOrder, BounceReport, BounceWhat, BufferChoice, BufferRange, ChannelPair, DeviceChoice,
     DocumentId, EditCount, Envelope, Expected, ExportClip, ExportFormat, ExportOrder, ExportReport,
     ExportTail, ExportWhat, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello,
-    ImportTarget, Job, JobId, JobKind, JobState, LeftAsset, LeftBehind, LeftSound, MidiInputs,
-    MidiPort, MidiPortState, MidiStatus, PresetDone, PresetEntry, PresetHost, PresetMisfit,
-    PresetReport, PresetSeen, PresetState, Preview, PreviewChange, PreviewMeter, PreviewSettings,
-    PreviewSound, PreviewState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording,
-    Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef,
-    SongRecorded, SongRecording, SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder,
-    SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery,
-    SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport, StemSilence, StemsReport,
-    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    ImportTarget, Job, JobId, JobKind, JobState, KnobLeftOut, KnobLeftOutReason, LeftAsset,
+    LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
+    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
+    PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
+    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
+    Response, ResultOf, SampleState, SampleStatus, SlotRef, SongRecorded, SongRecording,
+    SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex,
+    SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen,
+    SoundShape, SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake,
+    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -379,6 +380,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
             turn: 0,
             began: Some(0.0),
             clips: 0,
+            knobs: 0,
         }),
         song_recorded: full.then(|| {
             Box::new(SongRecorded {
@@ -390,6 +392,15 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 placed: 0,
                 from_copies: 0,
                 left_out: 0,
+                knobs: 0,
+                knobs_left_out: vec![KnobLeftOut {
+                    track: Host::Master,
+                    target: Automated::TrackMix {
+                        param: MixParam::Pan,
+                    },
+                    reason: KnobLeftOutReason::ClipLine,
+                    message: String::new(),
+                }],
                 changed: false,
                 revision: aoto_core::Revision::default(),
                 problem: Some(String::new()),

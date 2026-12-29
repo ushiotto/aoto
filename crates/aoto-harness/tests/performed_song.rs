@@ -117,7 +117,7 @@ fn perform(steps: &[(usize, Command)], frames: usize) -> (Vec<f32>, Session) {
     let performed = performance.performed(session.project());
     if !performed.is_empty() {
         // 曲が空のトラックを止めただけなら、変えるものがない。
-        match session.perform(&performed) {
+        match session.perform(&performed, &[]) {
             Ok(_) | Err(CommandError::EmptyBatch) => {}
             Err(error) => panic!("perform: {error}"),
         }
