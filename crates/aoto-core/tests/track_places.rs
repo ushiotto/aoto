@@ -428,3 +428,84 @@ proptest! {
         prop_assert_eq!(session.project(), &last);
     }
 }
+
+/// 写しで上限を超えるなら、まるごと断る。ちょうど上限までは、写せる。
+#[test]
+fn a_copy_fills_every_limit_and_never_passes_it() {
+    let eight = |kind: &str| -> Vec<Value> {
+        let add = json!({"type": "device_insert", "track": 1, "position": 6, "kind": kind});
+        vec![add; 8]
+    };
+    let mut keyed = vec![json!({"type": "track_add", "name": "key"})];
+    keyed.extend(eight("compressor"));
+    keyed.extend((6..14).map(
+        |device| json!({"type": "device_set_key", "track": 1, "device": device, "source": 2}),
+    ));
+    let mut laid = vec![
+        json!({"type": "scene_add", "name": "A"}),
+        json!({"type": "clip_set", "track": 1, "scene": 1, "name": "a"}),
+    ];
+    laid.extend((0..128).map(|at| {
+        json!({"type": "arrange_add", "track": 1, "scene": 1, "start": f64::from(at), "length": 1.0})
+    }));
+    let cases = [
+        ("at most 64 tracks", "track_add", vec![], 64 - 1),
+        ("TooManyReturns", "return_add", vec![], 12 - 1),
+        ("TooManyHistories", "track_add", eight("delay"), 96 / 8 - 1),
+        ("TooManyKeys", "track_add", keyed, 128 / 8 - 1),
+        (
+            "at most 4096 placements",
+            "track_add",
+            laid,
+            4_096 / 128 - 1,
+        ),
+    ];
+    // `name` は、断るわけの中の言葉。
+    for (name, add, more, copies) in cases {
+        let mut session = Session::default();
+        run(&mut session, vec![json!({"type": add, "name": "own"})]);
+        run(&mut session, more);
+        for at in 0..copies {
+            let done = session.dispatch(&duplicate(1));
+            done.unwrap_or_else(|error| panic!("{name}, copy {at}: {error}"));
+        }
+        let (before, depth) = (session.project().clone(), session.undo_depth());
+        let refused = session.dispatch(&duplicate(1));
+        let why = format!("{refused:?}");
+        assert!(
+            why.starts_with("Err(") && why.contains(name),
+            "{name}: {why}"
+        );
+        assert_eq!(session.project(), &before, "{name}");
+        assert_eq!(session.undo_depth(), depth, "{name}");
+        before.validate().expect("valid");
+    }
+}
+
+/// 中身の途中で上限に届くグループも、まるごと断り、入れかけたものを残さない。
+#[test]
+fn a_group_that_does_not_fit_whole_leaves_nothing() {
+    let mut session = stage();
+    while session.project().tracks.len() < 62 {
+        run(
+            &mut session,
+            vec![json!({"type": "track_add", "name": "more"})],
+        );
+    }
+    let (before, depth) = (session.project().clone(), session.undo_depth());
+    let refused = format!("{:?}", session.dispatch(&duplicate(3)));
+    assert!(refused.contains("at most 64 tracks"), "{refused}");
+    assert_eq!(session.project(), &before);
+    assert_eq!(session.undo_depth(), depth);
+    // 断ったあとも、ID の続きは変わらない。
+    run(
+        &mut session,
+        vec![json!({"type": "track_remove", "track": 62})],
+    );
+    run(
+        &mut session,
+        vec![json!({"type": "track_remove", "track": 61})],
+    );
+    session.dispatch(&duplicate(3)).expect("four fit");
+    assert_eq!(session.project().tracks.len(), 64);
+}

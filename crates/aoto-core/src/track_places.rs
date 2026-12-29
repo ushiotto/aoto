@@ -13,17 +13,14 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::command::CommandError;
-use crate::devices::{ChainError, DeviceSettings, MAX_HISTORY_DEVICES};
+use crate::devices::DeviceSettings;
 use crate::difference::relies_on;
-use crate::dynamics::MAX_KEYED_DEVICES;
 use crate::envelope::{order, Automated, Envelope};
 use crate::history::{broken, Change};
 use crate::ids::{IdAllocator, Raw, TrackId, TrackRef};
 use crate::macros::MacroTarget;
 use crate::mixer::{Monitor, Strip};
-use crate::project::{check_track_count, Clip, Project, Track};
-use crate::routing::{RoutingError, TrackRole, MAX_RETURNS};
-use crate::song::check_placement_count;
+use crate::project::{Clip, Project, Track};
 
 /// もとの ID から、写しの ID への表。
 #[derive(Default)]
@@ -259,6 +256,8 @@ impl Project {
     }
 
     /// トラックを、グループなら中身ごと、いちばんうしろのもののすぐうしろへ複製する変更。
+    ///
+    /// 数の上限は、ここでは見ない: 1 本ずつ入れるとき (`Change::TrackAdded`) に見て、超えたら、入れたぶんを戻して断る。
     pub(crate) fn duplicate_track(
         &self,
         track: TrackRef,
@@ -267,7 +266,6 @@ impl Project {
         let block = self.block(track)?;
         let below = block.last().map_or(0, |last| last + 1);
         let own = || block.iter().filter_map(|at| self.tracks.get(*at));
-        self.check_room_for(own)?;
         let mut twins = Twins::default();
         for track in own() {
             twins.bear(track, ids)?;
@@ -290,33 +288,5 @@ impl Project {
             here.insert(ready.id);
         }
         Ok(changes)
-    }
-
-    /// `copied` と同じものが、もう 1 組入るか。中身の数 (`MAX_PARTS`) は、`Session` が見る。
-    fn check_room_for<'a, I: Iterator<Item = &'a Track>>(
-        &self,
-        copied: impl Fn() -> I,
-    ) -> Result<(), CommandError> {
-        let returns = |own: &&Track| own.role == TrackRole::Return;
-        let more = copied().filter(returns).count();
-        if more > 0 && self.tracks.iter().filter(returns).count() + more > MAX_RETURNS {
-            return Err(RoutingError::TooManyReturns.into());
-        }
-        check_track_count(self.tracks.len() + copied().count())?;
-        let placements: usize = copied().map(|own| own.song.len()).sum();
-        check_placement_count(self.placements() + placements)?;
-        let devices = || copied().flat_map(|own| &own.devices);
-        let all = || self.chains().flat_map(|(_, chain)| chain);
-        let kept = devices().filter(|own| own.kind().keeps_history()).count();
-        let held = all().filter(|own| own.kind().keeps_history()).count();
-        if kept > 0 && held + kept > MAX_HISTORY_DEVICES {
-            return Err(ChainError::TooManyHistories.into());
-        }
-        let keyed = devices().filter(|own| own.settings.key().is_some()).count();
-        let held = all().filter(|own| own.settings.key().is_some()).count();
-        if keyed > 0 && held + keyed > MAX_KEYED_DEVICES {
-            return Err(RoutingError::TooManyKeys.into());
-        }
-        Ok(())
     }
 }
