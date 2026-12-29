@@ -471,10 +471,8 @@ fn a_macro_and_its_target_turned_by_two_controls_are_written_as_heard() {
     assert!(lasts.iter().all(|count| *count > 50), "{lasts:?}");
 }
 
-/// 2 つに分けた依頼の、2 つめが断られたら (ここでは、revision を使い切って)、1 つめはそのまま残り、わけが返る。
-#[test]
-fn a_refused_second_request_leaves_the_first_and_says_why() {
-    let rig = two_controls();
+/// `rig` と同じプロジェクトで、書きながら鳴らしていて、編集があと 1 つしかできないところ。
+fn nearly_out_of_revisions(rig: &Rig) -> Rig {
     let session = rig.app.document().session();
     let mut file = serde_json::to_value(session).expect("json");
     file["revision"] = (aoto_core::MAX_COUNTER - 1).into();
@@ -485,6 +483,13 @@ fn a_refused_second_request_leaves_the_first_and_says_why() {
         scene: 1.into(),
     });
     rig.play(20);
+    rig
+}
+
+/// 2 つに分けた依頼の、2 つめが断られたら (ここでは、revision を使い切って)、1 つめはそのまま残り、わけが返る。
+#[test]
+fn a_refused_second_request_leaves_the_first_and_says_why() {
+    let mut rig = nearly_out_of_revisions(&two_controls());
     let mut midi = Midi::default();
     catch_both(&mut midi, &mut rig);
     midi.turn(&mut rig, 21, 64);
@@ -501,4 +506,88 @@ fn a_refused_second_request_leaves_the_first_and_says_why() {
         [24.0, 8_000.0].map(ParamValue::Number),
         "マクロの動きは残る"
     );
+}
+
+/// 通った依頼ごとに、コマンドの種類と、手の動きの時刻 (`from` から、ミリ秒)。
+fn told(ran: &Ran, from: u64) -> Vec<(Vec<&'static str>, Vec<u64>)> {
+    let name = |own: &Command| match own {
+        Command::MacroSet { .. } => "macro",
+        Command::DeviceSetParam { .. } => "target",
+        other => panic!("{other:?}"),
+    };
+    let touch = |(_, request): &(_, Request)| match request {
+        Request::Touch {
+            commands, moves, ..
+        } => (
+            commands.iter().map(name).collect(),
+            moves.iter().map(|own| own.at - from).collect(),
+        ),
+        other => panic!("{other:?}"),
+    };
+    ran.done.iter().map(touch).collect()
+}
+
+/// 分けた依頼は、いま動いたものだけを、動いた順に言う。前の依頼が書いたところより前の動きは、もう 1 度は言わない。
+#[test]
+fn split_requests_tell_only_what_moved_and_each_moment_once() {
+    let mut rig = two_controls();
+    let mut midi = Midi::default();
+    catch_both(&mut midi, &mut rig);
+    midi.apply(&mut rig);
+    let from = rig.now();
+    for (controller, value) in [(20, 100), (21, 30), (20, 90), (21, 40)] {
+        rig.play(10);
+        midi.turn(&mut rig, controller, value);
+    }
+    let ran = midi.run(&mut rig);
+    assert_eq!(
+        told(&ran, from),
+        [(vec!["macro"], vec![10, 30]), (vec!["target"], vec![40])]
+    );
+    // 片方だけが動いたら、もう片方のことは言わない。
+    for (controller, value, name) in [(20, 80, "macro"), (21, 50, "target")] {
+        rig.play(10);
+        let at = rig.now() - from;
+        midi.turn(&mut rig, controller, value);
+        let ran = midi.run(&mut rig);
+        assert_eq!(told(&ran, from), [(vec![name], vec![at])]);
+    }
+}
+
+/// 3 つに分けた依頼の 2 つめが断られたら、3 つめは送らない。
+#[test]
+fn nothing_follows_a_refused_request() {
+    let mut rig = two_controls();
+    let track = Host::Track(1.into());
+    rig.run(Command::MacroAdd {
+        track,
+        rack: 1.into(),
+        name: None,
+    });
+    rig.run(Command::MacroMap {
+        track,
+        r#macro: "1.2".parse().expect("macro"),
+        device: 4.into(),
+        param: ParamId::Resonance,
+        from: None,
+        to: None,
+    });
+    for (source, target) in [
+        ("1/cc/22", "macro/1/1.2"),
+        ("1/cc/23", "device_param/1/4/resonance"),
+    ] {
+        rig.run(Command::MappingAdd {
+            source: source.parse().expect("source"),
+            target: target.parse().expect("target"),
+        });
+    }
+    let mut rig = nearly_out_of_revisions(&rig);
+    let mut midi = Midi::default();
+    for controller in 20..24 {
+        midi.turn(&mut rig, controller, 0);
+        midi.turn(&mut rig, controller, 127);
+        midi.turn(&mut rig, controller, 64);
+    }
+    let ran = midi.run(&mut rig);
+    assert_eq!((ran.done.len(), ran.failed.len()), (1, 1));
 }

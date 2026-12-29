@@ -2751,7 +2751,7 @@ impl Project {
                 track,
                 placement,
                 beats,
-            } => self.arrange_offset(*track, *placement, beats_in_the_song(*beats)?),
+            } => self.arrange_offset(*track, *placement, beats_in_the_song(*beats)?, ids),
             Command::ArrangeScene {
                 scene,
                 start,

@@ -32,7 +32,7 @@
 //! (Undo 1 回で、動かす前に戻る)。
 //!
 //! - 直前の段も今回の編集も、変更が **ちょうど 1 つ** で、どちらも値の書き換え
-//!   (テンポ、トラックの名前、デバイスのパラメータ、バイパス、ストリップとマスターの値、出力の先、センドの値、クリップの長さ、ノートの値)。
+//!   (テンポ、トラックの名前、デバイスのパラメータ、バイパス、ストリップとマスターの値、出力の先、センドの値、クリップの長さ、ノートの値、曲の配置の場所)。
 //! - 2 つの変更の宛先 (どのトラック・デバイス・クリップ・ノートか) が同じ。
 //! - 2 つの変更が書き換えた **パラメータが同じ**。デバイスのパラメータは、変更そのものが名前
 //!   ([`crate::ParamId`]) を持つ: 同じデバイスでも Cutoff と Resonance は別。ノートは位置 (高さ・開始) と長さと強さが別
@@ -87,7 +87,9 @@ use crate::project::{
 };
 use crate::racks::{self, check_racks, Rack, RackChain};
 use crate::routing::{TrackRole, TrackSend};
-use crate::song::{check_placement_count, check_song, put_song, ClipAt, Placement};
+use crate::song::{
+    check_placement_count, check_song, move_in_song, put_song, ClipAt, Moved, Placement,
+};
 use crate::transport::TransportSettings;
 
 /// 履歴 (Undo と Redo を合わせたもの) の大きさの上限 (バイト)。[`History::bytes`] で数える。
@@ -288,6 +290,11 @@ pub(crate) enum Change {
         track_id: TrackId,
         removed: Vec<Placement>,
         added: Vec<Placement>,
+    },
+    /// 曲の配置の場所の書き換え。中身は変わらないので、入れない。いくつあっても、どれも外してから置く: 入れ替わるものどうしも、
+    /// 途中で重ならない。
+    SongMoved {
+        moved: Vec<Moved>,
     },
     /// クリップの長さ。短くするときは、はみ出すノートを先に `NoteRemoved` で消しておく。
     ClipLength {
@@ -977,7 +984,8 @@ impl Change {
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
-            | Self::Song { .. } => true,
+            | Self::Song { .. }
+            | Self::SongMoved { .. } => true,
             Self::Tempo { .. }
             | Self::Transport { .. }
             | Self::Launch { .. }
@@ -1515,6 +1523,13 @@ impl Change {
                 let (from, to) = direction.pick(removed, added);
                 put_song(project, *track_id, from, to)
             }
+            (Self::SongMoved { moved }, _) => {
+                let moves = moved.iter().map(|own| {
+                    let (from, to) = direction.pick(&own.before, &own.after);
+                    (own.clip_id, *from, *to)
+                });
+                move_in_song(project, &moves.collect::<Vec<_>>())
+            }
             (
                 Self::ClipLength {
                     track,
@@ -1715,6 +1730,9 @@ impl Change {
                         | bit(*velocity != after.velocity, 2),
                 )
             }
+            Self::SongMoved { moved } => {
+                Some(bit(moved.iter().any(|own| own.before != own.after), 0))
+            }
             Self::AssetAdded { .. }
             | Self::AssetRemoved { .. }
             | Self::AssetReplaced { .. }
@@ -1744,6 +1762,22 @@ impl Change {
             return None;
         }
         match (self, next) {
+            // 同じものを、続けて動かした。
+            (Self::SongMoved { moved: mine }, Self::SongMoved { moved: theirs })
+                if mine.len() == theirs.len() =>
+            {
+                let pairs = mine.iter().zip(theirs);
+                let moved = pairs.map(|(own, next)| {
+                    let goes_on = own.clip_id == next.clip_id && own.after == next.before;
+                    goes_on.then_some(Moved {
+                        after: next.after,
+                        ..*own
+                    })
+                });
+                Some(Self::SongMoved {
+                    moved: moved.collect::<Option<_>>()?,
+                })
+            }
             (
                 Self::Tempo { before, after },
                 Self::Tempo {
@@ -2172,6 +2206,7 @@ impl Change {
             Self::AssetReplaced { before, after, .. } => {
                 2 * size_of::<AssetSource>() + before.name.len() + after.name.len()
             }
+            Self::SongMoved { moved } => size_of_val(moved.as_slice()),
             Self::Song { removed, added, .. } => {
                 removed.iter().chain(added).map(placement_bytes).sum()
             }
@@ -2226,6 +2261,7 @@ impl Change {
             | Self::SceneRemoved { .. }
             | Self::Slot { .. }
             | Self::Song { .. }
+            | Self::SongMoved { .. }
             | Self::ClipLength { .. }
             | Self::ClipLaunch { .. }
             | Self::ClipAudio { .. }
@@ -3074,6 +3110,8 @@ impl Ids {
             | Change::Launch { .. }
             | Change::ClipLaunch { .. }
             | Change::TrackName { .. }
+            // 曲のクリップは、入っているトラックが変わってよい ([`Kind::can_change_parent`])。
+            | Change::SongMoved { .. }
             | Change::DeviceMoved { .. }
             | Change::DeviceBypass { .. }
             | Change::Param { .. }

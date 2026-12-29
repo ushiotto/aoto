@@ -20,6 +20,8 @@
 //! 分けた左右に、同じ値が入る。**「同じ組のもの」という意味ではない**: 真ん中を上書きされて離れた 2 つも、そのあと別々に動かした 2 つも、
 //! 同じ株を持つ。音をつないでよいのは、株と中身が同じで、**すき間なく接していて、位相が続いている** (`start - offset` が同じ) ものだけ。
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::command::CommandError;
@@ -143,6 +145,23 @@ fn check_range(start: Beats, end: Beats) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// 位置と長さと `offset` が、範囲に収まっているか。
+fn check_times((start, end): Span, offset: Beats) -> Result<(), CommandError> {
+    check_range(start, end)?;
+    if offset > Beats::whole(MAX_OFFSET_BEATS) {
+        return Err(CommandError::InvalidValue(format!(
+            "a placement can start at most {MAX_OFFSET_BEATS} beats into its clip"
+        )));
+    }
+    Ok(())
+}
+
+impl SongPlace {
+    pub(crate) fn check_times(&self) -> Result<(), CommandError> {
+        check_times((self.start, self.end), self.offset)
+    }
+}
+
 impl Placement {
     /// 長さ。
     #[must_use]
@@ -152,30 +171,37 @@ impl Placement {
 
     /// 始まりを `start` に動かしたもの。中身は、曲の上で動かない。左へ延ばして `offset` が足りなければ、足りるまで周を足す。
     fn starting_at(&self, start: Beats) -> Self {
-        let offset = match self.start.checked_sub(start) {
+        Self {
+            start,
+            offset: self.offset_from(start),
+            ..self.clone()
+        }
+    }
+
+    /// 始まりを `start` に動かしたときの `offset` ([`starting_at`](Self::starting_at))。
+    fn offset_from(&self, start: Beats) -> Beats {
+        match self.start.checked_sub(start) {
             None => self.offset.saturating_add(between(self.start, start)),
             Some(more) => self.offset.checked_sub(more).unwrap_or_else(|| {
                 let short = between(self.offset, more).ticks();
                 let period = self.clip.period().ticks();
                 Beats::from_ticks(short.div_ceil(period).saturating_mul(period) - short)
             }),
-        };
-        Self {
-            start,
-            offset,
-            ..self.clone()
         }
     }
 
-    /// 位置と長さと `offset` が、範囲に収まっているか。
     fn check_times(&self) -> Result<(), CommandError> {
-        check_range(self.start, self.end)?;
-        if self.offset > Beats::whole(MAX_OFFSET_BEATS) {
-            return Err(CommandError::InvalidValue(format!(
-                "a placement can start at most {MAX_OFFSET_BEATS} beats into its clip"
-            )));
+        check_times((self.start, self.end), self.offset)
+    }
+
+    /// 曲の中の場所。`track_id` は、この配置のあるトラック。
+    pub(crate) const fn place(&self, track_id: TrackId) -> SongPlace {
+        SongPlace {
+            track_id,
+            start: self.start,
+            end: self.end,
+            offset: self.offset,
         }
-        Ok(())
     }
 
     /// この 1 つが、`track` に置けるものか (ほかの配置との重なりと、アセットがあるかは見ない)。
@@ -183,6 +209,11 @@ impl Placement {
         let text = |error: CommandError| error.to_string();
         self.check_times().map_err(text)?;
         check_clip(&self.clip).map_err(text)?;
+        self.check_on(track)
+    }
+
+    /// クリップが、`track` に置けるものか。クリップの中身そのものは見ない。
+    fn check_on(&self, track: &Track) -> Result<(), String> {
         if !track.role.holds(&self.clip.content) {
             return Err(format!("this kind of clip cannot be on a {}", track.role));
         }
@@ -203,15 +234,19 @@ impl Placement {
 pub(crate) fn check_order<'a>(
     song: impl Iterator<Item = &'a Placement>,
 ) -> Result<(), (usize, String)> {
-    let mut end = Beats::ZERO;
-    for (number, own) in (1..).zip(song) {
-        if own.start < end {
+    check_spans(song.map(|own| (own.start, own.end)))
+}
+
+fn check_spans(spans: impl Iterator<Item = Span>) -> Result<(), (usize, String)> {
+    let mut last = Beats::ZERO;
+    for (number, (start, end)) in (1..).zip(spans) {
+        if start < last {
             return Err((
                 number,
                 "it starts before the placement in front of it ends".to_owned(),
             ));
         }
-        end = own.end;
+        last = end;
     }
     Ok(())
 }
@@ -276,6 +311,104 @@ pub(crate) fn put_song(
         .retain(|own| gone.next_if_eq(&own.start).is_none());
     track.song.extend_from_slice(to);
     track.song.sort_by_key(|own| own.start);
+    Ok(())
+}
+
+/// 曲の中の、配置 1 つの場所: 動かす・端を切る・`offset` を替えると変わるもの。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SongPlace {
+    pub(crate) track_id: TrackId,
+    #[serde(with = "in_beats")]
+    pub(crate) start: Beats,
+    #[serde(with = "in_beats")]
+    pub(crate) end: Beats,
+    #[serde(with = "in_beats")]
+    pub(crate) offset: Beats,
+}
+
+/// 中身はそのままで、場所の変わった配置。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Moved {
+    pub(crate) clip_id: ClipId,
+    pub(crate) before: SongPlace,
+    pub(crate) after: SongPlace,
+}
+
+/// 曲の配置を、いっぺんに動かす: `moves` のクリップを、どれも前の場所から外してから、後の場所に置く。[`Change::SongMoved`] の適用。
+///
+/// 確かめることをすべて済ませてから書き換えるので、断るときは何も変わらない。
+pub(crate) fn move_in_song(
+    project: &mut Project,
+    moves: &[(ClipId, SongPlace, SongPlace)],
+) -> Result<(), CommandError> {
+    let bound: HashMap<ClipId, SongPlace> = moves.iter().map(|(id, _, to)| (*id, *to)).collect();
+    let from: HashMap<ClipId, SongPlace> = moves.iter().map(|(id, at, _)| (*id, *at)).collect();
+    if bound.len() != moves.len() {
+        return Err(broken("one placement moves twice at once".to_owned()));
+    }
+    let mut spans: BTreeMap<TrackId, Vec<Span>> = BTreeMap::new();
+    let mut found = 0;
+    for track in &project.tracks {
+        for own in &track.song {
+            let Some(to) = bound.get(&own.clip.id) else {
+                continue;
+            };
+            if from.get(&own.clip.id) != Some(&own.place(track.id)) {
+                return Err(broken(format!(
+                    "placement {} is not where it was recorded",
+                    own.clip.id
+                )));
+            }
+            found += 1;
+            let there = project.track_of(to.track_id);
+            let there =
+                there.ok_or_else(|| broken(format!("there is no track {}", to.track_id)))?;
+            to.check_times()?;
+            let checked = own.check_on(there);
+            checked.map_err(|problem| broken(format!("track {}: {problem}", to.track_id)))?;
+            let on = spans.entry(to.track_id).or_default();
+            on.push((to.start, to.end));
+        }
+    }
+    if found != moves.len() {
+        return Err(broken("a placement that moves is not there".to_owned()));
+    }
+    for (track_id, mut spans) in spans {
+        let stay = project.track_of(track_id).into_iter();
+        let stay = stay.flat_map(|track| &track.song);
+        let stay = stay.filter(|own| !bound.contains_key(&own.clip.id));
+        spans.extend(stay.map(|own| (own.start, own.end)));
+        spans.sort_unstable();
+        check_spans(spans.into_iter())
+            .map_err(|(number, problem)| broken(format!("placement {number}: {problem}")))?;
+    }
+    let mut out: BTreeMap<TrackId, Vec<Placement>> = BTreeMap::new();
+    for track in &mut project.tracks {
+        if !track
+            .song
+            .iter()
+            .any(|own| bound.contains_key(&own.clip.id))
+        {
+            continue;
+        }
+        for own in std::mem::take(&mut track.song) {
+            match bound.get(&own.clip.id) {
+                None => track.song.push(own),
+                Some(to) => out.entry(to.track_id).or_default().push(Placement {
+                    start: to.start,
+                    end: to.end,
+                    offset: to.offset,
+                    ..own
+                }),
+            }
+        }
+    }
+    for track in &mut project.tracks {
+        if let Some(new) = out.remove(&track.id) {
+            track.song.extend(new);
+            track.song.sort_by_key(|own| own.start);
+        }
+    }
     Ok(())
 }
 
@@ -460,23 +593,71 @@ impl Project {
         Ok((own, found))
     }
 
-    /// `track` の曲に `new` を置く変更。`own` があれば、`new` のもと (動かす・縮める配置) で、`new` に替わる。
+    /// `track` の曲に `new` を置く変更。
     fn laying(
         track: &Track,
-        own: Option<&Placement>,
         new: Placement,
         ids: &mut IdAllocator,
     ) -> Result<Change, CommandError> {
-        let gone = |other: &&Placement| own.is_some_and(|own| own.clip.id == other.clip.id);
-        let stay = track.song.iter().filter(|other| !gone(other));
-        let mut laid = lay(stay, vec![new], ids)?;
-        laid.removed.extend(own.cloned());
-        laid.removed.sort_by_key(|own| own.start);
+        let laid = lay(&track.song, vec![new], ids)?;
         Ok(Change::Song {
             track_id: track.id,
             removed: laid.removed,
             added: laid.added,
         })
+    }
+
+    /// 配置を、いっぺんに別の場所へ動かす変更。どれも先に外すので、動くものどうしは切り合わない。
+    ///
+    /// 動くものの中身は、変更に入らない。入るのは、先にない線 (置いていく) と、下になって切られるものだけ。
+    pub(crate) fn relocated(
+        &self,
+        moves: &[(&Placement, SongPlace, SongPlace)],
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let gone: HashSet<ClipId> = moves.iter().map(|(own, ..)| own.clip.id).collect();
+        let mut holes: BTreeMap<TrackId, Vec<Span>> = BTreeMap::new();
+        let mut changes = Vec::new();
+        for (own, from, to) in moves {
+            to.check_times()?;
+            let on = holes.entry(to.track_id).or_default();
+            on.push((to.start, to.end));
+            let there = self.track_of(to.track_id);
+            let there = there.filter(|_| from.track_id != to.track_id);
+            let left = there.into_iter().flat_map(|track| {
+                let lines = own.clip.envelopes.iter();
+                lines.filter(|line| track.stored(line.target).is_none())
+            });
+            changes.extend(left.map(|line| Change::Envelope {
+                clip_id: own.clip.id,
+                target: line.target,
+                before: Some(line.clone()),
+                after: None,
+            }));
+        }
+        let mut cut = Vec::new();
+        for track in &self.tracks {
+            let Some(mut holes) = holes.remove(&track.id) else {
+                continue;
+            };
+            holes.sort_unstable();
+            let stay = track.song.iter();
+            let stay = stay.filter(|own| !gone.contains(&own.clip.id));
+            let laid = clear(stay, &holes, ids)?;
+            if !laid.removed.is_empty() {
+                cut.push((track.id, laid));
+            }
+        }
+        changes.extend(Laid::changes(cut));
+        let places = moves.iter().map(|(own, before, after)| Moved {
+            clip_id: own.clip.id,
+            before: *before,
+            after: *after,
+        });
+        changes.push(Change::SongMoved {
+            moved: places.collect(),
+        });
+        Ok(changes)
     }
 
     /// 行 `scene` (0 始まり) のクリップすべての写しを、`start` から同じ長さで置く変更。`length` を省くと、いちばん長いクリップの 1 周を、
@@ -542,7 +723,7 @@ impl Project {
                 ids,
             )?
         };
-        Ok(vec![Self::laying(own, None, new, ids)?])
+        Ok(vec![Self::laying(own, new, ids)?])
     }
 
     /// 配置の `offset` を替える変更。
@@ -551,18 +732,11 @@ impl Project {
         track: TrackRef,
         placement: PlacementRef,
         offset: Beats,
+        ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
         let (own, found) = self.placed(track, placement)?;
-        let new = Placement {
-            offset,
-            ..found.clone()
-        };
-        new.check_times()?;
-        Ok(vec![Change::Song {
-            track_id: own.id,
-            removed: vec![found.clone()],
-            added: vec![new],
-        }])
+        let from = found.place(own.id);
+        self.relocated(&[(found, from, SongPlace { offset, ..from })], ids)
     }
 
     /// スロットのクリップ `clip` の写しを、同じトラックの曲の `start` に置く変更。`length` を省くと、クリップ 1 周ぶん。
@@ -574,7 +748,7 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         let length = length.unwrap_or_else(|| clip.period());
         let new = Placement::of(clip, (start, start.saturating_add(length)), ids)?;
-        Ok(vec![Self::laying(track, None, new, ids)?])
+        Ok(vec![Self::laying(track, new, ids)?])
     }
 
     pub(crate) fn arrange_remove(
@@ -617,33 +791,16 @@ impl Project {
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
         let (own, found) = self.placed(track, placement)?;
-        let moved = Placement {
-            start,
-            end: start.saturating_add(found.length()),
-            ..found.clone()
-        };
         let to = to.map_or(Ok(own), |to| {
             self.track_holding(found.clip.content.role(), to)
         })?;
-        if to.id == own.id {
-            let change = Self::laying(own, Some(found), moved, ids)?;
-            return Ok(vec![change]);
-        }
-        let moved = Placement {
-            clip: Clip {
-                envelopes: to.fitting(&found.clip),
-                ..moved.clip
-            },
-            ..moved
+        let new = SongPlace {
+            track_id: to.id,
+            start,
+            end: start.saturating_add(found.length()),
+            offset: found.offset,
         };
-        Ok(vec![
-            Change::Song {
-                track_id: own.id,
-                removed: vec![found.clone()],
-                added: Vec::new(),
-            },
-            Self::laying(to, None, moved, ids)?,
-        ])
+        self.relocated(&[(found, found.place(own.id), new)], ids)
     }
 
     /// 配置の両端を動かす変更。中身は、曲の上で動かない。
@@ -654,11 +811,13 @@ impl Project {
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
         let (own, found) = self.placed(track, placement)?;
-        let new = Placement {
+        let new = SongPlace {
+            start,
             end,
-            ..found.starting_at(start)
+            offset: found.offset_from(start),
+            track_id: own.id,
         };
-        Ok(vec![Self::laying(own, Some(found), new, ids)?])
+        self.relocated(&[(found, found.place(own.id), new)], ids)
     }
 
     /// 配置を `at` で 2 つに分ける変更。

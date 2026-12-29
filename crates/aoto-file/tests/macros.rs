@@ -75,10 +75,10 @@ fn only_the_number_changes(version: u64) {
     assert!(seen > 20, "{seen}");
 }
 
-/// 版 28 はマクロなしで開き、版 29 はマクロを、版 30 はマクロを回した段を、そのまま持つ。
+/// 版 28 はマクロなしで開き、版 29 はマクロを、版 31 はマクロを回した段も、そのまま持つ (版 30 は `tests/song_moved.rs`)。
 #[test]
-fn files_of_versions_28_to_30_only_change_their_number() {
-    (28..=30).for_each(only_the_number_changes);
+fn files_of_versions_28_29_and_31_only_change_their_number() {
+    [28, 29, 31].into_iter().for_each(only_the_number_changes);
 }
 
 #[test]
@@ -357,8 +357,8 @@ fn the_id_of_a_macro_names_one_thing_through_the_history() {
 
 /// マクロを指す割り当てが、いまの表・Undo・Redo のどれか 1 つにだけあっても、版 30 とは名乗れない。先のない割り当ては、断る。
 #[test]
-fn a_mapping_to_a_macro_needs_version_31_and_an_own_macro() {
-    let sample: Value = serde_json::from_str(&fixture("v31-controls.aoto")).expect("json");
+fn a_mapping_to_a_macro_needs_version_32_and_an_own_macro() {
+    let sample: Value = serde_json::from_str(&fixture("v32-controls.aoto")).expect("json");
     let session = opens(&sample).expect("open");
     let count = |file: &Value, part: &str| {
         // 割り当てが 1 つもなければ、項目ごとない。
@@ -374,7 +374,7 @@ fn a_mapping_to_a_macro_needs_version_31_and_an_own_macro() {
         for part in parts {
             assert_eq!(count(&file, part) > 0, part == only, "{part} {only}");
         }
-        file["version"] = 30.into();
+        file["version"] = 31.into();
         let error = opens(&file).expect_err("refused");
         assert!(error.contains("a MIDI mapping turns a macro"), "{error}");
     };

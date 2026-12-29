@@ -1,6 +1,7 @@
-//! 版 30 → 版 31: MIDI の割り当てが、ラックのマクロを指せる (`macro`)。
+//! 版 30 → 版 31: 曲の配置を動かす段が、中身を持たない変更 (`song_moved`) になる。
 //!
-//! いまの状態の形も、ほかの割り当ての形も変わらないので、書き換えるところはない。版 30 にない先が、いまの状態・Undo・Redo のどこかにあれば断る。
+//! 前の版の段 (`song` で、中身ごと外して置く) は、そのまま読めるので、書き換えるところはない。版 30 にない形 (`song_moved`) が、Undo か
+//! Redo にあれば断る。
 
 use serde_json::Value;
 
@@ -12,22 +13,22 @@ pub const STEP: Step = Step {
     run: |_| {},
 };
 
-/// `value` の中に、マクロを指す割り当てがあるか。種類は `type` に書いてあるので、`macro` という名前のトラックには当たらない。
-fn turns_a_macro(value: &Value) -> bool {
+/// `value` の中に、場所だけの変更があるか。
+fn has_moves(value: &Value) -> bool {
     match value {
         Value::Object(fields) => {
-            fields.get("type").and_then(Value::as_str) == Some("macro")
-                || fields.values().any(turns_a_macro)
+            fields.get("type").and_then(Value::as_str) == Some("song_moved")
+                || fields.values().any(has_moves)
         }
-        Value::Array(items) => items.iter().any(turns_a_macro),
+        Value::Array(items) => items.iter().any(has_moves),
         _ => false,
     }
 }
 
 fn check(session: &Value) -> Result<(), Refusal> {
-    if turns_a_macro(session) {
+    if has_moves(session) {
         return Err(Refusal::Shape(
-            "a MIDI mapping turns a macro, which that version cannot do".to_owned(),
+            "a step only moves placements of the song, which that version cannot do".to_owned(),
         ));
     }
     Ok(())
