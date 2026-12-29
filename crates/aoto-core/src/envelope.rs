@@ -487,6 +487,21 @@ pub(crate) fn order(target: Automated) -> (u8, u64, &'static str) {
     }
 }
 
+/// トラック `own` の `clip` を `to` に置くとき、先が `to` になくて持っていけないエンベロープ。
+fn left_by<'a>(
+    own: &'a Track,
+    clip: &'a Clip,
+    to: &'a Track,
+) -> impl Iterator<Item = DroppedEnvelope> + 'a {
+    let gone = clip.envelopes.iter().map(|own| own.target);
+    gone.filter(|target| to.stored(*target).is_none())
+        .map(|target| DroppedEnvelope {
+            clip: clip.id,
+            track: own.id,
+            target,
+        })
+}
+
 impl Project {
     /// クリップのエンベロープの先を、ID にする。
     ///
@@ -546,18 +561,22 @@ impl Project {
                 let found = self.placed(*track, *placement).ok();
                 (found.map(|(own, found)| (own, &found.clip)), *to_track)
             }
+            Command::PlacementsMove {
+                placements, tracks, ..
+            }
+            | Command::PlacementsCopy {
+                placements, tracks, ..
+            } => {
+                let carried = self.carried(placements, *tracks).into_iter();
+                return carried
+                    .flat_map(|(own, clip, to)| left_by(own, clip, to))
+                    .collect();
+            }
             _ => return Vec::new(),
         };
         let (Some((own, clip)), Ok(to)) = (clip, self.track(to)) else {
             return Vec::new();
         };
-        let gone = clip.envelopes.iter().map(|own| own.target);
-        gone.filter(|target| to.stored(*target).is_none())
-            .map(|target| DroppedEnvelope {
-                clip: clip.id,
-                track: own.id,
-                target,
-            })
-            .collect()
+        left_by(own, clip, to).collect()
     }
 }

@@ -29,6 +29,10 @@ export const WHOLE_STEPS = {
   notes_remove: "once",
   notes_stretch: "once",
   notes_velocity: "once",
+  // いくつもの配置をまとめて。
+  placements_copy: "once",
+  placements_move: "once",
+  placements_remove: "once",
   // ラック。チェーンの音量だけは、続けて動かす (src/logic/gesture.ts)。
   rack_chain_add: "once",
   rack_chain_remove: "once",

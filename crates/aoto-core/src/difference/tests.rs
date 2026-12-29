@@ -128,7 +128,7 @@ pub(crate) fn stage() -> Session {
 fn nearby() -> impl Strategy<Value = Command> {
     let nothing = || json!({"type": "nothing"});
     let numbers = (1u8..11, 1u8..11, 1u8..6, 1u8..6, -12i8..7);
-    (0usize..46, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
+    (0usize..47, numbers).prop_map(move |(which, (track, other, scene, row, value))| {
         let own = track.min(3);
         let host = if track > 7 { json!("master") } else { json!(1 + track % 2) };
         let kinds = ["gain", "eq", "compressor", "delay", "scale"];
@@ -192,6 +192,7 @@ fn nearby() -> impl Strategy<Value = Command> {
             // 1 つしかないもの (サンプルと、リターンからのセンド)。
             43 => json!({"type": "track_clear_sample", "track": 1}),
             44 => json!({"type": "send_set", "track": 4, "to": 5, "level_db": value.min(6)}),
+            45 => json!({"type": "track_set_mute", "track": own, "muted": value > 0}),
             _ => json!({"type": "scene_add", "name": "new"}),
         })
     })
@@ -554,7 +555,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
     let mut runner = TestRunner::new_with_rng(
         Config {
             failure_persistence: None,
-            ..Config::with_cases(600)
+            ..Config::with_cases(900)
         },
         TestRng::deterministic_rng(RngAlgorithm::ChaCha),
     );

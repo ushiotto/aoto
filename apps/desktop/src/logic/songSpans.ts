@@ -1,5 +1,5 @@
 // 曲の並びが、見ていたままか。DOM に依存しない。
-import type { ClipId, Track } from "../types";
+import type { ClipId, Project, Track } from "../types";
 
 const sameId = (a: ClipId, b: ClipId) => a === b || Math.min(a, b) < 0;
 
@@ -11,5 +11,15 @@ export function sameSpans(one: Track | undefined, other: Track | undefined): boo
   return mine.every((a, at) => {
     const b = own[at];
     return b !== undefined && a.start === b.start && a.end === b.end && sameId(a.clip.id, b.clip.id);
+  });
+}
+
+/** どのトラックの曲も同じか。トラックの並びが変わっていれば、違う (行の差で動かすと、別のトラックに着く)。 */
+export function sameSongs(one: Pick<Project, "tracks">, other: Pick<Project, "tracks">): boolean {
+  if (one.tracks.length !== other.tracks.length) return false;
+  return one.tracks.every((track, at) => {
+    const own = other.tracks[at];
+    if (own?.id !== track.id) return false;
+    return (track.song === undefined && own.song === undefined) || sameSpans(track, own);
   });
 }
