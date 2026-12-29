@@ -1,8 +1,9 @@
-// 途中のもの (src/test/unfinishedCases.ts) のうち、右の欄のもの (プリセットと、見つけた音と、ラック)。欄はデバイスに、名前と確認はライブラリのプリセットに付いている。
+// 途中のもの (src/test/unfinishedCases.ts) のうち、右の欄のもの (プリセットと、見つけた音と、パッドと、ラック)。欄はデバイスに、名前と確認はライブラリのプリセットに付いている。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { external } from "./appHarness";
 import { project, track } from "./fixtures";
 import { FOUND_CASES } from "./foundUnfinished";
+import { PAD_CASES } from "./padUnfinished";
 import { click, ENTRIES, libraryBecomes, openChainPresets, openFilterPresets, SONG, WARM } from "./presetScene";
 import { RACK_CASES } from "./rackUnfinished";
 import type { Unfinished } from "./unfinishedCases";
@@ -27,6 +28,7 @@ const pressIfThere = (name: string) => () => {
 
 export const PRESET_CASES: Unfinished[] = [
   ...FOUND_CASES,
+  ...PAD_CASES,
   ...RACK_CASES,
   {
     what: "the presets of a device",

@@ -147,9 +147,9 @@ use std::time::Duration;
 
 pub use answering::STUCK_AFTER;
 use aoto_core::{
-    whole_beats, AssetRef, ClipId, Command, CommandClass, CommandError, FrameSpan, LaunchReport,
-    MappedTo, MidiMessage, Position, ProjectView, SceneId, SceneRef, Session, TakeEnd, TrackId,
-    TrackRef,
+    whole_beats, AssetRef, BandSwitch, ClipId, Command, CommandClass, CommandError, FrameSpan,
+    Instrument, LaunchReport, MappedTo, MidiMessage, PadId, PadRef, Position, ProjectView, SceneId,
+    SceneRef, Session, TakeEnd, Track, TrackId, TrackRef,
 };
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
@@ -168,8 +168,8 @@ use aoto_ipc::{
     FileIdentity, Heard, ImportTarget, Imported, Job, JobId, JobKind, JobState, KeptReason,
     LeftAsset, LeftBehind, MidiInputs, OutlinePart, Playhead, PlayheadChange, PresetDone,
     PresetReport, PreviewChange, Protection, ProtectionChange, QuarantinedAssets, RecordingChange,
-    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SlotRef,
-    SoundReport, SoundSeen, TakeList, View,
+    Reduction, Refusal, Request, RequestClass, Response, ResultOf, SampleOutline, SampleStatus,
+    SlotRef, SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 use bounces::Bouncing;
@@ -471,6 +471,12 @@ pub enum AudioAsk<'a> {
     Midi(MidiAsk<'a>),
     /// 試し聞きを止める。いつでも通る。
     Hush,
+    /// ドラムのパッドを 1 度鳴らす (鳴るパッドだと、確かめてある)。
+    Pad {
+        track: TrackId,
+        pad: PadId,
+        velocity: u8,
+    },
     /// 試し聞きの設定を変える。
     Preview(PreviewChange),
 }
@@ -1026,6 +1032,43 @@ impl App {
             recording: self.recordings.shown(),
             take: self.recordings.newest().cloned().map(Box::new),
         }
+    }
+
+    /// 名指したパッドを、強さ `velocity` で鳴らす頼み ([`Request::PadPlay`])。鳴らないと分かっているものは、黙らせずに断る。
+    fn pad_to_hear(
+        &self,
+        track: TrackRef,
+        pad: PadRef,
+        velocity: u8,
+    ) -> Result<AudioAsk<'static>, Error> {
+        aoto_core::check_velocity(velocity)?;
+        let project = self.document.session().project();
+        let (track, pad) = project.find_pad(track, pad)?;
+        let own = project.tracks.iter().find(|own| own.id == track);
+        if own.map(Track::instrument) != Some(Instrument::Drums) {
+            let why = "its track plays another instrument (set instrument to drums to hear it)";
+            return Err(AudioRefusal::silent_pad(why).into());
+        }
+        if pad.settings.pad_mute == BandSwitch::Enabled {
+            let why = "it is muted (turn off its pad_mute to hear it)";
+            return Err(AudioRefusal::silent_pad(why).into());
+        }
+        let Some(sample) = pad.sample else {
+            let why = "it has no sound (choose one with pad-set-sample)";
+            return Err(AudioRefusal::silent_pad(why).into());
+        };
+        // 読み込まないアプリ (テスト) では、空。
+        let states = self.library.states(project, self.document.samples());
+        let state = states.iter().find(|own| own.asset == sample);
+        if state.is_some_and(|own| own.state != SampleStatus::Ready) {
+            let why = "its sound is not loaded (see \"samples\" of show for the reason)";
+            return Err(AudioRefusal::silent_pad(why).into());
+        }
+        Ok(AudioAsk::Pad {
+            track,
+            pad: pad.id,
+            velocity,
+        })
     }
 
     /// 録音しているか、録り終えたものを入れている途中か。アプリ本体が、終える前に待つのに使う。
@@ -2734,6 +2777,16 @@ impl App {
                 let play = Play::new(&self.files, path, seen.as_ref());
                 audio = Some(self.sound.play(play, *over, &self.document)?);
             }
+            Request::PadPlay {
+                track,
+                pad,
+                velocity,
+                expected,
+            } => {
+                self.document.expect(*expected)?;
+                let hit = self.pad_to_hear(*track, *pad, *velocity)?;
+                ask(&mut *self.sound, hit, &self.document)?;
+            }
             Request::SoundStop => ask(&mut *self.sound, AudioAsk::Hush, &self.document)?,
             Request::SoundPlaySet { change } => {
                 ask(&mut *self.sound, AudioAsk::Preview(*change), &self.document)?;
@@ -3215,6 +3268,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::MidiSet { .. }
         | Request::MidiSend { .. }
         | Request::MidiLearn { .. }
+        | Request::PadPlay { .. }
         | Request::MonitorListen { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop

@@ -3,9 +3,10 @@
 use aoto_core::{Beats, ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
 use super::reel::Reel;
+use super::sampler::PadStrike;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
 use super::{Census, Patch, VOICES_PER_TRACK};
-use crate::live::{Group, Strike, KEYS};
+use crate::live::{Group, Strike, KEYS, TAPS};
 use crate::notes::{Marks, Tone};
 use crate::plan::{ClipPlan, PlannedNote};
 
@@ -150,6 +151,48 @@ const fn bit(index: u8) -> u64 {
 /// すべての置き場の旗。
 const ALL: u64 = u64::MAX >> (64 - VOICES_PER_TRACK);
 
+/// これから書くフレームで鳴り始めるパッドの音 (置き場は、クリップの音と弾いた音で 2 つ)。鳴り始めた順。
+struct Hits {
+    list: [Option<Hit>; 2 * VOICES_PER_TRACK],
+    count: usize,
+}
+
+/// 鳴り始める音 1 つ: どのパッドの音で、どの置き場 (`keys` は、弾いた音のほうか) にいるか。
+#[derive(Clone, Copy)]
+struct Hit {
+    strike: PadStrike,
+    keys: bool,
+    slot: u8,
+}
+
+impl Hits {
+    /// `own` より後に鳴り始めるものが、それを止めるか。前から鳴っている音なら、どれでも。
+    fn cut(&self, own: Hit, fresh: bool) -> bool {
+        let list = self.list.iter().take(self.count).flatten();
+        // 新しいほうから見て、自分に着くまで。
+        let mut later = list
+            .rev()
+            .take_while(|hit| !fresh || (hit.keys, hit.slot) != (own.keys, own.slot));
+        later.any(|hit| hit.strike.cuts(own.strike))
+    }
+}
+
+/// これから書くフレームで鳴り始める音が、同じパッドか、同じ組のパッドの、前の音を止める。`clip` の音と、弾いた音 `keys` は、
+/// 1 つのキット。書く直前に呼ぶ ([`super`] の「チョーク」)。
+pub(crate) fn choke(clip: &mut Pool, keys: &mut Pool, tuning: &Tuning) {
+    if !(clip.choking || keys.choking) {
+        return;
+    }
+    let mut hits = Hits {
+        list: [None; 2 * VOICES_PER_TRACK],
+        count: 0,
+    };
+    clip.gather(false, &mut hits);
+    keys.gather(true, &mut hits);
+    clip.hush(false, &hits, tuning);
+    keys.hush(true, &hits, tuning);
+}
+
 /// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
 #[derive(Debug)]
 pub struct Pool {
@@ -172,6 +215,8 @@ pub struct Pool {
     made: Marks,
     /// ステップの音 ([`Cause::Step`]) を、押さえているかもしれないか。
     stepping: bool,
+    /// ドラムのパッドの発音が、まだ書いていないフレームで始まるか。
+    choking: bool,
     census: Census,
     /// 発音を 1 つ見るたびに 1 つ数える (区切りごとの書き出し、計画との照らし合わせ)。
     work: u64,
@@ -191,7 +236,7 @@ impl Pool {
 
     /// 弾いた音 ([`crate::live`]) のためのプール。添字は鍵の表の場所、発音の拍の代わりは [`Strike::tag`]。
     pub(crate) fn played() -> Self {
-        Self::holding(KEYS)
+        Self::holding(KEYS + TAPS)
     }
 
     /// `notes` 個のノートを押さえられるプール。
@@ -208,6 +253,7 @@ impl Pool {
             clip: None,
             made: Marks::new(notes),
             stepping: false,
+            choking: false,
             census: Census::default(),
             work: 0,
         }
@@ -331,6 +377,58 @@ impl Pool {
         self.held.unlink(&mut self.slots, index);
         self.released.push(&mut self.slots, index);
         self.census.released += 1;
+    }
+
+    /// 鳴り始める音を、`hits` に足す。
+    fn gather(&mut self, keys: bool, hits: &mut Hits) {
+        self.choking = false;
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get(usize::from(at)) {
+            let this = at;
+            at = slot.next;
+            self.work += 1;
+            let strike = slot.voice.as_ref().and_then(Voice::pad);
+            let place = hits.list.get_mut(hits.count);
+            if let (Some(strike), Some(place), true) = (strike, place, slot.fresh) {
+                *place = Some(Hit {
+                    strike,
+                    keys,
+                    slot: this,
+                });
+                hits.count += 1;
+            }
+        }
+    }
+
+    /// `hits` に止められる発音を、消す。まだ鳴っていないものは、鳴らさない。
+    fn hush(&mut self, keys: bool, hits: &Hits, tuning: &Tuning) {
+        let mut bits = self.voiced;
+        while bits != 0 {
+            let Ok(index) = u8::try_from(bits.trailing_zeros()) else {
+                break;
+            };
+            bits &= bits - 1;
+            self.work += 1;
+            let cut = self.slots.get(usize::from(index)).is_some_and(|slot| {
+                let strike = slot.voice.as_ref().and_then(Voice::pad);
+                strike.is_some_and(|strike| {
+                    let slot_of = Hit {
+                        strike,
+                        keys,
+                        slot: index,
+                    };
+                    hits.cut(slot_of, slot.fresh)
+                })
+            });
+            if !cut {
+                continue;
+            }
+            self.release(index, tuning);
+            let slot = self.slots.get_mut(usize::from(index));
+            if let Some(voice) = slot.and_then(|slot| slot.voice.as_mut()) {
+                voice.hush(tuning);
+            }
+        }
     }
 
     /// 番号 `index` の発音が鳴り終わった。置き場を空ける。
@@ -557,6 +655,20 @@ impl Pool {
         }
     }
 
+    /// ドラムのパッド `patch` を、強さ `velocity` で、次に書くフレームから鳴らす。離すのは、鍵と同じ [`note_off`](Self::note_off)。
+    pub(crate) fn tap(
+        &mut self,
+        (index, tag): (usize, u64),
+        patch: &Patch,
+        velocity: u8,
+        tuning: &Tuning,
+    ) {
+        let note = PlannedNote { velocity, ..PLAYED };
+        if let Some(voice) = Voice::tapped(patch, &note, tuning) {
+            self.hold((index, Cause::Note), &note, tag, voice, tuning);
+        }
+    }
+
     /// 添字 `index` のノート `note` (発音の拍は `on`) から作った音 `tones` を、次に書くフレームで鳴らす。`age` があれば、
     /// そのフレーム数だけ前に発音していたものとして、途中から。同じノートが前に作った音を押さえていれば、先に離す。
     pub(crate) fn make(
@@ -718,6 +830,7 @@ impl Pool {
             return;
         };
         slot.fresh = !voice.has_begun();
+        self.choking |= voice.pad().is_some();
         slot.voice = Some(voice);
         slot.held = true;
         slot.index = index;

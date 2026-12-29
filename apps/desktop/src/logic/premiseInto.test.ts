@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
+import { padOn as pad } from "../test/padFixture";
 import { asset, samplerDevice } from "../test/samplerFixture";
-import type { ImportTarget, Project } from "../types";
+import type { ImportTarget, Instrument, Pad, Project } from "../types";
 import { intoObjection } from "./premiseInto";
 
 const drums = (sample: number | null) => track({ id: 10, devices: [samplerDevice(sample)] });
@@ -30,4 +31,20 @@ test("a sampler must still be there, with the sound that was seen", () => {
 test("a new track needs its scene", () => {
   expect(why(at(1), SEEN)).toBeNull();
   expect(why(at(99), SEEN)).toContain("シーン");
+});
+
+const kit = (pads: Pad[], instrument: Instrument = "drums") =>
+  project({ tracks: [track({ id: 10, devices: [{ ...samplerDevice(null), instrument }], pads })], assets });
+
+test("a pad must still be there, with the sound that was seen", () => {
+  const seen = view({ project: kit([pad(1, 36, 70)]) });
+  const say = (into: ImportTarget, now: Project) => intoObjection(into, seen, view({ project: now }));
+  const own: ImportTarget = { type: "pad", track: { id: 10 }, pad: { id: 1 } };
+  expect(say(own, kit([pad(2, 20, 71), pad(1, 36, 70)]))).toBeNull();
+  for (const now of [kit([pad(1, 36, 71)]), kit([]), kit([pad(1, 36, 70)], "saw"), project({ tracks: [], assets })])
+    expect(say(own, now)).toContain("別の音");
+  const added: ImportTarget = { type: "new_pad", track: { id: 10 }, note: 40 };
+  expect(say(added, kit([]))).toBeNull();
+  for (const now of [kit([pad(3, 40, null)]), kit([], "saw"), project({ tracks: [], assets })])
+    expect(say(added, now)).toContain("そのノート");
 });

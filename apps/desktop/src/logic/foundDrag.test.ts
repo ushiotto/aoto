@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { clip, project, track } from "../test/fixtures";
 import { samplerDevice } from "../test/samplerFixture";
 import { DRAG_THRESHOLD, type Pointing } from "./clipMoves";
+import { drumTrack, padOn } from "../test/padFixture";
 import {
   arrivalMark,
   arrivalOf,
@@ -10,6 +11,7 @@ import {
   gripSound,
   isCarried,
   liveFound,
+  padLanding,
   type FoundHold,
 } from "./foundDrag";
 
@@ -20,7 +22,13 @@ const SONG = project({ tracks: [SAMPLER, VOICE] });
 const EMPTY = { track: 12, scene: 1 };
 const FULL = { track: 12, scene: 2 };
 const at = (x: number, over: Pointing["over"] = null): Pointing => ({ point: { x, y: 0 }, over, copying: false });
-const carried = (over: FoundHold["over"]): FoundHold => ({ sound: KICK, document: "d", from: null, over });
+const carried = (over: FoundHold["over"], pad: FoundHold["pad"] = null): FoundHold => ({
+  sound: KICK,
+  document: "d",
+  from: null,
+  over,
+  pad,
+});
 
 test("a sound that can be used is gripped, and carried once the hand has moved", () => {
   expect(gripSound({ ...KICK, problem: "broken" }, "d", { x: 0, y: 0 })).toBeNull();
@@ -70,4 +78,25 @@ test("only what was shown is done, and only the slot below is marked", () => {
   expect(marks(EMPTY)).toEqual(["landing", null]);
   expect(marks(FULL)).toEqual([null, "refused"]);
   expect(marks(null)).toEqual([null, null]);
+});
+
+test("a sound carried over a pad lands on what is shown there, and only there", () => {
+  const drums = project({ tracks: [{ ...drumTrack([padOn(1, 36, null, { name: "Kick" })]), id: 13 }] });
+  const kick = { track: 13, note: 36, pad: 1 };
+  const free = { track: 13, note: 37, pad: null };
+  const over = (pad: FoundHold["pad"]): Pointing => ({ ...at(0), pad });
+  const held = foundOver(carried(null), over(kick));
+  expect(held).toEqual(carried(null, kick));
+  expect(foundOver(held, over({ ...kick })), "同じところなら、同じもの").toBe(held);
+  const arrival = arrivalOf(drums, held, false);
+  expect(arrival?.target?.into).toEqual({ type: "pad", track: { id: 13 }, pad: { id: 1 } });
+  expect(padLanding(arrival)).toEqual({ place: kick, isRefused: false });
+  expect(droppedAt(arrival, over(kick))).toBe(arrival?.target);
+  expect([droppedAt(arrival, over(free)), droppedAt(arrival, at(0)), padLanding(null)]).toEqual([null, null, null]);
+  expect(arrivalOf(drums, carried(null, free), false)?.target?.into).toMatchObject({ type: "new_pad", note: 37 });
+  expect(padLanding(arrivalOf(drums, held, true))?.isRefused, "前の取り込みが終わるまで").toBe(true);
+  // 見せていたパッドが消えたら、掴んでいるものも終わる。
+  const now = { document: "d", project: project({ tracks: [{ ...drumTrack([]), id: 13 }] }) };
+  expect(liveFound(held, now, [KICK])).toBeNull();
+  expect(liveFound(carried(null, free), now, [KICK])).not.toBeNull();
 });

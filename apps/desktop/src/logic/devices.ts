@@ -1,6 +1,16 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
 import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
-import type { Device, DeviceId, DeviceKind, Instrument, ParamDescriptor, ParamId, ParamValue, Project } from "../types";
+import type {
+  Device,
+  DeviceId,
+  DeviceKind,
+  Instrument,
+  Pad,
+  ParamDescriptor,
+  ParamId,
+  ParamValue,
+  Project,
+} from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
 import { canSit } from "./racks";
@@ -56,8 +66,8 @@ export const isEq = (device: Device): device is Extract<Device, { kind: "eq" }> 
 /** 音源か。音源は、消す・動かす・バイパスすることができない。 */
 export const isSource = (device: Device): boolean => device.kind === "instrument";
 
-/** `device` のパラメータ `param` の、いまの値。その種類に無いパラメータなら undefined。 */
-export function valueOf(device: Device, param: ParamId): ParamValue | undefined {
+/** `device` (ドラムのパッドも同じ) のパラメータ `param` の、いまの値。その種類に無いパラメータなら undefined。 */
+export function valueOf(device: Device | Pad, param: ParamId): ParamValue | undefined {
   const fields: Readonly<Record<string, unknown>> = device;
   const value = fields[param];
   if (typeof value === "number") return value;
@@ -95,9 +105,14 @@ const headOf = (row: ParamRow): string => row.choice?.label ?? row.numbers[0]?.l
  * そのデバイスの部品を、表の順のまま行にまとめる。名前が「前にあるパラメータの名前 + 何か」のもの (EQ のバンドの
  * 周波数・ゲイン・Q、コードの足す音の強さ) は、そのパラメータの行に入り、ほかは 1 つで 1 行になる。
  */
-export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] {
+export const rowsOf = (device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] =>
+  rowsFrom(paramsOf(device.kind).filter(({ id }) => applies(device, id)));
+/** ドラムのパッドの部品の行。 */
+export const padRows = (): ParamRow[] => rowsFrom(PARAMETERS.filter(({ pads }) => pads !== "never"));
+
+function rowsFrom(parameters: readonly ParamDescriptor[]): ParamRow[] {
   const rows: (ParamRow & { numbers: Dial[] })[] = [];
-  for (const parameter of paramsOf(device.kind).filter(({ id }) => applies(device, id))) {
+  for (const parameter of parameters) {
     const { id, label } = parameter;
     if ("choices" in parameter.range) {
       rows.push({ key: id, choice: parameter, numbers: [] });

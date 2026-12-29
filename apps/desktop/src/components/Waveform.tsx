@@ -1,6 +1,6 @@
 import { outlineOf, useOutline } from "../hooks/useOutline";
 import type { Turning } from "../hooks/useTurn";
-import type { Source } from "../logic/sampler";
+import type { Sampled } from "../logic/sampler";
 import { handlesOf, handleText, regionNotes, regionsOf } from "../logic/waveform";
 import type { Asset, View } from "../types";
 import { wholeOf } from "../logic/waveWindow";
@@ -8,8 +8,8 @@ import { WavePlot } from "./WavePlot";
 
 interface Props {
   view: View;
-  /** 画面に出す値のサンプラー (動かしている値も入っている)。 */
-  sampler: Source;
+  /** 画面に出す値の、サンプラーかパッド (動かしている値も入っている)。 */
+  sampler: Sampled;
   asset: Asset;
   turning: Turning;
   /** 読み上げの名前の頭 (どのトラックの、どのデバイスか)。 */

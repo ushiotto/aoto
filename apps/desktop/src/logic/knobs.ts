@@ -1,13 +1,13 @@
-// つまみの値を持つもの: デバイスと、センドと、ラックのチェーンとマクロと、オーディオクリップ。値の状態機械 (src/logic/hand.ts) は、ここを通して読み書きし、どれかを区別しない。
+// つまみの値を持つもの: デバイスと、ドラムのパッドと、センドと、ラックのチェーンとマクロと、オーディオクリップ。値の状態機械 (src/logic/hand.ts) は、ここを通して読み書きし、どれかを区別しない。
 import type { Clip, ClipId, ClipSummary, Macro, Project, Rack, RackChain, TrackSend } from "../types";
 import type { SentCommand } from "./action";
-import { isClipKnob, isDeviceParam, type KnobParam } from "./chain";
+import { isClipKnob, type KnobParam } from "./chain";
 import { chainKnobs, sendKnobs, withGains } from "./chainGain";
 import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs";
 import { clipIn, isNoteClip, soundClipIn } from "./clips";
-import { findDevice, setParam, valueOf } from "./devices";
 import { macroKnobs, withPositions, withTargets } from "./macroKnobs";
-import { chainKey, clipKey, clipOwner, macroKey, sendKey, type Owner } from "./owner";
+import { chainKey, clipKey, clipOwner, macroKey, padKey, sendKey, type Owner } from "./owner";
+import { paramKnobs } from "./paramKnobs";
 import { assetOf } from "./sampler";
 
 /** 持ち主 1 つの、いまの値と、値を決める Command。 */
@@ -42,20 +42,8 @@ function clipKnobs(project: Project, id: ClipId): Knobs | null {
 export function findKnobs(project: Project, owner: Owner): Knobs | null {
   const clip = clipOwner(owner);
   if (clip !== null) return clipKnobs(project, clip);
-  if (typeof owner === "string")
-    return sendKnobs(project, owner) ?? chainKnobs(project, owner) ?? macroKnobs(project, owner);
-  const found = findDevice(project, owner);
   return (
-    found && {
-      read: (param) => {
-        const value = isDeviceParam(param) ? valueOf(found.device, param) : undefined;
-        return typeof value === "number" ? value : undefined;
-      },
-      set: (param, value) => {
-        if (!isDeviceParam(param)) throw new Error(`${param} は、デバイスの値ではありません`);
-        return setParam(found.host, found.device, param, value);
-      },
-    }
+    paramKnobs(project, owner) ?? sendKnobs(project, owner) ?? chainKnobs(project, owner) ?? macroKnobs(project, owner)
   );
 }
 
@@ -87,7 +75,11 @@ export function valuesIn(commands: readonly SentCommand[], project: Project): Va
     else if (command.type === "macro_set")
       found.push({ owner: macroKey(command.macro.id), param: "share", value: command.value });
     else if (command.type === "device_set_param" && typeof command.value === "number")
-      found.push({ owner: command.device.id, param: command.param, value: command.value });
+      found.push({
+        owner: "pad" in command.device ? padKey(command.device.pad.id) : command.device.id,
+        param: command.param,
+        value: command.value,
+      });
     else return null;
   }
   const [first] = found;
@@ -141,10 +133,12 @@ export function withValues(project: Project, set: readonly Values[]): Project {
     const sends = track.sends.some((send) => touched(ownerOf(send)));
     const clips = track.clips.some((clip) => clip !== null && touched(clipKey(clip.id)));
     const racks = overRacks(track.racks);
-    if (!devices && !sends && !clips && !racks) return track;
+    const pads = track.pads?.some(({ id }) => touched(padKey(id))) === true ? track.pads : null;
+    if (!devices && !sends && !clips && !racks && !pads) return track;
     return {
       ...track,
       ...(racks && { racks }),
+      ...(pads && { pads: pads.map((pad) => over(padKey(pad.id), pad)) }),
       clips: clips ? track.clips.map((clip) => overClip(clip)) : track.clips,
       devices: devices ? track.devices.map((device) => over(device.id, device)) : track.devices,
       sends: sends ? track.sends.map((send) => over(ownerOf(send), send)) : track.sends,

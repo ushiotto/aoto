@@ -3,7 +3,7 @@
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
 import { clipName, lfoName, lineName, placeName } from "./gestureNames";
-import { macroKey } from "./owner";
+import { macroKey, padKey } from "./owner";
 import type { Believed } from "./request";
 import { WHOLE_STEPS } from "./wholeSteps";
 
@@ -183,7 +183,9 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "arrange_move" || command.type === "arrange_trim") return placeName(command);
   if (command.type === "placements_move") return "placements";
   if (command.type !== "device_set_param") return "tempo";
-  return typeof command.value === "number" ? `param:${command.device.id}:${command.param}` : null;
+  const { device, param, value } = command;
+  if (typeof value !== "number") return null;
+  return `param:${"pad" in device ? padKey(device.pad.id) : device.id}:${param}`;
 }
 
 /** ジェスチャーを、ここで終わりにする。次に同じつまみを動かしても、続きにしない (別の合言葉で始まる)。 */
