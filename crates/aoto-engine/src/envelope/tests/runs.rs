@@ -10,8 +10,10 @@ use aoto_core::{
 use proptest::prelude::*;
 
 use super::super::{RUN, SHORTEST};
-use super::{at, commands, deed, first, heard, lane, plan, points, racked, run, stage, target};
-use super::{Deed, Drawn, SR, TARGETS};
+use super::{
+    arrange, at, commands, deed, first, heard, home, lane, plan, points, racked, run, stage, target,
+};
+use super::{focused, Deed, Drawn, Start, SR, TARGETS};
 use crate::chain::{LayoutPlan, MAX_VALUES};
 use crate::Engine;
 
@@ -63,7 +65,7 @@ fn act() -> impl Strategy<Value = Act> {
         3 => (1..=MAX_LFOS_PER_TRACK, aim, prop_oneof![Just(0.0f32), -1.0f32..1.0])
             .prop_map(|(a, b, c)| Act::Sway(a, b, c)),
         2 => (1..=MAX_LFOS_PER_TRACK, shape()).prop_map(|(a, (b, c))| Act::Shape(a, b, c)),
-        2 => (1usize..4, 0..CHOICES.len(), prop::collection::vec(1u32..9_000, 1..6))
+        2 => (0usize..4, 0..CHOICES.len(), prop::collection::vec(1u32..9_000, 1..6))
             .prop_map(|(a, b, c)| Act::Switch(a, b, c)),
     ]
 }
@@ -116,7 +118,7 @@ fn orders(act: &Act) -> Vec<Command> {
             });
             vec![Command::EnvelopeSet {
                 track: track.into(),
-                scene: (*scene).into(),
+                scene: home(*scene),
                 target: target(to),
                 points: points(&words.collect::<Vec<_>>().join(" ")),
             }]
@@ -129,16 +131,18 @@ const _: () = assert!(SHORTEST > 1);
 
 /// 2 つのエンジンの音と値が、ビットまで同じか。`cuts` は、まとめて読むほうのブロックの長さ (繰り返す)。
 fn agree(
+    start: Start,
     lanes: &[Drawn],
     shapes: &[(LfoShape, LfoRate)],
     acts: Vec<(usize, Act)>,
     cuts: &[usize],
 ) -> Result<(), TestCaseError> {
-    agree_laid_out(&LayoutPlan::SERIAL, lanes, shapes, acts, cuts)
+    agree_laid_out(start, &LayoutPlan::SERIAL, lanes, shapes, acts, cuts)
 }
 
 /// [`agree`] の、トラック 1 のエフェクトに、並列のところ `layout` があるとき。
 fn agree_laid_out(
+    start: Start,
     layout: &LayoutPlan,
     lanes: &[Drawn],
     shapes: &[(LfoShape, LfoRate)],
@@ -154,19 +158,16 @@ fn agree_laid_out(
             &commands(&Deed::Envelope(*scene, *to, lane.clone())),
         );
     }
+    arrange(&mut session);
     for (shape, rate) in shapes {
         let (shape, rate) = (*shape, *rate);
         run(&mut session, &[Command::LfoAdd { track, shape, rate }]);
     }
-    let launch = Command::ClipLaunch {
-        track,
-        scene: 1.into(),
-    };
-    run(&mut session, &[launch]);
+    run(&mut session, &[start.command()]);
     acts.sort_by_key(|(at, _)| *at);
     let mut acts = acts.iter().peekable();
     let mut cuts = cuts.iter().cycle();
-    let (mut together, mut apart) = (Engine::new(SR), Engine::new(SR));
+    let (mut together, mut apart) = (start.engine(), start.engine());
     let mut now = 0;
     while now < 6_000 {
         while let Some((_, act)) = acts.next_if(|(when, _)| *when <= now) {
@@ -221,12 +222,29 @@ proptest! {
     /// 音も値も、1 フレームずつ読んだのと同じ。
     #[test]
     fn reading_together_is_reading_a_frame_at_a_time(
-        lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 0..9),
+        lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 0..9),
         shapes in prop::collection::vec(shape(), 0..=MAX_LFOS_PER_TRACK),
         acts in prop::collection::vec((0usize..5_500, act()), 0..24),
         cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(RUN), Just(128)], 1..6),
     ) {
-        agree(&lanes, &shapes, acts, &cuts)?;
+        agree(Start::Clip, &lanes, &shapes, acts, &cuts)?;
+    }
+
+    /// 曲の線が、配置の線と手と LFO と、同じ少ない先に重なっていても同じ。
+    #[test]
+    fn reading_the_song_together_is_reading_a_frame_at_a_time(
+        focus in prop::array::uniform3(0..TARGETS.len()),
+        lanes in prop::collection::vec((prop_oneof![3 => Just(0usize), 2 => 1usize..4], 0usize..3, lane()), 1..8),
+        shapes in prop::collection::vec(shape(), 0..=2),
+        acts in prop::collection::vec((0usize..5_500, act()), 0..16),
+        cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(RUN), Just(128)], 1..6),
+    ) {
+        let lanes: Vec<Drawn> = lanes.into_iter().map(|(scene, to, lane)| (scene, focus[to], lane)).collect();
+        let acts = acts.into_iter().map(|(at, act)| (at, match act {
+            Act::Edit(deed) => Act::Edit(focused(deed, focus)),
+            other => other,
+        }));
+        agree(Start::Song, &lanes, &shapes, acts.collect(), &cuts)?;
     }
 }
 
@@ -237,7 +255,7 @@ proptest! {
     #[test]
     fn reading_together_in_lanes_is_reading_a_frame_at_a_time(
         layout in (0usize..4, prop::collection::vec((0usize..4, 0.1f32..1.0), 2..5)),
-        lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 1..9),
+        lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 1..9),
         shapes in prop::collection::vec(shape(), 0..=2),
         acts in prop::collection::vec((0usize..5_500, act()), 0..16),
         cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(128)], 1..6),
@@ -249,7 +267,7 @@ proptest! {
             *devices = left.min(*devices);
             left -= *devices;
         }
-        agree_laid_out(&LayoutPlan::rack(at, &own), &lanes, &shapes, acts, &cuts)?;
+        agree_laid_out(Start::Clip, &LayoutPlan::rack(at, &own), &lanes, &shapes, acts, &cuts)?;
     }
 }
 
@@ -265,7 +283,7 @@ fn a_change_of_the_delay_is_never_read_over() {
     for start in [1_500, 1_511] {
         let keys = [(start, true), (start + 2_000, false)];
         let acts = keys.map(|(at, on)| (at, Act::Edit(Deed::Key(on))));
-        agree(&lanes, &[], acts.to_vec(), &[RUN, 200]).expect("the same sound");
+        agree(Start::Clip, &lanes, &[], acts.to_vec(), &[RUN, 200]).expect("the same sound");
     }
 }
 
@@ -280,7 +298,7 @@ fn a_reading_that_moves_inside_an_undriven_block_waits_as_long_as_ever() {
             (363, Act::Sway(1, 6, -0.28)),
             (363, Act::Edit(Deed::Key(false))),
         ];
-        agree(&[], &[sine], acts, &[cut]).expect("the same sound");
+        agree(Start::Clip, &[], &[sine], acts, &[cut]).expect("the same sound");
     }
 }
 
@@ -296,7 +314,7 @@ fn a_seek_under_an_lfo_is_never_read_over() {
             let mut acts: Vec<_> = (0..TARGETS.len()).map(sway).collect();
             acts.push((start, Act::Edit(Deed::Seek(0.6))));
             acts.push((start + 1_000, Act::Edit(Deed::Seek(0.05))));
-            agree(&[], &[(shape, rate)], acts, &[RUN, 200]).expect("the same sound");
+            agree(Start::Clip, &[], &[(shape, rate)], acts, &[RUN, 200]).expect("the same sound");
         }
     }
 }
@@ -310,7 +328,7 @@ fn a_line_on_a_bypassed_equalizer_leaves_the_sound_alone() {
         (0, Act::Queue(2, 0.0005)),
         (13, Act::Edit(Deed::Launch(1))),
     ];
-    agree(&lanes, &[], acts, &[1, RUN]).expect("the same sound");
+    agree(Start::Clip, &lanes, &[], acts, &[1, RUN]).expect("the same sound");
 }
 
 /// 鳴り始めのフレームの中に、線のなだらかな角がある (急な角は、飛びになる)。遅れて読む値は、遅れが溜まるまで、そのフレームを読み続ける。
@@ -325,7 +343,7 @@ fn a_corner_inside_the_first_frame_is_read_from_its_head() {
     let lanes: Vec<Drawn> = (0..TARGETS.len()).map(corner).collect();
     // まとめて読もうとするフレームの 1 つが、ちょうど遅れの溜まったところに来る切り方。
     for first in 1..40 {
-        agree(&lanes, &[], Vec::new(), &[first, 128]).expect("the same sound");
+        agree(Start::Clip, &lanes, &[], Vec::new(), &[first, 128]).expect("the same sound");
     }
 }
 

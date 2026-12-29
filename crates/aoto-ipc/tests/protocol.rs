@@ -405,7 +405,6 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 rms_db: None,
                 samples_over_0db: 1,
                 cut_off_db: Some(0.5),
-                silent_song_lines: 1,
                 samples: Vec::new(),
                 stems: Some(StemsReport {
                     mix: String::new(),

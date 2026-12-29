@@ -9,9 +9,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
-    AssetSource, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, Identity, Instrument,
-    Launch, LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue,
-    PointShape, Project, Runtime, Session,
+    AssetSource, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
+    FollowDeed, FollowUnit, Identity, Instrument, Launch, LaunchQuantize, LfoRate, LfoShape,
+    LineHomeRef, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
@@ -199,9 +199,45 @@ fn band() -> Session {
             },
             arrange(KICK, 0.0, 16.0),
             arrange(SOURCE, 2.0, 7.0),
+            // 曲の線は、チェーンのものは音に入り、ストリップのものは、新しいトラックへ移る。
+            song_line(
+                EnvelopeTarget::DeviceParam {
+                    device: (next + 1).into(),
+                    param: ParamId::CompThresholdDb,
+                },
+                &[(3.0, -40.0), (6.0, -10.0)],
+            ),
+            song_line(
+                EnvelopeTarget::TrackMix {
+                    param: MixParam::VolumeDb,
+                },
+                &[(1.0, -4.5), (5.0, -15.0), (12.0, 0.0)],
+            ),
+            song_line(
+                EnvelopeTarget::SendLevel { to: RETURN.into() },
+                &[(2.0, -7.0), (8.0, 2.0)],
+            ),
         ],
     );
     session
+}
+
+fn points(points: &[(f64, f32)]) -> Vec<EnvelopePoint> {
+    let points = points.iter().map(|&(beat, value)| EnvelopePoint {
+        beat,
+        value: ParamValue::Number(value),
+        shape: PointShape::Linear,
+    });
+    points.collect()
+}
+
+fn song_line(target: EnvelopeTargetRef, line: &[(f64, f32)]) -> Command {
+    Command::EnvelopeSet {
+        track: SOURCE.into(),
+        scene: LineHomeRef::Song,
+        target,
+        points: points(line),
+    }
 }
 
 fn order(what: BounceWhat) -> BounceOrder {
@@ -343,7 +379,21 @@ fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
         let own = view.project.tracks.len();
         assert_eq!(view.project.tracks[own - 1].id, report.track);
         let after = heard(&app, own, None, length);
-        assert_same(&format!("replace: {replace}"), &before, &after);
+        // 余韻は、書き出しと同じところで「鳴り終わった」とする。そのあとに残るのは、聞こえない大きさのものだけ。
+        let written = (report.frames as usize - (SR / 100) as usize) * 2;
+        let rest = before.chain[written..]
+            .iter()
+            .chain(&after.chain[written..]);
+        assert!(rest.fold(0.0_f32, |most, x| most.max(x.abs())) < 1e-8);
+        let until = |mut own: Sound| {
+            own.chain.truncate(written);
+            own
+        };
+        assert_same(
+            &format!("replace: {replace}"),
+            &until(before),
+            &until(after),
+        );
     }
 }
 
@@ -352,18 +402,11 @@ fn the_song_with_the_bounce_sounds_like_the_song_with_the_track() {
 fn a_bounced_clip_sounds_like_its_turns() {
     // 線は、終わりをまたいで下がる。センドの線は、途中から始まる。
     let mut session = band();
-    let line = |target, points: &[(f64, f32)]| Command::EnvelopeSet {
+    let line = |target, line: &[(f64, f32)]| Command::EnvelopeSet {
         track: SOURCE.into(),
         scene: 1.into(),
         target,
-        points: points
-            .iter()
-            .map(|&(beat, value)| EnvelopePoint {
-                beat,
-                value: ParamValue::Number(value),
-                shape: PointShape::Linear,
-            })
-            .collect(),
+        points: points(line),
     };
     let volume = EnvelopeTarget::TrackMix {
         param: MixParam::VolumeDb,
@@ -380,7 +423,34 @@ fn a_bounced_clip_sounds_like_its_turns() {
     let mut app = folder.app(session);
     let three = frames(6.0);
     let before = heard(&app, SOURCE, Some(1), three);
-    let (view, report) = bounce(&mut app, order(turns(3, false)));
+    // 曲のループも、フォローアクションも、音には関わらない。
+    let looping = |enabled| Request::dispatch(Command::LoopSetEnabled { enabled });
+    let clear = Command::ClipClearFollow {
+        track: SOURCE.into(),
+        scene: 1.into(),
+    };
+    for own in [
+        Request::dispatch(Command::LoopSet {
+            start: 0.0.into(),
+            end: 1.0.into(),
+        }),
+        looping(true),
+        Request::dispatch(Command::ClipSetFollow {
+            track: SOURCE.into(),
+            scene: 1.into(),
+            count: 1,
+            unit: FollowUnit::Loops,
+            a: FollowDeed::Stop,
+            chance_a: 100,
+            b: FollowDeed::Nothing,
+            chance_b: 0,
+        }),
+    ] {
+        app.execute(&own).expect("an edit");
+    }
+    let (_, report) = bounce(&mut app, order(turns(3, false)));
+    app.execute(&looping(false)).expect("an edit");
+    let view = app.execute(&Request::dispatch(clear)).expect("an edit");
     assert_eq!(report.scene, Some(view.project.scenes[0].id));
     let own = view.project.tracks.len();
     let clip = view.project.tracks[own - 1].clips[0]
@@ -390,9 +460,12 @@ fn a_bounced_clip_sounds_like_its_turns() {
     assert_same("3 turns", &before, &heard(&app, own, Some(1), three));
 
     // 3 周めだけ。前の 2 周の余韻が入っているので、1 周めとは違う。
-    app.execute(&Request::dispatch(Command::Undo))
-        .expect("undo");
+    for _ in 0..3 {
+        app.execute(&Request::dispatch(Command::Undo))
+            .expect("undo");
+    }
     let (_, settled) = bounce(&mut app, order(turns(3, true)));
+    app.execute(&looping(false)).expect("an edit");
     // 周の頭も終わりも、フレームの途中。
     let whole = frames(2.0) as u64 + u64::from(SR / 100);
     assert!((whole..=whole + 1).contains(&settled.frames));
@@ -461,7 +534,9 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
     assert_eq!((source.strip.muted, own.strip.muted), (true, false));
     assert_eq!((own.strip.volume_db, own.strip.pan), (-4.5, 0.3));
     assert_eq!((own.output, &own.sends), (old.output, &old.sends));
-    assert_eq!(own.lines, old.lines);
+    // 曲の線は、ストリップのものだけ (コンプレッサーの線は、音に入った)。
+    assert_eq!((own.lines.len(), old.lines.len()), (2, 3));
+    assert!(own.lines.iter().all(|line| old.lines.contains(line)));
     assert_eq!(own.lfos[0].targets, old.lfos[0].targets);
     assert_eq!(
         (own.lfos[0].phase, own.lfos[0].rate),
