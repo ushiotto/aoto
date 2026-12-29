@@ -485,7 +485,7 @@ fn a_plan_for_another_rate_ends_it() {
     assert_eq!(found[0].2, format!("ended: {}", TakeEnd::OutputLost.name()));
 }
 
-/// 置き場の大きさを決めた、いちばん悪い場合: すべてのトラックが、いちばん速いテンポで、1/4 拍ごとに替わり、ループも 1/4 拍で折り返す。
+/// 置き場の大きさを決めた、いちばん悪い場合: すべてのトラックが、いちばん速いテンポで、1/4 拍ごとに替わり、ループも 1/4 拍で折り返す。行も 1 拍ごとに移る。
 /// 4096 フレームなら足りる。それより長いブロックで足りなくなったら、黙って落とさず、終わりの印になる。
 #[test]
 fn the_worst_block_fits_and_a_longer_one_ends_it_loudly() {
@@ -504,6 +504,16 @@ fn the_worst_block_fits_and_a_longer_one_ends_it_loudly() {
             all.push(follow(track, scene, FollowDeed::Other));
         }
     }
+    // 行も、いちばん短い間隔で移る。
+    all.extend((1..=SCENES).map(|scene| Command::SceneSetFollow {
+        scene: scene.into(),
+        count: 1,
+        unit: aoto_core::SceneFollowUnit::Beats,
+        a: aoto_core::SceneDeed::Other,
+        chance_a: 100,
+        b: aoto_core::SceneDeed::Nothing,
+        chance_b: 0,
+    }));
     all.push(Command::SceneLaunch { scene: 1.into() });
     for command in all {
         session.dispatch(&command).expect("command");
@@ -635,4 +645,56 @@ proptest! {
         let frames: Vec<_> = whole.iter().map(|mark| mark.frame).collect();
         prop_assert!(frames.is_sorted());
     }
+}
+
+/// 行が移ったところは、替わったすべてのトラックの印になる。拍は、境界の拍ちょうど。
+#[test]
+fn a_moved_row_marks_every_track_at_its_beat() {
+    let mut session = band(3, 4.0);
+    for command in [
+        Command::SceneSetFollow {
+            scene: 1.into(),
+            count: 2,
+            unit: aoto_core::SceneFollowUnit::Beats,
+            a: aoto_core::SceneDeed::Next,
+            chance_a: 100,
+            b: aoto_core::SceneDeed::Nothing,
+            chance_b: 0,
+        },
+        Command::SceneLaunch { scene: 1.into() },
+    ] {
+        session.dispatch(&command).expect("command");
+    }
+    let transport = session.runtime().transport();
+    let mut engine = Engine::playing(SR, Play::Song);
+    engine.mark_played(AskedAt {
+        document: Generation::FIRST,
+        starts: transport.starts(),
+        seeks: transport.seeks(),
+        stops: transport.stops(),
+    });
+    let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+    let mut moved = Vec::new();
+    let mut out = vec![0.0; 2 * 4_000];
+    for _ in 0..30 {
+        engine.render(&plan, &mut out);
+        let marks = engine.played_marks().iter();
+        moved.extend(marks.filter(|own| own.beat > Beats::ZERO).copied());
+    }
+    let second = |track: usize| {
+        session.project().tracks[track].clips[1]
+            .as_ref()
+            .map(|own| own.id)
+    };
+    let expected: Vec<_> = (0..3).map(second).collect();
+    let found = moved.iter().map(|own| match own.what {
+        Marked::Source {
+            now: Played::Clip { clip, .. },
+            ..
+        } => Some(clip),
+        _ => None,
+    });
+    assert_eq!(found.collect::<Vec<_>>(), expected);
+    let two = Beats::from_f64(2.0).expect("beats");
+    assert!(moved.iter().all(|own| own.beat == two), "{moved:?}");
 }

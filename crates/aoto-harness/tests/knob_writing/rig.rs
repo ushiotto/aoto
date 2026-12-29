@@ -300,6 +300,7 @@ impl Rig {
     pub fn attempt(&mut self, command: Command) -> Result<View, aoto_app::Error> {
         let scene = match &command {
             Command::ClipLaunch { scene, .. } => Some(*scene),
+            Command::SceneLaunch { scene } => Some((*scene).into()),
             _ => None,
         };
         let done = self.app.execute(&dispatch(command))?;

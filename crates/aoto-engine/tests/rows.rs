@@ -198,6 +198,12 @@ fn bits(engine: &mut Engine, plan: &RenderPlan, frames: usize) -> Vec<u32> {
     out.iter().map(|x| x.to_bits()).collect()
 }
 
+/// 違いはじめるところ。長い並びを、落ちたときに全部は書かない。
+fn difference(a: &[u32], b: &[u32]) -> Option<usize> {
+    assert_eq!(a.len(), b.len());
+    a.iter().zip(b).position(|(a, b)| a != b)
+}
+
 /// いまの計画を `frames` フレーム鳴らし、報告を受け取る。
 fn play(engine: &mut Engine, s: &mut Session, frames: usize) -> Vec<u32> {
     let heard = bits(engine, &plan(s), frames);
@@ -228,11 +234,11 @@ fn sounding(engine: &Engine, s: &Session) -> Vec<usize> {
         };
         let requests = s.runtime().requests_of(track.id).iter();
         let asked = requests.filter(|own| own.launch == active.launch);
-        let asked = asked.filter_map(|own| match own.action {
+        let mut asked = asked.filter_map(|own| match own.action {
             aoto_core::LaunchAction::Start { clip } => Some(clip),
             _ => None,
         });
-        let now = active.moved.or_else(|| asked.last()).expect("a clip");
+        let now = active.moved.or_else(|| asked.next_back()).expect("a clip");
         let mut scenes = 1..=SCENES;
         scenes
             .find(|scene| clip(s, index + 1, *scene) == Some(now))
@@ -288,13 +294,12 @@ fn a_moved_row_sounds_like_a_launched_one() {
     let moved = with(&grid(), &[after(1, 2, to(3)), row(1)]);
     let (mut by_itself, mut by_hand) = (new_engine(), new_engine());
     let plain = with(&grid(), &[row(1)]);
-    let mut heard = bits(&mut by_itself, &plan(&moved), 2 * BEAT + 5_000);
+    let heard = bits(&mut by_itself, &plan(&moved), 2 * BEAT + 5_000);
     let mut expected = bits(&mut by_hand, &plan(&plain), 2 * BEAT);
     let then = with(&plain, &[row(3)]);
     expected.extend(bits(&mut by_hand, &plan(&then), 5_000));
     assert_eq!(heard.len(), expected.len());
-    assert!(heard == expected);
-    heard.truncate(1);
+    assert_eq!(difference(&heard, &expected), None);
     assert_eq!(current(&by_itself, &moved), Some(3));
 }
 
@@ -578,7 +583,7 @@ fn an_export_follows_the_rows() {
         let out = render_offline(s.project(), s.runtime(), SR, 3 * BEAT);
         out.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
     };
-    assert!(export(&s) == live);
+    assert_eq!(difference(&export(&s), &live), None);
     let mut later = s.clone();
     later.settle_launches(&engine.launches().report(), false);
     let going = later.runtime().outcomes();
@@ -829,7 +834,8 @@ fn a_row_that_ended_between_two_plans_is_over() {
             bits(&mut every, &plan(&s), 0);
         }
         let heard = bits(&mut last, &plan(&s), 4 * BEAT);
-        assert!(heard == bits(&mut every, &plan(&s), 4 * BEAT));
+        let expected = bits(&mut every, &plan(&s), 4 * BEAT);
+        assert_eq!(difference(&heard, &expected), None);
         assert_eq!(every.launches(), last.launches());
         assert_eq!(last.launches().row.active, None, "{way:?}");
     }

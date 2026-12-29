@@ -1071,7 +1071,7 @@ fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<()
 fn refollow(
     project: &mut Project,
     scene_id: SceneId,
-    from: &Option<SceneFollow>,
+    from: Option<SceneFollow>,
     to: Option<SceneFollow>,
 ) -> Result<(), CommandError> {
     let find = |project: &Project| project.scenes.iter().position(|own| own.id == scene_id);
@@ -1081,13 +1081,13 @@ fn refollow(
             own.follow = follow;
         }
     };
-    if project.scenes.get(index).map(|own| own.follow) != Some(*from) {
+    if project.scenes.get(index).map(|own| own.follow) != Some(from) {
         return Err(broken(format!(
             "the follow action of scene {scene_id} is not the one that was recorded"
         )));
     }
     set(project, to);
-    keep_followed(project, |project| set(project, *from))
+    keep_followed(project, |project| set(project, from))
 }
 
 /// シーンのフォローアクションが、いないシーンを名指しするようになったら、`undo` で戻して断る。
@@ -1757,7 +1757,7 @@ impl Change {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
-                refollow(project, *scene_id, from, *to)
+                refollow(project, *scene_id, *from, *to)
             }
             (Self::SceneMoved { from, to }, _) => {
                 let (from, to) = direction.pick(from, to);

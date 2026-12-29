@@ -601,6 +601,44 @@ fn a_follow_action_ends_the_pass_at_its_turn() {
     }
 }
 
+/// 行が移ったら、前のクリップには、行の境目まで。止まるときも。手で起動し直したあと (起動の世代が行と違う) でも。
+#[test]
+fn a_moved_row_ends_the_pass_at_its_turn() {
+    for (deed, again) in [
+        (aoto_core::SceneDeed::Next, false),
+        (aoto_core::SceneDeed::Next, true),
+        (aoto_core::SceneDeed::Stop, true),
+    ] {
+        let mut rig = Rig::new(2.0);
+        rig.run(Command::SceneSetFollow {
+            scene: 1.into(),
+            count: 7,
+            unit: aoto_core::SceneFollowUnit::Beats,
+            a: deed,
+            chance_a: 100,
+            b: aoto_core::SceneDeed::Nothing,
+            chance_b: 0,
+        });
+        rig.run(Command::EnvelopeArm { armed: true });
+        rig.run(Command::SceneLaunch { scene: 1.into() });
+        rig.play(20);
+        if again {
+            // 次の小節 (4 拍め) から、頭から。
+            rig.run(launch(1));
+        }
+        // 120 BPM: 7 拍めは 3,500 ms。クリップの 1 拍めにあたる。
+        rig.play(3_180);
+        rig.turn_now("a", 0.5);
+        rig.play(1_000);
+        assert_eq!(rig.hands(), 0, "{deed:?}");
+        assert_eq!(rig.lines(), [(0, PAN)], "{deed:?} {again}");
+        assert!(close(rig.at(PAN, 0.2), 0.0), "{deed:?} {again}");
+        assert!(close(rig.at(PAN, 0.6), 0.5), "{deed:?} {again}");
+        assert!(close(rig.at(PAN, 0.98), 0.5), "{deed:?} {again}");
+        assert!(close(rig.at(PAN, 1.3), 0.0), "{deed:?} {again}");
+    }
+}
+
 /// 点がいっぱいの線にも、書けるところまで書いて、そう言う。
 #[test]
 fn a_full_line_says_so_and_keeps_the_rest() {
