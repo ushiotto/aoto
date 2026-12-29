@@ -100,7 +100,10 @@ pub use recording::{
 };
 pub use server::{serve, serve_with, Reply, Server};
 pub use slice::{SliceBy, SliceCut, SliceOrder, SliceReport};
-pub use song_recording::{beats as song_beats, SongRecorded, SongRecording};
+pub use song_recording::{
+    beats as song_beats, PerformanceChange, PerformedNow, PerformedSpan, PerformedTrack,
+    SongRecorded, SongRecording,
+};
 pub use sounds::{
     SoundCount, SoundCursor, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
     SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,

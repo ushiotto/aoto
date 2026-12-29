@@ -2,12 +2,12 @@
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Job, Request } from "../src/types";
-import { grabAndMove, takeReceived } from "./pointer";
+import { grabAndMove, grippable, takeReceived } from "./pointer";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Script, Stage } from "./stage";
 
-export { takeReceived } from "./pointer";
+export { grippable, takeReceived } from "./pointer";
 export { actOnSong } from "./songActs";
 export { takePicture } from "./picture";
 
@@ -69,6 +69,7 @@ export async function open(
     documentSteps: scripted?.steps ?? [],
     outlines: scripted?.outlines ?? [],
     ...(scripted?.input && { input: scripted.input }),
+    ...(scripted?.performed && { performed: scripted.performed }),
     lenient,
     received: [],
   };
@@ -129,13 +130,6 @@ export async function showLane(page: Page, { target, point = 0 }: { target: stri
   await expect(page.locator(".lane-point.active")).toHaveCount(point > 0 ? 1 : 0);
   expect(await takeReceived(page)).toEqual([]);
 }
-
-/** 運べるもの (スロットのクリップか、一覧の見つけた音) と、行き先 (スロットか、ドラムのマス)。 */
-export const grippable = (page: Page, from: string | { sound: string } | { pad: string }) => {
-  if (typeof from === "string") return page.getByRole("button", { name: from, exact: true });
-  if ("pad" in from) return page.getByRole("option", { name: from.pad, exact: true });
-  return page.getByRole("option", { name: from.sound });
-};
 
 /** 画面だけのもの (欄を開くボタン、ドラムのマス) を押す。何も送らない。 */
 export async function pressQuietly(page: Page, what: string | { pad: string }) {

@@ -1,5 +1,6 @@
 // ファイルの操作 (新規・開く・保存) を、人に尋ねながら依頼にする。React にも Tauri にも依存しない。
 import type { View } from "../types";
+import type { Laid } from "./performing";
 import { objection, stated, type Stated } from "./premise";
 import { believedOf, expecting, openRequest, saveRequest, type FileRequest } from "./request";
 
@@ -17,10 +18,14 @@ export const FILE_ACTIONS: readonly FileAction[] = ["new", "open", "save", "save
 
 /** ファイル操作の途中で人に尋ねること。 */
 export interface FilePrompts {
-  confirmDiscard: () => Promise<boolean>;
+  /** 捨ててよいか。`problem` は、先に言っておくこと。 */
+  confirmDiscard: (problem: string | null) => Promise<boolean>;
   pickFileToOpen: () => Promise<string | null>;
   pickFileToSave: (current: string | null) => Promise<string | null>;
 }
+
+/** いまの文書から離れる操作か。 */
+const leaves = (action: DocumentAction) => action === "new" || action === "open";
 
 /**
  * ファイル操作を、アプリに送る依頼にする。途中でやめたら null。
@@ -40,8 +45,10 @@ export async function fileRequestFor(
   action: DocumentAction,
   current: View,
   prompts: FilePrompts,
+  problem: string | null = null,
 ): Promise<FileRequest | null> {
-  if ((action === "new" || action === "open") && current.dirty && !(await prompts.confirmDiscard())) return null;
+  const asks = leaves(action) && (current.dirty || problem !== null);
+  if (asks && !(await prompts.confirmDiscard(problem))) return null;
   if (action === "new") return { op: "new", ...expecting(believedOf(current)) };
   if (action === "open") {
     const path = await prompts.pickFileToOpen();
@@ -54,15 +61,18 @@ export async function fileRequestFor(
 /**
  * `pressed` を見て押したファイル操作の、送る依頼。`confirmed` は、そのあと読み直した表示: 別の文書に替わっていたら、何も尋ねずに
  * 理由 (`why`) を返す。途中でやめたら、依頼は null。
+ *
+ * 文書から離れるなら、録っている演奏を先に終えて曲に並べ (`lay`)、そのあとの状態について尋ねる。`base` は、依頼の前提にした表示。
  */
 export async function fileOrder(
   action: DocumentAction,
   pressed: View,
   confirmed: View,
-  prompts: FilePrompts,
-): Promise<{ why: string } | { request: Stated | null }> {
+  { lay, ...prompts }: FilePrompts & { lay: (view: View) => Promise<Laid> },
+): Promise<{ why: string } | { request: Stated | null; base: View }> {
   const why = objection({ op: action === "save_as" ? "save" : action }, pressed, confirmed);
   if (why !== null) return { why };
-  const request = await fileRequestFor(action, confirmed, prompts);
-  return { request: request && stated(request, pressed, confirmed) };
+  const { view: base, problem } = leaves(action) ? await lay(confirmed) : { view: confirmed, problem: null };
+  const request = await fileRequestFor(action, base, prompts, problem);
+  return { request: request && stated(request, pressed, base), base };
 }

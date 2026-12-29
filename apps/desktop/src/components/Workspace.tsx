@@ -15,7 +15,7 @@ interface Props {
 }
 
 /**
- * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーンか、音を探す欄)、モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき)、下の帯。その上に重ねて、ダイアログ
+ * 1 つの文書の画面: 上の帯、トランスポートの帯、トラックとシーンのマス目、ピアノロール (その右に、開いていればデバイスチェーンか、音を探す欄)、モニターの帯 (入力を聞くトラックがあるとき)、録音の帯 (録っているか、結果があるとき)、演奏の結果の帯、下の帯。その上に重ねて、ダイアログ
  * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧、テイクの一覧、音の書き出し)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
@@ -26,7 +26,7 @@ export function Workspace({ view, session }: Props) {
     <>
       <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} song={session.song} showSong={session.showSong} />
-        <Transport view={view} run={run} />
+        <Transport view={view} run={run} performing={session.takes.performing} />
 
         <Desk
           view={view}

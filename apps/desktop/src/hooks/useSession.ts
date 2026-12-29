@@ -25,6 +25,7 @@ export interface Session
       | "chooseClose"
       | "chooseConflict"
       | "recoveries"
+      | "performed"
       | "select"
       | "lift"
     > {

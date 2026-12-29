@@ -3,6 +3,8 @@ import { act, fireEvent } from "@testing-library/react";
 import { external } from "./appHarness";
 import { recordingBecomes } from "./recordingHarness";
 import { kept, monitored, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
+import { view } from "./fixtures";
+import { live, performingBecomes, recorded } from "./performingHarness";
 import { button, dialog, press, shown } from "./screenSteps";
 import { BOUNCE_SCREENS } from "./bounceScreens";
 import { EXPORT_SCREENS } from "./exportScreens";
@@ -34,6 +36,16 @@ export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
   "a recording that left a take": async () => {
     recordingBecomes({ take: takeResult({ fate: kept() }) });
     await button("録音の結果を片づける");
+  },
+  "a performance that runs": async () => {
+    performingBecomes(live());
+    await button("捨てる");
+  },
+  "a performance that was laid": async () => {
+    const sources = [{ track: 10, source: "session" as const, next: null, target: null }];
+    const playhead = { ...view().playhead, sources };
+    performingBecomes(null, { playhead, revision: 5, song_recorded: recorded({ revision: 5 }) });
+    await button("曲を聞く");
   },
   "an empty slot of an audio track that is armed": async () => {
     await openEmptySlot();

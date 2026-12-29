@@ -149,12 +149,15 @@
 | バウンスの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
+| 起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-start` |
+| 演奏を録り終えて、曲に並べる (まだ動き出していなければ、何も並べない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-stop` |
+| 録っている演奏を捨てる (曲は変わらない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-cancel` |
 | 録る前の入力の音を、トラックで聞くかを選ぶ | — | Tab で欄へ移り、上下の矢印 | `aoto --live track-set-monitor` |
 | 入力の音を、スピーカーで聞き始める・やめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live monitor-listen <true\|false> [--turn N]` |
 | 録ったテイクの一覧を読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-list` |
 | テイクを、選んだ空のスロットに入れる | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-recover <TAKE> <TRACK> <SCENE>` |
 | テイクを捨てる (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-discard <TAKE>` |
-| 録音の結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
+| 録音か演奏の結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 録音に使う入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |

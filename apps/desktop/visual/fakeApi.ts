@@ -3,6 +3,7 @@
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
 import { aftermathOf } from "./stepAftermath";
 import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
+import { performances } from "./fakePerformances";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
@@ -186,6 +187,7 @@ const fake: typeof Api = {
     return Promise.resolve(() => {});
   },
   onRecordingChanged: () => Promise.resolve(() => {}),
+  ...performances,
   onJobEnded: () => Promise.resolve(() => {}),
   onSamplesChanged: () => Promise.resolve(() => {}),
   onMeters(handler) {
@@ -225,6 +227,8 @@ export const {
   onJobChanged,
   onJobEnded,
   onRecordingChanged,
+  onPerformanceChanged,
+  wantPerformance,
   onSamplesChanged,
   onMeters,
   onCloseRequested,
