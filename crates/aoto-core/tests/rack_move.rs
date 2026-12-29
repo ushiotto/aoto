@@ -67,14 +67,13 @@ fn saved(session: &Session) -> String {
     whole.to_string()
 }
 
+/// `host` は、番号で指したトラックか、マスター。
 fn chain_of(project: &Project, host: HostRef) -> (Vec<Device>, Vec<Rack>) {
-    match host {
-        Host::Master => (project.master.devices.clone(), project.master.racks.clone()),
-        Host::Track(TrackRef::Position(track)) => {
-            let own = &project.tracks[track - 1];
-            (own.devices.clone(), own.racks.clone())
-        }
-        Host::Track(TrackRef::Id { .. }) => unreachable!("by position here"),
+    if let Host::Track(TrackRef::Position(track)) = host {
+        let own = &project.tracks[track - 1];
+        (own.devices.clone(), own.racks.clone())
+    } else {
+        (project.master.devices.clone(), project.master.racks.clone())
     }
 }
 
@@ -272,7 +271,9 @@ fn a_move_costs_the_history_a_few_numbers_per_device() {
         widest.iter().sum::<usize>()
     );
     let text = serde_json::to_string(&session).expect("json");
-    let last = &text[text.rfind("device_moved").expect("a move")..];
-    assert!(!last.contains("\"racks\""), "{last}");
+    // 最後の段の、最後のラックの表 (`racks`) は、はじめの移動より前にある。
+    let table = text.rfind("\"type\":\"racks\"").expect("the rack was made");
+    let moved = text.find("\"type\":\"device_moved\"").expect("a move");
+    assert!(table < moved, "{table} {moved}");
     assert!(cost < 100 * widest.iter().sum::<usize>(), "{cost}");
 }
