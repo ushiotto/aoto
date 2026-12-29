@@ -1431,6 +1431,10 @@ impl Engine {
                         (launch, drawn, clip.loop_length(), origin, timeline)
                     });
                     score.record(playing, block.start(), len);
+                    // 配置のないところでも、曲が止まっていても、曲の線は動かす。
+                    let song = lane.source.is_song();
+                    let song = song.then(|| (launch, timeline.ok_or(held)));
+                    score.record_song(song, block.start(), len);
                     Drive {
                         score,
                         lanes: &track.lanes,

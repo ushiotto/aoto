@@ -10,7 +10,9 @@ use aoto_core::{
 use proptest::prelude::*;
 
 use super::super::{RUN, SHORTEST};
-use super::{at, commands, deed, first, heard, lane, plan, points, racked, run, stage, target};
+use super::{
+    arrange, at, commands, deed, first, heard, home, lane, plan, points, racked, run, stage, target,
+};
 use super::{Deed, Drawn, SR, TARGETS};
 use crate::chain::{LayoutPlan, MAX_VALUES};
 use crate::Engine;
@@ -63,7 +65,7 @@ fn act() -> impl Strategy<Value = Act> {
         3 => (1..=MAX_LFOS_PER_TRACK, aim, prop_oneof![Just(0.0f32), -1.0f32..1.0])
             .prop_map(|(a, b, c)| Act::Sway(a, b, c)),
         2 => (1..=MAX_LFOS_PER_TRACK, shape()).prop_map(|(a, (b, c))| Act::Shape(a, b, c)),
-        2 => (1usize..4, 0..CHOICES.len(), prop::collection::vec(1u32..9_000, 1..6))
+        2 => (0usize..4, 0..CHOICES.len(), prop::collection::vec(1u32..9_000, 1..6))
             .prop_map(|(a, b, c)| Act::Switch(a, b, c)),
     ]
 }
@@ -116,7 +118,7 @@ fn orders(act: &Act) -> Vec<Command> {
             });
             vec![Command::EnvelopeSet {
                 track: track.into(),
-                scene: (*scene).into(),
+                scene: home(*scene),
                 target: target(to),
                 points: points(&words.collect::<Vec<_>>().join(" ")),
             }]
@@ -154,6 +156,7 @@ fn agree_laid_out(
             &commands(&Deed::Envelope(*scene, *to, lane.clone())),
         );
     }
+    arrange(&mut session);
     for (shape, rate) in shapes {
         let (shape, rate) = (*shape, *rate);
         run(&mut session, &[Command::LfoAdd { track, shape, rate }]);
@@ -221,7 +224,7 @@ proptest! {
     /// 音も値も、1 フレームずつ読んだのと同じ。
     #[test]
     fn reading_together_is_reading_a_frame_at_a_time(
-        lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 0..9),
+        lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 0..9),
         shapes in prop::collection::vec(shape(), 0..=MAX_LFOS_PER_TRACK),
         acts in prop::collection::vec((0usize..5_500, act()), 0..24),
         cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(RUN), Just(128)], 1..6),
@@ -237,7 +240,7 @@ proptest! {
     #[test]
     fn reading_together_in_lanes_is_reading_a_frame_at_a_time(
         layout in (0usize..4, prop::collection::vec((0usize..4, 0.1f32..1.0), 2..5)),
-        lanes in prop::collection::vec((1usize..4, 0..TARGETS.len(), lane()), 1..9),
+        lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 1..9),
         shapes in prop::collection::vec(shape(), 0..=2),
         acts in prop::collection::vec((0usize..5_500, act()), 0..16),
         cuts in prop::collection::vec(prop_oneof![1usize..9, 1usize..200, Just(128)], 1..6),

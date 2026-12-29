@@ -1,10 +1,16 @@
-//! クリップのエンベロープ (オートメーション) を鳴らす: 計画の中の線と、それを読む時計。
+//! クリップと曲の時間のエンベロープ (オートメーション) を鳴らす: 計画の中の線と、それを読む時計。
 //!
 //! # 計画には線、エンジンには時計
 //!
 //! 制御側は、トラックのクリップごとの線 ([`TrackLanes`]) を作って計画に入れる。音声スレッドは読むだけ。線は区間 ([`Segment`]) の
 //! 並びで、値を読むのは、いまの区間を覚えている [`Cursor`] : 点がいくつあっても、1 フレームの仕事は変わらない。区間を出たら次を見て、
 //! それでもなければ二分探索で引き直す (点の数の log2 回)。
+//!
+//! # クリップの線と、曲の線
+//!
+//! 同じ先に両方あれば、クリップの線が動かす ([`Cursor::read_line`])。曲の線 ([`aoto_core::Track::lines`]) は、トラックが曲を鳴らしている
+//! あいだ (配置のないところでも、曲が止まっていても) 動かし、起動したクリップを鳴らすか、トラックを止めているあいだは、ないのと同じ。
+//! 止まっていれば、止まっている拍の値のまま: 余韻が、つまみの値へ跳ばない。形も読み方も、周のないクリップの線と同じ。
 //!
 //! # 時計は、遅れて読む
 //!
@@ -24,8 +30,9 @@ mod run;
 use std::sync::Arc;
 
 use aoto_core::{
-    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, MixParam, Override, ParamId,
-    ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track, TrackId,
+    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, LineHome, MixParam, Override,
+    ParamId, ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling, Smoothing, Track,
+    TrackId,
 };
 
 use crate::lfo::{Instant, SongClock, TrackMods};
@@ -290,7 +297,7 @@ enum Shape {
 /// 線の区間 1 つ。次の区間の頭まで続く。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Segment {
-    /// クリップの頭からの tick。
+    /// クリップか曲の頭からの tick。
     from: u64,
     value: ParamValue,
     /// 線の終わりの値。
@@ -431,58 +438,69 @@ fn meets(scale: Option<Scale>, before: ParamValue, after: ParamValue) -> bool {
     }
 }
 
-/// クリップ 1 つの線。
+/// クリップ 1 つか、トラック 1 つの曲の時間の線。
 #[derive(Debug, PartialEq)]
-pub(crate) struct ClipLanes {
-    clip: ClipId,
-    lanes: Vec<Lane>,
-}
+pub(crate) struct Lanes(Vec<Lane>);
 
-impl ClipLanes {
+impl Lanes {
     /// `clip` の線。1 フレームは `frame_ticks` tick。確保する (制御側で呼ぶ)。
     pub(crate) fn new(clip: &Clip, frame_ticks: f64, rate: SampleRate) -> Self {
         let length = crate::timeline::Playback::looping(clip).loop_length();
-        let lanes = clip.envelopes.iter();
-        let lanes = lanes.map(|own| Lane::new(own, length.ticks(), frame_ticks, rate));
-        Self {
-            clip: clip.id,
-            lanes: lanes.filter(|own| !own.segments.is_empty()).collect(),
-        }
+        Self::of(&clip.envelopes, length.ticks(), frame_ticks, rate)
+    }
+
+    /// 曲の時間の線 `lines`。曲に終わりはないので、どの点も鳴る。確保する (制御側で呼ぶ)。
+    pub(crate) fn along_the_song(lines: &[Envelope], frame_ticks: f64, rate: SampleRate) -> Self {
+        Self::of(lines, u64::MAX, frame_ticks, rate)
+    }
+
+    fn of(lines: &[Envelope], length: u64, frame_ticks: f64, rate: SampleRate) -> Self {
+        let lanes = lines.iter();
+        let lanes = lanes.map(|own| Lane::new(own, length, frame_ticks, rate));
+        Self(lanes.filter(|own| !own.segments.is_empty()).collect())
+    }
+
+    /// `target` を動かす線の番号。
+    fn find(&self, target: Automated) -> Option<usize> {
+        self.0.iter().position(|lane| lane.target == target)
     }
 }
 
-/// トラック 1 つの、クリップの線。止めたばかりのクリップも、遅れて読まれるので、鳴っていないクリップのものも入っている。
+/// トラック 1 つの、クリップの線と、曲の線。止めたばかりのクリップも、遅れて読まれるので、鳴っていないクリップのものも入っている。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TrackLanes {
     /// クリップの ID (分けた配置の線は、もとの名前でも引ける: [`crate::names`]) の順。
-    clips: Vec<(ClipId, Arc<ClipLanes>)>,
-    /// どれかのクリップが動かす先。
+    clips: Vec<(ClipId, Arc<Lanes>)>,
+    /// 曲の時間の線。1 つもなければ `None`。
+    song: Option<Arc<Lanes>>,
+    /// どれかのクリップか、曲の線が動かす先。
     targets: Vec<Automated>,
     /// 手で上書きした先と、どの起動のあいだか ([`aoto_core::Runtime::hands`]): そのあいだ、その先の線はないのと同じ。
     by_hand: Vec<(Automated, u64)>,
 }
 
 impl TrackLanes {
-    /// `lanes` は、クリップの線を作る (か、前の計画のものを使い回す)。確保する (制御側で呼ぶ)。
+    /// `lanes` は、クリップの線を作る (か、前の計画のものを使い回す)。`song` は、同じように作った、曲の線。確保する (制御側で呼ぶ)。
     pub(crate) fn of<'a>(
         track: &Track,
         names: &Names,
         hands: impl Iterator<Item = &'a Override>,
-        mut lanes: impl FnMut(&Clip) -> Arc<ClipLanes>,
+        song: Option<Arc<Lanes>>,
+        mut lanes: impl FnMut(&Clip) -> Arc<Lanes>,
     ) -> Self {
         // 曲の配置のものも: どちらを読むかは、鳴っているクリップの名前で決まる。
         let clips = track.every_clip();
-        let track = track.id;
-        let by_hand = hands.filter(|own| own.track == track);
+        let by_hand = hands.filter(|own| own.track == track.id);
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
         let mut targets: Vec<Automated> = Vec::new();
-        for envelope in clips.iter().flat_map(|clip| &clip.envelopes) {
+        let along = clips.iter().flat_map(|clip| &clip.envelopes);
+        for envelope in along.chain(&track.lines) {
             if !targets.contains(&envelope.target) {
                 targets.push(envelope.target);
             }
         }
-        let mut clips: Vec<(ClipId, Arc<ClipLanes>)> = clips
+        let mut clips: Vec<(ClipId, Arc<Lanes>)> = clips
             .into_iter()
             .map(|clip| (clip.id, lanes(clip)))
             .collect();
@@ -501,13 +519,14 @@ impl TrackLanes {
         clips.dedup_by_key(|own| own.0);
         Self {
             clips,
+            song,
             targets,
             by_hand: by_hand.map(|own| (own.target, own.launch)).collect(),
         }
     }
 
     pub(crate) const fn is_empty(&self) -> bool {
-        self.clips.is_empty()
+        self.clips.is_empty() && self.song.is_none()
     }
 
     pub(crate) fn targets(&self) -> &[Automated] {
@@ -529,7 +548,7 @@ impl TrackLanes {
     fn moves_in(&self, clip: ClipId) -> bool {
         let at = self.clips.binary_search_by_key(&clip, |own| own.0);
         let own = at.ok().and_then(|at| self.clips.get(at));
-        own.is_some_and(|own| !own.1.lanes.is_empty())
+        own.is_some_and(|own| !own.1 .0.is_empty())
     }
 
     /// `target` が手のものなら、どの起動のあいだか。先 1 つに、続いているものと終わったものが、1 つずつまで。
@@ -538,30 +557,42 @@ impl TrackLanes {
         std::array::from_fn(|_| by_hand.next().map(|own| own.1))
     }
 
-    /// `clip` の、`target` を動かす線の場所。
-    fn find(&self, clip: ClipId, target: Automated) -> Option<(usize, usize)> {
-        let at = self.clips.binary_search_by_key(&clip, |own| own.0).ok()?;
-        let mut lanes = self.clips.get(at)?.1.lanes.iter();
-        Some((at, lanes.position(|lane| lane.target == target)?))
+    /// `home` の、`target` を動かす線の場所。
+    fn find(&self, home: LineHome<ClipId>, target: Automated) -> Option<Spot> {
+        let (of, lanes) = match home {
+            LineHome::Song => (LineHome::Song, self.song.as_ref()?),
+            LineHome::Clip(clip) => {
+                let at = self.clips.binary_search_by_key(&clip, |own| own.0).ok()?;
+                (LineHome::Clip(at), &self.clips.get(at)?.1)
+            }
+        };
+        Some((of, lanes.find(target)?))
     }
 
-    fn lane(&self, (clip, lane): (usize, usize)) -> Option<&Lane> {
-        self.clips.get(clip)?.1.lanes.get(lane)
+    fn lane(&self, (of, lane): Spot) -> Option<&Lane> {
+        let lanes = match of {
+            LineHome::Song => self.song.as_ref()?,
+            LineHome::Clip(at) => &self.clips.get(at)?.1,
+        };
+        lanes.0.get(lane)
     }
 }
 
-/// 1 フレームのあいだ鳴っているクリップと、その中の位置。フレームは、ノートと同じ半開区間の拍を受け持つ
+/// [`TrackLanes`] の中の、線の場所: どのクリップか、曲か ([`TrackLanes::clips`] の番号) と、その中の番号。
+type Spot = (LineHome<usize>, usize);
+
+/// 1 フレームのあいだ鳴っているクリップ (か、曲) と、その中の位置。フレームは、ノートと同じ半開区間の拍を受け持つ
 /// ([`crate::timeline`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Tick {
-    clip: ClipId,
+    home: LineHome<ClipId>,
     /// 起動の世代。
     launch: u64,
     /// 続けて鳴っているあいだ、同じ番号。起動・頭出し・停止で変わる (ループの折り返しでは変わらない)。
     run: u32,
-    /// 何周めか。
+    /// 何周めか (曲は、周を数えない: 折り返せば、別の `run`)。
     lap: u64,
-    /// フレームの頭の、クリップの頭からの tick。
+    /// フレームの頭の、クリップか曲の頭からの tick。
     at: u64,
     /// フレームの受け持つ最後の tick と、それが何周めか (1 フレームで折り返すのは、多くても 1 度)。
     end: u64,
@@ -645,7 +676,10 @@ impl<T: Copy + Default> Ring<T> {
 /// トラック 1 つの時計の履歴。計画が、線のあるトラックにだけ、読む長さぶんの置き場を持ってくる。
 #[derive(Debug)]
 pub(crate) struct Score {
+    /// 鳴っているクリップ。
     ring: Ring<Option<Tick>>,
+    /// 曲。トラックが曲を鳴らしていないフレームは `None`。曲の線があるときだけ、置き場がある。
+    song: Ring<Option<Tick>>,
     /// いま書いている音のかたまりのフレーム数。
     chunk: usize,
     /// 最後に書いたクリップと、頭からの長さと、1 フレームの長さと、クリップの長さ。
@@ -654,33 +688,52 @@ pub(crate) struct Score {
     /// いちばん新しい時計のクリップと、それが何フレーム続いたか。
     sole: Option<ClipId>,
     kept: usize,
+    /// 最後に書いた曲の位置と 1 フレームの長さと、続けて鳴っている番号。
+    last_beat: Option<(u64, u64)>,
+    song_run: u32,
+    /// 曲から離れて、何フレーム経ったか。
+    away: usize,
 }
+
+/// トラックが鳴らしている曲: 起動 (曲に戻した依頼) の世代と、進んでいる曲の時計。進んでいなければ、止まっている拍。
+pub(crate) type OnSong<'a> = (u64, Result<&'a Timeline, Beats>);
 
 impl Score {
     /// `late` フレーム前まで読める履歴。線がなければ、何も確保しない。確保する (制御側で呼ぶ)。
     pub(crate) fn new(lanes: &TrackLanes, late: u32) -> Self {
-        Self {
-            ring: if lanes.is_empty() {
-                Ring::none()
-            } else {
+        let ring = |read: bool| {
+            if read {
                 Ring::reaching(late)
-            },
+            } else {
+                Ring::none()
+            }
+        };
+        Self {
+            ring: ring(!lanes.clips.is_empty()),
+            song: ring(lanes.song.is_some()),
             chunk: 0,
             last: None,
             run: 0,
             sole: None,
             kept: 0,
+            last_beat: None,
+            song_run: 0,
+            away: 0,
         }
     }
 
     /// 前の計画の、同じトラックの履歴 `old` の続きになる。確保も解放もしない。
     pub(crate) fn follow(&mut self, old: &mut Self) {
-        if self.ring.len() == 0 {
-            return;
+        if self.ring.len() > 0 {
+            (self.last, self.run) = (old.last, old.run);
+            (self.sole, self.kept) = (old.sole, old.kept);
+            self.ring.follow(&mut old.ring);
         }
-        (self.last, self.run) = (old.last, old.run);
-        (self.sole, self.kept) = (old.sole, old.kept);
-        self.ring.follow(&mut old.ring);
+        if self.song.len() > 0 {
+            (self.last_beat, self.song_run) = (old.last_beat, old.song_run);
+            self.away = old.away;
+            self.song.follow(&mut old.song);
+        }
     }
 
     /// まっさらに戻す。確保も解放もしない。
@@ -689,11 +742,64 @@ impl Score {
         self.last = None;
         self.sole = None;
         self.kept = 0;
+        self.song.clear();
+        self.last_beat = None;
+        self.away = 0;
     }
 
-    /// 読める長さのどこにも、`lanes` の線のあるクリップがないか: どの値も、つまみのまま。
+    /// 読める長さのどこにも、`lanes` の線のあるクリップも、線のある曲もないか: どの値も、つまみのまま。
     pub(crate) fn is_still(&self, lanes: &TrackLanes) -> bool {
-        self.kept >= self.ring.len() && !self.sole.is_some_and(|clip| lanes.moves_in(clip))
+        let clips = self.kept >= self.ring.len();
+        let clips = clips && !self.sole.is_some_and(|clip| lanes.moves_in(clip));
+        clips && self.away >= self.song.len()
+    }
+
+    /// `start` から `len` フレームの、曲の時計を書く。`on` は、トラックが曲を鳴らしていれば、その曲。[`Self::record`] のあとに呼ぶ。
+    pub(crate) fn record_song(&mut self, on: Option<OnSong<'_>>, start: SampleFrame, len: usize) {
+        if self.song.len() == 0 {
+            return;
+        }
+        let Some((launch, clock)) = on else {
+            self.away = self.away.saturating_add(len);
+            self.last_beat = None;
+            (0..len).for_each(|_| self.song.push(None));
+            return;
+        };
+        self.away = 0;
+        match clock {
+            Ok(timeline) => {
+                let step = timeline.whole_ticks_per_frame() + 1;
+                let nexts = timeline.beats_from(start).skip(1);
+                for (beat, next) in timeline.beats_from(start).zip(nexts).take(len) {
+                    let end = next.ticks().saturating_sub(1).max(beat.ticks());
+                    self.push_beat(launch, (beat.ticks(), end), step);
+                }
+            }
+            Err(held) => (0..len).for_each(|_| {
+                self.push_beat(launch, (held.ticks(), held.ticks()), 0);
+            }),
+        }
+    }
+
+    /// 曲の、`at` から `end` までの tick を受け持つフレームを書く。
+    fn push_beat(&mut self, launch: u64, (at, end): (u64, u64), step: u64) {
+        // 続いているかの見分け方は、クリップ ([`Self::record`]) と同じ。
+        let goes_on = self
+            .last_beat
+            .is_some_and(|(before, own)| at >= before && at - before <= 2 * step.max(own));
+        if !goes_on {
+            self.song_run = self.song_run.wrapping_add(1);
+        }
+        self.last_beat = Some((at, step));
+        self.song.push(Some(Tick {
+            home: LineHome::Song,
+            launch,
+            run: self.song_run,
+            lap: 0,
+            at,
+            end,
+            end_lap: 0,
+        }));
     }
 
     /// `start` から `len` フレームの時計を書く。`sounding` は、そのあいだ鳴っている起動の世代とクリップと、その長さと頭。
@@ -736,7 +842,7 @@ impl Score {
             }
             self.last = Some((clip, elapsed, step, length));
             self.ring.push(Some(Tick {
-                clip,
+                home: LineHome::Clip(clip),
                 launch,
                 run: self.run,
                 lap: elapsed / length,
@@ -747,11 +853,19 @@ impl Score {
         }
     }
 
-    /// いま書いている音の `at` フレームめから、`late` フレーム前の時計。
+    /// いま書いている音の `at` フレームめから、`late` フレーム前に鳴っていたクリップ。
     fn at(&self, at: usize, late: u32) -> Option<Tick> {
+        self.ring.back(self.ago(at, late))
+    }
+
+    /// 同じフレームの、曲。
+    fn song_at(&self, at: usize, late: u32) -> Option<Tick> {
+        self.song.back(self.ago(at, late))
+    }
+
+    fn ago(&self, at: usize, late: u32) -> usize {
         let late = usize::try_from(late).unwrap_or(usize::MAX);
-        self.ring
-            .back(self.chunk.saturating_sub(at).saturating_add(late))
+        self.chunk.saturating_sub(at).saturating_add(late)
     }
 }
 
@@ -801,10 +915,12 @@ pub(crate) struct Cursor {
     seen: Option<(Tick, ParamValue)>,
     /// いまの計画で、この線のないことが分かっているクリップ (同じクリップを、毎フレーム探さない)。
     lacks: Option<ClipId>,
+    /// いまの計画の、曲の線の場所。
+    song: Option<Spot>,
     /// いまの計画で、手のものになっている起動 (計画が替わったときに 1 度だけ引く: 上書きの数は、フレームの仕事に入らない)。
     by_hand: [Option<u64>; 2],
-    /// `seen` のクリップの線の場所と、区間と、そこまでに飛んだ数。
-    lane: (usize, usize),
+    /// `seen` の線の場所と、区間と、そこまでに飛んだ数。
+    lane: Spot,
     segment: usize,
     breaks: u32,
     /// いまの計画の、この値を揺らす LFO の場所と、最後に揺らしたときのこと。
@@ -829,8 +945,9 @@ impl Cursor {
             stamp: 0,
             seen: None,
             lacks: None,
+            song: None,
             by_hand: [None; 2],
-            lane: (0, 0),
+            lane: (LineHome::Song, 0),
             segment: 0,
             breaks: 0,
             knob: None,
@@ -926,7 +1043,7 @@ impl Cursor {
         }
     }
 
-    /// エンベロープだけを読む。`replaced` なら、前のフレームから計画が替わっている。
+    /// エンベロープだけを読む: 鳴っているクリップの線か、なければ、鳴らしている曲の線。`replaced` なら、前のフレームから計画が替わっている。
     #[inline]
     fn read_line(
         &mut self,
@@ -935,30 +1052,17 @@ impl Cursor {
         late: u32,
         replaced: bool,
     ) -> Motion {
-        let tick = drive.and_then(|drive| Some((drive.score.at(at, late)?, drive)));
-        let mut jumps = drive.is_some_and(|drive| replaced && self.take_plan(drive));
-        let read = tick.and_then(|(tick, drive)| {
-            if self.by_hand.contains(&Some(tick.launch)) {
-                return None;
-            }
-            let kept = !jumps;
-            let same = self.seen.is_some_and(|(seen, _)| seen.clip == tick.clip);
-            if !(same && kept) {
-                if self.lacks == Some(tick.clip) {
-                    return None;
-                }
-                let found = drive.lanes.find(tick.clip, self.target);
-                self.lacks = found.is_none().then_some(tick.clip);
-                self.lane = found?;
-            }
-            let before = self.breaks;
-            let value = self.value(drive.lanes, tick)?;
-            jumps = jumps
-                || self.seen.is_none_or(|(seen, _)| {
-                    seen.run != tick.run || self.crosses(drive.lanes, (seen, before), tick)
-                });
-            Some((tick, value))
+        let replaced = drive.is_some_and(|drive| replaced && self.take_plan(drive));
+        let found = drive.and_then(|drive| {
+            let clip = drive.score.at(at, late);
+            clip.and_then(|tick| self.follow(drive.lanes, tick, replaced))
+                .or_else(|| {
+                    // 曲の線のない値は、曲の時計を引かない。
+                    self.song?;
+                    self.follow(drive.lanes, drive.score.song_at(at, late)?, replaced)
+                })
         });
+        let (read, jumps) = found.map_or((None, false), |(read, jumps)| (Some(read), jumps));
         let was = std::mem::replace(&mut self.seen, read);
         match (read, was) {
             (Some((_, value)), _) => Motion::At { value, jumps },
@@ -967,17 +1071,52 @@ impl Cursor {
         }
     }
 
+    /// 時計が `tick` のときの、そのクリップか曲の線の値と、前のフレームから飛んだか。線がないか、手のものなら `None`。`changed` なら、
+    /// 前のフレームの値が、いまの計画では違う。
+    #[inline]
+    fn follow(
+        &mut self,
+        lanes: &TrackLanes,
+        tick: Tick,
+        changed: bool,
+    ) -> Option<((Tick, ParamValue), bool)> {
+        if self.by_hand.contains(&Some(tick.launch)) {
+            return None;
+        }
+        let seen = self.seen.map(|(seen, _)| seen);
+        let seen = seen.filter(|seen| !changed && seen.home == tick.home);
+        if seen.is_none() {
+            self.lane = match tick.home {
+                LineHome::Song => self.song?,
+                LineHome::Clip(clip) => {
+                    if self.lacks == Some(clip) {
+                        return None;
+                    }
+                    let found = lanes.find(tick.home, self.target);
+                    self.lacks = found.is_none().then_some(clip);
+                    found?
+                }
+            };
+        }
+        let before = self.breaks;
+        let value = self.value(lanes, tick)?;
+        let jumps = seen
+            .is_none_or(|seen| seen.run != tick.run || self.crosses(lanes, (seen, before), tick));
+        Some(((tick, value), jumps))
+    }
+
     /// 計画が替わった: 計画から 1 度だけ引くものを引き直す。返すのは、前のフレームの値が、新しい線では違うか (違えば、つなぐ)。
     #[cold]
     fn take_plan(&mut self, drive: Drive<'_>) -> bool {
         self.stamp = drive.stamp;
         self.lacks = None;
+        self.song = drive.lanes.find(LineHome::Song, self.target);
         self.by_hand = drive.lanes.hands_on(self.target);
         self.knob = drive.mods.find(self.target);
         let Some((seen, value)) = self.seen else {
             return false;
         };
-        let lane = drive.lanes.find(seen.clip, self.target);
+        let lane = drive.lanes.find(seen.home, self.target);
         !lane.is_some_and(|lane| {
             self.lane = lane;
             self.value(drive.lanes, seen) == Some(value)

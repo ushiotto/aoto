@@ -7,7 +7,7 @@
 //!
 //! 時計と LFO の値は、同じところを読む値どうしで使い回す ([`Page`])。
 
-use aoto_core::{ClipId, ParamValue, MAX_LFOS_PER_TRACK};
+use aoto_core::{LineHome, ParamValue, MAX_LFOS_PER_TRACK};
 
 use super::{Cursor, Drive, Motion, Pace, Segment, Shape, Swung, Tick};
 use crate::chain::Smoothed;
@@ -45,18 +45,60 @@ const fn bits(from: usize, count: usize) -> u32 {
     }
 }
 
-/// 続いた [`RUN`] フレームまでの、同じ遅れで読む時計。
-pub(crate) struct Page {
-    /// いま書いている音の、何フレームめからか。
-    at: usize,
-    late: u32,
-    len: usize,
+/// 続いた [`RUN`] フレームまでの、クリップか曲の時計。
+struct Stretch {
     /// 最初のフレームの時計と、同じ起動の同じ周が、そこから何フレーム続くか (`None` なら、鳴っていないのが何フレーム続くか)。
     first: Option<Tick>,
     steady: usize,
     /// その続くあいだの、フレームの頭と終わりの tick。
     heads: [u64; RUN],
     ends: [u64; RUN],
+}
+
+impl Stretch {
+    const BLANK: Self = Self {
+        first: None,
+        steady: 0,
+        heads: [0; RUN],
+        ends: [0; RUN],
+    };
+
+    /// `len` フレームの時計を読む。`tick` は、何フレームめかの時計。
+    fn look(&mut self, len: usize, tick: impl Fn(usize) -> Option<Tick>) {
+        self.first = tick(0);
+        self.steady = 0;
+        let places = self.heads.iter_mut().zip(&mut self.ends).take(len);
+        for (index, (head, end)) in places.enumerate() {
+            match (tick(index), self.first) {
+                (None, None) => {}
+                (Some(tick), Some(first)) if tick.goes_on(&first) => {
+                    (*head, *end) = (tick.at, tick.end);
+                }
+                _ => return,
+            }
+            self.steady = index + 1;
+        }
+    }
+
+    /// `from` フレームめから、`idle` のとおり何も動かさないのが、何フレーム続くか。
+    fn idle(&self, from: usize, idle: impl Fn(&Tick) -> bool) -> usize {
+        if self.first.as_ref().is_none_or(idle) {
+            self.steady.saturating_sub(from)
+        } else {
+            0
+        }
+    }
+}
+
+/// 続いた [`RUN`] フレームまでの、同じ遅れで読む時計。
+pub(crate) struct Page {
+    /// いま書いている音の、何フレームめからか。
+    at: usize,
+    late: u32,
+    len: usize,
+    /// 鳴っているクリップと、鳴らしている曲。線がなければ、どちらも、ずっと鳴っていないのと同じ。
+    clip: Stretch,
+    song: Stretch,
     /// 1 つ前のフレームと、フレームごとの、曲の時計。読めないところがあるか、LFO がなければ `None`。
     before: Option<Instant>,
     now: Option<[Instant; RUN]>,
@@ -89,10 +131,8 @@ impl Page {
             at: 0,
             late: 0,
             len: 0,
-            first: None,
-            steady: 0,
-            heads: [0; RUN],
-            ends: [0; RUN],
+            clip: Stretch::BLANK,
+            song: Stretch::BLANK,
             before: None,
             now: None,
             waves: [const { None }; MAX_LFOS_PER_TRACK],
@@ -103,30 +143,17 @@ impl Page {
     pub(crate) fn open(&mut self, drive: &Drive<'_>, at: usize, late: u32, len: usize) {
         debug_assert_eq!(self.len, 0, "前に読んだものが残っている");
         let len = len.min(RUN);
-        (self.at, self.late, self.len, self.steady) = (at, late, len, len);
-        if !drive.lanes.is_empty() {
-            self.look(drive);
+        (self.at, self.late, self.len) = (at, late, len);
+        (self.clip.steady, self.song.steady) = (len, len);
+        if !drive.lanes.clips.is_empty() {
+            (self.clip).look(len, |index| drive.score.at(at + index, late));
+        }
+        if drive.lanes.song.is_some() {
+            (self.song).look(len, |index| drive.score.song_at(at + index, late));
         }
         if !drive.mods.is_empty() {
             self.before = drive.clock.at(at, late.saturating_add(1));
             self.now = self.instants(drive);
-        }
-    }
-
-    fn look(&mut self, drive: &Drive<'_>) {
-        self.first = drive.score.at(self.at, self.late);
-        self.steady = 0;
-        let places = self.heads.iter_mut().zip(&mut self.ends).take(self.len);
-        for (index, (head, end)) in places.enumerate() {
-            let tick = drive.score.at(self.at + index, self.late);
-            match (tick, self.first) {
-                (None, None) => {}
-                (Some(tick), Some(first)) if tick.goes_on(&first) => {
-                    (*head, *end) = (tick.at, tick.end);
-                }
-                _ => return,
-            }
-            self.steady = index + 1;
         }
     }
 
@@ -158,13 +185,14 @@ impl Page {
         place.as_ref()
     }
 
-    /// `from` フレームめから、`idle` (クリップと起動の世代) のとおり何も動かさないのが、何フレーム続くか。
-    fn idle(&self, from: usize, idle: impl Fn(ClipId, u64) -> bool) -> usize {
-        let idle = self.first.is_none_or(|own| idle(own.clip, own.launch));
-        if idle {
-            self.steady.saturating_sub(from)
-        } else {
-            0
+    /// `home` の時計。
+    const fn stretch<C>(&self, home: LineHome<C>) -> &Stretch
+    where
+        C: Copy,
+    {
+        match home {
+            LineHome::Song => &self.song,
+            LineHome::Clip(_) => &self.clip,
         }
     }
 }
@@ -172,14 +200,14 @@ impl Page {
 impl Tick {
     /// `first` と同じ起動の、同じ周の中のフレームか (フレームの中でも、折り返さない)。
     fn goes_on(&self, first: &Self) -> bool {
-        (self.clip, self.launch, self.run) == (first.clip, first.launch, first.run)
+        (self.home, self.launch, self.run) == (first.home, first.launch, first.run)
             && self.lap == first.lap
             && self.end_lap == first.lap
     }
 }
 
 impl Segment {
-    /// クリップの頭から `heads` tick のところの値。
+    /// クリップか曲の頭から `heads` tick のところの値。
     fn follow(&self, heads: &[u64], out: &mut [f64]) {
         let moves = matches!(self.shape, Shape::Line(_) | Shape::Curve(_));
         let Some(start) = self.value.number().filter(|_| moves) else {
@@ -230,7 +258,7 @@ impl Cursor {
             };
             let count = count.min(out.len());
             let (Some(heads), Some(places)) = (
-                page.heads.get(from..from + count),
+                page.stretch(seen.home).heads.get(from..from + count),
                 out.get_mut(..count).filter(|out| !out.is_empty()),
             ) else {
                 return Run::Nothing;
@@ -238,10 +266,7 @@ impl Cursor {
             lane.follow(heads, places);
             count
         } else {
-            let idle = page.idle(from, |clip, launch| {
-                self.lacks == Some(clip) || self.by_hand.contains(&Some(launch))
-            });
-            let count = idle.min(out.len());
+            let count = self.idle(page, from).min(out.len());
             if count == 0 {
                 return Run::Nothing;
             }
@@ -269,6 +294,22 @@ impl Cursor {
         Run::At(count)
     }
 
+    /// `page` の `from` フレームめから、クリップの線が、この値を動かさないと分かっているのが、何フレーム続くか。
+    fn clip_idle(&self, page: &Page, from: usize) -> usize {
+        page.clip.idle(from, |own| {
+            matches!(own.home, LineHome::Clip(clip) if self.lacks == Some(clip))
+                || self.by_hand.contains(&Some(own.launch))
+        })
+    }
+
+    /// 同じく、クリップの線も、曲の線も。
+    fn idle(&self, page: &Page, from: usize) -> usize {
+        let song = page.song.idle(from, |own| {
+            self.song.is_none() || self.by_hand.contains(&Some(own.launch))
+        });
+        self.clip_idle(page, from).min(song)
+    }
+
     /// 線の、いまの区間と、`from` フレームめから何フレームその中にいるか。`seen` は、最後に読んだ時計。
     fn along<'a>(
         &self,
@@ -277,11 +318,17 @@ impl Cursor {
         from: usize,
         seen: Tick,
     ) -> Option<(&'a Segment, usize)> {
-        page.first.filter(|first| {
-            (seen.clip, seen.launch, seen.run) == (first.clip, first.launch, first.run)
+        let own = page.stretch(seen.home);
+        own.first.filter(|first| {
+            (seen.home, seen.launch, seen.run) == (first.home, first.launch, first.run)
                 && seen.end_lap == first.lap
         })?;
-        let ends = page.ends.get(from..page.steady)?;
+        // 曲の線を読むのは、クリップの線が動かさないあいだだけ。
+        let steady = match seen.home {
+            LineHome::Song => own.steady.min(from + self.clip_idle(page, from)),
+            LineHome::Clip(_) => own.steady,
+        };
+        let (heads, ends) = (&own.heads, own.ends.get(from..steady)?);
         let lane = drive.lanes.lane(self.lane)?;
         let own = lane.segments.get(self.segment)?;
         let next = lane.segments.get(self.segment + 1);
@@ -290,16 +337,18 @@ impl Cursor {
         });
         // 区間の頭をまたぐフレームは、`read` が読む。ふつうはもう読んであるが、鳴り始めは、遅れが溜まるまで同じフレームを読み続けるので、
         // その中に線の角があると、溜まって初めてのフレームも、またいでいる。
-        let started = page.heads.get(from).is_some_and(|head| own.from <= *head);
+        let started = heads.get(from).is_some_and(|head| own.from <= *head);
         started.then_some((own, count))
     }
 
     /// `index` フレームめまで読んだ。`value` は、そのフレームでの線の値 (数でない値は、区間の中では変わらない)。
     fn keep(&mut self, page: &Page, index: usize, value: f32) {
-        let tick = page
-            .first
-            .zip(page.heads.get(index).zip(page.ends.get(index)));
-        if let (Some((first, (at, end))), Some((seen, last))) = (tick, &mut self.seen) {
+        let Some((seen, last)) = &mut self.seen else {
+            return;
+        };
+        let own = page.stretch(seen.home);
+        let tick = own.first.zip(own.heads.get(index).zip(own.ends.get(index)));
+        if let Some((first, (at, end))) = tick {
             *seen = Tick {
                 at: *at,
                 end: *end,
@@ -316,10 +365,7 @@ impl Cursor {
         drive.stamp == self.stamp
             && !self.is_driven()
             && self.knob.is_none()
-            && len
-                <= page.idle(0, |clip, launch| {
-                    self.lacks == Some(clip) || self.by_hand.contains(&Some(launch))
-                })
+            && len <= self.idle(page, 0)
     }
 
     /// 選択肢のように、あいだの値がなく、設定から読む値 `now` が、`page` の先頭から何フレームそのままか。
