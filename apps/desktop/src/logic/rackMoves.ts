@@ -2,12 +2,21 @@
 //
 // 行き先と位置は、モデル (crates/aoto-core/src/racks.rs) が受け付けるものと同じ (突き合わせ: src/logic/rackPlaces.test.ts)。
 import { CHAIN_PARTS } from "../parameters";
-import type { Device, DeviceId, DeviceKind, Project, Rack, RackChainId } from "../types";
+import type { Device, DeviceId, DeviceKind, Project, Rack, RackChainId, RackId } from "../types";
 import type { Explained, Intent } from "./action";
 import { findDevice, moveDevice } from "./devices";
-import { findHost, pointAt, type ChainHost } from "./host";
-import { homeOf, leadOf, linesOf, membersOf, racksOf } from "./racks";
+import { findHost, hostsOf, pointAt, type ChainHost } from "./host";
+import { homeOf, leadOf, linesOf, membersOf, racksOf, type Line } from "./racks";
 import type { Direction } from "./trackCommands";
+
+/** ラックと、そのあるチェーン。もう無ければ null。 */
+function findRack(project: Project, id: RackId): { host: ChainHost; rack: Rack } | null {
+  for (const host of hostsOf(project)) {
+    const rack = racksOf(host).find((one) => one.id === id);
+    if (rack !== undefined) return { host, rack };
+  }
+  return null;
+}
 
 /** デバイスの置き場所。 */
 export interface Place {
@@ -129,6 +138,40 @@ export function crossDevice(id: DeviceId, direction: Direction): Explained {
     },
   };
 }
+
+/** 音源のうしろの行: エフェクトと、ラック。ラックの動ける範囲。 */
+export const effectLines = (host: ChainHost): Line[] =>
+  linesOf(host).filter((line) => line.rack !== null || CHAIN_PARTS[line.device.kind] === "audio");
+
+/** ラックを、中のデバイスごと、ラックの外の `before` の前 (null なら、いちばんうしろ) へ動かす。もう無ければ・いまと同じところなら、何も送らない。 */
+export const placeRack =
+  (id: RackId, before: DeviceId | null): Intent =>
+  (project) => {
+    const found = findRack(project, id);
+    if (found === null) return null;
+    const { host, rack } = found;
+    const members = membersOf(rack);
+    const others = host.devices.map((device) => device.id).filter((device) => !members.includes(device));
+    const at = before === null ? others.length : others.indexOf(before);
+    const now = host.devices.findIndex((device) => members.includes(device.id));
+    return at === -1 || at === now
+      ? null
+      : { type: "rack_move", track: pointAt(host.id), rack: { id }, position: at + 1 };
+  };
+
+/** ラックを、1 つ前 (-1)・1 つうしろ (1) の行と入れ替える。ほかのラックは 1 つのものとして飛び越え、音源は越えない。 */
+export const shiftRack =
+  (id: RackId, direction: Direction): Intent =>
+  (project) => {
+    const found = findRack(project, id);
+    if (found === null) return null;
+    const lines = effectLines(found.host);
+    const own = lines.findIndex((line) => line.rack === found.rack);
+    const passed = own + direction < 0 ? undefined : lines[own + direction];
+    if (passed === undefined) return null;
+    const next = direction === -1 ? passed : lines[own + 2];
+    return placeRack(id, next === undefined ? null : leadOf(next))(project);
+  };
 
 /** エフェクトを、チェーン `lane` のいちばんうしろに足す。 */
 export const insertInto =

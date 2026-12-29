@@ -21,7 +21,7 @@ export const PRESET_SHOTS: Shot[] = [
   {
     name: "presets-refused",
     shows:
-      "マスターのプリセット: 当てられないものは、理由と一緒にうしろに並ぶ (音源がある、読めない、新しい aoto のもの)",
+      "マスターのプリセット: 音源のあるものは、見出し 1 つでうしろにまとまる。読めないものと新しい aoto のものは、理由と一緒に最後",
     ...at("presets", ["Master のデバイスチェーン", "Master のチェーンのプリセット"]),
   },
   {
@@ -36,7 +36,8 @@ export const PRESET_SHOTS: Shot[] = [
   },
   {
     name: "presets-into-rack",
-    shows: "ラックのチェーンに、プリセットを足したところ。チェーンのプリセットは、わけと一緒にうしろに並ぶ。保存はない",
+    shows:
+      "ラックのチェーンに、プリセットを足したところ。チェーンのプリセットは、見出し 1 つでうしろにまとまる。保存はない",
     ...at("presets_into", [
       "Bass のデバイスチェーン",
       "Bass ラック 1 チェーン 2 Dirt",
@@ -51,7 +52,7 @@ export const PRESET_SHOTS: Shot[] = [
   },
   {
     name: "presets-one-rack",
-    shows: "ラック 1 つを、プリセットと入れ替えたところ。ラックではないものは、わけと一緒にうしろに並ぶ",
+    shows: "ラック 1 つを、プリセットと入れ替えたところ。ラックではないものは、わけごとにうしろにまとまる",
     ...at("presets_one_rack", ["Bass のデバイスチェーン", "Bass ラック 1 のプリセット", "Dirt Rack を当てる"]),
   },
   {

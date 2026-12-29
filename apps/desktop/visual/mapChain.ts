@@ -69,6 +69,8 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
     return removeGestures(element);
   if (["chain-name", "macro-name"].some((name) => classes.includes(name)))
     return [{ gesture: "クリックして入力、Enter", act: renameChain(element) }];
+  // ラックは、うしろの行をまとめて越えて、いちばんうしろまで。
+  if (classes.includes("rack-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 900) }];
   if (classes.includes("device-grip")) return [{ gesture: "上下にドラッグ", act: drag(element, 0, 60) }];
   if (classes.includes("range")) return [{ gesture: "入力して Enter", act: typeIn(element) }];
   if (role === "combobox") {

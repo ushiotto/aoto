@@ -42,7 +42,7 @@ export function layOut(): (of: Element) => number {
   };
 }
 
-/** `name` のデバイスを掴んで、`to` の中央から `by` px のところまで動かす。離すのは、返したもの。 */
+/** `name` のデバイスかラックを掴んで、`to` の中央から `by` px のところまで動かす。離すのは、返したもの。 */
 export function dragTo(name: string, to: () => Element, by = 0): () => void {
   const held = grip(name);
   const middle = layOut();

@@ -16,7 +16,6 @@ import {
   preset,
   rowOf,
   shelfRequests,
-  WHOLE_CHAIN,
 } from "./presetScene";
 import { chainOfRack, rackOf } from "./rackFixtures";
 import { songWith } from "./rackScene";
@@ -42,7 +41,11 @@ const PUSH: PresetEntry = preset({
 });
 const instead = { hosts: [], parts: [], rack: true, reason: NOT_A_RACK };
 const WARM = preset({ misfits: [...(preset().misfits ?? []), instead] });
-const SYNTH = preset({ name: "Synth", misfits: [{ hosts: [], parts: ["notes", "audio"], reason: OTHER_PART }] });
+const SYNTH = preset({
+  name: "Synth",
+  devices: ["instrument"],
+  misfits: [{ hosts: [], parts: ["notes", "audio"], reason: OTHER_PART }],
+});
 const ENTRIES = [PUSH, WARM, SYNTH, chainPreset()];
 
 const pre = (rack: number) => chainPanel().getByRole("button", { name: `Bass ラック ${rack} のプリセット` });
@@ -63,6 +66,8 @@ async function openEnd() {
   await settled();
 }
 
+const headings = () => Array.from(document.querySelectorAll(".preset-heading"), (one) => one.textContent);
+
 test("a rack is replaced by one preset after another, each on the rack the last one made", async () => {
   await openRack(2);
   expect(panel().getByText("Bass ラック 2")).toBeDefined();
@@ -81,7 +86,8 @@ test("a rack is replaced by one preset after another, each on the rack the last 
 test("only racks take the place of a rack; the others say why", async () => {
   await openRack(1);
   expect(panel().getByRole("button", { name: "Push を当てる" })).toBeDefined();
-  expect(rowOf("Warm").textContent).toContain(NOT_A_RACK);
+  expect(headings()).toEqual(["ここでは使えない: デバイス 1 つのプリセット"]);
+  expect(document.body.textContent).not.toContain(NOT_A_RACK);
 });
 
 test("the rack is saved by its own", async () => {
@@ -161,6 +167,6 @@ test("at the end of the chain, racks and single devices are added, again and aga
 
 test("instruments and whole chains do not go to the end, and say so", async () => {
   await openEnd();
-  expect(rowOf("Synth").textContent).toContain(OTHER_PART);
-  expect(rowOf("Bass").textContent).toContain(WHOLE_CHAIN);
+  expect(headings()).toEqual(["ここでは使えない: 音源のプリセット", "ここでは使えない: チェーン全体のプリセット"]);
+  expect(rowOf("Synth").querySelector(".preset-load")).toHaveProperty("disabled", true);
 });

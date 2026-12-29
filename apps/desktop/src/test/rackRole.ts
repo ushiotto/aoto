@@ -44,6 +44,15 @@ export function placedIn(
   }));
 }
 
+/** ラック `rack` を、いちばん前のデバイスが `position` に来るところへ、中の並びのまま動かす。 */
+function movedTo(devices: readonly Device[], racks: readonly Rack[], rack: Rack, position: number) {
+  const inside = new Set(rack.chains.flatMap((chain) => chain.devices));
+  const others = devices.filter(({ id }) => !inside.has(id));
+  const after = others.toSpliced(position - 1, 0, ...devices.filter(({ id }) => inside.has(id)));
+  const at = (one: Rack) => after.findIndex(({ id }) => one.chains.some((chain) => chain.devices.includes(id)));
+  return { devices: after, racks: racks.toSorted((a, b) => at(a) - at(b)) };
+}
+
 export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
   if (isMacroCommand(command)) return applyMacro(own, command);
   const { devices, racks = [] } = own;
@@ -64,6 +73,8 @@ export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
       return { ...own, racks: racks.filter(({ id }) => id !== aimed) };
     case "rack_remove":
       return { ...own, devices: without, racks: racks.filter(({ id }) => id !== aimed) };
+    case "rack_move":
+      return { ...own, ...movedTo(devices, racks, rack, command.position) };
     case "rack_chain_remove":
       return { ...own, devices: without, racks: becomes(rack.chains.filter(({ id }) => id !== chain)) };
     case "rack_chain_add":

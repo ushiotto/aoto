@@ -717,6 +717,102 @@ fn a_device_asleep_in_a_tail_sleeps_on_when_it_is_moved() {
     sounds_the_same_when_cut(&steps, &[1]).expect("the same bits");
 }
 
+/// 鳴らしている最中と、余韻の途中に、ラックまるごとを動かしても、中のデバイスの状態は続く: 音を変えないもの (0 dB の音量) を越えるだけなら、
+/// 音は 1 ビットも変わらない。
+#[test]
+fn moving_a_rack_does_not_reset_any_state() {
+    let track = || 1.into();
+    let before = edited(
+        &playing(),
+        &[
+            Command::DeviceMove {
+                track: track(),
+                device: GAIN.into(),
+                position: CRUSH,
+                chain: None,
+            },
+            Command::DeviceInsert {
+                track: track(),
+                position: 6,
+                kind: DeviceKind::Delay,
+                chain: None,
+            },
+            Command::RackGroup {
+                track: track(),
+                first: 4.into(),
+                last: 6.into(),
+            },
+        ],
+    );
+    let to = |session: &Session, position| {
+        let rack = 1.into();
+        edited(
+            session,
+            &[Command::RackMove {
+                track: track(),
+                rack,
+                position,
+            }],
+        )
+    };
+    let moved = to(&before, 3);
+    let kinds = |session: &Session| -> Vec<_> {
+        let own = session.project().tracks[0].devices.iter();
+        own.map(aoto_core::Device::kind).collect()
+    };
+    assert_eq!(kinds(&before)[2], DeviceKind::Gain);
+    assert_eq!(kinds(&moved)[5], DeviceKind::Gain);
+    let stop = |session: &Session| edited(session, &[Command::TrackStopNow { track: 1.into() }]);
+    // 鳴っているあいだに前へ、止めたあとの余韻の途中で、もとへ。
+    let (stopped, back) = (stop(&moved), to(&stop(&moved), 4));
+    let quiet = stop(&before);
+    let across = render(&[
+        (&before, FIRST),
+        (&moved, SECOND),
+        (&stopped, SECOND),
+        (&back, SECOND),
+    ]);
+    let untouched = render(&[
+        (&before, FIRST),
+        (&before, SECOND),
+        (&quiet, SECOND),
+        (&quiet, SECOND),
+    ]);
+    assert!(across == untouched, "ラックを動かしたら、音が変わりました");
+    // 前提: 中のデバイスが新しいものに替わったなら、音は変わる。
+    for device in [4, 5] {
+        let fresh = render(&[(&before, FIRST), (&swapped(&before, device), SECOND)]);
+        assert_ne!(
+            fresh[1], untouched[1],
+            "デバイス {device} を取り替えても同じ音"
+        );
+    }
+}
+
+/// [`replaced`] を、ラック 1 のチェーン 1 の中で。
+fn swapped(session: &Session, device: usize) -> Session {
+    let now = session.project().tracks[0].devices[device - 1];
+    let insert = Command::DeviceInsert {
+        track: 1.into(),
+        position: device,
+        kind: now.kind(),
+        chain: Some("1.1".parse().expect("a chain")),
+    };
+    let gone = Command::DeviceRemove {
+        track: 1.into(),
+        device: device.into(),
+    };
+    let mut commands = vec![gone, insert];
+    for param in now.kind().params() {
+        commands.push(set(
+            device,
+            *param,
+            now.settings.get(*param).expect("its own"),
+        ));
+    }
+    edited(session, &commands)
+}
+
 /// 音源のすぐあとに、EQ (2 番め) とサチュレーター (3 番め) を挿したもの。どちらも、はっきり音を変える。
 fn with_added(session: &Session, more: &[Command]) -> Session {
     let insert = |position, kind| Command::DeviceInsert {
