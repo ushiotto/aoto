@@ -7,7 +7,7 @@ export const MAPPED_PROJECT: WholeProject = {"launch":{"empty_slots":"stop","qua
 export const MAPPED_PLAYING = {"clip":8,"track":7};
 
 export const MAPPED_COMMANDS: readonly { name: string; target: Mapping["target"]; command: Command }[] = [
-  {"command":{"device":{"id":173},"param":"instrument","track":{"id":7},"type":"device_set_param","value":"hat"},"name":"device_param/id:7/id:173/instrument","target":{"device":173,"param":"instrument","track":7,"type":"device_param"}},
+  {"command":{"device":{"id":173},"param":"instrument","track":{"id":7},"type":"device_set_param","value":"sampler"},"name":"device_param/id:7/id:173/instrument","target":{"device":173,"param":"instrument","track":7,"type":"device_param"}},
   {"command":{"param":"pan","track":{"id":7},"type":"track_set_mix","value":0.5714285969734192},"name":"track_mix/id:7/pan","target":{"param":"pan","track":7,"type":"track_mix"}},
   {"command":{"level_db":-10.285714149475098,"to":{"id":203},"track":{"id":7},"type":"send_set"},"name":"send_level/id:7/id:203","target":{"to":203,"track":7,"type":"send_level"}},
   {"command":{"type":"master_set_volume","volume_db":-10.285714149475098},"name":"master_volume","target":{"type":"master_volume"}},

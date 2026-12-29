@@ -85,12 +85,15 @@ use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, De
 use crate::envelope::{
     check_envelopes, check_song_lines, check_targets, put_line, Automated, Envelope, EnvelopeError,
 };
-use crate::ids::{AssetId, ClipId, DeviceId, Host, LineHome, MacroId, Raw, TrackId, MAX_COUNTER};
+use crate::ids::{
+    AssetId, ClipId, DeviceId, Host, LineHome, MacroId, PadId, Raw, TrackId, MAX_COUNTER,
+};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::lfo::{check_lfos, Lfo};
 use crate::macros::{Macro, MacroTarget};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{MixParam, Monitor, Switch};
+use crate::pads::{check_pads, replaced, Pad};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::points::PointsEdit;
 use crate::project::{
@@ -215,6 +218,21 @@ pub(crate) enum Change {
         device_id: DeviceId,
         before: Option<AssetId>,
         after: Option<AssetId>,
+    },
+    /// ドラムのパッド 1 枚を、足す (`before` がない)・消す (`after` がない)・書き換える (名前、ノートと強さ、音。ID は変わらない)。
+    /// 並びの中の位置は、ノートと強さで決まる。
+    Pad {
+        track_id: TrackId,
+        before: Option<Box<Pad>>,
+        after: Option<Box<Pad>>,
+    },
+    /// ドラムのパッドのパラメータ 1 つの書き換え。[`Change::Pad`] と分けるのは、続けて動かした値がまとまるように、[`Change::Param`] と同じ形で。
+    PadParam {
+        track_id: TrackId,
+        pad_id: PadId,
+        param: ParamId,
+        before: ParamValue,
+        after: ParamValue,
     },
     /// コンプレッサーの鍵 (`None` なら、自分に入ってくる音) の書き換え。宛先は、[`Change::Param`] と同じ。
     Key {
@@ -488,6 +506,7 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     check_track_count(project.tracks.len() + 1)?;
     value.check_role(project.scenes.len()).map_err(broken)?;
     check_devices(value)?;
+    check_pads(value.role.has_instrument(), &value.pads)?;
     value.strip.check()?;
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
@@ -498,7 +517,8 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     check_track_follows(value)?;
     check_track_targets(value)?;
     let samples = value.devices.iter().filter_map(|own| own.settings.sample());
-    for sample in samples {
+    let pads = value.pads.iter().filter_map(|own| own.sample);
+    for sample in samples.chain(pads) {
         check_asset_exists(project, sample)?;
     }
     for clip in value.every_clip() {
@@ -510,6 +530,29 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     };
     keep_histories(project, remove)?;
     keep_routed(project, remove)
+}
+
+/// トラック `track_id` のパッド 1 枚を `from` から `to` にする (`None` なら、ない)。
+fn put_pad(
+    project: &mut Project,
+    track_id: TrackId,
+    from: Option<&Pad>,
+    to: Option<&Pad>,
+) -> Result<(), CommandError> {
+    if let Some(asset) = to.and_then(|own| own.sample) {
+        check_asset_exists(project, asset)?;
+    }
+    let track = track_by_id(project, track_id)?;
+    let kept = from.zip(to).is_none_or(|(from, to)| from.id == to.id);
+    let pads = replaced(&track.pads, from, to).filter(|_| kept);
+    let pads = pads.ok_or_else(|| {
+        broken(format!(
+            "a pad of track {track_id} is not the one that was recorded"
+        ))
+    })?;
+    check_pads(track.role.has_instrument(), &pads)?;
+    track.pads = pads;
+    Ok(())
 }
 
 /// `clip` が鳴らすアセットが、表にあるか。
@@ -1063,6 +1106,8 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Pad { .. }
+            | Self::PadParam { .. }
             | Self::Key { .. }
             | Self::Racks { .. }
             | Self::MacroValue { .. }
@@ -1288,6 +1333,38 @@ impl Change {
                     }
                 }
                 Ok(())
+            }
+            (
+                Self::Pad {
+                    track_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                put_pad(project, *track_id, from.as_deref(), to.as_deref())
+            }
+            (
+                Self::PadParam {
+                    track_id,
+                    pad_id,
+                    param,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                let mut pads = track_by_id(project, *track_id)?.pads.iter_mut();
+                let own = pads.find(|own| own.id == *pad_id);
+                let own = own.filter(|own| own.get(*param).is_some_and(|now| now.same_bits(from)));
+                let own = own.ok_or_else(|| {
+                    broken(format!(
+                        "{param} of pad {pad_id} of track {track_id} is not {from}"
+                    ))
+                })?;
+                Ok(own.set(*param, *to)?)
             }
             (
                 Self::Key {
@@ -1762,7 +1839,10 @@ impl Change {
             Self::MacroValue { before, after, .. }
             | Self::StripValue { before, after, .. }
             | Self::MasterVolume { before, after } => before.same_bits(after),
-            Self::Param { before, after, .. } => before.same_bits(after),
+            Self::Param { before, after, .. } | Self::PadParam { before, after, .. } => {
+                before.same_bits(after)
+            }
+            Self::Pad { before, after, .. } => before == after,
             Self::Transport { before, after } => before == after,
             Self::Launch { before, after } => before == after,
             Self::TrackName { before, after, .. } => before == after,
@@ -1825,7 +1905,11 @@ impl Change {
             Self::StripValue { before, after, .. }
             | Self::MacroValue { before, after, .. }
             | Self::MasterVolume { before, after } => Some(bit(!before.same_bits(after), 0)),
-            Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
+            Self::Param { before, after, .. } | Self::PadParam { before, after, .. } => {
+                Some(bit(!before.same_bits(after), 0))
+            }
+            // 足す・消すのは、値の書き換えではない。
+            Self::Pad { before, after, .. } => before.as_ref()?.rewritten(after.as_ref()?),
             // 続けて動かすのは、チェーン 1 本の音量だけ。どのチェーンかは、[`Change::followed_by`] が比べる。
             Self::Racks { before, after, .. } => {
                 let moved = racks::gain_moved(before, after).is_some();
@@ -2200,6 +2284,46 @@ impl Change {
                 after: newer.clone(),
             }),
             (
+                Self::Pad {
+                    track_id,
+                    before,
+                    after,
+                },
+                Self::Pad {
+                    before: joint,
+                    after: newer,
+                    ..
+                },
+            ) if after == joint => Some(Self::Pad {
+                track_id: *track_id,
+                before: before.clone(),
+                after: newer.clone(),
+            }),
+            (
+                Self::PadParam {
+                    track_id,
+                    pad_id,
+                    param,
+                    before,
+                    after,
+                },
+                Self::PadParam {
+                    pad_id: same_pad,
+                    param: same_param,
+                    before: joint,
+                    after: newer,
+                    ..
+                },
+            ) if (pad_id, param) == (same_pad, same_param) && after.same_bits(joint) => {
+                Some(Self::PadParam {
+                    track_id: *track_id,
+                    pad_id: *pad_id,
+                    param: *param,
+                    before: *before,
+                    after: *newer,
+                })
+            }
+            (
                 Self::Racks {
                     track_id,
                     before,
@@ -2319,6 +2443,7 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::PadParam { .. }
             | Self::Key { .. }
             | Self::MacroValue { .. }
             | Self::StripValue { .. }
@@ -2348,6 +2473,11 @@ impl Change {
                 .map(|own| lfo_bytes(own))
                 .sum(),
             Self::Racks { before, after, .. } => racks_bytes(before) + racks_bytes(after),
+            Self::Pad { before, after, .. } => [before, after]
+                .into_iter()
+                .flatten()
+                .map(|own| pad_bytes(own))
+                .sum(),
             Self::AssetAdded { value, .. } | Self::AssetRemoved { value, .. } => {
                 size_of::<Asset>() + value.source.name.len()
             }
@@ -2402,6 +2532,8 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Pad { .. }
+            | Self::PadParam { .. }
             | Self::Key { .. }
             | Self::Racks { .. }
             | Self::MacroValue { .. }
@@ -2459,12 +2591,17 @@ fn racks_bytes(racks: &[Rack]) -> usize {
     size_of_val(racks) + chains.sum::<usize>() + macros.sum::<usize>()
 }
 
+fn pad_bytes(pad: &Pad) -> usize {
+    size_of::<Pad>() + pad.name.len()
+}
+
 fn track_bytes(track: &Track) -> usize {
     let clips: usize = track.clips.iter().flatten().map(clip_heap_bytes).sum();
     size_of::<Track>()
         + track.name.len()
         + track.devices.len() * size_of::<Device>()
         + racks_bytes(&track.racks)
+        + track.pads.iter().map(pad_bytes).sum::<usize>()
         + track.sends.len() * size_of::<TrackSend>()
         + track.lfos.iter().map(lfo_bytes).sum::<usize>()
         + track.clips.len() * size_of::<Option<Clip>>()
@@ -2576,6 +2713,7 @@ impl Entry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dial {
     Param(DeviceId, ParamId),
+    Pad(PadId, ParamId),
     Strip(TrackId, MixParam),
     Send(TrackId, TrackId),
     Envelope(ClipId, Automated),
@@ -2610,6 +2748,7 @@ fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
             Change::Param {
                 device_id, param, ..
             } => Dial::Param(*device_id, *param),
+            Change::PadParam { pad_id, param, .. } => Dial::Pad(*pad_id, *param),
             Change::StripValue {
                 track_id, param, ..
             } => Dial::Strip(*track_id, *param),
@@ -3095,6 +3234,7 @@ enum Kind {
     Rack,
     RackChain,
     Macro,
+    Pad,
 }
 
 impl std::fmt::Display for Kind {
@@ -3112,6 +3252,7 @@ impl std::fmt::Display for Kind {
             Self::Rack => f.write_str("rack"),
             Self::RackChain => f.write_str("rack chain"),
             Self::Macro => f.write_str("macro"),
+            Self::Pad => f.write_str("pad"),
         }
     }
 }
@@ -3164,6 +3305,8 @@ fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     let devices = track.devices.iter();
     out.extend(devices.map(|device| (device.id.raw(), device_named(device, Some(track.id.raw())))));
     rack_ids(&track.racks, Some(track.id.raw()), out);
+    let pads = track.pads.iter();
+    out.extend(pads.map(|pad| (pad.id.raw(), (Kind::Pad, Some(track.id.raw())))));
     let lfos = track.lfos.iter();
     out.extend(lfos.map(|lfo| (lfo.id.raw(), (Kind::Lfo, Some(track.id.raw())))));
     for clip in track.clips.iter().flatten() {
@@ -3217,7 +3360,7 @@ impl Ids {
             }
             if self.alive.contains_key(&id) {
                 return Err(format!(
-                    "id {id} is used more than once, but every track, device, rack, scene, clip, note and asset needs its own id"
+                    "id {id} is used more than once, but every track, device, rack, pad, scene, clip, note and asset needs its own id"
                 ));
             }
             if let Some(&(was_kind, was_parent)) = self.known.get(&id) {
@@ -3303,6 +3446,7 @@ impl Ids {
             | Change::DeviceBypass { .. }
             | Change::Param { .. }
             | Change::Sample { .. }
+            | Change::PadParam { .. }
             | Change::Key { .. }
             | Change::MacroValue { .. }
             | Change::StripValue { .. }
@@ -3330,6 +3474,15 @@ impl Ids {
                     (None, Some(own)) => added.push(named(own)),
                     (Some(_), Some(_)) | (None, None) => {}
                 }
+            }
+            Change::Pad {
+                track_id,
+                before,
+                after,
+            } => {
+                let named = |own: &Pad| (own.id.raw(), (Kind::Pad, Some(track_id.raw())));
+                removed.extend(before.as_deref().map(named));
+                added.extend(after.as_deref().map(named));
             }
             // 前の表のものがすべて消え、後の表のものがすべて現れる: 残ったものも、別のラックへ移っていないかを見る。
             Change::Racks {

@@ -508,6 +508,16 @@ fn source_arguments(source: &aoto_core::AssetSource) -> Vec<String> {
 /// 省ける引数のうち、名前で渡すもの (`--length=4`)。
 fn command_flags(command: &Command) -> Vec<String> {
     let flag = |name: &str, value: Option<String>| value.map(|value| format!("--{name}={value}"));
+    if let Command::PadAdd { low, high, .. } | Command::PadSetKeys { low, high, .. } = command {
+        let name = match command {
+            Command::PadAdd { name, .. } => name.clone(),
+            _ => None,
+        };
+        let strengths = [("low", low), ("high", high)];
+        let strengths = strengths.map(|(end, own)| flag(end, own.as_ref().map(s)));
+        let all = strengths.into_iter().chain([flag("name", name)]);
+        return all.flatten().collect();
+    }
     let flags = match command {
         Command::DeviceInsert { chain, .. } | Command::DeviceMove { chain, .. } => {
             [flag("chain", chain.as_ref().map(s)), None]
@@ -612,6 +622,24 @@ fn command_arguments(command: &Command) -> Vec<String> {
                 .chain(source.iter().map(s))
                 .collect(),
         ),
+        Command::PadAdd {
+            track, note, asset, ..
+        } => {
+            let known = [s(track), s(note)].into_iter();
+            ("pad-add", known.chain(asset.iter().map(s)).collect())
+        }
+        Command::PadRemove { track, pad } => ("pad-remove", vec![s(track), s(pad)]),
+        Command::PadsClear { track } => ("pads-clear", vec![s(track)]),
+        Command::PadRename { track, pad, name } => {
+            ("pad-rename", vec![s(track), s(pad), name.clone()])
+        }
+        Command::PadSetKeys {
+            track, pad, note, ..
+        } => ("pad-set-keys", vec![s(track), s(pad), s(note)]),
+        Command::PadSetSample { track, pad, asset } => {
+            let known = [s(track), s(pad)].into_iter();
+            ("pad-set-sample", known.chain(asset.iter().map(s)).collect())
+        }
         Command::TrackSetSample { track, asset } => ("track-set-sample", vec![s(track), s(asset)]),
         Command::TrackClearSample { track } => ("track-clear-sample", vec![s(track)]),
         Command::AssetRemove { asset } => ("asset-remove", vec![s(asset)]),
@@ -2647,6 +2675,81 @@ fn table() -> Vec<(Request, bool)> {
         // 使っている音声ファイルは、外すまで消せない。
         no(Command::AssetRemove { asset: 1.into() }),
         ok(Command::TrackClearSample { track }),
+        // ドラムのパッド。
+        ok(Command::PadAdd {
+            track,
+            note: 38,
+            asset: Some(1.into()),
+            low: None,
+            high: None,
+            name: None,
+        }),
+        ok(Command::PadAdd {
+            track,
+            note: 36,
+            asset: None,
+            low: Some(1),
+            high: Some(80),
+            name: Some("-soft kick".to_owned()),
+        }),
+        no(Command::PadAdd {
+            track,
+            note: 36,
+            asset: None,
+            low: Some(80),
+            high: None,
+            name: None,
+        }),
+        ok(Command::PadSetKeys {
+            track,
+            pad: 1.into(),
+            note: 40,
+            low: None,
+            high: Some(127),
+        }),
+        ok(Command::PadSetKeys {
+            track,
+            pad: 1.into(),
+            note: 41,
+            low: None,
+            high: None,
+        }),
+        ok(Command::PadRename {
+            track,
+            pad: 2.into(),
+            name: "kick".to_owned(),
+        }),
+        ok(Command::PadSetSample {
+            track,
+            pad: 2.into(),
+            asset: Some(1.into()),
+        }),
+        ok(Command::PadSetSample {
+            track,
+            pad: 2.into(),
+            asset: None,
+        }),
+        ok(Command::DeviceSetParam {
+            track: track.into(),
+            device: aoto_core::PadRef::Position(2).into(),
+            param: ParamId::PadPan,
+            value: (-0.5).into(),
+        }),
+        no(Command::DeviceSetParam {
+            track: track.into(),
+            device: aoto_core::PadRef::Position(3).into(),
+            param: ParamId::PadPan,
+            value: (-0.5).into(),
+        }),
+        ok(Command::PadRemove {
+            track,
+            pad: 2.into(),
+        }),
+        ok(Command::PadsClear { track }),
+        no(Command::PadRemove {
+            track,
+            pad: 1.into(),
+        }),
         ok(Command::AssetRemove { asset: 1.into() }),
         no(Command::Redo),
         ok(Command::TrackRename {

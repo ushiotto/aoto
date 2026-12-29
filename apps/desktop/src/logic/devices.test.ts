@@ -66,7 +66,10 @@ test("every parameter of the table is on exactly one row of its device", () => {
     ...rows.map((row) => row.choice?.id).filter((id) => id !== undefined),
     ...rows.flatMap((row) => row.numbers).map((dial) => dial.param),
   ];
-  expect(shown.toSorted()).toEqual(PARAMETERS.map((parameter) => parameter.id).toSorted());
+  // ドラムのパッドだけが持つものは、デバイスの行に出ない。
+  const own = PARAMETERS.filter(({ pads }) => pads !== "only");
+  expect(own.length).toBeLessThan(PARAMETERS.length);
+  expect(shown.toSorted()).toEqual(own.map((parameter) => parameter.id).toSorted());
 });
 
 test("the sampler's values are shown only while the source is the sampler, the loop's on one row", () => {

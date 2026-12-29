@@ -1,8 +1,8 @@
 // クリップのエンベロープを描く欄 (レーン): 何を動かせるか、いま開いているのは何か。DOM に依存しない。
-import { PARAMETERS, SONG_LIMIT } from "../parameters";
+import { SONG_LIMIT } from "../parameters";
 import type { Automation, Clip, ClipId, ParamValue, Project, Track, TrackId } from "../types";
 import { clipIn, contentOf, isNoteClip } from "./clips";
-import { KIND_NAMES, valueOf } from "./devices";
+import { KIND_NAMES, paramsOf, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { Points } from "./lanePoints";
 import { envelopeText } from "./mapWords";
@@ -66,9 +66,9 @@ export function valuesOf(
     },
     ...track.devices.map((device, at) => ({
       label: `${at + 1} ${KIND_NAMES[device.kind]}`,
-      options: PARAMETERS.filter(({ device: kind, automation }) => kind === device.kind && takes(automation)).map(
-        ({ id, label }) => option({ type: "device_param", device: device.id, param: id }, label),
-      ),
+      options: paramsOf(device.kind)
+        .filter(({ automation }) => takes(automation))
+        .map(({ id, label }) => option({ type: "device_param", device: device.id, param: id }, label)),
     })),
   ];
   return groups.filter(({ options }) => options.length > 0);

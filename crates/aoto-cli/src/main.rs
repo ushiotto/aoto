@@ -904,7 +904,26 @@ fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, CliError> {
     if let Some(report) = &shown.files.exported {
         return Ok(serde_json::to_string_pretty(report)?);
     }
+    if cli.action == Action::Show {
+        if let Some(note) = silent_drums(&shown.view.project) {
+            // 書けなくても、答えには関わらない。
+            let _ = writeln!(std::io::stderr(), "{note}");
+        }
+    }
     Ok(serde_json::to_string_pretty(&Answered::of(shown))?)
+}
+
+/// ドラムを選んだトラックがあれば、まだ鳴らないことの断り。
+fn silent_drums(project: &aoto_core::Project) -> Option<String> {
+    let tracks = (1..).zip(&project.tracks);
+    let drums = tracks.filter(|(_, own)| own.instrument() == aoto_core::Instrument::Drums);
+    let numbers: Vec<String> = drums.map(|(number, _)| number.to_string()).collect();
+    (!numbers.is_empty()).then(|| {
+        format!(
+            "note: the instrument drums makes no sound yet (track {}): its pads can be set up and are saved",
+            numbers.join(", ")
+        )
+    })
 }
 
 /// コマンドと `show` の結果。
@@ -1740,21 +1759,31 @@ fn emit(mut to: impl Write, line: &str, code: ExitCode) -> ExitCode {
 fn parameters_help() -> String {
     let rows = Catalog::descriptors().map(|parameter| {
         format!(
-            "  {:<16} {:<11} {}. default {}",
+            "  {:<16} {:<15} {}. default {}",
             parameter.id.name(),
-            parameter.device.name(),
+            home_of(&parameter),
             parameter.allowed(),
             parameter.default,
         )
     });
     let header = format!(
-        "PARAM (name, the device kind that has it, VALUE):\n  {:<16} {:<11} VALUE",
+        "PARAM (name, what has it, VALUE. pad: a pad of the instrument drums, written pad:<PAD> as the device):\n  {:<16} {:<15} VALUE",
         "PARAM", "DEVICE"
     );
     std::iter::once(header)
         .chain(rows)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// パラメータを持つもの: デバイスの種類と、ドラムのパッド。
+fn home_of(parameter: &aoto_core::ParamDescriptor) -> String {
+    let device = parameter.device.name();
+    match parameter.pads {
+        aoto_core::PadUse::Never => device.to_owned(),
+        aoto_core::PadUse::Both => format!("{device}, pad"),
+        aoto_core::PadUse::Only => "pad".to_owned(),
+    }
 }
 
 /// ストリップとマスターの値の表を、ヘルプに載せる文にする ([`aoto_core::MixParam::descriptor`] から作る)。
@@ -2033,6 +2062,15 @@ mod tests {
                 session.dispatch(&insert).expect("insert");
             }
         }
+        let pad = Command::PadAdd {
+            track: 1.into(),
+            note: 36,
+            asset: None,
+            low: None,
+            high: None,
+            name: None,
+        };
+        session.dispatch(&pad).expect("a pad");
         let devices = session.project().tracks[0].devices.clone();
         for (param, shown) in ParamId::all().zip(&shown) {
             let parameter = param.descriptor();
@@ -2074,19 +2112,32 @@ mod tests {
                 line.ends_with(&row),
                 "{param}: ヘルプ「{line}」と表「{row}」が合いません"
             );
-            assert!(line.contains(parameter.device.name()), "{line}");
+            // ヘルプにある持ち主のすべてに、書ける。ないものには、書けない。
+            let owners = line.trim_end_matches(&row);
+            let on_a_device = parameter.pads != aoto_core::PadUse::Only;
+            let on_a_pad = parameter.pads != aoto_core::PadUse::Never;
+            assert_eq!(owners.contains(parameter.device.name()), on_a_device);
+            assert_eq!(owners.trim_end().ends_with("pad"), on_a_pad, "{line}");
             // コマンドの検査: 表の端と既定値は通り、端の外は通らない。
             let mut set = |value: aoto_core::ParamValue| {
                 let kinds = devices.iter().map(aoto_core::Device::kind);
                 let place = kinds.zip(1..).find(|(kind, _)| *kind == param.device());
                 let device = place.expect("a device of every kind").1;
-                let set = Command::DeviceSetParam {
-                    track: 1.into(),
-                    device: aoto_core::Ref::Position(device),
-                    param,
-                    value,
+                let mut to = |device: aoto_core::ParamHome| {
+                    let set = Command::DeviceSetParam {
+                        track: 1.into(),
+                        device,
+                        param,
+                        value,
+                    };
+                    session.dispatch(&set).is_ok()
                 };
-                session.dispatch(&set).is_ok()
+                let device = to(device.into());
+                let pad = to(aoto_core::PadRef::Position(1).into());
+                assert!(on_a_device || !device, "{param}");
+                assert!(on_a_pad || !pad, "{param}");
+                assert!(!(on_a_device && on_a_pad) || device == pad, "{param}");
+                device || pad
             };
             assert!(set(parameter.default), "{param}: 既定値が通りません");
             match parameter.range {

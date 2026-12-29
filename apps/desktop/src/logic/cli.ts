@@ -103,8 +103,8 @@ export function toCli(command: Command, expected: Expected = {}, gesture?: strin
   const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
-    // null は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-    order.flatMap((field) => words[field] ?? (fields[field] === null ? [] : [argument(fields[field])])),
+    // null と、省いた項目は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
+    order.flatMap((field) => words[field] ?? ((fields[field] ?? null) === null ? [] : [argument(fields[field])])),
     optionWords(expected, gesture),
     flagWords(command),
   );

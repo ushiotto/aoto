@@ -1,8 +1,8 @@
 // マクロの先を選ぶ・範囲を直す・ずれを見る。DOM に依存しない。
-import { PARAMETERS, RACK_LIMITS } from "../parameters";
+import { RACK_LIMITS } from "../parameters";
 import type { DeviceId, DeviceKind, Macro, MacroId, MacroTarget, Rack } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { KIND_NAMES } from "./devices";
+import { KIND_NAMES, paramsOf } from "./devices";
 import type { Texts } from "./draft";
 import { findHost, pointAt, type ChainHost } from "./host";
 import { macrosOf, targetKey } from "./macros";
@@ -38,12 +38,14 @@ export function targetGroups(host: ChainHost, rack: Rack, macro: Macro) {
   const members = membersOf(rack);
   const taken = macrosOf(rack).flatMap(({ id, targets }) => (id === macro.id ? [] : targets));
   const optionsOf = (device: DeviceId, kind: DeviceKind): TargetOption[] =>
-    PARAMETERS.filter((one) => one.device === kind && one.automation === "linear").flatMap(({ id: param, label }) => {
-      const at = { device, param };
-      if (taken.some((target) => same(target, at))) return [];
-      const map = targetText({ type: "device_param", track: pointAt(host.id), device: { id: device }, param });
-      return [{ ...at, key: targetKey(at), label, map, mine: macro.targets.some((target) => same(target, at)) }];
-    });
+    paramsOf(kind)
+      .filter((one) => one.automation === "linear")
+      .flatMap(({ id: param, label }) => {
+        const at = { device, param };
+        if (taken.some((target) => same(target, at))) return [];
+        const map = targetText({ type: "device_param", track: pointAt(host.id), device: { id: device }, param });
+        return [{ ...at, key: targetKey(at), label, map, mine: macro.targets.some((target) => same(target, at)) }];
+      });
   return host.devices
     .filter(({ id }) => members.includes(id))
     .map(({ id, kind }) => ({

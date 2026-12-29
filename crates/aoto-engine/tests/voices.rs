@@ -307,8 +307,8 @@ mod oracle {
                     false,
                 )
             }
-            // サンプルを選ばないサンプラーは、鳴らない (鳴るほうは tests/sampler.rs)。
-            super::Instrument::Sampler => (0.0, false),
+            // サンプルを選ばないサンプラーと、ドラムは、鳴らない (鳴るほうは tests/sampler.rs)。
+            super::Instrument::Sampler | super::Instrument::Drums => (0.0, false),
             super::Instrument::Hat => {
                 let scale = hz(voice.pitch) / hz(60);
                 let mut metal = 0.0;

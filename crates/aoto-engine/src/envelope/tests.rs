@@ -638,7 +638,7 @@ fn commands(deed: &Deed) -> Vec<Command> {
         Deed::Knob(to, share) => vec![match target(TARGETS[*to].to) {
             EnvelopeTargetRef::DeviceParam { device, param } => Command::DeviceSetParam {
                 track: 1.into(),
-                device,
+                device: device.into(),
                 param,
                 value: aoto_core::ParamValue::Number(value(*to, *share)),
             },

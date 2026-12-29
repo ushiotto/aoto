@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use aoto_app::{gather, App, LibraryHome, SAMPLE_BUDGET_BYTES};
 use aoto_core::strategies::{param_value, rack, RackSeed};
 use aoto_core::{
-    Automation, ChainPart, Command, Device, DeviceKind, EnvelopeTargetRef, HostRef, LfoRate,
-    LfoShape, MixParam, ParamValue, Project, Rack, RackPlan, Session,
+    Automation, ChainPart, Command, Device, DeviceKind, EnvelopeTargetRef, HostRef, Instrument,
+    LfoRate, LfoShape, MixParam, ParamValue, Project, Rack, RackPlan, Session,
 };
 use aoto_engine::{render_blocks, Export};
 use aoto_ipc::{Expected, PresetState, Request, View};
@@ -171,6 +171,10 @@ proptest! {
                 dispatch(&mut app, Command::DeviceInsert { track, position, kind, chain: None });
             }
             for (param, value) in kind.params().iter().zip(values) {
+                // ドラムは、まだプリセットに入らない (保存は断られる: `aoto-app/tests/presets.rs`)。
+                if value == ParamValue::Instrument(Instrument::Drums) {
+                    continue;
+                }
                 // 範囲の外の値は断られる。
                 let _ = app.execute(&Request::dispatch(Command::DeviceSetParam {
                     track,

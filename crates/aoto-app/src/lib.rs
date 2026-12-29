@@ -259,6 +259,9 @@ pub enum Error {
     /// 終える依頼が通ったあとに、何かを変える依頼か、もう 1 度の終了が届いた。何も変えていない。
     #[error("the app is quitting, so nothing was changed: start it again, then repeat this")]
     Quitting,
+    /// ドラムの音源を、プリセットに保存しようとした。何も保存していない。
+    #[error("the instrument here is drums, and a preset cannot hold its pads yet, so nothing was saved (a rack or a single effect of this track can be saved)")]
+    PadsStayHere,
     /// 別の仕事が進んでいるので、始めなかった。何も変えていない。
     #[error(
         "aoto is already working on the audio files (job {job}), and does one such job at a time. Nothing was started. \

@@ -20,10 +20,11 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::devices::DeviceKind;
+use crate::devices::{DeviceKind, PadSettings};
 use crate::dynamics::{Detector, MAX_LOOKAHEAD_MS};
 use crate::echo::{DelayMode, DelaySync};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
+use crate::pads::Pad;
 use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
 use crate::time::SampleRate;
 
@@ -46,7 +47,7 @@ pub enum ParamId {
     SmpStart,
     /// サンプラーの、鳴らす区間の終わり (サンプルの長さに対する割合)。始まりより前なら鳴らない
     SmpEnd,
-    /// サンプラーの、もとの速さで鳴るノート番号
+    /// サンプラーの、もとの速さで鳴るノート番号。ドラムのパッドは、どのノートで鳴らしても 60 で弾いたものとして読むので、60 が元の高さ (72 で 1 オクターブ下がる)
     SmpRoot,
     /// サンプラーの音程の微調整 (セント)
     SmpFine,
@@ -72,6 +73,12 @@ pub enum ParamId {
     SmpReleaseMs,
     /// サンプラーの音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ
     SmpGainDb,
+    /// ドラムのパッドの左右の位置。-1 が左、0 が中央、1 が右
+    PadPan,
+    /// ドラムのパッドのミュート (disabled、enabled)
+    PadMute,
+    /// ドラムのパッドのチョークの組 (1 から 8)。同じ組の別のパッドが鳴ると、鳴っていた音を止める。0 なら、どの組にも入らない
+    PadChoke,
     /// 歪みの入力ゲイン (dB)。0 で歪みなし
     DriveDb,
     /// 歪みの種類 (fold、clip)
@@ -631,6 +638,49 @@ impl Automation {
     }
 }
 
+/// ドラムのパッド ([`crate::Pad`]) が、このパラメータを持つか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PadUse {
+    /// デバイスだけ。
+    Never,
+    /// デバイスも、パッドも、それぞれの値を持つ (サンプラーの値)。
+    Both,
+    /// パッドだけ。音源のデバイスにはない。
+    Only,
+}
+
+impl PadUse {
+    const fn of(param: ParamId) -> Self {
+        match param {
+            ParamId::PadPan | ParamId::PadMute | ParamId::PadChoke => Self::Only,
+            ParamId::SmpStart
+            | ParamId::SmpEnd
+            | ParamId::SmpRoot
+            | ParamId::SmpFine
+            | ParamId::SmpMode
+            | ParamId::SmpReverse
+            | ParamId::SmpLoop
+            | ParamId::SmpLoopStart
+            | ParamId::SmpLoopEnd
+            | ParamId::SmpLoopFadeMs
+            | ParamId::SmpAttackMs
+            | ParamId::SmpDecayMs
+            | ParamId::SmpSustain
+            | ParamId::SmpReleaseMs
+            | ParamId::SmpGainDb => Self::Both,
+            _ => Self::Never,
+        }
+    }
+
+    /// パッドにあるか。
+    #[must_use]
+    pub const fn has(self) -> bool {
+        matches!(self, Self::Both | Self::Only)
+    }
+}
+
 /// 取れる値の範囲。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -652,8 +702,10 @@ pub enum Range {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ParamDescriptor {
     pub id: ParamId,
-    /// このパラメータを持つデバイスの種類。
+    /// このパラメータを持つデバイスの種類。パッドだけのものは、パッドの音源。
     pub device: DeviceKind,
+    /// ドラムのパッドが持つか。
+    pub pads: PadUse,
     /// 画面やヘルプに出す名前。
     pub label: &'static str,
     pub unit: Unit,
@@ -696,6 +748,9 @@ pub enum ParamError {
     /// そのデバイスにはないパラメータ。
     #[error("a {device} device has no parameter {param}: it has {}", names(device.params()))]
     NoSuchParam { device: DeviceKind, param: ParamId },
+    /// ドラムのパッドにはないパラメータ。
+    #[error("a pad has no parameter {param}: it has {}", names(&Pad::params().collect::<Vec<_>>()))]
+    NotOfAPad { param: ParamId },
 }
 
 fn names(params: &[ParamId]) -> String {
@@ -723,6 +778,7 @@ const INSTRUMENTS: &[ParamValue] = &[
     ParamValue::Instrument(Instrument::Kick),
     ParamValue::Instrument(Instrument::Hat),
     ParamValue::Instrument(Instrument::Sampler),
+    ParamValue::Instrument(Instrument::Drums),
 ];
 const SAMPLE_MODES: &[ParamValue] = &[
     ParamValue::SampleMode(SampleMode::Gated),
@@ -827,15 +883,15 @@ const fn sampler_time(label: &'static str, off: bool, default: f32) -> Row {
     )
 }
 
-/// サンプラーの、もとの速さで鳴るノート番号。
-const fn sampler_root() -> Row {
+/// サンプラーの、0 から `max` までの整数 (もとの速さで鳴るノート番号、パッドのチョークの組)。
+const fn sampler_whole(label: &'static str, max: f32, default: f32) -> Row {
     let range = Range::Number {
         min: 0.0,
-        max: 127.0,
+        max,
         off: None,
         integer: true,
     };
-    let row = sampler("Root", Unit::None, range, 60.0);
+    let row = sampler(label, Unit::None, range, default);
     (row.0, row.1, row.2, row.3, row.4, Scaling::Discrete, row.6)
 }
 
@@ -1110,6 +1166,7 @@ impl ParamId {
         DeviceKind::ALL
             .iter()
             .flat_map(|kind| kind.params().iter().copied())
+            .chain(PadSettings::PARAMS.iter().copied())
     }
 
     /// JSON と CLI での名前。
@@ -1132,6 +1189,9 @@ impl ParamId {
             Self::SmpSustain => "smp_sustain",
             Self::SmpReleaseMs => "smp_release_ms",
             Self::SmpGainDb => "smp_gain_db",
+            Self::PadPan => "pad_pan",
+            Self::PadMute => "pad_mute",
+            Self::PadChoke => "pad_choke",
             Self::DriveDb => "drive_db",
             Self::Distortion => "distortion",
             Self::CrushBits => "crush_bits",
@@ -1394,7 +1454,7 @@ impl ParamId {
             ),
             Self::SmpStart => sampler("Start", Unit::None, number(0.0, 1.0), 0.0),
             Self::SmpEnd => sampler("End", Unit::None, number(0.0, 1.0), 1.0),
-            Self::SmpRoot => sampler_root(),
+            Self::SmpRoot => sampler_whole("Root", 127.0, 60.0),
             Self::SmpFine => sampler("Fine", Unit::Cents, number(-100.0, 100.0), 0.0),
             Self::SmpMode => sampler_choice(
                 "Mode",
@@ -1419,6 +1479,13 @@ impl ParamId {
             Self::SmpSustain => sampler("Sustain", Unit::None, number(0.0, 1.0), 1.0),
             Self::SmpReleaseMs => sampler_time("Release", false, 10.0),
             Self::SmpGainDb => sampler("Gain", Unit::Db, number(-70.0, 24.0), 0.0),
+            Self::PadPan => sampler("Pan", Unit::None, number(-1.0, 1.0), 0.0),
+            Self::PadMute => sampler_choice(
+                "Mute",
+                SWITCHES,
+                ParamValue::BandSwitch(BandSwitch::Disabled),
+            ),
+            Self::PadChoke => sampler_whole("Choke", 8.0, 0.0),
             Self::DriveDb => (
                 DeviceKind::Drive,
                 "Drive",
@@ -1627,6 +1694,7 @@ impl ParamId {
         ParamDescriptor {
             id: self,
             device,
+            pads: PadUse::of(self),
             label,
             unit,
             range,

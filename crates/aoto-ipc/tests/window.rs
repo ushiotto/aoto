@@ -70,6 +70,7 @@ const WINDOW_ONLY: &[&str] = &[
     "Expected",
     "DeviceSettings",
     "SamplerSettings",
+    "PadSettings",
     "CompressorSettings",
     // (`Request` の `audio_set`・`sound_search`・`sound_play_set` の項目、`AudioStatus`・`Monitoring`・`PreviewSound` の状態。)
     "AudioChange",

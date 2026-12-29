@@ -3,6 +3,7 @@ import type { Clip } from "./Clip";
 import type { Device } from "./Device";
 import type { Envelope } from "./Envelope";
 import type { Lfo } from "./Lfo";
+import type { Pad } from "./Pad";
 import type { Placement } from "./Placement";
 import type { Rack } from "./Rack";
 import type { Strip } from "./Strip";
@@ -31,6 +32,10 @@ devices: Array<Device>,
  * チェーンの中のラック ([`crate::Rack`])。1 つもなければ、JSON には現れない。
  */
 racks?: Array<Rack>, 
+/**
+ * ドラムのパッド ([`Pad`])。ノートの順、同じノートなら弱いほうから。別の音源を選んでいるあいだも、覚えている。1 つもなければ、JSON には現れない。
+ */
+pads?: Array<Pad>, 
 /**
  * チャンネルストリップ (音量・パン・ミュート・ソロ・アーム)。チェーンを出た音が通る ([`crate::mixer`])。
  */

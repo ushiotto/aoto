@@ -27,7 +27,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
 use crate::ids::{
-    ClipId, DeviceId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw, TrackId, TrackRef,
+    driven_device, ClipId, DeviceId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw,
+    TrackId, TrackRef,
 };
 use crate::mixer::MixParam;
 use crate::overrides::Override;
@@ -240,7 +241,7 @@ impl FromStr for EnvelopeTargetRef {
         let words: Vec<&str> = text.split('/').collect();
         Ok(match words.as_slice() {
             ["device_param", device, param] => Self::DeviceParam {
-                device: device.parse().map_err(|_| wrong())?,
+                device: driven_device(device)?,
                 param: ParamId::all()
                     .find(|own| own.name() == *param)
                     .ok_or_else(wrong)?,
