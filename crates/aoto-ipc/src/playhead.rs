@@ -5,7 +5,7 @@
 
 use aoto_core::{
     BarBeatTick, Beats, ClipId, LaunchReport, Override, Project, Runtime, SlotPhase, SlotState,
-    TrackId, TrackSource,
+    SourceKind, TrackId, TrackSource,
 };
 use serde::{Deserialize, Serialize};
 
@@ -117,6 +117,15 @@ impl Playhead {
         let slots = self.slots.iter().filter(|_| self.rolling);
         let slots = slots.filter(|slot| slot.phase != SlotPhase::Queued);
         slots.map(|slot| (slot.track, slot.clip))
+    }
+
+    /// `track` が曲を鳴らしているか。曲が止まっていても、曲の線 ([`aoto_core::Track::lines`]) は値を動かしている。
+    #[must_use]
+    pub fn is_on_the_song(&self, track: TrackId) -> bool {
+        let mut sources = self.sources.iter();
+        sources
+            .find(|own| own.track == track)
+            .is_none_or(|own| own.source == SourceKind::Song)
     }
 
     /// `project` の拍子で書いた再生位置。`heard` (音声スレッドが書いた位置) がなければ、`runtime` の命じた位置。

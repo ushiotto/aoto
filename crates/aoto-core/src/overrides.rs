@@ -13,7 +13,11 @@
 //! - 別の文書になった。
 //!
 //! 曲を鳴らしているトラックでは、配置のどれか 1 つにでもエンベロープのある先が、上書きになる: 配置の境をまたいで、すき間でも、次の配置でも
-//! 続く。いま鳴っている配置のものかは問わない (すき間で触った値を、次の配置が取り返さない)。
+//! 続く。いま鳴っている配置のものかは問わない (すき間で触った値を、次の配置が取り返さない)。曲の時間の線 ([`crate::Track::lines`]) も
+//! 同じで、こちらは、曲が止まっていても動かしているので、止まっているあいだに触っても、上書きになる。
+//!
+//! リターンとグループは、曲から離れない (世代は、いつも 0)。だから、そこの上書きは、すべてのトラックを曲に戻したときに終わる。
+//! 鳴っているものは何も変わらないので、境界を待たない。
 //!
 //! 起動が終わっても、その音は、まだトラックの中にある: 値を使うところは、音と同じだけ遅れて読む (先読みするデバイスのぶん)。だから、
 //! 終わった上書きは、先ごとに最後の 1 つを、エンジンにだけ渡し続ける ([`crate::Runtime::hands`])。
@@ -218,13 +222,15 @@ fn hand_of(project: &Project, index: usize, command: &Command) -> Option<Hand> {
     })
 }
 
-/// 手が `hands` を動かした。鳴っているクリップのエンベロープが動かしていたものを、上書きにする。
+/// 手が `hands` を動かした。鳴っているクリップのエンベロープか、曲の線が動かしていたものを、上書きにする。曲が動いていなければ
+/// (`rolling` が偽)、クリップと配置のエンベロープは、何も動かしていない。
 pub(crate) fn take_over(
     overrides: &mut Vec<Override>,
     sounding: &[Sounding],
     song: impl Fn(TrackId) -> Option<u64>,
     project: &Project,
     hands: &[Hand],
+    rolling: bool,
 ) {
     for &Hand { track, target, .. } in hands {
         let Some(own) = project.tracks.iter().find(|own| own.id == track) else {
@@ -239,9 +245,12 @@ pub(crate) fn take_over(
             (Some(playing), _) => {
                 let mut clips = own.clips.iter().flatten();
                 let clip = clips.find(|clip| clip.id == playing.clip);
-                (playing.launch, clip.is_some_and(drives))
+                (playing.launch, rolling && clip.is_some_and(drives))
             }
-            (None, Some(launch)) => (launch, own.song.iter().any(|own| drives(&own.clip))),
+            (None, Some(launch)) => {
+                let placed = || rolling && own.song.iter().any(|own| drives(&own.clip));
+                (launch, own.line(target).is_some() || placed())
+            }
             (None, None) => continue,
         };
         let entry = Override {
@@ -256,14 +265,15 @@ pub(crate) fn take_over(
     }
 }
 
-/// プロジェクトが変わった: 動かすエンベロープが、そのトラックのどのクリップにも (曲の配置にも) なくなった先は、上書きするものがない。
+/// プロジェクトが変わった: 動かすエンベロープが、そのトラックのどのクリップにも (曲の配置にも、曲の線にも) なくなった先は、上書きするものがない。
 pub(crate) fn reconcile(overrides: &mut Vec<Override>, project: &Project) {
     overrides.retain(|own| {
         let track = project.tracks.iter().find(|track| track.id == own.track);
         track.is_some_and(|track| {
             let song = track.song.iter().map(|own| &own.clip);
             let mut clips = track.clips.iter().flatten().chain(song);
-            clips.any(|clip| clip.envelope(own.target).is_some())
+            track.line(own.target).is_some()
+                || clips.any(|clip| clip.envelope(own.target).is_some())
         })
     });
 }

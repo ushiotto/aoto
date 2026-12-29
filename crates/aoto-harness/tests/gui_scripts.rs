@@ -1587,11 +1587,15 @@ fn driven_cases() -> String {
                 overrides,
                 ..Playhead::of(project, session.runtime(), None)
             };
-            let driven: Vec<Value> =
-                driven_values(project, playhead.sounding(), &playhead.overrides)
-                    .iter()
-                    .map(|own| json!({ "track": own.track, "target": own.target }))
-                    .collect();
+            let driven: Vec<Value> = driven_values(
+                project,
+                playhead.sounding(),
+                |track| playhead.is_on_the_song(track),
+                &playhead.overrides,
+            )
+            .iter()
+            .map(|own| json!({ "track": own.track, "target": own.target }))
+            .collect();
             format!("  {},\n", json!({ "playhead": playhead, "driven": driven }))
         })
         .collect();
