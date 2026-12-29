@@ -84,6 +84,11 @@ impl<W> Lane<W> {
         (self.going.as_ref()).is_some_and(|going| going.answering.has_given_up())
     }
 
+    /// スレッドが、何かを進めているか (もう答えた頼みの、片付けも)。
+    pub(crate) const fn is_busy(&self) -> bool {
+        self.going.is_some()
+    }
+
     /// 答えを待っている頼みの数。
     pub(crate) fn len(&self) -> usize {
         self.asked.len()
@@ -216,6 +221,11 @@ impl<W> Lane<W> {
         if self.is_stuck() {
             self.end_all(jobs, stuck);
         }
+        self.told()
+    }
+
+    /// 前に呼んでから、スレッドが返る前に答えた頼みと、その答え。
+    pub(crate) fn told(&mut self) -> Vec<(JobId, Error)> {
         let ended = std::mem::take(&mut self.ended).into_iter();
         ended.map(|(id, error)| (id, Error::Job(error))).collect()
     }

@@ -10,6 +10,7 @@ import type {
   ResumeScope,
   SlotRef,
 } from "../types";
+import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
 import { argument, audioWords, quote, touchWords } from "./cliWords";
@@ -176,6 +177,8 @@ export function requestToCli(request: Request): string {
         optionWords(request),
         request.replace === true ? ["--replace"] : [],
       );
+    case "export":
+      return liveLine("render", [request.order.out], [], exportWords(request.order));
     case "job_cancel":
       return liveLine("job-cancel", request.job === undefined ? [] : [request.job]);
     case "clip_detail":

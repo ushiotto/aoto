@@ -160,10 +160,10 @@ use aoto_file::{
 pub use aoto_file::{Disk, LibraryHome, SoundHome};
 use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
-    AudioRefusal, AudioReport, DocumentId, Failure, FileIdentity, Heard, ImportTarget, Imported,
-    Job, JobId, JobKind, JobState, KeptReason, LeftAsset, LeftBehind, MidiInputs, OutlinePart,
-    Playhead, PlayheadChange, PresetDone, PresetReport, PreviewChange, Protection,
-    ProtectionChange, QuarantinedAssets, RecordingChange, Reduction, Refusal, Request,
+    AudioRefusal, AudioReport, DocumentId, ExportReport, Failure, FileIdentity, Heard,
+    ImportTarget, Imported, Job, JobId, JobKind, JobState, KeptReason, LeftAsset, LeftBehind,
+    MidiInputs, OutlinePart, Playhead, PlayheadChange, PresetDone, PresetReport, PreviewChange,
+    Protection, ProtectionChange, QuarantinedAssets, RecordingChange, Reduction, Refusal, Request,
     RequestClass, Response, ResultOf, SampleOutline, SlotRef, SoundReport, SoundSeen, TakeList,
     View,
 };
@@ -174,7 +174,9 @@ pub use aoto_audiofile::Format as WavFormat;
 /// 書き出した音の要約。
 pub use aoto_engine::Stats as RenderStats;
 pub use document::{file_document, Document, ProjectFile};
-pub use exports::{RenderError, Rendered, Rendering, Span, EXPORT_RATES};
+pub use exports::{
+    Exported, Exporter, Exporting, RenderError, Rendered, Rendering, Span, EXPORT_RATES,
+};
 use imports::Landing;
 use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
@@ -265,7 +267,7 @@ pub enum Error {
     #[error("the job was stopped before it changed anything: {why}")]
     Cancelled { why: Stopped },
     /// 進んでいる仕事も、覚えている仕事もない。
-    #[error("there is no such job (`aoto --live show` prints the running ones as \"job\", \"scan\" and \"read\", and the last two are only cancelled by their id; only the last few finished ones are remembered)")]
+    #[error("there is no such job (`aoto --live show` prints the running ones as \"job\", \"scan\", \"read\" and \"export\", and the last three are only cancelled by their id; only the last few finished ones are remembered)")]
     NoSuchJob,
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
@@ -338,6 +340,13 @@ pub enum Error {
     )]
     IndexNotAnswering,
     /// 探す頼みが、もうたくさん並んでいる。始めていない。
+    #[error(transparent)]
+    Render(#[from] RenderError),
+    #[error(
+        "aoto is already writing audio (job {job}), and writes one file at a time. Nothing was started. \
+         Wait for it, or cancel it (`aoto --live job-cancel {job}`)"
+    )]
+    ExportRunning { job: JobId },
     #[error(
         "{MAX_SEARCHES} searches for sounds are waiting for their answers already. This one was not started. \
          Wait for one of them, and try again"
@@ -622,6 +631,8 @@ pub struct App {
     /// 見つけた音を読む仕事。
     reads: Lane<Read>,
     searches: Lane<Search>,
+    /// 音の書き出し ([`exports`])。
+    exports: Lane<exports::Exporting>,
     /// つまみの動きを、エンベロープに書いているところ。
     writer: writing::Writer,
 }
@@ -641,6 +652,8 @@ struct AssetWork {
     presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え。
     sounds: Option<Box<SoundReport>>,
+    /// 書き出しの結果。
+    exported: Option<Box<ExportReport>>,
 }
 
 /// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
@@ -654,6 +667,7 @@ enum Asked<'r> {
     Scanned(Scanned),
     Read(ReadDone),
     Searched(Searched),
+    Exported(Exported),
     Loaded(Loaded),
     Recorded(Box<Recorded>),
 }
@@ -682,6 +696,12 @@ impl From<Scanned> for Order<'_> {
 impl From<Searched> for Order<'_> {
     fn from(searched: Searched) -> Self {
         Self(Asked::Searched(searched))
+    }
+}
+
+impl From<Exported> for Order<'_> {
+    fn from(exported: Exported) -> Self {
+        Self(Asked::Exported(exported))
     }
 }
 
@@ -883,6 +903,7 @@ impl App {
             scans: Scans::default(),
             reads: Lane::new(Line::Reads, JobKind::Outline),
             searches: Lane::new(Line::Searches, JobKind::Sounds),
+            exports: Lane::new(Line::Exports, JobKind::Export),
             writer: writing::Writer::default(),
         };
         app.hold_assets();
@@ -1136,6 +1157,8 @@ impl App {
             job: self.job(),
             scan: self.scan(),
             read: self.read(),
+            export: self.export(),
+            exported: None,
             started: None,
             result_of: None,
             recording: self.recordings.shown(),
@@ -1474,11 +1497,22 @@ impl App {
         name: (JobId, JobKind, Arc<Progress>),
         outcome: Result<Box<SoundReport>, Error>,
     ) -> Result<View, Error> {
+        self.beside_done(line, request, name, outcome.map(looked))
+    }
+
+    /// ほかの仕事と並んで進む、文書を変えない仕事が終わった。結果を覚えて答える。
+    fn beside_done(
+        &mut self,
+        line: Line,
+        request: &Request,
+        name: (JobId, JobKind, Arc<Progress>),
+        outcome: Result<AssetWork, Error>,
+    ) -> Result<View, Error> {
         match outcome {
-            Ok(report) => {
+            Ok(work) => {
                 let work = AssetWork {
                     of: Some(Box::new(self.result_of())),
-                    ..looked(report)
+                    ..work
                 };
                 self.jobs.remember(line, name, Ok(work.clone()));
                 Ok(self.passed(request, None, &work))
@@ -1498,6 +1532,8 @@ impl App {
     pub fn tend_lanes(&mut self, now: Duration) -> Vec<(JobId, Error)> {
         let mut ended = self.reads.tend(&mut self.jobs, now, Error::NotAnswering);
         ended.extend((self.searches).tend(&mut self.jobs, now, Error::IndexNotAnswering));
+        // 書き出しは、止まったとみなさない: 音を作るあいだも、何 GB も書き出し切るあいだも、ディスクは長く答えない。
+        ended.extend(self.exports.told());
         ended
     }
 
@@ -2112,6 +2148,7 @@ impl App {
             };
             self.reads.end_all(&mut self.jobs, quitting());
             self.searches.end_all(&mut self.jobs, quitting());
+            self.exports.end_all(&mut self.jobs, quitting());
         }
         let (document, quitting) = (&self.document, self.quitting);
         // 音のフォルダを見る仕事は、文書とは関わりなく進む。やめるのは、アプリを終えるときだけ。
@@ -2379,6 +2416,7 @@ impl App {
             Asked::Scanned(scanned) => self.scanned(scanned),
             Asked::Searched(searched) => self.searched(searched),
             Asked::Read(done) => self.read_done(done),
+            Asked::Exported(done) => self.exported(done),
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
@@ -2408,6 +2446,9 @@ impl App {
             read: view
                 .read
                 .filter(|read| read.state == JobState::Done || self.read().is_some()),
+            export: view
+                .export
+                .filter(|job| job.state == JobState::Done || self.export().is_some()),
             ..view
         })
     }
@@ -2429,6 +2470,8 @@ impl App {
             sounds: view.sounds,
             scan: view.scan,
             read: view.read,
+            export: view.export,
+            exported: view.exported,
             ..self.view()
         }
     }
@@ -2452,6 +2495,7 @@ impl App {
                     self.job(),
                     self.scan(),
                     self.read(),
+                    self.export(),
                     self.searches.find(*job),
                 ];
                 if running.iter().flatten().all(|running| running.id != *job) {
@@ -2461,6 +2505,10 @@ impl App {
                     return Ok(match job.as_ref().map(|job| job.kind) {
                         Some(JobKind::Scan) => View { scan: job, ..view },
                         Some(JobKind::Outline) => View { read: job, ..view },
+                        Some(JobKind::Export) => View {
+                            export: job,
+                            ..view
+                        },
                         _ => View { job, ..view },
                     });
                 }
@@ -2474,7 +2522,11 @@ impl App {
             }
             Request::JobCancel { job } => {
                 let (jobs, reads, searches) = (&mut self.jobs, &mut self.reads, &mut self.searches);
-                if reads.cancel(jobs, *job)? || searches.cancel(jobs, *job)? {
+                let exports = &mut self.exports;
+                if reads.cancel(jobs, *job)?
+                    || searches.cancel(jobs, *job)?
+                    || exports.cancel(jobs, *job)?
+                {
                     return Ok(self.passed(request, None, &AssetWork::default()));
                 }
                 let running = self.jobs.running.as_mut();
@@ -2833,6 +2885,9 @@ impl App {
             Request::SoundOutline { path, seen } => {
                 begun = self.outline(request, path, seen)?;
             }
+            Request::Export { order } => {
+                begun = self.start_export(request, order)?;
+            }
             Request::SoundFolderRemove { path, expected } => {
                 self.may_begin(*expected)?;
                 let home = self.sounds.clone().map_err(Error::NoSounds)?;
@@ -2893,6 +2948,7 @@ impl App {
             takes: work.takes.clone(),
             presets: work.presets.clone(),
             sounds: work.sounds.clone(),
+            exported: work.exported.clone(),
             ..self.view()
         }
     }
@@ -3096,7 +3152,8 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. } => false,
+        | Request::SoundOutline { .. }
+        | Request::Export { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。
         // 新規と開く、取り戻すは、別のプロジェクトに替わり、再生が止まり、世代が進む。
@@ -3294,7 +3351,10 @@ fn failure(error: &Error) -> Failure {
         Failure::Quitting { message }
     } else if matches!(
         error,
-        Error::JobRunning { .. } | Error::ScanRunning { .. } | Error::ManySearches
+        Error::JobRunning { .. }
+            | Error::ScanRunning { .. }
+            | Error::ManySearches
+            | Error::ExportRunning { .. }
     ) {
         Failure::JobRunning { message }
     } else if matches!(error, Error::Cancelled { .. }) {

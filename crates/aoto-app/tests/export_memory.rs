@@ -7,6 +7,7 @@
 use std::alloc::System;
 use std::ffi::OsStr;
 use std::fs::File;
+use std::sync::Arc;
 
 use aoto_app::{Disk, Rendering, Span, WavFormat};
 use aoto_core::{Command, Session};
@@ -86,7 +87,13 @@ fn an_hour_takes_no_more_memory_than_ten_seconds() {
             format: WavFormat::F32,
         };
         let from = (session.project(), None);
-        let done = order.write(Nowhere, from, session.runtime(), &Samples::NONE);
+        let done = order.write(
+            Nowhere,
+            from,
+            session.runtime(),
+            &Samples::NONE,
+            &Arc::default(),
+        );
         let stats = done.expect("render").stats;
         assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");
         (stats.seconds, HEAP.max_allocated())

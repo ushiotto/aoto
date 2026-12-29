@@ -5,6 +5,7 @@ import type { AudioReport } from "./AudioReport";
 import type { Clip } from "./Clip";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
+import type { ExportReport } from "./ExportReport";
 import type { Imported } from "./Imported";
 import type { Job } from "./Job";
 import type { JobId } from "./JobId";
@@ -208,4 +209,13 @@ scan?: Job,
  * 答えを待っている、見つけた音を読む仕事 (`sound_outline`)。`job` とも `scan` とも並んで進む。`job_cancel` には、いつもこの `id` を書く。
  * どの答えにも出る。なければ、項目ごと出ない。
  */
-read?: Job, };
+read?: Job, 
+/**
+ * 進んでいる書き出し (`export`)。ほかのどの仕事とも並んで進む。`job_cancel` には、いつもこの `id` を書く。
+ * どの答えにも出る。なければ、項目ごと出ない。
+ */
+export?: Job, 
+/**
+ * 終わった `export` の結果。ほかの依頼への答えには無い。
+ */
+exported?: ExportReport, };

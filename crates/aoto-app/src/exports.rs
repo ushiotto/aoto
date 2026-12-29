@@ -5,13 +5,24 @@
 //!
 //! 長さの上限は、1 つの WAV に入る大きさ (4 GiB) だけ。書いてみて分かるのではなく、始める前に断る。
 
-use std::path::Path;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use aoto_audiofile::{Format, WavWriter};
-use aoto_core::{Project, Runtime};
+use aoto_core::{Launch, Project, Runtime};
 use aoto_engine::{render_blocks, song_frames, Export, Play, Stats};
-use aoto_file::{ExportError, Files};
+use aoto_file::{ExportError, Files, Progress};
+use aoto_ipc::{
+    ExportFormat, ExportOrder, ExportReport, ExportWhat, Job, JobId, JobKind, Request, SampleState,
+    SampleStatus, View,
+};
 use aoto_pcm::Samples;
+
+use crate::jobs::{Disk, Line, Stopped};
+use crate::lane::Asked;
+use crate::samples::{gather, SAMPLE_BUDGET_BYTES};
+use crate::{App, AssetWork, Begun, Error};
 
 /// 書き出せるサンプルレート。
 pub const EXPORT_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
@@ -174,9 +185,11 @@ impl Rendering<'_> {
         (project, source): (&Project, Option<&Path>),
         runtime: &Runtime,
         samples: &Samples,
+        progress: &Arc<Progress>,
     ) -> Result<Rendered, RenderError> {
         let (frames, bytes) = self.size(project)?;
         let file = aoto_file::Export::begin(files, self.out, source, bytes)?;
+        let file = file.watched_by(Arc::clone(progress), bytes);
         let mut writer = WavWriter::new(file, CHANNELS, self.sample_rate, self.format)?;
         let mut ending = Ending::of(frames, self.sample_rate);
         let export = Export {
@@ -200,5 +213,241 @@ impl Rendering<'_> {
             stats,
             cut_off_db: ending.cut_off_db(),
         })
+    }
+}
+
+/// 書き出しを進める先。アプリ本体が、専用のスレッドを 1 つ持ってつなぐ ([`App::with_exporter`])。
+///
+/// 受け取った仕事を [`Exporting::run`] し、返ったものを、同じ `App` の [`App::execute`] に渡す。
+/// [`Exporter::start`] は `execute` の中から呼ばれるので、待たず、`App` に戻らない。
+pub trait Exporter: Send {
+    /// 仕事を渡す。
+    ///
+    /// # Errors
+    ///
+    /// 渡せないとき (スレッドがもうない) は、その理由。仕事は始まらなかったことになる。
+    fn start(&mut self, export: Exporting) -> Result<(), String>;
+}
+
+/// 鳴らす音の出どころ。
+enum Sounds {
+    /// アプリがもう読んであるもの。
+    Lent(Samples, Vec<SampleState>),
+    /// 読んでいないものがある (か、読まないアプリ)。このフォルダから、読み直す。
+    Folder(Option<PathBuf>),
+}
+
+/// 始まった書き出しの、長い部分。頼まれたときの写しだけを持つので、あとの編集では変わらない。
+#[must_use = "run して、返ったものを App::execute に渡すまで、次の書き出しは始まらない"]
+pub struct Exporting {
+    id: JobId,
+    files: Disk,
+    progress: Arc<Progress>,
+    order: ExportOrder,
+    project: Project,
+    source: Option<PathBuf>,
+    runtime: Runtime,
+    sounds: Sounds,
+}
+
+/// 終わった書き出し。
+#[must_use = "App::execute に渡すまで、次の書き出しは始まらない"]
+pub struct Exported {
+    id: JobId,
+    outcome: Result<Box<ExportReport>, Error>,
+}
+
+impl Exported {
+    /// どの仕事か。
+    #[must_use]
+    pub fn job(&self) -> JobId {
+        self.id
+    }
+}
+
+const fn wav(format: ExportFormat) -> Format {
+    match format {
+        ExportFormat::F32 => Format::F32,
+        ExportFormat::I24 => Format::I24,
+        ExportFormat::I16 => Format::I16,
+    }
+}
+
+const fn span(what: &ExportWhat) -> Span {
+    match *what {
+        ExportWhat::Playing { bars } | ExportWhat::Launched { bars, .. } => Span::Launched { bars },
+        ExportWhat::Song { tail } => Span::Song { tail },
+    }
+}
+
+impl Exporting {
+    /// どの仕事か。
+    #[must_use]
+    pub fn job(&self) -> JobId {
+        self.id
+    }
+
+    /// 鳴らして書く。長くかかる。`App` には触らない。中で panic しても、失敗した仕事として返る。
+    pub fn run(self) -> Exported {
+        let id = self.id;
+        let outcome = catch_unwind(AssertUnwindSafe(|| self.write()));
+        let outcome = outcome.unwrap_or(Err(Error::JobBroke));
+        Exported {
+            id,
+            outcome: outcome.map(Box::new),
+        }
+    }
+
+    fn write(self) -> Result<ExportReport, Error> {
+        let (samples, states, _gathered) = match self.sounds {
+            Sounds::Lent(samples, states) => (samples, states, None),
+            Sounds::Folder(folder) => {
+                let own = gather(&self.project, folder.as_deref(), SAMPLE_BUDGET_BYTES);
+                (own.samples().clone(), own.states().to_vec(), Some(own))
+            }
+        };
+        let rendering = Rendering {
+            out: &self.order.out,
+            span: span(&self.order.what),
+            click: self.order.click,
+            sample_rate: self.order.sample_rate,
+            format: wav(self.order.format),
+        };
+        let from = (&self.project, self.source.as_deref());
+        let done = rendering.write(self.files, from, &self.runtime, &samples, &self.progress);
+        let done = done.map_err(|error| match error {
+            // 書いている途中でやめれば、書けなかったことになる。
+            _ if self.progress.is_cancelled() => Error::Cancelled {
+                why: Stopped::Asked,
+            },
+            error => error.into(),
+        })?;
+        // 起動したクリップの書き出しは、いつも小節の長さで切る (並べて回すため) ので、知らせない。
+        let is_song = matches!(self.order.what, ExportWhat::Song { .. });
+        Ok(ExportReport {
+            frames: done.stats.frames as u64,
+            seconds: done.stats.seconds,
+            peak_db: done.stats.peak_db,
+            rms_db: done.stats.rms_db,
+            samples_over_0db: done.stats.samples_over_0db as u64,
+            cut_off_db: done.cut_off_db.filter(|_| is_song),
+            samples: states,
+        })
+    }
+}
+
+impl App {
+    /// 書き出しを `exporter` に任せる ([`Exporter`])。任せる先のないアプリは、依頼の中で続けて書き出す。
+    #[must_use]
+    pub fn with_exporter(mut self, mut exporter: impl Exporter + 'static) -> Self {
+        self.exports
+            .start_with(move |export| exporter.start(export));
+        self
+    }
+
+    /// 進んでいる書き出し。
+    #[must_use]
+    pub fn export(&self) -> Option<Job> {
+        self.exports.newest()
+    }
+
+    /// 書き出しのスレッドが動いているか。やめたあと、書きかけを消し終えるまでも。
+    #[must_use]
+    pub const fn is_exporting(&self) -> bool {
+        self.exports.is_busy()
+    }
+
+    /// 何を鳴らすか。
+    fn heard_by(&self, order: &ExportOrder) -> Result<Runtime, Error> {
+        let session = self.document.session();
+        let runtime = match &order.what {
+            ExportWhat::Playing { .. } => {
+                let heard = self.sound.playhead(&self.document);
+                let runtime = heard.map(|heard| session.runtime_as_of(&heard.launches));
+                runtime.as_ref().unwrap_or(session.runtime()).outcomes()
+            }
+            ExportWhat::Launched { scene, clips, .. } => {
+                let clips = clips.iter().map(|clip| Launch::Clip {
+                    track: clip.track,
+                    scene: clip.scene,
+                });
+                let launches: Vec<Launch> =
+                    scene.map(Launch::Scene).into_iter().chain(clips).collect();
+                Runtime::launching(session.project(), &launches)?
+            }
+            // 曲は、起動したものを見ない。
+            ExportWhat::Song { .. } => Runtime::default(),
+        };
+        Ok(match order.seed {
+            Some(seed) => runtime.with_follow_seed(seed),
+            None => runtime,
+        })
+    }
+
+    /// 書き出しを始める。長さと形は、始める前に確かめる。
+    pub(crate) fn start_export(
+        &mut self,
+        request: &Request,
+        order: &ExportOrder,
+    ) -> Result<Begun, Error> {
+        if let Some(running) = self.export() {
+            return Err(Error::ExportRunning { job: running.id });
+        }
+        let project = self.document.session().project();
+        let rendering = Rendering {
+            out: &order.out,
+            span: span(&order.what),
+            click: order.click,
+            sample_rate: order.sample_rate,
+            format: wav(order.format),
+        };
+        rendering.size(project)?;
+        let states = self.library.states(project, self.document.samples());
+        let is_ready = |own: &SampleState| own.state == SampleStatus::Ready;
+        let sounds = if !states.is_empty() && states.iter().all(is_ready) {
+            Sounds::Lent(self.document.samples().clone(), states)
+        } else {
+            let folder = self.asset_folder().ok();
+            Sounds::Folder(folder.map(|folder| folder.path().clone()))
+        };
+        let id = self.jobs.name();
+        let progress = Arc::new(Progress::default());
+        let export = Exporting {
+            id,
+            files: Arc::clone(&self.files),
+            progress: Arc::clone(&progress),
+            order: order.clone(),
+            project: project.clone(),
+            source: self.document.path().map(Path::to_owned),
+            runtime: self.heard_by(order)?,
+            sounds,
+        };
+        if !self.exports.has_thread() {
+            self.jobs.named(id);
+            return Ok(Begun::Done(exported(export.run().outcome?)));
+        }
+        self.exports.push(Asked {
+            id,
+            request: request.clone(),
+            progress,
+            held: Some(export),
+        })?;
+        self.jobs.named(id);
+        Ok(Begun::Started(id))
+    }
+
+    /// 書き出しが終わった。
+    pub(crate) fn exported(&mut self, done: Exported) -> Result<View, Error> {
+        let Exported { id, outcome } = done;
+        let asked = self.exports.returned(&mut self.jobs, id)?;
+        let name = (id, JobKind::Export, asked.progress);
+        self.beside_done(Line::Exports, &asked.request, name, outcome.map(exported))
+    }
+}
+
+fn exported(report: Box<ExportReport>) -> AssetWork {
+    AssetWork {
+        exported: Some(report),
+        ..AssetWork::default()
     }
 }

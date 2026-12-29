@@ -27,9 +27,9 @@ use aoto_ipc::strategies::{
 };
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
-    AudioState, AudioStatus, BufferChoice, DeviceChoice, DocumentId, EditCount, Expected, Failure,
-    FailureKind, FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request,
-    RequestClass, Response,
+    AudioState, AudioStatus, BufferChoice, DeviceChoice, DocumentId, EditCount, Expected,
+    ExportOrder, Failure, FailureKind, FileIdentity, MidiInputs, Protection, RateChoice,
+    Recoverable, Refusal, Request, RequestClass, Response,
 };
 use proptest::prelude::*;
 
@@ -500,6 +500,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::Export { .. }
         | Request::PresetLoad { .. }
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
@@ -566,6 +567,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::Export { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
         | Request::SoundPlaySet { .. }
@@ -625,6 +627,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::Export { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
         | Request::SoundPlaySet { .. }
@@ -1670,8 +1673,9 @@ proptest! {
             let report = view.asset_report.clone();
             // 開いたクリップの中身も、頼んだ答えにだけ付く。
             let detail = view.clip_detail.clone();
+            let exported = view.exported.clone();
             let view = aoto_ipc::View {
-                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, ..view
+                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, exported: None, ..view
             };
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
@@ -1724,7 +1728,7 @@ proptest! {
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
-                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } => false,
+                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetImport { .. }
@@ -1794,6 +1798,13 @@ proptest! {
                 | Request::SoundSearch { .. }
                 | Request::SoundOutline { .. } => {
                     prop_assert!(false, "音のフォルダのないアプリで通りました: {:?}", request);
+                }
+                // 書き出しは、文書もほかのファイルも変えない。
+                Request::Export { order } => {
+                    prop_assert_eq!(&document, &before);
+                    prop_assert!(exported.is_some());
+                    std::fs::remove_file(&order.out).expect("the audio was written");
+                    prop_assert_eq!(workspace.files(), files);
                 }
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
@@ -2041,6 +2052,7 @@ proptest! {
                     | Request::SoundFolders
                     | Request::SoundSearch { .. }
                     | Request::SoundOutline { .. }
+                    | Request::Export { .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2096,6 +2108,10 @@ proptest! {
                     matches!(result, Err(Error::StaleDocument { .. } | Error::File(_))),
                     "{:?}", request
                 );
+            }
+            // 書き出した音は、ここで見て消す: あとは、ほかの読むだけの依頼と同じ。
+            if let (Request::Export { order }, Ok(_)) = (&request, &result) {
+                std::fs::remove_file(&order.out).expect("the audio was written");
             }
             let now = workspace.files_but_a_new_lock(&files, locked);
             let Ok(view) = result else {
@@ -2199,6 +2215,12 @@ impl Workspace {
                 path: real(path),
                 replace: *replace,
                 expected: *expected,
+            },
+            Request::Export { order } => Request::Export {
+                order: ExportOrder {
+                    out: self.dir.join(&order.out),
+                    ..order.clone()
+                },
             },
             Request::AssetCollect { folder, expected } => Request::AssetCollect {
                 folder: real(folder),
