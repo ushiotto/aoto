@@ -48,6 +48,8 @@ function apply(current: Project, command: Command): Project {
     const on = idOf(command.track);
     return { ...current, tracks: current.tracks.map((one) => (one.id === on ? applyRack(one, command) : one)) };
   }
+  // マクロの画面は、まだない。
+  if ("macro" in command) return current;
   if (!("device" in command) && command.type !== "device_insert") return current;
   const at = "device" in command ? idOf(command.device) : -1;
   const change = (devices: Device[]): Device[] => {

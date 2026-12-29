@@ -10,6 +10,12 @@ export const WHOLE_STEPS = {
   arrange_scene: "once",
   arrange_split: "once",
   arrange_trim: "once",
+  // ラックのマクロ。画面はまだ送らない (src/cliOnly.ts)。
+  macro_add: "once",
+  macro_map: "once",
+  macro_remove: "once",
+  macro_rename: "once",
+  macro_unmap: "once",
   // MIDI の割り当て。つまみを回して動かすほうの合言葉は、アプリが付ける (`midi:<番号>`: 画面の合言葉とは重ならない)。
   mapping_add: "once",
   mapping_remove: "once",

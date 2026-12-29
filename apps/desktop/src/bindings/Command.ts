@@ -17,6 +17,7 @@ import type { LaunchQuantize } from "./LaunchQuantize";
 import type { LfoId } from "./LfoId";
 import type { LfoRate } from "./LfoRate";
 import type { LfoShape } from "./LfoShape";
+import type { MacroRef } from "./MacroRef";
 import type { MapSource } from "./MapSource";
 import type { MapTarget } from "./MapTarget";
 import type { MappingId } from "./MappingId";
@@ -127,4 +128,16 @@ now: boolean, } | { "type": "rack_group", track: Host<Ref<TrackId>>, first: Ref<
 /**
  * チェーンの名前。省くと、なし
  */
-name: string | null, } | { "type": "rack_chain_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, } | { "type": "rack_chain_rename", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, name: string, } | { "type": "rack_chain_set_gain", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, gain_db: number, } | { "type": "rack_chain_set_mute", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, muted: boolean, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };
+name: string | null, } | { "type": "rack_chain_remove", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, } | { "type": "rack_chain_rename", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, name: string, } | { "type": "rack_chain_set_gain", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, gain_db: number, } | { "type": "rack_chain_set_mute", track: Host<Ref<TrackId>>, rack: Ref<RackId>, chain: Ref<RackChainId>, muted: boolean, } | { "type": "macro_add", track: Host<Ref<TrackId>>, rack: Ref<RackId>, 
+/**
+ * マクロの名前。省くと、なし
+ */
+name: string | null, } | { "type": "macro_remove", track: Host<Ref<TrackId>>, macro: MacroRef, } | { "type": "macro_rename", track: Host<Ref<TrackId>>, macro: MacroRef, name: string, } | { "type": "macro_map", track: Host<Ref<TrackId>>, macro: MacroRef, device: Ref<DeviceId>, param: ParamId, 
+/**
+ * マクロが 0 のときの値 (単位はパラメータのもの。to より大きければ逆向き)。省くと、いまの範囲のまま。新しい先なら、いちばん小さい値
+ */
+from: number | null, 
+/**
+ * マクロが 1 のときの値。省くと、いまの範囲のまま。新しい先なら、いちばん大きい値
+ */
+to: number | null, } | { "type": "macro_unmap", track: Host<Ref<TrackId>>, macro: MacroRef, device: Ref<DeviceId>, param: ParamId, } | { "type": "lfo_add", track: Ref<TrackId>, shape: LfoShape, rate: LfoRate, } | { "type": "lfo_remove", track: Ref<TrackId>, lfo: Ref<LfoId>, } | { "type": "lfo_set_shape", track: Ref<TrackId>, lfo: Ref<LfoId>, shape: LfoShape, } | { "type": "lfo_set_rate", track: Ref<TrackId>, lfo: Ref<LfoId>, rate: LfoRate, } | { "type": "lfo_set_phase", track: Ref<TrackId>, lfo: Ref<LfoId>, phase: number, } | { "type": "lfo_set_seed", track: Ref<TrackId>, lfo: Ref<LfoId>, seed: number, } | { "type": "lfo_set_depth", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, depth: number, } | { "type": "lfo_clear_target", track: Ref<TrackId>, lfo: Ref<LfoId>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "type": "mapping_add", source: MapSource, target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>>, } | { "type": "mapping_set_source", mapping: Ref<MappingId>, source: MapSource, } | { "type": "mapping_set_range", mapping: Ref<MappingId>, from: number, to: number, } | { "type": "mapping_remove", mapping: Ref<MappingId>, } | { "type": "undo" } | { "type": "redo" };

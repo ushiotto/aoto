@@ -62,6 +62,11 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   rack_chain_rename: ["track", "rack", "chain", "name"],
   rack_chain_set_gain: ["track", "rack", "chain", "gain_db"],
   rack_chain_set_mute: ["track", "rack", "chain", "muted"],
+  macro_add: ["track", "rack", "name"],
+  macro_remove: ["track", "macro"],
+  macro_rename: ["track", "macro", "name"],
+  macro_map: ["track", "macro", "device", "param"],
+  macro_unmap: ["track", "macro", "device", "param"],
   lfo_add: ["track", "shape", "rate"],
   lfo_remove: ["track", "lfo"],
   lfo_set_shape: ["track", "lfo", "shape"],
@@ -148,6 +153,7 @@ export function flagWords(command: Command): string[] {
   if (command.type === "device_insert" || command.type === "device_move") return chainWords(command.chain);
   if (command.type === "arrange_add") return flag("length", command.length);
   if (command.type === "arrange_move") return flag("to-track", command.to_track);
+  if (command.type === "macro_map") return [...flag("from", command.from), ...flag("to", command.to)];
   if (command.type === "arrange_duplicate") return flag("at", command.at);
   if (command.type === "arrange_return") return command.now ? ["--now"] : [];
   if (command.type === "notes_quantize") return [`--amount=${command.amount}`, ...(command.ends ? ["--ends"] : [])];

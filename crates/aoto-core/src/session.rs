@@ -9,6 +9,7 @@ use crate::history::{
     MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
+use crate::macros::{self, DroppedMacroTarget};
 use crate::mixer::MixCatalog;
 use crate::overrides::{hand_of, Hand};
 use crate::parameters::{Catalog, ParamValue};
@@ -65,6 +66,9 @@ pub struct Session {
     /// 最後の編集が置いてきたエンベロープ ([`Session::dropped`])。保存しない。
     #[serde(skip)]
     dropped: Vec<DroppedEnvelope>,
+    /// 最後の編集で、マクロが失った先 ([`Session::dropped_macro_targets`])。保存しない。
+    #[serde(skip)]
+    dropped_macro_targets: Vec<DroppedMacroTarget>,
     /// [`Session::unjoined_steps`]。保存しない。
     #[serde(skip)]
     unjoined: u64,
@@ -142,6 +146,7 @@ impl Session {
             next_id,
             runtime: Runtime::default(),
             dropped: Vec::new(),
+            dropped_macro_targets: Vec::new(),
             hands: LastHands::default(),
             unjoined: 0,
         }
@@ -214,6 +219,12 @@ impl Session {
     #[must_use]
     pub fn dropped(&self) -> &[DroppedEnvelope] {
         &self.dropped
+    }
+
+    /// 最後の編集で、デバイスがラックからいなくなって、マクロが失った先。次の編集 (Undo を含む) で空になる。失った先は、Undo で戻る。
+    #[must_use]
+    pub fn dropped_macro_targets(&self) -> &[DroppedMacroTarget] {
+        &self.dropped_macro_targets
     }
 
     /// 新しいものを `new` 個足す編集を、あと 1 つ受けられるか。revision・履歴の位置・ID のどれかが尽きるなら、エラー。
@@ -595,6 +606,7 @@ impl Session {
         let mut next_id = self.next_id;
         let mut pending = Pending::new(PENDING_BYTES);
         let mut dropped = Vec::new();
+        let mut lost = Vec::new();
         let mut hands = Vec::new();
         for (index, command) in commands.iter().enumerate() {
             dropped.extend(self.project.left_behind(command));
@@ -607,6 +619,7 @@ impl Session {
             };
             match applied {
                 Ok(planned) => {
+                    lost.extend(macros::dropped(&planned));
                     // 割り当てたつまみは、同じ回しで動かしたほかの先も、いまの値のまま並べて送る。それは、動かしたことにしない。
                     let moved = |own: &Hand| commands.len() == 1 || own.moved_in(&self.project);
                     hands.extend(hand.map(|own| Hand {
@@ -642,6 +655,7 @@ impl Session {
         let turned: Vec<Hand> = hands.iter().filter(|own| own.moved).copied().collect();
         self.runtime.take_over(&self.project, &turned);
         self.dropped = dropped;
+        self.dropped_macro_targets = lost;
         self.hands = LastHands(hands);
         Ok(())
     }
@@ -692,6 +706,7 @@ impl Session {
     fn project_changed(&mut self, revision: Revision, before: &Before) {
         self.revision = revision;
         self.dropped = Vec::new();
+        self.dropped_macro_targets = Vec::new();
         self.hands = LastHands::default();
         self.runtime.reconcile(before, &self.project);
     }
