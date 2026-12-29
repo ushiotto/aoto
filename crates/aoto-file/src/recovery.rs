@@ -155,7 +155,12 @@ pub enum Entry {
     /// つまみの動きを書いた線 ([`Session::draw`])。
     Draw { lines: Vec<Drawn> },
     /// 曲に並べた演奏 ([`Session::perform`])。
-    Perform { performed: Vec<Performed> },
+    Perform {
+        performed: Vec<Performed>,
+        /// そのあいだの、つまみの動きを書いた曲の線。なかったころの記録には、項目がない。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<Drawn>,
+    },
 }
 
 impl Entry {
@@ -168,7 +173,7 @@ impl Entry {
                 session.transact(commands, None, gesture.as_deref())
             }
             Self::Draw { lines } => session.draw(lines),
-            Self::Perform { performed } => session.perform(performed).map(|_| ()),
+            Self::Perform { performed, lines } => session.perform(performed, lines).map(|_| ()),
         }
     }
 }

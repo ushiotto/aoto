@@ -40,7 +40,7 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
         }
         Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
         Entry::Draw { lines } => live.draw(lines),
-        Entry::Perform { performed } => live.perform(performed).map(|_| ()),
+        Entry::Perform { performed, lines } => live.perform(performed, lines).map(|_| ()),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
@@ -63,7 +63,9 @@ fn drawn(since: u64, value: u8) -> Entry {
 }
 
 /// デモの 1 つめのトラックの曲に、シーン `scene` のクリップを並べる。3 つめは、もう消えたものの写しから。
-fn performed(start: u32, length: u32, scene: usize) -> Entry {
+///
+/// `since` があれば、その位置からあとのパンの動きを、曲の線にする。
+fn performed(start: u32, length: u32, scene: usize, since: Option<u64>) -> Entry {
     let demo = Session::demo();
     let track = &demo.project().tracks[0];
     let slots = track.clips.iter().flatten();
@@ -89,7 +91,21 @@ fn performed(start: u32, length: u32, scene: usize) -> Entry {
             track: track.id,
             stretches,
         }],
+        lines: since.map(song_line).into_iter().collect(),
     }
+}
+
+fn song_line(since: u64) -> aoto_core::Drawn {
+    let command = Command::EnvelopeSet {
+        track: 1.into(),
+        scene: aoto_core::LineHome::Song,
+        target: aoto_core::EnvelopeTarget::TrackMix {
+            param: aoto_core::MixParam::Pan,
+        },
+        points: vec![format!("{since}:0.5").parse().expect("point")],
+    };
+    let since = serde_json::from_value(since.into()).expect("a position");
+    aoto_core::Drawn { command, since }
 }
 
 fn any_entry() -> impl Strategy<Value = Entry> {
@@ -97,7 +113,8 @@ fn any_entry() -> impl Strategy<Value = Entry> {
         4 => (any_command(), gesture()).prop_map(|(command, gesture)| Entry::Dispatch { command, gesture }),
         1 => (batch(), gesture()).prop_map(|(commands, gesture)| Entry::Batch { commands, gesture }),
         3 => (0_u64..12, 0_u8..4).prop_map(|(since, value)| drawn(since, value)),
-        3 => (0_u32..16, 1_u32..8, 0_usize..3).prop_map(|(start, length, scene)| performed(start, length, scene)),
+        3 => (0_u32..16, 1_u32..8, 0_usize..3, prop::option::of(0_u64..12))
+            .prop_map(|(start, length, scene, since)| performed(start, length, scene, since)),
     ]
 }
 
@@ -125,7 +142,7 @@ proptest! {
                     live.transact(commands, None, gesture.as_deref()).is_ok()
                 }
                 Entry::Draw { lines } => live.draw(lines).is_ok(),
-                Entry::Perform { performed } => live.perform(performed).is_ok(),
+                Entry::Perform { performed, lines } => live.perform(performed, lines).is_ok(),
             };
             if passed {
                 journal.append(&Disk, entry).expect("append");
@@ -423,4 +440,14 @@ fn the_origin_of_a_journal_is_under_its_checksum() {
         );
         damaged(&bad);
     }
+}
+
+/// つまみの線がなかったころの記録も、そのまま読める。線のない演奏は、いまも同じ形で書く。
+#[test]
+fn a_performance_from_before_its_lines_is_still_read() {
+    let entry = performed(0, 4, 0, None);
+    let written = serde_json::to_value(&entry).expect("json");
+    assert!(written["perform"].get("lines").is_none(), "{written}");
+    let read: Entry = serde_json::from_value(written).expect("an older entry");
+    assert_eq!(read, entry);
 }

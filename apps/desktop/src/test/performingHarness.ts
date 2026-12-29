@@ -26,6 +26,7 @@ export const live = (change: Partial<SongRecording> = {}): SongRecording => ({
   turn: 1,
   began: 0,
   clips: 0,
+  knobs: 0,
   ...change,
 });
 export const recorded = (change: Partial<SongRecorded> = {}): SongRecorded => ({
@@ -37,6 +38,7 @@ export const recorded = (change: Partial<SongRecorded> = {}): SongRecorded => ({
   placed: 3,
   from_copies: 0,
   left_out: 0,
+  knobs: 0,
   changed: true,
   revision: 1,
   ...change,

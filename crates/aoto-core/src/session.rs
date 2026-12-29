@@ -4,12 +4,12 @@ use crate::aftermath::Aftermath;
 use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
-use crate::envelope::EnvelopeError;
+use crate::envelope::{EnvelopeError, EnvelopeTargetRef};
 use crate::history::{
-    apply_all, Dial, Direction, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET,
-    MAX_GESTURE_BYTES,
+    apply_all, Change, Dial, Direction, Grouping, History, InvalidHistory, Position,
+    HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
 };
-use crate::ids::{AssetId, IdAllocator, Revision, MAX_COUNTER};
+use crate::ids::{AssetId, HostRef, IdAllocator, LineHome, Revision, MAX_COUNTER};
 use crate::macros;
 use crate::mixer::MixCatalog;
 use crate::overrides::{hands_of, Hand};
@@ -20,7 +20,6 @@ use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
 #[cfg(feature = "proptest")]
 use crate::{
-    history::Change,
     ids::{Host, TrackId},
     racks::Rack,
 };
@@ -559,40 +558,94 @@ impl Session {
                 return Err(CommandError::NotAnEdit);
             };
             let track = track.track().ok_or(EnvelopeError::OnMaster)?;
-            let target = self.project.envelope_target(track, *target)?;
-            let own = self.project.track(track)?;
-            turned.push((Dial::value_of(own.id, target), *since));
-            // 集める段は、ラックの表を変えていない。だから、いま先を回すマクロが、そのときに回したもの。
-            let turning = macros::turning(&own.racks, target);
-            turned.extend(turning.map(|own| (Dial::Macro(own.id), *since)));
+            turned.extend(self.turned(track.into(), *target, *since)?);
         }
         let commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
         self.commit(&commands, Grouping::Since(&turned))
     }
 
-    /// 演奏したもの `performed` を、曲に並べる ([`crate::performed`])。全部で Undo の 1 段。続いているジェスチャーは、ここで終わる。
+    /// `track` の `target` を書いた線と、合わせて 1 段にするつまみ: 先と、それを回すマクロ。
+    fn turned(
+        &self,
+        track: HostRef,
+        target: EnvelopeTargetRef,
+        since: Position,
+    ) -> Result<Vec<(Dial, Position)>, CommandError> {
+        let target = self.project.line_target(track, target)?;
+        let own = self.project.chain(track)?;
+        // 集める段は、ラックの表を変えていない。だから、いま先を回すマクロが、そのときに回したもの。
+        let turning = macros::turning(own.racks, target).map(|own| Dial::Macro(own.id));
+        let dials = [Some(Dial::value_of(own.id, target)), turning];
+        Ok(dials
+            .into_iter()
+            .flatten()
+            .map(|own| (own, since))
+            .collect())
+    }
+
+    /// 演奏したもの `performed` を、曲に並べる ([`crate::performed`])。`lines` は、そのあいだのつまみの動きを書いた、曲の時間の線。
+    /// どの線も、触り始める前の位置よりあとの、同じつまみの書き換えと合わせて ([`Session::draw`] と同じ)、全部で Undo の 1 段。
+    /// 続いているジェスチャーは、ここで終わる。
     ///
     /// # Errors
     ///
-    /// 並べるものが 1 つもないとき ([`CommandError::EmptyBatch`])、曲の上限を超えるとき。その場合、状態は一切変わらない。
-    pub fn perform(&mut self, performed: &[Performed]) -> Result<Laying, CommandError> {
+    /// 変わるものが 1 つもないとき ([`CommandError::EmptyBatch`])、曲の上限を超えるとき、`lines` に、曲の線を書くのではないコマンドか、
+    /// 通らないものがあるとき。その場合、状態は一切変わらない。
+    pub fn perform(
+        &mut self,
+        performed: &[Performed],
+        lines: &[Drawn],
+    ) -> Result<Laying, CommandError> {
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;
         let before = Before::of(&self.project, self.next_id.next());
         let parts = self.project.parts();
         let mut next_id = self.next_id;
-        let (changes, laying) = self.project.performed(performed, &mut next_id)?;
-        if changes.is_empty() {
+        let mut turned = Vec::with_capacity(lines.len());
+        for Drawn { command, since } in lines {
+            let Command::EnvelopeSet {
+                track,
+                scene: LineHome::Song,
+                target,
+                ..
+            } = command
+            else {
+                return Err(CommandError::NotAnEdit);
+            };
+            turned.extend(self.turned(*track, *target, *since)?);
+        }
+        let (mut changes, laying) = self.project.performed(performed, &mut next_id)?;
+        apply_all(&changes, &mut self.project, Direction::Forward)?;
+        for Drawn { command, .. } in lines {
+            let planned = match command.route() {
+                Route::Edit(edit) => self.project.plan(edit, &mut next_id),
+                Route::Undo | Route::Redo | Route::Runtime(_) => Err(CommandError::NotAnEdit),
+            };
+            let applied = planned.and_then(|planned| {
+                apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
+            });
+            match applied {
+                Ok(planned) => changes.extend(planned),
+                Err(error) => {
+                    apply_all(&changes, &mut self.project, Direction::Back)?;
+                    return Err(error);
+                }
+            }
+        }
+        if changes.iter().all(Change::changes_nothing) {
             return Err(CommandError::EmptyBatch);
         }
-        apply_all(&changes, &mut self.project, Direction::Forward)?;
         let now = self.project.parts();
         if now > MAX_PARTS && now > parts {
             apply_all(&changes, &mut self.project, Direction::Back)?;
             return Err(CommandError::TooManyParts { found: now });
         }
         self.next_id = next_id;
-        let grouping = Grouping::Gesture(None);
+        let grouping = if turned.is_empty() {
+            Grouping::Gesture(None)
+        } else {
+            Grouping::Since(&turned)
+        };
         self.history
             .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
         self.project_changed(revision, &before);

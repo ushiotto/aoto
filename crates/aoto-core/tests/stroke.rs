@@ -3,8 +3,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    merged, Automated, Beats, Command, DeviceKind, Envelope, EnvelopePoint, MixParam, ParamId,
-    ParamValue, PointShape, Session, Stroke, Written, MAX_ENVELOPE_POINTS, STEP, TICKS_PER_BEAT,
+    along_the_song, merged, Automated, Beats, Command, DeviceKind, Envelope, EnvelopePoint,
+    MixParam, ParamId, ParamValue, Passage, PointShape, Session, Stroke, Written,
+    MAX_ENVELOPE_POINTS, STEP, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -612,4 +613,151 @@ fn exactly_as_many_moves_as_fit_are_written() {
     };
     assert_eq!(points.len(), MAX_ENVELOPE_POINTS);
     assert_eq!(end.ticks(), (fits as u64 + 1) * UNIT);
+}
+
+/// 曲を `began` から鳴らし、`[from, to)` を回って、`long` だけ進んだときの、刻みごとの、最後に通ったとき (はじめの拍から数えて、戻らない)。
+fn passed(began: u64, (from, to): (u64, u64), long: u64) -> Vec<Option<u64>> {
+    let mut last = vec![None; 4_000];
+    let mut at = began;
+    for gone in 0..long {
+        if at == to {
+            at = from;
+        }
+        last[usize::try_from(at).expect("small")] = Some(began + gone);
+        at += 1;
+    }
+    last
+}
+
+/// 刻みごとの答えを、続いているところごとにまとめる。
+fn passages(last: &[Option<u64>], heard: impl Fn(u64) -> bool) -> Vec<Passage> {
+    let mut all: Vec<Passage> = Vec::new();
+    for (at, passed) in (0_u64..).zip(last) {
+        let Some(from) = passed.filter(|own| heard(*own)) else {
+            continue;
+        };
+        let [at, from, to] = [at, from, from + 1].map(|own| Beats::from_ticks(own * UNIT));
+        let goes_on = |own: &&mut Passage| {
+            own.to == from && own.at.ticks() + from.ticks() == at.ticks() + own.from.ticks()
+        };
+        match all.last_mut().filter(goes_on) {
+            Some(own) => own.to = to,
+            None => all.push(Passage { from, to, at }),
+        }
+    }
+    all
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(600))]
+
+    /// 触っていたところは、最後に通ったときに聞こえたとおり。ほかは、前の線のまま。前の線がなければ、触る前のつまみの値。
+    #[test]
+    fn along_the_song_every_place_is_what_was_heard_there_last(
+        knob in 0usize..3,
+        old in old(),
+        began in 0u64..1_000,
+        (from, long) in (0u64..1_000, 200u64..1_500),
+        moves in prop::collection::vec((0u64..400, 0.0..=1.0f64), 1..20),
+        held in 1u64..1_500,
+        gap in (0u64..4_000, 0u64..600),
+    ) {
+        let knob = &knobs()[knob];
+        let turn = (from.max(began), from.max(began) + long);
+        let mut points: Vec<EnvelopePoint> = old.iter().map(|(at, _, share, line)| EnvelopePoint {
+            beat: Beats::from_ticks(at * UNIT).to_f64(),
+            value: knob.value(*share),
+            shape: if *line && knob.line { PointShape::Linear } else { PointShape::Hold },
+        }).collect();
+        points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+        points.dedup_by(|a, b| a.beat.to_bits() == b.beat.to_bits());
+        let before = (!points.is_empty()).then(|| Envelope::new(knob.target, &points).expect("old"));
+        let mut at = began;
+        let moves: Vec<(Beats, ParamValue)> = moves.iter().map(|(gap, share)| {
+            at += gap;
+            (Beats::from_ticks(at * UNIT), knob.value(*share))
+        }).collect();
+        let first = moves[0].0.ticks() / UNIT;
+        let last = passed(began, turn, at - began + held);
+        // 線に戻していたあいだ。前の線がなければ、つまみのまま。
+        let away = |own: u64| before.is_some() && (gap.0..gap.0 + gap.1).contains(&own);
+        let heard = |own: u64| own >= first && !away(own);
+        let passages = passages(&last, heard);
+        let mut own = stroke(knob.target, &moves, JOINED * UNIT);
+        if long % 2 == 0 {
+            prop_assert!(own.keep(&passages));
+        }
+        let (stored, after) = (knob.value(0.3), moves.last().expect("a move").1);
+        let written = along_the_song(before.as_ref(), (stored, after), &own, &passages, Beats::from_ticks(u64::MAX));
+        let Written::Whole(new) = written else {
+            prop_assert!(passages.is_empty(), "{written:?}");
+            return Ok(());
+        };
+        Envelope::new(knob.target, &new).expect("a valid envelope");
+        let (new, old) = (ticks(&new), ticks(&points));
+        let end = passages.last().map_or(0, |own| own.at.ticks() + own.to.ticks() - own.from.ticks());
+        for (at, passed) in (0_u64..).zip(&last) {
+            for tick in [at * UNIT, at * UNIT + 1, (at + 1) * UNIT - 1] {
+                let sound = knob.on(&new, u64::MAX, stored, tick);
+                if let Some(passed) = passed.filter(|own| heard(*own)) {
+                    let there = touched(knob, &moves, passed * UNIT + tick % UNIT);
+                    let own = knob.share(sound.into());
+                    prop_assert!((own - there).abs() <= STEP + 1e-6, "{tick}: {own} is not {there}\n{new:?}");
+                    continue;
+                }
+                let rest = if tick < end { stored } else { after };
+                let was = if old.is_empty() { rest.number().expect("number") } else { knob.on(&old, u64::MAX, stored, tick) };
+                let cut = Knob::line_at(&old, tick).or(Knob::line_at(&old, tick + 1));
+                let number = |own: ParamValue| f64::from(own.number().expect("number")).abs();
+                // 線の途中を切ったところだけは、`f32` に丸めたぶん。切るたびに 1 度。
+                let bound = cut.map_or(0.0, |(from, to)| number(from.1).max(number(to.1)) * 6.0 / 16_777_216.0);
+                let off = (f64::from(sound) - f64::from(was)).abs();
+                prop_assert!(off <= bound, "{tick}: {sound} is not {was}\n{new:?}\n{old:?}\n{passages:?}");
+            }
+        }
+    }
+}
+
+fn passage(from: f64, to: f64, at: f64) -> Passage {
+    let [from, to, at] = [from, to, at].map(beats);
+    Passage { from, to, at }
+}
+
+/// 上限を超えたら、鳴らした順に、入るところまで。そこから先は、前の線のまま。前の線がなければ、最後の値。
+#[test]
+fn along_the_song_too_many_points_are_written_as_far_as_they_fit() {
+    let count = u16::try_from(MAX_ENVELOPE_POINTS + 500).expect("small");
+    let moves: Vec<(Beats, ParamValue)> = (0..count)
+        .map(|at| (beats(f64::from(at) / 100.0), f32::from(at % 2).into()))
+        .collect();
+    let end = f64::from(count) / 100.0;
+    let long = stroke(PAN, &moves, 0);
+    let all = [passage(0.0, end, 0.0)];
+    let old = holds([(0.0, -1.0), (1_000.0, -0.5)]);
+    for (before, after) in [(None, 0.25), (Some(&old), -1.0)] {
+        let written = along_the_song(
+            before,
+            (0.0.into(), 0.25.into()),
+            &long,
+            &all,
+            Beats::from_ticks(u64::MAX),
+        );
+        let Written::Until(until, points) = written else {
+            panic!("not cut");
+        };
+        assert!(points.len() <= MAX_ENVELOPE_POINTS && points.len() + 3 > MAX_ENVELOPE_POINTS);
+        let own = ticks(&points);
+        let at = |tick: u64| knobs()[0].on(&own, u64::MAX, 0.0.into(), tick);
+        assert!([0.0, 1.0].contains(&at(until.ticks() - 1)));
+        assert_eq!(at(until.ticks()).to_bits(), f32::to_bits(after));
+    }
+    let full = holds((0..MAX_ENVELOPE_POINTS).map(|at| (100.0 + at as f64 / 8.0, 0.0)));
+    let written = along_the_song(
+        Some(&full),
+        (0.0.into(), 0.25.into()),
+        &long,
+        &all,
+        Beats::from_ticks(u64::MAX),
+    );
+    assert_eq!(written, Written::Full);
 }

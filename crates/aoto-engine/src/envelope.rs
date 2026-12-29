@@ -246,6 +246,11 @@ impl Reading {
         }
     }
 
+    /// もう `late` フレーム前へ向かっているか、着いているか。
+    pub(crate) const fn aims_at(&self, late: u32) -> bool {
+        self.target == late
+    }
+
     /// いま読むところ。
     pub(crate) const fn now(&self) -> u32 {
         self.now
@@ -985,6 +990,27 @@ impl Cursor {
             knob: None,
             swung: None,
         }
+    }
+
+    /// 前に読んだ計画のことも忘れる。
+    pub(crate) const fn forget(&mut self) {
+        *self = Self::new(self.target);
+    }
+
+    /// `lanes` に替わっても、前のフレームで読んだ値が同じか (読んでいなければ、曲の線の有無と、手のものかが同じか)。
+    pub(crate) fn keeps(&self, lanes: &TrackLanes) -> bool {
+        let song = lanes.find(LineHome::Song, self.target);
+        if self.by_hand != lanes.hands_on(self.target) || self.song.is_some() != song.is_some() {
+            return false;
+        }
+        let Some((seen, value)) = self.seen else {
+            return true;
+        };
+        lanes.find(seen.home, self.target).is_some_and(|lane| {
+            let mut reader = *self;
+            reader.lane = lane;
+            reader.value(lanes, seen) == Some(value)
+        })
     }
 
     /// エンベロープか LFO が、いま動かしているか。

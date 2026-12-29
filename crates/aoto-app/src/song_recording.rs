@@ -5,16 +5,21 @@
 //! - 演奏には、音の録音のテイクのような置き場がない。だから、録り始めてから並べるまでは、**保存していない変更がある**ことにする:
 //!   別の文書にすると、ほかの変更と一緒に捨てる (画面は、先に尋ねる)。終える依頼は、捨てると言わなければ断り、録音は続く。
 //!   尋ねずに終わるとき ([`App::leave`]) は、並べてから終わる。
+//! - つまみの動きは、曲の時間の線にして、同じ 1 段に入れる ([`crate::knobs`])。
 //! - 曲の上限には、録りながら気をつける: 入りきらなくなる印の手前で終える。
 
-use aoto_core::{CommandError, Laying, Performed, Revision, TakeEnd};
+use aoto_core::{
+    Command, CommandClass, CommandError, Laying, Performed, Position, Revision, TakeEnd,
+};
 use aoto_engine::marks::{Marked, PlayedMark};
 use aoto_ipc::{
     song_beats, DocumentId, Expected, PerformanceChange, PerformedTrack, Request, SongRecorded,
     SongRecording, View,
 };
 
+use crate::knobs::{Knobs, Lines, Now, Turn};
 use crate::performance::Performance;
+use crate::writing::{moves_of, Touching};
 use crate::{App, Entry, Error};
 
 /// 曲に入りきるかを確かめるまでに、続けて聞く印の数。
@@ -24,6 +29,8 @@ const MARKS_AT_ONCE: usize = 64;
 #[derive(Default)]
 pub(crate) struct Performing {
     live: Option<(DocumentId, Performance)>,
+    /// その演奏のつまみ。
+    knobs: Knobs,
     /// いまのか、最後に録った演奏の番号 ([`SongRecording::turn`])。
     turn: u32,
     /// 録り始めたことを、画面に知らせたか。
@@ -51,6 +58,7 @@ impl Performing {
             turn: self.turn,
             began: song_beats(own.began()),
             clips: own.clips(),
+            knobs: self.knobs.count(),
         })
     }
 
@@ -86,6 +94,8 @@ fn result(
         placed: 0,
         from_copies: 0,
         left_out: 0,
+        knobs: 0,
+        knobs_left_out: Vec::new(),
         changed: false,
         revision,
         problem: None,
@@ -104,6 +114,7 @@ impl App {
         }
         self.sound.start_performance(&self.document)?;
         self.performing.live = Some((self.document.id(), Performance::default()));
+        self.performing.knobs = Knobs::default();
         self.performing.told = false;
         self.performing.shown = Vec::new();
         self.performing.number = 0;
@@ -137,7 +148,78 @@ impl App {
         if self.performing.is_live() {
             let marks = self.sound.performed();
             let _ = self.hear_performance(&marks);
+            self.follow_knobs();
         }
+    }
+
+    /// 印を聞いたすぐあとで、つまみのほうも、いままでに進める。
+    fn follow_knobs(&mut self) {
+        let heard = self.sound.playhead(&self.document);
+        let session = self.document.session();
+        let Performing { live, knobs, .. } = &mut self.performing;
+        let Some((_, own)) = live.as_mut().filter(|(_, own)| own.began().is_some()) else {
+            return;
+        };
+        if let Some(heard) = &heard {
+            knobs.hear(heard, own, session.project().tempo);
+        }
+        let report = heard.map(|heard| heard.launches);
+        let overrides = session
+            .runtime()
+            .overrides_as_of(&report.unwrap_or_default());
+        knobs.follow(Now {
+            project: session.project(),
+            overrides: &overrides,
+            performance: own,
+        });
+        own.forget(knobs.oldest());
+    }
+
+    /// 依頼が通ったあと。録っていれば、手が触ったものを溜める。`since` は、依頼の前の、履歴の位置。
+    pub(crate) fn turn_knobs(&mut self, touching: Touching<'_>, since: Position) {
+        if !self.performing.is_live() {
+            return;
+        }
+        // Undo / Redo と再生のコマンドは、前の編集の手を残している。
+        let is_turn = |own: &Command| {
+            own.class() == CommandClass::Edit && !matches!(own, Command::Undo | Command::Redo)
+        };
+        let edits = !touching.commands.is_empty() && touching.commands.iter().all(is_turn);
+        if !self.performing.has_begun() {
+            let hands = self.document.session().hands().iter();
+            let hands = hands.filter(|own| edits && own.moved).copied();
+            self.performing.knobs.touched_early(hands, since);
+            return;
+        }
+        let marks = self.sound.performed();
+        let _ = self.hear_performance(&marks);
+        let heard = self.sound.playhead(&self.document);
+        if let Some(heard) = heard.filter(|own| edits && own.rolling) {
+            let session = self.document.session();
+            let mut turns = Vec::new();
+            for hand in session.hands() {
+                let stored = session.project().stored(hand.track, hand.target);
+                let moves = moves_of(touching, hand, stored, heard.unix_ms);
+                turns.extend(moves.map(|moves| Turn { hand: *hand, moves }));
+            }
+            let hands: Vec<_> = turns.iter().map(|own| own.hand).collect();
+            // 値の戻った手も、鳴っている線から、つまみを取っている。
+            self.document.take_over(&hands);
+            let session = self.document.session();
+            let overrides = session.runtime().overrides_as_of(&heard.launches);
+            let armed = session.runtime().is_writing();
+            let Performing { live, knobs, .. } = &mut self.performing;
+            if let Some((_, own)) = live {
+                let now = Now {
+                    project: session.project(),
+                    overrides: &overrides,
+                    performance: own,
+                };
+                knobs.hear(&heard, own, session.project().tempo);
+                knobs.turned(turns, (since, armed), &heard, now);
+            }
+        }
+        self.follow_knobs();
     }
 
     /// 依頼のあとで。録っていた文書が替わったか、終えることになったら、捨てる (捨てると、依頼が言っている)。返すのは、捨てたか。
@@ -168,6 +250,7 @@ impl App {
         }
         let marks = self.sound.performed();
         let end = self.hear_performance(&marks);
+        self.follow_knobs();
         let expected = Expected::NOTHING;
         let told = if let Some(end) = end {
             self.settle_performance(end);
@@ -263,30 +346,62 @@ impl App {
         let before = self.document.session().revision();
         let mut result = result(self.performing.turn, (document, before), &own, why);
         let performed = own.performed(self.document.session().project());
-        if !performed.is_empty() {
-            match self.lay(performed) {
+        let knobs = std::mem::take(&mut self.performing.knobs);
+        let mut lines = self.knob_lines(&knobs, &own, &performed);
+        if !performed.is_empty() || !lines.drawn.is_empty() {
+            match self.lay(&performed, &mut lines) {
                 Ok((laying, changed)) => {
                     result.placed = laying.placed;
                     result.from_copies = laying.from_copies;
                     result.left_out = laying.left_out;
+                    result.knobs = lines.drawn.len();
                     result.changed = changed;
                 }
                 Err(error) => result.problem = Some(error.to_string()),
             }
         }
+        result.knobs_left_out = lines.left_out;
         result.revision = self.document.session().revision();
         self.performing.last = Some(result);
     }
 
-    /// 曲に並べる。返すのは、その結果と、曲が変わったか (曲が空のトラックを止めただけなら、変わらない)。
-    fn lay(&mut self, performed: Vec<Performed>) -> Result<(Laying, bool), Error> {
-        let project = self.document.session().project();
-        let laying = project.would_lay(&performed)?;
-        match self.edit_with(Entry::Perform { performed }) {
-            Ok(()) => {}
-            Err(Error::Command(CommandError::EmptyBatch)) => return Ok((laying, false)),
-            Err(error) => return Err(error),
+    /// 録っているあいだのつまみの動きを、曲の線にする。
+    fn knob_lines(&self, knobs: &Knobs, own: &Performance, performed: &[Performed]) -> Lines {
+        let session = self.document.session();
+        let now = Now {
+            project: session.project(),
+            overrides: session.runtime().overrides(),
+            performance: own,
+        };
+        // クリップが自分の線を持つところは、並べたあとの曲で見る。並べられないなら、線も並ばない。
+        let mut trial = (knobs.count() > 0).then(|| session.clone());
+        let laid = trial.as_mut().map(|own| {
+            let _ = own.perform(performed, &[]);
+            own.project()
+        });
+        knobs.lines(now, laid.unwrap_or(session.project()))
+    }
+
+    /// 曲に並べる。返すのは、その結果と、曲が変わったか (曲が空のトラックを止めただけなら、変わらない)。つまみの線は、文書に入らなければ、
+    /// 入るまで、うしろからやめる。
+    fn lay(&mut self, performed: &[Performed], lines: &mut Lines) -> Result<(Laying, bool), Error> {
+        let laying = self.document.session().project().would_lay(performed)?;
+        loop {
+            let entry = Entry::Perform {
+                performed: performed.to_vec(),
+                lines: lines.drawn.clone(),
+            };
+            match self.edit_with(entry) {
+                Ok(()) => break,
+                Err(Error::Command(CommandError::EmptyBatch)) => return Ok((laying, false)),
+                Err(Error::Command(CommandError::TooManyParts { .. }))
+                    if lines.drop_last(self.document.session().project()) => {}
+                Err(error) => return Err(error),
+            }
         }
+        // 終わっても、つまみは、手が置いたまま。線が動かすのは、曲に戻してから。
+        self.document.take_over(&lines.new);
+        self.begin_passes_anew(&lines.targets);
         self.hold_assets();
         self.lend_samples();
         self.sound.publish(&self.document);
