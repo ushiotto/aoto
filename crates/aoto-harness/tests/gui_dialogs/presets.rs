@@ -310,7 +310,9 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ),
         (
             "map_presets",
-            Shelf::new("presets-map", "<track>", &["Mine"]).script(&[]),
+            Shelf::new("presets-map", "<track>", &["Mine"])
+                .strangers()
+                .script(&[]),
         ),
     ]
 }

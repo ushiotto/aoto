@@ -230,6 +230,6 @@ async function holdDevice(page: Page, held: HeldDevice) {
   await panel.getByRole("button", { name: `${held.device} を並べ替える`, exact: true }).hover();
   await page.mouse.down();
   await panel.getByRole("button", { name: held.over, exact: true }).hover({ force: true });
-  await expect(panel.locator(".device.dragging")).toHaveCount(1);
+  await expect(panel.locator(":is(.device, .rack).dragging")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
 }

@@ -32,6 +32,12 @@ for (const { bars, dialogs, audio } of BARS)
       await expect(why).toBeInViewport(whole);
       expect(await why.evaluate((text) => text.scrollHeight - text.clientHeight)).toBeLessThanOrEqual(0);
     }
+    // まとまりの見出しも、切れない。
+    const headings = panel.locator(".preset-heading");
+    await headings.first().scrollIntoViewIfNeeded();
+    await expect(headings.first()).toBeVisible();
+    for (const heading of await headings.all())
+      expect(await heading.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThanOrEqual(0);
     const remove = button(`${LONG} を消す`);
     await remove.scrollIntoViewIfNeeded();
     await expect(remove).toBeInViewport(whole);

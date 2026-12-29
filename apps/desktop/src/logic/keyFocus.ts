@@ -7,13 +7,13 @@
 // - Space を渡す: `<button {...keyPlays}>`。その上の Space は、ボタンを押さず、曲の再生と停止になる (Enter は、押すまま)。
 // - やめる・確定する・書き換えを始める: src/hooks/useKeyTarget.ts が返す属性を付ける。
 import { PARAMETERS } from "../parameters";
-import type { NoteId } from "../types";
+import type { NoteId, RackId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
 import type { Area, Field, Focus } from "./keyPress";
 import type { PickedPoints } from "./lanePicked";
 import type { LfoPart } from "./lfo";
 import { LOCAL_OPS, type LocalOp } from "./localOp";
-import { parseOwner, type Owner } from "./owner";
+import { parseOwner, rackKey, type Owner } from "./owner";
 import type { NoteChoice } from "./noteChoice";
 import type { SeenMarker } from "./warpCommands";
 
@@ -37,6 +37,9 @@ export const keyPlays: Readonly<Record<string, string>> = { [PLAYS_ATTRIBUTE]: "
 
 /** その要素の中が、つまみの持ち主 (デバイスかセンド) `owner` であることを宣言する属性。 */
 export const keyOwner = (owner: Owner): { [OWNER_ATTRIBUTE]: string } => ({ [OWNER_ATTRIBUTE]: String(owner) });
+
+/** その要素の中が、ラック `rack` の見出しであることを宣言する属性。 */
+export const keyRack = (rack: RackId) => keyOwner(rackKey(rack));
 
 /** その要素が、`params` のつまみであることを宣言する属性 (左右の矢印で動くもの、上下で動くもの)。 */
 export const keyParams = (...params: readonly KnobParam[]): { [PARAMS_ATTRIBUTE]: string } => ({

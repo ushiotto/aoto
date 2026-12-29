@@ -60,7 +60,9 @@ test("closed without a choice, the empty chain is open again, with the focus whe
 test("whole chains do not go into a chain and say so; there is nothing to save here", async () => {
   await openInto();
   expect(names().slice(0, 2)).toEqual(["factory:Dark", "Warm"]);
-  expect(rowOf("Bass").textContent).toContain("a chain preset replaces the whole chain");
+  expect(rowOf("Bass").querySelector(".preset-load")?.getAttribute("aria-label")).toBe(
+    "Bass はここでは使えません: チェーン全体のプリセット",
+  );
   expect(panel().queryByRole("button", { name: "保存…" })).toBeNull();
 });
 

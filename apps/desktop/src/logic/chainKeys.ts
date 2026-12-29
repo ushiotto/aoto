@@ -4,7 +4,8 @@ import { shiftDevice } from "./devices";
 import type { Context } from "./keyPress";
 import { holding } from "./held";
 import { resetKnobs, stepKnob } from "./knobAction";
-import { crossDevice } from "./rackMoves";
+import { rackOwner } from "./owner";
+import { crossDevice, shiftRack } from "./rackMoves";
 import type { Direction } from "./trackCommands";
 
 /** つまみのキーが送る Command: デバイスの値、センドの量、ラックのチェーンの音量、マクロの位置、オーディオクリップの値。 */
@@ -42,9 +43,13 @@ export function resetFocused({ state, focus }: Context): readonly Action[] {
   return params.length === 0 ? [] : [resetKnobs(holding(state.view.project, owner), params)];
 }
 
-/** ⌘↑ / ⌘↓: フォーカスのあるデバイスを、1 つ前・1 つうしろへ動かす。 */
-export function nudgeDevice({ focus, key }: Context): readonly Action[] {
-  return typeof focus.owner === "number" ? [shiftDevice(focus.owner, key === "ArrowUp" ? -1 : 1)] : [];
+/** ⌘↑ / ⌘↓: フォーカスのあるデバイスか、見出しにフォーカスのあるラックを、1 つ前・1 つうしろへ動かす。 */
+export function nudgeDevice({ focus: { owner }, key }: Context): readonly Action[] {
+  if (owner === null || owner === undefined) return [];
+  const direction = key === "ArrowUp" ? -1 : 1;
+  if (typeof owner === "number") return [shiftDevice(owner, direction)];
+  const rack = rackOwner(owner);
+  return rack === null ? [] : [shiftRack(rack, direction)];
 }
 
 /** ⇧⌘↑ / ⇧⌘↓: フォーカスのあるデバイスに、ラックの境を 1 つ越えさせる。 */
