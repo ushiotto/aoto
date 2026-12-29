@@ -34,6 +34,7 @@ import { script as chain_racks_full } from "./chain_racks_full";
 import { script as chain_rack_macros } from "./chain_rack_macros";
 import { script as chain_rack_macros_full } from "./chain_rack_macros_full";
 import { script as chain_rack_macros_dropped } from "./chain_rack_macros_dropped";
+import { script as chain_rack_copied } from "./chain_rack_copied";
 import { script as chain_racks_master } from "./chain_racks_master";
 import { script as chain_eq } from "./chain_eq";
 import { script as chain_delay } from "./chain_delay";
@@ -53,4 +54,4 @@ import { script as map_by_hand } from "./map_by_hand";
 import { script as map_playing } from "./map_playing";
 import { script as map_stopping } from "./map_stopping";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, song, song_long, mapped, transport, click_settings, envelope, envelope_by_hand, envelope_writing, follow, launching, transport_limit, lfo, lfo_envelope, lfo_full, lfo_return, map_lfo, chain_short, chain_full, chain_racks, chain_racks_refusing, chain_racks_full, chain_rack_macros, chain_rack_macros_full, chain_rack_macros_dropped, chain_racks_master, chain_eq, chain_delay, chain_reverb, chain_chorus, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_racks, map_envelope, map_by_hand, map_playing, map_stopping };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, grid_32x32, empty, song, song_long, mapped, transport, click_settings, envelope, envelope_by_hand, envelope_writing, follow, launching, transport_limit, lfo, lfo_envelope, lfo_full, lfo_return, map_lfo, chain_short, chain_full, chain_racks, chain_racks_refusing, chain_racks_full, chain_rack_macros, chain_rack_macros_full, chain_rack_macros_dropped, chain_rack_copied, chain_racks_master, chain_eq, chain_delay, chain_reverb, chain_chorus, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_racks, map_envelope, map_by_hand, map_playing, map_stopping };

@@ -9,7 +9,10 @@ import { RackHead } from "./RackHead";
 import { RackLane } from "./RackLane";
 import { RackMacros } from "./RackMacros";
 
-interface Props extends Pick<ComponentProps<typeof RackLane>, "run" | "grasp" | "card" | "onAdded" | "onPresets"> {
+interface Props extends Pick<
+  ComponentProps<typeof RackLane>,
+  "run" | "grasp" | "card" | "stayed" | "onAdded" | "onPresets"
+> {
   host: ChainHost;
   line: RackLine;
   /** つまみの開いているデバイス。 */

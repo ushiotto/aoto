@@ -15,6 +15,7 @@ import type {
   SampleOutline,
   View,
   WholeProject,
+  StayedTargets,
 } from "../src/types";
 
 /** アプリの答えのもと: 中身の全部を持つ。画面に渡す形にするのは、偽の API ({@link Stage.open} を見る)。 */
@@ -32,6 +33,7 @@ export type Step =
       refused_adds?: RefusedAdd[];
       refused_keys?: RefusedKeys[];
       dropped_macro_targets?: DroppedMacroTarget[];
+      stayed_targets?: StayedTargets[];
     }
   | { command: Command; error: string };
 
@@ -49,6 +51,8 @@ export interface Script {
   refused_keys?: RefusedKeys[];
   /** いちばん新しい編集で、マクロが失った先。なければ、項目ごと無い。 */
   dropped_macro_targets?: DroppedMacroTarget[];
+  /** いちばん新しい編集でチェーンを複製したとき、もとのチェーンに残ったもの。なければ、項目ごと無い。 */
+  stayed_targets?: StayedTargets[];
   /** 再生位置 (音声の流れのないアプリが答えるもの: 命じた位置で、時刻がないので、画面は時間で進めない)。 */
   playhead: Playhead;
   /** 台本の最後の状態を 0.5 秒鳴らしたときのメーター (エンジンが測ったもの。dB は整数に丸めてある)。 */

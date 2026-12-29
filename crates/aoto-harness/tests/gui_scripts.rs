@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use aoto_core::{
     driven_values, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync, DeviceId,
     DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
-    LaunchQuantize, LfoShape, MacroRef, MapControl, MapSource, MapTarget, MapTargetRef, MixParam,
-    Override, ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate, SatShape,
-    ScaleRoot, ScaleType, Session, SlotPhase, SlotState, SongPosition, Track, TrackRef,
+    LaunchQuantize, LfoRate, LfoShape, MacroRef, MapControl, MapSource, MapTarget, MapTargetRef,
+    MixParam, Override, ParamId, ParamValue, Project, RackChainRef, RackRef, Revision, SampleRate,
+    SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState, SongPosition, Track, TrackRef,
     MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
@@ -636,6 +636,47 @@ fn chain_rack_macros_dropped() -> Vec<Command> {
     commands
 }
 
+/// マクロと線と LFO の動かすチェーンを、複製したところ。線と LFO は、もとのチェーンに残る。
+fn chain_rack_copied() -> Vec<Command> {
+    let (track, own) = (Host::Track(1.into()), 1.into());
+    let mut commands = vec![set(1, 2, ParamId::DriveDb, 12.0)];
+    commands.extend(racked(track, 1, (2, 3), 1));
+    commands.extend(rack_chain(track, 1, "Dirt", -6.0, false));
+    commands.extend(macro_of(
+        track,
+        1,
+        (1, "Push", 0.5),
+        &[(2, ParamId::DriveDb, 0.0, 24.0)],
+    ));
+    let drive = || "device_param/2/drive_db".parse().expect("a target");
+    let points = ["0:6", "2:18"].map(|own| own.parse().expect("a point"));
+    commands.extend([
+        Command::EnvelopeSet {
+            track: own,
+            scene: 1.into(),
+            target: drive(),
+            points: points.to_vec(),
+        },
+        Command::LfoAdd {
+            track: own,
+            shape: LfoShape::Sine,
+            rate: LfoRate::Hz(2.0),
+        },
+        Command::LfoSetDepth {
+            track: own,
+            lfo: 1.into(),
+            target: drive(),
+            depth: 0.25,
+        },
+        Command::RackChainDuplicate {
+            track,
+            rack: 1.into(),
+            chain: 1.into(),
+        },
+    ]);
+    commands
+}
+
 /// 上限の数 (8 つ) のマクロ。
 fn chain_rack_macros_full() -> Vec<Command> {
     let mut commands = chain_racks();
@@ -1242,6 +1283,7 @@ fn scripts() -> Vec<Script> {
         script("chain_rack_macros", Session::demo()).setup(chain_rack_macros()),
         script("chain_rack_macros_full", Session::demo()).setup(chain_rack_macros_full()),
         script("chain_rack_macros_dropped", Session::demo()).setup(chain_rack_macros_dropped()),
+        script("chain_rack_copied", Session::demo()).setup(chain_rack_copied()),
         script("chain_racks_master", Session::demo()).setup(chain_racks_master()),
         script("chain_eq", Session::demo()).setup(chain_eq()),
         script("chain_delay", Session::demo()).setup(chain_delay()),
@@ -1702,9 +1744,23 @@ fn rack_places() -> String {
                     (0..=count + 1).filter(to).collect()
                 })
                 .collect();
+            let copies: Vec<Vec<bool>> = (1..=own.racks.len())
+                .map(|rack| {
+                    let copied = |chain: usize| {
+                        let command = Command::RackChainDuplicate {
+                            track,
+                            rack: rack.into(),
+                            chain: chain.into(),
+                        };
+                        session.clone().dispatch(&command).is_ok()
+                    };
+                    let count = own.racks[rack - 1].chains.len();
+                    (1..=count).map(copied).collect()
+                })
+                .collect();
             format!(
                 "  {},\n",
-                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted, "across": across, "moves": moves })
+                json!({ "devices": own.devices, "racks": own.racks, "accepted": accepted, "across": across, "moves": moves, "copies": copies })
             )
         })
         .collect();
@@ -1714,7 +1770,8 @@ fn rack_places() -> String {
          /** デバイスごとの、動かせる位置 (1 始まり。いまの位置は除く)。 */\n  accepted: readonly (readonly number[])[];\n  \
          /** デバイスごとの、いまとは違う行き先 (ラックの外なら null) と、そこで動かせる位置。1 つもない行き先は、載せない。 */\n  \
          across: readonly (readonly {{ chain: RackChainId | null; places: readonly number[] }}[])[];\n  \
-         /** ラックごとの、まるごと動かせる位置 (いちばん前のデバイスの番号。いまの位置は除く)。 */\n  moves: readonly (readonly number[])[];\n}}[] = [\n{}];\n",
+         /** ラックごとの、まるごと動かせる位置 (いちばん前のデバイスの番号。いまの位置は除く)。 */\n  moves: readonly (readonly number[])[];\n  \
+         /** ラックごとの、チェーンを複製できるか。 */\n  copies: readonly (readonly boolean[])[];\n}}[] = [\n{}];\n",
         rows.concat()
     )
 }

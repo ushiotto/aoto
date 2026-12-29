@@ -162,6 +162,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     refused_routes: next.refused_routes ?? [],
     refused_adds: next.refused_adds ?? [],
     dropped_macro_targets: next.dropped_macro_targets ?? [],
+    stayed_targets: next.stayed_targets ?? [],
     refused_keys: next.refused_keys ?? [],
     dirty: current.view.dirty || edited,
   });

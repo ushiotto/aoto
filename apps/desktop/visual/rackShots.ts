@@ -86,6 +86,12 @@ export const RACK_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "1 Source", folded: true },
   },
   {
+    name: "chain-rack-copied",
+    shows: "チェーンを複製したところ: 写しはミュート中。もとのチェーンに残った線と LFO のことわり",
+    script: "chain_rack_copied",
+    chain: { track: "Kick", device: "1 Source", folded: true, press: "Kick ラック 1 チェーン 2 Dirt" },
+  },
+  {
     name: "chain-racks-master",
     shows: "マスターの、並列のコンプレッサーのラックと、そのマクロ。うしろにリミッター",
     script: "chain_racks_master",

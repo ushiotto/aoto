@@ -2,9 +2,10 @@
 //
 // わけは、モデル (crates/aoto-core/src/racks.rs) が断るときと同じことを、次に何をすればよいかと一緒に言う。
 import { CHAIN_PARTS, RACK_LIMITS } from "../parameters";
-import type { Device, Rack, RackChain, RackChainId } from "../types";
+import type { Device, Macro, Rack, RackChain, RackChainId, StayedTargets } from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, pointAt, type ChainHost } from "./host";
+import { captionOf, macrosOf } from "./macros";
 import { homeOf, membersOf, racksOf } from "./racks";
 
 type On = Pick<ChainHost, "id">;
@@ -56,6 +57,44 @@ export const addChain = (host: On, rack: Rack): ScreenCommand => ({
   ...at(host, rack),
   name: null,
 });
+
+const effectsOf = ({ devices }: ChainHost): number => devices.filter(({ kind }) => kind !== "instrument").length;
+
+/** チェーンを、いまは複製できないわけ。できるなら null。 */
+export function duplicateRefusal(host: ChainHost, rack: Rack, { devices }: RackChain): string | null {
+  const full = addRefusal(rack);
+  if (full !== null) return full;
+  if (effectsOf(host) + devices.length > RACK_LIMITS.effects)
+    return `デバイスは、音源のほかに ${RACK_LIMITS.effects} 個までです。複製すると、${devices.length} 個増えます`;
+  const copied = ({ targets }: Macro) => targets.filter(({ device }) => devices.includes(device)).length;
+  const macros = macrosOf(rack);
+  const over = macros.findIndex((macro) => macro.targets.length + copied(macro) > RACK_LIMITS.targets);
+  const macro = macros[over];
+  return macro === undefined
+    ? null
+    : `${captionOf(macro, over)} の先が、複製のぶんで ${RACK_LIMITS.targets} 個を超えます。先に、どれかを外してください`;
+}
+
+export const duplicateChain = (host: On, rack: Rack, chain: RackChain): ScreenCommand => ({
+  type: "rack_chain_duplicate",
+  ...inside(host, rack, chain),
+});
+
+/**
+ * いちばん新しい編集で `chain` が複製されてできたなら、もとのチェーンに残ったもののことわり。なければ空。
+ * 次の編集で、答えの一覧ごと空になる。
+ */
+export function stayedText(stayed: readonly StayedTargets[], { id }: RackChain): string {
+  const own = stayed.find(({ chain }) => chain === id);
+  if (own === undefined) return "";
+  const counts: [string, number][] = [
+    ["エンベロープ", own.envelopes],
+    ["LFO", own.lfo_targets],
+    ["MIDI の割り当て", own.mappings],
+  ];
+  const words = counts.filter(([, count]) => count > 0).map(([name, count]) => `${name} ${count}`);
+  return `もとのチェーンに残したもの: ${words.join("、")}`;
+}
 
 /** `after` にだけある、足したチェーン。 */
 export function chainAdded(before: Rack, after?: Rack): RackChainId | null {

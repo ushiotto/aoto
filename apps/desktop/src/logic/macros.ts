@@ -58,7 +58,8 @@ export interface MacroView {
   label: string;
 }
 
-const captionOf = ({ name }: Macro, index: number): string => (name === "" ? `M${index + 1}` : name);
+export const captionOf = ({ name }: Pick<Macro, "name">, index: number): string =>
+  name === "" ? `M${index + 1}` : name;
 
 /** `number` 番めのラックの、マクロの並び。 */
 export const macroViews = (host: ChainHost, number: number, rack: Rack): MacroView[] =>

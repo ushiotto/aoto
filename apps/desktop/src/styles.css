@@ -813,7 +813,8 @@ button[aria-disabled="true"] {
   border: var(--bw) solid var(--dim);
 }
 
-.macro-loss {
+.macro-loss,
+.chain-stayed {
   display: block;
   padding: 4px 8px;
   font-size: 11px;

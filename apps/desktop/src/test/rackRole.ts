@@ -53,6 +53,34 @@ function movedTo(devices: readonly Device[], racks: readonly Rack[], rack: Rack,
   return { devices: after, racks: racks.toSorted((a, b) => at(a) - at(b)) };
 }
 
+const aimedChain = (rack: Rack, id: number | null) => rack.chains.findIndex((own) => own.id === id);
+
+/** 複製したデバイスの ID は、もとの ID にこれを足したもの。 */
+export const COPIED = 1000;
+
+/** ラックの `at` 番めのチェーンの写しを、すぐうしろに置く。マクロは、写しも回す。 */
+function twinOf(devices: readonly Device[], rack: Rack, at: number): { devices: Device[]; rack: Rack } {
+  const original = rack.chains[at];
+  if (original === undefined) return { devices: [...devices], rack };
+  const holds = (id: number) => original.devices.includes(id);
+  const last = devices.findLastIndex(({ id }) => holds(id));
+  const copies = devices.filter(({ id }) => holds(id)).map((own) => ({ ...own, id: own.id + COPIED }));
+  const copy: RackChain = {
+    ...original,
+    id: NEW_CHAIN + rack.chains.length,
+    muted: true,
+    devices: original.devices.map((id) => id + COPIED),
+  };
+  const macros = rack.macros?.map((own) => {
+    const twins = own.targets.filter(({ device }) => holds(device));
+    return { ...own, targets: [...own.targets, ...twins.map((to) => ({ ...to, device: to.device + COPIED }))] };
+  });
+  return {
+    devices: devices.toSpliced(last + 1, 0, ...copies),
+    rack: { ...rack, chains: rack.chains.toSpliced(at + 1, 0, copy), ...(macros && { macros }) },
+  };
+}
+
 export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
   if (isMacroCommand(command)) return applyMacro(own, command);
   const { devices, racks = [] } = own;
@@ -82,6 +110,10 @@ export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
         ...own,
         racks: becomes([...rack.chains, chainOfRack(NEW_CHAIN + rack.chains.length, [], { muted: true })]),
       };
+    case "rack_chain_duplicate": {
+      const copied = twinOf(devices, rack, aimedChain(rack, chain));
+      return { ...own, devices: copied.devices, racks: racks.map((one) => (one.id === aimed ? copied.rack : one)) };
+    }
     case "rack_chain_rename":
     case "rack_chain_set_gain":
     case "rack_chain_set_mute":

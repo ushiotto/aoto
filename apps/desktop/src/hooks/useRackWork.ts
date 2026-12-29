@@ -1,7 +1,15 @@
 import type { RefObject } from "react";
-import type { Action } from "../logic/action";
+import type { Action, ScreenCommand } from "../logic/action";
 import { findHost, type ChainHost } from "../logic/host";
-import { addChain, chainAdded, removeChain, removeRack, renameChain, ungroupRack } from "../logic/rackEdit";
+import {
+  addChain,
+  chainAdded,
+  duplicateChain,
+  removeChain,
+  removeRack,
+  renameChain,
+  ungroupRack,
+} from "../logic/rackEdit";
 import { membersOf, racksOf, spotByLine, type RackLine, type Spot } from "../logic/racks";
 import type { Rack, RackChain, RackChainId } from "../types";
 import { useBound } from "./useBound";
@@ -45,6 +53,8 @@ export interface RackWork {
   confirmChain: (chain: RackChain) => void;
   rename: (chain: RackChain, typed: string) => void;
   add: () => void;
+  /** チェーンを複製する。できたものを開き、フォーカスを置く。 */
+  duplicate: (chain: RackChain) => void;
   ungroup: () => void;
   macros: MacroWork;
 }
@@ -67,6 +77,19 @@ export function useRackWork(
     const next = rack.chains[at + 1] ?? rack.chains[at - 1];
     inside.land(next === undefined ? null : row(next.id));
     run(removeChain(host, rack, chain));
+  };
+  /** チェーンを 1 本増やす。増えたものを開いて、フォーカスを置く。 */
+  const grow = (command: ScreenCommand) => {
+    run({
+      alone: command,
+      passed: ({ project }) => {
+        const now = findHost(project, host.id);
+        const added = chainAdded(rack, now && racksOf(now).find(({ id }) => id === rack.id));
+        if (added === null) return;
+        show(added);
+        inside.land(row(added));
+      },
+    });
   };
   return {
     root: inside.root,
@@ -104,16 +127,10 @@ export function useRackWork(
       if (command) run(command);
     },
     add: () => {
-      run({
-        alone: addChain(host, rack),
-        passed: ({ project }) => {
-          const now = findHost(project, host.id);
-          const added = chainAdded(rack, now && racksOf(now).find(({ id }) => id === rack.id));
-          if (added === null) return;
-          show(added);
-          inside.land(row(added));
-        },
-      });
+      grow(addChain(host, rack));
+    },
+    duplicate: (chain) => {
+      grow(duplicateChain(host, rack, chain));
     },
     ungroup: () => {
       // ほどくと、中のデバイスの行は作り直されるので、通ってから置く。
