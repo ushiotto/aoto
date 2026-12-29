@@ -202,6 +202,12 @@ export function requestToCli(request: Request): string {
       return liveLine("monitor-listen", [String(request.listening)], optionWords(request), turnWords(request.turn));
     case "record_stop":
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
+    case "song_record_start":
+      return liveLine("song-record-start", [], optionWords(request));
+    case "song_record_stop":
+      return liveLine("song-record-stop", [], optionWords(request));
+    case "song_record_cancel":
+      return liveLine("song-record-cancel", [], optionWords(request));
     case "take_status":
       return liveLine("take-status", [request.take]);
     case "job_status":

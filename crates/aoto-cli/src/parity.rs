@@ -306,6 +306,13 @@ fn arguments(request: &Request) -> Vec<String> {
             let line = std::iter::once("record-stop").chain(take.as_deref());
             with(expected, &None, line.map(str::to_owned).collect())
         }
+        Request::SongRecordStart { expected } => {
+            with(expected, &None, words(&["song-record-start"]))
+        }
+        Request::SongRecordStop { expected } => with(expected, &None, words(&["song-record-stop"])),
+        Request::SongRecordCancel { expected } => {
+            with(expected, &None, words(&["song-record-cancel"]))
+        }
         Request::PresetList => words(&["preset-list"]),
         Request::SoundFolders => words(&["sound-folders"]),
         Request::SoundFolderAdd { path, expected } => {
@@ -1679,6 +1686,9 @@ impl Side {
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
@@ -2325,6 +2335,9 @@ impl Rig {
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
@@ -2377,6 +2390,9 @@ fn variant(request: &Request) -> String {
         Request::JobCancel { .. } => "job-cancel".to_owned(),
         Request::RecordStart { .. } => "record-start".to_owned(),
         Request::RecordStop { .. } => "record-stop".to_owned(),
+        Request::SongRecordStart { .. } => "song-record-start".to_owned(),
+        Request::SongRecordStop { .. } => "song-record-stop".to_owned(),
+        Request::SongRecordCancel { .. } => "song-record-cancel".to_owned(),
         Request::TakeStatus { .. } => "take-status".to_owned(),
         Request::TakeList => "take-list".to_owned(),
         Request::TakeRecover { .. } => "take-recover".to_owned(),
@@ -4198,6 +4214,25 @@ fn table() -> Vec<(Request, bool)> {
         (quit(false), false),
         // 録音とテイク。このアプリに入力はないので、録音は断られ、テイクもない (通る録音は、デスクトップのテスト)。
         (record_start(1, 1), false),
+        // 音を鳴らしていないこのアプリでは、演奏も録れない (通るのは、デスクトップのテスト)。
+        (
+            Request::SongRecordStart {
+                expected: Expected::NOTHING,
+            },
+            false,
+        ),
+        (
+            Request::SongRecordStop {
+                expected: Expected::NOTHING,
+            },
+            false,
+        ),
+        (
+            Request::SongRecordCancel {
+                expected: Expected::NOTHING,
+            },
+            false,
+        ),
         (record_stop(None), false),
         (record_stop(Some("0123456789abcdef.1")), false),
         (Request::TakeList, true),
@@ -4584,6 +4619,9 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
         | Request::RecordStop { expected: slot, .. }
+        | Request::SongRecordStart { expected: slot }
+        | Request::SongRecordStop { expected: slot }
+        | Request::SongRecordCancel { expected: slot }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }

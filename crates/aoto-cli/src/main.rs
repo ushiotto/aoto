@@ -141,6 +141,19 @@ enum TakeAction {
         /// 終える録音のテイクの名前 (record-start が返す "recording" の "take")。書かなければ、いま進んでいる録音
         take: Option<String>,
     },
+    /// (--live のみ) 演奏を曲に録り始める: 起動・停止・フォローアクションで替わっていくものを、鳴ったとおりに曲 (SONG) の配置にする。
+    /// 曲は動かさない: 止まっていれば、動き出したところから録る (`aoto --live transport-start` や clip-launch)。動いていれば、いまから。
+    /// 起動してあるものは途中から入り、曲を鳴らし続けたトラックには触らない。入力の録音 (record-start) とは、同時にできない。
+    /// いまの様子は show の `"song_recording"`
+    SongRecordStart,
+    /// (--live のみ) 演奏を録るのを、いま終えて、曲に並べる (Undo 1 回で戻る)。結果は `"song_recorded"`: 置いた数 (placed)、置けなかった数
+    /// (`left_out`)、範囲 (from と to の拍)、終わった理由 (end)。演奏した範囲にあった配置は切られ、止めていたところは空く。ループしていたら、最後の周が残る。
+    /// トラックは起動したもののままなので、曲を聞くには arrange-return。
+    /// 曲を止める・位置を動かす・出力のデバイスがいなくなると、頼まなくても、そこまでが並ぶ。並ぶまでは、保存していない変更があるのと同じ
+    /// (new と open は一緒に捨て、quit は --discard なしでは断る)
+    SongRecordStop,
+    /// (--live のみ) 録っている演奏を捨てる。曲は変わらない
+    SongRecordCancel,
     /// (--live のみ) 録音 1 つの、いまを表示する (状態は変えない): 進んでいれば "recording"、終わっていれば "take" に結果。
     /// 覚えているのは、最近の 16 個だけ
     TakeStatus {
@@ -754,7 +767,7 @@ enum CliError {
     )]
     PlaybackNeedsLive { name: String },
     #[error(
-        "new / open / save / recover / recovery-discard / record-start / record-stop / take-list / take-recover / take-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
+        "new / open / save / recover / recovery-discard / record-start / record-stop / song-record-start / song-record-stop / song-record-cancel / take-list / take-recover / take-discard / asset-unused / asset-purge / asset-restore / sample-outline / quit act on the running app: add --live \
          (without it, every command already reads and writes --project)"
     )]
     NeedsLive,
@@ -1093,6 +1106,9 @@ impl TakeAction {
                 take: take.clone(),
                 expected,
             },
+            TakeAction::SongRecordStart => Request::SongRecordStart { expected },
+            TakeAction::SongRecordStop => Request::SongRecordStop { expected },
+            TakeAction::SongRecordCancel => Request::SongRecordCancel { expected },
             TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
             TakeAction::TakeList => Request::TakeList,
             TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {
@@ -1569,6 +1585,9 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::MonitorListen { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        | Request::SongRecordStart { .. }
+        | Request::SongRecordStop { .. }
+        | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }

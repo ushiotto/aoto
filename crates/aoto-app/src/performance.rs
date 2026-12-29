@@ -39,7 +39,7 @@ struct Sounding {
 }
 
 /// 録っている演奏。印を順に聞く。
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Performance {
     began: Option<Beats>,
     ended: Option<(Beats, TakeEnd)>,
@@ -118,6 +118,13 @@ impl Performance {
                 self.ended = Some((mark.beat, why));
             }
         }
+    }
+
+    /// 並べるクリップの数。
+    #[must_use]
+    pub fn clips(&self) -> usize {
+        let all = self.laid.values().flatten();
+        all.filter(|own| own.what != Laid::Rest).count()
     }
 
     /// 録り始めた拍。

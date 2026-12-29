@@ -13,7 +13,7 @@ use crate::history::check_clip_asset;
 use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::project::{Clip, Project, Track};
-use crate::song::{clear, in_beats, Laid, Placement, MIN_PLACEMENT};
+use crate::song::{clear, in_beats, Laid, Placement, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
 use crate::time::Beats;
 use crate::{ClipId, TrackId};
 
@@ -63,6 +63,48 @@ pub struct Laying {
 }
 
 impl Project {
+    /// `performed` を並べた結果。文書は変えない。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::perform`](crate::Session::perform) が、並べる前に断るとき。
+    pub fn would_lay(&self, performed: &[Performed]) -> Result<Laying, CommandError> {
+        let mut ids = IdAllocator::after(self.max_id());
+        self.performed(performed, &mut ids)
+            .map(|(_, laying)| laying)
+    }
+
+    /// `performed` を並べても、あと少し演奏しても、曲の上限に収まるか。多めに数える: 下にある配置は、切れ目ごとに 1 つ増え、
+    /// どれも、そのトラックでいちばん大きなものとする。
+    #[must_use]
+    pub fn has_room_to_perform(&self, performed: &[Performed]) -> bool {
+        let (mut placements, mut parts) = (self.placements(), self.parts());
+        for Performed { track, stretches } in performed {
+            let Some(own) = self.tracks.iter().find(|own| own.id == *track) else {
+                continue;
+            };
+            let largest = |all: &mut dyn Iterator<Item = &Clip>| all.map(Clip::parts).max();
+            let under = largest(&mut own.song.iter().map(|own| &own.clip)).unwrap_or(0);
+            let apart = stretches.windows(2).filter(|pair| match pair {
+                [before, after] => before.end < after.start,
+                _ => false,
+            });
+            let cuts = apart.count() + 1;
+            placements += cuts;
+            parts += cuts * under;
+            for clip in stretches.iter().filter_map(|own| own.clip.as_ref()) {
+                placements += 1;
+                parts += self
+                    .played_clip(own, clip)
+                    .map_or(0, |(own, _)| own.parts());
+            }
+            // いま鳴っているものは、まだ `performed` にない。
+            placements += 1;
+            parts += largest(&mut own.clips.iter().flatten()).unwrap_or(0);
+        }
+        placements <= MAX_PLACEMENTS && parts <= MAX_PARTS
+    }
+
     /// `performed` を並べる変更と、その結果。
     pub(crate) fn performed(
         &self,

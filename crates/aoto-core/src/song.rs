@@ -542,7 +542,7 @@ impl Clip {
     }
 
     /// クリップの中身の数 ([`MAX_PARTS`])。
-    fn parts(&self) -> usize {
+    pub(crate) fn parts(&self) -> usize {
         let points = self.envelopes.iter().map(|own| own.points.len());
         let warp = self.audio().and_then(|audio| audio.warp.as_ref());
         self.notes().len() + points.sum::<usize>() + warp.map_or(0, |warp| warp.markers.len())

@@ -28,10 +28,10 @@ use aoto_ipc::{
     PresetReport, PresetSeen, PresetState, Preview, PreviewChange, PreviewMeter, PreviewSettings,
     PreviewSound, PreviewState, Protection, QuarantinedAssets, RateChoice, RecordState, Recording,
     Recoverable, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SlotRef,
-    SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex,
-    SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen,
-    SoundShape, SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake,
-    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    SongRecorded, SongRecording, SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder,
+    SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery,
+    SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport, StemSilence, StemsReport,
+    StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 const FINGERPRINT: &str = "tests/protocol.fingerprint";
@@ -375,6 +375,23 @@ fn asset_answer(full: bool) -> AssetAnswer {
     };
     let (recording, take, takes) = recordings();
     AssetAnswer {
+        song_recording: full.then_some(SongRecording {
+            began: Some(0.0),
+            clips: 0,
+        }),
+        song_recorded: full.then(|| {
+            Box::new(SongRecorded {
+                document: DocumentId::named(b""),
+                end: TakeEnd::SongFull,
+                from: Some(0.0),
+                to: Some(0.0),
+                placed: 0,
+                from_copies: 0,
+                left_out: 0,
+                changed: false,
+                problem: Some(String::new()),
+            })
+        }),
         recording: full.then_some(recording),
         take: full.then(|| Box::new(take)),
         takes: full.then(|| Box::new(takes)),
@@ -931,6 +948,9 @@ fn samples() -> Vec<String> {
             take: Some("0123456789abcdef.1".to_owned()),
             expected,
         },
+        Request::SongRecordStart { expected },
+        Request::SongRecordStop { expected },
+        Request::SongRecordCancel { expected },
         Request::TakeStatus {
             take: String::new(),
         },

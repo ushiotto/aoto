@@ -306,6 +306,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
         audio: None,
+        song_recording: None,
+        song_recorded: None,
         recording: None,
         take: None,
         takes: None,

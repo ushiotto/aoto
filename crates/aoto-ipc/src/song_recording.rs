@@ -1,0 +1,49 @@
+//! 演奏を曲に録っていることと、その結果。
+
+use aoto_core::{Beats, TakeEnd};
+use serde::{Deserialize, Serialize};
+
+use crate::DocumentId;
+
+/// 演奏を曲に録っている。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SongRecording {
+    /// 録り始めた拍。曲が動き出すのを待っているあいだは、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub began: Option<f64>,
+    /// いま終えたら曲に並ぶ、クリップの数 (鳴り続けているものは、まだ入らない)。
+    pub clips: usize,
+}
+
+/// 演奏を曲に録った結果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SongRecorded {
+    /// 録った文書。
+    pub document: DocumentId,
+    /// 終わった理由。
+    pub end: TakeEnd,
+    /// 録り始めた拍と、終えた拍。始まらないまま終わったら、どちらも null。
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    /// 曲に置いた配置の数。0 なら、起動も停止もしなかった (止めただけなら、曲のその範囲が空いて、0)。
+    pub placed: usize,
+    /// そのうち、録っているあいだにスロットから消えたクリップを、鳴ったときの写しから置いた数。
+    pub from_copies: usize,
+    /// 置けなかった数: 1/16 拍より短い、トラックか音がもうない。
+    pub left_out: usize,
+    /// 曲が変わったか。変わっていれば、Undo 1 回で戻る。
+    pub changed: bool,
+    /// 曲に置けなかった理由。何も変わっていない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
+}
+
+/// 拍を、JSON の数に。
+#[must_use]
+pub fn beats(at: Option<Beats>) -> Option<f64> {
+    at.map(Beats::to_f64)
+}

@@ -221,6 +221,9 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "preset_delete":
     case "library_set":
     case "bounce":
+    case "song_record_start":
+    case "song_record_stop":
+    case "song_record_cancel":
       return null;
     default:
       return aim satisfies never;

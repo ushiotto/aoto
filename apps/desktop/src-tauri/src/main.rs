@@ -214,6 +214,13 @@ impl AppState {
         (app.number(written), app.writing_refused())
     }
 
+    /// 曲に録っている演奏の印を読む ([`App::tend_performance`])。返すのは、終わって曲に並べたときの、画面に知らせるもの。
+    fn tend_performance(&self) -> Option<(Numbered, Request)> {
+        let mut app = self.app();
+        let told = app.tend_performance();
+        app.number(told.into_iter().collect()).pop()
+    }
+
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
     /// 画面に知らせる位置を返す (変更 1 つにつき 1 度)。
     fn tick_audio(&self) -> Option<PlayheadChange> {
@@ -564,6 +571,9 @@ fn keep_ticking(handle: tauri::AppHandle) {
             }
             for told in handle.state::<AppState>().tend_lanes(began.elapsed()) {
                 jobs::tell(&handle, told);
+            }
+            if let Some((view, request)) = handle.state::<AppState>().tend_performance() {
+                notify_window(&handle, view, request);
             }
             let (written, refused) = handle.state::<AppState>().tend_writing();
             for (view, request) in written {

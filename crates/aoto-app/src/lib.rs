@@ -136,6 +136,7 @@ mod recording;
 mod recovery;
 mod samples;
 mod searches;
+mod song_recording;
 mod sounds;
 mod stems;
 pub mod surface;
@@ -298,6 +299,8 @@ pub enum Error {
     NotArmed { track: TrackRef },
     #[error("a recording is already under way (take {take}): stop it first (`aoto --live record-stop`). Nothing was changed")]
     AlreadyRecording { take: String },
+    #[error("a performance is being recorded into the song: stop it first (`aoto --live song-record-stop`). Nothing was changed")]
+    AlreadyRecordingTheSong,
     #[error("nothing is being recorded")]
     NotRecording,
     /// 終えるよう頼まれた録音は、もう終わっていて、別の録音が進んでいる。
@@ -661,6 +664,8 @@ pub struct App {
     library: Library,
     /// 進んでいる録音と、終わった録音の結果。
     recordings: Recordings,
+    /// 演奏を曲に録っていること。
+    performing: song_recording::Performing,
     /// 利用者のライブラリ (プリセット) がどこにあるか。渡されていなければ、使わない理由。
     home: Result<LibraryHome, String>,
     /// 音のフォルダの設定と索引がどこにあるか。渡されていなければ、使わない理由。
@@ -939,6 +944,7 @@ impl App {
             recovery_area: None,
             library: Library::new(),
             recordings: Recordings::new(),
+            performing: song_recording::Performing::default(),
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),
@@ -1062,6 +1068,7 @@ impl App {
     /// 待たない (録音も仕事も、終わりはいつもどおり届く)。何度呼んでもよい。終えられなかったら [`App::resume`]。
     pub fn leave(&mut self) {
         self.end_writing();
+        let _ = self.stop_performance(TakeEnd::Quit);
         self.flush();
         self.quitting = true;
         self.sound.hush();
@@ -1204,6 +1211,8 @@ impl App {
             bounced: None,
             started: None,
             result_of: None,
+            song_recording: self.performing.shown(),
+            song_recorded: self.performing.last().cloned().map(Box::new),
             recording: self.recordings.shown(),
             take: self.recordings.newest().cloned().map(Box::new),
             takes: None,
@@ -1944,6 +1953,9 @@ impl App {
             let take = live.take.clone();
             return Err(Error::AlreadyRecording { take });
         }
+        if self.performing.is_live() {
+            return Err(Error::AlreadyRecordingTheSong);
+        }
         let project = self.document.session().project();
         let slot = project.empty_audio_slot(track, scene)?;
         let target = project.tracks.iter().find(|it| it.id == slot.0);
@@ -2494,6 +2506,7 @@ impl App {
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
+        let dropped = self.drop_lost_performance();
         self.stop_if_overtaken();
         let settled = self.follow_recording();
         self.load_samples();
@@ -2505,9 +2518,15 @@ impl App {
         let take = take.cloned();
         done.map(|view| View {
             // 録り終えたものの行き先が決まったら、この答えにも出す。
+            song_recording: self.performing.shown(),
+            song_recorded: self.performing.last().cloned().map(Box::new),
             recording: self.recordings.shown(),
             take: take.map(Box::new),
-            ..if settled { self.after(view) } else { view }
+            ..if settled || dropped {
+                self.after(view)
+            } else {
+                view
+            }
         })
         .map(|view| View {
             // やめたことは、やめさせた依頼の答えにも出る。
@@ -2555,6 +2574,9 @@ impl App {
     fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
         if self.quitting && request.class() != RequestClass::Read {
             return Err(Error::Quitting);
+        }
+        if request.class() != RequestClass::Read {
+            self.listen_to_performance();
         }
         let heard = self.before_request(request);
         let mut audio = None;
@@ -2866,6 +2888,18 @@ impl App {
             Request::RecordStop { take, expected } => {
                 self.document.expect(*expected)?;
                 self.stop_recording(take.as_deref())?;
+            }
+            Request::SongRecordStart { expected } => {
+                self.document.expect(*expected)?;
+                self.start_performance()?;
+            }
+            Request::SongRecordStop { expected } => {
+                self.document.expect(*expected)?;
+                self.stop_performance(TakeEnd::Asked)?;
+            }
+            Request::SongRecordCancel { expected } => {
+                self.document.expect(*expected)?;
+                self.cancel_performance()?;
             }
             Request::TakeStatus { take } => {
                 if !self.recordings.is_live(take) && self.recordings.result(take).is_none() {
@@ -3247,6 +3281,10 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        // 並べたときは、自分で渡す。
+        | Request::SongRecordStart { .. }
+        | Request::SongRecordStop { .. }
+        | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeDiscard { .. }
@@ -3483,7 +3521,10 @@ fn failure(error: &Error) -> Failure {
         Failure::NoSuchJob { message }
     } else if matches!(error, Error::NotArmed { .. }) {
         Failure::NotArmed { message }
-    } else if matches!(error, Error::AlreadyRecording { .. }) {
+    } else if matches!(
+        error,
+        Error::AlreadyRecording { .. } | Error::AlreadyRecordingTheSong
+    ) {
         Failure::AlreadyRecording { message }
     } else if matches!(error, Error::NotRecording | Error::OtherRecording { .. }) {
         Failure::NotRecording { message }

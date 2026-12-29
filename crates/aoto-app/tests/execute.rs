@@ -494,6 +494,9 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        | Request::SongRecordStart { .. }
+        | Request::SongRecordStop { .. }
+        | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
@@ -589,6 +592,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
+        | Request::SongRecordStart { expected }
+        | Request::SongRecordStop { expected }
+        | Request::SongRecordCancel { expected }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }
@@ -653,6 +659,9 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
         | Request::RecordStop { expected: slot, .. }
+        | Request::SongRecordStart { expected: slot }
+        | Request::SongRecordStop { expected: slot }
+        | Request::SongRecordCancel { expected: slot }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }
@@ -1745,7 +1754,7 @@ proptest! {
                 | Request::Meters
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. }
-                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
+                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
@@ -1834,6 +1843,9 @@ proptest! {
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
                 | Request::RecordStop { .. }
+                | Request::SongRecordStart { .. }
+                | Request::SongRecordStop { .. }
+                | Request::SongRecordCancel { .. }
                 | Request::TakeStatus { .. }
                 | Request::TakeRecover { .. }
                 | Request::TakeDiscard { .. } => {
@@ -2357,6 +2369,9 @@ impl Workspace {
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
