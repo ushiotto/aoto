@@ -98,6 +98,11 @@ export const RECORDING_SHOTS: Shot[] = [
     ...performed("perform_waiting"),
   },
   {
+    name: "perform-punch",
+    shows: "パンチを入れて演奏を録っている。範囲に着く前から、どこが録られるかを言う",
+    ...performed("perform_punch"),
+  },
+  {
     name: "perform-live",
     shows: "演奏を曲に録っている: ループの 2 周め。起動したクリップは枠、止めたトラックは斜線、下の配置は隠れる",
     ...performed("perform_live"),

@@ -1,8 +1,10 @@
 import { useClipsSoFar, type PerformedFeed } from "../hooks/usePerformed";
+import { usePlayhead } from "../hooks/usePlayhead";
 import type { Performing } from "../hooks/usePerforming";
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
-import { isUndoable, performedText, progressText } from "../logic/performing";
+import { isUndoable, performedText } from "../logic/performing";
+import { progressText } from "../logic/performProgress";
 import { returnAll } from "../logic/songSource";
 import type { SongRecording, View } from "../types";
 import { OpButton } from "./OpButton";
@@ -24,11 +26,13 @@ export function PerformanceBar(props: Props) {
 
 function Progress({ live, view, performing, performed }: Props & { live: SongRecording }) {
   const clips = useClipsSoFar(performed, view);
+  const signature = view.project.transport.time_signature;
+  const said = usePlayhead(view, ({ beats }) => progressText(live, clips, signature, beats));
   return (
     <section className="recording-bar live" aria-label="演奏の録音">
       <output className="recording-said">
         <span className="recording-title">曲に録る</span>
-        <span className="recording-notes">{progressText(live, clips, view.project.transport.time_signature)}</span>
+        <span className="recording-notes">{said}</span>
       </output>
       {live.began !== undefined && (
         <OpButton

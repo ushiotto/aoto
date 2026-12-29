@@ -11,14 +11,12 @@ import {
   layFirst,
   performedText,
   performRequest,
-  progressText,
   resultName,
   whyNotPerforming,
 } from "./performing";
 
 const { document } = view();
 const LIVE = { turn: 3, began: 0, clips: 0, knobs: 0 };
-const FOUR = { numerator: 4, denominator: 4 };
 const recorded = (change: Partial<SongRecorded> = {}): SongRecorded => ({
   turn: 3,
   document,
@@ -48,12 +46,6 @@ test("a start names the document, an end also the performance that was seen", ()
 test("the button says why it cannot start while the input is recorded", () => {
   expect(whyNotPerforming(view())).toBeNull();
   expect(whyNotPerforming(view({ recording: recording() }))).toContain("先に録音を終えて");
-});
-
-test("the progress says what it waits for, then where it began and how many clips", () => {
-  expect(progressText({ turn: 1, clips: 0, knobs: 0 }, 0, FOUR)).toBe("再生すると録りはじめます");
-  expect(progressText({ ...LIVE, began: 16 }, 3, FOUR)).toBe("小節 5 から · 3 個");
-  expect(progressText({ ...LIVE, knobs: 2 }, 8, FOUR)).toBe("小節 1 から · 8 個 · つまみ 2 つ");
 });
 
 test("a result says what was laid, where it began and ended, and nothing more when all went well", () => {
@@ -86,6 +78,17 @@ test("an end that was not asked for, copies and what was left out are told", () 
 test("stopping the song is an ordinary end; one that nobody asked for draws attention", () => {
   const looks = (["transport_stopped", "moved", "output_lost", "crowded"] as const).map((end) => told({ end })?.look);
   expect(looks).toEqual(["done", "troubled", "troubled", "troubled"]);
+});
+
+test("the end of the punch range is what was asked for, also when a knob goes back outside it", () => {
+  const left = { track: "master", target: { type: "track_mix", param: "volume_db" }, message: "" } as const;
+  const text = told({ end: "punched_out", knobs: 1, knobs_left_out: [{ ...left, reason: "outside_punch" }] });
+  expect(text?.look).toBe("done");
+  expect(text?.detail).toContain("パンチの範囲が終わったので、そこまでを録りました");
+  expect(text?.detail).toMatch(/「Master · 音量」は、パンチの範囲の外では、触る前の値のまま/u);
+  const empty = told({ end: "punched_out", placed: 0, changed: false });
+  expect(empty).toMatchObject({ title: "曲は変わっていません", look: "troubled" });
+  expect(empty?.detail).toContain("パンチの範囲の中では、何も演奏していません");
 });
 
 test("a performance that is not in the song says so, with the reason", () => {

@@ -159,6 +159,25 @@ fn waiting() -> Value {
     own.script(&view)
 }
 
+/// 5 小節めから 8 小節めまでのパンチ。曲は 3 小節めにいて、起動したクリップが、もう鳴っている。
+fn punched() -> Value {
+    let mut own = Studio::new("perform-punch");
+    own.edit(Command::PunchSet {
+        start: 16.0.into(),
+        end: 32.0.into(),
+    });
+    own.edit(Command::PunchSetEnabled { enabled: true });
+    own.start();
+    own.mark(8.0, Marked::Began);
+    own.plays(8.0, 1, Some(3));
+    own.edit(Command::TransportSeek {
+        position: SongPosition::Beats(10.0),
+    });
+    assert!(own.app.tend_performance().is_some(), "録り始めた");
+    let view = own.app.view();
+    own.script(&view)
+}
+
 fn live() -> Value {
     let mut own = Studio::new("perform-live");
     own.perform();
@@ -233,6 +252,7 @@ fn failed() -> Value {
 pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     vec![
         ("perform_waiting", waiting()),
+        ("perform_punch", punched()),
         ("perform_live", live()),
         ("perform_laid", ended()),
         ("perform_knobs", knobs()),

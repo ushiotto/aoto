@@ -149,6 +149,10 @@ enum TakeAction {
     /// 手で動かした値 (画面・割り当てた MIDI のつまみ・マクロ・`--live device-set-param` など) も、鳴ったとおりに、曲の時間の線 (envelope-set の SONG) になる。
     /// 書くことにしてあって (envelope-arm true)、起動したクリップが鳴っていれば、曲ではなく、そのクリップの線に書く。両方には書かない。
     ///
+    /// パンチを入れていれば (punch-set-enabled true)、曲に並ぶのは、その範囲の中だけ。外は、配置も線も、前のまま。範囲は、頼んだときのもの。
+    /// 曲がもう範囲に戻らなくなったら、ひとりでに終えて並べる (end は `punched_out`)。頼んだときに、もう過ぎていたら断る。
+    /// 線がなかった値は、範囲の外では、触る前の値のまま (`knobs_left_out` の `outside_punch`)。
+    ///
     /// 入力の録音 (record-start) とは、同時にできない。
     /// いまの様子は show の `"song_recording"`
     SongRecordStart,

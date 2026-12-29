@@ -149,7 +149,7 @@
 | バウンスの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
-| 起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-start` |
+| 起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ。パンチを入れていれば、その範囲だけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-start` |
 | 演奏を録り終えて、曲に並べる (まだ動き出していなければ、何も並べない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-stop` |
 | 録っている演奏を捨てる (曲は変わらない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-cancel` |
 | 録る前の入力の音を、トラックで聞くかを選ぶ | — | Tab で欄へ移り、上下の矢印 | `aoto --live track-set-monitor` |
