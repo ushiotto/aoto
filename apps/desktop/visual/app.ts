@@ -101,15 +101,28 @@ export async function showMarker(page: Page, marker: number) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
+/** `at` を掴み、離さずに `by` だけ動かす (px)。 */
+async function grabAndMove(page: Page, [x, y]: readonly [number, number], by: { x: number; y: number }) {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
+}
+
 /** 選んだワープのマーカーを掴み、`px` だけ右へ運ぶ。離さないので、何も送らない。 */
 export async function dragMarker(page: Page, px: number) {
   const box = await page.locator(".marker.chosen").boundingBox();
   if (box === null) throw new Error("選んだマーカーがありません");
-  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + px, y);
+  await grabAndMove(page, [box.x + box.width / 2, box.y + box.height / 2], { x: px, y: 0 });
   await expect(page.locator(".marker-strip.dragging")).toHaveCount(1);
+  expect(await takeReceived(page)).toEqual([]);
+}
+
+/** 曲の目盛りの `from` を掴み、`to` まで引く (幅の割合)。離さないので、何も送らない。 */
+export async function pullLoop(page: Page, { from, to }: { from: number; to: number }) {
+  const box = await page.locator(".song-ruler").boundingBox();
+  if (box === null) throw new Error("曲の目盛りがありません");
+  await grabAndMove(page, [box.x + box.width * from, box.y + box.height / 2], { x: box.width * (to - from), y: 0 });
+  await expect(page.locator(".song-ruler.pulling")).toHaveCount(1);
   expect(await takeReceived(page)).toEqual([]);
 }
 
@@ -173,10 +186,7 @@ export async function pressAll(page: Page, presses: readonly Press[]): Promise<v
 async function pullNote(page: Page, by: { x: number; y: number }): Promise<void> {
   const note = await page.locator(".note").first().boundingBox();
   if (note === null) throw new Error("ノートが画面に出ていません");
-  const [x, y] = [note.x + 3, note.y + note.height / 2];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
+  await grabAndMove(page, [note.x + 3, note.y + note.height / 2], by);
 }
 
 export async function actOnNotes(page: Page, { all, frame, pull, copy, louder, higher }: NoteAct): Promise<void> {
@@ -211,10 +221,7 @@ export async function actOnNotes(page: Page, { all, frame, pull, copy, louder, h
     await first.scrollIntoViewIfNeeded();
     const bar = await first.boundingBox();
     if (bar === null) throw new Error("強さの棒が画面に出ていません");
-    const [x, y] = [bar.x + 2, bar.y + 1];
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x, y - louder, { steps: 2 });
+    await grabAndMove(page, [bar.x + 2, bar.y + 1], { x: 0, y: -louder });
     await expect(page.locator(".velocity.dragging").nth(1)).toBeVisible();
   }
   if (higher) await page.getByRole("button", { name: "表示を 1 オクターブ上げる" }).click();

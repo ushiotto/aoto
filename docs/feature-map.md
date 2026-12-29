@@ -195,13 +195,6 @@
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `終わりも` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `そろえる` | クリック | `notes_quantize` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を縮小` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
@@ -264,6 +257,20 @@
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_clear_target` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を縮小` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | クリック | `transport_seek` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | ドラッグ | `loop_set` |
+| (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
+| (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
+| (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | `arrange_return` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |

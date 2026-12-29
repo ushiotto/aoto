@@ -1,5 +1,6 @@
 // 曲の画面の、見ている範囲 (拍) と、上の目盛り。範囲は画面だけのもの: プロジェクトにも Undo にも CLI にも入らない。DOM に依存しない。
-import type { Project, TimeSignature, Track } from "../types";
+import { lacksSongs } from "./songContent";
+import type { Project, TimeSignature, Track, View } from "../types";
 import { shareAt, type Sight } from "./window";
 
 /** いちばん拡大したときの、1 拍の幅 (px)。 */
@@ -17,6 +18,10 @@ export const songTracks = ({ tracks }: Project): { track: Track; number: number 
   tracks
     .map((track, at) => ({ track, number: at + 1 }))
     .filter(({ track: { role } }) => role === "track" || role === "audio");
+
+/** どのトラックにも配置が無いか。まだ届いていない曲があるうちは、言わない。 */
+export const isSongEmpty = (view: View): boolean =>
+  !lacksSongs(view) && songTracks(view.project).every(({ track }) => track.song === undefined);
 
 /** 1 小節の長さ (拍)。 */
 export const barOf = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;

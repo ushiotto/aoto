@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CLOSEST_BEAT, sightIn } from "../logic/songSight";
 import { isSeen, placed, slid, wheelTurn, widthOf, zoomed, type Sight } from "../logic/window";
-import { useKeyTarget } from "./useKeyTarget";
 import { useZoomGestures } from "./useZoomGestures";
 
 /** まだ測れていないあいだの、幅 (px)。 */
@@ -9,6 +8,8 @@ const ROOM = 800;
 
 export interface SongHand {
   seen: Sight;
+  /** 曲の終わり (拍)。見ている範囲は、これより先へは行かない。 */
+  end: number;
   /** 見えている範囲の幅 (px)。 */
   width: number;
   /** 行の並ぶ、スクロールする要素と、範囲と同じ幅の要素 (目盛り)。 */
@@ -19,7 +20,6 @@ export interface SongHand {
   whole: () => void;
   /** 拍 `beat` が見えるように動かす。もう見えていれば、そのまま。 */
   reveal: (beat: number) => void;
-  target: ReturnType<typeof useKeyTarget>;
 }
 
 /** 曲の見ている範囲 (拍)。動かしていなければ null: 曲が長くなっても、全体を見せる。 */
@@ -79,6 +79,7 @@ export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObje
   };
   return {
     seen: sightIn(held, end),
+    end,
     width,
     stage,
     lane,
@@ -88,6 +89,5 @@ export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObje
     reveal: (beat) => {
       change((seen) => (isSeen(seen, beat) ? seen : placed(beat - widthOf(seen) / 2, widthOf(seen), end)));
     },
-    target: useKeyTarget({ zoom_in: zoomIn, zoom_out: zoomOut, zoom_whole: whole }),
   };
 }

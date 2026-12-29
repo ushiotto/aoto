@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { moves, positionAt, still, type Anchor, type Moment } from "../logic/playhead";
 import type { Playhead, View } from "../types";
 
@@ -41,4 +41,19 @@ export function usePlayhead(view: View, show: (moment: Moment) => string): strin
   return moving && drawn?.playhead === playhead
     ? drawn.text
     : show(still(playhead, view.runtime.transport.playing && playhead.count_in_left !== undefined));
+}
+
+/** 押したときの再生位置を答える関数。動いているあいだも、描き直さない。 */
+export function usePlaceNow({ playhead, project, runtime }: View): () => Pick<Moment, "beats"> & { rolling: boolean } {
+  const anchor = useRef<Anchor | null>(null);
+  const { tempo } = project;
+  const { loop } = project.transport;
+  useEffect(() => {
+    anchor.current = { playhead, receivedMs: performance.now(), tempo, loop };
+  }, [playhead, tempo, loop]);
+  const moving = runtime.transport.playing && moves(playhead);
+  return () => {
+    const { beats } = moving && anchor.current ? positionAt(anchor.current, performance.now()) : still(playhead, false);
+    return { beats, rolling: moving };
+  };
 }

@@ -42,7 +42,7 @@ const LIBRARY = ".library-folder";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
 
-/** 曲の画面 (visual/mapPanels.ts が調べる)。 */
+/** 曲の画面 (visual/mapSong.ts が調べる)。 */
 export const SONG = "main.song";
 
 /** その部品にできる操作。 */
