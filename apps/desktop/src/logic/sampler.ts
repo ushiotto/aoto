@@ -1,5 +1,5 @@
 // サンプラーが鳴らす音声ファイル: どれを選んでいるか、選ぶ・外す Command、一覧の探し方と書き方。DOM に依存しない。
-import type { Asset, AssetId, AssetSource, Device, ParamId, Project, Track } from "../types";
+import type { Asset, AssetId, AssetSource, Device, Pad, ParamId, Project, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
 import type { HostId } from "./slots";
@@ -14,6 +14,12 @@ const sourceIn = (track: Track | undefined): Source | undefined =>
 /** `device` がサンプラーとして鳴るなら、その設定。 */
 export const samplerIn = (device: Device): Source | null =>
   isSourceDevice(device) && device.instrument === "sampler" ? device : null;
+
+/** 音源がドラムのときの断り: パッドは CLI で作れるが、まだ鳴らない。ほかの音源なら null。 */
+export const drumsNote = (device: Device, pads: readonly Pad[] = []): string | null =>
+  isSourceDevice(device) && device.instrument === "drums"
+    ? `ドラムは、まだ鳴りません (パッド ${pads.length} 枚)`
+    : null;
 
 export const assetOf = (project: Project, id: AssetId | null): Asset | null =>
   project.assets?.find((asset) => asset.id === id) ?? null;

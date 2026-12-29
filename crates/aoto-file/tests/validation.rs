@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use aoto_core::{
     ChainPart, Clip, ClipContent, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings,
     Distortion, Filter, Generation, Instrument, LaunchMode, LaunchQuantize, Master, Monitor, Note,
-    ParamId, ParamValue, Project, Range, Scene, Session, Strip, Track, MAX_BPM, MAX_CLIP_BEATS,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    Pad, PadSettings, PadUse, ParamId, ParamValue, Project, Range, SamplerSettings, Scene, Session,
+    Strip, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 use aoto_engine::Engine;
 use aoto_file::MAX_FILE_BYTES;
@@ -58,6 +58,14 @@ fn numbered(project: &Project) -> Project {
         fresh(track);
         for device in track["devices"].as_array_mut().expect("devices") {
             fresh(device);
+        }
+        for pad in track
+            .get_mut("pads")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            fresh(pad);
         }
         for clip in track["clips"].as_array_mut().expect("clips") {
             if clip.is_null() {
@@ -1160,17 +1168,47 @@ fn valid_strip() -> impl Strategy<Value = Strip> {
     )
 }
 
+/// 決まりに合うパッドの表。ノートごとに 1 枚。
+fn valid_pads() -> impl Strategy<Value = Vec<Pad>> {
+    let values: Vec<_> = Pad::params()
+        .map(|param| valid_value(param).prop_map(move |value| (param, value)))
+        .collect();
+    let notes = prop::collection::btree_map(0u8..=127, (values, 1u8..=127), 0..4);
+    notes.prop_map(|notes| {
+        let made = notes.into_iter().map(|(note, (values, low))| {
+            let mut pad = Pad {
+                id: id(),
+                name: String::new(),
+                note,
+                low,
+                high: 127,
+                sample: None,
+                sampler: SamplerSettings::initial(),
+                settings: PadSettings::initial(),
+            };
+            for (param, value) in values {
+                pad.set(param, value).expect("a value in range");
+            }
+            pad
+        });
+        made.collect()
+    })
+}
+
 fn valid_track(scenes: usize) -> impl Strategy<Value = Track> {
     let values: Vec<_> = ParamId::all()
+        .filter(|param| param.descriptor().pads != PadUse::Only)
         .map(|param| valid_value(param).prop_map(move |value| (param, value)))
         .collect();
     (
         values,
         prop::collection::vec(prop::option::weighted(0.7, valid_clip()), scenes),
         valid_strip(),
+        valid_pads(),
     )
-        .prop_map(|(values, clips, strip)| {
+        .prop_map(|(values, clips, strip, pads)| {
             let mut track = Track::new(id(), "track", 0, [id(); 5]);
+            track.pads = pads;
             let kinds = DeviceKind::ALL.into_iter();
             let added = kinds.filter(|kind| !aoto_core::LEGACY_CHAIN.contains(kind));
             let (notes, effects): (Vec<_>, Vec<_>) =

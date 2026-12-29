@@ -47,7 +47,9 @@ fn but_for_revision(text: &str) -> String {
 #[test]
 fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
     let mut checked = 0;
-    for param in ParamId::all() {
+    // ドラムのパッドだけの値は、`pads.rs` の見本と、`format.rs` の性質テストが見る。
+    let of_devices = |param: &ParamId| param.descriptor().pads != aoto_core::PadUse::Only;
+    for param in ParamId::all().filter(of_devices) {
         let mut session = Session::demo();
         if !aoto_core::LEGACY_CHAIN.contains(&param.device()) {
             session
@@ -139,7 +141,7 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
         );
         checked += 1;
     }
-    assert_eq!(checked, ParamId::all().count());
+    assert_eq!(checked, ParamId::all().filter(of_devices).count());
     assert!(checked >= 35);
 }
 

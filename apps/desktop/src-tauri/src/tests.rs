@@ -595,7 +595,7 @@ fn the_device_callback_body_never_allocates_while_equalizers_and_saturators_come
     let (state, mock) = state();
     let send = |command: Command| handle(&state, &dispatch(command)).expect("edit");
     send(Command::SceneLaunch { scene: 3.into() });
-    let (track, device) = (1.into(), 2.into());
+    let (track, device) = (1.into(), aoto_core::DeviceRef::from(2));
     for (kind, param) in [
         (DeviceKind::Eq, ParamId::EqBell1Db),
         (DeviceKind::Saturator, ParamId::SatDriveDb),
@@ -610,7 +610,7 @@ fn the_device_callback_body_never_allocates_while_equalizers_and_saturators_come
                 },
                 Command::DeviceSetParam {
                     track,
-                    device,
+                    device: device.into(),
                     param,
                     value: (6.0 + f32::from(round)).into(),
                 },

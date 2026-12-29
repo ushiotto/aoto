@@ -1,6 +1,6 @@
 // 各 Command の引数を、CLI に渡す順に並べた表。
 import type { ChainPlace, Command } from "../types";
-import { argument } from "./cliWords";
+import { argument, quote } from "./cliWords";
 
 type Fields<T extends Command["type"]> = Exclude<keyof Extract<Command, { type: T }>, "type">;
 
@@ -124,6 +124,12 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   asset_replace: ["asset", "source"],
   track_set_sample: ["track", "asset"],
   track_clear_sample: ["track"],
+  pad_add: ["track", "note", "asset"],
+  pad_remove: ["track", "pad"],
+  pads_clear: ["track"],
+  pad_rename: ["track", "pad", "name"],
+  pad_set_keys: ["track", "pad", "note"],
+  pad_set_sample: ["track", "pad", "asset"],
   time_signature_set: ["numerator", "denominator"],
   loop_set: ["start", "end"],
   loop_set_enabled: ["enabled"],
@@ -154,9 +160,23 @@ const flag = (name: string, value: Parameters<typeof argument>[0]): string[] =>
 export const chainWords = (chain: ChainPlace | undefined): string[] =>
   chain === undefined ? [] : ["--chain", chain === "none" ? chain : `${argument(chain.rack)}.${argument(chain.chain)}`];
 
+/** パッドの強さの範囲と、名前。 */
+function padWords({
+  low = null,
+  high = null,
+  name,
+}: {
+  low?: number | null;
+  high?: number | null;
+  name?: string;
+}): string[] {
+  return [...flag("low", low), ...flag("high", high), ...(name === undefined ? [] : [`--name=${quote(name)}`])];
+}
+
 /** 名前で渡す引数 (`--length=4`)。書かなければ、省いたことになる。 */
 export function flagWords(command: Command): string[] {
   if (command.type === "device_insert" || command.type === "device_move") return chainWords(command.chain);
+  if (command.type === "pad_add" || command.type === "pad_set_keys") return padWords(command);
   if (command.type === "arrange_add") return flag("length", command.length);
   if (command.type === "arrange_move") return flag("to-track", command.to_track);
   if (command.type === "macro_map") return [...flag("from", command.from), ...flag("to", command.to)];

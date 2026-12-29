@@ -9,7 +9,7 @@ import { present } from "./present";
 
 /** ノート `id` を変える・消す `command` を当てたあと。ノートの依頼でなければ null。 */
 export function noteChanged<Own extends Note>(line: readonly Own[], command: Command) {
-  if (!("note" in command) || typeof command.note !== "object") return null;
+  if (!("note" in command && "scene" in command) || typeof command.note !== "object") return null;
   const { id } = command.note;
   if (command.type === "note_remove") return { id, line: line.filter((one) => one.id !== id) };
   const { type: _type, track: _track, scene: _scene, note: _note, ...change } = command;

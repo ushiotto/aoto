@@ -27,6 +27,10 @@ export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
   arpeggiator: "Arpeggiator",
 };
 
+/** `kind` のデバイスが持つパラメータ (表の順)。ドラムのパッドだけが持つものは、入らない。 */
+export const paramsOf = (kind: DeviceKind): readonly ParamDescriptor[] =>
+  PARAMETERS.filter((parameter) => parameter.device === kind && parameter.pads !== "only");
+
 /** 表にある種類のうち、チェーンの `part` に入るもの。 */
 const kindsIn = (part: "notes" | "audio"): readonly DeviceKind[] =>
   Array.from(new Set(PARAMETERS.map((parameter) => parameter.device))).filter((kind) => CHAIN_PARTS[kind] === part);
@@ -93,9 +97,7 @@ const headOf = (row: ParamRow): string => row.choice?.label ?? row.numbers[0]?.l
  */
 export function rowsOf(device: Pick<Device, "kind"> & { instrument?: Instrument }): ParamRow[] {
   const rows: (ParamRow & { numbers: Dial[] })[] = [];
-  for (const parameter of PARAMETERS.filter(
-    (candidate) => candidate.device === device.kind && applies(device, candidate.id),
-  )) {
+  for (const parameter of paramsOf(device.kind).filter(({ id }) => applies(device, id))) {
     const { id, label } = parameter;
     if ("choices" in parameter.range) {
       rows.push({ key: id, choice: parameter, numbers: [] });

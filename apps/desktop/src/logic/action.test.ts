@@ -35,7 +35,12 @@ test("a fixed command is itself, an intent is resolved against the project it is
 test("the screen can only address things by id: a number does not type-check", () => {
   // どの SentCommand も、そのまま Command として送れる。部品が作れる ScreenCommand は、その一部。
   expectTypeOf<SentCommand>().toExtend<Command>();
-  expectTypeOf<SentCommand["type"]>().toEqualTypeOf<Command["type"]>();
+  // 送れないのは、ドラムのパッドの Command だけ (画面に操作ができるまで)。パッドのパラメータも、書けない。
+  type Pads = "pad_add" | "pad_remove" | "pads_clear" | "pad_rename" | "pad_set_keys" | "pad_set_sample";
+  expectTypeOf<SentCommand["type"]>().toEqualTypeOf<Exclude<Command["type"], Pads>>();
+  type OnPad = Omit<Setting<"pad_pan">, "device"> & { device: { pad: { id: number } } };
+  expectTypeOf<OnPad>().toExtend<Command>();
+  expectTypeOf<OnPad>().not.toExtend<SentCommand>();
   expectTypeOf<ScreenCommand>().toExtend<SentCommand>();
   // オーディオクリップの値と、サンプラーの音の中の場所は、どの音の値かを言わないと作れない (src/logic/held.ts)。
   expectTypeOf<Exclude<SentCommand["type"], IntentCommand["type"]>>().toEqualTypeOf<

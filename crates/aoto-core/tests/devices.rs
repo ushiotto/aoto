@@ -12,8 +12,8 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    Catalog, ChainError, ChainPart, Command, CommandError, Device, DeviceKind, DeviceSettings,
-    ParamError, ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
+    Catalog, ChainError, ChainPart, Command, CommandError, Device, DeviceKind, DeviceSettings, Pad,
+    PadUse, ParamError, ParamId, ParamValue, Range, Session, LEGACY_CHAIN, MAX_DEVICES_PER_TRACK,
     MAX_HISTORY_DEVICES,
 };
 
@@ -81,6 +81,11 @@ fn refused(session: &mut Session, command: &Command) -> CommandError {
     error
 }
 
+/// デバイスが持つパラメータ。残りは、ドラムのパッドだけのもの (`tests/pads.rs`)。
+fn of_devices() -> impl Iterator<Item = ParamId> {
+    ParamId::all().filter(|param| param.descriptor().pads != PadUse::Only)
+}
+
 /// 範囲のすぐ外の数 (となりの f32)。
 fn just_outside(min: f32, max: f32) -> [f32; 2] {
     [min.next_down(), max.next_up()]
@@ -97,14 +102,26 @@ fn the_parameter_table_agrees_with_itself() {
         .iter()
         .flat_map(|kind| kind.params().iter().copied())
         .collect();
-    assert_eq!(owned.len(), all.len());
-    assert_eq!(
-        owned
-            .iter()
-            .map(|param| param.name())
-            .collect::<BTreeSet<_>>(),
-        names
-    );
+    // パッドは、自分だけのパラメータと、サンプラーのパラメータを持つ。
+    let pads: BTreeSet<&str> = Pad::params().map(ParamId::name).collect();
+    for param in &all {
+        let use_of = param.descriptor().pads;
+        let on_a_device = owned.contains(param);
+        let on_a_pad = pads.contains(param.name());
+        let expected = match (on_a_device, on_a_pad) {
+            (true, false) => PadUse::Never,
+            (true, true) => PadUse::Both,
+            (false, true) => PadUse::Only,
+            (false, false) => panic!("{param} は、だれも持っていません"),
+        };
+        assert_eq!(use_of, expected, "{param}");
+    }
+    assert_eq!(owned.len(), of_devices().count());
+    assert!(owned
+        .iter()
+        .map(|param| param.name())
+        .collect::<BTreeSet<_>>()
+        .is_subset(&names));
     for kind in DeviceKind::ALL {
         for param in kind.params() {
             assert_eq!(param.device(), kind, "{param}");
@@ -125,7 +142,7 @@ fn the_parameter_table_agrees_with_itself() {
             .unwrap_or_else(|error| panic!("{param} の既定値が範囲の外です: {error}"));
         assert_eq!(
             DeviceSettings::default_of(param.device()).get(param),
-            Some(descriptor.default),
+            (descriptor.pads != PadUse::Only).then_some(descriptor.default),
             "{param}"
         );
         match descriptor.range {
@@ -183,7 +200,7 @@ fn a_new_track_holds_the_devices_in_the_order_the_engine_used_to_apply_them() {
 
 #[test]
 fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changing_anything() {
-    for param in ParamId::all() {
+    for param in of_devices() {
         let (mut session, home) = one_track_with(param.device());
         let descriptor = param.descriptor();
         let allowed = descriptor.allowed();

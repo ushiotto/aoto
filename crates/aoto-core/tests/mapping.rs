@@ -5,8 +5,8 @@
 use aoto_core::strategies::{any_command, any_value, mapping, param_value, routing};
 use aoto_core::{
     control_of, share_of, ChainPart, ChainPlace, Command, CommandError, DeviceKind, HostRef,
-    MacroRef, MapControl, MapSource, MapTargetRef, Mapping, MidiMessage, MixParam, ParamId,
-    ParamValue, Project, Range, Session, MAX_MAPPINGS,
+    Instrument, MacroRef, MapControl, MapSource, MapTargetRef, Mapping, MidiMessage, MixParam,
+    PadUse, ParamId, ParamValue, Project, Range, Session, MAX_MAPPINGS,
 };
 use proptest::prelude::*;
 
@@ -93,7 +93,7 @@ fn seven_bits_reach_both_ends_and_the_exact_middle() {
         .collect();
     assert_eq!(seen.len(), 128);
     seen.dedup();
-    assert_eq!(seen.len(), 4);
+    assert_eq!(seen.len(), Instrument::ALL.len());
 }
 
 proptest! {
@@ -102,7 +102,7 @@ proptest! {
     /// どのパラメータの、どの範囲でも: 値はコマンドが通すもので、範囲から出ず、並びは範囲の向きのまま。
     #[test]
     fn every_value_of_a_mapped_dial_is_one_the_command_accepts(
-        (param, ends) in any_value::<ParamId>().prop_flat_map(|param| {
+        (param, ends) in any_value::<ParamId>().prop_filter("a pad has it", |param| param.descriptor().pads != PadUse::Only).prop_flat_map(|param| {
             (Just(param), (param_value(param), param_value(param)))
         }),
         narrow in any::<bool>(),
@@ -164,6 +164,13 @@ proptest! {
 fn every_parameter_in_the_table_can_be_mapped_and_nothing_else_of_a_device() {
     for param in ParamId::all() {
         let mut session = Session::demo();
+        // パッドだけが持つ値は、デバイスにはない。
+        if param.descriptor().pads == PadUse::Only {
+            let target = format!("device_param/1/1/{param}");
+            let refused = map(&mut session, "1/cc/7", &target).expect_err("refused");
+            assert!(refused.to_string().contains("has no parameter"), "{param}");
+            continue;
+        }
         let kind = param.device();
         let position = if kind.part() == ChainPart::Notes {
             1

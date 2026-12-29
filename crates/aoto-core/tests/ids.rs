@@ -113,8 +113,21 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
     }
     for track in &project.tracks {
         let mut own = serde_json::to_value(track).expect("track");
-        for child in ["id", "clips", "devices", "racks", "lfos", "song"] {
+        for child in ["id", "clips", "devices", "racks", "lfos", "song", "pads"] {
             own.as_object_mut().expect("object").remove(child);
+        }
+        for pad in &track.pads {
+            let mut own = serde_json::to_value(pad).expect("pad");
+            own.as_object_mut().expect("object").remove("id");
+            add(
+                pad.id.get(),
+                Entity {
+                    kind: "pad",
+                    own,
+                    track: Some(track.id.get()),
+                    clip: None,
+                },
+            );
         }
         add(
             track.id.get(),
@@ -216,6 +229,8 @@ fn busy_session() -> Session {
         json!({"type": "macro_add", "track": 1, "rack": 1, "name": null}),
         json!({"type": "macro_map", "track": 1, "macro": {"rack": 1, "macro": 1}, "device": 2, "param": "drive_db",
                "from": null, "to": 12.0}),
+        json!({"type": "pad_add", "track": 1, "note": 38}),
+        json!({"type": "pad_add", "track": 1, "note": 37, "high": 80}),
     ] {
         s.dispatch(&command(c)).expect("build");
     }
@@ -275,7 +290,22 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         json["to_scene"] = by_id(row.id.get());
         replaced += 1;
     }
+    // ドラムのパッド。デバイスの欄に書くとき (パラメータ) は、入れ子。その `note` は、ノート番号。
+    let pad = |value: &Value| Some(track?.pads.get(number(value)?.checked_sub(1)?)?.id.get());
+    if let Some(id) = pad(&json["pad"]) {
+        json["pad"] = by_id(id);
+        replaced += 1;
+    }
+    if let Some(id) = pad(&json["device"]["pad"]) {
+        json["device"]["pad"] = by_id(id);
+        replaced += 1;
+    }
+    let keyed = matches!(
+        original,
+        Command::PadAdd { .. } | Command::PadSetKeys { .. }
+    );
     let note = number(&json["note"])
+        .filter(|_| !keyed)
         .and_then(|n| n.checked_sub(1))
         .and_then(|i| clip?.notes().get(i));
     if let Some(note) = note {
@@ -485,6 +515,10 @@ proptest! {
                 }
             }
             prop_assert!(moving_many || moved.len() <= 1, "{c:?} が {moved:?} を移しました");
+            // パッドを足すと、音源がドラムになる。ほかのパッドは変わらない。
+            if matches!(c, Command::PadAdd { .. }) {
+                prop_assert!(changed.iter().flatten().all(|id| before[id].kind == "device"), "{:?}", c);
+            }
             // リターンを消すと、そこへのセンドも、どのトラックからも消える。
             if let Command::MacroSet { .. } = c {
                 // マクロ 1 つと、その先のデバイスだけ。
@@ -589,6 +623,19 @@ proptest! {
                     expected.extend(held.flat_map(|own| &own.macros).map(|own| own.id.get()));
                     prop_assert_eq!(gone, expected, "{:?}", c);
                 }
+                Command::PadRemove { .. } => {
+                    prop_assert_eq!(gone.len(), 1, "{:?}", c);
+                    prop_assert!(gone.iter().all(|id| before[id].kind == "pad"));
+                }
+                Command::PadsClear { track } => {
+                    // 指したトラックのパッドを、すべて。
+                    let own = match *track {
+                        Ref::Position(number) => &project.tracks[number - 1],
+                        Ref::Id { id } => project.tracks.iter().find(|own| own.id == id).expect("track"),
+                    };
+                    let expected: BTreeSet<u64> = own.pads.iter().map(|own| own.id.get()).collect();
+                    prop_assert_eq!(gone, expected, "{:?}", c);
+                }
                 Command::MacroRemove { .. } => {
                     prop_assert_eq!(gone.len(), 1, "{:?}", c);
                     prop_assert!(gone.iter().all(|id| before[id].kind == "macro"));
@@ -688,6 +735,15 @@ proptest! {
                         "name": if own["name"] == "probe" { "again" } else { "probe" },
                     })
                 }
+                "pad" => {
+                    let own = now.map_or(Value::Null, |e| e.own);
+                    json!({
+                        "type": "pad_rename",
+                        "track": by_id(track.expect("track")),
+                        "pad": by_id(target),
+                        "name": if own["name"] == "probe" { "again" } else { "probe" },
+                    })
+                }
                 "macro" => {
                     let own = now.map_or(Value::Null, |e| e.own);
                     json!({
@@ -755,6 +811,7 @@ proptest! {
                             | CommandError::NoSuchClip { .. }
                             | CommandError::NoSuchNote(_)
                             | CommandError::NoSuchMapping(_)
+                            | CommandError::NoSuchPad { .. }
                             | CommandError::NoSuchLfo { .. }
                             | CommandError::NoSuchRack { .. }
                             | CommandError::NoSuchRackChain { .. }
@@ -866,6 +923,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                 "scene",
                 "note",
                 "device",
+                "pad",
                 "to",
                 "group",
                 "source",
@@ -885,6 +943,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
                         kinds.insert((json["type"].as_str().expect("type").to_owned(), field, key));
                     }
                 }
+            }
+            if json["device"]["pad"].get("id").is_some() {
+                let name = json["type"].as_str().expect("type").to_owned();
+                kinds.insert((name, "device.pad", "id"));
             }
             let notes = json["notes"].as_array();
             if notes.is_some_and(|notes| notes.iter().any(|own| own.get("id").is_some())) {
@@ -907,7 +969,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 95 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
+    // 101 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、4 個が pad を (1 個は device の中に)、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
     // ラックは、10 個が rack を、5 個が chain を、5 個が macro を、1 個が first と last (デバイス) を取る。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
@@ -922,7 +984,10 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             count("scene", "id"),
             count("scene", "clip"),
             (count("note", "id"), count("notes", "id")),
-            count("device", "id"),
+            (
+                count("device", "id"),
+                [count("pad", "id"), count("device.pad", "id")]
+            ),
             count("to", "id"),
             count("group", "id"),
             count("source", "id"),
@@ -945,11 +1010,11 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             )
         ),
         (
-            95,
+            101,
             45,
             41,
             (4, 6),
-            7,
+            (7, [4, 1]),
             3,
             1,
             1,

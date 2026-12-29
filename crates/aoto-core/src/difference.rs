@@ -23,12 +23,13 @@ use crate::devices::{Device, DeviceSettings};
 use crate::envelope::Automated;
 use crate::history::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::ids::{
-    AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, SceneId, TrackId,
+    AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, PadId, SceneId, TrackId,
 };
 use crate::launch::ClipLaunchSettings;
 use crate::lfo::Lfo;
 use crate::macros;
 use crate::mixer::{Master, MixParam, Strip, Switch};
+use crate::pads::Pad;
 use crate::project::{Clip, ClipContent, Note, Project, SameBits, Track};
 use crate::racks::Rack;
 use crate::song::{ClipAt, Moved, Placement};
@@ -49,6 +50,8 @@ enum Thing {
     Bypass(DeviceId),
     Param(DeviceId, ParamName),
     Sample(DeviceId),
+    Pad(PadId),
+    PadParam(PadId, ParamName),
     Key(DeviceId),
     Racks(Host<TrackId>),
     MacroValue(MacroId),
@@ -102,6 +105,15 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
         } => Thing::Param(*device_id, *param),
         Change::Sample { device_id, .. } => Thing::Sample(*device_id),
         Change::Key { device_id, .. } => Thing::Key(*device_id),
+        Change::Pad { before, after, .. } => {
+            let own = before.as_ref().or(after.as_ref());
+            return (own.map(|own| Thing::Pad(own.id)), None);
+        }
+        // 足したパッドの値を直すのは、2 度め。
+        Change::PadParam { pad_id, param, .. } => {
+            let inside = Thing::Pad(*pad_id);
+            return (Some(Thing::PadParam(*pad_id, *param)), Some(inside));
+        }
         Change::Racks { track_id, .. } => Thing::Racks(*track_id),
         Change::MacroValue { macro_id, .. } => Thing::MacroValue(*macro_id),
         Change::Output { track_id, .. } => Thing::Output(*track_id),
@@ -239,6 +251,8 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::StripMonitor { track_id, .. }
         | Change::Lfo { track_id, .. }
         | Change::SongLine { track_id, .. }
+        | Change::Pad { track_id, .. }
+        | Change::PadParam { track_id, .. }
         | Change::Song { track_id, .. } => Some(Owner::Id(*track_id)),
         // クリップの線は、クリップで見る。ほかは、トラックの外。
         Change::Envelope { .. }
@@ -372,6 +386,7 @@ fn near(project: &Project, tracks: &BTreeSet<TrackId>, lines: &BTreeSet<ClipId>)
             sends: own.sends.clone(),
             devices: own.devices.clone(),
             racks: own.racks.clone(),
+            pads: own.pads.clone(),
             strip: own.strip,
             clips: vec![None; own.clips.len()],
             lfos: own.lfos.clone(),
@@ -668,6 +683,11 @@ fn number<T>(list: &[T], is: impl Fn(&T) -> bool) -> Result<usize, CommandError>
     found.ok_or_else(|| broken("the walk lost its way"))
 }
 
+/// `new` が `old` と同じパッドで、外さずに直せるか。
+fn stays_put(old: &Pad, new: &Pad) -> bool {
+    old.id == new.id && old.same_keys(new) && old.sample == new.sample
+}
+
 /// トラックが、消えずに残っていてほしいほかのトラック: 出力、センド、鍵の先。
 fn relies_on(track: &Track) -> impl Iterator<Item = TrackId> + '_ {
     let sends = track.sends.iter().map(|own| own.to);
@@ -939,6 +959,16 @@ impl<'a> Walk<'a> {
             }
             if old.output != new.output {
                 self.reroute(old.id, old.output, None)?;
+            }
+            // 残るパッドも、ノートか音が変わるものは外して、置き直す: 入れ替わるものどうしが、途中で重ならない。
+            for own in &old.pads {
+                if !new.pads.iter().any(|new| stays_put(own, new)) {
+                    self.make(Change::Pad {
+                        track_id: old.id,
+                        before: Some(Box::new(own.clone())),
+                        after: None,
+                    })?;
+                }
             }
         }
         for rig in self.rigs() {
@@ -1232,6 +1262,7 @@ impl<'a> Walk<'a> {
             sends,
             devices: _,
             racks: _,
+            pads,
             strip,
             clips: _,
             lfos,
@@ -1260,6 +1291,7 @@ impl<'a> Walk<'a> {
                 })?;
             }
         }
+        self.set_pads(track_id, pads)?;
         self.set_strip(track_id, old.strip, *strip)?;
         for lfo in lfos {
             let mut before = self.track(track_id)?.lfos.iter();
@@ -1270,6 +1302,41 @@ impl<'a> Walk<'a> {
             let before = old.line(own.target);
             if before != Some(own) {
                 self.make(line_change(track_id, own.target, before, Some(own)))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 下りで外したものを置き、残したものの名前と値を直す。
+    fn set_pads(&mut self, track_id: TrackId, pads: &[Pad]) -> Step {
+        for new in pads {
+            let mut now = self.track(track_id)?.pads.iter();
+            let now = now.find(|own| own.id == new.id).cloned();
+            let Some(mut now) = now else {
+                self.make(Change::Pad {
+                    track_id,
+                    before: None,
+                    after: Some(Box::new(new.clone())),
+                })?;
+                continue;
+            };
+            if now.name != new.name {
+                let before = Some(Box::new(now.clone()));
+                now.name.clone_from(&new.name);
+                self.make(Change::Pad {
+                    track_id,
+                    before,
+                    after: Some(Box::new(now.clone())),
+                })?;
+            }
+            for (param, before, after) in now.turned(new) {
+                self.make(Change::PadParam {
+                    track_id,
+                    pad_id: new.id,
+                    param,
+                    before,
+                    after,
+                })?;
             }
         }
         Ok(())

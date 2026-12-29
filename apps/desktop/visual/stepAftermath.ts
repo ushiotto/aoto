@@ -6,6 +6,8 @@ const NO_AFTERMATH: Required<Aftermath> = {
   dropped_macro_targets: [],
   dropped_mappings: [],
   stayed_targets: [],
+  dropped_pads: [],
+  returned_pads: [],
 };
 
 /** 台本の 1 手の答えに入れる、その編集があとに残したこと。 */

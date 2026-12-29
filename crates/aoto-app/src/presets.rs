@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use aoto_core::{
     rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
     CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
-    Instrument, Lfo, LfoRef, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan,
-    RackRef, Track, TrackId, TrackRef, TrackRole,
+    Instrument, Lfo, LfoRef, Pad, ParamId, ParamValue, Project, Rack, RackChainId, RackId,
+    RackPlan, RackRef, Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -443,6 +443,20 @@ pub(crate) fn chain(
     Ok((Host::Track(found.id), &found.devices))
 }
 
+/// 持ち主 `host` の、ドラムのパッド。選んでいるのが別の音源のあいだも。
+fn pads(project: &Project, host: HostRef) -> &[Pad] {
+    let Ok((Host::Track(id), _)) = chain(project, host) else {
+        return &[];
+    };
+    let found = project.tracks.iter().find(|own| own.id == id);
+    found.map_or(&[], |own| &own.pads)
+}
+
+/// ドラムの音源か。パッドはトラックが持ち、プリセットには、まだ入らない。
+fn is_drums(device: &Device) -> bool {
+    device.settings.get(ParamId::Instrument) == Some(Instrument::Drums.into())
+}
+
 /// 持ち主 `host` のラック。
 fn racks(project: &Project, host: Host<TrackId>) -> &[Rack] {
     let Host::Track(id) = host else {
@@ -498,7 +512,7 @@ pub(crate) fn snapshot(
     project: &Project,
     host: HostRef,
     part: Part,
-) -> Result<(Preset, usize), CommandError> {
+) -> Result<(Preset, usize), Error> {
     let (owner, devices) = chain(project, host)?;
     let lfos = lfos(project, owner);
     let own = |device: &Device| {
@@ -508,6 +522,9 @@ pub(crate) fn snapshot(
     };
     if let Part::Device(device) = part {
         let device = device_in(host, devices, device)?;
+        if is_drums(device) {
+            return Err(Error::PadsStayHere);
+        }
         let targets = lfos.iter().flat_map(|lfo| &lfo.targets);
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
@@ -535,6 +552,9 @@ pub(crate) fn snapshot(
         };
         return Ok((preset, left_out));
     }
+    if devices.iter().any(is_drums) {
+        return Err(Error::PadsStayHere);
+    }
     let racks = RackPlan::of(devices, racks);
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
     let carried: Vec<_> = carried.collect();
@@ -557,6 +577,8 @@ pub(crate) struct Spot {
     /// ([`Spot::overwrites_an_edit`])、当てない。
     chain: Vec<Device>,
     lfos: Vec<Lfo>,
+    /// 頼まれたときの、ドラムのパッド。音源のプリセットは、これを消す。
+    pads: Vec<Pad>,
     /// 頼まれたときのラック。形 ([`shape`]) が変わったら、何も当てない。名前・音量・ミュートは、消すとき (チェーンのプリセット) だけ見る。
     racks: Vec<Rack>,
     position: Option<usize>,
@@ -611,6 +633,7 @@ impl Spot {
             host: track,
             chain: devices.to_vec(),
             lfos: lfos(project, track).to_vec(),
+            pads: pads(project, host).to_vec(),
             racks: racks(project, track).to_vec(),
             into,
             position,
@@ -668,6 +691,7 @@ impl Spot {
         let mut before = self.chain.iter().filter(|own| replaced(own));
         (whole && self.racks != racks(project, self.host))
             || mixed
+            || (preset.plays() && self.pads != pads(project, self.host.into()))
             || before.any(|own| !now.contains(own))
             || moving(&self.lfos) != moving(lfos(project, self.host))
     }
@@ -959,7 +983,7 @@ fn set<'a>(
             .filter(|_| now.get(*param) != wanted.get(*param))?;
         Some(Command::DeviceSetParam {
             track,
-            device,
+            device: device.into(),
             param: *param,
             value,
         })
@@ -979,6 +1003,10 @@ fn tune(
     };
     let mut edits = Vec::new();
     let mut now = own.settings;
+    // パッドは、音源の一部。音源を替えるより先に消す: 見えていたものか、隠れていたものかは、このときの音源で決まる。
+    if !pads(project, host).is_empty() {
+        edits.push(Command::PadsClear { track });
+    }
     if let Some(source) = sound {
         // 同じ音がもうあれば、それを使う (同じ音の項目を増やさない)。
         let mut assets = project.assets.iter();
