@@ -629,7 +629,7 @@ fn written_up_to(rig: &Rig) -> Option<f64> {
         let clip = project.tracks[0].clips[0].as_ref().expect("a clip");
         let values = clip.envelopes.iter().flat_map(|own| own.points.iter());
         let values = values.filter_map(|point| match point.value {
-            ParamValue::Number(value) => Some((f64::from(value) + 1.0) / 2.0 * 127.0),
+            ParamValue::Number(value) => Some(f64::midpoint(f64::from(value), 1.0) * 127.0),
             _ => None,
         });
         values.reduce(f64::max).map(f64::round)
