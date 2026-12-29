@@ -25,6 +25,7 @@ mod midi;
 mod midi_devices;
 #[cfg(test)]
 mod midi_tests;
+mod performing;
 mod preferences;
 #[cfg(test)]
 mod preview_tests;
@@ -79,6 +80,8 @@ struct AppState {
     started: Mutex<Vec<jobs::Started>>,
     /// 画面に渡したクリップの中身の覚え。画面に渡すもの (答えも、知らせも) は、どれもここを通る。取る順番は、いつも `app` が先。
     opened: Mutex<Opened>,
+    /// 画面が、録っている演奏の全体を頼んだか。
+    wanted: performing::Wanted,
 }
 
 /// `app` の錠の中にあるもの: アプリと、そこから取り出した表示に番号を付ける側。番号は、錠を持っている者だけが、取り出した順に付けられる。
@@ -149,6 +152,7 @@ impl AppState {
             saving: Mutex::new(()),
             started: Mutex::new(Vec::new()),
             opened: Mutex::default(),
+            wanted: performing::Wanted::default(),
         }
     }
 
@@ -212,13 +216,6 @@ impl AppState {
         let mut app = self.app();
         let written = app.tend_writing();
         (app.number(written), app.writing_refused())
-    }
-
-    /// 曲に録っている演奏の印を読む ([`App::tend_performance`])。返すのは、終わって曲に並べたときの、画面に知らせるもの。
-    fn tend_performance(&self) -> Option<(Numbered, Request)> {
-        let mut app = self.app();
-        let told = app.tend_performance();
-        app.number(told.into_iter().collect()).pop()
     }
 
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
@@ -572,7 +569,13 @@ fn keep_ticking(handle: tauri::AppHandle) {
             for told in handle.state::<AppState>().tend_lanes(began.elapsed()) {
                 jobs::tell(&handle, told);
             }
-            if let Some((view, request)) = handle.state::<AppState>().tend_performance() {
+            let told = handle.state::<AppState>().tend_performance();
+            if let Some(Err(e)) =
+                (told.change).map(|now| handle.emit(performing::PERFORMANCE_CHANGED, now))
+            {
+                report(format_args!("could not notify the window: {e}"));
+            }
+            if let Some((view, request)) = told.view {
                 notify_window(&handle, view, request);
             }
             let (written, refused) = handle.state::<AppState>().tend_writing();
@@ -725,6 +728,7 @@ fn main() -> ExitCode {
             jobs::keep_loading(handle.clone(), loads);
             recorder::keep_recording(handle.clone(), scribings);
             closing::listen(&handle);
+            performing::listen(&handle);
             keep_the_journal_flushed(handle.clone());
             keep_metering(handle.clone());
             keep_listening(handle.clone());

@@ -1,6 +1,6 @@
 //! 演奏を曲に録っていることと、その結果。
 
-use aoto_core::{Beats, TakeEnd};
+use aoto_core::{Beats, ClipId, TakeEnd, TrackId};
 use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
@@ -50,4 +50,49 @@ pub struct SongRecorded {
 #[must_use]
 pub fn beats(at: Option<Beats>) -> Option<f64> {
     at.map(Beats::to_f64)
+}
+
+/// 録っている演奏の、曲に並ぶことになるもの。画面だけが受け取る。何か替わったときにだけ届く (鳴り続けているだけなら、届かない)。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PerformanceChange {
+    pub document: DocumentId,
+    /// どの演奏か ([`SongRecording::turn`])。
+    pub turn: u32,
+    /// この演奏の、何番めの知らせか (1 始まり)。飛んでいたら、画面は全体を頼み直す。
+    pub number: u32,
+    /// 全体か。違えば、`tracks` は前の知らせから替わったトラックだけ。
+    pub whole: bool,
+    pub tracks: Vec<PerformedTrack>,
+}
+
+/// 演奏したトラック 1 本の、いまのすべて。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PerformedTrack {
+    pub track: TrackId,
+    /// もう終わった区間。始まりの順で、重ならない。
+    pub spans: Vec<PerformedSpan>,
+    /// いま鳴っているもの (か、止めてあること)。終わりは再生位置。曲を鳴らしていれば、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub now: Option<PerformedNow>,
+}
+
+/// 曲の `[start, end)` 拍。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PerformedSpan {
+    pub start: f64,
+    pub end: f64,
+    /// 鳴っていたクリップ。止めてあった (曲のそこが空く) なら null。
+    pub clip: Option<ClipId>,
+}
+
+/// `start` 拍から鳴り続けているもの。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PerformedNow {
+    pub start: f64,
+    pub clip: Option<ClipId>,
 }

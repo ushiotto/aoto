@@ -13,7 +13,10 @@ use aoto_core::{
     Beats, ClipId, ClipOrigin, Command, NewNote, SampleFrame, Session, TakeEnd, TrackId,
 };
 use aoto_engine::marks::{Marked, Played, PlayedMark};
-use aoto_ipc::{AudioRefusal, AudioReport, Expected, Request, SongRecorded, View};
+use aoto_ipc::{
+    AudioRefusal, AudioReport, Expected, PerformedNow, PerformedSpan, PerformedTrack, Request,
+    SongRecorded, View,
+};
 
 const ANY: Expected = Expected::NOTHING;
 
@@ -454,4 +457,79 @@ fn another_performance_is_neither_ended_nor_thrown_away() {
         .expect("cancelled")
         .song_recording
         .is_none());
+}
+
+/// 画面への知らせは、替わったトラックだけを、番号つきで運ぶ。頼まれれば、すべてを送り直す。
+#[test]
+fn the_window_hears_what_changed_and_can_ask_for_all_of_it() {
+    let mut stage = Stage::rolling();
+    stage.edit(Command::TrackAdd {
+        name: "Other".to_owned(),
+    });
+    let (first, second) = (
+        stage.track(),
+        stage.app.document().session().project().tracks[1].id,
+    );
+    let clip = stage.clip(1);
+    let begun = stage.app.performance_change(false).expect("the first");
+    assert_eq!((begun.turn, begun.number, begun.whole), (1, 1, true));
+    let now = Some(PerformedNow {
+        start: 0.0,
+        clip: Some(clip),
+    });
+    assert_eq!(
+        begun.tracks,
+        [PerformedTrack {
+            track: first,
+            spans: vec![],
+            now: now.clone()
+        }]
+    );
+    assert_eq!(stage.app.performance_change(false), None);
+
+    stage.hear(
+        2.0,
+        Marked::Source {
+            track: second,
+            now: Played::Stopped,
+        },
+    );
+    assert!(stage.app.tend_performance().is_none());
+    let change = stage.app.performance_change(false).expect("a change");
+    assert_eq!((change.number, change.whole), (2, false));
+    let stopped = PerformedTrack {
+        track: second,
+        spans: vec![],
+        now: Some(PerformedNow {
+            start: 2.0,
+            clip: None,
+        }),
+    };
+    assert_eq!(change.tracks, std::slice::from_ref(&stopped));
+
+    stage.launch(4.0, stage.clip(2));
+    assert!(stage.app.tend_performance().is_none());
+    let all = stage.app.performance_change(true).expect("all");
+    assert_eq!((all.number, all.whole, all.tracks.len()), (3, true, 2));
+    let span = PerformedSpan {
+        start: 0.0,
+        end: 4.0,
+        clip: Some(clip),
+    };
+    assert_eq!(all.tracks[0].spans, [span]);
+
+    stage.ask(&STOP).expect("stopped");
+    assert_eq!(stage.app.performance_change(true), None);
+    // 次の演奏は、また全体から。
+    stage.ask(&START).expect("started");
+    assert_eq!(
+        stage.app.performance_change(false),
+        None,
+        "まだ始まっていない"
+    );
+    stage.hear(0.0, Marked::Began);
+    assert!(stage.app.tend_performance().is_some());
+    let again = stage.app.performance_change(false).expect("the first");
+    assert_eq!((again.turn, again.number, again.whole), (2, 1, true));
+    assert_eq!(again.tracks, []);
 }
