@@ -10,6 +10,8 @@ import type {
   Clip,
   ClipId,
   ClipSummary,
+  Envelope,
+  LineSummary,
   PlacedClipSummary,
   Placement,
   PlacementSummary,
@@ -18,7 +20,6 @@ import type {
   Track,
   TrackId,
   View,
-  WholeProject,
 } from "../types";
 
 const CONTENT: unique symbol = Symbol("content");
@@ -91,10 +92,24 @@ function placedOf(own: Placement | PlacementSummary): PlacementSummary {
   return { start: own.start, end: own.end, offset: own.offset, clip };
 }
 
+/** 曲の時間の線の要約: 先と、点の数。もう要約なら、そのまま。 */
+const lineOf = ({ target, points }: Envelope | LineSummary): LineSummary => ({
+  target,
+  points: typeof points === "number" ? points : points.length,
+});
+
+/** 要約にする前のトラック。クリップも、曲も、線も、もう要約でもよい。 */
+type GivenTrack = Omit<Track, "clips" | "song" | "lines"> & {
+  clips: Clips;
+  song?: Placement[] | NonNullable<Track["song"]>;
+  lines?: (Envelope | LineSummary)[];
+};
+
 /** プロジェクトの全体を、画面に渡す形にする。開いているのは、書かなければ、はじめのクリップ。 */
-export function summarize(whole: WholeProject | Project, open?: ClipId | null): Project {
-  const tracks = whole.tracks.map(({ song, ...track }): Track => ({
+export function summarize(whole: Omit<Project, "tracks"> & { tracks: GivenTrack[] }, open?: ClipId | null): Project {
+  const tracks = whole.tracks.map(({ song, lines, ...track }): Track => ({
     ...track,
+    ...(lines && { lines: lines.map((line) => lineOf(line)) }),
     clips: summariesOf(track.clips).map((clip) => swungIn(track, clip)),
     ...(song && {
       song: {

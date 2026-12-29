@@ -101,6 +101,18 @@ pub struct TrackSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub song: Option<SongSummary>,
+    /// 曲の時間の線 ([`Track::lines`]) の先と、点の数。点そのものは送らない。線がなければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineSummary>>", optional))]
+    pub lines: Vec<LineSummary>,
+}
+
+/// 曲の時間の線 1 つの要約。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct LineSummary {
+    pub target: Automated,
+    pub points: usize,
 }
 
 /// トラック 1 本の曲。配置は何千にもなるので、並びは、変わったときにだけ渡す ([`crate::Opened`])。
@@ -260,6 +272,7 @@ impl TrackSummary {
             clips,
             lfos,
             song,
+            lines,
         } = track;
         Self {
             id: *id,
@@ -287,6 +300,13 @@ impl TrackSummary {
                         .collect()
                 }),
             }),
+            lines: lines
+                .iter()
+                .map(|own| LineSummary {
+                    target: own.target,
+                    points: own.points.len(),
+                })
+                .collect(),
         }
     }
 }

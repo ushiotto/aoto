@@ -6,7 +6,7 @@ use aoto_core::strategies;
 use aoto_core::{
     driven_values, Automated, Automation, Command, CommandError, DeviceKind, Envelope,
     EnvelopeError, EnvelopePoint, EnvelopeTargetRef, Host, MixParam, ParamId, ParamValue,
-    PointShape, Ref, Session, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
+    PointShape, Ref, Session, MAX_CLIP_BEATS, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
 };
 use proptest::prelude::*;
 
@@ -203,7 +203,10 @@ fn values_and_times_are_checked_like_the_knobs() {
         assert!(s.dispatch(&set(to, at)).is_err(), "{to} {at}");
         assert_eq!(*s.project(), before);
     }
-    let out = |found| EnvelopeError::OutOfTime { found };
+    let out = |found| EnvelopeError::OutOfTime {
+        found,
+        last: MAX_CLIP_BEATS,
+    };
     assert_eq!(refused(&mut s, &set(cutoff, "-1:400")), out(-1.0));
     assert_eq!(refused(&mut s, &set(cutoff, "1024.5:400")), out(1024.5));
     let twice = EnvelopeError::OutOfOrder {
@@ -305,7 +308,7 @@ fn the_numbers_of_points_and_envelopes_are_limited() {
         EnvelopeError::TooManyPoints { found }
     );
 
-    let own = Host::Track(track);
+    let own = track;
     for kind in [DeviceKind::Eq, DeviceKind::Compressor, DeviceKind::Limiter] {
         s.dispatch(&Command::DeviceInsert {
             track: own,

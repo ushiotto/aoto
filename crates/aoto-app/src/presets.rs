@@ -339,10 +339,11 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
     found
 }
 
-/// クリップのエンベロープの数。
+/// エンベロープの数: クリップのものと、曲の時間のもの。
 pub(crate) fn envelopes(project: &Project) -> usize {
     let clips = project.tracks.iter().flat_map(Track::every_clip);
-    clips.map(|clip| clip.envelopes.len()).sum()
+    let song = project.tracks.iter().map(|track| track.lines.len());
+    clips.map(|clip| clip.envelopes.len()).sum::<usize>() + song.sum::<usize>()
 }
 
 /// LFO が動かす先の数。

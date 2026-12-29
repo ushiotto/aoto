@@ -457,8 +457,8 @@ fn a_clip_in_the_song_is_edited_by_its_id_but_never_launched() {
                 note: 2.into(),
             },
             Command::EnvelopeSetPoint {
-                track,
-                scene,
+                track: track.into(),
+                scene: scene.into(),
                 target: target(),
                 point: point(1.0, 0.0),
             },
@@ -1224,7 +1224,7 @@ fn in_the_song() -> impl Strategy<Value = Command> {
             },
             _ => Command::EnvelopeSetPoint {
                 track: 1.into(),
-                scene,
+                scene: scene.into(),
                 target: "track_mix/pan".parse().expect("target"),
                 point: point(beat, 0.5),
             },

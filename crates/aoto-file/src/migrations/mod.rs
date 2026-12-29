@@ -46,6 +46,7 @@ mod v29_to_v30;
 mod v2_to_v3;
 mod v30_to_v31;
 mod v31_to_v32;
+mod v32_to_v33;
 mod v3_to_v4;
 mod v4_to_v5;
 mod v5_to_v6;
@@ -119,6 +120,7 @@ pub const STEPS: &[Step] = &[
     v29_to_v30::STEP,
     v30_to_v31::STEP,
     v31_to_v32::STEP,
+    v32_to_v33::STEP,
 ];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。

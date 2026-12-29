@@ -514,7 +514,7 @@ fn a_part_with_another_line_keeps_its_voices_and_one_with_other_notes_does_not()
     let (_, mut song) = materials
         .find(|(name, _)| *name == "demo_drop")
         .expect("demo_drop");
-    let line = |track: usize, scene: aoto_core::ClipRef, points: &str| Command::EnvelopeSet {
+    let line = |track: usize, scene: aoto_core::LineHomeRef, points: &str| Command::EnvelopeSet {
         track: track.into(),
         scene,
         target: "track_mix/pan".parse().expect("a target"),

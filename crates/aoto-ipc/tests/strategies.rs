@@ -148,7 +148,7 @@ fn paths() -> Vec<PathBuf> {
 
 #[test]
 fn the_strategies_generate_every_request_in_every_class() {
-    let all = samples(any_request(paths()), 2000);
+    let all = samples(any_request(paths()), 4000);
     let generated: BTreeSet<usize> = all.iter().map(index).collect();
     assert!(
         generated.iter().all(|index| *index < VARIANTS),

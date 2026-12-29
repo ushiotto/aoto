@@ -416,6 +416,14 @@ impl Exporting {
             rms_db: done.stats.rms_db,
             samples_over_0db: done.stats.samples_over_0db as u64,
             cut_off_db: done.cut_off_db.filter(|_| whole),
+            // 曲を鳴らさない書き出しには、もともと入らない。
+            silent_song_lines: match self.order.what {
+                ExportWhat::Song { .. } => {
+                    let tracks = self.project.tracks.iter();
+                    tracks.map(|track| track.lines.len()).sum()
+                }
+                ExportWhat::Playing { .. } | ExportWhat::Launched { .. } => 0,
+            },
             samples: states,
         })
     }

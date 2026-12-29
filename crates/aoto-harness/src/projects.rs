@@ -8,10 +8,10 @@ use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, Command, CommandError, DelayMode,
     DelaySync, Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint,
     EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
-    LaunchQuantize, LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, RackChainRef,
-    RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling, Session, SongPosition,
-    Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP,
-    MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
+    LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamId, ParamValue, PointShape,
+    RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling, Session,
+    SongPosition, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH,
+    MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -285,7 +285,7 @@ fn envelope(
     let points = points.split_whitespace().map(str::parse);
     Ok(Command::EnvelopeSet {
         track: track.into(),
-        scene: scene.into(),
+        scene: LineHome::Clip(scene.into()),
         target: to.parse().map_err(|error| bad(&error))?,
         points: points
             .collect::<Result<_, _>>()

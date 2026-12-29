@@ -17,7 +17,8 @@ function targetName(target: Extract<SentCommand, { type: "envelope_set" | "lfo_s
  */
 export function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
   const point = command.type === "envelope_move_point" ? command.point : "";
-  const clip = command.target.type === "device_param" ? "" : `${clipName(command.scene)}:`;
+  const home = command.scene === "song" ? "song" : clipName(command.scene);
+  const clip = command.target.type === "device_param" ? "" : `${home}:`;
   return `line:${clip}${targetName(command.target)}:${point}`;
 }
 

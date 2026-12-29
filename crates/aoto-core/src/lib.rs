@@ -27,6 +27,7 @@ mod notes;
 mod overrides;
 mod parameters;
 mod placements;
+mod points;
 mod project;
 mod rack_plan;
 mod racks;
@@ -60,8 +61,9 @@ pub use devices::{
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
 pub use envelope::{
-    driven_values, Automated, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError, EnvelopePoint,
-    EnvelopeTarget, EnvelopeTargetRef, PointShape, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
+    driven_values, line_track, Automated, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError,
+    EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, PointShape, MAX_ENVELOPES_PER_CLIP,
+    MAX_ENVELOPE_POINTS,
 };
 pub use follow::{
     FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
@@ -70,9 +72,9 @@ pub use history::{HistoryPlace, InvalidHistory, Position, HISTORY_BYTE_BUDGET, M
 pub use identity::{Identity, InvalidIdentity};
 pub use ids::{
     AssetId, AssetRef, ChainPlace, ClipId, ClipRef, DeviceId, DeviceRef, Generation, Host, HostRef,
-    InvalidSelector, LfoId, LfoRef, MacroId, MacroRef, MappingId, MappingRef, NoteId, NoteRef,
-    PlacementRef, RackChainId, RackChainRef, RackId, RackRef, Ref, Revision, SceneId, SceneRef,
-    TrackId, TrackRef, MAX_COUNTER,
+    InvalidSelector, LfoId, LfoRef, LineHome, LineHomeRef, MacroId, MacroRef, MappingId,
+    MappingRef, NoteId, NoteRef, PlacementRef, RackChainId, RackChainRef, RackId, RackRef, Ref,
+    Revision, SceneId, SceneRef, TrackId, TrackRef, MAX_COUNTER,
 };
 pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,

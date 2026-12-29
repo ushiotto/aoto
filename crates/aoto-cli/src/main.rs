@@ -193,7 +193,7 @@ enum PresetAction {
     /// プリセットを当てる (Undo 1 回で戻る)。チェーンのプリセットは、チェーンをラックごと置き換える (音源のあるものは、
     /// 音源のあるトラックにだけ)。
     /// デバイスのプリセットは、置ける部分の末尾に挿す。音源のプリセットは、いまの音源の設定を変える。抜けたデバイスへの MIDI の割り当てと、
-    /// そのデバイスを動かすクリップのエンベロープは、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)。
+    /// そのデバイスを動かすエンベロープ (クリップのものも、曲の時間のものも) は、一緒に消える (エンベロープの数は、"presets" の "done" の `envelopes_removed`)。
     /// LFO がそのデバイスを動かすのもやめ (数は `lfo_targets_removed`)、チェーンのプリセットなら、それで先のなくなった LFO を消して、
     /// プリセットの LFO を足す
     PresetLoad {
@@ -3057,6 +3057,24 @@ mod tests {
         assert_eq!(song["frames"], 8 * 24_000);
         assert!(placed == launched, "場面の書き出しと違います");
         assert!(scene.get("cut_off_db").is_none() && song.get("cut_off_db").is_none());
+
+        // 曲の時間の線は、まだ鳴らない: 書き出しの答えが、そう言う。音は変わらず、曲を鳴らさない書き出しには関わらない。
+        let line = ["1", "song", "track_mix/volume_db", "0:-60", "8:0"];
+        run(&cli(&[&["envelope-set"][..], &line].concat())).expect("a line");
+        let (lined, silent) = render(&["--song"]).expect("song");
+        assert_eq!(lined["silent_song_lines"], 1);
+        assert!(silent == placed);
+        let (scene, _) = render(&["--scene", "1", "--bars", "2"]).expect("scene");
+        assert!([&scene, &song]
+            .iter()
+            .all(|own| own.get("silent_song_lines").is_none()));
+        run(&cli(&[
+            "envelope-clear",
+            "1",
+            "song",
+            "track_mix/volume_db",
+        ]))
+        .expect("clear");
 
         // ノートの途中で終わる曲: 終わりが半端なら、それを含むフレームまで。切れたことを知らせ、`--tail` で消える。
         run(&cli(&["arrange-trim", "1", "1", "0", "2.00001"])).expect("trim");

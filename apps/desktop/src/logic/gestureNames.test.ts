@@ -13,6 +13,9 @@ test("a line is named by its clip and target, a device value without the clip, a
   expect(
     lineName({ type: "envelope_set", track, scene, target: { type: "track_mix", param: "pan" }, points: [] }),
   ).toBe("line:30:pan:");
+  expect(
+    lineName({ type: "envelope_set", track, scene: "song", target: { type: "track_mix", param: "pan" }, points: [] }),
+  ).toBe("line:song:pan:");
   const target = { type: "device_param", device: { id: 5 }, param: "gain_db" } as const;
   expect(lineName({ type: "envelope_set", track, scene, target, points: [] })).toBe("line:5:gain_db:");
   expect(lineName({ type: "envelope_move_point", track, scene, target, point: 2, beat: 1, value: 0 })).toBe(

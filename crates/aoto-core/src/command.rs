@@ -6,8 +6,9 @@ use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
-    AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, MacroRef, MappingRef,
-    NoteRef, PlacementRef, RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId, TrackRef,
+    AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, LineHomeRef, MacroRef,
+    MappingRef, NoteRef, PlacementRef, RackChainRef, RackRef, Ref, Revision, SceneRef, TrackId,
+    TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
@@ -434,40 +435,44 @@ commands! {
         /// target は `device_param/<デバイス>/<パラメータ>`、`track_mix/volume_db`、`track_mix/pan`、`send_level/<リターン>` (どれも、このトラックのもの)。
         /// 点は <拍>:<値> か <拍>:<値>:hold で、値はつまみと同じ単位。次の点まで、線で動くか、hold なら動かない (選択肢と整数は hold だけ)。
         /// 例: `envelope-set 1 2 device_param/4/cutoff_hz 0:200 3.5:8000 3.75:400:hold`
+        ///
+        /// scene を `song` にすると、クリップではなく、曲の時間に沿った線になる (拍は曲の頭から。リターンとグループにも書ける):
+        /// `envelope-set 2 song track_mix/volume_db 0:-60 16:0`。曲の時間のものなので、配置を動かしても、線は動かない。
+        /// いまは、書いて保存できるだけで、まだ鳴らない (render と export は、答えの silent_song_lines に、そういう線の数を書く)。マスターには、まだ書けない
         EnvelopeSet {
-            track: TrackRef,
-            scene: ClipRef,
+            track: HostRef,
+            scene: LineHomeRef,
             target: EnvelopeTargetRef,
             /// 点 (拍の順)。1 つは要る
             points: Vec<EnvelopePoint>,
         },
-        /// クリップのエンベロープを 1 つ消す。値は、つまみの値に戻る
+        /// エンベロープを 1 つ消す。値は、つまみの値に戻る。scene は、曲の時間の線なら `song`
         EnvelopeClear {
-            track: TrackRef,
-            scene: ClipRef,
+            track: HostRef,
+            scene: LineHomeRef,
             target: EnvelopeTargetRef,
         },
-        /// エンベロープに点を足す。同じ拍に点があれば置き換え、エンベロープがなければ作る
+        /// エンベロープに点を足す。同じ拍に点があれば置き換え、エンベロープがなければ作る。scene は、曲の時間の線なら `song`
         EnvelopeSetPoint {
-            track: TrackRef,
-            scene: ClipRef,
+            track: HostRef,
+            scene: LineHomeRef,
             target: EnvelopeTargetRef,
             point: EnvelopePoint,
         },
-        /// エンベロープの点を動かす。point は番号 (1 始まり、拍の順)。ほかの点を越えると、番号が替わる。次の点までの動き方は変わらない
+        /// エンベロープの点を動かす。point は番号 (1 始まり、拍の順)。ほかの点を越えると、番号が替わる。次の点までの動き方は変わらない。scene は、曲の時間の線なら `song`
         EnvelopeMovePoint {
-            track: TrackRef,
-            scene: ClipRef,
+            track: HostRef,
+            scene: LineHomeRef,
             target: EnvelopeTargetRef,
             point: usize,
             beat: f64,
             #[cfg_attr(feature = "cli", arg(allow_hyphen_values = true))]
             value: ParamValue,
         },
-        /// エンベロープの点を 1 つ消す。最後の 1 つは消せない (envelope-clear を使う)
+        /// エンベロープの点を 1 つ消す。最後の 1 つは消せない (envelope-clear を使う)。scene は、曲の時間の線なら `song`
         EnvelopeRemovePoint {
-            track: TrackRef,
-            scene: ClipRef,
+            track: HostRef,
+            scene: LineHomeRef,
             target: EnvelopeTargetRef,
             point: usize,
         },
@@ -728,7 +733,7 @@ commands! {
     SeveralPlacements {
         /// 曲のいくつもの配置を、同じだけ動かす。placements は clip:<n> をコンマで並べたもの、または all (トラックは書かない)。選んだものどうしは
         /// 切り合わず、下にあるほかの配置だけが切られる。1 つでも曲の頭より前か、置けないトラックに出るなら、全体を断る。
-        /// 例: `placements-move clip:17,clip:21 --beats 4 --tracks -1`
+        /// 例: `placements-move clip:17,clip:21 --beats 4 --tracks -1`。曲の時間の線 (envelope-set の scene が `song` のもの) は動かない
         PlacementsMove {
             placements: PlacementsRef,
             /// 始まりの差 (拍)
@@ -741,7 +746,7 @@ commands! {
             tracks: i32,
         },
         /// 曲のいくつもの配置の写しを、同じだけずらしたところに置く。クリップとノートの ID は新しくなり、長さと offset は同じ。もとは残るが、
-        /// 写しの下になるところは切られる。例: `placements-copy all --beats 32`
+        /// 写しの下になるところは切られる。例: `placements-copy all --beats 32`。曲の時間の線 (envelope-set の scene が `song` のもの) は写さない
         PlacementsCopy {
             placements: PlacementsRef,
             /// 始まりの差 (拍)
@@ -772,7 +777,8 @@ commands! {
             track: TrackRef,
             placement: PlacementRef,
         },
-        /// 曲の配置を start へ動かす (中身と長さは同じ)。先のトラックは、同じ種類のクリップを置けるもの。下にある配置は切られる
+        /// 曲の配置を start へ動かす (中身と長さは同じ)。先のトラックは、同じ種類のクリップを置けるもの。下にある配置は切られる。
+        /// 曲の時間の線 (envelope-set の scene が `song` のもの) は動かない
         ArrangeMove {
             track: TrackRef,
             placement: PlacementRef,
@@ -795,7 +801,7 @@ commands! {
             at: SongPosition,
         },
         /// 曲の配置の写しを at に置く (省くと、もとのすぐ後ろ)。クリップとノートの ID は新しくなり、長さと offset は同じ。
-        /// 下にある配置は切られる (at がもとの中なら、もとも)
+        /// 下にある配置は切られる (at がもとの中なら、もとも)。曲の時間の線 (envelope-set の scene が `song` のもの) は写さない
         ArrangeDuplicate {
             track: TrackRef,
             placement: PlacementRef,
