@@ -153,6 +153,9 @@ impl State {
             }
             Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }

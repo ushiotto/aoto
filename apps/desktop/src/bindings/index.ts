@@ -239,6 +239,8 @@ export type { SlotRef } from "./SlotRef";
 export type { SlotState } from "./SlotState";
 export type { Smoothing } from "./Smoothing";
 export type { SongPosition } from "./SongPosition";
+export type { SongRecorded } from "./SongRecorded";
+export type { SongRecording } from "./SongRecording";
 export type { SongSummary } from "./SongSummary";
 export type { SoundCount } from "./SoundCount";
 export type { SoundCursor } from "./SoundCursor";

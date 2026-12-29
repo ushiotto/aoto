@@ -1,0 +1,254 @@
+//! 演奏を曲に録る 1 回の、始まりから終わりまで ([`Request::SongRecordStart`](aoto_ipc::Request::SongRecordStart))。
+//!
+//! - 何が鳴ったかは、エンジンの印だけから知る ([`crate::performance`])。印は、アプリが短い間隔で読む ([`App::tend_performance`])。
+//! - 終わったら、Undo 1 段の編集で曲に並べる。曲を止めた・位置を動かした・デバイスがいなくなったときも、そこまでを並べて、理由を結果に出す。
+//! - 演奏には、音の録音のテイクのような置き場がない。だから、録り始めてから並べるまでは、**保存していない変更がある**ことにする:
+//!   別の文書にすると、ほかの変更と一緒に捨てる (画面は、先に尋ねる)。終える依頼は、捨てると言わなければ断り、録音は続く。
+//!   尋ねずに終わるとき ([`App::leave`]) は、並べてから終わる。
+//! - 曲の上限には、録りながら気をつける: 入りきらなくなる印の手前で終える。
+
+use aoto_core::{CommandError, Laying, Performed, Revision, TakeEnd};
+use aoto_engine::marks::{Marked, PlayedMark};
+use aoto_ipc::{song_beats, DocumentId, Expected, Request, SongRecorded, SongRecording, View};
+
+use crate::performance::Performance;
+use crate::{App, Entry, Error};
+
+/// 曲に入りきるかを確かめるまでに、続けて聞く印の数。
+const MARKS_AT_ONCE: usize = 64;
+
+/// 録っている演奏と、最後の結果。
+#[derive(Default)]
+pub(crate) struct Performing {
+    live: Option<(DocumentId, Performance)>,
+    /// いまのか、最後に録った演奏の番号 ([`SongRecording::turn`])。
+    turn: u32,
+    /// 録り始めたことを、画面に知らせたか。
+    told: bool,
+    last: Option<SongRecorded>,
+}
+
+impl Performing {
+    pub(crate) const fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// もう録り始めているか。始めていれば、終えて並べるまでは、保存していない変更がある。
+    pub(crate) fn has_begun(&self) -> bool {
+        let live = self.live.as_ref();
+        live.is_some_and(|(_, own)| own.began().is_some())
+    }
+
+    pub(crate) fn shown(&self) -> Option<SongRecording> {
+        let (_, own) = self.live.as_ref()?;
+        Some(SongRecording {
+            turn: self.turn,
+            began: song_beats(own.began()),
+            clips: own.clips(),
+        })
+    }
+
+    /// 頼まれた演奏 `turn` を、いま録っているか。書いていなければ、どれでもよい。
+    pub(crate) fn check(&self, turn: Option<u32>) -> Result<(), Error> {
+        let now = self.turn;
+        match (turn, self.is_live()) {
+            (_, false) => Err(Error::NotRecording),
+            (Some(turn), true) if turn != now => Err(Error::OtherPerformance { turn, now }),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) const fn last(&self) -> Option<&SongRecorded> {
+        self.last.as_ref()
+    }
+}
+
+/// まだ何も並べていない、`own` の結果。`why` は、終わりの印がないときの理由。
+fn result(
+    turn: u32,
+    (document, revision): (DocumentId, Revision),
+    own: &Performance,
+    why: TakeEnd,
+) -> SongRecorded {
+    let (to, end) = own.ended().map_or((None, why), |(at, why)| (Some(at), why));
+    SongRecorded {
+        turn,
+        document,
+        end,
+        from: song_beats(own.began()),
+        to: song_beats(to.filter(|_| own.began().is_some())),
+        placed: 0,
+        from_copies: 0,
+        left_out: 0,
+        changed: false,
+        revision,
+        problem: None,
+    }
+}
+
+impl App {
+    /// 演奏を曲に録り始める。止まっていれば、動き出したフレームから。
+    pub(crate) fn start_performance(&mut self) -> Result<(), Error> {
+        if let Some(live) = self.recordings.live() {
+            let take = live.take.clone();
+            return Err(Error::AlreadyRecording { take });
+        }
+        if self.performing.is_live() {
+            return Err(Error::AlreadyRecordingTheSong);
+        }
+        self.sound.start_performance(&self.document)?;
+        self.performing.live = Some((self.document.id(), Performance::default()));
+        self.performing.told = false;
+        self.performing.turn = self.performing.turn.saturating_add(1);
+        Ok(())
+    }
+
+    /// 終えて、曲に並べる。
+    pub(crate) fn stop_performance(&mut self, why: TakeEnd) -> Result<(), Error> {
+        if !self.performing.is_live() {
+            return Err(Error::NotRecording);
+        }
+        let left = self.sound.end_performance(why);
+        self.hear_performance(&left);
+        // 終わりの印がなくても (流れが 1 度も書いていない)、終える。
+        self.settle_performance(why);
+        Ok(())
+    }
+
+    /// 捨てる。曲は変わらない。
+    pub(crate) fn cancel_performance(&mut self) -> Result<(), Error> {
+        if self.performing.live.take().is_none() {
+            return Err(Error::NotRecording);
+        }
+        let _ = self.sound.end_performance(TakeEnd::Asked);
+        Ok(())
+    }
+
+    /// 依頼を実行する前に、もう鳴ったものを聞く: この依頼がクリップを消しても、写しが残る。
+    pub(crate) fn listen_to_performance(&mut self) {
+        if self.performing.is_live() {
+            let marks = self.sound.performed();
+            let _ = self.hear_performance(&marks);
+        }
+    }
+
+    /// 依頼のあとで。録っていた文書が替わったか、終えることになったら、捨てる (捨てると、依頼が言っている)。返すのは、捨てたか。
+    pub(crate) fn drop_lost_performance(&mut self) -> bool {
+        let here = self.document.id();
+        let end = match &self.performing.live {
+            Some((document, _)) if *document != here => TakeEnd::DocumentReplaced,
+            Some(_) if self.quitting => TakeEnd::Quit,
+            _ => return false,
+        };
+        let _ = self.sound.end_performance(end);
+        if let Some((document, own)) = self.performing.live.take() {
+            let revision = self.document.session().revision();
+            self.performing.last = Some(result(
+                self.performing.turn,
+                (document, revision),
+                &own,
+                end,
+            ));
+        }
+        true
+    }
+
+    /// 届いた印を読む。アプリ本体が、短い間隔で呼ぶ。返すのは、録り始めた・終わって曲に並べたときの、画面に知らせるもの。待たない。
+    pub fn tend_performance(&mut self) -> Option<(View, Request)> {
+        if !self.performing.is_live() {
+            return None;
+        }
+        let marks = self.sound.performed();
+        let end = self.hear_performance(&marks);
+        let expected = Expected::NOTHING;
+        let told = if let Some(end) = end {
+            self.settle_performance(end);
+            Request::SongRecordStop {
+                turn: Some(self.performing.turn),
+                expected,
+            }
+        } else if self.performing.has_begun() && !self.performing.told {
+            self.performing.told = true;
+            Request::SongRecordStart { expected }
+        } else {
+            return None;
+        };
+        self.sequence = self.sequence.saturating_add(1);
+        Some((self.view(), told))
+    }
+
+    /// 印を聞く。返すのは、終わった理由。曲に入りきらなくなる印の手前で終える。
+    fn hear_performance(&mut self, marks: &[PlayedMark]) -> Option<TakeEnd> {
+        let project = self.document.session().project();
+        let (_, own) = self.performing.live.as_mut()?;
+        for some in marks.chunks(MARKS_AT_ONCE) {
+            if own.ended().is_some() {
+                break;
+            }
+            let before = own.clone();
+            for mark in some {
+                own.hear(mark);
+            }
+            own.keep_copies(project);
+            if project.has_room_to_perform(&own.performed(project)) {
+                continue;
+            }
+            // このなかのどこかで、入りきらなくなった。1 つずつ聞き直す。
+            *own = before;
+            for mark in some {
+                let fitted = own.clone();
+                own.hear(mark);
+                own.keep_copies(project);
+                if !project.has_room_to_perform(&own.performed(project)) {
+                    *own = fitted;
+                    own.hear(&PlayedMark {
+                        what: Marked::Ended(TakeEnd::SongFull),
+                        ..*mark
+                    });
+                    break;
+                }
+            }
+        }
+        own.ended().map(|(_, why)| why)
+    }
+
+    /// 終わった演奏を、曲に並べて、結果を覚える。
+    fn settle_performance(&mut self, why: TakeEnd) {
+        let Some((document, own)) = self.performing.live.take() else {
+            return;
+        };
+        // 音声の側にも、終わったと伝える (曲がいっぱいのときは、まだ終わっていない)。
+        let _ = self.sound.end_performance(why);
+        let before = self.document.session().revision();
+        let mut result = result(self.performing.turn, (document, before), &own, why);
+        let performed = own.performed(self.document.session().project());
+        if !performed.is_empty() {
+            match self.lay(performed) {
+                Ok((laying, changed)) => {
+                    result.placed = laying.placed;
+                    result.from_copies = laying.from_copies;
+                    result.left_out = laying.left_out;
+                    result.changed = changed;
+                }
+                Err(error) => result.problem = Some(error.to_string()),
+            }
+        }
+        result.revision = self.document.session().revision();
+        self.performing.last = Some(result);
+    }
+
+    /// 曲に並べる。返すのは、その結果と、曲が変わったか (曲が空のトラックを止めただけなら、変わらない)。
+    fn lay(&mut self, performed: Vec<Performed>) -> Result<(Laying, bool), Error> {
+        let project = self.document.session().project();
+        let laying = project.would_lay(&performed)?;
+        match self.edit_with(Entry::Perform { performed }) {
+            Ok(()) => {}
+            Err(Error::Command(CommandError::EmptyBatch)) => return Ok((laying, false)),
+            Err(error) => return Err(error),
+        }
+        self.hold_assets();
+        self.lend_samples();
+        self.sound.publish(&self.document);
+        Ok((laying, true))
+    }
+}

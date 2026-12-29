@@ -343,6 +343,19 @@ fn arguments(request: &Request) -> Vec<String> {
             let line = std::iter::once("record-stop").chain(take.as_deref());
             with(expected, &None, line.map(str::to_owned).collect())
         }
+        Request::SongRecordStart { expected } => {
+            with(expected, &None, words(&["song-record-start"]))
+        }
+        Request::SongRecordStop { turn, expected } => {
+            let line = std::iter::once("song-record-stop".to_owned());
+            let turn = turn.map(|turn| turn.to_string());
+            with(expected, &None, line.chain(turn).collect())
+        }
+        Request::SongRecordCancel { turn, expected } => {
+            let line = std::iter::once("song-record-cancel".to_owned());
+            let turn = turn.map(|turn| turn.to_string());
+            with(expected, &None, line.chain(turn).collect())
+        }
         Request::PresetList => words(&["preset-list"]),
         Request::SoundFolders => words(&["sound-folders"]),
         Request::SoundFolderAdd { path, expected } => {
@@ -1719,6 +1732,9 @@ impl Side {
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
@@ -2368,6 +2384,9 @@ impl Rig {
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }
@@ -2421,6 +2440,9 @@ fn variant(request: &Request) -> String {
         Request::JobCancel { .. } => "job-cancel".to_owned(),
         Request::RecordStart { .. } => "record-start".to_owned(),
         Request::RecordStop { .. } => "record-stop".to_owned(),
+        Request::SongRecordStart { .. } => "song-record-start".to_owned(),
+        Request::SongRecordStop { .. } => "song-record-stop".to_owned(),
+        Request::SongRecordCancel { .. } => "song-record-cancel".to_owned(),
         Request::TakeStatus { .. } => "take-status".to_owned(),
         Request::TakeList => "take-list".to_owned(),
         Request::TakeRecover { .. } => "take-recover".to_owned(),
@@ -4277,6 +4299,27 @@ fn table() -> Vec<(Request, bool)> {
         (quit(false), false),
         // 録音とテイク。このアプリに入力はないので、録音は断られ、テイクもない (通る録音は、デスクトップのテスト)。
         (record_start(1, 1), false),
+        // 音を鳴らしていないこのアプリでは、演奏も録れない (通るのは、デスクトップのテスト)。
+        (
+            Request::SongRecordStart {
+                expected: Expected::NOTHING,
+            },
+            false,
+        ),
+        (
+            Request::SongRecordStop {
+                turn: None,
+                expected: Expected::NOTHING,
+            },
+            false,
+        ),
+        (
+            Request::SongRecordCancel {
+                turn: None,
+                expected: Expected::NOTHING,
+            },
+            false,
+        ),
         (record_stop(None), false),
         (record_stop(Some("0123456789abcdef.1")), false),
         (Request::TakeList, true),
@@ -4686,6 +4729,9 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
         | Request::RecordStop { expected: slot, .. }
+        | Request::SongRecordStart { expected: slot }
+        | Request::SongRecordStop { expected: slot, .. }
+        | Request::SongRecordCancel { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }
@@ -4787,6 +4833,8 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
             ]
             .contains(&&**name)
         })
+        // 音を鳴らしているアプリにだけある: `a_performance_is_laid_in_the_song_from_the_command_line`。
+        .filter(|name| !name.starts_with("song-record-"))
         .chain(["save <path>", "quit --discard", "asset-locate --replace"].map(str::to_owned))
         .collect();
     let missing: Vec<&String> = every.difference(&passed).collect();
@@ -5590,6 +5638,17 @@ struct Studio {
     opened: Arc<std::sync::atomic::AtomicUsize>,
     /// 始まる境が、いつまでも来ない。
     held: bool,
+    /// まだ読まれていない、演奏の印。
+    marks: Vec<aoto_engine::marks::PlayedMark>,
+}
+
+/// `beat` 拍で起きたことの印。
+fn played(beat: u32, what: aoto_engine::marks::Marked) -> aoto_engine::marks::PlayedMark {
+    aoto_engine::marks::PlayedMark {
+        frame: aoto_core::SampleFrame::ZERO,
+        beat: aoto_core::Beats::from_f64(f64::from(beat)).expect("beats"),
+        what,
+    }
 }
 
 impl aoto_app::Sound for Studio {
@@ -5650,6 +5709,36 @@ impl aoto_app::Sound for Studio {
 
     fn stop_recording(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
+    }
+
+    /// トラック 1 のはじめのクリップを、0 拍から鳴らす。
+    fn start_performance(
+        &mut self,
+        document: &aoto_app::Document,
+    ) -> Result<(), aoto_ipc::AudioRefusal> {
+        use aoto_engine::marks::{Marked, Played};
+        let track = &document.session().project().tracks[0];
+        let now = Played::Clip {
+            clip: track.clips[0].as_ref().expect("a clip").id,
+            origin: aoto_core::ClipOrigin::at(aoto_core::Beats::ZERO),
+            launch: 1,
+        };
+        let track = track.id;
+        self.marks = vec![
+            played(0, Marked::Began),
+            played(0, Marked::Source { track, now }),
+        ];
+        Ok(())
+    }
+
+    fn end_performance(&mut self, why: aoto_core::TakeEnd) -> Vec<aoto_engine::marks::PlayedMark> {
+        let mut left = std::mem::take(&mut self.marks);
+        left.push(played(4, aoto_engine::marks::Marked::Ended(why)));
+        left
+    }
+
+    fn performed(&mut self) -> Vec<aoto_engine::marks::PlayedMark> {
+        std::mem::take(&mut self.marks)
     }
 
     fn end_recording(&mut self, husk: aoto_recording::Husk) -> aoto_app::InputEnd {
@@ -5808,4 +5897,35 @@ fn a_take_is_recorded_put_back_and_discarded_from_the_command_line() {
     ok(&["take-discard", &take]);
     let listed = ok(&["take-list"]);
     assert_eq!(listed["takes"]["takes"], serde_json::json!([]));
+}
+
+/// CLI だけで: 演奏を録って、曲に並べ、取り消し、もう 1 度録って、捨てる。
+#[test]
+fn a_performance_is_laid_in_the_song_from_the_command_line() {
+    let workspace = Workspace::new();
+    let (live, _alone) = recording_app(&workspace, Studio::default());
+    let run = |line: &[&str]| say(&live, line);
+    let ok = |line: &[&str]| run(line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    ok(&["track-add", "Lead"]);
+    ok(&["scene-add", "A"]);
+    ok(&["clip-set", "1", "1", "Loop"]);
+    let song =
+        |shown: &serde_json::Value| shown["tracks"][0]["song"].as_array().map_or(0, Vec::len);
+    let started = ok(&["song-record-start"]);
+    assert!(started["song_recording"].is_object(), "{started}");
+    let refused = run(&["song-record-start"]).expect_err("a second one");
+    assert!(refused.contains("song-record-stop"), "{refused}");
+    let refused = run(&["song-record-stop", "7"]).expect_err("another one");
+    assert!(refused.contains("performance 7"), "{refused}");
+    let stopped = ok(&["song-record-stop", "1"]);
+    assert_eq!(stopped["song_recorded"]["placed"], 1);
+    assert_eq!(stopped["song_recorded"]["end"], "asked");
+    assert_eq!(stopped["song_recording"], serde_json::Value::Null);
+    assert_eq!(song(&stopped), 1);
+    assert_eq!(song(&ok(&["undo"])), 0);
+    ok(&["song-record-start"]);
+    let dropped = ok(&["song-record-cancel"]);
+    assert_eq!(dropped["song_recording"], serde_json::Value::Null);
+    assert_eq!(song(&dropped), 0);
+    assert!(run(&["song-record-cancel"]).is_err());
 }

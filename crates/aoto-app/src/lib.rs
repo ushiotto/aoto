@@ -127,6 +127,7 @@ mod imports;
 mod jobs;
 mod lane;
 mod level;
+pub mod performance;
 mod plays;
 mod preset_racks;
 mod presets;
@@ -136,6 +137,7 @@ mod recovery;
 mod samples;
 mod searches;
 mod slices;
+mod song_recording;
 mod sounds;
 mod stems;
 pub mod surface;
@@ -152,6 +154,7 @@ use aoto_core::{
     Instrument, LaunchReport, MappedTo, MidiMessage, PadId, PadRef, Position, ProjectView, SceneId,
     SceneRef, Session, TakeEnd, Track, TrackId, TrackRef,
 };
+use aoto_engine::marks::PlayedMark;
 use aoto_file::assets::{self, Located, Ready};
 use aoto_file::library::{LibraryError, PresetName};
 use aoto_file::recovery::{Entry, Recovered};
@@ -299,11 +302,16 @@ pub enum Error {
     NotArmed { track: TrackRef },
     #[error("a recording is already under way (take {take}): stop it first (`aoto --live record-stop`). Nothing was changed")]
     AlreadyRecording { take: String },
+    #[error("a performance is being recorded into the song: stop it first (`aoto --live song-record-stop`). Nothing was changed")]
+    AlreadyRecordingTheSong,
     #[error("nothing is being recorded")]
     NotRecording,
     /// 終えるよう頼まれた録音は、もう終わっていて、別の録音が進んでいる。
     #[error("take {take} is no longer being recorded. Another recording is under way (take {now}), and it goes on")]
     OtherRecording { take: String, now: String },
+    /// 終える・捨てるよう頼まれた演奏は、もう終わっていて、別の演奏を録っている。
+    #[error("performance {turn} is no longer being recorded. Another one is under way (performance {now}), and it goes on")]
+    OtherPerformance { turn: u32, now: u32 },
     /// 書く先がないので、録音できない・テイクを扱えない。
     #[error("takes are kept in the folder for unsaved work, and it cannot be used ({0})")]
     NoTakes(String),
@@ -580,6 +588,27 @@ pub trait Sound: Send {
         InputEnd::default()
     }
 
+    /// 演奏の印 ([`aoto_engine::marks`]) を頼む。`document` は、いまの文書。待たない。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき (出力の流れがない)。何も頼んでいない。
+    fn start_performance(&mut self, document: &Document) -> Result<(), AudioRefusal> {
+        let _ = document;
+        Err(AudioRefusal::needs_app())
+    }
+
+    /// 演奏の印を、いま終える。返すのは、まだ読んでいなかった印。もう終わっていたのでなければ、最後は `why` の終わりの印。待たない。
+    fn end_performance(&mut self, why: TakeEnd) -> Vec<PlayedMark> {
+        let _ = why;
+        Vec::new()
+    }
+
+    /// 前に読んでから届いた演奏の印。始めたら、終わりの印が、必ず 1 度、最後に出る (流れがなくなっても)。待たない。
+    fn performed(&mut self) -> Vec<PlayedMark> {
+        Vec::new()
+    }
+
     /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す
     /// ([`aoto_core::Session::with_settled_launches`])。数を読むだけ (待たない)。
     fn launches(&self, document: &Document) -> Acknowledged {
@@ -650,6 +679,8 @@ pub struct App {
     library: Library,
     /// 進んでいる録音と、終わった録音の結果。
     recordings: Recordings,
+    /// 演奏を曲に録っていること。
+    performing: song_recording::Performing,
     /// 利用者のライブラリ (プリセット) がどこにあるか。渡されていなければ、使わない理由。
     home: Result<LibraryHome, String>,
     /// 音のフォルダの設定と索引がどこにあるか。渡されていなければ、使わない理由。
@@ -930,6 +961,7 @@ impl App {
             recovery_area: None,
             library: Library::new(),
             recordings: Recordings::new(),
+            performing: song_recording::Performing::default(),
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),
@@ -1090,6 +1122,7 @@ impl App {
     /// 待たない (録音も仕事も、終わりはいつもどおり届く)。何度呼んでもよい。終えられなかったら [`App::resume`]。
     pub fn leave(&mut self) {
         self.end_writing();
+        let _ = self.stop_performance(TakeEnd::Quit);
         self.flush();
         self.quitting = true;
         self.sound.hush();
@@ -1233,6 +1266,8 @@ impl App {
             sliced: None,
             started: None,
             result_of: None,
+            song_recording: self.performing.shown(),
+            song_recorded: self.performing.last().cloned().map(Box::new),
             recording: self.recordings.shown(),
             take: self.recordings.newest().cloned().map(Box::new),
             takes: None,
@@ -1370,7 +1405,7 @@ impl App {
             Entry::Dispatch { command, gesture } => (std::slice::from_ref(command), gesture),
             Entry::Batch { commands, gesture } => (commands.as_slice(), gesture),
             // 依頼ではないので、手を終わらせない。
-            Entry::Draw { .. } => (&[][..], &None),
+            Entry::Draw { .. } | Entry::Perform { .. } => (&[][..], &None),
         };
         let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
         let held = self.hold_for(commands, gesture.as_deref());
@@ -1388,6 +1423,9 @@ impl App {
                     (self.document).transact(commands, gesture.as_deref(), &launches)?;
                 }
                 (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
+                (Entry::Perform { performed }, _) => {
+                    self.document.perform(performed, &launches)?;
+                }
             }
             Ok(())
         });
@@ -1982,6 +2020,9 @@ impl App {
             let take = live.take.clone();
             return Err(Error::AlreadyRecording { take });
         }
+        if self.performing.is_live() {
+            return Err(Error::AlreadyRecordingTheSong);
+        }
         let project = self.document.session().project();
         let slot = project.empty_audio_slot(track, scene)?;
         let target = project.tracks.iter().find(|it| it.id == slot.0);
@@ -2532,6 +2573,7 @@ impl App {
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
+        let dropped = self.drop_lost_performance();
         self.stop_if_overtaken();
         let settled = self.follow_recording();
         self.load_samples();
@@ -2543,9 +2585,15 @@ impl App {
         let take = take.cloned();
         done.map(|view| View {
             // 録り終えたものの行き先が決まったら、この答えにも出す。
+            song_recording: self.performing.shown(),
+            song_recorded: self.performing.last().cloned().map(Box::new),
             recording: self.recordings.shown(),
             take: take.map(Box::new),
-            ..if settled { self.after(view) } else { view }
+            ..if settled || dropped {
+                self.after(view)
+            } else {
+                view
+            }
         })
         .map(|view| View {
             // やめたことは、やめさせた依頼の答えにも出る。
@@ -2594,6 +2642,9 @@ impl App {
     fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
         if self.quitting && request.class() != RequestClass::Read {
             return Err(Error::Quitting);
+        }
+        if request.class() != RequestClass::Read {
+            self.listen_to_performance();
         }
         let heard = self.before_request(request);
         let mut audio = None;
@@ -2923,6 +2974,20 @@ impl App {
             Request::RecordStop { take, expected } => {
                 self.document.expect(*expected)?;
                 self.stop_recording(take.as_deref())?;
+            }
+            Request::SongRecordStart { expected } => {
+                self.document.expect(*expected)?;
+                self.start_performance()?;
+            }
+            Request::SongRecordStop { turn, expected } => {
+                self.document.expect(*expected)?;
+                self.performing.check(*turn)?;
+                self.stop_performance(TakeEnd::Asked)?;
+            }
+            Request::SongRecordCancel { turn, expected } => {
+                self.document.expect(*expected)?;
+                self.performing.check(*turn)?;
+                self.cancel_performance()?;
             }
             Request::TakeStatus { take } => {
                 if !self.recordings.is_live(take) && self.recordings.result(take).is_none() {
@@ -3308,6 +3373,10 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        // 並べたときは、自分で渡す。
+        | Request::SongRecordStart { .. }
+        | Request::SongRecordStop { .. }
+        | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeDiscard { .. }
@@ -3545,9 +3614,15 @@ fn failure(error: &Error) -> Failure {
         Failure::NoSuchJob { message }
     } else if matches!(error, Error::NotArmed { .. }) {
         Failure::NotArmed { message }
-    } else if matches!(error, Error::AlreadyRecording { .. }) {
+    } else if matches!(
+        error,
+        Error::AlreadyRecording { .. } | Error::AlreadyRecordingTheSong
+    ) {
         Failure::AlreadyRecording { message }
-    } else if matches!(error, Error::NotRecording | Error::OtherRecording { .. }) {
+    } else if matches!(
+        error,
+        Error::NotRecording | Error::OtherRecording { .. } | Error::OtherPerformance { .. }
+    ) {
         Failure::NotRecording { message }
     } else if matches!(
         error,

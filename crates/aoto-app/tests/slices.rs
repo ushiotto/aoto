@@ -547,6 +547,47 @@ fn a_warped_clip_is_cut_along_its_beats() {
     assert_eq!(starts, [0.0, 1.0, 2.0, 3.0]);
 }
 
+/// ワープしたクリップの約束: どのテンポでも、どのスライスも、クリップが同じところを鳴らす拍で始まる。マーカーが 3 つあって、途中で傾きが
+/// 変わっても。間は、空くか切れる (パッドは伸び縮みしない)。
+#[test]
+fn the_slices_of_a_warped_clip_stay_on_their_beats_at_any_tempo() {
+    for bpm in [70.0, 120.0, 171.3] {
+        let mut desk = Desk::with(44_100, bpm);
+        // 端のマーカーは、フレーム 0 が拍 0、フレーム 88,200 が拍 4。
+        desk.edit(Command::ClipSetWarpTempo {
+            track: 1.into(),
+            scene: 1.into(),
+            bpm: 120.0,
+        });
+        desk.edit(Command::WarpMarkerAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            frame: 44_100,
+            beat: Some(2.5),
+        });
+        desk.length(4.0);
+        let report = desk.slice(SliceBy::Hits);
+        assert_eq!(report.cuts.len(), 10);
+        #[expect(clippy::cast_precision_loss, reason = "2 秒の音")]
+        let on_beat = |frame: u64| {
+            let frame = frame as f64;
+            if frame <= 44_100.0 {
+                frame / 44_100.0 * 2.5
+            } else {
+                2.5 + (frame - 44_100.0) / 44_100.0 * 1.5
+            }
+        };
+        let played = notes(&desk.project().tracks[1]);
+        assert_eq!(played.len(), 10);
+        for (note, cut) in played.iter().zip(&report.cuts) {
+            assert_eq!(note.pitch, cut.note);
+            let late = on_beat(cut.frame) - note.start;
+            // 1 tick より近い。
+            assert!((-1e-9..2e-7).contains(&late), "{bpm}: {cut:?} {note:?}");
+        }
+    }
+}
+
 #[test]
 fn what_cannot_be_sliced_is_refused_and_changes_nothing() {
     let mut desk = Desk::unloaded(48_000, 120.0);

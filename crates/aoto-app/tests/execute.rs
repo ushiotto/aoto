@@ -8,7 +8,7 @@
 
 #![cfg(test)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,13 +24,15 @@ use aoto_core::{
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, ExportError, FileError, Identify, Identity};
 use aoto_ipc::strategies::{
-    aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, JOURNALS, MIDI_PORTS,
+    aim, any_request, bounced_and_saved, sliced_and_saved, ANOTHER_DOCUMENT, AUDIO_DEVICES,
+    JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
-    AudioState, AudioStatus, BufferChoice, DeviceChoice, DocumentId, EditCount, Expected,
-    ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind, FileIdentity,
-    MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass, Response,
+    AudioState, AudioStatus, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId,
+    EditCount, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind,
+    FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
+    Response, SliceOrder,
 };
 use proptest::prelude::*;
 
@@ -183,6 +185,32 @@ impl Workspace {
         }
         now
     }
+}
+
+/// `project` に置いた文書 `session` の隣に、増えるはずの音声ファイル: `made` (ほんとうにある音) のうち、文書が指していて、
+/// `before` にまだなかったもの。生成器が指紋だけを書いた音は、どこにもないので、運べない。中身は、`now` にあるもの。
+/// 名前は中身の指紋なので、中身が指紋と違えば落ちる。1 つでも増えるなら、写すときの排他のファイルも増える。
+fn sounds_brought(
+    project: &Path,
+    session: &Session,
+    made: &BTreeSet<Identity>,
+    (before, now): (&Files, &Files),
+) -> Files {
+    let mut folder = project.as_os_str().to_owned();
+    folder.push(".assets");
+    let folder = PathBuf::from(folder);
+    let mut brought = Files::new();
+    for content in session.asset_contents().intersection(made) {
+        let path = folder.join(format!("{}.wav", content.sha256()));
+        if before.contains_key(&path) {
+            continue;
+        }
+        let bytes = now.get(&path).cloned().unwrap_or_default();
+        assert_eq!(Identity::of(&bytes), *content, "{}", path.display());
+        brought.insert(path, bytes);
+        brought.insert(folder.join(".import.lock"), Vec::new());
+    }
+    brought
 }
 
 impl Drop for Workspace {
@@ -497,6 +525,9 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }
+        | Request::SongRecordStart { .. }
+        | Request::SongRecordStop { .. }
+        | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::TakeRecover { .. }
@@ -593,6 +624,9 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
+        | Request::SongRecordStart { expected }
+        | Request::SongRecordStop { expected, .. }
+        | Request::SongRecordCancel { expected, .. }
         | Request::TakeRecover { expected, .. }
         | Request::TakeDiscard { expected, .. }
         | Request::PresetSave { expected, .. }
@@ -660,6 +694,9 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
         | Request::RecordStop { expected: slot, .. }
+        | Request::SongRecordStart { expected: slot }
+        | Request::SongRecordStop { expected: slot, .. }
+        | Request::SongRecordCancel { expected: slot, .. }
         | Request::TakeRecover { expected: slot, .. }
         | Request::TakeDiscard { expected: slot, .. }
         | Request::PresetSave { expected: slot, .. }
@@ -1476,11 +1513,15 @@ proptest! {
     #[test]
     fn a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may(
         // 場所は仮の名前で作り、作業フォルダを作ってから本物の場所に読み替える。
-        requests in prop::collection::vec(any_request(Workspace::placeholders()), 0..40),
+        requests in prop::collection::vec(prop_oneof![
+            15 => any_request(Workspace::placeholders()).prop_map(|request| vec![request]),
+            1 => bounced_and_saved(Workspace::placeholders()),
+            1 => sliced_and_saved(Workspace::placeholders()),
+        ], 0..40).prop_map(|steps| steps.concat()),
         // 書きかけを置く名前に、もとから別のファイルがある場所。
         occupied in prop::collection::vec(any::<bool>(), Workspace::PATHS),
         // その依頼の前に、ほかの aoto (ファイルモードの CLI) が、アプリの開いているファイルを書き換えるか。
-        intrusions in prop::collection::vec(any::<bool>(), 40),
+        intrusions in prop::collection::vec(any::<bool>(), 120),
     ) {
         let workspace = Workspace::occupied("property", &occupied);
         // 前の起動が残した記録: まだ保存していなかった文書のもの、a.aoto (デモを保存してあった) から続くもの、壊れたもの。
@@ -1506,6 +1547,8 @@ proptest! {
         // そのときのプロジェクトを覚えておく (その位置がもう履歴にないなら `None`)。
         let mut saved = Saved::now(app.document());
         let mut audio_now = AudioSettings::default();
+        // バウンスで作った音。
+        let mut made = BTreeSet::new();
         let requests = requests.iter().map(|request| workspace.resolve(request));
         for (request, intrusion) in requests.zip(intrusions) {
             if let Some(open) = app.document().path().filter(|_| intrusion) {
@@ -1614,7 +1657,7 @@ proptest! {
                         _ => FailureKind::Rejected,
                     },
                     Error::NotArmed { .. } => FailureKind::NotArmed,
-                    Error::NotRecording | Error::OtherRecording { .. } => FailureKind::NotRecording,
+                    Error::NotRecording | Error::OtherRecording { .. } | Error::OtherPerformance { .. } => FailureKind::NotRecording,
                     Error::UnknownTake { .. }
                     | Error::Take(aoto_file::takes::TakeError::NoSuchTake { .. }) => {
                         FailureKind::NoSuchTake
@@ -1754,7 +1797,7 @@ proptest! {
                 | Request::Meters
                 | Request::AudioSet { .. }
                 | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::PadPlay { .. }
-                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
+                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
@@ -1843,6 +1886,9 @@ proptest! {
                 // このアプリは入力を持たないので、テイクもない (録音は `tests/recording.rs`)。
                 Request::RecordStart { .. }
                 | Request::RecordStop { .. }
+                | Request::SongRecordStart { .. }
+                | Request::SongRecordStop { .. }
+                | Request::SongRecordCancel { .. }
                 | Request::TakeStatus { .. }
                 | Request::TakeRecover { .. }
                 | Request::TakeDiscard { .. } => {
@@ -1873,6 +1919,15 @@ proptest! {
                     prop_assert_eq!(tracks(session), tracks(was) + usize::from(!order.replace));
                     let own = session.project().tracks.last().map(|own| own.id);
                     prop_assert_eq!(bounced.map(|own| own.track), own);
+                    let sounds = session.project().assets.iter();
+                    made.extend(sounds.map(|own| own.source.content).filter(|own| !was.asset_contents().contains(own)));
+                    // 音は、保存してある文書なら、その隣に置かれる。まだなら、復旧用のフォルダに。
+                    let now = workspace.files();
+                    let mut expected = files;
+                    if let Some(path) = document.path() {
+                        expected.extend(sounds_brought(path, session, &made, (&expected, &now)));
+                    }
+                    prop_assert_eq!(now, expected);
                     saved.after_an_edit(was, session);
                     journalled = true;
                 }
@@ -1880,6 +1935,7 @@ proptest! {
                 Request::ClipSlice { order, .. } if order.dry_run => {
                     prop_assert_eq!(&document, &before);
                     prop_assert_eq!(sliced.map(|own| own.track), Some(None));
+                    prop_assert_eq!(workspace.files(), files);
                 }
                 Request::ClipSlice { .. } => {
                     prop_assert_eq!(document.generation(), before.generation());
@@ -1888,6 +1944,8 @@ proptest! {
                     prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len() + 1);
                     let own = session.project().tracks.last().map(|own| own.id);
                     prop_assert_eq!(sliced.map(|own| own.track), Some(own));
+                    // 音声ファイルは作らない。
+                    prop_assert_eq!(workspace.files(), files);
                     saved.after_an_edit(was, session);
                     journalled = true;
                 }
@@ -2019,10 +2077,11 @@ proptest! {
                     prop_assert_eq!(
                         (document.path(), document.dirty()), (Some(target), false)
                     );
-                    // 書いたのは保存先 (と、その排他のためのファイル) だけで、中身は開き直せば同じプロジェクトと履歴。
+                    // 書いたのは保存先 (と、その排他のためのファイル、まだ隣になかった音) だけで、中身は開き直せば同じプロジェクトと履歴。
                     prop_assert!(lock_of(target).is_file());
                     let now = workspace.files_but_a_new_lock(&files, Some(target));
                     let mut expected = files;
+                    expected.extend(sounds_brought(target, session, &made, (&expected, &now)));
                     expected.insert(target.to_owned(), saved_form(session).into_bytes());
                     prop_assert_eq!(now, expected);
                     prop_assert_eq!(
@@ -2117,6 +2176,7 @@ proptest! {
                     | Request::SoundSearch { .. }
                     | Request::SoundOutline { .. }
                     | Request::Export { .. }
+                    | Request::ClipSlice { order: SliceOrder { dry_run: true, .. }, .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2221,6 +2281,74 @@ fn take_away(order: &ExportOrder) {
         std::fs::remove_file(&order.out)
     };
     removed.expect("the audio was written");
+}
+
+/// バウンスした音は、保存した先の隣に、足りないものだけが置かれる (#367 の CI が、性質テストの見立ての漏れとして見つけた)。
+#[test]
+fn a_bounced_sound_goes_beside_every_file_the_document_is_saved_to_and_nothing_else_does() {
+    let workspace = Workspace::new("bounce-then-save");
+    let mut app = App::with_recovery(Session::demo(), &workspace.recovery(), |_| {});
+    let bounce = |turns: u16| Request::Bounce {
+        order: BounceOrder {
+            track: 1.into(),
+            what: BounceWhat::Clip {
+                scene: 1.into(),
+                turns,
+                settled: false,
+            },
+            replace: false,
+            sample_rate: Some(8_000),
+        },
+        expected: Expected::NOTHING,
+    };
+    let [first, second] = ["a.aoto", "b.aoto"].map(|name| workspace.file(name));
+    let mut run = |request: &Request, brings: usize| {
+        let before = workspace.files();
+        app.execute(request).expect("it goes through");
+        let (now, document) = (workspace.files(), app.document());
+        let mut expected = before.clone();
+        if let Some(path) = document.path() {
+            expected.extend(sounds_brought(
+                path,
+                document.session(),
+                &document.session().asset_contents(),
+                (&before, &now),
+            ));
+            if matches!(request, Request::Save { .. }) {
+                let written = saved_form(document.session()).into_bytes();
+                expected.insert(path.to_owned(), written);
+                expected.insert(lock_of(path), Vec::new());
+            }
+        }
+        let new = |files: &Files| {
+            files
+                .keys()
+                .filter(|path| path.extension() == Some("wav".as_ref()))
+                .count()
+        };
+        assert_eq!(new(&now) - new(&before), brings, "{request:?}");
+        assert_eq!(now, expected, "{request:?}");
+    };
+    // まだ保存していなければ、隣はない。
+    run(&bounce(1), 0);
+    run(&save_to(&first), 1);
+    run(&SAVE, 0);
+    // 保存してあれば、バウンスしたときに置かれる。Undo しても、履歴が指しているので、どちらも持っていく。
+    run(&bounce(2), 1);
+    run(&dispatch(Command::Undo), 0);
+    run(&save_to(&second), 2);
+    // 前の保存先に戻す。そこには、もう 2 つともある。
+    let there = aoto_file::identity_at(&first).expect("read");
+    let overwrite = there.map(|found| FileIdentity {
+        bytes: found.bytes(),
+        sha256: found.sha256(),
+    });
+    let back = Request::Save {
+        path: Some(first),
+        overwrite,
+        expected: Expected::NOTHING,
+    };
+    run(&back, 0);
 }
 
 /// ファイルに対しても、ステムを書ける。もうあるフォルダには書かず、どちらのときも、ほかには何も変えない。
@@ -2383,6 +2511,9 @@ impl Workspace {
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
+            | Request::SongRecordStart { .. }
+            | Request::SongRecordStop { .. }
+            | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
             | Request::TakeRecover { .. }

@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Automated, ClipId, Command, CommandError, Drawn, Generation, Hand, Position, Revision, Session,
+    Automated, ClipId, Command, CommandError, Drawn, Generation, Hand, Performed, Position,
+    Revision, Session,
 };
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
@@ -187,6 +188,21 @@ impl Document {
         launches: &Acknowledged,
     ) -> Result<(), CommandError> {
         let run = |session: &mut Session| session.draw(lines);
+        self.session
+            .with_settled_launches(&launches.report, launches.idle, run)
+    }
+
+    /// 演奏したものを曲に並べる ([`Session::perform`])。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::perform`] が失敗したとき。その場合は何も変わらない。
+    pub(crate) fn perform(
+        &mut self,
+        performed: &[Performed],
+        launches: &Acknowledged,
+    ) -> Result<(), CommandError> {
+        let run = |session: &mut Session| session.perform(performed).map(|_| ());
         self.session
             .with_settled_launches(&launches.report, launches.idle, run)
     }

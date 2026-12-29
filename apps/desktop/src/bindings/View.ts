@@ -32,6 +32,8 @@ import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
 import type { SliceReport } from "./SliceReport";
+import type { SongRecorded } from "./SongRecorded";
+import type { SongRecording } from "./SongRecording";
 import type { SoundReport } from "./SoundReport";
 import type { StayedTargets } from "./StayedTargets";
 import type { TakeList } from "./TakeList";
@@ -190,6 +192,14 @@ started?: JobId,
  * 進んでいる録音。どの答えにも出る。なければ、項目ごと出ない。
  */
 recording?: Recording, 
+/**
+ * 曲に録っている演奏。どの答えにも出る。なければ、項目ごと出ない。クリップの数は、通し番号が同じでも増える。
+ */
+song_recording?: SongRecording, 
+/**
+ * このアプリで最後に曲に録った演奏の結果。どの答えにも出る。
+ */
+song_recorded?: SongRecorded, 
 /**
  * このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
  */

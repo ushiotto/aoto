@@ -14,6 +14,7 @@ use crate::macros;
 use crate::mixer::MixCatalog;
 use crate::overrides::{hands_of, Hand};
 use crate::parameters::Catalog;
+use crate::performed::{Laying, Performed};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
@@ -567,6 +568,35 @@ impl Session {
         }
         let commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
         self.commit(&commands, Grouping::Since(&turned))
+    }
+
+    /// 演奏したもの `performed` を、曲に並べる ([`crate::performed`])。全部で Undo の 1 段。続いているジェスチャーは、ここで終わる。
+    ///
+    /// # Errors
+    ///
+    /// 並べるものが 1 つもないとき ([`CommandError::EmptyBatch`])、曲の上限を超えるとき。その場合、状態は一切変わらない。
+    pub fn perform(&mut self, performed: &[Performed]) -> Result<Laying, CommandError> {
+        let revision = self.revision.next()?;
+        let position = self.history.fresh_position()?;
+        let before = Before::of(&self.project, self.next_id.next());
+        let parts = self.project.parts();
+        let mut next_id = self.next_id;
+        let (changes, laying) = self.project.performed(performed, &mut next_id)?;
+        if changes.is_empty() {
+            return Err(CommandError::EmptyBatch);
+        }
+        apply_all(&changes, &mut self.project, Direction::Forward)?;
+        let now = self.project.parts();
+        if now > MAX_PARTS && now > parts {
+            apply_all(&changes, &mut self.project, Direction::Back)?;
+            return Err(CommandError::TooManyParts { found: now });
+        }
+        self.next_id = next_id;
+        let grouping = Grouping::Gesture(None);
+        self.history
+            .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
+        self.project_changed(revision, &before);
+        Ok(laying)
     }
 
     /// 手が `hands` に触った: いま鳴っている線から、手のものにする ([`crate::Override`])。値を変えた編集なら、もうなっている。

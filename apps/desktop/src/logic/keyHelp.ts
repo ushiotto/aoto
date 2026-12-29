@@ -1,6 +1,6 @@
 // キーの登録簿 (src/logic/keymap.ts) を、人が読む形にする: ボタンのツールチップ、ショートカットの一覧、docs/shortcuts.md。
 // どれも表から作る (キーを、ここにも部品にも書かない)。
-import { FILE_CLI } from "./cli";
+import { FILE_CLI } from "./cliFiles";
 import { OPERATIONS } from "./keymap";
 import { type Chord, TAB_THEN_ENTER, type Area, type Operation, type Produces } from "./keyPress";
 
