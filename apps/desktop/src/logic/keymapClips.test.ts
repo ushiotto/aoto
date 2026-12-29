@@ -38,13 +38,21 @@ test("the keys work in the grid, and mean the notes in the piano roll, and leave
   }
 });
 
+const withShift = (area: "grid" | "roll") =>
+  resolve({ ...press("d"), shiftKey: true }, { area, field: null, note: null, local: [] }, state)?.id;
+
+test("with Shift, D puts the clip into the song, and only in the grid", () => {
+  expect([withShift("grid"), withShift("roll")]).toEqual(["clip_to_song", undefined]);
+});
+
 test("holding a key does not repeat it, and cutting or copying alone sends nothing", () => {
-  expect(CLIP_KEYS.map(({ repeat }) => repeat)).toEqual([false, false, false, false, false, false]);
+  expect(CLIP_KEYS.map(({ repeat }) => repeat)).toEqual([false, false, false, false, false, false, false]);
   expect(CLIP_KEYS.map(({ produces }) => produces.kind)).toEqual([
     "actions",
     "actions",
     "ui",
     "ui",
+    "actions",
     "actions",
     "actions",
   ]);

@@ -42,6 +42,7 @@ export default defineConfig({
         "soundReach.spec.ts",
         "songReach.spec.ts",
         "songHand.spec.ts",
+        "scenePut.spec.ts",
       ],
       use: { viewport: MIN_WINDOW },
     },

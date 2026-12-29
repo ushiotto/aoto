@@ -2,12 +2,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { open, takeReceived } from "./app";
 import { SCRIPTS } from "./scripts";
+import type { Script } from "./stage";
 
 const commands = async (page: Page) =>
   (await takeReceived(page)).flatMap((request) => (request.op === "dispatch" ? [request.command] : []));
 
-async function openSong(page: Page) {
-  await open(page, SCRIPTS.song, { lenient: true });
+async function openSong(page: Page, script: Script = SCRIPTS.song) {
+  await open(page, script, { lenient: true });
   await page.getByRole("button", { name: "Song", exact: true }).click();
   await takeReceived(page);
 }
@@ -59,3 +60,43 @@ for (const name of ["Pad を曲に戻す", "すべてのトラックを曲に戻
     await page.keyboard.press(".");
     expect((await commands(page)).map(({ type }) => type)).toEqual(["arrange_return", "transport_seek"]);
   });
+
+/** 選んだ配置が、行の並ぶところの中に、見える幅で出ているか。 */
+async function expectChosenSeen(page: Page) {
+  const chosen = page.locator(".song-chosen");
+  await expect(chosen).toHaveCount(1);
+  const [own, rows, top] = await Promise.all(
+    [chosen, page.locator(".song-rows"), page.locator(".song-top")].map((one) => one.boundingBox()),
+  );
+  if (!own || !rows || !top) throw new Error("曲の画面が、描かれていません");
+  expect(own.y).toBeGreaterThanOrEqual(top.y + top.height);
+  expect(own.y + own.height).toBeLessThanOrEqual(rows.y + rows.height);
+  expect(own.x + own.width).toBeGreaterThan(rows.x);
+  expect(own.width).toBeGreaterThan(20);
+}
+
+test("a placement too narrow to press is zoomed to when the keys choose it", async ({ page }) => {
+  await openSong(page, SCRIPTS.song_long);
+  await page.locator("main.song").focus();
+  await page.keyboard.press("ArrowDown");
+  // 隙間なく並んだ 200 個の行。
+  await page.keyboard.press("ArrowDown");
+  await expectChosenSeen(page);
+  await page.keyboard.press("ArrowRight");
+  await expectChosenSeen(page);
+});
+
+test("the row of the chosen placement is not left under the panel that opens", async ({ page }) => {
+  // 配置のあるトラックを、下に並べる。小さい窓で欄が開くと、行は 4 本ほどしか見えない。
+  const { project } = SCRIPTS.song;
+  await page.setViewportSize({ width: 1000, height: 540 });
+  await openSong(page, { ...SCRIPTS.song, project: { ...project, tracks: project.tracks.toReversed() } });
+  await page.locator("main.song").focus();
+  for (const _ of Array.from({ length: 4 })) await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".roll-place strong")).toContainText("Kick");
+  await expectChosenSeen(page);
+  // 押して選んだときも。
+  await page.keyboard.press("Escape");
+  await page.locator(".song-name", { hasText: "Kick" }).last().click();
+  await expectChosenSeen(page);
+});

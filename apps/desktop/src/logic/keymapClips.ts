@@ -1,5 +1,5 @@
 // クリップのキー: 作る・消す・運ぶ (src/logic/keymap.ts の表の一部)。持つだけでは何も送らず、置いたときに Command を 1 つ送る。
-import { createSelected, deleteClip, duplicateSelected, liftSelected, pasteLifted } from "./keyActions";
+import { createSelected, deleteClip, duplicateSelected, liftSelected, pasteLifted, putSelected } from "./keyActions";
 import { cmd, DELETE, shiftCmd, type Operation } from "./keyPress";
 
 const LIFT = "持っているだけの、画面の状態 (CLI の clip-move / clip-copy は、元と行き先を 1 度に指す)";
@@ -52,5 +52,13 @@ export const CLIP_KEYS = [
     areas: ["grid"],
     repeat: false,
     produces: { kind: "actions", commands: ["clip_duplicate"], build: duplicateSelected },
+  },
+  {
+    id: "clip_to_song",
+    label: "選んだクリップを、曲の終わりに置く",
+    chords: [shiftCmd("d")],
+    areas: ["grid"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["arrange_add"], build: putSelected },
   },
 ] as const satisfies readonly Operation[];

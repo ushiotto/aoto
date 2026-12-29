@@ -1,10 +1,10 @@
 import { isNoteClip } from "../logic/clips";
 import { keyArea } from "../logic/keyFocus";
 import { GRID_HEIGHT, VELOCITY_HEIGHT } from "../logic/rollMath";
-import type { ClipSummary } from "../types";
+import type { ClipSummary, PlacedClipSummary } from "../types";
 
 interface Props {
-  clip: ClipSummary;
+  clip: ClipSummary | PlacedClipSummary;
   /** 中身を読めない理由。 */
   unopened: string | null;
 }

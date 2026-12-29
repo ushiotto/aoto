@@ -12,7 +12,7 @@ import {
   type HostId,
   type Lifted,
   type SessionEvent,
-  type Slot,
+  type Chosen,
 } from "../logic/session";
 import type { JobId, View } from "../types";
 import { useEditor, useOpenClip } from "./useEditor";
@@ -27,8 +27,8 @@ interface Picking {
   showChain: (host: HostId | null, face?: PanelFace) => void;
   /** 曲の画面か、セッションの画面を開く。 */
   showSong: (open: boolean) => void;
-  /** ピアノロールで開くスロットを選ぶ。 */
-  select: (at: Slot) => void;
+  /** ピアノロールで開くスロットか、曲の配置を選ぶ。null なら、何も選ばない。 */
+  select: (at: Chosen | null) => void;
   /** クリップを持つ (⌘X / ⌘C)。null なら、放す。 */
   lift: (lifted: Lifted | null) => void;
 }
