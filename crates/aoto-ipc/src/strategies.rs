@@ -722,7 +722,7 @@ fn slice() -> impl Strategy<Value = Request> {
     let by = prop_oneof![
         Just(SliceBy::Hits),
         prop::sample::select(vec![0.0, 0.25, 1.0]).prop_map(|beats| SliceBy::Grid { beats }),
-        prop::collection::vec(0_u64..100_000, 0..4).prop_map(|frames| SliceBy::At { frames }),
+        prop::collection::vec(0_u64..100_000, 1..4).prop_map(|frames| SliceBy::At { frames }),
     ];
     (0_usize..4, 0_usize..3, by, any::<bool>(), expected()).prop_map(
         |(track, scene, by, dry_run, expected)| Request::ClipSlice {

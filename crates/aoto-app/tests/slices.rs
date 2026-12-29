@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, Load, SampleLoader, SliceError, SAMPLE_BUDGET_BYTES};
-use aoto_core::{ClipContent, ClipParam, Command, Note, Project, Session, Track};
+use aoto_core::{
+    AssetSource, ClipContent, ClipParam, Command, Identity, LaunchMode, LaunchQuantize, Note,
+    Project, Session, Track,
+};
 use aoto_ipc::{
     Expected, ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat,
     ImportTarget, Request, RequestClass, SliceBy, SliceOrder, SliceReport, View,
@@ -347,7 +350,13 @@ fn the_settings_of_the_clip_go_with_the_slices() {
 /// 高さの端数は、基準の音と微調整に分ける。
 #[test]
 fn a_pitch_between_two_keys_is_kept() {
-    for (transpose, fine) in [(0.5, 80.0), (-0.5, -80.0), (-48.0, -100.0), (48.0, 100.0)] {
+    for (transpose, fine) in [
+        (0.4, 80.0),
+        (-0.4, -80.0),
+        (0.5, 80.0),
+        (-48.0, -100.0),
+        (48.0, 100.0),
+    ] {
         let mut desk = Desk::with(48_000, 120.0);
         desk.set(ClipParam::Transpose, transpose);
         desk.set(ClipParam::Fine, fine);
@@ -389,6 +398,132 @@ fn a_loop_plays_its_pads_again() {
     );
 }
 
+/// 折り返す先は、頼まなくても切れ目になる。
+#[test]
+fn a_loop_is_cut_where_it_turns_back() {
+    let mut desk = Desk::with(48_000, 120.0);
+    desk.edit(Command::ClipSetLoop {
+        track: 1.into(),
+        scene: 1.into(),
+        start: 20_000,
+        end: 60_000,
+    });
+    desk.edit(Command::ClipSetLoopEnabled {
+        track: 1.into(),
+        scene: 1.into(),
+        enabled: true,
+    });
+    let report = desk.slice(SliceBy::At {
+        frames: vec![40_000],
+    });
+    assert_eq!(frames(&report), [0, 20_000, 40_000]);
+    let ends = desk.project().tracks[1].pads.iter();
+    let ends: Vec<f32> = ends
+        .map(|pad| (pad.sampler.smp_end * 96_000.0).round())
+        .collect();
+    assert_eq!(ends, [20_000.0, 40_000.0, 60_000.0]);
+}
+
+/// 鳴り始めのすぐあとの打音では、切らない。
+#[test]
+fn a_hit_right_after_the_start_makes_no_crumb() {
+    let mut desk = Desk::with(48_000, 120.0);
+    let all = frames(&desk.slice(SliceBy::Hits));
+    desk.edit(Command::Undo);
+    let start = |frame| Command::ClipSetStart {
+        track: 1.into(),
+        scene: 1.into(),
+        frame,
+    };
+    desk.edit(start(all[1] - 479));
+    assert_eq!(
+        frames(&desk.slice(SliceBy::Hits))[..2],
+        [all[1] - 479, all[2]]
+    );
+    desk.edit(Command::Undo);
+    desk.edit(start(all[1] - 480));
+    assert_eq!(
+        frames(&desk.slice(SliceBy::Hits))[..2],
+        [all[1] - 480, all[1]]
+    );
+}
+
+#[test]
+fn the_slices_are_launched_like_the_clip() {
+    let mut desk = Desk::with(48_000, 120.0);
+    desk.edit(Command::ClipSetLaunchMode {
+        track: 1.into(),
+        scene: 1.into(),
+        mode: LaunchMode::Toggle,
+    });
+    desk.edit(Command::ClipSetLaunchQuantize {
+        track: 1.into(),
+        scene: 1.into(),
+        quantize: Some(LaunchQuantize::None),
+    });
+    desk.slice(SliceBy::Hits);
+    let launch = |track: usize| {
+        let clip = desk.project().tracks[track].clips[0].as_ref();
+        clip.expect("clip").launch
+    };
+    assert_eq!(launch(1), launch(0));
+    assert_eq!(launch(1).mode, LaunchMode::Toggle);
+}
+
+/// 長い音では、パッドの値が指せないフレームがある。ずれた切り方はせずに、断る。
+#[test]
+fn a_cut_that_a_pad_cannot_name_is_refused() {
+    // 1,024 拍 (クリップの長さの上限) に収まるテンポで。
+    let mut desk = Desk::with(48_000, 60.0);
+    let frames = 40_000_001;
+    for command in [
+        Command::AssetAdd {
+            source: Box::new(AssetSource {
+                name: "long.wav".to_owned(),
+                content: Identity::from_digest(frames * 4 + 44, [7; 32]),
+                channels: 2,
+                sample_rate: 48_000,
+                frames,
+            }),
+        },
+        Command::ClipClear {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+        Command::ClipSetAudio {
+            track: 1.into(),
+            scene: 1.into(),
+            asset: 2.into(),
+            name: None,
+        },
+    ] {
+        desk.edit(command);
+    }
+    let mut refused = 0;
+    for frame in 33_333_333..33_333_353 {
+        let by = SliceBy::At {
+            frames: vec![frame],
+        };
+        match desk.app.execute(&slice(by, false)) {
+            Ok(_) => {
+                let pads = &desk.project().tracks[1].pads;
+                #[expect(clippy::cast_precision_loss, reason = "2^53 より小さい")]
+                let place = f64::from(pads[1].sampler.smp_start) * frames as f64;
+                #[expect(clippy::cast_precision_loss, reason = "2^53 より小さい")]
+                let wanted = frame as f64;
+                assert!((place - wanted).abs() < 0.5, "{place} {wanted}");
+                desk.edit(Command::Undo);
+            }
+            Err(Error::Slice(SliceError::Inexact { frame: found })) => {
+                assert_eq!(found, frame);
+                refused += 1;
+            }
+            Err(other) => panic!("{other}"),
+        }
+    }
+    assert!((1..20).contains(&refused), "{refused}");
+}
+
 /// ワープしたクリップは、いまのテンポの拍に並ぶ。
 #[test]
 fn a_warped_clip_is_cut_along_its_beats() {
@@ -425,6 +560,8 @@ fn what_cannot_be_sliced_is_refused_and_changes_nothing() {
         let grid = desk.refused(SliceBy::Grid { beats });
         assert!(matches!(grid, SliceError::Grid { .. }), "{grid}");
     }
+    let none = desk.refused(SliceBy::At { frames: Vec::new() });
+    assert!(matches!(none, SliceError::NoFrames), "{none}");
     let frames = vec![5, 96_000];
     let outside = desk.refused(SliceBy::At { frames });
     assert!(

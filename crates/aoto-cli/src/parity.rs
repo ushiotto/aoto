@@ -2559,6 +2559,36 @@ fn table() -> Vec<(Request, bool)> {
         (Request::dispatch(note_add()), true),
         (bounce(BounceWhat::Song), false),
         (bounce(BOUNCED), true),
+        // 切れるのは、オーディオクリップだけ。
+        (slice(SliceBy::Grid { beats: 1.0 }, false), false),
+        (new(), true),
+        // オーディオクリップを切る。音は読み込んでいないので、打音の頭では切れない。
+        (Request::dispatch(scene_add()), true),
+        (
+            Request::dispatch(Command::AssetAdd {
+                source: Box::new(nowhere()),
+            }),
+            true,
+        ),
+        (
+            Request::dispatch(Command::AudioTrackAdd {
+                name: "Loops".to_owned(),
+            }),
+            true,
+        ),
+        (
+            Request::dispatch(Command::ClipSetAudio {
+                track,
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            }),
+            true,
+        ),
+        (slice(SliceBy::Hits, false), false),
+        (slice(SliceBy::Grid { beats: 0.5 }, true), true),
+        (slice(SliceBy::Grid { beats: 0.5 }, false), true),
+        (slice(SliceBy::At { frames: vec![5, 3] }, false), true),
         (new(), true),
         // 音声の依頼。設定は、書いた項目だけが変わる。受け付けない組み合わせと、空の変更は断られる。
         (Request::AudioStatus, true),
@@ -4318,6 +4348,18 @@ fn bounce(what: BounceWhat) -> Request {
             what,
             replace: false,
             sample_rate: Some(8_000),
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
+fn slice(by: SliceBy, dry_run: bool) -> Request {
+    Request::ClipSlice {
+        order: SliceOrder {
+            track: 1.into(),
+            scene: 1.into(),
+            by,
+            dry_run,
         },
         expected: Expected::NOTHING,
     }

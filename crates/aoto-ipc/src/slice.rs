@@ -12,7 +12,7 @@ pub enum SliceBy {
     Hits,
     /// クリップの頭から `beats` 拍ごと。
     Grid { beats: f64 },
-    /// 音声ファイルの、このフレーム。
+    /// 音声ファイルの、このフレーム。1 つは要る。
     At {
         #[cfg_attr(feature = "ts", ts(type = "Array<number>"))]
         frames: Vec<u64>,

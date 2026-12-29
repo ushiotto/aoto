@@ -47,6 +47,8 @@ pub enum SliceError {
          Use a wider --grid, fewer --at, or a shorter region of the clip (clip-set-region)"
     )]
     TooMany { found: usize },
+    #[error("there is no frame to cut at: write at least one (--at)")]
+    NoFrames,
     #[error("the grid must be {FINEST_GRID} beats or more, found {found}")]
     Grid { found: f64 },
     #[error("the clip plays frames {start} to {end}, so it cannot be cut at frame {found}")]
@@ -240,6 +242,9 @@ fn cuts(
             );
         }
         SliceBy::At { frames } => {
+            if frames.is_empty() {
+                return Err(SliceError::NoFrames);
+            }
             let out = frames.iter().find(|frame| !(start..end).contains(frame));
             if let Some(&found) = out {
                 return Err(SliceError::Outside { found, start, end });
@@ -473,7 +478,6 @@ fn commands(
             low: None,
             high: None,
         });
-        // 終わりが先: 頭を先に動かすと、終わりを追い越すことがある。
         let values = [
             (ParamId::SmpEnd, fraction(slice.end, source.frames)),
             (ParamId::SmpStart, fraction(slice.start, source.frames)),
