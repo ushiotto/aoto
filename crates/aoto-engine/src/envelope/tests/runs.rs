@@ -167,7 +167,7 @@ fn agree_laid_out(
     acts.sort_by_key(|(at, _)| *at);
     let mut acts = acts.iter().peekable();
     let mut cuts = cuts.iter().cycle();
-    let (mut together, mut apart) = (Engine::new(SR), Engine::new(SR));
+    let (mut together, mut apart) = (start.engine(), start.engine());
     let mut now = 0;
     while now < 6_000 {
         while let Some((_, act)) = acts.next_if(|(when, _)| *when <= now) {

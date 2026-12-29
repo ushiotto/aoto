@@ -123,7 +123,8 @@ fn stage() -> Session {
     s
 }
 
-/// クリップ 2 と 3 を、線ごと曲に並べる。前にも、あいだにも、うしろにも、配置のないところがある。
+/// クリップ 2・1・3 を、線ごと曲に並べる: 1200 フレームめから 2、続けて 4800 から 1、7200 から 8400 まで何もなく、そこから 3
+/// (120 BPM のとき)。
 fn arrange(session: &mut Session) {
     let add = |scene: usize, start: f64, length: f64| Command::ArrangeAdd {
         track: 1.into(),
@@ -131,7 +132,10 @@ fn arrange(session: &mut Session) {
         start: at(start),
         length: Some(length),
     };
-    run(session, &[add(2, 0.125, 0.5), add(3, 0.75, 0.5)]);
+    run(
+        session,
+        &[add(2, 0.05, 0.15), add(1, 0.2, 0.1), add(3, 0.35, 0.5)],
+    );
 }
 
 /// 動かす先と、値の範囲と、書ける形と、クリップの音がそこに着くまでの遅れ (鍵を待っていないとき)。
@@ -770,6 +774,27 @@ impl Start {
             Self::Song => Command::TransportStart,
         }
     }
+
+    /// 曲を鳴らすエンジンと、起動したものだけを鳴らすエンジン。
+    fn engine(self) -> Engine {
+        Engine::playing(
+            SR,
+            match self {
+                Self::Clip => crate::Play::Launched,
+                Self::Song => crate::Play::Song,
+            },
+        )
+    }
+}
+
+/// `session` が、エンジンに渡す上書き。
+fn given(session: &Session) -> Hands {
+    let of = |to: &Aim| session.project().envelope_target(1.into(), target(to.to));
+    let own = |target| TARGETS.iter().position(|to| of(to).ok() == Some(target));
+    let hands = session.runtime().hands();
+    hands
+        .filter_map(|hand| Some((own(hand.target)?, hand.launch)))
+        .collect()
 }
 
 /// 線の書き方: シーン (0 は曲)、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
@@ -780,7 +805,7 @@ fn compare(
     start: Start,
     lanes: &[Drawn],
     mut deeds: Vec<(usize, Deed)>,
-) -> Result<(), TestCaseError> {
+) -> Result<usize, TestCaseError> {
     let mut session = stage();
     for (scene, to, lane) in lanes {
         run(
@@ -806,7 +831,9 @@ fn compare(
     let mut now = plan(&session);
     deeds.sort_by_key(|(at, _)| *at);
     let mut deeds = deeds.iter().peekable();
-    let mut engine = Engine::new(SR);
+    let mut engine = start.engine();
+    // 比べた値のうち、曲の線が動かしていたもの。
+    let mut sung = 0;
     let mut history = Vec::new();
     let mut known = project.clone();
     // 余韻のあいだに休んだデバイスは、まっさらから始まる。どれが休んだかは真似しないので、トラックが鳴り終わるまで比べない。
@@ -822,7 +849,12 @@ fn compare(
                 // 無いエンベロープは消せない。隠れるノートのある短さにも、できない。
                 drop(session.dispatch(&command));
             }
-            by_hand(&mut hands, deed, session.project(), playing);
+            if start == Start::Clip {
+                by_hand(&mut hands, deed, session.project(), playing);
+            } else {
+                // 曲で何が手のものになるかは、コアの決まりで、コアのテストが見る。ここで見るのは、それを受け取ったエンジン。
+                hands = given(&session);
+            }
             fresh = Some(session.project().clone());
         }
         if fresh.is_some() {
@@ -861,6 +893,8 @@ fn compare(
                 let stored = stored(project, model.target);
                 let late = model.aim.late + keyed;
                 model.step((project, &known, &own), &history, (ticks, late), stored);
+                let place = model.before.map(|(place, _)| place.home);
+                sung += usize::from(place == Some(LineHome::Song));
                 let heard = heard(&engine, &now, model.target);
                 let there = model.aim.value(model.current);
                 let slack = (model.aim.max - model.aim.min) * 2e-5;
@@ -878,7 +912,7 @@ fn compare(
             known = fresh;
         }
     }
-    Ok(())
+    Ok(sung)
 }
 
 proptest! {
@@ -909,7 +943,7 @@ proptest! {
 /// 名前と、[`compare`] に渡すもの。
 type Corner = (Start, &'static str, Vec<Drawn>, Vec<(usize, Deed)>);
 
-/// 曲の線の、めったに来ないところ。配置は、1/8 拍から半拍ぶんと、3/4 拍から半拍ぶん。1 拍は 24,000 フレーム。
+/// 曲の線の、めったに来ないところ。曲の並びは [`arrange`]。1 拍は 24,000 フレーム。
 fn on_the_song() -> Vec<Corner> {
     let named = |to: &str| TARGETS.iter().position(|own| own.to == to).expect("target");
     // どれも、音が遅れて届く先。
@@ -1127,7 +1161,11 @@ fn the_corners_that_random_deeds_rarely_reach() {
     let on_clips = on_clips.into_iter();
     let on_clips = on_clips.map(|(name, lanes, deeds)| (Start::Clip, name, lanes, deeds));
     for (start, name, lanes, deeds) in on_clips.chain(on_the_song()) {
-        compare(start, &lanes, deeds).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let sung = compare(start, &lanes, deeds);
+        let sung = sung.unwrap_or_else(|error| panic!("{name}: {error}"));
+        // 曲の線が 1 つも動かさないまま、合ったことにしない。
+        let enough = if start == Start::Song { 1_000 } else { 0 };
+        assert!(sung >= enough, "{name}: {sung}");
     }
 }
 
