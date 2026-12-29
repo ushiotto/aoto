@@ -57,6 +57,8 @@ const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
 const SAMPLED_TINY: &str = "all_voices_sampled_in_tiny_loops";
+/// 全トラックのドラムが、1/8 拍ごとに、同じフレームで上限の数のパッドを打つ (どれも、自分の前の打音を消す)。
+const STRIKING_PADS: &str = "all_tracks_striking_pads";
 const CLIPS: &str = "all_tracks_audio_clips";
 const CLIPS_HIGH: &str = "all_tracks_audio_clips_two_octaves_up";
 const CLIPS_RESTARTING: &str = "all_tracks_audio_clips_restarting";
@@ -179,6 +181,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             SAMPLED_HIGH,
             SAMPLED_FAST,
             SAMPLED_TINY,
+            STRIKING_PADS,
             CLIPS,
             CLIPS_HIGH,
             CLIPS_RESTARTING,
@@ -234,6 +237,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
         SAMPLED_TINY => Some(projects::all_voices_sampled(108, 0.002)?),
+        STRIKING_PADS => Some(projects::all_tracks_striking_pads()?),
         CLIPS => Some(projects::all_tracks_looping_audio(0.0)?),
         CLIPS_HIGH => Some(projects::all_tracks_looping_audio(24.0)?),
         CLIPS_RESTARTING => Some(projects::all_tracks_restarting_audio()?),
@@ -268,7 +272,10 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         // 27 回折り返す長さ。回ごとの最大の最小値が「どこかの折り返しが必ず払う時間」、全体の最大との差が外乱。
         (LOOPING_FAST | WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
-        (CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH, Mode::Full) => (8_192, 5),
+        (
+            CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS,
+            Mode::Full,
+        ) => (8_192, 5),
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),

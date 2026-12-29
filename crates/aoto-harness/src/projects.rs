@@ -1381,6 +1381,45 @@ pub fn all_voices_sampled(pitch: u8, loop_end: f32) -> Result<Session, BuildErro
     session(stress, &commands)
 }
 
+/// 上限の数のドラムのトラックが、1/8 拍ごとに、同じフレームで、[`VOICES_PER_TRACK`] 枚の別のパッドを打つもの。どのパッドも、
+/// 自分の前の打音を消すので、止めあうかどうかを、鳴っている音のすべてと、弾いた音のすべてについて見る。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_striking_pads() -> Result<Session, BuildError> {
+    let step = 0.125;
+    let stress = every_track_playing(Stress::FULL, |_| {
+        let strikes = std::iter::successors(Some(0.0), |start| Some(start + step));
+        let strikes = strikes.take_while(|start| *start < STRESS_CLIP_BEATS);
+        let crowd = |start| {
+            let pitches = (0_u8..).take(VOICES_PER_TRACK);
+            pitches.map(move |pitch| Tone {
+                pitch,
+                start,
+                length: step,
+                velocity: 100,
+            })
+        };
+        strikes.flat_map(crowd).collect()
+    })?;
+    let mut commands = vec![Command::AssetAdd {
+        source: Box::new(Sound::Hit.source()),
+    }];
+    for track in 1..=MAX_TRACKS {
+        let notes = (0_u8..).take(VOICES_PER_TRACK);
+        commands.extend(notes.map(|note| Command::PadAdd {
+            track: track.into(),
+            note,
+            asset: Some(1.into()),
+            low: None,
+            high: None,
+            name: None,
+        }));
+    }
+    session(stress, &commands)
+}
+
 /// [`all_tracks_busy`] の、上限の数のトラックすべてに、EQ (6 バンドすべてが効く) とサチュレーターを 1 つずつ足したもの。
 ///
 /// # Errors
