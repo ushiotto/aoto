@@ -12,5 +12,5 @@ export const moveSurveys = (): Survey[] => [
   ...warpSurveys(SCRIPTS.map_stopped),
   ...lfoSurveys(SCRIPTS.map_lfo),
   // 起動したクリップが鳴っている: トラックを曲に戻すボタンが出る。
-  ...songSurveys(SCRIPTS.map_playing),
+  ...songSurveys(SCRIPTS.map_playing, SCRIPTS.song),
 ];

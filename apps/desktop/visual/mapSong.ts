@@ -10,6 +10,10 @@ import { SLICE, type Survey } from "./mapParts";
 import { SONG } from "./mapSession";
 import type { Script } from "./stage";
 
+/** 開いた配置の、中身の始まりの欄。 */
+const OFFSET = "中身の始まり (拍)";
+type Acted = ReturnType<typeof keyRows>[number];
+
 /** 目盛りの上の手つき。 */
 async function rulerRows(page: Page) {
   const ruler = page.locator(".song-ruler");
@@ -21,13 +25,40 @@ async function rulerRows(page: Page) {
   ];
 }
 
-const othersSurvey = (state: Script): Survey => ({
-  id: "song-others",
+/** 配置の上の手つき。押すと、選んで下の欄に開く。 */
+async function placementRows(page: Page) {
+  const own = page.locator(".song-name").first();
+  const box = await own.boundingBox();
+  if (!box) throw new Error("曲の配置がありません");
+  const place = { component: await componentOf(own), role: "(配置)", name: "曲に置いたもの" };
+  const from = await centerOf(own);
+  return [
+    { ...place, gesture: "クリック", act: () => own.click() },
+    { ...place, gesture: "ドラッグ", act: drag(from, 200, 0) },
+    { ...place, gesture: "端をドラッグ", act: drag({ x: box.x + 2, y: from.y }, 100, 0) },
+    {
+      component: "PlaceOffset",
+      role: "textbox",
+      name: OFFSET,
+      gesture: "配置を選んで開き、別の拍を打って Enter",
+      act: async () => {
+        await own.click();
+        const field = page.getByRole("textbox", { name: OFFSET });
+        await field.fill("1.5");
+        await field.press("Enter");
+      },
+    },
+  ];
+}
+
+/** 1 つずつ押して、送るものを書き留める調査。 */
+const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<Acted[]>): Survey => ({
+  id,
   size: SLICE,
   items: async (page) => {
     await open(page, state, { lenient: true });
     await page.getByRole("button", { name: "Song", exact: true }).click();
-    return [...(await rulerRows(page)), ...keyRows("song")].map(({ act, ...row }) => async (): Promise<Row[]> => {
+    return (await rowsOf(page)).map(({ act, ...row }) => async (): Promise<Row[]> => {
       await takeReceived(page);
       await act(page);
       return [{ ...row, sends: sendsOf(await takeReceived(page)) }];
@@ -35,7 +66,9 @@ const othersSurvey = (state: Script): Survey => ({
   },
 });
 
-export const songSurveys = (state: Script): Survey[] => [
+/** `placed` は、配置のある曲。 */
+export const songSurveys = (state: Script, placed: Script): Survey[] => [
   panelSurvey("song", state, SONG, ["Song"]),
-  othersSurvey(state),
+  actsSurvey("song-others", state, rulerRows),
+  actsSurvey("song-placements", placed, async (page) => [...(await placementRows(page)), ...keyRows("song")]),
 ];

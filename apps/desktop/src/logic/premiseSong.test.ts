@@ -1,0 +1,70 @@
+import { expect, test } from "vitest";
+import { placement } from "../test/songRoll";
+import { songProject } from "../test/songTracks";
+import type { Project } from "../types";
+import type { ScreenCommand } from "./action";
+import { holdsSong, isSong } from "./premiseSong";
+
+const SEEN = songProject([placement(1, 0, 4)], [placement(2, 0, 4)], [placement(3, 0, 4)]);
+const move = (to: number | null) => {
+  const command: ScreenCommand = {
+    type: "arrange_move",
+    track: { id: 10 },
+    placement: { clip: 1 },
+    start: 8,
+    to_track: to === null ? null : { id: to },
+  };
+  return command;
+};
+const holds = (now: Project, to: number | null) => {
+  const command = move(to);
+  if (!isSong(command)) throw new Error("曲の依頼ではありません");
+  return holdsSong(command, { seen: SEEN, now });
+};
+
+test("a move is sent only while both songs are as they were seen: nothing is cut that was not shown", () => {
+  const cases: [Project, boolean, boolean][] = [
+    [SEEN, true, true],
+    // ノートだけが変わった。
+    [songProject([placement(1, 0, 4, 9)], [placement(2, 0, 4, 9)], []), true, true],
+    [songProject([placement(1, 0, 4)], [placement(2, 0, 4), placement(5, 8, 9)], []), true, false],
+    [songProject([placement(1, 1, 5)], [placement(2, 0, 4)], []), false, false],
+    [songProject([placement(1, 0, 4), placement(5, 8, 9)], [placement(2, 0, 4)], []), false, false],
+    [songProject([placement(1, 0, 4)]), true, false],
+  ];
+  expect(cases.map(([now]) => [holds(now, null), holds(now, 11)])).toEqual(cases.map(([, ...both]) => both));
+});
+
+test("a trim needs its song as it was seen; a removal only the placement itself", () => {
+  const which = { track: { id: 10 }, placement: { clip: 1 } };
+  const both: ScreenCommand[] = [
+    { type: "arrange_trim", ...which, start: 0, end: 8 },
+    { type: "arrange_remove", ...which },
+  ];
+  const sent = (now: Project) =>
+    both.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  expect(sent(SEEN)).toEqual([true, true]);
+  expect(sent(songProject([placement(1, 0, 4), placement(5, 6, 9)]))).toEqual([false, true]);
+  expect(sent(songProject([placement(5, 0, 4)]))).toEqual([false, false]);
+  expect(sent(songProject([], [placement(1, 0, 4)]))).toEqual([false, false]);
+});
+
+test("a copy that was confirmed needs its song as it was seen", () => {
+  const copies: ScreenCommand[] = [{ type: "arrange_duplicate", track: { id: 10 }, placement: { clip: 1 }, at: null }];
+  const sent = (now: Project) =>
+    copies.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  expect(sent(SEEN)).toEqual([true]);
+  expect(sent(songProject([placement(1, 0, 4), placement(5, 6, 9)]))).toEqual([false]);
+});
+
+test("an offset needs its placement on its track, starting where it was seen to start", () => {
+  const offsets: ScreenCommand[] = [{ type: "arrange_offset", track: { id: 10 }, placement: { clip: 1 }, beats: 2 }];
+  const sent = (now: Project) =>
+    offsets.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
+  const shifted = songProject([{ ...placement(1, 0, 4), offset: 1 }]);
+  expect(
+    [SEEN, songProject([placement(1, 8, 12)]), shifted, songProject([]), songProject([], [placement(1, 0, 4)])].map(
+      (now) => sent(now),
+    ),
+  ).toEqual([[true], [true], [false], [false], [false]]);
+});

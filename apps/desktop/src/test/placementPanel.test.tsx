@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Clip, Project } from "../types";
 import { renderApp, requests, serve } from "./appHarness";
-import { settled } from "./chainHarness";
+import { down, settled, up } from "./chainHarness";
 import { audioClip, BREAK } from "./clipFixtures";
 import { clip, note, project, track, view } from "./fixtures";
 import { nameOf } from "./screenSteps";
@@ -41,7 +41,9 @@ async function open(own: Clip, where: Where) {
   if (where === "slot") await user.click(screen.getByText("Own"));
   else {
     await user.click(screen.getByRole("button", { name: "Song" }));
-    fireEvent.click(screen.getByRole("list", { name: /^Bass の曲/u }), { clientX: 100 });
+    const row = screen.getByRole("list", { name: /^Bass の曲/u });
+    down(row, 100);
+    up(row, 100);
   }
   await settled();
 }

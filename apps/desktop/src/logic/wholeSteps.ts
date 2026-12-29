@@ -1,7 +1,7 @@
 // 続けて動かすことのない操作の、ジェスチャーでの扱い (src/logic/gesture.ts の `STEPPED` の一部)。
 /** どれも、1 回が 1 段。 */
 export const WHOLE_STEPS = {
-  // 曲の配置。画面はまだ送らない (src/cliOnly.ts)。
+  // 曲の配置。
   arrange_add: "once",
   arrange_duplicate: "once",
   arrange_move: "once",

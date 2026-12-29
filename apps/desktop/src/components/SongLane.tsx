@@ -34,7 +34,7 @@ export const SongLane = memo(
           {named.map((block) => (
             <li
               key={block.clip}
-              className={`song-name fit ${block.kind}`}
+              className={`song-name fit ${block.kind}${block.opens ? " opens" : ""}${block.closes ? " closes" : ""}`}
               title={block.name}
               style={{ left: block.x, width: block.width - 1 }}
             >

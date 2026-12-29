@@ -54,6 +54,8 @@ const WINDOW_ONLY: &[&str] = &[
     "RACK_LIMITS",
     "SCALES",
     "WARP_ROOMS",
+    "SONG_CUTS",
+    "MIN_PLACEMENT",
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",

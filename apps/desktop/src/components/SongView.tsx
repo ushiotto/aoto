@@ -3,46 +3,45 @@ import { keyArea } from "../logic/keyFocus";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
 import { SongRuler } from "./SongRuler";
+import { SongTold } from "./SongTold";
 import { SongZoom } from "./SongZoom";
 
+/** 1 つの文字列で書く: JSX の行の折り返しは、空白になって見える。 */
+const EMPTY =
+  "曲はまだ空です。Session の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。" +
+  "置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。";
+
 /**
- * 曲の画面: トラックごとの行に、並べてある配置。配置は、選べば下の欄に開く。送るのは、頭出しとループと、曲に戻す依頼。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
+ * 曲の画面: トラックごとの行に、並べてある配置。配置は、押せば選んで下の欄に開き、引けば動かす。キーの効く場所「曲」(`+` `-` `0` で拡大・縮小・全体、`,` `.` で頭出し、矢印で配置を選ぶ)。
  * 描くのは、見えている行の、見えている拍だけ。リターンとグループは配置を持たないので、行が無い。
  */
 export function SongView(props: SongDesk) {
   const { view, selected, run } = props;
   const { project } = view;
-  const { box, hand, pick, ruler, target, rows, shown, away, isEmpty } = useSongWindow(props);
+  const { box, hand, move, moving, leave, ruler, target, rows, shown, away, isEmpty } = useSongWindow(props);
   const { seen, width } = hand;
   return (
-    <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target}>
+    <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target} {...leave}>
       <div className="song-rows" {...box}>
         <div className="song-top">
           <SongZoom hand={hand} view={view} away={away} run={run} />
           <SongRuler lane={hand.lane} hand={ruler} seen={seen} width={width} transport={project.transport} />
         </div>
-        {isEmpty && (
-          <p className="song-empty">
-            曲はまだ空です。Session
-            の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。置いたものを動かすのは、いまは
-            CLI です (aoto arrange-move など)。
-          </p>
-        )}
+        {isEmpty && <p className="song-empty">{EMPTY}</p>}
         <div style={{ height: rows.before }} />
-        {shown.map(({ track, words }) => (
+        {shown.map((row) => (
           <SongRow
-            key={track.id}
-            track={track}
-            words={words}
+            key={row.track.id}
+            {...row}
             run={run}
-            selected={selected?.track === track.id}
+            selected={selected?.track === row.track.id}
             seen={seen}
             width={width}
-            chosen={selected?.track === track.id ? pick.own : null}
-            press={pick.press}
+            hold={move}
           />
         ))}
         <div style={{ height: rows.after }} />
+        <SongTold moving={moving} seen={seen} width={width} />
       </div>
       <div className="song-over">
         <SongPlayhead view={view} seen={seen} width={width} />
