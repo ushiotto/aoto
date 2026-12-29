@@ -1725,7 +1725,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 90;
+pub const PROTOCOL_VERSION: u32 = 88;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -2451,7 +2451,7 @@ pub struct RecoveredWork {
     /// 真なら、落ちる直前の編集 1 つは、取り戻せていないかもしれない。
     pub dropped_last_entry: bool,
     /// 演奏を曲に録っている途中で落ちていたら、その演奏。編集を当て直したあとの曲に、Undo の 1 段として並べてある。
-    /// 落ちる直前の数秒は、入っていない。
+    /// 落ちる直前の部分は、入っていない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub performance: Option<RecoveredPerformance>,

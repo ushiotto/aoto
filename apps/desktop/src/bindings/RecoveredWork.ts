@@ -21,6 +21,6 @@ entries: number,
 dropped_last_entry: boolean, 
 /**
  * 演奏を曲に録っている途中で落ちていたら、その演奏。編集を当て直したあとの曲に、Undo の 1 段として並べてある。
- * 落ちる直前の数秒は、入っていない。
+ * 落ちる直前の部分は、入っていない。
  */
 performance?: RecoveredPerformance, };
