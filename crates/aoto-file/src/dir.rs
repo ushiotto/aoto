@@ -267,6 +267,16 @@ impl Dir {
         self.path.join(name)
     }
 
+    /// このフォルダのあるボリュームで、この利用者があと何バイト書けるか。
+    pub(crate) fn free(&self) -> std::io::Result<u64> {
+        /// OS ごとに幅と符号の違う数。
+        fn count(value: impl TryInto<u64>) -> u64 {
+            value.try_into().unwrap_or(0)
+        }
+        let found = rustix::fs::fstatfs(&self.fd)?;
+        Ok(count(found.f_bavail).saturating_mul(count(found.f_bsize)))
+    }
+
     pub(crate) fn metadata(&self) -> std::io::Result<Metadata> {
         File::from(self.fd.try_clone()?).metadata()
     }

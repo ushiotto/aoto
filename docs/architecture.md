@@ -904,11 +904,11 @@ macOS の既定の「終了」は、窓に尋ねずにプロセスを終える�
 下の層ほど、できることが少ない。矢印は「依存してよい」向き。
 
 ```
-aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は aoto-audiofile にも依存する。aoto-file には依存しない
+aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は aoto-file にも aoto-engine にも依存しない
         └───────────┬───────────────┘
-                aoto-app ──────────────┐            アプリケーション層: 開いている文書と、実行の入口
+                aoto-app ──────────────┐            アプリケーション層: 開いている文書と、実行の入口。書き出しのために aoto-audiofile にも依存する
         ┌───────────┤                  │
-   aoto-file     aoto-ipc     aoto-engine           真ん中: aoto-core に依存する (aoto-engine は一番上から使う。aoto-recording も同じ段)。
+   aoto-file     aoto-ipc     aoto-engine           真ん中: aoto-core に依存する (aoto-engine で鳴らすのは一番上、書き出すのは aoto-app。aoto-recording も同じ段)。
                                                     aoto-file と aoto-engine は、読み込んだ音 (aoto-pcm。aoto-core だけに依存) も使う
         └───────────┼──────────────────┘
                 aoto-core                           一番下: 何にも依存しない
@@ -919,13 +919,13 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 | `aoto-core` | `Project`、`Runtime`、`Command`、`Session` (Undo/Redo) | I/O、スレッド、ロック、時計、環境変数、UI |
 | `aoto-engine` | `Engine::render`、準備済みの計画 (`plan`) と、その受け渡し (`exchange`)、音源、歪み、フィルター、`analyze` | I/O、スレッド、ロック。`render` と計画の受け取りの中では、メモリの確保と解放も |
 | `aoto-recording` | 入力の録音の、待たない列 (`capture`、`cue`)、録音 1 回ぶんの組 (`session`)、位置・欠け・周・時計のずれの計算 (`assemble`)、書くスレッドの中身 (`Recorder`) | I/O、スレッド、ロック、時計、デバイス。コールバックから呼ぶものの中では、メモリの確保と解放も |
-| `aoto-file` | `.aoto` の読み書き (版の封筒、古い版からの手順、検査、排他、置き換えの手順 `save.rs`、中身の同一性 `identity.rs`)、音声ファイルのフォルダ (`assets.rs`、隔離は `quarantine.rs`、消すのは `removal.rs` だけ)、復旧用の記録の形 (`recovery.rs`)、録音したテイクの置き場 (`takes.rs`)、利用者のライブラリ (`library.rs`、プリセットの形は `presets.rs`) | 音、通信、開いている文書の状態、記録をいつ書くかの方針 |
+| `aoto-file` | `.aoto` の読み書き (版の封筒、古い版からの手順、検査、排他、置き換えの手順 `save.rs`、音の書き出し `export.rs`、中身の同一性 `identity.rs`)、音声ファイルのフォルダ (`assets.rs`、隔離は `quarantine.rs`、消すのは `removal.rs` だけ)、復旧用の記録の形 (`recovery.rs`)、録音したテイクの置き場 (`takes.rs`)、利用者のライブラリ (`library.rs`、プリセットの形は `presets.rs`) | 音、通信、開いている文書の状態、記録をいつ書くかの方針 |
 | `aoto-audiofile` | WAV の逐次読み書き、オフラインのレート変換 | ワークスペース内の依存、プロジェクトの知識 |
 | `aoto-midifile` | SMF 形式 0・1 の読み書き、ノートの対応づけ、PPQ 変換 | ワークスペース内の依存、プロジェクトの知識 |
 | `aoto-pcm` | 読み込んだ音 (`Pcm`) と、その置き場 (`Shelf`)。鳴らす側へは、置き場から借りた手がかり (`Sample`) だけを渡す | ファイルの読み方、いつ読むかの方針、鳴らし方 |
 | `aoto-ipc` | Unix ソケット (1 行 1 JSON)、`Request` / `Response`、サーバーの上限 (`Limits`) | 状態 (受け取ったものを渡すだけ)。上限のない読み込み・接続・待ち時間 |
-| `aoto-app` | `App` (開いている `Document`: ファイルの場所、読んだときの中身の同一性、未保存の有無、世代)、`App::execute`、`execute_on_file`、復旧用の記録をいつ書くか (`recovery.rs`) | スレッド、ロック、時計 (記録を時間で書き出すのは、`App::flush` を呼ぶアプリ本体)、音声デバイス、ウィンドウ |
-| `aoto-cli` | `aoto` バイナリ、WAV の書き出し | 独自の操作 (サブコマンドは `Command` そのもの)、ファイルの読み書き (`aoto-app` に頼む) |
+| `aoto-app` | `App` (開いている `Document`: ファイルの場所、読んだときの中身の同一性、未保存の有無、世代)、`App::execute`、`execute_on_file`、復旧用の記録をいつ書くか (`recovery.rs`)、音の書き出し (`exports.rs`) | スレッド、ロック、時計 (記録を時間で書き出すのは、`App::flush` を呼ぶアプリ本体)、音声デバイス、ウィンドウ |
+| `aoto-cli` | `aoto` バイナリ | 独自の操作 (サブコマンドは `Command` そのもの)、ファイルの読み書き (`aoto-app` に頼む) |
 | `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、MIDI の機器、CLI の待ち受け、`App` を入れる `Mutex` | 独自の状態変更 (`handle` がすべて `App::execute` に渡す) |
 | `aoto-harness` | リポジトリ全体の決まりを検査するテスト、性能の計測 (`scripts/bench.sh`) | 製品のコード |
 
@@ -2672,14 +2672,27 @@ sound_play ─▶ Previews (番号) ─▶ 読むスレッド: Play::run ─▶ 
 
 ### WAV 書き出し
 
-`aoto render` は `render_blocks` が渡すステレオ 2,048 フレーム以下のブロックを順に書く。
+`aoto render` は、`aoto-app/src/exports.rs` (`Rendering::write`) が `render_blocks` の渡すステレオ 2,048 フレーム以下のブロックを順に書く。
+使うメモリは長さによらない (`aoto-app/tests/export_memory.rs`)。書かれるバイト列は、エンジンの出す音をそのまま符号化したもの。
 長さは `--bars` のちょうどで、終わりで鳴っている音も余韻も、そこで切る (余韻のためにファイルを伸ばさない): 書き出したループが、
 並べたときに小節の長さと合うように。遅れるデバイスがあっても同じ (遅れは頭から落とす。上の「遅れをそろえる」)。余韻まで入れたいときは、`--bars` を長くする。
-`--song` は、起動したクリップの代わりに曲を鳴らす (上の「曲」)。長さは、最後の配置の終わりを含むフレームまでと、`--tail` の秒数 (既定は 0) で、
-合わせて 600 秒まで。終わりの 10 ミリ秒に -60 dBFS を超える音が残っていれば、JSON の `cut_off_db` で知らせる。
+`--song` は、起動したクリップの代わりに曲を鳴らす (上の「曲」)。長さは、最後の配置の終わりを含むフレームまでと、`--tail` の秒数 (既定は 0)。
+終わりの 10 ミリ秒に -60 dBFS を超える音が残っていれば、JSON の `cut_off_db` で知らせる。
 ピーク、二乗和、0 dB 超のサンプル数は量子化前に集計する。既定の `--format f32` は 0 dB 超も保持する。
 `i24` と `i16` は PCM の表現範囲に収める。TPDF ディザーはライブラリで明示的に有効化できる。
-RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Error::TooLarge` で断る。
+RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV に入る 4 GiB だけ (32-bit float・48 kHz で約 3 時間 6 分)。超える長さは、始める前に断る。
+
+**書き込み** (`aoto-file/src/export.rs`)。保存と同じ部品で、隣の書きかけに書き、装置に届くまで書き出してから、名前を付け替える。ディスクが
+いっぱい・書けない・途中でやめたときは、書きかけは消え、前のファイルはそのまま (`aoto-file/tests/durable/export.rs`)。保存との違いは 3 つ:
+
+- 置き換えるファイルの中身は読まない (何 GB もありうる)。始めたときから i ノード・長さ・更新時刻が変わっていたら、置き換えずに断る。
+  直前に見てから置き換えるまでの、わずかなあいだに書かれた版は消える。
+- 排他は、書き終わると消える書き留め (`.<ファイル名>.export.aoto-note`) に掛ける: 利用者のフォルダに `.lock` を残さない。同じところへの
+  2 つめの書き出しは、待たずに断る。落ちた書き手の書きかけは、次に同じところへ書き出すときに、書き留めのとおりに片付ける。
+  プロセスが強制的に終わると (Ctrl-C も)、それまでは隠れた書きかけが残る。
+- 始める前に、大きさと空き容量を比べ、足りなければ両方の数を言って断る。
+
+鳴らすプロジェクトのファイル (リンクも) と、`….assets` の中には書かない。
 
 ### エフェクトの部品
 
@@ -2874,7 +2887,7 @@ RIFF の長さは `finish` で確定し、4 GiB を超える書き込みは `Err
   - `RENAME_SWAP` のないボリューム (ネットワークの共有など) では、直前に i ノード・長さ・時刻を比べてから置き換える。比べてから置き換える
     までのわずかなあいだに書かれた版は、消える。`RENAME_EXCL` もなければ、何もない場所への保存も同じ。
 - **読む量の上限。** 保存先にあるファイルを比べるために読むのは、プロジェクトファイルの上限 (256 MiB) まで。それより大きければ、読まずに断る。
-- `aoto render` の書き出し先 (WAV) は、置き換えではなく、その場所に直に書く (プロジェクトファイルには書かない)。
+- `aoto render` の書き出し先 (WAV) も、隣に書いてから置き換える (「WAV 書き出し」の節。`.lock` は残さない)。
 
 ### 保存: 同時に書く相手
 
