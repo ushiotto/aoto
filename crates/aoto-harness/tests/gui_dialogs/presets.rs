@@ -232,7 +232,12 @@ fn racks() -> Value {
 
 /// ライブラリのフォルダがあるはずのところに、フォルダでないものがある。
 fn unread() -> Value {
-    let shelf = Shelf::new("presets-unread", "Bass", &[]);
+    // はじめからこの名前なので、1 度替えてから戻す (何も変えない編集では、「未保存」にならない)。
+    let mut shelf = Shelf::new("presets-unread", "Sub", &[]);
+    shelf.edit(Command::TrackRename {
+        track: TRACK.into(),
+        name: "Bass".to_owned(),
+    });
     let folder = shelf.place.root.join("music").join("aoto");
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::write(folder, "not a folder").expect("write");

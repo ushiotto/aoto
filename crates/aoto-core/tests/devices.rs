@@ -726,7 +726,7 @@ proptest::proptest! {
         let mut states = vec![model.clone()];
         let mut last_set = None;
         for edit in &edits {
-            let depth = session.undo_depth();
+            let (depth, before) = (session.undo_depth(), session.project().clone());
             match *edit {
                 GainEdit::Set { device, db } => {
                     let id = devices(&session)[device - 1].id;
@@ -734,14 +734,20 @@ proptest::proptest! {
                     session.dispatch_with(&command, None, Some("knob")).expect("set");
                     model.insert(id, f32::from(db).into());
                     let merged = last_set == Some(id);
-                    prop_assert_eq!(session.undo_depth(), depth + usize::from(!merged), "{:?}", edit);
-                    last_set = Some(id);
+                    let changed = *session.project() != before;
+                    prop_assert_eq!(session.undo_depth(), depth + usize::from(changed && !merged), "{:?}", edit);
+                    if changed {
+                        last_set = Some(id);
+                    }
                 }
                 GainEdit::Move { from, to } => {
                     let command = Command::DeviceMove { track, device: from.into(), position: to, chain: None };
                     session.dispatch_with(&command, None, Some("knob")).expect("move");
-                    prop_assert_eq!(session.undo_depth(), depth + 1);
-                    last_set = None;
+                    let changed = *session.project() != before;
+                    prop_assert_eq!(session.undo_depth(), depth + usize::from(changed));
+                    if changed {
+                        last_set = None;
+                    }
                 }
             }
             prop_assert_eq!(&gains(&session), &model, "{:?}", edit);

@@ -435,7 +435,7 @@ fn the_walks_meet_macros() {
     let turns = prop::collection::vec(rack_turn(), 40);
     let (mut seen, mut params) = (BTreeMap::new(), BTreeSet::new());
     let (mut states, mut held) = (0, 0);
-    for _ in 0..2_000 {
+    for _ in 0..3_500 {
         let turns = turns.new_tree(&mut runner).expect("turns").current();
         let mut session = wired();
         for turn in &turns {
