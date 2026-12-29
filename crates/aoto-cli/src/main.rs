@@ -497,7 +497,7 @@ enum Action {
         /// もとのトラックを、同じ段で消す。ほかのトラックの鍵になっていれば断る
         #[arg(long)]
         replace: bool,
-        /// 省くと、起動中のアプリの出力のレート (--live なしか、動いていなければ 48000)。使ったレートは、結果の "sample_rate"
+        /// 省くと、起動中のアプリの出力のレート (--live なしか、動いていなければ 48000)。使ったレートは、結果の `sample_rate`
         #[arg(long, value_name = "HZ")]
         sample_rate: Option<u32>,
     },

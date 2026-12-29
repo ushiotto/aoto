@@ -84,7 +84,8 @@ const WINDOW_ONLY: &[&str] = &[
 ];
 
 /// ソケットを渡る型の根 (`tests/protocol.rs` の `WIRE_ROOTS` と同じ)。
-const WIRE_ROOTS: [&str; 24] = [
+const WIRE_ROOTS: [&str; 25] = [
+    "BounceReport",
     "ExportReport",
     "Request",
     "ProjectView",

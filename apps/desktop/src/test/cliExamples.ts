@@ -94,17 +94,6 @@ export const FILE_EXAMPLES: Request[] = [
   { op: "asset_restore", ...SEEN },
   { op: "asset_restore", folder: "quarantine-2026-12-25" },
   { op: "asset_collect", folder: "/tmp/old song.aoto.assets", ...SEEN },
-  { op: "bounce", order: { track: { id: 7 }, what: { type: "song" }, replace: false }, ...SEEN },
-  {
-    op: "bounce",
-    order: {
-      track: { id: 7 },
-      what: { type: "clip", scene: { id: 3 }, turns: 4, settled: true },
-      replace: true,
-      sample_rate: 44100,
-    },
-    ...SEEN,
-  },
   ...RECORDING,
   ...PRESETS,
   // MIDI の入力 (CoreMIDI の ID は、負の数のことがある)。
