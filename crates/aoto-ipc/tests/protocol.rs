@@ -29,13 +29,13 @@ use aoto_ipc::{
     LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
     PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
     PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
-    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredWork, Request,
-    Response, ResultOf, SampleState, SampleStatus, SliceBy, SliceCut, SliceOrder, SliceReport,
-    SlotRef, SongRecorded, SongRecording, SoundCount, SoundCursor, SoundDepth, SoundEntry,
-    SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
-    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport, StemSilence,
-    StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
-    PROTOCOL_VERSION,
+    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredPerformance,
+    RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SliceBy, SliceCut,
+    SliceOrder, SliceReport, SlotRef, SongRecorded, SongRecording, SoundCount, SoundCursor,
+    SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline,
+    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse,
+    StemReport, StemSilence, StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList,
+    TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 use wire::WIRE_ROOTS;
@@ -787,6 +787,12 @@ fn samples() -> Vec<String> {
                 journal: DocumentId::named(b""),
                 entries: 0,
                 dropped_last_entry: false,
+                performance: Some(RecoveredPerformance {
+                    placed: 1,
+                    knobs: 2,
+                    knobs_left_out: 1,
+                    problem: Some(String::new()),
+                }),
             }),
             audio: audio.map(Box::new),
             job: path.map(|_| Box::new(job(path == Some("a.aoto")))),

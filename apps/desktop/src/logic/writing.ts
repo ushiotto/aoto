@@ -39,11 +39,16 @@ export function refusalNote({ project, playhead }: Pick<View, "project" | "playh
 }
 
 /** 書くボタンに添える文。 */
-export function writingTitle(view: Pick<View, "project" | "playhead">): string {
+export function writingTitle(view: Pick<View, "project" | "playhead" | "song_recording">): string {
   const hands = view.playhead.writing?.hands.length ?? 0;
   if (hands > 0) return `${hands} つのつまみの動きを、エンベロープに書いています`;
   const note = refusalNote(view);
   if (note !== null) return note;
+  if (view.song_recording !== undefined) {
+    return isWriting(view)
+      ? "演奏のつまみの動きを、起動したクリップが鳴っていればクリップに、ほかは曲の線に書く (いまは入)"
+      : "演奏のつまみの動きを、どれも曲の線に書く (いまは切。入なら、起動したクリップが鳴っているところは、クリップに)";
+  }
   return isWriting(view)
     ? "つまみの動きを、鳴っているクリップのエンベロープに書く (いまは入)"
     : "つまみの動きを、鳴っているクリップのエンベロープに書く (いまは切)";

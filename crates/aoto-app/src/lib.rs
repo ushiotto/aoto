@@ -200,11 +200,12 @@ pub use reads::{Read, ReadDone, Reader};
 use recording::{Aim, Life, Recordings, Taping};
 pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
-pub use recovery::{PENDING_LIMIT_BYTES, SYNC_EVERY};
+pub use recovery::{DRAFT_EVERY, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 pub use searches::{Search, Searched, Searcher, WAITING as MAX_SEARCHES};
 pub use slices::SliceError;
+pub use song_recording::{Drafted, Drafting};
 use sounds::{Going, Look, Scans, Seek};
 pub use sounds::{Scan, Scanned, Scanner};
 use writing::Touching;
@@ -1431,7 +1432,7 @@ impl App {
             Entry::Dispatch { command, gesture } => (std::slice::from_ref(command), gesture),
             Entry::Batch { commands, gesture } => (commands.as_slice(), gesture),
             // 依頼ではないので、手を終わらせない。
-            Entry::Draw { .. } | Entry::Perform { .. } => (&[][..], &None),
+            Entry::Draw { .. } | Entry::Perform { .. } | Entry::Draft { .. } => (&[][..], &None),
         };
         let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
         let held = self.hold_for(commands, gesture.as_deref());
@@ -1449,6 +1450,8 @@ impl App {
                     (self.document).transact(commands, gesture.as_deref(), &launches)?;
                 }
                 (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
+                // 編集ではない。
+                (Entry::Draft { .. }, _) => {}
                 (Entry::Perform { performed, lines }, _) => {
                     self.document.perform(performed, lines, &launches)?;
                 }

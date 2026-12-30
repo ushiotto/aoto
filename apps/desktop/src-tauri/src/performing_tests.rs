@@ -104,6 +104,42 @@ fn launches_become_placements_on_their_beats() {
     studio.run(&START);
 }
 
+/// 書き出しのスレッドの 1 周で、演奏の途中のものが復旧用の記録に入る。本物の再生位置の報告から作る。
+#[test]
+fn a_running_performance_reaches_the_journal() {
+    let mut studio = Studio::with_clips("drafted");
+    studio.run(&START);
+    studio.launch(1);
+    studio.perform(BEAT * 5);
+    studio
+        .state
+        .draft_the_performance(std::time::Duration::from_secs(4));
+    // 後始末なしで捨てて、同じフォルダで起動し直す。
+    let recovery = studio.dir.join("recovery");
+    let start = |recovery| {
+        let audio = Controller::new(Mock::with(Vec::new()), Preferences::nowhere(), || 0);
+        AppState::starting_from(Session::default(), audio, recovery)
+    };
+    studio.state = start(Err("gone"));
+    studio.state = start(Ok(recovery.as_path()));
+    let journal = studio.run(&Request::Show).recovery[0].journal;
+    let view = studio.run(&Request::Recover {
+        journal,
+        force: false,
+        expected: ANY,
+    });
+    let own = view.recovered.expect("work").performance;
+    let own = own.expect("a performance");
+    assert_eq!((own.placed, own.problem), (1, None));
+    let song = studio.song();
+    let [(name, start, end, _)] = song.as_slice() else {
+        panic!("{song:?}");
+    };
+    assert_eq!((name.as_str(), *start), ("A", 0.0));
+    // いまの位置まで (刻みは 50 ミリ秒ごと)。
+    assert!((4.8..5.1).contains(end), "{end}");
+}
+
 /// フォローアクションが、刻みより速く替えていっても、1 つも落ちない。
 #[test]
 fn follow_actions_are_all_there_however_seldom_the_app_looks() {

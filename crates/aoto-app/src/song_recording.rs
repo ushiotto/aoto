@@ -6,12 +6,19 @@
 //!   別の文書にすると、ほかの変更と一緒に捨てる (画面は、先に尋ねる)。終える依頼は、捨てると言わなければ断り、録音は続く。
 //!   尋ねずに終わるとき ([`App::leave`]) は、並べてから終わる。
 //! - つまみの動きは、曲の時間の線にして、同じ 1 段に入れる ([`crate::knobs`])。
+//! - 途中でアプリが落ちても、およそ [`crate::DRAFT_EVERY`] 前までの演奏は取り戻せる: いま終えたら並ぶものを、復旧用の記録に、
+//!   ときどき書く ([`App::draft`])。
 //! - 曲の上限には、録りながら気をつける: 入りきらなくなる印の手前で終える。
 
+use std::collections::BTreeSet;
+use std::time::Duration;
+
 use aoto_core::{
-    Command, CommandClass, CommandError, Laying, Performed, Position, Revision, TakeEnd,
+    Beats, ClipId, Command, CommandClass, CommandError, Laying, Performed, Position, Revision,
+    SampleFrame, Session, TakeEnd,
 };
 use aoto_engine::marks::{Marked, PlayedMark};
+use aoto_file::recovery::Ready;
 use aoto_ipc::{
     song_beats, DocumentId, Expected, PerformanceChange, PerformedTrack, Request, SongRecorded,
     SongRecording, View,
@@ -102,7 +109,142 @@ fn result(
     }
 }
 
+/// いま終えたら曲に並ぶものを作る材料。いまの文書の写しなので、アプリの錠なしで作れる ([`Drafting::build`])。
+#[derive(Debug)]
+pub struct Drafting {
+    whose: (DocumentId, u32),
+    session: Session,
+    own: Performance,
+    knobs: Knobs,
+    at: Beats,
+}
+
+/// 作り終えた下書き。
+#[derive(Debug)]
+pub struct Drafted {
+    whose: (DocumentId, u32),
+    ready: Option<Ready>,
+    empty: bool,
+    /// 写しを付けずに、ID で指したクリップ。
+    clips: Vec<ClipId>,
+}
+
+impl Drafting {
+    #[must_use]
+    pub fn build(self) -> Drafted {
+        let Self {
+            whose,
+            session,
+            mut own,
+            knobs,
+            at,
+        } = self;
+        own.hear(&PlayedMark {
+            frame: SampleFrame::ZERO,
+            beat: at,
+            what: Marked::Ended(TakeEnd::Asked),
+        });
+        let performed = own.performed(session.project());
+        let lines = knob_lines(&session, &knobs, &own, &performed).drawn;
+        let all = performed.iter().flat_map(|own| &own.stretches);
+        let clips = all.filter_map(|own| own.clip.as_ref());
+        let clips = clips.filter(|own| own.kept.is_none()).map(|own| own.id);
+        let clips = clips.collect();
+        let empty = performed.is_empty() && lines.is_empty();
+        Drafted {
+            whose,
+            ready: Entry::Draft { performed, lines }.ready().ok(),
+            empty,
+            clips,
+        }
+    }
+}
+
+/// 録っているあいだのつまみの動きを、曲の線にする。
+fn knob_lines(
+    session: &Session,
+    knobs: &Knobs,
+    own: &Performance,
+    performed: &[Performed],
+) -> Lines {
+    let now = Now {
+        project: session.project(),
+        overrides: session.runtime().overrides(),
+        performance: own,
+    };
+    // クリップが自分の線を持つところは、並べたあとの曲で見る。並べられないなら、線も並ばない。
+    let mut trial = (knobs.count() > 0).then(|| session.without_history());
+    let laid = trial.as_mut().map(|own| {
+        let _ = own.perform(performed, &[]);
+        own.project()
+    });
+    knobs.lines(now, laid.unwrap_or(session.project()))
+}
+
 impl App {
+    /// 録っている演奏の下書きを、いま書くなら、その材料。何も変えない。`now` は、呼び手の時計。
+    ///
+    /// アプリ本体が、短い間隔で呼ぶ。返ったものは、錠を放してから作り ([`Drafting::build`])、[`App::keep_draft`] に渡す。
+    #[must_use]
+    pub fn draft(&self, now: Duration) -> Option<Drafting> {
+        let recovery = self.recovery.as_ref().ok()?;
+        let Performing {
+            live, knobs, turn, ..
+        } = &self.performing;
+        let (document, own) = live.as_ref()?;
+        let here = *document == self.document.id() && own.ended().is_none();
+        if !here || own.began().is_none() || !recovery.takes_draft(now) {
+            return None;
+        }
+        let nothing = own.is_the_song_alone() && knobs.count() == 0;
+        if nothing && !recovery.has_draft() {
+            return None;
+        }
+        Some(Drafting {
+            whose: (*document, *turn),
+            at: knobs.position(own)?,
+            session: self.document.session().without_history(),
+            own: own.clone(),
+            knobs: knobs.clone(),
+        })
+    }
+
+    /// 作り終えた下書きを、復旧用の記録に書く。その演奏がもう終わっているか、指しているクリップが消えていたら、書かない
+    /// (まだ録っていれば、次のものは写しを持つ)。
+    pub fn keep_draft(&mut self, drafted: Drafted, now: Duration) {
+        let Drafted {
+            whose,
+            ready,
+            empty,
+            clips,
+        } = drafted;
+        let live = self.performing.live.as_ref();
+        let live = live.map(|(document, _)| (*document, self.performing.turn));
+        let session = self.document.session();
+        let tracks = session.project().tracks.iter();
+        let there: BTreeSet<ClipId> = tracks
+            .flat_map(|own| own.clips.iter().flatten())
+            .map(|own| own.id)
+            .collect();
+        if live != Some(whose) || clips.iter().any(|own| !there.contains(own)) {
+            return;
+        }
+        if let (Ok(recovery), Some(ready)) = (&mut self.recovery, ready) {
+            if !empty || recovery.has_draft() {
+                let origin = self.document.origin();
+                recovery.draft((whose.0, now), &origin, session, ready);
+            }
+        }
+    }
+
+    /// 演奏が、何も並べずに終わった。
+    fn drop_draft(&mut self) {
+        if let Ok(recovery) = &mut self.recovery {
+            let own = &self.document;
+            recovery.drop_draft(own.id(), &own.origin(), own.session(), own.dirty());
+        }
+    }
+
     /// 演奏を曲に録り始める。止まっていれば、動き出したフレームから。
     pub(crate) fn start_performance(&mut self) -> Result<(), Error> {
         if let Some(live) = self.recordings.live() {
@@ -140,6 +282,7 @@ impl App {
             return Err(Error::NotRecording);
         }
         let _ = self.sound.end_performance(TakeEnd::Asked);
+        self.drop_draft();
         Ok(())
     }
 
@@ -231,6 +374,9 @@ impl App {
             _ => return false,
         };
         let _ = self.sound.end_performance(end);
+        if let Ok(recovery) = &mut self.recovery {
+            recovery.lose_draft();
+        }
         if let Some((document, own)) = self.performing.live.take() {
             let revision = self.document.session().revision();
             self.performing.last = Some(result(
@@ -347,7 +493,7 @@ impl App {
         let mut result = result(self.performing.turn, (document, before), &own, why);
         let performed = own.performed(self.document.session().project());
         let knobs = std::mem::take(&mut self.performing.knobs);
-        let mut lines = self.knob_lines(&knobs, &own, &performed);
+        let mut lines = knob_lines(self.document.session(), &knobs, &own, &performed);
         if !performed.is_empty() || !lines.drawn.is_empty() {
             match self.lay(&performed, &mut lines) {
                 Ok((laying, changed)) => {
@@ -360,26 +506,11 @@ impl App {
                 Err(error) => result.problem = Some(error.to_string()),
             }
         }
+        // 並べたなら、もうない。
+        self.drop_draft();
         result.knobs_left_out = lines.left_out;
         result.revision = self.document.session().revision();
         self.performing.last = Some(result);
-    }
-
-    /// 録っているあいだのつまみの動きを、曲の線にする。
-    fn knob_lines(&self, knobs: &Knobs, own: &Performance, performed: &[Performed]) -> Lines {
-        let session = self.document.session();
-        let now = Now {
-            project: session.project(),
-            overrides: session.runtime().overrides(),
-            performance: own,
-        };
-        // クリップが自分の線を持つところは、並べたあとの曲で見る。並べられないなら、線も並ばない。
-        let mut trial = (knobs.count() > 0).then(|| session.clone());
-        let laid = trial.as_mut().map(|own| {
-            let _ = own.perform(performed, &[]);
-            own.project()
-        });
-        knobs.lines(now, laid.unwrap_or(session.project()))
     }
 
     /// 曲に並べる。返すのは、その結果と、曲が変わったか (曲が空のトラックを止めただけなら、変わらない)。つまみの線は、文書に入らなければ、

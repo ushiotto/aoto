@@ -30,5 +30,10 @@ test("why nothing was written is told with the name of the knob", () => {
   expect(refusalNote(two)).toMatch(/^線に書いていません \(Lead pan\): .*もう終わっていました \(ほかに 1 つ\)$/u);
   const hands = [{ track: 1, clip: 1, target }];
   expect(writingTitle(armed(1, { ...ARMED, hands }))).toMatch(/^1 つのつまみ/u);
+  const live = { turn: 1, clips: 0, knobs: 0 };
+  expect(writingTitle({ ...armed(1), song_recording: live })).toMatch(/クリップに、ほかは曲の線に.*いまは入/u);
+  expect(writingTitle({ ...armed(1), playhead: playhead(), song_recording: live })).toMatch(
+    /どれも曲の線に.*いまは切/u,
+  );
   expect(armWriting(true)).toEqual({ type: "envelope_arm", armed: true });
 });

@@ -11,7 +11,7 @@ use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{
     Belief, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target, LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Expected, RecoveredWork};
+use aoto_ipc::{DocumentId, Expected, RecoveredPerformance, RecoveredWork};
 use aoto_pcm::Samples;
 
 use crate::jobs::{Disk, COMMIT_WAIT};
@@ -264,6 +264,7 @@ impl Document {
             origin,
             session,
             entries,
+            performance,
             torn,
         } = recovered;
         *self = Self {
@@ -273,6 +274,12 @@ impl Document {
                 journal,
                 entries,
                 dropped_last_entry: torn,
+                performance: performance.map(|own| RecoveredPerformance {
+                    placed: own.laying.placed,
+                    knobs: own.lines,
+                    knobs_left_out: own.lines_left_out,
+                    problem: own.problem,
+                }),
             }),
             ..self.replaced_by(session, origin.path)
         };
