@@ -142,7 +142,7 @@ fn step() -> impl Strategy<Value = (usize, Option<(f64, f64)>, bool)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     #[test]
     fn it_is_finite_for_any_in_range_settings(
