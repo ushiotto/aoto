@@ -48,7 +48,7 @@ export const still = ({ beats }: Playhead, countingIn: boolean): Moment => ({ be
  * - 動かない位置 ({@link moves} でない) は、そのまま。
  * - カウントインを数えているあいだは、位置は動かない。残りを数え終わったところから、曲が動く。
  * - ループが入っていて、受け取った位置が終わりより手前なら、終わりで始まりへ折り返す (終わりは範囲の外)。
- *   終わりより後ろにいる位置は、折り返さない (エンジンと同じ)。
+ *   終わりより後ろにいる位置は、折り返さない (エンジンと同じ。エンジンの側を確かめるのは crates/aoto-engine/tests/transport.rs)。
  */
 export function positionAt(anchor: Anchor, nowMs: number): Moment {
   const { playhead, loop } = anchor;

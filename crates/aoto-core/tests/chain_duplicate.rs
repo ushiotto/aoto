@@ -6,11 +6,11 @@ use std::cell::Cell;
 
 use aoto_core::strategies::{rack_turn, RackSeed, RackTurn};
 use aoto_core::{
-    Automated, Command, Device, DeviceId, DeviceKind, EnvelopePoint, EnvelopeTarget, Host, HostRef,
-    LfoRate, LfoShape, MapControl, MapSource, MapTarget, ParamId, ParamValue, PointShape, Project,
-    Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Session, StayedTargets, TrackRef,
-    MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
-    MAX_MACRO_TARGETS,
+    Automated, Command, CommandError, Device, DeviceId, DeviceKind, EnvelopePoint, EnvelopeTarget,
+    Host, HostRef, LfoRate, LfoShape, MapControl, MapSource, MapTarget, ParamId, ParamValue,
+    PointShape, Project, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Session,
+    StayedTargets, TrackRef, MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
+    MAX_HISTORY_DEVICES, MAX_MACRO_TARGETS,
 };
 use proptest::prelude::*;
 use proptest::test_runner::TestRunner;
@@ -413,7 +413,10 @@ fn a_refusal_names_the_limit() {
         let before = saved(session);
         let error = session.dispatch(&duplicate(TRACK, 1, 1));
         assert_eq!(saved(session), before);
-        error.expect_err("refused").to_string()
+        let error = error.expect_err("refused");
+        // 言葉が合っていても、履歴の食い違いとして言えば、壊れたプロジェクトに見える。
+        assert!(!matches!(error, CommandError::BrokenHistory(_)), "{error}");
+        error.to_string()
     };
     // チェーンが 4 本。
     let mut full = track_of(&[DeviceKind::Gain]);

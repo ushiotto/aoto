@@ -1,5 +1,6 @@
 // 音声ファイルを使っているトラック。aoto-core の `asset_uses` と同じところを見る: 音源のサンプラー (選んでいないあいだも)、ドラムのパッド (隠れていても)、
-// スロットと曲のオーディオクリップ。使われているものは、一覧から外せない。
+// スロットと曲のオーディオクリップ。使われているものは、一覧から外せない
+// (答え合わせ: src/test/assetUses.test.ts)。
 import type { AssetId, Project, Track } from "../types";
 import { isNoteClip } from "./clips";
 import { padsOf } from "./pads";

@@ -16,6 +16,8 @@ const allowed = [
   /^hooks\/use[A-Z]\w*\.ts$/u,
   /^logic\/[a-z]\w*(\.test)?\.ts$/u,
   /^test\/\w+(\.test)?\.tsx?$/u,
+  // Rust が作る、画面の決まりの答え合わせの表 (crates/aoto-harness/tests/window_rules.rs)。
+  /^test\/rules\/[a-z]\w*\.ts$/u,
   /^assets\/fonts\/(\w+-\w+\.woff2|OFL\.txt)$/u,
 ];
 const stray = files.filter((path) => !allowed.some((pattern) => pattern.test(path)));
