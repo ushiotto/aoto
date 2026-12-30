@@ -102,7 +102,25 @@ pub enum Mode {
     Full,
     /// 動くことだけを確かめる短い計測 (CI)。時間の数値に意味はない。
     Smoke,
+    /// 2 つのプログラムを周期の数で比べるための計測 ([`crate::versus`])。温めない: 決まった時間のあいだ書き出すと、
+    /// その周期の数はどちらのプログラムでも同じになって、差を薄める。
+    Ratio,
 }
+
+/// 何も言わなければ [`Mode::Ratio`] で比べるもの: 音源、エフェクト、道、曲を 1 つずつは含んで、全部で 1 分ほど。
+pub const COMPARED: [&str; 11] = [
+    BUSY,
+    DEVICES,
+    RACKED,
+    ECHOING,
+    KEYED,
+    MASTERED,
+    SAMPLED,
+    SONG,
+    CROSSING,
+    Synth::Fm.name(),
+    Synth::Analog.name(),
+];
 
 /// 1 つのプロジェクトをどれだけ書き出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +298,14 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
+        (DEVICES | RACKED, Mode::Ratio) => (16_384, 1),
+        (BUSY | ECHOING | KEYED | MASTERED, Mode::Ratio) => (49_152, 1),
+        (SAMPLED | SONG | CROSSING, Mode::Ratio) => (8_192, 1),
+        (name, Mode::Ratio) if synth(name).is_some() => (8_192, 1),
+        (name, Mode::Ratio) => {
+            let full = plan(name, Mode::Full);
+            (full.frames, full.runs)
+        }
         (WORST | RESUMED | WRAPPING | LOOPING | LAUNCHING, Mode::Full) => (1_024, 2),
         // 折り返しのフレーム (66,206、ループは 4,137) と、起動のフレーム (16,552) を含むところまで。
         (WRAPPING | LOOPING | LAUNCHING, Mode::Smoke) => (1_024, 1),
@@ -324,11 +350,11 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         runs,
         warm_up: match mode {
             Mode::Full => Duration::from_millis(200),
-            Mode::Smoke => Duration::ZERO,
+            Mode::Smoke | Mode::Ratio => Duration::ZERO,
         },
         expect: match (name, mode) {
             (WAITING | UNHEARD, Mode::Full) => Expect::SilenceWithinDeadline,
-            (WAITING | UNHEARD, Mode::Smoke) => Expect::Silence,
+            (WAITING | UNHEARD, Mode::Smoke | Mode::Ratio) => Expect::Silence,
             // 1 フレームだけ鳴るノートが、毎フレーム発音して、余韻を残して消える (発音は上限の数まで、横取りが続く)。
             // 鳴っている発音の数は上限で決まるので、ノートがいくつあっても間に合うはず。
             (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
@@ -434,7 +460,7 @@ impl BuildReport {
 pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError> {
     let runs = match mode {
         Mode::Full => 21,
-        Mode::Smoke => 2,
+        Mode::Smoke | Mode::Ratio => 2,
     };
     let mut session = build.session()?;
     let mut planner = Planner::new(SAMPLE_RATE);

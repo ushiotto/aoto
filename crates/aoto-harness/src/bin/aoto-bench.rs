@@ -3,16 +3,22 @@
 //! プロジェクトごとに自分自身を子プロセスとして起こし (`--case 名前`)、最大メモリをプロジェクト単位で測る。
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use aoto_harness::bench::{self, CaseReport, Mode, Report};
+use aoto_harness::versus::{self, Rounds, Verdict};
 
 #[derive(Debug, Default)]
 struct Args {
     smoke: bool,
     update: bool,
+    ratio: bool,
     case: Option<String>,
+    /// 比べる相手 (前) のプログラム。
+    against: Option<PathBuf>,
+    /// 比べるプロジェクト。空なら [`bench::COMPARED`]。
+    only: Vec<String>,
     baseline: Option<PathBuf>,
     commit: String,
     cpu: String,
@@ -29,6 +35,9 @@ impl Args {
             match flag.as_str() {
                 "--smoke" => args.smoke = true,
                 "--update" => args.update = true,
+                "--ratio" => args.ratio = true,
+                "--against" => args.against = Some(PathBuf::from(value()?)),
+                "--only" => args.only.push(value()?),
                 "--case" => args.case = Some(value()?),
                 "--baseline" => args.baseline = Some(PathBuf::from(value()?)),
                 "--commit" => args.commit = value()?,
@@ -52,7 +61,9 @@ impl Args {
     }
 
     fn mode(&self) -> Mode {
-        if self.smoke {
+        if self.ratio {
+            Mode::Ratio
+        } else if self.smoke {
             Mode::Smoke
         } else {
             Mode::Full
@@ -68,31 +79,45 @@ fn measure_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
     bench::measure(name, &session, bench::plan(name, mode)).map_err(|e| format!("{name}: {e}"))
 }
 
-/// `/usr/bin/time -l` の出力から、最大メモリ (バイト) を取り出す。
-fn peak_rss(time_output: &str) -> Option<u64> {
+/// `/usr/bin/time -l` の出力から、`what` の数 (最大メモリならバイト) を取り出す。
+fn counted(time_output: &str, what: &str) -> Option<u64> {
     time_output
         .lines()
-        .find(|line| line.contains("maximum resident set size"))?
+        .find(|line| line.contains(what))?
         .split_whitespace()
         .next()?
         .parse()
         .ok()
 }
 
+fn own_program() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("自分の場所が分かりません: {e}"))
+}
+
 /// プロジェクトを 1 つ、子プロセスで測る。
 fn run_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("自分の場所が分かりません: {e}"))?;
+    Ok(run_program(&own_program()?, name, mode)?.0)
+}
+
+/// プロジェクトを 1 つ、計測のプログラム `exe` で測る。返すのは結果と、使った周期の数 (macOS だけ)。
+fn run_program(exe: &Path, name: &str, mode: Mode) -> Result<(CaseReport, Option<u64>), String> {
     // 最大メモリを答えてくれるのは macOS の time だけ。ほかの OS では測らない (null)。
     let mut command = if cfg!(target_os = "macos") {
         let mut time = Command::new("/usr/bin/time");
-        time.arg("-l").arg(&exe);
+        time.arg("-l").arg(exe);
         time
     } else {
-        Command::new(&exe)
+        Command::new(exe)
     };
     command.args(["--case", name]);
-    if mode == Mode::Smoke {
-        command.arg("--smoke");
+    match mode {
+        Mode::Full => {}
+        Mode::Smoke => {
+            command.arg("--smoke");
+        }
+        Mode::Ratio => {
+            command.arg("--ratio");
+        }
     }
     let output = command
         .output()
@@ -103,8 +128,73 @@ fn run_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
     }
     let mut case: CaseReport = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("{name}: 計測の結果を読めません: {e}"))?;
-    case.peak_rss_bytes = peak_rss(&stderr);
-    Ok(case)
+    case.peak_rss_bytes = counted(&stderr, "maximum resident set size");
+    Ok((case, counted(&stderr, "cycles elapsed")))
+}
+
+/// 1 つのプロジェクトを比べる回数。前どうしが離れていたら、[`MOST_ROUNDS`] まで続ける。
+const ROUNDS: usize = 4;
+const MOST_ROUNDS: usize = 12;
+
+/// `name` を、前 (`old`)・後 (自分)・前の順と、その逆の順で、交互に動かす。
+fn compare_case(old: &Path, name: &str) -> Result<Rounds, String> {
+    let new = own_program()?;
+    let mut rounds = Rounds::new(name.to_owned());
+    let mut heard: Option<CaseReport> = None;
+    for round in 0..MOST_ROUNDS {
+        if round >= ROUNDS && rounds.verdict() != Verdict::Unsure {
+            break;
+        }
+        for program in [old, &new, old] {
+            let (case, cycles) = run_program(program, name, Mode::Ratio)?;
+            let cycles = cycles.ok_or("周期の数を答えるのは macOS の time だけです")?;
+            let same = heard.get_or_insert_with(|| case.clone());
+            // 仕事が違えば、比べても意味がない。
+            let work = |own: &CaseReport| {
+                (
+                    own.tracks,
+                    own.notes,
+                    own.audio_seconds.to_bits(),
+                    own.peak_db.map(f64::to_bits),
+                )
+            };
+            if work(same) != work(&case) {
+                return Err(format!(
+                    "{name}: 前と後で、書き出す長さか、音のピークが違います。同じ仕事をするものだけを比べられます"
+                ));
+            }
+            if program == new {
+                rounds.after.push(cycles);
+            } else if rounds.before.len() > rounds.itself.len() {
+                rounds.itself.push(cycles);
+            } else {
+                rounds.before.push(cycles);
+            }
+        }
+    }
+    Ok(rounds)
+}
+
+/// 前のプログラム `old` と比べて、表を返す。遅くなったものか、判定できないものがあれば、表ごと失敗にする。
+fn compare_with(old: &Path, only: &[String]) -> Result<String, String> {
+    let usual = bench::COMPARED.map(str::to_owned);
+    let names = if only.is_empty() { &usual[..] } else { only };
+    let mut cases = Vec::with_capacity(names.len());
+    for name in names {
+        note(&format!("比較中: {name}"));
+        cases.push(compare_case(old, name)?);
+    }
+    let table = versus::table(&cases);
+    let any = |verdict| cases.iter().any(|case| case.verdict() == verdict);
+    if any(Verdict::Slower) {
+        return Err(format!("遅くなったものがあります\n\n{table}"));
+    }
+    if any(Verdict::Unsure) {
+        return Err(format!(
+            "判定できないものがあります (同じプログラムどうしが離れています)。ほかの重い処理が減ってから、もう 1 度\n\n{table}"
+        ));
+    }
+    Ok(table)
 }
 
 fn note(line: &str) {
@@ -223,6 +313,9 @@ fn run_all(args: &Args) -> Result<String, String> {
 
 fn run() -> Result<String, String> {
     let args = Args::parse(std::env::args().skip(1))?;
+    if let Some(old) = &args.against {
+        return compare_with(old, &args.only);
+    }
     match &args.case {
         Some(name) => {
             serde_json::to_string(&measure_case(name, args.mode())?).map_err(|e| e.to_string())
@@ -271,7 +364,7 @@ mod tests {
         let output = "        0.01 real         0.00 user         0.00 sys\n\
                       \x20            1589248  maximum resident set size\n\
                       \x20                  0  average shared memory size\n";
-        assert_eq!(peak_rss(output), Some(1_589_248));
-        assert_eq!(peak_rss("no such line"), None);
+        assert_eq!(counted(output, "maximum resident"), Some(1_589_248));
+        assert_eq!(counted("no such line", "maximum resident"), None);
     }
 }
