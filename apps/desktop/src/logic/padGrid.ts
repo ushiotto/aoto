@@ -2,6 +2,7 @@
 //
 // 1 マスは、パッドではなくノート 1 つ。空のマスも選べ (そこに足す)、強さで分けた何枚かは、1 マスに重なる。
 import type { Pad, PadId, Project, SampleStatus, Track, View } from "../types";
+import { exitOf, type Exit } from "./padExits";
 import { padsOf } from "./pads";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
@@ -98,6 +99,8 @@ export interface PadCell {
   name: string | null;
   /** 止めあう組。なければ 0。 */
   group: number;
+  /** 名指しした出口の、短い言葉。なければ null。 */
+  exit: string | null;
   trouble: string | null;
   /** 重なっている枚数。 */
   layers: number;
@@ -105,6 +108,8 @@ export interface PadCell {
   /** 読み上げる言葉。 */
   words: string;
 }
+
+const exitWords = ({ name, resting }: Exit): string => (resting ? `出口 ${name} は休み` : `出口 ${name}`);
 
 /** 見えている 16 マス。描く順 (上の段から、左から右)。いちばん低いノートが左下。 */
 export function cellsOf(view: Seen, track: Track, lowest: number, choice: PadChoice | null): PadCell[] {
@@ -119,9 +124,11 @@ export function cellsOf(view: Seen, track: Track, lowest: number, choice: PadCho
       const name = pad && padName(view.project, pad);
       const trouble = pad && padTrouble(view, pad);
       const group = pad?.pad_choke ?? 0;
+      const exit = pad && exitOf(track, pad);
       const said = [
         name ?? "空",
         ...(group === 0 ? [] : [`組 ${group}`]),
+        ...(exit === null ? [] : [exitWords(exit)]),
         ...(trouble === null ? [] : [trouble]),
         ...(layers > 1 ? [`${layers} 枚`] : []),
       ];
@@ -131,6 +138,7 @@ export function cellsOf(view: Seen, track: Track, lowest: number, choice: PadCho
         key,
         name,
         group,
+        exit: exit && `→${exit.number}${exit.resting ? " 休み" : ""}`,
         trouble,
         layers,
         chosen: mine,

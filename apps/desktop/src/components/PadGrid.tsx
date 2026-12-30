@@ -84,7 +84,7 @@ interface CellProps {
 }
 
 function Cell({ id, cell, place, mark, press }: CellProps) {
-  const { key, name, group, trouble, layers, chosen, words } = cell;
+  const { key, name, group, exit, trouble, layers, chosen, words } = cell;
   const look = ["pad-cell", name === null ? "empty" : "", trouble === null ? "" : "silent", mark ?? ""];
   return (
     <OpButton
@@ -109,6 +109,7 @@ function Cell({ id, cell, place, mark, press }: CellProps) {
         <span>{key}</span>
         {layers > 1 && <span>×{layers}</span>}
         {group > 0 && <span>組{group}</span>}
+        {exit !== null && <span>{exit}</span>}
       </span>
       {trouble !== null && <span className="pad-trouble fit">{trouble}</span>}
     </OpButton>
