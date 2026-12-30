@@ -767,6 +767,7 @@ pub fn mapping() -> impl Strategy<Value = Command> {
 }
 
 /// [`routing`]・[`mapping`]・[`audio_clips`]・[`relocation`] のほかの編集すべて。
+#[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
 fn sound_and_notes() -> impl Strategy<Value = Command> {
     let name = "[a-z]{1,6}";
     prop_oneof![

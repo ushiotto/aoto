@@ -1944,6 +1944,7 @@ impl App {
     /// 準備の終わった仕事 `running` を確定する。短い: 音声の中身は、読みも書きもしない。
     ///
     /// やめた仕事なら、準備したものを手放すだけ (書きかけが消える)。
+    #[expect(clippy::too_many_lines, reason = "仕事の種類ごとに分けるまで (#392)")]
     fn commit(&mut self, running: Running, finished: Finished) -> Result<AssetWork, Error> {
         // ライブラリと音のフォルダの仕事と、MIDI ファイルを書く仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
         let done = matches!(
@@ -2763,6 +2764,7 @@ impl App {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
         if self.quitting && request.class() != RequestClass::Read {
             return Err(Error::Quitting);

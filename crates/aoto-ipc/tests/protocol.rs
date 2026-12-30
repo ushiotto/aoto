@@ -335,6 +335,7 @@ fn audio_report(full: bool) -> AudioReport {
 }
 
 /// 音声ファイルの見本。`full` なら、入りうる項目をすべて入れる。
+#[expect(clippy::too_many_lines, reason = "見本を並べた、データの表")]
 fn asset_answer(full: bool) -> AssetAnswer {
     let mut session = Session::default();
     let source = Box::new(aoto_core::AssetSource {
@@ -783,6 +784,7 @@ fn recordings() -> (Recording, TakeResult, TakeList) {
 }
 
 /// 応答と依頼の見本。中身は空のプロジェクト (デモの中身を変えても、形は変わらない)。
+#[expect(clippy::too_many_lines, reason = "見本を並べた、データの表")]
 fn samples() -> Vec<String> {
     let failures = failures();
     // どの variant も、少なくとも 1 つ。

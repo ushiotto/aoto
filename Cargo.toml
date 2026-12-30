@@ -39,8 +39,6 @@ pedantic = { level = "deny", priority = -1 }
 cast_precision_loss = "allow"
 # - 書き出しはビット単位で決まっていて、テストは値が完全に一致することを検査する。
 float_cmp = "allow"
-# - `Project::apply` は Command の全 variant を 1 つの match で受ける。分けると網羅性が見えなくなる。
-too_many_lines = "allow"
 # - Tauri のコマンド (`#[tauri::command]`) は引数を値で受け取る決まり。
 needless_pass_by_value = "allow"
 
