@@ -1,13 +1,13 @@
+import type { ReactNode } from "react";
 import type { ExportActions } from "../hooks/useExport";
 import { fileName } from "../logic/cli";
 import { rateOf, sceneIn, unready } from "../logic/exportOrder";
 import { chosenSlot, type Chosen } from "../logic/slots";
-import type { Job, JobId, View } from "../types";
+import type { Job, View } from "../types";
 import { Dialog, type DialogChoice } from "./Dialog";
 import { ExportShape, ExportStems, ExportTailFields } from "./ExportFields";
 import { ExportLevel } from "./ExportLevel";
 import { ExportWhatFields } from "./ExportWhat";
-import { JobProgress } from "./JobProgress";
 
 interface Props {
   view: View;
@@ -16,9 +16,12 @@ interface Props {
   /** 開いている出力のレート。開いていなければ null。 */
   output: number | null;
   exports: ExportActions;
+  /** 音ではなく、ノートを書き出すところ。 */
+  notes: ReactNode;
   /** 進んでいる書き出し。無ければ null。 */
   running: Job | null;
-  cancel: (job: JobId) => void;
+  /** その進み具合と、やめるボタン。 */
+  progress: ReactNode;
 }
 
 const buttons = (out: string | null, why: string | null): readonly DialogChoice<"start" | "place" | "close">[] => [
@@ -44,7 +47,7 @@ const buttons = (out: string | null, why: string | null): readonly DialogChoice<
 ];
 
 /** 音を書き出すダイアログ: 何を、どこまで、どの形で。「書き出す」で保存先を尋ね、アプリが始めたら閉じる。 */
-export function ExportDialog({ view, selected, output, exports, running, cancel }: Props) {
+export function ExportDialog({ view, selected, output, exports, notes, running, progress }: Props) {
   const { choices, choose, out, problem } = exports;
   const scene = sceneIn(choices, chosenSlot(selected)?.scene ?? null, view);
   const rate = rateOf(choices, output);
@@ -66,6 +69,7 @@ export function ExportDialog({ view, selected, output, exports, running, cancel 
         <ExportShape choices={choices} rate={rate} choose={choose} />
         <ExportLevel view={view} choices={choices} choose={choose} />
         <ExportStems choices={choices} choose={choose} />
+        {notes}
       </div>
       {out !== null && (
         <p className="fit" title={out}>
@@ -78,7 +82,7 @@ export function ExportDialog({ view, selected, output, exports, running, cancel 
           {problem}
         </p>
       )}
-      <JobProgress job={running} cancel={cancel} />
+      {progress}
     </Dialog>
   );
 }

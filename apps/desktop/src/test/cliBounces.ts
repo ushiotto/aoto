@@ -1,4 +1,4 @@
-// トラックのバウンスと、クリップを切る依頼の例 (src/test/cliExamples.ts の続き)。
+// トラックのバウンスと、クリップを切る依頼、MIDI ファイルの依頼の例 (src/test/cliExamples.ts の続き)。
 import type { Request, SliceBy } from "../types";
 
 const SEEN = { expected_document: "9f3c2a1b00e4d571.0", expected_revision: 12 } as const;
@@ -8,6 +8,12 @@ const PLACE = { track: { id: 7 }, scene: { id: 3 } } as const;
 const slice = (by: SliceBy) => ({ op: "clip_slice", order: { ...PLACE, by }, ...SEEN }) as const;
 
 export const BOUNCES: Request[] = [
+  { op: "midi_read", path: "/tmp/tune.mid" },
+  { op: "midi_import", order: { path: "/tmp/tune.mid", from: 1, ...PLACE }, ...SEEN },
+  { op: "midi_import", order: { path: "/tmp/tune.mid", from: 2, channel: 10, track: 1, scene: 2 } },
+  { op: "midi_export", order: { out: "/tmp/song.mid", what: { type: "song" } } },
+  { op: "midi_export", order: { out: "/tmp/bass.mid", what: { type: "clip", ...PLACE } } },
+  { op: "midi_export", order: { out: "/tmp/bass.mid", what: { type: "clip", track: 1, scene: { clip: 17 } } } },
   { op: "bounce", order: { track: { id: 7 }, what: { type: "song" }, replace: false }, ...SEEN },
   {
     op: "bounce",

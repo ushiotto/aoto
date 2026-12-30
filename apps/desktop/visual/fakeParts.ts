@@ -33,6 +33,8 @@ export const hands = {
   pickFileToExport: () => Promise.resolve("/Users/demo/Music/night drive.wav"),
   pickNewFolder: () => Promise.resolve("/Users/demo/Music/night drive stems"),
   pickAudioFile: () => Promise.resolve("/Users/demo/Music/samples/kick.wav"),
+  pickMidiFile: () => Promise.resolve("/Users/demo/Music/break.mid"),
+  pickMidiFileToSave: (suggested) => Promise.resolve(`/Users/demo/Music/${suggested}`),
   pickFolder: () => Promise.resolve("/Users/demo/Music/shared"),
   confirmDiscard: () => Promise.resolve(true),
   /** 運んでくるのは、撮る側 (`window.aotoDragFile`)。 */

@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
+import type { AudioReport, PlayheadChange, ProtectionChange, Request, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
 import { NO_FILE_NOTES, noted, notesUnder, type BehindNotice, type FileNotes } from "./sessionFiles";
 import {
@@ -12,12 +12,22 @@ import {
   type AudioSeen,
 } from "./audio";
 import { requestToCli } from "./cli";
-import { NO_DIALOGS, stillOpen, type BounceNotice, type Dialogs, type ListNotice } from "./dialogs";
+import {
+  NO_LISTS,
+  NO_DIALOGS,
+  stillOpen,
+  toggled,
+  type BounceNotice,
+  type Dialogs,
+  type ListNotice,
+  type Lists,
+  type MidiNotice,
+} from "./dialogs";
 import { corrected } from "./playhead";
 import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
 export type { AudioNotice } from "./audio";
-export type { BounceNotice, ListNotice } from "./dialogs";
+export type { BounceNotice, ListNotice, MidiNotice } from "./dialogs";
 export type { BehindNotice } from "./sessionFiles";
 export type { RecordingNotice } from "./recording";
 export type { LastRun } from "./aside";
@@ -25,7 +35,7 @@ export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } f
 import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 
-export interface SessionState extends Dialogs, Picked, Aside, FileNotes {
+export interface SessionState extends Dialogs, Lists, Picked, Aside, FileNotes {
   view: View | null;
   /**
    * クリップの欄に出す表示。開いているクリップの中身がそろっていれば `view` そのもの。同じクリップの新しい中身を待つあいだは、前の
@@ -47,16 +57,8 @@ export interface SessionState extends Dialogs, Picked, Aside, FileNotes {
   preferences: boolean;
   /** ショートカットの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
   shortcuts: boolean;
-  /** 音声ファイルの一覧を開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
-  assetList: boolean;
   /** 音を探す欄を開いているか。画面だけの状態。右の欄と同じ場所に出るので、どちらか 1 つ。文書が替わっても、開いたまま。 */
   browser: boolean;
-  /** 録ったテイクの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま (テイクは、文書の外にある)。 */
-  takeList: boolean;
-  /** 音を書き出すダイアログを開いているか。画面だけの状態。別の文書に替わったら、閉じる。 */
-  exportOpen: boolean;
-  /** バウンスのダイアログを開いているトラック。開いていなければ null。画面だけの状態。別の文書に替わるか、トラックが消えたら、閉じる。 */
-  bouncing: TrackId | null;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
   heard: Heard | null;
   /** この起動のあいだに片づけた録音の結果 (テイクの名前)。あとから届いた知らせで、前に片づけたものが戻ってこない。新しいものから 64 個。 */
@@ -78,14 +80,11 @@ export const INITIAL_SESSION: SessionState = {
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
-  assetList: false,
   browser: false,
-  takeList: false,
-  exportOpen: false,
-  bouncing: null,
   heard: null,
   putAway: [],
   ...NO_DIALOGS,
+  ...NO_LISTS,
   told: null,
   ...NO_FILE_NOTES,
 };
@@ -106,6 +105,7 @@ export type SessionEvent =
   | ListNotice
   | BehindNotice
   | BounceNotice
+  | MidiNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
   | ({ kind: "job" } & Pick<Aside, "job" | "scan" | "exporting">)
@@ -213,17 +213,14 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     case "browser":
       return { ...state, browser: event.open, chain: event.open ? null : state.chain };
     case "shortcuts":
-      return { ...state, shortcuts: event.open };
     case "assets":
-      return { ...state, assetList: event.open };
+    case "takes":
+    case "export":
+    case "bounce":
+    case "midi":
+      return { ...state, ...toggled(event) };
     case "behind_closed":
       return { ...state, behind: null };
-    case "takes":
-      return { ...state, takeList: event.open };
-    case "export":
-      return { ...state, exportOpen: event.open };
-    case "bounce":
-      return { ...state, bouncing: event.track };
     case "recording":
       return state;
     case "put_away":

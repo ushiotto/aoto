@@ -17,6 +17,8 @@ export function answerDialogs(): void {
     vi.mocked(api.confirmDiscard).mockResolvedValue(true);
     vi.mocked(api.pickFileToOpen).mockResolvedValue("/Users/me/other.aoto");
     vi.mocked(api.pickAudioFile).mockResolvedValue("/Users/me/kick.wav");
+    vi.mocked(api.pickMidiFile).mockResolvedValue("/Users/me/break.mid");
+    vi.mocked(api.pickMidiFileToSave).mockResolvedValue("/Users/me/out.mid");
     vi.mocked(api.pickFolder).mockResolvedValue("/Volumes/Sound");
     vi.mocked(api.pickFileToSave).mockResolvedValue("/Users/me/copy.aoto");
   });

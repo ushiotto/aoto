@@ -232,6 +232,8 @@ export const {
   pickFileToOpen,
   pickFileToSave,
   pickFileToExport,
+  pickMidiFile,
+  pickMidiFileToSave,
   pickNewFolder,
   pickAudioFile,
   pickFolder,

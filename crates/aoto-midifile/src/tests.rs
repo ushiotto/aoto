@@ -202,6 +202,16 @@ fn malformed() {
     }
 }
 
+/// テンポ 0 は、BPM にすると無限大になる。分子 0 の拍子には、小節がない。どちらも、読む側に渡さない。
+#[test]
+fn a_tempo_or_a_meter_of_zero_is_refused() {
+    let tempo = |last| fixture(&[0, 0xff, 0x51, 3, 0, 0, last, 0, 0xff, 0x2f, 0]);
+    let meter = |numerator| fixture(&[0, 0xff, 0x58, 4, numerator, 2, 24, 8, 0, 0xff, 0x2f, 0]);
+    assert!(tempo(1).is_ok() && meter(1).is_ok());
+    assert!(matches!(tempo(0), Err(Error::Invalid)));
+    assert!(matches!(meter(0), Err(Error::Invalid)));
+}
+
 #[test]
 fn million_notes() {
     for i in 0..1_000_000u64 {

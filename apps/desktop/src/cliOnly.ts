@@ -5,6 +5,7 @@ import type { Command, Request } from "./types";
 
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
+/** MIDI ファイルの読み書き。 */
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,

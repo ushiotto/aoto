@@ -25,6 +25,7 @@ test("the screen behind is blocked while any of them, a list, the export or a bo
     takeList: false,
     exportOpen: false,
     bouncing: null,
+    placing: null,
   };
   expect(isModal(none)).toBe(false);
   const up = [
@@ -34,14 +35,22 @@ test("the screen behind is blocked while any of them, a list, the export or a bo
     { takeList: true },
     { exportOpen: true },
     { bouncing: 10 },
+    { placing: { track: 10, scene: 1 } },
   ];
   expect(up.map((one) => isModal({ ...none, ...one }))).toEqual(up.map(() => true));
 });
 
 test("a list and the export stay with their document, and a bounce also with its track", () => {
   const song = project({ tracks: [track({ id: 10 })] });
-  const open = { assetList: true, exportOpen: true, bouncing: 10 };
+  const open = { assetList: true, exportOpen: true, bouncing: 10, placing: { track: 10, scene: 1 } };
   expect(stillOpen(open, song, true)).toEqual(open);
   expect(stillOpen({ ...open, bouncing: 11 }, song, true)).toEqual({ ...open, bouncing: null });
-  expect(stillOpen(open, song, false)).toEqual({ assetList: false, exportOpen: false, bouncing: null });
+  const gone = { track: 10, scene: 99 };
+  expect(stillOpen({ ...open, placing: gone }, song, true)).toEqual({ ...open, placing: null });
+  expect(stillOpen(open, song, false)).toEqual({
+    assetList: false,
+    exportOpen: false,
+    bouncing: null,
+    placing: null,
+  });
 });

@@ -678,6 +678,90 @@
   },
   {
     "request": {
+      "op": "midi_read",
+      "path": "/tmp/tune.mid"
+    },
+    "line": "aoto --live midi-read /tmp/tune.mid"
+  },
+  {
+    "request": {
+      "op": "midi_import",
+      "order": {
+        "path": "/tmp/tune.mid",
+        "from": 1,
+        "track": {
+          "id": 7
+        },
+        "scene": {
+          "id": 3
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live midi-import --from=1 /tmp/tune.mid id:7 id:3 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "midi_import",
+      "order": {
+        "path": "/tmp/tune.mid",
+        "from": 2,
+        "channel": 10,
+        "track": 1,
+        "scene": 2
+      }
+    },
+    "line": "aoto --live midi-import --from=2 --channel=10 /tmp/tune.mid 1 2"
+  },
+  {
+    "request": {
+      "op": "midi_export",
+      "order": {
+        "out": "/tmp/song.mid",
+        "what": {
+          "type": "song"
+        }
+      }
+    },
+    "line": "aoto --live midi-export --song /tmp/song.mid"
+  },
+  {
+    "request": {
+      "op": "midi_export",
+      "order": {
+        "out": "/tmp/bass.mid",
+        "what": {
+          "type": "clip",
+          "track": {
+            "id": 7
+          },
+          "scene": {
+            "id": 3
+          }
+        }
+      }
+    },
+    "line": "aoto --live midi-export /tmp/bass.mid id:7 id:3"
+  },
+  {
+    "request": {
+      "op": "midi_export",
+      "order": {
+        "out": "/tmp/bass.mid",
+        "what": {
+          "type": "clip",
+          "track": 1,
+          "scene": {
+            "clip": 17
+          }
+        }
+      }
+    },
+    "line": "aoto --live midi-export /tmp/bass.mid 1 clip:17"
+  },
+  {
+    "request": {
       "op": "bounce",
       "order": {
         "track": {

@@ -77,6 +77,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "aoto-engine",
             "aoto-file",
             "aoto-ipc",
+            "aoto-midifile",
             "aoto-pcm",
             "aoto-recording",
             "thiserror",

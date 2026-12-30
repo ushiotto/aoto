@@ -18,9 +18,9 @@ use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair,
     DeviceChoice, DocumentId, Expected, ExportClip, ExportFormat, ExportOrder, ExportTail,
     ExportWhat, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
-    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
-    Request, Response, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery, SoundSeen,
-    TakeFate,
+    JobId, JobState, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat, OutlinePart, PresetSeen,
+    PreviewChange, RateChoice, RecordState, Request, Response, Shown, SliceBy, SliceOrder, SlotRef,
+    SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -843,6 +843,51 @@ enum Action {
         #[arg(long)]
         dry_run: bool,
     },
+    /// MIDI ファイル (.mid) の、ノートのあるトラックを並べる (何も変えない)
+    ///
+    /// 結果は JSON の "`midi_listing`": トラックの番号 (midi-import の --from)、名前、置けるノートと落ちるノートの数、チャンネル。
+    /// テンポと拍子は見せるだけで、プロジェクトのものは変えない
+    MidiRead {
+        /// 読む .mid (16 MiB まで)
+        path: PathBuf,
+    },
+    /// MIDI ファイル (.mid) のトラック 1 つを、空のスロットに、ノートのクリップとして置く (Undo 1 回で戻る)
+    ///
+    /// 位置と長さは、格子に寄せず、そのまま。クリップの長さは、小節に切り上げる (1024 拍まで。そこから先で始まるノートは落とす)。
+    /// ノートが 4096 を超えるなら、断る。入れるのはノートだけで、テンポ・拍子・コントローラー・ピッチベンドは入らない。
+    /// 結果は JSON の "`midi_placed`" (置いた数と、わけごとの落とした数)
+    MidiImport {
+        /// 読む .mid (16 MiB まで)
+        path: PathBuf,
+        /// 置く先のトラック (番号か id:<n>)
+        track: TrackRef,
+        /// 置く先のシーン (番号か id:<n>)
+        scene: SceneRef,
+        /// ファイルの中のトラックの番号 (1 始まり。midi-read の "number")
+        #[arg(long, value_name = "NUMBER")]
+        from: usize,
+        /// このチャンネル (1 から 16) のノートだけを置く
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Option<u8>,
+    },
+    /// クリップか曲のノートを、MIDI ファイル (.mid) に書く (プロジェクトは変えない)
+    ///
+    /// クリップは 1 周ぶんを、トラック 1 つのファイルに。--song は、テンポのトラックと、ノートのあるトラックを 1 本ずつ、
+    /// 置いた配置のとおりに。四分音符は 960 tick。ミュートとソロは見ない。
+    /// 書くのはノートと、テンポ・拍子・トラックの名前だけ。オーディオのクリップとエンベロープ (ピッチを動かすものも) は入らない。
+    /// 結果は JSON の "`midi_written`": 書いたトラックとノートの数、書かなかったものの数
+    MidiExport {
+        /// 出力先の .mid (あれば、置き換える)
+        out: PathBuf,
+        /// 書くクリップのトラック (番号か id:<n>)
+        #[arg(required_unless_present = "song", requires = "scene")]
+        track: Option<TrackRef>,
+        /// 書くクリップのシーン (番号か id:<n>)。曲に置いたクリップなら clip:<n>
+        scene: Option<ClipRef>,
+        /// 曲の全部を書く
+        #[arg(long, conflicts_with_all = ["track", "scene"])]
+        song: bool,
+    },
     #[command(flatten)]
     File(FileAction),
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
@@ -1527,7 +1572,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         revision: cli.expected_revision,
     };
     let reads = match &cli.action {
-        Action::Show | Action::Render { .. } => true,
+        Action::Show
+        | Action::Render { .. }
+        | Action::MidiRead { .. }
+        | Action::MidiExport { .. } => true,
         Action::File(action) => action.reads(),
         Action::Audio(action) => action.reads(),
         _ => false,
@@ -1584,6 +1632,37 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                 }),
                 replace: *replace,
                 sample_rate: *sample_rate,
+            },
+            expected,
+        },
+        Action::MidiRead { path } => Request::MidiRead { path: path.clone() },
+        Action::MidiExport {
+            out, track, scene, ..
+        } => Request::MidiExport {
+            order: MidiExportOrder {
+                out: out.clone(),
+                what: match (track, scene) {
+                    (Some(track), Some(scene)) => MidiWhat::Clip {
+                        track: *track,
+                        scene: *scene,
+                    },
+                    _ => MidiWhat::Song,
+                },
+            },
+        },
+        Action::MidiImport {
+            path,
+            track,
+            scene,
+            from,
+            channel,
+        } => Request::MidiImport {
+            order: MidiOrder {
+                path: path.clone(),
+                from: *from,
+                channel: *channel,
+                track: *track,
+                scene: *scene,
             },
             expected,
         },
@@ -1793,6 +1872,22 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             path: absolute(&path)?,
             seen,
             over,
+        },
+        Request::MidiRead { path } => Request::MidiRead {
+            path: absolute(&path)?,
+        },
+        Request::MidiExport { order } => Request::MidiExport {
+            order: MidiExportOrder {
+                out: absolute(&order.out)?,
+                ..order
+            },
+        },
+        Request::MidiImport { order, expected } => Request::MidiImport {
+            order: MidiOrder {
+                path: absolute(&order.path)?,
+                ..order
+            },
+            expected,
         },
         Request::Show
         | Request::JobStatus { .. }
@@ -2310,6 +2405,26 @@ mod tests {
         Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
             .expect("parse")
             .action
+    }
+
+    /// 読むだけの行に前提を書いたら、黙って捨てずに断る。変える行では、依頼に入る。
+    #[test]
+    fn a_premise_on_a_line_that_only_reads_is_refused() {
+        for (line, reads) in [
+            ("midi-read a.mid", true),
+            ("render a.wav --song", true),
+            ("midi-export a.mid --song", true),
+            ("show", true),
+            ("midi-import a.mid 1 1 --from 1", false),
+        ] {
+            let words = ["aoto", "--expected-revision", "5"].into_iter();
+            let cli = Cli::try_parse_from(words.chain(line.split(' '))).expect("a line");
+            let refused = matches!(
+                request(&cli, std::io::empty()),
+                Err(CliError::NothingToExpect)
+            );
+            assert_eq!(refused, reads, "{line}");
+        }
     }
 
     /// 受け付けられたのに開けなかった設定は、成功として返さない: 終了コードは 1 で、種類と、いまの音声の状態が付く。
