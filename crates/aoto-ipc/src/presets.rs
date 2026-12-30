@@ -185,6 +185,10 @@ pub enum PresetDone {
         #[serde(default, skip_serializing_if = "is_zero")]
         #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
         lfo_targets_left_out: u32,
+        /// 入れなかった、パッドのチェーンの名指しの数: 音源だけのプリセットなら全部 (ラックが入らない)。0 なら、項目ごと出ない。
+        #[serde(default, skip_serializing_if = "is_zero")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+        pad_chains_left_out: u32,
     },
     Loaded {
         name: String,

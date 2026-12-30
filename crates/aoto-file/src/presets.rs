@@ -43,7 +43,13 @@ use crate::unique::Unique;
 pub const FORMAT: &str = "aoto-preset";
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-const STEPS: [Step; 4] = [without_lfos, without_racks, without_macros, without_pads];
+const STEPS: [Step; 5] = [
+    without_lfos,
+    without_racks,
+    without_macros,
+    without_pads,
+    without_exits,
+];
 
 type Step = fn(&Value) -> Result<(), PresetError>;
 
@@ -83,12 +89,29 @@ fn without_pads(payload: &Value) -> Result<(), PresetError> {
     Ok(())
 }
 
+/// 版 5 → 6: パッドが、出るチェーンを名指しできるようになった。書き換えるところはない。版 5 に名指しはないので、あれば壊れている。
+fn without_exits(payload: &Value) -> Result<(), PresetError> {
+    let devices = payload.get("devices").and_then(Value::as_array);
+    let pads = devices
+        .into_iter()
+        .flatten()
+        .filter_map(|own| own.get("pads"));
+    let mut pads = pads.filter_map(Value::as_array).flatten();
+    if pads.any(|own| own.get("chain").is_some()) {
+        return Err(broken("a pad has an unknown field \"chain\""));
+    }
+    Ok(())
+}
+
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+/// `preset` を書く版。チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
 fn needed(preset: &Preset) -> u64 {
-    if preset.devices().iter().any(|own| !own.pads.is_empty()) {
+    if preset.pads().iter().any(|pad| pad.chain.is_some()) {
+        return 6;
+    }
+    if !preset.pads().is_empty() {
         return 5;
     }
     match preset.racks() {
@@ -158,6 +181,8 @@ pub struct PresetDevice {
 pub struct PresetPad {
     pub plan: PadPlan,
     pub sound: Option<AssetSource>,
+    /// 名指しするチェーンの、音源のすぐうしろのラックの中の番号 (1 始まり)。チェーン全体のプリセットだけ。
+    pub chain: Option<usize>,
 }
 
 /// プリセットとして読めない理由。
@@ -347,6 +372,7 @@ impl Preset {
             }
             check_pad_plans(own.pads.iter().map(|pad| &pad.plan))?;
         }
+        self.check_exits()?;
         if let Self::Rack { devices, rack, .. } = self {
             // 中のデバイスがどれも違うことは、上の決まりが見た。
             let held: usize = rack.chains.iter().map(|own| own.devices.len()).sum();
@@ -363,6 +389,27 @@ impl Preset {
         };
         if inside.any(keyed) {
             return Err(broken("a compressor in a rack has no key to leave out"));
+        }
+        Ok(())
+    }
+
+    /// パッドの名指しするチェーンが、音源のすぐうしろのラックにあるか。
+    fn check_exits(&self) -> Result<(), PresetError> {
+        let mut devices = self.devices().iter();
+        let source = devices.position(|own| own.part() == ChainPart::Instrument);
+        // 番号は 1 始まり: 音源の次は、位置 + 2。
+        let first = source.map(|at| at + 2);
+        let mut racks = self.racks().iter();
+        let rack = racks.find(|rack| {
+            let devices = rack.chains.iter().flat_map(|own| &own.devices);
+            devices.min().copied() == first
+        });
+        let chains = rack.map_or(0, |rack| rack.chains.len());
+        let mut named = self.pads().iter().filter_map(|pad| pad.chain);
+        if named.any(|chain| chain == 0 || chain > chains) {
+            return Err(broken(
+                "a pad names a chain that is not in the rack behind the instrument",
+            ));
         }
         Ok(())
     }
@@ -479,7 +526,7 @@ fn encode_sound(sound: &AssetSource) -> Value {
 }
 
 fn encode_pad(pad: &PresetPad) -> Value {
-    let PresetPad { plan, sound } = pad;
+    let PresetPad { plan, sound, chain } = pad;
     let params = Pad::params().filter_map(|param| {
         let value = plan.get(param)?;
         Some((param.name().to_owned(), json!(value)))
@@ -493,6 +540,9 @@ fn encode_pad(pad: &PresetPad) -> Value {
     fields.insert("params".to_owned(), Value::Object(params.collect()));
     if let Some(sound) = sound {
         fields.insert("sound".to_owned(), encode_sound(sound));
+    }
+    if let Some(chain) = chain {
+        fields.insert("chain".to_owned(), (*chain).into());
     }
     Value::Object(fields)
 }
@@ -809,8 +859,10 @@ fn decode_pad(value: Value) -> Result<PresetPad, PresetError> {
         plan.set(param, decode_value(param, &value)?)?;
     }
     let sound = fields.maybe("sound").map(decode_sound).transpose()?;
+    let chain = fields.maybe("chain").map(usize::deserialize).transpose();
+    let chain = chain.map_err(|error| broken(format!("the chain of a pad: {error}")))?;
     fields.end()?;
-    Ok(PresetPad { plan, sound })
+    Ok(PresetPad { plan, sound, chain })
 }
 
 /// 音。名前は書いていない ([`sound_name`])。あれば、知らない項目として断る。

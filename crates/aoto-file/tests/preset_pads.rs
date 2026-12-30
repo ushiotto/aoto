@@ -54,6 +54,7 @@ fn pad(note: u8) -> impl Strategy<Value = PresetPad> {
             PresetPad {
                 plan,
                 sound: own.map(sound),
+                chain: None,
             }
         },
     )
@@ -93,6 +94,7 @@ fn the_largest_kit_fits_in_a_preset() {
         PresetPad {
             plan,
             sound: Some(sound(index)),
+            chain: None,
         }
     });
     let preset = kit(pads.collect());

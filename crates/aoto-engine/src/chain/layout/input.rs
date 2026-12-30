@@ -7,8 +7,7 @@
 //! 音声スレッドの手前で落ちるより、よい。
 
 use aoto_core::{
-    rack_behind_the_source, ChainPart, Device, DeviceId, Instrument, Pad, Project, Rack,
-    RackChainId, Track,
+    rack_behind_the_source, ChainPart, Device, DeviceId, Pad, Project, Rack, RackChainId, Track,
 };
 
 use super::super::MAX_EFFECTS;
@@ -137,17 +136,7 @@ impl LayoutPlan {
     }
 }
 
-/// `track` のパッドが、いま効いている名指しをしているチェーン。音のないパッドも、ミュートしたパッドも数える: スネアをミュートして、
-/// ほかのパッドがスネアのチェーンに入ることはない。ほかの音源を選んでいるあいだの、隠れているパッドは、何も名指ししない。
-fn named(track: &Track) -> impl Iterator<Item = RackChainId> + '_ {
-    let rack = rack_behind_the_source(&track.devices, &track.racks);
-    let rack = rack.filter(|_| track.instrument() == Instrument::Drums);
-    let has = move |chain| rack.is_some_and(|rack| rack.chains.iter().any(|own| own.id == chain));
-    let named = track.pads.iter().filter_map(|pad| pad.chain);
-    named.filter(move |chain| has(*chain))
-}
-
-/// `pad` の、いま効いている名指し ([`named`])。
+/// `pad` の、いま効いている名指し ([`Track::named_chains`])。
 pub(crate) fn exit_of(track: &Track, pad: &Pad) -> Option<RackChainId> {
     let rack = rack_behind_the_source(&track.devices, &track.racks)?;
     let mut chains = rack.chains.iter();
@@ -170,7 +159,7 @@ impl Layouts {
             LayoutPlan::of(devices, &racks)
         };
         let shared = |track: &Track, mut layout: LayoutPlan| {
-            layout.name(named(track));
+            layout.name(track.named_chains());
             layout
         };
         let tracks = project.tracks.iter();

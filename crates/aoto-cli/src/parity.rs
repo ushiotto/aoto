@@ -731,6 +731,10 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::PadRename { track, pad, name } => {
             ("pad-rename", vec![s(track), s(pad), name.clone()])
         }
+        Command::PadSetChain { track, pad, chain } => {
+            let known = [s(track), s(pad)].into_iter();
+            ("pad-set-chain", known.chain(chain.iter().map(s)).collect())
+        }
         Command::PadSetKeys {
             track, pad, note, ..
         } => ("pad-set-keys", vec![s(track), s(pad), s(note)]),
@@ -2899,6 +2903,17 @@ fn table() -> Vec<(Request, bool)> {
             track,
             pad: 2.into(),
             name: "kick".to_owned(),
+        }),
+        // やめるだけなら、ラックがなくても通る。
+        ok(Command::PadSetChain {
+            track,
+            pad: 2.into(),
+            chain: None,
+        }),
+        no(Command::PadSetChain {
+            track,
+            pad: 2.into(),
+            chain: Some(9.into()),
         }),
         ok(Command::PadSetSample {
             track,

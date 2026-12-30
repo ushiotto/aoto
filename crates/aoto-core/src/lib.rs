@@ -15,6 +15,7 @@ mod difference;
 mod dynamics;
 mod echo;
 mod envelope;
+mod exits;
 pub mod follow;
 mod history;
 mod identity;
@@ -74,6 +75,7 @@ pub use envelope::{
     EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, PointShape, MAX_ENVELOPES_PER_CLIP,
     MAX_ENVELOPE_POINTS,
 };
+pub use exits::ChainHearing;
 pub use follow::{
     FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
 };
