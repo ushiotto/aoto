@@ -2,7 +2,7 @@
 import { screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { Device, Meter, Track } from "../types";
-import { answering, renderApp, sent, serve, tellMeters } from "./appHarness";
+import { answering, renderApp, requests, sent, serve, tellMeters } from "./appHarness";
 import { chainApp, order, panel } from "./chainHarness";
 import { compressorDevice, limiterDevice } from "./deviceFixtures";
 import { clip, project, track, view } from "./fixtures";
@@ -63,4 +63,29 @@ test("choosing a clip leaves the panel of the master open", async () => {
   expect(screen.getByRole("button", { name: "長さ ×2" })).toBeTruthy();
   expect(panel().getByText("Master")).toBeTruthy();
   expect(order()).toEqual(["1 Limiter"]);
+});
+
+const readout = () => screen.queryByRole("button", { name: "マスターの大きさを測り直す" });
+
+test("the loudness of the master is shown while a stream runs, and a click measures it anew", async () => {
+  serve();
+  const user = await renderApp();
+  const loudness = {
+    momentary_lufs: -9,
+    short_term_lufs: -10.04,
+    integrated_lufs: -11.5,
+    true_peak_db: 0.3,
+    missing_ms: 0,
+  };
+  const meters = { tracks: [], master: silent, reductions: [] };
+  await tellMeters(meters);
+  expect(readout()).toBeNull();
+  await tellMeters({ ...meters, loudness });
+  expect(readout()?.textContent).toBe("S -10.0I -11.5TP 0.3");
+  expect(readout()?.querySelector(".hot")?.textContent).toBe("TP 0.3");
+  await tellMeters({ ...meters, loudness: { ...loudness, missing_ms: 100 } });
+  expect(readout()?.textContent).toBe("S -10.0I -11.5*TP 0.3*");
+  await user.click(screen.getByRole("button", { name: "マスターの大きさを測り直す" }));
+  expect(requests()).toEqual([{ op: "meter_reset" }]);
+  expect(await screen.findByText("$ aoto --live meter-reset")).toBeDefined();
 });

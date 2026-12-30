@@ -30,6 +30,7 @@ export type OutsideRequest = Extract<
     op:
       | "show"
       | "meters"
+      | "meter_reset"
       | "take_status"
       | "take_list"
       | "preset_list"

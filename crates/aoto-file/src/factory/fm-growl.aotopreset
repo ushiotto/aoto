@@ -1,3 +1,4 @@
-{"format":"aoto-preset","version":1,"payload":{"kind":"chain","devices":[
+{"format":"aoto-preset","version":7,"payload":{"kind":"chain","devices":[
 {"kind":"instrument","bypassed":false,"params":{"instrument":"fm","fm_ratio":0.5,"fm_index":34.0,"fm_attack_ms":350.0,"fm_decay_ms":600.0,"fm_sustain":0.45,"smp_release_ms":60.0}},
-{"kind":"saturator","bypassed":false,"params":{"sat_shape":"hard","sat_drive_db":16.0,"sat_output_db":-6.0,"sat_mix":1.0}}]}}
+{"kind":"saturator","bypassed":false,"params":{"sat_shape":"hard","sat_drive_db":16.0,"sat_output_db":-6.0,"sat_mix":1.0}}],"lfos":[
+{"shape":"sine","rate":{"beats":4.0},"phase":0.0,"seed":1,"targets":[{"device":1,"param":"fm_index","depth":0.15}]}]}}

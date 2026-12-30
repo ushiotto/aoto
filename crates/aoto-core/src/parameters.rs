@@ -649,7 +649,7 @@ impl Smoothing {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum Automation {
-    /// 動かせない: 音源のデバイスの値 (つまみなら鳴っている音に効く `fm_index` なども) と、次のノートからしか効かない値 (ノートのデバイス)。
+    /// 動かせない: 次のノートからしか効かない値 (ノートのデバイスと、音源の値の大半)。
     Never,
     /// 点ごとに切り替わるだけ。あいだの値がない (選択肢、整数) か、前後の音をつなぐので、動かし続けると、つなぎ終わらない
     /// ([`Smoothing::Fade`])。
@@ -662,8 +662,9 @@ impl Automation {
     /// 表のほかの列から決まる。どの値を動かせるかを書くのは、ここだけ。
     const fn of(device: DeviceKind, range: &Range, smoothing: Smoothing) -> Self {
         match (range, smoothing) {
-            _ if matches!(device, DeviceKind::Instrument) => Self::Never,
             (_, Smoothing::NextNote) => Self::Never,
+            // 音源の種類は、鳴っている音を替えない。
+            (Range::Choice { .. }, _) if matches!(device, DeviceKind::Instrument) => Self::Never,
             (Range::Choice { .. } | Range::Number { integer: true, .. }, _)
             | (_, Smoothing::Fade { .. }) => Self::Hold,
             (Range::Number { .. }, Smoothing::Ramp { .. } | Smoothing::Step) => Self::Linear,

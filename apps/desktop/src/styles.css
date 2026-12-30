@@ -2578,6 +2578,30 @@ button[aria-disabled="true"] {
   background: var(--error);
 }
 
+/* マスターの聞こえる大きさ。押すと測り直す。桁が変わっても、3 つの場所は動かない。 */
+.param .loudness {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.1fr;
+  align-items: center;
+  padding: 0 4px;
+  font-size: 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.param .loudness i {
+  font-style: normal;
+  color: var(--dim);
+}
+
+.param .loudness .hot,
+.param .loudness .hot i {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
 /* 左右 2 本の棒。うしろがピーク、手前が RMS。0 dB を超えたら、棒の色が変わる。 */
 .meter {
   flex: 1;

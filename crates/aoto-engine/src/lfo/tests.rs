@@ -732,7 +732,8 @@ fn a_depth_changed_while_the_song_stands_still_takes_effect() {
     assert!((deeper - (base - 0.3)).abs() < 1e-4, "{deeper} from {base}");
 }
 
-/// LFO が動かせる値のすべて: デバイスの種類と、値の範囲。値を足せば、ここに勝手に入る。
+/// LFO が動かせる、チェーンの値のすべて: デバイスの種類と、値の範囲。値を足せば、ここに勝手に入る。音源の値は、チェーンの外で動く
+/// (`voices/moving.rs` のテスト)。
 fn swayable() -> Vec<(Option<DeviceKind>, Aim)> {
     let of = |scaling, smoothing: Smoothing| {
         let log = scaling == Scaling::Logarithmic;
@@ -745,7 +746,10 @@ fn swayable() -> Vec<(Option<DeviceKind>, Aim)> {
         (log, usize::from(ms) * 48)
     };
     let mut all = Vec::new();
-    for kind in DeviceKind::ALL {
+    for kind in DeviceKind::ALL
+        .into_iter()
+        .filter(|own| *own != DeviceKind::Instrument)
+    {
         for param in kind.params() {
             let own = param.descriptor();
             let Range::Number { min, max, .. } = own.range else {

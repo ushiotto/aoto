@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use aoto_core::strategies::edit;
 use aoto_core::{
-    Command, DeviceKind, Filter, Generation, Instrument, MidiMessage, MixParam, ParamId,
-    SampleMode, Session, MAX_TRACKS,
+    Command, DeviceKind, Filter, Generation, Instrument, LfoRate, LfoShape, MidiMessage, MixParam,
+    ParamId, SampleMode, Session, MAX_TRACKS,
 };
 use aoto_engine::live::{plays, LiveDeed, LiveEvent, LiveSource, KEYS};
 use aoto_engine::plan::RenderPlan;
@@ -73,6 +73,28 @@ fn band(instruments: &[Instrument], armed: usize) -> Session {
         );
     }
     session
+}
+
+/// トラック `track` の FM の深さと比を、LFO が揺らす。深さは、すぐに飛ぶ。揺れの時計は、曲が鳴っているあいだだけ進む。
+fn sway(track: usize) -> Vec<Command> {
+    let (track, shapes) = (track.into(), [LfoShape::Square, LfoShape::Sine]);
+    let params = [("fm_index", 20.0), ("fm_ratio", 9.0)];
+    let own = shapes.into_iter().zip(params).enumerate();
+    own.flat_map(|(at, (shape, (param, hz)))| {
+        let target = format!("device_param/1/{param}").parse().expect("a target");
+        let (lfo, rate) = ((at + 1).into(), LfoRate::Hz(hz));
+        [
+            Command::LfoAdd { track, shape, rate },
+            Command::LfoSetDepth {
+                track,
+                lfo,
+                target,
+                depth: 0.3,
+            },
+        ]
+    })
+    .chain([Command::TransportStart])
+    .collect()
 }
 
 const fn from(source: LiveSource, message: MidiMessage) -> LiveDeed {
@@ -156,8 +178,14 @@ fn is_silent(samples: &[f32]) -> bool {
 /// 弾いた音は、曲が止まっていても、言われたフレームちょうどから鳴る。
 #[test]
 fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_given() {
-    for instrument in [Instrument::Saw, Instrument::Kick, Instrument::Fm] {
-        let live = band(&[instrument], 1);
+    let still = [Instrument::Saw, Instrument::Kick, Instrument::Fm].map(|own| (own, false));
+    for (instrument, sways) in still.into_iter().chain([(Instrument::Fm, true)]) {
+        let mut live = band(&[instrument], 1);
+        let calm = fresh(&live, &[(0, on(45))], 2_000);
+        if sways {
+            run(&mut live, &sway(1));
+        }
+        assert_eq!(fresh(&live, &[(0, on(45))], 2_000) != calm, sways);
         let mut clip = live.clone();
         run(
             &mut clip,
@@ -190,7 +218,9 @@ fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_give
         let length = (60 * RATE / TEMPO) as usize;
         let expected = fresh(&clip, &[], length + 2_000);
         assert!(expected.iter().any(|x| *x != 0.0));
-        for at in [0, 1, 511, 512, 700] {
+        // 揺れの時計は進み続けるので、あとで弾いた音は、頭で弾いた音と違う。
+        let starts = [0, 1, 511, 512, 700].into_iter();
+        for at in starts.take(if sways { 1 } else { 5 }) {
             let events = [(at, on(45)), (at + length, off(45))];
             let heard = fresh(&live, &events, at + length + 2_000);
             assert!(is_silent(&heard[..at * 2]), "{instrument:?} {at}");
@@ -1017,7 +1047,8 @@ proptest! {
         steps in prop::collection::vec((0usize..400, deed()), 0..120),
         sizes in prop::collection::vec(1usize..700, 1..5),
     ) {
-        let session = band(&[Instrument::Saw, Instrument::Hat], 2);
+        let mut session = band(&[Instrument::Saw, Instrument::Hat, Instrument::Fm], 3);
+        run(&mut session, &sway(3));
         let plan = plan(&session);
         let mut at = 0;
         let mut events = Vec::new();
