@@ -6,7 +6,7 @@ import { keyOwner } from "../logic/keyFocus";
 import { clipKey } from "../logic/owner";
 import type { Asset, Track, View } from "../types";
 import { ClipDials } from "./ClipDials";
-import { ClipWarp } from "./ClipWarp";
+import { ClipPicture, type Slicing } from "./ClipPicture";
 import { SoundProblem, SoundState } from "./SoundState";
 
 export interface ClipSoundProps {
@@ -16,12 +16,13 @@ export interface ClipSoundProps {
   /** クリップが鳴らす音声ファイル。 */
   asset: Asset;
   assets: AssetActions;
+  slicing: Slicing;
   grasp: Grasp;
   run: (action: Action) => void;
 }
 
-/** オーディオクリップの音: 読み込みの状態とできること、ワープの帯、波形とハンドル、つまみ。 */
-export function ClipSound({ view, track, clip, asset, assets, grasp, run }: ClipSoundProps) {
+/** オーディオクリップの音: 読み込みの状態とできること、ワープか切り分けの段、波形とハンドル、つまみ。 */
+export function ClipSound({ view, track, clip, asset, assets, slicing, grasp, run }: ClipSoundProps) {
   const owner = clipKey(clip.id);
   const turning = useTurnOf(view.project, owner, grasp);
   const prefix = `${track.name} ${clip.name}`;
@@ -29,7 +30,16 @@ export function ClipSound({ view, track, clip, asset, assets, grasp, run }: Clip
     <div className="clip-sound" {...keyOwner(owner)}>
       <SoundState view={view} asset={asset} assets={assets} />
       <SoundProblem view={view} assets={assets} />
-      <ClipWarp view={view} track={track} clip={clip} asset={asset} turning={turning} prefix={prefix} run={run} />
+      <ClipPicture
+        view={view}
+        track={track}
+        clip={clip}
+        asset={asset}
+        turning={turning}
+        slicing={slicing}
+        prefix={prefix}
+        run={run}
+      />
       <ClipDials clip={clip} asset={asset} turning={turning} prefix={prefix} run={run} />
     </div>
   );

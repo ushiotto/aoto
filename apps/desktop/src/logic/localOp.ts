@@ -12,6 +12,7 @@ export type Area =
   | "lane"
   | "line"
   | "warp"
+  | "slice"
   | "lfo"
   | "browser"
   | "pads"
@@ -19,7 +20,8 @@ export type Area =
   | "dialog";
 
 /** 開いているクリップの欄の中か。 */
-export const inRoll = (area: Area): boolean => area === "roll" || area === "clip" || area === "lane" || area === "warp";
+export const inRoll = (area: Area): boolean =>
+  area === "roll" || area === "clip" || area === "lane" || area === "warp" || area === "slice";
 
 export const LOCAL_OPS = [
   "cancel",
@@ -53,6 +55,10 @@ export const LOCAL_OPS = [
   "move_next",
   "move_up",
   "move_down",
+  "fine_back",
+  "fine_next",
+  "hop_back",
+  "hop_next",
   "start_back",
   "start_next",
   "end_back",
@@ -61,6 +67,6 @@ export const LOCAL_OPS = [
 
 /**
  * 部品が引き受ける操作 (src/hooks/useKeyTarget.ts で宣言する): やめる、確定する、書き換えを始める、並んだものの隣か、1 ページ先・前を選ぶ (`extend` は、
- * そこまでを選ぶ)、すべて選ぶ、選んでいるものを鳴らす・止める、波形を拡大・縮小する・全体に戻す、再生位置を前・次の線へ移す、ボタンのすることを、境界を待たずにする、線の欄を開け閉めする、選ぶ配置を隣へ移す、選んでいるものを消す・複製する・すぐ下に挿す・分ける・動かす・端を引く。
+ * そこまでを選ぶ)、すべて選ぶ、選んでいるものを鳴らす・止める、波形を拡大・縮小する・全体に戻す、再生位置を前・次の線へ移す、ボタンのすることを、境界を待たずにする、線の欄を開け閉めする、選ぶ配置を隣へ移す、選んでいるものを消す・複製する・すぐ下に挿す・分ける・動かす (細かくも、次の打音の頭へも)・端を引く。
  */
 export type LocalOp = (typeof LOCAL_OPS)[number];

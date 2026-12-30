@@ -130,6 +130,7 @@ const isArea = (name: string | null): name is Declarable =>
   name === "lane" ||
   name === "line" ||
   name === "warp" ||
+  name === "slice" ||
   name === "browser" ||
   name === "pads" ||
   name === "lfo" ||

@@ -184,6 +184,7 @@ impl State {
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
             | Request::PadPlay { .. }
+            | Request::ClipHear { .. }
             | Request::MonitorListen { .. }
             | Request::SoundPlay { .. }
             | Request::SoundStop

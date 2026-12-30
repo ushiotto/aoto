@@ -82,6 +82,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetPurge { expected }
         | Request::MidiLearn { expected, .. }
         | Request::PadPlay { expected, .. }
+        | Request::ClipHear { expected, .. }
         | Request::MonitorListen { expected, .. }
         | Request::RecordStart { expected, .. }
         | Request::RecordStop { expected, .. }
@@ -338,6 +339,7 @@ pub fn audio() -> impl Strategy<Value = Request> {
             .prop_map(|(listening, turn, expected)| Request::MonitorListen { listening, turn, expected }),
         2 => play(),
         2 => pad_play(),
+        2 => clip_hear(),
         1 => Just(Request::SoundStop),
         2 => preview_change().prop_map(|change| Request::SoundPlaySet { change }),
     ]
@@ -353,6 +355,20 @@ fn pad_play() -> impl Strategy<Value = Request> {
             expected,
         }
     })
+}
+
+fn clip_hear() -> impl Strategy<Value = Request> {
+    let stretch = prop::sample::select(vec![(0, 1), (100, 90), (0, u64::MAX), (4_800, 9_600)]);
+    (0_usize..4, 0_usize..4, stretch, any::<bool>(), expected()).prop_map(
+        |(track, scene, (start, end), over, expected)| Request::ClipHear {
+            track: track.into(),
+            scene: scene.into(),
+            start,
+            end,
+            over,
+            expected,
+        },
+    )
 }
 
 fn play() -> impl Strategy<Value = Request> {

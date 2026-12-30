@@ -5,6 +5,7 @@
 //!
 //! [`Play`] を [`Play::run`] するのは、専用のスレッド 1 つ。OS の呼び出しの中で止まりうるので、[`Pulse`] で見る。
 
+use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +26,16 @@ pub struct Play {
     progress: Arc<Progress>,
     path: PathBuf,
     seen: Option<SoundSeen>,
+    only: Option<Range<u64>>,
+}
+
+/// 切る前のスライスを聞けない理由。何も鳴らしていない。
+#[derive(Debug, thiserror::Error)]
+pub enum HearError {
+    #[error("the clip plays notes: only an audio clip has a sound to hear a part of")]
+    Notes,
+    #[error("there is nothing to hear from frame {start} to {end}: the sound has {frames} frames")]
+    Nothing { start: u64, end: u64, frames: u64 },
 }
 
 impl Play {
@@ -38,6 +49,15 @@ impl Play {
             progress,
             path: path.to_owned(),
             seen: seen.cloned(),
+            only: None,
+        }
+    }
+
+    /// 音の、`frames` のところだけ。
+    pub(crate) fn only(self, frames: Range<u64>) -> Self {
+        Self {
+            only: Some(frames),
+            ..self
         }
     }
 
@@ -66,6 +86,7 @@ impl Play {
                 &self.progress,
                 &self.path,
                 seen.as_ref(),
+                self.only.clone(),
                 listener,
             )
         };

@@ -78,5 +78,9 @@ test.each([
   const only = Object.keys(slot).filter((name) => !(name in placement));
   expect(only).toEqual(gone);
   expect(placement["長さ ×2"]).toHaveLength(1);
+  // 切り分けは、スロットのクリップだけ: 配置では、押せない。
+  expect([undefined, []]).toContainEqual(placement["スライス"]);
+  delete slot["スライス"];
+  delete placement["スライス"];
   expect(placement).toEqual(Object.fromEntries(Object.entries(slot).filter(([name]) => name in placement)));
 });

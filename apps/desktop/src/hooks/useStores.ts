@@ -1,16 +1,16 @@
 import { useCallback } from "react";
 import type { SessionState } from "../logic/session";
-import { useBounce, type BounceActions } from "./useBounce";
 import { useExport, type ExportActions } from "./useExport";
 import { useAssets, type AssetActions } from "./useAssets";
 import { useFoundImport, type FoundImports } from "./useFoundImport";
 import type { DocumentSession } from "./useDocumentSession";
+import { useMakers, type Makers } from "./useMakers";
 import { usePresets, type PresetActions } from "./usePresets";
 import { useSounds, type SoundActions } from "./useSounds";
 import { useTakes, type TakeActions } from "./useTakes";
 
 /** ディスクに置いてあるものの操作と、その一覧。 */
-export interface Stores {
+export interface Stores extends Makers {
   /** 音声ファイルの操作と、その一覧。 */
   assets: AssetActions;
   /** 録音と、録ったテイクの操作。 */
@@ -23,14 +23,15 @@ export interface Stores {
   imports: FoundImports;
   /** 音を書き出すこと。 */
   exports: ExportActions;
-  /** トラックをバウンスすること。 */
-  bounces: BounceActions;
 }
 
 type Sent = "read" | "sendFile" | "send" | "line" | "after" | "notice" | "failed";
 interface Wiring extends Pick<DocumentSession, Sent> {
   session: Pick<DocumentSession, "select" | "showSong"> &
-    Pick<SessionState, "selected" | "view" | "song" | "takeList" | "shelved" | "sounded" | "job" | "exporting">;
+    Pick<
+      SessionState,
+      "selected" | "view" | "audio" | "song" | "takeList" | "shelved" | "sounded" | "job" | "exporting"
+    >;
 }
 
 /** 音声ファイル・テイク・プリセット・音のフォルダ。どれも、アプリが別のスレッドで進める仕事になる。 */
@@ -70,6 +71,6 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     song: session.song,
     running: session.exporting,
   });
-  const bounces = useBounce({ read, sendFile, notice, session });
-  return { assets, takes, presets, sounds, imports, exports, bounces };
+  const makers = useMakers({ read, sendFile, send, notice, session });
+  return { assets, takes, presets, sounds, imports, exports, ...makers };
 }

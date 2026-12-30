@@ -12,6 +12,14 @@ interface Opened {
   shiftOctaves: (octaves: number) => void;
 }
 
+/** 欄が低くて、ノートが下に隠れていたら、見えるところまで動かす。全部は入らないなら、はじめに鳴るノートを見せる。 */
+function showNotes() {
+  const notes = [...document.querySelectorAll<HTMLElement>(".roll .note")];
+  const [first] = notes.toSorted((a, b) => a.offsetLeft - b.offsetLeft);
+  const [low] = notes.toSorted((a, b) => b.offsetTop - a.offsetTop);
+  for (const note of [low, first]) note?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 /**
  * 中身の届いたクリップ `open` を、欄に開く。表示範囲は、開いたときに 1 度だけ決める: ノートを足すたびに動くと、狙いがずれる。
  *
@@ -29,6 +37,9 @@ export function useOpened(selected: Slot | null, open: { track: Track; clip: Cli
     if (key === "" || slot === null) return;
     document.querySelector(`[${SLOT_ATTRIBUTE}="${slot}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [key, slot]);
+  useEffect(() => {
+    if (key !== "") showNotes();
+  }, [key]);
   return {
     key,
     lowest: range.lowest,

@@ -868,7 +868,7 @@ impl Original {
         &self,
         files: &'a F,
         part: &'a Part<'a>,
-    ) -> Result<impl Read + 'a, FileError> {
+    ) -> Result<impl Read + Seek + 'a, FileError> {
         let io = || FileError::io(&self.path);
         let mut file = self.file.try_clone().map_err(io())?;
         file.rewind().map_err(io())?;

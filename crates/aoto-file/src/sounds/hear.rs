@@ -3,7 +3,10 @@
 //! 持つのは、ひとかたまりだけ: 使うメモリも、最初の音が渡るまでの時間も、ファイルの長さによらない。どれだけ先まで読むかは、
 //! 受け取る側が決める ([`Listener::hear`] が返るまで、次は読まない)。中身の指紋は計算しない: 索引で見つけたときのしるしと比べる。
 
+use std::ops::Range;
 use std::path::Path;
+
+use aoto_audiofile::WavReader;
 
 use super::Token;
 use crate::assets::Original;
@@ -24,6 +27,7 @@ pub trait Listener {
 }
 
 /// 音 `path` を、終わりまで `listener` に渡す。`seen` があれば、いまもそのしるしのファイルのときだけ。
+/// `only` があれば、そのフレームだけを渡す (その前は、読まずに飛ばす)。音より後ろは、ないものとする。
 /// 返すのは、終わりまで渡したか: `listener` が続けないと言ったら `false`。
 ///
 /// # Errors
@@ -35,6 +39,7 @@ pub fn hear<F: Files + ?Sized>(
     progress: &Progress,
     path: &Path,
     seen: Option<&Token>,
+    only: Option<Range<u64>>,
     listener: &mut dyn Listener,
 ) -> Result<bool, FileError> {
     let sound = match seen {
@@ -46,13 +51,22 @@ pub fn hear<F: Files + ?Sized>(
         return Ok(false);
     }
     let part = progress.part(sound.length());
-    let mut wav = sound.check(aoto_audiofile::WavReader::forward(
-        sound.reader(files, &part)?,
-    ))?;
+    let reader = sound.reader(files, &part)?;
+    let (mut wav, mut left) = match only {
+        None => (sound.check(WavReader::forward(reader))?, u64::MAX),
+        Some(only) => {
+            let mut wav = sound.check(WavReader::new(reader))?;
+            sound.check(wav.skip(only.start))?;
+            (wav, only.end.saturating_sub(only.start))
+        }
+    };
     let mut values = vec![0.0; BLOCK * usize::from(channels)];
     let mut frames = Vec::with_capacity(BLOCK);
     loop {
-        let read = sound.check(wav.read(&mut values))?;
+        let now = usize::try_from(left).unwrap_or(BLOCK).min(BLOCK);
+        let room = values.get_mut(..now * usize::from(channels));
+        let read = sound.check(wav.read(room.unwrap_or_default()))?;
+        left -= now as u64;
         if read == 0 {
             // 音のあとのチャンクは、鳴らすものを変えない。
             return Ok(true);
@@ -183,7 +197,7 @@ mod tests {
         let path = folder.sound(1, &values);
         let mut mono = ear(|| true);
         let progress = Progress::default();
-        let whole = hear(&Disk, &progress, &path, None, &mut mono).expect("heard");
+        let whole = hear(&Disk, &progress, &path, None, None, &mut mono).expect("heard");
         assert!(whole);
         assert_eq!(mono.rate, 48_000);
         (values[7], values[4_000]) = (0.0, 0.0);
@@ -192,7 +206,7 @@ mod tests {
 
         let path = folder.sound(2, &values[..5_000]);
         let mut stereo = ear(|| true);
-        hear(&Disk, &progress, &path, None, &mut stereo).expect("heard");
+        hear(&Disk, &progress, &path, None, None, &mut stereo).expect("heard");
         assert_eq!(stereo.heard.as_flattened(), &values[..5_000]);
     }
 
@@ -201,7 +215,7 @@ mod tests {
         let folder = Folder::new("enough");
         let path = folder.sound(1, &vec![0.5; 10_000]);
         let mut ear = ear(|| false);
-        let whole = hear(&Disk, &Progress::default(), &path, None, &mut ear);
+        let whole = hear(&Disk, &Progress::default(), &path, None, None, &mut ear);
         assert!(!whole.expect("stopped"));
         assert_eq!(ear.heard.len(), BLOCK);
     }
@@ -212,7 +226,7 @@ mod tests {
         let path = folder.sound(1, &vec![0.5; 10_000]);
         let progress = Progress::default();
         let mut rewriting = ear(|| std::fs::write(&path, wav(1, &[0.25; 10])).is_ok());
-        let changed = hear(&Disk, &progress, &path, None, &mut rewriting);
+        let changed = hear(&Disk, &progress, &path, None, None, &mut rewriting);
         assert!(matches!(
             changed,
             Err(FileError::Asset(AssetError::SoundChanged { .. }))
@@ -221,13 +235,20 @@ mod tests {
 
         let path = folder.sound(1, &vec![0.5; 100_000]);
         let mut cancelling = ear(|| progress.cancel());
-        assert!(hear(&Disk, &progress, &path, None, &mut cancelling).is_err());
+        assert!(hear(&Disk, &progress, &path, None, None, &mut cancelling).is_err());
         assert!(cancelling.heard.len() < 100_000);
 
         let mut cut = wav(1, &vec![0.5; 10_000]);
         cut.truncate(20_000);
         std::fs::write(&path, cut).expect("cut");
-        let broken = hear(&Disk, &Progress::default(), &path, None, &mut ear(|| true));
+        let broken = hear(
+            &Disk,
+            &Progress::default(),
+            &path,
+            None,
+            None,
+            &mut ear(|| true),
+        );
         assert!(matches!(
             broken,
             Err(FileError::Asset(AssetError::Broken { .. }))
@@ -240,11 +261,44 @@ mod tests {
         let path = folder.sound(1, &[0.5; 10]);
         let mut ear = ear(|| true);
         let seen = Token::from("0");
-        let heard = hear(&Disk, &Progress::default(), &path, Some(&seen), &mut ear);
+        let heard = hear(
+            &Disk,
+            &Progress::default(),
+            &path,
+            Some(&seen),
+            None,
+            &mut ear,
+        );
         assert!(matches!(
             heard,
             Err(FileError::Asset(AssetError::SoundChanged { .. }))
         ));
         assert_eq!(ear.heard, [[0.0; 2]; 0]);
+    }
+
+    /// 一部だけなら、そこから、そこまで。はみ出したぶんは、ない。
+    #[test]
+    fn a_part_is_exactly_its_frames() {
+        let folder = Folder::new("part");
+        let values: Vec<f32> = (0_u16..5_000).flat_map(|at| [f32::from(at), 0.5]).collect();
+        let path = folder.sound(2, &values);
+        for (start, end) in [
+            (0, 1),
+            (0, 5_000),
+            (1_023, 1_025),
+            (3_000, 5_000),
+            (4_999, 9_000),
+            (7_000, 9_000),
+            (9, 9),
+        ] {
+            let mut part = ear(|| true);
+            let only = Some(start..end);
+            let progress = Progress::default();
+            assert!(hear(&Disk, &progress, &path, None, only, &mut part).expect("heard"));
+            let wanted: Vec<[f32; 2]> = (start..end.min(5_000))
+                .map(|at| [f32::from(u16::try_from(at).expect("small")), 0.5])
+                .collect();
+            assert_eq!(part.heard, wanted, "{start}..{end}");
+        }
     }
 }

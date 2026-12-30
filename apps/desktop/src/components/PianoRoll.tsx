@@ -9,7 +9,7 @@ import { ClipEditor } from "./ClipEditor";
 import { ComingClip } from "./ComingClip";
 import { EmptySlot } from "./EmptySlot";
 
-interface Props extends Pick<Session, "run" | "assets" | "takes" | "grasp"> {
+interface Props extends Pick<Session, "run" | "assets" | "takes" | "slices" | "grasp"> {
   view: View;
   memory: RollMemory;
   /** 出しているのは前の中身で、新しい中身を待っている。 */
@@ -35,6 +35,7 @@ export function PianoRoll({
   selected,
   assets,
   takes,
+  slices,
   page = "session",
   grasp,
   run,
@@ -84,6 +85,7 @@ export function PianoRoll({
           view={view}
           {...sound}
           assets={assets}
+          slices={slices}
           grasp={grasp}
           lanes={lanes}
           run={run}
