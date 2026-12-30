@@ -15,7 +15,7 @@
 //! 確保しない。頼まれていなければ、エンジンは分岐のほかに何もしない。
 
 use aoto_core::{Beats, ClipId, ClipOrigin, SampleFrame, SampleRate, TakeEnd, TrackId};
-use aoto_core::{Bpm, Generation, TempoClock, MAX_BPM, MAX_TRACKS, MIN_FOLLOW};
+use aoto_core::{Bpm, Generation, TempoClock, MAX_BPM, MAX_TRACKS, MIN_FOLLOW, MIN_SCENE_FOLLOW};
 
 use crate::launch::{Lane, Source};
 use crate::plan::TrackPlan;
@@ -28,17 +28,21 @@ pub const MARKED_FRAMES: usize = 4096;
 /// 1 度の `render` で出せる印の数。いちばん悪い場合から決まる:
 ///
 /// - すべてのトラックが、いちばん速いテンポで、いちばん短い間隔のフォローアクションで替わり続け、ループも同じ間隔で折り返す。
+/// - いちばん短い間隔で行が移り、そのたびに、すべてのトラックが替わる ([`crate::row`])。
 /// - どのトラックでも、待っていた依頼が 1 つと、受け取ったばかりの計画の依頼が 1 つ起きる。その計画で、前のトラックがすべて消える。
 ///
 /// 足りなくなったら (もっと長いブロック)、最後の 1 つは終わりの印 ([`TakeEnd::Crowded`]): 黙って落とすことはない。
 #[must_use]
 pub fn most_marks(rate: SampleRate) -> usize {
     // 端数は切り捨て: 短く見れば、多めに数える。8 kHz でも 120 フレーム。
-    let shortest = TempoClock::constant(Bpm::clamped(MAX_BPM), rate).frame_at(MIN_FOLLOW);
-    let shortest = usize::try_from(shortest.get()).unwrap_or(MARKED_FRAMES);
-    let times = MARKED_FRAMES.div_ceil(shortest.max(1)) + 1;
+    let clock = TempoClock::constant(Bpm::clamped(MAX_BPM), rate);
+    let times = |every| {
+        let shortest = usize::try_from(clock.frame_at(every).get()).unwrap_or(MARKED_FRAMES);
+        MARKED_FRAMES.div_ceil(shortest.max(1)) + 1
+    };
+    let rows = MAX_TRACKS * times(MIN_SCENE_FOLLOW);
     // 始まりと終わりの印。
-    (MAX_TRACKS + 1) * times + 3 * MAX_TRACKS + 2
+    (MAX_TRACKS + 1) * times(MIN_FOLLOW) + rows + 3 * MAX_TRACKS + 2
 }
 
 /// トラックが鳴らしているもの。

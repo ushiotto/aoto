@@ -106,6 +106,7 @@ type FromNow =
   | "warp_marker_move"
   | "warp_marker_remove"
   | "clip_set_follow"
+  | "scene_set_follow"
   | "mapping_set_range";
 /** 部品やキーが、そのまま渡してよい Command。 */
 export type ScreenCommand = Exclude<IntentCommand, { type: FromNow }>;

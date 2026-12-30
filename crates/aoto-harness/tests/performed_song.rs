@@ -5,7 +5,7 @@
 use aoto_app::performance::Performance;
 use aoto_core::{
     Beats, Command, CommandError, FollowDeed, FollowUnit, Generation, LaunchQuantize, Performed,
-    Session, SongPosition, TICKS_PER_BEAT,
+    SceneDeed, SceneFollowUnit, Session, SongPosition, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::record::AskedAt;
@@ -201,6 +201,17 @@ fn any_step() -> impl Strategy<Value = Command> {
             chance_b: 0,
         }),
         1 => quantize.prop_map(|quantize| Command::LaunchSetQuantize { quantize }),
+        // 行ごと起動し、行ごと移る (#123)。
+        2 => (1..=SCENES).prop_map(|scene| Command::SceneLaunch { scene: scene.into() }),
+        2 => (1..=SCENES, 1u16..4, any::<bool>()).prop_map(|(scene, count, stops)| Command::SceneSetFollow {
+            scene: scene.into(),
+            count,
+            unit: SceneFollowUnit::Beats,
+            a: if stops { SceneDeed::Stop } else { SceneDeed::Next },
+            chance_a: 40,
+            b: SceneDeed::Next,
+            chance_b: 60,
+        }),
         // 鳴っているクリップが消えて、写しから並ぶ。消えたトラックは、曲からも消えるので、音は比べられない (`aoto-core/tests/performed.rs`)。
         2 => (1..=TRACKS, 1..=SCENES).prop_map(|(track, scene)| Command::ClipClear {
             track: track.into(),

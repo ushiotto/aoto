@@ -4,13 +4,14 @@
 //! そのまま返す: コールバックは、確保も解放もしない。
 //!
 //! **大きさは、いちばん悪い場合から決める** ([`room`])。読むのは 50 ミリ秒ごとだが、デバイスを開き直すあいだは止まる。[`BEHIND_SECONDS`]
-//! のあいだ 1 度も読まれず、すべてのトラックが、いちばん速いテンポで、いちばん短い間隔で替わり続け、ループも同じ間隔で折り返しても、足りる。
+//! のあいだ 1 度も読まれず、すべてのトラックが、いちばん速いテンポで、いちばん短い間隔で替わり続け、ループも同じ間隔で折り返し、行もいちばん短い間隔で移っても、足りる。
 //! それでも足りなければ、最後の 1 つを終わりの印 ([`TakeEnd::Crowded`]) にして、そこで終える。黙って落とすことはない。
 
 use std::sync::Arc;
 
 use aoto_core::{
     Beats, Bpm, SampleFrame, SampleRate, TakeEnd, TempoClock, MAX_BPM, MAX_TRACKS, MIN_FOLLOW,
+    MIN_SCENE_FOLLOW,
 };
 use aoto_engine::marks::{most_marks, Marked, PlayedMark};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -26,10 +27,16 @@ const TRIES: usize = 8;
 /// 列の大きさ (印の数)。
 #[must_use]
 pub fn room(rate: SampleRate) -> usize {
-    let shortest = TempoClock::constant(Bpm::clamped(MAX_BPM), rate).frame_at(MIN_FOLLOW);
+    let clock = TempoClock::constant(Bpm::clamped(MAX_BPM), rate);
     let behind = u64::from(rate.hz()) * BEHIND_SECONDS;
-    let turns = usize::try_from(behind.div_ceil(shortest.get().max(1))).unwrap_or(usize::MAX);
-    (MAX_TRACKS + 1).saturating_mul(turns) + most_marks(rate)
+    let turns = |every| {
+        let shortest = clock.frame_at(every).get().max(1);
+        usize::try_from(behind.div_ceil(shortest)).unwrap_or(usize::MAX)
+    };
+    // 行が移るたびに、すべてのトラックが替わる。
+    let rows = MAX_TRACKS.saturating_mul(turns(MIN_SCENE_FOLLOW));
+    let clips = (MAX_TRACKS + 1).saturating_mul(turns(MIN_FOLLOW));
+    clips.saturating_add(rows).saturating_add(most_marks(rate))
 }
 
 /// 書く側。コールバックが持つ。

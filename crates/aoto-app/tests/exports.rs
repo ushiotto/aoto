@@ -47,6 +47,7 @@ impl Engine {
             moved: None,
         });
         (launch != CLOSED).then(|| LaunchReport {
+            row: aoto_core::RowReport::default(),
             applied: launch,
             lanes: vec![LaneReport {
                 song: None,

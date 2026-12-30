@@ -385,8 +385,10 @@ fn a_view_tells_what_is_playing() {
         })
     );
     assert!(view["tracks"][0].get("playing").is_none());
-    let back: aoto_core::ProjectView = serde_json::from_value(view).expect("read");
-    assert_eq!(back, s.view());
+    let back: aoto_core::ProjectView = serde_json::from_value(view.clone()).expect("read");
+    // 行の依頼 (`Runtime::rows`) は、アプリの中だけのもので、書かない。
+    assert_eq!(back.project, s.view().project);
+    assert_eq!(serde_json::to_value(back).expect("view"), view);
 }
 
 /// 書き出しで指したクリップは、toggle でも、シーンと同じものを指しても、鳴る。
@@ -467,6 +469,7 @@ fn an_arm_that_went_off_is_remembered_until_the_engine_has_seen_it() {
     run(&mut s, Command::Undo);
     assert_eq!(at(&s), [before + 2, 0]);
     let report = |applied| aoto_core::LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied,
         lanes: Vec::new(),
     };

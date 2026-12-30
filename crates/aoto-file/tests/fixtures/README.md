@@ -120,3 +120,5 @@ AOTO=target/debug/aoto sh crates/aoto-file/tests/fixtures/make.sh <N>
 ```
 
 足し忘れると `every_version_has_a_fixture` が落ちる。手順の書き方は `src/migrations/mod.rs`。
+| `v38-early.aoto` / `v38-history.aoto` / `v38-mixer.aoto` / `v38-transport.aoto` / `v38-devices.aoto` / `v38-launch.aoto` / `v38-assets.aoto` / `v38-routing.aoto` / `v38-follow.aoto` / `v38-sampler.aoto` / `v38-echoes.aoto` / `v38-dynamics.aoto` / `v38-mapping.aoto` / `v38-clips.aoto` / `v38-master.aoto` / `v38-moves.aoto` / `v38-notes.aoto` / `v38-arm.aoto` / `v38-envelopes.aoto` / `v38-monitor.aoto` / `v38-warp.aoto` / `v38-lfo.aoto` / `v38-chorus.aoto` / `v38-song.aoto` / `v38-racks.aoto` / `v38-macros.aoto` / `v38-turns.aoto` / `v38-controls.aoto` / `v38-lines.aoto` / `v38-pads.aoto` / `v38-moving.aoto` / `v38-scenes.aoto` / `v38-tracks.aoto` | 版 38 (シーンのフォローアクションが入る) にした最初の `aoto` で、同じスクリプトを実行。版 37 の見本とは、版の番号しか違わない (`tests/scene_follow.rs`) |
+| `v38-rows.aoto` | 同じ `aoto` で `rows.sh` を実行。シーンのフォローアクションを付ける・替える・外す段と、付いたシーンを複製する・消す段が、履歴 (Undo・Redo の両方) に入っている。版 38 より前には、この見本はない |
