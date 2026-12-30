@@ -398,6 +398,13 @@ button[aria-disabled="true"] {
   text-align: left;
 }
 
+/* ドラムのラックのチェーンに、どのパッドが入るか。たたんでいても出る。 */
+.chain-hears {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
 /* ミュートしたチェーンは、字を薄くするだけで、読めるままにする。 */
 .rack-row.muted .rack-chain {
   color: var(--dim);
@@ -3760,6 +3767,23 @@ body.mapping [data-map],
 .pad-keys > .dim {
   flex: none;
   font-size: 11px;
+}
+
+/* パッドの出口: 選ぶ欄と、選ぶと何が起きるか。狭ければ、言葉が次の行へ回る。 */
+.pad-exit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.pad-exit > .dim {
+  font-size: 11px;
+}
+
+.pad-exit > select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .export-row > .dim:first-child {

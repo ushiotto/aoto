@@ -48,6 +48,12 @@ export const PADS = [
   ),
   pointer("pad_add", "選んだ空のマスに、パッドを足す", ["pad_add"], ON_PAD),
   pointer("pad_edit", "パッドの名前・鳴らすノート・強さの範囲を変える", ["pad_rename", "pad_set_keys"], ON_PAD),
+  pointer(
+    "pad_exit",
+    "パッドの出口 (音源のすぐうしろのラックの、どのチェーンに出るか) を選ぶ",
+    ["pad_set_chain"],
+    ON_PAD,
+  ),
   pointer("pad_sample", "パッドの音を選ぶ・外す", ["pad_set_sample"], ON_PAD),
   pointer("pads_clear", "パッドをすべて消す", ["pads_clear"], ON_PAD),
 ] as const satisfies readonly Operation[];
