@@ -262,7 +262,7 @@ impl<'a> Stuck<'a> {
 impl Drop for Stuck<'_> {
     fn drop(&mut self) {
         if self.real.exists() {
-            std::mem::forget(self.answer());
+            let _ = std::os::fd::IntoRawFd::into_raw_fd(self.answer());
         }
     }
 }
