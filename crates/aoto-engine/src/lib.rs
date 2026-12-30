@@ -15,6 +15,7 @@
 // 外から届かないものを `pub` にしない: `pub(crate)` なら、使われなくなったときに、コンパイラが言う。
 #![deny(unreachable_pub)]
 
+mod broken;
 pub mod chain;
 mod envelope;
 pub mod exchange;
@@ -54,7 +55,8 @@ use aoto_core::{
     BeatPosition, BeatRange, Beats, ClipId, ClipOrigin, DeviceId, Generation, Host, NoteId, PadId,
     Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId, MAX_TRACKS,
 };
-use chain::{Chain, Frame, Sides, Tables, TailBound};
+use broken::Broken;
+use chain::{Chain, Frame, Resident, Sides, Tables, TailBound};
 use envelope::Score;
 pub use export::{
     render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
@@ -638,6 +640,8 @@ pub struct Engine {
     /// 無音と決まっている区間の、加工と計測と足し算を省くか。いつも真。テストだけが、省かない経路と比べるために変える。
     rests: bool,
     work: Work,
+    broken: Broken,
+    resident: Resident,
 }
 
 impl Engine {
@@ -699,6 +703,8 @@ impl Engine {
             burst: voices::VOICES_PER_TRACK,
             rests: true,
             work: Work::default(),
+            broken: Broken::default(),
+            resident: Resident::next(),
         }
     }
 
@@ -774,7 +780,9 @@ impl Engine {
         if self.housed == Some(plan.stamp()) {
             return true;
         }
-        let Some((mut chains, cues, mut flows, mut scores, mut clock)) = plan.racks().take() else {
+        let Some((mut chains, cues, mut flows, mut scores, mut clock)) =
+            plan.racks().take(self.resident)
+        else {
             return false;
         };
         let index = plan.index();
@@ -943,6 +951,12 @@ impl Engine {
         }
     }
 
+    /// 有限でない値を 0 にしたフレームの数 ([`Engine::new`] から)。0 でなければ、aoto の間違い。
+    #[must_use]
+    pub fn broken(&self) -> u64 {
+        self.broken.count()
+    }
+
     /// 発音の出入りを数えたもの (すべてのトラックの合計。[`Engine::new`] から)。
     #[must_use]
     pub fn census(&self) -> Census {
@@ -1015,6 +1029,8 @@ impl Engine {
     ///   ノートは、途中から鳴る ([`voices`] の「途中から鳴らす」)。
     /// - 計画が持ってきたエフェクトの置き場を、ほかのエンジンが先に受け取っていたら ([`chain`])、このブロックは同じように無音にする。
     ///   1 つの計画を 2 つのエンジンで鳴らすときや、前に鳴らした計画に戻すときは、計画の写し ([`Clone`]) を渡す。
+    /// - 1 つの [`Planner`] の計画は、長い履歴を分け合う。はじめに鳴らしたエンジンだけのもので、別のエンジンでは無音になる
+    ///   (写しは、履歴も別なので鳴る)。
     ///
     /// 時計は整数のフレームで、ノートの発音と消音は [`timeline`] が決めたフレームちょうどで起きる。
     pub fn render(&mut self, plan: &RenderPlan, out: &mut [f32]) {

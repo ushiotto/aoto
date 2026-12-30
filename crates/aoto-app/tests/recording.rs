@@ -43,6 +43,8 @@ struct Device {
     failure: Option<AudioRefusal>,
     xruns: u32,
     published: usize,
+    /// 入力を閉じるところで壊れる。
+    breaks: bool,
 }
 
 type Shared<T> = Arc<Mutex<T>>;
@@ -81,6 +83,10 @@ impl Sound for Fake {
 
     fn end_recording(&mut self, husk: Husk) -> InputEnd {
         let mut device = self.0.lock().expect("lock");
+        if std::mem::take(&mut device.breaks) {
+            drop(device);
+            panic!("broken on purpose");
+        }
         device.input = None;
         device.output = None;
         device.husk = Some(husk);
@@ -1559,4 +1565,30 @@ fn a_take_that_was_cut_before_any_sound_reached_the_disk_is_not_put_in() {
     );
     assert!(!desk.filled());
     desk.run(&discard(&take));
+}
+
+/// 入力を閉じるところで音の側が壊れても、録音は終わり、録れた音は残り、次の録音を断らない。
+#[test]
+fn a_recording_ends_even_if_the_audio_side_breaks_while_closing() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    desk.end(TakeEnd::Asked);
+    desk.device.lock().expect("lock").breaks = true;
+    let view = desk.deliver();
+    assert!(view.recording.is_none(), "it does not record any more");
+    let take = view.take.expect("the result");
+    assert!(take.trouble.is_some_and(|own| own.contains("a bug")));
+    assert!(take.frames >= 90 * BLOCK as u64, "{}", take.frames);
+    assert!(
+        matches!(take.fate, TakeFate::Placed { .. }),
+        "{:?}",
+        take.fate
+    );
+
+    // 次の録音は、始められて、終えられる。
+    desk.edit(Command::Undo);
+    desk.begin();
+    desk.end(TakeEnd::Asked);
+    let take = desk.deliver().take.expect("the result");
+    assert_eq!(take.trouble, None);
 }

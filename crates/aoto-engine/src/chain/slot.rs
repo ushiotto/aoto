@@ -683,6 +683,10 @@ impl DeviceSlot {
             self.count(rest.len());
             self.run(around.later(done), rate, rest);
         }
+        if around.broken.cleanse(buf) {
+            // 持っている状態も壊れている: まっさらから続ける。
+            self.unit.clear();
+        }
     }
 
     fn run(&mut self, around: Around<'_>, rate: SampleRate, buf: &mut [Frame]) {

@@ -67,7 +67,7 @@ use aoto_ipc::{
 };
 
 use crate::document::Overtaken;
-use crate::{App, Entry, Error};
+use crate::{App, Entry, Error, Withheld};
 use heard::{Ended, Nowhere, Place, Record};
 
 pub use heard::REMEMBERED_MS;
@@ -414,7 +414,7 @@ impl App {
     /// 触っているものを、時刻に合わせて進める: 放したことになったもの、起動や曲が終わったものを書く。アプリ本体が、時間を決めて呼ぶ。
     /// 返すのは、前に呼んでから書いたものすべてと (依頼の前に書いたものも)、いまの表示。画面の外から来た依頼と同じように知らせる。
     /// 書くことになっていなければ、何もしない。
-    pub fn tend_writing(&mut self) -> Vec<(View, Request)> {
+    pub fn tend_writing(&mut self) -> Vec<(Withheld<View>, Request)> {
         if self.is_armed() || !self.writer.passes.is_empty() {
             self.listen();
         }
@@ -422,8 +422,10 @@ impl App {
         if written.is_empty() {
             return Vec::new();
         }
-        let view = self.view();
-        let told = written.into_iter().map(|own| (view.clone(), own));
+        let view = self.bare_view();
+        let told = written
+            .into_iter()
+            .map(|own| (self.news(view.clone()), own));
         told.collect()
     }
 

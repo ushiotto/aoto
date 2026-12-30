@@ -297,7 +297,9 @@ impl Rig {
                 told.extend(self.app.tend_writing());
             }
         }
-        told
+        told.into_iter()
+            .map(|(view, request)| (view.as_news(), request))
+            .collect()
     }
 
     pub fn run(&mut self, command: Command) -> View {

@@ -10,6 +10,7 @@ use super::{
     latency, Around, Chain, DevicePlan, DeviceSlot, Frame, LayoutPlan, Smoothed, Tables, Tanks,
     MAX_EFFECTS,
 };
+use crate::broken::Broken;
 
 /// エンジンがするように、並びが変わったら置き場を替えながら、音を通すもの。
 pub(super) struct Rig {
@@ -20,6 +21,7 @@ pub(super) struct Rig {
     /// いまの計画の、並列のところ。
     laid: LayoutPlan,
     tables: Tables,
+    pub(super) broken: Broken,
     tanks: Tanks,
     rate: SampleRate,
 }
@@ -30,9 +32,10 @@ pub(super) fn id<T: serde::de::DeserializeOwned>(id: u64) -> T {
 }
 
 /// 鍵のトラックのないところ。
-const fn silent(tables: &Tables) -> Around<'_> {
+const fn silent<'a>(tables: &'a Tables, broken: &'a Broken) -> Around<'a> {
     Around {
         tables,
+        broken,
         cues: &[],
         at: 0,
         drive: None,
@@ -56,6 +59,7 @@ impl Rig {
             layout: LayoutPlan::SERIAL,
             laid: LayoutPlan::SERIAL,
             tables: Tables::new(),
+            broken: Broken::default(),
             tanks: Tanks::default(),
             rate,
         }
@@ -99,13 +103,14 @@ impl Rig {
     }
 
     pub(super) fn process(&mut self, buf: &mut [Frame]) {
-        self.chain.process(silent(&self.tables), buf);
+        self.chain.process(silent(&self.tables, &self.broken), buf);
     }
 
     /// 余韻だけになったところへ、無音 `buf` を通す。返すのは、通したフレーム数 ([`Chain::ring`])。
     pub(super) fn ring(&mut self, buf: &mut [Frame]) -> usize {
         let bound = super::TailBound::at(self.rate);
-        self.chain.ring(silent(&self.tables), bound, buf)
+        self.chain
+            .ring(silent(&self.tables, &self.broken), bound, buf)
     }
 
     /// マスターのチェーンとして、短いブロックで通す ([`Chain::master`])。
@@ -123,8 +128,13 @@ impl Rig {
             let (block, rest) = sound.split_at_mut((*size).min(sound.len()));
             sound = rest;
             let (fed, mut wet) = ((block.len(), true), vec![[0.0; 2]; block.len()]);
-            self.chain
-                .master(silent(&self.tables), bound, fed, block, &mut wet);
+            self.chain.master(
+                silent(&self.tables, &self.broken),
+                bound,
+                fed,
+                block,
+                &mut wet,
+            );
         }
     }
 
@@ -135,6 +145,7 @@ impl Rig {
     }
 }
 
+mod broken;
 mod legacy;
 
 /// 版 4 までのトラックの値。範囲の端と、オフの値 (0) を多めに。
@@ -607,7 +618,11 @@ fn a_device_in_front_rests_while_the_ones_behind_still_ring_and_move() {
     ]);
     let bound = super::TailBound::at(rig.rate);
     let mut out = [[0.0; 2]; 10];
-    assert_eq!(rig.chain.ring(silent(&rig.tables), bound, &mut out), 10);
+    assert_eq!(
+        rig.chain
+            .ring(silent(&rig.tables, &rig.broken), bound, &mut out),
+        10
+    );
     let [gain, filter] = rig.chain.slots.as_slice() else {
         panic!("two devices");
     };
@@ -672,7 +687,11 @@ fn a_faint_tail_waits_while_the_gain_behind_it_is_rising() {
     rig.settle(&[filter, gain(24.0)]);
     let bound = super::TailBound::at(rig.rate);
     let mut out = vec![[0.0; 2]; 1_000];
-    assert_eq!(rig.chain.ring(silent(&rig.tables), bound, &mut out), 1_000);
+    assert_eq!(
+        rig.chain
+            .ring(silent(&rig.tables, &rig.broken), bound, &mut out),
+        1_000
+    );
     let loudest = out.iter().map(super::peak).fold(0.0, f64::max);
     assert!(loudest > super::INAUDIBLE, "{loudest:e}");
 }

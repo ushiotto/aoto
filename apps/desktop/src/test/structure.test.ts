@@ -92,11 +92,10 @@ test("every command is checked against what it assumes, just before it is sent",
   ).toEqual([]);
 });
 
-/**
- * 離してから答えが来るまで、離した姿を描き続ける道 (`useLineDrag`) を、まだ通っていないドラッグ。前の場所へ戻って見えることがある。
- * 減らすだけで、足さない。
- */
-const NOT_YET = ["hooks/useChainDrag.ts", "hooks/useSlotDrag.ts"];
+/** 運んでも、離すまで並びの姿が替わらないドラッグ。離したあとの行き先の印は、src/hooks/useLetGo.ts が持つ。 */
+const CARRIED = ["hooks/useChainDrag.ts", "hooks/useSlotDrag.ts"];
+/** 見つけた音は、離すと仕事 (取り込み) になる。そのあとは、仕事の進み具合が見える。 */
+const JOBS = ["hooks/useFoundDrag.ts"];
 /** ふつうのつまみ。離したあとの、未確定の値は、src/logic/hand.ts が描く。 */
 const KNOBS = ["hooks/useTurn.ts"];
 const holding = files
@@ -104,11 +103,21 @@ const holding = files
   .filter((path) => path !== "hooks/usePointerHold.ts")
   .toSorted();
 
-test("a new drag goes through the one hook that keeps what was let go on the screen until the answer", () => {
+/** `useSlotDrag` を使って運ぶもの (それ自身は、離したあとを使う側に任せる) と、`useChainDrag` のうち、離したあとの印を持たないもの。 */
+const forgetful = files
+  .filter((path) => isCode(path) && !isTest(path) && path !== "hooks/useSlotDrag.ts")
+  .filter((path) => CARRIED.includes(path) || /\buseSlotDrag[<(]/u.test(read(path)))
+  .filter((path) => !/\buseLetGo[<(]/u.test(read(path)));
+
+test("a new drag goes through a hook that keeps what was let go on the screen until the answer", () => {
   expect(
     holding,
-    "新しいドラッグは、src/hooks/useLineDrag.ts を通してください (離した姿を、答えが来るまで描きます)。通すようにしたものは、NOT_YET から消します。",
-  ).toEqual(["hooks/useLineDrag.ts", ...NOT_YET, ...KNOBS].toSorted());
+    "新しいドラッグは、src/hooks/useLineDrag.ts を通してください (離した姿を、答えが来るまで描きます)。",
+  ).toEqual(["hooks/useLineDrag.ts", ...CARRIED, ...KNOBS].toSorted());
+  expect(
+    forgetful,
+    "運んで離したものの行き先は、src/hooks/useLetGo.ts で、答えが来るまで見せておいてください。",
+  ).toEqual(JOBS);
 });
 
 test("requests about files go through the one sender that takes only checked ones", () => {
@@ -155,9 +164,10 @@ test("src/types.ts only re-exports the generated types", () => {
 test("src/parameters.ts only re-exports the generated parameter table", () => {
   expect(
     parametersEntry,
-    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・デバイスの名前 (DEVICES.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts)・パッドの数の上限 (PAD_LIMITS.ts)・まとめて取り込むファイルの数の上限 (IMPORT_LIMITS.ts)・バウンスの上限 (BOUNCE_LIMITS.ts)・曲の配置のいちばん短い長さ (MIN_PLACEMENT.ts)・曲の限り (SONG_LIMIT.ts)・ウェーブテーブルの絵 (WAVE_SHAPES.ts)・Command の表 (COMMANDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
+    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・デバイスの名前 (DEVICES.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts)・パッドの数の上限 (PAD_LIMITS.ts)・まとめて取り込むファイルの数の上限 (IMPORT_LIMITS.ts)・バウンスの上限 (BOUNCE_LIMITS.ts)・曲の配置のいちばん短い長さ (MIN_PLACEMENT.ts)・曲の限り (SONG_LIMIT.ts)・クリップの長さの上限 (CLIP_LIMIT.ts)・ウェーブテーブルの絵 (WAVE_SHAPES.ts)・Command の表 (COMMANDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
   ).toEqual([
     'export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";',
+    'export { CLIP_LIMIT } from "./bindings/CLIP_LIMIT";',
     'export { CLI_ORDER, MERGES, PLAYBACK } from "./bindings/COMMANDS";',
     'export { KIND_NAMES } from "./bindings/DEVICES";',
     'export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";',

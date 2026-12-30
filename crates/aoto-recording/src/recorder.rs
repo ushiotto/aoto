@@ -251,9 +251,9 @@ impl<S: Sink> Recorder<S> {
         self.heard
     }
 
-    /// 書く先を手放して、列と結果だけにする。
-    pub(crate) fn into_parts(self) -> (Captured, Option<Outcome>) {
-        (self.captured, self.outcome)
+    /// 列と、結果と、書く先に分ける。
+    pub(crate) fn into_parts(self) -> (Captured, Option<Outcome>, S) {
+        (self.captured, self.outcome, self.sink)
     }
 
     pub const fn sink(&self) -> &S {

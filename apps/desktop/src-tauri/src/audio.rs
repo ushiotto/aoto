@@ -606,6 +606,8 @@ pub struct Renderer {
     link: Arc<Link>,
     /// エンジンが数えた「鳴らせなかったノート」のうち、もう知らせたぶん。
     refused: u64,
+    /// 同じく、有限でない値を消したフレームの数。
+    broken: u64,
 }
 
 impl Renderer {
@@ -645,6 +647,7 @@ impl Renderer {
             channels: channels.max(1),
             link,
             refused: 0,
+            broken: 0,
         };
         let returned = Returned {
             taker,
@@ -805,6 +808,11 @@ impl Renderer {
             self.link.faults.refuse(refused.wrapping_sub(self.refused));
             self.refused = refused;
         }
+        let broken = core.engine.broken();
+        if broken != self.broken {
+            self.link.faults.mend(broken.wrapping_sub(self.broken));
+            self.broken = broken;
+        }
     }
 }
 
@@ -855,6 +863,8 @@ pub struct Signals {
     /// エンジンが鳴らせなかったノートの数 (1 ms のあいだに、1 つのトラックで、鳴っている発音の横取りが
     /// `VOICES_PER_TRACK` 回を超えて続いた)。
     pub refused: u64,
+    /// エンジンが、有限でない値を 0 にしたフレームの数 ([`aoto_engine::Engine::broken`])。
+    pub broken: u64,
 }
 
 /// 音声の流れの知らせを、起きたスレッドでは数えるだけにして、あとで制御側が読むための置き場。
@@ -868,6 +878,8 @@ pub struct Faults {
     counts: [AtomicU32; FAULTS.len()],
     /// まだ読んでいない、鳴らせなかったノートの数。
     refused: AtomicU64,
+    /// まだ読んでいない、有限でない値を消したフレームの数。
+    broken: AtomicU64,
 }
 
 impl Faults {
@@ -883,6 +895,11 @@ impl Faults {
     /// (待たず、確保せず、解放せず、書式化も I/O もしない)。
     pub fn refuse(&self, count: u64) {
         self.refused.fetch_add(count, Ordering::Relaxed);
+    }
+
+    /// データのコールバックの中から: エンジンが、有限でない値を `frames` フレームで 0 にした。[`Self::refuse`] と同じに、数えるだけ。
+    pub fn mend(&self, frames: u64) {
+        self.broken.fetch_add(frames, Ordering::Relaxed);
     }
 
     /// 前に呼んでからたまった知らせ (制御側で呼ぶ)。読んだぶんは消えるので、同じ知らせを 2 度読むことはない。
@@ -901,6 +918,7 @@ impl Faults {
             permission_denied,
             other,
             refused: self.refused.swap(0, Ordering::Relaxed),
+            broken: self.broken.swap(0, Ordering::Relaxed),
         }
     }
 }

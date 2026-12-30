@@ -251,7 +251,7 @@ fn an_import_that_stops_anywhere_leaves_no_partial_file_under_a_final_name() {
         studio.whole_files();
         // 次の取り込みは通り、書き留めてあった書きかけは片付く。残るのは、誰のものか言えない、作った直後に止まったものだけ。
         let source = studio.import(&Disk, &kick).expect("the next import");
-        let states = studio.assets().check([&source.content], Depth::Full);
+        let states = studio.assets().check(&Disk, [&source.content], Depth::Full);
         assert_eq!(states, [AssetCheck::Ok], "{fault:?}");
         let unnoted = matches!(
             fault,
@@ -322,7 +322,7 @@ fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
         if now == session {
             let contents = sources.iter().map(|source| &source.content);
             assert_eq!(
-                to.check(contents, Depth::Full),
+                to.check(&Disk, contents, Depth::Full),
                 [AssetCheck::Ok; 2],
                 "{fault:?}"
             );
@@ -386,9 +386,11 @@ fn a_save_elsewhere_never_replaces_a_different_file_and_leaves_missing_ones_behi
     assert!(!theirs.exists());
     // ないものは持っていけないが、保存は止めない。
     save(Belief::Unchecked).expect("save");
-    let states = AssetFolder::of_project(&target)
-        .expect("folder")
-        .check([&gone.content, &kick.content], Depth::Full);
+    let states = AssetFolder::of_project(&target).expect("folder").check(
+        &Disk,
+        [&gone.content, &kick.content],
+        Depth::Full,
+    );
     assert_eq!(states, [AssetCheck::Missing, AssetCheck::Ok]);
 }
 
@@ -538,7 +540,7 @@ fn links_never_lead_an_asset_out_of_its_folder() {
     let error = studio.import(&Disk, &kick).expect_err("a linked folder");
     assert!(matches!(error, FileError::Foreign { .. }), "{error}");
     let content = Identity::of(&bytes);
-    let states = studio.assets().check([&content], Depth::Quick);
+    let states = studio.assets().check(&Disk, [&content], Depth::Quick);
     assert_eq!(states, [AssetCheck::Unreadable]);
     purge(&studio, BTreeSet::new()).expect_err("purge");
     assert_eq!(files_in(&elsewhere).len(), 0);
@@ -549,7 +551,7 @@ fn links_never_lead_an_asset_out_of_its_folder() {
     symlink(&kick, &name).expect("link");
     for depth in [Depth::Quick, Depth::Full] {
         assert_eq!(
-            studio.assets().check([&content], depth),
+            studio.assets().check(&Disk, [&content], depth),
             [AssetCheck::Changed]
         );
     }
@@ -569,7 +571,7 @@ fn a_missing_asset_comes_back_only_from_the_same_content_or_an_explicit_replacem
     let hat = studio.source("hat.wav", &other);
     let content = studio.import(&Disk, &kick).expect("import").content;
     let name = studio.dir().join(asset_file_name(&content));
-    let state = |depth| studio.assets().check([&content], depth)[0];
+    let state = |depth| studio.assets().check(&Disk, [&content], depth)[0];
     let locate = |files: &Faulty, path: &Path, replace| {
         locate(files, &studio.assets(), path, &content, replace)
     };

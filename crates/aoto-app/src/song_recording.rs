@@ -28,7 +28,7 @@ use aoto_ipc::{
 use crate::knobs::{Knobs, Lines, Now, Turn};
 use crate::performance::Performance;
 use crate::writing::{moves_of, Touching};
-use crate::{App, Entry, Error};
+use crate::{App, Entry, Error, Withheld};
 
 /// 曲に入りきるかを確かめるまでに、続けて聞く印の数。
 const MARKS_AT_ONCE: usize = 64;
@@ -404,7 +404,7 @@ impl App {
     }
 
     /// 届いた印を読む。アプリ本体が、短い間隔で呼ぶ。返すのは、録り始めた・終わって曲に並べたときの、画面に知らせるもの。待たない。
-    pub fn tend_performance(&mut self) -> Option<(View, Request)> {
+    pub fn tend_performance(&mut self) -> Option<(Withheld<View>, Request)> {
         if !self.performing.is_live() {
             return None;
         }
@@ -426,7 +426,7 @@ impl App {
             return None;
         };
         self.sequence = self.sequence.saturating_add(1);
-        Some((self.view(), told))
+        Some((self.news(self.bare_view()), told))
     }
 
     /// パンチの範囲が終わって、曲がもう戻ってこないなら、範囲の終わりで終える。返すのは、終えた理由。

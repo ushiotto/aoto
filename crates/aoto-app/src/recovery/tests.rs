@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_core::{Command, Session};
-use aoto_file::Belief;
+use aoto_file::{Belief, Identify as _};
 use aoto_ipc::{Expected, JobId, Protection, Request, View};
 use proptest::prelude::*;
 
@@ -273,6 +273,43 @@ impl Rig {
     }
 }
 
+/// `steps` をして、`dies` 回めの操作の途中で落ちる (`fails` 回めの操作は失敗する)。どこで落ちても、答えたものは戻る。
+fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
+    let mut rig = Rig::new();
+    // 行がすぐに増えすぎて、始め直しと、取っておくもののたまりすぎが起こる長さ。
+    rig.recovery().limit = 400;
+    rig.disk.arm(Some(dies), fails);
+    let mut done = VecDeque::new();
+    for own in steps {
+        rig.take(*own, &mut done);
+        // 段と段のあいだでも落ちる。
+        if dies.is_multiple_of(8) {
+            rig.check(&rig.disk.dies_now());
+        }
+    }
+    for written in done {
+        rig.hand(written);
+    }
+    rig.write_all();
+    assert!(rig.waiting.is_empty(), "someone waits for ever");
+    rig.disk.arm(None, None);
+    if let Some(crash) = rig.disk.crash() {
+        rig.check(&crash);
+    }
+    let last = rig.now();
+    if rig.app.protection() == Protection::Protected {
+        assert_eq!(rig.recovered(&rig.disk.dies_now().process), last);
+    }
+    let dropped = steps.iter().any(|own| matches!(own, Step::Lose));
+    if !dropped && fails.is_none() {
+        assert!(
+            rig.journals().len() <= 1,
+            "left behind: {:?}",
+            rig.journals()
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(250))]
 
@@ -282,36 +319,20 @@ proptest! {
         dies in 1usize..120,
         fails in proptest::option::weighted(0.3, 1usize..120),
     ) {
-        let mut rig = Rig::new();
-        // 行がすぐに増えすぎて、始め直しと、取っておくもののたまりすぎが起こる長さ。
-        rig.recovery().limit = 400;
-        rig.disk.arm(Some(dies), fails);
-        let mut done = VecDeque::new();
-        for own in &steps {
-            rig.take(*own, &mut done);
-            // 段と段のあいだでも落ちる。
-            if dies % 8 == 0 {
-                rig.check(&rig.disk.dies_now());
-            }
-        }
-        for written in done {
-            rig.hand(written);
-        }
-        rig.write_all();
-        prop_assert!(rig.waiting.is_empty(), "someone waits for ever");
-        rig.disk.arm(None, None);
-        if let Some(crash) = rig.disk.crash() {
-            rig.check(&crash);
-        }
-        let last = rig.now();
-        if rig.app.protection() == Protection::Protected {
-            prop_assert_eq!(rig.recovered(&rig.disk.dies_now().process), last);
-        }
-        let lost = steps.iter().any(|own| matches!(own, Step::Lose));
-        if !lost && fails.is_none() {
-            prop_assert!(rig.journals().len() <= 1, "left behind: {:?}", rig.journals());
-        }
+        die_on_the_way(&steps, dies, fails);
     }
+}
+
+/// Linux の CI で見つかった並び。消えたファイルの i ノードの番号は、すぐに次のファイルのものになる: 置き換えた曲の番号を、次の記録が
+/// もらい、電源が切れたときの曲の中身が、記録の中身だとされた ([`disk`] の間違いで、アプリのものではない)。
+#[test]
+fn a_power_loss_after_a_save_leaves_the_old_song_whatever_came_after() {
+    use Step::{Edit, EditAtOnce, Hand, Save, Show, Undo};
+    let steps = [
+        EditAtOnce, Edit, Undo, Edit, EditAtOnce, Edit, Edit, Edit, Hand, Edit, Edit, Edit, Edit,
+        Show, Hand, Hand, Hand, Save, Save,
+    ];
+    die_on_the_way(&steps, 112, Some(31));
 }
 
 #[test]
@@ -443,4 +464,47 @@ fn an_app_that_ends_writes_the_journal_itself() {
     let crash = rig.disk.dies_now();
     assert_eq!(rig.recovered(&crash.process), last);
     assert_eq!(rig.recovered(&crash.power), last);
+}
+
+/// 音声ファイルを見るのは、書き終えるのを待ったあと: 見えたものが、答えより古いことはない。
+#[test]
+#[expect(clippy::disallowed_methods, reason = "待つスレッドの代わり")]
+fn the_sounds_are_looked_at_after_the_wait_for_the_journal() {
+    let mut rig = Rig::new();
+    let sound = rig.dir.0.join("kick.wav");
+    let mut wav = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
+    wav.resize(wav.len() + 100, 1);
+    std::fs::write(&sound, &wav).expect("a sound");
+    let song = rig.app.document().path().expect("saved").to_owned();
+    // 取り込みと保存を、待たせずに済ませる。
+    let import = Request::AssetImport {
+        path: sound,
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    rig.app.execute(&import).expect("imported");
+    rig.write_all();
+    rig.app.execute(&save()).expect("saved");
+    rig.write_all();
+    let edit = rig.tempo();
+    let answer = rig.app.execute_apart(&edit);
+    assert!(!answer.is_ready());
+    let written = rig.shelf.try_recv().expect("begun").run();
+    let mut folder = song.into_os_string();
+    folder.push(".assets");
+    let name = aoto_core::asset_file_name(&aoto_file::Identity::of(&wav));
+    let stored = Path::new(&folder).join(name);
+    // 待ちはじめてから消える。待つ前に見ていれば、「ある」と言う。
+    let view = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| answer.wait());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waiting.is_finished(), "it waits for the journal");
+        std::fs::remove_file(stored).expect("gone while the answer waits");
+        rig.app.journalled(written);
+        waiting.join().expect("no panic")
+    });
+    let view = view.expect("the edit went through");
+    assert_eq!(view.assets.len(), 1);
+    assert_eq!(view.assets[0].state, aoto_ipc::AssetStatus::Missing);
 }

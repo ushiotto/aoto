@@ -27,6 +27,8 @@ export interface MappingRow {
   id: MappingId;
   source: string;
   target: string;
+  /** 先について、名前だけでは分からないこと ({@link SLOT_NOTE})。なければ null。 */
+  note: string | null;
   /** 操作の割り当てなら null。 */
   range: RangeShown | null;
   /** 同じつまみが動かす、ほかの先の名前。 */
@@ -34,6 +36,14 @@ export interface MappingRow {
   /** つまみの位置が、まだ画面の値に届いていない (通り過ぎるまで、値は動かない)。 */
   waiting: boolean;
 }
+
+/** クリップの割り当ては、クリップではなく、スロットに付く。 */
+const SLOT_NOTE = "スロットの割り当てです。クリップを差し替えれば新しいクリップを鳴らし、空ならトラックを止めます";
+const noteOf = ({ type }: Mapping["target"]): string | null => (type === "clip_launch" ? SLOT_NOTE : null);
+
+/** いま待っている先について、名前だけでは分からないこと。なければ null。 */
+export const learningNote = (status: MidiStatus | null): string | null =>
+  status?.learning ? noteOf(status.learning) : null;
 
 /** 割り当ての一覧。 */
 export function mappingRows(project: Project, status: MidiStatus | null): MappingRow[] {
@@ -47,6 +57,7 @@ export function mappingRows(project: Project, status: MidiStatus | null): Mappin
     id: mapping.id,
     source: sourceLabel(mapping.source, status),
     target: nameOf(mapping),
+    note: noteOf(mapping.target),
     range: rangeOf(mapping),
     shared: mappings
       .filter((other) => other.id !== mapping.id && overlaps(other.source, mapping.source))
