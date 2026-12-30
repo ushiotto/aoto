@@ -42,7 +42,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("crates/aoto-engine/src/voices/sampler.rs", 1_200),
     ("crates/aoto-engine/src/voices/source.rs", 1_100),
     ("crates/aoto-engine/src/voices/stretch.rs", 1_300),
-    ("crates/aoto-file/src/assets.rs", 2_700),
     ("crates/aoto-file/src/library.rs", 1_100),
     ("crates/aoto-file/src/presets.rs", 1_100),
     ("crates/aoto-file/src/v4.rs", 1_500),
