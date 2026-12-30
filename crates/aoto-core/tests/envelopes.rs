@@ -556,7 +556,7 @@ fn an_envelope_whose_points_are_all_hidden_drives_nothing() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(400))]
+    #![proptest_config(aoto_cases::usual(400))]
 
     /// どう編集しても、エンベロープの先はトラックにあり、点は順に並ぶ (`Session` を JSON から読み直せる)。
     #[test]

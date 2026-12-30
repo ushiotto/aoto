@@ -2798,6 +2798,62 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "scene_set_follow",
+        "scene": {
+          "id": 5
+        },
+        "count": 8,
+        "unit": "bars",
+        "a": {
+          "type": "scene",
+          "scene": {
+            "id": 6
+          }
+        },
+        "chance_a": 70,
+        "b": {
+          "type": "previous"
+        },
+        "chance_b": 30
+      }
+    },
+    "line": "aoto --live scene-set-follow id:5 8 bars id:6 70 previous 30"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_set_follow",
+        "scene": 1,
+        "count": 3,
+        "unit": "beats",
+        "a": {
+          "type": "scene",
+          "scene": 3
+        },
+        "chance_a": 0,
+        "b": {
+          "type": "any"
+        },
+        "chance_b": 1
+      }
+    },
+    "line": "aoto --live scene-set-follow 1 3 beats 3 0 any 1"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_clear_follow",
+        "scene": 2
+      }
+    },
+    "line": "aoto --live scene-clear-follow 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "scene_launch",
         "scene": 7
       }
@@ -6566,6 +6622,68 @@
       "expected_revision": 12
     },
     "line": "aoto --live scene-duplicate id:3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_set_follow",
+        "scene": {
+          "id": 5
+        },
+        "count": 8,
+        "unit": "bars",
+        "a": {
+          "type": "scene",
+          "scene": {
+            "id": 6
+          }
+        },
+        "chance_a": 70,
+        "b": {
+          "type": "previous"
+        },
+        "chance_b": 30
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-set-follow id:5 8 bars id:6 70 previous 30 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_set_follow",
+        "scene": 1,
+        "count": 3,
+        "unit": "beats",
+        "a": {
+          "type": "scene",
+          "scene": 3
+        },
+        "chance_a": 0,
+        "b": {
+          "type": "any"
+        },
+        "chance_b": 1
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-set-follow 1 3 beats 3 0 any 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "scene_clear_follow",
+        "scene": 2
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live scene-clear-follow 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

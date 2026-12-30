@@ -150,7 +150,7 @@ fn a_line() -> Command {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     // 範囲の外は、録る前の曲のまま。中は、パンチなしで同じ演奏をしたときの曲と同じ。
     //

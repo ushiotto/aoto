@@ -444,7 +444,7 @@ fn a_press_right_after_the_song_starts_does_not_reach_behind_the_start() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(aoto_cases::usual(128))]
 
     /// いつ押して、いつ届いても、起きる境界は「押した位置 - 許す遅れ」と同じか後ろの最初の境界で (間に合う限り)、
     /// ブロックの切り方によらない。

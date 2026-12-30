@@ -7,6 +7,7 @@ use std::io::{Seek, Write};
 
 use aoto_audiofile::WavWriter;
 use aoto_core::{Project, Runtime};
+use aoto_engine::loudness::{Loudness, LoudnessMeter};
 use aoto_engine::{render_extent, Export, Extent, Levels, Piece, Stats};
 use aoto_file::{ExportError, Progress};
 use aoto_pcm::Samples;
@@ -95,14 +96,32 @@ pub(crate) fn measure(
     Ok(Some(Gain::reaching(target, peak)))
 }
 
-/// ファイル 1 つの音量と、切れていれば、終わりのピーク。どちらも、ゲインを掛けたあと。
-pub type Measured = (Stats, Option<f64>);
+/// ファイル 1 つに入れた音の大きさ。どれも、ゲインを掛けたあと、量子化の前の、余韻と頭の無音も入れた全部のもの。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measured {
+    pub stats: Stats,
+    pub loudness: Loudness,
+    /// 音の途中で切れたとき: 終わりの 10 ミリ秒のピーク (dBFS)。
+    pub cut_off_db: Option<f64>,
+}
+
+impl Measured {
+    /// 何も入れていないファイルのもの。
+    pub(crate) fn nothing(sample_rate: u32) -> Self {
+        Self {
+            stats: Levels::default().stats(sample_rate),
+            loudness: Loudness::default(),
+            cut_off_db: None,
+        }
+    }
+}
 
 /// 書いている途中のファイル 1 つと、入れた音の音量。
 pub(crate) struct Take<W: Write> {
     writer: WavWriter<W>,
     sample_rate: u32,
     levels: Levels,
+    loudness: LoudnessMeter,
     ending: Ending,
     gain: Option<Gain>,
     /// ゲインを掛けた音の置き場。使い回す。
@@ -127,6 +146,7 @@ impl<W: Write + Seek> Take<W> {
             },
             sample_rate,
             levels: Levels::default(),
+            loudness: LoudnessMeter::new(sample_rate),
             ending: Ending::of(extent.most(), sample_rate),
             gain,
             gained: Vec::new(),
@@ -143,13 +163,18 @@ impl<W: Write + Seek> Take<W> {
             None => samples,
         };
         self.levels.add(samples);
+        self.loudness.add(samples);
         self.ending.add(samples);
         Ok(self.writer.write(samples)?)
     }
 
     pub(crate) fn finish(self) -> Result<(W, Measured), RenderError> {
         let out = self.writer.finish()?;
-        let stats = self.levels.stats(self.sample_rate);
-        Ok((out, (stats, self.ending.cut_off_db())))
+        let measured = Measured {
+            stats: self.levels.stats(self.sample_rate),
+            loudness: self.loudness.finish(),
+            cut_off_db: self.ending.cut_off_db(),
+        };
+        Ok((out, measured))
     }
 }

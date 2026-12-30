@@ -1569,6 +1569,8 @@ fn super_states(session: &Session) -> (Vec<Value>, Vec<Value>) {
 }
 
 proptest::proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どのコマンドで作ったプロジェクトでも (どの列挙のどの値も、strategies が作る)、別の書き方は断る。
     #[test]
     fn any_project_refuses_another_spelling(
@@ -1642,6 +1644,9 @@ proptest::proptest! {
                 | Command::MappingSetSource { .. }
                 | Command::MappingSetRange { .. }
                 | Command::MappingRemove { .. }
+                // シーンのフォローアクションは、版 38 から。
+                | Command::SceneSetFollow { .. }
+                | Command::SceneClearFollow { .. }
         );
         let mut session = Session::demo();
         for command in commands.iter().filter(|command| !reshapes(command)) {

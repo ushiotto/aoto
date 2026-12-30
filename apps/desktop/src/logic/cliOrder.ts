@@ -104,6 +104,8 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   scene_remove: ["scene"],
   scene_move: ["scene", "position"],
   scene_duplicate: ["scene"],
+  scene_set_follow: ["scene", "count", "unit", "a", "chance_a", "b", "chance_b"],
+  scene_clear_follow: ["scene"],
   scene_launch: ["scene"],
   clip_set: ["track", "scene", "name"],
   clip_clear: ["track", "scene"],

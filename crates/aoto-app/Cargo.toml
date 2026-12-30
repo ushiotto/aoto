@@ -20,6 +20,7 @@ aoto-recording.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aoto-cases.workspace = true
 aoto-ipc = { workspace = true, features = ["proptest"] }
 cap = { version = "0.1.2", features = ["stats"] }
 proptest = "1"

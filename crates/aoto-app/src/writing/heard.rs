@@ -38,6 +38,8 @@ struct Stretch {
     until: Option<u64>,
     /// 決まった長さで、次へ移る (か、止まる) クリップなら、その間隔。
     every: Option<u64>,
+    /// 行が次に移る長さと、行の起動の世代。
+    row: Option<(u64, u64)>,
 }
 
 /// 終わった起動。
@@ -259,6 +261,7 @@ impl Stretch {
             count: Count::begun(heard, elapsed, last, tempo),
             until: None,
             every: None,
+            row: None,
         }
     }
 
@@ -284,6 +287,12 @@ impl Stretch {
             jumped: false,
         };
         self.until = asked(runtime, &self.now, &last, project).or(queued);
+        // 行が移るなら、このクリップも、そこで終わる (移った先が空で、そのまま続けるのでなければ)。
+        self.row = report.row.active.and_then(|row| {
+            let beat = u64::try_from(row.origin.after(row.next?)).ok()?;
+            let end = length_at(self.now.origin, Beats::from_ticks(beat), song)?;
+            Some((row.launch, end))
+        });
         let mut clips = project
             .tracks
             .iter()
@@ -322,17 +331,24 @@ impl Stretch {
         };
         let song = self.now.origin.elapsed(heard.position).ticks();
         let now = self.count.reached(heard.at_ms).max(song);
+        let began = next.map(|next| {
+            let gone = next.origin.elapsed(heard.position).ticks();
+            now.saturating_sub(gone)
+        });
+        // 行が移ったなら、次に鳴っているのは、行の起動。クリップが自分で移ったのかもしれないので、次の頭に近いほうを取る。
+        let row = self
+            .row
+            .filter(|(launch, _)| next.is_none_or(|next| next.launch == *launch));
+        let row = row.map(|(_, end)| end);
         // 頼まれていないのに終わったのは、フォローアクション。
         let follows = next.is_none_or(|next| next.launch == self.now.launch);
         let turn = self.every.filter(|_| follows);
         // 最後の報告がちょうど境目なら、そこ: 境目のブロックを書くまで、報告は、まだ前のクリップを言う。
         let turn = turn.map(|every| seen.div_ceil(every).max(1).saturating_mul(every));
         // 押したパッドは、少し過ぎた境界から始まることがある。そのときは、予定していた境界までは鳴らない。
-        let known = self.until.or(turn).filter(|end| *end <= now);
-        let began = next.map(|next| {
-            let gone = next.origin.elapsed(heard.position).ticks();
-            now.saturating_sub(gone)
-        });
+        let known = self.until.or(turn).into_iter().chain(row);
+        let known = known.filter(|end| *end <= now);
+        let known = known.min_by_key(|end| began.map_or(*end, |began| end.abs_diff(began)));
         known.or(began).unwrap_or(seen).max(seen)
     }
 }

@@ -62,6 +62,16 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
 - Rust のキャッシュを保存するのは `main` だけ。PR のものは、その PR でしか使えないのに、上限 (10 GB) を使って
   `main` のキャッシュを追い出す。
 
+### ランダムなテストの数
+
+ランダムなテスト (`proptest`) を何通り回すかは、`aoto_cases::usual(普段の数)` だけが決める。`with_cases(96)` や `cases: 96` と
+直に書いたり、設定のない `proptest!` を書いたりすると、`check.sh ci` が落ちる。
+
+- 普段は、書いた数のまま。`AOTO_CASES_TIMES=50` を付けると、どのテストも 50 倍になる (`AOTO_CASES_TIMES=50 scripts/check.sh fast -p
+  aoto-harness knob_writing`)。めったに起きない例を探すときと、ランダムなテストを足した・直したときに使う。
+- まれな例が見つかったら、出てきた `cc …` の行を `proptest-regressions` のファイルに足し、直しと一緒に、それだけの PR にする。
+  次からは、普段の CI が必ずその例を試す。
+
 ### Apple シリコンの検査 (マージのあと)
 
 GitHub の Apple シリコンの実行機が足りず、3 回に 1 回は、15 分待って取れないまま終わる (2026 年 12 月)。そこで、どこで何を確かめるかを分けている:
@@ -542,12 +552,17 @@ aoto --live render out.wav                        # 起動中のアプリで、�
   "seconds": 2.0,
   "peak_db": -0.00002019107875887899,
   "rms_db": -8.475428565457712,
-  "samples_over_0db": 0
+  "samples_over_0db": 0,
+  "lufs": -10.93,
+  "loudness_range": null,
+  "true_peak_db": 0.15
 }
 ```
 
 - `peak_db` が 0 を超えていれば割れている (`samples_over_0db` がその数)。aoto では、割れること自体は不具合ではない。
   意図どおりかを見る。
+- `lufs` は聞こえる大きさ、`loudness_range` はその幅 (3 秒より短ければ null)、`true_peak_db` はサンプルのあいだまで見たピーク (見積もり。
+  誤差は docs/architecture.md)。
 - 変更の前後で同じプロジェクトを書き出し、JSON を PR の「検証」に貼る。
 - `aoto --live clip-launch` などは実際にスピーカーから音が出る。確認には `render` を使う。
 

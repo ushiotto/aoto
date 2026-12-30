@@ -61,6 +61,8 @@ fn pad(note: u8) -> impl Strategy<Value = PresetPad> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn a_kit_comes_back_bit_for_bit(
         pads in (0..=120_u8).prop_flat_map(|first| (first..first + 6).map(pad).collect::<Vec<_>>()),

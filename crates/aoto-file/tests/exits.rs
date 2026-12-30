@@ -10,7 +10,7 @@ use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
 /// 名指しが入った版の、1 つ前。
-const BEFORE: u64 = 37;
+const BEFORE: u64 = 38;
 
 fn fixture(name: &str) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");

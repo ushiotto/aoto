@@ -971,7 +971,7 @@ fn the_last_free_track_is_enough() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(32))]
+    #![proptest_config(aoto_cases::usual(32))]
 
     /// 取り込みながら切ったものは、オーディオトラックに置いてから切ったものと、同じ。1 段で戻り、やり直せる。
     #[test]
@@ -1016,7 +1016,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// でたらめな切れ目・テンポ・レート・鳴り始めで、もとの音に戻る。
     #[test]

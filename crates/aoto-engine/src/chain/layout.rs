@@ -647,7 +647,7 @@ mod tests {
 
     proptest! {
         // 1 件が長いので、少なめに。
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(aoto_cases::usual(64))]
 
         /// 道の遅れが違っても、同じフレームに合わさる: 何も加工しない道の和は、いちばん遅い道だけ遅らせた入力の、道の数倍。
         #[test]

@@ -608,7 +608,7 @@ fn a_late_track_restarts_like_the_same_track_without_the_delay() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// 止める・鳴らす・デバイスを触るのを余韻の途中で繰り返しても、ブロックをどう切っても、音は 1 ビットも変わらない。
     #[test]
@@ -934,7 +934,7 @@ fn a_resting_device_moved_behind_a_ringing_one_works_again() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 決まり: 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない。どんなチェーンでも、どこで
     /// 鳴らし直しても、黙っているあいだに何を変えても、1 度も音を出していないエンジンと 1 ビットも違わない。

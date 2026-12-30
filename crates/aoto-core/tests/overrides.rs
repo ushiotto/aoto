@@ -131,6 +131,7 @@ fn caught_up(s: &Session) -> LaunchReport {
         })
     });
     LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: s.runtime().launches(),
         lanes: lanes.collect(),
     }
@@ -815,7 +816,7 @@ fn command(deed: &Deed) -> Option<Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
+    #![proptest_config(aoto_cases::usual(600))]
 
     /// 触る・戻す・起動・停止・編集・Undo のどれをどの順にしても、上書きは、遅くて単純な数え方と同じ。
     #[test]

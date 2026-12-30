@@ -900,7 +900,7 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// 何が、どの順で起きても: 下げきる長さを過ぎて聞こえるのは、最後に頼んだ、止めていない音だけ。
     #[test]
@@ -980,7 +980,7 @@ enum Loud {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+    #![proptest_config(aoto_cases::usual(128))]
 
     /// 頼む・止める・大きさ・読むが、どの順でも、`over` のない音は 0 dBFS を超えて出てこない。
     #[test]

@@ -40,6 +40,7 @@ mod rack_plan;
 mod racks;
 mod routing;
 mod runtime;
+mod scene_follow;
 mod session;
 mod song;
 #[cfg(feature = "proptest")]
@@ -133,9 +134,11 @@ pub use routing::{
     TrackSend, MAX_GROUP_DEPTH, MAX_RETURNS,
 };
 pub use runtime::{
-    ActiveReport, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest, Playing, Runtime,
-    SlotPhase, SlotState, SourceKind, TrackSource, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
+    ActiveReport, ActiveRow, LaneReport, Launch, LaunchAction, LaunchReport, LaunchRequest,
+    Playing, RowReport, RowRequest, RowState, Runtime, SlotPhase, SlotState, SourceKind,
+    TrackSource, DEFAULT_FOLLOW_SEED, MAX_PENDING_LAUNCHES,
 };
+pub use scene_follow::{SceneDeed, SceneFollow, SceneFollowUnit, MIN_SCENE_FOLLOW};
 pub use session::{Drawn, ProjectView, Session};
 pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
 pub use stroke::{along_the_song, merged, Passage, Stroke, Written, STEP};

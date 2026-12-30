@@ -237,6 +237,14 @@ impl ClipId {
     }
 }
 
+impl SceneId {
+    /// [`get`](Self::get) の逆 ([`TrackId::from_number`] と同じ使いみち)。
+    #[must_use]
+    pub const fn from_number(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 impl NoteId {
     /// どのクリップにもないノート (鍵盤で弾いた音) の印。ID は 1 から配るので、プロジェクトのノートとは重ならない。
     pub const PLAYED: Self = Self(0);

@@ -47,6 +47,7 @@ impl Engine {
             moved: None,
         });
         (launch != CLOSED).then(|| LaunchReport {
+            row: aoto_core::RowReport::default(),
             applied: launch,
             lanes: vec![LaneReport {
                 song: None,
@@ -413,7 +414,7 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
     assert_eq!(rig.files(), ["out.wav"]);
 
     let progress = Arc::new(Progress::default());
-    assert_eq!(render(&progress).expect("written").stats.frames, 4_000);
+    assert_eq!(render(&progress).expect("written").mix.stats.frames, 4_000);
     assert_eq!(progress.bytes(), (total, Some(total)));
 }
 

@@ -1675,6 +1675,8 @@ fn rewind(session: &mut Session) -> Result<(), TestCaseError> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どの操作のあとも、模型と、位置・位相・どれが元の ID を継ぐかまで同じ。断るものも同じ。
     #[test]
     fn the_song_matches_a_model_painted_tick_by_tick(steps in prop::collection::vec(step(), 1..24)) {

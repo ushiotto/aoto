@@ -119,6 +119,10 @@
 | ダイアログの次のボタンか欄へ | Tab | ダイアログ | — |
 | ダイアログの前のボタンか欄へ | ⇧Tab | ダイアログ | — |
 | シーンの名前を変える | — | シーンの番号へ Tab で移り、Enter か F2 | `aoto --live scene-rename` |
+| 行のフォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| 起動した行が決めた長さだけ鳴ったあとにすること (行のフォローアクション) を選ぶ | — | シーンの行の「»」を開き、選択欄へ Tab で移り、矢印で選ぶ | `aoto --live scene-set-follow / aoto --live scene-clear-follow` |
+| 行のフォローアクション A になる割合を変える | — | シーンの行の「»」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live scene-set-follow` |
+| 行のフォローアクションの間隔を変える | — | シーンの行の「»」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live scene-set-follow` |
 | 曲の画面で、再生位置のところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
 | 再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ) | — | 曲の画面で「,」か「.」(前・次の線) | `aoto --live transport-seek` |
 | ループの範囲を決める (曲の目盛りか、範囲の端をドラッグ。入・切は LOOP) | — | トランスポートの、ループの範囲の欄に打つ | `aoto --live loop-set` |

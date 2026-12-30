@@ -188,6 +188,8 @@ mod tests {
     use super::*;
 
     proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         /// 見張り: プロジェクトの検査が認めたラックを、エンジンは 1 つも外さない。どちらかの決まりだけが変わると、落ちる。
         #[test]
         fn every_rack_that_a_project_can_hold_has_a_place(

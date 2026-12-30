@@ -736,7 +736,7 @@ impl Seek for Counting {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(aoto_cases::usual(256))]
 
     /// ヘッダーに何が書いてあっても、panic せず、ヘッダーだけを読んで答える (書いてある長さのぶんを読んだり、確保したりしない)。
     /// 受け付けたら、書いてある形式は中身の長さと合っている。

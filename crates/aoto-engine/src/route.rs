@@ -1402,6 +1402,8 @@ mod tests {
     use crate::racks_tests::scattered;
 
     proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         /// 線は、何をどの順に書いて、消して、休ませても、「まっさらに戻してから書いたもの、その前は無音」として読める。
         /// 消した音は、休ませたあとでも、2 度と読めない。
         #[test]

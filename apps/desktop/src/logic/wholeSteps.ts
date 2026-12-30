@@ -50,11 +50,13 @@ export const WHOLE_STEPS = {
   rack_ungroup: "once",
   // シーンの並び。起動 (scene_launch) は、再生のコマンド。
   scene_add: "once",
+  scene_clear_follow: "once",
   scene_duplicate: "once",
   scene_insert: "once",
   scene_move: "once",
   scene_remove: "once",
   scene_rename: "once",
+  scene_set_follow: "once",
   // トラックの並び。
   track_duplicate: "once",
   track_move: "once",

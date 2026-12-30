@@ -100,6 +100,7 @@ fn action(s: &Session, scene: usize) -> Option<FollowAction> {
 /// 世代 `launch` の起動が、`moved` へ移って鳴っているという報告。
 fn moved_to(s: &Session, applied: u64, launch: u64, moved: Option<ClipId>) -> LaunchReport {
     LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied,
         lanes: vec![LaneReport {
             song: None,
@@ -302,7 +303,7 @@ impl Times for Beats {
 #[test]
 fn moves_stay_inside_the_group_and_wrap_around_it() {
     let group = 2..5;
-    let from = |own, deed| follow(deed, own, &group, u64::MAX, |_| None);
+    let from = |own, deed: FollowDeed<ClipId>| follow(deed, own, &group, u64::MAX, |_| None);
     let start = Followed::Start;
     for (deed, expected) in [
         (FollowDeed::Nothing, [Followed::Stay; 3]),
@@ -318,7 +319,7 @@ fn moves_stay_inside_the_group_and_wrap_around_it() {
         assert_eq!([2, 3, 4].map(|own| from(own, deed)), expected, "{deed:?}");
     }
     // 自分しかいない組。
-    let alone = |deed| follow(deed, 7, &(7..8), 12_345, |_| None);
+    let alone = |deed: FollowDeed<ClipId>| follow(deed, 7, &(7..8), 12_345, |_| None);
     for deed in [FollowDeed::Next, FollowDeed::Previous, FollowDeed::Any] {
         assert_eq!(alone(deed), start(7));
     }
@@ -341,7 +342,7 @@ fn the_choices_are_spread_as_the_chances_say() {
         let draw = draw(7, track(&s), 1, step);
         a += u32::from(action.choose(draw) == FollowDeed::Next);
         for (deed, counts) in [(FollowDeed::Any, &mut any), (FollowDeed::Other, &mut other)] {
-            match follow(deed, 1, &(0..3), draw, |_| None) {
+            match follow(deed, 1, &(0..3), draw, |_: ClipId| None) {
                 Followed::Start(index) => counts[index] += 1,
                 followed => panic!("{followed:?}"),
             }
@@ -467,6 +468,7 @@ fn a_track_that_its_action_stopped_counts_as_stopped() {
     s.settle_launches(&still, false);
     assert_eq!(s.runtime().clip_of(track(&s)), Some(clip(&s, 1)));
     let ended = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 1,
         lanes: Vec::new(),
     };
@@ -540,6 +542,7 @@ fn a_moved_clip_whose_source_is_gone_is_forgotten_when_it_stops() {
     assert_eq!(s.runtime().clip_of(track(&s)), Some(two));
 
     let ended = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: s.runtime().launches(),
         lanes: Vec::new(),
     };
@@ -637,6 +640,8 @@ fn the_seed_belongs_to_playback() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 間隔は、どんなクリップの長さ・拍子でも下限以上で、単位の倍数。
     #[test]
     fn the_interval_never_drops_below_the_minimum(

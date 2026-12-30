@@ -103,6 +103,7 @@ use crate::project::{
 };
 use crate::racks::{self, check_racks, Rack, RackChain};
 use crate::routing::{TrackRole, TrackSend};
+use crate::scene_follow::SceneFollow;
 use crate::song::{
     check_placement_count, check_song, move_in_song, put_song, ClipAt, Moved, Placement,
 };
@@ -317,6 +318,12 @@ pub(crate) enum Change {
         scene_id: SceneId,
         before: String,
         after: String,
+    },
+    /// シーンのフォローアクション。
+    SceneFollow {
+        scene_id: SceneId,
+        before: Option<SceneFollow>,
+        after: Option<SceneFollow>,
     },
     /// シーンを、その行のスロットごと、位置 `from` から位置 `to` へ動かす。
     SceneMoved {
@@ -1035,6 +1042,9 @@ fn with_slots(project: &mut Project) -> impl Iterator<Item = &mut Track> {
 fn insert_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<(), CommandError> {
     let index = insertion(scene, project.scenes.len(), "scene")?;
     project.scenes.insert(index, value.clone());
+    keep_followed(project, |project| {
+        project.scenes.remove(index);
+    })?;
     for track in with_slots(project) {
         track.clips.insert(index, None);
     }
@@ -1053,11 +1063,49 @@ fn remove_scene(project: &mut Project, scene: usize, value: &Scene) -> Result<()
         return Err(broken(format!("scene {scene} still holds a clip")));
     }
     let removed = project.scenes.remove(index);
-    keep_mapped(project, |project| project.scenes.insert(index, removed))?;
+    keep_mapped(project, |project| {
+        project.scenes.insert(index, removed.clone());
+    })?;
+    keep_followed(project, |project| project.scenes.insert(index, removed))?;
     for track in with_slots(project) {
         track.clips.remove(index);
     }
     Ok(())
+}
+
+/// シーンのフォローアクションを `from` から `to` にする。
+fn refollow(
+    project: &mut Project,
+    scene_id: SceneId,
+    from: Option<SceneFollow>,
+    to: Option<SceneFollow>,
+) -> Result<(), CommandError> {
+    let find = |project: &Project| project.scenes.iter().position(|own| own.id == scene_id);
+    let index = find(project).ok_or_else(|| broken(format!("there is no scene {scene_id}")))?;
+    let set = |project: &mut Project, follow| {
+        if let Some(own) = project.scenes.get_mut(index) {
+            own.follow = follow;
+        }
+    };
+    if project.scenes.get(index).map(|own| own.follow) != Some(from) {
+        return Err(broken(format!(
+            "the follow action of scene {scene_id} is not the one that was recorded"
+        )));
+    }
+    set(project, to);
+    keep_followed(project, |project| set(project, from))
+}
+
+/// シーンのフォローアクションが、いないシーンを名指しするようになったら、`undo` で戻して断る。
+fn keep_followed(
+    project: &mut Project,
+    undo: impl FnOnce(&mut Project),
+) -> Result<(), CommandError> {
+    let checked = project.check_scene_follows();
+    checked.map_err(|(scene, problem)| {
+        undo(project);
+        broken(format!("scene {scene}: {problem}"))
+    })
 }
 
 /// シーンと、その行のスロットを、位置 `from` から位置 `to` へ動かす。
@@ -1163,6 +1211,7 @@ impl Change {
             | Self::MasterVolume { .. }
             | Self::TrackName { .. }
             | Self::SceneName { .. }
+            | Self::SceneFollow { .. }
             | Self::DeviceAdded { .. }
             | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
@@ -1705,6 +1754,17 @@ impl Change {
                 own.name.clone_from(to);
                 Ok(())
             }
+            (
+                Self::SceneFollow {
+                    scene_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let (from, to) = direction.pick(before, after);
+                refollow(project, *scene_id, *from, *to)
+            }
             (Self::SceneMoved { from, to }, _) => {
                 let (from, to) = direction.pick(from, to);
                 move_scene(project, *from, *to)
@@ -1957,6 +2017,7 @@ impl Change {
             Self::SongMoved { moved } => moved.iter().all(|own| own.before == own.after),
             Self::ClipAudio { before, after, .. } => before == after,
             Self::ClipLaunch { before, after, .. } => before == after,
+            Self::SceneFollow { before, after, .. } => before == after,
             Self::Envelope { before, after, .. } => before == after,
             Self::SongLine { edit, .. } => edit.changes_nothing(),
             Self::Note { before, after, .. } => before == after,
@@ -2001,6 +2062,7 @@ impl Change {
                 Some(bit(before != after, 0))
             }
             Self::StripMonitor { before, after, .. } => Some(bit(before != after, 0)),
+            Self::SceneFollow { before, after, .. } => Some(bit(before != after, 0)),
             Self::StripValue { before, after, .. }
             | Self::MacroValue { before, after, .. }
             | Self::MasterVolume { before, after } => Some(bit(!before.same_bits(after), 0)),
@@ -2200,6 +2262,22 @@ impl Change {
                 scene_id: *scene_id,
                 before: before.clone(),
                 after: newer.clone(),
+            }),
+            (
+                Self::SceneFollow {
+                    scene_id,
+                    before,
+                    after,
+                },
+                Self::SceneFollow {
+                    scene_id: same,
+                    before: joint,
+                    after: newer,
+                },
+            ) if scene_id == same && after == joint => Some(Self::SceneFollow {
+                scene_id: *scene_id,
+                before: *before,
+                after: *newer,
             }),
             (
                 Self::DeviceBypass {
@@ -2568,6 +2646,7 @@ impl Change {
             | Self::StripValue { .. }
             | Self::StripSwitch { .. }
             | Self::StripMonitor { .. }
+            | Self::SceneFollow { .. }
             | Self::Output { .. }
             | Self::Send { .. }
             | Self::MasterVolume { .. }
@@ -2668,6 +2747,7 @@ impl Change {
             | Self::SceneAdded { .. }
             | Self::SceneRemoved { .. }
             | Self::SceneName { .. }
+            | Self::SceneFollow { .. }
             | Self::SceneMoved { .. }
             | Self::Slot { .. }
             | Self::Song { .. }
@@ -3588,6 +3668,7 @@ impl Ids {
             | Change::TrackName { .. }
             | Change::TrackMoved { .. }
             | Change::SceneName { .. }
+            | Change::SceneFollow { .. }
             | Change::SceneMoved { .. }
             // 曲のクリップは、入っているトラックが変わってよい ([`Kind::can_change_parent`])。
             | Change::SongMoved { .. }
@@ -3769,6 +3850,8 @@ mod tests {
     }
 
     proptest::proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         #[test]
         fn condensing_by_dial_is_the_same_as_looking_at_every_change(
             turns in proptest::collection::vec(any_turn(), 1..60),
@@ -3904,7 +3987,7 @@ mod tests {
         let mut runner = TestRunner::new_with_rng(
             Config {
                 failure_persistence: None,
-                ..Config::with_cases(200)
+                ..aoto_cases::usual(200)
             },
             TestRng::deterministic_rng(RngAlgorithm::ChaCha),
         );

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use aoto_core::{LaunchQuantize, SongPosition};
+use aoto_core::{LaunchQuantize, SceneDeed, SceneFollowUnit, SongPosition};
 use aoto_file::recovery;
 use aoto_ipc::{Protection, RecoveredPerformance};
 
@@ -131,6 +131,19 @@ fn launch(track: usize, scene: usize) -> Command {
     }
 }
 
+/// 行を、`count` 拍ごとに次へ。
+fn row_goes_on(scene: usize, count: u16) -> Command {
+    Command::SceneSetFollow {
+        scene: scene.into(),
+        count,
+        unit: SceneFollowUnit::Beats,
+        a: SceneDeed::Next,
+        chance_a: 100,
+        b: SceneDeed::Nothing,
+        chance_b: 0,
+    }
+}
+
 fn form(session: &Session) -> String {
     aoto_file::format::encode(session).expect("encode")
 }
@@ -147,12 +160,14 @@ pub fn any_step() -> impl Strategy<Value = Command> {
             Command::ClipMove { track: track.into(), scene: scene.into(), to_track: to_track.into(), to_scene: to_scene.into() }
         }),
         1 => (track, scene).prop_map(|(track, scene)| Command::ClipClear { track: track.into(), scene: scene.into() }),
+        1 => (1_usize..=2).prop_map(|scene| Command::SceneLaunch { scene: scene.into() }),
+        1 => (1_usize..=2, 1_u16..4).prop_map(|(scene, count)| row_goes_on(scene, count)),
         1 => Just(Command::Undo),
     ]
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     // 下書きは、演奏を変えない: 書きながら録った曲も、書かずに録った曲も、履歴まで同じ。
     // どこで落ちても、取り戻した曲は、最後の下書きのところで終えた曲と、履歴まで同じ。
@@ -293,6 +308,40 @@ fn tracks_that_were_moved_and_duplicated_are_there_before_the_draft_is_laid() {
         own.expect("a track").song.len()
     };
     assert_eq!([on(played), on(copied)], [1, 0]);
+}
+
+/// 行が移りながらの演奏が落ちても、下書きまでに移ったぶんが、すべてのトラックに並ぶ。
+#[test]
+fn rows_that_moved_before_the_crash_are_laid_up_to_the_draft() {
+    let shelf = Shelf::new();
+    let mut session = Rig::new(4.0).app.document().session().clone();
+    for command in [row_goes_on(1, 2), row_goes_on(2, 1)] {
+        session.dispatch(&command).expect("setup");
+    }
+    let mut rig = Rig::kept_in(session, Some(&shelf.folder()));
+    rig.app.execute(&START).expect("recording");
+    rig.run(Command::SceneLaunch { scene: 1.into() });
+    // 120 BPM: 行 1 が 2 拍、行 2 が 1 拍 (次がないので、組の頭の行 1 へ)、また行 1。
+    rig.play(1_800);
+    assert!(Clock(Duration::ZERO).draft(&mut rig));
+    // 下書きのあとに移ったぶんは、戻らない。
+    rig.play(2_000);
+    drop(rig);
+
+    let kept = shelf.read();
+    let laid = kept.performance.expect("a performance").laying;
+    let project = kept.session.project();
+    for track in &project.tracks {
+        let song: Vec<_> = track
+            .song
+            .iter()
+            .map(|own| (own.start.to_f64(), own.offset.to_f64()))
+            .collect();
+        assert_eq!(song, [(0.0, 0.0), (2.0, 0.0), (3.0, 0.0)]);
+        let last = track.song.iter().last().expect("a placement");
+        assert!((3.0..=3.6).contains(&last.end.to_f64()), "{:?}", last.end);
+    }
+    assert_eq!(laid.placed, 6);
 }
 
 #[test]

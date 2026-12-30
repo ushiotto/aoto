@@ -304,6 +304,8 @@ fn a_loop_shorter_than_the_block_wraps_as_often_as_needed() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn frames_to_beats_to_frames_is_exact(
         (clock, frame) in any_clock().prop_flat_map(|(_, clock)| {
@@ -666,6 +668,8 @@ fn from_micro(micro: u32) -> Bpm {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// `retempo` を何度くり返しても、位置は「区間ごとの進みをそのまま足した有理数」の切り捨てちょうど
     /// (期待値は、変更のたびに丸めない別の式)。逆変換も同じ時計の逆で、続いたフレームの拍も同じ値。
     #[test]
@@ -772,6 +776,8 @@ fn frames_since_an_event_before_the_change_use_the_new_tempo() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 時計が止まった位置 (`position_at`) を、別のサンプルレート・別のテンポの時計に渡して (`anchored`) 続けても、
     /// 位置は進まず、遅れも 1 tick に満たない: 渡した直後の拍は、止まった拍ちょうど (その拍より前のイベントを、
     /// もう 1 度含むことがない)。そこから先は、「止まった位置 + 進んだぶん」の有理数の切り捨て (別の式) と、
@@ -815,6 +821,8 @@ proptest! {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 折り返し ([`TempoClock::wrap`]) を何度くり返しても、位置は「折り返さずに進んだ位置から、周の長さを周の数だけ
     /// 引いたもの」ちょうど (折り返したフレームの頭だけは、範囲の始まりにとどまる)。逆変換も、続いたフレームの拍も、
     /// 同じ時計。途中でテンポを変えても同じ。

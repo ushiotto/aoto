@@ -206,6 +206,7 @@ fn settling_drops_only_what_the_engine_has_finished_with() {
     let all = of(&s, 1);
     let revision = s.runtime().revision();
     let report = |applied, active: Option<usize>, queued: Option<usize>| LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied,
         lanes: vec![LaneReport {
             song: None,
@@ -236,6 +237,7 @@ fn settling_drops_only_what_the_engine_has_finished_with() {
     assert_eq!(s.runtime().requests_of(id)[0].action, LaunchAction::Cut);
     s.settle_launches(
         &LaunchReport {
+            row: aoto_core::RowReport::default(),
             applied: s.runtime().launches(),
             lanes: Vec::new(),
         },
@@ -314,6 +316,7 @@ fn slots_tell_queued_playing_and_stopping_apart() {
         "音声スレッドが受け取るまでは、鳴っていると言わない"
     );
     let playing = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 1,
         lanes: vec![LaneReport {
             song: None,
@@ -339,6 +342,7 @@ fn slots_tell_queued_playing_and_stopping_apart() {
         [(one, SlotPhase::Stopping, Some(8.0), None, Some(1.0))]
     );
     let stopping = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 3,
         lanes: vec![LaneReport {
             song: None,
@@ -366,6 +370,7 @@ fn the_sources_show_the_tracks_that_have_left_the_song() {
         own.collect()
     };
     let at = |applied, active, song, queued| LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied,
         lanes: vec![LaneReport {
             track: id,
@@ -440,6 +445,7 @@ fn pressing_a_queued_toggle_clip_again_withdraws_only_that_launch() {
     let (id, one, two) = (track(&s, 1), clip(&s, 1, 1), clip(&s, 1, 2));
     launch(&mut s, 1, 1);
     let report = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 1,
         lanes: vec![LaneReport {
             song: None,
@@ -484,10 +490,12 @@ fn a_launch_replaced_while_it_waited_does_not_come_back() {
     };
     // まだ 1 つも当たっていないエンジンと、最初の起動がもう鳴っているエンジン。
     let waiting = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 0,
         lanes: Vec::new(),
     };
     let sounding = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: 1,
         lanes: vec![LaneReport {
             song: None,
@@ -578,6 +586,8 @@ fn grids_longer_than_a_bar_count_from_the_start_of_the_song() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どんな依頼の列のあとでも、並びは決まりを守る: トラックごとに世代の順で、上限を超えず、指すものはいまのプロジェクトにある。
     #[test]
     fn the_queue_keeps_its_rules(commands in prop::collection::vec(any_command(), 0..80)) {

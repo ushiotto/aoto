@@ -25,6 +25,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "aoto-core",
         &["clap", "proptest", "serde", "thiserror", "ts-rs"],
     ),
+    // テストだけが使う (`[dev-dependencies]` にだけ書く)。どの層の表にも足さない。
+    ("aoto-cases", &["proptest"]),
     ("aoto-audiofile", &["thiserror"]),
     ("aoto-midifile", &["thiserror"]),
     // 読み込んだ音 (デコード済みのサンプル) と、その置き場。置く側 (aoto-file、aoto-app) と鳴らす側 (aoto-engine) の

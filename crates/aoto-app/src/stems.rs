@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use aoto_core::{Heard, Master, Project, Runtime, Track};
-use aoto_engine::{render_extent, Levels, Piece};
+use aoto_engine::{render_extent, Piece};
 use aoto_file::{Bundle, ExportError, Files, Progress};
 use aoto_ipc::{StemReport, StemSilence, StemsReport};
 use aoto_pcm::Samples;
@@ -101,13 +101,9 @@ pub(crate) fn write(
     }
     folder.finish()?;
     let mut measured = measured.into_iter();
-    let (stats, cut_off_db) = measured
-        .next()
-        .unwrap_or_else(|| (Levels::default().stats(rate), None));
     Ok(Rendered {
-        stats,
+        mix: measured.next().unwrap_or_else(|| Measured::nothing(rate)),
         gain_db: gain.map(level::Gain::db),
-        cut_off_db,
         stems: measured.collect(),
     })
 }
@@ -127,15 +123,18 @@ pub(crate) fn report(project: &Project, measured: Vec<Measured>, whole: bool) ->
     let names = file_names(project).into_iter().skip(1);
     let tracks = project.tracks.iter().zip(&heard).zip(names);
     let files = tracks.zip(measured);
-    let files = files.map(|(((track, heard), file), (stats, cut_off_db))| StemReport {
+    let files = files.map(|(((track, heard), file), own)| StemReport {
         file,
         track: track.id,
         group: track.output,
         silenced: silence(track, heard),
-        peak_db: stats.peak_db,
-        rms_db: stats.rms_db,
-        samples_over_0db: stats.samples_over_0db as u64,
-        cut_off_db: cut_off_db.filter(|_| whole),
+        peak_db: own.stats.peak_db,
+        rms_db: own.stats.rms_db,
+        samples_over_0db: own.stats.samples_over_0db as u64,
+        lufs: own.loudness.lufs,
+        loudness_range: own.loudness.range_lu,
+        true_peak_db: own.loudness.true_peak_db,
+        cut_off_db: own.cut_off_db.filter(|_| whole),
     });
     StemsReport {
         mix: MIX.to_owned(),

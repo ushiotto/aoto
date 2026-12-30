@@ -678,7 +678,7 @@ fn a_new_launch_draws_a_new_order() {
         let mut expected = Vec::new();
         for step in 0..3 {
             let draw = aoto_core::follow::draw(0, track, launched, step);
-            let to = aoto_core::follow::follow(FollowDeed::Any, 0, &(0..3), draw, |_| None);
+            let to = aoto_core::follow::follow(FollowDeed::Any, 0, &(0..3), draw, |_: ClipId| None);
             let aoto_core::follow::Followed::Start(place) = to else {
                 panic!("{to:?}")
             };
@@ -962,7 +962,7 @@ fn a_bus_takes_no_action_and_does_not_change_when_its_tracks_do() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// どんな命令の列でも、ブロックをどう切っても、ブロックごとに同じ中身の新しい計画に取り替えても、同じ音で、同じ状態になる。
     /// 制御側が報告を受け取っていても、いなくても。

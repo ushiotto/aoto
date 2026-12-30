@@ -13,13 +13,16 @@ fn mark(at: u64, what: Marked) -> PlayedMark {
     }
 }
 
-/// いちばん悪い 10 秒ぶん (999 BPM の 1/4 拍ごとに 64 本とループ) と、1 度の `render` の上限。
+/// いちばん悪い 10 秒ぶん (999 BPM の 1/4 拍ごとに 64 本とループ、1 拍ごとに行の 64 本) と、1 度の `render` の上限。
 #[test]
 fn the_room_follows_from_the_worst_ten_seconds() {
-    // 10 秒 × 999 / 60 × 4 = 666 回。
-    for (rate, most) in [(48_000, 649), (8_000, 2_534)] {
+    // 10 秒 × 999 / 60 × 4 = 666 回。行は 166 回。
+    for (rate, most) in [(48_000, 841), (8_000, 3_174)] {
         let own = room(SampleRate::clamped(rate));
-        assert!((65 * 666 + most..65 * 670 + most).contains(&own), "{own}");
+        assert!(
+            (65 * 666 + 64 * 166 + most..65 * 670 + 64 * 168 + most).contains(&own),
+            "{own}"
+        );
     }
 }
 

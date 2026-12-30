@@ -8,22 +8,35 @@ const report = (change: Partial<ExportReport> = {}): ExportReport => ({
   peak_db: -3.21,
   rms_db: -20,
   samples_over_0db: 0,
+  lufs: -10.94,
+  loudness_range: 6.21,
+  true_peak_db: -2.88,
   ...change,
 });
 
 test("the end of an export names the file, its length and its peak", () => {
   expect(exportNews({ out: "/music/song.wav", format: "f32", report: report() })).toEqual({
-    text: "song.wav を書き出しました · 1:04.5 · ピーク -3.2 dB",
+    text: "song.wav を書き出しました · 1:04.5 · ピーク -3.2 dB (True Peak -2.9 dBTP) · -10.9 LUFS (幅 6.2 LU)",
     notes: [],
     warnings: [],
   });
   expect(exportNews({ out: "/a.wav", format: "f32", report: report({ peak_db: null }) }).text).toContain("無音");
 });
 
-const gained = (gain_db: number) => exportNews({ out: "/a.wav", format: "f32", report: report({ gain_db }) }).text;
+const told = (change: Partial<ExportReport>) =>
+  exportNews({ out: "/a.wav", format: "f32", report: report(change) }).text;
+
+test("what was too short to measure is not told", () => {
+  expect(told({ loudness_range: null })).toMatch(/· -10\.9 LUFS$/u);
+  expect(told({ loudness_range: null, lufs: null })).toMatch(/dBTP\)$/u);
+  const silence = { peak_db: null, rms_db: null, lufs: null, loudness_range: null, true_peak_db: null };
+  expect(told(silence)).toMatch(/· 無音$/u);
+});
+
+const gained = (gain_db: number) => told({ gain_db });
 
 test("the gain of a normalized export is told with its sign", () => {
-  expect(gained(4.25)).toContain("ピーク -3.2 dB · ゲイン +4.3 dB");
+  expect(gained(4.25)).toContain("LU) · ゲイン +4.3 dB");
   expect(gained(-2)).toContain("ゲイン -2.0 dB");
 });
 
@@ -55,6 +68,9 @@ const stem = (file: string, change: Partial<StemReport> = {}): StemReport => ({
   peak_db: -3,
   rms_db: -20,
   samples_over_0db: 0,
+  lufs: -10.94,
+  loudness_range: 6.21,
+  true_peak_db: -2.88,
   ...change,
 });
 const stems = (files: StemReport[], mastered = false) => report({ stems: { mix: "00 Master.wav", files, mastered } });
@@ -62,7 +78,7 @@ const stems = (files: StemReport[], mastered = false) => report({ stems: { mix: 
 test("stems are counted, and nothing more is said when all is well", () => {
   const fine = stems([stem("01 Kick"), stem("02 Bass")]);
   expect(exportNews({ out: "/music/night stems", format: "i24", report: fine })).toEqual({
-    text: "night stems を書き出しました · ミックスとステム 2 本 · 1:04.5 · ピーク -3.2 dB",
+    text: "night stems を書き出しました · ミックスとステム 2 本 · 1:04.5 · ピーク -3.2 dB (True Peak -2.9 dBTP) · -10.9 LUFS (幅 6.2 LU)",
     notes: [],
     warnings: [],
   });

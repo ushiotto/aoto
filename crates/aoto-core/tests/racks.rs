@@ -428,6 +428,8 @@ fn the_walks_meet_racks() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// ラックのあるプロジェクトに何をしても、表は並びに合い、断られたものは何も変えず、履歴は検査を通る。
     #[test]
     fn every_command_leaves_the_racks_fitting(turns in prop::collection::vec(rack_turn(), 1..40)) {

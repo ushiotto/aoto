@@ -175,7 +175,7 @@ fn lanes() -> impl Strategy<Value = Vec<Option<DeviceKind>>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(aoto_cases::usual(128))]
 
     /// 名指しのあるキットは、チェーンごとに分けて鳴らしたものの和。
     #[test]
@@ -340,7 +340,7 @@ fn steepest(heard: &[f32]) -> f32 {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 名指しとラックの形を、鳴っている途中でどう変えても、ブロックの切り方で音は変わらず、プチッとも言わない。
     #[test]
@@ -423,7 +423,7 @@ fn step_of(turn: Turn, watched: Turn, at: usize) -> f32 {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// はじめの 1 枚が名指しすると、ほかのパッドの音が、そのチェーンから消える。同じチェーンのミュートか、ふだんの音より、
     /// 大きくプチッと言わない。

@@ -13,6 +13,7 @@ use aoto_core::{
     Command, EnvelopeTarget, FollowDeed, FollowUnit, HostRef, LaunchQuantize, LfoRate, LfoShape,
     LineHome, MixParam, Session,
 };
+use aoto_engine::loudness::{Loudness, LoudnessMeter};
 use aoto_file::removal::Permit;
 use aoto_file::{Before, Dir, ExportError, Files, Progress, Replace};
 use aoto_ipc::ExportTail;
@@ -227,12 +228,12 @@ fn every_sample_is_raised_by_the_one_gain_that_brings_the_peak_to_the_target() {
         assert!(written.iter().map(|own| own.to_bits()).eq(expected));
         assert_eq!(peak(&written), rounded(10.0_f64.powf(target / 20.0)));
         // レポートの大きさは、掛けたあとのもの。
-        close(done.stats.peak_db.expect("a peak"), target);
+        close(done.mix.stats.peak_db.expect("a peak"), target);
         close(done.gain_db.expect("a gain"), 20.0 * ratio.log10());
-        let rms = before.stats.rms_db.expect("sound") + 20.0 * ratio.log10();
-        close(done.stats.rms_db.expect("sound"), rms);
-        assert_eq!(done.stats.samples_over_0db, 0);
-        assert_eq!(done.stats.frames, before.stats.frames);
+        let rms = before.mix.stats.rms_db.expect("sound") + 20.0 * ratio.log10();
+        close(done.mix.stats.rms_db.expect("sound"), rms);
+        assert_eq!(done.mix.stats.samples_over_0db, 0);
+        assert_eq!(done.mix.stats.frames, before.mix.stats.frames);
     }
 }
 
@@ -271,8 +272,54 @@ fn stems_take_the_gain_of_the_mix() {
             "{name}"
         );
     }
-    assert_eq!(done.stats.samples_over_0db, 0);
-    assert!(done.stems.iter().any(|(own, _)| own.samples_over_0db > 0));
+    assert_eq!(done.mix.stats.samples_over_0db, 0);
+    assert!(done.stems.iter().any(|own| own.stats.samples_over_0db > 0));
+}
+
+/// 書いた float のファイルを読んで測ったもの。
+fn measured(path: &Path) -> Loudness {
+    let mut meter = LoudnessMeter::new(8_000);
+    meter.add(&floats(path));
+    meter.finish()
+}
+
+/// レポートの LUFS・幅・True Peak は、ファイルに入った全部 (範囲の頭の無音も、余韻も、掛けたゲインも) を測ったものと同じ。ミックスもステムも。
+/// 整数の形式でも、丸める前の音のもの。
+#[test]
+fn the_loudness_told_is_the_one_of_the_whole_file() {
+    let folder = Folder::new();
+    let session = chancy();
+    let all = |name: &str, normalize, format| {
+        let out = folder.0.join(name);
+        let order = Rendering {
+            span: Span::Launched { bars: 6.0 },
+            stems: true,
+            normalize,
+            format,
+            ..order(&out)
+        };
+        (out.clone(), run(&session, order).expect("written"))
+    };
+    let (_, plain) = all("plain", None, WavFormat::F32);
+    for normalize in [None, Some(0.0), Some(-20.0)] {
+        let name = format!("{normalize:?}");
+        let (out, done) = all(&name, normalize, WavFormat::F32);
+        let files = ["00 Master.wav", "01 T.wav", "02 T.wav"].map(|own| out.join(own));
+        let told: Vec<_> = std::iter::once(&done.mix).chain(&done.stems).collect();
+        assert_eq!(told.len(), files.len());
+        for (own, file) in told.iter().zip(&files) {
+            assert_eq!(own.loudness, measured(file), "{}", file.display());
+            assert!(own.loudness.lufs.is_some() && own.loudness.range_lu.is_some());
+            assert!(own.loudness.true_peak_db >= own.stats.peak_db);
+        }
+        let moved = done.mix.loudness.lufs.expect("loud") - plain.mix.loudness.lufs.expect("loud");
+        assert!(
+            (moved - done.gain_db.unwrap_or(0.0)).abs() < 0.02,
+            "{moved}"
+        );
+        let (_, coarse) = all(&format!("{name} i16"), normalize, WavFormat::I16);
+        assert_eq!(coarse.mix, done.mix);
+    }
 }
 
 /// 無音には、ピークがない: 何も変えず、書ける。
@@ -286,7 +333,8 @@ fn silence_stays_silence() {
         ..order(&out)
     };
     let done = run(&silent(1), order).expect("written");
-    assert_eq!((done.gain_db, done.stats.peak_db), (Some(0.0), None));
+    assert_eq!((done.gain_db, done.mix.stats.peak_db), (Some(0.0), None));
+    assert_eq!(done.mix.loudness, Loudness::default());
     assert!(sound(&out).iter().all(|own| *own == 0));
 }
 

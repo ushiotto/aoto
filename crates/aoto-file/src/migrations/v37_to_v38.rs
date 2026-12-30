@@ -1,7 +1,6 @@
-//! 版 37 → 版 38: ドラムのパッドが、出るラックのチェーンを名指しできる (パッドの `chain`)。
+//! 版 37 → 版 38: シーンにフォローアクション (`follow`) が付き、それを替える段 (`scene_follow`) が、履歴に入る。
 //!
-//! 名指しのないパッドは、項目ごと書かないので、版 37 のファイルは、そのまま版 38 のファイルでもある。版 37 と書いてあるのに、いまの状態・
-//! Undo・Redo のどこかに、名指しのあるパッドがあるファイルは断る: その版の aoto も断る。
+//! 付いていなければ項目ごと書かないので、書き換えるところはない。版 37 にない形が、シーンか、Undo・Redo の段にあれば断る。
 
 use serde_json::Value;
 
@@ -13,27 +12,18 @@ pub const STEP: Step = Step {
     run: |_| {},
 };
 
-fn refuse(pad: Option<&Value>, at: &str) -> Result<(), Refusal> {
-    match pad.and_then(|own| own.get("chain")) {
-        Some(_) => Err(Refusal::UnknownField(format!("{at}/chain"))),
-        None => Ok(()),
-    }
-}
-
-/// `track` のパッドの表。
-fn refuse_all(track: Option<&Value>, at: &str) -> Result<(), Refusal> {
-    let pads = track.and_then(|own| own.get("pads"));
-    let pads = pads.and_then(Value::as_array).into_iter().flatten();
-    for (index, pad) in pads.enumerate() {
-        refuse(Some(pad), &format!("{at}/pads/{index}"))?;
-    }
-    Ok(())
+fn refused(place: &str) -> Refusal {
+    Refusal::Shape(format!(
+        "{place} is a follow action of a scene, which that version does not have"
+    ))
 }
 
 fn check(session: &Value) -> Result<(), Refusal> {
-    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
-    for (index, track) in tracks.into_iter().flatten().enumerate() {
-        refuse_all(Some(track), &format!("/project/tracks/{index}"))?;
+    let scenes = session.pointer("/project/scenes").and_then(Value::as_array);
+    for (index, scene) in scenes.into_iter().flatten().enumerate() {
+        if scene.get("follow").is_some() {
+            return Err(refused(&format!("/project/scenes/{index}/follow")));
+        }
     }
     for side in ["undo", "redo"] {
         let entries = session
@@ -42,14 +32,16 @@ fn check(session: &Value) -> Result<(), Refusal> {
         for (entry_index, entry) in entries.into_iter().flatten().enumerate() {
             let changes = entry.get("changes").and_then(Value::as_array);
             for (index, change) in changes.into_iter().flatten().enumerate() {
-                let at = format!("/history/{side}/{entry_index}/changes/{index}");
-                if change.get("type").and_then(Value::as_str) == Some("pad") {
-                    for end in ["before", "after"] {
-                        refuse(change.get(end), &format!("{at}/{end}"))?;
+                let place = format!("/history/{side}/{entry_index}/changes/{index}");
+                match change.get("type").and_then(Value::as_str) {
+                    Some("scene_follow") => return Err(refused(&place)),
+                    Some("scene_added" | "scene_removed")
+                        if change.pointer("/value/follow").is_some() =>
+                    {
+                        return Err(refused(&format!("{place}/value/follow")));
                     }
+                    _ => {}
                 }
-                // 足した・消したトラックは、`value` に丸ごとある。
-                refuse_all(change.get("value"), &format!("{at}/value"))?;
             }
         }
     }
