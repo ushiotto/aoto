@@ -1543,7 +1543,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         revision: cli.expected_revision,
     };
     let reads = match &cli.action {
-        Action::Show | Action::Render { .. } => true,
+        Action::Show | Action::Render { .. } | Action::MidiRead { .. } => true,
         Action::File(action) => action.reads(),
         Action::Audio(action) => action.reads(),
         _ => false,
@@ -2327,6 +2327,25 @@ mod tests {
         Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
             .expect("parse")
             .action
+    }
+
+    /// 読むだけの行に前提を書いたら、黙って捨てずに断る。変える行では、依頼に入る。
+    #[test]
+    fn a_premise_on_a_line_that_only_reads_is_refused() {
+        for (line, reads) in [
+            ("midi-read a.mid", true),
+            ("render a.wav --song", true),
+            ("show", true),
+            ("midi-import a.mid 1 1 --from 1", false),
+        ] {
+            let words = ["aoto", "--expected-revision", "5"].into_iter();
+            let cli = Cli::try_parse_from(words.chain(line.split(' '))).expect("a line");
+            let refused = matches!(
+                request(&cli, std::io::empty()),
+                Err(CliError::NothingToExpect)
+            );
+            assert_eq!(refused, reads, "{line}");
+        }
     }
 
     /// 受け付けられたのに開けなかった設定は、成功として返さない: 終了コードは 1 で、種類と、いまの音声の状態が付く。
