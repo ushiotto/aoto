@@ -58,6 +58,8 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   (`main` で最後に通った CI のものになる)。古くても、遅くなるだけで、漏れはしない。
 - **1 つのテストは、CI で 240 秒まで** (`scripts/ci-tests.py` の `LIMIT`)。1 つは分けて動かせないので、超えると CI の全部が待つ。
   超えたら組が落ちて、名前と直し方を言う。調べることや、ランダムなテストの数の合計は減らさない。
+  画面のテストは、同じわけで **1 つのファイルが 180 秒まで** (`apps/desktop/lint/slowFiles.ts`)。`src/logic/` と `lint/` のテストは
+  画面 (jsdom) なしで動く。
 - **漏れは `test-complete` が見つける** (`scripts/ci-tests.py`)。組ごとに、実際に動いたテストを書き留め、
   合わせたものが `cargo nextest list` の全部と同じでなければ落ちる。`ci-ok` は `test` と `test-complete` の両方を見る。
 - 途中で落ちても最後まで動かすので、1 度の実行で、落ちるテストがすべて見える。やり直し (retry) はしない。
@@ -178,7 +180,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 止まっているときの起動は、すぐに鳴り、格子にも合う。前から起動してあったクリップの頭は動かない | 同 `a_launch_from_a_stopped_song_is_heard_at_once_and_lands_on_the_grid` / `launches_made_while_stopped_start_together_and_leave_older_clips_alone` | 3 |
 | toggle をもう一度押しても、鳴っている別のクリップは止まらない。押したときと当てるときのあいだに境界が来ても、どちらかに決まる | 同 `a_withdrawn_launch_stops_only_if_it_already_sounds`、`aoto-core/tests/launch.rs` の `pressing_a_queued_toggle_clip_again_withdraws_only_that_launch` | 3 |
 | 音声スレッドが受け取っていない起動を、鳴っていると見せない | `aoto-core/tests/launch.rs` の `slots_tell_queued_playing_and_stopping_apart` | 3 |
-| 空のスロットを 1 度押すだけでは、クリップができない | `src/logic/keyless.ts` の `slot_click` に `clip_set` が無い (`src/test/operations.test.tsx` がすべてのボタンを押す)、`src/test/app.test.tsx` の連打のテスト | 3 |
+| 空のスロットを 1 度押すだけでは、クリップができない | `src/logic/keyless.ts` の `slot_click` に `clip_set` が無い (`src/test/operationPresses.ts` がすべてのボタンを押す)、`src/test/app.test.tsx` の連打のテスト | 3 |
 | 消したトラックが持っていた音は、どの種類のデバイスの余韻も、次のコールバックからちょうど 0 (消して Undo した計画だけが届いても)。`DeviceKind::ALL` を回るので、足した種類も試される | `aoto-engine/tests/devices.rs` の `a_cut_track_is_silent_from_the_next_callback_whatever_devices_it_had` | 3 |
 | 曲を鳴らす道は、起動したクリップと同じ 1 本。曲いっぱいの配置は、拍 0 で起動したクリップと 1 ビットも違わず、小節の頭の配置と空白は、小節ごとの起動と停止と同じ | `aoto-harness/tests/song.rs` の `one_placement_over_the_whole_song_is_a_clip_launched_at_its_head` / `placements_and_gaps_are_launches_and_stops_at_the_bars` | 3 |
 | 分けただけの配置は、分ける前と 1 ビットも違わない (でたらめな分け方・ブロック・テンポ)。声が続くのは、分けたまま触っていないものどうしだけ | 同 `a_split_placement_sounds_as_before_the_split` (ほか 2 つ) / `only_the_untouched_parts_of_a_split_go_on` | 3 |
@@ -244,7 +246,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
 | 文字を打つ欄は `src/components/TextFields.tsx` だけが描く。範囲の欄が送るのは、打った側だけ | lint `aoto/no-raw-input`、`src/logic/draft.test.ts`、`src/test/appDrafts.test.tsx` | 2 |
 | 日本語の文を JSX の行の折り返しで切らない (画面では空白になる)。1 つの文字列の定数にする | lint `aoto/no-broken-text` | 2 |
-| フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
+| フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/focusSweep.ts`、`src/test/operationPresses.ts` (あとの 2 つは `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |
 | テストは、画面が描き終わる前に読まない。`user.*`・`findBy*`・`waitFor` は、React の仕事が残らず片付いてから返る | `src/test/reactWork.ts` (`setup.ts` が Testing Library に渡す)、`reactWork.test.ts` | 3 |
 | 入力欄・選択欄にフォーカスがあるあいだは、`typing: true` と書いた操作のキーしか効かない | `src/logic/keymapTyping.test.ts` (表のすべての行) | 3 |

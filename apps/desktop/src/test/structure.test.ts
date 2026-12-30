@@ -73,6 +73,9 @@ const uiFontIsBundled = uiFont !== undefined && fontFaces.has(uiFont);
 const hasLicence =
   files.includes("assets/fonts/OFL.txt") && read("assets/fonts/OFL.txt").includes("SIL OPEN FONT LICENSE");
 
+/** 自分で画面の用意を選ぶテスト。用意は、置き場所 (vite.config.ts の projects) で決まる。 */
+const ownEnvironment = files.filter((path) => isTest(path) && /@(vitest|jest)-environment\b/u.test(read(path)));
+
 const misplacedTests = files.filter((path) => isCode(path) && isTest(path) && !/^(logic|test)\//u.test(path));
 
 test("src has a fixed layout", () => {
@@ -185,6 +188,13 @@ test("src/parameters.ts only re-exports the generated parameter table", () => {
 
 test("tests live next to logic or in src/test", () => {
   expect(misplacedTests, "テストは src/logic/<名前>.test.ts (単体) か src/test/ (画面) に置いてください。").toEqual([]);
+});
+
+test("no test asks for a DOM of its own", () => {
+  expect(
+    ownEnvironment,
+    "src/logic/ のテストは画面 (jsdom) なしで動きます。DOM から読んだ値は引数で渡し、画面の要るテストは src/test/ に置いてください。",
+  ).toEqual([]);
 });
 
 test("the UI font is bundled with the app and never fetched over the network", () => {

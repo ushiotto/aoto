@@ -954,7 +954,7 @@ CLI のサブコマンドは `Command` から自動で作られる (`clap` の f
 部品は、自分がどの場所かを属性で名乗り (`keyFocus.ts` の `keyArea`)、自分だけが知っている操作 (名前の編集を始める・やめる、
 ドラッグをやめる) を `useKeyTarget` で差し出す。`onKeyDown` や、ほかの `keydown` のリスナーは lint が止める (`aoto/no-key-listener`。
 出来事の名前を定数や連結に隠しても、値をたどる)。ボタンはどれも `components/OpButton.tsx` で描き、表のどの操作かを名乗る
-(`aoto/button-needs-operation`。表に無い名前は型が通らない)。押したときに送るものが表のとおりかは、`src/test/operations.test.tsx` が
+(`aoto/button-needs-operation`。表に無い名前は型が通らない)。押したときに送るものが表のとおりかは、`src/test/operationPresses.ts` が
 すべてのボタンを押して確かめる。キーの無い操作 (ボタン、つまみ、ノート) の行は `src/logic/keyless.ts` にある。
 
 - **文字を打つ場所は、キーを取られない。** 入力欄・`select`・`contenteditable` (その中のフォーカスできる子も) が自分で使うキー (文字、Space、Delete、矢印、⌘Z など) は、
