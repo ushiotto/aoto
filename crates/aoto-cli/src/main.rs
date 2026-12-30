@@ -18,9 +18,9 @@ use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair,
     DeviceChoice, DocumentId, Expected, ExportClip, ExportFormat, ExportOrder, ExportTail,
     ExportWhat, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
-    JobId, JobState, MidiInputs, OutlinePart, PresetSeen, PreviewChange, RateChoice, RecordState,
-    Request, Response, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery, SoundSeen,
-    TakeFate,
+    JobId, JobState, MidiInputs, MidiOrder, OutlinePart, PresetSeen, PreviewChange, RateChoice,
+    RecordState, Request, Response, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery,
+    SoundSeen, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -834,6 +834,33 @@ enum Action {
         #[arg(long)]
         dry_run: bool,
     },
+    /// MIDI ファイル (.mid) の、ノートのあるトラックを並べる (何も変えない)
+    ///
+    /// 結果は JSON の "`midi_listing`": トラックの番号 (midi-import の --from)、名前、置けるノートと落ちるノートの数、チャンネル。
+    /// テンポと拍子は見せるだけで、プロジェクトのものは変えない
+    MidiRead {
+        /// 読む .mid (16 MiB まで)
+        path: PathBuf,
+    },
+    /// MIDI ファイル (.mid) のトラック 1 つを、空のスロットに、ノートのクリップとして置く (Undo 1 回で戻る)
+    ///
+    /// 位置と長さは、格子に寄せず、そのまま。クリップの長さは、小節に切り上げる (1024 拍まで。そこから先で始まるノートは落とす)。
+    /// ノートが 4096 を超えるなら、断る。入れるのはノートだけで、テンポ・拍子・コントローラー・ピッチベンドは入らない。
+    /// 結果は JSON の "`midi_placed`" (置いた数と、わけごとの落とした数)
+    MidiImport {
+        /// 読む .mid (16 MiB まで)
+        path: PathBuf,
+        /// 置く先のトラック (番号か id:<n>)
+        track: TrackRef,
+        /// 置く先のシーン (番号か id:<n>)
+        scene: SceneRef,
+        /// ファイルの中のトラックの番号 (1 始まり。midi-read の "number")
+        #[arg(long, value_name = "NUMBER")]
+        from: usize,
+        /// このチャンネル (1 から 16) のノートだけを置く
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Option<u8>,
+    },
     #[command(flatten)]
     File(FileAction),
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
@@ -1576,6 +1603,23 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             },
             expected,
         },
+        Action::MidiRead { path } => Request::MidiRead { path: path.clone() },
+        Action::MidiImport {
+            path,
+            track,
+            scene,
+            from,
+            channel,
+        } => Request::MidiImport {
+            order: MidiOrder {
+                path: path.clone(),
+                from: *from,
+                channel: *channel,
+                track: *track,
+                scene: *scene,
+            },
+            expected,
+        },
         Action::ClipSlice {
             track,
             scene,
@@ -1782,6 +1826,16 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
             path: absolute(&path)?,
             seen,
             over,
+        },
+        Request::MidiRead { path } => Request::MidiRead {
+            path: absolute(&path)?,
+        },
+        Request::MidiImport { order, expected } => Request::MidiImport {
+            order: MidiOrder {
+                path: absolute(&order.path)?,
+                ..order
+            },
+            expected,
         },
         Request::Show
         | Request::JobStatus { .. }

@@ -58,6 +58,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "library_set":
     case "bounce":
     case "clip_slice":
+    case "midi_import":
       return null;
     default:
       return aim satisfies never;

@@ -16,8 +16,8 @@ use proptest::prelude::*;
 use crate::{
     AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
-    ImportTarget, InputChange, JobId, MidiInputs, OutlinePart, PreviewChange, RateChoice, Request,
-    SliceBy, SliceOrder, SlotRef, SoundQuery,
+    ImportTarget, InputChange, JobId, MidiInputs, MidiOrder, OutlinePart, PreviewChange,
+    RateChoice, Request, SliceBy, SliceOrder, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -57,6 +57,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::MidiSend { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::MidiRead { .. }
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
@@ -76,6 +77,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
         | Request::ClipSlice { expected, .. }
+        | Request::MidiImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetCollect { expected, .. }
         | Request::AssetRestore { expected, .. }
@@ -462,6 +464,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         ),
         1 => bounce(),
         1 => slice(),
+        1 => midi_file(),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
@@ -761,6 +764,24 @@ fn bounce() -> impl Strategy<Value = Request> {
             expected,
         },
     )
+}
+
+/// MIDI ファイルの依頼。そのファイルはないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/midi_files.rs`)。
+fn midi_file() -> impl Strategy<Value = Request> {
+    let path = Just(PathBuf::from("/nowhere/at-all.mid"));
+    let channel = proptest::option::of(0_u8..18);
+    let order = (path.clone(), 0_usize..4, channel, 0_usize..4, 0_usize..3);
+    let order = order.prop_map(|(path, from, channel, track, scene)| MidiOrder {
+        path,
+        from,
+        channel,
+        track: track.into(),
+        scene: scene.into(),
+    });
+    prop_oneof![
+        path.prop_map(|path| Request::MidiRead { path }),
+        (order, expected()).prop_map(|(order, expected)| Request::MidiImport { order, expected }),
+    ]
 }
 
 /// オーディオクリップを切る依頼。

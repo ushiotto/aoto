@@ -9,7 +9,7 @@ import type {
   ResumeScope,
   SliceOrder,
 } from "../types";
-import { bouncePlaces, bounceWords, importLine, partLine, sliceLine } from "./cliBounce";
+import { bouncePlaces, bounceWords, importLine, midiFileLine, partLine, sliceLine } from "./cliBounce";
 import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
@@ -143,6 +143,9 @@ export function requestToCli(request: Request): string {
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
     case "asset_import":
       return importLine(request);
+    case "midi_read":
+    case "midi_import":
+      return midiFileLine(request);
     case "asset_locate":
       return liveLine(
         "asset-locate",

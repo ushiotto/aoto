@@ -137,6 +137,7 @@ export type DocumentRequest = Exclude<
   | {
       op:
         | "midi_learn"
+        | "midi_read"
         | "record_stop"
         | `song_record_${string}`
         | "monitor_listen"

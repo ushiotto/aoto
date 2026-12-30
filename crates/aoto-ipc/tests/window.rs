@@ -304,6 +304,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         exported: None,
         bounced: None,
         sliced: None,
+        midi_listing: None,
+        midi_placed: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

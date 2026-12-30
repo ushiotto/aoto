@@ -21,6 +21,7 @@ import type { JobId } from "./JobId";
 import type { MacroRef } from "./MacroRef";
 import type { MapTarget } from "./MapTarget";
 import type { MidiInputs } from "./MidiInputs";
+import type { MidiOrder } from "./MidiOrder";
 import type { OutlinePart } from "./OutlinePart";
 import type { PadId } from "./PadId";
 import type { PresetSeen } from "./PresetSeen";
@@ -119,6 +120,14 @@ expected_document?: DocumentId,
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
 expected_revision?: Revision, } | { "op": "asset_import", path: string, into?: ImportTarget, seen?: SoundSeen, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "midi_read", path: string, } | { "op": "midi_import", order: MidiOrder, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
