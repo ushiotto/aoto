@@ -1,7 +1,7 @@
 // 機能地図 (docs/feature-map.md) の調査のすべてと、その 1 組の調べ方。
 import type { Page } from "@playwright/test";
 import type { Row } from "./featureMap";
-import { overlaySurveys } from "./mapKeys";
+import { overlaySurveys } from "./mapOverlays";
 import { markSurveys } from "./mapMarks";
 import type { Part, Plan, Slice, Survey } from "./mapParts";
 import { panelSurveys } from "./mapPanels";

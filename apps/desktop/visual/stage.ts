@@ -86,6 +86,8 @@ export interface DocumentScript {
   input?: Meter;
   /** 録っている演奏の、曲に並ぶことになるもの。書かなければ、まだ何も鳴っていない。 */
   performed?: PerformanceChange;
+  /** 画面の時計が指す時刻 (1970-01-01 UTC からのミリ秒)。答えにある日付からの日数が、いつ撮っても同じになる。書かなければ、本当の時刻。 */
+  now?: number;
 }
 
 export interface Stage {

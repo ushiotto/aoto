@@ -3,6 +3,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { external } from "./appHarness";
 import { project, track } from "./fixtures";
 import { FOUND_CASES } from "./foundUnfinished";
+import { ASSET_CASES } from "./assetUnfinished";
 import { PAD_CASES } from "./padUnfinished";
 import { click, ENTRIES, libraryBecomes, openChainPresets, openFilterPresets, SONG, WARM } from "./presetScene";
 import { RACK_CASES } from "./rackUnfinished";
@@ -29,6 +30,7 @@ const pressIfThere = (name: string) => () => {
 export const PRESET_CASES: Unfinished[] = [
   ...FOUND_CASES,
   ...PAD_CASES,
+  ...ASSET_CASES,
   ...RACK_CASES,
   {
     what: "the presets of a device",
