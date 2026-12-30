@@ -19,6 +19,7 @@
 #   deny      cargo deny (ライセンス・脆弱性・禁止クレート)
 #   frontend  フロントエンドの検査 (apps/desktop)
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
+#   pictures  画面の画像を撮るだけ (.github/workflows/pictures.yml)。基準の画像とは比べない。中身は visual に含まれる
 #   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
 #   desktop-types  アプリ本体が、テストまで clippy を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
 #             クレートを変えたブランチだけ。.githooks/pre-push が呼ぶ。中身は desktop に含まれる
@@ -190,6 +191,12 @@ run() {
         echo "      機能地図とデザインの決まり (角丸・フォント・色) は、ここでも検査しました。"
       fi
       ;;
+    pictures)
+      step "pictures"
+      need_node_modules
+      (cd apps/desktop && npx playwright install chromium --only-shell &&
+        npm run visual -- --ignore-snapshots --project=laptop --project=small)
+      ;;
     desktop)
       step "desktop"
       if [ "$(uname)" != "Darwin" ]; then
@@ -226,7 +233,7 @@ run() {
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend visual desktop desktop-types bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend visual pictures desktop desktop-types bench rust all)" >&2
       exit 2
       ;;
   esac

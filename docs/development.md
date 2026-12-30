@@ -630,9 +630,14 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
 - **画像の比較は CI だけ。** 文字の描き方が OS で違うので、基準の画像は CI のコンテナ
   (`mcr.microsoft.com/playwright`、版は `@playwright/test` と同じ) で撮ったものだけをコミットする。
   macOS では画像を作るだけで比べない (その旨が出る)。機能地図とデザインの決まりは、どの OS でも検査する。
+- **CI の `visual` が落ちたら、ログの最後を見る。** はみ出し・色・地図の漏れなど、画像の違いでないものが 1 つでもあれば、最後にまとめて
+  出る (`visual/besidesPictures.ts`)。基準の画像を新しくしても直らない。
 - **意図して見た目や部品を変えたら** `scripts/update-visual.sh`。台本と機能地図を作り直す。
-  基準の画像は、push して CI が撮ったあとに `scripts/update-visual.sh --from-ci` で置き換え、画像を見てからコミットする
-  (Linux のコンテナの中なら、最初の 1 回で画像も更新される)。画像の差分は PR に現れる。
+  **基準の画像が先、PR はあと**: push して `scripts/update-visual.sh --take` (画像だけを撮る手動の実行 `pictures.yml`。PR がなくても、
+  `main` とぶつかっていても動き、PR の検査には数えない)。終わったら `scripts/update-visual.sh --from-ci` で置き換え、画像を見てから
+  コミットして、PR を開く。PR の CI は `main` と合わせた画面を撮るので、`--take` の前に `main` を取り込んでおく。
+  もう開いている PR なら、その CI が撮った画像も `--from-ci` で取れる。CI が同じと言う画像 (わずかな色の揺れ) は、
+  前の基準のまま残る (`visual/adoptPictures.ts`)。画像の差分は PR に現れる。
 - **状態を足す**: `gui_scripts.rs` の `scripts()` に台本を、`visual/shots.ts` に撮る状態を足し、`scripts/update-visual.sh`。
 - **部品を足した**: `scripts/update-visual.sh` が機能地図を作り直す。ボタン・選択・スライダー以外の操作 (ドラッグ、キー) は
   `visual/mapSession.ts` の `gesturesOf` / `otherRows` (トラックの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
