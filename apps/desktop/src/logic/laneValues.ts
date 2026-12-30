@@ -1,6 +1,6 @@
 // 線で動かせる値: 持ち主 (トラックかマスター) に何があり、いま、いくつか。DOM に依存しない。
 import type { Automation, ParamValue, Project } from "../types";
-import { KIND_NAMES, paramsOf, valueOf } from "./devices";
+import { applies, KIND_NAMES, paramsOf, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { LineHost } from "./lineHost";
 import type { ScreenTarget } from "./mapTargets";
@@ -13,6 +13,8 @@ export interface LaneOption {
   key: string;
   target: LaneTarget;
   label: string;
+  /** いま選んである音源が使う値か (音源の値でなければ、いつも真)。 */
+  used: boolean;
   /** もうエンベロープがあるか。 */
   drawn: boolean;
 }
@@ -42,7 +44,9 @@ export function partIn(host: HostId, target: LaneTarget): ScreenTarget {
 }
 export const laneKey = (target: LaneTarget): string => envelopeText(pointingAt(target));
 
-const option = (target: LaneTarget, label: string) => ({ key: laneKey(target), target, label });
+const option = (target: LaneTarget, label: string, used = true) => ({ key: laneKey(target), target, label, used });
+/** 音源を替えて、使われなくなった値を動かすものが、残っているわけ。 */
+export const UNUSED = "いまの音源は使わない値なので、動かない";
 
 /** `track` (マスターでもよい) の値のうち、動かし方 (パラメータの表の `automation`) が `takes` に合うもののすべて。デバイスごと。 */
 export function valuesOf(
@@ -64,18 +68,29 @@ export function valuesOf(
       label: `${at + 1} ${KIND_NAMES[device.kind]}`,
       options: paramsOf(device.kind)
         .filter(({ automation }) => takes(automation))
-        .map(({ id, label }) => option({ type: "device_param", device: device.id, param: id }, label)),
+        .map(({ id, label }) =>
+          option({ type: "device_param", device: device.id, param: id }, label, applies(device, id)),
+        ),
     })),
   ];
   return groups.filter(({ options }) => options.length > 0);
 }
 
-/** `track` の、線で動かせる先のすべて。`isDrawn` は、その名前の線がもうあるか。 */
+/**
+ * `track` の、線で動かせる先のすべて。`isDrawn` は、その名前の線がもうあるか。いまの音源が使わない値は、線が残っているときだけ、
+ * そう書いて並べる (音源を戻せば、また動く)。
+ */
 export const groupsOf = (project: Project, track: LineHost, isDrawn: (key: string) => boolean): readonly LaneGroup[] =>
-  valuesOf(project, track, (automation) => automation !== "never").map(({ label, options }) => ({
-    label,
-    options: options.map((own) => Object.assign(own, { drawn: isDrawn(own.key) })),
-  }));
+  valuesOf(project, track, (automation) => automation !== "never")
+    .map(({ label, options }) => ({
+      label,
+      options: options.flatMap((own) => {
+        const drawn = isDrawn(own.key);
+        if (!own.used && !drawn) return [];
+        return [{ ...own, drawn, label: own.used ? own.label : `${own.label} (${UNUSED})` }];
+      }),
+    }))
+    .filter(({ options }) => options.length > 0);
 /** `track` にしまってある、先 `target` の値。もう無ければ undefined。 */
 export function storedIn(track: LineHost, target: LaneTarget): ParamValue | undefined {
   if (target.type === "track_mix") return track.strip[target.param];

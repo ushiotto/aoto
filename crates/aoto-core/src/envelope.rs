@@ -110,7 +110,7 @@ pub struct Envelope {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum EnvelopeError {
     /// 時間で動かせない値。
-    #[error("{param} cannot be automated: it belongs to an instrument, or only takes effect on the next note")]
+    #[error("{param} cannot be automated: it only takes effect on the next note")]
     NotAutomatable { param: ParamId },
     /// 線を引けない値に、線を引こうとした。
     #[error(
