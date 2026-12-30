@@ -9,7 +9,7 @@ const SCENES: usize = 3;
 
 /// ノートのトラック 2 本、オーディオトラック 2 本、リターンとグループ。シーン 1 にはどのトラックにも、シーン 2 には 1 本おきに、クリップがある。
 fn stage() -> Session {
-    let mut session = Session::new();
+    let mut session = Session::default();
     let name = |text: &str| text.to_owned();
     for command in [
         Command::TrackAdd { name: name("Lead") },

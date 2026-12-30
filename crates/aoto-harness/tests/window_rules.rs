@@ -24,8 +24,8 @@ mod tracks;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use aoto_core::{AssetSource, Command, CommandError, Identity, Session};
-use aoto_ipc::{Changes, ProjectSummary, Revision};
+use aoto_core::{AssetSource, Command, CommandError, Identity, Revision, Session};
+use aoto_ipc::{Changes, ProjectSummary};
 use serde_json::{json, Value};
 
 const UPDATE_ENV: &str = "AOTO_UPDATE_WINDOW_RULES";
@@ -52,7 +52,7 @@ fn run(session: &mut Session, command: Command) {
 fn add_asset(session: &mut Session, number: u8) {
     let source = AssetSource {
         name: format!("{number}.wav"),
-        content: Identity::from_digest(1, [number; 32]),
+        content: Identity::from_digest(1 << 20, [number; 32]),
         channels: 1,
         sample_rate: 48_000,
         frames: 48_000,

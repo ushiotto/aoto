@@ -26,7 +26,7 @@ fn instrument(session: &mut Session, track: usize, instrument: Instrument) {
 /// 音声ファイル 8 つ。1〜6 は、それぞれ 1 か所だけで使われている: サンプラー、ほかの音源を選んだあとのサンプラー、ドラムのパッド、ほかの音源の
 /// うしろに隠れたパッド、スロット、曲。7 は、トラックごと消えた。8 は、どこにも使われたことがない。
 fn stage() -> Session {
-    let mut session = Session::new();
+    let mut session = Session::default();
     for number in 1..=ASSETS {
         add_asset(&mut session, number);
     }

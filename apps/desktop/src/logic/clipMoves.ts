@@ -1,5 +1,6 @@
 // クリップを別のスロットへ移す・写す・下へ複製する操作: ドラッグの途中、切り取り・コピーで持っているもの、置けるかどうか、送る Command。
-// DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ。
+// DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ
+// (答え合わせ: src/test/clipPlaces.test.ts)。
 import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { PadPlace } from "./foundPads";

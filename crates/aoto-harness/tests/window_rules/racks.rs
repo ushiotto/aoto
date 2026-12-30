@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    ChainPlace, Command, CommandError, DeviceKind, Host, HostRef, ParamId, RackError, Session,
-    TrackRef,
+    ChainPlace, Command, CommandError, DeviceKind, Host, HostRef, MacroRef, ParamId, RackError,
+    Session, TrackRef,
 };
 use serde_json::{json, Value};
 
@@ -26,9 +26,10 @@ macro_rules! rack_errors {
 rack_errors! {
     asked: TooManyRacks Grouped NotGrouped KeyedAlready Parallel NotAtUnity Silenced
         TooManyChains OnlyChain LastDevices TooManyMacroTargets;
-    // 壊れたプロジェクトの表 (コマンドでは作れない)、値と名前の範囲 (欄が確かめる)、動かす・挿すところ (`rack_places.ts` の表)。
+    // 壊れたプロジェクトの表 (コマンドでは作れない)、値と名前の範囲 (欄が確かめる)、マクロの操作、動かす・挿すところ (`rack_places.ts` の表)。
     elsewhere: Keyed NotAnEffect NoSuchDevice Twice Apart Empty Disordered
-        Gain LongName LongMacroName MacroValue
+        Gain LongName LongMacroName MacroValue TooManyMacros MacroOutside MacroParam MacroNotLinear MacroRange
+        MacroNotMapped MacroUnsorted MacroContested
         RackInRack Inside Leaves Beyond LastOut Backwards;
 }
 
@@ -37,7 +38,7 @@ struct Stage(Session);
 
 impl Stage {
     fn new() -> Self {
-        Self(Session::new())
+        Self(Session::default())
     }
 
     fn run(&mut self, command: Command) {
@@ -111,7 +112,10 @@ impl Stage {
         for param in params.into_iter().take(count) {
             self.run(Command::MacroMap {
                 track,
-                r#macro: 1.into(),
+                r#macro: MacroRef::Within {
+                    rack: 1.into(),
+                    r#macro: 1.into(),
+                },
                 device: 2.into(),
                 param,
                 from: None,
@@ -294,7 +298,7 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
          interface OnRack extends On {{\n  rack: RackId;\n}}\n\n\
          /** ラックを直す操作が通るか。 */\n\
          export const RACK_EDITS: readonly (\n  | (On & {{ rule: \"group\"; device: DeviceId }})\n  \
-         | (OnRack & {{ rule: \"ungroup\" | \"add\" }})\n  \
+         | (OnRack & {{ rule: \"ungroup\" }})\n  | (OnRack & {{ rule: \"add\" }})\n  \
          | (OnRack & {{ rule: \"duplicate\" | \"remove\"; chain: RackChainId }})\n)[] = [\n{}];\n",
         shown(&session),
         lines(&rows)

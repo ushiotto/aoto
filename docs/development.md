@@ -235,6 +235,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 開いている配置の再生位置の線は、曲の位置と `start - offset` から決まり、配置が鳴っているあいだだけ出る | `src/logic/songProgress.test.ts`、`src/test/appSongPick.test.tsx` | 3 |
 | 下の欄のどのボタンも、同じクリップなら、スロットからでも配置からでも同じものを送る | `src/test/placementPanel.test.tsx` | 3 |
 | 曲の配置を引いているあいだに見せる「切られるもの」は、離すとアプリが本当に切るもの。見せていないところへは置かない | `aoto-harness/tests/engine_tables/song_cuts.rs` (コマンドの答えの表)、`src/logic/songCut.test.ts`、`src/logic/songLaid.test.ts`、`src/logic/premiseSong.test.ts`、`src/test/appSongMove.test.tsx` | 3 |
+| 画面が、アプリに尋ねる前に自分で答えている決まり (クリップを置けるか、ラックを直せるか、トラックを動かしたあとの並び、音声ファイルを使っているトラック) は、アプリの答えと同じ。`RackError` に足した variant は、画面が答えるものかを決めるまでコンパイルが通らない | `aoto-harness/tests/window_rules.rs` (本物の `Command` の答えの表 `src/test/rules/`。作り直し方は、落ちたときに出る)、`src/test/clipPlaces.test.ts`、`rackEdits.test.ts`、`trackMoves.test.ts`、`assetUses.test.ts` | 3 |
+| コマンドは、決まりの言葉で断る。`BrokenHistory` (履歴がプロジェクトに合わない) とは、答えない | `aoto-core/tests/limits.rs` (どの上限にもあと少しのプロジェクトからも始める) | 3 |
 | 曲の配置の端は、見えていて、掴めるところでだけ引ける。もう片方の端を越えない。Delete を続けて押しても、同じものを 2 度消さず、隣へ進む | `src/logic/songMove.test.ts`、`src/logic/songPick.test.ts`、`src/test/appSongEdit.test.tsx`、`visual/songHand.spec.ts` | 3 |
 | 曲の配置をキーで直して何かを失うなら、1 回めは見せるだけ。押しっぱなしは 2 度めに数えず、ほかのキー・フォーカス・選択・曲が替わると、待つのをやめる。見せていないものは、送る直前にできていても切らない | `src/logic/songKeyEdit.test.ts`、`src/logic/songKeyPlace.test.ts`、`src/test/appSongKeys.test.tsx`、`src/test/unfinished.test.tsx` | 3 |
 | 曲に置くのは、曲全体の終わりの小節の頭だけ。続けて押せば重ならずに並び、終わりが変わっていれば送らない。置けないときはわけを言う | `src/logic/songPut.test.ts` (ランダムな曲と拍子)、`src/test/appSongPut.test.tsx` | 3 |

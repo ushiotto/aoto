@@ -7,7 +7,7 @@ use super::{after, lines, name_of, run, Row};
 
 /// トラックを `groups.len()` 本。グループでなければ `None`。`inside` は `(中身, グループ)`。番号は 1 始まり。
 fn stage(groups: &[bool], inside: &[(usize, usize)]) -> Session {
-    let mut session = Session::new();
+    let mut session = Session::default();
     for (at, is_group) in groups.iter().enumerate() {
         let name = (at + 1).to_string();
         let add = if *is_group {

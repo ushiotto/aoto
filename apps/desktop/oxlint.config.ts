@@ -57,7 +57,7 @@ export default defineConfig({
   plugins: ["typescript", "react", "unicorn", "oxc", "import", "promise", "jsx-a11y", "vitest"],
   jsPlugins: ["./lint/aoto-plugin.ts"],
   options: { typeAware: true, reportUnusedDisableDirectives: "error" },
-  // src/bindings/ と visual/scripts/ は生成物なので検査しない (中身は CI が Rust と突き合わせる)。
+  // src/bindings/ と visual/scripts/ と src/test/rules/ は生成物なので検査しない (中身は CI が Rust と突き合わせる)。
   ignorePatterns: [
     "src/bindings/**",
     "src-tauri/**",
@@ -65,6 +65,7 @@ export default defineConfig({
     "visual/dist/**",
     "visual/report/**",
     "visual/scripts/**",
+    "src/test/rules/**",
   ],
   categories: { correctness: "error", suspicious: "error", pedantic: "error", perf: "error" },
   rules: {
