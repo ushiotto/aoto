@@ -53,7 +53,7 @@ aoto <操作> (execute_on_file) ────┘        (aoto-app)               
 
 - **依頼の型は 1 つ。** アプリと CLI が交わす型 (`aoto_ipc::Request`) が、そのまま実行の入口が受ける型。
   画面用・CLI 用・実行用に別々の enum を持たないので、手でそろえるものがない。
-  variant を足すと、分類 (`Request::class`)・実行 (`App::execute`)・CLI での書き方 (`aoto-cli/src/parity.rs` の `arguments`) を
+  variant を足すと、分類 (`Request::class`)・実行 (`App::execute`)・CLI での書き方 (`aoto-cli/src/parity/words.rs` の `arguments`) を
   書くまでコンパイルが通らない (どれも「それ以外」の腕がない `match`)。
 - **`Document` は外から変えられない。** `App` が見せるのは `&Document` で、変える関数はどれも `aoto-app` の中からしか呼べない
   (`aoto-app/src/lib.rs` の先頭の `compile_fail` が確かめる)。`aoto-cli` と `aoto-desktop` は `aoto-file` に依存しないので、
@@ -3733,7 +3733,7 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 
 守りは `aoto-app/tests/assets/jobs.rs` (準備を、読む・書くところで止めて、ほかの依頼と織り合わせる。どこでやめても何も残らない)、
 `bound.rs` (結果と確定が、頼まれた文書・確かめたファイル・自分の書きかけに結び付いている)、
-`reachable.rs` (止めてある仕事のあいだにほかの手を挟む性質テスト)、`aoto-desktop/src/job_tests.rs`、`aoto-cli/src/parity.rs`
+`reachable.rs` (止めてある仕事のあいだにほかの手を挟む性質テスト)、`aoto-desktop/src/job_tests.rs`、`aoto-cli/src/parity/jobs.rs`
 (仕事にしても、CLI の出力とディスクは同じ)、`src/test/appJobs.test.tsx`。
 
 サンプラーの音の読み込みも、同じ 3 つに分かれる (上の「読み込んだ音」)。ただし、誰かが頼んだものではないので、仕事には数えず、列も別。

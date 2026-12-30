@@ -253,7 +253,7 @@ fn export_bindings_commands() {
         of(Twice::Unreached),
         UNREACHED,
         "左は、続けて 2 度動かせなかったコマンドです。UNREACHED に書いていないものがあれば、2 度続けて何かを変える行を、\
-         crates/aoto-cli/src/parity.rs の table に足してください (値だけを変えて、もう 1 度通るように)。\
+         crates/aoto-cli/src/parity/examples/ の合う章に足してください (値だけを変えて、もう 1 度通るように)。\
          もともと 2 度めがない操作 (消す・外す) なら、UNREACHED に書きます。"
     );
     let text = [

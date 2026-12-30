@@ -417,15 +417,18 @@ fn callers(calls: &[&str], allowed: &[(&str, &str)]) -> (BTreeSet<String>, Vec<S
         sources(&entry.path().join("src"), &mut files);
     }
     sources(&root.join("apps/desktop/src-tauri/src"), &mut files);
-    // テストのときだけのファイル (`#[cfg(test)] mod parity;`) は、出荷しない。
+    // テストのときだけのファイル (`#[cfg(test)] mod parity;`) と、その下のファイル (`parity/`) は、出荷しない。
     let mut tests = BTreeSet::new();
     for file in &files {
         let text = std::fs::read_to_string(file).expect("read");
         for (_, name, _) in test_modules(&text).filter(|(_, _, inline)| !inline) {
-            tests.insert(file.with_file_name(format!("{name}.rs")));
+            tests.insert(file.with_file_name(name));
         }
     }
-    files.retain(|file| !tests.contains(file));
+    files.retain(|file| {
+        let module = file.with_extension("");
+        !module.ancestors().any(|own| tests.contains(own))
+    });
     let mut seen = BTreeSet::new();
     let mut elsewhere = Vec::new();
     for file in files {

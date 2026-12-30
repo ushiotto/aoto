@@ -79,6 +79,8 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   aoto-harness knob_writing`)。めったに起きない例を探すときと、ランダムなテストを足した・直したときに使う。
 - まれな例が見つかったら、出てきた `cc …` の行を `proptest-regressions` のファイルに足し、直しと一緒に、それだけの PR にする。
   次からは、普段の CI が必ずその例を試す。
+- 種は、テストのファイルの場所で探される。`proptest!` を別のファイルへ動かしたら、種も一緒に `git mv` する
+  (忘れると `aoto-harness/tests/stored_failures.rs` が落ちる)。
 
 ### 夜の実行 (ランダムなテストだけ)
 
@@ -147,13 +149,13 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | --- | --- | --- |
 | 状態を変える経路は `aoto_app::App::execute(Request)` だけ | `App` の `Document` は `&` でしか見えず、変える関数は `aoto-app` の中からしか呼べない (`aoto-app/src/lib.rs` の `compile_fail`)。`aoto-cli` と `aoto-desktop` は `aoto-file` に依存できない (`layering.rs`) | 1 / 3 |
 | プロジェクトと再生を変える経路は、その中の `Session::dispatch(Command)` だけ | `Session` のプロジェクトは非公開で、読み取りの `project()` しかない | 1 |
-| `Request` の variant はすべて、分類され、実行され、CLI での書き方を持つ | `Request::class`・`App::execute`・`aoto-cli/src/parity.rs` の `arguments` の `match` に「それ以外」の腕がない | 2 |
+| `Request` の variant はすべて、分類され、実行され、CLI での書き方を持つ | `Request::class`・`App::execute`・`aoto-cli/src/parity/words.rs` の `arguments` の `match` に「それ以外」の腕がない | 2 |
 | 失敗した依頼は何も変えない (プロジェクト、再生、未保存の印、ファイルの場所、世代、revision、ディスクのファイル。増えてよいのは、排他した場所の lock ファイルだけ)。成功した依頼は、分類が許すものだけを変える | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (読めないファイル・書けない場所・書きかけの名前にもとからあるファイルを含む)、ファイルモードは `on_a_file_a_failed_request_changes_nothing_and_an_edit_writes_only_that_file` | 3 |
 | 保存は、書きかけを置く名前にもとからあるファイルに触らない | `aoto-file` の `writing_never_touches_a_file_that_already_has_the_temporary_name`、`aoto-app/tests/execute.rs` の `a_failed_save_as_never_writes_through_a_file_that_has_the_temporary_name` | 3 |
 | 音を鳴らす側に渡るのは、鳴らすものが変わりうる依頼が通ったときに、ちょうど 1 度。渡すかどうかは variant ごとに選ぶ | `aoto-app` の `reaches_the_sound` (「それ以外」の腕がない `match`)、`aoto-app/tests/execute.rs` の `the_sound_hears_every_successful_change_exactly_once_and_nothing_else` | 2 |
 | 音声スレッドには、鳴らすものが変わりうる依頼のたびに、変わったあとの文書がちょうど 1 度渡る | 同上、`apps/desktop/src-tauri/src/tests.rs` | 3 |
 | `Request` の variant はすべて性質テストの対象 | `aoto-ipc/tests/strategies.rs` の `the_strategies_generate_every_request_in_every_class` | 3 |
-| どの依頼も CLI から実行できる: CLI が読むと元の依頼に戻り、`--live` は `App::execute` と同じ結果、ファイルモードは `--live` と同じ結果 (再生と文書の操作は、何も変えずに断る) | `aoto-cli/src/parity.rs` の `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` (どの variant も 1 度は通る決まった表) と `every_request_runs_from_the_cli_like_the_executor_and_file_mode_agrees_with_the_running_app` (ランダムな並び)。どちらも、依頼 1 つごとにディスクの中身をバイトで比べる | 3 |
+| どの依頼も CLI から実行できる: CLI が読むと元の依頼に戻り、`--live` は `App::execute` と同じ結果、ファイルモードは `--live` と同じ結果 (再生と文書の操作は、何も変えずに断る) | `aoto-cli/src/parity/sweep.rs` の `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` (どの variant も 1 度は通る決まった表) と `every_request_runs_from_the_cli_like_the_executor_and_file_mode_agrees_with_the_running_app` (ランダムな並び)。どちらも、依頼 1 つごとにディスクの中身をバイトで比べる | 3 |
 | `Command` と `Request` はすべて、画面から実行できるか `src/cliOnly.ts` に理由つきで載っている | `apps/desktop/src/test/parity.test.ts` | 3 |
 | 新しい操作は CLI にも現れる | CLI のサブコマンドは `Command` を flatten したもの | 1 |
 | `unsafe` 禁止 | `unsafe_code = "forbid"` | 2 |
@@ -388,7 +390,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 書き出しに使うメモリは、10 秒でも 15 分でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
 | 範囲の書き出しは、全部を書き出して切り出したものと 1 ビットも違わない。余韻を足すときの終わりは、アプリの `track-stop-now` と 1 ビットも違わず、鳴り終わったと言ったあとはちょうど 0 | `aoto-harness/tests/export_extent.rs` | 3 |
 | いちばん長い音の道 (22 段) は、段の数 × 余韻の上限で必ず鳴り終わる | `aoto-engine/tests/tails.rs` の `the_longest_path_ends_after_every_stage_has_had_its_limit` | 3 |
-| 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
+| 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/tests/render_song.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | MIDI ファイルの取り込み: どのノートも書いてある拍に、断ったら何も変わらない、どんなバイト列でも落ちない、仕事のあいだに埋まったスロット | `aoto-app/tests/midi_files.rs` | 2、3 |
 | MIDI ファイルの書き出し: 契約のとおりに 1 つずつ見たものと同じ並び、分けても同じ、読み込むと同じノート、断る・やめると前のファイルのまま | `aoto-app/src/midi_export/tests.rs`、`aoto-app/tests/midi_export.rs` | 2、3 |
@@ -496,7 +498,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    効果を確かめるテストを `crates/aoto-engine/tests/render.rs` に、指紋を取るプロジェクトを
    `crates/aoto-harness/tests/golden_audio.rs` の `cases()` に足し、`scripts/update-golden.sh` を実行する。
 6. **型** — `scripts/gen-types.sh` を実行し、`apps/desktop/src/bindings/` の差分をコミットする。
-7. **CLI の書き方** — CLI には何もしなくても現れている。`crates/aoto-cli/src/parity.rs` の `command_arguments` に、
+7. **CLI の書き方** — CLI には何もしなくても現れている。`crates/aoto-cli/src/parity/words/commands/` の、その組のファイルに、
    その書き方 (引数の順) を 1 行足し (足さないとコンパイルが通らない)、`table` に、そのコマンドが通る行を足す
    (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
    これで、ファイルモードと `--live` が同じ結果になり、ディスクに同じ中身を書くことが検査される。
@@ -554,9 +556,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 3. **性質テスト** — `crates/aoto-ipc/src/strategies.rs` の `any_request` に、通るものと通らないものの両方を作る行を足す
    (足さないと `the_strategies_generate_every_request_in_every_class` が落ちる)。
    `crates/aoto-app/tests/execute.rs` の性質テストの `match` に、成功したときに変わってよいものを書く (書かないとコンパイルが通らない)。
-4. **CLI** — `crates/aoto-cli/src/main.rs` の `Action` にサブコマンドを足し、`request` で依頼にする。
-   `crates/aoto-cli/src/parity.rs` の `table` に、その依頼が通る行を足す (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
-   `crates/aoto-cli/src/parity.rs` の `arguments` に、その書き方を足す (足さないとコンパイルが通らない)。
+4. **CLI** — `crates/aoto-cli/src/args/` の合う組 (`FileAction` など) に variant を足し、すぐ下の `request` で依頼にする。
+   `crates/aoto-cli/src/parity/examples/` の合う章に、その依頼が通る行を足す (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
+   `crates/aoto-cli/src/parity/words.rs` の表に、その書き方を足す (足さないとコンパイルが通らない)。
 5. **型** — `scripts/gen-types.sh`。
 6. **画面** — `src/logic/` に依頼を返す関数を書き、フックから `src/api.ts` に渡す。画面の下に出る行は `src/logic/cli.ts` の `requestToCli`
    (足さないと型検査が落ちる) と `cli.test.ts` の例に足す。まだ画面に出さないなら、`src/cliOnly.ts` の `cliOnlyRequests` に理由つきで載せる
