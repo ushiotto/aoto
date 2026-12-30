@@ -9,6 +9,8 @@
 //! - 出力はモノラルの 64-bit float。
 
 pub mod filter;
+pub mod group;
+mod lanes;
 pub mod noise;
 pub mod osc;
 pub mod wavetable;
