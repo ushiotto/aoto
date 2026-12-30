@@ -52,7 +52,7 @@ import type { TransportSettings } from "./TransportSettings";
 /**
  * 通ったリクエストへの答え。JSON では、[`ProjectView`] の項目と同じ階層に、ほかの項目が並ぶ。
  */
-export type Answer = { 
+export type WireAnswer = { 
 /**
  * アプリが開いているファイル。まだ保存していなければ null。
  * CLI は、書き出し先がこのファイルでないことを確かめるのに使う (`aoto --live render`)。

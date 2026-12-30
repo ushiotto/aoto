@@ -1046,7 +1046,7 @@ impl Request {
 /// 接続の最初に交わす 1 行。クライアントが先に [`Greeting::Hello`] を送り、サーバーが同じ形で答える。
 /// 版が合わないときのサーバーの答えは [`Greeting::Error`] ([`Failure::ProtocolMismatch`])。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireGreeting"))]
 #[serde(rename_all = "snake_case")]
 pub enum Greeting {
     Hello(Hello),
@@ -1055,7 +1055,7 @@ pub enum Greeting {
 
 /// 自分が話す版。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireHello"))]
 pub struct Hello {
     /// [`PROTOCOL_VERSION`]。
     pub protocol: u32,
@@ -1134,7 +1134,7 @@ impl Envelope {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireResponse"))]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
     /// (箱に入れてあるのは、断りの応答を大きくしないため。JSON の形には関わらない。)
@@ -1152,7 +1152,7 @@ impl Response {
 
 /// 通ったリクエストへの答え。JSON では、[`ProjectView`] の項目と同じ階層に、ほかの項目が並ぶ。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireAnswer"))]
 pub struct Answer {
     /// プロジェクトと、その revision、再生の状態。
     #[serde(flatten)]
@@ -1472,7 +1472,7 @@ pub struct Open {
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireFailure"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Failure {
     /// 1 行が長すぎる。サーバーは残りを読まずに接続を閉じる。

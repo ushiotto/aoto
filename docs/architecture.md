@@ -4101,8 +4101,8 @@ CLI の側も、アプリが別の版を名乗ったら依頼を送らない。�
 `bad_request` を返すので、CLI はそれを「アプリのほうが古い」と読んで、依頼を送らずに終わる。どの場合も、エラーの文がどちらが古いかを言う。
 
 **版は、渡る JSON の形の指紋** で、番号を上げる人はいない。`aoto-ipc/build.rs` が、生成してコミットしてある型
-(`apps/desktop/src/bindings`) のうち、挨拶・封筒・応答 (`Greeting`・`WireEnvelope`・`Response`) から届くものすべてと、
-手で書いた変換の見本 (`WIRE_SAMPLES.json`) から、ビルドのたびに作る。説明の書き直しでは変わらない。形を変えた 2 つのプルリクエストは
+(`apps/desktop/src/bindings`) のうち、挨拶・封筒・応答 (`WireGreeting`・`WireEnvelope`・`WireResponse`) から届くものすべてと、
+手で書いた変換の見本 (`WIRE_SAMPLES.ts`) から、ビルドのたびに作る。説明の書き直しでは変わらない。形を変えた 2 つのプルリクエストは
 別々の版になり、合わせるとまた別の版になるので、番号を取り合わない。型を生成し忘れれば `scripts/check.sh types` が落ちる。
 画面だけが受け取る型 (`View`、`ExternalChange`、`Refusal`) は、アプリと同じプロセスの中で渡るので、変えても版は変わらない
 (`aoto-ipc/tests/window.rs` が、生成した型のどれもがどちらかに分けてあることを確かめる)。

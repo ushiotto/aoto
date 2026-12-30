@@ -4,7 +4,7 @@ import type { InstanceId } from "./InstanceId";
 /**
  * 自分が話す版。
  */
-export type Hello = { 
+export type WireHello = { 
 /**
  * [`PROTOCOL_VERSION`]。
  */

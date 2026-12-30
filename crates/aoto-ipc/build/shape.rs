@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 /// ソケットを渡る 1 行の型。渡るものはどれも、ここから `import` をたどって届く。
-pub const ROOTS: [&str; 3] = ["Greeting", "WireEnvelope", "Response"];
+pub const ROOTS: [&str; 3] = ["WireGreeting", "WireEnvelope", "WireResponse"];
 
 /// 手で書いた変換 (`impl Serialize`、`into = "String"`) が作る JSON の見本。型には、形が表れない。
-pub const SAMPLES: &str = "WIRE_SAMPLES.json";
+pub const SAMPLES: &str = "WIRE_SAMPLES.ts";
 
 /// 指紋から作った版の、いちばん小さい数。手で 1 ずつ上げていたころの版 (105 まで) は、どれもこれより小さい:
 /// そのころの aoto は、指紋の版を「自分より新しい」と読む。
