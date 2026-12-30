@@ -5,3 +5,7 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
+
+# 1 つの関数の長さの上限 (空の行とコメントは数えない)。超えたら分ける。残してよいのは、データの表と、1 つの場合に 1 行の `match` だけで、
+# その場所に `#[expect(clippy::too_many_lines, reason = "...")]` を書く。
+too-many-lines-threshold = 150

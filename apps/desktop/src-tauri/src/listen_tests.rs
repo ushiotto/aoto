@@ -127,7 +127,7 @@ fn a_song_saved_with_monitoring_never_opens_the_microphone_by_itself() {
         studio.edit(Command::Undo);
         studio.edit(Command::Redo);
         studio.edit(Command::TransportStart);
-        studio.run(&Request::AudioRestart { expected: ANY });
+        studio.run(&Request::audio_restart());
         studio.set_input(InputChange {
             offset_frames: Some(3),
             ..InputChange::default()
@@ -523,7 +523,7 @@ fn giving_up_while_macos_asks_leaves_nothing_open() {
 #[test]
 fn reopening_the_output_goes_on_listening() {
     let mut studio = Studio::listening("reopened-listening", Monitor::In);
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     studio.heard(60);
     assert!(is_the_microphone(&studio.heard(5)));
     assert_eq!(studio.opened(), 2);
@@ -543,7 +543,7 @@ fn an_output_that_lingers_does_not_hold_what_is_heard() {
     let mut studio = Studio::listening("lingering-listening", Monitor::In);
     studio.mock.linger(true);
     studio.state.audio().wait_for_stop(Duration::ZERO);
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     // 前の流れが止まったと分かるまで、次の出力は開かない。
     studio.heard(20);
     assert_eq!(studio.monitoring().state, MonitorState::Idle);
@@ -554,7 +554,7 @@ fn an_output_that_lingers_does_not_hold_what_is_heard() {
     );
     studio.mock.pump_all(BLOCK);
     studio.mock.linger(false);
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     studio.mock.release();
     studio.heard(60);
     assert_eq!(studio.monitoring().state, MonitorState::On);

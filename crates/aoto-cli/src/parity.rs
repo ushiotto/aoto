@@ -173,6 +173,7 @@ fn placed(chain: Option<&ChainPlace>) -> Vec<String> {
 
 /// 依頼を、それを実行する CLI の引数にする。「それ以外」の腕を書かない:
 /// variant を足したら、CLI での書き方をここに足す (CLI に無ければ、`Action` にサブコマンドを足す)。
+#[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
 fn arguments(request: &Request) -> Vec<String> {
     let words = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
     let with = |expected: &Expected, gesture: &Option<String>, rest: Vec<String>| {
@@ -692,6 +693,7 @@ fn command_flags(command: &Command) -> Vec<String> {
 }
 
 /// コマンドを、サブコマンドと引数にする。引数の順は `crates/aoto-core/src/command.rs` の項目の順。
+#[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
 fn command_arguments(command: &Command) -> Vec<String> {
     let (name, values): (&str, Vec<String>) = match command {
         Command::TrackAdd { name } => ("track-add", vec![name.clone()]),
@@ -1729,6 +1731,7 @@ impl Side {
     }
 
     /// 依頼の中の場所 (名前) を、この側のフォルダの中の場所にする。
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     fn resolve(&self, request: &Request) -> Request {
         match request {
             Request::Open { path, expected } => Request::Open {
@@ -2199,6 +2202,10 @@ impl Rig {
 
     /// 依頼を 1 つ、3 通りに実行して比べる。返すのは、起動中のアプリで通ったかどうか。
     /// 依頼が「いまの文書」を前提にしていたら、それぞれの側の、いまの文書の名前にして実行する。
+    #[expect(
+        clippy::too_many_lines,
+        reason = "1 つの依頼を 2 つの側で比べる、続きの手順。parity.rs を分けるまで (#392)"
+    )]
     fn step(&mut self, request: &Request) -> Result<bool, TestCaseError> {
         let _alone =
             matches!(request, Request::AssetPurge { .. }).then(super::tests::without_children);
@@ -2565,83 +2572,30 @@ impl Rig {
 }
 
 /// 依頼の variant (CLI のサブコマンドの名前)。保存は、場所を言うかどうかで分ける。
-/// 名前は「それ以外」の腕がない `match` ([`command_arguments`]) から来るので、variant を足すと名前も増える。
+/// サブコマンドの名前は、分けるものと、名前の違うもの (`render`) のほかは、variant の名前そのもの。
 fn variant(request: &Request) -> String {
-    match request {
-        Request::Show => "show".to_owned(),
-        Request::Dispatch { command, .. } => command_arguments(command).remove(0),
-        Request::Batch { .. } => "batch".to_owned(),
-        Request::Touch { .. } => "touch".to_owned(),
-        Request::New { .. } => "new".to_owned(),
-        Request::Open { .. } => "open".to_owned(),
-        Request::Save { path: None, .. } => "save".to_owned(),
-        Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
-        Request::Recover { .. } => "recover".to_owned(),
+    let own = match request {
+        Request::Dispatch { command, .. } => return command_arguments(command).remove(0),
+        Request::Save { path: Some(_), .. } => "save <path>",
         Request::AssetImport {
             into: Some(ImportTarget::Sliced { .. }),
             ..
-        } => "sound-slice".to_owned(),
-        Request::AssetImport { .. } => "asset-import".to_owned(),
-        Request::AssetsImport { .. } => "assets-import".to_owned(),
-        Request::Bounce { .. } => "bounce".to_owned(),
-        Request::ClipSlice { .. } => "clip-slice".to_owned(),
-        Request::MidiRead { .. } => "midi-read".to_owned(),
-        Request::MidiExport { .. } => "midi-export".to_owned(),
-        Request::MidiImport { .. } => "midi-import".to_owned(),
-        Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
-        Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
-        Request::JobStatus { .. } => "job-status".to_owned(),
-        Request::JobCancel { .. } => "job-cancel".to_owned(),
-        Request::RecordStart { .. } => "record-start".to_owned(),
-        Request::RecordStop { .. } => "record-stop".to_owned(),
-        Request::SongRecordStart { .. } => "song-record-start".to_owned(),
-        Request::SongRecordStop { .. } => "song-record-stop".to_owned(),
-        Request::SongRecordCancel { .. } => "song-record-cancel".to_owned(),
-        Request::TakeStatus { .. } => "take-status".to_owned(),
-        Request::TakeList => "take-list".to_owned(),
-        Request::TakeRecover { .. } => "take-recover".to_owned(),
-        Request::TakeDiscard { .. } => "take-discard".to_owned(),
-        Request::PresetSave { .. } => "preset-save".to_owned(),
-        Request::PresetList => "preset-list".to_owned(),
-        Request::SoundFolders => "sound-folders".to_owned(),
-        Request::SoundFolderAdd { .. } => "sound-folder-add".to_owned(),
-        Request::SoundFolderRemove { .. } => "sound-folder-remove".to_owned(),
-        Request::SoundScan { .. } => "sound-scan".to_owned(),
-        Request::SoundSearch { .. } => "sound-search".to_owned(),
-        Request::SoundOutline { .. } => "sound-outline".to_owned(),
-        Request::Export { .. } => "render".to_owned(),
-        Request::PresetLoad { .. } => "preset-load".to_owned(),
-        Request::PresetRename { .. } => "preset-rename".to_owned(),
-        Request::PresetDelete { .. } => "preset-delete".to_owned(),
-        Request::LibrarySet { .. } => "library-set".to_owned(),
-        Request::AssetVerify => "asset-verify".to_owned(),
-        Request::AssetUnused => "asset-unused".to_owned(),
-        Request::SampleOutline { .. } => "sample-outline".to_owned(),
-        Request::ClipDetail { .. } => "clip-detail".to_owned(),
-        Request::LineDetail { .. } => "line-detail".to_owned(),
-        Request::AssetPurge { .. } => "asset-purge".to_owned(),
-        Request::AssetRestore { .. } => "asset-restore".to_owned(),
-        Request::AssetCollect { .. } => "asset-collect".to_owned(),
-        Request::RecoveryDiscard { .. } => "recovery-discard".to_owned(),
-        Request::Quit { discard: false, .. } => "quit".to_owned(),
-        Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
-        Request::AudioStatus => "audio-status".to_owned(),
-        Request::AudioDevices => "audio-devices".to_owned(),
-        Request::Meters => "meters".to_owned(),
-        Request::AudioSet { .. } => "audio-set".to_owned(),
-        Request::AudioRestart { .. } => "audio-restart".to_owned(),
-        Request::MidiStatus => "midi-status".to_owned(),
-        Request::MidiSet { .. } => "midi-set".to_owned(),
-        Request::MidiSend { .. } => "midi-send".to_owned(),
-        Request::MidiLearn { .. } => "midi-learn".to_owned(),
-        Request::PadPlay { .. } => "pad-play".to_owned(),
-        Request::ClipHear { .. } => "clip-hear".to_owned(),
-        Request::MonitorListen { .. } => "monitor-listen".to_owned(),
-        Request::SoundPlay { .. } => "sound-play".to_owned(),
-        Request::SoundStop => "sound-stop".to_owned(),
-        Request::MeterReset => "meter-reset".to_owned(),
-        Request::SoundPlaySet { .. } => "sound-play-set".to_owned(),
-    }
+        } => "sound-slice",
+        Request::AssetLocate { replace: true, .. } => "asset-locate --replace",
+        Request::Quit { discard: true, .. } => "quit --discard",
+        Request::Export { .. } => "render",
+        named => return kebab(named.name()),
+    };
+    own.to_owned()
+}
+
+/// `AssetImport` を `asset-import` にする。
+fn kebab(name: &str) -> String {
+    let split = |(at, letter): (usize, char)| {
+        let dash = (at > 0 && letter.is_uppercase()).then_some('-');
+        dash.into_iter().chain(letter.to_lowercase())
+    };
+    name.char_indices().flat_map(split).collect()
 }
 
 /// 表に書く「`name` にいまある版を、確かめたうえで置き換える」の印。実行するときに、それぞれの側が、
@@ -2670,6 +2624,10 @@ fn another_version() -> FileIdentity {
 
 /// 決まった依頼の並びと、それぞれが通るかどうか。どの variant も 1 度は通り、失敗する依頼も挟まる。
 /// 空のプロジェクトから始めて、トラック 1・シーン 1・そのクリップとノートを作りながら進む。
+#[expect(
+    clippy::too_many_lines,
+    reason = "前の行が作ったものを使う、続きの話。parity.rs を分けるまで (#392)"
+)]
 fn table() -> Vec<(Request, bool)> {
     fn last<T: ValueEnum>(values: &[T]) -> T {
         values.last().cloned().expect("a value")
@@ -5042,74 +5000,7 @@ fn new() -> Request {
 
 /// 同じ依頼に、前提を付ける。
 fn expecting(mut request: Request, expected: Expected) -> Request {
-    match &mut request {
-        Request::Show
-        | Request::JobStatus { .. }
-        | Request::JobCancel { .. }
-        | Request::AssetVerify
-        | Request::AssetUnused
-        | Request::SampleOutline { .. }
-        | Request::ClipDetail { .. }
-        | Request::LineDetail { .. }
-        | Request::AudioStatus
-        | Request::AudioDevices
-        | Request::Meters
-        | Request::AudioSet { .. }
-        | Request::AudioRestart { .. }
-        | Request::MidiStatus
-        | Request::MidiSet { .. }
-        | Request::TakeStatus { .. }
-        | Request::TakeList
-        | Request::MidiRead { .. }
-        | Request::MidiExport { .. }
-        | Request::PresetList
-        | Request::SoundFolders
-        | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. }
-        | Request::Export { .. }
-        | Request::SoundPlay { .. }
-        | Request::SoundStop
-        | Request::MeterReset
-        | Request::SoundPlaySet { .. }
-        | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
-        Request::Dispatch { expected: slot, .. }
-        | Request::Batch { expected: slot, .. }
-        | Request::Touch { expected: slot, .. }
-        | Request::MidiLearn { expected: slot, .. }
-        | Request::PadPlay { expected: slot, .. }
-        | Request::ClipHear { expected: slot, .. }
-        | Request::MonitorListen { expected: slot, .. }
-        | Request::New { expected: slot }
-        | Request::Open { expected: slot, .. }
-        | Request::Save { expected: slot, .. }
-        | Request::Recover { expected: slot, .. }
-        | Request::AssetImport { expected: slot, .. }
-        | Request::Bounce { expected: slot, .. }
-        | Request::ClipSlice { expected: slot, .. }
-        | Request::AssetsImport { expected: slot, .. }
-        | Request::MidiImport { expected: slot, .. }
-        | Request::AssetLocate { expected: slot, .. }
-        | Request::AssetPurge { expected: slot }
-        | Request::RecordStart { expected: slot, .. }
-        | Request::RecordStop { expected: slot, .. }
-        | Request::SongRecordStart { expected: slot }
-        | Request::SongRecordStop { expected: slot, .. }
-        | Request::SongRecordCancel { expected: slot, .. }
-        | Request::TakeRecover { expected: slot, .. }
-        | Request::TakeDiscard { expected: slot, .. }
-        | Request::PresetSave { expected: slot, .. }
-        | Request::PresetLoad { expected: slot, .. }
-        | Request::PresetRename { expected: slot, .. }
-        | Request::PresetDelete { expected: slot, .. }
-        | Request::LibrarySet { expected: slot, .. }
-        | Request::SoundFolderAdd { expected: slot, .. }
-        | Request::SoundFolderRemove { expected: slot, .. }
-        | Request::SoundScan { expected: slot, .. }
-        | Request::AssetRestore { expected: slot, .. }
-        | Request::AssetCollect { expected: slot, .. }
-        | Request::RecoveryDiscard { expected: slot, .. }
-        | Request::Quit { expected: slot, .. } => *slot = expected,
-    }
+    *request.expected_mut().expect("前提の付く依頼") = expected;
     request
 }
 
@@ -5257,7 +5148,7 @@ fn words(words: &[&str]) -> Vec<String> {
 /// 版の違うクライアントも、版を交わさないクライアント (版 3 までの CLI) も、アプリの何も変えられない。
 #[test]
 fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app() {
-    use aoto_ipc::{Failure, PROTOCOL_VERSION};
+    use aoto_ipc::{Failure, PROTOCOL_MADE, PROTOCOL_VERSION};
     let workspace = Workspace::new();
     let (live, file) = live_app_with_a_saved_project(&workspace);
     let before = (state(&live), std::fs::read(&file).expect("read"));
@@ -5270,12 +5161,7 @@ fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app
         r#"{"op":"save","path":null}"#.to_owned(),
         format!(r#"{{"id":"a","request":{{"op":"save","path":{file:?}}}}}"#),
     ];
-    let hellos = [
-        None,
-        Some(PROTOCOL_VERSION - 1),
-        Some(PROTOCOL_VERSION + 1),
-        Some(1),
-    ];
+    let hellos = [None, Some(105), Some(PROTOCOL_VERSION ^ 1), Some(1)];
     for request in &requests {
         for hello in hellos {
             let stream = UnixStream::connect(&live.socket).expect("connect");
@@ -5294,6 +5180,8 @@ fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app
                 Response::Error(Failure::ProtocolMismatch {
                     server: PROTOCOL_VERSION,
                     client: hello,
+                    server_made: PROTOCOL_MADE,
+                    client_made: None,
                 }),
                 "{hello:?} {request}"
             );
@@ -5339,34 +5227,83 @@ fn against_an_app_that_greets(
 #[test]
 fn the_cli_sends_nothing_to_an_app_of_another_version_and_says_which_side_is_older() {
     use aoto_ipc::PROTOCOL_VERSION as OURS;
-    let refused = |server: u32| {
-        format!(r#"{{"error":{{"kind":"protocol_mismatch","server":{server},"client":{OURS}}}}}"#)
+    // 相手は、別の形を話すビルド: 日時の新しいもの・古いもの・分からないもの。
+    let other = OURS ^ 1;
+    let refused = |server: u32, made: &str| {
+        format!(
+            r#"{{"error":{{"kind":"protocol_mismatch","server":{server},"client":{OURS}{made}}}}}"#
+        )
     };
+    let app_is_newer = "the aoto command line is older than the app";
+    let app_is_older = "the app is older than the aoto command line";
     let cases = [
-        // 新しいアプリ: CLI のほうが古い。
-        (refused(OURS + 1), "the aoto command line is older than the app"),
-        // 古いアプリ (版を交わすが、版が違う): アプリのほうが古い。
-        (refused(OURS - 1), "the app is older than the aoto command line"),
-        (format!(r#"{{"hello":{{"protocol":{}}}}}"#, OURS + 1), "the aoto command line is older than the app"),
+        (refused(other, r#","server_made":2,"client_made":1"#), app_is_newer),
+        (refused(other, r#","server_made":1,"client_made":2"#), app_is_older),
+        (refused(other, ""), "which one is older cannot be told"),
+        // 手で番号を上げていたころのアプリ (日時を言わない)。
+        (refused(105, ""), app_is_older),
+        (r#"{"hello":{"protocol":105}}"#.to_owned(), app_is_older),
         // 版を交わさないアプリ (版 3 まで) は、版の 1 行を依頼として読もうとして、こう答える。
         (
             r#"{"error":{"kind":"bad_request","message":"missing field `op` at line 1 column 24"}}"#.to_owned(),
             "it is older than this aoto command line",
         ),
     ];
+    let ours = aoto_ipc::protocol_name(OURS);
     for (greeting, older) in cases {
         for arguments in [&["tempo-set", "61"][..], &["new"], &["show"]] {
             let (result, sent) = against_an_app_that_greets(&greeting, arguments);
             let error = result.expect_err("版が合わないのに通った");
             assert!(error.contains(older), "{greeting}: {error}");
             assert!(
-                error.contains(&format!("IPC protocol {OURS}"))
-                    || error.contains(&format!("speaks {OURS}")),
+                error.contains(&format!("IPC protocol {ours}"))
+                    || error.contains(&format!("speaks {ours}")),
                 "{greeting}: {error}"
             );
             assert_eq!(sent, "", "{greeting}: 依頼を送った");
         }
     }
+}
+
+/// 自分の版の場所に誰もいなくても、同じフォルダで別の版のアプリが動いていれば、その全部と、どちらが古いかを言う。
+/// そのアプリには、版を名乗るだけで、依頼は送らない。
+#[test]
+fn the_cli_names_every_app_of_another_version_and_sends_it_no_request() {
+    use aoto_ipc::{default_socket_name, PROTOCOL_VERSION as OURS};
+    let workspace = Workspace::new();
+    let others = [(105, ""), (OURS ^ 1, r#","server_made":1,"client_made":2"#)];
+    let listeners = others.map(|(version, _)| {
+        UnixListener::bind(workspace.dir.join(default_socket_name(version))).expect("bind")
+    });
+    let own = workspace.dir.join(default_socket_name(OURS));
+    std::thread::scope(|scope| {
+        let apps: Vec<_> = others.iter().zip(&listeners).map(|((version, made), listener)| {
+            scope.spawn(move || {
+                let (stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("hello");
+                writeln!(&stream, r#"{{"error":{{"kind":"protocol_mismatch","server":{version},"client":{OURS}{made}}}}}"#)
+                    .expect("write");
+                line.clear();
+                reader.read_line(&mut line).expect("the end");
+                line
+            })
+        }).collect();
+        let error = run_with(&cli(&["--live"], &words(&["new"])), &own)
+            .expect_err("no app of this version")
+            .to_string();
+        for app in apps {
+            assert_eq!(app.join().expect("app"), "", "依頼を送った");
+        }
+        for (version, _) in others {
+            assert!(error.contains(&default_socket_name(version)), "{error}");
+        }
+        let older = error
+            .matches("the app is older than the aoto command line")
+            .count();
+        assert_eq!(older, 2, "{error}");
+    });
 }
 
 /// 手放すと、`socket` で接続を待っているスレッドに、やめるよう知らせる。
