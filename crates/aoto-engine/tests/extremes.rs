@@ -70,7 +70,7 @@ impl Turn {
         let Some(device) = own.get(self.device % own.len().max(1)) else {
             return;
         };
-        set(session, &host, *device, &[(self.param, self.value.clone())]);
+        set(session, &host, *device, &[(self.param, self.value)]);
     }
 }
 
@@ -94,7 +94,7 @@ fn effects() -> impl Strategy<Value = Vec<Effect>> {
 fn add(session: &mut Session, track: &HostRef, effects: &[Effect], after: usize) {
     for ((kind, values), position) in effects.iter().zip(after + 1..) {
         let insert = Command::DeviceInsert {
-            track: track.clone(),
+            track: *track,
             position,
             kind: *kind,
             chain: None,
@@ -108,10 +108,10 @@ fn add(session: &mut Session, track: &HostRef, effects: &[Effect], after: usize)
 fn set(session: &mut Session, track: &HostRef, device: usize, values: &[(ParamId, ParamValue)]) {
     for (param, value) in values {
         let _ = session.dispatch(&Command::DeviceSetParam {
-            track: track.clone(),
+            track: *track,
             device: device.into(),
             param: *param,
-            value: value.clone(),
+            value: *value,
         });
     }
 }
@@ -132,14 +132,14 @@ proptest! {
         pitches in prop::collection::vec(0_u8..=127, 1..5),
     ) {
         let notes: Vec<NoteSpec> = pitches.iter().map(|pitch| (*pitch, 0.0, 0.05, 127)).collect();
-        let wave = |step: usize| (0..600).map(|n| if n / step % 2 == 0 { loudness } else { -loudness }).collect();
+        let wave = |step: usize| (0..600).map(|n| if (n / step).is_multiple_of(2) { loudness } else { -loudness }).collect();
         let mut studio = Studio::playing(sound(SR, &[wave(1), wave(37)]), 0.1, &notes);
         if !sampled {
             studio.set(ParamId::Instrument, aoto_core::Instrument::Saw);
         }
         // 新しいトラックに、はじめからあるデバイス。鳴らす音源は、上で決めた。
         for (values, position) in own.iter().zip(1usize..) {
-            let values: Vec<_> = values.iter().filter(|(param, _)| *param != ParamId::Instrument).cloned().collect();
+            let values: Vec<_> = values.iter().filter(|(param, _)| *param != ParamId::Instrument).copied().collect();
             set(&mut studio.session, &1.into(), position, &values);
         }
         let last = own.len();

@@ -475,8 +475,7 @@ impl Seat<'_> {
         chain.process(around, sounding);
         let mut lived = fed;
         if !steady {
-            let around = Around { at: fed, ..around };
-            lived += chain.ring(around, desk.tail, silent);
+            lived += chain.ring(around.later(fed), desk.tail, silent);
         }
         // チェーンが鳴り終わったあとも、遅らせている音が出きるまでは流す。
         let (flow, draining) = chain.route.extent(lived, len);

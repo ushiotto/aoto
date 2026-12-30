@@ -1106,6 +1106,7 @@ fn racks(
 mod again;
 #[cfg(test)]
 mod exit;
+#[cfg(test)]
 mod loops;
 
 #[cfg(test)]

@@ -219,7 +219,7 @@ pub(crate) struct Around<'a> {
 
 impl Around<'_> {
     /// `frames` フレームあとから。
-    const fn later(self, frames: usize) -> Self {
+    pub(crate) const fn later(self, frames: usize) -> Self {
         Self {
             at: self.at + frames,
             ..self

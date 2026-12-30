@@ -25,7 +25,7 @@ impl Broken {
         let whole = buf.as_flattened().iter();
         let sound = whole.fold(true, |sound, x| sound & x.is_finite());
         if !sound {
-            self.silence(buf, |x| x.is_finite());
+            self.silence(buf, f64::is_finite);
         }
         !sound
     }
@@ -34,7 +34,7 @@ impl Broken {
     pub(crate) fn cleanse_output(&self, out: &mut [[f32; 2]]) {
         let whole = out.as_flattened().iter();
         if !whole.fold(true, |sound, x| sound & x.is_finite()) {
-            self.silence(out, |x| x.is_finite());
+            self.silence(out, f32::is_finite);
         }
     }
 

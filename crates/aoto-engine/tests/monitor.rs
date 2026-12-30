@@ -308,6 +308,10 @@ fn what_is_heard_goes_through_groups_sends_and_solo_but_never_into_an_export() {
     assert!(is_silent(&out));
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "入力の音は 32-bit float で届く"
+)]
 /// `hz` のサイン波を、`input` Hz の入力から `output` Hz の出力へ聞かせたときの大きさ (dB)。出力で表せない高さなら、折り返した音の。
 fn converted(hz: f64, input: u32, output: u32) -> f64 {
     let (mut feed, mut ear, _) = monitor(Shape {
@@ -320,12 +324,9 @@ fn converted(hz: f64, input: u32, output: u32) -> f64 {
     let (mut sent, mut out) = (0_u32, Vec::new());
     // 10 ms ずつ、2 秒。
     for _ in 0..200 {
-        let block: Vec<f32> = (sent..sent + input / 100)
-            .map(|n| {
-                (std::f64::consts::TAU * (hz * f64::from(n) / f64::from(input)).fract()).sin()
-                    as f32
-            })
-            .collect();
+        let turn = |n: u32| (hz * f64::from(n) / f64::from(input)).fract() as f32;
+        let block = (sent..sent + input / 100).map(|n| (std::f32::consts::TAU * turn(n)).sin());
+        let block: Vec<f32> = block.collect();
         sent += input / 100;
         feed.fill(&block, 0);
         let mut heard = vec![[0.0; 2]; output as usize / 100];
