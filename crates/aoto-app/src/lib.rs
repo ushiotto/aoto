@@ -2934,13 +2934,13 @@ impl App {
                 let status = AudioAsk::Midi(MidiAsk::Status);
                 ask(&mut *self.sound, status, &self.document)?;
             }
-            Request::MidiSet { inputs, expected } => {
-                without_precondition(expected)?;
+            Request::MidiSet { inputs, refused } => {
+                without_precondition(refused)?;
                 let set = AudioAsk::Midi(MidiAsk::Set(inputs));
                 ask(&mut *self.sound, set, &self.document)?;
             }
-            Request::MidiSend { bytes, expected } => {
-                without_precondition(expected)?;
+            Request::MidiSend { bytes, refused } => {
+                without_precondition(refused)?;
                 let messages = aoto_ipc::midi_messages(bytes)?;
                 let send = AudioAsk::Midi(MidiAsk::Send(&messages));
                 ask(&mut *self.sound, send, &self.document)?;
@@ -2961,12 +2961,12 @@ impl App {
                 });
                 ask(&mut *self.sound, learn, &self.document)?;
             }
-            Request::AudioSet { change, expected } => {
-                without_precondition(expected)?;
+            Request::AudioSet { change, refused } => {
+                without_precondition(refused)?;
                 ask(&mut *self.sound, AudioAsk::Set(change), &self.document)?;
             }
-            Request::AudioRestart { expected } => {
-                without_precondition(expected)?;
+            Request::AudioRestart { refused } => {
+                without_precondition(refused)?;
                 ask(&mut *self.sound, AudioAsk::Restart, &self.document)?;
             }
             Request::MonitorListen {

@@ -172,15 +172,75 @@ impl PadPlayDefaults {
     }
 }
 
-/// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
+/// [`Request`] を 1 度だけ書き、依頼のどれにも同じ答え方をするもの (名前、文書の前提) を、そこから作る。
 ///
-/// 状態を変える操作を足すときは、プロジェクトの中身か再生なら [`Command`] に、
-/// 文書そのもの (どのファイルか、保存) や設定なら、ここに variant を足す。
-/// 足した variant は [`Request::class`] で分類を選ぶまでコンパイルできない。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum Request {
+/// 文書の前提は、`expected` という名前の項目。前提を断るだけの依頼は、別の名前 (`refused`) にする。
+macro_rules! requests {
+    ($(
+        $(#[$about:meta])*
+        $variant:ident $({
+            $( $(#[$own:meta])* $field:ident: $type:ty ),* $(,)?
+        })?
+    ),* $(,)?) => {
+        /// アプリに頼めることのすべて。画面も CLI も、これを `aoto_app::App::execute` に渡す。
+        ///
+        /// 状態を変える操作を足すときは、プロジェクトの中身か再生なら [`Command`] に、
+        /// 文書そのもの (どのファイルか、保存) や設定なら、ここに variant を足す。
+        /// 足した variant は [`Request::class`] で分類を選ぶまでコンパイルできない。
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        pub enum Request {
+            $(
+                $(#[$about])*
+                $variant $({ $( $(#[$own])* $field: $type, )* })?,
+            )*
+        }
+
+        impl Request {
+            /// すべての依頼の、variant の名前。
+            pub const NAMES: &'static [&'static str] = &[$(stringify!($variant)),*];
+
+            /// variant の名前 ([`Request::NAMES`] の 1 つ)。
+            #[must_use]
+            pub const fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$variant $({ $($field: _),* })? => stringify!($variant),)*
+                }
+            }
+
+            /// 文書の前提。付けられない依頼 (読むだけか、文書によらない) なら `None`。
+            #[must_use]
+            pub const fn expected(&self) -> Option<&Expected> {
+                match self {
+                    $(Self::$variant $({ $($field),* })? => premise!($($($field = $field)*)?),)*
+                }
+            }
+
+            /// 文書の前提を書き換える。付けられない依頼なら `None`。
+            pub const fn expected_mut(&mut self) -> Option<&mut Expected> {
+                match self {
+                    $(Self::$variant $({ $($field),* })? => premise!($($($field = $field)*)?),)*
+                }
+            }
+        }
+    };
+}
+
+/// 項目の並び (`名前 = 変数`) のうち、名前が `expected` のもの。
+macro_rules! premise {
+    () => { None };
+    (expected = $own:ident $($name:ident = $other:ident)*) => {{
+        $(let _ = $other;)*
+        Some($own)
+    }};
+    ($name:ident = $other:ident $($rest:tt)*) => {{
+        let _ = $other;
+        premise!($($rest)*)
+    }};
+}
+
+requests! {
     /// 現在のプロジェクトを返す (状態は変えない)
     Show,
     /// コマンドを実行し、変更後のプロジェクトを返す。
@@ -418,37 +478,37 @@ pub enum Request {
     /// 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る (動いていた流れは、動いたまま)。
     /// アプリの設定で、プロジェクトにも Undo の履歴にも入らない。
     ///
-    /// 文書の外の設定なので、文書の前提は付けられない: `expected` に何か書いてあれば、断る
+    /// 文書の外の設定なので、文書の前提は付けられない: 何か書いてあれば (`refused`)、断る
     /// ([`AudioRefusalReason::Precondition`]。読み飛ばさない)。
     AudioSet {
         #[serde(flatten)]
         change: AudioChange,
         #[serde(flatten)]
         #[cfg_attr(feature = "ts", ts(skip))]
-        expected: Expected,
+        refused: Expected,
     },
-    /// 音声の流れを、いまの設定で開き直す。`expected` は、`audio_set` と同じ (書いてあれば、断る)。
+    /// 音声の流れを、いまの設定で開き直す。前提は、`audio_set` と同じ (書いてあれば、断る)。
     AudioRestart {
         #[serde(flatten)]
         #[cfg_attr(feature = "ts", ts(skip))]
-        expected: Expected,
+        refused: Expected,
     },
     /// MIDI の入力の状態を返す (つながっている入力、使っているか、届いたメッセージの数)。何も変えない。
     MidiStatus,
-    /// 使う MIDI の入力を選ぶ。アプリの設定で、プロジェクトにも Undo の履歴にも入らない。`expected` は、`audio_set` と同じ。
+    /// 使う MIDI の入力を選ぶ。アプリの設定で、プロジェクトにも Undo の履歴にも入らない。前提は、`audio_set` と同じ。
     MidiSet {
         inputs: MidiInputs,
         #[serde(flatten)]
         #[cfg_attr(feature = "ts", ts(skip))]
-        expected: Expected,
+        refused: Expected,
     },
     /// MIDI のバイト列を、入力の機器から届いたのと同じ道で流す (`90 3C 64` を並べた数)。録音の対象にしたトラックが、
-    /// **実際に音を出す**。文書も設定も変えない。1 つでも読めないところがあれば、何も流さずに断る。`expected` は、`audio_set` と同じ。
+    /// **実際に音を出す**。文書も設定も変えない。1 つでも読めないところがあれば、何も流さずに断る。前提は、`audio_set` と同じ。
     MidiSend {
         bytes: Vec<u8>,
         #[serde(flatten)]
         #[cfg_attr(feature = "ts", ts(skip))]
-        expected: Expected,
+        refused: Expected,
     },
     /// 次に動いたつまみ・パッドを、`target` に割り当てる (`mapping_add` として実行される)。`null` なら、待つのをやめる。
     /// 待っていることは [`MidiStatus::learning`] に出る。文書は、割り当てが足されるときに変わる。`only` があれば、その番号
@@ -847,7 +907,7 @@ impl Request {
     pub const fn audio_set(change: AudioChange) -> Self {
         Self::AudioSet {
             change,
-            expected: Expected::NOTHING,
+            refused: Expected::NOTHING,
         }
     }
 
@@ -855,7 +915,7 @@ impl Request {
     #[must_use]
     pub const fn audio_restart() -> Self {
         Self::AudioRestart {
-            expected: Expected::NOTHING,
+            refused: Expected::NOTHING,
         }
     }
 
@@ -864,7 +924,7 @@ impl Request {
     pub const fn midi_set(inputs: MidiInputs) -> Self {
         Self::MidiSet {
             inputs,
-            expected: Expected::NOTHING,
+            refused: Expected::NOTHING,
         }
     }
 
@@ -873,7 +933,7 @@ impl Request {
     pub const fn midi_send(bytes: Vec<u8>) -> Self {
         Self::MidiSend {
             bytes,
-            expected: Expected::NOTHING,
+            refused: Expected::NOTHING,
         }
     }
 

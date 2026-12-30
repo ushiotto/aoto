@@ -2565,83 +2565,30 @@ impl Rig {
 }
 
 /// 依頼の variant (CLI のサブコマンドの名前)。保存は、場所を言うかどうかで分ける。
-/// 名前は「それ以外」の腕がない `match` ([`command_arguments`]) から来るので、variant を足すと名前も増える。
+/// サブコマンドの名前は、分けるものと、名前の違うもの (`render`) のほかは、variant の名前そのもの。
 fn variant(request: &Request) -> String {
-    match request {
-        Request::Show => "show".to_owned(),
-        Request::Dispatch { command, .. } => command_arguments(command).remove(0),
-        Request::Batch { .. } => "batch".to_owned(),
-        Request::Touch { .. } => "touch".to_owned(),
-        Request::New { .. } => "new".to_owned(),
-        Request::Open { .. } => "open".to_owned(),
-        Request::Save { path: None, .. } => "save".to_owned(),
-        Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
-        Request::Recover { .. } => "recover".to_owned(),
+    let own = match request {
+        Request::Dispatch { command, .. } => return command_arguments(command).remove(0),
+        Request::Save { path: Some(_), .. } => "save <path>",
         Request::AssetImport {
             into: Some(ImportTarget::Sliced { .. }),
             ..
-        } => "sound-slice".to_owned(),
-        Request::AssetImport { .. } => "asset-import".to_owned(),
-        Request::AssetsImport { .. } => "assets-import".to_owned(),
-        Request::Bounce { .. } => "bounce".to_owned(),
-        Request::ClipSlice { .. } => "clip-slice".to_owned(),
-        Request::MidiRead { .. } => "midi-read".to_owned(),
-        Request::MidiExport { .. } => "midi-export".to_owned(),
-        Request::MidiImport { .. } => "midi-import".to_owned(),
-        Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
-        Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
-        Request::JobStatus { .. } => "job-status".to_owned(),
-        Request::JobCancel { .. } => "job-cancel".to_owned(),
-        Request::RecordStart { .. } => "record-start".to_owned(),
-        Request::RecordStop { .. } => "record-stop".to_owned(),
-        Request::SongRecordStart { .. } => "song-record-start".to_owned(),
-        Request::SongRecordStop { .. } => "song-record-stop".to_owned(),
-        Request::SongRecordCancel { .. } => "song-record-cancel".to_owned(),
-        Request::TakeStatus { .. } => "take-status".to_owned(),
-        Request::TakeList => "take-list".to_owned(),
-        Request::TakeRecover { .. } => "take-recover".to_owned(),
-        Request::TakeDiscard { .. } => "take-discard".to_owned(),
-        Request::PresetSave { .. } => "preset-save".to_owned(),
-        Request::PresetList => "preset-list".to_owned(),
-        Request::SoundFolders => "sound-folders".to_owned(),
-        Request::SoundFolderAdd { .. } => "sound-folder-add".to_owned(),
-        Request::SoundFolderRemove { .. } => "sound-folder-remove".to_owned(),
-        Request::SoundScan { .. } => "sound-scan".to_owned(),
-        Request::SoundSearch { .. } => "sound-search".to_owned(),
-        Request::SoundOutline { .. } => "sound-outline".to_owned(),
-        Request::Export { .. } => "render".to_owned(),
-        Request::PresetLoad { .. } => "preset-load".to_owned(),
-        Request::PresetRename { .. } => "preset-rename".to_owned(),
-        Request::PresetDelete { .. } => "preset-delete".to_owned(),
-        Request::LibrarySet { .. } => "library-set".to_owned(),
-        Request::AssetVerify => "asset-verify".to_owned(),
-        Request::AssetUnused => "asset-unused".to_owned(),
-        Request::SampleOutline { .. } => "sample-outline".to_owned(),
-        Request::ClipDetail { .. } => "clip-detail".to_owned(),
-        Request::LineDetail { .. } => "line-detail".to_owned(),
-        Request::AssetPurge { .. } => "asset-purge".to_owned(),
-        Request::AssetRestore { .. } => "asset-restore".to_owned(),
-        Request::AssetCollect { .. } => "asset-collect".to_owned(),
-        Request::RecoveryDiscard { .. } => "recovery-discard".to_owned(),
-        Request::Quit { discard: false, .. } => "quit".to_owned(),
-        Request::Quit { discard: true, .. } => "quit --discard".to_owned(),
-        Request::AudioStatus => "audio-status".to_owned(),
-        Request::AudioDevices => "audio-devices".to_owned(),
-        Request::Meters => "meters".to_owned(),
-        Request::AudioSet { .. } => "audio-set".to_owned(),
-        Request::AudioRestart { .. } => "audio-restart".to_owned(),
-        Request::MidiStatus => "midi-status".to_owned(),
-        Request::MidiSet { .. } => "midi-set".to_owned(),
-        Request::MidiSend { .. } => "midi-send".to_owned(),
-        Request::MidiLearn { .. } => "midi-learn".to_owned(),
-        Request::PadPlay { .. } => "pad-play".to_owned(),
-        Request::ClipHear { .. } => "clip-hear".to_owned(),
-        Request::MonitorListen { .. } => "monitor-listen".to_owned(),
-        Request::SoundPlay { .. } => "sound-play".to_owned(),
-        Request::SoundStop => "sound-stop".to_owned(),
-        Request::MeterReset => "meter-reset".to_owned(),
-        Request::SoundPlaySet { .. } => "sound-play-set".to_owned(),
-    }
+        } => "sound-slice",
+        Request::AssetLocate { replace: true, .. } => "asset-locate --replace",
+        Request::Quit { discard: true, .. } => "quit --discard",
+        Request::Export { .. } => "render",
+        named => return kebab(named.name()),
+    };
+    own.to_owned()
+}
+
+/// `AssetImport` を `asset-import` にする。
+fn kebab(name: &str) -> String {
+    let split = |(at, letter): (usize, char)| {
+        let dash = (at > 0 && letter.is_uppercase()).then_some('-');
+        dash.into_iter().chain(letter.to_lowercase())
+    };
+    name.char_indices().flat_map(split).collect()
 }
 
 /// 表に書く「`name` にいまある版を、確かめたうえで置き換える」の印。実行するときに、それぞれの側が、
@@ -5042,74 +4989,7 @@ fn new() -> Request {
 
 /// 同じ依頼に、前提を付ける。
 fn expecting(mut request: Request, expected: Expected) -> Request {
-    match &mut request {
-        Request::Show
-        | Request::JobStatus { .. }
-        | Request::JobCancel { .. }
-        | Request::AssetVerify
-        | Request::AssetUnused
-        | Request::SampleOutline { .. }
-        | Request::ClipDetail { .. }
-        | Request::LineDetail { .. }
-        | Request::AudioStatus
-        | Request::AudioDevices
-        | Request::Meters
-        | Request::AudioSet { .. }
-        | Request::AudioRestart { .. }
-        | Request::MidiStatus
-        | Request::MidiSet { .. }
-        | Request::TakeStatus { .. }
-        | Request::TakeList
-        | Request::MidiRead { .. }
-        | Request::MidiExport { .. }
-        | Request::PresetList
-        | Request::SoundFolders
-        | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. }
-        | Request::Export { .. }
-        | Request::SoundPlay { .. }
-        | Request::SoundStop
-        | Request::MeterReset
-        | Request::SoundPlaySet { .. }
-        | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
-        Request::Dispatch { expected: slot, .. }
-        | Request::Batch { expected: slot, .. }
-        | Request::Touch { expected: slot, .. }
-        | Request::MidiLearn { expected: slot, .. }
-        | Request::PadPlay { expected: slot, .. }
-        | Request::ClipHear { expected: slot, .. }
-        | Request::MonitorListen { expected: slot, .. }
-        | Request::New { expected: slot }
-        | Request::Open { expected: slot, .. }
-        | Request::Save { expected: slot, .. }
-        | Request::Recover { expected: slot, .. }
-        | Request::AssetImport { expected: slot, .. }
-        | Request::Bounce { expected: slot, .. }
-        | Request::ClipSlice { expected: slot, .. }
-        | Request::AssetsImport { expected: slot, .. }
-        | Request::MidiImport { expected: slot, .. }
-        | Request::AssetLocate { expected: slot, .. }
-        | Request::AssetPurge { expected: slot }
-        | Request::RecordStart { expected: slot, .. }
-        | Request::RecordStop { expected: slot, .. }
-        | Request::SongRecordStart { expected: slot }
-        | Request::SongRecordStop { expected: slot, .. }
-        | Request::SongRecordCancel { expected: slot, .. }
-        | Request::TakeRecover { expected: slot, .. }
-        | Request::TakeDiscard { expected: slot, .. }
-        | Request::PresetSave { expected: slot, .. }
-        | Request::PresetLoad { expected: slot, .. }
-        | Request::PresetRename { expected: slot, .. }
-        | Request::PresetDelete { expected: slot, .. }
-        | Request::LibrarySet { expected: slot, .. }
-        | Request::SoundFolderAdd { expected: slot, .. }
-        | Request::SoundFolderRemove { expected: slot, .. }
-        | Request::SoundScan { expected: slot, .. }
-        | Request::AssetRestore { expected: slot, .. }
-        | Request::AssetCollect { expected: slot, .. }
-        | Request::RecoveryDiscard { expected: slot, .. }
-        | Request::Quit { expected: slot, .. } => *slot = expected,
-    }
+    *request.expected_mut().expect("前提の付く依頼") = expected;
     request
 }
 

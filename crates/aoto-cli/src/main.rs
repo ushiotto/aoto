@@ -1371,20 +1371,6 @@ fn slice_by(grid: Option<f64>, at: &[u64]) -> SliceBy {
 }
 
 impl FileAction {
-    /// 前提の付けようがない: 読むだけか、文書によらない。
-    fn reads(&self) -> bool {
-        matches!(
-            self,
-            Self::AssetVerify
-                | Self::AssetUnused
-                | Self::SampleOutline { .. }
-                | Self::ClipDetail { .. }
-                | Self::LineDetail { .. }
-                | Self::JobStatus { .. }
-                | Self::JobCancel { .. }
-        )
-    }
-
     fn request(&self, expected: Expected) -> Request {
         match self {
             Self::AssetImport {
@@ -1515,25 +1501,6 @@ impl FileAction {
 }
 
 impl AudioAction {
-    /// 前提の付けようがない: 読むだけか、文書によらない。
-    fn reads(&self) -> bool {
-        matches!(
-            self,
-            Self::AudioStatus
-                | Self::AudioDevices
-                | Self::Meters
-                | Self::MeterReset
-                | Self::AudioSet { .. }
-                | Self::AudioRestart
-                | Self::MidiStatus
-                | Self::MidiSet { .. }
-                | Self::MidiSend { .. }
-                | Self::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
-                | Self::Preset(PresetAction::PresetList)
-                | Self::Sound(SoundAction::Folders | SoundAction::Search { .. })
-        )
-    }
-
     fn request(&self, expected: Expected) -> Result<Request, CliError> {
         Ok(match self {
             Self::AudioStatus => Request::AudioStatus,
@@ -1622,18 +1589,6 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         document: cli.expected_document,
         revision: cli.expected_revision,
     };
-    let reads = match &cli.action {
-        Action::Show
-        | Action::Render { .. }
-        | Action::MidiRead { .. }
-        | Action::MidiExport { .. } => true,
-        Action::File(action) => action.reads(),
-        Action::Audio(action) => action.reads(),
-        _ => false,
-    };
-    if expected != Expected::NOTHING && reads {
-        return Err(CliError::NothingToExpect);
-    }
     let edits = matches!(
         cli.action,
         Action::Command(_) | Action::Batch { .. } | Action::Touch { .. }
@@ -1642,7 +1597,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         return Err(CliError::NothingToGesture);
     }
     let gesture = cli.gesture.clone();
-    Ok(match &cli.action {
+    let request = match &cli.action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
             expected,
@@ -1790,7 +1745,11 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         }
         Action::File(action) => action.request(expected),
         Action::Audio(action) => action.request(expected)?,
-    })
+    };
+    if expected != Expected::NOTHING && request.expected().is_none() {
+        return Err(CliError::NothingToExpect);
+    }
+    Ok(request)
 }
 
 /// 秒。`nan` と `inf` は、起動中のアプリへ送ると「条件なし」になってしまう (JSON に書けない) ので、ここで断る。
@@ -2480,6 +2439,9 @@ mod tests {
             ("render a.wav --song", true),
             ("midi-export a.mid --song", true),
             ("show", true),
+            ("sound-play a.wav", true),
+            ("sound-stop", true),
+            ("audio-restart", true),
             ("midi-import a.mid 1 1 --from 1", false),
         ] {
             let words = ["aoto", "--expected-revision", "5"].into_iter();
