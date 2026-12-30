@@ -28,6 +28,7 @@ mod mixer;
 mod note_devices;
 mod notes;
 mod overrides;
+mod pad_plan;
 mod pads;
 mod parameters;
 mod performed;
@@ -104,6 +105,7 @@ pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, 
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use notes::{NewNote, NotesRef, QuantizeGrid};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
+pub use pad_plan::{check_pad_plans, PadPlan};
 pub use pads::{check_pads, Pad, PadCount, PadError, MAX_PADS_PER_TRACK, MAX_PAD_NAME_BYTES};
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, PadUse, ParamDescriptor, ParamError, ParamId,

@@ -567,6 +567,7 @@ fn presets() -> PresetReport {
             kind: Some(aoto_ipc::PresetKind::Device),
             devices: vec![aoto_core::DeviceKind::Gain],
             racks: 1,
+            pads: 1,
             sound: Some(String::new()),
             sound_checked: Some(SoundDepth::Length),
             problem: Some(String::new()),
@@ -580,11 +581,11 @@ fn presets() -> PresetReport {
         omitted: 1,
         done: Some(PresetDone::Deleted {
             name: String::new(),
-            left_sound: Some(LeftSound {
+            left_sounds: vec![LeftSound {
                 file: String::new(),
                 bytes: 0,
                 state: SoundUse::Unknown,
-            }),
+            }],
         }),
     }
 }

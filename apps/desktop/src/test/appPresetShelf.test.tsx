@@ -159,8 +159,8 @@ test.each([
 ] as const)("a sound that a deletion left in the library is said (%s)", async (state, words) => {
   await openLibrary();
   await openChainPresets();
-  const left_sound = { file: "ab.wav", bytes: 2048, state };
-  answering({ presets: { folder: "/x", done: { did: "deleted", name: "Warm", left_sound } } });
+  const left_sounds = [{ file: "ab.wav", bytes: 2048, state }];
+  answering({ presets: { folder: "/x", done: { did: "deleted", name: "Warm", left_sounds } } });
   await click("Warm を消す");
   await click("消す");
   const said = panel().getByRole("status").textContent;

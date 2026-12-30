@@ -232,6 +232,7 @@ fn the_largest_macros_stay_well_under_the_limit_of_the_file() {
         settings: filter,
         sound: None,
         key_left_out: false,
+        pads: Vec::new(),
     };
     let linear = |param: &&ParamId| param.descriptor().automation == aoto_core::Automation::Linear;
     let mut params: Vec<ParamId> = DeviceKind::Eq

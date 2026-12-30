@@ -271,9 +271,6 @@ pub enum Error {
     /// 終える依頼が通ったあとに、何かを変える依頼か、もう 1 度の終了が届いた。何も変えていない。
     #[error("the app is quitting, so nothing was changed: start it again, then repeat this")]
     Quitting,
-    /// ドラムの音源を、プリセットに保存しようとした。何も保存していない。
-    #[error("the instrument here is drums, and a preset cannot hold its pads yet, so nothing was saved (a rack or a single effect of this track can be saved)")]
-    PadsStayHere,
     /// 別の仕事が進んでいるので、始めなかった。何も変えていない。
     #[error(
         "aoto is already working on the audio files (job {job}), and does one such job at a time. Nothing was started. \
@@ -1730,10 +1727,10 @@ impl App {
     ) -> Result<PresetReport, Error> {
         let presets::PresetReady {
             preset,
-            sound,
+            sounds,
             folder,
         } = ready;
-        let (source, placed) = sound.unzip();
+        let (sources, placed) = sounds.unzip();
         if let Some(placed) = &placed {
             placed.is_in(&self.asset_folder()?)?;
         }
@@ -1746,7 +1743,13 @@ impl App {
             name: name.clone(),
             why,
         };
-        let edits = presets::edits(project, spot, &preset, source.as_ref()).map_err(refused)?;
+        let edits = presets::edits(
+            project,
+            spot,
+            &preset,
+            sources.as_deref().unwrap_or_default(),
+        )
+        .map_err(refused)?;
         let envelopes = presets::envelopes(project);
         let mut pulls = presets::pulls(project);
         if !edits.is_empty() {
@@ -3086,7 +3089,7 @@ impl App {
                     Ok(Act::Save {
                         name: PresetName::new(name)?,
                         overwrite: overwrite.as_ref().map(|seen| seen.0.as_str().into()),
-                        from: preset.sound().is_some().then(|| app.assets_of()),
+                        from: (!preset.sounds().is_empty()).then(|| app.assets_of()),
                         preset: Box::new(preset),
                         left_out,
                     })

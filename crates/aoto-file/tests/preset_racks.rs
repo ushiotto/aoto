@@ -187,6 +187,7 @@ fn the_largest_racks_leave_room_for_the_devices() {
         settings: gain,
         sound: None,
         key_left_out: false,
+        pads: Vec::new(),
     };
     let places = MAX_RACKS_PER_HOST * 3;
     let rack = |rack: usize| RackPlan {
