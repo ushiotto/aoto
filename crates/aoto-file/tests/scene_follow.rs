@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use aoto_core::{Command, Session};
-use aoto_file::format::{decode, encode, CURRENT_VERSION};
+use aoto_file::format::decode;
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 

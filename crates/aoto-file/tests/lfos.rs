@@ -2,6 +2,8 @@
 
 #![cfg(test)]
 
+mod common;
+
 use std::path::Path;
 
 use aoto_core::{Command, LfoRate, LfoShape, Session};
@@ -49,7 +51,7 @@ fn a_version_24_file_only_changes_its_number() {
             .iter()
             .all(|own| own.lfos.is_empty()));
         assert_eq!(
-            encode(&session).expect("save").trim_end(),
+            common::without_fm(&encode(&session).expect("save")).trim_end(),
             old.trim_end().replacen(
                 "\"version\":24",
                 &format!("\"version\":{CURRENT_VERSION}"),

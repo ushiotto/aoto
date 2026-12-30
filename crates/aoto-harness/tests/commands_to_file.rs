@@ -73,19 +73,21 @@ fn before_devices(value: &mut Value) {
             if let Some(Value::Array(devices)) = fields.remove("devices") {
                 let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                 assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
-                // サンプラーの設定は、版 13 から。
+                // サンプラーの設定は版 13 から、FM の設定は版 39 から。
                 let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
-                let is_sampler = |key: &str| key == "sample" || key.starts_with("smp_");
+                let is_added = |key: &str| {
+                    key == "sample" || key.starts_with("smp_") || key.starts_with("fm_")
+                };
                 for device in devices {
                     assert_eq!(device["bypassed"], false);
                     let Value::Object(device) = device else {
                         panic!("a device is an object")
                     };
-                    for (key, value) in device.iter().filter(|(key, _)| is_sampler(key)) {
+                    for (key, value) in device.iter().filter(|(key, _)| is_added(key)) {
                         assert_eq!(value, &sampler[key]);
                     }
                     let own = |key: &String| {
-                        !["id", "bypassed", "kind"].contains(&key.as_str()) && !is_sampler(key)
+                        !["id", "bypassed", "kind"].contains(&key.as_str()) && !is_added(key)
                     };
                     fields.extend(device.into_iter().filter(|(key, _)| own(key)));
                 }

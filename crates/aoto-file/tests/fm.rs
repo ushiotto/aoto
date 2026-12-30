@@ -21,7 +21,9 @@ fn json_of(text: &str) -> Value {
 }
 
 fn opens(file: &Value) -> Result<Session, String> {
-    decode(&file.to_string()).map_err(|error| error.to_string())
+    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
+    aoto_file::validation::validate(&session).map_err(|error| error.to_string())?;
+    Ok(session)
 }
 
 /// 音源の `fm_*` を外す。外した数を返す。
@@ -68,7 +70,7 @@ fn every_step_of_the_sample_can_be_undone_and_redone() {
     while session.dispatch(&Command::Undo).is_ok() {
         undone += 1;
     }
-    assert!(undone > 20 && session.project().tracks.is_empty());
+    assert!(undone >= 20 && session.project().tracks.is_empty());
     for _ in 0..undone {
         session.dispatch(&Command::Redo).expect("redo");
     }

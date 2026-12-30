@@ -776,7 +776,7 @@ impl Fields {
 pub const FACTORY: &str = "factory:";
 
 /// aoto に入っているプリセット。どれも aoto のデバイスだけで、録音した音は使わない。
-pub const FACTORY_PRESETS: [(&str, &str); 7] = [
+pub const FACTORY_PRESETS: [(&str, &str); 12] = [
     (
         "factory:Acid Saw",
         include_str!("factory/acid-saw.aotopreset"),
@@ -792,6 +792,26 @@ pub const FACTORY_PRESETS: [(&str, &str); 7] = [
     (
         "factory:Dusty Hat",
         include_str!("factory/dusty-hat.aotopreset"),
+    ),
+    (
+        "factory:FM Bell",
+        include_str!("factory/fm-bell.aotopreset"),
+    ),
+    (
+        "factory:FM Growl",
+        include_str!("factory/fm-growl.aotopreset"),
+    ),
+    (
+        "factory:FM Noise Wall",
+        include_str!("factory/fm-noise-wall.aotopreset"),
+    ),
+    (
+        "factory:FM Rubber Bass",
+        include_str!("factory/fm-rubber-bass.aotopreset"),
+    ),
+    (
+        "factory:FM Torn Metal",
+        include_str!("factory/fm-torn-metal.aotopreset"),
     ),
     (
         "factory:Hard Kick",

@@ -1,0 +1,4 @@
+{"format":"aoto-preset","version":1,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"fm","fm_ratio":7.13,"fm_index":22.0,"fm_shape":"square","fm_decay_ms":900.0,"fm_sustain":0.3,"smp_decay_ms":900.0,"smp_sustain":0.5,"smp_release_ms":120.0}},
+{"kind":"drive","bypassed":false,"params":{"distortion":"fold","drive_db":14.0}},
+{"kind":"gain","bypassed":false,"params":{"gain_db":-3.0}}]}}
