@@ -11,9 +11,11 @@
 //!   取り戻すか捨てるまで、そのまま残す。
 //! - まだ保存していない文書の音声ファイルは、記録の隣の `<文書の名前>.assets/`。**ここは、それを消さない**: 保存しても、捨てても、
 //!   終えても、消すのは記録だけ。記録のないフォルダは、次の起動が中のものを隔離し、30 日たってから消す ([`assets::retire`])。
+//! - 記録の頭 (文書のまるごと) は、書く先があれば、アプリの錠の外で書く ([`apart`])。
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_core::Session;
@@ -21,8 +23,16 @@ use aoto_file::recovery::{
     self, Entry, Folder, Journal, JournalError, Origin, Outline, Ready, COUNTED_BYTES_TOTAL,
     LOG_LIMIT_BYTES,
 };
-use aoto_file::{assets, AssetFolder, FileError, Files, Identity, LeftFile, Takes};
+use aoto_file::{assets, AssetFolder, FileError, Identity, LeftFile, Takes};
 use aoto_ipc::{DocumentId, EditCount, Protection, Recoverable};
+
+use crate::jobs::Disk;
+
+mod apart;
+
+use apart::Attempt;
+pub(crate) use apart::Gate;
+pub use apart::{Journalist, Writing, Written};
 
 /// 記録のファイルの拡張子。
 const EXTENSION: &str = "journal";
@@ -70,7 +80,7 @@ struct Pending {
 /// 復旧用の記録のフォルダと、その中の記録。
 pub(crate) struct Recovery {
     /// 記録を読み書きするファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。
-    files: Box<dyn Files + Send>,
+    files: Disk,
     /// フォルダと、その排他。持っているあいだ、ほかのアプリはこのフォルダの記録に触らない。
     folder: Folder,
     pending: Vec<Pending>,
@@ -85,6 +95,20 @@ pub(crate) struct Recovery {
     draft: Option<Ready>,
     /// 次の下書きを書いてよくなる時刻 (呼び手の時計)。
     draft_from: Duration,
+    /// 記録の頭を、錠の外で書く先。なければ、錠の中で書く。
+    journalist: Option<Box<dyn Journalist>>,
+    /// 錠の外で進んでいる書き始め。
+    attempt: Option<Attempt>,
+    /// これまでの書き始めの数。
+    attempts: u64,
+    /// 行がこれより長くなるまで、始め直しを試さない (前の試みが、うまくいかなかった)。
+    retry_beyond: u64,
+    /// 行がこれより長くなったら、記録を始め直す ([`LOG_LIMIT_BYTES`]。テストは、短くする)。
+    limit: u64,
+    /// いま実行している依頼の答えを、すぐに言う ([`Recovery::asked`])。
+    at_once: bool,
+    /// いま実行している依頼が、編集を書き留めたか。
+    noted: bool,
 }
 
 /// フォルダを使えた・記録を書けた、とは言えない理由。
@@ -97,7 +121,7 @@ impl Recovery {
     ///
     /// フォルダを作れない・読めないとき、aoto の記録のフォルダではないとき、ほかのアプリが同じフォルダを使っているとき
     /// ([`Folder::open`])。
-    pub(crate) fn open(dir: &Path, files: Box<dyn Files + Send>) -> Result<Self, Problem> {
+    pub(crate) fn open(dir: &Path, files: Disk) -> Result<Self, Problem> {
         let folder = Folder::open(&*files, dir).map_err(|error| error.to_string())?;
         let mut left = folder
             .files(EXTENSION)
@@ -134,6 +158,13 @@ impl Recovery {
             fault: None,
             draft: None,
             draft_from: Duration::ZERO,
+            journalist: None,
+            attempt: None,
+            attempts: 0,
+            retry_beyond: 0,
+            limit: LOG_LIMIT_BYTES,
+            at_once: false,
+            noted: false,
         };
         recovery.retire_orphans();
         Ok(recovery)
@@ -272,10 +303,37 @@ impl Recovery {
 
     /// 保存していない編集が、いま守られているか。
     pub(crate) fn protection(&self) -> Protection {
-        match self.over_the_limit().or_else(|| self.fault.clone()) {
+        let fault = || self.fault.clone().or_else(|| self.lost());
+        match self.over_the_limit().or_else(fault) {
             Some(reason) => Protection::Degraded { reason },
             None => Protection::Protected,
         }
+    }
+
+    /// 前の記録がないまま、書く側が消えたなら、その理由。
+    fn lost(&self) -> Option<Problem> {
+        let attempt = self.attempt.as_ref().filter(|_| self.journal.is_none());
+        attempt.and_then(Attempt::lost)
+    }
+
+    /// 記録の頭を、これからは `journalist` に任せる。
+    pub(crate) fn hand_to(&mut self, journalist: Box<dyn Journalist>) {
+        self.journalist = Some(journalist);
+    }
+
+    /// 依頼を 1 つ実行しはじめる。`at_once` なら、答えを待たせられない: 記録の頭が要れば、錠の中で書く。
+    pub(crate) fn asked(&mut self, at_once: bool) {
+        self.at_once = at_once;
+        self.noted = false;
+    }
+
+    /// 依頼を実行し終えた。その答えを止めておく門があれば返す。`tells` は、ほかの編集の結果を答える依頼か。
+    pub(crate) fn done(&mut self, tells: bool) -> Option<Arc<Gate>> {
+        self.at_once = false;
+        let noted = std::mem::take(&mut self.noted);
+        // 前の記録があれば、編集はもうそこにある。
+        let attempt = self.attempt.as_ref().filter(|_| self.journal.is_none());
+        (attempt.filter(|_| noted || tells)).map(|own| Arc::clone(&own.gate))
     }
 
     /// 前の起動が残した記録 `journal` のファイル。
@@ -321,9 +379,98 @@ impl Recovery {
         let journal = Journal::create(&*self.files, &self.file_of(document), origin, session)
             .map_err(|error| error.to_string())?;
         self.journal = Some(journal);
-        self.since_sync = 0;
-        self.fault = None;
+        self.is_working();
         Ok(())
+    }
+
+    /// 記録は、いま、まるごとディスクに届いた。進んでいた書き始めは、もう要らない。
+    fn is_working(&mut self) {
+        self.since_sync = 0;
+        self.retry_beyond = 0;
+        self.fault = None;
+        self.give_up();
+    }
+
+    /// 進んでいる書き始めを、なかったことにする: 書き終えても、名前は付かない ([`Recovery::written`])。待っている答えは、いまの守りの状態で放す。
+    fn give_up(&mut self) {
+        if let Some(attempt) = self.attempt.take() {
+            attempt.gate.open(self.protection());
+        }
+    }
+
+    /// 記録を、`session` から始める。書く先があり、答えを待たせてよければ、錠の外で。
+    fn begin(
+        &mut self,
+        document: DocumentId,
+        origin: &Origin,
+        session: &Session,
+    ) -> Result<(), Problem> {
+        if self.journalist.is_none() || self.at_once {
+            return self.start_with_draft(document, origin, session);
+        }
+        if let Some(full) = self.over_the_limit() {
+            return Err(full);
+        }
+        self.attempts = self.attempts.saturating_add(1);
+        let place = (self.file_of(document), origin);
+        let files = Arc::clone(&self.files);
+        let (mut attempt, writing) = Attempt::new(self.attempts, files, place, session);
+        let journalist = self.journalist.as_mut();
+        if journalist.is_none_or(|own| own.start(writing).is_err()) {
+            // 書く先がもうない。待たせずに、ここで書く。
+            return self.start_with_draft(document, origin, session);
+        }
+        attempt.keep(self.draft.iter().cloned().collect());
+        self.attempt = Some(attempt);
+        Ok(())
+    }
+
+    /// 書く側が消えていたら、その書き始めを片付ける。
+    fn tidy(&mut self) {
+        if let Some(lost) = self.attempt.as_ref().and_then(Attempt::lost) {
+            self.attempt = None;
+            self.could_not_begin(lost);
+        }
+    }
+
+    /// 書き始めが、名前を付ける前にだめになった。前の記録があれば、そこに足し続ける。
+    fn could_not_begin(&mut self, problem: Problem) {
+        match &self.journal {
+            Some(journal) => {
+                self.retry_beyond = journal.log_bytes().saturating_add(self.limit);
+            }
+            None => self.fault = Some(problem),
+        }
+    }
+
+    /// 錠の外で書き終えたものに、そのあいだの編集を足して、記録の名前を付ける。もう要らないものなら、消す。
+    pub(crate) fn written(&mut self, written: Written) {
+        let (outcome, _ticket) = written.of(self.attempt.as_ref());
+        let (Some(outcome), Some(attempt)) = (outcome, self.attempt.as_ref()) else {
+            return;
+        };
+        match outcome {
+            Ok(unplaced) => match unplaced.place(&*self.files, &attempt.kept) {
+                Ok(journal) => {
+                    self.journal = Some(journal);
+                    self.is_working();
+                }
+                Err(error) => self.failed_if(Err(error.to_string())),
+            },
+            Err(problem) => {
+                self.could_not_begin(problem);
+                self.give_up();
+            }
+        }
+    }
+
+    /// 書き始めている途中なら、待たずに、ここで書き終える (アプリが終わる)。
+    pub(crate) fn settle(&mut self, document: DocumentId, origin: &Origin, session: &Session) {
+        self.tidy();
+        if self.attempt.is_some() && self.journal.is_none() {
+            let started = self.start_with_draft(document, origin, session);
+            self.failed_if(started);
+        }
     }
 
     /// いまの文書 `document` の記録を、`session` から始め直す。いま書いている記録には、もう足さない: その出どころ (文書の場所) は
@@ -360,7 +507,66 @@ impl Recovery {
         if let Err(problem) = done {
             self.journal = None;
             self.fault = Some(problem);
+            self.give_up();
         }
+    }
+
+    /// 通った編集 (か下書き) の行を足す。記録がなければ、`session` から始める (`session` は、行のすべてのあとの状態)。
+    fn put(
+        &mut self,
+        lines: Vec<Ready>,
+        document: DocumentId,
+        origin: &Origin,
+        session: &Session,
+    ) -> Result<(), Problem> {
+        self.tidy();
+        let apart = self.journalist.is_some() && !self.at_once;
+        let Some(journal) = &mut self.journal else {
+            // 錠の外で書いているなら、そこに足すまで取っておく。
+            return if apart && self.attempt.is_some() {
+                self.keep(lines)
+            } else {
+                self.begin(document, origin, session)
+            };
+        };
+        // 行が増えすぎた。いまの状態から始め直す。
+        let limit = self.limit;
+        let full = |bytes: u64| bytes > limit;
+        if full(journal.log_bytes()) && !apart {
+            return self.start_with_draft(document, origin, session);
+        }
+        for own in &lines {
+            self.since_sync += 1;
+            (journal.append_ready(&*self.files, own)).map_err(|error| error.to_string())?;
+        }
+        if self.since_sync >= SYNC_EVERY {
+            self.since_sync = 0;
+            (journal.sync(&*self.files)).map_err(|error| error.to_string())?;
+        }
+        let bytes = journal.log_bytes();
+        if self.attempt.is_some() {
+            self.keep(lines)
+        } else if full(bytes) && bytes > self.retry_beyond {
+            // 行は、もう前の記録にある。始め直しが済むまで、足し続ける。
+            self.begin(document, origin, session)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// 錠の外で書いているあいだに通ったものを、取っておく。たまりすぎたら (書き終わらないほど遅いディスク)、その書き始めはあきらめる。
+    fn keep(&mut self, lines: Vec<Ready>) -> Result<(), Problem> {
+        let kept = self.attempt.as_mut().map_or(0, |own| own.keep(lines));
+        if kept <= self.limit {
+            return Ok(());
+        }
+        let slow = "the disk is too slow to begin the recovery journal".to_owned();
+        if self.journal.is_none() {
+            return Err(slow);
+        }
+        self.could_not_begin(slow);
+        self.give_up();
+        Ok(())
     }
 
     /// いま (`now`)、録っている演奏の下書きを書いてよいか。
@@ -385,16 +591,12 @@ impl Recovery {
     ) {
         let share = draft.bytes() as f64 / LOG_LIMIT_BYTES as f64;
         self.draft_from = now + DRAFT_EVERY.max(DRAFTS_FILL_THE_LOG_IN.mul_f64(share));
-        if self.journal.is_some() && self.draft.as_ref() == Some(&draft) {
+        let begun = self.journal.is_some() || self.attempt.is_some();
+        if begun && self.draft.as_ref() == Some(&draft) {
             return;
         }
-        self.draft = Some(draft);
-        let log = self.journal.as_ref().map(Journal::log_bytes);
-        let written = if log.is_some_and(|bytes| bytes <= LOG_LIMIT_BYTES) {
-            self.append_draft()
-        } else {
-            self.start_with_draft(document, origin, session)
-        };
+        self.draft = Some(draft.clone());
+        let written = self.put(vec![draft], document, origin, session);
         if written.is_err() {
             self.draft_from = now + DRAFT_AGAIN;
         }
@@ -444,41 +646,26 @@ impl Recovery {
         if entries.iter().any(ends) {
             self.lose_draft();
         }
-        let appended = match &mut self.journal {
-            Some(journal) if journal.log_bytes() <= LOG_LIMIT_BYTES => {
-                let mut entries = entries.iter();
-                entries
-                    .try_for_each(|entry| {
-                        self.since_sync += 1;
-                        journal.append(&*self.files, entry)
-                    })
-                    .and_then(|()| {
-                        if self.since_sync >= SYNC_EVERY {
-                            self.since_sync = 0;
-                            journal.sync(&*self.files)?;
-                        }
-                        Ok(())
-                    })
-                    .map_err(|error| error.to_string())
-            }
-            // 記録がない (始めていない、前に書けなかった) か、行が増えすぎた。いまの状態から始め直す。
-            _ => self.start_with_draft(document, origin, session),
-        };
+        self.noted = true;
+        let lines: Result<Vec<Ready>, _> = entries.iter().map(Entry::ready).collect();
+        let appended = lines
+            .map_err(|error| error.to_string())
+            .and_then(|lines| self.put(lines, document, origin, session));
         self.failed_if(appended);
     }
 
     /// いまの文書の記録を始めておらず、守りが弱まってもいないか。
     pub(crate) const fn is_idle(&self) -> bool {
-        self.journal.is_none() && self.fault.is_none()
+        self.journal.is_none() && self.attempt.is_none() && self.fault.is_none()
     }
 
     /// 足した行を、ディスクに届くまで書き出す。
     pub(crate) fn flush(&mut self) {
+        self.tidy();
         if let Some(journal) = &mut self.journal {
             self.since_sync = 0;
             if let Err(error) = journal.sync(&*self.files) {
-                self.fault = Some(error.to_string());
-                self.journal = None;
+                self.failed_if(Err(error.to_string()));
             }
         }
     }
@@ -490,6 +677,8 @@ impl Recovery {
         // まだ録っていれば、すぐに、また書く。
         self.lose_draft();
         self.erase(document);
+        self.retry_beyond = 0;
+        self.give_up();
     }
 
     /// 文書 `document` の記録のファイルを消す。音声ファイルには触らない。消せなければ、理由を覚えておく (次の起動で、前の起動の作業として並ぶ)。
@@ -533,3 +722,6 @@ impl Recovery {
         self.fault = Some(problem);
     }
 }
+
+#[cfg(test)]
+mod tests;

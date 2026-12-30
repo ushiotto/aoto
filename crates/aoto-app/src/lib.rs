@@ -152,6 +152,7 @@ mod sound_side;
 mod sounds;
 mod stems;
 pub mod surface;
+mod withheld;
 mod writing;
 
 use std::path::PathBuf;
@@ -192,7 +193,7 @@ pub use reads::{Read, ReadDone, Reader};
 use recording::Recordings;
 pub use recording::{Recorded, Scribe, Scribing};
 use recovery::Recovery;
-pub use recovery::{DRAFT_EVERY, PENDING_LIMIT_BYTES, SYNC_EVERY};
+pub use recovery::{Journalist, Writing, Written, DRAFT_EVERY, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 pub use searches::{Search, Searched, Searcher, WAITING as MAX_SEARCHES};
@@ -202,6 +203,7 @@ pub use song_recording::{Drafted, Drafting};
 pub use sound_side::{Acknowledged, AudioAsk, InputEnd, MidiAsk, Sound};
 use sounds::Scans;
 pub use sounds::{Scan, Scanned, Scanner};
+pub use withheld::{Shielded, Withheld};
 pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
 
 /// 開いている文書と、それを変える 1 つの入口。
