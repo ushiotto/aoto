@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 2096882205a26507da3ca8fb2fac98e8e1bb91565e172822d9819a757465eaa3 # shrinks to louds = [Play(0.0), Pour(2910, 1.0), Pour(1, 1.0), Call(292), Call(1480), Level(0.0), Call(900), Level(-40.0), Pour(1, 10.0)]
+cc 60cb0754669d575c94e703d4728dd9bcd3aa1a1cb3cd15095ca5442935325932 # shrinks to deeds = [(0, Play { frames: 4436, whole: false }), (4198, Level(-45.64985282332868)), (0, Pour(2400))], block = 1
