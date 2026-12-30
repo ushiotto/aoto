@@ -1760,6 +1760,14 @@ impl App {
         ended
     }
 
+    /// 見回りのあいだに答えた頼みと、その答えを、いま取り出す。スレッドも、次の見回りも待たない (終えるとき)。
+    pub fn answered_lanes(&mut self) -> Vec<(JobId, Error)> {
+        let mut ended = self.reads.told();
+        ended.extend(self.searches.told());
+        ended.extend(self.exports.told());
+        ended
+    }
+
     /// プリセットを当てる仕事を始める。
     fn load_preset(&mut self, request: &Request, name: &str, spot: Spot) -> Result<Begun, Error> {
         let home = self.home.clone().map_err(Error::NoLibrary)?;

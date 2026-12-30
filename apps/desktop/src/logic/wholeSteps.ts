@@ -19,14 +19,13 @@ export const WHOLE_STEPS = {
   mapping_remove: "once",
   mapping_set_range: "once",
   mapping_set_source: "once",
-  // いくつものノートをまとめて。続けて動かすもの (notes_move) は、gesture.ts。
+  // いくつものノートをまとめて。続けて動かすもの (notes_move・notes_velocity) は、gesture.ts。
   notes_add: "once",
   notes_clear: "once",
   notes_copy: "once",
   notes_quantize: "once",
   notes_remove: "once",
   notes_stretch: "once",
-  notes_velocity: "once",
   // ドラムのパッド: 足す・消す・名前・ノートと強さ・音は、どれも 1 回が 1 段 (値は、ほかの音作りの値と同じ `device_set_param`)。
   pad_add: "once",
   pad_remove: "once",

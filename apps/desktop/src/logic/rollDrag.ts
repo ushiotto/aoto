@@ -176,6 +176,14 @@ export function moveCommand(target: ClipTarget, notes: readonly Note[], by: Shif
   return { type: "note_move", ...refs(target), note: { id: note.id }, pitch, start };
 }
 
+/** `notes` の強さを同じだけ変える。1 つなら、変えたあとの強さを言う 1 つ用の Command。 */
+export function louderCommand(target: ClipTarget, notes: readonly Note[], by: number): ScreenCommand {
+  const [note, ...others] = notes;
+  return note === undefined || others.length > 0
+    ? { type: "notes_velocity", ...refs(target), notes: named(notes), by }
+    : { type: "note_set_velocity", ...refs(target), note: { id: note.id }, velocity: note.velocity + by };
+}
+
 /** `notes` の写しを、同じだけずらしたところに足す。 */
 export const copyCommand = (target: ClipTarget, notes: readonly Note[], { beats, pitch }: Shift): ScreenCommand => ({
   type: "notes_copy",
@@ -205,14 +213,10 @@ export function dragCommand({ kind, from, to, by, copying }: Drag, target: ClipT
   if (old === undefined || now === undefined || sameNote(old, now)) return null;
   if (copying) return copyCommand(target, from, by);
   const note = { id: old.id };
-  if (from.length > 1 && kind !== "move") {
-    const several = { ...refs(target), notes: named(from) };
-    return kind === "resize"
-      ? { type: "notes_stretch", ...several, beats: by.length }
-      : { type: "notes_velocity", ...several, by: by.velocity };
-  }
+  if (kind === "velocity") return louderCommand(target, from, by.velocity);
+  if (kind === "resize" && from.length > 1)
+    return { type: "notes_stretch", ...refs(target), notes: named(from), beats: by.length };
   if (kind === "resize") return { type: "note_set_length", ...refs(target), note, length: now.length };
-  if (kind === "velocity") return { type: "note_set_velocity", ...refs(target), note, velocity: now.velocity };
   return moveCommand(target, from, by);
 }
 

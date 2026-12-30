@@ -1,7 +1,7 @@
 // ワープのマーカーの帯: どこに描き、どれを選んでいて、押すと何が起きるか。DOM に依存しない。
 import type { AssetSource, AudioClip, SampleOutline, WarpMarker } from "../types";
 import type { Alone, Ends } from "./action";
-import { beatText } from "./laneDrawing";
+import { beatText, besides } from "./laneDrawing";
 import { secondsOf, secondsText } from "./sampler";
 import { createTrail, sameMarker, type MarkerTrail } from "./markerTrail";
 import { addMarker, markersNow, type SeenMarker, type WarpAt } from "./warpCommands";
@@ -236,7 +236,7 @@ export function markerMarks(row: MarkerRow, index: number | null) {
     number: at + 1,
     chosen: at === index,
     left: `${shareAt(row.seen, marker.frame) * 100}%`,
-    label: `${beatText(marker.beat)}、${placeText(marker, row.source)}`,
+    label: `${beatText(marker.beat, besides(row.markers, at))}、${placeText(marker, row.source)}`,
   }));
 }
 

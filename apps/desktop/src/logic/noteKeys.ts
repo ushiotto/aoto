@@ -6,8 +6,8 @@ import type { Context, UiOp } from "./keyPress";
 import { actingOn, asMarked, type NoteChoice, chosenIn, isChosen } from "./noteChoice";
 import { addingNotes } from "./noteAdding";
 import { copiedFrom, createComing, placeOf, spanOf } from "./noteCopies";
-import { type ClipTarget, copyCommand, moveCommand, pasteCommand, removeCommand } from "./rollDrag";
-import { shifted, STEP_BEATS, type Shift } from "./rollMath";
+import { type ClipTarget, copyCommand, louderCommand, moveCommand, pasteCommand, removeCommand } from "./rollDrag";
+import { dragLouder, shifted, STEP_BEATS, type Shift } from "./rollMath";
 import { openContent } from "./slots";
 
 interface Acting {
@@ -78,6 +78,26 @@ export const nudgeNotes =
         .map((note) => shifted(note, by))
         .every(({ start, pitch }) => start >= 0 && start < clipBeats && pitch >= 0 && pitch <= 127);
       return stays ? moveCommand(target, notes, by) : null;
+    });
+    if (intent === null) return [];
+    const within = actingChoice(context);
+    return [within === null ? intent : { steps: intent, within }];
+  };
+
+/**
+ * ↑↓ (強さの欄): ノートの強さを `size` 変える。いくつも選んでいれば、同じだけ。どれか 1 つでも範囲の端に届けば、そこで全体が止まる
+ * (ドラッグと同じ)。もう端なら、何も送らない。送る直前の強さから決めるので、押しっぱなしでも積み重なる。
+ */
+export const louderNotes =
+  (size: number) =>
+  (context: Context): readonly Action[] => {
+    const up = context.key === "ArrowUp";
+    if (!up && context.key !== "ArrowDown") return [];
+    const intent = onNotes(context, ({ target, notes }) => {
+      const [first] = notes;
+      if (first === undefined) return null;
+      const by = dragLouder(first, notes, first.velocity + (up ? size : -size));
+      return by === 0 ? null : louderCommand(target, notes, by);
     });
     if (intent === null) return [];
     const within = actingChoice(context);

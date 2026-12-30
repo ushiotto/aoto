@@ -199,12 +199,8 @@ impl Entry {
 
     fn apply(&self, session: &mut Session) -> Result<(), aoto_core::CommandError> {
         match self {
-            Self::Dispatch { command, gesture } => {
-                session.dispatch_with(command, None, gesture.as_deref())
-            }
-            Self::Batch { commands, gesture } => {
-                session.transact(commands, None, gesture.as_deref())
-            }
+            Self::Dispatch { command, gesture } => session.replay(command, gesture.as_deref()),
+            Self::Batch { commands, gesture } => session.replay_batch(commands, gesture.as_deref()),
             Self::Draw { lines } => session.draw(lines),
             Self::Perform { performed, lines } => session.perform(performed, lines).map(|_| ()),
             Self::Draft { .. } => Ok(()),

@@ -20,6 +20,7 @@ use crate::ids::{
     AssetId, AssetRef, Host, HostRef, IdAllocator, PadId, PadRef, RackChainId, RackChainRef, Ref,
     TrackId, TrackRef,
 };
+use crate::names::tidy_name;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{Instrument, Project, SameBits, SampleMode, Track};
 use crate::racks::{rack_behind_the_source, Rack};
@@ -372,8 +373,8 @@ impl Project {
         let (track_id, device) = self.instrument_of(track)?;
         let own = self.track(track)?;
         let asset = new.asset.map(|asset| self.asset(asset)).transpose()?;
-        let named = asset.map_or("", |asset| asset.source.name.as_str());
-        let name = new.name.unwrap_or(named).to_owned();
+        let named = || asset.map_or_else(String::new, |own| tidy_name(&own.source.name, ""));
+        let name = new.name.map_or_else(named, str::to_owned);
         let strengths = (new.low.unwrap_or(1), new.high.unwrap_or(127));
         let pad = Pad {
             sample: asset.map(|asset| asset.id),
