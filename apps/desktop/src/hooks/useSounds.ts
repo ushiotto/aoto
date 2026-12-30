@@ -14,6 +14,8 @@ export interface SoundActions {
   list: SoundList;
   /** 打った文字で探す。選んでいたものは、そこで終わる: 同じ言葉に戻しても、戻らない。 */
   search: (typed: string) => void;
+  /** 長さなどで絞る。選んでいたものは、`search` と同じに終わる。 */
+  filter: (filter: SoundList["filter"]) => void;
   /** はじめから探し直す。 */
   again: () => void;
   /** 上から `rows` 個まで、読んであるようにする。 */
@@ -107,7 +109,7 @@ export function useSounds({ send, sounded }: Wiring): SoundActions {
     };
   }, [pages]);
 
-  const { open, close, ask, again, need } = pages;
+  const { open, close, ask, narrow, again, need } = pages;
   const search = useCallback(
     (typed: string) => {
       choose(null);
@@ -115,5 +117,12 @@ export function useSounds({ send, sounded }: Wiring): SoundActions {
     },
     [ask],
   );
-  return { list, search, again, need, open, close, ...actions, chosen, choose, jobs: deps, acting, problem };
+  const filter = useCallback(
+    (next: SoundList["filter"]) => {
+      choose(null);
+      narrow(next);
+    },
+    [narrow],
+  );
+  return { list, search, filter, again, need, open, close, ...actions, chosen, choose, jobs: deps, acting, problem };
 }

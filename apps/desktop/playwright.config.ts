@@ -47,6 +47,7 @@ export default defineConfig({
         "dragReach.spec.ts",
         "presetReach.spec.ts",
         "soundReach.spec.ts",
+        "laneReach.spec.ts",
         "songReach.spec.ts",
         "songHand.spec.ts",
         "scenePut.spec.ts",
