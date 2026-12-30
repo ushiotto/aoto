@@ -2,7 +2,7 @@
 //!
 //! # 形: 台形積分のステートバリアブルフィルター
 //!
-//! どのバンドも、[`super::Svf`] と同じ積分器 2 つ (`ic1`、`ic2`) に、出力の混ぜ方 (`m0`、`m1`、`m2`) を足したもの。
+//! どのバンドも、[`super::svf::Svf`] と同じ積分器 2 つ (`ic1`、`ic2`) に、出力の混ぜ方 (`m0`、`m1`、`m2`) を足したもの。
 //! 直接型 (係数と、過去の入出力を持つ形) ではなくこの形にしたのは、つまみを動かしている最中のため:
 //!
 //! - **係数をどう動かしても発散しない。** 入力が 0 のとき、1 フレームで `ic1² + ic2²` はちょうど `4·g·k·v1²` だけ減る。`g` と `k` は
@@ -299,7 +299,7 @@ impl Band {
         self.last = [0.0; 2];
     }
 
-    /// 片側の 1 サンプルを通す。入力が 0 のあいだの終わり方は、[`super::Svf::tick`] と同じ。
+    /// 片側の 1 サンプルを通す。入力が 0 のあいだの終わり方は、[`super::svf::Svf::tick`] と同じ。
     #[inline]
     fn tick(c: &Coefficients, level: f64, x: &mut f64, ic1: &mut f64, ic2: &mut f64) {
         let silent = x.to_bits() == 0;
@@ -436,7 +436,7 @@ impl Eq {
                 return input;
             }
             let c = &band.coefficients;
-            super::ring_reach(c.k, [c.m0, c.m1, c.m2], &band.ic1, &band.ic2, input)
+            super::svf::ring_reach(c.k, [c.m0, c.m1, c.m2], &band.ic1, &band.ic2, input)
         })
     }
 
@@ -446,7 +446,7 @@ impl Eq {
         let gains = bands.map(
             |Band {
                  coefficients: c, ..
-             }| super::driven(c.k, [c.m0, c.m1, c.m2]),
+             }| super::svf::driven(c.k, [c.m0, c.m1, c.m2]),
         );
         gains.product()
     }

@@ -42,7 +42,8 @@ use aoto_core::{
 };
 
 use super::delay::ROUNDING;
-use super::{db_to_gain, finite, peak, DevicePlan, Frame, Smoothed, Svf};
+use super::svf::Svf;
+use super::{db_to_gain, finite, peak, DevicePlan, Frame, Smoothed};
 use crate::route::{Line, Tap, SWITCH};
 
 /// コンプレッサーとリミッターが、音をいつも遅らせる長さ (ms)。
@@ -850,7 +851,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::tests::{id, Rig};
-    use super::super::{fold, Unit};
+    use super::super::{drive::fold, gain::Gain, Unit};
     use super::*;
 
     const RATES: [u32; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
@@ -1817,6 +1818,6 @@ mod tests {
     /// 置き場の種類を取り違えない (コンパイルのためだけでなく、`is_still` がどの種類にも答えること)。
     #[test]
     fn a_device_without_dynamics_shows_no_reduction() {
-        assert_eq!(Unit::Gain(1.0).reduction(), None);
+        assert_eq!(Unit::Gain(Gain::new()).reduction(), None);
     }
 }
