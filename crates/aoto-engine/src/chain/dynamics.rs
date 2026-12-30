@@ -1644,6 +1644,43 @@ mod tests {
         Present(bool),
     }
 
+    /// リミッター 1 つの、いまの天井と、効いている割合。
+    #[derive(Debug)]
+    struct Held {
+        ceiling: Smoothed,
+        gate: Smoothed,
+        within: Smoothed,
+    }
+
+    impl Held {
+        fn is_shut(&self) -> bool {
+            self.gate.current() <= 0.0 && !self.gate.ramping()
+        }
+
+        /// 1 フレーム進める。大きさ `comes` までの音が入ったとき、出てよい大きさ。遅れて出てくるのは、前のデバイスが効き始めるより
+        /// 前の音かもしれないので、その割合だけ、もとの大きさ `loudest` で数える。
+        fn advance(&mut self, comes: f64, loudest: f64) -> f64 {
+            self.gate.advance();
+            if self.is_shut() {
+                self.ceiling.arrive();
+            } else {
+                self.ceiling.advance();
+            }
+            self.within.advance();
+            let within = self.within.current();
+            let comes = comes + within * (loudest - comes);
+            let share = within * self.gate.current();
+            let limit = db_to_gain(self.ceiling.current());
+            if share >= 1.0 {
+                limit
+            } else if share <= 0.0 {
+                comes
+            } else {
+                ((1.0 - share) * comes + share * limit) * (1.0 + 1e-12)
+            }
+        }
+    }
+
     fn turn() -> impl Strategy<Value = Turn> {
         prop_oneof![
             (0.0f32..36.0).prop_map(Turn::Input),
@@ -1685,7 +1722,7 @@ mod tests {
         }
 
         /// 値を動かしても、挿しても抜いても、バイパスしても戻しても、出てくるどのサンプルも、**そのフレームの**天井を超えない。
-        /// 効いている割合が `g` のとちゅうでは、天井は、入ってくる音の大きさから天井の値まで、`g` で動く。
+        /// 効いている割合が `g` のとちゅうでは、天井は、入ってくる音の大きさから天井の値まで、`g` で動く。抜けきる前に戻れば、新しいものと、抜けかけのものが並ぶ。
         #[test]
         fn no_sample_exceeds_the_ceiling_of_its_moment(
             rate in prop::sample::select(&RATES[..]),
@@ -1696,36 +1733,41 @@ mod tests {
             let ends = SWITCH.frames(SampleRate::clamped(rate));
             let mut rig = Rig::new(rate);
             let (mut input, mut top, mut bypassed, mut present) = (0.0f32, 0.0f32, false, true);
-            let (mut ceiling, mut gate, mut within) = (Smoothed::at(0.0), Smoothed::at(1.0), Smoothed::at(1.0));
+            // 新しいものが先 (抜けかけのものは、戻ったもののうしろにいる)。
+            let mut own = vec![Held { ceiling: Smoothed::at(0.0), gate: Smoothed::at(1.0), within: Smoothed::at(1.0) }];
+            let mut arrived = 0;
             let loudest = 4.0;
             let mut count = 0u32;
             let smoothing = |param: ParamId| super::super::ramp_frames(param.descriptor().smoothing, SampleRate::clamped(rate));
             for (turn, frames) in std::iter::once((Turn::Input(0.0), 500)).chain(turns) {
+                let before = present;
                 match turn {
                     Turn::Input(db) => input = db,
                     Turn::Ceiling(db) => top = db,
                     Turn::Bypass(on) => bypassed = on,
                     Turn::Present(on) => present = on,
                 }
+                // 消えて戻ったデバイスには、いつも新しい番号が付く (`Runtime::arrived_at`): 前のものの続きではない。
+                arrived += u64::from(present && !before);
                 let plan = DevicePlan {
+                    arrived,
                     bypassed,
                     ..limiter(&[(ParamId::LimInputDb, input), (ParamId::LimCeilingDb, top)])
                 };
                 rig.settle(if present { std::slice::from_ref(&plan) } else { &[] });
-                let shut = |gate: &Smoothed| gate.current() <= 0.0 && !gate.ramping();
-                if present {
-                    if shut(&within) {
-                        // 抜ききったあとは、新しいデバイス。
-                        (ceiling, gate) = (Smoothed::at(top), Smoothed::at(plan.gate()));
-                    } else if shut(&gate) {
-                        ceiling.snap(top);
+                if present && !before {
+                    own.insert(0, Held { ceiling: Smoothed::at(top), gate: Smoothed::at(plan.gate()), within: Smoothed::at(0.0) });
+                    own[0].within.aim(1.0, ends);
+                } else if present {
+                    let now = &mut own[0];
+                    if now.is_shut() {
+                        now.ceiling.snap(top);
                     } else {
-                        ceiling.aim(top, smoothing(ParamId::LimCeilingDb));
+                        now.ceiling.aim(top, smoothing(ParamId::LimCeilingDb));
                     }
-                    within.aim(1.0, ends);
-                    gate.aim(plan.gate(), super::super::BYPASS.frames(SampleRate::clamped(rate)));
-                } else {
-                    within.aim(0.0, ends);
+                    now.gate.aim(plan.gate(), super::super::BYPASS.frames(SampleRate::clamped(rate)));
+                } else if before {
+                    own[0].within.aim(0.0, ends);
                 }
                 let sound: Vec<Frame> = (0..frames).map(|_| {
                     count += 1;
@@ -1735,17 +1777,8 @@ mod tests {
                 let mut heard = sound;
                 rig.process(&mut heard);
                 for frame in heard {
-                    gate.advance();
-                    if shut(&gate) {
-                        ceiling.arrive();
-                    } else {
-                        ceiling.advance();
-                    }
-                    within.advance();
-                    let share = within.current() * gate.current();
-                    let limit = db_to_gain(ceiling.current());
-                    let bound = if share >= 1.0 { limit } else { ((1.0 - share) * loudest + share * limit) * (1.0 + 1e-12) };
-                    prop_assert!(peak(&frame) <= bound, "{turn:?} {frame:?} {bound} {share}");
+                    let bound = own.iter_mut().fold(loudest, |comes, own| own.advance(comes, loudest));
+                    prop_assert!(peak(&frame) <= bound, "{turn:?} {frame:?} {bound} {own:?}");
                 }
             }
         }
