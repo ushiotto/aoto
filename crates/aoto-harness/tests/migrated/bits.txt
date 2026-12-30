@@ -37,6 +37,7 @@ linux-x86_64 v5-history/scene-3 ef1fb7cfe5793e5d
 linux-x86_64 choked_hats 43f54666a17cb805
 linux-x86_64 solo_fm 6602e522e1556d85
 linux-x86_64 drum_exits c1b52d13ad0b266a
+linux-x86_64 solo_wavetable 685c7a5c6965f6b1
 macos-x86_64 audio_loops ada8e4ffe4e54980
 macos-x86_64 audio_warped 9d44328dd9b79081
 macos-x86_64 demo_compressor_limiter b66b91eb3d8724d1
@@ -68,6 +69,7 @@ macos-x86_64 v5-history/scene-3 ef1fb7cfe5793e5d
 macos-x86_64 choked_hats 43f54666a17cb805
 macos-x86_64 solo_fm 6602e522e1556d85
 macos-x86_64 drum_exits c1b52d13ad0b266a
+macos-x86_64 solo_wavetable 685c7a5c6965f6b1
 macos-aarch64 demo_drop 7a584cd065f89911
 macos-aarch64 demo_shaped 3dfc83f1aecd2cb1
 macos-aarch64 solo_saw 50fb6613be252489
