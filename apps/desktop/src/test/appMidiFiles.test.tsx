@@ -169,7 +169,7 @@ test("the open clip and the song are written where the person says, and the bar 
   fireEvent.click(slot("Bass シーン1"));
   await settled();
   await press("音を書き出す");
-  await press("開いているクリップ…");
+  await press("開いているクリップのノート…");
   expect(api.pickMidiFileToSave).toHaveBeenLastCalledWith("Riff.mid");
   const what = { type: "clip", track: { id: 10 }, scene: { clip: 50 } };
   expect(sent("midi_export")).toEqual([{ op: "midi_export", order: { out: "/tmp/out.mid", what } }]);
@@ -177,17 +177,17 @@ test("the open clip and the song are written where the person says, and the bar 
   expect(news()).toContain("out.mid を書き出しました · 1 トラック · 12 ノート");
   expect(news()).toContain("オーディオのクリップ 2 個は書いていない");
   await press("音を書き出す");
-  await press("曲…");
+  await press("曲のノート…");
   expect(sent("midi_export")[1]).toMatchObject({ order: { what: { type: "song" } } });
 });
 
 test("without an open clip of notes only the song is offered, and a refusal stays in the dialog", async () => {
   await press("音を書き出す");
-  expect(screen.queryByRole("button", { name: "開いているクリップ…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "開いているクリップのノート…" })).toBeNull();
   answering({ kind: "rejected", message: "no notes to write" });
-  await press("曲…");
+  await press("曲のノート…");
   expect(dialog().getByRole("alert").textContent).toContain("no notes to write");
   vi.mocked(api.pickMidiFileToSave).mockResolvedValueOnce(null);
-  await press("曲…");
+  await press("曲のノート…");
   expect(sent("midi_export")).toHaveLength(1);
 });

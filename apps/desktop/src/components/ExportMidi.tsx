@@ -21,7 +21,7 @@ export function ExportMidi({ view, selected, midi: { start, problem } }: Props) 
   return (
     <>
       <div className="export-row">
-        <span className="dim">ノートを MIDI で</span>
+        <span className="dim">MIDI</span>
         {own !== null && (
           <OpButton
             operation="midi_export_clip"
@@ -30,7 +30,7 @@ export function ExportMidi({ view, selected, midi: { start, problem } }: Props) 
               start({ type: "clip", ...refs({ track: own.track.id, clip: own.clip.id }) }, own.clip.name, view);
             }}
           >
-            開いているクリップ…
+            開いているクリップのノート…
           </OpButton>
         )}
         <OpButton
@@ -40,7 +40,7 @@ export function ExportMidi({ view, selected, midi: { start, problem } }: Props) 
             start({ type: "song" }, song, view);
           }}
         >
-          曲…
+          曲のノート…
         </OpButton>
       </div>
       {problem !== null && (
