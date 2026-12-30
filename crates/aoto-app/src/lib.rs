@@ -1516,20 +1516,20 @@ impl App {
         &mut self,
         request: &Request,
         path: &Path,
-        into: Option<ImportTarget>,
+        into: Option<&ImportTarget>,
         seen: Option<&SoundSeen>,
     ) -> Result<Begun, Error> {
         let project = self.document.session().project();
         project.check_room_for_asset()?;
         let landing = Landing::of(project, into, path)?;
         let folder = self.asset_folder()?;
-        let path = path.to_owned();
-        let seen = seen.map(|seen| Token::from(seen.0.as_str()));
-        self.begin(
-            request,
-            Commit::Import { landing },
-            Plan::Import { folder, path, seen },
-        )
+        let plan = Plan::Import {
+            folder,
+            path: path.to_owned(),
+            seen: seen.map(|seen| Token::from(seen.0.as_str())),
+            hits: landing.wants_hits(),
+        };
+        self.begin(request, Commit::Import { landing }, plan)
     }
 
     /// トラックの音を書き出して、新しいオーディオトラックにする仕事を始める。足せないと分かっているときは、鳴らさない。
@@ -1936,13 +1936,11 @@ impl App {
             (Commit::ListTakes, Prepared::Takes(listing)) => {
                 work.takes = Some(Box::new(self.recordings.listed(listing)));
             }
-            (Commit::Import { landing }, Prepared::Import(source, ready)) => {
+            (Commit::Import { landing }, Prepared::Import(source, hits, ready)) => {
                 // 断るなら、ファイルを置く前に。行き先がいまもあることは、`stop_if_overtaken` が見ている。
                 let session = self.document.session();
                 session.check_room_for_edit(landing.new_ids())?;
-                let project = session.project();
-                project.check_room_for_asset()?;
-                let commands = landing.clone().commands(project, source);
+                let commands = landing.clone().commands(session, source, &hits)?;
                 ready.commit(&self.asset_folder()?)?;
                 self.edit_together(commands)?;
                 work.imported = landing.landed(self.document.session().project());
@@ -2802,7 +2800,7 @@ impl App {
                 expected,
             } => {
                 self.may_begin(*expected)?;
-                begun = self.import(request, path, *into, seen.as_ref())?;
+                begun = self.import(request, path, into.as_ref(), seen.as_ref())?;
             }
             Request::Bounce { order, expected } => {
                 self.may_begin(*expected)?;
@@ -3658,6 +3656,10 @@ fn failure(error: &Error) -> Failure {
         Failure::SoundChanged { message }
     } else if let Error::File(FileError::Asset(AssetError::SoundNotDownloaded { .. })) = error {
         Failure::SoundNotDownloaded { message }
+    } else if let Error::Slice(SliceError::OneHit | SliceError::NoHitsInFile) = error {
+        Failure::NothingToSlice { message }
+    } else if let Error::Slice(SliceError::TooManyInFile { .. }) = error {
+        Failure::TooManySlices { message }
     } else if matches!(error, Error::NoSuchJob) {
         Failure::NoSuchJob { message }
     } else if matches!(error, Error::NotArmed { .. }) {

@@ -104,6 +104,8 @@ pub(crate) enum Plan {
         path: PathBuf,
         /// 索引で見つけた音なら、そのしるし。
         seen: Option<Token>,
+        /// 打音の頭も見つける。
+        hits: bool,
     },
     Locate {
         folder: AssetFolder,
@@ -189,7 +191,8 @@ impl AssetsOf {
 
 /// 準備できたもの。手放せば、書きかけは消える。
 pub(crate) enum Prepared {
-    Import(AssetSource, Ready<Disk>),
+    /// 音と、頼まれたなら、その中の打音の頭。
+    Import(AssetSource, Vec<u32>, Ready<Disk>),
     Locate(Located, Ready<Disk>),
     Bring(Ready<Disk>),
     SaveAs(Target, Ready<Disk>),
@@ -262,10 +265,20 @@ impl Work {
 impl Plan {
     fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, Error> {
         Ok(match self {
-            Self::Import { folder, path, seen } => {
-                let (source, ready) =
-                    assets::prepare_import(task, &folder, Held::default(), &path, seen.as_ref())?;
-                Prepared::Import(source, ready)
+            Self::Import {
+                folder,
+                path,
+                seen,
+                hits,
+            } => {
+                let (held, seen) = (Held::default(), seen.as_ref());
+                if hits {
+                    let (source, hits, ready) =
+                        assets::prepare_import_with_hits(task, &folder, held, &path, seen)?;
+                    return Ok(Prepared::Import(source, hits, ready));
+                }
+                let (source, ready) = assets::prepare_import(task, &folder, held, &path, seen)?;
+                Prepared::Import(source, Vec::new(), ready)
             }
             Self::Locate {
                 folder,

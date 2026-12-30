@@ -19,7 +19,7 @@ use aoto_app::{App, Error, Finished, Stopped, Work};
 use aoto_core::{asset_file_name, AssetSource, ClipContent, Command, Project};
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Identify, Identity, Replace};
-use aoto_ipc::{FailureKind, FileIdentity, JobId, JobState, Request, View};
+use aoto_ipc::{FailureKind, FileIdentity, ImportTarget, JobId, JobState, Request, SliceBy, View};
 
 use crate::studio::*;
 
@@ -160,6 +160,8 @@ impl Files for Watched {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Import,
+    /// 取り込んで、打音の頭で切り分ける。
+    Slice,
     Locate,
     Swap,
     Collect,
@@ -171,8 +173,9 @@ pub enum Kind {
     Recover,
 }
 
-const KINDS: [Kind; 10] = [
+const KINDS: [Kind; 11] = [
     Kind::Import,
+    Kind::Slice,
     Kind::Locate,
     Kind::Swap,
     Kind::Collect,
@@ -244,6 +247,13 @@ impl Scene {
         let litter = || std::fs::copy(workspace.at("snare.wav"), stored("snare.wav"));
         match kind {
             Kind::Import => import(workspace.at("snare.wav")),
+            Kind::Slice => {
+                let whole = std::fs::read(workspace.at("snare.wav")).expect("read");
+                std::fs::write(workspace.at("snare.wav"), struck(whole)).expect("write");
+                run(app, &dispatch(Command::SceneAdd { name: "S".into() }));
+                run(app, &save(None));
+                import_into(workspace.at("snare.wav"), SLICED)
+            }
             Kind::Locate => {
                 std::fs::remove_file(stored("kick.wav")).expect("remove");
                 locate(workspace.at("kick.wav"), false)
@@ -339,7 +349,7 @@ impl Scene {
             .map(|asset| asset.source.name.as_str())
             .collect();
         let expected: &[&str] = match kind {
-            Kind::Import => &["kick.wav", "hat.wav", "snare.wav"],
+            Kind::Import | Kind::Slice => &["kick.wav", "hat.wav", "snare.wav"],
             Kind::Swap => &["snare.wav", "hat.wav"],
             _ => &["kick.wav", "hat.wav"],
         };
@@ -367,6 +377,11 @@ impl Scene {
                 assert_eq!(self.workspace.wavs("songs/two.aoto.assets"), 2);
             }
             Kind::Recover => assert!(view.recovered.is_some()),
+            Kind::Slice => {
+                let track = view.project.tracks.last().expect("a track");
+                assert!(track.pads.len() > 1, "{:?}", track.pads);
+                assert!(track.clips.iter().any(Option::is_some));
+            }
             Kind::Import | Kind::Locate | Kind::Swap | Kind::Collect | Kind::Verify => {}
         }
     }
@@ -409,6 +424,21 @@ pub fn long_wav(seed: u8, bytes: usize) -> Vec<u8> {
     out.extend(size.to_le_bytes());
     out.resize(out.len() + bytes, seed);
     out
+}
+
+const SLICED: ImportTarget = ImportTarget::Sliced {
+    scene: aoto_core::Ref::Position(1),
+    by: SliceBy::Hits,
+};
+
+/// [`long_wav`] の `wav` を、長さは同じままで、1,000 フレームめから 4,800 フレームごとに、9 つまで打音のある音にする。
+pub fn struck(mut wav: Vec<u8>) -> Vec<u8> {
+    let (samples, _) = wav[44..].as_chunks_mut::<2>();
+    for (at, sample) in samples.iter_mut().enumerate() {
+        let hits = ((at + 3_800) / 4_800).min(9);
+        *sample = [0_i16, 9_000][hits % 2].to_le_bytes();
+    }
+    wav
 }
 
 /// 作業フォルダにあるファイルすべてと、その中身。排他のためのファイル (残ってよい) は除く。

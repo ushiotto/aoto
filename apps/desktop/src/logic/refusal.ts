@@ -56,6 +56,17 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   sound_gone: { reload: false, notice: "音のファイルがありません。調べ直してください" },
   sound_changed: { reload: false, notice: "音の中身が変わっています。調べ直してください" },
   sound_not_downloaded: { reload: false, notice: "手元にない音です。Finder で取ってきてください" },
+  // 取り込みながら切り分ける音。どちらも、何も取り込んでいない。
+  nothing_to_slice: {
+    reload: false,
+    notice:
+      "打音が 1 つだけか、見つからない音なので、切り分けません。1 つの音としてなら、ドラムのパッドやサンプラーに入れられます",
+  },
+  too_many_slices: {
+    reload: false,
+    notice:
+      "切り分けると、パッドの上限 (64 枚) を超えます。新しいトラックに置き、使うところを決めてから、スライスで切ってください",
+  },
   no_such_job: { reload: false, notice: "その仕事は、もう終わっています" },
   // 録音。どれも、何も変わっていない。
   not_armed: { reload: false, notice: "録音の対象にしていないトラックには録れません" },

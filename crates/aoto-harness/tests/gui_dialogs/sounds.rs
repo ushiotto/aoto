@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use aoto_app::{Scan, Scanner, SoundHome};
 use aoto_audiofile::{Format, WavWriter};
 use aoto_file::Identify as _;
-use aoto_ipc::{Expected, ImportTarget, SoundQuery};
+use aoto_ipc::{Expected, ImportTarget, SliceBy, SoundQuery};
 
 use super::{
     expecting, json, pads, run, step, whole, App, Command, Holding, Identity, Place, Request,
@@ -313,6 +313,17 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
                 false,
                 Some(ImportTarget::NewAudioTrack {
                     scene: scene.into(),
+                }),
+            ),
+        ),
+        (
+            "sounds_sliced",
+            chosen(
+                "sounds-sliced",
+                false,
+                Some(ImportTarget::Sliced {
+                    scene: scene.into(),
+                    by: SliceBy::Hits,
                 }),
             ),
         ),

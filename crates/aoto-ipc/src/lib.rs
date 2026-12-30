@@ -133,7 +133,7 @@ pub struct SlotRef {
 }
 
 /// 取り込んだ音の行き先 ([`Request::AssetImport`])。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ImportTarget {
@@ -147,6 +147,9 @@ pub enum ImportTarget {
     Pad { track: TrackRef, pad: PadRef },
     /// ノート `note` で鳴るパッドを足す (`pad_add`)。トラックの音源はドラムに替わる。
     NewPad { track: TrackRef, note: u8 },
+    /// 切れ目で分けて、ドラムのトラックをいちばん後ろに足し、そのシーンに、もとと同じに鳴らすクリップを置く。オーディオトラックに置いてから
+    /// `clip_slice` で切るのと同じ結果で、オーディオトラックは作らない。打音の頭は、写したファイルから見つける。
+    Sliced { scene: SceneRef, by: SliceBy },
 }
 
 /// [`Request::PadPlay`] の、省いたときの値。
@@ -1366,6 +1369,12 @@ pub enum Failure {
     /// 索引で見つけた音の中身が、この Mac にない (iCloud など)。aoto は取りに行かない。Finder で取ってきてから、調べ直す。
     #[error("{message}")]
     SoundNotDownloaded { message: String },
+    /// 取り込みながら切り分ける音 ([`ImportTarget::Sliced`]) に、切るところがない: 打音が 1 つだけか、見つからない。何も変わっていない。
+    #[error("{message}")]
+    NothingToSlice { message: String },
+    /// 取り込みながら切り分けると、ドラムのパッドの数の上限を超える。何も変わっていない。
+    #[error("{message}")]
+    TooManySlices { message: String },
     /// その名前の仕事を知らない (終わってから時間がたった、アプリが起動し直した)。やめる仕事がないときも。
     #[error("{message}")]
     NoSuchJob { message: String },
@@ -1448,6 +1457,8 @@ pub enum FailureKind {
     SoundGone,
     SoundChanged,
     SoundNotDownloaded,
+    NothingToSlice,
+    TooManySlices,
     NoSuchJob,
     NotArmed,
     AlreadyRecording,
@@ -1483,6 +1494,8 @@ impl FailureKind {
             Self::SoundGone => "sound_gone",
             Self::SoundChanged => "sound_changed",
             Self::SoundNotDownloaded => "sound_not_downloaded",
+            Self::NothingToSlice => "nothing_to_slice",
+            Self::TooManySlices => "too_many_slices",
             Self::NoSuchJob => "no_such_job",
             Self::NotArmed => "not_armed",
             Self::AlreadyRecording => "already_recording",
@@ -1548,6 +1561,8 @@ impl Failure {
             Self::SoundGone { .. } => FailureKind::SoundGone,
             Self::SoundChanged { .. } => FailureKind::SoundChanged,
             Self::SoundNotDownloaded { .. } => FailureKind::SoundNotDownloaded,
+            Self::NothingToSlice { .. } => FailureKind::NothingToSlice,
+            Self::TooManySlices { .. } => FailureKind::TooManySlices,
             Self::NoSuchJob { .. } => FailureKind::NoSuchJob,
             Self::NotArmed { .. } => FailureKind::NotArmed,
             Self::AlreadyRecording { .. } => FailureKind::AlreadyRecording,
@@ -1585,6 +1600,8 @@ impl Failure {
             | Self::SoundGone { .. }
             | Self::SoundChanged { .. }
             | Self::SoundNotDownloaded { .. }
+            | Self::NothingToSlice { .. }
+            | Self::TooManySlices { .. }
             | Self::NoSuchJob { .. }
             | Self::NotArmed { .. }
             | Self::AlreadyRecording { .. }
@@ -1744,7 +1761,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 89;
+pub const PROTOCOL_VERSION: u32 = 91;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -2388,6 +2405,10 @@ pub struct Imported {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pad: Option<PadId>,
+    /// 切り分けたスライスの数 ([`ImportTarget::Sliced`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub slices: Option<usize>,
 }
 
 /// 仕事が終わったときの、文書と場所と revision。
