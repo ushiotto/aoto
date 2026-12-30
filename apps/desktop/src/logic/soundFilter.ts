@@ -27,7 +27,7 @@ export const FILTERS = {
     r96: { label: "96 kHz", query: { sample_rate: 96_000 } },
   },
   channels: {
-    [ALL]: { label: "ch", query: {} },
+    [ALL]: { label: "チャンネル", query: {} },
     mono: { label: "モノラル", query: { channels: 1 } },
     stereo: { label: "ステレオ", query: { channels: 2 } },
   },

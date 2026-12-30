@@ -302,6 +302,20 @@
   flex: 1;
   min-width: 0;
   height: 22px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.sound-filters select.on {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .sound-filters button {

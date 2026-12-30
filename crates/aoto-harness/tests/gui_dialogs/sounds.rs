@@ -293,6 +293,17 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
             both("sounds-nothing").script(&[search("zzz")]),
         ),
         (
+            "sounds_narrowed",
+            both("sounds-narrowed").script(&[Request::SoundSearch {
+                query: SoundQuery {
+                    max_seconds: Some(1.0),
+                    ..SoundQuery::default()
+                },
+                limit: Some(PAGE),
+                after: None,
+            }]),
+        ),
+        (
             "sounds_empty",
             Shelf::new("sounds-empty").scanned(&["Empty"]).script(&[]),
         ),
