@@ -883,6 +883,22 @@ fn chain_reverb() -> Vec<Command> {
     ]
 }
 
+/// Bass の音源をアナログにしたもの。
+fn chain_analog() -> Vec<Command> {
+    vec![
+        Command::tune(2, ParamId::Instrument, Instrument::Analog),
+        Command::tune(2, ParamId::AnWave2, aoto_core::AnalogWave::Pulse),
+        Command::tune(2, ParamId::AnFilter, aoto_core::AnalogFilter::Ladder),
+        set(2, 1, ParamId::AnSemi2, -12.0),
+        set(2, 1, ParamId::AnWidth, 0.3),
+        set(2, 1, ParamId::AnSub, 0.4),
+        set(2, 1, ParamId::AnCutoffHz, 420.0),
+        set(2, 1, ParamId::AnResonance, 0.7),
+        set(2, 1, ParamId::AnDriveDb, 18.0),
+        set(2, 1, ParamId::AnAmount, 36.0),
+    ]
+}
+
 /// Bass の音源をウェーブテーブルにしたもの。位置は、鳴り始めに動く。
 fn chain_wavetable() -> Vec<Command> {
     vec![
@@ -1459,6 +1475,7 @@ fn scripts() -> Vec<Script> {
         script("chain_chorus", Session::demo()).setup(chain_chorus()),
         script("chain_fm", Session::demo()).setup(chain_fm()),
         script("chain_wavetable", Session::demo()).setup(chain_wavetable()),
+        script("chain_analog", Session::demo()).setup(chain_analog()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
         script("chain_notes", Session::demo()).setup(chain_notes()),
         script("chain_master", Session::demo()).setup(chain_master()),
@@ -1481,6 +1498,11 @@ fn scripts() -> Vec<Script> {
             let mut commands = map_names();
             // 音源の前に、ノートのデバイスが 3 つ。
             commands.push(set(1, 4, ParamId::Instrument, Instrument::Wavetable));
+            commands
+        }),
+        script("map_analog", Session::default()).setup({
+            let mut commands = map_names();
+            commands.push(set(1, 4, ParamId::Instrument, Instrument::Analog));
             commands
         }),
         script("map_racks", Session::default()).setup({

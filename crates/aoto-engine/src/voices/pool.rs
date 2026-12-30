@@ -2,6 +2,8 @@
 
 use aoto_core::{Beats, ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
+use super::analog::choir;
+use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::PadStrike;
 use super::source::{Bus, Fade, Source, Tuning, Voice};
@@ -1021,11 +1023,38 @@ impl Pool {
         clip.is_some_and(|clip| same.is_none() || silent(clip))
     }
 
+    /// 横に並べて鳴らす発音 (アナログ) の、次の `out` の長さだけのフレームを足す。順は [`render`](Self::render) と同じで、
+    /// 鳴り終わった置き場は、そちらが空ける。返すものも同じ。
+    fn sing(&mut self, out: &mut Bus<'_>) -> usize {
+        // ほかの音源のトラックでは、鳴っているものを 1 度ずつ見るだけ。
+        let marked = |bits: u64| (0..64_usize).filter(move |index| bits >> index & 1 == 1);
+        let held = marked(self.voiced).any(|index: usize| {
+            let voice = self.slots.get(index).and_then(|own| own.voice.as_ref());
+            voice.is_some_and(Voice::is_analog)
+        });
+        let tail = marked(self.fading).any(|index: usize| {
+            let voice = self.tails.get(index).and_then(|own| own.as_ref());
+            voice.is_some_and(|(own, _)| own.is_analog())
+        });
+        if !held && !tail {
+            return 0;
+        }
+        let held = self.slots.iter_mut().filter_map(|own| own.voice.as_mut());
+        let tails = self.tails.iter_mut().flatten();
+        let held = held.filter_map(|own| Some((own.analog()?, None)));
+        let tails = tails.filter_map(|(own, fade)| Some((own.analog()?, Some(fade))));
+        choir(
+            held.chain(tails),
+            out.moves.and_then(Moves::analog),
+            out.mono,
+        )
+    }
+
     /// 鳴っている発音の、次の `out` の長さだけのフレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
     /// 横取りされて消えていく発音が後)。鳴り終わった置き場は空ける。
     /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out` の長さ)。
     pub(crate) fn render(&mut self, out: &mut Bus<'_>) -> usize {
-        let mut lived = 0;
+        let mut lived = self.sing(out);
         let mut bits = self.voiced;
         while bits != 0 {
             let Ok(index) = u8::try_from(bits.trailing_zeros()) else {

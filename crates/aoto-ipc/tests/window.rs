@@ -85,6 +85,7 @@ const WINDOW_ONLY: &[&str] = &[
     "SamplerSettings",
     "FmSettings",
     "WavetableSettings",
+    "AnalogSettings",
     "PadSettings",
     "CompressorSettings",
     // (`Request` の `audio_set`・`sound_search`・`sound_play_set` の項目、`AudioStatus`・`Monitoring`・`PreviewSound` の状態。)

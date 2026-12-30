@@ -180,9 +180,13 @@ mod tests {
                 serde_json::to_value(DeviceSettings::default_of(DeviceKind::Instrument))
                     .expect("json");
             expected["id"] = json!(2);
-            // FM の設定は版 39 で、ウェーブテーブルの設定は版 42 で入る。
+            // FM の設定は版 39 で、ウェーブテーブルの設定は版 42 で、アナログの設定は版 43 で入る。
             let fields = expected.as_object_mut().expect("a device");
-            fields.retain(|name, _| !name.starts_with("fm_") && !name.starts_with("wt_"));
+            fields.retain(|name, _| {
+                !["fm_", "wt_", "an_"]
+                    .iter()
+                    .any(|own| name.starts_with(own))
+            });
             assert_eq!(device, expected, "{at}");
         }
         let mut again = migrated.clone();

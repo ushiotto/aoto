@@ -31,6 +31,8 @@ test("the values of a synth are offered to lines and LFOs while it is the source
   expect(swayable("fm")).toEqual(["fm_ratio", "fm_fine", "fm_index"]);
   expect(offered("wavetable", false)).toEqual([["Position", "Warp"]]);
   expect(swayable("wavetable")).toEqual(["wt_position", "wt_warp"]);
+  expect(offered("analog", false)).toEqual([["Pulse width", "Cutoff", "Resonance"]]);
+  expect(swayable("analog")).toEqual(["an_width", "an_cutoff_hz", "an_resonance"]);
   expect(offered("saw", false)).toEqual([]);
   expect(swayable("sampler")).toEqual([]);
 });

@@ -38,6 +38,7 @@ linux-x86_64 choked_hats 43f54666a17cb805
 linux-x86_64 solo_fm 6602e522e1556d85
 linux-x86_64 drum_exits c1b52d13ad0b266a
 linux-x86_64 solo_wavetable 685c7a5c6965f6b1
+linux-x86_64 solo_analog 3c453bc7001bc099
 macos-x86_64 audio_loops ada8e4ffe4e54980
 macos-x86_64 audio_warped 9d44328dd9b79081
 macos-x86_64 demo_compressor_limiter b66b91eb3d8724d1
@@ -70,6 +71,7 @@ macos-x86_64 choked_hats 43f54666a17cb805
 macos-x86_64 solo_fm 6602e522e1556d85
 macos-x86_64 drum_exits c1b52d13ad0b266a
 macos-x86_64 solo_wavetable 685c7a5c6965f6b1
+macos-x86_64 solo_analog 3c453bc7001bc099
 macos-aarch64 demo_drop 7a584cd065f89911
 macos-aarch64 demo_shaped 3dfc83f1aecd2cb1
 macos-aarch64 solo_saw 50fb6613be252489
@@ -78,6 +80,7 @@ macos-aarch64 solo_hat 1987773da6a5c8fd
 macos-aarch64 solo_saw_fold_bandpass c59f2c4060860581
 macos-aarch64 solo_fm 6602e522e1556d85
 macos-aarch64 solo_wavetable 685c7a5c6965f6b1
+macos-aarch64 solo_analog 3c453bc7001bc099
 macos-aarch64 demo_eq_saturator c40bc013fcffc31d
 macos-aarch64 demo_delay_reverb 7ef01e8d3eebc7f9
 macos-aarch64 demo_chorus 0bf2b68930b734db

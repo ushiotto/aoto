@@ -314,7 +314,7 @@ pub fn pads() -> impl Strategy<Value = Command> {
             |(track, note, asset, low, high, name)| Command::PadAdd { track, note, asset, low, high, name }
         ),
         2 => (on(), pad()).prop_map(|(track, pad)| Command::PadRemove { track, pad }),
-        1 => on().prop_map(|track| Command::PadsClear { track }),
+        2 => on().prop_map(|track| Command::PadsClear { track }),
         2 => (on(), pad(), name()).prop_map(|(track, pad, name)| Command::PadRename { track, pad, name }),
         4 => (on(), pad(), key(), strength(), strength())
             .prop_map(|(track, pad, note, low, high)| Command::PadSetKeys { track, pad, note, low, high }),
@@ -1900,7 +1900,11 @@ pub fn needs_a_newer_instrument(command: &Command) -> bool {
         Command::DeviceSetParam { param, value, .. } => match value {
             ParamValue::Instrument(Instrument::Saw | Instrument::Kick | Instrument::Hat) => false,
             ParamValue::Instrument(
-                Instrument::Sampler | Instrument::Drums | Instrument::Fm | Instrument::Wavetable,
+                Instrument::Sampler
+                | Instrument::Drums
+                | Instrument::Fm
+                | Instrument::Wavetable
+                | Instrument::Analog,
             ) => true,
             _ => *param != ParamId::Instrument && DeviceKind::Instrument.params().contains(param),
         },
