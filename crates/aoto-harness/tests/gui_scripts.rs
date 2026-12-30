@@ -19,6 +19,7 @@ use aoto_core::{
     SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef, TrackSource,
     MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
 };
+use aoto_engine::loudness::heard::Loud;
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
@@ -43,6 +44,8 @@ struct Script {
     steps: Vec<Step>,
     /// 音声の流れがあるアプリの答えにするなら、準備のあとと、1 手ごとに、エンジンが鳴らすフレーム数 (48 kHz)。
     heard: Option<usize>,
+    /// メーターに、マスターの聞こえる大きさも入れるか (入れなければ、画面に出ない)。
+    loud: bool,
 }
 
 fn script(name: &'static str, start: Session) -> Script {
@@ -52,6 +55,7 @@ fn script(name: &'static str, start: Session) -> Script {
         setup: Vec::new(),
         steps: Vec::new(),
         heard: None,
+        loud: false,
     }
 }
 
@@ -68,6 +72,11 @@ impl Script {
 
     fn heard(mut self, frames: usize) -> Self {
         self.heard = Some(frames);
+        self
+    }
+
+    fn loud(mut self) -> Self {
+        self.loud = true;
         self
     }
 }
@@ -217,14 +226,14 @@ fn mixer() -> Vec<Command> {
 
 /// `session` を頭から 0.5 秒鳴らしたときのメーター (`aoto_ipc::Meters` と同じ形)。
 /// 画像と台本が OS による最下位ビットの違いで変わらないよう、dB は整数に丸める。
-fn meters(session: &Session) -> Value {
+fn meters(session: &Session, loud: bool) -> Value {
     let plan = RenderPlan::new(
         Generation::FIRST,
         session.project(),
         session.runtime(),
         48_000,
     );
-    let mut engine = Engine::playing(48_000, Play::Song);
+    let mut engine = Engine::playing(48_000, Play::Song).with_loudness();
     engine.render(&plan, &mut vec![0.0; 48_000]);
     let board = Board::default();
     engine.publish_meters(&board);
@@ -251,7 +260,23 @@ fn meters(session: &Session) -> Value {
             })
         })
         .collect();
-    json!({"tracks": tracks, "master": meter(reading.master()), "reductions": reductions})
+    let mut told =
+        json!({"tracks": tracks, "master": meter(reading.master()), "reductions": reductions});
+    if loud {
+        let mut heard = Loud::default();
+        for hop in engine.loudness_hops() {
+            heard.add(hop);
+        }
+        let heard = heard.of(Generation::FIRST).expect("measured");
+        told["loudness"] = json!({
+            "momentary_lufs": heard.momentary.map(f64::round),
+            "short_term_lufs": heard.short_term.map(f64::round),
+            "integrated_lufs": heard.integrated.map(f64::round),
+            "true_peak_db": heard.true_peak.map(f64::round),
+            "missing_ms": heard.missed * 100,
+        });
+    }
+    told
 }
 
 fn track_add(name: &str) -> Command {
@@ -1273,7 +1298,8 @@ fn scripts() -> Vec<Script> {
         script("mixer", Session::demo())
             .setup(mixer())
             .steps(vec![click_scene(3), toggle_solo(3)])
-            .heard(TAKEN),
+            .heard(TAKEN)
+            .loud(),
         script("demo_tempo_up", Session::demo()).steps(vec![tempo_up()]),
         script("tempo_limit", Session::demo())
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
@@ -1519,7 +1545,8 @@ fn scripts() -> Vec<Script> {
                 });
                 commands
             })
-            .heard(480),
+            .heard(480)
+            .loud(),
         // 止まるのを待っているトラック (音声スレッドが起動を受け取ったあと): 空のスロットは「いますぐ止める」になる。
         script("map_stopping", Session::default())
             .setup({
@@ -1636,7 +1663,7 @@ fn to_text(script: &Script) -> String {
          export const script: Script = {{\n  project: {start},\n  revision: {},\n  runtime: {runtime},\n{}  playhead: {at_start},\n  meters: {},\n  steps: [\n{}  ],\n}};\n",
         json!(revision),
         told.concat(),
-        meters(&session),
+        meters(&session, script.loud),
         steps.concat()
     )
 }

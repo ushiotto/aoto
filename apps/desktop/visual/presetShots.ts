@@ -48,7 +48,7 @@ export const PRESET_SHOTS: Shot[] = [
   {
     name: "presets-racks",
     shows: "ラックのあるチェーンごと入れ替えたところ。ラックのあるプリセットは、いくつあるかを言う",
-    ...at("presets_racks", [...CHAIN, "Parallel Dirt を当てる"]),
+    ...at("presets_racks", [...CHAIN, { preset: "Parallel Dirt を当てる" }]),
   },
   {
     name: "presets-one-rack",
@@ -79,7 +79,10 @@ export const PRESET_SHOTS: Shot[] = [
     shows: "プリセットを消す前に、名前をすべて見せて尋ねる",
     ...at(
       "presets",
-      [...CHAIN, "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す"],
+      [
+        ...CHAIN,
+        { preset: "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す" },
+      ],
       "このプリセットを消しますか?",
     ),
   },
@@ -88,7 +91,10 @@ export const PRESET_SHOTS: Shot[] = [
     shows: "下にモニターの帯が出ているときの、プリセットを消す前の確認",
     ...at(
       "presets_monitored",
-      [...CHAIN, "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す"],
+      [
+        ...CHAIN,
+        { preset: "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す" },
+      ],
       "このプリセットを消しますか?",
     ),
     hears: "deaf",

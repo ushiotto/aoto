@@ -1063,7 +1063,7 @@ proptest! {
     ) {
         let mut session = band(
             &[Instrument::Saw, Instrument::Hat, Instrument::Fm, Instrument::Wavetable],
-            3,
+            4,
         );
         run(&mut session, &sway(3, OF_FM));
         run(&mut session, &sway(4, OF_WAVETABLE));

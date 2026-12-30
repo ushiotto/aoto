@@ -2,12 +2,13 @@
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Job, Request } from "../src/types";
+import { pressPreset } from "./listRows";
 import { grabAndMove, grippable, takeReceived } from "./pointer";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Script, Stage } from "./stage";
 
-export { grippable, takeReceived } from "./pointer";
+export { bringFiles, grippable, takeReceived } from "./pointer";
 export { actOnSong } from "./songActs";
 export { takePicture } from "./picture";
 
@@ -20,7 +21,7 @@ const FONTS = ['400 12px "JetBrains Mono"', '700 12px "JetBrains Mono"'];
 /** 舞台の文書の名前。画面からの依頼には、これと、そのときの revision が前提として付く。 */
 export const DOCUMENT = "00000000000000a1.0";
 
-interface Options {
+export interface Options {
   path?: string | null;
   lenient?: boolean;
   /** 保存していない変更がある状態で始める。 */
@@ -77,6 +78,7 @@ export async function open(
     const { pathname } = new URL(route.request().url());
     return route.fulfill({ path: join(DIST, pathname === "/" ? "index.html" : pathname) });
   });
+  if (scripted?.now !== undefined) await page.clock.setFixedTime(scripted.now);
   await page.addInitScript((initial) => {
     window.aotoStage = initial;
   }, stage);
@@ -169,6 +171,7 @@ export async function pressAll(page: Page, presses: readonly Press[]): Promise<v
   /* oxlint-disable no-await-in-loop -- 前に押したものが出す部品を、次に押す */
   for (const press of presses) {
     if (typeof press === "string") await page.getByRole("button", { name: press, exact: true }).click();
+    else if ("preset" in press) await pressPreset(page, press.preset);
     else await page.getByRole("combobox", { name: press.list, exact: true }).selectOption({ label: press.option });
   }
   /* oxlint-enable no-await-in-loop */

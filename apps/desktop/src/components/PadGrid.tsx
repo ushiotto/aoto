@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { Pads } from "../hooks/usePads";
-import { landingOn, padAttribute, type PadLanding, type PadPlace } from "../logic/foundPads";
+import { usePadUnder } from "../hooks/usePadUnder";
+import { landingOn, padAttribute, type PadPlace } from "../logic/foundPads";
 import { CELLS, padsOutside, type PadCell } from "../logic/padGrid";
 import { noteName } from "../logic/rollMath";
 import type { Track } from "../types";
@@ -11,15 +12,14 @@ interface Props {
   pads: Pads;
   /** 読み上げの名前の頭 (どのトラックの、何か)。 */
   prefix: string;
-  /** 見つけた音を運んでいるなら、その下のマス。 */
-  landing?: PadLanding | null;
   /** ページのボタンのあいだに置くもの。書かなければ、見えているノートの範囲。 */
   middle?: ReactNode;
 }
 
 /** パッドの 4×4。いちばん低い音が左下。フォーカスは、マス目が 1 つだけ持つ。 */
-export function PadGrid({ track, pads, prefix, landing = null, middle }: Props) {
+export function PadGrid({ track, pads, prefix, middle }: Props) {
   const id = useId();
+  const landing = usePadUnder();
   const { lowest, cells, pick, keys, higher, lower, choice } = pads;
   const { below, above } = padsOutside(track, lowest);
   return (

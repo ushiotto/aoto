@@ -12,6 +12,8 @@ export type Listing = Pick<
   | "assetList"
   | "assets"
   | "checked"
+  | "tidied"
+  | "run"
   | "takeList"
   | "takes"
   | "exportOpen"
@@ -34,7 +36,16 @@ export function Lists({ session, progress }: Props) {
   const { view, selected } = session;
   if (view === null) return null;
   if (session.assetList)
-    return <AssetsDialog view={view} checked={session.checked} assets={session.assets} progress={progress} />;
+    return (
+      <AssetsDialog
+        view={view}
+        checked={session.checked}
+        tidied={session.tidied}
+        assets={session.assets}
+        run={session.run}
+        progress={progress}
+      />
+    );
   if (session.takeList)
     return <TakesDialog view={view} selected={selected} takes={session.takes} progress={progress} />;
   const track = view.project.tracks.find(({ id }) => id === session.bouncing);

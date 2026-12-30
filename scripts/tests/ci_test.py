@@ -248,7 +248,7 @@ class DesktopProof(unittest.TestCase):
     def test_changed_cache_inputs_run(self):
         for name in (
             "Cargo.lock", "Cargo.toml", "crates/a/Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml",
-            "apps/desktop/package-lock.json", CI,
+            CI,
         ):
             with self.subTest(name):
                 self.repo.git("reset", "-q", "--hard", self.repo.base)
@@ -305,7 +305,7 @@ class DesktopProof(unittest.TestCase):
 class CiOk(unittest.TestCase):
     def ok(self, event="push", ref="refs/heads/main", decision="verified", **results):
         base = {"core": "success", "test": "success", "test-complete": "success", "deny": "success", "frontend": "success",
-                "desktop-proof": "success", "desktop": "skipped"}
+                "visual": "success", "bench": "success", "desktop-proof": "success", "desktop": "skipped"}
         base.update({key.replace("_", "-"): value for key, value in results.items()})
         needs = {key: {"result": value, "outputs": {}} for key, value in base.items() if value is not None}
         if "desktop-proof" in needs and decision is not None:
@@ -338,7 +338,7 @@ class CiOk(unittest.TestCase):
 
     def test_a_job_that_did_not_succeed_fails_on_main_and_on_pull_requests(self):
         for check in (self.ok, self.pr):
-            for name in ("core", "test", "test_complete", "deny", "frontend", "desktop"):
+            for name in ("core", "test", "test_complete", "deny", "frontend", "visual", "bench", "desktop"):
                 for result in ("failure", "cancelled", "skipped"):
                     if (check, name, result) == (self.ok, "desktop", "skipped"):
                         continue
@@ -383,18 +383,34 @@ class Workflow(unittest.TestCase):
 
     def test_only_desktop_can_be_skipped_and_only_on_a_push_to_main(self):
         conditions = {name: " ".join(str(value["if"]).split()) for name, value in self.jobs.items() if "if" in value}
+        unless_verified = (
+            f"!cancelled() && !({self.MAIN_PUSH} && needs.desktop-proof.result == 'success'"
+            " && needs.desktop-proof.outputs.decision == 'verified')"
+        )
         self.assertEqual(
             conditions,
             {
                 "desktop-proof": self.MAIN_PUSH,
-                "desktop": f"!cancelled() && !({self.MAIN_PUSH} && needs.desktop-proof.result == 'success'"
-                " && needs.desktop-proof.outputs.decision == 'verified')",
+                "desktop": unless_verified,
                 "ci-ok": "always()",
             },
             "ジョブを省く条件が変わりました。PR と手動の実行では、desktop を必ず実行します。省いてよいのは、"
             "main への push で desktop-proof が verified と答えたときだけです。条件を変えるなら scripts/ci-ok.sh も合わせます。",
         )
         self.assertEqual(self.jobs["desktop"]["needs"], "desktop-proof")
+
+    def test_only_desktop_takes_a_runner_of_macos(self):
+        self.assertEqual(
+            [name for name, value in self.jobs.items() if "macos" in value["runs-on"]], ["desktop"],
+            "macOS の実行機は少なく、PR が並ぶと待ちます。macOS でしかできない検査だけを、desktop に置いてください。",
+        )
+
+    def test_every_check_of_the_list_has_a_job(self):
+        ran = {name for value in self.jobs.values() for step in value["steps"]
+               if (step.get("run") or "").startswith("scripts/check.sh ") for name in step["run"].split()[1:]}
+        text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+        every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy types").split()
+        self.assertEqual(ran - {'"test:$SHARD"'}, set(every), "手元の `scripts/check.sh` と、CI のジョブが動かす検査は、同じにしてください。")
 
     def test_no_job_can_succeed_without_running_its_steps(self):
         for name, value in self.jobs.items():
@@ -448,6 +464,71 @@ class Shards(unittest.TestCase):
 
     ALL = ["a::x one", "a::x two", "b three"]
 
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("ci_tests", ROOT / "scripts/ci-tests.py")
+        cls.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.script)
+
+    def test_every_test_is_in_one_group_and_the_seconds_are_even(self):
+        tests = {("a", f"t{n}") for n in range(300)} | {("b", "long"), ("b", "alone")}
+        known = {"median": 0.1, "tests": {"b long": 40.0, "b alone": 20.0, "a t7": 30.0, "gone away": 500.0}}
+        for count in (1, 2, 3, 7):
+            groups = self.script.divided(tests, {("b", "alone")}, known, count)
+            self.assertEqual(sorted(own for group in groups for own in group), sorted(tests))
+            # 並べる順にも、集合の順にもよらない。
+            self.assertEqual(groups, self.script.divided(sorted(tests, reverse=True), {("b", "alone")}, known, count))
+        # 独り占めする 20 秒は、4 つ並べられる 80 秒と同じ重さ。
+        weights = [sum({"t7": 30, "long": 40, "alone": 80}.get(name, 0.1) for _, name in group) for group in
+                   self.script.divided(tests, {("b", "alone")}, known, 2)]
+        self.assertAlmostEqual(weights[0], weights[1], delta=1)
+
+    def test_the_shards_are_split_by_the_list_of_nextest_and_the_config(self):
+        """`split` を、用意した一覧を返す cargo で動かす。独り占めの式は、.config/nextest.toml のもの。"""
+        names = [f"t{n}" for n in range(9)]
+
+        def listing(profile, *more):
+            chosen = names[:1] if "-E" in more else names
+            if "-E" in more:
+                self.assertIn("binary_id(aoto-ipc::server)", more[more.index("-E") + 1])
+            cases = {name: {"filter-match": {"status": "matches" if name in chosen else "mismatch"}} for name in [*names, "skipped"]}
+            return {"rust-suites": {"a::x": {"binary-id": "a::x", "testcases": cases}}}
+
+        found = []
+        for shard in ("2/4", "3/4", "4/4"):
+            out = io.StringIO()
+            with mock.patch.object(self.script, "listing", listing), contextlib.redirect_stdout(out):
+                self.script.split(shard)
+            found += re.findall(r"test\(=(\w+)\)", out.getvalue())
+        self.assertEqual(sorted(found), names)
+
+    def test_the_expressions_name_each_binary_once(self):
+        self.assertEqual(
+            self.script.expressions([("b::bin/c", "z"), ("a", "m::y"), ("a", "m::x")]),
+            ["binary_id(=a) & (test(=m::x) | test(=m::y))", "binary_id(=b::bin/c) & (test(=z))"],
+        )
+
+    def test_the_committed_seconds_can_be_read(self):
+        known = json.loads((ROOT / "scripts/ci-seconds.json").read_text(encoding="utf-8"))
+        self.assertGreater(known["median"], 0)
+        self.assertTrue(known["tests"])
+        for name, seconds in known["tests"].items():
+            self.assertRegex(name, r"^\S+ \S+$")
+            self.assertGreaterEqual(seconds, self.script.WORTH)
+
+    def test_only_the_seconds_of_the_shared_tests_are_remembered(self):
+        records = [{"doc": True, "seconds": {"w one": 90.0}}, {"doc": False, "seconds": {"a x": 0.1, "a y": 3.14}},
+                   {"doc": False, "seconds": {"b z": 0.2}}]
+        self.assertEqual(self.script.remembered(records), {"median": 0.2, "tests": {"a y": 3.1}})
+
+    def test_a_test_over_the_limit_is_named_with_what_to_do(self):
+        junit = '<testsuites><testsuite name="a::x"><testcase name="one" time="%s"/></testsuite></testsuites>'
+        limit = self.script.LIMIT
+        self.assertEqual(self.script.too_slow(self.script.timed(junit % limit)), "")
+        said = self.script.too_slow(self.script.timed(junit % (limit + 5)))
+        for part in (f"{limit + 5} 秒: a::x one", "aoto_cases::usual", "scripts/check.sh fast -p"):
+            self.assertIn(part, said)
+
     def check(self, *records):
         with tempfile.TemporaryDirectory() as directory:
             for number, record in enumerate(records):
@@ -463,7 +544,8 @@ class Shards(unittest.TestCase):
             return answer.returncode, answer.stderr
 
     def shard(self, number, ran, **changes):
-        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL, **changes}
+        seconds = dict.fromkeys(ran, 1.0)
+        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL, "seconds": seconds, **changes}
 
     def test_shards_that_add_up_to_every_test_pass(self):
         self.assertEqual(self.check(self.shard(1, self.ALL[:2]), self.shard(2, self.ALL[2:])), (0, ""))
@@ -757,13 +839,14 @@ class Arm64(unittest.TestCase):
             ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
             input=text, capture_output=True, text=True, check=True,
         ).stdout)
-        desktop = json.loads(subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read)['jobs']['desktop'])"],
+        jobs = json.loads(subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read)['jobs'])"],
             input=(ROOT / CI).read_text(encoding="utf-8"), capture_output=True, text=True, check=True,
         ).stdout)
         self.assertEqual(
-            workflow["jobs"], {self.script.JOB: {"runs-on": "macos-latest", "steps": desktop["steps"]}},
-            "desktop-arm64.yml の手順は、ci.yml の desktop と同じにしてください。",
+            workflow["jobs"],
+            {self.script.JOB: {"runs-on": "macos-latest", "steps": [*jobs["desktop"]["steps"], jobs["bench"]["steps"][-1]]}},
+            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測を続けたものにしてください。",
         )
         # YAML の `on` は、読むと true になる。
         self.assertEqual(workflow["true"], {"push": {"branches": ["main"]}, "workflow_dispatch": None})
@@ -949,6 +1032,20 @@ class Unoptimised(unittest.TestCase):
                     self.assertEqual("--cargo-profile" in line, "--profile fast" in line, f"{line}\n{self.WHY}")
                 if name[0] == "fast":
                     self.assertTrue(any("--profile watch" in line for line in runs), "見張るテストも動かしてください。")
+
+
+class Desktop(unittest.TestCase):
+    def test_every_test_of_the_app_is_in_its_binary(self):
+        # scripts/check.sh desktop は `--bin aoto-desktop` で選ぶ。ほかの置き場のテストは、動かないまま緑になる。
+        app = ROOT / "apps/desktop/src-tauri"
+        self.assertEqual(
+            [str(path.relative_to(ROOT)) for path in (app / "tests", app / "src/lib.rs", app / "src/bin", app / "examples") if path.exists()], [],
+            "アプリ本体に、src/main.rs のほかの置き場を足すなら、scripts/check.sh の desktop の cargo test でも選んでください。",
+        )
+        self.assertIn(
+            "cargo test -p aoto-desktop -p aoto-harness --bin aoto-desktop --test migrated_audio",
+            (ROOT / "scripts/check.sh").read_text(encoding="utf-8"),
+        )
 
 
 class DesktopTypes(unittest.TestCase):

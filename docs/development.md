@@ -52,8 +52,12 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   消すので (#247)、どの動かし方でも最適化しない。スタックの大きさを決めて動かすテスト (名前が `_in_a_small_stack` で終わる) も、
   最適化すると、あふれるのが見えなくなるので、ここに入る。残りの組が、ほかの全部を、音の計算をするクレートだけ
   最適化して (`Cargo.toml` の `profile.shard`) 動かす。
-- 残りを分けるのは `cargo-nextest` の `slice` で、テストを 1 つずつ順に組へ配る。どのバイナリをどの組に、という一覧は
-  書かないので、テストが増えても古くならない。組の数は `ci.yml` の `test` の `matrix` だけが決める。
+- 残りは、前に測った秒 (`scripts/ci-seconds.json`) がそろうように分ける。計算するのは `scripts/ci-tests.py split` で、どのテストを
+  どの組に、という一覧は書かない。載っていないテストは中央値とみなす。同じ commit なら、いつも同じ分け方になる。組の数は
+  `ci.yml` の `test` の `matrix` だけが決める。組の時間が大きくずれてきたら `scripts/ci-tests.py renew` で秒を書き直す
+  (`main` で最後に通った CI のものになる)。古くても、遅くなるだけで、漏れはしない。
+- **1 つのテストは、CI で 240 秒まで** (`scripts/ci-tests.py` の `LIMIT`)。1 つは分けて動かせないので、超えると CI の全部が待つ。
+  超えたら組が落ちて、名前と直し方を言う。調べることや、ランダムなテストの数の合計は減らさない。
 - **漏れは `test-complete` が見つける** (`scripts/ci-tests.py`)。組ごとに、実際に動いたテストを書き留め、
   合わせたものが `cargo nextest list` の全部と同じでなければ落ちる。`ci-ok` は `test` と `test-complete` の両方を見る。
 - 途中で落ちても最後まで動かすので、1 度の実行で、落ちるテストがすべて見える。やり直し (retry) はしない。
@@ -122,7 +126,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 - 証拠と、根拠にした commit・実行・ジョブの番号は、`desktop-proof` と `ci-ok` のログに出る。
 - ブランチが使えるのは `main` が保存したキャッシュだけなので、`main` で最後に `desktop` が通ったときから
-  依存かツールの版 (`Cargo.lock`・`Cargo.toml`・`rust-toolchain.toml`・`package-lock.json`・`ci.yml`) が変わったか、
+  依存かツールの版 (`Cargo.lock`・`Cargo.toml`・`rust-toolchain.toml`・`ci.yml`) が変わったか、
   7 日が過ぎたか、キャッシュが消えていたら、証拠があっても実行する。
 - **`main` で全部を実行させる**: `gh workflow run ci.yml --ref main` (手動の実行では省かない。実行中の `main` の CI は打ち切られる)。
 - 過去の commit で判定を試す方法は、`scripts/ci-desktop-proof.sh` の先頭にある。
@@ -298,7 +302,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 音声の台本 (スクリーンショット用) は、音声の持ち主の答えから作る (手で書き換えない) | 同 `the_audio_script_for_the_screenshots_matches_the_controller` | 3 |
 | 計画は、制御側のスレッドでだけ解放する (値ごとに、ちょうど 1 度)。速く送り続けても、生きている計画の数は上限を超えず、いちばん新しいものが勝ち、終わったあとに残らない。受け手を捨てるのと同時に送っても同じ | `aoto-harness/tests/plan_exchange.rs` (2 スレッド、1 万回)、`aoto-engine/tests/exchange.rs` | 3 |
 | 受け渡しの容量は 2 以上 (1 つでは、新しい計画が永久に届かない) | コンパイル (`exchange::Capacity::of`)、`aoto-engine/tests/exchange.rs` の `a_capacity_below_two_is_refused` / `the_newest_value_arrives_at_the_minimum_capacity` | 1 |
-| 続けて作った計画 (索引を使い回す) は、いちから作った計画と同じもので、同じ音になる (どんなコマンドの並びのあとでも) | `aoto-engine/tests/plan.rs` の `continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands` | 3 |
+| 続けて作った計画 (索引と線を使い回す) は、分けた配置のノートの名前だけを覚えていて残りをいちから作った計画と同じもので、同じ音になる (どんなコマンドの並びのあとでも) | `aoto-engine/src/plan/again.rs` の `continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands` / `a_line_whose_points_moved_is_made_again` | 3 |
 | 発音と消音のフレームは、エンジンの部品 (時計、索引、走査) を使わずに式から求めたものと同じ (決まった意地の悪い例、切り方 512 通り。音はどの切り方でも 1 ビットも違わない) | `aoto-engine/tests/plan_oracle.rs` | 3 |
 | 音源の波形・包絡・音量は、エンジンの部品を使わない式と合う (サンプラーのほかの 4 つの音源、3 つのテンポとレート。1 サンプルの差は 2e-6 まで) | `aoto-engine/tests/voices.rs` の `every_instrument_matches_formulas_that_share_no_engine_code` | 3 |
 | 出力は、ブロックの切り方によらない (1 フレームのブロックも、境ちょうどのイベントも) | 同 `output_does_not_depend_on_how_the_blocks_are_cut` | 3 |
@@ -374,7 +378,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 書き出しを頼んだあとで、その先へ保存したものは、書き出しに置き換えられない | `aoto-app/tests/exports.rs` の `a_project_saved_onto_the_target_of_an_export_stays` | 3 |
 | いま鳴っているものの書き出しは、始まる前に替わった起動を鳴らさない | `aoto-app/tests/exports.rs` の `what_is_playing_is_what_the_app_will_play` | 3 |
 | 書き出しのスレッドは、音声と画面より後に回る | `apps/desktop/src-tauri/src/job_tests.rs` の `the_export_runs_behind_the_other_threads` | 3 |
-| 書き出しに使うメモリは、10 秒でも 1 時間でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
+| 書き出しに使うメモリは、10 秒でも 15 分でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
 | 範囲の書き出しは、全部を書き出して切り出したものと 1 ビットも違わない。余韻を足すときの終わりは、アプリの `track-stop-now` と 1 ビットも違わず、鳴り終わったと言ったあとはちょうど 0 | `aoto-harness/tests/export_extent.rs` | 3 |
 | いちばん長い音の道 (22 段) は、段の数 × 余韻の上限で必ず鳴り終わる | `aoto-engine/tests/tails.rs` の `the_longest_path_ends_after_every_stage_has_had_its_limit` | 3 |
 | 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
@@ -615,7 +619,7 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
 | 窓の大きさ (既定 1440×900、対応する最小 1000×640)。どの状態も両方で撮り、検査する | `apps/desktop/visual/windows.ts` |
 | 手元で撮った画像 | `apps/desktop/visual/out/` |
 | 基準の画像 (CI の環境で撮ったもの) | `apps/desktop/visual/baseline/` |
-| CI が撮った画像と、基準との差 (expected / actual / diff) | CI の frontend ジョブの artifact `visual` (`out/`、`report/index.html`) |
+| CI が撮った画像と、基準との差 (expected / actual / diff) | CI の visual ジョブの artifact `visual` (`out/`、`report/index.html`) |
 | 画面の部品・アクセシブルな名前・送る `Command` の表 | [feature-map.md](feature-map.md) (生成物) |
 
 - **画像の比較は CI だけ。** 文字の描き方が OS で違うので、基準の画像は CI のコンテナ

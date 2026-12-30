@@ -5,11 +5,9 @@ import {
   gripSound,
   isCarried,
   liveFound,
-  padLanding,
   type Arrival,
   type FoundHold,
 } from "../logic/foundDrag";
-import type { PadLanding } from "../logic/foundPads";
 import { chosenAt } from "../logic/soundChoice";
 import type { SoundEntry, View } from "../types";
 import type { Pointer } from "./usePointerHold";
@@ -21,8 +19,6 @@ export interface FoundGrip extends Pick<SlotDrag<FoundHold>, "handlers" | "wasDr
   /** 運んでいる音の場所。運んでいなければ null。 */
   carried: string | null;
   begin: (e: Pointer, sound: SoundEntry) => void;
-  /** 運んでいる音が、ドラムのパッドの上にいるなら、そのマス。 */
-  landing: PadLanding | null;
 }
 
 /**
@@ -60,7 +56,6 @@ export function useFoundDrag(
       },
       handlers,
       wasDragged,
-      landing: padLanding(arrival),
     },
   };
 }

@@ -1,6 +1,15 @@
 import { useCallback, useState } from "react";
 import { pickAudioFile } from "../api";
-import { assetRequest, importing, importingFound, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
+import {
+  assetRequest,
+  importing,
+  importingFound,
+  importingInto,
+  locating,
+  needsFile,
+  VERIFY,
+  type AssetAim,
+} from "../logic/assets";
 import { slotOf } from "../logic/foundImport";
 import { foundWhy, type FoundWhy } from "../logic/foundWhy";
 import type { Delivery } from "../logic/outbox";
@@ -34,8 +43,16 @@ export interface AssetActions {
   locate: (seen: View, asset: Asset, replace: boolean) => void;
   /** すべて、中身まで読んで確かめる。 */
   verify: (seen: View) => void;
+  /** ファイルを選ばない依頼: 調べる・隔離する・戻す・集める。 */
+  tidy: (seen: View, aim: AssetAim) => void;
+  /** Finder から落ちたファイル `path` を取り込み、`into` に置く (なければ、取り込むだけ)。 */
+  importDropped: (seen: View, path: string, into?: ImportTarget) => void;
+  /** 頼む前に断るわけを、下の帯に出す。 */
+  refuse: (why: string) => void;
   /** 一覧を開く・閉じる。 */
   show: (open: boolean) => void;
+  /** 写せなかったファイルの知らせを、片づける。 */
+  closeBehind: () => void;
   /** 直前の操作が通らなかった理由と、その文書。 */
   problem: AssetProblem | null;
 }
@@ -56,12 +73,13 @@ interface Wiring {
   send: (current: View, request: Stated | null) => Promise<Delivery>;
   /** 一覧の開け閉めを、画面の状態に伝える。 */
   open: (open: boolean) => void;
+  closeBehind: () => void;
   /** 送らなかった理由を、下の帯に出す。 */
   failed: (error: string) => void;
 }
 
 /** 音声ファイルの操作。`wiring` の関数は、作り直されないものであること (useCallback)。 */
-export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
+export function useAssets({ read, send, open, closeBehind, failed }: Wiring): AssetActions {
   const [problem, setProblem] = useState<AssetProblem | null>(null);
 
   /** 直前の状態を読み、`aim` がまだ押したときのもの (文書と相手) を指しているかを確かめる。 */
@@ -87,12 +105,12 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
     [send],
   );
   const start = useCallback(
-    async (seen: View, aim: AssetAim): Promise<boolean> => {
+    async (seen: View, aim: AssetAim, given?: string): Promise<boolean> => {
       setProblem(null);
       const run = async (): Promise<Performed | null> => {
         const ready = await prepare(seen, aim);
         if ("why" in ready) return ready;
-        const path = needsFile(aim) ? await pickAudioFile() : "";
+        const path = needsFile(aim) ? (given ?? (await pickAudioFile())) : "";
         // 選ぶのをやめたら、何も言わない。
         return path === null ? null : deliver(seen, ready.current, aim, path);
       };
@@ -135,6 +153,18 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
     },
     [start],
   );
+  const tidy = useCallback(
+    (seen: View, aim: AssetAim) => {
+      void start(seen, aim);
+    },
+    [start],
+  );
+  const importDropped = useCallback(
+    (seen: View, path: string, into?: ImportTarget) => {
+      void start(seen, importingInto(into), path);
+    },
+    [start],
+  );
   const show = useCallback(
     (shown: boolean) => {
       setProblem(null);
@@ -142,5 +172,5 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
     },
     [open],
   );
-  return { importFile, importFound, locate, verify, show, problem };
+  return { importFile, importFound, importDropped, refuse: failed, locate, verify, tidy, show, closeBehind, problem };
 }

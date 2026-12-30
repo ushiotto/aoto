@@ -186,6 +186,7 @@
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Enter` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `F2` | 押す | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › LoudnessReadout | button | `マスターの大きさを測り直す` | クリック | `meter_reset` |
 | Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を下げる` | クリック | — (画面の中だけ) |
 | Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を上げる` | クリック | `count_in_set` |
 | Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を下げる` | クリック | `metronome_set_level` |
@@ -352,6 +353,7 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `プロジェクトの音声ファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
@@ -983,6 +985,25 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Index sustain` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Index sustain` | ⌥ クリック | `device_set_param` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › Selector › Choice | combobox | `<track> 4 Source Mod shape` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › Selector › Choice | combobox | `<track> 4 Source Table` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position sweep` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position sweep` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position sweep` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position attack` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position attack` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position attack` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position decay` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position decay` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position decay` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position sustain` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position sustain` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Position sustain` | ⌥ クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Warp` | 左右にドラッグ | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Warp` | ダブルクリックか Enter で入力、Enter | `device_set_param` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › ParamRows › Row$1 › DeviceDial › ParamDial › Knob | slider | `<track> 4 Source Warp` | ⌥ クリック | `device_set_param` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の始点` | 左右にドラッグ | `clip_set_region` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 区間の終点` | 左右にドラッグ | `clip_set_region` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › ClipWave › WavePlot › WaveGrip | slider | `<track> <clip> 鳴り始め` | 左右にドラッグ | `clip_set_start` |
@@ -1124,8 +1145,29 @@
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `それでも取り戻す` | 残った作業とファイルが合わないときクリック | `recover` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を探す` | 音声ファイルの一覧でクリック | `asset_locate` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を差し替える` | 音声ファイルの一覧でクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `<asset>.wav を外す` | 音声ファイルの一覧でクリック | `asset_remove` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets | button | `使われていないファイルを調べる` | 音声ファイルの一覧でクリック | `asset_unused` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧でクリック | `asset_verify` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `kick 909.wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `kick 909.wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_remove` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `Break 174 bpm (resampled, long take).wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `Break 174 bpm (resampled, long take).wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets | button | `使われていないファイルを調べる` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_unused` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings | button | `隔離する` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › Quarantine | button | `2026-10-01 21:30、nothing used it、1 ファイル、750.0 KiB を戻す` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_restore` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_verify` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `kick 909.wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `kick 909.wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_remove` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `Break 174 bpm (resampled, long take).wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `Break 174 bpm (resampled, long take).wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets | button | `使われていないファイルを調べる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_unused` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › PurgeConfirm | button | `隔離して、消す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_purge` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › PurgeConfirm | button | `やめる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › Quarantine | button | `2026-10-01 21:30、nothing used it、1 ファイル、750.0 KiB を戻す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_restore` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_verify` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
 | Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
@@ -1138,3 +1180,5 @@
 | Workspace › Footer › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar | button | `使えない音声ファイル 1 件` | 使えない音声ファイルがあるときクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |
+| Workspace › Footer › MadeBars › BehindBar › JobNews | button | `集める` | クリック | `asset_collect` |
+| Workspace › Footer › MadeBars › BehindBar › JobNews | button | `写せなかった音声ファイルの知らせを片づける` | クリック | — (画面の中だけ) |

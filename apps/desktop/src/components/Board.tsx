@@ -13,26 +13,35 @@ interface Props
     Pick<ComponentProps<typeof SongView>, "line" | "unread" | "showLine" | "performed"> {
   selected: Chosen | null;
   select: (at: Chosen | null) => void;
+  /** Finder から来ているファイルをどうするか。来ていなければ null。どちらの画面にも重ねて出す。 */
+  note: string | null;
   /** 曲の画面を開いているか。 */
   song: boolean;
 }
 
 /** 開いているほうの画面: トラックとシーンのマス目 (その下に、開いていれば、シーンのフォローアクションの欄) か、曲。どこを見ていたかは、どちらの画面のものも、ここが持つ (行って戻っても、同じところ)。 */
-export function Board({ song, selected, select, line, unread, showLine, performed, ...grid }: Props) {
+export function Board({ note, song, selected, select, line, unread, showLine, performed, ...grid }: Props) {
   const sight = useSongSight();
   const rows = useKeptScroll();
   const cells = useKeptScroll();
   const { view, run, panel, showChain } = grid;
   const { scene, toggle, close } = useSceneFollow(view.project);
+  const dropping = note !== null && <output className="drop-note">{note}</output>;
   if (!song) {
     const following = { followed: scene?.id ?? null, toggleFollow: toggle };
     return (
       <>
         <SessionGrid {...grid} {...following} select={select} selected={chosenSlot(selected)} keep={cells} />
         {scene && <SceneFollowPanel project={view.project} scene={scene} run={run} close={close} />}
+        {dropping}
       </>
     );
   }
   const desk = { view, run, select, selected, sight, line, unread, showLine, showChain, performed };
-  return <SongView {...desk} host={panel?.host ?? null} keep={rows} />;
+  return (
+    <>
+      <SongView {...desk} host={panel?.host ?? null} keep={rows} />
+      {dropping}
+    </>
+  );
 }

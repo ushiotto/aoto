@@ -30,8 +30,8 @@ export interface SlotDrag<H> {
   wasDragged: (detail: number) => boolean;
 }
 
-/** その点の下のスロットか、パッドのマス。掴んだ要素がポインターを握っているので、位置から探す。 */
-const pointingAt = (point: Point, copying: boolean): Pointing => {
+/** その点の下のスロットか、パッドのマス。ファイルのドラッグ (src/hooks/useFileDrop.ts) も使う。掴んだ要素がポインターを握っているので、位置から探す。 */
+export const pointingAt = (point: Point, copying: boolean): Pointing => {
   const under = document.elementFromPoint(point.x, point.y);
   const named = (attribute: string) => under?.closest(`[${attribute}]`)?.getAttribute(attribute);
   return { point, over: parseSlot(named(SLOT_ATTRIBUTE)), pad: parsePad(named(PAD_ATTRIBUTE)), copying };

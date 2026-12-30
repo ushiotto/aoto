@@ -122,10 +122,10 @@ for candidate in $candidates; do
 done
 [ -n "$last" ] || run "main の最近の実行に、desktop が成功したものがありません (キャッシュの更新)"
 
-# CACHE_INPUTS: Rust のキャッシュの鍵 (Swatinem/rust-cache) と、npm のキャッシュの鍵になるもの。
+# CACHE_INPUTS: Rust のキャッシュの鍵 (Swatinem/rust-cache) になるもの。
 # ci.yml はアクションの版とランナーを決める。
 git diff --quiet "$last" "$GITHUB_SHA" -- Cargo.lock ':(glob)**/Cargo.toml' ':(glob)**/.cargo/**' \
-  rust-toolchain.toml apps/desktop/package-lock.json "$WORKFLOW" 2>/dev/null ||
+  rust-toolchain.toml "$WORKFLOW" 2>/dev/null ||
   run "main で最後に desktop が通った $last から、依存かツールの版が変わりました (キャッシュの更新)"
 
 jq -ne --arg started "$started" --argjson days "$CACHE_MAX_DAYS" \
