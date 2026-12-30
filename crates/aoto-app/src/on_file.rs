@@ -1,12 +1,17 @@
 //! プロジェクトファイルに対して、依頼を 1 つ実行する (CLI のファイルモード)。
 
+mod rounds;
+
 use crate::app::NO_RECOVERY_FOLDER;
 use crate::document::{Document, ProjectFile};
+use crate::jobs::Disk;
 use crate::sound_side::Publish;
 use crate::{App, Error};
 use aoto_core::{CommandClass, ProjectView, Session};
+use aoto_file::{Files, LOCK_WAIT};
 use aoto_ipc::{AudioRefusal, Request, RequestClass, View};
 use std::path::Path;
+use std::sync::Arc;
 
 /// プロジェクトファイル `path` に対して、依頼を 1 つ実行する ([`ProjectFile::execute`])。
 ///
@@ -26,6 +31,7 @@ impl ProjectFile {
     ///
     /// 読むだけの依頼はファイルを変えない。編集は、読んで・[`App::execute`] で実行して・保存する。
     /// そのあいだファイルを排他するので、同時に動いた別の aoto の変更を消さない ([`aoto_file::edit`])。
+    /// 音声ファイルを写す編集は、写し終えてから排他する (`on_file/rounds.rs`)。
     ///
     /// # Errors
     ///
@@ -43,15 +49,23 @@ impl ProjectFile {
     ///
     /// [`ProjectFile::execute`] と同じ。
     pub fn answer(&self, request: &Request) -> Result<View, Error> {
+        self.answer_on(aoto_file::Disk, request)
+    }
+
+    /// [`ProjectFile::answer`] を、ファイルシステムの操作 (`files`) を決めて行う。
+    ///
+    /// # Errors
+    ///
+    /// [`ProjectFile::execute`] と同じ。
+    pub fn answer_on(
+        &self,
+        files: impl Files + Send + Sync + 'static,
+        request: &Request,
+    ) -> Result<View, Error> {
+        let files: Disk = Arc::new(files);
         let path = self.path();
         let run = |session: Session| -> Result<(Session, View), Error> {
-            let mut app = App::opening(
-                Document::on_file(self, session),
-                NO_RECOVERY_FOLDER,
-                Publish(|_: &Document| {}),
-            )
-            .with_library(self.library())
-            .with_sounds(self.sounds());
+            let mut app = self.app(&files, session);
             let view = app.execute(request)?;
             Ok((app.document.into_session(), view))
         };
@@ -80,15 +94,30 @@ impl ProjectFile {
             RequestClass::Read | RequestClass::Check | RequestClass::Library => {
                 Ok(run(aoto_file::load_or_default(path)?)?.1)
             }
-            RequestClass::Command(CommandClass::Edit) => aoto_file::edit(path, |session| {
-                let (edited, view) = run(std::mem::take(session))?;
-                *session = edited;
-                Ok(view)
-            }),
+            RequestClass::Command(CommandClass::Edit) => {
+                if let Some(view) = rounds::prepared_apart(self, &files, request)? {
+                    return Ok(view);
+                }
+                aoto_file::edit_with(&*files, LOCK_WAIT, path, |session| {
+                    let (edited, view) = run(std::mem::take(session))?;
+                    *session = edited;
+                    Ok(view)
+                })
+            }
             RequestClass::Command(CommandClass::Runtime) => Err(Error::PlaybackNeedsApp),
             RequestClass::Document => Err(Error::DocumentNeedsApp),
             RequestClass::Settings => Err(Error::Audio(AudioRefusal::needs_app())),
         }
+    }
+}
+
+impl ProjectFile {
+    /// このファイルの中身 `session` を開いた、依頼 1 つぶんのアプリ。
+    fn app(&self, files: &Disk, session: Session) -> App {
+        let document = Document::on_file(self, session);
+        let mut app = App::opening(document, NO_RECOVERY_FOLDER, Publish(|_: &Document| {}));
+        app.files = Arc::clone(files);
+        app.with_library(self.library()).with_sounds(self.sounds())
     }
 }
 
