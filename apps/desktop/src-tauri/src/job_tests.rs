@@ -693,6 +693,8 @@ fn an_export_runs_beside_the_other_jobs_and_is_waited_for_at_the_end() {
             format: ExportFormat::F32,
             stems: false,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         },
     };

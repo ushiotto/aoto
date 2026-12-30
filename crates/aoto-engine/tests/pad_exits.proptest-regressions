@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8be0c5d4fd7917cb4d326271274a57d8e88622629ff4f2463ca5572603f77706 # shrinks to turns = [(0, Before(true)), (2330, Mute(3, false)), (0, Copy(2))], cut = 64
+cc bdc4da58d7991dcc3fc8c94fe6d5308bb0fb0b2305ad979748665e968e251f8b # shrinks to turns = [(2170, Exit(1, None)), (1, Exit(0, Some(0)))], cut = 64
+cc 1e464853b61d93180cf386efb9fdb7a7ecfaa4485860f045a79088f8935a9209 # shrinks to turns = [(337, Exit(1, None)), (1, Exit(0, Some(0)))], cut = 64
+cc fa1b3ad94b71d28e76f4503ed89d22037b167901c00785cb9b2f94127fb7c24b # shrinks to turns = [(5840, Exit(2, None)), (1, Exit(0, Some(0)))], cut = 64

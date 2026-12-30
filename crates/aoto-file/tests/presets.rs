@@ -292,7 +292,7 @@ fn swaying_fm(version: u64) -> String {
     json!({ "format": "aoto-preset", "version": version, "payload": payload }).to_string()
 }
 
-/// 音源を動かす LFO は、版 6 から。前の aoto は、壊れているとは言わず、新しいものとして断る。音源を動かさないものは、前の版のまま書く。
+/// 音源を動かす LFO は、版 7 から。前の aoto は、壊れているとは言わず、新しいものとして断る。音源を動かさないものは、前の版のまま書く。
 #[test]
 fn an_lfo_on_the_instrument_is_written_as_a_version_older_ones_call_newer() {
     let version = |text: &str| {
@@ -300,9 +300,9 @@ fn an_lfo_on_the_instrument_is_written_as_a_version_older_ones_call_newer() {
             serde_json::from_str(&encode(&decode(text).expect("open"))).expect("json");
         written["version"].as_u64()
     };
-    assert_eq!(version(&swaying_fm(6)), Some(6));
+    assert_eq!(version(&swaying_fm(7)), Some(7));
     assert_eq!(version(&swaying(2, |_| {})), Some(2));
-    for old in 2..6 {
+    for old in 2..7 {
         let error = refusal(&swaying_fm(old));
         assert!(
             error.to_string().contains("an LFO moves the instrument"),

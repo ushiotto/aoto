@@ -3,6 +3,7 @@ import type { AssetReport } from "./AssetReport";
 import type { AssetState } from "./AssetState";
 import type { AudioReport } from "./AudioReport";
 import type { BounceReport } from "./BounceReport";
+import type { ChainHearing } from "./ChainHearing";
 import type { Clip } from "./Clip";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
@@ -266,4 +267,12 @@ dropped_pads?: Array<PadCount>,
 /**
  * パッドを足して音源をドラムにしたら、前に作ったパッドも戻ったトラックの、いまの数 (足した 1 枚も入れて)。
  */
-returned_pads?: Array<PadCount>, };
+returned_pads?: Array<PadCount>, 
+/**
+ * 名指ししていたチェーンがなくなって、名指しなしに戻ったパッドの数。
+ */
+unchained_pads?: Array<PadCount>, 
+/**
+ * 前からあるチェーンのうち、聞くパッドの変わったもの: 名指ししたパッドだけを聞くようになったか、名指しのないパッドをすべて聞くようになった。
+ */
+chain_hearing?: Array<ChainHearing>, };

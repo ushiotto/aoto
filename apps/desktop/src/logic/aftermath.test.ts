@@ -61,6 +61,9 @@ test("hidden pads that went are lost, and pads that came back are not", () => {
   expect(told({ dropped_pads: [{ track: 10, pads: 12 }] })).toBe(
     "隠れていたドラムのパッド 12 枚が消えた (⌘Z で戻る): Bass",
   );
+  expect(told({ unchained_pads: [{ track: 10, pads: 2 }] })).toBe(
+    "出ていたチェーンがなくなり、パッド 2 枚が名指しなしに戻った (⌘Z で戻る): Bass",
+  );
   expect(told({ returned_pads: [{ track: 10, pads: 3 }] })).toBe("前に作ったパッドも戻り、いま 3 枚: Bass");
 });
 
@@ -79,5 +82,15 @@ test("everything one edit did comes before any name, and only what was lost come
   expect(told({ stayed_targets: [stayed], dropped_mappings: [mapping], dropped_macro_targets: [target] })).toBe(
     "マクロの先 1 個が外れた、MIDI の割り当て 1 個が消えた (⌘Z で戻る)、もとのチェーンに 2 個を残した: " +
       "Push: Filter Cutoff、1/cc/74 (Kick · ミュート)、Dirt の写し: LFO 2",
+  );
+});
+
+test("a chain that hears other pads now is told, by its name or its place", () => {
+  const heard = { track: 10, rack: 70, chain: 71 };
+  expect(told({ chain_hearing: [{ ...heard, pads: 1 }] })).toBe(
+    "名指ししたパッドだけが入るようになったチェーンがある: Dirt",
+  );
+  expect(told({ chain_hearing: [{ ...heard, pads: 0 }] })).toBe(
+    "名指しのないパッドがすべて入るようになったチェーンがある: Dirt",
   );
 });

@@ -314,6 +314,19 @@ pub fn rack_with(racks: &[Rack], device: DeviceId) -> Option<(&Rack, &RackChain)
     })
 }
 
+/// `racks` のうち、音源のすぐうしろ (`devices` の、はじめのエフェクトから) に始まるもの。ドラムのパッドは、このラックのチェーンだけを
+/// 名指しできる。見るのは位置だけ: バイパスでは変わらない。
+#[must_use]
+pub fn rack_behind_the_source<'a>(devices: &[Device], racks: &'a [Rack]) -> Option<&'a Rack> {
+    let source = devices
+        .iter()
+        .position(|own| own.kind().part() == ChainPart::Instrument)?;
+    let first = devices.get(source + 1)?.id;
+    racks
+        .iter()
+        .find(|rack| rack.devices().next() == Some(first))
+}
+
 /// `device` を抜いたあとの表。デバイスのいなくなったラックは消え、空になっただけのチェーンは残る。
 pub(crate) fn without(racks: &[Rack], device: DeviceId) -> Vec<Rack> {
     let mut left = racks.to_vec();

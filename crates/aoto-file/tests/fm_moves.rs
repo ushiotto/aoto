@@ -1,4 +1,4 @@
-//! 線と LFO が FM の値を動かす (版 40 から)、プロジェクトファイルの形 (#48)。
+//! 線と LFO が FM の値を動かす (版 41 から)、プロジェクトファイルの形 (#48)。
 
 #![cfg(test)]
 
@@ -28,28 +28,28 @@ fn opens(text: &str) -> Result<Session, String> {
     Ok(session)
 }
 
-/// 版 39 のどの見本も、同じスクリプトの版 40 の見本と、番号しか違わない。
+/// 版 40 のどの見本も、同じスクリプトの版 41 の見本と、番号しか違わない。
 #[test]
-fn files_of_version_39_only_change_their_number() {
+fn files_of_version_40_only_change_their_number() {
     let mut seen = 0;
     for entry in std::fs::read_dir(dir()).expect("fixtures") {
         let name = entry.expect("entry").file_name();
         let name = name.to_str().expect("a name").to_owned();
-        let Some(rest) = name.strip_prefix("v39-") else {
+        let Some(rest) = name.strip_prefix("v40-") else {
             continue;
         };
-        let (old, new) = (fixture(&name), fixture(&format!("v40-{rest}")));
+        let (old, new) = (fixture(&name), fixture(&format!("v41-{rest}")));
         assert_eq!(opens(&old), opens(&new), "{name}");
-        assert_eq!(named(&old, 40), named(&new, 40), "{name}");
+        assert_eq!(named(&old, 41), named(&new, 41), "{name}");
         seen += 1;
     }
     assert!(seen > 30, "{seen}");
 }
 
-/// 見本は、端から端まで Undo と Redo ができ、版 39 とは名乗れない。
+/// 見本は、端から端まで Undo と Redo ができ、版 40 とは名乗れない。
 #[test]
-fn the_sample_works_and_needs_version_40() {
-    let sample = fixture("v40-fm-moves.aoto");
+fn the_sample_works_and_needs_version_41() {
+    let sample = fixture("v41-fm-moves.aoto");
     let mut session = opens(&sample).expect("open");
     let shown = session.project().clone();
     let mut undone = 0;
@@ -64,6 +64,6 @@ fn the_sample_works_and_needs_version_40() {
         session.dispatch(&Command::Redo).expect("redo");
     }
     assert_eq!(*session.project(), shown);
-    let error = opens(&named(&sample, 39)).expect_err("refused");
+    let error = opens(&named(&sample, 40)).expect_err("refused");
     assert!(error.contains("moves a value of the FM synth"), "{error}");
 }

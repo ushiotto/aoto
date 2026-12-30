@@ -1671,6 +1671,90 @@ fn drum_pads_cost_the_callback_no_allocation_and_no_free() {
     assert!(evicted > 10, "{evicted}");
 }
 
+/// 出口を分けたキットも同じ: 名指しを変えても、ラックの形が変わっても、チェーンごと消えても。
+#[test]
+fn exits_of_the_pads_cost_the_callback_no_allocation_and_no_free() {
+    use aoto_core::{ChainPlace, DeviceKind};
+    use sampler_support::{sound, Studio, LAUNCH, SR};
+
+    let notes: Vec<_> = (0..32_u8)
+        .map(|n| (n % 8, 0.015 * f64::from(n), 0.1, 100))
+        .collect();
+    let mut studio = Studio::new(0.5, &notes);
+    let asset = studio.add(sound(SR, &vec![vec![0.1; 9_000]; 2]));
+    let host = Host::Track(1.into());
+    studio.run(
+        &(0..8)
+            .map(|note| Command::PadAdd {
+                track: 1.into(),
+                note,
+                asset: Some(asset.into()),
+                low: None,
+                high: None,
+                name: None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let insert = |position, kind, chain| Command::DeviceInsert {
+        track: host,
+        position,
+        kind,
+        chain,
+    };
+    let add = Command::RackChainAdd {
+        track: host,
+        rack: 1.into(),
+        name: None,
+    };
+    let into = |chain: usize| {
+        Some(ChainPlace::Within {
+            rack: 1.into(),
+            chain: chain.into(),
+        })
+    };
+    studio.run(&[
+        insert(2, DeviceKind::Drive, None),
+        Command::RackGroup {
+            track: host,
+            first: 2.into(),
+            last: 2.into(),
+        },
+        add.clone(),
+        add.clone(),
+        insert(3, DeviceKind::Saturator, into(2)),
+        LAUNCH,
+    ]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    for round in 0..60_usize {
+        let named = |pad: usize| Command::PadSetChain {
+            track: 1.into(),
+            pad: pad.into(),
+            chain: [None, Some(1), Some(2), Some(3)][(round + pad) % 4].map(Into::into),
+        };
+        match round % 5 {
+            0 => studio.run(&(1..=8).map(named).collect::<Vec<_>>()),
+            1 => studio.run(&[Command::RackChainRemove {
+                track: host,
+                rack: 1.into(),
+                chain: 3.into(),
+            }]),
+            2 => studio.run(std::slice::from_ref(&add)),
+            3 => studio.run(&[insert(2, DeviceKind::Gain, None)]),
+            _ => studio.run(&[Command::Undo]),
+        }
+        sender.send(studio.plan());
+        assert_no_alloc(|| {
+            for _ in 0..12 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        sender.reclaim();
+    }
+    assert!(engine.census().finished > 100, "{:?}", engine.census());
+}
+
 /// スライスの引き継ぎも同じ: 隣へ続くたびに前の発音を手放しても、その音を持つ計画がもうなくても、確保も解放もしない。
 #[test]
 fn slices_hand_over_without_an_allocation_or_a_free() {

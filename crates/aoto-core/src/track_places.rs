@@ -181,6 +181,7 @@ impl Twins {
         }
         for own in &mut copy.pads {
             own.id = self.of(own.id);
+            own.chain = own.chain.map(|from| self.of(from));
         }
         for own in &mut copy.lfos {
             own.id = self.of(own.id);

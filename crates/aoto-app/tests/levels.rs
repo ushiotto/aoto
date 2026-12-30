@@ -1,4 +1,4 @@
-//! 書き出しの正規化とディザー ([`aoto_app::Rendering`] の `normalize` と `dither`)。
+//! 書き出しの正規化とディザー ([`aoto_app::Rendering`] の `aim` と `dither`)。
 
 #![cfg(test)]
 
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{Disk, RenderError, Rendered, Rendering, Span, WavFormat};
+use aoto_app::{Disk, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
 use aoto_core::{
     Command, EnvelopeTarget, FollowDeed, FollowUnit, HostRef, LaunchQuantize, LfoRate, LfoShape,
     LineHome, MixParam, Session,
@@ -150,8 +150,16 @@ fn order(out: &Path) -> Rendering<'_> {
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems: false,
-        normalize: None,
+        aim: Leveling::default(),
         dither: false,
+    }
+}
+
+/// サンプルのピークだけをそろえる。
+fn on_peak(peak: Option<f64>) -> Leveling {
+    Leveling {
+        peak,
+        ..Leveling::default()
     }
 }
 
@@ -214,7 +222,7 @@ fn every_sample_is_raised_by_the_one_gain_that_brings_the_peak_to_the_target() {
         let done = run(
             &session,
             Rendering {
-                normalize,
+                aim: on_peak(normalize),
                 ..order(&raised)
             },
         );
@@ -255,7 +263,7 @@ fn stems_take_the_gain_of_the_mix() {
     let (plain, raised) = (folder.0.join("plain"), folder.0.join("raised"));
     let stems = |out, normalize| Rendering {
         stems: true,
-        normalize,
+        aim: on_peak(normalize),
         // クリックは、マスターのあとで足す: 入れると、ミックスのピークがクリックで決まる。
         click: false,
         ..order(out)
@@ -276,6 +284,133 @@ fn stems_take_the_gain_of_the_mix() {
     assert!(done.stems.iter().any(|own| own.stats.samples_over_0db > 0));
 }
 
+/// どの組み合わせでも、頼んだどれも超えない、いちばん大きいゲイン。LUFS に届かなければ、足りないぶんを言う。
+#[test]
+fn the_lowest_gain_wins_and_what_is_missing_is_told() {
+    let folder = Folder::new();
+    let session = chancy();
+    let make = |name: &str, aim, stems| {
+        let out = folder.0.join(name);
+        let order = Rendering {
+            span: Span::Launched { bars: 6.0 },
+            aim,
+            stems,
+            ..order(&out)
+        };
+        run(&session, order).expect("written")
+    };
+    let plain = make("plain.wav", Leveling::default(), false);
+    assert_eq!((plain.gain_db, plain.short_lu), (None, None));
+    let own = (
+        plain.mix.stats.peak_db.expect("sound"),
+        plain.mix.loudness.lufs.expect("sound"),
+        plain.mix.loudness.true_peak_db.expect("sound"),
+    );
+    let targets = |all: [f64; 3]| all.map(Some).into_iter().chain([None]);
+    let mut limited = 0;
+    for peak in targets([-3.0, 0.0, -40.0]) {
+        for lufs in targets([-14.0, 0.0, -45.0]) {
+            for true_peak in targets([-1.0, 0.0, -42.0]) {
+                let aim = Leveling {
+                    peak,
+                    lufs,
+                    true_peak,
+                };
+                let done = make("aimed.wav", aim, false);
+                let away = |target: Option<f64>, own: f64| target.map(|target| target - own);
+                let on_lufs = away(lufs, own.1);
+                let gains = [away(peak, own.0), on_lufs, away(true_peak, own.2)];
+                let least = gains.into_iter().flatten().reduce(f64::min);
+                let Some(least) = least else {
+                    assert_eq!(done, plain);
+                    continue;
+                };
+                close(done.gain_db.expect("a gain"), least);
+                close(done.mix.stats.peak_db.expect("sound"), own.0 + least);
+                // 測り直した値も、頼んだどれも超えない。LUFS は、かたまりを数える境が 0.01 LU の箱なので、そのぶん違いうる。
+                let told = done.mix.loudness;
+                assert!(
+                    (told.lufs.expect("sound") - own.1 - least).abs() < 0.02,
+                    "{aim:?}"
+                );
+                assert!(
+                    (told.true_peak_db.expect("sound") - own.2 - least).abs() < 0.005,
+                    "{aim:?}"
+                );
+                match (on_lufs, done.short_lu) {
+                    (Some(wanted), Some(short)) => {
+                        limited += 1;
+                        close(short, wanted - least);
+                        assert!(short > 0.0);
+                    }
+                    (wanted, None) => assert!(wanted.is_none_or(|own| own <= least), "{aim:?}"),
+                    (None, Some(short)) => panic!("{aim:?}: {short}"),
+                }
+            }
+        }
+    }
+    assert!(limited > 5);
+    // ステムにも、ミックスから決めた同じゲイン。
+    let aim = Leveling {
+        lufs: Some(-14.0),
+        true_peak: Some(-1.0),
+        ..Leveling::default()
+    };
+    let [mix, stems] = [make("mix.wav", aim, false), make("stems", aim, true)];
+    assert_eq!((&mix.mix, mix.gain_db), (&stems.mix, stems.gain_db));
+    let unaimed = make("unaimed", Leveling::default(), true);
+    for (own, before) in stems.stems.iter().zip(&unaimed.stems) {
+        let moved = own.stats.peak_db.expect("sound") - before.stats.peak_db.expect("sound");
+        close(moved, stems.gain_db.expect("a gain"));
+    }
+}
+
+/// LUFS だけなら、ピークは 0 dB を超えうる。抑えずに、超えたことを言う。
+#[test]
+fn a_loudness_alone_may_go_over_0_db_and_says_so() {
+    let folder = Folder::new();
+    let out = folder.0.join("loud.wav");
+    let aim = Leveling {
+        lufs: Some(0.0),
+        ..Leveling::default()
+    };
+    let done = run(&chancy(), Rendering { aim, ..order(&out) }).expect("written");
+    assert!(done.mix.stats.samples_over_0db > 0);
+    assert!(done.mix.loudness.true_peak_db > Some(0.0));
+    assert_eq!(done.short_lu, None);
+    assert!(floats(&out).iter().any(|own| own.abs() > 1.0));
+}
+
+/// 大きさを測れない音 (0.4 秒より短い) は、LUFS では変えない。ピークは、短くてもそろえる。
+#[test]
+fn a_sound_too_short_for_its_loudness_is_not_moved_by_it() {
+    let folder = Folder::new();
+    let out = folder.0.join("short.wav");
+    let session = chancy();
+    let make = |lufs, true_peak| {
+        let order = Rendering {
+            span: Span::Launched { bars: 0.125 },
+            tail: ExportTail::NONE,
+            aim: Leveling {
+                lufs,
+                true_peak,
+                peak: None,
+            },
+            ..order(&out)
+        };
+        run(&session, order).expect("written")
+    };
+    let plain = make(None, None);
+    assert_eq!(plain.mix.loudness.lufs, None);
+    let alone = make(Some(-14.0), None);
+    assert_eq!((alone.gain_db, alone.short_lu), (Some(0.0), None));
+    assert_eq!(alone.mix, plain.mix);
+    let both = make(Some(-14.0), Some(-1.0));
+    let peak = both.mix.loudness.true_peak_db.expect("sound");
+    assert!((peak + 1.0).abs() < 0.005, "{peak}");
+    assert_eq!(both.short_lu, None);
+}
+
 /// 書いた float のファイルを読んで測ったもの。
 fn measured(path: &Path) -> Loudness {
     let mut meter = LoudnessMeter::new(8_000);
@@ -294,7 +429,7 @@ fn the_loudness_told_is_the_one_of_the_whole_file() {
         let order = Rendering {
             span: Span::Launched { bars: 6.0 },
             stems: true,
-            normalize,
+            aim: on_peak(normalize),
             format,
             ..order(&out)
         };
@@ -328,7 +463,7 @@ fn silence_stays_silence() {
     let folder = Folder::new();
     let out = folder.0.join("silence.wav");
     let order = Rendering {
-        normalize: Some(0.0),
+        aim: on_peak(Some(0.0)),
         click: false,
         ..order(&out)
     };
@@ -376,7 +511,7 @@ fn both_passes_count_and_can_be_cancelled() {
     std::fs::write(&out, "the old one").expect("write");
     let session = chancy();
     let order = Rendering {
-        normalize: Some(0.0),
+        aim: on_peak(Some(0.0)),
         ..order(&out)
     };
     // 120 BPM の 2 小節と、余韻の上限の 1 秒。測るのと書くのとで、2 度。
@@ -454,11 +589,27 @@ fn a_wrong_peak_and_dither_without_rounding_are_refused() {
     let out = folder.0.join("mix.wav");
     for peak in [0.1, -60.1, f64::NAN, f64::NEG_INFINITY] {
         let order = Rendering {
-            normalize: Some(peak),
+            aim: on_peak(Some(peak)),
             ..order(&out)
         };
         let done = run(&chancy(), order);
         assert!(matches!(done, Err(RenderError::Peak)), "{peak}: {done:?}");
+    }
+    for wrong in [0.1, -60.1, f64::NAN] {
+        let refused = |aim| run(&chancy(), Rendering { aim, ..order(&out) });
+        let lufs = refused(Leveling {
+            lufs: Some(wrong),
+            ..Leveling::default()
+        });
+        assert!(matches!(lufs, Err(RenderError::Lufs)), "{wrong}: {lufs:?}");
+        let between = refused(Leveling {
+            true_peak: Some(wrong),
+            ..Leveling::default()
+        });
+        assert!(
+            matches!(between, Err(RenderError::TruePeak)),
+            "{wrong}: {between:?}"
+        );
     }
     let order = Rendering {
         dither: true,

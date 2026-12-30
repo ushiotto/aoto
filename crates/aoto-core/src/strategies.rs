@@ -301,6 +301,13 @@ pub fn pads() -> impl Strategy<Value = Command> {
         let own = Pad::params().collect::<Vec<_>>();
         prop_oneof![9 => prop::sample::select(own), 1 => any_value::<ParamId>()]
     };
+    let exit = prop::option::weighted(
+        0.8,
+        prop_oneof![
+            9 => (0usize..5).prop_map(RackChainRef::from),
+            1 => selector::<RackChainId>(4),
+        ],
+    );
     let name = || prop_oneof![9 => "[a-z]{0,4}", 1 => Just("x".repeat(256))];
     prop_oneof![
         6 => (on(), key(), sound(), strength(), strength(), prop::option::of(name())).prop_map(
@@ -312,6 +319,7 @@ pub fn pads() -> impl Strategy<Value = Command> {
         4 => (on(), pad(), key(), strength(), strength())
             .prop_map(|(track, pad, note, low, high)| Command::PadSetKeys { track, pad, note, low, high }),
         3 => (on(), pad(), sound()).prop_map(|(track, pad, asset)| Command::PadSetSample { track, pad, asset }),
+        3 => (on(), pad(), exit).prop_map(|(track, pad, chain)| Command::PadSetChain { track, pad, chain }),
         6 => (on(), pad(), param().prop_flat_map(|param| (Just(param), param_value(param)))).prop_map(
             |(track, pad, (param, value))| Command::DeviceSetParam {
                 track: Host::Track(track),
@@ -1871,7 +1879,8 @@ pub fn needs_pads(command: &Command) -> bool {
         | Command::PadsClear { .. }
         | Command::PadRename { .. }
         | Command::PadSetKeys { .. }
-        | Command::PadSetSample { .. } => true,
+        | Command::PadSetSample { .. }
+        | Command::PadSetChain { .. } => true,
         Command::DeviceSetParam { device, value, .. } => {
             matches!(device, ParamHome::Pad { .. })
                 || *value == ParamValue::Instrument(Instrument::Drums)
@@ -1880,15 +1889,21 @@ pub fn needs_pads(command: &Command) -> bool {
     }
 }
 
-/// サンプラー (ファイルの版 13 から) の設定を書くコマンドか。古い版の形にするテストが、除くために使う。
+/// 音源のデバイスに、ファイルの版 13 より新しいもの (サンプラーと、そのあとに足した音源の、設定と種類) を書くコマンドか。古い版の形に
+/// するテストが、除くために使う。
+///
+/// 版 12 までの音源のデバイスのパラメータは、種類だけ。だから、足したパラメータは、ここに書かなくても除かれる。
 #[must_use]
-pub fn needs_the_sampler(command: &Command) -> bool {
+pub fn needs_a_newer_instrument(command: &Command) -> bool {
     match command {
         Command::TrackSetSample { .. } | Command::TrackClearSample { .. } => true,
-        Command::DeviceSetParam { param, value, .. } => {
-            param.name().starts_with("smp_")
-                || *value == ParamValue::Instrument(Instrument::Sampler)
-        }
+        Command::DeviceSetParam { param, value, .. } => match value {
+            ParamValue::Instrument(Instrument::Saw | Instrument::Kick | Instrument::Hat) => false,
+            ParamValue::Instrument(Instrument::Sampler | Instrument::Drums | Instrument::Fm) => {
+                true
+            }
+            _ => *param != ParamId::Instrument && DeviceKind::Instrument.params().contains(param),
+        },
         _ => false,
     }
 }

@@ -10,7 +10,7 @@ use std::fs::File;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{Disk, Rendering, Span, WavFormat};
+use aoto_app::{Disk, Leveling, Rendering, Span, WavFormat};
 use aoto_core::{Command, Session, MAX_TRACKS};
 use aoto_file::removal::Permit;
 use aoto_file::{Before, Dir, Files, Replace};
@@ -103,7 +103,10 @@ fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> 
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems,
-        normalize,
+        aim: Leveling {
+            peak: normalize,
+            ..Leveling::default()
+        },
         dither: false,
     };
     let from = (session.project(), None);

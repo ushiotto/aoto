@@ -350,6 +350,14 @@ commands! {
             pad: PadRef,
             asset: Option<AssetRef>,
         },
+        /// ドラムのパッドの音を、音源のすぐうしろのラックの、チェーン 1 本だけに入れる。chain はそのラックの中の番号 (1 始まり) か id:<n>。
+        /// 省くと、名指しをやめる。名指しされた 2 本め以降のチェーンは、名指ししたパッドだけを聞く。名指しのないパッドは、残りのチェーンすべてに入る。
+        /// ラックの前にエフェクトを挿すと、どのパッドも、いつもどおりチェーン全体を通る (名指しは残る)
+        PadSetChain {
+            track: TrackRef,
+            pad: PadRef,
+            chain: Option<RackChainRef>,
+        },
     }
     ClipContents {
         /// シーンを末尾に追加する
@@ -1243,6 +1251,7 @@ impl Command {
             | Self::PadRename { .. }
             | Self::PadSetKeys { .. }
             | Self::PadSetSample { .. }
+            | Self::PadSetChain { .. }
             | Self::TrackClearSample { .. }
             | Self::TrackSetMix { .. }
             | Self::TrackSetMute { .. }

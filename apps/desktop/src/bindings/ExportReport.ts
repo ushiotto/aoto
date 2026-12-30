@@ -31,9 +31,13 @@ cut_off_db?: number,
  */
 samples?: Array<SampleState>, 
 /**
- * 正規化で掛けたゲイン (dB)。頼んだとき ([`ExportOrder::normalize`]) だけ。大きさの値は、どれも、これを掛けたあとのもの。
+ * 大きさをそろえるために掛けたゲイン (dB)。頼んだとき ([`ExportOrder::normalize`] など) だけ。大きさの値は、どれも、これを掛けたあとのもの。
  */
 gain_db?: number, 
+/**
+ * 頼まれた LUFS ([`ExportOrder::lufs`]) に、ピークのほうが先に届いたので、何 LU 足りないか。届いていれば省く。
+ */
+short_lu?: number, 
 /**
  * トラックごとのファイル。頼んだとき ([`ExportOrder::stems`]) だけ。上の値は、ミックスのもの。
  */

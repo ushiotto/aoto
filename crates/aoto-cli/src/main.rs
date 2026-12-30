@@ -208,7 +208,8 @@ enum PresetAction {
     /// 取り込んだファイルの名前のことがあるので、人に渡すなら、先に pad-rename で変える。コンプレッサーの鍵 (ほかのトラック) は入らず、入れなかったことを
     /// "presets" の "done" の `key_left_out` で言う。チェーンには、ラック (マクロも) と、そのデバイスを動かす LFO も入る (ラックか
     /// マクロのあるものは、それを知らない前の aoto では読めない)。マクロへの MIDI の割り当ては入らない。入れなかった先 (音量・パン・センド。
-    /// --device なら、そのデバイスを動かすもの全部) の数は `lfo_targets_left_out`。同じ名前があれば断る
+    /// --device なら、そのデバイスを動かすもの全部) の数は `lfo_targets_left_out`。パッドの名指しするチェーンも入る (名指しのあるものは、それを
+    /// 知らない前の aoto では読めない)。--device で音源だけなら入らず、その数は `pad_chains_left_out`。同じ名前があれば断る
     PresetSave {
         /// 名前。ファイルの名前になる (/ \ : と、先頭の . は使えない)
         name: String,
@@ -756,6 +757,14 @@ enum Action {
         /// --stems なら、どのファイルにも、ミックスから決めた同じゲインを掛ける。ステムだけが 0 dB を超えることがあり、i24/i16 では切れるので、f32 を勧める
         #[arg(long, value_name = "DB", allow_negative_numbers = true)]
         normalize: Option<f64>,
+        /// ミックスの聞こえる大きさを、この大きさ (-60〜0 LUFS) にする。ひずませたり抑えたりはしない: ゲインだけなので、ピークは 0 dB を超えうる
+        /// (`samples_over_0db` と `true_peak_db`)。超えたくなければ、--true-peak か --normalize も付ける。そのときは、どれも超えない、
+        /// いちばん大きいゲインになり、LUFS に届かなければ、JSON の `short_lu` に、足りないぶんが出る。短すぎるか無音なら、変えない
+        #[arg(long, value_name = "LUFS", allow_negative_numbers = true)]
+        lufs: Option<f64>,
+        /// ミックスの True Peak を、この大きさ (-60〜0 dBTP) にする。見積もりなので、荒く詰まった音では、1 dB の余りを見ておく
+        #[arg(long, value_name = "DBTP", allow_negative_numbers = true)]
+        true_peak: Option<f64>,
         /// (--format i24 か i16 のみ) 丸めの前に、最下位ビットの大きさの雑音 (TPDF ディザー) を足す。小さい音のひずみが、一様な雑音になる。
         /// 同じ注文なら、いつも同じファイルになる。ミュートかソロで無音のステムには足さない
         #[arg(long)]
@@ -1598,6 +1607,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             format,
             stems,
             normalize,
+            lufs,
+            true_peak,
             dither,
         } => {
             let clips = export_clips(clip)?;
@@ -1630,6 +1641,8 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                     },
                     stems: *stems,
                     normalize: *normalize,
+                    lufs: *lufs,
+                    true_peak: *true_peak,
                     dither: *dither,
                 },
             }

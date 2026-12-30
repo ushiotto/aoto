@@ -52,7 +52,7 @@ use aoto_core::{
     Monitor, NoteId, PadId, Project, RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd,
     TrackId, MAX_TRACKS,
 };
-use chain::{Around, Chain, Frame, Tables, TailBound};
+use chain::{Around, Chain, Frame, Sides, Tables, TailBound};
 use envelope::{Drive, Score};
 pub use export::{
     render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
@@ -623,6 +623,8 @@ pub struct Engine {
     broad: Vec<Frame>,
     /// 処理中のトラックの、音源の動いている値 (`CHUNK_FRAMES` ぶん)。
     trails: Trails,
+    /// 名指ししたチェーンに向かう、パッドの音。
+    sides: Sides,
     /// 処理中のトラックの、チェーンとストリップを通る音 (ステレオ。`CHUNK_FRAMES` ぶん)。
     wet: Vec<Frame>,
     /// マスターのメーター。
@@ -688,6 +690,7 @@ impl Engine {
             dry: vec![0.0; CHUNK_FRAMES],
             broad: vec![[0.0; 2]; CHUNK_FRAMES],
             trails: Trails::new(CHUNK_FRAMES),
+            sides: Sides::new(CHUNK_FRAMES),
             wet: vec![[0.0; 2]; CHUNK_FRAMES],
             window: Window::CLEAR,
             meter_clock: meters::Clock::new(rate.hz()),
@@ -1630,6 +1633,7 @@ impl Engine {
                 let clip = sounding.map(|(clip, _)| clip);
                 let inlet = self.inlets.get_mut(position);
                 let inlet = inlet.filter(|inlet| inlet.fed > 0);
+                let voiceless = inlet.is_some();
                 let idle = clip.is_none() && pool.is_idle() && played.is_idle();
                 let idle = idle && flow.is_idle() && !hand.is_entering();
                 // 入力の音。届いていなければ (聞くのをやめたあとは、もう下がりきっている)、門はすぐ閉じる。
@@ -1679,6 +1683,7 @@ impl Engine {
                     continue;
                 };
                 // 入ってくる音: `fed` フレームめまで。`steady` なら、このあとも続く。`heard` は、無音でないかもしれないか。
+                let struck = !voiceless && !idle;
                 let (fed, steady, heard) = if let Some(inlet) = inlet {
                     if !chain.is_active() {
                         strip.settle(&track.strip, self.rate);
@@ -1699,6 +1704,7 @@ impl Engine {
                     let moves = moving.write(&track.dials, drive.as_ref(), &mut self.trails, len);
                     dry.fill(0.0);
                     broad.fill([0.0; 2]);
+                    self.sides.begin(len);
                     let mut stage = Stage {
                         outlet: Outlet {
                             pool,
@@ -1709,6 +1715,7 @@ impl Engine {
                         dry,
                         broad,
                         moves,
+                        sides: &mut self.sides,
                         sampled: false,
                         block,
                         done: 0,
@@ -1738,7 +1745,7 @@ impl Engine {
                     let written = stage.writes_keys();
                     if !written {
                         // 弾いた音は、クリップの音のあとに足す (足す順は、ブロックの切り方によらない)。
-                        let mut bus = Bus::new(dry, broad, moves);
+                        let mut bus = Bus::new(dry, broad, (&mut self.sides, 0), moves);
                         lived = lived.max(played.render(&mut bus));
                         sampled |= bus.sampled;
                     }
@@ -1794,6 +1801,8 @@ impl Engine {
                     cues: &self.cues,
                     at: 0,
                     drive,
+                    // 余韻だけのブロックには、発音がない。
+                    sides: struck.then_some(&self.sides),
                 };
                 chain.process(around, sounding);
                 let mut lived = fed;
@@ -1888,6 +1897,7 @@ impl Engine {
                     cues: &self.cues,
                     at: 0,
                     drive,
+                    sides: None,
                 };
                 chain.master(around, self.tail, mixed, chunk.as_chunks_mut::<2>().0, wet);
             }
@@ -2076,6 +2086,7 @@ struct Stage<'a> {
     broad: &'a mut [Frame],
     /// 音源の、動いている値。
     moves: Option<Moves<'a>>,
+    sides: &'a mut Sides,
     sampled: bool,
     block: FrameRange,
     /// `dry` の、ここまで書いた。
@@ -2147,7 +2158,7 @@ impl<'a> Stage<'a> {
         let moves = self.moves.map(|own| own.part(range.clone()));
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
-            let mut bus = Bus::new(mono, stereo, moves);
+            let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done), moves);
             let Outlet {
                 pool,
                 played,

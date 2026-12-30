@@ -114,6 +114,8 @@ fn export_words(order: &ExportOrder) -> Vec<String> {
     rest.extend(order.stems.then(|| "--stems".to_owned()));
     let normalize = order.normalize.map(|peak| format!("--normalize={peak}"));
     rest.extend(normalize);
+    rest.extend(order.lufs.map(|own| format!("--lufs={own}")));
+    rest.extend(order.true_peak.map(|own| format!("--true-peak={own}")));
     rest.extend(order.dither.then(|| "--dither".to_owned()));
     rest
 }
@@ -730,6 +732,10 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::PadsClear { track } => ("pads-clear", vec![s(track)]),
         Command::PadRename { track, pad, name } => {
             ("pad-rename", vec![s(track), s(pad), name.clone()])
+        }
+        Command::PadSetChain { track, pad, chain } => {
+            let known = [s(track), s(pad)].into_iter();
+            ("pad-set-chain", known.chain(chain.iter().map(s)).collect())
         }
         Command::PadSetKeys {
             track, pad, note, ..
@@ -2921,6 +2927,17 @@ fn table() -> Vec<(Request, bool)> {
             pad: 2.into(),
             name: "kick".to_owned(),
         }),
+        // やめるだけなら、ラックがなくても通る。
+        ok(Command::PadSetChain {
+            track,
+            pad: 2.into(),
+            chain: None,
+        }),
+        no(Command::PadSetChain {
+            track,
+            pad: 2.into(),
+            chain: Some(9.into()),
+        }),
         ok(Command::PadSetSample {
             track,
             pad: 2.into(),
@@ -4568,6 +4585,8 @@ fn export(what: ExportWhat) -> Request {
             format: ExportFormat::I24,
             stems: false,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         },
     }

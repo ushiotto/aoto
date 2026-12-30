@@ -16,10 +16,11 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    rack_with, AssetId, AssetRef, AssetSource, Automated, ChainError, ChainPart, ChainPlace,
-    Command, CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host,
-    HostRef, Identity, Instrument, Lfo, LfoRef, Pad, PadPlan, ParamHome, ParamId, ParamValue,
-    Project, Rack, RackChainId, RackId, RackPlan, RackRef, Track, TrackId, TrackRef, TrackRole,
+    rack_behind_the_source, rack_with, AssetId, AssetRef, AssetSource, Automated, ChainError,
+    ChainPart, ChainPlace, Command, CommandError, Device, DeviceId, DeviceRef, DeviceSettings,
+    EnvelopeTargetRef, Host, HostRef, Identity, Instrument, Lfo, LfoRef, Pad, PadPlan, ParamHome,
+    ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan, RackRef, Track, TrackId,
+    TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -71,8 +72,7 @@ pub(crate) enum Act {
     Save {
         name: PresetName,
         preset: Box<Preset>,
-        /// 入れなかった、LFO の先の数。
-        left_out: usize,
+        left_out: LeftOut,
         overwrite: Option<Seen>,
         /// 音のもと。音のないプリセットなら `None` (プロジェクトのフォルダには触らない)。
         from: Option<AssetsOf>,
@@ -123,7 +123,8 @@ impl Act {
                 PresetDone::Saved {
                     name: name.as_str().to_owned(),
                     key_left_out: key_left_out(&preset),
-                    lfo_targets_left_out: u32::try_from(left_out).unwrap_or(u32::MAX),
+                    lfo_targets_left_out: u32::try_from(left_out.lfo_targets).unwrap_or(u32::MAX),
+                    pad_chains_left_out: u32::try_from(left_out.pad_chains).unwrap_or(u32::MAX),
                 }
             }
             Self::Rename { from, seen, to } => {
@@ -520,17 +521,32 @@ pub(crate) enum Part {
     Rack(RackRef),
 }
 
-/// チェーン `host` の `part` の、いまの設定と、入れなかった LFO の先の数。
+/// プリセットに入れなかったものの数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    /// LFO の先。
+    lfo_targets: usize,
+    /// パッドの、チェーンの名指し: 音源だけのプリセットと、名指ししたラックが音源のすぐうしろにないチェーン。
+    pad_chains: usize,
+}
+
+/// チェーン `host` の `part` の、いまの設定と、入れなかったもの。
 pub(crate) fn snapshot(
     project: &Project,
     host: HostRef,
     part: Part,
-) -> Result<(Preset, usize), Error> {
+) -> Result<(Preset, LeftOut), Error> {
     let (owner, devices) = chain(project, host)?;
     let lfos = lfos(project, owner);
     let sound = |sample: Option<AssetId>| {
         let asset = sample.and_then(|id| project.assets.iter().find(|asset| asset.id == id));
         asset.map(|asset| asset.source.clone())
+    };
+    let whole = matches!(part, Part::Chain);
+    let numbered = |chain: RackChainId| {
+        let rack = rack_behind_the_source(devices, racks(project, owner))?;
+        let at = rack.chains.iter().position(|own| own.id == chain)?;
+        Some(at + 1)
     };
     let own = |device: &Device| {
         let mut own = PresetDevice::of(device, sound(device.settings.sample()));
@@ -539,16 +555,29 @@ pub(crate) fn snapshot(
             let pads = pads(project, host).iter().map(|pad| PresetPad {
                 plan: PadPlan::of(pad),
                 sound: sound(pad.sample),
+                chain: pad.chain.filter(|_| whole).and_then(numbered),
             });
             own.pads = pads.collect();
         }
         own
     };
+    let named = |own: &[PresetDevice]| {
+        let drums = own.iter().any(PresetDevice::is_drums);
+        let all = pads(project, host).iter().filter(|_| drums);
+        let kept = own.iter().flat_map(|own| &own.pads);
+        let kept = kept.filter(|pad| pad.chain.is_some()).count();
+        all.filter(|pad| pad.chain.is_some()).count() - kept
+    };
     if let Part::Device(device) = part {
         let device = device_in(host, devices, device)?;
         let targets = lfos.iter().flat_map(|lfo| &lfo.targets);
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
-        return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
+        let own = own(device);
+        let left_out = LeftOut {
+            lfo_targets: left_out.count(),
+            pad_chains: named(std::slice::from_ref(&own)),
+        };
+        return Ok((Preset::Device(Box::new(own)), left_out));
     }
     let racks = racks(project, owner);
     if let Part::Rack(rack) = part {
@@ -571,6 +600,10 @@ pub(crate) fn snapshot(
                 rack: rack.id.into(),
             })?,
         };
+        let left_out = LeftOut {
+            lfo_targets: left_out,
+            pad_chains: 0,
+        };
         return Ok((preset, left_out));
     }
     let racks = RackPlan::of(devices, racks);
@@ -578,13 +611,17 @@ pub(crate) fn snapshot(
     let carried: Vec<_> = carried.collect();
     let kept: usize = carried.iter().map(|lfo| lfo.targets.len()).sum();
     let all: usize = lfos.iter().map(|lfo| lfo.targets.len()).sum();
-    let devices = devices.iter().map(own).collect();
+    let devices: Vec<_> = devices.iter().map(own).collect();
+    let left_out = LeftOut {
+        lfo_targets: all - kept,
+        pad_chains: named(&devices),
+    };
     let preset = Preset::Chain {
         devices,
         lfos: carried,
         racks,
     };
-    Ok((preset, all - kept))
+    Ok((preset, left_out))
 }
 
 /// どこに当てるか。頼まれたときに決まる: 番号は、そのときのチェーンのもの。
@@ -781,6 +818,15 @@ pub(crate) fn edits(
                 },
             );
             if let Host::Track(track) = host {
+                let pads = wanted.iter().flat_map(|own| &own.pads);
+                let named = (1usize..).zip(pads).filter_map(|(number, pad)| {
+                    Some(Command::PadSetChain {
+                        track,
+                        pad: number.into(),
+                        chain: Some(pad.chain?.into()),
+                    })
+                });
+                edits.extend(named);
                 sway(
                     &mut edits,
                     track,

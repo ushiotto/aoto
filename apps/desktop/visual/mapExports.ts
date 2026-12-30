@@ -35,7 +35,7 @@ export function exportSurveys(state: Script): Survey[] {
     controlSurvey("export", opened("exports"), FIELD, 1),
     controlSurvey(
       "export-level",
-      opened("exports", DEEP, "ピークをそろえる"),
+      opened("exports", DEEP, "ピーク", "True Peak", "LUFS"),
       "[data-operation=export_dither], .export-row:nth-child(4) input",
       1,
     ),
