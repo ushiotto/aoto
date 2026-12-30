@@ -15,7 +15,7 @@ type Frames = readonly [start: number, end: number];
 
 /** 端にひとりでに付く短いフェード ({@link SAMPLE_JOIN} の `edge`) の、鳴る長さに対する上限 (エンジンの `Sampler::reel`)。 */
 const EDGE_SHARE = 0.25;
-/** これに満たない拍の足りなさは、丸めただけ (Rust の `cut_clips` と同じ)。 */
+/** これに満たない拍の足りなさは、丸めただけ (Rust の `cut_clips` と同じ。答え合わせ: src/test/cutClips.test.ts)。 */
 const BEAT_SLACK = 1e-6;
 
 /** 実際に鳴るところ。どれも、ファイルのフレーム。 */

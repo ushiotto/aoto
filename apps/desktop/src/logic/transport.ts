@@ -89,7 +89,7 @@ const TICKS = 480;
 
 /**
  * 入力欄に書いた位置を読む: `3:2:120` / `3:2` (小節:拍:tick。小節と拍は 1 始まり) か、曲の頭からの拍 (`9.5`)。
- * CLI の書き方と同じ (`aoto_core::SongPosition`)。読めなければ null。範囲は、アプリが確かめる。
+ * CLI の書き方と同じ (`aoto_core::SongPosition`。答え合わせ: src/test/positions.test.ts)。読めなければ null。範囲は、アプリが確かめる。
  */
 export function parsePosition(text: string): SongPosition | null {
   const typed = text.trim();
@@ -104,7 +104,7 @@ export function parsePosition(text: string): SongPosition | null {
 const unitTicks = (signature: TimeSignature) => (TICKS * 4) / signature.denominator;
 
 /**
- * 曲の頭からの拍を、いまの拍子の `小節:拍:tick` で書く (`aoto_core::BarBeatTick` と同じ読み方)。
+ * 曲の頭からの拍を、いまの拍子の `小節:拍:tick` で書く (`aoto_core::BarBeatTick` と同じ読み方。答え合わせ: src/test/positions.test.ts)。
  * tick に満たない端数は切り捨てる。tick は、いつも 3 桁 (位置が動いているあいだ、幅が変わらない)。
  */
 export function formatPosition(beats: number, signature: TimeSignature): string {
