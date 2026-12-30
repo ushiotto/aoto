@@ -189,7 +189,7 @@ impl Ran {
             Some(at) => Order::pressed(&request, at),
             None => Order::from(&request),
         };
-        match app.execute_apart(order).passed() {
+        match app.execute_as_news(order) {
             Ok(view) => {
                 self.done.push((view, request));
                 true

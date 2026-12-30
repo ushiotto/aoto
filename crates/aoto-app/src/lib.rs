@@ -231,6 +231,11 @@ pub struct App {
     library: Library,
     /// いまの依頼が頼んだ、波形の絵。描くのは、答えを取り出すとき ([`later`])。
     picture: Option<later::Picture>,
+    /// 取り出されるのを待っている知らせの、音声ファイルの見方と、そのときのプロジェクト。
+    waiting_look: Option<(
+        std::sync::Weak<later::Look>,
+        std::sync::Arc<aoto_core::Project>,
+    )>,
     /// 進んでいる録音と、終わった録音の結果。
     recordings: Recordings,
     /// 演奏を曲に録っていること。

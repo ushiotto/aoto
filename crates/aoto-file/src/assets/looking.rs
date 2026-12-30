@@ -24,6 +24,12 @@ impl AssetFolder {
 }
 
 impl Looking {
+    /// 開けたか。
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        matches!(self.0, Ok(Some(_)))
+    }
+
     /// `contents` の状態 ([`Depth::Quick`]: あるかと長さだけ) を、同じ順で返す。同じ中身は 1 度だけ見る。フォルダが
     /// 開けなかったら、1 つも見ない。
     #[must_use]

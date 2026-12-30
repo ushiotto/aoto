@@ -121,6 +121,19 @@ impl App {
         Withheld::new(done, gate, later)
     }
 
+    /// [`App::execute_apart`] と同じ。ただし、だれも答えを待っていない依頼 (割り当てたつまみ) のためのもの: 通ったら、答えは、
+    /// 知らせ ([`App::news`]) になる。
+    pub(crate) fn execute_as_news<'r>(
+        &mut self,
+        order: impl Into<Order<'r>>,
+    ) -> Result<Withheld<View>, Error> {
+        self.asked(false);
+        let done = self.carry(order.into().0);
+        self.answered(false);
+        self.picture = None;
+        Ok(self.news(done?))
+    }
+
     /// 答え `done` の、錠を放してからする仕上げ。断りには、ない。
     fn later(&mut self, done: &Result<View, Error>) -> Option<Later> {
         let picture = self.picture.take();

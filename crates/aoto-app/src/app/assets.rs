@@ -24,18 +24,17 @@ use std::sync::Arc;
 impl App {
     /// 使っている音声ファイルを、錠を放してから見るための支度。状態は、いつも、いま見たもの: あるかと長さだけ (中身まで確かめた
     /// 結果は、[`AssetReport::verified`])。錠の中では、フォルダを 1 度開くだけ。使っているものがなければ、それもしない。
-    pub(crate) fn assets_to_look_at(&self) -> Option<Look> {
+    pub(crate) fn assets_to_look_at(&self) -> Option<Arc<Look>> {
         if self.document.session().project().assets.is_empty() {
             return None;
         }
         let folder = self.asset_folder();
-        let folder = folder.map(|own| (own.path(), Arc::new(own.look_inside())));
-        let project = self.document.path().and_then(Path::file_name);
-        Some(Look {
-            files: Arc::clone(&self.files),
-            folder: folder.map_err(|error| without_folder(&error)),
-            project: project.map(ToOwned::to_owned),
-        })
+        let folder = folder.map(|own| (own.path(), own.look_inside()));
+        Some(Arc::new(Look::new(
+            Arc::clone(&self.files),
+            folder.map_err(|error| without_folder(&error)),
+            (self.document.id(), self.document.path().map(Path::to_owned)),
+        )))
     }
 
     /// 中身まで確かめた結果 `checked` を、いまの文書の音声ファイルの順で。確かめているあいだに足されたものは、入らない。

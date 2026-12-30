@@ -107,6 +107,11 @@ impl<T: Shielded> Withheld<T> {
         value
     }
 
+    #[cfg(test)]
+    pub(crate) const fn later(&self) -> Option<&Later> {
+        self.later.as_ref()
+    }
+
     /// 待たずに取り出せるか。
     #[cfg(test)]
     pub(crate) fn is_ready(&self) -> bool {
@@ -127,16 +132,5 @@ impl<T: Shielded> Withheld<T> {
             gate: self.gate,
             later: self.later,
         }
-    }
-}
-
-impl<T: Shielded, E> Withheld<Result<T, E>> {
-    /// 通ったか。通ったなら、答えは、まだ取り出せないまま。断りは、待たずに言ってよい: 何も変わっていない。
-    pub(crate) fn passed(self) -> Result<Withheld<T>, E> {
-        Ok(Withheld {
-            value: self.value?,
-            gate: self.gate,
-            later: self.later,
-        })
     }
 }

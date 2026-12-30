@@ -13,6 +13,7 @@ use aoto_ipc::{
 use crate::Error;
 use crate::{AssetWork, Withheld};
 use aoto_core::{ClipRef, EnvelopeTargetRef, HostRef, TrackRef};
+use std::sync::Arc;
 
 impl App {
     /// 進んでいる仕事と、その進み具合。
@@ -103,9 +104,21 @@ impl App {
     }
 
     /// `view` を、だれも頼んでいない変化の知らせにする ([`Withheld::as_news`])。
-    pub(crate) fn news(&self, view: View) -> Withheld<View> {
+    ///
+    /// 知らせは、取り出されるまでに、いくつもたまる (つまみを回しているあいだ)。同じ音を使うものは、開いたフォルダも、見ることも、
+    /// 1 つを分け合う: たまった数が、開いているファイルの数や、見る回数にならない。
+    pub(crate) fn news(&mut self, view: View) -> Withheld<View> {
+        let assets = &view.project.assets;
+        let waiting = self.waiting_look.take();
+        let waiting = waiting.and_then(|(look, of)| Some((look.upgrade()?, of)));
+        let waiting =
+            waiting.filter(|(look, of)| look.serves(&self.document) && of.assets == *assets);
+        let look = waiting.map(|(look, _)| look);
+        let look = look.or_else(|| self.assets_to_look_at());
+        self.waiting_look =
+            (look.as_ref()).map(|look| (Arc::downgrade(look), view.project.shared()));
         let later = Later {
-            look: self.assets_to_look_at(),
+            look,
             picture: None,
         };
         Withheld::new(view, None, Some(later))

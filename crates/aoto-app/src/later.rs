@@ -4,22 +4,23 @@
 //! だから、錠の中では「何を見るか」だけを決めて ([`Later`])、見るのは [`crate::Withheld`] を取り出すとき。見えたものは、いつも
 //! 答えを取り出すときのもの: 依頼を実行したときより、古いことはない。
 
-use std::ffi::OsString;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use aoto_core::{AssetId, FrameSpan, Identity, Project};
 use aoto_file::{AssetCheck, Looking};
-use aoto_ipc::{AssetDepth, AssetState, AssetStatus, Looked, SampleOutline};
+use aoto_ipc::{AssetDepth, AssetState, AssetStatus, DocumentId, Looked, SampleOutline};
 use aoto_pcm::Sample;
 
 use crate::app::asset_state;
+use crate::document::Document;
 use crate::jobs::Disk;
 
 /// 答えの、まだしていない仕上げ。
 #[derive(Clone)]
 pub(crate) struct Later {
-    pub(crate) look: Option<Look>,
+    pub(crate) look: Option<Arc<Look>>,
     pub(crate) picture: Option<Picture>,
 }
 
@@ -35,18 +36,54 @@ impl Later {
     }
 }
 
-/// 音声ファイルを、どこで見るか。
-#[derive(Clone)]
+/// 音声ファイルを、どこで見るか。見るのは 1 度だけ: 取り出すのを待っている知らせは、同じものを分け合う ([`crate::App::news`])。
 pub(crate) struct Look {
-    pub(crate) files: Disk,
+    files: Disk,
     /// 答えを作ったときのフォルダ。使えなければ、どのファイルの状態でもあるもの。
-    pub(crate) folder: Result<(PathBuf, Arc<Looking>), AssetCheck>,
-    /// プロジェクトファイルの名前。
-    pub(crate) project: Option<OsString>,
+    folder: Result<(PathBuf, Looking), AssetCheck>,
+    /// どの文書の、どのプロジェクトファイルか。
+    of: (DocumentId, Option<PathBuf>),
+    /// 見はじめたか。
+    begun: AtomicBool,
+    seen: OnceLock<Looked>,
 }
 
 impl Look {
+    pub(crate) fn new(
+        files: Disk,
+        folder: Result<(PathBuf, Looking), AssetCheck>,
+        of: (DocumentId, Option<PathBuf>),
+    ) -> Self {
+        Self {
+            files,
+            folder,
+            of,
+            begun: AtomicBool::new(false),
+            seen: OnceLock::new(),
+        }
+    }
+
+    /// いまの文書 `document` の知らせにも使えるか。もう見はじめていたら、使えない: 見えたものが、知らせより古いかもしれない。
+    /// フォルダがなかったときも、使わない: そのあとで戻っているかもしれない (何も開いていないので、いくつあってもよい)。
+    pub(crate) fn serves(&self, document: &Document) -> bool {
+        !self.begun.load(Ordering::SeqCst)
+            && self
+                .folder
+                .as_ref()
+                .is_ok_and(|(_, inside)| inside.is_open())
+            && self.of.0 == document.id()
+            && self.of.1.as_deref() == document.path()
+    }
+
     fn at(&self, project: &Project) -> Looked {
+        let seen = self.seen.get_or_init(|| {
+            self.begun.store(true, Ordering::SeqCst);
+            self.look(project)
+        });
+        seen.clone()
+    }
+
+    fn look(&self, project: &Project) -> Looked {
         let assets = &project.assets;
         if assets.is_empty() {
             return Looked::default();
@@ -78,11 +115,11 @@ impl Look {
             "{count} audio file(s) are not in {}.",
             path.display()
         )];
-        if let Some(project) = &self.project {
+        if let Some(project) = self.of.1.as_deref().and_then(Path::file_name) {
             help.push(format!("That folder goes with the project file by its name: if {} was renamed or copied without its folder, \
                  rename (or copy) the old `<old name>.assets` folder to that name, or copy what is missing \
                  from it with `asset-collect <FOLDER>`.",
-                project.display()
+                Path::new(project).display()
             ));
         }
         help.push("To bring back one file, use `asset-locate <ASSET> <FILE>`.".to_owned());
@@ -126,3 +163,6 @@ impl Picture {
         SampleOutline::new(named, span, points, sound.onsets())
     }
 }
+
+#[cfg(test)]
+mod tests;
