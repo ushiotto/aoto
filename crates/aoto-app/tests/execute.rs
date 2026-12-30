@@ -496,6 +496,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SampleOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
+        | Request::AssetsImport { .. }
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
         | Request::ClipSlice { .. }
@@ -687,6 +688,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::Open { expected, .. }
         | Request::Save { expected, .. }
         | Request::Recover { expected, .. }
+        | Request::AssetsImport { expected, .. }
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
         | Request::ClipSlice { expected, .. }
@@ -763,6 +765,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::Open { expected: slot, .. }
         | Request::Save { expected: slot, .. }
         | Request::Recover { expected: slot, .. }
+        | Request::AssetsImport { expected: slot, .. }
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
         | Request::ClipSlice { expected: slot, .. }
@@ -1882,6 +1885,7 @@ proptest! {
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
+                | Request::AssetsImport { .. }
                 | Request::AssetImport { .. }
                 | Request::MidiImport { .. }
                 | Request::Bounce { .. }
@@ -1991,7 +1995,7 @@ proptest! {
                 Request::MidiRead { .. } | Request::MidiExport { .. } | Request::MidiImport { .. } => {
                     prop_assert!(false, "ないところを読み書きしました: {:?}", request);
                 }
-                Request::AssetImport { .. } | Request::AssetLocate { .. } => {
+                Request::AssetImport { .. } | Request::AssetsImport { .. } | Request::AssetLocate { .. } => {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
                 }
                 // 編集が 1 つ。足すトラックは 1 本で、もとは残るか、消える。

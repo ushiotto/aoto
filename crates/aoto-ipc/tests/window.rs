@@ -318,6 +318,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         asset_help: None,
         left_behind: None,
         imported: None,
+        imported_together: None,
         asset_report: None,
         refused_routes: Vec::new(),
         refused_keys: Vec::new(),

@@ -19,8 +19,8 @@ use aoto_ipc::{
     DeviceChoice, DocumentId, Expected, ExportClip, ExportFormat, ExportOrder, ExportTail,
     ExportWhat, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
     JobId, JobState, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat, OutlinePart, PresetSeen,
-    PreviewChange, RateChoice, RecordState, Request, Response, Shown, SliceBy, SliceOrder, SlotRef,
-    SoundCursor, SoundQuery, SoundSeen, TakeFate,
+    PreviewChange, RateChoice, RecordState, Request, Response, SeveralOrder, Shown, SliceBy,
+    SliceOrder, SlotRef, SoundCursor, SoundQuery, SoundSeen, Spread, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -455,6 +455,28 @@ enum FileAction {
         /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る
         #[arg(long, value_name = "SEEN")]
         seen: Option<SoundSeen>,
+    },
+    /// いくつもの音声ファイル (.wav) を、1 つの編集で取り込む。Undo 1 回で全部戻る
+    ///
+    /// 1 つでも取り込めなければ、何も変えずに断り、取り込めないファイルをすべて言う。行き先を付けなければ、取り込むだけ。
+    /// もうあるものは替えない: 埋まっているスロットやノートは飛ばして、次の空きに入れる。空きが足りなければ断る。
+    /// 1 度に 64 個まで。結果は JSON の "`imported_together`" (FILE の順)
+    AssetsImport {
+        /// 取り込む .wav (入れる順)
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+        /// このオーディオトラック (番号か id:<n>) の、--scene から下の空のスロットに、クリップを置く
+        #[arg(long, requires = "scene")]
+        track: Option<TrackRef>,
+        /// はじめのシーン (番号か id:<n>)
+        #[arg(long, requires = "track")]
+        scene: Option<SceneRef>,
+        /// このトラック (番号か id:<n>) に、--note から上の空いているノートのパッドを足す。音源はドラムに替わる
+        #[arg(long, value_name = "TRACK", requires = "note", conflicts_with_all = ["track", "scene"])]
+        drums: Option<TrackRef>,
+        /// はじめのノート (0 から 127)
+        #[arg(long, requires = "drums")]
+        note: Option<u8>,
     },
     /// 音声ファイルを取り込み、切れ目で分けて、ドラムのパッドと、もとと同じに鳴らすノートにする。パッドになる音が、1 度で揃う
     ///
@@ -1647,6 +1669,23 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                 },
             },
         },
+        Action::AssetsImport {
+            files,
+            track,
+            scene,
+            drums,
+            note,
+        } => Request::AssetsImport {
+            order: SeveralOrder {
+                files: files.clone(),
+                into: match (*track, *scene, *drums, *note) {
+                    (Some(track), Some(scene), ..) => Some(Spread::Slots { track, scene }),
+                    (.., Some(track), Some(note)) => Some(Spread::Pads { track, note }),
+                    _ => None,
+                },
+            },
+            expected,
+        },
         Action::MidiImport {
             path,
             track,
@@ -1879,6 +1918,16 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
                 ..order
             },
         },
+        Request::AssetsImport { order, expected } => {
+            let files = order.files.iter().map(|path| absolute(path));
+            Request::AssetsImport {
+                order: SeveralOrder {
+                    files: files.collect::<Result<_, _>>()?,
+                    ..order
+                },
+                expected,
+            }
+        }
         Request::MidiImport { order, expected } => Request::MidiImport {
             order: MidiOrder {
                 path: absolute(&order.path)?,

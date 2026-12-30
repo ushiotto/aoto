@@ -139,6 +139,7 @@ mod recording;
 mod recovery;
 mod samples;
 mod searches;
+mod several;
 mod slices;
 mod song_recording;
 mod sounds;
@@ -176,11 +177,12 @@ use aoto_ipc::{
     LeftAsset, LeftBehind, MidiInputs, MidiListing, MidiPlaced, MidiWritten, OutlinePart, Playhead,
     PlayheadChange, PresetDone, PresetReport, PreviewChange, Protection, ProtectionChange,
     QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
-    ResultOf, SampleOutline, SampleStatus, SliceOrder, SliceReport, SlotRef, SoundReport,
-    SoundSeen, TakeList, View,
+    ResultOf, SampleOutline, SampleStatus, SeveralOrder, SliceOrder, SliceReport, SlotRef,
+    SoundReport, SoundSeen, TakeList, View,
 };
 use aoto_recording::{Husk, Reel};
 use bounces::Bouncing;
+use several::Landings;
 use slices::Slicing;
 
 /// 書き出す WAV の形式。
@@ -211,6 +213,7 @@ pub use recovery::{DRAFT_EVERY, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
 pub use searches::{Search, Searched, Searcher, WAITING as MAX_SEARCHES};
+pub use several::SeveralError;
 pub use slices::SliceError;
 pub use song_recording::{Drafted, Drafting};
 use sounds::{Going, Look, Scans, Seek};
@@ -374,6 +377,9 @@ pub enum Error {
     /// クリップを切れなかった。
     #[error(transparent)]
     Slice(#[from] SliceError),
+    /// いくつもの音声ファイルを、まとめて取り込めなかった。
+    #[error(transparent)]
+    Several(#[from] SeveralError),
     #[error(transparent)]
     MidiFile(#[from] MidiFileError),
     #[error(transparent)]
@@ -726,6 +732,8 @@ struct AssetWork {
     takes: Option<Box<TakeList>>,
     /// 取り込んだものと、入れたところ。
     imported: Option<Imported>,
+    /// まとめて取り込んだものと、入れたところ (ファイルの順)。
+    imported_together: Option<Vec<Imported>>,
     /// プリセットの依頼の答え。
     presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え。
@@ -1298,6 +1306,7 @@ impl App {
             samples,
             left_behind: None,
             imported: None,
+            imported_together: None,
             asset_report: None,
             refused_routes: session.project().refused_routes(),
             refused_keys: session.project().refused_keys(),
@@ -1551,6 +1560,16 @@ impl App {
             hits: landing.wants_hits(),
         };
         self.begin(request, Commit::Import { landing }, plan)
+    }
+
+    /// いくつもの音声ファイルを、まとめて取り込む仕事を始める。
+    fn import_several(&mut self, request: &Request, order: &SeveralOrder) -> Result<Begun, Error> {
+        let landings = Landings::of(self.document.session().project(), order)?;
+        let plan = Plan::Several {
+            folder: self.asset_folder()?,
+            files: order.files.clone(),
+        };
+        self.begin(request, Commit::Several(landings), plan)
     }
 
     /// MIDI ファイルを読む仕事を始める。
@@ -1995,6 +2014,16 @@ impl App {
                 self.edit_together(commands)?;
                 work.imported = landing.landed(self.document.session().project());
             }
+            (Commit::Several(landings), Prepared::Several(sources, ready)) => {
+                // 断るなら、ファイルを置く前に。
+                let session = self.document.session();
+                session.check_room_for_edit(landings.new_ids())?;
+                let commands = landings.commands(session.project(), sources)?;
+                ready.commit(&self.asset_folder()?)?;
+                self.edit_together(commands)?;
+                let project = self.document.session().project();
+                work.imported_together = Some(landings.landed(project));
+            }
             (Commit::Bounce(bouncing), Prepared::Bounce(source, ready, heard)) => {
                 // 断るなら、ファイルを置く前に。
                 let session = self.document.session();
@@ -2392,6 +2421,7 @@ impl App {
                 (document.session().revision() != *replacing).then_some(Stopped::Edited)
             }
             Commit::Import { landing } => landing.overtaken(project),
+            Commit::Several(landings) => landings.overtaken(project),
             Commit::Bounce(bouncing) => bouncing.overtaken(project),
             Commit::Take {
                 slot: (track, scene),
@@ -2700,6 +2730,7 @@ impl App {
             audio: view.audio,
             left_behind: view.left_behind,
             imported: view.imported,
+            imported_together: view.imported_together,
             asset_report: view.asset_report,
             result_of: view.result_of,
             started: view.started,
@@ -2858,6 +2889,10 @@ impl App {
             } => {
                 self.may_begin(*expected)?;
                 begun = self.import(request, path, into.as_ref(), seen.as_ref())?;
+            }
+            Request::AssetsImport { order, expected } => {
+                self.may_begin(*expected)?;
+                begun = self.import_several(request, order)?;
             }
             Request::Bounce { order, expected } => {
                 self.may_begin(*expected)?;
@@ -3292,6 +3327,7 @@ impl App {
             audio,
             left_behind: work.left_behind.clone(),
             imported: work.imported,
+            imported_together: work.imported_together.clone(),
             asset_report: work.report.clone(),
             result_of: work.of.clone(),
             takes: work.takes.clone(),
@@ -3526,6 +3562,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::Batch { .. }
         | Request::Touch { .. }
         | Request::AssetImport { .. }
+        | Request::AssetsImport { .. }
         | Request::MidiImport { .. }
         | Request::Bounce { .. }
         | Request::ClipSlice { .. }
@@ -3545,6 +3582,7 @@ fn may_mend_samples(request: &Request) -> bool {
         request,
         Request::AssetVerify
             | Request::AssetImport { .. }
+            | Request::AssetsImport { .. }
             | Request::Bounce { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
