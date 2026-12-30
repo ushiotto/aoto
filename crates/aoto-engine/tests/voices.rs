@@ -477,10 +477,13 @@ fn every_instrument_matches_formulas_that_share_no_engine_code() {
 /// 鳴っているはずのノートか: `project` を `runtime` で鳴らしていて、拍 `position` (tick) の手前までのイベントを
 /// すべて済ませた時点。索引も、エンジンの走査も使わない。
 ///
+/// `rows` は、これまでの行の起動の世代。行が移すと、そのトラックに頼んでいない世代で鳴る (依頼は、報告を受け取ったセッションが作る。
+/// ここでは報告を返さない)。
+///
 /// 何が鳴っているかと、クリップの頭がどこにあるかは、エンジンの報告 (`lane`) から。報告が正しいことは `tests/launch.rs` が見る。
 fn should_sound(
     project: &Project,
-    runtime: &Runtime,
+    (runtime, rows): (&Runtime, &[u64]),
     (track, lane): (aoto_core::TrackId, Lane),
     clip: aoto_core::ClipId,
     note: NoteId,
@@ -498,10 +501,10 @@ fn should_sound(
     let mut requests = runtime.requests_of(track.id).iter();
     let launched = lane.source.active().is_some_and(|active| {
         let request = requests.find(|request| request.launch == active.launch);
-        request.is_some_and(|request| match active.moved {
-            Some(moved) => moved == clip,
-            None => request.action == LaunchAction::Start { clip },
-        })
+        match active.moved {
+            Some(moved) => moved == clip && (request.is_some() || rows.contains(&active.launch)),
+            None => request.is_some_and(|own| own.action == LaunchAction::Start { clip }),
+        }
     });
     let mut clips = track.clips.iter().flatten();
     let (Some(playing), Some(active), true) = (
@@ -691,9 +694,11 @@ proptest! {
         let mut engine = Engine::new(rate).with_tail(bound);
         // これまでに使われたことのある、ステップの長さとゲート (設定を変えても、鳴っているステップは、始まったときのゲートまで鳴る)。
         let mut seen = steps_of(session.project());
+        let mut rows: Vec<u64> = session.runtime().rows().iter().map(|row| row.launch).collect();
         for (command, frames) in steps {
             let _ = session.dispatch(&command);
             let (project, runtime) = (session.project(), session.runtime());
+            rows.extend(runtime.rows().iter().map(|row| row.launch));
             for own in steps_of(project) {
                 if !seen.contains(&own) {
                     seen.push(own);
@@ -716,7 +721,7 @@ proptest! {
             };
             for (track, clip, note) in engine.held() {
                 prop_assert!(
-                    rolling && should_sound(project, runtime, (track, lane_of(track)), clip, note, position, &seen),
+                    rolling && should_sound(project, (runtime, &rows), (track, lane_of(track)), clip, note, position, &seen),
                     "{:?} のあと、{} フレームめで、鳴っていないはずのノート {} ({} の {}) を押さえています",
                     command, engine.position().get(), note, track, clip
                 );
@@ -817,7 +822,7 @@ fn after_a_follow_action_only_the_notes_of_the_clip_it_moved_to_are_held() {
             let here = (lane.track, lane.lane);
             let answer = should_sound(
                 now.project(),
-                now.runtime(),
+                (now.runtime(), &[]),
                 here,
                 *clip,
                 *note,

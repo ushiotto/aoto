@@ -764,8 +764,8 @@ impl Runtime {
     /// どのトラックも、起動したものを鳴らすことになっていなければ、行の終わりを印にする ([`RowRequest::ends`])。
     /// エンジンが行を移していて、まだその報告を受け取っていないトラックがあれば、エンジンは印に従わない。
     fn end_silent_row(&mut self) {
-        let mut actions = self.requests.iter().map(|entry| entry.action);
-        let sounds = actions.any(|action| matches!(action, LaunchAction::Start { .. }));
+        let mut tracks = self.requests.chunk_by(|a, b| a.track == b.track);
+        let sounds = tracks.any(|own| own.first().is_some_and(|own| self.keeps_row(own.track)));
         // 印のあとで何かを止めたのなら、付け直す: 前の印のとき、行はまだ鳴らしていて、終わらなかったかもしれない。
         let mark = self.rows.last().filter(|own| own.ends);
         let newest = self.requests.iter().map(|entry| entry.launch).max();
@@ -783,6 +783,18 @@ impl Runtime {
             seeks: self.transport.seeks(),
             pressed: None,
         });
+    }
+
+    /// `track` で、起動したものが鳴っているか、行の起動の一部が待っている。境界を待っている、ほかの起動は、まだ鳴っていないので、
+    /// 行を続けさせない (エンジンの `Lane::keeps_row` と同じ)。
+    fn keeps_row(&self, track: TrackId) -> bool {
+        let (playing, waiting) = self.fates(track);
+        let of_row = |launch| {
+            let mut rows = self.rows.iter().map(|own| own.launch);
+            self.row.is_some_and(|own| own.launch == launch) || rows.any(|own| own == launch)
+        };
+        playing.is_some_and(|(_, clip)| clip.is_some())
+            || waiting.is_some_and(|(launch, _)| of_row(launch))
     }
 
     /// フォローアクションのあるトラックの依頼に、移りうる印をつける。印は消さない。
@@ -934,12 +946,17 @@ impl Runtime {
     }
 
     /// `track` で、このまま待てば鳴るものの世代とクリップ (止まるか、曲に戻るなら、クリップは `None`)。何もなければ `None`。
+    fn outcome(&self, track: TrackId) -> Option<Fate> {
+        let (playing, waiting) = self.fates(track);
+        waiting.or(playing)
+    }
+
+    /// `track` で、鳴っているものと、待っているもの。
     ///
     /// 依頼を、エンジンと同じに、古い順に当てて決める。待っていたものは、あとの依頼に置き換えられたら、そのあとの依頼が
     /// 取り下げられても戻らない。鳴っているものは、あとの依頼が起きるまで鳴っている。
-    fn outcome(&self, track: TrackId) -> Option<(u64, Option<ClipId>)> {
+    fn fates(&self, track: TrackId) -> (Option<Fate>, Option<Fate>) {
         let sounding = self.sounding_on(track);
-        // 鳴っているものと、待っているもの。それぞれ世代とクリップ (止めるか、曲に戻すなら `None`)。
         let mut playing = sounding.map(|own| (own.launch, Some(own.clip)));
         let mut waiting = None;
         for entry in self.requests_of(track) {
@@ -955,7 +972,12 @@ impl Runtime {
                 }
                 LaunchAction::Withdraw { launch } if on(waiting, launch) => waiting = None,
                 LaunchAction::Withdraw { launch } if on(playing, launch) => {
-                    waiting = Some((entry.launch, None));
+                    let stop = Some((entry.launch, None));
+                    if entry.quantize == LaunchQuantize::None {
+                        (playing, waiting) = (stop, None);
+                    } else {
+                        waiting = stop;
+                    }
                 }
                 LaunchAction::Withdraw { .. } => {}
                 // 待たずに始まったものは、クリップが消えていても、その前に鳴っていたものを終わらせている。
@@ -969,7 +991,7 @@ impl Runtime {
                 LaunchAction::Cut => (playing, waiting) = (None, None),
             }
         }
-        waiting.or(playing)
+        (playing, waiting)
     }
 
     /// `request` を、そのトラックの並びの最後に入れる。
@@ -1454,6 +1476,9 @@ fn standing(requests: &[LaunchRequest]) -> Option<&LaunchRequest> {
         LaunchAction::Withdraw { .. } => false,
     })
 }
+
+/// 起動の世代と、それで鳴るクリップ (止めるか、曲に戻すなら `None`)。
+type Fate = (u64, Option<ClipId>);
 
 /// 依頼が起動なら、それが鳴らしているもの (フォローアクションで移っていれば、移った先)。
 fn playing_of(request: &LaunchRequest) -> Option<Playing> {

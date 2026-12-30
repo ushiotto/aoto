@@ -1011,7 +1011,32 @@ fn a_row_that_ended_between_two_plans_is_over() {
         Command::Undo,
         launch(1, 1),
     ];
-    let ways: [&[Command]; 3] = [&empty_row, &stopped, &cleared];
+    // 待っているだけの起動は、行を続けさせない。
+    let waited = [
+        own_quantize(1, 5, LaunchQuantize::EightBars),
+        launch(1, 5),
+        stop(2),
+        stop(3),
+        Command::ClipClear {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+        Command::Undo,
+        launch(1, 1),
+    ];
+    // 待たずに取り下げた起動も。
+    let withdrawn = [
+        Command::ClipSetLaunchMode {
+            track: 1.into(),
+            scene: 1.into(),
+            mode: LaunchMode::Toggle,
+        },
+        stop(2),
+        stop(3),
+        launch(1, 1),
+        launch(1, 5),
+    ];
+    let ways: [&[Command]; 5] = [&empty_row, &stopped, &cleared, &waited, &withdrawn];
     for way in ways {
         let mut s = with(
             &grid(),
