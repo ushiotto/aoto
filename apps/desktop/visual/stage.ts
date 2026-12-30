@@ -1,4 +1,5 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
+import type { FileDrag } from "../src/api";
 import type {
   AudioReport,
   Command,
@@ -120,6 +121,8 @@ declare global {
     aotoStage?: Stage;
     /** クリップの中身の答えを、待たせるところ (visual/opening.spec.ts)。無ければ、すぐに答える。 */
     aotoHoldRead?: () => Promise<void>;
+    /** Finder からファイルが来たことにするところ。 */
+    aotoDragFile?: (drag: FileDrag) => void;
   }
 }
 
