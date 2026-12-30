@@ -6,8 +6,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ClipId, Command, EmptySlots, FollowDeed, FollowUnit, Generation, LaunchQuantize, LaunchReport,
-    SampleFrame, SceneDeed, SceneFollowUnit, SceneRef, Session, SlotPhase, SongPosition,
+    ClipId, Command, EmptySlots, FollowDeed, FollowUnit, Generation, LaunchMode, LaunchQuantize,
+    LaunchReport, SampleFrame, SceneDeed, SceneFollowUnit, SceneRef, Session, SlotPhase,
+    SongPosition,
 };
 use aoto_engine::launch::{Launches, Source};
 use aoto_engine::plan::RenderPlan;
@@ -705,6 +706,104 @@ fn a_row_that_outlived_one_end_ends_at_the_next() {
     run(&mut s, &[stop(2), launch(1, 3)]);
     bits(&mut engine, &plan(&s), BEAT / 4);
     assert_eq!(engine.launches().row.active, None);
+}
+
+/// 止めてあるトラックを、行が進んでいるあいだに止めても、画面には何も待っているように見えない。境界を過ぎれば、依頼は残らない。
+#[test]
+fn a_stop_of_a_stopped_track_is_never_shown_as_waiting() {
+    let mut s = busy(
+        240.0,
+        &[
+            either(1, 4, (Deed::Nothing, 0), (Deed::Again, 1)),
+            quantize(LaunchQuantize::None),
+        ],
+    );
+    let mut engine = new_engine();
+    run(&mut s, &[stop(2)]);
+    bits(&mut engine, &plan(&s), BEAT / 2);
+    s.settle_launches(&engine.launches().report(), false);
+    let track = s.project().tracks[1].id;
+    let quiet = |s: &Session, engine: &Engine, when: &str| {
+        let report = engine.launches().report();
+        let (project, runtime) = (s.project(), s.runtime());
+        let slots = runtime.slots(project, &report, aoto_core::Beats::ZERO);
+        assert!(slots.iter().all(|own| own.track != track), "{when}");
+        let mut sources = runtime.sources(project, &report).into_iter();
+        let source = sources.find(|own| own.track == track).expect("stopped");
+        assert_eq!((source.next, source.target), (None, None), "{when}");
+    };
+    run(
+        &mut s,
+        &[quantize(LaunchQuantize::Quarter), stop(2), stop(2)],
+    );
+    quiet(&s, &engine, "before the engine has it");
+    bits(&mut engine, &plan(&s), 16);
+    quiet(&s, &engine, "while it waits");
+    s.settle_launches(&engine.launches().report(), false);
+    quiet(&s, &engine, "while it waits, written down");
+    bits(&mut engine, &plan(&s), BEAT);
+    s.settle_launches(&engine.launches().report(), false);
+    quiet(&s, &engine, "after the boundary");
+    assert_eq!(s.runtime().requests_of(track).len(), 1);
+    assert!(engine
+        .launches()
+        .report()
+        .lanes
+        .iter()
+        .all(|own| own.queued.is_none()));
+}
+
+/// 押すと入り切りするクリップは、行が移った報告が届く前に押しても、押したときに見えていたことの逆にはならない。2 度押せば、もとに戻る。
+#[test]
+fn a_toggle_pressed_while_the_row_moves_does_what_was_shown() {
+    let toggle = |scene: usize| Command::ClipSetLaunchMode {
+        track: 1.into(),
+        scene: scene.into(),
+        mode: LaunchMode::Toggle,
+    };
+    let mut s = with(
+        &grid(),
+        &[
+            after(1, 2, Deed::Next),
+            quantize(LaunchQuantize::None),
+            toggle(1),
+            toggle(2),
+            row(1),
+        ],
+    );
+    let mut engine = new_engine();
+    bits(&mut engine, &plan(&s), BEAT / 2);
+    s.settle_launches(&engine.launches().report(), false);
+    bits(&mut engine, &plan(&s), 2 * BEAT);
+    let clip = |scene: usize| {
+        s.project().tracks[0].clips[scene - 1]
+            .as_ref()
+            .map(|own| own.id)
+    };
+    let (first, second) = (clip(1), clip(2));
+    let mut known = s.clone();
+    known.settle_launches(&engine.launches().report(), false);
+    let track = s.project().tracks[0].id;
+    let resume = engine.resume_point().expect("rolling");
+    let after_pressing = |s: &Session, presses: &[Command]| {
+        let s = with(s, presses);
+        let mut engine = new_engine();
+        engine.resume(&resume);
+        bits(&mut engine, &plan(&s), 64);
+        s.runtime_as_of(&engine.launches().report()).clip_of(track)
+    };
+    assert_eq!(known.runtime().clip_of(track), second);
+    // まだ 1 が鳴っているように見えている。
+    assert_eq!(after_pressing(&s, &[launch(1, 1)]), None);
+    assert_eq!(after_pressing(&s, &[launch(1, 1), launch(1, 1)]), first);
+    assert_eq!(after_pressing(&s, &[launch(1, 2)]), second);
+    // 2 が鳴っているように見えている。
+    assert_eq!(after_pressing(&known, &[launch(1, 2)]), None);
+    assert_eq!(
+        after_pressing(&known, &[launch(1, 2), launch(1, 2)]),
+        second
+    );
+    assert_eq!(after_pressing(&known, &[launch(1, 1)]), first);
 }
 
 fn deed() -> impl Strategy<Value = Deed> {
