@@ -37,38 +37,3 @@ impl WhiteNoise {
         out
     }
 }
-
-/// ピンクノイズの出力を、白色雑音とほぼ同じ RMS にそろえる倍率。
-const PINK_GAIN: f64 = 0.34;
-
-/// ピンクノイズ (1 オクターブ上がるごとに約 3 dB 弱くなる)。
-///
-/// 白色雑音を 3 つの 1 次ローパスに通して足す (Paul Kellet の近似)。40 Hz から 10 kHz あたりで傾きが合う。
-/// 低い成分が重なるので、同じ RMS の白色雑音より山が高い (±1 を超えることがある)。大きさは止めていない。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PinkNoise {
-    white: WhiteNoise,
-    b0: f64,
-    b1: f64,
-    b2: f64,
-}
-
-impl PinkNoise {
-    #[must_use]
-    pub const fn new(seed: u64) -> Self {
-        Self {
-            white: WhiteNoise::new(seed),
-            b0: 0.0,
-            b1: 0.0,
-            b2: 0.0,
-        }
-    }
-
-    pub fn tick(&mut self) -> f64 {
-        let white = self.white.tick();
-        self.b0 = 0.997_65 * self.b0 + white * 0.099_046;
-        self.b1 = 0.963 * self.b1 + white * 0.296_516_4;
-        self.b2 = 0.57 * self.b2 + white * 1.052_691_3;
-        (self.b0 + self.b1 + self.b2 + white * 0.1848) * PINK_GAIN
-    }
-}
