@@ -518,7 +518,11 @@ case "$*" in
   *) exit 1 ;;
 esac
 """)
-            Path(tools, "gh").chmod(0o755)
+            # 画像を選んで写すのは visual/adoptPictures.ts (src/test/adoptPictures.test.ts が見る)。ここでは、渡したものを写すだけ。
+            Path(home, "apps/desktop/node_modules").mkdir()
+            Path(tools, "node").write_text('#!/bin/sh\n[ "$1" = apps/desktop/visual/adoptPictures.ts ] && cp -R "$2/." "$3"\n')
+            for name in ["gh", "node"]:
+                Path(tools, name).chmod(0o755)
             done = subprocess.run(
                 ["sh", home / "scripts/update-visual.sh", option], capture_output=True, text=True,
                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},

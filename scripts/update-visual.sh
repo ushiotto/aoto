@@ -51,11 +51,12 @@ if [ "${1:-}" = "--from-ci" ]; then
     echo "error: 実行 $run から画像を取れませんでした。PR の CI なら、visual ジョブが終わるまで待ってください (gh run watch $run)。" >&2
     exit 1
   }
-  rm -rf "$baseline"
-  cp -R "$fetched/out" "$baseline"
+  [ -d apps/desktop/node_modules ] || (cd apps/desktop && npm ci)
+  # CI が同じと言う画像 (わずかな色の揺れ) は、前の基準のまま残す。
+  node apps/desktop/visual/adoptPictures.ts "$fetched/out" "$baseline"
   rm -rf "$fetched"
   git status --short "$baseline"
-  echo "ok: 基準の画像を CI ($run) のものに置き換えました。画像を見て、意図どおりならコミットしてください。"
+  echo "ok: 基準の画像を CI ($run) のものにしました。画像を見て、意図どおりならコミットしてください。"
   exit 0
 fi
 

@@ -1,5 +1,6 @@
 // 画面のスクリーンショットと、動いている画面に対する検査 (visual/)。`npm run visual` が読む。
 import { defineConfig } from "@playwright/test";
+import { SAME_PICTURE } from "./visual/pictureRule";
 import { DEFAULT_WINDOW, MIN_WINDOW } from "./visual/windows";
 
 /**
@@ -24,9 +25,7 @@ export default defineConfig({
   timeout: 15_000,
   reporter: [["list"], ["html", { open: "never", outputFolder: "visual/report" }]],
   ignoreSnapshots: !COMPARES_IMAGES,
-  // 同じコンテナなら描いた結果は 1 画素まで同じになるので、許すのは色のごく小さな揺れ (threshold) だけ。
-  // パレットの色を少し変えただけでも落ちる。
-  expect: { toHaveScreenshot: { threshold: 0.01, maxDiffPixels: 0, animations: "disabled", caret: "hide" } },
+  expect: { toHaveScreenshot: { ...SAME_PICTURE, animations: "disabled", caret: "hide" } },
   use: { browserName: "chromium", deviceScaleFactor: 1, colorScheme: "light", locale: "ja-JP", timezoneId: "UTC" },
   projects: [
     // アプリの窓の既定の大きさと最小の大きさ (visual/windows.ts)。
