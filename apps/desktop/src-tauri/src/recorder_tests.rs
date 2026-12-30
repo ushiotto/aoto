@@ -713,7 +713,7 @@ fn losing_the_input_ends_the_take_with_what_arrived_and_the_song_goes_on() {
 /// 出力を開き直すと、時計が途切れる。録っていたら、そこまで。まだ始まっていなければ、何も録らずに、そう言う。
 #[test]
 fn reopening_the_output_ends_the_take_and_the_next_one_works() {
-    let restart = Request::AudioRestart { expected: ANY };
+    let restart = Request::audio_restart();
     let rate = Request::audio_set(AudioChange {
         sample_rate: Some(RateChoice::Hz(96_000)),
         ..AudioChange::default()
@@ -731,7 +731,7 @@ fn reopening_the_output_ends_the_take_and_the_next_one_works() {
     studio.mock.ask_for_permission();
     studio.start();
     studio.roll(5);
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     let result = studio.finish();
     assert_eq!(result.fate, TakeFate::Nothing);
     assert_eq!(reason(&result), Some(AudioRefusalReason::NotPlaying));
@@ -740,7 +740,7 @@ fn reopening_the_output_ends_the_take_and_the_next_one_works() {
     studio.roll(10);
     assert_eq!(studio.state(), Some(RecordState::Waiting));
     // エンジンに頼んだあと、曲が動き出す前でも、同じように理由を言う。
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     let result = studio.finish();
     assert_eq!(result.fate, TakeFate::Nothing);
     assert_eq!(reason(&result), Some(AudioRefusalReason::NotPlaying));
@@ -755,7 +755,7 @@ fn an_output_that_lingers_does_not_hold_the_recording() {
         let mut audio = studio.state.audio();
         audio.wait_for_stop(Duration::ZERO);
     }
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     studio.mock.pump_all(BLOCK);
     let result = studio.finish();
     assert_eq!(end_of(&result), TakeEnd::OutputLost);
@@ -973,7 +973,7 @@ fn a_stream_that_stopped_ends_the_take_without_waiting_for_its_callback_to_go() 
     let mut studio = Studio::recording("told-at-once");
     studio.mock.linger(true);
     studio.state.audio().wait_for_stop(Duration::ZERO);
-    studio.run(&Request::AudioRestart { expected: ANY });
+    studio.run(&Request::audio_restart());
     let before = studio.now;
     let result = studio.finish();
     assert_eq!(end_of(&result), TakeEnd::OutputLost);

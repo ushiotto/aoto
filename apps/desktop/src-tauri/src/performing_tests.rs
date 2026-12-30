@@ -171,7 +171,7 @@ fn follow_actions_are_all_there_however_seldom_the_app_looks() {
 /// 曲を止める・位置を動かす・出力がいなくなる: 頼まなくても、そこまでが並び、画面に知らされ、次も録れる。
 #[test]
 fn whatever_ends_the_performance_keeps_what_was_played() {
-    let restart = Request::AudioRestart { expected: ANY };
+    let restart = Request::audio_restart();
     let stop = Request::Dispatch {
         command: Command::TransportStop,
         expected: ANY,
