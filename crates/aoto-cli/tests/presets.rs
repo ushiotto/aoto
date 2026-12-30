@@ -83,6 +83,68 @@ fn of_many_processes_saving_one_name_exactly_one_wins_and_the_rest_are_told() {
     assert_eq!(loaded["presets"]["done"]["did"], "loaded");
 }
 
+/// 16 bit モノラル 48 kHz、`level` の続く 100 フレーム。
+fn wav(level: i16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(b"RIFF");
+    out.extend(236_u32.to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16_u32.to_le_bytes());
+    out.extend([1, 0, 1, 0]);
+    out.extend(48_000_u32.to_le_bytes());
+    out.extend(96_000_u32.to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend(200_u32.to_le_bytes());
+    out.extend((0..100).flat_map(|_| level.to_le_bytes()));
+    out
+}
+
+/// 同じ音を使うキットを、別々のプロセスが同時に保存しても、音は中身ごとに 1 つで、どのキットも別のプロジェクトで使える。
+#[test]
+fn kits_saved_by_many_processes_at_once_share_their_sounds() {
+    let folder = Folder::new("kit-race");
+    folder.run(&["track-add", "Kit"]);
+    for (number, (name, note)) in (1_i16..).zip([("Kick", "36"), ("Snare", "38")]) {
+        let file = folder.0.join(format!("{name}.wav"));
+        std::fs::write(&file, wav(number * 100)).expect("wav");
+        let file = file.to_string_lossy().into_owned();
+        folder.run(&["asset-import", &file]);
+        let asset = number.to_string();
+        folder.run(&["pad-add", "1", note, &asset, "--name", name]);
+    }
+    let names: Vec<_> = (0..6).map(|n| format!("Kit {n}")).collect();
+    let writers: Vec<_> = names
+        .iter()
+        .map(|name| folder.aoto(&["preset-save", name, "1"]).spawn())
+        .collect();
+    for writer in writers {
+        let output = writer.expect("spawn").wait_with_output().expect("wait");
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{text}");
+    }
+    assert_eq!(visible(&folder.0.join("library/presets")).len(), 6);
+    assert_eq!(visible(&folder.0.join("library/sounds")).len(), 2);
+
+    // もとのプロジェクトは、もうない。
+    std::fs::remove_file(folder.0.join("song.aoto")).expect("remove");
+    std::fs::remove_dir_all(folder.0.join("song.aoto.assets")).expect("remove");
+    folder.run(&["track-add", "Other"]);
+    for name in &names {
+        folder.run(&["preset-load", name, "1"]);
+        let shown = folder.run(&["show"]);
+        let pads = shown["tracks"][0]["pads"].as_array();
+        let pads = pads.expect("pads").iter();
+        let kit: Vec<_> = pads.map(|pad| (&pad["name"], &pad["note"])).collect();
+        assert_eq!(
+            serde_json::json!(kit),
+            serde_json::json!([["Kick", 36], ["Snare", 38]])
+        );
+    }
+    // どのキットの音も、同じ 2 つ。
+    assert_eq!(visible(&folder.0.join("song.aoto.assets")).len(), 2);
+}
+
 #[test]
 fn the_folder_is_the_one_in_the_setting_unless_the_environment_says_otherwise() {
     let folder = Folder::new("preset-home");
