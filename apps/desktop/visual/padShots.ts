@@ -66,6 +66,15 @@ export const PAD_SHOTS: Shot[] = [
     seen: { ".pad-cell": 16 },
   },
   {
+    name: "files-over-pads",
+    shows:
+      "Finder から 3 つ、ドラムのマスの上まで運んだ: 新しいパッドになる空のマスすべてに印。埋まっているマスは飛ばす",
+    script: "demo",
+    dialogs: { script: "pads", presses: OPEN, shows: null },
+    files: { names: ["Hat.wav", "Kick.wav", "Snare.wav"], to: { pad: "C#1 空" } },
+    seen: { ".pad-cell.landing": 3, ".drop-note": 1 },
+  },
+  {
     name: "sounds-pads-chosen",
     shows: "ドラムのパッドのそばで音を選んだところ: 選んだマスの名前の出ているボタンで、そのパッドに入れる",
     script: "demo",

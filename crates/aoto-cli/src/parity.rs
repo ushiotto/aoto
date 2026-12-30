@@ -85,6 +85,22 @@ fn midi_export_words(order: &MidiExportOrder) -> Vec<String> {
     line
 }
 
+fn several_words(order: &SeveralOrder) -> Vec<String> {
+    let mut line = vec!["assets-import".to_owned()];
+    match order.into {
+        Some(Spread::Slots { track, scene }) => {
+            line.extend([format!("--track={track}"), format!("--scene={scene}")]);
+        }
+        Some(Spread::Pads { track, note }) => {
+            line.extend([format!("--drums={track}"), format!("--note={note}")]);
+        }
+        None => {}
+    }
+    let files = order.files.iter();
+    line.extend(files.map(|path| path.to_string_lossy().into_owned()));
+    line
+}
+
 fn midi_words(order: &MidiOrder) -> Vec<String> {
     let mut line = vec![
         "midi-import".to_owned(),
@@ -331,6 +347,7 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::ClipSlice { order, expected } => with(expected, &None, slice_words(order)),
         Request::MidiRead { path } => words(&["midi-read", &path.to_string_lossy()]),
         Request::MidiExport { order } => midi_export_words(order),
+        Request::AssetsImport { order, expected } => with(expected, &None, several_words(order)),
         Request::MidiImport { order, expected } => with(expected, &None, midi_words(order)),
         Request::AssetImport {
             path,
@@ -1802,6 +1819,13 @@ impl Side {
                     ..order.clone()
                 },
             },
+            Request::AssetsImport { order, expected } => Request::AssetsImport {
+                order: SeveralOrder {
+                    files: order.files.iter().map(|path| self.dir.join(path)).collect(),
+                    ..order.clone()
+                },
+                expected: *expected,
+            },
             Request::MidiImport { order, expected } => Request::MidiImport {
                 order: MidiOrder {
                     path: self.dir.join(&order.path),
@@ -2319,6 +2343,7 @@ impl Rig {
         // 取り込むもとのファイルは、起動中のアプリと同じもの (ファイルモードの側には、保存したファイルがそろっていない)。
         let sources = match request {
             Request::AssetImport { .. }
+            | Request::AssetsImport { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. } => &self.live_side,
             // 保存したファイルを、フォルダとして足そうとしたとき。
@@ -2461,6 +2486,7 @@ impl Rig {
             }
             Request::Show
             | Request::AssetImport { .. }
+            | Request::AssetsImport { .. }
             | Request::MidiRead { .. }
             | Request::MidiExport { .. }
             | Request::MidiImport { .. }
@@ -2556,6 +2582,7 @@ fn variant(request: &Request) -> String {
             ..
         } => "sound-slice".to_owned(),
         Request::AssetImport { .. } => "asset-import".to_owned(),
+        Request::AssetsImport { .. } => "assets-import".to_owned(),
         Request::Bounce { .. } => "bounce".to_owned(),
         Request::ClipSlice { .. } => "clip-slice".to_owned(),
         Request::MidiRead { .. } => "midi-read".to_owned(),
@@ -3523,6 +3550,15 @@ fn table() -> Vec<(Request, bool)> {
         (import_into(HAT, sampler(1)), true),
         ok(Command::Undo),
         (import_into(HAT, sampler(99)), false),
+        // まとめて。Undo 1 回で、どれも元に戻る。
+        (together(&[HAT, HAT], None), true),
+        ok(Command::Undo),
+        (together(&[HAT], Some(down(loops))), true),
+        ok(Command::Undo),
+        (together(&[HAT, HAT], Some(up(36))), true),
+        ok(Command::Undo),
+        (together(&[HAT, TUNE], None), false),
+        (together(&[HAT, HAT], Some(up(127))), false),
         ok(Command::TrackSetMonitor {
             track: loops,
             monitor: aoto_core::Monitor::Auto,
@@ -4875,6 +4911,30 @@ fn import_into(name: &str, into: ImportTarget) -> Request {
     }
 }
 
+fn together(names: &[&str], into: Option<Spread>) -> Request {
+    Request::AssetsImport {
+        order: SeveralOrder {
+            files: names.iter().map(PathBuf::from).collect(),
+            into,
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
+const fn down(track: TrackRef) -> Spread {
+    Spread::Slots {
+        track,
+        scene: aoto_core::Ref::Position(1),
+    }
+}
+
+const fn up(note: u8) -> Spread {
+    Spread::Pads {
+        track: aoto_core::Ref::Position(1),
+        note,
+    }
+}
+
 fn new_track(scene: usize) -> ImportTarget {
     ImportTarget::NewAudioTrack {
         scene: scene.into(),
@@ -5026,6 +5086,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
         | Request::ClipSlice { expected: slot, .. }
+        | Request::AssetsImport { expected: slot, .. }
         | Request::MidiImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }

@@ -38,6 +38,8 @@
 //!   ([`AssetError::NotPurged`])。
 //! - 文書を開いているあいだ、フォルダを共有で押さえる ([`Held`])。片付けは、ほかの誰も押さえていないときだけ進む。
 
+mod several;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
@@ -62,6 +64,8 @@ use crate::sounds::Token;
 use crate::takes::Sound;
 use crate::temporary::{Draft, Own, Sealed};
 use crate::{moves, Disk, FileError, Files};
+
+pub use several::prepare_import_several;
 
 /// 取り込みが断った理由。どれも、プロジェクトは変わらず、中身の名前のファイルも増えていない。
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +98,9 @@ pub enum AssetError {
     /// 索引で見つけた音の中身が、手元にない (iCloud など)。
     #[error("{}: this sound is not downloaded to this Mac, and aoto does not start the download. It was not used. Download it in the Finder, then scan the folders again (`aoto sound-scan`)", path.display())]
     SoundNotDownloaded { path: PathBuf },
+    /// まとめて取り込むファイルのうち、取り込めないもののすべて。
+    #[error("{} of {of} files cannot be imported, so nothing was imported: {}", refused.len(), reasons(refused))]
+    Several { of: usize, refused: Vec<FileError> },
     #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
     /// 探しているアセットの中身ではない。
@@ -1399,6 +1406,12 @@ pub struct Ready<F: Files> {
     left: Vec<LeftFile>,
     asked: BTreeSet<Identity>,
     held: Held,
+}
+
+/// 断ったわけを、1 行に並べたもの。
+fn reasons(refused: &[FileError]) -> String {
+    let each: Vec<_> = refused.iter().map(ToString::to_string).collect();
+    each.join("; ")
 }
 
 impl<F: Files> Ready<F> {

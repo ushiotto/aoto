@@ -1518,6 +1518,16 @@ impl Project {
         self.empty_slot(TrackRole::Audio, track, scene)
     }
 
+    /// オーディオトラックの ID。
+    ///
+    /// # Errors
+    ///
+    /// トラックがないとき、オーディオトラックではないとき。
+    pub fn audio_track(&self, track: TrackRef) -> Result<TrackId, CommandError> {
+        self.track_holding(TrackRole::Audio, track)
+            .map(|own| own.id)
+    }
+
     /// ノートのクリップを置ける、空のスロット。
     ///
     /// # Errors

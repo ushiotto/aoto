@@ -48,7 +48,7 @@ export interface SlotLook {
 interface Carried {
   carry: Carry | null;
   markAt: (track: Track, scene: Scene) => SlotMark | null;
-  label: string;
+  labelAt: (scene: Scene) => string;
 }
 
 /** 見た目を決めるのに要るもの。 */
@@ -98,7 +98,7 @@ export function slotLook({ view, track, active, moving, selected, carrying }: Sl
     sign: phase === null ? "▶" : PHASES[phase].mark,
     follows: Boolean(clip?.launch.follow),
     mark,
-    landing: mark === "landing" ? carrying.label : null,
+    landing: mark === "landing" ? carrying.labelAt(scene) : null,
     sound: soundOf(view, clip),
   };
 }

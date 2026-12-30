@@ -17,7 +17,8 @@ use crate::{
     AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
     ImportTarget, InputChange, JobId, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat,
-    OutlinePart, PreviewChange, RateChoice, Request, SliceBy, SliceOrder, SlotRef, SoundQuery,
+    OutlinePart, PreviewChange, RateChoice, Request, SeveralOrder, SliceBy, SliceOrder, SlotRef,
+    SoundQuery, Spread,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -79,6 +80,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
         | Request::ClipSlice { expected, .. }
+        | Request::AssetsImport { expected, .. }
         | Request::MidiImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetCollect { expected, .. }
@@ -468,6 +470,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => bounce(),
         1 => slice(),
         1 => midi_file(),
+        1 => several(),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }
         }),
@@ -767,6 +770,24 @@ fn bounce() -> impl Strategy<Value = Request> {
             expected,
         },
     )
+}
+
+/// まとめて取り込む依頼。ファイルがないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/assets/several.rs`)。
+fn several() -> impl Strategy<Value = Request> {
+    let files = proptest::collection::vec(Just(PathBuf::from("/nowhere/at-all.wav")), 1..4);
+    let into = prop_oneof![
+        (0_usize..4, 0_usize..3).prop_map(|(track, scene)| Spread::Slots {
+            track: track.into(),
+            scene: scene.into(),
+        }),
+        (0_usize..4, 30_u8..=130).prop_map(|(track, note)| Spread::Pads {
+            track: track.into(),
+            note,
+        }),
+    ];
+    let order = (files, proptest::option::of(into));
+    let order = order.prop_map(|(files, into)| SeveralOrder { files, into });
+    (order, expected()).prop_map(|(order, expected)| Request::AssetsImport { order, expected })
 }
 
 /// MIDI ファイルの依頼。そのファイルもフォルダもないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/midi_files.rs`)。

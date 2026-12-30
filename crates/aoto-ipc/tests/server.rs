@@ -137,6 +137,7 @@ impl State {
                 rejected("no files in this test".to_owned())
             }
             Request::AssetImport { .. }
+            | Request::AssetsImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
             | Request::MidiRead { .. }

@@ -65,6 +65,7 @@ use crate::imports::Landing;
 use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
 use crate::presets::{fetch, Act, PresetReady, Spot};
+use crate::several::Landings;
 use crate::{recording, sounds, AssetWork, Error};
 
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
@@ -111,6 +112,11 @@ pub(crate) enum Plan {
         seen: Option<Token>,
         /// 打音の頭も見つける。
         hits: bool,
+    },
+    /// いくつもの音声ファイル。
+    Several {
+        folder: AssetFolder,
+        files: Vec<PathBuf>,
     },
     Locate {
         folder: AssetFolder,
@@ -206,6 +212,8 @@ impl AssetsOf {
 pub(crate) enum Prepared {
     /// 音と、頼まれたなら、その中の打音の頭。
     Import(AssetSource, Vec<u32>, Ready<Disk>),
+    /// ファイルの順。
+    Several(Vec<AssetSource>, Ready<Disk>),
     Locate(Located, Ready<Disk>),
     Bring(Ready<Disk>),
     SaveAs(Target, Ready<Disk>),
@@ -295,6 +303,11 @@ impl Plan {
                 }
                 let (source, ready) = assets::prepare_import(task, &folder, held, &path, seen)?;
                 Prepared::Import(source, Vec::new(), ready)
+            }
+            Self::Several { folder, files } => {
+                let held = Held::default();
+                let (sources, ready) = assets::prepare_import_several(task, &folder, held, &files)?;
+                Prepared::Several(sources, ready)
             }
             Self::Locate {
                 folder,
@@ -401,6 +414,8 @@ pub(crate) enum Commit {
     Import {
         landing: Landing,
     },
+    /// まとめて取り込む。
+    Several(Landings),
     Take {
         take: String,
         /// クリップを置くスロット。
@@ -446,7 +461,7 @@ impl Commit {
     fn kind(&self) -> JobKind {
         match self {
             Self::Bounce(_) => JobKind::Bounce,
-            Self::Import { .. } => JobKind::Import,
+            Self::Import { .. } | Self::Several(_) => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
             Self::MidiRead | Self::MidiImport(..) | Self::MidiExport => JobKind::Midi,
