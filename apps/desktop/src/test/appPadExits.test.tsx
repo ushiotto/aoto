@@ -44,7 +44,7 @@ test("a named chain says whom it hears, the pad says where it goes, and the exit
 
 test("a resting exit is said in words at the chain, on the pad and in its panel", async () => {
   await openKit(kit([padOn(1, 36, null, { name: "Kick", chain: 52 })], [effect(801)]));
-  expect(screen.getByText(/^休み: 名指ししたパッド 1 枚/u)).toBeDefined();
+  expect(screen.getByText(/^休み: 1 枚の名指しは効かず/u)).toBeDefined();
   expect(screen.getByRole("option", { name: /出口 ラック 1 の 2 Drive は休み/u })).toBeDefined();
   expect(screen.getByText(/^休み: ラックが音源のすぐうしろにない/u)).toBeDefined();
 });

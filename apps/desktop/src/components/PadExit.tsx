@@ -19,6 +19,7 @@ export function PadExit({ track, pad, name, run }: Props) {
     <div className="pad-exit">
       <span className="dim">出口</span>
       <select
+        className="route-target"
         aria-label={`${name} の出口`}
         title="このパッドの音が入る、ラックのチェーン"
         value={chosen?.chain ?? ""}

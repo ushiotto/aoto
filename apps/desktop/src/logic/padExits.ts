@@ -73,7 +73,7 @@ export function chainHears(host: ChainHost, rack: Rack, chain: RackChainId): str
   const pads = padsOf({ pads: [...(host.pads ?? [])] });
   if (!isDrums(host) || pads.length === 0) return null;
   const named = pads.filter((pad) => pad.chain === chain).length;
-  if (rackBehind(host) !== rack) return named === 0 ? null : `休み: 名指ししたパッド ${named} 枚も、ここだけには出ない`;
+  if (rackBehind(host) !== rack) return named === 0 ? null : `休み: ${named} 枚の名指しは効かず、すべてのパッドが入る`;
   if (rack.chains.length === 1 && named === 0) return null;
   const isFirst = rack.chains[0]?.id === chain;
   if (named === 0) return "名指しのないパッドが入る";

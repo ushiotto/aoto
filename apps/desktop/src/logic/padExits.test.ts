@@ -56,7 +56,7 @@ test.each([
 
 test("a chain of a resting rack speaks of its pads only when it is named", () => {
   expect(chainHears(kit([named(62)]), LATER, 61)).toBeNull();
-  expect(chainHears(kit([named(62)]), LATER, 62)).toMatch(/^休み: 名指ししたパッド 1 枚/u);
+  expect(chainHears(kit([named(62)]), LATER, 62)).toMatch(/^休み: 1 枚の名指しは効かず/u);
 });
 
 test("a rack of one chain has nothing to choose between", () => {
