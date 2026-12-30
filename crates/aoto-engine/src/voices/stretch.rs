@@ -46,7 +46,8 @@ use super::envelope::Envelope;
 use super::guide::{Aim, Guide, Match, Then};
 use super::kernel::{Kernel, Kernels};
 use super::map::{Map, SAME};
-use super::sampler::{step_of, Cycle, Join, Patch, Seam, EDGE_SECONDS, ONE};
+use super::regions::Join;
+use super::sampler::{step_of, Cycle, Patch, Seam, EDGE_SECONDS, ONE};
 use crate::chain::Frame;
 
 /// つなぐかどうかを見る間隔 (秒)。

@@ -12,6 +12,7 @@ use aoto_pcm::Samples;
 use super::analog::{self, Analog};
 use super::fm::{self, Fm};
 use super::kernel::Kernels;
+use super::map::Lender;
 use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
@@ -168,6 +169,22 @@ impl Source {
     /// 弾いた音が、前の音を止めることがあるか。
     pub(crate) const fn has_chokes(&self) -> bool {
         matches!(self, Self::Drums(_))
+    }
+
+    /// 短いループの写しを借りる ([`Patch::prepare`])。
+    pub(crate) fn prepare(&mut self, lender: &mut Lender) {
+        match self {
+            Self::Sampler(Some(patch)) => patch.prepare(lender),
+            Self::Drums(drums) => (drums.iter_mut()).for_each(|drum| drum.patch.prepare(lender)),
+            Self::Saw
+            | Self::Kick
+            | Self::Hat
+            | Self::Fm(_)
+            | Self::Wavetable(_)
+            | Self::Analog(_)
+            | Self::Sampler(None)
+            | Self::Reel(_) => {}
+        }
     }
 
     /// `track` の音源を、`rate` のエンジンのために用意する。

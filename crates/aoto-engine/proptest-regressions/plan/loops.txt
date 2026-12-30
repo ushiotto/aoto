@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c0e7dc7f3b3e5923e58a5aa31fca92ef518b4e2de114eaa3232b0a025aa5c84e # shrinks to steps = [([DeviceSetParam { track: Track(Position(1)), device: Device(Position(1)), param: SmpLoopStart, value: Number(0.0) }, DeviceSetParam { track: Track(Position(1)), device: Device(Position(1)), param: SmpLoopEnd, value: Number(0.00016666666) }, DeviceSetParam { track: Track(Position(1)), device: Device(Position(1)), param: SmpLoopFadeMs, value: Number(0.0) }], 504), ([DeviceSetParam { track: Track(Position(1)), device: Device(Position(1)), param: SmpLoopStart, value: Number(0.0) }, DeviceSetParam { track: Track(Position(1)), device: Device(Position(1)), param: SmpLoopEnd, value: Number(0.00016666666) }, DeviceSetParam { track: Track(Position(1)), device: Device(Position(1)), param: SmpLoopFadeMs, value: Number(0.0) }], 687), ([NoteAdd { track: Position(1), scene: Scene(Position(1)), pitch: 47, start: 0.18286406925193854, length: 0.05, velocity: 100 }], 826)], rate = 22050
