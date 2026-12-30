@@ -123,7 +123,7 @@ pub enum LfoError {
         "the depth of an LFO must be between -1 and 1 of the travel of the knob, found {found}"
     )]
     Depth { found: f32 },
-    /// あいだの値がないか、音源の値か、次のノートからしか効かない値。
+    /// あいだの値がないか、次のノートからしか効かない値。
     #[error("an LFO cannot move {target}: it has no values in between, or only takes effect on the next note")]
     NotLinear { target: Automated },
     #[error("a track can have at most {MAX_LFOS_PER_TRACK} LFOs, found {found}")]

@@ -1,5 +1,16 @@
 // トラックの LFO の欄: 何が並び、何を送るか。DOM に依存しない。
-import type { DeviceId, Lfo, LfoId, LfoRate, LfoShape, Project, Track, TrackId, TransportSettings } from "../types";
+import type {
+  Device,
+  DeviceId,
+  Lfo,
+  LfoId,
+  LfoRate,
+  LfoShape,
+  Project,
+  Track,
+  TrackId,
+  TransportSettings,
+} from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import { applies } from "./devices";
 import { valuesOf, laneKey, partIn, pointingAt, storedIn, UNUSED } from "./laneValues";
@@ -154,8 +165,9 @@ export interface Chip {
 function idleOf(track: Track, target: LaneTarget): string | null {
   const stored = storedIn(track, target);
   if (stored !== undefined && scaleOf(target).isOff(stored)) return "つまみがオフなので、動かない";
-  const device = target.type === "device_param" && track.devices.find(({ id }) => id === target.device);
-  if (device && !applies(device, target.param)) return UNUSED;
+  const isUnused = (own: Device) =>
+    target.type === "device_param" && own.id === target.device && !applies(own, target.param);
+  if (track.devices.some(isUnused)) return UNUSED;
   const passed = (id: DeviceId) => track.devices.some((device) => device.id === id && device.bypassed);
   return target.type === "device_param" && passed(target.device) ? "デバイスがバイパス中なので、聞こえない" : null;
 }
