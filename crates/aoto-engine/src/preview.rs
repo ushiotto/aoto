@@ -60,7 +60,7 @@ use std::sync::Arc;
 use aoto_core::{Generation, SampleRate};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::dsp::db_to_gain;
+use crate::chain::db_to_gain;
 use crate::to_sample;
 
 mod shift;

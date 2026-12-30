@@ -13,7 +13,6 @@
 //! 時計は整数のフレーム。ノートの発音と消音のフレームは [`timeline`] が決める。
 
 pub mod chain;
-pub mod dsp;
 mod envelope;
 pub mod exchange;
 mod export;
