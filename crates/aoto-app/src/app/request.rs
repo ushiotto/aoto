@@ -1,6 +1,7 @@
 //! 依頼を 1 つ実行する、ただ 1 つの入口。
 
 use crate::jobs::Commit;
+use crate::later::Later;
 use crate::midi_files::MidiWant;
 use crate::order::Asked;
 use crate::presets::{Act, Spot};
@@ -90,16 +91,17 @@ impl App {
     /// 進まない)。[`Finished`] を渡すと確定し、そのときに、依頼が通ったのと同じことが起きる。
     ///
     /// 答えは、すぐに言ってよい: 通った編集は、もう記録にある。そのために、記録の頭 (文書のまるごと) が要れば、この中で書く。
-    /// 錠の中で長く待ちたくなければ [`App::execute_apart`]。
+    /// 使っている音声ファイルも、この中で見る。錠の中で長く待ちたくなければ [`App::execute_apart`]。
     pub fn execute<'r>(&mut self, order: impl Into<Order<'r>>) -> Result<View, Error> {
         self.asked(true);
         let done = self.carry(order.into().0);
         self.answered(false);
-        done
+        let later = self.later(&done);
+        Withheld::new(done, None, later).wait()
     }
 
     /// [`App::execute`] と同じ。ただし、記録の頭は錠の外で書き ([`App::with_journalist`])、書き終えるまで言えない答えは、
-    /// 言えるまで取り出せない ([`Withheld::wait`])。アプリ本体が使う。
+    /// 言えるまで取り出せない ([`Withheld::wait`])。音声ファイルを見るのも、取り出すとき。アプリ本体が使う。
     pub fn execute_apart<'r>(
         &mut self,
         order: impl Into<Order<'r>>,
@@ -114,7 +116,32 @@ impl App {
         );
         self.asked(false);
         let done = self.carry(asked);
-        Withheld::new(done, self.answered(tells))
+        let gate = self.answered(tells);
+        let later = self.later(&done);
+        Withheld::new(done, gate, later)
+    }
+
+    /// [`App::execute_apart`] と同じ。ただし、だれも答えを待っていない依頼 (割り当てたつまみ) のためのもの: 通ったら、答えは、
+    /// 知らせ ([`App::news`]) になる。
+    pub(crate) fn execute_as_news<'r>(
+        &mut self,
+        order: impl Into<Order<'r>>,
+    ) -> Result<Withheld<View>, Error> {
+        self.asked(false);
+        let done = self.carry(order.into().0);
+        self.answered(false);
+        self.picture = None;
+        Ok(self.news(done?))
+    }
+
+    /// 答え `done` の、錠を放してからする仕上げ。断りには、ない。
+    fn later(&mut self, done: &Result<View, Error>) -> Option<Later> {
+        let picture = self.picture.take();
+        done.as_ref().ok()?;
+        Some(Later {
+            look: self.assets_to_look_at(),
+            picture,
+        })
     }
 
     fn asked(&mut self, at_once: bool) {
@@ -201,7 +228,7 @@ impl App {
             // 始めただけ。何も変わっていない。
             Reply::Work(Begun::Started(job)) => View {
                 started: Some(job),
-                ..self.view()
+                ..self.bare_view()
             },
             Reply::Answer(view) => *view,
         })
@@ -333,7 +360,7 @@ impl App {
             midi_listing: work.midi_listing.clone(),
             midi_placed: work.midi_placed.clone(),
             midi_written: work.midi_written.clone(),
-            ..self.view()
+            ..self.bare_view()
         }
     }
 }

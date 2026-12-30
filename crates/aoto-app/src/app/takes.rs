@@ -6,6 +6,7 @@ use crate::{App, Begun, Error};
 use aoto_core::{ClipId, CommandError, SceneId, TakeEnd, TrackId};
 use aoto_file::takes::{About, Hold, Takes, TAKE_VERSION};
 use aoto_ipc::{AudioRefusal, JobId, KeptReason, Request, SlotRef, View};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -129,15 +130,19 @@ impl App {
 
     /// 録音が終わった。録れたものがあれば、クリップにするところへ進む (始めるのは [`App::follow_recording`])。
     pub(crate) fn recorded(&mut self, recorded: Recorded) -> View {
-        let input = self.sound.end_recording(recorded.husk);
+        // 音を鳴らす側が壊れても (panic)、録音は終わる。録れたところまでを、途中で壊れた録音として残す。
+        let (sound, husk) = (&mut self.sound, recorded.husk);
+        let closed = catch_unwind(AssertUnwindSafe(|| sound.end_recording(husk)));
+        let outcome = recorded.outcome.filter(|_| closed.is_ok());
+        let input = closed.unwrap_or_default();
         if let Life::Taping(taping) = &self.recordings.life {
             if taping.take == recorded.take {
                 let taping = taping.clone();
-                (self.recordings).ended(taping, recorded.outcome, input);
+                (self.recordings).ended(taping, outcome, input);
                 self.sequence = self.sequence.saturating_add(1);
             }
         }
-        self.view()
+        self.bare_view()
     }
 
     /// 進んでいる録音を、いまの文書に合わせる。どの依頼のあとにも呼ぶ。返すのは、録り終えたものの行き先が決まったか。

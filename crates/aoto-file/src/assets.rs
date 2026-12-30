@@ -38,7 +38,10 @@
 //!   ([`AssetError::NotPurged`])。
 //! - 文書を開いているあいだ、フォルダを共有で押さえる ([`Held`])。片付けは、ほかの誰も押さえていないときだけ進む。
 
+mod looking;
 mod several;
+
+pub use looking::Looking;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -351,24 +354,11 @@ impl AssetFolder {
         self.open()?.ok_or_else(|| self.not_a_folder())
     }
 
-    /// `content` が、隔離に移してあるか。
-    #[must_use]
-    pub fn is_quarantined(&self, content: &Identity) -> bool {
-        let name = OsString::from(asset_file_name(content));
-        let Some(dir) = self.open().ok().flatten() else {
-            return false;
-        };
-        let batches = quarantine::batch_names(&dir).unwrap_or_default();
-        batches.iter().any(|batch| {
-            let within = Path::new(batch).join(&name);
-            matches!(dir.look(within.as_os_str()), Ok(Look::File(now)) if now.bytes() == content.bytes())
-        })
-    }
-
     /// `contents` の状態を、同じ順で返す。フォルダは 1 度だけ開き、同じ中身は 1 度だけ読む。
     #[must_use]
     pub fn check<'a>(
         &self,
+        files: &(impl Files + ?Sized),
         contents: impl IntoIterator<Item = &'a Identity>,
         depth: Depth,
     ) -> Vec<AssetCheck> {
@@ -378,7 +368,7 @@ impl AssetFolder {
             let part = progress.part(content.bytes());
             match &dir {
                 Ok(Some(dir)) => {
-                    check_one(&Disk, dir, content, depth, &part).unwrap_or(AssetCheck::Unreadable)
+                    check_one(files, dir, content, depth, &part).unwrap_or(AssetCheck::Unreadable)
                 }
                 Ok(None) => AssetCheck::Missing,
                 Err(_) => AssetCheck::Unreadable,
@@ -441,7 +431,7 @@ fn check_one(
     part: &Part<'_>,
 ) -> std::io::Result<AssetCheck> {
     let name = OsString::from(asset_file_name(content));
-    let same = match dir.length_of(&name)? {
+    let same = match files.length_of(dir, &name)? {
         None => return Ok(AssetCheck::Missing),
         Some(found) if found != (true, content.bytes()) => false,
         Some(_) if depth == Depth::Quick => true,
@@ -2087,7 +2077,7 @@ pub fn prepare_bring<F: Files>(
     }
     let source = from.open()?;
     if source.as_ref().is_some_and(|source| to.is_at(source)) {
-        let states = to.check(contents, Depth::Quick);
+        let states = to.check(&Disk, contents, Depth::Quick);
         let missing = contents.iter().zip(states);
         let missing = missing.filter(|(_, state)| *state != AssetCheck::Ok);
         let left = missing.map(|(content, _)| behind(content, "it is not there".to_owned()));
@@ -2407,7 +2397,7 @@ impl<F: Files> Survey<F> {
 fn needs(folder: &AssetFolder, needed: &BTreeSet<Identity>) -> Result<(), FileError> {
     // 開けない (開けるファイルの数が尽きたときも) のを、「ない」と言わない。
     folder.exists()?;
-    let states = folder.check(needed, Depth::Quick);
+    let states = folder.check(&Disk, needed, Depth::Quick);
     let missing = states
         .iter()
         .filter(|state| **state != AssetCheck::Ok)

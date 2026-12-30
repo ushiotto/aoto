@@ -147,4 +147,4 @@ pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
 pub use version::{written as protocol_name, PROTOCOL_MADE, PROTOCOL_VERSION};
-pub use view::{ExternalChange, ReadAnswer, View};
+pub use view::{ExternalChange, Looked, ReadAnswer, View};

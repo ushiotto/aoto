@@ -34,9 +34,12 @@ impl AppState {
         let told = app.tend_performance();
         // 録っていないあいだに頼まれたものは、答えるものがない (録り始めれば、はじめの知らせは全体)。
         let whole = self.wanted.0.swap(false, Ordering::AcqRel);
+        let change = app.performance_change(whole);
+        let view = app.number(told.into_iter().collect()).pop();
+        drop(app);
         Told {
-            change: app.performance_change(whole),
-            view: app.number(told.into_iter().collect()).pop(),
+            change,
+            view: view.map(|(view, request)| (view.as_news(), request)),
         }
     }
 

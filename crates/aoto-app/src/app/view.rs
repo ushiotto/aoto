@@ -2,6 +2,7 @@
 
 use crate::document::Document;
 use crate::jobs::Running;
+use crate::later::Later;
 use crate::recovery::Recovery;
 use crate::sounds::Going;
 use crate::App;
@@ -9,9 +10,10 @@ use aoto_ipc::{
     Job, JobId, Playhead, PlayheadChange, Protection, RecordingChange, Request, ResultOf, View,
 };
 
-use crate::AssetWork;
 use crate::Error;
+use crate::{AssetWork, Withheld};
 use aoto_core::{ClipRef, EnvelopeTargetRef, HostRef, TrackRef};
+use std::sync::Arc;
 
 impl App {
     /// 進んでいる仕事と、その進み具合。
@@ -88,11 +90,44 @@ impl App {
         }
     }
 
-    /// 画面が描くのに必要なものの写し。
+    /// 画面が描くのに必要なものの写し。使っている音声ファイルを、ここで見る。
     #[must_use]
     pub fn view(&self) -> View {
+        let mut view = self.bare_view();
+        let later = Later {
+            look: self.assets_to_look_at(),
+            picture: None,
+        };
+        let looked = later.done(&view.project);
+        view.fill(looked);
+        view
+    }
+
+    /// `view` を、だれも頼んでいない変化の知らせにする ([`Withheld::as_news`])。
+    ///
+    /// 知らせは、取り出されるまでに、いくつもたまる (つまみを回しているあいだ)。同じ音を使うものは、開いたフォルダも、見ることも、
+    /// 1 つを分け合う: たまった数が、開いているファイルの数や、見る回数にならない。
+    pub(crate) fn news(&mut self, view: View) -> Withheld<View> {
+        let assets = &view.project.assets;
+        let waiting = self.waiting_look.take();
+        let waiting = waiting.and_then(|(look, of)| Some((look.upgrade()?, of)));
+        let waiting =
+            waiting.filter(|(look, of)| look.serves(&self.document) && of.assets == *assets);
+        let look = waiting.map(|(look, _)| look);
+        let look = look.or_else(|| self.assets_to_look_at());
+        self.waiting_look =
+            (look.as_ref()).map(|look| (Arc::downgrade(look), view.project.shared()));
+        let later = Later {
+            look,
+            picture: None,
+        };
+        Withheld::new(view, None, Some(later))
+    }
+
+    /// [`App::view`] から、錠を放してから分かるもの ([`aoto_ipc::Looked`]) を除いたもの。アプリの中では、こちらを使う:
+    /// 答えを取り出すところが、足りないものを入れる。
+    pub(crate) fn bare_view(&self) -> View {
         let session = self.document.session();
-        let assets = self.asset_states();
         let samples = (self.library).states(session.project(), self.document.samples());
         // 位置とスロットも、書き出しが鳴らす再生の状態も、1 度だけ読んだ同じ報告から作る。セッションは進めない (読むだけ)。
         let heard = self.sound.playhead(&self.document);
@@ -128,9 +163,9 @@ impl App {
             sample_outline: None,
             clip_detail: None,
             line_detail: None,
-            asset_help: self.asset_help(&assets),
-            asset_folder: self.shown_asset_folder(&assets),
-            assets,
+            asset_help: None,
+            asset_folder: None,
+            assets: Vec::new(),
             samples,
             left_behind: None,
             imported: None,
@@ -197,7 +232,7 @@ impl App {
             midi_listing: view.midi_listing,
             midi_placed: view.midi_placed,
             midi_written: view.midi_written,
-            ..self.view()
+            ..self.bare_view()
         }
     }
 

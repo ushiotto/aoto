@@ -49,10 +49,14 @@ impl Held {
     }
 
     /// 依頼の答えではなく、ひとりでに変わったことの知らせ (割り当てたつまみ、書いた線) に、変わった順に番号を付ける。
-    pub fn number(&mut self, told: Vec<(View, Request)>) -> Vec<(Numbered, Request)> {
+    /// 取り出す ([`Withheld::as_news`]) のは、`app` の錠を放してから。
+    pub fn number(
+        &mut self,
+        told: Vec<(Withheld<View>, Request)>,
+    ) -> Vec<(Withheld<Numbered>, Request)> {
         let numbered = told.into_iter();
         numbered
-            .map(|(view, request)| (self.numbers.number(view), request))
+            .map(|(view, request)| (view.map(|view| self.numbers.number(view)), request))
             .collect()
     }
 }
@@ -176,7 +180,11 @@ impl AppState {
     pub fn tend_writing(&self) -> (Vec<(Numbered, Request)>, Option<PlayheadChange>) {
         let mut app = self.app();
         let written = app.tend_writing();
-        (app.number(written), app.writing_refused())
+        let (written, refused) = (app.number(written), app.writing_refused());
+        drop(app);
+        let written = written.into_iter();
+        let written = written.map(|(view, request)| (view.as_news(), request));
+        (written.collect(), refused)
     }
 
     /// 音声の片づけの刻みを 1 度 ([`Controller::tick`])。位置に関わる変更が当たっていたら (か、流れが止まったら)、
