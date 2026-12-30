@@ -8,6 +8,8 @@
 //! - `trackMoves.ts` — トラックを動かしたあとの並びと、複製の入るところ (`logic/trackDrag.ts`)。
 //! - `assetUses.ts` — 音声ファイルを使っているトラック (`logic/assetUse.ts`)。
 //! - `padChains.ts` — パッドの音の入るチェーンと、名指しできるチェーン (`logic/padExits.ts`)。
+//! - `positions.ts` — 曲の位置の読み書き (`logic/transport.ts`)。
+//! - `sendLevels.ts` — センドの量の範囲 (`logic/chain.ts`、`logic/routing.ts`)。
 //!
 //! 作り直すには: `AOTO_UPDATE_WINDOW_RULES=1 cargo test -p aoto-harness --test window_rules`
 
@@ -19,8 +21,12 @@ mod assets;
 mod clips;
 #[path = "window_rules/exits.rs"]
 mod exits;
+#[path = "window_rules/positions.rs"]
+mod positions;
 #[path = "window_rules/racks.rs"]
 mod racks;
+#[path = "window_rules/sends.rs"]
+mod sends;
 #[path = "window_rules/tracks.rs"]
 mod tracks;
 
@@ -128,6 +134,8 @@ fn the_window_reads_the_answers_of_the_model() {
         tracks::table(),
         assets::table(),
         exits::table(),
+        positions::table(),
+        sends::table(),
     ];
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/test/rules");
     let update = std::env::var_os(UPDATE_ENV).is_some();

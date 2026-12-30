@@ -78,6 +78,7 @@ export default defineConfig({
     "aoto/no-color-outside-css": "error",
     "aoto/no-key-listener": "error",
     "aoto/no-hand-table": "error",
+    "aoto/same-needs-test": "error",
     "aoto/no-raw-drag": "error",
     "aoto/no-raw-input": "error",
     "aoto/no-broken-text": "error",
