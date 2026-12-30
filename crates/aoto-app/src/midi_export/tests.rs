@@ -1,0 +1,239 @@
+use aoto_core::{ClipId, Command, NewNote, PlacementRef, Session, SongPosition};
+use proptest::prelude::*;
+
+use super::*;
+
+/// 音程・始まり・長さ (拍)。
+type Written = (u8, f64, f64);
+
+const EIGHTH: u64 = PPQ as u64 / 2;
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "呼ぶ側が、その場で作って渡す"
+)]
+fn run(session: &mut Session, command: Command) {
+    session
+        .dispatch(&command)
+        .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+}
+
+/// トラック 1 のシーン 1 に、長さ `beats` 拍の、`notes` のクリップ。
+fn session_of(notes: &[Written], beats: f64) -> Session {
+    let mut session = Session::default();
+    let (track, scene, name) = (1.into(), 1.into(), || "Bass".to_owned());
+    let new = |&(pitch, start, length): &Written| NewNote {
+        pitch,
+        start,
+        length,
+        velocity: 90,
+    };
+    for command in [
+        Command::SceneAdd { name: name() },
+        Command::TrackAdd { name: name() },
+        Command::ClipSet {
+            track,
+            scene,
+            name: name(),
+        },
+        Command::ClipSetLength {
+            track,
+            scene: 1.into(),
+            beats,
+        },
+        Command::NotesAdd {
+            track,
+            scene: 1.into(),
+            notes: notes.iter().map(new).collect(),
+        },
+    ] {
+        run(&mut session, command);
+    }
+    session
+}
+
+fn place(session: &mut Session, start: f64, length: f64) -> ClipId {
+    run(
+        session,
+        Command::ArrangeAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            start: SongPosition::Beats(start),
+            length: Some(length),
+        },
+    );
+    let song = &session.project().tracks[0].song;
+    let own = song
+        .iter()
+        .find(|own| own.start.to_f64().to_bits() == start.to_bits());
+    own.expect("placed").clip.id
+}
+
+fn offset(session: &mut Session, clip: ClipId, offset: f64) {
+    run(
+        session,
+        Command::ArrangeOffset {
+            track: 1.into(),
+            placement: PlacementRef::Clip { clip },
+            beats: offset,
+        },
+    );
+}
+
+/// 書いて、読み直した、曲の 1 つめのトラックのノート: 音程・始まり・終わり (8 分音符の数)。
+fn heard(session: &Session) -> Vec<(u8, u64, u64)> {
+    let (file, _) = song_file(session.project()).expect("a song");
+    let mut content = Vec::new();
+    smf::write(&mut content, &file, true).expect("written");
+    let file = smf::read(content.as_slice()).expect("read");
+    let mut notes: Vec<_> = file.tracks[1]
+        .notes()
+        .iter()
+        .map(|own| (own.key, own.start_tick, own.start_tick + own.length_ticks))
+        .inspect(|(_, on, off)| assert_eq!((on % EIGHTH, off % EIGHTH), (0, 0)))
+        .map(|(key, on, off)| (key, on / EIGHTH, off / EIGHTH))
+        .collect();
+    notes.sort_unstable();
+    notes
+}
+
+#[test]
+fn a_placement_repeats_its_clip_and_cuts_at_the_loop_and_at_its_end() {
+    // 2 拍のクリップ。2 つめのノートは、周の終わりをはみ出す。
+    let mut session = session_of(&[(40, 0.0, 0.5), (50, 1.0, 4.0)], 2.0);
+    place(&mut session, 4.0, 3.5);
+    let wanted = [(40, 8, 9), (40, 12, 13), (50, 10, 12), (50, 14, 15)];
+    assert_eq!(heard(&session), wanted);
+}
+
+#[test]
+fn a_note_that_already_rings_starts_once_where_the_placement_starts() {
+    let mut session = session_of(&[(40, 0.0, 0.5), (50, 0.0, 2.0)], 2.0);
+    let own = place(&mut session, 4.0, 2.0);
+    offset(&mut session, own, 1.0);
+    assert_eq!(heard(&session), [(40, 10, 11), (50, 8, 10), (50, 10, 12)]);
+}
+
+#[test]
+fn what_cannot_be_written_is_refused_or_told() {
+    let empty = Session::default();
+    assert_eq!(
+        song_file(empty.project()).err(),
+        Some(MidiExportError::Nothing)
+    );
+    // 長いノートの中の、同じ高さの短いノート。
+    let mut session = session_of(&[(40, 0.0, 2.0), (40, 0.5, 0.5), (50, 0.5, 0.5)], 4.0);
+    let project = session.project();
+    let clip = project.tracks[0].clips[0].as_ref().expect("a clip");
+    let (_, told) = clip_file(project, clip).expect("a file");
+    assert_eq!((told.tracks, told.notes, told.nested), (1, 3, 1));
+    // 1/480 拍のクリップを、長く回す。
+    run(
+        &mut session,
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 1.0 / 480.0,
+        },
+    );
+    place(&mut session, 0.0, 3_000.0);
+    assert_eq!(
+        song_file(session.project()).err(),
+        Some(MidiExportError::TooMany)
+    );
+}
+
+#[test]
+fn the_first_track_holds_the_tempo_and_the_meter() {
+    let mut session = session_of(&[(40, 0.0, 1.0)], 4.0);
+    run(&mut session, Command::TempoSet { bpm: 174.0 });
+    place(&mut session, 0.0, 4.0);
+    let (file, told) = song_file(session.project()).expect("a song");
+    assert_eq!(
+        (file.format, file.tracks.len(), told.tracks),
+        (Format::Parallel, 2, 1)
+    );
+    assert_eq!(
+        file.tempo_map().into_iter().collect::<Vec<_>>(),
+        [(0, 344_828)]
+    );
+    let meter = file.time_signature_map()[&0];
+    assert_eq!((meter.numerator, meter.denominator_power), (4, 2));
+}
+
+/// 高さごとに 1 つのノート (同じ高さが重なると、ファイルには書けない)。8 分音符の格子の上。
+fn notes() -> impl Strategy<Value = Vec<Written>> {
+    prop::collection::vec((0_u8..8, 1_u8..12), 1..5).prop_map(|own| {
+        let own = own.into_iter().zip(40..);
+        own.map(|((start, length), key)| (key, f64::from(start) / 2.0, f64::from(length) / 2.0))
+            .collect()
+    })
+}
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(128))]
+
+    /// 8 分音符ごとに、契約のとおりに 1 つずつ見たものと同じ音が、同じところで始まり、鳴っている。
+    #[test]
+    fn a_song_holds_what_the_contract_says(
+        notes in notes(),
+        long in 1_u8..9,
+        start in 0_u8..6,
+        length in 1_u8..30,
+        from in 0_u8..20,
+    ) {
+        let kept: Vec<_> = notes.iter().copied().filter(|own| own.1 < f64::from(long) / 2.0).collect();
+        prop_assume!(!kept.is_empty());
+        let mut session = session_of(&kept, f64::from(long) / 2.0);
+        let own = place(&mut session, f64::from(start) / 2.0, f64::from(length) / 2.0);
+        offset(&mut session, own, f64::from(from) / 2.0);
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "小さい正の数")]
+        let eighths = |beats: f64| (beats * 2.0) as u64;
+        let (long, start, length, from) = (u64::from(long), u64::from(start), u64::from(length), u64::from(from));
+        let mut wanted = Vec::new();
+        for &(key, at, lasts) in &kept {
+            let (at, end) = (eighths(at), (eighths(at) + eighths(lasts)).min(long));
+            let mut open = None;
+            for step in 0..length {
+                let place = (from + step) % long;
+                let rings = (at..end).contains(&place);
+                // 鳴っていないか、打ち直すところで、前のものを閉じる。
+                if !rings || place == at {
+                    wanted.extend(open.take().map(|on| (key, on, start + step)));
+                }
+                if rings && open.is_none() {
+                    open = Some(start + step);
+                }
+            }
+            wanted.extend(open.map(|on| (key, on, start + length)));
+        }
+        wanted.sort_unstable();
+        if wanted.is_empty() {
+            prop_assert_eq!(song_file(session.project()).err(), Some(MidiExportError::Nothing));
+        } else {
+            prop_assert_eq!(heard(&session), wanted);
+        }
+    }
+
+    /// 配置を分けても、書くものは変わらない。
+    #[test]
+    fn splitting_a_placement_changes_nothing(
+        notes in notes(),
+        from in 0_u8..8,
+        cuts in prop::collection::btree_set(1_u8..23, 1..4),
+    ) {
+        let mut session = session_of(&notes, 4.0);
+        let own = place(&mut session, 0.0, 12.0);
+        offset(&mut session, own, f64::from(from) / 2.0);
+        let before = song_file(session.project()).expect("a song");
+        for cut in cuts.into_iter().rev() {
+            run(&mut session, Command::ArrangeSplit {
+                track: 1.into(),
+                placement: PlacementRef::Clip { clip: own },
+                at: SongPosition::Beats(f64::from(cut) / 2.0),
+            });
+        }
+        prop_assert!(session.project().tracks[0].song.len() > 1);
+        prop_assert_eq!(song_file(session.project()).expect("a song"), before);
+    }
+}

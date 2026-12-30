@@ -128,6 +128,7 @@ mod jobs;
 mod knobs;
 mod lane;
 mod level;
+mod midi_export;
 mod midi_files;
 pub mod performance;
 mod plays;

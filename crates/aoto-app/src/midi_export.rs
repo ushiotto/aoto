@@ -1,0 +1,296 @@
+//! クリップか曲のノートを、MIDI ファイルに書ける並びにする。
+//!
+//! 並べ方は、エンジンが鳴らすのと同じ (`aoto_engine::song` と `aoto_engine::timeline` の契約): 配置は、頭が `start - offset` にあって
+//! [`Clip::period`] で回るクリップ。ノートは、周の終わりと配置の終わりで切れ、配置の頭でもう伸びているものは、そこから 1 度だけ鳴る。
+//! 分けただけの配置は 1 つに戻す: 1 つずつ書くと、またいでいるノートを 2 度打つことになる。
+//!
+//! 書くのは、置いてあるノートだけ。ノートのデバイス・エンベロープ・ミュートは見ない。
+
+use std::collections::BTreeMap;
+
+use aoto_core::{Beats, Clip, Placement, Project, Track, TrackRole, TICKS_PER_BEAT};
+use aoto_midifile as smf;
+use aoto_midifile::{Event, Format, Kind, MidiFile};
+
+/// 四分音符の tick の数。
+const PPQ: u16 = 960;
+/// ファイルの 1 tick にあたる、時計の tick。
+const STEP: u64 = TICKS_PER_BEAT / PPQ as u64;
+/// 書くノートの数の上限。短いクリップを長く回すと、いくらでも増える。
+const MOST_NOTES: usize = 1_000_000;
+
+/// 書けない理由。どれも、何も書いていない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MidiExportError {
+    #[error("there is no note to write")]
+    Nothing,
+    #[error("the clip plays a sound, not notes")]
+    NoNotes,
+    #[error("that is more than {MOST_NOTES} notes. Export the clips one by one")]
+    TooMany,
+}
+
+/// 鳴る 1 音 (時計の tick)。`on < off`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sounded {
+    on: u64,
+    off: u64,
+    key: u8,
+    velocity: u8,
+}
+
+/// 続けて鳴るクリップ 1 つ。`origin` は、頭のあるところ (曲の頭より前なら負)。
+struct Stretch<'a> {
+    clip: &'a Clip,
+    origin: i128,
+    from: u64,
+    until: u64,
+}
+
+/// 書いたものの数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Told {
+    pub(crate) tracks: usize,
+    pub(crate) notes: usize,
+    /// 同じ高さの、もっと長いノートの中で始まって終わるノート。ファイルは、どの終わりがどのノートのものかを書けない。
+    pub(crate) nested: usize,
+    /// 書かなかった、音声のクリップとエンベロープ。
+    pub(crate) sounds: usize,
+    pub(crate) envelopes: usize,
+}
+
+fn origin(own: &Placement) -> i128 {
+    i128::from(own.start.ticks()) - i128::from(own.offset.ticks())
+}
+
+/// 2 つのクリップが、同じノートを同じように鳴らすか (分けると、ID は変わる)。
+fn is_alike(a: &Clip, b: &Clip) -> bool {
+    let notes = a.notes().iter().zip(b.notes());
+    a.period() == b.period()
+        && a.notes().len() == b.notes().len()
+        && notes.into_iter().all(|(a, b)| {
+            (a.pitch, a.velocity) == (b.pitch, b.velocity)
+                && a.start.to_bits() == b.start.to_bits()
+                && a.length.to_bits() == b.length.to_bits()
+        })
+}
+
+/// `track` の曲。分けただけの配置は、1 つに戻す。
+fn stretches(track: &Track) -> Vec<Stretch<'_>> {
+    let mut found: Vec<Stretch<'_>> = Vec::new();
+    let mut stem = None;
+    for own in &track.song {
+        let (from, until) = (own.start.ticks(), own.end.ticks());
+        let goes_on = found.last_mut().filter(|last| {
+            own.stem.is_some()
+                && own.stem == stem
+                && last.until == from
+                && last.origin == origin(own)
+                && is_alike(last.clip, &own.clip)
+        });
+        match goes_on {
+            Some(last) => last.until = until,
+            None => found.push(Stretch {
+                clip: &own.clip,
+                origin: origin(own),
+                from,
+                until,
+            }),
+        }
+        stem = own.stem;
+    }
+    found
+}
+
+/// クリップの頭からの、ノートの始まりと終わり。鳴らないノートは `None`。
+fn span(note: &aoto_core::Note, period: u64) -> Option<(u64, u64)> {
+    let start = Beats::from_f64(note.start).ok()?.ticks();
+    let length = Beats::from_f64(note.length).ok()?.ticks().max(1);
+    (start < period).then(|| (start, start.saturating_add(length).min(period)))
+}
+
+impl Stretch<'_> {
+    /// 鳴る音を `into` に足す。
+    fn play(&self, into: &mut Vec<Sounded>, most: usize) -> Result<(), MidiExportError> {
+        let period = self.clip.period().ticks();
+        let (from, until) = (i128::from(self.from), i128::from(self.until));
+        for note in self.clip.notes() {
+            let Some((start, end)) = span(note, period) else {
+                continue;
+            };
+            let (turn, length) = (i128::from(period), i128::from(end - start));
+            // 配置の頭より後で終わる、はじめの周から。
+            let first = (from - self.origin - i128::from(end)).div_euclid(turn) + 1;
+            let mut on = self.origin + first.max(0) * turn + i128::from(start);
+            while on < until {
+                let (heard, off) = (on.max(from), (on + length).min(until));
+                if into.len() >= most {
+                    return Err(MidiExportError::TooMany);
+                }
+                if let (Ok(on), Ok(off)) = (heard.try_into(), off.try_into()) {
+                    into.push(Sounded {
+                        on,
+                        off,
+                        key: note.pitch,
+                        velocity: note.velocity,
+                    });
+                }
+                on += turn;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// ファイルの tick (四捨五入)。
+const fn tick(ticks: u64) -> u64 {
+    (ticks + STEP / 2) / STEP
+}
+
+/// 1 トラックぶんの出来事と、書けない重なりの数。`end` は、トラックの終わり (時計の tick)。
+fn track_of(name: &str, notes: &[Sounded], end: u64) -> (smf::Track, usize) {
+    let mut placed: Vec<_> = notes
+        .iter()
+        .map(|own| (tick(own.on), tick(own.off).max(tick(own.on) + 1), own))
+        .collect();
+    placed.sort_by_key(|(on, off, own)| (*on, *off, own.key));
+    let mut latest = BTreeMap::new();
+    let mut nested = 0;
+    let mut events = vec![(0, 0, Kind::TrackName(name.as_bytes().to_vec()))];
+    let mut last = tick(end);
+    for (on, off, own) in placed {
+        let until = latest.entry(own.key).or_insert(0);
+        nested += usize::from(off < *until);
+        *until = off.max(*until);
+        last = last.max(off);
+        let (channel, key) = (0, own.key);
+        let velocity = own.velocity;
+        // 同じ tick では、終わりが先。
+        events.push((
+            on,
+            2,
+            Kind::NoteOn {
+                channel,
+                key,
+                velocity,
+            },
+        ));
+        events.push((
+            off,
+            1,
+            Kind::NoteOff {
+                channel,
+                key,
+                velocity: 0,
+            },
+        ));
+    }
+    events.sort_by_key(|(at, order, _)| (*at, *order));
+    let events = events
+        .into_iter()
+        .map(|(tick, _, kind)| Event { tick, kind });
+    let track = smf::Track {
+        events: events.collect(),
+        end_tick: last,
+    };
+    (track, nested)
+}
+
+/// テンポと拍子。
+fn conductor(project: &Project) -> Vec<Event> {
+    let meter = project.transport.time_signature;
+    let power = meter.denominator().trailing_zeros();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "テンポには上下の限りがあり、値は 24 ビットに収まる"
+    )]
+    let tempo = (60e6 / project.tempo).round().clamp(1.0, 16_777_215.0) as u32;
+    let meter = smf::TimeSignature {
+        numerator: meter.numerator(),
+        denominator_power: u8::try_from(power).unwrap_or(2),
+        clocks_per_click: 24,
+        thirty_seconds_per_quarter: 8,
+    };
+    let kinds = [Kind::Tempo(tempo), Kind::TimeSignature(meter)];
+    kinds.map(|kind| Event { tick: 0, kind }).into()
+}
+
+/// クリップの 1 周を、トラック 1 つのファイルに。
+pub(crate) fn clip_file(
+    project: &Project,
+    clip: &Clip,
+) -> Result<(MidiFile, Told), MidiExportError> {
+    if clip.audio().is_some() {
+        return Err(MidiExportError::NoNotes);
+    }
+    let period = clip.period().ticks();
+    let once = Stretch {
+        clip,
+        origin: 0,
+        from: 0,
+        until: period,
+    };
+    let mut notes = Vec::new();
+    once.play(&mut notes, MOST_NOTES)?;
+    if notes.is_empty() {
+        return Err(MidiExportError::Nothing);
+    }
+    let (mut track, nested) = track_of(&clip.name, &notes, period);
+    track.events.splice(0..0, conductor(project));
+    let told = Told {
+        tracks: 1,
+        notes: notes.len(),
+        nested,
+        sounds: 0,
+        envelopes: clip.envelopes.len(),
+    };
+    let file = MidiFile {
+        format: Format::Single,
+        ppq: PPQ,
+        tracks: vec![track],
+    };
+    Ok((file, told))
+}
+
+/// 曲を、テンポのトラックと、ノートのあるトラック 1 本ずつのファイルに。
+pub(crate) fn song_file(project: &Project) -> Result<(MidiFile, Told), MidiExportError> {
+    let mut told = Told::default();
+    let mut tracks = vec![smf::Track {
+        events: conductor(project),
+        end_tick: 0,
+    }];
+    for own in &project.tracks {
+        if own.role != TrackRole::Track {
+            told.sounds += own.song.len();
+            continue;
+        }
+        let mut notes = Vec::new();
+        for stretch in stretches(own) {
+            stretch.play(&mut notes, MOST_NOTES - told.notes)?;
+        }
+        if notes.is_empty() {
+            continue;
+        }
+        let end = own.song.last().map_or(0, |own| own.end.ticks());
+        let (track, nested) = track_of(&own.name, &notes, end);
+        tracks.push(track);
+        told.tracks += 1;
+        told.notes += notes.len();
+        told.nested += nested;
+        let lines = own.song.iter().map(|own| own.clip.envelopes.len());
+        told.envelopes += lines.sum::<usize>();
+    }
+    if told.notes == 0 {
+        return Err(MidiExportError::Nothing);
+    }
+    let file = MidiFile {
+        format: Format::Parallel,
+        ppq: PPQ,
+        tracks,
+    };
+    Ok((file, told))
+}
+
+#[cfg(test)]
+mod tests;
