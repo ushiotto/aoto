@@ -20,15 +20,16 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::choices::{
+    AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
+    SatShape, WaveTable,
+};
 use crate::devices::{DeviceKind, PadSettings};
 use crate::dynamics::{Detector, MAX_LOOKAHEAD_MS};
 use crate::echo::{DelayMode, DelaySync};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::pads::Pad;
-use crate::project::{
-    AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits,
-    SampleMode, SatShape, WaveTable,
-};
+use crate::project::SameBits;
 use crate::time::SampleRate;
 
 /// パラメータの名前。どれも、1 つの種類のデバイス ([`ParamId::device`]) のもの。

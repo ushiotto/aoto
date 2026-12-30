@@ -25,15 +25,16 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::choices::{
+    AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
+    SatShape, WaveTable,
+};
 use crate::dynamics::Detector;
 use crate::echo::{DelayMode, DelaySync};
 use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::project::{
-    AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits,
-    SampleMode, SatShape, WaveTable,
-};
+use crate::project::SameBits;
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
 ///

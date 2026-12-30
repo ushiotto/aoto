@@ -9,6 +9,7 @@ mod assets;
 mod audio_clip;
 mod bounce;
 mod chain_copy;
+mod choices;
 mod command;
 mod devices;
 mod difference;
@@ -63,6 +64,10 @@ pub use audio_clip::{
     ClipParamError, CutClip, FrameSpan, MAX_ASSET_FRAMES,
 };
 pub use chain_copy::StayedTargets;
+pub use choices::{
+    AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
+    SatShape, WaveTable,
+};
 pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     AnalogSettings, ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings,
@@ -123,9 +128,8 @@ pub use parameters::{
 pub use performed::{Laying, Performed, PerformedClip, PerformedStretch};
 pub use placements::PlacementsRef;
 pub use project::{
-    check_velocity, AnalogFilter, AnalogWave, BandSwitch, Clip, ClipContent, Distortion, Filter,
-    FmShape, Instrument, InvalidProject, Location, Note, Project, SampleMode, SatShape, Scene,
-    Track, WaveTable, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    check_velocity, Clip, ClipContent, InvalidProject, Location, Note, Project, Scene, Track,
+    MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use rack_plan::{check_plan, MacroAim, MacroPlan, RackLane, RackPlan};
 pub use racks::{

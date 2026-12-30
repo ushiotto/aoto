@@ -5,9 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::choices::Instrument;
 use crate::ids::{PadId, RackChainId, RackId, TrackId};
 use crate::pads::PadCount;
-use crate::project::{Instrument, Project, Track};
+use crate::project::{Project, Track};
 use crate::racks::rack_behind_the_source;
 
 impl Track {
