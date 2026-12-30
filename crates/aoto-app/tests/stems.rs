@@ -44,8 +44,9 @@ impl Drop for Folder {
 /// `names` のトラックが、どれも鳴っているセッション。
 fn band(names: &[&str]) -> Session {
     let mut session = Session::default();
+    // 古いファイルには、いまは付けられない名前 (制御文字) もある。前に通った編集として当てる。
     let mut run = |command: Command| {
-        let done = session.dispatch(&command);
+        let done = session.replay(&command, None);
         done.unwrap_or_else(|error| panic!("{command:?}: {error}"));
     };
     run(Command::LaunchSetQuantize {

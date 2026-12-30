@@ -60,6 +60,7 @@ test("only pictures that CI would call different are replaced; new ones come and
   });
   expect(adoptPictures(join(home, "taken"), join(home, "baseline"))).toEqual({
     changed: ["small/changed.png"],
+    areas: ["3,3 1x1"],
     added: ["laptop/new.png"],
     removed: ["small/gone.png"],
     kept: ["small/trembled.png"],

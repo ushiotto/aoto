@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aoto_core::{ClipId, SceneId, TakeEnd, TakeGap, TakeSummary, TakeTurn, TrackId};
+use aoto_core::{tidy_name, ClipId, SceneId, TakeEnd, TakeGap, TakeSummary, TakeTurn, TrackId};
 use aoto_file::takes::{About, Listing, Stored, TakeError, TakeState, Takes, Writing};
 use aoto_ipc::{
     AudioRefusalReason, DocumentId, JobId, KeptReason, RecordState, Recording, StoredTake,
@@ -462,9 +462,8 @@ pub(crate) fn picked(take: &Stored) -> Option<TakeTurn> {
 
 /// 取り込む音の名前。トラックの名前から作る。
 pub(crate) fn sound_name(track: &str) -> String {
-    let safe = track.replace(['/', '\\'], "-");
-    let safe = safe.trim();
-    let safe = if safe.is_empty() { "Take" } else { safe };
+    let safe = tidy_name(&track.replace(['/', '\\'], "-"), "");
+    let safe = if safe.is_empty() { "Take" } else { &*safe };
     // 名前の上限に収まるよう、文字の境目で切る。拡張子は残す。
     format!("{}.wav", safe.chars().take(60).collect::<String>())
 }

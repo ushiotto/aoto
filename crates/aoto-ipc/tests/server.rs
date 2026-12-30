@@ -1139,7 +1139,15 @@ proptest! {
         let budget = BUDGET + usize::from(!greet);
         prop_assert!(replies <= lines.min(budget), "{replies} 個の応答 ({lines} 行)");
 
-        prop_assert!(matches!(call(&fixture.path, &Request::Show), Ok(Response::Ok(_))));
+        // サーバーは生きている。機械が込んで依頼が時間切れになっただけなら (期限は 200 ミリ秒)、もう 1 度尋ねる (#177)。
+        let patience = Instant::now() + Duration::from_secs(20);
+        let answer = loop {
+            match call(&fixture.path, &Request::Show) {
+                Ok(Response::Error(Failure::Timeout)) if Instant::now() < patience => {}
+                answer => break answer,
+            }
+        };
+        prop_assert!(matches!(answer, Ok(Response::Ok(_))), "{answer:?}");
         fixture.stop();
     }
 }

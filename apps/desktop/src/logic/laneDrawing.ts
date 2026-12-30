@@ -126,7 +126,7 @@ export function marksOf(
       // 端の点の印も、欄からはみ出さない。
       left: `clamp(5px, ${shareAt(sight, beat) * 100}%, calc(100% - 5px))`,
       top: yOf(scale.heightOf(value)),
-      label: `${beatText(beat)}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
+      label: `${beatText(beat, besides(points, index))}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
     };
   });
 }
@@ -135,8 +135,23 @@ export function marksOf(
 export const SHAPE_NAMES: Readonly<Record<PointShape, string>> = { linear: "線", hold: "段" };
 export const SHAPES: Readonly<Record<PointShape, PointShape>> = { linear: "hold", hold: "linear" };
 
-/** 拍の書き方 (`2.25 拍目`)。ノートと同じく、クリップの頭が 0。 */
-export const beatText = (beat: number): string => `${short(beat)} 拍目`;
+/** 1 拍を 100 より細かく分けたところの桁は、ここまで増やす。 */
+const MOST_DIGITS = 12;
+
+/** `at` 番めの点の、すぐ隣の点の拍。 */
+export const besides = (points: readonly { beat: number }[], at: number): readonly number[] =>
+  [points[at - 1], points[at + 1]].flatMap((own) => (own === undefined ? [] : [own.beat]));
+
+/**
+ * 拍の書き方 (`2.25 拍目`)。ノートと同じく、クリップの頭が 0。ふだんは小数 2 桁まで。隣 `near` と同じ読みになるときだけ、
+ * 区別できるまで桁を増やす。
+ */
+export function beatText(beat: number, near: readonly number[] = []): string {
+  const others = near.filter((own) => own !== beat);
+  let digits = 2;
+  while (digits < MOST_DIGITS && others.some((own) => own.toFixed(digits) === beat.toFixed(digits))) digits += 1;
+  return `${Number(beat.toFixed(digits))} 拍目`;
+}
 
 /** ポインターの下の読み。 */
 export const hoverText = ({ scale }: Pick<Lane, "scale">, { beat, value }: Pick<EnvelopePoint, "beat" | "value">) =>
@@ -149,7 +164,7 @@ export function readingOf(lane: Lane, points: Points, span: PointSpan | null): s
   if (!own) return shown === 0 ? "点なし (押すと足す)" : `${shown} 点`;
   const which = span.first === span.last ? `${span.first + 1}` : `${span.first + 1}–${span.last + 1}`;
   const value = span.first === span.last ? ` · ${lane.scale.show(own.value).text}` : "";
-  return `点 ${which} / ${shown} · ${beatText(own.beat)}${value}`;
+  return `点 ${which} / ${shown} · ${beatText(own.beat, besides(points, span.first))}${value}`;
 }
 
 /** 見たとおりではないところ: 隠れた点、何も動かさないエンベロープ、下の波形と並ばない横軸。 */

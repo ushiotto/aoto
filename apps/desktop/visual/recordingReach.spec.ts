@@ -77,7 +77,7 @@ function fullest(): Script {
   if (last === undefined || "error" in last) throw new Error("台本 envelope_by_hand の最後の手が、通っていません");
   const { project, runtime, playhead } = last;
   const { transport } = project;
-  const range = { enabled: true, start: 4_000, end: 4_063.75 };
+  const range = { enabled: true, start: 4_000, end: 4_063.99 };
   const signature = { numerator: 16, denominator: 16 };
   const crowded = { ...transport, time_signature: signature, loop: range, punch: range };
   return {
@@ -90,7 +90,7 @@ function fullest(): Script {
 }
 
 // 狭い窓だけ詰めているので、詰めなくなる境目のすぐ上がいちばん厳しい。
-const WIDTHS = [MIN_WINDOW.width, 1_100, 1_199, 1_200, 1_240, 1_280, 1_320];
+const WIDTHS = [MIN_WINDOW.width, 1_100, 1_200, 1_279, 1_280, 1_320];
 
 for (const opener of [null, "パンチの範囲", "メトロノームの設定"]) {
   test(`the fullest transport row fits at every width with ${opener ?? "nothing"} open`, async ({ page }) => {
@@ -104,9 +104,14 @@ for (const opener of [null, "パンチの範囲", "メトロノームの設定"]
       const found = await row.evaluate((bar) => {
         const parts = [...bar.children].map((part) => part.getBoundingClientRect());
         const isOver = parts.some(({ left }, at) => left < (parts[at - 1]?.right ?? 0));
-        return { isOver, right: Math.ceil(Math.max(...parts.map(({ right }) => right))) };
+        // 範囲の欄の文字が、欄に入りきっているか (#373)。
+        const cut = [...bar.querySelectorAll<HTMLInputElement>(".loop-range input")]
+          .filter((field) => field.scrollWidth > field.clientWidth)
+          .map((field) => field.value);
+        return { isOver, cut, right: Math.ceil(Math.max(...parts.map(({ right }) => right))) };
       });
-      if (found.isOver || found.right > width) over.push(`${width}px: ${JSON.stringify(found)}`);
+      if (found.isOver || found.cut.length > 0 || found.right > width)
+        over.push(`${width}px: ${JSON.stringify(found)}`);
     }
     expect(over).toEqual([]);
   });

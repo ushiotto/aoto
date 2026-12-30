@@ -2,7 +2,7 @@
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
-import { clipName, lfoName, lineName, placeName } from "./gestureNames";
+import { clipName, lfoName, lineName, noteName, placeName } from "./gestureNames";
 import { macroKey, padKey } from "./owner";
 import type { Believed } from "./request";
 import { WHOLE_STEPS } from "./wholeSteps";
@@ -144,11 +144,12 @@ export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" 
   clip_launch: "playback",
   note_add: "once",
   note_remove: "once",
-  // ノートを矢印で続けて動かすと、同じ選択のあいだはまとまる ({@link gestureTarget})。ドラッグは 1 回が 1 段 (`Alone`)。
+  // ノートを矢印で続けて動かす・強さを変えると、同じ選択のあいだはまとまる ({@link gestureTarget})。ドラッグは 1 回が 1 段 (`Alone`)。
   note_move: "steps",
   notes_move: "steps",
   note_set_length: "once",
-  note_set_velocity: "once",
+  note_set_velocity: "steps",
+  notes_velocity: "steps",
   // 曲の配置を矢印で続けて動かす・端を続けて引くと、同じ配置 (いくつもなら、同じ選択) のあいだはまとまる。ドラッグと、何かを切るものは
   // 1 回が 1 段 (`Alone`)。
   arrange_move: "steps",
@@ -177,8 +178,8 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
   if (command.type === "lfo_set_depth" || command.type === "lfo_set_phase") return lfoName(command);
   if (command.type === "warp_marker_move") return `marker:${clipName(command.scene)}:${command.marker}`;
-  if (command.type === "note_move") return `note:${clipName(command.scene)}:${command.note.id}`;
-  if (command.type === "notes_move") return `notes:${clipName(command.scene)}`;
+  if (command.type === "note_move" || command.type === "notes_move") return noteName(command);
+  if (command.type === "note_set_velocity" || command.type === "notes_velocity") return noteName(command);
   if (command.type === "arrange_move" || command.type === "arrange_trim") return placeName(command);
   if (command.type === "placements_move") return "placements";
   if (command.type !== "device_set_param") return "tempo";
