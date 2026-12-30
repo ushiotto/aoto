@@ -41,3 +41,14 @@ test("the screenshots are taken at the app window's default and minimum size", (
     },
   });
 });
+
+test("every picture of the tour is taken only after the guards have spoken, and none of them stops at the picture", () => {
+  const tour = read("visual/tour.spec.ts");
+  const compared = tour.indexOf(").toHaveScreenshot(");
+  expect(compared).toBeGreaterThan(0);
+  for (const guard of ["designProblems", "layoutProblems", "hiddenParts"])
+    expect(
+      new RegExp(String.raw`expect\.soft\(await ${guard}\(`, "u").exec(tour.slice(0, compared)),
+      `visual/tour.spec.ts では、${guard} を、画像を比べる前に expect.soft で確かめてください。画像が違うか、まだないと、そこでテストが終わり、見つけたことが出ません。`,
+    ).not.toBeNull();
+});

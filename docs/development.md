@@ -52,14 +52,18 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   消すので (#247)、どの動かし方でも最適化しない。スタックの大きさを決めて動かすテスト (名前が `_in_a_small_stack` で終わる) も、
   最適化すると、あふれるのが見えなくなるので、ここに入る。残りの組が、ほかの全部を、音の計算をするクレートだけ
   最適化して (`Cargo.toml` の `profile.shard`) 動かす。
-- 残りは、前に測った秒 (`scripts/ci-seconds.json`) がそろうように分ける。計算するのは `scripts/ci-tests.py split` で、どのテストを
-  どの組に、という一覧は書かない。載っていないテストは中央値とみなす。同じ commit なら、いつも同じ分け方になる。組の数は
-  `ci.yml` の `test` の `matrix` だけが決める。組の時間が大きくずれてきたら `scripts/ci-tests.py renew` で秒を書き直す
+- 残りは、テストのファイル (`crates/*/tests/<名前>`) ごとに分け、組は**自分のものだけをビルドする**。同じ名前のファイルは、クレートが
+  違っても同じ組に入る (`cargo --test 名前` がまとめてビルドする)。`src/` の中のテストは、全部で 1 つ。前に測った重さ
+  (`scripts/ci-seconds.json`。テストの秒と、ビルドの秒) がそろうように `scripts/ci-tests.py split` が計算するので、どのファイルを
+  どの組に、という一覧は書かない。載っていないファイルは中央値とみなす。同じ commit なら、いつも同じ分け方になる。組の数は
+  `ci.yml` の `test` の `matrix` だけが決める。組の時間が大きくずれてきたら `scripts/ci-tests.py renew` でテストの秒を書き直す
   (`main` で最後に通った CI のものになる)。古くても、遅くなるだけで、漏れはしない。
 - **1 つのテストは、CI で 240 秒まで** (`scripts/ci-tests.py` の `LIMIT`)。1 つは分けて動かせないので、超えると CI の全部が待つ。
   超えたら組が落ちて、名前と直し方を言う。調べることや、ランダムなテストの数の合計は減らさない。
+  画面のテストは、同じわけで **1 つのファイルが 180 秒まで** (`apps/desktop/lint/slowFiles.ts`)。`src/logic/` と `lint/` のテストは
+  画面 (jsdom) なしで動く。
 - **漏れは `test-complete` が見つける** (`scripts/ci-tests.py`)。組ごとに、実際に動いたテストを書き留め、
-  合わせたものが `cargo nextest list` の全部と同じでなければ落ちる。`ci-ok` は `test` と `test-complete` の両方を見る。
+  合わせたものが、全部をビルドする 1 組めの `cargo nextest list` と同じでなければ落ちる (足りなくても、2 度動いても)。`ci-ok` は `test` と `test-complete` の両方を見る。
 - 途中で落ちても最後まで動かすので、1 度の実行で、落ちるテストがすべて見える。やり直し (retry) はしない。
 - nextest は、テストを 1 つずつ別のプロセスで動かす。時間を見るテストは、ほかのテストと重ねない
   (`.config/nextest.toml`。載せ忘れると `check.sh ci` が落ちる)。
@@ -178,7 +182,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 止まっているときの起動は、すぐに鳴り、格子にも合う。前から起動してあったクリップの頭は動かない | 同 `a_launch_from_a_stopped_song_is_heard_at_once_and_lands_on_the_grid` / `launches_made_while_stopped_start_together_and_leave_older_clips_alone` | 3 |
 | toggle をもう一度押しても、鳴っている別のクリップは止まらない。押したときと当てるときのあいだに境界が来ても、どちらかに決まる | 同 `a_withdrawn_launch_stops_only_if_it_already_sounds`、`aoto-core/tests/launch.rs` の `pressing_a_queued_toggle_clip_again_withdraws_only_that_launch` | 3 |
 | 音声スレッドが受け取っていない起動を、鳴っていると見せない | `aoto-core/tests/launch.rs` の `slots_tell_queued_playing_and_stopping_apart` | 3 |
-| 空のスロットを 1 度押すだけでは、クリップができない | `src/logic/keyless.ts` の `slot_click` に `clip_set` が無い (`src/test/operations.test.tsx` がすべてのボタンを押す)、`src/test/app.test.tsx` の連打のテスト | 3 |
+| 空のスロットを 1 度押すだけでは、クリップができない | `src/logic/keyless.ts` の `slot_click` に `clip_set` が無い (`src/test/operationPresses.ts` がすべてのボタンを押す)、`src/test/app.test.tsx` の連打のテスト | 3 |
 | 消したトラックが持っていた音は、どの種類のデバイスの余韻も、次のコールバックからちょうど 0 (消して Undo した計画だけが届いても)。`DeviceKind::ALL` を回るので、足した種類も試される | `aoto-engine/tests/devices.rs` の `a_cut_track_is_silent_from_the_next_callback_whatever_devices_it_had` | 3 |
 | 曲を鳴らす道は、起動したクリップと同じ 1 本。曲いっぱいの配置は、拍 0 で起動したクリップと 1 ビットも違わず、小節の頭の配置と空白は、小節ごとの起動と停止と同じ | `aoto-harness/tests/song.rs` の `one_placement_over_the_whole_song_is_a_clip_launched_at_its_head` / `placements_and_gaps_are_launches_and_stops_at_the_bars` | 3 |
 | 分けただけの配置は、分ける前と 1 ビットも違わない (でたらめな分け方・ブロック・テンポ)。声が続くのは、分けたまま触っていないものどうしだけ | 同 `a_split_placement_sounds_as_before_the_split` (ほか 2 つ) / `only_the_untouched_parts_of_a_split_go_on` | 3 |
@@ -244,7 +248,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | いつも出ている文字の欄は、断られたら、いまの値を見せるか、断られたしるしを付ける。同じ文字をもう 1 度送れる。Escape は、打ちかけを捨てる | `src/hooks/useDrafts.ts`、`src/test/appTyped.test.tsx` (欄を足すと、表に足すまで落ちる) | 3 |
 | 文字を打つ欄は `src/components/TextFields.tsx` だけが描く。範囲の欄が送るのは、打った側だけ | lint `aoto/no-raw-input`、`src/logic/draft.test.ts`、`src/test/appDrafts.test.tsx` | 2 |
 | 日本語の文を JSX の行の折り返しで切らない (画面では空白になる)。1 つの文字列の定数にする | lint `aoto/no-broken-text` | 2 |
-| フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/operations.test.tsx` (どちらも `operationScreens.ts` のすべての画面) | 3 |
+| フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/focusSweep.ts`、`src/test/operationPresses.ts` (あとの 2 つは `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |
 | テストは、画面が描き終わる前に読まない。`user.*`・`findBy*`・`waitFor` は、React の仕事が残らず片付いてから返る | `src/test/reactWork.ts` (`setup.ts` が Testing Library に渡す)、`reactWork.test.ts` | 3 |
 | 入力欄・選択欄にフォーカスがあるあいだは、`typing: true` と書いた操作のキーしか効かない | `src/logic/keymapTyping.test.ts` (表のすべての行) | 3 |
@@ -625,9 +629,14 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
 - **画像の比較は CI だけ。** 文字の描き方が OS で違うので、基準の画像は CI のコンテナ
   (`mcr.microsoft.com/playwright`、版は `@playwright/test` と同じ) で撮ったものだけをコミットする。
   macOS では画像を作るだけで比べない (その旨が出る)。機能地図とデザインの決まりは、どの OS でも検査する。
+- **CI の `visual` が落ちたら、ログの最後を見る。** はみ出し・色・地図の漏れなど、画像の違いでないものが 1 つでもあれば、最後にまとめて
+  出る (`visual/besidesPictures.ts`)。基準の画像を新しくしても直らない。
 - **意図して見た目や部品を変えたら** `scripts/update-visual.sh`。台本と機能地図を作り直す。
-  基準の画像は、push して CI が撮ったあとに `scripts/update-visual.sh --from-ci` で置き換え、画像を見てからコミットする
-  (Linux のコンテナの中なら、最初の 1 回で画像も更新される)。画像の差分は PR に現れる。
+  **基準の画像が先、PR はあと**: push して `scripts/update-visual.sh --take` (画像だけを撮る手動の実行 `pictures.yml`。PR がなくても、
+  `main` とぶつかっていても動き、PR の検査には数えない)。終わったら `scripts/update-visual.sh --from-ci` で置き換え、画像を見てから
+  コミットして、PR を開く。PR の CI は `main` と合わせた画面を撮るので、`--take` の前に `main` を取り込んでおく。
+  もう開いている PR なら、その CI が撮った画像も `--from-ci` で取れる。CI が同じと言う画像 (わずかな色の揺れ) は、
+  前の基準のまま残る (`visual/adoptPictures.ts`)。画像の差分は PR に現れる。
 - **状態を足す**: `gui_scripts.rs` の `scripts()` に台本を、`visual/shots.ts` に撮る状態を足し、`scripts/update-visual.sh`。
 - **部品を足した**: `scripts/update-visual.sh` が機能地図を作り直す。ボタン・選択・スライダー以外の操作 (ドラッグ、キー) は
   `visual/mapSession.ts` の `gesturesOf` / `otherRows` (トラックの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。

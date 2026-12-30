@@ -34,7 +34,7 @@ jobs:
       - run: scripts/check.sh ci fmt clippy types
 
   # Rust のテスト。1 組めは確保を見張るテストと文書のテスト。残りは scripts/ci-tests.py が、
-  # かかる時間がそろうように組へ配る。
+  # かかる時間がそろうように、テストのファイルごとに組へ配る (組は、自分のものだけをビルドする)。
   # 組の数を変えるときは、1/n から n/n まで全部を並べる (欠けると test-complete が落ちる)。
   test:
     strategy:

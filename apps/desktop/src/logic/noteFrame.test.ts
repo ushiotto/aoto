@@ -15,7 +15,7 @@ const NOTES = [
 const ids = (choice: NoteChoice | null) => [...(choice?.notes ?? [])].toSorted((a, b) => a - b);
 
 const AREA = { clip: 50, clipBeats: 4, lowest: 36 };
-const BOX = new DOMRect(10, 20, 320, 192);
+const BOX = { left: 10, top: 20, width: 320 };
 const ALONE = { choice: choiceOf(50, [102]), adds: false };
 const pull = (from: [number, number], to: [number, number], held = ALONE) =>
   pullFrame(startFrame(AREA, { x: from[0] + 10, y: from[1] + 20 }, BOX, held), { x: to[0] + 10, y: to[1] + 20 }, BOX);

@@ -1,0 +1,41 @@
+name: Pictures
+
+# 画面の画像だけを撮る。PR を開く前に基準の画像を新しくするためのもので、検査ではない。
+#
+#   scripts/update-visual.sh --take     いまのブランチで、これを始める
+#   scripts/update-visual.sh --from-ci  撮った画像を、基準に置き換える
+#
+# 撮るのは、ブランチの先頭そのもの (main と合わせたものではない)。だから、PR がなくても、main とぶつかっていても動く。
+# PR の検査には数えない: マージの条件は ci.yml の ci-ok だけで、ここのジョブは、ci.yml のどのジョブとも名前が違う。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    # ci.yml の visual と同じコンテナ (違うと scripts/tests/ci_test.py が落ちる)。
+    container: mcr.microsoft.com/playwright:v1.66.1-noble
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: scripts/check.sh pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visual
+          if-no-files-found: error
+          path: |
+            apps/desktop/visual/out
+            apps/desktop/visual/report
+            apps/desktop/visual/test-results

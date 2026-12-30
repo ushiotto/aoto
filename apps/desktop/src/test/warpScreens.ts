@@ -1,4 +1,4 @@
-// ワープを入れたオーディオクリップを開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。LFO の段の分も、ここから渡す。
+// ワープを入れたオーディオクリップを開いた画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operationPresses.ts)。LFO の段の分も、ここから渡す。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { external, holdNextAnswer } from "./appHarness";

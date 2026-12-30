@@ -1,4 +1,4 @@
-// 曲の画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。
+// 曲の画面: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operationPresses.ts)。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { external } from "./appHarness";
