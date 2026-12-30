@@ -1,8 +1,9 @@
 // つまみを掴んで動かしているあいだのジェスチャー: ドラッグ 1 回が、ちょうど 1 つの合言葉になる。
 import { expect, test } from "vitest";
+import { PLAYBACK } from "../parameters";
 import type { ParamId } from "../types";
 import type { SentCommand } from "./action";
-import { endGesture, GESTURE_WINDOW_MS, grippedGesture, nextGesture, STEPPED } from "./gesture";
+import { endGesture, GESTURE_WINDOW_MS, grippedGesture, nextGesture, stepOf } from "./gesture";
 
 const at = (revision: number) => ({ document: "00000000000000a1.0", revision });
 const set = (param: ParamId, value: number): SentCommand => ({
@@ -41,7 +42,7 @@ test("playing and stopping do not split a drag, but saving, undo and another edi
   expect(nextGesture(pressed, { type: "transport_toggle" }, at(4), 10)?.open).toBe(false);
 });
 
-// #103 が足した track_stop_now が、別に持っていた再生の一覧から漏れていた。いまは STEPPED が全部の Command を分ける。
+// #103 が足した track_stop_now が、別に持っていた再生の一覧から漏れていた。いまは、再生のコマンドの表も Rust から作る。
 test("no playback command splits a drag, stopping a track at once included", () => {
   const first = grippedGesture(null, drive, at(4), 0, "g1");
   const track = { id: 1 };
@@ -59,13 +60,9 @@ test("no playback command splits a drag, stopping a track at once included", () 
     { type: "clip_launch", track, scene: { clip: 1 } },
     { type: "follow_set_seed", seed: 1 },
   ];
-  expect(new Set(playback.map(({ type }) => type))).toEqual(
-    new Set(
-      Object.entries(STEPPED)
-        .filter(([, kind]) => kind === "playback")
-        .map(([type]) => type),
-    ),
-  );
+  const names = playback.map(({ type }) => type);
+  expect(new Set(names)).toEqual(new Set(PLAYBACK));
+  expect(new Set(names.map((name) => stepOf(name)))).toEqual(new Set(["playback"]));
   for (const command of playback)
     expect(grippedGesture(nextGesture(first, command, at(5), 10), drive, at(5), 20, "g1")?.key).toBe(first?.key);
 });
