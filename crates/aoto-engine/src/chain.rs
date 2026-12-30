@@ -85,6 +85,7 @@ mod filter;
 mod gain;
 mod history;
 mod layout;
+mod limiter;
 mod reverb;
 mod saturator;
 mod sides;
