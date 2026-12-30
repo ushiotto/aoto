@@ -2,29 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
-/// コンプレッサーが、音の大きさをどう測るか。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "snake_case")]
-pub enum Detector {
+use crate::choices::choices;
+use crate::parameters::ParamValue;
+
+choices! {
+    /// コンプレッサーが、音の大きさをどう測るか。
+    Detector;
     /// サンプルごとの大きさ (速い。1 サンプルのピークにも効く)
-    #[default]
-    Peak,
+    Peak "peak",
     /// 直近 10 ms の二乗平均 (耳に聞こえる大きさに近い)
-    Rms,
-}
-
-impl Detector {
-    pub const ALL: [Self; 2] = [Self::Peak, Self::Rms];
-
-    /// JSON と CLI での名前。
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Peak => "peak",
-            Self::Rms => "rms",
-        }
-    }
+    Rms "rms",
 }
 
 /// コンプレッサーの先読みの上限 (ms)。コンプレッサーもリミッターも、設定によらず、音をいつもこれだけ遅らせる。

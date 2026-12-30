@@ -346,19 +346,7 @@ macro_rules! settings {
         }
     };
     (@blank Number) => { 0.0 };
-    (@blank BandSwitch) => { BandSwitch::Disabled };
-    (@blank DelaySync) => { DelaySync::Free };
-    (@blank DelayMode) => { DelayMode::Stereo };
-    (@blank Detector) => { Detector::Peak };
-    (@blank FmShape) => { FmShape::Smooth };
-    (@blank WaveTable) => { WaveTable::Shapes };
-    (@blank AnalogWave) => { AnalogWave::Sawtooth };
-    (@blank AnalogFilter) => { AnalogFilter::Lp12 };
-    (@blank SampleMode) => { SampleMode::Gated };
-    (@blank ScaleRoot) => { ScaleRoot::C };
-    (@blank ScaleType) => { ScaleType::Chromatic };
-    (@blank ScaleOutside) => { ScaleOutside::Nearest };
-    (@blank ArpStyle) => { ArpStyle::Up };
+    (@blank $choice:ident) => { $choice::FIRST };
 }
 
 settings! {
@@ -642,7 +630,7 @@ impl DeviceSettings {
     pub fn default_of(kind: DeviceKind) -> Self {
         let mut settings = match kind {
             DeviceKind::Instrument => Self::Instrument {
-                instrument: Instrument::Saw,
+                instrument: Instrument::FIRST,
                 sample: None,
                 sampler: SamplerSettings::BLANK,
                 fm: FmSettings::BLANK,
@@ -651,21 +639,21 @@ impl DeviceSettings {
             },
             DeviceKind::Drive => Self::Drive {
                 drive_db: 0.0,
-                distortion: Distortion::Fold,
+                distortion: Distortion::FIRST,
             },
             DeviceKind::Crush => Self::Crush {
                 crush_bits: 0,
                 crush_rate_hz: 0.0,
             },
             DeviceKind::Filter => Self::Filter {
-                filter: Filter::Off,
+                filter: Filter::FIRST,
                 cutoff_hz: 0.0,
                 resonance: 0.0,
             },
             DeviceKind::Gain => Self::Gain { gain_db: 0.0 },
             DeviceKind::Eq => Self::Eq(EqSettings::BLANK),
             DeviceKind::Saturator => Self::Saturator {
-                sat_shape: SatShape::Tanh,
+                sat_shape: SatShape::FIRST,
                 sat_drive_db: 0.0,
                 sat_output_db: 0.0,
                 sat_mix: 0.0,

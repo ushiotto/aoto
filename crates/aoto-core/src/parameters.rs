@@ -342,80 +342,73 @@ pub enum ParamId {
     ArpSeed,
 }
 
-/// パラメータの値。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(
-    untagged,
-    expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch, a saturator shape, a delay time, a delay mode, a detector, a scale root, a scale, a rule for notes outside it or an arpeggio style)"
-)]
-pub enum ParamValue {
-    Number(f32),
-    Instrument(Instrument),
-    Distortion(Distortion),
-    Filter(Filter),
-    BandSwitch(BandSwitch),
-    SatShape(SatShape),
-    FmShape(FmShape),
-    WaveTable(WaveTable),
-    AnalogWave(AnalogWave),
-    AnalogFilter(AnalogFilter),
-    DelaySync(DelaySync),
-    DelayMode(DelayMode),
-    SampleMode(SampleMode),
-    Detector(Detector),
-    ScaleRoot(ScaleRoot),
-    ScaleType(ScaleType),
-    ScaleOutside(ScaleOutside),
-    ArpStyle(ArpStyle),
+/// 選択肢の型の一覧から、パラメータの値 ([`ParamValue`]) と、その名前を作る。
+macro_rules! param_values {
+    ($($kind:ident,)*) => {
+        /// パラメータの値。
+        #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+        #[serde(
+            untagged,
+            expecting = "a number, or the name of a choice (an instrument, a sample mode, a distortion, a filter, a switch, a saturator shape, a delay time, a delay mode, a detector, a scale root, a scale, a rule for notes outside it or an arpeggio style)"
+        )]
+        pub enum ParamValue {
+            Number(f32),
+            $($kind($kind),)*
+        }
+
+        $(impl From<$kind> for ParamValue {
+            fn from(value: $kind) -> Self {
+                Self::$kind(value)
+            }
+        })*
+
+        impl ParamValue {
+            /// 選択肢なら、その名前 (JSON と CLI での書き方)。
+            #[must_use]
+            pub const fn choice_name(self) -> Option<&'static str> {
+                match self {
+                    Self::Number(_) => None,
+                    $(Self::$kind(value) => Some(value.name()),)*
+                }
+            }
+
+            /// 選択肢なら、その型の名前 (生成される TypeScript の型も、同じ名前)。
+            #[must_use]
+            pub const fn choice_type(self) -> Option<&'static str> {
+                match self {
+                    Self::Number(_) => None,
+                    $(Self::$kind(_) => Some(stringify!($kind)),)*
+                }
+            }
+
+            /// すべての選択肢 (どのパラメータのものも)。
+            fn choices() -> impl Iterator<Item = Self> {
+                [$($kind::VALUES,)*].into_iter().flatten().copied()
+            }
+        }
+    };
 }
 
-impl From<ScaleRoot> for ParamValue {
-    fn from(value: ScaleRoot) -> Self {
-        Self::ScaleRoot(value)
-    }
-}
-
-impl From<ScaleType> for ParamValue {
-    fn from(value: ScaleType) -> Self {
-        Self::ScaleType(value)
-    }
-}
-
-impl From<ScaleOutside> for ParamValue {
-    fn from(value: ScaleOutside) -> Self {
-        Self::ScaleOutside(value)
-    }
-}
-
-impl From<ArpStyle> for ParamValue {
-    fn from(value: ArpStyle) -> Self {
-        Self::ArpStyle(value)
-    }
-}
-
-impl From<Detector> for ParamValue {
-    fn from(value: Detector) -> Self {
-        Self::Detector(value)
-    }
-}
-
-impl From<DelaySync> for ParamValue {
-    fn from(value: DelaySync) -> Self {
-        Self::DelaySync(value)
-    }
-}
-
-impl From<DelayMode> for ParamValue {
-    fn from(value: DelayMode) -> Self {
-        Self::DelayMode(value)
-    }
-}
-
-impl From<SampleMode> for ParamValue {
-    fn from(value: SampleMode) -> Self {
-        Self::SampleMode(value)
-    }
+// 同じ名前の選択肢があれば、先に並ぶほうとして読む。
+param_values! {
+    Instrument,
+    Distortion,
+    Filter,
+    BandSwitch,
+    SatShape,
+    FmShape,
+    WaveTable,
+    AnalogWave,
+    AnalogFilter,
+    DelaySync,
+    DelayMode,
+    SampleMode,
+    Detector,
+    ScaleRoot,
+    ScaleType,
+    ScaleOutside,
+    ArpStyle,
 }
 
 impl From<f32> for ParamValue {
@@ -430,60 +423,6 @@ impl From<u8> for ParamValue {
     }
 }
 
-impl From<Instrument> for ParamValue {
-    fn from(value: Instrument) -> Self {
-        Self::Instrument(value)
-    }
-}
-
-impl From<Distortion> for ParamValue {
-    fn from(value: Distortion) -> Self {
-        Self::Distortion(value)
-    }
-}
-
-impl From<Filter> for ParamValue {
-    fn from(value: Filter) -> Self {
-        Self::Filter(value)
-    }
-}
-
-impl From<BandSwitch> for ParamValue {
-    fn from(value: BandSwitch) -> Self {
-        Self::BandSwitch(value)
-    }
-}
-
-impl From<FmShape> for ParamValue {
-    fn from(value: FmShape) -> Self {
-        Self::FmShape(value)
-    }
-}
-
-impl From<WaveTable> for ParamValue {
-    fn from(value: WaveTable) -> Self {
-        Self::WaveTable(value)
-    }
-}
-
-impl From<AnalogWave> for ParamValue {
-    fn from(value: AnalogWave) -> Self {
-        Self::AnalogWave(value)
-    }
-}
-
-impl From<AnalogFilter> for ParamValue {
-    fn from(value: AnalogFilter) -> Self {
-        Self::AnalogFilter(value)
-    }
-}
-
-impl From<SatShape> for ParamValue {
-    fn from(value: SatShape) -> Self {
-        Self::SatShape(value)
-    }
-}
-
 impl SameBits for ParamValue {
     fn same_bits(&self, other: &Self) -> bool {
         match (self, other) {
@@ -494,56 +433,6 @@ impl SameBits for ParamValue {
 }
 
 impl ParamValue {
-    /// 選択肢なら、その名前 (JSON と CLI での書き方)。
-    #[must_use]
-    pub const fn choice_name(self) -> Option<&'static str> {
-        match self {
-            Self::Number(_) => None,
-            Self::Instrument(value) => Some(value.name()),
-            Self::Distortion(value) => Some(value.name()),
-            Self::Filter(value) => Some(value.name()),
-            Self::BandSwitch(value) => Some(value.name()),
-            Self::SatShape(value) => Some(value.name()),
-            Self::FmShape(value) => Some(value.name()),
-            Self::WaveTable(value) => Some(value.name()),
-            Self::AnalogWave(value) => Some(value.name()),
-            Self::AnalogFilter(value) => Some(value.name()),
-            Self::DelaySync(value) => Some(value.name()),
-            Self::DelayMode(value) => Some(value.name()),
-            Self::SampleMode(value) => Some(value.name()),
-            Self::Detector(value) => Some(value.name()),
-            Self::ScaleRoot(value) => Some(value.name()),
-            Self::ScaleType(value) => Some(value.name()),
-            Self::ScaleOutside(value) => Some(value.name()),
-            Self::ArpStyle(value) => Some(value.name()),
-        }
-    }
-
-    /// 選択肢なら、その型の名前 (生成される TypeScript の型も、同じ名前)。
-    #[must_use]
-    pub const fn choice_type(self) -> Option<&'static str> {
-        match self {
-            Self::Number(_) => None,
-            Self::Instrument(_) => Some("Instrument"),
-            Self::Distortion(_) => Some("Distortion"),
-            Self::Filter(_) => Some("Filter"),
-            Self::BandSwitch(_) => Some("BandSwitch"),
-            Self::SatShape(_) => Some("SatShape"),
-            Self::FmShape(_) => Some("FmShape"),
-            Self::WaveTable(_) => Some("WaveTable"),
-            Self::AnalogWave(_) => Some("AnalogWave"),
-            Self::AnalogFilter(_) => Some("AnalogFilter"),
-            Self::DelaySync(_) => Some("DelaySync"),
-            Self::DelayMode(_) => Some("DelayMode"),
-            Self::SampleMode(_) => Some("SampleMode"),
-            Self::Detector(_) => Some("Detector"),
-            Self::ScaleRoot(_) => Some("ScaleRoot"),
-            Self::ScaleType(_) => Some("ScaleType"),
-            Self::ScaleOutside(_) => Some("ScaleOutside"),
-            Self::ArpStyle(_) => Some("ArpStyle"),
-        }
-    }
-
     /// 値を途中の値で追いかけられるなら、その目標の値: 数はその数、スイッチは入で 1・切で 0、ディレイの行き来は交互で 1
     /// (エンジンは、あいだの値で音をつなぐ)。ほかの選択肢には、途中がない。
     #[must_use]
@@ -556,21 +445,7 @@ impl ParamValue {
             Self::BandSwitch(BandSwitch::Enabled) | Self::DelayMode(DelayMode::PingPong) => {
                 Some(1.0)
             }
-            Self::Instrument(_)
-            | Self::Distortion(_)
-            | Self::Filter(_)
-            | Self::SatShape(_)
-            | Self::FmShape(_)
-            | Self::WaveTable(_)
-            | Self::AnalogWave(_)
-            | Self::AnalogFilter(_)
-            | Self::DelaySync(_)
-            | Self::Detector(_)
-            | Self::ScaleRoot(_)
-            | Self::ScaleType(_)
-            | Self::ScaleOutside(_)
-            | Self::ArpStyle(_)
-            | Self::SampleMode(_) => None,
+            _ => None,
         }
     }
 
@@ -579,50 +454,8 @@ impl ParamValue {
     pub const fn number(self) -> Option<f32> {
         match self {
             Self::Number(value) => Some(value),
-            Self::Instrument(_)
-            | Self::Distortion(_)
-            | Self::Filter(_)
-            | Self::BandSwitch(_)
-            | Self::SatShape(_)
-            | Self::FmShape(_)
-            | Self::WaveTable(_)
-            | Self::AnalogWave(_)
-            | Self::AnalogFilter(_)
-            | Self::DelaySync(_)
-            | Self::DelayMode(_)
-            | Self::Detector(_)
-            | Self::ScaleRoot(_)
-            | Self::ScaleType(_)
-            | Self::ScaleOutside(_)
-            | Self::ArpStyle(_)
-            | Self::SampleMode(_) => None,
+            _ => None,
         }
-    }
-
-    /// すべての選択肢 (どのパラメータのものも)。
-    fn choices() -> impl Iterator<Item = Self> {
-        let instruments = Instrument::ALL.iter().copied().map(Self::Instrument);
-        let distortions = Distortion::ALL.iter().copied().map(Self::Distortion);
-        let filters = Filter::ALL.iter().copied().map(Self::Filter);
-        let switches = BandSwitch::ALL.iter().copied().map(Self::BandSwitch);
-        let shapes = SatShape::ALL.iter().copied().map(Self::SatShape);
-        instruments
-            .chain(distortions)
-            .chain(filters)
-            .chain(switches)
-            .chain(shapes)
-            .chain(FmShape::ALL.iter().copied().map(Self::FmShape))
-            .chain(WaveTable::ALL.iter().copied().map(Self::WaveTable))
-            .chain(AnalogWave::ALL.iter().copied().map(Self::AnalogWave))
-            .chain(AnalogFilter::ALL.iter().copied().map(Self::AnalogFilter))
-            .chain(DelaySync::ALL.iter().copied().map(Self::DelaySync))
-            .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
-            .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
-            .chain(Detector::ALL.iter().copied().map(Self::Detector))
-            .chain(ScaleRoot::VALUES.iter().copied())
-            .chain(ScaleType::VALUES.iter().copied())
-            .chain(ScaleOutside::VALUES.iter().copied())
-            .chain(ArpStyle::VALUES.iter().copied())
     }
 }
 
@@ -893,77 +726,6 @@ const fn number(min: f32, max: f32) -> Range {
     }
 }
 
-const INSTRUMENTS: &[ParamValue] = &[
-    ParamValue::Instrument(Instrument::Saw),
-    ParamValue::Instrument(Instrument::Kick),
-    ParamValue::Instrument(Instrument::Hat),
-    ParamValue::Instrument(Instrument::Sampler),
-    ParamValue::Instrument(Instrument::Drums),
-    ParamValue::Instrument(Instrument::Fm),
-    ParamValue::Instrument(Instrument::Wavetable),
-    ParamValue::Instrument(Instrument::Analog),
-];
-const SAMPLE_MODES: &[ParamValue] = &[
-    ParamValue::SampleMode(SampleMode::Gated),
-    ParamValue::SampleMode(SampleMode::OneShot),
-];
-const FM_SHAPES: &[ParamValue] = &[
-    ParamValue::FmShape(FmShape::Smooth),
-    ParamValue::FmShape(FmShape::Square),
-];
-const WAVE_TABLES: &[ParamValue] = &[
-    ParamValue::WaveTable(WaveTable::Shapes),
-    ParamValue::WaveTable(WaveTable::Hollow),
-    ParamValue::WaveTable(WaveTable::Sync),
-    ParamValue::WaveTable(WaveTable::Vowel),
-    ParamValue::WaveTable(WaveTable::Steps),
-    ParamValue::WaveTable(WaveTable::Comb),
-    ParamValue::WaveTable(WaveTable::Clang),
-    ParamValue::WaveTable(WaveTable::Static),
-];
-const ANALOG_WAVES: &[ParamValue] = &[
-    ParamValue::AnalogWave(AnalogWave::Sawtooth),
-    ParamValue::AnalogWave(AnalogWave::Pulse),
-    ParamValue::AnalogWave(AnalogWave::Triangle),
-    ParamValue::AnalogWave(AnalogWave::SineWave),
-];
-const ANALOG_FILTERS: &[ParamValue] = &[
-    ParamValue::AnalogFilter(AnalogFilter::Lp12),
-    ParamValue::AnalogFilter(AnalogFilter::Bp12),
-    ParamValue::AnalogFilter(AnalogFilter::Hp12),
-    ParamValue::AnalogFilter(AnalogFilter::Ladder),
-];
-const DISTORTIONS: &[ParamValue] = &[
-    ParamValue::Distortion(Distortion::Fold),
-    ParamValue::Distortion(Distortion::Clip),
-];
-const FILTERS: &[ParamValue] = &[
-    ParamValue::Filter(Filter::Off),
-    ParamValue::Filter(Filter::Lowpass),
-    ParamValue::Filter(Filter::Highpass),
-    ParamValue::Filter(Filter::Bandpass),
-];
-const SWITCHES: &[ParamValue] = &[
-    ParamValue::BandSwitch(BandSwitch::Disabled),
-    ParamValue::BandSwitch(BandSwitch::Enabled),
-];
-const SAT_SHAPES: &[ParamValue] = &[
-    ParamValue::SatShape(SatShape::Tanh),
-    ParamValue::SatShape(SatShape::Hard),
-    ParamValue::SatShape(SatShape::Sine),
-    ParamValue::SatShape(SatShape::Diode),
-];
-
-const DELAY_SYNCS: &[ParamValue] = DelaySync::VALUES;
-const DELAY_MODES: &[ParamValue] = &[
-    ParamValue::DelayMode(DelayMode::Stereo),
-    ParamValue::DelayMode(DelayMode::PingPong),
-];
-const DETECTORS: &[ParamValue] = &[
-    ParamValue::Detector(Detector::Peak),
-    ParamValue::Detector(Detector::Rms),
-];
-
 /// ディレイの間隔と、リバーブの大きさ・始まりを変えたときに、前の音と新しい音をつなぐ時間。50 Hz の 1 周期。
 const FADE: Smoothing = Smoothing::Fade { ms: 20 };
 
@@ -1152,7 +914,9 @@ const fn chord_velocity(label: &'static str) -> Row {
 
 /// EQ のバンドの入・切。
 const fn eq_switch(label: &'static str, default: BandSwitch) -> Row {
-    let range = Range::Choice { choices: SWITCHES };
+    let range = Range::Choice {
+        choices: BandSwitch::VALUES,
+    };
     let default = ParamValue::BandSwitch(default);
     let (kind, unit) = (DeviceKind::Eq, Unit::None);
     (
@@ -1510,7 +1274,7 @@ impl ParamId {
         let (device, label, unit, range, default, scaling, smoothing): Row = match self {
             Self::DelaySync => delay_choice(
                 "Sync",
-                DELAY_SYNCS,
+                DelaySync::VALUES,
                 ParamValue::DelaySync(DelaySync::Eighth),
                 FADE,
             ),
@@ -1530,7 +1294,7 @@ impl ParamId {
             )),
             Self::DelayMode => delay_choice(
                 "Mode",
-                DELAY_MODES,
+                DelayMode::VALUES,
                 ParamValue::DelayMode(DelayMode::Stereo),
                 RAMP,
             ),
@@ -1604,13 +1368,15 @@ impl ParamId {
                 number(0.0, MAX_LOOKAHEAD_MS),
                 0.0,
             )),
-            Self::CompDetector => {
-                comp_choice("Detector", DETECTORS, ParamValue::Detector(Detector::Peak))
-            }
+            Self::CompDetector => comp_choice(
+                "Detector",
+                Detector::VALUES,
+                ParamValue::Detector(Detector::Peak),
+            ),
             Self::CompLink => dial(COMP, "Link", Unit::None, number(0.0, 1.0), 1.0),
             Self::CompKeyLowCut => comp_choice(
                 "Key lo cut",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Disabled),
             ),
             Self::CompKeyLowCutHz => logarithmic(dial(
@@ -1622,7 +1388,7 @@ impl ParamId {
             )),
             Self::CompKeyHighCut => comp_choice(
                 "Key hi cut",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Disabled),
             ),
             Self::CompKeyHighCutHz => logarithmic(dial(
@@ -1648,7 +1414,7 @@ impl ParamId {
                 "Instrument",
                 Unit::None,
                 Range::Choice {
-                    choices: INSTRUMENTS,
+                    choices: Instrument::VALUES,
                 },
                 ParamValue::Instrument(Instrument::Saw),
                 Scaling::Discrete,
@@ -1660,17 +1426,17 @@ impl ParamId {
             Self::SmpFine => sampler("Fine", Unit::Cents, number(-100.0, 100.0), 0.0),
             Self::SmpMode => sampler_choice(
                 "Mode",
-                SAMPLE_MODES,
+                SampleMode::VALUES,
                 ParamValue::SampleMode(SampleMode::Gated),
             ),
             Self::SmpReverse => sampler_choice(
                 "Reverse",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Disabled),
             ),
             Self::SmpLoop => sampler_choice(
                 "Loop",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Disabled),
             ),
             Self::SmpLoopStart => sampler("Loop start", Unit::None, number(0.0, 1.0), 0.0),
@@ -1702,15 +1468,17 @@ impl ParamId {
                 2.0,
                 Scaling::Logarithmic,
             ),
-            Self::FmShape => {
-                sampler_choice("Mod shape", FM_SHAPES, ParamValue::FmShape(FmShape::Smooth))
-            }
+            Self::FmShape => sampler_choice(
+                "Mod shape",
+                FmShape::VALUES,
+                ParamValue::FmShape(FmShape::Smooth),
+            ),
             Self::FmAttackMs => sampler_time("Index attack", true, 0.0),
             Self::FmDecayMs => sampler_time("Index decay", false, 500.0),
             Self::FmSustain => sampler("Index sustain", Unit::None, number(0.0, 1.0), 1.0),
             Self::WtTable => sampler_choice(
                 "Table",
-                WAVE_TABLES,
+                WaveTable::VALUES,
                 ParamValue::WaveTable(WaveTable::Shapes),
             ),
             Self::WtPosition => moving(
@@ -1727,12 +1495,12 @@ impl ParamId {
             Self::WtSustain => sampler("Position sustain", Unit::None, number(0.0, 1.0), 0.0),
             Self::AnWave1 => sampler_choice(
                 "Wave 1",
-                ANALOG_WAVES,
+                AnalogWave::VALUES,
                 ParamValue::AnalogWave(AnalogWave::Sawtooth),
             ),
             Self::AnWave2 => sampler_choice(
                 "Wave 2",
-                ANALOG_WAVES,
+                AnalogWave::VALUES,
                 ParamValue::AnalogWave(AnalogWave::Sawtooth),
             ),
             Self::AnLevel2 => sampler("Level 2", Unit::None, number(0.0, 1.0), 1.0),
@@ -1758,7 +1526,7 @@ impl ParamId {
             Self::AnNoise => sampler("Noise", Unit::None, number(0.0, 1.0), 0.0),
             Self::AnFilter => sampler_choice(
                 "Filter",
-                ANALOG_FILTERS,
+                AnalogFilter::VALUES,
                 ParamValue::AnalogFilter(AnalogFilter::Lp12),
             ),
             Self::AnCutoffHz => moving(
@@ -1784,7 +1552,7 @@ impl ParamId {
             Self::PadPan => sampler("Pan", Unit::None, number(-1.0, 1.0), 0.0),
             Self::PadMute => sampler_choice(
                 "Mute",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Disabled),
             ),
             Self::PadChoke => sampler_whole("Choke", 8.0, 0.0),
@@ -1802,7 +1570,7 @@ impl ParamId {
                 "Distortion",
                 Unit::None,
                 Range::Choice {
-                    choices: DISTORTIONS,
+                    choices: Distortion::VALUES,
                 },
                 ParamValue::Distortion(Distortion::Fold),
                 Scaling::Discrete,
@@ -1840,7 +1608,9 @@ impl ParamId {
                 DeviceKind::Filter,
                 "Filter",
                 Unit::None,
-                Range::Choice { choices: FILTERS },
+                Range::Choice {
+                    choices: Filter::VALUES,
+                },
                 ParamValue::Filter(Filter::Off),
                 Scaling::Discrete,
                 Smoothing::Step,
@@ -1899,7 +1669,7 @@ impl ParamId {
                 "Shape",
                 Unit::None,
                 Range::Choice {
-                    choices: SAT_SHAPES,
+                    choices: SatShape::VALUES,
                 },
                 ParamValue::SatShape(SatShape::Tanh),
                 Scaling::Discrete,
@@ -1982,13 +1752,13 @@ impl ParamId {
             Self::ArpHold => note_choice(
                 ARP,
                 "Hold",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Disabled),
             ),
             Self::ArpRetrigger => note_choice(
                 ARP,
                 "Retrigger",
-                SWITCHES,
+                BandSwitch::VALUES,
                 ParamValue::BandSwitch(BandSwitch::Enabled),
             ),
             Self::ArpSeed => note_dial(ARP, "Seed", Unit::None, 0.0, 9_999.0, 0.0),
