@@ -142,6 +142,10 @@ pub fn any_step() -> impl Strategy<Value = Command> {
         4 => (0_u8..8).prop_map(|own| pan(f32::from(own) / 8.0)),
         1 => track.clone().prop_map(|own| Command::TrackStop { track: own.into() }),
         1 => track.clone().prop_map(|own| Command::ArrangeReturn { track: Some(own.into()), now: false }),
+        // 鳴っているクリップを、ほかのトラックへも動かす。
+        2 => (track.clone(), scene.clone(), track.clone(), scene.clone()).prop_map(|(track, scene, to_track, to_scene)| {
+            Command::ClipMove { track: track.into(), scene: scene.into(), to_track: to_track.into(), to_scene: to_scene.into() }
+        }),
         1 => (track, scene).prop_map(|(track, scene)| Command::ClipClear { track: track.into(), scene: scene.into() }),
         1 => Just(Command::Undo),
     ]

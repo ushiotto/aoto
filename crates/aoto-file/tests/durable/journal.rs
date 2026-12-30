@@ -226,6 +226,42 @@ proptest! {
     }
 }
 
+/// 鳴らしたクリップを、下書きの前にほかのトラックへ動かし、そのあと消しても、下書きを書いたときの中身が戻る。
+#[test]
+fn a_draft_keeps_a_clip_that_has_moved_to_another_track() {
+    let folder = Folder::new("moved");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    let played = performed(0, 4, 1, None);
+    let moved = Command::ClipMove {
+        track: 1.into(),
+        scene: 2.into(),
+        to_track: 2.into(),
+        to_scene: 1.into(),
+    };
+    let gone = Command::ClipClear {
+        track: 2.into(),
+        scene: 1.into(),
+    };
+    let edit = |command| Entry::Dispatch {
+        command,
+        gesture: None,
+    };
+    record(&mut journal, &mut live, &edit(moved));
+    let at_draft = live.clone();
+    record(&mut journal, &mut live, &draft_of(played.clone()));
+    for last in [None, Some(edit(gone))] {
+        if let Some(last) = last {
+            record(&mut journal, &mut live, &last);
+        }
+        let expected = laid(&live, &draft_of(played.clone()), &at_draft).expect("laid");
+        assert_ne!(expected.project(), live.project());
+        let read = recovery::read(&path).expect("read");
+        assert_eq!(read.session.project(), expected.project());
+    }
+}
+
 /// 演奏の途中のどこで落ちても、演奏は 1 度だけ並ぶ: 下書きのまま終わったところでは最後の下書き、終えたあとは、終えたもの。
 #[test]
 fn wherever_the_journal_ends_a_performance_is_laid_at_most_once() {

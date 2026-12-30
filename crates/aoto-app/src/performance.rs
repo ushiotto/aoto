@@ -126,11 +126,7 @@ impl Performance {
     pub fn keep_copies(&mut self, project: &Project) {
         let missing = self.copies.iter_mut().filter(|(_, own)| own.is_none());
         for (id, copy) in missing {
-            let mut slots = project
-                .tracks
-                .iter()
-                .flat_map(|own| own.clips.iter().flatten());
-            *copy = slots.find(|own| own.id == *id).cloned().map(Box::new);
+            *copy = project.clip_wherever(*id).cloned().map(Box::new);
         }
     }
 

@@ -127,6 +127,36 @@ fn a_clip_that_is_gone_comes_from_its_copy() {
     }
 }
 
+/// 録っているあいだに、ほかのトラックへ動かしたクリップも、鳴ったトラックに、いまの中身で並ぶ。写しは要らない。
+#[test]
+fn a_clip_that_has_moved_to_another_track_is_laid_where_it_was_played() {
+    let mut session = session();
+    let played = clip(&session, 2, 1.0);
+    let moved = [
+        Command::ClipMove {
+            track: 1.into(),
+            scene: 2.into(),
+            to_track: 2.into(),
+            to_scene: 1.into(),
+        },
+        Command::ClipSetLength {
+            track: 2.into(),
+            scene: 1.into(),
+            beats: 3.0,
+        },
+    ];
+    for command in moved {
+        session.dispatch(&command).expect("moved");
+    }
+    let all = performed(&session, vec![stretch(0.0, 8.0, Some(played))]);
+    let done = session.perform(&all, &[]).expect("perform");
+    assert_eq!((done.placed, done.from_copies, done.left_out), (1, 0, 0));
+    assert_eq!(song(&session), [(0.0, 8.0, 1.0, "clip 2")]);
+    let laid = &session.project().tracks[0].song[0].clip;
+    assert_eq!(beats(laid.length_beats), beats(3.0));
+    session.project().validate().expect("valid");
+}
+
 #[test]
 fn a_blip_too_short_for_the_song_leaves_its_room_empty() {
     let mut session = session();
