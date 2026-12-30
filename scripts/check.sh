@@ -126,6 +126,7 @@ run() {
       step "ci"
       ./scripts/check-conflict-marks.sh
       python3 scripts/tests/ci_test.py
+      python3 scripts/tests/nightly_test.py
       ;;
     fmt)
       step "fmt"
