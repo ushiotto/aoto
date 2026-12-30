@@ -13,6 +13,7 @@ const nothing = () => {
   /* 何もしない */
 };
 const assets: AssetActions = {
+  importSeveral: () => Promise.resolve(false),
   importFound: () => Promise.resolve({ at: null }),
   importFile: () => Promise.resolve(false),
   locate: nothing,

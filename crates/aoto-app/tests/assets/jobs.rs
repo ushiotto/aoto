@@ -160,6 +160,8 @@ impl Files for Watched {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Import,
+    /// 2 つを、まとめて取り込む (1 つは、もうある中身)。
+    Several,
     /// 取り込んで、打音の頭で切り分ける。
     Slice,
     Locate,
@@ -173,8 +175,9 @@ pub enum Kind {
     Recover,
 }
 
-const KINDS: [Kind; 11] = [
+const KINDS: [Kind; 12] = [
     Kind::Import,
+    Kind::Several,
     Kind::Slice,
     Kind::Locate,
     Kind::Swap,
@@ -247,6 +250,10 @@ impl Scene {
         let litter = || std::fs::copy(workspace.at("snare.wav"), stored("snare.wav"));
         match kind {
             Kind::Import => import(workspace.at("snare.wav")),
+            Kind::Several => import_several(
+                vec![workspace.at("snare.wav"), workspace.at("kick.wav")],
+                None,
+            ),
             Kind::Slice => {
                 let whole = std::fs::read(workspace.at("snare.wav")).expect("read");
                 std::fs::write(workspace.at("snare.wav"), struck(whole)).expect("write");
@@ -350,6 +357,7 @@ impl Scene {
             .collect();
         let expected: &[&str] = match kind {
             Kind::Import | Kind::Slice => &["kick.wav", "hat.wav", "snare.wav"],
+            Kind::Several => &["kick.wav", "hat.wav", "snare.wav", "kick.wav"],
             Kind::Swap => &["snare.wav", "hat.wav"],
             _ => &["kick.wav", "hat.wav"],
         };
@@ -382,7 +390,12 @@ impl Scene {
                 assert!(track.pads.len() > 1, "{:?}", track.pads);
                 assert!(track.clips.iter().any(Option::is_some));
             }
-            Kind::Import | Kind::Locate | Kind::Swap | Kind::Collect | Kind::Verify => {}
+            Kind::Import
+            | Kind::Several
+            | Kind::Locate
+            | Kind::Swap
+            | Kind::Collect
+            | Kind::Verify => {}
         }
     }
 }

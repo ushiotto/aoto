@@ -1,8 +1,9 @@
-// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れとチェーンの中の部分・スケールの音・ループのつなぎ方を分ける長さ・ワープのもとのテンポの範囲・伸び縮みさせるループの重ね方・波形の絵の点の数の上限・ノートをそろえる格子・ラックとチェーンの数の上限・パッドの数の上限・バウンスの上限・曲の限り・ウェーブテーブルの絵は、ここからだけ読む。
+// Rust から生成されたパラメータの表 (src/bindings/PARAMETERS.ts) の唯一の入口。範囲・単位・既定値・選べる値・デバイスの遅れとチェーンの中の部分・スケールの音・ループのつなぎ方を分ける長さ・ワープのもとのテンポの範囲・伸び縮みさせるループの重ね方・波形の絵の点の数の上限・ノートをそろえる格子・ラックとチェーンの数の上限・パッドの数の上限・まとめて取り込むファイルの数の上限・バウンスの上限・曲の限り・ウェーブテーブルの絵は、ここからだけ読む。
 // 再生成: scripts/gen-types.sh
 export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";
 export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";
 export { CHOICES, CLIP_PARAMETERS, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";
+export { IMPORT_LIMITS } from "./bindings/IMPORT_LIMITS";
 export { OUTLINE_LIMIT } from "./bindings/OUTLINE_LIMIT";
 export { PAD_LIMITS } from "./bindings/PAD_LIMITS";
 export { QUANTIZE_GRIDS } from "./bindings/QUANTIZE_GRIDS";

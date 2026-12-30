@@ -32,11 +32,11 @@ use aoto_ipc::{
     PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
     PunchedRange, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable,
     RecoveredPerformance, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
-    SliceBy, SliceCut, SliceOrder, SliceReport, SlotRef, SongRecorded, SongRecording, SoundCount,
-    SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
-    SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
-    SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake, StoredTakeState,
-    TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    SeveralOrder, SliceBy, SliceCut, SliceOrder, SliceReport, SlotRef, SongRecorded, SongRecording,
+    SoundCount, SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex,
+    SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen,
+    SoundShape, SoundSkip, SoundUse, Spread, StemReport, StemSilence, StemsReport, StoredTake,
+    StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 use wire::WIRE_ROOTS;
@@ -568,6 +568,15 @@ fn asset_answer(full: bool) -> AssetAnswer {
             scene: serde_json::from_value(serde_json::json!(1)).ok(),
             pad: serde_json::from_value(serde_json::json!(1)).ok(),
             slices: Some(1),
+        }),
+        imported_together: full.then(|| {
+            vec![aoto_ipc::Imported {
+                asset,
+                track: None,
+                scene: None,
+                pad: None,
+                slices: None,
+            }]
         }),
         asset_report: full.then(|| {
             Box::new(AssetReport {
@@ -1197,6 +1206,15 @@ fn samples() -> Vec<String> {
             track: aoto_core::Ref::Position(0),
             scene: aoto_core::ClipRef::from(1),
         }),
+        several(None),
+        several(Some(Spread::Slots {
+            track: aoto_core::Ref::Position(0),
+            scene: aoto_core::Ref::Position(0),
+        })),
+        several(Some(Spread::Pads {
+            track: aoto_core::Ref::Position(0),
+            note: 36,
+        })),
         midi_import(None),
         midi_import(Some(10)),
         slice(SliceBy::Hits, false),
@@ -1406,6 +1424,16 @@ fn midi_export(what: MidiWhat) -> Request {
             out: PathBuf::from("a.mid"),
             what,
         },
+    }
+}
+
+fn several(into: Option<Spread>) -> Request {
+    Request::AssetsImport {
+        order: SeveralOrder {
+            files: vec![PathBuf::from("a.wav")],
+            into,
+        },
+        expected: Expected::NOTHING,
     }
 }
 

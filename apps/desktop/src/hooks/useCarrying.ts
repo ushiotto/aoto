@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Action } from "../logic/action";
 import { carryOf, carryWords, landingName, markOf, type Carry, type SlotMark } from "../logic/clipMoves";
-import { arrivalMark, type Arrival } from "../logic/foundDrag";
+import { arrivalLabel, arrivalMark, type Arrival } from "../logic/foundDrag";
 import type { Picked, Slot } from "../logic/picked";
 import type { Project, Scene, Track } from "../types";
 import { useClipDrag, type ClipDragging } from "./useClipDrag";
@@ -14,7 +14,7 @@ export interface Carrying extends Omit<ClipDragging, "drag"> {
   /** スロットに重ねて見せること。 */
   markAt: (track: Track, scene: Scene) => SlotMark | null;
   /** 行き先のスロットに出す文字。 */
-  label: string;
+  labelAt: (scene: Scene) => string;
   /** 読み上げる言葉。運んでいなければ空。 */
   words: string;
 }
@@ -53,7 +53,10 @@ export function useCarrying({ project, arrival, selected, lifted, run, lift }: C
       carry,
       // 一覧から音を運んでいるあいだは、そのことだけを見せる。
       markAt: (track, scene) => (arrival === null ? markOf(carry, track, scene) : arrivalMark(arrival, track, scene)),
-      label: arrival?.label ?? (carry === null ? "" : landingName(carry)),
+      labelAt: (scene) => {
+        if (arrival !== null) return arrivalLabel(arrival, scene);
+        return carry === null ? "" : landingName(carry);
+      },
       words: arrival?.words ?? carryWords(carry),
     }),
     [begin, wasDragged, handlers, carry, arrival],

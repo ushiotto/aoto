@@ -188,6 +188,59 @@
   },
   {
     "request": {
+      "op": "assets_import",
+      "order": {
+        "files": [
+          "/tmp/my kick.wav",
+          "/tmp/-hat.wav"
+        ]
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live assets-import '/tmp/my kick.wav' /tmp/-hat.wav --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "assets_import",
+      "order": {
+        "files": [
+          "/tmp/a.wav",
+          "/tmp/b.wav"
+        ],
+        "into": {
+          "type": "slots",
+          "track": {
+            "id": 90
+          },
+          "scene": {
+            "id": 2
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live assets-import /tmp/a.wav /tmp/b.wav --track id:90 --scene id:2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "assets_import",
+      "order": {
+        "files": [
+          "/tmp/a.wav"
+        ],
+        "into": {
+          "type": "pads",
+          "track": 1,
+          "note": 36
+        }
+      }
+    },
+    "line": "aoto --live assets-import /tmp/a.wav --drums 1 --note 36"
+  },
+  {
+    "request": {
       "op": "asset_import",
       "path": "/tmp/my kick.wav",
       "expected_document": "9f3c2a1b00e4d571.2",

@@ -4,6 +4,13 @@ import type { Request } from "../types";
 const SEEN = { expected_document: "9f3c2a1b00e4d571.2", expected_revision: 12 };
 
 export const IMPORTS: Request[] = [
+  { op: "assets_import", order: { files: ["/tmp/my kick.wav", "/tmp/-hat.wav"] }, ...SEEN },
+  {
+    op: "assets_import",
+    order: { files: ["/tmp/a.wav", "/tmp/b.wav"], into: { type: "slots", track: { id: 90 }, scene: { id: 2 } } },
+    ...SEEN,
+  },
+  { op: "assets_import", order: { files: ["/tmp/a.wav"], into: { type: "pads", track: 1, note: 36 } } },
   { op: "asset_import", path: "/tmp/my kick.wav", ...SEEN },
   { op: "asset_import", path: "/tmp/-loop.wav", into: { type: "slot", track: { id: 90 }, scene: { id: 2 } }, ...SEEN },
   { op: "asset_import", path: "/tmp/kick.wav", into: { type: "sampler", track: { id: 7 } }, ...SEEN },

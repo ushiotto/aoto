@@ -63,9 +63,12 @@ export const PADS_FULL = `ここには足せません: パッドは 1 つのト�
 /** マス目に重ねて見せること: 運んでいる音が、どのマスの上にいて、入れられるか。 */
 export interface PadLanding {
   place: PadPlace;
+  /** いくつもの音なら、入るノート。 */
+  notes?: readonly number[];
   isRefused: boolean;
 }
 export const landingOn = (landing: PadLanding | null, track: TrackId, note: number): "landing" | "refused" | null => {
-  if (landing?.place.track !== track || landing.place.note !== note) return null;
+  if (landing?.place.track !== track) return null;
+  if (!(landing.notes ?? [landing.place.note]).includes(note)) return null;
   return landing.isRefused ? "refused" : "landing";
 };

@@ -137,7 +137,7 @@ impl App {
         };
         if !self.reads.has_thread() {
             self.jobs.named(id);
-            return Ok(Begun::Done(looked(read.run().outcome?)));
+            return Ok(Begun::Done(Box::new(looked(read.run().outcome?))));
         }
         self.reads.end_all(&mut self.jobs, Error::ReadReplaced);
         self.reads.push(Asked {
