@@ -118,6 +118,7 @@ mod fm;
 mod guide;
 pub(crate) mod kernel;
 mod map;
+mod moving;
 mod pool;
 mod reel;
 mod sampler;
@@ -125,6 +126,7 @@ mod source;
 mod stretch;
 
 pub(crate) use map::Lender;
+pub(crate) use moving::{Dials, Moves, Moving, Trails};
 pub use pool::Pool;
 pub(crate) use pool::{choke, PLAYED};
 pub use reel::{clip_lap, clip_slopes, Lapped};

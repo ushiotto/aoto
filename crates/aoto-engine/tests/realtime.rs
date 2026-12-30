@@ -1139,7 +1139,7 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
         aoto_core::Instrument::Hat,
     ))
     .expect("hat");
-    // FM の音源と、つまみを回した計画 (鳴っている音が、新しい深さへ動く)。
+    // FM の音源と、つまみを回し、LFO で揺らした計画 (鳴っている音が、新しい深さへ動く)。
     let mut fm = s.clone();
     fm.dispatch(&Command::tune(
         1,
@@ -1151,6 +1151,23 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
     turned
         .dispatch(&Command::tune(1, ParamId::FmIndex, 40.0))
         .expect("index");
+    turned
+        .dispatch(&Command::LfoAdd {
+            track: 1.into(),
+            shape: aoto_core::LfoShape::Square,
+            rate: "9hz".parse().unwrap(),
+        })
+        .expect("lfo");
+    for own in ["fm_index", "fm_ratio", "fm_fine"] {
+        turned
+            .dispatch(&Command::LfoSetDepth {
+                track: 1.into(),
+                lfo: 1.into(),
+                target: format!("device_param/1/{own}").parse().unwrap(),
+                depth: 0.3,
+            })
+            .expect("depth");
+    }
 
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
