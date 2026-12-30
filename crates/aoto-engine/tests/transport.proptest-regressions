@@ -7,3 +7,5 @@
 cc 67bf2995430648867e0fe7e9bdff128fb92bb95f719c794198cd277c57c3659e # shrinks to rounds = [(None, [Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 6240), (Some(-1), [Some(TransportStop), Some(TransportStop), Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 2)]
 cc e8d0a987a4c552bd7d8b51a0cf95a8369e650a155a46b0d8e33b8c15ad7cd8ec # shrinks to: launch, silence, then volume -1 dB, seek, ClipClear of an empty clip and its Undo (which took back the volume)
 cc 413a9e88bb23d93e821bf614a1deb4c548994f84d8f24923e885ab07e3b66dfd # shrinks to rounds = [(None, [Some(SceneLaunch { scene: Position(1) })], 1), (None, [Some(TransportStop)], 1), (None, [Some(TrackStop { track: Position(1) }), Some(ClipLaunch { track: Position(1), scene: Scene(Position(1)) })], 1)]
+cc 1eaa218522bc048cba6a1c938c6d2315cc9522b53c1c7e5ee2d6ef3b80ed5dfc
+cc e220eec1cd8ef58c3b4774432dda8ff0a4243b1e4d8740a3f8a37d5d612b37d8
