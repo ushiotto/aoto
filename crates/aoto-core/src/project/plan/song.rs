@@ -1,0 +1,107 @@
+//! 曲に置いたクリップの編集。
+
+use crate::command::family::{SeveralPlacements, Song};
+use crate::command::CommandError;
+use crate::history::Change;
+use crate::ids::IdAllocator;
+use crate::placements::Shift;
+use crate::project::Project;
+use crate::time::Beats;
+
+impl Project {
+    pub(super) fn plan_several_placements(
+        &self,
+        command: SeveralPlacements<'_>,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        match command {
+            SeveralPlacements::PlacementsMove {
+                placements,
+                beats,
+                tracks,
+            } => {
+                let (beats, tracks) = (*beats, *tracks);
+                self.placements_moved(placements, Shift { beats, tracks }, ids)
+            }
+            SeveralPlacements::PlacementsCopy {
+                placements,
+                beats,
+                tracks,
+            } => {
+                let (beats, tracks) = (*beats, *tracks);
+                self.placements_copied(placements, Shift { beats, tracks }, ids)
+            }
+            SeveralPlacements::PlacementsRemove { placements } => {
+                self.placements_removed(placements)
+            }
+        }
+    }
+
+    pub(super) fn plan_song(
+        &self,
+        command: Song<'_>,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        match command {
+            Song::ArrangeAdd {
+                track,
+                scene,
+                start,
+                length,
+            } => {
+                let (own, clip) = self.slot_clip(*track, *scene)?;
+                let length = length.map(beats_in_the_song).transpose()?;
+                Self::arrange_add(own, clip, (self.beats_of(*start)?, length), ids)
+            }
+            Song::ArrangeRemove { track, placement } => self.arrange_remove(*track, *placement),
+            Song::ArrangeMove {
+                track,
+                placement,
+                start,
+                to_track,
+            } => self.arrange_move((*track, *placement), self.beats_of(*start)?, *to_track, ids),
+            Song::ArrangeTrim {
+                track,
+                placement,
+                start,
+                end,
+            } => {
+                let span = (self.beats_of(*start)?, self.beats_of(*end)?);
+                self.arrange_trim((*track, *placement), span, ids)
+            }
+            Song::ArrangeSplit {
+                track,
+                placement,
+                at,
+            } => self.arrange_split((*track, *placement), self.beats_of(*at)?, ids),
+            Song::ArrangeDuplicate {
+                track,
+                placement,
+                at,
+            } => {
+                let at = at.map(|at| self.beats_of(at)).transpose()?;
+                self.arrange_duplicate((*track, *placement), at, ids)
+            }
+            Song::ArrangeOffset {
+                track,
+                placement,
+                beats,
+            } => self.arrange_offset(*track, *placement, beats_in_the_song(*beats)?, ids),
+            Song::ArrangeScene {
+                scene,
+                start,
+                length,
+                rests,
+            } => {
+                let scene = self.scene_index(*scene)?;
+                let length = length.map(beats_in_the_song).transpose()?;
+                self.arrange_scene(scene, (self.beats_of(*start)?, length), *rests, ids)
+            }
+        }
+    }
+}
+
+/// 曲の長さと `offset` に書かれた拍を、時計の tick に直す。
+fn beats_in_the_song(beats: f64) -> Result<Beats, CommandError> {
+    Beats::from_f64(beats).map_err(|error| CommandError::InvalidValue(error.to_string()))
+}
