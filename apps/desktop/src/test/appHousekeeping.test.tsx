@@ -84,11 +84,22 @@ test("what would be deleted for good is asked about first, and Escape only takes
   expect(ask()?.textContent).toContain("1 ファイル、2.0 KiB は、いっしょに消える。これは戻せない");
   await user.keyboard("{Escape}");
   expect(ask()).toBeNull();
-  expect(dialog()).toBeDefined();
+  expect(dialog().getByText("音声ファイル").parentElement?.contains(document.activeElement)).toBe(true);
   expect(requests()).toHaveLength(before);
   await user.click(press("隔離する"));
   await user.click(press("隔離して、消す"));
   expect(lastRequest()).toMatchObject({ op: "asset_purge" });
+});
+
+test("the question is about the files it named: looking again ends it", async () => {
+  const user = await look({ ...UNUSED, quarantine: [LONG_AGO] });
+  await user.click(press("隔離する"));
+  answering({ asset_report: { ...UNUSED, quarantine: [LONG_AGO, batch("2020-01-02T00:00:00Z", "older")] } });
+  await user.click(press("使われていないファイルを調べる"));
+  await settled();
+  expect(ask()).toBeNull();
+  await user.click(press("隔離する"));
+  expect(ask()?.textContent).toContain("2 ファイル、4.0 KiB");
 });
 
 test("nothing to put away, nothing to press", async () => {

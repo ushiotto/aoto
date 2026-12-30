@@ -1,5 +1,5 @@
-import { useState } from "react";
 import type { AssetActions } from "../hooks/useAssets";
+import { useBound } from "../hooks/useBound";
 import { useOpenedAt } from "../hooks/useOpenedAt";
 import { PURGE, UNUSED } from "../logic/assets";
 import {
@@ -44,11 +44,12 @@ export function TidyAssets({ view, tidied, assets }: Props) {
 
 function Findings({ view, report, assets }: Pick<Props, "view" | "assets"> & { report: AssetReport }) {
   const now = useOpenedAt();
-  const [asking, setAsking] = useState(false);
+  // 尋ねるのは、いま見えている答えについて。調べ直したら、問いも終わる。
+  const [asking, setAsking] = useBound<AssetReport>((about) => (about === report ? about : null));
   const unused = unusedIn(report);
   const due = dueFiles(report, now);
   const purge = () => {
-    setAsking(false);
+    setAsking(null);
     assets.tidy(view, PURGE);
   };
   return (
@@ -61,22 +62,14 @@ function Findings({ view, report, assets }: Pick<Props, "view" | "assets"> & { r
       ) : (
         <FileNames summary={`使われていない ${amountText(unused)}`} files={unused.map(({ file }) => file)} />
       )}
-      {asking ? (
-        <PurgeConfirm
-          due={due}
-          confirm={purge}
-          cancel={() => {
-            setAsking(false);
-          }}
-        />
-      ) : (
+      {asking === null ? (
         <div className="tidy-row">
           <OpButton
             operation="asset_purge"
             disabled={unused.length === 0 && due.length === 0}
             title="いま使われていないと確かめ直したものだけを、隔離のフォルダに移す"
             onClick={() => {
-              if (due.length > 0) setAsking(true);
+              if (due.length > 0) setAsking(report);
               else purge();
             }}
           >
@@ -84,6 +77,14 @@ function Findings({ view, report, assets }: Pick<Props, "view" | "assets"> & { r
           </OpButton>
           <span className="dim">{KEPT_DAYS} 日のあいだは、消さずに取っておき、ここから戻せる</span>
         </div>
+      ) : (
+        <PurgeConfirm
+          due={due}
+          confirm={purge}
+          cancel={() => {
+            setAsking(null);
+          }}
+        />
       )}
       {report.left.length > 0 && (
         <FileNames
