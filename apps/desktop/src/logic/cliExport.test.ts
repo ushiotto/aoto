@@ -45,6 +45,9 @@ describe("exportWords", () => {
     expect(words({ what, format: "i24", stems: true, normalize: -1.5, dither: true })).toBe(
       "--bars=1 --sample-rate=48000 --format=i24 --stems --normalize=-1.5 --dither",
     );
+    expect(words({ what, lufs: -14, true_peak: -1 })).toBe(
+      "--bars=1 --sample-rate=48000 --format=f32 --lufs=-14 --true-peak=-1",
+    );
     expect(words({ what, normalize: 0, dither: false })).toBe(
       "--bars=1 --sample-rate=48000 --format=f32 --normalize=0",
     );

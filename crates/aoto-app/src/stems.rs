@@ -104,6 +104,7 @@ pub(crate) fn write(
     Ok(Rendered {
         mix: measured.next().unwrap_or_else(|| Measured::nothing(rate)),
         gain_db: gain.map(level::Gain::db),
+        short_lu: gain.and_then(level::Gain::short_lu),
         stems: measured.collect(),
     })
 }
