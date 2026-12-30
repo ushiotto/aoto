@@ -26,10 +26,11 @@ const YOUNG = batch("young", "2026-12-29T00:00:00Z");
 const DUE = batch("due", "2026-11-30T00:00:00Z");
 const NEARLY = batch("nearly", "2026-11-30T00:00:01Z");
 const BROKEN = batch("broken", "", { problem: "no manifest" });
+const BROKEN_AND_OLD = batch("broken", DUE.at, { problem: "no manifest" });
 const UNUSED: Request = { op: "asset_unused" };
 
 test("only what has been put away for the whole term is due, and never what cannot be read", () => {
-  const report = { ...REPORT, quarantine: [YOUNG, DUE, NEARLY, BROKEN] };
+  const report = { ...REPORT, quarantine: [YOUNG, DUE, NEARLY, BROKEN, BROKEN_AND_OLD] };
   expect(dueFiles(report, NOW)).toEqual(DUE.files);
 });
 
