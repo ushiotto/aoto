@@ -65,7 +65,7 @@ impl Rig {
         let on_app = cli(&["--live"], &arguments);
 
         // CLI が読むと、元の依頼に戻る。
-        let read = crate::request(&on_app, std::io::empty()).and_then(absolute_paths);
+        let read = crate::args::request(&on_app, std::io::empty()).and_then(absolute_paths);
         prop_assert_eq!(
             &read.expect("request"),
             &on_live,

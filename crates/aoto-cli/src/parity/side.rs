@@ -125,13 +125,24 @@ impl Side {
     }
 
     /// 依頼の中の場所 (名前) を、この側のフォルダの中の場所にする。
-    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     pub(crate) fn resolve(&self, request: &Request) -> Request {
         match request {
-            Request::Open { path, expected } => Request::Open {
-                path: self.dir.join(path),
-                expected: *expected,
-            },
+            Request::Open { .. }
+            | Request::SoundFolderAdd { .. }
+            | Request::SoundPlay { .. }
+            | Request::AssetLocate { .. }
+            | Request::MidiRead { .. } => {
+                let mut own = request.clone();
+                if let Request::Open { path, .. }
+                | Request::SoundFolderAdd { path, .. }
+                | Request::SoundPlay { path, .. }
+                | Request::AssetLocate { path, .. }
+                | Request::MidiRead { path } = &mut own
+                {
+                    *path = self.dir.join(&*path);
+                }
+                own
+            }
             Request::Save {
                 path,
                 overwrite,
@@ -150,10 +161,6 @@ impl Side {
                 path: self.dir.join(path),
                 into: into.clone(),
                 seen: seen.as_ref().map(|seen| self.sound_seen(path, seen)),
-                expected: *expected,
-            },
-            Request::SoundFolderAdd { path, expected } => Request::SoundFolderAdd {
-                path: self.dir.join(path),
                 expected: *expected,
             },
             // 外すのは、並んでいる場所 (リンクをたどり終えたもの)。
@@ -180,11 +187,6 @@ impl Side {
                     ..order.clone()
                 },
             },
-            Request::SoundPlay { path, seen, over } => Request::SoundPlay {
-                path: self.dir.join(path),
-                seen: seen.clone(),
-                over: *over,
-            },
             // どの側にも、まだ何もない場所。
             Request::LibrarySet { folder, expected } => Request::LibrarySet {
                 folder: folder
@@ -195,20 +197,6 @@ impl Side {
             Request::AssetCollect { folder, expected } => Request::AssetCollect {
                 folder: self.dir.join(folder),
                 expected: *expected,
-            },
-            Request::AssetLocate {
-                asset,
-                path,
-                replace,
-                expected,
-            } => Request::AssetLocate {
-                asset: *asset,
-                path: self.dir.join(path),
-                replace: *replace,
-                expected: *expected,
-            },
-            Request::MidiRead { path } => Request::MidiRead {
-                path: self.dir.join(path),
             },
             Request::MidiExport { order } => Request::MidiExport {
                 order: MidiExportOrder {

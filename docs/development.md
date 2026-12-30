@@ -388,7 +388,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 書き出しに使うメモリは、10 秒でも 15 分でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
 | 範囲の書き出しは、全部を書き出して切り出したものと 1 ビットも違わない。余韻を足すときの終わりは、アプリの `track-stop-now` と 1 ビットも違わず、鳴り終わったと言ったあとはちょうど 0 | `aoto-harness/tests/export_extent.rs` | 3 |
 | いちばん長い音の道 (22 段) は、段の数 × 余韻の上限で必ず鳴り終わる | `aoto-engine/tests/tails.rs` の `the_longest_path_ends_after_every_stage_has_had_its_limit` | 3 |
-| 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
+| 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/tests/render_song.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | MIDI ファイルの取り込み: どのノートも書いてある拍に、断ったら何も変わらない、どんなバイト列でも落ちない、仕事のあいだに埋まったスロット | `aoto-app/tests/midi_files.rs` | 2、3 |
 | MIDI ファイルの書き出し: 契約のとおりに 1 つずつ見たものと同じ並び、分けても同じ、読み込むと同じノート、断る・やめると前のファイルのまま | `aoto-app/src/midi_export/tests.rs`、`aoto-app/tests/midi_export.rs` | 2、3 |
@@ -552,7 +552,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 3. **性質テスト** — `crates/aoto-ipc/src/strategies.rs` の `any_request` に、通るものと通らないものの両方を作る行を足す
    (足さないと `the_strategies_generate_every_request_in_every_class` が落ちる)。
    `crates/aoto-app/tests/execute.rs` の性質テストの `match` に、成功したときに変わってよいものを書く (書かないとコンパイルが通らない)。
-4. **CLI** — `crates/aoto-cli/src/main.rs` の `Action` にサブコマンドを足し、`request` で依頼にする。
+4. **CLI** — `crates/aoto-cli/src/args/` の合う組 (`FileAction` など) に variant を足し、すぐ下の `request` で依頼にする。
    `crates/aoto-cli/src/parity/examples/` の合う章に、その依頼が通る行を足す (足さないと `every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk` が落ちる)。
    `crates/aoto-cli/src/parity/words.rs` の表に、その書き方を足す (足さないとコンパイルが通らない)。
 5. **型** — `scripts/gen-types.sh`。

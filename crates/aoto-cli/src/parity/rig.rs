@@ -3,7 +3,7 @@
 use super::*;
 
 pub(crate) const FIX: &str =
-    "状態を変える経路は aoto_app::App::execute だけです。CLI (crates/aoto-cli/src/main.rs) は \
+    "状態を変える経路は aoto_app::App::execute だけです。CLI (crates/aoto-cli/src/run.rs) は \
     依頼を作って aoto_app::execute_on_file か起動中のアプリに渡すだけにし、ここで見つかった違いは \
     crates/aoto-app か、CLI の書き方 (parity/words.rs) を直してください。";
 

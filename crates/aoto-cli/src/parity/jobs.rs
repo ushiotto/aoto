@@ -17,7 +17,7 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     let run = move |arguments: &[&str]| {
         run_with(&cli(&["--live"], &words(arguments)), &socket)
             .map(|output| serde_json::from_str::<serde_json::Value>(&output).expect("json"))
-            .map_err(|error| super::failure_report(&error).1)
+            .map_err(|error| crate::report::failure_report(&error).1)
     };
     let import = ["asset-import", &*sound.to_string_lossy()].map(str::to_owned);
     let start = || {
@@ -36,16 +36,25 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     let now = run(&["job-status", &job]).expect("status");
     assert_eq!(now["job"]["kind"], "import");
     assert_eq!(now["job"]["state"], "running");
-    assert_eq!(run(&["asset-verify"]), Err(super::EXIT_JOB_RUNNING));
+    assert_eq!(run(&["asset-verify"]), Err(crate::report::EXIT_JOB_RUNNING));
     run(&["track-add", "T"]).expect("an edit during the job");
     let other = some_job().to_string();
-    assert_eq!(run(&["job-cancel", &other]), Err(super::EXIT_FAILED));
+    assert_eq!(
+        run(&["job-cancel", &other]),
+        Err(crate::report::EXIT_FAILED)
+    );
     let now = run(&["job-cancel"]).expect("cancel");
     assert_eq!(now["job"]["state"], "cancelling");
     assert!(!waiting.is_finished(), "終わる前に答えが返りました");
     let _ = live.app().execute(work.run());
-    assert_eq!(waiting.join().expect("join"), Err(super::EXIT_CANCELLED));
-    assert_eq!(run(&["job-status", &job]), Err(super::EXIT_CANCELLED));
+    assert_eq!(
+        waiting.join().expect("join"),
+        Err(crate::report::EXIT_CANCELLED)
+    );
+    assert_eq!(
+        run(&["job-status", &job]),
+        Err(crate::report::EXIT_CANCELLED)
+    );
     let shown = run(&["show"]).expect("show");
     assert!(shown["job"].is_null(), "{shown}");
     assert!(shown["assets"].is_null(), "{shown}");
@@ -77,7 +86,7 @@ fn the_line_a_started_job_leaves_on_the_terminal_reads_its_result_later() {
         seen: None,
         expected: Expected::NOTHING,
     };
-    let answer = super::run_live(&live.socket, &import, &mut |progress| {
+    let answer = crate::live::run_live(&live.socket, &import, &mut |progress| {
         written.push_str(&progress.text());
     })
     .expect("import");
@@ -137,8 +146,8 @@ fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
         seen: page.sounds[0].seen.clone(),
     };
     let after = |newer: usize| {
-        let ended = super::run_live(&live.socket, &outline, &mut |progress| {
-            if matches!(progress, crate::Progress::Begun(_)) {
+        let ended = crate::live::run_live(&live.socket, &outline, &mut |progress| {
+            if matches!(progress, crate::live::Progress::Begun(_)) {
                 for _ in 0..newer {
                     live.app().execute(&outline).expect("a newer one");
                 }
@@ -148,7 +157,10 @@ fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
         let report: serde_json::Value = serde_json::from_str(&text).expect("json");
         (report["kind"].as_str().expect("a kind").to_owned(), code)
     };
-    assert_eq!(after(16), ("replaced".to_owned(), super::EXIT_FAILED));
+    assert_eq!(
+        after(16),
+        ("replaced".to_owned(), crate::report::EXIT_FAILED)
+    );
     assert_eq!(after(17), ("outcome_unknown".to_owned(), 3));
 
     let mut command = Cli::command();
@@ -180,11 +192,14 @@ fn the_outline_of_a_loaded_sound_is_printed() {
     let run = |arguments: &[&str]| {
         run_with(&cli(&["--live"], &words(arguments)), &live.socket)
             .map(|output| serde_json::from_str::<serde_json::Value>(&output).expect("json"))
-            .map_err(|error| super::failure_report(&error).1)
+            .map_err(|error| crate::report::failure_report(&error).1)
     };
     run(&["asset-import", &sound.to_string_lossy()]).expect("import");
     run(&["track-add", "T"]).expect("track");
-    assert_eq!(run(&["sample-outline", "1"]), Err(super::EXIT_FAILED));
+    assert_eq!(
+        run(&["sample-outline", "1"]),
+        Err(crate::report::EXIT_FAILED)
+    );
     run(&["track-set-sample", "1", "1"]).expect("choose");
     let load = loads.try_recv().expect("a load");
     live.app().execute(load.run()).expect("loaded");

@@ -1,0 +1,240 @@
+//! 起動中のアプリに頼んだあと。
+
+use super::*;
+
+/// 受け付けられたのに開けなかった設定は、成功として返さない: 終了コードは 1 で、種類と、いまの音声の状態が付く。
+#[test]
+fn a_reverted_audio_setting_is_reported_as_a_failure_with_its_kind_and_the_status() {
+    let report: aoto_ipc::AudioReport = serde_json::from_value(serde_json::json!({
+        "outcome": "reverted",
+        "status": {
+            "serial": 2, "state": "running",
+            "settings": { "device": "default", "sample_rate": "default", "buffer": "default" },
+            "stream": null, "xruns": 0, "retry": null,
+            "events": [{ "serial": 2, "kind": "reverted" }], "warnings": [],
+            "monitoring": { "state": "off", "latency_ms": null, "underruns": 0, "overruns": 0, "turn": 0 },
+            "preview": { "settings": { "level_db": -12, "on_choosing": false }, "sound": null }
+        }
+    }))
+    .expect("a report");
+    let (line, code) = failure_report(&CliError::AudioReverted(Box::new(report)));
+    assert_eq!(code, EXIT_FAILED);
+    let line: serde_json::Value = serde_json::from_str(&line).expect("json");
+    assert_eq!(line["kind"], "audio_reverted");
+    assert_eq!(line["audio"]["outcome"], "reverted");
+    assert_eq!(line["audio"]["status"]["events"][0]["kind"], "reverted");
+    assert!(line["error"]
+        .as_str()
+        .expect("text")
+        .contains("NOT changed"));
+}
+
+/// `project` を開いたアプリの答え (何も鳴っていない)。
+fn opened(project: &Path) -> Answer {
+    Answer {
+        playhead: aoto_ipc::Playhead::AT_START,
+        reductions: Vec::new(),
+        aftermath: aoto_core::Aftermath::default(),
+        view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
+        path: Some(project.to_owned()),
+        dirty: false,
+        document: DocumentId::named(b"mock"),
+        sequence: 0,
+        recovery: Vec::new(),
+        recovery_bytes: 0,
+        protection: aoto_ipc::Protection::Protected,
+        recovered: None,
+        audio: None,
+        job: None,
+        started: None,
+        files: Box::default(),
+    }
+}
+
+/// 録音の答えを、録音の進みの順に返すアプリ。
+fn follow(
+    states: &[Option<RecordState>],
+    until: Until,
+    last: Option<&serde_json::Value>,
+) -> Followed {
+    let project = temp("follow-take");
+    let mut answers: std::collections::VecDeque<Answer> = states
+        .iter()
+        .map(|state| {
+            let mut answer = opened(&project);
+            answer.files.recording = state.map(|state| {
+                serde_json::from_value(serde_json::json!({
+                    "take": "00000000000000a1.0", "state": state, "document": "00000000000000a1.0",
+                    "track": 1, "scene": 1, "sample_rate": 48_000, "channels": 1, "frames": 0,
+                }))
+                .expect("a recording")
+            });
+            if state.is_none() {
+                let last = last.cloned().map(serde_json::from_value);
+                answer.files.take = last.map(|last| Box::new(last.expect("a result")));
+            }
+            answer
+        })
+        .collect();
+    let first = answers.pop_front().expect("an answer");
+    let answers = std::cell::RefCell::new(answers);
+    let ask = |request: &Request| {
+        assert!(
+            matches!(request, Request::TakeStatus { take } if take == "00000000000000a1.0"),
+            "結果は、名前で尋ねる: {request:?}"
+        );
+        answers.borrow_mut().pop_front().ok_or_else(|| {
+            let source = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+            CliError::AppUnreachable {
+                path: PathBuf::from("/gone"),
+                elsewhere: Vec::new(),
+                source: source.into(),
+            }
+        })
+    };
+    let mut lines = Vec::new();
+    let mut progress = |now: Progress| lines.push(now.text());
+    let answer = follow_take(&ask, first, &mut progress, until);
+    let left = answers.borrow().len();
+    Followed {
+        answer,
+        lines,
+        left,
+    }
+}
+
+struct Followed {
+    answer: Result<Answer, CliError>,
+    lines: Vec<String>,
+    /// 尋ねずに残った答えの数。
+    left: usize,
+}
+
+/// `record-start` は、入力が届き始めるまで。`record-stop` は、行き先が決まるまで。
+#[test]
+fn a_recording_is_followed_until_it_can_start_or_has_ended() {
+    use RecordState::{Finishing, Opening, Publishing, Waiting};
+    let result = |frames: u64, refusal: bool| {
+        let mut result = serde_json::json!({
+            "take": "00000000000000a1.0", "fate": { "state": "nothing" }, "frames": frames,
+            "sample_rate": 48_000, "summary": null, "gaps": [],
+        });
+        if refusal {
+            result["refusal"] = serde_json::json!({ "reason": "input_lost", "message": "gone" });
+        }
+        result
+    };
+    let begins = [Some(Opening), Some(Opening), Some(Waiting), None];
+    let started = follow(&begins, Until::Begun, None);
+    let recording = started.answer.expect("started").files.recording;
+    assert_eq!(recording.expect("recording").state, Waiting);
+    assert_eq!((started.lines.len(), started.left), (3, 1));
+    assert_eq!(started.lines[2], Progress::Over.text());
+
+    // 終わりかけは、始まったことにならない: 結果まで待って、断りを伝える。
+    let refused = [Some(Opening), Some(Finishing), None];
+    let refused = follow(&refused, Until::Begun, Some(&result(0, true)));
+    assert!(matches!(
+        refused.answer,
+        Err(CliError::App(Failure::Audio { .. }))
+    ));
+    assert_eq!(refused.left, 0);
+    // 始まる前に、ほかの人が終えた。
+    let stopped = follow(
+        &[Some(Opening), None],
+        Until::Begun,
+        Some(&result(0, false)),
+    );
+    assert!(matches!(
+        stopped.answer,
+        Err(CliError::App(Failure::Cancelled { .. }))
+    ));
+
+    let states = [Some(Finishing), Some(Publishing), None];
+    let settled = |last: &serde_json::Value| follow(&states, Until::Settled, Some(last)).answer;
+    let answer = settled(&result(480, true)).expect("音があれば、断りがあっても結果");
+    assert_eq!(answer.files.take.expect("a result").frames, 480);
+    // 何も録れずに断られたら、失敗。
+    assert!(matches!(
+        settled(&result(0, true)),
+        Err(CliError::App(Failure::Audio { .. }))
+    ));
+    assert!(settled(&result(0, false)).is_ok());
+}
+
+/// 演奏を曲に並べられなかった `song-record-stop` は、成功に見えない。
+#[test]
+fn a_performance_that_could_not_be_laid_is_a_failure() {
+    let mut answer = opened(&temp("not-laid"));
+    let mut result = serde_json::json!({
+        "turn": 1, "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
+        "placed": 0, "from_copies": 0, "left_out": 0, "knobs": 0, "changed": false, "revision": 0,
+    });
+    let mut with = |result: &serde_json::Value| {
+        answer.files.song_recorded =
+            Some(serde_json::from_value(result.clone()).expect("a result"));
+        laid(answer.clone())
+    };
+    assert!(with(&result).is_ok());
+    result["problem"] = "the song is full".into();
+    let error = with(&result).expect_err("not laid");
+    let (line, code) = failure_report(&error);
+    assert_eq!(code, EXIT_FAILED);
+    let line: serde_json::Value = serde_json::from_str(&line).expect("json");
+    assert_eq!(line["kind"], "not_laid");
+    assert!(line["error"].to_string().contains("the song is full"));
+}
+
+/// 結果を聞けなかったら、「分からない」(終了コード 3) と、どの録音かを言う。別の録音の結果で済ませない。
+#[test]
+fn a_recording_whose_end_was_not_heard_is_unknown_and_named() {
+    let unknown = |answer: Result<Answer, CliError>| {
+        let error = answer.expect_err("分からないはず");
+        let (line, code) = failure_report(&error);
+        assert_eq!(code, EXIT_OUTCOME_UNKNOWN, "{line}");
+        assert!(line.contains("00000000000000a1.0"), "{line}");
+        assert!(line.contains("take-list"), "{line}");
+    };
+    let states = [Some(RecordState::Finishing), Some(RecordState::Publishing)];
+    unknown(follow(&states, Until::Settled, None).answer);
+
+    // アプリは動いているが、もう忘れている。最初の答えにあるのは、別の録音の結果。
+    let mut first = opened(&temp("forgotten-take"));
+    first.files.recording = Some(
+        serde_json::from_value(serde_json::json!({
+            "take": "00000000000000a1.0", "state": "finishing", "document": "00000000000000a1.0",
+            "track": 1, "scene": 1, "sample_rate": 48_000, "channels": 1, "frames": 0,
+        }))
+        .expect("a recording"),
+    );
+    let other = serde_json::json!({
+        "take": "00000000000000b2.0", "fate": { "state": "nothing" }, "frames": 0,
+        "sample_rate": 48_000, "summary": null, "gaps": [],
+    });
+    first.files.take = Some(serde_json::from_value(other).expect("a result"));
+    let ask = |_: &Request| {
+        Err(CliError::App(Failure::NoSuchTake {
+            message: String::new(),
+        }))
+    };
+    unknown(follow_take(&ask, first, &mut |_| (), Until::Settled));
+}
+
+#[test]
+fn an_app_that_cannot_be_found_may_be_another_version() {
+    let socket = temp("no-app").with_extension("sock");
+    let _ = std::fs::remove_file(&socket);
+    let error = run_with(&live(&["track-add", "Bass"]), &socket)
+        .expect_err("no app")
+        .to_string();
+    for part in [
+        "A different version of the app may be running",
+        &format!(
+            "IPC protocol {}",
+            aoto_ipc::protocol_name(aoto_ipc::PROTOCOL_VERSION)
+        ),
+        &*socket.to_string_lossy(),
+    ] {
+        assert!(error.contains(part), "{error:?} lacks {part:?}");
+    }
+}

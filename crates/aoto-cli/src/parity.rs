@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::tests::run_with;
+use crate::tests::run_with;
 use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipId, ClipParam, ClipRef, CommandClass, DeviceKind,
@@ -31,10 +31,24 @@ use aoto_ipc::strategies::{
     aim, any_request, ANOTHER_DOCUMENT, AUDIO_DEVICES, CURRENT_DOCUMENT, JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{AudioSettings, HandMove, PreviewChange, RequestClass};
-use clap::{CommandFactory, ValueEnum};
+use clap::{CommandFactory, Parser, ValueEnum};
 use proptest::prelude::*;
 
-use super::*;
+use crate::error::CliError;
+use crate::report::failure_report;
+use crate::run::{absolute_paths, run_in, Answered, Homes};
+use crate::Cli;
+use aoto_app::{LibraryHome, SoundHome};
+use aoto_core::{Command, MapTargetRef, Revision, TrackRef};
+use aoto_ipc::{
+    AudioChange, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId, Expected,
+    ExportFormat, ExportOrder, ExportTail, ExportWhat, FileIdentity, HandGrip, ImportTarget,
+    MidiExportOrder, MidiInputs, MidiOrder, MidiWhat, OutlinePart, PresetSeen, RateChoice, Request,
+    Response, SeveralOrder, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery,
+    SoundSeen, Spread,
+};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 mod examples;
 mod jobs;

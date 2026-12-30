@@ -141,7 +141,7 @@ pub(crate) fn recording_app(
     workspace: &Workspace,
     studio: Studio,
 ) -> (LiveApp, std::sync::MutexGuard<'static, ()>) {
-    let alone = super::tests::without_children();
+    let alone = crate::tests::without_children();
     let recovery = workspace.dir.join("recovery");
     let app = App::with_sound_and_recovery(Session::default(), studio, Ok(&recovery));
     let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
