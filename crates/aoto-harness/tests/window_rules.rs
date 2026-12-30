@@ -8,6 +8,7 @@
 //! - `trackMoves.ts` — トラックを動かしたあとの並びと、複製の入るところ (`logic/trackDrag.ts`)。
 //! - `assetUses.ts` — 音声ファイルを使っているトラック (`logic/assetUse.ts`)。
 //! - `padChains.ts` — パッドの音の入るチェーンと、名指しできるチェーン (`logic/padExits.ts`)。
+//! - `cutClips.ts` — 音より短いオーディオクリップ (`logic/clipWave.ts`)。
 //! - `positions.ts` — 曲の位置の読み書き (`logic/transport.ts`)。
 //! - `sendLevels.ts` — センドの量の範囲 (`logic/chain.ts`、`logic/routing.ts`)。
 //!
@@ -19,6 +20,8 @@
 mod assets;
 #[path = "window_rules/clips.rs"]
 mod clips;
+#[path = "window_rules/cuts.rs"]
+mod cuts;
 #[path = "window_rules/exits.rs"]
 mod exits;
 #[path = "window_rules/positions.rs"]
@@ -133,6 +136,7 @@ fn the_window_reads_the_answers_of_the_model() {
         racks::table(),
         tracks::table(),
         assets::table(),
+        cuts::table(),
         exits::table(),
         positions::table(),
         sends::table(),

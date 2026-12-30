@@ -1,7 +1,7 @@
 // aoto/same-needs-test: 「Rust と同じ」と言うコメントは、確かめるテストを言う。
 import { RuleTester } from "oxlint/plugins-dev";
 import { describe, it } from "vitest";
-import { sameNeedsTest } from "./sameNeedsTest";
+import { sameNeedsTest } from "./comments";
 
 RuleTester.describe = (name, run) => {
   describe(name, run);
@@ -18,6 +18,8 @@ new RuleTester({ languageOptions: { sourceType: "module", parserOptions: { lang:
   sameNeedsTest((name) => there.has(name)),
   {
     valid: [
+      { code: "// Rust の式と同じ。\nconst a = 1;", filename: "/x/src/test/fixture.ts" },
+      { code: "// Rust の式と同じ。\nconst a = 1;", filename: "/x/src/logic/a.test.ts" },
       "// 式は Rust の `Lfo::at` と同じ (答え合わせ: src/logic/swing.test.ts)。\nconst a = 1;",
       "// エンジンと同じ条件。\n// 確かめるのは crates/aoto-engine/tests/notes.rs。\nconst a = 1;",
       "/**\n * Rust の表の写し。\n * swing.test.ts が突き合わせる。\n */\nconst a = 1;",

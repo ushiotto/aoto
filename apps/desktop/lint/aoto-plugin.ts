@@ -4,13 +4,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { definePlugin, defineRule, type ESTree } from "@oxlint/plugins";
 import { noBrokenText } from "./brokenText.ts";
-import { disableNeedsDescription } from "./disableReason.ts";
+import { disableNeedsDescription, sameNeedsTest } from "./comments.ts";
 import { noHandTable } from "./handTable.ts";
 import { buttonNeedsOperation, noKeyListener } from "./operations.ts";
 import { noPositionIdentity } from "./positionIdentity.ts";
 import { noRawDrag } from "./rawDrag.ts";
 import { noRawInput } from "./rawInput.ts";
-import { sameNeedsTest } from "./sameNeedsTest.ts";
 
 const bindingsDir = join(import.meta.dirname, "../src/bindings");
 

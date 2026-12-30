@@ -61,9 +61,7 @@ export default defineConfig({
   ignorePatterns: [
     "src/bindings/**",
     "src-tauri/**",
-    "dist/**",
-    "visual/dist/**",
-    "visual/report/**",
+    "{dist,visual/dist,visual/report}/**",
     "visual/scripts/**",
     "src/test/rules/**",
   ],

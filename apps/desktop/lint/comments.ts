@@ -1,9 +1,39 @@
-// aoto/same-needs-test: 「Rust と同じ」と書くコメントは、それを確かめるテストの名前も書く (lint/aoto-plugin.ts が登録する)。
-// 書いた日には同じでも、Rust の側だけが変われば、違ったまま、だれも気づかない。
+// コメントの決まり (lint/aoto-plugin.ts が登録する)。
+//
+// - aoto/disable-needs-description: ルールを止めるコメントには、理由を書く。
+// - aoto/same-needs-test: 「Rust と同じ」と書くコメントは、それを確かめるテストの名前も書く。書いた日には同じでも、Rust の側だけが
+//   変われば、違ったまま、だれも気づかない。
 import { defineRule } from "@oxlint/plugins";
+
+const DISABLE_DIRECTIVE = /^\s*(?:eslint|oxlint)-disable(?:-next-line|-line)?\b/u;
+const DIRECTIVE_REASON = /\s--\s+\S/u;
+
+export const disableNeedsDescription = defineRule({
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: {
+      missing:
+        "ルールを止めるコメントには理由を書く: `// oxlint-disable-next-line <ルール名> -- <なぜここでは正しいのか>`。理由が書けないなら、止めずにコードを直す。",
+    },
+  },
+  create(context) {
+    return {
+      Program() {
+        for (const comment of context.sourceCode.getAllComments()) {
+          if (DISABLE_DIRECTIVE.test(comment.value) && !DIRECTIVE_REASON.test(comment.value)) {
+            context.report({ loc: comment.loc, messageId: "missing" });
+          }
+        }
+      },
+    };
+  },
+});
 
 const RUST = /\bRust\b|\.rs\b|aoto[-_](?:core|engine|app)\b|エンジン/u;
 const CLAIM = /[とも]同じ|写し|が正で/u;
+/** アプリに入らないファイル: テストと、その道具と、ルール。 */
+const ASIDE = /\/src\/test\/|\/lint\/|\.(?:test|spec)\.tsx?$/u;
 const TEST = /[\w-]+\.(?:test|spec)\.tsx?\b|crates\/[\w-]+\/tests\/[\w/-]+\.rs\b/gu;
 
 interface Comment {
@@ -39,6 +69,7 @@ export const sameNeedsTest = (isThere: (test: string) => boolean) =>
       },
     },
     create(context) {
+      if (ASIDE.test(context.filename)) return {};
       return {
         Program() {
           for (const { first, text } of passages(context.sourceCode.getAllComments())) {
