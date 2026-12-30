@@ -8,7 +8,7 @@ import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
 import type { ReadRequest } from "../src/logic/request";
-import { clipBy, given, lineBy, songs } from "./fakeParts";
+import { clipBy, given, lineBy, songs, hands } from "./fakeParts";
 import type { FailureKind, Meter, Meters, ReadAnswer, Request } from "../src/types";
 import type { Stage, WholeView } from "./stage";
 
@@ -207,13 +207,7 @@ const fake: typeof Api = {
   readLine: (request) => Promise.resolve(lineBy(stage().view, request)),
   read: (request) => Promise.resolve(readBy(stage(), request)),
 
-  pickFileToOpen: () => Promise.resolve("/Users/demo/Music/other.aoto"),
-  pickFileToSave: (current) => Promise.resolve(current ?? "/Users/demo/Music/untitled.aoto"),
-  pickFileToExport: () => Promise.resolve("/Users/demo/Music/night drive.wav"),
-  pickNewFolder: () => Promise.resolve("/Users/demo/Music/night drive stems"),
-  pickAudioFile: () => Promise.resolve("/Users/demo/Music/samples/kick.wav"),
-  pickFolder: () => Promise.resolve("/Users/demo/Music/shared"),
-  confirmDiscard: () => Promise.resolve(true),
+  ...hands,
 };
 
 export const {
@@ -229,6 +223,7 @@ export const {
   wantPerformance,
   onSamplesChanged,
   onMeters,
+  onFileDrag,
   onCloseRequested,
   execute,
   readClip,

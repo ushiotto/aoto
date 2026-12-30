@@ -7,7 +7,7 @@ import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Script, Stage } from "./stage";
 
-export { grippable, takeReceived } from "./pointer";
+export { bringFiles, grippable, takeReceived } from "./pointer";
 export { actOnSong } from "./songActs";
 export { takePicture } from "./picture";
 

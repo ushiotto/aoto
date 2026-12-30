@@ -200,6 +200,12 @@ button[aria-disabled="true"] {
   padding: 0;
 }
 
+.chain-head .assets-open {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 /* 0 dB を超えたサンプルの数。超えていたら、色で知らせる (音は止めない)。 */
 .over-count {
   flex: none;
@@ -4027,6 +4033,25 @@ body.mapping [data-map],
   gap: 2px;
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+/* Finder から来ているファイルをどうするか。重ねて出すので、下のものは動かない。
+   位置の基準にするのは、出ているあいだだけ (いつもそうすると、関係のない画面の文字の描かれ方まで変わる)。 */
+.stage:has(> .drop-note) {
+  position: relative;
+}
+
+.drop-note {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 5;
+  padding: 8px 12px;
+  color: var(--on-accent);
+  background: var(--accent);
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
 /* 音声ファイルの片づけ: 一覧の下に、調べるボタンと、分かったこと。 */
