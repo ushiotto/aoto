@@ -5,14 +5,61 @@ use std::fmt;
 
 use super::osc::MAX_PHASE_INCREMENT;
 
-/// 1 周期ぶんの表の長さ (サンプル)。
+/// もとの波形の、1 周期の長さ (サンプル)。
 pub const WAVETABLE_SIZE: usize = 2048;
 /// 1 つのウェーブテーブルが持てる波形 (フレーム) の数の上限。
 pub const MAX_WAVETABLE_FRAMES: usize = 256;
 /// 表の段の数。段が 1 つ上がるごとに倍音の数が半分になり、最後の段は基音だけ。
 const LEVELS: usize = 11;
-/// 段 0 が持つ倍音の数。表の長さの半分 (ナイキスト) は含めない。
+/// 段 0 が持つ倍音の数。もとの波形の長さの半分 (ナイキスト) は含めない。
 const TOP_HARMONICS: usize = WAVETABLE_SIZE / 2 - 1;
+/// 段の長さ: いちばん上の倍音の 1 周期あたりのサンプル数と、長さの範囲。4 点の曲線で読むので、これだけあれば、遠い倍音ばかりの表でも
+/// 誤差は -65 dB より小さい (`reading_a_table_is_close_to_the_sum_of_its_harmonics` が測る)。上限が効くのは、23 Hz より低い音だけ。
+const PER_HARMONIC: usize = 16;
+const SHORTEST: usize = 256;
+const LONGEST: usize = 8_192;
+/// 曲線が、周期の頭より前と、終わりより後に読む点の数。
+const BEFORE: usize = 1;
+const AFTER: usize = 2;
+
+/// 段 `level` が持つ倍音の数。
+const fn harmonics_of(level: usize) -> usize {
+    let own = (TOP_HARMONICS + 1) >> level;
+    if own < TOP_HARMONICS {
+        own
+    } else {
+        TOP_HARMONICS
+    }
+}
+
+/// 段 `level` の 1 周期の長さ (2 の累乗)。
+const fn length_of(level: usize) -> usize {
+    let own = ((TOP_HARMONICS + 1) >> level) * PER_HARMONIC;
+    if own < SHORTEST {
+        SHORTEST
+    } else if own > LONGEST {
+        LONGEST
+    } else {
+        own
+    }
+}
+
+/// 段ごとの、波形の頭からの置き場所。最後は、波形 1 つの全部の長さ。
+const PLACES: [usize; LEVELS + 1] = {
+    let mut places = [0; LEVELS + 1];
+    let mut level = 0;
+    while level < LEVELS {
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "コンパイルするときに計算する。はみ出せば、コンパイルできない"
+        )]
+        {
+            places[level + 1] = places[level] + BEFORE + length_of(level) + AFTER;
+        }
+        level += 1;
+    }
+    places
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WavetableError {
@@ -88,16 +135,25 @@ fn to_table(x: f64) -> f32 {
     x as f32
 }
 
-/// 位相 (0 以上 1 未満) を、表の位置と、次のサンプルとの間の割合にする。
+/// 位相 (0 以上 1 未満) を、長さ `length` の段の位置と、そこから読む 4 点の重みにする (3 次のエルミート曲線)。
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "位相は 0 以上 1 未満なので、位置は 0 以上 WAVETABLE_SIZE 以下に収まる"
+    reason = "位相は 0 以上 1 未満なので、位置は 0 以上 length 以下に収まる。重みは 32-bit で足りる"
 )]
-fn table_index(phase: f64) -> (usize, f64) {
-    let x = phase * WAVETABLE_SIZE as f64;
-    let index = x as usize;
-    (index, x - index as f64)
+#[inline]
+fn place(length: usize, phase: f64) -> (usize, [f32; 4]) {
+    let x = phase * length as f64;
+    let index = (x as usize).min(length - 1);
+    let f = (x - index as f64) as f32;
+    let (square, cube) = (f * f, f * f * f);
+    let weights = [
+        square - 0.5 * (cube + f),
+        1.5 * cube - 2.5 * square + 1.0,
+        2.0 * square - 1.5 * cube + 0.5 * f,
+        0.5 * (cube - square),
+    ];
+    (index, weights)
 }
 
 /// 0 以上の値の整数部分と小数部分。
@@ -115,7 +171,7 @@ fn split(x: f64) -> (usize, f64) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wavetable {
     frames: usize,
-    /// フレーム → 段 → 1 周期、の順に並べたもの。
+    /// 波形 → 段 → 1 周期、の順に並べたもの。どの段も、周期の前後に、つながる点を [`BEFORE`] と [`AFTER`] だけ持つ。
     data: Vec<f32>,
 }
 
@@ -140,7 +196,7 @@ impl Wavetable {
         if samples.iter().any(|x| !x.is_finite()) {
             return Err(WavetableError::NotFinite);
         }
-        let mut data = Vec::with_capacity(frames * LEVELS * WAVETABLE_SIZE);
+        let mut data = Vec::with_capacity(frames * frame_size());
         for frame in samples.as_chunks::<WAVETABLE_SIZE>().0 {
             let mut spectrum: Vec<Complex> = frame.iter().map(|x| [*x, 0.0]).collect();
             fft(&mut spectrum, false);
@@ -155,7 +211,7 @@ impl Wavetable {
     #[must_use]
     pub fn from_harmonics(frames: usize, amplitude: impl Fn(usize, usize) -> f64) -> Self {
         let frames = frames.clamp(1, MAX_WAVETABLE_FRAMES);
-        let mut data = Vec::with_capacity(frames * LEVELS * WAVETABLE_SIZE);
+        let mut data = Vec::with_capacity(frames * frame_size());
         let half = WAVETABLE_SIZE as f64 / 2.0;
         for frame in 0..frames {
             let mut spectrum = vec![[0.0, 0.0]; WAVETABLE_SIZE];
@@ -199,49 +255,59 @@ impl Wavetable {
         self.frames
     }
 
-    /// `frame` 番めの波形の `level` 段を、位相 `phase` (0 以上 1 未満) で読む (直線補間)。
-    fn read(&self, frame: usize, level: usize, phase: f64) -> f64 {
-        let base = (frame * LEVELS + level) * WAVETABLE_SIZE;
-        let Some(table) = self.data.get(base..base + WAVETABLE_SIZE) else {
-            return 0.0;
+    /// `frame` 番めの波形の `level` 段 (前後の点も入る)。
+    fn step(&self, frame: usize, level: usize) -> &[f32] {
+        let of = |level: usize| {
+            let place = PLACES.get(level).copied().unwrap_or(usize::MAX);
+            place.saturating_add(frame * frame_size())
         };
-        let (index, fraction) = table_index(phase);
-        let at = |i: usize| table.get(i % WAVETABLE_SIZE).map_or(0.0, |x| f64::from(*x));
-        let a = at(index);
-        a + (at(index + 1) - a) * fraction
+        self.data.get(of(level)..of(level + 1)).unwrap_or_default()
     }
 
-    /// 段 `level` と `level + 1` を `blend` の割合で混ぜて読む。
-    fn read_blended(&self, frame: usize, level: usize, blend: f64, phase: f64) -> f64 {
-        let low = self.read(frame, level, phase);
-        if blend > 0.0 {
-            low + (self.read(frame, level + 1, phase) - low) * blend
-        } else {
-            low
+    /// `frame` 番めと次の波形を `morph` の割合で混ぜて、`level` 段を位相 `phase` (0 以上 1 未満) で読む。
+    fn read(&self, frame: usize, morph: f32, level: usize, phase: f64) -> f64 {
+        let (index, weights) = place(length_of(level), phase);
+        let four = |frame: usize| {
+            let own = self.step(frame, level).get(index..);
+            own.and_then(|own| own.first_chunk::<4>().copied())
+                .unwrap_or_default()
+        };
+        // 最後の波形の次は、読まない (`morph` は 0)。
+        let next = (frame + 1).min(self.frames.saturating_sub(1));
+        let (one, other) = (four(frame), four(next));
+        let mut sum = [0.0; 4];
+        for (sum, ((a, b), weight)) in sum.iter_mut().zip(one.iter().zip(&other).zip(&weights)) {
+            *sum = (a + (b - a) * morph) * weight;
         }
+        let [a, b, c, d] = sum;
+        f64::from((a + c) + (b + d))
     }
 }
 
-/// スペクトルから、倍音を半分ずつ減らした [`LEVELS`] 段の表を作って `data` の後ろに足す。
+/// 波形 1 つの、全部の段の長さ。
+const fn frame_size() -> usize {
+    let [.., size] = PLACES;
+    size
+}
+
+/// 長さ [`WAVETABLE_SIZE`] のスペクトルから、倍音を半分ずつ減らした [`LEVELS`] 段の表を作って `data` の後ろに足す。
 fn push_levels(data: &mut Vec<f32>, spectrum: &[Complex]) {
     let scale = 1.0 / WAVETABLE_SIZE as f64;
     for level in 0..LEVELS {
-        let harmonics = (TOP_HARMONICS + 1) >> level;
-        let harmonics = harmonics.min(TOP_HARMONICS);
-        let mut bins: Vec<Complex> = spectrum
-            .iter()
-            .enumerate()
-            .map(|(k, bin)| {
-                let harmonic = k.min(WAVETABLE_SIZE - k);
-                if harmonic >= 1 && harmonic <= harmonics {
-                    *bin
-                } else {
-                    [0.0, 0.0]
-                }
-            })
-            .collect();
+        let (length, harmonics) = (length_of(level), harmonics_of(level));
+        let mut bins: Vec<Complex> = vec![[0.0, 0.0]; length];
+        let positive = bins.iter_mut().zip(spectrum);
+        for (bin, own) in positive.skip(1).take(harmonics) {
+            *bin = *own;
+        }
+        let negative = bins.iter_mut().rev().zip(spectrum.iter().rev());
+        for (bin, own) in negative.take(harmonics) {
+            *bin = *own;
+        }
         fft(&mut bins, true);
-        data.extend(bins.iter().map(|[re, _]| to_table(re * scale)));
+        let wave = bins.iter().map(|[re, _]| to_table(re * scale));
+        let count = BEFORE + length + AFTER;
+        data.extend(wave.cycle().skip(length - BEFORE).take(count));
     }
 }
 
@@ -291,7 +357,7 @@ impl WavetableOsc {
         let dt = increment.clamp(0.0, MAX_PHASE_INCREMENT);
         if dt != self.increment {
             self.increment = dt;
-            // 段 l は 1 周期あたり 1024 / 2^l 本の倍音を持つ。1 フレームで 2^(l-1) / 2048 周期進むところで
+            // 段 l は 1024 / 2^l 本の倍音を持つ。1 フレームで 2^(l-1) / 2048 周期進むところで
             // 段 l だけになるように混ぜると、一番上の倍音がサンプルレートの 1/2 を超えない。
             let position = (dt * WAVETABLE_SIZE as f64).log2() + 1.0;
             (self.level, self.blend) = if position > 0.0 {
@@ -302,15 +368,64 @@ impl WavetableOsc {
         }
         let frames = table.frames.saturating_sub(1) as f64;
         let (frame, morph) = split(position.clamp(0.0, 1.0) * frames);
+        let morph = to_table(morph);
         let p = self.phase;
-        let first = table.read_blended(frame, self.level, self.blend, p);
-        let out = if morph > 0.0 {
-            first + (table.read_blended(frame + 1, self.level, self.blend, p) - first) * morph
+        let low = table.read(frame, morph, self.level, p);
+        let out = if self.blend > 0.0 {
+            low + (table.read(frame, morph, self.level + 1, p) - low) * self.blend
         } else {
-            first
+            low
         };
         let next = p + dt;
         self.phase = if next >= 1.0 { next - 1.0 } else { next };
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 表を読んだ値の、倍音をそのまま足した値からの誤差 (音の RMS に対する dB)。
+    fn error_db(amplitude: fn(usize) -> f64, hz: f64) -> f64 {
+        let table = Wavetable::from_harmonics(1, |_, harmonic| amplitude(harmonic));
+        let mut osc = WavetableOsc::new();
+        let increment = hz / 48_000.0;
+        let sum = |level: usize, phase: f64| -> f64 {
+            let own = (1..=harmonics_of(level)).map(|k| (k, amplitude(k)));
+            let own = own.filter(|(_, own)| *own != 0.0);
+            own.map(|(k, own)| own * (TAU * (k as f64 * phase).fract()).sin())
+                .sum()
+        };
+        let (mut error, mut power) = (0.0, 0.0);
+        for at in 0..1_000 {
+            osc.set_phase(f64::from(at) * 0.618_034);
+            let phase = osc.phase();
+            let heard = osc.tick(&table, increment, 0.0);
+            let low = sum(osc.level, phase);
+            let told = if osc.blend > 0.0 {
+                low + (sum(osc.level + 1, phase) - low) * osc.blend
+            } else {
+                low
+            };
+            error += (heard - told).powi(2);
+            power += told.powi(2);
+        }
+        10.0 * (error / power).log10()
+    }
+
+    /// いちばん荒い表 (遠い倍音ばかり) でも、どの高さでも、近い。
+    #[test]
+    fn reading_a_table_is_close_to_the_sum_of_its_harmonics() {
+        let far = |k: usize| f64::from(u8::from(k % 7 == 1));
+        let mut worst = f64::MIN;
+        for hz in [28.0, 41.3, 97.1, 440.0, 1_318.5, 4_186.0, 12_543.9] {
+            let (own, saw) = (error_db(far, hz), error_db(|k| 1.0 / k as f64, hz));
+            println!("{hz} Hz: far harmonics {own:.1} dB, saw {saw:.1} dB");
+            assert!(saw < -80.0, "{hz} Hz: {saw}");
+            worst = worst.max(own);
+        }
+        assert!(worst < -65.0, "{worst}");
+        assert!(error_db(far, 18.0) < -50.0);
     }
 }
