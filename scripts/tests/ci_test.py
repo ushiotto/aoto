@@ -459,6 +459,106 @@ class Workflow(unittest.TestCase):
                 )
 
 
+class Pictures(unittest.TestCase):
+    """画像だけを撮る実行 (pictures.yml) と、その画像を基準にする scripts/update-visual.sh。"""
+
+    @staticmethod
+    def workflow(name):
+        return json.loads(subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+            input=(ROOT / ".github/workflows" / name).read_text(), capture_output=True, text=True, check=True,
+        ).stdout)
+
+    def test_it_is_started_by_hand_and_is_no_check_of_a_pull_request(self):
+        pictures = self.workflow("pictures.yml")
+        # YAML の `on` は、読むと真偽値になる。
+        self.assertEqual(pictures["true"], {"workflow_dispatch": None}, "PR や push で動かすと、PR の検査に見えます。")
+        self.assertEqual(pictures["permissions"], {"contents": "read"})
+        for other in ["ci.yml", "pr.yml", "desktop-arm64.yml"]:
+            workflow = self.workflow(other)
+            names = {value.get("name", key) for key, value in workflow["jobs"].items()} | set(workflow["jobs"])
+            self.assertEqual(
+                names & set(pictures["jobs"]), set(),
+                f"{other} のジョブと同じ名前にすると、画像を撮っただけの commit が、その検査に通ったように見えます。",
+            )
+
+    def test_the_pictures_are_taken_in_the_container_that_compares_them(self):
+        [job] = self.workflow("pictures.yml")["jobs"].values()
+        visual = self.workflow("ci.yml")["jobs"]["visual"]
+        for key in ["container", "runs-on"]:
+            self.assertEqual(job[key], visual[key], "撮る環境が違うと、文字の描き方が変わって、基準と合いません。")
+        self.assertEqual(job["steps"][-1]["with"], visual["steps"][-1]["with"], "--from-ci は、どちらからも同じように取ります。")
+
+    def update(self, option, pushed=True, **runs):
+        """偽の gh で update-visual.sh を動かす。返すのは、終わり方、言ったこと、基準の画像、gh が受けた依頼。"""
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory, "repo")
+            remote = Path(directory, "remote")
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
+            home.mkdir()
+            repository = Repository(home)
+            repository.git("branch", "-M", "main")
+            repository.write("scripts/update-visual.sh", (ROOT / "scripts/update-visual.sh").read_text())
+            repository.write("apps/desktop/visual/baseline/small/a.png", "old")
+            head = repository.commit()
+            repository.git("remote", "add", "origin", str(remote))
+            repository.git("switch", "-q", "-c", "work")
+            repository.git("push", "-q", "origin", "main", *(["work"] if pushed else []))
+            tools = Path(directory, "tools")
+            tools.mkdir()
+            for name, answer in runs.items():
+                Path(tools, name).write_text(answer)
+            Path(tools, "gh").write_text(f"""#!/bin/sh
+echo "$*" >> "{tools}/asked"
+case "$*" in
+  *"--workflow pictures.yml --commit {head} "*) cat "{tools}/pictures" 2>/dev/null || true ;;
+  *"--workflow CI --commit {head} "*) cat "{tools}/ci" 2>/dev/null || true ;;
+  "run download "*) for last in "$@"; do :; done; mkdir -p "$last/out/small"; echo "of $3" > "$last/out/small/a.png" ;;
+  "workflow run "*) ;;
+  *) exit 1 ;;
+esac
+""")
+            Path(tools, "gh").chmod(0o755)
+            done = subprocess.run(
+                ["sh", home / "scripts/update-visual.sh", option], capture_output=True, text=True,
+                env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
+            )
+            asked = Path(tools, "asked")
+            return (
+                done.returncode, done.stdout + done.stderr,
+                Path(home, "apps/desktop/visual/baseline/small/a.png").read_text().strip(),
+                asked.read_text() if asked.exists() else "",
+            )
+
+    def test_the_pictures_of_this_commit_become_the_baseline(self):
+        for runs, taken in [
+            ({"pictures": "completed/success 7"}, "of 7"),
+            ({"pictures": "completed/success 7", "ci": "8"}, "of 7"),
+            ({"ci": "8"}, "of 8"),
+            ({"pictures": "completed/failure 7", "ci": "8"}, "of 8"),
+        ]:
+            code, said, baseline, _ = self.update("--from-ci", **runs)
+            self.assertEqual((code, baseline), (0, taken), said)
+
+    def test_without_finished_pictures_the_baseline_stays(self):
+        for runs, part in [
+            ({}, "--take"),
+            ({"pictures": "completed/failure 7"}, "--take"),
+            ({"pictures": "in_progress/ 7", "ci": "8"}, "gh run watch 7"),
+            ({"pictures": "queued/ 7"}, "gh run watch 7"),
+        ]:
+            code, said, baseline, _ = self.update("--from-ci", **runs)
+            self.assertEqual((code, baseline), (1, "old"), said)
+            self.assertIn(part, said)
+
+    def test_only_a_pushed_commit_is_taken(self):
+        code, said, _, asked = self.update("--take")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(asked, "workflow run pictures.yml --ref work\n")
+        code, said, _, asked = self.update("--take", pushed=False)
+        self.assertEqual((code, asked), (1, ""), said)
+
+
 class Shards(unittest.TestCase):
     """分けて動かしたテストの漏れは、どんな漏れ方でも見つかる (scripts/ci-tests.py)。"""
 
