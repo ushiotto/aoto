@@ -11,7 +11,7 @@ use aoto_core::{
     TrackRef, HISTORY_BYTE_BUDGET, MAX_PADS_PER_TRACK,
 };
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 
 const TRACK: TrackRef = TrackRef::Position(1);
 
@@ -397,7 +397,7 @@ fn any_edits_keep_the_table_sound_and_the_history_exact() {
         1..30,
     );
     let (passed, batches, full) = (Cell::new(0), Cell::new(0), Cell::new(0));
-    let mut runner = TestRunner::new(Config::with_cases(160));
+    let mut runner = TestRunner::new(aoto_cases::usual(160));
     let checked = runner.run(&steps, |steps| {
         let mut s = session();
         for note in 0..36 {

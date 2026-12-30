@@ -501,7 +501,7 @@ fn take(rig: &mut Rig, step: &Step) -> bool {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// 録った曲は、演奏と 1 ビットも違わない。違ってよいのは、手が動かした前後だけ: 線は、聞こえた時刻の、多くて 1 ブロック前にあり、つまみは
     /// 飛ばずにつながる。

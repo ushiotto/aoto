@@ -41,6 +41,8 @@ fn step() -> impl Strategy<Value = Vec<Command>> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn tracks_that_were_never_moved_stand_in_the_order_of_their_ids(
         demo in any::<bool>(),

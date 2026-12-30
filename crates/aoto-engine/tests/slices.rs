@@ -195,7 +195,7 @@ fn cuts() -> impl Strategy<Value = Vec<usize>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// 切れ目がどこでも、ブロックをどう切っても、同じ中身の計画に取り替えても、ファイルのレートが出力と違っても、
     /// クリップと 1 ビットも違わない。2 回めの周も。
@@ -439,7 +439,7 @@ fn deeds() -> impl Strategy<Value = Vec<(usize, Deed)>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 計画の取り替え・停止・起動・弾いた鍵・横取りが、切れ目にどう重なっても、ブロックの切り方で音は変わらず、
     /// 鳴りっぱなしの発音は残らない。出入りの数も合う。

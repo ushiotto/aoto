@@ -5011,7 +5011,7 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     #[test]
     fn every_request_runs_from_the_cli_like_the_executor_and_file_mode_agrees_with_the_running_app(

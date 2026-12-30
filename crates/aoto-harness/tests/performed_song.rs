@@ -386,7 +386,7 @@ fn a_clip_that_sounded_for_one_frame_is_left_out_with_its_tail() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     #[test]
     fn the_song_sounds_like_the_performance(

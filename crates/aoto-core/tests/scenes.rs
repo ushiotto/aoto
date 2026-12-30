@@ -465,6 +465,8 @@ fn contents(project: &Project) -> Vec<(SceneId, Vec<Option<Clip>>)> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 動かしても、どの行も中身ごとそのまま。並びのほかは、何も変わらない。
     #[test]
     fn moving_changes_only_the_order(

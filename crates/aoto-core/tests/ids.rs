@@ -413,6 +413,8 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn ids_are_unique_and_never_handed_out_twice(
         cmds in prop::collection::vec(any_command(), 0..80)

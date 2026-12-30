@@ -2383,6 +2383,8 @@ fn hits_closer_than_their_own_skirts_are_all_heard() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 鳴り続ける音 (直流) は、打音のあいだのどこで、テンポや移調を変えても、途切れず、跳ねない。
     #[test]
     fn a_steady_sound_never_drops_out(
@@ -2511,11 +2513,11 @@ fn the_count_sees_a_doubled_and_a_missing_hit() {
 }
 
 /// どんな移調・伸び縮み・ループでも、どこでテンポを変えても: 打音は、どれも 1 度だけ、拍から 1 フレーム以内に鳴り、区間とループの
-/// 外の音は聞こえない。1 万場面で試すとき: `PROPTEST_CASES=10000 cargo test --release -p aoto-engine --test warp every_hit`
+/// 外の音は聞こえない。1 万場面で試すとき: `AOTO_CASES_TIMES=40 cargo test --release -p aoto-engine --test warp every_hit`
 #[test]
 fn every_hit_sounds_once_on_its_beat_and_nothing_else() {
     let seen = std::cell::Cell::new((0_usize, 0_usize, Tally::default()));
-    let mut runner = proptest::test_runner::TestRunner::default();
+    let mut runner = proptest::test_runner::TestRunner::new(aoto_cases::usual(256));
     let result = runner.run(&scene(), |scene| {
         let found = scene.check()?;
         let (all, sought, sum) = seen.get();
@@ -2580,7 +2582,7 @@ fn deed() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// ブロックの切り方でも、同じ中身の (写しは別に借りた) 計画への取り替えでも、1 ビットも変わらない。止めれば必ず静かになる。
     #[test]

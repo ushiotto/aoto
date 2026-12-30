@@ -276,6 +276,8 @@ fn entities(real: &Project, migrated: &Project, before: Option<&Project>) -> Vec
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn whatever_commands_build_passes_the_file_checks_and_plays(
         cmds in prop::collection::vec(any_command(), 0..60)
@@ -367,6 +369,8 @@ fn lookalike_command() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 版 1 のファイル (ID なし) を上げた結果が、版 2 の aoto が同じコマンドで作るものと食い違わないこと。
     #[test]
     fn a_file_from_before_ids_migrates_to_what_the_commands_would_have_built(

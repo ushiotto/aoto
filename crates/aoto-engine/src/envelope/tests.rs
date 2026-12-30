@@ -923,7 +923,7 @@ fn compare(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { max_shrink_iters: 400, ..ProptestConfig::with_cases(CASES) })]
+    #![proptest_config(ProptestConfig { max_shrink_iters: 400, ..aoto_cases::usual(CASES) })]
 
     /// 起動・停止・頭出し・テンポ・ループ・線とつまみの編集のどれをどの順にしても、どのフレームの、どの値も、単純な実装と同じ。
     #[test]

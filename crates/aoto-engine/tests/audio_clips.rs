@@ -302,7 +302,7 @@ fn studio_of(case: &Case) -> Studio {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(100))]
+    #![proptest_config(aoto_cases::usual(100))]
 
     /// どのフレームも、定義どおりの位置を読む: レート、ファイルのレート、高さ、区間、始まり、ループ、周の終わりの、どの組でも。
     #[test]
@@ -1311,7 +1311,7 @@ fn extreme() -> impl Strategy<Value = Extreme> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(200))]
+    #![proptest_config(aoto_cases::usual(200))]
 
     /// テンポ・長さ・高さ・レート・頭出しの限界でも、あふれず (デバッグビルドでは落ちる)、音の大きさも、計算する音の数も、決まった
     /// ところまで。
@@ -1463,7 +1463,7 @@ fn deed() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// ブロックの切り方でも、中身が同じ計画への取り替えでも、1 ビットも変わらない。発音は、いつも 1 つの周に 1 つで、止めれば必ず
     /// 静かになる。

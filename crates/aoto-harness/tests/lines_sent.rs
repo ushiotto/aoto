@@ -208,7 +208,7 @@ fn requests() -> impl Strategy<Value = Request> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(aoto_cases::usual(300))]
 
     /// 画面役は、付いてきた点を番号と一緒に持つ。番号が合うあいだ、持っている点は、アプリのものと同じ。どの答えも届くなら、読んだ線は、
     /// 読み直さなくても、いつもそろっている。
