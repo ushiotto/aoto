@@ -7,6 +7,7 @@ import {
   type AudioNotice,
   type BehindNotice,
   type BounceNotice,
+  type MidiNotice,
   type ListNotice,
   type RecordingNotice,
   type PanelFace,
@@ -58,7 +59,7 @@ export interface DocumentSession
     begun?: (job: JobId) => void,
   ) => Promise<Delivery>;
   /** 音声について起きたこと (アプリからの知らせ、読んだ報告、欄の開け閉め) と、一覧の開け閉めを、画面の状態に伝える。 */
-  notice: (event: AudioNotice | ListNotice | BehindNotice | BounceNotice | RecordingNotice) => void;
+  notice: (event: AudioNotice | ListNotice | BehindNotice | BounceNotice | MidiNotice | RecordingNotice) => void;
   /** 依頼を送らずに終わった操作の理由を、下の帯に出す。 */
   failed: (error: string) => void;
 }

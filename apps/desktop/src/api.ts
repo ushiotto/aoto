@@ -203,6 +203,14 @@ export const pickNewFolder = (suggested: string) =>
 export const pickAudioFile = () =>
   open({ multiple: false, directory: false, filters: [{ name: "WAV", extensions: ["wav"] }] });
 
+/** 読む MIDI ファイルを選んでもらう。やめたら null。 */
+export const pickMidiFile = () =>
+  open({ multiple: false, directory: false, filters: [{ name: "MIDI", extensions: ["mid", "midi"] }] });
+
+/** MIDI ファイルの保存先を選んでもらう。やめたら null。 */
+export const pickMidiFileToSave = (suggested: string) =>
+  save({ defaultPath: suggested, filters: [{ name: "MIDI", extensions: ["mid"] }] });
+
 /** フォルダ (ライブラリの置き場所、音を探すところ) を選んでもらう。やめたら null。 */
 export const pickFolder = () => open({ multiple: false, directory: true });
 

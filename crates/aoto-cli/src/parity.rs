@@ -76,6 +76,27 @@ fn slice_words(order: &SliceOrder) -> Vec<String> {
     line
 }
 
+fn midi_export_words(order: &MidiExportOrder) -> Vec<String> {
+    let mut line = words(&["midi-export", &order.out.to_string_lossy()]);
+    match &order.what {
+        MidiWhat::Clip { track, scene } => line.extend([track.to_string(), scene.to_string()]),
+        MidiWhat::Song => line.push("--song".to_owned()),
+    }
+    line
+}
+
+fn midi_words(order: &MidiOrder) -> Vec<String> {
+    let mut line = vec![
+        "midi-import".to_owned(),
+        order.path.to_string_lossy().into_owned(),
+        order.track.to_string(),
+        order.scene.to_string(),
+        format!("--from={}", order.from),
+    ];
+    line.extend(order.channel.map(|own| format!("--channel={own}")));
+    line
+}
+
 /// 書き出しの行 (`aoto` のあと)。
 fn export_words(order: &ExportOrder) -> Vec<String> {
     let mut rest = words(&["render", &order.out.to_string_lossy()]);
@@ -308,6 +329,9 @@ fn arguments(request: &Request) -> Vec<String> {
         }
         Request::Bounce { order, expected } => with(expected, &None, bounce_words(order)),
         Request::ClipSlice { order, expected } => with(expected, &None, slice_words(order)),
+        Request::MidiRead { path } => words(&["midi-read", &path.to_string_lossy()]),
+        Request::MidiExport { order } => midi_export_words(order),
+        Request::MidiImport { order, expected } => with(expected, &None, midi_words(order)),
         Request::AssetImport {
             path,
             into,
@@ -1576,6 +1600,13 @@ const NAMES: [&str; 4] = ["a.aoto", "b.aoto", "garbage.aoto", "no-such-folder/c.
 /// 取り込める音声ファイル。中身は違う。
 const KICK: &str = "kick.wav";
 const HAT: &str = "hat.wav";
+const TUNE: &str = "tune.mid";
+/// 書き出した MIDI ファイル。
+const TUNE_OUT: &str = "written.mid";
+
+/// トラックが 1 つで、チャンネル 1 に、四分音符 1 つ (96 tick) の MIDI ファイル。
+const TUNE_BYTES: &[u8] =
+    b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x64\x60\x80\x3c\x00\x00\xff\x2f\x00";
 
 /// 48 kHz モノラルの、無音の WAV の中身。
 fn wav(frames: usize) -> Vec<u8> {
@@ -1621,6 +1652,7 @@ impl Side {
         for (name, frames) in [(KICK, 10), (HAT, 20)] {
             std::fs::write(dir.join(name), wav(frames)).expect("wav");
         }
+        std::fs::write(dir.join(TUNE), TUNE_BYTES).expect("midi");
         aoto_file::save(
             &dir.join(SEED),
             &Session::demo(),
@@ -1759,6 +1791,22 @@ impl Side {
                 asset: *asset,
                 path: self.dir.join(path),
                 replace: *replace,
+                expected: *expected,
+            },
+            Request::MidiRead { path } => Request::MidiRead {
+                path: self.dir.join(path),
+            },
+            Request::MidiExport { order } => Request::MidiExport {
+                order: MidiExportOrder {
+                    out: self.dir.join(&order.out),
+                    ..order.clone()
+                },
+            },
+            Request::MidiImport { order, expected } => Request::MidiImport {
+                order: MidiOrder {
+                    path: self.dir.join(&order.path),
+                    ..order.clone()
+                },
                 expected: *expected,
             },
             Request::Show
@@ -2413,6 +2461,9 @@ impl Rig {
             }
             Request::Show
             | Request::AssetImport { .. }
+            | Request::MidiRead { .. }
+            | Request::MidiExport { .. }
+            | Request::MidiImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
             | Request::AssetLocate { .. }
@@ -2507,6 +2558,9 @@ fn variant(request: &Request) -> String {
         Request::AssetImport { .. } => "asset-import".to_owned(),
         Request::Bounce { .. } => "bounce".to_owned(),
         Request::ClipSlice { .. } => "clip-slice".to_owned(),
+        Request::MidiRead { .. } => "midi-read".to_owned(),
+        Request::MidiExport { .. } => "midi-export".to_owned(),
+        Request::MidiImport { .. } => "midi-import".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
         Request::JobStatus { .. } => "job-status".to_owned(),
@@ -3412,6 +3466,38 @@ fn table() -> Vec<(Request, bool)> {
             scene: clip,
             notes: NotesRef::All,
         }),
+        // MIDI ファイル。足したトラックごと戻す。
+        (
+            Request::MidiRead {
+                path: PathBuf::from(TUNE),
+            },
+            true,
+        ),
+        ok(Command::TrackAdd {
+            name: "Tune".to_owned(),
+        }),
+        (midi_import(1, Some(2)), false),
+        (midi_import(2, None), false),
+        (midi_import(1, Some(1)), true),
+        (midi_import(1, None), false),
+        (
+            midi_export(MidiWhat::Clip {
+                track: 4.into(),
+                scene: aoto_core::ClipRef::from(1),
+            }),
+            true,
+        ),
+        (
+            midi_export(MidiWhat::Clip {
+                track: 4.into(),
+                scene: aoto_core::ClipRef::from(2),
+            }),
+            false,
+        ),
+        ok(Command::Undo),
+        (midi_import(1, None), true),
+        ok(Command::Undo),
+        ok(Command::Undo),
         // オーディオクリップ。足したトラックごと消して、はじめに戻す。
         ok(Command::AssetAdd {
             source: Box::new(nowhere()),
@@ -4724,6 +4810,29 @@ fn take_discard(take: &str) -> Request {
     }
 }
 
+fn midi_export(what: MidiWhat) -> Request {
+    Request::MidiExport {
+        order: MidiExportOrder {
+            out: PathBuf::from(TUNE_OUT),
+            what,
+        },
+    }
+}
+
+/// [`TUNE`] を、足したトラック (4) のシーン 1 に置く。
+fn midi_import(from: usize, channel: Option<u8>) -> Request {
+    Request::MidiImport {
+        order: MidiOrder {
+            path: PathBuf::from(TUNE),
+            from,
+            channel,
+            track: 4.into(),
+            scene: 1.into(),
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
 /// [`slice`] と同じクリップの音の、一部を聞く。
 fn hear_part(start: u64, end: u64) -> Request {
     let Request::ClipSlice { order, .. } = slice(SliceBy::Hits, false) else {
@@ -4891,6 +5000,8 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
@@ -4915,6 +5026,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
         | Request::ClipSlice { expected: slot, .. }
+        | Request::MidiImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }

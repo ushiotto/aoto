@@ -5,7 +5,7 @@ mod reader;
 mod tests;
 mod writer;
 
-pub use reader::read;
+pub use reader::{read, MAX_BYTES};
 use std::collections::{BTreeMap, VecDeque};
 pub use writer::write;
 

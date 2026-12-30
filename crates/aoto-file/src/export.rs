@@ -38,18 +38,18 @@ pub enum ExportError {
     #[error(transparent)]
     File(#[from] FileError),
     #[error(
-        "{} is the project that is being rendered: writing the audio there would replace it. Choose another output file",
+        "{} is the project itself: writing there would replace it. Choose another output file",
         path.display()
     )]
     OverProject { path: PathBuf },
     #[error(
-        "{}: another aoto is writing audio to this file. Nothing was written. Wait for it, or choose another output file",
+        "{}: another aoto is writing to this file. Nothing was written. Wait for it, or choose another output file",
         path.display()
     )]
     Busy { path: PathBuf },
     #[error(
-        "{}: another program changed this file while the audio was being written. It was left alone, \
-         and the new audio was not kept. Choose another output file",
+        "{}: another program changed this file during the export. It was left alone, \
+         and the new file was not kept. Choose another output file",
         path.display()
     )]
     Changed { path: PathBuf },
@@ -63,7 +63,7 @@ pub enum ExportError {
         free: u64,
     },
     #[error(
-        "{}: the audio was written and is in place, but the folder could not be flushed to disk ({source}): \
+        "{}: the file was written and is in place, but the folder could not be flushed to disk ({source}): \
          it may not survive a power loss",
         path.display()
     )]
@@ -73,7 +73,7 @@ pub enum ExportError {
         path.display()
     )]
     Exists { path: PathBuf },
-    #[error("the render was cancelled. Nothing was changed")]
+    #[error("the export was cancelled. Nothing was changed")]
     Cancelled,
 }
 

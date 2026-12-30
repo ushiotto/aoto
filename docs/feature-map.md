@@ -353,8 +353,9 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
-| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `プロジェクトの音声ファイル…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › BrowserHead | button | `プロジェクトの音声ファイル…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › BrowserHead › MidiButton | button | `MIDI ファイル…` | クリック | `midi_read` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › BrowserHead | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `調べ直す` | クリック | `sound_scan` `sound_search` |
@@ -1075,16 +1076,16 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › RecordHere | button | `録音の対象にする` | クリック | `track_set_arm` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › RecordHere | button | `テイク…` | クリック | `take_list` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere | button | `録音の対象にする` | クリック | `track_set_arm` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere | button | `テイク…` | クリック | `take_list` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `探す…` | クリック | `asset_locate` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
 | Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
 | Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |
@@ -1119,6 +1120,7 @@
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel | button | `True Peak` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel | button | `LUFS` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportStems | button | `トラックごとにも分ける` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportMidi | button | `曲のノート…` | クリック | `midi_export` |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す…` | クリック | `export` |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape | button | `ディザー` | クリック | — (画面の中だけ) |
@@ -1134,6 +1136,16 @@
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `保存先を選び直す…` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す` | クリック | `export` |
 | Workspace › Footer › ExportBar › JobNews | button | `書き出しの結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › BlankSlot | button | `MIDI ファイル…` | クリック | `midi_read` |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks | button | `2 Break 4 ノート · 4 拍 · C1–F#1 · ch 1, 10` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks | button | `3 Reese 2 ノート · 4 拍 · A0–C1 · ch 1` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks › Pick | combobox | `チャンネル` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiAim › Pick | combobox | `置くトラック` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiAim › Pick | combobox | `シーン` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog | button | `置く` | クリック | `midi_import` |
+| Workspace › Footer › MadeBars › MidiBar › JobNews | button | `MIDI ファイルの結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportMidi | button | `開いているクリップのノート…` | クリック | `midi_export` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |

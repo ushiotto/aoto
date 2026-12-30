@@ -26,7 +26,8 @@ use aoto_ipc::{
     DocumentId, EditCount, Envelope, Expected, ExportClip, ExportFormat, ExportOrder, ExportReport,
     ExportTail, ExportWhat, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello,
     ImportTarget, Job, JobId, JobKind, JobState, KnobLeftOut, KnobLeftOutReason, LeftAsset,
-    LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
+    LeftBehind, LeftSound, MidiExportOrder, MidiExtra, MidiFit, MidiInputs, MidiListing, MidiOrder,
+    MidiPlaced, MidiPort, MidiPortState, MidiStatus, MidiTrack, MidiWhat, MidiWritten, PresetDone,
     PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
     PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
     PunchedRange, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable,
@@ -447,6 +448,24 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 samples_over_0db: 1,
                 cut_off_db: Some(0.5),
                 follow_left: true,
+            })
+        }),
+        midi_listing: full.then(|| Box::new(midi_listing())),
+        midi_placed: full.then(|| {
+            Box::new(MidiPlaced {
+                track: one(),
+                scene: serde_json::from_str("1").expect("an id"),
+                fit: MidiFit::default(),
+                extras: vec![MidiExtra::Program],
+            })
+        }),
+        midi_written: full.then(|| {
+            Box::new(MidiWritten {
+                tracks: 2,
+                notes: 12,
+                nested: 1,
+                sounds: 1,
+                envelopes: 3,
             })
         }),
         sliced: full.then(|| {
@@ -1170,6 +1189,16 @@ fn samples() -> Vec<String> {
         tailed(ExportTail::Silent { limit: 0.5 }),
         split(export(ExportWhat::SONG, ExportFormat::I16)),
         bounce(BounceWhat::Song, None),
+        Request::MidiRead {
+            path: PathBuf::from("a.mid"),
+        },
+        midi_export(MidiWhat::Song),
+        midi_export(MidiWhat::Clip {
+            track: aoto_core::Ref::Position(0),
+            scene: aoto_core::ClipRef::from(1),
+        }),
+        midi_import(None),
+        midi_import(Some(10)),
         slice(SliceBy::Hits, false),
         slice(SliceBy::Grid { beats: 0.5 }, true),
         slice(SliceBy::At { frames: vec![1] }, false),
@@ -1348,6 +1377,49 @@ fn bindings() -> Vec<String> {
 
 fn one() -> aoto_core::TrackId {
     serde_json::from_str("1").expect("an id")
+}
+
+fn midi_listing() -> MidiListing {
+    use MidiExtra::{Controller, PitchBend, Pressure, Program};
+    MidiListing {
+        tracks: vec![MidiTrack {
+            number: 1,
+            name: String::new(),
+            fit: MidiFit::default(),
+            beats: 0.5,
+            low: 1,
+            high: 1,
+            channels: vec![1],
+            extras: vec![Controller, PitchBend, Program, Pressure],
+        }],
+        more: 1,
+        tempo: Some(0.5),
+        tempos: 1,
+        meter: Some((1, 1)),
+        meters: 1,
+    }
+}
+
+fn midi_export(what: MidiWhat) -> Request {
+    Request::MidiExport {
+        order: MidiExportOrder {
+            out: PathBuf::from("a.mid"),
+            what,
+        },
+    }
+}
+
+fn midi_import(channel: Option<u8>) -> Request {
+    Request::MidiImport {
+        order: MidiOrder {
+            path: PathBuf::from("a.mid"),
+            from: 1,
+            channel,
+            track: aoto_core::Ref::Position(0),
+            scene: aoto_core::Ref::Position(0),
+        },
+        expected: Expected::NOTHING,
+    }
 }
 
 fn stem(silenced: Option<StemSilence>) -> StemReport {

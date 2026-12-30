@@ -266,7 +266,7 @@ fn no_track_there(found: Result<SceneId, CommandError>) -> Option<Stopped> {
 
 /// ファイル `path` の音のために足すトラックの名前: 拡張子を除いた名前。拡張子を除いてから、アセットの名前の上限で切る。制御文字は
 /// 空白にし、前後の空白は、画面で打った名前と同じに落とす。何も残らないか、点だけなら `None` ([`default_name`])。
-fn track_name(path: &Path) -> Option<String> {
+pub(crate) fn track_name(path: &Path) -> Option<String> {
     let file = path.file_name()?.to_string_lossy();
     let stem = file.rsplit_once('.').map_or(&*file, |(stem, _)| stem);
     let mut name = stem.replace(char::is_control, " ").trim().to_owned();

@@ -2,9 +2,9 @@ import { useBrowsing } from "../hooks/useBrowsing";
 import { useFound } from "../hooks/useFound";
 import type { Session } from "../hooks/useSession";
 import type { View } from "../types";
+import { BrowserHead } from "./BrowserHead";
 import { FoundPads } from "./FoundPads";
 import { FoundSound } from "./FoundSound";
-import { OpButton } from "./OpButton";
 import { SoundFolders } from "./SoundFolders";
 import { SoundResults } from "./SoundResults";
 import { SearchInput } from "./TextFields";
@@ -12,7 +12,7 @@ import { SearchInput } from "./TextFields";
 interface Props {
   session: Pick<
     Session,
-    "sounds" | "assets" | "scan" | "cancelJob" | "imports" | "selected" | "sound" | "audio" | "run"
+    "sounds" | "assets" | "scan" | "cancelJob" | "imports" | "selected" | "sound" | "audio" | "run" | "midiFiles"
   >;
   view: View;
   meters: Parameters<typeof FoundSound>[0]["meters"];
@@ -28,22 +28,7 @@ export function BrowserPanel({ session, view, meters, grip, close }: Props) {
   const { choice } = found.list;
   return (
     <section ref={root} className="chain" aria-label="音を探す" {...target}>
-      <div className="chain-head">
-        <strong className="browser-title">Sounds</strong>
-        <OpButton
-          operation="assets_open"
-          className="assets-open"
-          title="このプロジェクトの音声ファイルの一覧: 探す・差し替える・片づける"
-          onClick={() => {
-            session.assets.show(true);
-          }}
-        >
-          プロジェクトの音声ファイル…
-        </OpButton>
-        <OpButton operation="cancel" aria-label="音を探す欄を閉じる" title="閉じる" onClick={close}>
-          ×
-        </OpButton>
-      </div>
+      <BrowserHead view={view} session={session} close={close} />
       <div className="presets">
         <SoundFolders sounds={sounds} scan={scan} cancel={cancelJob} add={add} />
         <div className="found-search" {...found.list.field}>

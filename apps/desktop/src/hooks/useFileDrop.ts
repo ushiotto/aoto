@@ -9,11 +9,18 @@ import { useBound } from "./useBound";
 import { pointingAt } from "./useSlotDrag";
 
 /**
- * Finder から窓に落とす音声ファイル。上にいるあいだは、行き先を見せるだけで、何も送らない。落とすと、取り込む依頼を 1 つだけ送るか、
+ * Finder から窓に落とす音声ファイルと MIDI ファイル。上にいるあいだは、行き先を見せるだけで、何も送らない。落とすと、取り込む依頼を 1 つだけ送るか、
  * 取り込まないわけを、下の帯で言う。ダイアログが出ているあいだは、何も受け取らない。
  */
 export function useFileDrop(
-  { assets, imports, job, modal }: Pick<Session, "assets" | "imports" | "job" | "modal">,
+  {
+    assets,
+    imports,
+    midiFiles,
+    select,
+    job,
+    modal,
+  }: Pick<Session, "assets" | "imports" | "midiFiles" | "select" | "job" | "modal">,
   view: View,
 ): Arrival | null {
   const { refuse } = assets;
@@ -24,9 +31,13 @@ export function useFileDrop(
       refuse("ダイアログが出ているあいだは、ファイルを取り込めません。閉じてから、もう 1 度落としてください");
       return;
     }
+    const slot = arrival?.at ?? null;
     const target = droppedAt(arrival, pointingAt(at, false));
     const [path] = hold?.paths ?? [];
-    if (target !== null && path !== undefined) assets.importDropped(view, path, target.into);
+    if (target?.what === "midi" && path !== undefined && slot !== null) {
+      select(slot);
+      midiFiles.reading.open(slot, path);
+    } else if (target !== null && path !== undefined) assets.importDropped(view, path, target.into);
     else if (arrival?.target === null) refuse(arrival.words);
     else refuse("運んでいるあいだに、行き先が変わりました。もう 1 度落としてください");
   };

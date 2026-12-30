@@ -15,6 +15,9 @@ import type { Job } from "./Job";
 import type { JobId } from "./JobId";
 import type { LeftBehind } from "./LeftBehind";
 import type { LineDetail } from "./LineDetail";
+import type { MidiListing } from "./MidiListing";
+import type { MidiPlaced } from "./MidiPlaced";
+import type { MidiWritten } from "./MidiWritten";
 import type { PadCount } from "./PadCount";
 import type { Playhead } from "./Playhead";
 import type { PresetReport } from "./PresetReport";
@@ -244,6 +247,18 @@ bounced?: BounceReport,
  * `clip_slice` の結果。ほかの依頼への答えには無い。
  */
 sliced?: SliceReport, 
+/**
+ * 終わった `midi_read` の答え。ほかの依頼への答えには無い。
+ */
+midi_listing?: MidiListing, 
+/**
+ * 終わった `midi_import` の結果。ほかの依頼への答えには無い。
+ */
+midi_placed?: MidiPlaced, 
+/**
+ * 終わった `midi_export` の結果。ほかの依頼への答えには無い。
+ */
+midi_written?: MidiWritten, 
 /**
  * クリップを別のトラックへ移した・写した編集が、置いてきたエンベロープ (先が、そのトラックにない)。
  */

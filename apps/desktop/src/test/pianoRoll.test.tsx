@@ -218,7 +218,7 @@ test("a clip deleted from outside in the middle of a drag closes the editor: not
   fireEvent.pointerMove(target, { pointerId: 7, clientX: 65, clientY: 100 });
 
   change(project({ tracks: [track({ clips: [null, null] })] }));
-  expect(screen.getByText(/クリップをクリックすると開きます/u)).toBeDefined();
+  expect(screen.getByRole("region", { name: /に置くノート$/u })).toBeDefined();
   expect(releasePointerCapture).toHaveBeenCalledExactlyOnceWith(7);
   fireEvent.pointerUp(container, { pointerId: 7, clientX: 65, clientY: 100 });
   expect(run).not.toHaveBeenCalled();

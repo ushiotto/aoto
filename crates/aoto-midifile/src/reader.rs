@@ -1,7 +1,8 @@
 use crate::{validate, Error, Event, Format, Kind, MidiFile, TimeSignature, Track};
 use std::io::Read;
 
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// 読める大きさの上限 (バイト)。
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 // 入力と出力の Vec の拡張を全てここで数える。再確保前の領域も累計に含める。
 struct Budget(usize);

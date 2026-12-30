@@ -3,6 +3,9 @@ import type { Session } from "../hooks/useSession";
 import { AssetsDialog } from "./AssetsDialog";
 import { BounceDialog } from "./BounceDialog";
 import { ExportDialog } from "./ExportDialog";
+import { ExportMidi } from "./ExportMidi";
+import { JobProgress } from "./JobProgress";
+import { MidiDialog } from "./MidiDialog";
 import { TakesDialog } from "./TakesDialog";
 
 export type Listing = Pick<
@@ -21,6 +24,8 @@ export type Listing = Pick<
   | "exporting"
   | "bouncing"
   | "bounces"
+  | "placing"
+  | "midiFiles"
   | "audio"
   | "cancelJob"
 >;
@@ -31,7 +36,7 @@ interface Props {
   progress: ReactNode;
 }
 
-/** 開いている一覧か欄 1 つ: 音声ファイル、テイク、トラックのバウンス、音の書き出しの順。 */
+/** 開いている一覧か欄 1 つ: 音声ファイル、テイク、MIDI ファイル、トラックのバウンス、音の書き出しの順。 */
 export function Lists({ session, progress }: Props) {
   const { view, selected } = session;
   if (view === null) return null;
@@ -48,6 +53,8 @@ export function Lists({ session, progress }: Props) {
     );
   if (session.takeList)
     return <TakesDialog view={view} selected={selected} takes={session.takes} progress={progress} />;
+  if (session.placing !== null)
+    return <MidiDialog view={view} at={session.placing} midi={session.midiFiles.reading} progress={progress} />;
   const track = view.project.tracks.find(({ id }) => id === session.bouncing);
   const output = session.audio.status?.stream?.sample_rate ?? null;
   if (track !== undefined)
@@ -59,8 +66,9 @@ export function Lists({ session, progress }: Props) {
       selected={selected}
       output={output}
       exports={session.exports}
+      notes={<ExportMidi view={view} selected={selected} midi={session.midiFiles.writing} />}
       running={session.exporting}
-      cancel={session.cancelJob}
+      progress={<JobProgress job={session.exporting} cancel={session.cancelJob} />}
     />
   );
 }

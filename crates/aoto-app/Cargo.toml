@@ -13,6 +13,8 @@ aoto-core.workspace = true
 aoto-engine.workspace = true
 aoto-file.workspace = true
 aoto-ipc.workspace = true
+# MIDI ファイルの読み書き (`midi_files.rs` だけが使う)。
+aoto-midifile.workspace = true
 # 読み込んだ音と、その置き場。
 aoto-pcm.workspace = true
 # 録音を書く側の組み立て (デバイスもファイルも持たない)。

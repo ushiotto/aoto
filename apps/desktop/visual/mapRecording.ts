@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { open } from "./app";
 import { controlSurvey, openClip } from "./mapChain";
 import { exportSurveys } from "./mapExports";
+import { midiSurveys } from "./mapMidi";
 import type { Survey } from "./mapParts";
 import type { Script } from "./stage";
 
@@ -42,4 +43,5 @@ export const recordingSurveys = (state: Script): Survey[] => [
     1,
   ),
   ...exportSurveys(state),
+  ...midiSurveys(state),
 ];
