@@ -7,14 +7,18 @@ import { plain } from "./plainText";
 import { isSelected, slotAt, type Slot } from "./slots";
 import { soundRow } from "./sounds";
 
+/** 運んでいるものの下にある、スロットかパッドのマス。 */
+export interface Under {
+  over: Slot | null;
+  pad: PadPlace | null;
+}
+
 /** 掴んでいる音。`from` は、押しただけのあいだの、押したところ。`over` と `pad` は、運んでいるあいだの、ポインターの下のスロットかパッドのマス。 */
-export interface FoundHold {
+export interface FoundHold extends Under {
   sound: SoundEntry;
   /** 掴んだときの文書。 */
   document: string;
   from: Pointing["point"] | null;
-  over: Slot | null;
-  pad: PadPlace | null;
 }
 
 /** 一覧の `sound` を押した。使えない音なら null (掴めない)。 */
@@ -34,17 +38,19 @@ export function foundOver(hold: FoundHold, { point, over, pad = null }: Pointing
   return from === null && isOver(over, hold.over) && isOn(pad, hold.pad) ? hold : { ...hold, from: null, over, pad };
 }
 
+/** 下のスロットかパッドが、見せていたもののままか。 */
+export const isStillThere = (project: Project, { over, pad }: Under): boolean =>
+  (pad === null || isPlaceThere(project, pad)) && (over === null || slotAt(project, over) !== null);
+
 /** まだ掴んでいられるもの。文書が替わった・音が一覧からいなくなった・下のスロットかパッドが、見せていたものでなくなったら、null。 */
 export function liveFound(
   hold: FoundHold,
   { document, project }: { document: string; project: Project },
   sounds: readonly SoundEntry[],
 ): FoundHold | null {
-  const { sound, over, pad } = hold;
+  const { sound } = hold;
   const isThere = sounds.some(({ path, seen }) => path === sound.path && seen === sound.seen);
-  if (hold.document !== document || !isThere) return null;
-  if (pad !== null && !isPlaceThere(project, pad)) return null;
-  return over === null || slotAt(project, over) !== null ? hold : null;
+  return hold.document === document && isThere && isStillThere(project, hold) ? hold : null;
 }
 
 /** 運んでいる音と、いまの行き先。 */
@@ -66,6 +72,12 @@ export function arrivalOf(project: Project, hold: FoundHold | null, busy: boolea
   const name = plain(soundRow(sound).name);
   const none = { label: "", at, pad, target: null };
   if (at === null && pad === null) return { ...none, words: `「${name}」を取り込む先を選んでいます (Esc でやめる)` };
+  return arrivalAt(project, name, hold, busy);
+}
+
+/** 「`name`」を、下のスロットかパッドへ持ってきたところ。`busy` は、前の取り込みが終わっていないか。 */
+export function arrivalAt(project: Project, name: string, { over: at, pad }: Under, busy: boolean): Arrival {
+  const none = { label: "", at, pad, target: null };
   if (busy) return { ...none, words: "まだ取り込めません: 前の取り込みが終わるのを待っています" };
   if (pad !== null) {
     const target = padTarget(project, pad);
