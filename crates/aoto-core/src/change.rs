@@ -49,6 +49,8 @@ pub(crate) use checks::check_clip_asset;
 pub(crate) use find::{broken, track_by_id};
 pub(crate) use lines::line_change;
 pub(crate) use places::Places;
+#[cfg(test)]
+pub(crate) use places::{places_of, Place};
 pub(crate) use steps::{apply_all, Reshaped};
 
 /// 変更を適用する向き。
@@ -445,7 +447,7 @@ changes! {
 
 impl Change {
     /// この変更で、クリップの場所 ([`Places`]) が変わりうるか。
-    const fn moves_clips(&self) -> bool {
+    pub(crate) const fn moves_clips(&self) -> bool {
         match self {
             // シーンの数が変わると、曲の上のクリップの、数えはじめがずれる。
             Self::TrackAdded { .. }

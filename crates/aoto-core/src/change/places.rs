@@ -41,7 +41,7 @@ pub(super) fn clip_at<'a>(
 }
 
 /// クリップのある場所: トラックの位置と、[`Track::every_clip`] の順の位置 (どちらも 0 始まり)。
-type Place = (usize, usize);
+pub(crate) type Place = (usize, usize);
 
 /// クリップの ID から、その場所。続けて当てる変更で、1 つごとに全部のクリップを探さないために、覚えておく。
 ///
@@ -56,7 +56,7 @@ pub(crate) enum Places {
 }
 
 /// すべてのクリップと、その場所。
-fn places_of(project: &Project) -> impl Iterator<Item = (ClipId, Place)> + '_ {
+pub(crate) fn places_of(project: &Project) -> impl Iterator<Item = (ClipId, Place)> + '_ {
     let tracks = project.tracks.iter().enumerate();
     tracks.flat_map(|(track, own)| {
         let slots = own.clips.iter().enumerate();
@@ -68,7 +68,7 @@ fn places_of(project: &Project) -> impl Iterator<Item = (ClipId, Place)> + '_ {
 }
 
 impl Places {
-    pub(super) fn of(&mut self, project: &mut Project, clip: ClipId) -> Option<Place> {
+    pub(crate) fn of(&mut self, project: &mut Project, clip: ClipId) -> Option<Place> {
         *self = match std::mem::take(self) {
             Self::New => Self::Asked,
             Self::Asked => Self::Known(places_of(project).collect()),
