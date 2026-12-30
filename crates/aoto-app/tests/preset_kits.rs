@@ -5,9 +5,9 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Error, LibraryHome, Work, Worker};
+use aoto_app::{App, Error, LibraryHome, Work};
 use aoto_core::strategies::param_value;
 use aoto_core::{
     Command, HostRef, Identity, Instrument, Pad, PadPlan, ParamHome, ParamId, ParamValue, Project,
@@ -71,17 +71,9 @@ impl Drop for Workspace {
     }
 }
 
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
-
 fn queued(app: App) -> (App, Receiver<Work>) {
     let (sender, works) = channel();
-    (app.with_worker(Queue(sender)), works)
+    (app.with_worker(sender), works)
 }
 
 fn save(name: &str, track: impl Into<HostRef>, device: Option<usize>) -> Request {

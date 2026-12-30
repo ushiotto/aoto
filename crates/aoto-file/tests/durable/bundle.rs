@@ -117,7 +117,7 @@ fn a_failure_at_any_step_leaves_all_or_nothing() {
             // 作ったのに「作れなかった」と言う (操作のあとの失敗) と、自分のものだと分からない。
             let left = entries(&folder.dir);
             let is_lie = matches!(fault, Fault::Fail { after: true, .. })
-                && matches!(op, super::faults::Op::Make | super::faults::Op::Create);
+                && matches!(op, aoto_props::Op::Make | aoto_props::Op::Create);
             if is_lie {
                 assert!(!left.contains(&"stems".to_owned()), "{fault:?} {left:?}");
             } else {

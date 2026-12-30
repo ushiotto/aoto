@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use aoto_core::Session;
@@ -27,22 +27,13 @@ use aoto_ipc::{Request, View};
 
 use crate::document::ProjectFile;
 use crate::jobs::{Disk, Finished, Plan, Prepared, Work};
-use crate::{App, Error, Worker};
+use crate::{App, Error};
 
 /// 排他せずに準備してみる回数。
 const ROUNDS: usize = 3;
 
 /// 準備したものを持ったまま、プロジェクトの排他を待つ時間の上限。確定は短いので、ふつうは待たない。
 const ROUND_WAIT: Duration = Duration::from_secs(1);
-
-/// 仕事を、進めずに受け取る。
-struct Taken(Sender<Work>);
-
-impl Worker for Taken {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
 
 /// `request` を、準備と確定に分けて行う。`None` なら、していない: 仕事にならない編集か、続けて先を越された。
 /// 呼び手が、はじめから排他して行う。
@@ -107,7 +98,7 @@ fn begun(
     request: &Request,
 ) -> Result<Option<(App, Work)>, Error> {
     let (sender, works) = channel();
-    let mut app = file.app(files, session).with_worker(Taken(sender));
+    let mut app = file.app(files, session).with_worker(sender);
     let _ = app.execute(request)?;
     Ok(works.try_recv().ok().map(|work| (app, work)))
 }

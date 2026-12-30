@@ -1,22 +1,21 @@
 //! 利用者の音のフォルダを、読むだけで調べ、見つけたものを正しく言い、途中でやめても・壊れても、前の索引を残すこと。
 
 use std::cell::Cell;
-use std::ffi::OsStr;
 use std::fs::{File, Permissions};
 use std::os::unix::fs::{symlink, FileExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use aoto_file::assets::{self, Task};
-use aoto_file::removal::Permit;
 use aoto_file::sounds::{
     FolderState, IndexState, Page, Problem, Query, Sound, Tally, Token, MAX_DEPTH, MAX_FOLDERS,
     MAX_HEADER_BYTES, MAX_PAGE,
 };
 use aoto_file::{
-    AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, SoundError,
-    SoundHome, LOCK_WAIT,
+    AssetError, AssetFolder, Disk, FileError, Files, Held, Progress, SoundError, SoundHome,
+    LOCK_WAIT,
 };
+use aoto_props::Over;
 
 use crate::assets::wav;
 use crate::faults::{files_in, Fault, Faulty, Folder};
@@ -350,34 +349,14 @@ struct Counting {
     reads: Cell<u64>,
 }
 
-impl Files for Counting {
+aoto_props::files!(Counting);
+impl Over for Counting {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         let read = Disk.read(file, buffer)?;
         if !is_ours(file) {
             self.reads.set(self.reads.get() + read as u64);
         }
         Ok(read)
-    }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -504,33 +483,13 @@ fn is_ours(file: &File) -> bool {
 /// 音のヘッダーを読む前に、何かをする。失敗したら、その読み込みの失敗。設定と索引の読み込みでは、何もしない。
 pub struct Midway<A: Fn() -> std::io::Result<()>>(pub A);
 
-impl<A: Fn() -> std::io::Result<()>> Files for Midway<A> {
+aoto_props::files!([A: Fn() -> std::io::Result<()>] Midway<A>);
+impl<A: Fn() -> std::io::Result<()>> Over for Midway<A> {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         if !is_ours(file) {
             (self.0)()?;
         }
         Disk.read(file, buffer)
-    }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

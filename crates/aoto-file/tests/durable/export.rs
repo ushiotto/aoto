@@ -8,8 +8,8 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use std::sync::Arc;
 
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Export, ExportError, Files, Progress, Replace};
+use aoto_file::{Dir, Disk, Export, ExportError, Files, Progress};
+use aoto_props::Over;
 use proptest::prelude::*;
 
 use super::faults::{Fault, Faulty, Folder};
@@ -132,10 +132,8 @@ struct Small {
     free: u64,
 }
 
-impl Files for Small {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
+aoto_props::files!(Small);
+impl Over for Small {
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         let fits = bytes.len().min(self.left.get());
         self.left.set(self.left.get() - fits);
@@ -145,21 +143,7 @@ impl Files for Small {
         }
         Ok(())
     }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
-    }
+
     fn free(&self, _: &Dir) -> std::io::Result<u64> {
         Ok(self.free)
     }
@@ -333,7 +317,8 @@ struct Overtaken<'a> {
     is_done: Cell<bool>,
 }
 
-impl Files for Overtaken<'_> {
+aoto_props::files!(Overtaken<'_>);
+impl Over for Overtaken<'_> {
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         let other = || {
             let mut other = Export::begin(Disk, self.path, None, 0).expect("the other begins");
@@ -351,24 +336,6 @@ impl Files for Overtaken<'_> {
             other();
         }
         own
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

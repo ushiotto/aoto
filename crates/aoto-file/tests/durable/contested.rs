@@ -6,12 +6,12 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::path::Path;
 
-use crate::faults::{session, Folder, Op};
+use crate::faults::{session, Folder};
 use aoto_core::Session;
-use aoto_file::removal::Permit;
 use aoto_file::{
     Belief, Conflict, Dir, Disk, FileError, Files, Identify, Identity, Replace, LOCK_WAIT,
 };
+use aoto_props::{Op, Over};
 
 fn bytes(session: &Session) -> Vec<u8> {
     aoto_file::format::encode(session)
@@ -38,8 +38,11 @@ impl<F: Fn()> Interrupted<F> {
             done: Cell::default(),
         }
     }
+}
 
-    fn run<T>(&self, op: Op, act: impl FnOnce() -> T) -> T {
+aoto_props::files!([F: Fn()] Interrupted<F>);
+impl<F: Fn()> Over for Interrupted<F> {
+    fn around<T>(&self, op: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         let index = self.log.borrow().len();
         self.log.borrow_mut().push(op);
         let mine = index == self.at;
@@ -52,30 +55,6 @@ impl<F: Fn()> Interrupted<F> {
         }
         self.done.set(self.done.get() || mine);
         done
-    }
-}
-
-impl<F: Fn()> Files for Interrupted<F> {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        self.run(Op::Create, || Disk.create(dir, name, mode))
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        self.run(Op::Write, || Disk.write(file, bytes))
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        self.run(Op::Sync, || Disk.sync(file))
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.run(Op::Rename, || Disk.rename(dir, from, to, replace))
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        self.run(Op::SyncDir, || Disk.sync_dir(dir))
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        self.run(Op::Relocate, || Disk.relocate(from, name, to, new))
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.run(Op::Remove, || Disk.unlink(dir, name, permit))
     }
 }
 
@@ -296,36 +275,19 @@ fn a_crash_right_after_swapping_with_another_version_keeps_that_version() {
             Ok(())
         }
     }
-    impl Files for Dying {
-        fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+
+    aoto_props::files!(Dying);
+    impl Over for Dying {
+        fn around<T>(&self, _: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
             self.alive()?;
-            Disk.create(dir, name, mode)
+            act()
         }
-        fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-            self.alive()?;
-            Disk.write(file, bytes)
-        }
-        fn sync(&self, file: &File) -> std::io::Result<()> {
-            self.alive()?;
-            Disk.sync(file)
-        }
+
         fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, how: Replace) -> std::io::Result<()> {
             self.alive()?;
             std::fs::write(&self.0, &self.1).expect("theirs");
             self.2.set(true);
             Disk.rename(dir, from, to, how)
-        }
-        fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-            self.alive()?;
-            Disk.sync_dir(dir)
-        }
-        fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-            self.alive()?;
-            Disk.relocate(from, name, to, new)
-        }
-        fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-            self.alive()?;
-            Disk.unlink(dir, name, permit)
         }
     }
     let folder = Folder::new("contested-crash");

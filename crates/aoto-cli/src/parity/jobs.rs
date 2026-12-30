@@ -11,7 +11,7 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     std::fs::write(&sound, wav(100)).expect("wav");
     let (jobs, works) = std::sync::mpsc::channel();
     let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
-    let app = app.with_worker(Channel(jobs));
+    let app = app.with_worker(jobs);
     let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
     let socket = live.socket.clone();
     let run = move |arguments: &[&str]| {
