@@ -46,13 +46,17 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aoto_audiofile::{Encoding, Format, WavReader, WavWriter};
-use aoto_core::{asset_file_name, AssetSource, Identity, MAX_ASSET_BYTES, MAX_ASSET_NAME_BYTES};
+use aoto_core::{
+    asset_file_name, AssetSource, Identity, SampleRate, MAX_ASSET_BYTES, MAX_ASSET_NAME_BYTES,
+};
+use aoto_pcm::HitFinder;
 
 use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look, Taken};
 use crate::identity::{exactly, read_some, Hashing, Stamp};
 use crate::progress::{Metered, Part, Progress};
 use crate::quarantine::{self, Entry, Quarantined, Verified};
 use crate::removal::{self, Cleared, Expired};
+use crate::samples::each_block;
 use crate::save::{is_temporary_of, lock, Notes, Place, WriteLock};
 use crate::sounds::Token;
 use crate::takes::Sound;
@@ -1195,6 +1199,39 @@ impl<F: Files> Writing<F> {
         }
     }
 
+    /// `original` を写し終えた書きかけ `sealed` の音の、打音の頭。頭から 1 度だけ読む。
+    fn hits(
+        &self,
+        sealed: &Sealed,
+        original: &Original,
+        part: &Part<'_>,
+    ) -> Result<Vec<u32>, FileError> {
+        let shown = self.dir().shown(sealed.name());
+        let broken = || AssetError::Broken {
+            path: original.path.clone(),
+        };
+        let found = self.dir().find(sealed.name(), None);
+        let Found::File(file, found) = found.map_err(FileError::io(&shown))? else {
+            return Err(changed(shown));
+        };
+        if !sealed.is(&Stamp::of(&found)) {
+            return Err(changed(shown));
+        }
+        let (channels, rate, _) = original.shape();
+        let rate = SampleRate::new(rate).map_err(|_| broken())?;
+        let mut finder = HitFinder::new(channels, rate).ok_or_else(broken)?;
+        let input = Metered::new(&self.files, file, part);
+        let read = WavReader::forward(BufReader::with_capacity(64 * 1024, input))
+            .and_then(|wav| each_block(wav, |samples| finder.push(samples)));
+        match read {
+            Ok(_) => Ok(finder.finish()),
+            Err(aoto_audiofile::Error::Io(error)) if error.kind() != ErrorKind::UnexpectedEof => {
+                Err(FileError::io(&shown)(error))
+            }
+            Err(_) => Err(broken().into()),
+        }
+    }
+
     /// 中身の名前に、いま何があるか。中身まで読んで確かめる。
     fn examine(&self, content: &Identity, part: &Part<'_>) -> Result<There, FileError> {
         let name = OsString::from(asset_file_name(content));
@@ -1498,6 +1535,34 @@ pub fn prepare_import<F: Files>(
     Ok((original.source(content)?, ready))
 }
 
+/// [`prepare_import`] に加えて、音の中の打音の頭 ([`HitFinder`]) も見つける。頭を探すのは、もとのファイルではなく、いま写したもの:
+/// 見つけた頭は、いつも、参照に書く中身のもの。持つのは、ひとかたまりと頭だけで、ファイルの長さによらない。
+///
+/// # Errors
+///
+/// [`prepare_import`] と同じ。音のデータが途中で切れているときも。
+pub fn prepare_import_with_hits<F: Files>(
+    task: Task<'_, F>,
+    folder: &AssetFolder,
+    held: Held,
+    path: &Path,
+    seen: Option<&Token>,
+) -> Result<(AssetSource, Vec<u32>, Ready<F>), FileError> {
+    let original = match seen {
+        Some(seen) => Original::listed(task.progress, path, seen)?,
+        None => Original::open(task.progress, path)?,
+    };
+    let progress = task.progress;
+    let mut hits = Vec::new();
+    let look = |writing: &Writing<F>, sealed: &Sealed, _: &Identity| {
+        let part = progress.part(original.length);
+        hits = writing.hits(sealed, &original, &part)?;
+        Ok(Wrong::Refuse)
+    };
+    let (content, ready) = copied_and_read(task, folder, held, &original, original.length, look)?;
+    Ok((original.source(content)?, hits, ready))
+}
+
 /// 録音したテイクの音 `sound` を、WAV として `folder` に取り込む準備をする。`name` は、参照に書く名前。
 /// テイクのファイルには触らない (ヘッダーは、写す先にだけ書く)。
 ///
@@ -1791,16 +1856,29 @@ pub(crate) fn copy_and_judge<F: Files>(
 fn copied<F: Files>(
     task: Task<'_, F>,
     folder: &AssetFolder,
-    mut held: Held,
+    held: Held,
     original: &Original,
     accept: impl FnOnce(&Identity) -> Result<Wrong, FileError>,
 ) -> Result<(Identity, Ready<F>), FileError> {
+    let accept = |_: &_, _: &_, content: &_| accept(content);
+    copied_and_read(task, folder, held, original, 0, accept)
+}
+
+/// [`copied`] と同じ。`accept` は、写した書きかけを `more` バイト読んでよい。
+fn copied_and_read<F: Files>(
+    task: Task<'_, F>,
+    folder: &AssetFolder,
+    mut held: Held,
+    original: &Original,
+    more: u64,
+    accept: impl FnOnce(&Writing<F>, &Sealed, &Identity) -> Result<Wrong, FileError>,
+) -> Result<(Identity, Ready<F>), FileError> {
     let progress = task.progress;
-    progress.expect(original.length);
+    progress.expect(original.length.saturating_add(more));
     let mut writing = Writing::begin(task, folder, &mut held)?;
     let part = progress.part(original.length);
     let (sealed, content) = writing.copy_original(original, &part)?;
-    let wrong = accept(&content)?;
+    let wrong = accept(&writing, &sealed, &content)?;
     let there = writing.examine(&content, &part)?;
     let piece = writing.piece(content, Some(sealed), there, wrong)?;
     let ready = Ready {

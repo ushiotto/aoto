@@ -91,7 +91,7 @@ test("each button names its target, and sends the file that was seen as one requ
     targets()
       .getAllByRole("button")
       .map(({ textContent }) => textContent),
-  ).toEqual(["新しいトラック › シーン 1", "取り込むだけ"]);
+  ).toEqual(["新しいトラック › シーン 1", "切り分ける › シーン 1", "取り込むだけ"]);
   await press("取り込むだけ");
   await settled();
   expect(imports()).toEqual([

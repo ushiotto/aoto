@@ -96,8 +96,8 @@ export const BROWSER = [
   ),
   request(
     "sound_import",
-    `見つけた音を、名前の出ている行き先へ取り込む (音を探す欄で音を選び、${TAB_THEN_ENTER})`,
+    `見つけた音を、名前の出ている行き先へ取り込むか、切り分けてドラムのトラックにする (音を探す欄で音を選び、${TAB_THEN_ENTER})`,
     ["asset_import"],
-    "aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>]",
+    "aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>] / aoto --live sound-slice <PATH> <SCENE> --seen <SEEN>",
   ),
 ] as const satisfies readonly Operation[];

@@ -73,6 +73,8 @@ fn index(failure: &Failure) -> usize {
         Failure::SoundGone { .. } => 25,
         Failure::SoundChanged { .. } => 26,
         Failure::SoundNotDownloaded { .. } => 27,
+        Failure::NothingToSlice { .. } => 28,
+        Failure::TooManySlices { .. } => 29,
     }
 }
 
@@ -155,6 +157,8 @@ fn failures() -> Vec<Failure> {
         Failure::SoundGone { message: message() },
         Failure::SoundChanged { message: message() },
         Failure::SoundNotDownloaded { message: message() },
+        Failure::NothingToSlice { message: message() },
+        Failure::TooManySlices { message: message() },
     ]
 }
 
@@ -533,6 +537,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
             track: serde_json::from_value(serde_json::json!(1)).ok(),
             scene: serde_json::from_value(serde_json::json!(1)).ok(),
             pad: serde_json::from_value(serde_json::json!(1)).ok(),
+            slices: Some(1),
         }),
         asset_report: full.then(|| {
             Box::new(AssetReport {
@@ -743,7 +748,7 @@ fn samples() -> Vec<String> {
     // どの variant も、少なくとも 1 つ。
     let mut kinds: Vec<usize> = failures.iter().map(index).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=27).collect::<Vec<_>>());
+    assert_eq!(kinds, (0..=29).collect::<Vec<_>>());
     // `Failure::kind` は、JSON の `kind` と同じ名前。
     for failure in &failures {
         let json = serde_json::to_value(failure).expect("json");

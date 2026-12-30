@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SliceBy {
-    /// 打音の頭 (読み込むときに見つけたもの)。音を読み込んでいるアプリが要る。
+    /// 打音の頭。クリップでは、読み込むときに見つけたもの (音を読み込んでいるアプリが要る)。取り込むファイルでは、仕事の中で見つける。
     Hits,
     /// クリップの頭から `beats` 拍ごと。
     Grid { beats: f64 },

@@ -19,4 +19,8 @@ scene?: SceneId,
 /**
  * 音を入れたドラムのパッド (足したものも)。パッドでなければ、項目ごと出ない。
  */
-pad?: PadId, };
+pad?: PadId, 
+/**
+ * 切り分けたスライスの数 ([`ImportTarget::Sliced`])。
+ */
+slices?: number, };
