@@ -391,13 +391,11 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | サンプルは、台帳と合うものだけが鳴る。ない・壊れた・大きすぎるものは、無音と状態になる | `aoto-file/tests/samples.rs`、`aoto-app/tests/assets/samples.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
-| 音源の部品 (`aoto_engine::synth`) は、発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
-| 減算方式の発音は、範囲の中のどんな設定でも有限。離したノートは必ず鳴り終わる | `aoto-engine/tests/synth_analog.rs` | 3 |
+| 音源の部品 (`aoto_engine::synth`) は、処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
 | FM の発音は、途中から鳴らしても、頭から鳴らしたものと合う。ブロックの切り方で変わらない。鳴っているあいだに回したつまみは、跳ねずに効く | `aoto-engine/src/voices/fm.rs` のテスト、`aoto-engine/tests/fm.rs` | 3 |
 | ウェーブテーブルの発音も同じ。表は折り返さず、ワープしても直流が残らない | `aoto-engine/src/voices/wavetable.rs`・`tables.rs` のテスト、`aoto-engine/tests/wavetable.rs` | 3 |
 | パラメータの表の選択肢は、どれも名前から読み戻せる (CLI で打てる) | `aoto-core/tests/devices.rs` の `every_choice_of_the_table_is_read_back_from_its_name` | 3 |
 | オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |
-| 発音 (`impl Voice`) を足したら、確保なしのテストにも足す | `aoto-harness/tests/synth_voices.rs` | 3 |
 | アプリの依頼 (`Request`) は、画面に返すものと音声スレッドが読むものを同じにする。失敗は何も変えない | `apps/desktop/src-tauri/src/tests.rs` | 3 |
 | 性能の計測が動き続ける (基準値は読める形でコミットされている) | `scripts/check.sh bench`、`aoto-harness/src/bench.rs` のテスト | 3 |
 | IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |
