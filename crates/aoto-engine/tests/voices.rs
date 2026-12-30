@@ -877,64 +877,68 @@ fn one_note_too_many_leaves_exactly_the_limit_and_steals_the_first_started() {
 /// 横取りされた発音は、その場では切れない: 1 ms かけて消える。横取りの前後で、隣り合うサンプルの差が跳ねない。
 #[test]
 fn a_stolen_voice_fades_out_without_a_click() {
-    let mut loudest = 0.0f64;
-    // 横取りが起きる位置を少しずつ変える (止められる発音の、波形のどこで起きても)。
-    for late in [0.02, 0.021, 0.022_3, 0.0237] {
-        let mut notes: Vec<NoteSpec> = (0..VOICES_PER_TRACK).map(|_| (36, 0.0, 2.0, 100)).collect();
-        // いちばん先に発音したノートだけ、高さを変えておく (止められるのは、これ)。
-        notes[0].0 = 31;
-        let without: Vec<NoteSpec> = notes[1..]
-            .iter()
-            .copied()
-            .chain([(48, late, 1.0, 100)])
-            .collect();
-        notes.push((48, late, 1.0, 100));
-        let frames = 2_400;
-        let mut engine = Engine::new(SR);
-        let all = render(
-            &mut engine,
-            &plan(&session(Instrument::Kick, 120.0, 4.0, &notes)),
-            frames,
-        );
-        assert_eq!(engine.census().stolen, 1);
-        let rest = render(
-            &mut Engine::new(SR),
-            &plan(&session(Instrument::Kick, 120.0, 4.0, &without)),
-            frames,
-        );
-        // 止められた発音だけの音。
-        let victim: Vec<f64> = all
-            .iter()
-            .zip(&rest)
-            .map(|(all, rest)| f64::from(*all) - f64::from(*rest))
-            .collect();
-        let steal = whole(late * 24_000.0f64);
-        let fade = fade_frames(SR);
-        loudest = loudest.max(victim[steal - 1].abs());
-        let natural = victim[..steal]
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).abs())
-            .fold(0.0, f64::max);
-        let step = victim[steal - 1..steal + fade + 2]
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).abs())
-            .fold(0.0, f64::max);
-        assert!(
+    // その場で切れば見分けられる大きさ。
+    for (instrument, enough) in [(Instrument::Kick, 0.2), (Instrument::Fm, 0.05)] {
+        let mut loudest = 0.0f64;
+        // 横取りが起きる位置を少しずつ変える (止められる発音の、波形のどこで起きても)。
+        for late in [0.02, 0.021, 0.022_3, 0.0237] {
+            let mut notes: Vec<NoteSpec> =
+                (0..VOICES_PER_TRACK).map(|_| (36, 0.0, 2.0, 100)).collect();
+            // いちばん先に発音したノートだけ、高さを変えておく (止められるのは、これ)。
+            notes[0].0 = 31;
+            let without: Vec<NoteSpec> = notes[1..]
+                .iter()
+                .copied()
+                .chain([(48, late, 1.0, 100)])
+                .collect();
+            notes.push((48, late, 1.0, 100));
+            let frames = 2_400;
+            let mut engine = Engine::new(SR);
+            let all = render(
+                &mut engine,
+                &plan(&session(instrument, 120.0, 4.0, &notes)),
+                frames,
+            );
+            assert_eq!(engine.census().stolen, 1);
+            let rest = render(
+                &mut Engine::new(SR),
+                &plan(&session(instrument, 120.0, 4.0, &without)),
+                frames,
+            );
+            // 止められた発音だけの音。
+            let victim: Vec<f64> = all
+                .iter()
+                .zip(&rest)
+                .map(|(all, rest)| f64::from(*all) - f64::from(*rest))
+                .collect();
+            let steal = whole(late * 24_000.0f64);
+            let fade = fade_frames(SR);
+            loudest = loudest.max(victim[steal - 1].abs());
+            let natural = victim[..steal]
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f64::max);
+            let step = victim[steal - 1..steal + fade + 2]
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f64::max);
+            assert!(
             step <= natural + 0.8 / fade as f64,
             "横取りのところで、隣り合うサンプルの差が {step} あります (ふだんは {natural} まで)"
         );
+            assert!(
+                victim[steal + fade..]
+                    .iter()
+                    .all(|sample| sample.abs() < 1e-5),
+                "消えきっていません"
+            );
+            assert!(victim[steal + fade / 2].abs() > 0.0, "すぐに切れています");
+        }
         assert!(
-            victim[steal + fade..]
-                .iter()
-                .all(|sample| sample.abs() < 1e-5),
-            "消えきっていません"
-        );
-        assert!(victim[steal + fade / 2].abs() > 0.0, "すぐに切れています");
-    }
-    assert!(
-        loudest > 0.2,
-        "止められる発音が、どの例でも小さすぎます ({loudest})。その場で切っても見分けられません"
+        loudest > enough,
+        "止められる発音が、どの例でも小さすぎます ({instrument:?}: {loudest})。その場で切っても見分けられません"
     );
+    }
 }
 
 /// 横取りが続きすぎたとき ([`STEAL_FADE_SECONDS`] のあいだに、鳴っている発音の横取りが [`VOICES_PER_TRACK`] 回を超える) は、
