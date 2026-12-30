@@ -122,11 +122,11 @@ fn before_devices(mut value: Value) -> Value {
                 if let Some(Value::Array(devices)) = fields.remove("devices") {
                     let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                     assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
-                    // サンプラーの設定は版 13 から、FM の設定は版 39 から、ウェーブテーブルの設定は版 42 から。上げると、既定の設定が入る。
+                    // サンプラーの設定は版 13 から、FM の設定は版 39 から、ウェーブテーブルの設定は版 42 から、アナログの設定は版 43 から。上げると、既定の設定が入る。
                     let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
                     let is_added = |key: &str| {
                         key == "sample"
-                            || ["smp_", "fm_", "wt_"]
+                            || ["smp_", "fm_", "wt_", "an_"]
                                 .iter()
                                 .any(|own| key.starts_with(own))
                     };
@@ -1288,13 +1288,14 @@ fn a_version_3_file_keeps_its_history_on_both_sides_of_the_cursor_as_changes() {
             "{at}"
         );
         assert_eq!(json!(session.revision()), before["revision"], "{at}");
-        // 写しはもう入っていない: 上げたファイルは、元より小さい。
+        // 写しはもう入っていない: 履歴は、元の写しの並びより小さい。
         let migrated = migrate(&fixture.text).expect("migrate");
         assert!(!migrated.contains(r#""undo":[{"tempo""#), "{at}");
-        assert!(migrated.len() < fixture.text.len(), "{at}");
         // 位置は、古い順に 0 から。いまの位置は Undo の段の数。
         let after: Value = serde_json::from_str(&migrated).expect("json");
         let history = &after["payload"]["history"];
+        let copies = before["undo"].to_string().len() + before["redo"].to_string().len();
+        assert!(history.to_string().len() < copies, "{at}");
         assert_eq!(history["base"], 0, "{at}");
         assert_eq!(history["undo"][0]["position"], 1, "{at}");
         assert_eq!(

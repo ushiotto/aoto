@@ -1111,7 +1111,7 @@ impl<'a> Walk<'a> {
                     self.make(Change::DeviceRemoved {
                         track,
                         device,
-                        value: *own,
+                        value: Box::new(*own),
                     })?;
                 }
             }
@@ -1318,7 +1318,7 @@ impl<'a> Walk<'a> {
                 Err(_) => self.make(Change::DeviceAdded {
                     track,
                     device: at,
-                    value: *own,
+                    value: Box::new(*own),
                 })?,
             }
         }

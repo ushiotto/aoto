@@ -176,7 +176,7 @@ export function clipSurveys(state: Script): Survey[] {
 }
 
 /** シンセ (FM、ウェーブテーブル) の音源の調査: ほかの音源にはないつまみ。 */
-export const synthSurvey = (id: "fm" | "wavetable", state: Script): Survey => {
+export const synthSurvey = (id: "fm" | "wavetable" | "analog", state: Script): Survey => {
   const source = state.project.tracks[0]?.devices.findIndex((device) => device.kind === "instrument") ?? 0;
   return controlSurvey(id, (page) => openDevice(page, state, source), `${PANEL} .device-body :is(${CONTROLS})`);
 };

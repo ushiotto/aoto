@@ -2502,6 +2502,44 @@ mod tests {
         }
     }
 
+    /// 説明のはじめのかっこに並ぶ名前は、選べる値の名前と、同じ順。書き方の説明が添えてあってもよい。
+    #[test]
+    fn the_doc_of_a_choice_names_the_values_it_takes() {
+        let mut named = 0;
+        for param in ParamId::all() {
+            let aoto_core::Range::Choice { choices } = param.descriptor().range else {
+                continue;
+            };
+            // 値が多いので、並べずに、書き方や使い方を説明している。
+            if matches!(
+                param,
+                ParamId::DelaySync | ParamId::ArpRate | ParamId::ScaleType
+            ) {
+                continue;
+            }
+            let value = clap::ValueEnum::to_possible_value(&param).expect("a value");
+            let doc = value.get_help().expect("a doc").to_string();
+            let Some((_, listed)) = doc.split_once(" (") else {
+                continue;
+            };
+            let listed = listed.split(')').next().expect("a list");
+            // かっこの中の説明に、ほかのパラメータの名前が出ることがある (arp_style の arp_seed)。
+            let mut told: Vec<&str> = Vec::new();
+            for own in listed
+                .split(|own: char| !own.is_ascii_alphanumeric() && !"_#".contains(own))
+                .filter(|own| !own.is_empty() && !ParamId::all().any(|other| other.name() == *own))
+            {
+                if !told.contains(&own) {
+                    told.push(own);
+                }
+            }
+            let taken: Vec<&str> = choices.iter().filter_map(|own| own.choice_name()).collect();
+            assert_eq!(told, taken, "{param}: {doc}");
+            named += 1;
+        }
+        assert!(named > 20, "{named} docs name their values");
+    }
+
     /// パラメータの範囲・単位・既定値は、`aoto_core` の表 1 つから来る。ヘルプ・コマンドの検査・`show` の一覧が
     /// 食い違わないことを、表の行ごとに確かめる (ヘルプの文は、ここに書いた形と突き合わせる)。
     #[test]

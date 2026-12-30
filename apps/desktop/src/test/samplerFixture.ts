@@ -22,7 +22,7 @@ export const SAMPLER = {
   smp_gain_db: 0,
 } as const;
 
-/** シンセ (FM とウェーブテーブル) の設定の既定値。 */
+/** シンセの設定の既定値。 */
 export const SYNTHS = {
   fm_ratio: 1,
   fm_fine: 0,
@@ -38,6 +38,23 @@ export const SYNTHS = {
   wt_attack_ms: 0,
   wt_decay_ms: 500,
   wt_sustain: 0,
+  an_wave1: "sawtooth",
+  an_wave2: "sawtooth",
+  an_level2: 1,
+  an_semi2: 0,
+  an_fine2: 7,
+  an_width: 0.5,
+  an_sub: 0,
+  an_noise: 0,
+  an_filter: "lp12",
+  an_cutoff_hz: 2000,
+  an_resonance: 0,
+  an_drive_db: 0,
+  an_track: 0,
+  an_amount: 0,
+  an_attack_ms: 0,
+  an_decay_ms: 500,
+  an_sustain: 0,
 } as const;
 
 /** 音声ファイル。中身の指紋は `sha`。 */

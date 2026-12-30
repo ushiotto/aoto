@@ -27,6 +27,10 @@ const OF_FM: [ParamId; MAX_DIALS] = [ParamId::FmRatio, ParamId::FmFine, ParamId:
 /// ウェーブテーブルの動く値。[`Waving`] の中も、この順。
 const OF_WAVETABLE: [ParamId; 2] = [ParamId::WtPosition, ParamId::WtWarp];
 
+/// アナログシンセの動く値。[`Shaping`] の中も、この順。
+const OF_ANALOG: [ParamId; MAX_DIALS] =
+    [ParamId::AnWidth, ParamId::AnCutoffHz, ParamId::AnResonance];
+
 /// 動く値 1 つの、つまみの値と、追う速さ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Dial {
@@ -54,6 +58,7 @@ impl Dials {
         let params: &[ParamId] = match source {
             Source::Fm(_) => &OF_FM,
             Source::Wavetable(_) => &OF_WAVETABLE,
+            Source::Analog(_) => &OF_ANALOG,
             _ => &[],
         };
         let Some(device) = track.source().filter(|_| !params.is_empty()) else {
@@ -211,6 +216,14 @@ impl Trails {
                 warp: warp.get(..len).unwrap_or_default(),
             });
         }
+        if first == ParamId::AnWidth {
+            let [width, cutoff, resonance] = &self.0;
+            return Moves::Analog(Shaping {
+                width: width.get(..len).unwrap_or_default(),
+                cutoff: cutoff.get(..len).unwrap_or_default(),
+                resonance: resonance.get(..len).unwrap_or_default(),
+            });
+        }
         Moves::Fm(self.bending(len))
     }
 
@@ -242,6 +255,7 @@ pub(super) fn detune(cents: f64) -> f64 {
 pub(crate) enum Moves<'a> {
     Fm(Bending<'a>),
     Wavetable(Waving<'a>),
+    Analog(Shaping<'a>),
 }
 
 impl<'a> Moves<'a> {
@@ -249,20 +263,46 @@ impl<'a> Moves<'a> {
         match self {
             Self::Fm(own) => Self::Fm(own.part(range)),
             Self::Wavetable(own) => Self::Wavetable(own.part(range)),
+            Self::Analog(own) => Self::Analog(own.part(range)),
         }
     }
 
     pub(super) const fn fm(self) -> Option<Bending<'a>> {
         match self {
             Self::Fm(own) => Some(own),
-            Self::Wavetable(_) => None,
+            Self::Wavetable(_) | Self::Analog(_) => None,
         }
     }
 
     pub(super) const fn wavetable(self) -> Option<Waving<'a>> {
         match self {
             Self::Wavetable(own) => Some(own),
-            Self::Fm(_) => None,
+            Self::Fm(_) | Self::Analog(_) => None,
+        }
+    }
+
+    pub(super) const fn analog(self) -> Option<Shaping<'a>> {
+        match self {
+            Self::Analog(own) => Some(own),
+            Self::Fm(_) | Self::Wavetable(_) => None,
+        }
+    }
+}
+
+/// アナログシンセの、フレームごとの値。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Shaping<'a> {
+    pub(super) width: &'a [f64],
+    pub(super) cutoff: &'a [f64],
+    pub(super) resonance: &'a [f64],
+}
+
+impl Shaping<'_> {
+    pub(super) fn part(self, range: Range<usize>) -> Self {
+        Self {
+            width: self.width.get(range.clone()).unwrap_or_default(),
+            cutoff: self.cutoff.get(range.clone()).unwrap_or_default(),
+            resonance: self.resonance.get(range).unwrap_or_default(),
         }
     }
 }
@@ -341,7 +381,7 @@ mod tests {
         let moves = own.filter(|own| own.descriptor().automation != Automation::Never);
         assert_eq!(
             moves.collect::<Vec<_>>(),
-            [&OF_FM[..], &OF_WAVETABLE].concat()
+            [&OF_FM[..], &OF_WAVETABLE, &OF_ANALOG].concat()
         );
     }
 

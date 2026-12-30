@@ -94,7 +94,13 @@ export interface Dial {
   caption: string;
 }
 
-/** FM とウェーブテーブルも使う、サンプラーと同じパラメータ (音量の包絡と大きさ)。 */
+/** シンセの、設定の名前の頭。 */
+const SYNTHS = [
+  ["fm_", "fm"],
+  ["wt_", "wavetable"],
+  ["an_", "analog"],
+] as const;
+/** シンセも使う、サンプラーと同じパラメータ (音量の包絡と大きさ)。 */
 const SHARED_BY_SYNTHS: ReadonlySet<ParamId> = new Set([
   "smp_attack_ms",
   "smp_decay_ms",
@@ -105,10 +111,10 @@ const SHARED_BY_SYNTHS: ReadonlySet<ParamId> = new Set([
 
 /** 音源のパラメータのうち、いま選んである音源に効くもの。ほかの音源のものは出さない。 */
 export function applies(device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean {
-  if (param.startsWith("fm_")) return device.instrument === "fm";
-  if (param.startsWith("wt_")) return device.instrument === "wavetable";
+  const owner = SYNTHS.find(([prefix]) => param.startsWith(prefix));
+  if (owner !== undefined) return device.instrument === owner[1];
   if (!param.startsWith("smp_")) return true;
-  const isSynth = device.instrument === "fm" || device.instrument === "wavetable";
+  const isSynth = SYNTHS.some(([, name]) => device.instrument === name);
   return device.instrument === "sampler" || (isSynth && SHARED_BY_SYNTHS.has(param));
 }
 

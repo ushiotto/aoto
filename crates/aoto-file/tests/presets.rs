@@ -300,7 +300,11 @@ fn an_lfo_on_the_instrument_is_written_as_a_version_older_ones_call_newer() {
             serde_json::from_str(&encode(&decode(text).expect("open"))).expect("json");
         written["version"].as_u64()
     };
-    for (source, param) in [("fm", "fm_index"), ("wavetable", "wt_position")] {
+    for (source, param) in [
+        ("fm", "fm_index"),
+        ("wavetable", "wt_position"),
+        ("analog", "an_cutoff_hz"),
+    ] {
         assert_eq!(version(&swaying_source(7, source, param)), Some(7));
         for old in 2..7 {
             let error = refusal(&swaying_source(old, source, param));
@@ -320,15 +324,19 @@ fn a_preset_names_the_values_of_a_synth_only_when_they_were_turned() {
         let text = encode(
             &decode(&file("device", &json!([device("instrument", &params)]))).expect("open"),
         );
-        ["fm_", "wt_"].map(|own| text.contains(own))
+        ["fm_", "wt_", "an_"].map(|own| text.contains(own))
     };
-    assert_eq!(written(json!({ "instrument": "saw" })), [false, false]);
+    assert_eq!(
+        written(json!({ "instrument": "saw" })),
+        [false, false, false]
+    );
     assert_eq!(
         written(json!({ "instrument": "wavetable" })),
-        [false, false]
+        [false, false, false]
     );
-    assert_eq!(written(json!({ "wt_warp": 0.5 })), [false, true]);
-    assert_eq!(written(json!({ "fm_index": 9.0 })), [true, false]);
+    assert_eq!(written(json!({ "an_sub": 0.5 })), [false, false, true]);
+    assert_eq!(written(json!({ "wt_warp": 0.5 })), [false, true, false]);
+    assert_eq!(written(json!({ "fm_index": 9.0 })), [true, false, false]);
 }
 
 /// あとの版がパラメータを足したとき、前のプリセットでは、それが書かれていない。表の既定値になる。
@@ -477,7 +485,7 @@ fn the_largest_chain_fits_the_size_limit() {
 
 #[test]
 fn the_presets_that_come_with_aoto_are_readable_and_need_no_sound() {
-    assert!(FACTORY_PRESETS.len() <= 16);
+    assert!(FACTORY_PRESETS.len() <= 20);
     assert!(FACTORY_PRESETS.is_sorted_by_key(|(name, _)| *name));
     for (name, text) in FACTORY_PRESETS {
         let preset = decode(text).unwrap_or_else(|error| panic!("{name}: {error}"));

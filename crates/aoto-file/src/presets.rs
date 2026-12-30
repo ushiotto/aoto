@@ -519,8 +519,8 @@ fn encode_device(device: &PresetDevice) -> Value {
     let kind = device.settings.kind();
     let params = kind.params().iter().filter_map(|param| {
         let value = device.settings.get(*param)?;
-        // FM とウェーブテーブルの値は、既定なら書かない: 使わないプリセットは、それを知らない aoto でも読める。
-        let later = ["fm_", "wt_"]
+        // シンセの値は、既定なら書かない: 使わないプリセットは、それを知らない aoto でも読める。
+        let later = ["fm_", "wt_", "an_"]
             .iter()
             .any(|own| param.name().starts_with(own));
         if later && value == param.descriptor().default {
@@ -978,7 +978,23 @@ impl Fields {
 pub const FACTORY: &str = "factory:";
 
 /// aoto に入っているプリセット。どれも aoto のデバイスだけで、録音した音は使わない。
-pub const FACTORY_PRESETS: [(&str, &str); 16] = [
+pub const FACTORY_PRESETS: [(&str, &str); 20] = [
+    (
+        "factory:AN Buzz Saw",
+        include_str!("factory/an-buzz-saw.aotopreset"),
+    ),
+    (
+        "factory:AN Howl",
+        include_str!("factory/an-howl.aotopreset"),
+    ),
+    (
+        "factory:AN Rust Bass",
+        include_str!("factory/an-rust-bass.aotopreset"),
+    ),
+    (
+        "factory:AN Steam",
+        include_str!("factory/an-steam.aotopreset"),
+    ),
     (
         "factory:Acid Saw",
         include_str!("factory/acid-saw.aotopreset"),

@@ -62,6 +62,33 @@ impl Amp {
         self.envelope.is_done()
     }
 
+    /// 次の `room` フレーム ([`BATCH`] まで) の音量と、そのうち鳴っているフレーム数 (鳴り終わるか、`fade` が消えきるまで)。
+    #[inline]
+    pub(super) fn levels(
+        &mut self,
+        mut fade: Option<&mut Fade>,
+        room: usize,
+    ) -> ([f64; BATCH], usize) {
+        let mut levels = [0.0; BATCH];
+        let mut count = 0;
+        for level in levels.iter_mut().take(room) {
+            if self.envelope.is_done() {
+                if let Some(fade) = fade {
+                    fade.finish();
+                }
+                break;
+            }
+            let gain = match fade.as_deref_mut().map(Fade::tick) {
+                Some(None) => break,
+                Some(Some(gain)) => gain,
+                None => 1.0,
+            };
+            *level = self.envelope.tick(&self.loudness.contour) * self.level * gain;
+            count += 1;
+        }
+        (levels, count)
+    }
+
     /// `waves` が返す波 (渡した範囲のぶん。長さは [`BATCH`] まで) に音量をかけて、`out` に足す。
     /// 足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
     #[inline]
@@ -73,23 +100,7 @@ impl Amp {
     ) -> usize {
         let mut written = 0;
         for chunk in out.chunks_mut(BATCH) {
-            let mut levels = [0.0; BATCH];
-            let mut count = 0;
-            for (level, _) in levels.iter_mut().zip(chunk.iter()) {
-                if self.envelope.is_done() {
-                    if let Some(fade) = fade.as_deref_mut() {
-                        fade.finish();
-                    }
-                    break;
-                }
-                let gain = match fade.as_deref_mut().map(Fade::tick) {
-                    Some(None) => break,
-                    Some(Some(gain)) => gain,
-                    None => 1.0,
-                };
-                *level = self.envelope.tick(&self.loudness.contour) * self.level * gain;
-                count += 1;
-            }
+            let (levels, count) = self.levels(fade.as_deref_mut(), chunk.len());
             let waves = waves(written..written + count);
             for ((sample, wave), level) in chunk.iter_mut().zip(waves).zip(levels).take(count) {
                 *sample += wave * level;

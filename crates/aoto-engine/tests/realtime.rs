@@ -1197,13 +1197,44 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
             .expect("depth");
     }
 
+    // アナログと、鳴っているあいだにフィルターを替え、カットオフを揺らした計画。
+    let mut analog = waves.clone();
+    analog
+        .dispatch(&Command::tune(
+            1,
+            ParamId::Instrument,
+            aoto_core::Instrument::Analog,
+        ))
+        .expect("analog");
+    let mut ladder = analog.clone();
+    for (param, value) in [
+        (ParamId::AnFilter, aoto_core::AnalogFilter::Ladder.into()),
+        (ParamId::AnResonance, 1.0.into()),
+        (ParamId::AnSub, 1.0.into()),
+        (ParamId::AnNoise, aoto_core::ParamValue::Number(1.0)),
+    ] {
+        ladder
+            .dispatch(&Command::tune(1, param, value))
+            .expect("ladder");
+    }
+    for own in ["an_cutoff_hz", "an_resonance", "an_width"] {
+        ladder
+            .dispatch(&Command::LfoSetDepth {
+                track: 1.into(),
+                lfo: 1.into(),
+                target: format!("device_param/1/{own}").parse().unwrap(),
+                depth: 0.9,
+            })
+            .expect("depth");
+    }
+
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 257 * 2];
     let plans = [
-        &s, &hats, &fm, &turned, &waves, &other, &waves, &stopped, &s,
+        &s, &hats, &fm, &turned, &waves, &other, &waves, &analog, &ladder, &analog, &stopped, &s,
     ];
-    for round in 0..270 {
+    for round in 0..360 {
         if round % 30 == 0 {
             sender.send(plan(plans[round / 30]));
         }

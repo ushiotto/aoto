@@ -41,3 +41,18 @@ test("the wavetable synth shows its own values, its sweep beside the position an
     ["attack", "decay", "sustain"],
   ]);
 });
+
+test("the analog synth shows its own values, its sweep beside the cutoff and the envelope below", () => {
+  expect(choicesFor("analog")).toEqual(["instrument", "an_wave1", "an_wave2", "an_filter"]);
+  const own = dialsOf("analog").filter((id) => id.startsWith("an_"));
+  expect(own).toHaveLength(14);
+  expect(dialsOf("analog").filter((id) => !id.startsWith("an_"))).toEqual(
+    dialsOf("fm").filter((id) => id.startsWith("smp_")),
+  );
+  const rows = rowsOf({ kind: "instrument", instrument: "analog" });
+  const at = rows.findIndex(({ key }) => key === "an_cutoff_hz");
+  expect(rows.slice(at, at + 2).map(({ numbers }) => numbers.map(({ caption }) => caption))).toEqual([
+    ["Cutoff", "sweep"],
+    ["attack", "decay", "sustain"],
+  ]);
+});
