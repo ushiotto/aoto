@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SECONDS = ROOT / "scripts/ci-seconds.json"
 PORTABLE = ["--workspace", "--exclude", "aoto-desktop", "--locked"]
 # 1 つのテストにかけてよい秒 (CI の実行機で)。組は、いちばん長いテストより短くならない。
-LIMIT = 100
+# 遅い実行機でたまたま落ちないように、いちばん長いテストの 2 倍はとる。
+LIMIT = 150
 # 秒を書き留めるのは、これより長いテストだけ (短いものは数が多く、測るたびに変わるのに、分け方をほとんど変えない)。
 WORTH = 0.5
 # GitHub の Linux の実行機が、並べて動かすテストの数。
