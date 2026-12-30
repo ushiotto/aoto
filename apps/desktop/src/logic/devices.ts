@@ -130,6 +130,9 @@ export const rowsOf = (device: Pick<Device, "kind"> & { instrument?: Instrument 
 /** ドラムのパッドの部品の行。 */
 export const padRows = (): ParamRow[] => rowsFrom(PARAMETERS.filter(({ pads }) => pads !== "never"));
 
+/** 1 行に並べる値の数。これより多いと、名前と値が幅に入らない。 */
+const ABREAST = 4;
+
 function rowsFrom(parameters: readonly ParamDescriptor[]): ParamRow[] {
   const rows: (ParamRow & { numbers: Dial[] })[] = [];
   for (const parameter of parameters) {
@@ -143,7 +146,18 @@ function rowsFrom(parameters: readonly ParamDescriptor[]): ParamRow[] {
     if (owner) owner.numbers.push({ param: id, label, caption });
     else rows.push({ key: id, choice: null, numbers: [{ param: id, label, caption }] });
   }
-  return rows;
+  return rows.flatMap((row) => folded(row));
+}
+
+/** 並びきらない行は、はじめの 2 つ (値と、その動く幅) と、残り (包絡) に分ける。 */
+function folded(row: ParamRow): ParamRow[] {
+  const rest = row.numbers.slice(2);
+  const [first] = rest;
+  if (first === undefined || row.numbers.length <= ABREAST) return [row];
+  return [
+    { ...row, numbers: row.numbers.slice(0, 2) },
+    { key: first.param, choice: null, numbers: rest },
+  ];
 }
 
 /**

@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { Job, Request } from "../src/types";
+import { pressPreset } from "./listRows";
 import { grabAndMove, grippable, takeReceived } from "./pointer";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -169,6 +170,7 @@ export async function pressAll(page: Page, presses: readonly Press[]): Promise<v
   /* oxlint-disable no-await-in-loop -- 前に押したものが出す部品を、次に押す */
   for (const press of presses) {
     if (typeof press === "string") await page.getByRole("button", { name: press, exact: true }).click();
+    else if ("preset" in press) await pressPreset(page, press.preset);
     else await page.getByRole("combobox", { name: press.list, exact: true }).selectOption({ label: press.option });
   }
   /* oxlint-enable no-await-in-loop */

@@ -1,6 +1,7 @@
 // 最小の窓で、下にモニターの帯が出ていても、プリセットの欄のどの部品にも手が届き、いちばん長い名前と理由が読めて、続けて当てられること。
 import { expect, test } from "@playwright/test";
 import { open, takeReceived } from "./app";
+import { reveal } from "./listRows";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { SCRIPTS } from "./scripts/index";
 
@@ -26,7 +27,9 @@ for (const { bars, dialogs, audio } of BARS)
     await expect(panel.getByRole("textbox", { name: "プリセットを名前で探す" })).toBeFocused();
     const rows = panel.locator(".preset-row");
     await expect(rows.first()).toBeVisible();
+    const list = panel.locator(".preset-list");
     // 理由は、行の中に全部見える (はみ出して切れない)。
+    await reveal(list, panel.locator(".preset-why"));
     for (const why of await panel.locator(".preset-why").all()) {
       await why.scrollIntoViewIfNeeded();
       await expect(why).toBeInViewport(whole);
@@ -34,12 +37,12 @@ for (const { bars, dialogs, audio } of BARS)
     }
     // まとまりの見出しも、切れない。
     const headings = panel.locator(".preset-heading");
-    await headings.first().scrollIntoViewIfNeeded();
+    await reveal(list, headings);
     await expect(headings.first()).toBeVisible();
     for (const heading of await headings.all())
       expect(await heading.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThanOrEqual(0);
     const remove = button(`${LONG} を消す`);
-    await remove.scrollIntoViewIfNeeded();
+    await reveal(list, remove);
     await expect(remove).toBeInViewport(whole);
     await takeReceived(page);
     await remove.click();
