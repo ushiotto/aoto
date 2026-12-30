@@ -6,8 +6,10 @@ import { hitsNote, markerRow, stuckNote, type MarkerRow } from "../logic/warpMar
 import type { Asset, SampleOutline, TrackId, View } from "../types";
 import type { Turning } from "./useTurn";
 import { useMarkers, type MarkerHand } from "./useMarkers";
-import { outlineOf, useOutline, useOutlinePart } from "./useOutline";
-import { useWaveHand, useWaveWindow, type WaveHand } from "./useWaveWindow";
+import type { WavePicture } from "./useWavePicture";
+import { useWaveHand, type WaveHand } from "./useWaveWindow";
+
+export type { WavePicture } from "./useWavePicture";
 
 /** 離したドラッグを、送らなかったときの知らせ。 */
 const DROPPED =
@@ -34,15 +36,11 @@ export function useClipWarp(
   track: TrackId,
   clip: SoundClip,
   asset: Asset,
+  { seen, look, outline, part }: WavePicture,
   turning: Turning,
   run: (action: Action) => void,
 ): ClipWarping {
   const at = { track, clip: clip.id, sound: clipSoundOf(view.project, clip) };
-  const { content, frames } = asset.source;
-  const [seen, look] = useWaveWindow({ sha256: content.sha256, frames });
-  const of = outlineOf(view, asset);
-  const outline = useOutline(of);
-  const part = useOutlinePart(of, seen);
   const row = markerRow(at, asset.source, clip.audio, outline, part, seen);
   const hand = useMarkers(row, run);
   // 掴んでいるあいだは、範囲を動かさない: 同じポインターの位置が、別の場所になる。

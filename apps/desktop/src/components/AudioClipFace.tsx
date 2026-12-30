@@ -1,3 +1,4 @@
+import { useSlicing, type SliceActions } from "../hooks/useSlicing";
 import { clipSoundOf, clipSoundText, toggleClipLoop } from "../logic/clips";
 import { keyArea } from "../logic/keyFocus";
 import { laneOf, type LanePick } from "../logic/lane";
@@ -7,13 +8,21 @@ import { EnvelopeLane } from "./EnvelopeLane";
 import { EnvelopePick } from "./EnvelopePick";
 import { OpButton } from "./OpButton";
 
+interface Props extends Omit<ClipSoundProps, "slicing"> {
+  lanes: LanePick;
+  busy: boolean;
+  slices: SliceActions;
+}
+
 /** 開いているオーディオクリップ: 起動の設定とループの入り切りの帯、その下に音の状態・波形・つまみ。 */
-export function AudioClipFace({ lanes, busy, ...props }: ClipSoundProps & { lanes: LanePick; busy: boolean }) {
-  const { view, track, clip, run } = props;
+export function AudioClipFace({ lanes, busy, slices, ...props }: Props) {
+  const { view, track, clip, asset, run } = props;
+  const slicing = useSlicing({ view, track, clip, asset, slices });
   const { looping } = clip.audio;
   const lane = laneOf(view.project, track, clip, lanes.shown);
   return (
     <section
+      ref={slicing.root}
       className="roll"
       tabIndex={-1}
       aria-busy={busy}
@@ -40,9 +49,19 @@ export function AudioClipFace({ lanes, busy, ...props }: ClipSoundProps & { lane
         >
           ループ
         </OpButton>
+        <OpButton
+          operation="slice_open"
+          className={slicing.open ? "slice-door on" : "slice-door"}
+          aria-pressed={slicing.open}
+          disabled={slicing.why !== null}
+          title={slicing.why ?? "音を切れ目で分けて、ドラムのパッドに並べる (下の段で、切れ目を見て決める)"}
+          onClick={slicing.toggle}
+        >
+          スライス
+        </OpButton>
       </ClipBar>
       {lane && <EnvelopeLane key={lane.key} view={view} track={track} clip={clip} lane={lane} run={run} />}
-      <ClipSound {...props} />
+      <ClipSound {...props} slicing={slicing} />
     </section>
   );
 }

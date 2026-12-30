@@ -160,7 +160,7 @@ export const openClip = (state: Script, dialogs: ClipScript, empty: boolean) => 
   else await slots.first().click();
   await page.locator(".wave-shape[d^=M], .sample-state button, .sample-picker").first().waitFor({ state: "attached" });
 };
-type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}` | "map_record_ready">;
+type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}` | "map_slices" | "map_record_ready">;
 
 /** オーディオクリップの調査: 起動の設定、波形のハンドルとつまみ、空のスロットに置く音、鳴らせないときにできること。 */
 export function clipSurveys(state: Script): Survey[] {

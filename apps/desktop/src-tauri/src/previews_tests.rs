@@ -226,6 +226,83 @@ fn a_file_at_plus_6_db_plays_unchanged_and_leaves_the_document_alone() {
     );
 }
 
+/// 切る前のスライス: クリップの音の、頼んだフレームだけが、ファイルのままの値で鳴る。読み込んでいなくても。何も変えない。
+#[test]
+fn a_part_of_a_clip_is_heard_alone_and_changes_nothing() {
+    let rig = Rig::new();
+    let path = rig.sound(
+        "steps.wav",
+        RATE,
+        &[(4_800, 0.1), (4_800, 0.2), (4_800, 0.4), (4_800, 1.5)],
+    );
+    rig.run(&Request::dispatch(Command::SceneAdd {
+        name: "S".to_owned(),
+    }));
+    rig.run(&Request::AssetImport {
+        path,
+        into: Some(aoto_ipc::ImportTarget::NewAudioTrack { scene: 1.into() }),
+        seen: None,
+        expected: ANY,
+    });
+    rig.run(&level_of(0));
+    let hear = |start, end, over| Request::ClipHear {
+        track: 1.into(),
+        scene: 1.into(),
+        start,
+        end,
+        over,
+        expected: ANY,
+    };
+    let before = rig.run(&Request::Show);
+    rig.run(&hear(4_800, 9_600, false));
+    rig.read();
+    let mut heard = rig.pump(BLOCK * 20);
+    heard.retain(|value| *value != 0.0);
+    // 立ち上げと下げのほかは、2 つめの段の値だけ。長さも、そのまま。
+    assert!((4_790..=4_800).contains(&heard.len()), "{}", heard.len());
+    assert!(heard.iter().all(|value| *value <= 0.2 + 1e-6));
+    let whole = heard.iter().filter(|value| near(**value, 0.2)).count();
+    assert!(whole >= 4_800 - 2 * FALL, "{whole}");
+    rig.tick(10);
+    assert_eq!(rig.sound_now().state, PreviewState::Ended);
+
+    // もう 1 度頼めば、新しいところから。途中でも。
+    rig.run(&hear(0, 14_400, false));
+    rig.read();
+    rig.pump(BLOCK);
+    rig.run(&hear(9_600, 14_400, false));
+    rig.read();
+    let again = rig.pump(BLOCK * 4);
+    assert!(again.iter().any(|value| near(*value, 0.4)));
+    // 立ち上がりが 0.2 を通り過ぎるだけで、前の頼みの続き (0.2 の段) は来ない。
+    let passing = again.iter().filter(|value| near(**value, 0.2)).count();
+    assert!(passing < 5, "{passing}");
+    rig.run(&Request::SoundStop);
+    assert!(rig.pump(BLOCK * 2)[FALL..]
+        .iter()
+        .all(|value| *value == 0.0));
+
+    // 0 dBFS を超えるところは、頼まれたときだけ。そこに来るまでは、鳴る。
+    rig.run(&hear(14_400, 19_200, false));
+    rig.read();
+    rig.pump(BLOCK);
+    rig.tick(10);
+    assert_eq!(rig.sound_now().state, PreviewState::TooLoud);
+    rig.run(&hear(14_400, 19_200, true));
+    rig.read();
+    assert!(rig.pump(BLOCK * 4).iter().any(|value| near(*value, 1.5)));
+
+    for (start, end) in [(5, 5), (9, 4), (19_200, 19_300)] {
+        let refused = rig.try_run(&hear(start, end, false)).expect_err("nothing");
+        assert!(refused.message.contains("nothing to hear"), "{refused:?}");
+    }
+    let after = rig.run(&Request::Show);
+    assert_eq!(
+        (after.project, after.revision),
+        (before.project, before.revision)
+    );
+}
+
 #[test]
 fn a_file_of_another_rate_keeps_its_length() {
     let rig = Rig::new();

@@ -201,6 +201,20 @@ impl<R: Read + Seek> WavReader<R> {
         input.seek(SeekFrom::Start(start))?;
         Self::at_data(input, walk, size, false)
     }
+
+    /// 次の `frames` フレームを、読まずに飛ばす。残りより多ければ、終わりまで。
+    /// # Errors
+    /// 入力を進められないとき。
+    pub fn skip(&mut self, frames: u64) -> Result<(), Error> {
+        let samples = frames.saturating_mul(u64::from(self.spec.channels));
+        let samples = u32::try_from(samples)
+            .unwrap_or(u32::MAX)
+            .min(self.remaining);
+        let bytes = i64::from(samples) * i64::from(self.spec.bits / 8);
+        self.input.seek(SeekFrom::Current(bytes))?;
+        self.remaining -= samples;
+        Ok(())
+    }
 }
 
 impl<R: Read> WavReader<R> {

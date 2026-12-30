@@ -98,9 +98,9 @@ export async function open(
 export const sendsOf = (received: Request[]) =>
   received.map((request) => (request.op === "dispatch" ? request.command.type : request.op));
 
-/** 開いているクリップの、`marker` 番め (1 始まり) のワープのマーカーを選ぶ。何も送らない。 */
+/** 開いているクリップの、`marker` 番め (1 始まり) のワープのマーカーか、切れ目を選ぶ。何も送らない。 */
 export async function showMarker(page: Page, marker: number) {
-  const strip = page.getByRole("listbox", { name: "ワープのマーカー" });
+  const strip = page.getByRole("listbox", { name: /^(?:ワープのマーカー|切れ目)$/u });
   await strip.focus();
   // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
   for (let at = 0; at < marker; at += 1) await page.keyboard.press("Meta+ArrowRight");
@@ -108,7 +108,7 @@ export async function showMarker(page: Page, marker: number) {
   expect(await takeReceived(page)).toEqual([]);
 }
 
-/** 選んだワープのマーカーを掴み、`px` だけ右へ運ぶ。離さないので、何も送らない。 */
+/** 選んだワープのマーカーか切れ目を掴み、`px` だけ右へ運ぶ。離さないので、何も送らない。 */
 export async function dragMarker(page: Page, px: number) {
   const box = await page.locator(".marker.chosen").boundingBox();
   if (box === null) throw new Error("選んだマーカーがありません");

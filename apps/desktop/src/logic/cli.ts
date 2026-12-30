@@ -10,7 +10,7 @@ import type {
   ResumeScope,
   SliceOrder,
 } from "../types";
-import { bouncePlaces, bounceWords, sliceLine } from "./cliBounce";
+import { bouncePlaces, bounceWords, partLine, sliceLine } from "./cliBounce";
 import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
@@ -107,14 +107,18 @@ function overwriteWords(seen: Extract<Request, { op: "save" }>["overwrite"]): st
 const padLine = (hit: Extract<Request, { velocity: number }>): string =>
   liveLine("pad-play", [argument(hit.track), argument(hit.pad)], optionWords(hit), [`--velocity=${hit.velocity}`]);
 
-const kitLine = (request: Extract<Request, { velocity: number } | { order: SliceOrder }>): string =>
-  request.op === "pad_play" ? padLine(request) : sliceLine(request);
+const kitLine = (
+  request: Extract<Request, { velocity: number } | { order: SliceOrder } | { op: "clip_hear" }>,
+): string => {
+  if (request.op === "pad_play") return padLine(request);
+  return request.op === "clip_hear" ? partLine(request) : sliceLine(request);
+};
 
 /** 表示・新規・開く・保存・音声の設定も含めて、操作をそのまま再現する CLI の行を返す。 */
 export function requestToCli(request: Request): string {
   if (isLibraryRequest(request)) return libraryLine(request);
   if (isRecordingRequest(request)) return recordingLine(request);
-  if (request.op === "pad_play" || request.op === "clip_slice") return kitLine(request);
+  if (request.op === "pad_play" || request.op === "clip_slice" || request.op === "clip_hear") return kitLine(request);
   switch (request.op) {
     case "dispatch":
       return toCli(request.command, request, request.gesture);
