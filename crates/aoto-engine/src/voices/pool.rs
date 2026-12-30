@@ -588,6 +588,11 @@ impl Pool {
     }
 
     /// 新しい発音のための置き場を決める。空きがなければ横取りする。鳴らせなければ `None`。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     fn allocate(&mut self, tuning: &Tuning) -> Option<u8> {
         let free = !self.voiced & ALL;
         if free != 0 {
@@ -846,6 +851,11 @@ impl Pool {
     }
 
     /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     fn hold(
         &mut self,
         (index, cause): (usize, Cause),
@@ -870,6 +880,11 @@ impl Pool {
     }
 
     /// `voice` を、空いている置き場 `place` に置く。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     fn put(
         &mut self,
         place: u8,
