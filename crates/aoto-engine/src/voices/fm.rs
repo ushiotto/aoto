@@ -201,10 +201,21 @@ impl Fm {
         let mut waves = [0.0; BATCH];
         for (operator, phase) in self.phases.iter_mut().enumerate().rev() {
             let mut turns = [0.0; BATCH];
-            for (turn, ratio) in turns.iter_mut().zip(ratios).take(count) {
+            let mut turn_by = |turn: &mut f64, step: f64| {
                 *turn = *phase;
-                *phase += step_of(operator, self.increment, ratio);
+                *phase += step;
                 *phase -= f64::from(u8::from(*phase >= 1.0));
+            };
+            if operator > 0 && moves.is_some() {
+                for (turn, ratio) in turns.iter_mut().zip(ratios).take(count) {
+                    turn_by(turn, step_of(operator, self.increment, ratio));
+                }
+            } else {
+                // 止まっている比と、音になる波は、フレームごとに計算しない。
+                let step = step_of(operator, self.increment, self.patch.ratio);
+                for turn in turns.iter_mut().take(count) {
+                    turn_by(turn, step);
+                }
             }
             for ((wave, turn), depth) in waves.iter_mut().zip(turns).zip(depth) {
                 *wave = sine(turn + *wave * depth);
