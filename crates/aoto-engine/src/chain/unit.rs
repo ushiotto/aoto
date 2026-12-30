@@ -308,6 +308,13 @@ impl Unit {
             _ => None,
         }
     }
+
+    pub(super) fn reverb(&mut self) -> Option<&mut Reverb> {
+        match &mut self.0 {
+            Any::Reverb(reverb) => Some(reverb),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

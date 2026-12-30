@@ -2180,6 +2180,41 @@ pub fn compressors_moved(session: &Session) -> Result<Session, BuildError> {
     self::session(session.clone(), &commands)
 }
 
+/// [`all_tracks_busy`] の、すべてのトラックにリバーブを挿した状態。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_reverberating() -> Result<Session, BuildError> {
+    let busy = all_tracks_busy()?;
+    let commands: Vec<Command> = (1..=busy.project().tracks.len())
+        .map(|track| Command::DeviceInsert {
+            track: track.into(),
+            position: 2,
+            kind: DeviceKind::Reverb,
+            chain: None,
+        })
+        .collect();
+    session(busy, &commands)
+}
+
+/// `session` ([`all_tracks_reverberating`]) の、すべてのリバーブの残響時間を、既定値から離した状態。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn reverbs_moved(session: &Session) -> Result<Session, BuildError> {
+    let commands: Vec<Command> = (1..=session.project().tracks.len())
+        .map(|track| Command::DeviceSetParam {
+            track: track.into(),
+            device: 2.into(),
+            param: ParamId::ReverbDecayS,
+            value: 8.0.into(),
+        })
+        .collect();
+    self::session(session.clone(), &commands)
+}
+
 /// [`all_notes_looping`] のループの終わり (拍)。コマンドが許すいちばん短い範囲 (`aoto_core::MIN_LOOP_BEATS`)。
 pub const LOOPING_END_BEATS: f64 = aoto_core::MIN_LOOP_BEATS;
 
