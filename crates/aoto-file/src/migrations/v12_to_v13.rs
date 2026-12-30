@@ -44,7 +44,7 @@ fn added() -> [(&'static str, Value); 16] {
 }
 
 /// 履歴のすべての変更に、場所と一緒に `visit` を呼ぶ。
-fn each_change(session: &mut Value, visit: &mut dyn FnMut(String, &mut Value)) {
+pub(super) fn each_change(session: &mut Value, visit: &mut dyn FnMut(String, &mut Value)) {
     for side in ["undo", "redo"] {
         let entries = session.pointer_mut(&format!("/history/{side}"));
         let entries = entries.and_then(Value::as_array_mut).into_iter().flatten();
@@ -73,7 +73,7 @@ fn each_source_of(holder: &mut Value, at: &str, visit: &mut dyn FnMut(String, &m
 }
 
 /// すべての音源のデバイスに、場所と一緒に `visit` を呼ぶ。
-fn each_source(session: &mut Value, visit: &mut dyn FnMut(String, &mut Value)) {
+pub(super) fn each_source(session: &mut Value, visit: &mut dyn FnMut(String, &mut Value)) {
     let tracks = session.pointer_mut("/project/tracks");
     let tracks = tracks.and_then(Value::as_array_mut).into_iter().flatten();
     for (index, track) in tracks.enumerate() {
@@ -180,6 +180,9 @@ mod tests {
                 serde_json::to_value(DeviceSettings::default_of(DeviceKind::Instrument))
                     .expect("json");
             expected["id"] = json!(2);
+            // FM の設定は、版 39 で入る。
+            let fields = expected.as_object_mut().expect("a device");
+            fields.retain(|name, _| !name.starts_with("fm_"));
             assert_eq!(device, expected, "{at}");
         }
         let mut again = migrated.clone();

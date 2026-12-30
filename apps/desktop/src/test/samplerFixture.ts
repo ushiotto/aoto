@@ -22,6 +22,17 @@ export const SAMPLER = {
   smp_gain_db: 0,
 } as const;
 
+/** FM の設定の既定値。 */
+export const FM = {
+  fm_ratio: 1,
+  fm_fine: 0,
+  fm_index: 2,
+  fm_shape: "smooth",
+  fm_attack_ms: 0,
+  fm_decay_ms: 500,
+  fm_sustain: 1,
+} as const;
+
 /** 音声ファイル。中身の指紋は `sha`。 */
 export const asset = (id: number, name: string, sha = String(id), source: Partial<AssetSource> = {}): Asset => ({
   id,
@@ -35,6 +46,7 @@ export const samplerDevice = (sample: AssetId | null, overrides: Partial<Source>
   kind: "instrument",
   instrument: "sampler",
   ...SAMPLER,
+  ...FM,
   sample,
   ...overrides,
 });

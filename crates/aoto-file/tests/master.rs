@@ -150,8 +150,10 @@ fn a_file_with_an_impossible_master_is_refused() {
         assert_ne!(refusal(&broken), "", "{place} = {value}");
     }
     // 音源は、マスターに入れない。
-    let source = file["payload"]["project"]["tracks"][0]["devices"][0].clone();
-    let sourced = edited(&text, &at(""), |all| *all = json!([source]));
+    let now = fixture("v39-master.aoto");
+    let own: Value = serde_json::from_str(&now).expect("json");
+    let source = own["payload"]["project"]["tracks"][0]["devices"][0].clone();
+    let sourced = edited(&now, &at(""), |all| *all = json!([source]));
     assert!(refusal(&sourced).contains("only a track has an instrument"));
     // 2 度書かれたデバイスと、多すぎるチェーン。
     let twice = edited(&text, &at(""), |all| {

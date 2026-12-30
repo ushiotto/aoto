@@ -30,7 +30,9 @@ use crate::echo::{DelayMode, DelaySync};
 use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
+use crate::project::{
+    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape,
+};
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
 ///
@@ -160,7 +162,7 @@ impl DeviceKind {
     #[must_use]
     pub const fn params(self) -> &'static [ParamId] {
         match self {
-            Self::Instrument => SamplerSettings::PARAMS,
+            Self::Instrument => INSTRUMENT_PARAMS,
             Self::Drive => &[ParamId::DriveDb, ParamId::Distortion],
             Self::Crush => &[ParamId::CrushBits, ParamId::CrushRateHz],
             Self::Filter => &[ParamId::Filter, ParamId::CutoffHz, ParamId::Resonance],
@@ -239,8 +241,11 @@ pub enum DeviceSettings {
         instrument: Instrument,
         /// サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
         sample: Option<AssetId>,
+        /// 立ち上がり・減り方・音量は、FM でも使う。
         #[serde(flatten)]
         sampler: SamplerSettings,
+        #[serde(flatten)]
+        fm: FmSettings,
     },
     Drive {
         /// 歪みの入力ゲイン (dB)。0 で歪みなし。
@@ -339,6 +344,7 @@ macro_rules! settings {
     (@blank DelaySync) => { DelaySync::Free };
     (@blank DelayMode) => { DelayMode::Stereo };
     (@blank Detector) => { Detector::Peak };
+    (@blank FmShape) => { FmShape::Smooth };
     (@blank SampleMode) => { SampleMode::Gated };
     (@blank ScaleRoot) => { ScaleRoot::C };
     (@blank ScaleType) => { ScaleType::Chromatic };
@@ -364,6 +370,42 @@ settings! {
     SmpSustain smp_sustain: f32 Number,
     SmpReleaseMs smp_release_ms: f32 Number,
     SmpGainDb smp_gain_db: f32 Number,
+}
+
+settings! {
+    /// FM の設定値。音源が FM でないあいだも、覚えている。
+    FmSettings;
+    FmRatio fm_ratio: f32 Number,
+    FmFine fm_fine: f32 Number,
+    FmIndex fm_index: f32 Number,
+    FmShape fm_shape: FmShape FmShape,
+    FmAttackMs fm_attack_ms: f32 Number,
+    FmDecayMs fm_decay_ms: f32 Number,
+    FmSustain fm_sustain: f32 Number,
+}
+
+const INSTRUMENT_PARAM_COUNT: usize = SamplerSettings::PARAMS.len() + FmSettings::PARAMS.len();
+
+/// 音源のデバイスのパラメータ: サンプラーのもの (音源の種類が先頭) のあとに、FM のもの。
+const INSTRUMENT_PARAMS: &[ParamId] = &joined(SamplerSettings::PARAMS, FmSettings::PARAMS);
+
+/// `first` のあとに `then`。長さが合わなければ、コンパイルが通らない (定数の中だけで使う)。
+#[expect(
+    clippy::indexing_slicing,
+    reason = "定数の計算なので、はみ出せばコンパイルが通らない"
+)]
+const fn joined(first: &[ParamId], then: &[ParamId]) -> [ParamId; INSTRUMENT_PARAM_COUNT] {
+    let mut all = [ParamId::Instrument; INSTRUMENT_PARAM_COUNT];
+    let mut at = 0;
+    while at < all.len() {
+        all[at] = if at < first.len() {
+            first[at]
+        } else {
+            then[at - first.len()]
+        };
+        at += 1;
+    }
+    all
 }
 
 settings! {
@@ -551,6 +593,7 @@ impl DeviceSettings {
                 instrument: Instrument::Saw,
                 sample: None,
                 sampler: SamplerSettings::BLANK,
+                fm: FmSettings::BLANK,
             },
             DeviceKind::Drive => Self::Drive {
                 drive_db: 0.0,
@@ -664,7 +707,9 @@ impl DeviceSettings {
             (Self::Instrument { instrument, .. }, ParamId::Instrument) => {
                 Some((*instrument).into())
             }
-            (Self::Instrument { sampler, .. }, param) => sampler.get(param),
+            (Self::Instrument { sampler, fm, .. }, param) => {
+                sampler.get(param).or_else(|| fm.get(param))
+            }
             (Self::Drive { drive_db, .. }, ParamId::DriveDb) => Some((*drive_db).into()),
             (Self::Drive { distortion, .. }, ParamId::Distortion) => Some((*distortion).into()),
             (Self::Crush { crush_bits, .. }, ParamId::CrushBits) => Some((*crush_bits).into()),
@@ -713,7 +758,9 @@ impl DeviceSettings {
                 ParamId::Instrument,
                 ParamValue::Instrument(v),
             ) => *instrument = v,
-            (Self::Instrument { sampler, .. }, param, value) => return sampler.write(param, value),
+            (Self::Instrument { sampler, fm, .. }, param, value) => {
+                return sampler.write(param, value) || fm.write(param, value);
+            }
             (Self::Drive { drive_db, .. }, ParamId::DriveDb, Number(v)) => *drive_db = v,
             (Self::Drive { distortion, .. }, ParamId::Distortion, ParamValue::Distortion(v)) => {
                 *distortion = v;
@@ -838,7 +885,7 @@ pub enum ChainError {
     /// 音源を、挿す・消す・動かす・バイパスする操作。
     #[error(
         "a track always has exactly one instrument: it cannot be inserted, removed, moved or bypassed \
-         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler|drums>)"
+         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler|drums|fm>)"
     )]
     InstrumentIsFixed,
     #[error(

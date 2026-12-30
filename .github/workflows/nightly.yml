@@ -1,0 +1,125 @@
+name: nightly
+
+# ランダムなテストだけを、普段の何十倍もの数で回す (scripts/nightly.py)。めったに起きない例を、関係のない PR ではなく、ここで見つける。
+# PR の CI (ci-ok) にも、マージにも関わらない。落ちる例を見つけても緑で、issue に書く。赤いのは、動かせなかったとき。
+on:
+  schedule:
+    # 日本の 2:37。ちょうどの時刻は、GitHub が混んで遅れやすい。
+    - cron: "37 17 * * *"
+  # 直しや、このスクリプトを確かめるとき: gh workflow run nightly.yml --ref <ブランチ> -f minutes=1
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: テスト 1 つにかける時間 (分)
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    # 写し (fork) では、毎晩動かさない。
+    if: github.event_name != 'schedule' || github.repository == 'ushiotto/aoto'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nightly
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - env:
+          MINUTES: ${{ inputs.minutes || '5' }}
+        run: scripts/nightly.py plan plan.json --shards 3 --minutes "$MINUTES"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-plan
+          path: plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  run:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nightly
+          save-if: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: nightly-plan
+      - env:
+          SHARD: ${{ matrix.shard }}
+        run: scripts/nightly.py run plan.json "$SHARD" "result-$SHARD.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-result-${{ matrix.shard }}
+          path: result-*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # アプリ本体は macOS でしか作れない。
+  desktop:
+    if: github.event_name != 'schedule' || github.repository == 'ushiotto/aoto'
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      # Tauri はビルド時にフロントエンドの成果物 (apps/desktop/dist) を取り込む。
+      - run: cd apps/desktop && npm ci && npm run build
+      - env:
+          MINUTES: ${{ inputs.minutes || '5' }}
+        run: |
+          scripts/nightly.py plan plan-desktop.json --package aoto-desktop --minutes "$MINUTES"
+          scripts/nightly.py run plan-desktop.json 1 result-desktop.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-result-desktop
+          path: |
+            plan-desktop.json
+            result-desktop.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # issue に書けるのは、ここだけ。リポジトリのコードは、このスクリプトのほか何も動かさない。
+  report:
+    needs: [plan, run, desktop]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: nightly-*
+          path: nightly
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_NOTE: "最後の実行: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: scripts/nightly.py report nightly --issue

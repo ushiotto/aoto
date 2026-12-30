@@ -100,6 +100,12 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Kick", device: "2 Chorus" },
   },
   {
+    name: "chain-fm",
+    shows: "FM の音源のつまみ: 比と深さ、深さの包絡、音量の包絡",
+    script: "chain_fm",
+    chain: { track: "Bass", device: "1 Source" },
+  },
+  {
     name: "chain-compressor",
     shows:
       "別のトラックを鍵にして下げているコンプレッサーと、天井に当たっているリミッター。どちらにも、下げている量が出る",
