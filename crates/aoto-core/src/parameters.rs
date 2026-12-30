@@ -109,9 +109,9 @@ pub enum ParamId {
     WtDecayMs,
     /// ウェーブテーブルの、鍵を押さえているあいだの位置の包絡 (`wt_amount` に対する割合)
     WtSustain,
-    /// アナログシンセの、1 つめの波 (sawtooth、pulse、triangle、sine)
+    /// アナログシンセの、1 つめの波 (sawtooth、pulse、triangle、sine_wave)
     AnWave1,
-    /// アナログシンセの、2 つめの波 (sawtooth、pulse、triangle、sine)
+    /// アナログシンセの、2 つめの波 (sawtooth、pulse、triangle、sine_wave)
     AnWave2,
     /// アナログシンセの、2 つめの波の大きさ。0 なら鳴らさない
     AnLevel2,
