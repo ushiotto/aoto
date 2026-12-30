@@ -70,6 +70,8 @@ pub enum Instrument {
     Fm,
     /// ウェーブテーブルシンセ。並んだ波形のあいだを動く (wt_* と、smp_ で始まる立ち上がり・減り方・音量)
     Wavetable,
+    /// アナログシンセ。オシレーター 2 つと、動くフィルター (an_* と、smp_ で始まる立ち上がり・減り方・音量)
+    Analog,
 }
 
 /// サンプラーの鳴らし方。
@@ -181,6 +183,70 @@ impl WaveTable {
     }
 }
 
+/// アナログシンセのオシレーターの波。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum AnalogWave {
+    /// ノコギリ波
+    #[default]
+    Saw,
+    /// 矩形波。幅は `an_width`
+    Pulse,
+    /// 三角波。`an_width` で、頂点が前後へ寄る
+    Triangle,
+    /// サイン波
+    Sine,
+}
+
+impl AnalogWave {
+    pub const ALL: [Self; 4] = [Self::Saw, Self::Pulse, Self::Triangle, Self::Sine];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Saw => "saw",
+            Self::Pulse => "pulse",
+            Self::Triangle => "triangle",
+            Self::Sine => "sine",
+        }
+    }
+}
+
+/// アナログシンセのフィルターの形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum AnalogFilter {
+    /// 高い音を削る (12 dB/oct)
+    #[default]
+    Lowpass,
+    /// カットオフのまわりだけを残す
+    Bandpass,
+    /// 低い音を削る (12 dB/oct)
+    Highpass,
+    /// 高い音を削る (24 dB/oct)。`an_drive_db` で歪み、レゾナンスを上げきると、自分で鳴り出す
+    Ladder,
+}
+
+impl AnalogFilter {
+    pub const ALL: [Self; 4] = [Self::Lowpass, Self::Bandpass, Self::Highpass, Self::Ladder];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lowpass => "lowpass",
+            Self::Bandpass => "bandpass",
+            Self::Highpass => "highpass",
+            Self::Ladder => "ladder",
+        }
+    }
+}
+
 /// 歪みの種類。強さは `drive_db`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -268,7 +334,7 @@ impl SatShape {
 }
 
 impl Instrument {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Saw,
         Self::Kick,
         Self::Hat,
@@ -276,6 +342,7 @@ impl Instrument {
         Self::Drums,
         Self::Fm,
         Self::Wavetable,
+        Self::Analog,
     ];
 
     /// JSON と CLI での名前。
@@ -289,6 +356,7 @@ impl Instrument {
             Self::Drums => "drums",
             Self::Fm => "fm",
             Self::Wavetable => "wavetable",
+            Self::Analog => "analog",
         }
     }
 }

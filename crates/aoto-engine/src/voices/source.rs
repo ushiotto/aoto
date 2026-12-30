@@ -9,6 +9,7 @@ use std::f64::consts::TAU;
 use aoto_core::{Instrument, Pad, PadId, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
+use super::analog::{self, Analog};
 use super::fm::{self, Fm};
 use super::kernel::Kernels;
 use super::moving::Moves;
@@ -81,6 +82,7 @@ pub(crate) enum Source {
     Hat,
     Fm(fm::Patch),
     Wavetable(wavetable::Patch),
+    Analog(analog::Patch),
     /// 音がまだなければ `None`: ノートは鳴らない (届いたあとのノートから鳴る)。
     Sampler(Option<Patch>),
     /// ドラム。音のあるパッドだけが、[`Pad`] の順 (ノート、同じノートなら弱いほうから) に並ぶ。
@@ -187,6 +189,10 @@ impl Source {
                 .source()
                 .and_then(|device| wavetable::Patch::of(&device.settings, rate))
                 .map_or(Self::Sampler(None), Self::Wavetable),
+            Instrument::Analog => track
+                .source()
+                .and_then(|device| analog::Patch::of(&device.settings, rate))
+                .map_or(Self::Sampler(None), Self::Analog),
             Instrument::Drums => {
                 // ミュートしたパッドと、音のない (まだ届いていない) パッドは、並べない: 弾いても、発音を使わない。
                 let pads = track.pads.iter();
@@ -515,6 +521,7 @@ pub(super) enum Voice {
     Hat(Hat),
     Fm(Fm),
     Wavetable(Wave),
+    Analog(Analog),
     Sampler(Sampler),
     /// トラックに 1 つの、オーディオクリップの発音。ほかの発音よりずっと大きいので、置き場には指すものだけを置く。中身を確保するのも
     /// 解放するのも、プールと一緒 (`Pool::reel`)。
@@ -690,6 +697,9 @@ impl Voice {
             }
             Source::Fm(patch) => Self::Fm(Fm::at(patch, increment, velocity, 0)),
             Source::Wavetable(patch) => Self::Wavetable(Wave::at(patch, increment, velocity, 0)),
+            Source::Analog(patch) => {
+                Self::Analog(Analog::at(patch, (increment, Hat::seed(note)), velocity, 0))
+            }
             Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
             Source::Drums(drums) => Self::sampler(hit(drums, note), note, tuning, 0)?,
             // オーディオクリップの発音は、作らずに、プールが持っているものを使い回す (`Pool::enter`)。
@@ -720,6 +730,8 @@ impl Voice {
     /// - kick: 位相は音程の落ち方を `age` フレームぶん積分した式、音程の上乗せと音量は指数の式。
     /// - hat: 矩形波の位相は整数の掛け算 (ちょうど同じ値)、雑音は `age` 個めから (ちょうど同じ列)、音量は指数の式。
     /// - FM とウェーブテーブル: 位相は saw と同じ式 (変調は、位相に足すだけ)、音量と、深さや表の位置は包絡の式。
+    /// - アナログ: 位相と包絡は FM と同じ式、雑音は hat と同じ。フィルターは、前の音を覚えていない状態から始まる
+    ///   (式では求まらない。チェーンのフィルターと同じ)。
     /// - サンプラー: 読む位置は整数の掛け算 (ちょうど同じ位置)、音量は指数の式。
     pub(super) fn resume(
         source: &Source,
@@ -739,6 +751,12 @@ impl Voice {
                 let velocity = f64::from(note.velocity) / 127.0;
                 let voice = Wave::at(patch, tuning.increment(note.pitch), velocity, age);
                 return (!voice.is_done()).then_some(Self::Wavetable(voice));
+            }
+            Source::Analog(patch) => {
+                let velocity = f64::from(note.velocity) / 127.0;
+                let own = (tuning.increment(note.pitch), Hat::seed(note));
+                let voice = Analog::at(patch, own, velocity, age);
+                return (!voice.is_done()).then_some(Self::Analog(voice));
             }
             Source::Saw | Source::Kick | Source::Hat | Source::Reel(_) => {}
         }
@@ -771,7 +789,11 @@ impl Voice {
                 hat.previous = hat.noise.tick();
                 hat.level = (hat.decay.ln() * frames).exp();
             }
-            Self::Fm(_) | Self::Wavetable(_) | Self::Sampler(_) | Self::Reel(_) => {}
+            Self::Fm(_)
+            | Self::Wavetable(_)
+            | Self::Analog(_)
+            | Self::Sampler(_)
+            | Self::Reel(_) => {}
         }
         (!voice.done()).then_some(voice)
     }
@@ -799,6 +821,7 @@ impl Voice {
             Self::Hat(hat) => hat.tune(increment, tuning),
             Self::Fm(fm) => fm.tune(increment),
             Self::Wavetable(wave) => wave.tune(increment),
+            Self::Analog(analog) => analog.tune(increment),
             Self::Sampler(sampler) => sampler.retune(pitch, ratio),
             // 高さは、ノートではなくクリップが決める ([`Reel::recut`])。
             Self::Reel(_) => {}
@@ -814,6 +837,7 @@ impl Voice {
             Self::Hat(hat) => &mut hat.gate,
             Self::Fm(fm) => return fm.release(),
             Self::Wavetable(wave) => return wave.release(),
+            Self::Analog(analog) => return analog.release(),
             Self::Sampler(sampler) => return sampler.release(),
             Self::Reel(reel) => return reel.release(),
         };
@@ -829,6 +853,7 @@ impl Voice {
             | Self::Hat(_)
             | Self::Fm(_)
             | Self::Wavetable(_)
+            | Self::Analog(_)
             | Self::Reel(_) => {
                 self.release(tuning);
             }
@@ -845,6 +870,7 @@ impl Voice {
             | Self::Hat(_)
             | Self::Fm(_)
             | Self::Wavetable(_)
+            | Self::Analog(_)
             | Self::Reel(_) => None,
         }
     }
@@ -869,6 +895,18 @@ impl Voice {
         }
     }
 
+    /// 横に並べて鳴らす発音なら、それ ([`analog::choir`])。
+    pub(super) const fn analog(&mut self) -> Option<&mut Analog> {
+        match self {
+            Self::Analog(own) => Some(own),
+            _ => None,
+        }
+    }
+
+    pub(super) const fn is_analog(&self) -> bool {
+        matches!(self, Self::Analog(_))
+    }
+
     /// 鳴り終わったか。
     pub(super) fn done(&self) -> bool {
         match self {
@@ -877,6 +915,7 @@ impl Voice {
             Self::Hat(hat) => hat.done(),
             Self::Fm(fm) => fm.is_done(),
             Self::Wavetable(wave) => wave.is_done(),
+            Self::Analog(analog) => analog.is_done(),
             Self::Sampler(sampler) => sampler.done(),
             Self::Reel(reel) => reel.done(),
         }
@@ -890,6 +929,7 @@ impl Voice {
             | Self::Hat(_)
             | Self::Fm(_)
             | Self::Wavetable(_)
+            | Self::Analog(_)
             | Self::Sampler(_) => false,
             Self::Reel(reel) => reel.has_begun(),
         }
@@ -903,6 +943,7 @@ impl Voice {
             | Self::Hat(_)
             | Self::Fm(_)
             | Self::Wavetable(_)
+            | Self::Analog(_)
             | Self::Sampler(_) => 0,
             Self::Reel(reel) => reel.fading(),
         }
@@ -918,6 +959,8 @@ impl Voice {
             Self::Wavetable(wave) => {
                 wave.render(None, out.moves.and_then(Moves::wavetable), out.mono)
             }
+            // 並べて鳴らす ([`Pool::render`])。
+            Self::Analog(_) => 0,
             Self::Sampler(sampler) => {
                 let out = out.of(sampler);
                 sampler.render(None, out)
@@ -939,6 +982,7 @@ impl Voice {
             Self::Wavetable(wave) => {
                 wave.render(Some(fade), out.moves.and_then(Moves::wavetable), out.mono)
             }
+            Self::Analog(_) => 0,
             Self::Sampler(sampler) => {
                 let out = out.of(sampler);
                 sampler.render(Some(fade), out)

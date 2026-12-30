@@ -8,8 +8,12 @@
 
 use std::f64::consts::PI;
 
+use aoto_core::{AnalogFilter, AnalogWave, DeviceSettings, SampleRate};
+
 use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
+use super::moving::{detune, Shaping};
+use super::sampler::{frames, gain_of};
 use super::source::Fade;
 use crate::synth::filter::{MAX_FILTER_HZ, MIN_FILTER_HZ};
 use crate::synth::group::{Feed, Group, Memory, Shape, SPAN};
@@ -61,7 +65,12 @@ pub(super) struct Analog {
     slope: f64,
     left: u8,
     memory: Memory,
+    /// まだ 1 フレームも書いていなければ、発音からのフレーム数。フィルターの係数は、はじめに聞くカットオフから求める。
+    entering: Option<u64>,
 }
+
+/// フィルターに入る音と、フレームごとの係数とレゾナンス。
+type Rows = [[f64; SPAN]; 3];
 
 impl Analog {
     /// 発音から `age` フレームめ。`increment` は、ノートの高さの 1 フレームの位相の進み。
@@ -81,14 +90,6 @@ impl Analog {
             own.set_phase(frames * (increment * ratio).min(MAX_PHASE_INCREMENT));
             own
         };
-        // 折れ線の、いまのところ。最初の間隔だけは、平ら。
-        let since = age % u64::from(STEP);
-        let node = |age: u64| Envelope::at(&patch.sweep, age).tick(&patch.sweep);
-        let from = age - since;
-        let to = patch.warp(increment, node(from));
-        let before = from.checked_sub(STEP.into());
-        let before = before.map_or(to, |age| patch.warp(increment, node(age)));
-        let slope = (to - before) / f64::from(STEP);
         Self {
             patch: *patch,
             first: turned(1.0),
@@ -98,11 +99,28 @@ impl Analog {
             increment,
             amp: Amp::at(patch.loudness, velocity, age),
             sweep: Envelope::at(&patch.sweep, age),
-            warp: before + slope * since as f64,
-            slope,
-            left: if since == 0 { 0 } else { STEP - (since as u8) },
+            warp: 0.0,
+            slope: 0.0,
+            left: 0,
             memory: Memory::default(),
+            entering: Some(age),
         }
+    }
+
+    /// カットオフの折れ線の、発音から `age` フレームめのところに着く。最初の間隔だけは、平ら。
+    fn enter(&mut self, age: u64) {
+        let patch = &self.patch;
+        let node = |age: u64| {
+            let swept = Envelope::at(&patch.sweep, age).tick(&patch.sweep);
+            patch.warp(self.increment, swept)
+        };
+        let since = u8::try_from(age % u64::from(STEP)).unwrap_or_default();
+        let from = age - u64::from(since);
+        let to = node(from);
+        let before = from.checked_sub(STEP.into()).map_or(to, node);
+        self.slope = (to - before) / f64::from(STEP);
+        self.warp = before + self.slope * f64::from(since);
+        self.left = if since == 0 { 0 } else { STEP - since };
     }
 
     pub(super) fn tune(&mut self, increment: f64) {
@@ -117,31 +135,37 @@ impl Analog {
         self.amp.is_done()
     }
 
-    /// フィルターに入る、次の `count` フレームの音と、フィルターの係数。
-    fn feed(&mut self, count: usize) -> ([f64; SPAN], [f64; SPAN]) {
-        let patch = &self.patch;
-        let (increment, width) = (self.increment, patch.width);
-        let (mut waves, mut warps) = ([0.0; SPAN], [0.0; SPAN]);
-        let out = waves.get_mut(..count).unwrap_or_default();
-        add(&mut self.first, (patch.first, increment, width), 1.0, out);
-        // 大きさが 0 のものは、手間もかけない。
-        if patch.level > 0.0 {
-            let second = (patch.second, increment * patch.ratio, width);
-            add(&mut self.second, second, patch.level, out);
-        }
-        if patch.sub > 0.0 {
-            let sub = (Waveform::Square, increment * 0.5, 0.5);
-            add(&mut self.sub, sub, patch.sub, out);
-        }
-        if patch.noise > 0.0 {
-            for wave in out {
-                *wave += patch.noise * self.noise.tick();
+    /// 次の `count` フレームの、フィルターに入るもの。`moves` があれば、そのフレームごとの値を聞く。
+    fn feed(&mut self, moves: Option<Shaping<'_>>, count: usize) -> Rows {
+        let mut widths = [self.patch.width; SPAN];
+        let mut cutoffs = [self.patch.cutoff_hz; SPAN];
+        let mut resonances = [self.patch.resonance; SPAN];
+        if let Some(moves) = moves {
+            let patch = &mut self.patch;
+            for (row, (heard, last)) in [&mut widths, &mut cutoffs, &mut resonances]
+                .into_iter()
+                .zip([
+                    (moves.width, &mut patch.width),
+                    (moves.cutoff, &mut patch.cutoff_hz),
+                    (moves.resonance, &mut patch.resonance),
+                ])
+            {
+                for (own, heard) in row.iter_mut().zip(heard).take(count) {
+                    (*own, *last) = (*heard, *heard);
+                }
             }
         }
-        for warp in warps.iter_mut().take(count) {
-            let swept = self.sweep.tick(&patch.sweep);
+        let mut waves = [0.0; SPAN];
+        self.sound(&widths, waves.get_mut(..count).unwrap_or_default());
+        let mut warps = [0.0; SPAN];
+        for (warp, cutoff) in warps.iter_mut().zip(cutoffs).take(count) {
+            self.patch.cutoff_hz = cutoff;
+            if let Some(age) = self.entering.take() {
+                self.enter(age);
+            }
+            let swept = self.sweep.tick(&self.patch.sweep);
             if self.left == 0 {
-                let to = patch.warp(increment, swept);
+                let to = self.patch.warp(self.increment, swept);
                 self.slope = (to - self.warp) / f64::from(STEP);
                 self.left = STEP;
             }
@@ -149,45 +173,116 @@ impl Analog {
             *warp = self.warp;
             self.warp += self.slope;
         }
-        (waves, warps)
+        [waves, warps, resonances]
+    }
+
+    /// オシレーターと雑音を、`out` に足す。
+    fn sound(&mut self, widths: &[f64; SPAN], out: &mut [f64]) {
+        let patch = &self.patch;
+        let increment = self.increment;
+        add(&mut self.first, (patch.first, increment, widths), 1.0, out);
+        // 大きさが 0 のものは、手間もかけない。
+        if patch.level > 0.0 {
+            let second = (patch.second, increment * patch.ratio, widths);
+            add(&mut self.second, second, patch.level, out);
+        }
+        if patch.sub > 0.0 {
+            let sub = (Waveform::Square, increment * 0.5, &[0.5; SPAN]);
+            add(&mut self.sub, sub, patch.sub, out);
+        }
+        if patch.noise > 0.0 {
+            for wave in out {
+                *wave += patch.noise * self.noise.tick();
+            }
+        }
     }
 }
 
 /// `shape` の波を `level` 倍して足す。波の種類は、フレームごとではなく、ここで 1 度だけ選ぶ。
 fn add(
     own: &mut Oscillator,
-    (shape, increment, width): (Waveform, f64, f64),
+    (shape, increment, widths): (Waveform, f64, &[f64; SPAN]),
     level: f64,
     out: &mut [f64],
 ) {
+    let rows = out.iter_mut().zip(widths);
     match shape {
-        Waveform::Sine => each(own, out, level, |own| {
+        Waveform::Sine => each(own, rows, level, |own, width| {
             own.tick(Waveform::Sine, increment, width)
         }),
-        Waveform::Saw => each(own, out, level, |own| {
+        Waveform::Saw => each(own, rows, level, |own, width| {
             own.tick(Waveform::Saw, increment, width)
         }),
-        Waveform::Square => each(own, out, level, |own| {
+        Waveform::Square => each(own, rows, level, |own, width| {
             own.tick(Waveform::Square, increment, width)
         }),
-        Waveform::Triangle => {
-            each(own, out, level, |own| {
-                own.tick(Waveform::Triangle, increment, width)
-            });
-        }
+        Waveform::Triangle => each(own, rows, level, |own, width| {
+            own.tick(Waveform::Triangle, increment, width)
+        }),
     }
 }
 
-#[inline(always)]
-fn each(own: &mut Oscillator, out: &mut [f64], level: f64, tick: impl Fn(&mut Oscillator) -> f64) {
+#[inline]
+fn each<'a>(
+    own: &mut Oscillator,
+    rows: impl Iterator<Item = (&'a mut f64, &'a f64)>,
+    level: f64,
+    tick: impl Fn(&mut Oscillator, f64) -> f64,
+) {
     let mut turning = *own;
-    for wave in out {
-        *wave += level * tick(&mut turning);
+    for (wave, width) in rows {
+        *wave += level * tick(&mut turning, *width);
     }
     *own = turning;
 }
 
+const fn waveform(wave: AnalogWave) -> Waveform {
+    match wave {
+        AnalogWave::Saw => Waveform::Saw,
+        AnalogWave::Pulse => Waveform::Square,
+        AnalogWave::Triangle => Waveform::Triangle,
+        AnalogWave::Sine => Waveform::Sine,
+    }
+}
+
 impl Patch {
+    /// 音源の設定から、`rate` のエンジンのための 1 組を作る。
+    pub(super) fn of(settings: &DeviceSettings, rate: SampleRate) -> Option<Self> {
+        let DeviceSettings::Instrument {
+            sampler, analog, ..
+        } = settings
+        else {
+            return None;
+        };
+        Some(Self {
+            loudness: Loudness::of(sampler, rate),
+            first: waveform(analog.an_wave_1),
+            second: waveform(analog.an_wave_2),
+            level: analog.an_level_2.into(),
+            ratio: detune(f64::from(analog.an_semi_2) * 100.0 + f64::from(analog.an_fine_2)),
+            width: analog.an_width.into(),
+            sub: analog.an_sub.into(),
+            noise: analog.an_noise.into(),
+            shape: match analog.an_filter {
+                AnalogFilter::Lowpass => Shape::Lowpass,
+                AnalogFilter::Bandpass => Shape::Bandpass,
+                AnalogFilter::Highpass => Shape::Highpass,
+                AnalogFilter::Ladder => Shape::Ladder,
+            },
+            drive: gain_of(analog.an_drive_db),
+            cutoff_hz: analog.an_cutoff_hz.into(),
+            resonance: analog.an_resonance.into(),
+            track: analog.an_track.into(),
+            amount: f64::from(analog.an_amount) / 12.0,
+            sweep: Contour {
+                attack: frames(analog.an_attack_ms, rate),
+                decay: frames(analog.an_decay_ms, rate),
+                sustain: analog.an_sustain.into(),
+            },
+            rate: rate.hz().into(),
+        })
+    }
+
     /// フィルターの係数 `tan(pi * fc / fs)`。
     fn warp(&self, increment: f64, swept: f64) -> f64 {
         // キートラックの真ん中は、中央の C。
@@ -202,6 +297,7 @@ impl Patch {
 /// いちばん長く鳴ったものの、足したフレーム数を返す。
 pub(super) fn choir<'a>(
     voices: impl Iterator<Item = (&'a mut Analog, Option<&'a mut Fade>)>,
+    moves: Option<Shaping<'_>>,
     out: &mut [f64],
 ) -> usize {
     let mut lived = 0;
@@ -212,7 +308,7 @@ pub(super) fn choir<'a>(
         for place in &mut row {
             *place = voices.next_if(|(own, _)| group.admits(own.patch.shape));
         }
-        lived = lived.max(sing(&mut group, &mut row, out));
+        lived = lived.max(sing(&mut group, &mut row, moves, out));
     }
     lived
 }
@@ -220,7 +316,12 @@ pub(super) fn choir<'a>(
 type Singer<'a> = Option<(&'a mut Analog, Option<&'a mut Fade>)>;
 
 /// 1 組ぶん。
-fn sing(group: &mut Group, row: &mut [Singer<'_>], out: &mut [f64]) -> usize {
+fn sing(
+    group: &mut Group,
+    row: &mut [Singer<'_>],
+    moves: Option<Shaping<'_>>,
+    out: &mut [f64],
+) -> usize {
     let mut lived = 0;
     for (index, chunk) in out.chunks_mut(BATCH).enumerate() {
         group.empty();
@@ -229,11 +330,14 @@ fn sing(group: &mut Group, row: &mut [Singer<'_>], out: &mut [f64]) -> usize {
         for ((voice, fade), part) in row.iter_mut().flatten().zip(&mut parts) {
             // もう終わっていれば 0 フレーム。列は空けずに、並びを保つ。
             *part = voice.amp.levels(fade.as_deref_mut(), chunk.len());
-            let (waves, warps) = voice.feed(part.1);
-            let feeds = waves.into_iter().zip(warps).map(|(wave, warp)| Feed {
+            let from = index * BATCH;
+            let moves = moves.map(|own| own.part(from..from + part.1));
+            let [waves, warps, resonances] = voice.feed(moves, part.1);
+            let feeds = waves.into_iter().zip(warps).zip(resonances);
+            let feeds = feeds.map(|((wave, warp), resonance)| Feed {
                 wave,
                 warp,
-                resonance: voice.patch.resonance,
+                resonance,
             });
             let filter = (voice.patch.shape, voice.patch.drive);
             group.push(filter, &voice.memory, feeds.take(part.1));
@@ -333,6 +437,7 @@ mod tests {
             let end = next.map_or(end, |own| own.min(end));
             choir(
                 own.iter_mut().map(|own| (&mut own.0, own.1.as_mut())),
+                None,
                 &mut out[at..end],
             );
             at = end;
@@ -371,10 +476,10 @@ mod tests {
                 let own = patch(shape);
                 let mut whole = vec![0.0; age as usize + 9_600];
                 let mut first = Analog::at(&own, (110.0 / RATE, 7), 1.0, 0);
-                choir(std::iter::once((&mut first, None)), &mut whole);
+                choir(std::iter::once((&mut first, None)), None, &mut whole);
                 let mut later = vec![0.0; 9_600];
                 let mut second = Analog::at(&own, (110.0 / RATE, 7), 1.0, age);
-                choir(std::iter::once((&mut second, None)), &mut later);
+                choir(std::iter::once((&mut second, None)), None, &mut later);
                 let apart = later
                     .iter()
                     .zip(&whole[age as usize..])
@@ -444,7 +549,7 @@ mod tests {
             });
             for (voices, best) in own.iter_mut().zip(&mut best) {
                 lap(best, |out| {
-                    choir(voices.iter_mut().map(|own| (own, None)), out);
+                    choir(voices.iter_mut().map(|own| (own, None)), None, out);
                 });
             }
         }

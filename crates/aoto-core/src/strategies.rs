@@ -1900,7 +1900,11 @@ pub fn needs_a_newer_instrument(command: &Command) -> bool {
         Command::DeviceSetParam { param, value, .. } => match value {
             ParamValue::Instrument(Instrument::Saw | Instrument::Kick | Instrument::Hat) => false,
             ParamValue::Instrument(
-                Instrument::Sampler | Instrument::Drums | Instrument::Fm | Instrument::Wavetable,
+                Instrument::Sampler
+                | Instrument::Drums
+                | Instrument::Fm
+                | Instrument::Wavetable
+                | Instrument::Analog,
             ) => true,
             _ => *param != ParamId::Instrument && DeviceKind::Instrument.params().contains(param),
         },

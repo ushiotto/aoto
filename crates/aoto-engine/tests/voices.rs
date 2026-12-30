@@ -23,13 +23,16 @@ use proptest::prelude::*;
 
 const SR: u32 = 48_000;
 const RATES: [u32; 4] = [8_000, 44_100, 48_000, 96_000];
-const INSTRUMENTS: [Instrument; 5] = [
+const INSTRUMENTS: [Instrument; 6] = [
     Instrument::Saw,
     Instrument::Kick,
     Instrument::Hat,
     Instrument::Fm,
     Instrument::Wavetable,
+    Instrument::Analog,
 ];
+/// どのフレームの音も式で書けるもの。アナログは、フィルターが前の音を覚えているので、書けない (`tests/analog.rs`)。
+const BY_FORMULA: &[Instrument] = INSTRUMENTS.split_at(5).0;
 
 /// まだ ID のないノート (pitch、start、length、velocity)。
 type NoteSpec = (u8, f64, f64, u8);
@@ -334,7 +337,9 @@ mod oracle {
                 (wave * level * velocity * 0.2, false)
             }
             // サンプルを選ばないサンプラーと、ドラムは、鳴らない (鳴るほうは tests/sampler.rs)。
-            super::Instrument::Sampler | super::Instrument::Drums => (0.0, false),
+            super::Instrument::Sampler | super::Instrument::Drums | super::Instrument::Analog => {
+                (0.0, false)
+            }
             super::Instrument::Hat => {
                 let scale = hz(voice.pitch) / hz(60);
                 let mut metal = 0.0;
@@ -472,7 +477,7 @@ fn every_instrument_matches_formulas_that_share_no_engine_code() {
         .filter(|note| note.2 > 0.001)
         .collect();
     assert_eq!(long.len(), notes.len() - 2);
-    for instrument in INSTRUMENTS {
+    for &instrument in BY_FORMULA {
         assert_matches_the_oracle(instrument, 120_000, 48_000, 1.0, &long, 60_000);
         assert_matches_the_oracle(instrument, 120_000, 48_000, 1.0, &notes, 60_000);
         assert_matches_the_oracle(instrument, 173_250, 44_100, 1.0, &notes, 40_000);
@@ -895,6 +900,7 @@ fn a_stolen_voice_fades_out_without_a_click() {
         (Instrument::Kick, 0.2),
         (Instrument::Fm, 0.05),
         (Instrument::Wavetable, 0.05),
+        (Instrument::Analog, 0.05),
     ] {
         let mut loudest = 0.0f64;
         // 横取りが起きる位置を少しずつ変える (止められる発音の、波形のどこで起きても)。
@@ -993,6 +999,7 @@ fn after_the_last_voice_ends_the_output_is_exactly_zero() {
         // fm: 既定のリリースは 10 ms。
         (Instrument::Fm, 480),
         (Instrument::Wavetable, 480),
+        (Instrument::Analog, 480),
     ] {
         // 0.25 拍 (6000 フレーム) のノート。
         let session = session(instrument, 120.0, 4.0, &[(45, 0.0, 0.25, 127)]);
@@ -1286,7 +1293,7 @@ fn a_note_under_way_sounds_from_the_frame_playback_enters_it() {
     type Enter<'a> = Box<dyn Fn(&mut Engine) + 'a>;
     const ENTER: usize = 7_000;
     const TOTAL: usize = 50_000;
-    for instrument in INSTRUMENTS {
+    for &instrument in BY_FORMULA {
         // 2 拍 (48000 フレーム) のノートと、その途中で始まって終わる短いノート。
         let notes = [(45, 0.0, 2.0, 127), (57, 0.5, 0.25, 90)];
         let playing = session(instrument, 120.0, 4.0, &notes);

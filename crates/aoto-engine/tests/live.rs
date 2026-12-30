@@ -77,6 +77,7 @@ fn band(instruments: &[Instrument], armed: usize) -> Session {
 
 const OF_FM: [&str; 2] = ["fm_index", "fm_ratio"];
 const OF_WAVETABLE: [&str; 2] = ["wt_warp", "wt_position"];
+const OF_ANALOG: [&str; 2] = ["an_cutoff_hz", "an_resonance"];
 
 /// トラック `track` の FM の深さと比を、LFO が揺らす。深さは、すぐに飛ぶ。揺れの時計は、曲が鳴っているあいだだけ進む。
 fn sway(track: usize, params: [&str; 2]) -> Vec<Command> {
@@ -186,10 +187,12 @@ fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_give
         Instrument::Kick,
         Instrument::Fm,
         Instrument::Wavetable,
+        Instrument::Analog,
     ];
     let moving = [
         (Instrument::Fm, OF_FM),
         (Instrument::Wavetable, OF_WAVETABLE),
+        (Instrument::Analog, OF_ANALOG),
     ];
     let moving = moving.map(|(own, params)| (own, Some(params)));
     for (instrument, swayed) in still.map(|own| (own, None)).into_iter().chain(moving) {
@@ -298,7 +301,12 @@ fn played_notes_go_through_the_devices_the_strip_and_the_sends() {
 
 #[test]
 fn velocity_scales_and_the_bend_moves_the_pitch_of_what_sounds() {
-    for instrument in [Instrument::Saw, Instrument::Fm, Instrument::Wavetable] {
+    for instrument in [
+        Instrument::Saw,
+        Instrument::Fm,
+        Instrument::Wavetable,
+        Instrument::Analog,
+    ] {
         let session = band(&[instrument], 1);
         let at = |velocity| {
             let message = MidiMessage::NoteOn {
@@ -1062,11 +1070,12 @@ proptest! {
         sizes in prop::collection::vec(1usize..700, 1..5),
     ) {
         let mut session = band(
-            &[Instrument::Saw, Instrument::Hat, Instrument::Fm, Instrument::Wavetable],
-            3,
+            &[Instrument::Saw, Instrument::Hat, Instrument::Fm, Instrument::Wavetable, Instrument::Analog],
+            5,
         );
         run(&mut session, &sway(3, OF_FM));
         run(&mut session, &sway(4, OF_WAVETABLE));
+        run(&mut session, &sway(5, OF_ANALOG));
         let plan = plan(&session);
         let mut at = 0;
         let mut events = Vec::new();

@@ -26,7 +26,8 @@ use crate::echo::{DelayMode, DelaySync};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::pads::Pad;
 use crate::project::{
-    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape, WaveTable,
+    AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits,
+    SampleMode, SatShape, WaveTable,
 };
 use crate::time::SampleRate;
 
@@ -43,7 +44,7 @@ use crate::time::SampleRate;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ParamId {
-    /// 音源の種類 (saw、kick、hat、sampler、drums、fm、wavetable)
+    /// 音源の種類 (saw、kick、hat、sampler、drums、fm、wavetable、analog)
     Instrument,
     /// サンプラーの、鳴らす区間の始まり (サンプルの長さに対する割合)
     SmpStart,
@@ -65,19 +66,19 @@ pub enum ParamId {
     SmpLoopEnd,
     /// サンプラーのループのつなぎの長さ (ms)。ループの始まりより前の音で足りるぶんまで。0 なら、つながずにそのまま折り返す (波形 1 周のループ)
     SmpLoopFadeMs,
-    /// サンプラー・FM・ウェーブテーブル の音量の立ち上がり (ms)。`amp_attack_ms` とも書ける
+    /// サンプラーとシンセの音量の立ち上がり (ms)。`amp_attack_ms` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_attack_ms"))]
     SmpAttackMs,
-    /// サンプラー・FM・ウェーブテーブル の音量が、サステインまで下がる時間 (ms)。`amp_decay_ms` とも書ける
+    /// サンプラーとシンセの音量が、サステインまで下がる時間 (ms)。`amp_decay_ms` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_decay_ms"))]
     SmpDecayMs,
-    /// サンプラー・FM・ウェーブテーブル の、鍵を押さえているあいだの音量。`amp_sustain` とも書ける
+    /// サンプラーとシンセの、鍵を押さえているあいだの音量。`amp_sustain` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_sustain"))]
     SmpSustain,
-    /// サンプラー・FM・ウェーブテーブル の、鍵を離してから消えるまでの時間 (ms)。`amp_release_ms` とも書ける
+    /// サンプラーとシンセの、鍵を離してから消えるまでの時間 (ms)。`amp_release_ms` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_release_ms"))]
     SmpReleaseMs,
-    /// サンプラー・FM・ウェーブテーブル の音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ。`amp_gain_db` とも書ける
+    /// サンプラーとシンセの音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ。`amp_gain_db` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_gain_db"))]
     SmpGainDb,
     /// FM の、変調する波の高さ (ノートの何倍か)。整数なら倍音、端数なら金属のような音
@@ -108,6 +109,40 @@ pub enum ParamId {
     WtDecayMs,
     /// ウェーブテーブルの、鍵を押さえているあいだの位置の包絡 (`wt_amount` に対する割合)
     WtSustain,
+    /// アナログシンセの、1 つめの波 (saw、pulse、triangle、sine)
+    AnWave1,
+    /// アナログシンセの、2 つめの波 (saw、pulse、triangle、sine)
+    AnWave2,
+    /// アナログシンセの、2 つめの波の大きさ。0 なら鳴らさない
+    AnLevel2,
+    /// アナログシンセの、2 つめの波の高さ (半音)
+    AnSemi2,
+    /// アナログシンセの、2 つめの波の細かいずれ (セント)。少しずらすと、うなる
+    AnFine2,
+    /// アナログシンセの、矩形波の幅 (1 周期のうち、上にいる割合)。三角波では、頂点の位置
+    AnWidth,
+    /// アナログシンセの、1 オクターブ下の矩形波の大きさ
+    AnSub,
+    /// アナログシンセの、雑音の大きさ
+    AnNoise,
+    /// アナログシンセのフィルターの形 (lowpass、bandpass、highpass、ladder)
+    AnFilter,
+    /// アナログシンセのフィルターのカットオフ (Hz)
+    AnCutoffHz,
+    /// アナログシンセのフィルターのレゾナンス。ladder では、0.89 より上で、フィルターが自分で鳴り出す (止めない)
+    AnResonance,
+    /// アナログシンセの、ladder に入れる前のゲイン (dB)。上げるほど歪む。ほかの形では効かない
+    AnDriveDb,
+    /// アナログシンセの、カットオフがノートの高さについていく割合。真ん中の C で、`an_cutoff_hz` のまま
+    AnTrack,
+    /// アナログシンセの、包絡がカットオフを動かす幅 (半音)。負なら、下へ
+    AnAmount,
+    /// アナログシンセの、カットオフの包絡の立ち上がり (ms)
+    AnAttackMs,
+    /// アナログシンセの、カットオフの包絡がサステインまで下がる時間 (ms)
+    AnDecayMs,
+    /// アナログシンセの、鍵を押さえているあいだのカットオフの包絡 (`an_amount` に対する割合)
+    AnSustain,
     /// ドラムのパッドの左右の位置。-1 が左、0 が中央、1 が右
     PadPan,
     /// ドラムのパッドのミュート (disabled、enabled)
@@ -322,6 +357,8 @@ pub enum ParamValue {
     SatShape(SatShape),
     FmShape(FmShape),
     WaveTable(WaveTable),
+    AnalogWave(AnalogWave),
+    AnalogFilter(AnalogFilter),
     DelaySync(DelaySync),
     DelayMode(DelayMode),
     SampleMode(SampleMode),
@@ -428,6 +465,18 @@ impl From<WaveTable> for ParamValue {
     }
 }
 
+impl From<AnalogWave> for ParamValue {
+    fn from(value: AnalogWave) -> Self {
+        Self::AnalogWave(value)
+    }
+}
+
+impl From<AnalogFilter> for ParamValue {
+    fn from(value: AnalogFilter) -> Self {
+        Self::AnalogFilter(value)
+    }
+}
+
 impl From<SatShape> for ParamValue {
     fn from(value: SatShape) -> Self {
         Self::SatShape(value)
@@ -456,6 +505,8 @@ impl ParamValue {
             Self::SatShape(value) => Some(value.name()),
             Self::FmShape(value) => Some(value.name()),
             Self::WaveTable(value) => Some(value.name()),
+            Self::AnalogWave(value) => Some(value.name()),
+            Self::AnalogFilter(value) => Some(value.name()),
             Self::DelaySync(value) => Some(value.name()),
             Self::DelayMode(value) => Some(value.name()),
             Self::SampleMode(value) => Some(value.name()),
@@ -479,6 +530,8 @@ impl ParamValue {
             Self::SatShape(_) => Some("SatShape"),
             Self::FmShape(_) => Some("FmShape"),
             Self::WaveTable(_) => Some("WaveTable"),
+            Self::AnalogWave(_) => Some("AnalogWave"),
+            Self::AnalogFilter(_) => Some("AnalogFilter"),
             Self::DelaySync(_) => Some("DelaySync"),
             Self::DelayMode(_) => Some("DelayMode"),
             Self::SampleMode(_) => Some("SampleMode"),
@@ -508,6 +561,8 @@ impl ParamValue {
             | Self::SatShape(_)
             | Self::FmShape(_)
             | Self::WaveTable(_)
+            | Self::AnalogWave(_)
+            | Self::AnalogFilter(_)
             | Self::DelaySync(_)
             | Self::Detector(_)
             | Self::ScaleRoot(_)
@@ -530,6 +585,8 @@ impl ParamValue {
             | Self::SatShape(_)
             | Self::FmShape(_)
             | Self::WaveTable(_)
+            | Self::AnalogWave(_)
+            | Self::AnalogFilter(_)
             | Self::DelaySync(_)
             | Self::DelayMode(_)
             | Self::Detector(_)
@@ -555,6 +612,8 @@ impl ParamValue {
             .chain(shapes)
             .chain(FmShape::ALL.iter().copied().map(Self::FmShape))
             .chain(WaveTable::ALL.iter().copied().map(Self::WaveTable))
+            .chain(AnalogWave::ALL.iter().copied().map(Self::AnalogWave))
+            .chain(AnalogFilter::ALL.iter().copied().map(Self::AnalogFilter))
             .chain(DelaySync::ALL.iter().copied().map(Self::DelaySync))
             .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
             .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
@@ -841,6 +900,7 @@ const INSTRUMENTS: &[ParamValue] = &[
     ParamValue::Instrument(Instrument::Drums),
     ParamValue::Instrument(Instrument::Fm),
     ParamValue::Instrument(Instrument::Wavetable),
+    ParamValue::Instrument(Instrument::Analog),
 ];
 const SAMPLE_MODES: &[ParamValue] = &[
     ParamValue::SampleMode(SampleMode::Gated),
@@ -859,6 +919,18 @@ const WAVE_TABLES: &[ParamValue] = &[
     ParamValue::WaveTable(WaveTable::Comb),
     ParamValue::WaveTable(WaveTable::Clang),
     ParamValue::WaveTable(WaveTable::Static),
+];
+const ANALOG_WAVES: &[ParamValue] = &[
+    ParamValue::AnalogWave(AnalogWave::Saw),
+    ParamValue::AnalogWave(AnalogWave::Pulse),
+    ParamValue::AnalogWave(AnalogWave::Triangle),
+    ParamValue::AnalogWave(AnalogWave::Sine),
+];
+const ANALOG_FILTERS: &[ParamValue] = &[
+    ParamValue::AnalogFilter(AnalogFilter::Lowpass),
+    ParamValue::AnalogFilter(AnalogFilter::Bandpass),
+    ParamValue::AnalogFilter(AnalogFilter::Highpass),
+    ParamValue::AnalogFilter(AnalogFilter::Ladder),
 ];
 const DISTORTIONS: &[ParamValue] = &[
     ParamValue::Distortion(Distortion::Fold),
@@ -1297,6 +1369,23 @@ impl ParamId {
             Self::WtAttackMs => "wt_attack_ms",
             Self::WtDecayMs => "wt_decay_ms",
             Self::WtSustain => "wt_sustain",
+            Self::AnWave1 => "an_wave_1",
+            Self::AnWave2 => "an_wave_2",
+            Self::AnLevel2 => "an_level_2",
+            Self::AnSemi2 => "an_semi_2",
+            Self::AnFine2 => "an_fine_2",
+            Self::AnWidth => "an_width",
+            Self::AnSub => "an_sub",
+            Self::AnNoise => "an_noise",
+            Self::AnFilter => "an_filter",
+            Self::AnCutoffHz => "an_cutoff_hz",
+            Self::AnResonance => "an_resonance",
+            Self::AnDriveDb => "an_drive_db",
+            Self::AnTrack => "an_track",
+            Self::AnAmount => "an_amount",
+            Self::AnAttackMs => "an_attack_ms",
+            Self::AnDecayMs => "an_decay_ms",
+            Self::AnSustain => "an_sustain",
             Self::PadPan => "pad_pan",
             Self::PadMute => "pad_mute",
             Self::PadChoke => "pad_choke",
@@ -1631,6 +1720,62 @@ impl ParamId {
             Self::WtAttackMs => sampler_time("Position attack", true, 0.0),
             Self::WtDecayMs => sampler_time("Position decay", false, 500.0),
             Self::WtSustain => sampler("Position sustain", Unit::None, number(0.0, 1.0), 0.0),
+            Self::AnWave1 => sampler_choice(
+                "Wave 1",
+                ANALOG_WAVES,
+                ParamValue::AnalogWave(AnalogWave::Saw),
+            ),
+            Self::AnWave2 => sampler_choice(
+                "Wave 2",
+                ANALOG_WAVES,
+                ParamValue::AnalogWave(AnalogWave::Saw),
+            ),
+            Self::AnLevel2 => sampler("Level 2", Unit::None, number(0.0, 1.0), 1.0),
+            Self::AnSemi2 => {
+                let range = Range::Number {
+                    min: -48.0,
+                    max: 48.0,
+                    off: None,
+                    integer: true,
+                };
+                let row = sampler("Pitch 2", Unit::Semitones, range, 0.0);
+                (row.0, row.1, row.2, row.3, row.4, Scaling::Discrete, row.6)
+            }
+            Self::AnFine2 => sampler("Fine 2", Unit::Cents, number(-100.0, 100.0), 7.0),
+            Self::AnWidth => moving(
+                "Pulse width",
+                Unit::None,
+                (0.02, 0.98, None),
+                0.5,
+                Scaling::Linear,
+            ),
+            Self::AnSub => sampler("Sub", Unit::None, number(0.0, 1.0), 0.0),
+            Self::AnNoise => sampler("Noise", Unit::None, number(0.0, 1.0), 0.0),
+            Self::AnFilter => sampler_choice(
+                "Filter",
+                ANALOG_FILTERS,
+                ParamValue::AnalogFilter(AnalogFilter::Lowpass),
+            ),
+            Self::AnCutoffHz => moving(
+                "Cutoff",
+                Unit::Hz,
+                (20.0, 20_000.0, None),
+                2_000.0,
+                Scaling::Logarithmic,
+            ),
+            Self::AnResonance => moving(
+                "Resonance",
+                Unit::None,
+                (0.0, 1.0, None),
+                0.0,
+                Scaling::Linear,
+            ),
+            Self::AnDriveDb => sampler("Drive", Unit::Db, number(0.0, 36.0), 0.0),
+            Self::AnTrack => sampler("Key track", Unit::None, number(0.0, 1.0), 0.0),
+            Self::AnAmount => sampler("Cutoff sweep", Unit::Semitones, number(-96.0, 96.0), 0.0),
+            Self::AnAttackMs => sampler_time("Cutoff attack", true, 0.0),
+            Self::AnDecayMs => sampler_time("Cutoff decay", false, 500.0),
+            Self::AnSustain => sampler("Cutoff sustain", Unit::None, number(0.0, 1.0), 0.0),
             Self::PadPan => sampler("Pan", Unit::None, number(-1.0, 1.0), 0.0),
             Self::PadMute => sampler_choice(
                 "Mute",
