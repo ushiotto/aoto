@@ -1,0 +1,102 @@
+//! 鳴らすために読み込んだ音の状態と、波形の絵。
+
+use aoto_core::{AssetId, FrameSpan, Identity};
+use serde::{Deserialize, Serialize};
+
+/// サンプラーが使っている音 1 つの、読み込みの状態。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SampleState {
+    pub asset: AssetId,
+    pub state: SampleStatus,
+    /// 読み込んだときの大きさ (バイト)。読み込んでいなくても、要る大きさ。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub bytes: u64,
+    /// 数でない値 (NaN・無限大) だったので、0 にして鳴らしているサンプルの数。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub broken_samples: u64,
+}
+
+/// 波形の絵の、欲しいところ: `start` 以上 `end` 未満のフレーム。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct OutlinePart {
+    /// 絵のはじまり (ファイルのフレーム)
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub start: u64,
+    /// 絵の終わり (ファイルのフレーム。そのフレームは入らない)。音の終わりを超えたぶんは、捨てる
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub end: u64,
+    /// 点の数 ([`MAX_OUTLINE_POINTS`] まで)。範囲がこれより短ければ、1 フレームに 1 点
+    pub points: u16,
+}
+
+/// 1 つの絵に頼める点の数の上限。
+pub const MAX_OUTLINE_POINTS: u16 = 4_096;
+
+/// 読み込んだ音 1 つの、波形の絵。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SampleOutline {
+    pub asset: AssetId,
+    /// どの中身の絵か (同じ `asset` でも、`asset-locate --replace` で中身が替わる)。
+    pub content: Identity,
+    /// 絵にした範囲。頼まれなければ、音の全体。
+    pub span: FrameSpan,
+    /// `span` を等分した区間ごとの `[最小, 最大]` (左右を合わせて。フルスケールが 1000)。頼まれなければ、多くても 1024 個。
+    pub points: Vec<[i16; 2]>,
+    /// `span` の中の、打音の頭のフレーム (増える順)。ワープが、そのまま残す頭と同じもの。多くても [`MAX_OUTLINE_ONSETS`] 個で、頭のほうから。
+    pub onsets: Vec<u32>,
+    /// `span` の中の、入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
+    pub onsets_left_out: usize,
+}
+
+/// 1 つの絵に入れる打音の頭の上限。打音が 1 秒に 20 個ある音の、3 分 24 秒ぶん。
+pub const MAX_OUTLINE_ONSETS: usize = 4_096;
+
+impl SampleOutline {
+    /// 読み込んだ音の、`span` の絵 `points`。打音 `onsets` (音の全体のもの) は、`span` の中の、入るところまで。
+    #[must_use]
+    pub fn new(
+        (asset, content): (AssetId, Identity),
+        span: FrameSpan,
+        points: Vec<[i16; 2]>,
+        onsets: &[u32],
+    ) -> Self {
+        let before = |end: u64| onsets.partition_point(|onset| u64::from(*onset) < end);
+        let inside = before(span.start)..before(span.end);
+        let onsets = onsets.get(inside).unwrap_or_default();
+        Self {
+            asset,
+            content,
+            span,
+            points,
+            onsets: onsets.iter().take(MAX_OUTLINE_ONSETS).copied().collect(),
+            onsets_left_out: onsets.len().saturating_sub(MAX_OUTLINE_ONSETS),
+        }
+    }
+}
+
+/// サンプラーの音が、鳴らせるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum SampleStatus {
+    /// 読み込んでいる・順番を待っている。
+    Loading,
+    /// 前に選んでいた音をまだ鳴らしているので、置く場所が空くのを待っている。空けば、読み込む。
+    Waiting,
+    /// 鳴らせる。
+    Ready,
+    /// ファイルがない。
+    Missing,
+    /// ファイルの中身が、参照の言う音ではない。
+    Damaged,
+    /// ファイルを読めない。
+    Unreadable,
+    /// いま使う音を合わせると、上限を超える。トラックの順で、入らなかったもの。
+    OverBudget,
+    /// メモリを確保できない。
+    NoMemory,
+}

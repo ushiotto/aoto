@@ -1,0 +1,97 @@
+/* サンプラーの音: 名前と選ぶボタン、読み込みの状態、選ぶ欄、波形。 */
+.sampler {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sample-head,
+.sample-state,
+.sample-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sample-head strong,
+.sample-state output {
+  flex: 1;
+  min-width: 0;
+}
+
+.sample-state {
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.sample-state output {
+  flex-basis: 100%;
+  margin: 0;
+  line-height: 16px;
+}
+
+.sample-head button,
+.sample-state button,
+.sample-actions button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.sample-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+.sample-search {
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  outline: none;
+}
+
+.sample-search:focus {
+  border-color: var(--accent);
+}
+
+/* 音声ファイルの一覧。多ければ、ここだけが縦にスクロールする (取り込むボタンは残る)。 */
+.sample-list {
+  max-height: 150px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sample-list button {
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  text-transform: none;
+  background: none;
+  border: 0;
+}
+
+.sample-form {
+  flex: none;
+  font-size: 10px;
+}
+
+.sample-list button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}

@@ -1,0 +1,440 @@
+/* デバイスチェーンの欄。見出しと「足す」は残り、デバイスの一覧だけが縦にスクロールする。 */
+.chain {
+  width: var(--chain-w);
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border-left: var(--bw) solid var(--ink);
+}
+
+.chain-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chain-head strong {
+  flex: 1;
+  font-size: 13px;
+}
+
+/* 名前と同じ欄に出ても、アプリの言葉: デバイスの種類、欄の題。 */
+.device-name,
+.browser-title {
+  text-transform: uppercase;
+}
+
+.chain-head button {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+}
+
+.chain-head .assets-open {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* 0 dB を超えたサンプルの数。超えていたら、色で知らせる (音は止めない)。 */
+.over-count {
+  flex: none;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.over-count.hot {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.chain-head .face {
+  width: 32px;
+  font-size: 10px;
+}
+
+.chain-head .face[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+/* 音の行き先の面。センドの一覧だけが縦にスクロールする。 */
+.routing {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.route-output {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.send {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.send .send-pre,
+.send .send-remove {
+  height: 24px;
+  flex: none;
+  padding: 0;
+}
+
+.send .send-pre {
+  width: 44px;
+  font-size: 10px;
+}
+
+.send .send-remove {
+  width: 24px;
+}
+
+.send .send-pre[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.chain-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.device {
+  flex: none;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.device.dragging,
+.rack.dragging {
+  opacity: 0.5;
+}
+
+/* 並べ替えで、入る場所: このデバイスの前か、いちばんうしろ。 */
+.device.drop-before,
+.rack.drop-before {
+  border-top: 4px solid var(--accent);
+}
+
+.chain-list.drop-last > :last-child,
+.drop-into > .rack-devices > :last-child {
+  border-bottom: 4px solid var(--accent);
+}
+
+/* ラック: 並列のチェーンを囲む枠。中は、チェーンの行が縦に並び、開いている 1 本だけがデバイスを見せる。 */
+.rack {
+  flex: none;
+  border: var(--bw) solid var(--ink);
+}
+
+.rack-head {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+}
+
+.rack-head strong {
+  flex: 1;
+  text-transform: uppercase;
+}
+
+.rack-chains,
+.rack-devices {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  list-style: none;
+}
+
+.rack-devices {
+  padding: var(--gap) 0 0 8px;
+}
+
+/* 右の線は、ラックの枠と重なる。 */
+.rack-devices .device {
+  border-right: 0;
+}
+
+.rack-head.refusing {
+  padding: 0 8px;
+  color: var(--ink);
+  background: var(--warn);
+}
+
+.rack-head button {
+  height: 100%;
+  flex: none;
+  padding: 0 6px;
+  background: none;
+  border: 0;
+}
+
+/* 枠のないボタンでは、押せないしるしの破線を、下に引く。 */
+.rack-head button[aria-disabled="true"] {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
+/* チェーンの行。開くボタンとミュートは、押し間違えないように、離して置く。 */
+.rack-row {
+  height: 24px;
+  display: flex;
+  gap: 8px;
+  border: solid var(--ink);
+  border-width: var(--bw) 0;
+}
+
+.rack-row > button {
+  height: 100%;
+  border: 0;
+}
+
+/* いちばん下の行の線は、ラックの枠と重なる。 */
+.rack-chains > :last-child > .rack-row:last-child {
+  border-bottom: 0;
+}
+
+.rack-chain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--panel2);
+}
+
+/* 離すと、このチェーンのいちばんうしろに入る。たたんであっても、行で分かる。 */
+.drop-into .rack-chain {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.rack-chain .rack-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+/* ドラムのラックのチェーンに、どのパッドが入るか。たたんでいても出る。 */
+.chain-hears {
+  margin: 0;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+/* ミュートしたチェーンは、字を薄くするだけで、読めるままにする。 */
+.rack-row.muted .rack-chain {
+  color: var(--dim);
+  background: var(--panel);
+}
+
+.rack-mute {
+  width: 28px;
+  flex: none;
+  padding: 0;
+}
+
+.rack-row > .rack-mute {
+  border-left: var(--bw) solid var(--ink);
+}
+
+.rack-mute[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.rack-gain {
+  text-transform: none;
+}
+
+.rack-count {
+  width: 2ch;
+  text-align: right;
+}
+
+.chain-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 0;
+  border-radius: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.chain-tools {
+  display: flex;
+  gap: var(--gap);
+  padding: var(--gap) 8px 0;
+}
+
+.chain-tools > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 開くと一覧が出る「＋」。隣のボタンと同じ見た目にする。 */
+.effect-add {
+  width: 28px;
+  height: 24px;
+  flex: none;
+  padding: 0 7px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+}
+
+.chain-tools > button {
+  height: 24px;
+  flex: none;
+  padding: 0 8px;
+}
+
+.device-head {
+  height: 26px;
+  display: flex;
+  align-items: stretch;
+}
+
+.device-head button {
+  height: auto;
+  flex: none;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+}
+
+.device-head .device-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  text-align: left;
+}
+
+.device.open .device-head {
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.device.bypassed .device-name {
+  color: var(--dim);
+  font-weight: 400;
+  text-decoration: line-through;
+}
+
+.rack-head .rack-grip {
+  padding: 0 8px;
+}
+
+.device-head .device-grip,
+.rack-head .rack-grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.device-head .device-bypass[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.device-note {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+/* スケールの中の音: C からの 12 個の鍵。主音は塗りつぶし、中の音は薄い塗り、外の音は枠だけ。 */
+.scale-keys {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.scale-octave {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 3px;
+}
+
+.scale-key {
+  flex: 1;
+  text-align: center;
+  color: var(--dim);
+  background: var(--bg);
+  border: var(--bw) solid var(--panel2);
+}
+
+.scale-key.in {
+  color: var(--ink);
+  background: var(--panel2);
+  border-color: var(--ink);
+}
+
+.scale-key.root {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--ink);
+}
+
+.reduction {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.reduction-plot {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+  height: 8px;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.reduction-bar {
+  background: var(--accent);
+}
+
+.reduction figcaption {
+  width: 8ch;
+  text-align: right;
+}

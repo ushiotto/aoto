@@ -1,0 +1,75 @@
+/* ループの範囲の入力欄 (小節:拍:tick か、拍)。 */
+.range {
+  width: 10ch;
+  height: 26px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+.mapping-range .range {
+  width: 8ch;
+}
+
+/* 帯の範囲の欄は、いちばん長い位置 (`1016:16:120`、11 文字) に、余白と枠を足した幅。 */
+.loop-range .range {
+  width: calc(11ch + 10px);
+}
+
+@media (width < 1280px) {
+  .loop-range .range {
+    width: calc(11ch + 4px);
+    padding: 0 1px;
+  }
+}
+
+.macro-line > .range {
+  width: 7ch;
+  height: 20px;
+  flex: none;
+}
+
+.warp-bar .range {
+  width: 9ch;
+  height: 22px;
+}
+
+.range:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* 断られて、まだ効いていないもの。 */
+.range[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+/* 下の帯の、ショートカットの一覧を開くボタンと、前の起動が残した作業のしるし。 */
+.status .keys-button,
+.status .recovery-mark,
+.job button {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* 進んでいる仕事 (下の帯と、待っているダイアログ)。 */
+.job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* 進んでいる仕事は、断りやエラーが長くても、何が進んでいるかの始めと「やめる」を残す。 */
+.status .job {
+  flex: 0 1 auto;
+  min-width: 124px;
+}

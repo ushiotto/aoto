@@ -1,0 +1,524 @@
+/*
+ * セッション: トラックの列 (.tracks) とシーンの列を並べた、縦横にスクロールする領域。
+ * スクロールしても、トラックの見出し (上)、音作り (下)、シーンの列 (右) はその場に残る (position: sticky)。
+ * その下をくぐる部品には、残る部品の大きさの scroll-margin を付ける。フォーカスが移った部品が下に隠れたままにならない。
+ * (scroll-padding は使わない: 残る部品そのものにフォーカスが移ったときにも領域が動いてしまう。)
+ * 行の高さは中身で決まる (grid の auto)。列はその高さいっぱいに伸びるので、sticky が端まで効く。
+ */
+.session {
+  flex: 1 0 calc(var(--session-rows-h) + var(--strip-h));
+  min-width: 0;
+  margin: var(--session-pad);
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) calc(var(--scene-w) + var(--gap));
+  row-gap: 0;
+  overflow: auto;
+
+  /* 中の部品が、この領域の見えている高さ (cqh) を使う (.feeds-view)。大きさは中身によらない。 */
+  container-type: size;
+}
+
+.session:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 消えたもののフォーカスを継いだ区画 (hooks/useFocusKeeper.ts)。キーを押すまでは、枠を描かない。 */
+[data-focus-kept]:focus {
+  outline: none;
+}
+
+[data-focus-kept="shown"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.session.routed {
+  flex-basis: calc(var(--session-rows-h) + var(--strip-h) + var(--route-h));
+}
+
+.tracks {
+  display: flex;
+  gap: var(--gap);
+}
+
+/* トラックの列の部品は、シーンの列の下をくぐる。 */
+.tracks button,
+.tracks select,
+.tracks input {
+  scroll-margin-right: calc(var(--scene-w) + 2 * var(--gap));
+}
+
+/* トラックの列。幅は名前の長さによらない: 余った幅を等しく分け、足りなければ --track-w のまま横にスクロールする。 */
+.column {
+  flex: 1 0 auto;
+  width: var(--track-w);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+/* 並べ替えで掴んでいる列と、入る場所。列の幅を変えないように、枠ではなく、列の間に描く。両端は、すき間が隠れるので、列の内側に。 */
+.column.dragging {
+  opacity: 0.5;
+}
+
+.column.drop-before,
+.column.drop-after {
+  position: relative;
+}
+
+.column.drop-before::before,
+.column.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: var(--gap);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.column.drop-before::before {
+  left: calc(-1 * var(--gap));
+}
+
+.column.drop-before:first-child::before {
+  left: 0;
+}
+
+.column.drop-after::after {
+  right: 0;
+}
+
+.column.scenes {
+  flex: none;
+  width: auto;
+  position: sticky;
+  right: 0;
+  z-index: 2;
+
+  /* 下をくぐるトラックの列との間に、列どうしと同じすき間を空ける (そのぶん .session の列を広げてある)。 */
+  padding-left: var(--gap);
+  background: var(--bg);
+}
+
+.head {
+  height: var(--head-h);
+  flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+.head.plain {
+  background: var(--bg);
+  border-color: transparent;
+  color: var(--dim);
+}
+
+.head .dim {
+  flex: none;
+}
+
+/* トラックの名前。ダブルクリックか Enter で入力欄 (.track-name-input) に替わる。 */
+.track-name {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+
+  /* 左に広げたぶんだけ、内側を空ける: 文字の場所は変えずに、フォーカスの枠を文字に重ねない。 */
+  margin-left: -4px;
+  padding: 0 0 0 4px;
+  font-weight: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.track-name:active {
+  background: none;
+}
+
+.track-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* body は選択できないので、入力欄だけ選択 (と入力) できるように戻す。 */
+.track-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  margin-left: -5px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--accent);
+  border-radius: 0;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.track-remove {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-right: -5px;
+  padding: 0;
+}
+
+/* トラックを消す前の確認。見出しがそのまま問いに替わる。 */
+.head.confirm {
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0 6px;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.head.confirm span {
+  flex: 1;
+  min-width: 0;
+
+  /* グループでは「Remove with 3?」が、狭い列で 2 行になる。 */
+  line-height: 1.1;
+}
+
+.confirm-choice {
+  height: 20px;
+  flex: none;
+  padding: 0 6px;
+}
+
+.confirm-choice:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* 役割は、見出しの塗りで見分ける: グループは濃紺に反転、リターンは一段濃い面に二重の線、トラックは白い面。 */
+.head.group {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.head.return {
+  background: var(--panel2);
+  border-style: double;
+  border-width: 4px;
+}
+
+/* 音の行き先の行。見出しにくっつけて、一緒に残る (見出しとのすき間を、下のものがくぐらない)。 */
+.route {
+  height: var(--route-h);
+  flex: none;
+  position: sticky;
+  top: var(--head-h);
+  z-index: 1;
+  margin-top: calc(-1 * var(--gap));
+  background: var(--bg);
+}
+
+.route.plain {
+  padding: 2px 10px;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.route-open {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  font-size: 10px;
+  text-align: left;
+  background: none;
+  border: var(--bw) solid var(--ink);
+  border-top: 0;
+}
+
+.route-open .fit {
+  flex: 1;
+}
+
+.route-open[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* 入っているグループの段の数だけ、縦線を引く (幅は 1 段 4px)。 */
+.route-depth {
+  height: 10px;
+  flex: none;
+  background: repeating-linear-gradient(to right, currentcolor 0 2px, transparent 2px 4px);
+}
+
+.route-sends {
+  flex: none;
+  font-weight: 700;
+}
+
+/* リターンとグループの列には、スロットの代わりに、来る音の一覧を出す。多くても列を伸ばさず、中でスクロールする。 */
+.feeds {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 4px 6px;
+  font-size: 10px;
+  border: var(--bw) dashed var(--dim);
+}
+
+/*
+ * 名前と一覧は、縦にスクロールしても、見出しと音作りの間の、いつも見えるところに残る。一覧の先頭と終わりは、一覧の中の
+ * スクロールだけで見える。高さは、列に割り当てられた高さと、見えている高さの、小さいほう。
+ */
+.feeds-view {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: calc(100cqh - var(--head-h) - var(--route-h) - var(--strip-h) - 2 * var(--gap) - 10px);
+  position: sticky;
+  top: calc(var(--head-h) + var(--route-h) + var(--gap));
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.feeds-head {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  text-transform: uppercase;
+}
+
+.feeds ul {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* スクロールの先に続きがある側の端に、太い線を引く (src/hooks/useMore.ts)。 */
+[data-more] {
+  border-block: 3px solid transparent;
+}
+
+[data-more="above"],
+[data-more="both"] {
+  border-top-color: var(--accent);
+}
+
+[data-more="below"],
+[data-more="both"] {
+  border-bottom-color: var(--accent);
+}
+
+.slots {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.clip,
+.scene {
+  flex: 1;
+  min-height: var(--row-min-h);
+  max-height: 72px;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  text-align: left;
+}
+
+/* クリップとシーンのボタンは、見出し (と、あれば行き先の行) と音作りの下をくぐる。 */
+.slots > button,
+.scene-row > button {
+  scroll-margin-top: calc(var(--head-h) + var(--route-h) + var(--gap));
+  scroll-margin-bottom: calc(var(--strip-h) + var(--gap));
+}
+
+.clip .fit,
+.scene .fit {
+  flex: 1;
+}
+
+.clip {
+  position: relative;
+  background: var(--clip);
+}
+
+.slot-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: currentcolor;
+  fill-opacity: 0.22;
+  pointer-events: none;
+}
+
+.clip.empty {
+  background: var(--panel2);
+}
+
+.clip.playing {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+/* 境界を待っているスロット: 線と印で見せ、曲が動いているあいだは点滅する。撮影と「視差効果を減らす」では、点滅しない。 */
+.clip.queued {
+  background: var(--clip);
+  border-color: var(--accent);
+  border-style: dashed;
+  font-weight: 700;
+}
+
+/* 起動し直しを待っているあいだも、前の回が鳴っている。 */
+.clip.queued.sounding {
+  background: var(--accent);
+  border-color: var(--on-accent);
+  color: var(--on-accent);
+}
+
+.clip.stopping {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .clip.queued.moving > span:first-child,
+  .clip.stopping.moving > span:first-child {
+    animation: waiting 0.5s steps(2, jump-none) infinite alternate;
+  }
+}
+
+@keyframes waiting {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.2;
+  }
+}
+
+/* シーンの行: つまみ (番号)、鳴らすボタン、曲の終わりに置くボタン、消すボタン。行の高さは、クリップと同じ。 */
+.scene-row {
+  flex: 1;
+  min-height: var(--row-min-h);
+  max-height: 72px;
+  display: flex;
+  gap: 2px;
+}
+
+.scene-row > .scene {
+  min-width: 0;
+  max-height: none;
+  font-weight: 700;
+}
+
+/* 進んでいる行と、境界を待っている行。塗りつぶしは、鳴っているクリップだけのもの。 */
+.scene.row-playing {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 4px 0 0 0 var(--accent);
+}
+
+.scene.row-queued {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.scene-follow.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.scene-put {
+  flex: none;
+  height: auto;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+/* 番号は、行のつまみ: ドラッグで並べ替え、ダブルクリックで名前を変える。 */
+.scene-number,
+.scene-follow,
+.scene-remove {
+  width: 20px;
+  height: auto;
+  flex: none;
+  padding: 0;
+  font-size: 10px;
+}
+
+.scene-number {
+  color: var(--dim);
+  background: none;
+  border-color: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.scene-number:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.scene-row > .track-name-input {
+  height: auto;
+  margin-left: 0;
+  font-size: 11px;
+}
+
+.scene-row > .head.confirm {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  font-size: 11px;
+}
+
+.scene-row .confirm-choice {
+  height: 16px;
+  font-size: 10px;
+}
+
+.scene-row.dragging {
+  opacity: 0.5;
+}
+
+/* 並べ替えで、入る場所。行の高さを変えないように、枠ではなく、行の外側に描く。 */
+.scene-row.drop-before {
+  box-shadow: 0 -4px 0 0 var(--accent);
+}
+
+.scene-row.drop-after {
+  box-shadow: 0 4px 0 0 var(--accent);
+}
