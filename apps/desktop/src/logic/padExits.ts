@@ -64,7 +64,7 @@ export function exitPick(host: ChainHost, pad: Pad): ExitPick | null {
 }
 
 function toldOf(chosen: Exit | null): string {
-  if (chosen === null) return "名指しされていないチェーンすべてに出る";
+  if (chosen === null) return "1 本めと、名指しされていないチェーンに出る";
   return chosen.resting ? "休み: ラックが音源のすぐうしろにないので、名指しなしと同じに鳴る" : "このチェーンだけに出る";
 }
 

@@ -25,7 +25,7 @@ test("a pad can choose the chains of that rack, and is told what the choice does
   const pick = exitPick(kit([PLAIN]), PLAIN);
   expect(pick?.choices.map(({ name }) => name)).toEqual(["1", "2 Drive"]);
   expect(pick?.chosen).toBeNull();
-  expect(pick?.told).toBe("名指しされていないチェーンすべてに出る");
+  expect(pick?.told).toBe("1 本めと、名指しされていないチェーンに出る");
   expect(exitPick(kit([named(52)]), named(52))?.told).toBe("このチェーンだけに出る");
 });
 
@@ -52,6 +52,19 @@ test.each([
   ["there are no pads", [], [null, null]],
 ])("a chain says which pads it hears when %s", (_, pads, said) => {
   expect(BEHIND.chains.map(({ id }) => chainHears(kit(pads), BEHIND, id))).toEqual(said);
+});
+
+// パッドの欄は「1 本めと、名指しされていないチェーンに出る」と言う。それが指すチェーンが、そのとおりのことを言う。
+test.each([
+  ["none", [], [51, 52]],
+  ["the first", [51], [51, 52]],
+  ["the second", [52], [51]],
+  ["both", [51, 52], [51]],
+])("the chains agree with what a pad without a name is told, when %s is named", (_, chains, meant) => {
+  const host = kit([PLAIN, ...chains.map((chain) => named(chain, chain))]);
+  expect(exitPick(host, PLAIN)?.told).toBe("1 本めと、名指しされていないチェーンに出る");
+  const heard = [51, 52].filter((id) => String(chainHears(host, BEHIND, id)).includes("名指しのないパッド"));
+  expect(heard).toEqual(meant);
 });
 
 test("a chain of a resting rack speaks of its pads only when it is named", () => {
