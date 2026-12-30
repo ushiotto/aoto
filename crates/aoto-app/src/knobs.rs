@@ -354,13 +354,17 @@ impl Knobs {
                 done.leave_out(now.project, at, KnobLeftOutReason::Gone);
                 continue;
             };
-            let (heard, masked) = masked(own.heard(&road), laid, at);
+            let heard = now.performance.in_window(own.heard(&road));
+            let (heard, masked) = masked(heard, laid, at);
             if masked.iter().any(|part| own.stroke.moves_in(part)) {
                 done.leave_out(now.project, at, KnobLeftOutReason::ClipLine);
             }
             let line = now.line(own.host, own.target);
             let end = Beats::from_ticks(own.full.unwrap_or(u64::MAX));
-            let written = along_the_song(line, (own.before, value), &own.stroke, &heard, end);
+            // パンチの外は、触る前と同じに鳴る。
+            let punched = now.performance.window().is_some();
+            let after = if punched { own.before } else { value };
+            let written = along_the_song(line, (own.before, after), &own.stroke, &heard, end);
             let (points, full) = match written {
                 Written::Whole(points) => {
                     let missed = own.missed.iter().any(|part| is_on(&heard, *part));
@@ -391,6 +395,9 @@ impl Knobs {
                     moved: true,
                     through: None,
                 });
+            }
+            if punched && line.is_none() && value != own.before {
+                done.leave_out(now.project, at, KnobLeftOutReason::OutsidePunch);
             }
             done.targets.push(at);
             done.drawn.push(Drawn {
@@ -431,7 +438,11 @@ impl Lines {
         self.new.retain(|own| (own.track, own.target) != at);
         // 途中までだった、と言うことは、もうない。
         self.left_out.retain(|own| {
-            (own.track, own.target) != at || own.reason != KnobLeftOutReason::TooManyPoints
+            (own.track, own.target) != at
+                || !matches!(
+                    own.reason,
+                    KnobLeftOutReason::TooManyPoints | KnobLeftOutReason::OutsidePunch
+                )
         });
         self.leave_out(project, at, KnobLeftOutReason::DocumentFull);
         true
@@ -539,6 +550,10 @@ fn message(
         }
         KnobLeftOutReason::DocumentFull => "the project cannot hold more notes and points",
         KnobLeftOutReason::Gone => "the track or the device is gone",
+        KnobLeftOutReason::OutsidePunch => {
+            "its line is written inside the punch range. Outside it the song plays the value from \
+             before you touched it, so the knob goes back there when the song is played"
+        }
     };
     format!("{target} of {track}: {why}")
 }

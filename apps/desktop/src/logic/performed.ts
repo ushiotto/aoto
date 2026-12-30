@@ -34,12 +34,12 @@ export function performedNow({ document, song_recording: live }: View, held: Per
   return held.document === document && held.turn === live.turn ? held : null;
 }
 
-/** いま終えたら曲に並ぶ、クリップの数。鳴っているものも数える。 */
-export function clipsSoFar(performed: Performed | null): number {
+/** いま終えたら曲に並ぶ、クリップの数。`counted` なら、鳴っているものも数える (録る範囲の手前にいるなら、まだ並ばない)。 */
+export function clipsSoFar(performed: Performed | null, counted: boolean): number {
   let clips = 0;
   for (const { spans, now } of performed?.tracks.values() ?? []) {
     clips += spans.filter(({ clip }) => clip !== null).length;
-    if (now !== undefined && now.clip !== null) clips += 1;
+    if (counted && now !== undefined && now.clip !== null) clips += 1;
   }
   return clips;
 }

@@ -251,16 +251,11 @@ impl Drafts {
 
     /// このあとの編集で消えるかもしれないクリップを、写しておく。
     fn keep_copies(&mut self, session: &Session) {
-        for Performed { track, stretches } in &mut self.performed {
-            let mut tracks = session.project().tracks.iter();
-            let Some(own) = tracks.find(|own| own.id == *track) else {
-                continue;
-            };
-            let clips = stretches.iter_mut().filter_map(|own| own.clip.as_mut());
-            for clip in clips.filter(|own| own.kept.is_none()) {
-                let mut slots = own.clips.iter().flatten();
-                clip.kept = slots.find(|own| own.id == clip.id).cloned().map(Box::new);
-            }
+        let stretches = self.performed.iter_mut().flat_map(|own| &mut own.stretches);
+        let clips = stretches.filter_map(|own| own.clip.as_mut());
+        for clip in clips.filter(|own| own.kept.is_none()) {
+            let own = session.project().clip_wherever(clip.id);
+            clip.kept = own.cloned().map(Box::new);
         }
     }
 

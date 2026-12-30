@@ -3,4 +3,4 @@
 /**
  * [`KnobLeftOut`] の理由。
  */
-export type KnobLeftOutReason = "clip_line" | "not_automatable" | "too_many_lines" | "too_many_points" | "document_full" | "gone";
+export type KnobLeftOutReason = "clip_line" | "not_automatable" | "too_many_lines" | "too_many_points" | "document_full" | "gone" | "outside_punch";

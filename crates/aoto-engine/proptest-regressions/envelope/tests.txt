@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 70a9aaea9e1fb6de7ba67b73529c2a0f34ffeefa14918044a57b3967b0d481eb # shrinks to focus = [3, 4, 0], lanes = [(0, 0, [(1, 0.0, false), (2001, 0.5966293072445126, false)])], deeds = [(1200, Knob(0, 0.0))]
+cc b8cd4a8d87e0e520aeea6342a2237a48aaed36941285bbb1040ae74c3cf8c474 # shrinks to lanes = [(0, 0, [(0, 0.0, false)])], deeds = [(0, Knob(7, 0.0)), (233, Stop)]

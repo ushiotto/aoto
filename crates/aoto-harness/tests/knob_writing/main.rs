@@ -12,5 +12,6 @@ mod expected;
 mod found;
 mod macros;
 mod model;
+mod punch;
 mod rig;
 mod song;

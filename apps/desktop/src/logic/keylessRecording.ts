@@ -20,7 +20,7 @@ export const RECORDING = [
   request("record_stop", "録音を、次の境界で終える", ["record_stop"], "aoto --live record-stop"),
   request(
     "song_record_start",
-    "起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ)",
+    "起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ。パンチを入れていれば、その範囲だけ)",
     ["song_record_start"],
     "aoto --live song-record-start",
   ),

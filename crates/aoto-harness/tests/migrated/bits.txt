@@ -70,6 +70,7 @@ macos-aarch64 solo_saw 50fb6613be252489
 macos-aarch64 solo_kick e482def85a355dcd
 macos-aarch64 solo_hat 1987773da6a5c8fd
 macos-aarch64 solo_saw_fold_bandpass c59f2c4060860581
+macos-aarch64 solo_fm 6602e522e1556d85
 macos-aarch64 demo_eq_saturator c40bc013fcffc31d
 macos-aarch64 demo_delay_reverb 7ef01e8d3eebc7f9
 macos-aarch64 demo_chorus 0bf2b68930b734db

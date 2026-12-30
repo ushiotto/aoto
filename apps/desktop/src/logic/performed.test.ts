@@ -80,7 +80,7 @@ test("clips are counted with the ones that go on, stopped stretches are not", ()
       ],
     }),
   );
-  expect([clipsSoFar(held), clipsSoFar(null)]).toEqual([2, 0]);
+  expect([clipsSoFar(held, true), clipsSoFar(held, false), clipsSoFar(null, true)]).toEqual([2, 1, 0]);
 });
 
 test("a clip is named after its slot, and one that is gone says so", () => {

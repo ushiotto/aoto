@@ -198,6 +198,7 @@ export type { ProjectSummary } from "./ProjectSummary";
 export type { ProjectView } from "./ProjectView";
 export type { Protection } from "./Protection";
 export type { ProtectionChange } from "./ProtectionChange";
+export type { PunchedRange } from "./PunchedRange";
 export type { QuantizeGrid } from "./QuantizeGrid";
 export type { QuarantinedAssets } from "./QuarantinedAssets";
 export type { Rack } from "./Rack";

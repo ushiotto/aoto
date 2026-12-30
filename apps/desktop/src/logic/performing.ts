@@ -1,12 +1,12 @@
 // 演奏を曲に録る: 送る依頼と、進み・結果を言う言葉。React にも Tauri にも依存しない。
-import type { SongRecorded, SongRecording, TimeSignature, View } from "../types";
+import type { SongRecorded, SongRecording, View } from "../types";
 import type { Delivery } from "./outbox";
-import { knobsText, leftOutNotes } from "./performedKnobs";
+import { isTroubling, knobsText, leftOutNotes } from "./performedKnobs";
+import { barAt } from "./performProgress";
 import type { BarText } from "./recordingText";
 import { ENDS } from "./recordingText";
 import { whyNot } from "./refusal";
 import type { PerformRequest } from "./request";
-import { barOf } from "./songSight";
 
 /** 録り始める依頼。前提は文書だけ: 続けて編集していても、録り始められる。 */
 export const performRequest = ({ document }: Pick<View, "document">): PerformRequest => ({
@@ -28,18 +28,9 @@ export const dropRequest = ({ document }: Pick<View, "document">, { turn }: Song
   expected_document: document,
 });
 
-/** 拍 `beat` のある小節 (1 始まり)。 */
-const barAt = (beat: number, signature: TimeSignature) => Math.floor(beat / barOf(signature)) + 1;
-
 /** 録り始められない理由。録り始めてよければ null。 */
 export const whyNotPerforming = ({ recording }: Pick<View, "recording">): string | null =>
   recording === undefined ? null : "入力を録音しているあいだは、曲に録れません。先に録音を終えてください";
-
-/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。つまみは、手が触った値の数。 */
-export const progressText = ({ began, knobs }: SongRecording, clips: number, signature: TimeSignature): string =>
-  began === undefined
-    ? "再生すると録りはじめます"
-    : `小節 ${barAt(began, signature)} から · ${clips} 個${knobsText(knobs)}`;
 
 function titleOf({ from, placed, knobs, changed, problem, end }: SongRecorded): string {
   if (problem !== undefined) return "演奏を曲に並べられませんでした";
@@ -51,7 +42,17 @@ function titleOf({ from, placed, knobs, changed, problem, end }: SongRecorded): 
 }
 
 /** 人が、そうなると分かっていてした終わり方: 注意の色にはしない。 */
-const WANTED: ReadonlySet<SongRecorded["end"]> = new Set<SongRecorded["end"]>(["asked", "transport_stopped"]);
+const WANTED: ReadonlySet<SongRecorded["end"]> = new Set<SongRecorded["end"]>([
+  "asked",
+  "transport_stopped",
+  "punched_out",
+]);
+
+/** 終わり方。言うまでもなければ null。 */
+function endOf({ end, changed }: SongRecorded): string | null {
+  if (end !== "punched_out") return ENDS[end];
+  return changed ? "パンチの範囲が終わったので、そこまでを録りました" : "パンチの範囲の中では、何も演奏していません";
+}
 
 /** 結果を片づけたと覚えておく名前。テイクの名前とは、かぶらない。 */
 export const resultName = ({ turn }: SongRecorded) => `performance ${turn}`;
@@ -70,7 +71,7 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
   const leftOut = leftOutNotes(project, result);
   const notes = [
     problem === undefined ? null : `理由: ${problem}`,
-    ENDS[end],
+    endOf(result),
     from === null || to === null
       ? null
       : `小節 ${barAt(from, signature)} で録りはじめ、小節 ${barAt(to, signature)} で終わりました`,
@@ -78,7 +79,7 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
     left > 0 ? `${left} 個は、短すぎるか、トラックか音がもう無いので、置いていません` : null,
     ...leftOut,
   ].filter((note) => note !== null);
-  const troubled = !changed || left > 0 || leftOut.length > 0 || !WANTED.has(end);
+  const troubled = !changed || left > 0 || isTroubling(result) || !WANTED.has(end);
   return {
     label: "演奏の結果",
     title: titleOf(result),
