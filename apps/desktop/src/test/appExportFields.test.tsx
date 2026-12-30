@@ -82,7 +82,15 @@ test("stems ask for a new folder, and the choice of a file and of a folder are n
   expect(dialog().getByRole("alert").textContent).toContain("something is already there");
   expect(dialog().getByText("保存先: one")).toBeDefined();
   // 書けたら、次は、書いたフォルダではなく、また新しい名前から。
-  answering({ exported: { frames: 1, seconds: 1, peak_db: null, rms_db: null, samples_over_0db: 0 } });
+  const silence = {
+    peak_db: null,
+    rms_db: null,
+    samples_over_0db: 0,
+    lufs: null,
+    loudness_range: null,
+    true_peak_db: null,
+  };
+  answering({ exported: { frames: 1, seconds: 1, ...silence } });
   await press("書き出す");
   vi.mocked(api.pickNewFolder).mockClear();
   fireEvent.click(screen.getByRole("button", { name: "音を書き出す" }));

@@ -11,6 +11,18 @@ export type ExportReport = { frames: number, seconds: number,
  */
 peak_db: number | null, rms_db: number | null, samples_over_0db: number, 
 /**
+ * 聞こえる大きさ (ITU-R BS.1770 の LUFS)。ファイルに入れた全部を測る。0.4 秒より短いか、無音に近ければ (-70 LUFS 以下) null。
+ */
+lufs: number | null, 
+/**
+ * 大きさの幅 (EBU Tech 3342 の LU)。3 秒より短いか、無音に近ければ null。
+ */
+loudness_range: number | null, 
+/**
+ * サンプルのあいだまで見たピーク (dBTP)。`peak_db` より小さくはならない。無音なら null。
+ */
+true_peak_db: number | null, 
+/**
  * 曲か、余韻を付けた書き出しが、音の途中で切れているとき: 終わりのピーク (dBFS)。
  */
 cut_off_db?: number, 
