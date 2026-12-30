@@ -18,6 +18,8 @@ const assets: AssetActions = {
   locate: nothing,
   verify: nothing,
   tidy: nothing,
+  importDropped: nothing,
+  refuse: nothing,
   closeBehind: nothing,
   show: nothing,
   problem: null,

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type SentOutcome } from "./logic/refusal";
 import type { ClipRequest, LineRequest, ReadRequest } from "./logic/request";
@@ -118,6 +119,29 @@ export const onSamplesChanged = (handler: (view: SentView) => void): Promise<() 
 export const onMeters = (handler: (meters: Meters) => void): Promise<() => void> =>
   listen<Meters>("meters", (e) => {
     handler(e.payload);
+  });
+
+/** Finder から窓へ運ばれてきたファイル。`at` は、画面の点 (`clientX` / `clientY` と同じ)。 */
+export type FileDrag =
+  | { type: "enter"; paths: string[]; at: { x: number; y: number } }
+  | { type: "over"; at: { x: number; y: number } }
+  | { type: "drop"; at: { x: number; y: number } }
+  | { type: "leave" };
+
+/**
+ * ファイルが、窓の上に来た・動いた・落ちた・出ていった。購読が成り立ってから、購読解除の関数を返す。
+ *
+ * 位置は、型の名前 (`PhysicalPosition`) と違い、macOS では、もう画面の点で届く (wry の `wkwebview/drag_drop.rs`)。画面の倍率で割らない。
+ */
+export const onFileDrag = (handler: (drag: FileDrag) => void): Promise<() => void> =>
+  getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === "leave") {
+      handler({ type: "leave" });
+      return;
+    }
+    const at = { x: payload.position.x, y: payload.position.y };
+    if (payload.type === "enter") handler({ type: "enter", paths: payload.paths, at });
+    else handler({ type: payload.type, at });
   });
 
 /**

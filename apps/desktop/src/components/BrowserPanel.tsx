@@ -10,7 +10,10 @@ import { SoundResults } from "./SoundResults";
 import { SearchInput } from "./TextFields";
 
 interface Props {
-  session: Pick<Session, "sounds" | "scan" | "cancelJob" | "imports" | "selected" | "sound" | "audio" | "run">;
+  session: Pick<
+    Session,
+    "sounds" | "assets" | "scan" | "cancelJob" | "imports" | "selected" | "sound" | "audio" | "run"
+  >;
   view: View;
   meters: Parameters<typeof FoundSound>[0]["meters"];
   grip: Parameters<typeof SoundResults>[0]["grip"];
@@ -32,12 +35,21 @@ export function BrowserPanel({ session, view, meters, grip, close }: Props) {
         </OpButton>
       </div>
       <div className="presets">
+        <OpButton
+          operation="assets_open"
+          title="このプロジェクトの音声ファイルの一覧: 探す・差し替える・片づける"
+          onClick={() => {
+            session.assets.show(true);
+          }}
+        >
+          プロジェクトの音声ファイル…
+        </OpButton>
         <SoundFolders sounds={sounds} scan={scan} cancel={cancelJob} add={add} />
         <div className="found-search" {...found.list.field}>
           <SearchInput focused label="音を名前とフォルダで探す" value={sounds.list.words} onChange={sounds.search} />
         </div>
         <SoundResults sounds={sounds} scanning={scan !== null} found={found.list} grip={grip} />
-        <FoundPads view={view} found={found} landing={grip.landing} session={session} />
+        <FoundPads view={view} found={found} session={session} />
         {choice !== null && <FoundSound choice={choice} found={found} meters={meters} />}
       </div>
     </section>
