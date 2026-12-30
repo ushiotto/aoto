@@ -4,28 +4,17 @@
 //! 待っている編集の答えがあるので、ほかの仕事 ([`crate::jobs`]) の後ろには並ばせない。
 //! 書く途中で panic しても、待っている答えは放され (守りが弱まったと出る)、次の編集で、また書き始める。
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 
-use aoto_app::{Journalist, Writing};
+use aoto_app::Writing;
 
 use super::AppState;
-
-struct Channel(Sender<Writing>);
-
-impl Journalist for Channel {
-    fn start(&mut self, writing: Writing) -> Result<(), String> {
-        self.0.send(writing).map_err(|error| error.to_string())
-    }
-}
 
 impl AppState {
     /// 記録の頭を、このあと [`crate::background`] が書くようにする。
     pub fn with_journalist(self) -> (Self, Receiver<Writing>) {
         let (writings, received) = std::sync::mpsc::channel();
-        (
-            self.with(|app| app.with_journalist(Channel(writings))),
-            received,
-        )
+        (self.with(|app| app.with_journalist(writings)), received)
     }
 
     /// 記録の頭を 1 つ書いて、アプリに渡す。`app` の錠は、書き終えてから取る。

@@ -4,7 +4,7 @@ mod disk;
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
 use aoto_core::{Command, Session};
 use aoto_file::{Belief, Identify as _};
@@ -14,15 +14,6 @@ use proptest::prelude::*;
 use super::*;
 use crate::{App, Error, Withheld};
 use disk::{Contents, Crash, Folder, Mortal};
-
-/// 渡されたものを、置いておくだけの書く側。取り出すのはテスト。
-struct Shelf(Sender<Writing>);
-
-impl Journalist for Shelf {
-    fn start(&mut self, writing: Writing) -> Result<(), String> {
-        self.0.send(writing).map_err(|error| error.to_string())
-    }
-}
 
 /// もう受け取らない書く側。
 struct Gone;
@@ -70,7 +61,7 @@ impl Rig {
         let disk = Mortal::new(vec![projects, recovery.clone()]);
         let (sender, shelf) = channel();
         let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
-        let mut app = app.with_journalist(Shelf(sender));
+        let mut app = app.with_journalist(sender);
         let open = Request::Open {
             path: song,
             expected: Expected::NOTHING,

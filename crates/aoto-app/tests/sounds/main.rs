@@ -8,9 +8,9 @@ mod searches;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 
-use aoto_app::{App, Error, ProjectFile, Scan, Scanner, SoundHome, Stopped};
+use aoto_app::{App, Error, ProjectFile, SoundHome, Stopped};
 use aoto_core::Session;
 use aoto_file::sounds::SoundError;
 use aoto_file::{AssetError, FileError};
@@ -67,14 +67,6 @@ impl Workspace {
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Scans(Sender<Scan>);
-
-impl Scanner for Scans {
-    fn start(&mut self, scan: Scan) -> Result<(), String> {
-        self.0.send(scan).map_err(|error| error.to_string())
     }
 }
 
@@ -238,7 +230,7 @@ fn a_page_after_a_change_is_refused_as_stale() {
 fn a_scan_that_cannot_be_started_is_not_running() {
     let workspace = Workspace::new("no-thread");
     let (sender, _) = channel();
-    let mut app = workspace.app().with_scanner(Scans(sender));
+    let mut app = workspace.app().with_scanner(sender);
     for _ in 0..2 {
         let error = app.execute(&SCAN).expect_err("no thread");
         assert!(matches!(error, Error::NoWorker(_)));

@@ -4,9 +4,9 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Error, Load, SampleLoader, SliceError, SAMPLE_BUDGET_BYTES};
+use aoto_app::{App, Error, Load, SliceError, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
     AssetSource, ClipContent, ClipParam, Command, Identity, LaunchMode, LaunchQuantize, Note,
     Project, Session, Track,
@@ -19,14 +19,6 @@ use proptest::prelude::*;
 
 /// 1 秒の音の中の打音 (1/80 秒ごとの番号)。
 const HITS: [u32; 5] = [0, 20, 40, 50, 60];
-
-struct Loads(Sender<Load>);
-
-impl SampleLoader for Loads {
-    fn load(&mut self, load: Load) -> Result<(), String> {
-        self.0.send(load).map_err(|error| error.to_string())
-    }
-}
 
 struct Desk {
     app: App,
@@ -97,7 +89,7 @@ impl Desk {
         std::fs::write(dir.join("break.wav"), wav(rate, 2)).expect("wav");
         let (loads, received) = channel();
         let app = App::with_recovery(Session::default(), &dir.join("recovery"), |_| {})
-            .with_loader(Loads(loads), SAMPLE_BUDGET_BYTES);
+            .with_loader(loads, SAMPLE_BUDGET_BYTES);
         let mut desk = Self {
             app,
             loads: received,

@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_app::{App, Error, Scan, Scanned, Scanner, SoundHome, Work};
+use aoto_app::{App, Error, Scan, Scanned, SoundHome, Work};
 use aoto_core::{Command, Session};
 use aoto_file::{Dir, Disk, Files, Replace};
 use aoto_ipc::{
@@ -71,14 +71,6 @@ impl Workspace {
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Scans(Sender<Scan>);
-
-impl Scanner for Scans {
-    fn start(&mut self, scan: Scan) -> Result<(), String> {
-        self.0.send(scan).map_err(|error| error.to_string())
     }
 }
 
@@ -223,7 +215,7 @@ impl Stuck {
         let mut app = App::with_recovery_on(Session::demo(), &recovery, files, |_| {})
             .with_sounds(Ok(workspace.home()))
             .with_worker(work_to)
-            .with_scanner(Scans(scan_to));
+            .with_scanner(scan_to);
         let started = run(&mut app, &SCAN);
         let scan = started.started.expect("a job");
         let work: Scan = scans.try_recv().expect("the scan");

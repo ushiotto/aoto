@@ -4,11 +4,11 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use aoto_app::{
-    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporter, Exporting, Leveling, RenderError,
+    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporting, Leveling, RenderError,
     Rendering, Sound, Span, WavFormat,
 };
 use aoto_core::{
@@ -21,14 +21,6 @@ use aoto_ipc::{
     FileIdentity, Heard, JobId, JobKind, JobState, Request, StemSilence, StemsReport,
 };
 use aoto_pcm::Samples;
-
-struct Thread(Sender<Exporting>);
-
-impl Exporter for Thread {
-    fn start(&mut self, export: Exporting) -> Result<(), String> {
-        self.0.send(export).map_err(|error| error.to_string())
-    }
-}
 
 /// 音声の流れが開いていないエンジン ([`Engine`])。
 const CLOSED: u64 = u64::MAX;
@@ -100,7 +92,7 @@ impl Rig {
         std::fs::create_dir_all(&dir).expect("dir");
         let (sender, works) = channel();
         let engine = Engine(Arc::new(AtomicU64::new(CLOSED)));
-        let app = App::with_sound(Session::default(), engine.clone()).with_exporter(Thread(sender));
+        let app = App::with_sound(Session::default(), engine.clone()).with_exporter(sender);
         let mut rig = Self {
             app,
             works,
@@ -644,7 +636,7 @@ fn nothing_is_exported_into_the_recovery_folder() {
     let (sender, works) = channel();
     let session = rig.app.document().session().clone();
     let app = App::with_sound_and_recovery(session, rig.engine.clone(), Ok(&recovery));
-    rig.app = app.with_exporter(Thread(sender));
+    rig.app = app.with_exporter(sender);
     let order = |out: PathBuf, stems| ExportOrder {
         out,
         what: scene(1),

@@ -9,6 +9,7 @@
 //! どの答えの [`View::job`] にも出ない: 進み具合を見るほど長くない。名指しで尋ねれば ([`aoto_ipc::Request::JobStatus`])、その答えに出る。
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_file::sounds::SoundHome;
@@ -35,6 +36,13 @@ pub trait Searcher: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、その理由。仕事は始まらなかったことになる。
     fn start(&mut self, search: Search) -> Result<(), String>;
+}
+
+/// 進める側 (もう片方の口) に渡すだけ ([`crate::Worker`] と同じ)。
+impl Searcher for Sender<Search> {
+    fn start(&mut self, search: Search) -> Result<(), String> {
+        self.send(search).map_err(|error| error.to_string())
+    }
 }
 
 /// 始まった、音の索引を探す仕事の、長い部分。

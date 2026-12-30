@@ -28,6 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_core::{AssetSource, Identity, Project};
@@ -51,6 +52,13 @@ pub trait SampleLoader: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、その理由。
     fn load(&mut self, load: Load) -> Result<(), String>;
+}
+
+/// 進める側 (もう片方の口) に渡すだけ ([`crate::Worker`] と同じ)。
+impl SampleLoader for Sender<Load> {
+    fn load(&mut self, load: Load) -> Result<(), String> {
+        self.send(load).map_err(|error| error.to_string())
+    }
 }
 
 /// 音 1 つの読み込み。`App` を借りていないので、ほかのスレッドで進められる。
@@ -460,19 +468,11 @@ pub fn gather(project: &Project, folder: Option<&Path>, budget: u64) -> Gathered
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::sync::mpsc::{channel, Sender};
+    use std::sync::mpsc::channel;
 
     use aoto_core::{Command, Session};
 
     use super::*;
-
-    struct Asked(Sender<Load>);
-
-    impl SampleLoader for Asked {
-        fn load(&mut self, load: Load) -> Result<(), String> {
-            self.0.send(load).map_err(|error| error.to_string())
-        }
-    }
 
     /// メモリを確保できなかった音は、ファイルが変わらなくても、置き場が空いたら読み直す。空くまでは、読み直しを繰り返さない。
     #[test]
@@ -506,7 +506,7 @@ mod tests {
         let (first, second) = (choose(1), choose(2));
         let (asked, loads) = channel();
         let library = RefCell::new(Library::new());
-        library.borrow_mut().load_with(Asked(asked), 1 << 20);
+        library.borrow_mut().load_with(asked, 1 << 20);
         let files: jobs::Disk = Arc::new(Disk);
         let nowhere = std::env::temp_dir().join("aoto-no-such-folder.assets");
         let next = |project: &Project| {

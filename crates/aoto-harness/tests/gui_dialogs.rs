@@ -14,9 +14,9 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Load, SampleLoader, Work, Worker, PENDING_LIMIT_BYTES, SAMPLE_BUDGET_BYTES};
+use aoto_app::{App, Load, Work, Worker, PENDING_LIMIT_BYTES, SAMPLE_BUDGET_BYTES};
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{AssetId, AssetSource, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
 use aoto_file::{Belief, Identify};
@@ -426,15 +426,6 @@ fn job() -> Value {
     json!({ "start": place.settle(&whole(&start)), "steps": [cancelled] })
 }
 
-/// 頼まれた読み込みを、手で進めるまで持っておく。
-struct Loads(Sender<Load>);
-
-impl SampleLoader for Loads {
-    fn load(&mut self, load: Load) -> Result<(), String> {
-        self.0.send(load).map_err(|error| error.to_string())
-    }
-}
-
 /// 2 秒の、だんだん弱くなる 8 つの打音。左右で少し違う。指紋が計算機によって変わらないよう、整数だけで作る。
 fn beat(loudness: i32, rate: u32) -> Vec<u8> {
     const HIT: i32 = 12_000;
@@ -555,7 +546,7 @@ fn sounding_and(
     }
 
     let (asked, loads): (_, Receiver<Load>) = channel();
-    let mut app = place.start(NOW).with_loader(Loads(asked), budget);
+    let mut app = place.start(NOW).with_loader(asked, budget);
     open(&mut app, &song);
     while let Ok(load) = loads.try_recv() {
         app.execute(load.run()).expect("loaded");

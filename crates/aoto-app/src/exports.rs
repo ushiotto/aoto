@@ -7,6 +7,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_audiofile::Format;
@@ -374,6 +375,13 @@ pub trait Exporter: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、その理由。仕事は始まらなかったことになる。
     fn start(&mut self, export: Exporting) -> Result<(), String>;
+}
+
+/// 進める側 (もう片方の口) に渡すだけ ([`crate::Worker`] と同じ)。
+impl Exporter for Sender<Exporting> {
+    fn start(&mut self, export: Exporting) -> Result<(), String> {
+        self.send(export).map_err(|error| error.to_string())
+    }
 }
 
 /// 鳴らす音の出どころ。

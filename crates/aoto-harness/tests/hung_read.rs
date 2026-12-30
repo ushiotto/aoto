@@ -15,8 +15,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use aoto_app::{
-    App, AudioAsk, Document, Error, Listener, Play, Read, ReadDone, Reader, Sound, SoundHome,
-    Vigil, STUCK_AFTER,
+    App, AudioAsk, Document, Error, Listener, Play, Read, ReadDone, Sound, SoundHome, Vigil,
+    STUCK_AFTER,
 };
 use aoto_core::Session;
 use aoto_file::{Dir, Disk, Files, Replace};
@@ -77,14 +77,6 @@ impl Over for Drip {
     }
 }
 
-struct Reads(Sender<Read>);
-
-impl Reader for Reads {
-    fn start(&mut self, read: Read) -> Result<(), String> {
-        self.0.send(read).map_err(|error| error.to_string())
-    }
-}
-
 /// 音を読むスレッドが、最初に止めるところで止まっているアプリ。
 struct Hung {
     app: App,
@@ -120,7 +112,7 @@ impl Hung {
         let home = SoundHome::at(&dir.join("app"));
         let mut app = App::with_recovery_on(Session::demo(), &dir.join("recovery"), disk, |_| {})
             .with_sounds(Ok(home))
-            .with_reader(Reads(sender));
+            .with_reader(sender);
         run(
             &mut app,
             &Request::SoundFolderAdd {
