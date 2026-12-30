@@ -8,10 +8,10 @@
 //! 終わりの、ちょうど 0 のところは、少し ([`extra`]) だけ書く。
 
 use aoto_core::{
-    AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError, EnvelopePoint,
-    FollowAction, FollowDeed, FollowUnit, Identity, Launch, LineHomeRef, MixParam, Project,
-    Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef, MAX_CLIP_BEATS,
-    MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
+    tidy_name, AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError,
+    EnvelopePoint, FollowAction, FollowDeed, FollowUnit, Identity, Launch, LineHomeRef, MixParam,
+    Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef,
+    MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
 use aoto_engine::{
     frame_of, render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats,
@@ -328,7 +328,7 @@ impl Bouncing {
                 source: Box::new(made.clone()),
             },
             Command::AudioTrackAdd {
-                name: format!("{} (bounced)", now.name),
+                name: tidy_name(&now.name, " (bounced)"),
             },
         ]);
         // 曲の配置の線は、鳴らしたときのもの。スロットのクリップの線は、新しいクリップに残る。
@@ -417,7 +417,7 @@ impl Bouncing {
                 track,
                 scene,
                 asset: asset.into(),
-                name: Some(self.source.name.clone()),
+                name: Some(tidy_name(&self.source.name, "")),
             },
             // 自分のテンポが曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴る。
             Command::ClipSetWarpTempo {

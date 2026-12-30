@@ -194,8 +194,8 @@ pub fn end_the_process(handle: &tauri::AppHandle) {
     let app = handle.clone();
     let started = spawn("aoto-exit", move || {
         // 終える依頼を通らずに来ることもある (「それでも終了」)。このあとは、録音も仕事も始まらない。
-        if let Some(mut app) = app.state::<AppState>().app_within(LOCK_LIMIT) {
-            app.leave();
+        for told in app.state::<AppState>().leave_lanes(LOCK_LIMIT) {
+            super::jobs::tell(&app, told);
         }
         if let Some(Some(server)) = app
             .try_state::<Option<aoto_ipc::Server>>()

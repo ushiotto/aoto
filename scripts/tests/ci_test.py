@@ -1035,6 +1035,69 @@ class Workarounds(unittest.TestCase):
         )
 
 
+class GenTypes(unittest.TestCase):
+    """型を作り直しているあいだも、フロントエンドの検査が読むフォルダは欠けない (scripts/gen-types.sh)。"""
+
+    def generate(self, home, cargo):
+        Path(home, "scripts").mkdir(exist_ok=True)
+        Path(home, "scripts/gen-types.sh").write_text((ROOT / "scripts/gen-types.sh").read_text(encoding="utf-8"))
+        tools = Path(home, "tools")
+        tools.mkdir(exist_ok=True)
+        Path(tools, "cargo").write_text(f"#!/bin/sh\nset -eu\nnow='{home}/apps/desktop/src/bindings'\n{cargo}")
+        Path(tools, "cargo").chmod(0o755)
+        return subprocess.run(
+            ["sh", Path(home, "scripts/gen-types.sh")], capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
+        )
+
+    def test_only_what_differs_is_replaced_and_nothing_is_missing_meanwhile(self):
+        with tempfile.TemporaryDirectory() as home:
+            bindings = Path(home, "apps/desktop/src/bindings")
+            bindings.mkdir(parents=True)
+            for name in ["Same", "Changed", "Gone"]:
+                Path(bindings, f"{name}.ts").write_text("old\n")
+            same = Path(bindings, "Same.ts").stat()
+            done = self.generate(home, """
+[ "$(cat "$now/Same.ts" "$now/Changed.ts" "$now/Gone.ts" | grep -c old)" = 3 ]
+echo old > "$TS_RS_EXPORT_DIR/Same.ts"
+echo new > "$TS_RS_EXPORT_DIR/Changed.ts"
+echo new > "$TS_RS_EXPORT_DIR/New.ts"
+echo table > "$TS_RS_EXPORT_DIR/TABLE.ts"
+""")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            found = {path.name: path.read_text() for path in bindings.iterdir()}
+            index = found.pop("index.ts")
+            self.assertEqual(found, {"Same.ts": "old\n", "Changed.ts": "new\n", "New.ts": "new\n", "TABLE.ts": "table\n"})
+            self.assertEqual(re.findall(r"\{ (\w+) \}", index), ["Changed", "New", "Same"])
+            now = Path(bindings, "Same.ts").stat()
+            self.assertEqual((now.st_ino, now.st_mtime_ns), (same.st_ino, same.st_mtime_ns))
+            self.assertEqual(list(Path(home, "target").iterdir()), [], "作りかけを残さない")
+
+    def test_a_failure_leaves_the_types_as_they_are(self):
+        with tempfile.TemporaryDirectory() as home:
+            bindings = Path(home, "apps/desktop/src/bindings")
+            bindings.mkdir(parents=True)
+            Path(bindings, "Same.ts").write_text("old\n")
+            done = self.generate(home, 'echo half > "$TS_RS_EXPORT_DIR/Same.ts"\nexit 1\n')
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual([path.read_text() for path in bindings.iterdir()], ["old\n"])
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_watching_allocations_works_in_a_release_build_too(self):
+        """既定の機能 `disable_release` は、リリースビルドから `AllocDisabler` を消し、テストのビルドを落とす (#251)。"""
+        found = 0
+        for manifest in [*ROOT.glob("crates/*/Cargo.toml"), ROOT / "apps/desktop/src-tauri/Cargo.toml"]:
+            for line in re.findall(r"^assert_no_alloc\b.*$", manifest.read_text(encoding="utf-8"), re.M):
+                found += 1
+                self.assertEqual(
+                    line, 'assert_no_alloc = { version = "1", default-features = false }',
+                    f"{manifest.relative_to(ROOT)}: default-features = false にしてください。1 つでも既定のままだと、"
+                    "`cargo test --release` の、確保を見張るテストがビルドできません (#251)。",
+                )
+        self.assertGreater(found, 0)
+
+
 class Unoptimised(unittest.TestCase):
     """確保を見張るテストと、それが見張るクレートは、どの動かし方でも最適化しない (#247)。"""
 

@@ -695,3 +695,57 @@ fn a_performance_from_before_its_lines_is_still_read() {
     let read: Entry = serde_json::from_value(written).expect("an older entry");
     assert_eq!(read, entry);
 }
+
+/// 名前の決まりができる前の編集も、取り戻せる (#204)。いまの入口は、同じ編集を断る。
+#[test]
+fn names_from_before_the_rule_are_recovered() {
+    let long = "長い\u{1b}".repeat(100);
+    let rename = Command::TrackRename {
+        track: 1.into(),
+        name: long.clone(),
+    };
+    let scene = Command::SceneAdd { name: long.clone() };
+    let mut live = Session::demo();
+    live.dispatch(&rename).expect_err("the rule of today");
+    let batch = [Command::TempoSet { bpm: 99.0 }, scene.clone()];
+    let refused = live
+        .transact(&batch, None, None)
+        .expect_err("the rule of today");
+    assert!(refused.to_string().contains("255 bytes"), "{refused}");
+    assert_eq!(saved_form(&live), saved_form(&Session::demo()));
+
+    let folder = Folder::new("old-names");
+    let path = folder.dir.join("a.journal");
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    for entry in [
+        Entry::Dispatch {
+            command: rename,
+            gesture: None,
+        },
+        Entry::Batch {
+            commands: batch.to_vec(),
+            gesture: None,
+        },
+    ] {
+        journal.append(&Disk, &entry).expect("append");
+    }
+    drop(journal);
+    let recovered = recovery::read(&path).expect("recovered").session;
+    // ファイルとしても開ける。名前を変えれば、決まりのとおりになる。
+    let mut opened = aoto_file::format::decode(&saved_form(&recovered)).expect("an old file");
+    assert_eq!(opened.project(), recovered.project());
+    assert_eq!(opened.project().tracks[0].name, long);
+    assert_eq!(opened.project().scenes.last().expect("a scene").name, long);
+    let copy = Command::TrackDuplicate { track: 1.into() };
+    opened.dispatch(&copy).expect("a copy keeps the name");
+    let short = Command::TrackRename {
+        track: 1.into(),
+        name: "Bass".into(),
+    };
+    opened.dispatch(&short).expect("a name of today");
+    // Undo で、前の長い名前に戻り、Redo で、いまの名前になる。
+    opened.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(opened.project().tracks[0].name, long);
+    opened.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(opened.project().tracks[0].name, "Bass");
+}

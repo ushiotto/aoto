@@ -31,3 +31,12 @@ export function placeName({ type, track, placement }: Extract<SentCommand, { typ
   const own = typeof placement === "object" ? placement.clip : `${track.id}-${placement}`;
   return `${type === "arrange_move" ? "place" : "span"}:${own}`;
 }
+
+/** 選んだノートを動かす・強さを変えるときの、合言葉での名前。1 つ用の Command なら、ノートの番号も。 */
+export function noteName(
+  command: Extract<SentCommand, { type: "note_move" | "notes_move" | "note_set_velocity" | "notes_velocity" }>,
+): string {
+  const kind = command.type === "note_move" || command.type === "notes_move" ? "note" : "loud";
+  const own = "note" in command ? `:${command.note.id}` : "";
+  return `${kind}${own === "" ? "s" : ""}:${clipName(command.scene)}${own}`;
+}
