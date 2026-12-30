@@ -5776,6 +5776,103 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     assert_eq!(shown["revision"], imported["revision"]);
 }
 
+/// 端末に残る 1 行に書いてあるコマンドで、終わったあとの結果を読める (#120)。
+#[test]
+fn the_line_a_started_job_leaves_on_the_terminal_reads_its_result_later() {
+    let workspace = Workspace::new();
+    let sound = workspace.dir.join(KICK);
+    std::fs::write(&sound, wav(100)).expect("wav");
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
+    let live = LiveApp::serving(workspace.dir.join("app.sock"), app);
+    let mut written = String::new();
+    let import = Request::AssetImport {
+        path: sound,
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    let answer = super::run_live(&live.socket, &import, &mut |progress| {
+        written.push_str(&progress.text());
+    })
+    .expect("import");
+    let (note, rest) = written.split_once('\n').expect("a line of its own");
+    assert!(!note.contains('\r') && !rest.contains('\n'), "{written:?}");
+    let (_, command) = note.split_once("aoto --live ").expect("the command");
+    let arguments: Vec<&str> = command.split(' ').collect();
+    assert_eq!(arguments[0], "job-status");
+    let later = run_with(&cli(&["--live"], &words(&arguments)), &live.socket).expect("status");
+    let later: serde_json::Value = serde_json::from_str(&later).expect("json");
+    assert_eq!(
+        later["assets"],
+        serde_json::to_value(&answer.view.project.assets).expect("json")
+    );
+}
+
+/// 読む仕事を、受け取ったまま進めない。
+struct Held(std::sync::mpsc::Sender<aoto_app::Read>);
+
+impl aoto_app::Reader for Held {
+    fn start(&mut self, read: aoto_app::Read) -> Result<(), String> {
+        self.0.send(read).map_err(|error| error.to_string())
+    }
+}
+
+/// 次に尋ねるまでに続いた頼みが 16 個までなら「代わられた」、それより多ければ「分からない」。ヘルプの言うとおり (#206)。
+#[test]
+fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
+    use clap::CommandFactory;
+    let workspace = Workspace::new();
+    let sounds = workspace.dir.join("found");
+    std::fs::create_dir(&sounds).expect("dir");
+    std::fs::write(sounds.join(KICK), wav(100)).expect("wav");
+    let (reads, _held) = std::sync::mpsc::channel();
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {})
+        .with_sounds(Ok(SoundHome::at(&workspace.dir.join("index"))))
+        .with_reader(Held(reads));
+    let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
+    let expected = Expected::NOTHING;
+    let add = Request::SoundFolderAdd {
+        path: sounds,
+        expected,
+    };
+    live.app().execute(&add).expect("add");
+    live.app()
+        .execute(&Request::SoundScan { expected })
+        .expect("scan");
+    let search = Request::SoundSearch {
+        query: aoto_ipc::SoundQuery::default(),
+        limit: None,
+        after: None,
+    };
+    let found = live.app().execute(&search).expect("search");
+    let page = found.sounds.and_then(|sounds| sounds.page).expect("a page");
+    let outline = Request::SoundOutline {
+        path: page.sounds[0].path.clone().into(),
+        seen: page.sounds[0].seen.clone(),
+    };
+    let after = |newer: usize| {
+        let ended = super::run_live(&live.socket, &outline, &mut |progress| {
+            if matches!(progress, super::Progress::Begun(_)) {
+                for _ in 0..newer {
+                    live.app().execute(&outline).expect("a newer one");
+                }
+            }
+        });
+        let (text, code) = failure_report(&ended.expect_err("it never gets its turn"));
+        let report: serde_json::Value = serde_json::from_str(&text).expect("json");
+        (report["kind"].as_str().expect("a kind").to_owned(), code)
+    };
+    assert_eq!(after(16), ("replaced".to_owned(), super::EXIT_FAILED));
+    assert_eq!(after(17), ("outcome_unknown".to_owned(), 3));
+
+    let mut command = Cli::command();
+    let help = command.find_subcommand_mut("sound-outline").expect("it");
+    let help = help.render_long_help().to_string();
+    for said in ["最後の 16 個", "outcome_unknown", "終了コード 3"] {
+        assert!(help.contains(said), "{said}\n{help}");
+    }
+}
+
 /// 読み込みを、進める側に渡す。
 struct Loads(std::sync::mpsc::Sender<aoto_app::Load>);
 

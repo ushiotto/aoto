@@ -1035,6 +1035,21 @@ class Workarounds(unittest.TestCase):
         )
 
 
+class ReleaseTests(unittest.TestCase):
+    def test_watching_allocations_works_in_a_release_build_too(self):
+        """既定の機能 `disable_release` は、リリースビルドから `AllocDisabler` を消し、テストのビルドを落とす (#251)。"""
+        found = 0
+        for manifest in [*ROOT.glob("crates/*/Cargo.toml"), ROOT / "apps/desktop/src-tauri/Cargo.toml"]:
+            for line in re.findall(r"^assert_no_alloc\b.*$", manifest.read_text(encoding="utf-8"), re.M):
+                found += 1
+                self.assertEqual(
+                    line, 'assert_no_alloc = { version = "1", default-features = false }',
+                    f"{manifest.relative_to(ROOT)}: default-features = false にしてください。1 つでも既定のままだと、"
+                    "`cargo test --release` の、確保を見張るテストがビルドできません (#251)。",
+                )
+        self.assertGreater(found, 0)
+
+
 class Unoptimised(unittest.TestCase):
     """確保を見張るテストと、それが見張るクレートは、どの動かし方でも最適化しない (#247)。"""
 

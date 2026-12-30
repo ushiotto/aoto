@@ -72,7 +72,8 @@ mod parity;
         9  (--live) 別の仕事が進んでいるので、始めなかった (\"kind\":\"job_running\")。何も変わっていない。待つか、job-cancel でやめる\n\n\
         音声ファイルの中身を読み書きするコマンド (asset-*、音声ファイルを持っていく save と recover) は、起動中のアプリでは\n\
         仕事になる: アプリは、そのあいだもほかのコマンドに答える。コマンドは、仕事が終わるまで待ってから、結果と終了コードを返す。\n\
-        途中で止めても (Ctrl-C)、仕事は進む。様子は --live show の \"job\"、やめるのは --live job-cancel\n\n\
+        途中で止めても (Ctrl-C)、仕事は進む。様子は --live show の \"job\"、やめるのは --live job-cancel。\n\
+        端末では、始まった仕事の名前が標準エラーに 1 行出る。あとから結果を読むのは --live job-status <JOB>\n\n\
         同じプロジェクトファイルを同時に書き換える aoto は、1 つずつ順に進む (あとの aoto は、先の aoto が保存した中身を読む)。\n\
         だから、同時に実行した編集はどれも消えない。見ていた状態にだけ当てたいときは --expected-revision を付ける。\n\
         起動中のアプリの保存 (--live save) は、開いたあとでファイルが変わっていたら、上書きせずに終了コード 5 で断る"
@@ -338,7 +339,9 @@ enum SoundAction {
     /// 見つけた音の、波形の絵を "sounds" の "outline" に出す: "points" に、長さを等分した区間ごとの [最小, 最大] (フルスケールが 1000)。
     /// 取り込まなくてよく、音のファイルは読むだけ。初めての音は終わりまで読み、作った絵はアプリの場所に控える (控えられなければ
     /// "`not_kept`" に理由)。--live では、ほかの仕事と並んで進む。答えるのは、いつも最後の頼み:
-    /// 新しいものが来たら、前のものは終わる ("kind":"replaced"。音に悪いところはない)。ディスクが答えなければ、待たずに終わる ("`not_answering`")
+    /// 新しいものが来たら、前のものは終わる ("kind":"replaced"。音に悪いところはない)。ディスクが答えなければ、待たずに終わる ("`not_answering`")。
+    /// アプリが結果を覚えているのは、最後の 16 個。次に尋ねるまでにそれより多くの頼みが続くと、分からないまま終わる
+    /// ("`outcome_unknown`"、終了コード 3)。読むだけで何も変えないので、もう 1 度頼んでよい
     #[command(name = "sound-outline")]
     Outline {
         /// 音 (sound-search の "path")
@@ -1854,11 +1857,11 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
 /// それでも分からなければ「結果は分からない」で終わる (`aoto_ipc::call`)。
 ///
 /// 依頼が仕事を始めたら (音声ファイルの取り込みなど)、終わるまで尋ね続け、その結果を、依頼への答えとして返す。
-/// そのあいだ、進み具合を `progress` に渡す (終わったら `None`)。途中で止められても (Ctrl-C)、仕事は進む。
+/// 仕事の名前と、そのあいだの進み具合を `progress` に渡す。途中で止められても (Ctrl-C)、仕事は進む。
 fn run_live(
     socket: &Path,
     request: &Request,
-    progress: &mut dyn FnMut(Option<&str>),
+    progress: &mut dyn FnMut(Progress),
 ) -> Result<Answer, CliError> {
     let ask = |request: &Request| match aoto_ipc::call(socket, request) {
         Ok(Response::Ok(answer)) => Ok(*answer),
@@ -1879,6 +1882,7 @@ fn run_live(
     let Some(job) = answer.started else {
         return Ok(answer);
     };
+    progress(Progress::Begun(job));
     let mut pause = FIRST_POLL;
     loop {
         std::thread::sleep(pause);
@@ -1887,7 +1891,7 @@ fn run_live(
             // 混んでいるだけ。仕事のことは、また尋ねる。
             Err(CliError::App(Failure::Busy | Failure::Timeout)) => continue,
             Err(CliError::App(Failure::NoSuchJob { .. }) | CliError::AppUnreachable { .. }) => {
-                progress(None);
+                progress(Progress::Over);
                 return Err(CliError::App(Failure::OutcomeUnknown {
                     message: format!(
                         "the app stopped answering about job {job}, which this command started \
@@ -1900,14 +1904,14 @@ fn run_live(
         match answer {
             Ok(answer) => {
                 let Some(line) = still_going(&answer, job) else {
-                    progress(None);
+                    progress(Progress::Over);
                     // 書き出すものは、仕事にならない依頼と同じ形。
                     return Ok(answer.of_finished_job());
                 };
-                progress(Some(&line));
+                progress(Progress::Going(&line));
             }
             Err(error) => {
-                progress(None);
+                progress(Progress::Over);
                 return Err(error);
             }
         }
@@ -1952,7 +1956,7 @@ fn laid(answer: Answer) -> Result<Answer, CliError> {
 fn follow_take(
     ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
     mut answer: Answer,
-    progress: &mut dyn FnMut(Option<&str>),
+    progress: &mut dyn FnMut(Progress),
     until: Until,
 ) -> Result<Answer, CliError> {
     let Some(take) = (answer.files.recording.as_ref()).map(|recording| recording.take.clone())
@@ -1961,7 +1965,7 @@ fn follow_take(
     };
     loop {
         if let Some(result) = answer.files.take.as_ref().filter(|it| it.take == take) {
-            progress(None);
+            progress(Progress::Over);
             return match (&result.fate, &result.refusal) {
                 (_, Some(refusal)) if result.frames == 0 => Err(CliError::App(Failure::Audio {
                     reason: refusal.reason,
@@ -1979,10 +1983,10 @@ fn follow_take(
         if let Some(now) = now.filter(|now| now.take == take) {
             let begun = matches!(now.state, RecordState::Waiting | RecordState::Recording);
             if begun && until == Until::Begun {
-                progress(None);
+                progress(Progress::Over);
                 return Ok(answer);
             }
-            progress(Some(match now.state {
+            progress(Progress::Going(match now.state {
                 RecordState::Opening => {
                     "record: opening the input (macOS may be asking for permission)"
                 }
@@ -2008,7 +2012,7 @@ fn follow_take(
                 }
                 answer => break answer?,
             };
-            progress(None);
+            progress(Progress::Over);
             return Err(CliError::App(Failure::OutcomeUnknown {
                 message: format!(
                     "how recording {take} ended is unknown: {why}. If anything was recorded and not \
@@ -2023,14 +2027,38 @@ fn follow_take(
 const FIRST_POLL: Duration = Duration::from_millis(10);
 const POLL: Duration = Duration::from_millis(200);
 
+/// 待っているあいだに、端末に出すこと。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Progress<'a> {
+    /// 仕事が始まった。
+    Begun(JobId),
+    /// 進み具合の行。前の行を書き換える。
+    Going(&'a str),
+    /// 終わった。進み具合の行を消す。
+    Over,
+}
+
+impl Progress<'_> {
+    /// 端末に書くもの。始まった仕事の行だけは残る: 途中で止めた人が、その行で、あとから結果を読める (#120)。
+    fn text(self) -> String {
+        match self {
+            Self::Begun(job) => format!(
+                "job {job} goes on in the app even if this command is stopped. \
+                 To read its result later: aoto --live job-status {job}\n"
+            ),
+            Self::Going(line) => format!("\r\x1b[K{line}"),
+            Self::Over => "\r\x1b[K".to_owned(),
+        }
+    }
+}
+
 /// 進み具合を、標準エラーに書く (端末のときだけ: ファイルやパイプに書くのは、これまでどおりエラーの JSON だけ)。
-fn show_progress(line: Option<&str>) {
+fn show_progress(progress: Progress) {
     use std::io::IsTerminal as _;
     let mut to = std::io::stderr();
     if to.is_terminal() {
-        let line = line.unwrap_or_default();
         // 書けなくても、仕事には関わらない。
-        let _ = write!(to, "\r\x1b[K{line}").and_then(|()| to.flush());
+        let _ = write!(to, "{}", progress.text()).and_then(|()| to.flush());
     }
 }
 
@@ -2978,7 +3006,7 @@ mod tests {
             })
         };
         let mut lines = Vec::new();
-        let mut progress = |line: Option<&str>| lines.push(line.map(str::to_owned));
+        let mut progress = |now: Progress| lines.push(now.text());
         let answer = follow_take(&ask, first, &mut progress, until);
         let left = answers.borrow().len();
         Followed {
@@ -2990,7 +3018,7 @@ mod tests {
 
     struct Followed {
         answer: Result<Answer, CliError>,
-        lines: Vec<Option<String>>,
+        lines: Vec<String>,
         /// 尋ねずに残った答えの数。
         left: usize,
     }
@@ -3015,7 +3043,7 @@ mod tests {
         let recording = started.answer.expect("started").files.recording;
         assert_eq!(recording.expect("recording").state, Waiting);
         assert_eq!((started.lines.len(), started.left), (3, 1));
-        assert_eq!(started.lines[2], None, "進み具合の行を消す");
+        assert_eq!(started.lines[2], Progress::Over.text());
 
         // 終わりかけは、始まったことにならない: 結果まで待って、断りを伝える。
         let refused = [Some(Opening), Some(Finishing), None];

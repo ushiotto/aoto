@@ -28,7 +28,7 @@ tauri-plugin-dialog = "2"
 aoto-cases.workspace = true
 # 読み込んだ音が計画に入ったことを確かめる。
 aoto-pcm.workspace = true
-assert_no_alloc = "1"
+assert_no_alloc = { version = "1", default-features = false }
 # スレッドの QoS を読み返す。
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObjCRuntime", "NSThread"] }
 aoto-ipc = { workspace = true, features = ["proptest"] }
