@@ -27,6 +27,7 @@ use crate::lfo::{check_lfos, Lfo, LfoError, MAX_LFOS_PER_TRACK};
 use crate::macros::{self, Macro};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
+use crate::names::tidy_name;
 use crate::notes::{louder, shifted, Quantize};
 use crate::pads::{check_pad_chains, check_pads, NewPad, Pad};
 use crate::parameters::{ParamError, ParamId, ParamValue};
@@ -2738,7 +2739,7 @@ impl Project {
                 let (_, Asset { id, source }) = self.asset_position(*asset)?;
                 let clip = Clip {
                     id: ids.allocate()?,
-                    name: name.as_ref().unwrap_or(&source.name).clone(),
+                    name: (name.clone()).unwrap_or_else(|| tidy_name(&source.name, "")),
                     length_beats: natural_beats(source, self.tempo),
                     launch: ClipLaunchSettings::default(),
                     content: ClipContent::Audio(AudioClip::whole(*id, source)),

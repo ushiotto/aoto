@@ -21,7 +21,7 @@ aoto-core = { workspace = true, features = ["proptest"] }
 aoto-file.workspace = true
 aoto-ipc.workspace = true
 aoto-recording.workspace = true
-assert_no_alloc = "1"
+assert_no_alloc = { version = "1", default-features = false }
 proptest = "1"
 
 [lints]

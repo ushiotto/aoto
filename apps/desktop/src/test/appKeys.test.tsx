@@ -21,6 +21,7 @@ beforeEach(() => {
 });
 
 const grid = () => screen.getByRole("main");
+const bar = () => screen.getByRole("slider", { name: /^C2 1 拍目のノートの強さ/u });
 const commands = () => requests().flatMap((request) => (request.op === "dispatch" ? [request.command] : []));
 /** 窓に届くキー (押しっぱなし・変換中を、そのまま書ける)。 */
 const keydown = (init: KeyboardEventInit, target: Element = document.body) =>
@@ -151,4 +152,26 @@ test("in the piano roll the arrows nudge the focused note and Delete removes it;
       .slice(before)
       .map((command) => command.type),
   ).toEqual(["note_move", "note_move", "note_remove"]);
+});
+
+test("on a bar of the strengths the arrows change how strong the note is, in one step, and move nothing", async () => {
+  const user = await renderApp();
+  await user.click(screen.getByRole("button", { name: RIFF }));
+  const before = requests().length;
+  const was = Number(bar().getAttribute("aria-valuenow"));
+  bar().focus();
+  await user.keyboard("{ArrowUp}");
+  await vi.waitFor(() => {
+    expect(sent()).toEqual({ type: "note_set_velocity", ...AT, note: { id: 100 }, velocity: was + 1 });
+  });
+  await user.keyboard("{Shift>}{ArrowDown}{/Shift}{ArrowRight}");
+  await vi.waitFor(() => {
+    expect(sent()).toEqual({ type: "note_set_velocity", ...AT, note: { id: 100 }, velocity: was - 10 });
+  });
+  expect(document.activeElement).toBe(bar());
+  const since = requests().slice(before);
+  expect(since).toHaveLength(2);
+  // 同じ合言葉なので、アプリの中では Undo の 1 段。
+  const gesture: unknown = expect.stringMatching(/^loud:50:100:/u);
+  expect(since).toEqual([expect.objectContaining({ gesture }), expect.objectContaining({ gesture })]);
 });

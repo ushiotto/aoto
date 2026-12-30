@@ -30,6 +30,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   scene: { selector: ".scene-row:nth-child(2) .scene-number", gesture: "シーンの番号にフォーカスを置いて押す" },
   song: { selector: "main.song", gesture: "曲の画面にフォーカスを置いて押す" },
   roll: { selector: ".roll-grid .note", gesture: "ノートにフォーカスを置いて押す" },
+  velocity: { selector: ".velocity", gesture: "強さの棒にフォーカスを置いて押す" },
   chain: { selector: ".device.open [role=slider]", gesture: "つまみにフォーカスを置いて押す" },
   clip: { selector: ".clip-sound [role=slider]", gesture: "ハンドルにフォーカスを置いて押す" },
   lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },

@@ -14,7 +14,7 @@ serde.workspace = true
 [dev-dependencies]
 aoto-cases.workspace = true
 aoto-core = { workspace = true, features = ["proptest"] }
-assert_no_alloc = "1"
+assert_no_alloc = { version = "1", default-features = false }
 proptest = "1"
 serde_json.workspace = true
 

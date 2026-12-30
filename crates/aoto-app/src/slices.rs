@@ -12,10 +12,10 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    Asset, AssetRef, AssetSource, AudioClip, AudioSpans, Beats, Bpm, Clip, ClipContent, ClipParam,
-    ClipRef, Command, CommandError, NewNote, ParamHome, ParamId, ParamValue, Project, SampleFrame,
-    SampleRate, SamplerSettings, SceneId, SceneRef, Session, TempoClock, TrackId, TrackRef,
-    MAX_NOTES_PER_CLIP, MAX_PADS_PER_TRACK, TICKS_PER_BEAT,
+    tidy_name, Asset, AssetRef, AssetSource, AudioClip, AudioSpans, Beats, Bpm, Clip, ClipContent,
+    ClipParam, ClipRef, Command, CommandError, NewNote, ParamHome, ParamId, ParamValue, Project,
+    SampleFrame, SampleRate, SamplerSettings, SceneId, SceneRef, Session, TempoClock, TrackId,
+    TrackRef, MAX_NOTES_PER_CLIP, MAX_PADS_PER_TRACK, TICKS_PER_BEAT,
 };
 use aoto_engine::voices::{Regions, EDGE_SECONDS};
 use aoto_ipc::{SliceBy, SliceCut, SliceOrder, SliceReport};
@@ -411,12 +411,12 @@ impl Subject<'_> {
         let scene = SceneRef::from(self.scene);
         let mut all = vec![
             Command::TrackAdd {
-                name: format!("{} (sliced)", self.name),
+                name: tidy_name(self.name, " (sliced)"),
             },
             Command::ClipSet {
                 track,
                 scene,
-                name: clip.name.clone(),
+                name: tidy_name(&clip.name, ""),
             },
             Command::ClipSetLength {
                 track,

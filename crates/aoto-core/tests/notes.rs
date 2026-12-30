@@ -815,6 +815,55 @@ proptest! {
     }
 }
 
+/// 強さの欄の矢印: 同じノートの強さを、同じ合言葉で続けて変えると 1 段。1 つでも、いくつでも。
+#[test]
+fn changing_the_strength_of_the_same_notes_on_and_on_is_one_step() {
+    let note = |pitch| new(pitch, 0.0, 0.25, 100);
+    let mut stage = Stage::new(8.0, &[note(60), note(62)], false);
+    let start = stage.session.undo_depth();
+    let (track, scene) = (TRACK, stage.scene);
+    let ids: Vec<NoteRef> = stage.notes().iter().map(|own| own.id.into()).collect();
+    for (index, by) in [1, 10, -3].into_iter().enumerate() {
+        let notes = NotesRef::These(ids.clone());
+        let several = Command::NotesVelocity {
+            track,
+            scene,
+            notes,
+            by,
+        };
+        stage
+            .session
+            .dispatch_with(&several, None, Some("louds"))
+            .expect("several");
+        assert_eq!(stage.session.undo_depth(), start + 1, "{index}");
+    }
+    for velocity in [109, 110] {
+        let one = Command::NoteSetVelocity {
+            track,
+            scene,
+            note: ids[0],
+            velocity,
+        };
+        stage
+            .session
+            .dispatch_with(&one, None, Some("loud"))
+            .expect("one");
+        assert_eq!(stage.session.undo_depth(), start + 2);
+    }
+    let strengths = |stage: &Stage| {
+        stage
+            .notes()
+            .iter()
+            .map(|own| own.velocity)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(strengths(&stage), [110, 108]);
+    stage.run(&Command::Undo);
+    assert_eq!(strengths(&stage), [108, 108]);
+    stage.run(&Command::Undo);
+    assert_eq!(strengths(&stage), [100, 100]);
+}
+
 #[test]
 fn a_run_of_moves_ends_with_other_notes_another_edit_or_another_order_of_changes() {
     let notes = [60, 62, 64].map(|pitch| NewNote {

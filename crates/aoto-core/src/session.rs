@@ -13,6 +13,7 @@ use crate::history::{
 use crate::ids::{AssetId, HostRef, IdAllocator, LineHome, Revision, MAX_COUNTER};
 use crate::macros;
 use crate::mixer::MixCatalog;
+use crate::names;
 use crate::overrides::{hands_of, Hand};
 use crate::parameters::Catalog;
 use crate::performed::{Laying, Performed};
@@ -447,6 +448,17 @@ impl Session {
         gesture: Option<&str>,
     ) -> Result<(), CommandError> {
         self.expect_revision(expected_revision)?;
+        names::check(command)?;
+        self.replay(command, gesture)
+    }
+
+    /// 前に通ったコマンドを、もう 1 度当てる (復旧用の記録)。[`Session::dispatch_with`] と同じだが、名前の決まり
+    /// ([`crate::MAX_NAME_BYTES`] など) だけは確かめない: 決まりのなかったころに通った編集で、作業を取り戻せなくしない。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::dispatch_with`] が、名前のほかのわけで失敗するとき。その場合、状態は一切変わらない。
+    pub fn replay(&mut self, command: &Command, gesture: Option<&str>) -> Result<(), CommandError> {
         let not_in_a_gesture = || match gesture {
             Some(_) => Err(CommandError::GestureNeedsEdit),
             None => Ok(()),
@@ -537,6 +549,28 @@ impl Session {
         gesture: Option<&str>,
     ) -> Result<(), CommandError> {
         self.expect_revision(expected_revision)?;
+        for (index, command) in commands.iter().enumerate() {
+            names::check(command).map_err(|error| match commands {
+                [_] => error,
+                _ => CommandError::InBatch {
+                    position: index + 1,
+                    source: Box::new(error),
+                },
+            })?;
+        }
+        self.replay_batch(commands, gesture)
+    }
+
+    /// 前に通ったまとまりを、もう 1 度当てる。[`Session::transact`] と、[`Session::replay`] と同じところだけが違う。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::transact`] が、名前のほかのわけで失敗するとき。その場合、状態は一切変わらない。
+    pub fn replay_batch(
+        &mut self,
+        commands: &[Command],
+        gesture: Option<&str>,
+    ) -> Result<(), CommandError> {
         if commands.is_empty() {
             return Err(CommandError::EmptyBatch);
         }
