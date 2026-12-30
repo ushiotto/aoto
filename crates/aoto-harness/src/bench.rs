@@ -298,7 +298,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
-        (DEVICES | RACKED, Mode::Ratio) => (16_384, 1),
+        (DEVICES | RACKED, Mode::Ratio) => (32_768, 1),
         (BUSY | ECHOING | KEYED | MASTERED, Mode::Ratio) => (49_152, 1),
         (SAMPLED | SONG | CROSSING, Mode::Ratio) => (8_192, 1),
         (name, Mode::Ratio) if synth(name).is_some() => (8_192, 1),
