@@ -681,6 +681,24 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// オーディオクリップの音の、フレーム `start` から `end` の手前までを、起動中のアプリの出力で鳴らす (切る前のスライスを聞く)。
+    /// **スピーカーから音が出る**。[`Request::SoundPlay`] と同じ試し聞きで、鳴らし方も、断り方も、`over` も、
+    /// 止めるのも ([`Request::SoundStop`]) 同じ。鳴るのは、いつも最後の頼みだけ。
+    ///
+    /// 聞こえるのは、音声ファイルのままの音: もとの高さと速さで、クリップの音量・高さ・ワープも、トラックの加工も通らない。
+    /// 音を読み込んでいなくても鳴る (ファイルから、そこだけを読む)。
+    ClipHear {
+        track: TrackRef,
+        scene: SceneRef,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        start: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        end: u64,
+        #[serde(default)]
+        over: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
     /// 取り込んでいない音を、起動中のアプリの出力で鳴らす (試し聞き)。**スピーカーから音が出る**。答えは待たせずに返り、どうなったかは
     /// [`AudioStatus::preview`] に出る。音のファイルは読むだけで、文書も、書き出しも、録音も、マスターのメーターも変わらない。
     ///
@@ -879,6 +897,7 @@ impl Request {
             | Self::MidiSend { .. }
             | Self::MidiLearn { .. }
             | Self::PadPlay { .. }
+            | Self::ClipHear { .. }
             | Self::MonitorListen { .. }
             | Self::SoundPlay { .. }
             | Self::SoundStop
@@ -1725,7 +1744,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 88;
+pub const PROTOCOL_VERSION: u32 = 89;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。

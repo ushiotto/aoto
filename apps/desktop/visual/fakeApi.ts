@@ -2,7 +2,7 @@
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
 import { aftermathOf } from "./stepAftermath";
-import { isAudio, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
+import { isAudio, expectsCurrent, isJob, type AudioRequest, type DocumentRequest, type JobRequest } from "./fakeOps";
 import { performances } from "./fakePerformances";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
@@ -47,11 +47,6 @@ function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
   hearMeters(metersNow(current));
   return Promise.resolve({ ok: true, view: given(current.view) });
-}
-
-/** 依頼の前提 (見ていた文書と revision) が、いまと同じか。画面からの依頼には、必ず両方が付いている。 */
-function expectsCurrent(request: DocumentRequest, view: WholeView): boolean {
-  return request.expected_document === view.document && request.expected_revision === view.revision;
 }
 
 const replaces = (request: Request) => request.op === "new" || request.op === "open" || request.op === "recover";
@@ -106,7 +101,10 @@ function answerScripted(current: Stage, request: DocumentRequest | JobRequest): 
   const lists = request.op === "take_list" || request.op === "preset_list" || request.op === "sound_search";
   if (!(current.lenient && lists)) current.documentSteps.shift();
   if ("refusal" in scripted) return Promise.resolve({ ok: false, refusal: scripted.refusal });
-  current.view = scripted.view;
+  // 先に、台本に無い操作 (機能地図の起動) で通し番号が進んでいたら、その続きにする: 戻ると、画面は古い答えとして捨てる。
+  const next = BigInt(current.view.sequence) + 1n;
+  const own = BigInt(scripted.view.sequence);
+  current.view = { ...scripted.view, sequence: String(own > next ? own : next) };
   tellJob(current);
   return Promise.resolve({ ok: true, view: given(current.view) });
 }

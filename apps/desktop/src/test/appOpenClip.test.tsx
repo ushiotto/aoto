@@ -119,12 +119,14 @@ test("the chosen slot is brought into sight again when its content comes, becaus
   const chosen = document.querySelector(".clip.selected");
   expect(scrollIntoView.mock.contexts).toEqual([chosen]);
   await deliver();
-  expect(scrollIntoView.mock.contexts).toEqual([chosen, chosen]);
+  // ノートも、見えるところへ動かす: 数えるのは、スロットだけ。
+  expect(scrollIntoView.mock.contexts.filter((it) => it.matches(".clip"))).toEqual([chosen, chosen]);
+  const { length } = scrollIntoView.mock.calls;
   // 同じクリップの新しい中身では、動かさない: 使う人が、ほかのところを見ているかもしれない。
   act(() => {
     external({ revision: 1, project: songOf([note({ id: 209, pitch: 60 })]) }, { op: "show" });
   });
   await settled();
   expect(notes()).toEqual(["C3"]);
-  expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  expect(scrollIntoView).toHaveBeenCalledTimes(length);
 });

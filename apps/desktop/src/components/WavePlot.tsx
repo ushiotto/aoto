@@ -32,6 +32,8 @@ interface Props {
   beats?: readonly BeatLine[];
   /** 波形のすぐ上に、同じ幅で並べるもの。 */
   above?: ReactNode;
+  /** 波形の絵に重ねて描くもの (絵と同じ座標)。 */
+  over?: ReactNode;
   /** 波形のすぐ下に並べるもの。 */
   below?: ReactNode;
   /** 設定のとおりには鳴らないところ。 */
@@ -59,6 +61,7 @@ export function WavePlot({
   textOf,
   beats = NO_BEATS,
   above,
+  over,
   below,
   notes,
   turning,
@@ -69,7 +72,7 @@ export function WavePlot({
     const box = band(seen, stretch);
     return box && <rect className={name} y={y} height={PLOT.height - y} {...box} />;
   };
-  const over = overText(outline?.points ?? []);
+  const loud = overText(outline?.points ?? []);
   return (
     <figure className="wave" aria-label={`${prefix} の波形`} {...sight?.target}>
       <div ref={sight?.stage} className="wave-stage">
@@ -85,6 +88,7 @@ export function WavePlot({
             {fades.map((fade) => (
               <Fragment key={fade.what}>{strip("wave-fade", fade)}</Fragment>
             ))}
+            {over}
             {strip("wave-loop", loop, PLOT.height - 6)}
             {cut !== null && isIn(seen, cut) && <line className="wave-cut" {...rule(seen, cut)} />}
             {handles.map(({ param, kind, at }) =>
@@ -107,7 +111,7 @@ export function WavePlot({
         </div>
       </div>
       {below}
-      {[...notes, ...(over === null ? [] : [over])].map((note) => (
+      {[...notes, ...(loud === null ? [] : [loud])].map((note) => (
         <p key={note} className="wave-note">
           {note}
         </p>

@@ -338,4 +338,12 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
+expected_revision?: Revision, } | { "op": "clip_hear", track: Ref<TrackId>, scene: Ref<SceneId>, start: number, end: number, over: boolean, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
 expected_revision?: Revision, } | { "op": "sound_play", path: string, seen?: SoundSeen, over: boolean, } | { "op": "sound_stop" } | { "op": "sound_play_set", level_db?: number, on_choosing?: boolean, };
