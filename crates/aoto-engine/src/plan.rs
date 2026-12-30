@@ -1102,6 +1102,9 @@ fn racks(
 }
 
 #[cfg(test)]
+mod again;
+
+#[cfg(test)]
 impl RenderPlan {
     /// [`new`](Self::new) と同じだが、並列のところは `layouts`。
     pub(crate) fn laid_out(
