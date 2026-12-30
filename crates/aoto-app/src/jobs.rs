@@ -265,6 +265,14 @@ impl Work {
         self.id
     }
 
+    /// 準備を、前に済ませた `prepared` で済ませる。
+    pub(crate) fn with(self, prepared: Prepared) -> Finished {
+        Finished {
+            id: self.id,
+            outcome: Ok(prepared),
+        }
+    }
+
     /// 準備をする。長くかかる。`App` には触らない。やめると言われたら、書きかけを消して、すぐに返る。
     ///
     /// 中で panic しても、失敗した仕事として返る (進んでいる仕事が、いつまでも残らない)。

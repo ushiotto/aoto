@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 
 use aoto_core::{Command, Project, Session};
 use aoto_engine::render_offline;
@@ -79,6 +80,51 @@ fn hash(samples: &[f32]) -> u64 {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
 }
+
+/// 鳴らしたもの 1 つ。音そのものは持たない。
+struct Heard {
+    name: String,
+    hash: u64,
+    sounding: bool,
+    finite: bool,
+}
+
+impl Heard {
+    fn of((name, samples): (String, Vec<f32>)) -> Self {
+        Self {
+            name,
+            hash: hash(&samples),
+            sounding: samples.iter().any(|sample| *sample != 0.0),
+            finite: samples.iter().all(|sample| sample.is_finite()),
+        }
+    }
+}
+
+/// 互いに関わらない仕事を、並べて進める。答えの順は `items` の順。
+fn side_by_side<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let workers = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
+    let left = Mutex::new(items.into_iter().enumerate());
+    let next = || left.lock().expect("lock").next();
+    let work_on = || std::iter::from_fn(|| next().map(|(at, item)| (at, work(item)))).collect();
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work_on)).collect();
+        let done = workers
+            .into_iter()
+            .map(|worker| worker.join().expect("a worker"));
+        done.flat_map(|own: Vec<_>| own).collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, answer)| answer).collect()
+}
+
+/// 鳴らしながら編集したチェーンの音。2 つのテストが見るので、鳴らすのは 1 度だけ。
+static EDITED: LazyLock<Vec<Heard>> = LazyLock::new(|| {
+    let of_kind = |kind| edited::cases(kind).into_iter().map(Heard::of).collect();
+    let by_kind: Vec<Vec<Heard>> = side_by_side(edited::kinds(), of_kind);
+    std::iter::once(Heard::of(edited::plain()))
+        .chain(by_kind.into_iter().flatten())
+        .collect()
+});
 
 fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -174,8 +220,8 @@ fn an_untouched_mixer_is_bit_identical_to_the_version_without_one() {
     }
 }
 
-/// 記録するもの: 音の指紋のプロジェクトと、版 4 (上げたもの) と版 5 の見本のシーンそれぞれと、鳴らしながら編集したチェーン。(名前, ハッシュ, 鳴っているか)。
-fn recorded_cases() -> Vec<(String, u64, bool)> {
+/// 記録するもの: 音の指紋のプロジェクトと、版 4 (上げたもの) と版 5 の見本のシーンそれぞれ。このあとに、鳴らしながら編集したチェーン ([`EDITED`]) が続く。
+fn recorded_cases() -> Vec<Heard> {
     let golden = projects::golden().expect("build the golden projects");
     let mut cases: Vec<(String, Session)> = golden
         .into_iter()
@@ -188,24 +234,21 @@ fn recorded_cases() -> Vec<(String, u64, bool)> {
             }
         }
     }
-    cases
-        .into_iter()
-        .map(|(name, session)| (name, rendered(&session)))
-        .chain(edited::cases())
-        .map(|(name, samples)| {
-            let sounding = samples.iter().any(|sample| *sample != 0.0);
-            (name, hash(&samples), sounding)
-        })
-        .collect()
+    side_by_side(cases, |(name, session)| {
+        Heard::of((name, rendered(&session)))
+    })
 }
 
 /// 編集したチェーンの場面は、どれも別の音。同じ音が 2 つあれば、その場面は何も確かめていない。
 #[test]
 fn every_edited_chain_sounds_of_its_own() {
-    let mut heard: BTreeMap<u64, String> = BTreeMap::new();
-    for (name, samples) in edited::cases() {
-        assert!(samples.iter().all(|sample| sample.is_finite()), "{name}");
-        if let Some(twin) = heard.insert(hash(&samples), name.clone()) {
+    let mut heard: BTreeMap<u64, &str> = BTreeMap::new();
+    for Heard {
+        name, hash, finite, ..
+    } in EDITED.iter()
+    {
+        assert!(finite, "{name}");
+        if let Some(twin) = heard.insert(*hash, name) {
             panic!("{name} は {twin} と同じ音です");
         }
     }
@@ -240,14 +283,15 @@ fn the_rendered_bits_match_the_record_for_this_platform() {
     let path = here("tests/migrated/bits.txt");
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let platform = platform();
-    let actual = recorded_cases();
+    let own = recorded_cases();
+    let actual: Vec<&Heard> = own.iter().chain(EDITED.iter()).collect();
     assert!(
-        actual.iter().filter(|(_, _, sounding)| *sounding).count() >= 8,
+        actual.iter().filter(|case| case.sounding).count() >= 8,
         "ほとんどが無音です。比べる意味がありません"
     );
     let lines: Vec<String> = actual
         .iter()
-        .map(|(name, hash, _)| format!("{platform} {name} {hash:016x}"))
+        .map(|Heard { name, hash, .. }| format!("{platform} {name} {hash:016x}"))
         .collect();
     if std::env::var_os(RECORD_ENV).is_some() {
         // この環境の行だけを置き換える。ほかの環境の行は、このテストからは書き換えない。
@@ -281,7 +325,7 @@ fn the_rendered_bits_match_the_record_for_this_platform() {
          記録のある環境でこのテストが通る commit を、この環境で動かして出た下の行を、bits.txt に足してください。\n\n{how}"
     );
     let mut different = Vec::new();
-    for (name, hash, _) in &actual {
+    for Heard { name, hash, .. } in &actual {
         let now = format!("{hash:016x}");
         match recorded.get(name.as_str()) {
             Some(before) if *before == now => {}

@@ -61,6 +61,10 @@ impl Gate {
     }
 
     /// 開くまで待つ。アプリの錠を持ったまま呼ばない (開けるのに、錠が要る)。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "待つのは、アプリの錠を放した呼び手だけ (`Withheld::wait`)"
+    )]
     pub(crate) fn wait(&self) -> Protection {
         self.0.wait().clone()
     }

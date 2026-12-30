@@ -230,104 +230,108 @@ fn id_of(session: &Session) -> DeviceId {
     session.project().tracks[0].devices[DEVICE - 1].id
 }
 
-/// (`edited-<種類>/<場面>`, 音)。`edited-none` は、何も挿していないもの。
-pub(super) fn cases() -> Vec<(String, Vec<f32>)> {
+/// 何も挿していないトラックの音。(名前, 音)。
+pub(super) fn plain() -> (String, Vec<f32>) {
     let bare = playing(3.5);
-    let mut cases = vec![("edited-none/plain".to_owned(), heard(&calmly(&[&bare; 3])))];
-    let kinds = DeviceKind::ALL
-        .into_iter()
-        .filter(|kind| kind.part() == ChainPart::Audio);
-    for kind in kinds {
-        let (audible, turned, swayed) = knobs(kind);
-        let with = |bare: &Session| run(&run(bare, &[insert(kind)]), &audible);
-        let on = with(&bare);
-        let off = run(
-            &on,
-            &[Command::DeviceSetBypass {
-                track: 1.into(),
-                device: DEVICE.into(),
-                bypassed: true,
-            }],
-        );
-        let moved = run(
-            &on,
-            &[Command::DeviceMove {
-                track: 1.into(),
-                device: DEVICE.into(),
-                position: DEVICE + 1,
-                chain: None,
-            }],
-        );
-        let gone = run(&on, &[remove()]);
-        let short = with(&playing(0.1));
-        let later = run(&on, &turned);
-        let sway = [
-            Command::LfoAdd {
-                track: 1.into(),
-                shape: LfoShape::Sine,
-                rate: LfoRate::Hz(7.0),
+    ("edited-none/plain".to_owned(), heard(&calmly(&[&bare; 3])))
+}
+
+/// 音を通すデバイスの種類。
+pub(super) fn kinds() -> Vec<DeviceKind> {
+    let all = DeviceKind::ALL.into_iter();
+    all.filter(|kind| kind.part() == ChainPart::Audio).collect()
+}
+
+/// `kind` を鳴らしながら編集した場面。(`edited-<種類>/<場面>`, 音)。
+pub(super) fn cases(kind: DeviceKind) -> Vec<(String, Vec<f32>)> {
+    let bare = playing(3.5);
+    let (audible, turned, swayed) = knobs(kind);
+    let with = |bare: &Session| run(&run(bare, &[insert(kind)]), &audible);
+    let on = with(&bare);
+    let off = run(
+        &on,
+        &[Command::DeviceSetBypass {
+            track: 1.into(),
+            device: DEVICE.into(),
+            bypassed: true,
+        }],
+    );
+    let moved = run(
+        &on,
+        &[Command::DeviceMove {
+            track: 1.into(),
+            device: DEVICE.into(),
+            position: DEVICE + 1,
+            chain: None,
+        }],
+    );
+    let gone = run(&on, &[remove()]);
+    let short = with(&playing(0.1));
+    let later = run(&on, &turned);
+    let sway = [
+        Command::LfoAdd {
+            track: 1.into(),
+            shape: LfoShape::Sine,
+            rate: LfoRate::Hz(7.0),
+        },
+        Command::LfoSetDepth {
+            track: 1.into(),
+            lfo: 1.into(),
+            target: EnvelopeTarget::DeviceParam {
+                device: Ref::Id { id: id_of(&on) },
+                param: swayed,
             },
-            Command::LfoSetDepth {
-                track: 1.into(),
-                lfo: 1.into(),
-                target: EnvelopeTarget::DeviceParam {
-                    device: Ref::Id { id: id_of(&on) },
-                    param: swayed,
-                },
-                depth: 0.2,
-            },
-        ];
-        let swaying = run(&on, &sway);
-        let name = format!("{kind:?}").to_lowercase();
-        let stopped = run(&on, &[Command::TrackStop { track: 1.into() }]);
-        let again = run(
-            &stopped,
-            &[Command::ClipLaunch {
-                track: 1.into(),
-                scene: 1.into(),
-            }],
-        );
-        // 前のつなぎ (5 ms) が終わらないうちの編集。遅れのあるデバイスも、そのあいだに挿す。
-        let later_still = run(&moved, &[insert(DeviceKind::Saturator)]);
-        let hurried = [
-            &on,
-            &moved,
-            &on,
-            &later_still,
-            &gone,
-            &on,
-            &later_still,
-            &moved,
-        ];
-        let scenes: [(&str, &[&Session]); 8] = [
-            ("plain", &[&on, &on, &on]),
-            ("bypassed", &[&on, &off, &on]),
-            ("moved", &[&on, &moved, &on]),
-            ("inserted", &[&bare, &on, &on]),
-            ("removed", &[&on, &gone, &gone]),
-            ("tail", &[&short, &short, &short]),
-            ("turned", &[&on, &later, &on]),
-            ("swayed", &[&swaying, &swaying, &swaying]),
-        ];
-        let mut scenes = scenes.map(|(scene, steps)| (scene, calmly(steps))).to_vec();
-        let mut hurry = vec![(&on, STEP)];
-        hurry.extend(hurried.map(|session| (session, HURRY)));
-        hurry.push((&on, STEP));
-        scenes.push(("hurried", hurry));
-        // 余韻のあるうちに鳴らし直し、余韻が終わってから、もう 1 度。
-        let relaunched = [
-            (&on, STEP),
-            (&stopped, 900),
-            (&again, STEP),
-            (&stopped, LONG),
-            (&again, STEP),
-        ];
-        scenes.push(("relaunched", relaunched.into()));
-        cases.extend(
-            scenes
-                .iter()
-                .map(|(scene, steps)| (format!("edited-{name}/{scene}"), heard(steps))),
-        );
-    }
-    cases
+            depth: 0.2,
+        },
+    ];
+    let swaying = run(&on, &sway);
+    let name = format!("{kind:?}").to_lowercase();
+    let stopped = run(&on, &[Command::TrackStop { track: 1.into() }]);
+    let again = run(
+        &stopped,
+        &[Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        }],
+    );
+    // 前のつなぎ (5 ms) が終わらないうちの編集。遅れのあるデバイスも、そのあいだに挿す。
+    let later_still = run(&moved, &[insert(DeviceKind::Saturator)]);
+    let hurried = [
+        &on,
+        &moved,
+        &on,
+        &later_still,
+        &gone,
+        &on,
+        &later_still,
+        &moved,
+    ];
+    let scenes: [(&str, &[&Session]); 8] = [
+        ("plain", &[&on, &on, &on]),
+        ("bypassed", &[&on, &off, &on]),
+        ("moved", &[&on, &moved, &on]),
+        ("inserted", &[&bare, &on, &on]),
+        ("removed", &[&on, &gone, &gone]),
+        ("tail", &[&short, &short, &short]),
+        ("turned", &[&on, &later, &on]),
+        ("swayed", &[&swaying, &swaying, &swaying]),
+    ];
+    let mut scenes = scenes.map(|(scene, steps)| (scene, calmly(steps))).to_vec();
+    let mut hurry = vec![(&on, STEP)];
+    hurry.extend(hurried.map(|session| (session, HURRY)));
+    hurry.push((&on, STEP));
+    scenes.push(("hurried", hurry));
+    // 余韻のあるうちに鳴らし直し、余韻が終わってから、もう 1 度。
+    let relaunched = [
+        (&on, STEP),
+        (&stopped, 900),
+        (&again, STEP),
+        (&stopped, LONG),
+        (&again, STEP),
+    ];
+    scenes.push(("relaunched", relaunched.into()));
+    scenes
+        .iter()
+        .map(|(scene, steps)| (format!("edited-{name}/{scene}"), heard(steps)))
+        .collect()
 }
