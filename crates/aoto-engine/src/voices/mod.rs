@@ -131,17 +131,14 @@ mod wavetable;
 
 pub(crate) use map::Lender;
 pub(crate) use moving::{Dials, Moves, Moving, Trails};
-pub use pool::Pool;
+pub(crate) use pool::Pool;
 pub(crate) use pool::{choke, PLAYED};
 pub use reel::{clip_lap, clip_slopes, Lapped};
 pub(crate) use sampler::Patch;
 pub use sampler::{Join, Regions, Repeated, EDGE_SECONDS, LONG_LOOP_SECONDS};
+pub(crate) use source::Tuning;
 pub(crate) use source::{Bus, Choke, Source};
-pub use source::{
-    Tuning, ATTACK_SECONDS, HAT_AMP, HAT_PARTIALS, KICK_AMP, KICK_DECAY_SECONDS, KICK_SWEEP_RATIO,
-    KICK_SWEEP_SECONDS, MAX_HAT_DECAY_SECONDS, MIN_HAT_DECAY_SECONDS, RELEASE_SECONDS, SAW_AMP,
-    SILENCE,
-};
+pub use source::{RELEASE_SECONDS, SILENCE};
 pub use stretch::WarpJoin;
 pub use tables::wave_outlines;
 pub use wavetable::NARROWEST;
@@ -179,7 +176,7 @@ pub struct Census {
 impl Census {
     /// `other` を足す。
     #[must_use]
-    pub const fn plus(self, other: Self) -> Self {
+    pub(crate) const fn plus(self, other: Self) -> Self {
         Self {
             started: self.started + other.started,
             released: self.released + other.released,

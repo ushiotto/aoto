@@ -142,10 +142,10 @@ pub const INAUDIBLE: f64 = 1e-7;
 /// チェーン 1 つ (音の道の 1 段) ごとの上限: グループとリターンは、入ってくる音が終わってから数える。だから、いちばん長い道
 /// (22 段) のどの段も上限まで鳴れば、止めてから終わるまで、合わせて約 660 秒。道の全体にかける上限はない (書き出しは、頼んだ長さで切る)。
 /// 残響時間 (-60 dB まで) が 13 秒の残響なら、上限の前に [`INAUDIBLE`] まで下がる。
-pub const TAIL_LIMIT_SECONDS: u32 = 30;
+pub(crate) const TAIL_LIMIT_SECONDS: u32 = 30;
 
 /// 上限に着いた余韻を消す時間。20 Hz の音でも 2 周期かかる。
-pub const TAIL_FADE: Smoothing = Smoothing::Ramp { ms: 100 };
+pub(crate) const TAIL_FADE: Smoothing = Smoothing::Ramp { ms: 100 };
 
 /// 止めたトラックの余韻を、どこまで待って、どれだけかけて消すか (フレーム)。発音とクリップがなくなってから
 /// `limit + fade` フレームめで、必ず終わる。

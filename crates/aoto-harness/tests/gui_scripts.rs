@@ -1302,6 +1302,7 @@ fn swinging_full() -> Vec<Command> {
 }
 
 /// 台本の一覧。画面の状態を足すときは、ここに足して `scripts/update-visual.sh` を実行する。
+#[expect(clippy::too_many_lines, reason = "台本を並べた、データの表")]
 fn scripts() -> Vec<Script> {
     vec![
         script("demo", Session::demo()),

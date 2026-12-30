@@ -12,8 +12,10 @@
 //!
 //! 時計は整数のフレーム。ノートの発音と消音のフレームは [`timeline`] が決める。
 
+// 外から届かないものを `pub` にしない: `pub(crate)` なら、使われなくなったときに、コンパイラが言う。
+#![deny(unreachable_pub)]
+
 pub mod chain;
-pub mod dsp;
 mod envelope;
 pub mod exchange;
 mod export;

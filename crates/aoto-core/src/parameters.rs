@@ -1494,6 +1494,10 @@ impl ParamId {
 
     /// このパラメータの決まり。範囲・単位・既定値・目盛り・動く時間の、ただ 1 つの定義。
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "パラメータ 1 つに 1 項目の、データの表"
+    )]
     pub const fn descriptor(self) -> ParamDescriptor {
         const DELAY: DeviceKind = DeviceKind::Delay;
         const REVERB: DeviceKind = DeviceKind::Reverb;

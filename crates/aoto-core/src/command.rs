@@ -27,14 +27,70 @@ use crate::song::MAX_PARTS;
 use crate::transport::SongPosition;
 use crate::warp::{WarpError, WarpScale};
 
+/// 組の enum の型。履歴の組は中身を持たないので、借りるものがない。
+macro_rules! family_type {
+    (history $group:ident $life:lifetime) => { family::$group };
+    ($class:ident $group:ident $life:lifetime) => { family::$group<$life> };
+}
+
+/// 組 1 つの enum と、その行き先。
+macro_rules! family_enum {
+    (edit $group:ident { $($variant:ident { $($field:ident: $type:ty,)* })* }) => {
+        #[derive(Debug, Clone, Copy)]
+        pub enum $group<'a> {
+            $($variant { $($field: &'a $type),* },)*
+        }
+
+        impl<'a> Routed<'a> for $group<'a> {
+            fn route(self, command: &'a Command) -> Route<'a> {
+                Route::Edit(command)
+            }
+        }
+    };
+    (runtime $group:ident { $($variant:ident { $($field:ident: $type:ty,)* })* }) => {
+        #[derive(Debug, Clone, Copy)]
+        pub enum $group<'a> {
+            $($variant { $($field: &'a $type),* },)*
+        }
+
+        impl<'a> Routed<'a> for $group<'a> {
+            fn route(self, _command: &'a Command) -> Route<'a> {
+                Route::Runtime(match self {
+                    $(Self::$variant { $($field),* } => RuntimeCommand::$variant { $($field: *$field),* },)*
+                })
+            }
+        }
+    };
+    (history $group:ident { $($variant:ident {})* }) => {
+        #[derive(Debug, Clone, Copy)]
+        pub enum $group {
+            $($variant {},)*
+        }
+
+        impl<'a> Routed<'a> for $group {
+            fn route(self, _command: &'a Command) -> Route<'a> {
+                match self {
+                    $(Self::$variant {} => Route::$variant,)*
+                }
+            }
+        }
+    };
+}
+
 /// `Command` を、組に分けて書く。できる `Command` は、組のない 1 つの enum (JSON も型も、組を知らない)。
 ///
-/// 組は、CLI のためにある: clap の derive は、enum 1 つのサブコマンドを、すべて 1 つの関数の中で組み立てる。最適化しないビルドでは、
+/// 組の前の語が、その組のコマンドの性質 ([`CommandClass`])。`edit` は [`crate::Project::plan`] が変更の並びにする編集、`runtime` は
+/// [`crate::Runtime`] が適用する再生、`history` は Undo と Redo。性質の違うコマンドは、別の組に書く。
+///
+/// 組からは、借用の enum ([`Family`]) も作る。`Command` のすべてを受ける `match` を、組ごとのファイルに分けて、足し忘れた場所を
+/// コンパイラに言わせるため。
+///
+/// CLI も、組を使う: clap の derive は、enum 1 つのサブコマンドを、すべて 1 つの関数の中で組み立てる。最適化しないビルドでは、
 /// その関数のスタックが variant 1 つにつき 25 KB ほど増え、まとめて 1 つだと、スレッドの 2 MB に届いた。組ごとに関数を分ければ、
 /// 使うのは、いちばん大きい組のぶんで済む。サブコマンドの順は、書いた順のまま。
 macro_rules! commands {
     ($(
-        $group:ident {
+        $class:ident $group:ident {
             $(
                 $(#[doc = $doc:tt])*
                 $variant:ident $({
@@ -64,6 +120,43 @@ macro_rules! commands {
                     )*
                 })?,
             )*)*
+        }
+
+        /// [`Command`] を組に分けて借りたもの ([`Command::family`])。組ごとのファイルで、抜けのない `match` を書くためにある。
+        /// 作るのは `Command` のほうで、これを組み立てる口は要らない。
+        #[derive(Debug, Clone, Copy)]
+        pub enum Family<'a> {
+            $($group(family_type!($class $group 'a)),)*
+        }
+
+        /// 組ごとの、借用の enum。
+        pub mod family {
+            use super::*;
+
+            $(family_enum! {
+                $class $group { $($variant { $($($field: $type,)*)? })* }
+            })*
+        }
+
+        impl Command {
+            /// このコマンドの組。
+            #[must_use]
+            pub const fn family(&self) -> Family<'_> {
+                match self {
+                    $($(
+                        Self::$variant $({ $($field),* })? => {
+                            Family::$group(family::$group::$variant { $($($field),*)? })
+                        }
+                    )*)*
+                }
+            }
+
+            /// このコマンドの行き先。組の性質 (`edit`・`runtime`・`history`) で決まる。
+            pub(crate) fn route(&self) -> Route<'_> {
+                match self.family() {
+                    $(Family::$group(group) => group.route(self),)*
+                }
+            }
         }
 
         #[cfg(feature = "cli")]
@@ -144,10 +237,10 @@ macro_rules! commands {
 // 対象 (track / scene / note) は、1 始まりの番号か ID で指す (`crate::ids`)。
 // CLI では `3` が番号、`id:17` が ID。クリップを指す scene には `clip:17` (クリップの ID) も書ける。
 // ここに variant を足すと CLI のサブコマンドにも自動で現れる
-// (`aoto-cli` が `clap::Subcommand` として flatten している)。近い組に足す。組は CLI のスタックのためだけにある (`commands!`)。
+// (`aoto-cli` が `clap::Subcommand` として flatten している)。編集なら `edit`、再生なら `runtime` の、近い組に足す (`commands!`)。
 // doc コメントにすると CLI の --help 冒頭に出てしまうので通常コメントにしている。
 commands! {
-    Tracks {
+    edit Tracks {
         /// トラックを末尾に追加する。名前は 255 バイトまでで、制御文字は使えない (トラック・シーン・クリップで同じ)
         TrackAdd { name: String },
         /// オーディオのクリップを鳴らすトラックを末尾に追加する。音源はなく、ノートのクリップは置けない (ノートは track-add のトラックに)
@@ -188,7 +281,7 @@ commands! {
         /// アームとモニターは切ってあり、MIDI の割り当てと、ほかのトラックからのセンド・鍵は写さない。曲が鳴っていれば、写しも、曲に置いたものを一緒に鳴らす
         TrackDuplicate { track: TrackRef },
     }
-    Devices {
+    edit Devices {
         /// トラックかマスター (track に master と書く) のチェーンにデバイスを挿す。position は挿したあとの位置 (1 始まり。末尾の次まで)。scale・chord・arpeggiator は音源の前だけ、ほかは音源のうしろだけに置ける。リターン・グループ・マスターには音源がなく、scale・chord・arpeggiator は置けない。マスターのチェーンは、マスターの音量のあと: 最後に置いたリミッターは、出力を天井に収める (メトロノームのクリックは、そのあとで足す)
         DeviceInsert {
             track: HostRef,
@@ -245,7 +338,7 @@ commands! {
             source: Option<TrackRef>,
         },
     }
-    Mixing {
+    edit Mixing {
         /// トラックのチャンネルストリップの値 (音量・パン) を設定する。値の一覧と範囲は、このコマンドの --help と `aoto show` の `mix_parameters`
         TrackSetMix {
             track: TrackRef,
@@ -282,16 +375,20 @@ commands! {
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
             volume_db: f32,
         },
+    }
+    runtime TrackStops {
         /// トラックの再生を、次の境界で止める (エフェクトの余韻は、聞こえなくなるまで鳴る。境界は launch-set-quantize。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
         TrackStop { track: TrackRef },
         /// トラックの再生を、境界を待たずに止める (エフェクトの余韻は、聞こえなくなるまで鳴る)。待っている起動も取り消す (再生のコマンド)
         TrackStopNow { track: TrackRef },
+    }
+    edit TrackSamples {
         /// トラックの音源をサンプラーにして、asset の音を鳴らす (アセットの足し方は asset-import)
         TrackSetSample { track: TrackRef, asset: AssetRef },
         /// トラックのサンプラーのサンプルを外す (サンプラーのまま、鳴らなくなる)
         TrackClearSample { track: TrackRef },
     }
-    Pads {
+    edit Pads {
         /// ドラムのパッドを足して、トラックの音源をドラムにする。note を弾くと asset の音を鳴らす (アセットの足し方は asset-import。省くと、音のないパッド)。
         /// 前に作ったパッドが残っていれば、一緒に戻る。1 トラックに 64 枚まで
         PadAdd {
@@ -359,11 +456,15 @@ commands! {
             chain: Option<RackChainRef>,
         },
     }
-    ClipContents {
+    edit SceneAdds {
         /// シーンを末尾に追加する (255 バイトまで)
         SceneAdd { name: String },
+    }
+    runtime SceneLaunches {
         /// シーンを、次の境界で起動する (その行にクリップがないトラックの扱いは launch-set-empty-slots。再生のコマンド)
         SceneLaunch { scene: SceneRef },
+    }
+    edit ClipContents {
         /// スロットにクリップを置く (既存のクリップは置き換え)。名前は 255 バイトまで
         ClipSet {
             track: TrackRef,
@@ -420,7 +521,7 @@ commands! {
             value: f32,
         },
     }
-    Warping {
+    edit Warping {
         /// オーディオクリップの音を、曲のテンポに合わせて伸び縮みさせる (true) / もとの速さで鳴らす (false)。入れると、高さ (transpose と fine) を変えても
         /// 長さは変わらない。入れる前に、もとのテンポを決める (clip-set-warp-tempo か clip-set-warp-bars。拍は、音から自動では見つけない)。切っても、マーカーは残る。
         /// やり方は 1 つ (beats) で、ドラムとループに向く。長く伸びる和音には濁りがのり、低い和音や倍音の多いパッドでは、-20 dB ほどのざらつきが聞こえることがある。
@@ -478,7 +579,7 @@ commands! {
             marker: usize,
         },
     }
-    Scenes {
+    edit Scenes {
         /// 空のシーンを、並びの position (挿したあとの位置。1 始まり。末尾の次まで) に挿す
         SceneInsert { position: usize, name: String },
         /// シーンの名前を変える (255 バイトまで)
@@ -516,7 +617,7 @@ commands! {
         /// シーンのフォローアクションをなくす (鳴り続ける)
         SceneClearFollow { scene: SceneRef },
     }
-    ClipPlaces {
+    edit ClipPlaces {
         /// スロットを空にする
         ClipClear { track: TrackRef, scene: ClipRef },
         /// クリップを、空いているスロット (行き先のトラックとシーン) へ移す。クリップの ID は変わらない。同じ種類のトラックにだけ移せる。
@@ -545,7 +646,7 @@ commands! {
             beats: f64,
         },
     }
-    Envelopes {
+    edit Envelopes {
         /// クリップが鳴っているあいだ、トラックの値 1 つを時間で動かす (エンベロープ)。もうあれば、丸ごと置き換える。
         /// target は `device_param/<デバイス>/<パラメータ>`、`track_mix/volume_db`、`track_mix/pan`、`send_level/<リターン>` (どれも、このトラックのもの)。
         /// 点は <拍>:<値> か <拍>:<値>:hold で、値はつまみと同じ単位。次の点まで、線で動くか、hold なら動かない (選択肢と整数は hold だけ)。
@@ -593,6 +694,8 @@ commands! {
             target: EnvelopeTargetRef,
             point: usize,
         },
+    }
+    runtime EnvelopeHands {
         /// つまみの動きを、鳴っているクリップのエンベロープに書くかどうか。初めは書かない (true / false)。文書を開くと、また書かなくなる。
         /// 書いているところと、書かなかった理由は show の playhead.writing。手は、スピーカーから聞こえた音に合わせて動くので、線は、聞こえるまでの
         /// 遅れ (音声の設定のバッファと、デバイスの出力の遅れと、先読みするデバイスのぶん) だけ、うしろにずれる。直さない。
@@ -607,7 +710,7 @@ commands! {
             scope: ResumeScope,
         },
     }
-    Notes {
+    edit Notes {
         /// クリップにノートを足す。pitch は MIDI ノート番号、start / length は拍
         NoteAdd {
             track: TrackRef,
@@ -650,7 +753,7 @@ commands! {
         /// クリップのノートをすべて消す
         NotesClear { track: TrackRef, scene: ClipRef },
     }
-    SeveralNotes {
+    edit SeveralNotes {
         /// いくつものノートを、同じだけ動かす。notes は番号か id:<n> をコンマで並べたもの、または all。1 つでもクリップの外か 0-127 の外に出るなら、
         /// 全体を断る (端で止めると、ノートどうしの間隔が変わる)。例: `notes-move 1 2 1,3,id:17 --beats 0.5 --pitch -12`
         NotesMove {
@@ -727,10 +830,12 @@ commands! {
             ends: bool,
         },
     }
-    Launching {
+    runtime ClipLaunches {
         /// クリップを、次の境界で頭から再生する。toggle のクリップは、鳴っていれば止める。止まっていれば再生も始まり、
         /// ほかのトラックの曲の配置も鳴る (曲に戻すのは arrange-return。再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
         ClipLaunch { track: TrackRef, scene: ClipRef },
+    }
+    edit Launching {
         /// 起動と停止が待つ境界を設定する (クリップごとの設定がなければ、これに従う)
         LaunchSetQuantize {
             #[cfg_attr(feature = "cli", arg(value_enum))]
@@ -779,10 +884,12 @@ commands! {
         },
         /// クリップのフォローアクションをなくす (鳴り続ける)
         ClipClearFollow { track: TrackRef, scene: ClipRef },
+    }
+    runtime FollowSeeds {
         /// フォローアクションの選び方の種を決める。同じ種なら、同じ起動はいつも同じ順に進む (再生のコマンド。保存されない)
         FollowSetSeed { seed: u32 },
     }
-    Assets {
+    edit Assets {
         /// テンポを BPM で設定する
         TempoSet { bpm: f64 },
         /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
@@ -799,7 +906,7 @@ commands! {
             source: Box<AssetSource>,
         },
     }
-    Timeline {
+    edit Timeline {
         /// 拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す
         TimeSignatureSet { numerator: u8, denominator: u8 },
         /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
@@ -837,7 +944,7 @@ commands! {
         /// (メトロノームを切っていても)。クリックは、マスターのデバイスのあとで足す: リミッターの天井は効かない
         CountInSet { bars: u8 },
     }
-    Transport {
+    runtime Transport {
         /// 再生を始める。再生中なら、いまの位置から鳴らし直す。起動も停止もしていないトラックは、曲の配置を鳴らす (再生のコマンド。Undo の対象外で、プロジェクトファイルには実行できない)
         TransportStart,
         /// 再生を止める (ノートをすべて離す。エフェクトの余韻は、聞こえなくなるまで鳴る。再生位置はその場に残る)。止まっているときは、再生位置を頭に戻す (再生のコマンド)
@@ -848,7 +955,7 @@ commands! {
         /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
         TransportSeek { position: SongPosition },
     }
-    SeveralPlacements {
+    edit SeveralPlacements {
         /// 曲のいくつもの配置を、同じだけ動かす。placements は clip:<n> をコンマで並べたもの、または all (トラックは書かない)。選んだものどうしは
         /// 切り合わず、下にあるほかの配置だけが切られる。1 つでも曲の頭より前か、置けないトラックに出るなら、全体を断る。
         /// 例: `placements-move clip:17,clip:21 --beats 4 --tracks -1`。曲の時間の線 (envelope-set の scene が `song` のもの) は動かない
@@ -879,7 +986,7 @@ commands! {
         /// 曲のいくつもの配置を消す
         PlacementsRemove { placements: PlacementsRef },
     }
-    Song {
+    edit Song {
         /// スロットのクリップの写しを、同じトラックの曲 (SONG) の start に置く。クリップとノートの ID は新しくなり、起動の設定は写さない。
         /// 長さを省くとクリップ 1 周ぶん。長ければ、クリップがくり返す。下にある配置は切られる (真ん中なら 2 つに分かれ、覆われれば消える)
         ArrangeAdd {
@@ -946,6 +1053,8 @@ commands! {
             #[cfg_attr(feature = "cli", arg(long))]
             rests: bool,
         },
+    }
+    runtime ArrangeReturns {
         /// トラックを曲に戻す: 起動したクリップや「止めた」をやめて、曲の配置を、いまの位置から鳴らす。トラックを省くと、すべて。
         /// 次の境界で (境界は launch-set-quantize。止まっていれば、すぐ。再生は始めない)。手で上書きした値も、エンベロープに戻る
         /// (リターンとグループの値は、すべてを戻したときに、すぐ。トラックを 1 つ書いたときは、手のまま)
@@ -957,7 +1066,7 @@ commands! {
             now: bool,
         },
     }
-    Racks {
+    edit Racks {
         /// 隣り合うエフェクト first から last までを、1 本のチェーンのラックにする (音は変わらない)。番号は show の devices。ノートのデバイスと音源、
         /// 鍵のあるコンプレッサー、もうラックの中にあるものは入れられない。1 つのチェーンに 4 つまで
         RackGroup {
@@ -1023,7 +1132,7 @@ commands! {
             muted: bool,
         },
     }
-    Macros {
+    edit Macros {
         /// ラックに、先のないマクロを足す。マクロは、ラックの中のパラメータ 8 つまでを、それぞれの範囲で、1 つのつまみから回すもの
         /// (先は macro-map で足す)。1 つのラックに 8 つまで。一覧は show の racks の macros
         MacroAdd {
@@ -1070,7 +1179,7 @@ commands! {
             value: f32,
         },
     }
-    Lfos {
+    edit Lfos {
         /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
         /// rate は、1 周の拍数 (`4`、`0.25`。0.0625 から 256) か、1 秒に回る数 (`0.5hz`。0.01hz から 20hz)。
         /// 拍なら、位相は曲の位置だけで決まる (頭出しとループの折り返しで、曲と一緒に跳ぶ。曲のループが 1 周より短いと、折り返すたびに跳ぶ)。
@@ -1126,7 +1235,7 @@ commands! {
             target: EnvelopeTargetRef,
         },
     }
-    Mappings {
+    edit Mappings {
         /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
         /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`、`macro/<track>/<rack>.<macro>` (ラックのマクロ。回すと macro-set と同じ)。
         /// 値は、動かせる範囲のすべてになる (狭めるのは mapping-set-range)。ノートは操作にだけ割り当てられる
@@ -1149,6 +1258,8 @@ commands! {
         },
         /// 割り当てを消す。一覧は show の mappings
         MappingRemove { mapping: MappingRef },
+    }
+    history History {
         /// 直前の変更を取り消す
         Undo,
         /// 取り消した変更をやり直す
@@ -1201,6 +1312,12 @@ pub(crate) enum Route<'a> {
     Runtime(RuntimeCommand),
 }
 
+/// 組の行き先 (`family_enum!` が書く)。
+trait Routed<'a> {
+    /// `command` は、この組を貸しているコマンド。
+    fn route(self, command: &'a Command) -> Route<'a>;
+}
+
 impl Command {
     /// `param` を、新しいトラックのチェーン ([`LEGACY_CHAIN`]) でそれを持つデバイスに書くコマンド
     /// (音量なら 5 番めのデバイス)。チェーンを並べ替えていないトラックの音作りを、手短に書くためのもの。
@@ -1213,188 +1330,6 @@ impl Command {
             device: home.map_or(0, |(_, position)| position).into(),
             param,
             value: value.into(),
-        }
-    }
-
-    /// このコマンドの行き先。
-    ///
-    /// variant を足したら、ここで編集か再生かを選ぶ (選ばないとコンパイルが通らない)。
-    /// 「それ以外」の腕 (`_ =>`) は書かない: 新しい variant が、選ばれないままどちらかに入ってしまう。
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
-    pub(crate) fn route(&self) -> Route<'_> {
-        match self {
-            Self::TrackAdd { .. }
-            | Self::AudioTrackAdd { .. }
-            | Self::ReturnAdd { .. }
-            | Self::GroupAdd { .. }
-            | Self::TrackSetOutput { .. }
-            | Self::SendSet { .. }
-            | Self::SendSetPre { .. }
-            | Self::SendRemove { .. }
-            | Self::TrackRemove { .. }
-            | Self::TrackRename { .. }
-            | Self::TrackMove { .. }
-            | Self::TrackDuplicate { .. }
-            | Self::DeviceInsert { .. }
-            | Self::DeviceRemove { .. }
-            | Self::DeviceMove { .. }
-            | Self::DeviceSetBypass { .. }
-            | Self::DeviceSetParam { .. }
-            | Self::DeviceSetKey { .. }
-            | Self::TrackSetSample { .. }
-            | Self::PadAdd { .. }
-            | Self::PadRemove { .. }
-            | Self::PadsClear { .. }
-            | Self::PadRename { .. }
-            | Self::PadSetKeys { .. }
-            | Self::PadSetSample { .. }
-            | Self::PadSetChain { .. }
-            | Self::TrackClearSample { .. }
-            | Self::TrackSetMix { .. }
-            | Self::TrackSetMute { .. }
-            | Self::TrackSetSolo { .. }
-            | Self::TrackSetArm { .. }
-            | Self::TrackSetMonitor { .. }
-            | Self::MasterSetVolume { .. }
-            | Self::SceneAdd { .. }
-            | Self::SceneInsert { .. }
-            | Self::SceneRename { .. }
-            | Self::SceneRemove { .. }
-            | Self::SceneMove { .. }
-            | Self::SceneDuplicate { .. }
-            | Self::SceneSetFollow { .. }
-            | Self::SceneClearFollow { .. }
-            | Self::ClipSet { .. }
-            | Self::ClipSetAudio { .. }
-            | Self::ClipSetRegion { .. }
-            | Self::ClipSetStart { .. }
-            | Self::ClipSetLoop { .. }
-            | Self::ClipSetLoopEnabled { .. }
-            | Self::ClipSetSound { .. }
-            | Self::ClipSetWarp { .. }
-            | Self::ClipSetWarpTempo { .. }
-            | Self::ClipSetWarpBars { .. }
-            | Self::ClipScaleWarp { .. }
-            | Self::WarpMarkerAdd { .. }
-            | Self::WarpMarkerMove { .. }
-            | Self::WarpMarkerRemove { .. }
-            | Self::ClipClear { .. }
-            | Self::ClipMove { .. }
-            | Self::ClipCopy { .. }
-            | Self::ClipDuplicate { .. }
-            | Self::ClipSetLength { .. }
-            | Self::NoteAdd { .. }
-            | Self::NoteRemove { .. }
-            | Self::NoteMove { .. }
-            | Self::NoteSetLength { .. }
-            | Self::NoteSetVelocity { .. }
-            | Self::NotesClear { .. }
-            | Self::NotesMove { .. }
-            | Self::NotesStretch { .. }
-            | Self::NotesVelocity { .. }
-            | Self::NotesRemove { .. }
-            | Self::NotesCopy { .. }
-            | Self::NotesAdd { .. }
-            | Self::NotesQuantize { .. }
-            | Self::TempoSet { .. }
-            | Self::AssetAdd { .. }
-            | Self::AssetRemove { .. }
-            | Self::AssetReplace { .. }
-            | Self::TimeSignatureSet { .. }
-            | Self::LoopSet { .. }
-            | Self::LoopSetEnabled { .. }
-            | Self::PunchSet { .. }
-            | Self::PunchSetEnabled { .. }
-            | Self::MetronomeSetEnabled { .. }
-            | Self::MetronomeSetLevel { .. }
-            | Self::CountInSet { .. }
-            | Self::LaunchSetQuantize { .. }
-            | Self::LaunchSetEmptySlots { .. }
-            | Self::ClipSetLaunchMode { .. }
-            | Self::ClipSetLaunchQuantize { .. }
-            | Self::ClipSetFollow { .. }
-            | Self::ClipClearFollow { .. }
-            | Self::MappingAdd { .. }
-            | Self::MappingSetSource { .. }
-            | Self::MappingSetRange { .. }
-            | Self::RackGroup { .. }
-            | Self::RackUngroup { .. }
-            | Self::RackRemove { .. }
-            | Self::RackMove { .. }
-            | Self::RackChainAdd { .. }
-            | Self::RackChainDuplicate { .. }
-            | Self::RackChainRemove { .. }
-            | Self::RackChainRename { .. }
-            | Self::RackChainSetGain { .. }
-            | Self::RackChainSetMute { .. }
-            | Self::MacroAdd { .. }
-            | Self::MacroRemove { .. }
-            | Self::MacroRename { .. }
-            | Self::MacroMap { .. }
-            | Self::MacroUnmap { .. }
-            | Self::MacroSet { .. }
-            | Self::LfoAdd { .. }
-            | Self::LfoRemove { .. }
-            | Self::LfoSetShape { .. }
-            | Self::LfoSetRate { .. }
-            | Self::LfoSetPhase { .. }
-            | Self::LfoSetSeed { .. }
-            | Self::LfoSetDepth { .. }
-            | Self::LfoClearTarget { .. }
-            | Self::ArrangeAdd { .. }
-            | Self::ArrangeRemove { .. }
-            | Self::ArrangeMove { .. }
-            | Self::ArrangeTrim { .. }
-            | Self::ArrangeSplit { .. }
-            | Self::ArrangeDuplicate { .. }
-            | Self::ArrangeOffset { .. }
-            | Self::ArrangeScene { .. }
-            | Self::PlacementsMove { .. }
-            | Self::PlacementsCopy { .. }
-            | Self::PlacementsRemove { .. }
-            | Self::EnvelopeSet { .. }
-            | Self::EnvelopeClear { .. }
-            | Self::EnvelopeSetPoint { .. }
-            | Self::EnvelopeMovePoint { .. }
-            | Self::EnvelopeRemovePoint { .. }
-            | Self::MappingRemove { .. } => Route::Edit(self),
-            Self::FollowSetSeed { seed } => {
-                Route::Runtime(RuntimeCommand::FollowSetSeed { seed: *seed })
-            }
-            Self::EnvelopeArm { armed } => {
-                Route::Runtime(RuntimeCommand::EnvelopeArm { armed: *armed })
-            }
-            Self::EnvelopeResume { scope } => {
-                Route::Runtime(RuntimeCommand::EnvelopeResume { scope: *scope })
-            }
-            Self::TransportStart => Route::Runtime(RuntimeCommand::TransportStart),
-            Self::TransportStop => Route::Runtime(RuntimeCommand::TransportStop),
-            Self::TransportToggle => Route::Runtime(RuntimeCommand::TransportToggle),
-            Self::TransportSeek { position } => Route::Runtime(RuntimeCommand::TransportSeek {
-                position: *position,
-            }),
-            Self::Undo => Route::Undo,
-            Self::Redo => Route::Redo,
-            Self::TrackStop { track } => {
-                Route::Runtime(RuntimeCommand::TrackStop { track: *track })
-            }
-            Self::ArrangeReturn { track, now } => Route::Runtime(RuntimeCommand::ArrangeReturn {
-                track: *track,
-                now: *now,
-            }),
-            Self::TrackStopNow { track } => {
-                Route::Runtime(RuntimeCommand::TrackStopNow { track: *track })
-            }
-            Self::SceneLaunch { scene } => {
-                Route::Runtime(RuntimeCommand::SceneLaunch { scene: *scene })
-            }
-            Self::ClipLaunch { track, scene } => Route::Runtime(RuntimeCommand::ClipLaunch {
-                track: *track,
-                scene: *scene,
-            }),
         }
     }
 

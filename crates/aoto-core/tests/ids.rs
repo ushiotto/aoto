@@ -239,6 +239,10 @@ fn busy_session() -> Session {
 
 /// 番号で指しているところを、いまの状態で同じものを指す ID に書き換える。書き換えた数も返す。
 /// `clip_ids` のときは、クリップのあるスロットを (シーンの ID ではなく) クリップの ID で指す。
+#[expect(
+    clippy::too_many_lines,
+    reason = "コマンド 1 つに 1 つの場合。組ごとのファイルに分けるまで (#392)"
+)]
 fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, usize) {
     let mut json = serde_json::to_value(original).expect("serialize");
     let mut replaced = 0;

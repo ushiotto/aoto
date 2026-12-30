@@ -32,8 +32,8 @@ use crate::chain::MAX_EFFECTS;
 
 /// 区切りの数。いま書いている途中の 1 つと、終わった 8 つ (8 / [`BUCKETS_PER_SECOND`] = 0.4 秒):
 /// 窓は、いつでも少なくとも直近 0.4 秒を含み、長くても 0.45 秒。
-pub const WINDOW_BUCKETS: usize = 9;
-pub const BUCKETS_PER_SECOND: u32 = 20;
+pub(crate) const WINDOW_BUCKETS: usize = 9;
+pub(crate) const BUCKETS_PER_SECOND: u32 = 20;
 
 /// 書いたフレームの数と、そこから決まる、いまの区切り。
 #[derive(Debug, Clone, Copy)]
