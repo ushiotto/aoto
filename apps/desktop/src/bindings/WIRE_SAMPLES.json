@@ -1,0 +1,40 @@
+{
+  "channel_pair": "1/2",
+  "document": "0000000000000001.0",
+  "host": [
+    "master",
+    1
+  ],
+  "identity": {
+    "bytes": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input_channels": [
+    "1",
+    "1/2"
+  ],
+  "instance": "0000000000000001",
+  "job": "0000000000000001.0",
+  "line_home": [
+    "song",
+    1
+  ],
+  "map_target": {
+    "type": "master_volume"
+  },
+  "notes": [
+    "all",
+    [
+      1
+    ]
+  ],
+  "placements": [
+    "all",
+    [
+      {
+        "clip": 1
+      }
+    ]
+  ],
+  "request": "0"
+}

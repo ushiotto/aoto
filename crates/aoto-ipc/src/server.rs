@@ -30,7 +30,7 @@ use serde_json::value::RawValue;
 use crate::recorded::{Known, Outcome, Recorded};
 use crate::{
     Failure, Greeting, Hello, InstanceId, Limits, Request, RequestClass, RequestId, Response,
-    ServeError, ServerPanicked, PROTOCOL_VERSION,
+    ServeError, ServerPanicked, PROTOCOL_MADE, PROTOCOL_VERSION,
 };
 
 /// 版を交わす 1 行の長さの上限。これより長い最初の 1 行は、版ではない。
@@ -538,19 +538,20 @@ fn serve_connection(
     let client = match greeting {
         Some(Greeting::Hello(hello)) if hello.protocol == PROTOCOL_VERSION => {
             buffer.consume_line();
-            write(&encode(&Greeting::Hello(Hello {
-                protocol: PROTOCOL_VERSION,
-                instance: Some(shared.instance),
-            })))?;
+            write(&encode(&Greeting::Hello(Hello::ours(Some(
+                shared.instance,
+            )))))?;
             None
         }
-        Some(Greeting::Hello(hello)) => Some(Some(hello.protocol)),
-        Some(Greeting::Error(_)) | None => Some(None),
+        Some(Greeting::Hello(hello)) => Some((Some(hello.protocol), hello.made)),
+        Some(Greeting::Error(_)) | None => Some((None, None)),
     };
-    if let Some(client) = client {
+    if let Some((client, client_made)) = client {
         return fail(Failure::ProtocolMismatch {
             server: PROTOCOL_VERSION,
             client,
+            server_made: PROTOCOL_MADE,
+            client_made,
         });
     }
 

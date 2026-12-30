@@ -19,7 +19,7 @@ use aoto_ipc::strategies::dispatch;
 use aoto_ipc::{
     call, send, serve, serve_with, Answer, DocumentId, Envelope, Expected, Failure, Greeting,
     Hello, InstanceId, Limits, Request, RequestClass, RequestId, Response, SendError, ServeError,
-    Server, PROTOCOL_VERSION,
+    Server, PROTOCOL_MADE, PROTOCOL_VERSION,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -408,9 +408,19 @@ fn open(path: &str) -> Request {
     }
 }
 
+/// このビルドのクライアントが、最初に送る 1 行。
+fn ours() -> Vec<u8> {
+    serde_json::to_vec(&Greeting::Hello(Hello::ours(None))).expect("json")
+}
+
 /// 版を名乗る 1 行 (改行なし)。
 fn hello(protocol: u32) -> Vec<u8> {
-    serde_json::to_vec(&Greeting::Hello(Hello::client(protocol))).expect("json")
+    serde_json::to_vec(&Greeting::Hello(Hello {
+        protocol,
+        made: None,
+        instance: None,
+    }))
+    .expect("json")
 }
 
 /// 依頼を、新しい `id` の封筒に入れた 1 行 (改行なし)。
@@ -655,6 +665,8 @@ fn the_wire_format_is_one_json_object_per_line() {
             Failure::ProtocolMismatch {
                 server: 4,
                 client: Some(3),
+                server_made: None,
+                client_made: None,
             },
         ),
         (
@@ -662,6 +674,8 @@ fn the_wire_format_is_one_json_object_per_line() {
             Failure::ProtocolMismatch {
                 server: 4,
                 client: None,
+                server_made: None,
+                client_made: None,
             },
         ),
         (
@@ -1194,7 +1208,8 @@ fn assert_untouched(fixture: &Fixture) {
 fn a_client_of_another_version_is_refused_before_any_request_is_read() {
     let fixture = start(Limits::default());
     let change = envelope(&tempo(90.0));
-    for theirs in [0, 1, PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1, u32::MAX] {
+    // 105 までは、手で番号を上げていたころの版。指紋どうしは、日時がないと、どちらが古いか分からない。
+    for theirs in [0, 1, 105, PROTOCOL_VERSION ^ 1, u32::MAX] {
         let mut client = Client::raw(&fixture);
         // 版と依頼を、答えを待たずに続けて送ってくる相手でも。
         client.line(&hello(theirs));
@@ -1206,13 +1221,15 @@ fn a_client_of_another_version_is_refused_before_any_request_is_read() {
             Failure::ProtocolMismatch {
                 server: PROTOCOL_VERSION,
                 client: Some(theirs),
+                server_made: PROTOCOL_MADE,
+                client_made: None,
             }
         );
         // どちらが古いかを言う。
-        let older = if theirs < PROTOCOL_VERSION {
+        let older = if theirs <= 105 {
             "the aoto command line is older than the app"
         } else {
-            "the app is older than the aoto command line"
+            "which one is older cannot be told"
         };
         let message = failure.to_string();
         assert!(
@@ -1254,6 +1271,8 @@ fn a_client_that_sends_a_request_without_a_handshake_is_refused_and_nothing_runs
             Failure::ProtocolMismatch {
                 server: PROTOCOL_VERSION,
                 client: None,
+                server_made: PROTOCOL_MADE,
+                client_made: None,
             },
             "{:?}",
             String::from_utf8_lossy(first.get(..40).unwrap_or(first))
@@ -1281,10 +1300,7 @@ fn after_greeting(greeting: &'static str, exchange: impl FnOnce(&std::path::Path
             let mut reader = BufReader::new(stream);
             let mut first = String::new();
             reader.read_line(&mut first).expect("the hello line");
-            assert_eq!(
-                first.as_bytes(),
-                [&hello(PROTOCOL_VERSION)[..], b"\n"].concat()
-            );
+            assert_eq!(first.as_bytes(), [&ours()[..], b"\n"].concat());
             reader
                 .get_mut()
                 .write_all(format!("{greeting}\n").as_bytes())
@@ -1321,18 +1337,22 @@ fn the_client_sends_nothing_to_an_app_of_another_version() {
             let failure = Failure::ProtocolMismatch {
                 server,
                 client: Some(4),
+                server_made: None,
+                client_made: None,
             };
             assert_eq!(send(path, &change).expect("send"), Response::Error(failure));
         });
         assert_eq!(sent, b"", "断られたのに、依頼を送った");
     }
     // 断らずに別の版を名乗るアプリにも、送らない。
-    for theirs in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+    for theirs in [105, PROTOCOL_VERSION ^ 1] {
         let greeting: &'static str = String::from_utf8(hello(theirs)).expect("utf-8").leak();
         let sent = after_greeting(greeting, |path| {
             let failure = Failure::ProtocolMismatch {
                 server: theirs,
                 client: Some(PROTOCOL_VERSION),
+                server_made: None,
+                client_made: PROTOCOL_MADE,
             };
             assert_eq!(send(path, &change).expect("send"), Response::Error(failure));
         });
@@ -2133,10 +2153,7 @@ fn scripted(turns: &[Turn], exchange: impl FnOnce(&std::path::Path)) -> Vec<Stri
                 let mut reader = BufReader::new(stream);
                 let mut line = String::new();
                 reader.read_line(&mut line).expect("hello");
-                assert_eq!(
-                    line.as_bytes(),
-                    [&hello(PROTOCOL_VERSION)[..], b"\n"].concat()
-                );
+                assert_eq!(line.as_bytes(), [&ours()[..], b"\n"].concat());
                 let Some(turn) = turns.get(index) else {
                     lines.push("(a connection that was not expected)".to_owned());
                     continue;
@@ -2315,7 +2332,7 @@ fn call_does_not_ask_another_server_and_does_not_read_a_refusal_as_the_first_att
     // つなぎ直した相手が、別の名前を名乗る・名乗らない・断る・版を交わさない。どれも、2 本めには何も送らない。
     let mismatch = format!(
         r#"{{"error":{{"kind":"protocol_mismatch","server":{},"client":{PROTOCOL_VERSION}}}}}"#,
-        PROTOCOL_VERSION + 1
+        PROTOCOL_VERSION ^ 1
     );
     for (greeting, says) in [
         (

@@ -53,6 +53,7 @@ mod sounds;
 pub mod strategies;
 mod summary;
 mod touch;
+mod version;
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -124,6 +125,7 @@ pub use summary::{
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
+pub use version::{written as protocol_name, PROTOCOL_MADE, PROTOCOL_VERSION};
 
 /// クライアントが、1 度の読み書きを待つ時間。版を交わす 1 行は、全体でこの時間まで。
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -982,6 +984,7 @@ impl Request {
 /// 接続の最初に交わす 1 行。クライアントが先に [`Greeting::Hello`] を送り、サーバーが同じ形で答える。
 /// 版が合わないときのサーバーの答えは [`Greeting::Error`] ([`Failure::ProtocolMismatch`])。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum Greeting {
     Hello(Hello),
@@ -990,21 +993,28 @@ pub enum Greeting {
 
 /// 自分が話す版。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Hello {
     /// [`PROTOCOL_VERSION`]。
     pub protocol: u32,
+    /// [`PROTOCOL_MADE`]。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub made: Option<u64>,
     /// この待ち受けの名前。サーバーだけが名乗る (待ち受けを始めるたびに変わる)。覚えている `id` は、同じ名前のあいだだけ通じる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub instance: Option<InstanceId>,
 }
 
 impl Hello {
-    /// クライアントの名乗り (版だけ)。
+    /// このビルドの名乗り。`instance` は、サーバーだけが持つ。
     #[must_use]
-    pub const fn client(protocol: u32) -> Self {
+    pub const fn ours(instance: Option<InstanceId>) -> Self {
         Self {
-            protocol,
-            instance: None,
+            protocol: PROTOCOL_VERSION,
+            made: PROTOCOL_MADE,
+            instance,
         }
     }
 }
@@ -1017,14 +1027,17 @@ impl Hello {
 /// 封筒に書けるのは、ここにある項目だけ。知らない項目 (封筒の階層に書いてしまった `expected_revision` など) があれば、
 /// 黙って無視せずに、実行せずに断る。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireEnvelope"))]
 #[serde(deny_unknown_fields)]
 pub struct Envelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub id: Option<RequestId>,
     /// 送り直しの印。応答を受け取り損ねた依頼を、同じ `id` でもう 1 度尋ねるときに `true` にする。
     /// サーバーは、印の付いた依頼を決して実行しない: 覚えていれば前の応答を返し、覚えていなければ
     /// [`Failure::OutcomeUnknown`] と答える。
     #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub retry: bool,
     pub request: Request,
 }
@@ -1059,6 +1072,7 @@ impl Envelope {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
     /// (箱に入れてあるのは、断りの応答を大きくしないため。JSON の形には関わらない。)
@@ -1076,47 +1090,57 @@ impl Response {
 
 /// 通ったリクエストへの答え。JSON では、[`ProjectView`] の項目と同じ階層に、ほかの項目が並ぶ。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Answer {
     /// プロジェクトと、その revision、再生の状態。
     #[serde(flatten)]
     pub view: ProjectView,
     /// アプリが開いているファイル。まだ保存していなければ null。
     /// CLI は、書き出し先がこのファイルでないことを確かめるのに使う (`aoto --live render`)。
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub path: Option<PathBuf>,
     /// 保存していない変更があるか ([`View::dirty`])。
     pub dirty: bool,
     /// どの文書か ([`View::document`])。
     pub document: DocumentId,
     /// アプリの状態の通し番号 ([`View::sequence`])。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub sequence: u64,
     /// 再生位置 ([`View::playhead`])。
     pub playhead: Playhead,
     /// コンプレッサーとリミッターが、いま下げている量 ([`View::reductions`])。1 つもなければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Reduction>>", optional))]
     pub reductions: Vec<Reduction>,
     /// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと (外れたもの、置いてきたもの、もとに残ったもの)。次の編集で消える。
     #[serde(flatten)]
     pub aftermath: Aftermath,
     /// 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Recoverable>>", optional))]
     pub recovery: Vec<Recoverable>,
     /// 前の起動が残した作業の、記録の大きさの合計 ([`View::recovery_bytes`])。
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
     pub recovery_bytes: u64,
     /// 保存していない編集が、いま守られているか ([`View::protection`])。
     pub protection: Protection,
     /// いまの文書が、前の起動の作業を取り戻したものなら、その結果 ([`View::recovered`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub recovered: Option<RecoveredWork>,
     /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い。
     /// (箱に入れてあるのは、ほかの応答を大きくしないため。JSON の形には関わらない。)
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub audio: Option<Box<AudioReport>>,
     /// 進んでいる仕事 ([`View::job`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub job: Option<Box<Job>>,
     /// この依頼が始めた仕事 ([`View::started`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub started: Option<JobId>,
     /// 音声ファイルのこと。(箱に入れてあるのは、`audio` と同じ理由。)
     #[serde(flatten)]
@@ -1125,92 +1149,121 @@ pub struct Answer {
 
 /// 応答と CLI の出力のうち、音声ファイルのこと。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct AssetAnswer {
     /// 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
     /// いつも、いま見たもの: あるかと長さだけ (`checked` が `length`)。中身まで読んだ結果 (`asset-verify`) は
     /// `asset_report` の `verified`。なければ、項目ごと出ない。
     #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<AssetState>>", optional))]
     pub assets: Vec<AssetState>,
     /// 音声ファイルを使っているとき: そのフォルダ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_folder: Option<String>,
     /// サンプラーが鳴らす音の、読み込みの状態 ([`View::samples`])。プロジェクトファイルに対する実行では、出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SampleState>>", optional))]
     pub samples: Vec<SampleState>,
     /// `sample-outline` の答え: 波形の絵 ([`SampleOutline`])。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub sample_outline: Option<Box<SampleOutline>>,
     /// `clip-detail` の答え: クリップ 1 つの中身。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub clip_detail: Option<Box<Clip>>,
     /// `line-detail` の答え: 曲の時間の線 1 つ。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub line_detail: Option<Box<LineDetail>>,
     /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_help: Option<String>,
     /// この依頼 (保存・取り戻す・集める) が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub left_behind: Option<LeftBehind>,
     /// `asset-import` の結果 ([`View::imported`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub imported: Option<Imported>,
     /// `assets-import` の結果 ([`View::imported_together`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub imported_together: Option<Vec<Imported>>,
     /// `asset-verify` / `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_report: Option<Box<AssetReport>>,
     /// 終わった仕事の結果なら、それがどの文書の、どの状態のものか ([`View::result_of`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub result_of: Option<Box<ResultOf>>,
     /// 進んでいる録音 ([`View::recording`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub recording: Option<Recording>,
     /// 曲に録っている演奏 ([`View::song_recording`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub song_recording: Option<SongRecording>,
     /// 最後に曲に録った演奏の結果 ([`View::song_recorded`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub song_recorded: Option<Box<SongRecorded>>,
     /// 最後に終わった録音の結果 ([`View::take`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub take: Option<Box<TakeResult>>,
     /// `take-list` の答え ([`View::takes`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub takes: Option<Box<TakeList>>,
     /// プリセットの依頼の答え ([`View::presets`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え ([`View::sounds`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub sounds: Option<Box<SoundReport>>,
     /// 進んでいる、音のフォルダの仕事 ([`View::scan`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub scan: Option<Job>,
     /// 進んでいる、見つけた音を読む仕事 ([`View::read`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub read: Option<Job>,
     /// 進んでいる書き出し ([`View::export`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub export: Option<Job>,
     /// 終わった書き出しの結果 ([`View::exported`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub exported: Option<Box<ExportReport>>,
     /// 終わったバウンスの結果 ([`View::bounced`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub bounced: Option<Box<BounceReport>>,
     /// 切ったクリップの結果 ([`View::sliced`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub sliced: Option<Box<SliceReport>>,
     /// 読んだ MIDI ファイル ([`View::midi_listing`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub midi_listing: Option<Box<MidiListing>>,
     /// MIDI ファイルから置いたクリップ ([`View::midi_placed`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub midi_placed: Option<Box<MidiPlaced>>,
     /// 書いた MIDI ファイル ([`View::midi_written`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub midi_written: Option<Box<MidiWritten>>,
 }
 
@@ -1357,6 +1410,7 @@ pub struct Open {
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Failure {
     /// 1 行が長すぎる。サーバーは残りを読まずに接続を閉じる。
@@ -1393,6 +1447,7 @@ pub enum Failure {
     Conflict {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         found: Option<FileIdentity>,
     },
     /// **依頼は実行された** (ファイルは置き換わった・記録は消えた・テイクは捨てた) が、そのことをディスクに書き出せなかったか、
@@ -1457,8 +1512,18 @@ pub enum Failure {
     },
     /// 版が合わない。`client` は、クライアントが名乗った版 (版を交わさずに依頼を送ってきたら null)。
     /// サーバーは、依頼を 1 つも読まずに接続を閉じる。
-    #[error("{}", mismatch(*.server, *.client))]
-    ProtocolMismatch { server: u32, client: Option<u32> },
+    /// `server_made` と `client_made` は、それぞれの形が最後に変わった日時 ([`PROTOCOL_MADE`])。分からなければ、項目ごとない。
+    #[error("{}", version::mismatch((*.server, *.server_made), .client.map(|own| (own, *.client_made))))]
+    ProtocolMismatch {
+        server: u32,
+        client: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+        server_made: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+        client_made: Option<u64>,
+    },
     /// 同じ `id` の依頼は、もう実行してある。応答そのものは残っていない (覚えておく量の上限
     /// [`Limits::max_recorded_bytes`] を超えたか、そのあとで文書が替わった) ので、分かっていることだけを答える:
     /// 通ったか (`succeeded`)、通らなかったならその種類 (`failure`。[`Failure::kind`])、通ったなら、
@@ -1467,12 +1532,16 @@ pub enum Failure {
     AlreadyDone {
         succeeded: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         failure: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         document: Option<DocumentId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
         revision: Option<Revision>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(type = "number", optional))]
         sequence: Option<u64>,
     },
     /// 最初に送った依頼がどうなったか、分からない (実行されたかもしれないし、されなかったかもしれない)。
@@ -1709,26 +1778,6 @@ fn already_done(
     )
 }
 
-/// 版が合わないときの文。どちらが古いかを言う。
-fn mismatch(server: u32, client: Option<u32>) -> String {
-    let Some(client) = client else {
-        return format!(
-            "the app speaks IPC protocol {server} and expects a handshake before any request: \
-             the client is older than the app (nothing was carried out). \
-             Use the aoto command line that came with the running app"
-        );
-    };
-    let older = if client < server {
-        "the aoto command line is older than the app: use the one that came with the running app"
-    } else {
-        "the app is older than the aoto command line: update the app, or use the aoto that came with it"
-    };
-    format!(
-        "the app speaks IPC protocol {server}, the aoto command line speaks {client} \
-         (nothing was carried out). {older}"
-    )
-}
-
 /// サーバーが 1 つの接続・1 つのリクエストに使う資源の上限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -1806,24 +1855,17 @@ pub enum SendError {
     /// 版を交わす 1 行に、アプリが版で答えなかった (版を交わさない古いアプリ)。依頼は送っていない。
     #[error(
         "the app did not answer the handshake: it is older than this aoto command line \
-         (IPC protocol {PROTOCOL_VERSION}). Nothing was sent. Update the app, or use the aoto that came with it"
+         (IPC protocol {}). Nothing was sent. Update the app, or use the aoto that came with it",
+        version::written(PROTOCOL_VERSION)
     )]
     NoHandshake,
 }
-
-/// アプリと CLI が交わす JSON ([`Greeting`] / [`Envelope`] / [`Response`] と、その中の型) の形の版。
-///
-/// 接続の最初に交わし、違えばサーバーが依頼を読まずに断る ([`Failure::ProtocolMismatch`])。
-/// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
-///
-/// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 105;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
 #[must_use]
 pub fn default_socket_name(version: u32) -> String {
-    format!("aoto-v{version}.sock")
+    format!("aoto-v{}.sock", version::written(version))
 }
 
 /// `AOTO_SOCKET` がないときのソケットの場所 (一時フォルダの [`default_socket_name`])。
@@ -1943,7 +1985,7 @@ impl Connection {
         // その接続の読み書きは待たずに戻るので、設定できなくても待ち続けることはない。
         let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
         let mut lines = Lines::new(stream);
-        let hello = Greeting::Hello(Hello::client(PROTOCOL_VERSION));
+        let hello = Greeting::Hello(Hello::ours(None));
         // 版の答えは短い 1 行。長さと、全体の時間を限る (細かく送られても、待つ時間は延びない)。
         let deadline = Instant::now().checked_add(CLIENT_TIMEOUT);
         let line = match lines.exchange(&hello, GREETING_BYTES, deadline)? {
@@ -1958,6 +2000,8 @@ impl Connection {
             Ok(Greeting::Hello(hello)) => Ok(Err(Response::Error(Failure::ProtocolMismatch {
                 server: hello.protocol,
                 client: Some(PROTOCOL_VERSION),
+                server_made: hello.made,
+                client_made: PROTOCOL_MADE,
             }))),
             // 版を交わさないアプリは、最初の 1 行を依頼として読もうとして、こう答える。
             Ok(Greeting::Error(Failure::BadRequest { .. })) | Err(_) => Err(SendError::NoHandshake),

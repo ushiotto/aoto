@@ -5257,7 +5257,7 @@ fn words(words: &[&str]) -> Vec<String> {
 /// 版の違うクライアントも、版を交わさないクライアント (版 3 までの CLI) も、アプリの何も変えられない。
 #[test]
 fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app() {
-    use aoto_ipc::{Failure, PROTOCOL_VERSION};
+    use aoto_ipc::{Failure, PROTOCOL_MADE, PROTOCOL_VERSION};
     let workspace = Workspace::new();
     let (live, file) = live_app_with_a_saved_project(&workspace);
     let before = (state(&live), std::fs::read(&file).expect("read"));
@@ -5270,12 +5270,7 @@ fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app
         r#"{"op":"save","path":null}"#.to_owned(),
         format!(r#"{{"id":"a","request":{{"op":"save","path":{file:?}}}}}"#),
     ];
-    let hellos = [
-        None,
-        Some(PROTOCOL_VERSION - 1),
-        Some(PROTOCOL_VERSION + 1),
-        Some(1),
-    ];
+    let hellos = [None, Some(105), Some(PROTOCOL_VERSION ^ 1), Some(1)];
     for request in &requests {
         for hello in hellos {
             let stream = UnixStream::connect(&live.socket).expect("connect");
@@ -5294,6 +5289,8 @@ fn a_client_of_another_version_or_without_a_handshake_changes_nothing_in_the_app
                 Response::Error(Failure::ProtocolMismatch {
                     server: PROTOCOL_VERSION,
                     client: hello,
+                    server_made: PROTOCOL_MADE,
+                    client_made: None,
                 }),
                 "{hello:?} {request}"
             );
@@ -5339,29 +5336,37 @@ fn against_an_app_that_greets(
 #[test]
 fn the_cli_sends_nothing_to_an_app_of_another_version_and_says_which_side_is_older() {
     use aoto_ipc::PROTOCOL_VERSION as OURS;
-    let refused = |server: u32| {
-        format!(r#"{{"error":{{"kind":"protocol_mismatch","server":{server},"client":{OURS}}}}}"#)
+    // 相手は、別の形を話すビルド: 日時の新しいもの・古いもの・分からないもの。
+    let other = OURS ^ 1;
+    let refused = |server: u32, made: &str| {
+        format!(
+            r#"{{"error":{{"kind":"protocol_mismatch","server":{server},"client":{OURS}{made}}}}}"#
+        )
     };
+    let app_is_newer = "the aoto command line is older than the app";
+    let app_is_older = "the app is older than the aoto command line";
     let cases = [
-        // 新しいアプリ: CLI のほうが古い。
-        (refused(OURS + 1), "the aoto command line is older than the app"),
-        // 古いアプリ (版を交わすが、版が違う): アプリのほうが古い。
-        (refused(OURS - 1), "the app is older than the aoto command line"),
-        (format!(r#"{{"hello":{{"protocol":{}}}}}"#, OURS + 1), "the aoto command line is older than the app"),
+        (refused(other, r#","server_made":2,"client_made":1"#), app_is_newer),
+        (refused(other, r#","server_made":1,"client_made":2"#), app_is_older),
+        (refused(other, ""), "which one is older cannot be told"),
+        // 手で番号を上げていたころのアプリ (日時を言わない)。
+        (refused(105, ""), app_is_older),
+        (r#"{"hello":{"protocol":105}}"#.to_owned(), app_is_older),
         // 版を交わさないアプリ (版 3 まで) は、版の 1 行を依頼として読もうとして、こう答える。
         (
             r#"{"error":{"kind":"bad_request","message":"missing field `op` at line 1 column 24"}}"#.to_owned(),
             "it is older than this aoto command line",
         ),
     ];
+    let ours = aoto_ipc::protocol_name(OURS);
     for (greeting, older) in cases {
         for arguments in [&["tempo-set", "61"][..], &["new"], &["show"]] {
             let (result, sent) = against_an_app_that_greets(&greeting, arguments);
             let error = result.expect_err("版が合わないのに通った");
             assert!(error.contains(older), "{greeting}: {error}");
             assert!(
-                error.contains(&format!("IPC protocol {OURS}"))
-                    || error.contains(&format!("speaks {OURS}")),
+                error.contains(&format!("IPC protocol {ours}"))
+                    || error.contains(&format!("speaks {ours}")),
                 "{greeting}: {error}"
             );
             assert_eq!(sent, "", "{greeting}: 依頼を送った");

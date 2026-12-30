@@ -538,7 +538,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 例: いまの文書を閉じずに写しを書き出す `Request::Export { path }`。
 
 1. **依頼** — `crates/aoto-ipc/src/lib.rs` の `Request` に variant を足し、`Request::class` で分類を選ぶ (選ばないとコンパイルが通らない)。
-   アプリと CLI が交わす JSON の形が変わるので、`PROTOCOL_VERSION` を上げて `scripts/update-protocol.sh` (上げ忘れると `tests/protocol.rs` が落ちる)。
+   アプリと CLI が交わす JSON の版 (`PROTOCOL_VERSION`) は、5 で生成する型の形からひとりでに決まる。上げる番号はない。
 2. **実行** — `crates/aoto-app/src/lib.rs` の `App::execute` に腕を足し、`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
    (どちらも、足さないとコンパイルが通らない)。
    `Document` を変える関数は `crates/aoto-app/src/document.rs` に `pub(crate)` で書く。失敗するなら、何も変える前に返す。

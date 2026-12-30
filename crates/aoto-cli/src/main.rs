@@ -1029,7 +1029,7 @@ fn version_hint(source: &aoto_ipc::SendError) -> String {
         SendError::Connect(_) => format!(
             ". Is the app running? A different version of the app may be running: \
              this aoto speaks IPC protocol {} and only finds an app that speaks the same one",
-            aoto_ipc::PROTOCOL_VERSION
+            aoto_ipc::protocol_name(aoto_ipc::PROTOCOL_VERSION)
         ),
         SendError::BadResponse(_) => {
             ". A different version of the app may be running. \
@@ -3884,7 +3884,10 @@ mod tests {
             .to_string();
         for part in [
             "A different version of the app may be running",
-            &format!("IPC protocol {}", aoto_ipc::PROTOCOL_VERSION),
+            &format!(
+                "IPC protocol {}",
+                aoto_ipc::protocol_name(aoto_ipc::PROTOCOL_VERSION)
+            ),
             &*socket.to_string_lossy(),
         ] {
             assert!(error.contains(part), "{error:?} lacks {part:?}");
