@@ -203,6 +203,11 @@ impl Rig {
 
     /// `session` を開いたアプリと、本物のエンジン。
     pub fn of(session: Session) -> Self {
+        Self::kept_in(session, None)
+    }
+
+    /// [`Rig::of`] に加えて、保存していない作業を `recovery` に書き留める。
+    pub fn kept_in(session: Session, recovery: Option<&std::path::Path>) -> Self {
         let playing = (
             Generation::FIRST,
             session.project().clone(),
@@ -220,7 +225,10 @@ impl Rig {
             marks: Vec::new(),
         })));
         Self {
-            app: App::with_sound(session, deck.clone()),
+            app: match recovery {
+                None => App::with_sound(session, deck.clone()),
+                Some(folder) => App::with_sound_and_recovery(session, deck.clone(), Ok(folder)),
+            },
             deck,
             log: Vec::new(),
             launched: Vec::new(),

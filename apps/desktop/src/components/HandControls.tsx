@@ -6,7 +6,7 @@ import { OpButton } from "./OpButton";
 import { ResumeButton } from "./ResumeButton";
 
 interface Props {
-  view: Pick<View, "project" | "playhead">;
+  view: Pick<View, "project" | "playhead" | "song_recording">;
   run: (action: Action) => void;
 }
 

@@ -108,6 +108,11 @@ export const RECORDING_SHOTS: Shot[] = [
     ...performed("perform_laid"),
   },
   {
+    name: "perform-knobs",
+    shows: "演奏のつまみの動きも曲に書いた。書けなかった値の名前と、クリップに書くにはどうするかを言う",
+    ...performed("perform_knobs"),
+  },
+  {
     name: "perform-failed",
     shows: "演奏を曲に並べられなかった。理由を言う",
     ...performed("perform_failed"),

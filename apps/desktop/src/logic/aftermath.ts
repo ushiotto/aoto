@@ -34,7 +34,8 @@ const MIX: Readonly<Record<MixParam, string>> = { volume_db: "音量", pan: "パ
 
 const trackName = ({ tracks }: Project, id: TrackId): string => tracks.find((track) => track.id === id)?.name ?? "";
 
-function lineText(project: Project, target: LaneTarget): string {
+/** エンベロープの先の、画面での名前 (トラックは言わない)。 */
+export function lineText(project: Project, target: LaneTarget): string {
   switch (target.type) {
     case "device_param":
       return paramText(target.param);

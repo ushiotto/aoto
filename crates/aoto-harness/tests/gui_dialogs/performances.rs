@@ -3,9 +3,12 @@
 use std::sync::{Arc, Mutex};
 
 use aoto_app::{AudioAsk, Document, Sound};
-use aoto_core::{Beats, ClipOrigin, ClipRef, CommandError, SampleFrame, SongPosition, TakeEnd};
+use aoto_core::{
+    Automated, Beats, ClipOrigin, ClipRef, CommandError, Host, ParamId, SampleFrame, SongPosition,
+    TakeEnd,
+};
 use aoto_engine::marks::{Marked, Played, PlayedMark};
-use aoto_ipc::{AudioRefusal, AudioReport};
+use aoto_ipc::{AudioRefusal, AudioReport, KnobLeftOut, KnobLeftOutReason};
 
 use super::exports::dispatch;
 use super::{expecting, json, run, whole, App, Command, Place, Request, Session, Value, View, NOW};
@@ -159,7 +162,9 @@ fn waiting() -> Value {
 fn live() -> Value {
     let mut own = Studio::new("perform-live");
     own.perform();
-    let view = own.app.view();
+    let mut view = own.app.view();
+    // つまみの動きは、再生位置の報告がないと録れない (`knob_writing` のテストは、本物のエンジンで録る)。ここでは、数だけを入れる。
+    view.song_recording.as_mut().expect("live").knobs = 3;
     own.script(&view)
 }
 
@@ -184,6 +189,33 @@ fn ended() -> Value {
     own.script(&view)
 }
 
+/// つまみの動きも書いた。クリップが自分の線を持つ値と、時間で動かせない値は、書けなかった (数と名前だけを、ここで入れる)。
+fn knobs() -> Value {
+    let mut own = laid();
+    let mut view = own.app.view();
+    let left_out = |track: usize, param, reason| {
+        let track = &view.project.tracks[track - 1];
+        let device = track
+            .devices
+            .iter()
+            .find(|own| own.settings.get(param).is_some());
+        let device = device.expect("a device").id;
+        KnobLeftOut {
+            track: Host::Track(track.id),
+            target: Automated::DeviceParam { device, param },
+            reason,
+            message: String::new(),
+        }
+    };
+    let names = vec![
+        left_out(2, ParamId::CutoffHz, KnobLeftOutReason::ClipLine),
+        left_out(3, ParamId::CutoffHz, KnobLeftOutReason::ClipLine),
+    ];
+    let result = view.song_recorded.as_mut().expect("a result");
+    (result.knobs, result.knobs_left_out) = (3, names);
+    own.script(&view)
+}
+
 /// 曲に並べられなかった。本物で起こすには 40 万のノートが要るので、理由だけを、本物の断りの文に替える。
 fn failed() -> Value {
     let mut own = Studio::new("perform-failed");
@@ -203,6 +235,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("perform_waiting", waiting()),
         ("perform_live", live()),
         ("perform_laid", ended()),
+        ("perform_knobs", knobs()),
         ("perform_failed", failed()),
     ]
 }
