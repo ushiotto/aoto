@@ -1,0 +1,340 @@
+//! ウェーブテーブルの発音: 並んだ波形のあいだの位置を、包絡と、動く値 ([`Waving`]) が動かす。
+//!
+//! 位相は、高さが動かないあいだはフレームの 1 次式なので、途中から鳴らすときの状態は式で求まる。鳴っているあいだは足し込む。
+//!
+//! 表は、高さに合う段を読むので、折り返さない。ワープは位相を曲げるので折り返す。抑えていない (音色のうち)。
+
+use aoto_core::{DeviceSettings, SampleRate};
+
+use super::amp::{Amp, Loudness, BATCH};
+use super::envelope::{Contour, Envelope};
+use super::moving::Waving;
+use super::sampler::frames;
+use super::source::Fade;
+use super::tables::Shared;
+use crate::synth::osc::MAX_PHASE_INCREMENT;
+use crate::synth::wavetable::Steps;
+
+/// ワープ 1 で、周期の前半が縮む先 (周期に対する割合)。
+const NARROWEST: f64 = 0.01;
+
+/// 音作りの済んだウェーブテーブル。時間はエンジンのフレーム。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Patch {
+    pub(super) loudness: Loudness,
+    pub(super) table: Shared,
+    pub(super) position: f64,
+    pub(super) warp: f64,
+    /// 位置を動かす幅と、その包絡。包絡は、鍵を離しても続く。
+    pub(super) amount: f64,
+    pub(super) sweep: Contour,
+}
+
+impl Patch {
+    /// 音源の設定から、`rate` のエンジンのための 1 組を作る。表がまだなければ、作る。
+    pub(super) fn of(settings: &DeviceSettings, rate: SampleRate) -> Option<Self> {
+        let DeviceSettings::Instrument {
+            sampler, wavetable, ..
+        } = settings
+        else {
+            return None;
+        };
+        Some(Self {
+            loudness: Loudness::of(sampler, rate),
+            table: Shared::of(wavetable.wt_table)?,
+            position: wavetable.wt_position.into(),
+            warp: wavetable.wt_warp.into(),
+            amount: wavetable.wt_amount.into(),
+            sweep: Contour {
+                attack: frames(wavetable.wt_attack_ms, rate),
+                decay: frames(wavetable.wt_decay_ms, rate),
+                sustain: f64::from(wavetable.wt_sustain),
+            },
+        })
+    }
+}
+
+/// 位相を、周期の頭へ寄せる。前半の半周期を `half` (0.5 で、そのまま) に縮め、残りを伸ばす。
+#[inline]
+fn bent(phase: f64, half: f64) -> f64 {
+    if phase < half {
+        phase * (0.5 / half)
+    } else {
+        0.5 + (phase - half) * (0.5 / (1.0 - half))
+    }
+}
+
+/// ウェーブテーブルの発音 1 つ。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Wave {
+    /// `position` と `warp` は、最後に聞いた値 ([`Waving`])。
+    patch: Patch,
+    /// 位相 (周期)。
+    phase: f64,
+    /// 1 フレームの位相の進みと、それに合う段。
+    increment: f64,
+    steps: Steps,
+    amp: Amp,
+    sweep: Envelope,
+}
+
+impl Wave {
+    /// 発音から `age` フレームめ。`increment` は、ノートの高さの 1 フレームの位相の進み。
+    pub(super) fn at(patch: &Patch, increment: f64, velocity: f64, age: u64) -> Self {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "経過フレーム数は、2^53 (48 kHz で 5900 年) よりずっと小さい"
+        )]
+        let frames = age as f64;
+        let increment = increment.min(MAX_PHASE_INCREMENT);
+        Self {
+            patch: *patch,
+            phase: (frames * increment).fract(),
+            increment,
+            steps: Steps::of(increment),
+            amp: Amp::at(patch.loudness, velocity, age),
+            sweep: Envelope::at(&patch.sweep, age),
+        }
+    }
+
+    /// 高さを変える。位相と音量は途切れない。
+    pub(super) fn tune(&mut self, increment: f64) {
+        self.increment = increment.min(MAX_PHASE_INCREMENT);
+        self.steps = Steps::of(self.increment);
+    }
+
+    pub(super) fn release(&mut self) {
+        self.amp.release();
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        self.amp.is_done()
+    }
+
+    /// `out` に足す。`moves` があれば、そのフレームごとの値を聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
+    pub(super) fn render(
+        &mut self,
+        fade: Option<&mut Fade>,
+        moves: Option<Waving<'_>>,
+        out: &mut [f64],
+    ) -> usize {
+        let mut amp = self.amp;
+        let written = amp.render(fade, out, |range| {
+            let count = range.len();
+            self.waves(moves.map(|own| own.part(range)), count)
+        });
+        self.amp = amp;
+        written
+    }
+
+    /// 次の `count` フレームの波。
+    #[inline]
+    fn waves(&mut self, moves: Option<Waving<'_>>, count: usize) -> [f64; BATCH] {
+        let mut positions = [self.patch.position; BATCH];
+        let mut warps = [self.patch.warp; BATCH];
+        if let Some(moves) = moves {
+            let heard = moves.position.iter().zip(moves.warp);
+            for ((position, warp), own) in positions.iter_mut().zip(&mut warps).zip(heard) {
+                (*position, *warp) = (*own.0, *own.1);
+                (self.patch.position, self.patch.warp) = (*own.0, *own.1);
+            }
+        }
+        if self.patch.amount != 0.0 {
+            for position in positions.iter_mut().take(count) {
+                *position += self.patch.amount * self.sweep.tick(&self.patch.sweep);
+            }
+        }
+        let mut waves = [0.0; BATCH];
+        let mut reader = self.patch.table.reader(self.steps);
+        let places = positions.into_iter().zip(warps).take(count);
+        for (wave, (position, warp)) in waves.iter_mut().zip(places) {
+            let half = 0.5 - (0.5 - NARROWEST) * warp;
+            let phase = bent(self.phase, half);
+            *wave = reader.read(position, phase);
+            self.phase += self.increment;
+            self.phase -= f64::from(u8::from(self.phase >= 1.0));
+        }
+        waves
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::WaveTable;
+    use proptest::prelude::*;
+
+    use super::super::amp::SYNTH_AMP;
+    use super::*;
+
+    const RATE: f64 = 48_000.0;
+
+    fn patch(table: WaveTable, position: f64, warp: f64) -> Patch {
+        let held = Contour {
+            attack: 0,
+            decay: 0,
+            sustain: 1.0,
+        };
+        Patch {
+            loudness: Loudness {
+                contour: held,
+                release: 480,
+                gain: 1.0,
+            },
+            table: Shared::of(table).expect("a table"),
+            position,
+            warp,
+            amount: 0.0,
+            sweep: held,
+        }
+    }
+
+    fn play(voice: &mut Wave, frames: usize) -> Vec<f64> {
+        let mut out = vec![0.0; frames];
+        voice.render(None, None, &mut out);
+        out
+    }
+
+    fn furthest(left: &[f64], right: &[f64]) -> f64 {
+        assert_eq!(left.len(), right.len());
+        let far = left.iter().zip(right).map(|(l, r)| (l - r).abs());
+        far.fold(0.0, f64::max)
+    }
+
+    /// 部品を使わない式と比べる: 位置 1/3 と 2/3 と 1 は、三角・ノコギリ・矩形。ワープは、位相だけを変える。
+    #[test]
+    fn it_is_the_wave_at_the_position() {
+        type Shape = fn(f64) -> f64;
+        // 大きさ (RMS) は、ノコギリ (1/√3) にそろえてある。
+        let root = 3.0_f64.sqrt().recip();
+        let shapes: [(f64, f64, Shape); 3] = [
+            (1.0 / 3.0, 1.0, |p| {
+                1.0 - 4.0 * ((p + 0.75).fract() - 0.5).abs()
+            }),
+            (2.0 / 3.0, 1.0, |p| 1.0 - 2.0 * p),
+            (1.0, root, |p| if p < 0.5 { 1.0 } else { -1.0 }),
+        ];
+        for (position, level, shape) in shapes {
+            for (warp, half) in [(0.0, 0.5), (0.5, 0.255), (1.0, 0.01)] {
+                let own = patch(WaveTable::Shapes, position, warp);
+                let heard = play(&mut Wave::at(&own, 40.0 / RATE, 1.0, 0), 4_800);
+                let told = (0..4_800).map(|frame| {
+                    let phase = (40.0 / RATE * f64::from(frame)).fract();
+                    let phase = if phase < half {
+                        0.5 * phase / half
+                    } else {
+                        0.5 + 0.5 * (phase - half) / (1.0 - half)
+                    };
+                    (phase, shape(phase) * level * SYNTH_AMP)
+                });
+                // 段差のそばは、帯域を制限してあるので違う。
+                let near =
+                    |phase: f64| (phase - phase.round()).abs().min((phase - 0.5).abs()) < 0.03;
+                for (own, (phase, told)) in heard.iter().zip(told) {
+                    let far = (own - told).abs();
+                    assert!(
+                        near(phase) || far < 0.004,
+                        "{position} {warp} {phase}: {far}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 包絡は、位置を動かす。範囲の外へは、出ない。
+    #[test]
+    fn the_sweep_moves_the_position_and_stops_at_the_ends() {
+        let still = |position| {
+            let own = patch(WaveTable::Sync, position, 0.0);
+            play(&mut Wave::at(&own, 110.0 / RATE, 1.0, 0), 2_000)
+        };
+        for (position, amount, told) in [(0.2, 0.3, 0.5), (0.2, 1.0, 1.0), (0.8, -1.0, 0.0)] {
+            let mut own = patch(WaveTable::Sync, position, 0.0);
+            own.amount = amount;
+            let heard = play(&mut Wave::at(&own, 110.0 / RATE, 1.0, 0), 2_000);
+            assert!(furthest(&heard, &still(told)) < 1e-7);
+        }
+    }
+
+    /// 動いている値を聞き、止まったあとは、その値で鳴り続ける。
+    #[test]
+    fn a_moved_value_is_heard_and_held() {
+        let (from, to) = (
+            patch(WaveTable::Comb, 0.1, 0.0),
+            patch(WaveTable::Comb, 0.9, 0.7),
+        );
+        let increment = 110.0 / RATE;
+        let mut voice = Wave::at(&from, increment, 1.0, 0);
+        let (position, warp) = (vec![0.9; 1_000], vec![0.7; 1_000]);
+        let moves = Waving {
+            position: &position,
+            warp: &warp,
+        };
+        let mut heard = vec![0.0; 1_000];
+        voice.render(None, Some(moves), &mut heard);
+        heard.extend(play(&mut voice, 1_000));
+        let told = play(&mut Wave::at(&to, increment, 1.0, 0), 2_000);
+        assert_eq!(heard, told);
+    }
+
+    fn contour() -> impl Strategy<Value = Contour> {
+        (0..3_000_u32, 0..3_000_u32, 0.0..=1.0_f64).prop_map(|(attack, decay, sustain)| Contour {
+            attack,
+            decay,
+            sustain,
+        })
+    }
+
+    fn patches() -> impl Strategy<Value = Patch> {
+        let table = prop::sample::select(WaveTable::ALL.to_vec());
+        let sound = (table, 0.0..=1.0_f64, 0.0..=1.0_f64, -1.0..=1.0_f64);
+        (contour(), contour(), 1..3_000_u32, sound).prop_map(
+            |(contour, sweep, release, (table, position, warp, amount))| Patch {
+                loudness: Loudness {
+                    contour,
+                    release,
+                    gain: 1.0,
+                },
+                amount,
+                sweep,
+                ..patch(table, position, warp)
+            },
+        )
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(100))]
+
+        /// どこで区切っても同じ音で、途中から鳴らしても、頭から鳴らしたときと同じ音になる。いつかは鳴り終わる。
+        #[test]
+        fn it_does_not_depend_on_blocks_or_on_where_it_starts(
+            patch in patches(),
+            hz in 20.0..12_000.0_f64,
+            cuts in prop::collection::vec(1..700_usize, 1..8),
+            age in 0..6_000_u64,
+        ) {
+            let increment = hz / RATE;
+            let begun = || Wave::at(&patch, increment, 1.0, 0);
+            let mut whole_voice = begun();
+            let whole = play(&mut whole_voice, 8_000);
+            let (mut voice, mut parts) = (begun(), Vec::new());
+            for cut in cuts.iter().cycle() {
+                let left = 8_000 - parts.len();
+                if left == 0 {
+                    break;
+                }
+                parts.extend(play(&mut voice, left.min(*cut)));
+            }
+            prop_assert_eq!(&parts, &whole);
+            prop_assert!(whole.iter().all(|own| own.is_finite()));
+
+            let from = usize::try_from(age).expect("small");
+            let late = play(&mut Wave::at(&patch, increment, 1.0, age), 8_000 - from);
+            // 段差のそばでは、位相の丸めの違いが、傾きのぶん大きくなる。
+            prop_assert!(furthest(&late, &whole[from..]) < 1e-5);
+
+            whole_voice.release();
+            play(&mut whole_voice, 3_100);
+            prop_assert!(whole_voice.is_done());
+        }
+    }
+}

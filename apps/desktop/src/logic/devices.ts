@@ -94,8 +94,8 @@ export interface Dial {
   caption: string;
 }
 
-/** FM も使う、サンプラーと同じパラメータ (音量の包絡と大きさ)。 */
-const SHARED_WITH_FM: ReadonlySet<ParamId> = new Set([
+/** FM とウェーブテーブルも使う、サンプラーと同じパラメータ (音量の包絡と大きさ)。 */
+const SHARED_BY_SYNTHS: ReadonlySet<ParamId> = new Set([
   "smp_attack_ms",
   "smp_decay_ms",
   "smp_sustain",
@@ -103,11 +103,13 @@ const SHARED_WITH_FM: ReadonlySet<ParamId> = new Set([
   "smp_gain_db",
 ]);
 
-/** 音源のパラメータのうち、いま選んである音源に効くもの。サンプラーのものはサンプラーの、FM のものは FM のときだけ出す。 */
+/** 音源のパラメータのうち、いま選んである音源に効くもの。ほかの音源のものは出さない。 */
 export function applies(device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean {
   if (param.startsWith("fm_")) return device.instrument === "fm";
+  if (param.startsWith("wt_")) return device.instrument === "wavetable";
   if (!param.startsWith("smp_")) return true;
-  return device.instrument === "sampler" || (device.instrument === "fm" && SHARED_WITH_FM.has(param));
+  const isSynth = device.instrument === "fm" || device.instrument === "wavetable";
+  return device.instrument === "sampler" || (isSynth && SHARED_BY_SYNTHS.has(param));
 }
 
 /** 行の頭にあるパラメータの名前。 */

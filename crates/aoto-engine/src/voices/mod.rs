@@ -113,6 +113,7 @@
 //! | kick・hat | 消音まで計算し続ける | -120 dB を下回ったら終わり (差は 1e-6 未満) |
 //! | 出力のごく小さい値 | 32-bit float の非正規化数も出す | 非正規化数になる値 (-758 dB 未満) は 0 |
 
+mod amp;
 mod envelope;
 mod fm;
 mod guide;
@@ -124,6 +125,8 @@ mod reel;
 mod sampler;
 mod source;
 mod stretch;
+mod tables;
+mod wavetable;
 
 pub(crate) use map::Lender;
 pub(crate) use moving::{Dials, Moves, Moving, Trails};
@@ -139,6 +142,7 @@ pub use source::{
     SILENCE,
 };
 pub use stretch::WarpJoin;
+pub use tables::wave_outlines;
 
 /// 1 トラックで同時に鳴らせる発音の数。これを超えるノートは、横取りで鳴らす。
 pub const VOICES_PER_TRACK: usize = 32;

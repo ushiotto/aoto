@@ -278,16 +278,16 @@ fn a_chain_keeps_only_lfos_that_move_what_is_in_it() {
     refusal(&device.to_string());
 }
 
-/// FM の深さを動かす LFO のあるチェーン。
-fn swaying_fm(version: u64) -> String {
+/// 音源 `source` の値 `param` を動かす LFO のあるチェーン。
+fn swaying_source(version: u64, source: &str, param: &str) -> String {
     let lfo = json!({
         "shape": "sine",
         "rate": { "beats": 4.0 },
         "phase": 0.0,
         "seed": 1,
-        "targets": [{ "device": 1, "param": "fm_index", "depth": 0.5 }],
+        "targets": [{ "device": 1, "param": param, "depth": 0.5 }],
     });
-    let devices = [device("instrument", &json!({ "instrument": "fm" }))];
+    let devices = [device("instrument", &json!({ "instrument": source }))];
     let payload = json!({ "kind": "chain", "devices": devices, "lfos": [lfo] });
     json!({ "format": "aoto-preset", "version": version, "payload": payload }).to_string()
 }
@@ -300,15 +300,35 @@ fn an_lfo_on_the_instrument_is_written_as_a_version_older_ones_call_newer() {
             serde_json::from_str(&encode(&decode(text).expect("open"))).expect("json");
         written["version"].as_u64()
     };
-    assert_eq!(version(&swaying_fm(6)), Some(6));
-    assert_eq!(version(&swaying(2, |_| {})), Some(2));
-    for old in 2..6 {
-        let error = refusal(&swaying_fm(old));
-        assert!(
-            error.to_string().contains("an LFO moves the instrument"),
-            "{error}"
-        );
+    for (source, param) in [("fm", "fm_index"), ("wavetable", "wt_position")] {
+        assert_eq!(version(&swaying_source(6, source, param)), Some(6));
+        for old in 2..6 {
+            let error = refusal(&swaying_source(old, source, param));
+            assert!(
+                error.to_string().contains("an LFO moves the instrument"),
+                "{error}"
+            );
+        }
     }
+    assert_eq!(version(&swaying(2, |_| {})), Some(2));
+}
+
+/// シンセを使わないプリセットは、その設定を書かない: 知らない aoto でも読める。使うものは、音源の名前で新しいと分かる。
+#[test]
+fn a_preset_names_the_values_of_a_synth_only_when_they_were_turned() {
+    let written = |params: Value| {
+        let text = encode(
+            &decode(&file("device", &json!([device("instrument", &params)]))).expect("open"),
+        );
+        ["fm_", "wt_"].map(|own| text.contains(own))
+    };
+    assert_eq!(written(json!({ "instrument": "saw" })), [false, false]);
+    assert_eq!(
+        written(json!({ "instrument": "wavetable" })),
+        [false, false]
+    );
+    assert_eq!(written(json!({ "wt_warp": 0.5 })), [false, true]);
+    assert_eq!(written(json!({ "fm_index": 9.0 })), [true, false]);
 }
 
 /// あとの版がパラメータを足したとき、前のプリセットでは、それが書かれていない。表の既定値になる。

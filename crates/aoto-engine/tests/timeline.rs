@@ -329,7 +329,7 @@ proptest! {
         rate in prop::sample::select(&RATES),
         total in 1usize..20_000,
         sizes in blocks(),
-        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm]),
+        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm, Instrument::Wavetable]),
     ) {
         let session = session(length, &notes, tempo, instrument);
         let clip = clip_of(&session);
@@ -732,7 +732,7 @@ proptest! {
         rate in prop::sample::select(&LONG_RATES),
         loops in 0.0..1.0f64,
         frames in 1usize..6_000,
-        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm]),
+        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm, Instrument::Wavetable]),
     ) {
         // 120 BPM の 4 拍は 2 秒。どのレートでも整数フレーム。
         let session = session(4.0, &[(0.0, 0.25), (0.5, 1.0), (1.75, 0.5), (3.0, 1.0)], 120.0, instrument);
@@ -1230,6 +1230,7 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
         (Instrument::Kick, 240),
         (Instrument::Hat, 240),
         (Instrument::Fm, 480),
+        (Instrument::Wavetable, 480),
     ] {
         let playing = session(2.0, &[(0.0, 2.0), (0.5, 1.0)], 174.0, instrument);
         let mut stopped = playing.clone();

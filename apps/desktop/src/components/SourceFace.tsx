@@ -3,17 +3,19 @@ import type { Turning } from "../hooks/useTurn";
 import { chooseSample, clearSample, samplerIn, type Source } from "../logic/sampler";
 import { PadKit } from "./PadKit";
 import { SamplerFace } from "./SamplerFace";
+import { WaveTableFace } from "./WaveTableFace";
 
 interface Props extends ComponentProps<typeof PadKit> {
   source: Source;
   turning: Turning;
 }
 
-/** 音源の中身: サンプラーなら選んだ音と波形、ドラムならパッド。ほかの音源には、何もない。 */
+/** 音源の中身: サンプラーなら選んだ音と波形、ドラムならパッド、ウェーブテーブルなら波形 1 周期。ほかの音源には、何もない。 */
 export function SourceFace({ source, turning, ...kit }: Props) {
   const { view, track, assets, prefix, run } = kit;
   const sampler = samplerIn(source);
   if (source.instrument === "drums") return <PadKit {...kit} />;
+  if (source.instrument === "wavetable") return <WaveTableFace source={source} prefix={prefix} />;
   if (sampler === null) return null;
   return (
     <SamplerFace

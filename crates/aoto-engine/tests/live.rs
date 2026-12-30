@@ -75,10 +75,13 @@ fn band(instruments: &[Instrument], armed: usize) -> Session {
     session
 }
 
+const OF_FM: [&str; 2] = ["fm_index", "fm_ratio"];
+const OF_WAVETABLE: [&str; 2] = ["wt_warp", "wt_position"];
+
 /// トラック `track` の FM の深さと比を、LFO が揺らす。深さは、すぐに飛ぶ。揺れの時計は、曲が鳴っているあいだだけ進む。
-fn sway(track: usize) -> Vec<Command> {
+fn sway(track: usize, params: [&str; 2]) -> Vec<Command> {
     let (track, shapes) = (track.into(), [LfoShape::Square, LfoShape::Sine]);
-    let params = [("fm_index", 20.0), ("fm_ratio", 9.0)];
+    let params = params.into_iter().zip([20.0, 9.0]);
     let own = shapes.into_iter().zip(params).enumerate();
     own.flat_map(|(at, (shape, (param, hz)))| {
         let target = format!("device_param/1/{param}").parse().expect("a target");
@@ -178,12 +181,23 @@ fn is_silent(samples: &[f32]) -> bool {
 /// 弾いた音は、曲が止まっていても、言われたフレームちょうどから鳴る。
 #[test]
 fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_given() {
-    let still = [Instrument::Saw, Instrument::Kick, Instrument::Fm].map(|own| (own, false));
-    for (instrument, sways) in still.into_iter().chain([(Instrument::Fm, true)]) {
+    let still = [
+        Instrument::Saw,
+        Instrument::Kick,
+        Instrument::Fm,
+        Instrument::Wavetable,
+    ];
+    let moving = [
+        (Instrument::Fm, OF_FM),
+        (Instrument::Wavetable, OF_WAVETABLE),
+    ];
+    let moving = moving.map(|(own, params)| (own, Some(params)));
+    for (instrument, swayed) in still.map(|own| (own, None)).into_iter().chain(moving) {
+        let sways = swayed.is_some();
         let mut live = band(&[instrument], 1);
         let calm = fresh(&live, &[(0, on(45))], 2_000);
-        if sways {
-            run(&mut live, &sway(1));
+        if let Some(params) = swayed {
+            run(&mut live, &sway(1, params));
         }
         assert_eq!(fresh(&live, &[(0, on(45))], 2_000) != calm, sways);
         let mut clip = live.clone();
@@ -284,7 +298,7 @@ fn played_notes_go_through_the_devices_the_strip_and_the_sends() {
 
 #[test]
 fn velocity_scales_and_the_bend_moves_the_pitch_of_what_sounds() {
-    for instrument in [Instrument::Saw, Instrument::Fm] {
+    for instrument in [Instrument::Saw, Instrument::Fm, Instrument::Wavetable] {
         let session = band(&[instrument], 1);
         let at = |velocity| {
             let message = MidiMessage::NoteOn {
@@ -1047,8 +1061,12 @@ proptest! {
         steps in prop::collection::vec((0usize..400, deed()), 0..120),
         sizes in prop::collection::vec(1usize..700, 1..5),
     ) {
-        let mut session = band(&[Instrument::Saw, Instrument::Hat, Instrument::Fm], 3);
-        run(&mut session, &sway(3));
+        let mut session = band(
+            &[Instrument::Saw, Instrument::Hat, Instrument::Fm, Instrument::Wavetable],
+            3,
+        );
+        run(&mut session, &sway(3, OF_FM));
+        run(&mut session, &sway(4, OF_WAVETABLE));
         let plan = plan(&session);
         let mut at = 0;
         let mut events = Vec::new();

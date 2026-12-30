@@ -1138,7 +1138,7 @@ impl Wire {
     }
 }
 
-/// デバイス 1 つが持つ値の数の上限 (`every_device_fits_in_the_trails` が確かめる)。
+/// デバイス 1 つが持つ値の数の上限 (`every_effect_fits_in_the_trails` が確かめる)。
 pub(crate) const MAX_VALUES: usize = 24;
 
 /// [`DeviceSlot::run_together`] のしたこと。

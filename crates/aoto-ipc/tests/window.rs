@@ -69,6 +69,7 @@ const WINDOW_ONLY: &[&str] = &[
     "SONG_CUTS",
     "MIN_PLACEMENT",
     "SONG_LIMIT",
+    "WAVE_SHAPES",
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",

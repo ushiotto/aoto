@@ -12,7 +12,7 @@ use aoto_engine::synth::osc::{Oscillator, Waveform};
 use aoto_engine::synth::subtractive::{
     FilterKind, NoiseColor, SubtractiveParams, SubtractiveVoice,
 };
-use aoto_engine::synth::wavetable::{Wavetable, WavetableOsc};
+use aoto_engine::synth::wavetable::{Steps, Wavetable};
 use aoto_engine::synth::{NoteOn, Voice};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
@@ -59,7 +59,6 @@ fn a_voice_never_allocates() {
 fn oscillators_noise_and_filters_never_allocate() {
     let table = Wavetable::basic_shapes();
     let mut osc = Oscillator::new();
-    let mut wavetable = WavetableOsc::new();
     let (mut white, mut pink) = (WhiteNoise::new(1), PinkNoise::new(2));
     let (mut svf, mut ladder) = (Svf::new(), Ladder::new());
     let mut sum = 0.0;
@@ -75,13 +74,13 @@ fn oscillators_noise_and_filters_never_allocate() {
             ] {
                 sum += osc.tick(waveform, increment, sweep);
             }
-            let x = wavetable.tick(&table, increment, sweep) + white.tick() + pink.tick();
+            let x =
+                table.reader(Steps::of(increment)).read(sweep, sweep) + white.tick() + pink.tick();
             svf.set(20.0 + 20_000.0 * sweep, sweep, SR);
             ladder.set(20.0 + 20_000.0 * sweep, SR);
             sum += svf.tick(x, SvfMode::Bandpass) + ladder.tick(x, sweep, 1.0 + sweep);
         }
         osc.set_phase(0.25);
-        wavetable.set_phase(0.75);
         svf.reset();
         ladder.reset();
     });

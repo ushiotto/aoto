@@ -24,6 +24,9 @@ pub(crate) const MAX_DIALS: usize = 3;
 /// FM の動く値。[`Moves`] の中も、この順。
 const OF_FM: [ParamId; MAX_DIALS] = [ParamId::FmRatio, ParamId::FmFine, ParamId::FmIndex];
 
+/// ウェーブテーブルの動く値。[`Waving`] の中も、この順。
+const OF_WAVETABLE: [ParamId; 2] = [ParamId::WtPosition, ParamId::WtWarp];
+
 /// 動く値 1 つの、つまみの値と、追う速さ。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Dial {
@@ -50,6 +53,7 @@ impl Dials {
     ) -> Self {
         let params: &[ParamId] = match source {
             Source::Fm(_) => &OF_FM,
+            Source::Wavetable(_) => &OF_WAVETABLE,
             _ => &[],
         };
         let Some(device) = track.source().filter(|_| !params.is_empty()) else {
@@ -184,7 +188,8 @@ impl Moving {
             at += count;
             fresh = false;
         }
-        Some(trails.moves(len))
+        let first = dials.own.first()?.param;
+        Some(trails.moves(first, len))
     }
 }
 
@@ -197,8 +202,20 @@ impl Trails {
         Self(std::array::from_fn(|_| vec![0.0; frames]))
     }
 
+    /// `first` から始まる値を持つ音源の値として読む。
+    fn moves(&mut self, first: ParamId, len: usize) -> Moves<'_> {
+        if first == ParamId::WtPosition {
+            let [position, warp, _] = &self.0;
+            return Moves::Wavetable(Waving {
+                position: position.get(..len).unwrap_or_default(),
+                warp: warp.get(..len).unwrap_or_default(),
+            });
+        }
+        Moves::Fm(self.bending(len))
+    }
+
     /// FM の値として読む: 高さの比に、細かいずれをかけておく。
-    fn moves(&mut self, len: usize) -> Moves<'_> {
+    fn bending(&mut self, len: usize) -> Bending<'_> {
         let [ratio, fine, index] = &mut self.0;
         let mut last = (0.0_f64, 1.0);
         for (ratio, cents) in ratio.iter_mut().zip(fine.iter()).take(len) {
@@ -207,7 +224,7 @@ impl Trails {
             }
             *ratio *= last.1;
         }
-        Moves {
+        Bending {
             ratio: ratio.get(..len).unwrap_or_default(),
             index: index.get(..len).unwrap_or_default(),
         }
@@ -219,17 +236,64 @@ pub(super) fn detune(cents: f64) -> f64 {
     (cents / 1_200.0).exp2()
 }
 
-/// 動いている値の、フレームごとの値。発音が読む。
+/// 動いている値の、フレームごとの値。発音が読む。音源を替えた直後は、前の音源の発音がまだ鳴っているので、
+/// どの音源の値かを区別する: 前の音源の発音は、最後に聞いた値のまま鳴る。
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Moves<'a> {
+pub(crate) enum Moves<'a> {
+    Fm(Bending<'a>),
+    Wavetable(Waving<'a>),
+}
+
+impl<'a> Moves<'a> {
+    pub(crate) fn part(self, range: Range<usize>) -> Self {
+        match self {
+            Self::Fm(own) => Self::Fm(own.part(range)),
+            Self::Wavetable(own) => Self::Wavetable(own.part(range)),
+        }
+    }
+
+    pub(super) const fn fm(self) -> Option<Bending<'a>> {
+        match self {
+            Self::Fm(own) => Some(own),
+            Self::Wavetable(_) => None,
+        }
+    }
+
+    pub(super) const fn wavetable(self) -> Option<Waving<'a>> {
+        match self {
+            Self::Wavetable(own) => Some(own),
+            Self::Fm(_) => None,
+        }
+    }
+}
+
+/// ウェーブテーブルの、フレームごとの値。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Waving<'a> {
+    pub(super) position: &'a [f64],
+    pub(super) warp: &'a [f64],
+}
+
+impl Waving<'_> {
+    pub(super) fn part(self, range: Range<usize>) -> Self {
+        Self {
+            position: self.position.get(range.clone()).unwrap_or_default(),
+            warp: self.warp.get(range).unwrap_or_default(),
+        }
+    }
+}
+
+/// FM の、フレームごとの値。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bending<'a> {
     /// FM の、変調する波の高さの比 (細かいずれも入っている)。
     pub(super) ratio: &'a [f64],
     /// FM の、変調の深さ。
     pub(super) index: &'a [f64],
 }
 
-impl Moves<'_> {
-    pub(crate) fn part(self, range: Range<usize>) -> Self {
+impl Bending<'_> {
+    pub(super) fn part(self, range: Range<usize>) -> Self {
         Self {
             ratio: self.ratio.get(range.clone()).unwrap_or_default(),
             index: self.index.get(range).unwrap_or_default(),
@@ -267,7 +331,7 @@ mod tests {
     fn index(moving: &mut Moving, dials: &Dials, frames: usize) -> Option<Vec<f64>> {
         let mut trails = Trails::new(512);
         let moves = moving.write(dials, None, &mut trails, frames)?;
-        Some(moves.index.to_vec())
+        Some(moves.fm().expect("fm").index.to_vec())
     }
 
     /// 表が「鳴っている音も動く」と言う音源の値は、どれも、ここにある。
@@ -275,7 +339,10 @@ mod tests {
     fn every_value_the_table_lets_move_is_here() {
         let own = DeviceKind::Instrument.params().iter().copied();
         let moves = own.filter(|own| own.descriptor().automation != Automation::Never);
-        assert_eq!(moves.collect::<Vec<_>>(), OF_FM);
+        assert_eq!(
+            moves.collect::<Vec<_>>(),
+            [&OF_FM[..], &OF_WAVETABLE].concat()
+        );
     }
 
     /// つまみは、書いてある時間をかけて、まっすぐ動く。着いたら、もう書かない。

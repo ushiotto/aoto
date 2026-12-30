@@ -26,9 +26,11 @@ const swayable = (instrument: Instrument, own = lfo()) =>
     .filter(({ label }) => label.startsWith("1 "))
     .flatMap(({ options }) => options.map(({ target }) => laneKey(target).split("/").at(-1)));
 
-test("the values of the FM synth are offered to lines and LFOs while it is the source", () => {
+test("the values of a synth are offered to lines and LFOs while it is the source", () => {
   expect(offered("fm", false)).toEqual([["Ratio", "Mod fine", "Index"]]);
   expect(swayable("fm")).toEqual(["fm_ratio", "fm_fine", "fm_index"]);
+  expect(offered("wavetable", false)).toEqual([["Position", "Warp"]]);
+  expect(swayable("wavetable")).toEqual(["wt_position", "wt_warp"]);
   expect(offered("saw", false)).toEqual([]);
   expect(swayable("sampler")).toEqual([]);
 });
