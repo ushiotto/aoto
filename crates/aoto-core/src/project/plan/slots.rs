@@ -2,8 +2,8 @@
 
 use crate::assets::AssetSource;
 use crate::audio_clip::AudioClip;
+use crate::change::Change;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{ClipRef, TrackRef};
 use crate::launch::ClipLaunchSettings;
 use crate::project::{Clip, Project};

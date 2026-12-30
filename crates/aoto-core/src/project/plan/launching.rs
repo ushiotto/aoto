@@ -1,9 +1,9 @@
 //! 起動のしかたの編集。
 
+use crate::change::Change;
 use crate::command::family::Launching;
 use crate::command::CommandError;
 use crate::follow::FollowAction;
-use crate::history::Change;
 use crate::ids::{ClipRef, TrackRef};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::project::Project;

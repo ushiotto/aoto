@@ -1,8 +1,8 @@
 //! 曲に置いたクリップの編集。
 
+use crate::change::Change;
 use crate::command::family::{SeveralPlacements, Song};
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::placements::Shift;
 use crate::project::Project;

@@ -19,9 +19,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::Change;
 use crate::devices::Device;
 use crate::envelope::Automated;
-use crate::history::Change;
 use crate::ids::{DeviceId, Host, MacroId, RackId, TrackId};
 use crate::mapping::{Dial, MapRange};
 use crate::parameters::{Automation, ParamId, ParamValue, Range};

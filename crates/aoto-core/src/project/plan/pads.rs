@@ -1,8 +1,8 @@
 //! ドラムのパッドの編集。
 
+use crate::change::Change;
 use crate::command::family::Pads;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::pads::NewPad;
 use crate::project::Project;

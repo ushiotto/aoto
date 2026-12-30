@@ -212,7 +212,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | まとめて実行した段は、コマンドの数によらず、前と後にあるものの数と中身より大きくならない。途中だけにあったものは残らない (実行の途中のメモリも) | `aoto-core/src/difference/tests.rs` の `a_step_is_the_difference_and_leads_to_the_same_states` / `what_came_whole_and_was_cut_down_is_not_kept` / `a_long_batch_is_joined_on_the_way`、`aoto-file/tests/steps.rs` | 3 |
 | 段を違いに作り直しても、通る状態も ID も、1 つずつ実行したときと同じで、開くときの検査を通る。作り直しのどの腕も、試されている | 同 `every_arm_of_the_walk_is_taken_and_leads_to_the_same_states` (腕ごとに、通った回数の下限)。作り直せなかった段は `Session::unjoined_steps` が数え、テストは 0 を確かめる | 3 |
 | `Change` の variant も、プロジェクトの項目も、足したら、違いの作り方を選ぶ | `difference.rs` の「それ以外」の腕がない `match` と、`..` のない分解 | 1 |
-| 覚えたクリップの場所 (`Places`) は、クリップを動かす変更のあとで忘れる。古いままでも、別のクリップを返さない | `Change::moves_clips` (「それ以外」の腕がない `match`)、`aoto-core/src/history.rs` の `remembered_places_are_forgotten_when_clips_move` / `a_stale_place_is_never_trusted` | 2・3 |
+| 覚えたクリップの場所 (`Places`) は、クリップを動かす変更のあとで忘れる。古いままでも、別のクリップを返さない | `Change::moves_clips` (「それ以外」の腕がない `match`)、`aoto-core/src/history/tests.rs` の `remembered_places_are_forgotten_when_clips_move` / `a_stale_place_is_never_trusted` | 2・3 |
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
@@ -478,14 +478,14 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
    そうすれば、1 始まりの番号でも ID でも指せる。
 3. **変更 (Undo できる形)** — 編集は、プロジェクトを直に書き換えない。`crates/aoto-core/src/project/plan/` の、その組のファイルに腕を足し (足りないファイルはコンパイラが言う)、
-   コマンドを変更 (`crates/aoto-core/src/history.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
+   コマンドを変更 (`crates/aoto-core/src/change.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
    「それ以外」の腕 `_ =>` を書くと clippy が落ちる)。`plan` はプロジェクトを変えない: selector を `clip_position` などで解決し
    (自分で位置を数えない)、値の範囲を検査し、だめなら `CommandError` を返す。新しく作るものの ID は `ids.allocate()` で取る。
    - いまある `Change` で足りるなら、それを返す。ノートの項目なら `renote`。
      デバイスの値なら、コマンドは足さない: 下の「デバイスのパラメータを足す」。
    - 足りなければ `Change` に variant を足す。取り消せるだけの中身 (前の値と後の値、消したものそのもの) を持たせ、
-     `Change::apply` に両方の向きを、`Change::bytes` に大きさを、`Ids::follow` に ID の出入りを書く (どれも、書くまでコンパイルが通らない)。
-     続けて動かす値なら `Change::address` と `absorb` に足すと、ジェスチャーでまとまる。
+     その組のファイル (`change/`) の `apply` に両方の向きを、`heap_bytes` に大きさを、`history/ids.rs` の `Ids::follow` に ID の出入りを書く (どれも、書くまでコンパイルが通らない)。
+     続けて動かす値なら、同じファイルの `touched` と `followed_by` に足すと、ジェスチャーでまとまる。
      ファイルの履歴の形が変わるので、項目を足したときと同じくファイルの版を上げる。
    - 書き終えるまで落ちるテスト: `aoto-core/tests/history.rs` の `undo_and_redo_walk_the_same_states_byte_for_byte`
      (Undo で戻らない・Redo で違う状態になる)、`a_batch_with_a_failing_command_anywhere_changes_nothing` (途中で失敗したときに戻らない)、
@@ -545,7 +545,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 1. **依頼** — `crates/aoto-ipc/src/request.rs` の `Request` に variant を足し、`Request::class` で分類を選ぶ (選ばないとコンパイルが通らない)。
    アプリと CLI が交わす JSON の版 (`PROTOCOL_VERSION`) は、5 で生成する型の形からひとりでに決まる。上げる番号はない。
-2. **実行** — `crates/aoto-app/src/lib.rs` の `App::execute` に腕を足し、`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
+2. **実行** — `crates/aoto-app/src/app/request.rs` の表に 1 行 (項目・前提・すること) を足し、することは `app/` の合うファイルに書く。`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
    (どちらも、足さないとコンパイルが通らない)。
    `Document` を変える関数は `crates/aoto-app/src/document.rs` に `pub(crate)` で書く。失敗するなら、何も変える前に返す。
    ファイルモードで意味があるか (なければ断る) は `execute_on_file` が分類で決める。

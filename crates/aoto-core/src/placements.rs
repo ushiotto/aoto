@@ -12,8 +12,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::change::Change;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{ClipId, IdAllocator, InvalidSelector, PlacementRef, Ref, TrackId};
 use crate::project::{Clip, Project, Track};
 use crate::song::{lay, Laid, Placement, SongPlace};

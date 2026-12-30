@@ -2,10 +2,10 @@
 
 use crate::assets::Asset;
 use crate::audio_clip::{check_start_frame, natural_beats, AudioClip, FrameSpan};
+use crate::change::Change;
 use crate::command::family::{ClipContents, ClipPlaces};
 use crate::command::CommandError;
 use crate::envelope::Envelope;
-use crate::history::Change;
 use crate::ids::{ClipRef, IdAllocator, SceneRef, TrackRef};
 use crate::launch::ClipLaunchSettings;
 use crate::names::tidy_name;

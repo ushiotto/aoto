@@ -1,8 +1,8 @@
 //! 拍子・ループ・パンチ・メトロノームの編集。
 
+use crate::change::Change;
 use crate::command::family::Timeline;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::project::Project;
 use crate::time::TimeSignature;
 use crate::transport::{check_count_in, check_metronome_level, TransportSettings};

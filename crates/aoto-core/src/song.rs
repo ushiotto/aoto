@@ -24,8 +24,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::{broken, check_clip_asset, track_by_id, Change};
 use crate::command::CommandError;
-use crate::history::{broken, check_clip_asset, track_by_id, Change};
 use crate::ids::{ClipId, IdAllocator, PlacementRef, TrackId, TrackRef};
 use crate::launch::ClipLaunchSettings;
 use crate::project::{check_clip, Clip, Project, Track};

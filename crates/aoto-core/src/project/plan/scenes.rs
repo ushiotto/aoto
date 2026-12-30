@@ -1,8 +1,8 @@
 //! シーンの編集。
 
+use crate::change::Change;
 use crate::command::family::{SceneAdds, Scenes};
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{IdAllocator, SceneRef};
 use crate::mapping::MapTarget;
 use crate::project::{Project, Scene};
