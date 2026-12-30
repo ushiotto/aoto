@@ -23,7 +23,12 @@ export default defineConfig({
   ...(process.env["CI"] === undefined ? {} : { workers: "100%" }),
   retries: 0,
   timeout: 15_000,
-  reporter: [["list"], ["html", { open: "never", outputFolder: "visual/report" }]],
+  reporter: [
+    ["list"],
+    ["html", { open: "never", outputFolder: "visual/report" }],
+    // いちばん最後に。
+    ["./visual/besidesPictures.ts"],
+  ],
   ignoreSnapshots: !COMPARES_IMAGES,
   expect: { toHaveScreenshot: { ...SAME_PICTURE, animations: "disabled", caret: "hide" } },
   use: { browserName: "chromium", deviceScaleFactor: 1, colorScheme: "light", locale: "ja-JP", timezoneId: "UTC" },
