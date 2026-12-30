@@ -476,9 +476,19 @@ fn told(command: &Command, before: &Project, after: &Project, seen: &mut BTreeMa
     }
 }
 
-/// いつも同じ乱数の手で、マクロのコマンドが、置いたラックとほかの編集の中でも約束を守ることと、どの場合にも当たること。
 #[test]
 fn every_macro_command_keeps_its_promises() {
+    keeps_its_promises(0..400);
+}
+
+/// 続きの 400 回。1 つにすると、CI の全部がこのテストを待つ。
+#[test]
+fn every_macro_command_keeps_its_promises_in_the_rounds_after_those() {
+    keeps_its_promises(400..800);
+}
+
+/// いつも同じ乱数の手で、マクロのコマンドが、置いたラックとほかの編集の中でも約束を守ることと、どの場合にも当たること。
+fn keeps_its_promises(rounds: std::ops::Range<usize>) {
     use proptest::strategy::ValueTree;
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let turn = prop_oneof![
@@ -487,8 +497,11 @@ fn every_macro_command_keeps_its_promises() {
     ];
     let turns = prop::collection::vec(turn, 40);
     let mut seen = BTreeMap::new();
-    for round in 0..800 {
+    for round in 0..rounds.end {
         let turns = turns.new_tree(&mut runner).expect("turns").current();
+        if !rounds.contains(&round) {
+            continue;
+        }
         let mut session = Session::demo();
         // 4 回に 1 回は、マクロも先も、もういっぱいのラックから。
         let full: &[usize] = if round % 4 == 0 {
@@ -509,8 +522,12 @@ fn every_macro_command_keeps_its_promises() {
             let placed = rack.place(&mut session);
             assert!(placed.is_ok(), "{placed:?}");
         }
+        // いまのプロジェクトを書いたもの (書いてあれば)。書くのが時間のほとんどなので、同じ状態を 2 度書かない。
+        let mut written: Option<String> = None;
         for turn in &turns {
             let before = session.project().clone();
+            let was = written.take();
+            let was = || was.unwrap_or_else(|| json(&before));
             let revision = session.revision();
             let (done, command) = match turn {
                 Ok(turn) => {
@@ -544,7 +561,9 @@ fn every_macro_command_keeps_its_promises() {
                     | Command::MacroUnmap { .. }
             );
             if let Err(error) = done {
-                assert_eq!(json(&after), json(&before), "{command:?}");
+                let now = json(&after);
+                assert_eq!(now, was(), "{command:?}");
+                written = Some(now);
                 assert_eq!(session.revision(), revision);
                 if own {
                     let error = error.to_string();
@@ -585,12 +604,16 @@ fn every_macro_command_keeps_its_promises() {
                     }
                 }
             }
-            if json(&after) != json(&before) && own {
-                run(&mut session, &Command::Undo);
-                assert_eq!(json(session.project()), json(&before), "undo {command:?}");
-                assert_eq!(session.aftermath().dropped_macro_targets, []);
-                run(&mut session, &Command::Redo);
-                assert_eq!(json(session.project()), json(&after), "redo {command:?}");
+            if own {
+                let (now, was) = (json(&after), was());
+                if now != was {
+                    run(&mut session, &Command::Undo);
+                    assert_eq!(json(session.project()), was, "undo {command:?}");
+                    assert_eq!(session.aftermath().dropped_macro_targets, []);
+                    run(&mut session, &Command::Redo);
+                    assert_eq!(json(session.project()), now, "redo {command:?}");
+                }
+                written = Some(now);
             }
             for rack in hosts(&after).into_iter().flat_map(|own| own.2) {
                 assert!(rack.macros.len() <= MAX_MACROS_PER_RACK);

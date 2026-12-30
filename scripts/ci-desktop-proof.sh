@@ -1,5 +1,5 @@
 #!/bin/sh
-# main への push で、ci.yml の desktop ジョブ (Intel) を省いてよいか (同じ tree がもう通っているか) を決める。
+# main への push で、ci.yml の desktop と bench のジョブ (Intel) を省いてよいか (同じ tree がもう通っているか) を決める。
 # Apple シリコンの検査 (desktop-arm64.yml) は PR で動かないので、ここでは扱わない: main でいつも動かす。
 # CI の desktop-proof ジョブが呼ぶ。読むだけなので、手元でも過去の commit に対して試せる:
 #
@@ -10,7 +10,7 @@
 #
 # 証拠にするのは、次のすべてを満たす desktop ジョブだけ:
 #   1. このリポジトリの ci.yml の pull_request の実行で、ブランチもこのリポジトリのもの (fork は数えない)
-#   2. その実行の最新の試行で、desktop ジョブ自身の結果が success
+#   2. その実行の最新の試行で、desktop ジョブ自身と bench ジョブの結果が success
 #   3. 実際に checkout された commit の tree が、この commit の tree と同じ
 #      pull_request の実行が検査するのは、ブランチの先頭 (H) ではなく、GitHub が作ったマージ commit (M)。
 #      H の tree が同じでも、M の tree は、その時の base しだいで違う。そこで、M の SHA をジョブのログ
@@ -47,14 +47,15 @@ job_log() {
     api "actions/jobs/$1/logs"
 }
 
-# 実行 (run) の最新の試行の desktop ジョブが成功していれば「ID 開始時刻」、していなければ空。
-# desktop がちょうど 1 つでなければ失敗する。
+# 実行 (run) の最新の試行の desktop と bench のジョブが成功していれば、desktop の「ID 開始時刻」、していなければ空。
+# どちらかがちょうど 1 つでなければ失敗する。
 successful_desktop() {
   api "actions/runs/$1/jobs?filter=latest&per_page=100" | jq -er --argjson run "$1" --arg head "$2" '
-    [.jobs[] | select(.name == "desktop")]
-    | if length == 1 then .[0] else error("desktop のジョブが 1 つに決まりません") end
-    | if .run_id == $run and .head_sha == $head and .status == "completed" and .conclusion == "success"
-      then "\(.id) \(.started_at)" else "" end'
+    def only($name): [.jobs[] | select(.name == $name)]
+      | if length == 1 then .[0] else error("\($name) のジョブが 1 つに決まりません") end;
+    [only("desktop"), only("bench")]
+    | if all(.[]; .run_id == $run and .head_sha == $head and .status == "completed" and .conclusion == "success")
+      then .[0] | "\(.id) \(.started_at)" else "" end'
 }
 
 [ "${GITHUB_EVENT_NAME:-}" = push ] || run "push ではありません (${GITHUB_EVENT_NAME:-なし})"

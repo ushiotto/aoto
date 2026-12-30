@@ -51,6 +51,11 @@ def job(run, job_id, head, conclusion="success", status="completed", days=1):
     }
 
 
+def pair(run, job_id, head, *how, **more):
+    """1 つの実行の、desktop と bench のジョブ。`how` は desktop の結果。"""
+    return [job(run, job_id, head, *how, **more), {**job(run, job_id + 5000, head), "name": "bench"}]
+
+
 def log(*merges):
     fetch = "2026-12-25T09:35:21.1Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --depth=1 origin"
     return "".join(f"{fetch} +{merge}:refs/remotes/pull/97/merge\n" for merge in merges)
@@ -95,13 +100,13 @@ class DesktopProof(unittest.TestCase):
         self.tree = self.repo.git("rev-parse", "HEAD^{tree}")
         self.answers = {
             PR_RUNS: {"workflow_runs": [self.pr_run()]},
-            jobs_path(PR_RUN): {"jobs": [job(PR_RUN, PR_JOB, HEAD)]},
+            jobs_path(PR_RUN): {"jobs": pair(PR_RUN, PR_JOB, HEAD)},
             f"actions/jobs/{PR_JOB}/logs": log(MERGE),
             f"git/commits/{MERGE}": {
                 "sha": MERGE, "tree": {"sha": self.tree}, "parents": [{"sha": self.repo.base}, {"sha": HEAD}],
             },
             MAIN_RUNS: {"workflow_runs": [self.main_run(MAIN_RUN, self.repo.base)]},
-            jobs_path(MAIN_RUN): {"jobs": [job(MAIN_RUN, MAIN_JOB, self.repo.base)]},
+            jobs_path(MAIN_RUN): {"jobs": pair(MAIN_RUN, MAIN_JOB, self.repo.base)},
             CACHES: {"actions_caches": [
                 {"ref": "refs/heads/main", "key": "v0-rust-desktop-Darwin-arm64-1-2", "last_accessed_at": ago(0)},
             ]},
@@ -174,13 +179,22 @@ class DesktopProof(unittest.TestCase):
             ("completed", "timed_out"), ("completed", "neutral"), ("in_progress", None), ("queued", None),
         ]:
             with self.subTest(status=status, conclusion=conclusion):
-                self.answers[jobs_path(PR_RUN)] = {"jobs": [job(PR_RUN, PR_JOB, HEAD, conclusion, status)]}
+                self.answers[jobs_path(PR_RUN)] = {"jobs": pair(PR_RUN, PR_JOB, HEAD, conclusion, status)}
                 self.assert_runs("成功した実行がありません")
+
+    def test_a_success_of_desktop_without_one_of_bench_runs(self):
+        desktop, bench = pair(PR_RUN, PR_JOB, HEAD)
+        for conclusion in ("failure", "cancelled", "skipped", None):
+            with self.subTest(conclusion):
+                self.answers[jobs_path(PR_RUN)] = {"jobs": [desktop, {**bench, "conclusion": conclusion}]}
+                self.assert_runs("成功した実行がありません")
+        self.answers[jobs_path(PR_RUN)] = {"jobs": [desktop]}
+        self.assert_runs("確かめられません")
 
     def test_a_later_candidate_with_a_success_is_used(self):
         cancelled = self.pr_run(id=99)
         self.answers[PR_RUNS]["workflow_runs"].insert(0, cancelled)
-        self.answers[jobs_path(99)] = {"jobs": [job(99, 999, HEAD, "cancelled")]}
+        self.answers[jobs_path(99)] = {"jobs": pair(99, 999, HEAD, "cancelled")}
         self.assertEqual(self.decide()["decision"], "verified")
 
     def test_different_head_tree_runs(self):
@@ -207,7 +221,7 @@ class DesktopProof(unittest.TestCase):
 
     def test_ambiguous_data_runs(self):
         good = copy.deepcopy(self.answers)
-        two = [job(PR_RUN, PR_JOB, HEAD), job(PR_RUN, PR_JOB + 1, HEAD)]
+        two = [*pair(PR_RUN, PR_JOB, HEAD), job(PR_RUN, PR_JOB + 1, HEAD)]
         for name, path, answer in [
             ("two desktop jobs", jobs_path(PR_RUN), {"jobs": two}),
             ("no desktop job", jobs_path(PR_RUN), {"jobs": []}),
@@ -271,9 +285,9 @@ class DesktopProof(unittest.TestCase):
         self.answers[MAIN_RUNS]["workflow_runs"].insert(0, self.main_run(203, middle))
         for conclusion in ("skipped", "cancelled", "failure"):
             with self.subTest(conclusion):
-                self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle, conclusion)]}
+                self.answers[jobs_path(203)] = {"jobs": pair(203, 2003, middle, conclusion)}
                 self.assert_runs("依存かツールの版が変わりました")
-        self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle)]}
+        self.answers[jobs_path(203)] = {"jobs": pair(203, 2003, middle)}
         self.assertEqual(self.decide()["decision"], "verified")
 
     def test_the_run_that_is_asking_is_not_its_own_last_main_run(self):
@@ -291,7 +305,7 @@ class DesktopProof(unittest.TestCase):
                 self.assert_runs("desktop が成功したものがありません")
 
     def test_a_main_run_older_than_the_limit_runs(self):
-        self.answers[jobs_path(MAIN_RUN)] = {"jobs": [job(MAIN_RUN, MAIN_JOB, self.repo.base, days=8)]}
+        self.answers[jobs_path(MAIN_RUN)] = {"jobs": pair(MAIN_RUN, MAIN_JOB, self.repo.base, days=8)}
         self.assert_runs("日が過ぎました")
 
     def test_a_missing_or_unused_main_cache_runs(self):
@@ -305,7 +319,7 @@ class DesktopProof(unittest.TestCase):
 class CiOk(unittest.TestCase):
     def ok(self, event="push", ref="refs/heads/main", decision="verified", **results):
         base = {"core": "success", "test": "success", "test-complete": "success", "deny": "success", "frontend": "success",
-                "desktop-proof": "success", "desktop": "skipped"}
+                "visual": "success", "desktop-proof": "success", "desktop": "skipped", "bench": "skipped"}
         base.update({key.replace("_", "-"): value for key, value in results.items()})
         needs = {key: {"result": value, "outputs": {}} for key, value in base.items() if value is not None}
         if "desktop-proof" in needs and decision is not None:
@@ -320,14 +334,14 @@ class CiOk(unittest.TestCase):
 
     def pr(self, **results):
         return self.ok(**{"event": "pull_request", "ref": "refs/pull/1/merge", "decision": None,
-                          "desktop_proof": "skipped", "desktop": "success", **results})
+                          "desktop_proof": "skipped", "desktop": "success", "bench": "success", **results})
 
     def test_a_verified_skip_on_main_is_ok_and_the_evidence_is_logged(self):
         self.assertTrue(self.ok())
         self.assertIn("commit abc run 1 job 2", self.log)
 
     def test_a_full_run_on_main_is_ok(self):
-        self.assertTrue(self.ok(decision="run", desktop="success"))
+        self.assertTrue(self.ok(decision="run", desktop="success", bench="success"))
 
     def test_a_skip_for_any_other_reason_fails(self):
         self.assertFalse(self.ok(decision="run"))
@@ -338,9 +352,9 @@ class CiOk(unittest.TestCase):
 
     def test_a_job_that_did_not_succeed_fails_on_main_and_on_pull_requests(self):
         for check in (self.ok, self.pr):
-            for name in ("core", "test", "test_complete", "deny", "frontend", "desktop"):
+            for name in ("core", "test", "test_complete", "deny", "frontend", "visual", "desktop", "bench"):
                 for result in ("failure", "cancelled", "skipped"):
-                    if (check, name, result) == (self.ok, "desktop", "skipped"):
+                    if check == self.ok and name in ("desktop", "bench") and result == "skipped":
                         continue
                     with self.subTest(check=check.__name__, name=name, result=result):
                         self.assertFalse(check(**{name: result}))
@@ -348,6 +362,7 @@ class CiOk(unittest.TestCase):
     def test_a_pull_request_needs_desktop_even_if_the_proof_says_verified(self):
         self.assertTrue(self.pr())
         self.assertFalse(self.pr(desktop="skipped", desktop_proof="success", decision="verified"))
+        self.assertFalse(self.pr(bench="skipped", desktop_proof="success", decision="verified"))
         self.assertFalse(self.pr(desktop="skipped", desktop_proof="skipped", decision="verified"))
 
     def test_a_manual_run_needs_desktop(self):
@@ -356,6 +371,7 @@ class CiOk(unittest.TestCase):
 
     def test_a_missing_job_fails(self):
         self.assertFalse(self.ok(desktop=None))
+        self.assertFalse(self.ok(bench=None))
         self.assertFalse(self.ok(desktop_proof=None, decision=None, desktop="success"))
         for check in (self.ok, self.pr):
             self.assertFalse(check(test=None))
@@ -381,20 +397,33 @@ class Workflow(unittest.TestCase):
             "ci.yml にジョブを足したら、ci-ok の needs にも足してください。ないと、そのジョブが落ちてもマージできます。",
         )
 
-    def test_only_desktop_can_be_skipped_and_only_on_a_push_to_main(self):
+    def test_only_desktop_and_bench_can_be_skipped_and_only_on_a_push_to_main(self):
         conditions = {name: " ".join(str(value["if"]).split()) for name, value in self.jobs.items() if "if" in value}
+        unless_verified = (
+            f"!cancelled() && !({self.MAIN_PUSH} && needs.desktop-proof.result == 'success'"
+            " && needs.desktop-proof.outputs.decision == 'verified')"
+        )
         self.assertEqual(
             conditions,
             {
                 "desktop-proof": self.MAIN_PUSH,
-                "desktop": f"!cancelled() && !({self.MAIN_PUSH} && needs.desktop-proof.result == 'success'"
-                " && needs.desktop-proof.outputs.decision == 'verified')",
+                "desktop": unless_verified,
+                "bench": unless_verified,
                 "ci-ok": "always()",
             },
-            "ジョブを省く条件が変わりました。PR と手動の実行では、desktop を必ず実行します。省いてよいのは、"
+            "ジョブを省く条件が変わりました。PR と手動の実行では、desktop と bench を必ず実行します。省いてよいのは、"
             "main への push で desktop-proof が verified と答えたときだけです。条件を変えるなら scripts/ci-ok.sh も合わせます。",
         )
-        self.assertEqual(self.jobs["desktop"]["needs"], "desktop-proof")
+        for name in ("desktop", "bench"):
+            self.assertEqual(self.jobs[name]["needs"], "desktop-proof")
+            self.assertEqual(self.jobs[name]["runs-on"], self.jobs["desktop"]["runs-on"])
+
+    def test_every_check_of_the_list_has_a_job(self):
+        ran = {name for value in self.jobs.values() for step in value["steps"]
+               if (step.get("run") or "").startswith("scripts/check.sh ") for name in step["run"].split()[1:]}
+        text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+        every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy types").split()
+        self.assertEqual(ran - {'"test:$SHARD"'}, set(every), "手元の `scripts/check.sh` と、CI のジョブが動かす検査は、同じにしてください。")
 
     def test_no_job_can_succeed_without_running_its_steps(self):
         for name, value in self.jobs.items():
@@ -448,6 +477,71 @@ class Shards(unittest.TestCase):
 
     ALL = ["a::x one", "a::x two", "b three"]
 
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("ci_tests", ROOT / "scripts/ci-tests.py")
+        cls.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.script)
+
+    def test_every_test_is_in_one_group_and_the_seconds_are_even(self):
+        tests = {("a", f"t{n}") for n in range(300)} | {("b", "long"), ("b", "alone")}
+        known = {"median": 0.1, "tests": {"b long": 40.0, "b alone": 20.0, "a t7": 30.0, "gone away": 500.0}}
+        for count in (1, 2, 3, 7):
+            groups = self.script.divided(tests, {("b", "alone")}, known, count)
+            self.assertEqual(sorted(own for group in groups for own in group), sorted(tests))
+            # 並べる順にも、集合の順にもよらない。
+            self.assertEqual(groups, self.script.divided(sorted(tests, reverse=True), {("b", "alone")}, known, count))
+        # 独り占めする 20 秒は、4 つ並べられる 80 秒と同じ重さ。
+        weights = [sum({"t7": 30, "long": 40, "alone": 80}.get(name, 0.1) for _, name in group) for group in
+                   self.script.divided(tests, {("b", "alone")}, known, 2)]
+        self.assertAlmostEqual(weights[0], weights[1], delta=1)
+
+    def test_the_shards_are_split_by_the_list_of_nextest_and_the_config(self):
+        """`split` を、用意した一覧を返す cargo で動かす。独り占めの式は、.config/nextest.toml のもの。"""
+        names = [f"t{n}" for n in range(9)]
+
+        def listing(profile, *more):
+            chosen = names[:1] if "-E" in more else names
+            if "-E" in more:
+                self.assertIn("binary_id(aoto-ipc::server)", more[more.index("-E") + 1])
+            cases = {name: {"filter-match": {"status": "matches" if name in chosen else "mismatch"}} for name in [*names, "skipped"]}
+            return {"rust-suites": {"a::x": {"binary-id": "a::x", "testcases": cases}}}
+
+        found = []
+        for shard in ("2/4", "3/4", "4/4"):
+            out = io.StringIO()
+            with mock.patch.object(self.script, "listing", listing), contextlib.redirect_stdout(out):
+                self.script.split(shard)
+            found += re.findall(r"test\(=(\w+)\)", out.getvalue())
+        self.assertEqual(sorted(found), names)
+
+    def test_the_expressions_name_each_binary_once(self):
+        self.assertEqual(
+            self.script.expressions([("b::bin/c", "z"), ("a", "m::y"), ("a", "m::x")]),
+            ["binary_id(=a) & (test(=m::x) | test(=m::y))", "binary_id(=b::bin/c) & (test(=z))"],
+        )
+
+    def test_the_committed_seconds_can_be_read(self):
+        known = json.loads((ROOT / "scripts/ci-seconds.json").read_text(encoding="utf-8"))
+        self.assertGreater(known["median"], 0)
+        self.assertTrue(known["tests"])
+        for name, seconds in known["tests"].items():
+            self.assertRegex(name, r"^\S+ \S+$")
+            self.assertGreaterEqual(seconds, self.script.WORTH)
+
+    def test_only_the_seconds_of_the_shared_tests_are_remembered(self):
+        records = [{"doc": True, "seconds": {"w one": 90.0}}, {"doc": False, "seconds": {"a x": 0.1, "a y": 3.14}},
+                   {"doc": False, "seconds": {"b z": 0.2}}]
+        self.assertEqual(self.script.remembered(records), {"median": 0.2, "tests": {"a y": 3.1}})
+
+    def test_a_test_over_the_limit_is_named_with_what_to_do(self):
+        junit = '<testsuites><testsuite name="a::x"><testcase name="one" time="%s"/></testsuite></testsuites>'
+        limit = self.script.LIMIT
+        self.assertEqual(self.script.too_slow(self.script.timed(junit % limit)), "")
+        said = self.script.too_slow(self.script.timed(junit % (limit + 5)))
+        for part in (f"{limit + 5} 秒: a::x one", "aoto_cases::usual", "scripts/check.sh fast -p"):
+            self.assertIn(part, said)
+
     def check(self, *records):
         with tempfile.TemporaryDirectory() as directory:
             for number, record in enumerate(records):
@@ -463,7 +557,8 @@ class Shards(unittest.TestCase):
             return answer.returncode, answer.stderr
 
     def shard(self, number, ran, **changes):
-        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL, **changes}
+        seconds = dict.fromkeys(ran, 1.0)
+        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL, "seconds": seconds, **changes}
 
     def test_shards_that_add_up_to_every_test_pass(self):
         self.assertEqual(self.check(self.shard(1, self.ALL[:2]), self.shard(2, self.ALL[2:])), (0, ""))
@@ -757,13 +852,14 @@ class Arm64(unittest.TestCase):
             ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
             input=text, capture_output=True, text=True, check=True,
         ).stdout)
-        desktop = json.loads(subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read)['jobs']['desktop'])"],
+        jobs = json.loads(subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read)['jobs'])"],
             input=(ROOT / CI).read_text(encoding="utf-8"), capture_output=True, text=True, check=True,
         ).stdout)
         self.assertEqual(
-            workflow["jobs"], {self.script.JOB: {"runs-on": "macos-latest", "steps": desktop["steps"]}},
-            "desktop-arm64.yml の手順は、ci.yml の desktop と同じにしてください。",
+            workflow["jobs"],
+            {self.script.JOB: {"runs-on": "macos-latest", "steps": [*jobs["desktop"]["steps"], jobs["bench"]["steps"][-1]]}},
+            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測を続けたものにしてください。",
         )
         # YAML の `on` は、読むと true になる。
         self.assertEqual(workflow["true"], {"push": {"branches": ["main"]}, "workflow_dispatch": None})

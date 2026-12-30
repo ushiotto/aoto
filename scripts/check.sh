@@ -85,7 +85,7 @@ run_fast() {
 # 途中で落ちても最後まで動かし、落ちたものをすべて見せる。
 run_shard() {
   need_nextest "テストを組に分ける"
-  index=${1%/*} count=${1#*/} status=0
+  shard=$1 index=${1%/*} count=${1#*/} status=0
   [ "$count" -ge 2 ] || { echo "error: 組の数は 2 以上にしてください (分けないなら scripts/check.sh test)" >&2; exit 2; }
   if [ "$index" = 1 ]; then
     # shellcheck disable=SC2086
@@ -94,12 +94,19 @@ run_shard() {
     # shellcheck disable=SC2086
     cargo test $PORTABLE --locked --no-fail-fast --doc || status=$?
     [ "$status" = 0 ] || exit "$status"
-    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" watch --doc
+    python3 scripts/ci-tests.py record "$shard" "target/test-shards/$index.json" watch --doc
   else
-    # slice は、テストを 1 つずつ順に配る。バイナリの一覧を手で書かないので、テストが増えても古くならない。
+    # 前に測った秒がそろうように分ける。分け方は計算するので、テストが増えても、一覧を直さなくてよい。
+    chosen=$(python3 scripts/ci-tests.py split "$shard")
+    set --
+    while IFS= read -r one; do
+      [ -z "$one" ] || set -- "$@" -E "$one"
+    done <<EXPRESSIONS
+$chosen
+EXPRESSIONS
     # shellcheck disable=SC2086
-    optimised shard $PORTABLE --partition "slice:$((index - 1))/$((count - 1))"
-    python3 scripts/ci-tests.py record "$1" "target/test-shards/$index.json" fast
+    optimised shard $PORTABLE "$@"
+    python3 scripts/ci-tests.py record "$shard" "target/test-shards/$index.json" fast
   fi
 }
 

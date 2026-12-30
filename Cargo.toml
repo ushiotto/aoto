@@ -86,10 +86,11 @@ opt-level = 1
 
 # CI の組 (scripts/check.sh test:2/4 など): 毎回すべてをビルドするので、音の計算をするクレートだけ。
 # ほかも (aoto-core だけでも) 最適化すると、テストが縮むより多く、ビルドが延びる (#247)。
+# エンジンは 2: 1 では、置き場を 0 で埋めるような単純なくり返しも 1 つずつ呼ばれて、テストの時間が 2 倍を超える。ビルドは延びない。
 [profile.shard]
 inherits = "dev"
 [profile.shard.package]
-aoto-engine.opt-level = 1
+aoto-engine.opt-level = 2
 aoto-pcm.opt-level = 1
 
 [profile.release]
