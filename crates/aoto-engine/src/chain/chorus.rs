@@ -61,8 +61,9 @@ use std::f64::consts::FRAC_PI_2;
 use aoto_core::{ParamId, SampleRate, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES};
 
 use super::delay::{frames_of, one_pole, ROUNDING};
+use super::effect::{no_ceiling, no_key, no_reduction, Effect, Values};
 use super::history::{History, Tanks};
-use super::{finite, peak, settled, DevicePlan, Frame};
+use super::{finite, peak, settled, Around, DevicePlan, Frame};
 use crate::route::SWITCH;
 
 /// 揺れの中心の遅れ (ms)。幅の上限より長いので、いちばん浅いところでも 2 ms はある: 元の音と打ち消し合って、櫛形に聞こえるところまで
@@ -190,25 +191,6 @@ impl Chorus {
         }
     }
 
-    /// `value` は、いまの値。
-    pub(super) fn tune(&mut self, value: impl Fn(ParamId) -> f64, rate: SampleRate) {
-        let hz = f64::from(rate.hz());
-        self.step = turn(value(ParamId::ChorusRateHz) / hz);
-        self.depth = value(ParamId::ChorusDepthMs) * hz / 1000.0;
-        self.offset = turn(value(ParamId::ChorusSpread) * RIGHT);
-        self.mix = value(ParamId::ChorusMix);
-        let corner = value(ParamId::ChorusDryBelowHz);
-        self.pole = one_pole(corner.max(LOWEST), hz);
-        self.kept = (corner / LOWEST).clamp(0.0, 1.0);
-        // 数を変えている途中の端数は、出入りしている声の大きさ。
-        let voices = value(ParamId::ChorusVoices).max(1.0);
-        let mut left = voices;
-        for weight in &mut self.weights {
-            *weight = left.clamp(0.0, 1.0) / voices;
-            left -= 1.0;
-        }
-    }
-
     /// 持っている音を捨てる。
     fn forget(&mut self) {
         self.history.clear();
@@ -216,92 +198,8 @@ impl Chorus {
         self.low = [0.0; 2];
     }
 
-    /// 持っている音を捨てて、揺れを頭に戻す。聞き逃した音があるかどうかは、これでは変わらない。
-    pub(super) fn clear(&mut self) {
-        self.forget();
-        self.phase = 0;
-    }
-
-    /// 音が、通らずに過ぎていく。持っている音を捨てる。揺れの位置は、そのまま。
-    pub(super) fn shut(&mut self) {
-        self.forget();
-        (self.filled, self.unsure) = (0, 0);
-    }
-
-    /// これから `frames` フレームのあいだに通る音も、まだ、続いて出る音ではない: 溜まったと数えない。
-    pub(super) const fn miss_for(&mut self, frames: u32) {
-        (self.filled, self.unsure) = (0, frames);
-    }
-
-    /// ここまでは無音だった: 履歴の 0 は、足りない音ではない。
-    pub(super) const fn follow_silence(&mut self) {
-        (self.filled, self.unsure) = (u32::MAX, 0);
-    }
-
-    /// `old` の続きになる。
-    pub(super) fn continue_from(&mut self, old: &Self) {
-        let Self {
-            history,
-            longest: _,
-            center: _,
-            filled,
-            unsure,
-            low,
-            pole,
-            kept,
-            phase,
-            leaving,
-            fade: _,
-            step,
-            depth,
-            offset,
-            weights,
-            mix,
-        } = self;
-        history.continue_from(&old.history);
-        (*phase, *leaving, *step) = (old.phase, old.leaving, old.step);
-        (*depth, *offset, *mix) = (old.depth, old.offset, old.mix);
-        (*filled, *low, *pole, *kept) = (old.filled, old.low, old.pole, old.kept);
-        *weights = old.weights;
-        *unsure = old.unsure;
-    }
-
-    pub(super) fn fork(&mut self) {
-        self.history.fork();
-    }
-
-    /// [`History::join`]。
-    pub(super) fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
-        self.history.join(&twin.history, wait, frames);
-    }
-
-    /// [`History::hold`]。
-    pub(super) fn hold(&mut self, frames: u32) {
-        self.history.hold(frames);
-        if self.unsure > 0 {
-            self.unsure = self.unsure.max(frames);
-        }
-    }
-
-    pub(super) const fn gliding(&self) -> bool {
-        self.leaving.is_some()
-    }
-
-    /// 分けた低音は、見なくてよい: 残っているあいだは「入力 − 低音」が 0 でなく、履歴は空にならない。
-    pub(super) const fn is_at_rest(&self) -> bool {
-        self.history.is_empty()
-    }
-
-    /// 揺れを頭から始める。まだ音が残っていれば、前の位置で読んだ音からつなぐ。つないでいる途中なら、始めたばかりなので、そのまま。
-    pub(super) fn restart(&mut self) {
-        if self.leaving.is_none() {
-            self.leaving = (!self.is_at_rest()).then_some((self.phase, self.fade));
-            self.phase = 0;
-        }
-    }
-
     /// 無音を `frames` フレーム通したのと同じだけ、揺れを進める。
-    pub(super) fn rest(&mut self, frames: usize) {
+    fn go_on(&mut self, frames: usize) {
         self.phase = self
             .phase
             .wrapping_add(self.step.wrapping_mul(frames as u64));
@@ -333,23 +231,6 @@ impl Chorus {
             *low = settled(*low + self.pole * (x - *low));
         }
         self.low.map(|low| low * self.kept)
-    }
-
-    /// [`super::Unit::reach`]。低音は、いま持っているものと入力の大きいほうを、残りは、それと入力の和を超えない。
-    pub(super) fn reach(&self, input: f64) -> f64 {
-        let low = if self.kept > 0.0 {
-            peak(&self.low).max(input)
-        } else {
-            0.0
-        };
-        let held = self.history.peak(self.longest).max(input + low);
-        (input * (1.0 - self.mix) + (low + held * OVERSHOOT) * self.mix) * ROUNDING
-    }
-
-    /// [`super::Unit::gain`]。
-    pub(super) fn gain(&self) -> f64 {
-        let low = if self.kept > 0.0 { 1.0 } else { 0.0 };
-        ((1.0 - self.mix) + (low + (1.0 + low) * OVERSHOOT) * self.mix) * ROUNDING
     }
 
     /// `delay` フレーム前の音。
@@ -386,7 +267,7 @@ impl Chorus {
         for frame in buf {
             *frame = finite(*frame);
             if peak(frame) <= 0.0 && self.is_at_rest() && !self.history.is_paired() {
-                self.rest(1);
+                self.go_on(1);
                 continue;
             }
             let low = self.split(*frame);
@@ -399,7 +280,7 @@ impl Chorus {
                 }
                 self.leaving = (left > 1).then(|| (phase.wrapping_add(self.step), left - 1));
             }
-            self.rest(1);
+            self.go_on(1);
             let mut rest = *frame;
             for (x, low) in rest.iter_mut().zip(low) {
                 *x -= low;
@@ -418,10 +299,156 @@ impl Chorus {
     }
 }
 
+impl Effect for Chorus {
+    const BLENDS_ITSELF: bool = false;
+
+    fn fresh(tanks: &mut Tanks, plan: &DevicePlan, rate: SampleRate) -> Self {
+        Self::new(tanks, plan, rate)
+    }
+
+    fn shape(&mut self, _around: Around<'_>, _plan: &DevicePlan, _gate: f64, buf: &mut [Frame]) {
+        self.run(buf);
+    }
+
+    fn rest(&mut self, frames: usize, shut: bool) {
+        if !shut {
+            self.go_on(frames);
+        }
+    }
+
+    fn miss(&mut self) {
+        self.shut();
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        let Self {
+            history,
+            longest: _,
+            center: _,
+            filled,
+            unsure,
+            low,
+            pole,
+            kept,
+            phase,
+            leaving,
+            fade: _,
+            step,
+            depth,
+            offset,
+            weights,
+            mix,
+        } = self;
+        history.continue_from(&old.history);
+        (*phase, *leaving, *step) = (old.phase, old.leaving, old.step);
+        (*depth, *offset, *mix) = (old.depth, old.offset, old.mix);
+        (*filled, *low, *pole, *kept) = (old.filled, old.low, old.pole, old.kept);
+        *weights = old.weights;
+        *unsure = old.unsure;
+    }
+
+    /// 持っている音を捨てて、揺れを頭に戻す。聞き逃した音があるかどうかは、これでは変わらない。
+    fn clear(&mut self) {
+        self.forget();
+        self.phase = 0;
+    }
+
+    /// 音が、通らずに過ぎていく。持っている音を捨てる。揺れの位置は、そのまま。
+    fn shut(&mut self) {
+        self.forget();
+        (self.filled, self.unsure) = (0, 0);
+    }
+
+    /// `value` は、いまの値。
+    fn tune(&mut self, _plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        let value = |param| values.get(param);
+        let hz = f64::from(rate.hz());
+        self.step = turn(value(ParamId::ChorusRateHz) / hz);
+        self.depth = value(ParamId::ChorusDepthMs) * hz / 1000.0;
+        self.offset = turn(value(ParamId::ChorusSpread) * RIGHT);
+        self.mix = value(ParamId::ChorusMix);
+        let corner = value(ParamId::ChorusDryBelowHz);
+        self.pole = one_pole(corner.max(LOWEST), hz);
+        self.kept = (corner / LOWEST).clamp(0.0, 1.0);
+        // 数を変えている途中の端数は、出入りしている声の大きさ。
+        let voices = value(ParamId::ChorusVoices).max(1.0);
+        let mut left = voices;
+        for weight in &mut self.weights {
+            *weight = left.clamp(0.0, 1.0) / voices;
+            left -= 1.0;
+        }
+    }
+
+    /// 分けた低音は、見なくてよい: 残っているあいだは「入力 − 低音」が 0 でなく、履歴は空にならない。
+    fn is_at_rest(&self) -> bool {
+        self.history.is_empty()
+    }
+
+    /// 低音は、いま持っているものと入力の大きいほうを、残りは、それと入力の和を超えない。
+    fn reach(&self, _shut: bool, input: f64) -> f64 {
+        let low = if self.kept > 0.0 {
+            peak(&self.low).max(input)
+        } else {
+            0.0
+        };
+        let held = self.history.peak(self.longest).max(input + low);
+        (input * (1.0 - self.mix) + (low + held * OVERSHOOT) * self.mix) * ROUNDING
+    }
+
+    fn gain(&self, _shut: bool) -> f64 {
+        let low = if self.kept > 0.0 { 1.0 } else { 0.0 };
+        ((1.0 - self.mix) + (low + (1.0 + low) * OVERSHOOT) * self.mix) * ROUNDING
+    }
+
+    fn gliding(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    /// 揺れを頭から始める。まだ音が残っていれば、前の位置で読んだ音からつなぐ。つないでいる途中なら、始めたばかりなので、そのまま。
+    fn restart_clock(&mut self) {
+        if self.leaving.is_none() {
+            self.leaving = (!self.is_at_rest()).then_some((self.phase, self.fade));
+            self.phase = 0;
+        }
+    }
+
+    fn fork(&mut self) {
+        self.history.fork();
+    }
+
+    /// [`History::join`]。
+    fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
+        self.history.join(&twin.history, wait, frames);
+    }
+
+    /// [`History::hold`]。
+    fn hold(&mut self, frames: u32) {
+        self.history.hold(frames);
+        if self.unsure > 0 {
+            self.unsure = self.unsure.max(frames);
+        }
+    }
+
+    /// ここまでは無音だった: 履歴の 0 は、足りない音ではない。
+    fn follow_silence(&mut self) {
+        (self.filled, self.unsure) = (u32::MAX, 0);
+    }
+
+    /// これから `frames` フレームのあいだに通る音も、まだ、続いて出る音ではない: 溜まったと数えない。
+    fn miss_for(&mut self, frames: u32) {
+        (self.filled, self.unsure) = (0, frames);
+    }
+
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
+}
+
 #[cfg(test)]
 mod tests {
     use aoto_core::{DeviceKind, DeviceSettings, ParamId, ParamValue, SampleRate};
 
+    use super::super::effect::Effect;
     use super::super::history::Tanks;
     use super::super::tests::{both, id, noise, Rig};
     use super::super::{peak, DevicePlan, Frame, Unit};
@@ -701,14 +728,14 @@ mod tests {
             let next = |own: &mut super::Chorus| {
                 let rate = SampleRate::clamped(RATE);
                 let mut next = super::Chorus::new(&mut Tanks::default(), &still, rate);
-                next.continue_from(own);
+                next.copy_from(own);
                 next.present()
             };
             assert_eq!(next(unit(&mut rig)), 0.0);
             // 22 ms と 5 ms。
             let mut wait = vec![[0.0; 2]; 1_300];
             if rests {
-                unit(&mut rig).rest(wait.len());
+                unit(&mut rig).rest(wait.len(), false);
             } else {
                 unit(&mut rig).run(&mut wait);
             }
@@ -728,9 +755,9 @@ mod tests {
         rig.settle(&[plan]);
         rig.process(&mut vec![[0.5; 2]; 2_000]);
         unit(&mut rig).shut();
-        unit(&mut rig).rest(5_000);
+        unit(&mut rig).rest(5_000, false);
         // 揺れの位置だけを、頭にそろえる。
-        unit(&mut rig).restart();
+        unit(&mut rig).restart_clock();
         let mut out = input.clone();
         rig.process(&mut out);
         assert_eq!(out, heard(plan, &input));
@@ -787,7 +814,7 @@ mod tests {
             rig.settle(&[on]);
             rig.process(&mut vec![[0.0; 2]; rate as usize / 10]);
             // 揺れの位置だけを、頭にそろえる。
-            unit(&mut rig).restart();
+            unit(&mut rig).restart_clock();
             let mut again = both(&noise(6, 2_000));
             let mut fresh = Rig::new(rate);
             fresh.settle(&[on]);
@@ -952,7 +979,7 @@ mod tests {
         // 並びの変わった計画では、別の部品が続きになる。
         let rate = SampleRate::clamped(RATE);
         let mut next = super::Chorus::new(&mut Tanks::default(), &plan, rate);
-        next.continue_from(unit(&mut rig));
+        next.copy_from(unit(&mut rig));
         assert_eq!((next.phase, next.leaving), (phase, unit(&mut rig).leaving));
         rig.chain.slots[0].unit.restart_clock();
         assert_eq!(unit(&mut rig).phase, phase);
@@ -1010,12 +1037,12 @@ mod tests {
                 ];
                 rig.settle(&[chorus(&values)]);
                 let mut most = 0.0f64;
-                let gain = unit(&mut rig).gain();
+                let gain = unit(&mut rig).gain(false);
                 for block in 0..200 {
                     let mut out: Vec<Frame> = (0..64)
                         .map(|n| [if (n / 2 + block) % 2 == 0 { 1.0 } else { -1.0 }; 2])
                         .collect();
-                    let reach = unit(&mut rig).reach(1.0);
+                    let reach = unit(&mut rig).reach(false, 1.0);
                     rig.process(&mut out);
                     let top = out.iter().map(peak).fold(0.0, f64::max);
                     assert!(top <= reach && top <= gain, "{mix} {rate}: {top} > {reach}");
@@ -1026,7 +1053,7 @@ mod tests {
                 assert!(most > 0.9, "{most}");
                 // 入力が止まれば、持っている音までに下がり、分けた低音も消えて、最後は 0。
                 rig.process(&mut vec![[0.0; 2]; 4_000]);
-                assert_eq!(unit(&mut rig).reach(0.0), 0.0);
+                assert_eq!(unit(&mut rig).reach(false, 0.0), 0.0);
             }
         }
     }

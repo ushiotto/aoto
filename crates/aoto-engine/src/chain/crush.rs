@@ -1,6 +1,9 @@
 //! ビットクラッシャー: サンプルホールドと、段。
 
-use super::{peak, Frame};
+use aoto_core::{DeviceSettings, ParamId, SampleRate};
+
+use super::effect::{no_ceiling, no_history, no_key, no_reduction, Effect, Values};
+use super::{peak, Around, DevicePlan, Frame, Tanks};
 
 /// 取り込む時計 (`phase`) は左右で 1 つ、取り込んだ値は左右別々。
 #[derive(Debug, Clone, Copy)]
@@ -24,56 +27,6 @@ impl Crush {
         }
     }
 
-    pub(super) fn tune(&mut self, bits: u8, rate_hz: f64, rate: f64) {
-        let levels = (bits > 0)
-            .then(|| 1u32.checked_shl(u32::from(bits)))
-            .flatten();
-        self.per_sample = rate_hz / rate;
-        self.step = levels.map(|levels| 2.0 / f64::from(levels));
-    }
-
-    pub(super) const fn clear(&mut self) {
-        self.phase = 1.0;
-        self.held = [0.0; 2];
-    }
-
-    /// [`super::Unit::restart_clock`]。
-    pub(super) const fn restart(&mut self) {
-        self.phase = 1.0;
-    }
-
-    /// [`super::Unit::is_at_rest`]。
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.per_sample <= 0.0 || super::is_zero(&self.held)
-    }
-
-    /// [`super::Unit::reach`]。
-    pub(super) fn reach(&self, input: f64) -> f64 {
-        let held = if self.per_sample > 0.0 {
-            peak(&self.held).max(input)
-        } else {
-            input
-        };
-        match self.step {
-            // 段の半分に届かない音は、0 に丸まる。届く音は、多くても 2 倍に丸まる。
-            Some(step) if held < step / 2.0 => 0.0,
-            Some(_) => held * 2.0,
-            None => held,
-        }
-    }
-
-    /// [`super::Unit::rest`]。
-    pub(super) fn rest(&mut self, frames: usize) {
-        if self.per_sample > 0.0 {
-            for _ in 0..frames {
-                if self.phase >= 1.0 {
-                    self.phase -= self.phase.floor();
-                }
-                self.phase += self.per_sample;
-            }
-        }
-    }
-
     pub(super) fn run(&mut self, buf: &mut [Frame]) {
         if self.per_sample <= 0.0 && self.step.is_none() {
             return;
@@ -92,4 +45,86 @@ impl Crush {
             }
         }
     }
+}
+
+impl Effect for Crush {
+    const BLENDS_ITSELF: bool = false;
+
+    fn fresh(_tanks: &mut Tanks, _plan: &DevicePlan, _rate: SampleRate) -> Self {
+        Self::new()
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        *self = *old;
+    }
+
+    /// 止めたときのまま残す。
+    fn shut(&mut self) {}
+
+    fn tune(&mut self, plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        let DeviceSettings::Crush { crush_bits, .. } = plan.settings else {
+            return;
+        };
+        let levels = (crush_bits > 0)
+            .then(|| 1u32.checked_shl(u32::from(crush_bits)))
+            .flatten();
+        self.per_sample = values.get(ParamId::CrushRateHz) / f64::from(rate.hz());
+        self.step = levels.map(|levels| 2.0 / f64::from(levels));
+    }
+
+    fn shape(&mut self, _around: Around<'_>, _plan: &DevicePlan, _gate: f64, buf: &mut [Frame]) {
+        self.run(buf);
+    }
+
+    /// 段は、違いを大きくしない (丸める境をまたぐフレームが、わずかに動くだけ)。
+    fn gain(&self, _shut: bool) -> f64 {
+        1.0
+    }
+
+    fn gliding(&self) -> bool {
+        false
+    }
+
+    fn restart_clock(&mut self) {
+        self.phase = 1.0;
+    }
+
+    fn clear(&mut self) {
+        self.phase = 1.0;
+        self.held = [0.0; 2];
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.per_sample <= 0.0 || super::is_zero(&self.held)
+    }
+
+    fn reach(&self, _shut: bool, input: f64) -> f64 {
+        let held = if self.per_sample > 0.0 {
+            peak(&self.held).max(input)
+        } else {
+            input
+        };
+        match self.step {
+            // 段の半分に届かない音は、0 に丸まる。届く音は、多くても 2 倍に丸まる。
+            Some(step) if held < step / 2.0 => 0.0,
+            Some(_) => held * 2.0,
+            None => held,
+        }
+    }
+
+    fn rest(&mut self, frames: usize, shut: bool) {
+        if !shut && self.per_sample > 0.0 {
+            for _ in 0..frames {
+                if self.phase >= 1.0 {
+                    self.phase -= self.phase.floor();
+                }
+                self.phase += self.per_sample;
+            }
+        }
+    }
+
+    no_history!();
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
 }

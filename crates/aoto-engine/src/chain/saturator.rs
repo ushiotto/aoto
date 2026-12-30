@@ -36,9 +36,10 @@
 //! 前の形と新しい形を、4 倍のレートのまま、同じドライブの音にかけて混ぜる。割合は、値の表が決める時間をかけて動く。
 //! フィルターは 1 組のまま。つないでいる途中でまた替えたら、そのときの混ざり方から、新しい形へ向かう。
 
-use aoto_core::SatShape;
+use aoto_core::{DeviceSettings, ParamId, SampleRate, SatShape};
 
-use super::{Frame, Smoothed};
+use super::effect::{no_ceiling, no_history, no_key, no_reduction, Effect, Values};
+use super::{Around, DevicePlan, Frame, Smoothed, Tanks};
 
 /// 1 段めのハーフバンドフィルター (1 倍と 2 倍のあいだ) の、0 でないタップの数 (真ん中を除く)。
 /// 48 kHz で 20 kHz まで通し、28 kHz から上を落とす。
@@ -245,15 +246,6 @@ impl Saturator {
         }
     }
 
-    /// 履歴を消す (設定は残る)。確保も解放もしない。
-    pub(super) fn clear(&mut self) {
-        self.steep = Halfband::SILENT;
-        self.gentle = Halfband::SILENT;
-        self.wet = false;
-        self.dry = History::SILENT;
-        self.quiet = MEMORY;
-    }
-
     /// 前の形から `shape` へ、`blend` フレームかけて向かう。歪ませた音が出ていなければ、いますぐ `shape` にする。
     pub(super) fn bend_as(&mut self, shape: SatShape, blend: u32) {
         let frames = if self.wet && !self.is_at_rest() {
@@ -273,43 +265,10 @@ impl Saturator {
     }
 
     /// `drive_db`・`output_db`・`mix` は、いまの値。
-    pub(super) fn tune(&mut self, drive_db: f64, output_db: f64, mix: f64) {
+    pub(super) fn turn(&mut self, drive_db: f64, output_db: f64, mix: f64) {
         self.drive = super::db_to_gain(drive_db);
         self.output = super::db_to_gain(output_db);
         self.mix = mix;
-    }
-
-    pub(super) const fn is_at_rest(&self) -> bool {
-        self.quiet >= MEMORY
-    }
-
-    /// これから先に出うる、いちばん大きな音 ([`super::Unit::reach`])。音の通る順に、履歴とその段の倍率をたどる。
-    /// `shut` は、バイパスしきっているか (遅らせた元の音だけが出る)。
-    pub(super) fn reach(&self, shut: bool, input: f64) -> f64 {
-        let dry = self.dry.peak().max(input);
-        if shut || self.mix <= 0.0 {
-            return dry;
-        }
-        let up = |history: f64, input: f64| history.max(input) * TAPS_GAIN;
-        let down = |even: f64, odd: f64, input: f64| {
-            even.max(odd).max(input) * f64::midpoint(1.0, TAPS_GAIN)
-        };
-        let doubled = up(self.steep.up.peak(), dry);
-        let fast = up(self.gentle.up.peak(), doubled);
-        // どの形も、入った大きさを超えず、1 も超えない。
-        let bent = (fast * self.drive).min(1.0);
-        let halved = down(self.gentle.even.peak(), self.gentle.odd.peak(), bent);
-        let wet = down(self.steep.even.peak(), self.steep.odd.peak(), halved) * self.output;
-        dry * (1.0 - self.mix) + wet * self.mix
-    }
-
-    /// 入力の小さな違いが、出力で大きくなる割合の上界 ([`super::Unit::gain`])。どの形も、傾きは 1 を超えない。
-    pub(super) fn gain(&self, shut: bool) -> f64 {
-        if shut || self.mix <= 0.0 {
-            return 1.0;
-        }
-        let filters = (TAPS_GAIN * f64::midpoint(1.0, TAPS_GAIN)).powi(2);
-        (1.0 - self.mix) + filters * self.drive * self.output * self.mix
     }
 
     fn blending(&self) -> bool {
@@ -402,6 +361,97 @@ impl Saturator {
     }
 }
 
+impl Effect for Saturator {
+    const BLENDS_ITSELF: bool = true;
+
+    fn fresh(_tanks: &mut Tanks, _plan: &DevicePlan, _rate: SampleRate) -> Self {
+        Self::new()
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        self.clone_from(old);
+    }
+
+    /// 歪ませるほうの履歴は、戻すときに、遅らせている音から作り直す。
+    fn shut(&mut self) {}
+
+    fn tune(&mut self, plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        let DeviceSettings::Saturator { sat_shape, .. } = plan.settings else {
+            return;
+        };
+        let blend = ParamId::SatShape.descriptor().smoothing;
+        self.bend_as(sat_shape, blend.frames(rate));
+        self.turn(
+            values.get(ParamId::SatDriveDb),
+            values.get(ParamId::SatOutputDb),
+            values.get(ParamId::SatMix),
+        );
+    }
+
+    fn shape(&mut self, around: Around<'_>, _plan: &DevicePlan, gate: f64, buf: &mut [Frame]) {
+        self.run(around.tables, gate, buf);
+    }
+
+    fn gliding(&self) -> bool {
+        false
+    }
+
+    fn restart_clock(&mut self) {}
+
+    fn rest(&mut self, _frames: usize, shut: bool) {
+        if !shut {
+            self.settle();
+        }
+    }
+
+    /// 履歴を消す (設定は残る)。確保も解放もしない。
+    fn clear(&mut self) {
+        self.steep = Halfband::SILENT;
+        self.gentle = Halfband::SILENT;
+        self.wet = false;
+        self.dry = History::SILENT;
+        self.quiet = MEMORY;
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.quiet >= MEMORY
+    }
+
+    /// これから先に出うる、いちばん大きな音。音の通る順に、履歴とその段の倍率をたどる。
+    /// `shut` は、バイパスしきっているか (遅らせた元の音だけが出る)。
+    fn reach(&self, shut: bool, input: f64) -> f64 {
+        let dry = self.dry.peak().max(input);
+        if shut || self.mix <= 0.0 {
+            return dry;
+        }
+        let up = |history: f64, input: f64| history.max(input) * TAPS_GAIN;
+        let down = |even: f64, odd: f64, input: f64| {
+            even.max(odd).max(input) * f64::midpoint(1.0, TAPS_GAIN)
+        };
+        let doubled = up(self.steep.up.peak(), dry);
+        let fast = up(self.gentle.up.peak(), doubled);
+        // どの形も、入った大きさを超えず、1 も超えない。
+        let bent = (fast * self.drive).min(1.0);
+        let halved = down(self.gentle.even.peak(), self.gentle.odd.peak(), bent);
+        let wet = down(self.steep.even.peak(), self.steep.odd.peak(), halved) * self.output;
+        dry * (1.0 - self.mix) + wet * self.mix
+    }
+
+    /// 入力の小さな違いが、出力で大きくなる割合の上界。どの形も、傾きは 1 を超えない。
+    fn gain(&self, shut: bool) -> f64 {
+        if shut || self.mix <= 0.0 {
+            return 1.0;
+        }
+        let filters = (TAPS_GAIN * f64::midpoint(1.0, TAPS_GAIN)).powi(2);
+        (1.0 - self.mix) + filters * self.drive * self.output * self.mix
+    }
+
+    no_history!();
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
@@ -411,7 +461,7 @@ mod tests {
     fn device(shape: SatShape, drive_db: f64, output_db: f64, mix: f64) -> Saturator {
         let mut saturator = Saturator::new();
         saturator.bend_as(shape, 0);
-        saturator.tune(drive_db, output_db, mix);
+        saturator.turn(drive_db, output_db, mix);
         saturator
     }
 

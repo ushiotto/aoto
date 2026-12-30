@@ -528,6 +528,10 @@ pub(super) enum Voice {
     Reel(Box<Reel>),
 }
 
+/// 発音の大きさを見張る: 1 トラックに [`super::VOICES_PER_TRACK`] 個あり、鳴り始めと横取りのたびに書く。知らないうちに大きくなって、
+/// 短いノートの続く曲が 4 倍重くなったことがある (#423)。増やすなら、`scripts/bench-compare.sh` の `short_notes_crossing` で確かめる。
+const _: () = assert!(size_of::<Voice>() <= 368, "発音の置き場が大きくなりました");
+
 /// 発音が足す先: モノラルの音源の和と、ステレオの音源 (サンプラー) の和。同じ長さ。
 pub(crate) struct Bus<'a> {
     pub(crate) mono: &'a mut [f64],

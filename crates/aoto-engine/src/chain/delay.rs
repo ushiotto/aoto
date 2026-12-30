@@ -24,10 +24,13 @@
 //!
 //! 繰り返すたびにローカットを通るので、直流は溜まらない。
 
-use aoto_core::{DelaySettings, ParamId, SampleRate, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS};
+use aoto_core::{
+    DelaySettings, DeviceSettings, ParamId, SampleRate, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS,
+};
 
+use super::effect::{no_ceiling, no_key, no_reduction, Effect, Values};
 use super::history::{Entrance, Glide, History, Tanks};
-use super::{finite, peak, settled, DevicePlan, Frame};
+use super::{finite, peak, settled, Around, DevicePlan, Frame};
 
 /// `ms` ミリ秒のフレーム数 (四捨五入)。
 pub(super) fn frames_of(ms: f64, rate: f64) -> usize {
@@ -122,114 +125,8 @@ impl Delay {
         [late(-offset), late(offset)]
     }
 
-    /// `value` は、いまの値。`beat` は 1 拍のフレーム数。
-    pub(super) fn tune(
-        &mut self,
-        settings: &DelaySettings,
-        value: impl Fn(ParamId) -> f64,
-        beat: f64,
-        rate: SampleRate,
-    ) {
-        let fade = ParamId::DelayTimeMs.descriptor().smoothing;
-        let hz = f64::from(rate.hz());
-        self.taps
-            .aim(Self::times(settings, beat, hz), fade.frames(rate));
-        if self.is_at_rest() {
-            self.taps.arrive();
-        }
-        self.high = one_pole(value(ParamId::DelayHighCutHz), hz);
-        self.low = one_pole(value(ParamId::DelayLowCutHz), hz);
-        self.feedback = value(ParamId::DelayFeedback);
-        self.cross = value(ParamId::DelayMode);
-        self.mix = value(ParamId::DelayMix);
-    }
-
-    /// 履歴を捨てる (長さによらない時間で)。
-    pub(super) fn clear(&mut self) {
-        self.history.clear();
-        self.smooth = [0.0; 2];
-        self.slow = [0.0; 2];
-        self.taps.arrive();
-    }
-
-    /// `old` の続きになる。
-    pub(super) fn continue_from(&mut self, old: &Self) {
-        let Self {
-            history,
-            entrance,
-            taps,
-            smooth,
-            slow,
-            high,
-            low,
-            feedback,
-            cross,
-            mix,
-        } = self;
-        history.continue_from(&old.history);
-        *entrance = old.entrance;
-        taps.clone_from(&old.taps);
-        (*smooth, *slow) = (old.smooth, old.slow);
-        (*high, *low, *feedback) = (old.high, old.low, old.feedback);
-        (*cross, *mix) = (old.cross, old.mix);
-    }
-
-    pub(super) fn fork(&mut self) {
-        self.history.fork();
-    }
-
-    /// [`History::join`]。
-    pub(super) fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
-        self.history.join(&twin.history, wait, frames);
-    }
-
-    /// [`History::hold`]。
-    pub(super) fn hold(&mut self, frames: u32) {
-        self.history.hold(frames);
-        self.entrance.hold(frames);
-    }
-
-    pub(super) const fn entrance(&mut self) -> &mut Entrance {
-        &mut self.entrance
-    }
-
-    pub(super) fn gliding(&self) -> bool {
-        self.taps.gliding()
-    }
-
     fn filters_rest(&self) -> bool {
         peak(&self.smooth) <= 0.0 && peak(&self.slow) <= 0.0
-    }
-
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.history.is_empty() && self.filters_rest()
-    }
-
-    /// [`super::Unit::reach`]。履歴の、まだ読まれうるところをすべて数える (やまびこの間も)。
-    ///
-    /// - 帰還が 1 より小さく、曲がらない (どこも 1 を超えない) なら、`n` 回めの繰り返しは、フィルターを `n` 回通って
-    ///   `feedback^n` 倍になったもの。フィルター `n` 回の応答の絶対値の和は `n + 1` を超えない
-    ///   (`the_loop_filters_never_gain_more_than_their_bound` が測る)。
-    /// - そうでなければ、いま履歴にある音か、入力に [`LOUDEST`] を足したものまで。
-    pub(super) fn reach(&self, input: f64) -> f64 {
-        let held = self.history.peak(self.taps.longest());
-        let left = held + peak(&self.smooth) + peak(&self.slow);
-        if left <= 0.0 && input <= 0.0 {
-            return 0.0;
-        }
-        let bounded = held.max(input + LOUDEST);
-        let wet = match self.linear() {
-            Some((most, sum)) => {
-                let straight = most * left + sum * input;
-                if straight <= 1.0 {
-                    straight
-                } else {
-                    bounded
-                }
-            }
-            None => bounded,
-        };
-        (input * (1.0 - self.mix) + wet * self.mix) * ROUNDING
     }
 
     /// 曲がらないときの、持っている音と、入力の、大きくなる割合の上界: `(n + 1)·f^n` のいちばん大きいものと、和。
@@ -248,17 +145,6 @@ impl Delay {
         // 端数で 1 つ手前がいちばん大きいことがあるので、そのぶんを足しておく (隣どうしの比は 1/f まで)。
         let most = if f > 0.0 { (most / f).min(turns) } else { most };
         Some((most.max(1.0), 1.0 / (1.0 - f).powi(2)))
-    }
-
-    /// [`super::Unit::gain`]。曲がらないところにいれば [`Self::linear`]、そうでなければ、上限がないとみなす。
-    pub(super) fn gain(&self) -> f64 {
-        const SMALL: f64 = 1e-3;
-        let bends = self.reach(SMALL) > 1.0;
-        let wet = self
-            .linear()
-            .filter(|_| !bends)
-            .map_or(ENDLESS, |(_, sum)| sum);
-        ((1.0 - self.mix) + wet * self.mix) * ROUNDING
     }
 
     #[inline]
@@ -308,6 +194,156 @@ impl Delay {
             }
         }
     }
+}
+
+impl Effect for Delay {
+    const BLENDS_ITSELF: bool = false;
+
+    fn fresh(tanks: &mut Tanks, plan: &DevicePlan, rate: SampleRate) -> Self {
+        Self::new(tanks, plan, rate)
+    }
+
+    fn shut(&mut self) {
+        self.clear();
+    }
+
+    fn shape(&mut self, _around: Around<'_>, _plan: &DevicePlan, _gate: f64, buf: &mut [Frame]) {
+        self.run(buf);
+    }
+
+    fn restart_clock(&mut self) {}
+
+    fn rest(&mut self, frames: usize, shut: bool) {
+        if !shut {
+            self.entrance.rest(frames);
+        }
+    }
+
+    fn follow_silence(&mut self) {
+        self.entrance.open();
+    }
+
+    fn miss(&mut self) {
+        self.entrance.close_for(0);
+    }
+
+    fn miss_for(&mut self, frames: u32) {
+        self.entrance.close_for(frames);
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        let Self {
+            history,
+            entrance,
+            taps,
+            smooth,
+            slow,
+            high,
+            low,
+            feedback,
+            cross,
+            mix,
+        } = self;
+        history.continue_from(&old.history);
+        *entrance = old.entrance;
+        taps.clone_from(&old.taps);
+        (*smooth, *slow) = (old.smooth, old.slow);
+        (*high, *low, *feedback) = (old.high, old.low, old.feedback);
+        (*cross, *mix) = (old.cross, old.mix);
+    }
+
+    /// 履歴を捨てる (長さによらない時間で)。
+    fn clear(&mut self) {
+        self.history.clear();
+        self.smooth = [0.0; 2];
+        self.slow = [0.0; 2];
+        self.taps.arrive();
+    }
+
+    /// `value` は、いまの値。`beat` は 1 拍のフレーム数。
+    fn tune(&mut self, plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        let value = |param| values.get(param);
+        let DeviceSettings::Delay(settings) = &plan.settings else {
+            return;
+        };
+        let fade = ParamId::DelayTimeMs.descriptor().smoothing;
+        let hz = f64::from(rate.hz());
+        self.taps
+            .aim(Self::times(settings, plan.beat, hz), fade.frames(rate));
+        if self.is_at_rest() {
+            self.taps.arrive();
+        }
+        self.high = one_pole(value(ParamId::DelayHighCutHz), hz);
+        self.low = one_pole(value(ParamId::DelayLowCutHz), hz);
+        self.feedback = value(ParamId::DelayFeedback);
+        self.cross = value(ParamId::DelayMode);
+        self.mix = value(ParamId::DelayMix);
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.history.is_empty() && self.filters_rest()
+    }
+
+    /// 履歴の、まだ読まれうるところをすべて数える (やまびこの間も)。
+    ///
+    /// - 帰還が 1 より小さく、曲がらない (どこも 1 を超えない) なら、`n` 回めの繰り返しは、フィルターを `n` 回通って
+    ///   `feedback^n` 倍になったもの。フィルター `n` 回の応答の絶対値の和は `n + 1` を超えない
+    ///   (`the_loop_filters_never_gain_more_than_their_bound` が測る)。
+    /// - そうでなければ、いま履歴にある音か、入力に [`LOUDEST`] を足したものまで。
+    fn reach(&self, _shut: bool, input: f64) -> f64 {
+        let held = self.history.peak(self.taps.longest());
+        let left = held + peak(&self.smooth) + peak(&self.slow);
+        if left <= 0.0 && input <= 0.0 {
+            return 0.0;
+        }
+        let bounded = held.max(input + LOUDEST);
+        let wet = match self.linear() {
+            Some((most, sum)) => {
+                let straight = most * left + sum * input;
+                if straight <= 1.0 {
+                    straight
+                } else {
+                    bounded
+                }
+            }
+            None => bounded,
+        };
+        (input * (1.0 - self.mix) + wet * self.mix) * ROUNDING
+    }
+
+    /// 曲がらないところにいれば [`Self::linear`]、そうでなければ、上限がないとみなす。
+    fn gain(&self, _shut: bool) -> f64 {
+        const SMALL: f64 = 1e-3;
+        let bends = self.reach(false, SMALL) > 1.0;
+        let wet = self
+            .linear()
+            .filter(|_| !bends)
+            .map_or(ENDLESS, |(_, sum)| sum);
+        ((1.0 - self.mix) + wet * self.mix) * ROUNDING
+    }
+
+    fn gliding(&self) -> bool {
+        self.taps.gliding()
+    }
+
+    fn fork(&mut self) {
+        self.history.fork();
+    }
+
+    /// [`History::join`]。
+    fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
+        self.history.join(&twin.history, wait, frames);
+    }
+
+    /// [`History::hold`]。
+    fn hold(&mut self, frames: u32) {
+        self.history.hold(frames);
+        self.entrance.hold(frames);
+    }
+
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
 }
 
 #[cfg(test)]

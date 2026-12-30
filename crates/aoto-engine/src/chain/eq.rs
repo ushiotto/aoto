@@ -29,9 +29,10 @@
 //! 切のバンドと 0 dB のバンドは、計算もせず、音を 1 ビットも変えずに通す。入・切は、値の表が決める時間をかけて、
 //! 通した音と通す前の音をつなぐ。
 
-use aoto_core::{BandSwitch, EqSettings};
+use aoto_core::{BandSwitch, EqSettings, SampleRate};
 
-use super::{settled, Frame, Smoothed};
+use super::effect::{no_ceiling, no_clock, no_history, no_key, no_reduction, Effect, Values};
+use super::{settled, Around, DevicePlan, Frame, Smoothed, Tanks};
 
 /// 中心周波数の上限 (サンプルレートとの比)。
 const MAX_RATIO: f64 = 0.49;
@@ -382,7 +383,7 @@ impl Eq {
     }
 
     /// いまの値 ([`EqSettings`] の項目の順) から係数を作る。値の変わらないバンドは作り直さない。
-    pub(super) fn tune(&mut self, values: &[Smoothed], rate: f64) {
+    pub(super) fn turn(&mut self, values: &[Smoothed], rate: f64) {
         let mut first = 0;
         for band in &mut self.bands {
             let now = |index| values.get(index).map_or(0.0, Smoothed::current);
@@ -399,7 +400,7 @@ impl Eq {
     }
 
     /// 値を動かしながら、`buf` を通す。`moved` の立っているビットが、値の変わったフレーム。`now(値の番号, フレーム)` が、そのときの値
-    /// (番号は [`Self::tune`] と同じ並び)。フレームごとに [`Self::tune`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。
+    /// (番号は [`Self::turn`] と同じ並び)。フレームごとに [`Self::turn`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。
     ///
     /// 通す順も、フレームごと。バンド 1 つの中では、どのフレームも 1 つ前を待つ。バンドを隣り合わせに並べると、待つあいだに、
     /// ほかのバンドの違うフレームを計算できる (バンドごとに終わりまで通すと、EQ だけで 1 割近く重かった)。
@@ -424,13 +425,41 @@ impl Eq {
             }
         }
     }
+}
 
-    pub(super) fn clear(&mut self) {
+impl Effect for Eq {
+    const BLENDS_ITSELF: bool = false;
+
+    fn fresh(_tanks: &mut Tanks, _plan: &DevicePlan, _rate: SampleRate) -> Self {
+        Self::new()
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        self.clone_from(old);
+    }
+
+    fn shut(&mut self) {
+        self.clear();
+    }
+
+    fn tune(&mut self, _plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        self.turn(values.all(), rate.hz().into());
+    }
+
+    fn shape(&mut self, _around: Around<'_>, _plan: &DevicePlan, _gate: f64, buf: &mut [Frame]) {
+        self.run(buf);
+    }
+
+    fn gliding(&self) -> bool {
+        false
+    }
+
+    fn clear(&mut self) {
         self.bands.iter_mut().for_each(Band::clear);
     }
 
-    /// これから先に出うる、いちばん大きな音 ([`super::Unit::reach`])。バンドを順にたどる。
-    pub(super) fn reach(&self, input: f64) -> f64 {
+    /// これから先に出うる、いちばん大きな音。バンドを順にたどる。
+    fn reach(&self, _shut: bool, input: f64) -> f64 {
         self.bands.iter().fold(input, |input, band| {
             if band.is_flat() {
                 return input;
@@ -440,8 +469,8 @@ impl Eq {
         })
     }
 
-    /// 入力の小さな違いが、出力で大きくなる割合の上界 ([`super::Unit::gain`])。
-    pub(super) fn gain(&self) -> f64 {
+    /// 入力の小さな違いが、出力で大きくなる割合の上界。
+    fn gain(&self, _shut: bool) -> f64 {
         let bands = self.bands.iter().filter(|band| !band.is_flat());
         let gains = bands.map(
             |Band {
@@ -452,12 +481,18 @@ impl Eq {
     }
 
     /// 余韻がないか。
-    pub(super) fn is_at_rest(&self) -> bool {
+    fn is_at_rest(&self) -> bool {
         let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
         self.bands
             .iter()
             .all(|band| zero(&band.ic1) && zero(&band.ic2) && zero(&band.last))
     }
+
+    no_clock!();
+    no_history!();
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
 }
 
 /// `settings` の EQ が、`hz` の正弦波を何 dB 変えるか (値が動き終わったあと)。`rate` はサンプルレート (Hz)。
@@ -538,7 +573,7 @@ mod tests {
             })
             .collect();
         let mut eq = Eq::new();
-        eq.tune(&values, f64::from(rate));
+        eq.turn(&values, f64::from(rate));
         eq
     }
 
@@ -1018,7 +1053,7 @@ mod tests {
             let sound = |at: i32| [(f64::from(at) * 0.07).sin(); 2];
             let mut buf: Vec<Frame> = (0..frames).map(sound).collect();
             let mut one = buf.clone();
-            eq.tune(&values, rate);
+            eq.turn(&values, rate);
             if !buf.is_empty() {
                 eq.run(&mut buf);
             }
@@ -1123,8 +1158,8 @@ mod tests {
                     let state = |band: &Band| bits(&[band.ic1, band.ic2, band.last]);
                     prop_assert_eq!(state(band), state(own), "{:?} after {}", band.shape, at + len);
                 }
-                prop_assert_eq!(swept.reach(1.0).to_bits(), plain.reach(1.0).to_bits());
-                prop_assert_eq!(swept.gain().to_bits(), plain.gain().to_bits());
+                prop_assert_eq!(swept.reach(false, 1.0).to_bits(), plain.reach(false, 1.0).to_bits());
+                prop_assert_eq!(swept.gain(false).to_bits(), plain.gain(false).to_bits());
                 at += len;
                 if !turns {
                     continue;
@@ -1142,7 +1177,7 @@ mod tests {
                     for (value, now) in values.iter_mut().zip(&turned) {
                         value.show(*now);
                     }
-                    swept.tune(&values, rate);
+                    swept.turn(&values, rate);
                     plainly(&mut plain, &turned, rate, &mut []);
                     before = None;
                 }
