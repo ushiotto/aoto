@@ -18,6 +18,15 @@ export function midiSurveys(state: Script): Survey[] {
       await pressAll(page, presses);
       await page.locator(ready).first().waitFor();
     };
+  /** Bass のクリップを開いて、音を書き出すダイアログを出す。 */
+  const writing = async (page: Page) => {
+    await open(page, state, { lenient: true, dialogs: "midi_written" });
+    await page.locator("main.session").focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+    await pressAll(page, ["音を書き出す"]);
+  };
   const FILE = "MIDI ファイル…";
   const CHOOSE = "[data-operation=midi_file_open]";
   const DONE = ".export-news button";
@@ -30,5 +39,6 @@ export function midiSurveys(state: Script): Survey[] {
       1,
     ),
     controlSurvey("midi-placed", chosen(DONE, FILE, "置く"), DONE, 1),
+    controlSurvey("midi-written", writing, "[data-operation=midi_export_clip]", 1),
   ];
 }

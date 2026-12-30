@@ -1078,6 +1078,7 @@
 | Workspace › Overlays › Lists › MidiDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog | button | `置く` | クリック | `midi_import` |
 | Workspace › Footer › MadeBars › MidiBar › JobNews | button | `MIDI ファイルの結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportMidi | button | `開いているクリップのノート…` | クリック | `midi_export` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
