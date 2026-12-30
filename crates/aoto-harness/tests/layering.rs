@@ -57,9 +57,11 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     (
         "aoto-ipc",
+        // rustix: この利用者の番号 (ほかの利用者のソケットに、版を名乗らない)。
         &[
             "aoto-core",
             "proptest",
+            "rustix",
             "serde",
             "serde_json",
             "thiserror",

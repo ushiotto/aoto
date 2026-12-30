@@ -39,76 +39,9 @@ pub const ANOTHER_DOCUMENT: DocumentId = DocumentId {
 #[must_use]
 pub fn aim(request: &Request, current: DocumentId) -> Request {
     let mut request = request.clone();
-    match &mut request {
-        Request::Show
-        | Request::JobStatus { .. }
-        | Request::JobCancel { .. }
-        | Request::AssetVerify
-        | Request::AssetUnused
-        | Request::SampleOutline { .. }
-        | Request::ClipDetail { .. }
-        | Request::LineDetail { .. }
-        | Request::AudioStatus
-        | Request::AudioDevices
-        | Request::Meters
-        | Request::AudioSet { .. }
-        | Request::AudioRestart { .. }
-        | Request::MidiStatus
-        | Request::MidiSet { .. }
-        | Request::MidiSend { .. }
-        | Request::TakeStatus { .. }
-        | Request::TakeList
-        | Request::MidiRead { .. }
-        | Request::MidiExport { .. }
-        | Request::PresetList
-        | Request::SoundFolders
-        | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. }
-        | Request::Export { .. }
-        | Request::SoundPlay { .. }
-        | Request::SoundStop
-        | Request::MeterReset
-        | Request::SoundPlaySet { .. } => {}
-        Request::Dispatch { expected, .. }
-        | Request::Batch { expected, .. }
-        | Request::Touch { expected, .. }
-        | Request::New { expected }
-        | Request::Open { expected, .. }
-        | Request::Save { expected, .. }
-        | Request::Recover { expected, .. }
-        | Request::RecoveryDiscard { expected, .. }
-        | Request::AssetImport { expected, .. }
-        | Request::Bounce { expected, .. }
-        | Request::ClipSlice { expected, .. }
-        | Request::AssetsImport { expected, .. }
-        | Request::MidiImport { expected, .. }
-        | Request::AssetLocate { expected, .. }
-        | Request::AssetCollect { expected, .. }
-        | Request::AssetRestore { expected, .. }
-        | Request::AssetPurge { expected }
-        | Request::MidiLearn { expected, .. }
-        | Request::PadPlay { expected, .. }
-        | Request::ClipHear { expected, .. }
-        | Request::MonitorListen { expected, .. }
-        | Request::RecordStart { expected, .. }
-        | Request::RecordStop { expected, .. }
-        | Request::SongRecordStart { expected }
-        | Request::SongRecordStop { expected, .. }
-        | Request::SongRecordCancel { expected, .. }
-        | Request::TakeRecover { expected, .. }
-        | Request::TakeDiscard { expected, .. }
-        | Request::PresetSave { expected, .. }
-        | Request::PresetLoad { expected, .. }
-        | Request::PresetRename { expected, .. }
-        | Request::PresetDelete { expected, .. }
-        | Request::LibrarySet { expected, .. }
-        | Request::SoundFolderAdd { expected, .. }
-        | Request::SoundFolderRemove { expected, .. }
-        | Request::SoundScan { expected, .. }
-        | Request::Quit { expected, .. } => {
-            if expected.document == Some(CURRENT_DOCUMENT) {
-                expected.document = Some(current);
-            }
+    if let Some(expected) = request.expected_mut() {
+        if expected.document == Some(CURRENT_DOCUMENT) {
+            expected.document = Some(current);
         }
     }
     request

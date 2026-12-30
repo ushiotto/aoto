@@ -1012,10 +1012,12 @@ enum CliError {
     BatchCommands(serde_json::Error),
     #[error("cannot read the batch from standard input: {0}")]
     BatchInput(std::io::Error),
-    #[error("cannot reach the running aoto app at {}: {source}{}", path.display(), version_hint(source))]
+    #[error("cannot reach the running aoto app at {}: {source}{}", path.display(), version_hint(source, elsewhere))]
     AppUnreachable {
         path: PathBuf,
         source: aoto_ipc::SendError,
+        /// 同じフォルダで動いていた、別の版のアプリ。
+        elsewhere: Vec<aoto_ipc::Elsewhere>,
     },
     /// 起動中のアプリがリクエストを通さなかった。
     #[error(transparent)]
@@ -1023,13 +1025,23 @@ enum CliError {
 }
 
 /// アプリに届かなかった・応答が読めなかったときに、版の違いを疑ってもらう。
-fn version_hint(source: &aoto_ipc::SendError) -> String {
+fn version_hint(source: &aoto_ipc::SendError, elsewhere: &[aoto_ipc::Elsewhere]) -> String {
     use aoto_ipc::SendError;
     match source {
+        SendError::Connect(_) if !elsewhere.is_empty() => {
+            let each = elsewhere
+                .iter()
+                .map(|own| format!("at {}, {}", own.path.display(), own.refusal));
+            let each: Vec<String> = each.collect();
+            format!(
+                ". Another version of the app is running: {}",
+                each.join("; and ")
+            )
+        }
         SendError::Connect(_) => format!(
             ". Is the app running? A different version of the app may be running: \
              this aoto speaks IPC protocol {} and only finds an app that speaks the same one",
-            aoto_ipc::PROTOCOL_VERSION
+            aoto_ipc::protocol_name(aoto_ipc::PROTOCOL_VERSION)
         ),
         SendError::BadResponse(_) => {
             ". A different version of the app may be running. \
@@ -1359,20 +1371,6 @@ fn slice_by(grid: Option<f64>, at: &[u64]) -> SliceBy {
 }
 
 impl FileAction {
-    /// 前提の付けようがない: 読むだけか、文書によらない。
-    fn reads(&self) -> bool {
-        matches!(
-            self,
-            Self::AssetVerify
-                | Self::AssetUnused
-                | Self::SampleOutline { .. }
-                | Self::ClipDetail { .. }
-                | Self::LineDetail { .. }
-                | Self::JobStatus { .. }
-                | Self::JobCancel { .. }
-        )
-    }
-
     fn request(&self, expected: Expected) -> Request {
         match self {
             Self::AssetImport {
@@ -1503,25 +1501,6 @@ impl FileAction {
 }
 
 impl AudioAction {
-    /// 前提の付けようがない: 読むだけか、文書によらない。
-    fn reads(&self) -> bool {
-        matches!(
-            self,
-            Self::AudioStatus
-                | Self::AudioDevices
-                | Self::Meters
-                | Self::MeterReset
-                | Self::AudioSet { .. }
-                | Self::AudioRestart
-                | Self::MidiStatus
-                | Self::MidiSet { .. }
-                | Self::MidiSend { .. }
-                | Self::Take(TakeAction::TakeStatus { .. } | TakeAction::TakeList)
-                | Self::Preset(PresetAction::PresetList)
-                | Self::Sound(SoundAction::Folders | SoundAction::Search { .. })
-        )
-    }
-
     fn request(&self, expected: Expected) -> Result<Request, CliError> {
         Ok(match self {
             Self::AudioStatus => Request::AudioStatus,
@@ -1611,18 +1590,6 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         document: cli.expected_document,
         revision: cli.expected_revision,
     };
-    let reads = match &cli.action {
-        Action::Show
-        | Action::Render { .. }
-        | Action::MidiRead { .. }
-        | Action::MidiExport { .. } => true,
-        Action::File(action) => action.reads(),
-        Action::Audio(action) => action.reads(),
-        _ => false,
-    };
-    if expected != Expected::NOTHING && reads {
-        return Err(CliError::NothingToExpect);
-    }
     let edits = matches!(
         cli.action,
         Action::Command(_) | Action::Batch { .. } | Action::Touch { .. }
@@ -1631,7 +1598,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         return Err(CliError::NothingToGesture);
     }
     let gesture = cli.gesture.clone();
-    Ok(match &cli.action {
+    let request = match &cli.action {
         Action::Command(command) => Request::Dispatch {
             command: command.clone(),
             expected,
@@ -1779,7 +1746,11 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         }
         Action::File(action) => action.request(expected),
         Action::Audio(action) => action.request(expected)?,
-    })
+    };
+    if expected != Expected::NOTHING && request.expected().is_none() {
+        return Err(CliError::NothingToExpect);
+    }
+    Ok(request)
 }
 
 /// 秒。`nan` と `inf` は、起動中のアプリへ送ると「条件なし」になってしまう (JSON に書けない) ので、ここで断る。
@@ -2012,6 +1983,10 @@ fn run_live(
         Ok(Response::Ok(answer)) => Ok(*answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
+            elsewhere: match source {
+                aoto_ipc::SendError::Connect(_) => aoto_ipc::elsewhere(socket),
+                _ => Vec::new(),
+            },
             path: socket.to_owned(),
             source,
         }),
@@ -2465,6 +2440,9 @@ mod tests {
             ("render a.wav --song", true),
             ("midi-export a.mid --song", true),
             ("show", true),
+            ("sound-play a.wav", true),
+            ("sound-stop", true),
+            ("audio-restart", true),
             ("midi-import a.mid 1 1 --from 1", false),
         ] {
             let words = ["aoto", "--expected-revision", "5"].into_iter();
@@ -3204,6 +3182,7 @@ mod tests {
                 let source = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
                 CliError::AppUnreachable {
                     path: PathBuf::from("/gone"),
+                    elsewhere: Vec::new(),
                     source: source.into(),
                 }
             })
@@ -3885,7 +3864,10 @@ mod tests {
             .to_string();
         for part in [
             "A different version of the app may be running",
-            &format!("IPC protocol {}", aoto_ipc::PROTOCOL_VERSION),
+            &format!(
+                "IPC protocol {}",
+                aoto_ipc::protocol_name(aoto_ipc::PROTOCOL_VERSION)
+            ),
             &*socket.to_string_lossy(),
         ] {
             assert!(error.contains(part), "{error:?} lacks {part:?}");

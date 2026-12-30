@@ -384,7 +384,7 @@ impl Witness {
             }
             Move::Stall(stalled) => self.stalled = stalled,
             Move::Restart => {
-                studio.run(&Request::AudioRestart { expected: ANY });
+                studio.run(&Request::audio_restart());
                 self.tick();
             }
             Move::OtherDocument => {
