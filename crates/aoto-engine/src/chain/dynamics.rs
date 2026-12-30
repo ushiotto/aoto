@@ -42,9 +42,9 @@ use aoto_core::{
 };
 
 use super::delay::ROUNDING;
-use super::effect::{no_ceiling, no_history, no_key, Effect, Values};
+use super::effect::{no_ceiling, no_history, no_key, no_sweep, Effect, Values};
 use super::svf::Svf;
-use super::{db_to_gain, finite, peak, Around, DevicePlan, Frame, Smoothed, Tanks};
+use super::{db_to_gain, finite, peak, Acts, Around, DevicePlan, Frame, Smoothed, Tanks};
 use crate::route::{Line, Tap, SWITCH};
 
 /// コンプレッサーとリミッターが、音をいつも遅らせる長さ (ms)。
@@ -229,12 +229,6 @@ impl Compressor {
     fn settle_path(&mut self) {
         self.ear.settle();
         self.turn.arrive();
-    }
-
-    /// 出す音を、最後の `heard` フレームの中からだけ読むか。
-    #[cfg(debug_assertions)]
-    pub(super) fn reads_within(&self, heard: u32) -> bool {
-        self.tap.reads_within(heard)
     }
 
     fn shown_each(&self) -> u32 {
@@ -518,8 +512,37 @@ impl Effect for Compressor {
         self.ear.settle();
     }
 
+    fn latency(_settings: &DeviceSettings, rate: SampleRate) -> u32 {
+        lookahead_frames(rate)
+    }
+
+    fn acts(param: ParamId) -> Option<Acts> {
+        match param {
+            ParamId::CompMakeupDb | ParamId::CompMix => Some(Acts::Outside),
+            ParamId::CompThresholdDb
+            | ParamId::CompRatio
+            | ParamId::CompKneeDb
+            | ParamId::CompAttackMs
+            | ParamId::CompReleaseMs
+            | ParamId::CompLookaheadMs
+            | ParamId::CompDetector
+            | ParamId::CompLink
+            | ParamId::CompKeyLowCut
+            | ParamId::CompKeyLowCutHz
+            | ParamId::CompKeyHighCut
+            | ParamId::CompKeyHighCutHz => Some(Acts::Inside),
+            _ => None,
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn reads_within(&self, _delay: u32, heard: u32) -> bool {
+        self.tap.reads_within(heard)
+    }
+
     no_history!();
     no_ceiling!();
+    no_sweep!();
 }
 
 /// `from` と `to` を、`share` で混ぜる。
@@ -886,8 +909,24 @@ impl Effect for Limiter {
         self.is_at_rest() && (shut || (self.window.is_open() && self.released >= 1.0))
     }
 
+    const HOLDS_CEILING: bool = true;
+
+    fn latency(_settings: &DeviceSettings, rate: SampleRate) -> u32 {
+        lookahead_frames(rate)
+    }
+
+    fn acts(param: ParamId) -> Option<Acts> {
+        match param {
+            ParamId::LimInputDb | ParamId::LimCeilingDb | ParamId::LimReleaseMs => {
+                Some(Acts::Outside)
+            }
+            _ => None,
+        }
+    }
+
     no_history!();
     no_key!();
+    no_sweep!();
 }
 
 #[cfg(test)]
@@ -898,7 +937,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::tests::{id, Rig};
-    use super::super::{drive::fold, gain::Gain, Unit};
+    use super::super::{drive::fold, gain::Gain};
     use super::*;
 
     const RATES: [u32; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
@@ -1871,6 +1910,6 @@ mod tests {
     /// 置き場の種類を取り違えない (コンパイルのためだけでなく、`is_still` がどの種類にも答えること)。
     #[test]
     fn a_device_without_dynamics_shows_no_reduction() {
-        assert_eq!(Unit::Gain(Gain::new()).reduction(), None);
+        assert_eq!(Gain::new().reduction(), None);
     }
 }

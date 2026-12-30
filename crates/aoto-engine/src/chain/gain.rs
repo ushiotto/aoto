@@ -2,7 +2,9 @@
 
 use aoto_core::{ParamId, SampleRate};
 
-use super::effect::{no_ceiling, no_clock, no_history, no_key, no_reduction, Effect, Values};
+use super::effect::{
+    no_ceiling, no_clock, no_history, no_key, no_latency, no_reduction, no_sweep, Effect, Values,
+};
 use super::{db_to_gain, Around, DevicePlan, Frame, Tanks};
 
 #[derive(Debug, Clone, Copy)]
@@ -64,4 +66,6 @@ impl Effect for Gain {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }

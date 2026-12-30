@@ -28,7 +28,7 @@
 use aoto_core::{DeviceSettings, ParamId, ReverbSettings, SampleRate, MAX_PRE_DELAY_MS};
 
 use super::delay::{frames_of, one_pole, ROUNDING};
-use super::effect::{no_ceiling, no_key, no_reduction, Effect, Values};
+use super::effect::{no_ceiling, no_key, no_latency, no_reduction, no_sweep, Effect, Values};
 use super::history::{Entrance, Glide, History, Tanks};
 use super::{finite, peak, settled, Around, DevicePlan, Frame};
 
@@ -595,6 +595,8 @@ impl Effect for Reverb {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }
 
 #[cfg(test)]

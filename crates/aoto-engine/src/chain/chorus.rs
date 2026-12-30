@@ -61,7 +61,7 @@ use std::f64::consts::FRAC_PI_2;
 use aoto_core::{ParamId, SampleRate, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES};
 
 use super::delay::{frames_of, one_pole, ROUNDING};
-use super::effect::{no_ceiling, no_key, no_reduction, Effect, Values};
+use super::effect::{no_ceiling, no_key, no_latency, no_reduction, no_sweep, Effect, Values};
 use super::history::{History, Tanks};
 use super::{finite, peak, settled, Around, DevicePlan, Frame};
 use crate::route::SWITCH;
@@ -442,6 +442,8 @@ impl Effect for Chorus {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }
 
 #[cfg(test)]
@@ -451,7 +453,7 @@ mod tests {
     use super::super::effect::Effect;
     use super::super::history::Tanks;
     use super::super::tests::{both, id, noise, Rig};
-    use super::super::{peak, DevicePlan, Frame, Unit};
+    use super::super::{peak, DevicePlan, Frame};
 
     const RATE: u32 = 48_000;
     /// 揺れの中心 (フレーム)。
@@ -948,10 +950,7 @@ mod tests {
     }
 
     fn unit(rig: &mut Rig) -> &mut super::Chorus {
-        match &mut rig.chain.slots[0].unit {
-            Unit::Chorus(chorus) => chorus,
-            other => panic!("{other:?}"),
-        }
+        rig.chain.slots[0].unit.chorus().expect("a chorus")
     }
 
     /// 余韻が残っているうちに鳴らし直すと、揺れは頭から始まり、残っている音は飛ばない。

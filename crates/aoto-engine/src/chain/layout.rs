@@ -531,7 +531,7 @@ mod tests {
     }
 
     pub(super) fn late(kind: DeviceKind) -> u32 {
-        latency(kind, SampleRate::clamped(RATE)).get()
+        latency(&DeviceSettings::default_of(kind), SampleRate::clamped(RATE)).get()
     }
 
     /// `at` から始まる、`(デバイスの数, 音量)` の道。

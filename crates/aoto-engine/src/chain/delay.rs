@@ -28,7 +28,7 @@ use aoto_core::{
     DelaySettings, DeviceSettings, ParamId, SampleRate, MAX_DELAY_MS, MAX_DELAY_OFFSET_MS,
 };
 
-use super::effect::{no_ceiling, no_key, no_reduction, Effect, Values};
+use super::effect::{no_ceiling, no_key, no_latency, no_reduction, no_sweep, Effect, Values};
 use super::history::{Entrance, Glide, History, Tanks};
 use super::{finite, peak, settled, Around, DevicePlan, Frame};
 
@@ -344,6 +344,8 @@ impl Effect for Delay {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }
 
 #[cfg(test)]

@@ -3,9 +3,9 @@
 //! **既定の実装は置かない。** 要らないものも、要らないと書く (`no_history!()` など)。だから、エフェクトを足した人が忘れたことは、
 //! コンパイラが名前で言う。足し方: ファイルを 1 つ作り、[`Effect`] を満たし、`unit.rs` の表に名前を足す。
 
-use aoto_core::{ParamId, SampleRate};
+use aoto_core::{DeviceSettings, ParamId, SampleRate};
 
-use super::{Around, DevicePlan, Frame, Smoothed, Tanks};
+use super::{Acts, Around, DevicePlan, Frame, Smoothed, Tanks};
 
 /// いまの値 ([`aoto_core::DeviceKind::params`] の順)。
 #[derive(Debug, Clone, Copy)]
@@ -79,6 +79,14 @@ pub(super) trait Effect: Sized {
     /// 履歴の読みどころか、遅らせる長さを、つないでいる途中か。
     fn gliding(&self) -> bool;
 
+    // ---- 遅れ。なければ `no_latency!()`
+
+    /// 出力が、入力より遅れるフレーム数 ([`super::latency`])。バイパスにはよらない: バイパスしていても、同じだけ遅らせて出す。
+    fn latency(settings: &DeviceSettings, rate: SampleRate) -> u32;
+
+    /// `param` が効くところ。このデバイスのパラメータでなければ `None`。
+    fn acts(param: ParamId) -> Option<Acts>;
+
     // ---- 時計。なければ `no_clock!()`
 
     /// 余韻だけになっていたチェーンに、また音が入る。まだ休んでいないデバイスの時計も、頭から始める: 鳴らし直した音の刻みが、
@@ -119,7 +127,26 @@ pub(super) trait Effect: Sized {
     /// 0 しか出さないあいだも戻っていく、下げる量が分からない。
     fn is_still(&self, shut: bool) -> bool;
 
+    // ---- 値を動かしながら通す近道。なければ `no_sweep!()`
+
+    /// [`Self::sweep`] で通せるか。
+    const SWEEPS: bool;
+
+    /// 値を動かしながら、`buf` を通す。`moved` の立っているビットが、値の変わったフレーム。`now(値の番号, フレーム)` が、そのときの値
+    /// (番号は [`Values::all`] と同じ並び)。フレームごとに [`Self::tune`] と [`Self::shape`] を呼ぶのと、1 ビットも違わない。
+    /// 効ききっている (門が 1 の) ときだけ呼ぶ。
+    fn sweep(
+        &mut self,
+        buf: &mut [Frame],
+        moved: u32,
+        now: impl Fn(usize, usize) -> f64,
+        rate: SampleRate,
+    );
+
     // ---- 天井。なければ `no_ceiling!()`
+
+    /// 出す音を、天井の下に収めるか。チェーンの末尾にいれば、並べ替えの途中の、つないだ音も収める ([`super::ceiling`])。
+    const HOLDS_CEILING: bool;
 
     /// このデバイスを通さない音 `buf` に、天井を割合 `share` だけ効かせる。
     fn restrain(&self, share: f64, buf: &mut [Frame]);
@@ -132,6 +159,22 @@ pub(super) trait Effect: Sized {
 
     /// 遅らせる長さを、向かう途中なしで、計画のものにする。
     fn settle_delay(&mut self);
+
+    /// 出す音を、最後の `heard` フレームの中からだけ読むか。`delay` は、計画での遅れ。
+    #[cfg(debug_assertions)]
+    fn reads_within(&self, delay: u32, heard: u32) -> bool;
+}
+
+/// 遅れない: どの値も、音が通るその場で効く。
+macro_rules! no_latency {
+    () => {
+        fn latency(_settings: &aoto_core::DeviceSettings, _rate: aoto_core::SampleRate) -> u32 {
+            0
+        }
+        fn acts(_param: aoto_core::ParamId) -> Option<$crate::chain::Acts> {
+            Some($crate::chain::Acts::Inside)
+        }
+    };
 }
 
 /// 時計を持たない: 無音を通しても、何も進まない。
@@ -166,9 +209,25 @@ macro_rules! no_reduction {
     };
 }
 
+/// 近道を持たない: 値の動いたフレームごとに、計算を作り直して通す。
+macro_rules! no_sweep {
+    () => {
+        const SWEEPS: bool = false;
+        fn sweep(
+            &mut self,
+            _buf: &mut [$crate::chain::Frame],
+            _moved: u32,
+            _now: impl Fn(usize, usize) -> f64,
+            _rate: aoto_core::SampleRate,
+        ) {
+        }
+    };
+}
+
 /// 天井を持たない: 通さない音には、何もしない。
 macro_rules! no_ceiling {
     () => {
+        const HOLDS_CEILING: bool = false;
         fn restrain(&self, _share: f64, _buf: &mut [$crate::chain::Frame]) {}
     };
 }
@@ -178,7 +237,11 @@ macro_rules! no_key {
     () => {
         fn grow(&mut self, _fresh: &mut Self) {}
         fn settle_delay(&mut self) {}
+        #[cfg(debug_assertions)]
+        fn reads_within(&self, delay: u32, heard: u32) -> bool {
+            delay <= heard
+        }
     };
 }
 
-pub(super) use {no_ceiling, no_clock, no_history, no_key, no_reduction};
+pub(super) use {no_ceiling, no_clock, no_history, no_key, no_latency, no_reduction, no_sweep};

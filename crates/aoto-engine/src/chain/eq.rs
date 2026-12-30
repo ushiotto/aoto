@@ -31,7 +31,9 @@
 
 use aoto_core::{BandSwitch, EqSettings, SampleRate};
 
-use super::effect::{no_ceiling, no_clock, no_history, no_key, no_reduction, Effect, Values};
+use super::effect::{
+    no_ceiling, no_clock, no_history, no_key, no_latency, no_reduction, Effect, Values,
+};
 use super::{settled, Around, DevicePlan, Frame, Smoothed, Tanks};
 
 /// 中心周波数の上限 (サンプルレートとの比)。
@@ -398,33 +400,6 @@ impl Eq {
             band.run(buf);
         }
     }
-
-    /// 値を動かしながら、`buf` を通す。`moved` の立っているビットが、値の変わったフレーム。`now(値の番号, フレーム)` が、そのときの値
-    /// (番号は [`Self::turn`] と同じ並び)。フレームごとに [`Self::turn`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。
-    ///
-    /// 通す順も、フレームごと。バンド 1 つの中では、どのフレームも 1 つ前を待つ。バンドを隣り合わせに並べると、待つあいだに、
-    /// ほかのバンドの違うフレームを計算できる (バンドごとに終わりまで通すと、EQ だけで 1 割近く重かった)。
-    pub(super) fn sweep(
-        &mut self,
-        buf: &mut [Frame],
-        moved: u32,
-        now: impl Fn(usize, usize) -> f64,
-        rate: f64,
-    ) {
-        let last = buf.len().wrapping_sub(1);
-        for (index, frame) in buf.iter_mut().enumerate() {
-            let turned = moved >> index & 1 == 1;
-            let shown = index == last || moved >> index >> 1 & 1 == 1;
-            let mut first = 0;
-            for band in &mut self.bands {
-                if turned {
-                    band.tune(band.shape.knobs(first, |value| now(value, index)), rate);
-                }
-                band.pass(frame, shown);
-                first += band.shape.count();
-            }
-        }
-    }
 }
 
 impl Effect for Eq {
@@ -488,11 +463,39 @@ impl Effect for Eq {
             .all(|band| zero(&band.ic1) && zero(&band.ic2) && zero(&band.last))
     }
 
+    const SWEEPS: bool = true;
+
+    /// 通す順も、フレームごと。バンド 1 つの中では、どのフレームも 1 つ前を待つ。バンドを隣り合わせに並べると、待つあいだに、
+    /// ほかのバンドの違うフレームを計算できる (バンドごとに終わりまで通すと、EQ だけで 1 割近く重かった)。
+    fn sweep(
+        &mut self,
+        buf: &mut [Frame],
+        moved: u32,
+        now: impl Fn(usize, usize) -> f64,
+        rate: SampleRate,
+    ) {
+        let rate = rate.hz().into();
+        let last = buf.len().wrapping_sub(1);
+        for (index, frame) in buf.iter_mut().enumerate() {
+            let turned = moved >> index & 1 == 1;
+            let shown = index == last || moved >> index >> 1 & 1 == 1;
+            let mut first = 0;
+            for band in &mut self.bands {
+                if turned {
+                    band.tune(band.shape.knobs(first, |value| now(value, index)), rate);
+                }
+                band.pass(frame, shown);
+                first += band.shape.count();
+            }
+        }
+    }
+
     no_clock!();
     no_history!();
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
 }
 
 /// `settings` の EQ が、`hz` の正弦波を何 dB 変えるか (値が動き終わったあと)。`rate` はサンプルレート (Hz)。
@@ -1086,7 +1089,8 @@ mod tests {
             silent in prop::collection::vec(any::<bool>(), 1..8),
             rate in prop::sample::select(&RATES),
         ) {
-            let rate = f64::from(rate);
+            let (own, rate) = (SampleRate::clamped(rate), f64::from(rate));
+            prop_assert_eq!(f64::from(own.hz()), rate);
             let params = DeviceKind::Eq.params();
             prop_assert_eq!(params.len(), SHAPES.iter().map(|shape| shape.count()).sum::<usize>());
             let ranges: Vec<(f64, f64)> = params
@@ -1144,7 +1148,7 @@ mod tests {
                 if moved == 0 {
                     swept.run(&mut buf);
                 } else {
-                    swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], rate);
+                    swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], own);
                 }
                 for (frame, values) in one.iter_mut().zip(&table[at..]) {
                     plainly(&mut plain, values, rate, std::slice::from_mut(frame));

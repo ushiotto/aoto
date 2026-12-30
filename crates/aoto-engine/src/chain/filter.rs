@@ -2,7 +2,9 @@
 
 use aoto_core::{DeviceSettings, ParamId, SampleRate};
 
-use super::effect::{no_ceiling, no_clock, no_history, no_key, no_reduction, Effect, Values};
+use super::effect::{
+    no_ceiling, no_clock, no_history, no_key, no_latency, no_reduction, no_sweep, Effect, Values,
+};
 use super::svf::{driven, ring_reach, Svf};
 use super::{is_zero, Around, DevicePlan, Frame, Tanks, ROUNDING};
 
@@ -98,4 +100,6 @@ impl Effect for Filter {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }

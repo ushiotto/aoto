@@ -2,7 +2,9 @@
 
 use aoto_core::{DeviceSettings, ParamId, SampleRate};
 
-use super::effect::{no_ceiling, no_history, no_key, no_reduction, Effect, Values};
+use super::effect::{
+    no_ceiling, no_history, no_key, no_latency, no_reduction, no_sweep, Effect, Values,
+};
 use super::{peak, Around, DevicePlan, Frame, Tanks};
 
 /// 取り込む時計 (`phase`) は左右で 1 つ、取り込んだ値は左右別々。
@@ -127,4 +129,6 @@ impl Effect for Crush {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }

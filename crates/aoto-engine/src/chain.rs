@@ -94,7 +94,7 @@ mod unit;
 use std::cell::Cell;
 
 use aoto_core::{
-    Automated, Automation, Device, DeviceId, DeviceKind, DeviceSettings, Host, ParamId, ParamValue,
+    Automated, Automation, Device, DeviceId, DeviceSettings, Host, ParamId, ParamValue,
     RackChainId, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
@@ -189,28 +189,14 @@ impl LatencyFrames {
     }
 }
 
-/// `kind` のデバイスの、`rate` での遅れ。設定にも、バイパスにもよらない。ほかのトラックを鍵にするコンプレッサーだけは、鍵のほうが
-/// 遅く着くとき、そのぶんを足して待つ ([`crate::route`])。
+/// `settings` のデバイスの、`rate` での遅れ ([`effect::Effect::latency`])。バイパスにはよらない。ほかのトラックを鍵にするコンプレッサーだけは、
+/// 鍵のほうが遅く着くとき、そのぶんを足して待つ ([`crate::route`])。
+///
+/// いまは、どのデバイスの遅れも、種類とレートだけで決まる。設定で変わるものを足すなら、線の長さ ([`crate::route::slowest_device`]) も
+/// 決め直す。
 #[must_use]
-pub const fn latency(kind: DeviceKind, rate: SampleRate) -> LatencyFrames {
-    match kind {
-        DeviceKind::Scale
-        | DeviceKind::Chord
-        | DeviceKind::Arpeggiator
-        | DeviceKind::Instrument
-        | DeviceKind::Drive
-        | DeviceKind::Crush
-        | DeviceKind::Filter
-        | DeviceKind::Gain
-        | DeviceKind::Eq
-        | DeviceKind::Delay
-        | DeviceKind::Reverb
-        | DeviceKind::Chorus => LatencyFrames(0),
-        DeviceKind::Saturator => LatencyFrames(saturator::LATENCY_FRAMES),
-        DeviceKind::Compressor | DeviceKind::Limiter => {
-            LatencyFrames(dynamics::lookahead_frames(rate))
-        }
-    }
+pub fn latency(settings: &DeviceSettings, rate: SampleRate) -> LatencyFrames {
+    LatencyFrames(Unit::latency(settings, rate))
 }
 
 /// 計画の中のエフェクト 1 つ: どのデバイスか、バイパス中か、設定値 (エンジンが向かう目標値)。
@@ -431,23 +417,8 @@ pub(crate) enum Acts {
 impl Acts {
     const ALL: [Self; 3] = [Self::Inside, Self::Between, Self::Outside];
 
-    pub(crate) const fn of(param: ParamId) -> Self {
-        match param {
-            ParamId::SatDriveDb | ParamId::SatShape => Self::Between,
-            ParamId::SatOutputDb
-            | ParamId::SatMix
-            | ParamId::CompMakeupDb
-            | ParamId::CompMix
-            | ParamId::LimInputDb
-            | ParamId::LimCeilingDb
-            | ParamId::LimReleaseMs => Self::Outside,
-            _ => Self::Inside,
-        }
-    }
-
-    /// 遅れが `delay` の、`kind` のデバイスでの遅れ。
-    pub(crate) fn late(self, kind: DeviceKind, delay: u32, rate: SampleRate) -> u32 {
-        let own = latency(kind, rate).get();
+    /// 遅れが `delay` のデバイスでの遅れ。`own` は、鍵を待つぶんを除いた、そのデバイスの遅れ ([`latency`])。
+    const fn late(self, own: u32, delay: u32) -> u32 {
         let waits = delay.saturating_sub(own);
         match self {
             Self::Inside => waits,
@@ -474,15 +445,18 @@ struct Wire {
 }
 
 impl Wire {
-    fn new(id: DeviceId, index: usize, param: ParamId, rate: SampleRate) -> Self {
-        let target = Automated::DeviceParam { device: id, param };
+    fn new(plan: &DevicePlan, index: usize, param: ParamId, rate: SampleRate) -> Self {
+        let target = Automated::DeviceParam {
+            device: plan.id,
+            param,
+        };
         let pace = Pace::of(target, rate);
         let own = param.descriptor();
         let choice = matches!(own.range, Range::Choice { .. });
         Self {
             param,
             index,
-            acts: Acts::of(param),
+            acts: Unit::acts(plan.settings.kind(), param).unwrap_or(Acts::Inside),
             pace,
             settled: own.automation != Automation::Linear,
             switch: choice.then(|| ramp_frames(own.smoothing, rate)),
@@ -618,9 +592,10 @@ impl DeviceSlot {
         rate: SampleRate,
     ) -> Self {
         let kind = plan.settings.kind();
-        // 並べ替えの前と後の同じリミッターは、値も線もそろえる ([`ceiling::renew`])。前の並びはいまの計画の線を知らないので、
+        let unit = Unit::new(tanks, &plan, rate);
+        // 並べ替えの前と後の、天井を持つ同じデバイスは、値も線もそろえる ([`ceiling::renew`])。前の並びはいまの計画の線を知らないので、
         // いつも全部を持つ。
-        let all = kind == DeviceKind::Limiter;
+        let all = unit.holds_ceiling();
         let params = kind.params().iter().enumerate();
         let wires = params.filter(|(_, param)| {
             let own = Automated::DeviceParam {
@@ -629,7 +604,7 @@ impl DeviceSlot {
             };
             all || driven.contains(&own)
         });
-        let wires = wires.map(|(index, param)| Wire::new(plan.id, index, *param, rate));
+        let wires = wires.map(|(index, param)| Wire::new(&plan, index, *param, rate));
         let mut slot = Self {
             plan,
             stored: plan.settings,
@@ -640,7 +615,7 @@ impl DeviceSlot {
             footing: Footing::Fresh,
             values: vec![Smoothed::IDLE; kind.params().len()].into_boxed_slice(),
             gate: Smoothed::IDLE,
-            unit: Unit::new(tanks, &plan, rate),
+            unit,
             presence: Smoothed::at(1.0),
             within: Smoothed::at(1.0),
             grip: Grip::fresh(false),
@@ -804,9 +779,9 @@ impl DeviceSlot {
     /// 前の並びとは遅れの違うところで通り始める: 時計を読むところを、はじめから新しい遅れに置く。古い遅れから移っていくのでは、
     /// 音はもう新しい遅れで来ているのに、値だけがずれる。
     fn place(&mut self, rate: SampleRate) {
-        let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
+        let own = latency(&self.plan.settings, rate).get();
         for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
-            let late = self.late + acts.late(kind, delay, rate);
+            let late = self.late + acts.late(own, self.plan.delay);
             let placed = Reading::at(late);
             if std::mem::replace(reading, placed) != placed && self.footing == Footing::Running {
                 self.footing = Footing::Placed;
@@ -876,9 +851,9 @@ impl DeviceSlot {
 
     /// 時計を読むところを、いまの計画の遅れへ向かわせる。
     fn aim_readings(&mut self, rate: SampleRate) {
-        let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
+        let own = latency(&self.plan.settings, rate).get();
         for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
-            let late = self.late + acts.late(kind, delay, rate);
+            let late = self.late + acts.late(own, self.plan.delay);
             if self.footing == Footing::Fresh {
                 *reading = Reading::at(late);
             } else {
@@ -1043,11 +1018,7 @@ impl DeviceSlot {
     fn waits_enough(&self) -> bool {
         let heard = self.passed.saturating_add(self.wait);
         let silent = self.leaving && self.presence.current() <= 0.0;
-        silent
-            || match &self.unit {
-                Unit::Compressor(compressor) => compressor.reads_within(heard),
-                _ => self.plan.delay <= heard,
-            }
+        silent || self.unit.reads_within(self.plan.delay, heard)
     }
 
     /// 線に入った音を数える ([`Self::passed`])。
@@ -1277,21 +1248,17 @@ impl DeviceSlot {
                 }
             }
         }
-        if let Unit::Eq(eq) = &mut self.unit {
-            // フレームごとに、値を並べ直して計算を作り直さなくて済む。バイパスの途中では、ここへ来ない (`run_together`)。
-            if moved != 0 && self.gate.current() >= 1.0 {
-                if let Some(part) = buf.get_mut(done..at).filter(|part| !part.is_empty()) {
-                    eq.run(part);
-                }
-                let now = |index: usize, frame: usize| {
-                    let trail = trails.get(index);
-                    trail.and_then(|own| own.get(frame)).map_or(0.0, |own| *own)
-                };
-                if let Some(part) = buf.get_mut(at..at + len) {
-                    eq.sweep(part, moved, now, f64::from(rate.hz()));
-                }
-                return at + len;
+        // フレームごとに、値を並べ直して計算を作り直さなくて済む。バイパスの途中では、ここへ来ない (`run_together`)。
+        if moved != 0 && self.unit.sweeps() && self.gate.current() >= 1.0 {
+            self.shape(around, buf, done..at);
+            let now = |index: usize, frame: usize| {
+                let trail = trails.get(index);
+                trail.and_then(|own| own.get(frame)).map_or(0.0, |own| *own)
+            };
+            if let Some(part) = buf.get_mut(at..at + len) {
+                self.unit.sweep(part, moved, now, rate);
             }
+            return at + len;
         }
         for frame in 0..len {
             if moved >> frame & 1 == 0 {
@@ -2264,9 +2231,7 @@ mod tests {
             let effects: Vec<DevicePlan> = effects
                 .iter()
                 .map(|plan| DevicePlan {
-                    delay: plan
-                        .delay
-                        .max(latency(plan.settings.kind(), self.rate).get()),
+                    delay: plan.delay.max(latency(&plan.settings, self.rate).get()),
                     ..*plan
                 })
                 .collect();
@@ -2762,10 +2727,7 @@ mod tests {
                 .chain
                 .slots
                 .iter()
-                .filter_map(|slot| match slot.unit {
-                    super::Unit::Filter(filter) => Some(filter.state()),
-                    _ => None,
-                })
+                .filter_map(|slot| slot.unit.filter().map(super::filter::Filter::state))
                 .flatten()
                 .collect()
         };

@@ -2,7 +2,9 @@
 
 use aoto_core::{DeviceSettings, Distortion, ParamId, SampleRate};
 
-use super::effect::{no_ceiling, no_clock, no_history, no_key, no_reduction, Effect, Values};
+use super::effect::{
+    no_ceiling, no_clock, no_history, no_key, no_latency, no_reduction, no_sweep, Effect, Values,
+};
 use super::{db_to_gain, Around, DevicePlan, Frame, Tanks};
 
 /// `None` なら歪みなし。
@@ -87,6 +89,8 @@ impl Effect for Drive {
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_latency!();
+    no_sweep!();
 }
 
 /// [-1, 1] をはみ出した分を折り返す。|x| <= 1 では何もしない。

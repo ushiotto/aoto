@@ -38,8 +38,8 @@
 
 use aoto_core::{DeviceSettings, ParamId, SampleRate, SatShape};
 
-use super::effect::{no_ceiling, no_history, no_key, no_reduction, Effect, Values};
-use super::{Around, DevicePlan, Frame, Smoothed, Tanks};
+use super::effect::{no_ceiling, no_history, no_key, no_reduction, no_sweep, Effect, Values};
+use super::{Acts, Around, DevicePlan, Frame, Smoothed, Tanks};
 
 /// 1 段めのハーフバンドフィルター (1 倍と 2 倍のあいだ) の、0 でないタップの数 (真ん中を除く)。
 /// 48 kHz で 20 kHz まで通し、28 kHz から上を落とす。
@@ -446,10 +446,23 @@ impl Effect for Saturator {
         (1.0 - self.mix) + filters * self.drive * self.output * self.mix
     }
 
+    fn latency(_settings: &DeviceSettings, _rate: SampleRate) -> u32 {
+        LATENCY_FRAMES
+    }
+
+    fn acts(param: ParamId) -> Option<Acts> {
+        match param {
+            ParamId::SatDriveDb | ParamId::SatShape => Some(Acts::Between),
+            ParamId::SatOutputDb | ParamId::SatMix => Some(Acts::Outside),
+            _ => None,
+        }
+    }
+
     no_history!();
     no_reduction!();
     no_ceiling!();
     no_key!();
+    no_sweep!();
 }
 
 #[cfg(test)]
