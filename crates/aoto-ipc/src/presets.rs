@@ -75,13 +75,17 @@ pub struct PresetEntry {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub racks: u32,
+    /// 入っているドラムのパッドの数。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
+    pub pads: u32,
     /// サンプラーの音の名前。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sound: Option<String>,
     /// 音の状態 (`ready`・`sound_damaged`) を、どこまで見て言っているか。並べるときに見るのは長さだけ (`length`) なので、`ready` でも、
     /// 中身が壊れていて、当てるときに断ることがある。`header` と `content` は、このアプリが当てるときに読んだ結果で、音のファイルが
-    /// そのあと変わっていないあいだだけ。音が要らない・ない・調べられないなら、項目ごと出ない。
+    /// そのあと変わっていないあいだだけ。音がいくつもあれば (ドラムのパッド)、いちばん困るもの、困るものがなければ、いちばん浅く見たもの。音が要らない・ない・調べられないなら、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sound_checked: Option<SoundDepth>,
@@ -201,10 +205,10 @@ pub enum PresetDone {
     },
     Deleted {
         name: String,
-        /// 使っていた音 (ライブラリの `sounds/` の中)。消さずに残してある。ほかに使うプリセットがあれば、項目ごと出ない。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
-        left_sound: Option<LeftSound>,
+        /// 使っていた音 (ライブラリの `sounds/` の中)。消さずに残してある。ほかに使うプリセットがあるものは入らず、1 つもなければ、項目ごと出ない。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LeftSound>>", optional))]
+        left_sounds: Vec<LeftSound>,
     },
     FolderSet,
 }

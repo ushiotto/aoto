@@ -203,6 +203,27 @@ fn device() -> Value {
     shelf.script(&[load])
 }
 
+/// ドラムのキットごと保存するもの。もう 1 つのキットが、パッドの数と一緒に並ぶ。
+fn kit() -> Value {
+    let mut shelf = Shelf::new("presets-kit", "Kit", &["Reese"]);
+    for (note, name) in [
+        (36, "Kick 808.wav"),
+        (38, "Snare.wav"),
+        (42, "Hat closed.wav"),
+    ] {
+        shelf.edit(Command::PadAdd {
+            track: TRACK.into(),
+            note,
+            asset: None,
+            low: None,
+            high: None,
+            name: Some(name.to_owned()),
+        });
+    }
+    shelf.save("Kit one", None);
+    shelf.script(&[])
+}
+
 /// ラックの、空のチェーンに 1 つ足すもの。チェーンのプリセットは、足せないわけと一緒に並ぶ。
 fn into_rack() -> Value {
     let shelf = Shelf::new("presets-into", "Bass", &["Reese"]).racked();
@@ -296,6 +317,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     vec![
         ("presets", chain()),
         ("presets_device", device()),
+        ("presets_kit", kit()),
         ("presets_into", into_rack()),
         ("presets_racks", racks()),
         ("presets_one_rack", one_rack()),

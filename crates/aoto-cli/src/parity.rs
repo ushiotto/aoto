@@ -6052,3 +6052,36 @@ fn a_performance_is_laid_in_the_song_from_the_command_line() {
     assert_eq!(song(&dropped), 0);
     assert!(run(&["song-record-cancel"]).is_err());
 }
+
+/// キットは、起動中のアプリにも、同じ行で保存して当てられる。当てるのは Undo 1 回ぶん。
+#[test]
+fn a_kit_is_saved_and_loaded_in_the_running_app() {
+    let workspace = Workspace::new();
+    let side = Side::new(workspace.dir.join("side"));
+    let app = recovering_app(&workspace.dir.join("recovery")).with_library(Ok(side.library()));
+    let live = LiveApp::serving(workspace.dir.join("app.sock"), app);
+    let ok = |line: &[&str]| say(&live, line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    let kit = |shown: &serde_json::Value, track: usize| -> Vec<serde_json::Value> {
+        let pads = shown["tracks"][track]["pads"].as_array();
+        let pads = pads.into_iter().flatten();
+        pads.map(|pad| serde_json::json!([pad["name"], pad["note"], pad["pad_pan"]]))
+            .collect()
+    };
+    ok(&["track-add", "Kit"]);
+    ok(&["track-add", "Other"]);
+    ok(&["pad-add", "1", "36", "--name", "Kick.wav"]);
+    ok(&["pad-add", "1", "38", "--name", "Snare"]);
+    ok(&["pad-add", "2", "50", "--name", "Old"]);
+    let before = ok(&["show"]);
+    ok(&["preset-save", "Kit", "1"]);
+    let listed = ok(&["preset-list"]);
+    let presets = listed["presets"]["presets"].as_array().expect("a list");
+    let own = presets.iter().find(|own| own["name"] == "Kit");
+    assert_eq!(own.expect("the kit")["pads"], 2);
+    ok(&["preset-load", "Kit", "2"]);
+    let loaded = ok(&["show"]);
+    assert_eq!(kit(&loaded, 1).len(), 2);
+    assert_eq!(kit(&loaded, 1), kit(&before, 0));
+    let back = ok(&["undo"]);
+    assert_eq!(back["tracks"], before["tracks"]);
+}
