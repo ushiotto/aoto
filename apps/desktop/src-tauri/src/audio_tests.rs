@@ -35,6 +35,9 @@ use super::AppState;
 /// 左右を出す、出力チャンネルの組 (#91)。
 mod pairs;
 
+/// 鳴らしながら測るマスターの大きさ (#340)。
+mod loudness;
+
 /// テストのアプリが、保存していない編集を書き留めない理由 (復旧用の記録は `aoto-app/tests/unsaved.rs` が確かめる)。
 const NO_RECOVERY: &str = "this is a test";
 

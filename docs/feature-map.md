@@ -186,6 +186,7 @@
 | (ウィンドウ全体) | (キー) | `Esc` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `Enter` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `F2` | 押す | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › LoudnessReadout | button | `マスターの大きさを測り直す` | クリック | `meter_reset` |
 | Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を下げる` | クリック | — (画面の中だけ) |
 | Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `カウントインの小節数を上げる` | クリック | `count_in_set` |
 | Workspace › Transport › PunchControls › ClickControls › ClickPanel › Stepper | button | `メトロノームの音量を下げる` | クリック | `metronome_set_level` |

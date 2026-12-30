@@ -132,6 +132,7 @@ export const KEYLESS = [
   // ---- Command ではない依頼を送るボタン ----
   request("audio_follow", "システムの既定の出力についていく", ["audio_set"], "aoto --live audio-set --device default"),
   request("audio_restart", "音声の流れを開き直す", ["audio_restart"], "aoto --live audio-restart"),
+  request("meter_reset", "マスターの全体の大きさとピークを測り直す", ["meter_reset"], "aoto --live meter-reset"),
   request("midi_open", "MIDI の入力の設定を見せる", ["midi_status"], "aoto --live midi-status"),
   request("midi_all", "つながっている MIDI の入力を、すべて使う", ["midi_set"], "aoto --live midi-set all"),
   request("midi_port", "MIDI の入力を使う・使わない", ["midi_set"], "aoto --live midi-set <ID>..."),

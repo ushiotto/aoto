@@ -81,7 +81,7 @@ pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
 pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState};
-pub use meters::{Meter, Meters, Reduction, TrackMeter};
+pub use meters::{LiveLoudness, Meter, Meters, Reduction, TrackMeter};
 pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
@@ -375,6 +375,9 @@ pub enum Request {
     /// トラックとマスターの、いま出ている音の大きさを返す ([`Meters`])。何も変えない: 読んでもピークは消えず、
     /// 通し番号も進まず、画面にも知らせない。何度・何人が読んでもよい。
     Meters,
+    /// マスターの、全体の大きさとピーク ([`LiveLoudness::integrated_lufs`] と [`LiveLoudness::true_peak_db`]) を、ここから測り直す。
+    /// 音も、直近の大きさも、文書も変えない。鳴っていなくても、いつでも通る。
+    MeterReset,
     /// 音声の設定 (デバイス・サンプルレート・バッファ・出力チャンネルの組) を変える。書いた項目だけが変わる。
     /// 変えたあとの組み合わせをデバイスが受け付けなければ、何も変えずに断る (動いていた流れは、動いたまま)。
     /// アプリの設定で、プロジェクトにも Undo の履歴にも入らない。
@@ -904,6 +907,7 @@ impl Request {
             | Self::MonitorListen { .. }
             | Self::SoundPlay { .. }
             | Self::SoundStop
+            | Self::MeterReset
             | Self::SoundPlaySet { .. } => RequestClass::Settings,
             Self::Dispatch { command, .. } => RequestClass::Command(command.class()),
             Self::Touch { commands, .. } if commands.is_empty() => {
@@ -1761,7 +1765,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 99;
+pub const PROTOCOL_VERSION: u32 = 101;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
