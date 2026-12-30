@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """scripts/nightly.py のテスト。cargo もネットワークも使わない (`scripts/check.sh ci` が呼ぶ)。"""
+import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("nightly", ROOT / "scripts" / "nightly.py")
@@ -224,6 +228,34 @@ class Issue(unittest.TestCase):
         self.assertEqual(act, "edit")
         self.assertEqual({len(own) for own in nightly.known(again).values()}, {1})
         self.assertIn(OTHER, again)
+
+
+class Report(unittest.TestCase):
+    def ended(self, *found, tests=("own",)):
+        """(終わりの値, issue に書いた回数, エラーに言ったこと)。"""
+        with tempfile.TemporaryDirectory() as folder:
+            plan = {"shards": [[TEST | {"name": name} for name in tests]]}
+            Path(folder, "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            result = [{"test": "aoto-core::notes own", "seen": 1, "cut": 0, "found": list(found)}]
+            Path(folder, "result-1.json").write_text(json.dumps(result), encoding="utf-8")
+            told = io.StringIO()
+            with mock.patch.object(nightly, "write_issue", return_value="") as written, \
+                    mock.patch.dict(nightly.os.environ), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(told):
+                nightly.os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                code = nightly.report(argparse.Namespace(folder=folder, issue=True))
+            return code, written.call_count, told.getvalue()
+
+    def test_a_night_that_found_something_ends_red_after_the_issue_is_written(self):
+        code, written, told = self.ended(nightly.failure(fallen(SEED, "[1]")))
+        self.assertEqual((code, written), (1, 1))
+        self.assertIn("aoto-core::notes own", told)
+
+    def test_only_a_night_that_ran_everything_and_found_nothing_is_green(self):
+        self.assertEqual(self.ended(), (0, 1, ""))
+        code, written, told = self.ended(tests=("own", "two"))
+        self.assertEqual((code, written), (1, 1))
+        self.assertIn("1 個のテストの結果がありません", told)
 
 
 class Workflow(unittest.TestCase):
