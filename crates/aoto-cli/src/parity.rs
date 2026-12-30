@@ -5776,6 +5776,38 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     assert_eq!(shown["revision"], imported["revision"]);
 }
 
+/// 端末に残る 1 行に書いてあるコマンドで、終わったあとの結果を読める (#120)。
+#[test]
+fn the_line_a_started_job_leaves_on_the_terminal_reads_its_result_later() {
+    let workspace = Workspace::new();
+    let sound = workspace.dir.join(KICK);
+    std::fs::write(&sound, wav(100)).expect("wav");
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
+    let live = LiveApp::serving(workspace.dir.join("app.sock"), app);
+    let mut written = String::new();
+    let import = Request::AssetImport {
+        path: sound,
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    let answer = super::run_live(&live.socket, &import, &mut |progress| {
+        written.push_str(&progress.text());
+    })
+    .expect("import");
+    let (note, rest) = written.split_once('\n').expect("a line of its own");
+    assert!(!note.contains('\r') && !rest.contains('\n'), "{written:?}");
+    let (_, command) = note.split_once("aoto --live ").expect("the command");
+    let arguments: Vec<&str> = command.split(' ').collect();
+    assert_eq!(arguments[0], "job-status");
+    let later = run_with(&cli(&["--live"], &words(&arguments)), &live.socket).expect("status");
+    let later: serde_json::Value = serde_json::from_str(&later).expect("json");
+    assert_eq!(
+        later["assets"],
+        serde_json::to_value(&answer.view.project.assets).expect("json")
+    );
+}
+
 /// 読み込みを、進める側に渡す。
 struct Loads(std::sync::mpsc::Sender<aoto_app::Load>);
 
