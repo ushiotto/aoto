@@ -72,6 +72,19 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
 - まれな例が見つかったら、出てきた `cc …` の行を `proptest-regressions` のファイルに足し、直しと一緒に、それだけの PR にする。
   次からは、普段の CI が必ずその例を試す。
 
+### 夜の実行 (ランダムなテストだけ)
+
+毎晩、`main` のランダムなテストだけを、1 つにつき 5 分まで、普段の何十倍もの数で回す (`.github/workflows/nightly.yml`、
+`scripts/nightly.py`)。めったに起きない例を、関係のない PR ではなく、ここで見つける。`ci-ok` にもマージにも関わらない。
+
+- 落ちる例を見つけたら、issue「Nightly random tests」に、テストの名前・`cc …` の行・縮めた例を書く。同じ例なら `cc …` を足すだけで、
+  新しいものだけを知らせる。直し方は、上の「まれな例が見つかったら」。
+- どれがランダムなテストかの一覧は、書かない。`usual` が呼ばれたことを書き残すので、足したテストは、その夜から入る。
+- 数は 1、4、16…倍と増やし、時間で切った回は数えない。テストごとに「普段の何倍の数を見た」と言う (実行の Summary)。
+- 見つけても実行は緑。赤いのは、ビルドできない・結果の足りないテストがあるなど、動かせなかったとき。
+- 手元で: `scripts/nightly.py plan plan.json --package aoto-core --minutes 1` のあと `scripts/nightly.py run plan.json 1 result-1.json`。
+  GitHub で: `gh workflow run nightly.yml --ref <ブランチ> -f minutes=1`。
+
 ### Apple シリコンの検査 (マージのあと)
 
 GitHub の Apple シリコンの実行機が足りず、3 回に 1 回は、15 分待って取れないまま終わる (2026 年 12 月)。そこで、どこで何を確かめるかを分けている:
