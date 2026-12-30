@@ -2,16 +2,17 @@ import { useOpened } from "../hooks/useOpened";
 import type { RollMemory } from "../hooks/useRollMemory";
 import type { Session } from "../hooks/useSession";
 import { isNoteClip, soundClipIn } from "../logic/clips";
-import { chosenSlot, openClip, openContent, openEmpty, type Chosen } from "../logic/slots";
+import { chosenSlot, openBlank, openClip, openContent, openEmpty, type Chosen } from "../logic/slots";
 import type { View } from "../types";
 import { AudioClipFace } from "./AudioClipFace";
 import { ClipEditor } from "./ClipEditor";
 import { ComingClip } from "./ComingClip";
-import { EmptySlot } from "./EmptySlot";
+import { SlotToFill } from "./SlotToFill";
 
 interface Props extends Pick<Session, "run" | "assets" | "takes" | "slices" | "grasp"> {
   view: View;
   memory: RollMemory;
+  midi: Session["midiFiles"]["reading"];
   /** 出しているのは前の中身で、新しい中身を待っている。 */
   busy: boolean;
   /** 開いているクリップを読めない理由。 */
@@ -36,6 +37,7 @@ export function PianoRoll({
   assets,
   takes,
   slices,
+  midi,
   page = "session",
   grasp,
   run,
@@ -45,21 +47,9 @@ export function PianoRoll({
   const open = openContent(view.project, selected);
   const { key, lowest, shiftOctaves } = useOpened(chosenSlot(selected), open);
 
-  const empty = openEmpty(view.project, chosenSlot(selected));
-  if (empty) {
-    const { track, slot } = empty;
-    return (
-      <EmptySlot
-        key={`${track.id}:${slot.scene.id}`}
-        view={view}
-        track={track}
-        slot={slot}
-        assets={assets}
-        takes={takes}
-        run={run}
-      />
-    );
-  }
+  const at = chosenSlot(selected);
+  const empty = openEmpty(view.project, at) ?? openBlank(view.project, at);
+  if (empty) return <SlotToFill view={view} {...empty} assets={assets} takes={takes} midi={midi} run={run} />;
 
   const coming = open ? null : openClip(view.project, selected);
   if (coming) return <ComingClip clip={coming.clip} unopened={unopened} />;

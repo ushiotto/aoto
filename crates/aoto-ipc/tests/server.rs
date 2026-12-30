@@ -139,6 +139,9 @@ impl State {
             Request::AssetImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::MidiRead { .. }
+            | Request::MidiExport { .. }
+            | Request::MidiImport { .. }
             | Request::AssetLocate { .. }
             | Request::AssetVerify
             | Request::AssetUnused

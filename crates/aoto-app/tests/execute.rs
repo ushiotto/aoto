@@ -499,6 +499,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
         | Request::ClipSlice { .. }
+        | Request::MidiImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
         | Request::AssetCollect { .. }
@@ -533,6 +534,8 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SongRecordCancel { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::TakeRecover { .. }
         | Request::TakeDiscard { .. }
         | Request::PresetSave { .. }
@@ -665,6 +668,8 @@ fn expected_of(request: &Request) -> Expected {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
@@ -685,6 +690,7 @@ fn expected_of(request: &Request) -> Expected {
         | Request::AssetImport { expected, .. }
         | Request::Bounce { expected, .. }
         | Request::ClipSlice { expected, .. }
+        | Request::MidiImport { expected, .. }
         | Request::AssetLocate { expected, .. }
         | Request::AssetPurge { expected }
         | Request::RecordStart { expected, .. }
@@ -734,6 +740,8 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::MidiSet { .. }
         | Request::TakeStatus { .. }
         | Request::TakeList
+        | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
@@ -758,6 +766,7 @@ fn expecting(request: &Request, expected: Expected) -> Request {
         | Request::AssetImport { expected: slot, .. }
         | Request::Bounce { expected: slot, .. }
         | Request::ClipSlice { expected: slot, .. }
+        | Request::MidiImport { expected: slot, .. }
         | Request::AssetLocate { expected: slot, .. }
         | Request::AssetPurge { expected: slot }
         | Request::RecordStart { expected: slot, .. }
@@ -1866,14 +1875,15 @@ proptest! {
                 | Request::AudioDevices
                 | Request::Meters
                 | Request::AudioSet { .. }
-                | Request::AudioRestart { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::PadPlay { .. }
+                | Request::AudioRestart { .. } | Request::MidiExport { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::PadPlay { .. }
  | Request::ClipHear { .. }
-                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::TakeList | Request::TakeDiscard { .. }
+                | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::MidiRead { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::MeterReset | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetImport { .. }
+                | Request::MidiImport { .. }
                 | Request::Bounce { .. }
                 | Request::AssetLocate { .. }
                 | Request::TakeRecover { .. }
@@ -1978,6 +1988,9 @@ proptest! {
                     prop_assert_eq!(now, files);
                 }
                 // 生成器の場所にあるのは、音声ファイルではないものだけ。
+                Request::MidiRead { .. } | Request::MidiExport { .. } | Request::MidiImport { .. } => {
+                    prop_assert!(false, "ないところを読み書きしました: {:?}", request);
+                }
                 Request::AssetImport { .. } | Request::AssetLocate { .. } => {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
                 }
@@ -2242,6 +2255,8 @@ proptest! {
                     | Request::MidiStatus
                     | Request::TakeStatus { .. }
                     | Request::TakeList
+                    | Request::MidiRead { .. }
+                    | Request::MidiExport { .. }
                     | Request::PresetList
                     | Request::SoundFolders
                     | Request::SoundSearch { .. }
@@ -2561,6 +2576,7 @@ impl Workspace {
             | Request::AssetRestore { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::MidiImport { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }
             | Request::Touch { .. }
@@ -2591,6 +2607,8 @@ impl Workspace {
             | Request::SongRecordCancel { .. }
             | Request::TakeStatus { .. }
             | Request::TakeList
+            | Request::MidiRead { .. }
+            | Request::MidiExport { .. }
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. }
             | Request::PresetSave { .. }

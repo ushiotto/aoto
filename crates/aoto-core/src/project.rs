@@ -1446,7 +1446,29 @@ impl Project {
         track: TrackRef,
         scene: SceneRef,
     ) -> Result<(TrackId, SceneId), CommandError> {
-        let (_, scene_index) = self.vacant(TrackRole::Audio, track, scene)?;
+        self.empty_slot(TrackRole::Audio, track, scene)
+    }
+
+    /// ノートのクリップを置ける、空のスロット。
+    ///
+    /// # Errors
+    ///
+    /// トラックかシーンがない・ノートを鳴らすトラックではない・もうクリップがあるとき。
+    pub fn empty_note_slot(
+        &self,
+        track: TrackRef,
+        scene: SceneRef,
+    ) -> Result<(TrackId, SceneId), CommandError> {
+        self.empty_slot(TrackRole::Track, track, scene)
+    }
+
+    fn empty_slot(
+        &self,
+        role: TrackRole,
+        track: TrackRef,
+        scene: SceneRef,
+    ) -> Result<(TrackId, SceneId), CommandError> {
+        let (_, scene_index) = self.vacant(role, track, scene)?;
         let target = self.track(track)?;
         let row = self.scenes.get(scene_index);
         let row = row.ok_or(CommandError::EmptySlot {

@@ -44,6 +44,8 @@ const LIBRARY = ".library-folder";
 /** 音声の設定の欄の、MIDI の割り当ての面。 */
 export const MAP_PANEL = ".mappings";
 
+/** 選んである、ノートのトラックの空のスロット。 */
+const BLANK = ".roll-bar [data-operation=midi_file_open]";
 /** 曲の画面 (visual/mapSong.ts が調べる)。 */
 export const SONG = "main.song";
 
@@ -119,6 +121,7 @@ async function restore(page: Page) {
     [
       "[role=alertdialog]",
       ".roll-bar",
+      BLANK,
       "section.chain",
       ".prefs",
       LANE,
@@ -141,7 +144,8 @@ async function restore(page: Page) {
     await page.keyboard.press("Escape");
   }
   if (!hidden.includes(SONG)) await page.getByRole("button", { name: "Session", exact: true }).click();
-  if (hidden.includes(".roll-bar")) await page.getByRole("button", { name: CLIP }).click();
+  // 空のスロットを選んだままなら、クリップの欄は開いていない。
+  if (hidden.includes(".roll-bar") || !hidden.includes(BLANK)) await page.getByRole("button", { name: CLIP }).click();
   // 表示を 1 オクターブ上げたままだと、ノートが見えず、数えたときと並びが違う。
   else if (hidden.includes(NOTE)) await page.getByRole("button", { name: "表示を 1 オクターブ下げる" }).click();
   if (!hidden.includes(LANE)) await page.getByRole("combobox", { name: ENVELOPE }).selectOption("");
