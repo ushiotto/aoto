@@ -26,6 +26,7 @@ mod macros;
 mod mapping;
 mod midi;
 mod mixer;
+mod names;
 mod note_devices;
 mod notes;
 mod overrides;
@@ -105,6 +106,7 @@ pub use mapping::{
 };
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};
+pub use names::{tidy_name, MAX_NAME_BYTES};
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use notes::{NewNote, NotesRef, QuantizeGrid};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};

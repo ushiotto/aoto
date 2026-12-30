@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use aoto_core::{
-    AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Pad, PadId, Project,
-    SceneId, Session, TrackId, TrackRole, MAX_ASSET_NAME_BYTES,
+    tidy_name, AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Pad, PadId,
+    Project, SceneId, Session, TrackId, TrackRole,
 };
 use aoto_ipc::{ImportTarget, Imported, SliceBy};
 
@@ -264,16 +264,12 @@ fn no_track_there(found: Result<SceneId, CommandError>) -> Option<Stopped> {
     }
 }
 
-/// ファイル `path` の音のために足すトラックの名前: 拡張子を除いた名前。拡張子を除いてから、アセットの名前の上限で切る。制御文字は
-/// 空白にし、前後の空白は、画面で打った名前と同じに落とす。何も残らないか、点だけなら `None` ([`default_name`])。
+/// ファイル `path` の音のために足すトラックの名前: 拡張子を除いた名前。拡張子を除いてから、名前の決まりに合わせる
+/// ([`tidy_name`])。何も残らないか、点だけなら `None` ([`default_name`])。
 fn track_name(path: &Path) -> Option<String> {
     let file = path.file_name()?.to_string_lossy();
     let stem = file.rsplit_once('.').map_or(&*file, |(stem, _)| stem);
-    let mut name = stem.replace(char::is_control, " ").trim().to_owned();
-    while name.len() > MAX_ASSET_NAME_BYTES {
-        name.pop();
-    }
-    name.truncate(name.trim_end().len());
+    let name = tidy_name(stem, "");
     name.chars().any(|it| it != '.').then_some(name)
 }
 
