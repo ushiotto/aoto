@@ -348,7 +348,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | デバイスの種類を足すと、値の効かせ方・余韻の有無・これから先に出しうる大きさ・小さな音を大きくする割合・鳴らし直すときの時計・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain/effect.rs` の `Effect` (既定の実装がない) と、`chain/unit.rs` の表 | 1 |
 | エフェクトの種類の名前は、`chain/unit.rs` の表の外に出ない: 遅れ、値の効くところ、天井を守るか、値を動かしながら通す近道は、エフェクトに聞く | `chain/unit.rs` の `Unit` (`enum` が外から見えない) | 1 |
 | エフェクトの値は、どれも、効くところが決まっている (書き忘れると、エンベロープで動かしたときに音とずれる) | `chain/unit.rs` の `every_value_of_an_effect_has_a_place_where_it_acts` | 3 |
-| エフェクト 1 つの置き場、デバイス 1 つの置き場、発音 1 つは、知らないうちに大きくならない (毎ブロック読むか、鳴り始めごとに書く) | `chain/unit.rs`、`chain.rs`、`voices/source.rs` の `assert!(size_of…)` | 1 |
+| エフェクト 1 つの置き場、デバイス 1 つの置き場、発音 1 つは、知らないうちに大きくならない (毎ブロック読むか、鳴り始めごとに書く) | `chain/unit.rs`、`chain/slot.rs`、`voices/source.rs` の `assert!(size_of…)` | 1 |
 | 止めたトラックの余韻は、聞こえない大きさ (1e-7) になるまで鳴り、終わったあとの仕事は 0。30 秒で終わらなければ、飛ばさずに消す。何をすると鳴り、何をすると切れるかは、表の 1 行にテストが 1 つ | `aoto-engine/tests/tails.rs` (表は `docs/architecture.md`「余韻」) | 3 |
 | 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない (どんなチェーンでも、どこで鳴らし直しても、1 度も音を出していないエンジンと同じ)。上限は、定数ではなく引数 (`Engine::with_tail`) で縮めて確かめる | 同 `a_track_that_has_faded_out_sounds_like_one_that_never_sounded` / `nothing_comes_back_once_the_fade_has_ended` | 3 |
 | 休んでいるデバイス (無音しか入らず、何も出さない) の値は、向かう途中なしで効く。うしろに遅れのあるデバイスがあっても変わらない | 同 `a_chain_without_a_tail_restarts_at_the_values_it_was_given_in_silence` / `a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect` | 3 |

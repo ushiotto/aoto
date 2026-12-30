@@ -1561,7 +1561,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 - デバイスの ID は、履歴を通して同じ種類のまま。ファイルの検査は、ID の種類が途中で変わる履歴と、同じ段で消した ID を
   挿し直す履歴を断る (`History::validate`)。
 - 左右の状態 (フィルターの積分器、サンプルホールドが持っている値) は側ごとに持ち、値 (つまみ) と、サンプルホールドの刻みは左右で共有する。
-  片側だけに入れた音は、どのデバイスを通っても反対側に出ない (`chain.rs` の
+  片側だけに入れた音は、どのデバイスを通っても反対側に出ない (`chain/tests.rs` の
   `independent_sides_do_not_leak_into_each_other_through_any_device`)。
 - **計画**は、トラックごとにエフェクトの並び (`DevicePlan`: ID、バイパス、設定値 = エンジンが向かう目標値) を持つ。
 - **エンジンの状態**は、トラックごとのチェーン (`chain::Chain`) の中の、デバイスの置き場にある。置き場は `DeviceId` に結びつく:

@@ -1061,19 +1061,7 @@ impl Engine {
             self.mark_adopting(plan, changed);
         }
         if changed && opened && plan.sample_rate() == self.rate {
-            // 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
-            // (再生中でも)。新しい文書は、曲の頭で止まっているところから、この計画を当てる。別の文書の同じ ID は別のものなので、
-            // エフェクトの置き場を受け取る前に、まっさらにしておく。
-            self.generation = Some(plan.generation());
-            self.clear_tracks();
-            self.clock.forget();
-            self.keys.forget();
-            self.presses.forget();
-            self.metronome.cut();
-            self.transport.open();
-            self.launched = 0;
-            self.master.clear();
-            self.window = Window::CLEAR;
+            self.open_document(plan);
         }
         // 置き場を受け取る前に見る: 受け取ったあとでは、抜いたデバイスの余韻が見えない。
         let quiet = if changed {
@@ -1082,83 +1070,11 @@ impl Engine {
             Quiet::Sounding
         };
         if plan.sample_rate() != self.rate || (changed && !self.house(plan)) {
-            // 鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
-            // 合う計画が来たら (同じ印でも) 合わせ直す。
-            if self.adopted.take().is_some() {
-                self.silence();
-                self.metronome.cut();
-                self.master.clear();
-            }
-            for event in events {
-                self.keys.apply(event.deed, &mut Mute);
-            }
-            self.meter_clock.advance(frames);
-            self.frame = self.frame.saturating_add(frames);
+            self.pass_unheard(events, frames);
             return;
         }
         if changed {
-            self.adopted = Some(plan.stamp());
-            let transport = plan.transport();
-            self.generation = Some(plan.generation());
-            self.tuning.set_tempo(plan.bpm().get());
-            let unset = self.transport.position_at(self.frame).is_none();
-            let sought = transport.seeks != self.transport.applied().seeks;
-            let halted = !self.is_rolling();
-            let before = self.transport.timeline().cloned();
-            let turn = self
-                .transport
-                .adopt(transport, self.rate, plan.bpm(), self.frame);
-            let position = self.transport.position_at(self.frame);
-            let position = position.map_or(transport.origin, BeatPosition::beats);
-            self.slots.seat(plan);
-            if halted || sought || turn == Turn::Retriggered {
-                self.pass_from(position, false);
-            } else if let Some(before) = before.filter(|before| before.bpm() != plan.bpm()) {
-                self.past.push(before);
-            }
-            let hearing = output.zip(self.transport.timeline());
-            let now = Now {
-                hearing: hearing.map(|(output, timeline)| Hearing {
-                    frame: self.frame,
-                    output,
-                    timeline,
-                    passage: self.passage,
-                    past: &self.past,
-                }),
-                position,
-                launch_beat: match unset {
-                    true if self.frame == SampleFrame::ZERO => transport.origin,
-                    true => Beats::ZERO,
-                    false => position,
-                },
-                signature: transport.signature,
-                seeks: transport.seeks,
-                sought,
-                home: self.slots.home,
-            };
-            self.slots.disarm(
-                plan,
-                (self.launched, self.frame),
-                &mut self.flows,
-                &self.tuning,
-            );
-            let states = (&mut *self.chains, &mut *self.flows, &mut *self.scores);
-            self.slots.launch(plan, self.launched, &now, states);
-            let mut lanes = self.slots.lanes.iter();
-            let going = lanes.any(|lane| lane.source.active().is_some() && !lane.asked);
-            self.slots
-                .row
-                .adopt(plan.rows(), self.launched, &now, going);
-            self.slots.asked_at = self.frame;
-            self.slots.end_row();
-            self.launched = plan.launches();
-            let whose = match turn {
-                Turn::Retriggered => Whose::Retriggered,
-                Turn::Kept => Whose::All,
-            };
-            let moved = quiet != Quiet::Sounding && (sought || turn == Turn::Retriggered);
-            let quiet = if moved { Quiet::Moved } else { quiet };
-            self.enter(plan, whose, Beats::ZERO, quiet);
+            self.adopt(plan, output, quiet);
         }
 
         let whole = out.len() / 2;
@@ -1175,44 +1091,7 @@ impl Engine {
             // このフレームで起きること (カウントインの終わり、ループの折り返し、起動) を済ませてから、次に起きるフレームの
             // 手前までを書く。1 つのフレームで起きるのは、多くても 1 つずつ (カウントインが終わったフレームが、ループの終わりでも、
             // 境界でもある)。
-            let (mut wrapped, mut lead) = (None, Beats::ZERO);
-            for _ in 0..2 {
-                let Some(jump) = self.transport.due(plan.transport(), self.frame) else {
-                    break;
-                };
-                self.work.jumps += 1;
-                match jump {
-                    Jump::Rolled => self.pass_here(),
-                    Jump::Aligned { from, to } => {
-                        self.pass_here();
-                        let signature = plan.transport().signature;
-                        for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
-                            if let Some(lane) = self.slots.lanes.get_mut(*route) {
-                                lane.align(track, from, to, signature);
-                            }
-                        }
-                        let row = &mut self.slots.row;
-                        row.align(plan.rows(), from, to, signature);
-                    }
-                    Jump::Wrapped {
-                        start,
-                        by,
-                        lead: before,
-                    } => {
-                        // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
-                        self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
-                        self.slots.row.wrap(by);
-                        // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
-                        self.shift_live(-signed(by.ticks()));
-                        self.beat = signed(start.ticks());
-                        self.pass_from(start, true);
-                        (wrapped, lead) = (Some((start, by)), before);
-                        continue;
-                    }
-                }
-                let quiet = self.quiet(Quiet::Moved);
-                self.enter(plan, Whose::Retriggered, lead, quiet);
-            }
+            let (wrapped, lead) = self.take_jumps(plan);
             if self.launch_due(plan, wrapped.map(|(start, _)| start)) {
                 self.work.jumps += 1;
                 let quiet = self.quiet(Quiet::Moved);
@@ -1248,6 +1127,147 @@ impl Engine {
         for event in events {
             self.play(plan, event.deed);
         }
+    }
+
+    /// 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
+    /// (再生中でも)。新しい文書は、曲の頭で止まっているところから、この計画を当てる。別の文書の同じ ID は別のものなので、
+    /// エフェクトの置き場を受け取る前に、まっさらにしておく。
+    fn open_document(&mut self, plan: &RenderPlan) {
+        self.generation = Some(plan.generation());
+        self.clear_tracks();
+        self.clock.forget();
+        self.keys.forget();
+        self.presses.forget();
+        self.metronome.cut();
+        self.transport.open();
+        self.launched = 0;
+        self.master.clear();
+        self.window = Window::CLEAR;
+    }
+
+    /// 鳴らせない `frames` フレームが過ぎた。鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
+    /// 合う計画が来たら (同じ印でも) 合わせ直す。
+    fn pass_unheard(&mut self, events: &[LiveEvent], frames: u64) {
+        if self.adopted.take().is_some() {
+            self.silence();
+            self.metronome.cut();
+            self.master.clear();
+        }
+        for event in events {
+            self.keys.apply(event.deed, &mut Mute);
+        }
+        self.meter_clock.advance(frames);
+        self.frame = self.frame.saturating_add(frames);
+    }
+
+    /// 新しい計画を当てる: 位置、頼まれた起動、曲の時計。`output` は、このブロックの先頭が出る時刻、`quiet` は、当てる前に鳴っていたか。
+    fn adopt(&mut self, plan: &RenderPlan, output: Option<u64>, quiet: Quiet) {
+        self.adopted = Some(plan.stamp());
+        let transport = plan.transport();
+        self.generation = Some(plan.generation());
+        self.tuning.set_tempo(plan.bpm().get());
+        let unset = self.transport.position_at(self.frame).is_none();
+        let sought = transport.seeks != self.transport.applied().seeks;
+        let halted = !self.is_rolling();
+        let before = self.transport.timeline().cloned();
+        let turn = self
+            .transport
+            .adopt(transport, self.rate, plan.bpm(), self.frame);
+        let position = self.transport.position_at(self.frame);
+        let position = position.map_or(transport.origin, BeatPosition::beats);
+        self.slots.seat(plan);
+        if halted || sought || turn == Turn::Retriggered {
+            self.pass_from(position, false);
+        } else if let Some(before) = before.filter(|before| before.bpm() != plan.bpm()) {
+            self.past.push(before);
+        }
+        let hearing = output.zip(self.transport.timeline());
+        let now = Now {
+            hearing: hearing.map(|(output, timeline)| Hearing {
+                frame: self.frame,
+                output,
+                timeline,
+                passage: self.passage,
+                past: &self.past,
+            }),
+            position,
+            launch_beat: match unset {
+                true if self.frame == SampleFrame::ZERO => transport.origin,
+                true => Beats::ZERO,
+                false => position,
+            },
+            signature: transport.signature,
+            seeks: transport.seeks,
+            sought,
+            home: self.slots.home,
+        };
+        self.slots.disarm(
+            plan,
+            (self.launched, self.frame),
+            &mut self.flows,
+            &self.tuning,
+        );
+        let states = (&mut *self.chains, &mut *self.flows, &mut *self.scores);
+        self.slots.launch(plan, self.launched, &now, states);
+        let mut lanes = self.slots.lanes.iter();
+        let going = lanes.any(|lane| lane.source.active().is_some() && !lane.asked);
+        self.slots
+            .row
+            .adopt(plan.rows(), self.launched, &now, going);
+        self.slots.asked_at = self.frame;
+        self.slots.end_row();
+        self.launched = plan.launches();
+        let whose = match turn {
+            Turn::Retriggered => Whose::Retriggered,
+            Turn::Kept => Whose::All,
+        };
+        let moved = quiet != Quiet::Sounding && (sought || turn == Turn::Retriggered);
+        let quiet = if moved { Quiet::Moved } else { quiet };
+        self.enter(plan, whose, Beats::ZERO, quiet);
+    }
+
+    /// このフレームで起きることを済ませる (多くても 2 つ)。返すのは、ループを折り返したなら、その始まりと戻した長さと、
+    /// クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
+    fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Beats) {
+        let (mut wrapped, mut lead) = (None, Beats::ZERO);
+        for _ in 0..2 {
+            let Some(jump) = self.transport.due(plan.transport(), self.frame) else {
+                break;
+            };
+            self.work.jumps += 1;
+            match jump {
+                Jump::Rolled => self.pass_here(),
+                Jump::Aligned { from, to } => {
+                    self.pass_here();
+                    let signature = plan.transport().signature;
+                    for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
+                        if let Some(lane) = self.slots.lanes.get_mut(*route) {
+                            lane.align(track, from, to, signature);
+                        }
+                    }
+                    let row = &mut self.slots.row;
+                    row.align(plan.rows(), from, to, signature);
+                }
+                Jump::Wrapped {
+                    start,
+                    by,
+                    lead: before,
+                } => {
+                    // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
+                    self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
+                    self.slots.row.wrap(by);
+                    // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
+                    self.shift_live(-signed(by.ticks()));
+                    self.beat = signed(start.ticks());
+                    self.pass_from(start, true);
+                    (wrapped, lead) = (Some((start, by)), before);
+                    continue;
+                }
+            }
+            let quiet = self.quiet(Quiet::Moved);
+            self.enter(plan, Whose::Retriggered, lead, quiet);
+        }
+        (wrapped, lead)
     }
 
     /// 次に書くフレームが、スピーカーから出る時刻 (ホストの時計、ナノ秒)。コールバックの頭で 1 度呼ぶ。分からなければ `None`。
