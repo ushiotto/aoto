@@ -8,9 +8,9 @@ use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Imported, Job,
     JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, OnScreen, Playhead,
-    PresetReport, ProjectSummary, Protection, Recording, Recoverable, RecoveredWork, Reduction,
-    Request, ResultOf, SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording,
-    SoundReport, TakeList, TakeResult, Windowed,
+    PresetReport, Protection, Recording, Recoverable, RecoveredWork, Reduction, Request, ResultOf,
+    SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport, TakeList,
+    TakeResult, Windowed,
 };
 
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
@@ -35,7 +35,7 @@ pub struct View {
     /// プロジェクト。Rust の側では全体で、JSON では、クリップは要約になり、画面が開いている 1 つだけに中身が付く。
     /// 書くのは [`Windowed`]: ここからは書かない。
     #[serde(skip_serializing)]
-    #[cfg_attr(feature = "ts", ts(as = "ProjectSummary"))]
+    #[cfg_attr(feature = "ts", ts(as = "crate::ProjectSummary"))]
     pub project: OnScreen,
     /// `project` の revision。成功した編集 1 つごとに増える (`aoto_core::Session::revision`)。
     /// 再生 (起動・停止) では増えない。そちらは `runtime.revision` が数える。
