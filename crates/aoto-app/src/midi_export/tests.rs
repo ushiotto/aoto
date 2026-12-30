@@ -1,4 +1,7 @@
-use aoto_core::{ClipId, Command, NewNote, PlacementRef, Session, SongPosition};
+use aoto_core::{
+    AssetSource, ClipId, Command, HostRef, Identity, LineHome, NewNote, PlacementRef, Session,
+    SongPosition,
+};
 use proptest::prelude::*;
 
 use super::*;
@@ -141,6 +144,94 @@ fn what_cannot_be_written_is_refused_or_told() {
         song_file(session.project()),
         Err(MidiExportError::TooMany)
     ));
+}
+
+/// トラック `track` のシーン 1 のクリップを、曲の頭に置く。
+fn place_first(session: &mut Session, track: usize) {
+    run(
+        session,
+        Command::ArrangeAdd {
+            track: track.into(),
+            scene: 1.into(),
+            start: SongPosition::Beats(0.0),
+            length: None,
+        },
+    );
+}
+
+/// 逆だと、読む側は、打ち直したノートをすぐに切る。
+#[test]
+fn a_note_ends_before_the_next_one_of_its_pitch_starts() {
+    // 周いっぱいに伸びるノートは、周ごとに、同じ tick で終わって始まる。
+    let mut session = session_of(&[(40, 0.0, 1.0)], 1.0);
+    place(&mut session, 0.0, 3.0);
+    let (file, _) = song_file(session.project()).expect("a song");
+    let order: Vec<_> = file.tracks[1]
+        .events
+        .iter()
+        .filter_map(|own| match own.kind {
+            Kind::NoteOn { .. } => Some((own.tick, "on")),
+            Kind::NoteOff { .. } => Some((own.tick, "off")),
+            _ => None,
+        })
+        .collect();
+    let wanted = [
+        (0, "on"),
+        (960, "off"),
+        (960, "on"),
+        (1_920, "off"),
+        (1_920, "on"),
+        (2_880, "off"),
+    ];
+    assert_eq!(order, wanted);
+}
+
+#[test]
+fn what_is_left_out_is_counted() {
+    let mut session = session_of(&[(40, 0.0, 1.0)], 4.0);
+    let line = |scene| Command::EnvelopeSet {
+        track: HostRef::Track(1.into()),
+        scene,
+        target: "track_mix/volume_db".parse().expect("a target"),
+        points: vec!["0:-6".parse().expect("a point")],
+    };
+    let source = AssetSource {
+        name: "loop.wav".to_owned(),
+        content: Identity::from_digest(1 << 20, [1; 32]),
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 48_000,
+    };
+    let audio = [
+        Command::AssetAdd {
+            source: Box::new(source),
+        },
+        Command::AudioTrackAdd {
+            name: "Loop".to_owned(),
+        },
+        Command::ClipSetAudio {
+            track: 2.into(),
+            scene: 1.into(),
+            asset: 1.into(),
+            name: None,
+        },
+        line(LineHome::Clip(1.into())),
+    ];
+    for command in audio {
+        run(&mut session, command);
+    }
+    let project = session.project();
+    let own = |track: usize| project.tracks[track].clips[0].as_ref().expect("a clip");
+    let (_, told) = clip_file(project, own(0)).expect("a file");
+    assert_eq!((told.sounds, told.envelopes), (0, 1));
+    let sound = clip_file(project, own(1));
+    assert!(matches!(sound, Err(MidiExportError::NoNotes)));
+    // 曲では、置いたクリップの線と、曲の時間の線の両方。
+    place_first(&mut session, 1);
+    place_first(&mut session, 2);
+    run(&mut session, line(LineHome::Song));
+    let (_, told) = song_file(session.project()).expect("a song");
+    assert_eq!((told.tracks, told.sounds, told.envelopes), (1, 1, 2));
 }
 
 #[test]
