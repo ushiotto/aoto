@@ -17,7 +17,7 @@ const FRAMES: usize = 16;
 /// 倍音で書く表の、倍音の数。
 const HARMONICS: usize = WAVETABLE_SIZE / 2 - 1;
 
-static TABLES: [OnceLock<Wavetable>; WaveTable::ALL.len()] =
+static TABLES: [OnceLock<Option<Wavetable>>; WaveTable::ALL.len()] =
     [const { OnceLock::new() }; WaveTable::ALL.len()];
 
 /// 作ってある表。
@@ -29,7 +29,7 @@ impl Shared {
     pub(super) fn of(table: WaveTable) -> Option<Self> {
         let mut own = WaveTable::ALL.iter().zip(&TABLES);
         let (_, place) = own.find(|(own, _)| **own == table)?;
-        Some(Self(place.get_or_init(|| made(table))))
+        place.get_or_init(|| made(table)).as_ref().map(Self)
     }
 }
 
@@ -67,14 +67,13 @@ pub fn wave_outlines(table: WaveTable, columns: usize) -> Vec<Vec<[f64; 2]>> {
     (0..FRAMES).map(outline).collect()
 }
 
-fn made(table: WaveTable) -> Wavetable {
+/// 長さも値もここで作るので、断られて `None` になることはない (テスト `every_table_is_sixteen_different_waves_of_one_loudness`)。
+fn made(table: WaveTable) -> Option<Wavetable> {
     let frames = (0..FRAMES).flat_map(|frame| {
         let at = frame as f64 / (FRAMES - 1) as f64;
         levelled(&wave(table, at, frame as u64))
     });
-    // 長さも値も、ここで作ったものなので、断られない。
-    Wavetable::from_frames(&frames.collect::<Vec<f64>>())
-        .unwrap_or_else(|_| Wavetable::from_harmonics(1, |_, _| 0.0))
+    Wavetable::from_frames(&frames.collect::<Vec<f64>>()).ok()
 }
 
 /// 直流を除いて、大きさをノコギリにそろえる。

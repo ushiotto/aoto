@@ -1,6 +1,6 @@
 //! ウェーブテーブルオシレーター。高い音ほど倍音の少ない表を使い、折り返し雑音を出さない。
 
-use std::f64::consts::{FRAC_2_PI, PI, TAU};
+use std::f64::consts::TAU;
 use std::fmt;
 
 use super::osc::MAX_PHASE_INCREMENT;
@@ -225,55 +225,6 @@ impl Wavetable {
         })
     }
 
-    /// 倍音の強さから作る。`amplitude(frame, harmonic)` は、`frame` 番めの波形の
-    /// `harmonic` 倍音 (1 が基音) のサイン成分の振幅。`frames` は 1 以上
-    /// [`MAX_WAVETABLE_FRAMES`] 以下に寄せる。有限でない振幅は 0 として扱う。
-    #[must_use]
-    pub fn from_harmonics(frames: usize, amplitude: impl Fn(usize, usize) -> f64) -> Self {
-        let frames = frames.clamp(1, MAX_WAVETABLE_FRAMES);
-        let mut data = Vec::with_capacity(frames * frame_size());
-        let mut halves = Vec::with_capacity(frames * LEVELS);
-        let half = WAVETABLE_SIZE as f64 / 2.0;
-        for frame in 0..frames {
-            let mut spectrum = vec![[0.0, 0.0]; WAVETABLE_SIZE];
-            let (low, high) = spectrum.split_at_mut(WAVETABLE_SIZE / 2);
-            // sin(2 pi k n / N) のスペクトルは、k 番めが -i N/2、N-k 番めが +i N/2。
-            let mirrored = high.iter_mut().rev();
-            for (k, (positive, negative)) in low.iter_mut().skip(1).zip(mirrored).enumerate() {
-                let a = amplitude(frame, k + 1);
-                let a = if a.is_finite() { a } else { 0.0 };
-                *positive = [0.0, -a * half];
-                *negative = [0.0, a * half];
-            }
-            push_levels((&mut data, &mut halves), &spectrum);
-        }
-        Self {
-            frames,
-            data,
-            halves,
-        }
-    }
-
-    /// サイン → 三角 → ノコギリ → 矩形の 4 つの波形を並べた表。
-    /// 混ぜても基音が打ち消し合わないよう、どの波形も基音の向きをそろえてある (ノコギリは下り)。
-    #[must_use]
-    pub fn basic_shapes() -> Self {
-        Self::from_harmonics(4, |frame, harmonic| {
-            let k = harmonic as f64;
-            let odd = harmonic % 2 == 1;
-            match frame {
-                0 => f64::from(u8::from(harmonic == 1)),
-                1 if odd => {
-                    let sign = if harmonic % 4 == 1 { 1.0 } else { -1.0 };
-                    sign * 8.0 / (PI * PI * k * k)
-                }
-                2 => FRAC_2_PI / k,
-                3 if odd => 2.0 * FRAC_2_PI / k,
-                _ => 0.0,
-            }
-        })
-    }
-
     /// 波形 (フレーム) の数。
     #[must_use]
     pub fn frames(&self) -> usize {
@@ -441,9 +392,22 @@ impl Steps {
 mod tests {
     use super::*;
 
+    /// サイン成分の振幅から作った、波形 1 つの表。
+    fn of_harmonics(amplitude: fn(usize) -> f64) -> Wavetable {
+        let mut wave = vec![0.0; WAVETABLE_SIZE];
+        for k in 1..WAVETABLE_SIZE / 2 {
+            let own = amplitude(k);
+            for (at, value) in wave.iter_mut().enumerate().filter(|_| own != 0.0) {
+                let phase = (k * at % WAVETABLE_SIZE) as f64 / WAVETABLE_SIZE as f64;
+                *value += own * (TAU * phase).sin();
+            }
+        }
+        Wavetable::from_frames(&wave).expect("a wave")
+    }
+
     /// 表を読んだ値の、倍音をそのまま足した値からの誤差 (音の RMS に対する dB)。
     fn error_db(amplitude: fn(usize) -> f64, hz: f64) -> f64 {
-        let table = Wavetable::from_harmonics(1, |_, harmonic| amplitude(harmonic));
+        let table = of_harmonics(amplitude);
         let steps = Steps::of(hz / 48_000.0);
         let sum = |level: usize, phase: f64| -> f64 {
             let own = (1..=harmonics_of(level)).map(|k| (k, amplitude(k)));
