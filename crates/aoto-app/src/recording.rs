@@ -138,15 +138,24 @@ impl Scribing {
     }
 
     /// 終える。
+    ///
+    /// 中で panic しても、[`Scribing::step`] と同じく、そこで終わった録音になる: 終わったことがアプリに届かないと、
+    /// アプリは録音中だと思ったままで、次の録音を断り続ける。
     pub fn finish(self) -> Recorded {
         // 書く先 (テイクの持ち主) は、ここで手放す: このあとは、アプリの層がテイクに触れる。
-        let (outcome, husk) = self.tape.finish();
+        let (outcome, husk, spool) = self.tape.finish();
+        let whole = let_go(spool) && !self.broke;
         Recorded {
             take: self.take,
-            outcome: outcome.filter(|_| !self.broke),
+            outcome: outcome.filter(|_| whole),
             husk,
         }
     }
+}
+
+/// `value` を捨てる。返すのは、壊れずに (panic せずに) 捨てられたか。
+fn let_go<T>(value: T) -> bool {
+    catch_unwind(AssertUnwindSafe(|| drop(value))).is_ok()
 }
 
 /// 終わった録音。[`crate::App::execute`] に渡すと、クリップになる (か、テイクとして残る)。
@@ -466,4 +475,23 @@ pub(crate) fn sound_name(track: &str) -> String {
     let safe = if safe.is_empty() { "Take" } else { &*safe };
     // 名前の上限に収まるよう、文字の境目で切る。拡張子は残す。
     format!("{}.wav", safe.chars().take(60).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Breaks;
+
+    impl Drop for Breaks {
+        fn drop(&mut self) {
+            panic!("broken on purpose");
+        }
+    }
+
+    #[test]
+    fn letting_go_of_something_that_breaks_is_told_and_goes_no_further() {
+        assert!(!let_go(Breaks));
+        assert!(let_go(()));
+    }
 }
