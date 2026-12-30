@@ -12,7 +12,7 @@ use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{Engine, Export, Offline, Play};
 use serde::{Deserialize, Serialize};
 
-use crate::projects::{self, BuildError};
+use crate::projects::{self, BuildError, Synth};
 use crate::sounds;
 
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -102,7 +102,25 @@ pub enum Mode {
     Full,
     /// 動くことだけを確かめる短い計測 (CI)。時間の数値に意味はない。
     Smoke,
+    /// 2 つのプログラムを周期の数で比べるための計測 ([`crate::versus`])。温めない: 決まった時間のあいだ書き出すと、
+    /// その周期の数はどちらのプログラムでも同じになって、差を薄める。
+    Ratio,
 }
+
+/// 何も言わなければ [`Mode::Ratio`] で比べるもの: 音源、エフェクト、道、曲を 1 つずつは含んで、全部で 1 分ほど。
+pub const COMPARED: [&str; 11] = [
+    BUSY,
+    DEVICES,
+    RACKED,
+    ECHOING,
+    KEYED,
+    MASTERED,
+    SAMPLED,
+    SONG,
+    CROSSING,
+    Synth::Fm.name(),
+    Synth::Analog.name(),
+];
 
 /// 1 つのプロジェクトをどれだけ書き出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,7 +226,12 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         ]
         .map(str::to_owned),
     );
+    names.extend(Synth::ALL.map(|own| own.name().to_owned()));
     Ok(names)
+}
+
+fn synth(name: &str) -> Option<Synth> {
+    Synth::ALL.into_iter().find(|own| own.name() == name)
 }
 
 /// 名前からプロジェクト (を持つセッション) を組み立てる。知らない名前は `None`。
@@ -217,6 +240,9 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 ///
 /// プロジェクトを組み立てられなかったとき。
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
+    if let Some(synth) = synth(name) {
+        return projects::all_voices_synthesized(synth).map(Some);
+    }
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
@@ -272,6 +298,14 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
 #[must_use]
 pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
+        (DEVICES | RACKED, Mode::Ratio) => (32_768, 1),
+        (BUSY | ECHOING | KEYED | MASTERED, Mode::Ratio) => (49_152, 1),
+        (SAMPLED | SONG | CROSSING, Mode::Ratio) => (8_192, 1),
+        (name, Mode::Ratio) if synth(name).is_some() => (8_192, 1),
+        (name, Mode::Ratio) => {
+            let full = plan(name, Mode::Full);
+            (full.frames, full.runs)
+        }
         (WORST | RESUMED | WRAPPING | LOOPING | LAUNCHING, Mode::Full) => (1_024, 2),
         // 折り返しのフレーム (66,206、ループは 4,137) と、起動のフレーム (16,552) を含むところまで。
         (WRAPPING | LOOPING | LAUNCHING, Mode::Smoke) => (1_024, 1),
@@ -280,16 +314,19 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (LOOPING_FAST | WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (
-            CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS,
+            CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS
+            | STRIKING_RACKED | STRIKING_APART,
             Mode::Full,
         ) => (8_192, 5),
+        (name, Mode::Full) if synth(name).is_some() => (8_192, 5),
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
         (
             BUSY | DEVICES | RACKED | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING
             | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
-            | KEYED_MOVING | MASTERED | MASTER_MOVING,
+            | KEYED_MOVING | MASTERED | MASTER_MOVING | ECHOING | CLIPS | CLIPS_HIGH
+            | CLIPS_RESTARTING,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -313,11 +350,11 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         runs,
         warm_up: match mode {
             Mode::Full => Duration::from_millis(200),
-            Mode::Smoke => Duration::ZERO,
+            Mode::Smoke | Mode::Ratio => Duration::ZERO,
         },
         expect: match (name, mode) {
             (WAITING | UNHEARD, Mode::Full) => Expect::SilenceWithinDeadline,
-            (WAITING | UNHEARD, Mode::Smoke) => Expect::Silence,
+            (WAITING | UNHEARD, Mode::Smoke | Mode::Ratio) => Expect::Silence,
             // 1 フレームだけ鳴るノートが、毎フレーム発音して、余韻を残して消える (発音は上限の数まで、横取りが続く)。
             // 鳴っている発音の数は上限で決まるので、ノートがいくつあっても間に合うはず。
             (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
@@ -423,7 +460,7 @@ impl BuildReport {
 pub fn measure_build(build: Build, mode: Mode) -> Result<BuildReport, BuildError> {
     let runs = match mode {
         Mode::Full => 21,
-        Mode::Smoke => 2,
+        Mode::Smoke | Mode::Ratio => 2,
     };
     let mut session = build.session()?;
     let mut planner = Planner::new(SAMPLE_RATE);
@@ -1117,6 +1154,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \
          ファイルを 48 kHz で 2 オクターブ上げて読むのと同じ)、`all_voices_sampled_in_tiny_loops` は、さらに 48 フレームのループを\n  \
          回すもの (補間のタップが、毎フレーム何周もする)、\n  \
+         `all_voices_fm…`・`all_voices_wavetable…`・`all_voices_analog…` は、同じ数の発音をシンセで鳴らし続けるもの (うしろのエフェクトは\n  \
+         バイパス。`…_shaped` はワープと位置の包絡、`…_ladder` は波をすべて鳴らして歪ませたもの、`…_moving` はさらに値を LFO で動かすもの)、\n  \
          `all_tracks_audio_clips` は、上限の数のトラックすべてで、ステレオのオーディオクリップをループで鳴らし続けるもの、\n  \
          `all_tracks_audio_clips_two_octaves_up` は、それを 2 オクターブ上げたもの (1 フレームに 4 フレーム読む)、\n  \
          `all_tracks_audio_clips_restarting` は、4 オクターブ上げて、6 フレームごとに頭へ戻し続けるもの (いつも、前の音と混ぜている途中)、\n  \
@@ -1324,6 +1363,21 @@ mod tests {
             }
         }
         assert!(session("no such case").expect("build").is_none());
+    }
+
+    /// 上限の数のトラックが鳴るものは、1 回が長い。軽いもののための回数 (50) で測ると、1 つで何分もかかる。
+    #[test]
+    fn a_full_project_is_never_measured_as_often_as_a_light_one() {
+        for name in case_names().expect("names") {
+            let runs = plan(&name, Mode::Full).runs;
+            let tracks = session(&name)
+                .expect("build")
+                .expect("known")
+                .project()
+                .tracks
+                .len();
+            assert!(tracks < MAX_TRACKS || runs <= 10, "{name}: {runs} runs");
+        }
     }
 
     #[test]
