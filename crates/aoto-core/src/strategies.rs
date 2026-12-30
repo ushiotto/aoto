@@ -1880,15 +1880,21 @@ pub fn needs_pads(command: &Command) -> bool {
     }
 }
 
-/// サンプラー (ファイルの版 13 から) の設定を書くコマンドか。古い版の形にするテストが、除くために使う。
+/// 音源のデバイスに、ファイルの版 13 より新しいもの (サンプラーと、そのあとに足した音源の、設定と種類) を書くコマンドか。古い版の形に
+/// するテストが、除くために使う。
+///
+/// 版 12 までの音源のデバイスのパラメータは、種類だけ。だから、足したパラメータは、ここに書かなくても除かれる。
 #[must_use]
-pub fn needs_the_sampler(command: &Command) -> bool {
+pub fn needs_a_newer_instrument(command: &Command) -> bool {
     match command {
         Command::TrackSetSample { .. } | Command::TrackClearSample { .. } => true,
-        Command::DeviceSetParam { param, value, .. } => {
-            param.name().starts_with("smp_")
-                || *value == ParamValue::Instrument(Instrument::Sampler)
-        }
+        Command::DeviceSetParam { param, value, .. } => match value {
+            ParamValue::Instrument(Instrument::Saw | Instrument::Kick | Instrument::Hat) => false,
+            ParamValue::Instrument(
+                Instrument::Sampler | Instrument::Drums | Instrument::Fm | Instrument::Wavetable,
+            ) => true,
+            _ => *param != ParamId::Instrument && DeviceKind::Instrument.params().contains(param),
+        },
         _ => false,
     }
 }

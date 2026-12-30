@@ -4,7 +4,8 @@ import { rateOf, sceneIn, unready } from "../logic/exportOrder";
 import { chosenSlot, type Chosen } from "../logic/slots";
 import type { Job, JobId, View } from "../types";
 import { Dialog, type DialogChoice } from "./Dialog";
-import { ExportLevel, ExportShape, ExportStems, ExportTailFields } from "./ExportFields";
+import { ExportShape, ExportStems, ExportTailFields } from "./ExportFields";
+import { ExportLevel } from "./ExportLevel";
 import { ExportWhatFields } from "./ExportWhat";
 import { JobProgress } from "./JobProgress";
 

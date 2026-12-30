@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { present } from "../test/present";
 import { project, track, view } from "../test/fixtures";
+import { aimed } from "./exportLevel";
 import {
   choicesIn,
   exportOrder,
@@ -12,7 +13,6 @@ import {
   positionText,
   rateOf,
   sceneIn,
-  parsePeak,
   suggestedName,
   unready,
 } from "./exportOrder";
@@ -115,26 +115,16 @@ test("a position is shown as bar, beat and tick, and an open end as nothing", ()
   expect(fromLoop({ enabled: false, start: 4, end: 8 })).toEqual({ from: 4, to: 8 });
 });
 
-test("the peak and the dither go into the order only where they are asked for and mean something", () => {
-  const chosen = { ...FIRST_CHOICES, normalize: true, peak: -0.5, dither: true };
-  expect(exportOrder({ ...chosen, format: "i16" }, ON, OUT)).toMatchObject({ normalize: -0.5, dither: true });
-  const float = exportOrder(chosen, ON, OUT);
-  expect(float).toMatchObject({ normalize: -0.5 });
-  expect(float).not.toHaveProperty("dither");
-  expect(exportOrder({ ...FIRST_CHOICES, peak: -6 }, ON, OUT)).not.toHaveProperty("normalize");
+test("the dither goes into the order only where it is asked for and means something", () => {
+  const chosen = { ...FIRST_CHOICES, dither: true };
+  expect(exportOrder({ ...chosen, format: "i16" }, ON, OUT)).toMatchObject({ dither: true });
+  expect(exportOrder(chosen, ON, OUT)).not.toHaveProperty("dither");
 });
 
-test.each([
-  ["-1", -1],
-  [" -0.25 ", -0.25],
-  ["0", 0],
-  ["-60", -60],
-  ["-60.01", null],
-  ["0.1", null],
-  ["-", null],
-  ["", null],
-])("a typed peak %s is read as %s", (typed, peak) => {
-  expect(parsePeak(typed)).toBe(peak);
+test("the levels to reach go into the order", () => {
+  const aims = aimed(FIRST_CHOICES.aims, "lufs", { on: true, at: -9 });
+  expect(exportOrder({ ...FIRST_CHOICES, aims }, ON, OUT)).toMatchObject({ lufs: -9 });
+  expect(exportOrder(FIRST_CHOICES, ON, OUT)).not.toHaveProperty("lufs");
 });
 
 test("the suggested file stands beside the project", () => {

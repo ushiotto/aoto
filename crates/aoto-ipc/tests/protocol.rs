@@ -478,6 +478,7 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 cut_off_db: Some(0.5),
                 samples: Vec::new(),
                 gain_db: Some(0.5),
+                short_lu: Some(0.5),
                 stems: Some(StemsReport {
                     mix: String::new(),
                     files: vec![
@@ -1361,6 +1362,8 @@ fn split(mut request: Request) -> Request {
     if let Request::Export { order } = &mut request {
         order.stems = true;
         order.normalize = Some(0.5);
+        order.lufs = Some(0.5);
+        order.true_peak = Some(0.5);
         order.dither = true;
     }
     request
@@ -1410,6 +1413,8 @@ fn export(what: ExportWhat, format: ExportFormat) -> Request {
             format,
             stems: false,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         },
     }

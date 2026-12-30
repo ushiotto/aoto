@@ -16,12 +16,13 @@ import type { SatShape } from "./SatShape";
 import type { ScaleOutside } from "./ScaleOutside";
 import type { ScaleRoot } from "./ScaleRoot";
 import type { ScaleType } from "./ScaleType";
+import type { WaveTable } from "./WaveTable";
 
 /**
  * デバイスのパラメータの決まり (範囲・単位・既定値)。Rust の表 (crates/aoto-core/src/parameters.rs) の写し。
  */
 export const PARAMETERS: ReadonlyArray<ParamDescriptor> = [
-  {"id":"instrument","device":"instrument","pads":"never","label":"Instrument","unit":"none","range":{"choices":["saw","kick","hat","sampler","drums","fm"]},"default":"saw","scaling":"discrete","smoothing":{"kind":"step"},"automation":"never"},
+  {"id":"instrument","device":"instrument","pads":"never","label":"Instrument","unit":"none","range":{"choices":["saw","kick","hat","sampler","drums","fm","wavetable"]},"default":"saw","scaling":"discrete","smoothing":{"kind":"step"},"automation":"never"},
   {"id":"smp_start","device":"instrument","pads":"both","label":"Start","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"},"automation":"never"},
   {"id":"smp_end","device":"instrument","pads":"both","label":"End","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"next_note"},"automation":"never"},
   {"id":"smp_root","device":"instrument","pads":"both","label":"Root","unit":"none","range":{"min":0.0,"max":127.0,"off":null,"integer":true},"default":60.0,"scaling":"discrete","smoothing":{"kind":"next_note"},"automation":"never"},
@@ -44,6 +45,13 @@ export const PARAMETERS: ReadonlyArray<ParamDescriptor> = [
   {"id":"fm_attack_ms","device":"instrument","pads":"never","label":"Index attack","unit":"ms","range":{"min":1.0,"max":20000.0,"off":0.0,"integer":false},"default":0.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"},"automation":"never"},
   {"id":"fm_decay_ms","device":"instrument","pads":"never","label":"Index decay","unit":"ms","range":{"min":5.0,"max":20000.0,"off":null,"integer":false},"default":500.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"},"automation":"never"},
   {"id":"fm_sustain","device":"instrument","pads":"never","label":"Index sustain","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":1.0,"scaling":"linear","smoothing":{"kind":"next_note"},"automation":"never"},
+  {"id":"wt_table","device":"instrument","pads":"never","label":"Table","unit":"none","range":{"choices":["shapes","hollow","sync","vowel","steps","comb","clang","static"]},"default":"shapes","scaling":"discrete","smoothing":{"kind":"next_note"},"automation":"never"},
+  {"id":"wt_position","device":"instrument","pads":"never","label":"Position","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5},"automation":"linear"},
+  {"id":"wt_warp","device":"instrument","pads":"never","label":"Warp","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"ramp","ms":5},"automation":"linear"},
+  {"id":"wt_amount","device":"instrument","pads":"never","label":"Position sweep","unit":"none","range":{"min":-1.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"},"automation":"never"},
+  {"id":"wt_attack_ms","device":"instrument","pads":"never","label":"Position attack","unit":"ms","range":{"min":1.0,"max":20000.0,"off":0.0,"integer":false},"default":0.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"},"automation":"never"},
+  {"id":"wt_decay_ms","device":"instrument","pads":"never","label":"Position decay","unit":"ms","range":{"min":5.0,"max":20000.0,"off":null,"integer":false},"default":500.0,"scaling":"logarithmic","smoothing":{"kind":"next_note"},"automation":"never"},
+  {"id":"wt_sustain","device":"instrument","pads":"never","label":"Position sustain","unit":"none","range":{"min":0.0,"max":1.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"next_note"},"automation":"never"},
   {"id":"drive_db","device":"drive","pads":"never","label":"Drive","unit":"db","range":{"min":0.0,"max":48.0,"off":null,"integer":false},"default":0.0,"scaling":"linear","smoothing":{"kind":"step"},"automation":"linear"},
   {"id":"distortion","device":"drive","pads":"never","label":"Distortion","unit":"none","range":{"choices":["fold","clip"]},"default":"fold","scaling":"discrete","smoothing":{"kind":"step"},"automation":"hold"},
   {"id":"crush_bits","device":"crush","pads":"never","label":"Bits","unit":"bits","range":{"min":1.0,"max":16.0,"off":0.0,"integer":true},"default":0.0,"scaling":"discrete","smoothing":{"kind":"step"},"automation":"hold"},
@@ -152,6 +160,7 @@ export const CHOICES: {
   readonly smp_reverse: ReadonlyArray<BandSwitch>;
   readonly smp_loop: ReadonlyArray<BandSwitch>;
   readonly fm_shape: ReadonlyArray<FmShape>;
+  readonly wt_table: ReadonlyArray<WaveTable>;
   readonly distortion: ReadonlyArray<Distortion>;
   readonly filter: ReadonlyArray<Filter>;
   readonly eq_low_cut: ReadonlyArray<BandSwitch>;
@@ -175,11 +184,12 @@ export const CHOICES: {
   readonly arp_retrigger: ReadonlyArray<BandSwitch>;
   readonly pad_mute: ReadonlyArray<BandSwitch>;
 } = {
-  instrument: ["saw","kick","hat","sampler","drums","fm"],
+  instrument: ["saw","kick","hat","sampler","drums","fm","wavetable"],
   smp_mode: ["gated","one_shot"],
   smp_reverse: ["disabled","enabled"],
   smp_loop: ["disabled","enabled"],
   fm_shape: ["smooth","square"],
+  wt_table: ["shapes","hollow","sync","vowel","steps","comb","clang","static"],
   distortion: ["fold","clip"],
   filter: ["off","lowpass","highpass","bandpass"],
   eq_low_cut: ["disabled","enabled"],

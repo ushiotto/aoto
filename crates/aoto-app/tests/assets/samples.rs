@@ -1077,6 +1077,8 @@ fn an_export_borrows_the_sounds_the_app_has_read() {
             format: ExportFormat::F32,
             stems: false,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         },
     };

@@ -114,6 +114,8 @@ fn export_words(order: &ExportOrder) -> Vec<String> {
     rest.extend(order.stems.then(|| "--stems".to_owned()));
     let normalize = order.normalize.map(|peak| format!("--normalize={peak}"));
     rest.extend(normalize);
+    rest.extend(order.lufs.map(|own| format!("--lufs={own}")));
+    rest.extend(order.true_peak.map(|own| format!("--true-peak={own}")));
     rest.extend(order.dither.then(|| "--dither".to_owned()));
     rest
 }
@@ -4568,6 +4570,8 @@ fn export(what: ExportWhat) -> Request {
             format: ExportFormat::I24,
             stems: false,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         },
     }

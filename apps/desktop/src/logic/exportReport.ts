@@ -61,6 +61,18 @@ function named(files: readonly StemReport[]): string {
   return `${names.join("、")}${rest > 0 ? ` ほか ${rest} 本` : ""}`;
 }
 
+/** 頼んだ LUFS に届かなかったこと (1 桁めに出るなら) と、サンプルのあいだだけで 0 dB を超えること。 */
+function limitNotes({ short_lu: short, true_peak_db: between, samples_over_0db: over }: ExportReport): string[] {
+  return [
+    ...(short === undefined || short < 0.05
+      ? []
+      : [`ピークが先に届いたので、頼んだ LUFS より ${short.toFixed(1)} LU 小さくなっています`]),
+    ...(over === 0 && between !== null && between > 0
+      ? ["サンプルのあいだで 0 dB を超えています (再生する機器で割れることがあります)"]
+      : []),
+  ];
+}
+
 function stemWarnings({ files }: StemsReport, format: ExportFormat): string[] {
   const over = files.filter(({ samples_over_0db: count }) => count > 0);
   const cut = files.filter(({ cut_off_db: level }) => level !== undefined);
@@ -99,7 +111,7 @@ export function exportNews(end: Exported | Unexported): ExportNews {
       ...sizes(report),
       ...(report.gain_db === undefined ? [] : [gained(report.gain_db)]),
     ].join(" · "),
-    notes: stems === undefined ? [] : stemNotes(stems),
+    notes: [...limitNotes(report), ...(stems === undefined ? [] : stemNotes(stems))],
     warnings: [
       ...(over > 0 ? [`${mix}${loud(over, format)}`] : []),
       ...(cut === undefined ? [] : [`${mix}終わりで音が切れています (${db(cut)})`]),

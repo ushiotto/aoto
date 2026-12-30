@@ -1573,6 +1573,43 @@ fn super_states(session: &Session) -> (Vec<Value>, Vec<Value>) {
     (json(undo), json(redo))
 }
 
+/// 版 12 のファイルの音源のデバイスにないパラメータは、どれも、古い版の形にするテストが除く。足したばかりのものも。
+#[test]
+fn tests_of_old_versions_leave_out_every_parameter_that_their_instruments_did_not_have() {
+    let old = fixtures();
+    let old = old
+        .iter()
+        .find(|own| own.version == 12 && own.name == "early")
+        .expect("v12-early");
+    let file: Value = serde_json::from_str(&old.text).expect("json");
+    let devices = file["payload"]["project"]["tracks"][0]["devices"].as_array();
+    let instrument = devices
+        .into_iter()
+        .flatten()
+        .find(|device| device["kind"] == "instrument")
+        .expect("an instrument");
+    let session = Session::demo();
+    let track = &session.project().tracks[0];
+    let own = track
+        .devices
+        .iter()
+        .find(|own| own.kind() == DeviceKind::Instrument);
+    for param in DeviceKind::Instrument.params() {
+        let command = Command::DeviceSetParam {
+            track: track.id.into(),
+            device: own.expect("an instrument").id.into(),
+            param: *param,
+            value: track.param(*param).expect("a value"),
+        };
+        assert_eq!(
+            aoto_core::strategies::needs_a_newer_instrument(&command),
+            instrument.get(param.name()).is_none(),
+            "{}",
+            param.name()
+        );
+    }
+}
+
 proptest::proptest! {
     #![proptest_config(aoto_cases::usual(256))]
 
@@ -1607,7 +1644,7 @@ proptest::proptest! {
         // 版 3 のトラックは、決まった 5 つのデバイスぶんの項目しか持てない。チェーンの並びとミキサーを変えるコマンドと、
         // 音声ファイルのコマンド (版 9 から) は使わない。
         // クリップを別のトラックへ移す編集も、その版にはなかった。
-        let reshapes = |command: &Command| aoto_core::strategies::needs_pads(command) || aoto_core::strategies::needs_the_sampler(command) || aoto_core::strategies::needs_audio_clips(command) || aoto_core::strategies::needs_envelopes(command) || aoto_core::strategies::needs_lfos(command) || aoto_core::strategies::needs_racks(command) || aoto_core::strategies::needs_the_song(command) || aoto_core::strategies::needs_warp(command) || matches!(
+        let reshapes = |command: &Command| aoto_core::strategies::needs_pads(command) || aoto_core::strategies::needs_a_newer_instrument(command) || aoto_core::strategies::needs_audio_clips(command) || aoto_core::strategies::needs_envelopes(command) || aoto_core::strategies::needs_lfos(command) || aoto_core::strategies::needs_racks(command) || aoto_core::strategies::needs_the_song(command) || aoto_core::strategies::needs_warp(command) || matches!(
             command,
             Command::ReturnAdd { .. }
                 | Command::GroupAdd { .. }

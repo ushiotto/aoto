@@ -308,6 +308,8 @@ export type { Warp } from "./Warp";
 export type { WarpMarker } from "./WarpMarker";
 export type { WarpMode } from "./WarpMode";
 export type { WarpScale } from "./WarpScale";
+export type { WaveTable } from "./WaveTable";
+export type { WavetableSettings } from "./WavetableSettings";
 export type { WriteRefusal } from "./WriteRefusal";
 export type { WriteRefusalReason } from "./WriteRefusalReason";
 export type { Writing } from "./Writing";

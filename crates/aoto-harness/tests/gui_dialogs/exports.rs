@@ -100,6 +100,8 @@ fn export(name: &str, blocked: bool, stems: bool) -> Value {
         format: ExportFormat::I24,
         stems,
         normalize: None,
+        lufs: None,
+        true_peak: None,
         dither: false,
     };
     let done = step(&mut place, &mut app, &Request::Export { order });
