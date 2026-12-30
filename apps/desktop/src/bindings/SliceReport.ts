@@ -12,6 +12,10 @@ export type SliceReport = {
  */
 track?: TrackId, scene: SceneId, 
 /**
+ * 切れるところ: 音声ファイルのフレーム `start` から、`end` の手前まで。
+ */
+start: number, end: number, 
+/**
  * 頭から順に。
  */
 cuts: Array<SliceCut>, 

@@ -729,6 +729,34 @@
   },
   {
     "request": {
+      "op": "clip_hear",
+      "track": {
+        "id": 7
+      },
+      "scene": {
+        "id": 3
+      },
+      "start": 0,
+      "end": 6000,
+      "over": false,
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live clip-hear --start=0 --end=6000 id:7 id:3 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "clip_hear",
+      "track": 2,
+      "scene": 1,
+      "start": 48000,
+      "end": 96001,
+      "over": true
+    },
+    "line": "aoto --live clip-hear --start=48000 --end=96001 --over 2 1"
+  },
+  {
+    "request": {
       "op": "preset_save",
       "name": "Acid, slow",
       "track": 3

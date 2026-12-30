@@ -22,4 +22,6 @@ export const BOUNCES: Request[] = [
   slice({ type: "hits" }),
   { op: "clip_slice", order: { ...PLACE, by: { type: "grid", beats: 0.5 }, dry_run: true }, ...SEEN },
   slice({ type: "at", frames: [24000, 48000] }),
+  { op: "clip_hear", track: { id: 7 }, scene: { id: 3 }, start: 0, end: 6000, over: false, ...SEEN },
+  { op: "clip_hear", track: 2, scene: 1, start: 48_000, end: 96_001, over: true },
 ];

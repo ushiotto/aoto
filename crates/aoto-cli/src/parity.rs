@@ -164,6 +164,20 @@ fn arguments(request: &Request) -> Vec<String> {
             let words = ["monitor-listen".to_owned(), listening.to_string()];
             with(expected, &None, words.into_iter().chain(turn).collect())
         }
+        Request::ClipHear {
+            track,
+            scene,
+            start,
+            end,
+            over,
+            expected,
+        } => {
+            let words = ["clip-hear".to_owned(), track.to_string(), scene.to_string()];
+            let stretch = [format!("--start={start}"), format!("--end={end}")];
+            let over = over.then(|| "--over".to_owned());
+            let words = words.into_iter().chain(stretch).chain(over);
+            with(expected, &None, words.collect())
+        }
         Request::PadPlay {
             track,
             pad,
@@ -1757,6 +1771,7 @@ impl Side {
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
             | Request::PadPlay { .. }
+            | Request::ClipHear { .. }
             | Request::MonitorListen { .. }
             | Request::SoundStop
             | Request::SoundPlaySet { .. }
@@ -2179,6 +2194,7 @@ impl Rig {
                 | Request::MidiSend { .. }
                 | Request::MidiLearn { .. }
                 | Request::PadPlay { .. }
+                | Request::ClipHear { .. }
                 | Request::MonitorListen { .. }
                 | Request::SoundPlay { .. }
                 | Request::SoundStop
@@ -2408,6 +2424,7 @@ impl Rig {
             | Request::MidiSend { .. }
             | Request::MidiLearn { .. }
             | Request::PadPlay { .. }
+            | Request::ClipHear { .. }
             | Request::MonitorListen { .. }
             | Request::SoundPlay { .. }
             | Request::SoundStop
@@ -2511,6 +2528,7 @@ fn variant(request: &Request) -> String {
         Request::MidiSend { .. } => "midi-send".to_owned(),
         Request::MidiLearn { .. } => "midi-learn".to_owned(),
         Request::PadPlay { .. } => "pad-play".to_owned(),
+        Request::ClipHear { .. } => "clip-hear".to_owned(),
         Request::MonitorListen { .. } => "monitor-listen".to_owned(),
         Request::SoundPlay { .. } => "sound-play".to_owned(),
         Request::SoundStop => "sound-stop".to_owned(),
@@ -2639,6 +2657,8 @@ fn table() -> Vec<(Request, bool)> {
         ),
         (slice(SliceBy::Hits, false), false),
         (slice(SliceBy::Grid { beats: 0.5 }, true), true),
+        (hear_part(1, 90), true),
+        (hear_part(90, 90), false),
         (slice(SliceBy::Grid { beats: 0.5 }, false), true),
         (slice(SliceBy::At { frames: vec![5, 3] }, false), true),
         (new(), true),
@@ -4652,6 +4672,21 @@ fn take_discard(take: &str) -> Request {
     }
 }
 
+/// [`slice`] と同じクリップの音の、一部を聞く。
+fn hear_part(start: u64, end: u64) -> Request {
+    let Request::ClipSlice { order, .. } = slice(SliceBy::Hits, false) else {
+        panic!("slice は、clip_slice を作る");
+    };
+    Request::ClipHear {
+        track: order.track,
+        scene: order.scene,
+        start,
+        end,
+        over: false,
+        expected: Expected::NOTHING,
+    }
+}
+
 fn pad_play(track: aoto_core::TrackRef, pad: usize, velocity: u8) -> Request {
     Request::PadPlay {
         track,
@@ -4811,6 +4846,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Touch { expected: slot, .. }
         | Request::MidiLearn { expected: slot, .. }
         | Request::PadPlay { expected: slot, .. }
+        | Request::ClipHear { expected: slot, .. }
         | Request::MonitorListen { expected: slot, .. }
         | Request::New { expected: slot }
         | Request::Open { expected: slot, .. }

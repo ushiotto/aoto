@@ -72,7 +72,9 @@ pub(crate) struct Slicing {
     track: TrackId,
     scene: SceneId,
     muted: bool,
-    slices: Vec<Slice>,
+    /// 切れるところ。
+    room: std::ops::Range<u64>,
+    cuts: Vec<SliceCut>,
     commands: Vec<Command>,
 }
 
@@ -277,8 +279,15 @@ fn played(
         let to = pace.ticks(spans, turns, next).min(length);
         // 1 tick に満たないノートは置けない (いちばん高いレートでも、1 フレームは 1 tick より長い)。
         all.push((frame, from, to.max(from + 1)));
-        if all.len() > MAX_NOTES_PER_CLIP {
-            return Err(SliceError::TooManyNotes);
+        // 1 周めは、数えきる: 多すぎるのが、くり返しではなく切れ目なら、その数を言う。
+        if turns > 0 && all.len() > MAX_NOTES_PER_CLIP {
+            let heard: BTreeSet<u64> = all.iter().map(|(frame, ..)| *frame).collect();
+            let found = heard.len();
+            return Err(if found > MOST_SHOWN {
+                SliceError::TooMany { found }
+            } else {
+                SliceError::TooManyNotes
+            });
         }
         frame = next;
         if next == end {
@@ -339,7 +348,30 @@ impl Slicing {
         let cuts = cuts(by, &spans, &pace, source.sample_rate, hits)?;
         let length = Beats::from_f64(clip.length_beats).unwrap_or_default();
         let played = played(&cuts, &spans, &pace, length.ticks())?;
-        let slices = slices(&cuts, &spans, &played, (audio, source))?;
+        let heard: BTreeSet<u64> = played.iter().map(|(frame, ..)| *frame).collect();
+        let is_answer = order.dry_run && heard.len() > MAX_PADS_PER_TRACK;
+        if heard.len()
+            > if order.dry_run {
+                MOST_SHOWN
+            } else {
+                MAX_PADS_PER_TRACK
+            }
+        {
+            return Err(SliceError::TooMany { found: heard.len() }.into());
+        }
+        let own = Self {
+            track: track.id,
+            scene,
+            muted: track.strip.muted,
+            room: room(&spans, &pace, length.ticks(), clip.length_beats),
+            cuts: marked(&heard, &spans),
+            commands: Vec::new(),
+        };
+        if is_answer {
+            // このままでは切れない。どこを消せばよいかを、見て決めるための答え。
+            return Ok(own);
+        }
+        let slices = slices(&cuts, &spans, heard, (audio, source))?;
         let commands = commands(
             project,
             (track, scene),
@@ -348,13 +380,7 @@ impl Slicing {
             &played,
             source,
         );
-        let own = Self {
-            track: track.id,
-            scene,
-            muted: track.strip.muted,
-            slices,
-            commands,
-        };
+        let own = Self { commands, ..own };
         own.rehearse(session)?;
         Ok(own)
     }
@@ -379,31 +405,52 @@ impl Slicing {
     /// 結果。`project` は、確定した曲。切れ目を尋ねられただけなら `None`。
     pub(crate) fn report(&self, project: Option<&Project>) -> SliceReport {
         let last = project.and_then(|project| project.tracks.last());
-        let cuts = self.slices.iter().map(|own| SliceCut {
-            frame: own.start,
-            note: own.note,
-        });
         SliceReport {
             track: last.map(|own| own.id).filter(|id| *id != self.track),
             scene: self.scene,
-            cuts: cuts.collect(),
+            start: self.room.start,
+            end: self.room.end,
+            cuts: self.cuts.clone(),
             doubled: !self.muted,
         }
     }
+}
+
+/// 尋ねただけのときに、答える切れ目の数の上限。
+const MOST_SHOWN: usize = 1_024;
+
+/// 切れるところ。クリップが音より先に終わるなら、そこまで。
+fn room(spans: &AudioSpans, pace: &Pace<'_>, length: u64, beats: f64) -> std::ops::Range<u64> {
+    let back = spans.repeated.map_or(spans.start, |own| own.start);
+    let end = spans.repeated.map_or(spans.region.end, |own| own.end);
+    let stop = if pace.ticks(spans, 0, end) > length {
+        end.min(pace.frame(spans.start, beats))
+    } else {
+        end
+    };
+    back.min(spans.start)..stop
+}
+
+/// 鳴る切れ目 `heard` と、そのパッド。
+fn marked(heard: &BTreeSet<u64>, spans: &AudioSpans) -> Vec<SliceCut> {
+    let back = spans.repeated.map(|own| own.start);
+    let notes = (FIRST_NOTE..).take(MAX_PADS_PER_TRACK).map(Some);
+    let notes = notes.chain(std::iter::repeat(None));
+    let marks = heard.iter().zip(notes).map(|(&frame, note)| SliceCut {
+        frame,
+        note,
+        fixed: frame == spans.start || Some(frame) == back,
+    });
+    marks.collect()
 }
 
 /// 鳴る切れ目ごとの、スライス。
 fn slices(
     cuts: &BTreeSet<u64>,
     spans: &AudioSpans,
-    played: &[(u64, u64, u64)],
+    heard: BTreeSet<u64>,
     (audio, source): (&AudioClip, &AssetSource),
 ) -> Result<Vec<Slice>, SliceError> {
-    let heard: BTreeSet<u64> = played.iter().map(|(frame, ..)| *frame).collect();
-    let found = heard.len();
-    if found > MAX_PADS_PER_TRACK {
-        return Err(SliceError::TooMany { found });
-    }
     let last = spans.repeated.map_or(spans.region.end, |own| own.end);
     let edge = ceil(EDGE_SECONDS * f64::from(source.sample_rate) * speed_of(audio));
     let is_heard = heard.clone();

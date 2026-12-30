@@ -41,6 +41,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   lane: { selector: ".lane-plot", gesture: "エンベロープの点を選んで押す" },
   line: { selector: ".song-line .lane-plot", gesture: "曲の線の点を選んで押す" },
   warp: { selector: ".marker-strip", gesture: "ワープのマーカーの帯で押す" },
+  slice: { selector: ".marker-strip", gesture: "切れ目の帯で押す" },
   lfo: { selector: ".lfo-target [role=slider]", gesture: "LFO の量か始まりのつまみにフォーカスを置いて押す" },
   browser: { selector: ".sound-list", gesture: "見つけた音の一覧で押す" },
   pads: { selector: ".pad-grid", gesture: "パッドのマス目で押す" },
@@ -48,13 +49,13 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
 };
 
 /** 欄を開いて、別に調べる場所。 */
-const OWN = ["chain", "lane", "clip", "warp", "lfo", "browser", "pads", "song", "track"] as const;
+const OWN = ["chain", "lane", "clip", "warp", "slice", "lfo", "browser", "pads", "song", "track"] as const;
 type Own = (typeof OWN)[number];
 
 /**
  * キーの操作。キーの登録簿 (src/logic/keymap.ts) から作る: ここに、キーを 1 つも書かない。
  * デバイスチェーンの欄の中だけのキー (`chain`) と、エンベロープの欄の中だけのキー (`lane`) は、欄を開いて調べる
- * (visual/mapChain.ts、visual/mapLane.ts)。クリップの波形のキー (`clip`) と、ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts、
+ * (visual/mapChain.ts、visual/mapLane.ts)。クリップの波形のキー (`clip`) と、ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts、切れ目の帯のキー (`slice`) は visual/mapSlice.ts、
  * LFO のつまみのキー (`lfo`) は visual/mapLfo.ts、見つけた音の一覧のキー (`browser`) は visual/mapSounds.ts、
  * 曲の画面のキー (`song`) は visual/mapSong.ts、トラックの見出しのキー (`track`) は visual/mapTracks.ts。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。

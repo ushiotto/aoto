@@ -2,7 +2,6 @@ import type { Alone } from "../logic/action";
 import { useBound } from "./useBound";
 import { useEdgeScroll, type Axis, type EdgeScroll } from "./useEdgeScroll";
 import { useKeyTarget } from "./useKeyTarget";
-import type { Way } from "./useOnWay";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 export type { Pointer } from "./usePointerHold";
@@ -17,8 +16,8 @@ interface Held<Drag> {
   box: DOMRect;
 }
 
-interface Moves<Part, Drag> {
-  way: Pick<Way<unknown, Part>, "send">;
+interface Moves<Part, Drag, Sent> {
+  way: { send: (to: Part, action: Sent) => void };
   /** 位置を測る欄。言わなければ、掴んだ要素。 */
   area?: (e: Pointer) => DOMRect;
   /** 掴んでいるものが、まだ掴んだときのままか。違えば null。 */
@@ -26,7 +25,7 @@ interface Moves<Part, Drag> {
   /** ポインターのところまで動かした姿。 */
   to: (drag: Drag, e: Pointer, box: DOMRect) => Drag;
   /** `last` で離した。替わるなら、替わったあとの姿と、送るもの。 */
-  drop: (last: Drag) => { to: Part; action: Alone } | null;
+  drop: (last: Drag) => { to: Part; action: Sent } | null;
   /** Option を押した・放した (ポインターが止まっていても)。 */
   option?: (drag: Drag, held: boolean) => Drag;
   hover?: (e: Pointer | null) => void;
@@ -54,8 +53,10 @@ export interface LineDrag<Drag> {
  * 並びの中のもの (点、マーカー、ノート) と LFO の値のドラッグ: 掴む → 離す → 答えを待つ。途中の姿は画面だけのもので、離したときに 1 つだけ送り、答えが来るまで、
  * 離した姿のまま描く (src/logic/onWay.ts)。並びが変わる・欄の場所か大きさが変わる (同じポインターの位置が、見せていたのとは別の場所になる)・
  * Escape・窓がうしろに回ると、何も送らずに終わる。
+ *
+ * 画面だけのもの (切る前の切れ目) も、ここを通る: 離したら、`way` がその場で替える。
  */
-export function useLineDrag<Part, Drag>({
+export function useLineDrag<Part, Drag, Sent = Alone>({
   way,
   area = boxOf,
   live,
@@ -64,7 +65,7 @@ export function useLineDrag<Part, Drag>({
   option,
   hover,
   scroll,
-}: Moves<Part, Drag>): LineDrag<Drag> {
+}: Moves<Part, Drag, Sent>): LineDrag<Drag> {
   const [held, setHeld] = useBound<Held<Drag>>((own) => (live(own.drag) === null ? null : own));
   const edge = useEdgeScroll(
     held !== null && scroll !== undefined,
