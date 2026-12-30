@@ -77,12 +77,35 @@ impl Reduction {
     }
 }
 
+/// 鳴らしながら測った、マスターの聞こえる大きさ (ITU-R BS.1770-4) と、サンプルのあいだまで見たピーク。
+///
+/// 測る場所は、マスターのメーターと同じ (リミッターのあと、メトロノームの前)。0.1 秒ごとに進む。測れなければ null。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct LiveLoudness {
+    /// 直近 0.4 秒の大きさ (LUFS)。
+    pub momentary_lufs: Option<f32>,
+    /// 直近 3 秒の大きさ (LUFS)。
+    pub short_term_lufs: Option<f32>,
+    /// 再生を始めてから (か、[`crate::Request::MeterReset`] から) の、全体の大きさ (LUFS)。書き出しの `lufs` と同じ測り方。
+    /// ループの折り返しと頭出しでは、測り直さない。
+    pub integrated_lufs: Option<f32>,
+    /// 同じあいだのピーク (dBTP)。0 を超えることがある (止めない)。
+    pub true_peak_db: Option<f32>,
+    /// 同じあいだに、測れなかった音の長さ (ミリ秒。少なくとも)。0 でなければ、上の 2 つは、鳴った音の一部からのもの。
+    pub missing_ms: u32,
+}
+
 /// すべてのトラック (並び順) と、マスター (最後の出力) のメーター。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Meters {
     pub tracks: Vec<TrackMeter>,
     pub master: Meter,
+    /// マスターの聞こえる大きさ。音声の流れが、この文書を鳴らして測ったものがあるあいだだけあり、なければ項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub loudness: Option<LiveLoudness>,
     /// すべてのコンプレッサーとリミッターが、いま下げている量。
     pub reductions: Vec<Reduction>,
     /// 録音の入力に届いている音 (録るチャンネルだけ。モノラルなら左だけ)。入力が届いているあいだだけあり、なければ項目ごと出ない。
@@ -131,6 +154,7 @@ impl Meters {
         Self {
             tracks: tracks.collect(),
             master,
+            loudness: None,
             reductions: Reduction::all(project, reduction),
             input,
             preview: None,

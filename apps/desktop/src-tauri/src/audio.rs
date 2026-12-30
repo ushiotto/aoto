@@ -52,6 +52,7 @@ use aoto_core::{BeatPosition, Beats, Generation, SampleFrame, SampleRate};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
 use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::live::LiveEvent;
+use aoto_engine::loudness::heard::Hop;
 use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::monitor::Ear;
 use aoto_engine::plan::{RenderPlan, Stamp};
@@ -523,6 +524,8 @@ impl Tap {
 
 /// コールバックが持っているもののうち、解放に手間のかかるもの。流れを止めるとき、制御側へ返す。
 struct Core {
+    /// 測った大きさを渡す列。いっぱいなら捨てる: 番号が飛ぶので、読む側に分かる。
+    hops: Producer<Hop>,
     receiver: Receiver<RenderPlan>,
     engine: Engine,
     /// エンジンが書くステレオの作業用バッファ ([`MAX_BLOCK_FRAMES`] ぶん)。
@@ -547,9 +550,16 @@ pub struct Returned {
     desk: Option<Desk>,
     /// 試し聞きの口。同じく、引き取ったら `None`。
     booth: Option<Booth>,
+    /// 鳴らしながら測った大きさの口。
+    measured: Consumer<Hop>,
 }
 
 impl Returned {
+    /// 届いている、100 ms ごとの大きさ (古い順)。読んだものは、列から消える。
+    pub fn measured(&mut self) -> impl Iterator<Item = Hop> + '_ {
+        std::iter::from_fn(|| self.measured.pop().ok())
+    }
+
     /// 返ってきたもの (エンジンと、計画の受け口) を受け取って、ここ (呼んだスレッド) で解放する。受け口は、解放されるときに、
     /// 持っていた計画を帰りの列へ入れる (そのあとの `Sender::reclaim` が解放する)。まだ返ってきていなければ、何もしない。
     ///
@@ -582,6 +592,9 @@ impl Returned {
     }
 }
 
+/// 測った大きさの列の長さ (100 ms ごとに 1 つ。約 100 秒ぶん)。制御側は、刻みのたびに空ける。
+const HOPS: usize = 1_024;
+
 /// デバイスのデータのコールバックの中身。音声デバイスのスレッドで動く。
 pub struct Renderer {
     /// 鳴らすのに使うもの。止まったと答えたあとは `None` (制御側へ返した)。
@@ -607,15 +620,17 @@ impl Renderer {
         link: Arc<Link>,
         watch: Watch,
     ) -> (Self, Returned) {
-        let mut engine = Engine::playing(sample_rate, Play::Song);
+        let mut engine = Engine::playing(sample_rate, Play::Song).with_loudness();
         if let Some(start) = &link.start {
             engine.resume(start);
         }
         let (back, taker) = handback();
         let (tap, desk) = Tap::new(watch);
         let (booth, stage) = preview(SampleRate::clamped(sample_rate));
+        let (hops, measured) = RingBuffer::new(HOPS);
         let renderer = Self {
             core: Some(Core {
+                hops,
                 receiver,
                 engine,
                 stereo: vec![0.0; MAX_BLOCK_FRAMES * 2],
@@ -635,6 +650,7 @@ impl Renderer {
             taker,
             desk: Some(desk),
             booth: Some(booth),
+            measured,
         };
         (renderer, returned)
     }
@@ -741,6 +757,10 @@ impl Renderer {
                 _ => None,
             };
             (core.engine).render_heard(plan, events, heard.unwrap_or_default(), buf);
+            for hop in core.engine.loudness_hops() {
+                // 捨てても、解放するものはない。
+                let _ = core.hops.push(*hop);
+            }
             core.stage.mix(plan.generation(), buf);
             if let Some(side) = &mut core.tap.side {
                 for edge in core.engine.record_edges() {

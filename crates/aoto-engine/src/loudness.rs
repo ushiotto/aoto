@@ -10,6 +10,8 @@
 
 use std::f64::consts::PI;
 
+pub mod heard;
+
 /// 1 秒に見るかたまりの数。
 const HOPS_PER_SECOND: u32 = 10;
 /// 400 ms と 3 秒は、かたまりの頭の間隔 (100 ms) いくつぶんか。
@@ -143,6 +145,10 @@ impl Spread {
                 *sum += power;
             }
         }
+    }
+
+    fn clear(&mut self) {
+        self.bins.fill((0, 0.0));
     }
 
     /// 平均より `gate` LU 小さいところまでの、空でない箱。
@@ -283,6 +289,13 @@ impl TruePeak {
             peak = peak.max(most);
         }
         peak
+    }
+
+    /// 前に呼んでから見えたピーク (1.0 が 0 dB)。ここから数え直す。
+    ///
+    /// まだ補っていない、多くて [`TAPS`] / 2 + [`RUN`] サンプルのぶんは、次に見える。
+    const fn take(&mut self) -> f32 {
+        std::mem::replace(&mut self.peak, 0.0)
     }
 
     /// ピーク (dBTP)。無音なら `None`。最後のサンプルのあとは無音として、残りを補う。
@@ -447,24 +460,18 @@ impl LoudnessMeter {
     }
 }
 
-/// 大きさと、その幅だけ (ピークは見ない)。
+/// 重みを付けた音の、100 ms ごとの 2 乗和。
 #[derive(Debug, Clone)]
-pub struct Gated {
+struct Weighted {
     filters: [Biquad; 2],
     /// 100 ms のフレーム数と、いまの 100 ms に入れた数、その 2 乗和。
     hop: u32,
     filled: u32,
     sum: f64,
-    /// 前の 3 秒の、100 ms ごとの 2 乗和。古い順。
-    hops: [f64; SHORT],
-    heard: usize,
-    blocks: Spread,
-    shorts: Spread,
 }
 
-impl Gated {
-    #[must_use]
-    pub fn new(sample_rate: u32) -> Self {
+impl Weighted {
+    fn new(sample_rate: u32) -> Self {
         Self {
             filters: weighting(sample_rate.max(1)),
             hop: sample_rate
@@ -473,8 +480,92 @@ impl Gated {
                 .max(1),
             filled: 0,
             sum: 0.0,
-            hops: [0.0; SHORT],
-            heard: 0,
+        }
+    }
+
+    /// `frames` のうち、いまの 100 ms に入るぶんと、残り。
+    fn split<'a>(&self, frames: &'a [[f32; 2]]) -> (&'a [[f32; 2]], &'a [[f32; 2]]) {
+        let left = usize::try_from(self.hop - self.filled).unwrap_or(usize::MAX);
+        frames.split_at(left.min(frames.len()))
+    }
+
+    /// いまの 100 ms の続き ([`split`](Self::split) の前半)。そろったら、その 2 乗和。
+    fn add(&mut self, now: &[[f32; 2]]) -> Option<f64> {
+        let ([mut first, mut second], mut sum) = (self.filters, self.sum);
+        for frame in now {
+            let [left, right] = second.next(first.next(frame.map(f64::from)));
+            sum += left * left + right * right;
+        }
+        (self.filters, self.sum) = ([first, second], sum);
+        self.filled += u32::try_from(now.len()).unwrap_or(u32::MAX);
+        (self.filled == self.hop).then(|| {
+            self.restart();
+            sum
+        })
+    }
+
+    /// 途中の 100 ms を捨てて、ここから数え直す。フィルターの状態は続ける (音は途切れていない)。
+    const fn restart(&mut self) {
+        (self.filled, self.sum) = (0, 0.0);
+    }
+
+    /// 長く動かし続けるときに、100 ms ごとに呼ぶ。無音のあとのフィルターを、非正規化数のまま残さず、ちょうど 0 にする。
+    /// 数でない値が入っていたら、まっさらに戻す: そのままでは、あとの音がすべて測れない。
+    fn settle(&mut self) {
+        let states = self.filters.iter_mut().flat_map(|own| &mut own.z);
+        for state in states.flatten() {
+            if !state.is_finite() || state.abs() < crate::QUIET {
+                *state = 0.0;
+            }
+        }
+    }
+}
+
+/// 100 ms ごとの 2 乗平均の、直近の 3 秒。
+#[derive(Debug, Clone)]
+struct Recent {
+    /// 古い順。
+    hops: [f64; SHORT],
+    heard: usize,
+}
+
+impl Recent {
+    const NONE: Self = Self {
+        hops: [0.0; SHORT],
+        heard: 0,
+    };
+
+    /// `hop` は、2 乗平均でも、いつも同じ長さの 2 乗和でもよい。
+    fn add(&mut self, hop: f64) {
+        self.hops.rotate_left(1);
+        if let Some(last) = self.hops.last_mut() {
+            *last = hop;
+        }
+        self.heard = (self.heard + 1).min(SHORT);
+    }
+
+    /// 最後の `N` 個の和。まだそろっていなければ `None`。
+    fn sum<const N: usize>(&self) -> Option<f64> {
+        let own = self.hops.last_chunk::<N>();
+        own.filter(|_| self.heard >= N).map(|own| own.iter().sum())
+    }
+}
+
+/// 大きさと、その幅だけ (ピークは見ない)。
+#[derive(Debug, Clone)]
+pub struct Gated {
+    weighted: Weighted,
+    recent: Recent,
+    blocks: Spread,
+    shorts: Spread,
+}
+
+impl Gated {
+    #[must_use]
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            weighted: Weighted::new(sample_rate),
+            recent: Recent::NONE,
             blocks: Spread::new(),
             shorts: Spread::new(),
         }
@@ -484,38 +575,23 @@ impl Gated {
     pub fn add(&mut self, samples: &[f32]) {
         let mut rest = samples.as_chunks::<2>().0;
         while !rest.is_empty() {
-            let left = usize::try_from(self.hop - self.filled).unwrap_or(usize::MAX);
-            let (now, later) = rest.split_at(left.min(rest.len()));
-            let ([mut first, mut second], mut sum) = (self.filters, self.sum);
-            for frame in now {
-                let [left, right] = second.next(first.next(frame.map(f64::from)));
-                sum += left * left + right * right;
-            }
-            (self.filters, self.sum) = ([first, second], sum);
-            self.filled += u32::try_from(now.len()).unwrap_or(u32::MAX);
-            if self.filled == self.hop {
-                self.turn();
+            let (now, later) = self.weighted.split(rest);
+            if let Some(sum) = self.weighted.add(now) {
+                self.turn(sum);
             }
             rest = later;
         }
     }
 
     /// 100 ms がそろった。
-    fn turn(&mut self) {
-        self.hops.rotate_left(1);
-        if let Some(last) = self.hops.last_mut() {
-            *last = self.sum;
+    fn turn(&mut self, sum: f64) {
+        self.recent.add(sum);
+        let hop = f64::from(self.weighted.hop);
+        if let Some(sum) = self.recent.sum::<BLOCK>() {
+            self.blocks.add(sum / (BLOCK as f64 * hop));
         }
-        (self.filled, self.sum) = (0, 0.0);
-        self.heard = (self.heard + 1).min(SHORT);
-        let hop = f64::from(self.hop);
-        let power = |own: &[f64]| own.iter().sum::<f64>() / (own.len() as f64 * hop);
-        let block = self.hops.last_chunk::<BLOCK>();
-        if let Some(own) = block.filter(|_| self.heard >= BLOCK) {
-            self.blocks.add(power(own));
-        }
-        if self.heard == SHORT {
-            self.shorts.add(power(&self.hops));
+        if let Some(sum) = self.recent.sum::<SHORT>() {
+            self.shorts.add(sum / (SHORT as f64 * hop));
         }
     }
 

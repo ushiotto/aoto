@@ -302,6 +302,7 @@
 | ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
+| マスターの全体の大きさとピークを測り直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live meter-reset` |
 | MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |
 | つながっている MIDI の入力を、すべて使う | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set all` |
 | MIDI の入力を使う・使わない | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set <ID>...` |
