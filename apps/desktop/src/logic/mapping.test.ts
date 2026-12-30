@@ -4,7 +4,7 @@ import { midiStatus } from "../test/midiFixtures";
 import { chainOfRack, macroOf, rackOf } from "../test/rackFixtures";
 import type { Mapping, MapSource, Project } from "../types";
 import type { SentCommand } from "./action";
-import { learningLabel, mappingRows, removeMapping, sourceLabel } from "./mapping";
+import { learningLabel, learningNote, mappingRows, removeMapping, sourceLabel } from "./mapping";
 import { checkedRequest } from "./premise";
 
 const CUTOFF: Mapping = {
@@ -35,9 +35,16 @@ test("each mapping is a row with its control, its target and its range", () => {
   expect(rows).toMatchObject([
     { id: 90, source: "ch1 CC74 · Keys", target: "01 Bass · 4 Filter · Cutoff", waiting: true },
     { id: 91, source: "ch1 CC74", target: "02 Drums · パン", waiting: false, range: { from: 1, to: -1, unit: "" } },
-    { id: 92, source: "ch10 D4 · -7", target: "01 Bass · Drop", range: null },
+    {
+      id: 92,
+      source: "ch10 D4 · -7",
+      target: "01 Bass · Drop",
+      range: null,
+    },
   ]);
   expect(rows[0]?.range).toMatchObject({ from: 100, to: 8000, unit: "Hz" });
+  expect(rows[2]?.note).toContain("空ならトラックを止めます");
+  expect(rows[0]?.note).toBeNull();
   expect(mappingRows(project(), null)).toEqual([]);
 });
 
@@ -66,6 +73,8 @@ test("what is being learned is named, also once its target is gone", () => {
   const learning = CUTOFF.target;
   expect(learningLabel(SONG, null)).toBeNull();
   expect(learningLabel(SONG, midiStatus())).toBeNull();
+  expect(learningNote(midiStatus({ learning }))).toBeNull();
+  expect(learningNote(midiStatus({ learning: { type: "clip_launch", track: 10, scene: 2 } }))).toContain("スロット");
   expect(learningLabel(SONG, midiStatus({ learning }))).toBe("01 Bass · 4 Filter · Cutoff");
   expect(learningLabel(project({ tracks: [] }), midiStatus({ learning }))).toBe("device_param/id:10/id:1004/cutoff_hz");
 });

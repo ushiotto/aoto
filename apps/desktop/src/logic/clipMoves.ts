@@ -5,7 +5,7 @@ import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, T
 import type { Intent, ScreenCommand } from "./action";
 import type { PadPlace } from "./foundPads";
 import { clipIn, isNoteClip } from "./clips";
-import { isSelected, slotAt, type Slot } from "./slots";
+import { isSelected, slotAt, slotOf, type Slot } from "./slots";
 
 /** 置き方: 移す (元は空になる) か、写す (元も残る)。 */
 export type Way = "move" | "copy";
@@ -112,7 +112,7 @@ export interface Carry extends Held {
   name: string;
   /** ドラッグしているか (していなければ、⌘X か ⌘C で持っている)。 */
   dragging: boolean;
-  /** 行き先。スロットの上にいない・もとのスロットの上なら null。`refusal` は、置けない理由 (置けるなら null)。 */
+  /** 行き先。スロットの上にいない・クリップがいまあるスロットの上なら null。`refusal` は、置けない理由 (置けるなら null)。 */
   landing: { at: Slot; track: Track; scene: Scene; number: number; refusal: string | null } | null;
 }
 
@@ -134,10 +134,15 @@ export function carryOf(
   const found = held && clipIn(project, held.clip);
   if (held === null || found === null) return null;
   const at = drag === null ? selected : drag.over;
-  const landing = at === null || sameSlot(at, held.from) ? null : landingAt(project, found.clip, at);
   const { clip, from, way } = held;
+  // 持ったあとで、画面の外から動かされていることがある (コピーは、それでも貼れる)。空いた「もとのスロット」は、行き先になる。
+  const landing = at === null || sameSlot(at, slotOf(project, clip)) ? null : landingAt(project, found.clip, at);
   return { clip, from, way, name: found.clip.name, dragging: drag !== null, landing };
 }
+
+/** 離して送ったクリップ。元のスロットにいて、行き先がまだ空いているあいだだけ、行き先を見せておく。 */
+export const liveDrop = (drag: ClipDrag, project: Project): ClipDrag | null =>
+  liveHold(drag, project) !== null && carryOf(project, drag, null, null)?.landing?.refusal === null ? drag : null;
 
 /** スロットに重ねて見せること: 運んでいる元、置ける行き先、置けない行き先。 */
 export type SlotMark = "lifted" | "landing" | "refused";

@@ -1,6 +1,6 @@
 import { useMidiStatus, type Midi } from "../hooks/useMidi";
 import { PRESSES, usePressOwner } from "../hooks/usePresses";
-import { learningLabel } from "../logic/mapping";
+import { learningLabel, learningNote } from "../logic/mapping";
 import { endedText } from "../logic/pressOwner";
 import type { Project } from "../types";
 import { OpButton } from "./OpButton";
@@ -14,12 +14,14 @@ export function LearnBar({ project, midi }: { project: Project; midi: Midi }) {
 function Bar({ project, midi }: { project: Project; midi: Midi }) {
   const owning = usePressOwner();
   const { status } = useMidiStatus(midi);
+  const about = learningNote(status);
   return (
     <section className="recording-bar" aria-label="MIDI の割り当て待ち">
       <output className="recording-said">
         <span className="recording-title">MIDI の割り当て: {learningLabel(project, status)}</span>
         <span className="recording-notes">
           {endedText(owning, "midi")}つまみかパッドを動かしてください。画面の部品を押すと、先が替わります
+          {about !== null && `。${about}`}
         </span>
       </output>
       <OpButton operation="mapping_learn" title="割り当てを待つのをやめる (Esc)" onClick={PRESSES.stop}>

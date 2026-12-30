@@ -256,6 +256,11 @@
   border: 1px solid var(--ink);
 }
 
+/* 並びきらない和音でも、グリッドで選んだノートの棒は、いちばん上に来て掴める。 */
+.velocity.chosen {
+  z-index: 1;
+}
+
 .velocity.chosen div {
   background: var(--ink);
 }
