@@ -1,4 +1,4 @@
-//! 鳴らしながら編集したチェーンの音。エフェクトの種類ごとに、同じ 8 つの場面を鳴らす。
+//! 鳴らしながら編集したチェーンの音。エフェクトの種類ごとに、同じ 10 の場面を鳴らす。
 //!
 //! 音の指紋のプロジェクトは、鳴っているあいだ変わらない。バイパスのつなぎ、並べ替え、挿す・抜く、余韻、動く値は、
 //! 「音を飛ばさない」ことを `aoto-engine/tests/devices.rs` が見るが、ビットは見ない。それをここで記録する。
@@ -15,6 +15,10 @@ use super::SAMPLE_RATE;
 
 /// 1 つの段の長さ。つなぎ (5 ms) と、値の動き (長くて 50 ms ほど) が着くまでより長い。
 const STEP: usize = 6_000;
+/// 前のつなぎが終わらないうちの、次の編集まで。
+const HURRY: usize = 100;
+/// どの余韻も終わる長さ。
+const LONG: usize = 200_000;
 /// 調べるデバイスの番号。1 は音源、次は、入れ替えると音の変わる相手 (粗いクラッシャー)。
 const DEVICE: usize = 2;
 
@@ -203,18 +207,23 @@ fn knobs(kind: DeviceKind) -> (Vec<Command>, Vec<Command>, ParamId) {
     }
 }
 
-/// `steps` を、1 つのエンジンで順に鳴らす。
-fn heard(steps: &[&Session]) -> Vec<f32> {
+/// `steps` (状態と、鳴らすフレーム数) を、1 つのエンジンで順に鳴らす。
+fn heard(steps: &[(&Session, usize)]) -> Vec<f32> {
     let mut engine = Engine::new(SAMPLE_RATE);
     let mut out = Vec::new();
-    for session in steps {
-        let mut block = vec![0.0; STEP * 2];
+    for (session, frames) in steps {
+        let mut block = vec![0.0; frames * 2];
         let (project, runtime) = (session.project(), session.runtime());
         let plan = RenderPlan::new(Generation::FIRST, project, runtime, SAMPLE_RATE);
         engine.render(&plan, &mut block);
         out.append(&mut block);
     }
     out
+}
+
+/// どの状態も、[`STEP`] ずつ鳴らす。
+fn calmly<'a>(sessions: &[&'a Session]) -> Vec<(&'a Session, usize)> {
+    sessions.iter().map(|session| (*session, STEP)).collect()
 }
 
 fn id_of(session: &Session) -> DeviceId {
@@ -224,7 +233,7 @@ fn id_of(session: &Session) -> DeviceId {
 /// (`edited-<種類>/<場面>`, 音)。`edited-none` は、何も挿していないもの。
 pub(super) fn cases() -> Vec<(String, Vec<f32>)> {
     let bare = playing(3.5);
-    let mut cases = vec![("edited-none/plain".to_owned(), heard(&[&bare; 3]))];
+    let mut cases = vec![("edited-none/plain".to_owned(), heard(&calmly(&[&bare; 3])))];
     let kinds = DeviceKind::ALL
         .into_iter()
         .filter(|kind| kind.part() == ChainPart::Audio);
@@ -270,6 +279,26 @@ pub(super) fn cases() -> Vec<(String, Vec<f32>)> {
         ];
         let swaying = run(&on, &sway);
         let name = format!("{kind:?}").to_lowercase();
+        let stopped = run(&on, &[Command::TrackStop { track: 1.into() }]);
+        let again = run(
+            &stopped,
+            &[Command::ClipLaunch {
+                track: 1.into(),
+                scene: 1.into(),
+            }],
+        );
+        // 前のつなぎ (5 ms) が終わらないうちの編集。遅れのあるデバイスも、そのあいだに挿す。
+        let later_still = run(&moved, &[insert(DeviceKind::Saturator)]);
+        let hurried = [
+            &on,
+            &moved,
+            &on,
+            &later_still,
+            &gone,
+            &on,
+            &later_still,
+            &moved,
+        ];
         let scenes: [(&str, &[&Session]); 8] = [
             ("plain", &[&on, &on, &on]),
             ("bypassed", &[&on, &off, &on]),
@@ -280,7 +309,25 @@ pub(super) fn cases() -> Vec<(String, Vec<f32>)> {
             ("turned", &[&on, &later, &on]),
             ("swayed", &[&swaying, &swaying, &swaying]),
         ];
-        cases.extend(scenes.map(|(scene, steps)| (format!("edited-{name}/{scene}"), heard(steps))));
+        let mut scenes = scenes.map(|(scene, steps)| (scene, calmly(steps))).to_vec();
+        let mut hurry = vec![(&on, STEP)];
+        hurry.extend(hurried.map(|session| (session, HURRY)));
+        hurry.push((&on, STEP));
+        scenes.push(("hurried", hurry));
+        // 余韻のあるうちに鳴らし直し、余韻が終わってから、もう 1 度。
+        let relaunched = [
+            (&on, STEP),
+            (&stopped, 900),
+            (&again, STEP),
+            (&stopped, LONG),
+            (&again, STEP),
+        ];
+        scenes.push(("relaunched", relaunched.into()));
+        cases.extend(
+            scenes
+                .iter()
+                .map(|(scene, steps)| (format!("edited-{name}/{scene}"), heard(steps))),
+        );
     }
     cases
 }
