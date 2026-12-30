@@ -1,0 +1,18 @@
+# テストでは、失敗をその場で panic にしてよい (ルートの clippy.toml と同じ。
+# clippy は一番近い clippy.toml だけを読むので、ここにも書く)。
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+
+# 1 つの関数の長さの上限 (空の行とコメントは数えない)。超えたら分ける。残してよいのは、データの表と、1 つの場合に 1 行の `match` だけで、
+# その場所に `#[expect(clippy::too_many_lines, reason = "...")]` を書く。
+too-many-lines-threshold = 150
+
+# アプリが終わるまで続く背景の仕事を起こすのは、src/background.rs だけ。そこに 1 行足せば、名前・終わり方・起こせなかったときの扱いがそろう。
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "背景の仕事は src/background.rs の start に 1 行足す (each: 来たものを 1 つずつ、again: 繰り返す)。ひとりで終わるスレッドは、理由を #[expect] に書く" },
+    { path = "std::thread::Builder::spawn", reason = "背景の仕事は src/background.rs の start に 1 行足す (each: 来たものを 1 つずつ、again: 繰り返す)。ひとりで終わるスレッドは、理由を #[expect] に書く" },
+]

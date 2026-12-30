@@ -17,7 +17,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use aoto_app::{Listener, Play, Pulse, Vigil};
@@ -125,7 +125,7 @@ impl Previews {
         }
     }
 
-    /// 頼みがあることを、これから、返した口に知らせる ([`keep_previewing`])。
+    /// 頼みがあることを、これから、返した口に知らせる ([`read_next`])。
     pub fn connect(&mut self) -> Receiver<()> {
         // まだ聞かれていない知らせがあれば、足すことはない。
         let (bell, rung) = std::sync::mpsc::sync_channel(1);
@@ -463,16 +463,12 @@ pub fn preview_through(audio: &Mutex<Controller>, errand: Errand) {
     }
 }
 
-/// 試し聞きの音を読むスレッドを起こす。アプリが終わるまで、頼まれた音を 1 つずつ読む。
-pub fn keep_previewing(audio: Arc<Mutex<Controller>>, rung: Receiver<()>) {
-    std::thread::spawn(move || {
-        for () in rung {
-            let errand = locked(&audio).next_preview();
-            if let Some(errand) = errand {
-                preview_through(&audio, errand);
-            }
-        }
-    });
+/// 試し聞きの頼みが残っていれば、1 つ読む。
+pub fn read_next(audio: &Mutex<Controller>) {
+    let errand = locked(audio).next_preview();
+    if let Some(errand) = errand {
+        preview_through(audio, errand);
+    }
 }
 
 #[path = "previews_tests.rs"]

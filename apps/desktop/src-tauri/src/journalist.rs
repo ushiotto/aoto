@@ -5,12 +5,10 @@
 //! このスレッドが落ちても、待っている答えは放され (守りが弱まったと出る)、次の記録は編集の中で書かれる。
 
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Mutex, PoisonError};
 
 use aoto_app::{Journalist, Writing};
-use tauri::Manager;
 
-use super::{AppState, Held};
+use super::AppState;
 
 struct Channel(Sender<Writing>);
 
@@ -21,14 +19,13 @@ impl Journalist for Channel {
 }
 
 impl AppState {
-    /// 記録の頭を、このあと [`keep_journalling`] が書くようにする。
+    /// 記録の頭を、このあと [`crate::background`] が書くようにする。
     pub fn with_journalist(self) -> (Self, Receiver<Writing>) {
         let (writings, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_journalist(Channel(writings));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (
+            self.with(|app| app.with_journalist(Channel(writings))),
+            received,
+        )
     }
 
     /// 記録の頭を 1 つ書いて、アプリに渡す。`app` の錠は、書き終えてから取る。
@@ -36,13 +33,4 @@ impl AppState {
         let written = writing.run();
         self.app().journalled(written);
     }
-}
-
-/// 記録の頭を書くスレッドを起こす。アプリが終わるまで、来たものを 1 つずつ書く。
-pub fn keep_journalling(handle: tauri::AppHandle, writings: Receiver<Writing>) {
-    std::thread::spawn(move || {
-        for writing in writings {
-            handle.state::<AppState>().journal_through(writing);
-        }
-    });
 }

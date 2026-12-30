@@ -8,8 +8,10 @@ use aoto_app::Writing;
 use aoto_core::{Command, Session};
 use aoto_ipc::{Protection, Request};
 
+use super::answers::handle;
 use super::audio_devices::mock::Mock;
-use super::{handle, jobs, AppState, Controller, Preferences};
+use super::preferences::Preferences;
+use super::{jobs, AppState, Controller};
 
 /// 記録のフォルダを使う、起動直後と同じ状態。書くスレッドはない: 渡されたものは、テストが書く。
 fn state(name: &str) -> (AppState, Receiver<Writing>, PathBuf) {

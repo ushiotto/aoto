@@ -4,18 +4,18 @@
 //! `App::execute` だけ: どちらも短い。だから、準備のあいだも、停止・編集・`show`・音声の刻みは、いつもどおり進む。
 //! スレッドは 1 本で足りる: 仕事は 1 度に 1 つで、決めるのは `App` (`aoto_app::jobs`)。
 //!
-//! サンプラーの音の読み込み ([`Load`]) も同じ形だが、別のスレッドで進める ([`keep_loading`]): 長い取り込みの後ろに並ばず、
+//! サンプラーの音の読み込み ([`Load`]) も同じ形だが、別のスレッドで進める: 長い取り込みの後ろに並ばず、
 //! 取り込みを待たせもしない。
 //!
-//! 利用者の音のフォルダを見る仕事 ([`Scan`]) も、別のスレッドで進める ([`keep_scanning`]): 答えないディスクで止まっても、止まるのは
+//! 利用者の音のフォルダを見る仕事 ([`Scan`]) も、別のスレッドで進める: 答えないディスクで止まっても、止まるのは
 //! そのスレッドだけで、保存も取り込みも進む。アプリを終えるときも、待たない ([`AppState::jobs_settle`] は数えない)。
-//! 見つけた音を読む仕事 ([`Read`]) も、同じ理由で、また別のスレッドで進める ([`keep_reading`])。答えないディスクを見つけるのは、
+//! 見つけた音を読む仕事 ([`Read`]) も、同じ理由で、また別のスレッドで進める。答えないディスクを見つけるのは、
 //! 刻みのスレッド ([`AppState::tend_lanes`])。
-//! 音を書き出す仕事 ([`Exporting`]) も、また別のスレッドで進める ([`keep_exporting`]): 何分もかかるあいだ、保存も取り込みも待たせない。
-//! 音の索引を探す仕事 ([`Search`]) も、また別のスレッドで進める ([`keep_searching`]): 打つたびに頼まれるので、ほかの仕事を断らせない。
+//! 音を書き出す仕事 ([`Exporting`]) も、また別のスレッドで進める: 何分もかかるあいだ、保存も取り込みも待たせない。
+//! 音の索引を探す仕事 ([`Search`]) も、また別のスレッドで進める: 打つたびに頼まれるので、ほかの仕事を断らせない。
 
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Mutex, PoisonError};
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use aoto_app::{
@@ -26,7 +26,7 @@ use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, View};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use tauri::{Emitter, Manager};
 
-use super::{notify_window, report, AppState, Held};
+use super::{notify_window, report, AppState};
 
 /// 進んでいる仕事が変わったことを、画面に知らせるイベントの名前 ([`aoto_ipc::JobChange`])。
 pub const JOB_CHANGED: &str = "job_changed";
@@ -125,63 +125,51 @@ impl SampleLoader for Loads {
 }
 
 impl AppState {
-    /// サンプラーの音を、このあと [`keep_loading`] が読むようにする。
+    /// サンプラーの音を、このあと [`crate::background`] が読むようにする。
     pub fn with_loads(self) -> (Self, Receiver<Load>) {
         let (loads, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES);
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (
+            self.with(|app| app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES)),
+            received,
+        )
     }
 
     /// 利用者のライブラリ (プリセット) を使えるようにする。場所が決められなければ、その理由を、ライブラリの依頼に答える。
     pub fn with_library(self, home: Result<LibraryHome, String>) -> Self {
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_library(home);
-        let app = Mutex::new(Held { app, numbers });
-        Self { app, ..self }
+        self.with(|app| app.with_library(home))
     }
 
-    /// 音のフォルダを使えるようにし、それを見る仕事を、このあと [`keep_scanning`] が進めるようにする。
+    /// 音のフォルダを使えるようにし、それを見る仕事を、このあと [`crate::background`] が進めるようにする。
     pub fn with_sounds(self, home: Result<SoundHome, String>) -> (Self, Receiver<Scan>) {
         let (scans, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_sounds(home).with_scanner(Scans(scans));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (
+            self.with(|app| app.with_sounds(home).with_scanner(Scans(scans))),
+            received,
+        )
     }
 
-    /// 見つけた音を、このあと [`keep_reading`] が読むようにする。
+    /// 見つけた音を、このあと [`crate::background`] が読むようにする。
     pub fn with_reads(self) -> (Self, Receiver<Read>) {
         let (reads, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_reader(Reads(reads));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (self.with(|app| app.with_reader(Reads(reads))), received)
     }
 
-    /// 音を、このあと [`keep_exporting`] が書き出すようにする。
+    /// 音を、このあと [`crate::background`] が書き出すようにする。
     pub fn with_exports(self) -> (Self, Receiver<Exporting>) {
         let (exports, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_exporter(Exports(exports));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (
+            self.with(|app| app.with_exporter(Exports(exports))),
+            received,
+        )
     }
 
-    /// 音の索引を、このあと [`keep_searching`] が探すようにする。
+    /// 音の索引を、このあと [`crate::background`] が探すようにする。
     pub fn with_searches(self) -> (Self, Receiver<Search>) {
         let (searches, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_searcher(Searches(searches));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (
+            self.with(|app| app.with_searcher(Searches(searches))),
+            received,
+        )
     }
 
     /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。
@@ -191,14 +179,10 @@ impl AppState {
         view.wait()
     }
 
-    /// 仕事を、このあと [`keep_working`] が進めるようにする。
+    /// 仕事を、このあと [`crate::background`] が進めるようにする。
     pub fn with_jobs(self) -> (Self, Receiver<Work>) {
         let (works, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_worker(Channel(works));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (self.with(|app| app.with_worker(Channel(works))), received)
     }
 
     /// 依頼 `request` が仕事を始めていたら、誰が始めたかを覚える。`app` の錠を持ったまま呼ぶ。
@@ -339,43 +323,11 @@ fn told(id: JobId, result: Result<Numbered, aoto_app::Error>, started: Option<St
     }
 }
 
-/// 仕事を進めるスレッドを起こす。アプリが終わるまで、来た仕事を 1 つずつ終わらせ、結果を画面に知らせる。
-pub fn keep_working(handle: tauri::AppHandle, works: Receiver<Work>) {
-    std::thread::spawn(move || {
-        for work in works {
-            tell(&handle, handle.state::<AppState>().work_through(work));
-        }
-    });
-}
-
-/// 音のフォルダを見るスレッドを起こす。アプリが終わるまで、来た仕事を 1 つずつ終わらせ、結果を画面に知らせる。
-pub fn keep_scanning(handle: tauri::AppHandle, scans: Receiver<Scan>) {
-    std::thread::spawn(move || {
-        for scan in scans {
-            tell(&handle, handle.state::<AppState>().scan_through(scan));
-        }
-    });
-}
-
-/// 見つけた音を読むスレッドを起こす。アプリが終わるまで、来た頼みを 1 つずつ読み、結果を画面に知らせる。
-pub fn keep_reading(handle: tauri::AppHandle, reads: Receiver<Read>) {
-    std::thread::spawn(move || {
-        for read in reads {
-            tell(&handle, handle.state::<AppState>().read_through(read));
-        }
-    });
-}
-
-/// 音を書き出すスレッドを起こす。アプリが終わるまで、来た注文を書き出し、結果を画面に知らせる
-/// (次の注文は、前のものが返ってから来る。[`aoto_app::Exporter`])。
-pub fn keep_exporting(handle: tauri::AppHandle, exports: Receiver<Exporting>) {
-    std::thread::spawn(move || {
-        for export in exports {
-            let handle = handle.clone();
-            behind_the_others(move || {
-                tell(&handle, handle.state::<AppState>().export_through(export));
-            });
-        }
+/// 注文 1 つを書き出し、結果を画面に知らせる。終わりは待たない (次の注文は、前のものが返ってから来る。[`aoto_app::Exporter`])。
+pub fn export_behind(handle: &tauri::AppHandle, export: Exporting) {
+    let handle = handle.clone();
+    behind_the_others(move || {
+        tell(&handle, handle.state::<AppState>().export_through(export));
     });
 }
 
@@ -386,15 +338,6 @@ pub fn keep_exporting(handle: tauri::AppHandle, exports: Receiver<Exporting>) {
 pub fn behind_the_others(work: impl FnOnce() + Send + 'static) {
     let utility = GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility);
     DispatchQueue::global_queue(utility).exec_async(work);
-}
-
-/// 音の索引を探すスレッドを起こす。アプリが終わるまで、来た頼みを 1 つずつ探し、結果を画面に知らせる。
-pub fn keep_searching(handle: tauri::AppHandle, searches: Receiver<Search>) {
-    std::thread::spawn(move || {
-        for search in searches {
-            tell(&handle, handle.state::<AppState>().search_through(search));
-        }
-    });
 }
 
 pub fn tell(handle: &tauri::AppHandle, told: Told) {
@@ -422,25 +365,18 @@ pub fn tell(handle: &tauri::AppHandle, told: Told) {
     }
 }
 
-/// 音を読むスレッドを起こす。アプリが終わるまで、頼まれた音を 1 つずつ読み、鳴らせるようになった (読めなかった) ことを
-/// 画面に知らせる。
-pub fn keep_loading(handle: tauri::AppHandle, loads: Receiver<Load>) {
-    std::thread::spawn(move || {
-        for load in loads {
-            let told = handle
-                .state::<AppState>()
-                .load_through(load)
-                .map_err(|error| error.to_string())
-                .and_then(|view| {
-                    let view = handle.state::<AppState>().for_window(view);
-                    let told = handle.emit(SAMPLES_CHANGED, view);
-                    told.map_err(|error| error.to_string())
-                });
-            if let Err(e) = told {
-                report(format_args!("could not notify the window: {e}"));
-            }
-        }
-    });
+/// 頼まれた音を 1 つ読み、鳴らせるようになった (読めなかった) ことを画面に知らせる。
+pub fn load_and_tell(handle: &tauri::AppHandle, state: &AppState, load: Load) {
+    let told = state
+        .load_through(load)
+        .map_err(|error| error.to_string())
+        .and_then(|view| {
+            let told = handle.emit(SAMPLES_CHANGED, state.for_window(view));
+            told.map_err(|error| error.to_string())
+        });
+    if let Err(e) = told {
+        report(format_args!("could not notify the window: {e}"));
+    }
 }
 
 /// 画面に最後に知らせたこと (仕事か、録音)。変わったときと、進んでいるあいだは [`REPEAT`] ごとに知らせる。
