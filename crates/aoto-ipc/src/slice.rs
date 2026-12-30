@@ -28,7 +28,7 @@ pub struct SliceOrder {
     pub scene: SceneRef,
     pub by: SliceBy,
     /// 真なら、切れ目を答えるだけで、何も変えない。
-    #[serde(default, skip_serializing_if = "crate::is_false")]
+    #[serde(default, skip_serializing_if = "crate::omitted::is_false")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub dry_run: bool,
 }
@@ -45,7 +45,7 @@ pub struct SliceCut {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<u8>,
     /// いつも切れるところ (鳴り始めと、ループの頭)。頼み方では外せない。
-    #[serde(default, skip_serializing_if = "crate::is_false")]
+    #[serde(default, skip_serializing_if = "crate::omitted::is_false")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub fixed: bool,
 }

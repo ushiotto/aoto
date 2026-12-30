@@ -464,7 +464,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 変えるもの | 足す場所 | 例 |
 | --- | --- | --- |
 | プロジェクトの中身 (保存され、Undo できる) か、再生の状態 | `Command` の variant (`crates/aoto-core/src/command.rs`)。次の節 | トラックのパン、クリップの起動 |
-| 文書そのもの (どのファイルか、保存) や、プロジェクトに入らない設定 | `Request` の variant (`crates/aoto-ipc/src/lib.rs`)。その次の節 | 別名で保存、最近使ったファイル |
+| 文書そのもの (どのファイルか、保存) や、プロジェクトに入らない設定 | `Request` の variant (`crates/aoto-ipc/src/request.rs`)。その次の節 | 別名で保存、最近使ったファイル |
 
 ## Command を足す
 
@@ -547,7 +547,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 例: いまの文書を閉じずに写しを書き出す `Request::Export { path }`。
 
-1. **依頼** — `crates/aoto-ipc/src/lib.rs` の `Request` に variant を足し、`Request::class` で分類を選ぶ (選ばないとコンパイルが通らない)。
+1. **依頼** — `crates/aoto-ipc/src/request.rs` の `Request` に variant を足し、`Request::class` で分類を選ぶ (選ばないとコンパイルが通らない)。
    アプリと CLI が交わす JSON の版 (`PROTOCOL_VERSION`) は、5 で生成する型の形からひとりでに決まる。上げる番号はない。
 2. **実行** — `crates/aoto-app/src/app/request.rs` の表に 1 行 (項目・前提・すること) を足し、することは `app/` の合うファイルに書く。`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
    (どちらも、足さないとコンパイルが通らない)。

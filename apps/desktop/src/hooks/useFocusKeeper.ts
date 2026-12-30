@@ -44,7 +44,7 @@ export function heirOf({ area, path }: Place): HTMLElement | null {
   return null;
 }
 
-/** 継いだ区画の印。使う人が選んだ行き先ではないので、はじめは枠を描かない (`quiet`)。キーを押したら描く (`shown`。src/styles.css)。 */
+/** 継いだ区画の印。使う人が選んだ行き先ではないので、はじめは枠を描かない (`quiet`)。キーを押したら描く (`shown`。src/styles/session.css)。 */
 const KEPT = "data-focus-kept";
 /** 継ぐあいだだけ、フォーカスを受け取れるようにした区画。 */
 const borrowed = new WeakSet<Element>();

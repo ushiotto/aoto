@@ -115,7 +115,7 @@ export default definePlugin({
         schema: [],
         messages: {
           style:
-            "inline style で {{name}} を決めない。色・線・角は src/styles.css のクラスに書き、色は :root の CSS 変数 (var(--accent) など) を使う。状態で見た目を変えるなら className を切り替える。",
+            "inline style で {{name}} を決めない。色・線・角は src/styles/ の CSS のクラスに書き、色は src/styles.css の :root の CSS 変数 (var(--accent) など) を使う。状態で見た目を変えるなら className を切り替える。",
           literal:
             "色を直接書かない ({{value}})。色は src/styles.css の :root にある CSS 変数だけで決める。新しい色が要るなら :root に変数を足して CSS から var(--名前) で使う。",
         },

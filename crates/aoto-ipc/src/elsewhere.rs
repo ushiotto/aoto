@@ -7,7 +7,8 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::{default_socket_name, Connection, Failure, Response, PROTOCOL_VERSION};
+use crate::client::Connection;
+use crate::{default_socket_name, Failure, Response, PROTOCOL_VERSION};
 
 /// 1 つの相手の答えを待つ時間。終わったアプリが残したソケットは、待たずに断られる。
 const EACH: Duration = Duration::from_millis(300);

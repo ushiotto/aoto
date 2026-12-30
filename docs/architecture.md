@@ -2,7 +2,7 @@
 
 ## 1 つの入口
 
-アプリに頼めることは、すべて `Request` (`crates/aoto-ipc/src/lib.rs`) の variant で、実行する入口は
+アプリに頼めることは、すべて `Request` (`crates/aoto-ipc/src/request.rs`) の variant で、実行する入口は
 `aoto_app::App::execute(Request)` の 1 つしかない。画面も、`aoto --live` も、プロジェクトファイルに対する `aoto` も、ここに届く。
 
 ```

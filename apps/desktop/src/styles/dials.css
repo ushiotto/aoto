@@ -1,0 +1,398 @@
+.device-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.dials {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.dial-row {
+  display: flex;
+  gap: var(--gap);
+}
+
+/* 数のつまみ。下の線の長さが値 (文字に重ねない)。左右にドラッグする。 */
+.dial {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.dial-fill {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 4px;
+  background: var(--accent);
+}
+
+/* LFO の揺れ。帯は届くところ、印はいまの値。塗り (しまってある値) は下、こちらは上の縁に引く (文字に重ねない)。 */
+.swing-band {
+  position: absolute;
+  top: 0;
+  height: 3px;
+  background: var(--warn);
+}
+
+.swing-mark {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 7px;
+  margin-left: -1px;
+  background: var(--ink);
+}
+
+.dial.idle {
+  color: var(--dim);
+}
+
+.dial.idle .dial-fill {
+  background: var(--dim);
+}
+
+.dial.dragging .dial-fill {
+  background: var(--warn);
+}
+
+.dial-name {
+  position: relative;
+  color: var(--dim);
+}
+
+.dial-value {
+  position: relative;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* EQ のバンドの行: つまみ 3 つが 1 行に入るよう、名前を 1 文字ぶん詰める。 */
+.band .dial {
+  flex: 1 1 0;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+.dial-input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 18px;
+  padding: 0 4px;
+  font: inherit;
+  color: inherit;
+  text-align: right;
+  background: var(--bg);
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+/* マクロ: つまみを 1 段に 4 つ。幅が狭いので、名前を上、位置を下に置く。 */
+.rack-macros {
+  border-top: var(--bw) solid var(--ink);
+}
+
+.macro-knobs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+  padding: var(--gap);
+}
+
+.macro {
+  display: flex;
+}
+
+.macro .dial {
+  height: 38px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+
+.macro .dial-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.macro .dial-input {
+  width: 100%;
+  flex: none;
+}
+
+.macro-more {
+  width: 18px;
+  height: 38px;
+  flex: none;
+  padding: 0;
+  border-left: 0;
+}
+
+.macro-more[aria-expanded="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.macro-drawer {
+  margin: 0 var(--gap) var(--gap);
+  background: var(--panel2);
+  border: var(--bw) solid var(--ink);
+}
+
+.macro-targets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.macro-line {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.macro-line > button {
+  height: 100%;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+}
+
+.macro-line > button.on {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.macro-line > .macro-name {
+  flex: 1;
+  text-align: left;
+  text-transform: none;
+}
+
+.macro-target {
+  flex: 1;
+  padding-left: 8px;
+}
+
+.macro-line > .macro-note {
+  flex: 1;
+}
+
+.macro-line > .macro-pick {
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+}
+
+.macro-unit {
+  width: 2ch;
+}
+
+/* このつまみを回しているマクロ。 */
+.macro-mark {
+  max-width: 9ch;
+  margin-left: 4px;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding: 0 3px;
+  font-size: 9px;
+  color: var(--dim);
+  border: var(--bw) solid var(--dim);
+}
+
+.dial.typing {
+  border-color: var(--accent);
+}
+
+.dial-choice {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.dial-choice select,
+.lfo-line select,
+.route-target {
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.dial-choice select {
+  min-width: 120px;
+}
+
+.chain-add {
+  flex: none;
+  height: 28px;
+}
+
+.chain-face {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chain-foot {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.chain-foot .chain-add {
+  flex: 1;
+  min-width: 0;
+}
+
+.chain-foot button {
+  flex: none;
+  height: 28px;
+}
+
+/* トラックの LFO の段。デバイスの一覧を押し出さないよう、欄の半分まで。 */
+.lfos {
+  flex: none;
+  max-height: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding-top: 8px;
+  border-top: var(--bw) solid var(--ink);
+}
+
+.lfo-head,
+.lfo-line,
+.lfo-target,
+.lfo-seed,
+.lfo-typing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.lfo-head button,
+.lfo-line button,
+.lfo-target button {
+  height: 24px;
+  flex: none;
+}
+
+.lfo-target button {
+  width: 24px;
+  padding: 0;
+}
+
+.lfo-list,
+.lfo-targets {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  list-style: none;
+}
+
+.lfo-list {
+  min-height: 0;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.lfo {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: 6px;
+  border: var(--bw) solid var(--ink);
+}
+
+.lfo-line select {
+  flex: 1;
+  min-width: 0;
+}
+
+.lfo-head button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.lfo-pick:disabled,
+.lfo-pick:disabled :is(option, optgroup) {
+  color: var(--dim);
+}
+
+.lfo-note {
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.lfo-rate-input {
+  width: 64px;
+  height: 24px;
+}
+
+/* 断る理由の付いた選択肢は長い。欄は、残った幅まで。 */
+.route-output .route-target {
+  flex: 1;
+  min-width: 0;
+}
+
+.band-switch {
+  width: 76px;
+  height: 24px;
+  flex: none;
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.band-switch[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}

@@ -1,0 +1,281 @@
+/*
+ * ピアノロール。高さは中身で決まる (クリップを開いていなければ案内の 1 行だけ)。
+ * 窓が低くてセッションの最小の高さ (--session-min-h) を割りそうなときは、こちらが縮んで縦にスクロールする。上の帯は残る。
+ */
+.roll {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 0 12px 10px;
+  overflow-y: auto;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.roll-place {
+  display: contents;
+}
+
+/*
+ * 案内は 1 行: 文の長さで欄の高さが変わると、上のマス目が押し上げられる。行の高さは、割り切れる px: 下の欄の高さに端数があると、上の帯の
+ * 文字が半端な位置に来て、丸めが、その前の配置で変わる (同じ画面が、開くたびに違って見える。visual/layoutGuard.ts が見る)。
+ */
+.roll-empty {
+  padding-top: 10px;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 19px;
+}
+
+/* 中身を待つあいだの、グリッドと強さの欄の場所。枠は、描かないが、届いたときと同じだけ取る (太さは、画面の画素に合わせて丸まる)。 */
+.roll-room {
+  box-sizing: content-box;
+  border-block: var(--bw) solid transparent;
+}
+
+.roll-room + .roll-room {
+  margin-top: 8px;
+}
+
+.roll-bar {
+  height: var(--roll-bar-h);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  /* 狭い窓で右の欄 (チェーン) も開くと、ボタンが並びきらない。 */
+  overflow-x: auto;
+  background: var(--panel);
+}
+
+.roll-bar strong {
+  flex: 0 1 auto;
+  font-size: 13px;
+}
+
+/* 帯が並びきらなくても、クリップの名前の頭は残す。 */
+.roll-bar > strong {
+  min-width: 6ch;
+}
+
+.roll-bar .dim {
+  flex: 0 4 auto;
+}
+
+/* 選んでいる数は、狭い窓でも縮めない: 選んだものが見えていないとき、知る手立てはこれだけ。 */
+.roll-bar > output {
+  flex: none;
+}
+
+/* 選んでいなくても、読み上げのために置いておく。隙間のぶんだけ戻し、場所を取らない。 */
+.roll-bar > output:empty {
+  margin-left: -8px;
+}
+
+.roll-bar button {
+  flex: none;
+}
+
+.roll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 欄の部品は、残る帯の下をくぐる。 */
+.roll .dial,
+.roll .wave-handle,
+.roll .sample-picker [data-operation],
+.roll .sample-search {
+  scroll-margin-top: var(--roll-bar-h);
+}
+
+/* 波形の右に、つまみを並べる: 低い窓でも、波形と音量を一緒に見られる。状態と理由は、その上に 1 行ずつ。 */
+.clip-sound {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 6px;
+}
+
+.clip-sound > * {
+  grid-column: 1 / -1;
+}
+
+.clip-sound > .wave {
+  grid-column: 1;
+}
+
+.clip-sound > .dial-row {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+}
+
+.roll-body {
+  display: flex;
+  gap: 8px;
+}
+
+.roll-body + .roll-body {
+  margin-top: 8px;
+}
+
+.roll-keys {
+  width: 34px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 10px;
+  text-align: right;
+}
+
+.roll-grid {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  border: var(--bw) solid var(--ink);
+  box-sizing: content-box;
+  background-color: var(--bg);
+
+  /* 縦線: 拍ごとに濃い線、16 分ごとに薄い線。横線: 音の高さごと。 */
+  background-image:
+    linear-gradient(to right, var(--ink) 0, var(--ink) 1px, transparent 1px),
+    linear-gradient(to right, var(--grid-step) 0, var(--grid-step) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-row) 0, var(--grid-row) 1px, transparent 1px);
+  background-size:
+    var(--beat) 100%,
+    var(--step) 100%,
+    100% var(--row);
+}
+
+/* クリップの中の再生位置。ノートの操作を邪魔しない。 */
+.clip-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 2px;
+  background: var(--warn);
+  pointer-events: none;
+}
+
+.note {
+  position: absolute;
+  scroll-margin-top: var(--roll-bar-h);
+  min-width: 4px;
+  padding: 0;
+  background: var(--accent);
+  border: 1px solid var(--ink);
+  cursor: grab;
+  touch-action: none;
+}
+
+.note:active {
+  background: var(--accent);
+}
+
+.note.dragging {
+  background: var(--warn);
+  opacity: 1 !important;
+  z-index: 1;
+  cursor: grabbing;
+}
+
+/* 選んでいるノート。強さ (濃さ) は見えたまま、枠で分かる。 */
+.note.chosen {
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--warn);
+  z-index: 1;
+}
+
+.note.chosen.dragging {
+  background: var(--warn);
+}
+
+/* 写しの絵。まだノートではないので、押せない。 */
+.note.copying {
+  background: var(--warn);
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* 空いたところからの囲み。 */
+.note-frame {
+  position: absolute;
+  z-index: 1;
+  border: 1px solid var(--accent);
+  background: var(--clip);
+  pointer-events: none;
+}
+
+/* ノートの右端: ここをドラッグすると長さが変わる。 */
+.note-edge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  max-width: 34%;
+  cursor: ew-resize;
+}
+
+/* 強さ (velocity) の欄。ノートごとに棒が 1 本立つ。 */
+.roll-velocity {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  border: var(--bw) solid var(--ink);
+  box-sizing: content-box;
+  background: var(--bg);
+}
+
+.velocity {
+  position: absolute;
+  scroll-margin-top: var(--roll-bar-h);
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  display: flex;
+  align-items: flex-end;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.velocity div {
+  width: 5px;
+  min-height: 2px;
+  background: var(--accent);
+  border: 1px solid var(--ink);
+}
+
+.velocity.chosen div {
+  background: var(--ink);
+}
+
+.velocity.dragging div {
+  background: var(--warn);
+}
+
+/* 棒は欄の上下の端まであるので、枠は内側に寄せる (外側は切れる)。 */
+.velocity:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* エンベロープの欄。絵は、ピアノロールのグリッドと同じ左右の位置に並ぶ。先を選ぶ欄は、狭い窓では、名前の頭だけになる。 */
+.roll-bar .lane-pick {
+  width: 74px;
+}
+
+.roll-bar .lane-pick.open {
+  flex: 0 3 150px;
+  min-width: 74px;
+}

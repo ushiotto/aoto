@@ -51,7 +51,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("crates/aoto-file/src/v4.rs", 1_500),
     ("crates/aoto-harness/src/bench.rs", 1_700),
     ("crates/aoto-harness/src/projects.rs", 2_700),
-    ("crates/aoto-ipc/src/lib.rs", 2_900),
     ("crates/aoto-ipc/src/server.rs", 1_100),
 ];
 
