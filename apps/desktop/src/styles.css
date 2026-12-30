@@ -3212,9 +3212,10 @@ body.mapping [data-map],
   background: var(--warn);
 }
 
+/* 棒は欄の上下の端まであるので、枠は内側に寄せる (外側は切れる)。 */
 .velocity:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 
 /* エンベロープの欄。絵は、ピアノロールのグリッドと同じ左右の位置に並ぶ。先を選ぶ欄は、狭い窓では、名前の頭だけになる。 */
