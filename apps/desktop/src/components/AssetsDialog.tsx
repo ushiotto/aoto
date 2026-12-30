@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { problemIn, type AssetActions } from "../hooks/useAssets";
 import { useMore } from "../hooks/useMore";
-import type { Checked } from "../logic/assetCheck";
-import { assetRows, type AssetRow } from "../logic/assets";
-import type { Asset, View } from "../types";
+import type { Action } from "../logic/action";
+import { assetRows } from "../logic/assets";
+import type { FileNotes } from "../logic/sessionFiles";
+import type { View } from "../types";
+import { AssetEntry } from "./AssetEntry";
 import { Dialog, type DialogChoice } from "./Dialog";
-import { OpButton } from "./OpButton";
+import { TidyAssets } from "./TidyAssets";
 
 type Choosing = "verify" | "close";
 const BUTTONS: readonly DialogChoice<Choosing>[] = [
@@ -16,19 +18,19 @@ const BUTTONS: readonly DialogChoice<Choosing>[] = [
 interface Props {
   view: View;
   /** 中身まで確かめた結果。 */
-  checked: Checked | null;
+  checked: FileNotes["checked"];
+  /** 片づけの答え。 */
+  tidied: FileNotes["tidied"];
   assets: AssetActions;
+  run: (action: Action) => void;
   /** 進んでいる仕事 (取り込み・確認) の進み具合と、やめるボタン。 */
   progress: ReactNode;
 }
 
-/** プロジェクトの音声ファイルの一覧: 使えないものが先。探す・差し替える・中身まで確かめる。 */
-export function AssetsDialog({ view, checked, assets, progress }: Props) {
+/** プロジェクトの音声ファイルの一覧: 使えないものが先。探す・差し替える・外す・中身まで確かめる。下に、使われていないファイルの片づけ。 */
+export function AssetsDialog({ view, checked, tidied, assets, run, progress }: Props) {
   const rows = assetRows(view, checked);
   const problem = problemIn(assets, view);
-  const locate = (asset: Asset, replace: boolean) => {
-    assets.locate(view, asset, replace);
-  };
   const more = useMore<HTMLUListElement>(rows.length);
   return (
     <Dialog
@@ -46,11 +48,12 @@ export function AssetsDialog({ view, checked, assets, progress }: Props) {
       ) : (
         <ul {...more} className="recovery-list" aria-label="プロジェクトの音声ファイル">
           {rows.map((row) => (
-            <AssetEntry key={row.asset.id} row={row} locate={locate} />
+            <AssetEntry key={row.asset.id} view={view} row={row} tidied={tidied} assets={assets} run={run} />
           ))}
         </ul>
       )}
       {view.asset_help !== undefined && <p className="asset-help dim">{view.asset_help}</p>}
+      <TidyAssets view={view} tidied={tidied} assets={assets} />
       {problem !== null && (
         <p className="error" role="alert">
           {problem}
@@ -58,48 +61,5 @@ export function AssetsDialog({ view, checked, assets, progress }: Props) {
       )}
       {progress}
     </Dialog>
-  );
-}
-
-function AssetEntry({
-  row: { asset, detail, state, broken },
-  locate,
-}: {
-  row: AssetRow;
-  locate: (asset: Asset, replace: boolean) => void;
-}) {
-  const { name } = asset.source;
-  return (
-    <li>
-      <div className="recovery-entry">
-        <strong className="fit" title={name}>
-          {name}
-        </strong>
-        <span className="dim">{detail}</span>
-        <span className={broken ? "error" : undefined}>{state}</span>
-      </div>
-      {broken && (
-        <OpButton
-          operation="asset_locate"
-          aria-label={`${name} を探す`}
-          title="同じ中身のファイルを選ぶ (場所と名前は問わない)"
-          onClick={() => {
-            locate(asset, false);
-          }}
-        >
-          探す…
-        </OpButton>
-      )}
-      <OpButton
-        operation="asset_swap"
-        aria-label={`${name} を差し替える`}
-        title="中身の違うファイルに差し替える (使っているサンプラーすべてに効く)"
-        onClick={() => {
-          locate(asset, true);
-        }}
-      >
-        差し替える…
-      </OpButton>
-    </li>
   );
 }

@@ -1138,6 +1138,12 @@
   },
   {
     "request": {
+      "op": "meter_reset"
+    },
+    "line": "aoto --live meter-reset"
+  },
+  {
+    "request": {
       "op": "sound_play_set",
       "level_db": -20
     },

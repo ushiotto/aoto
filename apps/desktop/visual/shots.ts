@@ -52,6 +52,8 @@ export interface Shot {
   saveAs?: true;
   /** 最後に、このスロットのクリップか、一覧の見つけた音を掴み、このスロットか、ドラムのマスの上まで運んだところを撮る (離さない)。何も送らない。 */
   carries?: { from: string | { sound: string }; to: string | { pad: string } };
+  /** 最後に、Finder からこの名前のファイルを、このスロットの上まで運んだところを撮る (落とさない)。何も送らない。 */
+  files?: { names: string[]; to: string };
   /** 最小の窓でも、スクロールしないで全体が見えているはずのもの (セレクターと、いくつあるか)。 */
   seen?: Readonly<Record<string, number>>;
   /** 撮る前に、セッションの領域を右下の端までスクロールする。 */

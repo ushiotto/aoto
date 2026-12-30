@@ -3,6 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { open, sendsOf, takeReceived } from "./app";
 import { describeControl } from "./controls";
 import type { Row } from "./featureMap";
+import { controlSurvey } from "./mapChain";
 import type { Survey } from "./mapParts";
 import type { Script } from "./stage";
 
@@ -29,6 +30,19 @@ async function brokenRow(page: Page, state: Script): Promise<Row> {
   return { ...control, gesture: "使えない音声ファイルがあるときクリック", sends: sendsOf(await takeReceived(page)) };
 }
 
+/** 写せなかった音声ファイルの帯のボタン。 */
+const behindSurvey = (state: Script): Survey =>
+  controlSurvey(
+    "left-behind",
+    async (page) => {
+      await open(page, state, { lenient: true, dialogs: "left_behind" });
+      await page.getByRole("button", { name: "Save As", exact: true }).click();
+      await expect(page.locator(".export-news")).toBeVisible();
+    },
+    ".export-news button",
+    1,
+  );
+
 /** 進んでいる仕事をやめるボタン (仕事が進んでいるあいだの、下の帯)。 */
 async function jobRow(page: Page, state: Script): Promise<Row> {
   await open(page, state, { lenient: true, dialogs: "job" });
@@ -45,4 +59,5 @@ export const markSurveys = (state: Script): Survey[] => [
   { id: "recovery-mark", size: 1, items: (page) => Promise.resolve([async () => [await markRow(page, state)]]) },
   { id: "broken-mark", size: 1, items: (page) => Promise.resolve([async () => [await brokenRow(page, state)]]) },
   { id: "job", size: 1, items: (page) => Promise.resolve([async () => [await jobRow(page, state)]]) },
+  behindSurvey(state),
 ];

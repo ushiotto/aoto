@@ -11,7 +11,7 @@ use aoto_core::{
     Command, DeviceKind, Generation, Host, HostRef, LineHome, ParamId, ParamValue, Ref,
     ResumeScope, Session, SongPosition, MAX_LOOKAHEAD_MS,
 };
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{Engine, Play};
 use proptest::prelude::*;
 
@@ -362,9 +362,27 @@ fn a_hand_on_the_master_sounds_like_the_knob_until_the_line_comes_back() {
     }
 }
 
-/// `session` を曲で `frames` フレーム鳴らす。`sizes` を順に使って切り、`again` なら、ブロックごとに計画を作り直して渡す。
-fn cut(session: &Session, frames: usize, sizes: &[usize], again: bool) -> Vec<f32> {
-    let plan = || RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+/// ブロックごとに渡す計画。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plans {
+    /// 初めの 1 つのまま。
+    One,
+    /// 作り直す。長い履歴の置き場は、続くものどうしで分け合う (アプリの作り方)。
+    Kept,
+    /// 長い履歴の置き場も、毎回新しく作る。ディレイがあると、時間のほとんどがその確保になる。
+    Fresh,
+}
+
+/// `session` を曲で `frames` フレーム鳴らす。`sizes` を順に使って切り、ブロックごとに `plans` の計画を渡す。
+fn cut(session: &Session, frames: usize, sizes: &[usize], plans: Plans) -> Vec<f32> {
+    let mut planner = Planner::new(SR);
+    let mut plan = || {
+        if plans == Plans::Fresh {
+            planner = Planner::new(SR);
+        }
+        let plan = planner.plan(Generation::FIRST, session.project(), session.runtime());
+        plan.expect("room for the histories")
+    };
     let mut engine = Engine::playing(SR, Play::Song);
     let mut out = vec![0.0; frames * 2];
     let (mut rest, mut held) = (out.as_mut_slice(), plan());
@@ -373,7 +391,7 @@ fn cut(session: &Session, frames: usize, sizes: &[usize], again: bool) -> Vec<f3
             break;
         }
         let (block, later) = rest.split_at_mut((size * 2).min(rest.len()));
-        if again {
+        if plans != Plans::One {
             held = plan();
         }
         engine.render(&held, block);
@@ -393,10 +411,10 @@ fn first_difference(one: &[f32], other: &[f32]) -> Option<usize> {
 fn a_jump_of_the_master_in_silence_is_joined_the_same_when_equal_plans_arrive() {
     let quiet = band(false, 0.5, &[(0.0, 4.0)]);
     let stage = drawn(quiet, &[Host::Master], To::Volume, "0:-1:hold 0.5:-12:hold");
-    let once = cut(&stage, 24_000, &[480], false);
+    let once = cut(&stage, 24_000, &[480], Plans::One);
     assert!(once[..2 * 12_000].iter().all(|own| *own == 0.0));
     assert!(once[2 * 12_000..].iter().any(|own| *own != 0.0));
-    let again = cut(&stage, 24_000, &[480], true);
+    let again = cut(&stage, 24_000, &[480], Plans::Fresh);
     assert_eq!(first_difference(&once, &again), None);
 }
 
@@ -408,9 +426,9 @@ fn equal_plans_in_silence_keep_the_clock_that_a_late_master_reads() {
         let stage = band(true, 0.0, &[(1.0, 0.5)]);
         let stage = drawn(stage, &[Host::Master], to, "0:-1:hold 1:0");
         for size in [60, 480, 1_000] {
-            let once = cut(&stage, 40_000, &[size], false);
+            let once = cut(&stage, 40_000, &[size], Plans::One);
             assert!(once.iter().any(|own| *own != 0.0));
-            let again = cut(&stage, 40_000, &[size], true);
+            let again = cut(&stage, 40_000, &[size], Plans::Fresh);
             assert_eq!(first_difference(&once, &again), None, "{to:?} {size}");
         }
     }
@@ -464,8 +482,8 @@ proptest! {
         if hand {
             run(&mut stage, &[Command::MasterSetVolume { volume_db: -9.0 }]);
         }
-        let once = cut(&stage, 150_000, &sizes, false);
-        let again = cut(&stage, 150_000, &sizes, true);
+        let once = cut(&stage, 150_000, &sizes, Plans::One);
+        let again = cut(&stage, 150_000, &sizes, Plans::Fresh);
         prop_assert_eq!(first_difference(&once, &again), None);
     }
 
@@ -479,6 +497,7 @@ proptest! {
         points in prop::collection::btree_map(0_u32..16, (-24_i32..=6, any::<bool>()), 1..12),
         delay_ms in prop::sample::select(&[5.0_f32, 180.0]),
         size in prop::sample::select(&[60_usize, 480, 1_000, 1_733]),
+        plans in prop_oneof![9 => Just(Plans::Kept), 1 => Just(Plans::Fresh)],
     ) {
         let mut stage = band(late, note, &spread(&places));
         let own = [Host::Track(3.into()), Host::Track(4.into())];
@@ -499,9 +518,9 @@ proptest! {
         }
         let to = if on_volume { To::Volume } else { To::Gain };
         let stage = drawn(stage, &own, to, &written(&points));
-        let once = cut(&stage, 150_000, &[size], false);
+        let once = cut(&stage, 150_000, &[size], Plans::One);
         prop_assert!(once.iter().any(|own| *own != 0.0));
-        let again = cut(&stage, 150_000, &[size], true);
+        let again = cut(&stage, 150_000, &[size], plans);
         prop_assert_eq!(first_difference(&once, &again), None);
     }
 }

@@ -9,6 +9,7 @@ export type AudioRequest = Extract<
     op:
       | `audio_${string}`
       | "meters"
+      | "meter_reset"
       | "midi_status"
       | "midi_set"
       | "midi_send"
@@ -52,6 +53,7 @@ const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_set",
   "audio_restart",
   "meters",
+  "meter_reset",
   "midi_status",
   "midi_set",
   "midi_send",

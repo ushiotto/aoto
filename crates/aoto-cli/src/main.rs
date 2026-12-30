@@ -570,8 +570,14 @@ enum AudioAction {
     /// (--live のみ) いま出ている音の大きさを JSON で表示する。"meters" に、トラックごと (音量・パン・ミュートのあと) と
     /// マスター (最後の出力) の、直近 0.4 秒のピークと RMS (dBFS、[左, 右]。無音は null)、0 dB を超えたサンプルの数、
     /// 数でない値になったサンプルの数 (0 でなければ、エンジンの誤り)。
+    /// "loudness" は、マスターの聞こえる大きさ (リミッターのあと、メトロノームの前。LUFS、測れなければ null): 直近 0.4 秒の
+    /// "`momentary_lufs`"、直近 3 秒の "`short_term_lufs`"、再生を始めてからの全体の "`integrated_lufs`" と、そのあいだの、サンプルの
+    /// あいだまで見たピーク "`true_peak_db`" (dBTP)。"`missing_ms`" が 0 でなければ、測れなかったところがあり、全体の値は途中のもの。
     /// 読むだけで、音もメーターも変えない (何度読んでも、ピークは消えない)
     Meters,
+    /// (--live のみ) マスターの全体の大きさ (`integrated_lufs`) とピーク (`true_peak_db`) を、ここから測り直す。音は変わらない。
+    /// 再生を始めたときは、ひとりでに測り直す (ループの折り返しと頭出しでは、測り直さない)
+    MeterReset,
     /// (--live のみ) 音声の設定を変える。書いた項目だけが変わる。デバイスが受け付けない組み合わせは、何も変えずに断る
     /// (動いていた音は、止まらない)。設定はアプリの設定ファイルに残り、プロジェクトにも Undo にも入らない
     AudioSet {
@@ -1462,6 +1468,7 @@ impl AudioAction {
             Self::AudioStatus
                 | Self::AudioDevices
                 | Self::Meters
+                | Self::MeterReset
                 | Self::AudioSet { .. }
                 | Self::AudioRestart
                 | Self::MidiStatus
@@ -1478,6 +1485,7 @@ impl AudioAction {
             Self::AudioStatus => Request::AudioStatus,
             Self::AudioDevices => Request::AudioDevices,
             Self::Meters => Request::Meters,
+            Self::MeterReset => Request::MeterReset,
             Self::AudioSet {
                 device,
                 sample_rate,
@@ -1931,6 +1939,7 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
         | Request::SoundStop
+        | Request::MeterReset
         | Request::SoundPlaySet { .. } => request,
     })
 }

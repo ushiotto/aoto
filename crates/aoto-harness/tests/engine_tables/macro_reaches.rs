@@ -1,6 +1,6 @@
 //! マクロの位置ごとの、先の値 (`MacroTarget::at`)。マクロの先になれるパラメータの、すべてについて。
 
-use aoto_core::{Automation, MacroTarget, ParamId, Range};
+use aoto_core::{Automation, DeviceKind, MacroTarget, ParamId, Range};
 use serde_json::json;
 
 /// マクロの位置。32-bit で割り切れない数と、端も入れる。
@@ -19,6 +19,8 @@ fn ranges(min: f32, max: f32) -> [(f32, f32); 4] {
 
 pub(crate) fn macro_reaches(header: &str) -> String {
     let rows: Vec<String> = ParamId::all()
+        // 音源は、ラックに入らない。
+        .filter(|param| param.device() != DeviceKind::Instrument)
         .filter_map(|param| {
             let descriptor = param.descriptor();
             match (descriptor.automation, descriptor.range) {

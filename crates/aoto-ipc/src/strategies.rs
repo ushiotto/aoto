@@ -66,6 +66,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::Export { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
+        | Request::MeterReset
         | Request::SoundPlaySet { .. } => {}
         Request::Dispatch { expected, .. }
         | Request::Batch { expected, .. }
@@ -344,6 +345,7 @@ pub fn audio() -> impl Strategy<Value = Request> {
         2 => pad_play(),
         2 => clip_hear(),
         1 => Just(Request::SoundStop),
+        1 => Just(Request::MeterReset),
         2 => preview_change().prop_map(|change| Request::SoundPlaySet { change }),
     ]
 }

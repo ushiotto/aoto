@@ -9,8 +9,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Automation, Command, DeviceKind, EnvelopePoint, Generation, HostRef, LaunchQuantize, LfoShape,
-    LineHome, MixParam, ParamId, ParamValue, PointShape, Range, Session, SongPosition,
+    Automation, Command, DeviceKind, EnvelopePoint, Generation, HostRef, Instrument,
+    LaunchQuantize, LfoShape, LineHome, MixParam, ParamId, ParamValue, PointShape, Range, Session,
+    SongPosition,
 };
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{render_blocks, Engine, Export, Play};
@@ -82,6 +83,7 @@ fn band() -> Session {
         insert(1, 6, DeviceKind::Eq),
         Command::GroupAdd { name: "g".into() },
         insert(1, 7, DeviceKind::Limiter),
+        Command::tune(2, ParamId::Instrument, Instrument::Fm),
     ];
     for (track, scene, beats) in [
         (1usize, 1usize, 1.0),
@@ -142,6 +144,13 @@ fn band() -> Session {
         set(1, 1, "send_level/3", "0.1:-40 0.9:0"),
         set(1, 2, "device_param/3/crush_bits", "0:16:hold 0.3:3:hold"),
         set(1, 2, "track_mix/pan", "0:1"),
+        set(
+            2,
+            1,
+            "device_param/1/fm_index",
+            "0:1 0.4:40 0.4001:0.5:hold 0.6:9",
+        ),
+        set(2, 2, "device_param/1/fm_ratio", "0:1:hold 0.2:7:hold"),
         launch(1, 1),
         launch(2, 1),
     ]);
@@ -192,6 +201,8 @@ fn swaying_band() -> Session {
             &[
                 ("track_mix/volume_db", 0.05),
                 ("device_param/2/drive_db", 0.3),
+                ("device_param/1/fm_index", 0.2),
+                ("device_param/1/fm_fine", 0.4),
             ],
         ),
         (
@@ -248,6 +259,8 @@ fn on_the_song(mut s: Session) -> Session {
             along(1, "send_level/3", "0.2:-30 0.5:0"),
             along(1, "device_param/3/crush_bits", "0:9:hold 0.31:4:hold"),
             along(2, "track_mix/pan", "0:-1 0.5:1"),
+            along(2, "device_param/1/fm_fine", "0:-90 0.3:90 0.31:0"),
+            along(2, "device_param/1/fm_index", "0.05:30:hold 0.4:2 0.7:80"),
             along(3, "track_mix/volume_db", "0:-12 0.5:0"),
             along(3, "device_param/1/delay_feedback", "0:0.1 0.6:0.7"),
             along(4, "track_mix/pan", "0:1:hold 0.33:-1:hold"),
@@ -336,6 +349,12 @@ fn deed() -> impl Strategy<Value = Command> {
             device: device.into(),
             bypassed,
         }),
+        2 => prop_oneof![
+            (0.1f32..60.0).prop_map(|value| Command::tune(2, ParamId::FmIndex, value)),
+            (0.2f32..9.0).prop_map(|value| Command::tune(2, ParamId::FmRatio, value)),
+            prop_oneof![Just(Instrument::Saw), Just(Instrument::Fm)]
+                .prop_map(|own| Command::tune(2, ParamId::Instrument, own)),
+        ],
         1 => device.prop_map(|device| Command::DeviceRemove { track: 1.into(), device: device.into() }),
         2 => (
             1usize..3,
@@ -881,6 +900,12 @@ fn swing(rate: u32, param: ParamId, ends: &[ParamValue], shape: PointShape) -> f
             },
         ],
     );
+    if param.name().starts_with("fm_") {
+        run(
+            &mut s,
+            &[Command::tune(1, ParamId::Instrument, Instrument::Fm)],
+        );
+    }
     let devices = &s.project().tracks[0].devices;
     let own = devices.iter().position(|own| own.kind() == param.device());
     let device = own.map_or(6, |at| at + 1);

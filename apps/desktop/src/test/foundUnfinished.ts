@@ -3,6 +3,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { answering, external } from "./appHarness";
 import { settled } from "./chainHarness";
 import { FOUND_SONG, foundApp, foundBut } from "./foundScene";
+import { carryTo } from "./fileCarry";
 import { carrySound } from "./foundCarry";
 import { choose, openHearing } from "./hearScene";
 import { button } from "./screenSteps";
@@ -69,6 +70,14 @@ export const FOUND_CASES: Unfinished[] = [
     trace: ".sound-row.carrying",
     from: FOUND_SONG,
     // 行き先のトラックが消えた。
+    gone: { ...FOUND_SONG, tracks: [] },
+  },
+  {
+    what: "a file from the Finder over a slot",
+    owner: "hooks/useFileDrop.ts",
+    begin: () => Promise.resolve(carryTo("Voice シーン1")),
+    trace: ".drop-note",
+    from: FOUND_SONG,
     gone: { ...FOUND_SONG, tracks: [] },
   },
 ];

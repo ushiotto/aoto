@@ -1,4 +1,5 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
+import type { FileDrag } from "../src/api";
 import type {
   AudioReport,
   Command,
@@ -86,6 +87,8 @@ export interface DocumentScript {
   input?: Meter;
   /** 録っている演奏の、曲に並ぶことになるもの。書かなければ、まだ何も鳴っていない。 */
   performed?: PerformanceChange;
+  /** 画面の時計が指す時刻 (1970-01-01 UTC からのミリ秒)。答えにある日付からの日数が、いつ撮っても同じになる。書かなければ、本当の時刻。 */
+  now?: number;
 }
 
 export interface Stage {
@@ -118,6 +121,8 @@ declare global {
     aotoStage?: Stage;
     /** クリップの中身の答えを、待たせるところ (visual/opening.spec.ts)。無ければ、すぐに答える。 */
     aotoHoldRead?: () => Promise<void>;
+    /** Finder からファイルが来たことにするところ。 */
+    aotoDragFile?: (drag: FileDrag) => void;
   }
 }
 

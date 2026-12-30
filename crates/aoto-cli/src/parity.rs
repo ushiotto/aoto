@@ -430,6 +430,7 @@ fn arguments(request: &Request) -> Vec<String> {
             rest
         }
         Request::SoundStop => words(&["sound-stop"]),
+        Request::MeterReset => words(&["meter-reset"]),
         Request::SoundPlaySet { change } => {
             let level = change.level_db.map(|level| format!("--level={level}"));
             let choosing = change.on_choosing.map(|on| format!("--on-choosing={on}"));
@@ -1353,6 +1354,7 @@ impl aoto_app::Sound for FakeAudio {
         match ask {
             aoto_app::AudioAsk::Status
             | aoto_app::AudioAsk::Hush
+            | aoto_app::AudioAsk::MeterReset
             | aoto_app::AudioAsk::Pad { .. }
             | aoto_app::AudioAsk::Devices
             | aoto_app::AudioAsk::Meters
@@ -1839,6 +1841,7 @@ impl Side {
             | Request::ClipHear { .. }
             | Request::MonitorListen { .. }
             | Request::SoundStop
+            | Request::MeterReset
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
@@ -2263,6 +2266,7 @@ impl Rig {
                 | Request::MonitorListen { .. }
                 | Request::SoundPlay { .. }
                 | Request::SoundStop
+                | Request::MeterReset
                 | Request::SoundPlaySet { .. }
         );
         if is_audio {
@@ -2496,6 +2500,7 @@ impl Rig {
             | Request::MonitorListen { .. }
             | Request::SoundPlay { .. }
             | Request::SoundStop
+            | Request::MeterReset
             | Request::SoundPlaySet { .. }
             | Request::RecordStart { .. }
             | Request::RecordStop { .. }
@@ -2607,6 +2612,7 @@ fn variant(request: &Request) -> String {
         Request::MonitorListen { .. } => "monitor-listen".to_owned(),
         Request::SoundPlay { .. } => "sound-play".to_owned(),
         Request::SoundStop => "sound-stop".to_owned(),
+        Request::MeterReset => "meter-reset".to_owned(),
         Request::SoundPlaySet { .. } => "sound-play-set".to_owned(),
     }
 }
@@ -2826,6 +2832,7 @@ fn table() -> Vec<(Request, bool)> {
             true,
         ),
         (Request::SoundStop, true),
+        (Request::MeterReset, true),
         (
             Request::SoundPlaySet {
                 change: PreviewChange {
@@ -5002,6 +5009,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::Export { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
+        | Request::MeterReset
         | Request::SoundPlaySet { .. }
         | Request::MidiSend { .. } => panic!("show と音声の依頼に前提は付かない"),
         Request::Dispatch { expected: slot, .. }

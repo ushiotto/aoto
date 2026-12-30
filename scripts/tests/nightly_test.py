@@ -128,9 +128,14 @@ class Once(unittest.TestCase):
 
     def test_a_test_is_stopped_with_everything_it_started(self):
         # 子が残ると、出力を握ったまま動き続ける。
-        end, spent, output = self.ran("echo began; sleep 30 & sleep 30", 0.5)
-        self.assertEqual((end, output), ("cut", "began\n"))
-        self.assertLess(spent, 10)
+        # 混んだマシンでは、シェルが書き始める前に切れることがある。そのときだけ、長く待ってやり直す。
+        for limit in (0.5, 5, 15):
+            end, spent, output = self.ran("echo began; sleep 60 & sleep 60", limit)
+            self.assertEqual(end, "cut")
+            self.assertLess(spent, limit + 10)
+            if output:
+                break
+        self.assertEqual(output, "began\n")
 
 
 class Plan(unittest.TestCase):

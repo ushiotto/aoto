@@ -111,6 +111,7 @@ export function requestToCli(request: Request): string {
     case "audio_devices":
     case "audio_restart":
     case "meters":
+    case "meter_reset":
     case "midi_status":
     case "asset_verify":
     case "asset_unused":

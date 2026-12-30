@@ -12,13 +12,13 @@ export interface Checked {
   states: ReadonlyMap<AssetId, AssetStatus>;
 }
 
-const placeOf = ({ document, path, revision }: View): ResultOf => ({ document, path, revision });
-const isOf = (of: ResultOf, view: View): boolean =>
+export const placeOf = ({ document, path, revision }: View): ResultOf => ({ document, path, revision });
+export const isResultOf = (of: ResultOf, view: View): boolean =>
   of.document === view.document && of.path === view.path && of.revision === view.revision;
 
 /** `view` にいま当てはまる結果。別の文書・保存先・revision のものなら null。 */
 export const checkedFor = (checked: Checked | null, view: View): Checked | null =>
-  checked !== null && isOf(checked.of, view) ? checked : null;
+  checked !== null && isResultOf(checked.of, view) ? checked : null;
 
 /** `asset_verify` の答えにある結果。答えに無ければ null。 */
 export function resultIn(view: View): Checked | null {

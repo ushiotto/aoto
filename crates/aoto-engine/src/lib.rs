@@ -61,6 +61,7 @@ use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLan
 pub use lfo::swung;
 use lfo::{SongClock, TrackMods};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Presses, Strike, Tap};
+use loudness::heard::{Hop, Start, Tally};
 use marks::{Marker, PlayedMark};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -78,7 +79,7 @@ use stream::{signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use strip::{Master, Mix, Paces, Quiet, Strip};
 use timeline::Timeline;
 use transport::{Applied, Jump, Resume, Transport, Turn};
-use voices::{Bus, Census, Pool, Tuning};
+use voices::{Bus, Census, Moves, Moving, Pool, Trails, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
 /// (どこで切っても出力は同じ)。
@@ -109,6 +110,8 @@ struct Slots {
     pools: Vec<Pool>,
     /// 置き場ごとの、そのトラックで弾いた音 ([`live`])。
     played: Vec<Pool>,
+    /// 置き場ごとの、そのトラックの音源の、動く値 ([`voices::Moving`])。
+    moving: Vec<Moving>,
     /// 置き場ごとの、そのトラックで押さえている鍵 ([`stream`])。
     hands: Vec<Hand>,
     /// 置き場ごとの、そのトラックの入力の音の門 ([`monitor`])。
@@ -161,6 +164,7 @@ impl Slots {
             windows: vec![Window::CLEAR; MAX_TRACKS],
             pools: (0..MAX_TRACKS).map(|_| Pool::new()).collect(),
             played: (0..MAX_TRACKS).map(|_| Pool::played()).collect(),
+            moving: vec![Moving::FREE; MAX_TRACKS],
             hands: vec![Hand::default(); MAX_TRACKS],
             gates: vec![Gate::SHUT; MAX_TRACKS],
             fingers: Fingers::NONE,
@@ -188,9 +192,10 @@ impl Slots {
     fn silence(&mut self, whose: impl Fn(TrackId) -> bool) {
         let levels = self.strips.iter_mut().zip(&mut self.windows);
         let pools = self.pools.iter_mut().zip(&mut self.played);
+        let pools = pools.zip(&mut self.moving);
         let pools = pools.zip(self.hands.iter_mut().zip(&mut self.gates));
         let states = levels.zip(pools).zip(&mut self.sounded);
-        for (owner, (((strip, window), ((pool, played), (hand, gate))), sounded)) in
+        for (owner, (((strip, window), (((pool, played), moving), (hand, gate))), sounded)) in
             self.owners.iter().zip(states)
         {
             if owner.is_some_and(&whose) {
@@ -200,6 +205,7 @@ impl Slots {
                 strip.clear();
                 *window = Window::CLEAR;
                 pool.clear();
+                moving.clear();
                 *sounded = Entry::Silent;
             }
         }
@@ -372,14 +378,24 @@ impl Slots {
         }
         let tracks = plan.tracks().iter().zip(chains.iter_mut().zip(flows));
         for ((track, (chain, flow)), index) in tracks.zip(self.route.iter().copied()) {
-            let (Some(lane), Some(strip), Some(pool), Some(played), Some(hand), Some(sounded)) = (
+            let (
+                Some(lane),
+                Some(strip),
+                Some(pool),
+                Some(played),
+                Some(moving),
+                Some(hand),
+                Some(sounded),
+            ) = (
                 self.lanes.get_mut(index),
                 self.strips.get_mut(index),
                 self.pools.get_mut(index),
                 self.played.get_mut(index),
+                self.moving.get_mut(index),
                 self.hands.get_mut(index),
                 self.sounded.get_mut(index),
-            ) else {
+            )
+            else {
                 continue;
             };
             if whose == Whose::Changed && *sounded == lane.entry() {
@@ -423,8 +439,7 @@ impl Slots {
             let again = flow.forget_waiting();
             let begins = clip.is_some() && pool.clip().is_none();
             let entered = pool.reconcile(clip, position, tuning) || again;
-            pool.recast(&track.source);
-            played.recast(&track.source);
+            moving.settle(&track.dials, pool.is_idle() && played.is_idle());
             if flow.is_stepped() && live.is_some() {
                 let clip = clip.filter(|_| same).map(|clip| (clip, position));
                 flow.reconcile(&track.notes, clip, frame);
@@ -607,6 +622,8 @@ pub struct Engine {
     dry: Vec<f64>,
     /// 処理中のトラックの、ステレオの音源 (サンプラー) の音 (`CHUNK_FRAMES` ぶん)。
     broad: Vec<Frame>,
+    /// 処理中のトラックの、音源の動いている値 (`CHUNK_FRAMES` ぶん)。
+    trails: Trails,
     /// 名指ししたチェーンに向かう、パッドの音。
     sides: Sides,
     /// 処理中のトラックの、チェーンとストリップを通る音 (ステレオ。`CHUNK_FRAMES` ぶん)。
@@ -615,6 +632,8 @@ pub struct Engine {
     window: Window,
     /// メーターの時計。再生位置と違って、戻らない。
     meter_clock: meters::Clock,
+    /// 鳴らしながら測るマスターの大きさ。頼まれていなければ `None` (書き出しは、出来たファイルの音を測る)。
+    tally: Option<Box<Tally>>,
     /// 同じフレームのイベントを、いくつからまとめて受け取るか ([`scheduler`] の「まとまり」)。
     /// いつも [`voices::VOICES_PER_TRACK`]。テストだけが、まとめない経路 (`usize::MAX`) と比べるために変える。
     burst: usize,
@@ -673,10 +692,12 @@ impl Engine {
             taps: Taps::default(),
             dry: vec![0.0; CHUNK_FRAMES],
             broad: vec![[0.0; 2]; CHUNK_FRAMES],
+            trails: Trails::new(CHUNK_FRAMES),
             sides: Sides::new(CHUNK_FRAMES),
             wet: vec![[0.0; 2]; CHUNK_FRAMES],
             window: Window::CLEAR,
             meter_clock: meters::Clock::new(rate.hz()),
+            tally: None,
             burst: voices::VOICES_PER_TRACK,
             rests: true,
             work: Work::default(),
@@ -1560,6 +1581,7 @@ impl Engine {
             windows,
             pools,
             played,
+            moving,
             route,
             lanes,
             hands,
@@ -1593,6 +1615,7 @@ impl Engine {
                     Some(window),
                     Some(pool),
                     Some(played),
+                    Some(moving),
                     Some(hand),
                     Some(gate),
                 ) = (
@@ -1601,6 +1624,7 @@ impl Engine {
                     windows.get_mut(*route),
                     pools.get_mut(*route),
                     played.get_mut(*route),
+                    moving.get_mut(*route),
                     hands.get_mut(*route),
                     gates.get_mut(*route),
                 )
@@ -1626,6 +1650,9 @@ impl Engine {
                     Monitor::Auto => clip.is_none(),
                     Monitor::In => true,
                 };
+                if idle {
+                    moving.clear();
+                }
                 let listening = heard.filter(|_| open || !gate.is_shut());
                 let idle = idle && listening.is_none();
                 if idle && inlet.is_none() && !chain.is_active() {
@@ -1678,6 +1705,7 @@ impl Engine {
                     else {
                         continue;
                     };
+                    let moves = moving.write(&track.dials, drive.as_ref(), &mut self.trails, len);
                     dry.fill(0.0);
                     broad.fill([0.0; 2]);
                     self.sides.begin(len);
@@ -1690,6 +1718,7 @@ impl Engine {
                         },
                         dry,
                         broad,
+                        moves,
                         sides: &mut self.sides,
                         sampled: false,
                         block,
@@ -1720,9 +1749,13 @@ impl Engine {
                     let written = stage.writes_keys();
                     if !written {
                         // 弾いた音は、クリップの音のあとに足す (足す順は、ブロックの切り方によらない)。
-                        let mut bus = Bus::new(dry, broad, (&mut self.sides, 0));
+                        let mut bus = Bus::new(dry, broad, (&mut self.sides, 0), moves);
                         lived = lived.max(played.render(&mut bus));
                         sampled |= bus.sampled;
+                    }
+                    if clip.is_none() && pool.is_idle() && played.is_idle() && flow.is_idle() {
+                        // このブロックで鳴り終わった。ブロックの切り方によらず、次に鳴る音は、そのときの値から始まる。
+                        moving.clear();
                     }
                     for (frame, x) in wet.iter_mut().zip(dry.iter()) {
                         *frame = [*x; 2];
@@ -1896,6 +1929,13 @@ impl Engine {
         self.window
             .add(&self.meter_clock, 0, out.as_chunks::<2>().0);
         self.meter_clock.advance(frames);
+        if let Some(tally) = &mut self.tally {
+            let start = Start {
+                document: plan.generation(),
+                starts: plan.transport().starts,
+            };
+            tally.add(start, out);
+        }
 
         // メトロノームは、マスターを通ったあとの出力に、測ったあとで足す: マスターの音量にも、ミュートやソロにもよらず、
         // マスターのデバイスにも入らず (クリックでコンプレッサーが動かない)、メーターにも数えない (曲の音ではない)。だから、鳴らして
@@ -1910,6 +1950,19 @@ impl Engine {
         self.metronome.render(&beat, self.rate, out);
 
         self.frame = self.frame.saturating_add(frames);
+    }
+
+    /// これから書くマスターの大きさを、鳴らしながら測る ([`loudness::heard`])。確保するので、鳴らし始める前に呼ぶ。
+    #[must_use]
+    pub fn with_loudness(mut self) -> Self {
+        self.tally = Some(Box::new(Tally::new(self.rate.hz())));
+        self
+    }
+
+    /// 最後の `render` のあいだにそろった、100 ms ごとの大きさ (古い順)。頼んでいなければ、いつも空。
+    #[must_use]
+    pub fn loudness_hops(&self) -> &[Hop] {
+        self.tally.as_deref().map_or(&[], Tally::hops)
     }
 
     /// いまのメーターの値を `board` に書く。待たず、確保しない。書くのは 1 つのエンジンだけ ([`meters`])。
@@ -2055,6 +2108,8 @@ struct Stage<'a> {
     dry: &'a mut [f64],
     /// 同じ長さの、ステレオの音源の音 (0 で埋めてある)。`sampled` は、そこに足したか。
     broad: &'a mut [Frame],
+    /// 音源の、動いている値。
+    moves: Option<Moves<'a>>,
     sides: &'a mut Sides,
     sampled: bool,
     block: FrameRange,
@@ -2124,9 +2179,10 @@ impl<'a> Stage<'a> {
             return;
         }
         let range = self.done..to;
+        let moves = self.moves.map(|own| own.part(range.clone()));
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
-            let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done));
+            let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done), moves);
             let Outlet {
                 pool,
                 played,

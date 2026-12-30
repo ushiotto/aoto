@@ -61,6 +61,8 @@ binary_id(aoto-ipc::server) | binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::
 | binary_id(aoto-cli::concurrent)
 '''
 threads-required = "num-test-threads"
+# 最後にまとめて動かす。間に挟むと、動いているテストが全部終わるのを待つあいだ、マシンが空く。
+priority = -100
 
 # 載せなくてよいもの:
 #   binary_id(aoto-engine::synth_bench)  測るだけで、#[ignore]

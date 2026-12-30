@@ -1,5 +1,5 @@
 // 途中の状態にする手つきの土台: 届いた依頼を読むことと、掴んで引くこと。
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /** 画面から届いた依頼を取り出し、記録を空にする。 */
 export function takeReceived(page: Page) {
@@ -19,3 +19,15 @@ export const grippable = (page: Page, from: string | { sound: string } | { pad: 
   if ("pad" in from) return page.getByRole("option", { name: from.pad, exact: true });
   return page.getByRole("option", { name: from.sound });
 };
+
+/** Finder から `names` のファイルを、スロット `to` の上まで運ぶ。落とさないので、何も送らない。 */
+export async function bringFiles(page: Page, { names, to }: { names: string[]; to: string }) {
+  await takeReceived(page);
+  const box = await page.getByRole("button", { name: to, exact: true }).boundingBox();
+  if (box === null) throw new Error(`スロットがありません: ${to}`);
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const paths = names.map((name) => `/Users/demo/Music/samples/${name}`);
+  await page.evaluate((drag) => window.aotoDragFile?.(drag), { type: "enter" as const, paths, at });
+  await expect(page.locator(".drop-note")).toBeVisible();
+  expect(await takeReceived(page)).toEqual([]);
+}
