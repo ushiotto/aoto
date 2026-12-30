@@ -50,9 +50,13 @@ use sha2::{Digest, Sha256};
 
 use crate::dir::{ours_alone, user, Dir, Found};
 use crate::identity::Stamp;
-use crate::save::{is_temporary_of, temporary_name};
-use crate::temporary::Draft;
-use crate::{format, moves, removal, validation, Files, Identify, Identity};
+use crate::save::is_temporary_of;
+use crate::{format, removal, validation, Files, Identify, Identity};
+
+mod placing;
+
+use placing::write_aside;
+pub use placing::Unplaced;
 
 /// 記録の形の名前。
 const FORMAT: &str = "aoto-journal";
@@ -368,6 +372,21 @@ impl Journal {
         origin: &Origin,
         session: &Session,
     ) -> Result<Self, JournalError> {
+        Self::draft(files, path, origin, session)?.place(files, &[])
+    }
+
+    /// [`Journal::create`] の、長いほう: 文書のまるごとを書いて、装置に届かせる。まだ名前は付けない (`path` には触らない) ので、
+    /// 前の記録に足し続けてよい。名前を付けるのは [`Unplaced::place`]。
+    ///
+    /// # Errors
+    ///
+    /// [`Journal::create`] と同じ。書きかけは残さない。
+    pub fn draft(
+        files: &(impl Files + ?Sized),
+        path: &Path,
+        origin: &Origin,
+        session: &Session,
+    ) -> Result<Unplaced, JournalError> {
         let snapshot = format::encode(session)?;
         validation::check_size(snapshot.len() as u64)
             .map_err(|error| JournalError::damaged(path, error))?;
@@ -381,14 +400,14 @@ impl Journal {
         })?;
         let content = format!("{header}\n{snapshot}\n");
         let (dir, name) = place(path)?;
-        let file =
-            install(files, &dir, &name, content.as_bytes()).map_err(JournalError::io(path))?;
-        Ok(Self {
+        let (draft, sealed) =
+            write_aside(files, &dir, &name, content.as_bytes()).map_err(JournalError::io(path))?;
+        Ok(Unplaced {
             path: path.to_owned(),
-            file,
-            entries: 0,
-            log_bytes: 0,
-            unsynced: false,
+            dir,
+            name,
+            draft,
+            sealed,
         })
     }
 
@@ -478,47 +497,6 @@ fn place(path: &Path) -> Result<(Dir, OsString), JournalError> {
         .unwrap_or(Path::new("."));
     let dir = Dir::open(parent).map_err(JournalError::io(path))?;
     Ok((dir, name.to_owned()))
-}
-
-/// `content` を、壊れない手順で `dir` の `name` に置く。返すのは、置いたファイルを、うしろに足せるように開いたもの。
-///
-/// 失敗したら、`name` に何もなかったなら、何もないまま (置いたあとで失敗したら、置いたものを消す)。
-fn install(
-    files: &(impl Files + ?Sized),
-    dir: &Dir,
-    name: &OsStr,
-    content: &[u8],
-) -> std::io::Result<File> {
-    let mut draft = Draft::create(files, dir, name, PRIVATE_FILE, 0)?;
-    let written = draft.write(files, content).and_then(|()| draft.seal(files));
-    let sealed = match written {
-        Ok(sealed) => sealed,
-        Err(error) => {
-            let _ = removal::own_temporary(files, dir, &draft);
-            return Err(error);
-        }
-    };
-    // まず「なければ」置く: 置けたなら、前の記録はなかった。前の記録があれば、置き換える
-    // (このフォルダに記録を書くのは、フォルダを排他しているこのアプリだけ)。
-    let aside = |attempt| temporary_name(name, attempt);
-    let mut fresh = true;
-    let mut placed = moves::promote(files, dir, &sealed, name, aside);
-    if matches!(&placed, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists) {
-        fresh = false;
-        placed = moves::overwrite(files, dir, &sealed, name, None);
-    }
-    if let Err(error) = placed {
-        let _ = removal::own_temporary(files, dir, &sealed);
-        return Err(error);
-    }
-    if let Err(error) = files.sync_dir(dir) {
-        if fresh {
-            let _ = removal::journal(files, dir, name);
-        }
-        return Err(error);
-    }
-    // 置き換えたあとも、開いたままのファイルは同じもの。書く位置は、いま書いた中身の終わり。
-    Ok(draft.into_file())
 }
 
 /// 記録を消す (取り戻した・捨てた・保存した)。消したことも、ディスクに届かせる。なければ何もしない。

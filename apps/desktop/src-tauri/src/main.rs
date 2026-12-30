@@ -20,6 +20,9 @@ mod deck_tests;
 #[cfg(test)]
 mod job_tests;
 mod jobs;
+mod journalist;
+#[cfg(test)]
+mod journalist_tests;
 mod live;
 mod midi;
 mod midi_devices;
@@ -48,7 +51,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, LibraryHome, ProtectionWatch, SoundHome};
+use aoto_app::{App, LibraryHome, ProtectionWatch, SoundHome, Withheld};
 use aoto_core::Session;
 use aoto_ipc::{
     AudioStatus, ExternalChange, JobChange, Meters, Numbered, Numbers, Opened, PlayheadChange,
@@ -91,13 +94,14 @@ struct Held {
 }
 
 impl Held {
-    /// 依頼を実行する。
+    /// 依頼を実行する。答えは、`app` の錠を放してから取り出す ([`Withheld::wait`])。
     fn run<'r>(
         &mut self,
         order: impl Into<aoto_app::Order<'r>>,
-    ) -> Result<Numbered, aoto_app::Error> {
-        let view = self.app.execute(order)?;
-        Ok(self.numbers.number(view))
+    ) -> Withheld<Result<Numbered, aoto_app::Error>> {
+        let numbers = &mut self.numbers;
+        let view = self.app.execute_apart(order);
+        view.map(|view| Ok(numbers.number(view?)))
     }
 
     /// 依頼の答えではなく、ひとりでに変わったことの知らせ (割り当てたつまみ、書いた線) に、変わった順に番号を付ける。
@@ -313,13 +317,15 @@ fn handle(
         let mut app = state.app();
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
-        let view = app.run(after.as_ref().unwrap_or(request));
-        if let Ok(view) = &view {
-            state.job_started(view, request, from);
-        }
+        let view = app.run(after.as_ref().unwrap_or(request)).map(|view| {
+            if let Ok(view) = &view {
+                state.job_started(view, request, from);
+            }
+            view
+        });
         drop(app);
         applied.map(deck::Applied::told);
-        view?
+        view.wait()?
     };
     if matches!(request, Request::MidiSend { .. }) {
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
@@ -700,6 +706,7 @@ fn main() -> ExitCode {
                 recovery.as_deref().map_err(String::as_str),
             );
             let (state, works) = state.with_jobs();
+            let (state, writings) = state.with_journalist();
             let (state, loads) = state.with_loads();
             let (state, scribings) = state.with_recorder();
             // CLI と同じ決め方: 画面から保存したプリセットは、`aoto preset-list` にも出る。
@@ -724,6 +731,7 @@ fn main() -> ExitCode {
                 .connect(inputs.map(|inputs| Box::new(inputs) as Box<dyn midi::Backend>));
             app.manage(state);
             jobs::keep_working(handle.clone(), works);
+            journalist::keep_journalling(handle.clone(), writings);
             jobs::keep_scanning(handle.clone(), scans);
             jobs::keep_reading(handle.clone(), reads);
             jobs::keep_searching(handle.clone(), searches);

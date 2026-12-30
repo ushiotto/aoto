@@ -16,6 +16,7 @@ impl App {
     pub fn leave(&mut self) {
         self.end_writing();
         let _ = self.stop_performance(TakeEnd::Quit);
+        self.settle_journal();
         self.flush();
         self.quitting = true;
         self.sound.hush();
