@@ -33,6 +33,7 @@ export const WHOLE_STEPS = {
   pad_rename: "once",
   pad_set_keys: "once",
   pad_set_sample: "once",
+  pad_set_chain: "once",
   pads_clear: "once",
   // いくつもの配置をまとめて。続けて動かすもの (placements_move) は、gesture.ts。
   placements_copy: "once",

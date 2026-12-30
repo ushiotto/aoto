@@ -4,6 +4,10 @@
 
 #![cfg(test)]
 
+#[expect(
+    dead_code,
+    reason = "ほかのテストと分けあう道具で、ここでは使わないものがある"
+)]
 mod sampler_support;
 
 use aoto_core::{BandSwitch, Command, DeviceKind, Host, HostRef, ParamId, ParamValue};
@@ -328,7 +332,7 @@ fn edited(turns: &[(usize, Turn)], cut: usize) -> Vec<f32> {
 
 /// いちばん大きな、隣のフレームとの差。
 fn steepest(heard: &[f32]) -> f32 {
-    let left = heard.chunks_exact(2).map(|own| own[0]);
+    let left = heard.as_chunks::<2>().0.iter().map(|own| own[0]);
     let next = left.clone().skip(1);
     left.zip(next)
         .map(|(a, b)| (a - b).abs())

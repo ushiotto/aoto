@@ -1644,7 +1644,7 @@ fn exits_of_the_pads_cost_the_callback_no_allocation_and_no_free() {
                 rack: 1.into(),
                 chain: 3.into(),
             }]),
-            2 => studio.run(&[add.clone()]),
+            2 => studio.run(std::slice::from_ref(&add)),
             3 => studio.run(&[insert(2, DeviceKind::Gain, None)]),
             _ => studio.run(&[Command::Undo]),
         }

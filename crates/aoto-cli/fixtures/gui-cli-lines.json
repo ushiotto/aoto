@@ -2509,6 +2509,48 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "pad_set_chain",
+        "track": 1,
+        "pad": 2,
+        "chain": 3
+      }
+    },
+    "line": "aoto --live pad-set-chain 1 2 3"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_chain",
+        "track": {
+          "id": 7
+        },
+        "pad": {
+          "id": 41
+        },
+        "chain": {
+          "id": 81
+        }
+      }
+    },
+    "line": "aoto --live pad-set-chain id:7 id:41 id:81"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_chain",
+        "track": 1,
+        "pad": 2,
+        "chain": null
+      }
+    },
+    "line": "aoto --live pad-set-chain 1 2"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "device_set_param",
         "track": 1,
         "device": {
@@ -6195,6 +6237,54 @@
       "expected_revision": 12
     },
     "line": "aoto --live pad-set-sample 1 id:41 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_chain",
+        "track": 1,
+        "pad": 2,
+        "chain": 3
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-chain 1 2 3 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_chain",
+        "track": {
+          "id": 7
+        },
+        "pad": {
+          "id": 41
+        },
+        "chain": {
+          "id": 81
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-chain id:7 id:41 id:81 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "pad_set_chain",
+        "track": 1,
+        "pad": 2,
+        "chain": null
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live pad-set-chain 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

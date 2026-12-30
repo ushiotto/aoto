@@ -8,6 +8,8 @@ const NO_AFTERMATH: Required<Aftermath> = {
   stayed_targets: [],
   dropped_pads: [],
   returned_pads: [],
+  unchained_pads: [],
+  chain_hearing: [],
 };
 
 /** 台本の 1 手の答えに入れる、その編集があとに残したこと。 */

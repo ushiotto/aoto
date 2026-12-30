@@ -137,6 +137,7 @@ export const POSITIONALS: { readonly [T in Command["type"]]: readonly Fields<T>[
   pad_rename: ["track", "pad", "name"],
   pad_set_keys: ["track", "pad", "note"],
   pad_set_sample: ["track", "pad", "asset"],
+  pad_set_chain: ["track", "pad", "chain"],
   time_signature_set: ["numerator", "denominator"],
   loop_set: ["start", "end"],
   loop_set_enabled: ["enabled"],

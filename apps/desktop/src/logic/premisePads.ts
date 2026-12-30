@@ -54,6 +54,12 @@ export function holdsPad(command: PadCommand, between: Between): boolean {
       const { asset } = command;
       return samePad(command, between) && (asset === null || sameAsset({ asset }, between));
     }
+    case "pad_set_chain": {
+      const { chain } = command;
+      const racks = trackIn(now, track)?.racks ?? [];
+      const there = racks.some((rack) => rack.chains.some(({ id }) => id === chain?.id));
+      return samePad(command, between) && (chain === null || there);
+    }
     case "pads_clear":
       // 確かめたパッドだけ。あとから足されたものは、消さない。
       return trackIn(now, track) !== undefined && idsOf(padsIn(now, track)) === idsOf(padsIn(seen, track));
