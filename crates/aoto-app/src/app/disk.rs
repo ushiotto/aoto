@@ -2,7 +2,7 @@
 
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
-use crate::{jobs, App, AssetWork, Begun, Error};
+use crate::{jobs, App, AssetWork, Begun, Error, Written};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::{AssetFolder, FileError, Identity, Target};
@@ -25,6 +25,21 @@ impl App {
         }
         if self.library.is_waiting() {
             self.load_samples();
+        }
+    }
+
+    /// 錠の外で書き終えた、記録の頭を渡す ([`crate::Journalist`])。文書は何も変わらない (依頼ではない)。待っていた編集の答えは、ここで放される。
+    pub fn journalled(&mut self, written: Written) {
+        if let Ok(recovery) = &mut self.recovery {
+            recovery.written(written);
+        }
+    }
+
+    /// 記録の頭を書いている途中なら、待たずに、ここで書き終える (終えるとき)。
+    pub(crate) fn settle_journal(&mut self) {
+        if let Ok(recovery) = &mut self.recovery {
+            let document = &self.document;
+            recovery.settle(document.id(), &document.origin(), document.session());
         }
     }
 

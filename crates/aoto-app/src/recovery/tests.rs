@@ -1,0 +1,446 @@
+//! 記録の頭を錠の外で書いても、答えた編集を失わないこと。待っている答えが、必ず放されること。
+
+mod disk;
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+use aoto_core::{Command, Session};
+use aoto_file::Belief;
+use aoto_ipc::{Expected, JobId, Protection, Request, View};
+use proptest::prelude::*;
+
+use super::*;
+use crate::{App, Error, Withheld};
+use disk::{Contents, Crash, Folder, Mortal};
+
+/// 渡されたものを、置いておくだけの書く側。取り出すのはテスト。
+struct Shelf(Sender<Writing>);
+
+impl Journalist for Shelf {
+    fn start(&mut self, writing: Writing) -> Result<(), String> {
+        self.0.send(writing).map_err(|error| error.to_string())
+    }
+}
+
+/// もう受け取らない書く側。
+struct Gone;
+
+impl Journalist for Gone {
+    fn start(&mut self, _: Writing) -> Result<(), String> {
+        Err("the thread is gone".to_owned())
+    }
+}
+
+type Answer = Withheld<Result<View, Error>>;
+
+/// 保存してある曲を開いたアプリと、書く側。
+struct Rig {
+    dir: Folder,
+    disk: Mortal,
+    shelf: Receiver<Writing>,
+    app: App,
+    /// 編集を通した順の、保存される形。
+    states: Vec<String>,
+    waiting: Vec<(usize, Answer)>,
+    edits: u32,
+}
+
+fn saved_form(session: &Session) -> String {
+    aoto_file::format::encode(session).expect("encode")
+}
+
+const fn save() -> Request {
+    Request::Save {
+        path: None,
+        overwrite: None,
+        expected: Expected::NOTHING,
+    }
+}
+
+impl Rig {
+    fn new() -> Self {
+        let dir = Folder::new();
+        let (projects, recovery) = (dir.0.join("projects"), dir.0.join("recovery"));
+        std::fs::create_dir_all(&projects).expect("dir");
+        let song = projects.join("song.aoto");
+        aoto_file::save(&song, &Session::demo(), Belief::Unchecked).expect("save");
+
+        let disk = Mortal::new(vec![projects, recovery.clone()]);
+        let (sender, shelf) = channel();
+        let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
+        let mut app = app.with_journalist(Shelf(sender));
+        let open = Request::Open {
+            path: song,
+            expected: Expected::NOTHING,
+        };
+        app.execute(&open).expect("open");
+        let states = vec![saved_form(app.document().session())];
+        Self {
+            dir,
+            disk,
+            shelf,
+            app,
+            states,
+            waiting: Vec::new(),
+            edits: 0,
+        }
+    }
+
+    fn recovery(&mut self) -> &mut Recovery {
+        self.app.recovery.as_mut().expect("a recovery folder")
+    }
+
+    /// いまの状態を覚える。返すのは、その番号。
+    fn now(&mut self) -> usize {
+        let form = saved_form(self.app.document().session());
+        if self.states.last() != Some(&form) {
+            self.states.push(form);
+        }
+        self.states.len() - 1
+    }
+
+    fn tempo(&mut self) -> Request {
+        self.edits += 1;
+        Request::dispatch(Command::TempoSet {
+            bpm: 60.0 + f64::from(self.edits),
+        })
+    }
+
+    fn ask(&mut self, request: &Request) {
+        let answer = self.app.execute_apart(request);
+        let state = self.now();
+        self.waiting.push((state, answer));
+        self.hear();
+    }
+
+    /// 言ってよくなった答えを聞く。守られていると言われたものだけが、約束。
+    fn hear(&mut self) {
+        let waiting = std::mem::take(&mut self.waiting);
+        let (ready, waiting): (Vec<_>, _) = waiting.into_iter().partition(|own| own.1.is_ready());
+        self.waiting = waiting;
+        for (state, answer) in ready {
+            if answer
+                .wait()
+                .is_ok_and(|view| view.protection == Protection::Protected)
+            {
+                self.disk.answered(state);
+            }
+        }
+    }
+
+    fn hand(&mut self, written: Written) {
+        self.app.journalled(written);
+        self.hear();
+    }
+
+    /// 渡されたものを、すべて書き終える。
+    fn write_all(&mut self) {
+        while let Ok(writing) = self.shelf.try_recv() {
+            self.hand(writing.run());
+        }
+    }
+
+    fn journals(&self) -> Vec<String> {
+        let entries = std::fs::read_dir(self.dir.0.join("recovery")).expect("list");
+        let names = entries.map(|own| own.expect("entry").file_name().into_string().unwrap());
+        names.filter(|own| own.contains(".journal")).collect()
+    }
+
+    /// `left` から取り戻せる、いちばん新しい状態。
+    fn recovered(&self, left: &Contents) -> usize {
+        let place = |form: String| {
+            let at = self.states.iter().rposition(|own| *own == form);
+            at.expect("what came back is none of the states")
+        };
+        let mut best = 0;
+        for ((_, name), bytes) in left {
+            let name = Path::new(name);
+            if name.extension().is_some_and(|own| own == EXTENSION) {
+                let copy = self.dir.0.join("crashed.journal");
+                std::fs::write(&copy, bytes).expect("write");
+                let work = recovery::read(&copy).expect("a journal is always readable");
+                best = best.max(place(saved_form(&work.session)));
+            } else if name == Path::new("song.aoto") {
+                let text = String::from_utf8(bytes.clone()).expect("text");
+                let session = aoto_file::format::decode(&text).expect("a saved file");
+                best = best.max(place(saved_form(&session)));
+            }
+        }
+        best
+    }
+
+    /// 落ちたあとに、答えたものが、すべて (電源なら、最後の書き出しまで) 戻る。
+    fn check(&self, crash: &Crash) {
+        let kept = self.recovered(&crash.process);
+        assert!(
+            kept >= crash.answered,
+            "state {} was answered, but only {kept} came back after a crash",
+            crash.answered
+        );
+        let kept = self.recovered(&crash.power);
+        let unsynced = usize::try_from(SYNC_EVERY).unwrap() - 1;
+        assert!(
+            kept + unsynced >= crash.answered,
+            "state {} was answered, but only {kept} came back after a power loss",
+            crash.answered
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Edit,
+    /// 錠の中で、すぐに答える編集。
+    EditAtOnce,
+    Undo,
+    Redo,
+    Save,
+    Show,
+    Flush,
+    /// 書く側が、1 つ書き終える。
+    Write,
+    /// 書き終えたものを渡す。
+    Hand,
+    /// 書く側が落ちる。
+    Lose,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        12 => Just(Step::Edit),
+        1 => Just(Step::EditAtOnce),
+        1 => Just(Step::Undo),
+        1 => Just(Step::Redo),
+        1 => Just(Step::Save),
+        1 => Just(Step::Show),
+        1 => Just(Step::Flush),
+        3 => Just(Step::Write),
+        3 => Just(Step::Hand),
+        1 => Just(Step::Lose),
+    ]
+}
+
+impl Rig {
+    fn take(&mut self, step: Step, done: &mut VecDeque<Written>) {
+        match step {
+            Step::Edit => {
+                let edit = self.tempo();
+                self.ask(&edit);
+            }
+            Step::EditAtOnce => {
+                let edit = self.tempo();
+                let view = self.app.execute(&edit).expect("an edit");
+                let state = self.now();
+                if view.protection == Protection::Protected {
+                    self.disk.answered(state);
+                }
+                self.hear();
+            }
+            Step::Undo => self.ask(&Request::dispatch(Command::Undo)),
+            Step::Redo => self.ask(&Request::dispatch(Command::Redo)),
+            Step::Save => {
+                let saved = self.app.execute_apart(&save());
+                let state = self.now();
+                assert!(saved.is_ready(), "a save does not wait for the journal");
+                if saved.wait().is_ok() {
+                    self.disk.answered(state);
+                    assert!(self.waiting.iter().all(|own| own.1.is_ready()));
+                }
+                self.hear();
+            }
+            Step::Show => {
+                let shown = self.app.execute_apart(&Request::Show);
+                assert!(shown.is_ready(), "a read never waits");
+            }
+            Step::Flush => self.app.flush(),
+            Step::Write => done.extend(self.shelf.try_recv().ok().map(Writing::run)),
+            Step::Hand => {
+                if let Some(written) = done.pop_front() {
+                    self.hand(written);
+                }
+            }
+            Step::Lose => {
+                drop(
+                    done.pop_front()
+                        .is_none()
+                        .then(|| self.shelf.try_recv().ok()),
+                );
+                self.hear();
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(250))]
+
+    #[test]
+    fn whatever_was_answered_comes_back_wherever_the_app_dies(
+        steps in proptest::collection::vec(step(), 1..60),
+        dies in 1usize..120,
+        fails in proptest::option::weighted(0.3, 1usize..120),
+    ) {
+        let mut rig = Rig::new();
+        // 行がすぐに増えすぎて、始め直しと、取っておくもののたまりすぎが起こる長さ。
+        rig.recovery().limit = 400;
+        rig.disk.arm(Some(dies), fails);
+        let mut done = VecDeque::new();
+        for own in &steps {
+            rig.take(*own, &mut done);
+            // 段と段のあいだでも落ちる。
+            if dies % 8 == 0 {
+                rig.check(&rig.disk.dies_now());
+            }
+        }
+        for written in done {
+            rig.hand(written);
+        }
+        rig.write_all();
+        prop_assert!(rig.waiting.is_empty(), "someone waits for ever");
+        rig.disk.arm(None, None);
+        if let Some(crash) = rig.disk.crash() {
+            rig.check(&crash);
+        }
+        let last = rig.now();
+        if rig.app.protection() == Protection::Protected {
+            prop_assert_eq!(rig.recovered(&rig.disk.dies_now().process), last);
+        }
+        let lost = steps.iter().any(|own| matches!(own, Step::Lose));
+        if !lost && fails.is_none() {
+            prop_assert!(rig.journals().len() <= 1, "left behind: {:?}", rig.journals());
+        }
+    }
+}
+
+#[test]
+fn the_first_edit_after_a_save_waits_for_its_journal_and_reads_do_not() {
+    let mut rig = Rig::new();
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    assert_eq!(rig.waiting.len(), 2, "both edits wait");
+    assert!(rig.app.execute_apart(&Request::Show).is_ready());
+    // 仕事の結果を尋ねるのは、編集の結果を尋ねるのと同じ。
+    let job = Request::JobStatus {
+        job: JobId::fresh(),
+    };
+    let told = rig.app.execute_apart(&job);
+    assert!(!told.is_ready(), "the outcome of an edit waits with it");
+    assert_eq!(rig.journals(), Vec::<String>::new());
+
+    rig.write_all();
+    assert!(rig.waiting.is_empty() && told.is_ready());
+    let last = rig.now();
+    assert_eq!(rig.recovered(&rig.disk.dies_now().process), last);
+    // 記録があれば、もう待たない。
+    let edit = rig.tempo();
+    assert!(rig.app.execute_apart(&edit).is_ready());
+}
+
+#[test]
+fn a_journal_that_grew_too_long_is_begun_anew_beside_the_old_one() {
+    let mut rig = Rig::new();
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    rig.write_all();
+    rig.recovery().limit = 0;
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    let edit = rig.tempo();
+    assert!(rig.waiting.is_empty(), "the old journal has the edit");
+    rig.recovery().limit = LOG_LIMIT_BYTES;
+    rig.ask(&edit);
+    assert!(rig.waiting.is_empty());
+    let entries = |rig: &mut Rig| {
+        rig.recovery()
+            .journal
+            .as_ref()
+            .expect("a journal")
+            .entries()
+    };
+    assert_eq!(entries(&mut rig), 2);
+    rig.write_all();
+    assert_eq!(entries(&mut rig), 1, "only what came after the copy");
+    let last = rig.now();
+    assert_eq!(rig.recovered(&rig.disk.dies_now().process), last);
+}
+
+#[test]
+fn a_save_lets_the_waiting_answers_go_and_the_late_journal_never_appears() {
+    let mut rig = Rig::new();
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    let written = rig.shelf.try_recv().expect("begun").run();
+    assert_eq!(rig.waiting.len(), 1);
+    rig.app.execute(&save()).expect("save");
+    rig.hear();
+    assert!(rig.waiting.is_empty());
+    rig.hand(written);
+    assert_eq!(
+        rig.journals(),
+        Vec::<String>::new(),
+        "nothing is left behind"
+    );
+    assert_eq!(rig.app.protection(), Protection::Protected);
+}
+
+#[test]
+fn nobody_waits_for_a_writer_that_is_gone() {
+    // 書いている途中で落ちた。
+    let mut rig = Rig::new();
+    let edit = rig.tempo();
+    let answer = rig.app.execute_apart(&edit);
+    drop(rig.shelf.try_recv().expect("begun"));
+    let view = answer.wait().expect("the edit went through");
+    assert!(matches!(view.protection, Protection::Degraded { .. }));
+    assert_eq!(rig.app.protection(), view.protection);
+    // 次の編集が、記録を作り直す。
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    rig.write_all();
+    assert_eq!(rig.app.protection(), Protection::Protected);
+    let last = rig.now();
+    assert_eq!(rig.recovered(&rig.disk.dies_now().process), last);
+
+    // 渡そうとしたら、もういなかった。
+    let mut rig = Rig::new();
+    rig.recovery().hand_to(Box::new(Gone));
+    let edit = rig.tempo();
+    let answer = rig.app.execute_apart(&edit);
+    assert!(answer.is_ready());
+    let view = answer.wait().expect("an edit");
+    assert_eq!(view.protection, Protection::Protected);
+    assert_eq!(rig.journals().len(), 1);
+}
+
+#[test]
+fn a_disk_too_slow_to_begin_a_journal_holds_nobody_up_for_ever() {
+    let mut rig = Rig::new();
+    rig.recovery().limit = 200;
+    let mut asked = 0;
+    while rig.waiting.len() == asked {
+        let edit = rig.tempo();
+        rig.ask(&edit);
+        asked += 1;
+        assert!(asked < 20, "the edits wait for ever");
+    }
+    assert!(rig.waiting.is_empty(), "all of them were let go");
+    assert!(matches!(rig.app.protection(), Protection::Degraded { .. }));
+}
+
+#[test]
+fn an_app_that_ends_writes_the_journal_itself() {
+    let mut rig = Rig::new();
+    let edit = rig.tempo();
+    rig.ask(&edit);
+    let last = rig.now();
+    rig.app.leave();
+    rig.hear();
+    assert!(rig.waiting.is_empty());
+    let crash = rig.disk.dies_now();
+    assert_eq!(rig.recovered(&crash.process), last);
+    assert_eq!(rig.recovered(&crash.power), last);
+}

@@ -44,7 +44,8 @@ impl AppState {
             std::thread::sleep(STEP);
         }
         let recorded = scribing.finish();
-        if let Err(error) = self.app().execute(recorded) {
+        let done = self.app().execute_apart(recorded);
+        if let Err(error) = done.wait() {
             super::report(format_args!("could not finish the recording: {error}"));
         }
     }
