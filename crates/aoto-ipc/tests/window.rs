@@ -53,6 +53,8 @@ const WINDOW_ONLY: &[&str] = &[
     "RefusedTargets",
     // 画面が読む値の表と、型の一覧 (型ではない)。
     "PARAMETERS",
+    // Command の表 (型ではなく値。crates/aoto-cli/src/command_tables.rs)。
+    "COMMANDS",
     // エンジンの答えの表 (型ではなく値。crates/aoto-harness/tests/engine_tables.rs)。
     "EQ_RESPONSE",
     "LATENCY_FRAMES",
