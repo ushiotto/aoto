@@ -470,56 +470,69 @@ class Shards(unittest.TestCase):
         cls.script = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.script)
 
-    def test_every_test_is_in_one_group_and_the_seconds_are_even(self):
-        tests = {("a", f"t{n}") for n in range(300)} | {("b", "long"), ("b", "alone")}
-        known = {"median": 0.1, "tests": {"b long": 40.0, "b alone": 20.0, "a t7": 30.0, "gone away": 500.0}}
+    KNOWN = {"inside": 100, "build": {"a": 10}, "tests": {"long": 400.0, "short": 1.0, "usual": 5.0, "gone": 900.0}}
+
+    def test_every_file_is_in_one_group_and_the_weights_are_even(self):
+        found = {self.script.INSIDE: [], "long": ["a"], "short": ["a", "b"], **{f"new{n}": ["b"] for n in range(90)}}
         for count in (1, 2, 3, 7):
-            groups = self.script.divided(tests, {("b", "alone")}, known, count)
-            self.assertEqual(sorted(own for group in groups for own in group), sorted(tests))
-            # 並べる順にも、集合の順にもよらない。
-            self.assertEqual(groups, self.script.divided(sorted(tests, reverse=True), {("b", "alone")}, known, count))
-        # 独り占めする 20 秒は、4 つ並べられる 80 秒と同じ重さ。
-        weights = [sum({"t7": 30, "long": 40, "alone": 80}.get(name, 0.1) for _, name in group) for group in
-                   self.script.divided(tests, {("b", "alone")}, known, 2)]
-        self.assertAlmostEqual(weights[0], weights[1], delta=1)
+            groups = self.script.divided(found, self.KNOWN, count)
+            self.assertEqual(sorted(own for group in groups for own in group), sorted(found))
+            # 並べる順によらない。
+            self.assertEqual(groups, self.script.divided(dict(reversed(found.items())), self.KNOWN, count))
+        # 載っていないファイルは中央値。ビルドの重さは、持っているクレートの分だけ。
+        weigh = {self.script.INSIDE: 100 + 202.5, "long": 410, "short": 12}
+        loads = [sum(weigh.get(name, 202.5 + 1) for name in group) for group in self.script.divided(found, self.KNOWN, 2)]
+        self.assertLess(abs(loads[0] - loads[1]), 210)
 
-    def test_the_shards_are_split_by_the_list_of_nextest_and_the_config(self):
-        """`split` を、用意した一覧を返す cargo で動かす。独り占めの式は、.config/nextest.toml のもの。"""
-        names = [f"t{n}" for n in range(9)]
+    def test_files_of_one_name_go_together_and_watched_ones_stay_out(self):
+        def package(name, *tests):
+            kinds = [{"name": name, "kind": ["lib"]}, {"name": "tool", "kind": ["bin"]}]
+            return {"name": name, "targets": kinds + [{"name": own, "kind": ["test"]} for own in tests]}
 
-        def listing(profile, *more):
-            chosen = names[:1] if "-E" in more else names
-            if "-E" in more:
-                self.assertIn("binary_id(aoto-ipc::server)", more[more.index("-E") + 1])
-            cases = {name: {"filter-match": {"status": "matches" if name in chosen else "mismatch"}} for name in [*names, "skipped"]}
-            return {"rust-suites": {"a::x": {"binary-id": "a::x", "testcases": cases}}}
+        packages = [package("a", "song", "quiet", "loud"), package("b", "song", "loud"), package("aoto-desktop", "window")]
+        self.assertEqual(
+            self.script.units({"packages": packages}, {"a::quiet", "a::loud"}),
+            {self.script.INSIDE: [], "song": ["a", "b"], "loud": ["b"]},
+        )
+        self.assertIn("aoto-engine::realtime", self.script.watched())
+        self.assertNotIn("aoto-ipc::server", self.script.watched())
+        for binary, name in [("a::song", "song"), ("a", self.script.INSIDE), ("a::bin/tool", self.script.INSIDE)]:
+            self.assertEqual(self.script.unit(binary), name)
 
+    def test_the_shards_of_this_repository_hold_every_file_once(self):
+        """本物の `split` が出す cargo の引数を合わせると、1 組めだけが動かすもののほかの、全部のテストのファイルになる。"""
         found = []
         for shard in ("2/4", "3/4", "4/4"):
             out = io.StringIO()
-            with mock.patch.object(self.script, "listing", listing), contextlib.redirect_stdout(out):
+            with contextlib.redirect_stdout(out):
                 self.script.split(shard)
-            found += re.findall(r"test\(=(\w+)\)", out.getvalue())
-        self.assertEqual(sorted(found), names)
+            words = out.getvalue().split()
+            found += [word for word in words if word != "--test"]
+        files = {
+            (path.stem if path.suffix == ".rs" else path.name, path.relative_to(ROOT / "crates").parts[0])
+            for path in ROOT.glob("crates/*/tests/*") if path.suffix == ".rs" or (path / "main.rs").exists()
+        }
+        expected = {name for name, crate in files if f"{crate}::{name}" not in self.script.watched()}
+        self.assertEqual(sorted(found), sorted([*expected, "--lib", "--bins"]))
 
-    def test_the_expressions_name_each_binary_once(self):
-        self.assertEqual(
-            self.script.expressions([("b::bin/c", "z"), ("a", "m::y"), ("a", "m::x")]),
-            ["binary_id(=a) & (test(=m::x) | test(=m::y))", "binary_id(=b::bin/c) & (test(=z))"],
-        )
-
-    def test_the_committed_seconds_can_be_read(self):
+    def test_the_committed_weights_can_be_read(self):
         known = json.loads((ROOT / "scripts/ci-seconds.json").read_text(encoding="utf-8"))
-        self.assertGreater(known["median"], 0)
+        self.assertEqual(sorted(known), ["build", "inside", "tests"])
         self.assertTrue(known["tests"])
-        for name, seconds in known["tests"].items():
-            self.assertRegex(name, r"^\S+ \S+$")
-            self.assertGreaterEqual(seconds, self.script.WORTH)
+        for weight in [known["inside"], *known["build"].values(), *known["tests"].values()]:
+            self.assertGreaterEqual(weight, 0)
 
     def test_only_the_seconds_of_the_shared_tests_are_remembered(self):
-        records = [{"doc": True, "seconds": {"w one": 90.0}}, {"doc": False, "seconds": {"a x": 0.1, "a y": 3.14}},
-                   {"doc": False, "seconds": {"b z": 0.2}}]
-        self.assertEqual(self.script.remembered(records), {"median": 0.2, "tests": {"a y": 3.1}})
+        records = [
+            {"doc": True, "alone": [], "seconds": {"w::w one": 90.0}},
+            {"doc": False, "alone": ["a::x two"], "seconds": {"a::x one": 0.1, "a::x two": 3.0, "a in": 1.0}},
+            {"doc": False, "alone": [], "seconds": {"b::x z": 0.2, "b::bin/c z": 2.0}},
+        ]
+        # 独り占めする 3 秒は、4 つ並べられる 12 秒と同じ重さ。
+        self.assertEqual(
+            self.script.remembered(records, self.KNOWN),
+            {**self.KNOWN, "tests": {self.script.INSIDE: 3.0, "x": 12.3}},
+        )
 
     def test_a_test_over_the_limit_is_named_with_what_to_do(self):
         junit = '<testsuites><testsuite name="a::x"><testcase name="one" time="%s"/></testsuite></testsuites>'
@@ -545,7 +558,7 @@ class Shards(unittest.TestCase):
 
     def shard(self, number, ran, **changes):
         seconds = dict.fromkeys(ran, 1.0)
-        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL, "seconds": seconds, **changes}
+        return {"shard": number, "of": 2, "doc": number == 1, "ran": ran, "all": self.ALL if number == 1 else None, "alone": [], "seconds": seconds, **changes}
 
     def test_shards_that_add_up_to_every_test_pass(self):
         self.assertEqual(self.check(self.shard(1, self.ALL[:2]), self.shard(2, self.ALL[2:])), (0, ""))
@@ -560,6 +573,8 @@ class Shards(unittest.TestCase):
             ("a test that no shard ran", [first, self.shard(2, [])], "どの組でも動いていません: b three"),
             ("different numbers of shards", [first, {**second, "of": 3}], "組の数が揃っていません"),
             ("different lists", [first, {**second, "all": [*self.ALL, "c"]}], "テストの一覧が違います"),
+            ("no list of every test", [{**first, "all": None}, second], "一覧がありません"),
+            ("a test that ran twice", [first, self.shard(2, self.ALL[1:])], "2 度動いています: a::x two"),
             ("a test nobody listed", [first, self.shard(2, ["b three", "c"])], "一覧にないテスト"),
             ("no doc tests", [{**first, "doc": False}, second], "文書のテスト"),
         ]:

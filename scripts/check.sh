@@ -96,17 +96,13 @@ run_shard() {
     [ "$status" = 0 ] || exit "$status"
     python3 scripts/ci-tests.py record "$shard" "target/test-shards/$index.json" watch --doc
   else
-    # 前に測った秒がそろうように分ける。分け方は計算するので、テストが増えても、一覧を直さなくてよい。
+    # 前に測った重さがそろうように分け、この組のものだけをビルドする。分け方は計算するので、テストのファイルを足しても、一覧を直さなくてよい。
     chosen=$(python3 scripts/ci-tests.py split "$shard")
-    set --
-    while IFS= read -r one; do
-      [ -z "$one" ] || set -- "$@" -E "$one"
-    done <<EXPRESSIONS
-$chosen
-EXPRESSIONS
+    # どの語も空白を含まない (テストのファイルの名前か、cargo の引数)。
     # shellcheck disable=SC2086
-    optimised shard $PORTABLE "$@"
-    python3 scripts/ci-tests.py record "$shard" "target/test-shards/$index.json" fast
+    optimised shard $PORTABLE $chosen
+    # shellcheck disable=SC2086
+    python3 scripts/ci-tests.py record "$shard" "target/test-shards/$index.json" fast $chosen
   fi
 }
 
