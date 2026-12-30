@@ -8,8 +8,8 @@
 use aoto_core::strategies::{any_command, batch, edit, gesture};
 use aoto_core::{
     ClipRef, Command, CommandClass, CommandError, DeviceKind, DeviceSettings, LaunchAction,
-    MixParam, NoteRef, ParamId, Project, Revision, Session, TrackRef, HISTORY_BYTE_BUDGET,
-    MAX_NOTES_PER_CLIP, MAX_TRACKS,
+    LaunchQuantize, MixParam, NoteRef, ParamId, Playing, Project, Revision, Runtime, Session,
+    TrackRef, HISTORY_BYTE_BUDGET, MAX_NOTES_PER_CLIP, MAX_TRACKS,
 };
 use proptest::prelude::*;
 
@@ -193,6 +193,71 @@ fn small_playing() -> Session {
     session
 }
 
+/// `before` が受けていた依頼のうち、`project` にもうないクリップの起動を抜いたときに、トラックごとに最後に効くもの。
+///
+/// 待っていた起動のクリップが消えたら、その前に鳴っていたものは鳴り続ける。止めた・曲に戻したあとなら、前のものは生き返らない。
+/// フォローアクションで移った先と、置き換えられて並びから外れた依頼は、ここには出てこない (エンジンの報告がない)。
+fn left_of(before: &Runtime, project: &Project) -> Vec<Playing> {
+    let mut left = Vec::new();
+    for track in &project.tracks {
+        let requests = before.requests_of(track.id);
+        let withdrawn = |launch: u64| {
+            let mut all = requests.iter();
+            all.any(|own| own.action == LaunchAction::Withdraw { launch })
+        };
+        let here = |clip| track.clips.iter().flatten().any(|own| own.id == clip);
+        for own in requests.iter().rev() {
+            assert_eq!(own.moved, None);
+            match own.action {
+                LaunchAction::Start { clip } if here(clip) && !withdrawn(own.launch) => {
+                    left.push(Playing {
+                        track: track.id,
+                        clip,
+                        launch: own.launch,
+                    });
+                    break;
+                }
+                LaunchAction::Stop | LaunchAction::Return | LaunchAction::Cut => break,
+                LaunchAction::Start { .. }
+                | LaunchAction::Withdraw { .. }
+                | LaunchAction::Cancelled => {}
+            }
+        }
+    }
+    left.sort_by_key(|own| own.track);
+    left
+}
+
+/// #424 の例: 鳴っている起動の上で、写したクリップの起動が待っているときに、写しを取り消す。
+#[test]
+fn undoing_a_waiting_clip_leaves_the_launch_that_still_sounds() {
+    let mut session = small_playing();
+    let sounding = session.runtime().playing();
+    let copy = Command::ClipDuplicate {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    session.dispatch(&copy).expect("copy");
+    let launch = Command::SceneLaunch { scene: 2.into() };
+    session.dispatch(&launch).expect("launch");
+    let waiting = session.runtime().clone();
+    assert_ne!(waiting.playing(), sounding);
+    let track = session.project().tracks[0].id;
+    let requests = waiting.requests_of(track);
+    assert_eq!(requests.len(), 2);
+    assert_ne!(requests[1].quantize, LaunchQuantize::None);
+    session.dispatch(&Command::Undo).expect("undo");
+    let now = session.runtime();
+    let actions: Vec<_> = now
+        .requests_of(track)
+        .iter()
+        .map(|own| own.action)
+        .collect();
+    assert_eq!(actions, [requests[0].action, LaunchAction::Cancelled]);
+    assert_eq!(now.launch_of(track), Some(sounding[0].launch));
+    assert_eq!(now.playing(), left_of(&waiting, session.project()));
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(256))]
 
@@ -320,12 +385,7 @@ proptest! {
                     prop_assert_eq!(next_id(session), next_id(&s));
                 }
                 let project: Project = serde_json::from_str(&expected.0).expect("project");
-                let still_there: Vec<_> = before.playing().iter().copied().filter(|playing| {
-                    project.tracks.iter().any(|track| {
-                        track.id == playing.track && track.clips.iter().flatten().any(|clip| clip.id == playing.clip)
-                    })
-                }).collect();
-                prop_assert_eq!(live.runtime().playing(), still_there.as_slice());
+                prop_assert_eq!(live.runtime().playing(), left_of(&before, &project));
                 prop_assert_eq!(live.runtime().revision(), s.runtime().revision());
                 // 開いたセッションでは、何も鳴り出さない。残るのは、消えたトラックの記録だけ。
                 prop_assert_eq!(loaded.runtime().playing(), &[]);
