@@ -5,6 +5,7 @@
 //! 出口ごとに見て、その値だけを 0 にし、作ったデバイスは状態を捨てる。**数は、間違いを隠さないためにある**: アプリは知らせ、
 //! テストは 0 であることを確かめる。大きさは止めない (有限なら、0 dBFS をどれだけ超えていても通す)。
 
+use std::ops::AddAssign;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::chain::Frame;
@@ -21,33 +22,47 @@ impl Broken {
     /// `buf` の、有限でない値を 0 にして数える。返すのは、あったかどうか。確保しない。
     #[inline]
     pub(crate) fn cleanse(&self, buf: &mut [Frame]) -> bool {
-        // 途中でやめずに全部を見る: そのほうが、まとめて計算できて速い。
-        let whole = buf.as_flattened().iter();
-        let sound = whole.fold(true, |sound, x| sound & x.is_finite());
-        if !sound {
-            self.silence(buf, f64::is_finite);
-        }
-        !sound
+        let sum = sum(buf.as_flattened());
+        !sum.is_finite() && self.silence(buf, f64::is_finite)
     }
 
     /// 出力の形式での [`cleanse`](Self::cleanse)。
     pub(crate) fn cleanse_output(&self, out: &mut [[f32; 2]]) {
-        let whole = out.as_flattened().iter();
-        if !whole.fold(true, |sound, x| sound & x.is_finite()) {
+        let sum = sum(out.as_flattened());
+        if !sum.is_finite() {
             self.silence(out, f32::is_finite);
         }
     }
 
     #[cold]
-    fn silence<T: Copy + Default>(&self, buf: &mut [[T; 2]], sound: impl Fn(T) -> bool) {
+    fn silence<T: Copy + Default>(&self, buf: &mut [[T; 2]], sound: impl Fn(T) -> bool) -> bool {
+        let mut found = false;
         for frame in buf {
             if frame.iter().all(|x| sound(*x)) {
                 continue;
             }
             *frame = frame.map(|x| if sound(x) { x } else { T::default() });
             self.0.fetch_add(1, Relaxed);
+            found = true;
+        }
+        found
+    }
+}
+
+/// すべての和。有限でない値が 1 つでもあれば、和も有限でない (有限な値だけでも、あふれることはある: 見直せばよい)。
+/// 値を 1 つずつ確かめるより速い。何本かに分けて足すので、まとめて計算できる。
+#[inline]
+fn sum<T: Copy + Default + AddAssign>(values: &[T]) -> T {
+    let mut lanes = [T::default(); 16];
+    let (whole, rest) = values.as_chunks::<16>();
+    for own in whole {
+        for (lane, x) in lanes.iter_mut().zip(own) {
+            *lane += *x;
         }
     }
+    let mut sum = T::default();
+    lanes.iter().chain(rest).for_each(|x| sum += *x);
+    sum
 }
 
 #[cfg(test)]

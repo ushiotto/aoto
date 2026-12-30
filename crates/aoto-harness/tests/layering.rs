@@ -406,6 +406,56 @@ fn sources(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// `text` の、テストのモジュールのうち、ファイルの名前を書いたもの (`#[path = "x_tests.rs"]`) の、その名前。探すのは、いつも `text` の隣。
+fn renamed_test_modules(text: &str) -> impl Iterator<Item = &str> {
+    let lines: Vec<_> = text.lines().collect();
+    let pairs = lines.windows(2).filter_map(|pair| match pair {
+        ["#[cfg(test)]", path] | [path, "#[cfg(test)]"] => Some(*path),
+        _ => None,
+    });
+    let names = pairs.filter_map(|line| line.strip_prefix("#[path = \"")?.strip_suffix("\"]"));
+    names.collect::<Vec<_>>().into_iter()
+}
+
+/// `file` で宣言したモジュールのファイルを、コンパイラが探すフォルダ: `lib.rs`・`main.rs`・`mod.rs` なら隣、`recovery.rs` なら `recovery/`。
+fn home_of_modules(file: &std::path::Path) -> PathBuf {
+    let own = file.with_extension("");
+    let beside = ["lib", "main", "mod"]
+        .iter()
+        .any(|name| own.ends_with(name));
+    if beside {
+        file.with_file_name("")
+    } else {
+        own
+    }
+}
+
+#[test]
+fn a_module_is_looked_for_where_the_compiler_finds_it() {
+    for (file, home) in [
+        ("src/lib.rs", "src"),
+        ("src/recovery.rs", "src/recovery"),
+        ("src/recovery/disk.rs", "src/recovery/disk"),
+        ("tests/wire/mod.rs", "tests/wire"),
+    ] {
+        let found = home_of_modules(std::path::Path::new(file)).join("tests");
+        assert_eq!(found, std::path::Path::new(home).join("tests"), "{file}");
+    }
+    for text in [
+        "#[cfg(test)]\n#[path = \"x_tests.rs\"]\nmod tests;",
+        "#[path = \"x_tests.rs\"]\n#[cfg(test)]\nmod tests;",
+    ] {
+        assert_eq!(
+            renamed_test_modules(text).collect::<Vec<_>>(),
+            ["x_tests.rs"]
+        );
+    }
+    assert_eq!(
+        renamed_test_modules("#[path = \"x.rs\"]\nmod x;").count(),
+        0
+    );
+}
+
 /// 出荷するコードのうち、`calls` のどれかを呼んでいるファイルと、`allowed` のほかで呼んでいる行。
 fn callers(calls: &[&str], allowed: &[(&str, &str)]) -> (BTreeSet<String>, Vec<String>) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -422,7 +472,10 @@ fn callers(calls: &[&str], allowed: &[(&str, &str)]) -> (BTreeSet<String>, Vec<S
     for file in &files {
         let text = std::fs::read_to_string(file).expect("read");
         for (_, name, _) in test_modules(&text).filter(|(_, _, inline)| !inline) {
-            tests.insert(file.with_file_name(name));
+            tests.insert(home_of_modules(file).join(name));
+        }
+        for name in renamed_test_modules(&text) {
+            tests.insert(file.with_file_name(name).with_extension(""));
         }
     }
     files.retain(|file| {

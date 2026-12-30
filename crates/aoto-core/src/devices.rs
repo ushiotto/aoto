@@ -770,7 +770,8 @@ pub enum ChainError {
     /// 音源を、挿す・消す・動かす・バイパスする操作。
     #[error(
         "a track always has exactly one instrument: it cannot be inserted, removed, moved or bypassed \
-         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler|drums|fm|wavetable|analog>)"
+         (choose the sound with device-set-param <track> <device> instrument <{}>)",
+        Instrument::ALL.map(Instrument::name).join("|")
     )]
     InstrumentIsFixed,
     #[error(
