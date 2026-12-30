@@ -32,4 +32,19 @@ export const CARRY_SHOTS: Shot[] = [
     script: "demo",
     opens: "シーン Drop を消す",
   },
+  {
+    name: "file-over-slot",
+    shows: "Finder から音声ファイルを、空のスロットの上まで運んだ: スロットの印と、落とすと何が起きるかの 1 行",
+    script: "demo",
+    dialogs: { script: "clips", presses: [], shows: null },
+    files: { names: ["Amen break 165.wav"], to: "Loops シーン2 空" },
+    seen: { ".clip.landing": 1, ".drop-note": 1 },
+  },
+  {
+    name: "files-refused",
+    shows: "Finder から 2 つ運んできた: 1 度に取り込めるのは 1 つだと、落とす前に言う",
+    script: "demo",
+    files: { names: ["kick.wav", "snare.wav"], to: "Lead シーン1 空" },
+    seen: { ".clip.refused": 1, ".drop-note": 1 },
+  },
 ];
