@@ -63,7 +63,7 @@ pub use audio_clip::{
     ClipParamError, CutClip, FrameSpan, MAX_ASSET_FRAMES,
 };
 pub use chain_copy::StayedTargets;
-pub use command::{Command, CommandClass, CommandError};
+pub use command::{family, Command, CommandClass, CommandError, Family};
 pub use devices::{
     AnalogSettings, ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings,
     CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, FmSettings,
