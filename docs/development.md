@@ -318,7 +318,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 鳴りっぱなしの発音がない: 押さえている発音は、どんなコマンドの並びのあとでも「いま鳴っているはずのノート」のもの。始まった発音は、鳴り終わるか、横取りされるか、捨てられるかの、ちょうど 1 つ。すべて止めれば、余韻の長さのうちにちょうど 0 になる | 同 `no_voice_outlives_its_note_across_any_commands` | 3 |
 | 計画を取り替えても、テンポを変えても、ノートがまだあれば発音は鳴り続ける (鳴り直さない)。消したノートは余韻に入り、止めたトラックと移した再生位置は離す | 同 `a_plan_switch_mid_note_keeps_releases_or_retunes_the_voice_by_note_id` / `a_tempo_change_mid_note_keeps_the_voice_and_moves_its_note_off` / `stopping_releases_the_voices_and_relaunching_waits_for_the_next_note_on` / `locating_releases_and_resetting_cuts` | 3 |
 | 1 ブロックの仕事は、鳴っている発音の数とイベントの数で決まる (ノートの数によらない) | 同 `work_per_block_depends_on_active_voices_and_events_not_on_the_number_of_notes` (`Engine::work` が、通った道で数える) | 3 |
-| 発音が終わったあとの出力は、ちょうど 0。フィルターの余韻も、非正規化数を通らずに 0 になる | 同 `after_the_last_voice_ends_the_output_is_exactly_zero` / `a_resonant_filter_tail_reaches_exact_zero_without_denormals`、`aoto-engine/src/chain.rs` の `a_filter_left_in_silence_comes_to_rest_at_exact_zero` | 3 |
+| 発音が終わったあとの出力は、ちょうど 0。フィルターの余韻も、非正規化数を通らずに 0 になる | 同 `after_the_last_voice_ends_the_output_is_exactly_zero` / `a_resonant_filter_tail_reaches_exact_zero_without_denormals`、`aoto-engine/src/chain/tests.rs` の `a_filter_left_in_silence_comes_to_rest_at_exact_zero` | 3 |
 | 中身が同じ計画に取り替えても (ノートが鳴っている最中でも)、音は 1 ビットも変わらない | `aoto-engine/tests/plan.rs` の `switching_to_an_equal_plan_mid_note_changes_nothing` | 3 |
 | 中身の違う計画に取り替えると、新しい値は、取り替えたコールバックの最初のフレームから効く | `aoto-engine/tests/plan.rs` の `a_different_plan_takes_effect_at_the_first_frame_after_the_switch` | 3 |
 | 1 ブロックで読むノートの数は、鳴らないノートの数に比例しない (イベントの数 + 探索の段数ぶん)。走査が渡すイベントは、全ノートをなめたものと同じで、起きるフレームの順 (同じフレームでは消音が先) | `aoto-engine/tests/scheduler.rs` の `the_schedule_is_the_audible_events_in_frame_order_however_the_range_is_cut` / `waiting_notes_cost_a_binary_search_however_many_there_are` / `unheard_notes_are_never_read_and_sounding_notes_are_not_read_again` / `within_a_frame_note_offs_come_before_note_ons_and_long_notes_follow_tick_order` | 3 |
@@ -352,7 +352,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 止めたトラックの余韻は、聞こえない大きさ (1e-7) になるまで鳴り、終わったあとの仕事は 0。30 秒で終わらなければ、飛ばさずに消す。何をすると鳴り、何をすると切れるかは、表の 1 行にテストが 1 つ | `aoto-engine/tests/tails.rs` (表は `docs/architecture.md`「余韻」) | 3 |
 | 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない (どんなチェーンでも、どこで鳴らし直しても、1 度も音を出していないエンジンと同じ)。上限は、定数ではなく引数 (`Engine::with_tail`) で縮めて確かめる | 同 `a_track_that_has_faded_out_sounds_like_one_that_never_sounded` / `nothing_comes_back_once_the_fade_has_ended` | 3 |
 | 休んでいるデバイス (無音しか入らず、何も出さない) の値は、向かう途中なしで効く。うしろに遅れのあるデバイスがあっても変わらない | 同 `a_chain_without_a_tail_restarts_at_the_values_it_was_given_in_silence` / `a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect` | 3 |
-| デバイスが言う「これから先に出しうる大きさ」は、どの種類のどの並びでも、実際の音より小さくない (小さければ、余韻が聞こえるうちに切れる) | `aoto-engine/src/chain.rs` の `a_chain_left_in_silence_never_exceeds_what_it_says_it_can_still_reach` | 3 |
+| デバイスが言う「これから先に出しうる大きさ」は、どの種類のどの並びでも、実際の音より小さくない (小さければ、余韻が聞こえるうちに切れる) | `aoto-engine/src/chain/tests.rs` の `a_chain_left_in_silence_never_exceeds_what_it_says_it_can_still_reach` | 3 |
 | 遅れのあるデバイスを挿しても、止めて鳴らし直した音は、遅れのぶんを除いて同じ | `aoto-engine/tests/tails.rs` の `a_late_track_restarts_like_the_same_track_without_the_delay` | 3 |
 | バイパスの切り替えは、どの種類のデバイスでも音を飛ばさない | `aoto-engine/tests/devices.rs` の `toggling_bypass_crossfades_without_a_click_for_every_kind_of_device` | 3 |
 | 長い履歴は、デバイスに 1 度だけ確保し、計画を何枚作っても増えない。最後の計画と一緒に解放する。上限の数でも、書いてある大きさに収まる | `aoto-engine/tests/echoes.rs` の `a_history_is_allocated_once_per_device_however_many_plans_are_alive` / `a_full_project_of_histories_fits_the_documented_budget` / `a_history_takes_the_documented_memory_at_every_rate` | 3 |
@@ -360,7 +360,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 長い履歴があっても、音声スレッドは確保も解放もしない | `aoto-engine/tests/realtime.rs` の `long_histories_cost_the_callback_no_allocation_and_no_free` | 3 |
 | 生きている計画ぜんぶの履歴にも上限があり、超える計画は確保する前に断る。アプリは編集を断らず、手放されたあとに最新の計画を送る | 同 `the_histories_of_every_plan_still_alive_are_bounded`、`src-tauri/src/audio_tests.rs` の `plans_with_too_many_histories_wait_until_the_audio_thread_lets_go_and_then_only_the_newest_is_sent` | 3 |
 | 消してすぐ Undo しても、消した計画が届かなくても、前のやまびこは戻らない (トラック・グループ・リターン) | 同 `undoing_a_deletion_never_brings_the_old_echoes_back` / `a_device_that_came_back_has_a_history_of_its_own` / `an_equal_plan_sent_again_does_not_reorder_what_is_leaving` | 3 |
-| 有限でない音は、ディレイ・リバーブ・コーラスの入口で、左右それぞれ 0 になる | `aoto-engine/src/chain.rs` の `a_broken_sample_is_silence_and_a_loud_one_is_kept` | 3 |
+| 有限でない音は、ディレイ・リバーブ・コーラスの入口で、左右それぞれ 0 になる | `aoto-engine/src/chain/tests.rs` の `a_broken_sample_is_silence_and_a_loud_one_is_kept` | 3 |
 | リバーブは、つまみをどこに置いても、鳴らしながら動かしても、必ず消え、上界は有限 | `aoto-engine/src/chain/reverb.rs` の `every_corner_of_the_settings_dies_away_under_a_finite_bound` | 3 |
 | リバーブの響きは金属的に鳴らない (山の高さと散らばりが、同じように消える雑音と見分けられない)。残響時間は設定どおり | `aoto-engine/src/chain/reverb.rs` の `the_tail_has_no_metallic_ringing` ほか | 3 |
 | ディレイの間隔・拍の長さ・テンポ・リバーブの大きさ・コーラスのどのつまみを鳴らしながら変えても、音は飛ばない | `aoto-engine/tests/echoes.rs` の `moving_the_time_while_sounding_does_not_step` | 3 |

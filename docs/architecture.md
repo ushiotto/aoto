@@ -1542,7 +1542,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 `DeviceKind::part` が決め、並びを崩す挿入・移動は型のあるエラー (`ChainError`) で断る。ファイルと、履歴のそれぞれの段も同じ検査
 (`devices::check_chain`) を通る。計画では、3 つは別の型 (`NoteChain`・`Source`・`DevicePlan`) になる。新しいトラックのチェーンは、音源 → 歪み → クラッシャー → フィルター → 音量
 (`LEGACY_CHAIN`)。これは、版 4 までのエンジンがトラックの項目を加工していた順で、版 4 までのファイルを上げた結果もこの並びになる。
-同じ並びのチェーンは、同じ入力に、前のエンジンの加工と 1 ビットも違わない音を出す (`aoto-engine/src/chain.rs` のテストが、
+同じ並びのチェーンは、同じ入力に、前のエンジンの加工と 1 ビットも違わない音を出す (`aoto-engine/src/chain/tests.rs` のテストが、
 前の加工の写しと比べる。違ってよいのは、前のエンジンが 32-bit float の非正規化数を出していたサンプルだけ)。
 チェーンに入る音 (音源) は、#26 で変わった (`aoto-engine/src/voices` の先頭)。
 
