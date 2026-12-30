@@ -3,9 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use aoto_ipc::{PerformanceChange, Request};
+use aoto_ipc::{Numbered, PerformanceChange, Request};
 
-use super::{AppState, Numbered};
+use super::AppState;
 
 /// 演奏が替わったという知らせ。
 pub const PERFORMANCE_CHANGED: &str = "performance_changed";

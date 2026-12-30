@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use aoto_core::{Command, Session};
 use aoto_ipc::{AudioDevice, Expected, FailureKind, Request, SlotRef, View};
@@ -152,7 +153,12 @@ impl Rig {
     fn with_thread(&mut self) {
         let (_, none) = std::sync::mpsc::channel();
         let rung = std::mem::replace(&mut self.rung, none);
-        keep_previewing(Arc::clone(&self.state.audio), rung);
+        let audio = Arc::clone(&self.state.audio);
+        std::thread::spawn(move || {
+            for () in rung {
+                read_next(&audio);
+            }
+        });
     }
 }
 

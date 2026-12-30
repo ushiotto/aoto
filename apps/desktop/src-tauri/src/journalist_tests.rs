@@ -8,8 +8,10 @@ use aoto_app::Writing;
 use aoto_core::{Command, Session};
 use aoto_ipc::{Protection, Request};
 
+use super::answers::handle;
 use super::audio_devices::mock::Mock;
-use super::{handle, jobs, AppState, Controller, Preferences};
+use super::preferences::Preferences;
+use super::{jobs, AppState, Controller};
 
 /// 記録のフォルダを使う、起動直後と同じ状態。書くスレッドはない: 渡されたものは、テストが書く。
 fn state(name: &str) -> (AppState, Receiver<Writing>, PathBuf) {
@@ -64,5 +66,24 @@ fn an_edit_is_answered_when_the_thread_that_writes_dies() {
     drop(writings);
     let view = handle(&state, &tempo(91.0), jobs::From::Cli).expect("the edit");
     assert_eq!(view.protection, Protection::Protected);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 書く途中で panic しても、スレッドは残る ([`super::background`])。次の編集は、また錠の外で書き始める。
+#[test]
+fn after_a_writing_is_lost_the_next_edit_begins_the_journal_again() {
+    let (state, writings, dir) = state("again");
+    let next = || writings.recv_timeout(Duration::from_secs(10));
+    std::thread::scope(|scope| {
+        let edit = scope.spawn(|| handle(&state, &tempo(90.0), jobs::From::Cli));
+        drop(next().expect("begun"));
+        let view = edit.join().expect("join").expect("the edit");
+        assert!(matches!(view.protection, Protection::Degraded { .. }));
+
+        let edit = scope.spawn(|| handle(&state, &tempo(91.0), jobs::From::Cli));
+        state.journal_through(next().expect("begun again"));
+        let view = edit.join().expect("join").expect("the edit");
+        assert_eq!(view.protection, Protection::Protected);
+    });
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -346,6 +346,10 @@ impl Backend for Cpal {
         let (handle, closed) = std::sync::mpsc::channel::<()>();
         let config = config.clone();
         let opening = Opening::new(Arc::clone(&link));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "入力を開くたびに起き、閉じると終わる"
+        )]
         // 開くのも閉じるのも、このスレッド: OS が許可を尋ねているあいだ、ここだけが待つ。
         let thread = std::thread::Builder::new()
             .name("aoto-input".to_owned())

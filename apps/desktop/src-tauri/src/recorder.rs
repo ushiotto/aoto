@@ -4,12 +4,11 @@
 //! スレッドは 1 本で足りる。仕事 ([`crate::jobs`]) とは別のスレッドなので、長い取り込みも、録音を待たせない。
 
 use std::sync::mpsc::{Receiver, SendError, Sender};
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{Scribe, Scribing};
 
-use super::{AppState, Held};
+use super::AppState;
 
 /// 書く間隔。入力の列は 4 秒ぶんあるので、書き込みが多少止まっても、あふれない。
 const STEP: Duration = Duration::from_millis(10);
@@ -25,14 +24,13 @@ impl Scribe for Channel {
 }
 
 impl AppState {
-    /// 録音を、このあと [`keep_recording`] が書くようにする。
+    /// 録音を、このあと [`crate::background`] が書くようにする。
     pub fn with_recorder(self) -> (Self, Receiver<Scribing>) {
         let (scribings, received) = std::sync::mpsc::channel();
-        let held = self.app.into_inner();
-        let Held { app, numbers } = held.unwrap_or_else(PoisonError::into_inner);
-        let app = app.with_scribe(Channel(scribings));
-        let app = Mutex::new(Held { app, numbers });
-        (Self { app, ..self }, received)
+        (
+            self.with(|app| app.with_scribe(Channel(scribings))),
+            received,
+        )
     }
 
     /// 録音 1 つを、終わりまで書いて渡す。クリップにする仕事があれば、ここから始まる。
@@ -49,14 +47,4 @@ impl AppState {
             super::report(format_args!("could not finish the recording: {error}"));
         }
     }
-}
-
-/// 録音を書くスレッドを起こす。アプリが終わるまで、来た録音を 1 つずつ書く。
-pub fn keep_recording(handle: tauri::AppHandle, scribings: Receiver<Scribing>) {
-    use tauri::Manager;
-    std::thread::spawn(move || {
-        for scribing in scribings {
-            handle.state::<AppState>().record_through(scribing);
-        }
-    });
 }

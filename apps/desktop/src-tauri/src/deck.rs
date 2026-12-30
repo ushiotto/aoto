@@ -4,7 +4,7 @@
 //!
 //! - 機器のコールバックは [`Deck::receive`] を呼ぶ。取るのは [`Deck`] の錠だけで、`App` を待たない: 編集の実行中も、
 //!   デバイスを開き直しているあいだも、すぐに返る。
-//! - 当てるスレッド ([`keep_playing`]) は、押したらすぐ、値だけなら [`VALUES_EVERY`] に 1 度起きて、届いた順に当てる
+//! - 当てるスレッド ([`playing`]) は、押したらすぐ、値だけなら [`VALUES_EVERY`] に 1 度起きて、届いた順に当てる
 //!   ([`AppState::play_deck`])。1 度に `App` を持つのは、[`STEPS_AT_ONCE`] 個を当てるあいだだけ: たくさんたまっても、画面と CLI の
 //!   依頼は、あいだに入れる。
 //! - 通った依頼は、画面の外から来た依頼として、起きた順に画面に知らせる (CLI の依頼と同じ `external_change`)。知らせは曲の写しを
@@ -19,9 +19,8 @@ use aoto_app::surface::{Due, Input, Operator, Portion, Surface};
 use aoto_app::{App, Withheld};
 use aoto_core::MidiMessage;
 use aoto_ipc::{Numbered, Request};
-use tauri::Manager;
 
-use crate::{AppState, Held};
+use crate::state::{AppState, Held};
 
 /// 値を当てる間隔。画面の 1 コマぶん: これより細かくしても、見えず、エンジンが値をならすので聞こえもしない。
 pub const VALUES_EVERY: Duration = Duration::from_millis(16);
@@ -209,15 +208,12 @@ pub fn next(state: &AppState, last: &mut Instant) -> Vec<(Numbered, Request)> {
     state.deck.take_done()
 }
 
-/// 当てるスレッドを起こす。アプリが終わるまで続く。
-pub fn keep_playing(handle: tauri::AppHandle) {
-    std::thread::spawn(move || {
-        let state = handle.state::<AppState>();
-        let mut last = Instant::now();
-        loop {
-            for (view, request) in next(&state, &mut last) {
-                crate::notify_window(&handle, view, request);
-            }
+/// 当てる 1 回ぶん。届くまで、自分で待つ。
+pub fn playing() -> impl FnMut(&tauri::AppHandle, &AppState) + Send {
+    let mut last = Instant::now();
+    move |handle, state| {
+        for (view, request) in next(state, &mut last) {
+            crate::notify_window(handle, view, request);
         }
-    });
+    }
 }

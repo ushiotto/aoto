@@ -17,7 +17,6 @@ const SLACK: usize = 200;
 
 /// もう上限を超えているファイルと、その天井 (100 行単位)。分けて減らすためのもので、足すところではない。
 const CEILINGS: &[(&str, usize)] = &[
-    ("apps/desktop/src-tauri/src/audio_tests.rs", 3_200),
     ("apps/desktop/src-tauri/src/previews_tests.rs", 1_100),
     ("apps/desktop/src-tauri/src/recorder_tests.rs", 1_400),
     ("apps/desktop/src-tauri/src/tests.rs", 1_300),
