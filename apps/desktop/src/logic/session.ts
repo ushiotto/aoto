@@ -1,7 +1,7 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { AudioReport, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
-import { NO_FILE_NOTES, noted, notesUnder, type FileNotes } from "./sessionFiles";
+import { NO_FILE_NOTES, noted, notesUnder, type BehindNotice, type FileNotes } from "./sessionFiles";
 import {
   NO_AUDIO,
   seeListing,
@@ -18,6 +18,7 @@ import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickE
 
 export type { AudioNotice } from "./audio";
 export type { BounceNotice, ListNotice } from "./dialogs";
+export type { BehindNotice } from "./sessionFiles";
 export type { RecordingNotice } from "./recording";
 export type { LastRun } from "./aside";
 export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } from "./picked";
@@ -103,6 +104,7 @@ export type SessionEvent =
   | { kind: "moved"; change: PlayheadChange }
   | PickEvent
   | ListNotice
+  | BehindNotice
   | BounceNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
@@ -214,6 +216,8 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, shortcuts: event.open };
     case "assets":
       return { ...state, assetList: event.open };
+    case "behind_closed":
+      return { ...state, behind: null };
     case "takes":
       return { ...state, takeList: event.open };
     case "export":

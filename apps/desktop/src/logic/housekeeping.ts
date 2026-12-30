@@ -44,6 +44,10 @@ const isDue = ({ at, problem }: QuarantinedAssets, now: number): boolean =>
 export const dueFiles = ({ quarantine }: AssetReport, now: number): AssetFile[] =>
   quarantine.filter((batch) => isDue(batch, now)).flatMap(({ files }) => files);
 
+/** ファイル `file` が入っている隔離のフォルダ。なければ null。 */
+export const folderHolding = ({ quarantine }: AssetReport, file: string | undefined): string | null =>
+  quarantine.find(({ files }) => files.some((own) => own.file === file))?.folder ?? null;
+
 /** 隔離のフォルダ 1 つの行。 */
 export interface QuarantineRow {
   folder: string;
