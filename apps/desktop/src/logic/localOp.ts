@@ -8,6 +8,7 @@ export type Area =
   | "scene"
   | "song"
   | "roll"
+  | "velocity"
   | "clip"
   | "lane"
   | "line"
@@ -21,7 +22,7 @@ export type Area =
 
 /** 開いているクリップの欄の中か。 */
 export const inRoll = (area: Area): boolean =>
-  area === "roll" || area === "clip" || area === "lane" || area === "warp" || area === "slice";
+  area === "roll" || area === "velocity" || area === "clip" || area === "lane" || area === "warp" || area === "slice";
 
 export const LOCAL_OPS = [
   "cancel",

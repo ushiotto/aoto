@@ -5,7 +5,7 @@ import { type Action, withinOf } from "./action";
 import type { Context, UiOp } from "./keyPress";
 import { choiceOf, type NoteChoice } from "./noteChoice";
 import { createNoteClipboard } from "./noteCopies";
-import { copyNotes, cutNotes, deleteNotes, duplicateNotes, nudgeNotes, pasteNotes } from "./noteKeys";
+import { copyNotes, cutNotes, deleteNotes, duplicateNotes, louderNotes, nudgeNotes, pasteNotes } from "./noteKeys";
 
 const LOW = note({ id: 100, pitch: 48, start: 1 });
 const HIGH = note({ id: 101, pitch: 60, start: 2 });
@@ -112,4 +112,20 @@ test("with nothing chosen, nothing copied or no clip, the keys of copying do not
   expect(pasteNotes(closed)).toEqual([]);
   const unread: Context = { ...idle, state: { ...idle.state, view: null } };
   expect([copyNotes(unread), cutNotes(unread), duplicateNotes(unread), pasteNotes(unread)]).toEqual([null, [], [], []]);
+});
+
+test("↑↓ in the strengths change the chosen notes by the same amount, and stop at the end of the range together", () => {
+  const press = (key: string, size: number, on: number | null, notes: NoteChoice | null, now = ALL) =>
+    commandOf(only(louderNotes(size)(context(key, on, notes))), now);
+  const several = { type: "notes_velocity", ...AT, notes: [{ id: 100 }, { id: 101 }] };
+  const loud = having({ ...LOW, velocity: 120 }, { ...HIGH, velocity: 60 }, OTHER);
+  expect(press("ArrowUp", 1, 100, BOTH, loud)).toEqual({ ...several, by: 1 });
+  expect(press("ArrowDown", 10, 100, BOTH, loud)).toEqual({ ...several, by: -10 });
+  expect(press("ArrowUp", 10, 101, BOTH, loud)).toEqual({ ...several, by: 7 });
+  expect(press("ArrowUp", 1, 100, BOTH, having({ ...LOW, velocity: 127 }, HIGH))).toBeNull();
+  // 選んでいない棒なら、それ 1 つ。送るときの強さから。
+  const single = { type: "note_set_velocity", ...AT, note: { id: 100 } };
+  expect(press("ArrowUp", 10, 100, null, loud)).toEqual({ ...single, velocity: 127 });
+  expect(press("ArrowDown", 1, 100, null, loud)).toEqual({ ...single, velocity: 119 });
+  expect(louderNotes(1)(context("ArrowLeft", 100))).toEqual([]);
 });

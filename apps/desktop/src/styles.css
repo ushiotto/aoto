@@ -3212,6 +3212,11 @@ body.mapping [data-map],
   background: var(--warn);
 }
 
+.velocity:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* エンベロープの欄。絵は、ピアノロールのグリッドと同じ左右の位置に並ぶ。先を選ぶ欄は、狭い窓では、名前の頭だけになる。 */
 .roll-bar .lane-pick {
   width: 74px;
