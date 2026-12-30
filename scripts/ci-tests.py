@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """テストを組に分け、分けて動かしたテストに漏れがないかを調べる (scripts/check.sh test:<番号>/<数> と、CI の test-complete ジョブ)。
 
-  scripts/ci-tests.py split <番号>/<数>                         この組 (2 組めから) で動かすテストを、nextest の -E に渡す式で 1 行ずつ
-  scripts/ci-tests.py record <番号>/<数> <出力> watch|fast [--doc]  この組で動いたテストと、全部の一覧を書き留める
-                                                                 (watch・fast は nextest の profile。--doc: 文書のテストもこの組で動かした)
+  scripts/ci-tests.py split <番号>/<数>                         この組 (2 組めから) でビルドして動かすものを、cargo に渡す引数で 1 行に 1 語ずつ
+  scripts/ci-tests.py record <番号>/<数> <出力> watch --doc      1 組めで動いたテストと、全部の一覧を書き留める (文書のテストも動かした)
+  scripts/ci-tests.py record <番号>/<数> <出力> fast <split の引数>  ほかの組で動いたテストを書き留める
   scripts/ci-tests.py check <ディレクトリ>                       全部の組の記録を合わせて、全部の一覧と比べる
   scripts/ci-tests.py renew [<CI の実行の番号>]                  かかる秒 (scripts/ci-seconds.json) を、その実行のものに書き直す
                                                                  (番号がなければ、main で最後に通ったもの)
 
-組は、前に測った秒がそろうように分ける。秒はコミットしてあるので、同じ commit なら、どの組が計算しても同じ分け方になる。
-秒が古くても、載っていないテストがあっても、遅くなるだけで、漏れはしない (載っていないものは、中央値とみなす)。
+組に配るのは、テストのファイル (cargo の `--test 名前`) ごと。組は、自分のものだけをビルドする: 全部をビルドすると、どの組も、時間の半分を
+ほかの組のテストのビルドに使う。同じ名前のファイルがいくつかのクレートにあれば、cargo はまとめてビルドするので、まとめて配る。
+src/ の中のテストは、クレートを選べないので、全部で 1 つ (`--lib --bins`)。
 
-動いたテストは nextest が書いた JUnit の結果から、全部の一覧は `cargo nextest list` (組に分けないもの) から取る。
+組は、前に測った重さ (scripts/ci-seconds.json) がそろうように分ける。コミットしてあるので、同じ commit なら、どの組が計算しても同じ
+分け方になる。古くても、載っていないファイルがあっても、遅くなるだけで、漏れはしない (載っていないものは、中央値とみなす)。
+
+動いたテストは nextest が書いた JUnit の結果から、全部の一覧は、全部をビルドする 1 組めの
+`cargo nextest list` から取る。
 組の分け方 (CI の matrix や split) を信じずに、実際に動いたものを数える。
 """
 import json
@@ -22,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,8 +36,8 @@ PORTABLE = ["--workspace", "--exclude", "aoto-desktop", "--locked"]
 # 1 つのテストにかけてよい秒 (CI の実行機で)。組は、いちばん長いテストより短くならない。
 # 遅い実行機でたまたま落ちないように、いちばん長いテストの 2 倍はとる。
 LIMIT = 240
-# 秒を書き留めるのは、これより長いテストだけ (短いものは数が多く、測るたびに変わるのに、分け方をほとんど変えない)。
-WORTH = 0.5
+# src/ の中のテスト (全部のクレート) の、配るときの名前。
+INSIDE = "--lib --bins"
 # GitHub の Linux の実行機が、並べて動かすテストの数。
 CORES = 4
 
@@ -45,49 +51,73 @@ def listing(profile, *more):
     ).stdout)
 
 
+def alone():
+    """マシンを独り占めするテストの式 (.config/nextest.toml)。"""
+    config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
+    return re.search(r"\[\[profile\.default\.overrides\]\]\nfilter = '''\n(.*?)\n'''\nthreads-required", config, re.S)[1]
+
+
 def matching(answer):
-    """一覧のうち、式と profile に合うテスト: (バイナリ, 名前)。"""
+    """一覧のうち、式に合うテスト: `バイナリ 名前`。"""
     return {
-        (suite["binary-id"], name)
+        f"{suite['binary-id']} {name}"
         for suite in answer["rust-suites"].values()
         for name, case in suite["testcases"].items()
         if case["filter-match"]["status"] == "matches"
     }
 
 
-def divided(tests, alone, known, count):
-    """`tests` を `count` 組に分ける。重いものから順に、いちばん軽い組へ。`alone` は、マシンを独り占めするテスト。"""
+def unit(binary):
+    """`aoto-core::song` は song、`aoto-core` と `aoto-cli::bin/aoto` は INSIDE。"""
+    _, _, name = binary.partition("::")
+    return INSIDE if name == "" or name.startswith("bin/") else name
 
-    def weight(test):
-        return known["tests"].get(" ".join(test), known["median"]) * (CORES if test in alone else 1)
+
+def watched():
+    """1 組めだけが動かすテストのファイル (.config/nextest.toml の profile.watch に、丸ごと載っているもの)。"""
+    config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
+    return set(re.findall(r"binary_id\((\S+)\)", re.search(r"\[profile\.watch\]\ndefault-filter = '''(.*?)'''", config, re.S)[1]))
+
+
+def units(metadata, elsewhere):
+    """`cargo metadata` の答えから、配るものと、それを持つクレート。何もビルドしない。`elsewhere` は、ほかの組が動かすもの。"""
+    found = {INSIDE: []}
+    for package in metadata["packages"]:
+        for target in package["targets"]:
+            binary = f"{package['name']}::{target['name']}"
+            if "test" in target["kind"] and package["name"] not in PORTABLE and binary not in elsewhere:
+                found.setdefault(target["name"], []).append(package["name"])
+    return found
+
+
+def divided(found, known, count):
+    """`found` を `count` 組に分ける。重いものから順に、いちばん軽い組へ。"""
+    usual = statistics.median(known["tests"].values())
+
+    def weight(name):
+        build = known["inside"] if name == INSIDE else sum(known["build"].get(crate, 1) for crate in found[name])
+        return known["tests"].get(name, usual) + build
 
     groups, loads = [[] for _ in range(count)], [0.0] * count
-    for test in sorted(tests, key=lambda test: (-weight(test), test)):
+    for name in sorted(found, key=lambda name: (-weight(name), name)):
         lightest = loads.index(min(loads))
-        groups[lightest].append(test)
-        loads[lightest] += weight(test)
+        groups[lightest].append(name)
+        loads[lightest] += weight(name)
     return groups
-
-
-def expressions(tests):
-    """`tests` だけに合う、nextest の式。バイナリごとに 1 つ (長い 1 つにすると、Linux の引数の長さの上限に届く)。"""
-    names = {}
-    for binary, name in sorted(tests):
-        names.setdefault(binary, []).append(f"test(={name})")
-    return [f"binary_id(={binary}) & ({' | '.join(own)})" for binary, own in names.items()]
 
 
 def split(shard):
     index, count = map(int, shard.split("/"))
-    config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
-    alone = re.search(r"\[\[profile\.default\.overrides\]\]\nfilter = '''\n(.*?)\n'''\nthreads-required", config, re.S)[1]
-    tests = matching(listing("fast", "--profile", "fast"))
-    heavy = matching(listing("fast", "--profile", "fast", "-E", alone))
+    metadata = json.loads(subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+        cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True,
+    ).stdout)
     known = json.loads(SECONDS.read_text(encoding="utf-8"))
-    chosen = divided(tests, heavy, known, count - 1)[index - 2]
+    chosen = divided(units(metadata, watched()), known, count - 1)[index - 2]
     if not chosen:
         raise SystemExit(f"error: 組 {shard} に入るテストがありません")
-    print(*expressions(chosen), sep="\n")
+    for name in sorted(chosen):
+        print(*(name.split() if name == INSIDE else ["--test", name]), sep="\n")
 
 
 def listed(answer):
@@ -135,18 +165,20 @@ def too_slow(seconds):
     ])
 
 
-def record(shard, output, profile, doc):
+def record(shard, output, profile, doc, built):
+    """`built` は、この組がビルドしたものを選ぶ cargo の引数。なければ全部で、そのときだけ全部の一覧も書き留める。"""
     index, count = map(int, shard.split("/"))
     junit = (ROOT / f"target/nextest/{profile}/junit.xml").read_text(encoding="utf-8")
     seconds = timed(junit)
+    heavy = [] if not built else sorted(matching(listing(profile, *built, "--profile", profile, "-E", alone())))
     result = {
-        "shard": index, "of": count, "doc": doc,
-        "ran": executed(junit), "all": listed(listing(profile)), "seconds": seconds,
+        "shard": index, "of": count, "doc": doc, "ran": executed(junit),
+        "all": None if built else listed(listing(profile)), "alone": heavy, "seconds": seconds,
     }
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-    print(f"組 {shard}: {len(result['ran'])} / {len(result['all'])} 個のテストを動かしました")
+    print(f"組 {shard}: {len(result['ran'])} 個のテストを動かしました")
     if slow := too_slow(seconds):
         print(slow, file=sys.stderr)
         return 1
@@ -164,14 +196,16 @@ def problems(records):
     shards = sorted(record["shard"] for record in records)
     if shards != list(range(1, max(counts) + 1)):
         found.append(f"{max(counts)} 組のはずなのに、記録があるのは {shards} です")
-    everything = set(records[0]["all"])
-    if not everything:
-        found.append("テストの一覧が空です")
-    if any(set(record["all"]) != everything for record in records):
+    lists = [set(record["all"]) for record in records if record["all"] is not None]
+    if not lists or not lists[0]:
+        return [*found, "全部のテストの一覧がありません (全部をビルドする 1 組めが書き留める)"]
+    everything = lists[0]
+    if any(one != everything for one in lists):
         found.append("組によって、テストの一覧が違います")
-    ran = set().union(*(record["ran"] for record in records))
-    found += [f"どの組でも動いていません: {name}" for name in sorted(everything - ran)]
-    found += [f"一覧にないテストが動いています: {name}" for name in sorted(ran - everything)]
+    ran = [name for record in records for name in record["ran"]]
+    found += [f"どの組でも動いていません: {name}" for name in sorted(everything - set(ran))]
+    found += [f"一覧にないテストが動いています: {name}" for name in sorted(set(ran) - everything)]
+    found += [f"2 度動いています: {name}" for name, times in sorted(Counter(ran).items()) if times > 1]
     if not any(record["doc"] for record in records):
         found.append("文書のテスト (cargo test --doc) を、どの組も動かしていません")
     return found
@@ -187,7 +221,7 @@ def check(directory):
         print("error: 分けて動かしたテストに漏れがあります。", *found, sep="\n  - ", file=sys.stderr)
         print("組を決めるのは .github/workflows/ci.yml の test の matrix (1/n から n/n まで全部)。", file=sys.stderr)
         return 1
-    evidence = f"{len(records[0]['all'])} 個のテストすべてと文書のテストが、{len(records)} 組のどれかで動きました"
+    evidence = f"{sum(len(record['ran']) for record in records)} 個のテストすべてと文書のテストが、{len(records)} 組のどれかで動きました"
     print(f"ok: {evidence}")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -195,11 +229,17 @@ def check(directory):
     return 0
 
 
-def remembered(records):
-    """記録の束から、書き留める秒。1 組め (いつも同じテスト) は分けないので、入れない。"""
-    seconds = {name: own for record in records if not record["doc"] for name, own in record["seconds"].items()}
-    kept = {name: round(own, 1) for name, own in sorted(seconds.items()) if own >= WORTH}
-    return {"median": round(statistics.median(seconds.values()), 3), "tests": kept}
+def remembered(records, known):
+    """記録の束から、書き留める重さ (コアの秒)。独り占めするテストは、並べられたはずのぶんも数える。1 組めは分けないので、入れない。
+    ビルドの重さは nextest の記録に無いので、前のものを残す。"""
+    weights = Counter()
+    for record in records:
+        if record["doc"]:
+            continue
+        heavy = set(record["alone"])
+        for name, own in record["seconds"].items():
+            weights[unit(name.split(" ")[0])] += own * (CORES if name in heavy else 1)
+    return {**known, "tests": {name: round(own, 1) for name, own in sorted(weights.items())}}
 
 
 def renew(run):
@@ -215,7 +255,7 @@ def renew(run):
     if found := problems(records):
         print(f"error: 実行 {run} では、全部のテストが動いていません。", *found[:5], sep="\n  - ", file=sys.stderr)
         return 1
-    known = remembered(records)
+    known = remembered(records, json.loads(SECONDS.read_text(encoding="utf-8")))
     SECONDS.write_text(json.dumps(known, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"ok: {SECONDS.relative_to(ROOT)} を、実行 {run} の秒に書き直しました ({len(known['tests'])} 個)")
     return 0
@@ -226,8 +266,9 @@ def main(arguments):
         return split(arguments[1])
     if arguments[:1] == ["renew"] and len(arguments) in (1, 2):
         return renew(arguments[1] if arguments[1:] else None)
-    if arguments[:1] == ["record"] and len(arguments) in (4, 5) and arguments[4:] in ([], ["--doc"]):
-        return record(*arguments[1:4], bool(arguments[4:]))
+    if arguments[:1] == ["record"] and len(arguments) >= 5:
+        doc = arguments[4:] == ["--doc"]
+        return record(*arguments[1:4], doc, [] if doc else arguments[4:])
     if arguments[:1] == ["check"] and len(arguments) == 2:
         return check(arguments[1])
     print(__doc__, file=sys.stderr)

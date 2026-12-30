@@ -8,7 +8,7 @@ interface Props extends ComponentProps<"button"> {
 
 /**
  * 画面のボタン。直に `<button>` は描かず、どれもこれを使う (lint の aoto/button-needs-operation)。どの操作のボタンかを
- * `data-operation` に出し、押したときに送るものが、登録簿に書いてあるとおりかを、src/test/operations.test.tsx が確かめる。
+ * `data-operation` に出し、押したときに送るものが、登録簿に書いてあるとおりかを、src/test/operationPresses.ts が確かめる。
  */
 export function OpButton({ operation, ...rest }: Props) {
   return <button {...rest} data-operation={operation} />;
