@@ -416,7 +416,7 @@ fn deed() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 60, max_shrink_iters: 200, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { max_shrink_iters: 200, ..aoto_cases::usual(60) })]
 
     /// 鳴っているあいだに何をしても、ブロックの切り方と、中身が同じ計画への取り替えでは、1 ビットも変わらない。
     #[test]

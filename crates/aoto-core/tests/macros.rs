@@ -180,6 +180,8 @@ fn no_parameter_without_a_line_can_be_a_target() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// マクロは、先が断る値を決して書かない: どのパラメータの、どの範囲 (逆向きも) の、どの位置でも、値は範囲の中にあり、先の検査を通る。
     /// 端は、書いてある値そのもの。向きは、範囲の向きのまま。
     #[test]

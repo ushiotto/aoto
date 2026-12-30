@@ -11,7 +11,7 @@ use aoto_core::{
     Aftermath, Command, DroppedMapping, Host, MapTarget, Mapping, Project, Rack, Session, TrackId,
 };
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 
 fn run(session: &mut Session, command: &Command) {
     session
@@ -153,7 +153,7 @@ fn removal() -> impl Strategy<Value = Command> {
 #[test]
 fn every_mapping_that_goes_with_its_target_is_told_once() {
     let met = RefCell::new(BTreeMap::<&'static str, usize>::new());
-    let mut runner = TestRunner::new(Config::with_cases(400));
+    let mut runner = TestRunner::new(aoto_cases::usual(400));
     let steps = prop::collection::vec(
         prop_oneof![3 => any_command(), 1 => mapping(), 1 => racking(), 1 => removal()],
         1..24,

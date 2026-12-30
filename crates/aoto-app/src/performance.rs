@@ -555,6 +555,8 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         /// 1/4 拍ごとに、いちばんあとに通ったときに鳴っていたものと、並べたものが同じ。重ならず、始まりの順。
         #[test]
         fn the_last_pass_over_every_beat_is_what_is_laid(

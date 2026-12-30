@@ -771,6 +771,56 @@ class Arm64(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"contents": "read"})
 
 
+def fixed_cases(source):
+    """ランダムなテストの数を、aoto_cases::usual を通さずに決めているところ。夜の実行で、そこだけ増えない。"""
+    source = re.sub(r"//[^\n]*", "", source)
+    if "proptest" not in source:
+        return []
+    direct = r"\bwith_cases\s*\(|\bConfig\s*\{[^{}]*\bcases\b|\bConfig::default\b|\bTestRunner::default\b"
+    found = [found[0] for found in re.finditer(direct.replace(r"\bConfig", r"\b(?:Proptest)?Config"), source)]
+    bare = re.finditer(r"\bproptest!\s*[({](?!\s*#!\[proptest_config\()", source)
+    return found + [own[0] for own in bare]
+
+
+class Cases(unittest.TestCase):
+    def test_every_random_test_takes_its_number_from_one_place(self):
+        found = []
+        for folder in ("crates", "apps/desktop/src-tauri"):
+            for path in sorted((ROOT / folder).rglob("*.rs")):
+                inside = path.relative_to(ROOT)
+                if "target" in inside.parts or "aoto-cases" in inside.parts:
+                    continue
+                found += [f"{inside}: {own}" for own in fixed_cases(path.read_text(encoding="utf-8"))]
+        self.assertEqual(
+            found,
+            [],
+            "数を直に決めると、夜の実行で増えません。`#![proptest_config(aoto_cases::usual(96))]` か、"
+            "`Config { max_shrink_iters: 300, ..aoto_cases::usual(96) }` と書いてください (普段の proptest の数は 256)",
+        )
+
+    def test_each_way_round_that_place_is_found(self):
+        head = "use proptest::prelude::*;\n"
+        for wrong in (
+            "#![proptest_config(ProptestConfig::with_cases(9))]",
+            "let own = Config::with_cases (9);",
+            "ProptestConfig { cases: 9, ..aoto_cases::usual(9) }",
+            "Config {\n    max_shrink_iters: 3,\n    cases,\n}",
+            "ProptestConfig { max_shrink_iters: 3, ..ProptestConfig::default() }",
+            "TestRunner::new(Config::default())",
+            "let mut runner = TestRunner::default();",
+            "proptest! {\n    // 数を書いていない\n    #[test]\n    fn own(x: u8) {}\n}",
+            "proptest!(|(x: u8)| {});",
+        ):
+            self.assertNotEqual(fixed_cases(head + wrong), [], wrong)
+        for right in (
+            "proptest! {\n    // なぜ 9 か\n    #![proptest_config(aoto_cases::usual(9))]\n}",
+            "proptest! {\n    #![proptest_config(ProptestConfig { max_shrink_iters: 3, ..aoto_cases::usual(9) })]\n}",
+            "TestRunner::new(aoto_cases::usual(9)); TestRunner::deterministic();",
+            "// with_cases(9) は使わない",
+        ):
+            self.assertEqual(fixed_cases(head + right), [], right)
+
+
 class Workarounds(unittest.TestCase):
     def test_the_silenced_assertions_of_coremidi_are_looked_at_again_when_it_changes(self):
         lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")

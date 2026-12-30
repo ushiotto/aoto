@@ -833,11 +833,11 @@ fn song_of(own: &Drawn) -> Session {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 8, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..aoto_cases::usual(8) })]
 
     /// どんな線と配置でも、余韻のある音でも、ノートのあいだがちょうど 0 の音でも、バウンスした曲は、もとと同じに鳴る。
     ///
-    /// 引くのは、CI でも手元でも 8 曲 (1 曲に 3 度鳴らすので、合わせて数秒)。線の写し方を変えたら、`PROPTEST_CASES=400` で回す (数分)。
+    /// 引くのは、CI でも手元でも 8 曲 (1 曲に 3 度鳴らすので、合わせて数秒)。線の写し方を変えたら、`AOTO_CASES_TIMES=50` で回す (数分)。
     #[test]
     fn any_song_sounds_the_same_when_bounced(own in drawn()) {
         let folder = Folder::new();

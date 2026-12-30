@@ -19,6 +19,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aoto-cases.workspace = true
 # 書き出したファイルを、エンジンの出す音と比べる。
 aoto-audiofile.workspace = true
 aoto-engine.workspace = true

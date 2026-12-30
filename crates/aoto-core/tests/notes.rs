@@ -317,6 +317,8 @@ impl Edit {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// まとめて直すのは、1 つずつのコマンドを、ID で名指しして 1 段にまとめたのと同じ: プロジェクトも、履歴も、配った ID も。
     /// 1 つずつのどれかが通らなければ、まとめても通らない。
     #[test]
@@ -507,6 +509,8 @@ fn stage_of(length: u64, notes: &[(u64, u64)], in_song: bool) -> Stage {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 量 1 なら、始まりは、クリップの中でいちばん近い線の、分数をいちばん近い小数にしたもの (ビットまで)。正しい線は、整数で数える。
     /// 終わりも寄せるなら、いちばん近い線で、始まりの次の線より前にはならない。
     #[test]
@@ -779,6 +783,8 @@ fn run_of_moves(
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 選んだノートを続けて動かした 1 段は、まとめないで動かしたのと同じところへ行き、Undo 1 回で始まりへ、Redo 1 回で終わりへ、
     /// ビットまで戻る。名指しの順が送るたびに違っても同じ。
     #[test]

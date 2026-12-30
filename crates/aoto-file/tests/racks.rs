@@ -401,7 +401,7 @@ fn the_ids_of_racks_and_chains_name_one_thing_through_the_history() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// 何をしたあとで保存しても、同じものとして開き、履歴のどの状態の表も、並びに合っている。
     #[test]

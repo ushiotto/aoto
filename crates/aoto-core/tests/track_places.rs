@@ -335,6 +335,8 @@ fn within(project: &Project, at: usize) -> Vec<usize> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 何が入っていても、動かして変わるのは並びだけ。動くのは指したものとその中身だけで、ほかのものどうしの順は変わらない。
     #[test]
     fn moving_changes_only_the_order(

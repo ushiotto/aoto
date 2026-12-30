@@ -320,7 +320,7 @@ fn wired(session: &Session, edits: &[Vec<Command>]) -> Session {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(aoto_cases::usual(128))]
 
     /// どんなつなぎ方でも、1 つの音は、どの道を通っても同じフレームに、道の量の和で着く。
     #[test]
@@ -424,7 +424,7 @@ fn moving() -> impl Strategy<Value = Vec<Command>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(aoto_cases::usual(300))]
 
     /// 音も、メーターも、ブロックの切り方によらない: つなぎ替え、止め、鳴らし直しのどこで切っても。
     /// ブロックごとに中身が同じ計画へ取り替えても、変わらない。
@@ -541,7 +541,7 @@ fn never_sounded(loud: &Session) -> Session {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(aoto_cases::usual(300))]
 
     /// 鳴り終わった音は、そのあとのどのサンプルにも影響しない: リターンやグループの余韻も、遅れをそろえる線に残った音も。
     /// 全員が黙ってから鳴らし直すと、1 度も音を出していないエンジンと 1 ビットも違わない (`tests/tails.rs` の、トラック 1 本での
@@ -1091,7 +1091,7 @@ fn a_deleted_return_or_group_leaves_nothing_even_after_undo() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(200))]
+    #![proptest_config(aoto_cases::usual(200))]
 
     /// 消した帯は、どの役割でも (トラック、グループ、リターン)、何も残さない: 発音も、デバイスの状態も、遅れの線も、メーターも。
     /// 消したことがエンジンに届かず、すべて戻したあとの計画だけが届いても、出る音はちょうど 0 で、鳴らし直した音は、1 度も
@@ -1234,7 +1234,7 @@ fn shuttling() -> impl Strategy<Value = Vec<Command>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(aoto_cases::usual(300))]
 
     /// 遅れが伸び縮みし続けるあいだに道を足しても、ブロックの切り方と、同じ計画の再送によらない。短い余韻でも。
     #[test]

@@ -147,7 +147,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(20_000))]
+        #![proptest_config(aoto_cases::usual(20_000))]
 
         /// 違いを当てれば後に、逆に当てれば前に、ビットまで戻る。違わない点は持たない。
         #[test]

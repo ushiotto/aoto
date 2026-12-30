@@ -962,7 +962,7 @@ fn a_bus_takes_no_action_and_does_not_change_when_its_tracks_do() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// どんな命令の列でも、ブロックをどう切っても、ブロックごとに同じ中身の新しい計画に取り替えても、同じ音で、同じ状態になる。
     /// 制御側が報告を受け取っていても、いなくても。

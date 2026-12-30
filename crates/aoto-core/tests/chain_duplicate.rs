@@ -13,7 +13,7 @@ use aoto_core::{
     MAX_MACRO_TARGETS,
 };
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 
 const TRACK: HostRef = Host::Track(TrackRef::Position(1));
 
@@ -287,7 +287,7 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
     // 通った、断られた、マスター、マクロの先のあるチェーン、空のチェーン、もとに残るものがある、チェーンの数・デバイスの数・マクロで断られた、
     // バイパスしたデバイスのあるチェーン。
     let met = Cell::new([0_usize; 10]);
-    let mut runner = TestRunner::new(Config::with_cases(400));
+    let mut runner = TestRunner::new(aoto_cases::usual(400));
     let turns = prop::collection::vec(rack_turn(), 0..6);
     let done = runner.run(
         &(start(), turns),

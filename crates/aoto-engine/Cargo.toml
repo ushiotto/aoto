@@ -12,6 +12,7 @@ rtrb = "0.4"
 serde.workspace = true
 
 [dev-dependencies]
+aoto-cases.workspace = true
 aoto-core = { workspace = true, features = ["proptest"] }
 assert_no_alloc = "1"
 proptest = "1"

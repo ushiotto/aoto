@@ -385,7 +385,7 @@ fn restless(dice: bool) -> Vec<Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     /// シーンをいつ、何度動かしても、鳴っているもの・待っているもの・これから移る先の音が、1 ビットも変わらない。くじの当たりも。
     #[test]
