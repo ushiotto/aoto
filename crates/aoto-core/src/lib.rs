@@ -66,8 +66,8 @@ pub use command::{Command, CommandClass, CommandError};
 pub use devices::{
     ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings, CompressorSettings,
     DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, FmSettings, LimiterSettings,
-    PadSettings, ReverbSettings, SamplerSettings, ScaleSettings, LEGACY_CHAIN, MAX_CHORD_NOTES,
-    MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
+    PadSettings, ReverbSettings, SamplerSettings, ScaleSettings, WavetableSettings, LEGACY_CHAIN,
+    MAX_CHORD_NOTES, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK, MAX_HISTORY_DEVICES,
 };
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
@@ -121,8 +121,8 @@ pub use performed::{Laying, Performed, PerformedClip, PerformedStretch};
 pub use placements::PlacementsRef;
 pub use project::{
     check_velocity, BandSwitch, Clip, ClipContent, Distortion, Filter, FmShape, Instrument,
-    InvalidProject, Location, Note, Project, SampleMode, SatShape, Scene, Track, MAX_BPM,
-    MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    InvalidProject, Location, Note, Project, SampleMode, SatShape, Scene, Track, WaveTable,
+    MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use rack_plan::{check_plan, MacroAim, MacroPlan, RackLane, RackPlan};
 pub use racks::{

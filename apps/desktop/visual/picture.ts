@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 const OUT = join(import.meta.dirname, "out");
 
 /** 2 コマ待つ。操作のすぐあとの 1 コマには、前のコマの跡 (広がった曲の下の端に、フォーカスの枠) が残ることがある。 */
-const painted = (page: Page) =>
+export const painted = (page: Page) =>
   page.evaluate(
     () =>
       new Promise((resolve) => {

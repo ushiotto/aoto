@@ -53,7 +53,8 @@ fn files_of_version_32_only_change_their_number() {
             continue;
         }
         let old = fixture(&name);
-        let saved = common::without_fm(&encode(&decode(&old).expect("an old file")).expect("save"));
+        let saved =
+            common::without_synths(&encode(&decode(&old).expect("an old file")).expect("save"));
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
         let old = old.replacen("\"version\":32", &now, 1);
         assert_eq!(saved.trim_end(), old.trim_end(), "{name}");

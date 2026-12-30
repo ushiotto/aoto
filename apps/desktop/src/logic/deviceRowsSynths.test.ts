@@ -23,3 +23,21 @@ test("the depth of the FM synth and its envelope share a row", () => {
   const row = rowsOf({ kind: "instrument", instrument: "fm" }).find(({ key }) => key === "fm_index");
   expect(row?.numbers.map(({ caption }) => caption)).toEqual(["Index", "attack", "decay", "sustain"]);
 });
+
+test("the wavetable synth shows its own values, its sweep beside the position and the envelope below", () => {
+  expect(choicesFor("wavetable")).toEqual(["instrument", "wt_table"]);
+  const own = dialsOf("wavetable").filter((id) => !id.startsWith("smp_"));
+  expect(new Set(own)).toEqual(
+    new Set(["wt_position", "wt_warp", "wt_amount", "wt_attack_ms", "wt_decay_ms", "wt_sustain"]),
+  );
+  expect(dialsOf("wavetable").filter((id) => id.startsWith("smp_"))).toEqual(
+    dialsOf("fm").filter((id) => id.startsWith("smp_")),
+  );
+  const rows = rowsOf({ kind: "instrument", instrument: "wavetable" });
+  const at = rows.findIndex(({ key }) => key === "wt_position");
+  // 5 つを 1 行に並べると、値が読めない。
+  expect(rows.slice(at, at + 2).map(({ numbers }) => numbers.map(({ caption }) => caption))).toEqual([
+    ["Position", "sweep"],
+    ["attack", "decay", "sustain"],
+  ]);
+});

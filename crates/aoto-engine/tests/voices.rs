@@ -23,11 +23,12 @@ use proptest::prelude::*;
 
 const SR: u32 = 48_000;
 const RATES: [u32; 4] = [8_000, 44_100, 48_000, 96_000];
-const INSTRUMENTS: [Instrument; 4] = [
+const INSTRUMENTS: [Instrument; 5] = [
     Instrument::Saw,
     Instrument::Kick,
     Instrument::Hat,
     Instrument::Fm,
+    Instrument::Wavetable,
 ];
 
 /// まだ ID のないノート (pitch、start、length、velocity)。
@@ -312,10 +313,15 @@ mod oracle {
                     false,
                 )
             }
-            // 既定の設定: 同じ高さの波で深さ 2、押さえているあいだは一定、離すと 10 ms の指数で 0 へ。
-            super::Instrument::Fm => {
+            // 既定の設定: FM は同じ高さの波で深さ 2、ウェーブテーブルは最初の波形 (サイン。大きさはノコギリと同じ)。
+            // 押さえているあいだは一定、離すと 10 ms の指数で 0 へ。
+            super::Instrument::Fm | super::Instrument::Wavetable => {
                 let turns = std::f64::consts::TAU * age as f64 * hz(voice.pitch) / rate;
-                let wave = (turns + 2.0 * turns.sin()).sin();
+                let wave = if instrument == super::Instrument::Fm {
+                    (turns + 2.0 * turns.sin()).sin()
+                } else {
+                    (2.0_f64 / 3.0).sqrt() * turns.sin()
+                };
                 let ring = whole((0.01 * rate).round());
                 let level = match age.checked_sub(held) {
                     None => 1.0,
@@ -885,7 +891,11 @@ fn one_note_too_many_leaves_exactly_the_limit_and_steals_the_first_started() {
 #[test]
 fn a_stolen_voice_fades_out_without_a_click() {
     // その場で切れば見分けられる大きさ。
-    for (instrument, enough) in [(Instrument::Kick, 0.2), (Instrument::Fm, 0.05)] {
+    for (instrument, enough) in [
+        (Instrument::Kick, 0.2),
+        (Instrument::Fm, 0.05),
+        (Instrument::Wavetable, 0.05),
+    ] {
         let mut loudest = 0.0f64;
         // 横取りが起きる位置を少しずつ変える (止められる発音の、波形のどこで起きても)。
         for late in [0.02, 0.021, 0.022_3, 0.0237] {
@@ -982,6 +992,7 @@ fn after_the_last_voice_ends_the_output_is_exactly_zero() {
         (Instrument::Hat, 240),
         // fm: 既定のリリースは 10 ms。
         (Instrument::Fm, 480),
+        (Instrument::Wavetable, 480),
     ] {
         // 0.25 拍 (6000 フレーム) のノート。
         let session = session(instrument, 120.0, 4.0, &[(45, 0.0, 0.25, 127)]);

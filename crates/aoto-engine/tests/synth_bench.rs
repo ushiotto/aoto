@@ -9,7 +9,6 @@
 use std::time::{Duration, Instant};
 
 use aoto_engine::synth::subtractive::{FilterKind, SubtractiveParams, SubtractiveVoice};
-use aoto_engine::synth::wavetable::{Wavetable, WavetableOsc};
 use aoto_engine::synth::{NoteOn, Voice};
 
 const SR: f64 = 48_000.0;
@@ -89,24 +88,5 @@ fn voices_per_core() {
         "subtractive (cutoff moving)",
         || SubtractiveVoice::new(SR),
         &bent,
-    );
-
-    let table = Wavetable::basic_shapes();
-    let mut oscillators = vec![WavetableOsc::new(); VOICES as usize];
-    let frames = SECONDS * 48_000;
-    let mut check = 0.0;
-    let elapsed = timed(|| {
-        for (index, osc) in oscillators.iter_mut().enumerate() {
-            let increment = 55.0 * (index as f64 / 6.0).exp2() / SR;
-            for frame in 0..frames {
-                check += osc.tick(&table, increment, frame as f64 / frames as f64);
-            }
-        }
-    });
-    assert!(check.is_finite());
-    report(
-        "wavetable oscillator (morphing)",
-        elapsed,
-        frames as f64 * f64::from(VOICES),
     );
 }

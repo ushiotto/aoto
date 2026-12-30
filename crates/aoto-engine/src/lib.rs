@@ -2627,7 +2627,7 @@ mod tests {
         #[test]
         fn resting_through_silence_changes_neither_the_sound_nor_the_meters(
             steps in prop::collection::vec((edit(), 1usize..9_000), 1..16),
-            instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm][..]),
+            instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm, Instrument::Wavetable][..]),
             keyed in any::<bool>(),
         ) {
             let mut session = session(instrument, 2.0, &[(0.05, 0.02), (0.9, 0.1), (0.903, 0.1)]);
@@ -2680,7 +2680,7 @@ mod tests {
                 1..6,
             ),
             length in prop::sample::select(&[0.002, 0.01, 0.04, 0.25][..]),
-            instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm][..]),
+            instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm, Instrument::Wavetable][..]),
             blocks in prop::collection::vec(1usize..700, 1..8),
         ) {
             let notes: Vec<(f64, f64)> = groups

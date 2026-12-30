@@ -31,7 +31,7 @@ use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{
-    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape,
+    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape, WaveTable,
 };
 
 /// 1 トラックに置けるデバイスの数の上限 (音源を含む)。
@@ -241,11 +241,13 @@ pub enum DeviceSettings {
         instrument: Instrument,
         /// サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
         sample: Option<AssetId>,
-        /// 立ち上がり・減り方・音量は、FM でも使う。
+        /// 立ち上がり・減り方・音量は、FM とウェーブテーブルでも使う。
         #[serde(flatten)]
         sampler: SamplerSettings,
         #[serde(flatten)]
         fm: FmSettings,
+        #[serde(flatten)]
+        wavetable: WavetableSettings,
     },
     Drive {
         /// 歪みの入力ゲイン (dB)。0 で歪みなし。
@@ -345,6 +347,7 @@ macro_rules! settings {
     (@blank DelayMode) => { DelayMode::Stereo };
     (@blank Detector) => { Detector::Peak };
     (@blank FmShape) => { FmShape::Smooth };
+    (@blank WaveTable) => { WaveTable::Shapes };
     (@blank SampleMode) => { SampleMode::Gated };
     (@blank ScaleRoot) => { ScaleRoot::C };
     (@blank ScaleType) => { ScaleType::Chromatic };
@@ -384,26 +387,44 @@ settings! {
     FmSustain fm_sustain: f32 Number,
 }
 
-const INSTRUMENT_PARAM_COUNT: usize = SamplerSettings::PARAMS.len() + FmSettings::PARAMS.len();
+settings! {
+    /// ウェーブテーブルの設定値。音源がウェーブテーブルでないあいだも、覚えている。
+    WavetableSettings;
+    WtTable wt_table: WaveTable WaveTable,
+    WtPosition wt_position: f32 Number,
+    WtWarp wt_warp: f32 Number,
+    WtAmount wt_amount: f32 Number,
+    WtAttackMs wt_attack_ms: f32 Number,
+    WtDecayMs wt_decay_ms: f32 Number,
+    WtSustain wt_sustain: f32 Number,
+}
 
-/// 音源のデバイスのパラメータ: サンプラーのもの (音源の種類が先頭) のあとに、FM のもの。
-const INSTRUMENT_PARAMS: &[ParamId] = &joined(SamplerSettings::PARAMS, FmSettings::PARAMS);
+const INSTRUMENT_PARAM_COUNT: usize =
+    SamplerSettings::PARAMS.len() + FmSettings::PARAMS.len() + WavetableSettings::PARAMS.len();
 
-/// `first` のあとに `then`。長さが合わなければ、コンパイルが通らない (定数の中だけで使う)。
+/// 音源のデバイスのパラメータ: サンプラーのもの (音源の種類が先頭) のあとに、FM のもの、ウェーブテーブルのもの。
+const INSTRUMENT_PARAMS: &[ParamId] = &joined([
+    SamplerSettings::PARAMS,
+    FmSettings::PARAMS,
+    WavetableSettings::PARAMS,
+]);
+
+/// `lists` を順につなげる。長さが合わなければ、コンパイルが通らない (定数の中だけで使う)。
 #[expect(
     clippy::indexing_slicing,
     reason = "定数の計算なので、はみ出せばコンパイルが通らない"
 )]
-const fn joined(first: &[ParamId], then: &[ParamId]) -> [ParamId; INSTRUMENT_PARAM_COUNT] {
+const fn joined(lists: [&[ParamId]; 3]) -> [ParamId; INSTRUMENT_PARAM_COUNT] {
     let mut all = [ParamId::Instrument; INSTRUMENT_PARAM_COUNT];
-    let mut at = 0;
-    while at < all.len() {
-        all[at] = if at < first.len() {
-            first[at]
-        } else {
-            then[at - first.len()]
-        };
-        at += 1;
+    let (mut at, mut list) = (0, 0);
+    while list < lists.len() {
+        let mut own = 0;
+        while own < lists[list].len() {
+            all[at] = lists[list][own];
+            at += 1;
+            own += 1;
+        }
+        list += 1;
     }
     all
 }
@@ -594,6 +615,7 @@ impl DeviceSettings {
                 sample: None,
                 sampler: SamplerSettings::BLANK,
                 fm: FmSettings::BLANK,
+                wavetable: WavetableSettings::BLANK,
             },
             DeviceKind::Drive => Self::Drive {
                 drive_db: 0.0,
@@ -707,8 +729,17 @@ impl DeviceSettings {
             (Self::Instrument { instrument, .. }, ParamId::Instrument) => {
                 Some((*instrument).into())
             }
-            (Self::Instrument { sampler, fm, .. }, param) => {
-                sampler.get(param).or_else(|| fm.get(param))
+            (
+                Self::Instrument {
+                    sampler,
+                    fm,
+                    wavetable,
+                    ..
+                },
+                param,
+            ) => {
+                let own = sampler.get(param).or_else(|| fm.get(param));
+                own.or_else(|| wavetable.get(param))
             }
             (Self::Drive { drive_db, .. }, ParamId::DriveDb) => Some((*drive_db).into()),
             (Self::Drive { distortion, .. }, ParamId::Distortion) => Some((*distortion).into()),
@@ -758,8 +789,19 @@ impl DeviceSettings {
                 ParamId::Instrument,
                 ParamValue::Instrument(v),
             ) => *instrument = v,
-            (Self::Instrument { sampler, fm, .. }, param, value) => {
-                return sampler.write(param, value) || fm.write(param, value);
+            (
+                Self::Instrument {
+                    sampler,
+                    fm,
+                    wavetable,
+                    ..
+                },
+                param,
+                value,
+            ) => {
+                return sampler.write(param, value)
+                    || fm.write(param, value)
+                    || wavetable.write(param, value);
             }
             (Self::Drive { drive_db, .. }, ParamId::DriveDb, Number(v)) => *drive_db = v,
             (Self::Drive { distortion, .. }, ParamId::Distortion, ParamValue::Distortion(v)) => {
@@ -885,7 +927,7 @@ pub enum ChainError {
     /// 音源を、挿す・消す・動かす・バイパスする操作。
     #[error(
         "a track always has exactly one instrument: it cannot be inserted, removed, moved or bypassed \
-         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler|drums|fm>)"
+         (choose the sound with device-set-param <track> <device> instrument <saw|kick|hat|sampler|drums|fm|wavetable>)"
     )]
     InstrumentIsFixed,
     #[error(

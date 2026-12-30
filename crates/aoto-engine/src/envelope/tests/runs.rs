@@ -419,10 +419,11 @@ fn the_first_frame_starts_at_the_line_and_does_not_slide_there() {
     assert!(sound.iter().any(|x| *x != 0.0));
 }
 
-/// まとめた値の置き場 ([`MAX_VALUES`]) に、どの種類のデバイスの値も入る。
+/// まとめた値の置き場 ([`MAX_VALUES`]) に、どの種類のエフェクトの値も入る。音源はチェーンに入らず、値の置き場も別 (`voices/moving.rs`)。
 #[test]
-fn every_device_fits_in_the_trails() {
-    for kind in DeviceKind::ALL {
+fn every_effect_fits_in_the_trails() {
+    let kinds = DeviceKind::ALL.into_iter();
+    for kind in kinds.filter(|own| *own != DeviceKind::Instrument) {
         assert!(kind.params().len() <= MAX_VALUES, "{kind:?}");
     }
 }

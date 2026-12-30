@@ -1169,11 +1169,41 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
             .expect("depth");
     }
 
+    // ウェーブテーブルと、鳴っているあいだに表を替え、位置とワープを揺らした計画。
+    let mut waves = turned.clone();
+    waves
+        .dispatch(&Command::tune(
+            1,
+            ParamId::Instrument,
+            aoto_core::Instrument::Wavetable,
+        ))
+        .expect("wavetable");
+    let mut other = waves.clone();
+    other
+        .dispatch(&Command::tune(
+            1,
+            ParamId::WtTable,
+            aoto_core::WaveTable::Clang,
+        ))
+        .expect("table");
+    for own in ["wt_position", "wt_warp"] {
+        other
+            .dispatch(&Command::LfoSetDepth {
+                track: 1.into(),
+                lfo: 1.into(),
+                target: format!("device_param/1/{own}").parse().unwrap(),
+                depth: 0.9,
+            })
+            .expect("depth");
+    }
+
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 257 * 2];
-    let plans = [&s, &hats, &fm, &turned, &stopped, &s];
-    for round in 0..180 {
+    let plans = [
+        &s, &hats, &fm, &turned, &waves, &other, &waves, &stopped, &s,
+    ];
+    for round in 0..270 {
         if round % 30 == 0 {
             sender.send(plan(plans[round / 30]));
         }

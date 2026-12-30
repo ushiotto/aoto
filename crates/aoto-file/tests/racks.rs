@@ -86,7 +86,7 @@ fn a_version_27_file_only_changes_its_number_and_has_no_rack() {
             let to = format!("\"version\":{version}");
             old.trim_end().replacen("\"version\":27", &to, 1)
         };
-        let saved = common::without_fm(&encode(&session).expect("save"));
+        let saved = common::without_synths(&encode(&session).expect("save"));
         assert_eq!(saved.trim_end(), numbered(CURRENT_VERSION), "{name}");
         let new = fixture(&format!("v28-{rest}"));
         assert_eq!(numbered(28), new.trim_end(), "{name}");
