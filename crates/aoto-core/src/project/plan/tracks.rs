@@ -1,10 +1,10 @@
 //! トラックの編集。
 
+use crate::change::Change;
 use crate::command::family::Tracks;
 use crate::command::CommandError;
 use crate::devices::LEGACY_CHAIN;
 use crate::envelope::Automated;
-use crate::history::Change;
 use crate::ids::{DeviceId, Host, IdAllocator, Raw, TrackId, TrackRef};
 use crate::mapping::MapTarget;
 use crate::mixer::MixParam;

@@ -25,9 +25,9 @@ macro_rules! family_enum {
     };
 }
 
-/// `$owner` の、組の enum (`family::*`)、それをまとめた `Family`、`$owner::family()`。
+/// `$owner` の、組の enum (`family::*`)、それをまとめた `Family`、`$owner::family()`。先頭の属性は、`family` に付く。
 macro_rules! families {
-    ($vis:vis $owner:ident {
+    ($(#[$attribute:meta])* $vis:vis $owner:ident {
         $($class:ident $group:ident { $($variant:ident { $($field:ident: $type:ty,)* })* })*
     }) => {
         #[doc = concat!("[`", stringify!($owner), "`] を組に分けて借りたもの ([`", stringify!($owner), "::family`])。組ごとのファイルで、抜けのない `match` を書くためにある。")]
@@ -38,6 +38,7 @@ macro_rules! families {
         }
 
         /// 組ごとの、借用の enum。
+        $(#[$attribute])*
         $vis mod family {
             use super::*;
 

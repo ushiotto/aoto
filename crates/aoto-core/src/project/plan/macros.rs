@@ -1,8 +1,8 @@
 //! マクロの編集。
 
+use crate::change::Change;
 use crate::command::family::Macros;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{HostRef, IdAllocator, MacroRef, Ref};
 use crate::macros::Macro;
 use crate::parameters::ParamValue;

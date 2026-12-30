@@ -18,10 +18,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::change::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::command::CommandError;
 use crate::devices::{Device, DeviceSettings};
 use crate::envelope::{line_to, Automated, Envelope};
-use crate::history::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::ids::{
     AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, PadId, SceneId, TrackId,
 };

@@ -1,12 +1,12 @@
 //! クリップと曲の線 (オートメーション)の編集。
 
+use crate::change::{line_change, Change};
 use crate::command::family::Envelopes;
 use crate::command::CommandError;
 use crate::envelope::{
     line_to, with_point, without_point, Automated, Envelope, EnvelopeError, EnvelopePoint,
     EnvelopeTargetRef, MAX_ENVELOPES_PER_CLIP,
 };
-use crate::history::{line_change, Change};
 use crate::ids::{HostRef, LineHome, LineHomeRef};
 use crate::project::Project;
 

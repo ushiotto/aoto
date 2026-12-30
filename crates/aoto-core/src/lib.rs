@@ -9,6 +9,7 @@ mod assets;
 mod audio_clip;
 mod bounce;
 mod chain_copy;
+mod change;
 mod command;
 mod devices;
 mod difference;

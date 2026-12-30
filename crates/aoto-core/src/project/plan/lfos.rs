@@ -1,8 +1,8 @@
 //! LFOの編集。
 
+use crate::change::Change;
 use crate::command::family::Lfos;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{IdAllocator, LfoId, LfoRef, TrackRef};
 use crate::lfo::{Lfo, LfoError, MAX_LFOS_PER_TRACK};
 use crate::project::find::position_of;
