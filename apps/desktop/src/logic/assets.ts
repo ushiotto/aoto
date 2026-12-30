@@ -61,18 +61,11 @@ export const needsFile = (aim: AssetAim): boolean => aim.op === "asset_import" |
 
 /** `aim` を、`current` (送る直前に読んだ表示) を前提にした依頼にする。`path` は、選んだファイル (そのまま送る)。 */
 export function assetRequest(aim: AssetAim, current: View, path: string): DocumentRequest {
-  switch (aim.op) {
-    case "asset_verify":
-    case "asset_unused":
-      return aim;
-    case "asset_import":
-    case "asset_locate":
-      return { ...aim, path, ...expecting(believedOf(current)) };
-    case "asset_purge":
-    case "asset_restore":
-    case "asset_collect":
-      return { ...aim, ...expecting(believedOf(current)) };
-  }
+  if (aim.op === "asset_verify" || aim.op === "asset_unused") return aim;
+  const believed = expecting(believedOf(current));
+  return aim.op === "asset_import" || aim.op === "asset_locate"
+    ? { ...aim, path, ...believed }
+    : { ...aim, ...believed };
 }
 
 const STATES: Readonly<Record<AssetStatus, string>> = {

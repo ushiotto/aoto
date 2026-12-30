@@ -59,7 +59,7 @@ test("a missing file is found in the folder that holds it", () => {
   const report = { ...REPORT, quarantine: [YOUNG, DUE] };
   expect(folderHolding(report, "due.wav")).toBe("due");
   expect(folderHolding(report, "other.wav")).toBeNull();
-  expect(folderHolding(report, undefined)).toBeNull();
+  expect(folderHolding(report, null)).toBeNull();
 });
 
 test("an answer is kept for its document, its place and its revision", () => {

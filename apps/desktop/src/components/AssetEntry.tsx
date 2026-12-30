@@ -19,7 +19,7 @@ export function AssetEntry({ view, row, tidied, assets, run }: Props) {
   const { asset, detail, state, broken, whyKept } = row;
   const { name } = asset.source;
   const report = housekeepingFor(tidied, view)?.report;
-  const file = view.asset_files?.find((own) => own.asset === asset.id)?.file;
+  const file = view.asset_files?.find((own) => own.asset === asset.id)?.file ?? null;
   const folder = broken && report !== undefined ? folderHolding(report, file) : null;
   return (
     <li>
