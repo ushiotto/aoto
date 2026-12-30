@@ -2,6 +2,7 @@
 import type { AssetId } from "./AssetId";
 import type { BandSwitch } from "./BandSwitch";
 import type { PadId } from "./PadId";
+import type { RackChainId } from "./RackChainId";
 import type { SampleMode } from "./SampleMode";
 
 /**
@@ -19,4 +20,9 @@ low: number, high: number,
 /**
  * 鳴らすアセット。なければ鳴らない。
  */
-sample: AssetId | null, smp_start: number, smp_end: number, smp_root: number, smp_fine: number, smp_mode: SampleMode, smp_reverse: BandSwitch, smp_loop: BandSwitch, smp_loop_start: number, smp_loop_end: number, smp_loop_fade_ms: number, smp_attack_ms: number, smp_decay_ms: number, smp_sustain: number, smp_release_ms: number, smp_gain_db: number, pad_pan: number, pad_mute: BandSwitch, pad_choke: number, };
+sample: AssetId | null, 
+/**
+ * 名指しした、ラックのチェーン。あれば、音はそこだけに入る。なければ、名指しされていないチェーンすべてに入る。
+ * 効くのは、音源のすぐうしろのラック ([`crate::rack_behind_the_source`]) にあるあいだだけ。
+ */
+chain?: RackChainId, smp_start: number, smp_end: number, smp_root: number, smp_fine: number, smp_mode: SampleMode, smp_reverse: BandSwitch, smp_loop: BandSwitch, smp_loop_start: number, smp_loop_end: number, smp_loop_fade_ms: number, smp_attack_ms: number, smp_decay_ms: number, smp_sustain: number, smp_release_ms: number, smp_gain_db: number, pad_pan: number, pad_mute: BandSwitch, pad_choke: number, };

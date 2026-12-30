@@ -80,6 +80,7 @@ test("what was done is said, and what to know about it only when there is someth
   expect(envelopes).toContain("2 本");
   expect(sidechain).toContain("鍵");
   expect(doneTexts({ did: "saved", name: "A", key_left_out: false, lfo_targets_left_out: 3 })[1]).toContain("3 個");
+  expect(doneTexts({ did: "saved", name: "A", key_left_out: false, pad_chains_left_out: 2 })[1]).toContain("2 枚");
   expect(doneTexts({ did: "loaded", name: "F", key_left_out: false, lfo_targets_removed: 2 })[1]).toContain("2 個");
   expect(doneTexts({ did: "renamed", from: "A", to: "B" })).toEqual(["「A」を「B」にしました"]);
   expect(doneTexts({ did: "deleted", name: "A" })).toHaveLength(1);

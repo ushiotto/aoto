@@ -14,7 +14,7 @@ fn no_id() -> PadId {
 /// ID のないパッド。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PadPlan {
-    /// 名前から鳴らし方の値まで。ID は意味を持たず、音はいつもない。
+    /// 名前から鳴らし方の値まで。ID は意味を持たず、音と、名指しするチェーンは、いつもない。
     pad: Pad,
 }
 
@@ -33,6 +33,7 @@ impl PadPlan {
         let pad = Pad {
             id: no_id(),
             sample: None,
+            chain: None,
             ..pad.clone()
         };
         Self { pad }

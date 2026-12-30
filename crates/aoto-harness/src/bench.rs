@@ -59,6 +59,9 @@ const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
 const SAMPLED_TINY: &str = "all_voices_sampled_in_tiny_loops";
 /// 全トラックのドラムが、1/8 拍ごとに、同じフレームで上限の数のパッドを打つ (どれも、自分の前の打音を消す)。
 const STRIKING_PADS: &str = "all_tracks_striking_pads";
+/// 同じものの、音源のすぐうしろに 4 本のチェーンのラックを置いたもの。どのパッドも名指ししないものと、すべてが名指しするもの。
+const STRIKING_RACKED: &str = "all_tracks_striking_racked_pads";
+const STRIKING_APART: &str = "all_tracks_striking_pads_apart";
 const CLIPS: &str = "all_tracks_audio_clips";
 const CLIPS_HIGH: &str = "all_tracks_audio_clips_two_octaves_up";
 const CLIPS_RESTARTING: &str = "all_tracks_audio_clips_restarting";
@@ -182,6 +185,8 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             SAMPLED_FAST,
             SAMPLED_TINY,
             STRIKING_PADS,
+            STRIKING_RACKED,
+            STRIKING_APART,
             CLIPS,
             CLIPS_HIGH,
             CLIPS_RESTARTING,
@@ -238,6 +243,8 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
         SAMPLED_TINY => Some(projects::all_voices_sampled(108, 0.002)?),
         STRIKING_PADS => Some(projects::all_tracks_striking_pads()?),
+        STRIKING_RACKED => Some(projects::all_tracks_striking_racked_pads(false)?),
+        STRIKING_APART => Some(projects::all_tracks_striking_racked_pads(true)?),
         CLIPS => Some(projects::all_tracks_looping_audio(0.0)?),
         CLIPS_HIGH => Some(projects::all_tracks_looping_audio(24.0)?),
         CLIPS_RESTARTING => Some(projects::all_tracks_restarting_audio()?),

@@ -187,6 +187,7 @@ impl Shelf {
         let pads = (36..).zip(sounds).map(|(note, seed)| PresetPad {
             plan: PadPlan::new(format!("pad {note}"), note, (1, 127)),
             sound: seed.map(|seed| self.sound(seed)),
+            chain: None,
         });
         let kit = PresetDevice {
             bypassed: false,

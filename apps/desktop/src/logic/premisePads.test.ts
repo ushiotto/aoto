@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { project, view } from "../test/fixtures";
 import { drumTrack, padOn } from "../test/padFixture";
+import { chainOfRack, rackOf } from "../test/rackFixtures";
 import { asset } from "../test/samplerFixture";
 import type { Asset, Instrument, Pad } from "../types";
 import type { SentCommand } from "./action";
@@ -63,4 +64,20 @@ test("a value belongs to the pad, and a place in a sound to that sound", () => {
   expect([sent(pan, song([padOn(1, 36, 71)])), sent(start, song([padOn(1, 36, 71)]))]).toEqual([true, false]);
   expect([sent(pan, song([OWN])), sent(start, song([OWN]))]).toEqual([true, true]);
   expect([sent(pan, song([])), sent(start, song([]))]).toEqual([false, false]);
+});
+
+const sentTo = (chain: { id: number } | null): SentCommand => ({
+  type: "pad_set_chain",
+  track: { id: 10 },
+  pad: { id: 1 },
+  chain,
+});
+
+test("a pad is sent to a chain only while the track has that chain", () => {
+  const track = { ...TRACK, racks: [rackOf(80, chainOfRack(81, []))] };
+  const seen = view({ project: project({ tracks: [track], assets: [KICK, SNARE] }) });
+  expect(sent(sentTo({ id: 81 }), seen, seen)).toBe(true);
+  expect(sent(sentTo({ id: 81 }), song([OWN]), seen)).toBe(false);
+  expect(sent(sentTo(null), song([OWN]), seen)).toBe(true);
+  expect(sent(sentTo(null), song([]), seen)).toBe(false);
 });

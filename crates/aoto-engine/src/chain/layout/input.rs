@@ -6,7 +6,9 @@
 //! 正しい表かどうかを決めるのは、プロジェクトの側。ここに来てはいけない表は、そのラックだけを外して 1 列で鳴らす:
 //! 音声スレッドの手前で落ちるより、よい。
 
-use aoto_core::{ChainPart, Device, DeviceId, Project, Rack};
+use aoto_core::{
+    rack_behind_the_source, ChainPart, Device, DeviceId, Pad, Project, Rack, RackChainId, Track,
+};
 
 use super::super::MAX_EFFECTS;
 use super::{LanePlan, LayoutPlan, RackPlan};
@@ -18,6 +20,7 @@ pub(crate) struct LaneInput {
     pub(crate) devices: Vec<DeviceId>,
     pub(crate) gain_db: f32,
     pub(crate) muted: bool,
+    pub(crate) chain: Option<RackChainId>,
 }
 
 /// プロジェクトの、ラック 1 つ (`aoto_core::Rack`)。
@@ -32,6 +35,7 @@ impl From<&Rack> for RackInput {
             devices: own.devices.clone(),
             gain_db: own.gain_db,
             muted: own.muted,
+            chain: Some(own.id),
         });
         Self {
             lanes: lanes.collect(),
@@ -58,6 +62,8 @@ impl LanePlan {
         Self {
             devices: lane.devices.len(),
             gain,
+            chain: lane.chain,
+            shared: true,
         }
     }
 }
@@ -93,6 +99,20 @@ impl LayoutPlan {
         plan
     }
 
+    /// パッドが `named` を名指ししている。2 本め以降なら、その道は、名指ししたパッドだけを聞く。音源のすぐうしろのラックでなければ、
+    /// だれも名指しできない。
+    fn name(&mut self, named: impl Iterator<Item = RackChainId>) {
+        let named: Vec<_> = named.collect();
+        for rack in &mut self.racks {
+            let behind = rack.at == 0;
+            for (at, lane) in rack.lanes.iter_mut().enumerate() {
+                lane.chain = lane.chain.filter(|_| behind);
+                let taken = lane.chain.is_some_and(|own| named.contains(&own));
+                lane.shared = at == 0 || !taken;
+            }
+        }
+    }
+
     /// 置けるラックだけの表と、置けなかったラックの数。
     fn fitting(devices: &[Device], racks: &[RackInput]) -> (Self, usize) {
         if racks.is_empty() {
@@ -116,6 +136,13 @@ impl LayoutPlan {
     }
 }
 
+/// `pad` の、いま効いている名指し ([`Track::named_chains`])。
+pub(crate) fn exit_of(track: &Track, pad: &Pad) -> Option<RackChainId> {
+    let rack = rack_behind_the_source(&track.devices, &track.racks)?;
+    let mut chains = rack.chains.iter();
+    pad.chain.filter(|chain| chains.any(|own| own.id == *chain))
+}
+
 /// プロジェクトのチェーンすべての、並列のところ。遅れを決める [`crate::route::compile`] と、計画 ([`crate::plan`]) が、同じものを読む。
 #[derive(Debug, Clone)]
 pub(crate) struct Layouts {
@@ -131,10 +158,14 @@ impl Layouts {
             let racks: Vec<RackInput> = racks.iter().map(RackInput::from).collect();
             LayoutPlan::of(devices, &racks)
         };
+        let shared = |track: &Track, mut layout: LayoutPlan| {
+            layout.name(track.named_chains());
+            layout
+        };
         let tracks = project.tracks.iter();
         Self {
             tracks: tracks
-                .map(|track| layout(&track.devices, &track.racks))
+                .map(|track| shared(track, layout(&track.devices, &track.racks)))
                 .collect(),
             master: layout(&project.master.devices, &project.master.racks),
         }
@@ -213,6 +244,7 @@ mod tests {
             devices: own.iter().map(|at| devices[*at].id).collect(),
             gain_db: 0.0,
             muted: false,
+            chain: None,
         };
         RackInput {
             lanes: lanes.iter().map(lane).collect(),
@@ -228,7 +260,7 @@ mod tests {
         let first = rack(&devices, &[&[2, 3]]);
         // 表の順は、チェーンの順でなくてよい。
         let plan = LayoutPlan::of(&devices, &[later, first]);
-        let lane = |devices, gain| LanePlan { devices, gain };
+        let lane = LanePlan::plain;
         let wanted = [
             RackPlan {
                 at: 0,

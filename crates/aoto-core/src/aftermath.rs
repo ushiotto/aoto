@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::chain_copy::StayedTargets;
 use crate::command::Command;
 use crate::envelope::DroppedEnvelope;
+use crate::exits::{ChainHearing, Exits};
 use crate::history::Change;
 use crate::macros::{self, DroppedMacroTarget};
 use crate::mapping::DroppedMapping;
@@ -45,6 +46,14 @@ pub struct Aftermath {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PadCount>>", optional))]
     pub returned_pads: Vec<PadCount>,
+    /// 名指ししていたチェーンがなくなって、名指しなしに戻ったパッドの数。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<PadCount>>", optional))]
+    pub unchained_pads: Vec<PadCount>,
+    /// 前からあるチェーンのうち、聞くパッドの変わったもの: 名指ししたパッドだけを聞くようになったか、名指しのないパッドをすべて聞くようになった。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<ChainHearing>>", optional))]
+    pub chain_hearing: Vec<ChainHearing>,
 }
 
 impl Aftermath {
@@ -62,5 +71,10 @@ impl Aftermath {
     /// `command` を当てた。`project` は、当てたあとの姿。
     pub(crate) fn note_after(&mut self, project: &Project, command: &Command) {
         self.stayed_targets.extend(project.stayed(command));
+    }
+
+    /// まとまりをすべて当てた。`before` は、はじめの姿。
+    pub(crate) fn note_whole(&mut self, before: &Exits, project: &Project) {
+        (self.unchained_pads, self.chain_hearing) = before.changed(project);
     }
 }

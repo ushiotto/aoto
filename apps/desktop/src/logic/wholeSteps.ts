@@ -31,6 +31,7 @@ export const WHOLE_STEPS = {
   pad_add: "once",
   pad_remove: "once",
   pad_rename: "once",
+  pad_set_chain: "once",
   pad_set_keys: "once",
   pad_set_sample: "once",
   pads_clear: "once",

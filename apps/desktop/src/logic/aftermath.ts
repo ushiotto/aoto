@@ -1,6 +1,6 @@
 // いちばん新しい編集が、頼まれたことのほかに起こしたこと (Rust の `Aftermath`) の、画面の言葉。下の帯に 1 行で出す: 何かがいなくなった場所は、
 // もう画面にないかもしれない。どれも「何がいくつどうなった: だれの何」の形で、次の編集 (Undo を含む) で、答えごと消える。
-import type { Aftermath, DroppedMapping, MixParam, PadCount, Project, TrackId } from "../types";
+import type { Aftermath, ChainHearing, DroppedMapping, MixParam, PadCount, Project, TrackId } from "../types";
 import { masterOf } from "./host";
 import type { LaneTarget } from "./laneScale";
 import { captionOf, paramText } from "./macros";
@@ -89,7 +89,7 @@ const racksOf = (project: Project) => [...project.tracks, masterOf(project)].fla
 
 type Seen = Aftermath & { project: Project };
 type Kind = keyof Aftermath;
-type KeptKind = "stayed_targets" | "returned_pads";
+type KeptKind = "stayed_targets" | "returned_pads" | "chain_hearing";
 
 /** なくしたもの (Undo で戻る)。種類を足したら、ここか {@link KEPT} に書くまで型が通らない。 */
 const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly Told[]>> = {
@@ -120,6 +120,10 @@ const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly To
     ),
   dropped_pads: ({ project, dropped_pads: lost = [] }) =>
     tell(lost, `隠れていたドラムのパッド ${padCount(lost)} 枚が消えた`, ({ track }) => trackName(project, track)),
+  unchained_pads: ({ project, unchained_pads: lost = [] }) =>
+    tell(lost, `出ていたチェーンがなくなり、パッド ${padCount(lost)} 枚が名指しなしに戻った`, ({ track }) =>
+      trackName(project, track),
+    ),
 };
 
 /** もとに残したものと、戻ったもの (なくしてはいない)。 */
@@ -150,6 +154,25 @@ const KEPT: Readonly<Record<KeptKind, (seen: Seen) => readonly Told[]>> = {
   },
   returned_pads: ({ project, returned_pads: back = [] }) =>
     tell(back, `前に作ったパッドも戻り、いま ${padCount(back)} 枚`, ({ track }) => trackName(project, track)),
+  chain_hearing: ({ project, chain_hearing: heard = [] }) => {
+    const chains = racksOf(project).flatMap((rack) =>
+      rack.chains.map(({ id, name }, index) => [id, name === "" ? `チェーン ${index + 1}` : name] as const),
+    );
+    const names = new Map(chains);
+    const said = ({ chain }: ChainHearing) => names.get(chain) ?? "チェーン";
+    return [
+      ...tell(
+        heard.filter(({ pads }) => pads > 0),
+        "名指ししたパッドだけが入るようになったチェーンがある",
+        said,
+      ),
+      ...tell(
+        heard.filter(({ pads }) => pads === 0),
+        "名指しのないパッドがすべて入るようになったチェーンがある",
+        said,
+      ),
+    ];
+  },
 };
 
 const said = (told: readonly Told[]) => told.map(({ what }) => what).join("、");
