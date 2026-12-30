@@ -387,6 +387,10 @@ fn encode_device(device: &PresetDevice) -> Value {
     let kind = device.settings.kind();
     let params = kind.params().iter().filter_map(|param| {
         let value = device.settings.get(*param)?;
+        // FM の値は、既定なら書かない: FM のないプリセットは、FM を知らない aoto でも読める。
+        if param.name().starts_with("fm_") && value == param.descriptor().default {
+            return None;
+        }
         Some((param.name().to_owned(), json!(value)))
     });
     let mut fields = Map::new();

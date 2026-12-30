@@ -161,7 +161,7 @@ const fn signed(frames: usize) -> i64 {
     (frames as u64).cast_signed()
 }
 
-fn frames(ms: f32, rate: SampleRate) -> u32 {
+pub(super) fn frames(ms: f32, rate: SampleRate) -> u32 {
     u32::try_from(count(f64::from(ms) / 1_000.0 * f64::from(rate.hz()))).unwrap_or(u32::MAX)
 }
 
@@ -224,7 +224,7 @@ impl Join {
 }
 
 /// `gain_db` の倍率。
-fn gain_of(gain_db: f32) -> f64 {
+pub(super) fn gain_of(gain_db: f32) -> f64 {
     (f64::from(gain_db) / 20.0 * std::f64::consts::LOG2_10).exp2()
 }
 

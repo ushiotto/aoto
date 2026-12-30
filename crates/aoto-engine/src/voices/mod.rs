@@ -114,6 +114,7 @@
 //! | 出力のごく小さい値 | 32-bit float の非正規化数も出す | 非正規化数になる値 (-758 dB 未満) は 0 |
 
 mod envelope;
+mod fm;
 mod guide;
 pub(crate) mod kernel;
 mod map;

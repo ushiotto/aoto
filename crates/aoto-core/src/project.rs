@@ -66,6 +66,8 @@ pub enum Instrument {
     Sampler,
     /// ドラム。ノートごとに、別の音声ファイルを鳴らすパッド (pad-add) を並べる
     Drums,
+    /// FM シンセ。サイン波の位相を、もう 1 つの波で揺らす (fm_* と、smp_ で始まる立ち上がり・減り方・音量)
+    Fm,
 }
 
 /// サンプラーの鳴らし方。
@@ -94,6 +96,32 @@ impl SampleMode {
         match self {
             Self::Gated => "gated",
             Self::OneShot => "one_shot",
+        }
+    }
+}
+
+/// FM の、変調する波の形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum FmShape {
+    /// サイン波
+    #[default]
+    Smooth,
+    /// 矩形波。位相が、深さの分だけ行ったり来たり飛ぶ
+    Square,
+}
+
+impl FmShape {
+    pub const ALL: [Self; 2] = [Self::Smooth, Self::Square];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Smooth => "smooth",
+            Self::Square => "square",
         }
     }
 }
@@ -185,7 +213,14 @@ impl SatShape {
 }
 
 impl Instrument {
-    pub const ALL: [Self; 5] = [Self::Saw, Self::Kick, Self::Hat, Self::Sampler, Self::Drums];
+    pub const ALL: [Self; 6] = [
+        Self::Saw,
+        Self::Kick,
+        Self::Hat,
+        Self::Sampler,
+        Self::Drums,
+        Self::Fm,
+    ];
 
     /// JSON と CLI での名前。
     #[must_use]
@@ -196,6 +231,7 @@ impl Instrument {
             Self::Hat => "hat",
             Self::Sampler => "sampler",
             Self::Drums => "drums",
+            Self::Fm => "fm",
         }
     }
 }

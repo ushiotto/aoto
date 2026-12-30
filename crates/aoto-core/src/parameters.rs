@@ -25,7 +25,9 @@ use crate::dynamics::{Detector, MAX_LOOKAHEAD_MS};
 use crate::echo::{DelayMode, DelaySync};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::pads::Pad;
-use crate::project::{BandSwitch, Distortion, Filter, Instrument, SameBits, SampleMode, SatShape};
+use crate::project::{
+    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape,
+};
 use crate::time::SampleRate;
 
 /// パラメータの名前。どれも、1 つの種類のデバイス ([`ParamId::device`]) のもの。
@@ -41,7 +43,7 @@ use crate::time::SampleRate;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ParamId {
-    /// 音源の種類 (saw、kick、hat、sampler)
+    /// 音源の種類 (saw、kick、hat、sampler、drums、fm)
     Instrument,
     /// サンプラーの、鳴らす区間の始まり (サンプルの長さに対する割合)
     SmpStart,
@@ -73,6 +75,20 @@ pub enum ParamId {
     SmpReleaseMs,
     /// サンプラーの音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ
     SmpGainDb,
+    /// FM の、変調する波の高さ (ノートの何倍か)。整数なら倍音、端数なら金属のような音
+    FmRatio,
+    /// FM の、変調する波の高さの微調整 (セント)。音がゆっくりうねる
+    FmFine,
+    /// FM の変調の深さ (ラジアン)。深いほど明るい。高いノートや大きい比では、出せる高さを超えた倍音が折り返して、雑音に近づく (止めない)
+    FmIndex,
+    /// FM の、変調する波の形 (smooth、square)
+    FmShape,
+    /// FM の、変調の深さの立ち上がり (ms)
+    FmAttackMs,
+    /// FM の、変調の深さがサステインまで下がる時間 (ms)
+    FmDecayMs,
+    /// FM の、鍵を押さえているあいだの変調の深さ (`fm_index` に対する割合)
+    FmSustain,
     /// ドラムのパッドの左右の位置。-1 が左、0 が中央、1 が右
     PadPan,
     /// ドラムのパッドのミュート (disabled、enabled)
@@ -285,6 +301,7 @@ pub enum ParamValue {
     Filter(Filter),
     BandSwitch(BandSwitch),
     SatShape(SatShape),
+    FmShape(FmShape),
     DelaySync(DelaySync),
     DelayMode(DelayMode),
     SampleMode(SampleMode),
@@ -379,6 +396,12 @@ impl From<BandSwitch> for ParamValue {
     }
 }
 
+impl From<FmShape> for ParamValue {
+    fn from(value: FmShape) -> Self {
+        Self::FmShape(value)
+    }
+}
+
 impl From<SatShape> for ParamValue {
     fn from(value: SatShape) -> Self {
         Self::SatShape(value)
@@ -405,6 +428,7 @@ impl ParamValue {
             Self::Filter(value) => Some(value.name()),
             Self::BandSwitch(value) => Some(value.name()),
             Self::SatShape(value) => Some(value.name()),
+            Self::FmShape(value) => Some(value.name()),
             Self::DelaySync(value) => Some(value.name()),
             Self::DelayMode(value) => Some(value.name()),
             Self::SampleMode(value) => Some(value.name()),
@@ -426,6 +450,7 @@ impl ParamValue {
             Self::Filter(_) => Some("Filter"),
             Self::BandSwitch(_) => Some("BandSwitch"),
             Self::SatShape(_) => Some("SatShape"),
+            Self::FmShape(_) => Some("FmShape"),
             Self::DelaySync(_) => Some("DelaySync"),
             Self::DelayMode(_) => Some("DelayMode"),
             Self::SampleMode(_) => Some("SampleMode"),
@@ -453,6 +478,7 @@ impl ParamValue {
             | Self::Distortion(_)
             | Self::Filter(_)
             | Self::SatShape(_)
+            | Self::FmShape(_)
             | Self::DelaySync(_)
             | Self::Detector(_)
             | Self::ScaleRoot(_)
@@ -473,6 +499,7 @@ impl ParamValue {
             | Self::Filter(_)
             | Self::BandSwitch(_)
             | Self::SatShape(_)
+            | Self::FmShape(_)
             | Self::DelaySync(_)
             | Self::DelayMode(_)
             | Self::Detector(_)
@@ -779,10 +806,15 @@ const INSTRUMENTS: &[ParamValue] = &[
     ParamValue::Instrument(Instrument::Hat),
     ParamValue::Instrument(Instrument::Sampler),
     ParamValue::Instrument(Instrument::Drums),
+    ParamValue::Instrument(Instrument::Fm),
 ];
 const SAMPLE_MODES: &[ParamValue] = &[
     ParamValue::SampleMode(SampleMode::Gated),
     ParamValue::SampleMode(SampleMode::OneShot),
+];
+const FM_SHAPES: &[ParamValue] = &[
+    ParamValue::FmShape(FmShape::Smooth),
+    ParamValue::FmShape(FmShape::Square),
 ];
 const DISTORTIONS: &[ParamValue] = &[
     ParamValue::Distortion(Distortion::Fold),
@@ -859,6 +891,24 @@ const fn sampler(label: &'static str, unit: Unit, range: Range, default: f32) ->
         Scaling::Linear,
         Smoothing::NextNote,
     )
+}
+
+/// 鳴っている音にも、すぐ効く音源の値 (つまみを回すと、鳴っているノートの音色が動く)。
+const fn moving(
+    label: &'static str,
+    unit: Unit,
+    (min, max, off): (f32, f32, Option<f32>),
+    default: f32,
+    scaling: Scaling,
+) -> Row {
+    let range = Range::Number {
+        min,
+        max,
+        off,
+        integer: false,
+    };
+    let row = sampler(label, unit, range, default);
+    (row.0, row.1, row.2, row.3, row.4, scaling, RAMP)
 }
 
 /// サンプラーの時間。`off` なら、0 (すぐ) も取れる。
@@ -1189,6 +1239,13 @@ impl ParamId {
             Self::SmpSustain => "smp_sustain",
             Self::SmpReleaseMs => "smp_release_ms",
             Self::SmpGainDb => "smp_gain_db",
+            Self::FmRatio => "fm_ratio",
+            Self::FmFine => "fm_fine",
+            Self::FmIndex => "fm_index",
+            Self::FmShape => "fm_shape",
+            Self::FmAttackMs => "fm_attack_ms",
+            Self::FmDecayMs => "fm_decay_ms",
+            Self::FmSustain => "fm_sustain",
             Self::PadPan => "pad_pan",
             Self::PadMute => "pad_mute",
             Self::PadChoke => "pad_choke",
@@ -1479,6 +1536,33 @@ impl ParamId {
             Self::SmpSustain => sampler("Sustain", Unit::None, number(0.0, 1.0), 1.0),
             Self::SmpReleaseMs => sampler_time("Release", false, 10.0),
             Self::SmpGainDb => sampler("Gain", Unit::Db, number(-70.0, 24.0), 0.0),
+            Self::FmRatio => moving(
+                "Ratio",
+                Unit::None,
+                (0.125, 32.0, None),
+                1.0,
+                Scaling::Logarithmic,
+            ),
+            Self::FmFine => moving(
+                "Mod fine",
+                Unit::Cents,
+                (-100.0, 100.0, None),
+                0.0,
+                Scaling::Linear,
+            ),
+            Self::FmIndex => moving(
+                "Index",
+                Unit::None,
+                (0.1, 100.0, Some(0.0)),
+                2.0,
+                Scaling::Logarithmic,
+            ),
+            Self::FmShape => {
+                sampler_choice("Mod shape", FM_SHAPES, ParamValue::FmShape(FmShape::Smooth))
+            }
+            Self::FmAttackMs => sampler_time("Index attack", true, 0.0),
+            Self::FmDecayMs => sampler_time("Index decay", false, 500.0),
+            Self::FmSustain => sampler("Index sustain", Unit::None, number(0.0, 1.0), 1.0),
             Self::PadPan => sampler("Pan", Unit::None, number(-1.0, 1.0), 0.0),
             Self::PadMute => sampler_choice(
                 "Mute",

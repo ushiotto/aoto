@@ -23,7 +23,12 @@ use proptest::prelude::*;
 
 const SR: u32 = 48_000;
 const RATES: [u32; 4] = [8_000, 44_100, 48_000, 96_000];
-const INSTRUMENTS: [Instrument; 3] = [Instrument::Saw, Instrument::Kick, Instrument::Hat];
+const INSTRUMENTS: [Instrument; 4] = [
+    Instrument::Saw,
+    Instrument::Kick,
+    Instrument::Hat,
+    Instrument::Fm,
+];
 
 /// まだ ID のないノート (pitch、start、length、velocity)。
 type NoteSpec = (u8, f64, f64, u8);
@@ -306,6 +311,21 @@ mod oracle {
                     wave * level * gate(age, held, 0, release) * velocity * 0.8,
                     false,
                 )
+            }
+            // 既定の設定: 同じ高さの波で深さ 2、押さえているあいだは一定、離すと 10 ms の指数で 0 へ。
+            super::Instrument::Fm => {
+                let turns = std::f64::consts::TAU * age as f64 * hz(voice.pitch) / rate;
+                let wave = (turns + 2.0 * turns.sin()).sin();
+                let ring = whole((0.01 * rate).round());
+                let level = match age.checked_sub(held) {
+                    None => 1.0,
+                    Some(since) if since >= ring => return (0.0, false),
+                    Some(since) => {
+                        let end = -0.001 / 0.999;
+                        end + (1.0 - end) * 0.001_f64.powf(since as f64 / ring as f64)
+                    }
+                };
+                (wave * level * velocity * 0.2, false)
             }
             // サンプルを選ばないサンプラーと、ドラムは、鳴らない (鳴るほうは tests/sampler.rs)。
             super::Instrument::Sampler | super::Instrument::Drums => (0.0, false),
@@ -949,6 +969,8 @@ fn after_the_last_voice_ends_the_output_is_exactly_zero() {
         (Instrument::Saw, 240),
         (Instrument::Kick, 240),
         (Instrument::Hat, 240),
+        // fm: 既定のリリースは 10 ms。
+        (Instrument::Fm, 480),
     ] {
         // 0.25 拍 (6000 フレーム) のノート。
         let session = session(instrument, 120.0, 4.0, &[(45, 0.0, 0.25, 127)]);
