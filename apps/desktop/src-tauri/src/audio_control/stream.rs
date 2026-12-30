@@ -53,6 +53,24 @@ fn report_refused(count: u64) {
     }
 }
 
+/// エンジンが消した、有限でない値の知らせ。なければ `None`。音は続くが、aoto の間違い。
+#[must_use]
+pub fn broken_frames(count: u64) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "audio: aoto made broken numbers (NaN or infinity) in {count} frames and silenced them; \
+             this is a bug in aoto, please report it"
+        )
+    })
+}
+
+/// 有限でない値があれば、標準エラーに 1 行書く (制御側で呼ぶ)。
+fn report_broken(count: u64) {
+    if let Some(line) = broken_frames(count) {
+        crate::report(format_args!("{line}"));
+    }
+}
+
 /// 止まった流れ (`from_rate` Hz) が残した `resume` を、`to_rate` Hz の流れが続けるところにする。
 ///
 /// 位置・数えた拍・当てたものは、そのまま渡す (tick に満たない端数まで。新しい流れのエンジンは、最初のブロックの頭を、その拍にする)。
@@ -158,6 +176,7 @@ impl Controller {
             crate::report(format_args!("audio stream error ({} times)", signals.other));
         }
         report_refused(signals.refused);
+        report_broken(signals.broken);
         if signals.xruns > 0 {
             self.xruns = self.xruns.saturating_add(signals.xruns);
             self.touch();
@@ -441,6 +460,7 @@ impl Controller {
         let last = link.faults.take();
         self.xruns = self.xruns.saturating_add(last.xruns);
         report_refused(last.refused);
+        report_broken(last.broken);
         let retired = Retired { link, returned };
         if !retired.released() {
             self.retired.push(retired);

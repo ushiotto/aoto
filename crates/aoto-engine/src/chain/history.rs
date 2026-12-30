@@ -35,6 +35,7 @@ use std::sync::{Arc, Weak};
 
 use aoto_core::{DeviceId, Generation, SampleRate, MAX_HISTORY_DEVICES};
 
+use super::racks::Home;
 use super::{longest_cross, peak, DevicePlan, Frame, MAX_LAYERS};
 use crate::route::SWITCH;
 
@@ -115,9 +116,15 @@ pub(crate) struct Tanks {
     /// いま計画を作っている文書。別の文書の、同じ番号のデバイスとは、置き場を分けない。
     generation: u64,
     alive: BTreeMap<(Owner, u8), Weak<Tank>>,
+    /// 置き場を分け合う計画を鳴らすエンジン。
+    home: Home,
 }
 
 impl Tanks {
+    pub(crate) fn home(&self) -> Home {
+        self.home.clone()
+    }
+
     /// `generation` の文書の計画を作り始める。
     pub(crate) fn begin(&mut self, generation: Generation) {
         self.generation = generation.get();

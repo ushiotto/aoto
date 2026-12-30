@@ -63,7 +63,7 @@
 //!   ([`Controller`] の `consents`) だけで、ファイルにも設定にも書かない: 起動したあと・文書を開いたあとは、いつも「頼まれていない」。
 //!   トラックに保存してある `auto`・`in` は、頼まれたあとに、どこで聞くかを決めるだけ。入力を使えなくなったときも、頼まれていない
 //!   ところへ戻る (つなぎ直したマイクが、誰も見ていないところで鳴り出さない)。
-//! - **設定ファイルに書くのは、`App` の錠の外** ([`Controller::take_unsaved`] / [`Controller::saved`]。`main.rs` の
+//! - **設定ファイルに書くのは、`App` の錠の外** ([`Controller::take_unsaved`] / [`Controller::saved`]。`state.rs` の
 //!   `AppState::save_preferences`)。ディスクまで届くのを待つあいだ、編集を止めない。
 //!
 //! どの移り変わりも、出来事 ([`AudioEvent`]) として状態に残り、画面には `notify` で、CLI には `audio-status` で届く。
@@ -108,7 +108,7 @@ pub use resolve::Resolved;
 #[cfg(test)]
 pub use resolve::{resolve, Fit};
 #[cfg(test)]
-pub use stream::{carry_over, delay_before, refused_notes};
+pub use stream::{broken_frames, carry_over, delay_before, refused_notes};
 
 /// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
 /// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。

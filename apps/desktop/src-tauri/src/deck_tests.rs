@@ -86,7 +86,7 @@ impl Rig {
     }
 
     fn ask(&self, request: &Request) -> aoto_ipc::View {
-        super::handle(&self.state, request, jobs::From::Cli)
+        super::answers::handle(&self.state, request, jobs::From::Cli)
             .expect("request")
             .into_view()
     }
@@ -545,12 +545,12 @@ fn number_in(told: &impl serde::Serialize) -> serde_json::Value {
 }
 
 /// 画面が、はじめのクリップを開く。
-fn open_first(rig: &Rig) -> super::Given {
+fn open_first(rig: &Rig) -> super::answers::Given {
     let request = Request::ClipDetail {
         track: 1.into(),
         scene: 1.into(),
     };
-    super::give(&rig.state, &request).expect("read")
+    super::answers::give(&rig.state, &request).expect("read")
 }
 
 /// 割り当てたつまみの知らせの番号も、続けて読む表示と同じ。つまみは、クリップを変えない。
@@ -664,7 +664,7 @@ fn a_move_that_waits_when_the_song_stops_is_written() {
         pump(&rig, 3);
         assert_eq!(waiting(&rig), 1);
         let expected = if bound { seen(&rig) } else { Expected::NOTHING };
-        let answer = super::handle(&rig.state, &stop(expected), jobs::From::Window);
+        let answer = super::answers::handle(&rig.state, &stop(expected), jobs::From::Window);
         let answer = answer.expect("stop").into_view();
         assert_eq!(waiting(&rig), 0);
         assert_eq!(written_up_to(&rig), Some(120.0), "{bound}");
@@ -686,7 +686,7 @@ fn a_stale_stop_is_refused_and_leaves_the_moves_waiting() {
     rig.edit(Command::TempoSet { bpm: 121.0 });
     rig.midi.play("pads", 1, &cc(10, 120));
     let before = rig.ask(&Request::Show);
-    let error = super::handle(&rig.state, &stop(old), jobs::From::Window);
+    let error = super::answers::handle(&rig.state, &stop(old), jobs::From::Window);
     assert!(error.expect_err("stale").is_stale());
     let after = rig.ask(&Request::Show);
     assert_eq!(
@@ -709,7 +709,7 @@ fn a_stop_applies_only_the_moves_before_the_first_press() {
     pump(&rig, 3);
     assert_eq!(waiting(&rig), 3);
     let expected = seen(&rig);
-    super::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
+    super::answers::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
     assert_eq!(waiting(&rig), 2);
     assert_eq!(written_up_to(&rig), Some(100.0));
     assert_eq!(rig.state.deck.take_done().len(), 1);
@@ -734,6 +734,6 @@ fn a_stop_leaves_the_moves_alone_when_nothing_is_written() {
     let rig = Rig::new();
     rig.midi.play("pads", 1, &cc(10, 120));
     let expected = seen(&rig);
-    super::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
+    super::answers::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
     assert_eq!(waiting(&rig), 1);
 }

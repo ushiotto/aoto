@@ -719,6 +719,7 @@ proptest! {
             let mut out = vec![0.0f32; frames * 2];
             engine.render(&plan, &mut out);
             prop_assert!(out.iter().all(|sample| sample.is_finite() && !sample.is_subnormal()));
+            prop_assert_eq!(engine.broken(), 0);
 
             // 位置は、トランスポートが決める (頭出し・ループ・停止で、フレームの数とは別に動く。`tests/transport.rs` が、
             // 1 フレームずつ進める実装と比べている)。曲が止まっているあいだは、何も押さえていない。

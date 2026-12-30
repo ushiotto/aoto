@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use aoto_ipc::{Answer, Expected, JobId, Request, Response, SoundQuery};
 
+use super::answers::{answer, reply_to_cli};
 use super::job_tests::{wav, Bench};
 use super::jobs::Told;
-use super::{answer, reply_to_cli, AppState};
+use super::AppState;
 
 const ANY: Expected = Expected::NOTHING;
 
@@ -159,7 +160,7 @@ fn searches_and_other_jobs_go_on_beside_each_other_over_the_live_connection() {
 #[test]
 fn the_window_and_the_live_connection_share_one_queue_of_16() {
     let bench = found("limit");
-    let ask = |from| super::handle(&bench.state, &page(None), from);
+    let ask = |from| super::answers::handle(&bench.state, &page(None), from);
     for _ in 0..8 {
         ask(super::jobs::From::Window).expect("begin");
         ask(super::jobs::From::Cli).expect("begin");
@@ -175,7 +176,7 @@ fn the_window_and_the_live_connection_share_one_queue_of_16() {
 fn the_end_of_a_search_reaches_the_window_that_asked() {
     let bench = found("told");
     let id = answer(&bench.state, &page(None)).expect("begin").started;
-    super::handle(&bench.state, &page(None), super::jobs::From::Cli).expect("begin");
+    super::answers::handle(&bench.state, &page(None), super::jobs::From::Cli).expect("begin");
     let told = || {
         let search = bench.searches.try_recv().expect("the search");
         bench.state.search_through(search)
