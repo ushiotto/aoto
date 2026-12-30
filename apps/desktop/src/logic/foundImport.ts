@@ -1,6 +1,6 @@
 // 見つけた音の、取り込む行き先。どれも依頼 1 つ (`asset_import`) で、参照と行き先が Undo 1 回で戻る。DOM に依存しない。
 import { lostText, type Choice } from "./soundChoice";
-import type { Imported, ImportTarget, Project, SoundEntry } from "../types";
+import type { Imported, ImportTarget, Project, SceneId, SoundEntry } from "../types";
 import type { FoundWave } from "./foundOutline";
 import { plain } from "./plainText";
 import { samplerOf } from "./sampler";
@@ -8,11 +8,31 @@ import { chosenSlot, openEmpty, slotIds, type Chosen, type Slot } from "./slots"
 import { soundRow } from "./sounds";
 
 export interface FoundTarget {
-  what: "slot" | "sampler" | "pad" | "new_track" | "project";
+  what: "slot" | "sampler" | "pad" | "new_track" | "sliced" | "project";
   /** ボタンの文字: 押す前に、どこへ入るかが分かる。 */
   label: string;
   title: string;
   into?: ImportTarget;
+}
+
+/** `number` 番めのシーンに、トラックを足して入れるところ: そのまま置くか、切り分けて並べる。 */
+function newTracks(id: SceneId, number: number): FoundTarget[] {
+  const scene = { id };
+  const at = `シーン ${String(number)}`;
+  return [
+    {
+      what: "new_track",
+      label: `新しいトラック › ${at}`,
+      title: `この音を取り込み、オーディオトラックを作って、${at} に置く`,
+      into: { type: "new_audio_track", scene },
+    },
+    {
+      what: "sliced",
+      label: `切り分ける › ${at}`,
+      title: `この音を打音の頭で切り分け、ドラムのトラックを作って、${at} に並べる。切れ目を見てから切るなら、新しいトラックに置いて、クリップの「スライス」で`,
+      into: { type: "sliced", scene, by: { type: "hits" } },
+    },
+  ];
 }
 
 /**
@@ -38,16 +58,7 @@ export function foundTargets(project: Project, selected: Chosen | null): FoundTa
   const picked = project.scenes.findIndex(({ id }) => id === at?.scene);
   const number = Math.max(picked, 0);
   const scene = project.scenes[number];
-  if (scene !== undefined) {
-    const place = `新しいトラック › シーン ${String(number + 1)}`;
-    const into = { type: "new_audio_track" as const, scene: { id: scene.id } };
-    targets.push({
-      what: "new_track",
-      label: place,
-      title: `この音を取り込み、オーディオトラックを作って、シーン ${String(number + 1)} に置く`,
-      into,
-    });
-  }
+  if (scene !== undefined) targets.push(...newTracks(scene.id, number + 1));
   targets.push({
     what: "project",
     label: "取り込むだけ",
@@ -79,3 +90,9 @@ export const slotOf = (imported: Imported | undefined): Slot | null =>
   imported?.track === undefined || imported.scene === undefined
     ? null
     : { track: imported.track, scene: imported.scene };
+
+/** 取り込めたことの言い方。切り分けたなら、何枚になったかも。 */
+export function importedText({ label, into }: FoundTarget, slices?: number): string {
+  if (into === undefined) return "取り込みました";
+  return slices === undefined ? `取り込みました: ${label}` : `切り分けました: ${String(slices)} 枚`;
+}

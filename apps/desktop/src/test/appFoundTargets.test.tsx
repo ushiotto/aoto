@@ -14,6 +14,7 @@ vi.mock(import("../api"));
 
 const SLOT = "Voice › シーン 1";
 const TRACK = "新しいトラック › シーン 1";
+const CUT = "切り分ける › シーン 1";
 const JOB = "00000000000000a1.9";
 const voice = (change: Parameters<typeof track>[0] = {}) =>
   track({ id: 12, name: "Voice", role: "audio", devices: [], clips: [null, null], ...change });
@@ -46,6 +47,12 @@ test.each<[string, Project, string, string]>([
   ["the track was deleted", songOf(), SLOT, "もう空ではないか、無くなっています"],
   ["the track is of another kind", songOf(voice({ role: "track" })), SLOT, "もう空ではないか"],
   ["the scene was deleted", { ...FOUND_SONG, scenes: FOUND_SONG.scenes.slice(1) }, TRACK, "シーンは、もうありません"],
+  [
+    "the scene of the kit is gone",
+    { ...FOUND_SONG, scenes: FOUND_SONG.scenes.slice(1) },
+    CUT,
+    "シーンは、もうありません",
+  ],
 ])("before the window heard that %s, a press imports nothing and says why", async (_, now, name, why) => {
   external({ project: now, revision: 1 }, { op: "show" }, false);
   await press(name);
@@ -98,6 +105,25 @@ test("the new slot is scrolled into sight, and the focus stays with the list", a
   await press("取り込むだけ");
   await settled();
   expect(scrollIntoView.mock.contexts).toHaveLength(1);
+});
+
+test("a kit made from the sound is chosen, says its slices, and the focus stays with the list", async () => {
+  const after = songOf(voice(), track({ id: 30, name: "Kick (sliced)", clips: [clip({ id: 5 }), null] }));
+  answering(foundBut("asset_import", { project: after, imported: { asset: 1, track: 30, scene: 1, slices: 10 } }));
+  await press(CUT);
+  await settled();
+  expect(imports().at(-1)).toMatchObject({ into: { type: "sliced", scene: { id: 1 }, by: { type: "hits" } } });
+  expect(told()).toBe("切り分けました: 10 枚");
+  expect(document.querySelector('.clip.selected[data-slot="30/1"]')).not.toBeNull();
+  expect(document.activeElement).toBe(list());
+});
+
+test("a sound with nothing to slice stays, and says where else it can go", async () => {
+  answering(foundBut("asset_import", { kind: "nothing_to_slice", message: "a single hit" }));
+  await press(CUT);
+  await settled();
+  expect(told()).toContain("ドラムのパッド");
+  for (const one of targets().getAllByRole("button")) expect(one).toHaveProperty("disabled", false);
 });
 
 test("a file known to be gone cannot be imported, and says so on the buttons", async () => {

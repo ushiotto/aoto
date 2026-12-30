@@ -37,7 +37,8 @@ export function intoObjection(into: ImportTarget, seen: View, now: View): string
         trackIn(now.project, track)?.pads?.some((pad) => pad.note === note) !== true;
       return free ? null : NOTE_TAKEN;
     }
-    case "new_audio_track": {
+    case "new_audio_track":
+    case "sliced": {
       const { scene } = into;
       return typeof scene !== "number" && now.project.scenes.some(({ id }) => id === scene.id) ? null : NO_SCENE;
     }

@@ -7,4 +7,4 @@
  * `Failure` に variant を足すと [`Failure::class`] がコンパイルできなくなるので、ここにも足す。
  * 足すと、生成される TypeScript の型が変わり、画面が反応を選ぶまで `tsc` が通らない。
  */
-export type FailureKind = "line_too_long" | "bad_request" | "timeout" | "busy" | "rejected" | "stale" | "unsaved" | "quitting" | "conflict" | "not_durable" | "locked" | "job_running" | "cancelled" | "replaced" | "not_answering" | "sound_gone" | "sound_changed" | "sound_not_downloaded" | "no_such_job" | "not_armed" | "already_recording" | "not_recording" | "take_in_use" | "no_such_take" | "audio" | "protocol_mismatch" | "already_done" | "outcome_unknown";
+export type FailureKind = "line_too_long" | "bad_request" | "timeout" | "busy" | "rejected" | "stale" | "unsaved" | "quitting" | "conflict" | "not_durable" | "locked" | "job_running" | "cancelled" | "replaced" | "not_answering" | "sound_gone" | "sound_changed" | "sound_not_downloaded" | "nothing_to_slice" | "too_many_slices" | "no_such_job" | "not_armed" | "already_recording" | "not_recording" | "take_in_use" | "no_such_take" | "audio" | "protocol_mismatch" | "already_done" | "outcome_unknown";

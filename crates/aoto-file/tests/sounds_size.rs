@@ -13,7 +13,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::time::Instant;
 
-use aoto_file::assets::Task;
+use aoto_file::assets::{self, AssetFolder, Held, Task};
 use aoto_file::sounds::{IndexState, Query, SoundHome};
 use aoto_file::{Disk, Progress, LOCK_WAIT};
 use cap::Cap;
@@ -171,6 +171,7 @@ fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
         assert!(read <= expected * 128, "音 1 つに {read} バイトを読んだ");
     }
     outline_of_a_long_sound(&home, &folder);
+    hits_of_a_long_sound(&dir, &folder);
     std::fs::remove_dir_all(&dir).expect("clean");
 }
 
@@ -214,4 +215,69 @@ fn outline_of_a_long_sound(home: &SoundHome, folder: &Path) {
         assert!(peak < 4 * MIB, "{peak}");
     }
     drop(ballast);
+}
+
+/// 取り込みながら打音の頭を探すのに使うメモリも、音の長さによらない。時間は、探さない取り込みと比べて書き出す。
+fn hits_of_a_long_sound(dir: &Path, folder: &Path) {
+    let path = folder.join("Long.wav");
+    let bytes = std::fs::metadata(&path).expect("the sound").len();
+    let ballast = vec![0_u8; HEAP.max_allocated().saturating_sub(HEAP.allocated())];
+    let base = HEAP.allocated();
+    for (round, with_hits) in [false, true, false, true].into_iter().enumerate() {
+        let assets = AssetFolder::of_project(&dir.join(format!("{round}.aoto"))).expect("folder");
+        let progress = Progress::default();
+        let task = Task {
+            files: Disk,
+            wait: LOCK_WAIT,
+            progress: &progress,
+        };
+        let held = Held::default();
+        let started = Instant::now();
+        if with_hits {
+            let made = assets::prepare_import_with_hits(task, &assets, held, &path, None);
+            let (_, hits, ready) = made.expect("import");
+            assert_eq!(hits, [0]);
+            ready.commit(&assets).expect("commit");
+        } else {
+            let (_, ready) =
+                assets::prepare_import(task, &assets, held, &path, None).expect("import");
+            ready.commit(&assets).expect("commit");
+        }
+        let peak = HEAP.max_allocated().saturating_sub(base);
+        println!(
+            "import of {bytes} bytes, hits {with_hits}: {:?}, peak {peak} bytes",
+            started.elapsed()
+        );
+        assert!(peak < 4 * MIB, "{peak}");
+        assert_eq!(
+            progress.bytes(),
+            (
+                bytes * (1 + u64::from(with_hits)),
+                Some(bytes * (1 + u64::from(with_hits)))
+            )
+        );
+    }
+    drop(ballast);
+
+    // 写し終えて、頭を探しているところでやめる。かかった時間を書き出すだけ (どこでやめても残らないことは、
+    // `aoto-app/tests/assets/jobs.rs` が見る)。
+    let assets = AssetFolder::of_project(&dir.join("cancelled.aoto")).expect("folder");
+    let progress = Progress::default();
+    let task = Task {
+        files: Disk,
+        wait: LOCK_WAIT,
+        progress: &progress,
+    };
+    let (ended, waited) = std::thread::scope(|threads| {
+        let import = threads.spawn(|| {
+            assets::prepare_import_with_hits(task, &assets, Held::default(), &path, None).err()
+        });
+        while progress.bytes().0 <= bytes && !import.is_finished() {
+            std::thread::yield_now();
+        }
+        let started = Instant::now();
+        progress.cancel();
+        (import.join().expect("join"), started.elapsed())
+    });
+    println!("cancelled while looking for hits: {waited:?}, {ended:?}");
 }

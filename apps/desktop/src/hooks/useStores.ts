@@ -57,7 +57,7 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     document: session.view?.document ?? null,
   });
   const sounds = useSounds({ send, sounded: session.sounded });
-  const imports = useFoundImport(assets.importFound, session.view?.document ?? null);
+  const imports = useFoundImport(assets.importFound, session.view?.document ?? null, session.select);
   const showExport = useCallback(
     (open: boolean) => {
       notice({ kind: "export", open });

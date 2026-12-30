@@ -8,7 +8,7 @@ use aoto_app::{App, Error, Stopped};
 use aoto_core::{
     ClipContent, Command, Instrument, ParamId, ParamValue, Project, Ref, TrackRole, MAX_TRACKS,
 };
-use aoto_ipc::{ImportTarget, JobState, Request};
+use aoto_ipc::{ImportTarget, JobState, Request, SliceBy};
 
 use crate::jobs::{tree, why, Kind, Scene, FOLDER};
 use crate::studio::*;
@@ -33,7 +33,18 @@ const NEW_PAD: ImportTarget = ImportTarget::NewPad {
     track: Ref::Position(2),
     note: 40,
 };
-const TARGETS: [ImportTarget; 5] = [SLOT, SAMPLER, NEW_TRACK, PAD, NEW_PAD];
+
+/// 音の途中の 1 か所で切る (2 枚)。
+fn sliced(scene: usize) -> ImportTarget {
+    ImportTarget::Sliced {
+        scene: scene.into(),
+        by: SliceBy::At { frames: vec![25] },
+    }
+}
+
+fn targets() -> [ImportTarget; 6] {
+    [SLOT, SAMPLER, NEW_TRACK, PAD, NEW_PAD, sliced(2)]
+}
 
 fn pad_add(track: usize, note: u8) -> Command {
     Command::PadAdd {
@@ -88,16 +99,16 @@ fn furnish(app: &mut App) {
     }
 }
 
-fn scene(target: ImportTarget) -> Scene {
+fn scene(target: &ImportTarget) -> Scene {
     let mut scene = Scene::new(Kind::Import, 5_000);
     furnish(&mut scene.app);
     let path = scene.workspace.at("snare.wav");
-    scene.ask(import_into(path, target));
+    scene.ask(import_into(path, target.clone()));
     scene
 }
 
 /// `target` に入ったあとの `project` が、頼んだとおりか。
-fn landed(target: ImportTarget, before: &Project, project: &Project) {
+fn landed(target: &ImportTarget, before: &Project, project: &Project) {
     let asset = project.assets.last().expect("an asset");
     assert_eq!(project.assets.len(), before.assets.len() + 1);
     assert_eq!(asset.source.name, "snare.wav");
@@ -123,12 +134,26 @@ fn landed(target: ImportTarget, before: &Project, project: &Project) {
             let [pad] = own.pads.as_slice() else {
                 panic!("{:?}", own.pads);
             };
-            assert_eq!((pad.note, pad.low, pad.high), (note, 1, 127));
+            assert_eq!((pad.note, pad.low, pad.high), (*note, 1, 127));
             assert_eq!(
                 (pad.name.as_str(), pad.sample),
                 ("snare.wav", Some(asset.id))
             );
             assert_eq!(project.tracks[2], before.tracks[2]);
+            return;
+        }
+        ImportTarget::Sliced { .. } => {
+            let track = project.tracks.last().expect("a track");
+            assert_eq!(track.name, "snare (sliced)");
+            assert_eq!(project.tracks[..before.tracks.len()], before.tracks);
+            assert_eq!(project.tracks.len(), before.tracks.len() + 1);
+            let pads = track.pads.iter();
+            let pads: Vec<_> = pads.map(|pad| (pad.note, pad.sample)).collect();
+            assert_eq!(pads, [(36, Some(asset.id)), (37, Some(asset.id))]);
+            let [None, Some(clip)] = track.clips.as_slice() else {
+                panic!("{:?}", track.clips);
+            };
+            assert_eq!(clip.name, "snare.wav");
             return;
         }
         ImportTarget::Slot { .. } => (&project.tracks[0], before.tracks.len()),
@@ -154,7 +179,7 @@ fn landed(target: ImportTarget, before: &Project, project: &Project) {
 /// どの行き先も、Undo 1 回で、音源の種類・値・前の音まで元に戻り、Redo で、同じ ID で入る。
 #[test]
 fn every_target_is_filled_as_one_edit() {
-    for target in TARGETS {
+    for target in &targets() {
         let mut stage = scene(target);
         let before = stage.app.view();
         let (job, work) = stage.begin();
@@ -169,7 +194,7 @@ fn every_target_is_filled_as_one_edit() {
                 (&project.tracks[1], None)
             }
             ImportTarget::Pad { .. } => (&project.tracks[2], None),
-            ImportTarget::NewAudioTrack { .. } => (
+            ImportTarget::NewAudioTrack { .. } | ImportTarget::Sliced { .. } => (
                 project.tracks.last().expect("it"),
                 Some(project.scenes[1].id),
             ),
@@ -183,6 +208,7 @@ fn every_target_is_filled_as_one_edit() {
                 ImportTarget::Pad { .. } | ImportTarget::NewPad { .. }
             )
             .then(|| track.pads[0].id),
+            slices: matches!(target, ImportTarget::Sliced { .. }).then_some(2),
         };
         assert_eq!(view.imported, Some(imported), "{target:?}");
         let another = Command::AudioTrackAdd { name: "L".into() };
@@ -202,7 +228,7 @@ fn every_target_is_filled_as_one_edit() {
 /// もうサンプラーのトラックに入れると、前の音だけが替わり、作り込んだ値は残る。
 #[test]
 fn a_sampler_keeps_its_values_and_gets_its_former_sound_back() {
-    let mut scene = scene(SAMPLER);
+    let mut scene = scene(&SAMPLER);
     let sampler = Command::TrackSetSample {
         track: 2.into(),
         asset: 2.into(),
@@ -230,7 +256,7 @@ fn a_sampler_keeps_its_values_and_gets_its_former_sound_back() {
 /// 入れられない行き先は、ファイルを読む前に断る。
 #[test]
 fn a_target_that_cannot_take_the_sound_reads_nothing() {
-    let mut scene = scene(NEW_TRACK);
+    let mut scene = scene(&NEW_TRACK);
     for command in [
         Command::ReturnAdd { name: "R".into() },
         Command::GroupAdd { name: "G".into() },
@@ -248,7 +274,7 @@ fn a_target_that_cannot_take_the_sound_reads_nothing() {
         let request = import_into(scene.workspace.at("nowhere.wav"), target);
         let error = scene.app.execute(&request).map(|view| view.sequence);
         let error = error.expect_err("refused");
-        assert!(matches!(error, Error::Command(_)), "{target:?}: {error}");
+        assert!(matches!(error, Error::Command(_)), "{request:?}: {error}");
         assert_eq!(scene.app.view(), before);
     };
     let pad = |track: usize, pad: usize| ImportTarget::Pad {
@@ -266,6 +292,7 @@ fn a_target_that_cannot_take_the_sound_reads_nothing() {
         sampler(5),
         sampler(9),
         new_track(3),
+        sliced(3),
         pad(1, 1),
         pad(2, 1),
         pad(3, 0),
@@ -290,6 +317,7 @@ fn a_target_that_cannot_take_the_sound_reads_nothing() {
         );
     }
     refuse(&mut scene, NEW_TRACK);
+    refuse(&mut scene, sliced(1));
 }
 
 /// 行き先と、それをなくす編集と、やめる理由。
@@ -320,17 +348,19 @@ fn a_target_that_goes_away_meanwhile_ends_the_import() {
     let note = |app: &mut App| {
         run(app, &dispatch(pad_add(2, 40)));
     };
-    let cases: [Case; 6] = [
+    let cases: [Case; 8] = [
         (PAD, &pad, Stopped::PadLost),
         (NEW_PAD, &note, Stopped::PadTaken),
         (NEW_PAD, &track, Stopped::TrackLost),
         (SAMPLER, &track, Stopped::TrackLost),
         (last_row, &row, Stopped::SceneLost),
         (NEW_TRACK, &fill, Stopped::TracksFull),
+        (sliced(3), &row, Stopped::SceneLost),
+        (sliced(2), &fill, Stopped::TracksFull),
     ];
     for (target, edit, reason) in cases {
         for (prepared, undone) in [(false, false), (true, false), (true, true)] {
-            let mut scene = scene(target);
+            let mut scene = scene(&target);
             run(
                 &mut scene.app,
                 &dispatch(Command::SceneAdd { name: "S".into() }),
@@ -369,8 +399,8 @@ fn an_import_follows_its_scene() {
         track: 1.into(),
         scene: 2.into(),
     };
-    for target in [slot, NEW_TRACK] {
-        let mut own = scene(target);
+    for target in [slot.clone(), NEW_TRACK, sliced(2)] {
+        let mut own = scene(&target);
         let (_, work) = own.begin();
         let id = own.project().scenes[1].id;
         let up = Command::SceneMove {
@@ -388,7 +418,7 @@ fn an_import_follows_its_scene() {
         let clip = view.project.tracks[into].clips[0].as_ref();
         assert_eq!(clip.expect("in the moved row").name, "snare.wav");
 
-        let mut own = scene(target);
+        let mut own = scene(&target);
         let (_, work) = own.begin();
         let gone = Command::SceneRemove { scene: 2.into() };
         run(&mut own.app, &dispatch(gone));
@@ -403,6 +433,33 @@ fn an_import_follows_its_scene() {
     }
 }
 
+/// 切り分けるのは、写し終えたときのテンポで。写しているあいだにほかのトラックを足しても、いちばん後ろに入る。
+#[test]
+fn a_sound_is_sliced_at_the_tempo_of_the_end() {
+    for prepared in [false, true] {
+        let mut own = scene(&sliced(2));
+        run(&mut own.app, &dispatch(Command::TempoSet { bpm: 60.0 }));
+        let (_, work) = own.begin();
+        let mut work = Some(work);
+        let mut prepare = || work.take().expect("once").run();
+        let ready = prepared.then(&mut prepare);
+        run(&mut own.app, &dispatch(Command::TempoSet { bpm: 200.0 }));
+        let name = || "T".to_owned();
+        run(&mut own.app, &dispatch(Command::TrackAdd { name: name() }));
+        let before = own.project();
+        let finished = ready.unwrap_or_else(prepare);
+        let view = own.app.execute(finished).expect("landed");
+        landed(&sliced(2), &before, &view.project);
+        let track = view.project.tracks.last().expect("a track");
+        let clip = track.clips[1].as_ref().expect("a clip");
+        let ClipContent::Notes(notes) = &clip.content else {
+            panic!("notes");
+        };
+        let beats = 25.0 / 48_000.0 * 200.0 / 60.0;
+        assert!((notes[1].start - beats).abs() < 1e-6, "{notes:?}");
+    }
+}
+
 /// 写しているあいだにトラックを動かし、複製しても (#369)、頼んだトラックに入る。写しには入らない。
 #[test]
 fn an_import_follows_its_track() {
@@ -410,7 +467,7 @@ fn an_import_follows_its_track() {
         track: 1.into(),
         scene: 2.into(),
     };
-    let mut own = scene(slot);
+    let mut own = scene(&slot);
     let host = own.project().tracks[0].id;
     let (_, work) = own.begin();
     let last = own.project().tracks.len() + 1;
@@ -477,7 +534,7 @@ fn what_was_chosen_for_the_sampler_meanwhile_wins() {
     ];
     for (at, (edit, lands)) in edits.into_iter().enumerate() {
         for prepared in [false, true] {
-            let mut scene = scene(SAMPLER);
+            let mut scene = scene(&SAMPLER);
             let files = scene.workspace.wavs(FOLDER);
             let (_, work) = scene.begin();
             let mut work = Some(work);
@@ -488,7 +545,11 @@ fn what_was_chosen_for_the_sampler_meanwhile_wins() {
             let finished = scene.app.execute(ready.unwrap_or_else(prepare));
             let after = scene.app.view();
             if lands {
-                landed(SAMPLER, &before.project, &finished.expect("landed").project);
+                landed(
+                    &SAMPLER,
+                    &before.project,
+                    &finished.expect("landed").project,
+                );
             } else {
                 assert_eq!(why(finished), Stopped::SamplerChanged, "{at}");
                 assert_eq!(after.project, before.project, "{at}");
@@ -536,7 +597,7 @@ fn what_was_chosen_for_the_pad_meanwhile_wins() {
         (PAD, (&before_it, true)),
     ];
     for (at, (target, (edit, lands))) in edits.into_iter().enumerate() {
-        let mut scene = scene(target);
+        let mut scene = scene(&target);
         let own = scene.project().tracks[2].pads[0].id;
         let (_, work) = scene.begin();
         edit(&mut scene.app);
@@ -560,7 +621,7 @@ fn what_was_chosen_for_the_pad_meanwhile_wins() {
 #[test]
 fn a_target_is_found_after_the_numbers_changed() {
     for target in [SAMPLER, NEW_TRACK] {
-        let mut scene = scene(target);
+        let mut scene = scene(&target);
         let host = scene.project().tracks[1].id;
         let row = scene.project().scenes[1].id;
         let (_, work) = scene.begin();
@@ -601,7 +662,7 @@ fn a_target_is_found_after_the_numbers_changed() {
 fn a_target_without_enough_ids_leaves_no_file() {
     for (target, needed) in [(SAMPLER, 1), (NEW_TRACK, 3), (PAD, 1), (NEW_PAD, 2)] {
         for (room, lands) in [(needed, true), (needed - 1, false)] {
-            let mut scene = scene(target);
+            let mut scene = scene(&target);
             run(&mut scene.app, &save(None));
             let song = scene.workspace.at("songs/one.aoto");
             let text = std::fs::read_to_string(&song).expect("read");
@@ -623,7 +684,7 @@ fn a_target_without_enough_ids_leaves_no_file() {
 /// 準備の前でも、済んでからでも、やめれば、作業フォルダは 1 バイトも変わらない。
 #[test]
 fn a_cancelled_import_leaves_nothing_at_its_target() {
-    for target in TARGETS {
+    for target in &targets() {
         for prepared in [false, true] {
             let mut scene = scene(target);
             let (files, before) = (tree(&scene.workspace.dir), scene.app.view());
@@ -646,7 +707,7 @@ fn a_cancelled_import_leaves_nothing_at_its_target() {
 /// 入らなかった音声ファイルも残らない。
 #[test]
 fn a_failing_disk_leaves_all_of_it_or_nothing() {
-    for target in TARGETS {
+    for target in &targets() {
         let (mut at, mut refused) = (0, 0);
         loop {
             let workspace = Workspace::new("targets");
@@ -660,7 +721,7 @@ fn a_failing_disk_leaves_all_of_it_or_nothing() {
             furnish(&mut app);
             let before = app.view();
             files.left.store(at, Ordering::SeqCst);
-            let done = app.execute(&import_into(workspace.at("snare.wav"), target));
+            let done = app.execute(&import_into(workspace.at("snare.wav"), target.clone()));
             let untouched = files.left.swap(usize::MAX, Ordering::SeqCst) < usize::MAX / 2;
             let (after, stored) = (app.view(), workspace.wavs(FOLDER));
             let label = format!("{target:?} の {at} 番めの操作");
@@ -673,7 +734,10 @@ fn a_failing_disk_leaves_all_of_it_or_nothing() {
                 assert_eq!(after.revision, before.revision, "{label}");
                 assert_eq!(stored, 1, "{label}");
                 // 同じ依頼が、そのまま通る。
-                let again = run(&mut app, &import_into(workspace.at("snare.wav"), target));
+                let again = run(
+                    &mut app,
+                    &import_into(workspace.at("snare.wav"), target.clone()),
+                );
                 landed(target, &before.project, &again.project);
             }
             if untouched {

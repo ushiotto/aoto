@@ -46,6 +46,6 @@ export const PAD_SHOTS: Shot[] = [
       sound: { name: "Amen", presses: [] },
       shows: null,
     },
-    seen: { ".pad-cell": 16, "[data-operation=sound_import]": 3 },
+    seen: { ".pad-cell": 16, "[data-operation=sound_import]": 4 },
   },
 ];

@@ -17,6 +17,16 @@ test.each<[FailureKind, string]>([
   expect(why(kind, `${PATH}: in English`)).toEqual({ text, full: `${text}: ${PATH}: in English`, lost: true });
 });
 
+test.each<[FailureKind, RegExp]>([
+  ["nothing_to_slice", /打音が 1 つだけか.*ドラムのパッド/u],
+  ["too_many_slices", /64 枚.*新しいトラックに置き/u],
+])("%s says where else to put the sound, which can still be used", (kind, words) => {
+  const { text, full, lost } = why(kind, "in English");
+  expect(text).toMatch(words);
+  expect(full).toBe(`${text}: in English`);
+  expect(lost).toBe(false);
+});
+
 test("a disk that does not answer, and a missing permission, can be tried again", () => {
   expect(why("not_answering", "no")).toMatchObject({ text: "ディスクが答えないので、音を読めません", lost: false });
   for (const code of [1, 13]) {

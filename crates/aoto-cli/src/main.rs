@@ -449,6 +449,34 @@ enum FileAction {
         #[arg(long, value_name = "SEEN")]
         seen: Option<SoundSeen>,
     },
+    /// 音声ファイルを取り込み、切れ目で分けて、ドラムのパッドと、もとと同じに鳴らすノートにする。パッドになる音が、1 度で揃う
+    ///
+    /// いちばん後ろにドラムのトラックを足し、SCENE にクリップを置く。asset-import --new-track のあとの clip-slice と同じ結果で、オーディオトラックは
+    /// 作らない (だから、二重に鳴らない)。Undo 1 回で全部戻る。同じ中身の音がもうプロジェクトにあれば、それを使う。
+    ///
+    /// 切れ目は、何も付けなければ打音の頭。取り込みながら見つけるので、アプリが動いていなくても切れる。--at を選ぶための切れ目を先に見るなら、
+    /// asset-import --new-track と clip-slice --dry-run。
+    ///
+    /// ノートは、取り込み終えたときのプロジェクトのテンポで置く (show の "tempo")。伸び縮みはさせない: 違うテンポで録ったループも、もとの速さのまま
+    /// 鳴り、拍には合わない。もとのテンポが分かっていれば、先に tempo-set する。
+    ///
+    /// 結果は JSON の "imported" (足したトラックと、スライスの数の `slices`)。断るもの: 打音が 1 つだけの音 (1 枚のパッドにするなら
+    /// asset-import --drums)、64 枚を超える切り方。どの場合も、何も取り込まない
+    SoundSlice {
+        /// 取り込む .wav
+        path: PathBuf,
+        /// クリップを置くシーン (番号か id:<n>)
+        scene: SceneRef,
+        /// 音の頭から、この拍ごとに切る (1/64 以上。例: 0.5)
+        #[arg(long, value_name = "BEATS", conflicts_with = "at")]
+        grid: Option<f64>,
+        /// 音声ファイルのこのフレームで切る (いくつでも書ける)
+        #[arg(long, value_name = "FRAME")]
+        at: Vec<u64>,
+        /// PATH が sound-search で見つけた音のときの、そのしるし ("seen")。なくなっていたり、もう別のものになっていれば、断る
+        #[arg(long, value_name = "SEEN")]
+        seen: Option<SoundSeen>,
+    },
     /// なくなった・書き換えられた音声ファイルを、PATH のファイルから戻す。中身が同じファイルだけを受け付ける
     AssetLocate {
         /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
@@ -1226,6 +1254,17 @@ impl TakeAction {
     }
 }
 
+/// `--grid` と `--at` の言う切り方。どちらもなければ、打音の頭。
+fn slice_by(grid: Option<f64>, at: &[u64]) -> SliceBy {
+    match grid {
+        Some(beats) => SliceBy::Grid { beats },
+        None if at.is_empty() => SliceBy::Hits,
+        None => SliceBy::At {
+            frames: at.to_vec(),
+        },
+    }
+}
+
 impl FileAction {
     /// 前提の付けようがない: 読むだけか、文書によらない。
     fn reads(&self) -> bool {
@@ -1264,6 +1303,21 @@ impl FileAction {
                     }
                     _ => None,
                 },
+                seen: seen.clone(),
+                expected,
+            },
+            Self::SoundSlice {
+                path,
+                scene,
+                grid,
+                at,
+                seen,
+            } => Request::AssetImport {
+                path: path.clone(),
+                into: Some(ImportTarget::Sliced {
+                    scene: *scene,
+                    by: slice_by(*grid, at),
+                }),
                 seen: seen.clone(),
                 expected,
             },
@@ -1515,11 +1569,7 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             order: SliceOrder {
                 track: *track,
                 scene: *scene,
-                by: match grid {
-                    Some(beats) => SliceBy::Grid { beats: *beats },
-                    None if at.is_empty() => SliceBy::Hits,
-                    None => SliceBy::At { frames: at.clone() },
-                },
+                by: slice_by(*grid, at),
                 dry_run: *dry_run,
             },
             expected,
@@ -2108,6 +2158,8 @@ fn failure_report(error: &CliError) -> (String, u8) {
             | aoto_ipc::Failure::Replaced { .. }
             | aoto_ipc::Failure::NotAnswering { .. }
             | aoto_ipc::Failure::SoundGone { .. }
+            | aoto_ipc::Failure::NothingToSlice { .. }
+            | aoto_ipc::Failure::TooManySlices { .. }
             | aoto_ipc::Failure::SoundChanged { .. }
             | aoto_ipc::Failure::SoundNotDownloaded { .. }
             | aoto_ipc::Failure::NotArmed { .. }
@@ -2618,6 +2670,7 @@ mod tests {
             let name = match &entry["request"]["command"]["type"] {
                 serde_json::Value::String(kind) => kind.replace('_', "-"),
                 _ if entry["request"]["op"] == "export" => "render".to_owned(),
+                _ if entry["request"]["into"]["type"] == "sliced" => "sound-slice".to_owned(),
                 _ => entry["request"]["op"]
                     .as_str()
                     .expect("op")
@@ -3128,6 +3181,61 @@ mod tests {
             help.contains("トラックの音源はサンプラーに替わり"),
             "{help}"
         );
+    }
+
+    /// `sound-slice` は、アプリが動いていなくても、打音の頭を見つけて切る。Undo 1 回で戻る。
+    #[test]
+    fn a_sound_is_sliced_without_the_running_app() {
+        let dir = temp("sound-slice");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = std::fs::File::create(dir.join("Break.wav")).expect("create");
+        let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
+        let hits = |at: usize| if at / 12_000 % 2 == 1 { 0.5 } else { 0.0 };
+        let samples: Vec<f32> = (0..48_000).map(hits).collect();
+        writer.write(&samples).expect("write");
+        writer.finish().expect("finish");
+        let run = |args: &[&str]| {
+            let line = Cli {
+                project: dir.join("song.aoto"),
+                live: false,
+                expected_revision: None,
+                expected_document: None,
+                gesture: None,
+                action: parse(args),
+            };
+            let output = run(&line).map_err(|error| error.to_string())?;
+            serde_json::from_str::<serde_json::Value>(&output).map_err(|error| error.to_string())
+        };
+        let before = run(&["scene-add", "A"]).expect("scene");
+        let sound = dir.join("Break.wav").to_string_lossy().into_owned();
+        // 鳴り始めと、12,000・24,000・36,000 フレームの段差。
+        for (args, slices) in [
+            (&["sound-slice", &*sound, "1"][..], 4),
+            (&["sound-slice", &*sound, "1", "--grid", "1"], 2),
+            (&["sound-slice", &*sound, "1", "--at", "9", "--at", "99"], 3),
+        ] {
+            let made = run(args).expect("a kit");
+            let track = &made["tracks"][0];
+            assert_eq!(track["name"], "Break (sliced)");
+            assert_eq!(track["pads"].as_array().map(Vec::len), Some(slices));
+            assert_eq!(made["imported"]["slices"], slices, "{made}");
+            assert_eq!(made["imported"]["track"], track["id"]);
+            let undone = run(&["undo"]).expect("undo");
+            assert_eq!(undone["tracks"], before["tracks"]);
+            assert_eq!(undone["assets"], before["assets"]);
+        }
+        let both = [
+            "aoto",
+            "sound-slice",
+            &sound,
+            "1",
+            "--grid",
+            "1",
+            "--at",
+            "9",
+        ];
+        assert!(Cli::try_parse_from(both).is_err());
     }
 
     /// 書き出しは、選んだサンプルを読んで鳴らす。起動中のアプリのものも、答えにあるフォルダから。読めなければ、無音で書き出し、

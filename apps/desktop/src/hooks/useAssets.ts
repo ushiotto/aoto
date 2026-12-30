@@ -15,8 +15,8 @@ type Ready = { current: View } | { why: string };
 /** 送ったあと: 通ったあとの表示か、通らなかった理由 (アプリの答えがあれば、それも)。 */
 type Performed = { view: View } | { why: string; delivery?: Delivery };
 
-/** 見つけた音の取り込みの結果: 入ったスロット (スロットでなければ null) か、通らなかった理由。 */
-type Placed = { at: Slot | null } | { why: FoundWhy };
+/** 見つけた音の取り込みの結果: 入ったスロット (スロットでなければ null) と、切り分けたスライスの数か、通らなかった理由。 */
+type Placed = { at: Slot | null; slices?: number } | { why: FoundWhy };
 
 /**
  * 音声ファイルの操作。どれも依頼 1 つで、アプリの仕事になる (進み具合とやめるボタンは、下の帯と一覧に出る)。
@@ -114,7 +114,10 @@ export function useAssets({ read, send, open, failed }: Wiring): AssetActions {
         return "why" in ready ? ready : deliver(seen, ready.current, aim, sound.path);
       };
       const result = await run().catch((error: unknown): Performed => ({ why: String(error) }));
-      if ("view" in result) return { at: slotOf(result.view.imported) };
+      if ("view" in result) {
+        const { imported } = result.view;
+        return { at: slotOf(imported), ...(imported?.slices !== undefined && { slices: imported.slices }) };
+      }
       const { why, delivery } = result;
       return { why: delivery ? foundWhy(delivery, sound.path) : { text: why, full: why, lost: false } };
     },

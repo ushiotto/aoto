@@ -16,6 +16,7 @@ mod outline;
 mod peaks;
 mod shelf;
 
+pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
 pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
 
