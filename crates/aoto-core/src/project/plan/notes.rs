@@ -3,12 +3,11 @@
 use crate::command::family::{Notes, SeveralNotes};
 use crate::command::CommandError;
 use crate::history::Change;
-use crate::ids::IdAllocator;
+use crate::ids::{ClipRef, IdAllocator, NoteRef, TrackRef};
 use crate::notes::{louder, shifted, Quantize};
-use crate::project::{
-    check_length, check_note_count, check_pitch, check_start, check_velocity, note_index, Clip,
-    ClipContent, Note, Project,
-};
+use crate::project::checks::{check_length, check_pitch, check_start};
+use crate::project::find::position_of;
+use crate::project::{check_note_count, check_velocity, Clip, ClipContent, Note, Project};
 use crate::song::ClipAt;
 use std::sync::Arc;
 
@@ -182,4 +181,30 @@ impl Project {
             }
         }
     }
+
+    /// ノート 1 つの値を `set` で書き換える変更。`check` は、ノートが見つかったあとに値を確かめる。
+    fn renote(
+        &self,
+        (track, scene, note): (TrackRef, ClipRef, NoteRef),
+        check: impl FnOnce(&Clip) -> Result<(), CommandError>,
+        set: impl FnOnce(&mut Note),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, at, clip, notes) = self.notes_position(track, scene)?;
+        let index = note_index(notes, note)?;
+        let before = notes.get(index).ok_or(CommandError::NoSuchNote(note))?;
+        check(clip)?;
+        let mut after = before.clone();
+        set(&mut after);
+        Ok(vec![Change::Note {
+            track: track_index + 1,
+            at,
+            note: index + 1,
+            before: before.clone(),
+            after,
+        }])
+    }
+}
+
+fn note_index(notes: &[Note], note: NoteRef) -> Result<usize, CommandError> {
+    position_of(notes, note).ok_or(CommandError::NoSuchNote(note))
 }

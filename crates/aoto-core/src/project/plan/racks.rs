@@ -2,11 +2,12 @@
 
 use crate::command::family::Racks;
 use crate::command::CommandError;
+use crate::devices::{check_place, Device};
 use crate::history::Change;
-use crate::ids::{DeviceId, IdAllocator};
-use crate::project::Project;
+use crate::ids::{DeviceId, HostRef, IdAllocator, RackChainRef, RackRef};
+use crate::project::{Chain, Project};
 use crate::racks;
-use crate::racks::RackChain;
+use crate::racks::{Rack, RackChain};
 
 impl Project {
     pub(super) fn plan_racks(
@@ -93,5 +94,68 @@ impl Project {
                 muted,
             } => self.remix(*track, *rack, *chain, |own| own.muted = *muted),
         }
+    }
+
+    /// ラックのチェーン 1 本の、名前・音量・ミュートを `edit` で書き換える変更。
+    fn remix(
+        &self,
+        track: HostRef,
+        rack: RackRef,
+        chain: RackChainRef,
+        edit: impl FnOnce(&mut RackChain),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (_, _, at) = self.rack_chain_position(track, rack, chain)?;
+        self.rechain(track, rack, |own| {
+            own.chains.get_mut(at).map(edit);
+            Ok(())
+        })
+    }
+
+    /// `chain` のラック `index` (0 始まり) を、いちばん前のデバイスが `position` (1 始まり) に来るように、中の並びのまま動かす変更。
+    fn move_rack(
+        &self,
+        chain: &Chain<'_>,
+        index: usize,
+        position: usize,
+    ) -> Result<Vec<Change>, CommandError> {
+        let inside: Vec<DeviceId> = chain
+            .racks
+            .get(index)
+            .into_iter()
+            .flat_map(Rack::devices)
+            .collect();
+        let own = |device: &Device| inside.contains(&device.id);
+        let (block, others): (Vec<Device>, Vec<Device>) =
+            chain.devices.iter().partition(|one| own(one));
+        let from = chain.devices.iter().position(own);
+        let (Some(from), Some(lead)) = (from.map(|at| at + 1), block.first()) else {
+            return Ok(Vec::new());
+        };
+        check_place(chain.plays, &others, lead.kind(), position)?;
+        racks::check_rack_outside(&others, chain.racks, position)?;
+        let last = block.len() - 1;
+        // うしろへは、いつも先頭のものを、入る範囲の末尾へ。前へは、順に 1 つずつ。どちらも、中の並びは変わらない。
+        let steps = (0..block.len()).map(|step| {
+            if position > from {
+                (from, position + last)
+            } else {
+                (from + step, position + step)
+            }
+        });
+        let mut changes: Vec<Change> = steps
+            .map(|(from, to)| Change::DeviceMoved {
+                track: chain.place,
+                from,
+                to,
+            })
+            .collect();
+        let ahead = position - 1;
+        let order: Vec<DeviceId> = (others.iter().take(ahead))
+            .chain(&block)
+            .chain(others.iter().skip(ahead))
+            .map(|own| own.id)
+            .collect();
+        changes.extend(self.rerack(chain, racks::in_order(chain.racks, &order)));
+        Ok(changes)
     }
 }

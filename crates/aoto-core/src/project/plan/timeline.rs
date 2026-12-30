@@ -5,7 +5,7 @@ use crate::command::CommandError;
 use crate::history::Change;
 use crate::project::Project;
 use crate::time::TimeSignature;
-use crate::transport::{check_count_in, check_metronome_level};
+use crate::transport::{check_count_in, check_metronome_level, TransportSettings};
 
 impl Project {
     pub(super) fn plan_timeline(&self, command: Timeline<'_>) -> Result<Vec<Change>, CommandError> {
@@ -50,5 +50,15 @@ impl Project {
                 Ok(self.retransport(|transport| transport.metronome.count_in_bars = *bars))
             }
         }
+    }
+
+    /// トランスポートの設定を `edit` で書き換える変更。
+    fn retransport(&self, edit: impl FnOnce(&mut TransportSettings)) -> Vec<Change> {
+        let mut after = self.transport;
+        edit(&mut after);
+        vec![Change::Transport {
+            before: self.transport,
+            after,
+        }]
     }
 }

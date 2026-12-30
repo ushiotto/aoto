@@ -3,9 +3,10 @@
 use crate::command::family::Lfos;
 use crate::command::CommandError;
 use crate::history::Change;
-use crate::ids::{IdAllocator, LfoId};
+use crate::ids::{IdAllocator, LfoId, LfoRef, TrackRef};
 use crate::lfo::{Lfo, LfoError, MAX_LFOS_PER_TRACK};
-use crate::project::{lfo_position, Project};
+use crate::project::find::position_of;
+use crate::project::{Project, Track};
 
 impl Project {
     pub(super) fn plan_lfos(
@@ -83,4 +84,30 @@ impl Project {
             }),
         }
     }
+
+    /// トラック `track` の LFO `lfo` を `edit` で書き換える変更。
+    fn retune(
+        &self,
+        track: TrackRef,
+        lfo: LfoRef,
+        edit: impl FnOnce(&mut Lfo) -> Result<(), CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let own = self.track(track)?;
+        let (index, before) = lfo_position(own, track, lfo)?;
+        let mut after = before.clone();
+        edit(&mut after)?;
+        after.check()?;
+        Ok(vec![Change::Lfo {
+            track_id: own.id,
+            lfo: index + 1,
+            before: Some(Box::new(before.clone())),
+            after: Some(Box::new(after)),
+        }])
+    }
+}
+
+fn lfo_position(own: &Track, track: TrackRef, lfo: LfoRef) -> Result<(usize, &Lfo), CommandError> {
+    position_of(&own.lfos, lfo)
+        .and_then(|index| Some((index, own.lfos.get(index)?)))
+        .ok_or(CommandError::NoSuchLfo { track, lfo })
 }

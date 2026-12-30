@@ -3,8 +3,9 @@
 use crate::command::family::{SceneAdds, Scenes};
 use crate::command::CommandError;
 use crate::history::Change;
-use crate::ids::IdAllocator;
-use crate::project::{check_scene_place, Project, Scene};
+use crate::ids::{IdAllocator, SceneRef};
+use crate::mapping::MapTarget;
+use crate::project::{Project, Scene};
 use crate::scene_follow::SceneFollow;
 
 impl Project {
@@ -76,4 +77,112 @@ impl Project {
             Scenes::SceneClearFollow { scene } => self.refollow(*scene, None),
         }
     }
+
+    /// シーンの位置 (0 始まり) と中身。
+    fn scene_position(&self, scene: SceneRef) -> Result<(usize, &Scene), CommandError> {
+        let index = self.scene_index(scene)?;
+        let own = self.scenes.get(index);
+        Ok((index, own.ok_or(CommandError::NoSuchScene(scene))?))
+    }
+
+    /// シーンのフォローアクションを `after` にする変更。
+    fn refollow(
+        &self,
+        scene: SceneRef,
+        after: Option<SceneFollow>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (_, own) = self.scene_position(scene)?;
+        Ok(vec![Change::SceneFollow {
+            scene_id: own.id,
+            before: own.follow,
+            after,
+        }])
+    }
+
+    /// シーンを消す変更: 指していた割り当て、その行のクリップ (と、それへの名指し)、行への名指し、シーンの順。
+    fn scene_removal(&self, scene: SceneRef) -> Result<Vec<Change>, CommandError> {
+        let (index, own) = self.scene_position(scene)?;
+        let mut changes = self.unmapped(|mapped| match mapped {
+            MapTarget::SceneLaunch { scene } | MapTarget::ClipLaunch { scene, .. } => {
+                *scene == own.id
+            }
+            MapTarget::DeviceParam { .. }
+            | MapTarget::TrackMix { .. }
+            | MapTarget::SendLevel { .. }
+            | MapTarget::MasterVolume
+            | MapTarget::Macro { .. }
+            | MapTarget::TrackStop { .. }
+            | MapTarget::PlayStop
+            | MapTarget::TransportStart
+            | MapTarget::TransportStop
+            | MapTarget::TrackArm { .. }
+            | MapTarget::TrackMute { .. }
+            | MapTarget::TrackSolo { .. } => false,
+        });
+        for (track, own) in self.tracks.iter().enumerate() {
+            if own.clips.get(index).is_some_and(Option::is_some) {
+                changes.extend(self.reslot(track, index, None));
+            }
+        }
+        for other in self.scenes.iter().filter(|other| other.id != own.id) {
+            let after = other
+                .follow
+                .map(|follow| follow.renamed(|scene| (scene != own.id).then_some(scene)));
+            if after != other.follow {
+                changes.push(Change::SceneFollow {
+                    scene_id: other.id,
+                    before: other.follow,
+                    after,
+                });
+            }
+        }
+        changes.push(Change::SceneRemoved {
+            scene: index + 1,
+            value: own.clone(),
+        });
+        Ok(changes)
+    }
+
+    /// シーンを、すぐ下に、その行のクリップごと写す変更。
+    fn duplicate_scene(
+        &self,
+        scene: SceneRef,
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (index, own) = self.scene_position(scene)?;
+        let below = index + 2;
+        let copy = ids.allocate()?;
+        let itself = |scene| Some(if scene == own.id { copy } else { scene });
+        let mut changes = vec![Change::SceneAdded {
+            scene: below,
+            value: Scene {
+                id: copy,
+                name: own.name.clone(),
+                follow: own.follow.map(|follow| follow.renamed(itself)),
+            },
+        }];
+        for (track, own) in (1..).zip(&self.tracks) {
+            let Some(clip) = own.clips.get(index).and_then(Option::as_ref) else {
+                continue;
+            };
+            let mut copy = clip.replica(ids)?;
+            copy.launch = clip.launch.renamed(clip.id, copy.id, true);
+            // `reslot` は使えない: いまの並びの `below` には、まだ次のシーンのクリップがいる。
+            changes.push(Change::Slot {
+                track,
+                scene: below,
+                before: None,
+                after: Some(Box::new(copy)),
+            });
+        }
+        Ok(changes)
+    }
+}
+
+/// シーンを置く位置 (1 始まり) が、`last` までか。
+fn check_scene_place(position: usize, last: usize) -> Result<(), CommandError> {
+    if (1..=last).contains(&position) {
+        return Ok(());
+    }
+    Err(CommandError::NoSuchScenePlace { position, last })
 }

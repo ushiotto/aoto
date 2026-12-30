@@ -5,7 +5,8 @@ use crate::command::CommandError;
 use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::placements::Shift;
-use crate::project::{beats_in_the_song, Project};
+use crate::project::Project;
+use crate::time::Beats;
 
 impl Project {
     pub(super) fn plan_several_placements(
@@ -98,4 +99,9 @@ impl Project {
             }
         }
     }
+}
+
+/// 曲の長さと `offset` に書かれた拍を、時計の tick に直す。
+fn beats_in_the_song(beats: f64) -> Result<Beats, CommandError> {
+    Beats::from_f64(beats).map_err(|error| CommandError::InvalidValue(error.to_string()))
 }

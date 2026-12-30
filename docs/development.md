@@ -478,7 +478,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    (選ばないとコンパイルが通らない。プロジェクトを変えるなら編集。この例は編集)。
    上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
    そうすれば、1 始まりの番号でも ID でも指せる。
-3. **変更 (Undo できる形)** — 編集は、プロジェクトを直に書き換えない。`crates/aoto-core/src/project.rs` の `Project::plan` に腕を足し、
+3. **変更 (Undo できる形)** — 編集は、プロジェクトを直に書き換えない。`crates/aoto-core/src/project/plan/` の、その組のファイルに腕を足し (足りないファイルはコンパイラが言う)、
    コマンドを変更 (`crates/aoto-core/src/history.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
    「それ以外」の腕 `_ =>` を書くと clippy が落ちる)。`plan` はプロジェクトを変えない: selector を `clip_position` などで解決し
    (自分で位置を数えない)、値の範囲を検査し、だめなら `CommandError` を返す。新しく作るものの ID は `ids.allocate()` で取る。

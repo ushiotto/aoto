@@ -4,6 +4,8 @@ use crate::command::family::Launching;
 use crate::command::CommandError;
 use crate::follow::FollowAction;
 use crate::history::Change;
+use crate::ids::{ClipRef, TrackRef};
+use crate::launch::{ClipLaunchSettings, LaunchSettings};
 use crate::project::Project;
 
 impl Project {
@@ -52,5 +54,33 @@ impl Project {
                 self.reclip(*track, *scene, |launch| launch.follow = None)
             }
         }
+    }
+
+    /// プロジェクトの起動の設定を `set` で書き換える変更。
+    fn relaunch(&self, set: impl FnOnce(&mut LaunchSettings)) -> Vec<Change> {
+        let mut after = self.launch;
+        set(&mut after);
+        vec![Change::Launch {
+            before: self.launch,
+            after,
+        }]
+    }
+
+    /// クリップの起動の設定を `set` で書き換える変更。
+    fn reclip(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+        set: impl FnOnce(&mut ClipLaunchSettings),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, scene_index, clip) = self.slot_position(track, scene)?;
+        let mut after = clip.launch;
+        set(&mut after);
+        Ok(vec![Change::ClipLaunch {
+            track: track_index + 1,
+            scene: scene_index + 1,
+            before: clip.launch,
+            after,
+        }])
     }
 }

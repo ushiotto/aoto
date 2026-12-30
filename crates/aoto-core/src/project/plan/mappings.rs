@@ -3,8 +3,9 @@
 use crate::command::family::Mappings;
 use crate::command::CommandError;
 use crate::history::Change;
-use crate::ids::IdAllocator;
+use crate::ids::{IdAllocator, MappingRef};
 use crate::mapping::{check_mapping_count, MapRange, Mapping};
+use crate::project::find::position_of;
 use crate::project::Project;
 
 impl Project {
@@ -49,5 +50,29 @@ impl Project {
                 }])
             }
         }
+    }
+
+    /// 割り当てと、その位置 (0 始まり)。
+    fn mapping_position(&self, mapping: MappingRef) -> Result<(usize, &Mapping), CommandError> {
+        position_of(&self.mappings, mapping)
+            .and_then(|index| Some((index, self.mappings.get(index)?)))
+            .ok_or(CommandError::NoSuchMapping(mapping))
+    }
+
+    /// 割り当て 1 つを `set` で書き換える変更。
+    fn remap(
+        &self,
+        mapping: MappingRef,
+        set: impl FnOnce(&mut Mapping),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (index, before) = self.mapping_position(mapping)?;
+        let mut after = before.clone();
+        set(&mut after);
+        self.check_mapping(&after)?;
+        Ok(vec![Change::MappingChanged {
+            mapping: index + 1,
+            before: Box::new(before.clone()),
+            after: Box::new(after),
+        }])
     }
 }

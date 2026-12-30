@@ -3,7 +3,7 @@
 use crate::command::family::{Mixing, TrackSamples};
 use crate::command::CommandError;
 use crate::history::Change;
-use crate::ids::Host;
+use crate::ids::{Host, TrackRef};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamId, ParamValue};
 use crate::project::{Instrument, Project};
@@ -85,5 +85,21 @@ impl Project {
                 }])
             }
         }
+    }
+
+    /// ストリップの切り替え 1 つを `after` にする変更。
+    fn switch(
+        &self,
+        track: TrackRef,
+        switch: Switch,
+        after: bool,
+    ) -> Result<Vec<Change>, CommandError> {
+        let target = self.track(track)?;
+        Ok(vec![Change::StripSwitch {
+            track_id: target.id,
+            switch,
+            before: target.strip.switch(switch),
+            after,
+        }])
     }
 }

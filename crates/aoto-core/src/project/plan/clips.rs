@@ -4,8 +4,9 @@ use crate::assets::Asset;
 use crate::audio_clip::{check_start_frame, natural_beats, AudioClip, FrameSpan};
 use crate::command::family::{ClipContents, ClipPlaces};
 use crate::command::CommandError;
+use crate::envelope::Envelope;
 use crate::history::Change;
-use crate::ids::{ClipRef, IdAllocator};
+use crate::ids::{ClipRef, IdAllocator, SceneRef, TrackRef};
 use crate::launch::ClipLaunchSettings;
 use crate::names::tidy_name;
 use crate::project::{check_clip_length, Clip, ClipContent, Project};
@@ -162,5 +163,67 @@ impl Project {
                 Ok(changes)
             }
         }
+    }
+
+    /// クリップを、空いているスロットへ移す変更。
+    ///
+    /// 同じトラックの中なら、クリップを名指しするフォローアクションはそのまま残す。途中の状態でも「いないクリップを
+    /// 名指ししない」ように、消すときと同じく先に外し、移したあとに戻す。
+    fn move_clip(
+        &self,
+        (track, scene): (TrackRef, ClipRef),
+        (to_track, to_scene): (TrackRef, SceneRef),
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_index, scene_index, clip) = self.slot_position(track, scene)?;
+        let (new_track, new_scene) = self.vacant(clip.content.role(), to_track, to_scene)?;
+        let same_track = track_index == new_track;
+        let mut changes = self.reslot(track_index, scene_index, None);
+        let mut names = Vec::new();
+        for change in &changes {
+            if let Change::ClipLaunch {
+                track,
+                scene,
+                before,
+                after,
+            } = change
+            {
+                names.push(Change::ClipLaunch {
+                    track: *track,
+                    scene: *scene,
+                    before: *after,
+                    after: *before,
+                });
+            }
+        }
+        let moved = Clip {
+            launch: clip.launch.renamed(clip.id, clip.id, same_track),
+            envelopes: self.fitting(clip, new_track),
+            ..clip.clone()
+        };
+        changes.extend(self.reslot(new_track, new_scene, Some(moved)));
+        if same_track {
+            changes.extend(names);
+        }
+        Ok(changes)
+    }
+
+    /// `clip` の写しを、空いているスロット (0 始まりの `to_track` と `to_scene`) に置く変更。
+    fn replicate(
+        &self,
+        clip: &Clip,
+        same_track: bool,
+        (to_track, to_scene): (usize, usize),
+        ids: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let mut copy = clip.replica(ids)?;
+        copy.launch = clip.launch.renamed(clip.id, copy.id, same_track);
+        copy.envelopes = self.fitting(clip, to_track);
+        Ok(self.reslot(to_track, to_scene, Some(copy)))
+    }
+
+    /// `clip` のエンベロープのうち、トラック `to` (0 始まり) に先のあるもの。
+    fn fitting(&self, clip: &Clip, to: usize) -> Vec<Envelope> {
+        let to = self.tracks.get(to);
+        to.map_or_else(Vec::new, |to| to.fitting(clip))
     }
 }

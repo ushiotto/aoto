@@ -7,6 +7,7 @@
 )]
 
 mod assets;
+mod chains;
 mod clips;
 mod devices;
 mod envelopes;
@@ -19,6 +20,7 @@ mod notes;
 mod pads;
 mod racks;
 mod scenes;
+mod slots;
 mod song;
 mod timeline;
 mod tracks;

@@ -2,11 +2,14 @@
 
 use crate::command::family::Devices;
 use crate::command::CommandError;
-use crate::devices::{check_place, check_room, places, ChainError, Device, MAX_HISTORY_DEVICES};
+use crate::devices::{
+    check_place, check_room, places, ChainError, Device, DeviceKind, MAX_HISTORY_DEVICES,
+};
 use crate::history::Change;
-use crate::ids::{ChainPlace, IdAllocator, ParamHome};
-use crate::project::Project;
-use crate::racks::{self, check_outside, RackError};
+use crate::ids::{ChainPlace, DeviceRef, HostRef, IdAllocator, ParamHome};
+use crate::project::{Chain, Project};
+use crate::racks;
+use crate::racks::{check_outside, RackError};
 
 impl Project {
     pub(super) fn plan_devices(
@@ -139,5 +142,18 @@ impl Project {
                 }])
             }
         }
+    }
+
+    /// エフェクトのデバイス (音源ではないもの) の位置。音源を指していたら断る。
+    fn effect_position(
+        &self,
+        host: HostRef,
+        device: DeviceRef,
+    ) -> Result<(Chain<'_>, usize, &Device), CommandError> {
+        let found = self.device_position(host, device)?;
+        if found.2.kind() == DeviceKind::Instrument {
+            return Err(ChainError::InstrumentIsFixed.into());
+        }
+        Ok(found)
     }
 }

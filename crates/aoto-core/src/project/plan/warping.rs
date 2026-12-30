@@ -1,8 +1,11 @@
 //! クリップの伸び縮み (ワープ)の編集。
 
+use crate::assets::AssetSource;
+use crate::audio_clip::AudioClip;
 use crate::command::family::Warping;
 use crate::command::CommandError;
 use crate::history::Change;
+use crate::ids::{ClipRef, TrackRef};
 use crate::project::{check_tempo, Project};
 use crate::time::Bpm;
 use crate::warp::{existing, Warp, WarpMarker};
@@ -70,5 +73,18 @@ impl Project {
                 Ok(existing(audio.warp.as_ref())?.removing(*marker, source)?)
             }),
         }
+    }
+
+    /// オーディオのクリップのワープを、`edit` の答えに替える変更。
+    fn rewarp(
+        &self,
+        track: TrackRef,
+        scene: ClipRef,
+        edit: impl FnOnce(&AudioClip, &AssetSource) -> Result<Warp, CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        self.resound(track, scene, |audio, source| {
+            audio.warp = Some(edit(audio, source)?);
+            Ok(())
+        })
     }
 }
