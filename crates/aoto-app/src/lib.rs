@@ -828,7 +828,7 @@ enum Begun {
     /// 進める先に渡した。
     Started(JobId),
     /// 長いことをせずに済んだか、進める先がないので、続けて終わらせた。
-    Done(AssetWork),
+    Done(Box<AssetWork>),
 }
 
 /// [`App::new`] で作ったアプリが、編集を書き留めない理由。
@@ -1538,7 +1538,8 @@ impl App {
         }
         self.jobs.named(id);
         let finished = work.run();
-        self.commit(running, finished).map(Begun::Done)
+        self.commit(running, finished)
+            .map(|work| Begun::Done(Box::new(work)))
     }
 
     /// 音声ファイルの取り込みを始める。参照を足せないと分かっているときは、写さない。
@@ -1684,7 +1685,7 @@ impl App {
         };
         let Some(scanner) = &mut self.scans.scanner else {
             self.jobs.named(id);
-            return Ok(Begun::Done(looked(scan.run().outcome?)));
+            return Ok(Begun::Done(Box::new(looked(scan.run().outcome?))));
         };
         scanner.start(scan).map_err(Error::NoWorker)?;
         self.jobs.named(id);
@@ -1849,11 +1850,11 @@ impl App {
                 self.begin(request, Commit::Verify, plan)
             }
             // 読むものがない。
-            Ok(_) => Ok(Begun::Done(self.verified(&BTreeMap::new()))),
+            Ok(_) => Ok(Begun::Done(Box::new(self.verified(&BTreeMap::new())))),
             Err(error) => {
                 let state = without_folder(&error);
                 let checked = contents.into_iter().map(|content| (content, state));
-                Ok(Begun::Done(self.verified(&checked.collect())))
+                Ok(Begun::Done(Box::new(self.verified(&checked.collect()))))
             }
         }
     }
@@ -1926,10 +1927,10 @@ impl App {
             }
         }
         let left_behind = self.write(path, acknowledged, None)?;
-        Ok(Begun::Done(AssetWork {
+        Ok(Begun::Done(Box::new(AssetWork {
             left_behind,
             ..AssetWork::default()
-        }))
+        })))
     }
 
     /// 準備の終わった仕事 `running` を確定する。短い: 音声の中身は、読みも書きもしない。
@@ -2580,10 +2581,10 @@ impl App {
             return self.begin(request, commit, plan);
         }
         let left_behind = self.replace_with(journal, recovered, matches, None)?;
-        Ok(Begun::Done(AssetWork {
+        Ok(Begun::Done(Box::new(AssetWork {
             left_behind,
             ..AssetWork::default()
-        }))
+        })))
     }
 
     /// 取り戻した作業を、いまの文書にする。`ready` は、新しい文書のフォルダに写し終えた音声ファイル。
@@ -2763,7 +2764,7 @@ impl App {
         }
         let heard = self.before_request(request);
         let mut audio = None;
-        let mut begun = Begun::Done(AssetWork::default());
+        let mut begun = Begun::Done(Box::default());
         let mut ask = |sound: &mut dyn Sound, ask, document: &Document| {
             sound
                 .audio(ask, document)
@@ -2901,10 +2902,10 @@ impl App {
             Request::ClipSlice { order, expected } => {
                 self.document.expect(*expected)?;
                 let report = self.slice(order)?;
-                begun = Begun::Done(AssetWork {
+                begun = Begun::Done(Box::new(AssetWork {
                     sliced: Some(Box::new(report)),
                     ..AssetWork::default()
-                });
+                }));
             }
             Request::AssetLocate {
                 asset,

@@ -183,6 +183,10 @@ proptest! {
     }
 }
 
+fn as_note(number: usize) -> u8 {
+    u8::try_from(number).expect("a note")
+}
+
 /// 画面が落とす前に見せる行き先と、同じ表 (`apps/desktop/src/logic/spread.test.ts` も読む)。
 #[test]
 fn files_land_where_the_table_shared_with_the_window_says() {
@@ -205,8 +209,8 @@ fn files_land_where_the_table_shared_with_the_window_says() {
                 (studio, slots(from), held)
             } else {
                 let held = numbers(&case["taken"]);
-                let notes: Vec<u8> = held.iter().map(|it| *it as u8).collect();
-                (studio(&[], &notes), pads(from as u8), held)
+                let notes: Vec<u8> = held.iter().map(|it| as_note(*it)).collect();
+                (studio(&[], &notes), pads(as_note(from)), held)
             };
             let files = vec![workspace.at("hat.wav"); number(&case["files"])];
             let request = import_several(files, Some(into));
@@ -354,6 +358,8 @@ fn scene(into: Spread) -> Scene {
     scene
 }
 
+type Edit = Box<dyn Fn(&App) -> Command>;
+
 /// 写しているあいだに、どれか 1 つでも入れられなくなったら、何も入れない。
 #[test]
 fn a_landing_that_is_taken_meanwhile_ends_the_whole_import() {
@@ -367,7 +373,6 @@ fn a_landing_that_is_taken_meanwhile_ends_the_whole_import() {
         param: ParamId::Instrument,
         value: ParamValue::Instrument(aoto_core::Instrument::Kick),
     };
-    type Edit = Box<dyn Fn(&App) -> Command>;
     let cases: [(Spread, Edit, Stopped); 6] = [
         (slots(1), Box::new(|_| clip_set(1)), Stopped::SlotLost),
         // 2 番めは埋まっているので、2 つめの行き先は 3 番め。

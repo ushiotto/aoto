@@ -2580,6 +2580,7 @@ impl Workspace {
             | Request::AssetRestore { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::AssetsImport { .. }
             | Request::MidiImport { .. }
             | Request::Dispatch { .. }
             | Request::Batch { .. }

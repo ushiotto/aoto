@@ -122,9 +122,9 @@ test("a MIDI file is refused on a clip, on an audio track, beside the slots and 
   carryFiles([PATH], null)();
   await settled();
   await drop("Lead シーン1", [PATH, "/tmp/b.mid"]);
-  expect(said()).toContain("1 度に取り込めるのは、ファイル 1 つです");
+  expect(said()).toContain("MIDI ファイルは、1 つずつ落とします");
   expect(closed()).toBe(true);
-  expect([...sent("midi_read"), ...sent("asset_import")]).toEqual([]);
+  expect([...sent("midi_read"), ...sent("asset_import"), ...sent("assets_import")]).toEqual([]);
   carryTo("Lead シーン1", [PATH]);
   expect(marks("Lead シーン1")).toEqual(["landing"]);
 });
