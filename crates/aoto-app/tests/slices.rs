@@ -13,7 +13,7 @@ use aoto_core::{
 };
 use aoto_ipc::{
     Expected, ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat,
-    ImportTarget, Request, RequestClass, SliceBy, SliceOrder, SliceReport, View,
+    FailureKind, ImportTarget, Request, RequestClass, SliceBy, SliceOrder, SliceReport, View,
 };
 use proptest::prelude::*;
 
@@ -805,6 +805,214 @@ fn what_cannot_be_sliced_is_refused_and_changes_nothing() {
     };
     let error = desk.app.execute(&on_notes).err();
     assert!(matches!(error, Some(Error::Slice(SliceError::NoSound))));
+}
+
+/// `dir` の `name` を、取り込みながら切る依頼。
+fn slice_file(desk: &Desk, name: &str, by: SliceBy) -> Request {
+    Request::AssetImport {
+        path: desk.dir.join(name),
+        into: Some(ImportTarget::Sliced {
+            scene: 1.into(),
+            by,
+        }),
+        seen: None,
+        expected: Expected::NOTHING,
+    }
+}
+
+/// 足したドラムのトラックの、ID のほかのすべて。
+fn kit(project: &Project) -> serde_json::Value {
+    fn forget(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(own) => {
+                own.remove("id");
+                if let Some(sound) = own.get_mut("sample").filter(|own| !own.is_null()) {
+                    *sound = "the sound".into();
+                }
+                own.values_mut().for_each(forget);
+            }
+            serde_json::Value::Array(own) => own.iter_mut().for_each(forget),
+            _ => {}
+        }
+    }
+    let own = project.tracks.last().expect("a track");
+    let mut own = serde_json::to_value(own).expect("json");
+    forget(&mut own);
+    own
+}
+
+/// プロジェクトの隣と、復旧用のフォルダにある音声ファイルの数。
+fn stored(desk: &Desk) -> usize {
+    let mut todo = vec![desk.dir.join("recovery")];
+    let mut found = 0;
+    while let Some(dir) = todo.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                found += usize::from(path.extension().is_some_and(|own| own == "wav"));
+            }
+        }
+    }
+    found
+}
+
+/// 同じ中身の音がもうあれば、それを使う: 参照も、ファイルも増えない。
+#[test]
+fn a_sound_the_project_has_is_not_added_again() {
+    let mut desk = Desk::with(48_000, 120.0);
+    std::fs::copy(desk.dir.join("break.wav"), desk.dir.join("copy.wav")).expect("copy");
+    desk.edit(Command::AssetAdd {
+        source: Box::new(AssetSource {
+            content: Identity::from_digest(1_000_000, [9; 32]),
+            ..desk.project().assets[0].source.clone()
+        }),
+    });
+    let (was, files) = (desk.project().clone(), stored(&desk));
+    let request = slice_file(&desk, "copy.wav", SliceBy::Hits);
+    let view = desk.run(&request);
+    assert_eq!(view.project.assets, was.assets);
+    assert_eq!(stored(&desk), files);
+    let made = view.imported.expect("where");
+    assert_eq!(made.asset, was.assets[0].id);
+    let track = view.project.tracks.last().expect("a track");
+    assert_eq!((made.track, made.slices), (Some(track.id), Some(10)));
+    assert!(track.pads.iter().all(|pad| pad.sample == Some(made.asset)));
+    assert_eq!(track.name, "copy (sliced)");
+    desk.edit(Command::Undo);
+    assert_eq!(desk.project(), &was);
+}
+
+/// 音を読んではじめて分かる断り。どれも、何をすればよいかを言い、参照も、音声ファイルも残さない。
+#[test]
+fn a_file_that_cannot_be_sliced_leaves_nothing_behind() {
+    let mut desk = Desk::with(48_000, 120.0);
+    let whole = wav(48_000, 1);
+    let quiet = |from: usize| {
+        let mut own = whole.clone();
+        own[44 + from * 4..].fill(0);
+        own
+    };
+    // 1 つめの打音だけ、無音、4 秒 (打音は 20 個) を 5 つ。
+    std::fs::write(desk.dir.join("one.wav"), quiet(11_000)).expect("wav");
+    std::fs::write(desk.dir.join("silence.wav"), quiet(0)).expect("wav");
+    std::fs::write(desk.dir.join("long.wav"), wav(48_000, 14)).expect("wav");
+    let (before, files) = (desk.app.document().clone(), stored(&desk));
+    let (nothing, many) = (FailureKind::NothingToSlice, FailureKind::TooManySlices);
+    for (name, by, words, kind) in [
+        (
+            "one.wav",
+            SliceBy::Hits,
+            "asset-import FILE --drums",
+            nothing,
+        ),
+        ("silence.wav", SliceBy::Hits, "it is silent", nothing),
+        ("long.wav", SliceBy::Hits, "70 slices", many),
+        ("long.wav", SliceBy::Hits, "--new-track", many),
+        (
+            "long.wav",
+            SliceBy::Grid { beats: 0.25 },
+            "112 slices",
+            many,
+        ),
+        (
+            "one.wav",
+            SliceBy::At {
+                frames: vec![48_000],
+            },
+            "frame 48000",
+            FailureKind::Rejected,
+        ),
+        (
+            "one.wav",
+            SliceBy::At { frames: Vec::new() },
+            "--at",
+            FailureKind::Rejected,
+        ),
+        (
+            "one.wav",
+            SliceBy::Grid { beats: 0.0 },
+            "the grid",
+            FailureKind::Rejected,
+        ),
+    ] {
+        let request = slice_file(&desk, name, by);
+        let error = desk.app.execute(&request).expect_err("refused");
+        assert!(matches!(error, Error::Slice(_)), "{name}: {error}");
+        assert!(error.to_string().contains(words), "{name}: {error}");
+        assert_eq!(aoto_app::refusal(&error).kind, kind, "{name}");
+        assert_eq!(desk.app.document(), &before, "{name}");
+        assert_eq!(stored(&desk), files, "{name}");
+    }
+    // 打音が 1 つでも、切るところを言えば切れる。
+    let at = SliceBy::At {
+        frames: vec![5_000],
+    };
+    let request = slice_file(&desk, "one.wav", at);
+    assert_eq!(
+        desk.run(&request).imported.and_then(|own| own.slices),
+        Some(2)
+    );
+}
+
+/// オーディオトラックを足す場所が 1 本ぶんしかなくても、切れる: オーディオトラックは作らない。
+#[test]
+fn the_last_free_track_is_enough() {
+    let mut desk = Desk::with(48_000, 120.0);
+    while desk.project().tracks.len() + 1 < aoto_core::MAX_TRACKS {
+        desk.edit(Command::AudioTrackAdd {
+            name: "T".to_owned(),
+        });
+    }
+    let request = slice_file(&desk, "break.wav", SliceBy::Hits);
+    let view = desk.run(&request);
+    assert_eq!(view.project.tracks.len(), aoto_core::MAX_TRACKS);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// 取り込みながら切ったものは、オーディオトラックに置いてから切ったものと、同じ。1 段で戻り、やり直せる。
+    #[test]
+    fn a_file_is_sliced_just_as_its_clip(
+        file in prop::sample::select(vec![32_000_u32, 44_100, 48_000]),
+        bpm in 40.0..260.0_f64,
+        by in prop_oneof![
+            Just(SliceBy::Hits),
+            (0.125..3.0_f64).prop_map(|beats| SliceBy::Grid { beats }),
+            prop::collection::vec(0_u64..64_000, 1..70).prop_map(|frames| SliceBy::At { frames }),
+        ],
+    ) {
+        let mut desk = Desk::with(file, bpm);
+        let by_hand = desk.app.execute(&slice(by.clone(), false));
+        let by_hand = by_hand.map(|view| kit(&view.project)).map_err(|error| match error {
+            Error::Slice(why) => why,
+            other => panic!("{other}"),
+        });
+        if by_hand.is_ok() {
+            desk.edit(Command::Undo);
+        }
+        desk.edit(Command::TrackRemove { track: 1.into() });
+        desk.edit(Command::AssetRemove { asset: 1.into() });
+        let was = desk.project().clone();
+        let request = slice_file(&desk, "break.wav", by);
+        match (desk.app.execute(&request), by_hand) {
+            (Ok(view), Ok(by_hand)) => {
+                prop_assert_eq!(kit(&view.project), by_hand);
+                let done = desk.project().clone();
+                desk.edit(Command::Undo);
+                prop_assert_eq!(desk.project(), &was);
+                desk.edit(Command::Redo);
+                prop_assert_eq!(desk.project(), &done);
+            }
+            (Err(Error::Slice(SliceError::TooManyInFile { found })), Err(SliceError::TooMany { found: by_hand })) => {
+                prop_assert_eq!(found, by_hand);
+                prop_assert_eq!(desk.project(), &was);
+            }
+            (made, by_hand) => prop_assert!(false, "{:?} {:?}", made.map(|_| ()), by_hand),
+        }
+    }
 }
 
 proptest! {

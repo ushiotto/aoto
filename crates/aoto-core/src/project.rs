@@ -1165,6 +1165,17 @@ impl Project {
         Ok(found)
     }
 
+    /// 楽器のトラックを足して、そこにクリップを置けるシーンの ID。
+    ///
+    /// # Errors
+    ///
+    /// シーンがないとき、トラックをもう足せないとき。
+    pub fn scene_for_new_instrument_track(&self, scene: SceneRef) -> Result<SceneId, CommandError> {
+        let found = self.scene_id(scene)?;
+        self.check_room(TrackRole::Track)?;
+        Ok(found)
+    }
+
     pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
         let index = self.track_index(track)?;
         self.tracks

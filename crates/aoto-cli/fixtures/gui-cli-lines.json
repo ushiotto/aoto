@@ -241,6 +241,58 @@
   },
   {
     "request": {
+      "op": "asset_import",
+      "path": "/tmp/-break.wav",
+      "into": {
+        "type": "sliced",
+        "scene": {
+          "id": 2
+        },
+        "by": {
+          "type": "hits"
+        }
+      },
+      "seen": "0f3c",
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live sound-slice /tmp/-break.wav id:2 --seen 0f3c --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "asset_import",
+      "path": "/tmp/break.wav",
+      "into": {
+        "type": "sliced",
+        "scene": 2,
+        "by": {
+          "type": "grid",
+          "beats": 0.5
+        }
+      }
+    },
+    "line": "aoto --live sound-slice --grid=0.5 /tmp/break.wav 2"
+  },
+  {
+    "request": {
+      "op": "asset_import",
+      "path": "/tmp/break.wav",
+      "into": {
+        "type": "sliced",
+        "scene": 1,
+        "by": {
+          "type": "at",
+          "frames": [
+            1,
+            48000
+          ]
+        }
+      }
+    },
+    "line": "aoto --live sound-slice --at=1 --at=48000 /tmp/break.wav 1"
+  },
+  {
+    "request": {
       "op": "asset_locate",
       "asset": 1,
       "path": "/tmp/-kick.wav"

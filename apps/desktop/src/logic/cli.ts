@@ -2,7 +2,6 @@ import type {
   AssetSource,
   Command,
   Expected,
-  ImportTarget,
   LfoRate,
   NewNote,
   OutlinePart,
@@ -10,12 +9,12 @@ import type {
   ResumeScope,
   SliceOrder,
 } from "../types";
-import { bouncePlaces, bounceWords, partLine, sliceLine } from "./cliBounce";
+import { bouncePlaces, bounceWords, importLine, partLine, sliceLine } from "./cliBounce";
 import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
 import { isRecordingRequest, recordingLine } from "./cliRecording";
-import { argument, audioWords, quote, touchWords } from "./cliWords";
+import { argument, audioWords, touchWords } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
 import { flagWords, POSITIONALS } from "./cliOrder";
@@ -60,26 +59,6 @@ function compound(command: Command): Readonly<Record<string, readonly string[]>>
 /** 波形の絵の、尋ねる範囲。書かなければ、全体。 */
 const partWords = (part: OutlinePart | undefined): string[] =>
   part === undefined ? [] : [`--start=${part.start}`, `--end=${part.end}`, `--points=${part.points}`];
-
-/** 取り込んだ音の行き先の書き方。無ければ空。 */
-function intoWords(into: ImportTarget | undefined): string[] {
-  switch (into?.type) {
-    case undefined:
-      return [];
-    case "slot":
-      return ["--track", argument(into.track), "--scene", argument(into.scene)];
-    case "sampler":
-      return ["--sampler", argument(into.track)];
-    case "new_audio_track":
-      return ["--new-track", "--scene", argument(into.scene)];
-    case "pad":
-      return ["--drums", argument(into.track), "--pad", argument(into.pad)];
-    case "new_pad":
-      return ["--drums", argument(into.track), "--note", String(into.note)];
-    default:
-      return into satisfies never;
-  }
-}
 
 /**
  * GUI の操作を、起動中のアプリに対してそのまま再現する CLI の行を返す (画面下部に表示する)。
@@ -163,15 +142,7 @@ export function requestToCli(request: Request): string {
     case "recover":
       return liveLine(request.op, [request.journal], optionWords(request), request.force === true ? ["--force"] : []);
     case "asset_import":
-      return liveLine(
-        "asset-import",
-        [request.path],
-        [
-          ...intoWords(request.into),
-          ...(request.seen === undefined ? [] : ["--seen", quote(request.seen)]),
-          ...optionWords(request),
-        ],
-      );
+      return importLine(request);
     case "asset_locate":
       return liveLine(
         "asset-locate",

@@ -413,7 +413,7 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
 }
 
 fn into() -> impl Strategy<Value = Option<ImportTarget>> {
-    let at = (0_u8..5, 0_usize..4, 0_usize..4);
+    let at = (0_u8..8, 0_usize..4, 0_usize..4);
     prop::option::of(at.prop_map(|(kind, track, place)| {
         let (track, scene) = (track.into(), place.into());
         match kind {
@@ -424,7 +424,21 @@ fn into() -> impl Strategy<Value = Option<ImportTarget>> {
                 track,
                 pad: PadRef::Position(place),
             },
-            _ => ImportTarget::NewPad { track, note: 36 },
+            4 => ImportTarget::NewPad { track, note: 36 },
+            5 => ImportTarget::Sliced {
+                scene,
+                by: SliceBy::Hits,
+            },
+            6 => ImportTarget::Sliced {
+                scene,
+                by: SliceBy::Grid { beats: 0.5 },
+            },
+            _ => ImportTarget::Sliced {
+                scene,
+                by: SliceBy::At {
+                    frames: vec![place as u64, 4_800],
+                },
+            },
         }
     }))
 }

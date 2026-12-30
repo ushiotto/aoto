@@ -3,15 +3,18 @@
 //! 音声ファイルは作らない: どのパッドも同じアセットの、違う区間 (`smp_start` と `smp_end`) を鳴らす。確定は、いまあるコマンドを並べた
 //! 1 つの編集で、長い準備はないので、仕事にもしない。打音の頭は、読み込んだときに見つけてあるもの ([`aoto_pcm::Pcm::onsets`])。
 //!
+//! まだ取り込んでいない音声ファイルは、取り込みの仕事の終わりに切る ([`FileSlices`])。打音の頭は、写しながら見つける
+//! ([`aoto_pcm::HitFinder`])。どちらも、切るのは同じコード ([`Subject`])。
+//!
 //! ノートは、切れ目のフレームを含む tick に置く (切り捨て)。イベントは、その拍を含むフレームで鳴るので、スライスは、切れ目のフレームより
 //! 遅れない。だから、隣のスライスへの引き継ぎ (`aoto_engine` の「隣どうしのスライス」) がつながり、もとのテンポでは、もとの音に戻る。
 
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    AssetId, AssetSource, AudioClip, AudioSpans, Beats, Bpm, Clip, ClipContent, ClipParam, ClipRef,
-    Command, CommandError, NewNote, ParamHome, ParamId, ParamValue, Project, SampleFrame,
-    SampleRate, SamplerSettings, SceneId, SceneRef, Session, TempoClock, Track, TrackId, TrackRef,
+    Asset, AssetRef, AssetSource, AudioClip, AudioSpans, Beats, Bpm, Clip, ClipContent, ClipParam,
+    ClipRef, Command, CommandError, NewNote, ParamHome, ParamId, ParamValue, Project, SampleFrame,
+    SampleRate, SamplerSettings, SceneId, SceneRef, Session, TempoClock, TrackId, TrackRef,
     MAX_NOTES_PER_CLIP, MAX_PADS_PER_TRACK, TICKS_PER_BEAT,
 };
 use aoto_engine::voices::{Regions, EDGE_SECONDS};
@@ -47,6 +50,22 @@ pub enum SliceError {
          Use a wider --grid, fewer --at, or a shorter region of the clip (clip-set-region)"
     )]
     TooMany { found: usize },
+    #[error(
+        "the sound seems to be a single hit, so there is nothing to slice, and nothing was imported. \
+         Put it on a drum pad (`asset-import FILE --drums TRACK --note NOTE`), or say where to cut (--grid or --at)"
+    )]
+    OneHit,
+    #[error(
+        "no hits were found in the sound (it is silent, or it never gets suddenly louder), and nothing was imported. \
+         Say where to cut (--grid or --at)"
+    )]
+    NoHitsInFile,
+    #[error(
+        "that makes {found} slices, and a track holds at most {MAX_PADS_PER_TRACK} pads. Nothing was imported. \
+         Use --grid or fewer --at, or put the sound on an audio track (`asset-import FILE --new-track --scene SCENE`), \
+         choose the part to slice (clip-set-region), and slice that (clip-slice)"
+    )]
+    TooManyInFile { found: usize },
     #[error("there is no frame to cut at: write at least one (--at)")]
     NoFrames,
     #[error("the grid must be {FINEST_GRID} beats or more, found {found}")]
@@ -215,6 +234,7 @@ fn cuts(
     let start = back.map_or(spans.start, |back| back.min(spans.start));
     let end = spans.repeated.map_or(spans.region.end, |own| own.end);
     let mut all: BTreeSet<u64> = [spans.start].into_iter().chain(back).collect();
+    check_by(by)?;
     match by {
         SliceBy::Hits => {
             let crumb = u64::from(rate / CRUMBS_PER_SECOND);
@@ -231,9 +251,6 @@ fn cuts(
             }
         }
         SliceBy::Grid { beats } => {
-            if !beats.is_finite() || *beats < FINEST_GRID {
-                return Err(SliceError::Grid { found: *beats });
-            }
             let first = (pace.beats(spans.start, start) / beats).ceil();
             let lines = (0..=MAX_LINES).map(|line| first + f64::from(line));
             let lines = lines.map(|line| pace.frame(spans.start, line * beats));
@@ -244,9 +261,6 @@ fn cuts(
             );
         }
         SliceBy::At { frames } => {
-            if frames.is_empty() {
-                return Err(SliceError::NoFrames);
-            }
             let out = frames.iter().find(|frame| !(start..end).contains(frame));
             if let Some(&found) = out {
                 return Err(SliceError::Outside { found, start, end });
@@ -321,6 +335,241 @@ fn tuned(audio: &AudioClip) -> (f32, f32) {
     (whole + over, fine - over * 100.0)
 }
 
+/// 切るクリップ。
+struct Subject<'a> {
+    /// 足すトラックの名前のもと。
+    name: &'a str,
+    scene: SceneId,
+    clip: &'a Clip,
+    audio: &'a AudioClip,
+    source: &'a AssetSource,
+    /// パッドが鳴らす音。
+    asset: AssetRef,
+    tempo: f64,
+}
+
+/// 切り方の決まったクリップ。
+struct Cutting {
+    room: std::ops::Range<u64>,
+    cuts: Vec<SliceCut>,
+    commands: Vec<Command>,
+}
+
+impl Subject<'_> {
+    /// `by` で切って、`drums` 番めになるトラックを足す編集を作る。`asks` なら、尋ねられただけ: パッドにならないほど多い切れ目も、
+    /// 答える。
+    fn cut(
+        &self,
+        by: &SliceBy,
+        hits: Option<&[u32]>,
+        asks: bool,
+        drums: TrackRef,
+    ) -> Result<Cutting, SliceError> {
+        let Self {
+            clip,
+            audio,
+            source,
+            ..
+        } = *self;
+        for param in [ClipParam::FadeInMs, ClipParam::FadeOutMs] {
+            let found = audio.get(param);
+            if found > 0.0 {
+                return Err(SliceError::Fades { param, found });
+            }
+        }
+        let spans = audio.spans(source.frames).ok_or(SliceError::Silent)?;
+        let pace = Pace::of(audio, source, self.tempo);
+        let cuts = cuts(by, &spans, &pace, source.sample_rate, hits)?;
+        let length = Beats::from_f64(clip.length_beats).unwrap_or_default();
+        let played = played(&cuts, &spans, &pace, length.ticks())?;
+        let heard: BTreeSet<u64> = played.iter().map(|(frame, ..)| *frame).collect();
+        let most = if asks { MOST_SHOWN } else { MAX_PADS_PER_TRACK };
+        if heard.len() > most {
+            return Err(SliceError::TooMany { found: heard.len() });
+        }
+        let own = Cutting {
+            room: room(&spans, &pace, length.ticks(), clip.length_beats),
+            cuts: marked(&heard, &spans),
+            commands: Vec::new(),
+        };
+        if heard.len() > MAX_PADS_PER_TRACK {
+            // このままでは切れない。どこを消せばよいかを、見て決めるための答え。
+            return Ok(own);
+        }
+        let slices = slices(&cuts, &spans, heard, (audio, source))?;
+        let commands = self.commands(drums, &slices, &played);
+        Ok(Cutting { commands, ..own })
+    }
+
+    fn commands(
+        &self,
+        track: TrackRef,
+        slices: &[Slice],
+        played: &[(u64, u64, u64)],
+    ) -> Vec<Command> {
+        let Self { clip, audio, .. } = *self;
+        let scene = SceneRef::from(self.scene);
+        let mut all = vec![
+            Command::TrackAdd {
+                name: format!("{} (sliced)", self.name),
+            },
+            Command::ClipSet {
+                track,
+                scene,
+                name: clip.name.clone(),
+            },
+            Command::ClipSetLength {
+                track,
+                scene: scene.into(),
+                beats: clip.length_beats,
+            },
+            Command::ClipSetLaunchMode {
+                track,
+                scene: scene.into(),
+                mode: clip.launch.mode,
+            },
+            Command::ClipSetLaunchQuantize {
+                track,
+                scene: scene.into(),
+                quantize: clip.launch.quantize,
+            },
+        ];
+        let (up, fine) = tuned(audio);
+        for (index, slice) in slices.iter().enumerate() {
+            all.push(Command::PadAdd {
+                track,
+                note: slice.note,
+                asset: Some(self.asset),
+                name: None,
+                low: None,
+                high: None,
+            });
+            let values = [
+                (ParamId::SmpEnd, fraction(slice.end, self.source.frames)),
+                (ParamId::SmpStart, fraction(slice.start, self.source.frames)),
+                (ParamId::PadChoke, 1.0),
+                (ParamId::SmpRoot, 60.0 - up),
+                (ParamId::SmpFine, fine),
+                (ParamId::SmpGainDb, audio.gain_db),
+            ];
+            all.extend(values.map(|(param, value)| Command::DeviceSetParam {
+                track: track.into(),
+                device: ParamHome::Pad {
+                    pad: (index + 1).into(),
+                },
+                param,
+                value: ParamValue::Number(value),
+            }));
+        }
+        let notes = played.iter().filter_map(|&(frame, from, to)| {
+            let slice = slices.iter().find(|own| own.start == frame)?;
+            Some(NewNote {
+                pitch: slice.note,
+                start: Beats::from_ticks(from).to_f64(),
+                length: Beats::from_ticks(to - from).to_f64(),
+                velocity: 127,
+            })
+        });
+        all.push(Command::NotesAdd {
+            track,
+            scene: scene.into(),
+            notes: notes.collect(),
+        });
+        all
+    }
+}
+
+/// 音声ファイルを、そのまま切る ([`aoto_ipc::ImportTarget::Sliced`])。切り方は、いまのテンポで、オーディオトラックに置いたクリップを切るのと
+/// 同じ (そうして確かめるので、違いようがない)。クリップもトラックも、`session` には足さない。
+pub(crate) struct FileSlices<'a> {
+    pub(crate) scene: SceneId,
+    pub(crate) by: &'a SliceBy,
+    /// 足すトラックの名前のもと。
+    pub(crate) name: String,
+    pub(crate) source: AssetSource,
+    /// 打音の頭。頭で切るときだけ、要る。
+    pub(crate) hits: &'a [u32],
+}
+
+impl FileSlices<'_> {
+    /// 参照 (同じ中身のものがなければ) とトラックを足す編集。`session` の写しに当てて、通ることも確かめてある。
+    pub(crate) fn commands(self, session: &Session) -> Result<Vec<Command>, Error> {
+        let project = session.project();
+        let mut desk = Session::default();
+        let bench = [
+            Command::TempoSet { bpm: project.tempo },
+            Command::SceneAdd {
+                name: String::new(),
+            },
+            Command::AudioTrackAdd {
+                name: String::new(),
+            },
+            Command::AssetAdd {
+                source: Box::new(self.source.clone()),
+            },
+            Command::ClipSetAudio {
+                track: (desk.project().tracks.len() + 1).into(),
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+        ];
+        desk.transact(&bench, None, None)?;
+        let track = desk.project().tracks.len().into();
+        let (_, clip) = desk.project().clip(track, 1.into())?;
+        let ClipContent::Audio(audio) = &clip.content else {
+            return Err(SliceError::NoSound.into());
+        };
+        let same = |own: &&Asset| own.source.content == self.source.content;
+        let there = project.assets.iter().find(same).map(|own| own.id);
+        let subject = Subject {
+            name: &self.name,
+            scene: self.scene,
+            clip,
+            audio,
+            source: &self.source,
+            asset: there.map_or_else(|| (project.assets.len() + 1).into(), AssetRef::from),
+            tempo: project.tempo,
+        };
+        let drums = (project.tracks.len() + 1).into();
+        let cutting = subject.cut(self.by, Some(self.hits), false, drums);
+        let cutting = cutting.map_err(|error| match error {
+            SliceError::NoHits if !self.hits.is_empty() => SliceError::OneHit,
+            SliceError::NoHits => SliceError::NoHitsInFile,
+            SliceError::TooMany { found } => SliceError::TooManyInFile { found },
+            other => other,
+        })?;
+        let add = there.is_none().then(|| Command::AssetAdd {
+            source: Box::new(self.source.clone()),
+        });
+        let commands: Vec<Command> = add.into_iter().chain(cutting.commands).collect();
+        rehearse(session, &commands)?;
+        Ok(commands)
+    }
+}
+
+/// 切れるものがなければ断る。音を読まなくても分かることだけを見る。
+pub(crate) fn check_by(by: &SliceBy) -> Result<(), SliceError> {
+    match by {
+        SliceBy::Grid { beats } if !beats.is_finite() || *beats < FINEST_GRID => {
+            Err(SliceError::Grid { found: *beats })
+        }
+        SliceBy::At { frames } if frames.is_empty() => Err(SliceError::NoFrames),
+        SliceBy::Hits | SliceBy::Grid { .. } | SliceBy::At { .. } => Ok(()),
+    }
+}
+
+/// 文書の写しに当ててみる。通らないなら、その理由。
+fn rehearse(session: &Session, commands: &[Command]) -> Result<(), Error> {
+    let done = session.without_history().transact(commands, None, None);
+    done.map_err(|error| match error {
+        // 並びは、頼んだ人の書いたものではない。
+        CommandError::InBatch { source, .. } => *source,
+        other => other,
+    })?;
+    Ok(())
+}
+
 impl Slicing {
     /// 頼まれたことを、いまのプロジェクトで決める。`hits` は、読み込んである音の打音の頭。
     pub(crate) fn of<'s>(
@@ -334,68 +583,37 @@ impl Slicing {
         let ClipContent::Audio(audio) = &clip.content else {
             return Err(SliceError::NoSound.into());
         };
-        for param in [ClipParam::FadeInMs, ClipParam::FadeOutMs] {
-            let found = audio.get(param);
-            if found > 0.0 {
-                return Err(SliceError::Fades { param, found }.into());
-            }
-        }
         let source = &project.asset(audio.asset.into())?.source;
-        let spans = audio.spans(source.frames).ok_or(SliceError::Silent)?;
-        let pace = Pace::of(audio, source, project.tempo);
         let by = &order.by;
         let hits = matches!(by, SliceBy::Hits).then(|| hits(source)).flatten();
-        let cuts = cuts(by, &spans, &pace, source.sample_rate, hits)?;
-        let length = Beats::from_f64(clip.length_beats).unwrap_or_default();
-        let played = played(&cuts, &spans, &pace, length.ticks())?;
-        let heard: BTreeSet<u64> = played.iter().map(|(frame, ..)| *frame).collect();
-        let is_answer = order.dry_run && heard.len() > MAX_PADS_PER_TRACK;
-        if heard.len()
-            > if order.dry_run {
-                MOST_SHOWN
-            } else {
-                MAX_PADS_PER_TRACK
-            }
-        {
-            return Err(SliceError::TooMany { found: heard.len() }.into());
+        let subject = Subject {
+            name: &track.name,
+            scene,
+            clip,
+            audio,
+            source,
+            asset: audio.asset.into(),
+            tempo: project.tempo,
+        };
+        let drums = (project.tracks.len() + 1).into();
+        let cutting = subject.cut(by, hits, order.dry_run, drums)?;
+        // 多すぎる切れ目を尋ねられただけなら、することはない。
+        if !cutting.commands.is_empty() {
+            rehearse(session, &cutting.commands)?;
         }
-        let own = Self {
+        let Cutting {
+            room,
+            cuts,
+            commands,
+        } = cutting;
+        Ok(Self {
             track: track.id,
             scene,
             muted: track.strip.muted,
-            room: room(&spans, &pace, length.ticks(), clip.length_beats),
-            cuts: marked(&heard, &spans),
-            commands: Vec::new(),
-        };
-        if is_answer {
-            // このままでは切れない。どこを消せばよいかを、見て決めるための答え。
-            return Ok(own);
-        }
-        let slices = slices(&cuts, &spans, heard, (audio, source))?;
-        let commands = commands(
-            project,
-            (track, scene),
-            (clip, audio),
-            &slices,
-            &played,
-            source,
-        );
-        let own = Self { commands, ..own };
-        own.rehearse(session)?;
-        Ok(own)
-    }
-
-    /// 文書の写しに当ててみる。通らないなら、その理由。
-    fn rehearse(&self, session: &Session) -> Result<(), Error> {
-        let done = session
-            .without_history()
-            .transact(&self.commands, None, None);
-        done.map_err(|error| match error {
-            // 並びは、頼んだ人の書いたものではない。
-            CommandError::InBatch { source, .. } => *source,
-            other => other,
-        })?;
-        Ok(())
+            room,
+            cuts,
+            commands,
+        })
     }
 
     pub(crate) fn commands(&self) -> Vec<Command> {
@@ -477,84 +695,4 @@ fn slices(
         }
     });
     slices.collect()
-}
-
-fn commands(
-    project: &Project,
-    (from, scene): (&Track, SceneId),
-    (clip, audio): (&Clip, &AudioClip),
-    slices: &[Slice],
-    played: &[(u64, u64, u64)],
-    source: &AssetSource,
-) -> Vec<Command> {
-    let track = TrackRef::from(project.tracks.len() + 1);
-    let scene = SceneRef::from(scene);
-    let asset: AssetId = audio.asset;
-    let mut all = vec![
-        Command::TrackAdd {
-            name: format!("{} (sliced)", from.name),
-        },
-        Command::ClipSet {
-            track,
-            scene,
-            name: clip.name.clone(),
-        },
-        Command::ClipSetLength {
-            track,
-            scene: scene.into(),
-            beats: clip.length_beats,
-        },
-        Command::ClipSetLaunchMode {
-            track,
-            scene: scene.into(),
-            mode: clip.launch.mode,
-        },
-        Command::ClipSetLaunchQuantize {
-            track,
-            scene: scene.into(),
-            quantize: clip.launch.quantize,
-        },
-    ];
-    let (up, fine) = tuned(audio);
-    for (index, slice) in slices.iter().enumerate() {
-        all.push(Command::PadAdd {
-            track,
-            note: slice.note,
-            asset: Some(asset.into()),
-            name: None,
-            low: None,
-            high: None,
-        });
-        let values = [
-            (ParamId::SmpEnd, fraction(slice.end, source.frames)),
-            (ParamId::SmpStart, fraction(slice.start, source.frames)),
-            (ParamId::PadChoke, 1.0),
-            (ParamId::SmpRoot, 60.0 - up),
-            (ParamId::SmpFine, fine),
-            (ParamId::SmpGainDb, audio.gain_db),
-        ];
-        all.extend(values.map(|(param, value)| Command::DeviceSetParam {
-            track: track.into(),
-            device: ParamHome::Pad {
-                pad: (index + 1).into(),
-            },
-            param,
-            value: ParamValue::Number(value),
-        }));
-    }
-    let notes = played.iter().filter_map(|&(frame, from, to)| {
-        let slice = slices.iter().find(|own| own.start == frame)?;
-        Some(NewNote {
-            pitch: slice.note,
-            start: Beats::from_ticks(from).to_f64(),
-            length: Beats::from_ticks(to - from).to_f64(),
-            velocity: 127,
-        })
-    });
-    all.push(Command::NotesAdd {
-        track,
-        scene: scene.into(),
-        notes: notes.collect(),
-    });
-    all
 }
