@@ -3781,7 +3781,7 @@ body.mapping [data-map],
   font-size: 11px;
 }
 
-.pad-exit > select {
+.pad-exit-pick {
   min-width: 0;
   max-width: 100%;
 }
