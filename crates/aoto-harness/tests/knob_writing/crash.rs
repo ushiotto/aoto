@@ -79,7 +79,8 @@ impl Clock {
     }
 }
 
-fn session() -> Session {
+/// `punch` があれば、その範囲だけを録る。
+fn session(punch: Option<(f64, f64)>) -> Session {
     let mut session = Rig::new(4.0).app.document().session().clone();
     let quarter = LaunchQuantize::Quarter;
     for command in [
@@ -92,11 +93,24 @@ fn session() -> Session {
     ] {
         session.dispatch(&command).expect("setup");
     }
+    if let Some((start, end)) = punch {
+        let [start, end] = [start, end].map(SongPosition::Beats);
+        for command in [
+            Command::PunchSet { start, end },
+            Command::PunchSetEnabled { enabled: true },
+        ] {
+            session.dispatch(&command).expect("setup");
+        }
+    }
     session
 }
 
 fn performing(recovery: Option<&Path>) -> Rig {
-    let mut rig = Rig::kept_in(session(), recovery);
+    performing_in(None, recovery)
+}
+
+fn performing_in(punch: Option<(f64, f64)>, recovery: Option<&Path>) -> Rig {
+    let mut rig = Rig::kept_in(session(punch), recovery);
     rig.app.execute(&START).expect("recording");
     rig.run(Command::TransportStart);
     rig
@@ -121,13 +135,17 @@ fn form(session: &Session) -> String {
     aoto_file::format::encode(session).expect("encode")
 }
 
-fn any_step() -> impl Strategy<Value = Command> {
+pub fn any_step() -> impl Strategy<Value = Command> {
     let (track, scene) = (1_usize..=2, 1_usize..=2);
     prop_oneof![
         3 => (track.clone(), scene.clone()).prop_map(|(track, scene)| launch(track, scene)),
         4 => (0_u8..8).prop_map(|own| pan(f32::from(own) / 8.0)),
         1 => track.clone().prop_map(|own| Command::TrackStop { track: own.into() }),
         1 => track.clone().prop_map(|own| Command::ArrangeReturn { track: Some(own.into()), now: false }),
+        // 鳴っているクリップを、ほかのトラックへも動かす。
+        2 => (track.clone(), scene.clone(), track.clone(), scene.clone()).prop_map(|(track, scene, to_track, to_scene)| {
+            Command::ClipMove { track: track.into(), scene: scene.into(), to_track: to_track.into(), to_scene: to_scene.into() }
+        }),
         1 => (track, scene).prop_map(|(track, scene)| Command::ClipClear { track: track.into(), scene: scene.into() }),
         1 => Just(Command::Undo),
     ]
@@ -141,11 +159,13 @@ proptest! {
     #[test]
     fn a_crash_leaves_the_song_that_ending_at_the_last_draft_would_have_laid(
         steps in prop::collection::vec((1_u64..20, prop::option::of(any_step())), 1..14),
+        punch in prop::option::of((0_u8..5, 1_u8..3)),
     ) {
         let shelf = Shelf::new();
         let folder = shelf.folder();
-        let mut drafted = performing(Some(&folder));
-        let mut plain = performing(None);
+        let punch = punch.map(|(start, long)| (f64::from(start), f64::from(start + long)));
+        let mut drafted = performing_in(punch, Some(&folder));
+        let mut plain = performing_in(punch, None);
         let mut clock = Clock(Duration::ZERO);
         for (ticks, step) in &steps {
             for rig in [&mut drafted, &mut plain] {
@@ -161,7 +181,10 @@ proptest! {
         // 消えたばかりのクリップを指していた下書きは、書かない。次のものは、書ける。
         let kept = (!shelf.journals().is_empty()).then(|| shelf.read());
         for rig in [&mut drafted, &mut plain] {
-            rig.app.execute(&STOP).expect("stopped");
+            // パンチの範囲が終わって、もう終えていることがある。
+            if rig.app.view().song_recording.is_some() {
+                rig.app.execute(&STOP).expect("stopped");
+            }
         }
         let [with, without] = [&drafted, &plain].map(|own| form(own.app.document().session()));
         prop_assert_eq!(&with, &without);

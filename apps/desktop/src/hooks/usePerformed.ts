@@ -50,7 +50,7 @@ export function usePerformedTrack(feed: PerformedFeed, view: View, track: TrackI
   return useSyncExternalStore(feed.subscribe, () => performedNow(view, feed.held())?.tracks.get(track) ?? null);
 }
 
-/** いま終えたら曲に並ぶ、クリップの数。 */
-export function useClipsSoFar(feed: PerformedFeed, view: View): number {
-  return useSyncExternalStore(feed.subscribe, () => clipsSoFar(performedNow(view, feed.held())));
+/** いま終えたら曲に並ぶ、クリップの数。`counted` は {@link clipsSoFar} のもの。 */
+export function useClipsSoFar(feed: PerformedFeed, view: View, counted: boolean): number {
+  return useSyncExternalStore(feed.subscribe, () => clipsSoFar(performedNow(view, feed.held()), counted));
 }
