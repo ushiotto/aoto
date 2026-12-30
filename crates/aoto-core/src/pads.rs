@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::change::Change;
+use crate::choices::{Instrument, SampleMode};
 use crate::command::{Command, CommandError};
 use crate::devices::{PadSettings, SamplerSettings};
 use crate::ids::{
@@ -22,7 +23,7 @@ use crate::ids::{
 };
 use crate::names::tidy_name;
 use crate::parameters::{ParamError, ParamId, ParamValue};
-use crate::project::{Instrument, Project, SameBits, SampleMode, Track};
+use crate::project::{Project, SameBits, Track};
 use crate::racks::{rack_behind_the_source, Rack};
 
 /// 1 トラックに置けるパッドの数の上限。

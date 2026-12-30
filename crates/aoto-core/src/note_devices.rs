@@ -2,32 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::choices::choices;
 use crate::parameters::ParamValue;
-
-/// 選択肢の一覧から、型・名前・表に並べる値を作る。
-macro_rules! choices {
-    ($(#[$doc:meta])* $name:ident; $($(#[$line:meta])* $variant:ident $text:literal,)*) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-        pub enum $name {
-            $($(#[$line])* #[serde(rename = $text)] $variant,)*
-        }
-
-        impl $name {
-            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
-            pub(crate) const VALUES: &'static [ParamValue] = &[$(ParamValue::$name(Self::$variant),)*];
-
-            /// JSON と CLI での名前。
-            #[must_use]
-            pub const fn name(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text,)*
-                }
-            }
-        }
-    };
-}
 
 choices! {
     /// スケールの主音。並びは、C から半音ずつ。
