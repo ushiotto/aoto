@@ -15,10 +15,11 @@ use aoto_ipc::{
 
 use objc2_foundation::{NSQualityOfService, NSThread};
 
+use super::answers::{answer, reply_to_cli};
 use super::audio_devices::mock::device;
 use super::jobs::{Feed, From, Told};
 use super::tests::{dispatch, handle, state, state_with};
-use super::{answer, reply_to_cli, AppState};
+use super::AppState;
 
 /// 仕事を手で進める状態と、取り込める音声ファイル。
 pub(super) struct Bench {
@@ -180,7 +181,7 @@ fn quitting_waits_for_the_job_to_clean_up_but_not_forever() {
         discard: true,
         expected: Expected::NOTHING,
     };
-    super::handle(&bench.state, &quit, From::Window).expect("quit");
+    super::answers::handle(&bench.state, &quit, From::Window).expect("quit");
     assert!(!bench.state.jobs_settle(Duration::from_millis(30)));
     match bench.state.work_through(work) {
         Told::Ended(end) => {
@@ -237,7 +238,7 @@ fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
     assert_eq!(sounds.index, SoundIndex::Ready { sounds: 1 });
 
     // CLI が始めたものは、画面には知らせない (文書は変わらない)。
-    super::handle(&bench.state, &scan, From::Cli).expect("begin");
+    super::answers::handle(&bench.state, &scan, From::Cli).expect("begin");
     let told = bench.state.scan_through(next());
     assert!(!matches!(told, Told::Ended(_)), "{told:?}");
 }
@@ -294,7 +295,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
 
     let first = answer(&bench.state, &outline).expect("begin").started;
     let hung = bench.reads.try_recv().expect("the read");
-    super::handle(&bench.state, &outline, From::Cli).expect("begin");
+    super::answers::handle(&bench.state, &outline, From::Cli).expect("begin");
     let last = answer(&bench.state, &outline).expect("begin").started;
     let first = first.map(|id| (id, FailureKind::Replaced));
     // CLI が始めたものは、待っている CLI が尋ねる。
@@ -327,7 +328,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         discard: true,
         expected,
     };
-    super::handle(&bench.state, &quit, From::Window).expect("quit");
+    super::answers::handle(&bench.state, &quit, From::Window).expect("quit");
     let last = last.map(|id| (id, FailureKind::Cancelled));
     assert_eq!(
         ended(&bench.state.leave_lanes(Duration::from_millis(30))),
@@ -715,7 +716,7 @@ fn an_export_runs_beside_the_other_jobs_and_is_waited_for_at_the_end() {
         },
     };
     handle(&bench.state, &bench.import()).expect("an import");
-    super::handle(&bench.state, &export, From::Window).expect("an export beside it");
+    super::answers::handle(&bench.state, &export, From::Window).expect("an export beside it");
     bench.state.work_through(bench.work());
     let work = bench.exports.try_recv().expect("an export was started");
     assert!(!bench.state.jobs_settle(Duration::from_millis(20)));

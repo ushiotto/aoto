@@ -19,10 +19,12 @@ use aoto_engine::Engine;
 use aoto_ipc::{Expected, FailureKind, Meter, Meters, Numbered, Protection, Request, View};
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
+use super::answers::{answer, give};
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
+use super::feeds::MeterFeed;
 use super::preferences::Preferences;
-use super::{answer, audio, give, AppState, MeterFeed};
+use super::{audio, AppState};
 
 /// CLI からの依頼。
 pub(super) fn handle(state: &AppState, request: &Request) -> Result<View, aoto_app::Error> {
@@ -31,7 +33,7 @@ pub(super) fn handle(state: &AppState, request: &Request) -> Result<View, aoto_a
 
 /// [`handle`] の、画面に渡せる答え。
 fn numbered(state: &AppState, request: &Request) -> Result<Numbered, aoto_app::Error> {
-    super::handle(state, request, super::jobs::From::Cli)
+    super::answers::handle(state, request, super::jobs::From::Cli)
 }
 
 #[global_allocator]
@@ -59,7 +61,7 @@ const NO_RECOVERY: &str = "this is a test";
 // どの答えにも理由つきで出る (黙って、記録なしで動かない)。
 #[test]
 fn an_app_that_has_no_place_for_the_recovery_folder_says_so_in_every_answer() {
-    use super::recovery_dir_from;
+    use super::places::recovery_dir_from;
     let home = recovery_dir_from(None, Some("/Users/me".into())).expect("a folder");
     assert_eq!(
         home,
@@ -202,9 +204,9 @@ fn the_window_is_given_a_song_once_and_the_command_line_does_not_count() {
         start: aoto_core::SongPosition::Beats(0.0),
         length: None,
     });
-    let (_reply, view) = super::reply_to_cli(&state, &add, |_| {});
+    let (_reply, view) = super::answers::reply_to_cli(&state, &add, |_| {});
     assert!(view.is_some());
-    let (_reply, _view) = super::reply_to_cli(&state, &Request::Show, |_| {});
+    let (_reply, _view) = super::answers::reply_to_cli(&state, &Request::Show, |_| {});
     let first = told(&tempo);
     assert_eq!(first["placements"].as_array().map(Vec::len), Some(1));
     let next = told(&tempo);
@@ -1023,7 +1025,7 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
     let (state, mut output) = state();
     // 終える依頼ではないものは、通っても終えない。
     let shown = answer(&state, &Request::Show);
-    assert!(!super::ends_the_app(&Request::Show, &shown));
+    assert!(!super::answers::ends_the_app(&Request::Show, &shown));
 
     handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
     let dirty = handle(&state, &Request::Show).expect("show");
@@ -1033,7 +1035,7 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
     let refused = answer(&state, &quit(false));
     let refusal = refused.as_ref().expect_err("unsaved");
     assert_eq!(refusal.kind, FailureKind::Unsaved, "{refusal:?}");
-    assert!(!super::ends_the_app(&quit(false), &refused));
+    assert!(!super::answers::ends_the_app(&quit(false), &refused));
     assert_eq!(handle(&state, &Request::Show).expect("show"), dirty);
     assert_sounds_like(&mut output, &dirty);
 
@@ -1049,11 +1051,11 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
         outdated.as_ref().expect_err("stale").kind,
         FailureKind::Stale
     );
-    assert!(!super::ends_the_app(&quit(true), &outdated));
+    assert!(!super::answers::ends_the_app(&quit(true), &outdated));
 
     // 捨てると書けば通る。文書は、そのまま (終えるのは、このあとの `AppHandle::exit`)。
     let discarded = answer(&state, &quit(true));
-    assert!(super::ends_the_app(&quit(true), &discarded));
+    assert!(super::answers::ends_the_app(&quit(true), &discarded));
     assert_eq!(
         discarded.expect("discard").project,
         dirty.project,
@@ -1089,7 +1091,7 @@ fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_on
         let state = std::sync::Arc::clone(&state);
         move |request: Request| {
             let end = end.clone();
-            super::reply_to_cli(&state, &request, move |complete| {
+            super::answers::reply_to_cli(&state, &request, move |complete| {
                 end.send(complete).expect("end");
             })
             .0
@@ -1121,7 +1123,7 @@ fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_on
             window.as_ref().expect_err("the window").kind,
             FailureKind::Quitting
         );
-        assert!(!super::ends_the_app(&late, &window));
+        assert!(!super::answers::ends_the_app(&late, &window));
     }
     assert!(matches!(ask(Request::Show), aoto_ipc::Response::Ok(_)));
     server.shutdown().expect("shutdown");

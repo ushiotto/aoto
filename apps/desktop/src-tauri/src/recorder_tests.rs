@@ -17,10 +17,11 @@ use aoto_recording::{Microphone, Speaker};
 use super::audio::Fault;
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
+use super::feeds::tell_recording;
 use super::jobs::{Feed, Told};
 use super::preferences::Preferences;
 use super::tests::handle;
-use super::{closing, tell_recording, AppState};
+use super::{closing, AppState};
 
 /// 演奏を曲に録るテスト。
 #[path = "performing_tests.rs"]
@@ -129,7 +130,7 @@ impl Studio {
         let path = self.dir.join("s");
         let server = aoto_ipc::serve(&path, {
             let state = Arc::clone(&state);
-            move |request: Request| super::reply_to_cli(&state, &request, |_| {}).0
+            move |request: Request| super::answers::reply_to_cli(&state, &request, |_| {}).0
         })
         .expect("serve");
         let response = aoto_ipc::call(&path, request).expect("an answer");
