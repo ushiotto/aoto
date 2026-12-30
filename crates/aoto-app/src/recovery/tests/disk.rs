@@ -34,10 +34,61 @@ struct Inside {
     fails_at: Option<usize>,
     answered: usize,
     crash: Option<Crash>,
-    /// 装置に届いた中身 (i ノードごと)。
-    reached: HashMap<u64, Vec<u8>>,
-    /// 装置に届いた名前。
-    names: HashMap<OsString, BTreeMap<OsString, u64>>,
+    reached: Reached,
+}
+
+/// 装置に届いたもの: 中身と、名前。
+///
+/// ファイルは、作った順の番号で見分ける。i ノードの番号では見分けられない: Linux は、消えたファイルの番号を、すぐに次のファイルに
+/// 使うので、まだ届いていない名前の指す、前のファイルの中身が、次のファイルのものに見える。
+#[derive(Debug, Default)]
+struct Reached {
+    /// いま、その i ノードにあるファイルの番号。
+    files: HashMap<u64, usize>,
+    /// 番号ごとの中身。消えたファイルのものも残す: 名前が消えたことが届くまでは、電源が切れれば戻ってくる。
+    bytes: Vec<Option<Vec<u8>>>,
+    names: HashMap<OsString, BTreeMap<OsString, usize>>,
+}
+
+impl Reached {
+    /// ファイルが、`inode` に作られた。同じ番号の、前のファイルとは別のもの。
+    fn created(&mut self, inode: u64) -> usize {
+        let file = self.bytes.len();
+        self.bytes.push(None);
+        self.files.insert(inode, file);
+        file
+    }
+
+    fn file(&mut self, inode: u64) -> usize {
+        let known = self.files.get(&inode).copied();
+        known.unwrap_or_else(|| self.created(inode))
+    }
+
+    /// `inode` にあるファイルの中身が届いた。
+    fn contents(&mut self, inode: u64, bytes: Vec<u8>) {
+        let file = self.file(inode);
+        self.bytes[file] = Some(bytes);
+    }
+
+    /// `folder` の、いまの名前が届いた。
+    fn names(&mut self, folder: OsString, names: BTreeMap<OsString, u64>) {
+        let names = names.into_iter();
+        let names = names.map(|(name, inode)| (name, self.file(inode)));
+        let names = names.collect();
+        self.names.insert(folder, names);
+    }
+
+    /// 電源が切れたときに残るもの。
+    fn left(&self) -> Contents {
+        let folders = self.names.iter();
+        let files = folders.flat_map(|(folder, names)| {
+            names.iter().map(move |(name, file)| {
+                let bytes = self.bytes[*file].clone().unwrap_or_default();
+                ((folder.clone(), name.clone()), bytes)
+            })
+        });
+        files.collect()
+    }
 }
 
 /// フォルダ `dir` の、ふつうのファイルの名前と i ノード。
@@ -64,22 +115,17 @@ impl Inside {
 
     fn die(&mut self) {
         let mut process = Contents::new();
-        let mut power = Contents::new();
         for dir in &self.folders {
             let folder = name_of(dir);
             for name in listed(dir).into_keys() {
                 let bytes = std::fs::read(dir.join(&name)).expect("read");
                 process.insert((folder.clone(), name), bytes);
             }
-            for (name, inode) in self.names.get(&folder).into_iter().flatten() {
-                let bytes = self.reached.get(inode).cloned().unwrap_or_default();
-                power.insert((folder.clone(), name.clone()), bytes);
-            }
         }
         self.crash = Some(Crash {
             answered: self.answered,
             process,
-            power,
+            power: self.reached.left(),
         });
     }
 }
@@ -119,9 +165,9 @@ impl Mortal {
             let names = listed(dir);
             for (name, inode) in &names {
                 let bytes = std::fs::read(dir.join(name)).expect("read");
-                inside.reached.insert(*inode, bytes);
+                inside.reached.contents(*inode, bytes);
             }
-            inside.names.insert(name_of(dir), names);
+            inside.reached.names(name_of(dir), names);
         }
         inside.folders = folders;
         Self(Arc::new(inside.into()))
@@ -173,8 +219,7 @@ impl Mortal {
 impl Files for Mortal {
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         let file = self.act(|| Disk.create(dir, name, mode))?;
-        // 消えたファイルの番号が、また使われることがある。
-        self.inside().reached.remove(&file.metadata()?.ino());
+        self.inside().reached.created(file.metadata()?.ino());
         Ok(file)
     }
 
@@ -203,7 +248,7 @@ impl Files for Mortal {
         let found = places.into_iter().find(|(_, own)| *own == inode);
         if let Some((path, _)) = found {
             let bytes = std::fs::read(path)?;
-            inside.reached.insert(inode, bytes);
+            inside.reached.contents(inode, bytes);
         }
         Ok(())
     }
@@ -215,7 +260,7 @@ impl Files for Mortal {
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         self.act(|| Ok(()))?;
         let names = listed(dir.path());
-        self.inside().names.insert(name_of(dir.path()), names);
+        self.inside().reached.names(name_of(dir.path()), names);
         Ok(())
     }
 
@@ -226,4 +271,38 @@ impl Files for Mortal {
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
         self.act(|| Disk.unlink(dir, name, permit))
     }
+}
+
+/// 置き換えられた曲の i ノードが、すぐに次の記録のものになっても、届いていない名前の下には、前の曲の中身が残る。
+#[test]
+fn a_file_that_gets_the_inode_of_one_that_is_gone_is_another_file() {
+    let names = |own: &[(&str, u64)]| own.iter().map(|(name, at)| (name.into(), *at)).collect();
+    let mut reached = Reached::default();
+    reached.contents(7, b"the old song".to_vec());
+    reached.names("songs".into(), names(&[("song.aoto", 7)]));
+    // 新しい曲が、8 番から song.aoto に入れ替わる。その名前は、まだ届いていない。
+    reached.created(8);
+    reached.contents(8, b"the new song".to_vec());
+    // 空いた 7 番に、記録ができる。
+    reached.created(7);
+    reached.contents(7, b"a journal".to_vec());
+    reached.names("recovery".into(), names(&[("1.journal", 7)]));
+    let left = |reached: &Reached| {
+        let left = reached.left().into_iter();
+        let left = left.map(|((_, name), bytes)| (name, String::from_utf8(bytes).unwrap()));
+        left.collect::<Vec<_>>()
+    };
+    let journal = ("1.journal".into(), "a journal".to_owned());
+    assert_eq!(
+        left(&reached),
+        [
+            journal.clone(),
+            ("song.aoto".into(), "the old song".to_owned())
+        ]
+    );
+    reached.names("songs".into(), names(&[("song.aoto", 8)]));
+    assert_eq!(
+        left(&reached),
+        [journal, ("song.aoto".into(), "the new song".to_owned())]
+    );
 }
