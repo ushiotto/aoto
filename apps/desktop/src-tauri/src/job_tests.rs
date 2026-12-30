@@ -619,7 +619,7 @@ fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_docum
         &state,
         &Request::AudioSet {
             change,
-            expected: Expected::NOTHING,
+            refused: Expected::NOTHING,
         },
     )
     .expect("rate");
