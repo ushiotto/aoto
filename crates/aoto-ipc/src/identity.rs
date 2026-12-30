@@ -108,6 +108,7 @@ impl From<DocumentId> for String {
 /// ほかの依頼とぶつからないよう、十分に長い乱数にする ([`RequestId::fresh`])。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
 pub struct RequestId(String);
 
 impl RequestId {
@@ -173,6 +174,7 @@ impl From<RequestId> for String {
 /// 同じ名前を名乗るときだけ、送り直す ([`crate::call`])。書き方は 16 桁の 16 進。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
 pub struct InstanceId(u64);
 
 impl InstanceId {

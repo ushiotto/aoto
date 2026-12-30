@@ -10,7 +10,8 @@
 
 #![cfg(test)]
 
-mod wire;
+#[path = "../build/shape.rs"]
+mod shape;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -19,8 +20,6 @@ use aoto_core::{FrameSpan, Session};
 use aoto_ipc::{
     DocumentId, Failure, Numbers, Opened, PlayheadChange, Refusal, SampleOutline, View,
 };
-
-use wire::WIRE_ROOTS;
 
 /// ソケットを渡る型から届かない、生成された型。版の指紋 (`tests/protocol.rs`) には入らない。
 const WINDOW_ONLY: &[&str] = &[
@@ -81,6 +80,9 @@ const WINDOW_ONLY: &[&str] = &[
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。
+    // (`Answer` には、表示と、あとの効き目が、そのまま並ぶ。)
+    "ProjectView",
+    "Aftermath",
     "Expected",
     "DeviceSettings",
     "SamplerSettings",
@@ -106,31 +108,6 @@ fn bindings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/bindings")
 }
 
-/// `name` の型が `import` している型。
-fn imports_of(name: &str) -> Vec<String> {
-    let file = bindings_dir().join(format!("{name}.ts"));
-    let text = std::fs::read_to_string(&file)
-        .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-    text.lines()
-        .filter_map(|line| {
-            let (_, rest) = line.trim().split_once(" from \"./")?;
-            Some(rest.strip_suffix("\";")?.to_owned())
-        })
-        .collect()
-}
-
-/// `roots` と、そこから `import` をたどって届く型すべて。
-fn reachable_from(roots: &[&str]) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    let mut todo: Vec<String> = roots.iter().map(|name| (*name).to_owned()).collect();
-    while let Some(name) = todo.pop() {
-        if found.insert(name.clone()) {
-            todo.extend(imports_of(&name));
-        }
-    }
-    found
-}
-
 #[test]
 fn every_generated_type_either_crosses_the_socket_or_is_listed_as_window_only() {
     let all: BTreeSet<String> = std::fs::read_dir(bindings_dir())
@@ -144,7 +121,12 @@ fn every_generated_type_either_crosses_the_socket_or_is_listed_as_window_only() 
                 .into_owned()
         })
         .collect();
-    let wire = reachable_from(&WIRE_ROOTS);
+    let read = |name: &str| std::fs::read_to_string(bindings_dir().join(name)).ok();
+    let wire: BTreeSet<String> = shape::shape(read)
+        .files
+        .iter()
+        .filter_map(|name| Some(name.strip_suffix(".ts")?.to_owned()))
+        .collect();
     let window: BTreeSet<String> = WINDOW_ONLY.iter().map(|name| (*name).to_owned()).collect();
     let unclassified: Vec<&String> = all
         .iter()
@@ -153,16 +135,15 @@ fn every_generated_type_either_crosses_the_socket_or_is_listed_as_window_only() 
     assert!(
         unclassified.is_empty(),
         "生成された型 {unclassified:?} が、ソケットを渡るのか、画面だけが受け取るのか、決まっていません。\n\
-         - CLI とアプリのあいだの JSON に入るなら、Request か ProjectView から届くはずです \
-         (届かないなら、その JSON の見本を tests/protocol.rs の samples に足し、WIRE_ROOTS に根を足す)。\
-         形が変わるので、PROTOCOL_VERSION を上げます。\n\
-         - 画面だけが受け取るなら、このファイルの WINDOW_ONLY に名前を足す (版は上げない)。"
+         - CLI とアプリのあいだの JSON に入るなら、挨拶・封筒・応答 (build/shape.rs の ROOTS) から届くはずです。\
+         届かないのは、途中の項目の型が、`ts(type)` で手書きになっているからです。\n\
+         - 画面だけが受け取るなら、このファイルの WINDOW_ONLY に名前を足す。"
     );
     let both: Vec<&String> = window.intersection(&wire).collect();
     assert!(
         both.is_empty(),
-        "{both:?} は WINDOW_ONLY に載っていますが、Request か ProjectView から届きます (ソケットを渡る)。\
-         WINDOW_ONLY から消してください。形を変えたのなら、PROTOCOL_VERSION を上げます (tests/protocol.rs)。"
+        "{both:?} は WINDOW_ONLY に載っていますが、挨拶・封筒・応答から届きます (ソケットを渡る)。\
+         WINDOW_ONLY から消してください。"
     );
     let gone: Vec<&String> = window.difference(&all).collect();
     assert!(
@@ -227,6 +208,8 @@ fn failures() -> Vec<Failure> {
         Failure::ProtocolMismatch {
             server: 0,
             client: None,
+            server_made: None,
+            client_made: None,
         },
         Failure::AlreadyDone {
             succeeded: false,
