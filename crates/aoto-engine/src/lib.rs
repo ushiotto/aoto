@@ -1678,7 +1678,7 @@ impl Engine {
                     };
                     dry.fill(0.0);
                     broad.fill([0.0; 2]);
-                    self.sides.clear();
+                    self.sides.begin(len);
                     let mut stage = Stage {
                         outlet: Outlet {
                             pool,

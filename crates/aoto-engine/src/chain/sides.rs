@@ -20,9 +20,11 @@ struct Side {
 /// トラック 1 本ぶんの置き場。トラックごとに、区切りの頭で空にして使い回す。
 #[derive(Debug)]
 pub(crate) struct Sides {
-    sides: Vec<Side>,
+    places: Vec<Side>,
     /// どれかを使っているか。
     used: bool,
+    /// いまの区切りのフレーム数。置き場のうち、ここまでだけを使う。
+    frames: usize,
 }
 
 impl Sides {
@@ -33,15 +35,17 @@ impl Sides {
             frames: vec![[0.0; 2]; frames],
         };
         Self {
-            sides: (0..MAX_SIDES).map(|_| side()).collect(),
+            places: (0..MAX_SIDES).map(|_| side()).collect(),
             used: false,
+            frames,
         }
     }
 
-    /// 空にする。
-    pub(crate) fn clear(&mut self) {
+    /// 空にして、`frames` フレームの区切りを始める。
+    pub(crate) fn begin(&mut self, frames: usize) {
+        self.frames = frames;
         if self.used {
-            for side in &mut self.sides {
+            for side in &mut self.places {
                 side.chain = None;
             }
             self.used = false;
@@ -55,22 +59,25 @@ impl Sides {
         from: usize,
         frames: usize,
     ) -> Option<&mut [Frame]> {
-        let held = self.sides.iter().position(|own| own.chain == Some(chain));
-        let at = held.or_else(|| self.sides.iter().position(|own| own.chain.is_none()))?;
-        let side = self.sides.get_mut(at)?;
+        let held = self.places.iter().position(|own| own.chain == Some(chain));
+        let at = held.or_else(|| self.places.iter().position(|own| own.chain.is_none()))?;
+        let side = self.places.get_mut(at)?;
         if held.is_none() {
             side.chain = Some(chain);
-            side.frames.fill([0.0; 2]);
+            // 使うところだけ: 全部を消すと、短い区切りでは、足す仕事よりずっと重い。
+            side.frames.get_mut(..self.frames)?.fill([0.0; 2]);
             self.used = true;
         }
-        side.frames.get_mut(from..from + frames)
+        side.frames
+            .get_mut(..self.frames)?
+            .get_mut(from..from + frames)
     }
 
     /// `chain` に向かう音の、`from` フレームめから。
     pub(super) fn to(&self, chain: RackChainId, from: usize) -> Option<&[Frame]> {
-        let own = self.sides.iter().filter(|_| self.used);
+        let own = self.places.iter().filter(|_| self.used);
         let mut own = own.filter(|own| own.chain == Some(chain));
-        own.next()?.frames.get(from..)
+        own.next()?.frames.get(from..self.frames)
     }
 
     /// `is_there` でないチェーンに向かう音を、`from` フレームめから `buf` に足す。足す順は ID の順: 置き場の順は、ブロックの切り方で変わる。
@@ -85,7 +92,7 @@ impl Sides {
         }
         let mut last = None;
         while let Some(chain) = {
-            let chains = self.sides.iter().filter_map(|own| own.chain);
+            let chains = self.places.iter().filter_map(|own| own.chain);
             chains.filter(|own| Some(*own) > last).min()
         } {
             last = Some(chain);
