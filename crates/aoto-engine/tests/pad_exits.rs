@@ -330,14 +330,71 @@ fn edited(turns: &[(usize, Turn)], cut: usize) -> Vec<f32> {
     heard
 }
 
-/// いちばん大きな、隣のフレームとの差。
-fn steepest(heard: &[f32]) -> f32 {
+/// 左の、隣のフレームとの差。
+fn steps(heard: &[f32]) -> Vec<f32> {
     let left = heard.as_chunks::<2>().0.iter().map(|own| own[0]);
     let next = left.clone().skip(1);
-    left.zip(next)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f32::max)
+    left.zip(next).map(|(a, b)| (a - b).abs()).collect()
 }
+
+/// いちばん大きな、隣のフレームとの差。
+fn steepest(heard: &[f32]) -> f32 {
+    steps(heard).into_iter().fold(0.0, f32::max)
+}
+
+/// `turns` を鳴らしながら行った音 `heard` が、鳴っている音そのものより、いちばん大きく跳ぶところ: (越えたぶん, およそのフレーム)。
+///
+/// 比べる相手は、同じ編集を、そのとき鳴っている音のすぐあとに済ませたキットの、同じところ (そこまでの編集の、1 つずつ)。歪んだ道がいくつも重なれば、音そのものが
+/// 急なので、決まった数とは比べられない。
+fn leap(turns: &[(usize, Turn)], heard: &[f32]) -> (f32, usize) {
+    let peak = |own: &[f32]| own.iter().fold(0.0_f32, |most, x| most.max(x.abs()));
+    // `NEAR` フレームごとの、いちばん大きな動きと、いちばん大きな音。
+    let stills: Vec<Vec<(f32, f32)>> = (0..=turns.len())
+        .map(|done| {
+            let done = turns[..done].iter().map(|(at, turn)| (struck(*at), *turn));
+            let done: Vec<_> = done.collect();
+            let still = edited(&done, 512);
+            let steps = steps(&still);
+            let loud = still.chunks(NEAR * 2).map(peak);
+            steps.chunks(NEAR).map(peak).zip(loud).collect()
+        })
+        .collect();
+    let leaps = steps(heard)
+        .chunks(NEAR)
+        .enumerate()
+        .map(|(at, own)| {
+            let done = turns.partition_point(|(turn, _)| *turn < (at + 1) * NEAR);
+            // 道の遅れは編集で変わるので、隣も見る。
+            let near = stills[..=done]
+                .iter()
+                .flat_map(|still| &still[at.saturating_sub(1)..(at + 2).min(still.len())]);
+            let (step, loud) = near.fold((0.0_f32, 0.0_f32), |most, own| {
+                (most.0.max(own.0), most.1.max(own.1))
+            });
+            // 5 ms で切り替わるので、1 フレームに、音量の 1/240 だけ余分に動ける。歪みの手前で切り替わる道では、その倍まで。
+            (peak(own) - step - loud / 120.0, at * NEAR)
+        })
+        .collect::<Vec<_>>();
+    let most = leaps.into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+    most.expect("a sound")
+}
+
+/// `at` フレームの編集を、いつ済ませておくか: そのとき鳴っている音の、鳴り始めのすぐあと。鳴っている音は、鳴り始めたときの出口で
+/// 鳴り終わるので、鳴り始めより前には動かせない。
+fn struck(at: usize) -> usize {
+    let start = at / EVERY * EVERY;
+    if at == start {
+        at
+    } else {
+        start + 1
+    }
+}
+
+/// [`edited`] のキットの、音の間隔。
+const EVERY: usize = BEAT / 4;
+
+/// 音を比べる 1 区切りのフレーム数。
+const NEAR: usize = 64;
 
 proptest! {
     #![proptest_config(aoto_cases::usual(96))]
@@ -354,20 +411,23 @@ proptest! {
         let again = edited(&turns, cut);
         let bits = |own: &[f32]| own.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         prop_assert!(bits(&heard) == bits(&again), "blocks of {cut}");
-        // 5 ms で切り替わるので、1 フレームに動くのは、鳴っている音の動きと、音量の 1/240 くらい。
-        let most = steepest(&heard);
-        prop_assert!(most < 0.08, "a step of {most}");
+        let (most, at) = leap(&turns, &heard);
+        prop_assert!(most <= 0.0, "a leap of {most} at {at}");
     }
 }
 
-/// 上の性質テストの物差し: 編集のないキットと、ミュートだけのキットは、どのくらい動くか。
+/// CI で見つかった例: 名指しが休み、歪みのチェーンの写しも鳴り出すと、音そのものが、1 フレームに 0.11 動く。プチッとは言っていない。
 #[test]
-fn the_steps_of_a_kit_without_edits() {
-    let still = steepest(&edited(&[], 512));
-    let muted = [(5_000, Turn::Mute(1, true)), (9_000, Turn::Mute(1, false))];
-    let muted = steepest(&edited(&muted, 512));
-    println!("still {still}, muted {muted}");
-    assert!(still < 0.05 && muted < 0.05, "{still} {muted}");
+fn a_kit_that_is_steep_by_itself_is_no_click() {
+    let turns = [
+        (0, Turn::Before(true)),
+        (0, Turn::Copy(2)),
+        (2_330, Turn::Mute(3, false)),
+    ];
+    let heard = edited(&turns, 512);
+    assert!(steepest(&heard) > 0.1);
+    let (most, at) = leap(&turns, &heard);
+    assert!(most <= 0.0, "a leap of {most} at {at}");
 }
 
 /// 鳴っている途中に、名指ししたチェーンが消えるか、名指しが休むと、その音は、いつもの入口で最後まで鳴り続ける。
