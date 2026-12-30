@@ -9,10 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::Change;
 use crate::command::{Command, CommandError};
 use crate::devices::Device;
 use crate::envelope::Automated;
-use crate::history::Change;
 use crate::ids::{
     DeviceId, Host, HostRef, IdAllocator, RackChainId, RackChainRef, RackId, RackRef, TrackId,
 };

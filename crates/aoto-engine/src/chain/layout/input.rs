@@ -181,7 +181,7 @@ impl Layouts {
 #[cfg(test)]
 mod tests {
     use aoto_core::strategies::{rack_turn, RackSeed};
-    use aoto_core::{Command, DeviceKind, Session};
+    use aoto_core::{Command, DeviceKind, DeviceSettings, Session};
     use proptest::prelude::*;
     use serde_json::{json, Value};
 
@@ -353,7 +353,7 @@ mod tests {
     fn nothing_before_the_effects_is_late() {
         let rate = aoto_core::SampleRate::clamped(48_000);
         for kind in DeviceKind::ALL {
-            let late = super::super::super::latency(kind, rate).get();
+            let late = super::super::super::latency(&DeviceSettings::default_of(kind), rate).get();
             assert!(late == 0 || kind.part() == ChainPart::Audio, "{kind:?}");
         }
     }

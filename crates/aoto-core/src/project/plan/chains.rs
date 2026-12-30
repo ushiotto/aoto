@@ -1,8 +1,8 @@
 //! デバイスのチェーンとラックの、複数の組が使う変更。
 
+use crate::change::{line_change, Change};
 use crate::command::CommandError;
 use crate::envelope::Automated;
-use crate::history::{line_change, Change};
 use crate::ids::{DeviceId, DeviceRef, Host, HostRef, MacroId, RackRef, TrackId};
 use crate::mapping::MapTarget;
 use crate::parameters::{ParamError, ParamId, ParamValue};

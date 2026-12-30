@@ -1,11 +1,11 @@
 //! デバイスの編集。
 
+use crate::change::Change;
 use crate::command::family::Devices;
 use crate::command::CommandError;
 use crate::devices::{
     check_place, check_room, places, ChainError, Device, DeviceKind, MAX_HISTORY_DEVICES,
 };
-use crate::history::Change;
 use crate::ids::{ChainPlace, DeviceRef, HostRef, IdAllocator, ParamHome};
 use crate::project::{Chain, Project};
 use crate::racks;

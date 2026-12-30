@@ -13,10 +13,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::Change;
 use crate::choices::{Instrument, SampleMode};
 use crate::command::{Command, CommandError};
 use crate::devices::{PadSettings, SamplerSettings};
-use crate::history::Change;
 use crate::ids::{
     AssetId, AssetRef, Host, HostRef, IdAllocator, PadId, PadRef, RackChainId, RackChainRef, Ref,
     TrackId, TrackRef,

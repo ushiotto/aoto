@@ -75,20 +75,28 @@
 
 mod ceiling;
 mod chorus;
+mod crush;
 mod delay;
+mod drive;
 mod dynamics;
+mod effect;
 mod eq;
+mod filter;
+mod gain;
 mod history;
 mod layout;
+mod limiter;
 mod reverb;
 mod saturator;
 mod sides;
+mod svf;
+mod unit;
 
 use std::cell::Cell;
 
 use aoto_core::{
-    Automated, Automation, Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host,
-    ParamId, ParamValue, RackChainId, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
+    Automated, Automation, Device, DeviceId, DeviceSettings, Host, ParamId, ParamValue,
+    RackChainId, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
 use crate::envelope::{
@@ -101,19 +109,15 @@ use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
 
 use ceiling::Grip;
-use chorus::Chorus;
-use delay::{Delay, ROUNDING};
-use dynamics::{Compressor, Limiter};
+use delay::ROUNDING;
 pub use eq::eq_response_db;
-use eq::Eq;
 pub(crate) use history::{Tanks, MAX_ALIVE};
 use layout::Layout;
 pub(crate) use layout::{effects_of, exit_of, LayoutPlan, Layouts};
 #[cfg(test)]
 pub(crate) use layout::{LaneInput, RackInput};
-use reverb::Reverb;
-use saturator::Saturator;
 pub(crate) use saturator::Tables;
+use unit::Unit;
 
 /// 1 トラックのエフェクトの数の上限。制御側が断る数 ([`aoto_core::MAX_DEVICES_PER_TRACK`]) と同じ定数から決まる。
 pub(crate) const MAX_EFFECTS: usize = MAX_EFFECTS_PER_TRACK;
@@ -186,28 +190,14 @@ impl LatencyFrames {
     }
 }
 
-/// `kind` のデバイスの、`rate` での遅れ。設定にも、バイパスにもよらない。ほかのトラックを鍵にするコンプレッサーだけは、鍵のほうが
-/// 遅く着くとき、そのぶんを足して待つ ([`crate::route`])。
+/// `settings` のデバイスの、`rate` での遅れ ([`effect::Effect::latency`])。バイパスにはよらない。ほかのトラックを鍵にするコンプレッサーだけは、
+/// 鍵のほうが遅く着くとき、そのぶんを足して待つ ([`crate::route`])。
+///
+/// いまは、どのデバイスの遅れも、種類とレートだけで決まる。設定で変わるものを足すなら、線の長さ ([`crate::route::slowest_device`]) も
+/// 決め直す。
 #[must_use]
-pub const fn latency(kind: DeviceKind, rate: SampleRate) -> LatencyFrames {
-    match kind {
-        DeviceKind::Scale
-        | DeviceKind::Chord
-        | DeviceKind::Arpeggiator
-        | DeviceKind::Instrument
-        | DeviceKind::Drive
-        | DeviceKind::Crush
-        | DeviceKind::Filter
-        | DeviceKind::Gain
-        | DeviceKind::Eq
-        | DeviceKind::Delay
-        | DeviceKind::Reverb
-        | DeviceKind::Chorus => LatencyFrames(0),
-        DeviceKind::Saturator => LatencyFrames(saturator::LATENCY_FRAMES),
-        DeviceKind::Compressor | DeviceKind::Limiter => {
-            LatencyFrames(dynamics::lookahead_frames(rate))
-        }
-    }
+pub fn latency(settings: &DeviceSettings, rate: SampleRate) -> LatencyFrames {
+    LatencyFrames(Unit::latency(settings, rate))
 }
 
 /// 計画の中のエフェクト 1 つ: どのデバイスか、バイパス中か、設定値 (エンジンが向かう目標値)。
@@ -414,666 +404,6 @@ impl Smoothed {
     }
 }
 
-/// デバイス 1 つの、持ち越す状態と、いまの値から作った計算。種類ごとに variant が 1 つで、状態も計算もその中にある。
-///
-/// 状態と計算を別々の値にしない: 別々だと「フィルターの状態に、クラッシャーの計算」という組が書けてしまい、
-/// その組をどう扱うか (前は、音を素通しした) を決めることになる。ここでは、その組が作れない。
-/// 計算は、値が動いたとき (計画が替わったときと、向かっている途中の 1 フレームごと) に作り直す ([`Unit::tune`])。
-/// ブロックごとには作り直さない (フィルターの係数は `tan`、音量は `powf` を使う)。
-#[derive(Debug)]
-enum Unit {
-    /// 何も持たず、何もしない (音源)。
-    Idle,
-    /// 歪み。`None` なら歪みなし。
-    Drive(Option<(Distortion, f64)>),
-    /// サンプルホールドと、段。取り込む時計 (`phase`) は左右で 1 つ、取り込んだ値は左右別々。`phase` が 1 から始まるので、最初のサンプルは必ず取り込まれる。
-    Crush {
-        phase: f64,
-        held: Frame,
-        /// 1 サンプルで進む位相 (0 で、サンプルホールドなし)。
-        per_sample: f64,
-        /// 段の幅 (ビット数がオフなら `None`)。
-        step: Option<f64>,
-    },
-    /// フィルター。`None` ならフィルターなし (積分器は空)。
-    Filter {
-        ic1: Frame,
-        ic2: Frame,
-        svf: Option<Svf>,
-    },
-    Gain(f64),
-    /// 大きいものは箱に入れる: 置き場の大きさは、そこにいるデバイスの種類で決まる。
-    Eq(Box<Eq>),
-    Saturator(Box<Saturator>),
-    Delay(Box<Delay>),
-    Reverb(Box<Reverb>),
-    Chorus(Box<Chorus>),
-    Compressor(Box<Compressor>),
-    Limiter(Box<Limiter>),
-}
-
-impl Unit {
-    /// `kind` のデバイスの、まっさらな状態。計算は、[`Unit::tune`] が作る。確保する (制御側で呼ぶ)。
-    fn new(plan: &DevicePlan, tanks: &mut Tanks, rate: SampleRate) -> Self {
-        match plan.settings.kind() {
-            // エフェクトの置き場には来ない ([`aoto_core::ChainPart`])。
-            DeviceKind::Scale
-            | DeviceKind::Chord
-            | DeviceKind::Arpeggiator
-            | DeviceKind::Instrument => Self::Idle,
-            DeviceKind::Drive => Self::Drive(None),
-            DeviceKind::Crush => Self::Crush {
-                phase: 1.0,
-                held: [0.0; 2],
-                per_sample: 0.0,
-                step: None,
-            },
-            DeviceKind::Filter => Self::Filter {
-                ic1: [0.0; 2],
-                ic2: [0.0; 2],
-                svf: None,
-            },
-            DeviceKind::Gain => Self::Gain(1.0),
-            DeviceKind::Eq => Self::Eq(Box::new(Eq::new())),
-            DeviceKind::Saturator => Self::Saturator(Box::new(Saturator::new())),
-            DeviceKind::Delay => Self::Delay(Box::new(Delay::new(tanks, plan, rate))),
-            DeviceKind::Reverb => Self::Reverb(Box::new(Reverb::new(tanks, plan, rate))),
-            DeviceKind::Chorus => Self::Chorus(Box::new(Chorus::new(tanks, plan, rate))),
-            DeviceKind::Compressor => Self::Compressor(Box::new(Compressor::new(plan, rate))),
-            DeviceKind::Limiter => Self::Limiter(Box::new(Limiter::new(rate))),
-        }
-    }
-
-    /// 同じ種類の `old` の写しにする。確保も解放もしない: 箱の中身は、箱の中へ写す。長い履歴は写さず、同じ置き場を使う
-    /// (`old` もまだ鳴らすなら、[`Unit::fork`] する)。
-    fn copy_from(&mut self, old: &Self) {
-        match (self, old) {
-            (Self::Eq(own), Self::Eq(old)) => own.clone_from(old),
-            (Self::Saturator(own), Self::Saturator(old)) => own.clone_from(old),
-            (Self::Delay(own), Self::Delay(old)) => own.continue_from(old),
-            (Self::Reverb(own), Self::Reverb(old)) => own.continue_from(old),
-            (Self::Chorus(own), Self::Chorus(old)) => own.continue_from(old),
-            (Self::Compressor(own), Self::Compressor(old)) => own.copy_from(old),
-            (Self::Limiter(own), Self::Limiter(old)) => own.copy_from(old),
-            // 種類が違うことはない ([`DeviceSlot::is_of`])。
-            (
-                _,
-                Self::Idle
-                | Self::Eq(_)
-                | Self::Saturator(_)
-                | Self::Delay(_)
-                | Self::Reverb(_)
-                | Self::Chorus(_)
-                | Self::Compressor(_)
-                | Self::Limiter(_),
-            ) => {}
-            (own, Self::Drive(drive)) => *own = Self::Drive(*drive),
-            (own, Self::Gain(gain)) => *own = Self::Gain(*gain),
-            (
-                own,
-                &Self::Crush {
-                    phase,
-                    held,
-                    per_sample,
-                    step,
-                },
-            ) => {
-                *own = Self::Crush {
-                    phase,
-                    held,
-                    per_sample,
-                    step,
-                };
-            }
-            (own, &Self::Filter { ic1, ic2, svf }) => *own = Self::Filter { ic1, ic2, svf },
-        }
-    }
-
-    /// 前の計画の、同じデバイスの中身を、入れ替えて受け取った。`fresh` は、この計画が持ってきた、まっさらなもの。
-    /// 計画で大きさの決まるものが足りなければ、`fresh` のものに移す。確保も解放もしない。
-    fn grow(&mut self, fresh: &mut Self) {
-        if let (Self::Compressor(own), Self::Compressor(fresh)) = (self, fresh) {
-            own.grow(fresh);
-        }
-    }
-
-    /// 遅らせる長さを、向かう途中なしで、計画のものにする。
-    fn settle_delay(&mut self) {
-        if let Self::Compressor(compressor) = self {
-            compressor.settle_delay();
-        }
-    }
-
-    /// 並べ替えの前の並びに残る。長い履歴の置き場は、新しい並びが続けて使う。
-    fn fork(&mut self) {
-        match self {
-            Self::Delay(delay) => delay.fork(),
-            Self::Reverb(reverb) => reverb.fork(),
-            Self::Chorus(chorus) => chorus.fork(),
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Saturator(_)
-            | Self::Compressor(_)
-            | Self::Limiter(_) => {}
-        }
-    }
-
-    /// 前の並びに残った、同じデバイスの枝 `twin` が覚える音から、自分が覚える音へ、少しずつつなぐ。
-    fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
-        match (self, twin) {
-            (Self::Delay(own), Self::Delay(twin)) => own.join(twin, wait, frames),
-            (Self::Reverb(own), Self::Reverb(twin)) => own.join(twin, wait, frames),
-            (Self::Chorus(own), Self::Chorus(twin)) => own.join(twin, wait, frames),
-            (
-                _,
-                Self::Idle
-                | Self::Drive(_)
-                | Self::Crush { .. }
-                | Self::Filter { .. }
-                | Self::Gain(_)
-                | Self::Eq(_)
-                | Self::Saturator(_)
-                | Self::Delay(_)
-                | Self::Reverb(_)
-                | Self::Chorus(_)
-                | Self::Compressor(_)
-                | Self::Limiter(_),
-            ) => {}
-        }
-    }
-
-    /// 覚える音を、少なくともこの `frames` フレームのあいだは、つなぎ始めない ([`Self::join`])。
-    fn hold(&mut self, frames: u32) {
-        match self {
-            Self::Delay(delay) => delay.hold(frames),
-            Self::Reverb(reverb) => reverb.hold(frames),
-            Self::Chorus(chorus) => chorus.hold(frames),
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Saturator(_)
-            | Self::Compressor(_)
-            | Self::Limiter(_) => {}
-        }
-    }
-
-    /// 履歴の読みどころを、つないでいる途中か。
-    fn gliding(&self) -> bool {
-        match self {
-            Self::Delay(delay) => delay.gliding(),
-            Self::Reverb(reverb) => reverb.gliding(),
-            Self::Chorus(chorus) => chorus.gliding(),
-            Self::Compressor(compressor) => compressor.gliding(),
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Saturator(_)
-            | Self::Limiter(_) => false,
-        }
-    }
-
-    /// 持ち越す状態を、まっさらに戻す。確保も解放もしない。
-    fn clear(&mut self) {
-        match self {
-            Self::Idle | Self::Drive(_) | Self::Gain(_) => {}
-            Self::Crush { phase, held, .. } => {
-                *phase = 1.0;
-                *held = [0.0; 2];
-            }
-            Self::Filter { ic1, ic2, .. } => {
-                *ic1 = [0.0; 2];
-                *ic2 = [0.0; 2];
-            }
-            Self::Eq(eq) => eq.clear(),
-            Self::Saturator(saturator) => saturator.clear(),
-            Self::Delay(delay) => delay.clear(),
-            Self::Reverb(reverb) => reverb.clear(),
-            Self::Chorus(chorus) => chorus.clear(),
-            Self::Compressor(compressor) => compressor.clear(),
-            Self::Limiter(limiter) => limiter.clear(),
-        }
-    }
-
-    /// ここまでは無音だった (余韻が終わった): 前に聞き逃した音 ([`Self::miss`]) は、もう読まれない。
-    fn follow_silence(&mut self) {
-        match self {
-            Self::Chorus(chorus) => chorus.follow_silence(),
-            Self::Delay(delay) => delay.entrance().open(),
-            Self::Reverb(reverb) => reverb.entrance().open(),
-            _ => {}
-        }
-    }
-
-    /// 音が、このデバイスを通らずに過ぎていく (バイパスしきっている)。
-    fn miss(&mut self) {
-        match self {
-            Self::Chorus(chorus) => chorus.shut(),
-            Self::Delay(delay) => delay.entrance().close_for(0),
-            Self::Reverb(reverb) => reverb.entrance().close_for(0),
-            _ => {}
-        }
-    }
-
-    /// 鳴っている途中に挿したか、バイパスを解いた。並びが聞こえ始めるまでの `frames` フレームのあいだは、動かしたデバイスや道の線に残っている音が
-    /// 出きる途中で、来る音の時刻が飛ぶことがある。覚えるデバイスは、その音を、あとから聞かせない。
-    fn miss_for(&mut self, frames: u32) {
-        match self {
-            Self::Chorus(chorus) => chorus.miss_for(frames),
-            Self::Delay(delay) => delay.entrance().close_for(frames),
-            Self::Reverb(reverb) => reverb.entrance().close_for(frames),
-            _ => {}
-        }
-    }
-
-    /// いまの値 `values` ([`DeviceKind::params`] の順) での計算を作る。持ち越す状態は変えない。
-    fn tune(&mut self, plan: &DevicePlan, values: &[Smoothed], sample_rate: SampleRate) {
-        let settings = &plan.settings;
-        let rate = f64::from(sample_rate.hz());
-        let params = settings.kind().params();
-        let value = |param: ParamId| {
-            let mut pairs = params.iter().zip(values);
-            let found = pairs.find(|(own, _)| **own == param);
-            found.map_or(0.0, |(_, value)| value.current())
-        };
-        // 状態は、いつも同じ設定の種類から作り ([`DeviceSlot::new`])、同じ種類どうしでしか入れ替えないので、設定の種類は
-        // 合っている。場合分けは `Unit` だけでする: 種類を足したら、ここに書くまでコンパイルできない。
-        match self {
-            Self::Idle => {}
-            Self::Drive(drive) => {
-                let DeviceSettings::Drive { distortion, .. } = settings else {
-                    return;
-                };
-                let db = value(ParamId::DriveDb);
-                *drive = (db > 0.0).then(|| (*distortion, db_to_gain(db)));
-            }
-            Self::Crush {
-                per_sample, step, ..
-            } => {
-                let DeviceSettings::Crush { crush_bits, .. } = settings else {
-                    return;
-                };
-                let levels = (*crush_bits > 0)
-                    .then(|| 1u32.checked_shl(u32::from(*crush_bits)))
-                    .flatten();
-                *per_sample = value(ParamId::CrushRateHz) / rate;
-                *step = levels.map(|levels| 2.0 / f64::from(levels));
-            }
-            Self::Filter { ic1, ic2, svf } => {
-                let DeviceSettings::Filter { filter, .. } = settings else {
-                    return;
-                };
-                let (cutoff, resonance) = (value(ParamId::CutoffHz), value(ParamId::Resonance));
-                *svf = Svf::new(*filter, cutoff, resonance, rate);
-                if svf.is_none() {
-                    // 残しておくと、戻したときに、オフにした瞬間の続きが鳴り出す。
-                    (*ic1, *ic2) = ([0.0; 2], [0.0; 2]);
-                }
-            }
-            Self::Gain(gain) => *gain = db_to_gain(value(ParamId::GainDb)),
-            Self::Eq(eq) => eq.tune(values, rate),
-            Self::Saturator(saturator) => {
-                let DeviceSettings::Saturator { sat_shape, .. } = settings else {
-                    return;
-                };
-                let blend = ParamId::SatShape.descriptor().smoothing;
-                saturator.bend_as(*sat_shape, blend.frames(sample_rate));
-                saturator.tune(
-                    value(ParamId::SatDriveDb),
-                    value(ParamId::SatOutputDb),
-                    value(ParamId::SatMix),
-                );
-            }
-            Self::Delay(delay) => {
-                let DeviceSettings::Delay(settings) = settings else {
-                    return;
-                };
-                delay.tune(settings, value, plan.beat, sample_rate);
-            }
-            Self::Reverb(reverb) => {
-                let DeviceSettings::Reverb(settings) = settings else {
-                    return;
-                };
-                reverb.tune(settings, value, sample_rate);
-            }
-            Self::Chorus(chorus) => chorus.tune(value, sample_rate),
-            Self::Compressor(unit) => {
-                unit.tune(value, plan);
-            }
-            Self::Limiter(limiter) => {
-                limiter.tune(value);
-            }
-        }
-    }
-
-    /// 効いている割合 (門) を、デバイスが自分で使うか。元の音も遅らせてつなぐデバイスがそうする: バイパスしきっていても
-    /// 音 (遅らせている音) を持っているので、通さなければならない。`false` なら、[`Unit::run`] が元の音とつなぎ、
-    /// バイパスしきっているあいだは通さない。
-    const fn blends_itself(&self) -> bool {
-        match self {
-            Self::Saturator(_) | Self::Compressor(_) | Self::Limiter(_) => true,
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Delay(_)
-            | Self::Reverb(_)
-            | Self::Chorus(_) => false,
-        }
-    }
-
-    /// バイパスし終わった。戻したときに前の音を出さないデバイスは、ここで状態を消す。確保も解放もしない。
-    fn shut(&mut self) {
-        match self {
-            Self::Eq(eq) => eq.clear(),
-            Self::Filter { ic1, ic2, .. } => {
-                *ic1 = [0.0; 2];
-                *ic2 = [0.0; 2];
-            }
-            // 凍らせておくと、戻した瞬間に、止めたときのやまびこや残響の続きが鳴る。流し続けると、聞こえないのに計算だけが要る。
-            Self::Delay(delay) => delay.clear(),
-            Self::Reverb(reverb) => reverb.clear(),
-            // 揺れの位置は、止めたときのまま残す (クラッシャーの時計と同じ)。
-            Self::Chorus(chorus) => chorus.shut(),
-            // 遅らせている音は残す。下げる量は、戻したところから付け直す。
-            Self::Compressor(compressor) => compressor.shut(),
-            Self::Limiter(limiter) => limiter.shut(),
-            // クラッシャーは、止めたときのまま残す。サチュレーターの歪ませるほうの履歴は、戻すときに、遅らせている音から作り直す。
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Gain(_)
-            | Self::Saturator(_) => {}
-        }
-    }
-
-    /// 余韻も、取り込んだままの値もないか: 0 を入れれば、ちょうど 0 が出る (出力に使わない状態は数えない)。
-    /// `shut` は、バイパスしきっているか。
-    fn is_at_rest(&self, shut: bool) -> bool {
-        if shut && !self.blends_itself() {
-            return true;
-        }
-        let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
-        match self {
-            Self::Idle | Self::Drive(_) | Self::Gain(_) | Self::Filter { svf: None, .. } => true,
-            Self::Crush {
-                held, per_sample, ..
-            } => *per_sample <= 0.0 || zero(held),
-            Self::Filter { ic1, ic2, .. } => zero(ic1) && zero(ic2),
-            Self::Eq(eq) => eq.is_at_rest(),
-            Self::Saturator(saturator) => saturator.is_at_rest(),
-            Self::Delay(delay) => delay.is_at_rest(),
-            Self::Reverb(reverb) => reverb.is_at_rest(),
-            Self::Chorus(chorus) => chorus.is_at_rest(),
-            Self::Compressor(compressor) => compressor.is_at_rest(),
-            Self::Limiter(limiter) => limiter.is_at_rest(),
-        }
-    }
-
-    /// 無音を通しても、音に出ないものも含めて、もう何も動かないか (時計は [`Self::rest`] が進める)。[`Self::is_at_rest`] だけでは、
-    /// 0 しか出さないあいだも戻っていく、下げる量が分からない。
-    fn is_still(&self, shut: bool) -> bool {
-        match self {
-            Self::Compressor(compressor) => compressor.is_still(shut),
-            Self::Limiter(limiter) => limiter.is_still(shut),
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Saturator(_)
-            | Self::Delay(_)
-            | Self::Reverb(_)
-            | Self::Chorus(_) => self.is_at_rest(shut),
-        }
-    }
-
-    /// このデバイスを通さない音 `buf` に、天井のあるデバイスなら、天井を割合 `share` だけ効かせる。
-    fn restrain(&self, share: f64, buf: &mut [Frame]) {
-        if let Self::Limiter(limiter) = self {
-            for frame in buf {
-                limiter.restrain(share, frame);
-            }
-        }
-    }
-
-    /// 直近に、いちばん大きく下げた量 (dB)。下げないデバイスでは `None`。
-    fn reduction(&self) -> Option<f64> {
-        match self {
-            Self::Compressor(compressor) => Some(compressor.reduction()),
-            Self::Limiter(limiter) => Some(limiter.reduction()),
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Saturator(_)
-            | Self::Delay(_)
-            | Self::Reverb(_)
-            | Self::Chorus(_) => None,
-        }
-    }
-
-    /// これから先、このデバイスから出うる、いちばん大きな音 (絶対値の上界)。入力は、これから先 `input` を超えないとする。
-    /// 値は、もう動いていないとする。`shut` は、バイパスしきっているか。
-    ///
-    /// 止めたトラックの余韻は、これをチェーンの順にたどった、出口での大きさで終わりを決める ([`Chain::ring`])。だから、
-    /// うしろに音を大きくするデバイスがあれば、前のデバイスの余韻は、そのぶん長く待つ。小さくなってもまた鳴るもの
-    /// (うなり、やまびこの間) は、いまの出力ではなく、持っている状態から見積もる。
-    fn reach(&self, shut: bool, input: f64) -> f64 {
-        if shut && !self.blends_itself() {
-            return input;
-        }
-        match self {
-            Self::Idle | Self::Drive(None) | Self::Filter { svf: None, .. } => input,
-            // 折り返しても切っても、入った大きさを超えず、1 も超えない。ただし折り返しは、1 を足してから引くので、1 の刻みに丸まる
-            // (とても小さな音では、入った大きさより大きくなる)。
-            Self::Drive(Some((Distortion::Fold, gain))) if input > 0.0 => {
-                (input * gain * ROUNDING + f64::EPSILON).min(1.0)
-            }
-            Self::Drive(Some((_, gain))) => (input * gain).min(1.0),
-            Self::Crush {
-                held,
-                per_sample,
-                step,
-                ..
-            } => {
-                let held = if *per_sample > 0.0 {
-                    peak(held).max(input)
-                } else {
-                    input
-                };
-                match step {
-                    // 段の半分に届かない音は、0 に丸まる。届く音は、多くても 2 倍に丸まる。
-                    Some(step) if held < step / 2.0 => 0.0,
-                    Some(_) => held * 2.0,
-                    None => held,
-                }
-            }
-            Self::Filter {
-                ic1,
-                ic2,
-                svf: Some(svf),
-            } => ring_reach(svf.k, svf.mix(), ic1, ic2, input) * ROUNDING,
-            Self::Gain(gain) => input * gain,
-            Self::Eq(eq) => eq.reach(input) * ROUNDING,
-            Self::Saturator(saturator) => saturator.reach(shut, input) * ROUNDING,
-            Self::Delay(delay) => delay.reach(input),
-            Self::Reverb(reverb) => reverb.reach(input),
-            Self::Chorus(chorus) => chorus.reach(input),
-            Self::Compressor(compressor) => compressor.reach(shut, input),
-            Self::Limiter(limiter) => limiter.reach(shut, input),
-        }
-    }
-
-    /// 入力の小さな違いが、出力で大きくなる割合の上界。持っている状態にはよらない: 前のデバイスの消えかけた余韻が、
-    /// このデバイスを通ったあとに、どれだけの大きさになるかを見積もる ([`Chain::at_rest`])。
-    /// 値は、もう動いていないとする。`shut` は、バイパスしきっているか。
-    fn gain(&self, shut: bool) -> f64 {
-        if shut && !self.blends_itself() {
-            return 1.0;
-        }
-        match self {
-            // 段は、違いを大きくしない (丸める境をまたぐフレームが、わずかに動くだけ)。
-            Self::Idle
-            | Self::Drive(None)
-            | Self::Filter { svf: None, .. }
-            | Self::Crush { .. } => 1.0,
-            Self::Drive(Some((_, gain))) | Self::Gain(gain) => *gain,
-            Self::Filter { svf: Some(svf), .. } => driven(svf.k, svf.mix()),
-            Self::Eq(eq) => eq.gain(),
-            Self::Saturator(saturator) => saturator.gain(shut),
-            Self::Delay(delay) => delay.gain(),
-            Self::Reverb(reverb) => reverb.gain(),
-            Self::Chorus(chorus) => chorus.gain(),
-            Self::Compressor(compressor) => compressor.gain(shut),
-            Self::Limiter(limiter) => limiter.gain(shut),
-        }
-    }
-
-    /// 余韻だけになっていたチェーンに、また音が入る。まだ休んでいないデバイスの時計も、頭から始める: 鳴らし直した音の刻みが、
-    /// 前の音の余韻がどこまで進んでいたかによらない。
-    fn restart_clock(&mut self) {
-        match self {
-            Self::Crush { phase, .. } => *phase = 1.0,
-            Self::Chorus(chorus) => chorus.restart(),
-            // 時計を持たない。
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_)
-            | Self::Saturator(_)
-            | Self::Delay(_)
-            | Self::Reverb(_)
-            | Self::Compressor(_)
-            | Self::Limiter(_) => {}
-        }
-    }
-
-    /// 余韻のないデバイス ([`Self::is_at_rest`]) に、無音を `frames` フレーム通したのと同じだけ、時計を進める。
-    /// 1 フレームずつ足す: まとめて掛けると、丸めが変わる。`shut` は、バイパスしきっているか。
-    fn rest(&mut self, frames: usize, shut: bool) {
-        match self {
-            Self::Compressor(compressor) => compressor.rest(frames, shut),
-            Self::Limiter(limiter) => limiter.rest(frames, shut),
-            // ほかは、バイパスしきっていれば、時計も止まっている。
-            _ if shut => {}
-            Self::Crush {
-                phase, per_sample, ..
-            } if *per_sample > 0.0 => {
-                for _ in 0..frames {
-                    if *phase >= 1.0 {
-                        *phase -= phase.floor();
-                    }
-                    *phase += *per_sample;
-                }
-            }
-            Self::Saturator(saturator) => saturator.settle(),
-            Self::Chorus(chorus) => chorus.rest(frames),
-            Self::Delay(delay) => delay.entrance().rest(frames),
-            Self::Reverb(reverb) => reverb.entrance().rest(frames),
-            // 時計を持たない。
-            Self::Idle
-            | Self::Drive(_)
-            | Self::Crush { .. }
-            | Self::Filter { .. }
-            | Self::Gain(_)
-            | Self::Eq(_) => {}
-        }
-    }
-
-    /// `buf` を、その場で加工する。左右は、同じ計算を別々の状態で通る (片方の音は、もう片方に入らない)。
-    /// `gate` は、デバイスが効いている割合。1 より小さければ、通す前の音とつなぐ。
-    fn run(&mut self, around: Around<'_>, plan: &DevicePlan, gate: f64, buf: &mut [Frame]) {
-        if self.blends_itself() || gate >= 1.0 {
-            self.shape(around, plan, gate, buf);
-        } else if gate > 0.0 {
-            for frame in buf {
-                let dry = *frame;
-                self.shape(around, plan, 1.0, std::slice::from_mut(frame));
-                for (x, dry) in frame.iter_mut().zip(dry) {
-                    *x = dry + gate * (*x - dry);
-                }
-            }
-        } else {
-            self.miss();
-        }
-    }
-
-    /// [`Unit::run`] の、つながないとき。`gate` を見るのは、自分で使うデバイス ([`Self::blends_itself`]) だけ。
-    fn shape(&mut self, around: Around<'_>, plan: &DevicePlan, gate: f64, buf: &mut [Frame]) {
-        match self {
-            Self::Idle | Self::Drive(None) | Self::Filter { svf: None, .. } => {}
-            Self::Drive(Some((Distortion::Fold, gain))) => {
-                for x in buf.as_flattened_mut() {
-                    *x = fold(*x * *gain);
-                }
-            }
-            Self::Drive(Some((Distortion::Clip, gain))) => {
-                for x in buf.as_flattened_mut() {
-                    *x = (*x * *gain).clamp(-1.0, 1.0);
-                }
-            }
-            Self::Crush {
-                phase,
-                held,
-                per_sample,
-                step,
-            } => {
-                if *per_sample <= 0.0 && step.is_none() {
-                    return;
-                }
-                for frame in buf {
-                    if *per_sample > 0.0 {
-                        if *phase >= 1.0 {
-                            *phase -= phase.floor();
-                            *held = *frame;
-                        }
-                        *phase += *per_sample;
-                        *frame = *held;
-                    }
-                    if let Some(step) = step {
-                        *frame = frame.map(|x| (x / *step).round() * *step);
-                    }
-                }
-            }
-            Self::Filter {
-                ic1,
-                ic2,
-                svf: Some(svf),
-            } => {
-                svf.run(ic1, ic2, buf);
-            }
-            Self::Gain(gain) => {
-                for x in buf.as_flattened_mut() {
-                    *x *= *gain;
-                }
-            }
-            Self::Eq(eq) => eq.run(buf),
-            Self::Saturator(saturator) => saturator.run(around.tables, gate, buf),
-            Self::Delay(delay) => delay.run(buf),
-            Self::Reverb(reverb) => reverb.run(buf),
-            Self::Chorus(chorus) => chorus.run(buf),
-            Self::Compressor(compressor) => compressor.run(around.cue(plan), gate, buf),
-            Self::Limiter(limiter) => limiter.run(gate, buf),
-        }
-    }
-}
-
 /// デバイスのどこで、値が効くか: そこまでの、デバイスの中での遅れ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Acts {
@@ -1088,23 +418,8 @@ pub(crate) enum Acts {
 impl Acts {
     const ALL: [Self; 3] = [Self::Inside, Self::Between, Self::Outside];
 
-    pub(crate) const fn of(param: ParamId) -> Self {
-        match param {
-            ParamId::SatDriveDb | ParamId::SatShape => Self::Between,
-            ParamId::SatOutputDb
-            | ParamId::SatMix
-            | ParamId::CompMakeupDb
-            | ParamId::CompMix
-            | ParamId::LimInputDb
-            | ParamId::LimCeilingDb
-            | ParamId::LimReleaseMs => Self::Outside,
-            _ => Self::Inside,
-        }
-    }
-
-    /// 遅れが `delay` の、`kind` のデバイスでの遅れ。
-    pub(crate) fn late(self, kind: DeviceKind, delay: u32, rate: SampleRate) -> u32 {
-        let own = latency(kind, rate).get();
+    /// 遅れが `delay` のデバイスでの遅れ。`own` は、鍵を待つぶんを除いた、そのデバイスの遅れ ([`latency`])。
+    const fn late(self, own: u32, delay: u32) -> u32 {
         let waits = delay.saturating_sub(own);
         match self {
             Self::Inside => waits,
@@ -1131,15 +446,18 @@ struct Wire {
 }
 
 impl Wire {
-    fn new(id: DeviceId, index: usize, param: ParamId, rate: SampleRate) -> Self {
-        let target = Automated::DeviceParam { device: id, param };
+    fn new(plan: &DevicePlan, index: usize, param: ParamId, rate: SampleRate) -> Self {
+        let target = Automated::DeviceParam {
+            device: plan.id,
+            param,
+        };
         let pace = Pace::of(target, rate);
         let own = param.descriptor();
         let choice = matches!(own.range, Range::Choice { .. });
         Self {
             param,
             index,
-            acts: Acts::of(param),
+            acts: Unit::acts(plan.settings.kind(), param).unwrap_or(Acts::Inside),
             pace,
             settled: own.automation != Automation::Linear,
             switch: choice.then(|| ramp_frames(own.smoothing, rate)),
@@ -1258,6 +576,12 @@ struct DeviceSlot {
     resting: bool,
 }
 
+/// [`Unit`] と同じ見張り: 並べ替えると、置き場ごと動く。
+const _: () = assert!(
+    size_of::<DeviceSlot>() <= 712,
+    "デバイスの置き場が大きくなりました"
+);
+
 impl DeviceSlot {
     /// `plan` のデバイスの、まっさらな置き場。値は、どれも目標値。`late` は、ここまでのデバイスの遅れの和、`driven` は、
     /// エンベロープが動かす先。確保する (制御側で呼ぶ)。
@@ -1269,9 +593,10 @@ impl DeviceSlot {
         rate: SampleRate,
     ) -> Self {
         let kind = plan.settings.kind();
-        // 並べ替えの前と後の同じリミッターは、値も線もそろえる ([`ceiling::renew`])。前の並びはいまの計画の線を知らないので、
+        let unit = Unit::new(tanks, &plan, rate);
+        // 並べ替えの前と後の、天井を持つ同じデバイスは、値も線もそろえる ([`ceiling::renew`])。前の並びはいまの計画の線を知らないので、
         // いつも全部を持つ。
-        let all = kind == DeviceKind::Limiter;
+        let all = unit.holds_ceiling();
         let params = kind.params().iter().enumerate();
         let wires = params.filter(|(_, param)| {
             let own = Automated::DeviceParam {
@@ -1280,7 +605,7 @@ impl DeviceSlot {
             };
             all || driven.contains(&own)
         });
-        let wires = wires.map(|(index, param)| Wire::new(plan.id, index, *param, rate));
+        let wires = wires.map(|(index, param)| Wire::new(&plan, index, *param, rate));
         let mut slot = Self {
             plan,
             stored: plan.settings,
@@ -1291,7 +616,7 @@ impl DeviceSlot {
             footing: Footing::Fresh,
             values: vec![Smoothed::IDLE; kind.params().len()].into_boxed_slice(),
             gate: Smoothed::IDLE,
-            unit: Unit::new(&plan, tanks, rate),
+            unit,
             presence: Smoothed::at(1.0),
             within: Smoothed::at(1.0),
             grip: Grip::fresh(false),
@@ -1455,9 +780,9 @@ impl DeviceSlot {
     /// 前の並びとは遅れの違うところで通り始める: 時計を読むところを、はじめから新しい遅れに置く。古い遅れから移っていくのでは、
     /// 音はもう新しい遅れで来ているのに、値だけがずれる。
     fn place(&mut self, rate: SampleRate) {
-        let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
+        let own = latency(&self.plan.settings, rate).get();
         for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
-            let late = self.late + acts.late(kind, delay, rate);
+            let late = self.late + acts.late(own, self.plan.delay);
             let placed = Reading::at(late);
             if std::mem::replace(reading, placed) != placed && self.footing == Footing::Running {
                 self.footing = Footing::Placed;
@@ -1527,9 +852,9 @@ impl DeviceSlot {
 
     /// 時計を読むところを、いまの計画の遅れへ向かわせる。
     fn aim_readings(&mut self, rate: SampleRate) {
-        let (delay, kind) = (self.plan.delay, self.plan.settings.kind());
+        let own = latency(&self.plan.settings, rate).get();
         for (reading, acts) in self.readings.iter_mut().zip(Acts::ALL) {
-            let late = self.late + acts.late(kind, delay, rate);
+            let late = self.late + acts.late(own, self.plan.delay);
             if self.footing == Footing::Fresh {
                 *reading = Reading::at(late);
             } else {
@@ -1694,11 +1019,7 @@ impl DeviceSlot {
     fn waits_enough(&self) -> bool {
         let heard = self.passed.saturating_add(self.wait);
         let silent = self.leaving && self.presence.current() <= 0.0;
-        silent
-            || match &self.unit {
-                Unit::Compressor(compressor) => compressor.reads_within(heard),
-                _ => self.plan.delay <= heard,
-            }
+        silent || self.unit.reads_within(self.plan.delay, heard)
     }
 
     /// 線に入った音を数える ([`Self::passed`])。
@@ -1928,21 +1249,17 @@ impl DeviceSlot {
                 }
             }
         }
-        if let Unit::Eq(eq) = &mut self.unit {
-            // フレームごとに、値を並べ直して計算を作り直さなくて済む。バイパスの途中では、ここへ来ない (`run_together`)。
-            if moved != 0 && self.gate.current() >= 1.0 {
-                if let Some(part) = buf.get_mut(done..at).filter(|part| !part.is_empty()) {
-                    eq.run(part);
-                }
-                let now = |index: usize, frame: usize| {
-                    let trail = trails.get(index);
-                    trail.and_then(|own| own.get(frame)).map_or(0.0, |own| *own)
-                };
-                if let Some(part) = buf.get_mut(at..at + len) {
-                    eq.sweep(part, moved, now, f64::from(rate.hz()));
-                }
-                return at + len;
+        // フレームごとに、値を並べ直して計算を作り直さなくて済む。バイパスの途中では、ここへ来ない (`run_together`)。
+        if moved != 0 && self.unit.sweeps() && self.gate.current() >= 1.0 {
+            self.shape(around, buf, done..at);
+            let now = |index: usize, frame: usize| {
+                let trail = trails.get(index);
+                trail.and_then(|own| own.get(frame)).map_or(0.0, |own| *own)
+            };
+            if let Some(part) = buf.get_mut(at..at + len) {
+                self.unit.sweep(part, moved, now, rate);
             }
+            return at + len;
         }
         for frame in 0..len {
             if moved >> frame & 1 == 0 {
@@ -2807,11 +2124,6 @@ pub(crate) fn db_to_gain(db: f64) -> f64 {
     10f64.powf(db / 20.0)
 }
 
-/// [-1, 1] をはみ出した分を折り返す。|x| <= 1 では何もしない。
-fn fold(x: f64) -> f64 {
-    1.0 - 4.0 * ((x + 1.0).rem_euclid(4.0) / 4.0 - 0.5).abs()
-}
-
 /// 入力が止まったあとの、積分器の値。[`crate::QUIET`] より小さくなったら 0 にする: 余韻が非正規化数 (denormal) のまま
 /// 残り続けない (出力は、その前に 0 になっている)。
 fn settled(x: f64) -> f64 {
@@ -2830,115 +2142,15 @@ fn ramp_frames(smoothing: Smoothing, rate: SampleRate) -> u32 {
     }
 }
 
+/// 左右とも、ちょうど (正の) 0 か。
+fn is_zero(frame: &Frame) -> bool {
+    frame.iter().all(|x| x.to_bits() == 0)
+}
+
 /// 左右の、大きいほうの絶対値。
 fn peak(frame: &Frame) -> f64 {
     let [left, right] = frame;
     left.abs().max(right.abs())
-}
-
-/// 台形積分のステートバリアブルフィルターから、これから先に出うる、いちばん大きな音 ([`Unit::reach`])。
-/// 出力は `m0·入力 + m1·v1 + m2·v2` (`v1`・`v2` は、バンドパスとローパスの出力)、入力は `input` を超えない。
-///
-/// - 状態の余韻: 入力が 0 なら `ic1² + ic2²` は増えない。`(v1, v2)` は前後の状態の真ん中なので、その長さも超えない。
-/// - 入力のぶん: `v1` と `v2` のインパルス応答の絶対値の和は、どの周波数でも `3/k` と `2 + 2/k` を超えない
-///   (`the_gain_of_a_band_never_exceeds_its_bound` が測る)。
-fn ring_reach(k: f64, [m0, m1, m2]: [f64; 3], ic1: &Frame, ic2: &Frame, input: f64) -> f64 {
-    let side = |index: usize| {
-        let of = |frame: &Frame| frame.get(index).copied().unwrap_or(0.0);
-        of(ic1).hypot(of(ic2))
-    };
-    let state = side(0).max(side(1));
-    m1.hypot(m2) * state + driven(k, [m0, m1, m2]) * input
-}
-
-/// [`ring_reach`] の、入力のぶんの倍率。
-fn driven(k: f64, [m0, m1, m2]: [f64; 3]) -> f64 {
-    m0.abs() + m1.abs() * 3.0 / k + m2.abs() * (2.0 + 2.0 / k)
-}
-
-/// ステートバリアブルフィルター (台形積分)。カットオフやレゾナンスをどう動かしても発散しない。
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Svf {
-    kind: Filter,
-    k: f64,
-    a1: f64,
-    a2: f64,
-    a3: f64,
-}
-
-impl Svf {
-    fn new(kind: Filter, cutoff_hz: f64, resonance: f64, sample_rate: f64) -> Option<Self> {
-        if kind == Filter::Off {
-            return None;
-        }
-        let cutoff = cutoff_hz.clamp(1.0, sample_rate * 0.49);
-        let g = (std::f64::consts::PI * cutoff / sample_rate).tan();
-        // レゾナンス 0 で Q = 0.5 (山なし)、1 で Q = 25。
-        let k = 2.0 - 1.96 * resonance.clamp(0.0, 1.0);
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        Some(Self {
-            kind,
-            k,
-            a1,
-            a2: g * a1,
-            a3: g * g * a1,
-        })
-    }
-
-    /// 出力に混ざる、入力・`v1`・`v2` の重み ([`Self::step`] の `out` と同じもの)。
-    const fn mix(&self) -> [f64; 3] {
-        match self.kind {
-            Filter::Off => [1.0, 0.0, 0.0],
-            Filter::Lowpass => [0.0, 0.0, 1.0],
-            Filter::Bandpass => [0.0, 1.0, 0.0],
-            Filter::Highpass => [1.0, -self.k, -1.0],
-        }
-    }
-
-    /// 入力 `x` と積分器の値から、(出力, 次の積分器の値)。
-    #[inline]
-    fn step(&self, x: f64, ic1: f64, ic2: f64) -> (f64, f64, f64) {
-        let v3 = x - ic2;
-        let v1 = self.a1 * ic1 + self.a2 * v3;
-        let v2 = ic2 + self.a2 * ic1 + self.a3 * v3;
-        let out = match self.kind {
-            Filter::Off => x,
-            Filter::Lowpass => v2,
-            Filter::Bandpass => v1,
-            Filter::Highpass => x - self.k * v1 - v2,
-        };
-        (out, 2.0 * v1 - ic1, 2.0 * v2 - ic2)
-    }
-
-    /// 片側の 1 サンプルを通す。
-    ///
-    /// 入力が (正の) 0 のあいだだけ、余韻の終わりを見る: 鳴っているあいだは、積分器の計算に何も足さない。
-    /// 消えきったあと (積分器が 0 で、入力も 0) は、計算しない: 計算しても、積分器も出力も (正の) 0 のまま (係数はどれも正)。
-    #[inline]
-    fn tick(&self, x: &mut f64, ic1: &mut f64, ic2: &mut f64) {
-        let silent = x.to_bits() == 0;
-        if silent && ic1.to_bits() == 0 && ic2.to_bits() == 0 {
-            return;
-        }
-        let (out, a, b) = self.step(*x, *ic1, *ic2);
-        *x = out;
-        (*ic1, *ic2) = if silent {
-            (settled(a), settled(b))
-        } else {
-            (a, b)
-        };
-    }
-
-    /// `buf` を、その場で通す。係数は左右で同じ、積分器は左右別々。
-    fn run(&self, ic1: &mut Frame, ic2: &mut Frame, buf: &mut [Frame]) {
-        let ([mut left_1, mut right_1], [mut left_2, mut right_2]) = (*ic1, *ic2);
-        for [left, right] in buf {
-            self.tick(left, &mut left_1, &mut left_2);
-            self.tick(right, &mut right_1, &mut right_2);
-        }
-        *ic1 = [left_1, right_1];
-        *ic2 = [left_2, right_2];
-    }
 }
 
 #[cfg(test)]
@@ -2950,8 +2162,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        fold, latency, Around, Chain, DevicePlan, DeviceSlot, Frame, LayoutPlan, Smoothed, Tables,
-        Tanks, MAX_EFFECTS,
+        latency, Around, Chain, DevicePlan, DeviceSlot, Frame, LayoutPlan, Smoothed, Tables, Tanks,
+        MAX_EFFECTS,
     };
 
     /// エンジンがするように、並びが変わったら置き場を替えながら、音を通すもの。
@@ -3020,9 +2232,7 @@ mod tests {
             let effects: Vec<DevicePlan> = effects
                 .iter()
                 .map(|plan| DevicePlan {
-                    delay: plan
-                        .delay
-                        .max(latency(plan.settings.kind(), self.rate).get()),
+                    delay: plan.delay.max(latency(&plan.settings, self.rate).get()),
                     ..*plan
                 })
                 .collect();
@@ -3368,18 +2578,6 @@ mod tests {
     }
 
     #[test]
-    fn fold_is_identity_inside_and_bounded_outside() {
-        for i in -100..=100 {
-            let x = f64::from(i) / 100.0;
-            assert!((fold(x) - x).abs() < 1e-12);
-        }
-        for i in -1000..=1000 {
-            assert!(fold(f64::from(i) / 50.0).abs() <= 1.0 + 1e-12);
-        }
-        assert!((fold(1.5) - 0.5).abs() < 1e-12);
-    }
-
-    #[test]
     fn a_ramp_arrives_exactly_on_the_target_after_its_frames() {
         let mut value = Smoothed::IDLE;
         value.snap(-12.0);
@@ -3530,10 +2728,7 @@ mod tests {
                 .chain
                 .slots
                 .iter()
-                .filter_map(|slot| match slot.unit {
-                    super::Unit::Filter { ic1, ic2, .. } => Some([ic1, ic2].concat()),
-                    _ => None,
-                })
+                .filter_map(|slot| slot.unit.filter().map(super::filter::Filter::state))
                 .flatten()
                 .collect()
         };
@@ -3681,7 +2876,7 @@ mod tests {
                     }
                 }
                 let still = [0.0; 2];
-                let bound = |mix| super::ring_reach(k, mix, &still, &still, 1.0);
+                let bound = |mix| super::svf::ring_reach(k, mix, &still, &still, 1.0);
                 assert!(first <= bound([0.0, 1.0, 0.0]), "g {g} k {k}: {first}");
                 assert!(second <= bound([0.0, 0.0, 1.0]), "g {g} k {k}: {second}");
             }

@@ -1,8 +1,8 @@
 //! キーとパッドの割り当ての編集。
 
+use crate::change::Change;
 use crate::command::family::Mappings;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{IdAllocator, MappingRef};
 use crate::mapping::{check_mapping_count, MapRange, Mapping};
 use crate::project::find::position_of;

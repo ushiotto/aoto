@@ -8,9 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::check_clip_asset;
+use crate::change::Change;
 use crate::command::CommandError;
-use crate::history::check_clip_asset;
-use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::project::{Clip, Project, Track};
 use crate::song::{clear, in_beats, Laid, Placement, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};

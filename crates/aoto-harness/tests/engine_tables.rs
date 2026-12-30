@@ -219,7 +219,8 @@ fn eq_response() -> String {
 
 /// 種類の遅れを、レートによらないフレーム数と、長さ (ms。切り上げる) に分けたもの。どのレートでも、足せばエンジンの遅れになる。
 fn latency_parts(kind: DeviceKind) -> (u32, f64) {
-    let at = |rate: u32| latency(kind, SampleRate::clamped(rate)).get();
+    let at =
+        |rate: u32| latency(&DeviceSettings::default_of(kind), SampleRate::clamped(rate)).get();
     let (frames, ms) = if at(48_000) == at(192_000) {
         (at(48_000), 0.0)
     } else {

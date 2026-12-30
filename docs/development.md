@@ -212,7 +212,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | まとめて実行した段は、コマンドの数によらず、前と後にあるものの数と中身より大きくならない。途中だけにあったものは残らない (実行の途中のメモリも) | `aoto-core/src/difference/tests.rs` の `a_step_is_the_difference_and_leads_to_the_same_states` / `what_came_whole_and_was_cut_down_is_not_kept` / `a_long_batch_is_joined_on_the_way`、`aoto-file/tests/steps.rs` | 3 |
 | 段を違いに作り直しても、通る状態も ID も、1 つずつ実行したときと同じで、開くときの検査を通る。作り直しのどの腕も、試されている | 同 `every_arm_of_the_walk_is_taken_and_leads_to_the_same_states` (腕ごとに、通った回数の下限)。作り直せなかった段は `Session::unjoined_steps` が数え、テストは 0 を確かめる | 3 |
 | `Change` の variant も、プロジェクトの項目も、足したら、違いの作り方を選ぶ | `difference.rs` の「それ以外」の腕がない `match` と、`..` のない分解 | 1 |
-| 覚えたクリップの場所 (`Places`) は、クリップを動かす変更のあとで忘れる。古いままでも、別のクリップを返さない | `Change::moves_clips` (「それ以外」の腕がない `match`)、`aoto-core/src/history.rs` の `remembered_places_are_forgotten_when_clips_move` / `a_stale_place_is_never_trusted` | 2・3 |
+| 覚えたクリップの場所 (`Places`) は、クリップを動かす変更のあとで忘れる。古いままでも、別のクリップを返さない | `Change::moves_clips` (「それ以外」の腕がない `match`)、`aoto-core/src/history/tests.rs` の `remembered_places_are_forgotten_when_clips_move` / `a_stale_place_is_never_trusted` | 2・3 |
 | 依頼のたびに保存して開き直しても (ファイルモードの CLI)、メモリの上で続けたのと同じセッションになる (ジェスチャーも) | 同 `a_session_saved_and_loaded_between_every_request_ends_up_the_same` | 3 |
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
@@ -345,7 +345,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | EQ のつまみを鳴らしながらどう動かしても、途中の出力のピークは、落ち着いているときのピークの +18 dB まで。共振しているバンドの Q を下げても跳ねない | 同 `the_output_peak_is_bounded_while_any_knob_moves` / `a_resonating_band_does_not_burst_when_its_knobs_move`、`aoto-engine/tests/devices.rs` の `lowering_the_q_of_a_sounding_band_does_not_burst` | 3 |
 | サチュレーターの折り返し雑音は、決めた上限より小さく、1 倍のレートで歪ませたときより決めた分だけ小さい。遅れは、言っている数とちょうど同じ | `aoto-engine/src/chain/saturator.rs` の `oversampling_keeps_aliases_well_below_the_naive_shaper` / `the_wet_and_the_dry_sound_are_late_by_exactly_the_reported_latency` | 3 |
 | サチュレーターを切って戻しても、鳴らしながら形を替えても、音は落ちも跳ねもしない。戻したときの音は、歪ませ続けていたのと 1 ビットも違わない | 同 `switching_a_transparent_saturator_off_and_on_never_changes_the_sound` / `changing_the_shape_while_it_sounds_never_clicks` / `a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept` | 3 |
-| デバイスの種類を足すと、値の効かせ方・余韻の有無・これから先に出しうる大きさ・小さな音を大きくする割合・鳴らし直すときの時計・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain.rs` の `Unit` (`match` に「それ以外」の腕がない) | 1 |
+| デバイスの種類を足すと、値の効かせ方・余韻の有無・これから先に出しうる大きさ・小さな音を大きくする割合・鳴らし直すときの時計・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain/effect.rs` の `Effect` (既定の実装がない) と、`chain/unit.rs` の表 | 1 |
+| エフェクトの種類の名前は、`chain/unit.rs` の表の外に出ない: 遅れ、値の効くところ、天井を守るか、値を動かしながら通す近道は、エフェクトに聞く | `chain/unit.rs` の `Unit` (`enum` が外から見えない) | 1 |
+| エフェクトの値は、どれも、効くところが決まっている (書き忘れると、エンベロープで動かしたときに音とずれる) | `chain/unit.rs` の `every_value_of_an_effect_has_a_place_where_it_acts` | 3 |
+| エフェクト 1 つの置き場、デバイス 1 つの置き場、発音 1 つは、知らないうちに大きくならない (毎ブロック読むか、鳴り始めごとに書く) | `chain/unit.rs`、`chain.rs`、`voices/source.rs` の `assert!(size_of…)` | 1 |
 | 止めたトラックの余韻は、聞こえない大きさ (1e-7) になるまで鳴り、終わったあとの仕事は 0。30 秒で終わらなければ、飛ばさずに消す。何をすると鳴り、何をすると切れるかは、表の 1 行にテストが 1 つ | `aoto-engine/tests/tails.rs` (表は `docs/architecture.md`「余韻」) | 3 |
 | 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない (どんなチェーンでも、どこで鳴らし直しても、1 度も音を出していないエンジンと同じ)。上限は、定数ではなく引数 (`Engine::with_tail`) で縮めて確かめる | 同 `a_track_that_has_faded_out_sounds_like_one_that_never_sounded` / `nothing_comes_back_once_the_fade_has_ended` | 3 |
 | 休んでいるデバイス (無音しか入らず、何も出さない) の値は、向かう途中なしで効く。うしろに遅れのあるデバイスがあっても変わらない | 同 `a_chain_without_a_tail_restarts_at_the_values_it_was_given_in_silence` / `a_late_device_behind_a_chain_does_not_change_how_new_values_take_effect` | 3 |
@@ -475,14 +478,14 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
    そうすれば、1 始まりの番号でも ID でも指せる。
 3. **変更 (Undo できる形)** — 編集は、プロジェクトを直に書き換えない。`crates/aoto-core/src/project/plan/` の、その組のファイルに腕を足し (足りないファイルはコンパイラが言う)、
-   コマンドを変更 (`crates/aoto-core/src/history.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
+   コマンドを変更 (`crates/aoto-core/src/change.rs` の `Change`) の並びにして返す (足さないとコンパイルが通らない。
    「それ以外」の腕 `_ =>` を書くと clippy が落ちる)。`plan` はプロジェクトを変えない: selector を `clip_position` などで解決し
    (自分で位置を数えない)、値の範囲を検査し、だめなら `CommandError` を返す。新しく作るものの ID は `ids.allocate()` で取る。
    - いまある `Change` で足りるなら、それを返す。ノートの項目なら `renote`。
      デバイスの値なら、コマンドは足さない: 下の「デバイスのパラメータを足す」。
    - 足りなければ `Change` に variant を足す。取り消せるだけの中身 (前の値と後の値、消したものそのもの) を持たせ、
-     `Change::apply` に両方の向きを、`Change::bytes` に大きさを、`Ids::follow` に ID の出入りを書く (どれも、書くまでコンパイルが通らない)。
-     続けて動かす値なら `Change::address` と `absorb` に足すと、ジェスチャーでまとまる。
+     その組のファイル (`change/`) の `apply` に両方の向きを、`heap_bytes` に大きさを、`history/ids.rs` の `Ids::follow` に ID の出入りを書く (どれも、書くまでコンパイルが通らない)。
+     続けて動かす値なら、同じファイルの `touched` と `followed_by` に足すと、ジェスチャーでまとまる。
      ファイルの履歴の形が変わるので、項目を足したときと同じくファイルの版を上げる。
    - 書き終えるまで落ちるテスト: `aoto-core/tests/history.rs` の `undo_and_redo_walk_the_same_states_byte_for_byte`
      (Undo で戻らない・Redo で違う状態になる)、`a_batch_with_a_failing_command_anywhere_changes_nothing` (途中で失敗したときに戻らない)、
@@ -523,9 +526,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    `the_parameter_table_agrees_with_itself` が、表とデバイスの食い違いを見つける)。選ぶ値なら、選択肢の型を `choices!` で作り、
    `parameters.rs` の `param_values!` に並べる。
    保存したファイルの形が変わるので、ファイルの版を上げる (古いファイルのデバイスに、既定値を書き込む手順)。
-3. **音** — `crates/aoto-engine/src/chain.rs` の `Unit::tune` で使う。`value(ParamId::…)` が、いまの値を返す
+3. **音** — `crates/aoto-engine/src/chain/` の、そのデバイスのファイルの `Effect::tune` で使う。`values.get(ParamId::…)` が、いまの値を返す
    (`Smoothing::Ramp { ms }` のパラメータは、エンジンがその時間をかけて新しい値へ動かす。その途中の値が返る)。
-   デバイスが持ち越す状態は `Unit` の variant に置く (大きいものは `Box` に入れる)。置き場はパラメータの数に合わせて
+   デバイスが持ち越す状態は、そのデバイスの型に置く。置き場はパラメータの数に合わせて
    制御側が確保するので、数の上限はない。
 4. **型と確かめ** — `scripts/gen-types.sh`、`scripts/check.sh`。設定 → Undo → Redo → 保存 → 開く、の往復
    (`aoto-file/tests/devices.rs`) と、範囲の端・範囲の外・NaN の検査 (`aoto-core/tests/devices.rs`) は、
@@ -534,7 +537,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 画面のつまみは、表から自動で並ぶ (`src/logic/devices.ts` の `rowsOf`)。名前が「選ぶパラメータの名前 + 何か」なら、その行に入る。
 
 新しい種類のデバイスは、`devices!` の表 (`crates/aoto-core/src/devices.rs`) に 1 行足す: 名前、画面での名前、チェーンの部分、長い履歴を
-持つか、設定値。どれかが欠けていると、コンパイルが通らない。`chain.rs` の `Unit::new` と `latency` も、書くまで通らない。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
+持つか、設定値。どれかが欠けていると、コンパイルが通らない。音を加工するものなら、エンジンでは、ファイルを 1 つ作って `chain/effect.rs` の `Effect` を満たし、
+`chain/unit.rs` の表に名前を足す。`Effect` に既定の実装はない: 持たないものは `no_history!()` のように、持たないと 1 語で書く。
+書き忘れたものは、コンパイラが名前で言う。大きい型は、表の `boxed` に入れる (`in_place` に入れて置き場が大きくなると、コンパイルが通らない)。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
 
 ## Command ではない操作 (文書・設定) を足す
 
@@ -542,7 +547,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 1. **依頼** — `crates/aoto-ipc/src/lib.rs` の `Request` に variant を足し、`Request::class` で分類を選ぶ (選ばないとコンパイルが通らない)。
    アプリと CLI が交わす JSON の版 (`PROTOCOL_VERSION`) は、5 で生成する型の形からひとりでに決まる。上げる番号はない。
-2. **実行** — `crates/aoto-app/src/lib.rs` の `App::execute` に腕を足し、`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
+2. **実行** — `crates/aoto-app/src/app/request.rs` の表に 1 行 (項目・前提・すること) を足し、することは `app/` の合うファイルに書く。`reaches_the_sound` で、通ったあと音を鳴らす側へ渡すかを選ぶ
    (どちらも、足さないとコンパイルが通らない)。
    `Document` を変える関数は `crates/aoto-app/src/document.rs` に `pub(crate)` で書く。失敗するなら、何も変える前に返す。
    ファイルモードで意味があるか (なければ断る) は `execute_on_file` が分類で決める。

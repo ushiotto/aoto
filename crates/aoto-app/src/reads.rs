@@ -28,9 +28,10 @@ use aoto_file::sounds::SoundHome;
 use aoto_file::{Heard, Progress};
 use aoto_ipc::{Job, JobId, JobKind, Request, SoundReport, SoundSeen, View};
 
+use crate::app::looked;
 use crate::jobs::{Disk, Line};
 use crate::lane::Asked;
-use crate::{looked, sounds, App, Begun, Error};
+use crate::{sounds, App, Begun, Error};
 
 /// 控えのファイルを、ほかの aoto が書き終えるのを待つ時間。[`crate::STUCK_AFTER`] より短く: 待っているだけのものを、止まったとみなさない。
 const KEEP_WAIT: Duration = Duration::from_secs(1);

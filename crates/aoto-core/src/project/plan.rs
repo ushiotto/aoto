@@ -26,8 +26,8 @@ mod timeline;
 mod tracks;
 mod warping;
 
+use crate::change::Change;
 use crate::command::{Command, CommandError, Family};
-use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::project::Project;
 

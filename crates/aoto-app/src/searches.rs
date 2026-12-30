@@ -15,10 +15,11 @@ use aoto_file::sounds::SoundHome;
 use aoto_file::Progress;
 use aoto_ipc::{JobId, JobKind, Request, SoundReport, View};
 
+use crate::app::looked;
 use crate::jobs::Line;
 use crate::lane::Asked;
 use crate::sounds::Seek;
-use crate::{looked, App, Begun, Error};
+use crate::{App, Begun, Error};
 
 /// 答えを待つ頼みを、いくつまで並べるか (探している途中のものも数える)。
 pub const WAITING: usize = 16;

@@ -40,8 +40,8 @@
 //! 鳴っていなかったトラックでは、どれも途中なしで効く。先が、処理の順で前になった (行き先を逆向きにつなぎ替えた) ときも、前の道はすぐに消える。どの値も 1 フレームずつ進むので、ブロックの切り方によらない。
 
 use aoto_core::{
-    Automated, Device, DeviceId, DeviceKind, Heard, Host, MixParam, Project, SampleRate, Smoothing,
-    TrackId, MAX_RETURNS, MAX_TRACKS,
+    Automated, Device, DeviceId, DeviceKind, DeviceSettings, Heard, Host, MixParam, Project,
+    SampleRate, Smoothing, TrackId, MAX_RETURNS, MAX_TRACKS,
 };
 
 use crate::chain::{
@@ -68,7 +68,9 @@ pub fn max_compensation_frames(rate: SampleRate) -> u32 {
 /// いちばん遅いデバイスの遅れ。
 pub(crate) fn slowest_device(rate: SampleRate) -> u32 {
     let kinds = DeviceKind::ALL.iter();
-    let late = kinds.map(|kind| latency(*kind, rate).get()).max();
+    let late = kinds
+        .map(|kind| latency(&DeviceSettings::default_of(*kind), rate).get())
+        .max();
     late.unwrap_or(0)
 }
 
@@ -206,7 +208,7 @@ fn delays_of(
     leaves: &[u32],
     rate: SampleRate,
 ) -> (Vec<u32>, u32) {
-    let delays = effects_of(devices).map(|device| latency(device.kind(), rate).get());
+    let delays = effects_of(devices).map(|device| latency(&device.settings, rate).get());
     let mut delays: Vec<u32> = delays.collect();
     for (index, device) in effects_of(devices).enumerate() {
         let mut keys = keys.iter_mut();
@@ -409,7 +411,7 @@ pub fn key_waits(project: &Project, rate: SampleRate) -> Vec<(DeviceId, u32)> {
     let keyed = devices.filter(|(device, _)| device.settings.key().is_some());
     keyed
         .map(|(device, late)| {
-            let own = latency(device.kind(), rate).get();
+            let own = latency(&device.settings, rate).get();
             (device.id, late.saturating_sub(own))
         })
         .collect()
@@ -1489,7 +1491,7 @@ mod tests {
                 let mut inside: Option<(usize, usize, u32)> = None;
                 let mut slowest = 0;
                 for (device, late) in effects_of(devices).zip(delays) {
-                    let own = latency(device.kind(), rate).get();
+                    let own = latency(&device.settings, rate).get();
                     let lane = table.iter().enumerate().find_map(|(rack, own)| {
                         let mut lanes = own.lanes.iter();
                         Some((rack, lanes.position(|lane| lane.devices.contains(&device.id))?))
