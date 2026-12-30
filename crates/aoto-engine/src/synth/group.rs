@@ -2,8 +2,14 @@
 //!
 //! 状態は発音が持ち ([`Memory`])、通すあいだだけ並べる。どの発音と並んでも、出力は 1 ビットも変わらない。
 
-use super::filter::LADDER_MAX_FEEDBACK;
 use super::lanes::{Lanes, LANES};
+
+/// カットオフの範囲 (Hz)。上はサンプルレートの 0.49 倍でも抑える。
+pub const MIN_FILTER_HZ: f64 = 10.0;
+pub const MAX_FILTER_HZ: f64 = 22_000.0;
+
+/// ラダーの、レゾナンス 1 のときの帰還の量。4 (レゾナンス 0.89) が発振の境目。
+const LADDER_MAX_FEEDBACK: f64 = 4.5;
 
 /// 1 組に並べる発音の数。
 pub const WIDTH: usize = LANES;
@@ -65,12 +71,6 @@ impl Group {
             mix: [zero; 3],
             memory: [zero; 4],
         }
-    }
-
-    /// `shape` の発音を、もう 1 つ並べられるか。
-    #[must_use]
-    pub fn takes(&self, shape: Shape) -> bool {
-        self.used < LANES && self.admits(shape)
     }
 
     /// 並べたものを降ろす。種類はそのまま。残った値は、次に並べるものが上書きする。
@@ -192,7 +192,6 @@ fn bend(x: f64) -> f64 {
 mod tests {
     use proptest::prelude::*;
 
-    use super::super::filter::{Ladder, Svf, SvfMode};
     use super::*;
 
     const SHAPES: [Shape; 4] = [
@@ -236,7 +235,7 @@ mod tests {
                 let part = &own.feeds[at..own.feeds.len().min(at + span)];
                 if !groups
                     .last()
-                    .is_some_and(|(group, _)| group.takes(own.filter.0))
+                    .is_some_and(|(group, lanes)| lanes.len() < WIDTH && group.admits(own.filter.0))
                 {
                     groups.push((Group::of(own.filter.0), Vec::new()));
                 }
@@ -286,43 +285,6 @@ mod tests {
         fn where_it_is_cut_changes_nothing(own in own(), span in 1..=SPAN) {
             let voices = [own];
             prop_assert!(together(&voices, &[0], span)[0].0 == together(&voices, &[0], SPAN)[0].0);
-        }
-    }
-
-    /// 1 つずつ通すフィルターと同じ音: 12 dB/oct は丸めの違いだけ、ラダーは曲線の違いだけ。
-    #[test]
-    fn it_sounds_like_the_filters_one_at_a_time() {
-        let (hz, rate, resonance) = (900.0, 48_000.0, 0.6);
-        let warp = (std::f64::consts::PI * hz / rate).tan();
-        let wave = |at: usize| 2.0 * (at as f64 * 0.004_58).fract() - 1.0;
-        let feeds: Vec<Feed> = (0..4_800)
-            .map(|at| Feed {
-                wave: wave(at),
-                warp,
-                resonance,
-            })
-            .collect();
-        for (shape, bound) in SHAPES.into_iter().zip([1e-10, 1e-10, 1e-10, 0.03]) {
-            let (mut svf, mut ladder) = (Svf::new(), Ladder::new());
-            svf.set(hz, resonance, rate);
-            ladder.set(hz, rate);
-            let own = Own {
-                filter: (shape, 2.0),
-                feeds: feeds.clone(),
-            };
-            let heard = together(&[own], &[0], SPAN);
-            let mut apart = 0.0_f64;
-            for (at, bits) in heard[0].0.iter().enumerate() {
-                let told = match shape {
-                    Shape::Lowpass => svf.tick(wave(at), SvfMode::Lowpass),
-                    Shape::Bandpass => svf.tick(wave(at), SvfMode::Bandpass),
-                    Shape::Highpass => svf.tick(wave(at), SvfMode::Highpass),
-                    Shape::Ladder => ladder.tick(wave(at), resonance, 2.0),
-                };
-                apart = apart.max((f64::from_bits(*bits) - told).abs());
-            }
-            println!("{shape:?}: {apart:e}");
-            assert!(apart < bound, "{shape:?}: {apart}");
         }
     }
 }

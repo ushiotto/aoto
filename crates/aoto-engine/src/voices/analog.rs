@@ -15,8 +15,7 @@ use super::envelope::{Contour, Envelope};
 use super::moving::{detune, Shaping};
 use super::sampler::{frames, gain_of};
 use super::source::Fade;
-use crate::synth::filter::{MAX_FILTER_HZ, MIN_FILTER_HZ};
-use crate::synth::group::{Feed, Group, Memory, Shape, SPAN};
+use crate::synth::group::{Feed, Group, Memory, Shape, MAX_FILTER_HZ, MIN_FILTER_HZ, SPAN};
 use crate::synth::noise::WhiteNoise;
 use crate::synth::osc::{Oscillator, Waveform, MAX_PHASE_INCREMENT};
 
@@ -488,6 +487,31 @@ mod tests {
                 let settled = settled.max().unwrap_or(0) as f64 / 48.0;
                 println!("{shape:?} from frame {age}: within -80 dB after {settled:.1} ms");
                 assert!(settled < 60.0, "{shape:?} {age}: {settled}");
+            }
+        }
+    }
+
+    /// 途中から鳴らしても、カットオフの折れ線の角は、ノートの頭から数えたところにある。
+    #[test]
+    fn the_cutoff_bends_at_the_same_frames_wherever_the_note_is_picked_up() {
+        let own = patch(Shape::Lowpass);
+        let warps = |age: u64| {
+            let mut voice = Analog::at(&own, (110.0 / RATE, 7), 1.0, age);
+            let mut heard = Vec::new();
+            while heard.len() < 6_400 {
+                let [_, warps, _] = voice.feed(None, SPAN);
+                heard.extend(warps);
+            }
+            heard
+        };
+        let whole = warps(0);
+        for age in [1_usize, 15, 16, 17, 1_000, 4_790] {
+            let later = warps(age as u64);
+            for (at, (own, told)) in later.iter().zip(&whole[age..]).enumerate() {
+                assert!(
+                    (own - told).abs() < 1e-9,
+                    "from {age}, frame {at}: {own} {told}"
+                );
             }
         }
     }
