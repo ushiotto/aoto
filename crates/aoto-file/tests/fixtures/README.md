@@ -83,7 +83,7 @@ revision だけは、版 2 までが数えていた起動 1 つぶん大きい (
 デバイスの ID も配る (トラックのすぐあとの 5 つ)。版 4 までの見本を上げたときは、すでにある ID を動かさずに、デバイスの ID を
 `next_id` から足す (`src/migrations/v4_to_v5.rs`)。`tests/format.rs` は、ID を現れた順に振り直して比べる (`LAST_VERSION_BEFORE_DEVICES`)。
 版 4 の見本を上げた音が、版 4 の aoto が鳴らした音と 1 ビットも違わないことは、音源を作り直す (#26) まで `aoto-harness/tests/legacy_audio.rs` が確かめていた
-(音を意図して変えたので、そのテストは外した。チェーンの加工が前と同じことは `aoto-engine/src/chain.rs` のテストが確かめ続ける)。
+(音を意図して変えたので、そのテストは外した。チェーンの加工が前と同じことは `aoto-engine/src/chain/tests.rs` のテストが確かめ続ける)。
 いまは `aoto-harness/tests/migrated_audio.rs` が、どの版の見本を上げても同じビットの音になること、版 5 の見本とは (ノートの ID を
 そろえれば) 同じビットの音になることを確かめ、その音のハッシュを OS と CPU ごとに記録している。ID をそろえないと違うのは hat の雑音の列だけ
 (種がノートの ID なので、ID の振り方が違うと、同じ統計の別の列になる)。

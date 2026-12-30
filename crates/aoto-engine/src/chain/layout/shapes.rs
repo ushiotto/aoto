@@ -4,9 +4,10 @@ use aoto_core::{DeviceKind, ParamId};
 use proptest::prelude::*;
 
 use super::super::tests::{both, noise, Rig};
-use super::super::{DevicePlan, Footing, Frame, Reading, INAUDIBLE};
+use super::super::{DevicePlan, Footing, Frame, INAUDIBLE};
 use super::tests::{bits, device, effects, idle, late, lowpass, rack, split, RATE};
 use super::LayoutPlan;
+use crate::envelope::Reading;
 
 /// つなぐ長さ (5 ms)。
 const SWITCH: usize = 240;
