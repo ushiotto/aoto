@@ -20,6 +20,7 @@ mod export;
 pub mod launch;
 mod lfo;
 pub mod live;
+pub mod loudness;
 pub mod marks;
 pub mod meters;
 mod metronome;

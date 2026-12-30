@@ -115,10 +115,7 @@ fn the_folder_holds_the_same_mix_and_one_file_for_each_track() {
     let (mix, out) = (folder.0.join("mix.wav"), folder.0.join("stems"));
     let plain = render(&session, &mix, false).expect("the mix");
     let done = render(&session, &out, true).expect("the stems");
-    assert_eq!(
-        (&done.stats, done.cut_off_db),
-        (&plain.stats, plain.cut_off_db)
-    );
+    assert_eq!(done.mix, plain.mix);
     assert_eq!((plain.stems.len(), done.stems.len()), (0, 5));
     let names = folder.entries("stems");
     let expected = [

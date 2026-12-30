@@ -19,6 +19,10 @@ group?: TrackId,
  */
 silenced?: StemSilence, peak_db: number | null, rms_db: number | null, samples_over_0db: number, 
 /**
+ * ミックスのもの ([`ExportReport::lufs`] など) と同じ測り方。
+ */
+lufs: number | null, loudness_range: number | null, true_peak_db: number | null, 
+/**
  * [`ExportReport::cut_off_db`] と同じ。`silent` の余韻はミックスで終わりを決めるので、ミックスで打ち消し合う音は、ここだけに残りうる。
  */
 cut_off_db?: number, };
