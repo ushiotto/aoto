@@ -2525,11 +2525,43 @@ proptest! {
             let level = decibels(power(part) / 0.125);
             // 折り返す直前にテンポが変わると、合わせ直す間がなく、重ねるあいだだけ小さくなることがある。
             let hurried = changes.iter().skip(1).any(|at| (*at..at + 6_000).contains(&(n + window)));
+            // 1.5 dB は、この範囲から無作為に選んだ、テンポの変わらない 80,000 件のいちばん悪いもの (−1.30 dB、+0.98 dB) から
+            // 決めた。0.1 % が −0.52 dB より下。
             let (least, most) = if hurried { (-15.0, 5.0) } else { (-1.5, 1.5) };
             prop_assert!(level > least && level < most, "{}: {} dB", n, level);
         }
     }
 
+}
+
+/// 周期が、似た場所を探す刻みのちょうど 3 倍か 2 倍の音でも、折り返しで打ち消し合わない: 刻みのどこに当たっても逆向きなら、
+/// あいだも見る (前は、1143 Hz で 1.9 dB 下がった)。
+#[test]
+fn a_tone_in_step_with_the_search_keeps_its_level_at_the_loop() {
+    let (source, semitones, long) = (100.648, 2.115_713_1_f32, 11_809);
+    // 1 フレームに読む数と、粗い刻み (0.25 ms ぶん)。
+    let up = f64::from(semitones / 12.0).exp2();
+    let step = (up * RATE / 4_000.0).ceil();
+    for steps in [2.0, 3.0] {
+        let hz = RATE / (steps * step);
+        for start in (0..42).map(|n| 3_900 + n) {
+            let mut studio = with_clip(mono(tone(hz, 0.5, 96_000)), 1_000.0);
+            studio.run(&[
+                source_tempo(source),
+                sound_of(ClipParam::Transpose, semitones),
+                sound_of(ClipParam::LoopFadeMs, 25.0),
+            ]);
+            studio.run(&around(start, start + long));
+            studio.run(&[launch(1), tempo(236.737)]);
+            let out = left(&render(&mut Engine::new(SR), &studio.plan(), 6_000));
+            let period = RATE / (hz * up);
+            let window = whole(period * (480.0 / period).ceil());
+            for (n, part) in out.windows(window).enumerate().skip(100).step_by(16) {
+                let level = decibels(power(part) / 0.125);
+                assert!(level.abs() < 1.0, "{hz:.0} Hz, {start}, {n}: {level:.2} dB");
+            }
+        }
+    }
 }
 
 /// 数え方が見逃さないこと: 正しい出力に、2 度めの打音を足しても、打音を 1 つ消しても、落ちる。
