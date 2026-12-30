@@ -488,6 +488,7 @@ fn every_macro_command_keeps_its_promises_in_the_rounds_after_those() {
 }
 
 /// いつも同じ乱数の手で、マクロのコマンドが、置いたラックとほかの編集の中でも約束を守ることと、どの場合にも当たること。
+#[expect(clippy::too_many_lines, reason = "1 つの性質を確かめる、続きの手順")]
 fn keeps_its_promises(rounds: std::ops::Range<usize>) {
     use proptest::strategy::ValueTree;
     let mut runner = proptest::test_runner::TestRunner::deterministic();

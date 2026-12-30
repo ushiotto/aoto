@@ -2377,6 +2377,7 @@ impl Project {
         clippy::match_wildcard_for_single_variants,
         reason = "Command に variant を足したら、その変更 (Undo で戻すための中身) をここで選ぶ"
     )]
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     pub(crate) fn plan(
         &self,
         command: &Command,

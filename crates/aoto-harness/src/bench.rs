@@ -1015,6 +1015,7 @@ const JSON_CLOSE: &str = "\n```";
 /// # Errors
 ///
 /// 結果を JSON にできなかったとき。
+#[expect(clippy::too_many_lines, reason = "文書 1 つの文面を、上から順に書く")]
 pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
     let mut rows = Vec::new();
     let mut late = Vec::new();

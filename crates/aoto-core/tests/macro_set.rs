@@ -163,6 +163,7 @@ fn walks_back_and_forth(session: &Session) {
 
 /// いつも同じ乱数の手で、回し方と、線と、ラックの表の変更が、どう混ざっても。
 #[test]
+#[expect(clippy::too_many_lines, reason = "1 つの性質を確かめる、続きの手順")]
 fn a_turn_is_its_targets_turned_by_hand_and_one_step_with_its_lines() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let walks = (
