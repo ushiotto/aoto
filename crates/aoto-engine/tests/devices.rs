@@ -14,8 +14,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BandSwitch, ChainPart, Command, DelaySync, DeviceKind, Filter, Generation, ParamId, ParamValue,
-    Range, SampleRate, Session, SongPosition,
+    BandSwitch, ChainPart, Command, DelaySync, DeviceKind, DeviceSettings, Filter, Generation,
+    ParamId, ParamValue, Range, SampleRate, Session, SongPosition,
 };
 use aoto_engine::chain::{latency, BYPASS, INAUDIBLE};
 use aoto_engine::plan::{Planner, RenderPlan};
@@ -989,7 +989,8 @@ fn toggling_inserting_and_removing_every_kind_of_device_crossfades_without_a_cli
             };
             // 挿した遅れのあるデバイスは、履歴が溜まるまで待ってからつなぐ (`tests/routing.rs`)。抜いた遅れのあるデバイスは、
             // つなぐあいだ、元の音も遅れている。
-            let late = latency(kind, SampleRate::clamped(RATE)).get() > 0;
+            let late =
+                latency(&DeviceSettings::default_of(kind), SampleRate::clamped(RATE)).get() > 0;
             let toggled = [from, to]
                 .iter()
                 .all(|session| session.project().tracks[0].devices.len() == 2);
@@ -1207,7 +1208,9 @@ fn a_full_chain_of_equalizers_at_maximum_gain_stays_finite() {
 #[test]
 fn the_latency_is_constant_and_the_late_tail_of_a_stopped_track_is_heard() {
     let rate = SampleRate::clamped(RATE);
-    let late = usize::try_from(latency(DeviceKind::Saturator, rate).get()).expect("frames");
+    let late =
+        usize::try_from(latency(&DeviceSettings::default_of(DeviceKind::Saturator), rate).get())
+            .expect("frames");
     assert_eq!(late, 38);
     for kind in DeviceKind::ALL {
         let expected = match kind {
@@ -1216,7 +1219,10 @@ fn the_latency_is_constant_and_the_late_tail_of_a_stopped_track_is_heard() {
             DeviceKind::Compressor | DeviceKind::Limiter => 72,
             _ => 0,
         };
-        assert_eq!(latency(kind, rate).get(), expected);
+        assert_eq!(
+            latency(&DeviceSettings::default_of(kind), rate).get(),
+            expected
+        );
     }
     let plain = playing();
     let insert = Command::DeviceInsert {

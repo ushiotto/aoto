@@ -14,7 +14,7 @@
 
 use aoto_core::SampleRate;
 
-use super::{Chain, DeviceSlot, Frame, Layer, Smoothed, Unit, SWITCH};
+use super::{Chain, DeviceSlot, Frame, Layer, Smoothed, SWITCH};
 
 /// リミッターが、前の並びから来る音をどう収めるか。並べ替えのつなぎのあいだだけ使う。
 #[derive(Debug, Clone, Copy)]
@@ -69,7 +69,7 @@ fn last_limiter((slots, tail): Row<'_>) -> Option<usize> {
         return None;
     }
     let slot = slots.get(last)?;
-    matches!(slot.unit, Unit::Limiter(_)).then_some(last)
+    slot.unit.holds_ceiling().then_some(last)
 }
 
 /// `at` より後ろのデバイスが、いま、どれも音に触っていないか。通したことのないまま抜いているものも、触らない。
@@ -143,7 +143,7 @@ pub(super) fn renew(row: Row<'_>, layers: &mut [Layer], rate: SampleRate) {
 /// `slots` のリミッター。
 fn limiters(slots: &[DeviceSlot]) -> impl Iterator<Item = &DeviceSlot> {
     let slots = slots.iter();
-    slots.filter(|slot| matches!(slot.unit, Unit::Limiter(_)))
+    slots.filter(|slot| slot.unit.holds_ceiling())
 }
 
 /// `slots` のリミッターの天井か、効き具合が動いている途中か。

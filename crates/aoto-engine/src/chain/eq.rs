@@ -2,7 +2,7 @@
 //!
 //! # 形: 台形積分のステートバリアブルフィルター
 //!
-//! どのバンドも、[`super::Svf`] と同じ積分器 2 つ (`ic1`、`ic2`) に、出力の混ぜ方 (`m0`、`m1`、`m2`) を足したもの。
+//! どのバンドも、[`super::svf::Svf`] と同じ積分器 2 つ (`ic1`、`ic2`) に、出力の混ぜ方 (`m0`、`m1`、`m2`) を足したもの。
 //! 直接型 (係数と、過去の入出力を持つ形) ではなくこの形にしたのは、つまみを動かしている最中のため:
 //!
 //! - **係数をどう動かしても発散しない。** 入力が 0 のとき、1 フレームで `ic1² + ic2²` はちょうど `4·g·k·v1²` だけ減る。`g` と `k` は
@@ -29,9 +29,12 @@
 //! 切のバンドと 0 dB のバンドは、計算もせず、音を 1 ビットも変えずに通す。入・切は、値の表が決める時間をかけて、
 //! 通した音と通す前の音をつなぐ。
 
-use aoto_core::{BandSwitch, EqSettings};
+use aoto_core::{BandSwitch, EqSettings, SampleRate};
 
-use super::{settled, Frame, Smoothed};
+use super::effect::{
+    no_ceiling, no_clock, no_history, no_key, no_latency, no_reduction, Effect, Values,
+};
+use super::{settled, Around, DevicePlan, Frame, Smoothed, Tanks};
 
 /// 中心周波数の上限 (サンプルレートとの比)。
 const MAX_RATIO: f64 = 0.49;
@@ -299,7 +302,7 @@ impl Band {
         self.last = [0.0; 2];
     }
 
-    /// 片側の 1 サンプルを通す。入力が 0 のあいだの終わり方は、[`super::Svf::tick`] と同じ。
+    /// 片側の 1 サンプルを通す。入力が 0 のあいだの終わり方は、[`super::svf::Svf::tick`] と同じ。
     #[inline]
     fn tick(c: &Coefficients, level: f64, x: &mut f64, ic1: &mut f64, ic2: &mut f64) {
         let silent = x.to_bits() == 0;
@@ -382,7 +385,7 @@ impl Eq {
     }
 
     /// いまの値 ([`EqSettings`] の項目の順) から係数を作る。値の変わらないバンドは作り直さない。
-    pub(super) fn tune(&mut self, values: &[Smoothed], rate: f64) {
+    pub(super) fn turn(&mut self, values: &[Smoothed], rate: f64) {
         let mut first = 0;
         for band in &mut self.bands {
             let now = |index| values.get(index).map_or(0.0, Smoothed::current);
@@ -397,19 +400,81 @@ impl Eq {
             band.run(buf);
         }
     }
+}
 
-    /// 値を動かしながら、`buf` を通す。`moved` の立っているビットが、値の変わったフレーム。`now(値の番号, フレーム)` が、そのときの値
-    /// (番号は [`Self::tune`] と同じ並び)。フレームごとに [`Self::tune`] と [`Self::run`] を呼ぶのと、1 ビットも違わない。
-    ///
+impl Effect for Eq {
+    const BLENDS_ITSELF: bool = false;
+
+    fn fresh(_tanks: &mut Tanks, _plan: &DevicePlan, _rate: SampleRate) -> Self {
+        Self::new()
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        self.clone_from(old);
+    }
+
+    fn shut(&mut self) {
+        self.clear();
+    }
+
+    fn tune(&mut self, _plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        self.turn(values.all(), rate.hz().into());
+    }
+
+    fn shape(&mut self, _around: Around<'_>, _plan: &DevicePlan, _gate: f64, buf: &mut [Frame]) {
+        self.run(buf);
+    }
+
+    fn gliding(&self) -> bool {
+        false
+    }
+
+    fn clear(&mut self) {
+        self.bands.iter_mut().for_each(Band::clear);
+    }
+
+    /// これから先に出うる、いちばん大きな音。バンドを順にたどる。
+    fn reach(&self, _shut: bool, input: f64) -> f64 {
+        self.bands.iter().fold(input, |input, band| {
+            if band.is_flat() {
+                return input;
+            }
+            let c = &band.coefficients;
+            super::svf::ring_reach(c.k, [c.m0, c.m1, c.m2], &band.ic1, &band.ic2, input)
+        })
+    }
+
+    /// 入力の小さな違いが、出力で大きくなる割合の上界。
+    fn gain(&self, _shut: bool) -> f64 {
+        let bands = self.bands.iter().filter(|band| !band.is_flat());
+        let gains = bands.map(
+            |Band {
+                 coefficients: c, ..
+             }| super::svf::driven(c.k, [c.m0, c.m1, c.m2]),
+        );
+        gains.product()
+    }
+
+    /// 余韻がないか。
+    fn is_at_rest(&self) -> bool {
+        let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
+        self.bands
+            .iter()
+            .all(|band| zero(&band.ic1) && zero(&band.ic2) && zero(&band.last))
+    }
+
+    const SWEEPS: bool = true;
+
     /// 通す順も、フレームごと。バンド 1 つの中では、どのフレームも 1 つ前を待つ。バンドを隣り合わせに並べると、待つあいだに、
     /// ほかのバンドの違うフレームを計算できる (バンドごとに終わりまで通すと、EQ だけで 1 割近く重かった)。
-    pub(super) fn sweep(
+    fn sweep(
         &mut self,
         buf: &mut [Frame],
         moved: u32,
         now: impl Fn(usize, usize) -> f64,
-        rate: f64,
+        rate: SampleRate,
     ) {
+        let rate = rate.hz().into();
         let last = buf.len().wrapping_sub(1);
         for (index, frame) in buf.iter_mut().enumerate() {
             let turned = moved >> index & 1 == 1;
@@ -425,39 +490,12 @@ impl Eq {
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.bands.iter_mut().for_each(Band::clear);
-    }
-
-    /// これから先に出うる、いちばん大きな音 ([`super::Unit::reach`])。バンドを順にたどる。
-    pub(super) fn reach(&self, input: f64) -> f64 {
-        self.bands.iter().fold(input, |input, band| {
-            if band.is_flat() {
-                return input;
-            }
-            let c = &band.coefficients;
-            super::ring_reach(c.k, [c.m0, c.m1, c.m2], &band.ic1, &band.ic2, input)
-        })
-    }
-
-    /// 入力の小さな違いが、出力で大きくなる割合の上界 ([`super::Unit::gain`])。
-    pub(super) fn gain(&self) -> f64 {
-        let bands = self.bands.iter().filter(|band| !band.is_flat());
-        let gains = bands.map(
-            |Band {
-                 coefficients: c, ..
-             }| super::driven(c.k, [c.m0, c.m1, c.m2]),
-        );
-        gains.product()
-    }
-
-    /// 余韻がないか。
-    pub(super) fn is_at_rest(&self) -> bool {
-        let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
-        self.bands
-            .iter()
-            .all(|band| zero(&band.ic1) && zero(&band.ic2) && zero(&band.last))
-    }
+    no_clock!();
+    no_history!();
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
+    no_latency!();
 }
 
 /// `settings` の EQ が、`hz` の正弦波を何 dB 変えるか (値が動き終わったあと)。`rate` はサンプルレート (Hz)。
@@ -538,7 +576,7 @@ mod tests {
             })
             .collect();
         let mut eq = Eq::new();
-        eq.tune(&values, f64::from(rate));
+        eq.turn(&values, f64::from(rate));
         eq
     }
 
@@ -1018,7 +1056,7 @@ mod tests {
             let sound = |at: i32| [(f64::from(at) * 0.07).sin(); 2];
             let mut buf: Vec<Frame> = (0..frames).map(sound).collect();
             let mut one = buf.clone();
-            eq.tune(&values, rate);
+            eq.turn(&values, rate);
             if !buf.is_empty() {
                 eq.run(&mut buf);
             }
@@ -1051,7 +1089,8 @@ mod tests {
             silent in prop::collection::vec(any::<bool>(), 1..8),
             rate in prop::sample::select(&RATES),
         ) {
-            let rate = f64::from(rate);
+            let (own, rate) = (SampleRate::clamped(rate), f64::from(rate));
+            prop_assert_eq!(f64::from(own.hz()), rate);
             let params = DeviceKind::Eq.params();
             prop_assert_eq!(params.len(), SHAPES.iter().map(|shape| shape.count()).sum::<usize>());
             let ranges: Vec<(f64, f64)> = params
@@ -1109,7 +1148,7 @@ mod tests {
                 if moved == 0 {
                     swept.run(&mut buf);
                 } else {
-                    swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], rate);
+                    swept.sweep(&mut buf, moved, |index, frame| table[at + frame][index], own);
                 }
                 for (frame, values) in one.iter_mut().zip(&table[at..]) {
                     plainly(&mut plain, values, rate, std::slice::from_mut(frame));
@@ -1123,8 +1162,8 @@ mod tests {
                     let state = |band: &Band| bits(&[band.ic1, band.ic2, band.last]);
                     prop_assert_eq!(state(band), state(own), "{:?} after {}", band.shape, at + len);
                 }
-                prop_assert_eq!(swept.reach(1.0).to_bits(), plain.reach(1.0).to_bits());
-                prop_assert_eq!(swept.gain().to_bits(), plain.gain().to_bits());
+                prop_assert_eq!(swept.reach(false, 1.0).to_bits(), plain.reach(false, 1.0).to_bits());
+                prop_assert_eq!(swept.gain(false).to_bits(), plain.gain(false).to_bits());
                 at += len;
                 if !turns {
                     continue;
@@ -1142,7 +1181,7 @@ mod tests {
                     for (value, now) in values.iter_mut().zip(&turned) {
                         value.show(*now);
                     }
-                    swept.tune(&values, rate);
+                    swept.turn(&values, rate);
                     plainly(&mut plain, &turned, rate, &mut []);
                     before = None;
                 }

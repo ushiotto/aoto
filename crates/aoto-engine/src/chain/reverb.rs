@@ -25,11 +25,12 @@
 //!
 //! どこも曲げない。回るたびに必ず小さくなるので、いくらでも大きくなることはない。0 dB を超える音を入れれば、響きも 0 dB を超える。
 
-use aoto_core::{ParamId, ReverbSettings, SampleRate, MAX_PRE_DELAY_MS};
+use aoto_core::{DeviceSettings, ParamId, ReverbSettings, SampleRate, MAX_PRE_DELAY_MS};
 
 use super::delay::{frames_of, one_pole, ROUNDING};
+use super::effect::{no_ceiling, no_key, no_latency, no_reduction, no_sweep, Effect, Values};
 use super::history::{Entrance, Glide, History, Tanks};
-use super::{finite, peak, settled, DevicePlan, Frame};
+use super::{finite, peak, settled, Around, DevicePlan, Frame};
 
 /// 遅延線の数。
 const LINES: usize = 16;
@@ -258,30 +259,6 @@ impl Reverb {
         all
     }
 
-    /// `value` は、いまの値。
-    pub(super) fn tune(
-        &mut self,
-        settings: &ReverbSettings,
-        value: impl Fn(ParamId) -> f64,
-        rate: SampleRate,
-    ) {
-        let asked = Some([settings.reverb_size, settings.reverb_pre_delay_ms]);
-        if self.asked != asked {
-            self.asked = asked;
-            let fade = ParamId::ReverbSize.descriptor().smoothing.frames(rate);
-            self.taps.aim(Self::lengths(settings, self.rate), fade);
-        }
-        if self.is_at_rest() {
-            self.taps.arrive();
-        }
-        let decay = value(ParamId::ReverbDecayS) * self.rate;
-        let bright = decay / 10f64.powf(value(ParamId::ReverbDamping));
-        self.decay = [decay, bright];
-        self.width = value(ParamId::ReverbWidth);
-        self.mix = value(ParamId::ReverbMix);
-        self.shape_lines();
-    }
-
     fn shape_lines(&mut self) {
         let shaped = Some((self.decay, self.taps.from, self.taps.to));
         if self.shaped == shaped {
@@ -302,16 +279,6 @@ impl Reverb {
         };
     }
 
-    /// 履歴を捨てる (長さによらない時間で)。
-    pub(super) fn clear(&mut self) {
-        self.before.clear();
-        self.diffused.clear();
-        self.lines.clear();
-        self.smooth = [0.0; LINES];
-        self.slow = [0.0; 2];
-        self.settle_taps();
-    }
-
     /// 履歴が空なので、読みどころを、いますぐ目標のところにする。
     fn settle_taps(&mut self) {
         if self.taps.gliding() {
@@ -320,77 +287,8 @@ impl Reverb {
         }
     }
 
-    /// `old` の続きになる。
-    pub(super) fn continue_from(&mut self, old: &Self) {
-        let Self {
-            before,
-            diffused,
-            diffusers,
-            diffusion,
-            lines,
-            entrance,
-            taps,
-            from,
-            to,
-            asked,
-            shaped,
-            smooth,
-            slow,
-            rumble,
-            rate,
-            decay,
-            width,
-            mix,
-        } = self;
-        before.continue_from(&old.before);
-        diffused.continue_from(&old.diffused);
-        lines.continue_from(&old.lines);
-        *entrance = old.entrance;
-        taps.clone_from(&old.taps);
-        from.clone_from(&old.from);
-        to.clone_from(&old.to);
-        (*diffusers, *diffusion) = (old.diffusers, old.diffusion);
-        (*smooth, *slow) = (old.smooth, old.slow);
-        (*asked, *shaped) = (old.asked, old.shaped);
-        (*rumble, *rate, *decay) = (old.rumble, old.rate, old.decay);
-        (*width, *mix) = (old.width, old.mix);
-    }
-
-    pub(super) fn fork(&mut self) {
-        self.before.fork();
-        self.diffused.fork();
-        self.lines.fork();
-    }
-
-    /// [`History::join`]。
-    pub(super) fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
-        self.before.join(&twin.before, wait, frames);
-        self.diffused.join(&twin.diffused, wait, frames);
-        self.lines.join(&twin.lines, wait, frames);
-    }
-
-    /// [`History::hold`]。
-    pub(super) fn hold(&mut self, frames: u32) {
-        self.before.hold(frames);
-        self.diffused.hold(frames);
-        self.lines.hold(frames);
-        self.entrance.hold(frames);
-    }
-
-    pub(super) const fn entrance(&mut self) -> &mut Entrance {
-        &mut self.entrance
-    }
-
-    pub(super) fn gliding(&self) -> bool {
-        self.taps.gliding()
-    }
-
     fn filters_rest(&self) -> bool {
         peak(&self.slow) <= 0.0 && self.smooth.iter().all(|x| x.abs() <= 0.0)
-    }
-
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.lines.is_empty() && self.filters_rest()
     }
 
     /// 読みどころの、線の短いものと長いもの、間の長さ (フレーム)。
@@ -405,33 +303,6 @@ impl Reverb {
         ]
     }
 
-    /// [`super::Unit::reach`]。大きさ (ピーク) でなく、線の中のエネルギー (2 乗の和) で見積もる。
-    ///
-    /// - 混ぜる行列は長さを変えず、線の倍率とローパスは小さくするだけなので、何も入らなければ、線とローパスが持つエネルギーは増えない。
-    ///   出口は、長さ 1 の並びとの内積なので、その平方根を超えない。
-    /// - いちばん短い線より短い時間に入れた音は、別々の行に入る。だから、入れた音のぶんは、その時間ごとの長さ (2 乗の和の平方根) の
-    ///   和を超えない。間に残っている音は、区切り ([`History::lengths`]) がその時間より短いので、またぐのは 2 つまで。
-    /// - オールパス 1 段の応答の絶対値の和は `1 + 2g`、中に残っている音のぶんは `1 + g`。
-    pub(super) fn reach(&self, input: f64) -> f64 {
-        const G: f64 = DIFFUSION;
-        let [_, longest, before] = self.spans();
-        let mut stored = self.lines.energy(longest);
-        for ((x, a), b) in self.smooth.iter().zip(&self.from.pass).zip(&self.to.pass) {
-            let pass = a.min(*b);
-            stored += (1.0 - pass) / pass * x * x;
-        }
-        let passed = (1.0 + 2.0 * G).powi(2);
-        let level = self.from.level.max(self.to.level);
-        let slow = self.slow.iter().map(|x| x.abs()).sum::<f64>() / self.rumble;
-        let waiting = passed * (self.before.lengths(before) + slow);
-        let inside = self.diffusers.as_flattened().iter().copied().max();
-        let inside = self.diffused.energy(inside.unwrap_or(0)).sqrt();
-        let inside = (1.0 + G) * (2.0 + 2.0 * G) * inside;
-        let coming = level * std::f64::consts::SQRT_2 * (waiting + inside);
-        let wet = stored.sqrt() + coming + self.driven() * input;
-        (input * (1.0 - self.mix) + wet * self.mix) * ROUNDING
-    }
-
     /// 入力のぶんの倍率の上界。いちばん長い線を通るあいだに入った音の長さを、1 周で減る割合で足し続けたもの。
     /// (ローパスが持ち越すぶんを、2 周と数える。)
     fn driven(&self) -> f64 {
@@ -443,11 +314,6 @@ impl Reverb {
         // 直流を抜くフィルター (2 倍まで) と、拡散。
         let each = 2.0 * (1.0 + 2.0 * DIFFUSION).powi(2) * level * std::f64::consts::SQRT_2;
         2.0 * each * shortest.sqrt() * (longest / shortest + 1.0) / (1.0 - kept)
-    }
-
-    /// [`super::Unit::gain`]。
-    pub(super) fn gain(&self) -> f64 {
-        ((1.0 - self.mix) + self.driven() * self.mix) * ROUNDING
     }
 
     /// 1 フレームの入力を、直流を抜き、間をおき、拡散する。
@@ -561,6 +427,176 @@ impl Reverb {
             }
         }
     }
+}
+
+impl Effect for Reverb {
+    const BLENDS_ITSELF: bool = false;
+
+    fn fresh(tanks: &mut Tanks, plan: &DevicePlan, rate: SampleRate) -> Self {
+        Self::new(tanks, plan, rate)
+    }
+
+    fn shut(&mut self) {
+        self.clear();
+    }
+
+    fn shape(&mut self, _around: Around<'_>, _plan: &DevicePlan, _gate: f64, buf: &mut [Frame]) {
+        self.run(buf);
+    }
+
+    fn restart_clock(&mut self) {}
+
+    fn rest(&mut self, frames: usize, shut: bool) {
+        if !shut {
+            self.entrance.rest(frames);
+        }
+    }
+
+    fn follow_silence(&mut self) {
+        self.entrance.open();
+    }
+
+    fn miss(&mut self) {
+        self.entrance.close_for(0);
+    }
+
+    fn miss_for(&mut self, frames: u32) {
+        self.entrance.close_for(frames);
+    }
+
+    fn copy_from(&mut self, old: &Self) {
+        let Self {
+            before,
+            diffused,
+            diffusers,
+            diffusion,
+            lines,
+            entrance,
+            taps,
+            from,
+            to,
+            asked,
+            shaped,
+            smooth,
+            slow,
+            rumble,
+            rate,
+            decay,
+            width,
+            mix,
+        } = self;
+        before.continue_from(&old.before);
+        diffused.continue_from(&old.diffused);
+        lines.continue_from(&old.lines);
+        *entrance = old.entrance;
+        taps.clone_from(&old.taps);
+        from.clone_from(&old.from);
+        to.clone_from(&old.to);
+        (*diffusers, *diffusion) = (old.diffusers, old.diffusion);
+        (*smooth, *slow) = (old.smooth, old.slow);
+        (*asked, *shaped) = (old.asked, old.shaped);
+        (*rumble, *rate, *decay) = (old.rumble, old.rate, old.decay);
+        (*width, *mix) = (old.width, old.mix);
+    }
+
+    /// 履歴を捨てる (長さによらない時間で)。
+    fn clear(&mut self) {
+        self.before.clear();
+        self.diffused.clear();
+        self.lines.clear();
+        self.smooth = [0.0; LINES];
+        self.slow = [0.0; 2];
+        self.settle_taps();
+    }
+
+    /// `value` は、いまの値。
+    fn tune(&mut self, plan: &DevicePlan, values: Values<'_>, rate: SampleRate) {
+        let value = |param| values.get(param);
+        let DeviceSettings::Reverb(settings) = &plan.settings else {
+            return;
+        };
+        let asked = Some([settings.reverb_size, settings.reverb_pre_delay_ms]);
+        if self.asked != asked {
+            self.asked = asked;
+            let fade = ParamId::ReverbSize.descriptor().smoothing.frames(rate);
+            self.taps.aim(Self::lengths(settings, self.rate), fade);
+        }
+        if self.is_at_rest() {
+            self.taps.arrive();
+        }
+        let decay = value(ParamId::ReverbDecayS) * self.rate;
+        let bright = decay / 10f64.powf(value(ParamId::ReverbDamping));
+        self.decay = [decay, bright];
+        self.width = value(ParamId::ReverbWidth);
+        self.mix = value(ParamId::ReverbMix);
+        self.shape_lines();
+    }
+
+    fn is_at_rest(&self) -> bool {
+        self.lines.is_empty() && self.filters_rest()
+    }
+
+    /// 大きさ (ピーク) でなく、線の中のエネルギー (2 乗の和) で見積もる。
+    ///
+    /// - 混ぜる行列は長さを変えず、線の倍率とローパスは小さくするだけなので、何も入らなければ、線とローパスが持つエネルギーは増えない。
+    ///   出口は、長さ 1 の並びとの内積なので、その平方根を超えない。
+    /// - いちばん短い線より短い時間に入れた音は、別々の行に入る。だから、入れた音のぶんは、その時間ごとの長さ (2 乗の和の平方根) の
+    ///   和を超えない。間に残っている音は、区切り ([`History::lengths`]) がその時間より短いので、またぐのは 2 つまで。
+    /// - オールパス 1 段の応答の絶対値の和は `1 + 2g`、中に残っている音のぶんは `1 + g`。
+    fn reach(&self, _shut: bool, input: f64) -> f64 {
+        const G: f64 = DIFFUSION;
+        let [_, longest, before] = self.spans();
+        let mut stored = self.lines.energy(longest);
+        for ((x, a), b) in self.smooth.iter().zip(&self.from.pass).zip(&self.to.pass) {
+            let pass = a.min(*b);
+            stored += (1.0 - pass) / pass * x * x;
+        }
+        let passed = (1.0 + 2.0 * G).powi(2);
+        let level = self.from.level.max(self.to.level);
+        let slow = self.slow.iter().map(|x| x.abs()).sum::<f64>() / self.rumble;
+        let waiting = passed * (self.before.lengths(before) + slow);
+        let inside = self.diffusers.as_flattened().iter().copied().max();
+        let inside = self.diffused.energy(inside.unwrap_or(0)).sqrt();
+        let inside = (1.0 + G) * (2.0 + 2.0 * G) * inside;
+        let coming = level * std::f64::consts::SQRT_2 * (waiting + inside);
+        let wet = stored.sqrt() + coming + self.driven() * input;
+        (input * (1.0 - self.mix) + wet * self.mix) * ROUNDING
+    }
+
+    fn gain(&self, _shut: bool) -> f64 {
+        ((1.0 - self.mix) + self.driven() * self.mix) * ROUNDING
+    }
+
+    fn gliding(&self) -> bool {
+        self.taps.gliding()
+    }
+
+    fn fork(&mut self) {
+        self.before.fork();
+        self.diffused.fork();
+        self.lines.fork();
+    }
+
+    /// [`History::join`]。
+    fn join(&mut self, twin: &Self, wait: u32, frames: u32) {
+        self.before.join(&twin.before, wait, frames);
+        self.diffused.join(&twin.diffused, wait, frames);
+        self.lines.join(&twin.lines, wait, frames);
+    }
+
+    /// [`History::hold`]。
+    fn hold(&mut self, frames: u32) {
+        self.before.hold(frames);
+        self.diffused.hold(frames);
+        self.lines.hold(frames);
+        self.entrance.hold(frames);
+    }
+
+    no_reduction!();
+    no_ceiling!();
+    no_key!();
+    no_latency!();
+    no_sweep!();
 }
 
 #[cfg(test)]
