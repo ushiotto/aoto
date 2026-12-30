@@ -300,6 +300,13 @@ pub fn pads() -> impl Strategy<Value = Command> {
         let own = Pad::params().collect::<Vec<_>>();
         prop_oneof![9 => prop::sample::select(own), 1 => any_value::<ParamId>()]
     };
+    let exit = prop::option::weighted(
+        0.8,
+        prop_oneof![
+            9 => (0usize..5).prop_map(RackChainRef::from),
+            1 => selector::<RackChainId>(4),
+        ],
+    );
     let name = || prop_oneof![9 => "[a-z]{0,4}", 1 => Just("x".repeat(256))];
     prop_oneof![
         6 => (on(), key(), sound(), strength(), strength(), prop::option::of(name())).prop_map(
@@ -311,6 +318,7 @@ pub fn pads() -> impl Strategy<Value = Command> {
         4 => (on(), pad(), key(), strength(), strength())
             .prop_map(|(track, pad, note, low, high)| Command::PadSetKeys { track, pad, note, low, high }),
         3 => (on(), pad(), sound()).prop_map(|(track, pad, asset)| Command::PadSetSample { track, pad, asset }),
+        3 => (on(), pad(), exit).prop_map(|(track, pad, chain)| Command::PadSetChain { track, pad, chain }),
         6 => (on(), pad(), param().prop_flat_map(|param| (Just(param), param_value(param)))).prop_map(
             |(track, pad, (param, value))| Command::DeviceSetParam {
                 track: Host::Track(track),
@@ -1834,7 +1842,8 @@ pub fn needs_pads(command: &Command) -> bool {
         | Command::PadsClear { .. }
         | Command::PadRename { .. }
         | Command::PadSetKeys { .. }
-        | Command::PadSetSample { .. } => true,
+        | Command::PadSetSample { .. }
+        | Command::PadSetChain { .. } => true,
         Command::DeviceSetParam { device, value, .. } => {
             matches!(device, ParamHome::Pad { .. })
                 || *value == ParamValue::Instrument(Instrument::Drums)

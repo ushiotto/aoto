@@ -106,7 +106,9 @@ pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use notes::{NewNote, NotesRef, QuantizeGrid};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
 pub use pad_plan::{check_pad_plans, PadPlan};
-pub use pads::{check_pads, Pad, PadCount, PadError, MAX_PADS_PER_TRACK, MAX_PAD_NAME_BYTES};
+pub use pads::{
+    check_pad_chains, check_pads, Pad, PadCount, PadError, MAX_PADS_PER_TRACK, MAX_PAD_NAME_BYTES,
+};
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, PadUse, ParamDescriptor, ParamError, ParamId,
     ParamValue, Range, Scaling, Smoothing, Unit, MAX_CHORUS_DEPTH_MS, MAX_CHORUS_VOICES,
@@ -121,8 +123,8 @@ pub use project::{
 };
 pub use rack_plan::{check_plan, MacroAim, MacroPlan, RackLane, RackPlan};
 pub use racks::{
-    check_racks, rack_with, Rack, RackChain, RackError, Room, MAX_CHAINS_PER_RACK,
-    MAX_CHAIN_NAME_BYTES, MAX_RACKS_PER_HOST,
+    check_racks, rack_behind_the_source, rack_with, Rack, RackChain, RackError, Room,
+    MAX_CHAINS_PER_RACK, MAX_CHAIN_NAME_BYTES, MAX_RACKS_PER_HOST,
 };
 pub use routing::{
     Heard, RefusedAdd, RefusedKeys, RefusedRoutes, RefusedTargets, RoutingError, TrackRole,

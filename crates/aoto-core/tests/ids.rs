@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use aoto_core::strategies::{any_command, direct, edit};
 use aoto_core::{
-    ClipRef, Command, CommandClass, CommandError, NoteRef, Project, ProjectView, Ref, Revision,
-    SceneRef, Session, TrackRef,
+    rack_behind_the_source, ClipRef, Command, CommandClass, CommandError, NoteRef, Project,
+    ProjectView, Ref, Revision, SceneRef, Session, TrackRef,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -366,7 +366,13 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
     }
     let lane = number(&json["chain"])
         .and_then(|n| n.checked_sub(1))
-        .and_then(|i| rack?.chains.get(i));
+        .and_then(|i| {
+            // パッドが名指しするのは、いつも、音源のすぐうしろのラックのもの。
+            let named = json["type"] == "pad_set_chain";
+            let behind = track.filter(|_| named);
+            let behind = behind.and_then(|own| rack_behind_the_source(&own.devices, &own.racks));
+            behind.or(rack)?.chains.get(i)
+        });
     if let Some(lane) = lane {
         json["chain"] = by_id(lane.id.get());
         replaced += 1;
@@ -990,8 +996,8 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             }
         }
     }
-    // 103 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、4 個が pad を (1 個は device の中に)、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
-    // ラックは、10 個が rack を、5 個が chain を、5 個が macro を、1 個が first と last (デバイス) を取る。
+    // 104 個のコマンドが track を、45 個が scene を、3 個が to_track を、2 個が to_scene を、6 個が placement を、4 個が note を、6 個が notes を、7 個が device を、5 個が pad を (1 個は device の中に)、3 個が to を、1 個が group を、1 個が source を、3 個が mapping を、7 個が lfo を取る。クリップの ID で指せるのは 41 個。
+    // ラックは、10 個が rack を、6 個が chain を、5 個が macro を、1 個が first と last (デバイス) を取る。
     // エンベロープの 5 個と LFO の 2 個は、先の中でも、デバイスとセンドの宛先を取る。
     let count = |field: &str, key: &str| {
         kinds
@@ -1031,18 +1037,18 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             )
         ),
         (
-            103,
+            104,
             49,
             41,
             (4, 6),
-            (7, [4, 1]),
+            (7, [5, 1]),
             3,
             1,
             1,
             3,
             3,
             (2, 7, 6),
-            (14, [10, 5, 5, 1, 1])
+            (14, [10, 6, 5, 1, 1])
         ),
         "{kinds:?}"
     );

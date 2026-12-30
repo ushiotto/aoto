@@ -28,7 +28,7 @@ use crate::macros::{self, Macro};
 use crate::mapping::{check_mapping_count, MapRange, MapTarget, Mapping};
 use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::notes::{louder, shifted, Quantize};
-use crate::pads::{check_pads, NewPad, Pad};
+use crate::pads::{check_pad_chains, check_pads, NewPad, Pad};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::placements::Shift;
 use crate::racks::{self, check_outside, check_racks, Rack, RackChain, RackError, Room};
@@ -980,6 +980,10 @@ impl Project {
             location: here,
             problem: error.to_string(),
         })?;
+        check_pad_chains(&track.racks, &track.pads).map_err(|error| InvalidProject {
+            location: here,
+            problem: error.to_string(),
+        })?;
         track.strip.check().map_err(|error| InvalidProject {
             location: here,
             problem: error.to_string(),
@@ -1667,18 +1671,21 @@ impl Project {
         })
     }
 
-    /// `chain` からデバイス `gone` が抜け、ラックの表が `after` になるときに、先がいなくなる MIDI の割り当てを消す変更。
+    /// `chain` からデバイス `gone` が抜け、ラックの表が `after` になるときに、先がいなくなる MIDI の割り当てを消し、
+    /// なくなるチェーンを名指ししていたパッドを、名指しなしに戻す変更。
     fn unmapped_with(&self, chain: &Chain<'_>, gone: &[DeviceId], after: &[Rack]) -> Vec<Change> {
         let knobs = |racks: &[Rack]| -> HashSet<MacroId> {
             let all = racks.iter().flat_map(|rack| &rack.macros);
             all.map(|own| own.id).collect()
         };
         let (before, left) = (knobs(chain.racks), knobs(after));
-        self.unmapped(|mapped| match mapped {
+        let mut changes = self.unmapped(|mapped| match mapped {
             MapTarget::DeviceParam { device, .. } => gone.contains(device),
             MapTarget::Macro { r#macro, .. } => before.contains(r#macro) && !left.contains(r#macro),
             _ => false,
-        })
+        });
+        changes.extend(self.pads_unchained(chain.id, chain.racks, after));
+        changes
     }
 
     /// `chain` のラックの表を `after` にする変更。いなくなるマクロを指していた MIDI の割り当ても、同じ段で外す。
@@ -2378,6 +2385,7 @@ impl Project {
                 let sample = asset.map(|asset| asset.id);
                 self.pad_edited(*track, *pad, |own| own.sample = sample)
             }
+            Command::PadSetChain { track, pad, chain } => self.pad_chained(*track, *pad, *chain),
             Command::TrackSetMix {
                 track,
                 param,

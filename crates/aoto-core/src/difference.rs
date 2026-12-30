@@ -1386,9 +1386,10 @@ impl<'a> Walk<'a> {
                 })?;
                 continue;
             };
-            if now.name != new.name {
+            if now.name != new.name || now.chain != new.chain {
                 let before = Some(Box::new(now.clone()));
                 now.name.clone_from(&new.name);
+                now.chain = new.chain;
                 self.make(Change::Pad {
                     track_id,
                     before,

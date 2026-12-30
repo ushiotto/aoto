@@ -94,7 +94,7 @@ use crate::lfo::{check_lfos, Lfo};
 use crate::macros::{Macro, MacroTarget};
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::mixer::{Master, MixParam, Monitor, Switch};
-use crate::pads::{check_pads, replaced, Pad};
+use crate::pads::{check_pad_chains, check_pads, replaced, Pad};
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::points::PointsEdit;
 use crate::project::{
@@ -524,6 +524,7 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     value.check_role(project.scenes.len()).map_err(broken)?;
     check_devices(value)?;
     check_pads(value.role.has_instrument(), &value.pads)?;
+    check_pad_chains(&value.racks, &value.pads)?;
     value.strip.check()?;
     for clip in value.clips.iter().flatten() {
         check_clip(clip)?;
@@ -998,6 +999,7 @@ impl Reshaped {
                 }
             },
             Change::Key { track_id, .. } | Change::Racks { track_id, .. } => track_id.track(),
+            Change::Pad { track_id, .. } => Some(*track_id),
             _ => return,
         };
         self.0.insert(host);
@@ -1009,7 +1011,11 @@ impl Reshaped {
             let (host, devices, racks) = match host {
                 None => (Host::Master, &project.master.devices, &project.master.racks),
                 Some(id) => match project.tracks.iter().find(|own| own.id == *id) {
-                    Some(own) => (Host::Track(*id), &own.devices, &own.racks),
+                    Some(own) => {
+                        check_pad_chains(&own.racks, &own.pads)
+                            .map_err(|error| broken(error.to_string()))?;
+                        (Host::Track(*id), &own.devices, &own.racks)
+                    }
                     None => continue,
                 },
             };
