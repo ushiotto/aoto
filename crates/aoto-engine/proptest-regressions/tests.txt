@@ -7,3 +7,4 @@
 cc 8299a21d39ae59a77f777d710182e368fe388bc2496096f3720a1ec1525e39a3 # shrinks to groups = [(0.5, 0.0005, 64), (0.5, 0.0005, 32)], length = 0.002, instrument = Saw, blocks = [25]
 cc e9474b53c47a76eedf2c4812c7363c24cb175bb4fdbcc2e3fe8414e54d34309a # shrinks to groups = [(0.0, 0.01, 31), (0.25, 0.01, 3)], length = 0.01, instrument = Saw, blocks = [242]
 cc fbaf97581ae498808993ac1d3bfdb2f3bfab79bce3735b465ffceb6f3cec5900 # shrinks to groups = [(0.25, 0.0005, 1), (0.0, 0.0005, 97)], length = 0.002, instrument = Saw, blocks = [51]
+cc 549d4d2298fff3e7481de3d12ec2ddd9acd1239e73f20ab2aba8e0dcd82bb735 # shrinks to groups = [(0.25, 3e-5, 200, 1e-7), (0.25, 2e-5, 63, 1e-6)], length = 0.002, instrument = Saw, device = Some(Chord), blocks = [13]

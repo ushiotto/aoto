@@ -16,7 +16,7 @@ use crate::monitor::Gate;
 use crate::notes::NoteChain;
 use crate::plan::{ClipPlan, RenderPlan, TrackPlan};
 use crate::route::{self, Cue, Port};
-use crate::scheduler::Sink;
+use crate::scheduler::{Offs, Sink};
 use crate::stems::Taps;
 use crate::stream::{self, signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use crate::strip::{self, Mix, Paces, Strip};
@@ -834,25 +834,20 @@ impl Sink for Stage<'_> {
         self.burst
     }
 
-    fn note_offs(
-        &mut self,
-        frame: SampleFrame,
-        base: u64,
-        first: (u64, usize),
-        last: (u64, usize),
-    ) {
+    fn skips_short(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    fn note_offs(&mut self, frame: SampleFrame, base: u64, offs: Offs) {
         self.advance(frame);
         let Some(clip) = self.clip else {
             return;
         };
         let pool = &mut *self.outlet.pool;
-        self.events += pool.note_offs(clip, base, first, last, self.outlet.tuning);
+        self.events += pool.note_offs(clip, base, &offs, self.outlet.tuning);
         self.events += self.flow.notes_off(self.notes, frame, |index, on| {
-            clip.note(index).is_some_and(|note| {
-                let key = (note.end, index);
-                let own = on == base.saturating_add(note.start);
-                own && clip.is_long(note) && first <= key && key <= last
-            })
+            let note = clip.note(index);
+            note.is_some_and(|note| clip.turn((index, note, on), base, &offs).is_some())
         });
     }
 

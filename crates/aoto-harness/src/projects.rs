@@ -20,8 +20,10 @@ use aoto_engine::voices::VOICES_PER_TRACK;
 
 use crate::sounds::Sound;
 
+mod short_notes;
 mod synths;
 
+pub use short_notes::{short_notes_crossing, short_notes_on_one_frame};
 pub use synths::{all_voices_synthesized, Synth};
 
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
@@ -2548,32 +2550,6 @@ pub fn all_notes_unheard() -> Result<Session, BuildError> {
                 start: 0.0,
                 length: 1e-7,
                 velocity: 127,
-            })
-            .collect()
-    })
-}
-
-/// フレームの境をまたぐ短いノートの洪水: [`all_notes_unheard`] と同じ速いループに、1 フレームに満たない長さ
-/// (48 kHz で約 0.87 フレーム) のノートが、上限の数だけ少しずつずれて並ぶ。多くがフレームの境をまたいで、
-/// 1 フレームだけ鳴って、余韻に入る。毎フレーム、発音と消音が何百も起きて、発音の置き場の横取りが続く。
-/// イベントを取り出す走査と、発音の置き場の重さを測る。
-///
-/// # Errors
-///
-/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
-pub fn short_notes_crossing() -> Result<Session, BuildError> {
-    let stress = Stress {
-        tempo: 999.0,
-        tracks: 1,
-        clip_beats: 1.0 / 480.0,
-    };
-    every_track_playing(stress, |track| {
-        (0..MAX_NOTES_PER_CLIP)
-            .map(|index| Tone {
-                pitch: pitch_of(track + index),
-                start: index as f64 / MAX_NOTES_PER_CLIP as f64 / 480.0,
-                length: 0.000_3,
-                velocity: 20,
             })
             .collect()
     })
