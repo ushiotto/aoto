@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    ClipRef, Command, NewNote, SceneId, SceneRef, TimeSignature, TrackId, MAX_CLIP_BEATS,
-    MAX_NOTES_PER_CLIP,
+    tidy_name, ClipRef, Command, NewNote, SceneId, SceneRef, TimeSignature, TrackId,
+    MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
 };
 use aoto_file::Progress;
 use aoto_ipc::{MidiExtra, MidiFit, MidiListing, MidiPlaced, MidiTrack};
@@ -18,9 +18,8 @@ use crate::imports::track_name;
 use crate::jobs::Prepared;
 use crate::Error;
 
-/// 答えに載せるトラックの数の上限と、名前の文字の数の上限。ファイルは、どちらも、ずっと多く書ける。
+/// 答えに載せるトラックの数の上限。ファイルは、ずっと多く書ける。
 const MOST_LISTED: usize = 256;
-const LONGEST_NAME: usize = 100;
 
 /// MIDI ファイルを断る理由。どれも、何も変えていない。
 #[derive(Debug, thiserror::Error)]
@@ -225,14 +224,13 @@ fn clip_of(
     }
 }
 
-/// 書いてあった名前。文字コードは書かれていないので、UTF-8 として読む。
+/// 書いてあった名前を、名前の決まりに合わせたもの。文字コードは書かれていないので、UTF-8 として読む。
 fn name(track: &Track) -> String {
     let named = track.events.iter().find_map(|event| match &event.kind {
         Kind::TrackName(name) => Some(String::from_utf8_lossy(name)),
         _ => None,
     });
-    let name = named.unwrap_or_default().replace(char::is_control, " ");
-    name.trim().chars().take(LONGEST_NAME).collect()
+    tidy_name(&named.unwrap_or_default(), "")
 }
 
 fn listed(track: &Track, number: usize, ppq: u16, meter: TimeSignature) -> Option<MidiTrack> {
