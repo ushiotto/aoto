@@ -384,6 +384,8 @@ fn a_moved_or_copied_clip_can_be_named_by_ids() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 移す・写す・複製する編集が、ほかの編集に混ざって続いても、クリップは役割の合うトラックにだけあり、
     /// 失敗は何も変えず、端まで Undo して Redo すると同じ状態に戻り、保存した履歴も読める。
     #[test]

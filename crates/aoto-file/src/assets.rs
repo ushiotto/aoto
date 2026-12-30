@@ -1767,7 +1767,7 @@ pub enum Verdict {
     RightContent,
 }
 
-/// 読んだファイルの見た目と、分かったこと。作るのは、読んだところ ([`copy_and_judge`]) だけ。
+/// 読んだファイルの見た目と、分かったこと。作るのは、読んだところ ([`copy_all_and_judge`]) だけ。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Judged {
     stamp: Stamp,
@@ -1795,23 +1795,84 @@ pub fn prepare_copy<F: Files>(
     held: Held,
     wanted: &AssetSource,
 ) -> Result<(AssetSource, Ready<F>), FileError> {
-    copy_and_judge(task, from, to, held, wanted, &mut None)
+    let (mut sources, ready) =
+        copy_all_and_judge(task, from, to, held, &[wanted], &mut Vec::new())?;
+    let source = sources.pop();
+    let source = source.ok_or_else(|| lost(wanted, from, "it was not read"))?;
+    Ok((source, ready))
 }
 
-/// [`prepare_copy`] と同じ。`wanted` のファイルを読んで分かったことがあれば、断るときも、`judged` に入れる。
-pub(crate) fn copy_and_judge<F: Files>(
+/// [`prepare_copy`] を、いくつもの音に。1 つの排他の中で写し、確定もまとめて 1 度: 名前は、どれも付くか、どれも付かない。
+/// もとのファイルは 1 つずつ開く。返す中身は、`wanted` の順 (同じ中身は、2 度書かない)。
+///
+/// 読んで分かったことは、断るときも、`judged` に入れる。
+pub(crate) fn copy_all_and_judge<F: Files>(
     task: Task<'_, F>,
     from: &AssetFolder,
     to: &AssetFolder,
-    held: Held,
-    wanted: &AssetSource,
-    judged: &mut Option<Judged>,
-) -> Result<(AssetSource, Ready<F>), FileError> {
-    let lost = |reason: &str| AssetError::NoSound {
+    mut held: Held,
+    wanted: &[&AssetSource],
+    judged: &mut Vec<(Identity, Judged)>,
+) -> Result<(Vec<AssetSource>, Ready<F>), FileError> {
+    let progress = task.progress;
+    let asked: BTreeSet<Identity> = wanted.iter().map(|own| own.content).collect();
+    progress.expect(total_bytes(&asked));
+    let (mut task, mut writing) = (Some(task), None);
+    let (mut sources, mut pieces) = (Vec::new(), Vec::new());
+    for wanted in wanted {
+        let lost = |reason: &str| lost(wanted, from, reason);
+        let (original, stamp) = open_wanted(progress, from, wanted, judged)?;
+        // 1 つめを確かめるまで、フォルダも作らない。
+        let writing = match (&mut writing, task.take()) {
+            (Some(writing), _) => writing,
+            (none, Some(task)) => none.insert(Writing::begin(task, to, &mut held)?),
+            (None, None) => return Err(lost("it was not read").into()),
+        };
+        let part = progress.part(original.length);
+        let (sealed, content) = writing.copy_original(&original, &part)?;
+        let right = content == wanted.content;
+        let verdict = if right {
+            Verdict::RightContent
+        } else {
+            Verdict::WrongContent
+        };
+        judged.push((wanted.content, Judged { stamp, verdict }));
+        if !right {
+            return Err(lost("its content was changed").into());
+        }
+        let there = writing.examine(&content, &part)?;
+        pieces.push(writing.piece(content, Some(sealed), there, Wrong::SetAside)?);
+        sources.push(AssetSource {
+            name: wanted.name.clone(),
+            ..original.source(content)?
+        });
+    }
+    let ready = Ready {
+        writing,
+        pieces,
+        left: Vec::new(),
+        asked,
+        held,
+    };
+    Ok((sources, ready))
+}
+
+/// `wanted` を `from` から渡せない理由。
+fn lost(wanted: &AssetSource, from: &AssetFolder, reason: &str) -> AssetError {
+    AssetError::NoSound {
         name: wanted.name.clone(),
         path: from.path(),
         reason: reason.to_owned(),
-    };
+    }
+}
+
+/// `from` にある `wanted` のファイル。ヘッダーまで読む。
+fn open_wanted(
+    progress: &Progress,
+    from: &AssetFolder,
+    wanted: &AssetSource,
+    judged: &mut Vec<(Identity, Judged)>,
+) -> Result<(Original, Stamp), FileError> {
     let name = OsString::from(asset_file_name(&wanted.content));
     let shown = from.path().join(&name);
     let found = match from.open()? {
@@ -1820,36 +1881,22 @@ pub(crate) fn copy_and_judge<F: Files>(
     };
     let (file, found) = match found {
         Found::File(file, found) => (file, found),
-        Found::Missing => return Err(lost("it is not there").into()),
-        Found::Other(what) => return Err(lost(&format!("it is {what}")).into()),
+        Found::Missing => return Err(lost(wanted, from, "it is not there").into()),
+        Found::Other(what) => return Err(lost(wanted, from, &format!("it is {what}")).into()),
     };
     let stamp = Stamp::of(&found);
-    let mut judge = |verdict| *judged = Some(Judged { stamp, verdict });
-    let original = Original::of_file(task.progress, file, found, &shown).inspect_err(|error| {
+    let original = Original::of_file(progress, file, found, &shown).inspect_err(|error| {
         if let FileError::Asset(
             AssetError::Broken { .. }
             | AssetError::Unsupported { .. }
             | AssetError::OutOfRange { .. },
         ) = error
         {
-            judge(Verdict::BadHeader);
+            let verdict = Verdict::BadHeader;
+            judged.push((wanted.content, Judged { stamp, verdict }));
         }
     })?;
-    let accept = |found: &Identity| {
-        if *found == wanted.content {
-            judge(Verdict::RightContent);
-            Ok(Wrong::SetAside)
-        } else {
-            judge(Verdict::WrongContent);
-            Err(lost("its content was changed").into())
-        }
-    };
-    let (content, ready) = copied(task, to, held, &original, accept)?;
-    let source = AssetSource {
-        name: wanted.name.clone(),
-        ..original.source(content)?
-    };
-    Ok((source, ready))
+    Ok((original, stamp))
 }
 
 /// `original` を `folder` に写し、名前を付けるばかりにする。`accept` は、写した中身を受け付けるかを決める。

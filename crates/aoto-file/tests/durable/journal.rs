@@ -164,7 +164,7 @@ fn any_entry() -> impl Strategy<Value = Entry> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     // 通った編集 (Undo / Redo、ジェスチャー、バッチを含む) を 1 つ書き留めるたびに、記録から作り直した状態は、
     // 履歴も、次に配る ID も、続いているジェスチャーも、いまの状態と 1 バイトも違わない。
@@ -223,6 +223,42 @@ proptest! {
             prop_assert_eq!(outline(&path).expect("outline").entries, Some(edits));
         }
         prop_assert_eq!(journal.entries(), written);
+    }
+}
+
+/// 鳴らしたクリップを、下書きの前にほかのトラックへ動かし、そのあと消しても、下書きを書いたときの中身が戻る。
+#[test]
+fn a_draft_keeps_a_clip_that_has_moved_to_another_track() {
+    let folder = Folder::new("moved");
+    let path = folder.dir.join("a.journal");
+    let mut live = Session::demo();
+    let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
+    let played = performed(0, 4, 1, None);
+    let moved = Command::ClipMove {
+        track: 1.into(),
+        scene: 2.into(),
+        to_track: 2.into(),
+        to_scene: 1.into(),
+    };
+    let gone = Command::ClipClear {
+        track: 2.into(),
+        scene: 1.into(),
+    };
+    let edit = |command| Entry::Dispatch {
+        command,
+        gesture: None,
+    };
+    record(&mut journal, &mut live, &edit(moved));
+    let at_draft = live.clone();
+    record(&mut journal, &mut live, &draft_of(played.clone()));
+    for last in [None, Some(edit(gone))] {
+        if let Some(last) = last {
+            record(&mut journal, &mut live, &last);
+        }
+        let expected = laid(&live, &draft_of(played.clone()), &at_draft).expect("laid");
+        assert_ne!(expected.project(), live.project());
+        let read = recovery::read(&path).expect("read");
+        assert_eq!(read.session.project(), expected.project());
     }
 }
 

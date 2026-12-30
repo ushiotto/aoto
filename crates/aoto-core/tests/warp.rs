@@ -398,6 +398,8 @@ fn maps() -> impl Strategy<Value = Warp> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 写しは、必ず前へ進み、逆がもとに戻り、マーカーをちょうど通る。
     #[test]
     fn the_map_goes_forward_and_back(warp in maps(), a in -100.0f64..300.0, gap in 1e-3f64..50.0) {

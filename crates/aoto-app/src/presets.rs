@@ -16,16 +16,16 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    rack_with, AssetId, AssetSource, Automated, ChainError, ChainPart, ChainPlace, Command,
-    CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host, HostRef,
-    Instrument, Lfo, LfoRef, Pad, ParamId, ParamValue, Project, Rack, RackChainId, RackId,
-    RackPlan, RackRef, Track, TrackId, TrackRef, TrackRole,
+    rack_with, AssetId, AssetRef, AssetSource, Automated, ChainError, ChainPart, ChainPlace,
+    Command, CommandError, Device, DeviceId, DeviceRef, DeviceSettings, EnvelopeTargetRef, Host,
+    HostRef, Identity, Instrument, Lfo, LfoRef, Pad, PadPlan, ParamHome, ParamId, ParamValue,
+    Project, Rack, RackChainId, RackId, RackPlan, RackRef, Track, TrackId, TrackRef, TrackRole,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
     Entry, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse as Use,
 };
-use aoto_file::presets::{Preset, PresetDevice, PresetError, PresetLfo, PresetPull};
+use aoto_file::presets::{Preset, PresetDevice, PresetError, PresetLfo, PresetPad, PresetPull};
 use aoto_file::Verdict;
 use aoto_ipc::{
     LeftSound, PresetDone, PresetEntry, PresetHost, PresetKind, PresetMisfit, PresetReport,
@@ -137,14 +137,16 @@ impl Act {
                 let deleted = library.delete(task, &name, &seen)?;
                 PresetDone::Deleted {
                     name: name.as_str().to_owned(),
-                    left_sound: deleted.left_sound.map(|left| LeftSound {
-                        file: left.file,
-                        bytes: left.bytes,
-                        state: match left.state {
-                            Use::Unused => SoundUse::Unused,
-                            Use::Unknown => SoundUse::Unknown,
-                        },
-                    }),
+                    left_sounds: (deleted.left_sounds.into_iter())
+                        .map(|left| LeftSound {
+                            file: left.file,
+                            bytes: left.bytes,
+                            state: match left.state {
+                                Use::Unused => SoundUse::Unused,
+                                Use::Unknown => SoundUse::Unknown,
+                            },
+                        })
+                        .collect(),
                 }
             }
         };
@@ -156,7 +158,7 @@ impl Act {
 pub(crate) struct PresetReady {
     pub(crate) preset: Preset,
     /// 要る音。プロジェクトのフォルダに、もう置いてある。参照を足さずに手放せば、取り下げられる。
-    pub(crate) sound: Option<(AssetSource, Placed<Disk>)>,
+    pub(crate) sounds: Option<(Vec<AssetSource>, Placed<Disk>)>,
     /// ライブラリのフォルダ。
     pub(crate) folder: String,
 }
@@ -170,17 +172,17 @@ pub(crate) fn fetch(
 ) -> Result<PresetReady, Error> {
     let library = home.library()?;
     let preset = library.read(name)?;
-    let sound = match preset.sound() {
-        Some(sound) => {
-            let folder = folder.find()?;
-            let (source, ready) = library.lend(task, sound, &folder)?;
-            Some((source, ready.place(&folder)?))
-        }
-        None => None,
+    let wanted = preset.sounds();
+    let sounds = if wanted.is_empty() {
+        None
+    } else {
+        let folder = folder.find()?;
+        let (sources, ready) = library.lend(task, &wanted, &folder)?;
+        Some((sources, ready.place(&folder)?))
     };
     Ok(PresetReady {
         preset,
-        sound,
+        sounds,
         folder: shown(&library),
     })
 }
@@ -201,45 +203,59 @@ pub(crate) fn key_left_out(preset: &Preset) -> bool {
     preset.devices().iter().any(|own| own.key_left_out)
 }
 
+/// 音の `found` が使えない理由。使えないと分かっているところがなければ `None`。
+fn trouble(found: Sighting) -> Option<(PresetState, &'static str)> {
+    Some(match found {
+        Sighting::Length { right: true } | Sighting::Read(Verdict::RightContent) => return None,
+        Sighting::Missing => (
+            PresetState::SoundMissing,
+            "its sound is not in the library",
+        ),
+        Sighting::Unreadable => (
+            PresetState::SoundUnreadable,
+            "what the library has in the place of its sound cannot be opened as a file",
+        ),
+        Sighting::Length { right: false } => (
+            PresetState::SoundDamaged,
+            "the file of its sound in the library does not have the right length",
+        ),
+        Sighting::Read(Verdict::BadHeader) => (
+            PresetState::SoundDamaged,
+            "the header of its sound in the library could not be used when it was last loaded (the rest was not read)",
+        ),
+        Sighting::Read(Verdict::WrongContent) => (
+            PresetState::SoundDamaged,
+            "the content of its sound in the library was wrong when it was last loaded",
+        ),
+    })
+}
+
+/// 一覧に出す 1 つを選ぶ順。大きいほど先: 使えないもの、使えると分かっていないもの、浅く見たもの。
+const fn concern(found: Sighting) -> u8 {
+    match found {
+        Sighting::Missing => 5,
+        Sighting::Length { right: false } | Sighting::Read(Verdict::WrongContent) => 4,
+        Sighting::Read(Verdict::BadHeader) => 3,
+        Sighting::Unreadable => 2,
+        Sighting::Length { right: true } => 1,
+        Sighting::Read(Verdict::RightContent) => 0,
+    }
+}
+
 fn entry(entry: Entry) -> PresetEntry {
+    let sound = (entry.sounds.iter().copied()).max_by_key(|found| concern(*found));
     let (state, problem) = match &entry.preset {
-        Ok(_) => match entry.sound {
-            None
-            | Some(Sighting::Length { right: true } | Sighting::Read(Verdict::RightContent)) => {
-                (PresetState::Ready, None)
+        Ok(_) => match sound.and_then(trouble) {
+            None => (PresetState::Ready, None),
+            Some((state, problem)) => {
+                let all = entry.sounds.len();
+                let bad = entry.sounds.iter().filter(|own| trouble(**own).is_some());
+                let problem = match (bad.count(), all) {
+                    (_, 1) => problem.to_owned(),
+                    (bad, all) => format!("{problem} ({bad} of its {all} sounds cannot be used)"),
+                };
+                (state, Some(problem))
             }
-            Some(Sighting::Missing) => (
-                PresetState::SoundMissing,
-                Some("its sound is not in the library".to_owned()),
-            ),
-            Some(Sighting::Unreadable) => (
-                PresetState::SoundUnreadable,
-                Some(
-                    "what the library has in the place of its sound cannot be opened as a file"
-                        .to_owned(),
-                ),
-            ),
-            Some(Sighting::Length { right: false }) => (
-                PresetState::SoundDamaged,
-                Some(
-                    "the file of its sound in the library does not have the right length"
-                        .to_owned(),
-                ),
-            ),
-            Some(Sighting::Read(Verdict::BadHeader)) => (
-                PresetState::SoundDamaged,
-                Some(
-                    "the header of its sound in the library could not be used when it was last loaded (the rest was not read)"
-                        .to_owned(),
-                ),
-            ),
-            Some(Sighting::Read(Verdict::WrongContent)) => (
-                PresetState::SoundDamaged,
-                Some(
-                    "the content of its sound in the library was wrong when it was last loaded"
-                        .to_owned(),
-                ),
-            ),
         },
         Err(error @ PresetError::Newer(_)) => (PresetState::Newer, Some(error.to_string())),
         Err(error) => (PresetState::Unreadable, Some(error.to_string())),
@@ -259,8 +275,10 @@ fn entry(entry: Entry) -> PresetEntry {
         racks: (preset.as_ref()).map_or(0, |own| {
             u32::try_from(own.racks().len()).unwrap_or(u32::MAX)
         }),
+        pads: (preset.as_ref())
+            .map_or(0, |own| u32::try_from(own.pads().len()).unwrap_or(u32::MAX)),
         sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
-        sound_checked: match entry.sound {
+        sound_checked: match sound {
             None | Some(Sighting::Missing | Sighting::Unreadable) => None,
             Some(Sighting::Length { .. }) => Some(SoundDepth::Length),
             Some(Sighting::Read(Verdict::BadHeader)) => Some(SoundDepth::Header),
@@ -452,11 +470,6 @@ fn pads(project: &Project, host: HostRef) -> &[Pad] {
     found.map_or(&[], |own| &own.pads)
 }
 
-/// ドラムの音源か。パッドはトラックが持ち、プリセットには、まだ入らない。
-fn is_drums(device: &Device) -> bool {
-    device.settings.get(ParamId::Instrument) == Some(Instrument::Drums.into())
-}
-
 /// 持ち主 `host` のラック。
 fn racks(project: &Project, host: Host<TrackId>) -> &[Rack] {
     let Host::Track(id) = host else {
@@ -515,16 +528,24 @@ pub(crate) fn snapshot(
 ) -> Result<(Preset, usize), Error> {
     let (owner, devices) = chain(project, host)?;
     let lfos = lfos(project, owner);
-    let own = |device: &Device| {
-        let sample = device.settings.sample();
+    let sound = |sample: Option<AssetId>| {
         let asset = sample.and_then(|id| project.assets.iter().find(|asset| asset.id == id));
-        PresetDevice::of(device, asset.map(|asset| asset.source.clone()))
+        asset.map(|asset| asset.source.clone())
+    };
+    let own = |device: &Device| {
+        let mut own = PresetDevice::of(device, sound(device.settings.sample()));
+        // ほかの音源を選んでいるあいだの、隠れているパッドは入らない: 見えないし、鳴らない。
+        if own.is_drums() {
+            let pads = pads(project, host).iter().map(|pad| PresetPad {
+                plan: PadPlan::of(pad),
+                sound: sound(pad.sample),
+            });
+            own.pads = pads.collect();
+        }
+        own
     };
     if let Part::Device(device) = part {
         let device = device_in(host, devices, device)?;
-        if is_drums(device) {
-            return Err(Error::PadsStayHere);
-        }
         let targets = lfos.iter().flat_map(|lfo| &lfo.targets);
         let left_out = targets.filter(|own| device_of(own.target) == Some(device.id));
         return Ok((Preset::Device(Box::new(own(device))), left_out.count()));
@@ -551,9 +572,6 @@ pub(crate) fn snapshot(
             })?,
         };
         return Ok((preset, left_out));
-    }
-    if devices.iter().any(is_drums) {
-        return Err(Error::PadsStayHere);
     }
     let racks = RackPlan::of(devices, racks);
     let carried = lfos.iter().filter_map(|lfo| carried(lfo, devices));
@@ -697,12 +715,12 @@ impl Spot {
     }
 }
 
-/// `preset` を `spot` に当てる編集。`sound` は、プリセットの音の、プロジェクトに書く中身。変わるものがなければ空。
+/// `preset` を `spot` に当てる編集。`sounds` は、プリセットの音の、プロジェクトに書く中身。変わるものがなければ空。
 pub(crate) fn edits(
     project: &Project,
     spot: &Spot,
     preset: &Preset,
-    sound: Option<&AssetSource>,
+    sounds: &[AssetSource],
 ) -> Result<Vec<Command>, Misfit> {
     let host = HostRef::from(spot.host);
     let (_, devices) = chain(project, host).map_err(Misfit::Refused)?;
@@ -740,7 +758,8 @@ pub(crate) fn edits(
             for (position, device) in (1..).zip(wanted) {
                 if device.settings.kind().part() == ChainPart::Instrument {
                     let own = instrument.and_then(|index| devices.get(index));
-                    edits.extend(own.map_or_default(|own| tune(project, host, own, device, sound)));
+                    edits
+                        .extend(own.map_or_default(|own| tune(project, host, own, device, sounds)));
                 } else {
                     let seat = seat(wanted_racks, Base::default(), position);
                     let into = seat.and_then(Seat::into);
@@ -823,7 +842,7 @@ pub(crate) fn edits(
             if spot.position.is_some() || spot.into.is_some() {
                 return Err(Misfit::InstrumentIsFixed);
             }
-            edits = tune(project, host, own, device, sound);
+            edits = tune(project, host, own, device, sounds);
         }
         Preset::Device(device) => {
             if spot.replaces.is_some() && spot.into.is_some() {
@@ -990,36 +1009,62 @@ fn set<'a>(
     })
 }
 
+/// プリセットの音を、プロジェクトのアセットにするところ。
+struct Shelf<'a> {
+    project: &'a Project,
+    sounds: &'a [AssetSource],
+    /// 足したものと、その番号。
+    added: Vec<(Identity, AssetRef)>,
+}
+
+impl Shelf<'_> {
+    /// `wanted` のアセット。同じ中身がもうあれば、それを使う (同じ音の項目を増やさない)。
+    fn asset(&mut self, edits: &mut Vec<Command>, wanted: &AssetSource) -> AssetRef {
+        let mut assets = self.project.assets.iter();
+        if let Some(there) = assets.find(|own| own.source.content == wanted.content) {
+            return there.id.into();
+        }
+        if let Some((_, there)) = self.added.iter().find(|(own, _)| *own == wanted.content) {
+            return *there;
+        }
+        let source = self.sounds.iter();
+        let mut source = source.filter(|own| own.content == wanted.content);
+        edits.push(Command::AssetAdd {
+            source: Box::new(source.next().unwrap_or(wanted).clone()),
+        });
+        let asset = (self.project.assets.len() + self.added.len() + 1).into();
+        self.added.push((wanted.content, asset));
+        asset
+    }
+}
+
 /// トラックの音源 `own` を、`wanted` の設定にする。
 fn tune(
     project: &Project,
     host: HostRef,
     own: &Device,
     wanted: &PresetDevice,
-    sound: Option<&AssetSource>,
+    sounds: &[AssetSource],
 ) -> Vec<Command> {
     let Host::Track(track) = host else {
         return Vec::new();
     };
     let mut edits = Vec::new();
+    let mut shelf = Shelf {
+        project,
+        sounds,
+        added: Vec::new(),
+    };
     let mut now = own.settings;
     // パッドは、音源の一部。音源を替えるより先に消す: 見えていたものか、隠れていたものかは、このときの音源で決まる。
-    if !pads(project, host).is_empty() {
+    let there = pads(project, host);
+    let same = same_pads(project, there, &wanted.pads);
+    if !same && !there.is_empty() {
         edits.push(Command::PadsClear { track });
     }
-    if let Some(source) = sound {
-        // 同じ音がもうあれば、それを使う (同じ音の項目を増やさない)。
-        let mut assets = project.assets.iter();
-        let there: Option<AssetId> = assets
-            .find(|asset| asset.source.content == source.content)
-            .map(|asset| asset.id);
-        if there.is_none() {
-            edits.push(Command::AssetAdd {
-                source: Box::new(source.clone()),
-            });
-        }
-        if there.is_none() || there != now.sample() {
-            let asset = there.map_or_else(|| (project.assets.len() + 1).into(), Into::into);
+    if let Some(sound) = &wanted.sound {
+        let asset = shelf.asset(&mut edits, sound);
+        if now.sample().map(AssetRef::from) != Some(asset) {
             edits.push(Command::TrackSetSample { track, asset });
             // サンプルを選ぶと、サンプラーになる。
             let _ = now.set(
@@ -1031,7 +1076,60 @@ fn tune(
         edits.push(Command::TrackClearSample { track });
     }
     edits.extend(set(host, own.id.into(), &now, &wanted.settings));
+    if !same {
+        // 表は並んでいるので、足したパッドは、いつも末尾に入る。
+        for (number, pad) in (1..).zip(&wanted.pads) {
+            let sound = pad.sound.as_ref();
+            let asset = sound.map(|sound| shelf.asset(&mut edits, sound));
+            fill(&mut edits, track, number, &pad.plan, asset);
+        }
+    }
     edits
+}
+
+/// プロジェクトのパッド `there` は、もう `wanted` と同じか。
+fn same_pads(project: &Project, there: &[Pad], wanted: &[PresetPad]) -> bool {
+    let content = |pad: &Pad| {
+        let mut assets = project.assets.iter();
+        let own = assets.find(|own| Some(own.id) == pad.sample);
+        own.map(|own| own.source.content)
+    };
+    let same = |(own, wanted): (&Pad, &PresetPad)| {
+        PadPlan::of(own) == wanted.plan
+            && content(own) == wanted.sound.as_ref().map(|sound| sound.content)
+    };
+    there.len() == wanted.len() && there.iter().zip(wanted).all(same)
+}
+
+/// `number` 番めになるパッドを足して、設定する。
+fn fill(
+    edits: &mut Vec<Command>,
+    track: TrackRef,
+    number: usize,
+    wanted: &PadPlan,
+    asset: Option<AssetRef>,
+) {
+    let (low, high) = wanted.strengths();
+    edits.push(Command::PadAdd {
+        track,
+        note: wanted.note(),
+        asset,
+        low: Some(low),
+        high: Some(high),
+        name: Some(wanted.name().to_owned()),
+    });
+    let fresh = PadPlan::new(String::new(), wanted.note(), (low, high));
+    edits.extend(Pad::params().filter_map(|param| {
+        let value = wanted
+            .get(param)
+            .filter(|_| fresh.get(param) != wanted.get(param))?;
+        Some(Command::DeviceSetParam {
+            track: track.into(),
+            device: ParamHome::Pad { pad: number.into() },
+            param,
+            value,
+        })
+    }));
 }
 
 /// 編集の並びの中の、どこで断られたかを除いた理由。
@@ -1072,7 +1170,7 @@ mod tests {
             let (preset, _) = snapshot(session.project(), 1.into(), part).expect("a preset");
             let spot =
                 Spot::find(session.project(), 1.into(), None, (None, rack), None).expect("a spot");
-            let edits = edits(session.project(), &spot, &preset, None).expect("edits");
+            let edits = edits(session.project(), &spot, &preset, &[]).expect("edits");
             let grouped = |own: &Command| matches!(own, Command::RackGroup { .. });
             assert!(edits.iter().any(grouped));
             let turned = edits

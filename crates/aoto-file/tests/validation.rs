@@ -1259,6 +1259,8 @@ fn valid_project() -> impl Strategy<Value = Project> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn arbitrary_text_never_panics_and_what_loads_is_safe_to_play(text in ".{0,200}") {
         if let Ok(session) = open_text("fuzz-text", &text) {

@@ -507,7 +507,7 @@ fn run(deeds: &[(usize, Deed)], block: usize) -> Result<Vec<u32>, TestCaseError>
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
     /// でたらめな順でも、古い番号の音は鳴らず、すべて戻り、出力はブロックの切り方によらない。
     #[test]
     fn any_order_of_deeds_sounds_the_same_in_any_blocks(deeds in deeds(), block in 1..1_500_usize) {
@@ -541,7 +541,7 @@ fn louds() -> impl Strategy<Value = Vec<Loud>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(aoto_cases::usual(512))]
     /// 許しのない音は、鳴らす・止める・大きさ・入れるが、どの順で起きても、0 dBFS を超えずに出てくる。判断した大きさで鳴らせる
     /// 音は、コールバックが進めば、必ず列に入る。
     #[test]

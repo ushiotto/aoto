@@ -233,7 +233,7 @@ fn noise(seed: u64, frames: usize) -> Vec<f32> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// どこで切って渡しても、結果は 1 ビットも違わない。
     #[test]

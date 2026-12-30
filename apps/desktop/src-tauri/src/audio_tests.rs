@@ -2204,7 +2204,7 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 設定・切断・既定の変更・外からのレートとチャンネル数の変更・開き直し・編集・起動を、どんな順で混ぜても:
     /// 流れは 1 つまで、状態はデバイスの層と食い違わず、動いている流れは、いまの文書を鳴らす。

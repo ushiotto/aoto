@@ -194,6 +194,8 @@ fn small_playing() -> Session {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// (a) 対称性: Undo を n 回、Redo を n 回。どの段でも、プロジェクトは前に見た状態と 1 バイトも違わない
     /// (作ったもの・消したものの ID も同じ)。revision は、そのあいだも増え続ける。
     #[test]
@@ -561,6 +563,8 @@ fn history_of(session: &Session) -> serde_json::Value {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 何も変えない依頼を、どこにいくつはさんでも、はさまないときと、履歴 (Undo も Redo も位置も) もプロジェクトも同じになる。
     /// 進むのは revision だけ。はさむものには、続いているジェスチャーと同じ合言葉を付ける (付けなければ、そこで続きが切れる)。
     #[test]
@@ -741,6 +745,8 @@ fn a_batch_across_two_tracks_is_one_undo_step_that_restores_both() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 合言葉の違うバッチは、つまみが同じでも、決してまとまらない。まとまった段の Undo は、その回しの前の状態に戻る。
     #[test]
     fn batches_merge_only_within_one_gesture_and_undo_restores_the_state_before_it(

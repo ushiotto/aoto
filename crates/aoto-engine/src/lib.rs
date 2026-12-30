@@ -2496,7 +2496,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(128))]
+        #![proptest_config(aoto_cases::usual(128))]
 
         /// 無音の区間を省いても、省かなかったときと、音もメーターも 1 ビットも変わらない。
         /// クラッシャーの位相、フィルターの余韻、値の動かしかけ、途中で鳴り始めるノートを通る。
@@ -2538,7 +2538,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
+        #![proptest_config(aoto_cases::usual(256))]
 
         /// 同じフレームに来たイベントをまとめて受け取っても (消音は押さえている発音のぶんだけ、発音は置き場を 1 周する
         /// ぶんを飛ばす)、1 つずつ受け取ったときと、音は 1 ビットも変わらず、数えたものも、押さえている発音も同じ。

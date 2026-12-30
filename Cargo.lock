@@ -124,6 +124,7 @@ name = "aoto-app"
 version = "0.1.0"
 dependencies = [
  "aoto-audiofile",
+ "aoto-cases",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
@@ -140,9 +141,17 @@ dependencies = [
 name = "aoto-audiofile"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "assert_no_alloc",
  "proptest",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "aoto-cases"
+version = "0.1.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]
@@ -151,6 +160,7 @@ version = "0.1.0"
 dependencies = [
  "aoto-app",
  "aoto-audiofile",
+ "aoto-cases",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
@@ -167,6 +177,7 @@ dependencies = [
 name = "aoto-core"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "aoto-core",
  "clap",
  "proptest",
@@ -181,6 +192,7 @@ name = "aoto-desktop"
 version = "0.1.0"
 dependencies = [
  "aoto-app",
+ "aoto-cases",
  "aoto-core",
  "aoto-engine",
  "aoto-ipc",
@@ -204,6 +216,7 @@ dependencies = [
 name = "aoto-engine"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "aoto-core",
  "aoto-pcm",
  "assert_no_alloc",
@@ -218,6 +231,7 @@ name = "aoto-file"
 version = "0.1.0"
 dependencies = [
  "aoto-audiofile",
+ "aoto-cases",
  "aoto-core",
  "aoto-engine",
  "aoto-pcm",
@@ -237,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "aoto-app",
  "aoto-audiofile",
+ "aoto-cases",
  "aoto-core",
  "aoto-engine",
  "aoto-file",
@@ -253,6 +268,7 @@ dependencies = [
 name = "aoto-ipc"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "aoto-core",
  "aoto-ipc",
  "cap",
@@ -267,6 +283,7 @@ dependencies = [
 name = "aoto-midifile"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "proptest",
  "thiserror 2.0.21",
 ]
@@ -275,6 +292,7 @@ dependencies = [
 name = "aoto-pcm"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "aoto-core",
  "cap",
  "proptest",
@@ -284,6 +302,7 @@ dependencies = [
 name = "aoto-recording"
 version = "0.1.0"
 dependencies = [
+ "aoto-cases",
  "aoto-core",
  "aoto-engine",
  "assert_no_alloc",

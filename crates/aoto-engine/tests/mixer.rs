@@ -778,6 +778,8 @@ fn mixer_edit() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// ミキサーを動かしながら鳴らした音は、ブロックをどう切っても、途中で何度メーターを読んでも同じ。
     /// メーターの値も、切り方によらない。
     #[test]

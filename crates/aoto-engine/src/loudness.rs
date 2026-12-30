@@ -629,7 +629,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(400))]
+        #![proptest_config(aoto_cases::usual(400))]
 
         /// 途中でやめても、全部の点を見たものと、[`CLOSE`] の余裕 (0.0043 dB) までしか違わない。
         #[test]

@@ -815,7 +815,7 @@ fn notes() -> impl Strategy<Value = Vec<NoteSpec>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// ブロックをどう切っても、中身の同じ計画に取り替え続けても、1 ビットも変わらない。
     #[test]

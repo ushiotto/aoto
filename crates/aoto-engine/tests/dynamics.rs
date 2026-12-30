@@ -569,7 +569,7 @@ fn moves() -> impl Strategy<Value = Vec<(Command, usize)>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 鍵をどうつなぎ替えながら鳴らしても、ブロックをどう切っても、中身が同じ計画がいつもう 1 度届いても、音は 1 ビットも違わない。
     #[test]

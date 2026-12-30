@@ -53,6 +53,26 @@ impl Pad {
         ParamId::all().filter(|param| param.descriptor().pads.has())
     }
 
+    /// 足したばかりのパッド。音はまだない。
+    pub(crate) fn fresh(id: PadId, name: String, note: u8, (low, high): (u8, u8)) -> Self {
+        let mut sampler = SamplerSettings::initial();
+        // 打楽器は、鍵を離しても終わりまで鳴るもの。
+        sampler.write(
+            ParamId::SmpMode,
+            ParamValue::SampleMode(SampleMode::OneShot),
+        );
+        Self {
+            id,
+            name,
+            note,
+            low,
+            high,
+            sample: None,
+            sampler,
+            settings: PadSettings::initial(),
+        }
+    }
+
     /// `param` の値。パッドにないパラメータなら `None`。
     #[must_use]
     pub fn get(&self, param: ParamId) -> Option<ParamValue> {
@@ -309,21 +329,12 @@ impl Project {
         let own = self.track(track)?;
         let asset = new.asset.map(|asset| self.asset(asset)).transpose()?;
         let named = asset.map_or("", |asset| asset.source.name.as_str());
-        let mut pad = Pad {
-            id: ids.allocate()?,
-            name: new.name.unwrap_or(named).to_owned(),
-            note: new.note,
-            low: new.low.unwrap_or(1),
-            high: new.high.unwrap_or(127),
+        let name = new.name.unwrap_or(named).to_owned();
+        let strengths = (new.low.unwrap_or(1), new.high.unwrap_or(127));
+        let pad = Pad {
             sample: asset.map(|asset| asset.id),
-            sampler: SamplerSettings::initial(),
-            settings: PadSettings::initial(),
+            ..Pad::fresh(ids.allocate()?, name, new.note, strengths)
         };
-        // 打楽器は、鍵を離しても終わりまで鳴るもの。
-        pad.set(
-            ParamId::SmpMode,
-            ParamValue::SampleMode(SampleMode::OneShot),
-        )?;
         let mut changes = vec![Change::Param {
             track_id: Host::Track(track_id),
             device_id: device.id,

@@ -6,15 +6,18 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 
-use aoto_core::{AssetSource, DeviceKind, DeviceSettings, ParamId, ParamValue};
+use aoto_core::{
+    AssetSource, DeviceKind, DeviceSettings, Instrument, PadPlan, ParamId, ParamValue,
+};
 use aoto_file::assets::{self, Task};
 use aoto_file::library::{
     Deleted, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse,
 };
-use aoto_file::presets::{decode, encode, Preset, PresetDevice, PresetError};
+use aoto_file::presets::{decode, encode, Preset, PresetDevice, PresetError, PresetPad};
 use aoto_file::removal::Permit;
 use aoto_file::{
-    AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, LOCK_WAIT,
+    AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, Verdict,
+    LOCK_WAIT,
 };
 
 use crate::assets::wav;
@@ -47,6 +50,7 @@ fn device(settings: DeviceSettings, sound: Option<AssetSource>) -> Preset {
         settings,
         sound,
         key_left_out: false,
+        pads: Vec::new(),
     }))
 }
 
@@ -155,8 +159,8 @@ impl Shelf {
         AssetFolder::of_project(&self.folder.song()).expect("folder")
     }
 
-    /// プロジェクトに音を取り込み、それを鳴らすサンプラーのプリセットを作る。
-    fn sampler(&self, seed: u8) -> Preset {
+    /// プロジェクトに取り込んだ音。
+    fn sound(&self, seed: u8) -> AssetSource {
         let path = self.folder.dir.join("in.wav");
         std::fs::write(&path, wav(500, seed)).expect("wav");
         let (progress, folder) = (Progress::default(), self.assets());
@@ -164,9 +168,34 @@ impl Shelf {
         let (source, ready) =
             assets::prepare_import(task, &folder, Held::default(), &path, None).expect("import");
         ready.commit(&folder).expect("commit");
+        source
+    }
+
+    /// プロジェクトに音を取り込み、それを鳴らすサンプラーのプリセットを作る。
+    fn sampler(&self, seed: u8) -> Preset {
         let settings = DeviceSettings::default_of(DeviceKind::Instrument);
         // ファイルを通したもの: 音の名前は、もとの名前ではなくなる。
-        decode(&encode(&device(settings, Some(source)))).expect("a preset")
+        decode(&encode(&device(settings, Some(self.sound(seed))))).expect("a preset")
+    }
+
+    /// 音が 2 つのパッド 3 枚と、音のない 1 枚のキット。はじめの音は `first`、もう 1 つは `second`。
+    fn kit(&self, first: u8, second: u8) -> Preset {
+        let mut settings = DeviceSettings::default_of(DeviceKind::Instrument);
+        let drums = ParamValue::Instrument(Instrument::Drums);
+        settings.set(ParamId::Instrument, drums).expect("drums");
+        let sounds = [Some(first), Some(second), Some(first), None];
+        let pads = (36..).zip(sounds).map(|(note, seed)| PresetPad {
+            plan: PadPlan::new(format!("pad {note}"), note, (1, 127)),
+            sound: seed.map(|seed| self.sound(seed)),
+        });
+        let kit = PresetDevice {
+            bypassed: false,
+            settings,
+            sound: None,
+            key_left_out: false,
+            pads: pads.collect(),
+        };
+        decode(&encode(&Preset::Device(Box::new(kit)))).expect("a preset")
     }
 
     fn put(&self, file: &str, bytes: &[u8]) {
@@ -491,18 +520,20 @@ fn the_sound_goes_with_the_preset_and_comes_back_to_a_project() {
     let to = AssetFolder::of_project(&shelf.folder.dir.join("other.aoto")).expect("folder");
     let (source, ready) = shelf
         .library
-        .lend(task(Disk, &progress), sound, &to)
+        .lend(task(Disk, &progress), &[sound], &to)
         .expect("lend");
     ready.commit(&to).expect("commit");
-    assert_eq!(&source, sound);
+    assert_eq!(source.iter().collect::<Vec<_>>(), [sound]);
     let copied = visible(&shelf.folder.dir.join("other.aoto.assets"));
     assert_eq!(copied, visible(&shelf.sounds()));
 
     // 使うプリセットが残っているあいだは、使われていない音とは言わない。どちらでも、消しはしない。
     let first = shelf.delete_with(&Disk, "one").expect("delete");
-    assert_eq!(first.left_sound, None);
+    assert_eq!(first.left_sounds, []);
     let last = shelf.delete_with(&Disk, "two").expect("delete");
-    let left = last.left_sound.expect("the sound stays");
+    let [left] = &last.left_sounds[..] else {
+        panic!("the sound stays");
+    };
     assert_eq!(visible(&shelf.sounds())[0].0, left.file);
     assert_eq!(left.bytes, sound.content.bytes());
     assert_eq!(left.state, SoundUse::Unused);
@@ -535,7 +566,7 @@ fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
     let lend = || {
         shelf
             .library
-            .lend(task(Disk, &progress), sound, &shelf.assets())
+            .lend(task(Disk, &progress), &[sound], &shelf.assets())
     };
     no_sound(lend().map(drop).expect_err("changed"));
     // 保存し直すと、書き換えられた音は消さずによけて、正しい音に戻る。
@@ -547,7 +578,7 @@ fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
     no_sound(lend().map(drop).expect_err("missing"));
     let listing = shelf.library.list(&Progress::default()).expect("list");
     let entry = listing.entries.iter().find(|entry| entry.name == "one");
-    assert_eq!(entry.expect("listed").sound, Some(Sighting::Missing));
+    assert_eq!(entry.expect("listed").sounds, [Sighting::Missing]);
     // プロジェクト側にもなければ、保存も断る。前のプリセットはそのまま。
     std::fs::remove_dir_all(&assets).expect("remove");
     no_sound(shelf.save("three", &preset).expect_err("no sound to keep"));
@@ -557,19 +588,35 @@ fn a_missing_or_changed_sound_is_a_refusal_and_not_a_silent_preset() {
 /// 保存のどの操作で止まっても・失敗しても、前の中身か新しい中身。続けてもう 1 度頼めば通る。
 #[test]
 fn a_save_that_stops_anywhere_leaves_the_old_or_the_new_preset() {
+    save_stops_anywhere(|shelf| shelf.sampler(1), |shelf| shelf.sampler(2), 2);
+}
+
+/// キットも同じ。音は 2 つとも、キットより先に置かれている。
+#[test]
+fn a_kit_that_stops_anywhere_never_lacks_a_sound() {
+    save_stops_anywhere(|shelf| shelf.kit(1, 2), |shelf| shelf.kit(3, 4), 3);
+}
+
+/// `writes` は、置き換えに要る rename の数。
+fn save_stops_anywhere(
+    old: impl Fn(&Shelf) -> Preset,
+    new: impl Fn(&Shelf) -> Preset,
+    writes: usize,
+) {
     let trial = |title: &str| {
         let shelf = Shelf::new(title);
-        let old = shelf.sampler(1);
+        let old = old(&shelf);
         shelf.save("p", &old).expect("save");
-        let new = shelf.sampler(2);
+        let new = new(&shelf);
         (shelf, old, new)
     };
+    let wanted = writes;
     let (shelf, _, new) = trial("count");
     let files = Faulty::new(Fault::None);
     shelf.replace_with(&files, "p", &new).expect("save");
     let steps = files.log();
     let writes = steps.iter().filter(|op| **op == Op::Rename).count();
-    assert!(writes >= 2, "a sound and a preset: {steps:?}");
+    assert!(writes >= wanted, "the sounds and a preset: {steps:?}");
     for at in 0..steps.len() {
         let faults = [
             Fault::Fail { at, after: false },
@@ -592,11 +639,10 @@ fn a_save_that_stops_anywhere_leaves_the_old_or_the_new_preset() {
                 assert!(said, "{fault:?} changed the preset and said {outcome:?}");
             }
             // どちらでも、読めるプリセットの音は、名前どおりの中身である。
-            let sound = now.sound().expect("sound");
             let progress = Progress::default();
             let lent = shelf
                 .library
-                .lend(task(Disk, &progress), sound, &shelf.assets());
+                .lend(task(Disk, &progress), &now.sounds(), &shelf.assets());
             assert!(lent.is_ok(), "{fault:?}");
             shelf
                 .replace_with(&Disk, "p", &new)
@@ -871,7 +917,7 @@ fn a_library_folder_that_became_a_link_is_refused_by_every_operation() {
     let sound = sampler.sound().expect("sound");
     let lent = shelf
         .library
-        .lend(task(Disk, &progress), sound, &shelf.assets());
+        .lend(task(Disk, &progress), &[sound], &shelf.assets());
     let refused = [
         ("save", shelf.save("Y", &gain(1.0))),
         ("replace", shelf.replace_with(&Disk, "X", &gain(1.0))),
@@ -919,7 +965,9 @@ fn a_sound_is_only_called_unused_when_every_preset_could_be_read() {
     assert!(newer.contains(&version(now + 1)));
     std::fs::write(&two, newer).expect("write");
     let deleted = shelf.delete_with(&Disk, "one").expect("delete");
-    let left = deleted.left_sound.expect("the sound stays");
+    let [left] = &deleted.left_sounds[..] else {
+        panic!("the sound stays");
+    };
     assert_eq!(left.state, SoundUse::Unknown);
 }
 
@@ -961,26 +1009,40 @@ fn a_delete_that_was_not_flushed_says_that_it_was_done() {
 #[test]
 fn a_placed_sound_stays_only_when_it_is_kept_and_a_shared_one_always_stays() {
     let shelf = Shelf::new("placed");
-    let preset = shelf.sampler(1);
-    shelf.save("one", &preset).expect("save");
-    let sound = preset.sound().expect("sound");
+    let left = placed_or_taken_back(&shelf, &shelf.sampler(1), 1);
+    // 残るのは、取り下げそのものが失敗したときだけ。
+    assert_eq!(left, 1);
+}
+
+/// キットの音は、1 つの排他の中で、まとめて置く: どこで失敗しても、一部だけが残ることはない。
+#[test]
+fn the_sounds_of_a_kit_are_all_placed_or_none() {
+    let shelf = Shelf::new("placed-kit");
+    let left = placed_or_taken_back(&shelf, &shelf.kit(1, 2), 2);
+    assert_eq!(left, 2);
+}
+
+/// `preset` の音 `all` 個を、置いて手放す・残す・どこかで失敗する。返すのは、手放しても残った場合の数。
+fn placed_or_taken_back(shelf: &Shelf, preset: &Preset, all: usize) -> usize {
+    shelf.save("one", preset).expect("save");
+    let sounds = preset.sounds();
     let progress = Progress::default();
     let to = |name: &str| AssetFolder::of_project(&shelf.folder.dir.join(name)).expect("folder");
     let place = |fault: Fault, name: &str| {
         let task = task(Faulty::new(fault), &progress);
-        let (_, ready) = shelf.library.lend(task, sound, &to(name))?;
+        let (_, ready) = shelf.library.lend(task, &sounds, &to(name))?;
         ready.place(&to(name)).map_err(LibraryError::from)
     };
     let there = |name: &str| visible(&shelf.folder.dir.join(format!("{name}.assets"))).len();
     drop(place(Fault::None, "a").expect("place"));
     assert_eq!(there("a"), 0);
     let _ = place(Fault::None, "a").expect("place").keep();
-    assert_eq!(there("a"), 1);
+    assert_eq!(there("a"), all);
     drop(place(Fault::None, "a").expect("place again"));
-    assert_eq!(there("a"), 1, "the file was there before");
+    assert_eq!(there("a"), all, "the file was there before");
 
     let (mut failed, mut left) = (0, Vec::new());
-    for at in 0..40 {
+    for at in 0..60 {
         for after in [false, true] {
             let name = format!("c{at}{after}");
             match place(Fault::Fail { at, after }, &name) {
@@ -996,8 +1058,44 @@ fn a_placed_sound_stays_only_when_it_is_kept_and_a_shared_one_always_stays() {
             }
         }
     }
-    assert!((5..39).contains(&failed), "every step was tried: {failed}");
-    // 残るのは、取り下げそのものが失敗したときだけ。
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert!(left[0].0 > failed && !left[0].1, "{left:?}");
+    assert!((5..59).contains(&failed), "every step was tried: {failed}");
+    let undoing = left.iter().all(|(at, after)| *at > failed && !after);
+    assert!(undoing, "{left:?}");
+    left.len()
+}
+
+/// 音の 1 つが壊れていたら、どれも写さず、壊れているものだけを覚える。消したあとに残る音は、ほかに使うもののないものだけ。
+#[test]
+fn a_kit_shares_its_sounds_and_tells_which_one_is_bad() {
+    let shelf = Shelf::new("kit-shares");
+    let kit = shelf.kit(1, 2);
+    shelf.save("kit", &kit).expect("save");
+    shelf.save("sampler", &shelf.sampler(1)).expect("save");
+    assert_eq!(visible(&shelf.sounds()).len(), 2);
+    let sounds = kit.sounds();
+    assert_eq!(sounds.len(), 2);
+    let name = aoto_core::asset_file_name(&sounds[1].content);
+    let whole = std::fs::read(shelf.sounds().join(&name)).expect("read");
+    let mut bad = whole.clone();
+    *bad.last_mut().expect("a byte") ^= 1;
+    std::fs::write(shelf.sounds().join(&name), bad).expect("write");
+    let progress = Progress::default();
+    let to = AssetFolder::of_project(&shelf.folder.dir.join("to.aoto")).expect("folder");
+    let lent = shelf.library.lend(task(Disk, &progress), &sounds, &to);
+    let error = lent.map(drop).expect_err("a changed sound");
+    assert!(error.to_string().contains(&sounds[1].name), "{error}");
+    assert_eq!(visible(&shelf.folder.dir.join("to.aoto.assets")), []);
+    let listed = shelf.library.list(&Progress::default()).expect("list");
+    let entry = listed.entries.iter().find(|own| own.name == "kit");
+    let (right, wrong) = (Verdict::RightContent, Verdict::WrongContent);
+    assert_eq!(
+        entry.expect("listed").sounds,
+        [Sighting::Read(right), Sighting::Read(wrong)]
+    );
+    std::fs::write(shelf.sounds().join(&name), whole).expect("write");
+
+    let gone = shelf.delete_with(&Disk, "kit").expect("delete");
+    let unused: Vec<_> = gone.left_sounds.iter().map(|own| &own.file).collect();
+    assert_eq!(unused, [&name], "the sampler uses the other one");
+    assert_eq!(visible(&shelf.sounds()).len(), 2, "nothing is deleted");
 }

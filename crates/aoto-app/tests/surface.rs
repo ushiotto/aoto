@@ -1006,7 +1006,7 @@ fn deed() -> impl Strategy<Value = Deed> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(aoto_cases::usual(512))]
 
     /// つまみ、画面の編集、Undo、消すこと、文書の取り替えが、どんな順で来ても:
     /// どの依頼も断られず、つかんだ値はつまみのとおりで、履歴は端まで行って戻れる。

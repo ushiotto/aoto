@@ -301,7 +301,7 @@ fn biquad_params(knobs: &Knobs, offset: usize) -> BiquadParams {
 }
 
 fn config() -> ProptestConfig {
-    ProptestConfig::with_cases(96)
+    aoto_cases::usual(96)
 }
 
 proptest! {

@@ -9,6 +9,7 @@ publish.workspace = true
 aoto-core.workspace = true
 
 [dev-dependencies]
+aoto-cases.workspace = true
 cap = { version = "0.1.2", features = ["stats"] }
 proptest = "1"
 

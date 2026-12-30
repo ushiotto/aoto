@@ -2,7 +2,7 @@
 //!
 //! 何をどこに並べるかは、アプリの側が、エンジンの印から決めて渡す。ここは、それを Undo 1 段の編集にする。
 //!
-//! - クリップは、ID で指し、並べるときの中身を写す。もう消えていたら、渡された写し ([`PerformedClip::kept`]) を使う。
+//! - クリップは、ID で指し、並べるときの中身を写す (録っているあいだに、ほかのトラックへ動かしていても)。もう消えていたら、渡された写し ([`PerformedClip::kept`]) を使う。
 //! - 演奏した範囲にあった配置は切られる。1/16 拍 ([`MIN_PLACEMENT`]) より短く鳴っただけのものは置けないので、そこは空く。
 //! - 録っているあいだに消えたトラックのものは、並べるところがない。
 
@@ -152,14 +152,27 @@ impl Project {
         Ok((Laid::changes(each), laying))
     }
 
+    /// スロットにあるクリップ。どのトラックにあってもよい: 演奏で鳴ったクリップは、そのあと、ほかのトラックへ動かせる。
+    #[must_use]
+    pub fn clip_wherever(&self, id: ClipId) -> Option<&Clip> {
+        let mut slots = self
+            .tracks
+            .iter()
+            .flat_map(|own| own.clips.iter().flatten());
+        slots.find(|own| own.id == id)
+    }
+
     /// 並べるクリップと、それが写しか。どちらも使えなければ `None`。
     fn played_clip<'a>(
-        &self,
+        &'a self,
         track: &'a Track,
         clip: &'a PerformedClip,
     ) -> Option<(&'a Clip, bool)> {
-        let mut slots = track.clips.iter().flatten();
-        let own = slots.find(|own| own.id == clip.id).map(|own| (own, false));
+        // ふつうは、鳴ったトラックにある。長い演奏では何千回も探すので、先に見る。
+        let mut near = track.clips.iter().flatten();
+        let own = near.find(|own| own.id == clip.id);
+        let own = own.or_else(|| self.clip_wherever(clip.id));
+        let own = own.map(|own| (own, false));
         let kept = clip.kept.as_deref().map(|own| (own, true));
         own.or(kept).filter(|(own, _)| {
             track.role.holds(&own.content) && check_clip_asset(self, own).is_ok()

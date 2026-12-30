@@ -3763,6 +3763,8 @@ mod tests {
     }
 
     proptest::proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         #[test]
         fn condensing_by_dial_is_the_same_as_looking_at_every_change(
             turns in proptest::collection::vec(any_turn(), 1..60),
@@ -3898,7 +3900,7 @@ mod tests {
         let mut runner = TestRunner::new_with_rng(
             Config {
                 failure_persistence: None,
-                ..Config::with_cases(200)
+                ..aoto_cases::usual(200)
             },
             TestRng::deterministic_rng(RngAlgorithm::ChaCha),
         );

@@ -29,13 +29,13 @@ use aoto_ipc::{
     LeftBehind, LeftSound, MidiInputs, MidiPort, MidiPortState, MidiStatus, PresetDone,
     PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
     PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
-    QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable, RecoveredPerformance,
-    RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus, SliceBy, SliceCut,
-    SliceOrder, SliceReport, SlotRef, SongRecorded, SongRecording, SoundCount, SoundCursor,
-    SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline,
-    SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse,
-    StemReport, StemSilence, StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList,
-    TakeResult, UnreadableTake, PROTOCOL_VERSION,
+    PunchedRange, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable,
+    RecoveredPerformance, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
+    SliceBy, SliceCut, SliceOrder, SliceReport, SlotRef, SongRecorded, SongRecording, SoundCount,
+    SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
+    SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
+    SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake, StoredTakeState,
+    TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 use wire::WIRE_ROOTS;
@@ -390,6 +390,10 @@ fn asset_answer(full: bool) -> AssetAnswer {
             began: Some(0.0),
             clips: 0,
             knobs: 0,
+            punch: Some(PunchedRange {
+                start: 0.0,
+                end: 0.0,
+            }),
         }),
         song_recorded: full.then(|| {
             Box::new(SongRecorded {
@@ -570,6 +574,7 @@ fn presets() -> PresetReport {
             kind: Some(aoto_ipc::PresetKind::Device),
             devices: vec![aoto_core::DeviceKind::Gain],
             racks: 1,
+            pads: 1,
             sound: Some(String::new()),
             sound_checked: Some(SoundDepth::Length),
             problem: Some(String::new()),
@@ -583,11 +588,11 @@ fn presets() -> PresetReport {
         omitted: 1,
         done: Some(PresetDone::Deleted {
             name: String::new(),
-            left_sound: Some(LeftSound {
+            left_sounds: vec![LeftSound {
                 file: String::new(),
                 bytes: 0,
                 state: SoundUse::Unknown,
-            }),
+            }],
         }),
     }
 }

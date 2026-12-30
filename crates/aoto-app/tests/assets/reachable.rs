@@ -324,7 +324,7 @@ fn play(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 1 つのセッション。日もたつので、期限の来たものを消すところまで。
     #[test]

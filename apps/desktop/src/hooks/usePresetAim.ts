@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import type { ChainHost } from "../logic/host";
 import { laneRow, membersOf, racksOf } from "../logic/racks";
+import { padsKept } from "../logic/presetPads";
 import { placeOf, titleOf, type Place } from "../logic/presetRows";
 import { deviceNow, rackNow, type PresetAim } from "../logic/presetTrail";
 import type { Device, DeviceId, RackChainId, RackId } from "../types";
@@ -21,6 +22,8 @@ export interface Browsing {
   opens: DeviceId | undefined;
   /** 当てる先の名前。 */
   title: string;
+  /** 保存すると一緒に入る、ドラムのパッドのこと。なければ null。 */
+  pads: string | null;
 }
 
 export interface PresetAiming {
@@ -63,6 +66,7 @@ function browsingOf(host: ChainHost, { aim, place, before }: Held, now: Now): Br
     device,
     lane: into === undefined || into === "end" ? null : into.chain,
     opens: device?.id ?? inside.findLast((own) => !before.includes(own)),
+    pads: padsKept(host, { ...aim, device: now.device }),
     title: titleOf(host, rack === undefined ? aim : { ...aim, rack: now.rack ?? rack }, device),
   };
 }

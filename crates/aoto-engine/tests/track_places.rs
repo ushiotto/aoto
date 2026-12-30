@@ -356,7 +356,7 @@ fn edits(copies: bool) -> impl Strategy<Value = Vec<(usize, Command)>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     #[test]
     fn moving_tracks_changes_no_sound_and_nothing_told(edits in edits(false)) {

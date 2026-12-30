@@ -606,7 +606,7 @@ fn start() -> impl Strategy<Value = Start> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..ProptestConfig::with_cases(16) })]
+    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..aoto_cases::usual(16) })]
 
     /// 形・速さ・量・種・頭出し・ループ・テンポ・止めて始める・つまみ・線・計画の取り替えのどれをどの順にしても、決まりどおりの値。
     #[test]

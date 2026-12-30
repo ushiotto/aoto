@@ -135,6 +135,8 @@ fn play_edit_save_open_undo_is_silent() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn playback_never_dirties_the_document_and_nothing_plays_after_open(
         cmds in prop::collection::vec(any_command(), 0..60),

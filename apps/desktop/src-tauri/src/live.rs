@@ -440,7 +440,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(500))]
+        #![proptest_config(aoto_cases::usual(500))]
 
         /// バッファの長さが毎回変わり、はじめのコールバックが遅れ、デバイスの時計がずれていっても、イベントは届いた順に
         /// ちょうど 1 度ずつ鳴り、いつまでも待たない: 遅れは、いちばん長いバッファと、起きるのの遅れの合計まで。

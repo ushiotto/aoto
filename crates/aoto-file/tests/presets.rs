@@ -20,6 +20,7 @@ fn plain(settings: DeviceSettings) -> PresetDevice {
         settings,
         sound: None,
         key_left_out: false,
+        pads: Vec::new(),
     }
 }
 
@@ -62,6 +63,8 @@ fn settings(kind: DeviceKind) -> impl Strategy<Value = DeviceSettings> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn every_kind_of_device_comes_back_bit_for_bit(
         all in DeviceKind::ALL.map(settings),

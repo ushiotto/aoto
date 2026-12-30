@@ -3308,6 +3308,8 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         /// 版 4 までのトラックと同じ並びのチェーンは、前のエンジンの加工と 1 ビットも違わない。
         /// どの値でも、どのサンプルレートでも、ブロックをどう切っても。
         #[test]
@@ -3867,7 +3869,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(200))]
+        #![proptest_config(aoto_cases::usual(200))]
 
         /// 「これから先に出うる、いちばん大きな音」([`super::Unit::reach`]) は、いつも本当に上界: どの種類のデバイスをどう並べても、
         /// 無音を入れ続けて出てくる音は、それを超えない。これが破れると、余韻が聞こえるうちに切れる。
@@ -3967,7 +3969,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(128))]
+        #![proptest_config(aoto_cases::usual(128))]
 
         /// マスターからデバイスを抜いたあとの音は、消えきるところがブロックのどこに来ても同じ。空になったあとも、丸め方は同じ (#288)。
         #[test]

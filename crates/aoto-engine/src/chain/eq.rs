@@ -903,7 +903,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(1_000))]
+        #![proptest_config(aoto_cases::usual(1_000))]
 
         /// 鳴っている最中に、周波数・Q・ゲイン・入/切をどう動かしても (1 度に、少しずつ、途中で向きを変えて)、出力のピークは、
         /// 通り道のどこかで落ち着いているときのピーク (か、入力のピーク) の +18 dB まで。
@@ -935,7 +935,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(4_000))]
+        #![proptest_config(aoto_cases::usual(4_000))]
 
         /// どの形・どの値・どのサンプルレート (ナイキスト周波数が中心周波数より低いレートも) でも、係数は有限で、
         /// 積分器の係数は安定な範囲にある。
@@ -1037,6 +1037,8 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         /// 何フレームかまとめて通しても、係数の半ばを使い回しても、効いていないバンドの係数を作らなくても、1 フレームずつ、
         /// いちから作るのと 1 ビットも違わない (音も、積分器も)。
         #[test]

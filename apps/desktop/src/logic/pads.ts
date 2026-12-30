@@ -1,14 +1,14 @@
 // ドラムのパッド: どれを指しているか、鳴らす音、値を決める Command。DOM に依存しない。
 import { PAD_LIMITS } from "../parameters";
-import type { Asset, Pad, PadId, ParamId, ParamValue, Project, Track, View } from "../types";
+import type { Asset, Device, Pad, PadId, ParamId, ParamValue, Project, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
 import { padKey } from "./owner";
 import type { PadPlayRequest } from "./request";
 import { assetOf } from "./sampler";
 
 /** `track` の音源がドラムか。パッドは、ほかの音源を選んでいるあいだも残っているが、鳴らない。 */
-export const isDrums = (track: Track): boolean =>
-  track.devices.some((device) => device.kind === "instrument" && device.instrument === "drums");
+export const isDrums = ({ devices }: { devices: readonly Device[] }): boolean =>
+  devices.some((device) => device.kind === "instrument" && device.instrument === "drums");
 
 export const padsOf = ({ pads = [] }: Pick<Track, "pads">): readonly Pad[] => pads;
 
