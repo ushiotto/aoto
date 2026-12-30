@@ -74,8 +74,9 @@ fn oscillators_noise_and_filters_never_allocate() {
             ] {
                 sum += osc.tick(waveform, increment, sweep);
             }
-            let x =
-                table.reader(Steps::of(increment)).read(sweep, sweep) + white.tick() + pink.tick();
+            let x = table.reader(Steps::of(increment)).read(sweep, sweep, 0.0)
+                + white.tick()
+                + pink.tick();
             svf.set(20.0 + 20_000.0 * sweep, sweep, SR);
             ladder.set(20.0 + 20_000.0 * sweep, SR);
             sum += svf.tick(x, SvfMode::Bandpass) + ladder.tick(x, sweep, 1.0 + sweep);

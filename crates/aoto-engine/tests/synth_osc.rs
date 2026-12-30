@@ -29,7 +29,7 @@ impl WavetableOsc {
     fn tick(&mut self, table: &Wavetable, increment: f64, position: f64) -> f64 {
         let out = table
             .reader(Steps::of(increment))
-            .read(position, self.phase);
+            .read(position, self.phase, 0.0);
         self.phase = (self.phase + increment).fract();
         out
     }

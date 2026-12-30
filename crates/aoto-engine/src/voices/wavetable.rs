@@ -150,7 +150,7 @@ impl Wave {
         for (wave, (position, warp)) in waves.iter_mut().zip(places) {
             let half = 0.5 - (0.5 - NARROWEST) * warp;
             let phase = bent(self.phase, half);
-            *wave = reader.read(position, phase);
+            *wave = reader.read(position, phase, 2.0 * half - 1.0);
             self.phase += self.increment;
             self.phase -= f64::from(u8::from(self.phase >= 1.0));
         }
@@ -206,14 +206,15 @@ mod tests {
         type Shape = fn(f64) -> f64;
         // 大きさ (RMS) は、ノコギリ (1/√3) にそろえてある。
         let root = 3.0_f64.sqrt().recip();
-        let shapes: [(f64, f64, Shape); 3] = [
-            (1.0 / 3.0, 1.0, |p| {
-                1.0 - 4.0 * ((p + 0.75).fract() - 0.5).abs()
+        // 3 つめは、前半の平均: ワープで残る直流は、引いてある。
+        let shapes: [(f64, f64, f64, Shape); 3] = [
+            (1.0 / 3.0, 1.0, 0.5, |p| {
+                1.0 - 4.0 * ((p + 0.25).fract() - 0.5).abs()
             }),
-            (2.0 / 3.0, 1.0, |p| 1.0 - 2.0 * p),
-            (1.0, root, |p| if p < 0.5 { 1.0 } else { -1.0 }),
+            (2.0 / 3.0, 1.0, 0.5, |p| 1.0 - 2.0 * p),
+            (1.0, root, 1.0, |p| if p < 0.5 { 1.0 } else { -1.0 }),
         ];
-        for (position, level, shape) in shapes {
+        for (position, level, mean, shape) in shapes {
             for (warp, half) in [(0.0, 0.5), (0.5, 0.255), (1.0, 0.01)] {
                 let own = patch(WaveTable::Shapes, position, warp);
                 let heard = play(&mut Wave::at(&own, 40.0 / RATE, 1.0, 0), 4_800);
@@ -224,7 +225,8 @@ mod tests {
                     } else {
                         0.5 + 0.5 * (phase - half) / (1.0 - half)
                     };
-                    (phase, shape(phase) * level * SYNTH_AMP)
+                    let offset = mean * (2.0 * half - 1.0);
+                    (phase, (shape(phase) - offset) * level * SYNTH_AMP)
                 });
                 // 段差のそばは、帯域を制限してあるので違う。
                 let near =
@@ -274,6 +276,69 @@ mod tests {
         heard.extend(play(&mut voice, 1_000));
         let told = play(&mut Wave::at(&to, increment, 1.0, 0), 2_000);
         assert_eq!(heard, told);
+    }
+
+    /// ワープしても、真ん中はずれない (直流は、鳴り始めと鳴り終わりのクリックになり、ほかの音の余裕も減らす)。
+    #[test]
+    fn a_warped_wave_stays_centred() {
+        for table in WaveTable::ALL {
+            for (position, warp) in [(0.0, 1.0), (0.37, 0.5), (0.63, 0.9), (1.0, 1.0)] {
+                let own = patch(table, position, warp);
+                // 101 周期。位相はどれも違うので、平均が 1 周期の平均になる。
+                let wave = play(&mut Wave::at(&own, 101.0 / 65_536.0, 1.0, 0), 65_536);
+                let mean = wave.iter().sum::<f64>() / wave.len() as f64;
+                assert!(
+                    mean.abs() < 1e-3 * SYNTH_AMP,
+                    "{table:?} {position} {warp}: {mean}"
+                );
+            }
+        }
+    }
+
+    /// 倍音でないところ (折り返しと、読むときの誤差) の、音全体に対する大きさ (dB)。`note` は、2^16 フレームの中の周期の数で、奇数。
+    fn folded_db(own: &Patch, note: usize) -> f64 {
+        const LENGTH: usize = 1 << 16;
+        let mut voice = Wave::at(own, note as f64 / LENGTH as f64, 1.0, 0);
+        let wave = play(&mut voice, LENGTH);
+        // 1 周期の中の同じ場所の値を平均すると、倍音だけが残る: 周期の数が奇数なので、場所は全部違い、並べ替えると 1 周期の形になる。
+        let mut shape = vec![0.0; LENGTH];
+        for (frame, value) in wave.iter().enumerate() {
+            shape[frame * note % LENGTH] = *value;
+        }
+        // 倍音は、ナイキスト周波数までの、なめらかな成分。
+        let harmonics = LENGTH / 2 / note;
+        let total: f64 = shape.iter().map(|own| own * own).sum::<f64>() / LENGTH as f64;
+        let kept: f64 = (1..=harmonics)
+            .map(|k| {
+                let turn = std::f64::consts::TAU * k as f64 / LENGTH as f64;
+                let (mut re, mut im) = (0.0, 0.0);
+                for (at, own) in shape.iter().enumerate() {
+                    let (sin, cos) = (turn * at as f64).sin_cos();
+                    re += own * cos;
+                    im += own * sin;
+                }
+                2.0 * (re * re + im * im) / (LENGTH as f64).powi(2)
+            })
+            .sum();
+        10.0 * ((total - kept).max(1e-30) / total).log10()
+    }
+
+    /// 表は、高いノートでも折り返さない。折り返すのは、ワープだけ (ヘルプに書いてある)。
+    #[test]
+    fn only_the_warp_folds_back() {
+        // 1 kHz、2.1 kHz、4.2 kHz の近く。
+        for note in [1_427, 2_857, 5_717] {
+            for table in WaveTable::ALL {
+                let [still, half, full] =
+                    [0.0, 0.5, 1.0].map(|warp| folded_db(&patch(table, 0.6, warp), note));
+                println!(
+                    "{} Hz {table:?}: warp 0 {still:.0} dB, 0.5 {half:.0} dB, 1 {full:.0} dB",
+                    (note as f64 * RATE / 65_536.0).round()
+                );
+                assert!(still < -60.0, "{table:?} {note}: {still}");
+                assert!(full > -40.0, "{table:?} {note}: {full}");
+            }
+        }
     }
 
     fn contour() -> impl Strategy<Value = Contour> {

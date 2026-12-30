@@ -10,8 +10,9 @@ use aoto_core::{
     EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
     LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamHome, ParamId, ParamValue,
     PointShape, RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling,
-    Session, SongPosition, Strip, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH,
-    MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
+    Session, SongPosition, Strip, WaveTable, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP,
+    MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS,
+    MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -148,6 +149,22 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
                     Command::tune(1, ParamId::FmIndex, 12.0),
                     Command::tune(1, ParamId::FmDecayMs, 300.0),
                     Command::tune(1, ParamId::FmSustain, 0.2),
+                    Command::tune(1, ParamId::SmpReleaseMs, 80.0),
+                ],
+            )?,
+        ),
+        (
+            "solo_wavetable",
+            solo(
+                Instrument::Wavetable,
+                36,
+                &[
+                    Command::tune(1, ParamId::WtTable, WaveTable::Sync),
+                    Command::tune(1, ParamId::WtPosition, 0.1),
+                    Command::tune(1, ParamId::WtWarp, 0.3),
+                    Command::tune(1, ParamId::WtAmount, 0.8),
+                    Command::tune(1, ParamId::WtDecayMs, 300.0),
+                    Command::tune(1, ParamId::WtSustain, 0.2),
                     Command::tune(1, ParamId::SmpReleaseMs, 80.0),
                 ],
             )?,

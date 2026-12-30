@@ -186,6 +186,8 @@ pub struct Wavetable {
     frames: usize,
     /// 波形 → 段 → 1 周期、の順に並べたもの。どの段も、周期の前後に、つながる点を [`BEFORE`] と [`AFTER`] だけ持つ。
     data: Vec<f32>,
+    /// 波形 → 段、の順に並べた、1 周期の前半の平均。後半の平均は、この符号を変えたもの (直流は取り除いてある)。
+    halves: Vec<f32>,
 }
 
 impl Wavetable {
@@ -210,12 +212,17 @@ impl Wavetable {
             return Err(WavetableError::NotFinite);
         }
         let mut data = Vec::with_capacity(frames * frame_size());
+        let mut halves = Vec::with_capacity(frames * LEVELS);
         for frame in samples.as_chunks::<WAVETABLE_SIZE>().0 {
             let mut spectrum: Vec<Complex> = frame.iter().map(|x| [*x, 0.0]).collect();
             fft(&mut spectrum, false);
-            push_levels(&mut data, &spectrum);
+            push_levels((&mut data, &mut halves), &spectrum);
         }
-        Ok(Self { frames, data })
+        Ok(Self {
+            frames,
+            data,
+            halves,
+        })
     }
 
     /// 倍音の強さから作る。`amplitude(frame, harmonic)` は、`frame` 番めの波形の
@@ -225,6 +232,7 @@ impl Wavetable {
     pub fn from_harmonics(frames: usize, amplitude: impl Fn(usize, usize) -> f64) -> Self {
         let frames = frames.clamp(1, MAX_WAVETABLE_FRAMES);
         let mut data = Vec::with_capacity(frames * frame_size());
+        let mut halves = Vec::with_capacity(frames * LEVELS);
         let half = WAVETABLE_SIZE as f64 / 2.0;
         for frame in 0..frames {
             let mut spectrum = vec![[0.0, 0.0]; WAVETABLE_SIZE];
@@ -237,9 +245,13 @@ impl Wavetable {
                 *positive = [0.0, -a * half];
                 *negative = [0.0, a * half];
             }
-            push_levels(&mut data, &spectrum);
+            push_levels((&mut data, &mut halves), &spectrum);
         }
-        Self { frames, data }
+        Self {
+            frames,
+            data,
+            halves,
+        }
     }
 
     /// サイン → 三角 → ノコギリ → 矩形の 4 つの波形を並べた表。
@@ -277,6 +289,12 @@ impl Wavetable {
         self.data.get(of(level)..of(level + 1)).unwrap_or_default()
     }
 
+    /// `frame` 番めの波形の `level` 段の、前半の平均。
+    fn half(&self, frame: usize, level: usize) -> f32 {
+        let own = self.halves.get(frame * LEVELS + level.min(LEVELS - 1));
+        own.copied().unwrap_or_default()
+    }
+
     /// `steps` の段で読むもの。
     #[must_use]
     pub fn reader(&self, steps: Steps) -> Reader<'_> {
@@ -287,6 +305,7 @@ impl Wavetable {
             last: self.frames.saturating_sub(1) as f64,
             frame: 0,
             rows: [&[]; 4],
+            halves: [0.0; 4],
         };
         reader.turn_to(0);
         reader
@@ -305,6 +324,8 @@ pub struct Reader<'a> {
     frame: usize,
     /// `frame` と次の波形の、`steps` の段と、次の段。
     rows: [&'a [f32]; 4],
+    /// その、前半の平均。
+    halves: [f32; 4],
 }
 
 impl Reader<'_> {
@@ -313,19 +334,22 @@ impl Reader<'_> {
         let next = (frame + 1).min(self.table.frames.saturating_sub(1));
         let level = self.steps.level;
         self.frame = frame;
-        self.rows = [
-            self.table.step(frame, level),
-            self.table.step(next, level),
-            self.table.step(frame, level + 1),
-            self.table.step(next, level + 1),
+        let places = [
+            (frame, level),
+            (next, level),
+            (frame, level + 1),
+            (next, level + 1),
         ];
+        self.rows = places.map(|(frame, level)| self.table.step(frame, level));
+        self.halves = places.map(|(frame, level)| self.table.half(frame, level));
     }
 
     /// 位相 `phase` (0 以上 1 以下) の値。`position` は表の中の位置 (0 が最初の波形、1 が最後の波形) で、
-    /// 隣り合う波形を混ぜる。
+    /// 隣り合う波形を混ぜる。`lean` は、周期の前半を速く読むときに、読む長さの割合が前半で増え、後半で減るぶん (同じ速さなら 0。
+    /// 前半を周期の 0.1 で読むなら -0.8): そのままでは残る直流を引く。
     #[inline]
     #[must_use]
-    pub fn read(&mut self, position: f64, phase: f64) -> f64 {
+    pub fn read(&mut self, position: f64, phase: f64, lean: f64) -> f64 {
         let (frame, morph) = split(position.clamp(0.0, 1.0) * self.last);
         if frame != self.frame {
             self.turn_to(frame);
@@ -347,7 +371,11 @@ impl Reader<'_> {
             }
         }
         let [a, b, c, d] = sum;
-        f64::from((a + c) + (b + d))
+        let [low, low_next, high, high_next] = self.halves;
+        let low = low + (low_next - low) * morph;
+        let high = high + (high_next - high) * morph;
+        let half = low + (high - low) * blend;
+        f64::from((a + c) + (b + d)) - f64::from(half) * lean
     }
 }
 
@@ -357,8 +385,8 @@ const fn frame_size() -> usize {
     size
 }
 
-/// 長さ [`WAVETABLE_SIZE`] のスペクトルから、倍音を半分ずつ減らした [`LEVELS`] 段の表を作って `data` の後ろに足す。
-fn push_levels(data: &mut Vec<f32>, spectrum: &[Complex]) {
+/// 長さ [`WAVETABLE_SIZE`] のスペクトルから、倍音を半分ずつ減らした [`LEVELS`] 段の表を作って `data` の後ろに、前半の平均を `halves` の後ろに足す。
+fn push_levels((data, halves): (&mut Vec<f32>, &mut Vec<f32>), spectrum: &[Complex]) {
     let scale = 1.0 / WAVETABLE_SIZE as f64;
     for level in 0..LEVELS {
         let (length, harmonics) = (length_of(level), harmonics_of(level));
@@ -372,6 +400,12 @@ fn push_levels(data: &mut Vec<f32>, spectrum: &[Complex]) {
             *bin = *own;
         }
         fft(&mut bins, true);
+        let half = length / 2;
+        // 両端は半分ずつ (台形)。
+        let ends = [0, half].map(|at| bins.get(at).map_or(0.0, |[re, _]| re * 0.5));
+        let inner = bins.iter().take(half).skip(1).map(|[re, _]| re);
+        let sum = inner.sum::<f64>() + ends.iter().sum::<f64>();
+        halves.push(to_table(sum * scale / half as f64));
         let wave = bins.iter().map(|[re, _]| to_table(re * scale));
         let count = BEFORE + length + AFTER;
         data.extend(wave.cycle().skip(length - BEFORE).take(count));
@@ -420,7 +454,7 @@ mod tests {
         let (mut error, mut power) = (0.0, 0.0);
         for at in 0..1_000 {
             let phase = (f64::from(at) * 0.618_034).fract();
-            let heard = table.reader(steps).read(0.0, phase);
+            let heard = table.reader(steps).read(0.0, phase, 0.0);
             let low = sum(steps.level, phase);
             let told = if steps.blend > 0.0 {
                 low + (sum(steps.level + 1, phase) - low) * steps.blend

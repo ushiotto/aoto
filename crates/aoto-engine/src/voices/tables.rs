@@ -138,7 +138,7 @@ fn hump(away: f64, width: f64) -> f64 {
 /// サイン → 三角 → ノコギリ → 矩形。基音の向きはそろえてある。
 fn shapes(at: f64, phase: f64) -> f64 {
     let sine = (TAU * phase).sin();
-    let triangle = 1.0 - 4.0 * ((phase + 0.75).fract() - 0.5).abs();
+    let triangle = 1.0 - 4.0 * ((phase + 0.25).fract() - 0.5).abs();
     let saw = 1.0 - 2.0 * phase;
     let square = if phase < 0.5 { 1.0 } else { -1.0 };
     let place = 3.0 * at;
@@ -225,6 +225,17 @@ mod tests {
                 let far = pair[0].iter().zip(&pair[1]).map(|(a, b)| (a - b).powi(2));
                 assert!(far.sum::<f64>() / 2_048.0 > 1e-5, "{table:?}");
             }
+        }
+    }
+
+    /// サイン → 三角 → ノコギリ → 矩形は、どこで混ぜても、基音が打ち消し合わない。
+    #[test]
+    fn the_shapes_share_the_direction_of_their_fundamental() {
+        for frame in 0..=30 {
+            let own = levelled(&wave(WaveTable::Shapes, f64::from(frame) / 30.0, 0));
+            let sine = sampled(|phase| (TAU * phase).sin());
+            let along: f64 = own.iter().zip(&sine).map(|(a, b)| a * b).sum::<f64>() / 1_024.0;
+            assert!(along > 0.6, "{frame}: {along}");
         }
     }
 
