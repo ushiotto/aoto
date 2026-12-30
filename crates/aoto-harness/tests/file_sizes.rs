@@ -23,7 +23,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("apps/desktop/src-tauri/src/previews_tests.rs", 1_100),
     ("apps/desktop/src-tauri/src/recorder_tests.rs", 1_400),
     ("apps/desktop/src-tauri/src/tests.rs", 1_300),
-    ("crates/aoto-app/src/lib.rs", 3_900),
     ("crates/aoto-app/src/presets.rs", 1_300),
     ("crates/aoto-app/src/writing.rs", 1_200),
     ("crates/aoto-cli/src/main.rs", 4_600),

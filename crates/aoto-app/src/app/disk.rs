@@ -1,0 +1,268 @@
+//! 保存と、復旧用の記録。
+
+use crate::app::assets::left_behind;
+use crate::jobs;
+use crate::jobs::{Commit, Plan};
+use crate::{App, AssetWork, Begun, Error};
+use aoto_file::assets::Ready;
+use aoto_file::recovery::{Entry, Recovered};
+use aoto_file::{AssetFolder, FileError, Identity, Target};
+use aoto_ipc::{DocumentId, LeftBehind, Request};
+use std::path::{Path, PathBuf};
+
+impl App {
+    /// 復旧用の記録に足した編集を、ディスクに届くまで書き出す。文書は何も変わらない (依頼ではない)。
+    ///
+    /// アプリ本体が、時間を決めて呼ぶ (編集が続かないあいだに電源が切れても、失われるのがその時間ぶんで済むように)。
+    /// 書き出すものがなければ、何もしない。
+    ///
+    /// サンプラーの音が、前の音の空けるはずの場所を待っていれば ([`aoto_ipc::SampleStatus::Waiting`])、それも進める: 前の音を
+    /// 鳴らし終えるのは、依頼のないときにも起こる。
+    pub fn flush(&mut self) {
+        if let Ok(recovery) = &mut self.recovery {
+            recovery.flush();
+        }
+        if self.library.is_waiting() {
+            self.load_samples();
+        }
+    }
+
+    /// 終える依頼は通ったが、プロセスを終えられなかった。また、依頼を受ける状態に戻す。
+    ///
+    /// 通ったときに記録は消してあるので、保存していない変更があれば、いまの状態から記録を始め直す。
+    /// 取り込んだ音声ファイルは、終える依頼では消えないので、そのままある
+    /// (書けなければ、守りが弱まったと [`View::protection`] に出る)。
+    pub fn resume(&mut self) {
+        if std::mem::take(&mut self.quitting) && self.document.dirty() {
+            self.restart_journal();
+        }
+    }
+
+    /// 保存する。別の場所への保存で、持っていく音声ファイルがあるか、保存先にもう何かあれば、仕事にする:
+    /// 写すのも、保存先を読んで比べるのも、長くかかりうる。
+    pub(crate) fn save(
+        &mut self,
+        request: &Request,
+        path: Option<&Path>,
+        acknowledged: Option<Identity>,
+    ) -> Result<Begun, Error> {
+        let elsewhere = path.filter(|path| self.document.path() != Some(path));
+        if let Some(target) = elsewhere {
+            aoto_file::save::check_destination(target, self.recovery_area.as_deref())?;
+            let contents = self.document.session().asset_contents();
+            // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。
+            let long = !contents.is_empty()
+                || (self.jobs.running.is_none() && aoto_file::is_taken(target));
+            // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
+            if let (true, Ok(from)) = (long, self.asset_folder()) {
+                self.may_begin(aoto_ipc::Expected::NOTHING)?;
+                let plan = Plan::SaveAs {
+                    path: target.to_owned(),
+                    belief: self.document.belief(target, acknowledged),
+                    writing: self.document.check_target(target)?,
+                    from,
+                    to: AssetFolder::of_project(target)?,
+                    contents,
+                };
+                let path = target.to_owned();
+                return self.begin(request, Commit::Save { path }, plan);
+            }
+        }
+        let left_behind = self.write(path, acknowledged, None)?;
+        Ok(Begun::Done(Box::new(AssetWork {
+            left_behind,
+            ..AssetWork::default()
+        })))
+    }
+
+    /// ファイルに書く。`ready` は、保存先を比べた結果 (`acknowledged` は、もう使ってある) と、保存先に写し終えた音声ファイル。まだどこにも保存していなかった文書なら、
+    /// 写せなかった音声ファイルを、もとの場所に残す。
+    pub(crate) fn write(
+        &mut self,
+        path: Option<&Path>,
+        acknowledged: Option<Identity>,
+        ready: Option<(Target, Ready<jobs::Disk>)>,
+    ) -> Result<Option<LeftBehind>, Error> {
+        let shown = self.asset_folder().ok();
+        let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
+        let unsaved = self.document.path().is_none();
+        let mut left = Vec::new();
+        // 触っているつまみも、ここまでを書いて、保存する。保存が断られたら、触っているままにする。
+        let held = self.hold_all();
+        let saved = (self.document).save(&*self.files, path, acknowledged, ready, &mut left);
+        let saved = saved.map_err(Error::from);
+        if saved.as_ref().is_err_and(|error| !error.is_not_durable()) {
+            self.give_back(held);
+            return saved.map(|()| None);
+        }
+        // 書いた線は、もうファイルにあるか、始め直す記録に入る。
+        drop(self.keep(held));
+        let mut keep_journal = saved.is_err();
+        if unsaved && !left.is_empty() {
+            // 残すと書き付けられなければ、記録を残す: 記録のあるフォルダは、次の起動も片付けない。
+            if let Ok(recovery) = &mut self.recovery {
+                if let Err(problem) = recovery.keep_behind(self.document.id(), &left) {
+                    recovery.keep_fault(problem);
+                    keep_journal = true;
+                }
+            }
+        }
+        if keep_journal {
+            // 記録の出どころを、ディスクにいまあるファイルに合わせる。
+            self.restart_journal();
+        } else {
+            // 保存した変更は、もうファイルにある。
+            self.forget_journal(self.document.id());
+        }
+        saved.map(|()| left_behind(&shown, left))
+    }
+
+    /// 通った編集を、復旧用の記録に書き留める。
+    pub(crate) fn journal(&mut self, entries: &[Entry]) {
+        if let Some(recovery) = self.recovery.as_mut().ok().filter(|_| !entries.is_empty()) {
+            let document = &self.document;
+            // 保存したままの文書に、何も変えない編集が通った。取り戻すものがないので、記録を始めない。
+            if recovery.is_idle() && !document.dirty() {
+                return;
+            }
+            recovery.note(
+                document.id(),
+                &document.origin(),
+                document.session(),
+                entries,
+            );
+        }
+    }
+
+    /// いまの文書の記録を消す (保存した。新規・開く・終えるで、保存していない変更を捨てた)。`document` は、その文書の名前。
+    pub(crate) fn forget_journal(&mut self, document: DocumentId) {
+        if let Ok(recovery) = &mut self.recovery {
+            recovery.forget(document);
+        }
+    }
+
+    /// いまの文書の記録を、いまの状態と、いまのファイルから始め直す (置き換えは済んだが、書き出しを確かめられなかった保存のあと:
+    /// 記録の出どころを、ディスクにいまある中身に合わせる)。書けなければ、守りが弱まったと知らせる。
+    fn restart_journal(&mut self) {
+        if let Ok(recovery) = &mut self.recovery {
+            let document = &self.document;
+            recovery.restart(document.id(), &document.origin(), document.session());
+        }
+    }
+
+    /// 前の起動が残した作業 `journal` を取り戻して、いまの文書にする。
+    ///
+    /// 順に進む: 記録を読む → いまのファイルと比べる → 取り戻した文書の記録を置く (ここまでの失敗は、何も変えない:
+    /// 置いたあとでフォルダを書き出せなかったら、置いたものを消す) → 文書を替える → 前の文書の記録と、取り戻した記録を消す。
+    /// 最後の後始末が失敗しても、取り戻したことは変わらない (消せなかった記録は、ディスクにも一覧にも残る。
+    /// 守りが弱まったことは [`View::protection`] に出る)。
+    ///
+    /// 写す音声ファイルがあれば、文書を替える前に、写す仕事を始める。
+    pub(crate) fn recover(
+        &mut self,
+        request: &Request,
+        journal: DocumentId,
+        force: bool,
+    ) -> Result<Begun, Error> {
+        let missing = || Error::NoSuchJournal { journal };
+        let recovery = self.recovery.as_ref().map_err(|_| missing())?;
+        let file = recovery.pending(journal).ok_or_else(missing)?;
+        let recovered = aoto_file::recovery::read(file).map_err(FileError::from)?;
+        // 記録が始まったときのファイルの中身が、いまもそこにあるか。まだ保存していなかった文書の記録は、比べる相手がない。
+        let matches = match &recovered.origin.path {
+            Some(path) => {
+                let found = aoto_file::identity_at(path)?;
+                if found != recovered.origin.base && !force {
+                    return Err(Error::JournalMismatch {
+                        journal,
+                        path: path.clone(),
+                    });
+                }
+                found == recovered.origin.base
+            }
+            None => true,
+        };
+        // まだ保存していなかった文書の音声ファイルは、記録の隣にある。新しい名前のほうへ写す
+        // (ないものは写らず、取り戻したあとの `View::assets` に出る)。
+        let contents = recovered.session.asset_contents();
+        if recovered.origin.path.is_none() && !contents.is_empty() {
+            let from = recovery.assets_of(journal)?;
+            let to = recovery.assets_of(self.document.next_id())?;
+            self.may_begin(aoto_ipc::Expected::NOTHING)?;
+            let commit = Commit::Recover {
+                journal,
+                recovered: Box::new(recovered),
+                replacing: self.document.session().revision(),
+            };
+            let plan = Plan::Bring { from, to, contents };
+            return self.begin(request, commit, plan);
+        }
+        let left_behind = self.replace_with(journal, recovered, matches, None)?;
+        Ok(Begun::Done(Box::new(AssetWork {
+            left_behind,
+            ..AssetWork::default()
+        })))
+    }
+
+    /// 取り戻した作業を、いまの文書にする。`ready` は、新しい文書のフォルダに写し終えた音声ファイル。
+    /// 返すのは、写せなかったもの。もとのフォルダに残る。
+    pub(crate) fn replace_with(
+        &mut self,
+        journal: DocumentId,
+        recovered: Recovered,
+        matches: bool,
+        ready: Option<Ready<jobs::Disk>>,
+    ) -> Result<Option<LeftBehind>, Error> {
+        let missing = || Error::NoSuchJournal { journal };
+        let recovery = self.recovery.as_mut().map_err(|_| missing())?;
+        recovery.pending(journal).ok_or_else(missing)?;
+        // 取り戻した文書の記録を先に置く。置けなければ、何も変えない (前の起動の記録は、そのまま残る)。
+        // 音声ファイルは、記録より先に。
+        let (replaced, next) = (self.document.id(), self.document.next_id());
+        let mut origin = recovered.origin.clone();
+        origin.saved = origin.saved.filter(|_| matches);
+        let left = match ready {
+            Some(ready) => ready.commit(&recovery.assets_of(next)?)?,
+            None => Vec::new(),
+        };
+        // 記録を置けなければ、写したものは誰も指さない。次の起動が隔離する。
+        if let Err(problem) = recovery.start(next, &origin, &recovered.session) {
+            return Err(Error::NotJournalled { journal, problem });
+        }
+        // ここから先は失敗しない。
+        self.document.recover(journal, recovered, matches);
+        self.writer.drop_passes();
+        recovery.erase(replaced);
+        let kept = if left.is_empty() {
+            Ok(())
+        } else {
+            recovery.keep_behind(journal, &left)
+        };
+        // 残すと書き付けられなければ、前の記録も残す (記録のあるフォルダは、次の起動も片付けない)。
+        let done = kept.and_then(|()| recovery.discard(journal).map_err(|error| error.to_string()));
+        if let Err(problem) = done {
+            recovery.keep_fault(problem);
+        }
+        let from = recovery.assets_of(journal).map(|folder| folder.path());
+        Ok(left_behind(&from.unwrap_or_default(), left))
+    }
+
+    /// 前の起動が残した作業 `journal` を捨てる。
+    ///
+    /// 失敗は 2 種類。消せなかった: 記録は、ディスクにも一覧にも残る。消したが書き出しを確かめられなかった
+    /// ([`Error::is_not_durable`]): 記録は、ディスクにも一覧にもない。
+    pub(crate) fn discard(&mut self, journal: DocumentId) -> Result<(), Error> {
+        let missing = || Error::NoSuchJournal { journal };
+        let recovery = self.recovery.as_mut().map_err(|_| missing())?;
+        recovery.pending(journal).ok_or_else(missing)?;
+        Ok(recovery.discard(journal).map_err(FileError::from)?)
+    }
+
+    /// 実行されたが、ディスクへの書き出しを確かめられなかった依頼の結果。状態は変わっているので、通し番号を進める。
+    pub(crate) fn applied_but_not_durable(&mut self, error: Error) -> Error {
+        if error.is_not_durable() {
+            self.sequence = self.sequence.saturating_add(1);
+        }
+        error
+    }
+}

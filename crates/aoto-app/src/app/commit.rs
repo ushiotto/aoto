@@ -1,0 +1,209 @@
+//! 準備の終わった仕事を、確定する。
+
+use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
+use crate::jobs;
+use crate::jobs::{Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
+use crate::{App, AssetWork, Error};
+use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
+use aoto_file::assets::Located;
+use aoto_ipc::{AssetReport, View};
+use std::sync::Arc;
+
+impl App {
+    /// 準備の終わった仕事 `running` を確定する。短い: 音声の中身は、読みも書きもしない。
+    ///
+    /// やめた仕事なら、準備したものを手放すだけ (書きかけが消える)。
+    #[expect(clippy::too_many_lines, reason = "仕事の種類ごとに分けるまで (#392)")]
+    pub(crate) fn commit(
+        &mut self,
+        running: Running,
+        finished: Finished,
+    ) -> Result<AssetWork, Error> {
+        // ライブラリと音のフォルダの仕事と、MIDI ファイルを書く仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
+        let done = matches!(
+            running.commit,
+            Commit::Library | Commit::Sounds | Commit::MidiExport
+        ) && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
+        if let Some(why) = running.stopped.filter(|_| !done) {
+            return Err(Error::Cancelled { why });
+        }
+        let prepared = finished.outcome?;
+        // 仕事の押さえを手放す前に、いまの文書のものとして押さえる: 参照を足すまでのあいだに、片付けられないように。
+        self.hold_assets();
+        let mut work = AssetWork::default();
+        match (running.commit, prepared) {
+            (Commit::Take { take, slot }, Prepared::Take(found)) => {
+                let jobs::TakeReady {
+                    source,
+                    ready,
+                    turn,
+                    hold,
+                } = *found;
+                let session = self.document.session();
+                session.check_room_for_edit(2)?;
+                let project = session.project();
+                project.check_room_for_asset()?;
+                let added = project.assets.len() + 1;
+                ready.commit(&self.asset_folder()?)?;
+                let (track, scene) = (TrackRef::from(slot.0), SceneRef::from(slot.1));
+                let mut edits = vec![
+                    Command::AssetAdd {
+                        source: Box::new(source),
+                    },
+                    Command::ClipSetAudio {
+                        track,
+                        scene,
+                        asset: added.into(),
+                        name: None,
+                    },
+                ];
+                if let Some(turn) = turn {
+                    edits.push(Command::ClipSetRegion {
+                        track,
+                        scene: scene.into(),
+                        start: turn.start,
+                        end: turn.start.saturating_add(turn.frames),
+                    });
+                    edits.push(Command::ClipSetLength {
+                        track,
+                        scene: scene.into(),
+                        beats: whole_beats(turn.beats),
+                    });
+                }
+                self.edit_together(edits)?;
+                self.took(&take, hold, slot);
+            }
+            (Commit::Library, Prepared::Library(report)) => work.presets = Some(report),
+            (Commit::Sounds, Prepared::Sounds(report)) => work.sounds = Some(report),
+            (Commit::Preset { name, spot }, Prepared::Preset(ready)) => {
+                let report = self.apply_preset(name, &spot, *ready)?;
+                work.presets = Some(Box::new(report));
+            }
+            (Commit::MidiRead, Prepared::MidiListing(listing)) => work.midi_listing = Some(listing),
+            (Commit::MidiExport, Prepared::MidiWritten(own)) => work.midi_written = Some(own),
+            (Commit::MidiImport(track, scene), Prepared::MidiClip(clip)) => {
+                self.edit_together(clip.commands((track, scene)))?;
+                work.midi_placed = Some(Box::new(clip.placed((track, scene))));
+            }
+            (Commit::ListTakes, Prepared::Takes(listing)) => {
+                work.takes = Some(Box::new(self.recordings.listed(listing)));
+            }
+            (Commit::Import { landing }, Prepared::Import(source, hits, ready)) => {
+                // 断るなら、ファイルを置く前に。行き先がいまもあることは、`stop_if_overtaken` が見ている。
+                let session = self.document.session();
+                session.check_room_for_edit(landing.new_ids())?;
+                let commands = landing.clone().commands(session, source, &hits)?;
+                ready.commit(&self.asset_folder()?)?;
+                self.edit_together(commands)?;
+                work.imported = landing.landed(self.document.session().project());
+            }
+            (Commit::Several(landings), Prepared::Several(sources, ready)) => {
+                // 断るなら、ファイルを置く前に。
+                let session = self.document.session();
+                session.check_room_for_edit(landings.new_ids())?;
+                let commands = landings.commands(session.project(), sources)?;
+                ready.commit(&self.asset_folder()?)?;
+                self.edit_together(commands)?;
+                let project = self.document.session().project();
+                work.imported_together = Some(landings.landed(project));
+            }
+            (Commit::Bounce(bouncing), Prepared::Bounce(source, ready, heard)) => {
+                // 断るなら、ファイルを置く前に。
+                let session = self.document.session();
+                bouncing.rehearse(session, &source, &heard.rests)?;
+                let commands = bouncing.commands(session.project(), &source, &heard.rests);
+                ready.commit(&self.asset_folder()?)?;
+                self.edit_together(commands)?;
+                let report = bouncing.report(self.document.session().project(), &heard);
+                work.bounced = report.map(Box::new);
+            }
+            (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
+                // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
+                let now = self.document.session().project().asset(asset.into())?;
+                if now.source.content != wanted {
+                    return Err(Error::Cancelled {
+                        why: Stopped::Retargeted,
+                    });
+                }
+                ready.commit(&self.asset_folder()?)?;
+                if let Located::Replacement(source) = located {
+                    self.edit(Command::AssetReplace {
+                        asset: asset.into(),
+                        source: Box::new(source),
+                    })?;
+                }
+            }
+            (Commit::Collect { from }, Prepared::Bring(ready)) => {
+                let left = ready.commit(&self.asset_folder()?)?;
+                work.left_behind = left_behind(&from, left);
+            }
+            (Commit::Verify, Prepared::Verify(checked)) => work = self.verified(&checked),
+            (Commit::Unused, Prepared::Survey(survey)) => {
+                let folder = self.asset_folder()?;
+                let references = self.references()?;
+                work.report = Some(Box::new(report(survey.list(&folder, &references.keep)?)));
+            }
+            (Commit::Purge, Prepared::Survey(survey)) => {
+                let folder = self.asset_folder()?;
+                let (document, recovery) = (&self.document, &self.recovery);
+                let references = || references(document, recovery);
+                let held = &mut self.held;
+                let done = match document.path() {
+                    Some(path) => {
+                        aoto_file::purge_assets(survey, COMMIT_WAIT, path, held, references)?
+                    }
+                    None => survey.purge(&folder, held, references)?,
+                };
+                work.report = Some(Box::new(report(done)));
+            }
+            (Commit::Restore, Prepared::Restore(found)) => {
+                let (restored, left) = found.commit(&self.asset_folder()?)?;
+                work.report = Some(Box::new(AssetReport {
+                    restored: restored.into_iter().map(asset_file).collect(),
+                    left: left.into_iter().map(left_asset).collect(),
+                    ..AssetReport::default()
+                }));
+            }
+            (Commit::Save { path }, Prepared::SaveAs(target, ready)) => {
+                work.left_behind = self.write(Some(&path), None, Some((target, ready)))?;
+            }
+            (
+                Commit::Recover {
+                    journal, recovered, ..
+                },
+                Prepared::Bring(ready),
+            ) => work.left_behind = self.replace_with(journal, *recovered, true, Some(ready))?,
+            // `begin` が、対になるものだけを渡す。
+            _ => return Err(Error::JobBroke),
+        }
+        Ok(work)
+    }
+
+    /// 仕事の準備が終わった。確定して、結果を覚える。
+    pub(crate) fn finish(&mut self, finished: Finished) -> Result<View, Error> {
+        let running = self
+            .jobs
+            .running
+            .take_if(|running| running.id == finished.id);
+        // 知らない仕事の準備は、手放す (書きかけが消える)。
+        let running = running.ok_or(Error::NoSuchJob)?;
+        let (request, name) = (running.request.clone(), running.name());
+        match self.commit(running, finished) {
+            Ok(work) => {
+                let work = AssetWork {
+                    of: Some(Box::new(self.result_of())),
+                    ..work
+                };
+                self.jobs.remember(Line::Jobs, name, Ok(work.clone()));
+                Ok(self.passed(&request, None, &work))
+            }
+            Err(error) => {
+                self.unplaced(name.0, &error);
+                let error = Arc::new(self.applied_but_not_durable(error));
+                self.jobs
+                    .remember(Line::Jobs, name, Err(Arc::clone(&error)));
+                Err(Error::Job(error))
+            }
+        }
+    }
+}
