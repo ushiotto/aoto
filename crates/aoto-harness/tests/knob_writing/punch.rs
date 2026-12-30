@@ -153,6 +153,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     // 範囲の外は、録る前の曲のまま。中は、パンチなしで同じ演奏をしたときの曲と同じ。
+    //
+    // 比べるのは曲の中身 (配置と線) で、鳴らした音ではない: 範囲の中で鳴った音の余韻が境をまたぐので、外のサンプルは、中が替われば変わる。
+    // 録った曲が演奏と同じに鳴ることは、`performed_song` と `song.rs` が音で確かめる。
     #[test]
     fn only_the_range_changes_and_inside_it_the_song_is_the_whole_performance(
         steps in prop::collection::vec((1_u64..16, prop::option::of(any_step())), 1..12),
