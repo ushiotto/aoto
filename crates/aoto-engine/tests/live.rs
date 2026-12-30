@@ -156,7 +156,7 @@ fn is_silent(samples: &[f32]) -> bool {
 /// 弾いた音は、曲が止まっていても、言われたフレームちょうどから鳴る。
 #[test]
 fn a_played_note_sounds_exactly_like_a_note_of_a_clip_from_the_frame_it_was_given() {
-    for instrument in [Instrument::Saw, Instrument::Kick] {
+    for instrument in [Instrument::Saw, Instrument::Kick, Instrument::Fm] {
         let live = band(&[instrument], 1);
         let mut clip = live.clone();
         run(
@@ -254,35 +254,37 @@ fn played_notes_go_through_the_devices_the_strip_and_the_sends() {
 
 #[test]
 fn velocity_scales_and_the_bend_moves_the_pitch_of_what_sounds() {
-    let session = band(&[Instrument::Saw], 1);
-    let at = |velocity| {
-        let message = MidiMessage::NoteOn {
-            channel: 0,
-            key: 50,
-            velocity,
+    for instrument in [Instrument::Saw, Instrument::Fm] {
+        let session = band(&[instrument], 1);
+        let at = |velocity| {
+            let message = MidiMessage::NoteOn {
+                channel: 0,
+                key: 50,
+                velocity,
+            };
+            fresh(&session, &[(0, from(PORT, message))], 2_000)
         };
-        fresh(&session, &[(0, from(PORT, message))], 2_000)
-    };
-    let (soft, loud) = (at(50), at(100));
-    for (soft, loud) in soft.iter().zip(&loud) {
-        assert!((soft * 2.0 - loud).abs() < 1e-6);
-    }
-    // いっぱいに下げたベンドは、ちょうど 2 半音下の鍵と同じ高さ (押す前でも、鳴っている途中でも)。
-    let lower = fresh(&session, &[(0, on(48))], 4_000);
-    for before in [true, false] {
-        let events = if before {
-            [(0, bend(-8192)), (0, on(50))]
-        } else {
-            [(0, on(50)), (0, bend(-8192))]
-        };
-        let bent = fresh(&session, &events, 4_000);
-        for (bent, lower) in bent.iter().zip(&lower) {
-            assert!((bent - lower).abs() < 1e-3, "{before}");
+        let (soft, loud) = (at(50), at(100));
+        for (soft, loud) in soft.iter().zip(&loud) {
+            assert!((soft * 2.0 - loud).abs() < 1e-6);
         }
+        // いっぱいに下げたベンドは、ちょうど 2 半音下の鍵と同じ高さ (押す前でも、鳴っている途中でも)。
+        let lower = fresh(&session, &[(0, on(48))], 4_000);
+        for before in [true, false] {
+            let events = if before {
+                [(0, bend(-8192)), (0, on(50))]
+            } else {
+                [(0, on(50)), (0, bend(-8192))]
+            };
+            let bent = fresh(&session, &events, 4_000);
+            for (bent, lower) in bent.iter().zip(&lower) {
+                assert!((bent - lower).abs() < 1e-3, "{instrument:?} {before}");
+            }
+        }
+        // 真ん中に戻すと、曲げなかったのと同じ鍵。
+        let back = [(0, bend(-8192)), (0, bend(0)), (0, on(50))];
+        assert_same(&fresh(&session, &back, 2_000), &loud);
     }
-    // 真ん中に戻すと、曲げなかったのと同じ鍵。
-    let back = [(0, bend(-8192)), (0, bend(0)), (0, on(50))];
-    assert_same(&fresh(&session, &back, 2_000), &loud);
 }
 
 /// 押さえている鍵の数を、イベントごとに並べる。

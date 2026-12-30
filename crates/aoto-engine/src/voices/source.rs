@@ -9,6 +9,7 @@ use std::f64::consts::TAU;
 use aoto_core::{Instrument, Pad, PadId, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
+use super::fm::{self, Fm};
 use super::kernel::Kernels;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
@@ -76,6 +77,7 @@ pub(crate) enum Source {
     Saw,
     Kick,
     Hat,
+    Fm(fm::Patch),
     /// 音がまだなければ `None`: ノートは鳴らない (届いたあとのノートから鳴る)。
     Sampler(Option<Patch>),
     /// ドラム。音のあるパッドだけが、[`Pad`] の順 (ノート、同じノートなら弱いほうから) に並ぶ。
@@ -158,6 +160,11 @@ impl Source {
         drums.iter().filter_map(choke).collect()
     }
 
+    /// つまみを動かすと、鳴っているノートの音も変わる値があるか。
+    pub(crate) const fn moves_sounding_notes(&self) -> bool {
+        matches!(self, Self::Fm(_))
+    }
+
     /// 弾いた音が、前の音を止めることがあるか。
     pub(crate) const fn has_chokes(&self) -> bool {
         matches!(self, Self::Drums(_))
@@ -174,6 +181,10 @@ impl Source {
             Instrument::Saw => Self::Saw,
             Instrument::Kick => Self::Kick,
             Instrument::Hat => Self::Hat,
+            Instrument::Fm => track
+                .source()
+                .and_then(|device| fm::Patch::of(&device.settings, rate))
+                .map_or(Self::Sampler(None), Self::Fm),
             Instrument::Drums => {
                 // ミュートしたパッドと、音のない (まだ届いていない) パッドは、並べない: 弾いても、発音を使わない。
                 let pads = track.pads.iter();
@@ -497,6 +508,7 @@ pub(super) enum Voice {
     Saw(Saw),
     Kick(Kick),
     Hat(Hat),
+    Fm(Fm),
     Sampler(Sampler),
     /// トラックに 1 つの、オーディオクリップの発音。ほかの発音よりずっと大きいので、置き場には指すものだけを置く。中身を確保するのも
     /// 解放するのも、プールと一緒 (`Pool::reel`)。
@@ -649,6 +661,7 @@ impl Voice {
                 hat.tune(increment, tuning);
                 Self::Hat(hat)
             }
+            Source::Fm(patch) => Self::Fm(Fm::at(patch, increment, velocity, 0)),
             Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
             Source::Drums(drums) => Self::sampler(hit(drums, note), note, tuning, 0)?,
             // オーディオクリップの発音は、作らずに、プールが持っているものを使い回す (`Pool::enter`)。
@@ -678,6 +691,7 @@ impl Voice {
     /// - saw: 位相は `age × 進み` の小数部分、立ち上がりは `age` フレームめの値。
     /// - kick: 位相は音程の落ち方を `age` フレームぶん積分した式、音程の上乗せと音量は指数の式。
     /// - hat: 矩形波の位相は整数の掛け算 (ちょうど同じ値)、雑音は `age` 個めから (ちょうど同じ列)、音量は指数の式。
+    /// - FM: 位相は saw と同じ式 (変調は、位相に足すだけ)、音量と深さは包絡の式。
     /// - サンプラー: 読む位置は整数の掛け算 (ちょうど同じ位置)、音量は指数の式。
     pub(super) fn resume(
         source: &Source,
@@ -688,6 +702,11 @@ impl Voice {
         match source {
             Source::Sampler(patch) => return Self::sampler(patch.as_ref(), note, tuning, age),
             Source::Drums(drums) => return Self::sampler(hit(drums, note), note, tuning, age),
+            Source::Fm(patch) => {
+                let velocity = f64::from(note.velocity) / 127.0;
+                let voice = Fm::at(patch, tuning.increment(note.pitch), velocity, age);
+                return (!voice.is_done()).then_some(Self::Fm(voice));
+            }
             Source::Saw | Source::Kick | Source::Hat | Source::Reel(_) => {}
         }
         let mut voice = Self::start(source, note, tuning)?;
@@ -719,7 +738,7 @@ impl Voice {
                 hat.previous = hat.noise.tick();
                 hat.level = (hat.decay.ln() * frames).exp();
             }
-            Self::Sampler(_) | Self::Reel(_) => {}
+            Self::Fm(_) | Self::Sampler(_) | Self::Reel(_) => {}
         }
         (!voice.done()).then_some(voice)
     }
@@ -730,6 +749,14 @@ impl Voice {
         self.bend(note.pitch, 1.0, tuning);
         if let Self::Hat(hat) = self {
             hat.decay = tuning.hat_decay(note);
+        }
+    }
+
+    /// 音源のつまみが動いた。鳴っている FM の、変調する波の高さと深さが、新しい値へ滑らかに動く。ほかの値と、ほかの音源は、
+    /// 次のノートから。
+    pub(super) fn recast(&mut self, source: &Source) {
+        if let (Self::Fm(fm), Source::Fm(patch)) = (self, source) {
+            fm.aim(patch);
         }
     }
 
@@ -745,6 +772,7 @@ impl Voice {
                 kick.increment = increment;
             }
             Self::Hat(hat) => hat.tune(increment, tuning),
+            Self::Fm(fm) => fm.tune(increment),
             Self::Sampler(sampler) => sampler.retune(pitch, ratio),
             // 高さは、ノートではなくクリップが決める ([`Reel::recut`])。
             Self::Reel(_) => {}
@@ -758,6 +786,7 @@ impl Voice {
             Self::Saw(saw) => &mut saw.gate,
             Self::Kick(kick) => &mut kick.gate,
             Self::Hat(hat) => &mut hat.gate,
+            Self::Fm(fm) => return fm.release(),
             Self::Sampler(sampler) => return sampler.release(),
             Self::Reel(reel) => return reel.release(),
         };
@@ -768,7 +797,9 @@ impl Voice {
     /// もう離してあるほかの発音には、何もしない。
     pub(super) fn stop(&mut self, tuning: &Tuning) {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Reel(_) => self.release(tuning),
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Reel(_) => {
+                self.release(tuning);
+            }
             Self::Sampler(sampler) => sampler.stop(),
         }
     }
@@ -777,7 +808,7 @@ impl Voice {
     pub(super) const fn pad(&self) -> Option<PadStrike> {
         match self {
             Self::Sampler(sampler) => sampler.pad(),
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Reel(_) => None,
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Reel(_) => None,
         }
     }
 
@@ -807,6 +838,7 @@ impl Voice {
             Self::Saw(saw) => saw.done(),
             Self::Kick(kick) => kick.done(),
             Self::Hat(hat) => hat.done(),
+            Self::Fm(fm) => fm.is_done(),
             Self::Sampler(sampler) => sampler.done(),
             Self::Reel(reel) => reel.done(),
         }
@@ -815,7 +847,7 @@ impl Voice {
     /// もう 1 フレームでも鳴らしたか。新しい発音なら、まだ。オーディオクリップの発音は、替わっても、前の音から続く。
     pub(super) const fn has_begun(&self) -> bool {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Sampler(_) => false,
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Sampler(_) => false,
             Self::Reel(reel) => reel.has_begun(),
         }
     }
@@ -823,7 +855,7 @@ impl Voice {
     /// 自分のほかに計算している、消えていく音の数 (オーディオクリップの交代の途中だけ)。
     pub(super) fn fading(&self) -> u64 {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Sampler(_) => 0,
+            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Sampler(_) => 0,
             Self::Reel(reel) => reel.fading(),
         }
     }
@@ -834,6 +866,7 @@ impl Voice {
             Self::Saw(saw) => add(saw, out.mono),
             Self::Kick(kick) => add(kick, out.mono),
             Self::Hat(hat) => add(hat, out.mono),
+            Self::Fm(fm) => fm.render(None, out.mono),
             Self::Sampler(sampler) => {
                 out.sampled = true;
                 sampler.render(None, out.stereo)
@@ -851,6 +884,7 @@ impl Voice {
             Self::Saw(saw) => add_fading(saw, fade, out.mono),
             Self::Kick(kick) => add_fading(kick, fade, out.mono),
             Self::Hat(hat) => add_fading(hat, fade, out.mono),
+            Self::Fm(fm) => fm.render(Some(fade), out.mono),
             Self::Sampler(sampler) => {
                 out.sampled = true;
                 sampler.render(Some(fade), out.stereo)

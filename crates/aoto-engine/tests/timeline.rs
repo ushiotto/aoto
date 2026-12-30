@@ -329,7 +329,7 @@ proptest! {
         rate in prop::sample::select(&RATES),
         total in 1usize..20_000,
         sizes in blocks(),
-        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat]),
+        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm]),
     ) {
         let session = session(length, &notes, tempo, instrument);
         let clip = clip_of(&session);
@@ -732,7 +732,7 @@ proptest! {
         rate in prop::sample::select(&LONG_RATES),
         loops in 0.0..1.0f64,
         frames in 1usize..6_000,
-        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat]),
+        instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm]),
     ) {
         // 120 BPM の 4 拍は 2 秒。どのレートでも整数フレーム。
         let session = session(4.0, &[(0.0, 0.25), (0.5, 1.0), (1.75, 0.5), (3.0, 1.0)], 120.0, instrument);
@@ -1220,11 +1220,17 @@ fn relaunching_the_same_clip_stops_the_old_notes_before_starting_them_again() {
     );
 }
 
-/// 止めたトラックは、止めたフレームから余韻 (5 ms) に入り、余韻が終わったあとは 1 サンプルも出さない (ビットがすべて 0)。
+/// 止めたトラックは、止めたフレームから余韻に入り、余韻が終わったあとは 1 サンプルも出さない (ビットがすべて 0)。
 /// 止める前の音は、止めなかったときと 1 ビットも変わらず、ブロックの切り方にも依らない。
 #[test]
 fn stopping_a_track_silences_the_audio_from_that_block_on() {
-    for instrument in [Instrument::Saw, Instrument::Kick, Instrument::Hat] {
+    // 48 kHz の 5 ms。FM の既定は 10 ms。
+    for (instrument, tail) in [
+        (Instrument::Saw, 240),
+        (Instrument::Kick, 240),
+        (Instrument::Hat, 240),
+        (Instrument::Fm, 480),
+    ] {
         let playing = session(2.0, &[(0.0, 2.0), (0.5, 1.0)], 174.0, instrument);
         let mut stopped = playing.clone();
         stopped
@@ -1240,10 +1246,9 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
                 "{instrument:?} {sizes:?}"
             );
             assert!(before[19_000..].iter().any(|sample| *sample != 0.0));
-            // 余韻は 240 フレーム (48 kHz の 5 ms)。
-            assert!(after[..480].iter().any(|sample| *sample != 0.0));
+            assert!(after[..tail * 2].iter().any(|sample| *sample != 0.0));
             assert!(
-                after[480..].iter().all(|sample| sample.to_bits() == 0),
+                after[tail * 2..].iter().all(|sample| sample.to_bits() == 0),
                 "{instrument:?} {sizes:?}: 余韻のあとに音が残った"
             );
             // 起動し直すと、クリップの頭から鳴る: 消音のフレームが、曲の頭から鳴らしたときと丸めで違う手前までを比べる。

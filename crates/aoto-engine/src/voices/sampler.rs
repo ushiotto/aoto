@@ -23,6 +23,7 @@ use aoto_core::{
 };
 use aoto_pcm::{Sample, PAD_FRAMES};
 
+use super::envelope::{Contour, Envelope, Stage};
 use super::kernel::{Kernel, Kernels};
 use super::map::Map;
 use super::source::{Fade, RELEASE_SECONDS};
@@ -71,8 +72,6 @@ pub const LONG_LOOP_SECONDS: f64 = 0.05;
 
 /// ドラムのパッドを、どのノートで弾いても読む高さ (ノート番号)。`smp_root` の既定値と同じなので、足したままのパッドは、もとの速さで鳴る。
 const PAD_KEY: u8 = 60;
-/// 減り方の曲がり具合。指数で -60 dB まで落ちる形を、終わりでちょうど目標に着くように伸ばす。
-const CURVE_END: f64 = 0.001;
 /// 位置の 1 フレーム。
 pub(super) const ONE: u64 = 1 << 32;
 
@@ -133,10 +132,8 @@ pub(crate) struct Patch {
     /// 選んだフェード (エンジンのフレーム)。サンプラーでは、いつも 0。
     pub(super) fade_in: f64,
     pub(super) fade_out: f64,
-    attack: u32,
-    decay: u32,
+    pub(super) contour: Contour,
     pub(super) release: u32,
-    sustain: f64,
     pub(super) gain: f64,
     /// 左右の音量 (パン)。ドラムのパッドだけ (ほかは、いつも 1)。
     sides: Frame,
@@ -164,7 +161,7 @@ const fn signed(frames: usize) -> i64 {
     (frames as u64).cast_signed()
 }
 
-fn frames(ms: f32, rate: SampleRate) -> u32 {
+pub(super) fn frames(ms: f32, rate: SampleRate) -> u32 {
     u32::try_from(count(f64::from(ms) / 1_000.0 * f64::from(rate.hz()))).unwrap_or(u32::MAX)
 }
 
@@ -227,7 +224,7 @@ impl Join {
 }
 
 /// `gain_db` の倍率。
-fn gain_of(gain_db: f32) -> f64 {
+pub(super) fn gain_of(gain_db: f32) -> f64 {
     (f64::from(gain_db) / 20.0 * std::f64::consts::LOG2_10).exp2()
 }
 
@@ -318,18 +315,19 @@ impl Patch {
     fn leads_to(&self, next: &Self) -> bool {
         let steady = self.one_shot
             && !self.reverse
-            && self.attack == 0
-            && (self.decay == 0 || self.sustain >= 1.0)
-            && self.sustain > 0.0;
+            && self.contour.attack == 0
+            && (self.contour.decay == 0 || self.contour.sustain >= 1.0)
+            && self.contour.sustain > 0.0;
         let group = |patch: &Self| patch.strike.map(|strike| strike.group);
         steady
             && self.origin + (self.length >> 32).cast_signed() == next.origin
             && self.sample == next.sample
             && group(self) == group(next)
             && [self.one_shot, self.reverse] == [next.one_shot, next.reverse]
-            && [self.attack, self.decay, self.release] == [next.attack, next.decay, next.release]
-            && [self.speed, self.sustain, self.gain].map(f64::to_bits)
-                == [next.speed, next.sustain, next.gain].map(f64::to_bits)
+            && [self.contour.attack, self.contour.decay, self.release]
+                == [next.contour.attack, next.contour.decay, next.release]
+            && [self.speed, self.contour.sustain, self.gain].map(f64::to_bits)
+                == [next.speed, next.contour.sustain, next.gain].map(f64::to_bits)
             && self.sides.map(f64::to_bits) == next.sides.map(f64::to_bits)
     }
 
@@ -402,10 +400,12 @@ impl Patch {
             tail: edge,
             fade_in: 0.0,
             fade_out: 0.0,
-            attack: frames(settings.smp_attack_ms, rate),
-            decay: frames(settings.smp_decay_ms, rate),
+            contour: Contour {
+                attack: frames(settings.smp_attack_ms, rate),
+                decay: frames(settings.smp_decay_ms, rate),
+                sustain: f64::from(settings.smp_sustain),
+            },
             release: frames(settings.smp_release_ms, rate).max(1),
-            sustain: f64::from(settings.smp_sustain),
             gain: gain_of(settings.smp_gain_db),
             sides: [1.0; 2],
             key: None,
@@ -436,12 +436,14 @@ impl Patch {
             tail: edge,
             fade_in: 0.0,
             fade_out: 0.0,
-            attack: 0,
-            decay: 0,
+            contour: Contour {
+                attack: 0,
+                decay: 0,
+                sustain: 1.0,
+            },
             release: u32::try_from(count(RELEASE_SECONDS * f64::from(rate.hz())))
                 .unwrap_or(u32::MAX)
                 .max(1),
-            sustain: 1.0,
             gain: 1.0,
             sides: [1.0; 2],
             key: None,
@@ -661,146 +663,6 @@ impl Patch {
     }
 }
 
-/// 音量の包絡のどの区間か。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Attack,
-    Decay,
-    Sustain,
-    Release,
-    Done,
-}
-
-/// 音量の包絡。アタックは直線、ディケイとリリースは指数の形。1 フレームごとに `level × ratio + offset` で進む。
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Envelope {
-    stage: Stage,
-    level: f64,
-    ratio: f64,
-    offset: f64,
-    /// いまの区間の残りのフレーム数。
-    left: u32,
-}
-
-impl Envelope {
-    /// 発音から `age` フレームめ。
-    pub(super) fn at(patch: &Patch, age: u64) -> Self {
-        let mut envelope = Self {
-            stage: Stage::Attack,
-            level: 0.0,
-            ratio: 1.0,
-            offset: 0.0,
-            left: patch.attack,
-        };
-        let attack = u64::from(patch.attack);
-        if age < attack {
-            envelope.offset = 1.0 / attack as f64;
-            envelope.level = age as f64 * envelope.offset;
-            envelope.left = u32::try_from(attack - age).unwrap_or(0);
-            return envelope;
-        }
-        envelope.arrive(patch);
-        let age = age - attack;
-        let decay = u64::from(patch.decay);
-        if age < decay && envelope.stage == Stage::Decay {
-            envelope.left = u32::try_from(decay - age).unwrap_or(0);
-            let end = envelope.offset / (1.0 - envelope.ratio);
-            let shrunk = (CURVE_END.ln() * (age as f64 / decay as f64)).exp();
-            envelope.level = end + (envelope.level - end) * shrunk;
-        } else if age >= decay && envelope.stage == Stage::Decay {
-            envelope.arrive(patch);
-        }
-        envelope
-    }
-
-    /// `level` から `to` まで、`frames` フレームかけて向かう。
-    fn curve(&mut self, stage: Stage, frames: u32, to: f64) {
-        self.stage = stage;
-        self.left = frames;
-        self.ratio = (CURVE_END.ln() / f64::from(frames)).exp();
-        // 指数の行き先は `to` の少し先: ちょうど `frames` フレームで `to` を通る。
-        let end = to - (self.level - to) * CURVE_END / (1.0 - CURVE_END);
-        self.offset = end * (1.0 - self.ratio);
-    }
-
-    /// いまの区間の終わりに着いた。
-    fn arrive(&mut self, patch: &Patch) {
-        match self.stage {
-            Stage::Attack => {
-                self.level = 1.0;
-                if patch.decay > 0 && patch.sustain < 1.0 {
-                    self.curve(Stage::Decay, patch.decay, patch.sustain);
-                } else {
-                    self.hold(patch.sustain);
-                }
-            }
-            Stage::Decay => self.hold(patch.sustain),
-            Stage::Release => self.hold(0.0),
-            Stage::Sustain | Stage::Done => {}
-        }
-    }
-
-    /// `level` にとどまる。0 なら、鳴り終わる。
-    fn hold(&mut self, level: f64) {
-        self.level = level;
-        self.left = 0;
-        self.stage = if level > 0.0 {
-            Stage::Sustain
-        } else {
-            Stage::Done
-        };
-    }
-
-    /// いまの値から、`frames` フレームかけて 0 へ。もう離してあれば、何も変えない。
-    pub(super) fn release(&mut self, frames: u32) {
-        match self.stage {
-            Stage::Release | Stage::Done => {}
-            Stage::Attack | Stage::Decay | Stage::Sustain if self.level <= 0.0 => self.hold(0.0),
-            Stage::Attack | Stage::Decay | Stage::Sustain => {
-                self.curve(Stage::Release, frames, 0.0);
-            }
-        }
-    }
-
-    /// `frames` フレーム以内に 0 へ。もう離してあっても、残りが長ければ、縮める。
-    fn hush(&mut self, frames: u32) {
-        if self.stage != Stage::Release {
-            self.release(frames);
-        } else if self.left > frames {
-            self.curve(Stage::Release, frames, 0.0);
-        }
-    }
-
-    pub(super) fn is_done(&self) -> bool {
-        self.stage == Stage::Done
-    }
-
-    /// 1 にとどまっていないか。
-    pub(super) fn is_moving(&self) -> bool {
-        self.stage != Stage::Sustain
-    }
-
-    /// 離してあれば、消えきるまでのフレーム数。
-    pub(super) fn frames_left(&self) -> Option<u32> {
-        (self.stage == Stage::Release).then_some(self.left)
-    }
-
-    /// いまの値を返してから 1 フレーム進む。
-    #[inline]
-    pub(super) fn tick(&mut self, patch: &Patch) -> f64 {
-        let out = self.level;
-        if self.left > 0 {
-            self.left -= 1;
-            if self.left == 0 {
-                self.arrive(patch);
-            } else {
-                self.level = out * self.ratio + self.offset;
-            }
-        }
-        out
-    }
-}
-
 /// サンプルを読む位置。
 #[derive(Debug, Clone, Copy)]
 struct Head {
@@ -978,7 +840,7 @@ impl Sampler {
             kernels,
             kernel,
             head,
-            envelope: Envelope::at(patch, age),
+            envelope: Envelope::at(&patch.contour, age),
             amp: velocity * patch.gain,
         };
         (!voice.done()).then_some(voice)
@@ -1095,7 +957,7 @@ impl Sampler {
         let kernel = kernels.at(patch.speed)?;
         Some(Self {
             head: head(kernel),
-            envelope: Envelope::at(patch, 0),
+            envelope: Envelope::at(&patch.contour, 0),
             amp: patch.gain,
             patch: patch.clone(),
             kernels,
@@ -1213,7 +1075,7 @@ impl Sampler {
 
     #[inline]
     fn tick(&mut self) -> Frame {
-        let level = self.envelope.tick(&self.patch);
+        let level = self.envelope.tick(&self.patch.contour);
         let at = self.head.at;
         let (from, until) = self.head.calm;
         let [left, right] = if (from..until).contains(&at) {

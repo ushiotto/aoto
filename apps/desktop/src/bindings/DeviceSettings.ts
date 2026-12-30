@@ -9,6 +9,7 @@ import type { Detector } from "./Detector";
 import type { Distortion } from "./Distortion";
 import type { EqSettings } from "./EqSettings";
 import type { Filter } from "./Filter";
+import type { FmShape } from "./FmShape";
 import type { Instrument } from "./Instrument";
 import type { LimiterSettings } from "./LimiterSettings";
 import type { ReverbSettings } from "./ReverbSettings";
@@ -24,7 +25,7 @@ export type DeviceSettings = { "kind": "instrument", instrument: Instrument,
 /**
  * サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
  */
-sample: AssetId | null, smp_start: number, smp_end: number, smp_root: number, smp_fine: number, smp_mode: SampleMode, smp_reverse: BandSwitch, smp_loop: BandSwitch, smp_loop_start: number, smp_loop_end: number, smp_loop_fade_ms: number, smp_attack_ms: number, smp_decay_ms: number, smp_sustain: number, smp_release_ms: number, smp_gain_db: number, } | { "kind": "drive", 
+sample: AssetId | null, smp_start: number, smp_end: number, smp_root: number, smp_fine: number, smp_mode: SampleMode, smp_reverse: BandSwitch, smp_loop: BandSwitch, smp_loop_start: number, smp_loop_end: number, smp_loop_fade_ms: number, smp_attack_ms: number, smp_decay_ms: number, smp_sustain: number, smp_release_ms: number, smp_gain_db: number, fm_ratio: number, fm_fine: number, fm_index: number, fm_shape: FmShape, fm_attack_ms: number, fm_decay_ms: number, fm_sustain: number, } | { "kind": "drive", 
 /**
  * 歪みの入力ゲイン (dB)。0 で歪みなし。
  */

@@ -1,0 +1,192 @@
+//! FM の音源が、設定どおりに鳴ることと、つまみが鳴っているノートに効くこと。
+//!
+//! 波形そのものは `src/voices/fm.rs` のテストと `tests/voices.rs` の式が、確保をしないことは `tests/realtime.rs` が確かめる。
+
+#![cfg(test)]
+
+use aoto_core::{Command, FmShape, Generation, Instrument, ParamId, ParamValue, Session};
+use aoto_engine::plan::RenderPlan;
+use aoto_engine::Engine;
+
+const SR: u32 = 48_000;
+
+fn session(settings: &[(ParamId, ParamValue)]) -> Session {
+    let track = 1.into();
+    let mut commands = vec![
+        Command::TrackAdd { name: "Fm".into() },
+        Command::SceneAdd { name: "A".into() },
+        Command::ClipSet {
+            track,
+            scene: 1.into(),
+            name: "Clip".into(),
+        },
+        Command::ClipSetLength {
+            track,
+            scene: 1.into(),
+            beats: 8.0,
+        },
+        Command::tune(1, ParamId::Instrument, Instrument::Fm),
+        Command::NoteAdd {
+            track,
+            scene: 1.into(),
+            pitch: 45,
+            start: 0.0,
+            length: 1.0,
+            velocity: 127,
+        },
+    ];
+    commands.extend(
+        settings
+            .iter()
+            .map(|(param, value)| Command::tune(1, *param, *value)),
+    );
+    commands.push(Command::ClipLaunch {
+        track,
+        scene: 1.into(),
+    });
+    let mut session = Session::default();
+    for command in &commands {
+        session.dispatch(command).expect("setup");
+    }
+    session
+}
+
+fn plan(session: &Session) -> RenderPlan {
+    RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR)
+}
+
+fn render(engine: &mut Engine, session: &Session, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; frames * 2];
+    engine.render(&plan(session), &mut out);
+    out.iter().step_by(2).copied().collect()
+}
+
+fn alone(settings: &[(ParamId, ParamValue)], frames: usize) -> Vec<f32> {
+    render(&mut Engine::new(SR), &session(settings), frames)
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |most, own| most.max(own.abs()))
+}
+
+/// 隣どうしの差の 2 乗を、音の 2 乗で割ったもの。明るい音ほど大きい。
+fn brightness(samples: &[f32]) -> f64 {
+    let square = |own: f32| f64::from(own) * f64::from(own);
+    let moves: f64 = samples.windows(2).map(|own| square(own[1] - own[0])).sum();
+    moves / samples.iter().map(|own| square(*own)).sum::<f64>()
+}
+
+fn far(left: &[f32], right: &[f32]) -> f32 {
+    assert_eq!(left.len(), right.len());
+    let apart = left.iter().zip(right).map(|(l, r)| (l - r).abs());
+    apart.fold(0.0, f32::max)
+}
+
+/// つまみを回したあとの計画が届くと、押さえているノートの深さと高さの比が、5 ms で新しい値になる。包絡と形は、次のノートから。
+#[test]
+fn a_turned_knob_is_heard_on_the_sounding_note() {
+    let moves: [(ParamId, ParamValue); 3] = [
+        (ParamId::FmIndex, 20.0.into()),
+        (ParamId::FmRatio, 3.0.into()),
+        (ParamId::FmFine, 50.0.into()),
+    ];
+    for (param, value) in moves {
+        let mut own = session(&[]);
+        let mut engine = Engine::new(SR);
+        render(&mut engine, &own, 4_800);
+        own.dispatch(&Command::tune(1, param, value)).expect("tune");
+        let heard = render(&mut engine, &own, 9_600);
+        let still = &alone(&[], 14_400)[4_800..];
+        assert!(far(&heard, still) > 0.01, "{param} is not heard");
+        assert!(far(&heard[..2], &still[..2]) < 0.01, "{param} jumps");
+        assert_eq!(engine.census().started, 1, "{param} struck the note again");
+    }
+    let mut own = session(&[]);
+    let mut engine = Engine::new(SR);
+    render(&mut engine, &own, 4_800);
+    own.dispatch(&Command::tune(1, ParamId::FmIndex, 20.0))
+        .expect("tune");
+    let heard = render(&mut engine, &own, 9_600);
+    let told = alone(&[(ParamId::FmIndex, 20.0.into())], 14_400);
+    assert!(far(&heard[240..], &told[5_040..]) < 1e-5);
+    let later: [(ParamId, ParamValue); 4] = [
+        (ParamId::FmShape, FmShape::Square.into()),
+        (ParamId::FmSustain, 0.0.into()),
+        (ParamId::SmpSustain, 0.0.into()),
+        (ParamId::SmpGainDb, 6.0.into()),
+    ];
+    for (param, value) in later {
+        let mut own = session(&[]);
+        let mut engine = Engine::new(SR);
+        render(&mut engine, &own, 4_800);
+        own.dispatch(&Command::tune(1, param, value)).expect("tune");
+        let heard = render(&mut engine, &own, 9_600);
+        assert_eq!(heard, alone(&[], 14_400)[4_800..], "{param}");
+    }
+}
+
+/// 同じ中身の計画が、つまみの動いている途中を含めて何度届いても、出力は変わらない。
+#[test]
+fn an_equal_plan_changes_nothing_even_while_a_knob_moves() {
+    let turned = session(&[
+        (ParamId::FmIndex, 30.0.into()),
+        (ParamId::FmRatio, 2.5.into()),
+    ]);
+    let play = |blocks: &[usize]| {
+        let mut engine = Engine::new(SR);
+        let mut heard = render(&mut engine, &session(&[]), 1_000);
+        for frames in blocks {
+            heard.extend(render(&mut engine, &turned, *frames));
+        }
+        heard.iter().map(|own| own.to_bits()).collect::<Vec<_>>()
+    };
+    assert_eq!(play(&[6_000]), play(&[1, 100, 39, 200, 660, 5_000]));
+}
+
+/// どの設定も、音に届いている。
+#[test]
+fn every_setting_reaches_the_sound() {
+    let plain = alone(&[], 30_000);
+    let held = 1_000..20_000;
+    let own = |settings: &[(ParamId, ParamValue)]| alone(settings, 30_000);
+    let bright = brightness(&plain[held.clone()]);
+    for (param, value) in [
+        (ParamId::FmIndex, ParamValue::from(20.0)),
+        (ParamId::FmRatio, 7.0.into()),
+        (ParamId::FmShape, FmShape::Square.into()),
+    ] {
+        assert!(
+            brightness(&own(&[(param, value)])[held.clone()]) > 2.0 * bright,
+            "{param}"
+        );
+    }
+    let dull = own(&[(ParamId::FmIndex, 0.0.into())]);
+    assert!(brightness(&dull[held.clone()]) < 0.5 * bright);
+    // 深さの包絡: 立ち上がりの途中は暗く、サステイン 0 なら、下がりきったあとは深さ 0 と同じ音。
+    let slow = own(&[(ParamId::FmAttackMs, 1_000.0.into())]);
+    assert!(brightness(&slow[..2_000]) < 0.5 * brightness(&plain[..2_000]));
+    let falling = own(&[
+        (ParamId::FmSustain, 0.0.into()),
+        (ParamId::FmDecayMs, 50.0.into()),
+    ]);
+    assert!(brightness(&falling[..500]) > 1.5 * brightness(&dull[..500]));
+    assert!(far(&falling[2_500..20_000], &dull[2_500..20_000]) < 1e-5);
+    // 音量の包絡と大きさは、サンプラーと同じ値で決まる。
+    let soft = own(&[(ParamId::SmpAttackMs, 100.0.into())]);
+    assert!(peak(&soft[..480]) < 0.2 * peak(&plain[..480]));
+    let low = own(&[
+        (ParamId::SmpSustain, 0.25.into()),
+        (ParamId::SmpDecayMs, 50.0.into()),
+    ]);
+    let ratio = peak(&low[10_000..20_000]) / peak(&plain[10_000..20_000]);
+    assert!((ratio - 0.25).abs() < 0.001, "{ratio}");
+    let long = own(&[(ParamId::SmpReleaseMs, 100.0.into())]);
+    assert_eq!(peak(&plain[24_480..]), 0.0);
+    assert!(peak(&long[24_480..25_000]) > 0.02 && peak(&long[28_801..]) == 0.0);
+    let loud = own(&[(ParamId::SmpGainDb, 24.0.into())]);
+    assert!(
+        peak(&loud) > 2.5,
+        "0 dB を超えても止めない: {}",
+        peak(&loud)
+    );
+}

@@ -2,6 +2,8 @@
 
 #![cfg(test)]
 
+mod common;
+
 use std::path::Path;
 
 use aoto_core::{
@@ -368,7 +370,7 @@ fn a_version_26_file_only_changes_its_number_and_has_no_song() {
             old.trim_end().replacen("\"version\":26", &to, 1)
         };
         assert_eq!(
-            encode(&session).expect("save").trim_end(),
+            common::without_fm(&encode(&session).expect("save")).trim_end(),
             numbered(CURRENT_VERSION),
             "{name}"
         );

@@ -8,11 +8,9 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_engine::synth::fm::{FmParams, FmVoice};
-use aoto_engine::synth::legacy::{LegacyHat, LegacyKick, LegacySaw};
 use aoto_engine::synth::subtractive::{FilterKind, SubtractiveParams, SubtractiveVoice};
 use aoto_engine::synth::wavetable::{Wavetable, WavetableOsc};
-use aoto_engine::synth::{NoteKey, NoteOn, Voice, VoicePool};
+use aoto_engine::synth::{NoteOn, Voice};
 
 const SR: f64 = 48_000.0;
 const VOICES: u32 = 32;
@@ -40,13 +38,13 @@ fn timed(work: impl FnOnce()) -> Duration {
 
 /// 32 音を押さえたまま 4 秒ぶん鳴らす。
 fn bench<V: Voice>(name: &str, make: impl FnMut() -> V, params: &V::Params) {
-    let mut pool = VoicePool::new(VOICES as usize, make);
-    for id in 0..VOICES {
+    let mut voices: Vec<V> = std::iter::repeat_with(make).take(VOICES as usize).collect();
+    for (id, voice) in (0..VOICES).zip(&mut voices) {
         let note = NoteOn {
             seed: u64::from(id),
             ..NoteOn::new(36.0 + f64::from(id) * 1.5, 0.8)
         };
-        pool.note_on(NoteKey { channel: 0, id }, &note);
+        voice.note_on(&note, None);
     }
     let mut out = vec![0.0; BLOCK];
     let blocks = SECONDS * 48_000 / BLOCK;
@@ -54,12 +52,16 @@ fn bench<V: Voice>(name: &str, make: impl FnMut() -> V, params: &V::Params) {
     let elapsed = timed(|| {
         for _ in 0..blocks {
             out.fill(0.0);
-            pool.render(params, &mut out);
+            for voice in &mut voices {
+                for own in &mut out {
+                    *own += voice.tick(params);
+                }
+            }
             check += out[0];
         }
     });
     assert!(check.is_finite());
-    assert_eq!(pool.active_voices(), VOICES as usize);
+    assert!(voices.iter().all(Voice::is_active));
     report(name, elapsed, (blocks * BLOCK) as f64 * f64::from(VOICES));
 }
 
@@ -88,19 +90,6 @@ fn voices_per_core() {
         || SubtractiveVoice::new(SR),
         &bent,
     );
-    bench(
-        "fm (2 operators)",
-        || FmVoice::new(SR),
-        &FmParams::default(),
-    );
-    let four = FmParams {
-        operators: 4,
-        ..FmParams::default()
-    };
-    bench("fm (4 operators)", || FmVoice::new(SR), &four);
-    bench("legacy saw", || LegacySaw::new(SR), &());
-    bench("legacy kick", || LegacyKick::new(SR), &());
-    bench("legacy hat", || LegacyHat::new(SR), &());
 
     let table = Wavetable::basic_shapes();
     let mut oscillators = vec![WavetableOsc::new(); VOICES as usize];

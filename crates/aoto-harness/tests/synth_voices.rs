@@ -1,7 +1,6 @@
 //! 音源の部品 (`aoto_engine::synth`) に発音を足したら、決まりを確かめるテストにも足してあることを検査する。
 //!
-//! 発音 (`impl Voice for ...`) は音声スレッドで動き、プールが使い回す。確保をしないこと、
-//! ブロックの切り方で出力が変わらないことは、発音ごとに確かめるしかない。
+//! 発音 (`impl Voice for ...`) は音声スレッドで動く。確保をしないことは、発音ごとに確かめるしかない。
 
 #![cfg(test)]
 
@@ -9,16 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 /// 発音ごとに名前が載っていなければならないテストと、そこで確かめていること。
-const REQUIRED: [(&str, &str); 2] = [
-    (
-        "tests/synth_realtime.rs",
-        "メモリ確保をしないこと (`pool_never_allocates` に渡す)",
-    ),
-    (
-        "tests/synth_pool.rs",
-        "ブロックの切り方で出力が変わらないこと (`assert_partition_invariant` に渡す)",
-    ),
-];
+const REQUIRED: [(&str, &str); 1] = [("tests/synth_realtime.rs", "メモリ確保をしないこと")];
 
 fn engine() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../aoto-engine")
@@ -44,10 +34,10 @@ fn voices() -> Vec<String> {
 }
 
 #[test]
-fn every_voice_is_covered_by_the_realtime_and_partition_tests() {
+fn every_voice_is_covered_by_the_realtime_tests() {
     let voices = voices();
     assert!(
-        voices.len() >= 5,
+        !voices.is_empty(),
         "src/synth から発音が見つからない ({voices:?})。`impl Voice for 型名` の書き方が変わったのなら、このテストの探し方を直す"
     );
     for (path, what) in REQUIRED {

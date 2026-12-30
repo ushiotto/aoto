@@ -1021,6 +1021,23 @@ impl Pool {
         clip.is_some_and(|clip| same.is_none() || silent(clip))
     }
 
+    /// 計画が替わった。鳴っている発音 (余韻も) に、`source` の値のうち、鳴っている音にも効くものを渡す ([`Voice::recast`])。
+    pub(crate) fn recast(&mut self, source: &Source) {
+        if !source.moves_sounding_notes() {
+            return;
+        }
+        let mut bits = self.voiced;
+        while bits != 0 {
+            let slot = usize::try_from(bits.trailing_zeros()).ok();
+            bits &= bits - 1;
+            self.work += 1;
+            let slot = slot.and_then(|index| self.slots.get_mut(index));
+            if let Some(voice) = slot.and_then(|slot| slot.voice.as_mut()) {
+                voice.recast(source);
+            }
+        }
+    }
+
     /// 鳴っている発音の、次の `out` の長さだけのフレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
     /// 横取りされて消えていく発音が後)。鳴り終わった置き場は空ける。
     /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out` の長さ)。

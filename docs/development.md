@@ -300,7 +300,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 受け渡しの容量は 2 以上 (1 つでは、新しい計画が永久に届かない) | コンパイル (`exchange::Capacity::of`)、`aoto-engine/tests/exchange.rs` の `a_capacity_below_two_is_refused` / `the_newest_value_arrives_at_the_minimum_capacity` | 1 |
 | 続けて作った計画 (索引を使い回す) は、いちから作った計画と同じもので、同じ音になる (どんなコマンドの並びのあとでも) | `aoto-engine/tests/plan.rs` の `continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands` | 3 |
 | 発音と消音のフレームは、エンジンの部品 (時計、索引、走査) を使わずに式から求めたものと同じ (決まった意地の悪い例、切り方 512 通り。音はどの切り方でも 1 ビットも違わない) | `aoto-engine/tests/plan_oracle.rs` | 3 |
-| 音源の波形・包絡・音量は、エンジンの部品を使わない式と合う (3 つの音源、3 つのテンポとレート。1 サンプルの差は 2e-6 まで) | `aoto-engine/tests/voices.rs` の `every_instrument_matches_formulas_that_share_no_engine_code` | 3 |
+| 音源の波形・包絡・音量は、エンジンの部品を使わない式と合う (サンプラーのほかの 4 つの音源、3 つのテンポとレート。1 サンプルの差は 2e-6 まで) | `aoto-engine/tests/voices.rs` の `every_instrument_matches_formulas_that_share_no_engine_code` | 3 |
 | 出力は、ブロックの切り方によらない (1 フレームのブロックも、境ちょうどのイベントも) | 同 `output_does_not_depend_on_how_the_blocks_are_cut` | 3 |
 | 同時に鳴る発音は、トラックごとに `VOICES_PER_TRACK` まで。超えたら、決まった相手 (先に離したもの、なければ先に発音したもの) を横取りし、止められた発音は 1 ms かけて消える (隣り合うサンプルの差が跳ねない)。消えていく途中の音は切らない | 同 `one_note_too_many_leaves_exactly_the_limit_and_steals_the_first_started` / `a_stolen_voice_fades_out_without_a_click` / `a_note_that_would_cut_a_fading_voice_is_not_played` | 3 |
 | 鳴りっぱなしの発音がない: 押さえている発音は、どんなコマンドの並びのあとでも「いま鳴っているはずのノート」のもの。始まった発音は、鳴り終わるか、横取りされるか、捨てられるかの、ちょうど 1 つ。すべて止めれば、余韻の長さのうちにちょうど 0 になる | 同 `no_voice_outlives_its_note_across_any_commands` | 3 |
@@ -391,11 +391,12 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | サンプルは、台帳と合うものだけが鳴る。ない・壊れた・大きすぎるものは、無音と状態になる | `aoto-file/tests/samples.rs`、`aoto-app/tests/assets/samples.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
-| 音源の部品 (`aoto_engine::synth`) は、イベントの追加・発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
-| 待ち行列と発音プールは、ブロックの切り方で出力が変わらない。同時に鳴る数は容量まで。離したノートは必ず鳴り終わる | `aoto-engine/tests/synth_pool.rs` | 3 |
+| 音源の部品 (`aoto_engine::synth`) は、発音・消音・処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
+| 減算方式の発音は、範囲の中のどんな設定でも有限。離したノートは必ず鳴り終わる | `aoto-engine/tests/synth_analog.rs` | 3 |
+| FM の発音は、途中から鳴らしても、頭から鳴らしたものと合う。ブロックの切り方で変わらない。鳴っているあいだに回したつまみは、跳ねずに効く | `aoto-engine/src/voices/fm.rs` のテスト、`aoto-engine/tests/fm.rs` | 3 |
+| パラメータの表の選択肢は、どれも名前から読み戻せる (CLI で打てる) | `aoto-core/tests/devices.rs` の `every_choice_of_the_table_is_read_back_from_its_name` | 3 |
 | オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |
-| 状態を持つ saw / kick / hat の移植 (`synth::legacy`) は、#26 より前のエンジンの式と同じ音を出す | `aoto-engine/tests/synth_legacy.rs` | 3 |
-| 発音 (`impl Voice`) を足したら、確保なしと分割一致のテストにも足す | `aoto-harness/tests/synth_voices.rs` | 3 |
+| 発音 (`impl Voice`) を足したら、確保なしのテストにも足す | `aoto-harness/tests/synth_voices.rs` | 3 |
 | アプリの依頼 (`Request`) は、画面に返すものと音声スレッドが読むものを同じにする。失敗は何も変えない | `apps/desktop/src-tauri/src/tests.rs` | 3 |
 | 性能の計測が動き続ける (基準値は読める形でコミットされている) | `scripts/check.sh bench`、`aoto-harness/src/bench.rs` のテスト | 3 |
 | IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |

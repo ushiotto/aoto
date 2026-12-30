@@ -42,10 +42,11 @@
 
 use aoto_core::SampleRate;
 
+use super::envelope::Envelope;
 use super::guide::{Aim, Guide, Match, Then};
 use super::kernel::{Kernel, Kernels};
 use super::map::{Map, SAME};
-use super::sampler::{step_of, Cycle, Envelope, Join, Patch, Seam, EDGE_SECONDS, ONE};
+use super::sampler::{step_of, Cycle, Join, Patch, Seam, EDGE_SECONDS, ONE};
 use crate::chain::Frame;
 
 /// つなぐかどうかを見る間隔 (秒)。
@@ -398,7 +399,7 @@ impl Stretcher {
             kernel: kernels.at(patch.speed)?,
             rise: head.min(whole / 4.0).max(patch.fade_in.min(whole)),
             fall: patch.tail.min(whole / 4.0).max(patch.fade_out.min(whole)),
-            envelope: Envelope::at(patch, 0),
+            envelope: Envelope::at(&patch.contour, 0),
             patch: patch.clone(),
             map: map.clone(),
             rate,
@@ -1133,7 +1134,7 @@ impl Stretcher {
             let part = |far: f64, over: f64| if far < over { far / over } else { 1.0 };
             let frame = now + count;
             let gain = amp
-                * envelope.tick(&self.patch)
+                * envelope.tick(&self.patch.contour)
                 * part((self.gone + count) as f64, self.rise)
                 * part((self.end - frame) as f64, self.fall);
             let shut = (self.shut - count).max(0);

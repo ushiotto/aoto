@@ -6,6 +6,7 @@ import type { DelaySync } from "./DelaySync";
 import type { Detector } from "./Detector";
 import type { Distortion } from "./Distortion";
 import type { Filter } from "./Filter";
+import type { FmShape } from "./FmShape";
 import type { Instrument } from "./Instrument";
 import type { SampleMode } from "./SampleMode";
 import type { SatShape } from "./SatShape";
@@ -16,4 +17,4 @@ import type { ScaleType } from "./ScaleType";
 /**
  * パラメータの値。
  */
-export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | DelaySync | DelayMode | SampleMode | Detector | ScaleRoot | ScaleType | ScaleOutside | ArpStyle;
+export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | FmShape | DelaySync | DelayMode | SampleMode | Detector | ScaleRoot | ScaleType | ScaleOutside | ArpStyle;

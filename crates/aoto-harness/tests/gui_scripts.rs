@@ -868,6 +868,18 @@ fn chain_chorus() -> Vec<Command> {
     ]
 }
 
+/// Bass の音源を FM にしたもの。深さは、鳴り始めだけ深い。
+fn chain_fm() -> Vec<Command> {
+    vec![
+        Command::tune(2, ParamId::Instrument, Instrument::Fm),
+        set(2, 1, ParamId::FmRatio, 2.0),
+        set(2, 1, ParamId::FmIndex, 18.0),
+        set(2, 1, ParamId::FmDecayMs, 450.0),
+        set(2, 1, ParamId::FmSustain, 0.2),
+        set(2, 1, ParamId::SmpReleaseMs, 60.0),
+    ]
+}
+
 /// Kick で下がる Bass。Kick は Bass に送り返せない (鍵の輪) ので、選べない鍵と理由も見える。Kick にはリミッター。
 fn chain_compressor() -> Vec<Command> {
     let key = |track: usize, source: usize| Command::DeviceSetKey {
@@ -1406,6 +1418,7 @@ fn scripts() -> Vec<Script> {
         script("chain_delay", Session::demo()).setup(chain_delay()),
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
         script("chain_chorus", Session::demo()).setup(chain_chorus()),
+        script("chain_fm", Session::demo()).setup(chain_fm()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
         script("chain_notes", Session::demo()).setup(chain_notes()),
         script("chain_master", Session::demo()).setup(chain_master()),
@@ -1418,6 +1431,12 @@ fn scripts() -> Vec<Script> {
         script("map_routing", Session::default()).setup(map_routing()),
         script("map_stopped", Session::default()).setup(map_names()),
         // ラックのチェーンの行。
+        script("map_fm", Session::default()).setup({
+            let mut commands = map_names();
+            // 音源の前に、ノートのデバイスが 3 つ。
+            commands.push(set(1, 4, ParamId::Instrument, Instrument::Fm));
+            commands
+        }),
         script("map_racks", Session::default()).setup({
             let mut commands = map_names();
             // ノートのデバイスと音源のうしろ。

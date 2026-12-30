@@ -94,9 +94,21 @@ export interface Dial {
   caption: string;
 }
 
-/** 音源のパラメータのうち、いま選んである音源に効くもの。サンプラーのものは、サンプラーのときだけ出す。 */
-const applies = (device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean =>
-  !param.startsWith("smp_") || device.instrument === "sampler";
+/** FM も使う、サンプラーと同じパラメータ (音量の包絡と大きさ)。 */
+const SHARED_WITH_FM: ReadonlySet<ParamId> = new Set([
+  "smp_attack_ms",
+  "smp_decay_ms",
+  "smp_sustain",
+  "smp_release_ms",
+  "smp_gain_db",
+]);
+
+/** 音源のパラメータのうち、いま選んである音源に効くもの。サンプラーのものはサンプラーの、FM のものは FM のときだけ出す。 */
+function applies(device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean {
+  if (param.startsWith("fm_")) return device.instrument === "fm";
+  if (!param.startsWith("smp_")) return true;
+  return device.instrument === "sampler" || (device.instrument === "fm" && SHARED_WITH_FM.has(param));
+}
 
 /** 行の頭にあるパラメータの名前。 */
 const headOf = (row: ParamRow): string => row.choice?.label ?? row.numbers[0]?.label ?? "";
