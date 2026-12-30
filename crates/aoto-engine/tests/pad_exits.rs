@@ -364,3 +364,30 @@ fn the_steps_of_a_kit_without_edits() {
     println!("still {still}, muted {muted}");
     assert!(still < 0.05 && muted < 0.05, "{still} {muted}");
 }
+
+/// 鳴っている途中に、名指ししたチェーンが消えるか、名指しが休むと、その音は、いつもの入口で最後まで鳴り続ける。
+#[test]
+fn a_hit_whose_chain_goes_sounds_on_with_the_rest() {
+    const TURN: usize = 3_000;
+    for turn in [Turn::Remove(1), Turn::Before(true)] {
+        let mut studio = kit(&[(37, 0.0, 0.2, 100)], &[None, Some(DeviceKind::Drive)]);
+        studio.run(&[exit(1, Some(1))]);
+        let mut engine = Engine::new(SR);
+        let mut before = vec![0.0_f32; TURN * 2];
+        engine.render(&studio.plan(), &mut before);
+        take(&mut studio, turn);
+        let mut heard = vec![0.0_f32; 4_000 * 2];
+        engine.render(&studio.plan(), &mut heard);
+
+        // はじめから、そうなっていたもの。
+        let whole = render(&studio, TURN + 4_000);
+        let settled = 2_000 * 2;
+        let pairs = heard.iter().zip(&whole[TURN * 2..]).skip(settled);
+        let apart = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let loud = heard[settled..]
+            .iter()
+            .fold(0.0_f32, |most, x| most.max(x.abs()));
+        assert!(loud > 0.05, "{turn:?}: {loud}");
+        assert!(apart < 1e-4, "{turn:?}: {apart}");
+    }
+}
