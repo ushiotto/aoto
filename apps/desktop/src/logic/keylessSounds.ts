@@ -93,6 +93,12 @@ export const SOUNDS = [
     "aoto --live sound-folder-remove <FOLDER>",
   ),
   request("sound_scan", "音のフォルダを調べて、一覧を新しくする", ["sound_scan"], "aoto --live sound-scan"),
+  request(
+    "sound_filter",
+    "見つけた音を、長さ・サンプリングレート・チャンネル数で絞る・絞るのをやめる",
+    ["sound_search"],
+    "aoto --live sound-search [WORDS] [--min-seconds <S>] [--max-seconds <S>] [--sample-rate <HZ>] [--channels <N>]",
+  ),
   request("sound_retry", "音を、はじめから探し直す", ["sound_search"], "aoto --live sound-search [WORDS]"),
   screenOnly("sample_open", "サンプラーの音を選ぶ欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
 ] as const;

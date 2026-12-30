@@ -104,7 +104,7 @@ export interface Mark {
   /** いま動かしている点か。 */
   active: boolean;
   left: string;
-  top: number;
+  top: string;
   label: string;
 }
 
@@ -125,7 +125,7 @@ export function marksOf(
       active: index === head,
       // 端の点の印も、欄からはみ出さない。
       left: `clamp(5px, ${shareAt(sight, beat) * 100}%, calc(100% - 5px))`,
-      top: yOf(scale.heightOf(value)),
+      top: `${(yOf(scale.heightOf(value)) / PLOT.height) * 100}%`,
       label: `${beatText(beat, besides(points, index))}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
     };
   });

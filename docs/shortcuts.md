@@ -153,6 +153,7 @@
 | 音を探すフォルダを足す (中身は読むだけ。調べるのは、別のボタン) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-folder-add <FOLDER>` |
 | 音を探すフォルダから外す (中のファイルには触らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-folder-remove <FOLDER>` |
 | 音のフォルダを調べて、一覧を新しくする | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-scan` |
+| 見つけた音を、長さ・サンプリングレート・チャンネル数で絞る・絞るのをやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS] [--min-seconds <S>] [--max-seconds <S>] [--sample-rate <HZ>] [--channels <N>]` |
 | 音を、はじめから探し直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだとおりに、音を書き出す (保存先を選んでから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live render <out.wav> --scene <SCENE>` |

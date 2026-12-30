@@ -330,3 +330,15 @@
 .asset-help {
   font-size: 11px;
 }
+
+/* 低い窓でエンベロープの欄も開いていると、下のハンドルが窓の外に出る。どれもスクロールせずに掴めるように、両方を低くする。 */
+@media (height < 760px) {
+  .roll .lane-edges,
+  .roll .lane-plot {
+    height: 40px;
+  }
+
+  .roll:has(.lane-plot) .wave-stage > .wave-plot {
+    height: 80px;
+  }
+}

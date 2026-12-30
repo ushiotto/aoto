@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { SoundEntry } from "../types";
 import { choiceIn, chosenAt, lostText, moved, pageOf, scrollFor, type Choice } from "./soundChoice";
+import { UNFILTERED } from "./soundFilter";
 import type { SoundList } from "./soundPages";
 import { ROW_HEIGHT } from "./sounds";
 
@@ -8,6 +9,7 @@ const entry = (name: string, seen = name): SoundEntry => ({ path: `/s/${name}`, 
 const listOf = (sounds: SoundEntry[], change: Partial<SoundList> = {}): SoundList => ({
   report: { folders: [{ path: "/s", state: "scanned" }], index: { state: "ready", sounds: sounds.length } },
   words: "k",
+  filter: UNFILTERED,
   sounds,
   matched: sounds.length,
   state: "settled",

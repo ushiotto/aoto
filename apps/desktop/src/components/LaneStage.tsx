@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useId, useMemo, type CSSProperties, type ReactNode } from "react";
 import type { LaneHand } from "../hooks/useLane";
 import { shortcutOf } from "../logic/keyHelp";
 import type { Lane } from "../logic/lane";
@@ -10,7 +10,7 @@ interface Props {
   lane: Lane;
   hand: LaneHand;
   /** 格子の線の間 (背景に描く)。曲の線は、`back` に描く。 */
-  grid?: ReturnType<typeof gridLines>;
+  grid?: CSSProperties & ReturnType<typeof gridLines>;
   /** 線のうしろに見せるもの。 */
   back?: ReactNode;
   /** 絵の上に重ねるもの (再生位置の線)。 */
@@ -32,7 +32,7 @@ export function LaneStage({ lane, hand, grid, back, children }: Props) {
   return (
     <div
       className={`lane-plot${hand.dragging ? " dragging" : ""}`}
-      style={{ height: PLOT.height, ...grid }}
+      style={grid}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <select> は、点を線の上に置けず、位置と値を掴んで動かせない
       role="listbox"
       aria-label="エンベロープの点"

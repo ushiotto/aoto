@@ -1,5 +1,6 @@
 // 最小の窓で、100,000 個の一覧の行の高さが変わらず、終わりまでキーで送れて、そこまで読めること。
 import { expect, test } from "@playwright/test";
+import { FILTER_LABELS } from "../src/logic/soundFilter";
 import { PAGE, ROW_HEIGHT } from "../src/logic/sounds";
 import { open } from "./app";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
@@ -41,8 +42,12 @@ test("the end of a hundred thousand rows is in reach of the keyboard, and is rea
   expect(await list.evaluate(({ scrollHeight }) => scrollHeight)).toBe(MANY * ROW_HEIGHT);
   expect((await rows.first().boundingBox())?.height).toBe(ROW_HEIGHT);
 
-  // 探す欄から Tab で一覧へ移り、キーで終わりまで送る。
+  // 探す欄から Tab で、絞る 3 つを通って一覧へ移り、キーで終わりまで送る。
   await expect(page.getByRole("textbox", { name: "音を名前とフォルダで探す" })).toBeFocused();
+  for (const name of Object.values(FILTER_LABELS)) {
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("combobox", { name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press("Tab");
   await expect(list).toBeFocused();
   await page.keyboard.press("End");
