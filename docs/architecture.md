@@ -1542,7 +1542,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 `DeviceKind::part` が決め、並びを崩す挿入・移動は型のあるエラー (`ChainError`) で断る。ファイルと、履歴のそれぞれの段も同じ検査
 (`devices::check_chain`) を通る。計画では、3 つは別の型 (`NoteChain`・`Source`・`DevicePlan`) になる。新しいトラックのチェーンは、音源 → 歪み → クラッシャー → フィルター → 音量
 (`LEGACY_CHAIN`)。これは、版 4 までのエンジンがトラックの項目を加工していた順で、版 4 までのファイルを上げた結果もこの並びになる。
-同じ並びのチェーンは、同じ入力に、前のエンジンの加工と 1 ビットも違わない音を出す (`aoto-engine/src/chain.rs` のテストが、
+同じ並びのチェーンは、同じ入力に、前のエンジンの加工と 1 ビットも違わない音を出す (`aoto-engine/src/chain/tests.rs` のテストが、
 前の加工の写しと比べる。違ってよいのは、前のエンジンが 32-bit float の非正規化数を出していたサンプルだけ)。
 チェーンに入る音 (音源) は、#26 で変わった (`aoto-engine/src/voices` の先頭)。
 
@@ -1561,7 +1561,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 - デバイスの ID は、履歴を通して同じ種類のまま。ファイルの検査は、ID の種類が途中で変わる履歴と、同じ段で消した ID を
   挿し直す履歴を断る (`History::validate`)。
 - 左右の状態 (フィルターの積分器、サンプルホールドが持っている値) は側ごとに持ち、値 (つまみ) と、サンプルホールドの刻みは左右で共有する。
-  片側だけに入れた音は、どのデバイスを通っても反対側に出ない (`chain.rs` の
+  片側だけに入れた音は、どのデバイスを通っても反対側に出ない (`chain/tests.rs` の
   `independent_sides_do_not_leak_into_each_other_through_any_device`)。
 - **計画**は、トラックごとにエフェクトの並び (`DevicePlan`: ID、バイパス、設定値 = エンジンが向かう目標値) を持つ。
 - **エンジンの状態**は、トラックごとのチェーン (`chain::Chain`) の中の、デバイスの置き場にある。置き場は `DeviceId` に結びつく:

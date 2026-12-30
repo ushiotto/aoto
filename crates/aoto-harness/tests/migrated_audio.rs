@@ -13,7 +13,7 @@
 //!
 //! 版 4 までの aoto が鳴らした音そのものとの比較は、音源を作り直したとき (#26) に終わった (前のテストは
 //! `legacy_audio.rs`)。いまの記録は、作り直したあとの音。チェーンの加工が前のエンジンと同じビットであることは、
-//! `aoto-engine/src/chain.rs` のテストが確かめ続ける。
+//! `aoto-engine/src/chain/tests.rs` のテストが確かめ続ける。
 //!
 //! 音を意図して変えたら、`scripts/update-golden.sh` が、この環境の記録も書き直す。ほかの環境の記録は、
 //! CI の落ちたジョブのログに出る行で置き換える (`scripts/update-golden.sh --from-ci`)。
