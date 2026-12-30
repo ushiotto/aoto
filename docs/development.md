@@ -346,6 +346,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | サチュレーターの折り返し雑音は、決めた上限より小さく、1 倍のレートで歪ませたときより決めた分だけ小さい。遅れは、言っている数とちょうど同じ | `aoto-engine/src/chain/saturator.rs` の `oversampling_keeps_aliases_well_below_the_naive_shaper` / `the_wet_and_the_dry_sound_are_late_by_exactly_the_reported_latency` | 3 |
 | サチュレーターを切って戻しても、鳴らしながら形を替えても、音は落ちも跳ねもしない。戻したときの音は、歪ませ続けていたのと 1 ビットも違わない | 同 `switching_a_transparent_saturator_off_and_on_never_changes_the_sound` / `changing_the_shape_while_it_sounds_never_clicks` / `a_saturator_that_wakes_up_sounds_as_if_it_had_never_slept` | 3 |
 | デバイスの種類を足すと、値の効かせ方・余韻の有無・これから先に出しうる大きさ・小さな音を大きくする割合・鳴らし直すときの時計・バイパスしたあとの状態・割合を自分で使うかを決めるまで、コンパイルが通らない | `aoto-engine/src/chain/effect.rs` の `Effect` (既定の実装がない) と、`chain/unit.rs` の表 | 1 |
+| エフェクトの種類の名前は、`chain/unit.rs` の表の外に出ない: 遅れ、値の効くところ、天井を守るか、値を動かしながら通す近道は、エフェクトに聞く | `chain/unit.rs` の `Unit` (`enum` が外から見えない) | 1 |
+| エフェクトの値は、どれも、効くところが決まっている (書き忘れると、エンベロープで動かしたときに音とずれる) | `chain/unit.rs` の `every_value_of_an_effect_has_a_place_where_it_acts` | 3 |
 | エフェクト 1 つの置き場、デバイス 1 つの置き場、発音 1 つは、知らないうちに大きくならない (毎ブロック読むか、鳴り始めごとに書く) | `chain/unit.rs`、`chain.rs`、`voices/source.rs` の `assert!(size_of…)` | 1 |
 | 止めたトラックの余韻は、聞こえない大きさ (1e-7) になるまで鳴り、終わったあとの仕事は 0。30 秒で終わらなければ、飛ばさずに消す。何をすると鳴り、何をすると切れるかは、表の 1 行にテストが 1 つ | `aoto-engine/tests/tails.rs` (表は `docs/architecture.md`「余韻」) | 3 |
 | 消えきったトラックがそれまでに出した音は、そのあとのどのサンプルにも影響しない (どんなチェーンでも、どこで鳴らし直しても、1 度も音を出していないエンジンと同じ)。上限は、定数ではなく引数 (`Engine::with_tail`) で縮めて確かめる | 同 `a_track_that_has_faded_out_sounds_like_one_that_never_sounded` / `nothing_comes_back_once_the_fade_has_ended` | 3 |
@@ -532,8 +534,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 画面のつまみは、表から自動で並ぶ (`src/logic/devices.ts` の `rowsOf`)。名前が「選ぶパラメータの名前 + 何か」なら、その行に入る。
 
-新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`、`chain.rs` の
-`latency`。どれも、書くまでコンパイルが通らない)。音を加工するものなら、エンジンでは、ファイルを 1 つ作って `chain/effect.rs` の `Effect` を満たし、
+新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`。書くまでコンパイルが通らない)。音を加工するものなら、エンジンでは、ファイルを 1 つ作って `chain/effect.rs` の `Effect` を満たし、
 `chain/unit.rs` の表に名前を足す。`Effect` に既定の実装はない: 持たないものは `no_history!()` のように、持たないと 1 語で書く。
 書き忘れたものは、コンパイラが名前で言う。大きい型は、表の `boxed` に入れる (`in_place` に入れて置き場が大きくなると、コンパイルが通らない)。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
 
