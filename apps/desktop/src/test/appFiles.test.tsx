@@ -9,6 +9,7 @@ import {
   lastRequest,
   live,
   NEXT_DOC,
+  own,
   reads,
   renderApp,
   requests,
@@ -102,10 +103,10 @@ test.each([
   const faster = screen.getByRole("button", { name: "テンポを上げる" });
 
   await user.click(faster);
-  expect(gestureKey()).toBe("tempo:0");
-  await screen.findByText(live("tempo-set 121", 0, "tempo:0"));
+  expect(gestureKey()).toBe(own("tempo:0"));
+  await screen.findByText(live("tempo-set 121", 0, own("tempo:0")));
   await user.click(faster);
-  expect(gestureKey()).toBe("tempo:0");
+  expect(gestureKey()).toBe(own("tempo:0"));
 
   await user.click(screen.getByRole("button", { name: button }));
   await vi.waitFor(() => {
@@ -114,7 +115,7 @@ test.each([
   await screen.findByText(/^\$ aoto --live (save|open|new)( |$)/u);
 
   await user.click(faster);
-  expect(gestureKey()).toBe("tempo:1");
+  expect(gestureKey()).toBe(own("tempo:1"));
 });
 
 // 保存を頼んだ時点で、ジェスチャーは終わる (答えを待たない: レビュー #86)。断られても、続きには戻さない:
@@ -132,5 +133,5 @@ test("a file request that fails does not reload, and the gesture it ended stays 
   answering({});
   await user.click(faster);
   // 画面の revision は 0 のまま (このアプリ役は進めない)。同じ「tempo:0」をもう 1 度使わない。
-  expect(gestureKey()).toBe("tempo:0.1");
+  expect(gestureKey()).toBe(own("tempo:0.1"));
 });

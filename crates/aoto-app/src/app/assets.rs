@@ -3,13 +3,14 @@
 use crate::document::Document;
 use crate::imports::Landing;
 use crate::jobs::{AssetsOf, Commit, Plan};
+use crate::later::Look;
 use crate::recovery::Recovery;
 use crate::several::Landings;
 use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
 use aoto_file::sounds::Token;
 use aoto_file::{
-    assets, AssetCheck, AssetError, AssetFolder, Depth, FileError, Identity, LeftFile, Quarantined,
+    assets, AssetCheck, AssetError, AssetFolder, FileError, Identity, LeftFile, Quarantined,
     References, Unused, UnusedFile,
 };
 use aoto_ipc::{
@@ -18,23 +19,22 @@ use aoto_ipc::{
 };
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 impl App {
-    /// 使っている音声ファイルの状態。いつも、いま見たもの: あるかと長さだけ (中身まで確かめた結果は、[`AssetReport::verified`])。
-    pub(crate) fn asset_states(&self) -> Vec<AssetState> {
-        let project = &self.document.session().project().assets;
-        if project.is_empty() {
-            return Vec::new();
+    /// 使っている音声ファイルを、錠を放してから見るための支度。状態は、いつも、いま見たもの: あるかと長さだけ (中身まで確かめた
+    /// 結果は、[`AssetReport::verified`])。錠の中では、フォルダを 1 度開くだけ。使っているものがなければ、それもしない。
+    pub(crate) fn assets_to_look_at(&self) -> Option<Arc<Look>> {
+        if self.document.session().project().assets.is_empty() {
+            return None;
         }
-        let contents = project.iter().map(|asset| &asset.source.content);
-        let quick = match self.asset_folder() {
-            Ok(folder) => folder.check(contents, Depth::Quick),
-            Err(error) => vec![without_folder(&error); project.len()],
-        };
-        let states = project.iter().zip(quick);
-        states
-            .map(|(asset, check)| asset_state(asset, check, AssetDepth::Length))
-            .collect()
+        let folder = self.asset_folder();
+        let folder = folder.map(|own| (own.path(), own.look_inside()));
+        Some(Arc::new(Look::new(
+            Arc::clone(&self.files),
+            folder.map_err(|error| without_folder(&error)),
+            (self.document.id(), self.document.path().map(Path::to_owned)),
+        )))
     }
 
     /// 中身まで確かめた結果 `checked` を、いまの文書の音声ファイルの順で。確かめているあいだに足されたものは、入らない。
@@ -64,44 +64,6 @@ impl App {
             Ok(folder) => self.held.follow(&folder),
             Err(_) => self.held.release(),
         }
-    }
-
-    /// 音声ファイルを使っているときの、そのフォルダ。
-    pub(crate) fn shown_asset_folder(&self, states: &[AssetState]) -> Option<String> {
-        let folder = self.asset_folder().ok().filter(|_| !states.is_empty())?;
-        Some(folder.path().to_string_lossy().into_owned())
-    }
-
-    /// 足りない音声ファイルがあるときの、探したフォルダと、戻し方。
-    pub(crate) fn asset_help(&self, states: &[AssetState]) -> Option<String> {
-        let missing = |state: &&AssetState| state.state == AssetStatus::Missing;
-        let count = states.iter().filter(missing).count();
-        let folder = self.asset_folder().ok().filter(|_| count > 0)?;
-        let mut help = vec![format!(
-            "{count} audio file(s) are not in {}.",
-            folder.path().display()
-        )];
-        if let Some(project) = self.document.path().and_then(Path::file_name) {
-            help.push(format!("That folder goes with the project file by its name: if {} was renamed or copied without its folder, \
-                 rename (or copy) the old `<old name>.assets` folder to that name, or copy what is missing \
-                 from it with `asset-collect <FOLDER>`.",
-                project.display()
-            ));
-        }
-        help.push("To bring back one file, use `asset-locate <ASSET> <FILE>`.".to_owned());
-        let assets = &self.document.session().project().assets;
-        let quarantined = assets
-            .iter()
-            .zip(states)
-            .filter(|(_, state)| missing(state));
-        let quarantined = quarantined
-            .filter(|(asset, _)| folder.is_quarantined(&asset.source.content))
-            .count();
-        if quarantined > 0 {
-            help.push(format!("{quarantined} of them are in the quarantine there: `aoto --live asset-restore` puts them back."
-            ));
-        }
-        Some(help.join(" "))
     }
 
     /// 音声ファイルの取り込みを始める。参照を足せないと分かっているときは、写さない。
@@ -238,7 +200,11 @@ impl App {
     }
 }
 
-fn asset_state(asset: &aoto_core::Asset, check: AssetCheck, checked: AssetDepth) -> AssetState {
+pub(crate) fn asset_state(
+    asset: &aoto_core::Asset,
+    check: AssetCheck,
+    checked: AssetDepth,
+) -> AssetState {
     AssetState {
         asset: asset.id,
         file: asset.file_name(),

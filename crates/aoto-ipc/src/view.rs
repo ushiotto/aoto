@@ -225,6 +225,31 @@ pub struct View {
     pub midi_written: Option<Box<MidiWritten>>,
 }
 
+/// 答えのうち、アプリの錠を放してから分かるもの。[`View`] の同じ名前の項目に入る。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Looked {
+    pub assets: Vec<AssetState>,
+    pub asset_folder: Option<String>,
+    pub asset_help: Option<String>,
+    pub sample_outline: Option<Box<SampleOutline>>,
+}
+
+impl View {
+    /// 錠を放してから分かったものを入れる。
+    pub fn fill(&mut self, looked: Looked) {
+        let Looked {
+            assets,
+            asset_folder,
+            asset_help,
+            sample_outline,
+        } = looked;
+        self.assets = assets;
+        self.asset_folder = asset_folder;
+        self.asset_help = asset_help;
+        self.sample_outline = sample_outline;
+    }
+}
+
 /// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
 /// 絵を続けて何十枚も読み、大きい曲では、表示の全体のほうがずっと重い。
 #[derive(Debug, Clone, PartialEq, Serialize)]

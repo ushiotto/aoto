@@ -152,6 +152,7 @@ impl Stage {
         own.launch(0.0, own.clip(1));
         let (view, told) = own.app.tend_performance().expect("told");
         assert_eq!(told, START);
+        let view = view.as_news();
         assert_eq!(view.song_recording.expect("recording").began, Some(0.0));
         assert!(own.app.tend_performance().is_none());
         own
@@ -230,7 +231,7 @@ fn an_end_of_its_own_lays_what_was_played_and_tells_the_window() {
                 expected: ANY
             }
         );
-        assert_eq!(result(view).end, why);
+        assert_eq!(result(view.as_news()).end, why);
         assert_eq!(stage.song(), [(0.0, 3.0)]);
         assert!(matches!(stage.ask(&STOP), Err(Error::NotRecording)));
     }
@@ -377,7 +378,7 @@ fn a_full_song_ends_the_recording_with_everything_that_fits() {
             stage.launch(f64::from(turn) / 4.0, clips[turn as usize % 2]);
             if (turn as usize).is_multiple_of(at_once) {
                 if let Some((view, _)) = stage.app.tend_performance() {
-                    let result = result(view);
+                    let result = result(view.as_news());
                     assert_eq!((result.end, result.problem), (TakeEnd::SongFull, None));
                     assert_eq!(result.placed, stage.song().len());
                     return result.placed;

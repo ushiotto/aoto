@@ -1,6 +1,7 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
 use crate::app::asset_folder;
+use crate::later::Picture;
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
 use crate::{App, AudioAsk, Error};
@@ -8,7 +9,7 @@ use aoto_core::{
     asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, PadRef, SceneRef,
     Track, TrackRef,
 };
-use aoto_ipc::{AudioRefusal, OutlinePart, SampleOutline, SampleStatus, View};
+use aoto_ipc::{AudioRefusal, OutlinePart, SampleStatus, View};
 
 use crate::{AssetWork, MidiAsk};
 use aoto_core::{AssetRef, MapTargetRef};
@@ -35,7 +36,7 @@ impl App {
                 self.sound.publish(&self.document);
             }
         }
-        self.view()
+        self.bare_view()
     }
 
     /// いまの文書が使う音を、文書に持たせる。返すのは、変わったか。
@@ -127,11 +128,9 @@ impl App {
         let sound = self.document.samples().get(&asset.source).filter(|_| used);
         let sound = sound.ok_or(Error::NoOutline(asset.id))?;
         let named = (asset.id, asset.source.content);
-        let outline = pictured(named, sound, part)?;
-        Ok(View {
-            sample_outline: Some(Box::new(outline)),
-            ..self.passed(request, None, &AssetWork::default())
-        })
+        // 描くのは、錠を放してから。
+        self.picture = Some(picture(named, sound, part)?);
+        Ok(self.passed(request, None, &AssetWork::default()))
     }
 
     /// [`Request::MidiLearn`]
@@ -191,28 +190,34 @@ impl App {
     }
 }
 
-/// 読み込んだ音 `sound` の、頼まれたところの絵。
-pub(crate) fn pictured(
+/// 読み込んだ音 `sound` の、頼まれたところの絵。描けないものは、ここで断る。
+fn picture(
     named: (aoto_core::AssetId, aoto_core::Identity),
     sound: &aoto_pcm::Sample,
     part: Option<OutlinePart>,
-) -> Result<SampleOutline, Error> {
+) -> Result<Picture, Error> {
     let frames = sound.frames();
     let whole = FrameSpan {
         start: 0,
         end: frames as u64,
     };
-    let Some(OutlinePart { start, end, points }) = part else {
-        let points = sound.outline().to_vec();
-        return Ok(SampleOutline::new(named, whole, points, sound.onsets()));
+    let (span, points) = match part {
+        None => (whole, None),
+        Some(OutlinePart { points, .. })
+            if !(1..=aoto_ipc::MAX_OUTLINE_POINTS).contains(&points) =>
+        {
+            return Err(Error::OutlinePoints { points });
+        }
+        Some(OutlinePart { start, end, points }) => {
+            let span = FrameSpan { start, end }.within(whole);
+            let nothing = || Error::NoSuchPart { start, end, frames };
+            (span.ok_or_else(nothing)?, Some(points))
+        }
     };
-    if !(1..=aoto_ipc::MAX_OUTLINE_POINTS).contains(&points) {
-        return Err(Error::OutlinePoints { points });
-    }
-    let span = FrameSpan { start, end }.within(whole);
-    let nothing = || Error::NoSuchPart { start, end, frames };
-    let span = span.ok_or_else(nothing)?;
-    let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
-    let points = sound.outline_of(&(at(span.start)..at(span.end)), points.into());
-    Ok(SampleOutline::new(named, span, points, sound.onsets()))
+    Ok(Picture {
+        named,
+        sound: sound.clone(),
+        span,
+        points,
+    })
 }

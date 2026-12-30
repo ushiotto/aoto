@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 use aoto_core::{Command, DeviceKind, Generation, MixParam, Monitor, ParamId, Session};
+use aoto_engine::monitor::{monitor, Shape};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
@@ -305,4 +306,59 @@ fn what_is_heard_goes_through_groups_sends_and_solo_but_never_into_an_export() {
     let mut out = vec![1.0; 4_000];
     Engine::new(RATE).render(&plan(&session), &mut out);
     assert!(is_silent(&out));
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "入力の音は 32-bit float で届く"
+)]
+/// `hz` のサイン波を、`input` Hz の入力から `output` Hz の出力へ聞かせたときの大きさ (dB)。出力で表せない高さなら、折り返した音の。
+fn converted(hz: f64, input: u32, output: u32) -> f64 {
+    let (mut feed, mut ear, _) = monitor(Shape {
+        channels: 1,
+        first: 0,
+        count: 1,
+        input_rate: input,
+        output_rate: output,
+    });
+    let (mut sent, mut out) = (0_u32, Vec::new());
+    // 10 ms ずつ、2 秒。
+    for _ in 0..200 {
+        let turn = |n: u32| (hz * f64::from(n) / f64::from(input)).fract() as f32;
+        let block = (sent..sent + input / 100).map(|n| (std::f32::consts::TAU * turn(n)).sin());
+        let block: Vec<f32> = block.collect();
+        sent += input / 100;
+        feed.fill(&block, 0);
+        let mut heard = vec![[0.0; 2]; output as usize / 100];
+        ear.begin(heard.len(), None);
+        ear.read(&mut heard);
+        out.extend(heard.iter().map(|frame| frame[0]));
+    }
+    let settled = &out[out.len() / 2..];
+    let power = settled.iter().map(|x| x * x).sum::<f64>() / settled.len() as f64;
+    10.0 * (2.0 * power).max(1e-20).log10()
+}
+
+/// 入力と出力のレートが違うときの、聞こえる帯域の端の落ち込みと、折り返しの大きさ。いまの値を、許すと決めた (#183): 192 kHz から
+/// 44.1 kHz で、15 kHz まではそのまま、20 kHz は 5.2 dB 下がり、24 kHz は -55 dB で折り返す。
+#[test]
+fn the_band_of_a_converted_input_stays_as_it_was_accepted() {
+    for (hz, input, output, level, slack) in [
+        (1_000.0, 192_000, 44_100, 0.0, 0.05),
+        (15_000.0, 192_000, 44_100, 0.0, 0.05),
+        (18_000.0, 192_000, 44_100, -0.64, 0.1),
+        (20_000.0, 192_000, 44_100, -5.24, 0.1),
+        (24_000.0, 192_000, 44_100, -54.6, 1.0),
+        (1_000.0, 44_100, 192_000, 0.0, 0.05),
+        (20_000.0, 44_100, 192_000, -0.91, 0.1),
+    ] {
+        let heard = converted(hz, input, output);
+        println!("{input} -> {output} Hz, {hz} Hz: {heard:.2} dB");
+        assert!(
+            (heard - level).abs() <= slack,
+            "{input} -> {output}, {hz} Hz: {heard:.2} dB"
+        );
+    }
+    let folded = converted(32_000.0, 192_000, 44_100);
+    assert!(folded < -100.0, "{folded:.1} dB");
 }

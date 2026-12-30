@@ -189,14 +189,44 @@ impl<'a> Guide<'a> {
         let points = usize::try_from(frame(aim.over) / step)
             .unwrap_or(0)
             .clamp(1, POINTS);
-        let own = Coarse::new(self, frame(aim.from), centre, (step, points));
-        let then = aim.then.map(|Then { from, ahead }| {
-            Coarse::new(self, frame(from), centre + frame(ahead), (step, points))
-        });
         let mut best = Best {
             at: centre,
-            like: if then.is_some() { -2.0 } else { 0.0 },
+            like: if aim.then.is_some() { -2.0 } else { 0.0 },
         };
+        self.scan(aim, centre, (step, points), (low, high), &mut best);
+        // 周期が刻みのちょうど 2 倍か 3 倍の音では、どこを見ても同じ 2 つか 3 つの位相にしか当たらず、どれも逆向きのことがある。
+        // 逆向きでないところは、どんな 2 つの位相のあいだにも必ずあるので、刻みの半分だけずらして、もう 1 度見る。
+        if aim.then.is_some() && best.like < 0.0 {
+            self.scan(
+                aim,
+                centre + step / 2,
+                (step, points),
+                (low, high),
+                &mut best,
+            );
+        }
+        if best.like <= if aim.then.is_some() { -1.5 } else { 0.0 } {
+            return Match {
+                at: aim.to,
+                like: 0.0,
+            };
+        }
+        self.refine(aim, &best, (step, speed), (low, high))
+    }
+
+    /// `centre` のまわりを `step` フレームおきに見て、`best` より似たところがあれば、それにする ([`Self::nearest`])。
+    fn scan(
+        &self,
+        aim: &Aim,
+        centre: i64,
+        (step, points): (i64, usize),
+        (low, high): (i64, i64),
+        best: &mut Best,
+    ) {
+        let own = Coarse::new(self, aim.from >> 32, centre, (step, points));
+        let then = aim.then.map(|Then { from, ahead }| {
+            Coarse::new(self, from >> 32, centre + (ahead >> 32), (step, points))
+        });
         for distance in 0..=signed(REACH) {
             let sides = [-distance, distance];
             let sides = sides.get(usize::from(distance == 0)..).unwrap_or_default();
@@ -212,13 +242,6 @@ impl<'a> Guide<'a> {
                 best.see(at, like, CLEARLY);
             }
         }
-        if best.like <= if then.is_some() { -1.5 } else { 0.0 } {
-            return Match {
-                at: aim.to,
-                like: 0.0,
-            };
-        }
-        self.refine(aim, &best, (step, speed), (low, high))
     }
 
     /// 位置 `a` からと `b` からの、長さ `over` の音が、どれだけ似ているか (-1 から 1)。

@@ -168,11 +168,11 @@ export function endGesture(gesture: Gesture | null): Gesture | null {
  * `seen` は、操作したときに画面に出ていた文書と revision。
  *
  * 直前と同じ対象を、同じ文書で、{@link GESTURE_WINDOW_MS} 以内に動かしたなら、同じ合言葉を続ける。そうでなければ新しい合言葉にする。
- * 合言葉は「対象:始めたときの revision」。revision は編集のたびに増えて戻らないので、同じ文書の前のジェスチャー
+ * 合言葉は「起動の名前:対象:始めたときの revision (36 進)」({@link launchOf})。revision は編集のたびに増えて戻らないので、同じ文書の前のジェスチャー
  * (開いたファイルに残っていたものも含む) と同じ合言葉にはならない。
  *
  * 画面の revision は、答えが届くまで進まない。直前のジェスチャーを終えたあと (保存を頼んだ、間が空いた)、同じ revision を
- * 見たまま同じつまみを動かすと「対象:revision」が重なるので、そのときは何個めかを足す (`tempo:12.1`)。あいだに別のつまみや
+ * 見たまま同じつまみを動かすと「対象:revision」が重なるので、そのときは何個めかを足す (`571:tempo:c.1`)。あいだに別のつまみや
  * まとまらない操作をはさんでも、数え続ける。終えたジェスチャーと同じ合言葉を、もう 1 度使うことはない。
  *
  * 文書が替わったら (画面からでも、CLI の `aoto --live new / open` でも)、続きにしない: 替わった先の文書の revision が
@@ -219,6 +219,18 @@ export function grippedGesture(
   return continued(previous, `${first}${edge}${others}`, seen, now, grip);
 }
 
+/**
+ * 合言葉の頭に付ける、アプリの起動 1 回ごとに違う名前: 文書の出どころ (乱数) の終わりの 3 桁。CLI で手で付けた合言葉や、前の起動の
+ * 画面の合言葉と、たまたま重なって、ほかの人の編集と 1 段にまとまらないようにする (#117)。
+ * いちばん長い合言葉でも、アプリの上限 (64 文字) に
+ * 収まるように、3 桁にして、revision は 36 進で書く。
+ * 前の起動と名前が重なるのは 4,096 回に 1 回で、そのうえ、同じ対象で、revision も同じで、段がまだ続いているときにだけ、まとまる。
+ */
+function launchOf(document: DocumentId): string {
+  const end = document.lastIndexOf(".");
+  return document.slice(Math.max(0, end - 3), end);
+}
+
 /** `target` を動かす操作の合言葉: `previous` の続きならそのまま、そうでなければ新しいもの。 */
 function continued(
   previous: Gesture | null,
@@ -231,7 +243,7 @@ function continued(
   const held = here && previous.target === target && previous.open && previous.grip === grip;
   if (held && (grip !== null || now - previous.at <= GESTURE_WINDOW_MS)) return { ...previous, at: now };
   const round = here && previous.revision === seen.revision ? previous.round + 1 : 0;
-  const start = `${target}:${seen.revision}`;
+  const start = `${launchOf(seen.document)}:${target}:${seen.revision.toString(36)}`;
   return {
     key: round === 0 ? start : `${start}.${round}`,
     target,

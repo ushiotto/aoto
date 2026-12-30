@@ -25,6 +25,7 @@ import {
   VELOCITY_HEIGHT,
   velocityAt,
   velocityBarHeight,
+  velocityLefts,
 } from "./rollMath";
 
 test("note names", () => {
@@ -139,4 +140,24 @@ test("a group is stretched until the shortest is a step or the first reaches the
     [10, -19],
     [27, 27],
   ]);
+});
+
+test("the bars of a chord stand side by side, the lowest at the place of its notes", () => {
+  const chord = [
+    noteOf({ id: 1, pitch: 67, start: 1 }),
+    noteOf({ id: 2, pitch: 60, start: 1 }),
+    noteOf({ id: 3, pitch: 64, start: 1 }),
+    noteOf({ id: 4, pitch: 60, start: 2 }),
+    noteOf({ id: 5, pitch: 72, start: 2 }),
+  ];
+  // 1 拍目と 2 拍目のあいだは 25%: 3 本で分ければ、1 本に 8.33% まで。終わりまでの 50% は、2 本で分ける。
+  expect(velocityLefts(chord, 4)).toEqual(
+    new Map([
+      [2, "25%"],
+      [3, expect.stringMatching(/^calc\(25% \+ 1 \* min\(9px, 8\.33\d*%\)\)$/u)],
+      [1, expect.stringMatching(/^calc\(25% \+ 2 \* min\(9px, 8\.33\d*%\)\)$/u)],
+      [4, "50%"],
+      [5, "calc(50% + 1 * min(9px, 25%))"],
+    ]),
+  );
 });

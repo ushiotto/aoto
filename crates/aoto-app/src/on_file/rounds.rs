@@ -75,7 +75,8 @@ pub(super) fn prepared_apart(
             Ok::<_, Error>((app.document.into_session(), view))
         })?;
         match done {
-            Edited::Done(view) => return Ok(Some(view)),
+            // 音声ファイルを見るのは、プロジェクトの排他を手放してから。
+            Edited::Done(view) => return Ok(Some(view.as_news())),
             Edited::Changed => left = Left::of(source, finished),
             // 相手は、こちらの持つフォルダの排他を待っているのかもしれない。手放す。
             Edited::Busy => {}

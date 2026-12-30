@@ -18,7 +18,7 @@ use aoto_core::{
 use serde::{Serialize, Serializer};
 
 use crate::summary::LineAt;
-use crate::{AudioReport, DocumentId, ProjectSummary, Protection, View};
+use crate::{AudioReport, DocumentId, Looked, ProjectSummary, Protection, View};
 
 /// クリップが最後に変わった revision。同じ文書の同じクリップで、番号が同じなら、中身も同じ。
 ///
@@ -275,6 +275,11 @@ impl Numbered {
     /// 守りの状態も、番号を付けたあとに決まることがある (記録を書き終えるまで待った答え)。
     pub fn protection_mut(&mut self) -> &mut Protection {
         &mut self.view.protection
+    }
+
+    /// 音声ファイルの状態と波形の絵は、番号を付けたあとに分かる。番号は、プロジェクトだけから付くので、変わらない。
+    pub fn fill(&mut self, looked: Looked) {
+        self.view.fill(looked);
     }
 
     /// 音声の状態だけは、番号を付けたあとに新しくなることがある (設定ファイルに書いたあと)。

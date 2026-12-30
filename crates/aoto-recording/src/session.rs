@@ -366,16 +366,17 @@ impl<S: Sink> Tape<S> {
         self.line.clone()
     }
 
-    /// 終える。書く先は、ここで手放す。終わっていなければ、結果は `None` (途中で投げ出した: 届いたところまでが残る)。
+    /// 終える。書く先は、捨てずに返す: 捨てるときに壊れても (panic)、列の置き場と結果は、もう呼び手が持っている。
+    /// 終わっていなければ、結果は `None` (途中で投げ出した: 届いたところまでが残る)。
     #[must_use = "Husk は、流れの側が壊れてから捨てる"]
-    pub fn finish(self) -> (Option<Outcome>, Husk) {
+    pub fn finish(self) -> (Option<Outcome>, Husk, S) {
         self.line.reach(Stage::Over);
-        let (captured, outcome) = self.recorder.into_parts();
+        let (captured, outcome, sink) = self.recorder.into_parts();
         let husk = Husk {
             captured,
             cues: self.cues,
         };
-        (outcome, husk)
+        (outcome, husk, sink)
     }
 }
 

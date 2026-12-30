@@ -391,6 +391,35 @@ fn the_pedal_holds_released_keys_until_it_comes_up() {
     );
 }
 
+/// ペダルとベンドは、MIDI のチャンネルに 1 つずつ: 同じチャンネルなら、どの入力で動かしても、どの入力で弾いた音にも効き、
+/// あとから動かしたほうが勝つ。別のチャンネルには効かない (#159)。
+#[test]
+fn inputs_on_one_channel_share_the_pedal_and_the_bend() {
+    let session = band(&[Instrument::Saw], 1);
+    let pedal = |source, channel, value| {
+        let controller = 64;
+        let message = MidiMessage::Control {
+            channel,
+            controller,
+            value,
+        };
+        from(source, message)
+    };
+    let (ours, theirs) = (pedal(PORT, 0, 127), pedal(OTHER, 0, 127));
+    let deeds = [on(50), ours, theirs, off(50), pedal(OTHER, 0, 0)];
+    assert_eq!(counts(&session, &deeds), [1, 1, 1, 1, 0]);
+    let apart = [on(50), pedal(OTHER, 1, 127), off(50)];
+    assert_eq!(counts(&session, &apart), [1, 1, 0]);
+
+    let bent = |source, channel| {
+        let value = 4_000;
+        let message = MidiMessage::Bend { channel, value };
+        fresh(&session, &[(0, from(source, message)), (0, on(50))], 2_000)
+    };
+    assert_same(&bent(OTHER, 0), &bent(PORT, 0));
+    assert_ne!(first_difference(&bent(OTHER, 0), &bent(OTHER, 1)), None);
+}
+
 #[test]
 fn an_input_that_goes_away_takes_only_its_own_keys_pedal_and_bend() {
     let session = band(&[Instrument::Saw], 1);

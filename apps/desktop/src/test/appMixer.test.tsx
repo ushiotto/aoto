@@ -7,6 +7,7 @@ import {
   gestureKey,
   holdNextAnswer,
   live,
+  own,
   renderApp,
   requests,
   sent,
@@ -36,7 +37,7 @@ test("the strip steps volume and pan of its own track, by id", async () => {
   await user.click(button("Drums の音量を下げる"));
   expect(sent()).toEqual({ type: "track_set_mix", track: { id: 11 }, param: "volume_db", value: -1 });
   expect(
-    await screen.findByText(`${live("track-set-mix id:11 volume_db", 0, "mix:11:volume_db:0")} -- -1`),
+    await screen.findByText(`${live("track-set-mix id:11 volume_db", 0, own("mix:11:volume_db:0"))} -- -1`),
   ).toBeDefined();
   await user.click(button("Bass のパンを上げる"));
   expect(sent()).toEqual({ type: "track_set_mix", track: { id: 10 }, param: "pan", value: 0.1 });
@@ -85,7 +86,7 @@ test("the master steps its volume", async () => {
   const user = await renderApp();
   await user.click(button("マスターの音量を下げる"));
   expect(sent()).toEqual({ type: "master_set_volume", volume_db: -1 });
-  expect(await screen.findByText(`${live("master-set-volume", 0, "master:0")} -- -1`)).toBeDefined();
+  expect(await screen.findByText(`${live("master-set-volume", 0, own("master:0"))} -- -1`)).toBeDefined();
 });
 
 test("a step back up from below the top, pressed before the answer, is not lost at the top, and is the same undo step", async () => {
@@ -100,8 +101,8 @@ test("a step back up from below the top, pressed before the answer, is not lost 
   deliver();
   await settled();
   expect(requests()).toMatchObject([
-    { command: { type: "master_set_volume", volume_db: 5 }, gesture: "master:0" },
-    { command: { type: "master_set_volume", volume_db: 6 }, gesture: "master:0" },
+    { command: { type: "master_set_volume", volume_db: 5 }, gesture: own("master:0") },
+    { command: { type: "master_set_volume", volume_db: 6 }, gesture: own("master:0") },
   ]);
 });
 
@@ -116,7 +117,7 @@ test("the same step after another operation is an undo step of its own", async (
   await settled();
   deliver();
   await settled();
-  expect(gesturesOf(requests())).toEqual(["master:0", undefined, undefined]);
+  expect(gesturesOf(requests())).toEqual([own("master:0"), undefined, undefined]);
   expect(sent()).toEqual({ type: "master_set_volume", volume_db: 6 });
 });
 

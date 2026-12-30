@@ -447,6 +447,7 @@ fn a_stopped_track_stays_stopped_in_a_reopened_stream() {
     );
     stage.engine = Engine::playing(SR, Play::Song);
     stage.engine.resume(&point);
+    stage.planner = Planner::new(SR);
     stage.plan = Stage::made(&mut stage.planner, &song);
     stage.render(1_000);
     assert_eq!(tracks(&stage), playing);

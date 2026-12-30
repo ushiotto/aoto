@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
-use aoto_ipc::{Numbered, Protection, View};
+use aoto_core::Project;
+use aoto_ipc::{Looked, Numbered, Protection, View};
 
+use crate::later::Later;
 use crate::recovery::Gate;
 
 /// [`crate::App::execute_apart`] の答え。通った編集が、落ちても戻ると決まるまで、取り出せない ([`Withheld::wait`])。
@@ -15,23 +17,47 @@ use crate::recovery::Gate;
 pub struct Withheld<T> {
     value: T,
     gate: Option<Arc<Gate>>,
+    /// 錠を放してからする仕上げ。
+    later: Option<Later>,
 }
 
-/// 守りの状態が載っている答え。
+/// 錠を放してから決まるものが載っている答え: 守りの状態と、音声ファイルの状態など ([`Looked`])。
 pub trait Shielded {
     /// 守りの状態を、答えるときのものにする。
     fn shield(&mut self, protection: Protection);
+
+    /// 載っているプロジェクト。答えが断りなら `None`。
+    fn project(&self) -> Option<&Project>;
+
+    /// 錠を放してから分かったものを入れる。
+    fn fill(&mut self, looked: Looked);
 }
 
 impl Shielded for View {
     fn shield(&mut self, protection: Protection) {
         self.protection = protection;
     }
+
+    fn project(&self) -> Option<&Project> {
+        Some(&self.project)
+    }
+
+    fn fill(&mut self, looked: Looked) {
+        Self::fill(self, looked);
+    }
 }
 
 impl Shielded for Numbered {
     fn shield(&mut self, protection: Protection) {
         *self.protection_mut() = protection;
+    }
+
+    fn project(&self) -> Option<&Project> {
+        Some(&self.project)
+    }
+
+    fn fill(&mut self, looked: Looked) {
+        Self::fill(self, looked);
     }
 }
 
@@ -41,23 +67,49 @@ impl<T: Shielded, E> Shielded for Result<T, E> {
             value.shield(protection);
         }
     }
+
+    fn project(&self) -> Option<&Project> {
+        self.as_ref().ok()?.project()
+    }
+
+    fn fill(&mut self, looked: Looked) {
+        if let Ok(value) = self {
+            value.fill(looked);
+        }
+    }
 }
 
 impl<T: Shielded> Withheld<T> {
-    pub(crate) const fn new(value: T, gate: Option<Arc<Gate>>) -> Self {
-        Self { value, gate }
+    pub(crate) const fn new(value: T, gate: Option<Arc<Gate>>, later: Option<Later>) -> Self {
+        Self { value, gate, later }
     }
 
     /// 言ってよくなるまで待って、取り出す。守りの状態は、待ったあとのもの。
     ///
     /// **アプリの錠を放してから呼ぶ。** 持ったままだと、書き終えたと伝えられず、終わらない。
     #[must_use]
-    pub fn wait(self) -> T {
+    pub fn wait(mut self) -> T {
+        // 見るのは、待ったあと: 答えより古いものを見せない。
+        if let Some(gate) = self.gate.take() {
+            self.value.shield(gate.wait());
+        }
+        self.finished()
+    }
+
+    /// 仕上げをして、取り出す。
+    fn finished(self) -> T {
         let mut value = self.value;
-        if let Some(gate) = self.gate {
-            value.shield(gate.wait());
+        let looked = self.later.zip(value.project());
+        let looked = looked.map(|(later, project)| later.done(project));
+        if let Some(looked) = looked {
+            value.fill(looked);
         }
         value
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn later(&self) -> Option<&Later> {
+        self.later.as_ref()
     }
 
     /// 待たずに取り出せるか。
@@ -66,10 +118,11 @@ impl<T: Shielded> Withheld<T> {
         self.gate.as_ref().is_none_or(|gate| gate.is_open())
     }
 
-    /// 頼んだ者への答えではなく、だれも結果を待っていない変化 (割り当てたつまみ) の知らせとして取り出す。待たない。
+    /// 頼んだ者への答えではなく、だれも結果を待っていない変化 (割り当てたつまみ) の知らせとして取り出す。書き終えるのは
+    /// 待たないが、音声ファイルは見るので、これも、アプリの錠を放してから呼ぶ。
     #[must_use]
     pub fn as_news(self) -> T {
-        self.value
+        self.finished()
     }
 
     /// 錠を持っているうちに、しておくことをする (番号を付ける、始まった仕事を覚える)。中身を、だれかに言う場所ではない。
@@ -77,6 +130,7 @@ impl<T: Shielded> Withheld<T> {
         Withheld {
             value: change(self.value),
             gate: self.gate,
+            later: self.later,
         }
     }
 }

@@ -6,10 +6,11 @@ import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import type { Device, DeviceId, Rack } from "../types";
 import { useBound } from "./useBound";
 import { useEdgeScroll } from "./useEdgeScroll";
+import { useLetGo } from "./useLetGo";
 import { usePointerHold, type HoldHandlers, type Pointer } from "./usePointerHold";
 
 export interface ChainDragging {
-  /** 並べ替えのドラッグ。していなければ null。 */
+  /** 並べ替えのドラッグか、離して答えを待っているもの。どちらもなければ null。 */
   drag: ChainDrag | null;
   begin: (e: Pointer, held: Device | Rack) => void;
   handlers: HoldHandlers;
@@ -42,7 +43,7 @@ const linesIn = (list: Element | null): LineBox[] =>
   }));
 
 /**
- * デバイスとラックの並べ替えのドラッグ。離したときに 1 コマンドだけ送る。途中でチェーンの並びかラックが変わったら・Escape・
+ * デバイスとラックの並べ替えのドラッグ。離したときに 1 コマンドだけ送り、答えが来るまで、入る場所を見せておく。途中でチェーンの並びかラックが変わったら・Escape・
  * ダイアログ・ポインターを失った・窓がうしろに回ったときは、何も送らずに終わる。`moved` は、動かしたデバイスが画面に
  * 出たときに呼ぶ (ラックは、開いているチェーンも変わらない)。
  */
@@ -52,6 +53,7 @@ export function useChainDrag(
   moved: (device: DeviceId) => void,
 ): ChainDragging {
   const [drag, setHeld] = useBound<ChainDrag>((held) => liveChainDrag(held, host));
+  const [waiting, letGo] = useLetGo<ChainDrag>((held) => liveChainDrag(held, host), run);
 
   // 掴んだつまみのある一覧。端では、一覧のほうが動く。
   const list = useRef<HTMLElement | null>(null);
@@ -72,7 +74,7 @@ export function useChainDrag(
       setHeld(null);
       const move = drag === null ? null : drop(drag);
       if (drag === null || move === null) return;
-      run({
+      letGo(drag, {
         alone: move,
         passed: () => {
           if (drag.rack === null) moved(drag.device);
@@ -84,7 +86,7 @@ export function useChainDrag(
   });
 
   return {
-    drag,
+    drag: drag ?? waiting,
     begin: (e, held) => {
       const lifted = e.button === 0 ? lift(held, host) : null;
       if (lifted === null || !take(e)) return;
