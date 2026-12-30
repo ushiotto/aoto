@@ -7,6 +7,7 @@
 //! - `rackEdits.ts` — ラックを直す操作が通るか (`logic/rackEdit.ts`)。
 //! - `trackMoves.ts` — トラックを動かしたあとの並びと、複製の入るところ (`logic/trackDrag.ts`)。
 //! - `assetUses.ts` — 音声ファイルを使っているトラック (`logic/assetUse.ts`)。
+//! - `padChains.ts` — パッドの音の入るチェーンと、名指しできるチェーン (`logic/padExits.ts`)。
 //!
 //! 作り直すには: `AOTO_UPDATE_WINDOW_RULES=1 cargo test -p aoto-harness --test window_rules`
 
@@ -16,6 +17,8 @@
 mod assets;
 #[path = "window_rules/clips.rs"]
 mod clips;
+#[path = "window_rules/exits.rs"]
+mod exits;
 #[path = "window_rules/racks.rs"]
 mod racks;
 #[path = "window_rules/tracks.rs"]
@@ -124,6 +127,7 @@ fn the_window_reads_the_answers_of_the_model() {
         racks::table(),
         tracks::table(),
         assets::table(),
+        exits::table(),
     ];
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/test/rules");
     let update = std::env::var_os(UPDATE_ENV).is_some();
