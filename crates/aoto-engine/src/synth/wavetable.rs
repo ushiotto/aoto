@@ -148,7 +148,7 @@ fn place(length: usize, phase: f64) -> (usize, [f32; 4]) {
     let f = (x - index as f64) as f32;
     let (square, cube) = (f * f, f * f * f);
     let weights = [
-        square - 0.5 * (cube + f),
+        square - 0.5 * cube - 0.5 * f,
         1.5 * cube - 2.5 * square + 1.0,
         2.0 * square - 1.5 * cube + 0.5 * f,
         0.5 * (cube - square),
