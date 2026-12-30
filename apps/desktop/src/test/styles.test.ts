@@ -1,6 +1,7 @@
 // 見た目 (CSS と書体) の置き方の決まり。色と角丸は stylelint が見る。
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import stylelint from "stylelint";
 import { expect, test } from "vitest";
 import { listSources, SRC } from "./sources";
 
@@ -33,6 +34,19 @@ const uiFontIsBundled = uiFont !== undefined && fontFaces.has(uiFont);
 const hasLicence =
   files.includes("assets/fonts/OFL.txt") && read("assets/fonts/OFL.txt").includes("SIL OPEN FONT LICENSE");
 
+/** 画面が読む順の、CSS の全部。 */
+const parts = ["styles.css", ...panelOrder].map((path) => ({ path, text: read(path) }));
+/** つないだ全文の `line` 行目がある、もとのファイルと行。 */
+const placeOf = (line: number) => {
+  let before = 0;
+  for (const { path, text } of parts) {
+    const lines = text.split("\n").length - 1;
+    if (line <= before + lines) return `${path}:${line - before}`;
+    before += lines;
+  }
+  return `${line}`;
+};
+
 test("the look of every part is loaded once, in the order of src/styles/index.css", () => {
   expect(
     panelOrder.toSorted(),
@@ -41,6 +55,19 @@ test("the look of every part is loaded once, in the order of src/styles/index.cs
   expect(
     borrowing,
     `画面の部分の CSS が、ほかのファイルを読んでいます: ${borrowing.join(", ")}。書体は src/styles.css に、読む順は src/styles/index.css に書いてください。`,
+  ).toEqual([]);
+});
+
+test("no two stylesheets style the same selector against each other", async () => {
+  // 1 つずつの stylelint は、ファイルをまたいだ重なりを見ない。読む順につないだ全文を、同じ 2 つの決まりで見る。
+  const { results } = await stylelint.lint({
+    code: parts.map(({ text }) => text).join(""),
+    config: { rules: { "no-duplicate-selectors": true, "no-descending-specificity": true } },
+  });
+  const clashes = results.flatMap(({ warnings }) => warnings.map(({ line, text }) => `src/${placeOf(line)} ${text}`));
+  expect(
+    clashes,
+    "同じセレクターを 2 か所に書くか、弱いセレクターを強いもののあとに書いています (first used の行は、つないだ全文の行)。もとの場所の宣言に足してください。",
   ).toEqual([]);
 });
 
