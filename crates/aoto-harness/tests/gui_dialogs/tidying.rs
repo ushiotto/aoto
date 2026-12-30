@@ -11,6 +11,8 @@ use super::{
 /// 台本に出す、いま隔離した日と、とうに期限の過ぎた日。
 const TODAY: &str = "2026-12-24";
 const LONG_AGO: &str = "2026-10-01";
+/// [`LONG_AGO`] の 21:30 (UTC)。
+const LONG_AGO_MS: u64 = 1_790_890_200_000;
 /// 画面の時計: 2026-12-26 21:30 (UTC)。
 const LOOKED_AT_MS: u64 = 1_798_320_600_000;
 /// どのサンプラーも使っていない音の、大きさ (`beat`)。
@@ -35,8 +37,8 @@ fn spare(place: &mut Place, loudness: i32) {
     std::fs::write(folder.join(name), bytes).expect("write");
 }
 
-/// 隔離のフォルダ `folder` を、[`LONG_AGO`] に隔離したことにする。
-fn aged(place: &Place, folder: &str) {
+/// 隔離のフォルダ `folder` を、[`LONG_AGO`] という名前にし、時刻 `since_ms` に隔離したことにする。
+fn aged(place: &Place, folder: &str, since_ms: u64) {
     let dir = place.song().with_file_name("night drive.aoto.assets");
     let old = dir.join(format!("quarantine-{LONG_AGO}"));
     std::fs::rename(dir.join(folder), &old).expect("rename");
@@ -48,7 +50,7 @@ fn aged(place: &Place, folder: &str) {
     let mut text: Value =
         serde_json::from_slice(&std::fs::read(&manifest).expect("read")).expect("json");
     text["quarantined_at"] = json!(format!("{LONG_AGO}T21:30:00Z"));
-    text["quarantined_ms"] = json!(1_790_890_200_000_u64);
+    text["quarantined_ms"] = json!(since_ms);
     std::fs::write(&manifest, text.to_string()).expect("write");
 }
 
@@ -73,7 +75,7 @@ fn tidying(old: bool, ask: impl FnOnce(&mut Place, &mut App) -> Vec<Value>) -> V
                 spare(place, SPARE + 1);
                 let request = purge(app);
                 let report = run(app, &request).asset_report.expect("a report");
-                aged(place, &report.moved_to.expect("a folder"));
+                aged(place, &report.moved_to.expect("a folder"), LONG_AGO_MS);
             }
             spare(place, SPARE);
             ask(place, app)
@@ -165,4 +167,40 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("tidying_due", tidying(true, put_away)),
         ("left_behind", left_behind()),
     ]
+}
+
+/// 画面が「消えて戻せない」と尋ねるかどうかは、画面の持つ日数で決まる。アプリの期限と違えば、尋ねずに消える。
+#[test]
+fn the_window_counts_the_days_the_app_keeps_a_quarantine() {
+    const SCREEN: &str = include_str!("../../../../apps/desktop/src/logic/housekeeping.ts");
+    const MINUTE_MS: u64 = 60_000;
+    let (_, rest) = SCREEN
+        .split_once("export const KEPT_DAYS = ")
+        .expect("logic/housekeeping.ts に KEPT_DAYS がありません");
+    let days: u64 = rest
+        .split(';')
+        .next()
+        .and_then(|days| days.parse().ok())
+        .expect("a number of days");
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .expect("a clock")
+        .as_millis();
+    let term = u64::try_from(now).expect("a time") - days * super::DAY_MS;
+    for (since, gone) in [(term - MINUTE_MS, 1), (term + MINUTE_MS, 0)] {
+        let mut removed = None;
+        tidying(false, |place, app| {
+            let request = purge(app);
+            let first = run(app, &request).asset_report.expect("a report");
+            aged(place, &first.moved_to.expect("a folder"), since);
+            let request = purge(app);
+            removed = run(app, &request).asset_report.map(|it| it.removed.len());
+            Vec::new()
+        });
+        assert_eq!(
+            removed,
+            Some(gone),
+            "画面の KEPT_DAYS ({days} 日) が、アプリの隔離の期限と違います"
+        );
+    }
 }

@@ -13,6 +13,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Load, SampleLoader, Work, Worker, PENDING_LIMIT_BYTES, SAMPLE_BUDGET_BYTES};
@@ -93,8 +94,13 @@ struct Place {
 
 impl Place {
     fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("aoto-gui-dialogs-{name}-{}", std::process::id()));
+        // テストは同時に走るので、同じ名前でも、場所を分ける。
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let place = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "aoto-gui-dialogs-{name}-{}-{place}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("music")).expect("dir");
         Self {

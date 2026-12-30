@@ -102,6 +102,25 @@ test("the question is about the files it named: looking again ends it", async ()
   expect(ask()?.textContent).toContain("2 ファイル、4.0 KiB");
 });
 
+test("what falls due while the list is open is asked about too, at the press that would delete it", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const at = (day: string) => clock.mockReturnValue(Date.parse(`${day}T00:00:00Z`));
+  at("2026-12-30");
+  const quarantine = [batch("2026-12-01T00:00:00Z", "first"), batch("2026-12-02T00:00:00Z", "second")];
+  const user = await look({ ...UNUSED, quarantine });
+  const before = requests().length;
+  at("2026-12-31");
+  await user.click(press("隔離する"));
+  expect(ask()?.textContent).toContain("1 ファイル、2.0 KiB");
+  at("2027-01-01");
+  await user.click(press("隔離して、消す"));
+  expect(ask()?.textContent).toContain("2 ファイル、4.0 KiB");
+  expect(requests()).toHaveLength(before);
+  await user.click(press("隔離して、消す"));
+  expect(lastRequest()).toMatchObject({ op: "asset_purge" });
+  clock.mockRestore();
+});
+
 test("nothing to put away, nothing to press", async () => {
   await look(REPORT);
   expect(dialog().getByText("使われていないファイルは、ありません")).toBeDefined();

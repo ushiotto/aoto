@@ -1,6 +1,6 @@
 import type { AssetActions } from "../hooks/useAssets";
 import { useBound } from "../hooks/useBound";
-import { useOpenedAt } from "../hooks/useOpenedAt";
+import { useNow } from "../hooks/useNow";
 import { PURGE, UNUSED } from "../logic/assets";
 import {
   amountText,
@@ -11,7 +11,7 @@ import {
   unusedIn,
   type Housekeeping,
 } from "../logic/housekeeping";
-import type { AssetReport, View } from "../types";
+import type { AssetFile, AssetReport, View } from "../types";
 import { FileNames } from "./FileNames";
 import { OpButton } from "./OpButton";
 import { PurgeConfirm } from "./PurgeConfirm";
@@ -42,13 +42,24 @@ export function TidyAssets({ view, tidied, assets }: Props) {
   );
 }
 
+/** 期限の来たものも消してよいかの問い: どの答えの、どのファイルのことか。 */
+interface Question {
+  about: AssetReport;
+  due: readonly AssetFile[];
+}
+
 function Findings({ view, report, assets }: Pick<Props, "view" | "assets"> & { report: AssetReport }) {
-  const now = useOpenedAt();
+  const [now, look] = useNow();
   // 尋ねるのは、いま見えている答えについて。調べ直したら、問いも終わる。
-  const [asking, setAsking] = useBound<AssetReport>((about) => (about === report ? about : null));
+  const [asking, setAsking] = useBound<Question>((held) => (held.about === report ? held : null));
   const unused = unusedIn(report);
-  const due = dueFiles(report, now);
-  const purge = () => {
+  /** 押したときに期限の来ているものが、もう尋ねたものだけなら、隔離する。ほかにもあれば、それを言って尋ねる。 */
+  const purge = (asked: readonly AssetFile[]) => {
+    const due = dueFiles(report, look());
+    if (due.length > asked.length) {
+      setAsking({ about: report, due });
+      return;
+    }
     setAsking(null);
     assets.tidy(view, PURGE);
   };
@@ -66,11 +77,10 @@ function Findings({ view, report, assets }: Pick<Props, "view" | "assets"> & { r
         <div className="tidy-row">
           <OpButton
             operation="asset_purge"
-            disabled={unused.length === 0 && due.length === 0}
+            disabled={unused.length === 0 && dueFiles(report, now).length === 0}
             title="いま使われていないと確かめ直したものだけを、隔離のフォルダに移す"
             onClick={() => {
-              if (due.length > 0) setAsking(report);
-              else purge();
+              purge([]);
             }}
           >
             隔離する
@@ -79,8 +89,10 @@ function Findings({ view, report, assets }: Pick<Props, "view" | "assets"> & { r
         </div>
       ) : (
         <PurgeConfirm
-          due={due}
-          confirm={purge}
+          due={asking.due}
+          confirm={() => {
+            purge(asking.due);
+          }}
           cancel={() => {
             setAsking(null);
           }}

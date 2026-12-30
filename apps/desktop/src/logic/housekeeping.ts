@@ -6,7 +6,7 @@ import type { AssetFile, AssetReport, QuarantinedAssets, Request, ResultOf, View
 import { isResultOf, placeOf } from "./assetCheck";
 import { formatBytes, formatWhen } from "./recoveryDialog";
 
-/** 隔離してから、aoto が消してよくなるまでの日数 (aoto-app の隔離の期限と同じ)。 */
+/** 隔離してから、aoto が消してよくなるまでの日数 (アプリの期限と同じ。crates/aoto-harness/tests/gui_dialogs/tidying.rs が、本物のアプリと突き合わせる)。 */
 export const KEPT_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
