@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { pickMidiFile } from "../api";
 import { firstPlaceable } from "../logic/midiFile";
 import { whyNot } from "../logic/refusal";
@@ -42,18 +42,20 @@ interface Wiring extends Pick<DocumentSession, "read" | "send" | "failed"> {
 export function useMidiSource({ read, send, failed, place, setProblem }: Wiring): MidiSourceActions {
   const [source, setSource] = useState<MidiSource | null>(null);
   const [choice, setChoice] = useState(FIRST);
+  /** 何度めに開いたファイルか。待つあいだに別のファイルを開いたら、前の答えも、前の断りも捨てる。 */
+  const opened = useRef(0);
 
   const load = useCallback(
-    async (path: string) => {
+    async (path: string, turn: number) => {
       const delivery = await send(() => ({ op: "midi_read", path }));
+      if (opened.current !== turn) return;
       const listing = delivery.sent && delivery.outcome.ok ? delivery.outcome.view.midi_listing : undefined;
       if (listing === undefined) {
         setProblem(whyNot(delivery));
         return;
       }
-      // 待つあいだに別のファイルを開いていたら、前の答えは捨てる。
-      setSource((now) => (now?.path === path ? { path, listing } : now));
-      setChoice((now) => (now.from === null ? { ...now, from: firstPlaceable(listing) } : now));
+      setSource({ path, listing });
+      setChoice({ ...FIRST, from: firstPlaceable(listing) });
     },
     [send, setProblem],
   );
@@ -63,7 +65,8 @@ export function useMidiSource({ read, send, failed, place, setProblem }: Wiring)
       setChoice(FIRST);
       setSource({ path, listing: null });
       place(at);
-      load(path).catch((error: unknown) => {
+      opened.current += 1;
+      load(path, opened.current).catch((error: unknown) => {
         setProblem(String(error));
       });
     },

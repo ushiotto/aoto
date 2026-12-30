@@ -54,3 +54,17 @@ test("a file is let go with the document or with what was under it", () => {
   expect(liveFiles(hold, { ...SEEN, document: "00000000000000ff" })).toBeNull();
   expect(liveFiles(hold, view({ project: project({ tracks: [track({ id: 1 })] }) }))).toBeNull();
 });
+
+test("a MIDI file goes only to an empty slot for notes, and says that a track is chosen next", () => {
+  const blank = track({ id: 14, name: "Lead", clips: [null] });
+  const song = view({ project: project({ tracks: [...SEEN.project.tracks, blank] }) });
+  const arrive = (hold: FileHold, busy = false) => filesArrival(song, { ...hold, paths: ["/tmp/a.MID"] }, busy);
+  expect(arrive(holding(slot(14)))).toMatchObject({
+    target: { what: "midi" },
+    label: "＋ a.MID",
+    words: "「a.MID」のトラックを選んで、Lead › シーン 1 に置く",
+  });
+  const refused = [arrive(holding(slot(12))), arrive(holding()), arrive(holding(slot(14)), true)];
+  expect(refused.map((arrival) => arrival?.target)).toEqual([null, null, null]);
+  expect(refused[2]?.words).toContain("前の仕事が終わるのを待っています");
+});
