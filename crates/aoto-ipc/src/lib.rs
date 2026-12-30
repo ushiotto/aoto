@@ -32,6 +32,7 @@
 
 mod audio;
 mod bounce;
+mod elsewhere;
 mod export;
 mod identity;
 mod job;
@@ -76,6 +77,7 @@ pub use audio::{
     RateChoice,
 };
 pub use bounce::{BounceOrder, BounceReport, BounceWhat};
+pub use elsewhere::{elsewhere, Elsewhere};
 pub use export::{
     ExportClip, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, StemReport,
     StemSilence, StemsReport,
@@ -1899,8 +1901,8 @@ pub fn socket_path() -> PathBuf {
 /// 依頼を送る前に失敗したとき ([`send`] と同じ)、応答が JSON として読めないとき。
 pub fn call(path: &Path, request: &Request) -> Result<Response, SendError> {
     let mut envelope = Envelope::new(request.clone());
-    let greeted = match Connection::greet(path) {
-        Err(SendError::Io(_) | SendError::NoResponse) => Connection::greet(path),
+    let greeted = match Connection::greet(path, CLIENT_TIMEOUT) {
+        Err(SendError::Io(_) | SendError::NoResponse) => Connection::greet(path, CLIENT_TIMEOUT),
         greeted => greeted,
     };
     let mut first = match greeted? {
@@ -1915,7 +1917,7 @@ pub fn call(path: &Path, request: &Request) -> Result<Response, SendError> {
         return send(path, &envelope);
     }
     let unknown = |message: String| Ok(Response::Error(Failure::OutcomeUnknown { message }));
-    let mut second = match Connection::greet(path) {
+    let mut second = match Connection::greet(path, CLIENT_TIMEOUT) {
         Ok(Ok(connection)) => connection,
         Ok(Err(Response::Error(refusal))) => {
             return unknown(format!(
@@ -1963,7 +1965,7 @@ pub fn call(path: &Path, request: &Request) -> Result<Response, SendError> {
 /// アプリが待ち受けていないとき、時間内に応答がないとき、応答の 1 行がそろう前に接続が切れたとき
 /// ([`SendError::NoResponse`])、そろった 1 行が読めないとき ([`SendError::BadResponse`])、アプリが版を交わさないとき。
 pub fn send(path: &Path, envelope: &Envelope) -> Result<Response, SendError> {
-    match Connection::greet(path)? {
+    match Connection::greet(path, CLIENT_TIMEOUT)? {
         Ok(mut connection) => connection.exchange(envelope),
         Err(refusal) => Ok(refusal),
     }
@@ -1979,15 +1981,16 @@ struct Connection {
 impl Connection {
     /// 接続して、版を交わす。断られたら (版が合わない、混んでいる)、その断りを `Ok(Err(..))` で返す。
     /// どの場合も、依頼は送っていない。
-    fn greet(path: &Path) -> Result<Result<Self, Response>, SendError> {
+    /// 版の答えは、全体で `limit` まで待つ。
+    fn greet(path: &Path, limit: Duration) -> Result<Result<Self, Response>, SendError> {
         let stream = UnixStream::connect(path).map_err(SendError::Connect)?;
         // 相手がすでに閉じた接続では、待ち時間の設定を OS が断る (macOS)。
         // その接続の読み書きは待たずに戻るので、設定できなくても待ち続けることはない。
-        let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(limit));
         let mut lines = Lines::new(stream);
         let hello = Greeting::Hello(Hello::ours(None));
         // 版の答えは短い 1 行。長さと、全体の時間を限る (細かく送られても、待つ時間は延びない)。
-        let deadline = Instant::now().checked_add(CLIENT_TIMEOUT);
+        let deadline = Instant::now().checked_add(limit);
         let line = match lines.exchange(&hello, GREETING_BYTES, deadline)? {
             Received::Line(line) => line,
             Received::TooLong => return Err(SendError::NoHandshake),

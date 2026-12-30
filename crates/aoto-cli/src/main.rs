@@ -1012,10 +1012,12 @@ enum CliError {
     BatchCommands(serde_json::Error),
     #[error("cannot read the batch from standard input: {0}")]
     BatchInput(std::io::Error),
-    #[error("cannot reach the running aoto app at {}: {source}{}", path.display(), version_hint(source))]
+    #[error("cannot reach the running aoto app at {}: {source}{}", path.display(), version_hint(source, elsewhere))]
     AppUnreachable {
         path: PathBuf,
         source: aoto_ipc::SendError,
+        /// 同じフォルダで動いていた、別の版のアプリ。
+        elsewhere: Vec<aoto_ipc::Elsewhere>,
     },
     /// 起動中のアプリがリクエストを通さなかった。
     #[error(transparent)]
@@ -1023,9 +1025,19 @@ enum CliError {
 }
 
 /// アプリに届かなかった・応答が読めなかったときに、版の違いを疑ってもらう。
-fn version_hint(source: &aoto_ipc::SendError) -> String {
+fn version_hint(source: &aoto_ipc::SendError, elsewhere: &[aoto_ipc::Elsewhere]) -> String {
     use aoto_ipc::SendError;
     match source {
+        SendError::Connect(_) if !elsewhere.is_empty() => {
+            let each = elsewhere
+                .iter()
+                .map(|own| format!("at {}, {}", own.path.display(), own.refusal));
+            let each: Vec<String> = each.collect();
+            format!(
+                ". Another version of the app is running: {}",
+                each.join("; and ")
+            )
+        }
         SendError::Connect(_) => format!(
             ". Is the app running? A different version of the app may be running: \
              this aoto speaks IPC protocol {} and only finds an app that speaks the same one",
@@ -2011,6 +2023,10 @@ fn run_live(
         Ok(Response::Ok(answer)) => Ok(*answer),
         Ok(Response::Error(failure)) => Err(CliError::App(failure)),
         Err(source) => Err(CliError::AppUnreachable {
+            elsewhere: match source {
+                aoto_ipc::SendError::Connect(_) => aoto_ipc::elsewhere(socket),
+                _ => Vec::new(),
+            },
             path: socket.to_owned(),
             source,
         }),
@@ -3203,6 +3219,7 @@ mod tests {
                 let source = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
                 CliError::AppUnreachable {
                     path: PathBuf::from("/gone"),
+                    elsewhere: Vec::new(),
                     source: source.into(),
                 }
             })

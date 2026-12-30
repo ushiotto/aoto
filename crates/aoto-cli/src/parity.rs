@@ -5374,6 +5374,47 @@ fn the_cli_sends_nothing_to_an_app_of_another_version_and_says_which_side_is_old
     }
 }
 
+/// 自分の版の場所に誰もいなくても、同じフォルダで別の版のアプリが動いていれば、その全部と、どちらが古いかを言う。
+/// そのアプリには、版を名乗るだけで、依頼は送らない。
+#[test]
+fn the_cli_names_every_app_of_another_version_and_sends_it_no_request() {
+    use aoto_ipc::{default_socket_name, PROTOCOL_VERSION as OURS};
+    let workspace = Workspace::new();
+    let others = [(105, ""), (OURS ^ 1, r#","server_made":1,"client_made":2"#)];
+    let listeners = others.map(|(version, _)| {
+        UnixListener::bind(workspace.dir.join(default_socket_name(version))).expect("bind")
+    });
+    let own = workspace.dir.join(default_socket_name(OURS));
+    std::thread::scope(|scope| {
+        let apps: Vec<_> = others.iter().zip(&listeners).map(|((version, made), listener)| {
+            scope.spawn(move || {
+                let (stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("hello");
+                writeln!(&stream, r#"{{"error":{{"kind":"protocol_mismatch","server":{version},"client":{OURS}{made}}}}}"#)
+                    .expect("write");
+                line.clear();
+                reader.read_line(&mut line).expect("the end");
+                line
+            })
+        }).collect();
+        let error = run_with(&cli(&["--live"], &words(&["new"])), &own)
+            .expect_err("no app of this version")
+            .to_string();
+        for app in apps {
+            assert_eq!(app.join().expect("app"), "", "依頼を送った");
+        }
+        for (version, _) in others {
+            assert!(error.contains(&default_socket_name(version)), "{error}");
+        }
+        let older = error
+            .matches("the app is older than the aoto command line")
+            .count();
+        assert_eq!(older, 2, "{error}");
+    });
+}
+
 /// 手放すと、`socket` で接続を待っているスレッドに、やめるよう知らせる。
 struct StopOnDrop<'a> {
     stop: &'a std::sync::atomic::AtomicBool,
