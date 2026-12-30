@@ -54,7 +54,8 @@ def built(profile, packages):
     """`profile` で作ったテストのバイナリ: (名前, 実行ファイル, 動かす場所)。"""
     chosen = [f"-p={own}" for own in packages] or ["--workspace", "--exclude=aoto-desktop"]
     answer = subprocess.run(
-        ["cargo", "test", "--locked", "--no-run", "--profile", profile, "--lib", "--bins", "--tests",
+        # --lib などで絞らない: ライブラリのないクレート (aoto-desktop) では、cargo が断る。
+        ["cargo", "test", "--locked", "--no-run", "--profile", profile,
          "--message-format=json-render-diagnostics", *chosen],
         cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True,
     ).stdout

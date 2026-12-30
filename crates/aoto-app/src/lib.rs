@@ -193,6 +193,7 @@ use imports::Landing;
 use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
+pub use level::Leveling;
 pub use plays::{HearError, Play, Pulse, Vigil};
 pub use presets::Misfit;
 use presets::{Act, Part, Spot};

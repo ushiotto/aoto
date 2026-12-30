@@ -26,6 +26,18 @@ test("the end of an export names the file, its length and its peak", () => {
 const told = (change: Partial<ExportReport>) =>
   exportNews({ out: "/a.wav", format: "f32", report: report(change) }).text;
 
+const notesOf = (change: Partial<ExportReport>) =>
+  exportNews({ out: "/a.wav", format: "i24", report: report(change) }).notes;
+
+test("a loudness that the peak kept away, and a peak between the samples above 0 dB, are noted", () => {
+  expect(notesOf({ short_lu: 2.34 })).toEqual(["ピークが先に届いたので、頼んだ LUFS より 2.3 LU 小さくなっています"]);
+  expect(notesOf({ short_lu: 0.04 })).toEqual([]);
+  expect(notesOf({ true_peak_db: 0.4 })).toHaveLength(1);
+  // 値そのものが超えていれば、そちらの警告が言う。
+  expect(notesOf({ true_peak_db: 0.4, samples_over_0db: 3 })).toEqual([]);
+  expect(notesOf({ true_peak_db: 0 })).toEqual([]);
+});
+
 test("what was too short to measure is not told", () => {
   expect(told({ loudness_range: null })).toMatch(/· -10\.9 LUFS$/u);
   expect(told({ loudness_range: null, lufs: null })).toMatch(/dBTP\)$/u);

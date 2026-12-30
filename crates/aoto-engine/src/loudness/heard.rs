@@ -79,6 +79,7 @@ impl Tally {
             let (now, later) = self.weighted.split(rest);
             self.peak.add(now.as_flattened());
             if let Some(sum) = self.weighted.add(now) {
+                self.weighted.settle();
                 let hop = Hop {
                     number: self.number,
                     start,
@@ -86,7 +87,9 @@ impl Tally {
                     peak: self.peak.take(),
                 };
                 self.number += 1;
-                if let Some(place) = self.done.get_mut(self.count) {
+                // 数でない値のあった 100 ms は、渡さない: 番号が飛ぶので、抜けたものとして数えられる。
+                let measured = hop.power.is_finite() && hop.peak.is_finite();
+                if let Some(place) = self.done.get_mut(self.count).filter(|_| measured) {
                     *place = hop;
                     self.count += 1;
                 }
@@ -379,6 +382,48 @@ mod tests {
             loud.add(hop);
         }
         assert_eq!(loud.now().missed, 3);
+    }
+
+    /// 数でない値が 1 つ混ざっても、失うのはその 100 ms だけ。そのあとは、また測れる。
+    #[test]
+    fn one_bad_sample_costs_one_hop_and_not_the_meter() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut played = noise(9, 16_000);
+            played[1_600 * 7 + 11] = bad;
+            let found = hops(&mut Tally::new(RATE), 1, &played, &[512]);
+            let mut loud = Loud::default();
+            for hop in found.iter() {
+                loud.add(hop);
+            }
+            let numbers: Vec<u64> = found.iter().map(|hop| hop.number).collect();
+            let expected: Vec<u64> = (0..20).filter(|number| *number != 7).collect();
+            assert_eq!(numbers, expected, "{bad}");
+            let now = loud.now();
+            assert_eq!(now.missed, 1);
+            assert!(now.integrated.is_some_and(f64::is_finite));
+            assert!(now.true_peak.is_some_and(f64::is_finite));
+        }
+    }
+
+    /// 大きい音のあとの長い無音で、フィルターは、非正規化数を通らずに、ちょうど 0 になる。
+    #[test]
+    fn silence_after_a_loud_sound_leaves_nothing_in_the_filters() {
+        for rate in [8_000, 48_000, 192_000] {
+            let mut tally = Tally::new(rate);
+            let state = |tally: &Tally| tally.weighted.filters.map(|own| own.z);
+            tally.add(run(1), &noise(9, rate as usize));
+            let mut hops = 0;
+            while state(&tally) != [[[0.0; 2]; 2]; 2] {
+                assert!(hops < 100, "{rate}: 10 秒たっても 0 にならない");
+                tally.add(run(1), &vec![0.0; rate as usize / 5]);
+                let states = state(&tally);
+                let mut left = states.as_flattened().as_flattened().iter();
+                assert!(left.all(|x| !x.is_subnormal()), "{rate}: {states:?}");
+                hops += 1;
+            }
+            tally.add(run(1), &vec![0.0; rate as usize / 5]);
+            assert_eq!(tally.hops().last().map(|hop| hop.power), Some(0.0));
+        }
     }
 
     #[test]

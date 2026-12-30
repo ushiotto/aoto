@@ -709,12 +709,15 @@ pub fn export() -> impl Strategy<Value = Request> {
         format,
         prop::bool::weighted(0.25),
         (
-            prop::option::weighted(0.25, prop::sample::select(vec![0.0, -1.0, -60.0, 0.5])),
+            [0.0, -14.0, -1.0].map(|usual| {
+                prop::option::weighted(0.25, prop::sample::select(vec![usual, -60.0, 0.5]))
+            }),
             prop::bool::weighted(0.25),
         ),
     )
         .prop_map(
-            |((what, tail), click, seed, sample_rate, format, stems, (normalize, dither))| {
+            |((what, tail), click, seed, sample_rate, format, stems, (aims, dither))| {
+                let [normalize, lufs, true_peak] = aims;
                 Request::Export {
                     order: ExportOrder {
                         out: if stems { EXPORT_FOLDER } else { EXPORT_OUT }.into(),
@@ -727,6 +730,8 @@ pub fn export() -> impl Strategy<Value = Request> {
                         format,
                         stems,
                         normalize,
+                        lufs,
+                        true_peak,
                         dither,
                     },
                 }

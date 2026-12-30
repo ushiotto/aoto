@@ -2441,6 +2441,8 @@ fn stems_of_a_file_are_written_once_and_change_nothing_else() {
         format: ExportFormat::F32,
         stems: true,
         normalize: None,
+        lufs: None,
+        true_peak: None,
         dither: false,
     };
     let request = Request::Export {

@@ -508,6 +508,17 @@ impl Weighted {
     const fn restart(&mut self) {
         (self.filled, self.sum) = (0, 0.0);
     }
+
+    /// 長く動かし続けるときに、100 ms ごとに呼ぶ。無音のあとのフィルターを、非正規化数のまま残さず、ちょうど 0 にする。
+    /// 数でない値が入っていたら、まっさらに戻す: そのままでは、あとの音がすべて測れない。
+    fn settle(&mut self) {
+        let states = self.filters.iter_mut().flat_map(|own| &mut own.z);
+        for state in states.flatten() {
+            if !state.is_finite() || state.abs() < crate::QUIET {
+                *state = 0.0;
+            }
+        }
+    }
 }
 
 /// 100 ms ごとの 2 乗平均の、直近の 3 秒。
