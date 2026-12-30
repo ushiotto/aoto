@@ -270,6 +270,33 @@ fn the_seeds_meet_split_pads_shared_sounds_and_turned_values() {
     assert!(split > 20 && silent > 10 && shared > 10 && turned > 100);
 }
 
+/// 保存するときに音がなければ、どのパッドの音かを言い、何も置かない。
+#[test]
+fn a_kit_whose_sound_is_gone_is_not_saved_and_the_pads_are_named() {
+    let work = Workspace::new("gone");
+    let mut app = work.app("from");
+    let seeds = [
+        (127, 2, Vec::new()),
+        (127, 1, Vec::new()),
+        (127, 1, Vec::new()),
+    ];
+    build(&work, &mut app, &seeds);
+    let gone = project(&app).tracks[0].pads[1].sample;
+    let assets = project(&app).assets;
+    let gone = assets.iter().find(|own| Some(own.id) == gone);
+    let gone = aoto_core::asset_file_name(&gone.expect("a sound").source.content);
+    let folder = PathBuf::from(app.view().asset_folder.expect("a folder"));
+    std::fs::remove_file(folder.join(gone)).expect("remove");
+    let error = app.execute(&save("kit", 1, Some(1))).expect_err("refused");
+    let name = project(&app).tracks[0].pads[1].name.clone();
+    let said = error.to_string();
+    let pads = format!("pad 2 ({name:?}) and 1 more: the sound ");
+    assert!(said.starts_with(&pads), "{said}");
+    let report = run(&mut app, &Request::PresetList).presets;
+    let presets = report.expect("a report").presets.expect("a list");
+    assert!(presets.iter().all(|own| own.name != "kit"));
+}
+
 /// 音の 1 つがなければ、断って何も変えない。一覧は、いくつ足りないかを言う。
 #[test]
 fn a_kit_that_lacks_a_sound_is_refused_whole() {

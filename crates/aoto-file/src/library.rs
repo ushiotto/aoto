@@ -85,6 +85,12 @@ pub enum LibraryError {
     Setting { path: PathBuf, problem: String },
     #[error("it was cancelled")]
     Cancelled,
+    /// 保存するキットの音がない。画面に並ぶのは、音ではなくパッドなので、使うパッドを言う。
+    #[error("{pads}: {source}")]
+    PadSound {
+        pads: String,
+        source: Box<AssetError>,
+    },
     #[error(transparent)]
     File(#[from] FileError),
 }
@@ -529,7 +535,8 @@ impl Library {
                 wait: task.wait,
                 progress: task.progress,
             };
-            let (_, ready) = prepare_copy(copying, from, sounds, Held::default(), sound)?;
+            let (_, ready) = prepare_copy(copying, from, sounds, Held::default(), sound)
+                .map_err(|error| on_the_pads(preset, sound, error))?;
             ready.commit(sounds)?;
         }
         if task.progress.is_cancelled() {
@@ -989,6 +996,28 @@ fn read_setting(own: &Own) -> Result<Option<PathBuf>, LibraryError> {
                 .ok_or_else(|| wrong("the folder is not an absolute path"))
         }
     }
+}
+
+/// 音 `sound` がなくて `preset` を保存できない理由に、その音を使うパッド (番号は 1 始まり) を添える。
+fn on_the_pads(preset: &Preset, sound: &AssetSource, error: FileError) -> LibraryError {
+    let FileError::Asset(source @ AssetError::NoSound { .. }) = error else {
+        return error.into();
+    };
+    let pads = (1_usize..).zip(preset.pads());
+    let mut users = pads.filter(|(_, pad)| {
+        let own = pad.sound.as_ref();
+        own.is_some_and(|own| own.content == sound.content)
+    });
+    let Some((number, pad)) = users.next() else {
+        return FileError::from(source).into();
+    };
+    let first = format!("pad {number} ({:?})", pad.plan.name());
+    let pads = match users.count() {
+        0 => first,
+        more => format!("{first} and {more} more"),
+    };
+    let source = Box::new(source);
+    LibraryError::PadSound { pads, source }
 }
 
 #[cfg(test)]
