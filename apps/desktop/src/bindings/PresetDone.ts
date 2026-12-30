@@ -13,7 +13,11 @@ key_left_out: boolean,
  * LFO が動かす先のうち、入れなかったものの数: チェーンの外のもの (音量・パン・センド)。デバイス 1 つのプリセットなら、その
  * デバイスを動かすもの全部 (LFO は入らない)。ラックなら、入れた LFO の先のうち、ラックの外のもの。0 なら、項目ごと出ない。
  */
-lfo_targets_left_out?: number, } | { "did": "loaded", name: string, 
+lfo_targets_left_out?: number, 
+/**
+ * 入れなかった、パッドのチェーンの名指しの数: 音源だけのプリセットなら全部 (ラックが入らない)。0 なら、項目ごと出ない。
+ */
+pad_chains_left_out?: number, } | { "did": "loaded", name: string, 
 /**
  * 保存したときに、入れなかった鍵がある。要るなら `device-set-key` で付ける。
  */

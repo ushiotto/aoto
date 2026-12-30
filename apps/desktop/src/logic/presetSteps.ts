@@ -83,11 +83,12 @@ function leftText([first, ...more]: readonly LeftSound[]): string[] {
 export function doneTexts(done: PresetDone, changed = true): string[] {
   switch (done.did) {
     case "saved": {
-      const { lfo_targets_left_out: left = 0 } = done;
+      const { lfo_targets_left_out: left = 0, pad_chains_left_out: chains = 0 } = done;
       return [
         `「${shownName(done.name)}」を保存しました`,
         ...(done.key_left_out ? ["コンプレッサーの鍵 (ほかのトラック) は、入れていません"] : []),
         ...(left > 0 ? [`LFO が動かす先のうち ${left} 個は、入れていません`] : []),
+        ...(chains > 0 ? [`パッド ${chains} 枚の出るチェーンは、入れていません (ラックごと保存すると入ります)`] : []),
       ];
     }
     case "loaded": {

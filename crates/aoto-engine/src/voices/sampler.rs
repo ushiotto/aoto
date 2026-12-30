@@ -18,8 +18,8 @@
 //! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Patch::line_up`])。
 
 use aoto_core::{
-    AudioClip, DeviceSettings, FrameSpan, Pad, PadId, SampleMode, SampleRate, SamplerSettings,
-    MAX_ASSET_FRAMES,
+    AudioClip, DeviceSettings, FrameSpan, Pad, PadId, RackChainId, SampleMode, SampleRate,
+    SamplerSettings, MAX_ASSET_FRAMES,
 };
 use aoto_pcm::{Sample, PAD_FRAMES};
 
@@ -141,6 +141,8 @@ pub(crate) struct Patch {
     key: Option<u8>,
     /// ドラムのパッドの音なら、どのパッドか。
     strike: Option<PadStrike>,
+    /// 名指ししたチェーン。ドラムのパッドだけ。鳴り終わるまで、ここへ足す。
+    exit: Option<RackChainId>,
     close: Close,
     /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
     pub(super) map: Option<Map>,
@@ -301,11 +303,17 @@ impl Patch {
     }
 
     /// ドラムのパッドから作る。音がまだなければ `None`。
-    pub(super) fn of_pad(pad: &Pad, sample: Option<&Sample>, rate: SampleRate) -> Option<Self> {
+    pub(super) fn of_pad(
+        pad: &Pad,
+        exit: Option<RackChainId>,
+        sample: Option<&Sample>,
+        rate: SampleRate,
+    ) -> Option<Self> {
         Some(Self {
             sides: balance(f64::from(pad.settings.pad_pan)),
             key: Some(PAD_KEY),
             strike: Some(PadStrike::of(pad)),
+            exit,
             ..Self::new(&pad.sampler, sample?, rate)?
         })
     }
@@ -323,6 +331,7 @@ impl Patch {
             && self.origin + (self.length >> 32).cast_signed() == next.origin
             && self.sample == next.sample
             && group(self) == group(next)
+            && self.exit == next.exit
             && [self.one_shot, self.reverse] == [next.one_shot, next.reverse]
             && [self.contour.attack, self.contour.decay, self.release]
                 == [next.contour.attack, next.contour.decay, next.release]
@@ -410,6 +419,7 @@ impl Patch {
             sides: [1.0; 2],
             key: None,
             strike: None,
+            exit: None,
             close: Close::Inside,
             map: None,
         })
@@ -448,6 +458,7 @@ impl Patch {
             sides: [1.0; 2],
             key: None,
             strike: None,
+            exit: None,
             close: Close::Inside,
             map: None,
         })
@@ -994,6 +1005,11 @@ impl Sampler {
     /// ドラムのパッドの音なら、どのパッドか。
     pub(super) const fn pad(&self) -> Option<PadStrike> {
         self.patch.strike
+    }
+
+    /// 名指ししたチェーン。
+    pub(super) const fn exit(&self) -> Option<RackChainId> {
+        self.patch.exit
     }
 
     /// 鳴らす区間が、ファイルの途中から始まるか。

@@ -17,10 +17,12 @@ use crate::command::{Command, CommandError};
 use crate::devices::{PadSettings, SamplerSettings};
 use crate::history::Change;
 use crate::ids::{
-    AssetId, AssetRef, Host, HostRef, IdAllocator, PadId, PadRef, Ref, TrackId, TrackRef,
+    AssetId, AssetRef, Host, HostRef, IdAllocator, PadId, PadRef, RackChainId, RackChainRef, Ref,
+    TrackId, TrackRef,
 };
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{Instrument, Project, SameBits, SampleMode, Track};
+use crate::racks::{rack_behind_the_source, Rack};
 
 /// 1 トラックに置けるパッドの数の上限。
 pub const MAX_PADS_PER_TRACK: usize = 64;
@@ -41,6 +43,11 @@ pub struct Pad {
     pub high: u8,
     /// 鳴らすアセット。なければ鳴らない。
     pub sample: Option<AssetId>,
+    /// 名指しした、ラックのチェーン。あれば、音はそこだけに入る。なければ、名指しされていないチェーンすべてに入る。
+    /// 効くのは、音源のすぐうしろのラック ([`crate::rack_behind_the_source`]) にあるあいだだけ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chain: Option<RackChainId>,
     #[serde(flatten)]
     pub sampler: SamplerSettings,
     #[serde(flatten)]
@@ -68,6 +75,7 @@ impl Pad {
             low,
             high,
             sample: None,
+            chain: None,
             sampler,
             settings: PadSettings::initial(),
         }
@@ -123,12 +131,16 @@ impl Pad {
         })
     }
 
-    /// 名前・ノート・音のうち、`after` で違うもの (1 ビットが 1 つ)。鳴らし方の値も違えば `None`: それは、別の変更 ([`Change::PadParam`]) が持つ。
+    /// 名前・ノート・音・名指しのうち、`after` で違うもの (1 ビットが 1 つ)。鳴らし方の値も違えば `None`: それは、別の変更 ([`Change::PadParam`]) が持つ。
     pub(crate) fn rewritten(&self, after: &Self) -> Option<u16> {
         let named = self.name != after.name;
         let keys = !self.same_keys(after);
         let sample = self.sample != after.sample;
-        let bits = u16::from(named) | u16::from(keys) << 1 | u16::from(sample) << 2;
+        let chain = self.chain != after.chain;
+        let bits = u16::from(named)
+            | u16::from(keys) << 1
+            | u16::from(sample) << 2
+            | u16::from(chain) << 3;
         (self.id == after.id && self.same_values(after)).then_some(bits)
     }
 
@@ -163,11 +175,19 @@ impl PartialEq for Pad {
             low,
             high,
             sample,
+            chain,
             sampler: _,
             settings: _,
         } = self;
-        (*id, *note, *low, *high, *sample)
-            == (other.id, other.note, other.low, other.high, other.sample)
+        (*id, *note, *low, *high, *sample, *chain)
+            == (
+                other.id,
+                other.note,
+                other.low,
+                other.high,
+                other.sample,
+                other.chain,
+            )
             && *name == other.name
             && self.same_values(other)
     }
@@ -195,6 +215,12 @@ pub enum PadError {
     },
     #[error("pad {pad} is listed after a pad with a higher note or strength: pads are listed by note, then from the softest")]
     Disordered { pad: PadId },
+    #[error("pad {pad} names a chain that is not in a rack of its track")]
+    NoChain { pad: PadId },
+    #[error(
+        "a pad can name a chain only of the rack directly behind the instrument, and {problem}"
+    )]
+    OtherRack { problem: &'static str },
     #[error("only a track with an instrument has pads")]
     NoInstrument,
 }
@@ -229,6 +255,24 @@ pub fn check_pads(plays: bool, pads: &[Pad]) -> Result<(), PadError> {
         }
     }
     Ok(())
+}
+
+/// `pads` の名指しするチェーンが、どれも同じトラックのラック `racks` にあるか。並びと表を別々に変える段は途中で食い違うので、
+/// 履歴では、段の終わりに見る。
+///
+/// # Errors
+///
+/// ないチェーンを名指ししているとき。最初に見つけた 1 つ。
+pub fn check_pad_chains(racks: &[Rack], pads: &[Pad]) -> Result<(), PadError> {
+    let has = |chain| {
+        let mut chains = racks.iter().flat_map(|rack| &rack.chains);
+        chains.any(|own| own.id == chain)
+    };
+    let mut lost = pads
+        .iter()
+        .filter(|pad| pad.chain.is_some_and(|id| !has(id)));
+    lost.next()
+        .map_or(Ok(()), |pad| Err(PadError::NoChain { pad: pad.id }))
 }
 
 /// 表から `from` を外し、`to` を順のところに入れたもの。`from` が表になければ `None`。
@@ -359,6 +403,61 @@ impl Project {
         rewrite(own, Some(before), Some(after))
     }
 
+    /// パッドに `chain` を名指しさせる (`None` なら、やめる) 変更。
+    pub(crate) fn pad_chained(
+        &self,
+        track: TrackRef,
+        pad: PadRef,
+        chain: Option<RackChainRef>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (own, _) = self.pad(track, pad)?;
+        let named = |chain| {
+            let rack = rack_behind_the_source(&own.devices, &own.racks);
+            let rack = rack.ok_or(PadError::OtherRack {
+                problem: "there is none: put a rack there first (rack-group, rack-move)",
+            })?;
+            let found = match chain {
+                Ref::Position(number) => number.checked_sub(1).and_then(|at| rack.chains.get(at)),
+                Ref::Id { id } => rack.chains.iter().find(|own| own.id == id),
+            };
+            found.map(|own| own.id).ok_or(PadError::OtherRack {
+                problem: "it has no such chain (show lists them; rack-chain-add adds one)",
+            })
+        };
+        let chain = chain.map(named).transpose()?;
+        self.pad_edited(track, pad, |own| own.chain = chain)
+    }
+
+    /// `host` のラックの表が `before` から `after` になるときに、名指ししていたチェーンのなくなるパッドを、名指しなしに戻す変更。
+    pub(crate) fn pads_unchained(
+        &self,
+        host: Host<TrackId>,
+        before: &[Rack],
+        after: &[Rack],
+    ) -> Vec<Change> {
+        let own = host.track();
+        let own = own.and_then(|id| self.tracks.iter().find(|own| own.id == id));
+        let has = |racks: &[Rack], chain| {
+            let mut chains = racks.iter().flat_map(|rack| &rack.chains);
+            chains.any(|own| own.id == chain)
+        };
+        let lost = own.into_iter().flat_map(|own| {
+            let pads = own.pads.iter().filter(|pad| {
+                pad.chain
+                    .is_some_and(|chain| has(before, chain) && !has(after, chain))
+            });
+            pads.map(|pad| Change::Pad {
+                track_id: own.id,
+                before: Some(Box::new(pad.clone())),
+                after: Some(Box::new(Pad {
+                    chain: None,
+                    ..pad.clone()
+                })),
+            })
+        });
+        lost.collect()
+    }
+
     pub(crate) fn pad_removed(
         &self,
         track: TrackRef,
@@ -449,6 +548,7 @@ mod tests {
             low,
             high,
             sample: None,
+            chain: None,
             sampler: SamplerSettings::initial(),
             settings: PadSettings::initial(),
         }

@@ -238,6 +238,7 @@ pub(crate) fn scattered(devices: &[Device], mut seed: u64) -> Vec<RackInput> {
         devices: own,
         gain_db: -(gain as f32),
         muted: gain == 0,
+        chain: None,
     };
     let mut racks: Vec<RackInput> = Vec::new();
     let mut open = false;

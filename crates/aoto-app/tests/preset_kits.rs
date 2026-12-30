@@ -380,3 +380,86 @@ fn hidden_pads_stay_out_of_a_preset() {
     assert_eq!(listed(&mut app, "saw").pads, 0);
     assert!(!work.dir.join("library/sounds").exists());
 }
+
+/// 名指しするチェーンの番号。ラックは、音源のすぐうしろの 1 つ。
+fn exits(project: &Project, track: usize) -> Vec<Option<usize>> {
+    let own = &project.tracks[track - 1];
+    let rack = aoto_core::rack_behind_the_source(&own.devices, &own.racks);
+    let chains: Vec<_> = rack.into_iter().flat_map(|rack| &rack.chains).collect();
+    let number = |id| chains.iter().position(|own| own.id == id).map(|at| at + 1);
+    let pads = own.pads.iter();
+    pads.map(|pad| pad.chain.and_then(number)).collect()
+}
+
+/// チェーン全体のプリセットは、パッドの名指しするチェーンも運ぶ。音源だけなら運ばず、いくつ入れなかったかを言う。
+#[test]
+fn a_whole_chain_carries_the_exits_and_the_drums_alone_say_what_they_left() {
+    let work = Workspace::new("exits");
+    let mut from = work.app("from");
+    let seeds = [
+        (127, 1, Vec::new()),
+        (127, 2, Vec::new()),
+        (127, 3, Vec::new()),
+    ];
+    build(&work, &mut from, &seeds);
+    let track = HostRef::Track(1.into());
+    let devices = &project(&from).tracks[0].devices;
+    let source = devices
+        .iter()
+        .position(|own| own.kind() == aoto_core::DeviceKind::Instrument);
+    let first = source.expect("a source") + 2;
+    let group = |first: usize| Command::RackGroup {
+        track,
+        first: first.into(),
+        last: first.into(),
+    };
+    edit(&mut from, group(first));
+    for _ in 0..2 {
+        let (rack, name) = (1.into(), None);
+        edit(&mut from, Command::RackChainAdd { track, rack, name });
+    }
+    for (pad, chain) in [(1, 3), (3, 1)] {
+        let chain = Some(chain.into());
+        let (track, pad) = (1.into(), pad.into());
+        edit(&mut from, Command::PadSetChain { track, pad, chain });
+    }
+    let wanted = vec![Some(3), None, Some(1)];
+    assert_eq!(exits(&project(&from), 1), wanted);
+    let saved = |view: View| match view.presets.expect("a report").done {
+        Some(PresetDone::Saved {
+            pad_chains_left_out,
+            ..
+        }) => pad_chains_left_out,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(saved(run(&mut from, &save("whole", 1, None))), 0);
+    assert_eq!(
+        saved(run(&mut from, &save("alone", 1, source.map(|at| at + 1)))),
+        2
+    );
+
+    let mut to = work.app("to");
+    let before = project(&to);
+    run(&mut to, &load("whole", 2));
+    let loaded = project(&to);
+    assert_eq!(exits(&loaded, 2), wanted);
+    assert_eq!(table(&loaded, 2), table(&project(&from), 1));
+    edit(&mut to, Command::Undo);
+    assert_eq!(project(&to), before);
+    // 同じチェーンに、もう 1 度当てても同じ。
+    run(&mut from, &load("whole", 1));
+    assert_eq!(exits(&project(&from), 1), wanted);
+
+    run(&mut to, &load("alone", 2));
+    assert_eq!(exits(&project(&to), 2), [None, None, None]);
+
+    // 休んでいる名指しは、番号で書けないので入らない。
+    let front = Command::DeviceInsert {
+        track,
+        position: first,
+        kind: aoto_core::DeviceKind::Gain,
+        chain: None,
+    };
+    edit(&mut from, front);
+    assert_eq!(saved(run(&mut from, &save("resting", 1, None))), 2);
+}

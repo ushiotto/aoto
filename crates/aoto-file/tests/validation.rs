@@ -1184,6 +1184,7 @@ fn valid_pads() -> impl Strategy<Value = Vec<Pad>> {
                 low,
                 high: 127,
                 sample: None,
+                chain: None,
                 sampler: SamplerSettings::initial(),
                 settings: PadSettings::initial(),
             };
