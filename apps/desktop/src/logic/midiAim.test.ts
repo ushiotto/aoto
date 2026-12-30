@@ -20,7 +20,8 @@ it("選んでいるスロットが空なら、そこから始める", () => {
 });
 
 it("空でなければ、選んでいるトラックの、いちばん上の空のスロット", () => {
-  expect(firstBlank(SONG, at(10, 1))).toEqual(at(10, 2));
+  // 先に並ぶ Lead にも空きがあるが、選んでいる Bass が先。
+  expect(firstBlank(project({ tracks: [LEAD, BASS] }), at(10, 1))).toEqual(at(10, 2));
 });
 
 it("選んでいるトラックに置けなければ、並びではじめの、置けるトラック", () => {
