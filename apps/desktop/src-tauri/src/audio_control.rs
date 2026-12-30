@@ -108,7 +108,7 @@ pub use resolve::Resolved;
 #[cfg(test)]
 pub use resolve::{resolve, Fit};
 #[cfg(test)]
-pub use stream::{carry_over, delay_before, refused_notes};
+pub use stream::{broken_frames, carry_over, delay_before, refused_notes};
 
 /// 音声スレッドの手もとに同時に置ける計画の数。コールバック 1 回のあいだに通る依頼がこれより多いと、
 /// あふれたぶんは制御側で待ち、いちばん新しいものだけが次に送られる。
