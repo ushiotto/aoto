@@ -521,9 +521,13 @@ fn a_slice_does_not_carry_its_neighbour_into_another_chain() {
         render(&studio, 6_000)
     };
     let loudest = |heard: &[f32]| heard.iter().fold(0.0_f32, |most, x| most.max(x.abs()));
-    // 2 枚めの頭は 3,000 フレームめ。1 枚めの消え際より後ろを見る。
+    // 2 枚めの頭は 3,000 フレームめ。同じ道なら、2 枚めが引き継ぐので、1 枚めは消さずに終わる。別の道でも
+    // 引き継ぐと、1 枚めの道の音が、そこでぶつりと切れる。だから、頭までに消えきっていること。
     let (same, apart) = (slices(0), slices(1));
     assert!(loudest(&same[3_600 * 2..]) > 0.1);
     assert!(loudest(&apart[..2_900 * 2]) > 0.1);
-    assert_eq!(loudest(&apart[3_600 * 2..]), 0.0);
+    let edge = 2_998 * 2..3_000 * 2;
+    assert!(loudest(&same[edge.clone()]) > 0.1);
+    assert!(loudest(&apart[edge]) < 0.05);
+    assert_eq!(loudest(&apart[3_000 * 2..]), 0.0);
 }
