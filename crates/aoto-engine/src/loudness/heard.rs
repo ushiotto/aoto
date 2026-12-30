@@ -279,7 +279,7 @@ mod tests {
             let found = hops(&mut Tally::new(RATE), 1, &played, &cuts);
             prop_assert_eq!(&found, &hops(&mut Tally::new(RATE), 1, &played, &[128]));
             let mut loud = Loud::default();
-            for hop in found.iter() { loud.add(hop); }
+            for hop in &found { loud.add(hop); }
             let mut meter = LoudnessMeter::new(RATE);
             meter.add(&played);
             let (own, told) = (loud.now(), meter.finish());
@@ -323,11 +323,11 @@ mod tests {
         assert_eq!(first.integrated, None, "0.4 秒はまだない");
         assert!(first.true_peak < before.true_peak);
         assert!(first.short_term.is_some(), "直近の 3 秒は続く");
-        for hop in next[1..].iter() {
+        for hop in &next[1..] {
             loud.add(hop);
         }
         let mut alone = Loud::default();
-        for hop in next.iter() {
+        for hop in &next {
             alone.add(hop);
         }
         assert_eq!(loud.now(), alone.now(), "前の再生は残らない");
@@ -374,11 +374,11 @@ mod tests {
         let (mut tally, mut loud) = (Tally::new(RATE), Loud::default());
         tally.add(run(1), &vec![0.1; 800 * 2 * (MOST + 3)]);
         assert_eq!(tally.hops().len(), MOST);
-        for hop in tally.hops().iter() {
+        for hop in tally.hops() {
             loud.add(hop);
         }
         tally.add(run(1), &vec![0.1; 1_600]);
-        for hop in tally.hops().iter() {
+        for hop in tally.hops() {
             loud.add(hop);
         }
         assert_eq!(loud.now().missed, 3);
@@ -392,7 +392,7 @@ mod tests {
             played[1_600 * 7 + 11] = bad;
             let found = hops(&mut Tally::new(RATE), 1, &played, &[512]);
             let mut loud = Loud::default();
-            for hop in found.iter() {
+            for hop in &found {
                 loud.add(hop);
             }
             let numbers: Vec<u64> = found.iter().map(|hop| hop.number).collect();
