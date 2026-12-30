@@ -311,6 +311,13 @@ fn audio_report(full: bool) -> AudioReport {
             aoto_ipc::Meters {
                 tracks: vec![aoto_ipc::TrackMeter { id: track, meter }],
                 master: meter,
+                loudness: Some(aoto_ipc::LiveLoudness {
+                    momentary_lufs: Some(0.0),
+                    short_term_lufs: Some(0.0),
+                    integrated_lufs: Some(0.0),
+                    true_peak_db: Some(0.0),
+                    missing_ms: 0,
+                }),
                 reductions: Vec::new(),
                 input: Some(meter),
                 preview: Some(PreviewMeter {
@@ -1198,6 +1205,7 @@ fn samples() -> Vec<String> {
             expected,
         },
         Request::SoundStop,
+        Request::MeterReset,
         Request::SoundPlaySet {
             change: PreviewChange {
                 level_db: Some(0),

@@ -82,6 +82,7 @@ use aoto_core::{
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::launch::Launches;
 use aoto_engine::live::LiveDeed;
+use aoto_engine::loudness::heard::{self, Loud};
 use aoto_engine::marks::PlayedMark;
 use aoto_engine::meters::{Follower, Level, Missing, Reading};
 use aoto_engine::monitor::Dial;
@@ -94,8 +95,8 @@ use aoto_engine::voices::VOICES_PER_TRACK;
 use aoto_ipc::{
     AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,
     AudioRefusalReason, AudioReport, AudioRetry, AudioSettings, AudioState, AudioStatus,
-    AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, InputChange, Meter,
-    Meters, MidiInputs, MonitorState, Monitoring, RateChoice, Reduction,
+    AudioStream, AudioWarning, BufferChoice, ChannelPair, DeviceChoice, Heard, InputChange,
+    LiveLoudness, Meter, Meters, MidiInputs, MonitorState, Monitoring, RateChoice, Reduction,
 };
 
 use aoto_recording::{Husk, Reel};
@@ -414,6 +415,21 @@ impl Course {
     }
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "見せる値。大きさは、f32 で足りる細かさ"
+)]
+fn loudness_of(heard: heard::Heard) -> LiveLoudness {
+    let short = |own: Option<f64>| own.map(|own| own as f32);
+    LiveLoudness {
+        momentary_lufs: short(heard.momentary),
+        short_term_lufs: short(heard.short_term),
+        integrated_lufs: short(heard.integrated),
+        true_peak_db: short(heard.true_peak),
+        missing_ms: u32::try_from(heard.missed.saturating_mul(100)).unwrap_or(u32::MAX),
+    }
+}
+
 /// 流れ 1 つの、制御側が持つもの。流れ 1 つにつき 1 組で、使い回さない。
 struct Wire {
     /// 計画を送る口。コールバックが持っていた受け口を引き取って解放したあとで、捨てる。
@@ -496,6 +512,8 @@ pub struct Controller {
     consents: Consents,
     /// 試し聞き。
     previews: Previews,
+    /// マスターの聞こえる大きさ。流れを開き直しても続ける。
+    loud: Loud,
     /// 最後に知らせた、聞いているかの状態。
     told_monitoring: Monitoring,
     /// 最後に送った計画の遅れ (フレーム)。
@@ -561,6 +579,7 @@ impl Controller {
             marks: None,
             consents: Consents::default(),
             previews: Previews::new(loaded.settings.preview),
+            loud: Loud::default(),
             told_monitoring: Monitoring::default(),
             ahead: 0,
             close_wait: CLOSE_WAIT,
@@ -908,10 +927,25 @@ impl Controller {
             Self::reduction_of(document, rate, reading),
             input.map(meter),
         );
+        self.take_loudness();
+        let heard = self
+            .live
+            .as_ref()
+            .and_then(|_| self.loud.of(document.generation()));
         Ok(Meters {
             preview: self.previews.meter(),
+            loudness: heard.map(loudness_of),
             ..meters
         })
+    }
+
+    /// 流れから届いている大きさを受け取る。読む人がいなくても、列があふれないよう、刻みのたびに呼ぶ。
+    fn take_loudness(&mut self) {
+        if let Some(live) = &mut self.live {
+            for hop in live.wire.returned.measured() {
+                self.loud.add(&hop);
+            }
+        }
     }
 
     /// 音声の依頼を実行する。
@@ -969,6 +1003,11 @@ impl Controller {
                 self.tend_input(document);
             }
             AudioAsk::Hush => self.hush(),
+            AudioAsk::MeterReset => {
+                // 頼まれる前に鳴った音は、数えない。
+                self.take_loudness();
+                self.loud.restart();
+            }
             AudioAsk::Pad {
                 track,
                 pad,
@@ -1171,6 +1210,7 @@ impl Controller {
     pub fn tick(&mut self, document: &Document) {
         let now = (self.clock)();
         self.settle();
+        self.take_loudness();
         self.tend_input(document);
         let (previews, booth) = self.previews();
         if previews.tick(booth, Duration::from_millis(now)) {
@@ -1590,6 +1630,8 @@ impl Controller {
     /// 答えたら、コールバックが持っていたものを引き取る ([`settle`](Self::settle))。答えなければ、`stopping` に残る
     /// (次の流れは、開けない)。
     fn close(&mut self) {
+        self.take_loudness();
+        self.loud.cut();
         let Some(Live { stream, wire, .. }) = self.live.take() else {
             return;
         };

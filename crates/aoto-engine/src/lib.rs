@@ -61,6 +61,7 @@ use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLan
 pub use lfo::swung;
 use lfo::{SongClock, TrackMods};
 use live::{Group, Keys, LiveDeed, LiveEvent, Player, Presses, Strike, Tap};
+use loudness::heard::{Hop, Start, Tally};
 use marks::{Marker, PlayedMark};
 use meters::{Board, Window};
 use metronome::{Beat, Metronome};
@@ -613,6 +614,8 @@ pub struct Engine {
     window: Window,
     /// メーターの時計。再生位置と違って、戻らない。
     meter_clock: meters::Clock,
+    /// 鳴らしながら測るマスターの大きさ。頼まれていなければ `None` (書き出しは、出来たファイルの音を測る)。
+    tally: Option<Box<Tally>>,
     /// 同じフレームのイベントを、いくつからまとめて受け取るか ([`scheduler`] の「まとまり」)。
     /// いつも [`voices::VOICES_PER_TRACK`]。テストだけが、まとめない経路 (`usize::MAX`) と比べるために変える。
     burst: usize,
@@ -674,6 +677,7 @@ impl Engine {
             wet: vec![[0.0; 2]; CHUNK_FRAMES],
             window: Window::CLEAR,
             meter_clock: meters::Clock::new(rate.hz()),
+            tally: None,
             burst: voices::VOICES_PER_TRACK,
             rests: true,
             work: Work::default(),
@@ -1886,6 +1890,13 @@ impl Engine {
         self.window
             .add(&self.meter_clock, 0, out.as_chunks::<2>().0);
         self.meter_clock.advance(frames);
+        if let Some(tally) = &mut self.tally {
+            let start = Start {
+                document: plan.generation(),
+                starts: plan.transport().starts,
+            };
+            tally.add(start, out);
+        }
 
         // メトロノームは、マスターを通ったあとの出力に、測ったあとで足す: マスターの音量にも、ミュートやソロにもよらず、
         // マスターのデバイスにも入らず (クリックでコンプレッサーが動かない)、メーターにも数えない (曲の音ではない)。だから、鳴らして
@@ -1900,6 +1911,19 @@ impl Engine {
         self.metronome.render(&beat, self.rate, out);
 
         self.frame = self.frame.saturating_add(frames);
+    }
+
+    /// これから書くマスターの大きさを、鳴らしながら測る ([`loudness::heard`])。確保するので、鳴らし始める前に呼ぶ。
+    #[must_use]
+    pub fn with_loudness(mut self) -> Self {
+        self.tally = Some(Box::new(Tally::new(self.rate.hz())));
+        self
+    }
+
+    /// 最後の `render` のあいだにそろった、100 ms ごとの大きさ (古い順)。頼んでいなければ、いつも空。
+    #[must_use]
+    pub fn loudness_hops(&self) -> &[Hop] {
+        self.tally.as_deref().map_or(&[], Tally::hops)
     }
 
     /// いまのメーターの値を `board` に書く。待たず、確保しない。書くのは 1 つのエンジンだけ ([`meters`])。
