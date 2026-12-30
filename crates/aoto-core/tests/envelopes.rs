@@ -81,8 +81,14 @@ fn refused(session: &mut Session, command: &Command) -> EnvelopeError {
 #[test]
 fn every_parameter_says_whether_it_moves_in_time() {
     let of = |param: ParamId| param.descriptor().automation;
+    // 音源の値で動くのは、鳴っているノートの音も変える 3 つだけ。
+    let sounding = ["fm_ratio", "fm_fine", "fm_index"];
     for param in ParamId::all() {
-        if matches!(param.device(), DeviceKind::Instrument) || param.name().starts_with("arp_") {
+        if sounding.contains(&param.name()) {
+            assert_eq!(of(param), Automation::Linear, "{param}");
+        } else if matches!(param.device(), DeviceKind::Instrument)
+            || param.name().starts_with("arp_")
+        {
             assert_eq!(of(param), Automation::Never, "{param}");
         }
     }
