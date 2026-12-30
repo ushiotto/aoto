@@ -1396,6 +1396,23 @@ impl FileAction {
                 seen: seen.clone(),
                 expected,
             },
+            Self::AssetsImport {
+                files,
+                track,
+                scene,
+                drums,
+                note,
+            } => Request::AssetsImport {
+                order: SeveralOrder {
+                    files: files.clone(),
+                    into: match (*track, *scene, *drums, *note) {
+                        (Some(track), Some(scene), ..) => Some(Spread::Slots { track, scene }),
+                        (.., Some(track), Some(note)) => Some(Spread::Pads { track, note }),
+                        _ => None,
+                    },
+                },
+                expected,
+            },
             Self::SoundSlice {
                 path,
                 scene,
@@ -1668,23 +1685,6 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
                     _ => MidiWhat::Song,
                 },
             },
-        },
-        Action::AssetsImport {
-            files,
-            track,
-            scene,
-            drums,
-            note,
-        } => Request::AssetsImport {
-            order: SeveralOrder {
-                files: files.clone(),
-                into: match (*track, *scene, *drums, *note) {
-                    (Some(track), Some(scene), ..) => Some(Spread::Slots { track, scene }),
-                    (.., Some(track), Some(note)) => Some(Spread::Pads { track, note }),
-                    _ => None,
-                },
-            },
-            expected,
         },
         Action::MidiImport {
             path,
@@ -3395,6 +3395,89 @@ mod tests {
             help.contains("トラックの音源はサンプラーに替わり"),
             "{help}"
         );
+    }
+
+    /// `assets-import` は、いくつものファイルを 1 つの編集で入れ、FILE の順に、どこへ入ったかを答える。行き先は 1 つしか書けない。
+    #[test]
+    fn several_files_are_imported_in_one_step() {
+        let dir = temp("import-several");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let project = dir.join("song.aoto");
+        let sound = |name: &str, level: f32| {
+            let file = std::fs::File::create(dir.join(name)).expect("create");
+            let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
+            writer.write(&[level; 100]).expect("write");
+            writer.finish().expect("finish");
+            dir.join(name).to_string_lossy().into_owned()
+        };
+        let (kick, hat) = (sound("Kick.wav", 0.5), sound("Hat.wav", 0.25));
+        let run = |args: &[&str]| {
+            let line = Cli {
+                project: project.clone(),
+                live: false,
+                expected_revision: None,
+                expected_document: None,
+                gesture: None,
+                action: parse(args),
+            };
+            let output = run(&line).map_err(|error| error.to_string())?;
+            serde_json::from_str::<serde_json::Value>(&output).map_err(|error| error.to_string())
+        };
+        run(&["audio-track-add", "Loops"]).expect("track");
+        run(&["track-add", "Drums"]).expect("track");
+        run(&["scene-add", "A"]).expect("scene");
+        let before = run(&["scene-add", "B"]).expect("scene");
+
+        let placed = run(&["assets-import", &kick, &hat, "--track", "1", "--scene", "1"]);
+        let placed = placed.expect("two clips");
+        for (at, name) in ["Kick.wav", "Hat.wav"].iter().enumerate() {
+            assert_eq!(placed["assets"][at]["source"]["name"], *name);
+            let landed = &placed["imported_together"][at];
+            assert_eq!(landed["asset"], placed["assets"][at]["id"]);
+            assert_eq!(landed["scene"], placed["scenes"][at]["id"]);
+            let clip = &placed["tracks"][0]["clips"][at];
+            assert_eq!(clip["audio"]["asset"], landed["asset"]);
+        }
+        assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
+
+        let hit = run(&["assets-import", "--drums", "2", "--note", "36", &kick, &hat]);
+        let hit = hit.expect("two pads");
+        let pads = &hit["tracks"][1]["pads"];
+        assert_eq!(
+            (&pads[0]["note"], &pads[1]["note"]),
+            (&36.into(), &37.into())
+        );
+        assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
+
+        let refused = run(&["assets-import", &kick, "missing.wav"]).expect_err("no such file");
+        assert!(
+            refused.contains("1 of 2") && refused.contains("missing.wav"),
+            "{refused}"
+        );
+
+        for wrong in [
+            &["assets-import"][..],
+            &["assets-import", "a.wav", "--track", "1"],
+            &["assets-import", "a.wav", "--scene", "1"],
+            &["assets-import", "a.wav", "--drums", "1"],
+            &["assets-import", "a.wav", "--note", "36"],
+            &[
+                "assets-import",
+                "a.wav",
+                "--drums",
+                "1",
+                "--note",
+                "36",
+                "--track",
+                "1",
+                "--scene",
+                "1",
+            ],
+        ] {
+            let line = ["aoto"].iter().chain(wrong);
+            assert!(Cli::try_parse_from(line).is_err(), "{wrong:?}");
+        }
     }
 
     /// `sound-slice` は、アプリが動いていなくても、打音の頭を見つけて切る。Undo 1 回で戻る。

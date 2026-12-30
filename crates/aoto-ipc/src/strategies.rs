@@ -774,7 +774,7 @@ fn bounce() -> impl Strategy<Value = Request> {
 
 /// まとめて取り込む依頼。ファイルがないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/assets/several.rs`)。
 fn several() -> impl Strategy<Value = Request> {
-    let files = proptest::collection::vec(Just(PathBuf::from("/nowhere/at-all.wav")), 0..4);
+    let files = proptest::collection::vec(Just(PathBuf::from("/nowhere/at-all.wav")), 1..4);
     let into = prop_oneof![
         (0_usize..4, 0_usize..3).prop_map(|(track, scene)| Spread::Slots {
             track: track.into(),

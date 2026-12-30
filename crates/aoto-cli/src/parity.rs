@@ -3550,6 +3550,15 @@ fn table() -> Vec<(Request, bool)> {
         (import_into(HAT, sampler(1)), true),
         ok(Command::Undo),
         (import_into(HAT, sampler(99)), false),
+        // まとめて。Undo 1 回で、どれも元に戻る。
+        (together(&[HAT, HAT], None), true),
+        ok(Command::Undo),
+        (together(&[HAT], Some(down(loops))), true),
+        ok(Command::Undo),
+        (together(&[HAT, HAT], Some(up(36))), true),
+        ok(Command::Undo),
+        (together(&[HAT, TUNE], None), false),
+        (together(&[HAT, HAT], Some(up(127))), false),
         ok(Command::TrackSetMonitor {
             track: loops,
             monitor: aoto_core::Monitor::Auto,
@@ -4899,6 +4908,30 @@ fn import_into(name: &str, into: ImportTarget) -> Request {
         into: Some(into),
         seen: None,
         expected: Expected::NOTHING,
+    }
+}
+
+fn together(names: &[&str], into: Option<Spread>) -> Request {
+    Request::AssetsImport {
+        order: SeveralOrder {
+            files: names.iter().map(PathBuf::from).collect(),
+            into,
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
+const fn down(track: TrackRef) -> Spread {
+    Spread::Slots {
+        track,
+        scene: aoto_core::Ref::Position(1),
+    }
+}
+
+const fn up(note: u8) -> Spread {
+    Spread::Pads {
+        track: aoto_core::Ref::Position(1),
+        note,
     }
 }
 
