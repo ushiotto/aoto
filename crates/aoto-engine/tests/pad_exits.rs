@@ -7,6 +7,7 @@
 mod sampler_support;
 
 use aoto_core::{BandSwitch, Command, DeviceKind, Host, HostRef, ParamId, ParamValue};
+use aoto_engine::live::{LiveDeed, LiveEvent};
 use aoto_engine::Engine;
 use aoto_pcm::Pcm;
 use proptest::prelude::*;
@@ -390,4 +391,102 @@ fn a_hit_whose_chain_goes_sounds_on_with_the_rest() {
         assert!(loud > 0.05, "{turn:?}: {loud}");
         assert!(apart < 1e-4, "{turn:?}: {apart}");
     }
+}
+
+/// `turn` を `at` フレームめに行ったときの、`watched` の動かすチェーンの、いちばん大きな、隣のフレームとの差。
+fn step_of(turn: Turn, watched: Turn, at: usize) -> f32 {
+    let lanes = [
+        None,
+        Some(DeviceKind::Gain),
+        Some(DeviceKind::Saturator),
+        Some(DeviceKind::Drive),
+    ];
+    let notes = [(36, 0.0, 0.2, 100), (37, 0.25, 0.2, 100)];
+    let mut studio = kit(&notes, &lanes);
+    // ほかのチェーンの音に隠れないように、動かすチェーンだけを聞く。
+    let (Turn::Exit(_, Some(heard)) | Turn::Mute(heard, _)) = watched else {
+        panic!("a turn of a chain");
+    };
+    let others = (0..lanes.len()).filter(|lane| *lane != heard);
+    studio.run(&others.map(|lane| mute(lane, true)).collect::<Vec<_>>());
+    let mut engine = Engine::new(SR);
+    let mut heard = vec![0.0_f32; BEAT * 2];
+    let (before, after) = heard.split_at_mut(at * 2);
+    engine.render(&studio.plan(), before);
+    take(&mut studio, turn);
+    engine.render(&studio.plan(), after);
+    steepest(&heard)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// はじめの 1 枚が名指しすると、ほかのパッドの音が、そのチェーンから消える。同じチェーンのミュートか、ふだんの音より、
+    /// 大きくプチッと言わない。
+    /// 名指しするのは、鳴っていないパッド: 鳴っているのは、消えていくほかのパッドだけ。
+    #[test]
+    fn naming_a_chain_is_never_louder_than_muting_it(
+        pad in 2..PADS,
+        lane in 1usize..4,
+        at in 0usize..BEAT,
+    ) {
+        let exit = Turn::Exit(pad, Some(lane));
+        let named = step_of(exit, exit, at);
+        let muted = step_of(Turn::Mute(lane, true), exit, at);
+        // 名指しは道の入口で、ミュートは出口で消える。歪みの手前で消えると、消え際が、歪みのぶん急になる。それでも、同じチェーンが
+        // ふだん出している音より急には動かない。
+        let playing = step_of(Turn::Before(false), exit, at);
+        let most = muted.max(playing) * 1.05;
+        prop_assert!(named <= most, "{named} against {muted} and {playing}");
+    }
+}
+
+/// 名指しが効くかは、位置だけで決まる: ラックとの間のエフェクトをバイパスしても、道は変わらない。
+#[test]
+fn a_bypass_between_the_drums_and_the_rack_does_not_wake_the_exits() {
+    let lanes = [None, Some(DeviceKind::Drive)];
+    let studio = |named: bool, bypassed: bool| {
+        let mut studio = kit(&[(37, 0.0, 0.2, 100)], &lanes);
+        if named {
+            studio.run(&[exit(1, Some(0)), exit(2, Some(1))]);
+        }
+        studio.run(&[insert(2, DeviceKind::Gain, None)]);
+        studio.run(&[Command::DeviceSetBypass {
+            track: TRACK,
+            device: 2.into(),
+            bypassed,
+        }]);
+        render(&studio, BEAT)
+    };
+    for bypassed in [false, true] {
+        assert_eq!(studio(true, bypassed), studio(false, bypassed));
+    }
+    let mut awake = kit(&[(37, 0.0, 0.2, 100)], &lanes);
+    awake.run(&[exit(1, Some(0)), exit(2, Some(1))]);
+    assert_ne!(render(&awake, BEAT), studio(true, true));
+}
+
+/// パッドを聞く (`pad-play`) ときも、名指ししたチェーンだけを通る。
+#[test]
+fn a_pad_that_is_played_by_hand_takes_its_exit() {
+    let lanes = [None, Some(DeviceKind::Drive), Some(DeviceKind::Gain)];
+    let played = |setup: &[Command]| {
+        let mut studio = kit(&[], &lanes);
+        studio.run(setup);
+        let track = &studio.session.project().tracks[0];
+        let deed = LiveDeed::Pad {
+            track: track.id,
+            pad: track.pads[1].id,
+            velocity: 100,
+        };
+        let mut out = vec![0.0_f32; BEAT];
+        let events = [LiveEvent { offset: 7, deed }];
+        Engine::new(SR).render_live(&studio.plan(), &events, &mut out);
+        out
+    };
+    let named = played(&[exit(1, Some(1))]);
+    let alone = played(&[mute(0, true), mute(2, true)]);
+    assert!(named.iter().any(|x| *x != 0.0));
+    let apart = named.iter().zip(&alone).map(|(a, b)| (a - b).abs());
+    assert!(apart.fold(0.0, f32::max) < 1e-6);
 }

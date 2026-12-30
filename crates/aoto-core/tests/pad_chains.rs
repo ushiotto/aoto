@@ -165,6 +165,14 @@ fn a_chain_that_is_not_there_is_refused_and_nothing_changes() {
     assert!(error.to_string().contains("rack-group"), "{error}");
 }
 
+/// ラックの、最初のデバイスの位置 (1 始まり)。
+fn rack_front() -> usize {
+    let session = Session::demo();
+    let mut devices = session.project().tracks[TRACK - 1].devices.iter();
+    let source = devices.position(|own| own.kind() == aoto_core::DeviceKind::Instrument);
+    source.expect("a source") + 2
+}
+
 /// 答えが言うこと: 戻ったパッドの数と、(チェーンの番号, そこだけに出るパッドの数)。
 fn told(session: &Session) -> (usize, Vec<(usize, usize)>) {
     let aftermath = session.aftermath();
@@ -202,6 +210,18 @@ fn the_answer_says_which_chains_hear_other_pads_now() {
     };
     assert_eq!(step(gone), (1, vec![]));
     assert_eq!(step(name(3, Some(2))), (0, vec![(2, 1)]));
+    // ラックには 1 つ要る: 2 本めに挿してから、1 本めを消す。
+    let first = rack_front();
+    let into = Command::DeviceInsert {
+        track,
+        position: first + 1,
+        kind: aoto_core::DeviceKind::Gain,
+        chain: Some(aoto_core::ChainPlace::Within {
+            rack: 1.into(),
+            chain: 2.into(),
+        }),
+    };
+    assert_eq!(step(into), (0, vec![]));
     // 1 本めが消えて、名指しされていたチェーンが 1 本めになる。
     let gone = Command::RackChainRemove {
         track,
@@ -257,7 +277,7 @@ fn a_batch_tells_only_what_is_different_at_its_end() {
     let mut session = kit();
     edit(&mut session, name(1, Some(2)));
     session
-        .batch(&[name(1, None), name(2, Some(2))], None)
+        .transact(&[name(1, None), name(2, Some(2))], None, None)
         .expect("a batch");
     assert_eq!(told(&session), (0, vec![]));
 }
