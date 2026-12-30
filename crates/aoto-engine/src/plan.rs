@@ -1103,6 +1103,8 @@ fn racks(
 
 #[cfg(test)]
 mod again;
+#[cfg(test)]
+mod loops;
 
 #[cfg(test)]
 impl RenderPlan {
@@ -1463,7 +1465,10 @@ impl Kept {
         } else {
             let sound = clip.audio().zip(self.sample.as_ref());
             let patch = sound.and_then(|(audio, sample)| {
-                Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))
+                let mut patch =
+                    Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))?;
+                patch.prepare(lender);
+                Some(patch)
             });
             Arc::new(ClipPlan::indexed(clip, named, frame_ticks, (patch, ear)))
         };
@@ -1746,7 +1751,8 @@ impl Planner {
                 (Ear::of(&notes, &source), source, notes, own)
             })
             .map(
-                |(ear, source, notes, (track, heard, (edges, arrived), (delays, layout)))| {
+                |(ear, mut source, notes, (track, heard, (edges, arrived), (delays, layout)))| {
+                    source.prepare(&mut self.lender);
                     let own = (Host::Track(track.id), track.lines.as_slice());
                     let song = self.lanes.along_the_song(own, bpm, self.rate);
                     let lanes = TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
