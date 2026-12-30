@@ -8,6 +8,13 @@
   white-space: nowrap;
 }
 
+/* 絵の高さ (src/logic/laneDrawing.ts の PLOT)。低い窓のピアノロールでは低くする (src/styles/wave.css)。 */
+.lane-plot,
+.lane-edges,
+.song-line-coming {
+  height: 80px;
+}
+
 .lane-plot {
   flex: 1;
   min-width: 0;

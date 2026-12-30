@@ -71,12 +71,14 @@ export function bench(start: readonly string[]) {
       list = changed;
     },
   });
-  const foundBy = (words: string) => index.filter((name) => name.includes(words));
-  const outcomeOf = ({ words = "", after }: Search): Outcome => {
+  /** `channels` で絞ると、名前に「1」のあるものだけ。 */
+  const foundBy = (words: string, channels?: number) =>
+    index.filter((name) => name.includes(words) && (channels === undefined || name.includes("1")));
+  const outcomeOf = ({ words = "", channels, after }: Search): Outcome => {
     if (state.fails !== null) return { ok: false, refusal: { kind: state.fails, message: "no" } };
     const [from = 0, of = version] = (after ?? "").split("-").filter(Boolean).map(Number);
     if (of !== version) return { ok: false, refusal: { kind: "stale", message: "changed" } };
-    const found = foundBy(words);
+    const found = foundBy(words, channels);
     const end = from + LIMIT;
     const more = end < found.length ? { next: `${String(end)}-${String(version)}` } : {};
     const page = { sounds: found.slice(from, end).map((name) => entry(name)), matched: found.length, ...more };

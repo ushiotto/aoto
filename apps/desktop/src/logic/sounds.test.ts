@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { UNFILTERED } from "./soundFilter";
 import type { SoundEntry, SoundFolder, SoundIndex, SoundReport } from "../types";
 import type { SoundList } from "./soundPages";
 import {
@@ -40,8 +41,13 @@ const entry = (change: Partial<SoundEntry> = {}): SoundEntry => ({
 test("the requests say what was asked, and no document", () => {
   expect(addFolder(DRUMS)).toEqual({ op: "sound_folder_add", path: DRUMS });
   expect(removeFolder(DRUMS)).toEqual({ op: "sound_folder_remove", path: DRUMS });
-  expect(searchRequest("")).toEqual({ op: "sound_search", limit: 500 });
-  expect(searchRequest("kick ", "500-ab")).toEqual({ op: "sound_search", words: "kick ", limit: 500, after: "500-ab" });
+  expect(searchRequest("", UNFILTERED)).toEqual({ op: "sound_search", limit: 500 });
+  expect(searchRequest("kick ", UNFILTERED, "500-ab")).toEqual({
+    op: "sound_search",
+    words: "kick ",
+    limit: 500,
+    after: "500-ab",
+  });
 });
 
 test("numbers are grouped by three digits", () => {
@@ -104,6 +110,7 @@ test("one line says how the search stands, and an empty result whether the words
   const list = (change: Partial<SoundList>): SoundList => ({
     report: report(),
     words: "",
+    filter: UNFILTERED,
     sounds: [],
     matched: 0,
     state: "settled",
@@ -111,6 +118,7 @@ test("one line says how the search stands, and an empty result whether the words
   });
   expect(foundText(list({ matched: 1200 }), false)).toBe("1,200 個");
   expect(foundText(list({ words: "kick" }), false)).toBe("その言葉を含む音はありません");
+  expect(foundText(list({ words: "kick", filter: { ...UNFILTERED, rate: "r96" } }), false)).toContain("絞っています");
   expect(foundText(list({ words: " " }), false)).toBe("調べたフォルダに、音はありません");
   expect(foundText(list({}), true), "調べているうちは、無いと言わない").toBe("0 個");
   expect(foundText(list({ state: "asking", report: null }), false)).toBe("読んでいます…");

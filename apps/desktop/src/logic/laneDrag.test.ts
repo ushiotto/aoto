@@ -51,6 +51,13 @@ test("a point can only be taken near it, up and down as well", () => {
   expect(drop(far)).toBeNull();
 });
 
+test("in a lower lane the line is as easy to meet: the reach is in pixels of the screen", () => {
+  const low = { ...BOX, height: PLOT.height / 2 };
+  const line = low.y + yOf(lane.scale.heightOf(1000)) / 2;
+  const met = (away: number) => under(empty, { x: BOX.x + 100, y: line + away }, low, false).value === 1000;
+  expect([-8, -6, 6, 8].map((away) => met(away))).toEqual([false, true, true, false]);
+});
+
 test("a press beside the points adds one, at the height of the pointer", () => {
   const drag = press(3.05, 3000);
   expect(drag).toMatchObject({ picked: null, first: 3, last: 3 });

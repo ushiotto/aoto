@@ -52,6 +52,9 @@ export interface LaneDrag extends PointSpan {
 /** 点を掴める近さ (px)。 */
 const REACH = 7;
 
+/** 絵の高さ ({@link PLOT}) の中の縦の長さは、画面で何 px か。低い窓では、欄が低い (src/styles/lane.css)。 */
+const inPixels = (height: number, box: Box) => (height * box.height) / PLOT.height;
+
 /** 欄の中の位置。`y` は、絵の高さ ({@link PLOT}) の中で。 */
 const inside = (at: At, box: Box): At => ({
   x: at.x - box.x,
@@ -65,7 +68,8 @@ const heightAt = (y: number) => 1 - (y - PLOT.pad) / (PLOT.height - 2 * PLOT.pad
 function hit({ points, length, scale, sight }: Lane, at: At, box: Box): number | null {
   let best: { index: number; away: number } | null = null;
   for (const [index, point] of points.slice(0, shownCount(points, length)).entries()) {
-    const [dx, dy] = [shareAt(sight, point.beat) * box.width - at.x, yOf(scale.heightOf(point.value)) - at.y];
+    const dx = shareAt(sight, point.beat) * box.width - at.x;
+    const dy = inPixels(yOf(scale.heightOf(point.value)) - at.y, box);
     const away = Math.hypot(dx, dy);
     if (Math.abs(dx) <= REACH && Math.abs(dy) <= REACH && away < (best?.away ?? Infinity)) best = { index, away };
   }
@@ -77,7 +81,7 @@ export function under(lane: Lane, pointer: At, box: Box, fine: boolean): { beat:
   const at = inside(pointer, box);
   const beat = snapped(beatAt(at.x, box, lane), lane.length, fine, lane.step);
   const line = lineAt(lane.points, beat, lane.scale, lane.length)?.value ?? lane.stored;
-  const near = Math.abs(yOf(lane.scale.heightOf(line)) - at.y) <= REACH;
+  const near = Math.abs(inPixels(yOf(lane.scale.heightOf(line)) - at.y, box)) <= REACH;
   return { beat, value: near ? line : lane.scale.valueAt(heightAt(at.y), fine) };
 }
 

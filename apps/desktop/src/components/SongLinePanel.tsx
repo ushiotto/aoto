@@ -1,5 +1,4 @@
 import { useSongLine, type LineDesk } from "../hooks/useSongLine";
-import { PLOT } from "../logic/laneDrawing";
 import { keyArea } from "../logic/keyFocus";
 import { SongLineHead } from "./SongLineHead";
 import { SongLinePlot } from "./SongLinePlot";
@@ -26,7 +25,7 @@ export function SongLinePanel(props: LineDesk) {
       {lane === "unread" ? (
         <div className="song-line-body">
           <SongLineHead {...props} shown={shown} />
-          <div className="song-line-coming" style={{ height: PLOT.height }}>
+          <div className="song-line-coming">
             {unread !== null && (
               <output className="dim fit" title={unread}>
                 {`線の点を読めません。読み直しています: ${unread}`}

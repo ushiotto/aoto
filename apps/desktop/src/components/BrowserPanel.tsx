@@ -7,7 +7,7 @@ import { FoundPads } from "./FoundPads";
 import { FoundSound } from "./FoundSound";
 import { SoundFolders } from "./SoundFolders";
 import { SoundResults } from "./SoundResults";
-import { SearchInput } from "./TextFields";
+import { SoundSearch } from "./SoundSearch";
 
 interface Props {
   session: Pick<
@@ -31,9 +31,7 @@ export function BrowserPanel({ session, view, meters, grip, close }: Props) {
       <BrowserHead view={view} session={session} close={close} />
       <div className="presets">
         <SoundFolders sounds={sounds} scan={scan} cancel={cancelJob} add={add} />
-        <div className="found-search" {...found.list.field}>
-          <SearchInput focused label="音を名前とフォルダで探す" value={sounds.list.words} onChange={sounds.search} />
-        </div>
+        <SoundSearch sounds={sounds} field={found.list.field} />
         <SoundResults sounds={sounds} scanning={scan !== null} found={found.list} grip={grip} />
         <FoundPads view={view} found={found} session={session} />
         {choice !== null && <FoundSound choice={choice} found={found} meters={meters} />}

@@ -1,10 +1,11 @@
 // 音を探す欄を撮る状態。台本は visual/scripts/dialogs.ts (crates/aoto-harness/tests/gui_dialogs/sounds.rs)。
 import type { Shot } from "./shots";
+import type { Press } from "./stage";
 
 const OPEN = ["音を探す"];
 const at = (
   script: NonNullable<Shot["dialogs"]>["script"],
-  presses: string[] = OPEN,
+  presses: Press[] = OPEN,
   types?: string,
   sound?: NonNullable<Shot["dialogs"]>["sound"],
 ): Pick<Shot, "script" | "dialogs"> => ({
@@ -72,6 +73,12 @@ export const SOUND_SHOTS: Shot[] = [
   },
   { name: "sounds-found", shows: "言葉で絞った一覧", ...at("sounds", OPEN, "kick") },
   { name: "sounds-nothing", shows: "その言葉を含む音がない", ...at("sounds_nothing", OPEN, "zzz") },
+  {
+    name: "sounds-narrowed",
+    shows: "長さで絞った一覧: 絞っている項目は色が替わり、やめるボタンが並ぶ",
+    ...at("sounds_narrowed", [...OPEN, { list: "長さで絞る", option: "1 秒まで" }]),
+    seen: { ".sound-filters button": 1, ".sound-row": 3 },
+  },
   { name: "sounds-empty", shows: "調べたフォルダに、音が 1 つもない", ...at("sounds_empty") },
   {
     name: "sounds-missing",
