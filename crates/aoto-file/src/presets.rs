@@ -519,8 +519,8 @@ fn encode_device(device: &PresetDevice) -> Value {
     let kind = device.settings.kind();
     let params = kind.params().iter().filter_map(|param| {
         let value = device.settings.get(*param)?;
-        // FM とウェーブテーブルの値は、既定なら書かない: 使わないプリセットは、それを知らない aoto でも読める。
-        let later = ["fm_", "wt_"]
+        // シンセの値は、既定なら書かない: 使わないプリセットは、それを知らない aoto でも読める。
+        let later = ["fm_", "wt_", "an_"]
             .iter()
             .any(|own| param.name().starts_with(own));
         if later && value == param.descriptor().default {

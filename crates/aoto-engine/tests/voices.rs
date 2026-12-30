@@ -900,7 +900,7 @@ fn a_stolen_voice_fades_out_without_a_click() {
         (Instrument::Kick, 0.2),
         (Instrument::Fm, 0.05),
         (Instrument::Wavetable, 0.05),
-        (Instrument::Analog, 0.05),
+        (Instrument::Analog, 0.04),
     ] {
         let mut loudest = 0.0f64;
         // 横取りが起きる位置を少しずつ変える (止められる発音の、波形のどこで起きても)。

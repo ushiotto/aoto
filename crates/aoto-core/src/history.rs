@@ -189,13 +189,13 @@ pub(crate) enum Change {
     DeviceAdded {
         track: Host<usize>,
         device: usize,
-        value: Device,
+        value: Box<Device>,
     },
     /// チェーンからデバイスを抜く。`device` は、抜く前の位置。
     DeviceRemoved {
         track: Host<usize>,
         device: usize,
-        value: Device,
+        value: Box<Device>,
     },
     /// チェーンの中でデバイスを `from` から `to` へ動かす (どちらも、そのデバイスの位置)。
     DeviceMoved {
@@ -2632,8 +2632,6 @@ impl Change {
             | Self::Launch { .. }
             | Self::ClipLaunch { .. }
             | Self::ClipLength { .. }
-            | Self::DeviceAdded { .. }
-            | Self::DeviceRemoved { .. }
             | Self::DeviceMoved { .. }
             | Self::TrackMoved { .. }
             | Self::SceneMoved { .. }
@@ -2654,6 +2652,7 @@ impl Change {
             | Self::NoteRemoved { .. }
             | Self::Note { .. } => 0,
             Self::TrackAdded { value, .. } | Self::TrackRemoved { value, .. } => track_bytes(value),
+            Self::DeviceAdded { .. } | Self::DeviceRemoved { .. } => size_of::<Device>(),
             Self::TrackName { before, after, .. } | Self::SceneName { before, after, .. } => {
                 before.len() + after.len()
             }

@@ -191,7 +191,7 @@ impl WaveTable {
 pub enum AnalogWave {
     /// ノコギリ波
     #[default]
-    Saw,
+    Sawtooth,
     /// 矩形波。幅は `an_width`
     Pulse,
     /// 三角波。`an_width` で、頂点が前後へ寄る
@@ -201,13 +201,13 @@ pub enum AnalogWave {
 }
 
 impl AnalogWave {
-    pub const ALL: [Self; 4] = [Self::Saw, Self::Pulse, Self::Triangle, Self::Sine];
+    pub const ALL: [Self; 4] = [Self::Sawtooth, Self::Pulse, Self::Triangle, Self::Sine];
 
     /// JSON と CLI での名前。
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Saw => "saw",
+            Self::Sawtooth => "sawtooth",
             Self::Pulse => "pulse",
             Self::Triangle => "triangle",
             Self::Sine => "sine",
@@ -223,25 +223,25 @@ impl AnalogWave {
 pub enum AnalogFilter {
     /// 高い音を削る (12 dB/oct)
     #[default]
-    Lowpass,
+    Lp12,
     /// カットオフのまわりだけを残す
-    Bandpass,
+    Bp12,
     /// 低い音を削る (12 dB/oct)
-    Highpass,
+    Hp12,
     /// 高い音を削る (24 dB/oct)。`an_drive_db` で歪み、レゾナンスを上げきると、自分で鳴り出す
     Ladder,
 }
 
 impl AnalogFilter {
-    pub const ALL: [Self; 4] = [Self::Lowpass, Self::Bandpass, Self::Highpass, Self::Ladder];
+    pub const ALL: [Self; 4] = [Self::Lp12, Self::Bp12, Self::Hp12, Self::Ladder];
 
     /// JSON と CLI での名前。
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Lowpass => "lowpass",
-            Self::Bandpass => "bandpass",
-            Self::Highpass => "highpass",
+            Self::Lp12 => "lp12",
+            Self::Bp12 => "bp12",
+            Self::Hp12 => "hp12",
             Self::Ladder => "ladder",
         }
     }
@@ -1938,7 +1938,7 @@ impl Project {
                 .map(|((device, own), out)| Change::DeviceRemoved {
                     track: chain.place,
                     device: device - out,
-                    value: *own,
+                    value: Box::new(*own),
                 }),
         );
         changes.extend(chain.rerack(after));
@@ -2450,7 +2450,7 @@ impl Project {
                 let added = Change::DeviceAdded {
                     track: chain.place,
                     device: *position,
-                    value: Device::new(id, *kind),
+                    value: Box::new(Device::new(id, *kind)),
                 };
                 let changes = self.rerack(&chain, after);
                 Ok([added].into_iter().chain(changes).collect())

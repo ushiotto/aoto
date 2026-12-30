@@ -12,7 +12,29 @@ const WAVETABLE: &str = concat!(
     r#","wt_attack_ms":0.0,"wt_decay_ms":500.0,"wt_sustain":0.0"#
 );
 
-/// 保存した文 `saved` から、FM とウェーブテーブルの既定の設定を外したもの: 版 38 の形。既定と違う値は、外さずに残る。
+/// 版 43 で、どの音源にも書き込まれるアナログの既定の設定 (`migrations/v42_to_v43.rs`)。
+const ANALOG: &str = concat!(
+    r#","an_wave1":"sawtooth""#,
+    r#","an_wave2":"sawtooth""#,
+    r#","an_level2":1.0"#,
+    r#","an_semi2":0.0"#,
+    r#","an_fine2":7.0"#,
+    r#","an_width":0.5"#,
+    r#","an_sub":0.0"#,
+    r#","an_noise":0.0"#,
+    r#","an_filter":"lp12""#,
+    r#","an_cutoff_hz":2000.0"#,
+    r#","an_resonance":0.0"#,
+    r#","an_drive_db":0.0"#,
+    r#","an_track":0.0"#,
+    r#","an_amount":0.0"#,
+    r#","an_attack_ms":0.0"#,
+    r#","an_decay_ms":500.0"#,
+    r#","an_sustain":0.0"#,
+);
+
+/// 保存した文 `saved` から、シンセ (FM、ウェーブテーブル、アナログ) の既定の設定を外したもの: 版 38 の形。既定と違う値は、外さずに残る。
 pub fn without_synths(saved: &str) -> String {
+    let saved = saved.replace(ANALOG, "");
     saved.replace(WAVETABLE, "").replace(FM, "")
 }

@@ -29,6 +29,7 @@ export const SURVEYS: readonly Survey[] = [
   ...samplerSurveys(SCRIPTS.map_stopped),
   synthSurvey("fm", SCRIPTS.map_fm),
   synthSurvey("wavetable", SCRIPTS.map_wavetable),
+  synthSurvey("analog", SCRIPTS.map_analog),
   ...clipSurveys(SCRIPTS.map_stopped),
   ...recordingSurveys(SCRIPTS.map_stopped),
   ...routingSurveys(SCRIPTS.map_routing),

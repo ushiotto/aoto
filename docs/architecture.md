@@ -1150,6 +1150,32 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 - **画面の絵は、エンジンの表から作る** (`bindings/WAVE_SHAPES.ts`)。
 - **あとで。** 音声ファイルからの読み込み (#397)、ユニゾン。
 
+### アナログ
+
+`instrument` を `analog` にすると、減算方式で鳴る: 2 つの波・サブ・雑音 → フィルター → 音量 (`crates/aoto-engine/src/voices/analog.rs`)。
+
+| 設定 | すること |
+| --- | --- |
+| `an_wave1`、`an_wave2` | 波 (`sawtooth`、`pulse`、`triangle`、`sine`) |
+| `an_level2`、`an_semi2`、`an_fine2` | 2 つめの大きさ、高さ (半音)、細かいずれ (セント) |
+| `an_width` | `pulse` の幅、`triangle` の頂点の位置 |
+| `an_sub`、`an_noise` | 1 オクターブ下の矩形波、雑音 |
+| `an_filter` | `lp12`・`bp12`・`hp12` (12 dB/oct)、`ladder` (24 dB/oct。帰還の手前で歪む) |
+| `an_cutoff_hz`、`an_resonance`、`an_drive_db`、`an_track` | カットオフ、レゾナンス、`ladder` に入れる前のゲイン、カットオフがノートの高さについていく割合 |
+| `an_amount`、`an_attack_ms`、`an_decay_ms`、`an_sustain` | カットオフの包絡 (半音) |
+| `smp_attack_ms` 〜 `smp_release_ms`、`smp_gain_db` | 音量の包絡と大きさ。FM と同じ |
+
+- **フィルターは、発音を 8 つずつ横に並べて通す** (`synth/group.rs`)。帰還のあるフィルターは自分の前の答えを待つので、1 つずつでは
+  `ladder` が 5 倍ほど重い。どの発音と並んでも、組の中で終わっても横取りされても、1 ビットも変わらない。
+- **動くのは `an_width`・`an_cutoff_hz`・`an_resonance`。** 決まりは FM と同じ (`voices/moving.rs`)。カットオフは、ノートの頭から数えて
+  16 フレームごとに求め直し、あいだは直線でつなぐ。
+- **途中から鳴らすと、フィルターは、何も入っていない状態から始まる。** 波と包絡の位置は式で求まるが、フィルターは前の音を覚えているので求まらない。
+  頭から鳴らした音とは、はじめだけ違う (チェーンのフィルターと同じ): 300 Hz から開くフィルターのレゾナンス 0.7 で、
+  -80 dB まで近づくのに長くて 11 ms。レゾナンスが高いほど、カットオフが低いほど長い。レゾナンスを上げきって自分で鳴っている `ladder` は、揺れの位置が合わないまま。
+- **大きさは止めない。** `ladder` の中は歪むが、そのうしろの `smp_gain_db` とチェーンで、いくらでも大きくなる。
+- **あとで。** ユニゾン、グライド、ピッチベンドの幅。
+
+
 ### サンプラー
 
 音源のデバイスの種類の 1 つ (`instrument` が `sampler`)。アセット 1 つを、ノートの高さに合わせた速さで読む。

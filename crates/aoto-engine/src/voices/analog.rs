@@ -238,7 +238,7 @@ fn each<'a>(
 
 const fn waveform(wave: AnalogWave) -> Waveform {
     match wave {
-        AnalogWave::Saw => Waveform::Saw,
+        AnalogWave::Sawtooth => Waveform::Saw,
         AnalogWave::Pulse => Waveform::Square,
         AnalogWave::Triangle => Waveform::Triangle,
         AnalogWave::Sine => Waveform::Sine,
@@ -256,17 +256,17 @@ impl Patch {
         };
         Some(Self {
             loudness: Loudness::of(sampler, rate),
-            first: waveform(analog.an_wave_1),
-            second: waveform(analog.an_wave_2),
-            level: analog.an_level_2.into(),
-            ratio: detune(f64::from(analog.an_semi_2) * 100.0 + f64::from(analog.an_fine_2)),
+            first: waveform(analog.an_wave1),
+            second: waveform(analog.an_wave2),
+            level: analog.an_level2.into(),
+            ratio: detune(f64::from(analog.an_semi2) * 100.0 + f64::from(analog.an_fine2)),
             width: analog.an_width.into(),
             sub: analog.an_sub.into(),
             noise: analog.an_noise.into(),
             shape: match analog.an_filter {
-                AnalogFilter::Lowpass => Shape::Lowpass,
-                AnalogFilter::Bandpass => Shape::Bandpass,
-                AnalogFilter::Highpass => Shape::Highpass,
+                AnalogFilter::Lp12 => Shape::Lowpass,
+                AnalogFilter::Bp12 => Shape::Bandpass,
+                AnalogFilter::Hp12 => Shape::Highpass,
                 AnalogFilter::Ladder => Shape::Ladder,
             },
             drive: gain_of(analog.an_drive_db),

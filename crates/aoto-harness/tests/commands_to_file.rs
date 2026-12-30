@@ -77,7 +77,7 @@ fn before_devices(value: &mut Value) {
                 let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
                 let is_added = |key: &str| {
                     key == "sample"
-                        || ["smp_", "fm_", "wt_"]
+                        || ["smp_", "fm_", "wt_", "an_"]
                             .iter()
                             .any(|own| key.starts_with(own))
                 };

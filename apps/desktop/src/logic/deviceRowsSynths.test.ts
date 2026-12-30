@@ -36,3 +36,14 @@ test("the wavetable synth shows its own values, those of its sweep on the row of
   const row = rowsOf({ kind: "instrument", instrument: "wavetable" }).find(({ key }) => key === "wt_position");
   expect(row?.numbers.map(({ caption }) => caption)).toEqual(["Position", "sweep", "attack", "decay", "sustain"]);
 });
+
+test("the analog synth shows its own values, those of the sweep on the row of the cutoff", () => {
+  expect(choicesFor("analog")).toEqual(["instrument", "an_wave1", "an_wave2", "an_filter"]);
+  const own = dialsOf("analog").filter((id) => id.startsWith("an_"));
+  expect(own).toHaveLength(14);
+  expect(dialsOf("analog").filter((id) => !id.startsWith("an_"))).toEqual(
+    dialsOf("fm").filter((id) => id.startsWith("smp_")),
+  );
+  const row = rowsOf({ kind: "instrument", instrument: "analog" }).find(({ key }) => key === "an_cutoff_hz");
+  expect(row?.numbers.map(({ caption }) => caption)).toEqual(["Cutoff", "sweep", "attack", "decay", "sustain"]);
+});

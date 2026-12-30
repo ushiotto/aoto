@@ -112,6 +112,12 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Bass", device: "1 Source" },
   },
   {
+    name: "chain-analog",
+    shows: "アナログの音源のつまみ: 2 つの波、サブと雑音、フィルターとその包絡、音量の包絡",
+    script: "chain_analog",
+    chain: { track: "Bass", device: "1 Source" },
+  },
+  {
     name: "chain-compressor",
     shows:
       "別のトラックを鍵にして下げているコンプレッサーと、天井に当たっているリミッター。どちらにも、下げている量が出る",

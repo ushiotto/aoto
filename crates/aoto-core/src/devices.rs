@@ -351,8 +351,8 @@ macro_rules! settings {
     (@blank Detector) => { Detector::Peak };
     (@blank FmShape) => { FmShape::Smooth };
     (@blank WaveTable) => { WaveTable::Shapes };
-    (@blank AnalogWave) => { AnalogWave::Saw };
-    (@blank AnalogFilter) => { AnalogFilter::Lowpass };
+    (@blank AnalogWave) => { AnalogWave::Sawtooth };
+    (@blank AnalogFilter) => { AnalogFilter::Lp12 };
     (@blank SampleMode) => { SampleMode::Gated };
     (@blank ScaleRoot) => { ScaleRoot::C };
     (@blank ScaleType) => { ScaleType::Chromatic };
@@ -407,11 +407,11 @@ settings! {
 settings! {
     /// アナログシンセの設定値。音源がアナログでないあいだも、覚えている。
     AnalogSettings;
-    AnWave1 an_wave_1: AnalogWave AnalogWave,
-    AnWave2 an_wave_2: AnalogWave AnalogWave,
-    AnLevel2 an_level_2: f32 Number,
-    AnSemi2 an_semi_2: f32 Number,
-    AnFine2 an_fine_2: f32 Number,
+    AnWave1 an_wave1: AnalogWave AnalogWave,
+    AnWave2 an_wave2: AnalogWave AnalogWave,
+    AnLevel2 an_level2: f32 Number,
+    AnSemi2 an_semi2: f32 Number,
+    AnFine2 an_fine2: f32 Number,
     AnWidth an_width: f32 Number,
     AnSub an_sub: f32 Number,
     AnNoise an_noise: f32 Number,

@@ -122,11 +122,11 @@ fn before_devices(mut value: Value) -> Value {
                 if let Some(Value::Array(devices)) = fields.remove("devices") {
                     let kinds: Vec<&Value> = devices.iter().map(|device| &device["kind"]).collect();
                     assert_eq!(kinds, ["instrument", "drive", "crush", "filter", "gain"]);
-                    // サンプラーの設定は版 13 から、FM の設定は版 39 から、ウェーブテーブルの設定は版 42 から。上げると、既定の設定が入る。
+                    // サンプラーの設定は版 13 から、FM の設定は版 39 から、ウェーブテーブルの設定は版 42 から、アナログの設定は版 43 から。上げると、既定の設定が入る。
                     let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
                     let is_added = |key: &str| {
                         key == "sample"
-                            || ["smp_", "fm_", "wt_"]
+                            || ["smp_", "fm_", "wt_", "an_"]
                                 .iter()
                                 .any(|own| key.starts_with(own))
                     };

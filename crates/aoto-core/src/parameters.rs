@@ -109,9 +109,9 @@ pub enum ParamId {
     WtDecayMs,
     /// ウェーブテーブルの、鍵を押さえているあいだの位置の包絡 (`wt_amount` に対する割合)
     WtSustain,
-    /// アナログシンセの、1 つめの波 (saw、pulse、triangle、sine)
+    /// アナログシンセの、1 つめの波 (sawtooth、pulse、triangle、sine)
     AnWave1,
-    /// アナログシンセの、2 つめの波 (saw、pulse、triangle、sine)
+    /// アナログシンセの、2 つめの波 (sawtooth、pulse、triangle、sine)
     AnWave2,
     /// アナログシンセの、2 つめの波の大きさ。0 なら鳴らさない
     AnLevel2,
@@ -125,7 +125,7 @@ pub enum ParamId {
     AnSub,
     /// アナログシンセの、雑音の大きさ
     AnNoise,
-    /// アナログシンセのフィルターの形 (lowpass、bandpass、highpass、ladder)
+    /// アナログシンセのフィルターの形 (lp12、bp12、hp12、ladder)
     AnFilter,
     /// アナログシンセのフィルターのカットオフ (Hz)
     AnCutoffHz,
@@ -921,15 +921,15 @@ const WAVE_TABLES: &[ParamValue] = &[
     ParamValue::WaveTable(WaveTable::Static),
 ];
 const ANALOG_WAVES: &[ParamValue] = &[
-    ParamValue::AnalogWave(AnalogWave::Saw),
+    ParamValue::AnalogWave(AnalogWave::Sawtooth),
     ParamValue::AnalogWave(AnalogWave::Pulse),
     ParamValue::AnalogWave(AnalogWave::Triangle),
     ParamValue::AnalogWave(AnalogWave::Sine),
 ];
 const ANALOG_FILTERS: &[ParamValue] = &[
-    ParamValue::AnalogFilter(AnalogFilter::Lowpass),
-    ParamValue::AnalogFilter(AnalogFilter::Bandpass),
-    ParamValue::AnalogFilter(AnalogFilter::Highpass),
+    ParamValue::AnalogFilter(AnalogFilter::Lp12),
+    ParamValue::AnalogFilter(AnalogFilter::Bp12),
+    ParamValue::AnalogFilter(AnalogFilter::Hp12),
     ParamValue::AnalogFilter(AnalogFilter::Ladder),
 ];
 const DISTORTIONS: &[ParamValue] = &[
@@ -1369,11 +1369,11 @@ impl ParamId {
             Self::WtAttackMs => "wt_attack_ms",
             Self::WtDecayMs => "wt_decay_ms",
             Self::WtSustain => "wt_sustain",
-            Self::AnWave1 => "an_wave_1",
-            Self::AnWave2 => "an_wave_2",
-            Self::AnLevel2 => "an_level_2",
-            Self::AnSemi2 => "an_semi_2",
-            Self::AnFine2 => "an_fine_2",
+            Self::AnWave1 => "an_wave1",
+            Self::AnWave2 => "an_wave2",
+            Self::AnLevel2 => "an_level2",
+            Self::AnSemi2 => "an_semi2",
+            Self::AnFine2 => "an_fine2",
             Self::AnWidth => "an_width",
             Self::AnSub => "an_sub",
             Self::AnNoise => "an_noise",
@@ -1723,12 +1723,12 @@ impl ParamId {
             Self::AnWave1 => sampler_choice(
                 "Wave 1",
                 ANALOG_WAVES,
-                ParamValue::AnalogWave(AnalogWave::Saw),
+                ParamValue::AnalogWave(AnalogWave::Sawtooth),
             ),
             Self::AnWave2 => sampler_choice(
                 "Wave 2",
                 ANALOG_WAVES,
-                ParamValue::AnalogWave(AnalogWave::Saw),
+                ParamValue::AnalogWave(AnalogWave::Sawtooth),
             ),
             Self::AnLevel2 => sampler("Level 2", Unit::None, number(0.0, 1.0), 1.0),
             Self::AnSemi2 => {
@@ -1754,7 +1754,7 @@ impl ParamId {
             Self::AnFilter => sampler_choice(
                 "Filter",
                 ANALOG_FILTERS,
-                ParamValue::AnalogFilter(AnalogFilter::Lowpass),
+                ParamValue::AnalogFilter(AnalogFilter::Lp12),
             ),
             Self::AnCutoffHz => moving(
                 "Cutoff",

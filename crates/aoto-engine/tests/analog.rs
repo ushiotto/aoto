@@ -87,11 +87,7 @@ fn every_setting_reaches_the_sound() {
         heard.push(one(ParamId::AnWave1, wave.into()));
         heard.push(one(ParamId::AnWave2, wave.into()));
     }
-    for filter in [
-        AnalogFilter::Lowpass,
-        AnalogFilter::Bandpass,
-        AnalogFilter::Highpass,
-    ] {
+    for filter in [AnalogFilter::Lp12, AnalogFilter::Bp12, AnalogFilter::Hp12] {
         heard.push(one(ParamId::AnFilter, filter.into()));
     }
     for (param, value) in [
@@ -133,7 +129,7 @@ fn the_filter_does_what_its_names_say() {
     let shape = |own: AnalogFilter| (ParamId::AnFilter, ParamValue::from(own));
     assert!(bright(&[at(8_000.0)]) > 3.0 * bright(&[at(500.0)]));
     assert!(bright(&[at(500.0)]) > 1.5 * bright(&[at(500.0), shape(AnalogFilter::Ladder)]));
-    assert!(bright(&[at(500.0), shape(AnalogFilter::Highpass)]) > 3.0 * bright(&[at(500.0)]));
+    assert!(bright(&[at(500.0), shape(AnalogFilter::Hp12)]) > 3.0 * bright(&[at(500.0)]));
     let open = [
         (ParamId::AnAmount, 48.0.into()),
         (ParamId::AnSustain, 1.0.into()),

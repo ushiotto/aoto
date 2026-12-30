@@ -5,12 +5,12 @@ use std::cell::Cell;
 use std::io::{BufReader, Read};
 
 use aoto_core::{
-    ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, Command, CommandError, DelayMode,
-    DelaySync, Detector, DeviceId, DeviceKind, DeviceSettings, Distortion, EnvelopePoint,
-    EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
-    LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamHome, ParamId, ParamValue,
-    PointShape, RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling,
-    Session, SongPosition, Strip, WaveTable, MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK,
+    AnalogFilter, AnalogWave, ArpStyle, BandSwitch, ChainPlace, ClipParam, ClipRef, Command,
+    CommandError, DelayMode, DelaySync, Detector, DeviceId, DeviceKind, DeviceSettings, Distortion,
+    EnvelopePoint, EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument,
+    InvalidProject, LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamHome, ParamId,
+    ParamValue, PointShape, RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType,
+    Scaling, Session, SongPosition, Strip, WaveTable, MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK,
     MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS,
     MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
@@ -165,6 +165,28 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
                     Command::tune(1, ParamId::WtAmount, 0.8),
                     Command::tune(1, ParamId::WtDecayMs, 300.0),
                     Command::tune(1, ParamId::WtSustain, 0.2),
+                    Command::tune(1, ParamId::SmpReleaseMs, 80.0),
+                ],
+            )?,
+        ),
+        (
+            "solo_analog",
+            solo(
+                Instrument::Analog,
+                36,
+                &[
+                    Command::tune(1, ParamId::AnWave2, AnalogWave::Pulse),
+                    Command::tune(1, ParamId::AnWidth, 0.3),
+                    Command::tune(1, ParamId::AnSemi2, -12.0),
+                    Command::tune(1, ParamId::AnSub, 0.4),
+                    Command::tune(1, ParamId::AnNoise, 0.1),
+                    Command::tune(1, ParamId::AnFilter, AnalogFilter::Ladder),
+                    Command::tune(1, ParamId::AnCutoffHz, 200.0),
+                    Command::tune(1, ParamId::AnResonance, 0.6),
+                    Command::tune(1, ParamId::AnDriveDb, 12.0),
+                    Command::tune(1, ParamId::AnAmount, 48.0),
+                    Command::tune(1, ParamId::AnDecayMs, 300.0),
+                    Command::tune(1, ParamId::AnSustain, 0.2),
                     Command::tune(1, ParamId::SmpReleaseMs, 80.0),
                 ],
             )?,
