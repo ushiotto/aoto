@@ -26,7 +26,7 @@ test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
 | binary_id(aoto-engine::monitor)
 | binary_id(aoto-recording::realtime) | binary_id(aoto-harness::realtime_guard) | binary_id(aoto-audiofile::wav)
 | binary_id(aoto-app::gather_memory) | binary_id(aoto-app::export_memory) | binary_id(aoto-pcm::memory) | binary_id(aoto-file::sounds_size)
-| binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::memory_responses)
+| binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::memory_responses) | binary_id(aoto-file::opening_memory)
 '''
 
 # それ以外の全部。最適化つきで動かす (scripts/check.sh fast と、CI の 2 組めから)。
@@ -40,7 +40,7 @@ test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
 | binary_id(aoto-engine::monitor)
 | binary_id(aoto-recording::realtime) | binary_id(aoto-harness::realtime_guard) | binary_id(aoto-audiofile::wav)
 | binary_id(aoto-app::gather_memory) | binary_id(aoto-app::export_memory) | binary_id(aoto-pcm::memory) | binary_id(aoto-file::sounds_size)
-| binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::memory_responses)
+| binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::memory_responses) | binary_id(aoto-file::opening_memory)
 )
 '''
 
