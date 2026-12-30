@@ -4,7 +4,7 @@ use crate::document::Document;
 use crate::jobs::{Jobs, Line, Worker};
 use crate::lane::Lane;
 use crate::recording::{Recordings, Scribe};
-use crate::recovery::Recovery;
+use crate::recovery::{Journalist, Recovery};
 use crate::samples::{Library, SampleLoader};
 use crate::sound_side::Publish;
 use crate::sounds::{Scanner, Scans};
@@ -55,7 +55,7 @@ impl App {
         match recovery {
             Ok(recovery) => {
                 let mut app = Self::with_sound(session, sound);
-                app.recovery = Recovery::open(recovery, Box::new(Disk));
+                app.recovery = Recovery::open(recovery, Arc::new(Disk));
                 app.recovery_area = Some(recovery.to_owned());
                 app
             }
@@ -108,7 +108,7 @@ impl App {
         publish: impl FnMut(&Document) + Send + 'static,
     ) -> Self {
         let mut app = Self::new(session, publish);
-        app.recovery = Recovery::open(recovery, Box::new(files.clone()));
+        app.recovery = Recovery::open(recovery, Arc::new(files.clone()));
         app.recovery_area = Some(recovery.to_owned());
         app.with_files(files)
     }
@@ -149,6 +149,16 @@ impl App {
         app.hold_assets();
         app.sound.publish(&app.document);
         app
+    }
+
+    /// 復旧用の記録の頭 (文書のまるごと) を書くことを `journalist` に任せる ([`Journalist`])。[`App::execute_apart`] で受けた編集は、
+    /// 錠の外で書き終えるまで答えない。任せる先のないアプリは、編集の中で書く。記録を使わないアプリでは、何もしない。
+    #[must_use]
+    pub fn with_journalist(mut self, journalist: impl Journalist + 'static) -> Self {
+        if let Ok(recovery) = &mut self.recovery {
+            recovery.hand_to(Box::new(journalist));
+        }
+        self
     }
 
     /// 長い仕事の準備を `worker` に任せる ([`Worker`])。任せる先のないアプリは、依頼の中で続けて行う。

@@ -4,11 +4,13 @@ use crate::jobs::Commit;
 use crate::midi_files::MidiWant;
 use crate::order::Asked;
 use crate::presets::{Act, Spot};
+use crate::recovery::Gate;
 use crate::sounds::{Look, Seek};
 use crate::writing::Touching;
-use crate::{sounds, App, AssetWork, AudioAsk, Begun, Error, MidiAsk, Order};
+use crate::{sounds, App, AssetWork, AudioAsk, Begun, Error, MidiAsk, Order, Withheld};
 use aoto_core::TakeEnd;
 use aoto_ipc::{AudioRefusal, AudioReport, Expected, Heard, JobState, Request, RequestClass, View};
+use std::sync::Arc;
 
 /// 依頼 1 つを、することへ渡したあとの答え方。
 pub(crate) enum Reply {
@@ -86,8 +88,47 @@ impl App {
     /// 渡すのは、依頼 (`&Request`) か、準備の終わった仕事 ([`Finished`])。仕事になる依頼は、進める先
     /// ([`App::with_worker`]) があれば、始めたところで答える ([`View::started`]。まだ何も変わっておらず、通し番号も
     /// 進まない)。[`Finished`] を渡すと確定し、そのときに、依頼が通ったのと同じことが起きる。
+    ///
+    /// 答えは、すぐに言ってよい: 通った編集は、もう記録にある。そのために、記録の頭 (文書のまるごと) が要れば、この中で書く。
+    /// 錠の中で長く待ちたくなければ [`App::execute_apart`]。
     pub fn execute<'r>(&mut self, order: impl Into<Order<'r>>) -> Result<View, Error> {
+        self.asked(true);
+        let done = self.carry(order.into().0);
+        self.answered(false);
+        done
+    }
+
+    /// [`App::execute`] と同じ。ただし、記録の頭は錠の外で書き ([`App::with_journalist`])、書き終えるまで言えない答えは、
+    /// 言えるまで取り出せない ([`Withheld::wait`])。アプリ本体が使う。
+    pub fn execute_apart<'r>(
+        &mut self,
+        order: impl Into<Order<'r>>,
+    ) -> Withheld<Result<View, Error>> {
         let asked = order.into().0;
+        // ほかの依頼がした編集の結果を言う依頼は、その編集と同じだけ待つ。
+        let tells = matches!(
+            asked,
+            Asked::Request(
+                Request::JobStatus { .. } | Request::JobCancel { .. } | Request::TakeStatus { .. }
+            )
+        );
+        self.asked(false);
+        let done = self.carry(asked);
+        Withheld::new(done, self.answered(tells))
+    }
+
+    fn asked(&mut self, at_once: bool) {
+        if let Ok(recovery) = &mut self.recovery {
+            recovery.asked(at_once);
+        }
+    }
+
+    fn answered(&mut self, tells: bool) -> Option<Arc<Gate>> {
+        let recovery = self.recovery.as_mut().ok();
+        recovery.and_then(|recovery| recovery.done(tells))
+    }
+
+    fn carry(&mut self, asked: Asked<'_>) -> Result<View, Error> {
         let named = match &asked {
             Asked::Request(Request::TakeStatus { take }) => Some(take.clone()),
             _ => None,

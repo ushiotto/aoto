@@ -18,7 +18,7 @@ use aoto_core::{
 use serde::{Serialize, Serializer};
 
 use crate::summary::LineAt;
-use crate::{AudioReport, DocumentId, ProjectSummary, View};
+use crate::{AudioReport, DocumentId, ProjectSummary, Protection, View};
 
 /// クリップが最後に変わった revision。同じ文書の同じクリップで、番号が同じなら、中身も同じ。
 ///
@@ -270,6 +270,11 @@ impl Numbered {
     #[must_use]
     pub fn changed_at(&self, id: ClipId) -> Revision {
         self.changes.of(id)
+    }
+
+    /// 守りの状態も、番号を付けたあとに決まることがある (記録を書き終えるまで待った答え)。
+    pub fn protection_mut(&mut self) -> &mut Protection {
+        &mut self.view.protection
     }
 
     /// 音声の状態だけは、番号を付けたあとに新しくなることがある (設定ファイルに書いたあと)。

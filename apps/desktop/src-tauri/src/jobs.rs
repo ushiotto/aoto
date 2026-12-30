@@ -187,7 +187,8 @@ impl AppState {
     /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。
     pub fn load_through(&self, load: Load) -> Result<Numbered, aoto_app::Error> {
         let loaded = load.run();
-        self.app().run(loaded)
+        let view = self.app().run(loaded);
+        view.wait()
     }
 
     /// 仕事を、このあと [`keep_working`] が進めるようにする。
@@ -293,7 +294,8 @@ impl AppState {
             let at = started.iter().position(|started| started.job == id);
             (result, at.map(|at| started.remove(at)).or(own))
         };
-        told(id, result, started)
+        // 仕事が編集を通していれば、それが落ちても戻ると決まってから知らせる。
+        told(id, result.wait(), started)
     }
 
     /// 進んでいる仕事と録音が片づく (書きかけを消し終える、テイクを閉じる) のを待つ。待つのは `limit` まで。片づいたら `true`。
