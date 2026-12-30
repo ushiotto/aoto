@@ -48,6 +48,7 @@ const ECHOING: &str = "all_strips_echoing";
 const KEYED: &str = "all_strips_keyed";
 const KEYED_TWICE: &str = "all_strips_keyed_twice";
 const KEYED_MOVING: &str = "all_strips_keyed_moving";
+const REVERB_MOVING: &str = "all_tracks_reverb_moving";
 const ARPEGGIATED: &str = "all_tracks_arpeggiated";
 const ARPEGGIATED_FULL: &str = "all_notes_arpeggiated";
 const ARPEGGIATED_WIDE: &str = "all_pitches_arpeggiated";
@@ -193,6 +194,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             KEYED,
             KEYED_TWICE,
             KEYED_MOVING,
+            REVERB_MOVING,
             ARPEGGIATED,
             ARPEGGIATED_FULL,
             ARPEGGIATED_WIDE,
@@ -259,6 +261,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         ECHOING => Some(projects::all_strips_echoing()?),
         KEYED => Some(projects::all_strips_keyed(1)?),
         KEYED_TWICE | KEYED_MOVING => Some(projects::all_strips_keyed(2)?),
+        REVERB_MOVING => Some(projects::all_tracks_reverberating()?),
         ARPEGGIATED => Some(projects::all_tracks_arpeggiated()?),
         ARPEGGIATED_FULL => Some(projects::all_notes_arpeggiated()?),
         ARPEGGIATED_WIDE => Some(projects::all_pitches_arpeggiated()?),
@@ -325,8 +328,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (
             BUSY | DEVICES | RACKED | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING
             | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
-            | KEYED_MOVING | MASTERED | MASTER_MOVING | ECHOING | CLIPS | CLIPS_HIGH
-            | CLIPS_RESTARTING,
+            | KEYED_MOVING | REVERB_MOVING | MASTERED | MASTER_MOVING | ECHOING | CLIPS
+            | CLIPS_HIGH | CLIPS_RESTARTING,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -360,7 +363,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             (CROSSING, Mode::Full) => Expect::SoundWithinDeadline,
             _ => Expect::Sound,
         },
-        moving: matches!(name, MOVING | KEYED_MOVING),
+        moving: matches!(name, MOVING | KEYED_MOVING | REVERB_MOVING),
         ringing: (name == RINGING).then_some(4_096),
         song: name == SONG,
     }
@@ -813,6 +816,7 @@ pub fn measure(name: &str, session: &Session, plan: Plan) -> Result<CaseReport, 
         .moving
         .then(|| match name {
             KEYED_MOVING => projects::compressors_moved(session),
+            REVERB_MOVING => projects::reverbs_moved(session),
             _ => projects::equalizers_moved(session),
         })
         .transpose()?;
@@ -1147,6 +1151,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_strips_keyed` は、上限の数のトラックすべてに、1 つ前のトラックを鍵にするコンプレッサー (二乗平均、鍵のフィルター 2 つ) を挿したもの、\n  \
          `all_strips_keyed_twice` は、それを 2 つずつ (鍵の上限いっぱい)、`all_strips_keyed_moving` は、さらに、\n  \
          ブロックごとに計画を取り替え、しきい値を動かし続けるもの、\n  \
+         `all_tracks_reverb_moving` は、`all_tracks_busy` のすべてのトラックにリバーブを挿し、ブロックごとに計画を取り替えて\n  \
+         残響時間を動かし続けるもの (いつも値が向かう途中)、\n  \
          `all_tracks_mastered` は、`all_tracks_busy` のマスターに、リバーブ、コンプレッサー、リミッターを挿したもの、\n  \
          `all_tracks_mastered_along_the_song` は、その音量とデバイスの 7 つの値を、曲の時間の線 8 本で動かし続けるもの、\n  \
          `all_voices_sampled` は、上限の数のトラックすべてで、上限の数の発音がステレオのサンプルを元の高さで読み続けるもの、\n  \

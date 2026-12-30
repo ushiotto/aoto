@@ -164,12 +164,18 @@ fn fitted(track: &Track, ppq: u16, channel: Option<u8>, meter: TimeSignature) ->
             fit.late += 1;
             continue;
         }
-        let (whole, room) = (beats(note.length_ticks, ppq), length - start);
-        fit.cut += usize::from(whole > room);
+        // はみ出すかは、終わりどうしで比べる。クリップの長さは 2 のべきで割った数なので、拍でも tick でも丸められない。
+        // 残り (`length - start`) は丸められるので、小節線ちょうどで終わるノートを、はみ出すと言うことがある。
+        let cut = beats(note.start_tick.saturating_add(note.length_ticks), ppq) > length;
+        fit.cut += usize::from(cut);
         notes.push(NewNote {
             pitch: note.key,
             start,
-            length: whole.min(room),
+            length: if cut {
+                length - start
+            } else {
+                beats(note.length_ticks, ppq)
+            },
             velocity: note.velocity,
         });
     }
@@ -357,6 +363,37 @@ mod tests {
             .iter()
             .all(|note| note.start + note.length <= clip.beats));
         assert_eq!(listing(&file, meter(4, 4)).tracks[0].fit, fit);
+    }
+
+    /// 毎晩のランダムなテストが見つけた値 (#450)。拍の引き算は丸められるので、最後の小節線ちょうどで終わるノートが、はみ出して見えた。
+    #[test]
+    fn a_note_that_ends_on_the_last_bar_line_is_not_cut() {
+        for (ppq, start, length) in [
+            (25, 3_745, 655),
+            (7, 2_971, 1_425),
+            (17, 3_522, 1_034),
+            (95, 3_124, 676),
+            (291, 3_618, 1_038),
+        ] {
+            let end = start + length;
+            let fitted = |length| {
+                let track = track_of(&[(0, 60, start, length)], end);
+                fitted(&track, ppq, None, meter(4, 4))
+            };
+            let whole = fitted(length);
+            assert_eq!(beats(end, ppq).to_bits(), whole.beats.to_bits());
+            assert_eq!(whole.fit.cut, 0, "{ppq}");
+            assert_eq!(
+                whole.notes[0].length.to_bits(),
+                beats(length, ppq).to_bits()
+            );
+            // 1 tick でも出れば、切る。
+            let longer = fitted(length + 1);
+            assert_eq!(
+                (longer.beats.to_bits(), longer.fit.cut),
+                (whole.beats.to_bits(), 1)
+            );
+        }
     }
 
     #[test]
