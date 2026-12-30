@@ -418,3 +418,100 @@ fn a_loud_sound_rings_as_loudly_as_it_is() {
         assert!((a * 8.0 - b).abs() < 1e-5);
     }
 }
+
+/// 長さが 2 の累乗の、スペクトルの大きさ (2 乗)。
+fn spectrum(samples: &[f64]) -> Vec<f64> {
+    let n = samples.len();
+    let bits = n.trailing_zeros();
+    let mut all = vec![[0.0f64; 2]; n];
+    for (index, x) in samples.iter().enumerate() {
+        let window = 0.5 - 0.5 * (std::f64::consts::TAU * index as f64 / n as f64).cos();
+        all[index.reverse_bits() >> (usize::BITS - bits)] = [x * window, 0.0];
+    }
+    let mut half = 1;
+    while half < n {
+        let turns: Vec<Frame> = (0..half)
+            .map(|k| -std::f64::consts::PI * k as f64 / half as f64)
+            .map(|angle| [angle.cos(), angle.sin()])
+            .collect();
+        for block in all.chunks_exact_mut(2 * half) {
+            let (low, high) = block.split_at_mut(half);
+            for ((a, b), [cos, sin]) in low.iter_mut().zip(high).zip(&turns) {
+                let [x, y] = [b[0] * cos - b[1] * sin, b[0] * sin + b[1] * cos];
+                (*a, *b) = ([a[0] + x, a[1] + y], [a[0] - x, a[1] - y]);
+            }
+        }
+        half *= 2;
+    }
+    let half = all.iter().take(n / 2);
+    half.map(|[a, b]| a * a + b * b).collect()
+}
+
+/// 耳が 1 つにまとめて聞く幅 (臨界帯域、およそ 100 Hz か、周波数の 1/6) ごとに、いちばん強い細い山 (0.7 Hz) が持つ割合。返すのは、周波数と割合。
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "正の、小さな番号"
+)]
+fn loudest_peaks(powers: &[f64], hz_per_bin: f64) -> Vec<(f64, f64)> {
+    let mut found = Vec::new();
+    let mut low = 100.0;
+    while low < 8_000.0 {
+        let high = low + f64::max(100.0, low / 6.0);
+        let [from, to] = [low, high].map(|hz| (hz / hz_per_bin) as usize);
+        let band = &powers[from..to];
+        let near = ((0.7 / hz_per_bin).ceil() as usize).max(3);
+        let peaks = band.windows(near).map(|x| x.iter().sum::<f64>());
+        let (at, most) = peaks.enumerate().fold(
+            (0, 0.0),
+            |best, (at, x)| if x > best.1 { (at, x) } else { best },
+        );
+        found.push((
+            low + (at + near / 2) as f64 * hz_per_bin,
+            most / band.iter().sum::<f64>(),
+        ));
+        low = high;
+    }
+    found
+}
+
+/// 長い窓 (5.5 秒) で見て、響きのうしろのほうに、細く残る音程がない: 帯域ごとに、いちばん強い 1 つの共鳴の持つ割合が、
+/// 1 秒めからと 5 秒めからで変わらない (どの共鳴も、同じ速さで消える)。
+///
+/// 割合の上限は、Size を 0 から 1 まで 41 とおり、入れる側を 3 とおり測って決めた: まん中は 0.21 で、同じ密さのでたらめな共鳴と同じ。
+/// いちばん大きいのは、共鳴がいちばんまばらな (1 Hz に 0.3 本) Size 0.025 の 0.45 (でたらめなら、400 組のうちの最大が 0.39)。
+#[test]
+fn no_resonance_outlasts_the_others_in_the_late_tail() {
+    let decay = 20.0;
+    for (rate, size, input) in [
+        (44_100, 0.0, [1.0, 0.0]),
+        (48_000, 0.0, [0.0, 1.0]),
+        (48_000, 0.025, [0.0, 1.0]),
+        (96_000, 0.0, [1.0, 0.0]),
+        (192_000, 0.0, [1.0, 0.0]),
+    ] {
+        let plan = reverb(&[
+            (ParamId::ReverbSize, size),
+            (ParamId::ReverbDecayS, decay),
+            (ParamId::ReverbDamping, 0.05),
+        ]);
+        let second = rate as usize;
+        let frames = (1usize << 18) * (second / 44_100).next_power_of_two();
+        let out = left(&heard_at(rate, plan, &[input], 5 * second + frames));
+        let [early, late] = [1, 5].map(|start| {
+            let part = out[start * second..].iter().take(frames).zip(0u32..);
+            // 減り方を打ち消す。
+            let back = 3.0 / f64::from(decay) / f64::from(rate);
+            let flat: Vec<f64> = part
+                .map(|(x, n)| x * 10f64.powf(back * f64::from(n)))
+                .collect();
+            loudest_peaks(&spectrum(&flat), f64::from(rate) / frames as f64)
+        });
+        for ((hz, early), (_, late)) in early.iter().zip(&late) {
+            let own = format!("{rate} Hz size {size}: {hz:.0} Hz {early:.3} -> {late:.3}");
+            assert!(early.max(*late) < 0.5, "{own}");
+            // 正しければ 9 % まで。1 本だけ消えない線があると 15 % から。(2 kHz より上は、共鳴の幅と窓の違いで、正しくてもばらつく。)
+            assert!(*hz > 2_000.0 || (late / early).ln().abs() < 0.12, "{own}");
+        }
+    }
+}
