@@ -660,9 +660,11 @@ pub enum Automation {
 
 impl Automation {
     /// 表のほかの列から決まる。どの値を動かせるかを書くのは、ここだけ。
-    const fn of(range: &Range, smoothing: Smoothing) -> Self {
+    const fn of(device: DeviceKind, range: &Range, smoothing: Smoothing) -> Self {
         match (range, smoothing) {
             (_, Smoothing::NextNote) => Self::Never,
+            // 音源の種類は、鳴っている音を替えない。
+            (Range::Choice { .. }, _) if matches!(device, DeviceKind::Instrument) => Self::Never,
             (Range::Choice { .. } | Range::Number { integer: true, .. }, _)
             | (_, Smoothing::Fade { .. }) => Self::Hold,
             (Range::Number { .. }, Smoothing::Ramp { .. } | Smoothing::Step) => Self::Linear,
@@ -1790,7 +1792,7 @@ impl ParamId {
             default,
             scaling,
             smoothing,
-            automation: Automation::of(&range, smoothing),
+            automation: Automation::of(device, &range, smoothing),
         }
     }
 

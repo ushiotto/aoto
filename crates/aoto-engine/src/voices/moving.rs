@@ -236,3 +236,96 @@ impl Moves<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Automation, Command, DeviceKind, Instrument, ParamId, Session};
+    use aoto_pcm::Samples;
+
+    use super::*;
+
+    const RATE: SampleRate = SampleRate::clamped(48_000);
+
+    fn session() -> Session {
+        let mut own = Session::default();
+        for command in [
+            Command::TrackAdd { name: "a".into() },
+            Command::tune(1, ParamId::Instrument, Instrument::Fm),
+        ] {
+            own.dispatch(&command).expect("fm");
+        }
+        own
+    }
+
+    fn dials(own: &Session) -> Dials {
+        let track = &own.project().tracks[0];
+        let source = Source::of(own.project(), track, &Samples::default(), RATE);
+        let (lanes, mods) = (TrackLanes::default(), TrackMods::of(track, RATE));
+        Dials::of(track, &source, (&lanes, &mods), RATE)
+    }
+
+    fn index(moving: &mut Moving, dials: &Dials, frames: usize) -> Option<Vec<f64>> {
+        let mut trails = Trails::new(512);
+        let moves = moving.write(dials, None, &mut trails, frames)?;
+        Some(moves.index.to_vec())
+    }
+
+    /// 表が「鳴っている音も動く」と言う音源の値は、どれも、ここにある。
+    #[test]
+    fn every_value_the_table_lets_move_is_here() {
+        let own = DeviceKind::Instrument.params().iter().copied();
+        let moves = own.filter(|own| own.descriptor().automation != Automation::Never);
+        assert_eq!(moves.collect::<Vec<_>>(), OF_FM);
+    }
+
+    /// つまみは、書いてある時間をかけて、まっすぐ動く。着いたら、もう書かない。
+    #[test]
+    fn a_turned_knob_takes_its_time_and_then_rests() {
+        let mut own = session();
+        let mut moving = Moving::FREE;
+        moving.settle(&dials(&own), true);
+        assert_eq!(index(&mut moving, &dials(&own), 100), None);
+        own.dispatch(&Command::tune(1, ParamId::FmIndex, 26.0))
+            .expect("index");
+        let turned = dials(&own);
+        moving.settle(&turned, false);
+        // 2 から 26 へ、240 フレームで。
+        let told: Vec<f64> = (1..=300)
+            .map(|at| 2.0 + 0.1 * f64::from(at.min(240)))
+            .collect();
+        let heard = index(&mut moving, &turned, 300).expect("moving");
+        assert!(heard
+            .iter()
+            .zip(&told)
+            .all(|(own, told)| (own - told).abs() < 1e-9));
+        assert_eq!(heard[239].to_bits(), 26.0_f64.to_bits());
+        assert_eq!(index(&mut moving, &turned, 100), None);
+    }
+
+    /// 鳴っているものがなければ、つまみの値へは、すぐに着く。同じ計画がもう 1 度来ても、つなぎは早まらない。
+    #[test]
+    fn a_silent_track_arrives_at_once_but_an_equal_plan_hurries_nothing() {
+        let mut own = session();
+        let before = dials(&own);
+        own.dispatch(&Command::tune(1, ParamId::FmIndex, 26.0))
+            .expect("index");
+        let turned = dials(&own);
+        let begun = || {
+            let mut moving = Moving::FREE;
+            moving.settle(&before, true);
+            index(&mut moving, &before, 10);
+            moving
+        };
+        let mut silent = begun();
+        silent.settle(&turned, true);
+        assert_eq!(index(&mut silent, &turned, 10), None);
+        let mut sounding = begun();
+        sounding.settle(&turned, false);
+        let mut again = sounding;
+        again.settle(&turned, true);
+        assert_eq!(
+            index(&mut again, &turned, 300),
+            index(&mut sounding, &turned, 300)
+        );
+    }
+}

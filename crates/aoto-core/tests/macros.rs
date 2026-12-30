@@ -70,8 +70,11 @@ fn aims(rack: &Rack) -> Vec<Vec<(DeviceId, ParamId)>> {
     rack.macros.iter().map(own).collect()
 }
 
+/// マクロの先にできる値。音源は、ラックに入らない。
 fn linear() -> impl Iterator<Item = ParamId> {
-    ParamId::all().filter(|own| own.descriptor().automation == Automation::Linear)
+    ParamId::all()
+        .filter(|own| own.descriptor().automation == Automation::Linear)
+        .filter(|own| own.device() != DeviceKind::Instrument)
 }
 
 /// 決まりを 1 つだけ破った表は、その決まりの文で断られ、何も変わらない。
