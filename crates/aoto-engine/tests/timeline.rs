@@ -319,6 +319,8 @@ fn blocks() -> impl Strategy<Value = Vec<usize>> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// (a) どう切っても、同じイベントが同じフレームで起き、音は 1 ビットも変わらない。
     #[test]
     fn any_partition_yields_the_same_events_and_the_same_audio(
@@ -1268,6 +1270,8 @@ fn stopping_a_track_silences_the_audio_from_that_block_on() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 曲の位相を決めるクリップの周期 (`Clip::period`) は、エンジンがループさせる長さと同じ: 長さそのもので、[`MIN_LOOP`] より短くない。
     #[test]
     fn the_period_of_a_clip_is_the_length_that_the_engine_loops(

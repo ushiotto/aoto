@@ -458,7 +458,7 @@ impl Witness {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+    #![proptest_config(aoto_cases::usual(96))]
 
     #[test]
     fn whatever_happens_the_microphone_is_open_only_while_asked_or_recording(moves in moves()) {

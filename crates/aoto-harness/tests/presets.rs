@@ -147,7 +147,7 @@ fn device() -> impl Strategy<Value = (DeviceKind, Vec<ParamValue>)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     #[test]
     fn a_loaded_chain_renders_bit_for_bit_like_the_one_it_was_saved_from(
@@ -286,7 +286,7 @@ fn racks_loaded_into_another_project_render_bit_for_bit_the_same() {
         prop::collection::vec(rack(), 1..12),
     );
     let met = std::cell::Cell::new([0; 3]);
-    let mut runner = TestRunner::new(ProptestConfig::with_cases(24));
+    let mut runner = TestRunner::new(aoto_cases::usual(24));
     let done = runner.run(&cases, |(effects, seeds)| {
         let folder = Folder::new();
         let library = || Ok(LibraryHome::at(folder.0.join("library")));
@@ -355,7 +355,7 @@ fn sway(session: &mut Session, param: usize) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     /// ラックを 1 つずつ保存して、それ自身と入れ替えると、ID だけが新しくなり、音は 1 ビットも変わらない。別のものと入れ替えてから戻しても同じ。
     #[test]

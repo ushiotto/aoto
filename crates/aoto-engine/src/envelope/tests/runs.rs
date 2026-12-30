@@ -216,7 +216,7 @@ fn agree_laid_out(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..ProptestConfig::with_cases(96) })]
+    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..aoto_cases::usual(96) })]
 
     /// 起動・折り返し・飛び・計画の取り替え・遅れの変わり目・バイパス・手の上書きが、まとめて読むところのどこに来ても、
     /// 音も値も、1 フレームずつ読んだのと同じ。
@@ -249,7 +249,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..ProptestConfig::with_cases(32) })]
+    #![proptest_config(ProptestConfig { max_shrink_iters: 300, ..aoto_cases::usual(32) })]
 
     /// 並列の道に分かれていても同じ。鍵を待つデバイスが道の中にあれば、鍵の付け外しで、鳴っている途中に道の遅れも変わる。
     #[test]

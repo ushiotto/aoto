@@ -61,6 +61,8 @@ fn assert_consistent(p: &Project) {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn undo_restores_every_previous_state(cmds in prop::collection::vec(edit(), 0..40)) {
         let mut s = Session::demo();

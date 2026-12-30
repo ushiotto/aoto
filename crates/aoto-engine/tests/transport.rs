@@ -311,7 +311,7 @@ fn apply(plan: &mut TransportPlan, bpm: &mut f64, step: &Step) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// どのフレームでも、位置・動いているか・数えているかが、1 フレームずつ進める実装と同じ。ブロックの切り方によらない。
     #[test]
@@ -1438,7 +1438,7 @@ fn order() -> impl Strategy<Value = Option<Command>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(192))]
+    #![proptest_config(aoto_cases::usual(192))]
 
     /// どんな命令の列でも、ブロックのあいだに通った計画を 1 つずつ受け取ったエンジンと、最後の計画だけを受け取った
     /// エンジンは、同じ位置で、同じ状態で、1 ビットも違わない音を出す。

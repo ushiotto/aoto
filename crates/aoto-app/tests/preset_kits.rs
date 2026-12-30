@@ -195,7 +195,7 @@ fn listed(app: &mut App, name: &str) -> PresetEntry {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     #[test]
     fn a_kit_is_the_same_in_another_project(

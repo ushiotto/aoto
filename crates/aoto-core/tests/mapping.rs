@@ -97,7 +97,7 @@ fn seven_bits_reach_both_ends_and_the_exact_middle() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(aoto_cases::usual(512))]
 
     /// どのパラメータの、どの範囲でも: 値はコマンドが通すもので、範囲から出ず、並びは範囲の向きのまま。
     #[test]

@@ -101,6 +101,8 @@ fn blocks() -> impl Strategy<Value = Vec<usize>> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どんなコマンドの並びのあとでも (編集、起動と停止、Undo、テンポ、トラックの出入り)、1 つの `Planner` で続けて作った
     /// 計画 (変わっていないクリップの索引を使い回す) は、いちから作った計画と同じもので、同じ音になる (1 ビットも違わない)。
     #[test]

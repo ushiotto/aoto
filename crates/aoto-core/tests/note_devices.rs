@@ -288,6 +288,8 @@ fn edits() -> impl Strategy<Value = Vec<Edit>> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どの編集も、並べた結果が順になっていれば通り、なっていなければ断る。取り消しとやり直しは、同じ並びに戻る。
     #[test]
     fn an_edit_passes_exactly_when_the_result_is_in_order(edits in edits()) {

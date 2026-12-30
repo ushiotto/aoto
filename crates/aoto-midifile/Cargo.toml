@@ -9,6 +9,7 @@ publish.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aoto-cases.workspace = true
 proptest = "1"
 
 [lints]

@@ -91,7 +91,7 @@ fn message() -> impl Strategy<Value = (MidiMessage, Vec<u8>)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(1_000))]
+    #![proptest_config(aoto_cases::usual(1_000))]
 
     /// 続けて届いたメッセージは、ステータスを省いても、どこにリアルタイムのバイトが入っても、同じものとして読める。
     #[test]

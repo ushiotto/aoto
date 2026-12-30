@@ -142,7 +142,7 @@ impl Model {
 const SETUP: usize = 3;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(400))]
+    #![proptest_config(aoto_cases::usual(400))]
 
     #[test]
     fn a_line_and_the_turns_of_its_knob_are_one_step(steps in prop::collection::vec(step(), 1..25)) {

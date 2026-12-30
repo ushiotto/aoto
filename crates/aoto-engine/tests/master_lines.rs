@@ -438,7 +438,7 @@ fn written(points: &BTreeMap<u32, (i32, bool)>) -> String {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(aoto_cases::usual(128))]
 
     /// 中身が同じ計画に、ブロックごとに取り替えても、取り替えなかったときと 1 ビットも違わない。マスターの線 (音量か、ゲイン) があり、曲の
     /// ところどころが無音で、手が触っていても、線のないマスターでも同じ。
