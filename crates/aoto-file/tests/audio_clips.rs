@@ -2,8 +2,6 @@
 
 #![cfg(test)]
 
-use std::path::Path;
-
 use aoto_core::{Command, Session, TrackRole};
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
@@ -13,10 +11,7 @@ const BEFORE: u32 = 16;
 const CLIPS: u32 = 17;
 
 fn fixture(version: u32, name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(format!("v{version}-{name}.aoto"));
-    std::fs::read_to_string(path).expect("read fixture")
+    aoto_cases::stored::fixture(&format!("v{version}-{name}.aoto"))
 }
 
 fn sample() -> Value {

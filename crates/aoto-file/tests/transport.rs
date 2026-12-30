@@ -5,19 +5,12 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, Session, TimeSignature, TransportSettings};
 use aoto_file::format::{decode, encode, migrate};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
-    std::fs::read_to_string(path).expect("read fixture")
-}
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
