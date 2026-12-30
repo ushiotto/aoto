@@ -1,7 +1,18 @@
 // メトロノームの設定の欄: 開け閉め、音量とカウントインの小節数が送る依頼、下の帯の CLI の行、範囲の外の断り。
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { answering, external, gestureKey, holdNextAnswer, live, renderApp, requests, sent, serve } from "./appHarness";
+import {
+  answering,
+  external,
+  gestureKey,
+  holdNextAnswer,
+  live,
+  own,
+  renderApp,
+  requests,
+  sent,
+  serve,
+} from "./appHarness";
 import { settled } from "./chainHarness";
 import { playhead, project, runtime, transport, view } from "./fixtures";
 import { gesturesOf, stepApp } from "./stepApp";
@@ -54,7 +65,7 @@ test("the level is stepped by 1 dB from what the project holds, and shows its CL
   expect(values()).toEqual(["off", "-6.5"]);
   await user.click(button("メトロノームの音量を上げる"));
   expect(sent()).toEqual({ type: "metronome_set_level", db: -5.5 });
-  expect(await screen.findByText(`${live("metronome-set-level", 0, "click:0")} -- -5.5`)).toBeDefined();
+  expect(await screen.findByText(`${live("metronome-set-level", 0, own("click:0"))} -- -5.5`)).toBeDefined();
   await user.click(button("メトロノームの音量を下げる"));
   expect(sent()).toEqual({ type: "metronome_set_level", db: -7.5 });
 });
@@ -74,7 +85,7 @@ test("steps of the level in quick succession add up and are one undo step", asyn
   deliver();
   await settled();
   expect(commands()).toEqual([-13, -14, -15].map((db) => ({ type: "metronome_set_level", db })));
-  expect(new Set(gesturesOf(requests()))).toEqual(new Set(["click:0"]));
+  expect(new Set(gesturesOf(requests()))).toEqual(new Set([own("click:0")]));
   expect(values()).toEqual(["off", "-15"]);
 });
 
@@ -101,10 +112,10 @@ test("a step of the level after another edit, an undo or a change from the CLI s
   await settled();
   // CLI の編集のあとは同じ合言葉でも、アプリが段を分ける (crates/aoto-core/tests/history.rs)。
   expect(levels()).toMatchObject([
-    { command: { db: -13 }, expected_revision: 0, gesture: "click:0" },
-    { command: { db: -14 }, expected_revision: 2, gesture: "click:2" },
-    { command: { db: -15 }, expected_revision: 4, gesture: "click:4" },
-    { command: { db: -4 }, expected_revision: 40, gesture: "click:4" },
+    { command: { db: -13 }, expected_revision: 0, gesture: own("click:0") },
+    { command: { db: -14 }, expected_revision: 2, gesture: own("click:2") },
+    { command: { db: -15 }, expected_revision: 4, gesture: own("click:4") },
+    { command: { db: -4 }, expected_revision: 40, gesture: own("click:4") },
   ]);
 });
 

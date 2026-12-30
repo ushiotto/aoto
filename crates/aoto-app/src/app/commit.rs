@@ -2,7 +2,7 @@
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
 use crate::jobs::{Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
-use crate::{jobs, App, AssetWork, Error};
+use crate::{jobs, App, AssetWork, Error, Withheld};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
 use aoto_file::assets::Located;
 use aoto_ipc::{AssetReport, View};
@@ -179,11 +179,12 @@ impl App {
     }
 
     /// 準備の終わった仕事を、始めた依頼の続きとして確定する (ファイルモード)。答えも断りも、仕事に分けずに実行したときのもの。
-    pub(crate) fn conclude(&mut self, finished: Finished) -> Result<View, Error> {
+    pub(crate) fn conclude(&mut self, finished: Finished) -> Result<Withheld<View>, Error> {
         let running = self.jobs.running.take().ok_or(Error::NoSuchJob)?;
         let request = running.request.clone();
         let work = self.commit(running, finished)?;
-        Ok(self.passed(&request, None, &work))
+        let view = self.passed(&request, None, &work);
+        Ok(self.news(view))
     }
 
     /// 仕事の準備が終わった。確定して、結果を覚える。

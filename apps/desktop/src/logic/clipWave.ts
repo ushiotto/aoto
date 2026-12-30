@@ -2,7 +2,7 @@
 //
 // 動かしている途中の値でも描くので、アプリには尋ねず、ここで求める。何が鳴るかを決めるのは Rust (`AudioClip::spans` と
 // エンジンの発音) で、その答えの表 (src/bindings/CLIP_REGIONS.ts) と clipWave.test.ts が突き合わせる。ずれたら、こちらを直す。
-import { SAMPLE_JOIN } from "../parameters";
+import { CLIP_LIMIT, SAMPLE_JOIN } from "../parameters";
 import type { AssetSource, AudioClip, FrameSpan } from "../types";
 import type { ClipKnob } from "./chain";
 import { showParam } from "./paramValue";
@@ -141,6 +141,12 @@ export function clipDrawing(
   };
 }
 
+/** 音の終わりまで鳴らす方法。クリップの長さの上限を超えるなら、伸ばすことは勧めない。 */
+const wayToTheEnd = (needed: number): string =>
+  needed <= CLIP_LIMIT
+    ? `終わりまで鳴らすには、${needed} 拍要ります`
+    : `終わりまでは ${needed} 拍で、クリップの上限 (${CLIP_LIMIT} 拍) を超えます。鳴らす区間を縮めるか、いくつかのクリップに分けて置いてください`;
+
 /** 設定のとおりには鳴らないところと、直し方。 */
 export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime, hits?: Hits): string[] {
   const regions = clipRegions(audio, source, tempo, hits);
@@ -163,7 +169,7 @@ export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo
       ? ["ループが 50 ms より短く、くり返しが音の高さになるので、ワープは効きません"]
       : []),
     ...(needed !== null && needed > length + BEAT_SLACK
-      ? [`クリップの長さ ${length} 拍で切れます。終わりまで鳴らすには、${Math.ceil(needed * 100) / 100} 拍要ります`]
+      ? [`クリップの長さ ${length} 拍で切れます。${wayToTheEnd(Math.ceil(needed * 100) / 100)}`]
       : []),
   ];
 }

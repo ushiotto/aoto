@@ -172,6 +172,6 @@ test("on a bar of the strengths the arrows change how strong the note is, in one
   const since = requests().slice(before);
   expect(since).toHaveLength(2);
   // 同じ合言葉なので、アプリの中では Undo の 1 段。
-  const gesture: unknown = expect.stringMatching(/^loud:50:100:/u);
+  const gesture: unknown = expect.stringMatching(/^0a1:loud:50:100:/u);
   expect(since).toEqual([expect.objectContaining({ gesture }), expect.objectContaining({ gesture })]);
 });

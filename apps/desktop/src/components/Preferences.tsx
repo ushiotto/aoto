@@ -62,8 +62,8 @@ export function Preferences({ mappings, library, audio, setAudio, restartAudio, 
           </span>
         ))}
         {last !== null && (
-          <span className="dim fit" title={last}>
-            {last}
+          <span className="dim fit" title={`最後の出来事: ${last}`}>
+            最後の出来事: {last}
           </span>
         )}
       </output>

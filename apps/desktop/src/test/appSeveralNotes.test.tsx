@@ -162,7 +162,7 @@ test("the arrows move the chosen notes in one gesture until the choice changes, 
   ]);
   const keys = gestures();
   const [first, second, third, other] = keys;
-  expect(first).toMatch(/^notes:50:/u);
+  expect(first).toMatch(/^0a1:notes:50:/u);
   expect([second, third]).toEqual([first, first]);
   expect(other).not.toBe(first);
   expect(chosen()).toEqual([false]);

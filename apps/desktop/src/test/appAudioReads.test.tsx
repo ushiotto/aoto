@@ -72,7 +72,7 @@ test("a warning about the preferences file stays on the panel after later events
       events: [...started, { serial: 3, kind: "reconfigured" }],
     }),
   );
-  expect(await panel.findByText("設定を変えました")).toBeDefined();
+  expect(await panel.findByText("最後の出来事: 設定を変えました")).toBeDefined();
   expect(panel.getByText(reset)).toBeDefined();
   // 設定ファイルに書けた (アプリが、注意を下ろした)。
   tellAudio(audioStatus({ serial: 4, events: [...started, { serial: 4, kind: "reconfigured" }] }));

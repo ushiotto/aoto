@@ -44,6 +44,15 @@ pub trait Files {
         file.read(buffer)
     }
 
+    /// `dir` の `name` の長さを、開かずに見る。なければ `None`。ふつうのファイルか (リンクは違う) と、長さ。
+    ///
+    /// # Errors
+    ///
+    /// 見られないとき。
+    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
+        dir.length_of(name)
+    }
+
     /// `bytes` をすべて書く。
     ///
     /// # Errors
@@ -141,6 +150,10 @@ impl<F: Files> Files for Heard<F> {
         self.answered(self.files.read(file, buffer))
     }
 
+    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
+        self.answered(self.files.length_of(dir, name))
+    }
+
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         self.answered(self.files.write(file, bytes))
     }
@@ -192,6 +205,10 @@ macro_rules! forward {
 
             fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
                 (**self).read(file, buffer)
+            }
+
+            fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
+                (**self).length_of(dir, name)
             }
 
             fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {

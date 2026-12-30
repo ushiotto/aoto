@@ -1,5 +1,5 @@
 // ピアノロールの座標計算。DOM に依存しないのでテストしやすい。
-import type { Note } from "../types";
+import type { Note, NoteId } from "../types";
 
 /** 1 マスの長さ (拍)。16 分音符。 */
 export const STEP_BEATS = 0.25;
@@ -157,6 +157,30 @@ export function gridLines(steps: number): { "--step": string; "--beat": string; 
 /** ノートの左端の位置 (クリップの幅に対する %)。 */
 export function noteLeft(note: Pick<Note, "start">, clipBeats: number): string {
   return `${(note.start / clipBeats) * 100}%`;
+}
+
+/** 強さの棒 1 本を掴める幅 (px)。src/styles/roll.css の `.velocity` の幅。 */
+const BAR_WIDTH = 9;
+
+/**
+ * 強さの棒の左端。同じ位置で始まるノート (和音) は、低い音から順に右へずらして、どれも掴めるようにする。次のノートの始まりか
+ * クリップの終わりまでに入りきらなければ、そのあいだを等しく分ける。
+ */
+export function velocityLefts(notes: readonly Note[], clipBeats: number): Map<NoteId, string> {
+  const chords = new Map<number, Note[]>();
+  for (const note of notes) chords.set(note.start, [...(chords.get(note.start) ?? []), note]);
+  const starts = [...chords.keys()].toSorted((a, b) => a - b);
+  const lefts = new Map<NoteId, string>();
+  for (const [at, start] of starts.entries()) {
+    const chord = (chords.get(start) ?? []).toSorted((a, b) => a.pitch - b.pitch);
+    const room = ((starts[at + 1] ?? clipBeats) - start) / clipBeats / chord.length;
+    for (const [place, note] of chord.entries()) {
+      const left = noteLeft(note, clipBeats);
+      const step = `min(${BAR_WIDTH}px, ${Math.max(0, room) * 100}%)`;
+      lefts.set(note.id, place === 0 ? left : `calc(${left} + ${place} * ${step})`);
+    }
+  }
+  return lefts;
 }
 
 /** グリッド上のノートの置き場所。クリップの終わりからはみ出す分は描かない。 */

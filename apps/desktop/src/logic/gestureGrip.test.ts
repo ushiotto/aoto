@@ -18,7 +18,7 @@ const bell = [set("eq_bell1_hz", 500), set("eq_bell1_db", 3)];
 
 test("a held dial keeps one key however long it rests", () => {
   const first = grippedGesture(null, drive, at(4), 0, "g1");
-  expect(first?.key).toBe("param:1006:sat_drive_db:4");
+  expect(first?.key).toBe("0a1:param:1006:sat_drive_db:4");
   const later = grippedGesture(first, drive, at(9), 100 * GESTURE_WINDOW_MS, "g1");
   expect(later?.key).toBe(first?.key);
 });
@@ -89,4 +89,12 @@ test("a handle that moves two values has its own key, short enough for the app",
 test("only edits of a value can be held", () => {
   expect(grippedGesture(null, [{ type: "undo" }], at(4), 0, "g1")).toBeNull();
   expect(grippedGesture(null, [], at(4), 0, "g1")).toBeNull();
+});
+
+const turned = (document: string) => grippedGesture(null, drive, { document, revision: 0 }, 0, "g1")?.key;
+
+test("a key of the window meets neither one made by hand nor one of another launch", () => {
+  // 手で付けるなら、対象と revision をそのまま書く (`param:1006:sat_drive_db:0`)。
+  expect(turned("9f3c2a1b00e4d571.0")).toBe("571:param:1006:sat_drive_db:0");
+  expect(turned("9f3c2a1b00e4d572.0")).toBe("572:param:1006:sat_drive_db:0");
 });

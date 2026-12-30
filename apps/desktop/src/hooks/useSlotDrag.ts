@@ -41,7 +41,8 @@ const pointOf = ({ clientX, clientY }: Pointer): Point => ({ x: clientX, y: clie
 /**
  * 何かをスロットへ運ぶドラッグ (クリップは src/hooks/useClipDrag.ts、見つけた音は src/hooks/useFoundDrag.ts)。少し動くまではクリックのまま。
  * 押したところから離すまでを 1 つの状態 `H` で持ち、印・読み上げ・離したときにすることは、どれもそこから作る。Escape・ダイアログ・
- * ポインターを失った・窓がうしろに回った・掴んだものが消えたときは、何もせずに終わる (クリックにもしない)。
+ * ポインターを失った・窓がうしろに回った・掴んだものが消えたときは、何もせずに終わる (クリックにもしない)。離してから答えが来るまでを
+ * 見せるのは、使う側 (src/hooks/useLetGo.ts)。
  */
 export function useSlotDrag<H>({ live, over, isDragging, drop }: SlotDragRules<H>): SlotDrag<H> {
   /** この押しは、クリックではない: 動かしたか、やめた。動かさずに離したときだけ、false に戻る。 */
