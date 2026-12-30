@@ -1,7 +1,7 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { AudioReport, PlayheadChange, ProtectionChange, Request, TrackId, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
-import { checkedAfter, resultIn, stillChecked, type Checked } from "./assetCheck";
+import { NO_FILE_NOTES, noted, notesUnder, type BehindNotice, type FileNotes } from "./sessionFiles";
 import {
   NO_AUDIO,
   seeListing,
@@ -18,13 +18,14 @@ import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickE
 
 export type { AudioNotice } from "./audio";
 export type { BounceNotice, ListNotice } from "./dialogs";
+export type { BehindNotice } from "./sessionFiles";
 export type { RecordingNotice } from "./recording";
 export type { LastRun } from "./aside";
 export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 
-export interface SessionState extends Dialogs, Picked, Aside {
+export interface SessionState extends Dialogs, Picked, Aside, FileNotes {
   view: View | null;
   /**
    * クリップの欄に出す表示。開いているクリップの中身がそろっていれば `view` そのもの。同じクリップの新しい中身を待つあいだは、前の
@@ -62,8 +63,6 @@ export interface SessionState extends Dialogs, Picked, Aside {
   putAway: readonly string[];
   /** 依頼なしで守りの状態が変わったという、いちばん新しい知らせ (いまの表示より古ければ使わない: src/logic/protection.ts)。 */
   told: ProtectionChange | null;
-  /** 音声ファイルを中身まで確かめた、いちばん新しい結果 (いまの表示に当てはまるものだけ: src/logic/assetCheck.ts)。 */
-  checked: Checked | null;
 }
 
 export const INITIAL_SESSION: SessionState = {
@@ -88,7 +87,7 @@ export const INITIAL_SESSION: SessionState = {
   putAway: [],
   ...NO_DIALOGS,
   told: null,
-  checked: null,
+  ...NO_FILE_NOTES,
 };
 
 export type SessionEvent =
@@ -105,6 +104,7 @@ export type SessionEvent =
   | { kind: "moved"; change: PlayheadChange }
   | PickEvent
   | ListNotice
+  | BehindNotice
   | BounceNotice
   | { kind: "dialog"; change: Partial<Dialogs> }
   | { kind: "protection"; change: ProtectionChange }
@@ -125,8 +125,7 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   const sameDocument = state.view?.document === view.document;
   const picked = pickedIn(state, view.project, sameDocument ? (state.view?.project ?? null) : null);
   const open = stillOpen(state, view.project, sameDocument);
-  const checked = stillChecked(state.checked, state.view, view);
-  return { ...state, view: corrected(view, state.moved), last, ...picked, ...open, checked };
+  return { ...state, view: corrected(view, state.moved), last, ...picked, ...open, ...notesUnder(state, view) };
 }
 
 /**
@@ -135,18 +134,7 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
  */
 function answer(state: SessionState, view: View, last: LastRun): SessionState {
   if (state.view === null || !isSame(view, state.view)) return show(state, view, last);
-  return { ...state, view: refreshed(state.view, view), last, checked: stillChecked(state.checked, state.view, view) };
-}
-
-/** 通った依頼 `request` で、確かめた結果を新しくする: 直したかもしれないファイルの結果は忘れ、答えにある結果は、当てはまれば採る。 */
-function checking(state: SessionState, request: Request | undefined, view: View): SessionState {
-  if (request === undefined) return state;
-  const found = resultIn(view);
-  const checked =
-    found === null || state.view === null
-      ? checkedAfter(state.checked, request)
-      : stillChecked(found, view, state.view);
-  return checked === state.checked ? state : { ...state, checked };
+  return { ...state, view: refreshed(state.view, view), last, ...notesUnder(state, view) };
 }
 
 /** 送らなかった操作の数を、行に添える (無ければ添えない)。 */
@@ -184,7 +172,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       const answered = { ...hearing(working(state, event.view), event.view.audio), waiting: null };
       const last = withDropped(event.line === null ? state.last : { line: event.line }, event.dropped);
       const drawn = answer(answered, event.view, last);
-      const shown = checking(drawn, event.request, event.view);
+      const shown = noted(drawn, event.request, event.view);
       // もっと新しい表示が出ていて、この答えを描かなくても、送らなかった操作があったことは知らせる。
       if (drawn === answered) return { ...shown, last: withDropped(state.last, event.dropped) };
       // 選択は、置いたクリップについていく。断られたら、動かない。
@@ -201,7 +189,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     case "external": {
       const last = { line: requestToCli(event.request), external: true };
       const known = working(changedBy(state, event.request), event.view);
-      return checking(show(known, event.view, last), event.request, event.view);
+      return noted(show(known, event.view, last), event.request, event.view);
     }
     case "samples":
       // 誰かの操作ではないので、下の帯の行は変えない。
@@ -228,6 +216,8 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, shortcuts: event.open };
     case "assets":
       return { ...state, assetList: event.open };
+    case "behind_closed":
+      return { ...state, behind: null };
     case "takes":
       return { ...state, takeList: event.open };
     case "export":

@@ -1,15 +1,29 @@
 // プロジェクトの音声ファイルの一覧と、取り込む・探す・確かめる依頼。React にも Tauri にも依存しない。
-import type { Asset, AssetId, AssetStatus, ImportTarget, SoundEntry, View } from "../types";
+import type { Asset, AssetId, AssetStatus, ImportTarget, SoundEntry, Track, View } from "../types";
+import type { ScreenCommand } from "./action";
 import { checkedFor, type Checked } from "./assetCheck";
-import { isNoteClip } from "./clips";
+import { usersOf } from "./assetUse";
 import type { Aim } from "./premiseFiles";
+import { plain } from "./plainText";
 import { believedOf, expecting, type DocumentRequest } from "./request";
 import { formatText } from "./sampler";
 import { lacksSongs } from "./songContent";
 import type { SlotIds } from "./slots";
 
 /** 音声ファイルの操作のうち、押したときに決まっているところ。 */
-export type AssetAim = Extract<Aim, { op: "asset_import" | "asset_locate" | "asset_verify" }>;
+export type AssetAim = Extract<
+  Aim,
+  {
+    op:
+      | "asset_import"
+      | "asset_locate"
+      | "asset_verify"
+      | "asset_unused"
+      | "asset_purge"
+      | "asset_restore"
+      | "asset_collect";
+  }
+>;
 
 /**
  * 取り込む。`slot` があれば、その空のスロットに置く: アプリの依頼 1 つ、Undo の 1 段で、参照だけ・クリップだけが残ることはない。
@@ -33,13 +47,25 @@ export const locating = (asset: Asset, replace: boolean): AssetAim => ({
   ...(replace ? { replace } : {}),
 });
 
+/** 使われていないファイルを、中身まで読んで調べる。何も変えない。 */
+export const UNUSED: AssetAim = { op: "asset_unused" };
+/** 使われていないファイルを隔離する。30 日のあいだ、戻せる。 */
+export const PURGE: AssetAim = { op: "asset_purge" };
+/** 隔離のフォルダ `folder` のものを、もとの場所に戻す。 */
+export const restoring = (folder: string): AssetAim => ({ op: "asset_restore", folder });
+/** 足りないファイルを、フォルダ `folder` から写す。 */
+export const collecting = (folder: string): AssetAim => ({ op: "asset_collect", folder });
+
 /** ファイルを選んでもらう操作か。 */
-export const needsFile = (aim: AssetAim): boolean => aim.op !== "asset_verify";
+export const needsFile = (aim: AssetAim): boolean => aim.op === "asset_import" || aim.op === "asset_locate";
 
 /** `aim` を、`current` (送る直前に読んだ表示) を前提にした依頼にする。`path` は、選んだファイル (そのまま送る)。 */
 export function assetRequest(aim: AssetAim, current: View, path: string): DocumentRequest {
-  if (aim.op === "asset_verify") return aim;
-  return { ...aim, path, ...expecting(believedOf(current)) };
+  if (aim.op === "asset_verify" || aim.op === "asset_unused") return aim;
+  const believed = expecting(believedOf(current));
+  return aim.op === "asset_import" || aim.op === "asset_locate"
+    ? { ...aim, path, ...believed }
+    : { ...aim, ...believed };
 }
 
 const STATES: Readonly<Record<AssetStatus, string>> = {
@@ -56,6 +82,8 @@ export interface AssetRow {
   state: string;
   /** 使えないか。 */
   broken: boolean;
+  /** 一覧から外せないわけ。外せるなら null。 */
+  whyKept: string | null;
 }
 
 /** ファイル 1 つの状態。`sure` は、中身まで確かめて、よかったか。 */
@@ -78,26 +106,38 @@ function conditionsOf(view: View, checked: Checked | null): ReadonlyMap<AssetId,
   );
 }
 
+/** 一覧から外せないわけ。外せるなら null。 */
+function whyKept(view: View, users: readonly Track[]): string | null {
+  if (lacksSongs(view)) return "曲を読み終わるまで、使われているかが分かりません";
+  return users.length === 0
+    ? null
+    : `${users.map(({ name }) => plain(name)).join("、")} が使っています。先に、そこから外してください`;
+}
+
+/** アセットのフォルダの中のファイル `file` を、人の読む名前で。曲のものでなければ、そのまま。 */
+export function fileTitle({ asset_files: files, project }: View, file: string): string {
+  const id = files?.find((own) => own.file === file)?.asset;
+  return project.assets?.find((asset) => asset.id === id)?.source.name ?? file;
+}
+
+/** 音声ファイル `asset` を、一覧から外す。ファイルは消えない。 */
+export const removeAsset = ({ id }: Pick<Asset, "id">): ScreenCommand => ({ type: "asset_remove", asset: { id } });
+
 /** 音声ファイルの一覧。使えないものが先で、その中は番号の順。 */
 export function assetRows(view: View, checked: Checked | null): AssetRow[] {
-  const { assets = [], tracks } = view.project;
+  const { assets = [] } = view.project;
   const conditions = conditionsOf(view, checked);
   const rows = assets.map((asset): AssetRow => {
     const { state, sure } = conditions.get(asset.id) ?? { state: "ok", sure: false };
-    const users = tracks.filter(
-      (track) =>
-        track.devices.some((device) => device.kind === "instrument" && device.sample === asset.id) ||
-        [...track.clips, ...(track.song?.placements ?? []).map(({ clip }) => clip)].some(
-          (clip) => clip !== null && !isNoteClip(clip) && clip.audio.asset === asset.id,
-        ),
-    );
-    const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーもクリップも使っていない";
+    const users = usersOf(view.project, asset.id);
+    const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーも、パッドも、クリップも使っていない";
     const used = users.length === 0 ? unused : users.map(({ name }) => name).join("、");
     return {
       asset,
       detail: `${formatText(asset.source)} · ${used}`,
       state: `${STATES[state]}${sure ? " (中身も確認済み)" : ""}`,
       broken: state !== "ok",
+      whyKept: whyKept(view, users),
     };
   });
   return [...rows.filter(({ broken }) => broken), ...rows.filter(({ broken }) => !broken)];

@@ -38,6 +38,36 @@ export const SOUNDS = [
     ["asset_locate"],
     "aoto --live asset-locate --replace <ASSET> <PATH>",
   ),
+  pointer(
+    "asset_remove",
+    "使われていない音声ファイルを、一覧から外す (ファイルは消えない)",
+    ["asset_remove"],
+    `音声ファイルの一覧を開き、${TAB_THEN_ENTER}`,
+  ),
+  request("asset_unused", "どこからも使われていない音声ファイルを調べる", ["asset_unused"], "aoto --live asset-unused"),
+  request(
+    "asset_purge",
+    "使われていない音声ファイルを隔離する (30 日たったものは消える)",
+    ["asset_purge"],
+    "aoto --live asset-purge",
+  ),
+  request(
+    "asset_restore",
+    "隔離した音声ファイルを、もとの場所に戻す",
+    ["asset_restore"],
+    "aoto --live asset-restore [FOLDER]",
+  ),
+  request(
+    "asset_collect",
+    "写せなかった音声ファイルを、もとのフォルダから集める",
+    ["asset_collect"],
+    "aoto --live asset-collect <FOLDER>",
+  ),
+  screenOnly(
+    "behind_close",
+    "写せなかった音声ファイルの知らせを片づける",
+    "読んだ知らせを画面から消すだけで、ファイルは変えない",
+  ),
   request("asset_verify", "音声ファイルを、中身まで読んで確かめる", ["asset_verify"], "aoto --live asset-verify"),
   screenOnly(
     "assets_open",
