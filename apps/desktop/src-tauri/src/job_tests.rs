@@ -319,6 +319,22 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         .expect("sounds");
     assert!(sounds.outline.is_some());
     assert_eq!(bench.state.tend_lanes(Duration::ZERO), []);
+
+    // 終えるとき: 見回りもスレッドも待たずに、やめたことが届く (#207)。
+    let last = answer(&bench.state, &outline).expect("begin").started;
+    let hung = bench.reads.try_recv().expect("the read");
+    let quit = Request::Quit {
+        discard: true,
+        expected,
+    };
+    super::handle(&bench.state, &quit, From::Window).expect("quit");
+    let last = last.map(|id| (id, FailureKind::Cancelled));
+    assert_eq!(
+        ended(&bench.state.leave_lanes(Duration::from_millis(30))),
+        [last]
+    );
+    assert_eq!(bench.state.leave_lanes(Duration::ZERO), []);
+    assert_eq!(bench.state.read_through(hung), Told::Nothing);
 }
 
 /// 進み具合は、変わったときに知らせる。変わらなくても、進んでいるあいだは時々知らせ直す。終わったことは 1 度だけ。
