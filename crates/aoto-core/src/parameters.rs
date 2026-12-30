@@ -65,15 +65,20 @@ pub enum ParamId {
     SmpLoopEnd,
     /// サンプラーのループのつなぎの長さ (ms)。ループの始まりより前の音で足りるぶんまで。0 なら、つながずにそのまま折り返す (波形 1 周のループ)
     SmpLoopFadeMs,
-    /// サンプラーの立ち上がり (ms)
+    /// サンプラーと FM の音量の立ち上がり (ms)。`amp_attack_ms` とも書ける
+    #[cfg_attr(feature = "cli", value(alias = "amp_attack_ms"))]
     SmpAttackMs,
-    /// サンプラーの、サステインまで下がる時間 (ms)
+    /// サンプラーと FM の音量が、サステインまで下がる時間 (ms)。`amp_decay_ms` とも書ける
+    #[cfg_attr(feature = "cli", value(alias = "amp_decay_ms"))]
     SmpDecayMs,
-    /// サンプラーの、鍵を押さえているあいだの音量
+    /// サンプラーと FM の、鍵を押さえているあいだの音量。`amp_sustain` とも書ける
+    #[cfg_attr(feature = "cli", value(alias = "amp_sustain"))]
     SmpSustain,
-    /// サンプラーの、鍵を離してから消えるまでの時間 (ms)
+    /// サンプラーと FM の、鍵を離してから消えるまでの時間 (ms)。`amp_release_ms` とも書ける
+    #[cfg_attr(feature = "cli", value(alias = "amp_release_ms"))]
     SmpReleaseMs,
-    /// サンプラーの音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ
+    /// サンプラーと FM の音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ。`amp_gain_db` とも書ける
+    #[cfg_attr(feature = "cli", value(alias = "amp_gain_db"))]
     SmpGainDb,
     /// FM の、変調する波の高さ (ノートの何倍か)。整数なら倍音、端数なら金属のような音
     FmRatio,
@@ -523,6 +528,7 @@ impl ParamValue {
             .chain(filters)
             .chain(switches)
             .chain(shapes)
+            .chain(FmShape::ALL.iter().copied().map(Self::FmShape))
             .chain(DelaySync::ALL.iter().copied().map(Self::DelaySync))
             .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
             .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
@@ -643,7 +649,7 @@ impl Smoothing {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum Automation {
-    /// 動かせない: 次のノートからしか効かない値 (音源、サンプラー、ノートのデバイス) と、音源の種類。
+    /// 動かせない: 音源のデバイスの値 (つまみなら鳴っている音に効く `fm_index` なども) と、次のノートからしか効かない値 (ノートのデバイス)。
     Never,
     /// 点ごとに切り替わるだけ。あいだの値がない (選択肢、整数) か、前後の音をつなぐので、動かし続けると、つなぎ終わらない
     /// ([`Smoothing::Fade`])。

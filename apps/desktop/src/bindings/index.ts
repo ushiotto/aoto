@@ -83,6 +83,8 @@ export type { ExternalChange } from "./ExternalChange";
 export type { FailureKind } from "./FailureKind";
 export type { FileIdentity } from "./FileIdentity";
 export type { Filter } from "./Filter";
+export type { FmSettings } from "./FmSettings";
+export type { FmShape } from "./FmShape";
 export type { FollowAction } from "./FollowAction";
 export type { FollowDeed } from "./FollowDeed";
 export type { FollowUnit } from "./FollowUnit";
