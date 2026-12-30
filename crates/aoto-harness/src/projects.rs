@@ -1475,7 +1475,8 @@ pub fn all_tracks_striking_pads() -> Result<Session, BuildError> {
     session(stress, &commands)
 }
 
-/// [`all_tracks_striking_pads`] の音源のすぐうしろに、上限の本数のチェーンのラック (サチュレーターが 1 つずつ) を置いたもの。`apart` なら、
+/// [`all_tracks_striking_pads`] の音源のすぐうしろに、上限の本数のチェーンのラックを置いたもの。中は、いちばん軽いデバイスを 1 つずつ:
+/// 重いデバイスでは、その仕事に隠れて、道の値段が見えない。`apart` なら、
 /// どのパッドも、4 本のどれかを名指しする: 差が、出口を分ける値段。
 ///
 /// # Errors
@@ -1488,7 +1489,7 @@ pub fn all_tracks_striking_racked_pads(apart: bool) -> Result<Session, BuildErro
         let insert = |position, chain| Command::DeviceInsert {
             track,
             position,
-            kind: DeviceKind::Saturator,
+            kind: DeviceKind::Gain,
             chain,
         };
         commands.extend([

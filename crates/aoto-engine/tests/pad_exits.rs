@@ -494,3 +494,36 @@ fn a_pad_that_is_played_by_hand_takes_its_exit() {
     let apart = named.iter().zip(&alone).map(|(a, b)| (a - b).abs());
     assert!(apart.fold(0.0, f32::max) < 1e-6);
 }
+
+/// 1 つの音を分けた隣どうしのスライスも、出口が違えば引き継がない: 2 枚めは、自分のチェーンだけに出る。
+#[test]
+fn a_slice_does_not_carry_its_neighbour_into_another_chain() {
+    let slices = |second: usize| {
+        let notes = [(36, 0.0, 0.2, 100), (37, 0.125, 0.2, 100)];
+        let mut studio = kit(&notes, &[None, None]);
+        let asset = studio.add(sound(SR, &[vec![0.5; 6_000]]));
+        for (pad, param) in [(1, ParamId::SmpEnd), (2, ParamId::SmpStart)] {
+            studio.run(&[
+                Command::PadSetSample {
+                    track: 1.into(),
+                    pad: pad.into(),
+                    asset: Some(asset.into()),
+                },
+                Command::DeviceSetParam {
+                    track: TRACK,
+                    device: aoto_core::ParamHome::Pad { pad: pad.into() },
+                    param,
+                    value: 0.5.into(),
+                },
+            ]);
+        }
+        studio.run(&[exit(0, Some(0)), exit(1, Some(second)), mute(1, true)]);
+        render(&studio, 6_000)
+    };
+    let loudest = |heard: &[f32]| heard.iter().fold(0.0_f32, |most, x| most.max(x.abs()));
+    // 2 枚めの頭は 3,000 フレームめ。1 枚めの消え際より後ろを見る。
+    let (same, apart) = (slices(0), slices(1));
+    assert!(loudest(&same[3_600 * 2..]) > 0.1);
+    assert!(loudest(&apart[..2_900 * 2]) > 0.1);
+    assert_eq!(loudest(&apart[3_600 * 2..]), 0.0);
+}
