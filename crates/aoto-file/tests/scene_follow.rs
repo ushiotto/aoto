@@ -133,4 +133,19 @@ fn the_follow_actions_of_scenes_are_checked_when_opened() {
         file["payload"]["project"]["scenes"][0]["follow"][key] = value.clone();
         assert!(opens(&file).is_err(), "{key}: {value}");
     }
+    // 段が覚えている前とあとは、そのときのプロジェクトのもの。
+    for (side, own) in [("undo", "after"), ("redo", "before")] {
+        let mut file = sample.clone();
+        let steps = file["payload"]["history"][side].as_array_mut();
+        let steps = steps.expect("steps").iter_mut();
+        let mut changes = steps.flat_map(|step| step["changes"].as_array_mut().expect("changes"));
+        let change =
+            changes.rfind(|change| change["type"] == "scene_follow" && change[own] != Value::Null);
+        change.expect("a change")[own]["count"] = json!(7);
+        let error = opens(&file).expect_err("refused");
+        assert!(
+            error.contains("is not the one that was recorded"),
+            "{error}"
+        );
+    }
 }

@@ -626,8 +626,8 @@ fn a_moved_row_ends_the_pass_at_its_turn() {
             // 次の小節 (4 拍め) から、頭から。
             rig.run(launch(1));
         }
-        // 120 BPM: 7 拍めは 3,500 ms。クリップの 1 拍めにあたる。
-        rig.play(3_180);
+        // 120 BPM: 7 拍めは 3,500 ms。クリップの 1 拍めにあたる。見回りは、その 20 ms 前と 30 ms あと。
+        rig.play(3_160);
         rig.turn_now("a", 0.5);
         rig.play(1_000);
         assert_eq!(rig.hands(), 0, "{deed:?}");
@@ -637,6 +637,45 @@ fn a_moved_row_ends_the_pass_at_its_turn() {
         assert!(close(rig.at(PAN, 0.98), 0.5), "{deed:?} {again}");
         assert!(close(rig.at(PAN, 1.3), 0.0), "{deed:?} {again}");
     }
+}
+
+/// 行の境目 (何もしない) と、クリップが自分で移る境目を、見回りのあいだに両方越えた。終わったのは、次が始まったところ。
+#[test]
+fn a_row_that_stayed_does_not_end_the_pass_of_a_clip_that_moved_later() {
+    let mut rig = Rig::new(2.0);
+    rig.run(Command::SceneSetFollow {
+        scene: 1.into(),
+        count: 1,
+        unit: aoto_core::SceneFollowUnit::Beats,
+        a: aoto_core::SceneDeed::Nothing,
+        chance_a: 100,
+        b: aoto_core::SceneDeed::Nothing,
+        chance_b: 0,
+    });
+    rig.run(Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: aoto_core::FollowUnit::Loops,
+        a: aoto_core::FollowDeed::Next,
+        chance_a: 100,
+        b: aoto_core::FollowDeed::Nothing,
+        chance_b: 0,
+    });
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(Command::SceneLaunch { scene: 1.into() });
+    rig.play(400);
+    rig.turn_now("a", 0.5);
+    rig.app.tend_writing();
+    // 0.8 拍から 2.2 拍まで、見回りなし。
+    for _ in 0..70 {
+        rig.block();
+    }
+    rig.play(1_000);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    assert!(close(rig.at(PAN, 0.5), 0.0));
+    assert!(close(rig.at(PAN, 0.95), 0.5));
+    assert!(close(rig.at(PAN, 1.9), 0.5));
 }
 
 /// 点がいっぱいの線にも、書けるところまで書いて、そう言う。
