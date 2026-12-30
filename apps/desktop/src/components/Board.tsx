@@ -20,30 +20,28 @@ interface Props
 }
 
 /** 開いているほうの画面: トラックとシーンのマス目 (その下に、開いていれば、シーンのフォローアクションの欄) か、曲。どこを見ていたかは、どちらの画面のものも、ここが持つ (行って戻っても、同じところ)。 */
-export function Board({ note, ...shown }: Props) {
-  return (
-    <>
-      <Sheet {...shown} />
-      {note !== null && <output className="drop-note">{note}</output>}
-    </>
-  );
-}
-
-function Sheet({ song, selected, select, line, unread, showLine, performed, ...grid }: Omit<Props, "note">) {
+export function Board({ note, song, selected, select, line, unread, showLine, performed, ...grid }: Props) {
   const sight = useSongSight();
   const rows = useKeptScroll();
   const cells = useKeptScroll();
   const { view, run, panel, showChain } = grid;
   const { scene, toggle, close } = useSceneFollow(view.project);
+  const dropping = note !== null && <output className="drop-note">{note}</output>;
   if (!song) {
     const following = { followed: scene?.id ?? null, toggleFollow: toggle };
     return (
       <>
         <SessionGrid {...grid} {...following} select={select} selected={chosenSlot(selected)} keep={cells} />
         {scene && <SceneFollowPanel project={view.project} scene={scene} run={run} close={close} />}
+        {dropping}
       </>
     );
   }
   const desk = { view, run, select, selected, sight, line, unread, showLine, showChain, performed };
-  return <SongView {...desk} host={panel?.host ?? null} keep={rows} />;
+  return (
+    <>
+      <SongView {...desk} host={panel?.host ?? null} keep={rows} />
+      {dropping}
+    </>
+  );
 }
