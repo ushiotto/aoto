@@ -371,14 +371,13 @@ impl Performance {
 
 /// 曲が `position` から進んで、`window` の中に (まだ) いるか、また入るか。`looped` は、折り返す範囲。
 ///
+/// 範囲の手前でループしているなら、待つ: ループを切れば、範囲に進む。
+///
 /// ちょうどループの終わりにいたら、折り返すものとして待つ: ブロックがそこで切れると、折り返す前の位置が届く。折り返さずに
 /// 進むなら、次に届く位置で分かる。
 fn comes_back(window: BeatRange, position: Beats, looped: Option<BeatRange>) -> bool {
-    let ahead = position < window.end();
-    match looped.filter(|own| position <= own.end()) {
-        Some(own) => window.start() < own.end() && (ahead || window.end() > own.start()),
-        None => ahead,
-    }
+    let meets = |own: BeatRange| window.start() < own.end() && window.end() > own.start();
+    position < window.end() || looped.is_some_and(|own| position <= own.end() && meets(own))
 }
 
 /// `new` を通った。前にそこを通ったことは、`new` の範囲だけなくなる。

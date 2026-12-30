@@ -1,5 +1,5 @@
 // 録っている演奏の進みを言う言葉: どこから、どこまで、いくつ。パンチを入れていれば、着く前から、どこが録られるかを言う。
-import type { PunchedRange, SongRecording, TimeSignature } from "../types";
+import type { PunchedRange, SongRecording, Span, TimeSignature } from "../types";
 import { knobsText } from "./performedKnobs";
 import { barOf } from "./songSight";
 
@@ -9,25 +9,38 @@ export const barAt = (beat: number, signature: TimeSignature) => Math.floor(beat
 /** 範囲の最後の小節。終わりの拍は、範囲に入らない。 */
 const lastBar = ({ end }: PunchedRange, signature: TimeSignature) => Math.ceil(end / barOf(signature));
 
-/** 再生位置 `beats` が、録る範囲の外か。範囲がなければ、いつも中。 */
-export const isOutside = (punch: PunchedRange | undefined, beats: number) =>
-  punch !== undefined && (beats < punch.start || beats >= punch.end);
+/** 再生位置が、録る範囲のどこにいるか: 中、手前 (ループで戻るところも)、過ぎたがループで戻る、過ぎて戻らない。 */
+export type Whereabouts = "inside" | "ahead" | "coming_back" | "past";
 
-/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。つまみは、手が触った値の数。`outside` は、再生位置がいま、録る範囲の外か ({@link isOutside})。 */
+/** 再生位置 `beats` の、録る範囲での {@link Whereabouts}。範囲がなければ、いつも中。 */
+export function whereabouts(punch: PunchedRange | undefined, loop: Span, beats: number): Whereabouts {
+  if (punch === undefined) return "inside";
+  if (beats < punch.start) return "ahead";
+  if (beats < punch.end) return "inside";
+  const returns = loop.enabled && beats <= loop.end && punch.start < loop.end && punch.end > loop.start;
+  return returns ? "coming_back" : "past";
+}
+
+/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。つまみは、手が触った値の数。`where` は、再生位置のいるところ ({@link whereabouts})。 */
 export function progressText(
   { began, knobs, punch }: SongRecording,
   clips: number,
   signature: TimeSignature,
-  outside: boolean,
+  where: Whereabouts,
 ): string {
-  const until = punch === undefined ? "" : ` (小節 ${lastBar(punch, signature)} の終わりまで)`;
-  const first = barAt(punch === undefined ? (began ?? 0) : Math.max(punch.start, began ?? 0), signature);
+  if (punch === undefined)
+    return began === undefined
+      ? "再生すると録りはじめます"
+      : `小節 ${barAt(began, signature)} から · ${clips} 個${knobsText(knobs)}`;
+  const [start, last] = [barAt(punch.start, signature), lastBar(punch, signature)];
+  const until = `(小節 ${last} の終わりまで)`;
   if (began === undefined)
-    return punch === undefined ? "再生すると録りはじめます" : `再生すると、小節 ${first} から録ります${until}`;
-  if (outside && clips === 0) return `小節 ${first} から録ります${until}`;
-  const where =
-    outside && punch !== undefined ? `小節 ${barAt(punch.start, signature)} からまた録ります` : `小節 ${first} から`;
-  return `${where}${until} · ${clips} 個${knobsText(knobs)}`;
+    return where === "past"
+      ? `再生位置が、パンチの範囲 (小節 ${start} から ${last}) を過ぎています。前に戻してから再生します`
+      : `再生すると、${where === "inside" ? "いまの位置" : `小節 ${start} `}から録ります ${until}`;
+  const so = `${until} · ${clips} 個${knobsText(knobs)}`;
+  if (where === "inside") return `小節 ${barAt(Math.max(punch.start, began), signature)} から ${so}`;
+  return clips === 0 ? `小節 ${start} から録ります ${until}` : `小節 ${start} からまた録ります ${so}`;
 }
 
 /** 鳴り続けているものを、どの拍まで延ばして描くか: 再生位置まで。録る範囲があれば、その終わりまで。 */

@@ -289,6 +289,22 @@ fn a_loop_that_comes_back_to_the_range_goes_on_and_the_last_lap_stays() {
 }
 
 #[test]
+fn a_loop_before_the_range_is_waited_for() {
+    let mut rig = stage(around(0.0, 1.0).into_iter().chain(punch(2.0, 3.0)));
+    rig.run(Command::TransportStart);
+    rig.play(700);
+    rig.app.execute(&START).expect("the loop can be turned off");
+    rig.run(launch(1, 1));
+    rig.play(1_000);
+    let live = rig.app.view().song_recording.expect("waiting");
+    assert_eq!(live.clips, 0);
+    rig.run(Command::LoopSetEnabled { enabled: false });
+    rig.play(2_000);
+    let result = finish(&mut rig);
+    assert_eq!((result.end, result.placed), (TakeEnd::PunchedOut, 1));
+}
+
+#[test]
 fn asking_after_the_range_is_refused_and_starting_inside_records_the_rest() {
     let mut rig = stage(punch(1.0, 2.0));
     rig.run(Command::TransportStart);
