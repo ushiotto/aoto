@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::preferences::Preferences;
+use crate::reopening::Memory;
 
 /// 設定ファイルの場所。`AOTO_PREFERENCES` があれば、そのファイル。なければ、利用者の設定フォルダの `preferences.json`。
 pub fn preferences_at(config_dir: Option<PathBuf>) -> Preferences {
@@ -11,6 +12,27 @@ pub fn preferences_at(config_dir: Option<PathBuf>) -> Preferences {
         .map(PathBuf::from)
         .or_else(|| config_dir.map(|dir| dir.join("preferences.json")))
         .map_or_else(Preferences::nowhere, Preferences::at)
+}
+
+/// 前回のプロジェクトを覚えるファイルの場所。`AOTO_LAST_PROJECT` があれば、そのファイル。なければ、設定ファイルの隣。
+pub fn memory_at(config_dir: Option<PathBuf>) -> Memory {
+    Memory::at(memory_from(
+        std::env::var_os("AOTO_LAST_PROJECT"),
+        std::env::var_os("AOTO_PREFERENCES"),
+        config_dir,
+    ))
+}
+
+pub fn memory_from(
+    chosen: Option<OsString>,
+    preferences: Option<OsString>,
+    config_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    const NAME: &str = "last-project.json";
+    chosen
+        .map(PathBuf::from)
+        .or_else(|| preferences.map(|file| PathBuf::from(file).with_file_name(NAME)))
+        .or_else(|| config_dir.map(|dir| dir.join(NAME)))
 }
 
 /// 復旧用の記録を置くフォルダ: アプリの状態を置く場所の下 (プロジェクトファイルの隣ではない)。

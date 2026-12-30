@@ -44,6 +44,7 @@ fn opened(project: &Path) -> Answer {
         recovery_bytes: 0,
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
+        not_reopened: None,
         audio: None,
         job: None,
         started: None,

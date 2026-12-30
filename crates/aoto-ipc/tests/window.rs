@@ -281,6 +281,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         recovery_bytes: 0,
         protection: aoto_ipc::Protection::Protected,
         recovered: None,
+        not_reopened: None,
         audio: None,
         song_recording: None,
         song_recorded: None,

@@ -24,6 +24,7 @@ import type { MidiListing } from "./MidiListing";
 import type { MidiPlaced } from "./MidiPlaced";
 import type { MidiWritten } from "./MidiWritten";
 import type { MixDescriptor } from "./MixDescriptor";
+import type { NotReopened } from "./NotReopened";
 import type { PadCount } from "./PadCount";
 import type { ParamDescriptor } from "./ParamDescriptor";
 import type { Playhead } from "./Playhead";
@@ -94,6 +95,10 @@ protection: Protection,
  * いまの文書が、前の起動の作業を取り戻したものなら、その結果 ([`View::recovered`])。
  */
 recovered?: RecoveredWork, 
+/**
+ * 起動のときに開き直せなかった、前回のプロジェクト ([`View::not_reopened`])。
+ */
+not_reopened?: NotReopened, 
 /**
  * 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い。
  * (箱に入れてあるのは、ほかの応答を大きくしないため。JSON の形には関わらない。)

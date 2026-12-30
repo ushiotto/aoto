@@ -7,10 +7,10 @@ use crate::decimal;
 use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Imported, Job,
-    JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, OnScreen, Playhead,
-    PresetReport, Protection, Recording, Recoverable, RecoveredWork, Reduction, Request, ResultOf,
-    SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport, TakeList,
-    TakeResult, Windowed,
+    JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened, OnScreen,
+    Playhead, PresetReport, Protection, Recording, Recoverable, RecoveredWork, Reduction, Request,
+    ResultOf, SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport,
+    TakeList, TakeResult, Windowed,
 };
 
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
@@ -74,6 +74,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub recovered: Option<RecoveredWork>,
+    /// 起動のときに開き直せなかった、前回のプロジェクト。別の文書に替わるか、保存するまで出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub not_reopened: Option<NotReopened>,
     /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い (描くものではなく、頼んだ側が受け取るもの。
     /// 通し番号が同じ表示は、これを除いて同じ中身)。
     #[serde(default, skip_serializing_if = "Option::is_none")]

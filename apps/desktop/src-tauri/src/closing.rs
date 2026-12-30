@@ -232,6 +232,8 @@ pub fn exit_or_resume(state: &AppState, exit: impl FnOnce(), limit: Duration) {
 pub fn leave(state: &AppState) {
     if let Some(mut app) = state.app_within(LOCK_LIMIT) {
         app.leave();
+        drop(app);
+        state.remember();
     }
     state.jobs_settle(JOB_LIMIT);
 }
