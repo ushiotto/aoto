@@ -114,6 +114,12 @@ function whyKept(view: View, users: readonly Track[]): string | null {
     : `${users.map(({ name }) => plain(name)).join("、")} が使っています。先に、そこから外してください`;
 }
 
+/** アセットのフォルダの中のファイル `file` を、人の読む名前で。曲のものでなければ、そのまま。 */
+export function fileTitle({ asset_files: files, project }: View, file: string): string {
+  const id = files?.find((own) => own.file === file)?.asset;
+  return project.assets?.find((asset) => asset.id === id)?.source.name ?? file;
+}
+
 /** 音声ファイル `asset` を、一覧から外す。ファイルは消えない。 */
 export const removeAsset = ({ id }: Pick<Asset, "id">): ScreenCommand => ({ type: "asset_remove", asset: { id } });
 

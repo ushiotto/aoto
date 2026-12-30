@@ -8,6 +8,7 @@ import { describeControl, type Control } from "./controls";
 import type { Row } from "./featureMap";
 import { FIRST, type Survey } from "./mapParts";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
+import { LOOKING } from "./tidyShots";
 import type { Script } from "./stage";
 
 /** ショートカットの一覧のダイアログ。 */
@@ -144,6 +145,14 @@ const takes = (dialog: string, how: string, ...then: string[]): Overlay => ({
   how,
 });
 
+/** 音声ファイルの一覧で、使われていないファイルを調べてから。 */
+const tidying = (when: string, ...then: string[]): Overlay => ({
+  open: clicking(...LOOKING, ...then),
+  stage: { dialogs: "tidying_due" },
+  dialog: "音声ファイル",
+  how: `音声ファイルの一覧で、使われていないファイルを${when}`,
+});
+
 const OVERLAYS: Overlay[] = [
   { open: pressing("Meta+/"), key: "⌘/", stage: { dirty: false, path: null }, dialog: SHORTCUTS, how: "⌘/ で開いて" },
   ...closeChords.flatMap((chord): Overlay[] => [
@@ -186,6 +195,8 @@ const OVERLAYS: Overlay[] = [
     dialog: "音声ファイル",
     how: "音声ファイルの一覧で",
   },
+  tidying("調べて"),
+  tidying("調べ、期限の来た隔離があるのに隔離しようとして", "隔離する"),
   takes("録ったテイク", "録ったテイクの一覧で"),
   takes("このテイクを捨てますか?", "テイクを捨てるとき", "2026-12-24 22:30:00 · <track> › <scene> を捨てる"),
   recovery("作業を取り戻しました", "残った作業を取り戻したあと", `${SONG} の作業を取り戻す`, "それでも取り戻す"),

@@ -116,8 +116,8 @@ test("files a save could not take along are told until they are put away or coll
   answering({ left_behind: { from, files: [{ file: "40.wav", reason: "it is gone" }] } });
   await user.click(screen.getByRole("button", { name: "Save" }));
   await settled();
-  expect(bar()?.textContent).toContain("音声ファイル 1 個を写せなかった");
-  expect(bar()?.textContent).toContain("40.wav: it is gone");
+  expect(bar()?.textContent).toContain("音声ファイル 1 個を、新しい保存先へ写せなかった");
+  expect(bar()?.textContent).toContain("kick.wav: it is gone");
   await user.click(screen.getByRole("button", { name: "集める" }));
   await settled();
   expect(lastRequest()).toMatchObject({ op: "asset_collect", folder: from });

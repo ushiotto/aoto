@@ -5,7 +5,7 @@ export function FileNames({ summary, files }: { summary: string; files: readonly
       <summary>{summary}</summary>
       <ul>
         {files.map((file) => (
-          <li key={file} className="fit">
+          <li key={file} className="fit" title={file}>
             {file}
           </li>
         ))}

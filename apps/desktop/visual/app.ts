@@ -77,6 +77,7 @@ export async function open(
     const { pathname } = new URL(route.request().url());
     return route.fulfill({ path: join(DIST, pathname === "/" ? "index.html" : pathname) });
   });
+  if (scripted?.now !== undefined) await page.clock.setFixedTime(scripted.now);
   await page.addInitScript((initial) => {
     window.aotoStage = initial;
   }, stage);

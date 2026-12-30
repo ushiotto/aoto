@@ -2,10 +2,12 @@
 import { PAD_SHOTS } from "./padShots";
 import type { Shot } from "./shots";
 import { SLICE_SHOTS } from "./sliceShots";
+import { TIDY_SHOTS } from "./tidyShots";
 
 export const SAMPLER_SHOTS: Shot[] = [
   ...PAD_SHOTS,
   ...SLICE_SHOTS,
+  ...TIDY_SHOTS,
   {
     name: "sampler",
     shows: "サンプラーの音: 波形の上に、鳴らす区間・ループ・クロスフェードのハンドルがある",
