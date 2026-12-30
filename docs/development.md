@@ -171,7 +171,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 一覧の言う「当たらない理由」は、本当に当てたときの断りと同じ。画面は、それをそのまま出す | `aoto-app/tests/presets.rs` の `the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load`、`src/logic/presetRows.test.ts` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
 | `Command` の variant はすべて性質テストの対象。生成器の分け方 (`edit()` / `runtime()`) は `Command::class` と同じ | `aoto-core/tests/properties.rs` の `the_strategies_generate_every_command_in_its_own_class` | 3 |
-| `Command` の variant はすべて、編集か再生かに決まっている | `Command::route` の `match` に「それ以外」の腕がない (足した variant を選ぶまでコンパイルできない。`_ =>` を書くと clippy が落ちる) | 2 |
+| `Command` の variant はすべて、編集か再生かに決まっている | `commands!` の組が、性質 (`edit`・`runtime`・`history`) を持つ。性質のない組は書けず、行き先 (`Command::route`) はそこから作る | 2 |
 | 再生の状態を変える経路も `Session::dispatch` だけ | `Session` の再生の状態は非公開で、読み取りの `runtime()` しかない (`aoto-core/src/runtime.rs` の `compile_fail`) | 1 |
 | 起動・停止は、プロジェクト・Undo の履歴・プロジェクトの revision・保存される中身・`dirty` を変えない | `aoto-core/tests/runtime.rs` の `a_runtime_command_changes_nothing_but_the_runtime_and_an_edit_starts_nothing`、`aoto-harness/tests/playback_runtime.rs` の `playback_never_dirties_the_document_and_nothing_plays_after_open` | 3 |
 | 編集・Undo・Redo で鳴り出さない。再生の状態は、プロジェクトにないクリップを指さない | 同上 (`assert_runtime_fits`) | 3 |
@@ -373,10 +373,6 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 何も挿していないマスターは、音を 1 ビットも変えない | 同 `a_master_that_holds_nothing_changes_nothing` | 3 |
 | 鍵の輪は、出力とセンドの輪と同じ検査で断り、画面に出る理由も同じ検査から出る | `aoto-core/tests/routing.rs` の `a_key_closes_a_loop_with_every_other_kind_of_path_and_is_refused_by_the_same_rule` ほか | 3 |
 | CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
-| エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
-| エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
-| エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
-| エフェクトの部品を足したら、上の 3 つのテストにも足す | `aoto-harness/tests/dsp_blocks.rs` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
 | 試し聞きは、鳴らしていなければ出力を 1 ビットも変えず、鳴らせば足すだけ。古い番号の音は 1 フレームも鳴らず、確保も解放もせず、ブロックの切り方によらない。許し (`over`) のない音は、鳴らす・止める・大きさ・読むのがどの順でも、同時でも、0 dBFS を超えて出ない | `aoto-engine/tests/preview.rs`、`aoto-harness/tests/preview_threads.rs`、`apps/desktop/src-tauri/src/preview_tests.rs` | 3 |
 | 試し聞きで聞こえるのは、最後に頼んだ、止めていない音だけ。`over` と頼まないかぎり、0 dBFS を超えて出ない。文書は変わらず、答えないディスクに誰も待たされない | `apps/desktop/src-tauri/src/previews_tests.rs`、`aoto-harness/tests/hung_read.rs` | 3 |
@@ -474,7 +470,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    保存したファイルの形が変わるので、ファイルの版を上げる: `crates/aoto-file/src/migrations/` に、
    古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を 1 個、`crates/aoto-file/tests/fixtures/` に足す
    (やり方は `migrations/mod.rs` の先頭。足さないと、いまの版の見本が「項目が足りない」で読めなくなり、テストが落ちる)。
-2. **Command** — `crates/aoto-core/src/command.rs` の `Command` に variant を足し、`Command::route` で編集か再生かを選ぶ
+2. **Command** — `crates/aoto-core/src/command.rs` の `commands!` に variant を足す。編集なら `edit`、再生なら `runtime` の組に書く
    (選ばないとコンパイルが通らない。プロジェクトを変えるなら編集。この例は編集)。
    上に書いた `///` が CLI のヘルプになる。対象は selector (`TrackRef` / `SceneRef` / `ClipRef` / `NoteRef`) で受ける。
    そうすれば、1 始まりの番号でも ID でも指せる。

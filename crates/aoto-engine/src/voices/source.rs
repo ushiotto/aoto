@@ -23,22 +23,22 @@ use crate::synth::noise::WhiteNoise;
 use crate::synth::osc::{Oscillator, Waveform};
 use crate::synth::pitch_to_hz;
 
-pub const ATTACK_SECONDS: f64 = 0.002;
+pub(crate) const ATTACK_SECONDS: f64 = 0.002;
 pub const RELEASE_SECONDS: f64 = 0.005;
 /// ノート 1 つ (velocity 127) のピーク振幅。和音を重ねる前提で小さめ。
-pub const SAW_AMP: f64 = 0.2;
-pub const KICK_AMP: f64 = 0.8;
-pub const HAT_AMP: f64 = 0.3;
+pub(crate) const SAW_AMP: f64 = 0.2;
+pub(crate) const KICK_AMP: f64 = 0.8;
+pub(crate) const HAT_AMP: f64 = 0.3;
 /// キックの音程が落ちる速さと、音量が減る速さ (秒)。
-pub const KICK_SWEEP_SECONDS: f64 = 0.025;
-pub const KICK_DECAY_SECONDS: f64 = 0.18;
+pub(crate) const KICK_SWEEP_SECONDS: f64 = 0.025;
+pub(crate) const KICK_DECAY_SECONDS: f64 = 0.18;
 /// 叩いた瞬間は基音の何倍の高さから落ちてくるか (基音に足す分)。
-pub const KICK_SWEEP_RATIO: f64 = 4.0;
+pub(crate) const KICK_SWEEP_RATIO: f64 = 4.0;
 /// ハットの金属音を作る矩形波の周波数 (Hz、ノート 60 のとき)。互いに倍音関係にない。
-pub const HAT_PARTIALS: [f64; 6] = [2490.0, 3170.0, 4150.0, 5230.0, 6540.0, 8150.0];
+pub(crate) const HAT_PARTIALS: [f64; 6] = [2490.0, 3170.0, 4150.0, 5230.0, 6540.0, 8150.0];
 /// ハットの音量が減る速さ (秒) の範囲。ノートの長さの 1/4 を、この範囲に寄せる。
-pub const MIN_HAT_DECAY_SECONDS: f64 = 0.005;
-pub const MAX_HAT_DECAY_SECONDS: f64 = 0.5;
+pub(crate) const MIN_HAT_DECAY_SECONDS: f64 = 0.005;
+pub(crate) const MAX_HAT_DECAY_SECONDS: f64 = 0.5;
 /// 減っていく音 (kick / hat) は、音量の包絡がこれ (-120 dB) を下回ったフレームで鳴り終わる。
 /// 指数の減り方は 0 に着かないので、ここで止める (止めた先は、ちょうど 0)。
 pub const SILENCE: f64 = 1e-6;
@@ -52,7 +52,7 @@ const HALF_TURN: u64 = 1 << 63;
 
 /// 発音を作るのに使う、サンプルレートとテンポで決まる値。[`crate::Engine::new`] が作る (表を確保する)。
 #[derive(Debug, Clone)]
-pub struct Tuning {
+pub(crate) struct Tuning {
     rate: SampleRate,
     sample_rate: f64,
     /// ノート番号ごとの、1 フレームで進む位相 (周波数 / サンプルレート)。
@@ -247,7 +247,7 @@ impl Tuning {
     }
 
     #[must_use]
-    pub fn new(rate: SampleRate) -> Self {
+    pub(crate) fn new(rate: SampleRate) -> Self {
         let sample_rate = f64::from(rate.hz());
         let frame = 1.0 / sample_rate;
         Self {
@@ -274,7 +274,7 @@ impl Tuning {
     }
 
     /// テンポを `bpm` にする (ノートの長さを秒にするのに使う)。
-    pub fn set_tempo(&mut self, bpm: f64) {
+    pub(crate) fn set_tempo(&mut self, bpm: f64) {
         #[expect(
             clippy::cast_precision_loss,
             reason = "1 拍の tick 数は 2^53 よりずっと小さい"

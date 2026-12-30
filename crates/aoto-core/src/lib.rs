@@ -68,7 +68,7 @@ pub use choices::{
     AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
     SatShape, WaveTable,
 };
-pub use command::{Command, CommandClass, CommandError};
+pub use command::{family, Command, CommandClass, CommandError, Family};
 pub use devices::{
     AnalogSettings, ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings,
     CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, FmSettings,

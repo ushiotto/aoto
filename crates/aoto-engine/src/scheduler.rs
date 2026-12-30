@@ -254,7 +254,7 @@ impl ClipPlan {
     /// `lead` は、範囲の最初のフレームが、その頭の拍より前に受け持つ長さ: ループを折り返したフレームの頭は、ループの始まり
     /// ちょうどになるが、クリップの時計では、折り返す前の拍から始まっている。そのあいだのイベントも、このフレームで起きる。
     /// `floor` は、クリップの頭から、もう済んだことにする長さ (tick): それより前のイベントは渡さない ([`crate::song`])。
-    pub fn schedule_from(
+    pub(crate) fn schedule_from(
         &self,
         timeline: &Timeline,
         origin: ClipOrigin,

@@ -161,7 +161,7 @@ fn the_strategies_generate_every_command_in_its_own_class() {
                 command.class(),
                 class,
                 "{command:?} は strategies.rs の {name} が作りますが、Command::class は別の分類です。\n\
-                 crates/aoto-core/src/command.rs の Command::route と、生成器の置き場所をそろえてください。"
+                 crates/aoto-core/src/command.rs の commands! の組 (edit か runtime か) と、生成器の置き場所をそろえてください。"
             );
         }
     }

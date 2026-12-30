@@ -5,30 +5,30 @@
 use std::ops::{Add, Mul, Sub};
 
 /// 横に並べる発音の数。
-pub const LANES: usize = 8;
+pub(crate) const LANES: usize = 8;
 
 /// 発音ごとの値。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Lanes([f64; LANES]);
+pub(crate) struct Lanes([f64; LANES]);
 
 impl Lanes {
-    pub const fn all(value: f64) -> Self {
+    pub(crate) const fn all(value: f64) -> Self {
         Self([value; LANES])
     }
 
     /// `lane` 列めの値。
-    pub fn at(&self, lane: usize) -> f64 {
+    pub(crate) fn at(&self, lane: usize) -> f64 {
         self.0.get(lane).copied().unwrap_or_default()
     }
 
-    pub fn put(&mut self, lane: usize, value: f64) {
+    pub(crate) fn put(&mut self, lane: usize, value: f64) {
         if let Some(own) = self.0.get_mut(lane) {
             *own = value;
         }
     }
 
     #[inline]
-    pub fn map(mut self, change: impl Fn(f64) -> f64) -> Self {
+    pub(crate) fn map(mut self, change: impl Fn(f64) -> f64) -> Self {
         for own in &mut self.0 {
             *own = change(*own);
         }
@@ -45,7 +45,7 @@ impl Lanes {
 
     /// 1 を、それぞれで割ったもの。
     #[inline]
-    pub fn recip(self) -> Self {
+    pub(crate) fn recip(self) -> Self {
         self.map(f64::recip)
     }
 }
