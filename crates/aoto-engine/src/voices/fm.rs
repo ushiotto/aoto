@@ -9,9 +9,10 @@
 
 use std::f64::consts::TAU;
 
-use aoto_core::{DeviceSettings, FmShape, ParamId, SampleRate};
+use aoto_core::{DeviceSettings, FmShape, SampleRate};
 
 use super::envelope::{Contour, Envelope};
+use super::moving::{detune, Moves};
 use super::sampler::{frames, gain_of};
 use super::source::Fade;
 use crate::synth::osc::MAX_PHASE_INCREMENT;
@@ -34,8 +35,6 @@ pub(crate) struct Patch {
     pub(super) index: f64,
     pub(super) sweep: Contour,
     pub(super) shape: FmShape,
-    /// 鳴っている音の高さの比と深さが、新しい値に着くまでのフレーム数。
-    pub(super) glide: u32,
 }
 
 impl Patch {
@@ -52,7 +51,7 @@ impl Patch {
             },
             release: frames(sampler.smp_release_ms, rate).max(1),
             gain: gain_of(sampler.smp_gain_db),
-            ratio: f64::from(fm.fm_ratio) * (f64::from(fm.fm_fine) / 1_200.0).exp2(),
+            ratio: f64::from(fm.fm_ratio) * detune(fm.fm_fine.into()),
             index: f64::from(fm.fm_index),
             sweep: Contour {
                 attack: frames(fm.fm_attack_ms, rate),
@@ -60,57 +59,7 @@ impl Patch {
                 sustain: f64::from(fm.fm_sustain),
             },
             shape: fm.fm_shape,
-            glide: ParamId::FmIndex.descriptor().smoothing.frames(rate),
         })
-    }
-}
-
-/// まっすぐ目標へ向かう値。着いたフレームでは、ちょうど目標になる。
-#[derive(Debug, Clone, Copy)]
-struct Glide {
-    value: f64,
-    target: f64,
-    step: f64,
-    left: u32,
-}
-
-impl Glide {
-    const fn at(value: f64) -> Self {
-        Self {
-            value,
-            target: value,
-            step: 0.0,
-            left: 0,
-        }
-    }
-
-    /// `target` へ、`frames` フレームで向かう。もうそこへ向かっていれば、何も変えない。
-    fn aim(&mut self, target: f64, frames: u32) {
-        if self.target.to_bits() == target.to_bits() {
-            return;
-        }
-        if frames == 0 {
-            *self = Self::at(target);
-            return;
-        }
-        self.target = target;
-        self.left = frames;
-        self.step = (target - self.value) / f64::from(frames);
-    }
-
-    /// いまの値を返してから 1 フレーム進む。
-    #[inline]
-    fn tick(&mut self) -> f64 {
-        let out = self.value;
-        if self.left > 0 {
-            self.left -= 1;
-            self.value = if self.left == 0 {
-                self.target
-            } else {
-                out + self.step
-            };
-        }
-        out
     }
 }
 
@@ -138,13 +87,15 @@ fn sine(turns: f64) -> f64 {
 /// FM の発音 1 つ。
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Fm {
+    /// `ratio` と `index` は、最後に聞いた値 ([`Moves`])。
     patch: Patch,
+    /// 途中から鳴らすとき、まだ 1 フレームも書いていなければ、発音からのフレーム数と、そのときの `increment`。変調する波の位相は、
+    /// はじめに聞く比から求める: 比が動いているときは、いまの比でずっと鳴っていたことにする。
+    entering: Option<(f64, f64)>,
     /// 位相 (周期)。
     phases: [f64; OPERATORS],
     /// ノートの高さの、1 フレームの位相の進み。
     increment: f64,
-    ratio: Glide,
-    index: Glide,
     envelope: Envelope,
     sweep: Envelope,
     amp: f64,
@@ -166,12 +117,9 @@ impl Fm {
         let frames = age as f64;
         Self {
             patch: *patch,
-            phases: std::array::from_fn(|operator| {
-                (frames * step_of(operator, increment, patch.ratio)).fract()
-            }),
+            entering: (age > 0).then_some((frames, increment)),
+            phases: [0.0; OPERATORS],
             increment,
-            ratio: Glide::at(patch.ratio),
-            index: Glide::at(patch.index),
             envelope: Envelope::at(&patch.contour, age),
             sweep: Envelope::at(&patch.sweep, age),
             amp: velocity * FM_AMP * patch.gain,
@@ -183,12 +131,6 @@ impl Fm {
         self.increment = increment;
     }
 
-    /// 変調する波の高さと深さが、`patch` の値へ滑らかに動く。ほかの値は、鳴り始めたときのまま。
-    pub(super) fn aim(&mut self, patch: &Patch) {
-        self.ratio.aim(patch.ratio, patch.glide);
-        self.index.aim(patch.index, patch.glide);
-    }
-
     pub(super) fn release(&mut self) {
         self.envelope.release(self.patch.release);
     }
@@ -197,8 +139,13 @@ impl Fm {
         self.envelope.is_done()
     }
 
-    /// `out` に足す。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
-    pub(super) fn render(&mut self, mut fade: Option<&mut Fade>, out: &mut [f64]) -> usize {
+    /// `out` に足す。`moves` があれば、そのフレームごとの値を聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
+    pub(super) fn render(
+        &mut self,
+        mut fade: Option<&mut Fade>,
+        moves: Option<Moves<'_>>,
+        out: &mut [f64],
+    ) -> usize {
         let mut written = 0;
         for chunk in out.chunks_mut(BATCH) {
             let mut levels = [0.0; BATCH];
@@ -218,7 +165,7 @@ impl Fm {
                 *level = self.envelope.tick(&self.patch.contour) * self.amp * gain;
                 count += 1;
             }
-            let waves = self.waves(count);
+            let waves = self.waves(moves.map(|own| own.part(written..written + count)), count);
             for ((sample, wave), level) in chunk.iter_mut().zip(waves).zip(levels).take(count) {
                 *sample += wave * level;
             }
@@ -232,12 +179,24 @@ impl Fm {
 
     /// 次の `count` フレームの波。変調する側から順に計算する。
     #[inline]
-    fn waves(&mut self, count: usize) -> [f64; BATCH] {
-        let mut depth = [0.0; BATCH];
-        let mut ratios = [0.0; BATCH];
-        for (depth, ratio) in depth.iter_mut().zip(&mut ratios).take(count) {
-            *depth = self.sweep.tick(&self.patch.sweep) * self.index.tick() / TAU;
-            *ratio = self.ratio.tick();
+    fn waves(&mut self, moves: Option<Moves<'_>>, count: usize) -> [f64; BATCH] {
+        let mut ratios = [self.patch.ratio; BATCH];
+        let mut depth = [self.patch.index; BATCH];
+        if let Some(moves) = moves {
+            let heard = moves.ratio.iter().zip(moves.index);
+            for ((ratio, index), own) in ratios.iter_mut().zip(&mut depth).zip(heard) {
+                (*ratio, *index) = (*own.0, *own.1);
+                (self.patch.ratio, self.patch.index) = (*own.0, *own.1);
+            }
+        }
+        if let Some((frames, increment)) = self.entering.take_if(|_| count > 0) {
+            let [ratio, ..] = ratios;
+            self.phases = std::array::from_fn(|operator| {
+                (frames * step_of(operator, increment, ratio)).fract()
+            });
+        }
+        for depth in depth.iter_mut().take(count) {
+            *depth = self.sweep.tick(&self.patch.sweep) * *depth / TAU;
         }
         let mut waves = [0.0; BATCH];
         for (operator, phase) in self.phases.iter_mut().enumerate().rev() {
@@ -267,7 +226,7 @@ mod tests {
     use aoto_core::FmShape;
     use proptest::prelude::*;
 
-    use super::{sine, Contour, Fade, Fm, Patch, FM_AMP};
+    use super::{sine, Contour, Fade, Fm, Moves, Patch, FM_AMP};
 
     const RATE: f64 = 48_000.0;
 
@@ -285,13 +244,12 @@ mod tests {
             index,
             sweep: held,
             shape: FmShape::Smooth,
-            glide: 240,
         }
     }
 
     fn play(voice: &mut Fm, frames: usize) -> Vec<f64> {
         let mut out = vec![0.0; frames];
-        voice.render(None, &mut out);
+        voice.render(None, None, &mut out);
         out
     }
 
@@ -348,23 +306,27 @@ mod tests {
                 index,
                 sweep,
                 shape,
-                glide: 240,
             },
         )
     }
 
-    /// つまみが動くと、`glide` フレームのあとは、初めからその深さで鳴らしたのと同じ音になる。途中で飛ばない。同じ値なら、何も変わらない。
+    /// 動いている値を聞くと、止まったあとは、初めからその深さで鳴らしたのと同じ音になる。途中で飛ばない。
     #[test]
-    fn a_turned_knob_moves_the_sounding_note_without_a_step() {
+    fn a_moved_value_is_heard_without_a_step_and_held() {
         let (from, to) = (patch(1.0, 1.0), patch(1.0, 20.0));
         let hz = 110.0 / RATE;
         let mut moved = Fm::at(&from, hz, 1.0, 0);
         play(&mut moved, 1_000);
-        let mut still = moved;
-        still.aim(&from);
-        assert_eq!(play(&mut still, 500), play(&mut moved.clone(), 500));
-        moved.aim(&to);
-        let heard = play(&mut moved, 1_000);
+        let index: Vec<f64> = (1..=240)
+            .map(|at| 1.0 + 19.0 * f64::from(at) / 240.0)
+            .collect();
+        let mut heard = vec![0.0; 240];
+        let moves = Moves {
+            ratio: &[1.0; 240],
+            index: &index,
+        };
+        moved.render(None, Some(moves), &mut heard);
+        heard.extend(play(&mut moved, 760));
         let told = play(&mut Fm::at(&to, hz, 1.0, 1_000), 1_000);
         assert!(furthest(&heard[240..], &told[240..]) < 1e-6);
         assert!(furthest(&heard[..240], &told[..240]) > 0.01);
@@ -372,6 +334,22 @@ mod tests {
         let fastest = TAU * hz * (1.0 + 20.0) + 19.0 / 240.0;
         let jumps = heard.windows(2).map(|own| (own[1] - own[0]).abs());
         assert!(jumps.fold(0.0, f64::max) <= FM_AMP * fastest);
+    }
+
+    /// 途中から鳴らすノートは、はじめに聞く比で、ずっと鳴っていたことになる。ノートを作ったときのつまみの値ではない。
+    #[test]
+    fn a_note_entered_midway_takes_the_ratio_it_hears() {
+        let hz = 110.0 / RATE;
+        let moves = Moves {
+            ratio: &[3.0; 500],
+            index: &[4.0; 500],
+        };
+        let mut heard = vec![0.0; 500];
+        Fm::at(&patch(1.0, 9.0), hz, 1.0, 777).render(None, Some(moves), &mut heard);
+        assert_eq!(
+            heard,
+            play(&mut Fm::at(&patch(3.0, 4.0), hz, 1.0, 777), 500)
+        );
     }
 
     proptest! {
@@ -385,7 +363,7 @@ mod tests {
             let own = Patch { shape: FmShape::Smooth, ..own };
             let mut first = Fm::at(&own, hz / RATE, 0.8, 0);
             let mut whole = vec![0.0; age + 2_000];
-            first.render(None, &mut whole);
+            first.render(None, None, &mut whole);
             let rest = whole.split_off(age);
             let mut late = Fm::at(&own, hz / RATE, 0.8, age as u64);
             let far = furthest(&play(&mut late, 2_000), &rest);
@@ -402,9 +380,13 @@ mod tests {
                 let mut voice = Fm::at(&own, hz / RATE, 1.0, 0);
                 let mut out = Vec::new();
                 for (part, frames) in [held, 4_000].into_iter().enumerate() {
-                    if part == 1 {
-                        voice.aim(&Patch { ratio: own.ratio + 1.0, index: 30.0, ..own });
-                    }
+                    // 後ろの半分では、比も深さも、フレームごとに動く。
+                    let trail = |from: f64| -> Vec<f64> {
+                        (0..frames).map(|at| from + at as f64 * 1e-3).collect()
+                    };
+                    let (ratio, index) = (trail(own.ratio), trail(own.index));
+                    let moves = Moves { ratio: &ratio, index: &index };
+                    let mut done = 0;
                     let mut fade = (stolen && part == 1).then(|| Fade::over(48));
                     let mut own = vec![0.0; frames];
                     let mut rest = own.as_mut_slice();
@@ -413,10 +395,12 @@ mod tests {
                             break;
                         }
                         let (now, later) = rest.split_at_mut((*cut).min(rest.len()));
-                        voice.render(fade.as_mut(), now);
+                        let moves = moves.part(done..done + now.len());
+                        done += now.len();
+                        voice.render(fade.as_mut(), (part == 1).then_some(moves), now);
                         rest = later;
                     }
-                    out.extend(own.iter().map(|own| own.to_bits()));
+                    out.extend(own.iter().map(|own: &f64| own.to_bits()));
                     voice.release();
                 }
                 (out, voice.is_done() || stolen)

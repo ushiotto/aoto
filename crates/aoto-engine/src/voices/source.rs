@@ -11,6 +11,7 @@ use aoto_pcm::Samples;
 
 use super::fm::{self, Fm};
 use super::kernel::Kernels;
+use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
 use crate::chain::Frame;
@@ -158,11 +159,6 @@ impl Source {
             })
         };
         drums.iter().filter_map(choke).collect()
-    }
-
-    /// つまみを動かすと、鳴っているノートの音も変わる値があるか。
-    pub(crate) const fn moves_sounding_notes(&self) -> bool {
-        matches!(self, Self::Fm(_))
     }
 
     /// 弾いた音が、前の音を止めることがあるか。
@@ -521,14 +517,21 @@ pub(crate) struct Bus<'a> {
     pub(crate) stereo: &'a mut [Frame],
     /// `stereo` に足したか。
     pub(crate) sampled: bool,
+    /// トラックの音源の値が動いていれば、そのフレームごとの値 (`mono` と同じ長さ)。
+    pub(super) moves: Option<Moves<'a>>,
 }
 
 impl<'a> Bus<'a> {
-    pub(crate) const fn new(mono: &'a mut [f64], stereo: &'a mut [Frame]) -> Self {
+    pub(crate) const fn new(
+        mono: &'a mut [f64],
+        stereo: &'a mut [Frame],
+        moves: Option<Moves<'a>>,
+    ) -> Self {
         Self {
             mono,
             stereo,
             sampled: false,
+            moves,
         }
     }
 
@@ -752,14 +755,6 @@ impl Voice {
         }
     }
 
-    /// 音源のつまみが動いた。鳴っている FM の、変調する波の高さと深さが、新しい値へ滑らかに動く。ほかの値と、ほかの音源は、
-    /// 次のノートから。
-    pub(super) fn recast(&mut self, source: &Source) {
-        if let (Self::Fm(fm), Source::Fm(patch)) = (self, source) {
-            fm.aim(patch);
-        }
-    }
-
     /// 鳴っている途中で、高さをノート番号 `pitch` の周波数の `ratio` 倍にする。位相と音量は途切れない。
     pub(super) fn bend(&mut self, pitch: u8, ratio: f64, tuning: &Tuning) {
         let increment = tuning.increment(pitch) * ratio;
@@ -866,7 +861,7 @@ impl Voice {
             Self::Saw(saw) => add(saw, out.mono),
             Self::Kick(kick) => add(kick, out.mono),
             Self::Hat(hat) => add(hat, out.mono),
-            Self::Fm(fm) => fm.render(None, out.mono),
+            Self::Fm(fm) => fm.render(None, out.moves, out.mono),
             Self::Sampler(sampler) => {
                 out.sampled = true;
                 sampler.render(None, out.stereo)
@@ -884,7 +879,7 @@ impl Voice {
             Self::Saw(saw) => add_fading(saw, fade, out.mono),
             Self::Kick(kick) => add_fading(kick, fade, out.mono),
             Self::Hat(hat) => add_fading(hat, fade, out.mono),
-            Self::Fm(fm) => fm.render(Some(fade), out.mono),
+            Self::Fm(fm) => fm.render(Some(fade), out.moves, out.mono),
             Self::Sampler(sampler) => {
                 out.sampled = true;
                 sampler.render(Some(fade), out.stereo)

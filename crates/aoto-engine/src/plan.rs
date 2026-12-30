@@ -75,7 +75,7 @@ use crate::strip::StripPlan;
 use crate::timeline::Timeline;
 use crate::timeline::{whole_ticks_per_frame, Playback};
 use crate::transport::TransportPlan;
-use crate::voices::{Choke, Lender, Patch, Source};
+use crate::voices::{Choke, Dials, Lender, Patch, Source};
 
 // ノートの添字を 16 bit で持つ (索引の大きさを、ノート 1 つにつき数十バイトに抑える)。
 const _: () = assert!(
@@ -724,6 +724,8 @@ pub(crate) struct TrackPlan {
     pub(crate) notes: NoteChain,
     /// 音源。
     pub(crate) source: Source,
+    /// 音源の値のうち、鳴っているノートの音も変えるもの。
+    pub(crate) dials: Dials,
     /// 録音の対象か。弾いた音 ([`crate::live`]) が鳴る。
     pub(crate) armed: bool,
     /// 入力の音を、いつ聞くか。アームも見てある: `Auto` なら、クリップが鳴っていないあいだ。
@@ -1742,7 +1744,14 @@ impl Planner {
             })
             .map(
                 |(ear, source, notes, (track, heard, (edges, arrived), (delays, layout)))| {
+                    let own = (Host::Track(track.id), track.lines.as_slice());
+                    let song = self.lanes.along_the_song(own, bpm, self.rate);
+                    let lanes = TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
+                        self.lanes.of(clip, bpm, self.rate)
+                    });
+                    let mods = TrackMods::of(track, self.rate);
                     TrackPlan {
+                        dials: Dials::of(track, &source, (&lanes, &mods), self.rate),
                         edges,
                         arrived,
                         id: track.id,
@@ -1813,14 +1822,8 @@ impl Planner {
                             let index = (frame_ticks, &ear);
                             self.index((clip, labels), sample_of(clip), index, &mut kept)
                         }),
-                        lanes: {
-                            let own = (Host::Track(track.id), track.lines.as_slice());
-                            let song = self.lanes.along_the_song(own, bpm, self.rate);
-                            TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
-                                self.lanes.of(clip, bpm, self.rate)
-                            })
-                        },
-                        mods: TrackMods::of(track, self.rate),
+                        lanes,
+                        mods,
                     }
                 },
             )
