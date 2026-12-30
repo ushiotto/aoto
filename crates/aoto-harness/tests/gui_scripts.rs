@@ -1431,6 +1431,12 @@ fn scripts() -> Vec<Script> {
         script("map_routing", Session::default()).setup(map_routing()),
         script("map_stopped", Session::default()).setup(map_names()),
         // ラックのチェーンの行。
+        script("map_fm", Session::default()).setup({
+            let mut commands = map_names();
+            // 音源の前に、ノートのデバイスが 3 つ。
+            commands.push(set(1, 4, ParamId::Instrument, Instrument::Fm));
+            commands
+        }),
         script("map_racks", Session::default()).setup({
             let mut commands = map_names();
             // ノートのデバイスと音源のうしろ。
