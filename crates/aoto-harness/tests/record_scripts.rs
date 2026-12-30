@@ -58,18 +58,46 @@ fn record_envs(source: &str, file: &str) -> Vec<String> {
         .collect()
 }
 
+/// `dir` の中の、すべての `.rs`。フォルダの中のフォルダも見る。
+fn sources(dir: &Path) -> Vec<PathBuf> {
+    entries(dir)
+        .into_iter()
+        .flat_map(|path| {
+            if path.is_dir() {
+                sources(&path)
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                vec![path]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect()
+}
+
+/// `path` (クレートのフォルダからの位置) のテストを選ぶ、`cargo test` の引数と、テストの名前の頭に付くモジュール。
+///
+/// `src/a/b.rs` は `a::b::`。`tests/a.rs` と `tests/a/main.rs` は、テスト `a` の根。`tests/a/b.rs` は、その中の `b::`。
+fn place_of(path: &str) -> (String, String) {
+    let mut parts: Vec<&str> = path.trim_end_matches(".rs").split('/').collect();
+    let folder = parts.remove(0);
+    let target = if folder == "tests" {
+        format!(" --test {}", parts.remove(0))
+    } else {
+        String::new()
+    };
+    if matches!(parts.last(), Some(&("main" | "lib" | "mod"))) {
+        parts.pop();
+    }
+    // 名前のうしろにも `::` が付くように、空の名前を足してつなぐ。
+    if !parts.is_empty() {
+        parts.push("");
+    }
+    (target, parts.join("::"))
+}
+
 /// 1 つのファイルの、書くテストを実行する行。`package` はクレートの名前、`path` はクレートのフォルダからの位置。
 fn commands_for(package: &str, path: &str, file: &str) -> Vec<String> {
-    let stem = path
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .trim_end_matches(".rs");
-    let (target, module) = if path.starts_with("tests/") {
-        (format!(" --test {stem}"), String::new())
-    } else {
-        (String::new(), format!("{stem}::"))
-    };
+    let (target, module) = place_of(path);
     let mut commands = Vec::new();
     for test in file.split("\n#[test]\n").skip(1) {
         let body = test.split("\n}\n").next().unwrap_or(test);
@@ -108,12 +136,10 @@ fn expected() -> BTreeSet<String> {
             if !folder.is_dir() {
                 continue;
             }
-            for path in entries(&folder) {
-                if path.extension().is_some_and(|extension| extension == "rs") {
-                    let within = path.strip_prefix(&package).expect("inside the package");
-                    let within = within.to_string_lossy();
-                    commands.extend(commands_for(name, &within, &read(&path)));
-                }
+            for path in sources(&folder) {
+                let within = path.strip_prefix(&package).expect("inside the package");
+                let within = within.to_string_lossy();
+                commands.extend(commands_for(name, &within, &read(&path)));
             }
         }
     }
@@ -177,4 +203,19 @@ fn the_writing_tests_are_found_by_literal_and_by_constant() {
         commands_for("some-crate", "src/inner.rs", &file)[0],
         "AOTO_UPDATE_A=1 cargo test -q -p some-crate -- --exact inner::writes_a"
     );
+}
+
+#[test]
+fn a_test_is_named_by_the_folders_it_lies_in() {
+    let place = |path: &str| {
+        let (target, module) = place_of(path);
+        format!("{target}|{module}")
+    };
+    assert_eq!(place("src/inner.rs"), "|inner::");
+    assert_eq!(place("src/outer/inner.rs"), "|outer::inner::");
+    assert_eq!(place("src/outer/mod.rs"), "|outer::");
+    assert_eq!(place("src/main.rs"), "|");
+    assert_eq!(place("tests/some.rs"), " --test some|");
+    assert_eq!(place("tests/some/main.rs"), " --test some|");
+    assert_eq!(place("tests/some/part.rs"), " --test some|part::");
 }
