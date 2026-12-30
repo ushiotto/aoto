@@ -2367,8 +2367,11 @@ mod tests {
             let aoto_core::Range::Choice { choices } = param.descriptor().range else {
                 continue;
             };
-            // 音符の長さは多いので、並べずに、書き方を説明している。
-            if param == ParamId::DelaySync {
+            // 値が多いので、並べずに、書き方や使い方を説明している。
+            if matches!(
+                param,
+                ParamId::DelaySync | ParamId::ArpRate | ParamId::ScaleType
+            ) {
                 continue;
             }
             let value = clap::ValueEnum::to_possible_value(&param).expect("a value");
@@ -2377,11 +2380,16 @@ mod tests {
                 continue;
             };
             let listed = listed.split(')').next().expect("a list");
-            let told: Vec<&str> = listed
-                .split('、')
-                .map(|own| own.trim_start_matches('`'))
-                .map(|own| own.split(['`', ' ', 'で']).next().unwrap_or(own))
-                .collect();
+            // かっこの中の説明に、ほかのパラメータの名前が出ることがある (arp_style の arp_seed)。
+            let mut told: Vec<&str> = Vec::new();
+            for own in listed
+                .split(|own: char| !own.is_ascii_alphanumeric() && !"_#".contains(own))
+                .filter(|own| !own.is_empty() && !ParamId::all().any(|other| other.name() == *own))
+            {
+                if !told.contains(&own) {
+                    told.push(own);
+                }
+            }
             let taken: Vec<&str> = choices.iter().filter_map(|own| own.choice_name()).collect();
             assert_eq!(told, taken, "{param}: {doc}");
             named += 1;

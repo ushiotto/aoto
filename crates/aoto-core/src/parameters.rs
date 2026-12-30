@@ -223,7 +223,7 @@ pub enum ParamId {
     DelayTimeMs,
     /// ディレイの左右のずれ (ms)。正なら右が、負なら左が、そのぶん遅い
     DelayOffsetMs,
-    /// ディレイの行き来 (stereo で左右別々、ping-pong で左右交互)
+    /// ディレイの行き来 (stereo で左右別々、`ping_pong` で左右交互)
     DelayMode,
     /// ディレイのフィードバック (1 で 100 %)。1 以上では消えずに鳴り続ける。戻す音は 0 dB を超えたところから曲がり、+6 dB より大きくならない
     DelayFeedback,
