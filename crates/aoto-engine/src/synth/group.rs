@@ -5,6 +5,9 @@
 use super::filter::LADDER_MAX_FEEDBACK;
 use super::lanes::{Lanes, LANES};
 
+/// 1 組に並べる発音の数。
+pub const WIDTH: usize = LANES;
+
 /// 1 度に通すフレーム数の上限。
 pub const SPAN: usize = 32;
 
@@ -67,7 +70,18 @@ impl Group {
     /// `shape` の発音を、もう 1 つ並べられるか。
     #[must_use]
     pub fn takes(&self, shape: Shape) -> bool {
-        self.used < LANES && self.ladder == (shape == Shape::Ladder)
+        self.used < LANES && self.admits(shape)
+    }
+
+    /// 並べたものを降ろす。種類はそのまま。残った値は、次に並べるものが上書きする。
+    pub fn empty(&mut self) {
+        self.used = 0;
+    }
+
+    /// `shape` の発音と、同じ組で通せるか。
+    #[must_use]
+    pub fn admits(&self, shape: Shape) -> bool {
+        self.ladder == (shape == Shape::Ladder)
     }
 
     /// 発音を 1 つ並べて、その列の番号を返す。`feeds` は [`SPAN`] フレームまで。
