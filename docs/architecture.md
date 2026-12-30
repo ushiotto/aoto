@@ -2154,7 +2154,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
   | 誰が | いつ | 何を |
   | --- | --- | --- |
   | 音声コールバック | 呼ばれるたびに 1 度 | `Engine::publish_meters` が、固定の大きさの原子的な数の並び (`Board`) に書く。確保もロックもしない。待たない |
-  | アプリの `keep_metering` | 50 ms ごと、窓が見えているあいだだけ | `Board` を読み、前と変わっていれば、出来事 `meters` を画面に送る (プロジェクトは運ばない) |
+  | アプリの `feeds::metering` | 50 ms ごと、窓が見えているあいだだけ | `Board` を読み、前と変わっていれば、出来事 `meters` を画面に送る (プロジェクトは運ばない) |
   | CLI | `aoto --live meters` のとき | 同じ値を読む (`Request::Meters`。読むだけの依頼) |
 
   音声の流れがない、または流れがまだ前の文書を鳴らしているあいだは、すべて無音と答える。

@@ -237,6 +237,10 @@ pub fn leave(state: &AppState) {
 }
 
 /// スレッドを起こす。起こせたら `true`。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "閉じるときにだけ起き、ひとりで終わる"
+)]
 fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> bool {
     let started = std::thread::Builder::new().name(name.to_owned()).spawn(run);
     if let Err(e) = &started {
