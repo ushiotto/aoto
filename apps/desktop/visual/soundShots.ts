@@ -31,7 +31,7 @@ export const SOUND_SHOTS: Shot[] = [
     shows:
       "選んだ音: 取り込まずに読んだ波形と、鳴らすボタンと大きさ、行き先の名前の出ているボタン。一覧は縮むが、行は残る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
-    seen: { ".found-wave": 1, "[data-operation=sound_import]": 2 },
+    seen: { ".found-wave": 1, "[data-operation=sound_import]": 3 },
   },
   {
     name: "sounds-heard",
@@ -51,6 +51,13 @@ export const SOUND_SHOTS: Shot[] = [
     name: "sounds-imported",
     shows: "新しいトラックに取り込んだところ: 入ったスロットまで送られ、選んだ音と一覧はそのまま残る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
+  },
+  {
+    name: "sounds-sliced",
+    shows:
+      "見つけた音を、取り込みながら切り分けたところ: できたドラムのトラックが選ばれ、何枚になったかが出る。選んだ音はそのまま残る",
+    ...at("sounds_sliced", OPEN, undefined, { name: "Amen", presses: ["切り分ける › シーン 1"] }),
+    seen: { ".found-sound output": 1 },
   },
   {
     name: "sounds-carried",

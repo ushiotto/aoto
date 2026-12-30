@@ -8,13 +8,15 @@ use std::path::Path;
 
 use aoto_core::{
     AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Pad, PadId, Project,
-    SceneId, TrackId, TrackRole, MAX_ASSET_NAME_BYTES,
+    SceneId, Session, TrackId, TrackRole, MAX_ASSET_NAME_BYTES,
 };
-use aoto_ipc::{ImportTarget, Imported};
+use aoto_ipc::{ImportTarget, Imported, SliceBy};
 
 use crate::jobs::Stopped;
+use crate::slices::{check_by, FileSlices};
+use crate::Error;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Landing {
     /// 参照を足すだけ。
     Assets,
@@ -27,6 +29,8 @@ pub(crate) enum Landing {
     Pad(TrackId, PadId, Option<Playing>),
     /// このトラックの、このノートの新しいパッド。頼まれたときの音源のままなら。
     NewPad(TrackId, u8, Option<Playing>),
+    /// 切り分けた、新しいドラムのトラックの、このシーン。トラックの名前のもと ([`track_name`]) も。
+    Sliced(SceneId, SliceBy, Option<String>),
 }
 
 /// トラックの音源が鳴らすもの。写しているあいだに替わっていたら、あとから選んだほうを残す。つまみの値は、入れても変わらないので、見ない。
@@ -61,37 +65,47 @@ impl Landing {
     /// ファイル `path` の行き先 `into` を、`project` のものに決める。入れられないなら、その理由。
     pub(crate) fn of(
         project: &Project,
-        into: Option<ImportTarget>,
+        into: Option<&ImportTarget>,
         path: &Path,
-    ) -> Result<Self, CommandError> {
+    ) -> Result<Self, Error> {
         Ok(match into {
             None => Self::Assets,
-            Some(ImportTarget::Slot { track, scene }) => {
+            Some(&ImportTarget::Slot { track, scene }) => {
                 let (track, scene) = project.empty_audio_slot(track, scene)?;
                 Self::Slot(track, scene)
             }
-            Some(ImportTarget::Sampler { track }) => {
+            Some(&ImportTarget::Sampler { track }) => {
                 let track = project.sampler_track(track)?;
                 Self::Sampler(track, Playing::of(project, track))
             }
-            Some(ImportTarget::NewAudioTrack { scene }) => {
+            Some(&ImportTarget::NewAudioTrack { scene }) => {
                 Self::NewAudioTrack(project.scene_for_new_audio_track(scene)?, track_name(path))
             }
-            Some(ImportTarget::Pad { track, pad }) => {
+            Some(&ImportTarget::Pad { track, pad }) => {
                 let (track, pad) = project.find_pad(track, pad)?;
                 Self::Pad(track, pad.id, Playing::of_pad(project, track, pad))
             }
-            Some(ImportTarget::NewPad { track, note }) => {
+            Some(&ImportTarget::NewPad { track, note }) => {
                 let track = project.track_for_new_pad(track, note)?;
                 Self::NewPad(track, note, Playing::of(project, track))
+            }
+            Some(ImportTarget::Sliced { scene, by }) => {
+                check_by(by)?;
+                let scene = project.scene_for_new_instrument_track(*scene)?;
+                Self::Sliced(scene, by.clone(), track_name(path))
             }
         })
     }
 
-    /// 入れるのに要る、新しい ID の数。
+    /// 音の中の打音の頭が要るか。
+    pub(crate) const fn wants_hits(&self) -> bool {
+        matches!(self, Self::Sliced(_, SliceBy::Hits, _))
+    }
+
+    /// 入れるのに要る、新しい ID の数。切り分ける数は、[`commands`](Self::commands) が確かめる。
     pub(crate) const fn new_ids(&self) -> usize {
         match self {
-            Self::Assets | Self::Sampler(..) | Self::Pad(..) => 1,
+            Self::Assets | Self::Sampler(..) | Self::Pad(..) | Self::Sliced(..) => 1,
             Self::Slot(..) | Self::NewPad(..) => 2,
             Self::NewAudioTrack(..) => 3,
         }
@@ -111,11 +125,10 @@ impl Landing {
                 Err(_) => Some(Stopped::TrackLost),
             },
             Self::NewAudioTrack(scene, _) => {
-                match project.scene_for_new_audio_track((*scene).into()) {
-                    Ok(_) => None,
-                    Err(CommandError::NoSuchScene(_)) => Some(Stopped::SceneLost),
-                    Err(_) => Some(Stopped::TracksFull),
-                }
+                no_track_there(project.scene_for_new_audio_track((*scene).into()))
+            }
+            Self::Sliced(scene, ..) => {
+                no_track_there(project.scene_for_new_instrument_track((*scene).into()))
             }
             Self::Pad(track, pad, playing) => {
                 match project.find_pad((*track).into(), (*pad).into()) {
@@ -138,14 +151,22 @@ impl Landing {
 
     /// 入れ終えた `project` での、取り込んだものと、入れたところ。[`commands`](Self::commands) を実行した、すぐあとの曲で呼ぶ。
     pub(crate) fn landed(&self, project: &Project) -> Option<Imported> {
-        let asset = project.assets.last()?.id;
+        let made = project.tracks.last();
+        let sliced = made.filter(|_| matches!(self, Self::Sliced(..)));
+        let asset = match sliced {
+            // もうあった参照を使ったかもしれない。
+            Some(track) => track.pads.first()?.sample?,
+            None => project.assets.last()?.id,
+        };
         let (track, scene) = match self {
             Self::Assets => (None, None),
             Self::Slot(track, scene) => (Some(*track), Some(*scene)),
             Self::Sampler(track, _) | Self::Pad(track, ..) | Self::NewPad(track, ..) => {
                 (Some(*track), None)
             }
-            Self::NewAudioTrack(scene, _) => (Some(project.tracks.last()?.id), Some(*scene)),
+            Self::NewAudioTrack(scene, _) | Self::Sliced(scene, ..) => {
+                (Some(made?.id), Some(*scene))
+            }
         };
         let pad = match self {
             Self::Pad(_, pad, _) => Some(*pad),
@@ -158,18 +179,30 @@ impl Landing {
                     .find(|pad| pad.note == *note)
                     .map(|pad| pad.id)
             }
-            Self::Assets | Self::Slot(..) | Self::Sampler(..) | Self::NewAudioTrack(..) => None,
+            Self::Assets
+            | Self::Slot(..)
+            | Self::Sampler(..)
+            | Self::NewAudioTrack(..)
+            | Self::Sliced(..) => None,
         };
         Some(Imported {
             asset,
             track,
             scene,
             pad,
+            slices: sliced.map(|track| track.pads.len()),
         })
     }
 
-    /// `source` を `project` に足して、行き先に入れる編集。1 つのまとまりとして実行する。
-    pub(crate) fn commands(self, project: &Project, source: AssetSource) -> Vec<Command> {
+    /// `source` を足して、行き先に入れる編集。1 つのまとまりとして実行する。`hits` は、音の中の打音の頭
+    /// ([`wants_hits`](Self::wants_hits) のとき)。
+    pub(crate) fn commands(
+        self,
+        session: &Session,
+        source: AssetSource,
+        hits: &[u32],
+    ) -> Result<Vec<Command>, Error> {
+        let project = session.project();
         let asset = (project.assets.len() + 1).into();
         let clip = |track, scene: SceneId| Command::ClipSetAudio {
             track,
@@ -178,6 +211,16 @@ impl Landing {
             name: None,
         };
         let rest = match self {
+            Self::Sliced(scene, by, name) => {
+                let slices = FileSlices {
+                    scene,
+                    by: &by,
+                    name: name.unwrap_or_else(|| default_name(project)),
+                    source,
+                    hits,
+                };
+                return slices.commands(session);
+            }
             Self::Assets => Vec::new(),
             Self::Slot(track, scene) => vec![clip(track.into(), scene)],
             Self::Sampler(track, _) => vec![Command::TrackSetSample {
@@ -207,7 +250,17 @@ impl Landing {
         let add = Command::AssetAdd {
             source: Box::new(source),
         };
-        std::iter::once(add).chain(rest).collect()
+        project.check_room_for_asset()?;
+        Ok(std::iter::once(add).chain(rest).collect())
+    }
+}
+
+/// 足すトラックとシーンが、もうなければ、その理由。
+fn no_track_there(found: Result<SceneId, CommandError>) -> Option<Stopped> {
+    match found {
+        Ok(_) => None,
+        Err(CommandError::NoSuchScene(_)) => Some(Stopped::SceneLost),
+        Err(_) => Some(Stopped::TracksFull),
     }
 }
 

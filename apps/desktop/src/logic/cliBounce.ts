@@ -1,7 +1,8 @@
-// トラックやクリップの音から、新しいトラックを作る依頼を、CLI の行にする (`aoto --live bounce`、`aoto --live clip-slice`)。切る前に一部を聞く `clip-hear` も。
-import type { BounceOrder, BounceWhat, Request, SliceBy, SliceOrder } from "../types";
+// 音をトラックにする依頼を、CLI の行にする: トラックやクリップの音から (`aoto --live bounce`、`aoto --live clip-slice`。切る前に一部を聞く
+// `clip-hear` も)、音声ファイルから (`asset-import`、取り込みながら切り分ける `sound-slice`)。
+import type { BounceOrder, BounceWhat, ImportTarget, Request, SliceBy, SliceOrder } from "../types";
 import { liveLine, optionWords } from "./cliLine";
-import { argument } from "./cliWords";
+import { argument, quote } from "./cliWords";
 
 /** 何を鳴らすかの、番号で書くところ。 */
 export const bouncePlaces = ({ track, what }: BounceOrder): string[] => [
@@ -18,7 +19,7 @@ export const bounceWords = (order: BounceOrder): string[] => [
   ...(order.sample_rate === undefined ? [] : [`--sample-rate=${order.sample_rate}`]),
 ];
 
-const cutWords = (by: SliceBy): string[] => {
+export const cutWords = (by: SliceBy): string[] => {
   switch (by.type) {
     case "hits":
       return [];
@@ -43,4 +44,33 @@ export function partLine(request: Extract<Request, { op: "clip_hear" }>): string
   const { track, scene, start, end, over } = request;
   const words = [`--start=${start}`, `--end=${end}`, ...(over ? ["--over"] : [])];
   return liveLine("clip-hear", [argument(track), argument(scene)], optionWords(request), words);
+}
+
+/** 取り込んだ音の行き先の書き方。無ければ空。 */
+function intoWords(into: Exclude<ImportTarget, { type: "sliced" }> | undefined): string[] {
+  switch (into?.type) {
+    case undefined:
+      return [];
+    case "slot":
+      return ["--track", argument(into.track), "--scene", argument(into.scene)];
+    case "sampler":
+      return ["--sampler", argument(into.track)];
+    case "new_audio_track":
+      return ["--new-track", "--scene", argument(into.scene)];
+    case "pad":
+      return ["--drums", argument(into.track), "--pad", argument(into.pad)];
+    case "new_pad":
+      return ["--drums", argument(into.track), "--note", String(into.note)];
+    default:
+      return into satisfies never;
+  }
+}
+
+/** 取り込む行。 */
+export function importLine(request: Extract<Request, { op: "asset_import" }>): string {
+  const { path, into, seen } = request;
+  const options = [...(seen === undefined ? [] : ["--seen", quote(seen)]), ...optionWords(request)];
+  return into?.type === "sliced"
+    ? liveLine("sound-slice", [path, argument(into.scene)], options, cutWords(into.by))
+    : liveLine("asset-import", [path], [...intoWords(into), ...options]);
 }

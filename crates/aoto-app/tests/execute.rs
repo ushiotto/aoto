@@ -2516,7 +2516,7 @@ impl Workspace {
                 expected,
             } => Request::AssetImport {
                 path: real(path),
-                into: *into,
+                into: into.clone(),
                 seen: seen.clone(),
                 expected: *expected,
             },

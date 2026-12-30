@@ -360,6 +360,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行をクリック | `sound_outline` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行を、オーディオの空のスロットへドラッグ | `sound_outline` `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › ImportButtons | button | `新しいトラック › シーン 1` | クリック | `asset_import` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › ImportButtons | button | `切り分ける › シーン 1` | クリック | `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › ImportButtons | button | `取り込むだけ` | クリック | `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundPlay | button | `Amen.wav を鳴らす` | クリック | `sound_play` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundWave | button | `もう 1 度` | クリック | `sound_outline` |

@@ -57,17 +57,21 @@ fn bounce_words(order: &BounceOrder) -> Vec<String> {
 }
 
 /// クリップを切る行 (`aoto` のあと)。
+fn slice_by_words(by: &SliceBy) -> Vec<String> {
+    match by {
+        SliceBy::Hits => Vec::new(),
+        SliceBy::Grid { beats } => vec![format!("--grid={beats}")],
+        SliceBy::At { frames } => frames.iter().map(|at| format!("--at={at}")).collect(),
+    }
+}
+
 fn slice_words(order: &SliceOrder) -> Vec<String> {
     let mut line = vec![
         "clip-slice".to_owned(),
         order.track.to_string(),
         order.scene.to_string(),
     ];
-    match &order.by {
-        SliceBy::Hits => {}
-        SliceBy::Grid { beats } => line.push(format!("--grid={beats}")),
-        SliceBy::At { frames } => line.extend(frames.iter().map(|at| format!("--at={at}"))),
-    }
+    line.extend(slice_by_words(&order.by));
     line.extend(order.dry_run.then(|| "--dry-run".to_owned()));
     line
 }
@@ -308,8 +312,15 @@ fn arguments(request: &Request) -> Vec<String> {
             seen,
             expected,
         } => {
-            let mut line = words(&["asset-import", &path.to_string_lossy()]);
+            let path = path.to_string_lossy();
+            let mut line = match into {
+                Some(ImportTarget::Sliced { scene, .. }) => {
+                    words(&["sound-slice", &path, &scene.to_string()])
+                }
+                _ => words(&["asset-import", &path]),
+            };
             line.extend(match into {
+                Some(ImportTarget::Sliced { by, .. }) => slice_by_words(by),
                 None => Vec::new(),
                 Some(ImportTarget::Slot { track, scene }) => {
                     vec![format!("--track={track}"), format!("--scene={scene}")]
@@ -1683,7 +1694,7 @@ impl Side {
                 expected,
             } => Request::AssetImport {
                 path: self.dir.join(path),
-                into: *into,
+                into: into.clone(),
                 seen: seen.as_ref().map(|seen| self.sound_seen(path, seen)),
                 expected: *expected,
             },
@@ -2478,6 +2489,10 @@ fn variant(request: &Request) -> String {
         Request::Save { path: None, .. } => "save".to_owned(),
         Request::Save { path: Some(_), .. } => "save <path>".to_owned(),
         Request::Recover { .. } => "recover".to_owned(),
+        Request::AssetImport {
+            into: Some(ImportTarget::Sliced { .. }),
+            ..
+        } => "sound-slice".to_owned(),
         Request::AssetImport { .. } => "asset-import".to_owned(),
         Request::Bounce { .. } => "bounce".to_owned(),
         Request::ClipSlice { .. } => "clip-slice".to_owned(),
@@ -3384,6 +3399,17 @@ fn table() -> Vec<(Request, bool)> {
         (import_into(HAT, new_track(1)), true),
         ok(Command::Undo),
         (import_into(HAT, new_track(99)), false),
+        (
+            import_into(HAT, sliced(1, SliceBy::At { frames: vec![10] })),
+            true,
+        ),
+        ok(Command::Undo),
+        (
+            import_into(HAT, sliced(1, SliceBy::Grid { beats: 0.0 })),
+            false,
+        ),
+        // 打音のない音。
+        (import_into(HAT, sliced(1, SliceBy::Hits)), false),
         (import_into(HAT, sampler(1)), true),
         ok(Command::Undo),
         (import_into(HAT, sampler(99)), false),
@@ -4717,6 +4743,13 @@ fn import_into(name: &str, into: ImportTarget) -> Request {
 fn new_track(scene: usize) -> ImportTarget {
     ImportTarget::NewAudioTrack {
         scene: scene.into(),
+    }
+}
+
+fn sliced(scene: usize, by: SliceBy) -> ImportTarget {
+    ImportTarget::Sliced {
+        scene: scene.into(),
+        by,
     }
 }
 

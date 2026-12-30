@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { FoundTarget } from "../logic/foundImport";
+import { importedText, type FoundTarget } from "../logic/foundImport";
 import { plain } from "../logic/plainText";
 import { slotAttribute, type Slot } from "../logic/slots";
 import type { SoundEntry, View } from "../types";
@@ -30,7 +30,11 @@ export interface FoundImports {
  * 見つけた音を取り込むことと、その結果。持つのは、欄ではなくここ: 欄を閉じて開き直しても、進んでいるものと結果を忘れない。
  * 文書が替わったら、終わりを待たずに捨てる (アプリも、そこでやめる)。
  */
-export function useFoundImport(importFound: AssetActions["importFound"], document: string | null): FoundImports {
+export function useFoundImport(
+  importFound: AssetActions["importFound"],
+  document: string | null,
+  select: (at: Slot) => void,
+): FoundImports {
   const [last, setLast] = useBound<FoundImport>((held) => (held.document === document ? held : null));
   // 入ったスロットが見えていなければ、そこまで送る。フォーカスは動かさない: 続けて、次の音を選べる。
   const at = last?.at ?? null;
@@ -39,7 +43,10 @@ export function useFoundImport(importFound: AssetActions["importFound"], documen
     const name = slotAttribute(at)["data-slot"];
     globalThis.document.querySelector(`[data-slot="${name}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [at]);
-  const run = async (seen: View, { path, seen: mark }: SoundEntry, { label, into }: FoundTarget) => {
+  const end = (begun: FoundImport, result: Partial<FoundImport>) => {
+    setLast((now) => (now === begun ? { ...begun, busy: false, ...result } : now));
+  };
+  const run = async (seen: View, { path, seen: mark }: SoundEntry, target: FoundTarget) => {
     const text = "取り込んでいます…";
     const begun = {
       document: seen.document,
@@ -51,13 +58,16 @@ export function useFoundImport(importFound: AssetActions["importFound"], documen
       at: null,
     };
     setLast(begun);
-    const result = await importFound(seen, begun.sound, into);
-    const done = into === undefined ? "取り込みました" : plain(`取り込みました: ${label}`);
-    const end: FoundImport =
-      "why" in result
-        ? { ...begun, busy: false, text: plain(result.why.text), full: plain(result.why.full), bad: true }
-        : { ...begun, busy: false, text: done, full: done, at: result.at };
-    setLast((now) => (now === begun ? end : now));
+    const result = await importFound(seen, begun.sound, target.into);
+    if ("why" in result) {
+      const { text: brief, full } = result.why;
+      end(begun, { text: plain(brief), full: plain(full), bad: true });
+      return;
+    }
+    const done = plain(importedText(target, result.slices));
+    end(begun, { text: done, full: done, at: result.at });
+    // 切り分けたものは、選ぶ: パッドもノートも、そのまま見て直せる。フォーカスは、一覧に残す。
+    if (result.slices !== undefined && result.at !== null) select(result.at);
   };
   return {
     last,
