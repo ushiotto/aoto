@@ -1,13 +1,4 @@
-import {
-  FORMATS,
-  parsePeak,
-  parseSeconds,
-  RATES,
-  rounds,
-  TAILS,
-  type ExportChoices,
-  type Rate,
-} from "../logic/exportOrder";
+import { FORMATS, parseSeconds, RATES, rounds, TAILS, type ExportChoices, type Rate } from "../logic/exportOrder";
 import type { ExportFormat, View } from "../types";
 import { Choice } from "./Choice";
 import { NumberField } from "./NumberField";
@@ -90,37 +81,6 @@ export function ExportStems({ choices, choose }: Omit<Props, "view">) {
         トラックごとにも分ける
       </OpButton>
       {choices.stems && <span className="dim">新しいフォルダに、ミックスと、長さのそろったファイルを入れます</span>}
-    </div>
-  );
-}
-
-/** 大きさをそろえるか。 */
-export function ExportLevel({ view, choices, choose }: Props) {
-  return (
-    <div className="export-row">
-      <span className="dim">大きさ</span>
-      <OpButton
-        operation="export_normalize"
-        className={choices.normalize ? "on" : undefined}
-        aria-pressed={choices.normalize}
-        onClick={() => {
-          choose({ normalize: !choices.normalize });
-        }}
-      >
-        ピークをそろえる
-      </OpButton>
-      {choices.normalize && (
-        <NumberField
-          label="そろえるピーク"
-          unit="dB (2 度鳴らすので、時間は倍)"
-          value={choices.peak}
-          view={view}
-          parse={parsePeak}
-          onChange={(peak) => {
-            choose({ peak });
-          }}
-        />
-      )}
     </div>
   );
 }

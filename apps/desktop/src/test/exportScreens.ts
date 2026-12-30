@@ -43,7 +43,7 @@ export const EXPORT_SCREENS: Record<string, () => Promise<unknown>> = {
     const format = await shown("select", "形式", (field) => field.getAttribute("aria-label") === "形式");
     fireEvent.change(format, { target: { value: "i16" } });
     await press("ディザー");
-    await press("ピークをそろえる");
+    await press("ピーク");
   },
   "an export that was refused": async () => {
     await open();
