@@ -1,7 +1,7 @@
 // プロジェクトの音声ファイルの一覧と、取り込む・探す・確かめる依頼。React にも Tauri にも依存しない。
 import type { Asset, AssetId, AssetStatus, ImportTarget, SoundEntry, View } from "../types";
 import { checkedFor, type Checked } from "./assetCheck";
-import { isNoteClip } from "./clips";
+import { usersOf } from "./assetUse";
 import type { Aim } from "./premiseFiles";
 import { believedOf, expecting, type DocumentRequest } from "./request";
 import { formatText } from "./sampler";
@@ -80,18 +80,12 @@ function conditionsOf(view: View, checked: Checked | null): ReadonlyMap<AssetId,
 
 /** 音声ファイルの一覧。使えないものが先で、その中は番号の順。 */
 export function assetRows(view: View, checked: Checked | null): AssetRow[] {
-  const { assets = [], tracks } = view.project;
+  const { assets = [] } = view.project;
   const conditions = conditionsOf(view, checked);
   const rows = assets.map((asset): AssetRow => {
     const { state, sure } = conditions.get(asset.id) ?? { state: "ok", sure: false };
-    const users = tracks.filter(
-      (track) =>
-        track.devices.some((device) => device.kind === "instrument" && device.sample === asset.id) ||
-        [...track.clips, ...(track.song?.placements ?? []).map(({ clip }) => clip)].some(
-          (clip) => clip !== null && !isNoteClip(clip) && clip.audio.asset === asset.id,
-        ),
-    );
-    const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーもクリップも使っていない";
+    const users = usersOf(view.project, asset.id);
+    const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーも、パッドも、クリップも使っていない";
     const used = users.length === 0 ? unused : users.map(({ name }) => name).join("、");
     return {
       asset,

@@ -46,7 +46,7 @@ test("the rows say who uses each file, and the broken ones come first", () => {
     [40, "あり", false],
   ]);
   expect(rows[0]?.detail).toContain("Bass");
-  expect(rows[1]?.detail).toContain("どのサンプラーもクリップも使っていない");
+  expect(rows[1]?.detail).toContain("どのサンプラーも、パッドも、クリップも使っていない");
 });
 
 test("a clip uses its file, too; an import can say into which slot", () => {
