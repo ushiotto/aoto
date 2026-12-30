@@ -328,6 +328,16 @@ fn long_names() -> Vec<Command> {
             track: 2.into(),
             scene: 2.into(),
         },
+        // A も B も、長い名前のシーンを名指しする。
+        Command::SceneSetFollow {
+            scene: 2.into(),
+            count: 1_024,
+            unit: SceneFollowUnit::Bars,
+            a: SceneDeed::Scene { scene: 1.into() },
+            chance_a: 100,
+            b: SceneDeed::Scene { scene: 2.into() },
+            chance_b: 0,
+        },
     ]
 }
 

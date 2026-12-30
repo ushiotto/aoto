@@ -70,3 +70,27 @@ test("the bar of an open clip keeps all its buttons inside the smallest window",
     );
   expect(outside).toEqual([]);
 });
+
+test("the follow action of a scene keeps every part inside the smallest window, with the longest names", async ({
+  page,
+}, testInfo) => {
+  await open(page, SCRIPTS.long_names, { lenient: true });
+  await page
+    .getByRole("button", { name: "ブレイクのあとの長い長いビルドアップ のフォローアクション", exact: true })
+    .click();
+  const panel = page.locator(".scene-follow-panel");
+  await expect(panel.getByRole("combobox")).toHaveCount(3);
+  await expect(panel.getByRole("button")).toHaveCount(5);
+  await page.screenshot({ path: testInfo.outputPath("panel.png") });
+  const found = await panel
+    .locator("select, button, strong")
+    .evaluateAll((all) =>
+      all.map((one) => one.getBoundingClientRect()).map(({ left, right, top, width }) => ({ left, right, top, width })),
+    );
+  const parts = found.toSorted((a, b) => a.left - b.left);
+  expect(parts.at(-1)?.right).toBeLessThanOrEqual(1000 - 8);
+  // 1 行のまま、重ならず、つぶれない。
+  expect(parts.filter(({ right }, index) => right > (parts[index + 1]?.left ?? 1000))).toEqual([]);
+  expect(parts.filter(({ width }) => width < 20)).toEqual([]);
+  expect(Math.max(...parts.map(({ top }) => top)) - Math.min(...parts.map(({ top }) => top))).toBeLessThan(12);
+});

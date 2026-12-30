@@ -123,7 +123,9 @@ fn the_follow_actions_of_scenes_are_checked_when_opened() {
     }
     assert_eq!(*session.project(), shown);
     for (key, value) in [
+        // 間隔は 0 にも、1 拍より短くもならない。
         ("count", json!(0)),
+        ("count", json!(0.5)),
         ("count", json!(1025)),
         ("chance_a", json!(101)),
         ("unit", json!("loops")),
