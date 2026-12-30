@@ -1,0 +1,4 @@
+{"format":"aoto-preset","version":2,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"wavetable","wt_table":"comb","wt_position":0.35,"wt_warp":0.55,"wt_amount":0.5,"wt_attack_ms":0.0,"wt_decay_ms":250.0,"wt_sustain":0.0,"smp_decay_ms":1200.0,"smp_sustain":0.3,"smp_release_ms":150.0}},
+{"kind":"crush","bypassed":false,"params":{"crush_bits":6.0,"crush_rate_hz":0.0}}],"lfos":[
+]}}

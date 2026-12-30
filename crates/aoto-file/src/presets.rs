@@ -931,7 +931,7 @@ impl Fields {
 pub const FACTORY: &str = "factory:";
 
 /// aoto に入っているプリセット。どれも aoto のデバイスだけで、録音した音は使わない。
-pub const FACTORY_PRESETS: [(&str, &str); 12] = [
+pub const FACTORY_PRESETS: [(&str, &str); 16] = [
     (
         "factory:Acid Saw",
         include_str!("factory/acid-saw.aotopreset"),
@@ -975,6 +975,22 @@ pub const FACTORY_PRESETS: [(&str, &str); 12] = [
     (
         "factory:Master Ceiling",
         include_str!("factory/master-ceiling.aotopreset"),
+    ),
+    (
+        "factory:WT Dead Channel",
+        include_str!("factory/wt-dead-channel.aotopreset"),
+    ),
+    (
+        "factory:WT Iron Teeth",
+        include_str!("factory/wt-iron-teeth.aotopreset"),
+    ),
+    (
+        "factory:WT Sync Scream",
+        include_str!("factory/wt-sync-scream.aotopreset"),
+    ),
+    (
+        "factory:WT Throat",
+        include_str!("factory/wt-throat.aotopreset"),
     ),
     (
         "factory:Wide Room",

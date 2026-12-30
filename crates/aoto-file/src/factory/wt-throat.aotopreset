@@ -1,0 +1,4 @@
+{"format":"aoto-preset","version":6,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"wavetable","wt_table":"vowel","wt_position":0.5,"wt_warp":0.25,"smp_attack_ms":8.0,"smp_release_ms":200.0}},
+{"kind":"saturator","bypassed":false,"params":{"sat_shape":"soft","sat_drive_db":14.0,"sat_output_db":-6.0,"sat_mix":1.0}}],"lfos":[
+{"shape":"triangle","rate":{"beats":2.0},"phase":0.0,"seed":1,"targets":[{"device":1,"param":"wt_position","depth":0.5}]}]}}

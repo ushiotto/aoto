@@ -367,7 +367,7 @@ fn what_a_newer_aoto_wrote_is_refused_as_newer() {
         ),
         file(
             "device",
-            &json!([device("instrument", &json!({"instrument": "wavetable"}))]),
+            &json!([device("instrument", &json!({"instrument": "granular"}))]),
         ),
     ];
     for text in newer {
@@ -477,7 +477,7 @@ fn the_largest_chain_fits_the_size_limit() {
 
 #[test]
 fn the_presets_that_come_with_aoto_are_readable_and_need_no_sound() {
-    assert!(FACTORY_PRESETS.len() <= 12);
+    assert!(FACTORY_PRESETS.len() <= 16);
     assert!(FACTORY_PRESETS.is_sorted_by_key(|(name, _)| *name));
     for (name, text) in FACTORY_PRESETS {
         let preset = decode(text).unwrap_or_else(|error| panic!("{name}: {error}"));

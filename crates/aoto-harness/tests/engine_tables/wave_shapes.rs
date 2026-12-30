@@ -21,7 +21,9 @@ const TOP: f64 = 1.8;
 )]
 fn letter(value: f64) -> char {
     let most = (LEVELS.len() - 1) as f64;
-    let level = ((value / TOP + 1.0) * 0.5 * most).round().clamp(0.0, most);
+    let level = (f64::midpoint(value / TOP, 1.0) * most)
+        .round()
+        .clamp(0.0, most);
     char::from(LEVELS.as_bytes()[level as usize])
 }
 
