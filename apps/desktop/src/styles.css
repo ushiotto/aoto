@@ -53,7 +53,7 @@
   --song-head-w: 200px;
   --song-row-h: 28px;
   --track-w: 150px;
-  --scene-w: 160px;
+  --scene-w: 182px;
   --session-pad: 12px;
 
   /* セッションの領域の、見出しとクリップ 3 段の高さ。これに帯の高さを足したものが、最小の高さ。 */
@@ -2395,6 +2395,23 @@ button[aria-disabled="true"] {
   font-weight: 700;
 }
 
+/* 進んでいる行と、境界を待っている行。塗りつぶしは、鳴っているクリップだけのもの。 */
+.scene.row-playing {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 4px 0 0 0 var(--accent);
+}
+
+.scene.row-queued {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.scene-follow.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .scene-put {
   flex: none;
   height: auto;
@@ -2404,6 +2421,7 @@ button[aria-disabled="true"] {
 
 /* 番号は、行のつまみ: ドラッグで並べ替え、ダブルクリックで名前を変える。 */
 .scene-number,
+.scene-follow,
 .scene-remove {
   width: 20px;
   height: auto;
@@ -3442,6 +3460,26 @@ body.mapping [data-map],
   width: 5ch;
 }
 
+/* シーンのフォローアクションの欄は、マス目の下の 1 行。 */
+.scene-follow-panel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-top: var(--bw) solid var(--ink);
+  background: var(--panel);
+}
+
+.scene-follow-panel > strong.fit {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 16ch;
+}
+
+.scene-follow-panel > .panel-close {
+  margin-left: auto;
+}
+
 .click-panel {
   flex: none;
   display: flex;
@@ -3488,6 +3526,7 @@ body.mapping [data-map],
 
 .transport .launch select,
 .roll-bar .launch select,
+.scene-follow-panel.launch select,
 .roll-bar .lane-pick,
 .transport .signature select {
   flex: none;

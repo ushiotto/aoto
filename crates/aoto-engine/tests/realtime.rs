@@ -10,8 +10,8 @@
 
 use aoto_core::{
     ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
-    Generation, Host, HostRef, LineHome, MidiMessage, ParamId, Session, MAX_EFFECTS_PER_TRACK,
-    MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    Generation, Host, HostRef, LineHome, MidiMessage, ParamId, SceneDeed, SceneFollowUnit, Session,
+    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -1386,6 +1386,73 @@ fn follow_actions_cost_the_callback_no_allocation_and_no_free() {
         }
     }
     assert!(follows > 100, "{follows}");
+}
+
+/// 上限の数のトラックが、行と一緒に 1 つのフレームで替わり続けても、確保も解放もしない。
+#[test]
+fn moving_rows_cost_the_callback_no_allocation_and_no_free() {
+    let mut s = Session::default();
+    let mut all = vec![Command::TempoSet { bpm: 999.0 }];
+    let name = || "n".to_owned();
+    all.extend((0..4).map(|_| Command::SceneAdd { name: name() }));
+    for track in 1..=MAX_TRACKS {
+        all.push(Command::TrackAdd { name: name() });
+        for scene in 1..=3 {
+            all.push(Command::ClipSet {
+                track: track.into(),
+                scene: scene.into(),
+                name: name(),
+            });
+            all.push(Command::NoteAdd {
+                track: track.into(),
+                scene: scene.into(),
+                pitch: 60,
+                start: 0.0,
+                length: 1.0,
+                velocity: 100,
+            });
+        }
+    }
+    all.extend((1..=3usize).map(|scene| Command::SceneSetFollow {
+        scene: scene.into(),
+        count: 1,
+        unit: SceneFollowUnit::Beats,
+        a: SceneDeed::Other,
+        chance_a: 90,
+        b: SceneDeed::Again,
+        chance_b: 10,
+    }));
+    all.push(Command::SceneLaunch { scene: 1.into() });
+    for command in &all {
+        s.dispatch(command).expect("setup");
+    }
+    let mut plans = vec![plan(&s)];
+    for c in [
+        Command::TrackStop { track: 1.into() },
+        Command::SceneMove {
+            scene: 3.into(),
+            position: 1,
+        },
+        Command::SceneLaunch { scene: 2.into() },
+        Command::TransportSeek {
+            position: 3.0.into(),
+        },
+    ] {
+        s.dispatch(&c).expect("step");
+        plans.push(plan(&s));
+    }
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 256];
+    let mut steps = 0;
+    for plan in &plans {
+        for _ in 0..120 {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            assert_no_alloc(|| engine.launches().to_words());
+            let row = engine.launches().row.active.expect("a row");
+            steps = steps.max(row.step);
+        }
+    }
+    assert!(steps > 3, "{steps}");
 }
 
 /// 弾いた音は、鍵の表がいっぱいでも、計画が替わっても、確保も解放もしない。

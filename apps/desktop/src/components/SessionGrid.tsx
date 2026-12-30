@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { useCarrying, type CarryProps } from "../hooks/useCarrying";
 import type { MeterFeed } from "../hooks/useMeters";
 import { useSteady } from "../hooks/useSteady";
@@ -5,22 +6,23 @@ import type { Action } from "../logic/action";
 import { gridView } from "../logic/gridView";
 import { keyArea } from "../logic/keyFocus";
 import { isRouted } from "../logic/routing";
-import type { HostId, Lifted, PanelFace, Slot, StripFold } from "../logic/session";
 import type { View } from "../types";
 import { GridColumns } from "./GridColumns";
 
-interface Props extends Pick<CarryProps, "selected" | "lifted" | "arrival"> {
+type Columns = ComponentProps<typeof GridColumns>;
+
+interface Props
+  extends
+    Pick<CarryProps, "selected" | "lifted" | "arrival">,
+    Pick<Columns, "fold" | "select" | "showChain" | "followed" | "toggleFollow"> {
   view: View;
   /** スクロールの位置を、曲の画面を見ているあいだも覚えておく ref (src/hooks/useKeptScroll.ts)。 */
   keep: (element: HTMLElement) => () => void;
   meters: MeterFeed;
-  fold: StripFold;
   /** 右の欄を開いているトラック (かマスター) と、その面。 */
-  panel: { host: HostId; face: PanelFace } | null;
+  panel: { host: NonNullable<Columns["host"]>; face: NonNullable<Columns["face"]> } | null;
   run: (action: Action) => void;
-  select: (at: Slot) => void;
-  lift: (lifted: Lifted | null) => void;
-  showChain: (host: HostId | null, face?: PanelFace) => void;
+  lift: CarryProps["lift"];
 }
 
 /**
@@ -41,6 +43,8 @@ export function SessionGrid({
   select,
   lift,
   showChain,
+  followed,
+  toggleFollow,
 }: Props) {
   const { project } = view;
   const routed = isRouted(project.tracks);
@@ -60,6 +64,8 @@ export function SessionGrid({
         run={steadyRun}
         select={select}
         showChain={showChain}
+        followed={followed}
+        toggleFollow={toggleFollow}
       />
     </main>
   );

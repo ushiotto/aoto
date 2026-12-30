@@ -18,8 +18,10 @@ import {
   PUNCH_PANEL,
   QUANTIZE,
   QUANTIZE_PANEL,
+  SCENE_FOLLOW_PANEL,
 } from "./mapSession";
 import { soundSurveys } from "./mapSounds";
+import { SCRIPTS } from "./scripts";
 import type { Script } from "./stage";
 
 /** 開いたときだけ出る欄: メトロノームの設定、クリップのフォローアクションとエンベロープ、ワープの段、音を探す欄、曲の画面。 */
@@ -31,6 +33,7 @@ export const panelSurveys = (state: Script): Survey[] => [
   panelSurvey("punch-panel", state, PUNCH_PANEL, [PUNCH]),
   panelSurvey("input-panel", state, INPUT_PANEL, [PREFERENCES, "Input"], { audio: "input" }),
   panelSurvey("follow-panel", state, FOLLOW_PANEL, [CLIP, FOLLOW]),
+  panelSurvey("scene-follow-panel", SCRIPTS.scene_follow, SCENE_FOLLOW_PANEL, ["Drop のフォローアクション"]),
   panelSurvey("quantize-panel", state, QUANTIZE_PANEL, [CLIP, QUANTIZE], { before: beforeQuantize }),
   ...moveSurveys(),
   ...soundSurveys(state),

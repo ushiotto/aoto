@@ -92,7 +92,7 @@ test("no press of a chosen control reaches it, by pointer or by keyboard", async
   await user.click(learn);
   await user.dblClick(screen.getByRole("button", { name: "Bass シーン2 空" }));
   await user.click(screen.getByRole("button", { name: "再生" }));
-  screen.getByRole("button", { name: /^Drop/u }).focus();
+  screen.getByRole("button", { name: "Drop" }).focus();
   await user.keyboard("{Enter}");
   const select = screen.getByRole("combobox", { name: "Bass のフィルター" });
   // 選択欄は、押しはじめを止めないと、一覧が開いてしまう。

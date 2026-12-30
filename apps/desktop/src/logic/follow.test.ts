@@ -2,12 +2,10 @@ import { expect, test } from "vitest";
 import type { FollowAction } from "../types";
 import { clip, FOLLOW, project, track } from "../test/fixtures";
 import {
-  actionChoice,
-  chanceOf,
+  choiceOf,
   clearFollow,
   deedChoices,
   followWords,
-  otherChoice,
   setFollowAction,
   setFollowOther,
   setFollowUnit,
@@ -89,12 +87,7 @@ test("the choices are the named moves and then the clips of the track", () => {
   expect(options.slice(-3)).toEqual(["other", "clip:50", "clip:51"]);
   expect(labels["clip:51"]).toBe("→ 3 Fill");
   const follow: FollowAction = { ...FOLLOW, a: { type: "clip", clip: 51 } };
-  expect([actionChoice(riff().launch.follow), actionChoice(follow), otherChoice(follow)]).toEqual([
-    "none",
-    "clip:51",
-    "stop",
-  ]);
-  expect(chanceOf({ ...FOLLOW, chance_a: 1, chance_b: 2 })).toBe(33);
+  expect([choiceOf(follow.a), choiceOf(follow.b)]).toEqual(["clip:51", "stop"]);
 });
 
 test.each<[string, FollowAction | undefined]>([

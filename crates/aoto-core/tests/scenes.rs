@@ -5,7 +5,8 @@
 use aoto_core::strategies::{any_command, audio_clips, relocation, scenery};
 use aoto_core::{
     ActiveReport, Clip, ClipId, ClipOrigin, ClipRef, Command, CommandError, FollowDeed, FollowUnit,
-    LaneReport, LaunchAction, LaunchReport, Project, SceneId, SceneRef, Session,
+    LaneReport, LaunchAction, LaunchReport, Project, SceneDeed, SceneFollowUnit, SceneId, SceneRef,
+    Session, TimeSignature,
 };
 use proptest::prelude::*;
 use serde_json::json;
@@ -271,6 +272,7 @@ fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
         queued: None,
     };
     let report = LaunchReport {
+        row: aoto_core::RowReport::default(),
         applied: session.runtime().launches(),
         lanes: session.runtime().requests().iter().map(sounding).collect(),
     };
@@ -296,6 +298,113 @@ fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
     run(&mut session, &[Command::Undo]);
     let mut left = session.runtime().requests().iter();
     assert!(left.all(|own| own.action == LaunchAction::Cancelled));
+}
+
+/// `scene` に、`a` か `b` をするフォローアクションを付ける。
+fn follow_row(scene: usize, a: SceneDeed<SceneRef>, b: SceneDeed<SceneRef>) -> Command {
+    Command::SceneSetFollow {
+        scene: scene.into(),
+        count: 4,
+        unit: SceneFollowUnit::Bars,
+        a,
+        chance_a: 60,
+        b,
+        chance_b: 40,
+    }
+}
+
+fn to(scene: usize) -> SceneDeed<SceneRef> {
+    SceneDeed::Scene {
+        scene: scene.into(),
+    }
+}
+
+fn row_deeds(session: &Session, scene: usize) -> [SceneDeed<SceneId>; 2] {
+    let follow = session.project().scenes[scene - 1].follow.expect("follow");
+    [follow.a, follow.b]
+}
+
+#[test]
+fn a_row_names_scenes_by_id_and_forgets_the_removed_ones() {
+    let mut session = stage();
+    let [b, d] = [2, 4].map(|own| SceneDeed::Scene {
+        scene: scene(&session, own),
+    });
+    one_step(&mut session, &follow_row(1, to(2), to(4)));
+    one_step(&mut session, &follow_row(4, to(4), SceneDeed::Next));
+    assert_eq!(row_deeds(&session, 1), [b, d]);
+    // 動かしても、指すものは変わらない。
+    one_step(&mut session, &shift(4, 1));
+    assert_eq!(row_deeds(&session, 2), [b, d]);
+    // 自分への名指しは、写しでは写しを指す。ほかへの名指しは、同じものを。
+    one_step(&mut session, &duplicate(1));
+    let copy = SceneDeed::Scene {
+        scene: scene(&session, 2),
+    };
+    assert_eq!(row_deeds(&session, 2), [copy, SceneDeed::Next]);
+    one_step(&mut session, &duplicate(3));
+    assert_eq!(row_deeds(&session, 4), [b, d]);
+    // 消えたものへの名指しだけが、「何もしない」になる。
+    one_step(&mut session, &remove(1));
+    assert_eq!(row_deeds(&session, 2), [b, SceneDeed::Nothing]);
+    assert_eq!(row_deeds(&session, 3), [b, SceneDeed::Nothing]);
+    let clear = Command::SceneClearFollow { scene: 2.into() };
+    one_step(&mut session, &clear);
+    assert_eq!(session.project().scenes[1].follow, None);
+}
+
+#[test]
+fn a_row_that_names_nothing_or_waits_for_nothing_is_refused() {
+    let mut session = stage();
+    let before = session.project().clone();
+    let set = |count, chance_a, a| Command::SceneSetFollow {
+        scene: 1.into(),
+        count,
+        unit: SceneFollowUnit::Beats,
+        a,
+        chance_a,
+        b: SceneDeed::Nothing,
+        chance_b: 0,
+    };
+    for (command, why) in [
+        (set(0, 100, SceneDeed::Next), "1 to 1024 beats or bars"),
+        (set(1_025, 100, SceneDeed::Next), "1 to 1024 beats or bars"),
+        (set(1, 101, SceneDeed::Next), "must be 0 to 100"),
+        (set(1, 0, SceneDeed::Next), "scene-clear-follow"),
+        (set(1, 100, to(5)), "5"),
+    ] {
+        let error = session.dispatch(&command).expect_err("refused");
+        assert!(error.to_string().contains(why), "{error}");
+        assert_eq!(*session.project(), before);
+    }
+    let words = |text: &str| text.parse::<SceneDeed<SceneRef>>();
+    assert_eq!(words("other"), Ok(SceneDeed::Other));
+    assert_eq!(words("3"), Ok(to(3)));
+    assert!(words("clip:3").is_err());
+}
+
+/// 短い拍子でも、間隔は 1 拍より短くならず、小節の頭で起きる。
+#[test]
+fn a_row_waits_at_least_one_beat() {
+    let mut session = stage();
+    let bars = |count| Command::SceneSetFollow {
+        scene: 1.into(),
+        count,
+        unit: SceneFollowUnit::Bars,
+        a: SceneDeed::Next,
+        chance_a: 100,
+        b: SceneDeed::Nothing,
+        chance_b: 0,
+    };
+    let every = |session: &mut Session, count, (numerator, denominator)| {
+        run(session, &[bars(count)]);
+        let signature = TimeSignature::new(numerator, denominator).expect("a signature");
+        let follow = session.project().scenes[0].follow.expect("follow");
+        follow.every(signature).to_f64()
+    };
+    assert!((every(&mut session, 2, (4, 4)) - 8.0).abs() < 1e-9);
+    assert!((every(&mut session, 1, (1, 16)) - 1.0).abs() < 1e-9);
+    assert!((every(&mut session, 1, (3, 16)) - 1.5).abs() < 1e-9);
 }
 
 #[test]

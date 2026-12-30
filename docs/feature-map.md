@@ -89,6 +89,7 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | ダブルクリックして入力、Escape | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | 上下にドラッグ | `scene_move` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `<scene>` | クリック | `scene_launch` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `<scene> のフォローアクション` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons › WhyButton | button | `曲の終わりに <scene> を置く` | クリック | `arrange_scene` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `シーン <scene> を消す` | クリックして Yes | `scene_remove` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace › SceneButtons | button | `シーン <scene> を消す` | クリックして No | — (画面の中だけ) |
@@ -204,14 +205,23 @@
 | Workspace › PrefsPane › Preferences › AudioInput › Pick | combobox | `入力デバイス` | 選択 | `audio_set` |
 | Workspace › PrefsPane › Preferences › AudioInput › Pick | combobox | `入力チャンネル` | 選択 | `audio_set` |
 | Workspace › PrefsPane › Preferences › AudioInput › ValueInput | textbox | `録音のずらし (フレーム)` | 入力して Enter | `audio_set` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクション A の割合を上げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクション B` | 選択 | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Choice | combobox | `フォローアクション A` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Choice | combobox | `フォローアクション A` | 「なし」を選択 | `clip_clear_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Stepper | button | `フォローアクション A の割合を下げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Stepper | button | `フォローアクション A の割合を上げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Choice | combobox | `フォローアクション B` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Stepper | button | `フォローアクションの間隔を下げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Stepper | button | `フォローアクションの間隔を上げる` | クリック | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › FollowPanel › FollowFields › Choice | combobox | `フォローアクションの間隔の単位` | 選択 | `clip_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Choice | combobox | `行のフォローアクション A` | 選択 | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Choice | combobox | `行のフォローアクション A` | 「なし」を選択 | `scene_clear_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Stepper | button | `行のフォローアクション A の割合を下げる` | クリック | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Stepper | button | `行のフォローアクション A の割合を上げる` | クリック | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Choice | combobox | `行のフォローアクション B` | 選択 | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Stepper | button | `行のフォローアクションの間隔を下げる` | クリック | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Stepper | button | `行のフォローアクションの間隔を上げる` | クリック | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel › FollowFields › Choice | combobox | `行のフォローアクションの間隔の単位` | 選択 | `scene_set_follow` |
+| Workspace › Desk › DrivenBy › Board › SceneFollowPanel | button | `欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Choice | combobox | `そろえる格子 (t は 3 連符)` | 選択 | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を下げる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
