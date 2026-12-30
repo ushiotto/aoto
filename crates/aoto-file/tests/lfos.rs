@@ -4,17 +4,12 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, LfoRate, LfoShape, Session};
 use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 /// 前の版のファイルは、番号のほかは変わらない。
 #[test]

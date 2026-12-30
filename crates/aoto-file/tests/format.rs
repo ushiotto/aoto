@@ -3,9 +3,10 @@
 
 #![cfg(test)]
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
+use aoto_cases::stored::{every, fixture, folder, stored, Stored, WHOLE};
 use aoto_core::{Command, DeviceKind, DeviceSettings, Instrument, ParamId, Project, Session};
 use aoto_file::format::{decode, encode, migrate, FORMAT};
 use aoto_file::CURRENT_VERSION;
@@ -19,38 +20,15 @@ struct Fixture {
     text: String,
 }
 
+/// 置いてある見本のすべて。
 fn fixtures() -> Vec<Fixture> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut all: Vec<Fixture> = std::fs::read_dir(&directory)
-        .expect("list tests/fixtures")
-        .map(|entry| entry.expect("entry").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "aoto")
-        })
-        .map(|path| {
-            let stem = path.file_stem().expect("stem").to_str().expect("utf-8");
-            let (version, name) = stem
-                .strip_prefix('v')
-                .and_then(|rest| rest.split_once('-'))
-                .and_then(|(version, name)| Some((version.parse().ok()?, name.to_owned())))
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{}: 見本の名前は v<版>-<名前>.aoto にしてください",
-                        path.display()
-                    )
-                });
-            let text = std::fs::read_to_string(&path).expect("read fixture");
-            Fixture {
-                version,
-                name,
-                path,
-                text,
-            }
-        })
-        .collect();
-    all.sort_by(|a, b| a.path.cmp(&b.path));
-    all
+    let of = |own: Stored| Fixture {
+        path: folder().join(own.file()),
+        version: own.version,
+        name: own.name,
+        text: own.text,
+    };
+    stored().into_iter().map(of).collect()
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -236,7 +214,7 @@ fn every_version_has_a_fixture() {
         assert!(
             have.contains(&version),
             "版 {version} の見本がありません。版 {version} の aoto で保存したファイルを \
-             crates/aoto-file/tests/fixtures/v{version}-history.aoto として足してください \
+             crates/aoto-file/tests/fixtures/v{version}-<名前>.aoto として足してください \
              (作り方は同じフォルダの README.md)"
         );
     }
@@ -247,6 +225,39 @@ fn every_version_has_a_fixture() {
              crates/aoto-file/src/migrations/ に手順を足し、STEPS に並べてください"
         );
     }
+}
+
+/// 前の版の見本と、番号しか違わない見本は、何も確かめない: 前のものを読めば、同じところを通る
+/// ([`a_version_without_a_new_file_changes_only_the_number`])。
+#[test]
+fn no_stored_file_repeats_the_one_before() {
+    let mut before: BTreeMap<String, Stored> = BTreeMap::new();
+    for own in stored() {
+        let last = before.insert(own.name.clone(), own.clone());
+        assert!(
+            last.is_none_or(|last| last.labelled(own.version).text != own.text),
+            "{} は、1 つ前の見本と番号しか違いません。足さないでください: いまの版の中身は、\
+             aoto-cli/tests/stored_files.rs が、その場で作って比べます",
+            own.file()
+        );
+    }
+}
+
+/// 中身の変わった見本のない版では、上げる手順は、番号のほかは何も変えない。
+#[test]
+fn a_version_without_a_new_file_changes_only_the_number() {
+    let real: BTreeSet<String> = stored().iter().map(Stored::file).collect();
+    let mut seen = 0;
+    for own in every() {
+        let next = own.labelled(own.version + 1);
+        if own.version >= WHOLE || real.contains(&next.file()) {
+            continue;
+        }
+        let [old, new] = [&own, &next].map(|own| migrate(&own.text).expect("migrate"));
+        assert!(old == new, "{} の手順が、中身を変えました", own.file());
+        seen += 1;
+    }
+    assert_eq!(seen, 597);
 }
 
 #[test]
@@ -918,12 +929,13 @@ fn assert_refused_when_respelled(file: &Value, at: &str) {
 #[test]
 fn a_name_has_one_spelling_wherever_it_is() {
     let mut found = BTreeMap::new();
-    for fixture in fixtures()
-        .iter()
-        .filter(|one| one.version == CURRENT_VERSION)
-    {
-        let file: Value = serde_json::from_str(&fixture.text).expect("json");
-        assert!(decode(&fixture.text).is_ok());
+    // 名前ごとの、いちばん新しい見本を、いまの版に上げたもの。
+    let all = fixtures().into_iter();
+    let newest: BTreeMap<_, _> = all.map(|own| (own.name, own.text)).collect();
+    for text in newest.into_values() {
+        let text = migrate(&text).expect("migrate");
+        let file: Value = serde_json::from_str(&text).expect("json");
+        assert!(decode(&text).is_ok());
         let mut here = BTreeMap::new();
         spelled(&file["payload"], "/payload", "", &mut here);
         for (key, at) in here {
@@ -1577,12 +1589,8 @@ fn super_states(session: &Session) -> (Vec<Value>, Vec<Value>) {
 /// 版 12 のファイルの音源のデバイスにないパラメータは、どれも、古い版の形にするテストが除く。足したばかりのものも。
 #[test]
 fn tests_of_old_versions_leave_out_every_parameter_that_their_instruments_did_not_have() {
-    let old = fixtures();
-    let old = old
-        .iter()
-        .find(|own| own.version == 12 && own.name == "early")
-        .expect("v12-early");
-    let file: Value = serde_json::from_str(&old.text).expect("json");
+    let old = fixture("v12-early.aoto");
+    let file: Value = serde_json::from_str(&old).expect("json");
     let devices = file["payload"]["project"]["tracks"][0]["devices"].as_array();
     let instrument = devices
         .into_iter()

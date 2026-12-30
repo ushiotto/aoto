@@ -3,19 +3,12 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, TrackRole};
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
-    std::fs::read_to_string(path).expect("read fixture")
-}
 
 /// 版 10 のファイルを読んで保存し直すと、版 11 の aoto が同じスクリプトで作ったファイルと、1 バイトも違わない。
 #[test]

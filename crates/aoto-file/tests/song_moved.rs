@@ -4,17 +4,12 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, Session};
 use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn json_of(session: &Session) -> Value {
     serde_json::from_str(&encode(session).expect("encode")).expect("json")
@@ -36,11 +31,8 @@ fn count(file: &Value, side: &str, kind: &str) -> usize {
 /// 版 30 のファイルは、番号のほかは変わらない: 中身ごと外して置いた前の段も、そのまま。新しい見本も、曲の見本のほかは同じ。
 #[test]
 fn a_version_30_file_only_changes_its_number_and_keeps_its_old_steps() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
+    for name in files() {
         let Some(rest) = name.strip_prefix("v30-") else {
             continue;
         };
