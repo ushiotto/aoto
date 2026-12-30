@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_core::{Command, Session};
-use aoto_file::Belief;
+use aoto_file::{Belief, Identify as _};
 use aoto_ipc::{Expected, JobId, Protection, Request, View};
 use proptest::prelude::*;
 
@@ -443,4 +443,43 @@ fn an_app_that_ends_writes_the_journal_itself() {
     let crash = rig.disk.dies_now();
     assert_eq!(rig.recovered(&crash.process), last);
     assert_eq!(rig.recovered(&crash.power), last);
+}
+
+/// 音声ファイルを見るのは、書き終えるのを待ったあと: 見えたものが、答えより古いことはない。
+#[test]
+fn the_sounds_are_looked_at_after_the_wait_for_the_journal() {
+    let mut rig = Rig::new();
+    let sound = rig.dir.0.join("kick.wav");
+    let mut wav = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
+    wav.resize(wav.len() + 100, 1);
+    std::fs::write(&sound, &wav).expect("a sound");
+    let song = rig.app.document().path().expect("saved").to_owned();
+    // 取り込みと保存を、待たせずに済ませる。
+    let import = Request::AssetImport {
+        path: sound,
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    rig.app.execute(&import).expect("imported");
+    rig.write_all();
+    rig.app.execute(&save()).expect("saved");
+    rig.write_all();
+    let edit = rig.tempo();
+    let answer = rig.app.execute_apart(&edit);
+    assert!(!answer.is_ready());
+    let written = rig.shelf.try_recv().expect("begun").run();
+    let mut folder = song.into_os_string();
+    folder.push(".assets");
+    std::fs::rename(&folder, rig.dir.0.join("elsewhere")).expect("moved");
+    let stored = rig
+        .dir
+        .0
+        .join("elsewhere")
+        .join(aoto_core::asset_file_name(&aoto_file::Identity::of(&wav)));
+    std::fs::remove_file(stored).expect("gone before the answer may be told");
+    rig.app.journalled(written);
+    let view = answer.wait().expect("the edit went through");
+    assert_eq!(view.assets.len(), 1);
+    assert_eq!(view.assets[0].state, aoto_ipc::AssetStatus::Missing);
 }

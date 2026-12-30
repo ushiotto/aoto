@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aoto_core::{AssetSource, Identity, Project};
-use aoto_file::{AssetCheck, AssetFolder, Depth, Disk, Progress, Unloaded};
+use aoto_file::{AssetCheck, AssetFolder, Disk, Looking, Progress, Unloaded};
 use aoto_ipc::{SampleState, SampleStatus};
 use aoto_pcm::{Pcm, Room, Samples, Shelf, SoundKey};
 
@@ -102,10 +102,10 @@ struct Place {
 }
 
 impl Place {
-    fn of(folder: Option<&AssetFolder>, content: Identity) -> Self {
-        let check = folder.and_then(|folder| folder.check([&content], Depth::Quick).pop());
+    fn of(folder: Option<(&AssetFolder, &Looking)>, files: &jobs::Disk, content: Identity) -> Self {
+        let check = folder.and_then(|(_, inside)| inside.check(&**files, [&content]).pop());
         Self {
-            folder: folder.map(AssetFolder::path),
+            folder: folder.map(|(folder, _)| folder.path()),
             seen: check.unwrap_or(AssetCheck::Missing),
         }
     }
@@ -307,10 +307,12 @@ impl Library {
             return;
         }
         let folder = folder();
+        // 開くのは 1 度だけ。フォルダが開けなければ、音の数だけ見に行くことはない。
+        let inside = folder.as_ref().map(AssetFolder::look_inside);
         let mut chosen = None;
         for source in missing {
             let key = SoundKey::from(source);
-            let place = Place::of(folder.as_ref(), source.content);
+            let place = Place::of(folder.as_ref().zip(inside.as_ref()), files, source.content);
             if !self.may_read(&key, &place) {
                 continue;
             }

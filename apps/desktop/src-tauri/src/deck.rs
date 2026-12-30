@@ -16,7 +16,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::surface::{Due, Input, Operator, Portion, Surface};
-use aoto_app::App;
+use aoto_app::{App, Withheld};
 use aoto_core::MidiMessage;
 use aoto_ipc::{Numbered, Request};
 use tauri::Manager;
@@ -36,7 +36,7 @@ const REST: Duration = Duration::from_micros(200);
 struct Inside {
     surface: Surface,
     /// 当てた依頼のうち、まだ画面に知らせていないもの。
-    done: Vec<(Numbered, Request)>,
+    done: Vec<(Withheld<Numbered>, Request)>,
 }
 
 /// 届いたものの置き場 ([`Surface`]) と、当てるスレッドを起こす合図。
@@ -106,9 +106,12 @@ impl Deck {
         }
     }
 
-    /// まだ画面に知らせていない、当てた依頼。
+    /// まだ画面に知らせていない、当てた依頼。`App` を持ったまま呼ばない。
     pub fn take_done(&self) -> Vec<(Numbered, Request)> {
-        std::mem::take(&mut self.inside().done)
+        let done = std::mem::take(&mut self.inside().done);
+        let done = done.into_iter();
+        done.map(|(view, request)| (view.as_news(), request))
+            .collect()
     }
 }
 

@@ -41,8 +41,8 @@ use aoto_core::Session;
 pub use aoto_core::{Identity, InvalidIdentity};
 
 pub use assets::{
-    AssetCheck, AssetError, AssetFolder, Depth, Held, LeftFile, References, Unused, UnusedFile,
-    Verdict,
+    AssetCheck, AssetError, AssetFolder, Depth, Held, LeftFile, Looking, References, Unused,
+    UnusedFile, Verdict,
 };
 pub use bundle::{Bundle, Part};
 pub use dir::Dir;

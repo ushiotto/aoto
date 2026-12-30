@@ -7,7 +7,7 @@ use aoto_ipc::{Expected, HandMove, Request, View};
 
 use super::bindings::{Aim, Key};
 use super::{Move, Portion, Step, NEAR, TOGETHER_NS, TURN_ENDS_NS};
-use crate::{App, Error, Order};
+use crate::{App, Error, Order, Withheld};
 
 /// どのつまみの (入力とつながりまで)、どの割り当てか。
 type Hold = (Key, MappingId);
@@ -174,10 +174,10 @@ fn request_of(mut commands: Vec<Command>, gesture: Option<String>) -> Request {
 }
 
 /// [`Operator::run`] がしたこと。
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Ran {
     /// 通った依頼と、そのあとの表示。
-    pub done: Vec<(View, Request)>,
+    pub done: Vec<(Withheld<View>, Request)>,
     /// 通らなかった理由。
     pub failed: Vec<Error>,
 }
@@ -189,7 +189,7 @@ impl Ran {
             Some(at) => Order::pressed(&request, at),
             None => Order::from(&request),
         };
-        match app.execute_apart(order).as_news() {
+        match app.execute_apart(order).passed() {
             Ok(view) => {
                 self.done.push((view, request));
                 true

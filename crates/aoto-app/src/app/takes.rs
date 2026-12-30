@@ -142,7 +142,7 @@ impl App {
                 self.sequence = self.sequence.saturating_add(1);
             }
         }
-        self.view()
+        self.bare_view()
     }
 
     /// 進んでいる録音を、いまの文書に合わせる。どの依頼のあとにも呼ぶ。返すのは、録り終えたものの行き先が決まったか。

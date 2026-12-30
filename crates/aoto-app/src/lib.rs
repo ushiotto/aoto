@@ -130,6 +130,7 @@ mod imports;
 mod jobs;
 mod knobs;
 mod lane;
+mod later;
 mod level;
 mod midi_export;
 mod midi_files;
@@ -228,6 +229,8 @@ pub struct App {
     recovery_area: Option<PathBuf>,
     /// サンプラーが鳴らす音の、置き場と読み込み。
     library: Library,
+    /// いまの依頼が頼んだ、波形の絵。描くのは、答えを取り出すとき ([`later`])。
+    picture: Option<later::Picture>,
     /// 進んでいる録音と、終わった録音の結果。
     recordings: Recordings,
     /// 演奏を曲に録っていること。
