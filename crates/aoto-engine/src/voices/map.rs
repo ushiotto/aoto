@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use aoto_core::Warp;
 
+use super::ring::Rings;
+
 /// 傾きが、読む速さと同じだとみなす違い (割合)。いちばん長いクリップ (1,024 拍) を鳴らしきっても、1 フレームずれない。
 pub(super) const SAME: f64 = 2e-8;
 
@@ -46,7 +48,11 @@ impl Map {
 
 /// 貸した写しすべて。計画を作る側 ([`crate::plan::Planner`]) が持つ。
 #[derive(Debug, Default)]
-pub(crate) struct Lender(Vec<Arc<Lent>>);
+pub(crate) struct Lender {
+    maps: Vec<Arc<Lent>>,
+    /// 短いループの写し。
+    pub(super) rings: Rings,
+}
 
 impl Lender {
     pub(crate) fn lend(&mut self, warp: &Warp) -> Map {
@@ -61,32 +67,51 @@ impl Lender {
             warp: warp.clone(),
             slope: first.filter(even),
         });
-        self.0.push(Arc::clone(&lent));
+        self.maps.push(Arc::clone(&lent));
         Map(lent)
     }
 
     /// 誰も借りていない写しを手放す。借りている側が写しを増やせるのは、自分が 1 つ持っているあいだだけなので、数えたあとで増えない。
     pub(crate) fn sweep(&mut self) {
-        self.0.retain(|lent| Arc::strong_count(lent) > 1);
+        self.maps.retain(|lent| Arc::strong_count(lent) > 1);
+        self.rings.sweep();
+    }
+
+    /// 短いループの写しを貸さないもの。鳴る音は同じはず。
+    #[cfg(test)]
+    pub(crate) fn without_rings() -> Self {
+        Self {
+            maps: Vec::new(),
+            rings: Rings::with_ceiling(0),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rings_held(&self) -> usize {
+        self.rings.held().0
     }
 
     #[cfg(test)]
     pub(super) const fn count(&self) -> usize {
-        self.0.len()
+        self.maps.len()
     }
 }
 
 impl Drop for Lender {
-    /// まだ借りられている写しは、解放せずに置いていく (理由は [`aoto_pcm::Shelf`] と同じ)。
     fn drop(&mut self) {
-        for lent in std::mem::take(&mut self.0) {
-            if Arc::strong_count(&lent) > 1 {
-                #[expect(
-                    clippy::mem_forget,
-                    reason = "制御側より長く鳴る写しを、音声スレッドに解放させない。起きるのは、エンジンを替えるときだけ"
-                )]
-                std::mem::forget(lent);
-            }
+        leave_behind(std::mem::take(&mut self.maps).into_iter());
+    }
+}
+
+/// まだ借りられている写しは、解放せずに置いていく (理由は [`aoto_pcm::Shelf`] と同じ)。
+pub(super) fn leave_behind<T>(lent: impl Iterator<Item = Arc<T>>) {
+    for lent in lent {
+        if Arc::strong_count(&lent) > 1 {
+            #[expect(
+                clippy::mem_forget,
+                reason = "制御側より長く鳴る写しを、音声スレッドに解放させない。起きるのは、エンジンを替えるときだけ"
+            )]
+            std::mem::forget(lent);
         }
     }
 }
