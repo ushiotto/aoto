@@ -73,6 +73,8 @@ fn after(session: &Session, command: &Command) -> Result<Session, CommandError> 
 
 /// 理由の名前。`Rack(OnlyChain { .. })` なら `Rack.OnlyChain`。
 fn name_of(error: &CommandError) -> String {
+    // 履歴の食い違いは、決まりではない: どの決まりで断ったかを、コマンドが言えていない。
+    assert!(!matches!(error, CommandError::BrokenHistory(_)), "{error}");
     let text = format!("{error:?}");
     let name = text
         .split(|c: char| !c.is_alphanumeric() && c != '(')
