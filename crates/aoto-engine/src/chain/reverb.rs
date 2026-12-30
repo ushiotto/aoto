@@ -52,6 +52,9 @@ const BRIGHT: f64 = 8_000.0;
 /// 線のローパスの境の、いちばん低いところ (Hz)。
 const DARKEST: f64 = 500.0;
 
+/// 残響時間が動くとき、値が動く長さを、係数をつなぐ区切りいくつに分けるか。
+const JOINS: u32 = 4;
+
 /// 入口で抜く、直流とごく低い音の境 (Hz)。
 const RUMBLE: f64 = 20.0;
 
@@ -146,6 +149,54 @@ impl Lines {
     }
 }
 
+/// ある残響時間での係数。
+#[derive(Debug, Clone)]
+struct Shape {
+    /// 残響時間 (フレーム)。低い音と、[`BRIGHT`] で。
+    decay: [f64; 2],
+    /// `taps.from` と `taps.to` の線の係数。
+    from: Lines,
+    to: Lines,
+    /// 拡散の係数 ([`DIFFUSION`] まで)。
+    diffusion: f64,
+}
+
+impl Shape {
+    const IDLE: Self = Self {
+        decay: [1.0; 2],
+        from: Lines::IDLE,
+        to: Lines::IDLE,
+        diffusion: DIFFUSION,
+    };
+
+    /// `longest` は、拡散のいちばん長い遅れ。
+    fn new(decay: [f64; 2], taps: &Glide<TAPS>, longest: f64, rate: f64) -> Self {
+        #[cfg(test)]
+        SHAPES.set(SHAPES.get() + 1);
+        let [slow, bright] = decay;
+        let from = Lines::new(&taps.from, slow, bright, rate);
+        Self {
+            decay,
+            to: if taps.from == taps.to {
+                from.clone()
+            } else {
+                Lines::new(&taps.to, slow, bright, rate)
+            },
+            from,
+            diffusion: DIFFUSION.min(10f64.powf(-6.0 * longest / slow)),
+        }
+    }
+
+    fn blend(&self, next: &Self, share: f64) -> Self {
+        Self {
+            decay: next.decay,
+            from: self.from.blend(&next.from, share),
+            to: self.to.blend(&next.to, share),
+            diffusion: self.diffusion * (1.0 - share) + next.diffusion * share,
+        }
+    }
+}
+
 /// 長さを変えずに 16 個を混ぜる (アダマール行列 / 4)。
 #[inline]
 fn scatter(x: &mut [f64; LINES]) {
@@ -183,18 +234,19 @@ pub(super) struct Reverb {
     /// 拡散 2 段の、左右。
     diffused: History<4>,
     diffusers: [[usize; 2]; 2],
-    /// 拡散の係数 ([`DIFFUSION`] まで)。
-    diffusion: f64,
     lines: History<LINES>,
     entrance: Entrance,
     /// 線 16 本の長さと、最後に間の長さ + 1。
     taps: Glide<TAPS>,
-    /// `taps.from` と `taps.to` の係数。
-    from: Lines,
-    to: Lines,
-    /// 読みどころを決めた値 (大きさと間) と、係数を決めた残響時間と読みどころ。同じあいだは、計算し直さない。
+    /// いまの係数と、残響時間が動いているあいだの、つなぎの両端 ([`Self::follow_decay`])。
+    shape: Shape,
+    ends: [Shape; 2],
+    /// つなぎの残りのフレーム数。0 なら、つないでいない。
+    left: u32,
+    /// つなぎの長さ (フレーム)。
+    join: u32,
+    /// 読みどころを決めた値 (大きさと間)。同じあいだは、計算し直さない。
     asked: Option<[f32; 2]>,
-    shaped: Option<([f64; 2], [usize; TAPS], [usize; TAPS])>,
     /// 線ごとのローパスの状態。
     smooth: [f64; LINES],
     /// 入口の、直流の見積もり。
@@ -220,14 +272,18 @@ impl Reverb {
             before: History::new(tanks, (plan, 0), before, sample_rate),
             diffused: History::new(tanks, (plan, 1), diffused, sample_rate),
             diffusers,
-            diffusion: DIFFUSION,
             lines: History::new(tanks, (plan, 2), lines, sample_rate),
             entrance: Entrance::new(sample_rate),
             taps: Glide::new(),
-            from: Lines::IDLE,
-            to: Lines::IDLE,
+            shape: Shape::IDLE,
+            ends: [Shape::IDLE; 2],
+            left: 0,
+            join: ParamId::ReverbDecayS
+                .descriptor()
+                .smoothing
+                .frames(sample_rate)
+                .div_ceil(JOINS),
             asked: None,
-            shaped: None,
             smooth: [0.0; LINES],
             slow: [0.0; 2],
             rumble: one_pole(RUMBLE, rate),
@@ -259,28 +315,69 @@ impl Reverb {
         all
     }
 
-    fn shape_lines(&mut self) {
-        let shaped = Some((self.decay, self.taps.from, self.taps.to));
-        if self.shaped == shaped {
-            return;
-        }
-        self.shaped = shaped;
-        #[cfg(test)]
-        SHAPES.set(SHAPES.get() + 1);
-        let [decay, bright] = self.decay;
+    fn shape_at(&self, decay: [f64; 2]) -> Shape {
         let longest = self.diffusers.as_flattened().iter().copied().max();
-        let longest = longest.unwrap_or(0) as f64;
-        self.diffusion = DIFFUSION.min(10f64.powf(-6.0 * longest / decay));
-        self.from = Lines::new(&self.taps.from, decay, bright, self.rate);
-        self.to = if self.taps.from == self.taps.to {
-            self.from.clone()
-        } else {
-            Lines::new(&self.taps.to, decay, bright, self.rate)
-        };
+        Shape::new(decay, &self.taps, longest.unwrap_or(0) as f64, self.rate)
     }
 
-    /// 履歴が空なので、読みどころを、いますぐ目標のところにする。
+    /// 読みどころが替わった。つないでいる途中なら、両端とも作り直すので、つなぎは続く。
+    fn shape_lines(&mut self) {
+        if self.left > 0 {
+            self.ends = [0, 1].map(|end| {
+                let decay = self.ends.get(end).map_or(self.decay, |end| end.decay);
+                self.shape_at(decay)
+            });
+            self.blend_ends();
+        } else {
+            self.shape = self.shape_at(self.shape.decay);
+        }
+    }
+
+    /// いまの残響時間の係数に、いますぐする。
+    fn settle_decay(&mut self) {
+        self.left = 0;
+        if self.shape.decay != self.decay {
+            self.shape = self.shape_at(self.decay);
+        }
+    }
+
+    fn blend_ends(&mut self) {
+        let share = 1.0 - f64::from(self.left) / f64::from(self.join.max(1));
+        let [from, to] = &self.ends;
+        self.shape = from.blend(to, share);
+    }
+
+    /// 残響時間の動きに、係数を 1 フレームぶんついていかせる。
+    ///
+    /// 係数を作る (線ごとに `exp` を 2 度) のは [`Self::join`] フレームに 1 度だけで、あいだはまっすぐつなぐ。値がまた動いていれば、
+    /// つなぎ終えてから、そのときの値へ向かう。だから、着くのは、値が着いてから、つなぎ 2 つぶんまで遅れる。
+    /// 数えるのはフレームなので、ブロックの切り方によらない。
+    #[inline]
+    fn follow_decay(&mut self) {
+        if self.left == 0 {
+            if self.shape.decay == self.decay {
+                return;
+            }
+            self.ends = [self.shape.clone(), self.shape_at(self.decay)];
+            self.left = self.join.max(1);
+        }
+        self.left -= 1;
+        if self.left == 0 {
+            // ちょうど、その値の係数。
+            let [_, to] = &self.ends;
+            self.shape.clone_from(to);
+        } else {
+            self.blend_ends();
+        }
+    }
+
+    fn decaying(&self) -> bool {
+        self.left > 0 || self.shape.decay != self.decay
+    }
+
+    /// 履歴が空なので、読みどころと残響時間を、いますぐ目標のところにする。
     fn settle_taps(&mut self) {
+        self.settle_decay();
         if self.taps.gliding() {
             self.taps.arrive();
             self.shape_lines();
@@ -308,9 +405,9 @@ impl Reverb {
     fn driven(&self) -> f64 {
         let [shortest, longest, _] = self.spans();
         let (shortest, longest) = (shortest as f64, longest as f64);
-        let kept = self.from.gain.iter().chain(&self.to.gain);
+        let kept = self.shape.from.gain.iter().chain(&self.shape.to.gain);
         let kept = kept.fold(0.0f64, |most, gain| most.max(*gain));
-        let level = self.from.level.max(self.to.level);
+        let level = self.shape.from.level.max(self.shape.to.level);
         // 直流を抜くフィルター (2 倍まで) と、拡散。
         let each = 2.0 * (1.0 + 2.0 * DIFFUSION).powi(2) * level * std::f64::consts::SQRT_2;
         2.0 * each * shortest.sqrt() * (longest / shortest + 1.0) / (1.0 - kept)
@@ -340,8 +437,8 @@ impl Reverb {
             for (x, delay) in x.iter_mut().zip(delays) {
                 if let Some((column, kept)) = columns.next() {
                     let old = self.diffused.read(*delay, column);
-                    *kept = *x + self.diffusion * old;
-                    *x = old - self.diffusion * *kept;
+                    *kept = *x + self.shape.diffusion * old;
+                    *x = old - self.shape.diffusion * *kept;
                 }
             }
         }
@@ -379,6 +476,7 @@ impl Reverb {
             if begins {
                 self.shape_lines();
             }
+            self.follow_decay();
             let entered = self.entrance.admit(*frame);
             let entered = self.enter(entered, share);
             let mut lines = self.read_lines(&self.taps.from);
@@ -387,10 +485,10 @@ impl Reverb {
                 for (x, next) in lines.iter_mut().zip(self.read_lines(&self.taps.to)) {
                     *x = *x * (1.0 - share) + next * share;
                 }
-                blended = self.from.blend(&self.to, share);
+                blended = self.shape.from.blend(&self.shape.to, share);
                 &blended
             } else {
-                &self.from
+                &self.shape.from
             };
             for ((x, smooth), pass) in lines
                 .iter_mut()
@@ -411,7 +509,9 @@ impl Reverb {
             }
             self.lines.push(lines);
             if self.taps.landed() {
-                self.from = self.to.clone();
+                for shape in self.ends.iter_mut().chain([&mut self.shape]) {
+                    shape.from.clone_from(&shape.to);
+                }
             }
             if self.is_spent() {
                 // もう何も読まれない ([`super::delay::Delay::run`] と同じ)。
@@ -469,14 +569,14 @@ impl Effect for Reverb {
             before,
             diffused,
             diffusers,
-            diffusion,
             lines,
             entrance,
             taps,
-            from,
-            to,
+            shape,
+            ends,
+            left,
+            join,
             asked,
-            shaped,
             smooth,
             slow,
             rumble,
@@ -490,11 +590,12 @@ impl Effect for Reverb {
         lines.continue_from(&old.lines);
         *entrance = old.entrance;
         taps.clone_from(&old.taps);
-        from.clone_from(&old.from);
-        to.clone_from(&old.to);
-        (*diffusers, *diffusion) = (old.diffusers, old.diffusion);
+        shape.clone_from(&old.shape);
+        ends.clone_from(&old.ends);
+        (*left, *join) = (old.left, old.join);
+        *diffusers = old.diffusers;
         (*smooth, *slow) = (old.smooth, old.slow);
-        (*asked, *shaped) = (old.asked, old.shaped);
+        *asked = old.asked;
         (*rumble, *rate, *decay) = (old.rumble, old.rate, old.decay);
         (*width, *mix) = (old.width, old.mix);
     }
@@ -521,15 +622,18 @@ impl Effect for Reverb {
             let fade = ParamId::ReverbSize.descriptor().smoothing.frames(rate);
             self.taps.aim(Self::lengths(settings, self.rate), fade);
         }
-        if self.is_at_rest() {
-            self.taps.arrive();
-        }
         let decay = value(ParamId::ReverbDecayS) * self.rate;
         let bright = decay / 10f64.powf(value(ParamId::ReverbDamping));
         self.decay = [decay, bright];
         self.width = value(ParamId::ReverbWidth);
         self.mix = value(ParamId::ReverbMix);
-        self.shape_lines();
+        if self.is_at_rest() {
+            self.left = 0;
+            if self.shape.decay != self.decay || self.taps.gliding() {
+                self.taps.arrive();
+                self.shape = self.shape_at(self.decay);
+            }
+        }
     }
 
     fn is_at_rest(&self) -> bool {
@@ -547,12 +651,17 @@ impl Effect for Reverb {
         const G: f64 = DIFFUSION;
         let [_, longest, before] = self.spans();
         let mut stored = self.lines.energy(longest);
-        for ((x, a), b) in self.smooth.iter().zip(&self.from.pass).zip(&self.to.pass) {
+        for ((x, a), b) in self
+            .smooth
+            .iter()
+            .zip(&self.shape.from.pass)
+            .zip(&self.shape.to.pass)
+        {
             let pass = a.min(*b);
             stored += (1.0 - pass) / pass * x * x;
         }
         let passed = (1.0 + 2.0 * G).powi(2);
-        let level = self.from.level.max(self.to.level);
+        let level = self.shape.from.level.max(self.shape.to.level);
         let slow = self.slow.iter().map(|x| x.abs()).sum::<f64>() / self.rumble;
         let waiting = passed * (self.before.lengths(before) + slow);
         let inside = self.diffusers.as_flattened().iter().copied().max();
@@ -568,7 +677,7 @@ impl Effect for Reverb {
     }
 
     fn gliding(&self) -> bool {
-        self.taps.gliding()
+        self.taps.gliding() || self.decaying()
     }
 
     fn fork(&mut self) {
@@ -806,6 +915,49 @@ mod tests {
         assert!(handed <= shapes + 2);
         rig.process(&mut vec![[0.1; 2]; 100]);
         assert_eq!(super::SHAPES.get(), handed);
+    }
+
+    /// 残響時間を動かしても、係数を作るのは、つなぎの区切りごとに 1 度だけ。着いたら、ちょうどその値の係数になり、大きさと
+    /// 間 (読みどころ) が同時に動いても同じ。出る音は、ブロックの切り方によらない。
+    #[test]
+    fn a_ramp_of_the_decay_shapes_the_lines_a_few_times_and_lands_on_its_value() {
+        let goal = [(ParamId::ReverbDecayS, 9.0), (ParamId::ReverbDamping, 0.1)];
+        for with_size in [false, true] {
+            let mut goal = goal.to_vec();
+            if with_size {
+                goal.push((ParamId::ReverbSize, 0.9));
+            }
+            let run = |sizes: &[usize]| {
+                let mut rig = Rig::new(RATE);
+                rig.settle(&[reverb(&[])]);
+                rig.process(&mut vec![[0.1; 2]; 3_000]);
+                let shapes = super::SHAPES.get();
+                rig.settle(&[reverb(&goal)]);
+                let input = both(&noise(5, 2_400));
+                let mut out = Vec::new();
+                for size in sizes.iter().cycle() {
+                    let rest = &input[out.len()..];
+                    let mut part = rest[..rest.len().min(*size)].to_vec();
+                    if part.is_empty() {
+                        break;
+                    }
+                    rig.process(&mut part);
+                    out.extend(part);
+                }
+                (rig, out, super::SHAPES.get() - shapes)
+            };
+            let (mut rig, whole, shapes) = run(&[2_400]);
+            println!("size {with_size}: {shapes} 度");
+            assert!((1..=9).contains(&shapes), "{shapes}");
+            for sizes in [&[1][..], &[7, 64, 1, 130], &[128]] {
+                assert_eq!(run(sizes).1, whole, "{sizes:?}");
+            }
+            let unit = rig.chain.slots[0].unit.reverb().expect("a reverb");
+            assert!(!unit.decaying() && !unit.taps.gliding());
+            let exact = unit.shape_at(unit.decay);
+            assert_eq!(unit.decay[0], 9.0 * f64::from(RATE));
+            assert_eq!(format!("{:?}", unit.shape), format!("{exact:?}"));
+        }
     }
 
     /// 響きの中に、いつまでも残る音程がない: 減り方を打ち消した響きのスペクトルの、いちばん高い山と平均の比を、同じ長さの雑音と比べる。
