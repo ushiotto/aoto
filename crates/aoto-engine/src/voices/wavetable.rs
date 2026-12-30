@@ -278,6 +278,20 @@ mod tests {
         assert_eq!(heard, told);
     }
 
+    /// 高さを変えると、読む段も替わる: 上げても折り返さず、下げても暗いままにならない。
+    #[test]
+    fn a_new_pitch_reads_the_steps_that_fit_it() {
+        let own = patch(WaveTable::Shapes, 1.0, 0.0);
+        for (from, to) in [(0.001, 0.08), (0.08, 0.001)] {
+            let mut tuned = Wave::at(&own, from, 1.0, 0);
+            tuned.tune(to);
+            assert_eq!(
+                play(&mut tuned, 2_000),
+                play(&mut Wave::at(&own, to, 1.0, 0), 2_000)
+            );
+        }
+    }
+
     /// ワープしても、真ん中はずれない (直流は、鳴り始めと鳴り終わりのクリックになり、ほかの音の余裕も減らす)。
     #[test]
     fn a_warped_wave_stays_centred() {
