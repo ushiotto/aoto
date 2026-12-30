@@ -312,17 +312,73 @@ pub fn edit_with<T, E: From<FileError>>(
     let lock = save::lock(&place, wait)?;
     // 排他の中で読んだ中身が、書くときの前提。排他を守らない書き手が割り込んでも、黙って上書きしない。
     // 読むのも、書くのと同じ、開いてあるフォルダの同じ名前から。
-    let (mut session, belief) = match place.open()? {
-        Some((file, _)) => {
-            let text = read_file_within_limit(file, place.path())?;
-            let (session, identity) = decode_identified(&text, place.path())?;
-            (session, Belief::Holds(identity))
-        }
-        None => (Session::default(), Belief::Absent),
-    };
+    let (mut session, belief) = read_believing(&place)?;
     let value = change(&mut session)?;
     write(files, &lock, &place, &session, belief)?;
     Ok(value)
+}
+
+fn read_believing(place: &Place) -> Result<(Session, Belief), FileError> {
+    let Some((file, _)) = place.open()? else {
+        return Ok((Session::default(), Belief::Absent));
+    };
+    let text = read_file_within_limit(file, place.path())?;
+    let (session, identity) = decode_identified(&text, place.path())?;
+    Ok((session, Belief::Holds(identity)))
+}
+
+/// プロジェクトファイルを、排他せずに読む。長い準備をしてから [`edit_unchanged`] で書くためのもの。返すのは、中身と、
+/// そのときの版 (ファイルがなければ、空のプロジェクトと「ない」)。
+///
+/// # Errors
+///
+/// [`load`] と同じ。
+pub fn read_to_edit(path: &Path) -> Result<(Session, Belief), FileError> {
+    read_believing(&save::resolve(path)?)
+}
+
+/// [`edit_unchanged`] がしたこと。
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Edited<T> {
+    /// 書いた。
+    Done(T),
+    /// 読んだあとで、ほかの誰かが書いた。何もしていない。
+    Changed,
+    /// ほかの書き手が、決めた時間のうちに排他を手放さなかった。何もしていない。
+    Busy,
+}
+
+/// ファイルが `belief` ([`read_to_edit`]) の版のままなら、`change` の作った中身を保存する。
+///
+/// 排他は、版を確かめるところから書き終えるまで。長い準備は、その前に済ませておく。
+///
+/// 版が変わっていたら、`change` を呼ばない。新しい版に当て直すことも、しない: ファイルは、いまも同じ文書かを言わないので
+/// (別のプロジェクトを上書きコピーされても分からない)、準備のときの「トラック 2」が、別のトラックになりうる。
+/// 当て直すなら、呼び手が、新しい版を読むところからやり直す。
+///
+/// # Errors
+///
+/// 読めない・書けないとき、`change` が失敗したとき。どれでも、ファイルは変わらない ([`FileError::NotDurable`] を除く)。
+pub fn edit_unchanged<T, E: From<FileError>>(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    path: &Path,
+    belief: Belief,
+    change: impl FnOnce() -> Result<(Session, T), E>,
+) -> Result<Edited<T>, E> {
+    let place = save::resolve(path)?;
+    let lock = match save::lock(&place, wait) {
+        Err(FileError::Locked { .. }) => return Ok(Edited::Busy),
+        lock => lock?,
+    };
+    let Some(target) = Target::unchanged(files, &place, belief)? else {
+        return Ok(Edited::Changed);
+    };
+    let (session, value) = change()?;
+    let text = encode_within_limit(&place, &session)?;
+    save::replace(files, &lock, &place, text.as_bytes(), target)?;
+    Ok(Edited::Done(value))
 }
 
 /// いまの版 ([`CURRENT_VERSION`]) で保存する。返すのは、書いた中身の指紋。
@@ -442,7 +498,7 @@ pub fn save_bringing<F: Files>(
 /// ファイル `path` のプロジェクトと履歴、`references` のどれからも使われていないアセットを隔離し、
 /// 隔離の期限が来たものを消す ([`assets::Survey::purge`])。
 ///
-/// プロジェクトファイルを排他したまま行う: ファイルモードの取り込み (写してから、同じ排他の中で参照を書く) の途中の
+/// プロジェクトファイルを排他したまま行う: ファイルモードの取り込み (同じ排他の中で、名前を付けて参照を書く) の途中の
 /// ファイルに触らない。
 ///
 /// # Errors

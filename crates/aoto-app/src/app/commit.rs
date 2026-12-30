@@ -178,6 +178,14 @@ impl App {
         Ok(work)
     }
 
+    /// 準備の終わった仕事を、始めた依頼の続きとして確定する (ファイルモード)。答えも断りも、仕事に分けずに実行したときのもの。
+    pub(crate) fn conclude(&mut self, finished: Finished) -> Result<View, Error> {
+        let running = self.jobs.running.take().ok_or(Error::NoSuchJob)?;
+        let request = running.request.clone();
+        let work = self.commit(running, finished)?;
+        Ok(self.passed(&request, None, &work))
+    }
+
     /// 仕事の準備が終わった。確定して、結果を覚える。
     pub(crate) fn finish(&mut self, finished: Finished) -> Result<View, Error> {
         let running = self

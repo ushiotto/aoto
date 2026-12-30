@@ -5,6 +5,7 @@
 #![cfg(test)]
 
 mod bound;
+mod file_mode;
 mod jobs;
 mod looks;
 mod loss;
