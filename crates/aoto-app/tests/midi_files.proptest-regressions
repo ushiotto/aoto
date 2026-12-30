@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bb89a881acbeab2bba274befe19f087f9302ab9d9faa195b1fb83458ff2e8081 # shrinks to ppq = 25, notes = [(0, 3745, 655), (1, 0, 1)]
+cc 4547149103b5a21a9cdc35988765181ecd0e74d3b6de807a1e5a9182fc3bc9cc # shrinks to ppq = 7, notes = [(3, 2971, 1425), (0, 0, 1)]
+cc c6df1b628c1743745d7b46a2200937a8c41bbc0149775c6cfa0f973eab5f5ed6 # shrinks to ppq = 17, notes = [(0, 0, 1), (1, 3522, 1034)]
+cc e59d4710f6bfa5cf53210892ab39e67ee8f1bc4c15b448daf0ac05acd9dff08c # shrinks to ppq = 95, notes = [(0, 0, 1), (1, 3124, 676)]
+cc 24a8278bd594e03e16b893135790a3c65f928782fd56937ee7cf6d51e2095e78 # shrinks to ppq = 291, notes = [(0, 3618, 1038)]
