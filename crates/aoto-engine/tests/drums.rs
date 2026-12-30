@@ -592,7 +592,8 @@ fn a_new_group_is_known_from_the_middle_of_a_clip() {
         let plan = planner.plan_with(Generation::FIRST, project, runtime, &samples);
         let mut engine = Engine::new(SR);
         engine.locate(SampleFrame::new(BEAT as u64));
-        render(&mut engine, &plan.expect("a plan"), 100);
+        // エンジンは毎回べつなので、計画の写しを鳴らす。
+        render(&mut engine, &plan.expect("a plan").clone(), 100);
         engine.held().count()
     };
     assert_eq!(held(&studio), 1);

@@ -128,7 +128,8 @@ impl Real {
             point.launches = Launches::from_words(&point.launches.to_words());
             self.engine = Engine::playing(RATE, Play::Song);
             self.engine.resume(&point);
-            // 計画の置き場は、前のエンジンのもの。
+            // 計画も置き場も、前のエンジンのもの。
+            self.planner = Planner::new(RATE);
             self.run(&[]);
         }
     }

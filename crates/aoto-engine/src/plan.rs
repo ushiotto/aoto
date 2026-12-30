@@ -1092,17 +1092,20 @@ fn racks(
     let scores = scores.map(|(track, late)| Score::new(&track.lanes, *late));
     let delays: Vec<u32> = master.iter().map(|device| device.delay).collect();
     let scores = scores.chain([Score::of_master(lanes, mixed + layout.leaves(&delays))]);
-    Racks::new((
+    let housing = (
         chains.collect(),
         (0..cues).map(|_| Cue::new()).collect(),
         tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
         scores.collect(),
         SongClock::new(latest.iter().copied().max().unwrap_or(0)),
-    ))
+    );
+    Racks::new(tanks.home(), housing)
 }
 
 #[cfg(test)]
 mod again;
+#[cfg(test)]
+mod exit;
 #[cfg(test)]
 mod loops;
 
@@ -1679,7 +1682,7 @@ impl Planner {
     }
 
     /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
-    /// エンジンでだけ鳴らす ([`crate::chain`]) ので、エンジンを作るたびにこれを呼ぶ。
+    /// エンジンでだけ鳴る ([`crate::Engine::render`]) ので、エンジンを作るたびにこれを呼ぶ。
     #[must_use]
     pub fn starting(
         sample_rate: u32,
