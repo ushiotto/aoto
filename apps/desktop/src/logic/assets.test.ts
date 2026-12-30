@@ -3,7 +3,21 @@ import { project, track, view } from "../test/fixtures";
 import { asset, samplerDevice } from "../test/samplerFixture";
 import type { AssetStatus } from "../types";
 import type { Checked } from "./assetCheck";
-import { assetMark, assetRequest, assetRows, importing, locating, needsFile, VERIFY } from "./assets";
+import {
+  assetMark,
+  assetRequest,
+  assetRows,
+  collecting,
+  fileTitle,
+  importing,
+  locating,
+  needsFile,
+  PURGE,
+  removeAsset,
+  restoring,
+  UNUSED,
+  VERIFY,
+} from "./assets";
 import { audioClip, loops } from "../test/clipFixtures";
 
 const FILES = [asset(40, "kick.wav", "aa"), asset(41, "snare.wav", "bb")] as const;
@@ -46,7 +60,7 @@ test("the rows say who uses each file, and the broken ones come first", () => {
     [40, "あり", false],
   ]);
   expect(rows[0]?.detail).toContain("Bass");
-  expect(rows[1]?.detail).toContain("どのサンプラーもクリップも使っていない");
+  expect(rows[1]?.detail).toContain("どのサンプラーも、パッドも、クリップも使っていない");
 });
 
 test("a clip uses its file, too; an import can say into which slot", () => {
@@ -76,4 +90,27 @@ test("the mark counts the same files as the list calls broken, the checked ones 
   expect(assetMark({ ...SEEN, revision: 5 }, CHECKED)).toBeNull();
   const broken = { ...SEEN, asset_files: [file(40, "missing"), file(41, "unreadable")] };
   expect(assetMark(broken, CHECKED)).toContain("2 件");
+});
+
+test("the housekeeping asks for no file; what changes files says what it was based on", () => {
+  const aims = [UNUSED, PURGE, restoring("quarantine-a"), collecting("/tmp/old.assets")];
+  expect(aims.some((aim) => needsFile(aim))).toBe(false);
+  expect(aims.map((aim) => assetRequest(aim, SEEN, ""))).toEqual([
+    { op: "asset_unused" },
+    { op: "asset_purge", ...WHERE },
+    { op: "asset_restore", folder: "quarantine-a", ...WHERE },
+    { op: "asset_collect", folder: "/tmp/old.assets", ...WHERE },
+  ]);
+  expect(removeAsset(KICK)).toEqual({ type: "asset_remove", asset: { id: 40 } });
+});
+
+test("a file of the project is called by the name of its sound", () => {
+  expect(fileTitle(SEEN, "41.wav")).toBe("snare.wav");
+  expect(fileTitle(SEEN, "other.wav")).toBe("other.wav");
+});
+
+test("a sound is only offered for removal when it is known that nothing uses it", () => {
+  const why = (seen: typeof SEEN) => assetRows(seen, null).map(({ whyKept }) => whyKept);
+  expect(why(SEEN).filter((text) => text === null)).toHaveLength(1);
+  expect(why(SEEN).join("")).toContain("が使っています");
 });
