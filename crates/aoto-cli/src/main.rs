@@ -460,7 +460,7 @@ enum FileAction {
     ///
     /// 1 つでも取り込めなければ、何も変えずに断り、取り込めないファイルをすべて言う。行き先を付けなければ、取り込むだけ。
     /// もうあるものは替えない: 埋まっているスロットやノートは飛ばして、次の空きに入れる。空きが足りなければ断る。
-    /// 1 度に 64 個まで。結果は JSON の "`imported_together`" (FILE の順)
+    /// 1 度に 64 個まで。結果は JSON の `imported_together` (FILE の順)
     AssetsImport {
         /// 取り込む .wav (入れる順)
         #[arg(required = true, value_name = "FILE")]
