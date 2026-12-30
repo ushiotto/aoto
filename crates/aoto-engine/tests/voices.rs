@@ -895,7 +895,7 @@ fn one_note_too_many_leaves_exactly_the_limit_and_steals_the_first_started() {
 /// 横取りされた発音は、その場では切れない: 1 ms かけて消える。横取りの前後で、隣り合うサンプルの差が跳ねない。
 #[test]
 fn a_stolen_voice_fades_out_without_a_click() {
-    // その場で切れば見分けられる大きさ。
+    // その場で切れば見分けられる大きさ。アナログは、止められるときの値が、この 4 か所では 0.045 まで。
     for (instrument, enough) in [
         (Instrument::Kick, 0.2),
         (Instrument::Fm, 0.05),

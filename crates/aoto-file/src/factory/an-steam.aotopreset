@@ -1,0 +1,4 @@
+{"format":"aoto-preset","version":7,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"analog","an_wave1":"sine","an_level2":0.0,"an_noise":1.0,"an_filter":"hp12","an_cutoff_hz":250.0,"an_resonance":0.85,"an_amount":60.0,"an_attack_ms":400.0,"an_decay_ms":1200.0,"an_sustain":0.3,"smp_attack_ms":20.0,"smp_release_ms":400.0,"smp_gain_db":2.0}},
+{"kind":"crush","bypassed":false,"params":{"crush_bits":5.0,"crush_rate_hz":14000.0}}],"lfos":[
+{"shape":"sample_hold","rate":{"hz":9.0},"phase":0.0,"seed":1,"targets":[{"device":1,"param":"an_cutoff_hz","depth":0.12}]}]}}

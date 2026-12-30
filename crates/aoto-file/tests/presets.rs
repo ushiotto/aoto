@@ -485,7 +485,7 @@ fn the_largest_chain_fits_the_size_limit() {
 
 #[test]
 fn the_presets_that_come_with_aoto_are_readable_and_need_no_sound() {
-    assert!(FACTORY_PRESETS.len() <= 16);
+    assert!(FACTORY_PRESETS.len() <= 20);
     assert!(FACTORY_PRESETS.is_sorted_by_key(|(name, _)| *name));
     for (name, text) in FACTORY_PRESETS {
         let preset = decode(text).unwrap_or_else(|error| panic!("{name}: {error}"));
