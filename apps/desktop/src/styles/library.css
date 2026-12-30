@@ -1,0 +1,406 @@
+/* プリセットの欄。デバイスの並びの代わりに出る。一覧だけが縦にスクロールする。 */
+.presets {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.presets p,
+.presets output {
+  flex: none;
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.presets output,
+.preset-note output span {
+  display: block;
+}
+
+/* 続けて押して、残しておく結果が増えても、一覧を押し出さない。 */
+.preset-note {
+  flex: none;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.preset-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-bar strong,
+.preset-bar .sample-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.preset-bar button {
+  height: 24px;
+  flex: none;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.preset-name {
+  height: 24px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--accent);
+  border-radius: 0;
+  outline: none;
+  user-select: text;
+}
+
+.preset-ask {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  color: var(--on-warn);
+  background: var(--warn);
+  border: var(--bw) solid var(--ink);
+}
+
+.preset-ask p {
+  max-height: 64px;
+  overflow-y: auto;
+}
+
+.preset-ask button {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.preset-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.preset-list[inert] {
+  opacity: 0.5;
+}
+
+/* 高さは src/logic/presetRows.ts の HEIGHTS と同じ: 見えている行だけを描くので、高さが決まっていないと、並びがずれる。 */
+.preset-row {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.preset-row.misplaced {
+  height: 24px;
+}
+
+.preset-row.broken {
+  height: 82px;
+}
+
+/* 当てられないもののまとまりの見出し。 */
+.preset-heading {
+  height: 24px;
+  padding: 0 6px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 23px;
+  white-space: nowrap;
+  background: var(--panel);
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.preset-row button {
+  height: 22px;
+  flex: none;
+  padding: 0 6px;
+  font-size: 10px;
+  text-transform: none;
+}
+
+.preset-row .preset-load {
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+/* ここでは使えないものは、名前と中身を 1 行に。 */
+.preset-row.misplaced .preset-load {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.preset-row.misplaced .preset-label {
+  flex: none;
+  max-width: 70%;
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.preset-load .fit {
+  max-width: 100%;
+}
+
+.preset-load strong {
+  font-size: 12px;
+}
+
+/* 真ん中を省く文字: 頭が縮み、うしろはいつも見える。 */
+.cut {
+  min-width: 0;
+  display: flex;
+  white-space: pre;
+}
+
+.cut .fit {
+  white-space: pre;
+}
+
+.cut span + span {
+  flex: none;
+}
+
+.sound-folders {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 行の高さに端数があると、下の欄の枠の線が 1 本だけ消える。 */
+.sound-folders p,
+.sound-unread p {
+  line-height: 16px;
+}
+
+/* 見るフォルダが多ければ、ここだけが縦にスクロールする。 */
+.sound-folders ul {
+  max-height: 96px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.sound-folders li {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sound-folders li .cut {
+  min-width: 40%;
+  flex: 1;
+  font-weight: 700;
+}
+
+.sound-folders .sound-drop {
+  width: 22px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+}
+
+.sound-unread {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.sound-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+/* 高さは src/logic/sounds.ts の ROW_HEIGHT と同じ: 見えている行だけを描くので、高さが決まっていないと、並びがずれる。 */
+.sound-row {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  text-align: left;
+  text-transform: none;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.sound-row[aria-selected="true"] {
+  background: var(--clip);
+}
+
+.sound-name {
+  min-width: 0;
+  flex: 1;
+}
+
+.sound-name .cut:first-child {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sound-detail {
+  flex: none;
+}
+
+.found-search {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.found-sound {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.found-sound p {
+  line-height: 16px;
+}
+
+.found-why {
+  flex: 1;
+}
+
+.found-name {
+  font-weight: 700;
+}
+
+.found-head,
+.found-hear,
+.found-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 名前より先に、ピークが縮む。 */
+.found-head .found-name {
+  flex: 0 1 auto;
+}
+
+.found-head output {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+}
+
+.found-play {
+  flex: none;
+  width: 28px;
+  height: 40px;
+  padding: 0;
+}
+
+.found-level > button {
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  text-transform: none;
+}
+
+.found-unread {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 行き先が多くても 2 段まで。入りきらない名前は省く (すべては、ポインターを重ねると出る)。 */
+.found-targets {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.found-targets button {
+  height: 24px;
+  padding: 0 6px;
+  text-transform: none;
+}
+
+/* 当てられない理由。長ければ 4 行まで (すべては、ポインターを重ねると出る)。 */
+.preset-why {
+  max-height: 52px;
+  overflow: hidden;
+  line-height: 13px;
+  white-space: normal;
+}
+
+.preset-origin {
+  flex: none;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+/* 理由が長くても、トラックの列が入る高さに収める (中でスクロールする)。 */
+.library-folder {
+  flex: 1;
+  min-width: 0;
+  max-height: 62px;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.library-folder p,
+.library-folder .preset-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 11px;
+}
+
+/* 読み直すボタンは、理由が長くても見えるところに。 */
+.library-folder > [data-operation="presets_open"] {
+  order: -1;
+}
+
+.library-folder .library-path {
+  flex: 1;
+}

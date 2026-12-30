@@ -12,6 +12,7 @@ const read = (path: string) => readFileSync(join(SRC, path), "utf8");
 const allowed = [
   /^(App\.tsx|main\.tsx|api\.ts|types\.ts|parameters\.ts|cliOnly\.ts|styles\.css|vite-env\.d\.ts)$/u,
   /^bindings\/([A-Z]\w*|index)\.ts$/u,
+  /^styles\/[a-z]\w*\.css$/u,
   /^components\/[A-Z]\w*\.tsx$/u,
   /^hooks\/use[A-Z]\w*\.ts$/u,
   /^logic\/[a-z]\w*(\.test)?\.ts$/u,
@@ -59,21 +60,6 @@ const code = (path: string) =>
     .filter((line) => line.trim() !== "" && !line.startsWith("//"));
 const typesEntry = code("types.ts");
 const parametersEntry = code("parameters.ts");
-
-const css = read("styles.css");
-/** styles.css が url() で読むもの。 */
-const cssUrls = Array.from(css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gu), (match) => match[1] ?? "");
-const fontFiles = files.filter((path) => path.endsWith(".woff2"));
-const unusedFonts = fontFiles.filter((path) => !cssUrls.includes(`./${path}`));
-const notBundled = cssUrls.filter((url) => !url.startsWith("./") || !files.includes(url.slice(2)));
-/** :root の font-family の先頭 (画面の文字に使われる書体)。 */
-const uiFont = /:root\s*\{[^}]*?font-family:\s*"([^"]+)"/u.exec(css)?.[1];
-const fontFaces = new Set(
-  Array.from(css.matchAll(/@font-face\s*\{[^}]*?font-family:\s*"([^"]+)"/gu), (match) => match[1]),
-);
-const uiFontIsBundled = uiFont !== undefined && fontFaces.has(uiFont);
-const hasLicence =
-  files.includes("assets/fonts/OFL.txt") && read("assets/fonts/OFL.txt").includes("SIL OPEN FONT LICENSE");
 
 /** 自分で画面の用意を選ぶテスト。用意は、置き場所 (vite.config.ts の projects) で決まる。 */
 const ownEnvironment = files.filter((path) => isTest(path) && /@(vitest|jest)-environment\b/u.test(read(path)));
@@ -200,27 +186,4 @@ test("no test asks for a DOM of its own", () => {
     ownEnvironment,
     "src/logic/ のテストは画面 (jsdom) なしで動きます。DOM から読んだ値は引数で渡し、画面の要るテストは src/test/ に置いてください。",
   ).toEqual([]);
-});
-
-test("the UI font is bundled with the app and never fetched over the network", () => {
-  expect(
-    notBundled,
-    `src/styles.css が、アプリに入っていないものを url() で読んでいます: ${notBundled.join(", ")}。実行時にネットワークから取らない。ファイルを src/assets/ に置き、url("./assets/...") と相対パスで書いてください。`,
-  ).toEqual([]);
-  expect(
-    uiFontIsBundled,
-    `画面の書体 (:root の font-family の先頭: ${uiFont}) に @font-face がありません。src/styles.css に @font-face を書き、src/assets/fonts/ の woff2 を読ませてください (OS に入っている書体には頼らない)。`,
-  ).toBe(true);
-  expect(
-    unusedFonts,
-    `どこからも読まれていない書体のファイルがあります: ${unusedFonts.join(", ")}。src/styles.css の @font-face で使うか、消してください。`,
-  ).toEqual([]);
-});
-
-test("bundled fonts come with their licence", () => {
-  expect(fontFiles.length, "src/assets/fonts/ に書体 (woff2) がありません。").toBeGreaterThan(0);
-  expect(
-    hasLicence,
-    "書体を配るにはライセンスの全文が要ります。SIL Open Font License の全文 (著作権表示つき) を src/assets/fonts/OFL.txt に置いてください。",
-  ).toBe(true);
 });

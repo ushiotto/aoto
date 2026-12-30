@@ -7,7 +7,7 @@ interface MoreProps<Box> {
   "data-more": More;
 }
 
-/** スクロールする一覧に付けるもの。`rows` 行のうち、見えていない続きがある側を、`data-more` に出す (線は styles.css)。 */
+/** スクロールする一覧に付けるもの。`rows` 行のうち、見えていない続きがある側を、`data-more` に出す (線は src/styles/session.css)。 */
 export function useMore<Box extends HTMLElement>(rows: number): MoreProps<Box> {
   const ref = useRef<Box>(null);
   const [more, setMore] = useState<More>("none");

@@ -115,7 +115,7 @@ export function lengthText(frames: number, rate: number): string {
   return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-/** 一覧の 1 行の高さ (px)。src/styles.css の .sound-row と同じ: 見えている行だけを描くので、決まっていないと、並びがずれる。 */
+/** 一覧の 1 行の高さ (px)。src/styles/library.css の .sound-row と同じ: 見えている行だけを描くので、決まっていないと、並びがずれる。 */
 export const ROW_HEIGHT = 36;
 
 /** 一覧の 1 行。 */

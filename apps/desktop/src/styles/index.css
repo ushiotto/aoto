@@ -1,0 +1,64 @@
+/*
+ * 画面の部分ごとの見た目。あとに書いたものが勝つので、並びも見た目の一部: 並べ替えない。足すなら、近いものの隣に。
+ * 色と寸法の変数、書体、どこでも使う部品は src/styles.css。
+ */
+
+/* 画面の骨組み: 上の帯・真ん中・下の帯の積み方。 */
+@import url("./frame.css");
+
+/* デバイスチェーンの欄と、ラック。 */
+@import url("./chain.css");
+
+/* デバイスの中のつまみ、マクロ、LFO。 */
+@import url("./dials.css");
+
+/* EQ の曲線。 */
+@import url("./eq.css");
+
+/* サンプラーの音と、音声ファイルの一覧。 */
+@import url("./sampler.css");
+
+/* プリセットの欄と、音を探す欄。 */
+@import url("./library.css");
+
+/* 波形、ワープのマーカー、切れ目。 */
+@import url("./wave.css");
+
+/* 上の帯。 */
+@import url("./bar.css");
+
+/* セッション: トラックの列、スロット、シーン。 */
+@import url("./session.css");
+
+/* 音作りの帯とミキサー。 */
+@import url("./strip.css");
+
+/* 下の帯と、そこから開く設定の欄。 */
+@import url("./status.css");
+
+/* クリップを選ぶ・掴む・置くときの印。 */
+@import url("./clips.css");
+
+/* ピアノロール。 */
+@import url("./roll.css");
+
+/* ピアノロールの下の、エンベロープの段。 */
+@import url("./lane.css");
+
+/* トランスポートの帯。 */
+@import url("./transport.css");
+
+/* 位置と範囲の入力欄。 */
+@import url("./ranges.css");
+
+/* ダイアログ。 */
+@import url("./dialogs.css");
+
+/* ショートカットの一覧。 */
+@import url("./shortcuts.css");
+
+/* フォーカス、消す前の確認、たたんだ帯: ほかのファイルの見た目を、状態で上書きするもの。 */
+@import url("./states.css");
+
+/* 曲の画面。 */
+@import url("./song.css");
