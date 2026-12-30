@@ -16,6 +16,7 @@ mod dynamics;
 mod echo;
 mod envelope;
 mod exits;
+mod families;
 pub mod follow;
 mod history;
 mod identity;
