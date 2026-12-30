@@ -104,6 +104,8 @@ pub enum JobKind {
     Export,
     /// トラックの音を書き出して、新しいオーディオトラックにする。
     Bounce,
+    /// MIDI ファイルを読む・クリップにする。
+    Midi,
 }
 
 impl JobKind {
@@ -112,6 +114,7 @@ impl JobKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Import => "import",
+            Self::Midi => "midi",
             Self::Locate => "locate",
             Self::Collect => "collect",
             Self::Verify => "verify",

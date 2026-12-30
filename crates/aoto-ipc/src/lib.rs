@@ -37,6 +37,7 @@ mod identity;
 mod job;
 mod meters;
 mod midi;
+mod midi_file;
 mod opened;
 mod playhead;
 mod presets;
@@ -85,6 +86,7 @@ pub use meters::{Meter, Meters, Reduction, TrackMeter};
 pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
+pub use midi_file::{MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack};
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
@@ -292,6 +294,17 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         seen: Option<SoundSeen>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// MIDI ファイル (`.mid`) の、ノートのあるトラックを並べる ([`View::midi_listing`])。何も変えない。
+    /// ディスクが答えないこともあるので、仕事になる。
+    MidiRead { path: PathBuf },
+    /// MIDI ファイルのトラック 1 つを、空のスロットに、ノートのクリップとして置く。1 つの編集で、Undo 1 回で戻る。
+    /// 入れるのはノートだけ (テンポと拍子も変えない)。落としたものの数は、結果 ([`View::midi_placed`]) にある。
+    /// ノートが多すぎれば断る。[`Request::AssetImport`] と同じ仕事で、スロットがなくなったら、そこでやめる。
+    MidiImport {
+        order: MidiOrder,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -880,6 +893,7 @@ impl Request {
             | Self::TakeStatus { .. }
             | Self::MidiStatus => RequestClass::Read,
             Self::AssetVerify
+            | Self::MidiRead { .. }
             | Self::AssetUnused
             | Self::TakeList
             | Self::PresetList
@@ -915,6 +929,7 @@ impl Request {
             | Self::Touch { .. }
             | Self::PresetLoad { .. }
             | Self::AssetImport { .. }
+            | Self::MidiImport { .. }
             | Self::Bounce { .. }
             | Self::ClipSlice { .. }
             | Self::AssetLocate { .. }
@@ -1160,6 +1175,12 @@ pub struct AssetAnswer {
     /// 切ったクリップの結果 ([`View::sliced`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sliced: Option<Box<SliceReport>>,
+    /// 読んだ MIDI ファイル ([`View::midi_listing`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_listing: Option<Box<MidiListing>>,
+    /// MIDI ファイルから置いたクリップ ([`View::midi_placed`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_placed: Option<Box<MidiPlaced>>,
 }
 
 impl Answer {
@@ -1216,6 +1237,8 @@ impl From<&View> for AssetAnswer {
             exported: view.exported.clone(),
             bounced: view.bounced.clone(),
             sliced: view.sliced.clone(),
+            midi_listing: view.midi_listing.clone(),
+            midi_placed: view.midi_placed.clone(),
         }
     }
 }
@@ -1761,7 +1784,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 98;
+pub const PROTOCOL_VERSION: u32 = 104;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -2202,6 +2225,14 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sliced: Option<Box<SliceReport>>,
+    /// 終わった `midi_read` の答え。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub midi_listing: Option<Box<MidiListing>>,
+    /// 終わった `midi_import` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub midi_placed: Option<Box<MidiPlaced>>,
 }
 
 /// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと

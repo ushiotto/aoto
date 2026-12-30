@@ -46,7 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_core::{AssetId, AssetSource, Revision, SceneId, TakeTurn, TrackId};
+use aoto_core::{AssetId, AssetSource, Revision, SceneId, TakeTurn, TimeSignature, TrackId};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::sounds::Token;
@@ -55,10 +55,13 @@ use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LibraryHome,
     Progress, SoundHome, Target, LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, PresetReport, Request, SoundReport};
+use aoto_ipc::{
+    DocumentId, Job, JobId, JobKind, JobState, MidiListing, PresetReport, Request, SoundReport,
+};
 
 use crate::bounces::{Bouncing, Heard, Performance};
 use crate::imports::Landing;
+use crate::midi_files::{MidiClip, MidiWant};
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::{recording, sounds, AssetWork, Error};
 
@@ -159,6 +162,12 @@ pub(crate) enum Plan {
     },
     /// 置いてあるテイクの記録を、すべて読む。
     ListTakes { takes: Takes },
+    /// MIDI ファイルを読む。
+    Midi {
+        path: PathBuf,
+        want: MidiWant,
+        meter: TimeSignature,
+    },
     /// トラックの音を鳴らして書く。
     Bounce {
         folder: AssetFolder,
@@ -205,6 +214,8 @@ pub(crate) enum Prepared {
     Sounds(Box<SoundReport>),
     Preset(Box<PresetReady>),
     Bounce(AssetSource, Ready<Disk>, Heard),
+    MidiListing(Box<MidiListing>),
+    MidiClip(Box<MidiClip>),
 }
 
 /// 取り込む準備のできたテイク。
@@ -362,6 +373,7 @@ impl Plan {
                 let (source, ready, heard) = performance.write(task, &folder)?;
                 Prepared::Bounce(source, ready, heard)
             }
+            Self::Midi { path, want, meter } => want.read(&path, meter, task.progress)?,
             Self::ListTakes { takes } => {
                 let listing = takes.list(task.progress);
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
@@ -387,6 +399,9 @@ pub(crate) enum Commit {
         slot: (TrackId, SceneId),
     },
     ListTakes,
+    MidiRead,
+    /// クリップを置くスロット。
+    MidiImport(TrackId, SceneId),
     /// 済んだことを答えるだけ。
     Library,
     /// 済んだことを答えるだけ。
@@ -424,6 +439,7 @@ impl Commit {
             Self::Import { .. } => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
+            Self::MidiRead | Self::MidiImport(..) => JobKind::Midi,
             Self::Library => JobKind::Library,
             Self::Sounds => JobKind::Sounds,
             Self::Preset { .. } => JobKind::Preset,

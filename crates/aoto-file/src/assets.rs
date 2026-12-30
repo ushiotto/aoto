@@ -75,6 +75,13 @@ pub enum AssetError {
     Broken { path: PathBuf },
     #[error("{}: {bytes} bytes is more than the limit of {MAX_ASSET_BYTES} bytes", path.display())]
     TooLarge { path: PathBuf, bytes: u64 },
+    /// 音声ではないファイルを読む依頼の上限 ([`crate::read_whole`])。
+    #[error("{}: {bytes} bytes is more than the limit of {most} bytes", path.display())]
+    OverLimit {
+        path: PathBuf,
+        bytes: u64,
+        most: u64,
+    },
     /// チャンネル数・レート・長さが範囲の外。
     #[error("{}: {problem}", path.display())]
     OutOfRange { path: PathBuf, problem: String },
