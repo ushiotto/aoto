@@ -1,12 +1,13 @@
 //! ミキサーのつまみと、トラックのサンプルの編集。
 
 use crate::change::Change;
+use crate::choices::Instrument;
 use crate::command::family::{Mixing, TrackSamples};
 use crate::command::CommandError;
 use crate::ids::{Host, TrackRef};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamId, ParamValue};
-use crate::project::{Instrument, Project};
+use crate::project::Project;
 use crate::routing::TrackRole;
 
 impl Project {

@@ -1,10 +1,11 @@
 //! デモのプロジェクト。
 
+use crate::choices::Instrument;
 use crate::devices::DeviceSettings;
 use crate::ids::{Raw, TrackId};
 use crate::launch::LaunchSettings;
 use crate::mixer::Master;
-use crate::project::{Clip, ClipContent, Instrument, Note, Project, Scene, Track};
+use crate::project::{Clip, ClipContent, Note, Project, Scene, Track};
 use crate::transport::TransportSettings;
 use std::sync::Arc;
 

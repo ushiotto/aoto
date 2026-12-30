@@ -169,10 +169,11 @@ test("src/types.ts only re-exports the generated types", () => {
 test("src/parameters.ts only re-exports the generated parameter table", () => {
   expect(
     parametersEntry,
-    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts)・パッドの数の上限 (PAD_LIMITS.ts)・まとめて取り込むファイルの数の上限 (IMPORT_LIMITS.ts)・バウンスの上限 (BOUNCE_LIMITS.ts)・曲の配置のいちばん短い長さ (MIN_PLACEMENT.ts)・曲の限り (SONG_LIMIT.ts)・ウェーブテーブルの絵 (WAVE_SHAPES.ts)・Command の表 (COMMANDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
+    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・デバイスの名前 (DEVICES.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts)・パッドの数の上限 (PAD_LIMITS.ts)・まとめて取り込むファイルの数の上限 (IMPORT_LIMITS.ts)・バウンスの上限 (BOUNCE_LIMITS.ts)・曲の配置のいちばん短い長さ (MIN_PLACEMENT.ts)・曲の限り (SONG_LIMIT.ts)・ウェーブテーブルの絵 (WAVE_SHAPES.ts)・Command の表 (COMMANDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
   ).toEqual([
     'export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";',
     'export { CLI_ORDER, MERGES, PLAYBACK } from "./bindings/COMMANDS";',
+    'export { KIND_NAMES } from "./bindings/DEVICES";',
     'export { LATENCY_FRAMES } from "./bindings/LATENCY_FRAMES";',
     'export { CHOICES, CLIP_PARAMETERS, MIX_PARAMETERS, PARAMETERS } from "./bindings/PARAMETERS";',
     'export { IMPORT_LIMITS } from "./bindings/IMPORT_LIMITS";',
