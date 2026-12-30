@@ -199,12 +199,17 @@ fn what_cannot_be_placed_changes_nothing_and_says_why() {
     let many = desk.put("many.mid", &midi(96, &many));
     let text = desk.put("text.mid", b"not a MIDI file");
     let large = desk.put("large.mid", &vec![0; MAX_BYTES + 1]);
+    // 大きさだけがあって、中身を持たないファイル。読む前に断るので、ほんとうの大きさを言う。
+    let huge = desk.dir.join("huge.mid");
+    let file = std::fs::File::create(&huge).expect("made");
+    file.set_len(1 << 40).expect("sparse");
     let gone = desk.dir.join("gone.mid");
     let folder = desk.dir.clone();
     for (path, from, track, why) in [
         (many, 1, 1, "that is 4097 notes"),
         (text, 1, 1, "invalid MIDI data"),
         (large, 1, 1, "more than the limit of 16777216 bytes"),
+        (huge, 1, 1, "1099511627776 bytes is more than"),
         (gone, 1, 1, "No such file"),
         (folder, 1, 1, "not a regular file"),
         (good.clone(), 2, 1, "no track 2"),
@@ -244,6 +249,10 @@ fn a_slot_that_is_filled_while_the_file_is_read_is_left_alone() {
         "{error}"
     );
     assert_eq!(desk.app.document(), &before);
+
+    // もう埋まっているスロットには、ファイルを読みはじめもしない。
+    desk.refused(&import(desk.dir.join("a.mid"), 1, 1));
+    assert!(works.try_recv().is_err());
 }
 
 proptest! {

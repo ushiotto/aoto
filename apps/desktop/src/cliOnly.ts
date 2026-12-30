@@ -27,14 +27,14 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
-  midi_import: MIDI_FILES,
-  midi_read: MIDI_FILES,
   asset_collect: HOUSEKEEPING,
   asset_purge: HOUSEKEEPING,
   asset_restore: HOUSEKEEPING,
   asset_unused: HOUSEKEEPING,
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
+  midi_import: MIDI_FILES,
+  midi_read: MIDI_FILES,
   midi_send:
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   sound_folders:
