@@ -38,6 +38,11 @@ export const importingFound = ({ seen }: Pick<SoundEntry, "seen">, into?: Import
   seen,
   ...(into === undefined ? {} : { into }),
 });
+/** 人が選んだファイルを取り込み、`into` に置く。 */
+export const importingInto = (into?: ImportTarget): AssetAim => ({
+  op: "asset_import",
+  ...(into === undefined ? {} : { into }),
+});
 /** 音声ファイルを、中身まで読んで確かめる。何も変えない。読めなかった音は、アプリが読み直す。 */
 export const VERIFY: AssetAim = { op: "asset_verify" };
 /** 音声ファイル `asset` を持ってくる。`replace` は、中身が違っても差し替える。 */

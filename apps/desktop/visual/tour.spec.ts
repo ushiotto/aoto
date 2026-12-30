@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { requestToCli, toCli } from "../src/logic/cli";
 import {
+  bringFiles,
   actOnNotes,
   actOnSong,
   DOCUMENT,
@@ -160,6 +161,7 @@ for (const shot of SHOTS) {
         session.scrollTo({ left: session.scrollWidth, top: session.scrollHeight, behavior: "instant" });
       });
     }
+    if (shot.files) await bringFiles(page, shot.files);
     if (shot.carries) {
       await takeReceived(page);
       await grippable(page, shot.carries.from).hover();
