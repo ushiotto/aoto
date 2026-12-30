@@ -17,6 +17,7 @@ import type { SampleMode } from "./SampleMode";
 import type { SatShape } from "./SatShape";
 import type { ScaleSettings } from "./ScaleSettings";
 import type { TrackId } from "./TrackId";
+import type { WaveTable } from "./WaveTable";
 
 /**
  * デバイスの設定値。variant が種類 ([`DeviceKind`]) を決める。
@@ -25,7 +26,7 @@ export type DeviceSettings = { "kind": "instrument", instrument: Instrument,
 /**
  * サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
  */
-sample: AssetId | null, smp_start: number, smp_end: number, smp_root: number, smp_fine: number, smp_mode: SampleMode, smp_reverse: BandSwitch, smp_loop: BandSwitch, smp_loop_start: number, smp_loop_end: number, smp_loop_fade_ms: number, smp_attack_ms: number, smp_decay_ms: number, smp_sustain: number, smp_release_ms: number, smp_gain_db: number, fm_ratio: number, fm_fine: number, fm_index: number, fm_shape: FmShape, fm_attack_ms: number, fm_decay_ms: number, fm_sustain: number, } | { "kind": "drive", 
+sample: AssetId | null, smp_start: number, smp_end: number, smp_root: number, smp_fine: number, smp_mode: SampleMode, smp_reverse: BandSwitch, smp_loop: BandSwitch, smp_loop_start: number, smp_loop_end: number, smp_loop_fade_ms: number, smp_attack_ms: number, smp_decay_ms: number, smp_sustain: number, smp_release_ms: number, smp_gain_db: number, fm_ratio: number, fm_fine: number, fm_index: number, fm_shape: FmShape, fm_attack_ms: number, fm_decay_ms: number, fm_sustain: number, wt_table: WaveTable, wt_position: number, wt_warp: number, wt_amount: number, wt_attack_ms: number, wt_decay_ms: number, wt_sustain: number, } | { "kind": "drive", 
 /**
  * 歪みの入力ゲイン (dB)。0 で歪みなし。
  */

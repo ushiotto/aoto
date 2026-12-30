@@ -69,6 +69,7 @@ const WINDOW_ONLY: &[&str] = &[
     "SONG_CUTS",
     "MIN_PLACEMENT",
     "SONG_LIMIT",
+    "WAVE_SHAPES",
     "OUTLINE_LIMIT",
     "WARP_JOIN",
     "WARP_TEMPOS",
@@ -82,6 +83,7 @@ const WINDOW_ONLY: &[&str] = &[
     "DeviceSettings",
     "SamplerSettings",
     "FmSettings",
+    "WavetableSettings",
     "PadSettings",
     "CompressorSettings",
     // (`Request` の `audio_set`・`sound_search`・`sound_play_set` の項目、`AudioStatus`・`Monitoring`・`PreviewSound` の状態。)

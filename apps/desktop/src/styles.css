@@ -1601,6 +1601,12 @@ button[aria-disabled="true"] {
   background: var(--panel) content-box;
 }
 
+/* ハンドルのない波形 (ウェーブテーブルの 1 周期) は、余白のいらない、枠いっぱい。 */
+.wave > .wave-plot {
+  padding: 0;
+  margin: 0;
+}
+
 .found-wave .wave-plot {
   height: 40px;
   padding: 0;

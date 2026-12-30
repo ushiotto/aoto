@@ -519,8 +519,11 @@ fn encode_device(device: &PresetDevice) -> Value {
     let kind = device.settings.kind();
     let params = kind.params().iter().filter_map(|param| {
         let value = device.settings.get(*param)?;
-        // FM の値は、既定なら書かない: FM のないプリセットは、FM を知らない aoto でも読める。
-        if param.name().starts_with("fm_") && value == param.descriptor().default {
+        // FM とウェーブテーブルの値は、既定なら書かない: 使わないプリセットは、それを知らない aoto でも読める。
+        let later = ["fm_", "wt_"]
+            .iter()
+            .any(|own| param.name().starts_with(own));
+        if later && value == param.descriptor().default {
             return None;
         }
         Some((param.name().to_owned(), json!(value)))
@@ -975,7 +978,7 @@ impl Fields {
 pub const FACTORY: &str = "factory:";
 
 /// aoto に入っているプリセット。どれも aoto のデバイスだけで、録音した音は使わない。
-pub const FACTORY_PRESETS: [(&str, &str); 12] = [
+pub const FACTORY_PRESETS: [(&str, &str); 16] = [
     (
         "factory:Acid Saw",
         include_str!("factory/acid-saw.aotopreset"),
@@ -1019,6 +1022,22 @@ pub const FACTORY_PRESETS: [(&str, &str); 12] = [
     (
         "factory:Master Ceiling",
         include_str!("factory/master-ceiling.aotopreset"),
+    ),
+    (
+        "factory:WT Dead Channel",
+        include_str!("factory/wt-dead-channel.aotopreset"),
+    ),
+    (
+        "factory:WT Iron Teeth",
+        include_str!("factory/wt-iron-teeth.aotopreset"),
+    ),
+    (
+        "factory:WT Sync Scream",
+        include_str!("factory/wt-sync-scream.aotopreset"),
+    ),
+    (
+        "factory:WT Throat",
+        include_str!("factory/wt-throat.aotopreset"),
     ),
     (
         "factory:Wide Room",

@@ -76,7 +76,10 @@ fn before_devices(value: &mut Value) {
                 // サンプラーの設定は版 13 から、FM の設定は版 39 から。
                 let sampler = json!(DeviceSettings::default_of(DeviceKind::Instrument));
                 let is_added = |key: &str| {
-                    key == "sample" || key.starts_with("smp_") || key.starts_with("fm_")
+                    key == "sample"
+                        || ["smp_", "fm_", "wt_"]
+                            .iter()
+                            .any(|own| key.starts_with(own))
                 };
                 for device in devices {
                     assert_eq!(device["bypassed"], false);

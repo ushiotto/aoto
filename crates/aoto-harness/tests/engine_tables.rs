@@ -23,6 +23,7 @@
 //! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
 //! - `BOUNCE_LIMITS.ts` — バウンスの周の数と、余韻を待つ長さの上限。
 //! - `PAD_LIMITS.ts` — トラック 1 つの、ドラムのパッドの数の上限と、聞くときの強さ。
+//! - `WAVE_SHAPES.ts` — ウェーブテーブルの表の絵。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -34,6 +35,8 @@
 mod macro_reaches;
 #[path = "engine_tables/song_cuts.rs"]
 mod song_cuts;
+#[path = "engine_tables/wave_shapes.rs"]
+mod wave_shapes;
 
 use std::path::PathBuf;
 
@@ -1182,6 +1185,7 @@ fn export_bindings_engine_tables() {
         ("SONG_CUTS.ts", song_cuts::song_cuts(header())),
         ("MIN_PLACEMENT.ts", song_cuts::min_placement(header())),
         ("SONG_LIMIT.ts", song_limit()),
+        ("WAVE_SHAPES.ts", wave_shapes::wave_shapes(header())),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;

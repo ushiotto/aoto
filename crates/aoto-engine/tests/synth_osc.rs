@@ -14,10 +14,26 @@ use aoto_engine::synth::subtractive::{
     FilterKind, NoiseColor, SubtractiveParams, SubtractiveVoice,
 };
 use aoto_engine::synth::wavetable::{
-    Wavetable, WavetableError, WavetableOsc, MAX_WAVETABLE_FRAMES, WAVETABLE_SIZE,
+    Steps, Wavetable, WavetableError, MAX_WAVETABLE_FRAMES, WAVETABLE_SIZE,
 };
 use aoto_engine::synth::{pitch_to_hz, AdsrParams, NoteOn, Voice};
 use synth_support::{cents_between, db, fundamental_near, power_spectrum, rms, whole, SR};
+
+/// 表を、位相を足し込みながら読む。
+#[derive(Default)]
+struct WavetableOsc {
+    phase: f64,
+}
+
+impl WavetableOsc {
+    fn tick(&mut self, table: &Wavetable, increment: f64, position: f64) -> f64 {
+        let out = table
+            .reader(Steps::of(increment))
+            .read(position, self.phase, 0.0);
+        self.phase = (self.phase + increment).fract();
+        out
+    }
+}
 
 const SHAPES: [Waveform; 4] = [
     Waveform::Sine,
@@ -91,7 +107,7 @@ fn every_oscillator_plays_the_pitch_it_is_asked_for() {
             check(&format!("{shape:?}"), pitch, &signal);
         }
         for position in [0.0, 0.5, 1.0] {
-            let mut osc = WavetableOsc::new();
+            let mut osc = WavetableOsc::default();
             let signal: Vec<f64> = (0..32_768)
                 .map(|_| osc.tick(&table, increment, position))
                 .collect();
@@ -163,7 +179,7 @@ fn aliasing_at_a_high_pitch_stays_below_the_stated_bound() {
 
     let table = Wavetable::basic_shapes();
     for position in [0.0, 0.4, 2.0 / 3.0, 1.0] {
-        let mut osc = WavetableOsc::new();
+        let mut osc = WavetableOsc::default();
         let signal: Vec<f64> = (0..ALIAS_FRAMES)
             .map(|_| osc.tick(&table, increment, position))
             .collect();
@@ -212,7 +228,7 @@ fn phase_stays_continuous_while_the_pitch_moves() {
     let table = Wavetable::from_harmonics(1, |_, harmonic| f64::from(u8::from(harmonic == 1)));
 
     let mut osc = Oscillator::new();
-    let mut wavetable = WavetableOsc::new();
+    let mut wavetable = WavetableOsc::default();
     let mut previous = (0.0, 0.0);
     let mut worst = 0.0f64;
     for _ in 0..48_000 {
@@ -397,7 +413,7 @@ fn wavetable_reproduces_its_frames_and_morphs_between_them() {
     let table = Wavetable::from_frames(&frames).expect("two frames");
     assert_eq!(table.frames(), 2);
     let increment = 1.0 / 4096.0;
-    let mut osc = WavetableOsc::new();
+    let mut osc = WavetableOsc::default();
     for i in 0..4096 {
         let out = osc.tick(&table, increment, 0.0);
         let expected = shape(f64::from(i) * increment);
@@ -407,12 +423,12 @@ fn wavetable_reproduces_its_frames_and_morphs_between_them() {
         );
     }
     // 位置 0.5 は 2 つの波形 (2 つめは無音) の真ん中なので、半分の大きさ。位置 1 は無音。
-    let mut osc = WavetableOsc::new();
+    let mut osc = WavetableOsc::default();
     for i in 0..4096 {
         let out = osc.tick(&table, increment, 0.5);
         assert!((out - 0.5 * shape(f64::from(i) * increment)).abs() < 1e-5);
     }
-    let mut osc = WavetableOsc::new();
+    let mut osc = WavetableOsc::default();
     assert!((0..4096).all(|_| osc.tick(&table, increment, 1.0).abs() < 1e-9));
 }
 
@@ -425,8 +441,7 @@ fn wavetable_levels_blend_without_a_jump() {
         for step in 0..997 {
             let phase = f64::from(step) / 997.0;
             let read = |increment: f64| {
-                let mut osc = WavetableOsc::new();
-                osc.set_phase(phase);
+                let mut osc = WavetableOsc { phase };
                 osc.tick(&table, increment, 2.0 / 3.0)
             };
             let jump = (read(boundary * (1.0 - 1e-9)) - read(boundary * (1.0 + 1e-9))).abs();

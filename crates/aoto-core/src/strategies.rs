@@ -1899,9 +1899,9 @@ pub fn needs_a_newer_instrument(command: &Command) -> bool {
         Command::TrackSetSample { .. } | Command::TrackClearSample { .. } => true,
         Command::DeviceSetParam { param, value, .. } => match value {
             ParamValue::Instrument(Instrument::Saw | Instrument::Kick | Instrument::Hat) => false,
-            ParamValue::Instrument(Instrument::Sampler | Instrument::Drums | Instrument::Fm) => {
-                true
-            }
+            ParamValue::Instrument(
+                Instrument::Sampler | Instrument::Drums | Instrument::Fm | Instrument::Wavetable,
+            ) => true,
             _ => *param != ParamId::Instrument && DeviceKind::Instrument.params().contains(param),
         },
         _ => false,

@@ -106,6 +106,12 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Bass", device: "1 Source" },
   },
   {
+    name: "chain-wavetable",
+    shows: "ウェーブテーブルの音源: いまの位置とワープの波形 1 周期、表、位置とその包絡、ワープ",
+    script: "chain_wavetable",
+    chain: { track: "Bass", device: "1 Source" },
+  },
+  {
     name: "chain-compressor",
     shows:
       "別のトラックを鍵にして下げているコンプレッサーと、天井に当たっているリミッター。どちらにも、下げている量が出る",

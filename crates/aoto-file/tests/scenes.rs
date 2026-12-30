@@ -50,7 +50,8 @@ fn files_of_version_35_only_change_their_number() {
             let version = format!("\"version\":{version}");
             old.replacen("\"version\":35", &version, 1)
         };
-        let saved = common::without_fm(&encode(&decode(&old).expect("an old file")).expect("save"));
+        let saved =
+            common::without_synths(&encode(&decode(&old).expect("an old file")).expect("save"));
         let now = CURRENT_VERSION;
         assert_eq!(saved.trim_end(), renamed(now).trim_end(), "{name}");
         let new = fixture(&format!("v36-{rest}"));

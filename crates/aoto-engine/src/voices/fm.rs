@@ -4,31 +4,25 @@
 //! 途中から鳴らすときの状態は式で求まる。鳴っているあいだは足し込む (高さや倍率が動いても、波形は途切れない)。
 //!
 //! 深い変調は高い倍音を作り、ナイキスト周波数を超えたぶんは折り返す。抑えていない (音色のうち)。
-//!
-//! 仕事はまとめて ([`BATCH`] フレームずつ) する。状態は 1 フレームずつ同じ順に進めるので、区切り方によって出力は変わらない。
 
 use std::f64::consts::TAU;
 
 use aoto_core::{DeviceSettings, FmShape, SampleRate};
 
+use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
-use super::moving::{detune, Moves};
-use super::sampler::{frames, gain_of};
+use super::moving::{detune, Bending};
+use super::sampler::frames;
 use super::source::Fade;
 use crate::synth::osc::MAX_PHASE_INCREMENT;
 
-/// ノート 1 つ (velocity 127) のピーク振幅。saw と同じ。
-pub(super) const FM_AMP: f64 = 0.2;
 /// オペレーターの数。0 が音になり、`n + 1` が `n` を変調する。
 const OPERATORS: usize = 2;
-const BATCH: usize = 32;
 
 /// 音作りの済んだ FM。時間はエンジンのフレーム。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Patch {
-    pub(super) contour: Contour,
-    pub(super) release: u32,
-    pub(super) gain: f64,
+    pub(super) loudness: Loudness,
     /// 変調する波の周波数が、ノートの何倍か。
     pub(super) ratio: f64,
     /// 変調の深さ (ラジアン) と、その包絡。包絡は、鍵を離しても続く。
@@ -44,13 +38,7 @@ impl Patch {
             return None;
         };
         Some(Self {
-            contour: Contour {
-                attack: frames(sampler.smp_attack_ms, rate),
-                decay: frames(sampler.smp_decay_ms, rate),
-                sustain: f64::from(sampler.smp_sustain),
-            },
-            release: frames(sampler.smp_release_ms, rate).max(1),
-            gain: gain_of(sampler.smp_gain_db),
+            loudness: Loudness::of(sampler, rate),
             ratio: f64::from(fm.fm_ratio) * detune(fm.fm_fine.into()),
             index: f64::from(fm.fm_index),
             sweep: Contour {
@@ -87,7 +75,7 @@ fn sine(turns: f64) -> f64 {
 /// FM の発音 1 つ。
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Fm {
-    /// `ratio` と `index` は、最後に聞いた値 ([`Moves`])。
+    /// `ratio` と `index` は、最後に聞いた値 ([`Bending`])。
     patch: Patch,
     /// 途中から鳴らすとき、まだ 1 フレームも書いていなければ、発音からのフレーム数と、そのときの `increment`。変調する波の位相は、
     /// はじめに聞く比から求める: 比が動いているときは、いまの比でずっと鳴っていたことにする。
@@ -96,9 +84,8 @@ pub(super) struct Fm {
     phases: [f64; OPERATORS],
     /// ノートの高さの、1 フレームの位相の進み。
     increment: f64,
-    envelope: Envelope,
+    amp: Amp,
     sweep: Envelope,
-    amp: f64,
 }
 
 /// オペレーターの、1 フレームの位相の進み。0 が音になり、1 から上が変調する。
@@ -120,9 +107,8 @@ impl Fm {
             entering: (age > 0).then_some((frames, increment)),
             phases: [0.0; OPERATORS],
             increment,
-            envelope: Envelope::at(&patch.contour, age),
+            amp: Amp::at(patch.loudness, velocity, age),
             sweep: Envelope::at(&patch.sweep, age),
-            amp: velocity * FM_AMP * patch.gain,
         }
     }
 
@@ -132,54 +118,32 @@ impl Fm {
     }
 
     pub(super) fn release(&mut self) {
-        self.envelope.release(self.patch.release);
+        self.amp.release();
     }
 
     pub(super) fn is_done(&self) -> bool {
-        self.envelope.is_done()
+        self.amp.is_done()
     }
 
     /// `out` に足す。`moves` があれば、そのフレームごとの値を聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
     pub(super) fn render(
         &mut self,
-        mut fade: Option<&mut Fade>,
-        moves: Option<Moves<'_>>,
+        fade: Option<&mut Fade>,
+        moves: Option<Bending<'_>>,
         out: &mut [f64],
     ) -> usize {
-        let mut written = 0;
-        for chunk in out.chunks_mut(BATCH) {
-            let mut levels = [0.0; BATCH];
-            let mut count = 0;
-            for (level, _) in levels.iter_mut().zip(chunk.iter()) {
-                if self.envelope.is_done() {
-                    if let Some(fade) = fade.as_deref_mut() {
-                        fade.finish();
-                    }
-                    break;
-                }
-                let gain = match fade.as_deref_mut().map(Fade::tick) {
-                    Some(None) => break,
-                    Some(Some(gain)) => gain,
-                    None => 1.0,
-                };
-                *level = self.envelope.tick(&self.patch.contour) * self.amp * gain;
-                count += 1;
-            }
-            let waves = self.waves(moves.map(|own| own.part(written..written + count)), count);
-            for ((sample, wave), level) in chunk.iter_mut().zip(waves).zip(levels).take(count) {
-                *sample += wave * level;
-            }
-            written += count;
-            if count < chunk.len() {
-                break;
-            }
-        }
+        let mut amp = self.amp;
+        let written = amp.render(fade, out, |range| {
+            let count = range.len();
+            self.waves(moves.map(|own| own.part(range)), count)
+        });
+        self.amp = amp;
         written
     }
 
     /// 次の `count` フレームの波。変調する側から順に計算する。
     #[inline]
-    fn waves(&mut self, moves: Option<Moves<'_>>, count: usize) -> [f64; BATCH] {
+    fn waves(&mut self, moves: Option<Bending<'_>>, count: usize) -> [f64; BATCH] {
         let mut ratios = [self.patch.ratio; BATCH];
         let mut depth = [self.patch.index; BATCH];
         if let Some(moves) = moves {
@@ -237,8 +201,10 @@ mod tests {
     use aoto_core::FmShape;
     use proptest::prelude::*;
 
+    use super::super::amp::SYNTH_AMP;
+    use super::super::moving::{Moves, Waving};
     use super::super::source::{Bus, Voice};
-    use super::{sine, Contour, Fade, Fm, Moves, Patch, FM_AMP};
+    use super::{sine, Bending, Contour, Fade, Fm, Loudness, Patch};
 
     const RATE: f64 = 48_000.0;
 
@@ -249,9 +215,11 @@ mod tests {
             sustain: 1.0,
         };
         Patch {
-            contour: held,
-            release: 480,
-            gain: 1.0,
+            loudness: Loudness {
+                contour: held,
+                release: 480,
+                gain: 1.0,
+            },
             ratio,
             index,
             sweep: held,
@@ -290,7 +258,7 @@ mod tests {
                 .map(|frame| {
                     let frame = f64::from(frame);
                     let inner = (TAU * second * frame).sin();
-                    (TAU * hz / RATE * frame + index * inner).sin() * FM_AMP
+                    (TAU * hz / RATE * frame + index * inner).sin() * SYNTH_AMP
                 })
                 .collect();
             let far = furthest(&heard, &told);
@@ -311,9 +279,11 @@ mod tests {
         let sound = (0.125..32.0_f64, 0.0..100.0_f64, shape);
         (contour(), contour(), 1..3_000_u32, sound).prop_map(
             |(contour, sweep, release, (ratio, index, shape))| Patch {
-                contour,
-                release,
-                gain: 1.0,
+                loudness: Loudness {
+                    contour,
+                    release,
+                    gain: 1.0,
+                },
                 ratio,
                 index,
                 sweep,
@@ -333,7 +303,7 @@ mod tests {
             .map(|at| 1.0 + 19.0 * f64::from(at) / 240.0)
             .collect();
         let mut heard = vec![0.0; 240];
-        let moves = Moves {
+        let moves = Bending {
             ratio: &[1.0; 240],
             index: &index,
         };
@@ -345,14 +315,14 @@ mod tests {
         // 位相が 1 フレームに動く量の上限: 基音、深さ × 変調する波の傾き、深さが動く速さ。
         let fastest = TAU * hz * (1.0 + 20.0) + 19.0 / 240.0;
         let jumps = heard.windows(2).map(|own| (own[1] - own[0]).abs());
-        assert!(jumps.fold(0.0, f64::max) <= FM_AMP * fastest);
+        assert!(jumps.fold(0.0, f64::max) <= SYNTH_AMP * fastest);
     }
 
     /// 横取りされて消えていく発音も、動いている値を聞く。
     #[test]
     fn a_stolen_note_hears_the_moves_while_it_fades() {
         let fresh = || Voice::Fm(Fm::at(&patch(1.0, 1.0), 110.0 / RATE, 1.0, 0));
-        let moves = Moves {
+        let moves = Bending {
             ratio: &[2.0; 100],
             index: &[8.0; 100],
         };
@@ -364,15 +334,21 @@ mod tests {
             mono
         };
         let told = Voice::Fm(Fm::at(&patch(2.0, 8.0), 110.0 / RATE, 1.0, 0));
-        assert_eq!(heard(fresh(), Some(moves)), heard(told, None));
-        assert_ne!(heard(fresh(), Some(moves)), heard(fresh(), None));
+        assert_eq!(heard(fresh(), Some(Moves::Fm(moves))), heard(told, None));
+        assert_ne!(heard(fresh(), Some(Moves::Fm(moves))), heard(fresh(), None));
+        // 音源をウェーブテーブルに替えたあとに残っている発音は、その値を、比や深さとは読まない。
+        let others = Moves::Wavetable(Waving {
+            position: moves.ratio,
+            warp: moves.index,
+        });
+        assert_eq!(heard(fresh(), Some(others)), heard(fresh(), None));
     }
 
     /// 途中から鳴らすノートは、はじめに聞く比で、ずっと鳴っていたことになる。ノートを作ったときのつまみの値ではない。
     #[test]
     fn a_note_entered_midway_takes_the_ratio_it_hears() {
         let hz = 110.0 / RATE;
-        let moves = Moves {
+        let moves = Bending {
             ratio: &[3.0; 500],
             index: &[4.0; 500],
         };
@@ -417,7 +393,7 @@ mod tests {
                         (0..frames).map(|at| from + at as f64 * 1e-3).collect()
                     };
                     let (ratio, index) = (trail(own.ratio), trail(own.index));
-                    let moves = Moves { ratio: &ratio, index: &index };
+                    let moves = Bending { ratio: &ratio, index: &index };
                     let mut done = 0;
                     let mut fade = (stolen && part == 1).then(|| Fade::over(48));
                     let mut own = vec![0.0; frames];
@@ -439,7 +415,7 @@ mod tests {
             };
             let whole = run(&[8_000]);
             prop_assert!(whole.1, "it never ends");
-            prop_assert!(whole.0.iter().all(|own| f64::from_bits(*own).abs() <= FM_AMP * 1.000_001));
+            prop_assert!(whole.0.iter().all(|own| f64::from_bits(*own).abs() <= SYNTH_AMP * 1.000_001));
             prop_assert!(whole == run(&cuts));
         }
     }

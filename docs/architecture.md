@@ -1133,6 +1133,28 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 - **折り返す。** 深い変調を高い音に掛けると、ナイキスト周波数を超えた倍音が折り返して、雑音に近くなる。黙って抑えることはしない。
 - **あとで。** 音の高さの包絡、雑音のオペレーター、フィードバック、4 つのオペレーター、ユニゾン、ピッチベンド、グライド。
 
+### ウェーブテーブル
+
+`instrument` を `wavetable` にすると、並んだ波形の間を動く波で鳴る (`crates/aoto-engine/src/voices/wavetable.rs`)。
+表は 8 つで、どれも式から作る (`voices/tables.rs`。1 つに波形 16 個、大きさはノコギリ波の RMS にそろえる)。
+
+| 設定 | すること |
+| --- | --- |
+| `wt_table` | 表 (`shapes`、`hollow`、`sync`、`vowel`、`steps`、`comb`、`clang`、`static`) |
+| `wt_position` | 表の中の場所。隣り合う波形を混ぜる |
+| `wt_warp` | 周期の前半を速く読み、後半を遅く読む。形が片側に寄り、倍音が増える |
+| `wt_amount`、`wt_attack_ms`、`wt_decay_ms`、`wt_sustain` | 場所の包絡。`wt_position` に足し、表の端で止まる |
+| `smp_attack_ms` 〜 `smp_release_ms`、`smp_gain_db` | 音量の包絡と大きさ。FM と同じ |
+
+- **動くのは `wt_position` と `wt_warp`。** 鳴っている音にも効くつまみ、エンベロープ・曲の線・LFO、途中から鳴らすときの決まりは、FM と同じ
+  (`voices/moving.rs`)。表を替えるのは、次のノートから。
+- **表は折り返さない。** 倍音を半分ずつ減らした段を持ち、高さに合わせて混ぜる。1 周期を、いちばん高い倍音の 1 周期あたり 16 点で持ち、4 点の曲線で読む。
+- **ワープは折り返す。** 高い音で強く掛けると、雑音に近くなる。黙って抑えることはせず、ヘルプに書いてある。
+  速さを変えると残る直流は、引いてから鳴らす。
+- **表は制御側で 1 度だけ作る。** 使う表だけを、計画を作るときに作り、アプリが終わるまで持つ。音声スレッドは作りも解放もしない。
+- **画面の絵は、エンジンの表から作る** (`bindings/WAVE_SHAPES.ts`)。
+- **あとで。** 音声ファイルからの読み込み (#397)、ユニゾン。
+
 ### サンプラー
 
 音源のデバイスの種類の 1 つ (`instrument` が `sampler`)。アセット 1 つを、ノートの高さに合わせた速さで読む。
@@ -3319,12 +3341,13 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 ### 音源の部品
 
 `aoto_engine::synth` (`crates/aoto-engine/src/synth/`) は、状態を持つ音源の部品。契約はモジュール先頭のコメントが正。
-(`Engine::render` の発音 (`aoto_engine::voices`。上の「発音」) は、ここの `Oscillator` と `WhiteNoise` を使う。
+(`Engine::render` の発音 (`aoto_engine::voices`。上の「発音」) は、ここの `Oscillator`・`WhiteNoise`・`Wavetable` を使う。
 置き場と横取りは、計画を取り替えても発音を保つために `voices` が自分で持つ。ほかは、これからの音源 (#48) の部品。)
 
 | 部品 | 中身 |
 | --- | --- |
-| `Oscillator`、`WavetableOsc` | `PolyBLEP` のノコギリ・矩形・三角とサイン、段つきの表を読むウェーブテーブル |
+| `Oscillator` | `PolyBLEP` のノコギリ・矩形・三角とサイン |
+| `Wavetable`、`Reader` | 倍音の段つきの表と、その読み手 (位相は呼ぶ側が持つ) |
 | `WhiteNoise`、`PinkNoise` | 種から決まる雑音 |
 | `Svf`、`Ladder` | 遅れのない帰還のフィルター (2 次、4 次 + `tanh`) |
 | `SubtractiveVoice` | 減算方式 (オシレーター 2 つ + 雑音 → フィルター → 音量) |

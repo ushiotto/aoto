@@ -13,8 +13,9 @@ import type { SatShape } from "./SatShape";
 import type { ScaleOutside } from "./ScaleOutside";
 import type { ScaleRoot } from "./ScaleRoot";
 import type { ScaleType } from "./ScaleType";
+import type { WaveTable } from "./WaveTable";
 
 /**
  * パラメータの値。
  */
-export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | FmShape | DelaySync | DelayMode | SampleMode | Detector | ScaleRoot | ScaleType | ScaleOutside | ArpStyle;
+export type ParamValue = number | Instrument | Distortion | Filter | BandSwitch | SatShape | FmShape | WaveTable | DelaySync | DelayMode | SampleMode | Detector | ScaleRoot | ScaleType | ScaleOutside | ArpStyle;
