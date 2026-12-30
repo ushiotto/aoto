@@ -17,6 +17,8 @@ const assets: AssetActions = {
   importFile: () => Promise.resolve(false),
   locate: nothing,
   verify: nothing,
+  tidy: nothing,
+  closeBehind: nothing,
   show: nothing,
   problem: null,
 };

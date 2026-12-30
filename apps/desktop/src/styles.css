@@ -4029,6 +4029,37 @@ body.mapping [data-map],
   overflow-wrap: anywhere;
 }
 
+/* 音声ファイルの片づけ: 一覧の下に、調べるボタンと、分かったこと。 */
+.tidy {
+  flex: none;
+  max-height: 45%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.tidy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tidy > .recovery-list {
+  width: 100%;
+  flex: none;
+}
+
+.file-names ul {
+  margin: 0;
+  padding: 4px 0 0 16px;
+  font-size: 11px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 /* ショートカットの一覧。長ければ、表だけが縦にスクロールする (題と「閉じる」は残る)。 */
 .shortcuts {
   min-height: 0;

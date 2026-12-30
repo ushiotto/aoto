@@ -20,7 +20,7 @@ const FONTS = ['400 12px "JetBrains Mono"', '700 12px "JetBrains Mono"'];
 /** 舞台の文書の名前。画面からの依頼には、これと、そのときの revision が前提として付く。 */
 export const DOCUMENT = "00000000000000a1.0";
 
-interface Options {
+export interface Options {
   path?: string | null;
   lenient?: boolean;
   /** 保存していない変更がある状態で始める。 */
@@ -77,6 +77,7 @@ export async function open(
     const { pathname } = new URL(route.request().url());
     return route.fulfill({ path: join(DIST, pathname === "/" ? "index.html" : pathname) });
   });
+  if (scripted?.now !== undefined) await page.clock.setFixedTime(scripted.now);
   await page.addInitScript((initial) => {
     window.aotoStage = initial;
   }, stage);

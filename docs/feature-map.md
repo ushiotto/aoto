@@ -1125,8 +1125,29 @@
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `それでも取り戻す` | 残った作業とファイルが合わないときクリック | `recover` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を探す` | 音声ファイルの一覧でクリック | `asset_locate` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `<asset>.wav を差し替える` | 音声ファイルの一覧でクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `<asset>.wav を外す` | 音声ファイルの一覧でクリック | `asset_remove` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets | button | `使われていないファイルを調べる` | 音声ファイルの一覧でクリック | `asset_unused` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧でクリック | `asset_verify` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `kick 909.wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `kick 909.wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_remove` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `Break 174 bpm (resampled, long take).wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `Break 174 bpm (resampled, long take).wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets | button | `使われていないファイルを調べる` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_unused` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings | button | `隔離する` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › Quarantine | button | `2026-10-01 21:30、nothing used it、1 ファイル、750.0 KiB を戻す` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_restore` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | `asset_verify` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧で、使われていないファイルを調べてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `kick 909.wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `kick 909.wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_remove` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry | button | `Break 174 bpm (resampled, long take).wav を差し替える` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_locate` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › AssetEntry › WhyButton | button | `Break 174 bpm (resampled, long take).wav を外す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets | button | `使われていないファイルを調べる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_unused` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › PurgeConfirm | button | `隔離して、消す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_purge` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › PurgeConfirm | button | `やめる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › Quarantine | button | `2026-10-01 21:30、nothing used it、1 ファイル、750.0 KiB を戻す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_restore` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_verify` |
+| Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
 | Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
@@ -1139,3 +1160,5 @@
 | Workspace › Footer › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar | button | `使えない音声ファイル 1 件` | 使えない音声ファイルがあるときクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |
+| Workspace › Footer › MadeBars › BehindBar › JobNews | button | `集める` | クリック | `asset_collect` |
+| Workspace › Footer › MadeBars › BehindBar › JobNews | button | `写せなかった音声ファイルの知らせを片づける` | クリック | — (画面の中だけ) |
