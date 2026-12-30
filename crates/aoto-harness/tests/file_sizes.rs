@@ -33,7 +33,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("crates/aoto-core/src/difference.rs", 1_700),
     ("crates/aoto-core/src/history.rs", 4_300),
     ("crates/aoto-core/src/parameters.rs", 2_200),
-    ("crates/aoto-core/src/project.rs", 4_100),
+    ("crates/aoto-core/src/project.rs", 2_900),
     ("crates/aoto-core/src/runtime.rs", 1_500),
     ("crates/aoto-core/src/strategies.rs", 2_000),
     ("crates/aoto-core/src/time.rs", 1_300),

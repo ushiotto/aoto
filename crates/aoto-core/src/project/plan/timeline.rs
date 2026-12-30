@@ -1,0 +1,54 @@
+//! 拍子・ループ・パンチ・メトロノームの編集。
+
+use crate::command::family::Timeline;
+use crate::command::CommandError;
+use crate::history::Change;
+use crate::project::Project;
+use crate::time::TimeSignature;
+use crate::transport::{check_count_in, check_metronome_level};
+
+impl Project {
+    pub(super) fn plan_timeline(&self, command: Timeline<'_>) -> Result<Vec<Change>, CommandError> {
+        match command {
+            Timeline::TimeSignatureSet {
+                numerator,
+                denominator,
+            } => {
+                let time_signature = TimeSignature::new(*numerator, *denominator)
+                    .map_err(|error| CommandError::InvalidValue(error.to_string()))?;
+                Ok(self.retransport(|transport| transport.time_signature = time_signature))
+            }
+            Timeline::LoopSet { start, end } => {
+                let (start, end) = self.span(*start, *end)?;
+                Ok(self.retransport(|transport| {
+                    transport.loop_range.start = start;
+                    transport.loop_range.end = end;
+                }))
+            }
+            Timeline::LoopSetEnabled { enabled } => {
+                Ok(self.retransport(|transport| transport.loop_range.enabled = *enabled))
+            }
+            Timeline::PunchSet { start, end } => {
+                let (start, end) = self.span(*start, *end)?;
+                Ok(self.retransport(|transport| {
+                    transport.punch.start = start;
+                    transport.punch.end = end;
+                }))
+            }
+            Timeline::PunchSetEnabled { enabled } => {
+                Ok(self.retransport(|transport| transport.punch.enabled = *enabled))
+            }
+            Timeline::MetronomeSetEnabled { enabled } => {
+                Ok(self.retransport(|transport| transport.metronome.enabled = *enabled))
+            }
+            Timeline::MetronomeSetLevel { db } => {
+                check_metronome_level(*db)?;
+                Ok(self.retransport(|transport| transport.metronome.level_db = *db))
+            }
+            Timeline::CountInSet { bars } => {
+                check_count_in(*bars)?;
+                Ok(self.retransport(|transport| transport.metronome.count_in_bars = *bars))
+            }
+        }
+    }
+}
