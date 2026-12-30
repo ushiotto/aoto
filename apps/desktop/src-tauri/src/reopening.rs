@@ -14,6 +14,7 @@
 //!   先にだれかが編集していたら、断られて、その編集が残る。再生も録音も始めず、Undo の段にもならない。
 //! - **開く前に `opening` をディスクまで届け、済んだら (断られても) 外す。** 起動のときに付いていたら、開いている途中で終わっている:
 //!   また落ちるといけないので、開かずに、そう言う。だれかがそのファイルを開き直せば、外れる。
+//!   ふつうに終えるときも、外す ([`AppState::leave_reopening`]): ディスクの答えを待つあいだに終えたのは、落ちたのではない。
 //! - 開き直せなければ、空のプロジェクトのままで、ファイルの名前と理由を表示に添える ([`aoto_ipc::View::not_reopened`])。
 //!
 //! アプリを 2 つ動かすと、あとに書いたほうが残る。
@@ -21,7 +22,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use aoto_core::{Revision, Session};
 use aoto_ipc::{DocumentId, Expected, FailureKind, NotReopened, Numbered, Request, WhyNotReopened};
@@ -147,15 +149,35 @@ fn unread(path: &Path, why: &dyn std::fmt::Display) -> Start {
     Start::Untitled
 }
 
+/// 文書が替わったかを見るとき、文書の錠を待つ、いちばん長い時間。取れなければ、次に見る。
+const LOOK_LIMIT: Duration = Duration::from_millis(100);
+
 /// 最後に覚えたのが、どの文書の、どのファイルか。
 type Known = (DocumentId, Option<PathBuf>);
+
+/// 覚えたもの。
+#[derive(Default)]
+struct Noted {
+    known: Option<Known>,
+    /// いまディスクに付いている、この起動が付けた印の、ファイル。
+    opening: Option<PathBuf>,
+    /// アプリが終わるところ。もう印を付けない。
+    leaving: bool,
+}
 
 /// 前回のプロジェクトを覚えるところ。[`AppState`] に 1 つ。
 #[derive(Default)]
 pub struct Desk {
     memory: Memory,
-    /// 書いているあいだ持つので、書く順番も決まる。取る順番は、`app` より先。
-    known: Mutex<Option<Known>>,
+    /// 書いているあいだ持つので、書く順番も決まる。取る順番は、`app` より先。持ったまま `app` を長くは待たない:
+    /// 答えないディスクを `app` が待っていても、終わるときに印を外せる。
+    noted: Mutex<Noted>,
+}
+
+impl Desk {
+    fn noted(&self) -> MutexGuard<'_, Noted> {
+        self.noted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// 背景で 1 度だけする、開き直し。
@@ -190,29 +212,39 @@ impl AppState {
         };
         let last = Desk {
             memory,
-            known: Mutex::new(Some(known)),
+            noted: Mutex::new(Noted {
+                known: Some(known),
+                ..Noted::default()
+            }),
         };
         (Self { last, ..self }, reopening)
     }
 
     /// 文書が替わっていたら (新規・開く・別名で保存・取り戻す)、覚える。書くあいだ、`app` の錠は持たない。
     pub fn remember(&self) {
-        let mut known = self
-            .last
-            .known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let now = {
-            let app = self.app();
+        let mut noted = self.last.noted();
+        let Some(now) = self.app_within(LOOK_LIMIT).map(|app| {
             let document = app.document();
             (document.id(), document.path().map(Path::to_owned))
+        }) else {
+            return;
         };
-        if known.as_ref().is_none_or(|known| *known == now) {
+        if noted.known.as_ref().is_none_or(|known| *known == now) {
             return;
         }
         let project = now.1.clone().map_or(Project::Untitled, Project::File);
-        *known = Some(now);
+        noted.known = Some(now);
+        noted.opening = None;
         self.last.memory.keep(project);
+    }
+
+    /// アプリが、ふつうに終わる。まだ開き直しているところなら、印だけを外す (次の起動で、また開く)。文書の錠は要らない。
+    pub fn leave_reopening(&self) {
+        let mut noted = self.last.noted();
+        noted.leaving = true;
+        if let Some(path) = noted.opening.take() {
+            self.last.memory.keep(Project::File(path));
+        }
     }
 
     /// 前回のプロジェクトを開き直す。返すのは、画面に知らせる表示と、その依頼 (開き直せなかったことだけを添えたなら、読むだけの依頼)。
@@ -240,7 +272,7 @@ impl AppState {
                 },
             };
             let opened = open_apart(self, &path, &open);
-            self.settle(document, &path);
+            self.settle();
             match opened {
                 Ok(view) => return Some((view, open)),
                 Err(why) => why,
@@ -257,31 +289,24 @@ impl AppState {
         numbered.map(|(view, request)| (view.as_news(), request))
     }
 
-    /// これから開く、と書き留める。文書が、もう起動のときのものでなければ `None`: 覚えたものを、上書きしない。
+    /// これから開く、と書き留める。文書がもう替わっていると覚えたか、アプリが終わるところなら `None`: 覚えたものを、上書きしない。
+    /// 替わったばかりで、まだ覚えていなければ、このあと覚えるときに、印ごと消える。
     fn mark(&self, document: DocumentId, path: &Path) -> Option<io::Result<()>> {
-        // 持っているあいだは、替わった文書を覚えるほうが待つ: 印のあとに書かれて、印は消える。
-        let _known = self
-            .last
-            .known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let current = self.app().document().id();
-        (current == document).then(|| self.last.memory.save(Project::File(path.to_owned()), true))
+        let mut noted = self.last.noted();
+        if noted.leaving || noted.known.as_ref().is_none_or(|known| known.0 != document) {
+            return None;
+        }
+        let saved = self.last.memory.save(Project::File(path.to_owned()), true);
+        // 書けなかったと言われても、付いているかもしれない (置き換えたあとの失敗)。
+        noted.opening = Some(path.to_owned());
+        Some(saved)
     }
 
     /// 開き直しが済んだ。文書が替わっていれば、替わったものを覚える。起動のときのままなら (断られた)、印だけを外す。
-    fn settle(&self, document: DocumentId, path: &Path) {
+    fn settle(&self) {
         self.remember();
-        let known = self
-            .last
-            .known
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if known
-            .as_ref()
-            .is_some_and(|known| known.0 == document && known.1.is_none())
-        {
-            self.last.memory.keep(Project::File(path.to_owned()));
+        if let Some(path) = self.last.noted().opening.take() {
+            self.last.memory.keep(Project::File(path));
         }
     }
 }

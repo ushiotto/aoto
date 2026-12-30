@@ -231,34 +231,104 @@ fn a_start_that_ended_while_opening_is_not_repeated_until_somebody_opens_the_fil
     assert_eq!(desk.started().app().view().project.tempo, 91.0);
 }
 
-/// 答えないディスクの代わりに、名前つきパイプ: 開く側は、書く側が来るまで待つ。
+/// 答えないディスク: `night` の代わりに、名前つきパイプを置く。開く側は、書く側が来るまで待つ。
+struct Stuck<'a> {
+    night: &'a Path,
+    real: PathBuf,
+    door: PathBuf,
+}
+
+impl<'a> Stuck<'a> {
+    fn new(desk: &Desk, night: &'a Path) -> Self {
+        let [real, door] = ["real", "door"].map(|name| desk.0.join(name));
+        std::fs::rename(night, &real).expect("rename");
+        let made = std::process::Command::new("mkfifo").arg(night).status();
+        assert!(made.expect("mkfifo").success());
+        Self { night, real, door }
+    }
+
+    /// もとのファイルを戻して、待っている側に答える。返すものは、待っていた側が終わるまで持つ。
+    fn answer(&self) -> std::fs::File {
+        std::fs::rename(self.night, &self.door).expect("rename");
+        std::fs::rename(&self.real, self.night).expect("rename");
+        let mut both = std::fs::OpenOptions::new();
+        // 読み書きの両方で開けば、待っている側がいなくても、ここは待たない。
+        let writer = both.read(true).write(true).open(&self.door);
+        writer.expect("the pipe")
+    }
+}
+
+/// テストが途中で落ちても、待っている側を残さない (残すと、そのスレッドを待って、テストが終わらない)。
+impl Drop for Stuck<'_> {
+    fn drop(&mut self) {
+        if self.real.exists() {
+            std::mem::forget(self.answer());
+        }
+    }
+}
+
+/// 印がディスクに付くまで待つ。
+fn until_marked(desk: &Desk) {
+    let began = std::time::Instant::now();
+    while !desk.remembered().contains("\"opening\":true") {
+        assert!(began.elapsed().as_secs() < 10, "{}", desk.remembered());
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn an_ordinary_end_while_the_disk_does_not_answer_is_no_crash() {
+    let desk = Desk::new("quit");
+    let night = desk.project("night.aoto", 91.0);
+    run(&desk.started(), &open(&night));
+    // 文書の錠が空いていても、だれかが持ったままでも。
+    for busy in [false, true] {
+        let stuck = Stuck::new(&desk, &night);
+        let door = stuck.door.clone();
+        let (state, reopening) = desk.start();
+        std::thread::scope(|scope| {
+            let stuck = stuck;
+            let opening = scope.spawn(|| state.reopen(reopening.expect("to reopen")));
+            until_marked(&desk);
+            let held = busy.then(|| state.app());
+            closing::leave(&state);
+            drop(held);
+            let again = Start::Reopen {
+                path: night.clone(),
+                interrupted: false,
+            };
+            assert_eq!(desk.memory().load(), again);
+            assert!(!opening.is_finished());
+            let _writer = stuck.answer();
+            let _ = opening.join().expect("join");
+        });
+        std::fs::remove_file(door).expect("remove");
+    }
+    // 終わるところなら、もう印を付けず、開かない。
+    let (state, reopening) = desk.start();
+    closing::leave(&state);
+    assert_eq!(state.reopen(reopening.expect("to reopen")), None);
+    assert!(!desk.remembered().contains("opening"));
+    assert_eq!(desk.started().app().view().project.tempo, 91.0);
+}
+
 #[test]
 fn while_the_disk_does_not_answer_the_mark_is_written_and_the_app_goes_on() {
     let desk = Desk::new("mark");
     let night = desk.project("night.aoto", 91.0);
     run(&desk.started(), &open(&night));
-    let [real, door] = ["real", "door"].map(|name| desk.0.join(name));
-    std::fs::rename(&night, &real).expect("rename");
-    let made = std::process::Command::new("mkfifo").arg(&night).status();
-    assert!(made.expect("mkfifo").success());
+    let stuck = Stuck::new(&desk, &night);
 
     let (state, reopening) = desk.start();
     std::thread::scope(|scope| {
+        let stuck = stuck;
         let opening = scope.spawn(|| state.reopen(reopening.expect("to reopen")));
-        let began = std::time::Instant::now();
-        while !desk.remembered().contains("\"opening\":true") {
-            assert!(began.elapsed().as_secs() < 10, "{}", desk.remembered());
-            std::thread::yield_now();
-        }
+        until_marked(&desk);
         // 待っているあいだも、アプリは答える。
         assert_eq!(run(&state, &Request::Show).path, None);
         assert!(!opening.is_finished());
-        // ディスクが答えた。
-        std::fs::rename(&night, &door).expect("rename");
-        std::fs::rename(&real, &night).expect("rename");
-        let writer = std::fs::OpenOptions::new().write(true).open(&door);
+        let _writer = stuck.answer();
         assert!(opening.join().expect("join").is_some());
-        drop(writer);
     });
     assert_eq!(state.app().view().project.tempo, 91.0);
     assert!(!desk.remembered().contains("opening"));
