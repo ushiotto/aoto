@@ -102,6 +102,7 @@ use aoto_core::{
     MAX_EFFECTS_PER_TRACK,
 };
 
+use crate::broken::Broken;
 use crate::envelope::Drive;
 use crate::route::{Cue, EdgePlan, Route, SWITCH};
 
@@ -113,7 +114,7 @@ use layout::Layout;
 pub(crate) use layout::{effects_of, exit_of, LayoutPlan, Layouts};
 #[cfg(test)]
 pub(crate) use layout::{LaneInput, RackInput};
-pub(crate) use racks::Racks;
+pub(crate) use racks::{Racks, Resident};
 pub(crate) use saturator::Tables;
 pub(crate) use sides::Sides;
 pub(crate) use slot::Acts;
@@ -206,6 +207,7 @@ impl DevicePlan {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Around<'a> {
     pub(crate) tables: &'a Tables,
+    pub(crate) broken: &'a Broken,
     pub(crate) cues: &'a [Cue],
     /// 通す音の先頭が、鍵の置き場の何フレームめか。
     pub(crate) at: usize,

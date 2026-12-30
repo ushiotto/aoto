@@ -4,6 +4,7 @@ use aoto_core::{
     BeatPosition, Beats, ClipOrigin, FrameRange, Host, Monitor, SampleFrame, SampleRate,
 };
 
+use crate::broken::Broken;
 use crate::chain::{Around, Chain, Frame, Sides, Tables, TailBound};
 use crate::envelope::{Drive, Score};
 use crate::launch::{Entry, Lane};
@@ -97,6 +98,7 @@ impl Engine {
             },
             clock: &self.clock,
             tables: &self.tables,
+            broken: &self.broken,
             paces: &self.paces,
             tuning: &self.tuning,
             meter_clock: &self.meter_clock,
@@ -203,6 +205,7 @@ impl Engine {
         if let (Some(chain), Some(wet)) = (last, self.wet.get_mut(..len)) {
             let around = Around {
                 tables: &self.tables,
+                broken: &self.broken,
                 cues: &self.cues,
                 at: 0,
                 drive,
@@ -237,6 +240,7 @@ impl Engine {
             // すべて鳴り終わった。次に鳴らすのは新しい計画なので、その値から始める (ストリップと同じ)。
             self.master.clear();
         }
+        self.broken.cleanse_output(out.as_chunks_mut::<2>().0);
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         self.window
             .add(&self.meter_clock, 0, out.as_chunks::<2>().0);
@@ -293,6 +297,7 @@ struct Desk<'a> {
     song: Song<'a>,
     clock: &'a SongClock,
     tables: &'a Tables,
+    broken: &'a Broken,
     paces: &'a Paces,
     tuning: &'a Tuning,
     meter_clock: &'a meters::Clock,
@@ -459,12 +464,14 @@ impl Seat<'_> {
         let (sounding, silent) = wet.split_at_mut(fed);
         let around = Around {
             tables: desk.tables,
+            broken: desk.broken,
             cues: desk.cues,
             at: 0,
             drive,
             // 余韻だけのブロックには、発音がない。
             sides: struck.then_some(&*desk.sides),
         };
+        desk.broken.cleanse(sounding);
         chain.process(around, sounding);
         let mut lived = fed;
         if !steady {

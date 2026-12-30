@@ -184,6 +184,24 @@ fn report_refused(count: u64) {
     }
 }
 
+/// エンジンが消した、有限でない値の知らせ。音は続くが、aoto の間違い。
+#[must_use]
+pub fn broken_frames(count: u64) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "audio: aoto made broken numbers (NaN or infinity) in {count} frames and silenced them; \
+             this is a bug in aoto, please report it"
+        )
+    })
+}
+
+/// 有限でない値があれば、標準エラーに 1 行書く (制御側で呼ぶ)。
+fn report_broken(count: u64) {
+    if let Some(line) = broken_frames(count) {
+        crate::report(format_args!("{line}"));
+    }
+}
+
 fn refusal(reason: AudioRefusalReason, message: String) -> AudioRefusal {
     AudioRefusal { reason, message }
 }
@@ -1248,6 +1266,7 @@ impl Controller {
             crate::report(format_args!("audio stream error ({} times)", signals.other));
         }
         report_refused(signals.refused);
+        report_broken(signals.broken);
         if signals.xruns > 0 {
             self.xruns = self.xruns.saturating_add(signals.xruns);
             self.touch();
@@ -1677,6 +1696,7 @@ impl Controller {
         let last = link.faults.take();
         self.xruns = self.xruns.saturating_add(last.xruns);
         report_refused(last.refused);
+        report_broken(last.broken);
         let retired = Retired { link, returned };
         if !retired.released() {
             self.retired.push(retired);

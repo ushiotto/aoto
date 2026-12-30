@@ -522,6 +522,20 @@ fn the_device_callback_body_steals_voices_without_allocating_and_reports_refused
     assert_eq!(crate::audio_control::refused_notes(0), None);
 }
 
+/// エンジンが消した、有限でない値は、1 度だけ知らせる。なければ、何も知らせない。
+#[test]
+fn broken_frames_are_reported_once() {
+    let faults = audio::Faults::default();
+    faults.mend(3);
+    faults.mend(4);
+    let line = crate::audio_control::broken_frames(faults.take().broken);
+    assert!(line.is_some_and(|line| line.contains("in 7 frames")));
+    assert_eq!(
+        crate::audio_control::broken_frames(faults.take().broken),
+        None
+    );
+}
+
 /// アプリがデバイスのコールバックに渡す中身そのもの (`Renderer::fill`) は、確保も解放もしない:
 /// 最初の呼び出し (計画を受け取る)、4096 フレームを超えるバッファ (分けて書く)、計画が替わった直後の呼び出しでも、
 /// 1・2・6 チャンネルのどれでも。書かれる音は、エンジンに 1 度に書かせたものを、チャンネルに割り当てたもの。
