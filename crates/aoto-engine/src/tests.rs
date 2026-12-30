@@ -286,7 +286,7 @@ impl Sink for Counted {
     }
     fn note_offs(&mut self, _: SampleFrame, _: u64, _: Offs) {}
     fn note_ons_skipped(&mut self, _: SampleFrame, count: usize) {
-        assert!(self.ons.len() >= self.burst && count % self.burst == 0);
+        assert!(self.ons.len() >= self.burst && count.is_multiple_of(self.burst));
         self.skipped += count;
     }
     fn note_off(&mut self, _: SampleFrame, _: usize, _: u64) {}
