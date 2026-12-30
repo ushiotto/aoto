@@ -1983,6 +1983,43 @@ fn audio_clips_cost_the_callback_no_allocation_and_no_free() {
     }
 }
 
+/// 短いループの写しも同じ: ループが動き続け、写しを借りた計画が解放され、最後に読んでいた発音が消えても、コールバックは確保も解放もしない。
+#[test]
+fn copies_of_short_loops_cost_the_callback_no_allocation_and_no_free() {
+    use sampler_support::{sound, Studio, SR};
+
+    let notes: Vec<_> = (0..24_u8)
+        .map(|n| (40 + 2 * n, 0.02 * f64::from(n), 0.1, 100))
+        .collect();
+    let mut studio = Studio::playing(sound(SR, &vec![vec![0.1; 20_000]; 2]), 0.5, &notes);
+    studio.set(ParamId::SmpLoop, aoto_core::BandSwitch::Enabled);
+    studio.set(ParamId::SmpLoopFadeMs, 0.0);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut planner = Planner::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    for round in 0..80_u16 {
+        // 48 フレームから 4,048 フレームまで。
+        let around = 48 + 1_000 * (round % 5);
+        studio.set(ParamId::SmpLoopEnd, f32::from(around) / 20_000.0);
+        let project = studio.session.project();
+        let sounds = project.assets.iter();
+        let sounds = sounds.map(|asset| aoto_pcm::SoundKey::from(&asset.source));
+        let samples = studio.shelf.lend(sounds);
+        let runtime = studio.session.runtime();
+        let plan = planner.plan_with(Generation::FIRST, project, runtime, &samples);
+        sender.send(plan.expect("room"));
+        assert_no_alloc(|| {
+            for _ in 0..9 {
+                callback(&mut receiver, &mut engine, &mut out);
+            }
+        });
+        assert!(out.iter().any(|x| *x != 0.0));
+        sender.reclaim();
+    }
+    assert!(engine.census().finished > 100, "{:?}", engine.census());
+}
+
 /// 伸び縮みさせる音も同じ: テンポと写しが変わり続け、写しを持つ計画が解放され、クリップが消えても、コールバックは確保も解放もしない。
 /// 写しは、発音がまだ読んでいるあいだに、制御側の控えから外れる。
 #[test]

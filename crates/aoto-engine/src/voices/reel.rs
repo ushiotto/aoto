@@ -25,7 +25,8 @@ use aoto_pcm::Sample;
 
 use super::kernel::Kernels;
 use super::map::{Lender, Map};
-use super::sampler::{Join, Patch, Regions, Sampler, LONG_LOOP_SECONDS};
+use super::regions::{Join, Regions};
+use super::sampler::{Patch, Sampler, LONG_LOOP_SECONDS};
 use super::source::Tuning;
 use super::stretch::Stretcher;
 use crate::chain::Frame;

@@ -16,6 +16,7 @@ too-many-lines-threshold = 150
 disallowed-methods = [
     { path = "std::thread::spawn", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
     { path = "std::thread::scope", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
+    { path = "std::sync::OnceLock::wait", reason = "aoto-app は待たない。答えを止める門 (recovery/apart.rs の Gate::wait) だけが、アプリの錠の外で待たせる" },
     { path = "std::thread::sleep", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
 ]
 disallowed-types = [
