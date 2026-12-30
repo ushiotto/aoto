@@ -743,4 +743,9 @@ fn names_from_before_the_rule_are_recovered() {
         name: "Bass".into(),
     };
     opened.dispatch(&short).expect("a name of today");
+    // Undo で、前の長い名前に戻り、Redo で、いまの名前になる。
+    opened.dispatch(&Command::Undo).expect("undo");
+    assert_eq!(opened.project().tracks[0].name, long);
+    opened.dispatch(&Command::Redo).expect("redo");
+    assert_eq!(opened.project().tracks[0].name, "Bass");
 }
