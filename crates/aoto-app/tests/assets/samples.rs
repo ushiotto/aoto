@@ -703,7 +703,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// どんな順に編集しても、開いても、ファイルが消えても、読み終わっても: 文書が持つのは、いま使っている音の、その中身だけ。
     /// 読み込みが片づけば、使っている音は、どれも鳴るか、鳴らない理由がある。

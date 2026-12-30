@@ -329,7 +329,7 @@ fn fitted(session: &Session, command: &Command) -> Option<Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// マスターの最後のリミッターは、音量を動かしても、ミュートしても、シーンを替えても、手前のデバイスを触っても、並べ替えても、
     /// それをいくつ 1 つの計画にまとめても、出力のどのサンプルでも天井を守る (フレームごとの天井は `chain/ceiling.rs` が見る)。メトロノームは、そのあとで足す: 出力は、守られた音とクリックの和にちょうどなり、クリックは

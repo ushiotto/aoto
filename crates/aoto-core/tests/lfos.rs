@@ -488,6 +488,8 @@ fn a_project_with_a_broken_lfo_is_not_valid() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どんな順の編集でも、指す先はいつもあり、取り消せばもとに戻る。
     #[test]
     fn whatever_is_edited_no_target_dangles(

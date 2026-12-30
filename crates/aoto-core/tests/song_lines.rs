@@ -521,7 +521,7 @@ fn clip_line(session: &Session) -> Option<Envelope> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
+    #![proptest_config(aoto_cases::usual(600))]
 
     /// 違いだけを持つ曲の線は、丸ごと取り替えるクリップの線と、いつも同じになる: 通る・断るも、あとの点も、Undo と Redo の先も
     /// (`==` は、小数をビットまで見る)。合言葉があっても、1 つずつでも、まとめて実行しても、戻る先は 1 つも失われない。

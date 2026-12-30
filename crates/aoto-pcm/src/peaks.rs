@@ -163,7 +163,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(200))]
+        #![proptest_config(aoto_cases::usual(200))]
         #[test]
         fn the_picture_of_any_range_is_the_one_read_frame_by_frame(
             frames in 1_usize..40_000,

@@ -240,7 +240,7 @@ fn every_kind_of_change_goes_without_a_step() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// デバイスも道も、どう出し入れしても、続けて変えても、待っているあいだに変えても、音は飛ばない。
     #[test]
@@ -549,7 +549,7 @@ fn stays_the_same(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// 遅れも大きさも変えない変更は、聞こえない: どのサンプルも、もとの場所に 1 度だけ、もとの大きさで着く。
     #[test]

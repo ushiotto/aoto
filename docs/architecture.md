@@ -1013,6 +1013,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 | `aoto-app` | `App` (開いている `Document`: ファイルの場所、読んだときの中身の同一性、未保存の有無、世代)、`App::execute`、`execute_on_file`、復旧用の記録をいつ書くか (`recovery.rs`)、音の書き出し (`exports.rs`) | スレッド、ロック、時計 (記録を時間で書き出すのは、`App::flush` を呼ぶアプリ本体)、音声デバイス、ウィンドウ |
 | `aoto-cli` | `aoto` バイナリ | 独自の操作 (サブコマンドは `Command` そのもの)、ファイルの読み書き (`aoto-app` に頼む) |
 | `aoto-desktop` (`apps/desktop/src-tauri`) | ウィンドウ、音声デバイス、MIDI の機器、CLI の待ち受け、`App` を入れる `Mutex` | 独自の状態変更 (`handle` がすべて `App::execute` に渡す) |
+| `aoto-cases` | ランダムなテストを何通り回すか (`usual`)。どのクレートも `[dev-dependencies]` にだけ書く | 製品のコード |
 | `aoto-harness` | リポジトリ全体の決まりを検査するテスト、性能の計測 (`scripts/bench.sh`) | 製品のコード |
 
 この表は 2 か所で検査される。

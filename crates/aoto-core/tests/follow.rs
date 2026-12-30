@@ -637,6 +637,8 @@ fn the_seed_belongs_to_playback() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// 間隔は、どんなクリップの長さ・拍子でも下限以上で、単位の倍数。
     #[test]
     fn the_interval_never_drops_below_the_minimum(

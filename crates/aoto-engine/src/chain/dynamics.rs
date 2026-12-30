@@ -1654,7 +1654,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(aoto_cases::usual(64))]
 
         /// どんな音でも、どんな設定でも、リミッターを出たどのサンプルも天井を超えない。
         #[test]

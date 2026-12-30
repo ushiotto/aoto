@@ -608,7 +608,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
     let mut runner = TestRunner::new_with_rng(
         Config {
             failure_persistence: None,
-            ..Config::with_cases(2000)
+            ..aoto_cases::usual(2000)
         },
         TestRng::deterministic_rng(RngAlgorithm::ChaCha),
     );
@@ -642,7 +642,7 @@ fn every_arm_of_the_walk_is_taken_and_leads_to_the_same_states() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(100))]
+    #![proptest_config(aoto_cases::usual(100))]
 
     /// いつも同じ乱数のもの (上) のほかに、毎回違うものも。
     #[test]

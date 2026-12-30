@@ -10,6 +10,7 @@ aoto-core.workspace = true
 rtrb = "0.4"
 
 [dev-dependencies]
+aoto-cases.workspace = true
 # 境を出すのは本物のエンジン: 頼みから、テイクの最初のサンプルまでを、通しで確かめる。
 aoto-engine.workspace = true
 assert_no_alloc = "1"

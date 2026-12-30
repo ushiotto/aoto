@@ -164,7 +164,7 @@ fn any_entry() -> impl Strategy<Value = Entry> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     // 通った編集 (Undo / Redo、ジェスチャー、バッチを含む) を 1 つ書き留めるたびに、記録から作り直した状態は、
     // 履歴も、次に配る ID も、続いているジェスチャーも、いまの状態と 1 バイトも違わない。

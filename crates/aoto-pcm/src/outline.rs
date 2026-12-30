@@ -95,6 +95,8 @@ mod tests {
     use proptest::prelude::*;
 
     proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
         /// 渡し方の切れ目によらず、長さを等分した区間ごとの最小と最大になる。
         #[test]
         fn an_outline_does_not_depend_on_how_the_sound_was_cut(

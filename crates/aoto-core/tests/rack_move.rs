@@ -9,7 +9,7 @@ use aoto_core::{
     Command, Device, DeviceId, DeviceKind, Host, HostRef, Project, Rack, Session, TrackRef,
 };
 use proptest::prelude::*;
-use proptest::test_runner::{Config, TestRunner};
+use proptest::test_runner::TestRunner;
 
 const TRACK: HostRef = Host::Track(TrackRef::Position(1));
 
@@ -121,7 +121,7 @@ fn model(
 fn a_rack_goes_where_an_effect_could_and_nothing_else_changes() {
     // 動いた、同じところ、断られた、ほかのラックを越えた、マスター、マクロのあるラック。
     let met = Cell::new([0_usize; 6]);
-    let mut runner = TestRunner::new(Config::with_cases(150));
+    let mut runner = TestRunner::new(aoto_cases::usual(150));
     let turns = prop::collection::vec(rack_turn(), 0..25);
     let done = runner.run(&turns, |turns| {
         let mut session = stage();

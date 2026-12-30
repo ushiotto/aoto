@@ -967,7 +967,7 @@ fn world() -> impl Strategy<Value = World> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// レート・ブロック・遅れ・時計のずれ・時刻のゆらぎ・書くスレッドの間隔がどうでも、パンチの入りの拍が聞こえたときの
     /// フレームから、パンチの長さぶんが、ビットまで同じに入る。

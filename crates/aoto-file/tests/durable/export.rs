@@ -166,7 +166,7 @@ impl Files for Small {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// ディスクがどのバイトでいっぱいになっても、途中のどこで手放しても、前のファイルだけが、そのまま残る。
     #[test]
@@ -247,7 +247,7 @@ fn a_file_changed_meanwhile_is_left_alone() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// どこでやめても、書き終わったあとでやめても、前のファイルだけが残る。置いたあとは、やめられない。
     /// 進み具合は、合計を超えず、終わりには合計になる。

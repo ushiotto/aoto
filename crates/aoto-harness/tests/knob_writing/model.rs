@@ -526,7 +526,7 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// 何をどの順でしても、線は、触っていたところが鳴っていたとおりで、ほかは前のまま。履歴は、どの段でも、そのときの状態に戻る。
     #[test]

@@ -578,6 +578,8 @@ fn grids_longer_than_a_bar_count_from_the_start_of_the_song() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どんな依頼の列のあとでも、並びは決まりを守る: トラックごとに世代の順で、上限を超えず、指すものはいまのプロジェクトにある。
     #[test]
     fn the_queue_keeps_its_rules(commands in prop::collection::vec(any_command(), 0..80)) {

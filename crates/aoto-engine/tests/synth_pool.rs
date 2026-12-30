@@ -103,7 +103,7 @@ fn partition() -> impl Strategy<Value = Vec<usize>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(aoto_cases::usual(128))]
 
     #[test]
     fn the_queue_fires_every_event_once_at_its_frame_for_any_partition(
@@ -595,7 +595,7 @@ fn busy_fm() -> FmParams {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     #[test]
     fn the_subtractive_voice_does_not_depend_on_the_block_partition(
@@ -869,7 +869,7 @@ fn extreme_actions() -> impl Strategy<Value = Vec<(usize, Action)>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     #[test]
     fn the_subtractive_voice_is_finite_for_any_in_range_settings(

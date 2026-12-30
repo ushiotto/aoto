@@ -127,7 +127,7 @@ struct Search {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+    #![proptest_config(aoto_cases::usual(48))]
 
     #[test]
     fn pages_never_skip_or_repeat_while_sounds_come_and_go(steps in prop::collection::vec(step(), 1..40)) {

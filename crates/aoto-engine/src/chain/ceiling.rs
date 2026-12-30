@@ -691,7 +691,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
+        #![proptest_config(aoto_cases::usual(256))]
 
         /// 1 つの計画で、並べ替え・挿す・抜く・バイパス・天井をいくつ同時に変えても、続けて変えても、出口のどのサンプルも、
         /// **そのフレームの**末尾のリミッターの天井を超えない。効き始めの 5 ms は、天井は、元の大きさから、効き具合で動く。

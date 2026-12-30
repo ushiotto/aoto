@@ -652,6 +652,8 @@ fn tail_edit() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// チェーンを編集しながら鳴らした音は、ブロックをどう切っても同じ
     /// (パラメータが向かっている途中に切れ目が来ても、デバイスが出入りしても、曲を止めて始めても、頭出しやループで折り返しても)。
     #[test]
@@ -1290,7 +1292,7 @@ fn a_level_over_zero_db_survives_the_new_devices() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// どのレートでも、パラメータを端から端へ速く動かし続けても、上限いっぱいのチェーンでも、出力は有限で、
     /// 非正規化数がない。止めて、余韻の途中でデバイスをすべてバイパスすると、ちょうど 0 に落ち着く
@@ -1409,6 +1411,8 @@ fn anywhere(device: usize, kind: DeviceKind, picks: &[f32]) -> Vec<Command> {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// トラックを消したら、そのトラックが持っていた音 (発音、どの種類のデバイスの余韻も) は、次のコールバックから、
     /// ちょうど 0。消したことが届かず、Undo で戻したあとの計画だけが届いても、同じ。
     /// 種類を足せば、[`DeviceKind::ALL`] から、ここでも試される。

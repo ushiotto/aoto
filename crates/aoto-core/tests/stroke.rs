@@ -324,7 +324,7 @@ fn moves() -> impl Strategy<Value = Moves> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(1_000))]
+    #![proptest_config(aoto_cases::usual(1_000))]
 
     #[test]
     fn what_was_touched_is_what_was_heard_and_the_rest_is_as_before(
@@ -649,7 +649,7 @@ fn passages(last: &[Option<u64>], heard: impl Fn(u64) -> bool) -> Vec<Passage> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
+    #![proptest_config(aoto_cases::usual(600))]
 
     /// 触っていたところは、最後に通ったときに聞こえたとおり。ほかは、前の線のまま。前の線がなければ、触る前のつまみの値。
     #[test]
