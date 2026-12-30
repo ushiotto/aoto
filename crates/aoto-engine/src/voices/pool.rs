@@ -11,6 +11,7 @@ use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS, TAPS};
 use crate::notes::{Marks, Tone};
 use crate::plan::{ClipPlan, PlannedNote};
+use crate::scheduler::Offs;
 
 /// 「ない」の印 (列のつなぎ、ノートを押さえている発音)。
 const NONE: u8 = u8::MAX;
@@ -527,40 +528,37 @@ impl Pool {
         }
     }
 
-    /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のものが、その順に消音する。
-    /// 押さえている発音を見て、範囲に入るものだけを離す: 1 つずつ [`note_off`](Self::note_off) したときと同じ
+    /// ループの頭が `base` の回の、`offs` のノートが、その順に消音する。
+    /// 押さえている発音を見て、入るものだけを離す: 1 つずつ [`note_off`](Self::note_off) したときと同じ
     /// (押さえていないノートの消音は、何もしない)。離した数を返す。
     pub(crate) fn note_offs(
         &mut self,
         clip: &ClipPlan,
         base: u64,
-        first: (u64, usize),
-        last: (u64, usize),
+        offs: &Offs,
         tuning: &Tuning,
     ) -> u64 {
-        let mut due = [(0u64, 0usize, NONE); VOICES_PER_TRACK];
+        let mut due = [((0u32, 0u64, 0usize), NONE); VOICES_PER_TRACK];
         let mut found = 0;
         let mut at = self.held.head;
         while let Some(slot) = self.slots.get(usize::from(at)) {
             let this = at;
             at = slot.next;
             self.work += 1;
-            let Some(note) = clip.note(slot.index) else {
+            let holds = slot.cause == Cause::Made || self.holder.get(slot.index) == Some(&this);
+            let Some(note) = clip.note(slot.index).filter(|_| holds) else {
                 continue;
             };
-            let key = (note.end, slot.index);
-            let holds = (slot.cause == Cause::Made || self.holder.get(slot.index) == Some(&this))
-                && slot.on == base.saturating_add(note.start);
-            if holds && clip.is_long(note) && first <= key && key <= last {
+            if let Some(turn) = clip.turn((slot.index, note, slot.on), base, offs) {
                 if let Some(place) = due.get_mut(found) {
-                    *place = (key.0, key.1, this);
+                    *place = (turn, this);
                     found += 1;
                 }
             }
         }
         let due = due.get_mut(..found).unwrap_or_default();
         due.sort_unstable();
-        for (_, _, slot) in due.iter() {
+        for (_, slot) in due.iter() {
             self.release(*slot, tuning);
         }
         due.len() as u64
@@ -1151,10 +1149,11 @@ mod tests {
         assert_eq!(pool.held().count(), 0);
 
         let mut pool = playing();
-        let key = (note.end, 0);
-        assert_eq!(pool.note_offs(&clip, 0, key, key, &tuning), 0);
+        let (first, last) = ((note.end, 0), (note.end, 0));
+        let own = crate::scheduler::Offs::Long { first, last };
+        assert_eq!(pool.note_offs(&clip, 0, &own, &tuning), 0);
         assert_eq!(pool.held().count(), 1, "前の回の、まとめた消音");
-        assert_eq!(pool.note_offs(&clip, clip.length, key, key, &tuning), 1);
+        assert_eq!(pool.note_offs(&clip, clip.length, &own, &tuning), 1);
         assert_eq!(pool.held().count(), 0);
     }
 }

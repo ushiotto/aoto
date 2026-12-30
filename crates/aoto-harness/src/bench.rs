@@ -75,6 +75,7 @@ const UNHEARD: &str = "all_notes_unheard";
 const RESUMED: &str = "all_notes_resumed";
 const WRAPPING: &str = "all_notes_wrapping";
 const CROSSING: &str = "short_notes_crossing";
+const CROWDED: &str = "short_notes_on_one_frame";
 const LOOPING: &str = "all_notes_looping";
 const LOOPING_FAST: &str = "all_notes_looping_fast";
 const LAUNCHING: &str = "all_tracks_launched";
@@ -223,6 +224,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             WAITING,
             UNHEARD,
             CROSSING,
+            CROWDED,
         ]
         .map(str::to_owned),
     );
@@ -284,6 +286,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         FOLLOWING => Some(projects::all_tracks_following()?),
         SONG => Some(projects::all_tracks_in_a_song()?),
         CROSSING => Some(projects::short_notes_crossing()?),
+        CROWDED => Some(projects::short_notes_on_one_frame()?),
         WAITING => Some(projects::all_notes_waiting()?),
         UNHEARD => Some(projects::all_notes_unheard()?),
         _ => projects::golden()?
@@ -300,7 +303,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
     let (frames, runs) = match (name, mode) {
         (DEVICES | RACKED, Mode::Ratio) => (32_768, 1),
         (BUSY | ECHOING | KEYED | MASTERED, Mode::Ratio) => (49_152, 1),
-        (SAMPLED | SONG | CROSSING, Mode::Ratio) => (8_192, 1),
+        (SAMPLED | SONG | CROSSING | CROWDED, Mode::Ratio) => (8_192, 1),
         (name, Mode::Ratio) if synth(name).is_some() => (8_192, 1),
         (name, Mode::Ratio) => {
             let full = plan(name, Mode::Full);
@@ -314,8 +317,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (LOOPING_FAST | WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (
-            CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS
-            | STRIKING_RACKED | STRIKING_APART,
+            CROSSING | CROWDED | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH
+            | STRIKING_PADS | STRIKING_RACKED | STRIKING_APART,
             Mode::Full,
         ) => (8_192, 5),
         (name, Mode::Full) if synth(name).is_some() => (8_192, 5),
@@ -1183,6 +1186,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          - `short_notes_crossing` は 999 BPM・1/480 拍のループで、1 フレームに満たない長さのノートが上限の数だけ並び、\n  \
          その多くがフレームの境をまたいで 1 フレームだけ鳴るもの (1 トラック)。毎フレーム、発音と消音が何百も起きて、\n  \
          発音の置き場 (`aoto-engine/src/voices`) の横取りが続く。これも、ブロックの時間の中央値が締め切りを超えると失敗する。\n\
+         - `short_notes_on_one_frame` は、すべてのトラックで、1 フレームに満たない長さのノートが上限の数だけ、同じ 1 フレームで鳴り始める\n  \
+         もの (#164)。128 フレームごとに 1 度。\n\
          - 計るのは `Engine::render` だけ。計画 (`RenderPlan`) は、計る前に 1 度作る (アプリでは、変更が通るたびに音声スレッドの外で作る)。\n\
          \n\
          ## 後退とみなす境\n\
