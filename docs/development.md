@@ -467,7 +467,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 1. **状態** — `crates/aoto-core/src/project.rs` の `Track` に項目を足し、`Track::new` に既定値を書く。
    保存したファイルの形が変わるので、ファイルの版を上げる: `crates/aoto-file/src/migrations/` に、
-   古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を `crates/aoto-file/tests/fixtures/` に足す
+   古いファイルへその項目を既定値で書き込む手順を足し、新しい版の見本を 1 個、`crates/aoto-file/tests/fixtures/` に足す
    (やり方は `migrations/mod.rs` の先頭。足さないと、いまの版の見本が「項目が足りない」で読めなくなり、テストが落ちる)。
 2. **Command** — `crates/aoto-core/src/command.rs` の `Command` に variant を足し、`Command::route` で編集か再生かを選ぶ
    (選ばないとコンパイルが通らない。プロジェクトを変えるなら編集。この例は編集)。

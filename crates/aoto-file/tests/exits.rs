@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 
 use aoto_core::Session;
 use aoto_file::format::{decode, encode};
@@ -14,11 +14,6 @@ use serde_json::{json, Value};
 
 /// 名指しが入った版の、1 つ前。
 const BEFORE: u64 = 39;
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn sample() -> Value {
     serde_json::from_str(&fixture(&format!("v{}-exits.aoto", BEFORE + 1))).expect("json")
@@ -33,13 +28,9 @@ fn opens(file: &Value) -> Result<Session, String> {
 /// 1 つ前の版のどの見本も、番号のほかは変わらずに開く: 名指しのない文書に、新しい項目は現れない。
 #[test]
 fn files_of_the_version_before_only_change_their_number() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let names = std::fs::read_dir(dir).expect("fixtures").map(|entry| {
-        let name = entry.expect("entry").file_name();
-        name.to_str().expect("a name").to_owned()
-    });
     let mut seen = 0;
-    for name in names.filter(|name| name.starts_with(&format!("v{BEFORE}-"))) {
+    let files = files().into_iter();
+    for name in files.filter(|name| name.starts_with(&format!("v{BEFORE}-"))) {
         let old = fixture(&name);
         let saved = encode(&decode(&old).expect("an old file")).expect("save");
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
