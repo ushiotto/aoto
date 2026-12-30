@@ -60,7 +60,7 @@ use std::sync::Arc;
 use aoto_core::{Generation, SampleRate};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::dsp::db_to_gain;
+use crate::chain::db_to_gain;
 use crate::to_sample;
 
 mod shift;
@@ -83,8 +83,8 @@ pub const LENT: usize = 4;
 pub struct Level(f64);
 
 impl Level {
-    pub const MIN_DB: f64 = -70.0;
-    pub const MAX_DB: f64 = 0.0;
+    pub(crate) const MIN_DB: f64 = -70.0;
+    pub(crate) const MAX_DB: f64 = 0.0;
     pub const DEFAULT: Self = Self(-12.0);
 
     /// 範囲の外か、数でなければ `None`。

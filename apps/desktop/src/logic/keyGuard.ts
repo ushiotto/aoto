@@ -93,7 +93,7 @@ export function registryProblems(operations: readonly Declared[]): string[] {
       const unknown = produces.commands.filter((command) => !hasCliLine(command));
       if (produces.commands.length === 0 || unknown.length > 0) {
         problems.push(
-          `${operation.id}: CLI の行が無い操作です (${unknown.join(", ") || "Command が書いていない"})。出す Command を commands に書き、src/logic/cli.ts の POSITIONALS にその Command があることを確かめてください。画面だけの操作なら、kind を "ui" にして理由を書きます。`,
+          `${operation.id}: CLI の行が無い操作です (${unknown.join(", ") || "Command が書いていない"})。出す Command を commands に書き、その名前の Command があること (src/bindings/COMMANDS.ts)を確かめてください。画面だけの操作なら、kind を "ui" にして理由を書きます。`,
         );
       }
       if (produces.kind === "pointer" && (produces.how ?? "").trim().length < 5) {

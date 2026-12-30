@@ -219,7 +219,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | Rust の型 (列挙やその項目) を引く数の表は、画面に手で書かず、Rust から生成する。画面だけの数なら、理由を書く | lint `aoto/no-hand-table` (`apps/desktop/lint/handTable.ts`)、生成した表は `check.sh types` | 2 |
 | Rust の関数は 150 行まで、`src/` のファイルは 1,000 行まで。前から超えているファイルには天井があり、伸ばせない (大きく減ったら、天井も下げる)。長い関数を残してよいのは、データの表と、1 つの場合に 1 行の `match` だけ | clippy `too_many_lines` (`clippy.toml`。エンジンは、分け終えるまで 400)、`aoto-harness/tests/file_sizes.rs` | 2・3 |
 | 画面のコメントが「Rust と同じ」と言うなら、それを確かめるテストの名前も言う。そのテストがなくなれば落ちる | lint `aoto/same-needs-test` (`apps/desktop/lint/comments.ts`) | 2 |
-| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか・再生か・1 回が 1 段か」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
+| 続けるとアプリがまとめる操作は、実際に続けて動かして調べた表 (`COMMANDS.ts` の `MERGES`) に載る。画面は、そのどれにも「続けて動かすとまとめるか・1 回が 1 段か」を選ぶ。まとまるか調べられなかったものは、名前を書く | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない)、`crates/aoto-cli/src/command_tables.rs` の `UNREACHED` (`check.sh types`) | 2 |
 | 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |
 | 通し番号 (`u64`) は、画面へは 10 進の文字列で渡す (JSON の数にしない) | `aoto-ipc/tests/protocol.rs` の `the_sequence_number_reaches_the_window_as_exact_decimal_text`、生成される型が `string` | 2 |
 | 画面からの依頼は、見ていた文書と revision を必ず添える。`stale` で断られたら 1 度だけ読み直し、送り直さない | 依頼を作る関数が前提を引数に取る (`src/logic/request.ts`)、`src/test/appSync.test.tsx`、`visual/fakeApi.ts` (添えていない依頼を断る) | 2 |
@@ -373,10 +373,6 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 何も挿していないマスターは、音を 1 ビットも変えない | 同 `a_master_that_holds_nothing_changes_nothing` | 3 |
 | 鍵の輪は、出力とセンドの輪と同じ検査で断り、画面に出る理由も同じ検査から出る | `aoto-core/tests/routing.rs` の `a_key_closes_a_loop_with_every_other_kind_of_path_and_is_refused_by_the_same_rule` ほか | 3 |
 | CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
-| エフェクトの部品 (`aoto_engine::dsp`) は、処理と設定変更でメモリ確保をしない | `aoto-engine/tests/dsp_realtime.rs` | 3 |
-| エフェクトの部品は、ブロックの切り方で出力が変わらず、入力が有限なら出力も有限 (範囲の外の設定でも) | `aoto-engine/tests/dsp_properties.rs` | 3 |
-| エフェクトの部品は、約束した音になっている (周波数応答、遅れ、時定数、残響時間、天井) | `aoto-engine/tests/dsp_contract.rs` | 3 |
-| エフェクトの部品を足したら、上の 3 つのテストにも足す | `aoto-harness/tests/dsp_blocks.rs` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
 | 試し聞きは、鳴らしていなければ出力を 1 ビットも変えず、鳴らせば足すだけ。古い番号の音は 1 フレームも鳴らず、確保も解放もせず、ブロックの切り方によらない。許し (`over`) のない音は、鳴らす・止める・大きさ・読むのがどの順でも、同時でも、0 dBFS を超えて出ない | `aoto-engine/tests/preview.rs`、`aoto-harness/tests/preview_threads.rs`、`apps/desktop/src-tauri/src/preview_tests.rs` | 3 |
 | 試し聞きで聞こえるのは、最後に頼んだ、止めていない音だけ。`over` と頼まないかぎり、0 dBFS を超えて出ない。文書は変わらず、答えないディスクに誰も待たされない | `apps/desktop/src-tauri/src/previews_tests.rs`、`aoto-harness/tests/hung_read.rs` | 3 |
@@ -503,8 +499,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    これで、ファイルモードと `--live` が同じ結果になり、ディスクに同じ中身を書くことが検査される。
 8. **画面** — `apps/desktop` に操作を足す。フロントエンドは `run` に `Command` を渡すだけ (見ていた文書と revision は
    `useSession` が添える)。`Command` は `src/logic/` の関数で作り、対象は ID で指す (`{ id: track.id }`)。
-   画面の下に出る行は `src/logic/cli.ts` の `POSITIONALS` と `cli.test.ts` の例に足す
-   (足すまで、型検査と `every_line_the_gui_shows_reproduces_its_request` が落ちる)。
+   画面の下に出る行の引数の順は、CLI の定義から生成される (`src/bindings/COMMANDS.ts`)。`cli.test.ts` の例に足す
+   (足すまで、`every_line_the_gui_shows_reproduces_its_request` が落ちる)。続けて動かすとまとまる操作なら、
+   `src/logic/gesture.ts` の `STEPPED` で、画面でもまとめるかを選ぶ (選ぶまで型が通らない)。
    まだ画面に出さないなら、`src/cliOnly.ts` に理由つきで載せる (どちらもしないと `parity.test.ts` が落ちる)。
 9. **確かめる** — `scripts/check.sh`。
 

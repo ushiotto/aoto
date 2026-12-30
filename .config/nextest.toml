@@ -20,7 +20,7 @@ path = "junit.xml"
 [profile.watch]
 default-filter = '''
 test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
-| binary_id(aoto-engine::realtime) | binary_id(aoto-engine::time_realtime) | binary_id(aoto-engine::dsp_realtime)
+| binary_id(aoto-engine::realtime) | binary_id(aoto-engine::time_realtime)
 | binary_id(aoto-engine::synth_realtime) | binary_id(aoto-engine::preview) | binary_id(aoto-engine::record)
 | binary_id(aoto-engine::marks)
 | binary_id(aoto-engine::monitor)
@@ -34,7 +34,7 @@ test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
 default-filter = '''
 not (
 test(/(^|::)no_alloc::/) | test(/_in_a_small_stack$/)
-| binary_id(aoto-engine::realtime) | binary_id(aoto-engine::time_realtime) | binary_id(aoto-engine::dsp_realtime)
+| binary_id(aoto-engine::realtime) | binary_id(aoto-engine::time_realtime)
 | binary_id(aoto-engine::synth_realtime) | binary_id(aoto-engine::preview) | binary_id(aoto-engine::record)
 | binary_id(aoto-engine::marks)
 | binary_id(aoto-engine::monitor)
@@ -63,6 +63,3 @@ binary_id(aoto-ipc::server) | binary_id(aoto-ipc::memory) | binary_id(aoto-ipc::
 threads-required = "num-test-threads"
 # 最後にまとめて動かす。間に挟むと、動いているテストが全部終わるのを待つあいだ、マシンが空く。
 priority = -100
-
-# 載せなくてよいもの:
-#   binary_id(aoto-engine::synth_bench)  測るだけで、#[ignore]
