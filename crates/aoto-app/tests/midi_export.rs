@@ -3,12 +3,13 @@
 
 #![cfg(test)]
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use aoto_app::{App, Error, MidiExportError, Work, Worker};
-use aoto_core::{ClipRef, Command, NewNote, Session, SongPosition};
+use aoto_core::{ClipRef, Command, NewNote, Session, SongPosition, MAX_NOTES_PER_CLIP};
 use aoto_file::ExportError;
 use aoto_ipc::{Expected, MidiExportOrder, MidiOrder, MidiWhat, MidiWritten, Request};
 use proptest::prelude::*;
@@ -36,22 +37,27 @@ impl Drop for Desk {
     }
 }
 
-fn add(notes: &[Written]) -> Command {
+/// ノートごとに違う、1 から 127 のベロシティ。
+fn loudness(pitch: u8, length: u32) -> u8 {
+    u8::try_from((u32::from(pitch) + length) % 127 + 1).expect("small")
+}
+
+fn add(track: usize, notes: &[Written]) -> Command {
     let new = |&(pitch, start, length): &Written| NewNote {
         pitch,
         start: f64::from(start) / 960.0,
         length: f64::from(length) / 960.0,
-        velocity: 90,
+        velocity: loudness(pitch, length),
     };
     Command::NotesAdd {
-        track: 1.into(),
+        track: track.into(),
         scene: 1.into(),
         notes: notes.iter().map(new).collect(),
     }
 }
 
 impl Desk {
-    /// トラック 1 のシーン 1 に、`beats` 拍の `notes` のクリップ。
+    /// `notes` があれば、トラック 1 に置く ([`Self::fill`])。
     fn new(notes: &[Written], beats: f64) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let own = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -60,23 +66,30 @@ impl Desk {
         std::fs::create_dir_all(&dir).expect("dir");
         let app = App::new(Session::default(), |_| {});
         let mut desk = Self { app, dir };
-        let (track, name) = (1.into(), || "Bass".to_owned());
+        let name = || "Bass".to_owned();
         desk.run(Command::SceneAdd { name: name() });
         desk.run(Command::SceneAdd { name: name() });
         desk.run(Command::TrackAdd { name: name() });
         desk.run(Command::AudioTrackAdd { name: name() });
-        desk.run(Command::ClipSet {
-            track,
+        if !notes.is_empty() {
+            desk.fill(1, notes, beats);
+        }
+        desk
+    }
+
+    /// トラック `track` のシーン 1 に、`beats` 拍の `notes` のクリップ。
+    fn fill(&mut self, track: usize, notes: &[Written], beats: f64) {
+        self.run(Command::ClipSet {
+            track: track.into(),
             scene: 1.into(),
-            name: name(),
+            name: "Bass".to_owned(),
         });
-        desk.run(Command::ClipSetLength {
-            track,
+        self.run(Command::ClipSetLength {
+            track: track.into(),
             scene: 1.into(),
             beats,
         });
-        desk.run(add(notes));
-        desk
+        self.run(add(track, notes));
     }
 
     fn run(&mut self, command: Command) {
@@ -101,10 +114,10 @@ impl Desk {
         found.all(|own| own.path() == out)
     }
 
-    /// トラック 1 の、シーン `scene` (0 始まり) のノート (960 分の 1 拍)。
-    fn notes(&self, scene: usize) -> Vec<Written> {
+    /// トラック `track` (1 始まり) の、シーン `scene` (0 始まり) のノート (960 分の 1 拍)。
+    fn notes(&self, track: usize, scene: usize) -> Vec<Written> {
         let tracks = &self.app.document().session().project().tracks;
-        let clip = tracks[0].clips[scene].as_ref().expect("a clip");
+        let clip = tracks[track - 1].clips[scene].as_ref().expect("a clip");
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -121,7 +134,11 @@ impl Desk {
         };
         let notes = clip.notes().iter();
         let mut notes: Vec<_> = notes
-            .map(|own| (own.pitch, ticks(own.start), ticks(own.length)))
+            .map(|own| {
+                let length = ticks(own.length);
+                assert_eq!(own.velocity, loudness(own.pitch, length));
+                (own.pitch, ticks(own.start), length)
+            })
             .collect();
         notes.sort_unstable_by_key(|own| (own.1, own.0));
         notes
@@ -272,38 +289,90 @@ fn a_cancelled_or_overtaken_export_leaves_the_file_as_it_is() {
     assert!(desk.has_only(&out));
 }
 
+/// 高さごとに、重ならないように並べる: 重なると、どの終わりがどのノートのものかは、ファイルには書けない。
+fn apart(mut notes: Vec<Written>, beats: u32) -> Vec<Written> {
+    notes.retain(|own| own.1 < beats * 960);
+    notes.sort_unstable();
+    notes.dedup_by(|next, own| next.0 == own.0 && own.1 + own.2 > next.1);
+    for own in &mut notes {
+        own.2 = own.2.min(beats * 960 - own.1);
+    }
+    notes.sort_unstable_by_key(|own| (own.1, own.0));
+    notes
+}
+
+/// 16 拍に収まる、`count` 個ほどのノート。`longest` は、いちばん長いノート (960 分の 1 拍)。
+fn notes(count: Range<usize>, longest: u32) -> impl Strategy<Value = Vec<Written>> {
+    prop::collection::vec((0_u8..128, 0_u32..16 * 960, 1..longest), count)
+        .prop_map(|own| apart(own, 16))
+}
+
+fn import(path: PathBuf, from: usize, track: usize) -> Request {
+    Request::MidiImport {
+        order: MidiOrder {
+            path,
+            from,
+            channel: None,
+            track: track.into(),
+            scene: 2.into(),
+        },
+        expected: Expected::NOTHING,
+    }
+}
+
 proptest! {
-    #![proptest_config(aoto_cases::usual(64))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// 書いて、読み込むと、同じノートになる (960 分の 1 拍まで)。
     #[test]
-    fn what_is_exported_is_imported_again(
-        notes in prop::collection::vec((0_u8..128, 0_u32..15_000, 1_u32..4_000), 1..60),
+    fn a_clip_that_is_exported_is_imported_again(
+        notes in prop_oneof![3 => notes(1..60, 4_000), 1 => notes(4_000..5_000, 60)],
     ) {
-        let mut notes = notes;
-        // 同じ音程が重なると、どの終わりがどのノートのものかは、ファイルには書けない。
-        notes.sort_unstable();
-        notes.dedup_by(|next, own| next.0 == own.0 && own.1 + own.2 > next.1);
-        for own in &mut notes {
-            own.2 = own.2.min(16 * 960 - own.1);
-        }
-        let mut desk = Desk::new(&notes, 16.0);
+        let mut desk = Desk::new(&notes[..notes.len().min(MAX_NOTES_PER_CLIP)], 16.0);
         let out = desk.out();
         desk.app.execute(&export(out.clone(), clip(1, 1))).expect("written");
-        let import = Request::MidiImport {
-            order: MidiOrder {
-                path: out,
-                from: 1,
-                channel: None,
-                track: 1.into(),
-                scene: 2.into(),
-            },
-            expected: Expected::NOTHING,
-        };
-        desk.app.execute(&import).expect("placed");
-        prop_assert_eq!(desk.notes(1), desk.notes(0));
+        desk.app.execute(&import(out, 1, 1)).expect("placed");
+        prop_assert_eq!(desk.notes(1, 1), desk.notes(1, 0));
         let tracks = &desk.app.document().session().project().tracks;
         let made = tracks[0].clips[1].as_ref().expect("a clip");
         prop_assert_eq!((made.name.as_str(), made.length_beats.to_bits()), ("Bass", 16.0_f64.to_bits()));
+    }
+
+    /// 曲も、トラックごとに: 名前も、置いたところも同じ。曲にないトラックは、番号を取らない。
+    #[test]
+    fn a_song_that_is_exported_is_imported_again_track_by_track(
+        tracks in prop::collection::vec((notes(1..40, 4_000), prop::option::weighted(0.8, 0_u32..8)), 1..5),
+    ) {
+        prop_assume!(tracks.iter().any(|own| own.1.is_some()));
+        let mut desk = Desk::new(&[], 16.0);
+        // 1 と 2 は、もうある。
+        for (number, (notes, bar)) in (3..).zip(&tracks) {
+            desk.run(Command::TrackAdd { name: format!("Part {number}") });
+            desk.fill(number, notes, 16.0);
+            if let Some(bar) = bar {
+                desk.run(Command::ArrangeAdd {
+                    track: number.into(),
+                    scene: 1.into(),
+                    start: SongPosition::Beats(f64::from(bar * 4)),
+                    length: None,
+                });
+            }
+        }
+        let out = desk.out();
+        desk.app.execute(&export(out.clone(), MidiWhat::Song)).expect("written");
+        // 1 つめは、テンポのトラック。
+        let mut from = 2;
+        for (number, (_, bar)) in (3..).zip(&tracks) {
+            let Some(bar) = bar else { continue };
+            desk.app.execute(&import(out.clone(), from, number)).expect("placed");
+            from += 1;
+            let moved = |own: Written| (own.0, own.1 + bar * 4 * 960, own.2);
+            let wanted: Vec<_> = desk.notes(number, 0).into_iter().map(moved).collect();
+            prop_assert_eq!(desk.notes(number, 1), wanted);
+            let project = desk.app.document().session().project();
+            let made = project.tracks[number - 1].clips[1].as_ref().expect("a clip");
+            prop_assert_eq!(&made.name, &format!("Part {number}"));
+        }
+        desk.app.execute(&import(out, from, 1)).expect_err("no more tracks");
     }
 }
