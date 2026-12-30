@@ -1,4 +1,4 @@
-// 押して回るテスト (src/test/operations.test.tsx) が確かめる画面と、その作り方。始まりは、クリップと保存先のある、未保存の文書。
+// 押して回るテスト (src/test/operationPresses.ts) が確かめる画面と、その作り方。始まりは、クリップと保存先のある、未保存の文書。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { answering, askToClose, external } from "./appHarness";
 import { PRESET_SCREENS } from "./presetScreens";
