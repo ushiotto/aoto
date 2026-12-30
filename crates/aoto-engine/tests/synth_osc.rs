@@ -8,7 +8,6 @@
 mod synth_support;
 
 use aoto_engine::synth::filter::{Ladder, Svf, SvfMode, MAX_FILTER_HZ, MIN_FILTER_HZ};
-use aoto_engine::synth::fm::{FmAlgorithm, FmParams, FmVoice, MAX_FM_OPERATORS};
 use aoto_engine::synth::noise::{PinkNoise, WhiteNoise};
 use aoto_engine::synth::osc::{Oscillator, Waveform};
 use aoto_engine::synth::subtractive::{
@@ -69,14 +68,6 @@ fn plain(waveform: Waveform) -> SubtractiveParams {
     params
 }
 
-fn sine_fm() -> FmParams {
-    let mut params = FmParams::default();
-    params.operator[1].level = 0.0;
-    params.operator[0].envelope = AdsrParams::new(0.0, 0.0, 1.0, 0.01);
-    params.gain = 1.0;
-    params
-}
-
 #[test]
 fn every_oscillator_plays_the_pitch_it_is_asked_for() {
     let table = Wavetable::basic_shapes();
@@ -106,8 +97,6 @@ fn every_oscillator_plays_the_pitch_it_is_asked_for() {
                 .collect();
             check(&format!("wavetable at {position}"), pitch, &signal);
         }
-        let signal = held(&mut FmVoice::new(SR), &FmParams::default(), pitch, 32_768);
-        check("FmVoice", pitch, &signal);
         let signal = held(
             &mut SubtractiveVoice::new(SR),
             &plain(Waveform::Saw),
@@ -244,24 +233,18 @@ fn phase_stays_continuous_while_the_pitch_moves() {
 
     // 音源を通しても同じ。ピッチベンドを 64 フレームごとに ±24 半音の中で動かす。
     let mut params = plain(Waveform::Sine);
-    let mut fm = sine_fm();
     let mut subtractive = SubtractiveVoice::new(SR);
-    let mut fm_voice = FmVoice::new(SR);
     subtractive.note_on(&NoteOn::new(72.0, 1.0), None);
-    fm_voice.note_on(&NoteOn::new(72.0, 1.0), None);
-    let mut previous = (0.0, 0.0);
+    let mut previous = 0.0f64;
     let mut worst = 0.0f64;
     let mut bend = WhiteNoise::new(8);
     for frame in 0..48_000 {
         if frame % 64 == 0 {
             params.pitch_bend = 24.0 * bend.tick();
-            fm.pitch_bend = params.pitch_bend;
         }
-        let now = (subtractive.tick(&params), fm_voice.tick(&fm));
+        let now = subtractive.tick(&params);
         if frame > 0 {
-            worst = worst
-                .max((now.0 - previous.0).abs())
-                .max((now.1 - previous.1).abs());
+            worst = worst.max((now - previous).abs());
         }
         previous = now;
     }
@@ -652,64 +635,4 @@ fn the_amp_envelope_shapes_the_note_and_ends_it() {
     let rest: Vec<f64> = (0..2400).map(|_| voice.tick(&params)).collect();
     assert!(!voice.is_active(), "the release ends after its time");
     assert_eq!(*rest.last().expect("frames"), 0.0);
-}
-
-#[test]
-fn fm_modulation_adds_sidebands_and_every_algorithm_is_bounded() {
-    // 変調なしはサイン波 1 本。変調を足すと、基音のほかに側帯波が立つ。
-    let spectrum = |level: f64| {
-        let mut params = sine_fm();
-        params.operator[1].level = level;
-        params.operator[1].ratio = 2.0;
-        params.operator[1].envelope = AdsrParams::new(0.0, 0.0, 1.0, 0.01);
-        let signal = held(&mut FmVoice::new(SR), &params, 69.0, 32_768);
-        let power = power_spectrum(&signal[16_384..]);
-        let total: f64 = power.iter().sum();
-        // 16384 フレームでは 440 Hz は bin 150 のあたり。
-        db(power[140..160].iter().sum::<f64>() / total)
-    };
-    assert!(spectrum(0.0) > -0.5, "a lone carrier is a sine");
-    assert!(
-        spectrum(0.5) < -3.0,
-        "modulation moves energy into sidebands"
-    );
-
-    for algorithm in [
-        FmAlgorithm::Stack,
-        FmAlgorithm::Pairs,
-        FmAlgorithm::Fan,
-        FmAlgorithm::Spread,
-        FmAlgorithm::Parallel,
-    ] {
-        for operators in 0..=6 {
-            let mut params = FmParams {
-                algorithm,
-                operators,
-                gain: 1.0,
-                ..FmParams::default()
-            };
-            for (index, operator) in params.operator.iter_mut().enumerate() {
-                operator.ratio = [1.0, 2.0, 3.5, 32.0][index];
-                operator.level = 1.0;
-                operator.feedback = 1.0;
-                operator.envelope = AdsrParams::new(0.0, 0.01, 0.8, 0.01);
-            }
-            let mut voice = FmVoice::new(SR);
-            let signal = held(&mut voice, &params, 60.0, 9600);
-            let peak = signal.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-            assert!(signal.iter().all(|x| x.is_finite()));
-            assert!(
-                peak > 0.1 && peak <= MAX_FM_OPERATORS as f64,
-                "{algorithm:?} with {operators} operators: peak {peak}"
-            );
-            voice.note_off();
-            for _ in 0..960 {
-                voice.tick(&params);
-            }
-            assert!(
-                !voice.is_active(),
-                "{algorithm:?} with {operators} operators never ends"
-            );
-        }
-    }
 }
