@@ -237,6 +237,7 @@ mod tests {
     use aoto_core::FmShape;
     use proptest::prelude::*;
 
+    use super::super::source::{Bus, Voice};
     use super::{sine, Contour, Fade, Fm, Moves, Patch, FM_AMP};
 
     const RATE: f64 = 48_000.0;
@@ -345,6 +346,25 @@ mod tests {
         let fastest = TAU * hz * (1.0 + 20.0) + 19.0 / 240.0;
         let jumps = heard.windows(2).map(|own| (own[1] - own[0]).abs());
         assert!(jumps.fold(0.0, f64::max) <= FM_AMP * fastest);
+    }
+
+    /// 横取りされて消えていく発音も、動いている値を聞く。
+    #[test]
+    fn a_stolen_note_hears_the_moves_while_it_fades() {
+        let fresh = || Voice::Fm(Fm::at(&patch(1.0, 1.0), 110.0 / RATE, 1.0, 0));
+        let moves = Moves {
+            ratio: &[2.0; 100],
+            index: &[8.0; 100],
+        };
+        let heard = |mut voice: Voice, moves| {
+            let mut mono = [0.0; 100];
+            let mut bus = Bus::new(&mut mono, &mut [], moves);
+            voice.render_fading(&mut Fade::over(200), &mut bus);
+            mono
+        };
+        let told = Voice::Fm(Fm::at(&patch(2.0, 8.0), 110.0 / RATE, 1.0, 0));
+        assert_eq!(heard(fresh(), Some(moves)), heard(told, None));
+        assert_ne!(heard(fresh(), Some(moves)), heard(fresh(), None));
     }
 
     /// 途中から鳴らすノートは、はじめに聞く比で、ずっと鳴っていたことになる。ノートを作ったときのつまみの値ではない。
