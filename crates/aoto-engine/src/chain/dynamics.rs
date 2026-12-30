@@ -1,4 +1,4 @@
-//! コンプレッサーとリミッター。
+//! コンプレッサーと、リミッター ([`super::limiter`]) も使う、遅れと、下げた量の表示。
 //!
 //! ```text
 //! 入力 ─┬─▶ 遅らせる (先読み + 鍵を待つぶん) ───────────────────────────────▶ × 音量 ─▶ 元の音と混ぜる
@@ -21,18 +21,6 @@
 //! 新しい道の目標へ、dB の上で [`SWITCH`] かけてつなぐ。大きさの上でつなぐと、しきい値が低いとき、つなぎ始めの小さな音で
 //! 一気に下がる。だから、いちばん速いアタックでも、音量が段になって飛ぶことはない。先読みは、目標を遅らせる長さで決まる。
 //!
-//! # リミッター
-//!
-//! 天井に収めるのに要る音量を 1 フレームずつ求め、先読みの長さの最小を取り、リリースで戻し、同じ長さで平均する。平均する値は
-//! どれも、出てくるサンプルが要る音量を超えないので、**どのサンプルも天井を超えない**。平均は整数で足し引きする: 長く鳴らしても
-//! 誤差が溜まらず、下げるもののない音は 1 ビットも変わらない。先読みは、音が入ったときの入力と天井の値で数えるので、値が動いて
-//! いれば、出ていくときの値でもう 1 度収める。
-//!
-//! 天井を守るのは、効ききっているあいだ。挿す・抜く・バイパスする・戻す 5 ms は、天井が、元の音の大きさと天井の値のあいだを動く
-//! (いきなり天井に収めると、音量が段になる)。挿したときは、遅れた音が出てくるのを待たずに、その場で収め始める ([`Limiter::restrain`])。
-//! バイパスしきれば、元の音がそのまま出る。並べ替えのつなぎで前の並びの音が混ざるあいだも、末尾のリミッターなら守る
-//! ([`super::ceiling`])。見るのはサンプルの大きさで、サンプルのあいだの山 (true peak) は見ない。
-//!
 //! # 止める・切る・頭出し
 //!
 //! 頭出しでは、下げる量はそのまま続く。止めたトラックの余韻が終わったところと、バイパスしきったところで、0 に戻る。
@@ -42,7 +30,9 @@ use aoto_core::{
 };
 
 use super::delay::ROUNDING;
-use super::{db_to_gain, finite, peak, DevicePlan, Frame, Smoothed, Svf};
+use super::effect::{no_ceiling, no_history, no_sweep, Effect, Values};
+use super::svf::Svf;
+use super::{db_to_gain, finite, peak, Acts, Around, DevicePlan, Frame, Smoothed, Tanks};
 use crate::route::{Line, Tap, SWITCH};
 
 /// コンプレッサーとリミッターが、音をいつも遅らせる長さ (ms)。
@@ -65,23 +55,23 @@ const LOUDEST_KEY: f64 = 1e15;
 /// 鍵を切るフィルターの、山のない (バターワースの) レゾナンス。
 const FLAT: f64 = 0.298_9;
 /// 画面に見せる下げた量を、これだけの長さ (1 秒の何分の 1) ずつ、2 つぶん覚える。
-const SHOWN_PER_SECOND: u32 = 20;
+pub(super) const SHOWN_PER_SECOND: u32 = 20;
 
 /// `ms` で 1/e になる、1 フレームの倍率。
-fn decay(ms: f64, rate: f64) -> f64 {
+pub(super) fn decay(ms: f64, rate: f64) -> f64 {
     (-1_000.0 / (ms * rate)).exp()
 }
 
 /// 直近のいちばん大きな値の上界。`each` フレームずつに分けて、いまの分と 1 つ前の分の最大を持つ。
 #[derive(Debug, Clone, Copy, Default)]
-struct Recent {
+pub(super) struct Recent {
     now: f64,
     before: f64,
     filled: u32,
 }
 
 impl Recent {
-    fn push(&mut self, value: f64, each: u32) {
+    pub(super) fn push(&mut self, value: f64, each: u32) {
         if self.filled >= each {
             *self = Self {
                 now: 0.0,
@@ -94,7 +84,7 @@ impl Recent {
     }
 
     /// 0 を `frames` 回入れたのと同じ。
-    fn rest(&mut self, mut frames: usize, each: u32) {
+    pub(super) fn rest(&mut self, mut frames: usize, each: u32) {
         while frames > 0 {
             self.push(0.0, each);
             let left = usize::try_from(each.saturating_sub(self.filled)).unwrap_or(0);
@@ -104,7 +94,7 @@ impl Recent {
         }
     }
 
-    fn peak(&self) -> f64 {
+    pub(super) fn peak(&self) -> f64 {
         self.now.max(self.before)
     }
 }
@@ -223,175 +213,14 @@ impl Compressor {
         }
     }
 
-    pub(super) fn clear(&mut self) {
-        self.line.clear();
-        self.tap.settle();
-        self.kept = Recent::default();
-        self.shut();
-        self.shown = Recent::default();
-    }
-
-    /// バイパスし終わった: 鍵の側をまっさらに戻す。遅らせている音は残る。
-    pub(super) fn shut(&mut self) {
-        self.targets.clear();
-        self.settle_path();
-        self.target = [0.0; 2];
-        self.cut = [[[0.0; 2]; 2]; 2];
-        self.power = [0.0; 2];
-        self.released = [0.0; 2];
-        self.held = [0.0; 2];
-    }
-
     /// 測り方の道を、つなぎ終えたことにする。
     fn settle_path(&mut self) {
         self.ear.settle();
         self.turn.arrive();
     }
 
-    /// 前の計画の、同じデバイスの中身を受け取った (`fresh` は、この計画が持ってきた、まっさらなもの): 線が短ければ、長いほうに移す。
-    pub(super) fn grow(&mut self, fresh: &mut Self) {
-        if fresh.line.is_longer_than(&self.line) {
-            let needed = self.tap.longest();
-            fresh.line.follow(&mut self.line, needed);
-            std::mem::swap(&mut self.line, &mut fresh.line);
-        }
-    }
-
-    /// 出す音を、最後の `heard` フレームの中からだけ読むか。
-    #[cfg(debug_assertions)]
-    pub(super) fn reads_within(&self, heard: u32) -> bool {
-        self.tap.reads_within(heard)
-    }
-
-    /// 音の時間を、つなぐ途中なしで、目標にする。
-    pub(super) const fn settle_delay(&mut self) {
-        self.tap.settle();
-        self.ear.settle();
-    }
-
-    /// `old` の写しにする。`old` もそのまま鳴る。遅らせる長さが変わるなら、並べ替えなかったとき ([`Self::grow`]) と同じに、線に
-    /// 溜まるまで前の長さで読み、つなぐ: すぐに移ると、なかった無音を聞かせて、うしろのデバイスが覚えてしまう。前の長さが、
-    /// 短くなった線に残っていないときだけ、すぐに移る (新しい長さのぶんは、残っている)。
-    pub(super) fn copy_from(&mut self, old: &Self) {
-        self.line.copy_from(&old.line);
-        if self.line.holds(old.tap.reads()) {
-            self.tap = old.tap;
-        }
-        self.targets.copy_from(&old.targets);
-        (self.ear, self.path) = (old.ear, old.path);
-        (self.before, self.turn, self.target) = (old.before, old.turn, old.target);
-        self.cut = old.cut;
-        self.power = old.power;
-        self.released = old.released;
-        self.held = old.held;
-        self.kept = old.kept;
-        self.shown = old.shown;
-        self.now = old.now;
-    }
-
-    pub(super) fn tune(&mut self, value: impl Fn(ParamId) -> f64, plan: &DevicePlan) {
-        let rate = f64::from(self.rate.hz());
-        let curve = Curve::new(
-            value(ParamId::CompThresholdDb),
-            value(ParamId::CompRatio),
-            value(ParamId::CompKneeDb),
-        );
-        let path = Path::of(plan);
-        if path != self.path {
-            self.path = path;
-            self.before = self.target;
-            self.turn.snap(0.0);
-            self.turn.aim(1.0, SWITCH.frames(self.rate));
-            for (on, state) in path.cuts.iter().zip(&mut self.cut) {
-                if !on {
-                    *state = [[0.0; 2]; 2];
-                }
-            }
-        }
-        let early = early(value(ParamId::CompLookaheadMs), self.rate);
-        self.ear
-            .aim(lookahead_frames(self.rate).saturating_sub(early));
-        self.tap.aim(plan.delay);
-        let [low, high] = path.cuts;
-        let cut = |on: bool, kind, hz| {
-            let on = on.then_some(());
-            on.and_then(|()| Svf::new(kind, value(hz), FLAT, rate))
-        };
-        self.now = Settings {
-            curve,
-            start: if path.averages {
-                curve.start().powi(2)
-            } else {
-                curve.start()
-            },
-            attack: decay(value(ParamId::CompAttackMs), rate),
-            release: decay(value(ParamId::CompReleaseMs), rate),
-            rms: path.averages.then(|| decay(RMS_MS, rate)),
-            link: value(ParamId::CompLink),
-            makeup: db_to_gain(value(ParamId::CompMakeupDb)),
-            mix: value(ParamId::CompMix),
-            cuts: [
-                cut(low, Filter::Highpass, ParamId::CompKeyLowCutHz),
-                cut(high, Filter::Lowpass, ParamId::CompKeyHighCutHz),
-            ],
-        };
-    }
-
-    /// 音の時間か、測り方の道を、つなぎ替えている途中か。
-    pub(super) fn gliding(&self) -> bool {
-        self.tap.moving() || self.ear.moving() || self.turn.ramping()
-    }
-
-    /// 0 を入れれば、ちょうど 0 が出るか。
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.line.is_quiet_for(self.tap.longest())
-    }
-
-    /// 鍵の側も、もう動かないか (鍵にも 0 が入り続けるとして)。
-    pub(super) fn is_still(&self, shut: bool) -> bool {
-        let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
-        let calm = zero(&self.held)
-            && zero(&self.released)
-            && zero(&self.power)
-            && self.cut.iter().flatten().all(zero)
-            && self.targets.is_quiet_for(lookahead_frames(self.rate));
-        self.is_at_rest() && !self.gliding() && (shut || calm)
-    }
-
-    /// もう動かないもの ([`Self::is_still`]) に、0 を `frames` フレーム通したのと同じにする。
-    pub(super) fn rest(&mut self, frames: usize, shut: bool) {
-        self.kept.rest(frames, self.tap.longest());
-        self.shown.rest(frames, self.shown_each());
-        self.line.rest(frames);
-        if !shut {
-            self.targets.rest(frames);
-        }
-    }
-
     fn shown_each(&self) -> u32 {
         self.rate.hz() / SHOWN_PER_SECOND
-    }
-
-    /// 直近に、いちばん大きく下げた量 (dB)。メイクアップを除いた、出口の音の減り方: 元の音を混ぜていれば、そのぶん小さい。
-    pub(super) fn reduction(&self) -> f64 {
-        lost_db(self.shown.peak())
-    }
-
-    pub(super) fn reach(&self, shut: bool, input: f64) -> f64 {
-        let loudest = self.kept.peak().max(input);
-        if shut {
-            return loudest;
-        }
-        loudest * (1.0 + self.now.mix * (self.now.makeup - 1.0)) * ROUNDING
-    }
-
-    /// 小さな違いは、鍵の大きさも動かす: 下げる量が動くぶんで、多くても倍になる。
-    pub(super) fn gain(&self, shut: bool) -> f64 {
-        if shut {
-            1.0
-        } else {
-            2.0 * (1.0 + self.now.mix * (self.now.makeup - 1.0))
-        }
     }
 
     /// 鍵の 1 フレームから、左右の下げる量の目標 (dB)。
@@ -502,6 +331,208 @@ impl Compressor {
     }
 }
 
+impl Effect for Compressor {
+    const BLENDS_ITSELF: bool = true;
+
+    fn fresh(_tanks: &mut Tanks, plan: &DevicePlan, rate: SampleRate) -> Self {
+        Self::new(plan, rate)
+    }
+
+    fn shape(&mut self, around: Around<'_>, plan: &DevicePlan, gate: f64, buf: &mut [Frame]) {
+        self.run(around.cue(plan), gate, buf);
+    }
+
+    fn restart_clock(&mut self) {}
+
+    /// `old` の写しにする。`old` もそのまま鳴る。遅らせる長さが変わるなら、並べ替えなかったとき ([`Self::grow`]) と同じに、線に
+    /// 溜まるまで前の長さで読み、つなぐ: すぐに移ると、なかった無音を聞かせて、うしろのデバイスが覚えてしまう。前の長さが、
+    /// 短くなった線に残っていないときだけ、すぐに移る (新しい長さのぶんは、残っている)。
+    fn copy_from(&mut self, old: &Self) {
+        self.line.copy_from(&old.line);
+        if self.line.holds(old.tap.reads()) {
+            self.tap = old.tap;
+        }
+        self.targets.copy_from(&old.targets);
+        (self.ear, self.path) = (old.ear, old.path);
+        (self.before, self.turn, self.target) = (old.before, old.turn, old.target);
+        self.cut = old.cut;
+        self.power = old.power;
+        self.released = old.released;
+        self.held = old.held;
+        self.kept = old.kept;
+        self.shown = old.shown;
+        self.now = old.now;
+    }
+
+    fn clear(&mut self) {
+        self.line.clear();
+        self.tap.settle();
+        self.kept = Recent::default();
+        self.shut();
+        self.shown = Recent::default();
+    }
+
+    /// バイパスし終わった: 鍵の側をまっさらに戻す。遅らせている音は残る。
+    fn shut(&mut self) {
+        self.targets.clear();
+        self.settle_path();
+        self.target = [0.0; 2];
+        self.cut = [[[0.0; 2]; 2]; 2];
+        self.power = [0.0; 2];
+        self.released = [0.0; 2];
+        self.held = [0.0; 2];
+    }
+
+    fn tune(&mut self, plan: &DevicePlan, values: Values<'_>, _rate: SampleRate) {
+        let value = |param| values.get(param);
+        let rate = f64::from(self.rate.hz());
+        let curve = Curve::new(
+            value(ParamId::CompThresholdDb),
+            value(ParamId::CompRatio),
+            value(ParamId::CompKneeDb),
+        );
+        let path = Path::of(plan);
+        if path != self.path {
+            self.path = path;
+            self.before = self.target;
+            self.turn.snap(0.0);
+            self.turn.aim(1.0, SWITCH.frames(self.rate));
+            for (on, state) in path.cuts.iter().zip(&mut self.cut) {
+                if !on {
+                    *state = [[0.0; 2]; 2];
+                }
+            }
+        }
+        let early = early(value(ParamId::CompLookaheadMs), self.rate);
+        self.ear
+            .aim(lookahead_frames(self.rate).saturating_sub(early));
+        self.tap.aim(plan.delay);
+        let [low, high] = path.cuts;
+        let cut = |on: bool, kind, hz| {
+            let on = on.then_some(());
+            on.and_then(|()| Svf::new(kind, value(hz), FLAT, rate))
+        };
+        self.now = Settings {
+            curve,
+            start: if path.averages {
+                curve.start().powi(2)
+            } else {
+                curve.start()
+            },
+            attack: decay(value(ParamId::CompAttackMs), rate),
+            release: decay(value(ParamId::CompReleaseMs), rate),
+            rms: path.averages.then(|| decay(RMS_MS, rate)),
+            link: value(ParamId::CompLink),
+            makeup: db_to_gain(value(ParamId::CompMakeupDb)),
+            mix: value(ParamId::CompMix),
+            cuts: [
+                cut(low, Filter::Highpass, ParamId::CompKeyLowCutHz),
+                cut(high, Filter::Lowpass, ParamId::CompKeyHighCutHz),
+            ],
+        };
+    }
+
+    /// 0 を入れれば、ちょうど 0 が出るか。
+    fn is_at_rest(&self) -> bool {
+        self.line.is_quiet_for(self.tap.longest())
+    }
+
+    fn reach(&self, shut: bool, input: f64) -> f64 {
+        let loudest = self.kept.peak().max(input);
+        if shut {
+            return loudest;
+        }
+        loudest * (1.0 + self.now.mix * (self.now.makeup - 1.0)) * ROUNDING
+    }
+
+    /// 小さな違いは、鍵の大きさも動かす: 下げる量が動くぶんで、多くても倍になる。
+    fn gain(&self, shut: bool) -> f64 {
+        if shut {
+            1.0
+        } else {
+            2.0 * (1.0 + self.now.mix * (self.now.makeup - 1.0))
+        }
+    }
+
+    /// 音の時間か、測り方の道を、つなぎ替えている途中か。
+    fn gliding(&self) -> bool {
+        self.tap.moving() || self.ear.moving() || self.turn.ramping()
+    }
+
+    /// もう動かないもの ([`Self::is_still`]) に、0 を `frames` フレーム通したのと同じにする。
+    fn rest(&mut self, frames: usize, shut: bool) {
+        self.kept.rest(frames, self.tap.longest());
+        self.shown.rest(frames, self.shown_each());
+        self.line.rest(frames);
+        if !shut {
+            self.targets.rest(frames);
+        }
+    }
+
+    /// 直近に、いちばん大きく下げた量 (dB)。メイクアップを除いた、出口の音の減り方: 元の音を混ぜていれば、そのぶん小さい。
+    fn reduction(&self) -> Option<f64> {
+        Some(lost_db(self.shown.peak()))
+    }
+
+    /// 鍵の側も、もう動かないか (鍵にも 0 が入り続けるとして)。
+    fn is_still(&self, shut: bool) -> bool {
+        let zero = |frame: &Frame| frame.iter().all(|x| x.to_bits() == 0);
+        let calm = zero(&self.held)
+            && zero(&self.released)
+            && zero(&self.power)
+            && self.cut.iter().flatten().all(zero)
+            && self.targets.is_quiet_for(lookahead_frames(self.rate));
+        self.is_at_rest() && !self.gliding() && (shut || calm)
+    }
+
+    /// 前の計画の、同じデバイスの中身を受け取った (`fresh` は、この計画が持ってきた、まっさらなもの): 線が短ければ、長いほうに移す。
+    fn grow(&mut self, fresh: &mut Self) {
+        if fresh.line.is_longer_than(&self.line) {
+            let needed = self.tap.longest();
+            fresh.line.follow(&mut self.line, needed);
+            std::mem::swap(&mut self.line, &mut fresh.line);
+        }
+    }
+
+    /// 音の時間を、つなぐ途中なしで、目標にする。
+    fn settle_delay(&mut self) {
+        self.tap.settle();
+        self.ear.settle();
+    }
+
+    fn latency(_settings: &DeviceSettings, rate: SampleRate) -> u32 {
+        lookahead_frames(rate)
+    }
+
+    fn acts(param: ParamId) -> Option<Acts> {
+        match param {
+            ParamId::CompMakeupDb | ParamId::CompMix => Some(Acts::Outside),
+            ParamId::CompThresholdDb
+            | ParamId::CompRatio
+            | ParamId::CompKneeDb
+            | ParamId::CompAttackMs
+            | ParamId::CompReleaseMs
+            | ParamId::CompLookaheadMs
+            | ParamId::CompDetector
+            | ParamId::CompLink
+            | ParamId::CompKeyLowCut
+            | ParamId::CompKeyLowCutHz
+            | ParamId::CompKeyHighCut
+            | ParamId::CompKeyHighCutHz => Some(Acts::Inside),
+            _ => None,
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn reads_within(&self, _delay: u32, heard: u32) -> bool {
+        self.tap.reads_within(heard)
+    }
+
+    no_history!();
+    no_ceiling!();
+    no_sweep!();
+}
+
 /// `from` と `to` を、`share` で混ぜる。
 fn mix(from: Frame, to: Frame, share: f64) -> Frame {
     [
@@ -511,7 +542,7 @@ fn mix(from: Frame, to: Frame, share: f64) -> Frame {
 }
 
 /// 出口の音が失った割合 (0 なら、下げていない) を、下げた量 (dB) にする。
-fn lost_db(lost: f64) -> f64 {
+pub(super) fn lost_db(lost: f64) -> f64 {
     if lost > 0.0 {
         -20.0 * (1.0 - lost).max(f64::MIN_POSITIVE).log10()
     } else {
@@ -567,281 +598,6 @@ fn early(lookahead_ms: f64, rate: SampleRate) -> u32 {
     frames.round().clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
-/// リミッターの音量の 1 (整数で足し引きする)。2 の 48 乗: 先読みのフレーム数だけ足しても、64 bit に収まる。
-const ONE: u64 = 1 << 48;
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "0 以上 1 以下の音量を、切り捨てて整数にするところ"
-)]
-fn quanta(gain: f64) -> u64 {
-    if gain >= 1.0 {
-        ONE
-    } else {
-        // 割り算とかけ算の丸めで天井を超えないように、1 つぶん小さくする。
-        ((gain.max(0.0) * ONE as f64) as u64).saturating_sub(1)
-    }
-}
-
-/// 音量の窓: 直近 `len` フレームの最小と平均。
-#[derive(Debug)]
-struct Window {
-    /// 要る音量の、これから最小になりうるもの (入れたフレームの番号と)。古い順で、音量は増えていく。
-    least: Box<[(u64, f64)]>,
-    first: u64,
-    last: u64,
-    /// 平均する音量。
-    steps: Box<[u64]>,
-    sum: u64,
-    /// 入れたフレームの数。
-    count: u64,
-}
-
-impl Window {
-    fn new(len: usize) -> Self {
-        let mut window = Self {
-            least: vec![(0, 1.0); len].into_boxed_slice(),
-            first: 0,
-            last: 0,
-            steps: vec![ONE; len].into_boxed_slice(),
-            sum: 0,
-            count: 0,
-        };
-        window.clear();
-        window
-    }
-
-    fn clear(&mut self) {
-        (self.first, self.last, self.count) = (0, 0, 0);
-        self.steps.fill(ONE);
-        self.sum = self.whole();
-    }
-
-    const fn whole(&self) -> u64 {
-        self.steps.len() as u64 * ONE
-    }
-
-    fn copy_from(&mut self, old: &Self) {
-        self.least.copy_from_slice(&old.least);
-        self.steps.copy_from_slice(&old.steps);
-        (self.first, self.last) = (old.first, old.last);
-        (self.sum, self.count) = (old.sum, old.count);
-    }
-
-    fn at(&self, number: u64) -> usize {
-        usize::try_from(number % self.least.len().max(1) as u64).unwrap_or(0)
-    }
-
-    /// 要る音量 `need` を入れて、直近の最小。
-    fn hold(&mut self, need: f64) -> f64 {
-        while self.last > self.first {
-            let newest = self.least.get(self.at(self.last - 1));
-            if newest.is_some_and(|(_, gain)| *gain < need) {
-                break;
-            }
-            self.last -= 1;
-        }
-        let oldest = self.least.get(self.at(self.first)).copied();
-        let gone = |(number, _): (u64, f64)| number + self.least.len() as u64 <= self.count;
-        if self.last > self.first && oldest.is_some_and(gone) {
-            self.first += 1;
-        }
-        let place = self.at(self.last);
-        if let Some(place) = self.least.get_mut(place) {
-            *place = (self.count, need);
-        }
-        self.last += 1;
-        let least = self.least.get(self.at(self.first));
-        least.map_or(need, |(_, gain)| *gain)
-    }
-
-    /// 音量 `gain` を入れて、直近の平均。どれも 1 なら、ちょうど 1。
-    fn average(&mut self, gain: f64) -> f64 {
-        let place = self.at(self.count);
-        let step = quanta(gain);
-        if let Some(place) = self.steps.get_mut(place) {
-            self.sum = self.sum + step - *place;
-            *place = step;
-        }
-        self.count += 1;
-        self.sum as f64 / self.whole() as f64
-    }
-
-    fn is_open(&self) -> bool {
-        self.sum == self.whole()
-    }
-}
-
-/// リリースの終わり: 1 までこれだけになったら、1 にする。
-const OPEN: f64 = 1e-9;
-
-#[derive(Debug)]
-pub(super) struct Limiter {
-    rate: SampleRate,
-    line: Line,
-    window: Window,
-    /// リリースで戻っている途中の音量。
-    released: f64,
-    kept: Recent,
-    shown: Recent,
-    input: f64,
-    ceiling: f64,
-    release: f64,
-}
-
-impl Limiter {
-    pub(super) fn new(rate: SampleRate) -> Self {
-        let lookahead = lookahead_frames(rate);
-        Self {
-            rate,
-            line: Line::new(lookahead),
-            window: Window::new(usize::try_from(lookahead).unwrap_or(0) + 1),
-            released: 1.0,
-            kept: Recent::default(),
-            shown: Recent::default(),
-            input: 1.0,
-            ceiling: 1.0,
-            release: 0.0,
-        }
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.line.clear();
-        self.shut();
-        self.kept = Recent::default();
-        self.shown = Recent::default();
-    }
-
-    pub(super) fn shut(&mut self) {
-        self.window.clear();
-        self.released = 1.0;
-    }
-
-    pub(super) fn copy_from(&mut self, old: &Self) {
-        self.line.copy_from(&old.line);
-        self.window.copy_from(&old.window);
-        self.released = old.released;
-        self.kept = old.kept;
-        self.shown = old.shown;
-        (self.input, self.ceiling, self.release) = (old.input, old.ceiling, old.release);
-    }
-
-    pub(super) fn tune(&mut self, value: impl Fn(ParamId) -> f64) {
-        self.input = db_to_gain(value(ParamId::LimInputDb));
-        self.ceiling = db_to_gain(value(ParamId::LimCeilingDb));
-        self.release = decay(value(ParamId::LimReleaseMs), f64::from(self.rate.hz()));
-    }
-
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.line.is_quiet_for(lookahead_frames(self.rate))
-    }
-
-    pub(super) fn is_still(&self, shut: bool) -> bool {
-        self.is_at_rest() && (shut || (self.window.is_open() && self.released >= 1.0))
-    }
-
-    pub(super) fn rest(&mut self, frames: usize, shut: bool) {
-        self.kept.rest(frames, lookahead_frames(self.rate));
-        self.shown.rest(frames, self.rate.hz() / SHOWN_PER_SECOND);
-        self.line.rest(frames);
-        if !shut {
-            // どれも 1 なので、入れても何も変わらない。数だけを進め、要る音量の列は、いちばん新しい 1 だけにする。
-            self.window.count += frames as u64;
-            let newest = self.window.count.saturating_sub(1);
-            (self.window.first, self.window.last) = (0, 1);
-            if let Some(place) = self.window.least.first_mut() {
-                *place = (newest, 1.0);
-            }
-        }
-    }
-
-    pub(super) fn reduction(&self) -> f64 {
-        lost_db(self.shown.peak())
-    }
-
-    pub(super) fn reach(&self, shut: bool, input: f64) -> f64 {
-        let loudest = self.kept.peak().max(input);
-        if shut {
-            loudest
-        } else {
-            (loudest * self.input * ROUNDING).min(self.ceiling)
-        }
-    }
-
-    /// 小さな違いは、要る音量も動かす ([`Compressor::gain`])。
-    pub(super) fn gain(&self, shut: bool) -> f64 {
-        if shut {
-            1.0
-        } else {
-            2.0 * self.input
-        }
-    }
-
-    /// いまの入力と天井で、`frame` を天井に収めるのに要る音量。
-    fn need(&self, frame: &Frame) -> f64 {
-        let loud = peak(frame) * self.input;
-        if loud > self.ceiling {
-            self.ceiling / loud
-        } else {
-            1.0
-        }
-    }
-
-    /// リミッターを通さない音 `frame` (挿した・抜いている途中に混ざる) に、天井を割合 `share` だけ、その場で効かせる: 大きさは、
-    /// 元の大きさから天井まで、`share` で動く。1 なら、ちょうど天井まで。
-    pub(super) fn restrain(&self, share: f64, frame: &mut Frame) {
-        let sound = finite(*frame);
-        let loud = peak(&sound);
-        if share <= 0.0 || loud <= self.ceiling {
-            return;
-        }
-        let gain = 1.0 - share * (1.0 - self.ceiling / loud);
-        *frame = sound.map(|x| x * gain);
-        if share >= 1.0 {
-            *frame = frame.map(|x| x.clamp(-self.ceiling, self.ceiling));
-        }
-    }
-
-    pub(super) fn run(&mut self, gate: f64, buf: &mut [Frame]) {
-        let (lookahead, shown) = (
-            lookahead_frames(self.rate),
-            self.rate.hz() / SHOWN_PER_SECOND,
-        );
-        for frame in buf {
-            let now = finite(*frame);
-            let dry = self.line.delayed(now, lookahead);
-            *frame = dry;
-            let mut lost = 0.0;
-            if gate > 0.0 {
-                let least = self.window.hold(self.need(&now));
-                let rising = least + self.release * (self.released - least);
-                self.released = if least >= 1.0 && rising > 1.0 - OPEN {
-                    1.0
-                } else {
-                    rising.min(least)
-                };
-                // 窓は、入ったときの入力と天井で数えた。出ていくときの値でも収める。
-                let gain = self.window.average(self.released).min(self.need(&dry));
-                for (x, dry) in frame.iter_mut().zip(dry) {
-                    // 掛け算の丸めでも、超えない。
-                    let wet = (dry * self.input * gain).clamp(-self.ceiling, self.ceiling);
-                    *x = if gate < 1.0 {
-                        dry + gate * (wet - dry)
-                    } else {
-                        wet
-                    };
-                }
-                let open = 1.0 + gate * (self.input - 1.0);
-                lost = 1.0 - (1.0 + gate * (self.input * gain - 1.0)) / open;
-            }
-            self.shown.push(lost, shown);
-            self.kept.push(peak(&now), lookahead);
-            self.line.push_one(now);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
@@ -850,7 +606,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::tests::{id, Rig};
-    use super::super::{fold, Unit};
+    use super::super::{drive::fold, gain::Gain};
     use super::*;
 
     const RATES: [u32; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
@@ -1097,11 +853,17 @@ mod tests {
         cue: &[Frame],
         mut sound: Vec<Frame>,
     ) -> Vec<Frame> {
-        let value = |param| match plan.settings.get(param) {
-            Some(ParamValue::Number(value)) => f64::from(value),
-            other => panic!("{param:?}: {other:?}"),
-        };
-        unit.tune(value, plan);
+        let params = plan.settings.kind().params();
+        let values: Vec<Smoothed> = params
+            .iter()
+            .map(|param| {
+                let mut value = Smoothed::IDLE;
+                let level = plan.settings.get(*param).and_then(ParamValue::level);
+                value.snap(level.unwrap_or(0.0));
+                value
+            })
+            .collect();
+        unit.tune(plan, Values::new(params, &values), unit.rate);
         unit.run(cue, 1.0, &mut sound);
         sound
     }
@@ -1817,6 +1579,6 @@ mod tests {
     /// 置き場の種類を取り違えない (コンパイルのためだけでなく、`is_still` がどの種類にも答えること)。
     #[test]
     fn a_device_without_dynamics_shows_no_reduction() {
-        assert_eq!(Unit::Gain(1.0).reduction(), None);
+        assert_eq!(Gain::new().reduction(), None);
     }
 }

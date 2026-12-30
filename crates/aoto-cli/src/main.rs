@@ -2712,7 +2712,7 @@ mod tests {
         let sub = cli.find_subcommand_mut("device-insert").expect("command");
         let help = sub.render_long_help().to_string();
         let latency = aoto_engine::chain::latency(
-            aoto_core::DeviceKind::Saturator,
+            &aoto_core::DeviceSettings::default_of(aoto_core::DeviceKind::Saturator),
             aoto_core::SampleRate::clamped(48_000),
         )
         .get();

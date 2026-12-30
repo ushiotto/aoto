@@ -506,6 +506,28 @@ fn run(deeds: &[(usize, Deed)], block: usize) -> Result<Vec<u32>, TestCaseError>
     Ok(heard.into_iter().map(f32::to_bits).collect())
 }
 
+/// 大きさが移っている途中で音が足りなくなり、同じコールバックの中で続きが鳴り始めても、続きははじめから新しい大きさ。黙るところが
+/// コールバックの境に来るかどうかで、続きの 1 フレームめが変わっていた。
+#[test]
+fn a_level_change_ends_with_the_sound_that_ran_short() {
+    let deeds = [
+        (
+            0,
+            Deed::Play {
+                frames: 4_436,
+                whole: false,
+            },
+        ),
+        // 残りは 238 フレーム: 大きさの移りも、下げきるのも、そこで終わらない。
+        (4_198, Deed::Level(-45.65)),
+        (0, Deed::Pour(2_400)),
+    ];
+    let whole = run(&deeds, usize::MAX).expect("sounds");
+    for block in [1, 7, 128] {
+        assert_eq!(run(&deeds, block).expect("sounds"), whole, "{block}");
+    }
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(96))]
     /// でたらめな順でも、古い番号の音は鳴らず、すべて戻り、出力はブロックの切り方によらない。
