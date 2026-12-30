@@ -1,10 +1,8 @@
 // ウェーブテーブルの、いまの位置とワープの波形 1 周期の絵。音は計算しない: 表の絵 (エンジンの答え) を、混ぜて曲げるだけ。
-import { WAVE_LEVELS, WAVE_SHAPES } from "../parameters";
+import { WAVE_LEVELS, WAVE_NARROWEST, WAVE_SHAPES } from "../parameters";
 import type { Source } from "./sampler";
 
 export const PLOT = { width: 1000, height: 100 };
-/** ワープ 1 で、周期の前半が縮む先 (周期に対する割合)。エンジンの `NARROWEST` と同じ。 */
-const NARROWEST = 0.01;
 
 /** 絵の高さ: 上の端が 0、下の端が 1。幅ごとに、低いところ、高いところの順。 */
 const heights = (wave: string): number[] =>
@@ -12,7 +10,7 @@ const heights = (wave: string): number[] =>
 
 /** もとの周期の `phase` が、曲げたあとに来る場所 (0 から 1)。前半が `half` に縮む。 */
 export function bentTo(phase: number, warp: number): number {
-  const half = 0.5 - (0.5 - NARROWEST) * warp;
+  const half = 0.5 - (0.5 - WAVE_NARROWEST) * warp;
   return phase < 0.5 ? phase * 2 * half : half + (phase - 0.5) * 2 * (1 - half);
 }
 

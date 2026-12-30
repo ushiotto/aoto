@@ -67,18 +67,20 @@ fn every_setting_reaches_the_sound() {
     let plain = alone(&[], 30_000);
     let own = |settings: &[(ParamId, ParamValue)]| alone(settings, 30_000);
     let mut heard = vec![plain.clone()];
-    for table in WaveTable::ALL
-        .into_iter()
-        .filter(|own| *own != WaveTable::Sync)
-    {
-        heard.push(own(&[(ParamId::WtTable, table.into())]));
+    // 表どうしは、始まりの近くではどれもサイン波に近いことがあるので、奥で比べる。
+    for table in WaveTable::ALL {
+        heard.push(own(&[
+            (ParamId::WtTable, table.into()),
+            (ParamId::WtPosition, 0.8.into()),
+        ]));
     }
     heard.push(own(&[(ParamId::WtPosition, 1.0.into())]));
     heard.push(own(&[(ParamId::WtWarp, 1.0.into())]));
     for (at, one) in heard.iter().enumerate() {
         assert!(peak(one) > 0.05 && peak(one) < 1.0, "{at}: {}", peak(one));
-        for other in &heard[at + 1..] {
-            assert!(far(one, other) > 0.05);
+        for (next, other) in heard.iter().enumerate().skip(at + 1) {
+            let apart = far(one, other);
+            assert!(apart > 0.05, "{at} and {next}: {apart}");
         }
     }
     // ワープは、暗い波ほど、はっきり明るくする。

@@ -143,6 +143,7 @@ pub use source::{
 };
 pub use stretch::WarpJoin;
 pub use tables::wave_outlines;
+pub use wavetable::NARROWEST;
 
 /// 1 トラックで同時に鳴らせる発音の数。これを超えるノートは、横取りで鳴らす。
 pub const VOICES_PER_TRACK: usize = 32;

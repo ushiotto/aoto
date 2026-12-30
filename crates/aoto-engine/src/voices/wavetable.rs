@@ -15,8 +15,8 @@ use super::tables::Shared;
 use crate::synth::osc::MAX_PHASE_INCREMENT;
 use crate::synth::wavetable::Steps;
 
-/// ワープ 1 で、周期の前半が縮む先 (周期に対する割合)。
-const NARROWEST: f64 = 0.01;
+/// ワープ 1 で、周期の前半が縮む先 (周期に対する割合)。画面の絵も、これで曲げる。
+pub const NARROWEST: f64 = 0.01;
 
 /// 音作りの済んだウェーブテーブル。時間はエンジンのフレーム。
 #[derive(Debug, Clone, Copy, PartialEq)]

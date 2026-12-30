@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use aoto_core::WaveTable;
-use aoto_engine::voices::wave_outlines;
+use aoto_engine::voices::{wave_outlines, NARROWEST};
 
 /// 点の高さを表す文字。真ん中が 0。
 const LEVELS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -41,6 +41,8 @@ pub fn wave_shapes(header: &str) -> String {
         "{header}import type {{ WaveTable }} from \"./WaveTable\";\n\n\
          /** `WAVE_SHAPES` の高さを表す文字。先頭が下の端、末尾が上の端で、真ん中が 0。 */\n\
          export const WAVE_LEVELS = \"{LEVELS}\";\n\n\
+         /** ワープ 1 で、周期の前半が縮む先 (周期に対する割合)。 */\n\
+         export const WAVE_NARROWEST = {NARROWEST};\n\n\
          /** ウェーブテーブルの表ごとの、並んだ波形の 1 周期。同じ幅ごとの、いちばん低いところと高いところが 1 文字ずつ。 */\n\
          export const WAVE_SHAPES: {{ readonly [table in WaveTable]: readonly string[] }} = {{\n{rows}}};\n"
     )
