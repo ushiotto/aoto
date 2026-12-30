@@ -297,6 +297,33 @@ fn every_crate_inherits_the_workspace_lints() {
     }
 }
 
+/// 生成した TypeScript の型の置き場は、`apps/desktop/src/bindings` だけ。`scripts/gen-types.sh` を通さずに
+/// (`TS_RS_EXPORT_DIR` なしで) `export_bindings` を動かすと、ts-rs はクレートの中に `bindings/` を作る。
+/// そのまま紛れ込むと、直されない写しが残る (#392)。
+#[test]
+fn generated_types_live_in_one_place_only() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders = vec![root.join("crates"), root.join("apps/desktop/src-tauri")];
+    let mut strays = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("folder") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                if !path.ends_with("target") {
+                    folders.push(path);
+                }
+            } else if path.extension().is_some_and(|own| own == "ts") {
+                strays.push(path);
+            }
+        }
+    }
+    assert!(
+        strays.is_empty(),
+        "TypeScript のファイルが、Rust の側にあります: {strays:?}。\n\
+         消して、型は scripts/gen-types.sh で作ってください (置き場は apps/desktop/src/bindings だけ)。"
+    );
+}
+
 /// ディスクから名前を外してよいコードと、その理由。音声を消してよいかを決めるのは、`removal.rs` だけ。
 const REMOVALS: [(&str, &str); 4] = [
     (
