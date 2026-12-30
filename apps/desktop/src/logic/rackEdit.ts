@@ -1,6 +1,7 @@
 // ラックを直す操作と、できないときのわけ。DOM に依存しない。
 //
-// わけは、モデル (crates/aoto-core/src/racks.rs) が断るときと同じことを、次に何をすればよいかと一緒に言う。
+// わけは、モデル (crates/aoto-core/src/racks.rs) が断るときと同じことを、次に何をすればよいかと一緒に言う
+// (答え合わせ: src/test/rackEdits.test.ts)。
 import { CHAIN_PARTS, RACK_LIMITS } from "../parameters";
 import type { Device, Macro, Rack, RackChain, RackChainId } from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";

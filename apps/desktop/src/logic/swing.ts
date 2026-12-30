@@ -1,5 +1,5 @@
 // いま、LFO が揺らしているつまみ。帯は、鳴っているもとの値のまわりに、揺れの届くところを描く: もとの値は、手で上書きしていればつまみの値、
-// エンベロープが動かしていれば線の値、どちらでもなければつまみの値 (Rust の crates/aoto-core/src/lfo.rs と同じ順)。
+// エンベロープが動かしていれば線の値、どちらでもなければつまみの値 (Rust の crates/aoto-core/src/lfo.rs と同じ順。どの線が動かしているかの答え合わせ: src/logic/driven.test.ts)。
 import type { View } from "../types";
 import { drives, heardAt, nameOf, soundingIn } from "./driven";
 import { lineAt, type Points } from "./lanePoints";
