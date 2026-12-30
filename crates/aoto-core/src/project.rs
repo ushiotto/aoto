@@ -197,11 +197,11 @@ pub enum AnalogWave {
     /// 三角波。`an_width` で、頂点が前後へ寄る
     Triangle,
     /// サイン波
-    Sine,
+    SineWave,
 }
 
 impl AnalogWave {
-    pub const ALL: [Self; 4] = [Self::Sawtooth, Self::Pulse, Self::Triangle, Self::Sine];
+    pub const ALL: [Self; 4] = [Self::Sawtooth, Self::Pulse, Self::Triangle, Self::SineWave];
 
     /// JSON と CLI での名前。
     #[must_use]
@@ -210,7 +210,7 @@ impl AnalogWave {
             Self::Sawtooth => "sawtooth",
             Self::Pulse => "pulse",
             Self::Triangle => "triangle",
-            Self::Sine => "sine",
+            Self::SineWave => "sine_wave",
         }
     }
 }

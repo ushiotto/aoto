@@ -3,4 +3,4 @@
 /**
  * アナログシンセのオシレーターの波。
  */
-export type AnalogWave = "sawtooth" | "pulse" | "triangle" | "sine";
+export type AnalogWave = "sawtooth" | "pulse" | "triangle" | "sine_wave";

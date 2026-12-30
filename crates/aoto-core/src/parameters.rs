@@ -924,7 +924,7 @@ const ANALOG_WAVES: &[ParamValue] = &[
     ParamValue::AnalogWave(AnalogWave::Sawtooth),
     ParamValue::AnalogWave(AnalogWave::Pulse),
     ParamValue::AnalogWave(AnalogWave::Triangle),
-    ParamValue::AnalogWave(AnalogWave::Sine),
+    ParamValue::AnalogWave(AnalogWave::SineWave),
 ];
 const ANALOG_FILTERS: &[ParamValue] = &[
     ParamValue::AnalogFilter(AnalogFilter::Lp12),

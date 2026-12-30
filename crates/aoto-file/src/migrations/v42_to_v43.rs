@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::new_synth::NewSynth;
+use super::v41_to_v42::NewSynth;
 use super::Step;
 
 pub const STEP: Step = Step {

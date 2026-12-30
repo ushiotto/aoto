@@ -58,7 +58,7 @@ fn a_turned_knob_is_heard_on_the_sounding_note() {
         assert!(far(&heard[4_800..], &told[9_600..]) < 1e-4, "{param}");
     }
     let later: [(ParamId, ParamValue); 6] = [
-        (ParamId::AnWave2, AnalogWave::Sine.into()),
+        (ParamId::AnWave2, AnalogWave::SineWave.into()),
         (ParamId::AnFilter, AnalogFilter::Ladder.into()),
         (ParamId::AnSub, 1.0.into()),
         (ParamId::AnAmount, 24.0.into()),
@@ -83,7 +83,11 @@ fn every_setting_reaches_the_sound() {
     let with = |settings: Settings<'_>| alone(&[&base, settings].concat(), 24_000);
     let mut heard = vec![("the base", with(&[]))];
     let one = |param: ParamId, value: ParamValue| (param.name(), with(&[(param, value)]));
-    for wave in [AnalogWave::Pulse, AnalogWave::Triangle, AnalogWave::Sine] {
+    for wave in [
+        AnalogWave::Pulse,
+        AnalogWave::Triangle,
+        AnalogWave::SineWave,
+    ] {
         heard.push(one(ParamId::AnWave1, wave.into()));
         heard.push(one(ParamId::AnWave2, wave.into()));
     }
@@ -167,7 +171,7 @@ fn nothing_holds_the_level_back_and_the_ladder_sings_by_itself() {
                 (ParamId::AnResonance, resonance.into()),
                 (ParamId::AnDriveDb, 0.0.into()),
                 (ParamId::AnLevel2, 0.0.into()),
-                (ParamId::AnWave1, AnalogWave::Sine.into()),
+                (ParamId::AnWave1, AnalogWave::SineWave.into()),
                 (ParamId::AnCutoffHz, 3_000.0.into()),
             ],
             24_000,

@@ -1157,7 +1157,7 @@ aoto-desktop (Tauri、cpal、coremidi)  aoto-cli (clap)      一番上: CLI は 
 
 | 設定 | すること |
 | --- | --- |
-| `an_wave1`、`an_wave2` | 波 (`sawtooth`、`pulse`、`triangle`、`sine`) |
+| `an_wave1`、`an_wave2` | 波 (`sawtooth`、`pulse`、`triangle`、`sine_wave`) |
 | `an_level2`、`an_semi2`、`an_fine2` | 2 つめの大きさ、高さ (半音)、細かいずれ (セント) |
 | `an_width` | `pulse` の幅、`triangle` の頂点の位置 |
 | `an_sub`、`an_noise` | 1 オクターブ下の矩形波、雑音 |

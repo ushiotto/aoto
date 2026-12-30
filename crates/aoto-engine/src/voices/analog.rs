@@ -241,7 +241,7 @@ const fn waveform(wave: AnalogWave) -> Waveform {
         AnalogWave::Sawtooth => Waveform::Saw,
         AnalogWave::Pulse => Waveform::Square,
         AnalogWave::Triangle => Waveform::Triangle,
-        AnalogWave::Sine => Waveform::Sine,
+        AnalogWave::SineWave => Waveform::Sine,
     }
 }
 
