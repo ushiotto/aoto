@@ -5,6 +5,7 @@ import { NOTES_EXAMPLES } from "../test/notesExamples";
 import { PAD_EXAMPLES } from "../test/padExamples";
 import { SCENE_EXAMPLES } from "../test/sceneExamples";
 import { commandVariants } from "../test/sources";
+import { TRACK_EXAMPLES } from "../test/trackExamples";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
 
@@ -24,8 +25,7 @@ const COMMANDS: Command[] = [
   { type: "track_add", name: "" },
   { type: "track_add", name: "--live" },
   { type: "track_add", name: "it's $HOME `x` \\ * ; #1" },
-  { type: "track_remove", track: 2 },
-  { type: "track_rename", track: 3, name: "-12 dB キック" },
+  ...TRACK_EXAMPLES,
   // デバイスのパラメータ。数と、選択肢のすべて。デバイスは、チェーンの中の番号か ID で指す。
   { type: "device_set_param", track: 1, device: 5, param: "gain_db", value: 3 },
   { type: "device_set_param", track: 2, device: 5, param: "gain_db", value: -6.5 },

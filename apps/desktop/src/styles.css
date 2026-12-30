@@ -2010,6 +2010,40 @@ button[aria-disabled="true"] {
   gap: var(--gap);
 }
 
+/* 並べ替えで掴んでいる列と、入る場所。列の幅を変えないように、枠ではなく、列の間に描く。両端は、すき間が隠れるので、列の内側に。 */
+.column.dragging {
+  opacity: 0.5;
+}
+
+.column.drop-before,
+.column.drop-after {
+  position: relative;
+}
+
+.column.drop-before::before,
+.column.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: var(--gap);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.column.drop-before::before {
+  left: calc(-1 * var(--gap));
+}
+
+.column.drop-before:first-child::before {
+  left: 0;
+}
+
+.column.drop-after::after {
+  right: 0;
+}
+
 .column.scenes {
   flex: none;
   width: auto;
@@ -2054,11 +2088,16 @@ button[aria-disabled="true"] {
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0;
+
+  /* 左に広げたぶんだけ、内側を空ける: 文字の場所は変えずに、フォーカスの枠を文字に重ねない。 */
+  margin-left: -4px;
+  padding: 0 0 0 4px;
   font-weight: inherit;
   text-align: left;
   background: none;
   border: 0;
+  cursor: grab;
+  touch-action: none;
 }
 
 .track-name:active {

@@ -4,7 +4,7 @@ import { assetRequest, importing, importingFound, locating, needsFile, VERIFY, t
 import { slotOf } from "../logic/foundImport";
 import { foundWhy, type FoundWhy } from "../logic/foundWhy";
 import type { Delivery } from "../logic/outbox";
-import { objection, stated, type Stated } from "../logic/premise";
+import { objection, stated, type Stated } from "../logic/premiseFiles";
 import { whyNot } from "../logic/refusal";
 import type { Slot, SlotIds } from "../logic/slots";
 import type { Asset, ImportTarget, SoundEntry, View } from "../types";

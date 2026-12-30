@@ -32,6 +32,7 @@ const pressOf = (chord: Chord) =>
 const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   global: { selector: "main.session", gesture: "押す" },
   grid: { selector: "main.session", gesture: "セッションにフォーカスを置いて押す" },
+  track: { selector: ".column:nth-child(2) .track-name", gesture: "トラックの名前にフォーカスを置いて押す" },
   scene: { selector: ".scene-row:nth-child(2) .scene-number", gesture: "シーンの番号にフォーカスを置いて押す" },
   song: { selector: "main.song", gesture: "曲の画面にフォーカスを置いて押す" },
   roll: { selector: ".roll-grid .note", gesture: "ノートにフォーカスを置いて押す" },
@@ -48,7 +49,7 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
 };
 
 /** 欄を開いて、別に調べる場所。 */
-const OWN = ["chain", "lane", "clip", "warp", "slice", "lfo", "browser", "pads", "song"] as const;
+const OWN = ["chain", "lane", "clip", "warp", "slice", "lfo", "browser", "pads", "song", "track"] as const;
 type Own = (typeof OWN)[number];
 
 /**
@@ -56,7 +57,7 @@ type Own = (typeof OWN)[number];
  * デバイスチェーンの欄の中だけのキー (`chain`) と、エンベロープの欄の中だけのキー (`lane`) は、欄を開いて調べる
  * (visual/mapChain.ts、visual/mapLane.ts)。クリップの波形のキー (`clip`) と、ワープのマーカーの帯のキー (`warp`) は visual/mapWarp.ts、切れ目の帯のキー (`slice`) は visual/mapSlice.ts、
  * LFO のつまみのキー (`lfo`) は visual/mapLfo.ts、見つけた音の一覧のキー (`browser`) は visual/mapSounds.ts、
- * 曲の画面のキー (`song`) は visual/mapSong.ts。
+ * 曲の画面のキー (`song`) は visual/mapSong.ts、トラックの見出しのキー (`track`) は visual/mapTracks.ts。
  * ダイアログの中だけのキーと、窓を閉じるキー (終える依頼が通ると、画面はそこで終わる) は、{@link overlaySurveys} が見る。
  */
 export function keyRows(where: Own | "elsewhere"): (Control & Gesture)[] {

@@ -655,6 +655,8 @@ fn command_arguments(command: &Command) -> Vec<String> {
         Command::SendRemove { track, to } => ("send-remove", vec![s(track), s(to)]),
         Command::TrackRemove { track } => ("track-remove", vec![s(track)]),
         Command::TrackRename { track, name } => ("track-rename", vec![s(track), name.clone()]),
+        Command::TrackMove { track, position } => ("track-move", vec![s(track), s(position)]),
+        Command::TrackDuplicate { track } => ("track-duplicate", vec![s(track)]),
         Command::DeviceInsert {
             track,
             position,
@@ -3953,6 +3955,22 @@ fn table() -> Vec<(Request, bool)> {
         ok(Command::SceneRemove { scene: 2.into() }),
         ok(Command::SceneRemove { scene: 2.into() }),
         no(Command::SceneRemove { scene: 9.into() }),
+        // トラックを複製し、写しを先頭へ動かして戻し、写しを消す。並びの外には置けない。
+        ok(Command::TrackDuplicate { track: 1.into() }),
+        ok(Command::TrackMove {
+            track: 2.into(),
+            position: 1,
+        }),
+        ok(Command::TrackMove {
+            track: 1.into(),
+            position: 2,
+        }),
+        no(Command::TrackMove {
+            track: 1.into(),
+            position: 0,
+        }),
+        ok(Command::TrackRemove { track: 2.into() }),
+        no(Command::TrackDuplicate { track: 60.into() }),
         // 曲に置き、上書きで分け、動かし、縮め、分け、消す。
         ok(Command::ArrangeAdd {
             track,

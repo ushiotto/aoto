@@ -11,6 +11,7 @@ import { WAVES } from "./keymapWave";
 export { PLACE_KEYS } from "./keymapPlace";
 export { SCENE_KEYS, SCENES } from "./keymapScenes";
 export { SONG_KEYS, SONGS } from "./keymapSong";
+export { TRACK_KEYS } from "./keymapTracks";
 
 /** キーのある行。 */
 export const PART_KEYS = [

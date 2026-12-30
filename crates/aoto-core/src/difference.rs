@@ -137,7 +137,7 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
             );
         }
         // [`tangled`] が、その前に答える。
-        Change::SceneMoved { .. } => return (None, None),
+        Change::SceneMoved { .. } | Change::TrackMoved { .. } => return (None, None),
         Change::AssetAdded { value, .. } | Change::AssetRemoved { value, .. } => {
             Thing::Asset(value.id)
         }
@@ -273,6 +273,7 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::MasterVolume { .. }
         | Change::TrackAdded { .. }
         | Change::TrackRemoved { .. }
+        | Change::TrackMoved { .. }
         | Change::SceneAdded { .. }
         | Change::SceneRemoved { .. }
         | Change::SceneName { .. }
@@ -298,7 +299,7 @@ enum Owner {
 /// - 触ったあとのクリップを丸ごと入れ替える。
 /// - この段で丸ごと来たクリップかトラックの、中を直す: 来たときの中身を、来た変更が覚えている。中のものには 1 度しか触らなくても、
 ///   直す前のものは、前にも後にもない。
-/// - トラックかシーンを消す。シーンを動かすか、触ったスロットより前に挿す: スロットの番号が、途中で別のものを指すようになる。
+/// - トラックかシーンを消すか、動かす。シーンを、触ったスロットより前に挿す: スロットの番号が、途中で別のものを指すようになる。
 pub(crate) fn tangled(changes: &[Change]) -> bool {
     let mut seen = HashSet::with_capacity(changes.len());
     let mut clips = HashSet::new();
@@ -306,7 +307,10 @@ pub(crate) fn tangled(changes: &[Change]) -> bool {
     changes.iter().any(|change| {
         if matches!(
             change,
-            Change::TrackRemoved { .. } | Change::SceneRemoved { .. } | Change::SceneMoved { .. }
+            Change::TrackRemoved { .. }
+                | Change::TrackMoved { .. }
+                | Change::SceneRemoved { .. }
+                | Change::SceneMoved { .. }
         ) {
             return true;
         }
@@ -708,7 +712,7 @@ fn stays_put(old: &Pad, new: &Pad) -> bool {
 }
 
 /// トラックが、消えずに残っていてほしいほかのトラック: 出力、センド、鍵の先。
-fn relies_on(track: &Track) -> impl Iterator<Item = TrackId> + '_ {
+pub(crate) fn relies_on(track: &Track) -> impl Iterator<Item = TrackId> + '_ {
     let sends = track.sends.iter().map(|own| own.to);
     let keys = track.devices.iter().filter_map(|own| own.settings.key());
     track.output.into_iter().chain(sends).chain(keys)
@@ -1102,6 +1106,7 @@ impl<'a> Walk<'a> {
 
     fn up(&mut self) -> Step {
         self.set_the_project()?;
+        self.order_tracks()?;
         self.bring_tracks()?;
         for rig in self.rigs() {
             self.order_chain(&rig)?;
@@ -1205,6 +1210,20 @@ impl<'a> Walk<'a> {
                     before: own.name.clone(),
                     after: scene.name.clone(),
                 })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 前からあるトラックを、前から順に、後の状態の並びにする。
+    fn order_tracks(&mut self) -> Step {
+        let after = self.after.tracks.iter().map(|own| own.id);
+        let lasting = after.filter(|id| self.state.track_of(*id).is_some());
+        let lasting: Vec<TrackId> = lasting.collect();
+        for (to, id) in (1..).zip(lasting) {
+            let from = self.track_number(id)?;
+            if from != to {
+                self.make(Change::TrackMoved { from, to })?;
             }
         }
         Ok(())

@@ -123,7 +123,7 @@ test("a new drag goes through the one hook that keeps what was let go on the scr
 test("requests about files go through the one sender that takes only checked ones", () => {
   expect(
     direct.filter((path) => !DIRECT.has(path)),
-    "依頼を api の execute で直接送らないでください。文書とファイルの依頼は、src/logic/premise.ts の stated で確かめて sendFile へ、文書の外の依頼は send へ渡します。",
+    "依頼を api の execute で直接送らないでください。文書とファイルの依頼は、src/logic/premiseFiles.ts の stated で確かめて sendFile へ、文書の外の依頼は send へ渡します。",
   ).toEqual([]);
   expect(
     queued.toSorted(),

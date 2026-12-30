@@ -203,6 +203,11 @@ export const sameAsset: Premise<{ asset: Id }> = ({ asset }, { seen, now }) => {
 
 /** 一緒に消える中身。 */
 export const members = (project: Project, { id }: Id) => keyOf(insideOf(project.tracks, id).map(({ track }) => track));
+const trackLine = ({ tracks }: Project): string => tracks.map(({ id }) => id).join();
+/** トラックの並びと、`track` と一緒に動く中身が、見ていたまま。 */
+export function samePlace({ track }: { track: Id }, { seen, now }: Between): boolean {
+  return trackLine(now) === trackLine(seen) && members(now, track) === members(seen, track);
+}
 
 /** 見ていたセンドの量を変えるなら、まだある。無かったところに足すなら、まだ無い。 */
 export const sameSend: Premise<{ track: Id; to: Id }> = (at, between) =>

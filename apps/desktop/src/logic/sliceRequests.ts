@@ -4,7 +4,7 @@ import type { Intent } from "./action";
 import { contentOf, type SoundClip } from "./clips";
 import { clipRegions } from "./clipWave";
 import { believedOf, expecting, type PartHearRequest, type SliceAskRequest } from "./request";
-import { stated, type Stated } from "./premise";
+import { stated, type Stated } from "./premiseFiles";
 import { cutBy, isCurrent, type SliceLines } from "./sliceLines";
 import { slotIds, slotOf } from "./slots";
 

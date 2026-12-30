@@ -764,6 +764,8 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         name.prop_map(|name| Command::TrackAdd { name }),
         (track()).prop_map(|track| Command::TrackRemove { track }),
         (track(), name).prop_map(|(track, name)| Command::TrackRename { track, name }),
+        (track(), 0_usize..12).prop_map(|(track, position)| Command::TrackMove { track, position }),
+        track().prop_map(|track| Command::TrackDuplicate { track }),
         (host(), 0usize..9, any_value::<DeviceKind>()).prop_map(|(track, position, kind)| {
             Command::DeviceInsert {
                 track,
@@ -949,6 +951,22 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 }
             }),
         (track(), clip()).prop_map(|(track, scene)| Command::ClipClearFollow { track, scene }),
+    ]
+}
+
+/// トラックを動かす・複製する・消す・グループに入れる・つなぐ編集。近くの番号に当たる。並びの外の位置も、少し混ざる。
+pub fn track_places() -> impl Strategy<Value = Command> {
+    let near = || prop_oneof![5 => (1usize..9).prop_map(Ref::Position), 1 => track()].boxed();
+    prop_oneof![
+        6 => (near(), 0_usize..12)
+            .prop_map(|(track, position)| Command::TrackMove { track, position }),
+        3 => near().prop_map(|track| Command::TrackDuplicate { track }),
+        1 => near().prop_map(|track| Command::TrackRemove { track }),
+        1 => Just(Command::GroupAdd { name: "group".to_owned() }),
+        1 => Just(Command::ReturnAdd { name: "return".to_owned() }),
+        3 => (near(), prop::option::weighted(0.8, near()))
+            .prop_map(|(track, group)| Command::TrackSetOutput { track, group }),
+        3 => routing(),
     ]
 }
 

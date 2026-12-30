@@ -7,7 +7,7 @@ import type { DialogOperations } from "./closeDialog";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
-import { stated, type Stated } from "./premise";
+import { stated, type Stated } from "./premiseFiles";
 import { discardRequest, recoverRequest } from "./request";
 import { createSteps, readNow, UNREADABLE } from "./steps";
 import { isNewer } from "./viewOrder";

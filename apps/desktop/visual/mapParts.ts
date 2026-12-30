@@ -130,6 +130,7 @@ const PICK = ["Escape", "0", "ArrowDown"];
 /** 押す前に要る準備: 操作の id → 先に、順に押すキー。`reply` は、押したあとに出る問いに答えるキー。`gesture` は、表に出す言葉。 */
 export const FIRST: Readonly<Record<string, { keys: readonly string[]; reply?: readonly string[]; gesture: string }>> =
   {
+    track_remove: { keys: [], reply: ["Shift+Tab", "Enter"], gesture: "トラックの名前にフォーカスを置いて押し、Yes" },
     scene_remove: { keys: [], reply: ["Shift+Tab", "Enter"], gesture: "シーンの番号にフォーカスを置いて押し、Yes" },
     placement_remove: { keys: [...PICK], gesture: "配置を選んで押す" },
     placement_duplicate: { keys: [...PICK, "Meta+d"], gesture: "配置を選んで押す (何かを切るなら、2 度)" },

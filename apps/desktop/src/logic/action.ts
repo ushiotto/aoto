@@ -97,6 +97,7 @@ type FromNow =
   | "device_move"
   | "scene_insert"
   | "scene_move"
+  | "track_move"
   | "device_insert"
   | "clip_set_length"
   | "clip_set_loop_enabled"

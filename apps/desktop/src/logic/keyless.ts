@@ -56,7 +56,6 @@ export const KEYLESS = [
   ),
   pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),
   pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か F2"),
-  pointer("track_remove", "トラックを消す", ["track_remove"], TAB_THEN_ENTER),
   pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
   pointer(
     "device_move",
