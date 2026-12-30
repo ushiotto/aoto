@@ -54,11 +54,14 @@ mod tests {
 
     use super::{check, Refusal};
 
+    /// 先を、ファイルのどこかに置く。
+    type Place = fn(Value) -> Value;
+
     /// どこに置いても見つかり、ほかの値と、つまみの割り当ては、版 39 のもの。
     #[test]
     fn a_version_39_file_that_moves_the_fm_synth_is_refused_wherever_it_is() {
         let target = |param: &str| json!({"type": "device_param", "device": 5, "param": param});
-        let places: [(&str, fn(Value) -> Value); 4] = [
+        let places: [(&str, Place); 4] = [
             (
                 "/project/tracks/0/lines/0/target",
                 |own| json!({"project": {"tracks": [{"lines": [{"target": own}]}]}}),

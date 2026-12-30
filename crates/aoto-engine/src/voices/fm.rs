@@ -327,8 +327,8 @@ mod tests {
     fn a_moved_value_is_heard_without_a_step_and_held() {
         let (from, to) = (patch(1.0, 1.0), patch(1.0, 20.0));
         let hz = 110.0 / RATE;
-        let mut moved = Fm::at(&from, hz, 1.0, 0);
-        play(&mut moved, 1_000);
+        let mut voice = Fm::at(&from, hz, 1.0, 0);
+        play(&mut voice, 1_000);
         let index: Vec<f64> = (1..=240)
             .map(|at| 1.0 + 19.0 * f64::from(at) / 240.0)
             .collect();
@@ -337,8 +337,8 @@ mod tests {
             ratio: &[1.0; 240],
             index: &index,
         };
-        moved.render(None, Some(moves), &mut heard);
-        heard.extend(play(&mut moved, 760));
+        voice.render(None, Some(moves), &mut heard);
+        heard.extend(play(&mut voice, 760));
         let told = play(&mut Fm::at(&to, hz, 1.0, 1_000), 1_000);
         assert!(furthest(&heard[240..], &told[240..]) < 1e-6);
         assert!(furthest(&heard[..240], &told[..240]) > 0.01);
