@@ -183,7 +183,7 @@ fn no_command_says_that_the_history_is_broken() {
                 }
             }
             if let Err(error) = session.transact(&together, None, None) {
-                note(format!("Batch {together:?}"), &error.into());
+                note(format!("Batch {together:?}"), &error);
             }
             Ok(())
         })

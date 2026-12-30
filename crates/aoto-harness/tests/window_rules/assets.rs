@@ -140,7 +140,7 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
             Row {
                 rule: "remove",
                 refused: error.as_ref().map(name_of),
-                row: json!({ "asset": own.id, "user": by }),
+                told: json!({ "asset": own.id, "user": by }),
             }
         })
         .collect();

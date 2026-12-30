@@ -3,7 +3,7 @@
 use aoto_core::{Command, Session, TrackId};
 use serde_json::{json, Value};
 
-use super::{after, lines, name_of, run, Row};
+use super::{after, lined, lines, name_of, run, Row};
 
 /// トラックを `groups.len()` 本。グループでなければ `None`。`inside` は `(中身, グループ)`。番号は 1 始まり。
 fn stage(groups: &[bool], inside: &[(usize, usize)]) -> Session {
@@ -72,7 +72,7 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
                 moves.push(Row {
                     rule: "move",
                     refused: found.err().as_ref().map(name_of),
-                    row,
+                    told: row,
                 });
             }
             let command = Command::TrackDuplicate {
@@ -92,7 +92,7 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
             copies.push(json!({ "tracks": flow(&doubled), "track": track, "copy": copy }));
         }
     }
-    let copies: String = copies.iter().map(|own| format!("  {own},\n")).collect();
+    let copies: String = lined(copies.iter());
     let text = format!(
         "import type {{ TrackId }} from \"../../types\";\n\n\
          /** 並びと、出力の入るグループ。 */\n\

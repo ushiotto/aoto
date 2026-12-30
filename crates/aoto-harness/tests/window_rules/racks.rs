@@ -129,18 +129,15 @@ fn stage() -> Session {
     let mut stage = Stage::new();
     // まとめられるもの・られないもの: ノートのデバイス、音源、エフェクト、鍵のあるコンプレッサーと、ないもの。
     let own = stage.track("Loose");
-    let key = stage.track("Key");
+    stage.track("Key");
     stage.insert(own, 1, DeviceKind::Chord);
     stage.insert(own, 3, DeviceKind::Eq);
     stage.insert(own, 4, DeviceKind::Compressor);
     stage.insert(own, 5, DeviceKind::Compressor);
-    let Host::Track(source) = key else {
-        unreachable!("a track")
-    };
     stage.run(Command::DeviceSetKey {
         track: own,
         device: 4.into(),
-        source: Some(source),
+        source: Some(2.into()),
     });
     // ラックが 3 つと、もう 1 つ足せるデバイス / ラックが 4 つと、もう足せないデバイス。
     for racks in [3, 4] {
@@ -286,7 +283,11 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
             );
             row["rule"] = json!(rule);
             row["refused"] = json!(refused);
-            Row { rule, refused, row }
+            Row {
+                rule,
+                refused,
+                told: row,
+            }
         })
         .collect();
     let asked: BTreeSet<String> = ASKED.iter().map(|name| (*name).to_owned()).collect();

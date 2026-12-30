@@ -39,7 +39,7 @@ struct Row {
     /// 断られたなら、その理由の名前 ([`name_of`])。
     refused: Option<String>,
     /// 画面のテストが読む 1 行。
-    row: Value,
+    told: Value,
 }
 
 fn run(session: &mut Session, command: Command) {
@@ -90,8 +90,14 @@ fn shown(session: &Session) -> Value {
     json!(ProjectSummary::of(session.project(), None, &changes))
 }
 
+/// 表の行。
+fn lined<'a>(rows: impl Iterator<Item = &'a Value>) -> String {
+    rows.flat_map(|own| ["  ".to_owned(), own.to_string(), ",\n".to_owned()])
+        .collect()
+}
+
 fn lines(rows: &[Row]) -> String {
-    rows.iter().map(|own| format!("  {},\n", own.row)).collect()
+    lined(rows.iter().map(|own| &own.told))
 }
 
 /// どの決まりにも、通るものと断られるものが、両方ある。片方しかない表は、もう片方がずれても落ちない。

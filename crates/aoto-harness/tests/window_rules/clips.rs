@@ -94,7 +94,11 @@ fn rows(session: &Session) -> Vec<Row> {
                             "way": rule, "clip": clip.id, "to": { "track": to.id, "scene": at.id },
                             "refused": refused,
                         });
-                        Row { rule, refused, row }
+                        Row {
+                            rule,
+                            refused,
+                            told: row,
+                        }
                     }));
                 }
             }
