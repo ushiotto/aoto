@@ -3,9 +3,9 @@ import { moves, positionAt, still, type Anchor, type Moment } from "../logic/pla
 import type { Playhead, View } from "../types";
 
 /** 描いた位置と、そのもとになった「受け取った位置」。 */
-interface Drawn {
+interface Drawn<Text extends string> {
   playhead: Playhead;
-  text: string;
+  text: Text;
 }
 
 /**
@@ -15,10 +15,10 @@ interface Drawn {
  *
  * `show` は、位置を画面に出す形にする (出る文字が変わったときだけ、描き直される)。
  */
-export function usePlayhead(view: View, show: (moment: Moment) => string): string {
+export function usePlayhead<Text extends string>(view: View, show: (moment: Moment) => Text): Text {
   const { playhead, project } = view;
   const moving = view.runtime.transport.playing && moves(playhead);
-  const [drawn, setDrawn] = useState<Drawn | null>(null);
+  const [drawn, setDrawn] = useState<Drawn<Text> | null>(null);
   const format = useEffectEvent(show);
   const tempo = project.tempo;
   const loop = project.transport.loop;

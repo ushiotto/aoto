@@ -1,5 +1,6 @@
 import { usePerformedTrack, type PerformedFeed } from "../hooks/usePerformed";
 import { usePlayhead } from "../hooks/usePlayhead";
+import { drawnUntil } from "../logic/performProgress";
 import { grownFrom, grownWidth, performedBlocks, performedName } from "../logic/performed";
 import type { Sight } from "../logic/window";
 import type { ClipId, PerformedNow, Track, View } from "../types";
@@ -44,7 +45,8 @@ function Growing({
   seen,
   width,
 }: Pick<Props, "view" | "seen" | "width"> & { now: PerformedNow; name: string }) {
-  const wide = usePlayhead(view, ({ beats }) => grownWidth(seen, width, start, beats));
+  const punch = view.song_recording?.punch;
+  const wide = usePlayhead(view, ({ beats }) => grownWidth(seen, width, start, drawnUntil(punch, beats)));
   if (wide === "") return null;
   return (
     <span

@@ -8,20 +8,21 @@
 //! - つまみの動きは、曲の時間の線にして、同じ 1 段に入れる ([`crate::knobs`])。
 //! - 途中でアプリが落ちても、およそ [`crate::DRAFT_EVERY`] 前までの演奏は取り戻せる: いま終えたら並ぶものを、復旧用の記録に、
 //!   ときどき書く ([`App::draft`])。
+//! - パンチを入れていれば、並べるのは範囲の中だけ。範囲は、頼まれたときのもの。曲がもう範囲に戻らなくなったら、そこで終えて並べる。
 //! - 曲の上限には、録りながら気をつける: 入りきらなくなる印の手前で終える。
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use aoto_core::{
-    Beats, ClipId, Command, CommandClass, CommandError, Laying, Performed, Position, Revision,
-    SampleFrame, Session, TakeEnd,
+    Beats, ClipId, Command, CommandClass, CommandError, Laying, Performed, Position, PunchWindow,
+    Revision, SampleFrame, Session, TakeEnd,
 };
 use aoto_engine::marks::{Marked, PlayedMark};
 use aoto_file::recovery::Ready;
 use aoto_ipc::{
-    song_beats, DocumentId, Expected, PerformanceChange, PerformedTrack, Request, SongRecorded,
-    SongRecording, View,
+    song_beats, DocumentId, Expected, PerformanceChange, PerformedTrack, PunchedRange, Request,
+    SongRecorded, SongRecording, View,
 };
 
 use crate::knobs::{Knobs, Lines, Now, Turn};
@@ -66,6 +67,10 @@ impl Performing {
             began: song_beats(own.began()),
             clips: own.clips(),
             knobs: self.knobs.count(),
+            punch: own.window().map(|own| PunchedRange {
+                start: own.start().to_f64(),
+                end: own.end().to_f64(),
+            }),
         })
     }
 
@@ -254,8 +259,17 @@ impl App {
         if self.performing.is_live() {
             return Err(Error::AlreadyRecordingTheSong);
         }
+        let transport = self.document.session().project().transport;
+        let window = PunchWindow::of(&transport).map(PunchWindow::range);
+        let own = Performance::within(window);
+        let heard = self.sound.playhead(&self.document);
+        // 止まっている曲は、動き出す前に、まだ位置を動かせる。
+        let looped = transport.loop_range.active();
+        if heard.is_some_and(|heard| heard.rolling && own.is_past(heard.position, looped)) {
+            return Err(Error::PunchIsOver);
+        }
         self.sound.start_performance(&self.document)?;
-        self.performing.live = Some((self.document.id(), Performance::default()));
+        self.performing.live = Some((self.document.id(), own));
         self.performing.knobs = Knobs::default();
         self.performing.told = false;
         self.performing.shown = Vec::new();
@@ -397,6 +411,7 @@ impl App {
         let marks = self.sound.performed();
         let end = self.hear_performance(&marks);
         self.follow_knobs();
+        let end = end.or_else(|| self.punch_out());
         let expected = Expected::NOTHING;
         let told = if let Some(end) = end {
             self.settle_performance(end);
@@ -412,6 +427,26 @@ impl App {
         };
         self.sequence = self.sequence.saturating_add(1);
         Some((self.view(), told))
+    }
+
+    /// パンチの範囲が終わって、曲がもう戻ってこないなら、範囲の終わりで終える。返すのは、終えた理由。
+    fn punch_out(&mut self) -> Option<TakeEnd> {
+        let transport = self.document.session().project().transport;
+        let Performing { live, knobs, .. } = &mut self.performing;
+        let (_, own) = live.as_mut()?;
+        let position = knobs.position(own)?;
+        if !own.is_past(position, transport.loop_range.active()) {
+            return None;
+        }
+        // 範囲を過ぎてから始めていたら、始めたところで。
+        let end = own.window()?.end();
+        let end = own.began().filter(|began| end < *began).unwrap_or(end);
+        own.hear(&PlayedMark {
+            frame: SampleFrame::ZERO,
+            beat: end,
+            what: Marked::Ended(TakeEnd::PunchedOut),
+        });
+        Some(TakeEnd::PunchedOut)
     }
 
     /// 録っている演奏の、前に送ってから替わったところ。なければ `None`。`whole` なら (画面が開き直した、知らせを取りこぼした)、すべて。
