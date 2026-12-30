@@ -306,6 +306,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         sliced: None,
         midi_listing: None,
         midi_placed: None,
+        midi_written: None,
         assets: Vec::new(),
         asset_folder: None,
         samples: Vec::new(),

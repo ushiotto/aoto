@@ -86,7 +86,10 @@ pub use meters::{Meter, Meters, Reduction, TrackMeter};
 pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
-pub use midi_file::{MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack};
+pub use midi_file::{
+    MidiExportOrder, MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack, MidiWhat,
+    MidiWritten,
+};
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
@@ -308,6 +311,11 @@ pub enum Request {
         #[serde(flatten)]
         expected: Expected,
     },
+    /// クリップの 1 周か曲のノートを、MIDI ファイルに書く。書くのは、頼まれたときのもの: 書いているあいだに編集しても、変わらない。
+    /// 文書は変わらない。書かなかったものの数は、結果 ([`View::midi_written`]) にある。
+    ///
+    /// 隣に書いてから置き換えるので、やめても、失敗しても、前のファイルはそのまま残る。
+    MidiExport { order: MidiExportOrder },
     /// なくなった・書き換えられたアセットを、`path` のファイルから戻す。中身が同じファイルだけを受け付ける (参照は変わらない)。
     /// `replace` を真にすると、違う中身でも、それに替える (`asset_replace`。ID は変わらず、Undo できる)。
     AssetLocate {
@@ -894,6 +902,7 @@ impl Request {
             | Self::MidiStatus => RequestClass::Read,
             Self::AssetVerify
             | Self::MidiRead { .. }
+            | Self::MidiExport { .. }
             | Self::AssetUnused
             | Self::TakeList
             | Self::PresetList
@@ -1181,6 +1190,9 @@ pub struct AssetAnswer {
     /// MIDI ファイルから置いたクリップ ([`View::midi_placed`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi_placed: Option<Box<MidiPlaced>>,
+    /// 書いた MIDI ファイル ([`View::midi_written`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_written: Option<Box<MidiWritten>>,
 }
 
 impl Answer {
@@ -1239,6 +1251,7 @@ impl From<&View> for AssetAnswer {
             sliced: view.sliced.clone(),
             midi_listing: view.midi_listing.clone(),
             midi_placed: view.midi_placed.clone(),
+            midi_written: view.midi_written.clone(),
         }
     }
 }
@@ -1784,7 +1797,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 104;
+pub const PROTOCOL_VERSION: u32 = 105;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -2233,6 +2246,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub midi_placed: Option<Box<MidiPlaced>>,
+    /// 終わった `midi_export` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub midi_written: Option<Box<MidiWritten>>,
 }
 
 /// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと

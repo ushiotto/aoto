@@ -716,6 +716,52 @@
   },
   {
     "request": {
+      "op": "midi_export",
+      "order": {
+        "out": "/tmp/song.mid",
+        "what": {
+          "type": "song"
+        }
+      }
+    },
+    "line": "aoto --live midi-export --song /tmp/song.mid"
+  },
+  {
+    "request": {
+      "op": "midi_export",
+      "order": {
+        "out": "/tmp/bass.mid",
+        "what": {
+          "type": "clip",
+          "track": {
+            "id": 7
+          },
+          "scene": {
+            "id": 3
+          }
+        }
+      }
+    },
+    "line": "aoto --live midi-export /tmp/bass.mid id:7 id:3"
+  },
+  {
+    "request": {
+      "op": "midi_export",
+      "order": {
+        "out": "/tmp/bass.mid",
+        "what": {
+          "type": "clip",
+          "track": 1,
+          "scene": {
+            "clip": 17
+          }
+        }
+      }
+    },
+    "line": "aoto --live midi-export /tmp/bass.mid 1 clip:17"
+  },
+  {
+    "request": {
       "op": "bounce",
       "order": {
         "track": {

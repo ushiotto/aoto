@@ -145,6 +145,7 @@ export function requestToCli(request: Request): string {
       return importLine(request);
     case "midi_read":
     case "midi_import":
+    case "midi_export":
       return midiFileLine(request);
     case "asset_locate":
       return liveLine(

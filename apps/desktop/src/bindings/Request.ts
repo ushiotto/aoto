@@ -20,6 +20,7 @@ import type { InputChange } from "./InputChange";
 import type { JobId } from "./JobId";
 import type { MacroRef } from "./MacroRef";
 import type { MapTarget } from "./MapTarget";
+import type { MidiExportOrder } from "./MidiExportOrder";
 import type { MidiInputs } from "./MidiInputs";
 import type { MidiOrder } from "./MidiOrder";
 import type { OutlinePart } from "./OutlinePart";
@@ -135,7 +136,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "asset_locate", asset: Ref<AssetId>, path: string, replace?: boolean, 
+expected_revision?: Revision, } | { "op": "midi_export", order: MidiExportOrder, } | { "op": "asset_locate", asset: Ref<AssetId>, path: string, replace?: boolean, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

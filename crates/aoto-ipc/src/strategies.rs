@@ -16,8 +16,8 @@ use proptest::prelude::*;
 use crate::{
     AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair, DeviceChoice, DocumentId,
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
-    ImportTarget, InputChange, JobId, MidiInputs, MidiOrder, OutlinePart, PreviewChange,
-    RateChoice, Request, SliceBy, SliceOrder, SlotRef, SoundQuery,
+    ImportTarget, InputChange, JobId, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat,
+    OutlinePart, PreviewChange, RateChoice, Request, SliceBy, SliceOrder, SlotRef, SoundQuery,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -58,6 +58,7 @@ pub fn aim(request: &Request, current: DocumentId) -> Request {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }
@@ -766,7 +767,7 @@ fn bounce() -> impl Strategy<Value = Request> {
     )
 }
 
-/// MIDI ファイルの依頼。そのファイルはないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/midi_files.rs`)。
+/// MIDI ファイルの依頼。そのファイルもフォルダもないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/midi_files.rs`)。
 fn midi_file() -> impl Strategy<Value = Request> {
     let path = Just(PathBuf::from("/nowhere/at-all.mid"));
     let channel = proptest::option::of(0_u8..18);
@@ -778,8 +779,17 @@ fn midi_file() -> impl Strategy<Value = Request> {
         track: track.into(),
         scene: scene.into(),
     });
+    let what = prop_oneof![
+        Just(MidiWhat::Song),
+        (0_usize..4, 0_usize..3).prop_map(|(track, scene)| MidiWhat::Clip {
+            track: track.into(),
+            scene: scene.into(),
+        }),
+    ];
+    let export = (path.clone(), what).prop_map(|(out, what)| MidiExportOrder { out, what });
     prop_oneof![
         path.prop_map(|path| Request::MidiRead { path }),
+        export.prop_map(|order| Request::MidiExport { order }),
         (order, expected()).prop_map(|(order, expected)| Request::MidiImport { order, expected }),
     ]
 }

@@ -27,6 +27,7 @@ export type JobRequest = Extract<
       | "asset_verify"
       | "asset_unused"
       | "midi_read"
+      | "midi_export"
       | "take_status"
       | "take_list"
       | "preset_list"
@@ -64,6 +65,7 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "asset_verify",
   "asset_unused",
   "midi_read",
+  "midi_export",
   "take_status",
   "take_list",
   "preset_list",

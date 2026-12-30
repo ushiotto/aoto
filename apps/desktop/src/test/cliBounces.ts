@@ -11,6 +11,9 @@ export const BOUNCES: Request[] = [
   { op: "midi_read", path: "/tmp/tune.mid" },
   { op: "midi_import", order: { path: "/tmp/tune.mid", from: 1, ...PLACE }, ...SEEN },
   { op: "midi_import", order: { path: "/tmp/tune.mid", from: 2, channel: 10, track: 1, scene: 2 } },
+  { op: "midi_export", order: { out: "/tmp/song.mid", what: { type: "song" } } },
+  { op: "midi_export", order: { out: "/tmp/bass.mid", what: { type: "clip", ...PLACE } } },
+  { op: "midi_export", order: { out: "/tmp/bass.mid", what: { type: "clip", track: 1, scene: { clip: 17 } } } },
   { op: "bounce", order: { track: { id: 7 }, what: { type: "song" }, replace: false }, ...SEEN },
   {
     op: "bounce",

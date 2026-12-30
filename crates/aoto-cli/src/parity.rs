@@ -76,6 +76,15 @@ fn slice_words(order: &SliceOrder) -> Vec<String> {
     line
 }
 
+fn midi_export_words(order: &MidiExportOrder) -> Vec<String> {
+    let mut line = words(&["midi-export", &order.out.to_string_lossy()]);
+    match &order.what {
+        MidiWhat::Clip { track, scene } => line.extend([track.to_string(), scene.to_string()]),
+        MidiWhat::Song => line.push("--song".to_owned()),
+    }
+    line
+}
+
 fn midi_words(order: &MidiOrder) -> Vec<String> {
     let mut line = vec![
         "midi-import".to_owned(),
@@ -321,6 +330,7 @@ fn arguments(request: &Request) -> Vec<String> {
         Request::Bounce { order, expected } => with(expected, &None, bounce_words(order)),
         Request::ClipSlice { order, expected } => with(expected, &None, slice_words(order)),
         Request::MidiRead { path } => words(&["midi-read", &path.to_string_lossy()]),
+        Request::MidiExport { order } => midi_export_words(order),
         Request::MidiImport { order, expected } => with(expected, &None, midi_words(order)),
         Request::AssetImport {
             path,
@@ -1589,6 +1599,8 @@ const NAMES: [&str; 4] = ["a.aoto", "b.aoto", "garbage.aoto", "no-such-folder/c.
 const KICK: &str = "kick.wav";
 const HAT: &str = "hat.wav";
 const TUNE: &str = "tune.mid";
+/// 書き出した MIDI ファイル。
+const TUNE_OUT: &str = "written.mid";
 
 /// トラックが 1 つで、チャンネル 1 に、四分音符 1 つ (96 tick) の MIDI ファイル。
 const TUNE_BYTES: &[u8] =
@@ -1781,6 +1793,12 @@ impl Side {
             },
             Request::MidiRead { path } => Request::MidiRead {
                 path: self.dir.join(path),
+            },
+            Request::MidiExport { order } => Request::MidiExport {
+                order: MidiExportOrder {
+                    out: self.dir.join(&order.out),
+                    ..order.clone()
+                },
             },
             Request::MidiImport { order, expected } => Request::MidiImport {
                 order: MidiOrder {
@@ -2440,6 +2458,7 @@ impl Rig {
             Request::Show
             | Request::AssetImport { .. }
             | Request::MidiRead { .. }
+            | Request::MidiExport { .. }
             | Request::MidiImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
@@ -2535,6 +2554,7 @@ fn variant(request: &Request) -> String {
         Request::Bounce { .. } => "bounce".to_owned(),
         Request::ClipSlice { .. } => "clip-slice".to_owned(),
         Request::MidiRead { .. } => "midi-read".to_owned(),
+        Request::MidiExport { .. } => "midi-export".to_owned(),
         Request::MidiImport { .. } => "midi-import".to_owned(),
         Request::AssetLocate { replace: false, .. } => "asset-locate".to_owned(),
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace".to_owned(),
@@ -3453,6 +3473,20 @@ fn table() -> Vec<(Request, bool)> {
         (midi_import(2, None), false),
         (midi_import(1, Some(1)), true),
         (midi_import(1, None), false),
+        (
+            midi_export(MidiWhat::Clip {
+                track: 4.into(),
+                scene: aoto_core::ClipRef::from(1),
+            }),
+            true,
+        ),
+        (
+            midi_export(MidiWhat::Clip {
+                track: 4.into(),
+                scene: aoto_core::ClipRef::from(2),
+            }),
+            false,
+        ),
         ok(Command::Undo),
         (midi_import(1, None), true),
         ok(Command::Undo),
@@ -4769,6 +4803,15 @@ fn take_discard(take: &str) -> Request {
     }
 }
 
+fn midi_export(what: MidiWhat) -> Request {
+    Request::MidiExport {
+        order: MidiExportOrder {
+            out: PathBuf::from(TUNE_OUT),
+            what,
+        },
+    }
+}
+
 /// [`TUNE`] を、足したトラック (4) のシーン 1 に置く。
 fn midi_import(from: usize, channel: Option<u8>) -> Request {
     Request::MidiImport {
@@ -4951,6 +4994,7 @@ fn expecting(mut request: Request, expected: Expected) -> Request {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::PresetList
         | Request::SoundFolders
         | Request::SoundSearch { .. }

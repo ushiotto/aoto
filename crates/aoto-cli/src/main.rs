@@ -18,9 +18,9 @@ use aoto_ipc::{
     Answer, AssetAnswer, AudioChange, BounceOrder, BounceWhat, BufferChoice, ChannelPair,
     DeviceChoice, DocumentId, Expected, ExportClip, ExportFormat, ExportOrder, ExportTail,
     ExportWhat, Failure, FileIdentity, HandGrip, ImportTarget, InputChange, InputChannels, Job,
-    JobId, JobState, MidiInputs, MidiOrder, OutlinePart, PresetSeen, PreviewChange, RateChoice,
-    RecordState, Request, Response, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery,
-    SoundSeen, TakeFate,
+    JobId, JobState, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat, OutlinePart, PresetSeen,
+    PreviewChange, RateChoice, RecordState, Request, Response, Shown, SliceBy, SliceOrder, SlotRef,
+    SoundCursor, SoundQuery, SoundSeen, TakeFate,
 };
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
@@ -861,6 +861,24 @@ enum Action {
         #[arg(long, value_name = "CHANNEL")]
         channel: Option<u8>,
     },
+    /// クリップか曲のノートを、MIDI ファイル (.mid) に書く (プロジェクトは変えない)
+    ///
+    /// クリップは 1 周ぶんを、トラック 1 つのファイルに。--song は、テンポのトラックと、ノートのあるトラックを 1 本ずつ、
+    /// 置いた配置のとおりに。四分音符は 960 tick。ミュートとソロは見ない。
+    /// 書くのはノートと、テンポ・拍子・トラックの名前だけ。オーディオのクリップとエンベロープ (ピッチを動かすものも) は入らない。
+    /// 結果は JSON の "`midi_written`": 書いたトラックとノートの数、書かなかったものの数
+    MidiExport {
+        /// 出力先の .mid (あれば、置き換える)
+        out: PathBuf,
+        /// 書くクリップのトラック (番号か id:<n>)
+        #[arg(required_unless_present = "song", requires = "scene")]
+        track: Option<TrackRef>,
+        /// 書くクリップのシーン (番号か id:<n>)。曲に置いたクリップなら clip:<n>
+        scene: Option<ClipRef>,
+        /// 曲の全部を書く
+        #[arg(long, conflicts_with_all = ["track", "scene"])]
+        song: bool,
+    },
     #[command(flatten)]
     File(FileAction),
     /// 編集コマンドをまとめて実行する。すべて通ったときだけ反映され、Undo 1 回でまとめて戻る
@@ -1543,7 +1561,10 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
         revision: cli.expected_revision,
     };
     let reads = match &cli.action {
-        Action::Show | Action::Render { .. } | Action::MidiRead { .. } => true,
+        Action::Show
+        | Action::Render { .. }
+        | Action::MidiRead { .. }
+        | Action::MidiExport { .. } => true,
         Action::File(action) => action.reads(),
         Action::Audio(action) => action.reads(),
         _ => false,
@@ -1604,6 +1625,20 @@ fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
             expected,
         },
         Action::MidiRead { path } => Request::MidiRead { path: path.clone() },
+        Action::MidiExport {
+            out, track, scene, ..
+        } => Request::MidiExport {
+            order: MidiExportOrder {
+                out: out.clone(),
+                what: match (track, scene) {
+                    (Some(track), Some(scene)) => MidiWhat::Clip {
+                        track: *track,
+                        scene: *scene,
+                    },
+                    _ => MidiWhat::Song,
+                },
+            },
+        },
         Action::MidiImport {
             path,
             track,
@@ -1829,6 +1864,12 @@ fn absolute_paths(request: Request) -> Result<Request, CliError> {
         },
         Request::MidiRead { path } => Request::MidiRead {
             path: absolute(&path)?,
+        },
+        Request::MidiExport { order } => Request::MidiExport {
+            order: MidiExportOrder {
+                out: absolute(&order.out)?,
+                ..order
+            },
         },
         Request::MidiImport { order, expected } => Request::MidiImport {
             order: MidiOrder {
@@ -2335,6 +2376,7 @@ mod tests {
         for (line, reads) in [
             ("midi-read a.mid", true),
             ("render a.wav --song", true),
+            ("midi-export a.mid --song", true),
             ("show", true),
             ("midi-import a.mid 1 1 --from 1", false),
         ] {

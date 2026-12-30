@@ -1,8 +1,9 @@
-//! MIDI ファイル (`.mid`) を読む依頼 ([`crate::Request::MidiRead`]・[`crate::Request::MidiImport`]) の答え。
+//! MIDI ファイル (`.mid`) を読む依頼 ([`crate::Request::MidiRead`]・[`crate::Request::MidiImport`]) と、
+//! 書く依頼 ([`crate::Request::MidiExport`]) の、頼み方と答え。
 
 use std::path::PathBuf;
 
-use aoto_core::{SceneId, SceneRef, TrackId, TrackRef};
+use aoto_core::{ClipRef, SceneId, SceneRef, TrackId, TrackRef};
 use serde::{Deserialize, Serialize};
 
 /// [`crate::Request::MidiImport`] の頼み方。
@@ -90,4 +91,41 @@ pub struct MidiPlaced {
     pub scene: SceneId,
     pub fit: MidiFit,
     pub extras: Vec<MidiExtra>,
+}
+
+/// [`crate::Request::MidiExport`] の頼み方。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct MidiExportOrder {
+    /// 書き出す先。あれば、置き換える。
+    pub out: PathBuf,
+    pub what: MidiWhat,
+}
+
+/// 何を書くか。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MidiWhat {
+    /// クリップの 1 周。
+    Clip { track: TrackRef, scene: ClipRef },
+    /// 曲。ノートのあるトラックを 1 本ずつ。
+    Song,
+}
+
+/// `midi_export` で書いたものの数。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct MidiWritten {
+    /// ノートのあるトラック。
+    pub tracks: usize,
+    pub notes: usize,
+    /// 同じ高さの、もっと長いノートの中で終わるノート (`notes` にも入る)。どちらの終わりなのかを、ファイルには書けないので、
+    /// 読む側では、長さが入れ替わる。
+    pub nested: usize,
+    /// 書かなかった、オーディオのクリップ。
+    pub sounds: usize,
+    /// 書かなかった、エンベロープと、曲の時間の線。
+    pub envelopes: usize,
 }

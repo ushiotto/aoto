@@ -7,10 +7,17 @@
 //! 書くのは、置いてあるノートだけ。ノートのデバイス・エンベロープ・ミュートは見ない。
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use aoto_core::{Beats, Clip, Placement, Project, Track, TrackRole, TICKS_PER_BEAT};
+use aoto_file::ExportError;
+use aoto_ipc::MidiWritten;
 use aoto_midifile as smf;
 use aoto_midifile::{Event, Format, Kind, MidiFile};
+
+mod writing;
+
+pub(crate) use writing::MidiWriting;
 
 /// 四分音符の tick の数。
 const PPQ: u16 = 960;
@@ -18,9 +25,11 @@ const PPQ: u16 = 960;
 const STEP: u64 = TICKS_PER_BEAT / PPQ as u64;
 /// 書くノートの数の上限。短いクリップを長く回すと、いくらでも増える。
 const MOST_NOTES: usize = 1_000_000;
+/// 出来事と出来事の間の上限 (ファイルの tick)。4 バイトで書ける、いちばん大きい数。
+const LONGEST_REST: u64 = (1 << 28) - 1;
 
-/// 書けない理由。どれも、何も書いていない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// 書けない理由。書き出し先は、変わっていない ([`ExportError::NotDurable`] のほかは)。
+#[derive(Debug, thiserror::Error)]
 pub enum MidiExportError {
     #[error("there is no note to write")]
     Nothing,
@@ -28,6 +37,28 @@ pub enum MidiExportError {
     NoNotes,
     #[error("that is more than {MOST_NOTES} notes. Export the clips one by one")]
     TooMany,
+    #[error(
+        "a MIDI file cannot hold a rest of more than {} beats. Move the placements closer together, \
+         or export the clips one by one",
+        LONGEST_REST / u64::from(PPQ)
+    )]
+    LongRest,
+    #[error("the notes cannot be written as MIDI: {0}")]
+    Unwritable(#[source] smf::Error),
+    #[error("{}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error(transparent)]
+    File(#[from] ExportError),
+}
+
+impl MidiExportError {
+    /// 書いたものは、もう置いてあるか。
+    pub(crate) const fn is_written(&self) -> bool {
+        matches!(self, Self::File(ExportError::NotDurable { .. }))
+    }
 }
 
 /// 鳴る 1 音 (時計の tick)。`on < off`。
@@ -45,18 +76,6 @@ struct Stretch<'a> {
     origin: i128,
     from: u64,
     until: u64,
-}
-
-/// 書いたものの数。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Told {
-    pub(crate) tracks: usize,
-    pub(crate) notes: usize,
-    /// 同じ高さの、もっと長いノートの中で始まって終わるノート。ファイルは、どの終わりがどのノートのものかを書けない。
-    pub(crate) nested: usize,
-    /// 書かなかった、音声のクリップとエンベロープ。
-    pub(crate) sounds: usize,
-    pub(crate) envelopes: usize,
 }
 
 fn origin(own: &Placement) -> i128 {
@@ -148,7 +167,11 @@ const fn tick(ticks: u64) -> u64 {
 }
 
 /// 1 トラックぶんの出来事と、書けない重なりの数。`end` は、トラックの終わり (時計の tick)。
-fn track_of(name: &str, notes: &[Sounded], end: u64) -> (smf::Track, usize) {
+fn track_of(
+    name: &str,
+    notes: &[Sounded],
+    end: u64,
+) -> Result<(smf::Track, usize), MidiExportError> {
     let mut placed: Vec<_> = notes
         .iter()
         .map(|own| (tick(own.on), tick(own.off).max(tick(own.on) + 1), own))
@@ -186,6 +209,11 @@ fn track_of(name: &str, notes: &[Sounded], end: u64) -> (smf::Track, usize) {
         ));
     }
     events.sort_by_key(|(at, order, _)| (*at, *order));
+    let at = events.iter().map(|(at, ..)| *at);
+    let next = at.clone().skip(1).chain([last]);
+    if at.zip(next).any(|(at, next)| next - at > LONGEST_REST) {
+        return Err(MidiExportError::LongRest);
+    }
     let events = events
         .into_iter()
         .map(|(tick, _, kind)| Event { tick, kind });
@@ -193,7 +221,7 @@ fn track_of(name: &str, notes: &[Sounded], end: u64) -> (smf::Track, usize) {
         events: events.collect(),
         end_tick: last,
     };
-    (track, nested)
+    Ok((track, nested))
 }
 
 /// テンポと拍子。
@@ -220,7 +248,7 @@ fn conductor(project: &Project) -> Vec<Event> {
 pub(crate) fn clip_file(
     project: &Project,
     clip: &Clip,
-) -> Result<(MidiFile, Told), MidiExportError> {
+) -> Result<(MidiFile, MidiWritten), MidiExportError> {
     if clip.audio().is_some() {
         return Err(MidiExportError::NoNotes);
     }
@@ -236,9 +264,9 @@ pub(crate) fn clip_file(
     if notes.is_empty() {
         return Err(MidiExportError::Nothing);
     }
-    let (mut track, nested) = track_of(&clip.name, &notes, period);
+    let (mut track, nested) = track_of(&clip.name, &notes, period)?;
     track.events.splice(0..0, conductor(project));
-    let told = Told {
+    let told = MidiWritten {
         tracks: 1,
         notes: notes.len(),
         nested,
@@ -254,8 +282,8 @@ pub(crate) fn clip_file(
 }
 
 /// 曲を、テンポのトラックと、ノートのあるトラック 1 本ずつのファイルに。
-pub(crate) fn song_file(project: &Project) -> Result<(MidiFile, Told), MidiExportError> {
-    let mut told = Told::default();
+pub(crate) fn song_file(project: &Project) -> Result<(MidiFile, MidiWritten), MidiExportError> {
+    let mut told = MidiWritten::default();
     let mut tracks = vec![smf::Track {
         events: conductor(project),
         end_tick: 0,
@@ -273,7 +301,7 @@ pub(crate) fn song_file(project: &Project) -> Result<(MidiFile, Told), MidiExpor
             continue;
         }
         let end = own.song.last().map_or(0, |own| own.end.ticks());
-        let (track, nested) = track_of(&own.name, &notes, end);
+        let (track, nested) = track_of(&own.name, &notes, end)?;
         tracks.push(track);
         told.tracks += 1;
         told.notes += notes.len();
@@ -281,6 +309,7 @@ pub(crate) fn song_file(project: &Project) -> Result<(MidiFile, Told), MidiExpor
         let lines = own.song.iter().map(|own| own.clip.envelopes.len());
         told.envelopes += lines.sum::<usize>();
     }
+    told.envelopes += project.song_lines().count();
     if told.notes == 0 {
         return Err(MidiExportError::Nothing);
     }

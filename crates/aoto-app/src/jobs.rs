@@ -56,11 +56,13 @@ use aoto_file::{
     Progress, SoundHome, Target, LOCK_WAIT,
 };
 use aoto_ipc::{
-    DocumentId, Job, JobId, JobKind, JobState, MidiListing, PresetReport, Request, SoundReport,
+    DocumentId, Job, JobId, JobKind, JobState, MidiListing, MidiWritten, PresetReport, Request,
+    SoundReport,
 };
 
 use crate::bounces::{Bouncing, Heard, Performance};
 use crate::imports::Landing;
+use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::{recording, sounds, AssetWork, Error};
@@ -168,6 +170,8 @@ pub(crate) enum Plan {
         want: MidiWant,
         meter: TimeSignature,
     },
+    /// MIDI ファイルを書く。プロジェクトには触らないので、置くのも、ここで済ませる。
+    MidiExport(MidiWriting),
     /// トラックの音を鳴らして書く。
     Bounce {
         folder: AssetFolder,
@@ -216,6 +220,7 @@ pub(crate) enum Prepared {
     Bounce(AssetSource, Ready<Disk>, Heard),
     MidiListing(Box<MidiListing>),
     MidiClip(Box<MidiClip>),
+    MidiWritten(Box<MidiWritten>),
 }
 
 /// 取り込む準備のできたテイク。
@@ -374,6 +379,9 @@ impl Plan {
                 Prepared::Bounce(source, ready, heard)
             }
             Self::Midi { path, want, meter } => want.read(&path, meter, task.progress)?,
+            Self::MidiExport(writing) => {
+                Prepared::MidiWritten(Box::new(writing.run(task.files, task.progress)?))
+            }
             Self::ListTakes { takes } => {
                 let listing = takes.list(task.progress);
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
@@ -402,6 +410,8 @@ pub(crate) enum Commit {
     MidiRead,
     /// クリップを置くスロット。
     MidiImport(TrackId, SceneId),
+    /// 済んだことを答えるだけ。
+    MidiExport,
     /// 済んだことを答えるだけ。
     Library,
     /// 済んだことを答えるだけ。
@@ -439,7 +449,7 @@ impl Commit {
             Self::Import { .. } => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
-            Self::MidiRead | Self::MidiImport(..) => JobKind::Midi,
+            Self::MidiRead | Self::MidiImport(..) | Self::MidiExport => JobKind::Midi,
             Self::Library => JobKind::Library,
             Self::Sounds => JobKind::Sounds,
             Self::Preset { .. } => JobKind::Preset,

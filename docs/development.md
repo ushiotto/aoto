@@ -380,6 +380,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 書き出したファイルは、エンジンの出す音をそのまま符号化したもの | `aoto-cli/src/main.rs` の `a_rendered_file_holds_exactly_what_the_engine_plays` | 3 |
 | SMF の往復、破損入力での確保量、絶対 tick の変換精度 | `aoto-midifile/src/tests.rs` | 3 |
 | MIDI ファイルの取り込み: どのノートも書いてある拍に、断ったら何も変わらない、どんなバイト列でも落ちない、仕事のあいだに埋まったスロット | `aoto-app/tests/midi_files.rs` | 2、3 |
+| MIDI ファイルの書き出し: 契約のとおりに 1 つずつ見たものと同じ並び、分けても同じ、読み込むと同じノート、断る・やめると前のファイルのまま | `aoto-app/src/midi_export/tests.rs`、`aoto-app/tests/midi_export.rs` | 2、3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
 | オーディオクリップのどのフレームも、定義から書いた式の位置を読む: 44.1 から 192 kHz、別のレートのファイル、±24 半音、区間の終わり、ループ、周の終わり。元の高さなら 1 ビットも変わらない | `aoto-engine/tests/audio_clips.rs` の `every_frame_reads_the_place_the_definition_says` / `an_unchanged_clip_plays_the_file_bit_for_bit_from_the_exact_frame` | 3 |
 | オーディオクリップの起動・頭出し・取り替え・停止・鳴らしながらの変更に段差がなく、テンポを変えても音は変わらず、ブロックの切り方と中身の同じ計画で変わらない | `aoto-engine/tests/audio_clips.rs` | 3 |

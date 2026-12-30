@@ -173,7 +173,7 @@ use aoto_ipc::{
     Answer, AssetAnswer, AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, AudioChange,
     AudioRefusal, AudioReport, BounceOrder, BounceReport, DocumentId, ExportReport, Failure,
     FileIdentity, Heard, ImportTarget, Imported, Job, JobId, JobKind, JobState, KeptReason,
-    LeftAsset, LeftBehind, MidiInputs, MidiListing, MidiPlaced, OutlinePart, Playhead,
+    LeftAsset, LeftBehind, MidiInputs, MidiListing, MidiPlaced, MidiWritten, OutlinePart, Playhead,
     PlayheadChange, PresetDone, PresetReport, PreviewChange, Protection, ProtectionChange,
     QuarantinedAssets, RecordingChange, Reduction, Refusal, Request, RequestClass, Response,
     ResultOf, SampleOutline, SampleStatus, SliceOrder, SliceReport, SlotRef, SoundReport,
@@ -197,6 +197,7 @@ use jobs::{AssetsOf, Commit, Jobs, Line, Plan, Prepared, Running};
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
 pub use level::Leveling;
+pub use midi_export::MidiExportError;
 pub use midi_files::MidiFileError;
 use midi_files::MidiWant;
 pub use plays::{HearError, Play, Pulse, Vigil};
@@ -375,6 +376,8 @@ pub enum Error {
     Slice(#[from] SliceError),
     #[error(transparent)]
     MidiFile(#[from] MidiFileError),
+    #[error(transparent)]
+    MidiExport(#[from] MidiExportError),
     /// クリップの音の一部を聞けなかった。
     #[error(transparent)]
     Hear(#[from] HearError),
@@ -452,6 +455,7 @@ impl Error {
             Self::File(error) => error.written().is_some(),
             Self::Take(TakeError::Unfinished { .. }) => true,
             Self::Library(error) => error.is_done(),
+            Self::MidiExport(error) => error.is_written(),
             _ => false,
         }
     }
@@ -730,9 +734,10 @@ struct AssetWork {
     bounced: Option<Box<BounceReport>>,
     /// 切ったクリップの結果。
     sliced: Option<Box<SliceReport>>,
-    /// 読んだ MIDI ファイルと、そこから置いたクリップ。
+    /// 読んだ MIDI ファイルと、そこから置いたクリップと、書いたもの。
     midi_listing: Option<Box<MidiListing>>,
     midi_placed: Option<Box<MidiPlaced>>,
+    midi_written: Option<Box<MidiWritten>>,
 }
 
 /// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
@@ -1304,6 +1309,7 @@ impl App {
             sliced: None,
             midi_listing: None,
             midi_placed: None,
+            midi_written: None,
             started: None,
             result_of: None,
             song_recording: self.performing.shown(),
@@ -1909,9 +1915,11 @@ impl App {
     ///
     /// やめた仕事なら、準備したものを手放すだけ (書きかけが消える)。
     fn commit(&mut self, running: Running, finished: Finished) -> Result<AssetWork, Error> {
-        // ライブラリと音のフォルダの仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
-        let done = matches!(running.commit, Commit::Library | Commit::Sounds)
-            && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
+        // ライブラリと音のフォルダの仕事と、MIDI ファイルを書く仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
+        let done = matches!(
+            running.commit,
+            Commit::Library | Commit::Sounds | Commit::MidiExport
+        ) && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
         if let Some(why) = running.stopped.filter(|_| !done) {
             return Err(Error::Cancelled { why });
         }
@@ -1968,6 +1976,7 @@ impl App {
                 work.presets = Some(Box::new(report));
             }
             (Commit::MidiRead, Prepared::MidiListing(listing)) => work.midi_listing = Some(listing),
+            (Commit::MidiExport, Prepared::MidiWritten(own)) => work.midi_written = Some(own),
             (Commit::MidiImport(track, scene), Prepared::MidiClip(clip)) => {
                 self.edit_together(clip.commands((track, scene)))?;
                 work.midi_placed = Some(Box::new(clip.placed((track, scene))));
@@ -2400,9 +2409,9 @@ impl App {
             Stopped::Quitting
         } else if matches!(
             running.commit,
-            Commit::ListTakes | Commit::Library | Commit::Sounds
+            Commit::ListTakes | Commit::Library | Commit::Sounds | Commit::MidiExport
         ) {
-            // 文書のことではない。
+            // 文書のことではない (MIDI ファイルには、頼まれたときのものを書く)。
             return;
         } else if document.id() != running.document {
             Stopped::Replaced
@@ -2707,6 +2716,7 @@ impl App {
             sliced: view.sliced,
             midi_listing: view.midi_listing,
             midi_placed: view.midi_placed,
+            midi_written: view.midi_written,
             ..self.view()
         }
     }
@@ -3088,6 +3098,10 @@ impl App {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 begun = self.read_midi(request, path, Commit::MidiRead, MidiWant::Listing)?;
             }
+            Request::MidiExport { order } => {
+                self.may_begin(aoto_ipc::Expected::NOTHING)?;
+                begun = self.write_midi(request, &order.out, &order.what)?;
+            }
             Request::MidiImport { order, expected } => {
                 self.may_begin(*expected)?;
                 let project = self.document.session().project();
@@ -3283,6 +3297,7 @@ impl App {
             sliced: work.sliced.clone(),
             midi_listing: work.midi_listing.clone(),
             midi_placed: work.midi_placed.clone(),
+            midi_written: work.midi_written.clone(),
             ..self.view()
         }
     }
@@ -3485,6 +3500,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::TakeStatus { .. }
         | Request::TakeList
         | Request::MidiRead { .. }
+        | Request::MidiExport { .. }
         | Request::TakeDiscard { .. }
         | Request::PresetList
         | Request::PresetSave { .. }

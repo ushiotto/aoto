@@ -140,6 +140,7 @@ impl State {
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
             | Request::MidiRead { .. }
+            | Request::MidiExport { .. }
             | Request::MidiImport { .. }
             | Request::AssetLocate { .. }
             | Request::AssetVerify

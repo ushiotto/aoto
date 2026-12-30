@@ -26,17 +26,17 @@ use aoto_ipc::{
     DocumentId, EditCount, Envelope, Expected, ExportClip, ExportFormat, ExportOrder, ExportReport,
     ExportTail, ExportWhat, Failure, FileIdentity, Greeting, HandGrip, HandMove, Hello,
     ImportTarget, Job, JobId, JobKind, JobState, KnobLeftOut, KnobLeftOutReason, LeftAsset,
-    LeftBehind, LeftSound, MidiExtra, MidiFit, MidiInputs, MidiListing, MidiOrder, MidiPlaced,
-    MidiPort, MidiPortState, MidiStatus, MidiTrack, PresetDone, PresetEntry, PresetHost,
-    PresetMisfit, PresetReport, PresetSeen, PresetState, Preview, PreviewChange, PreviewMeter,
-    PreviewSettings, PreviewSound, PreviewState, Protection, PunchedRange, QuarantinedAssets,
-    RateChoice, RecordState, Recording, Recoverable, RecoveredPerformance, RecoveredWork, Request,
-    Response, ResultOf, SampleState, SampleStatus, SliceBy, SliceCut, SliceOrder, SliceReport,
-    SlotRef, SongRecorded, SongRecording, SoundCount, SoundCursor, SoundDepth, SoundEntry,
-    SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
-    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundUse, StemReport, StemSilence,
-    StemsReport, StoredTake, StoredTakeState, TakeFate, TakeList, TakeResult, UnreadableTake,
-    PROTOCOL_VERSION,
+    LeftBehind, LeftSound, MidiExportOrder, MidiExtra, MidiFit, MidiInputs, MidiListing, MidiOrder,
+    MidiPlaced, MidiPort, MidiPortState, MidiStatus, MidiTrack, MidiWhat, MidiWritten, PresetDone,
+    PresetEntry, PresetHost, PresetMisfit, PresetReport, PresetSeen, PresetState, Preview,
+    PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState, Protection,
+    PunchedRange, QuarantinedAssets, RateChoice, RecordState, Recording, Recoverable,
+    RecoveredPerformance, RecoveredWork, Request, Response, ResultOf, SampleState, SampleStatus,
+    SliceBy, SliceCut, SliceOrder, SliceReport, SlotRef, SongRecorded, SongRecording, SoundCount,
+    SoundCursor, SoundDepth, SoundEntry, SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut,
+    SoundOutline, SoundPage, SoundProblem, SoundQuery, SoundReport, SoundSeen, SoundShape,
+    SoundSkip, SoundUse, StemReport, StemSilence, StemsReport, StoredTake, StoredTakeState,
+    TakeFate, TakeList, TakeResult, UnreadableTake, PROTOCOL_VERSION,
 };
 
 use wire::WIRE_ROOTS;
@@ -450,6 +450,15 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 scene: serde_json::from_str("1").expect("an id"),
                 fit: MidiFit::default(),
                 extras: vec![MidiExtra::Program],
+            })
+        }),
+        midi_written: full.then(|| {
+            Box::new(MidiWritten {
+                tracks: 2,
+                notes: 12,
+                nested: 1,
+                sounds: 1,
+                envelopes: 3,
             })
         }),
         sliced: full.then(|| {
@@ -1176,6 +1185,11 @@ fn samples() -> Vec<String> {
         Request::MidiRead {
             path: PathBuf::from("a.mid"),
         },
+        midi_export(MidiWhat::Song),
+        midi_export(MidiWhat::Clip {
+            track: aoto_core::Ref::Position(0),
+            scene: aoto_core::ClipRef::from(1),
+        }),
         midi_import(None),
         midi_import(Some(10)),
         slice(SliceBy::Hits, false),
@@ -1375,6 +1389,15 @@ fn midi_listing() -> MidiListing {
         tempos: 1,
         meter: Some((1, 1)),
         meters: 1,
+    }
+}
+
+fn midi_export(what: MidiWhat) -> Request {
+    Request::MidiExport {
+        order: MidiExportOrder {
+            out: PathBuf::from("a.mid"),
+            what,
+        },
     }
 }
 

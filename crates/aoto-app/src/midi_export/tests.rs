@@ -117,10 +117,10 @@ fn a_note_that_already_rings_starts_once_where_the_placement_starts() {
 #[test]
 fn what_cannot_be_written_is_refused_or_told() {
     let empty = Session::default();
-    assert_eq!(
-        song_file(empty.project()).err(),
-        Some(MidiExportError::Nothing)
-    );
+    assert!(matches!(
+        song_file(empty.project()),
+        Err(MidiExportError::Nothing)
+    ));
     // 長いノートの中の、同じ高さの短いノート。
     let mut session = session_of(&[(40, 0.0, 2.0), (40, 0.5, 0.5), (50, 0.5, 0.5)], 4.0);
     let project = session.project();
@@ -137,10 +137,10 @@ fn what_cannot_be_written_is_refused_or_told() {
         },
     );
     place(&mut session, 0.0, 3_000.0);
-    assert_eq!(
-        song_file(session.project()).err(),
-        Some(MidiExportError::TooMany)
-    );
+    assert!(matches!(
+        song_file(session.project()),
+        Err(MidiExportError::TooMany)
+    ));
 }
 
 #[test]
@@ -159,6 +159,20 @@ fn the_first_track_holds_the_tempo_and_the_meter() {
     );
     let meter = file.time_signature_map()[&0];
     assert_eq!((meter.numerator, meter.denominator_power), (4, 2));
+}
+
+#[test]
+fn a_rest_longer_than_a_file_can_say_is_refused() {
+    // 4 バイトで書ける、いちばん長い間は、279620.26 拍。
+    for (start, is_refused) in [(279_620.0, false), (279_621.0, true)] {
+        let mut session = session_of(&[(40, 0.0, 1.0)], 4.0);
+        place(&mut session, start, 4.0);
+        let made = song_file(session.project());
+        assert_eq!(matches!(made, Err(MidiExportError::LongRest)), is_refused);
+        if let Ok((file, _)) = made {
+            smf::write(Vec::new(), &file, true).expect("written");
+        }
+    }
 }
 
 /// 高さごとに 1 つのノート (同じ高さが重なると、ファイルには書けない)。8 分音符の格子の上。
@@ -209,7 +223,7 @@ proptest! {
         }
         wanted.sort_unstable();
         if wanted.is_empty() {
-            prop_assert_eq!(song_file(session.project()).err(), Some(MidiExportError::Nothing));
+            prop_assert!(matches!(song_file(session.project()), Err(MidiExportError::Nothing)));
         } else {
             prop_assert_eq!(heard(&session), wanted);
         }

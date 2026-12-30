@@ -1,6 +1,6 @@
 // 音をトラックにする依頼を、CLI の行にする: トラックやクリップの音から (`aoto --live bounce`、`aoto --live clip-slice`。切る前に一部を聞く
 // `clip-hear` も)、音声ファイルから (`asset-import`、取り込みながら切り分ける `sound-slice`)。MIDI ファイルの
-// `midi-read` と `midi-import` も。
+// `midi-read`・`midi-import`・`midi-export` も。
 import type { BounceOrder, BounceWhat, ImportTarget, Request, SliceBy, SliceOrder } from "../types";
 import { liveLine, optionWords } from "./cliLine";
 import { argument, quote } from "./cliWords";
@@ -76,9 +76,15 @@ export function importLine(request: Extract<Request, { op: "asset_import" }>): s
     : liveLine("asset-import", [path], [...intoWords(into), ...options]);
 }
 
-/** MIDI ファイルを読む・置く行。 */
-export function midiFileLine(request: Extract<Request, { op: `midi_${"read" | "import"}` }>): string {
+/** MIDI ファイルを読む・置く・書く行。 */
+export function midiFileLine(request: Extract<Request, { op: `midi_${"read" | "import" | "export"}` }>): string {
   if (request.op === "midi_read") return liveLine("midi-read", [request.path]);
+  if (request.op === "midi_export") {
+    const { out, what } = request.order;
+    return what.type === "song"
+      ? liveLine("midi-export", [out], [], ["--song"])
+      : liveLine("midi-export", [out, argument(what.track), argument(what.scene)]);
+  }
   const { path, from, channel, track, scene } = request.order;
   const words = [`--from=${from}`, ...(channel === undefined ? [] : [`--channel=${channel}`])];
   return liveLine("midi-import", [path, argument(track), argument(scene)], optionWords(request), words);

@@ -7,8 +7,8 @@ import type { Command, Request } from "./types";
 const HOUSEKEEPING = "音声ファイルの片づけ (外す・隔離・復元・収集) の画面は、GitHub の issue 129";
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
-/** MIDI ファイルの読み込み。 */
-const MIDI_FILES = "MIDI ファイルを選んで置く画面は、GitHub の issue 404";
+/** MIDI ファイルの読み書き。 */
+const MIDI_FILES = "MIDI ファイルを選んで置く・書き出す画面は、GitHub の issue 404";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
@@ -33,6 +33,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   asset_unused: HOUSEKEEPING,
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
+  midi_export: MIDI_FILES,
   midi_import: MIDI_FILES,
   midi_read: MIDI_FILES,
   midi_send:
