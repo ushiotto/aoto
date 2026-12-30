@@ -11,12 +11,23 @@ const FOLLOW_SHOT: Shot = {
   last: "フォローアクション",
 };
 
+const SCENE_FOLLOW_SHOT: Shot = {
+  name: "scene-follow",
+  shows:
+    "行のフォローアクション: 起動した Build から Drop へ移って鳴っていて、Break が小節の頭を待っている。Build の欄をマス目の下に開いてある",
+  script: "scene_follow",
+  clicks: ["Build", "Break"],
+  last: "Build のフォローアクション",
+  seen: { ".scene-follow-panel": 1, ".row-playing": 1, ".row-queued": 1 },
+};
+
 /** 最小の窓でも、線の絵と道具の帯が、スクロールしないで全体が見える。 */
 const LANE = { ".lane-plot": 1, ".lane-tools": 1, ".lane-pick": 1 };
 
 export const CLIP_SHOTS: Shot[] = [
   ...NOTE_SHOTS,
   FOLLOW_SHOT,
+  SCENE_FOLLOW_SHOT,
   {
     name: "envelope",
     shows: "クリップのエンベロープ: Cutoff の線と段。4 つめの点を選んであり、2 点はクリップの終わりより後ろにある",

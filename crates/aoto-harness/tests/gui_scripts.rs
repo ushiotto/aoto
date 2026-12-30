@@ -15,9 +15,9 @@ use aoto_core::{
     DeviceId, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
     LaunchQuantize, LfoRate, LfoShape, LineHome, MacroRef, MapControl, MapSource, MapTarget,
     MapTargetRef, MixParam, Override, ParamId, ParamValue, Project, RackChainRef, RackRef,
-    Revision, SampleRate, SatShape, ScaleRoot, ScaleType, Session, SlotPhase, SlotState,
-    SongPosition, SourceKind, Track, TrackRef, TrackSource, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH,
-    MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
+    Revision, SampleRate, SatShape, ScaleRoot, ScaleType, SceneDeed, SceneFollowUnit, Session,
+    SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef, TrackSource,
+    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::meters::{Board, Level};
 use aoto_engine::plan::RenderPlan;
@@ -327,6 +327,16 @@ fn long_names() -> Vec<Command> {
         Command::ClipLaunch {
             track: 2.into(),
             scene: 2.into(),
+        },
+        // A も B も、長い名前のシーンを名指しする。
+        Command::SceneSetFollow {
+            scene: 2.into(),
+            count: 1_024,
+            unit: SceneFollowUnit::Bars,
+            a: SceneDeed::Scene { scene: 1.into() },
+            chance_a: 100,
+            b: SceneDeed::Scene { scene: 2.into() },
+            chance_b: 0,
         },
     ]
 }
@@ -1034,6 +1044,21 @@ fn follow(track: usize, scene: usize, count: u16, other: usize) -> Command {
     }
 }
 
+/// 行のフォローアクション: `count` ごとに、7 割は次の行へ、3 割は `other` の行へ。
+fn scene_follow(scene: usize, count: u16, unit: SceneFollowUnit, other: usize) -> Command {
+    Command::SceneSetFollow {
+        scene: scene.into(),
+        count,
+        unit,
+        a: SceneDeed::Next,
+        chance_a: 70,
+        b: SceneDeed::Scene {
+            scene: other.into(),
+        },
+        chance_b: 30,
+    }
+}
+
 /// 機能地図 (docs/feature-map.md) 用。名前がそのまま表の「何の名前が入るか」になる。
 fn map_names() -> Vec<Command> {
     vec![
@@ -1302,6 +1327,14 @@ fn scripts() -> Vec<Script> {
         script("follow", Session::demo())
             .setup(vec![follow(2, 2, 1, 3), follow(2, 3, 16, 2)])
             .steps(vec![click_clip(2, 2)])
+            .heard(30_000),
+        // 起動した行から、1 拍で次の行へ移り、その次に頼んだ行が、小節の頭を待っているところ。
+        script("scene_follow", Session::demo())
+            .setup(vec![
+                scene_follow(2, 1, SceneFollowUnit::Beats, 4),
+                scene_follow(3, 8, SceneFollowUnit::Bars, 1),
+            ])
+            .steps(vec![click_scene(2), click_scene(4)])
             .heard(30_000),
         // シーン 3 を鳴らしながら、Lead を止め、Bass の別のクリップを待たせ、Kick を起動し直す (どれも、次の小節を待つ)。
         script("launching", Session::demo())

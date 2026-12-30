@@ -860,7 +860,8 @@ fn compare(
         if fresh.is_some() {
             now = plan(&session);
         }
-        engine.render(&now, &mut [0.0; 2]);
+        let mut out = [0.0; 2];
+        engine.render(&now, &mut out);
         let project = fresh.as_ref().unwrap_or(&known);
         // 鍵の音は、リミッター 1 つぶん遅れて届く: コンプレッサーから先が、どれもそれを待つ。
         let keyed = project.tracks[0].devices[1].settings.key().is_some();
@@ -868,11 +869,15 @@ fn compare(
         if engine.chains[first(&now)].is_live() {
             lost |= engine.chains[first(&now)].is_quiet();
         } else {
+            // 何も聞こえていない (鳴らすのは、このトラックだけ。余韻の終わりでも -120 dB より下)。鳴り始めるフレームで、そのときの
+            // つまみと鍵から作る: 同じフレームで回したつまみは、つなぐ前の値を、だれも聞いていない。
+            let heard = out.iter().any(|own| own.abs() > 1e-6);
+            prop_assert!(!heard, "frame {frame}: {out:?}");
             lost = false;
             history.clear();
-            models = make(project, keyed);
+            models.clear();
         }
-        if models.is_empty() {
+        if models.is_empty() && engine.chains[first(&now)].is_live() {
             models = make(project, keyed);
         }
         if engine.chains[first(&now)].is_live() && !lost {
@@ -1013,6 +1018,15 @@ fn on_the_song() -> Vec<Corner> {
                 (4_000, Deed::Undo),
                 (5_000, Deed::Clear(0, pan)),
             ],
+        ),
+        song(
+            // 曲の最初の音は、1200 フレームめから。
+            "a knob and a key that move at the frame the first note starts",
+            vec![
+                (0, pan, vec![(1, 0.0, false), (2_001, 0.6, false)]),
+                (0, gain, vec![(1, 0.0, false), (2_001, 0.6, false)]),
+            ],
+            vec![(1_200, Deed::Knob(gain, 0.1)), (1_200, Deed::Key(true))],
         ),
     ]
 }

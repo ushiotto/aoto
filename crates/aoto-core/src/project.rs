@@ -33,6 +33,7 @@ use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::placements::Shift;
 use crate::racks::{self, check_outside, check_racks, Rack, RackChain, RackError, Room};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
+use crate::scene_follow::SceneFollow;
 use crate::song::{check_placement_count, check_song, ClipAt, Placement};
 use crate::time::{Beats, Bpm, TimeSignature};
 use crate::transport::{
@@ -454,6 +455,20 @@ pub struct Track {
 pub struct Scene {
     pub id: SceneId,
     pub name: String,
+    /// 起動した行が、決めた長さだけ鳴ったあとにすること。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub follow: Option<SceneFollow>,
+}
+
+impl Scene {
+    pub(crate) const fn new(id: SceneId, name: String) -> Self {
+        Self {
+            id,
+            name,
+            follow: None,
+        }
+    }
 }
 
 // `==` は、小数をビットまで見る (`SameBits`)。2 つのプロジェクトが等しければ、JSON も 1 バイトも違わない。
@@ -759,10 +774,7 @@ impl Project {
         let mut last_id = 0;
         let scenes = scenes
             .iter()
-            .map(|name| Scene {
-                id: demo_id(&mut last_id),
-                name: (*name).to_owned(),
-            })
+            .map(|name| Scene::new(demo_id(&mut last_id), (*name).to_owned()))
             .collect();
         let mut rows = Vec::new();
         for (name, clips) in grid {
@@ -917,6 +929,11 @@ impl Project {
         located(whole, &count, check_track_count(count))?;
         let count = self.placements();
         located(whole, &count, check_placement_count(count))?;
+        self.check_scene_follows()
+            .map_err(|(scene, problem)| InvalidProject {
+                location: whole,
+                problem: format!("scene {scene}: {problem}"),
+            })?;
         for (index, track) in self.tracks.iter().enumerate() {
             self.validate_track(index + 1, track)?;
         }
@@ -1877,7 +1894,40 @@ impl Project {
         Ok((index, own.ok_or(CommandError::NoSuchScene(scene))?))
     }
 
-    /// シーンを消す変更: 指していた割り当て、その行のクリップ (と、それへの名指し)、シーンの順。
+    /// シーンのフォローアクションを `after` にする変更。
+    fn refollow(
+        &self,
+        scene: SceneRef,
+        after: Option<SceneFollow>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (_, own) = self.scene_position(scene)?;
+        Ok(vec![Change::SceneFollow {
+            scene_id: own.id,
+            before: own.follow,
+            after,
+        }])
+    }
+
+    /// シーンのフォローアクションが、どれも範囲の中の値で、いまあるシーンだけを名指ししているか。通らなければ、どのシーンの何が
+    /// おかしいか。
+    pub(crate) fn check_scene_follows(&self) -> Result<(), (SceneId, String)> {
+        for own in &self.scenes {
+            let Some(follow) = own.follow else { continue };
+            follow
+                .check()
+                .map_err(|error| (own.id, error.to_string()))?;
+            let here = |id| self.scenes.iter().any(|scene| scene.id == id);
+            if let Some(target) = follow.targets().find(|target| !here(*target)) {
+                return Err((
+                    own.id,
+                    format!("its follow action starts scene {target}, which does not exist"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// シーンを消す変更: 指していた割り当て、その行のクリップ (と、それへの名指し)、行への名指し、シーンの順。
     fn scene_removal(&self, scene: SceneRef) -> Result<Vec<Change>, CommandError> {
         let (index, own) = self.scene_position(scene)?;
         let mut changes = self.unmapped(|mapped| match mapped {
@@ -1902,6 +1952,18 @@ impl Project {
                 changes.extend(self.reslot(track, index, None));
             }
         }
+        for other in self.scenes.iter().filter(|other| other.id != own.id) {
+            let after = other
+                .follow
+                .map(|follow| follow.renamed(|scene| (scene != own.id).then_some(scene)));
+            if after != other.follow {
+                changes.push(Change::SceneFollow {
+                    scene_id: other.id,
+                    before: other.follow,
+                    after,
+                });
+            }
+        }
         changes.push(Change::SceneRemoved {
             scene: index + 1,
             value: own.clone(),
@@ -1917,11 +1979,14 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         let (index, own) = self.scene_position(scene)?;
         let below = index + 2;
+        let copy = ids.allocate()?;
+        let itself = |scene| Some(if scene == own.id { copy } else { scene });
         let mut changes = vec![Change::SceneAdded {
             scene: below,
             value: Scene {
-                id: ids.allocate()?,
+                id: copy,
                 name: own.name.clone(),
+                follow: own.follow.map(|follow| follow.renamed(itself)),
             },
         }];
         for (track, own) in (1..).zip(&self.tracks) {
@@ -2414,19 +2479,13 @@ impl Project {
             }]),
             Command::SceneAdd { name } => Ok(vec![Change::SceneAdded {
                 scene: self.scenes.len() + 1,
-                value: Scene {
-                    id: ids.allocate()?,
-                    name: name.clone(),
-                },
+                value: Scene::new(ids.allocate()?, name.clone()),
             }]),
             Command::SceneInsert { position, name } => {
                 check_scene_place(*position, self.scenes.len() + 1)?;
                 Ok(vec![Change::SceneAdded {
                     scene: *position,
-                    value: Scene {
-                        id: ids.allocate()?,
-                        name: name.clone(),
-                    },
+                    value: Scene::new(ids.allocate()?, name.clone()),
                 }])
             }
             Command::SceneRename { scene, name } => {
@@ -2447,6 +2506,28 @@ impl Project {
                 }])
             }
             Command::SceneDuplicate { scene } => self.duplicate_scene(*scene, ids),
+            Command::SceneSetFollow {
+                scene,
+                count,
+                unit,
+                a,
+                chance_a,
+                b,
+                chance_b,
+            } => {
+                let find = |scene| self.scene_position(scene).map(|(_, own)| own.id);
+                let follow = SceneFollow {
+                    count: *count,
+                    unit: *unit,
+                    a: a.resolve(find)?,
+                    chance_a: *chance_a,
+                    b: b.resolve(find)?,
+                    chance_b: *chance_b,
+                };
+                follow.check()?;
+                self.refollow(*scene, Some(follow))
+            }
+            Command::SceneClearFollow { scene } => self.refollow(*scene, None),
             Command::ClipSet { track, scene, name } => {
                 let (track_index, scene_index) = self.slot_index(*track, ClipRef::Scene(*scene))?;
                 if self.track(*track)?.role == TrackRole::Audio {

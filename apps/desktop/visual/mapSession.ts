@@ -21,7 +21,9 @@ export const PUNCH = "パンチの範囲";
 export const PUNCH_PANEL = ".punch-panel";
 /** ピアノロールの、フォローアクションの欄を開くボタンと、開いた欄。 */
 export const FOLLOW = "フォローアクション";
-export const FOLLOW_PANEL = ".follow-panel";
+export const FOLLOW_PANEL = ".follow-panel:not(.scene-follow-panel)";
+/** マス目の下の、行のフォローアクションの欄。 */
+export const SCENE_FOLLOW_PANEL = ".scene-follow-panel";
 /** ピアノロールの、ノートをそろえる欄を開くボタンと、開いた欄。 */
 export const QUANTIZE = "ノートをそろえる";
 export const QUANTIZE_PANEL = ".quantize-panel";
@@ -124,6 +126,7 @@ async function restore(page: Page) {
       CLICK_PANEL,
       PUNCH_PANEL,
       FOLLOW_PANEL,
+      SCENE_FOLLOW_PANEL,
       QUANTIZE_PANEL,
       MIDI_PANEL,
       MAP_PANEL,
@@ -146,6 +149,7 @@ async function restore(page: Page) {
     await page.getByRole("button", { name: /^(トラックの|マスターの|音を探す)欄を閉じる$/u }).click();
   if (!hidden.includes(PUNCH_PANEL)) await page.getByRole("button", { name: PUNCH, exact: true }).click();
   else if (!hidden.includes(CLICK_PANEL)) await page.getByRole("button", { name: CLICK_SETTINGS, exact: true }).click();
+  if (!hidden.includes(SCENE_FOLLOW_PANEL)) await page.getByRole("button", { name: "欄を閉じる", exact: true }).click();
   if (!hidden.includes(FOLLOW_PANEL)) await page.getByRole("button", { name: FOLLOW, exact: true }).click();
   if (!hidden.includes(QUANTIZE_PANEL)) await page.getByRole("button", { name: QUANTIZE, exact: true }).click();
   if ([MIDI_PANEL, MAP_PANEL, OFFSET, LIBRARY].some((face) => !hidden.includes(face)))

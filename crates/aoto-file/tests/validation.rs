@@ -914,6 +914,7 @@ fn numbers_survive_a_save_and_load_exactly() {
     project.scenes.push(Scene {
         id: id(),
         name: "A".to_owned(),
+        follow: None,
     });
     project.tracks.push(Track {
         clips: vec![Some(clip)],
@@ -1246,7 +1247,8 @@ fn valid_project() -> impl Strategy<Value = Project> {
                     scenes: vec![
                         Scene {
                             id: id(),
-                            name: "scene".to_owned()
+                            name: "scene".to_owned(),
+                            follow: None,
                         };
                         scenes
                     ],
@@ -1371,6 +1373,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
         scenes: vec![Scene {
             id: id(),
             name: "A".to_owned(),
+            follow: None,
         }],
         tracks: vec![track; MAX_TRACKS],
         assets: Vec::new(),

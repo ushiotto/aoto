@@ -4,6 +4,7 @@ import { isEven } from "../logic/even";
 import { sameGrid } from "../logic/gridView";
 import { isRouted } from "../logic/routing";
 import type { HostId, PanelFace, StripFold } from "../logic/session";
+import type { SceneId } from "../types";
 import { SceneColumn } from "./SceneColumn";
 import { TrackColumns } from "./TrackColumns";
 
@@ -17,6 +18,9 @@ interface Props extends Pick<
   host: HostId | null;
   face: PanelFace | null;
   showChain: (host: HostId | null, face?: PanelFace) => void;
+  /** フォローアクションの欄を開いているシーン。 */
+  followed: SceneId | null;
+  toggleFollow: (id: SceneId) => void;
 }
 
 /**
@@ -24,7 +28,8 @@ interface Props extends Pick<
  * 一覧の開け閉めでは、描かない。関数は、どれもいつも同じものを渡すこと (src/hooks/useSteady.ts)。
  */
 export const GridColumns = memo(
-  function GridColumns({ view: known, meters, fold, host, face, selected, carrying, run, select, showChain }: Props) {
+  function GridColumns({ view: known, host, face, selected, carrying, select, ...rest }: Props) {
+    const { meters, fold, run, showChain, followed, toggleFollow } = rest;
     const { view, ...order } = useGridOrder(known, run);
     return (
       <>
@@ -50,6 +55,8 @@ export const GridColumns = memo(
           chained={host === "master"}
           run={run}
           showChain={showChain}
+          followed={followed}
+          toggleFollow={toggleFollow}
         />
       </>
     );

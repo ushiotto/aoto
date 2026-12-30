@@ -54,9 +54,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, Envelope, FollowAction,
-    Generation, Host, LaunchAction, LaunchQuantize, Monitor, Note, NoteId, Project, Runtime,
-    SampleRate, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP, MAX_TRACKS, TICKS_PER_BEAT,
+    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, EmptySlots, Envelope,
+    FollowAction, Generation, Host, LaunchAction, LaunchQuantize, Monitor, Note, NoteId, Project,
+    Runtime, SampleRate, SceneFollow, SceneId, TimeSignature, Track, TrackId, MAX_NOTES_PER_CLIP,
+    MAX_TRACKS, TICKS_PER_BEAT,
 };
 use aoto_pcm::{Sample, Samples};
 
@@ -742,6 +743,8 @@ pub(crate) struct TrackPlan {
     pub(crate) standing: Option<u64>,
     /// 起動と停止の依頼 (世代の順)。いま鳴っているものの依頼も入っている ([`crate::launch`])。
     pub(crate) launches: Vec<PlannedLaunch>,
+    /// クリップを置けるか (リターンとグループは、置けない)。置けないトラックは、行が移っても、何も変わらない。
+    pub(crate) has_clips: bool,
     /// フォローアクションで移りうるクリップ。移りえないトラックでは空。
     pub(crate) cells: Cells,
     /// 曲の配置。鳴らすかどうかは、エンジンが、トラックの出所 ([`crate::launch::Source`]) で決める。
@@ -755,6 +758,8 @@ pub(crate) struct TrackPlan {
 /// トラックのクリップ 1 つと、そのフォローアクション。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Cell {
+    /// シーンの位置 (0 始まり)。
+    pub(crate) scene: usize,
     pub(crate) clip: Arc<ClipPlan>,
     pub(crate) follow: Option<PlannedFollow>,
     /// 空きスロットをはさまずに続いているクリップの組 ([`Cells`] の中の範囲)。自分も入っている。
@@ -788,15 +793,20 @@ impl Cells {
         mut index: impl FnMut(&Clip) -> Arc<ClipPlan>,
     ) -> Self {
         let mut all = Vec::new();
-        for group in track.clips.split(Option::is_none) {
+        let slots: Vec<(usize, &Option<Clip>)> = track.clips.iter().enumerate().collect();
+        for group in slots.split(|(_, slot)| slot.is_none()) {
             let range = all.len()..all.len() + group.len();
-            all.extend(group.iter().flatten().map(|clip| {
+            let clips = group
+                .iter()
+                .filter_map(|(at, slot)| Some((*at, slot.as_ref()?)));
+            all.extend(clips.map(|(scene, clip)| {
                 let plan = index(clip);
                 let follow = clip.launch.follow.map(|action| PlannedFollow {
                     every: action.every(plan.loop_length(), signature),
                     action,
                 });
                 Cell {
+                    scene,
                     clip: plan,
                     follow,
                     group: range.clone(),
@@ -814,6 +824,12 @@ impl Cells {
         self.all.get(place)
     }
 
+    /// シーンの位置 `scene` にあるクリップ。
+    pub(crate) fn at_scene(&self, scene: usize) -> Option<&Cell> {
+        let found = self.all.binary_search_by_key(&scene, |cell| cell.scene);
+        self.get(found.ok()?)
+    }
+
     /// クリップ `clip` の位置。
     pub(crate) fn place(&self, clip: ClipId) -> Option<usize> {
         let found = self.by_id.binary_search_by_key(&clip, |(id, _)| *id);
@@ -822,6 +838,99 @@ impl Cells {
 
     pub(crate) fn find(&self, clip: ClipId) -> Option<&Cell> {
         self.get(self.place(clip)?)
+    }
+}
+
+/// 計画の中の、行の起動の依頼 1 つ (`aoto_core::RowRequest`)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlannedRow {
+    pub(crate) launch: u64,
+    pub(crate) scene: Option<SceneId>,
+    pub(crate) ends: bool,
+    pub(crate) quantize: LaunchQuantize,
+    pub(crate) seeks: u64,
+    pub(crate) pressed: Option<u64>,
+}
+
+/// シーン 1 つと、行のフォローアクション。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PlannedScene {
+    pub(crate) id: SceneId,
+    pub(crate) follow: Option<PlannedRowFollow>,
+    /// クリップが 1 つでもある行の、途切れない並び (シーンの位置)。自分も入っている。空の行は、自分だけ。
+    pub(crate) group: Range<usize>,
+    /// 1 度消えて戻ったときの世代 ([`Cell::returned`] と同じ)。
+    pub(crate) returned: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlannedRowFollow {
+    pub(crate) every: Beats,
+    pub(crate) action: SceneFollow,
+}
+
+/// 起動した行のためのもの ([`crate::row`])。行が進んでも待ってもいなければ、空: シーンを並べ替えても、計画は変わらない。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Rows {
+    pub(crate) requests: Vec<PlannedRow>,
+    pub(crate) scenes: Vec<PlannedScene>,
+    /// ID の順に、`scenes` の中の位置。
+    by_id: Vec<(SceneId, usize)>,
+    /// 行が移った先の空のスロットで、トラックを止めるか。
+    pub(crate) stops: bool,
+}
+
+impl Rows {
+    fn of(project: &Project, runtime: &Runtime) -> Self {
+        if !runtime.has_row() {
+            return Self::default();
+        }
+        let requests = runtime.rows().iter().map(|own| PlannedRow {
+            launch: own.launch,
+            scene: own.scene,
+            ends: own.ends,
+            quantize: own.quantize,
+            seeks: own.seeks,
+            pressed: own.pressed,
+        });
+        let filled = |at: usize| {
+            let mut tracks = project.tracks.iter();
+            tracks.any(|own| own.clips.get(at).is_some_and(Option::is_some))
+        };
+        let filled: Vec<bool> = (0..project.scenes.len()).map(filled).collect();
+        let mut groups = Vec::with_capacity(filled.len());
+        for run in filled.chunk_by(|a, b| *a && *b) {
+            let range = groups.len()..groups.len() + run.len();
+            groups.extend(run.iter().map(|_| range.clone()));
+        }
+        let signature = project.transport.time_signature;
+        let scenes = project.scenes.iter().zip(groups);
+        let ids = project.scenes.iter().map(|own| own.id);
+        let mut by_id: Vec<(SceneId, usize)> = ids.zip(0..).collect();
+        by_id.sort_unstable();
+        Self {
+            requests: requests.collect(),
+            scenes: scenes
+                .map(|(own, group)| PlannedScene {
+                    id: own.id,
+                    follow: own.follow.map(|action| PlannedRowFollow {
+                        every: action.every(signature),
+                        action,
+                    }),
+                    group,
+                    returned: runtime.scene_returned_at(own.id),
+                })
+                .collect(),
+            by_id,
+            stops: project.launch.empty_slots == EmptySlots::Stop,
+        }
+    }
+
+    /// `scene` の位置と、その中身。
+    pub(crate) fn find(&self, scene: SceneId) -> Option<(usize, &PlannedScene)> {
+        let found = self.by_id.binary_search_by_key(&scene, |(id, _)| *id);
+        let place = self.by_id.get(found.ok()?)?.1;
+        Some((place, self.scenes.get(place)?))
     }
 }
 
@@ -895,6 +1004,8 @@ pub struct RenderPlan {
     master_layout: LayoutPlan,
     /// 入っている依頼の世代の、いちばん大きいもの (`aoto_core::Runtime::launches`)。
     launches: u64,
+    /// 起動した行のためのもの。
+    rows: Rows,
     /// フォローアクションの選び方の種。
     follow_seed: u32,
     /// 処理の順 ([`crate::route`])。リターンもグループもなければ、ID の順。
@@ -1019,6 +1130,7 @@ impl Clone for RenderPlan {
             master: self.master.clone(),
             master_layout: self.master_layout.clone(),
             launches: self.launches,
+            rows: self.rows.clone(),
             follow_seed: self.follow_seed,
             tracks: self.tracks.clone(),
             index: self.index.clone(),
@@ -1080,6 +1192,7 @@ impl PartialEq for RenderPlan {
             master,
             master_layout,
             launches,
+            rows,
             follow_seed,
             tracks,
             latency,
@@ -1094,8 +1207,7 @@ impl PartialEq for RenderPlan {
             bpm,
             transport,
             (master, master_layout, master_lanes, mixed),
-            launches,
-            follow_seed,
+            (launches, rows, follow_seed),
             tracks,
             latency,
         ) == (
@@ -1109,8 +1221,7 @@ impl PartialEq for RenderPlan {
                 &other.master_lanes,
                 &other.mixed,
             ),
-            &other.launches,
-            &other.follow_seed,
+            (&other.launches, &other.rows, &other.follow_seed),
             &other.tracks,
             &other.latency,
         ) && master_db.to_bits() == other.master_db.to_bits()
@@ -1198,6 +1309,12 @@ impl RenderPlan {
             click_gain: self.transport.click_gain,
             ..TransportPlan::PLAYING
         };
+        // 行も、最後に起動したものを、はじめから。
+        self.rows.requests = self.rows.requests.pop().into_iter().collect();
+        for entry in &mut self.rows.requests {
+            entry.quantize = LaunchQuantize::None;
+            entry.seeks = 0;
+        }
         // 鳴らすことになっているものだけを、はじめから鳴っていたものとして鳴らす (境界を待っていても、待たない)。
         for track in &mut self.tracks {
             let standing = track.standing;
@@ -1235,6 +1352,10 @@ impl RenderPlan {
             });
         }
         own
+    }
+
+    pub(crate) const fn rows(&self) -> &Rows {
+        &self.rows
     }
 
     pub(crate) const fn master_db(&self) -> f32 {
@@ -1670,7 +1791,10 @@ impl Planner {
                                 }
                             })
                             .collect(),
-                        cells: if runtime.requests_of(track.id).iter().any(|own| own.follows) {
+                        has_clips: track.role.has_clips(),
+                        cells: if runtime.row_follows()
+                            || runtime.requests_of(track.id).iter().any(|own| own.follows)
+                        {
                             let signature = project.transport.time_signature;
                             Cells::of(track, runtime, signature, |clip| {
                                 self.index(
@@ -1741,6 +1865,7 @@ impl Planner {
             master_lanes,
             mixed,
             launches: runtime.launches(),
+            rows: Rows::of(project, runtime),
             follow_seed: runtime.follow_seed(),
             index: Index::of(&tracks, &master),
             master,

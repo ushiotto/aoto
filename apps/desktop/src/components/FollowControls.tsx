@@ -3,25 +3,23 @@ import { useKeyTarget } from "../hooks/useKeyTarget";
 import { usePanel } from "../hooks/usePanel";
 import type { Action } from "../logic/action";
 import {
-  actionChoice,
-  chanceOf,
+  choiceOf,
   clearFollow,
   deedChoices,
   FOLLOW_UNIT_LABELS,
   FOLLOW_UNITS,
   followWords,
-  otherChoice,
   setFollowAction,
   setFollowOther,
   setFollowUnit,
   stepFollowChance,
   stepFollowCount,
 } from "../logic/follow";
+import { chanceOf } from "../logic/followDeeds";
 import type { ClipTarget } from "../logic/rollDrag";
 import type { Clip, Track } from "../types";
-import { Choice } from "./Choice";
+import { FollowFields } from "./FollowFields";
 import { OpButton } from "./OpButton";
-import { Stepper } from "./Stepper";
 
 interface Props {
   track: Track;
@@ -66,57 +64,30 @@ function FollowPanel({ id, track, clip, target, run, close }: PanelProps) {
   const { follow } = clip.launch;
   return (
     <section id={id} className="follow-panel launch" aria-label="フォローアクションの設定" {...keys}>
-      <span className="dim">A</span>
-      <Choice
-        label="フォローアクション A"
-        value={actionChoice(follow)}
-        options={["none", ...options]}
-        labels={{ none: "なし", ...labels }}
-        onChange={(choice) => {
-          run(choice === "none" ? clearFollow(target) : setFollowAction(target, choice));
+      <FollowFields
+        label="フォローアクション"
+        operations={{ chance: "follow_chance", count: "follow_count" }}
+        value={follow ? { ...follow, a: choiceOf(follow.a), b: choiceOf(follow.b), chance: chanceOf(follow) } : null}
+        options={options}
+        labels={labels}
+        units={FOLLOW_UNITS}
+        unitLabels={FOLLOW_UNIT_LABELS}
+        onAction={(choice) => {
+          run(choice === null ? clearFollow(target) : setFollowAction(target, choice));
+        }}
+        onOther={(choice) => {
+          run(setFollowOther(target, choice));
+        }}
+        onChance={(direction) => {
+          run(stepFollowChance(target, direction));
+        }}
+        onCount={(direction) => {
+          run(stepFollowCount(target, direction));
+        }}
+        onUnit={(unit) => {
+          run(setFollowUnit(target, unit));
         }}
       />
-      {follow && (
-        <>
-          <Stepper
-            operation="follow_chance"
-            name="割合"
-            label="フォローアクション A の割合"
-            value={`${chanceOf(follow)}%`}
-            onStep={(direction) => {
-              run(stepFollowChance(target, direction));
-            }}
-          />
-          <span className="dim">B</span>
-          <Choice
-            label="フォローアクション B"
-            value={otherChoice(follow)}
-            options={options}
-            labels={labels}
-            onChange={(choice) => {
-              run(setFollowOther(target, choice));
-            }}
-          />
-          <Stepper
-            operation="follow_count"
-            name="間隔"
-            label="フォローアクションの間隔"
-            value={String(follow.count)}
-            onStep={(direction) => {
-              run(stepFollowCount(target, direction));
-            }}
-          />
-          <Choice
-            label="フォローアクションの間隔の単位"
-            value={follow.unit}
-            options={FOLLOW_UNITS}
-            labels={FOLLOW_UNIT_LABELS}
-            onChange={(unit) => {
-              run(setFollowUnit(target, unit));
-            }}
-          />
-        </>
-      )}
     </section>
   );
 }

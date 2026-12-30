@@ -4,8 +4,8 @@
 //! テンポとループの範囲で先を求めて描く (`apps/desktop/src/logic/playhead.ts`)。
 
 use aoto_core::{
-    BarBeatTick, Beats, ClipId, LaunchReport, Override, Project, Runtime, SlotPhase, SlotState,
-    SourceKind, TrackId, TrackSource,
+    BarBeatTick, Beats, ClipId, LaunchReport, Override, Project, RowState, Runtime, SlotPhase,
+    SlotState, SourceKind, TrackId, TrackSource,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,10 @@ pub struct Playhead {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SlotState>>", optional))]
     pub slots: Vec<SlotState>,
+    /// 起動した行: 進んでいるものと、待っているもの。行のフォローアクションが次に起きる拍も、ここ。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RowState>>", optional))]
+    pub rows: Vec<RowState>,
     /// 曲から離れているか、離れようとしているトラックの、音の出所。ここにないトラックは、曲の配置を鳴らしている (いまの拍に配置がなければ、
     /// 鳴らない)。どのトラックも曲のままなら、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -106,6 +110,7 @@ impl Playhead {
         at_ms: None,
         pending: false,
         slots: Vec::new(),
+        rows: Vec::new(),
         sources: Vec::new(),
         overrides: Vec::new(),
         writing: None,
@@ -159,6 +164,7 @@ impl Playhead {
         let launches = heard.as_ref().map_or(&untouched, |heard| &heard.launches);
         Self {
             slots: runtime.slots(project, launches, position),
+            rows: runtime.row_states(project, launches),
             sources: runtime.sources(project, launches),
             overrides: runtime.overrides_as_of(launches),
             writing: None,

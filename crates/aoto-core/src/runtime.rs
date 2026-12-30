@@ -25,6 +25,12 @@
 //! - **消えて戻ったクリップ** ([`Runtime::returned_at`])。消して戻すあいだに 1 つも計画が届かなくても、そのとき鳴っていたなら止まる。
 //! - **録音の対象から外したトラック** ([`Runtime::disarmed_at`])。外して入れ直すあいだに 1 つも計画が届かなくても、弾いていた音は離れる。
 //!
+//! # 行のフォローアクション
+//!
+//! 起動した行 ([`crate::SceneFollow`]) の時計も、エンジンが 1 つ持つ。行の起動は、トラックごとの依頼のほかに、行の依頼
+//! ([`RowRequest`]) も 1 つ作る。行が移ると、エンジンは、何も頼まれていないトラックでもクリップを始め、頼まれていたトラックも止める。
+//! 制御側は、報告を受け取ったところで、トラックごとの依頼を、エンジンのしたことに合わせる ([`Runtime::settled`])。
+//!
 //! 変える手段は、プロジェクトと同じく [`crate::Session::dispatch`] だけ
 //! ([`crate::CommandClass::Runtime`] のコマンド)。外からは読めるだけ。
 //!
@@ -43,7 +49,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, RuntimeCommand};
-use crate::ids::{ClipId, ClipRef, DeviceId, Host, Revision, SceneRef, TrackId, TrackRef};
+use crate::ids::{ClipId, ClipRef, DeviceId, Host, Revision, SceneId, SceneRef, TrackId, TrackRef};
 use crate::launch::{ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize};
 use crate::overrides::{self, Hand, Override, ResumeScope, Sounding};
 use crate::project::{Clip, Project, Track};
@@ -112,6 +118,60 @@ pub struct LaunchRequest {
     pub pressed: Option<u64>,
 }
 
+/// 行の起動の依頼 1 つ。エンジンが当てるまで残る。並びは、待たないもの、待つもの、終わりの印 (`ends`) が、多くて 1 つずつ:
+/// あとの依頼は、前の待つ依頼を置き換え、待たない依頼は、すべてを置き換える。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowRequest {
+    /// 起動の世代。同じ起動の、トラックごとの依頼と同じ。
+    pub launch: u64,
+    /// 起動したシーン。なくなったら `None`: 消さずに印にするのは、[`LaunchAction::Cancelled`] と同じわけ。
+    pub scene: Option<SceneId>,
+    /// 行の起動ではなく、「ここで、起動したものが 1 つも鳴らなくなった」という印: 進んでいた行は、ここで終わる。エンジンは自分でも
+    /// 気づくが、すぐあとに別のクリップを起動すると、止めたところの計画は届かないことがある。
+    pub ends: bool,
+    /// 行の時計の頭になる境界 (曲の設定。クリップごとの境界は見ない)。
+    pub quantize: LaunchQuantize,
+    /// 依頼したときの、頭出しの世代。
+    pub seeks: u64,
+    /// パッドで押した時刻 ([`LaunchRequest::pressed`])。
+    pub pressed: Option<u64>,
+}
+
+/// 進んでいる行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveRow {
+    pub launch: u64,
+    /// いまのシーン (フォローアクションで移っていれば、移った先)。
+    pub scene: SceneId,
+    /// 行の頭。
+    pub origin: ClipOrigin,
+    /// 次のフォローアクションが起きる、頭からの長さ。
+    pub next: Option<Beats>,
+    /// フォローアクションが、もう 1 度でも起きているか。
+    pub stepped: bool,
+}
+
+/// エンジンが見ている、起動した行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RowReport {
+    pub active: Option<ActiveRow>,
+    /// 待っている行の依頼の世代と、起きる拍。
+    pub queued: Option<(u64, Beats)>,
+}
+
+/// 進んでいる行か、待っている行。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RowState {
+    pub scene: SceneId,
+    /// `queued` か `playing`。
+    pub phase: SlotPhase,
+    /// 行の頭がある拍 (曲の上)。まだ始まっていなければ `null`。
+    pub origin: Option<f64>,
+    /// 待っている行が始まる拍か、進んでいる行の次のフォローアクションの拍。なければ `null`。
+    pub target: Option<f64>,
+}
+
 /// フォローアクションの種の、はじめの値。
 pub const DEFAULT_FOLLOW_SEED: u32 = 0;
 
@@ -145,6 +205,7 @@ pub struct LaunchReport {
     /// 当てた依頼の世代の、いちばん大きいもの。
     pub applied: u64,
     pub lanes: Vec<LaneReport>,
+    pub row: RowReport,
 }
 
 impl LaunchReport {
@@ -238,6 +299,8 @@ pub(crate) struct Before {
     clips: BTreeSet<(TrackId, ClipId)>,
     /// すべてのデバイス。
     devices: BTreeSet<DeviceId>,
+    /// すべてのシーン。
+    scenes: BTreeSet<SceneId>,
     /// 次に配る ID。これより小さい ID が現れたら、前にもあったもの。
     next_id: u64,
 }
@@ -251,6 +314,7 @@ impl Before {
             armed: armed_of(project).collect(),
             clips: clips_of(project).collect(),
             devices: devices_of(project).collect(),
+            scenes: project.scenes.iter().map(|scene| scene.id).collect(),
         }
     }
 }
@@ -317,6 +381,18 @@ pub struct Runtime {
     /// 何度消しても、いまのクリップの数より多くならない。画面にも CLI にも見せない。
     #[serde(skip)]
     returned: BTreeMap<ClipId, u64>,
+    /// 行の起動の依頼 ([`RowRequest`])。
+    #[serde(skip)]
+    rows: Vec<RowRequest>,
+    /// 最後の報告の、進んでいる行。
+    #[serde(skip)]
+    row: Option<ActiveRow>,
+    /// 行が移りうるか。1 度でもシーンにフォローアクションがあれば、行が終わるまで真のまま。
+    #[serde(skip)]
+    row_follows: bool,
+    /// 行が進んでいるあいだに、1 度消えて戻ったシーンと、戻ったときの世代 (`returned` と同じ)。
+    #[serde(skip)]
+    returned_scenes: BTreeMap<SceneId, u64>,
     /// 録音の対象から外れたトラックと、最後に外れたときの世代 (起動の依頼と同じ並びの数)。いまは入れ直してあっても覚えていて、
     /// `returned` と同じく、いまあるトラックだけを、エンジンがその世代に届くまで持つ。
     #[serde(skip)]
@@ -409,6 +485,59 @@ impl Runtime {
     #[must_use]
     pub fn returned_at(&self, clip: ClipId) -> u64 {
         self.returned.get(&clip).copied().unwrap_or(0)
+    }
+
+    /// 行の起動の依頼 (古い順)。
+    #[must_use]
+    pub fn rows(&self) -> &[RowRequest] {
+        &self.rows
+    }
+
+    /// 起動した行が、進んでいるか、待っているか。
+    #[must_use]
+    pub fn has_row(&self) -> bool {
+        self.row.is_some() || !self.rows.is_empty()
+    }
+
+    /// 行がフォローアクションで移りうるか。真なら、どのトラックのクリップへも移りうる。
+    #[must_use]
+    pub fn row_follows(&self) -> bool {
+        self.row_follows
+    }
+
+    /// `scene` が 1 度消えて戻ったときの世代 ([`returned_at`](Self::returned_at) と同じ)。
+    #[must_use]
+    pub fn scene_returned_at(&self, scene: SceneId) -> u64 {
+        self.returned_scenes.get(&scene).copied().unwrap_or(0)
+    }
+
+    /// 進んでいる行と、待っている行。まだ当たっていない依頼も重ねる。曲が止まっていても残る。
+    #[must_use]
+    pub fn row_states(&self, project: &Project, report: &LaunchReport) -> Vec<RowState> {
+        let here = |id| project.scenes.iter().any(|scene| scene.id == id);
+        let after = |origin: ClipOrigin, by: Beats| origin.to_f64() + by.to_f64();
+        let active = report.row.active.filter(|own| here(own.scene));
+        let active = active.map(|own| RowState {
+            scene: own.scene,
+            phase: SlotPhase::Playing,
+            origin: Some(own.origin.to_f64()),
+            target: own.next.map(|next| after(own.origin, next)),
+        });
+        let queued = report.row.queued;
+        let waits = |own: &&RowRequest| {
+            own.launch > report.applied || queued.is_some_and(|(launch, _)| launch == own.launch)
+        };
+        let waiting = self.rows.iter().rfind(|own| waits(own) && !own.ends);
+        let waiting = waiting.and_then(|own| {
+            let beat = queued.filter(|(launch, _)| *launch == own.launch);
+            Some(RowState {
+                scene: own.scene?,
+                phase: SlotPhase::Queued,
+                origin: None,
+                target: beat.map(|(_, beat)| beat.to_f64()),
+            })
+        });
+        active.into_iter().chain(waiting).collect()
     }
 
     /// `track` が最後に録音の対象から外れたときの世代 (外れていないか、エンジンがもう知っていれば 0)。当てた世代がこれより小さい
@@ -554,6 +683,8 @@ impl Runtime {
                 });
                 let row: Vec<_> = row.collect();
                 self.request(&row, pressed)?;
+                let own = project.scenes.get(index).map(|own| own.id);
+                self.ask_row(own, global, pressed);
                 // クリップごとの境界が違えば、いちばん粗いものへ戻る。
                 let coarsest = row.iter().map(|(_, _, quantize)| *quantize).max();
                 self.transport.roll(coarsest.unwrap_or(global));
@@ -599,6 +730,7 @@ impl Runtime {
                 }
             },
         }
+        self.end_silent_row();
         self.mark_followers(project);
         self.revision = revision;
         Ok(())
@@ -610,8 +742,53 @@ impl Runtime {
         self.faded.retain(|own| !which(own));
     }
 
+    /// 行の起動の依頼を足す。世代は、いま足したトラックごとの依頼と同じ。
+    fn ask_row(&mut self, scene: Option<SceneId>, quantize: LaunchQuantize, pressed: Option<u64>) {
+        let quantize = if self.transport.playing() {
+            quantize
+        } else {
+            LaunchQuantize::None
+        };
+        self.rows
+            .retain(|own| quantize != LaunchQuantize::None && own.quantize == LaunchQuantize::None);
+        self.rows.push(RowRequest {
+            launch: self.launches,
+            scene,
+            ends: false,
+            quantize,
+            seeks: self.transport.seeks(),
+            pressed,
+        });
+    }
+
+    /// どのトラックも、起動したものを鳴らすことになっていなければ、行の終わりを印にする ([`RowRequest::ends`])。
+    /// エンジンが行を移していて、まだその報告を受け取っていないトラックがあれば、エンジンは印に従わない。
+    fn end_silent_row(&mut self) {
+        let mut actions = self.requests.iter().map(|entry| entry.action);
+        let sounds = actions.any(|action| matches!(action, LaunchAction::Start { .. }));
+        // 印のあとで何かを止めたのなら、付け直す: 前の印のとき、行はまだ鳴らしていて、終わらなかったかもしれない。
+        let mark = self.rows.last().filter(|own| own.ends);
+        let newest = self.requests.iter().map(|entry| entry.launch).max();
+        let ended = mark.is_some_and(|own| newest.is_none_or(|launch| launch < own.launch));
+        if !self.has_row() || sounds || ended {
+            return;
+        }
+        self.launches = self.launches.saturating_add(1);
+        self.rows.retain(|own| !own.ends);
+        self.rows.push(RowRequest {
+            launch: self.launches,
+            scene: None,
+            ends: true,
+            quantize: LaunchQuantize::None,
+            seeks: self.transport.seeks(),
+            pressed: None,
+        });
+    }
+
     /// フォローアクションのあるトラックの依頼に、移りうる印をつける。印は消さない。
     fn mark_followers(&mut self, project: &Project) {
+        let rows = project.scenes.iter().any(|scene| scene.follow.is_some());
+        self.row_follows = self.has_row() && (self.row_follows || rows);
         let follows = |clip: &Clip| clip.launch.follow.is_some();
         for track in &project.tracks {
             if track.clips.iter().flatten().any(follows) {
@@ -680,6 +857,8 @@ impl Runtime {
             let same = last.is_some_and(|last| {
                 last.action == *action && [LaunchQuantize::None, quantize].contains(&last.quantize)
             });
+            // 行が進んでいれば、止めたトラックも、報告が届く前に、また鳴っているかもしれない。
+            let same = same && !self.row_follows;
             let idle = match action {
                 LaunchAction::Stop => same,
                 // 曲へ戻すのは、手の上書きを終えることでもある。
@@ -731,6 +910,26 @@ impl Runtime {
             let outcome = self.outcome(entry.track);
             outcome.is_some_and(|(launch, clip)| launch == entry.launch && clip.is_some())
         });
+        // 進んでいる行は、いまのシーンから。その行の起動で鳴っているトラックも、はじめのクリップではなく、いまのクリップから。
+        if let Some(row) = self.row.filter(|row| row.stepped) {
+            let going = own.requests.iter_mut();
+            for entry in going.filter(|entry| entry.launch == row.launch) {
+                if let Some(clip) = entry.moved.take() {
+                    entry.action = LaunchAction::Start { clip };
+                }
+            }
+        }
+        // 待っている行があれば、それだけ。
+        let waiting = self.rows.iter().rfind(|own| own.scene.is_some()).copied();
+        let going = self.row.map(|own| RowRequest {
+            launch: own.launch,
+            scene: Some(own.scene),
+            ends: false,
+            quantize: LaunchQuantize::None,
+            seeks: 0,
+            pressed: None,
+        });
+        own.rows = waiting.or(going).into_iter().collect();
         own
     }
 
@@ -822,6 +1021,7 @@ impl Runtime {
                 entry.moved = None;
             }
         }
+        self.reconcile_rows(before, project);
         // 消えたトラックは、上の依頼が弾いた音も止める。
         self.disarmed.retain(|track, _| track_of(*track).is_some());
         let armed: Vec<TrackId> = armed_of(project).collect();
@@ -846,7 +1046,10 @@ impl Runtime {
         let now: BTreeSet<(TrackId, ClipId)> = clips_of(project).collect();
         let kept: BTreeSet<ClipId> = now.iter().map(|(_, clip)| *clip).collect();
         self.returned.retain(|clip, _| kept.contains(clip));
-        let could_move = |track| self.requests_of(track).iter().any(|entry| entry.follows);
+        let could_move = |track| {
+            let mut requests = self.requests_of(track).iter();
+            self.row_follows || requests.any(|entry| entry.follows)
+        };
         let new = now.difference(&before.clips);
         let new: Vec<ClipId> = new
             .filter(|(track, _)| could_move(*track))
@@ -858,11 +1061,29 @@ impl Runtime {
             self.returned
                 .extend(new.into_iter().map(|clip| (clip, launch)));
         }
+        self.end_silent_row();
         self.mark_followers(project);
         // 消えて戻ったトラックは、はじめから: 曲を鳴らす。
         self.songs.retain(|track, _| track_of(*track).is_some());
         overrides::reconcile(&mut self.overrides, project);
         overrides::reconcile(&mut self.faded, project);
+    }
+
+    /// 消えたシーンの行の依頼を取り消し、行が進んでいるあいだに戻ってきたシーンを記録する。
+    fn reconcile_rows(&mut self, before: &Before, project: &Project) {
+        let now: BTreeSet<SceneId> = project.scenes.iter().map(|scene| scene.id).collect();
+        for own in &mut self.rows {
+            own.scene = own.scene.filter(|scene| now.contains(scene));
+        }
+        self.returned_scenes.retain(|scene, _| now.contains(scene));
+        let new = now.difference(&before.scenes);
+        let mut back = new.filter(|id| id.get() < before.next_id).peekable();
+        if self.has_row() && back.peek().is_some() {
+            self.launches = self.launches.saturating_add(1);
+            let launch = self.launches;
+            self.returned_scenes
+                .extend(back.map(|scene| (*scene, launch)));
+        }
     }
 
     /// 報告 `report` のところまで進んだ、再生の状態。再生の状態を報告に合わせるのは、ここだけ: コマンドの前にセッションを
@@ -898,7 +1119,64 @@ impl Runtime {
         has_clip(project, track, clip) && self.returned_at(clip) <= report.applied
     }
 
+    /// 行のフォローアクションがトラックでしたことを、依頼に書き写す。行は、頼まれていないトラックでもクリップを始める:
+    /// その起動の依頼がなければ、ここで作る。当て終えて、もう鳴ってもいない依頼は、行が置き換えたもの。
+    fn take_rows(&mut self, project: &Project, report: &LaunchReport) {
+        for lane in &report.lanes {
+            let Some((active, clip)) = lane.active.and_then(|own| Some((own, own.moved?))) else {
+                continue;
+            };
+            let requests = self.requests_of(lane.track);
+            // 待たない依頼は、鳴っている起動の依頼を消している。エンジンが受け取れば、いまの起動は終わる。
+            let replaced = requests.iter().any(|entry| {
+                entry.launch > report.applied
+                    && entry.quantize == LaunchQuantize::None
+                    && !matches!(entry.action, LaunchAction::Withdraw { .. })
+            });
+            let here = project.tracks.iter().any(|track| track.id == lane.track);
+            let known = requests.iter().any(|entry| entry.launch == active.launch);
+            if replaced || known || !here {
+                continue;
+            }
+            let queued = lane.queued.map(|(launch, _)| launch);
+            self.requests.retain(|entry| {
+                entry.track != lane.track
+                    || entry.launch > report.applied
+                    || Some(entry.launch) == queued
+            });
+            let sounds = self.sounds_at(project, report, lane.track, clip);
+            let first = self
+                .requests
+                .partition_point(|entry| entry.track < lane.track);
+            self.requests.insert(
+                first,
+                LaunchRequest {
+                    track: lane.track,
+                    launch: active.launch,
+                    action: if sounds {
+                        LaunchAction::Start { clip }
+                    } else {
+                        LaunchAction::Cancelled
+                    },
+                    quantize: LaunchQuantize::None,
+                    seeks: self.transport.seeks(),
+                    follows: true,
+                    moved: sounds.then_some(clip),
+                    pressed: None,
+                },
+            );
+        }
+        self.row = report.row.active;
+        let queued = report.row.queued.map(|(launch, _)| launch);
+        self.rows
+            .retain(|own| own.launch > report.applied || Some(own.launch) == queued);
+        self.returned_scenes
+            .retain(|_, launch| *launch > report.applied);
+        self.row_follows &= self.has_row();
+    }
+
     fn settle(&mut self, project: &Project, report: &LaunchReport, idle: bool) {
+        self.take_rows(project, report);
         let here = |id| project.tracks.iter().any(|track| track.id == id);
         let last: Vec<(TrackId, u64)> = self
             .requests
@@ -938,9 +1216,27 @@ impl Runtime {
             // 当てた起動が、置き換えられてもいないのに鳴っていない: フォローアクションが止めた。
             if entry.launch <= report.applied && is_last(entry) && !held(entry) {
                 entry.moved = None;
-                if matches!(entry.action, LaunchAction::Start { .. }) {
-                    entry.action = LaunchAction::Stop;
-                    entry.quantize = LaunchQuantize::None;
+                let lane = report.lanes.iter().find(|lane| lane.track == entry.track);
+                // 待っているうちに行が移って、取り消された: 前から鳴っているものは、まだ鳴っている。
+                let other = lane.is_some_and(|own| own.active.is_some() || own.song.is_some());
+                let stopped = lane.is_some() && !other;
+                let restarted = lane.is_some_and(|own| own.active.is_some());
+                match entry.action {
+                    LaunchAction::Start { .. } if other => entry.action = LaunchAction::Cancelled,
+                    // 止めた・曲に戻したあとで、行が、前と同じ起動のまま、また鳴らした。
+                    LaunchAction::Stop | LaunchAction::Return if restarted => {
+                        entry.action = LaunchAction::Cancelled;
+                    }
+                    LaunchAction::Start { .. } => {
+                        entry.action = LaunchAction::Stop;
+                        entry.quantize = LaunchQuantize::None;
+                    }
+                    // 曲に戻したあとで、行が止めた。
+                    LaunchAction::Return if stopped => {
+                        entry.action = LaunchAction::Stop;
+                        entry.quantize = LaunchQuantize::None;
+                    }
+                    _ => {}
                 }
             }
         }

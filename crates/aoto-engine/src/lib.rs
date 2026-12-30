@@ -36,6 +36,7 @@ pub mod preview;
 mod racks_tests;
 pub mod record;
 pub mod route;
+pub mod row;
 pub mod scheduler;
 mod song;
 mod stems;
@@ -68,6 +69,7 @@ use notes::NoteChain;
 use plan::{ClipPlan, RenderPlan, Stamp};
 use record::{AskedAt, At, RecordOrder, Recorder};
 use route::{Cue, Port};
+use row::RowClock;
 use scheduler::Sink;
 use serde::Serialize;
 pub use song::{frame_of, song_end, song_frames, Play};
@@ -115,6 +117,10 @@ struct Slots {
     fingers: Fingers,
     /// 置き場ごとの、そのトラックの起動の状態 ([`launch`])。
     lanes: Vec<Lane>,
+    /// 起動した行 ([`row`])。
+    row: RowClock,
+    /// 計画の依頼を、最後に当てたフレーム ([`Lane::is_asked`])。
+    asked_at: SampleFrame,
     /// 置き場ごとの、発音を最後に合わせたもの ([`Lane::entry`])。違うものが鳴っていたら、入り直している。
     sounded: Vec<Entry>,
     /// まだ何も頼まれていないトラックの出所。
@@ -159,6 +165,8 @@ impl Slots {
             gates: vec![Gate::SHUT; MAX_TRACKS],
             fingers: Fingers::NONE,
             lanes: vec![Lane::at(home); MAX_TRACKS],
+            row: RowClock::default(),
+            asked_at: SampleFrame::ZERO,
             sounded: vec![Entry::Silent; MAX_TRACKS],
             home,
             route: vec![NO_SLOT; MAX_TRACKS],
@@ -279,7 +287,16 @@ impl Slots {
 
     /// 待っている依頼か、次のフォローアクションがあるか。
     fn waiting(&self) -> bool {
-        self.lanes.iter().any(Lane::is_waiting)
+        self.row.is_waiting() || self.lanes.iter().any(Lane::is_waiting)
+    }
+
+    /// 起動したクリップが 1 つも鳴っていなければ、行も終わる。
+    fn end_row(&mut self) {
+        if let Some(row) = self.row.active {
+            if !self.lanes.iter().any(|lane| lane.keeps_row(row.launch)) {
+                self.row.end();
+            }
+        }
     }
 
     /// 待っている依頼とフォローアクションのうち、頭の拍が `now.0`、次のフレームの頭の拍が `now.1` のフレームのものを起こす
@@ -287,18 +304,30 @@ impl Slots {
     fn due(
         &mut self,
         plan: &RenderPlan,
-        now: (Beats, Beats),
+        (frame, now): (SampleFrame, (Beats, Beats)),
         wrapped: Option<Beats>,
         work: &mut Work,
     ) -> bool {
         let mut changed = false;
+        let row = self.row.due(plan.rows(), plan.follow_seed(), now, wrapped);
+        let fresh = self.asked_at == frame;
         for (track, route) in plan.tracks().iter().zip(&self.route) {
             let (Some(lane), Some(sounded)) =
                 (self.lanes.get_mut(*route), self.sounded.get_mut(*route))
             else {
                 continue;
             };
-            let fired = lane.due(track, (plan.follow_seed(), self.home), now, wrapped);
+            let along = row.filter(|row| {
+                let asked = lane.is_asked((row.launch, now.1), wrapped.is_some(), fresh);
+                track.has_clips && !asked
+            });
+            let went = along.map_or(Fired::Nothing, |row| {
+                lane.go_with_row(track, &row, row.place.is_none() || plan.rows().stops, now)
+            });
+            let fired = match went {
+                Fired::Moved => went,
+                _ => lane.due(track, (plan.follow_seed(), self.home), now, wrapped),
+            };
             changed |= matches!(fired, Fired::Request | Fired::Moved | Fired::Placed);
             work.follows += u64::from(matches!(fired, Fired::Moved | Fired::Stayed));
             work.placements += u64::from(matches!(fired, Fired::Placed));
@@ -307,6 +336,7 @@ impl Slots {
                 *sounded = Entry::Moved;
             }
         }
+        self.end_row();
         changed
     }
 
@@ -336,6 +366,10 @@ impl Slots {
     ) {
         let song = clock.map_or(Beats::ZERO, |at| at.timeline.beats_at(at.frame));
         let lead = clock.map_or(Beats::ZERO, |at| at.lead);
+        if let Some(at) = clock.filter(|_| whose != Whose::Changed) {
+            let next = at.timeline.beats_at(at.frame.saturating_add(1));
+            self.row.rewind(plan.rows(), song, next);
+        }
         let tracks = plan.tracks().iter().zip(chains.iter_mut().zip(flows));
         for ((track, (chain, flow)), index) in tracks.zip(self.route.iter().copied()) {
             let (Some(lane), Some(strip), Some(pool), Some(played), Some(hand), Some(sounded)) = (
@@ -679,6 +713,7 @@ impl Engine {
     /// トラックごとの状態をすべて捨てる (何が起動しているかも)。
     fn clear_tracks(&mut self) {
         self.slots.free(|_| true);
+        self.slots.row = RowClock::default();
         self.chains.iter_mut().for_each(Chain::clear);
         self.flows.iter_mut().for_each(Flow::clear);
         self.scores.iter_mut().for_each(Score::clear);
@@ -807,6 +842,7 @@ impl Engine {
     pub fn launches(&self) -> Launches {
         let mut launches = Launches {
             applied: self.launched,
+            row: self.slots.row,
             ..Launches::default()
         };
         let seated = self.slots.owners.iter().zip(&self.slots.lanes);
@@ -820,6 +856,7 @@ impl Engine {
                         next: None,
                         song: song::Spot::NOWHERE,
                         since: Beats::ZERO,
+                        asked: false,
                         ..*lane
                     },
                 });
@@ -849,6 +886,9 @@ impl Engine {
         for active in lanes.filter_map(|lane| lane.source.active_mut()) {
             active.done = Beats::ZERO;
         }
+        if let Some(row) = &mut self.slots.row.active {
+            row.done = Beats::ZERO;
+        }
     }
 
     /// `resume` のところから続ける: 次の `render` は、書くブロックの先頭を `resume.position` とし、受け取った計画を、
@@ -864,6 +904,7 @@ impl Engine {
         self.generation = Some(resume.document);
         self.launched = resume.launches.applied;
         self.slots.lanes.fill(Lane::at(self.slots.home));
+        self.slots.row = resume.launches.row;
         for TrackLane { track, lane } in resume.launches.lanes.iter().flatten() {
             let Some(index) = self.slots.place_of(*track) else {
                 continue;
@@ -1075,6 +1116,13 @@ impl Engine {
             );
             let states = (&mut *self.chains, &mut *self.flows, &mut *self.scores);
             self.slots.launch(plan, self.launched, &now, states);
+            let mut lanes = self.slots.lanes.iter();
+            let going = lanes.any(|lane| lane.source.active().is_some() && !lane.asked);
+            self.slots
+                .row
+                .adopt(plan.rows(), self.launched, &now, going);
+            self.slots.asked_at = self.frame;
+            self.slots.end_row();
             self.launched = plan.launches();
             let whose = match turn {
                 Turn::Retriggered => Whose::Retriggered,
@@ -1115,6 +1163,8 @@ impl Engine {
                                 lane.align(track, from, to, signature);
                             }
                         }
+                        let row = &mut self.slots.row;
+                        row.align(plan.rows(), from, to, signature);
                     }
                     Jump::Wrapped {
                         start,
@@ -1123,6 +1173,7 @@ impl Engine {
                     } => {
                         // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
                         self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
+                        self.slots.row.wrap(by);
                         // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
                         self.shift_live(-signed(by.ticks()));
                         self.beat = signed(start.ticks());
@@ -1326,7 +1377,8 @@ impl Engine {
         };
         let next = self.frame.saturating_add(1);
         let now = (timeline.beats_at(self.frame), timeline.beats_at(next));
-        self.slots.due(plan, now, wrapped, &mut self.work)
+        self.slots
+            .due(plan, (self.frame, now), wrapped, &mut self.work)
     }
 
     /// 録音を頼む ([`record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
@@ -1454,6 +1506,7 @@ impl Engine {
         let timeline = self.transport.timeline()?;
         let waiting = self.slots.lanes.iter();
         let waiting = waiting.filter_map(|lane| lane.next_frame(timeline));
+        let waiting = waiting.chain(self.slots.row.next_frame(timeline));
         let edge = self
             .recorder
             .next_frame(timeline, self.frame, plan.transport().signature);
@@ -1509,6 +1562,8 @@ impl Engine {
             fingers,
             owners: _,
             sounded: _,
+            row: _,
+            asked_at: _,
             home: _,
         } = &mut self.slots;
         let (mut start, mut offset, mut lead) = (self.frame, 0, lead);
