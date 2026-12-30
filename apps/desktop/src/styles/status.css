@@ -1,0 +1,242 @@
+/* 下の帯の右端: 音声の状態。押すと、音声の設定の欄が開く。音が出ない状態は、色で知らせる。 */
+.status .audio-state {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.status .audio-state.silent {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+/* 面を切り替えるボタン。詰めて並べる: 出力の面の項目が、1 行に入るように。 */
+.prefs-faces {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+.prefs-faces button {
+  padding: 0 5px;
+}
+
+/* 音声の設定の欄。下の帯のすぐ上に開く。幅が足りなければ、項目は折り返す。 */
+.prefs {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.prefs-row {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.prefs label,
+.prefs-value {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 右の下向きの三角は、打ち込む欄と見分けるための、選ぶ欄の印。 */
+.prefs select,
+.export-row select {
+  min-width: 0;
+  max-width: 260px;
+  height: 26px;
+  padding: 0 20px 0 6px;
+  font: inherit;
+  color: inherit;
+  background:
+    linear-gradient(to bottom right, var(--ink) 50%, transparent 50%) right 6px center / 4px 5px no-repeat,
+    linear-gradient(to bottom left, var(--ink) 50%, transparent 50%) right 10px center / 4px 5px no-repeat,
+    var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+}
+
+.prefs button {
+  flex: none;
+  height: 26px;
+}
+
+.prefs button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.midi-inputs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* MIDI の割り当て: 一覧が長くても、トラックの列が入る高さに収める (中でスクロールする)。 */
+.mappings {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.mapping-hint {
+  color: var(--accent);
+}
+
+.mapping-list {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-height: 58px;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* 低い窓では、見せるのは 1 行ずつ。 */
+@media (height < 760px) {
+  .mapping-list {
+    max-height: 26px;
+  }
+}
+
+.mapping-row,
+.mapping-range {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mapping-range {
+  flex: none;
+}
+
+.mapping-mark {
+  flex: none;
+  color: var(--on-warn);
+  background: var(--warn);
+  padding: 0 4px;
+}
+
+/* 割り当てるあいだ、選べる部品に印を付ける。 */
+body.mapping [data-map],
+.pickable {
+  outline: var(--bw) dashed var(--accent);
+  outline-offset: -1px;
+  cursor: pointer;
+}
+
+.midi-port {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prefs-state {
+  flex-wrap: nowrap;
+  font-size: 11px;
+}
+
+.prefs-state .dim {
+  flex: none;
+}
+
+.prefs-state .dim.fit {
+  flex: 0 1 auto;
+}
+
+/* 種類を選ぶ項目 (音源・歪み・フィルター)。項目名の位置に置く。 */
+
+/* クリップの名前は長い: 欄の幅は、いちばん長い名前では決まらない。 */
+.follow-panel select {
+  width: 13ch;
+  text-overflow: ellipsis;
+}
+
+.lane-tools > select {
+  flex: none;
+  height: 22px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+.param select {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 10px;
+  color: inherit;
+  text-transform: uppercase;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.param .dim + select {
+  flex: 2;
+}
+
+/* 下の帯。CLI の行と結果は、収まらなければ … で省略する (.fit)。 */
+.status {
+  height: var(--status-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  font-size: 11px;
+  background: var(--panel2);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.status .label {
+  flex: none;
+}
+
+/* 先に縮むのは CLI の行。結果 (ok、エラー) は帯の 6 割までを使え、それを超える分だけ省略する。 */
+.status .line {
+  /* 名前の中の続いた空白も、そのまま写し取れるように。 */
+  white-space: pre;
+  flex: 0 1000 auto;
+}
+
+/* 「未保存の編集を記録できていません: 理由」。理由は長いことがあるので、帯の 4 割まで (全文は title に出る)。 */
+.status .guard {
+  flex: 0 1 auto;
+  max-width: 40%;
+}
+
+.status .result {
+  flex: 0 1 auto;
+  max-width: 60%;
+}

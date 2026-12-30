@@ -3,7 +3,7 @@
 import type { Page } from "@playwright/test";
 
 export const DESIGN_MESSAGE = [
-  "Blueprint テーマの決まりに合わない要素があります (下の一覧)。apps/desktop/src/styles.css を直してください。",
+  "Blueprint テーマの決まりに合わない要素があります (下の一覧)。apps/desktop/src/styles/ の CSS を直してください。",
   "  角丸: border-radius は 0 だけ。ブラウザ既定の角丸が出る要素 (button, select, input) には `border-radius: 0` を書く。",
   "  フォント: font-family は :root だけで決める。ブラウザ既定のフォントになる要素 (button, select, input) には `font: inherit` を書く。",
   "  名前: 使う人の付けた名前は、付けたとおりに見せる。名前を入れる要素に class `fit` を付けるか、text-transform: none を書く。",

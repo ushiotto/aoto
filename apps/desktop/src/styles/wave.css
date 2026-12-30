@@ -1,0 +1,332 @@
+/* 波形。ハンドルは区間の外側へ出すので、枠のまわりを空ける。 */
+.wave {
+  margin: 0;
+}
+
+/*
+ * 波形と、その上の帯。ポインターの場所を、見ている範囲の中の位置にするので、中身の幅はどれも同じ。左右の余白は、両端のハンドルの場所:
+ * 外に余らせるのではなく、枠の中に持つ。
+ */
+.wave-stage {
+  padding: 0 var(--wave-gutter);
+}
+
+.wave-plot {
+  position: relative;
+  height: 96px;
+  padding: 0 var(--wave-gutter);
+  margin: 0 calc(-1 * var(--wave-gutter));
+  background: var(--panel) content-box;
+}
+
+/* ハンドルのない波形 (ウェーブテーブルの 1 周期) は、余白のいらない、枠いっぱい。 */
+.wave > .wave-plot {
+  padding: 0;
+  margin: 0;
+}
+
+.found-wave .wave-plot {
+  height: 40px;
+  padding: 0;
+  margin: 0;
+}
+
+.wave-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wave-played {
+  fill: var(--clip);
+}
+
+.wave-zero {
+  stroke: var(--grid-step);
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-shape {
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-fade {
+  fill: var(--warn);
+  fill-opacity: 0.4;
+}
+
+.wave-loop {
+  fill: var(--accent);
+}
+
+.wave-cut {
+  stroke: var(--warn);
+  stroke-width: 2px;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-edge {
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+
+/* つまむところは、区間の端の線の外側に付ける (両端が同じ場所でも、重ならない)。 */
+.wave-handle {
+  position: absolute;
+  width: 14px;
+  height: 18px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--ink);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.wave-handle.start,
+.wave-handle.loop-start {
+  margin-left: -14px;
+}
+
+.wave-handle.start,
+.wave-handle.end {
+  top: 0;
+}
+
+.wave-handle.loop-start,
+.wave-handle.loop-end {
+  bottom: 0;
+}
+
+.wave-handle.begin {
+  top: 20px;
+  margin-left: -7px;
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.wave-handle.fade,
+.wave-handle.fade-in,
+.wave-handle.fade-out {
+  margin-left: -7px;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+/* 入りと出は、同じところに重なることがあるので、段を分ける。出とクロスフェードは、一緒には出ない。 */
+.wave-handle.fade,
+.wave-handle.fade-out {
+  top: 39px;
+}
+
+.wave-handle.fade-in {
+  top: 58px;
+}
+
+.wave-handle:focus-visible,
+.wave-handle.dragging {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* 見えていないものは、フォーカスだけを受ける (受けたら、そこへ動く)。 */
+.wave-handle.away {
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wave-zoom {
+  display: flex;
+  gap: 2px;
+}
+
+/* 拡大しているあいだの、波形の下の行。外にあるものの数は、それがあるほうの端に置く。 */
+.wave-sight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  margin: 0 14px;
+  font-size: 11px;
+}
+
+.wave-sight output {
+  order: 1;
+  flex: 1;
+}
+
+.wave-beyond {
+  height: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.wave-beyond.right {
+  order: 2;
+}
+
+.wave-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dim);
+}
+
+.wave .wave-note {
+  margin: 4px 14px 0;
+}
+
+/* 音の拍の線。小節の頭は濃く。 */
+.wave-beat {
+  stroke: var(--grid-step);
+  vector-effect: non-scaling-stroke;
+}
+
+.wave-bar {
+  stroke: var(--dim);
+  vector-effect: non-scaling-stroke;
+}
+
+/* ワープのマーカーの帯。波形と同じ左右の位置に並ぶ。 */
+.marker-strip {
+  position: relative;
+  height: 16px;
+  cursor: copy;
+  touch-action: none;
+  background: var(--panel);
+  border-bottom: 1px solid var(--ink);
+}
+
+.marker-strip svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 掴んでいるあいだは、足すのではなく動かす。 */
+.marker-strip.dragging {
+  cursor: ew-resize;
+}
+
+/* 打音の頭 (帯の下の端)。マーカーは、ここに合う。 */
+.marker-hits {
+  stroke: var(--dim);
+  vector-effect: non-scaling-stroke;
+}
+
+.marker-flags {
+  stroke: var(--accent);
+  stroke-width: 5px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 選んだマーカーの印。掴むのは帯のほうなので、ポインターは通す。 */
+.marker {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 15px;
+  margin-left: -4.5px;
+  pointer-events: none;
+}
+
+/* 下を指す形: 同じ色のフェードと、そのつまみの上にあっても、見分けられる。 */
+.marker.chosen,
+.marker.chosen::before {
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+.marker.chosen {
+  width: 13px;
+  margin-left: -6.5px;
+  background: var(--ink);
+}
+
+.marker.chosen::before {
+  content: "";
+  position: absolute;
+  inset: 1px 2px 3px;
+  background: var(--warn);
+}
+
+/* 枠は、すぐ下の波形より手前に: 下の辺も見えるように。 */
+.marker-strip:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ワープの段: 入り切り、区間の小節の数、もとのテンポ、マーカー。 */
+.warp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: 0 14px;
+  font-size: 11px;
+}
+
+.warp-bar > :not(.spacer) {
+  flex: none;
+}
+
+.warp-bar button {
+  height: 22px;
+  padding: 0 8px;
+}
+
+.warp-bar .fit {
+  flex: 0 1 auto;
+}
+
+.warp-bar .warp-tempo {
+  margin-left: 14px;
+}
+
+.warp-bar .marker-beat {
+  text-transform: none;
+  width: 88px;
+  text-align: right;
+}
+
+.slice-bar select {
+  height: 22px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+/* 切れ目の線。いつも切れるところは、動かせないので、色で分ける。 */
+.slice-cuts {
+  fill: none;
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+
+.marker-strip .slice-fixed {
+  stroke: var(--ink);
+  stroke-width: 5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.slice-cuts.slice-fixed {
+  stroke: var(--ink);
+}
+
+.asset-help {
+  font-size: 11px;
+}

@@ -1,0 +1,159 @@
+.strip {
+  height: var(--strip-h);
+  flex: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+.param {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.param .dim {
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.param button {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+}
+
+.param strong {
+  width: 34px;
+  flex: none;
+  text-align: right;
+  font-size: 12px;
+}
+
+/* ミキサー: チェーンを出たあとの音量・パン・ミュート / ソロ / アームと、メーター。音作りの下に、線で分けて置く。 */
+.mixer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: var(--bw) solid var(--ink);
+}
+
+/* 音源のないストリップは、下にそろえる: 音量・パン・ミュートの行が、どの列でも同じ高さに並ぶ。 */
+.strip.master,
+.strip.return,
+.strip.group {
+  justify-content: flex-end;
+}
+
+/* トラックのストリップは中身が中央にあり、下に 3px 余る。同じだけ空ける。 */
+.strip.return,
+.strip.group {
+  padding-bottom: 7px;
+}
+
+.busses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  margin-bottom: auto;
+}
+
+.busses button {
+  height: 24px;
+  padding: 0 6px;
+}
+
+.param .fold {
+  width: 36px;
+  font-size: 10px;
+}
+
+.param .switch[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.param .switch.mute[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--ink);
+}
+
+.param .switch.arm[aria-pressed="true"] {
+  background: var(--error);
+}
+
+/* マスターの聞こえる大きさ。押すと測り直す。桁が変わっても、3 つの場所は動かない。 */
+.param .loudness {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.1fr;
+  align-items: center;
+  padding: 0 4px;
+  font-size: 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.param .loudness i {
+  font-style: normal;
+  color: var(--dim);
+}
+
+.param .loudness .hot,
+.param .loudness .hot i {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+/* 左右 2 本の棒。うしろがピーク、手前が RMS。0 dB を超えたら、棒の色が変わる。 */
+.meter {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  height: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+}
+
+.meter-side {
+  position: relative;
+  flex: 1;
+}
+
+.meter-peak,
+.meter-rms {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--dim);
+}
+
+.meter-rms {
+  background: var(--accent);
+}
+
+.meter.over .meter-peak {
+  background: var(--warn);
+}
+
+.param strong.hot {
+  background: var(--warn);
+  color: var(--on-warn);
+}

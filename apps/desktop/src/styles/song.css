@@ -1,0 +1,465 @@
+/* 曲の画面。目盛りの行は上に残り、行だけが縦にスクロールする。横は、見ている範囲を動かす (スクロールしない)。 */
+.song {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 160px;
+  margin: var(--session-pad);
+  display: flex;
+  border: var(--bw) solid var(--ink);
+}
+
+.song:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.song-rows {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden auto;
+}
+
+.song-top,
+.song-row {
+  display: grid;
+  grid-template-columns: var(--song-head-w) minmax(0, 1fr);
+  height: var(--song-row-h);
+}
+
+.song-top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.song-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  border-right: var(--bw) solid var(--ink);
+}
+
+.song-tool {
+  height: 22px;
+  padding: 0 6px;
+}
+
+.song-tool[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.song-ruler,
+.song-lane {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.song-ruler {
+  cursor: pointer;
+  touch-action: none;
+}
+
+.song-ruler.pulling {
+  cursor: ew-resize;
+}
+
+.song-bar,
+.song-beat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-top: 6px;
+  text-indent: 4px;
+  border-left: 1px solid var(--ink);
+}
+
+.song-beat {
+  top: 60%;
+}
+
+.song-loop {
+  position: absolute;
+  top: 0;
+  height: 5px;
+  border: 1px solid var(--dim);
+}
+
+.song-loop.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.song-row {
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.song-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px;
+  background: var(--panel);
+  border-right: var(--bw) solid var(--ink);
+}
+
+.song-head > :first-child {
+  flex: 1;
+}
+
+/* トラックの名前。押すと、右の欄が開く。 */
+.song-track {
+  height: 100%;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.song-track:active {
+  background: none;
+}
+
+.song-track[aria-pressed="true"] {
+  font-weight: 700;
+}
+
+.song-track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 音の出所と、待っているもの。2 段にして、トラックの名前の幅を残す。 */
+.song-word {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 11px;
+  line-height: 13px;
+}
+
+.song-row.selected .song-head {
+  background: var(--panel2);
+}
+
+.song-cell {
+  position: relative;
+  min-width: 0;
+}
+
+.song-lane {
+  padding: 4px 0;
+}
+
+/* 選んでいる配置。離れている行の破線の上でも、見分けが付く。 */
+.song-chosen {
+  position: absolute;
+  inset: 4px auto 4px 0;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+/* 録っている演奏の、曲に並ぶことになるもの。枠だけで、下の配置は隠れる (終えると切られる)。止めていたところは斜線。 */
+.song-performed {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.performed-span {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  padding: 0 5px;
+  line-height: 18px;
+  background: var(--bg);
+  border: 1px solid var(--warn);
+}
+
+.performed-span.growing {
+  border-right: 0;
+}
+
+.performed-span.rest::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(135deg, var(--dim) 0 1px, transparent 1px 6px);
+}
+
+/* 掴んで動かしている配置。もとのところは薄く、行き先は枠。 */
+.song-lifted,
+.song-landing,
+.song-lost {
+  position: absolute;
+  inset: 4px auto 4px 0;
+  pointer-events: none;
+}
+
+.song-lifted {
+  background: var(--bg);
+  opacity: 0.6;
+}
+
+.song-landing {
+  background: var(--clip);
+  border: 2px solid var(--accent);
+}
+
+.song-landing.refused {
+  background: none;
+  border: 2px dashed var(--error);
+}
+
+/* 離すと無くなるところ。行き先の枠の上に描く。 */
+.song-lost {
+  background: repeating-linear-gradient(135deg, var(--ink) 0 2px, transparent 2px 6px);
+}
+
+/* 失うもの、置けない理由。行のすぐ下 (下の端の行では、すぐ上) に出す。 */
+.song-told {
+  position: absolute;
+  z-index: 1;
+  max-width: calc(100% - var(--song-head-w));
+  padding: 2px 6px;
+  color: var(--panel);
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.song-told.above {
+  transform: translateY(-100%);
+}
+
+.song-lane.dim {
+  padding: 5px 8px;
+}
+
+.song-lane ul {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.song-lane svg {
+  display: block;
+}
+
+.song-blocks {
+  fill: var(--clip);
+  stroke: var(--ink);
+}
+
+/* 狭い配置の集まり。塗りつぶして低く描くので、枠のある 1 つの長い配置と見分けが付く。 */
+.song-bands {
+  fill: var(--ink);
+}
+
+.song-name {
+  position: absolute;
+  top: 6px;
+  padding: 0 5px;
+}
+
+/* 掴める端 (src/logic/songMove.ts の GRAB と同じ幅)。 */
+.song-name.opens::before,
+.song-name.closes::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.song-name.opens::before {
+  left: 0;
+}
+
+.song-name.closes::after {
+  right: 0;
+}
+
+/* 曲から離れているトラック: 配置は鳴っていない。枠を破線に、文字を薄くする (左の列に、いつも言葉が出る)。 */
+.song-row.away .song-blocks {
+  fill: none;
+  stroke: var(--dim);
+  stroke-dasharray: 3 3;
+}
+
+.song-row.away .song-bands {
+  fill: var(--dim);
+}
+
+.song-row.away .song-name {
+  color: var(--dim);
+}
+
+.song-empty {
+  margin: 0;
+  padding: 12px 12px 12px calc(var(--song-head-w) + 12px);
+}
+
+/* 曲の時間の線の欄。左の見出しと絵の境は、上の行と同じところ: 同じ拍が、真下に来る。 */
+.song-line {
+  flex: none;
+  margin: 0 var(--session-pad) 10px;
+  border: var(--bw) solid var(--ink);
+  background: var(--panel);
+}
+
+.song-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.song-line-body {
+  position: relative;
+  display: flex;
+  border-bottom: 1px solid var(--grid-step);
+}
+
+.song-line figure {
+  margin: 0;
+}
+
+.song-line-picks {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  width: calc(var(--song-head-w) - 42px);
+  padding: 0 6px 0 8px;
+}
+
+.song-line-host {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+}
+
+.song-line-open {
+  height: 22px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+
+.song-line-open[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.song-line .song-line-picks select {
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  font: inherit;
+  font-size: 11px;
+  color: inherit;
+  background: var(--bg);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
+.song-line .lane-edges {
+  width: 42px;
+  padding-right: 6px;
+  border-right: var(--bw) solid var(--ink);
+}
+
+.song-line-stage {
+  position: relative;
+  flex: none;
+}
+
+.song-line-coming {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  margin-left: 42px;
+  padding: 0 12px;
+  border-left: var(--bw) solid var(--ink);
+}
+
+.song-line .lane-plot {
+  isolation: isolate;
+  overflow: hidden;
+  border: 0;
+  background-image: none;
+}
+
+.song-line .lane-plot:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 線にも、フォーカスの枠にも、重ならない。 */
+.song-line-back {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.song-line-band,
+.song-line-bar,
+.song-line-beat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.song-line-band {
+  background: var(--panel2);
+}
+
+.song-line-bar {
+  border-left: 1px solid var(--grid-step);
+}
+
+.song-line-beat {
+  border-left: 1px solid var(--grid-row);
+}
+
+.song-line .lane-tools {
+  margin: 2px 6px 2px var(--song-head-w);
+}
+
+/* 行の上に重ねる、再生位置の線。スクロールする要素の外に置く: 行と一緒に流れない。 */
+.song-over {
+  position: absolute;
+  inset: 0 0 0 var(--song-head-w);
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* いくつ選んでいるか。見えていない行のものも数える。 */
+.song-count {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 2px 6px;
+  color: var(--panel);
+  background: var(--accent);
+}
+
+.song-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}

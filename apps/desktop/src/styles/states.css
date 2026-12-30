@@ -1,0 +1,124 @@
+/* デバイスを消す前の確認。見出しがそのまま問いに替わる (トラックと同じ)。 */
+.device-head.confirm {
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  font-weight: 700;
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+.device-head.confirm span {
+  flex: 1;
+}
+
+.device-head.confirm button {
+  height: 20px;
+  color: var(--ink);
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+/* デバイスチェーンの欄の、フォーカスと、ハンドルの状態。 */
+.dial:focus-visible,
+.eq-handle:focus-visible,
+.chain button:focus-visible,
+.chain select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.device-head button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* フォルダを足すと、ここへ移る (押したあとなので、:focus-visible にはならない)。次は Enter で始まると、見て分かるように。 */
+.sound-folders [data-operation="sound_scan"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sound-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.eq.bypassed .eq-handle {
+  background: var(--dim);
+}
+
+.eq .eq-handle.off {
+  color: var(--dim);
+  background: var(--bg);
+  border: 1px dashed var(--dim);
+}
+
+.eq .eq-handle.dragging {
+  color: var(--on-warn);
+  background: var(--warn);
+}
+
+/* 反転したグループの見出しの中の文字。 */
+.head.group .dim,
+.head.group .track-name {
+  color: inherit;
+}
+
+.head.group .track-remove,
+.head.group .track-name-input {
+  color: var(--ink);
+}
+
+.head.group .track-name:focus-visible {
+  outline-color: var(--bg);
+}
+
+/* 音作りのつまみをたたんだ帯: ミキサーと、欄を開くボタンだけ。どの列も、下にそろえる。 */
+.folded .session {
+  flex-basis: calc(var(--session-rows-h) + var(--strip-folded-h));
+}
+
+.folded .session.routed {
+  flex-basis: calc(var(--session-rows-h) + var(--strip-folded-h) + var(--route-h));
+}
+
+.folded .slots > button,
+.folded .scene-row > button {
+  scroll-margin-bottom: calc(var(--strip-folded-h) + var(--gap));
+}
+
+.folded .feeds-view {
+  max-height: calc(100cqh - var(--head-h) - var(--route-h) - var(--strip-folded-h) - 2 * var(--gap) - 10px);
+}
+
+.folded .strip {
+  height: var(--strip-folded-h);
+  justify-content: flex-end;
+  padding-bottom: 4px;
+}
+
+/* たたんだときは、足すボタンを 1 行に並べる。 */
+.folded .busses {
+  flex-direction: row;
+}
+
+.folded .busses button {
+  flex: 1;
+  padding: 0;
+  font-size: 10px;
+}
+
+/* 画面の切り替え (セッションと曲)。開いているほうを塗る。 */
+.pages {
+  flex: none;
+  display: flex;
+}
+
+.page + .page {
+  border-left: 0;
+}
+
+.page[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
