@@ -1,8 +1,8 @@
 // 音の入る先が、押したときに見ていたままか (src/logic/premise.ts の一部)。
 import type { ImportTarget, SlotRef, Spread, View } from "../types";
 import { sameInstrument, samePad, sameSampler, sameSound, trackIn } from "./premiseParts";
+import { freeNotes, freeScenes } from "./freeSpots";
 import { isEmptyFor, openBlank } from "./slots";
-import { freeNotes, freeScenes } from "./spread";
 
 export const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
 const SAMPLER_CHANGED = "そのサンプラーは、もう無いか、別の音に替わっています。何もしていません";

@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { samplerDevice } from "../test/samplerFixture";
 import { drumTrack, padOn } from "../test/padFixture";
-import { clip, project, scenesOf, track, view } from "../test/fixtures";
+import { clipsIn, project, scenesOf, track, view } from "../test/fixtures";
 import type { Project } from "../types";
 import type { Source } from "./sampler";
 import { objection, stated, type Aim } from "./premiseFiles";
@@ -68,13 +68,13 @@ test("a file request also needs its target: the same content under the same numb
   }
 });
 
+const song = (filled: readonly number[], note = 60) => {
+  const scenes = scenesOf(3);
+  const voice = track({ id: 9, role: "audio", clips: clipsIn(scenes, filled) });
+  return view({ project: project({ scenes, tracks: [voice, drumTrack([padOn(20, note, null)])] }) });
+};
+
 test("several files need every place they were shown to take, and no other", () => {
-  const song = (filled: readonly number[], note = 60) => {
-    const clips = [1, 2, 3].map((id) => (filled.includes(id) ? clip({ id }) : null));
-    const voice = track({ id: 9, role: "audio", clips });
-    const drums = drumTrack([padOn(20, note, null)]);
-    return view({ project: project({ scenes: scenesOf(3), tracks: [voice, drums] }) });
-  };
   const files = ["/a.wav", "/b.wav"];
   const down: Aim = {
     op: "assets_import",

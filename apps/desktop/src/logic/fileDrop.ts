@@ -51,7 +51,7 @@ function midiArrival(project: View["project"], name: string, { over: at, pad }: 
 function severalArrival(project: View["project"], { paths, over: at, pad }: FileHold, busy: boolean): Arrival {
   const none = { label: "", at, pad, target: null };
   if (busy) return { ...none, words: "まだ取り込めません: 前の取り込みが終わるのを待っています" };
-  if (paths.some(isMidiPath)) return { ...none, words: "MIDI ファイルは、1 つずつ落とします" };
+  if (paths.some((path) => isMidiPath(path))) return { ...none, words: "MIDI ファイルは、1 つずつ落とします" };
   const count = paths.length;
   if (count > IMPORT_LIMITS.files)
     return {

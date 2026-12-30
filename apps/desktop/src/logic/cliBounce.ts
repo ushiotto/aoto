@@ -76,14 +76,15 @@ export function importLine(request: Extract<Request, { op: "asset_import" }>): s
     : liveLine("asset-import", [path], [...intoWords(into), ...options]);
 }
 
+const spreadWords = (spread: Spread) =>
+  spread.type === "slots"
+    ? ["--track", argument(spread.track), "--scene", argument(spread.scene)]
+    : ["--drums", argument(spread.track), "--note", String(spread.note)];
+
 /** まとめて取り込む行。 */
 export function severalLine(request: Extract<Request, { op: "assets_import" }>): string {
   const { files, into } = request.order;
-  const words = (spread: Spread) =>
-    spread.type === "slots"
-      ? ["--track", argument(spread.track), "--scene", argument(spread.scene)]
-      : ["--drums", argument(spread.track), "--note", String(spread.note)];
-  return liveLine("assets-import", files, [...(into === undefined ? [] : words(into)), ...optionWords(request)]);
+  return liveLine("assets-import", files, [...(into === undefined ? [] : spreadWords(into)), ...optionWords(request)]);
 }
 
 /** MIDI ファイルを読む・置く・書く行。 */

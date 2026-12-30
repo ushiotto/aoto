@@ -77,11 +77,12 @@ test("several files on pads take the free notes upward", () => {
   expect(arrival?.words).toContain("C1 から上の新しいパッドへ取り込む (埋まっているところは飛ばす)");
 });
 
+const many = (count: number) => Array.from({ length: count }, (_, index) => `/tmp/${String(index)}.wav`);
+
 test("several files that cannot be taken together are refused with the reason", () => {
   expect(words(holding(slot(10), SEVERAL))).toContain("オーディオトラックのスロットか、ドラムのパッド");
   expect(words(holding({}, SEVERAL), true)).toContain("前の取り込みが終わるのを");
   expect(words(holding({}, ["/a.wav", "/b.mid"]))).toContain("MIDI ファイルは、1 つずつ");
-  const many = (count: number) => Array.from({ length: count }, (_, index) => `/tmp/${String(index)}.wav`);
   expect(words(holding({}, many(65)))).toContain("64 個までです (いま 65 個)");
   expect(filesArrival(SEEN, holding({}, many(64)), false)?.target).not.toBeNull();
 });

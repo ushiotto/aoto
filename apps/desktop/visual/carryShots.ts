@@ -41,10 +41,20 @@ export const CARRY_SHOTS: Shot[] = [
     seen: { ".clip.landing": 1, ".drop-note": 1 },
   },
   {
-    name: "files-refused",
-    shows: "Finder から 2 つ運んできた: 1 度に取り込めるのは 1 つだと、落とす前に言う",
+    name: "files-over-slots",
+    shows:
+      "Finder から 3 つ運んできた: 入る空のスロットすべてに、入る音の名前。いくつがどこから入り、何を飛ばすかの 1 行",
     script: "demo",
-    files: { names: ["kick.wav", "snare.wav"], to: "Lead シーン1 空" },
+    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 3 }, shows: null },
+    files: { names: ["Break 10.wav", "Break 2.wav", "Amen.wav"], to: "Loops シーン4 空" },
+    seen: { ".clip.landing": 3, ".drop-note": 1 },
+  },
+  {
+    name: "files-refused",
+    shows: "Finder から、空きより多く運んできた: 入らないことと、シーンがあといくつ要るかを、落とす前に言う",
+    script: "demo",
+    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 3 }, shows: null },
+    files: { names: Array.from({ length: 12 }, (_, at) => `Break ${String(at + 1)}.wav`), to: "Loops シーン4 空" },
     seen: { ".clip.refused": 1, ".drop-note": 1 },
   },
 ];

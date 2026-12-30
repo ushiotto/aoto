@@ -156,6 +156,10 @@ export function project({ tracks, ...overrides }: Partial<Project> = {}, opened?
   return summarize(whole, opened);
 }
 
+/** シーンの順に、`filled` の ID のシーンだけにクリップがある。 */
+export const clipsIn = (scenes: Project["scenes"], filled: readonly number[]) =>
+  scenes.map(({ id }) => (filled.includes(id) ? clip({ id: 100 + id }) : null));
+
 /** `count` 個のシーン。ID は、1 からの番号と同じ。 */
 export const scenesOf = (count: number): Project["scenes"] =>
   Array.from({ length: count }, (_, index) => ({ id: index + 1, name: "" }));

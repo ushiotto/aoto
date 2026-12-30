@@ -3,7 +3,7 @@ import { screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { answering, external, renderApp, requests, seen, serve } from "./appHarness";
 import { carryFiles, carryTo, settled } from "./fileCarry";
-import { clip, project, scenesOf, track, view } from "./fixtures";
+import { clipsIn, project, scenesOf, track, view } from "./fixtures";
 import { marks, slot } from "./moveHarness";
 import { drumTrack, padOn } from "./padFixture";
 import { press } from "./screenSteps";
@@ -13,13 +13,7 @@ vi.mock(import("../api"));
 const FILES = ["/tmp/Snare 10.wav", "/tmp/Snare 9.wav"];
 const SORTED = ["/tmp/Snare 9.wav", "/tmp/Snare 10.wav"];
 const scenes = scenesOf(3);
-const voice = (...filled: number[]) =>
-  track({
-    id: 12,
-    name: "Voice",
-    role: "audio",
-    clips: scenes.map(({ id }) => (filled.includes(id) ? clip({ id: 50 + id }) : null)),
-  });
+const voice = (...filled: number[]) => track({ id: 12, name: "Voice", role: "audio", clips: clipsIn(scenes, filled) });
 const SONG = project({ scenes, tracks: [voice(2)] });
 const note = () => document.querySelector(".drop-note")?.textContent ?? null;
 const said = () => document.querySelector(".status")?.textContent;

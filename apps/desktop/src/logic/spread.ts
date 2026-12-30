@@ -1,13 +1,11 @@
 // まとめて取り込む音の行き先。決めるのはアプリ (crates/aoto-app/src/several.rs) で、これは、落とす前に見せるための写し: 同じ表
 // (crates/aoto-app/tests/fixtures/spread.json) で、両方を確かめる。DOM に依存しない。
-import { PAD_LIMITS } from "../parameters";
 import type { Project, SceneId, Spread, Track, TrackId } from "../types";
-import type { Under } from "./foundDrag";
-import { drumsOf } from "./foundPads";
-import { padsOf } from "./pads";
+import { drumsOf, type PadPlace } from "./foundPads";
+import { freeNotes, freeScenes } from "./freeSpots";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
-import { slotAt, slotsOf } from "./slots";
+import { slotAt, type Slot } from "./slots";
 
 /** 入るところ: スロットのシーンか、新しいパッドのノート (ファイルの順)。どちらも空なら、取り込むだけ。 */
 export interface Spots {
@@ -21,27 +19,7 @@ export interface Spots {
   skips: boolean;
 }
 
-const LAST_NOTE = 127;
 const NOWHERE: Spots = { track: null, scenes: [], notes: [], where: "", skips: false };
-
-/** `track` の、`scene` から下の空のスロット。 */
-export function freeScenes(project: Project, track: Track, scene: SceneId): SceneId[] {
-  const slots = slotsOf(track, project.scenes);
-  const first = slots.findIndex((slot) => slot.scene.id === scene);
-  return first === -1
-    ? []
-    : slots
-        .slice(first)
-        .filter(({ clip }) => clip === null)
-        .map((slot) => slot.scene.id);
-}
-
-/** `track` の、`note` から上の空いているノート。足せるパッドの数まで。 */
-export function freeNotes(track: Track, note: number): number[] {
-  const pads = padsOf(track);
-  const above = Array.from({ length: Math.max(LAST_NOTE + 1 - note, 0) }, (_, index) => note + index);
-  return above.filter((one) => pads.every((pad) => pad.note !== one)).slice(0, PAD_LIMITS.pads - pads.length);
-}
 
 function downFrom(project: Project, track: Track, scene: SceneId, count: number): Spots | string {
   const order = project.scenes.map(({ id }) => id);
@@ -77,7 +55,11 @@ function upFrom(track: Track, note: number, count: number): Spots | string {
 }
 
 /** `count` 個の音を、`under` に落としたときに入るところ。入れられないなら、そのわけ。 */
-export function spotsAt(project: Project, count: number, { over, pad }: Under): Spots | string {
+export function spotsAt(
+  project: Project,
+  count: number,
+  { over, pad }: { over: Slot | null; pad: PadPlace | null },
+): Spots | string {
   if (pad !== null) {
     const track = drumsOf(project, pad);
     return track === null ? "そのトラックは、もうドラムではありません" : upFrom(track, pad.note, count);

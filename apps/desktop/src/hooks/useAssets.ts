@@ -81,6 +81,23 @@ interface Wiring {
   failed: (error: string) => void;
 }
 
+/** Finder から落ちたファイルの取り込み: 1 つか、いくつもか。 */
+function useDropped(
+  start: (seen: View, aim: AssetAim, given?: string) => Promise<boolean>,
+): Pick<AssetActions, "importDropped" | "importSeveral"> {
+  const importDropped = useCallback(
+    (seen: View, path: string, into?: ImportTarget) => {
+      void start(seen, importingInto(into), path);
+    },
+    [start],
+  );
+  const importSeveral = useCallback(
+    (seen: View, paths: readonly string[], into?: Spread) => start(seen, importingSeveral(paths, into)),
+    [start],
+  );
+  return { importDropped, importSeveral };
+}
+
 /** 音声ファイルの操作。`wiring` の関数は、作り直されないものであること (useCallback)。 */
 export function useAssets({ read, send, open, closeBehind, failed }: Wiring): AssetActions {
   const [problem, setProblem] = useState<AssetProblem | null>(null);
@@ -162,16 +179,7 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
     },
     [start],
   );
-  const importDropped = useCallback(
-    (seen: View, path: string, into?: ImportTarget) => {
-      void start(seen, importingInto(into), path);
-    },
-    [start],
-  );
-  const importSeveral = useCallback(
-    (seen: View, paths: readonly string[], into?: Spread) => start(seen, importingSeveral(paths, into)),
-    [start],
-  );
+  const dropped = useDropped(start);
   const show = useCallback(
     (shown: boolean) => {
       setProblem(null);
@@ -182,8 +190,7 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
   return {
     importFile,
     importFound,
-    importDropped,
-    importSeveral,
+    ...dropped,
     refuse: failed,
     locate,
     verify,
