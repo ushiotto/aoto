@@ -9,9 +9,6 @@ name: Pictures
 # PR の検査には数えない: マージの条件は ci.yml の ci-ok だけで、ここのジョブは、ci.yml のどのジョブとも名前が違う。
 on:
   workflow_dispatch:
-  # 試すあいだだけ。次の commit で外す。
-  push:
-    branches: [ushiotto/export-pictures]
 
 permissions:
   contents: read
