@@ -11,7 +11,7 @@ import type { Page } from "@playwright/test";
 import { CONTROLS } from "./controls";
 
 export const LAYOUT_MESSAGE = [
-  "配置が崩れている要素があります (下の一覧)。apps/desktop/src/styles.css を直してください。",
+  "配置が崩れている要素があります (下の一覧)。apps/desktop/src/styles/ の CSS を直してください。",
   "  ページがスクロールする: あふれる中身は、スクロールする領域 (.session、.roll) の中に置く。flex の子には `min-width: 0` を書かないと、中身の幅まで広がる。",
   "  あふれている: 長さの決まらない文字 (名前、CLI の行、エラー) には `min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap` (続いた空白を見せるなら `pre`) を書き、全文を title に入れる。",
   "    縮んではいけない部品 (ボタン、番号) には `flex: none` を書く。",

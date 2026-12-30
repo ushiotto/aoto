@@ -1,0 +1,424 @@
+/*
+ * ダイアログ (窓を閉じる確認、ショートカットの一覧)。画面の上に重ね、うしろは操作できない。
+ * うしろは隠さない: 線の格子を薄くかけて、止まっていることだけを見せる。
+ */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+
+  /* 固定された見出し・音作り・シーンの列 (z-index 1〜2) より手前。 */
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--veil);
+}
+
+.dialog {
+  min-width: 0;
+  max-width: min(720px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  outline: none;
+  box-shadow: 6px 6px 0 var(--ink);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.dialog p {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.dialog-buttons {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.dialog-buttons button,
+.recovery-list button {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+}
+
+.dialog-buttons button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.dialog-buttons button[aria-disabled="true"] {
+  color: var(--dim);
+  background: var(--panel);
+}
+
+/* 音を書き出すダイアログの項目。1 行に 1 つのこと。幅が足りなければ、折り返す。 */
+.export-fields {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.export-aim,
+.export-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pad-keys > .dim {
+  flex: none;
+  font-size: 11px;
+}
+
+/* パッドの出口: 選ぶ欄と、選ぶと何が起きるか。狭ければ、言葉が次の行へ回る。 */
+.pad-exit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.pad-exit > .dim {
+  font-size: 11px;
+}
+
+.pad-exit-pick {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.export-row > .dim:first-child {
+  width: 84px;
+}
+
+/* 見出しの列 (84px と、すき間 8px) の右から。 */
+.export-row > .export-note {
+  flex-basis: 100%;
+  padding-left: 92px;
+}
+
+.export-row button.on {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* 書き出しとバウンスの結果の帯。片づけるまで、下の帯の上に出る。 */
+.export-news {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--panel);
+  border-top: var(--bw) solid var(--ink);
+}
+
+.export-told {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* MIDI ファイルの中のトラック。1 行に 1 つで、押すと選ぶ。 */
+.midi-tracks {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.midi-tracks li {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.midi-tracks button {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  text-align: left;
+}
+
+.midi-tracks button .fit {
+  flex: 1;
+}
+
+.midi-tracks button[aria-pressed="true"] {
+  background: var(--clip);
+  border-color: var(--accent);
+}
+
+.midi-lost {
+  padding-left: 8px;
+  font-size: 11px;
+  color: var(--error);
+}
+
+/* 前の段で押したボタンと同じ場所に出さないボタン。左の端に離す。 */
+.dialog-buttons button.apart {
+  margin-right: auto;
+}
+
+/* ドラムのパッド: 4×4 のマス目、選んだマスの操作、そのパッドの値。 */
+.pad-kit,
+.pad-face {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pad-board,
+.pad-grid {
+  display: grid;
+  gap: var(--gap);
+}
+
+.pad-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pad-cell {
+  position: relative;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  padding: 3px 4px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: left;
+  text-transform: none;
+  background: var(--clip);
+  border: var(--bw) solid var(--ink);
+}
+
+.pad-cell.empty {
+  background: none;
+  border-color: var(--grid-step);
+}
+
+.pad-cell[aria-selected="true"] {
+  border-color: var(--accent);
+  outline: var(--bw) solid var(--accent);
+}
+
+.pad-cell.landing {
+  background: var(--clip);
+  outline: 3px dashed var(--accent);
+  outline-offset: -3px;
+}
+
+.pad-cell.refused {
+  outline: 3px dashed var(--warn);
+  outline-offset: -3px;
+}
+
+.pad-marks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.pad-cell.silent .fit {
+  color: var(--dim);
+}
+
+.pad-trouble {
+  position: absolute;
+  right: 4px;
+  top: 16px;
+  max-width: 100%;
+  font-size: 9px;
+  line-height: 10px;
+}
+
+.pad-pages,
+.pad-actions,
+.pad-layers,
+.pad-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.pad-pages {
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.pad-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.pad-layers {
+  flex-wrap: wrap;
+}
+
+.pad-pages button,
+.pad-actions button,
+.pad-layers button,
+.pad-kit > button {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.pad-keys .range {
+  flex: 0 1 44px;
+  min-width: 0;
+}
+
+.pad-keys .range:first-child {
+  flex: 1 1 0;
+}
+
+/* 音を探す欄の中のマス目: 一覧に場所を残すので、1 マスは 1 行。鳴らないわけは、読み上げと、重ねると出る言葉で言う。 */
+.found-pads {
+  flex: none;
+  gap: var(--gap);
+}
+
+.found-pads .pad-pages .fit {
+  flex: 1;
+}
+
+.found-pads .pad-cell {
+  height: 26px;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+}
+
+.found-pads .pad-marks {
+  gap: 4px;
+}
+
+.found-pads .pad-trouble {
+  display: none;
+}
+
+.dialog-buttons button:focus-visible,
+.recovery-list button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* 前の起動が残した作業の一覧。多ければ、一覧だけが縦にスクロールする (題と「あとで」は残る)。 */
+.recovery-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: var(--bw) solid var(--ink);
+}
+
+.recovery-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+
+.recovery-list li + li {
+  border-top: 1px solid var(--grid-row);
+}
+
+.recovery-entry {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* Finder から来ているファイルをどうするか。重ねて出すので、下のものは動かない。
+   位置の基準にするのは、出ているあいだだけ (いつもそうすると、関係のない画面の文字の描かれ方まで変わる)。 */
+.stage:has(> .drop-note) {
+  position: relative;
+}
+
+.drop-note {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 5;
+  padding: 8px 12px;
+  color: var(--on-accent);
+  background: var(--accent);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* 音声ファイルの片づけ: 一覧の下に、調べるボタンと、分かったこと。 */
+.tidy {
+  flex: none;
+  max-height: 45%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.tidy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tidy > .recovery-list {
+  width: 100%;
+  flex: none;
+}
+
+.file-names ul {
+  margin: 0;
+  padding: 4px 0 0 16px;
+  font-size: 11px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}

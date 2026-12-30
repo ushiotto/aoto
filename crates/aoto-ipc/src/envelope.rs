@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::omitted::is_false;
 use crate::{
-    is_false, Failure, InstanceId, Request, RequestClass, RequestId, PROTOCOL_MADE,
-    PROTOCOL_VERSION,
+    Failure, InstanceId, Request, RequestClass, RequestId, PROTOCOL_MADE, PROTOCOL_VERSION,
 };
 
 /// 接続の最初に交わす 1 行。クライアントが先に [`Greeting::Hello`] を送り、サーバーが同じ形で答える。

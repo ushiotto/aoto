@@ -1,0 +1,22 @@
+/* 上の帯・セッション・ピアノロール・下の帯を縦に積む。ページはスクロールしない: あふれた分はセッションとピアノロールが持つ。 */
+.app {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 上の帯と下の帯のあいだ: 左にセッションとピアノロール (.stage)、右に、開いていればデバイスチェーンの欄。 */
+.desk {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}

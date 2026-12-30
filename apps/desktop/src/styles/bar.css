@@ -1,0 +1,54 @@
+/* 幅が足りないときに縮むのはファイルの名前だけ。ボタンは縮まない。 */
+.bar {
+  height: var(--bar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.bar h1 {
+  flex: none;
+  margin: 0 16px 0 0;
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+
+.bar button {
+  flex: none;
+}
+
+.tempo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tempo strong {
+  font-size: 17px;
+}
+
+/* 開いているファイルの名前。● は保存していない変更があるしるし。 */
+.file {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 16px;
+}
+
+.unsaved {
+  flex: none;
+  color: var(--warn);
+}
+
+.spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}

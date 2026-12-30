@@ -107,14 +107,14 @@ export interface PresetRow {
   why: string;
   /** 名前を変える・消すことができるか (アプリが、しるしを付けて並べたか)。 */
   editable: boolean;
-  /** 行の高さ (px)。styles.css の `.preset-row` と同じ。 */
+  /** 行の高さ (px)。src/styles/library.css の `.preset-row` と同じ。 */
   height: number;
 }
 
 /** 当てられないもののまとまりの、見出し。 */
 export interface PresetHeading {
   heading: string;
-  /** 高さ (px)。styles.css の `.preset-heading` と同じ。 */
+  /** 高さ (px)。src/styles/library.css の `.preset-heading` と同じ。 */
   height: number;
 }
 
