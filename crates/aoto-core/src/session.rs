@@ -2,13 +2,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::aftermath::Aftermath;
 use crate::audio_clip::ClipCatalog;
+use crate::change::{apply_all, Change, Direction};
 use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
 use crate::envelope::{EnvelopeError, EnvelopeTargetRef};
 use crate::exits::Exits;
 use crate::history::{
-    apply_all, Change, Dial, Direction, Grouping, History, InvalidHistory, Position,
-    HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
+    Dial, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, HostRef, IdAllocator, LineHome, Revision, MAX_COUNTER};
 use crate::macros;

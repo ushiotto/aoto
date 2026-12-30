@@ -1,8 +1,8 @@
 //! ミキサーのつまみと、トラックのサンプルの編集。
 
+use crate::change::Change;
 use crate::command::family::{Mixing, TrackSamples};
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{Host, TrackRef};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamId, ParamValue};

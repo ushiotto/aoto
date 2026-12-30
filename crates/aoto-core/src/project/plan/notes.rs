@@ -1,8 +1,8 @@
 //! ノートの編集。
 
+use crate::change::Change;
 use crate::command::family::{Notes, SeveralNotes};
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{ClipRef, IdAllocator, NoteRef, TrackRef};
 use crate::notes::{louder, shifted, Quantize};
 use crate::project::checks::{check_length, check_pitch, check_start};

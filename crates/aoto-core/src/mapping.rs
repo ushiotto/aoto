@@ -23,8 +23,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::Change;
 use crate::command::{Command, CommandError};
-use crate::history::Change;
 use crate::ids::{
     driven_device, DeviceId, DeviceRef, Host, InvalidSelector, MacroId, MacroRef, MappingId,
     SceneId, SceneRef, TrackId, TrackRef,

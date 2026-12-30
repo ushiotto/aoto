@@ -1,9 +1,9 @@
 //! テンポと、音声ファイルの編集。
 
 use crate::assets::{asset_uses, check_unused, Asset};
+use crate::change::Change;
 use crate::command::family::Assets;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::IdAllocator;
 use crate::project::{check_tempo, Project};
 

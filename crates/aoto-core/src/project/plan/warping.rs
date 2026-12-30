@@ -2,9 +2,9 @@
 
 use crate::assets::AssetSource;
 use crate::audio_clip::AudioClip;
+use crate::change::Change;
 use crate::command::family::Warping;
 use crate::command::CommandError;
-use crate::history::Change;
 use crate::ids::{ClipRef, TrackRef};
 use crate::project::{check_tempo, Project};
 use crate::time::Bpm;

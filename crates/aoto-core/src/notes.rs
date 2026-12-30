@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::change::Change;
 use crate::command::{default_velocity, CommandError};
-use crate::history::Change;
 use crate::ids::{ClipRef, IdAllocator, InvalidSelector, NoteId, NoteRef, Ref, TrackRef};
 use crate::project::{check_note, check_note_count, Clip, Note, Project, MAX_CLIP_BEATS};
 use crate::time::{Beats, TICKS_PER_BEAT};

@@ -453,8 +453,8 @@ impl ProjectFile {
                 .unwrap_or(absolute),
             _ => absolute,
         };
-        let library = Err(crate::NO_LIBRARY.to_owned());
-        let sounds = Err(crate::NO_SOUNDS.to_owned());
+        let library = Err(crate::app::NO_LIBRARY.to_owned());
+        let sounds = Err(crate::app::NO_SOUNDS.to_owned());
         Self {
             path,
             library,
