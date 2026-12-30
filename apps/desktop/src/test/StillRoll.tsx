@@ -50,6 +50,7 @@ const midi: ComponentProps<typeof PianoRoll>["midi"] = {
   choose: nothing,
   ask: nothing,
   open: nothing,
+  aim: nothing,
   close: nothing,
   start: nothing,
   problem: null,

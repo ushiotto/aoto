@@ -170,7 +170,7 @@
 | もとのトラックを、消す・ミュートして残す | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスでできたクリップか配置を選んで見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
-| 空のスロットに置く MIDI ファイルを選んで、読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-read <FILE>` |
+| 空のスロットに置く MIDI ファイルを選んで、読む (音を探す欄か、空のスロットの欄から) | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-read <FILE>` |
 | 置くトラックを、ファイルの中から選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだトラックのノートを、空のスロットに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-import <FILE> <TRACK> <SCENE> --from <N>` |
 | 開いているクリップのノートを、MIDI ファイルに書く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-export <OUT> <TRACK> <SCENE>` |

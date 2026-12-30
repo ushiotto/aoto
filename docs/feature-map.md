@@ -353,8 +353,9 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
-| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `プロジェクトの音声ファイル…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › BrowserHead | button | `プロジェクトの音声ファイル…` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › BrowserHead › MidiButton | button | `MIDI ファイル…` | クリック | `midi_read` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › BrowserHead | button | `音を探す欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `<folder> を、探すフォルダから外す` | クリック | `sound_folder_remove` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `調べ直す` | クリック | `sound_scan` `sound_search` |
@@ -1091,9 +1092,11 @@
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す` | クリック | `export` |
 | Workspace › Footer › ExportBar › JobNews | button | `書き出しの結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › BlankSlot | button | `MIDI ファイル…` | クリック | `midi_read` |
-| Workspace › Overlays › Lists › MidiDialog › Dialog › Tracks | button | `2 Break 4 ノート · 4 拍 · C1–F#1 · ch 1, 10` | クリック | — (画面の中だけ) |
-| Workspace › Overlays › Lists › MidiDialog › Dialog › Tracks | button | `3 Reese 2 ノート · 4 拍 · A0–C1 · ch 1` | クリック | — (画面の中だけ) |
-| Workspace › Overlays › Lists › MidiDialog › Dialog › Tracks › Pick | combobox | `チャンネル` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks | button | `2 Break 4 ノート · 4 拍 · C1–F#1 · ch 1, 10` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks | button | `3 Reese 2 ノート · 4 拍 · A0–C1 · ch 1` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks › Pick | combobox | `チャンネル` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiAim › Pick | combobox | `置くトラック` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiAim › Pick | combobox | `シーン` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog | button | `置く` | クリック | `midi_import` |
 | Workspace › Footer › MadeBars › MidiBar › JobNews | button | `MIDI ファイルの結果を片づける` | クリック | — (画面の中だけ) |

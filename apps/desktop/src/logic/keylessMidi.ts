@@ -4,7 +4,7 @@ import { request, screenOnly } from "./keyPress";
 export const MIDI_FILES = [
   request(
     "midi_file_open",
-    "空のスロットに置く MIDI ファイルを選んで、読む",
+    "空のスロットに置く MIDI ファイルを選んで、読む (音を探す欄か、空のスロットの欄から)",
     ["midi_read"],
     "aoto --live midi-read <FILE>",
   ),

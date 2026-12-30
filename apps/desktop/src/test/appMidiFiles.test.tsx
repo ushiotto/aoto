@@ -56,7 +56,7 @@ test("placing sends one request, closes the dialog and says what did not fit unt
 
 test("one channel of a track can be chosen, and another track starts with all of them", async () => {
   await drop("Lead シーン1");
-  expect(dialog().queryByRole("combobox")).toBeNull();
+  expect(dialog().queryByRole("combobox", { name: "チャンネル" })).toBeNull();
   await press(/Drums/u);
   fireEvent.change(dialog().getByRole("combobox", { name: "チャンネル" }), { target: { value: "10" } });
   await press("置く");

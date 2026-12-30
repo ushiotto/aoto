@@ -11,6 +11,8 @@ import { useOnce } from "./useOnce";
 
 /** MIDI ファイルのトラックを、空のスロットに置く操作。読むのも置くのも、依頼 1 つずつ (`aoto --live midi-read` と `midi-import`)。 */
 export interface MidiImportActions extends MidiSourceActions {
+  /** 置くスロットを替える。 */
+  aim: (at: Slot) => void;
   close: () => void;
   start: (at: Slot, seen: View) => void;
   /** 読めなかったか、置けなかった理由。 */
@@ -20,12 +22,14 @@ export interface MidiImportActions extends MidiSourceActions {
 interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "failed"> {
   /** ダイアログの開け閉めを、画面の状態に伝える。 */
   place: (at: Slot | null) => void;
+  /** 置いたスロットを選ぶ: 置けたら、そのクリップが開く。 */
+  select: DocumentSession["select"];
   /** 終わったことを、帯に出す。 */
   tell: (news: MidiNews, document: View["document"]) => void;
 }
 
 /** MIDI ファイルのトラックを置く操作。渡す関数は、作り直されないものであること (useCallback)。 */
-export function useMidiImport({ read, sendFile, send, failed, place, tell }: Wiring): MidiImportActions {
+export function useMidiImport({ read, sendFile, send, failed, place, select, tell }: Wiring): MidiImportActions {
   const [problem, setProblem] = useState<string | null>(null);
   const once = useOnce(setProblem);
   const picked = useMidiSource({ read, send, failed, place, setProblem });
@@ -34,6 +38,10 @@ export function useMidiImport({ read, sendFile, send, failed, place, tell }: Wir
   const close = useCallback(() => {
     place(null);
   }, [place]);
+  const aim = (at: Slot) => {
+    setProblem(null);
+    place(at);
+  };
   const launch = async (at: Slot, seen: View, path: string, from: number) => {
     const now = await read();
     if (now === null) {
@@ -46,7 +54,10 @@ export function useMidiImport({ read, sendFile, send, failed, place, tell }: Wir
       return;
     }
     await launched((begun) => sendFile(now, placing.request, true, begun), {
-      begun: close,
+      begun: () => {
+        close();
+        select(at);
+      },
       refused: (delivery) => {
         setProblem(whyNot(delivery));
       },
@@ -61,5 +72,5 @@ export function useMidiImport({ read, sendFile, send, failed, place, tell }: Wir
     if (!source?.listing || from === null || midiUnready(source.listing, from, channel) !== null) return;
     once(() => launch(at, seen, source.path, from));
   };
-  return { ...picked, close, start, problem };
+  return { ...picked, aim, close, start, problem };
 }

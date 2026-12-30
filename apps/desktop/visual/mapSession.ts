@@ -45,7 +45,7 @@ const LIBRARY = ".library-folder";
 export const MAP_PANEL = ".mappings";
 
 /** 選んである、ノートのトラックの空のスロット。 */
-const BLANK = "[data-operation=midi_file_open]";
+const BLANK = ".roll-bar [data-operation=midi_file_open]";
 /** 曲の画面 (visual/mapSong.ts が調べる)。 */
 export const SONG = "main.song";
 

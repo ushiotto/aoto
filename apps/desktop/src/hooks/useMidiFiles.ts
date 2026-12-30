@@ -18,7 +18,7 @@ export interface MidiFiles {
 
 interface Wiring extends Pick<DocumentSession, "read" | "sendFile" | "send" | "failed"> {
   notice: (event: MidiNotice | { kind: "export"; open: boolean }) => void;
-  session: Pick<SessionState, "view">;
+  session: Pick<SessionState, "view"> & Pick<DocumentSession, "select">;
 }
 
 export function useMidiFiles({ notice, session, ...sending }: Wiring): MidiFiles {
@@ -35,7 +35,7 @@ export function useMidiFiles({ notice, session, ...sending }: Wiring): MidiFiles
   const close = useCallback(() => {
     notice({ kind: "export", open: false });
   }, [notice]);
-  const reading = useMidiImport({ ...sending, place, tell });
+  const reading = useMidiImport({ ...sending, place, select: session.select, tell });
   const writing = useMidiExport({ send: sending.send, document: session.view?.document ?? null, close, tell });
   const putAway = () => {
     setEnd(null);
