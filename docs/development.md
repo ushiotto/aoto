@@ -387,6 +387,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 書き出しを頼んだあとで、その先へ保存したものは、書き出しに置き換えられない | `aoto-app/tests/exports.rs` の `a_project_saved_onto_the_target_of_an_export_stays` | 3 |
 | いま鳴っているものの書き出しは、始まる前に替わった起動を鳴らさない | `aoto-app/tests/exports.rs` の `what_is_playing_is_what_the_app_will_play` | 3 |
 | アプリが終わるまで続く背景の仕事を起こすのは、`background.rs` の `start` だけ (1 本を 1 行で足す) | clippy (`apps/desktop/src-tauri/clippy.toml` の `disallowed-methods`) | 2 |
+| 背景の仕事は、1 回ぶんが panic しても、そこだけを捨てて続く。空回りせず、標準エラーも埋めない | `apps/desktop/src-tauri/src/background/tests.rs` | 3 |
 | 書き出しのスレッドは、音声と画面より後に回る | `apps/desktop/src-tauri/src/job_tests.rs` の `the_export_runs_behind_the_other_threads` | 3 |
 | 書き出しに使うメモリは、10 秒でも 15 分でも同じ | `aoto-app/tests/export_memory.rs` | 3 |
 | 範囲の書き出しは、全部を書き出して切り出したものと 1 ビットも違わない。余韻を足すときの終わりは、アプリの `track-stop-now` と 1 ビットも違わず、鳴り終わったと言ったあとはちょうど 0 | `aoto-harness/tests/export_extent.rs` | 3 |
