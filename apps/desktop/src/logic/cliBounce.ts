@@ -1,7 +1,7 @@
 // 音をトラックにする依頼を、CLI の行にする: トラックやクリップの音から (`aoto --live bounce`、`aoto --live clip-slice`。切る前に一部を聞く
 // `clip-hear` も)、音声ファイルから (`asset-import`、取り込みながら切り分ける `sound-slice`)。MIDI ファイルの
 // `midi-read`・`midi-import`・`midi-export` も。
-import type { BounceOrder, BounceWhat, ImportTarget, Request, SliceBy, SliceOrder } from "../types";
+import type { BounceOrder, BounceWhat, ImportTarget, Request, SliceBy, SliceOrder, Spread } from "../types";
 import { liveLine, optionWords } from "./cliLine";
 import { argument, quote } from "./cliWords";
 
@@ -74,6 +74,16 @@ export function importLine(request: Extract<Request, { op: "asset_import" }>): s
   return into?.type === "sliced"
     ? liveLine("sound-slice", [path, argument(into.scene)], options, cutWords(into.by))
     : liveLine("asset-import", [path], [...intoWords(into), ...options]);
+}
+
+/** まとめて取り込む行。 */
+export function severalLine(request: Extract<Request, { op: "assets_import" }>): string {
+  const { files, into } = request.order;
+  const words = (spread: Spread) =>
+    spread.type === "slots"
+      ? ["--track", argument(spread.track), "--scene", argument(spread.scene)]
+      : ["--drums", argument(spread.track), "--note", String(spread.note)];
+  return liveLine("assets-import", files, [...(into === undefined ? [] : words(into)), ...optionWords(request)]);
 }
 
 /** MIDI ファイルを読む・置く・書く行。 */

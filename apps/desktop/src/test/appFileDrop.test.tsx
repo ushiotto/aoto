@@ -52,9 +52,7 @@ test("a pad in the panel of the track is marked and takes the file", async () =>
   expect(await sent(drop)).toMatchObject([{ into: { type: "pad", track: { id: 10 }, pad: { id: 20 } } }]);
 });
 
-test("several files, or a place that takes none, send nothing and say why", async () => {
-  expect(await sent(carryTo("Voice シーン1", [PATH, "/tmp/b.wav"]))).toEqual([]);
-  expect(said()).toContain("1 度に取り込めるのは、ファイル 1 つです");
+test("a place that takes none sends nothing and says why", async () => {
   const drop = carryTo("Bass シーン1");
   expect(marks("Bass シーン1")).toEqual(["refused"]);
   expect(await sent(drop)).toEqual([]);

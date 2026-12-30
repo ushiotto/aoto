@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { project, track, view } from "../test/fixtures";
+import { clip, project, scenesOf, track, view } from "../test/fixtures";
 import { SONG } from "../test/foundCarry";
 import { drumTrack, padOn } from "../test/padFixture";
 import { filesArrival, filesAt, liveFiles, type FileHold } from "./fileDrop";
@@ -42,10 +42,48 @@ test("a pad takes the file, an empty place becomes a new pad", () => {
 });
 
 test("what cannot be taken is refused with its reason", () => {
-  expect(words(holding({}, ["/a.wav", "/b.wav"]))).toContain("1 つです (いま 2 個)");
-  expect(words(holding({}, []))).toContain("いま 0 個");
+  expect(words(holding({}, []))).toContain("ファイルがありません");
   expect(words(holding(slot(11)))).toContain("ここには置けません");
   expect(words(holding(), true)).toContain("前の取り込みが終わるのを待っています");
+});
+
+const SEVERAL = ["/tmp/b 10.wav", "/tmp/b 2.wav", "/tmp/a.wav"];
+
+test("several files are taken by name, with numbers as numbers", () => {
+  expect(holding({}, SEVERAL).paths).toEqual(["/tmp/a.wav", "/tmp/b 2.wav", "/tmp/b 10.wav"]);
+  expect(holding({}, ["/z/a.wav", "/b/a.wav"]).paths).toEqual(["/b/a.wav", "/z/a.wav"]);
+});
+
+test("several files say how many go where, and that filled places are passed over", () => {
+  const scenes = scenesOf(4);
+  const voice = track({ id: 12, name: "Voice", role: "audio", clips: [null, clip({ id: 50 }), null, null] });
+  const song = view({ project: project({ scenes, tracks: [voice] }) });
+  const arrive = (over: Partial<FileHold>) => filesArrival(song, holding(over, SEVERAL), false);
+  const down = arrive({ over: { track: 12, scene: 1 } });
+  expect(down?.words).toBe("3 個を Voice › シーン 1 から下へ取り込む (埋まっているところは飛ばす)");
+  expect(down?.spots).toMatchObject({ scenes: [1, 3, 4], names: ["a.wav", "b 2.wav", "b 10.wav"] });
+  const few = arrive({ over: { track: 12, scene: 3 } });
+  expect(few?.target).toBeNull();
+  expect(few?.words).toContain("空きは 2 個です。シーンをあと 1 個足すと");
+  const only = arrive({});
+  expect(only?.words).toBe("3 個を取り込み、プロジェクトの音声ファイルに加える (どこにも置かない)");
+  expect(only?.spots?.into).toBeUndefined();
+});
+
+test("several files on pads take the free notes upward", () => {
+  const kit = view({ project: project({ tracks: [drumTrack([padOn(20, 36, null)])] }) });
+  const arrival = filesArrival(kit, holding({ pad: { track: 10, note: 36, pad: 20 } }, SEVERAL), false);
+  expect(arrival?.spots).toMatchObject({ notes: [37, 38, 39], into: { type: "pads", track: { id: 10 }, note: 36 } });
+  expect(arrival?.words).toContain("C1 から上の新しいパッドへ取り込む (埋まっているところは飛ばす)");
+});
+
+test("several files that cannot be taken together are refused with the reason", () => {
+  expect(words(holding(slot(10), SEVERAL))).toContain("オーディオトラックのスロットか、ドラムのパッド");
+  expect(words(holding({}, SEVERAL), true)).toContain("前の取り込みが終わるのを");
+  expect(words(holding({}, ["/a.wav", "/b.mid"]))).toContain("MIDI ファイルは、1 つずつ");
+  const many = (count: number) => Array.from({ length: count }, (_, index) => `/tmp/${String(index)}.wav`);
+  expect(words(holding({}, many(65)))).toContain("64 個までです (いま 65 個)");
+  expect(filesArrival(SEEN, holding({}, many(64)), false)?.target).not.toBeNull();
 });
 
 test("a file is let go with the document or with what was under it", () => {

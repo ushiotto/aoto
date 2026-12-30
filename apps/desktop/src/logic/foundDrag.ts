@@ -6,6 +6,7 @@ import { isPlaceThere, PADS_FULL, padTarget, type PadLanding, type PadPlace } fr
 import { plain } from "./plainText";
 import { isSelected, slotAt, type Slot } from "./slots";
 import { soundRow } from "./sounds";
+import type { Spots } from "./spread";
 
 /** 運んでいるものの下にある、スロットかパッドのマス。 */
 export interface Under {
@@ -63,6 +64,8 @@ export interface Arrival {
   pad: PadPlace | null;
   /** 離したら入るところ。入れられないか、スロットかパッドの上にいなければ null。 */
   target: FoundTarget | null;
+  /** いくつもの音を運んでいるなら、入るところと、その音の名前 (入る順)。 */
+  spots?: Spots & { names: readonly string[] };
 }
 
 /** 運んでいる音 (押しただけなら null)。`busy` は、前の取り込みが終わっていないか。 */
@@ -102,12 +105,23 @@ export const droppedAt = (arrival: Arrival | null, { over, pad = null }: Pointin
 
 /** スロットに重ねて見せること。 */
 export function arrivalMark(arrival: Arrival | null, track: Track, scene: Scene): SlotMark | null {
-  if (arrival === null || !isSelected(arrival.at, track, scene)) return null;
+  if (arrival === null) return null;
+  if (arrival.spots !== undefined)
+    return arrival.spots.track === track.id && arrival.spots.scenes.includes(scene.id) ? "landing" : null;
+  if (!isSelected(arrival.at, track, scene)) return null;
   return arrival.target === null ? "refused" : "landing";
+}
+
+/** 行き先のスロットに出す文字。いくつもの音なら、そのスロットに入る音の名前。 */
+export function arrivalLabel({ label, spots }: Arrival, scene: Scene): string {
+  const name = spots?.names[spots.scenes.indexOf(scene.id)];
+  return name === undefined ? label : `＋ ${name}`;
 }
 
 /** パッドのマス目に重ねて見せること。 */
 export function padLanding(arrival: Arrival | null): PadLanding | null {
   const place = arrival?.pad ?? null;
-  return place === null ? null : { place, isRefused: arrival?.target === null };
+  if (place === null) return null;
+  const notes = arrival?.spots?.notes;
+  return { place, isRefused: arrival?.target === null, ...(notes !== undefined && { notes }) };
 }

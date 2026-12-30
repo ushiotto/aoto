@@ -22,6 +22,7 @@
 //! - `SONG_CUTS.ts` — 曲の配置を置いたとき、下にあるものがどう切られるか (コマンドの答え)。画面の式は `apps/desktop/src/logic/songCut.ts`。
 //! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
 //! - `BOUNCE_LIMITS.ts` — バウンスの周の数と、余韻を待つ長さの上限。
+//! - `IMPORT_LIMITS.ts` — まとめて取り込めるファイルの数の上限。
 //! - `PAD_LIMITS.ts` — トラック 1 つの、ドラムのパッドの数の上限と、聞くときの強さ。
 //! - `WAVE_SHAPES.ts` — ウェーブテーブルの表の絵。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
@@ -756,6 +757,15 @@ fn pad_limits() -> String {
     )
 }
 
+/// まとめて取り込めるファイルの数の上限。
+fn import_limits() -> String {
+    format!(
+        "{}\n/** まとめて取り込めるファイルの数の上限。Rust の `MAX_FILES_AT_ONCE` の写し。 */\nexport const IMPORT_LIMITS = {{ files: {} }} as const;\n",
+        header(),
+        aoto_ipc::MAX_FILES_AT_ONCE,
+    )
+}
+
 /// 曲の時間の線の、点を置けるいちばんうしろ。
 fn song_limit() -> String {
     format!(
@@ -1176,6 +1186,7 @@ fn export_bindings_engine_tables() {
         ("RACK_LIMITS.ts", rack_limits()),
         ("BOUNCE_LIMITS.ts", bounce_limits()),
         ("PAD_LIMITS.ts", pad_limits()),
+        ("IMPORT_LIMITS.ts", import_limits()),
         ("SCALES.ts", scales()),
         ("OUTLINE_LIMIT.ts", outline_limit()),
         ("WARP_JOIN.ts", warp_join()),

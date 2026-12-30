@@ -52,12 +52,12 @@ fn clip_set(scene: usize) -> Command {
     }
 }
 
-/// 1 番めがオーディオトラック、2 番めがふつうのトラック、シーンが [`SCENES`]。`filled` のシーンと、`taken` のノートは埋まっている。
-fn furnish(app: &mut App, filled: &[usize], taken: &[u8]) {
+/// 1 番めがオーディオトラック、2 番めがふつうのトラック、シーンが `scenes` 個。`filled` のシーンと、`taken` のノートは埋まっている。
+fn furnish(app: &mut App, scenes: usize, filled: &[usize], taken: &[u8]) {
     let name = || "L".to_owned();
     run(app, &dispatch(Command::AudioTrackAdd { name: name() }));
     run(app, &dispatch(Command::TrackAdd { name: name() }));
-    for _ in 0..SCENES {
+    for _ in 0..scenes {
         run(app, &dispatch(Command::SceneAdd { name: name() }));
     }
     for scene in filled {
@@ -70,11 +70,15 @@ fn furnish(app: &mut App, filled: &[usize], taken: &[u8]) {
 
 /// 音声ファイルを 1 つ使い、[`furnish`] した曲。
 fn studio(filled: &[usize], taken: &[u8]) -> (Workspace, App) {
+    studio_of(SCENES, filled, taken)
+}
+
+fn studio_of(scenes: usize, filled: &[usize], taken: &[u8]) -> (Workspace, App) {
     let workspace = Workspace::new("several");
     let mut app = workspace.app();
     run(&mut app, &save(Some(workspace.at("songs/one.aoto"))));
     run(&mut app, &import(workspace.at("kick.wav")));
-    furnish(&mut app, filled, taken);
+    furnish(&mut app, scenes, filled, taken);
     (workspace, app)
 }
 
@@ -177,6 +181,62 @@ proptest! {
         let back = run(&mut app, &dispatch(Command::Undo));
         prop_assert_eq!(back.project, before.project);
     }
+}
+
+/// 画面が落とす前に見せる行き先と、同じ表 (`apps/desktop/src/logic/spread.test.ts` も読む)。
+#[test]
+fn files_land_where_the_table_shared_with_the_window_says() {
+    let table = include_str!("../fixtures/spread.json");
+    let table: serde_json::Value = serde_json::from_str(table).expect("the table");
+    let numbers = |value: &serde_json::Value| -> Vec<usize> {
+        serde_json::from_value(value.clone()).expect("a list of numbers")
+    };
+    let number = |value: &serde_json::Value| -> usize {
+        serde_json::from_value(value.clone()).expect("a number")
+    };
+    let mut seen = 0;
+    for kind in ["slots", "pads"] {
+        for case in table[kind].as_array().expect("cases") {
+            let from = number(&case["from"]);
+            let is_slots = kind == "slots";
+            let ((workspace, mut app), into, held) = if is_slots {
+                let held = numbers(&case["filled"]);
+                let studio = studio_of(number(&case["scenes"]), &held, &[]);
+                (studio, slots(from), held)
+            } else {
+                let held = numbers(&case["taken"]);
+                let notes: Vec<u8> = held.iter().map(|it| *it as u8).collect();
+                (studio(&[], &notes), pads(from as u8), held)
+            };
+            let files = vec![workspace.at("hat.wav"); number(&case["files"])];
+            let request = import_several(files, Some(into));
+            if case["lands"].is_null() {
+                let free = match refused(&mut app, &request) {
+                    SeveralError::TooFewSlots { free, .. }
+                    | SeveralError::TooFewPads { free, .. } => free,
+                    other => panic!("{case}: {other}"),
+                };
+                assert_eq!(free, number(&case["free"]), "{case}");
+            } else {
+                let project = run(&mut app, &request).project;
+                let mut filled = if is_slots {
+                    let clips = project.tracks[0].clips.iter().enumerate();
+                    clips
+                        .filter(|(_, clip)| clip.is_some())
+                        .map(|(index, _)| index + 1)
+                        .collect::<Vec<_>>()
+                } else {
+                    let pads = project.tracks[1].pads.iter();
+                    pads.map(|pad| usize::from(pad.note)).collect()
+                };
+                filled.retain(|it| !held.contains(it));
+                filled.sort_unstable();
+                assert_eq!(filled, numbers(&case["lands"]), "{case}");
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen >= 13, "{seen}");
 }
 
 /// 取り込めないファイルは、1 つずつ見つけさせずに、すべてを名前で言う。何も写さず、フォルダにも触らない。
@@ -288,7 +348,7 @@ fn a_track_that_cannot_take_them_is_refused_by_name() {
 
 fn scene(into: Spread) -> Scene {
     let mut scene = Scene::new(Kind::Several, 5_000);
-    furnish(&mut scene.app, &[2], &[LOW + 1]);
+    furnish(&mut scene.app, SCENES, &[2], &[LOW + 1]);
     let files = ["snare.wav", "hat.wav"].map(|name| scene.workspace.at(name));
     scene.ask(import_several(files.to_vec(), Some(into)));
     scene
@@ -429,7 +489,7 @@ fn a_failing_disk_leaves_all_of_them_or_none() {
         let mut app = workspace.app_on(files.clone());
         run(&mut app, &save(Some(workspace.at("songs/one.aoto"))));
         run(&mut app, &import(workspace.at("kick.wav")));
-        furnish(&mut app, &[], &[]);
+        furnish(&mut app, SCENES, &[], &[]);
         let before = app.view();
         let paths = ["hat.wav", "kick.wav", "snare.wav"].map(|name| workspace.at(name));
         let request = import_several(paths.to_vec(), Some(slots(1)));

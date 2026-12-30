@@ -5,6 +5,7 @@ import {
   importing,
   importingFound,
   importingInto,
+  importingSeveral,
   locating,
   needsFile,
   VERIFY,
@@ -16,7 +17,7 @@ import type { Delivery } from "../logic/outbox";
 import { objection, stated, type Stated } from "../logic/premiseFiles";
 import { whyNot } from "../logic/refusal";
 import type { Slot, SlotIds } from "../logic/slots";
-import type { Asset, ImportTarget, SoundEntry, View } from "../types";
+import type { Asset, ImportTarget, SoundEntry, Spread, View } from "../types";
 
 /** 送れるか: 直前の状態か、送れない理由。 */
 type Ready = { current: View } | { why: string };
@@ -47,6 +48,8 @@ export interface AssetActions {
   tidy: (seen: View, aim: AssetAim) => void;
   /** Finder から落ちたファイル `path` を取り込み、`into` に置く (なければ、取り込むだけ)。 */
   importDropped: (seen: View, path: string, into?: ImportTarget) => void;
+  /** Finder から落ちたいくつものファイルを、この順に、1 つの編集で取り込む。`into` がなければ、取り込むだけ。返すのは、取り込めたか。 */
+  importSeveral: (seen: View, paths: readonly string[], into?: Spread) => Promise<boolean>;
   /** 頼む前に断るわけを、下の帯に出す。 */
   refuse: (why: string) => void;
   /** 一覧を開く・閉じる。 */
@@ -165,6 +168,10 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
     },
     [start],
   );
+  const importSeveral = useCallback(
+    (seen: View, paths: readonly string[], into?: Spread) => start(seen, importingSeveral(paths, into)),
+    [start],
+  );
   const show = useCallback(
     (shown: boolean) => {
       setProblem(null);
@@ -172,5 +179,17 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
     },
     [open],
   );
-  return { importFile, importFound, importDropped, refuse: failed, locate, verify, tidy, show, closeBehind, problem };
+  return {
+    importFile,
+    importFound,
+    importDropped,
+    importSeveral,
+    refuse: failed,
+    locate,
+    verify,
+    tidy,
+    show,
+    closeBehind,
+    problem,
+  };
 }

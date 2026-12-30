@@ -1,7 +1,8 @@
 // ファイルを扱う依頼は、押したときに見ていた文書と相手が、送る直前にもそのままのときだけ送る。
 import { expect, test } from "vitest";
 import { samplerDevice } from "../test/samplerFixture";
-import { project, track, view } from "../test/fixtures";
+import { drumTrack, padOn } from "../test/padFixture";
+import { clip, project, scenesOf, track, view } from "../test/fixtures";
 import type { Project } from "../types";
 import type { Source } from "./sampler";
 import { objection, stated, type Aim } from "./premiseFiles";
@@ -65,6 +66,27 @@ test("a file request also needs its target: the same content under the same numb
     expect(objection({ op, journal: JOURNAL }, FILES, none)).toContain("残っていません");
     expect(objection({ op, journal: JOURNAL }, none, FILES)).toContain("残っていません");
   }
+});
+
+test("several files need every place they were shown to take, and no other", () => {
+  const song = (filled: readonly number[], note = 60) => {
+    const clips = [1, 2, 3].map((id) => (filled.includes(id) ? clip({ id }) : null));
+    const voice = track({ id: 9, role: "audio", clips });
+    const drums = drumTrack([padOn(20, note, null)]);
+    return view({ project: project({ scenes: scenesOf(3), tracks: [voice, drums] }) });
+  };
+  const files = ["/a.wav", "/b.wav"];
+  const down: Aim = {
+    op: "assets_import",
+    order: { files, into: { type: "slots", track: { id: 9 }, scene: { id: 1 } } },
+  };
+  const up: Aim = { op: "assets_import", order: { files, into: { type: "pads", track: { id: 10 }, note: 36 } } };
+  const seen = song([]);
+  expect([objection(down, seen, song([3])), objection(up, seen, song([], 38))]).toEqual([null, null]);
+  expect(objection(down, seen, song([2]))).toContain("空きが、見ていたときと変わっています");
+  expect(objection(up, seen, song([], 37))).toContain("空きが、見ていたときと変わっています");
+  expect(objection(down, seen, view({ project: project({ tracks: [] }) }))).not.toBeNull();
+  expect(objection({ op: "assets_import", order: { files } }, seen, song([1, 2, 3]))).toBeNull();
 });
 
 test("only a request whose premises hold can be sent as stated", () => {

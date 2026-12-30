@@ -156,6 +156,10 @@ export function project({ tracks, ...overrides }: Partial<Project> = {}, opened?
   return summarize(whole, opened);
 }
 
+/** `count` 個のシーン。ID は、1 からの番号と同じ。 */
+export const scenesOf = (count: number): Project["scenes"] =>
+  Array.from({ length: count }, (_, index) => ({ id: index + 1, name: "" }));
+
 export function view(overrides: Partial<View> = {}): View {
   return {
     document: "00000000000000a1.0",
