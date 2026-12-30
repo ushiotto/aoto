@@ -766,7 +766,10 @@ impl Runtime {
     fn end_silent_row(&mut self) {
         let mut actions = self.requests.iter().map(|entry| entry.action);
         let sounds = actions.any(|action| matches!(action, LaunchAction::Start { .. }));
-        let ended = self.rows.last().is_some_and(|own| own.ends);
+        // 印のあとで何かを止めたのなら、付け直す: 前の印のとき、行はまだ鳴らしていて、終わらなかったかもしれない。
+        let mark = self.rows.last().filter(|own| own.ends);
+        let newest = self.requests.iter().map(|entry| entry.launch).max();
+        let ended = mark.is_some_and(|own| newest.is_none_or(|launch| launch < own.launch));
         if !self.has_row() || sounds || ended {
             return;
         }
@@ -854,6 +857,8 @@ impl Runtime {
             let same = last.is_some_and(|last| {
                 last.action == *action && [LaunchQuantize::None, quantize].contains(&last.quantize)
             });
+            // 行が進んでいれば、止めたトラックも、報告が届く前に、また鳴っているかもしれない。
+            let same = same && !self.row_follows;
             let idle = match action {
                 LaunchAction::Stop => same,
                 // 曲へ戻すのは、手の上書きを終えることでもある。

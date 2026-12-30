@@ -649,6 +649,64 @@ fn a_track_the_row_starts_again_after_a_stop_is_known_to_sound() {
     }
 }
 
+/// 行が、止めてあったトラックをまた鳴らした。その報告が届く前に、すべて止めても (曲に戻しても)、すべて止まり、行も終わる。
+#[test]
+fn everything_stops_even_before_the_row_is_known_to_have_moved() {
+    let again = either(1, 2, (Deed::Nothing, 0), (Deed::Again, 1));
+    let s = busy(240.0, &[again, quantize(LaunchQuantize::Quarter)]);
+    let stop_now = |track: usize| Command::TrackStopNow {
+        track: track.into(),
+    };
+    let to_song = |now| {
+        let one = move |track: usize| Command::ArrangeReturn {
+            track: Some(track.into()),
+            now,
+        };
+        (1..=TRACKS).map(one).collect::<Vec<_>>()
+    };
+    let ways = [
+        (1..=TRACKS).map(stop_now).collect(),
+        (1..=TRACKS).map(stop).collect(),
+        to_song(true),
+        to_song(false),
+    ];
+    for commands in ways {
+        let (mut s, mut engine) = (s.clone(), new_engine());
+        bits(&mut engine, &plan(&s), BEAT / 2);
+        run(&mut s, &commands[1..2]);
+        bits(&mut engine, &plan(&s), 2 * BEAT);
+        let sounding = |engine: &Engine| {
+            let report = engine.launches().report();
+            let lanes = report.lanes.iter();
+            lanes.filter(|own| own.active.is_some()).count()
+        };
+        assert_eq!(sounding(&engine), TRACKS, "{commands:?}");
+        // 報告は渡さない。
+        run(&mut s, &commands);
+        bits(&mut engine, &plan(&s), 6 * BEAT);
+        assert_eq!(sounding(&engine), 0, "{commands:?}");
+        assert_eq!(engine.launches().row.active, None, "{commands:?}");
+    }
+}
+
+/// すべて止めたと制御側が思ったときには、行がもう 1 つ鳴らしていた。それも止めてすぐにクリップを起動しても、行は終わる。
+#[test]
+fn a_row_that_outlived_one_end_ends_at_the_next() {
+    let again = either(1, 2, (Deed::Nothing, 0), (Deed::Again, 1));
+    let mut s = busy(240.0, &[again, quantize(LaunchQuantize::None)]);
+    let mut engine = new_engine();
+    bits(&mut engine, &plan(&s), BEAT / 2);
+    run(&mut s, &[stop(2)]);
+    bits(&mut engine, &plan(&s), 2 * BEAT);
+    // 報告は渡さない: トラック 2 がまた鳴っていることを、制御側は知らない。
+    run(&mut s, &[stop(1), stop(3)]);
+    bits(&mut engine, &plan(&s), BEAT / 4);
+    assert!(engine.launches().row.active.is_some());
+    run(&mut s, &[stop(2), launch(1, 3)]);
+    bits(&mut engine, &plan(&s), BEAT / 4);
+    assert_eq!(engine.launches().row.active, None);
+}
+
 fn deed() -> impl Strategy<Value = Deed> {
     prop_oneof![
         5 => prop::sample::select(vec![
