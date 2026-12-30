@@ -898,7 +898,8 @@ fn leaving_without_asking_closes_the_take_first() {
                 mock.pump_out(BLOCK, Speaker::leaves_at(now + OUT));
                 mock.hear(&[0.5; BLOCK * 2], Microphone::reached_at(now - IN));
                 now += 10 * MS;
-                std::thread::sleep(Duration::from_millis(2));
+                // 時計は、本物の時間より速く進めない: 書くスレッドに少し番が回ってこないだけで、ためる場所 (4 秒) があふれる。
+                std::thread::sleep(Duration::from_millis(10));
             }
         });
         closing::leave(state);

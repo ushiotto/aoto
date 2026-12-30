@@ -479,6 +479,8 @@ pub enum AudioAsk<'a> {
     Devices,
     /// いま出ている音の大きさ。
     Meters,
+    /// マスターの全体の大きさとピークを、ここから測り直す。いつでも通る。
+    MeterReset,
     /// 設定を変える。
     Set(&'a AudioChange),
     /// いまの設定で開き直す。
@@ -2833,6 +2835,9 @@ impl App {
             Request::AudioStatus => ask(&mut *self.sound, AudioAsk::Status, &self.document)?,
             Request::AudioDevices => ask(&mut *self.sound, AudioAsk::Devices, &self.document)?,
             Request::Meters => ask(&mut *self.sound, AudioAsk::Meters, &self.document)?,
+            Request::MeterReset => {
+                ask(&mut *self.sound, AudioAsk::MeterReset, &self.document)?;
+            }
             Request::MidiStatus => {
                 let status = AudioAsk::Midi(MidiAsk::Status);
                 ask(&mut *self.sound, status, &self.document)?;
@@ -3422,7 +3427,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::ClipHear { .. }
         | Request::MonitorListen { .. }
         | Request::SoundPlay { .. }
-        | Request::SoundStop
+        | Request::SoundStop | Request::MeterReset
         | Request::SoundPlaySet { .. }
         | Request::RecordStart { .. }
         | Request::RecordStop { .. }

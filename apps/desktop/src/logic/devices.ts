@@ -104,7 +104,7 @@ const SHARED_WITH_FM: ReadonlySet<ParamId> = new Set([
 ]);
 
 /** 音源のパラメータのうち、いま選んである音源に効くもの。サンプラーのものはサンプラーの、FM のものは FM のときだけ出す。 */
-function applies(device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean {
+export function applies(device: Pick<Device, "kind"> & { instrument?: Instrument }, param: ParamId): boolean {
   if (param.startsWith("fm_")) return device.instrument === "fm";
   if (!param.startsWith("smp_")) return true;
   return device.instrument === "sampler" || (device.instrument === "fm" && SHARED_WITH_FM.has(param));

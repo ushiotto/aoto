@@ -188,6 +188,7 @@ impl State {
             | Request::MonitorListen { .. }
             | Request::SoundPlay { .. }
             | Request::SoundStop
+            | Request::MeterReset
             | Request::SoundPlaySet { .. } => rejected("no audio in this test".to_owned()),
         };
         self.inside.fetch_sub(1, Ordering::SeqCst);

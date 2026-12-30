@@ -116,6 +116,12 @@ impl Pulse {
     pub fn rest(&self) {
         self.0.rest();
     }
+
+    /// 終わった読み書きと、休んだ回数。増えていれば、読んでいるスレッドは進んでいる。
+    #[must_use]
+    pub fn answers(&self) -> u64 {
+        self.0.answers()
+    }
 }
 
 /// 読んでいるスレッドが、答えないディスクを待っていないかの見張り ([`crate::STUCK_AFTER`])。
