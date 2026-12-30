@@ -306,6 +306,9 @@ pub enum Error {
     AlreadyRecording { take: String },
     #[error("a performance is being recorded into the song: stop it first (`aoto --live song-record-stop`). Nothing was changed")]
     AlreadyRecordingTheSong,
+    /// 曲が、パンチの範囲をもう過ぎていて、戻らない。
+    #[error("the song has passed the punch range and does not come back to it: nothing would be recorded. Move the song before its end (`aoto --live transport-seek`), or turn punch off (`aoto --live punch-set-enabled false`). Nothing was changed")]
+    PunchIsOver,
     #[error("nothing is being recorded")]
     NotRecording,
     /// 終えるよう頼まれた録音は、もう終わっていて、別の録音が進んでいる。

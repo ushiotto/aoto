@@ -15,6 +15,7 @@ const WHY: Readonly<Record<KnobLeftOutReason, string>> = {
   too_many_points: "は、線の点が上限に届いたので、入らなかった動きがあります",
   document_full: "は、曲全体のノートと点が上限の数に届くので、書いていません",
   gone: "は、トラックかデバイスがもう無いので、書いていません",
+  outside_punch: "は、パンチの範囲の外では、触る前の値のままです。曲を鳴らすと、つまみはそこへ戻ります",
 };
 
 /** 「Lead · Filter Cutoff」。もう無いトラックの名前は、引けない。 */
@@ -32,6 +33,10 @@ export function leftOutNotes(project: Project, { knobs_left_out: left = [] }: So
     return `${names.slice(0, SHOWN).join("")}${rest}${WHY[reason]}`;
   });
 }
+
+/** 書けなかった値があるか。パンチの外が触る前の値のままなのは、頼んだとおりのこと。 */
+export const isTroubling = ({ knobs_left_out: left = [] }: Pick<SongRecorded, "knobs_left_out">): boolean =>
+  left.some(({ reason }) => reason !== "outside_punch");
 
 /** 数に添える、書いた (書くことになる) 値の数。なければ、何も言わない。 */
 export const knobsText = (knobs: number): string => (knobs === 0 ? "" : ` · つまみ ${knobs} つ`);
