@@ -250,6 +250,7 @@
 | 選んだパッドを、トラックを通して 1 度鳴らす (マス目の上では Enter) | — | Tab でボタンへ移り、Enter か Space | `aoto --live pad-play <TRACK> <PAD>` |
 | 選んだ空のマスに、パッドを足す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-add` |
 | パッドの名前・鳴らすノート・強さの範囲を変える | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-rename / aoto --live pad-set-keys` |
+| パッドの出口 (音源のすぐうしろのラックの、どのチェーンに出るか) を選ぶ | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-set-chain` |
 | パッドの音を選ぶ・外す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-set-sample` |
 | パッドをすべて消す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pads-clear` |
 | テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |

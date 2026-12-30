@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { LANE_ATTRIBUTE } from "../hooks/useChainDrag";
+import { chainHears } from "../logic/padExits";
 import { chainRemoveRefusal, duplicateRefusal } from "../logic/rackEdit";
 import type { Lane } from "../logic/presetTrail";
 import { emptyText } from "../logic/racks";
@@ -23,9 +24,11 @@ interface Props extends ComponentProps<typeof ChainRowHead>, Pick<ComponentProps
 export function RackLane({ dropLast, card, grasp, onAdded, onPresets, ...head }: Props) {
   const { host, rack, row, open, work, run } = head;
   const { chain } = row;
+  const hears = chainHears(host, rack, chain.id);
   return (
     <li className={dropLast ? "drop-into" : undefined} {...{ [LANE_ATTRIBUTE]: chain.id }}>
       <ChainRowHead {...head} />
+      {hears !== null && <p className="chain-hears">{hears}</p>}
       {open && (
         <ChainTools
           row={row}

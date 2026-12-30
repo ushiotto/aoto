@@ -4,6 +4,7 @@ import { padRows } from "../logic/devices";
 import { padKey } from "../logic/owner";
 import { padLabel } from "../logic/padGrid";
 import { setPadParam, setPadSample } from "../logic/pads";
+import { PadExit } from "./PadExit";
 import { PadKeys } from "./PadKeys";
 import { ParamRows } from "./ParamRows";
 import { SamplerFace } from "./SamplerFace";
@@ -22,6 +23,7 @@ export function PadFace({ view, track, pad, assets, prefix, run, grasp }: Props)
   return (
     <>
       <PadKeys track={track} pad={pad} name={name} run={run} />
+      <PadExit track={track} pad={pad} name={name} run={run} />
       <SamplerFace
         view={view}
         sampler={pad}
