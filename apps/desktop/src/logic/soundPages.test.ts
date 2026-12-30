@@ -1,6 +1,7 @@
 // 音を探す欄の状態: 打つ・答えが届く・索引とフォルダが変わる・やめる・開け閉めが、どんな順で起きても守ること。
 import { expect, test } from "vitest";
 import { bench, many, names, reportOf } from "../test/soundBench";
+import { filterQuery, UNFILTERED } from "./soundFilter";
 import { foundText } from "./sounds";
 
 /** 同じ種からは、同じ並びの数 (0 以上 `below` 未満)。 */
@@ -14,11 +15,13 @@ function dice(seed: number) {
 const WORDS = ["", "kick", "hat", "zzz"];
 const FAILS = [null, null, "job_running", "cancelled"] as const;
 
+const MONO = { ...UNFILTERED, channels: "mono" };
+
 /** 欄 1 つと、起こせる出来事。 */
 function stage(roll: (below: number) => number) {
   const app = bench([...many(700, "kick"), ...many(40, "hat")]);
   const { search, state } = app;
-  const user = { words: "", open: false, needed: 0 };
+  const user = { words: "", filter: UNFILTERED, open: false, needed: 0 };
   let grown = 0;
   const grow = () => {
     grown += 1;
@@ -36,6 +39,10 @@ function stage(roll: (below: number) => number) {
     () => {
       user.words = WORDS[roll(WORDS.length)] ?? "";
       search.ask(user.words);
+    },
+    () => {
+      user.filter = roll(2) === 0 ? UNFILTERED : MONO;
+      search.narrow(user.filter);
     },
     () => reply(roll(2) === 0),
     () => reply(false),
@@ -73,10 +80,13 @@ async function play(seed: number, steps: number): Promise<string[]> {
   };
   const always = () => {
     const list = app.list();
-    holds("欄の言葉の一覧", list.words === user.words && names(list).every((name) => name.includes(user.words)));
+    const { channels } = filterQuery(user.filter);
+    const fits = (name: string) => name.includes(user.words) && (channels === undefined || name.includes("1"));
+    holds("欄の言葉と絞り方の一覧", list.words === user.words && names(list).every((name) => fits(name)));
     holds("頼むのは 1 つずつ", app.asked.length < 2);
     const forgotten = app.asked.filter(
-      ({ request, job }) => app.begun.has(job) && (request.words ?? "") !== user.words,
+      ({ request, job }) =>
+        app.begun.has(job) && ((request.words ?? "") !== user.words || request.channels !== channels),
     );
     holds(
       "言葉の消えた検索は、やめてある",
@@ -101,7 +111,7 @@ async function play(seed: number, steps: number): Promise<string[]> {
   await app.answerAll();
   always();
   const list = app.list();
-  const all = app.found(user.words);
+  const all = app.found(user.words, filterQuery(user.filter).channels);
   holds("落ち着く", app.asked.length === 0 && list.state === "settled");
   holds("いまのフォルダ", list.report?.folders[0]?.path === app.state.folder);
   holds("いまの索引", names(list).join("\n") === all.slice(0, list.sounds.length).join("\n"));

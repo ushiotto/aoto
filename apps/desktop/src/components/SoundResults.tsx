@@ -4,6 +4,7 @@ import type { SoundActions } from "../hooks/useSounds";
 import { plain } from "../logic/plainText";
 import { foundText, isListed } from "../logic/sounds";
 import { OpButton } from "./OpButton";
+import { SoundFilters } from "./SoundFilters";
 import { SoundRows } from "./SoundRows";
 
 interface Props {
@@ -14,13 +15,14 @@ interface Props {
   grip: FoundGrip;
 }
 
-/** 見つけた音と、いまの状態 1 つ (見つけた数、読んでいること、探せない理由と、すること)。 */
+/** 絞る欄と、見つけた音と、いまの状態 1 つ (見つけた数、読んでいること、探せない理由と、すること)。 */
 export function SoundResults({ sounds, scanning, found, grip }: Props) {
-  const { list, again, need } = sounds;
+  const { list, filter, again, need } = sounds;
   const { state, matched } = list;
   const text = foundText(list, scanning);
   return (
     <>
+      <SoundFilters filter={list.filter} change={filter} />
       {typeof state === "object" && (
         <div className="sound-unread">
           <p className="error" role="alert">

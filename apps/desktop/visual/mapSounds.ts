@@ -17,14 +17,19 @@ const ROW = ".sound-row >> nth=0";
 async function surveyed(page: Page, element: Locator): Promise<Row[]> {
   const { name, ...control } = await describeControl(element);
   const types = control.role === "textbox";
+  const chooses = control.role === "combobox";
   await takeReceived(page);
   if (types) await element.fill("kick");
+  else if (chooses) await element.selectOption({ index: 1 });
   else await element.click();
+  let gesture = "クリック";
+  if (types) gesture = "入力";
+  if (chooses) gesture = "選択";
   // 送るまでに、アプリの状態を読む。出そろうまで待つ。
   await page.waitForTimeout(100);
   // 依頼のあとに探し直すのは、画面が自分ですること。
   const sends = sendsOf(await takeReceived(page));
-  return [{ ...control, name: name.replace(FOLDER, "<folder>"), gesture: types ? "入力" : "クリック", sends }];
+  return [{ ...control, name: name.replace(FOLDER, "<folder>"), gesture, sends }];
 }
 
 /** 見つけた音の一覧 1 つ: どの行を押しても同じなので、はじめの行だけを押す。 */

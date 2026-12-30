@@ -3,6 +3,7 @@ import type { Request, SoundCursor, SoundEntry, SoundFolder, SoundProblem, Sound
 import { fileName } from "./cli";
 import { plain } from "./plainText";
 import type { OutsideRequest } from "./request";
+import { filterQuery, isFiltered, type SoundFilter } from "./soundFilter";
 import type { SoundList } from "./soundPages";
 
 /** 1 度に読む音の数。アプリが返す上限。 */
@@ -12,10 +13,11 @@ export const SOUND_SCAN: OutsideRequest = { op: "sound_scan" };
 export const addFolder = (path: string): OutsideRequest => ({ op: "sound_folder_add", path });
 export const removeFolder = (path: string): OutsideRequest => ({ op: "sound_folder_remove", path });
 
-/** 言葉 `words` を含む音を探す。`after` は、前のページの続きの印。 */
-export const searchRequest = (words: string, after?: SoundCursor): OutsideRequest => ({
+/** 言葉 `words` を含み、`filter` に合う音を探す。`after` は、前のページの続きの印。 */
+export const searchRequest = (words: string, filter: SoundFilter, after?: SoundCursor): OutsideRequest => ({
   op: "sound_search",
   ...(words === "" ? {} : { words }),
+  ...filterQuery(filter),
   limit: PAGE,
   ...(after === undefined ? {} : { after }),
 });
@@ -96,6 +98,7 @@ export function foundText(list: SoundList, scanning: boolean): string | null {
   const folders = report?.folders ?? [];
   if (folders.every(({ state: seen, found }) => seen !== "scanned" && (found?.sounds ?? 0) === 0)) return null;
   if (scanning || folders.some(({ state: seen }) => seen !== "scanned")) return "0 個";
+  if (isFiltered(list.filter)) return "0 個。長さ・レート・チャンネル数で絞っています";
   return words.trim() === "" ? "調べたフォルダに、音はありません" : "その言葉を含む音はありません";
 }
 

@@ -362,6 +362,9 @@
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `フォルダを足す…` | クリック | `sound_folder_add` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundFolders | button | `調べ直す` | クリック | `sound_scan` `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SearchInput | textbox | `音を名前とフォルダで探す` | 入力 | `sound_search` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundFilters | combobox | `長さで絞る` | 選択 | `sound_search` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundFilters | combobox | `サンプリングレートで絞る` | 選択 | `sound_search` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundFilters | combobox | `チャンネル数で絞る` | 選択 | `sound_search` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行をクリック | `sound_outline` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › SoundResults › SoundRows | listbox | `見つけた音` | 行を、オーディオの空のスロットへドラッグ | `sound_outline` `asset_import` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › ImportButtons | button | `新しいトラック › シーン 1` | クリック | `asset_import` |

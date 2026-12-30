@@ -6,6 +6,7 @@ import type { JobId, SoundReport } from "../types";
 import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
 import type { OutsideRequest } from "./request";
+import type { SoundFilter } from "./soundFilter";
 import {
   isUnwanted,
   listOf,
@@ -36,6 +37,8 @@ export interface SoundSearch {
   close: () => void;
   /** `words` で探す。 */
   ask: (words: string) => void;
+  /** `filter` で絞って探す。 */
+  narrow: (filter: SoundFilter) => void;
   /** 同じ言葉で、はじめから探し直す。終わるまで、前の一覧を残す。 */
   again: () => void;
   /** 上から `rows` 個まで、読んであるようにする。 */
@@ -79,7 +82,7 @@ export function createSoundSearch({ send, cancel, changed }: SearchDeps): SoundS
     const asking = nextPage(shelf);
     if (asking === null) return;
     put({ kind: "asked", asking });
-    const delivery = await send(searchRequest(asking.words, asking.after), asking.quiet, (job) => {
+    const delivery = await send(searchRequest(asking.words, asking.filter, asking.after), asking.quiet, (job) => {
       if (isUnwanted(shelf)) cancel(job);
       else going = job;
     });
@@ -96,6 +99,9 @@ export function createSoundSearch({ send, cancel, changed }: SearchDeps): SoundS
     },
     ask: (words) => {
       tell({ kind: "typed", words });
+    },
+    narrow: (filter) => {
+      tell({ kind: "filtered", filter });
     },
     again: () => {
       tell({ kind: "changed" });

@@ -287,6 +287,29 @@
   flex-direction: column;
 }
 
+/* 3 つを 1 行に。絞っている項目は、色で分かる。 */
+.sound-filters {
+  flex: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  gap: 6px;
+}
+
+.sound-filters select {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+}
+
+.sound-filters button {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+}
+
 .found-sound {
   flex: none;
   display: flex;
