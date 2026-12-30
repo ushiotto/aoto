@@ -741,6 +741,7 @@ fn stream_errors_are_counted_on_the_audio_thread_and_read_once_by_the_control_si
             permission_denied: 0,
             other: 2,
             refused: 0,
+            broken: 0,
         }
     );
 }
