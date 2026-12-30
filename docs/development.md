@@ -218,7 +218,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
 | Rust の型 (列挙やその項目) を引く数の表は、画面に手で書かず、Rust から生成する。画面だけの数なら、理由を書く | lint `aoto/no-hand-table` (`apps/desktop/lint/handTable.ts`)、生成した表は `check.sh types` | 2 |
 | 画面のコメントが「Rust と同じ」と言うなら、それを確かめるテストの名前も言う。そのテストがなくなれば落ちる | lint `aoto/same-needs-test` (`apps/desktop/lint/comments.ts`) | 2 |
-| 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか・再生か・1 回が 1 段か」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
+| 続けるとアプリがまとめる操作は、実際に続けて動かして調べた表 (`COMMANDS.ts` の `MERGES`) に載る。画面は、そのどれにも「続けて動かすとまとめるか・1 回が 1 段か」を選ぶ。まとまるか調べられなかったものは、名前を書く | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない)、`crates/aoto-cli/src/command_tables.rs` の `UNREACHED` (`check.sh types`) | 2 |
 | 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |
 | 通し番号 (`u64`) は、画面へは 10 進の文字列で渡す (JSON の数にしない) | `aoto-ipc/tests/protocol.rs` の `the_sequence_number_reaches_the_window_as_exact_decimal_text`、生成される型が `string` | 2 |
 | 画面からの依頼は、見ていた文書と revision を必ず添える。`stale` で断られたら 1 度だけ読み直し、送り直さない | 依頼を作る関数が前提を引数に取る (`src/logic/request.ts`)、`src/test/appSync.test.tsx`、`visual/fakeApi.ts` (添えていない依頼を断る) | 2 |
@@ -501,8 +501,9 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    これで、ファイルモードと `--live` が同じ結果になり、ディスクに同じ中身を書くことが検査される。
 8. **画面** — `apps/desktop` に操作を足す。フロントエンドは `run` に `Command` を渡すだけ (見ていた文書と revision は
    `useSession` が添える)。`Command` は `src/logic/` の関数で作り、対象は ID で指す (`{ id: track.id }`)。
-   画面の下に出る行は `src/logic/cli.ts` の `POSITIONALS` と `cli.test.ts` の例に足す
-   (足すまで、型検査と `every_line_the_gui_shows_reproduces_its_request` が落ちる)。
+   画面の下に出る行の引数の順は、CLI の定義から生成される (`src/bindings/COMMANDS.ts`)。`cli.test.ts` の例に足す
+   (足すまで、`every_line_the_gui_shows_reproduces_its_request` が落ちる)。続けて動かすとまとまる操作なら、
+   `src/logic/gesture.ts` の `STEPPED` で、画面でもまとめるかを選ぶ (選ぶまで型が通らない)。
    まだ画面に出さないなら、`src/cliOnly.ts` に理由つきで載せる (どちらもしないと `parity.test.ts` が落ちる)。
 9. **確かめる** — `scripts/check.sh`。
 

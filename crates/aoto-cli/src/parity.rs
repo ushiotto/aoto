@@ -2060,7 +2060,7 @@ const FIX: &str =
 
 /// 同じ依頼を 3 通りに実行する台: 起動中のアプリへの `aoto --live`、手本の `App::execute`、
 /// プロジェクトファイルへの `aoto --project`。どれも同じ中身 (デモ) から始め、別々のフォルダを使う。
-struct Rig {
+pub(super) struct Rig {
     live: LiveApp,
     live_side: Side,
     direct: App,
@@ -2124,7 +2124,7 @@ impl Drop for Workspace {
 }
 
 impl Rig {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let workspace = Workspace::new();
         let side = |name: &str| Side::new(workspace.dir.join(name));
         let (live_side, direct_side, file_side) = (side("live"), side("direct"), side("file"));
@@ -2195,6 +2195,15 @@ impl Rig {
     /// ファイルモードのファイルの、いまの中身。まだなければ、空のプロジェクトを保存したときの中身。
     fn file_bytes(&self) -> Vec<u8> {
         std::fs::read(&self.file).unwrap_or_else(|_| saved_form(&Session::default()))
+    }
+
+    /// 依頼を 1 つ、CLI を通さずに実行する。返すのは、そのあとのセッション。
+    pub(super) fn direct(&mut self, request: &Request) -> &Session {
+        let document = self.direct.document().id();
+        let request = aim(&self.direct_side.resolve(request), document);
+        // 表には、断られる依頼も載っている。
+        let _ = self.direct.execute(&request);
+        self.direct.document().session()
     }
 
     /// 依頼を 1 つ、3 通りに実行して比べる。返すのは、起動中のアプリで通ったかどうか。
@@ -2670,7 +2679,7 @@ fn another_version() -> FileIdentity {
 
 /// 決まった依頼の並びと、それぞれが通るかどうか。どの variant も 1 度は通り、失敗する依頼も挟まる。
 /// 空のプロジェクトから始めて、トラック 1・シーン 1・そのクリップとノートを作りながら進む。
-fn table() -> Vec<(Request, bool)> {
+pub(super) fn table() -> Vec<(Request, bool)> {
     fn last<T: ValueEnum>(values: &[T]) -> T {
         values.last().cloned().expect("a value")
     }
@@ -2964,6 +2973,19 @@ fn table() -> Vec<(Request, bool)> {
             track,
             asset: 1.into(),
         }),
+        // 別の音に選び直す。
+        ok(Command::AssetAdd {
+            source: Box::new(aoto_core::AssetSource {
+                name: "other.wav".to_owned(),
+                ..nowhere()
+            }),
+        }),
+        ok(Command::TrackSetSample {
+            track,
+            asset: 2.into(),
+        }),
+        ok(Command::Undo),
+        ok(Command::Undo),
         no(Command::TrackSetSample {
             track,
             asset: 2.into(),
@@ -3026,6 +3048,25 @@ fn table() -> Vec<(Request, bool)> {
             pad: 2.into(),
             chain: Some(9.into()),
         }),
+        // 音源のうしろのラックの、どのチェーンへ出すか。
+        ok(Command::RackGroup {
+            track: track.into(),
+            first: 2.into(),
+            last: 2.into(),
+        }),
+        ok(Command::RackChainAdd {
+            track: track.into(),
+            rack: 1.into(),
+            name: None,
+        }),
+        ok(Command::PadSetChain {
+            track,
+            pad: 2.into(),
+            chain: Some(1.into()),
+        }),
+        ok(Command::Undo),
+        ok(Command::Undo),
+        ok(Command::Undo),
         ok(Command::PadSetSample {
             track,
             pad: 2.into(),
