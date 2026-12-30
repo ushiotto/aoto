@@ -288,7 +288,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (LOOPING_FAST | WARPED | WARPED_HIGH, Mode::Full) => (65_536, 10),
         // RINGING は、全トラックで 15 個のエフェクトを通すので、128 フレームのブロック 1 つに数ミリ秒かかる。
         (
-            CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS,
+            CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS
+            | STRIKING_RACKED | STRIKING_APART,
             Mode::Full,
         ) => (8_192, 5),
         (name, Mode::Full) if synth(name).is_some() => (8_192, 5),
@@ -298,7 +299,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (
             BUSY | DEVICES | RACKED | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING
             | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
-            | KEYED_MOVING | MASTERED | MASTER_MOVING,
+            | KEYED_MOVING | MASTERED | MASTER_MOVING | ECHOING | CLIPS | CLIPS_HIGH
+            | CLIPS_RESTARTING,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -1334,6 +1336,21 @@ mod tests {
             }
         }
         assert!(session("no such case").expect("build").is_none());
+    }
+
+    /// 上限の数のトラックが鳴るものは、1 回が長い。軽いもののための回数 (50) で測ると、1 つで何分もかかる。
+    #[test]
+    fn a_full_project_is_never_measured_as_often_as_a_light_one() {
+        for name in case_names().expect("names") {
+            let runs = plan(&name, Mode::Full).runs;
+            let tracks = session(&name)
+                .expect("build")
+                .expect("known")
+                .project()
+                .tracks
+                .len();
+            assert!(tracks < MAX_TRACKS || runs <= 10, "{name}: {runs} runs");
+        }
     }
 
     #[test]
