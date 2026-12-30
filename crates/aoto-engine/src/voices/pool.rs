@@ -483,7 +483,9 @@ impl Pool {
             return;
         };
         let held = slot.held;
-        let voice = slot.voice.take();
+        // 取り出すのは、しまっておくものだけ (`put_away`)。ほかは、その場で捨てる。
+        let reel = slot.voice.take_if(|voice| matches!(voice, Voice::Reel(_)));
+        slot.voice = None;
         slot.held = false;
         if held {
             if let Some(holder) = self.holder.get_mut(slot.index) {
@@ -496,7 +498,9 @@ impl Pool {
             self.released.unlink(&mut self.slots, index);
         }
         self.voiced &= !bit(index);
-        self.put_away(voice);
+        if reel.is_some() {
+            self.put_away(reel);
+        }
         self.census.finished += 1;
     }
 
@@ -584,6 +588,11 @@ impl Pool {
     }
 
     /// 新しい発音のための置き場を決める。空きがなければ横取りする。鳴らせなければ `None`。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     fn allocate(&mut self, tuning: &Tuning) -> Option<u8> {
         let free = !self.voiced & ALL;
         if free != 0 {
@@ -595,20 +604,22 @@ impl Pool {
             self.released.head
         };
         let slot = self.slots.get_mut(usize::from(victim))?;
-        let voice = slot.voice.take()?;
         // まだ 1 フレームも鳴っていない発音と、鳴り終わった発音は、消すものがない。そのまま入れ替える。
-        if !slot.fresh && !voice.done() {
+        // 発音は大きい (いちばん大きい音源の大きさ) ので、置き場で見て、消していくときだけ動かす。
+        if slot.fresh || slot.voice.as_ref()?.done() {
+            slot.voice = None;
+        } else {
             // 消えていく発音の置き場が、すべてふさがっている (1 ms のあいだに、鳴っている発音の横取りが
             // VOICES_PER_TRACK 回を超えた)。鳴っている音は切らない: 新しいノートを鳴らさない。
             let place = u8::try_from((!self.fading & ALL).trailing_zeros()).ok();
             let Some((place, tail)) =
                 place.and_then(|place| Some((place, self.tails.get_mut(usize::from(place))?)))
             else {
-                slot.voice = Some(voice);
                 self.census.rejected += 1;
                 return None;
             };
-            *tail = Some((voice, Fade::over(tuning.fade_frames)));
+            let fade = Fade::over(tuning.fade_frames);
+            *tail = slot.voice.take().map(|voice| (voice, fade));
             self.fading |= bit(place);
         }
         let held = slot.held;
@@ -840,6 +851,11 @@ impl Pool {
     }
 
     /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     fn hold(
         &mut self,
         (index, cause): (usize, Cause),
@@ -864,6 +880,11 @@ impl Pool {
     }
 
     /// `voice` を、空いている置き場 `place` に置く。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     fn put(
         &mut self,
         place: u8,

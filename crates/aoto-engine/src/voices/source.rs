@@ -657,6 +657,11 @@ impl Fade {
 
 impl Voice {
     /// `note` を `source` で鳴らし始める。鳴らすものがなければ (サンプルがまだない) `None`。
+    #[expect(
+        clippy::inline_always,
+        reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
+    )]
+    #[inline(always)]
     pub(super) fn start(source: &Source, note: &PlannedNote, tuning: &Tuning) -> Option<Self> {
         let velocity = f64::from(note.velocity) / 127.0;
         let increment = tuning.increment(note.pitch);
