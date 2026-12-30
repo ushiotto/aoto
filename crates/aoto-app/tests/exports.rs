@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
 use aoto_app::{
-    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporter, Exporting, RenderError,
+    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporter, Exporting, Leveling, RenderError,
     Rendering, Sound, Span, WavFormat,
 };
 use aoto_core::{
@@ -167,6 +167,8 @@ impl Rig {
             format: ExportFormat::F32,
             stems: false,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         };
         let view = self.app.execute(&Request::Export { order })?;
@@ -395,7 +397,7 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
             sample_rate: 8_000,
             format: WavFormat::F32,
             stems: false,
-            normalize: None,
+            aim: Leveling::default(),
             dither: false,
         };
         let (from, before) = ((session.project(), None), Before::at(&out));
@@ -434,7 +436,7 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems: true,
-        normalize: None,
+        aim: Leveling::default(),
         dither: false,
     };
     let progress = Arc::new(Progress::default());
@@ -554,6 +556,8 @@ fn the_report_of_the_stems_says_what_became_of_each_track() {
             format: ExportFormat::I16,
             stems: true,
             normalize: None,
+            lufs: None,
+            true_peak: None,
             dither: false,
         };
         let started = rig.app.execute(&Request::Export { order });
@@ -650,6 +654,8 @@ fn nothing_is_exported_into_the_recovery_folder() {
         format: ExportFormat::F32,
         stems,
         normalize: None,
+        lufs: None,
+        true_peak: None,
         dither: false,
     };
     for (folder, stems) in [(&recovery, false), (&inside, false), (&inside, true)] {

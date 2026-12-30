@@ -540,6 +540,7 @@ aoto render out.wav --clip 2 3 --seed 7           # フォローアクション�
 aoto render out.wav --clip 2 3 --clip 1 1         # クリップを 1 つずつ指す (何度でも。--scene と併用できる)
 aoto render out.wav --song --tail silent          # 曲 (arrange-add で置いた配置) を終わりまでと、余韻が鳴り終わるまで (秒数でもよい)
 aoto render out.wav --song --from 16 --to 9:1     # 曲の一部 (拍か、小節:拍)。全部を書き出して切り出したものと同じ音
+aoto render out.wav --scene 3 --lufs -9 --true-peak -1 # 大きさをそろえる (どれも超えない、いちばん大きいゲイン。足りなければ short_lu)
 aoto --live render out.wav                        # 起動中のアプリで、いま鳴っているものを書き出す (音は出ない)
 ```
 

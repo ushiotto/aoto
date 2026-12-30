@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{Disk, RenderError, Rendered, Rendering, Span, WavFormat};
+use aoto_app::{Disk, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
 use aoto_core::{Command, LaunchQuantize, Session};
 use aoto_file::{Before, ExportError, Progress};
 use aoto_ipc::ExportTail;
@@ -98,7 +98,7 @@ fn render_until(
         sample_rate: 8_000,
         format: WavFormat::F32,
         stems,
-        normalize: None,
+        aim: Leveling::default(),
         dither: false,
     };
     let from = (session.project(), None);

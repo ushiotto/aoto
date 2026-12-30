@@ -1004,12 +1004,16 @@
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape › Choice | combobox | `形式` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape › Choice | combobox | `書き出すサンプルレート` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape | button | `メトロノームも入れる` | クリック | — (画面の中だけ) |
-| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel | button | `ピークをそろえる` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel | button | `ピーク` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel | button | `True Peak` | クリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel | button | `LUFS` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportStems | button | `トラックごとにも分ける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog | button | `書き出す…` | クリック | `export` |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportShape | button | `ディザー` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel › NumberField › ValueInput | textbox | `そろえるピーク` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel › NumberField › ValueInput | textbox | `そろえる True Peak` | 入力して Enter | — (画面の中だけ) |
+| Workspace › Overlays › Lists › ExportDialog › Dialog › ExportLevel › NumberField › ValueInput | textbox | `そろえる LUFS` | 入力して Enter | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange › EndField › ValueInput | textbox | `書き出す範囲の始まり` | 入力して Enter | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange › EndField › ValueInput | textbox | `書き出す範囲の終わり` | 入力して Enter | — (画面の中だけ) |
 | Workspace › Overlays › Lists › ExportDialog › Dialog › ExportWhatFields › SongRange | button | `ループの範囲` | クリック | — (画面の中だけ) |

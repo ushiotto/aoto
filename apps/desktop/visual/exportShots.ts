@@ -27,7 +27,7 @@ export const EXPORT_SHOTS: Shot[] = [
   },
   {
     name: "export-stems",
-    shows: "すべて選んだところ: 16 bit のディザー、そろえるピーク、トラックごとのファイル",
+    shows: "すべて選んだところ: 16 bit のディザー、そろえる大きさ 3 つ、トラックごとのファイル",
     script: "demo",
     dialogs: {
       script: "exports_stems",
@@ -35,7 +35,9 @@ export const EXPORT_SHOTS: Shot[] = [
         "音を書き出す",
         { list: "形式", option: "16 bit" },
         "ディザー",
-        "ピークをそろえる",
+        "ピーク",
+        "True Peak",
+        "LUFS",
         "トラックごとにも分ける",
       ],
       shows: "音を書き出す",
