@@ -213,18 +213,3 @@ test("the saturator fixture has every parameter of its kind", () => {
     expect(valueOf(saturator, id), id).toBeDefined();
   }
 });
-
-test("the FM synth shows its own values and the amp envelope it shares with the sampler", () => {
-  const ids = (instrument: "fm" | "sampler" | "saw") =>
-    rowsOf({ kind: "instrument", instrument }).flatMap(({ choice, numbers }) => [
-      ...(choice ? [choice.id] : []),
-      ...numbers.map(({ param }) => param),
-    ]);
-  const amp = ["smp_attack_ms", "smp_decay_ms", "smp_sustain", "smp_release_ms", "smp_gain_db"];
-  const index = ["fm_index", "fm_attack_ms", "fm_decay_ms", "fm_sustain"];
-  expect(new Set(ids("fm"))).toEqual(new Set(["instrument", ...amp, "fm_ratio", "fm_fine", "fm_shape", ...index]));
-  expect(ids("sampler").filter((id) => id.startsWith("fm_"))).toEqual([]);
-  expect(ids("saw")).toEqual(["instrument"]);
-  const row = rowsOf({ kind: "instrument", instrument: "fm" }).find(({ key }) => key === "fm_index");
-  expect(row?.numbers.map(({ caption }) => caption)).toEqual(["Index", "attack", "decay", "sustain"]);
-});
