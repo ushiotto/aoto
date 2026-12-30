@@ -131,6 +131,7 @@ export type { LimiterSettings } from "./LimiterSettings";
 export type { LineDetail } from "./LineDetail";
 export type { LineHome } from "./LineHome";
 export type { LineSummary } from "./LineSummary";
+export type { LiveLoudness } from "./LiveLoudness";
 export type { Macro } from "./Macro";
 export type { MacroId } from "./MacroId";
 export type { MacroRef } from "./MacroRef";

@@ -33,7 +33,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: scripts/check.sh ci fmt clippy types
 
-  # Rust のテスト。1 組めは確保を見張るテストと文書のテスト。残りは nextest が、1 つずつ順に組へ配る。
+  # Rust のテスト。1 組めは確保を見張るテストと文書のテスト。残りは scripts/ci-tests.py が、
+  # かかる時間がそろうように組へ配る。
   # 組の数を変えるときは、1/n から n/n まで全部を並べる (欠けると test-complete が落ちる)。
   test:
     strategy:
@@ -90,7 +91,20 @@ jobs:
           tool: cargo-deny
       - run: scripts/check.sh deny
 
+  # apps/desktop の `npm run check` (整形・型情報つき lint・CSS の lint・型検査・テスト・ビルド)。
   frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: scripts/check.sh frontend
+
+  # `npm run visual` (画面のスクリーンショット・機能地図・デザインの決まり)。
+  visual:
     runs-on: ubuntu-latest
     # 画面のスクリーンショットを基準の画像と比べるので、ブラウザとフォントが決まっているコンテナで動かす。
     # 版は apps/desktop/package.json の @playwright/test と同じにする (違うと src/test/visual.test.ts が落ちる)。
@@ -102,9 +116,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      # apps/desktop の `npm run check` (整形・型情報つき lint・CSS の lint・型検査・テスト・ビルド) と、
-      # `npm run visual` (画面のスクリーンショット・機能地図・デザインの決まり) を呼ぶ。
-      - run: scripts/check.sh frontend visual
+      - run: scripts/check.sh visual
       # 画面を見て確かめるためのもの。out/ がすべての画像、report/ が基準との差 (expected / actual / diff)。
       # 基準を更新するときは、scripts/update-visual.sh --from-ci がここから画像を取ってくる。
       - uses: actions/upload-artifact@v7
@@ -154,12 +166,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
       - run: scripts/check.sh desktop
+
+  # 計測が動くことを見るだけなので、Linux でよい (macOS の実行機は少なく、使うのは desktop だけにする)。
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # 性能の計測が動くことだけを確かめる。CI のマシンは速さが揃わないので、時間では落とさない
       # (基準値との比較は手元で scripts/bench.sh)。
       - run: scripts/check.sh bench
@@ -167,7 +184,7 @@ jobs:
   # マージしてよいかは、このジョブ 1 つを見れば分かる。ジョブを足したら needs にも足す。
   ci-ok:
     if: always()
-    needs: [core, test, test-complete, deny, frontend, desktop-proof, desktop]
+    needs: [core, test, test-complete, deny, frontend, visual, desktop-proof, desktop, bench]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

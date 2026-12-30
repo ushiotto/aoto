@@ -5,7 +5,7 @@
 #   scripts/update-visual.sh --from-ci  基準の画像を、このブランチの最新の CI が撮ったものに置き換える
 #
 # 基準の画像 (apps/desktop/visual/baseline) は CI の環境で撮ったものだけをコミットする。文字の描き方が OS で違うため。
-# macOS では: 1) これを実行して commit / push  2) CI の frontend が画像の違いで落ちる
+# macOS では: 1) これを実行して commit / push  2) CI の visual が画像の違いで落ちる
 #             3) `scripts/update-visual.sh --from-ci` を実行して、画像を見てから commit / push
 set -eu
 cd "$(dirname "$0")/.."
@@ -15,12 +15,12 @@ if [ "${1:-}" = "--from-ci" ]; then
   head=$(git rev-parse HEAD)
   run=$(gh run list --workflow CI --commit "$head" --limit 1 --json databaseId --jq '.[0].databaseId')
   if [ -z "$run" ]; then
-    echo "error: いまの commit ($head) の CI がありません。push して、frontend ジョブが終わってから実行してください。" >&2
+    echo "error: いまの commit ($head) の CI がありません。push して、visual ジョブが終わってから実行してください。" >&2
     exit 1
   fi
   fetched=$(mktemp -d)
   gh run download "$run" --name visual --dir "$fetched" || {
-    echo "error: CI ($run) から画像を取れませんでした。frontend ジョブが終わるまで待ってください (gh run watch $run)。" >&2
+    echo "error: CI ($run) から画像を取れませんでした。visual ジョブが終わるまで待ってください (gh run watch $run)。" >&2
     exit 1
   }
   rm -rf "$baseline"

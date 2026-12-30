@@ -621,13 +621,25 @@ fn a_disk_that_does_not_answer_holds_up_nobody() {
 #[test]
 fn a_full_queue_is_not_a_silent_disk_and_a_changed_file_is_not_played_on() {
     let mut rig = Rig::new();
-    let sound = rig.sound("long.wav", RATE, &[(48_000 * 6, 0.5)]);
+    // 大きくなるのは、列 (2 秒) がいっぱいになる直前。そこまで読んだことが、ピークで分かる。
+    let sound = rig.sound("long.wav", RATE, &[(95_000, 0.25), (48_000 * 4, 0.5)]);
     rig.with_thread();
     rig.play(&sound);
-    rig.wait(|rig| rig.preview().sound.and_then(|it| it.peak_db).is_some());
-    for _ in 0..300 {
-        rig.tick(50);
-        std::thread::sleep(Duration::from_millis(1));
+    rig.wait(|rig| rig.sound_now().peak_db.is_some_and(|peak| peak > -7.0));
+    // 時計を進めるのは、読むスレッドが前の刻みのあとに 1 度は休んでから: 番が回ってこない遅い機械を、答えないディスクと取り違えない。
+    let pulse = rig
+        .state
+        .audio()
+        .previews()
+        .0
+        .now
+        .as_ref()
+        .map(|now| now.pulse.clone());
+    let pulse = pulse.expect("a sound");
+    for _ in 0..30 {
+        let seen = pulse.answers();
+        rig.wait(|_| pulse.answers() > seen);
+        rig.tick(500);
     }
     assert_eq!(rig.sound_now().state, PreviewState::Reading);
     std::fs::write(&sound, wav(RATE, &[(48_000 * 6, 0.25)])).expect("rewrite");

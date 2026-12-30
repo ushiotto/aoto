@@ -22,7 +22,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # 名前は scripts/ci-arm64.py が探す。手順は ci.yml の desktop と同じ (違うと scripts/tests/ci_test.py が落ちる)。
+  # 名前は scripts/ci-arm64.py が探す。手順は ci.yml の desktop と、続けて bench の計測 (違うと scripts/tests/ci_test.py が落ちる)。
   desktop-arm64:
     runs-on: macos-latest
     steps:
@@ -31,11 +31,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
       - run: scripts/check.sh desktop
       # 性能の計測が動くことだけを確かめる。CI のマシンは速さが揃わないので、時間では落とさない
       # (基準値との比較は手元で scripts/bench.sh)。

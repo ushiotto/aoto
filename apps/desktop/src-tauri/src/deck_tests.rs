@@ -401,7 +401,7 @@ fn requests_are_answered_during_a_flood_of_control_changes() {
     let rig = Rig::new();
     let over = AtomicBool::new(false);
     let mut waits = Vec::new();
-    let (mut messages, mut applied) = (0u64, 0);
+    let (mut messages, mut applied, mut took) = (0u64, 0, Duration::ZERO);
     std::thread::scope(|scope| {
         let flood = scope.spawn(|| {
             let mut sent = 0u64;
@@ -433,6 +433,7 @@ fn requests_are_answered_during_a_flood_of_control_changes() {
         over.store(true, Ordering::Relaxed);
         messages = flood.join().expect("flood");
         applied = hands.join().expect("hands");
+        took = started.elapsed();
     });
     waits.sort();
     let (middle, worst) = (waits[waits.len() / 2], waits[waits.len() - 1]);
@@ -440,8 +441,9 @@ fn requests_are_answered_during_a_flood_of_control_changes() {
         "{messages} messages, {applied} requests applied, {} edits: median {middle:?}, worst {worst:?}",
         waits.len()
     );
-    // 当てたのは、1 コマに 1 度まで。
-    assert!(applied > 10 && applied <= 1_500 / 16 + 3, "{applied}");
+    // 当てたのは、1 コマに 1 度まで。遅い機械では 1.5 秒で終わらないので、かかった時間から数える。
+    let most = took.as_millis() / 16 + 3;
+    assert!(applied > 10 && applied as u128 <= most, "{applied} {most}");
     assert!(middle < Duration::from_millis(50), "{middle:?}");
     assert_eq!(rig.status().missed, 0);
 }
