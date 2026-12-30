@@ -21,7 +21,7 @@ use cap::Cap;
 #[global_allocator]
 static HEAP: Cap<System> = Cap::new(System, usize::MAX);
 
-/// 書かれた音を捨てるディスク: 1 時間ぶんを、テストのたびに書かない。
+/// 書かれた音を捨てるディスク: 何十分ぶんを、テストのたびに書かない。
 struct Nowhere;
 
 impl Files for Nowhere {
@@ -94,7 +94,7 @@ fn ringing(tracks: usize) -> Session {
 
 /// 書き出した秒数と、このプロセスがここまでに持った量のいちばん大きい値。120 BPM の 1 小節は 2 秒。
 fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> (f64, usize) {
-    let out = std::env::temp_dir().join(format!("aoto-export-hour-{}", std::process::id()));
+    let out = std::env::temp_dir().join(format!("aoto-export-long-{}", std::process::id()));
     let order = Rendering {
         out: &out,
         span: Span::Launched { bars },
@@ -124,21 +124,21 @@ fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> 
 }
 
 #[test]
-fn an_hour_takes_no_more_memory_than_ten_seconds() {
+fn a_quarter_of_an_hour_takes_no_more_memory_than_ten_seconds() {
     let one = ringing(1);
     let (short, least) = render(&one, 5.0, false, None);
-    let (long, most) = render(&one, 1_800.0, false, None);
-    assert_eq!((short, long), (10.0, 3_600.0));
-    // 1 秒ぶんの音でも 64,000 バイト。
+    let (long, most) = render(&one, 450.0, false, None);
+    assert_eq!((short, long), (10.0, 900.0));
+    // 1 秒ぶんの音でも 64,000 バイト。長さにつれて少しずつ増えるものは、1 時間で 1,024 バイトになる速さでも見つかる。
     assert!(
-        most <= least + 1_024,
-        "10 秒では {least} バイト、1 時間では {most} バイト"
+        most <= least + 256,
+        "10 秒では {least} バイト、15 分では {most} バイト"
     );
 
     // 正規化しても同じ。
     let (_, least) = render(&one, 5.0, false, Some(-1.0));
-    let (_, most) = render(&one, 180.0, false, Some(-1.0));
-    assert!(most <= least + 1_024, "{least} {most}");
+    let (_, most) = render(&one, 90.0, false, Some(-1.0));
+    assert!(most <= least + 512, "{least} {most}");
 
     // 正規化したステムも同じ。いちばん多いトラックで、ファイルは 65。最適化なしでも動かすので、短く済ませる。
     let all = ringing(MAX_TRACKS);
