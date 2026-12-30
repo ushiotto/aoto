@@ -3,6 +3,7 @@ import { rackCount, stepMaster } from "../logic/mixer";
 import { formatDb } from "../logic/trackCommands";
 import { Busses, type BussesProps } from "./Busses";
 import { LevelMeter } from "./LevelMeter";
+import { LoudnessReadout } from "./LoudnessReadout";
 import { OpButton } from "./OpButton";
 import { Stepper } from "./Stepper";
 
@@ -16,7 +17,7 @@ interface Props extends BussesProps {
 /**
  * 音の集まるところ: リターンとグループを足すボタンと、マスター。いちばん上に、すべてのトラックの音作りのつまみをたたむボタン。
  *
- * マスターは、すべてのトラックの和の音量、そのあとのデバイスチェーン、最後の出力のメーター。はじめは何も挿していない (0 dB を超えても止めない)。
+ * マスターは、すべてのトラックの和の音量、そのあとのデバイスチェーン、最後の出力の聞こえる大きさとメーター。はじめは何も挿していない (0 dB を超えても止めない)。
  */
 export function MasterStrip({ view, meters, fold, chained, run, toggleChain }: Props) {
   const { master } = view.project;
@@ -54,6 +55,7 @@ export function MasterStrip({ view, meters, fold, chained, run, toggleChain }: P
             FX
           </OpButton>
         </div>
+        <LoudnessReadout feed={meters} />
         <div className="param">
           <LevelMeter label="マスターのメーター" feed={meters} source="master" />
         </div>

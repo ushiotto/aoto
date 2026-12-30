@@ -1,4 +1,4 @@
-// 機能地図 (docs/feature-map.md) の、録音と、音の書き出し (visual/mapExports.ts) の行: 空のスロットの録音のボタン、録音の帯、演奏を曲に録るボタンと結果の帯、モニターの欄と帯、MIDI の割り当てを待つ帯。テイクの一覧は、ほかのダイアログと同じ (visual/mapKeys.ts)。
+// 機能地図 (docs/feature-map.md) の、録音と、音の書き出し (visual/mapExports.ts) の行: 空のスロットの録音のボタン、録音の帯、演奏を曲に録るボタンと結果の帯、モニターの欄と帯、MIDI の割り当てを待つ帯。テイクの一覧は、ほかのダイアログと同じ (visual/mapOverlays.ts)。
 import type { Page } from "@playwright/test";
 import { open } from "./app";
 import { controlSurvey, openClip } from "./mapChain";

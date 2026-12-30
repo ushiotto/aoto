@@ -42,7 +42,10 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     },
     [notice],
   );
-  const assets = useAssets({ read, send: sendFile, open: showAssets, failed });
+  const closeBehind = useCallback(() => {
+    notice({ kind: "behind_closed" });
+  }, [notice]);
+  const assets = useAssets({ read, send: sendFile, open: showAssets, closeBehind, failed });
   const last = session.view?.take;
   const latest = last === undefined ? null : `${last.take} ${last.fate.state}`;
   const takes = useTakes({ read, sendFile, send, notice, open: session.takeList, latest });

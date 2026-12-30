@@ -89,6 +89,7 @@ export const PRESETS: Request[] = [
   },
   { op: "sound_play", path: "/Volumes/Sound disk/Drums/-Kick 2.wav", over: true },
   { op: "sound_stop" },
+  { op: "meter_reset" },
   { op: "sound_play_set", level_db: -20 },
   { op: "sound_play_set", level_db: 0, on_choosing: true },
   { op: "asset_import", path: "/Volumes/Sound disk/Drums/Kick 1.wav", seen: "0123456789abcdef0123456789abcdef" },

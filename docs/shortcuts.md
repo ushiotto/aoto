@@ -139,6 +139,12 @@
 | 音声ファイル (WAV) を取り込む (空のスロットの欄では、そこに置く) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> [--track <TRACK> --scene <SCENE>]` |
 | 見つからない音声ファイルを、同じ中身のファイルから戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-locate <ASSET> <PATH>` |
 | 音声ファイルを、別の中身のファイルに差し替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-locate --replace <ASSET> <PATH>` |
+| 使われていない音声ファイルを、一覧から外す (ファイルは消えない) | — | 音声ファイルの一覧を開き、Tab でボタンへ移り、Enter か Space | `aoto --live asset-remove` |
+| どこからも使われていない音声ファイルを調べる | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-unused` |
+| 使われていない音声ファイルを隔離する (30 日たったものは消える) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-purge` |
+| 隔離した音声ファイルを、もとの場所に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-restore [FOLDER]` |
+| 写せなかった音声ファイルを、もとのフォルダから集める | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-collect <FOLDER>` |
+| 写せなかった音声ファイルの知らせを片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 音声ファイルを、中身まで読んで確かめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-verify` |
 | プロジェクトの音声ファイルの一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | 音を探す欄を開く・閉じる (Esc は、探す言葉を消してから閉じる) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
@@ -302,6 +308,7 @@
 | ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
+| マスターの全体の大きさとピークを測り直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live meter-reset` |
 | MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |
 | つながっている MIDI の入力を、すべて使う | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set all` |
 | MIDI の入力を使う・使わない | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set <ID>...` |

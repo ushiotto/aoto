@@ -20,7 +20,7 @@ interface Props {
  */
 export function Workspace({ view, session }: Props) {
   const { run, runFile } = session;
-  const meters = useMeterFeed();
+  const meters = useMeterFeed(session.sound.send);
   const opener = useRef<HTMLButtonElement>(null);
   return (
     <>
