@@ -33,6 +33,15 @@ export function formatLength(seconds: number): string {
 
 const db = (value: number) => `${value.toFixed(1)} dB`;
 
+/** ミックスの大きさ (`ピーク -3.2 dB (True Peak -2.9 dBTP) · -10.9 LUFS (幅 6.2 LU)`)。測れなかったものは言わない。 */
+function sizes({ peak_db: peak, true_peak_db: between, lufs, loudness_range: range }: ExportReport): string[] {
+  if (peak === null) return ["無音"];
+  return [
+    `ピーク ${db(peak)}${between === null ? "" : ` (True Peak ${between.toFixed(1)} dBTP)`}`,
+    ...(lufs === null ? [] : [`${lufs.toFixed(1)} LUFS${range === null ? "" : ` (幅 ${range.toFixed(1)} LU)`}`]),
+  ];
+}
+
 /** 正規化で掛けたゲイン (`+3.2 dB`)。 */
 const gained = (value: number) => `ゲイン ${value > 0 ? "+" : ""}${db(value)}`;
 
@@ -80,14 +89,14 @@ export function exportNews(end: Exported | Unexported): ExportNews {
   const { out, format, report } = end;
   const { stems } = report;
   const mix = stems === undefined ? "" : "ミックス: ";
-  const { peak_db: peak, samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
+  const { samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
   const silent = samples.filter(({ state }) => state !== "ready").length;
   return {
     text: [
       `${fileName(out)} を書き出しました`,
       ...(stems === undefined ? [] : [`ミックスとステム ${stems.files.length} 本`]),
       formatLength(report.seconds),
-      peak === null ? "無音" : `ピーク ${db(peak)}`,
+      ...sizes(report),
       ...(report.gain_db === undefined ? [] : [gained(report.gain_db)]),
     ].join(" · "),
     notes: stems === undefined ? [] : stemNotes(stems),
