@@ -23,7 +23,7 @@ use crate::transport::Applied;
 /// 1 度の `render` で出せる印の数。いちばん短いループ (0.25 拍) を、いちばん速いテンポと低いレートで回しても、
 /// 4096 フレームのブロックで足りる。もっと長いブロックで足りなくなったら、最後の 1 つは終わりの印 ([`TakeEnd::Crowded`]) になる:
 /// 黙って落とすことはない。
-pub const MAX_EDGES: usize = 128;
+pub(crate) const MAX_EDGES: usize = 128;
 
 /// 録音の頼み。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
