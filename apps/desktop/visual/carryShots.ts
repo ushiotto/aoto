@@ -36,8 +36,8 @@ export const CARRY_SHOTS: Shot[] = [
     name: "file-over-slot",
     shows: "Finder から音声ファイルを、空のスロットの上まで運んだ: スロットの印と、落とすと何が起きるかの 1 行",
     script: "demo",
-    dialogs: { script: "clips", presses: [], shows: null },
-    files: { names: ["Amen break 165.wav"], to: "Loops シーン2 空" },
+    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 3 }, shows: null },
+    files: { names: ["Amen.wav"], to: "Loops シーン4 空" },
     seen: { ".clip.landing": 1, ".drop-note": 1 },
   },
   {

@@ -30,13 +30,9 @@ export function BrowserPanel({ session, view, meters, grip, close }: Props) {
     <section ref={root} className="chain" aria-label="音を探す" {...target}>
       <div className="chain-head">
         <strong className="browser-title">Sounds</strong>
-        <OpButton operation="cancel" aria-label="音を探す欄を閉じる" title="閉じる" onClick={close}>
-          ×
-        </OpButton>
-      </div>
-      <div className="presets">
         <OpButton
           operation="assets_open"
+          className="assets-open"
           title="このプロジェクトの音声ファイルの一覧: 探す・差し替える・片づける"
           onClick={() => {
             session.assets.show(true);
@@ -44,6 +40,11 @@ export function BrowserPanel({ session, view, meters, grip, close }: Props) {
         >
           プロジェクトの音声ファイル…
         </OpButton>
+        <OpButton operation="cancel" aria-label="音を探す欄を閉じる" title="閉じる" onClick={close}>
+          ×
+        </OpButton>
+      </div>
+      <div className="presets">
         <SoundFolders sounds={sounds} scan={scan} cancel={cancelJob} add={add} />
         <div className="found-search" {...found.list.field}>
           <SearchInput focused label="音を名前とフォルダで探す" value={sounds.list.words} onChange={sounds.search} />

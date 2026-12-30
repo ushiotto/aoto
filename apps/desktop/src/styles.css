@@ -201,6 +201,12 @@ button[aria-disabled="true"] {
   padding: 0;
 }
 
+.chain-head .assets-open {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
 /* 0 dB を超えたサンプルの数。超えていたら、色で知らせる (音は止めない)。 */
 .over-count {
   flex: none;

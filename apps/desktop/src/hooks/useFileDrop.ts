@@ -34,7 +34,7 @@ export function useFileDrop(
     if (drag.type === "drop") drop(drag);
     // すぐに描く: 続けて落としても、そのときには、いまの行き先を見せている。
     flushSync(() => {
-      if (drag.type === "enter") setHold(modal ? null : filesAt(drag.paths, view.document, pointingAt(drag.at, false)));
+      if (drag.type === "enter") setHold(filesAt(drag.paths, view.document, pointingAt(drag.at, false)));
       else if (drag.type === "over")
         setHold((held) => held && filesAt(held.paths, held.document, pointingAt(drag.at, false)));
       else setHold(null);
