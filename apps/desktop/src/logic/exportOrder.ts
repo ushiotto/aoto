@@ -12,6 +12,7 @@ import type {
   TimeSignature,
   View,
 } from "../types";
+import { aimsOrder, FIRST_AIMS, type Aims } from "./exportLevel";
 import type { OutsideRequest } from "./request";
 import { formatPosition } from "./transport";
 
@@ -46,10 +47,8 @@ export interface ExportChoices {
   click: boolean;
   /** ミックスのほかに、トラックごとのファイル (ステム) も書くか。保存先は、新しいフォルダになる。 */
   stems: boolean;
-  /** ミックスのピークを `peak` にそろえるか。 */
-  normalize: boolean;
-  /** そろえる先のピーク (dBFS)。 */
-  peak: number;
+  /** ミックスの大きさを、何にそろえるか。 */
+  aims: Aims;
   /** 丸めに、ディザーを掛けるか。24・16 bit のときだけ使う ({@link rounds})。 */
   dither: boolean;
 }
@@ -72,8 +71,7 @@ export const FIRST_CHOICES: ExportChoices = {
   rate: null,
   click: false,
   stems: false,
-  normalize: false,
-  peak: -1,
+  aims: FIRST_AIMS,
   dither: false,
 };
 
@@ -163,7 +161,7 @@ export function exportOrder(
     sample_rate: Number(rate),
     format: choices.format,
     ...(choices.stems && { stems: true }),
-    ...(choices.normalize && { normalize: choices.peak }),
+    ...aimsOrder(choices.aims),
     ...(choices.dither && rounds(choices.format) && { dither: true }),
   };
 }
@@ -181,13 +179,6 @@ export function parseBars(typed: string): number | null {
 export function parseSeconds(typed: string): number | null {
   const text = typed.trim();
   return /^\d{1,6}(\.\d{1,3})?$/u.test(text) && Number(text) > 0 ? Number(text) : null;
-}
-
-/** 欄に打ったピーク (dBFS)。-60 から 0 までの数でなければ null。 */
-export function parsePeak(typed: string): number | null {
-  const text = typed.trim();
-  const peak = /^-?\d{1,2}(\.\d{1,2})?$/u.test(text) ? Number(text) : Number.NaN;
-  return peak >= -60 && peak <= 0 ? peak + 0 : null;
 }
 
 /** 保存先を選ぶ欄に、はじめに出す名前: プロジェクトの名前の `.wav`。ステムなら、` stems` の付いたフォルダ。 */

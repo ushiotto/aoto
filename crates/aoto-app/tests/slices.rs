@@ -196,6 +196,8 @@ impl Desk {
                 seed: None,
                 stems: false,
                 normalize: None,
+                lufs: None,
+                true_peak: None,
                 dither: false,
             },
         });

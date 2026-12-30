@@ -3751,6 +3751,7 @@ body.mapping [data-map],
   gap: 8px;
 }
 
+.export-aim,
 .export-row label {
   display: flex;
   align-items: center;
@@ -3764,6 +3765,12 @@ body.mapping [data-map],
 
 .export-row > .dim:first-child {
   width: 84px;
+}
+
+/* 見出しの列 (84px と、すき間 8px) の右から。 */
+.export-row > .export-note {
+  flex-basis: 100%;
+  padding-left: 92px;
 }
 
 .export-row button.on {

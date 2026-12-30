@@ -46,5 +46,7 @@ export const exportWords = (order: ExportOrder): string[] => [
   `--format=${order.format}`,
   ...(order.stems === true ? ["--stems"] : []),
   ...(order.normalize === undefined ? [] : [`--normalize=${order.normalize}`]),
+  ...(order.lufs === undefined ? [] : [`--lufs=${order.lufs}`]),
+  ...(order.true_peak === undefined ? [] : [`--true-peak=${order.true_peak}`]),
   ...(order.dither === true ? ["--dither"] : []),
 ];
