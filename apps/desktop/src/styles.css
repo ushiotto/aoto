@@ -3596,7 +3596,7 @@ body.mapping [data-map],
 }
 
 /* 狭い窓では、間を詰める: いちばん混んでいても、設定の欄を開いても、帯が 1 行に収まる (visual/recordingReach.spec.ts が、幅を変えて確かめる)。 */
-@media (width < 1200px) {
+@media (width < 1280px) {
   .bar {
     gap: 6px;
   }
@@ -3660,6 +3660,18 @@ body.mapping [data-map],
 
 .mapping-range .range {
   width: 8ch;
+}
+
+/* 帯の範囲の欄は、いちばん長い位置 (`1016:16:120`、11 文字) に、余白と枠を足した幅。 */
+.loop-range .range {
+  width: calc(11ch + 10px);
+}
+
+@media (width < 1280px) {
+  .loop-range .range {
+    width: calc(11ch + 4px);
+    padding: 0 1px;
+  }
 }
 
 .macro-line > .range {
