@@ -26,6 +26,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Parser, Subcommand};
 
 #[cfg(test)]
+mod command_tables;
+#[cfg(test)]
 mod parity;
 
 #[derive(Debug, Parser)]
@@ -2896,8 +2898,8 @@ mod tests {
         let cli = Cli::try_parse_from(&words).unwrap_or_else(|error| {
             panic!(
                 "画面に出る行を CLI が読めません: {line}\n{error}\n\
-                 apps/desktop/src/logic/cli.ts の POSITIONALS (引数の並び) を \
-                 crates/aoto-core/src/command.rs の項目の順に合わせ、\
+                 引数の並びは生成された表 (apps/desktop/src/bindings/COMMANDS.ts) から来ます。scripts/gen-types.sh を実行し、\
+                 引数 1 つの書き方が違うなら apps/desktop/src/logic/cli.ts を直して、\
                  apps/desktop で `npx vitest run -u src/logic/cli.test.ts` を実行してください。"
             )
         });
