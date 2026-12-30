@@ -1,9 +1,9 @@
 //! 番号か ID で指したものを、プロジェクトの中から探す。
 
 use crate::assets::{check_asset_count, Asset};
+use crate::change::Change;
 use crate::command::CommandError;
 use crate::devices::Device;
-use crate::history::Change;
 use crate::ids::{
     AssetId, AssetRef, ClipId, ClipRef, DeviceId, DeviceRef, Host, HostRef, LfoId, MacroId,
     MacroRef, MappingId, NoteId, RackChainId, RackChainRef, RackId, RackRef, Ref, SceneId,

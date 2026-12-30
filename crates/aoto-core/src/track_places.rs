@@ -12,10 +12,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::change::{broken, Change};
 use crate::command::CommandError;
 use crate::difference::relies_on;
 use crate::envelope::{order, Automated, Envelope};
-use crate::history::{broken, Change};
 use crate::ids::{IdAllocator, Raw, TrackId, TrackRef};
 use crate::macros::MacroTarget;
 use crate::mixer::{Monitor, Strip};

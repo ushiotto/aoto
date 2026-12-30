@@ -1,9 +1,9 @@
 //! ラックとチェーンの編集。
 
+use crate::change::Change;
 use crate::command::family::Racks;
 use crate::command::CommandError;
 use crate::devices::{check_place, Device};
-use crate::history::Change;
 use crate::ids::{DeviceId, HostRef, IdAllocator, RackChainRef, RackRef};
 use crate::project::{Chain, Project};
 use crate::racks;

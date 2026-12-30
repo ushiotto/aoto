@@ -4,6 +4,7 @@ use crate::assets::AssetSource;
 use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
 use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
+use crate::families::families;
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
     AssetId, AssetRef, ChainPlace, ClipRef, DeviceRef, HostRef, LfoRef, LineHomeRef, MacroRef,
@@ -27,33 +28,17 @@ use crate::song::MAX_PARTS;
 use crate::transport::SongPosition;
 use crate::warp::{WarpError, WarpScale};
 
-/// 組の enum の型。履歴の組は中身を持たないので、借りるものがない。
-macro_rules! family_type {
-    (history $group:ident $life:lifetime) => { family::$group };
-    ($class:ident $group:ident $life:lifetime) => { family::$group<$life> };
-}
-
-/// 組 1 つの enum と、その行き先。
-macro_rules! family_enum {
-    (edit $group:ident { $($variant:ident { $($field:ident: $type:ty,)* })* }) => {
-        #[derive(Debug, Clone, Copy)]
-        pub enum $group<'a> {
-            $($variant { $($field: &'a $type),* },)*
-        }
-
-        impl<'a> Routed<'a> for $group<'a> {
+/// 組 1 つの行き先。
+macro_rules! family_route {
+    (edit $group:ident { $($variant:ident { $($field:ident,)* })* }) => {
+        impl<'a> Routed<'a> for family::$group<'a> {
             fn route(self, command: &'a Command) -> Route<'a> {
                 Route::Edit(command)
             }
         }
     };
-    (runtime $group:ident { $($variant:ident { $($field:ident: $type:ty,)* })* }) => {
-        #[derive(Debug, Clone, Copy)]
-        pub enum $group<'a> {
-            $($variant { $($field: &'a $type),* },)*
-        }
-
-        impl<'a> Routed<'a> for $group<'a> {
+    (runtime $group:ident { $($variant:ident { $($field:ident,)* })* }) => {
+        impl<'a> Routed<'a> for family::$group<'a> {
             fn route(self, _command: &'a Command) -> Route<'a> {
                 Route::Runtime(match self {
                     $(Self::$variant { $($field),* } => RuntimeCommand::$variant { $($field: *$field),* },)*
@@ -62,12 +47,7 @@ macro_rules! family_enum {
         }
     };
     (history $group:ident { $($variant:ident {})* }) => {
-        #[derive(Debug, Clone, Copy)]
-        pub enum $group {
-            $($variant {},)*
-        }
-
-        impl<'a> Routed<'a> for $group {
+        impl<'a> Routed<'a> for family::$group {
             fn route(self, _command: &'a Command) -> Route<'a> {
                 match self {
                     $(Self::$variant {} => Route::$variant,)*
@@ -122,35 +102,17 @@ macro_rules! commands {
             )*)*
         }
 
-        /// [`Command`] を組に分けて借りたもの ([`Command::family`])。組ごとのファイルで、抜けのない `match` を書くためにある。
-        /// 作るのは `Command` のほうで、これを組み立てる口は要らない。
-        #[derive(Debug, Clone, Copy)]
-        pub enum Family<'a> {
-            $($group(family_type!($class $group 'a)),)*
+        families! {
+            pub Command {
+                $($class $group { $($variant { $($($field: $type,)*)? })* })*
+            }
         }
 
-        /// 組ごとの、借用の enum。
-        pub mod family {
-            use super::*;
-
-            $(family_enum! {
-                $class $group { $($variant { $($($field: $type,)*)? })* }
-            })*
-        }
+        $(family_route! {
+            $class $group { $($variant { $($($field,)*)? })* }
+        })*
 
         impl Command {
-            /// このコマンドの組。
-            #[must_use]
-            pub const fn family(&self) -> Family<'_> {
-                match self {
-                    $($(
-                        Self::$variant $({ $($field),* })? => {
-                            Family::$group(family::$group::$variant { $($($field),*)? })
-                        }
-                    )*)*
-                }
-            }
-
             /// このコマンドの行き先。組の性質 (`edit`・`runtime`・`history`) で決まる。
             pub(crate) fn route(&self) -> Route<'_> {
                 match self.family() {
@@ -1312,7 +1274,7 @@ pub(crate) enum Route<'a> {
     Runtime(RuntimeCommand),
 }
 
-/// 組の行き先 (`family_enum!` が書く)。
+/// 組の行き先 (`family_route!` が書く)。
 trait Routed<'a> {
     /// `command` は、この組を貸しているコマンド。
     fn route(self, command: &'a Command) -> Route<'a>;

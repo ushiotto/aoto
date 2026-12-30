@@ -5,8 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::Direction;
 use crate::envelope::EnvelopePoint;
-use crate::history::Direction;
 
 /// 点の並びの書き換え: 頭の `head` 点と、終わりの `tail` 点はそのままで、あいだの `removed` が `added` になる。
 ///

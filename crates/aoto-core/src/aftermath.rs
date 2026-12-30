@@ -8,10 +8,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::chain_copy::StayedTargets;
+use crate::change::Change;
 use crate::command::Command;
 use crate::envelope::DroppedEnvelope;
 use crate::exits::{ChainHearing, Exits};
-use crate::history::Change;
 use crate::macros::{self, DroppedMacroTarget};
 use crate::mapping::DroppedMapping;
 use crate::pads::PadCount;
