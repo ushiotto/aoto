@@ -1,7 +1,7 @@
-//! 版 39 → 版 40: 線 (クリップのエンベロープと曲の線) と LFO が、FM の比・ずれ・深さを動かせるようになった。
+//! 版 39 → 版 40: ドラムのパッドが、出るラックのチェーンを名指しできる (パッドの `chain`)。
 //!
-//! 版 39 のファイルは、そのまま版 40 のファイルでもある。版 39 と書いてあるのに、いまの状態・Undo・Redo のどこかに、それを指す線か LFO が
-//! あるファイルは断る: その版の aoto も断る。
+//! 名指しのないパッドは、項目ごと書かないので、版 39 のファイルは、そのまま版 40 のファイルでもある。版 39 と書いてあるのに、いまの状態・
+//! Undo・Redo のどこかに、名指しのあるパッドがあるファイルは断る: その版の aoto も断る。
 
 use serde_json::Value;
 
@@ -13,81 +13,45 @@ pub const STEP: Step = Step {
     run: |_| {},
 };
 
-/// 版 40 で、線と LFO の先になったもの。
-const MOVES: [&str; 3] = ["fm_ratio", "fm_fine", "fm_index"];
+fn refuse(pad: Option<&Value>, at: &str) -> Result<(), Refusal> {
+    match pad.and_then(|own| own.get("chain")) {
+        Some(_) => Err(Refusal::UnknownField(format!("{at}/chain"))),
+        None => Ok(()),
+    }
+}
+
+/// `track` のパッドの表。
+fn refuse_all(track: Option<&Value>, at: &str) -> Result<(), Refusal> {
+    let pads = track.and_then(|own| own.get("pads"));
+    let pads = pads.and_then(Value::as_array).into_iter().flatten();
+    for (index, pad) in pads.enumerate() {
+        refuse(Some(pad), &format!("{at}/pads/{index}"))?;
+    }
+    Ok(())
+}
 
 fn check(session: &Value) -> Result<(), Refusal> {
-    find(session, "").map_or(Ok(()), |at| {
-        Err(Refusal::Shape(format!(
-            "{at} moves a value of the FM synth, which that version cannot do"
-        )))
-    })
-}
-
-/// 音源の値を指す、線か LFO の先のあるところ。つまみの割り当て (`mapping`) も同じ形で指すが、いつもトラックを言う。
-fn find(value: &Value, at: &str) -> Option<String> {
-    match value {
-        Value::Object(fields) => {
-            let is = |key: &str, own: &dyn Fn(&str) -> bool| {
-                fields.get(key).and_then(Value::as_str).is_some_and(own)
-            };
-            let moved = is("type", &|own| own == "device_param")
-                && is("param", &|own| MOVES.contains(&own))
-                && !fields.contains_key("track");
-            if moved {
-                return Some(at.to_owned());
-            }
-            let mut fields = fields.iter();
-            fields.find_map(|(key, own)| find(own, &format!("{at}/{key}")))
-        }
-        Value::Array(items) => {
-            let mut items = items.iter().enumerate();
-            items.find_map(|(index, own)| find(own, &format!("{at}/{index}")))
-        }
-        _ => None,
+    let tracks = session.pointer("/project/tracks").and_then(Value::as_array);
+    for (index, track) in tracks.into_iter().flatten().enumerate() {
+        refuse_all(Some(track), &format!("/project/tracks/{index}"))?;
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::{json, Value};
-
-    use super::{check, Refusal};
-
-    /// 先を、ファイルのどこかに置く。
-    type Place = fn(Value) -> Value;
-
-    /// どこに置いても見つかり、ほかの値と、つまみの割り当ては、版 39 のもの。
-    #[test]
-    fn a_version_39_file_that_moves_the_fm_synth_is_refused_wherever_it_is() {
-        let target = |param: &str| json!({"type": "device_param", "device": 5, "param": param});
-        let places: [(&str, Place); 4] = [
-            (
-                "/project/tracks/0/lines/0/target",
-                |own| json!({"project": {"tracks": [{"lines": [{"target": own}]}]}}),
-            ),
-            (
-                "/project/tracks/0/lfos/0/targets/0/target",
-                |own| json!({"project": {"tracks": [{"lfos": [{"targets": [{"target": own}]}]}]}}),
-            ),
-            (
-                "/history/undo/0/changes/0/target",
-                |own| json!({"history": {"undo": [{"changes": [{"target": own}]}]}}),
-            ),
-            (
-                "/history/redo/0/changes/0/after/target",
-                |own| json!({"history": {"redo": [{"changes": [{"after": {"target": own}}]}]}}),
-            ),
-        ];
-        for (at, place) in places {
-            for param in super::MOVES {
-                let refused = check(&place(target(param)));
-                assert!(matches!(refused, Err(Refusal::Shape(why)) if why.starts_with(at)));
+    for side in ["undo", "redo"] {
+        let entries = session
+            .pointer(&format!("/history/{side}"))
+            .and_then(Value::as_array);
+        for (entry_index, entry) in entries.into_iter().flatten().enumerate() {
+            let changes = entry.get("changes").and_then(Value::as_array);
+            for (index, change) in changes.into_iter().flatten().enumerate() {
+                let at = format!("/history/{side}/{entry_index}/changes/{index}");
+                if change.get("type").and_then(Value::as_str) == Some("pad") {
+                    for end in ["before", "after"] {
+                        refuse(change.get(end), &format!("{at}/{end}"))?;
+                    }
+                }
+                // 足した・消したトラックは、`value` に丸ごとある。
+                refuse_all(change.get("value"), &format!("{at}/value"))?;
             }
-            assert_eq!(check(&place(target("cutoff_hz"))), Ok(()));
-            let mut mapped = target("fm_index");
-            mapped["track"] = json!(1);
-            assert_eq!(check(&place(mapped)), Ok(()));
         }
     }
+    Ok(())
 }

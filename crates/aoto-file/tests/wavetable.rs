@@ -1,4 +1,4 @@
-//! ウェーブテーブルの音源 (版 41 から) のある、プロジェクトファイルの形 (#48)。
+//! ウェーブテーブルの音源 (版 42 から) のある、プロジェクトファイルの形 (#48)。
 
 #![cfg(test)]
 
@@ -39,22 +39,22 @@ fn strip(value: &mut Value) -> usize {
     }
 }
 
-/// 版 40 のどの見本も開き、同じスクリプトの版 41 の見本と同じものになる。違うのは、版の番号と `wt_*` の既定値だけ。
+/// 版 41 のどの見本も開き、同じスクリプトの版 42 の見本と同じものになる。違うのは、版の番号と `wt_*` の既定値だけ。
 #[test]
-fn files_of_version_40_only_gain_the_defaults() {
+fn files_of_version_41_only_gain_the_defaults() {
     let mut seen = 0;
     for entry in std::fs::read_dir(dir()).expect("fixtures") {
         let name = entry.expect("entry").file_name();
         let name = name.to_str().expect("a name").to_owned();
-        let Some(rest) = name.strip_prefix("v40-") else {
+        let Some(rest) = name.strip_prefix("v41-") else {
             continue;
         };
-        let (old, new) = (fixture(&name), fixture(&format!("v41-{rest}")));
+        let (old, new) = (fixture(&name), fixture(&format!("v42-{rest}")));
         let opened = |text: &str| decode(text).expect("a file");
         assert_eq!(opened(&old), opened(&new), "{name}");
         let mut new = json_of(&new);
         assert_eq!(strip(&mut new) % 7, 0, "{name}");
-        new["version"] = json!(40);
+        new["version"] = json!(41);
         assert_eq!(new, json_of(&old), "{name}");
         seen += 1;
     }
@@ -64,7 +64,7 @@ fn files_of_version_40_only_gain_the_defaults() {
 /// 見本は、端から端まで Undo と Redo ができる。
 #[test]
 fn every_step_of_the_sample_can_be_undone_and_redone() {
-    let mut session = opens(&json_of(&fixture("v41-wavetable.aoto"))).expect("open");
+    let mut session = opens(&json_of(&fixture("v42-wavetable.aoto"))).expect("open");
     let shown = session.project().clone();
     let mut undone = 0;
     while session.dispatch(&Command::Undo).is_ok() {
@@ -77,12 +77,12 @@ fn every_step_of_the_sample_can_be_undone_and_redone() {
     assert_eq!(*session.project(), shown);
 }
 
-/// ウェーブテーブルは、版 40 とは名乗れない。範囲の外の値と、知らない表は断る。
+/// ウェーブテーブルは、版 41 とは名乗れない。範囲の外の値と、知らない表は断る。
 #[test]
-fn the_wavetable_synth_needs_version_41_and_is_checked() {
-    let sample = json_of(&fixture("v41-wavetable.aoto"));
+fn the_wavetable_synth_needs_version_42_and_is_checked() {
+    let sample = json_of(&fixture("v42-wavetable.aoto"));
     let mut old = sample.clone();
-    old["version"] = json!(40);
+    old["version"] = json!(41);
     assert!(opens(&old)
         .expect_err("refused")
         .contains("the wavetable synth"));

@@ -82,17 +82,20 @@ mod history;
 mod layout;
 mod reverb;
 mod saturator;
+mod sides;
 
 use std::cell::Cell;
 
 use aoto_core::{
     Automated, Automation, Device, DeviceId, DeviceKind, DeviceSettings, Distortion, Filter, Host,
-    ParamId, ParamValue, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
+    ParamId, ParamValue, RackChainId, Range, SampleRate, Smoothing, TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
 use crate::envelope::{
     coast, driven_ramp, Course, Cursor, Drive, Motion, Pace, Page, Reading, Score, RUN, SHORTEST,
 };
+pub(crate) use sides::Sides;
+
 use crate::lfo::SongClock;
 use crate::route::{slowest_device, Cue, EdgePlan, Route, SWITCH};
 use crate::stream::Flow;
@@ -105,7 +108,7 @@ pub use eq::eq_response_db;
 use eq::Eq;
 pub(crate) use history::{Tanks, MAX_ALIVE};
 use layout::Layout;
-pub(crate) use layout::{effects_of, LayoutPlan, Layouts};
+pub(crate) use layout::{effects_of, exit_of, LayoutPlan, Layouts};
 #[cfg(test)]
 pub(crate) use layout::{LaneInput, RackInput};
 use reverb::Reverb;
@@ -261,6 +264,8 @@ pub(crate) struct Around<'a> {
     pub(crate) at: usize,
     /// トラックのエンベロープ。マスターにはない。
     pub(crate) drive: Option<Drive<'a>>,
+    /// パッドが名指ししたチェーンに向かう音。ドラムのトラックだけ。`at` は、この中の位置でもある。
+    pub(crate) sides: Option<&'a Sides>,
 }
 
 impl Around<'_> {
@@ -270,6 +275,11 @@ impl Around<'_> {
             at: self.at + frames,
             ..self
         }
+    }
+
+    /// `chain` に向かう音。
+    fn to(&self, chain: RackChainId) -> Option<&[Frame]> {
+        self.sides?.to(chain, self.at)
     }
 
     /// `plan` のデバイスの鍵の音。
@@ -2029,6 +2039,9 @@ fn pass(
     rate: SampleRate,
     buf: &mut [Frame],
 ) {
+    if let Some(sides) = around.sides {
+        sides.add_strays(around.at, buf, |chain| layout.takes(chain));
+    }
     if !layout.is_serial() {
         layout.pass(slots, around, rate, buf);
         return;
@@ -2966,6 +2979,7 @@ mod tests {
             cues: &[],
             at: 0,
             drive: None,
+            sides: None,
         }
     }
 

@@ -5,6 +5,7 @@ use crate::audio_clip::ClipCatalog;
 use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
 use crate::envelope::{EnvelopeError, EnvelopeTargetRef};
+use crate::exits::Exits;
 use crate::history::{
     apply_all, Change, Dial, Direction, Grouping, History, InvalidHistory, Position,
     HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
@@ -690,6 +691,7 @@ impl Session {
         let mut next_id = self.next_id;
         let mut pending = Pending::new(PENDING_BYTES);
         let mut aftermath = Aftermath::default();
+        let exits = Exits::of(&self.project);
         let mut hands = Vec::new();
         for (index, command) in commands.iter().enumerate() {
             let touched = hands_of(&self.project, index, command);
@@ -735,6 +737,7 @@ impl Session {
         self.history
             .record(position, changes, grouping, HISTORY_BYTE_BUDGET);
         self.project_changed(revision, &before);
+        aftermath.note_whole(&exits, &self.project);
         let turned: Vec<Hand> = hands.iter().filter(|own| own.moved).copied().collect();
         self.runtime.take_over(&self.project, &turned);
         self.aftermath = aftermath;

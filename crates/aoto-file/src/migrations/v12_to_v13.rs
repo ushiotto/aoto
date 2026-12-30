@@ -180,7 +180,7 @@ mod tests {
                 serde_json::to_value(DeviceSettings::default_of(DeviceKind::Instrument))
                     .expect("json");
             expected["id"] = json!(2);
-            // FM の設定は版 39 で、ウェーブテーブルの設定は版 41 で入る。
+            // FM の設定は版 39 で、ウェーブテーブルの設定は版 42 で入る。
             let fields = expected.as_object_mut().expect("a device");
             fields.retain(|name, _| !name.starts_with("fm_") && !name.starts_with("wt_"));
             assert_eq!(device, expected, "{at}");

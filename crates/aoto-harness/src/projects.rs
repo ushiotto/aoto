@@ -10,9 +10,9 @@ use aoto_core::{
     EnvelopeTarget, Filter, FollowDeed, FollowUnit, Host, HostRef, Instrument, InvalidProject,
     LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamHome, ParamId, ParamValue,
     PointShape, RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType, Scaling,
-    Session, SongPosition, Strip, WaveTable, MAX_DEVICES_PER_TRACK, MAX_ENVELOPES_PER_CLIP,
-    MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS,
-    MAX_TRACKS,
+    Session, SongPosition, Strip, WaveTable, MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK,
+    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS,
+    MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -179,6 +179,7 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
         ("demo_racks", racked()?),
         ("sampler_riff", sampled()?),
         ("drum_kit", drummed()?),
+        ("drum_exits", drummed_apart()?),
         ("choked_hats", choked()?),
         ("audio_loops", looped()?),
         ("audio_warped", warped()?),
@@ -773,6 +774,59 @@ fn sampled() -> Result<Session, BuildError> {
     }
     commands.push(Command::SceneLaunch { scene: 1.into() });
     session(Session::default(), &commands)
+}
+
+/// [`drummed`] のキットの、音源のすぐうしろに、歪み・遅れのあるサチュレーター・空の 3 本のチェーンのラックを置き、パッドを分けたもの。
+/// 名指しのないパッドは、だれも名指ししないチェーンだけに入る。
+fn drummed_apart() -> Result<Session, BuildError> {
+    let track = HostRef::Track(1.into());
+    let pads = drummed()?
+        .project()
+        .tracks
+        .first()
+        .map_or(0, |own| own.pads.len());
+    let into = |chain: usize| {
+        Some(ChainPlace::Within {
+            rack: 1.into(),
+            chain: chain.into(),
+        })
+    };
+    let insert = |position, kind, chain| Command::DeviceInsert {
+        track,
+        position,
+        kind,
+        chain,
+    };
+    let mut commands = vec![
+        insert(2, DeviceKind::Drive, None),
+        Command::RackGroup {
+            track,
+            first: 2.into(),
+            last: 2.into(),
+        },
+    ];
+    commands.extend((0..2).map(|_| Command::RackChainAdd {
+        track,
+        rack: 1.into(),
+        name: None,
+    }));
+    commands.extend((2..=3).map(|chain| Command::RackChainSetMute {
+        track,
+        rack: 1.into(),
+        chain: chain.into(),
+        muted: false,
+    }));
+    commands.push(insert(3, DeviceKind::Saturator, into(2)));
+    commands.extend((1..=pads).map(|pad| Command::PadSetChain {
+        track: 1.into(),
+        pad: pad.into(),
+        chain: match pad % 3 {
+            1 => Some(2.into()),
+            2 => Some(3.into()),
+            _ => None,
+        },
+    }));
+    session(drummed()?, &commands)
 }
 
 /// ドラム 1 トラック: 強さで替わる 2 枚、左右に振った 2 枚、高さと区間を変えたもの、押さえているあいだだけループで伸びるもの、ミュートしたもの。
@@ -1449,6 +1503,59 @@ pub fn all_tracks_striking_pads() -> Result<Session, BuildError> {
         }));
     }
     session(stress, &commands)
+}
+
+/// [`all_tracks_striking_pads`] の音源のすぐうしろに、上限の本数のチェーンのラックを置いたもの。中は、いちばん軽いデバイスを 1 つずつ:
+/// 重いデバイスでは、その仕事に隠れて、道の値段が見えない。`apart` なら、
+/// どのパッドも、4 本のどれかを名指しする: 差が、出口を分ける値段。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_striking_racked_pads(apart: bool) -> Result<Session, BuildError> {
+    let mut commands = Vec::new();
+    for own in 1..=MAX_TRACKS {
+        let track = HostRef::Track(own.into());
+        let insert = |position, chain| Command::DeviceInsert {
+            track,
+            position,
+            kind: DeviceKind::Gain,
+            chain,
+        };
+        commands.extend([
+            insert(2, None),
+            Command::RackGroup {
+                track,
+                first: 2.into(),
+                last: 2.into(),
+            },
+        ]);
+        for chain in 2..=MAX_CHAINS_PER_RACK {
+            commands.push(Command::RackChainAdd {
+                track,
+                rack: 1.into(),
+                name: None,
+            });
+            let place = ChainPlace::Within {
+                rack: 1.into(),
+                chain: chain.into(),
+            };
+            commands.push(insert(chain + 1, Some(place)));
+            commands.push(Command::RackChainSetMute {
+                track,
+                rack: 1.into(),
+                chain: chain.into(),
+                muted: false,
+            });
+        }
+        let pads = (1..=VOICES_PER_TRACK).filter(|_| apart);
+        commands.extend(pads.map(|pad| Command::PadSetChain {
+            track: own.into(),
+            pad: pad.into(),
+            chain: Some((pad % MAX_CHAINS_PER_RACK + 1).into()),
+        }));
+    }
+    session(all_tracks_striking_pads()?, &commands)
 }
 
 /// [`all_tracks_busy`] の、上限の数のトラックすべてに、EQ (6 バンドすべてが効く) とサチュレーターを 1 つずつ足したもの。

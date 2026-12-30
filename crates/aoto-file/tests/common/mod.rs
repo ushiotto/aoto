@@ -6,7 +6,7 @@ const FM: &str = concat!(
     r#","fm_attack_ms":0.0,"fm_decay_ms":500.0,"fm_sustain":1.0"#
 );
 
-/// 版 41 で、どの音源にも書き込まれるウェーブテーブルの既定の設定 (`migrations/v40_to_v41.rs`)。
+/// 版 42 で、どの音源にも書き込まれるウェーブテーブルの既定の設定 (`migrations/v41_to_v42.rs`)。
 const WAVETABLE: &str = concat!(
     r#","wt_table":"shapes","wt_position":0.0,"wt_warp":0.0,"wt_amount":0.0"#,
     r#","wt_attack_ms":0.0,"wt_decay_ms":500.0,"wt_sustain":0.0"#

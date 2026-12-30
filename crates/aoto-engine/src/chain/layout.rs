@@ -30,9 +30,9 @@ mod input;
 
 use std::ops::Range;
 
-use aoto_core::SampleRate;
+use aoto_core::{RackChainId, SampleRate};
 
-pub(crate) use input::{effects_of, Layouts};
+pub(crate) use input::{effects_of, exit_of, Layouts};
 #[cfg(test)]
 pub(crate) use input::{LaneInput, RackInput};
 
@@ -46,6 +46,23 @@ pub(crate) struct LanePlan {
     pub(crate) devices: usize,
     /// 音量 (倍率)。ミュートなら 0。
     pub(crate) gain: f32,
+    /// ドラムのパッドが名指しできるチェーンなら、その ID (音源のすぐうしろのラックだけ)。
+    pub(crate) chain: Option<RackChainId>,
+    /// いつもの入口の音 (名指しのないパッド) も聞くか。偽なら、名指ししたパッドだけを聞く。
+    pub(crate) shared: bool,
+}
+
+impl LanePlan {
+    /// だれにも名指しされない道。
+    #[cfg(test)]
+    pub(crate) const fn plain(devices: usize, gain: f32) -> Self {
+        Self {
+            devices,
+            gain,
+            chain: None,
+            shared: true,
+        }
+    }
 }
 
 /// ラック 1 つ。
@@ -101,7 +118,7 @@ impl LayoutPlan {
     #[cfg(test)]
     pub(crate) fn rack(at: usize, lanes: &[(usize, f32)]) -> Self {
         let lanes = lanes.iter();
-        let lanes = lanes.map(|&(devices, gain)| LanePlan { devices, gain });
+        let lanes = lanes.map(|&(devices, gain)| LanePlan::plain(devices, gain));
         Self::new(vec![RackPlan {
             at,
             lanes: lanes.collect(),
@@ -147,14 +164,18 @@ struct Lane {
     head: u32,
     gain: Smoothed,
     target: f32,
+    chain: Option<RackChainId>,
+    /// いつもの入口の音の倍率: 聞くなら 1、名指しされていれば 0。
+    share: Smoothed,
+    shared: bool,
+    /// この道に入る音。どれも [`Rack::deepest`] まで読める: 形が変わったとき、ほかの道の続きにもなる。
+    line: Line,
 }
 
 #[derive(Debug)]
 struct Rack {
     devices: Range<usize>,
     lanes: Vec<Lane>,
-    /// 入口の音。どの道も、ここから読む。
-    line: Line,
     /// いちばん長く遅らせる道の、[`Lane::head`]。
     deepest: u32,
 }
@@ -187,19 +208,23 @@ impl Layout {
         let racks = plan.racks.iter().map(|rack| {
             let longest = rack.longest(delays);
             let lanes = rack.lanes.iter().zip(rack.ranges());
+            let heads = rack.ranges().map(|devices| longest - sum(delays, devices));
+            let deepest = heads.max().unwrap_or(0);
             let lanes: Vec<Lane> = lanes
                 .map(|(lane, devices)| Lane {
                     head: longest - sum(delays, devices.clone()),
                     devices,
                     gain: Smoothed::at(lane.gain),
                     target: lane.gain,
+                    chain: lane.chain,
+                    share: Smoothed::at(share(lane.shared)),
+                    shared: lane.shared,
+                    line: Line::new(deepest),
                 })
                 .collect();
-            let deepest = lanes.iter().map(|lane| lane.head).max().unwrap_or(0);
             Rack {
                 devices: rack.at..rack.end(),
                 lanes,
-                line: Line::new(deepest),
                 deepest,
             }
         });
@@ -239,10 +264,14 @@ impl Layout {
             let start = rack.devices.start;
             let twin = old.racks.get(at);
             let twin = twin.filter(|old| alike && old.devices.start == start && start <= same);
-            if let Some(old) = twin {
-                rack.line.branch_off(&old.line, old.deepest);
-            } else {
-                rack.line.start_unknown();
+            for (at, lane) in rack.lanes.iter_mut().enumerate() {
+                // 足したばかりの道は、いつもの入口をいつも聞いている、1 本めの続きになる。
+                let before = twin.and_then(|old| lane.twin(at, &old.lanes).or(old.lanes.first()));
+                if let Some((before, old)) = before.zip(twin) {
+                    lane.line.branch_off(&before.line, old.deepest);
+                } else {
+                    lane.line.start_unknown();
+                }
             }
             // ここから出る音も同じなら、次の入口に来る音も同じ。
             alike = twin.is_some_and(|old| rack.is_like(old)) && rack.devices.end <= same;
@@ -257,10 +286,12 @@ impl Layout {
     /// 同じ形の ([`Self::is_like`])、前の計画の置き場 `old` の続きになる: 線を入れ替え、音量は、いまの値から向かう。確保も解放もしない。
     pub(super) fn follow(&mut self, old: &mut Self, rate: SampleRate) {
         for (rack, old) in self.racks.iter_mut().zip(&mut old.racks) {
-            std::mem::swap(&mut rack.line, &mut old.line);
-            for (lane, old) in rack.lanes.iter_mut().zip(&old.lanes) {
+            for (lane, old) in rack.lanes.iter_mut().zip(&mut old.lanes) {
+                std::mem::swap(&mut lane.line, &mut old.line);
                 lane.gain = old.gain;
                 lane.gain.aim(lane.target, SWITCH.frames(rate));
+                lane.share = old.share;
+                lane.share.aim(share(lane.shared), SWITCH.frames(rate));
             }
         }
     }
@@ -268,23 +299,26 @@ impl Layout {
     /// まっさらに戻す。確保も解放もしない。
     pub(super) fn clear(&mut self) {
         for rack in &mut self.racks {
-            rack.line.clear();
             for lane in &mut rack.lanes {
+                lane.line.clear();
                 lane.gain.snap(lane.target);
+                lane.share.snap(share(lane.shared));
             }
         }
     }
 
     /// 線に、これから出る音が残っていないか。
     pub(super) fn is_drained(&self) -> bool {
-        let mut racks = self.racks.iter();
-        racks.all(|rack| rack.line.is_quiet_for(rack.deepest))
+        self.racks.iter().all(|rack| {
+            let mut lanes = rack.lanes.iter();
+            lanes.all(|lane| lane.line.is_quiet_for(rack.deepest))
+        })
     }
 
     /// 向かう途中の音量があるか。
     pub(super) fn ramping(&self) -> bool {
         let mut lanes = self.racks.iter().flat_map(|rack| &rack.lanes);
-        lanes.any(|lane| lane.gain.ramping())
+        lanes.any(|lane| lane.gain.ramping() || lane.share.ramping())
     }
 
     /// これから先、無音だけを入れたときに、出口から出うる、いちばん大きな音。値がもう動かないときのもの。
@@ -296,15 +330,23 @@ impl Layout {
         let (mut at, mut reach) = (0, 0.0);
         for rack in &self.racks {
             let input = through(at..rack.devices.start, reach);
-            let input = input.max(rack.line.peak(rack.deepest));
             let lanes = rack.lanes.iter();
             // 同じ向きに重なることがあるので、足す。
             reach = lanes
-                .map(|lane| lane.gain.current() * through(lane.devices.clone(), input))
+                .map(|lane| {
+                    let input = input.max(lane.line.peak(rack.deepest));
+                    lane.gain.current() * through(lane.devices.clone(), input)
+                })
                 .sum();
             at = rack.devices.end;
         }
         through(at..slots.len(), reach)
+    }
+
+    /// `chain` に向かう音の道があるか。
+    pub(super) fn takes(&self, chain: RackChainId) -> bool {
+        let mut lanes = self.racks.iter().flat_map(|rack| &rack.lanes);
+        lanes.any(|lane| lane.chain == Some(chain))
     }
 
     /// `buf` を、`slots` に通す。
@@ -335,12 +377,15 @@ impl Rack {
     /// `old` と同じ形か ([`Layout::is_like`])。
     fn is_like(&self, old: &Self) -> bool {
         let shape = |lane: &Lane| (lane.devices.clone(), lane.head);
+        let mut pairs = self.lanes.iter().zip(&old.lanes);
         self.lanes.iter().map(shape).eq(old.lanes.iter().map(shape))
+            // 名指しされた道が別のチェーンに替わったら、続きではない。
+            && pairs.all(|(own, old)| own.chain == old.chain || own.shared && old.shared)
     }
 
     /// 鳴っている途中で作った線に、どれかの道のぶんが溜まるまでの、残りのフレーム数。
     fn unknown(&self) -> Option<usize> {
-        let missing = self.lanes.iter().map(|lane| self.line.missing(lane.head));
+        let missing = self.lanes.iter().map(|lane| lane.line.missing(lane.head));
         let next = missing.filter(|missing| *missing > 0).min()?;
         usize::try_from(next).ok()
     }
@@ -353,25 +398,77 @@ impl Rack {
         rate: SampleRate,
         now: &mut [Frame],
     ) {
-        let (mut wet, mut mixed) = ([[0.0; 2]; PIECE], [[0.0; 2]; PIECE]);
-        let (Some(wet), Some(mixed)) = (wet.get_mut(..now.len()), mixed.get_mut(..now.len()))
-        else {
+        let (mut fed, mut wet, mut mixed) =
+            ([[0.0; 2]; PIECE], [[0.0; 2]; PIECE], [[0.0; 2]; PIECE]);
+        let (Some(fed), Some(wet), Some(mixed)) = (
+            fed.get_mut(..now.len()),
+            wet.get_mut(..now.len()),
+            mixed.get_mut(..now.len()),
+        ) else {
             return;
         };
         for lane in &mut self.lanes {
             // 知らないところは読まない: 無音ではない。
-            let known = self.line.missing(lane.head) == 0;
+            let known = lane.line.missing(lane.head) == 0;
             let head = if known { lane.head } else { 0 };
-            self.line.read(now, head, wet);
+            let own = lane.chain.and_then(|chain| around.to(chain));
+            let input = lane.feed(now, own, fed);
+            lane.line.read(input, head, wet);
+            lane.line.push(input);
             run(slots, lane.devices.clone(), around, rate, wet);
             lane.add(wet, mixed);
         }
-        self.line.push(now);
         now.copy_from_slice(mixed);
     }
 }
 
+/// [`Lane::share`] の向かう値。
+const fn share(shared: bool) -> f32 {
+    if shared {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 impl Lane {
+    /// 前の計画の `old` のうち、同じチェーンのもの。チェーンの分からないラックでは、同じ番号 `at` のもの。
+    fn twin<'a>(&self, at: usize, old: &'a [Self]) -> Option<&'a Self> {
+        match self.chain {
+            Some(_) => old.iter().find(|old| old.chain == self.chain),
+            None => old.get(at),
+        }
+    }
+
+    /// この道に入る音: いつもの入口の音 `now` と、名指ししたパッドの音 `own`。`now` のままなら、写さない。
+    fn feed<'a>(
+        &mut self,
+        now: &'a [Frame],
+        own: Option<&[Frame]>,
+        fed: &'a mut [Frame],
+    ) -> &'a [Frame] {
+        let settled = !self.share.ramping();
+        if settled && self.shared && own.is_none() {
+            return now;
+        }
+        if settled && self.shared {
+            fed.copy_from_slice(now);
+        } else if settled {
+            fed.fill([0.0; 2]);
+        } else {
+            for (fed, now) in fed.iter_mut().zip(now) {
+                self.share.advance();
+                *fed = now.map(|x| x * self.share.current());
+            }
+        }
+        for (fed, own) in fed.iter_mut().zip(own.unwrap_or_default()) {
+            for (fed, own) in fed.iter_mut().zip(own) {
+                *fed += own;
+            }
+        }
+        fed
+    }
+
     /// 道を出た音 `wet` を、音量を掛けて `mixed` に足す。
     fn add(&mut self, wet: &[Frame], mixed: &mut [Frame]) {
         if self.gain.ramping() {
@@ -443,7 +540,7 @@ mod tests {
         RackPlan {
             at,
             lanes: lanes
-                .map(|&(devices, gain)| LanePlan { devices, gain })
+                .map(|&(devices, gain)| LanePlan::plain(devices, gain))
                 .collect(),
         }
     }

@@ -328,7 +328,8 @@ mod tests {
         };
         let heard = |mut voice: Voice, moves| {
             let mut mono = [0.0; 100];
-            let mut bus = Bus::new(&mut mono, &mut [], moves);
+            let mut sides = crate::chain::Sides::new(0);
+            let mut bus = Bus::new(&mut mono, &mut [], (&mut sides, 0), moves);
             voice.render_fading(&mut Fade::over(200), &mut bus);
             mono
         };

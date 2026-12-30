@@ -15,7 +15,7 @@ use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
 use super::wavetable::{self, Wave};
-use crate::chain::Frame;
+use crate::chain::{exit_of, Frame, Sides};
 use crate::live::TAP_SECONDS;
 use crate::plan::PlannedNote;
 use crate::synth::noise::WhiteNoise;
@@ -193,7 +193,10 @@ impl Source {
                 let heard = pads.filter(|pad| !pad.settings.pad_mute.is_on());
                 let drums = heard.filter_map(|pad| {
                     let asset = project.asset(pad.sample?.into()).ok()?;
-                    let patch = Patch::of_pad(pad, samples.get(&asset.source), rate)?;
+                    let patch = {
+                        let exit = exit_of(track, pad);
+                        Patch::of_pad(pad, exit, samples.get(&asset.source), rate)?
+                    };
                     let &Pad {
                         note, low, high, ..
                     } = pad;
@@ -524,6 +527,8 @@ pub(crate) struct Bus<'a> {
     pub(crate) stereo: &'a mut [Frame],
     /// `stereo` に足したか。
     pub(crate) sampled: bool,
+    /// 名指ししたチェーンに向かう音の置き場と、`stereo` の頭が、その何フレームめか。
+    sides: (&'a mut Sides, usize),
     /// トラックの音源の値が動いていれば、そのフレームごとの値 (`mono` と同じ長さ)。
     pub(super) moves: Option<Moves<'a>>,
 }
@@ -532,14 +537,26 @@ impl<'a> Bus<'a> {
     pub(crate) const fn new(
         mono: &'a mut [f64],
         stereo: &'a mut [Frame],
+        sides: (&'a mut Sides, usize),
         moves: Option<Moves<'a>>,
     ) -> Self {
         Self {
             mono,
             stereo,
             sampled: false,
+            sides,
             moves,
         }
+    }
+
+    /// `sampler` が足すところ。
+    fn of(&mut self, sampler: &Sampler) -> &mut [Frame] {
+        self.sampled = true;
+        let (sides, from) = &mut self.sides;
+        let side = sampler
+            .exit()
+            .and_then(|exit| sides.bus(exit, *from, self.stereo.len()));
+        side.unwrap_or(self.stereo)
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -902,8 +919,8 @@ impl Voice {
                 wave.render(None, out.moves.and_then(Moves::wavetable), out.mono)
             }
             Self::Sampler(sampler) => {
-                out.sampled = true;
-                sampler.render(None, out.stereo)
+                let out = out.of(sampler);
+                sampler.render(None, out)
             }
             Self::Reel(reel) => {
                 out.sampled = true;
@@ -923,8 +940,8 @@ impl Voice {
                 wave.render(Some(fade), out.moves.and_then(Moves::wavetable), out.mono)
             }
             Self::Sampler(sampler) => {
-                out.sampled = true;
-                sampler.render(Some(fade), out.stereo)
+                let out = out.of(sampler);
+                sampler.render(Some(fade), out)
             }
             // オーディオクリップの発音はトラックに 1 つで、横取りされない。交代は、自分の中で混ぜる。
             Self::Reel(_) => {

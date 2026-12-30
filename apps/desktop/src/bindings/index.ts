@@ -37,6 +37,7 @@ export type { BounceWhat } from "./BounceWhat";
 export type { Bpm } from "./Bpm";
 export type { BufferChoice } from "./BufferChoice";
 export type { BufferRange } from "./BufferRange";
+export type { ChainHearing } from "./ChainHearing";
 export type { ChainPart } from "./ChainPart";
 export type { ChainPlace } from "./ChainPlace";
 export type { ChannelPair } from "./ChannelPair";
