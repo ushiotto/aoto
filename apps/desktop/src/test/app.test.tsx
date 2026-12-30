@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import { answering, external, live, NEXT_DOC, reads, renderApp, requests, seen, sent, serve } from "./appHarness";
+import { answering, external, live, NEXT_DOC, own, reads, renderApp, requests, seen, sent, serve } from "./appHarness";
 import { clip, playing, project, track, view, playhead, slotState } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -201,7 +201,7 @@ test("a rejected command leaves the project as it was and shows the error", asyn
 
   const error = await screen.findByText("tempo must be between 20 and 999");
   expect(error.classList.contains("error")).toBe(true);
-  expect(screen.getByText(live("tempo-set 121", 0, "tempo:0"))).toBeDefined();
+  expect(screen.getByText(live("tempo-set 121", 0, own("tempo:0")))).toBeDefined();
   expect(screen.getByText("120.00")).toBeDefined();
   // 断られただけなら、読み直さない (起動時の 1 回だけ)。
   expect(reads()).toBe(1);

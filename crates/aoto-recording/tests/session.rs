@@ -205,7 +205,7 @@ fn the_rings_are_released_only_after_both_callbacks_are_gone() {
     desk.line.cut(TakeEnd::Asked);
     desk.run(5, None);
     let (input, output) = (desk.input.take(), desk.output.take());
-    let (_, husk) = desk.tape.finish();
+    let (_, husk, _) = desk.tape.finish();
     assert!(!husk.is_released());
     drop(input);
     assert!(!husk.is_released());

@@ -34,6 +34,8 @@ export const live = (command: string, revision = 0, gesture?: string, document =
   `$ aoto --live ${command} --expected-document ${document} --expected-revision ${revision}${
     gesture === undefined ? "" : ` --gesture ${gesture}`
   }`;
+/** 画面が付ける合言葉: 頭に、起動の名前 ({@link DOC} の出どころの終わりの 3 桁) が付く。 */
+export const own = (key: string) => `0a1:${key}`;
 /** 依頼に付く前提。 */
 export const seen = (revision = 0, document = DOC) => ({ expected_document: document, expected_revision: revision });
 

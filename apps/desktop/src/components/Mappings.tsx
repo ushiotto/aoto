@@ -1,7 +1,7 @@
 import { useMapping } from "../hooks/useMapping";
 import { useMidiStatus, type Midi } from "../hooks/useMidi";
 import type { Action } from "../logic/action";
-import { learningLabel, mappingRows, removeMapping, type MappingRow } from "../logic/mapping";
+import { learningLabel, learningNote, mappingRows, removeMapping, type MappingRow } from "../logic/mapping";
 import { unseenTargets } from "../logic/mapTargets";
 import { midiNotice } from "../logic/midi";
 import type { View } from "../types";
@@ -22,6 +22,7 @@ export function Mappings({ view, midi, run }: Props) {
   const { status, error } = useMidiStatus(midi);
   const { active, start, stop, pick, ended } = useMapping(view, midi);
   const learning = learningLabel(view.project, status);
+  const about = learningNote(status);
   const rows = mappingRows(view.project, status);
   const notice = midiNotice(status, error);
   return (
@@ -57,6 +58,7 @@ export function Mappings({ view, midi, run }: Props) {
           {learning === null
             ? "割り当てる部品を押してください"
             : `${learning}: つまみかパッドを動かしてください (Esc でやめる)`}
+          {about !== null && ` ${about}`}
         </output>
       )}
       {notice !== null && <span className={notice.error ? "error" : "dim"}>{notice.text}</span>}
@@ -74,11 +76,11 @@ export function Mappings({ view, midi, run }: Props) {
 
 /** 割り当て 1 つ。 */
 function Row({ row, run }: { row: MappingRow; run: Props["run"] }) {
-  const { id, source, target, range, shared, waiting } = row;
+  const { id, source, target, note, range, shared, waiting } = row;
   const label = `${source} → ${target}`;
   return (
     <li className="mapping-row">
-      <span className="fit" title={label}>
+      <span className="fit" title={note === null ? label : `${label} — ${note}`}>
         {label}
       </span>
       {range && <MappingRange id={id} range={range} label={label} run={run} />}

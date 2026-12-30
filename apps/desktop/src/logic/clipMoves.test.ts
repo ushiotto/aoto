@@ -195,3 +195,14 @@ test("the name of a slot on an element reads back, and nothing else does", () =>
   for (const id of [1, 100, 101, 12_345]) expect(parseSlot(slotAttribute(at(id, id))["data-slot"])).toEqual(at(id, id));
   for (const name of [null, undefined, "", "90", "90/", "a/1", "1/2/3"]) expect(parseSlot(name)).toBeNull();
 });
+
+test("the slot a copied clip has left is a place to land, and the slot it is in now is not", () => {
+  // CLI が、⌘C のあとで、シーン 1 からシーン 2 へ動かした。
+  const moved = song([null, clip({ name: "Riff" })]);
+  const copied = lifted({ way: "copy" });
+  const left = carryOf(moved, null, copied, RIFF);
+  expect(left?.landing).toMatchObject({ at: RIFF, refusal: null });
+  expect(carryWords(left)).toContain("へ写す");
+  expect(carryOf(moved, null, copied, at(10, 2))?.landing).toBeNull();
+  expect(pasteClip(moved, copied, RIFF)).toMatchObject({ type: "clip_copy", to_scene: { id: 1 } });
+});

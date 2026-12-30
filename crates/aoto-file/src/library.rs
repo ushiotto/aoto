@@ -615,7 +615,7 @@ impl Library {
             format!("deleting the preset {:?}", name.0)
         })?;
         let mut left = preset.sounds();
-        left.retain(|sound| has(&writing.sounds, sound));
+        left.retain(|sound| has(&task.files, &writing.sounds, sound));
         let left = left.into_iter().map(|sound| sound.content).collect();
         let (left, state) = unused(dir, left);
         let left = left.into_iter().map(|content| LeftSound {
@@ -739,8 +739,8 @@ fn flushed(
         })
 }
 
-fn has(sounds: &AssetFolder, sound: &AssetSource) -> bool {
-    sounds.check([&sound.content], Depth::Quick) == [AssetCheck::Ok]
+fn has(files: &(impl Files + ?Sized), sounds: &AssetFolder, sound: &AssetSource) -> bool {
+    sounds.check(files, [&sound.content], Depth::Quick) == [AssetCheck::Ok]
 }
 
 /// `dir` にあるプリセットの、拡張子を除いた名前。隠しファイル (排他、書きかけ) は除く。

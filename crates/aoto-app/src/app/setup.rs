@@ -136,6 +136,8 @@ impl App {
             held: Held::default(),
             recovery_area: None,
             library: Library::new(),
+            picture: None,
+            waiting_look: None,
             recordings: Recordings::new(),
             performing: song_recording::Performing::default(),
             home: Err(NO_LIBRARY.to_owned()),

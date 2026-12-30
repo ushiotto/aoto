@@ -10,6 +10,7 @@ import {
   external,
   holdNextAnswer,
   NEXT_DOC,
+  own,
   reads,
   renderApp,
   requests,
@@ -133,7 +134,7 @@ test("a step made after a save is queued starts another gesture, although the sa
   const user = await renderApp();
   await user.click(faster());
   expect(await screen.findByText("121.00")).toBeDefined();
-  expect(requests().at(-1)).toMatchObject({ gesture: "tempo:0" });
+  expect(requests().at(-1)).toMatchObject({ gesture: own("tempo:0") });
 
   const deliver = holdNextAnswer();
   await user.keyboard("{Meta>}s{/Meta}");
@@ -144,7 +145,7 @@ test("a step made after a save is queued starts another gesture, although the sa
   fireEvent.click(faster());
   deliver();
   expect(await screen.findByText("122.00")).toBeDefined();
-  expect(requests().at(-1)).toMatchObject({ command: tempoSet(122), gesture: "tempo:1" });
+  expect(requests().at(-1)).toMatchObject({ command: tempoSet(122), gesture: own("tempo:1") });
 });
 
 test("a request that never answers shows that it waits, then is given up without sending it again", async () => {

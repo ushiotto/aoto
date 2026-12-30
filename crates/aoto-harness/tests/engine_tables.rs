@@ -25,6 +25,7 @@
 //! - `IMPORT_LIMITS.ts` — まとめて取り込めるファイルの数の上限。
 //! - `PAD_LIMITS.ts` — トラック 1 つの、ドラムのパッドの数の上限と、聞くときの強さ。
 //! - `WAVE_SHAPES.ts` — ウェーブテーブルの表の絵。
+//! - `CLIP_LIMIT.ts` — クリップの長さの上限。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -45,8 +46,8 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
     SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_PADS_PER_TRACK,
-    MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
+    MAX_CLIP_BEATS, MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS,
+    MAX_PADS_PER_TRACK, MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -780,6 +781,14 @@ fn import_limits() -> String {
     )
 }
 
+/// クリップの長さの上限。
+fn clip_limit() -> String {
+    format!(
+        "{}\n/** クリップの長さの上限 (拍)。Rust の `MAX_CLIP_BEATS` の写し。 */\nexport const CLIP_LIMIT = {MAX_CLIP_BEATS};\n",
+        header(),
+    )
+}
+
 /// 曲の時間の線の、点を置けるいちばんうしろ。
 fn song_limit() -> String {
     format!(
@@ -1211,6 +1220,7 @@ fn export_bindings_engine_tables() {
         ("SONG_CUTS.ts", song_cuts::song_cuts(header())),
         ("MIN_PLACEMENT.ts", song_cuts::min_placement(header())),
         ("SONG_LIMIT.ts", song_limit()),
+        ("CLIP_LIMIT.ts", clip_limit()),
         ("WAVE_SHAPES.ts", wave_shapes::wave_shapes(header())),
     ];
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {

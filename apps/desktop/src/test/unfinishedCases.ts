@@ -1,7 +1,7 @@
 // 途中のもの (ドラッグ、打ちかけ、確認) の始め方と終わり方。確かめるのは src/test/unfinished.test.tsx。
 import { fireEvent, screen } from "@testing-library/react";
 import type { Mapping, Project } from "../types";
-import { CHAIN, down, move, settled, up } from "./chainHarness";
+import { CHAIN, down, hold, move, settled, up } from "./chainHarness";
 import { chordDevice } from "./deviceFixtures";
 import { clip, note, project, track, transport } from "./fixtures";
 import { NOTE_CASES } from "./noteUnfinished";
@@ -74,6 +74,21 @@ export const CASES: Unfinished[] = [
       return Promise.resolve(carry(() => button("Bass シーン1 Riff")));
     },
     trace: ".lifted",
+    gone: song(bass({ clips: [null, null] })),
+  },
+  {
+    what: "a clip let go, with its answer still to come",
+    owner: "hooks/useLetGo.ts",
+    begin: async () => {
+      document.elementFromPoint = () => button(/^Drums シーン1/u);
+      hold();
+      carry(() => button("Bass シーン1 Riff"))();
+      await settled();
+      return () => {
+        // もう離してあるので、終わりの操作はない。
+      };
+    },
+    trace: ".landing",
     gone: song(bass({ clips: [null, null] })),
   },
   {

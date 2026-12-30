@@ -13,6 +13,7 @@ import {
   lastRequest,
   live,
   NEXT_DOC,
+  own,
   reads,
   renderApp,
   requests,
@@ -34,7 +35,7 @@ const tempo = (bpm: number) => project({ tempo: bpm });
 const faster = () => screen.getByRole("button", { name: "テンポを上げる" });
 const status = () => screen.getByRole("contentinfo").textContent;
 /** これまでに送った依頼の、答えの届き方。まだ届いていないものは `incomplete` (`settledResults` は、それも数える)。 */
-const answers = () => vi.mocked(api.execute).mock.settledResults.map((own) => own.type);
+const answers = () => vi.mocked(api.execute).mock.settledResults.map((one) => one.type);
 const ANSWERED = ["fulfilled", "fulfilled", "fulfilled", "fulfilled"];
 
 // レビュー (#77、#84): 届いた順に表示を置き換えていたので、応答と external_change が逆の順で届くと、古い表示が残っていた。
@@ -103,10 +104,10 @@ test("a stale answer reloads exactly once, tells the user, and nothing is sent a
   expect(await screen.findByText("140.00")).toBeDefined();
   // 送ったのは最初の 1 つだけ (見ていた revision 0 を前提に)。読み直しは 1 回 (起動時と合わせて 2 回)。
   expect(requests()).toEqual([
-    { op: "dispatch", command: { type: "tempo_set", bpm: 121 }, ...seen(0), gesture: "tempo:0" },
+    { op: "dispatch", command: { type: "tempo_set", bpm: 121 }, ...seen(0), gesture: own("tempo:0") },
   ]);
   expect(reads()).toBe(2);
-  expect(status()).toContain(live("tempo-set 121", 0, "tempo:0"));
+  expect(status()).toContain(live("tempo-set 121", 0, own("tempo:0")));
 
   // 読み直したあとの操作は、読み直した状態を前提にして通る (続いていたジェスチャーも切れている)。
   await user.click(faster());
@@ -114,7 +115,7 @@ test("a stale answer reloads exactly once, tells the user, and nothing is sent a
     op: "dispatch",
     command: { type: "tempo_set", bpm: 141 },
     ...seen(1),
-    gesture: "tempo:1",
+    gesture: own("tempo:1"),
   });
   expect(reads()).toBe(2);
 });
@@ -142,7 +143,7 @@ test("clicks made before the first answer wait their turn and expect what the an
   expect(expectedRevisions()).toEqual([0, 1, 2]);
   // 3 回押したら、3 つ進む (レビュー #86: 押したときの画面の値から作っていて、121 を 3 回送っていた)。
   expect(requests()).toMatchObject([{ command: { bpm: 121 } }, { command: { bpm: 122 } }, { command: { bpm: 123 } }]);
-  await screen.findByText(live("tempo-set 123", 2, "tempo:0"));
+  await screen.findByText(live("tempo-set 123", 2, own("tempo:0")));
   expect(reads()).toBe(1);
 });
 
@@ -151,14 +152,14 @@ test("a gesture does not go on into a document that the CLI opened", async () =>
   const user = await renderApp();
   answering({ revision: 1 });
   await user.click(faster());
-  expect(lastRequest()).toMatchObject({ gesture: "tempo:0" });
-  await screen.findByText(live("tempo-set 121", 0, "tempo:0"));
+  expect(lastRequest()).toMatchObject({ gesture: own("tempo:0") });
+  await screen.findByText(live("tempo-set 121", 0, own("tempo:0")));
 
   // 開いた先の文書は revision 3 で、履歴の末尾に、同じ合言葉 (tempo:0) のジェスチャーが残っているかもしれない。
   external({ document: NEXT_DOC, revision: 3 }, { op: "open", path: "/tmp/other.aoto" });
   await screen.findByText("$ aoto --live open /tmp/other.aoto");
   await user.click(faster());
-  expect(lastRequest()).toMatchObject({ gesture: "tempo:3", ...seen(3, NEXT_DOC) });
+  expect(lastRequest()).toMatchObject({ gesture: own("tempo:3"), ...seen(3, NEXT_DOC) });
 });
 
 test("a note that the CLI deletes in the middle of a drag is not edited: no request leaves the screen", async () => {
