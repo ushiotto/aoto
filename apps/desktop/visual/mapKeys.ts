@@ -238,7 +238,8 @@ async function overlayRows(page: Page, state: Script, overlay: Overlay): Promise
     const control = await describeControl(buttons.nth(index));
     // 開くまでに送ったもの (断られた保存など) は、数えない。
     await takeReceived(page);
-    await buttons.nth(index).click();
+    // いまは押せないわけを言うボタン (`aria-disabled`) は、押しても何も送らないことまで見る。
+    await buttons.nth(index).click({ force: (await buttons.nth(index).getAttribute("aria-disabled")) === "true" });
     // 保存してから終える、のように、依頼が続くことがある。出そろうまで待つ。
     await page.waitForTimeout(100);
     rows.push({ ...control, gesture: `${overlay.how}クリック`, sends: await sent() });
