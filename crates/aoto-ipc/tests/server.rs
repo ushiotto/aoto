@@ -569,6 +569,10 @@ fn a_request_can_expect_a_revision_and_need_not_send_one() {
 
 /// CLI とアプリがいま送っている形。変えると、版の違う CLI とアプリが話せなくなる。
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "1 つのつながりの上の、続きのやりとり"
+)]
 fn the_wire_format_is_one_json_object_per_line() {
     let seen: DocumentId = "86b0e2ab0b7d0a25.3".parse().expect("document id");
     let requests = [

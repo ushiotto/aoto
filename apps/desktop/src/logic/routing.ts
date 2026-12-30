@@ -34,7 +34,7 @@ export const setSend = (from: TrackId, to: TrackId, level_db: number): ScreenCom
 });
 
 /**
- * 新しいセンド。量は、ストリップの音量の既定値 (範囲も同じ: Rust の `MixParam::VolumeDb`)。送る直前にもうあれば (Undo で
+ * 新しいセンド。量は、ストリップの音量の既定値 (範囲も同じ: Rust の `MixParam::VolumeDb`。答え合わせ: src/test/sendLevels.test.ts)。送る直前にもうあれば (Undo で
  * 戻っていた、ほかの誰かが足した)、何も送らない: 量も、取り出す場所も、そのまま残る。
  */
 export const addSend =

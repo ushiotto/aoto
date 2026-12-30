@@ -173,6 +173,7 @@ fn placed(chain: Option<&ChainPlace>) -> Vec<String> {
 
 /// 依頼を、それを実行する CLI の引数にする。「それ以外」の腕を書かない:
 /// variant を足したら、CLI での書き方をここに足す (CLI に無ければ、`Action` にサブコマンドを足す)。
+#[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
 fn arguments(request: &Request) -> Vec<String> {
     let words = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
     let with = |expected: &Expected, gesture: &Option<String>, rest: Vec<String>| {
@@ -692,6 +693,7 @@ fn command_flags(command: &Command) -> Vec<String> {
 }
 
 /// コマンドを、サブコマンドと引数にする。引数の順は `crates/aoto-core/src/command.rs` の項目の順。
+#[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
 fn command_arguments(command: &Command) -> Vec<String> {
     let (name, values): (&str, Vec<String>) = match command {
         Command::TrackAdd { name } => ("track-add", vec![name.clone()]),
@@ -1729,6 +1731,7 @@ impl Side {
     }
 
     /// 依頼の中の場所 (名前) を、この側のフォルダの中の場所にする。
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     fn resolve(&self, request: &Request) -> Request {
         match request {
             Request::Open { path, expected } => Request::Open {
@@ -2199,6 +2202,10 @@ impl Rig {
 
     /// 依頼を 1 つ、3 通りに実行して比べる。返すのは、起動中のアプリで通ったかどうか。
     /// 依頼が「いまの文書」を前提にしていたら、それぞれの側の、いまの文書の名前にして実行する。
+    #[expect(
+        clippy::too_many_lines,
+        reason = "1 つの依頼を 2 つの側で比べる、続きの手順。parity.rs を分けるまで (#392)"
+    )]
     fn step(&mut self, request: &Request) -> Result<bool, TestCaseError> {
         let _alone =
             matches!(request, Request::AssetPurge { .. }).then(super::tests::without_children);
@@ -2617,6 +2624,10 @@ fn another_version() -> FileIdentity {
 
 /// 決まった依頼の並びと、それぞれが通るかどうか。どの variant も 1 度は通り、失敗する依頼も挟まる。
 /// 空のプロジェクトから始めて、トラック 1・シーン 1・そのクリップとノートを作りながら進む。
+#[expect(
+    clippy::too_many_lines,
+    reason = "前の行が作ったものを使う、続きの話。parity.rs を分けるまで (#392)"
+)]
 fn table() -> Vec<(Request, bool)> {
     fn last<T: ValueEnum>(values: &[T]) -> T {
         values.last().cloned().expect("a value")

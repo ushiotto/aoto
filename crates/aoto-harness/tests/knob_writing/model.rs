@@ -358,6 +358,10 @@ fn plain(step: &Step, now: u64) -> Option<(Command, Option<Part>)> {
     Some(own)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "1 つの台本を最後まで進める、続きの手順"
+)]
 fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), TestCaseError> {
     let mut rig = begun(stage);
     let mut model = Model::of(&rig, [if stage.crowded { 1 } else { 2 }, 2]);

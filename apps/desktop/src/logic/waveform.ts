@@ -101,7 +101,7 @@ export interface Join {
 
 /**
  * `around` フレームのループを、`fadeMs` かけてつなぐつなぎ方。`before` は、つなぎに使える、ループの頭より手前の音の長さ。
- * エンジン (`aoto_engine::voices` の `Join::of`) と同じ式で、サンプラーもオーディオクリップも、これを使う。
+ * エンジン (`aoto_engine::voices` の `Join::of`) と同じ式 (答え合わせ: waveform.test.ts) で、サンプラーもオーディオクリップも、これを使う。
  */
 export function joinLoop(fadeMs: number, around: number, before: number, rate: number): Join {
   const wanted = Math.round((Math.fround(fadeMs) / 1000) * rate);

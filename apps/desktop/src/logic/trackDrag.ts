@@ -1,6 +1,6 @@
 // トラックの列を並べ替えるドラッグと、キーでの 1 つずつの移動。DOM に依存しない。
 //
-// グループは、中身 (入れ子も) ごと動く (アプリの決まりは crates/aoto-core/src/track_places.rs)。離れて並んでいた中身は、そこで
+// グループは、中身 (入れ子も) ごと動く (アプリの決まりは crates/aoto-core/src/track_places.rs。答え合わせ: src/test/trackMoves.test.ts)。離れて並んでいた中身は、そこで
 // 1 つながりになる。画面は、離してから答えが来るまで、同じ並びを先に描く。
 import type { Project, Track, TrackId, View } from "../types";
 import type { Intent } from "./action";

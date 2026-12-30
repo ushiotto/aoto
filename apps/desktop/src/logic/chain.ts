@@ -102,7 +102,7 @@ export const CLIP_KNOBS: readonly ClipKnob[] = [
   ...Object.keys(CLIP_PLACES).filter((name) => isClipPlace(name)),
 ];
 
-/** つまみの単位・目盛り・既定値。センドの量は、ストリップの音量と同じ (Rust の `Command::SendSet`)。 */
+/** つまみの単位・目盛り・既定値。センドの量は、ストリップの音量と同じ (Rust の `Command::SendSet`。答え合わせ: src/test/sendLevels.test.ts)。 */
 export function gaugeOf(param: Gauged): Pick<ParamDescriptor, "unit" | "scaling" | "default"> {
   if (param === "pan") return MIX_PARAMETERS.pan;
   if (param === "level_db") return MIX_PARAMETERS.volume_db;

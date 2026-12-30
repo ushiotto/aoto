@@ -1,6 +1,6 @@
 // ドラムのパッドの出口: どのチェーンを名指しできて、いま効いているか、チェーンにどのパッドが入るか。DOM に依存しない。
 //
-// 決まりは aoto-core の exits.rs と同じ。効くのは、音源のすぐうしろのラックだけで、見るのは位置だけ (バイパスでは変わらない)。ほかの音源の
+// 決まりは aoto-core の exits.rs と同じ (答え合わせ: src/test/padChains.test.ts)。効くのは、音源のすぐうしろのラックだけで、見るのは位置だけ (バイパスでは変わらない)。ほかの音源の
 // うしろに隠れているパッドは何も名指ししないので、そのあいだは、画面も出口の話をしない。
 import type { Pad, Rack, RackChainId, Track } from "../types";
 import type { ScreenCommand } from "./action";

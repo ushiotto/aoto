@@ -1,10 +1,10 @@
 // aoto のフロントエンドの決まりを検査する oxlint のルール。
 // どのルールも、違反したときに「どこへ何を書けばよいか」をメッセージで伝える。
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { definePlugin, defineRule, type ESTree } from "@oxlint/plugins";
 import { noBrokenText } from "./brokenText.ts";
-import { disableNeedsDescription } from "./disableReason.ts";
+import { disableNeedsDescription, sameNeedsTest } from "./comments.ts";
 import { noHandTable } from "./handTable.ts";
 import { buttonNeedsOperation, noKeyListener } from "./operations.ts";
 import { noPositionIdentity } from "./positionIdentity.ts";
@@ -24,6 +24,13 @@ const bindingTypes = new Set(
 const commandVariants = new Set(
   Array.from(readFileSync(join(bindingsDir, "Command.ts"), "utf8").matchAll(/"type": "(\w+)"/gu), (m) => m[1]),
 );
+
+/** テストのファイルの名前。Rust のものは、リポジトリの根からの道で探す。 */
+const windowTests = new Set(
+  ["../src/logic", "../src/test", "../visual"].flatMap((dir) => readdirSync(join(import.meta.dirname, dir))),
+);
+const isTestThere = (name: string) =>
+  name.startsWith("crates/") ? existsSync(join(import.meta.dirname, "../../..", name)) : windowTests.has(name);
 
 const EFFECT_HOOKS = new Set(["useEffect", "useLayoutEffect", "useInsertionEffect"]);
 const COLOR_STYLE = /colou?r|background|border|outline|fill|stroke|shadow|radius/iu;
@@ -149,6 +156,7 @@ export default definePlugin({
     "no-raw-drag": noRawDrag,
     "no-raw-input": noRawInput,
     "no-broken-text": noBrokenText,
+    "same-needs-test": sameNeedsTest(isTestThere),
     "button-needs-operation": buttonNeedsOperation,
 
     "no-command-literal-in-component": defineRule({

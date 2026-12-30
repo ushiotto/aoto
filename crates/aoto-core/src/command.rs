@@ -1224,6 +1224,7 @@ impl Command {
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     pub(crate) fn route(&self) -> Route<'_> {
         match self {
             Self::TrackAdd { .. }
