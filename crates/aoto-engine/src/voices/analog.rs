@@ -415,11 +415,11 @@ mod tests {
 
     /// 発音と、消し方、離すフレーム。
     fn cast(count: usize) -> Vec<(Analog, Option<Fade>, usize)> {
-        let own = |index: usize| {
-            let fade = (index % 3 == 1).then(|| Fade::over(100 + 70 * index as u32));
+        let own = |(index, length): (usize, u32)| {
+            let fade = (index % 3 == 1).then(|| Fade::over(100 + 70 * length));
             (voice(index), fade, 97 * index)
         };
-        (0..count).map(own).collect()
+        (0..count).zip(0..).map(own).collect()
     }
 
     /// `cuts` で切りながら、2,000 フレーム。
@@ -472,18 +472,15 @@ mod tests {
     #[test]
     fn a_note_picked_up_in_the_middle_settles_into_the_same_sound() {
         for shape in SHAPES {
-            for age in [1_u64, 15, 16, 17, 1_000, 7_001] {
+            for age in [1_usize, 15, 16, 17, 1_000, 7_001] {
                 let own = patch(shape);
-                let mut whole = vec![0.0; age as usize + 9_600];
+                let mut whole = vec![0.0; age + 9_600];
                 let mut first = Analog::at(&own, (110.0 / RATE, 7), 1.0, 0);
                 choir(std::iter::once((&mut first, None)), None, &mut whole);
                 let mut later = vec![0.0; 9_600];
-                let mut second = Analog::at(&own, (110.0 / RATE, 7), 1.0, age);
+                let mut second = Analog::at(&own, (110.0 / RATE, 7), 1.0, age as u64);
                 choir(std::iter::once((&mut second, None)), None, &mut later);
-                let apart = later
-                    .iter()
-                    .zip(&whole[age as usize..])
-                    .map(|(a, b)| (a - b).abs());
+                let apart = later.iter().zip(&whole[age..]).map(|(a, b)| (a - b).abs());
                 let settled = apart
                     .enumerate()
                     .filter(|(_, own)| *own > 1e-4)
