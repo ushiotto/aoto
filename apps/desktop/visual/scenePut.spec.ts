@@ -31,6 +31,19 @@ test("with the longest names both buttons of a scene stay whole and apart", asyn
   }
 });
 
+test("a scene name of the usual length is whole in the smallest window", async ({ page }) => {
+  await open(page, SCRIPTS.long_names, { lenient: true });
+  const name = page.locator(".scene-row .scene .fit").first();
+  for (const text of ["Break 2", "ブレイク"]) {
+    // 見た目だけを替える: 台本に、この名前のシーンはない。
+    const cut = await name.evaluate((node, own) => {
+      node.textContent = own;
+      return node.scrollWidth - node.clientWidth;
+    }, text);
+    expect(cut, text).toBeLessThanOrEqual(0);
+  }
+});
+
 test("the field for a new name keeps the height of the row and stays inside it", async ({ page }) => {
   await open(page, SCRIPTS.long_names, { lenient: true });
   await takeReceived(page);
