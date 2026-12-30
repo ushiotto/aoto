@@ -22,8 +22,8 @@ export const SAMPLER = {
   smp_gain_db: 0,
 } as const;
 
-/** FM の設定の既定値。 */
-export const FM = {
+/** シンセ (FM とウェーブテーブル) の設定の既定値。 */
+export const SYNTHS = {
   fm_ratio: 1,
   fm_fine: 0,
   fm_index: 2,
@@ -31,6 +31,13 @@ export const FM = {
   fm_attack_ms: 0,
   fm_decay_ms: 500,
   fm_sustain: 1,
+  wt_table: "shapes",
+  wt_position: 0,
+  wt_warp: 0,
+  wt_amount: 0,
+  wt_attack_ms: 0,
+  wt_decay_ms: 500,
+  wt_sustain: 0,
 } as const;
 
 /** 音声ファイル。中身の指紋は `sha`。 */
@@ -46,7 +53,7 @@ export const samplerDevice = (sample: AssetId | null, overrides: Partial<Source>
   kind: "instrument",
   instrument: "sampler",
   ...SAMPLER,
-  ...FM,
+  ...SYNTHS,
   sample,
   ...overrides,
 });

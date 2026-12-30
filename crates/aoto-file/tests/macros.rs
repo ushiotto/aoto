@@ -68,7 +68,7 @@ fn only_the_number_changes(version: u64) {
         if version == 28 {
             assert_eq!(macros(session.project()), Vec::<&Macro>::new());
         }
-        let saved = common::without_fm(&encode(&session).expect("save"));
+        let saved = common::without_synths(&encode(&session).expect("save"));
         assert_eq!(saved.trim_end(), numbered(&old, CURRENT_VERSION), "{name}");
         let next = fixture(&format!("v{}-{rest}", version + 1));
         assert_eq!(next.trim_end(), numbered(&old, version + 1), "{name}");

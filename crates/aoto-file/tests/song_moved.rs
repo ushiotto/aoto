@@ -51,7 +51,7 @@ fn a_version_30_file_only_changes_its_number_and_keeps_its_old_steps() {
         };
         let session = decode(&old).expect("30");
         validate(&session).expect("valid");
-        let saved = common::without_fm(&encode(&session).expect("save"));
+        let saved = common::without_synths(&encode(&session).expect("save"));
         assert_eq!(
             saved.trim_end(),
             renamed(CURRENT_VERSION).trim_end(),

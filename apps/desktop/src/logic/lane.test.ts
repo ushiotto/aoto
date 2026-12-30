@@ -11,8 +11,8 @@ const [own] = song.tracks;
 const { open } = song;
 if (!own || !open) throw new Error("the fixture has a clip");
 
-/** トラックの音源は saw なので、FM の値は並ばない (`unusedValues.test.ts`)。 */
-const DRAWN = PARAMETERS.filter(({ automation, id }) => automation !== "never" && !id.startsWith("fm_"));
+/** トラックの音源は saw なので、シンセの値は並ばない (`unusedValues.test.ts`)。 */
+const DRAWN = PARAMETERS.filter(({ automation, id }) => automation !== "never" && !/^(fm|wt)_/u.test(id));
 
 test("every target the core takes is offered, by device, and the drawn ones are marked", () => {
   const groups = laneGroups(song, own, open);

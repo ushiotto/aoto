@@ -143,7 +143,7 @@ export interface Arranged {
 }
 
 /** 押すボタンの名前か、一覧から選ぶもの。 */
-export type Press = string | { list: string; option: string };
+export type Press = string | { list: string; option: string } | { preset: string };
 
 /** 欄の中の位置 (幅と高さに対する割合)。 */
 export type Place = readonly [x: number, y: number];

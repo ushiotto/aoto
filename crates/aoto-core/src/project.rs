@@ -68,6 +68,8 @@ pub enum Instrument {
     Drums,
     /// FM シンセ。サイン波の位相を、もう 1 つの波で揺らす (fm_* と、smp_ で始まる立ち上がり・減り方・音量)
     Fm,
+    /// ウェーブテーブルシンセ。並んだ波形のあいだを動く (wt_* と、smp_ で始まる立ち上がり・減り方・音量)
+    Wavetable,
 }
 
 /// サンプラーの鳴らし方。
@@ -122,6 +124,59 @@ impl FmShape {
         match self {
             Self::Smooth => "smooth",
             Self::Square => "square",
+        }
+    }
+}
+
+/// ウェーブテーブルの表。どれも、aoto が式で作る、少しずつ変わる 16 の波形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "snake_case")]
+pub enum WaveTable {
+    /// サイン → 三角 → ノコギリ → 矩形
+    #[default]
+    Shapes,
+    /// 奇数の倍音だけが、下から順に開く
+    Hollow,
+    /// 1 周期の中で、ノコギリが 1 回から 9 回まで折り返す (ハードシンク)
+    Sync,
+    /// 声のような山が、母音から母音へ移る
+    Vowel,
+    /// 階段が、細かい段から 2 段まで粗くなる
+    Steps,
+    /// 櫛の歯のように離れた倍音が、上へ動く
+    Comb,
+    /// 隣り合う高い倍音の群れ。うなるような金属の音
+    Clang,
+    /// 雑音を 1 周期に切ったもの
+    Static,
+}
+
+impl WaveTable {
+    pub const ALL: [Self; 8] = [
+        Self::Shapes,
+        Self::Hollow,
+        Self::Sync,
+        Self::Vowel,
+        Self::Steps,
+        Self::Comb,
+        Self::Clang,
+        Self::Static,
+    ];
+
+    /// JSON と CLI での名前。
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Shapes => "shapes",
+            Self::Hollow => "hollow",
+            Self::Sync => "sync",
+            Self::Vowel => "vowel",
+            Self::Steps => "steps",
+            Self::Comb => "comb",
+            Self::Clang => "clang",
+            Self::Static => "static",
         }
     }
 }
@@ -213,13 +268,14 @@ impl SatShape {
 }
 
 impl Instrument {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Saw,
         Self::Kick,
         Self::Hat,
         Self::Sampler,
         Self::Drums,
         Self::Fm,
+        Self::Wavetable,
     ];
 
     /// JSON と CLI での名前。
@@ -232,6 +288,7 @@ impl Instrument {
             Self::Sampler => "sampler",
             Self::Drums => "drums",
             Self::Fm => "fm",
+            Self::Wavetable => "wavetable",
         }
     }
 }

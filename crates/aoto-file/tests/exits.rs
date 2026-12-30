@@ -2,11 +2,14 @@
 
 #![cfg(test)]
 
+mod common;
+
 use std::path::Path;
 
 use aoto_core::Session;
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
+use common::without_synths;
 use serde_json::{json, Value};
 
 /// 名指しが入った版の、1 つ前。
@@ -41,7 +44,9 @@ fn files_of_the_version_before_only_change_their_number() {
         let saved = encode(&decode(&old).expect("an old file")).expect("save");
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
         let old = old.replacen(&format!("\"version\":{BEFORE}"), &now, 1);
-        assert_eq!(saved.trim_end(), old.trim_end(), "{name}");
+        // あとの版が足した既定の設定は、どちらからも外して比べる。
+        let [saved, old] = [&saved, &old].map(|text| without_synths(text.trim_end()));
+        assert_eq!(saved, old, "{name}");
         seen += 1;
     }
     assert!(seen > 30, "{seen}");

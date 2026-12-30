@@ -14,6 +14,7 @@ use super::kernel::Kernels;
 use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
+use super::wavetable::{self, Wave};
 use crate::chain::{exit_of, Frame, Sides};
 use crate::live::TAP_SECONDS;
 use crate::plan::PlannedNote;
@@ -79,6 +80,7 @@ pub(crate) enum Source {
     Kick,
     Hat,
     Fm(fm::Patch),
+    Wavetable(wavetable::Patch),
     /// 音がまだなければ `None`: ノートは鳴らない (届いたあとのノートから鳴る)。
     Sampler(Option<Patch>),
     /// ドラム。音のあるパッドだけが、[`Pad`] の順 (ノート、同じノートなら弱いほうから) に並ぶ。
@@ -181,6 +183,10 @@ impl Source {
                 .source()
                 .and_then(|device| fm::Patch::of(&device.settings, rate))
                 .map_or(Self::Sampler(None), Self::Fm),
+            Instrument::Wavetable => track
+                .source()
+                .and_then(|device| wavetable::Patch::of(&device.settings, rate))
+                .map_or(Self::Sampler(None), Self::Wavetable),
             Instrument::Drums => {
                 // ミュートしたパッドと、音のない (まだ届いていない) パッドは、並べない: 弾いても、発音を使わない。
                 let pads = track.pads.iter();
@@ -508,6 +514,7 @@ pub(super) enum Voice {
     Kick(Kick),
     Hat(Hat),
     Fm(Fm),
+    Wavetable(Wave),
     Sampler(Sampler),
     /// トラックに 1 つの、オーディオクリップの発音。ほかの発音よりずっと大きいので、置き場には指すものだけを置く。中身を確保するのも
     /// 解放するのも、プールと一緒 (`Pool::reel`)。
@@ -682,6 +689,7 @@ impl Voice {
                 Self::Hat(hat)
             }
             Source::Fm(patch) => Self::Fm(Fm::at(patch, increment, velocity, 0)),
+            Source::Wavetable(patch) => Self::Wavetable(Wave::at(patch, increment, velocity, 0)),
             Source::Sampler(patch) => Self::sampler(patch.as_ref(), note, tuning, 0)?,
             Source::Drums(drums) => Self::sampler(hit(drums, note), note, tuning, 0)?,
             // オーディオクリップの発音は、作らずに、プールが持っているものを使い回す (`Pool::enter`)。
@@ -711,7 +719,7 @@ impl Voice {
     /// - saw: 位相は `age × 進み` の小数部分、立ち上がりは `age` フレームめの値。
     /// - kick: 位相は音程の落ち方を `age` フレームぶん積分した式、音程の上乗せと音量は指数の式。
     /// - hat: 矩形波の位相は整数の掛け算 (ちょうど同じ値)、雑音は `age` 個めから (ちょうど同じ列)、音量は指数の式。
-    /// - FM: 位相は saw と同じ式 (変調は、位相に足すだけ)、音量と深さは包絡の式。
+    /// - FM とウェーブテーブル: 位相は saw と同じ式 (変調は、位相に足すだけ)、音量と、深さや表の位置は包絡の式。
     /// - サンプラー: 読む位置は整数の掛け算 (ちょうど同じ位置)、音量は指数の式。
     pub(super) fn resume(
         source: &Source,
@@ -726,6 +734,11 @@ impl Voice {
                 let velocity = f64::from(note.velocity) / 127.0;
                 let voice = Fm::at(patch, tuning.increment(note.pitch), velocity, age);
                 return (!voice.is_done()).then_some(Self::Fm(voice));
+            }
+            Source::Wavetable(patch) => {
+                let velocity = f64::from(note.velocity) / 127.0;
+                let voice = Wave::at(patch, tuning.increment(note.pitch), velocity, age);
+                return (!voice.is_done()).then_some(Self::Wavetable(voice));
             }
             Source::Saw | Source::Kick | Source::Hat | Source::Reel(_) => {}
         }
@@ -758,7 +771,7 @@ impl Voice {
                 hat.previous = hat.noise.tick();
                 hat.level = (hat.decay.ln() * frames).exp();
             }
-            Self::Fm(_) | Self::Sampler(_) | Self::Reel(_) => {}
+            Self::Fm(_) | Self::Wavetable(_) | Self::Sampler(_) | Self::Reel(_) => {}
         }
         (!voice.done()).then_some(voice)
     }
@@ -785,6 +798,7 @@ impl Voice {
             }
             Self::Hat(hat) => hat.tune(increment, tuning),
             Self::Fm(fm) => fm.tune(increment),
+            Self::Wavetable(wave) => wave.tune(increment),
             Self::Sampler(sampler) => sampler.retune(pitch, ratio),
             // 高さは、ノートではなくクリップが決める ([`Reel::recut`])。
             Self::Reel(_) => {}
@@ -799,6 +813,7 @@ impl Voice {
             Self::Kick(kick) => &mut kick.gate,
             Self::Hat(hat) => &mut hat.gate,
             Self::Fm(fm) => return fm.release(),
+            Self::Wavetable(wave) => return wave.release(),
             Self::Sampler(sampler) => return sampler.release(),
             Self::Reel(reel) => return reel.release(),
         };
@@ -809,7 +824,12 @@ impl Voice {
     /// もう離してあるほかの発音には、何もしない。
     pub(super) fn stop(&mut self, tuning: &Tuning) {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Reel(_) => {
+            Self::Saw(_)
+            | Self::Kick(_)
+            | Self::Hat(_)
+            | Self::Fm(_)
+            | Self::Wavetable(_)
+            | Self::Reel(_) => {
                 self.release(tuning);
             }
             Self::Sampler(sampler) => sampler.stop(),
@@ -820,7 +840,12 @@ impl Voice {
     pub(super) const fn pad(&self) -> Option<PadStrike> {
         match self {
             Self::Sampler(sampler) => sampler.pad(),
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Reel(_) => None,
+            Self::Saw(_)
+            | Self::Kick(_)
+            | Self::Hat(_)
+            | Self::Fm(_)
+            | Self::Wavetable(_)
+            | Self::Reel(_) => None,
         }
     }
 
@@ -851,6 +876,7 @@ impl Voice {
             Self::Kick(kick) => kick.done(),
             Self::Hat(hat) => hat.done(),
             Self::Fm(fm) => fm.is_done(),
+            Self::Wavetable(wave) => wave.is_done(),
             Self::Sampler(sampler) => sampler.done(),
             Self::Reel(reel) => reel.done(),
         }
@@ -859,7 +885,12 @@ impl Voice {
     /// もう 1 フレームでも鳴らしたか。新しい発音なら、まだ。オーディオクリップの発音は、替わっても、前の音から続く。
     pub(super) const fn has_begun(&self) -> bool {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Sampler(_) => false,
+            Self::Saw(_)
+            | Self::Kick(_)
+            | Self::Hat(_)
+            | Self::Fm(_)
+            | Self::Wavetable(_)
+            | Self::Sampler(_) => false,
             Self::Reel(reel) => reel.has_begun(),
         }
     }
@@ -867,7 +898,12 @@ impl Voice {
     /// 自分のほかに計算している、消えていく音の数 (オーディオクリップの交代の途中だけ)。
     pub(super) fn fading(&self) -> u64 {
         match self {
-            Self::Saw(_) | Self::Kick(_) | Self::Hat(_) | Self::Fm(_) | Self::Sampler(_) => 0,
+            Self::Saw(_)
+            | Self::Kick(_)
+            | Self::Hat(_)
+            | Self::Fm(_)
+            | Self::Wavetable(_)
+            | Self::Sampler(_) => 0,
             Self::Reel(reel) => reel.fading(),
         }
     }
@@ -878,7 +914,10 @@ impl Voice {
             Self::Saw(saw) => add(saw, out.mono),
             Self::Kick(kick) => add(kick, out.mono),
             Self::Hat(hat) => add(hat, out.mono),
-            Self::Fm(fm) => fm.render(None, out.moves, out.mono),
+            Self::Fm(fm) => fm.render(None, out.moves.and_then(Moves::fm), out.mono),
+            Self::Wavetable(wave) => {
+                wave.render(None, out.moves.and_then(Moves::wavetable), out.mono)
+            }
             Self::Sampler(sampler) => {
                 let out = out.of(sampler);
                 sampler.render(None, out)
@@ -896,7 +935,10 @@ impl Voice {
             Self::Saw(saw) => add_fading(saw, fade, out.mono),
             Self::Kick(kick) => add_fading(kick, fade, out.mono),
             Self::Hat(hat) => add_fading(hat, fade, out.mono),
-            Self::Fm(fm) => fm.render(Some(fade), out.moves, out.mono),
+            Self::Fm(fm) => fm.render(Some(fade), out.moves.and_then(Moves::fm), out.mono),
+            Self::Wavetable(wave) => {
+                wave.render(Some(fade), out.moves.and_then(Moves::wavetable), out.mono)
+            }
             Self::Sampler(sampler) => {
                 let out = out.of(sampler);
                 sampler.render(Some(fade), out)

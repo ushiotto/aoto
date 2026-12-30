@@ -10,10 +10,10 @@ import { sessionSurveys } from "./mapSession";
 import {
   chainSurveys,
   clipSurveys,
-  fmSurvey,
   routingSurveys,
   samplerSurveys,
   rackSurveys,
+  synthSurvey,
   trackSurvey,
 } from "./mapRacks";
 import { SCRIPTS } from "./scripts/index";
@@ -27,7 +27,8 @@ export const SURVEYS: readonly Survey[] = [
   ...chainSurveys(SCRIPTS.map_stopped),
   ...rackSurveys(SCRIPTS.map_racks),
   ...samplerSurveys(SCRIPTS.map_stopped),
-  fmSurvey(SCRIPTS.map_fm),
+  synthSurvey("fm", SCRIPTS.map_fm),
+  synthSurvey("wavetable", SCRIPTS.map_wavetable),
   ...clipSurveys(SCRIPTS.map_stopped),
   ...recordingSurveys(SCRIPTS.map_stopped),
   ...routingSurveys(SCRIPTS.map_routing),

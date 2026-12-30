@@ -26,7 +26,7 @@ use crate::echo::{DelayMode, DelaySync};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 use crate::pads::Pad;
 use crate::project::{
-    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape,
+    BandSwitch, Distortion, Filter, FmShape, Instrument, SameBits, SampleMode, SatShape, WaveTable,
 };
 use crate::time::SampleRate;
 
@@ -43,7 +43,7 @@ use crate::time::SampleRate;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ParamId {
-    /// 音源の種類 (saw、kick、hat、sampler、drums、fm)
+    /// 音源の種類 (saw、kick、hat、sampler、drums、fm、wavetable)
     Instrument,
     /// サンプラーの、鳴らす区間の始まり (サンプルの長さに対する割合)
     SmpStart,
@@ -65,19 +65,19 @@ pub enum ParamId {
     SmpLoopEnd,
     /// サンプラーのループのつなぎの長さ (ms)。ループの始まりより前の音で足りるぶんまで。0 なら、つながずにそのまま折り返す (波形 1 周のループ)
     SmpLoopFadeMs,
-    /// サンプラーと FM の音量の立ち上がり (ms)。`amp_attack_ms` とも書ける
+    /// サンプラー・FM・ウェーブテーブル の音量の立ち上がり (ms)。`amp_attack_ms` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_attack_ms"))]
     SmpAttackMs,
-    /// サンプラーと FM の音量が、サステインまで下がる時間 (ms)。`amp_decay_ms` とも書ける
+    /// サンプラー・FM・ウェーブテーブル の音量が、サステインまで下がる時間 (ms)。`amp_decay_ms` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_decay_ms"))]
     SmpDecayMs,
-    /// サンプラーと FM の、鍵を押さえているあいだの音量。`amp_sustain` とも書ける
+    /// サンプラー・FM・ウェーブテーブル の、鍵を押さえているあいだの音量。`amp_sustain` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_sustain"))]
     SmpSustain,
-    /// サンプラーと FM の、鍵を離してから消えるまでの時間 (ms)。`amp_release_ms` とも書ける
+    /// サンプラー・FM・ウェーブテーブル の、鍵を離してから消えるまでの時間 (ms)。`amp_release_ms` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_release_ms"))]
     SmpReleaseMs,
-    /// サンプラーと FM の音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ。`amp_gain_db` とも書ける
+    /// サンプラー・FM・ウェーブテーブル の音量 (dB)。ノートの強さ 127 で、もとの音にこれを掛けた大きさ。`amp_gain_db` とも書ける
     #[cfg_attr(feature = "cli", value(alias = "amp_gain_db"))]
     SmpGainDb,
     /// FM の、変調する波の高さ (ノートの何倍か)。整数なら倍音、端数なら金属のような音
@@ -94,6 +94,20 @@ pub enum ParamId {
     FmDecayMs,
     /// FM の、鍵を押さえているあいだの変調の深さ (`fm_index` に対する割合)
     FmSustain,
+    /// ウェーブテーブルの表 (shapes、hollow、sync、vowel、steps、comb、clang、static)
+    WtTable,
+    /// ウェーブテーブルの、表の中の位置。0 が最初の波形、1 が最後の波形
+    WtPosition,
+    /// ウェーブテーブルの、波形を周期の頭へ寄せる強さ。強いほど鋭い。高いノートでは、出せる高さを超えた倍音が折り返して、雑音に近づく (止めない)
+    WtWarp,
+    /// ウェーブテーブルの、包絡が位置を動かす幅。負なら、手前の波形へ
+    WtAmount,
+    /// ウェーブテーブルの、位置の包絡の立ち上がり (ms)
+    WtAttackMs,
+    /// ウェーブテーブルの、位置の包絡がサステインまで下がる時間 (ms)
+    WtDecayMs,
+    /// ウェーブテーブルの、鍵を押さえているあいだの位置の包絡 (`wt_amount` に対する割合)
+    WtSustain,
     /// ドラムのパッドの左右の位置。-1 が左、0 が中央、1 が右
     PadPan,
     /// ドラムのパッドのミュート (disabled、enabled)
@@ -307,6 +321,7 @@ pub enum ParamValue {
     BandSwitch(BandSwitch),
     SatShape(SatShape),
     FmShape(FmShape),
+    WaveTable(WaveTable),
     DelaySync(DelaySync),
     DelayMode(DelayMode),
     SampleMode(SampleMode),
@@ -407,6 +422,12 @@ impl From<FmShape> for ParamValue {
     }
 }
 
+impl From<WaveTable> for ParamValue {
+    fn from(value: WaveTable) -> Self {
+        Self::WaveTable(value)
+    }
+}
+
 impl From<SatShape> for ParamValue {
     fn from(value: SatShape) -> Self {
         Self::SatShape(value)
@@ -434,6 +455,7 @@ impl ParamValue {
             Self::BandSwitch(value) => Some(value.name()),
             Self::SatShape(value) => Some(value.name()),
             Self::FmShape(value) => Some(value.name()),
+            Self::WaveTable(value) => Some(value.name()),
             Self::DelaySync(value) => Some(value.name()),
             Self::DelayMode(value) => Some(value.name()),
             Self::SampleMode(value) => Some(value.name()),
@@ -456,6 +478,7 @@ impl ParamValue {
             Self::BandSwitch(_) => Some("BandSwitch"),
             Self::SatShape(_) => Some("SatShape"),
             Self::FmShape(_) => Some("FmShape"),
+            Self::WaveTable(_) => Some("WaveTable"),
             Self::DelaySync(_) => Some("DelaySync"),
             Self::DelayMode(_) => Some("DelayMode"),
             Self::SampleMode(_) => Some("SampleMode"),
@@ -484,6 +507,7 @@ impl ParamValue {
             | Self::Filter(_)
             | Self::SatShape(_)
             | Self::FmShape(_)
+            | Self::WaveTable(_)
             | Self::DelaySync(_)
             | Self::Detector(_)
             | Self::ScaleRoot(_)
@@ -505,6 +529,7 @@ impl ParamValue {
             | Self::BandSwitch(_)
             | Self::SatShape(_)
             | Self::FmShape(_)
+            | Self::WaveTable(_)
             | Self::DelaySync(_)
             | Self::DelayMode(_)
             | Self::Detector(_)
@@ -529,6 +554,7 @@ impl ParamValue {
             .chain(switches)
             .chain(shapes)
             .chain(FmShape::ALL.iter().copied().map(Self::FmShape))
+            .chain(WaveTable::ALL.iter().copied().map(Self::WaveTable))
             .chain(DelaySync::ALL.iter().copied().map(Self::DelaySync))
             .chain(DelayMode::ALL.iter().copied().map(Self::DelayMode))
             .chain(SampleMode::ALL.iter().copied().map(Self::SampleMode))
@@ -814,6 +840,7 @@ const INSTRUMENTS: &[ParamValue] = &[
     ParamValue::Instrument(Instrument::Sampler),
     ParamValue::Instrument(Instrument::Drums),
     ParamValue::Instrument(Instrument::Fm),
+    ParamValue::Instrument(Instrument::Wavetable),
 ];
 const SAMPLE_MODES: &[ParamValue] = &[
     ParamValue::SampleMode(SampleMode::Gated),
@@ -822,6 +849,16 @@ const SAMPLE_MODES: &[ParamValue] = &[
 const FM_SHAPES: &[ParamValue] = &[
     ParamValue::FmShape(FmShape::Smooth),
     ParamValue::FmShape(FmShape::Square),
+];
+const WAVE_TABLES: &[ParamValue] = &[
+    ParamValue::WaveTable(WaveTable::Shapes),
+    ParamValue::WaveTable(WaveTable::Hollow),
+    ParamValue::WaveTable(WaveTable::Sync),
+    ParamValue::WaveTable(WaveTable::Vowel),
+    ParamValue::WaveTable(WaveTable::Steps),
+    ParamValue::WaveTable(WaveTable::Comb),
+    ParamValue::WaveTable(WaveTable::Clang),
+    ParamValue::WaveTable(WaveTable::Static),
 ];
 const DISTORTIONS: &[ParamValue] = &[
     ParamValue::Distortion(Distortion::Fold),
@@ -1253,6 +1290,13 @@ impl ParamId {
             Self::FmAttackMs => "fm_attack_ms",
             Self::FmDecayMs => "fm_decay_ms",
             Self::FmSustain => "fm_sustain",
+            Self::WtTable => "wt_table",
+            Self::WtPosition => "wt_position",
+            Self::WtWarp => "wt_warp",
+            Self::WtAmount => "wt_amount",
+            Self::WtAttackMs => "wt_attack_ms",
+            Self::WtDecayMs => "wt_decay_ms",
+            Self::WtSustain => "wt_sustain",
             Self::PadPan => "pad_pan",
             Self::PadMute => "pad_mute",
             Self::PadChoke => "pad_choke",
@@ -1570,6 +1614,23 @@ impl ParamId {
             Self::FmAttackMs => sampler_time("Index attack", true, 0.0),
             Self::FmDecayMs => sampler_time("Index decay", false, 500.0),
             Self::FmSustain => sampler("Index sustain", Unit::None, number(0.0, 1.0), 1.0),
+            Self::WtTable => sampler_choice(
+                "Table",
+                WAVE_TABLES,
+                ParamValue::WaveTable(WaveTable::Shapes),
+            ),
+            Self::WtPosition => moving(
+                "Position",
+                Unit::None,
+                (0.0, 1.0, None),
+                0.0,
+                Scaling::Linear,
+            ),
+            Self::WtWarp => moving("Warp", Unit::None, (0.0, 1.0, None), 0.0, Scaling::Linear),
+            Self::WtAmount => sampler("Position sweep", Unit::None, number(-1.0, 1.0), 0.0),
+            Self::WtAttackMs => sampler_time("Position attack", true, 0.0),
+            Self::WtDecayMs => sampler_time("Position decay", false, 500.0),
+            Self::WtSustain => sampler("Position sustain", Unit::None, number(0.0, 1.0), 0.0),
             Self::PadPan => sampler("Pan", Unit::None, number(-1.0, 1.0), 0.0),
             Self::PadMute => sampler_choice(
                 "Mute",

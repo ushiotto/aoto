@@ -883,6 +883,19 @@ fn chain_reverb() -> Vec<Command> {
     ]
 }
 
+/// Bass の音源をウェーブテーブルにしたもの。位置は、鳴り始めに動く。
+fn chain_wavetable() -> Vec<Command> {
+    vec![
+        Command::tune(2, ParamId::Instrument, Instrument::Wavetable),
+        Command::tune(2, ParamId::WtTable, aoto_core::WaveTable::Sync),
+        set(2, 1, ParamId::WtPosition, 0.35),
+        set(2, 1, ParamId::WtWarp, 0.3),
+        set(2, 1, ParamId::WtAmount, 0.6),
+        set(2, 1, ParamId::WtDecayMs, 700.0),
+        set(2, 1, ParamId::SmpReleaseMs, 60.0),
+    ]
+}
+
 /// 先頭が、4 声に増やしたコーラス。
 fn chain_chorus() -> Vec<Command> {
     vec![
@@ -1445,6 +1458,7 @@ fn scripts() -> Vec<Script> {
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
         script("chain_chorus", Session::demo()).setup(chain_chorus()),
         script("chain_fm", Session::demo()).setup(chain_fm()),
+        script("chain_wavetable", Session::demo()).setup(chain_wavetable()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
         script("chain_notes", Session::demo()).setup(chain_notes()),
         script("chain_master", Session::demo()).setup(chain_master()),
@@ -1461,6 +1475,12 @@ fn scripts() -> Vec<Script> {
             let mut commands = map_names();
             // 音源の前に、ノートのデバイスが 3 つ。
             commands.push(set(1, 4, ParamId::Instrument, Instrument::Fm));
+            commands
+        }),
+        script("map_wavetable", Session::default()).setup({
+            let mut commands = map_names();
+            // 音源の前に、ノートのデバイスが 3 つ。
+            commands.push(set(1, 4, ParamId::Instrument, Instrument::Wavetable));
             commands
         }),
         script("map_racks", Session::default()).setup({

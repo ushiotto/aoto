@@ -1,0 +1,164 @@
+//! 版 41 → 版 42: 音源にウェーブテーブル (`wavetable`) と、その設定 (`wt_*`) が増えた。
+//!
+//! 音源のデバイスは、どの種類を選んでいても、ウェーブテーブルの設定を持つ (選び直しても、値が残るように)。版 41 までのファイルには
+//! ないので、いまのチェーンと履歴のすべての音源に、既定の設定を書き込む。版 41 にないものが、どこかに先にあれば断る。
+//!
+//! 音は変わらない。`revision` と `next_id` も変えない。
+
+use serde_json::{json, Map, Value};
+
+use super::v12_to_v13::each_source;
+use super::{Refusal, Step};
+
+pub const STEP: Step = Step {
+    from: 41,
+    check: Some(check),
+    run: migrate,
+};
+
+/// 版 42 で増えた項目と、書き込む値。
+fn added() -> [(&'static str, Value); 7] {
+    [
+        ("wt_table", json!("shapes")),
+        ("wt_position", json!(0.0)),
+        ("wt_warp", json!(0.0)),
+        ("wt_amount", json!(0.0)),
+        ("wt_attack_ms", json!(0.0)),
+        ("wt_decay_ms", json!(500.0)),
+        ("wt_sustain", json!(0.0)),
+    ]
+}
+
+fn check(session: &Value) -> Result<(), Refusal> {
+    find(session, "").map_or(Ok(()), |at| {
+        Err(Refusal::Shape(format!(
+            "{at} has the wavetable synth, which that version does not have"
+        )))
+    })
+}
+
+/// ウェーブテーブルの設定か、それを選んだ音源か、どちらかを指すもの (変更、線と LFO の先、つまみの割り当て) のあるところ。
+fn find(value: &Value, at: &str) -> Option<String> {
+    match value {
+        Value::Object(fields) => {
+            if is_new(fields) {
+                return Some(at.to_owned());
+            }
+            let mut fields = fields.iter();
+            fields.find_map(|(key, own)| find(own, &format!("{at}/{key}")))
+        }
+        Value::Array(items) => {
+            let mut items = items.iter().enumerate();
+            items.find_map(|(index, own)| find(own, &format!("{at}/{index}")))
+        }
+        _ => None,
+    }
+}
+
+fn is_new(fields: &Map<String, Value>) -> bool {
+    let own = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or_default();
+    // `before` と `after` は、名前の書き換えにもある。名前は、何と付けてあってもよい。
+    let chosen =
+        own("param") == "instrument" && [own("before"), own("after")].contains(&"wavetable");
+    chosen
+        || own("instrument") == "wavetable"
+        || own("param").starts_with("wt_")
+        || fields.keys().any(|name| name.starts_with("wt_"))
+}
+
+fn migrate(session: &mut Value) {
+    each_source(session, &mut |_, device| {
+        if let Some(device) = device.as_object_mut() {
+            for (name, value) in added() {
+                device.entry(name).or_insert(value);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{DeviceKind, DeviceSettings};
+    use serde_json::{json, Value};
+
+    use super::{added, check, migrate, Refusal};
+
+    fn session() -> Value {
+        let source = || json!({"id": 2, "kind": "instrument", "instrument": "saw"});
+        let gain = || json!({"id": 3, "kind": "gain", "gain_db": 0.0});
+        let target = json!({"type": "device_param", "device": 2, "param": "fm_index"});
+        let track =
+            || json!({"id": 1, "devices": [gain(), source()], "lines": [{"target": target}]});
+        let param =
+            json!({"type": "param", "param": "instrument", "before": "saw", "after": "kick"});
+        json!({
+            "project": {"tracks": [track()]},
+            "history": {
+                "undo": [{"position": 1, "changes": [{"type": "track_added", "value": track()}, param]}],
+                "redo": [{"position": 2, "changes": [{"type": "device_removed", "value": source()}]}],
+            },
+        })
+    }
+
+    const SOURCES: [&str; 3] = [
+        "/project/tracks/0/devices/1",
+        "/history/undo/0/changes/0/value/devices/1",
+        "/history/redo/0/changes/0/value",
+    ];
+    const PARAM: &str = "/history/undo/0/changes/1";
+    const TARGET: &str = "/project/tracks/0/lines/0/target";
+
+    /// 書き込む値は、コアの既定の設定そのもの (片方だけを変えると、ここで落ちる)。ほかのところは何も変わらない。
+    #[test]
+    fn the_defaults_of_the_core_are_written_into_every_source_and_nowhere_else() {
+        let fresh = serde_json::to_value(DeviceSettings::default_of(DeviceKind::Instrument));
+        let fresh = fresh.expect("json");
+        let own = fresh.as_object().expect("object").keys();
+        assert_eq!(
+            own.filter(|name| name.starts_with("wt_")).count(),
+            added().len()
+        );
+        let mut migrated = session();
+        migrate(&mut migrated);
+        for at in SOURCES {
+            let device = migrated.pointer_mut(at).expect(at);
+            for (name, _) in added() {
+                assert_eq!(device[name], fresh[name], "{at} {name}");
+                device.as_object_mut().expect("object").remove(name);
+            }
+        }
+        assert_eq!(migrated, session());
+    }
+
+    #[test]
+    fn a_version_41_file_with_anything_of_the_wavetable_synth_is_refused_wherever_it_is() {
+        assert_eq!(check(&session()), Ok(()));
+        let refused = |at: &str, key: &str, value: Value| {
+            let mut file = session();
+            file.pointer_mut(at).expect(at)[key] = value;
+            let error = check(&file);
+            assert!(
+                matches!(&error, Err(Refusal::Shape(why)) if why.starts_with(at)),
+                "{at} {key}: {error:?}"
+            );
+        };
+        for at in SOURCES {
+            for (name, value) in added() {
+                refused(at, name, value);
+            }
+            refused(at, "instrument", json!("wavetable"));
+        }
+        for (key, value) in [
+            ("param", "wt_warp"),
+            ("before", "wavetable"),
+            ("after", "wavetable"),
+        ] {
+            refused(PARAM, key, json!(value));
+        }
+        refused(TARGET, "param", json!("wt_position"));
+        let mut named = session();
+        named["history"]["undo"][0]["changes"][1] =
+            json!({"type": "track_name", "before": "wavetable", "after": "wt_warp"});
+        assert_eq!(check(&named), Ok(()));
+    }
+}
