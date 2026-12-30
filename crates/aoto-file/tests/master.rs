@@ -2,16 +2,11 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, Device, DeviceKind, Host, Session};
 use aoto_file::format::{decode, encode};
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn edited(text: &str, at: &str, edit: impl FnOnce(&mut Value)) -> String {
     let mut file: Value = serde_json::from_str(text).expect("json");

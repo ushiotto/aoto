@@ -3,14 +3,10 @@
 
 #![cfg(test)]
 
+use aoto_cases::stored::fixture;
 use aoto_core::{Command, Session};
 use aoto_file::format::{decode, encode};
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 /// ファイルを通したもの。読むときの検査 (履歴を端から端までたどる) も、ここで通す。
 fn through_the_file(session: &Session) -> Session {

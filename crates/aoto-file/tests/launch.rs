@@ -3,7 +3,7 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{
     ClipLaunchSettings, Command, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings, Session,
@@ -11,13 +11,6 @@ use aoto_core::{
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
-    std::fs::read_to_string(path).expect("read fixture")
-}
 
 fn clip(session: &Session) -> ClipLaunchSettings {
     let clip = session.project().tracks[0].clips[0].as_ref();
