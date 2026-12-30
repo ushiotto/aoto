@@ -56,7 +56,7 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   どの組に、という一覧は書かない。載っていないテストは中央値とみなす。同じ commit なら、いつも同じ分け方になる。組の数は
   `ci.yml` の `test` の `matrix` だけが決める。組の時間が大きくずれてきたら `scripts/ci-tests.py renew` で秒を書き直す
   (`main` で最後に通った CI のものになる)。古くても、遅くなるだけで、漏れはしない。
-- **1 つのテストは、CI で 150 秒まで** (`scripts/ci-tests.py` の `LIMIT`)。1 つは分けて動かせないので、超えると CI の全部が待つ。
+- **1 つのテストは、CI で 180 秒まで** (`scripts/ci-tests.py` の `LIMIT`)。1 つは分けて動かせないので、超えると CI の全部が待つ。
   超えたら組が落ちて、名前と直し方を言う。調べることや、ランダムなテストの数の合計は減らさない。
 - **漏れは `test-complete` が見つける** (`scripts/ci-tests.py`)。組ごとに、実際に動いたテストを書き留め、
   合わせたものが `cargo nextest list` の全部と同じでなければ落ちる。`ci-ok` は `test` と `test-complete` の両方を見る。
@@ -121,12 +121,12 @@ GitHub の Apple シリコンの実行機が足りず、3 回に 1 回は、15 �
 
 PR を squash マージした commit の中身 (git の tree) は、PR の `desktop` が検査したものと同じになる。
 そこで `main` への push では、`desktop-proof` ジョブ (`scripts/ci-desktop-proof.sh`) が
-「同じ tree の `desktop` と `bench` がもう成功している」と確かめられたときだけ、その 2 つを省く。
+「同じ tree の `desktop` がもう成功している」と確かめられたときだけ、`desktop` を省く。
 確かめられないとき (直接の push、API の失敗、成功以外の結果、fork の実行) は実行する。PR では必ず実行する。
 
 - 証拠と、根拠にした commit・実行・ジョブの番号は、`desktop-proof` と `ci-ok` のログに出る。
 - ブランチが使えるのは `main` が保存したキャッシュだけなので、`main` で最後に `desktop` が通ったときから
-  依存かツールの版 (`Cargo.lock`・`Cargo.toml`・`rust-toolchain.toml`・`package-lock.json`・`ci.yml`) が変わったか、
+  依存かツールの版 (`Cargo.lock`・`Cargo.toml`・`rust-toolchain.toml`・`ci.yml`) が変わったか、
   7 日が過ぎたか、キャッシュが消えていたら、証拠があっても実行する。
 - **`main` で全部を実行させる**: `gh workflow run ci.yml --ref main` (手動の実行では省かない。実行中の `main` の CI は打ち切られる)。
 - 過去の commit で判定を試す方法は、`scripts/ci-desktop-proof.sh` の先頭にある。

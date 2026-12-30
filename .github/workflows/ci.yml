@@ -166,20 +166,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
       - run: scripts/check.sh desktop
 
-  # desktop と同じ実行機で、並べて動かす (続けて動かすと、CI の全部がこれを待つ)。省く条件も desktop と同じ。
+  # 計測が動くことを見るだけなので、Linux でよい (macOS の実行機は少なく、使うのは desktop だけにする)。
   bench:
-    needs: desktop-proof
-    if: >-
-      !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main'
-      && needs.desktop-proof.result == 'success' && needs.desktop-proof.outputs.decision == 'verified')
-    runs-on: macos-15-intel
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install

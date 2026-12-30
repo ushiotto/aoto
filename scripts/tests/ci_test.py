@@ -51,11 +51,6 @@ def job(run, job_id, head, conclusion="success", status="completed", days=1):
     }
 
 
-def pair(run, job_id, head, *how, **more):
-    """1 つの実行の、desktop と bench のジョブ。`how` は desktop の結果。"""
-    return [job(run, job_id, head, *how, **more), {**job(run, job_id + 5000, head), "name": "bench"}]
-
-
 def log(*merges):
     fetch = "2026-12-25T09:35:21.1Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --depth=1 origin"
     return "".join(f"{fetch} +{merge}:refs/remotes/pull/97/merge\n" for merge in merges)
@@ -100,13 +95,13 @@ class DesktopProof(unittest.TestCase):
         self.tree = self.repo.git("rev-parse", "HEAD^{tree}")
         self.answers = {
             PR_RUNS: {"workflow_runs": [self.pr_run()]},
-            jobs_path(PR_RUN): {"jobs": pair(PR_RUN, PR_JOB, HEAD)},
+            jobs_path(PR_RUN): {"jobs": [job(PR_RUN, PR_JOB, HEAD)]},
             f"actions/jobs/{PR_JOB}/logs": log(MERGE),
             f"git/commits/{MERGE}": {
                 "sha": MERGE, "tree": {"sha": self.tree}, "parents": [{"sha": self.repo.base}, {"sha": HEAD}],
             },
             MAIN_RUNS: {"workflow_runs": [self.main_run(MAIN_RUN, self.repo.base)]},
-            jobs_path(MAIN_RUN): {"jobs": pair(MAIN_RUN, MAIN_JOB, self.repo.base)},
+            jobs_path(MAIN_RUN): {"jobs": [job(MAIN_RUN, MAIN_JOB, self.repo.base)]},
             CACHES: {"actions_caches": [
                 {"ref": "refs/heads/main", "key": "v0-rust-desktop-Darwin-arm64-1-2", "last_accessed_at": ago(0)},
             ]},
@@ -179,22 +174,13 @@ class DesktopProof(unittest.TestCase):
             ("completed", "timed_out"), ("completed", "neutral"), ("in_progress", None), ("queued", None),
         ]:
             with self.subTest(status=status, conclusion=conclusion):
-                self.answers[jobs_path(PR_RUN)] = {"jobs": pair(PR_RUN, PR_JOB, HEAD, conclusion, status)}
+                self.answers[jobs_path(PR_RUN)] = {"jobs": [job(PR_RUN, PR_JOB, HEAD, conclusion, status)]}
                 self.assert_runs("成功した実行がありません")
-
-    def test_a_success_of_desktop_without_one_of_bench_runs(self):
-        desktop, bench = pair(PR_RUN, PR_JOB, HEAD)
-        for conclusion in ("failure", "cancelled", "skipped", None):
-            with self.subTest(conclusion):
-                self.answers[jobs_path(PR_RUN)] = {"jobs": [desktop, {**bench, "conclusion": conclusion}]}
-                self.assert_runs("成功した実行がありません")
-        self.answers[jobs_path(PR_RUN)] = {"jobs": [desktop]}
-        self.assert_runs("確かめられません")
 
     def test_a_later_candidate_with_a_success_is_used(self):
         cancelled = self.pr_run(id=99)
         self.answers[PR_RUNS]["workflow_runs"].insert(0, cancelled)
-        self.answers[jobs_path(99)] = {"jobs": pair(99, 999, HEAD, "cancelled")}
+        self.answers[jobs_path(99)] = {"jobs": [job(99, 999, HEAD, "cancelled")]}
         self.assertEqual(self.decide()["decision"], "verified")
 
     def test_different_head_tree_runs(self):
@@ -221,7 +207,7 @@ class DesktopProof(unittest.TestCase):
 
     def test_ambiguous_data_runs(self):
         good = copy.deepcopy(self.answers)
-        two = [*pair(PR_RUN, PR_JOB, HEAD), job(PR_RUN, PR_JOB + 1, HEAD)]
+        two = [job(PR_RUN, PR_JOB, HEAD), job(PR_RUN, PR_JOB + 1, HEAD)]
         for name, path, answer in [
             ("two desktop jobs", jobs_path(PR_RUN), {"jobs": two}),
             ("no desktop job", jobs_path(PR_RUN), {"jobs": []}),
@@ -262,7 +248,7 @@ class DesktopProof(unittest.TestCase):
     def test_changed_cache_inputs_run(self):
         for name in (
             "Cargo.lock", "Cargo.toml", "crates/a/Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml",
-            "apps/desktop/package-lock.json", CI,
+            CI,
         ):
             with self.subTest(name):
                 self.repo.git("reset", "-q", "--hard", self.repo.base)
@@ -285,9 +271,9 @@ class DesktopProof(unittest.TestCase):
         self.answers[MAIN_RUNS]["workflow_runs"].insert(0, self.main_run(203, middle))
         for conclusion in ("skipped", "cancelled", "failure"):
             with self.subTest(conclusion):
-                self.answers[jobs_path(203)] = {"jobs": pair(203, 2003, middle, conclusion)}
+                self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle, conclusion)]}
                 self.assert_runs("依存かツールの版が変わりました")
-        self.answers[jobs_path(203)] = {"jobs": pair(203, 2003, middle)}
+        self.answers[jobs_path(203)] = {"jobs": [job(203, 2003, middle)]}
         self.assertEqual(self.decide()["decision"], "verified")
 
     def test_the_run_that_is_asking_is_not_its_own_last_main_run(self):
@@ -305,7 +291,7 @@ class DesktopProof(unittest.TestCase):
                 self.assert_runs("desktop が成功したものがありません")
 
     def test_a_main_run_older_than_the_limit_runs(self):
-        self.answers[jobs_path(MAIN_RUN)] = {"jobs": pair(MAIN_RUN, MAIN_JOB, self.repo.base, days=8)}
+        self.answers[jobs_path(MAIN_RUN)] = {"jobs": [job(MAIN_RUN, MAIN_JOB, self.repo.base, days=8)]}
         self.assert_runs("日が過ぎました")
 
     def test_a_missing_or_unused_main_cache_runs(self):
@@ -319,7 +305,7 @@ class DesktopProof(unittest.TestCase):
 class CiOk(unittest.TestCase):
     def ok(self, event="push", ref="refs/heads/main", decision="verified", **results):
         base = {"core": "success", "test": "success", "test-complete": "success", "deny": "success", "frontend": "success",
-                "visual": "success", "desktop-proof": "success", "desktop": "skipped", "bench": "skipped"}
+                "visual": "success", "bench": "success", "desktop-proof": "success", "desktop": "skipped"}
         base.update({key.replace("_", "-"): value for key, value in results.items()})
         needs = {key: {"result": value, "outputs": {}} for key, value in base.items() if value is not None}
         if "desktop-proof" in needs and decision is not None:
@@ -334,14 +320,14 @@ class CiOk(unittest.TestCase):
 
     def pr(self, **results):
         return self.ok(**{"event": "pull_request", "ref": "refs/pull/1/merge", "decision": None,
-                          "desktop_proof": "skipped", "desktop": "success", "bench": "success", **results})
+                          "desktop_proof": "skipped", "desktop": "success", **results})
 
     def test_a_verified_skip_on_main_is_ok_and_the_evidence_is_logged(self):
         self.assertTrue(self.ok())
         self.assertIn("commit abc run 1 job 2", self.log)
 
     def test_a_full_run_on_main_is_ok(self):
-        self.assertTrue(self.ok(decision="run", desktop="success", bench="success"))
+        self.assertTrue(self.ok(decision="run", desktop="success"))
 
     def test_a_skip_for_any_other_reason_fails(self):
         self.assertFalse(self.ok(decision="run"))
@@ -352,9 +338,9 @@ class CiOk(unittest.TestCase):
 
     def test_a_job_that_did_not_succeed_fails_on_main_and_on_pull_requests(self):
         for check in (self.ok, self.pr):
-            for name in ("core", "test", "test_complete", "deny", "frontend", "visual", "desktop", "bench"):
+            for name in ("core", "test", "test_complete", "deny", "frontend", "visual", "bench", "desktop"):
                 for result in ("failure", "cancelled", "skipped"):
-                    if check == self.ok and name in ("desktop", "bench") and result == "skipped":
+                    if (check, name, result) == (self.ok, "desktop", "skipped"):
                         continue
                     with self.subTest(check=check.__name__, name=name, result=result):
                         self.assertFalse(check(**{name: result}))
@@ -362,7 +348,6 @@ class CiOk(unittest.TestCase):
     def test_a_pull_request_needs_desktop_even_if_the_proof_says_verified(self):
         self.assertTrue(self.pr())
         self.assertFalse(self.pr(desktop="skipped", desktop_proof="success", decision="verified"))
-        self.assertFalse(self.pr(bench="skipped", desktop_proof="success", decision="verified"))
         self.assertFalse(self.pr(desktop="skipped", desktop_proof="skipped", decision="verified"))
 
     def test_a_manual_run_needs_desktop(self):
@@ -371,7 +356,6 @@ class CiOk(unittest.TestCase):
 
     def test_a_missing_job_fails(self):
         self.assertFalse(self.ok(desktop=None))
-        self.assertFalse(self.ok(bench=None))
         self.assertFalse(self.ok(desktop_proof=None, decision=None, desktop="success"))
         for check in (self.ok, self.pr):
             self.assertFalse(check(test=None))
@@ -397,7 +381,7 @@ class Workflow(unittest.TestCase):
             "ci.yml にジョブを足したら、ci-ok の needs にも足してください。ないと、そのジョブが落ちてもマージできます。",
         )
 
-    def test_only_desktop_and_bench_can_be_skipped_and_only_on_a_push_to_main(self):
+    def test_only_desktop_can_be_skipped_and_only_on_a_push_to_main(self):
         conditions = {name: " ".join(str(value["if"]).split()) for name, value in self.jobs.items() if "if" in value}
         unless_verified = (
             f"!cancelled() && !({self.MAIN_PUSH} && needs.desktop-proof.result == 'success'"
@@ -408,15 +392,18 @@ class Workflow(unittest.TestCase):
             {
                 "desktop-proof": self.MAIN_PUSH,
                 "desktop": unless_verified,
-                "bench": unless_verified,
                 "ci-ok": "always()",
             },
-            "ジョブを省く条件が変わりました。PR と手動の実行では、desktop と bench を必ず実行します。省いてよいのは、"
+            "ジョブを省く条件が変わりました。PR と手動の実行では、desktop を必ず実行します。省いてよいのは、"
             "main への push で desktop-proof が verified と答えたときだけです。条件を変えるなら scripts/ci-ok.sh も合わせます。",
         )
-        for name in ("desktop", "bench"):
-            self.assertEqual(self.jobs[name]["needs"], "desktop-proof")
-            self.assertEqual(self.jobs[name]["runs-on"], self.jobs["desktop"]["runs-on"])
+        self.assertEqual(self.jobs["desktop"]["needs"], "desktop-proof")
+
+    def test_only_desktop_takes_a_runner_of_macos(self):
+        self.assertEqual(
+            [name for name, value in self.jobs.items() if "macos" in value["runs-on"]], ["desktop"],
+            "macOS の実行機は少なく、PR が並ぶと待ちます。macOS でしかできない検査だけを、desktop に置いてください。",
+        )
 
     def test_every_check_of_the_list_has_a_job(self):
         ran = {name for value in self.jobs.values() for step in value["steps"]
@@ -1045,6 +1032,20 @@ class Unoptimised(unittest.TestCase):
                     self.assertEqual("--cargo-profile" in line, "--profile fast" in line, f"{line}\n{self.WHY}")
                 if name[0] == "fast":
                     self.assertTrue(any("--profile watch" in line for line in runs), "見張るテストも動かしてください。")
+
+
+class Desktop(unittest.TestCase):
+    def test_every_test_of_the_app_is_in_its_binary(self):
+        # scripts/check.sh desktop は `--bin aoto-desktop` で選ぶ。ほかの置き場のテストは、動かないまま緑になる。
+        app = ROOT / "apps/desktop/src-tauri"
+        self.assertEqual(
+            [str(path.relative_to(ROOT)) for path in (app / "tests", app / "src/lib.rs", app / "src/bin", app / "examples") if path.exists()], [],
+            "アプリ本体に、src/main.rs のほかの置き場を足すなら、scripts/check.sh の desktop の cargo test でも選んでください。",
+        )
+        self.assertIn(
+            "cargo test -p aoto-desktop -p aoto-harness --bin aoto-desktop --test migrated_audio",
+            (ROOT / "scripts/check.sh").read_text(encoding="utf-8"),
+        )
 
 
 class DesktopTypes(unittest.TestCase):

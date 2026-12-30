@@ -200,16 +200,12 @@ run() {
         echo "error: アプリ本体の検査は macOS でだけ動きます (CI では desktop ジョブ)。" >&2
         exit 1
       fi
-      # Tauri はビルド時にフロントエンドの成果物 (apps/desktop/dist) を取り込む。
-      need_node_modules
-      (cd apps/desktop && npm run build)
+      # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない (画面のビルドは frontend が確かめる)。
+      mkdir -p apps/desktop/dist
       cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
-      status=0
-      cargo test -p aoto-desktop --locked --no-fail-fast || status=$?
-      # 書き出した音のビットは OS と CPU ごとに記録してある。macOS の記録を確かめるのは、このジョブ
-      # (Linux の記録は、test のジョブが確かめる)。
-      cargo test -p aoto-harness --test migrated_audio --locked || status=$?
-      [ "$status" = 0 ] || exit "$status"
+      # 書き出した音のビット (migrated_audio) は OS と CPU ごとに記録してある。macOS の記録を確かめるのは、このジョブ
+      # (Linux の記録は、test のジョブが確かめる)。1 度に頼む: 分けると、どちらも使うクレートを 2 度ビルドする。
+      cargo test -p aoto-desktop -p aoto-harness --bin aoto-desktop --test migrated_audio --locked --no-fail-fast
       ;;
     desktop-types)
       # 依頼の型に項目を足すと、アプリ本体のテストだけがコンパイルできなくなることがある。clippy と test は、アプリ本体を見ない。
