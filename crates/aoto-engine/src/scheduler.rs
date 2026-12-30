@@ -23,17 +23,20 @@
 //!
 //! # まとまり (同じフレームに、たくさん来るとき)
 //!
-//! 受け取り手が、同時に鳴らせる発音の数 ([`Sink::burst`]) を持つなら、同じフレーム・同じ回の長いノートのイベントは、
-//! その数までを 1 つずつ渡したあと、残りをまとめて渡す。結果は、1 つずつ渡したときと同じ (切り方にもよらない):
+//! 受け取り手が、同時に鳴らせる発音の数 ([`Sink::burst`]) を持つなら、同じフレーム・同じ回のイベントは、長いノートと
+//! 短いノートのそれぞれで、その数までを 1 つずつ渡したあと、残りをまとめて渡す。結果は、1 つずつ渡したときと同じ (切り方にもよらない):
 //!
-//! - **消音**: 残りの範囲 (消音の tick と添字の、最初と最後) を 1 度で渡す ([`Sink::note_offs`])。受け取り手は、
+//! - **消音**: 残りの範囲 ([`Offs`]。消音の tick と添字の最初と最後か、またいでいる tick) を 1 度で渡す ([`Sink::note_offs`])。受け取り手は、
 //!   押さえている発音のうち、範囲に入るものだけを離す (押さえていないノートの消音は、もともと何もしない)。
 //! - **発音**: 残りが `burst` の 2 倍以上あれば、先頭から `burst` の倍数だけ飛ばして ([`Sink::note_ons_skipped`])、
 //!   最後の `burst` 個以上 `2 × burst` 個未満を 1 つずつ渡す。`burst` 個を渡したあとは、置き場がすべて「このフレームで
 //!   発音したばかり」になっていて、そこから先の発音は、いちばん古いものを順に入れ替えるだけ (`burst` 個で 1 周する)。
 //!   飛ばしたぶんは、1 フレームも鳴らずに入れ替わる発音。
 //!
-//! 短いノート (フレームの境をまたぐもの) は、まとめない。
+//! 短いノートの発音を飛ばすのは、あとから渡したものが残る受け取り手 ([`Sink::skips_short`]) だけ。ノートのデバイスのあるトラックは、
+//! 拍の新しいものを残すので、短いノートは 1 つずつ受け取る (仕事は、1 つにつき一定)。
+//!
+//! 短いノート (フレームの境をまたぐもの) の残りの数は、木の節ごとの二分探索で数える ([`crate::plan`] の `stab`)。
 //!
 //! # 仕事の量
 //!
@@ -47,7 +50,10 @@
 //!
 //! 以下 (`tests/scheduler.rs` の性質テスト)。鳴らないノートの数には比例しない。
 //! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
-//! 同じフレームの長いノートのイベントは、回ごとに、消音が `burst` 個、発音が `3 × burst` 個まで。
+//! 同じフレームのイベントは、回ごと、長いノートと短いノートのそれぞれで、消音が `burst` 個、発音が `3 × burst` 個まで。
+//! 短いノートのまとまりは、木を引き直すぶん (`3 × (log2(n) + 3)`) と、節ごとの二分探索 2 回ぶん (`2 × (log2(n) + 2)²`) も足す。
+
+use std::ops::ControlFlow;
 
 use aoto_core::{Beats, ClipOrigin, FrameRange, SampleFrame};
 
@@ -56,12 +62,14 @@ use crate::timeline::Timeline;
 
 /// [`ClipPlan::schedule`] が、発音と消音を渡す相手。
 pub trait Sink {
-    /// 同時に鳴らせる発音の数。同じフレーム・同じ回の長いノートのイベントがこれを超えたら、残りをまとめて受け取る
+    /// 同時に鳴らせる発音の数。同じフレーム・同じ回の、長いノートか短いノートのイベントがこれを超えたら、残りをまとめて受け取る
     /// (モジュール先頭の「まとまり」)。まとめずに 1 つずつ受け取るなら、`usize::MAX`。
     fn burst(&self) -> usize;
-    /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のものが、すべて `frame` で消音する
-    /// (その順に)。tick は、ループの頭から。`base` は、その回のループの頭 (クリップの頭からの tick)。
-    fn note_offs(&mut self, frame: SampleFrame, base: u64, first: (u64, usize), last: (u64, usize));
+    /// 短いノートの発音も飛ばしてよいか。よいのは、同じフレームの発音のうち、**あとから渡した**ものが残る受け取り手だけ:
+    /// 短いノートは、拍の順には渡さない。
+    fn skips_short(&self) -> bool;
+    /// ループの頭が `base` (クリップの頭からの tick) の回の、`offs` のノートが、すべて `frame` で消音する (その順に)。
+    fn note_offs(&mut self, frame: SampleFrame, base: u64, offs: Offs);
     /// `frame` の発音を `count` 個 ([`burst`](Self::burst) の倍数) 飛ばした。このあとに続く発音が、それらを
     /// 鳴る前に入れ替える。
     fn note_ons_skipped(&mut self, frame: SampleFrame, count: usize);
@@ -69,6 +77,18 @@ pub trait Sink {
     fn note_off(&mut self, frame: SampleFrame, note: usize, tick: u64);
     /// 添字 `note` のノートが、`frame` で発音する。`tick` は、発音の拍 (クリップの頭からの tick。何回めのループかを含む)。
     fn note_on(&mut self, frame: SampleFrame, note: usize, tick: u64);
+}
+
+/// まとめて消音するノート。tick は、ループの頭から。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offs {
+    /// 長いノートのうち、(消音の tick, 添字) が `first` 以上 `last` 以下のもの。
+    Long {
+        first: (u64, usize),
+        last: (u64, usize),
+    },
+    /// 短いノートのうち、tick `point` をまたぐもの。
+    Short { point: u64 },
 }
 
 /// tick の順に並んだノートの列を、前から 1 つずつ読む。
@@ -168,7 +188,14 @@ impl Pass<'_> {
                     break;
                 };
                 let key = |span: Span| (span.end, usize::from(span.note));
-                sink.note_offs(frame, base, key(span), key(last));
+                sink.note_offs(
+                    frame,
+                    base,
+                    Offs::Long {
+                        first: key(span),
+                        last: key(last),
+                    },
+                );
                 return count + rest;
             }
             let on = base.saturating_add(span.start);
@@ -338,25 +365,91 @@ impl ClipPlan {
             pass.offs_before(next, frame, visited, sink);
             // このフレームの頭の境をまたいでいる短いノートは、前のフレームで発音していて、ここで消音する。
             if base < at {
-                self.short.stab(&self.table, at - base, visited, |span| {
-                    sink.note_off(frame, usize::from(span.note), base + span.start);
-                });
+                self.short_offs(base, at - base, frame, visited, sink);
             }
             pass.ons_before(next, frame, visited, sink);
             // 次のフレームの頭の境をまたいでいる短いノートは、ここで発音する。
             if base < next && next <= loop_end {
-                self.short.stab(&self.table, next - base, visited, |span| {
-                    // このフレームより前に発音したノートは、折り返した先で鳴っている途中のもの (短いので鳴らさない)。
-                    if base + span.start >= at {
-                        sink.note_on(frame, usize::from(span.note), base + span.start);
-                    }
-                });
+                self.short_ons((base, at), next - base, frame, visited, sink);
             }
             if next > loop_end {
                 return true;
             }
             frames.advance();
         }
+    }
+}
+
+impl ClipPlan {
+    /// `point` (ループの頭からの tick) をまたぐ短いノートの消音を、`frame` のものとして渡す。
+    fn short_offs(
+        &self,
+        base: u64,
+        point: u64,
+        frame: SampleFrame,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) {
+        let mut left = sink.burst();
+        let rest = self.short.stab(&self.table, (point, 0), visited, |span| {
+            if left == 0 {
+                return ControlFlow::Break(());
+            }
+            left -= 1;
+            sink.note_off(frame, usize::from(span.note), base + span.start);
+            ControlFlow::Continue(())
+        });
+        if rest.is_break() {
+            // もう離したものは、押さえている発音の中にない。
+            sink.note_offs(frame, base, Offs::Short { point });
+        }
+    }
+
+    /// `point` (ループの頭からの tick) をまたぐ短いノートのうち、`at` (クリップの頭からの tick) より前に始まっていないものの発音を、
+    /// `frame` のものとして渡す。
+    fn short_ons(
+        &self,
+        (base, at): (u64, u64),
+        point: u64,
+        frame: SampleFrame,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) {
+        // このフレームが、短いノートより長ければ、またぐものはどれも、このフレームで始まる。頭出しの最初のフレームなどでは、
+        // 前から鳴っているものが混ざるので、数えずに 1 つずつ見る。
+        let all_begin = base.saturating_add(point) >= at.saturating_add(self.longest_short);
+        let bundles = all_begin && sink.skips_short();
+        let burst = sink.burst();
+        let mut given = 0;
+        let mut give = |span: Span| {
+            // このフレームより前に発音したノートは、折り返した先で鳴っている途中のもの (短いので鳴らさない)。
+            if base + span.start >= at {
+                sink.note_on(frame, usize::from(span.note), base + span.start);
+            }
+        };
+        let rest = self.short.stab(&self.table, (point, 0), visited, |span| {
+            if bundles && given == burst {
+                return ControlFlow::Break(());
+            }
+            given += 1;
+            give(span);
+            ControlFlow::Continue(())
+        });
+        if rest.is_continue() {
+            return;
+        }
+        // 長いノート ([`Pass::ons_before`]) と同じに、残りの頭から burst の倍数だけ飛ばす。
+        let rest = self.short.count(&self.table, point, visited) - burst;
+        let skipped = (rest / burst).saturating_sub(1).saturating_mul(burst);
+        if skipped > 0 {
+            sink.note_ons_skipped(frame, skipped);
+        }
+        let _ = self
+            .short
+            .stab(&self.table, (point, burst + skipped), visited, |span| {
+                sink.note_on(frame, usize::from(span.note), base + span.start);
+                ControlFlow::Continue(())
+            });
     }
 }
 

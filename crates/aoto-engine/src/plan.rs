@@ -67,6 +67,7 @@ use crate::lfo::{SongClock, TrackMods};
 use crate::names::{name, named, Names, NoteNames};
 use crate::notes::NoteChain;
 use crate::route::{self, Cue, EdgePlan, Port};
+use crate::scheduler::Offs;
 use crate::song::Row;
 use crate::stream::Flow;
 use crate::strip::StripPlan;
@@ -179,141 +180,8 @@ mod table {
 
 pub(crate) use table::Table;
 
-/// 区間の木の節。`center` をまたぐノート (`start < center <= end`) を持つ。
-/// 左の子は `center` より前で終わるもの、右の子は `center` 以降に始まるもの。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Node {
-    center: u64,
-    /// この節のノートが、`by_start` と `by_end` のどこにあるか (どちらも同じ場所)。
-    first: Id,
-    count: Id,
-    /// 子の節の番号。なければ [`NONE`]。
-    left: Id,
-    right: Id,
-}
-
-/// 「ある tick をまたいでいるノート」を引く木 (中心で分ける区間の木)。ノートは添字で持ち、位置は表から引く。
-///
-/// 深さは `log2(端の tick の種類) + 1` 以下: 節は、端の tick を小さい順に並べた列の真ん中で分ける。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StabTree {
-    nodes: Vec<Node>,
-    /// 節ごとに、発音の早い順。
-    by_start: Vec<Id>,
-    /// 節ごとに、消音の遅い順。
-    by_end: Vec<Id>,
-    root: Id,
-}
-
-impl StabTree {
-    fn new(spans: Vec<Span>) -> Self {
-        let mut ticks: Vec<u64> = spans
-            .iter()
-            .flat_map(|span| [span.start, span.end])
-            .collect();
-        ticks.sort_unstable();
-        ticks.dedup();
-        let mut tree = Self {
-            nodes: Vec::new(),
-            by_start: Vec::with_capacity(spans.len()),
-            by_end: Vec::with_capacity(spans.len()),
-            root: NONE,
-        };
-        tree.root = tree.grow(spans, &ticks);
-        tree.nodes.shrink_to_fit();
-        tree
-    }
-
-    /// `spans` (端はどれも `ticks` にある) の木を作り、根の番号を返す (空なら [`NONE`])。
-    fn grow(&mut self, spans: Vec<Span>, ticks: &[u64]) -> Id {
-        let (before, rest) = ticks.split_at(ticks.len() / 2);
-        let (Some(center), false) = (rest.first().copied(), spans.is_empty()) else {
-            return NONE;
-        };
-        let mut here = Vec::new();
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        for span in spans {
-            if span.end < center {
-                left.push(span);
-            } else if span.start >= center {
-                right.push(span);
-            } else {
-                here.push(span);
-            }
-        }
-        // 節の数は端の tick の種類 (ノートの数の 2 倍以下) を超えず、ノートの数は MAX_NOTES_PER_CLIP 以下。どれも 16 bit に入る。
-        let (Ok(index), Ok(first), Ok(count)) = (
-            Id::try_from(self.nodes.len()),
-            Id::try_from(self.by_start.len()),
-            Id::try_from(here.len()),
-        ) else {
-            return NONE;
-        };
-        here.sort_unstable_by_key(|span| (span.start, span.note));
-        self.by_start.extend(here.iter().map(|span| span.note));
-        here.sort_unstable_by_key(|span| (std::cmp::Reverse(span.end), span.note));
-        self.by_end.extend(here.iter().map(|span| span.note));
-        self.nodes.push(Node {
-            center,
-            first,
-            count,
-            left: NONE,
-            right: NONE,
-        });
-        let left = self.grow(left, before);
-        // 端が 1 種類しかなければ、右に行くノートはない (始まりと終わりは違う tick)。同じ列で潜り続けない。
-        let right = self.grow(right, if before.is_empty() { &[] } else { rest });
-        if let Some(node) = self.nodes.get_mut(usize::from(index)) {
-            node.left = left;
-            node.right = right;
-        }
-        index
-    }
-
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.root == NONE
-    }
-
-    /// `start < point <= end` のノートを `found` に渡す (順は決まっていない)。読んだノートの数を `visited` に足す。
-    pub(crate) fn stab(
-        &self,
-        table: &Table,
-        point: u64,
-        visited: &mut u64,
-        mut found: impl FnMut(Span),
-    ) {
-        let mut next = self.root;
-        while let Some(node) = self.nodes.get(usize::from(next)) {
-            let side = point.cmp(&node.center);
-            let range = usize::from(node.first)..usize::from(node.first) + usize::from(node.count);
-            // 中心より前なら発音の早い順に、後なら消音の遅い順に、またがなくなるところまで読む。
-            let ids = match side {
-                std::cmp::Ordering::Greater => &self.by_end,
-                std::cmp::Ordering::Less | std::cmp::Ordering::Equal => &self.by_start,
-            };
-            for id in ids.get(range).unwrap_or_default() {
-                let Some(span) = table.span(*id, visited) else {
-                    break;
-                };
-                let crosses = match side {
-                    std::cmp::Ordering::Equal => true,
-                    std::cmp::Ordering::Less => span.start < point,
-                    std::cmp::Ordering::Greater => span.end >= point,
-                };
-                if !crosses {
-                    break;
-                }
-                found(span);
-            }
-            next = match side {
-                std::cmp::Ordering::Equal => return,
-                std::cmp::Ordering::Less => node.left,
-                std::cmp::Ordering::Greater => node.right,
-            };
-        }
-    }
-}
+mod stab;
+use stab::StabTree;
 
 /// 鳴っている途中のノートを、どちらから数えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -468,7 +336,7 @@ pub struct ClipPlan {
     /// ノートを、ID の順に。
     by_id: Vec<Id>,
     /// 短いノートのうち、いちばん長いものの長さ (なければ 0)。
-    longest_short: u64,
+    pub(crate) longest_short: u64,
     /// 長いノートのうち、いちばん短いものの長さ (なければ `u64::MAX`)。
     shortest_long: u64,
     /// オーディオクリップの音。ノートのクリップは `None` (トラックの音源で鳴る)。
@@ -609,6 +477,32 @@ impl ClipPlan {
             .div_ceil(self.length)
             .saturating_sub(1)
             .saturating_mul(self.length)
+    }
+
+    /// ループの頭が `base` の回に `on` で発音した、添字 `index` のノート `note` が、`offs` に入るなら、1 つずつ渡したときの順。
+    pub(crate) fn turn(
+        &self,
+        (index, note, on): (usize, &PlannedNote, u64),
+        base: u64,
+        offs: &Offs,
+    ) -> Option<(u32, u64, usize)> {
+        if on != base.saturating_add(note.start) {
+            return None;
+        }
+        match *offs {
+            Offs::Long { first, last } => {
+                let key = (note.end, index);
+                let own = self.is_long(note) && first <= key && key <= last;
+                own.then_some((0, note.end, index))
+            }
+            Offs::Short { point } => {
+                let own = note.sounds() && !self.is_long(note);
+                (own && note.start < point && point <= note.end).then(|| {
+                    let (depth, place) = self.short.place((note.start, note.end), point);
+                    (depth, place, index)
+                })
+            }
+        }
     }
 
     /// `note` が、この索引で長いノート (必ずフレームの境をまたぐ) か。
