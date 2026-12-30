@@ -12,7 +12,7 @@
 //! - `positions.ts` — 曲の位置の読み書き (`logic/transport.ts`)。
 //! - `sendLevels.ts` — センドの量の範囲 (`logic/chain.ts`、`logic/routing.ts`)。
 //!
-//! 作り直すには: `AOTO_UPDATE_WINDOW_RULES=1 cargo test -p aoto-harness --test window_rules`
+//! 作り直すには: `scripts/update-window-rules.sh`
 
 #![cfg(test)]
 
@@ -43,7 +43,7 @@ use serde_json::{json, Value};
 const UPDATE_ENV: &str = "AOTO_UPDATE_WINDOW_RULES";
 const GENERATED: &str =
     "// このファイルは crates/aoto-harness/tests/window_rules.rs が作る。手で書き換えない。\n\
-     // 作り直すには: AOTO_UPDATE_WINDOW_RULES=1 cargo test -p aoto-harness --test window_rules\n";
+     // 作り直すには: scripts/update-window-rules.sh\n";
 
 /// 決まり 1 つについて尋ねたこと 1 つ。
 struct Row {
@@ -157,7 +157,7 @@ fn the_window_reads_the_answers_of_the_model() {
     assert!(
         stale.is_empty(),
         "\n画面の決まりの答え合わせの表 (apps/desktop/src/test/rules/) が、いまのモデルの答えと違います: {}\n\n\
-         決まりを変えたなら、{UPDATE_ENV}=1 cargo test -p aoto-harness --test window_rules で作り直し、\n\
+         決まりを変えたなら、scripts/update-window-rules.sh で作り直し、\n\
          落ちた画面のテストに合わせて src/logic/ を直してください。\n",
         stale.join(", ")
     );

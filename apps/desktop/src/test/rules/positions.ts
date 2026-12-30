@@ -1,5 +1,5 @@
 // このファイルは crates/aoto-harness/tests/window_rules.rs が作る。手で書き換えない。
-// 作り直すには: AOTO_UPDATE_WINDOW_RULES=1 cargo test -p aoto-harness --test window_rules
+// 作り直すには: scripts/update-window-rules.sh
 import type { SongPosition, TimeSignature } from "../../types";
 
 /** 欄に打った文字を、CLI が読むと。読めなければ null。 */

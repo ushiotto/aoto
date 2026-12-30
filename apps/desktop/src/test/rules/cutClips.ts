@@ -1,5 +1,5 @@
 // このファイルは crates/aoto-harness/tests/window_rules.rs が作る。手で書き換えない。
-// 作り直すには: AOTO_UPDATE_WINDOW_RULES=1 cargo test -p aoto-harness --test window_rules
+// 作り直すには: scripts/update-window-rules.sh
 import type { AssetSource, AudioClip } from "../../types";
 
 export const AUDIO: AudioClip = {"asset":3,"fade_in_ms":0.0,"fade_out_ms":0.0,"fine":0.0,"gain_db":0.0,"loop_fade_ms":10.0,"loop_span":{"end":48000,"start":0},"looping":false,"region":{"end":48000,"start":0},"start":0,"transpose":0.0};
