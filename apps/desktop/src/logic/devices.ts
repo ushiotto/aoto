@@ -1,5 +1,5 @@
 // デバイスチェーンの欄で使う、デバイスの一覧・部品の並び・Command。DOM に依存しない。
-import { CHAIN_PARTS, CHOICES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
+import { CHAIN_PARTS, CHOICES, KIND_NAMES, LATENCY_FRAMES, PARAMETERS } from "../parameters";
 import type {
   Device,
   DeviceId,
@@ -17,25 +17,7 @@ import { canSit } from "./racks";
 import type { Direction } from "./trackCommands";
 
 export type { ChainHost } from "./host";
-
-/** 種類の名前。種類を足したら、ここにも足す (足すまで型が通らない)。 */
-export const KIND_NAMES: Readonly<Record<DeviceKind, string>> = {
-  instrument: "Source",
-  drive: "Drive",
-  crush: "Crush",
-  filter: "Filter",
-  gain: "Gain",
-  eq: "EQ",
-  saturator: "Saturator",
-  delay: "Delay",
-  reverb: "Reverb",
-  chorus: "Chorus",
-  compressor: "Compressor",
-  limiter: "Limiter",
-  scale: "Scale",
-  chord: "Chord",
-  arpeggiator: "Arpeggiator",
-};
+export { KIND_NAMES } from "../parameters";
 
 /** `kind` のデバイスが持つパラメータ (表の順)。ドラムのパッドだけが持つものは、入らない。 */
 export const paramsOf = (kind: DeviceKind): readonly ParamDescriptor[] =>

@@ -125,20 +125,16 @@ pub(crate) fn pads() -> Vec<(Request, bool)> {
         ok(Command::tune(
             track,
             ParamId::Instrument,
-            last(Instrument::value_variants()),
+            last(&Instrument::ALL),
         )),
         ok(Command::tune(
             track,
             ParamId::Distortion,
-            last(Distortion::value_variants()),
+            last(&Distortion::ALL),
         )),
         ok(Command::tune(track, ParamId::CrushBits, 8)),
         ok(Command::tune(track, ParamId::CrushRateHz, 8000.0)),
-        ok(Command::tune(
-            track,
-            ParamId::Filter,
-            last(Filter::value_variants()),
-        )),
+        ok(Command::tune(track, ParamId::Filter, last(&Filter::ALL))),
         ok(Command::tune(track, ParamId::CutoffHz, 800.0)),
         ok(Command::tune(track, ParamId::Resonance, 0.5)),
     ]

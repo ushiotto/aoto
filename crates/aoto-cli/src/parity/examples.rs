@@ -57,8 +57,8 @@ fn no(command: Command) -> (Request, bool) {
     (dispatch(command), false)
 }
 
-fn last<T: ValueEnum>(values: &[T]) -> T {
-    values.last().cloned().expect("a value")
+fn last<T: Copy>(values: &[T]) -> T {
+    values.last().copied().expect("a value")
 }
 
 fn save_with(name: Option<&str>, overwrite: Option<FileIdentity>) -> Request {

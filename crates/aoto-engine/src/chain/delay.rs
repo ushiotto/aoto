@@ -429,7 +429,7 @@ mod tests {
     /// 選べる音符の長さは、短いものから並び、名前どおりの長さ。
     #[test]
     fn note_lengths_mean_what_their_names_say() {
-        for sync in DelaySync::ALL {
+        for sync in &DelaySync::ALL {
             let Some(beats) = sync.beats() else {
                 assert_eq!(*sync, DelaySync::Free);
                 continue;
