@@ -8,6 +8,8 @@ export default defineConfig({
   server: { port: 1420, strictPort: true },
   test: {
     restoreMocks: true,
+    // 既定の作業者は「コアの数 - 1」。CI ではほかに何も動かないので、コアをすべて使う。手元では、ほかの作業に残す。
+    ...(process.env["CI"] === undefined ? {} : { maxWorkers: "100%" }),
     // 手元では、ほかの仕事と並ぶと何倍も遅くなるので、上限は CI でだけ見る。
     reporters: process.env["CI"] === undefined ? ["default"] : ["default", "github-actions", slowFiles],
     projects: [
