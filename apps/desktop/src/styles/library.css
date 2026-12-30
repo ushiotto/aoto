@@ -281,6 +281,13 @@
   flex: none;
 }
 
+.sound-search {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .found-search {
   flex: none;
   display: flex;
@@ -322,6 +329,32 @@
   flex: none;
   height: 22px;
   padding: 0 8px;
+}
+
+@media (height < 760px) {
+  .sound-search {
+    flex-direction: row;
+  }
+
+  .found-search {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sound-filters {
+    gap: 4px;
+  }
+
+  .sound-filters select {
+    flex: none;
+    width: 68px;
+    height: 24px;
+    padding: 0 4px;
+  }
+
+  .sound-filters button {
+    height: 24px;
+  }
 }
 
 .found-sound {

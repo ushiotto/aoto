@@ -85,6 +85,7 @@ export const PAD_SHOTS: Shot[] = [
       sound: { name: "Amen", presses: [] },
       shows: null,
     },
-    seen: { ".pad-cell": 16, "[data-operation=sound_import]": 4 },
+    // マスと選んだ音が両方出ても、選んだ行は見えている。
+    seen: { ".pad-cell": 16, "[data-operation=sound_import]": 4, ".sound-row[aria-selected=true]": 1 },
   },
 ];
