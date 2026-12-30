@@ -1,16 +1,18 @@
 //! 仕事を始めることと、進んでいる仕事の世話。
 
-use crate::bounces;
 use crate::bounces::Bouncing;
 use crate::jobs::{Commit, Line, Plan, Running, Stopped, Work};
 use crate::midi_files::MidiWant;
 use crate::slices::Slicing;
-use crate::{App, AssetWork, AudioAsk, Begun, Error};
+use crate::{bounces, App, AssetWork, AudioAsk, Begun, Error};
 use aoto_file::Progress;
 use aoto_ipc::{BounceOrder, JobId, JobKind, Request, SliceOrder, SliceReport, View};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+
+use crate::app::request::Reply;
+use aoto_ipc::MidiOrder;
 
 impl App {
     /// 仕事を始められるか: 前提がいまと合っていて、ほかの仕事が進んでいないか。
@@ -209,5 +211,84 @@ impl App {
             return;
         };
         running.stop(why);
+    }
+
+    /// [`Request::JobStatus`]
+    pub(crate) fn job_status(&mut self, request: &Request, job: JobId) -> Result<Reply, Error> {
+        let running = [
+            self.job(),
+            self.scan(),
+            self.read(),
+            self.export(),
+            self.searches.find(job),
+        ];
+        if running.iter().flatten().all(|running| running.id != job) {
+            let (job, work) = self.jobs.result(job).ok_or(Error::NoSuchJob)??;
+            let view = self.passed(request, None, &work);
+            let job = Some(job);
+            return Ok(Reply::from(match job.as_ref().map(|job| job.kind) {
+                Some(JobKind::Scan) => View { scan: job, ..view },
+                Some(JobKind::Outline) => View { read: job, ..view },
+                Some(JobKind::Export) => View {
+                    export: job,
+                    ..view
+                },
+                _ => View { job, ..view },
+            }));
+        }
+        if let Some(search) = self.searches.find(job) {
+            let job = Some(search);
+            return Ok(Reply::from(View {
+                job,
+                ..self.passed(request, None, &AssetWork::default())
+            }));
+        }
+        Ok(Reply::Done)
+    }
+
+    /// [`Request::JobCancel`]
+    pub(crate) fn job_cancel(&mut self, job: Option<JobId>) -> Result<(), Error> {
+        let (jobs, reads, searches) = (&mut self.jobs, &mut self.reads, &mut self.searches);
+        let exports = &mut self.exports;
+        if reads.cancel(jobs, job)? || searches.cancel(jobs, job)? || exports.cancel(jobs, job)? {
+            return Ok(());
+        }
+        let running = self.jobs.running.as_mut();
+        let running = running.filter(|running| job.is_none_or(|job| job == running.id));
+        // 名前がなければ、並んで進んでいるほうは、やめない: 何をやめるのか、頼んだ人が知らないかもしれない。
+        let scan = self.scans.running.as_mut();
+        let scan = scan.filter(|going| job == Some(going.id));
+        let (job, stopping) = match (running, scan) {
+            (Some(running), _) => (running.id, running.stop(Stopped::Asked)),
+            (None, Some(going)) => (going.id, going.stop(Stopped::Asked)),
+            (None, None) => return Err(Error::NoSuchJob),
+        };
+        if stopping {
+            Ok(())
+        } else {
+            Err(Error::TooLateToCancel { job })
+        }
+    }
+
+    /// [`Request::ClipSlice`]
+    pub(crate) fn clip_slice(&mut self, order: &SliceOrder) -> Result<Begun, Error> {
+        let report = self.slice(order)?;
+        Ok(Begun::Done(Box::new(AssetWork {
+            sliced: Some(Box::new(report)),
+            ..AssetWork::default()
+        })))
+    }
+
+    /// [`Request::MidiImport`]
+    pub(crate) fn midi_import(
+        &mut self,
+        request: &Request,
+        order: &MidiOrder,
+    ) -> Result<Begun, Error> {
+        let project = self.document.session().project();
+        let (track, scene) = project.empty_note_slot(order.track, order.scene)?;
+        let commit = Commit::MidiImport(track, scene);
+        let want = MidiWant::Clip(order.from, order.channel);
+        self.read_midi(request, &order.path, commit, want)
     }
 }

@@ -9,6 +9,10 @@ use aoto_ipc::{
     Job, JobId, Playhead, PlayheadChange, Protection, RecordingChange, Request, ResultOf, View,
 };
 
+use crate::AssetWork;
+use crate::Error;
+use aoto_core::{ClipRef, EnvelopeTargetRef, HostRef, TrackRef};
+
 impl App {
     /// 進んでいる仕事と、その進み具合。
     #[must_use]
@@ -195,5 +199,39 @@ impl App {
             midi_written: view.midi_written,
             ..self.view()
         }
+    }
+
+    /// [`Request::ClipDetail`]
+    pub(crate) fn clip_detail(
+        &mut self,
+        request: &Request,
+        track: TrackRef,
+        scene: ClipRef,
+    ) -> Result<View, Error> {
+        let (_, clip) = self.document.session().project().clip(track, scene)?;
+        let detail = Box::new(clip.clone());
+        Ok(View {
+            clip_detail: Some(detail),
+            ..self.passed(request, None, &AssetWork::default())
+        })
+    }
+
+    /// [`Request::LineDetail`]
+    pub(crate) fn line_detail(
+        &mut self,
+        request: &Request,
+        track: HostRef,
+        target: EnvelopeTargetRef,
+    ) -> Result<View, Error> {
+        let project = self.document.session().project();
+        let (track, line) = project.song_line(track, target)?;
+        let detail = Box::new(aoto_ipc::LineDetail {
+            track,
+            line: line.clone(),
+        });
+        Ok(View {
+            line_detail: Some(detail),
+            ..self.passed(request, None, &AssetWork::default())
+        })
     }
 }

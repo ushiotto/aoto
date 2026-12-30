@@ -1,13 +1,18 @@
 //! プリセットと、音のフォルダ。
 
 use crate::jobs::{Commit, Line, Plan, Stopped};
-use crate::presets;
 use crate::presets::{Act, Misfit, Spot};
 use crate::sounds::{Going, Look, Scan, Scanned};
-use crate::{App, AssetWork, Begun, Error};
+use crate::{presets, App, AssetWork, Begun, Error};
 use aoto_file::Progress;
 use aoto_ipc::{JobId, JobKind, PresetDone, PresetReport, Request, SoundReport, View};
 use std::sync::Arc;
+
+use crate::presets::Part;
+use aoto_core::{DeviceRef, HostRef, RackRef};
+use aoto_file::library::PresetName;
+use aoto_ipc::PresetSeen;
+use std::path::Path;
 
 impl App {
     /// 利用者のライブラリを読み書きする仕事を始める。
@@ -162,6 +167,77 @@ impl App {
             }),
             ..PresetReport::default()
         })
+    }
+
+    /// [`Request::PresetSave`]
+    pub(crate) fn preset_save(
+        &mut self,
+        request: &Request,
+        name: &str,
+        track: HostRef,
+        part: (Option<DeviceRef>, Option<RackRef>),
+        overwrite: Option<&PresetSeen>,
+    ) -> Result<Begun, Error> {
+        let part = match part {
+            (None, None) => Part::Chain,
+            (Some(device), None) => Part::Device(device),
+            (None, Some(rack)) => Part::Rack(rack),
+            (Some(_), Some(_)) => return Err(Error::OnePart),
+        };
+        let act = |app: &Self| {
+            let project = app.document.session().project();
+            let (preset, left_out) = presets::snapshot(project, track, part)?;
+            Ok(Act::Save {
+                name: PresetName::new(name)?,
+                overwrite: overwrite.map(|seen| seen.0.as_str().into()),
+                from: (!preset.sounds().is_empty()).then(|| app.assets_of()),
+                preset: Box::new(preset),
+                left_out,
+            })
+        };
+        self.shelve(request, act)
+    }
+
+    /// [`Request::PresetRename`]
+    pub(crate) fn preset_rename(
+        &mut self,
+        request: &Request,
+        from: &str,
+        seen: &PresetSeen,
+        to: &str,
+    ) -> Result<Begun, Error> {
+        let act = |_: &Self| {
+            let (from, to) = (PresetName::new(from)?, PresetName::new(to)?);
+            let seen = seen.0.as_str().into();
+            Ok(Act::Rename { from, seen, to })
+        };
+        self.shelve(request, act)
+    }
+
+    /// [`Request::PresetDelete`]
+    pub(crate) fn preset_delete(
+        &mut self,
+        request: &Request,
+        name: &str,
+        seen: &PresetSeen,
+    ) -> Result<Begun, Error> {
+        let act = |_: &Self| {
+            let name = PresetName::new(name)?;
+            let seen = seen.0.as_str().into();
+            Ok(Act::Delete { name, seen })
+        };
+        self.shelve(request, act)
+    }
+
+    /// [`Request::SoundFolderRemove`]
+    pub(crate) fn sound_folder_remove(
+        &mut self,
+        request: &Request,
+        path: &Path,
+    ) -> Result<Begun, Error> {
+        let home = self.sounds.clone().map_err(Error::NoSounds)?;
+        let path = path.to_owned();
+        self.begin(request, Commit::Sounds, Plan::Sounds { home, path })
     }
 }
 

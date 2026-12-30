@@ -10,6 +10,11 @@ use aoto_core::{
 };
 use aoto_ipc::{AudioRefusal, OutlinePart, SampleOutline, SampleStatus, View};
 
+use crate::{AssetWork, MidiAsk};
+use aoto_core::{AssetRef, MapTargetRef};
+use aoto_ipc::{AudioReport, Expected, Request, SoundSeen};
+use std::path::Path;
+
 impl App {
     /// いまの文書に要る音のうち、まだないものの読み込みを進める。どの依頼のあとにも呼ぶ。
     pub(crate) fn load_samples(&mut self) {
@@ -98,6 +103,91 @@ impl App {
         let folder = self.asset_folder()?.path();
         let path = folder.join(asset_file_name(&source.content));
         Ok(Play::new(&self.files, &path, None).only(start..end))
+    }
+
+    /// 音を鳴らす側に頼む。
+    pub(crate) fn ask(&mut self, ask: AudioAsk<'_>) -> Result<AudioReport, Error> {
+        Ok(self.sound.audio(ask, &self.document)?)
+    }
+
+    /// [`Request::SampleOutline`]
+    pub(crate) fn sample_outline(
+        &mut self,
+        request: &Request,
+        asset: AssetRef,
+        part: Option<OutlinePart>,
+    ) -> Result<View, Error> {
+        let project = self.document.session().project();
+        let asset = project.asset(asset)?;
+        // 読み込んだ音は中身で引く。同じ中身の別のファイルが鳴っていても、使っていないファイルの絵は返さない。
+        let used = project
+            .tracks
+            .iter()
+            .any(|track| track.sounds().any(|id| id == asset.id));
+        let sound = self.document.samples().get(&asset.source).filter(|_| used);
+        let sound = sound.ok_or(Error::NoOutline(asset.id))?;
+        let named = (asset.id, asset.source.content);
+        let outline = pictured(named, sound, part)?;
+        Ok(View {
+            sample_outline: Some(Box::new(outline)),
+            ..self.passed(request, None, &AssetWork::default())
+        })
+    }
+
+    /// [`Request::MidiLearn`]
+    pub(crate) fn midi_learn(
+        &mut self,
+        target: Option<MapTargetRef>,
+        only: Option<u32>,
+    ) -> Result<AudioReport, Error> {
+        let project = self.document.session().project();
+        let target = target
+            .map(|target| project.map_target(target))
+            .transpose()?;
+        self.ask(AudioAsk::Midi(MidiAsk::Learn { target, only }))
+    }
+
+    /// [`Request::MonitorListen`]
+    pub(crate) fn monitor_listen(
+        &mut self,
+        listening: bool,
+        turn: Option<u32>,
+        expected: &Expected,
+    ) -> Result<AudioReport, Error> {
+        self.ask(match (listening, expected.document, turn) {
+            (false, _, _) => AudioAsk::Quiet,
+            (true, Some(_), Some(turn)) => AudioAsk::Listen { turn },
+            (true, _, _) => return Err(AudioRefusal::stale_listen(None).into()),
+        })
+    }
+
+    /// [`Request::SoundPlay`]
+    pub(crate) fn sound_play(
+        &mut self,
+        path: &Path,
+        seen: Option<&SoundSeen>,
+        over: bool,
+    ) -> Result<AudioReport, Error> {
+        if self.is_recording() {
+            return Err(AudioRefusal::recording().into());
+        }
+        let play = Play::new(&self.files, path, seen);
+        Ok(self.sound.play(play, over, &self.document)?)
+    }
+
+    /// [`Request::ClipHear`]
+    pub(crate) fn clip_hear(
+        &mut self,
+        track: TrackRef,
+        scene: SceneRef,
+        span: (u64, u64),
+        over: bool,
+    ) -> Result<AudioReport, Error> {
+        if self.is_recording() {
+            return Err(AudioRefusal::recording().into());
+        }
+        let play = self.part_to_hear(track, scene, span)?;
+        Ok(self.sound.play(play, over, &self.document)?)
     }
 }
 

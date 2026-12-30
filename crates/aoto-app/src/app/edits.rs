@@ -4,6 +4,9 @@ use crate::{App, Error};
 use aoto_core::{Command, CommandClass, Position};
 use aoto_file::recovery::Entry;
 
+use crate::writing::Touching;
+use aoto_ipc::{Expected, Heard};
+
 impl App {
     /// 編集を 1 つ実行して、書き留める。
     pub(crate) fn edit(&mut self, command: Command) -> Result<(), Error> {
@@ -77,5 +80,65 @@ impl App {
         entries.extend(edits.then_some(entry));
         self.journal(&entries);
         Ok(since)
+    }
+
+    /// [`Request::Dispatch`](aoto_ipc::Request::Dispatch)
+    pub(crate) fn dispatch(
+        &mut self,
+        (command, gesture): (&Command, Option<&str>),
+        expected: Expected,
+        pressed: Option<u64>,
+        heard: Option<&Heard>,
+    ) -> Result<(), Error> {
+        let entry = Entry::Dispatch {
+            command: command.clone(),
+            gesture: gesture.map(str::to_owned),
+        };
+        let since = self.change(expected, entry, pressed)?;
+        let touching = Touching::now(gesture, std::slice::from_ref(command));
+        self.turn_knobs(touching, since);
+        self.after_touching(touching, since, heard);
+        Ok(())
+    }
+
+    /// [`Request::Batch`](aoto_ipc::Request::Batch)
+    pub(crate) fn batch(
+        &mut self,
+        (commands, gesture): (&[Command], Option<&str>),
+        expected: Expected,
+        heard: Option<&Heard>,
+    ) -> Result<(), Error> {
+        let entry = Entry::Batch {
+            commands: commands.to_vec(),
+            gesture: gesture.map(str::to_owned),
+        };
+        let since = self.change(expected, entry, None)?;
+        let touching = Touching::now(gesture, commands);
+        self.turn_knobs(touching, since);
+        self.after_touching(touching, since, heard);
+        Ok(())
+    }
+
+    /// [`Request::Touch`](aoto_ipc::Request::Touch)
+    pub(crate) fn touch(
+        &mut self,
+        touching: Touching<'_>,
+        expected: Expected,
+        heard: Option<&Heard>,
+    ) -> Result<(), Error> {
+        let commands = touching.commands;
+        self.check_moves(commands, touching.moves)?;
+        let since = if commands.is_empty() {
+            self.document.session().position()
+        } else {
+            let entry = Entry::Batch {
+                commands: commands.to_vec(),
+                gesture: touching.gesture.map(str::to_owned),
+            };
+            self.change(expected, entry, None)?
+        };
+        self.turn_knobs(touching, since);
+        self.after_touching(touching, since, heard);
+        Ok(())
     }
 }

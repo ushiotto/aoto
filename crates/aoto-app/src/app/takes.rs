@@ -300,6 +300,32 @@ impl App {
         }
         (self.recordings).kept(&taping.take, reason, [track_name, scene_name], why);
     }
+
+    /// [`Request::TakeStatus`]
+    pub(crate) fn take_status(&self, take: &str) -> Result<(), Error> {
+        if !self.recordings.is_live(take) && self.recordings.result(take).is_none() {
+            return Err(Error::UnknownTake {
+                take: take.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// [`Request::TakeList`]
+    pub(crate) fn take_list(&mut self, request: &Request) -> Result<Begun, Error> {
+        let takes = self.takes()?;
+        self.begin(request, Commit::ListTakes, Plan::ListTakes { takes })
+    }
+
+    /// [`Request::TakeRecover`]
+    pub(crate) fn take_recover(&mut self, take: &str, slot: SlotRef) -> Result<Begun, Error> {
+        if self.recordings.is_live(take) {
+            return Err(Error::TakeInUse {
+                take: take.to_owned(),
+            });
+        }
+        self.put(take, slot)
+    }
 }
 
 /// スロットにあるクリップ。

@@ -1,9 +1,8 @@
 //! 準備の終わった仕事を、確定する。
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
-use crate::jobs;
 use crate::jobs::{Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
-use crate::{App, AssetWork, Error};
+use crate::{jobs, App, AssetWork, Error};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
 use aoto_file::assets::Located;
 use aoto_ipc::{AssetReport, View};

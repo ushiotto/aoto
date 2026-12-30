@@ -1,14 +1,15 @@
 //! 保存と、復旧用の記録。
 
 use crate::app::assets::left_behind;
-use crate::jobs;
 use crate::jobs::{Commit, Plan};
-use crate::{App, AssetWork, Begun, Error};
+use crate::{jobs, App, AssetWork, Begun, Error};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::{AssetFolder, FileError, Identity, Target};
 use aoto_ipc::{DocumentId, LeftBehind, Request};
 use std::path::{Path, PathBuf};
+
+use aoto_ipc::FileIdentity;
 
 impl App {
     /// 復旧用の記録に足した編集を、ディスクに届くまで書き出す。文書は何も変わらない (依頼ではない)。
@@ -264,5 +265,51 @@ impl App {
             self.sequence = self.sequence.saturating_add(1);
         }
         error
+    }
+
+    /// [`Request::New`]
+    pub(crate) fn start_afresh(&mut self) {
+        let replaced = self.document.id();
+        self.document.reset();
+        self.writer.drop_passes();
+        self.forget_journal(replaced);
+    }
+
+    /// [`Request::Open`]
+    pub(crate) fn open(&mut self, path: &Path) -> Result<(), Error> {
+        let replaced = self.document.id();
+        self.document.open(path)?;
+        self.writer.drop_passes();
+        self.forget_journal(replaced);
+        Ok(())
+    }
+
+    /// [`Request::Save`]
+    pub(crate) fn save_as(
+        &mut self,
+        request: &Request,
+        path: Option<&Path>,
+        overwrite: Option<&FileIdentity>,
+    ) -> Result<Begun, Error> {
+        let acknowledged = overwrite
+            .map(|identity| Identity::from_parts(identity.bytes, &identity.sha256))
+            .transpose()?;
+        self.save(request, path, acknowledged)
+            .map_err(|error| self.applied_but_not_durable(error))
+    }
+
+    /// [`Request::Quit`]。終えてよいかを決めるだけ。プロセスを終えるのは、通ったのを見たアプリ本体 (窓を持つ側)。
+    pub(crate) fn quit(&mut self, discard: bool) -> Result<(), Error> {
+        if self.dirty() && !discard {
+            return Err(Error::UnsavedChanges);
+        }
+        self.writer.drop_passes();
+        // 通った依頼は、作業の終わり: 保存してあるか、捨てると決めた。記録を残すと、次の起動が、
+        // 捨てたはずの作業を「前の起動が残した作業」として並べる。
+        self.forget_journal(self.document.id());
+        self.quitting = true;
+        // 答えを書き終えて本当に終わるまでのあいだにも、何も鳴り始めない。
+        self.sound.hush();
+        Ok(())
     }
 }
