@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use aoto_harness::bench::{self, CaseReport, Mode, Report};
-use aoto_harness::versus::{self, Rounds, Verdict};
+use aoto_harness::versus::{self, Rounds, Spent, Verdict};
 
 #[derive(Debug, Default)]
 struct Args {
@@ -99,8 +99,8 @@ fn run_case(name: &str, mode: Mode) -> Result<CaseReport, String> {
     Ok(run_program(&own_program()?, name, mode)?.0)
 }
 
-/// プロジェクトを 1 つ、計測のプログラム `exe` で測る。返すのは結果と、使った周期の数 (macOS だけ)。
-fn run_program(exe: &Path, name: &str, mode: Mode) -> Result<(CaseReport, Option<u64>), String> {
+/// プロジェクトを 1 つ、計測のプログラム `exe` で測る。返すのは結果と、使った周期と命令の数 (macOS だけ)。
+fn run_program(exe: &Path, name: &str, mode: Mode) -> Result<(CaseReport, Option<Spent>), String> {
     // 最大メモリを答えてくれるのは macOS の time だけ。ほかの OS では測らない (null)。
     let mut command = if cfg!(target_os = "macos") {
         let mut time = Command::new("/usr/bin/time");
@@ -129,12 +129,19 @@ fn run_program(exe: &Path, name: &str, mode: Mode) -> Result<(CaseReport, Option
     let mut case: CaseReport = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("{name}: 計測の結果を読めません: {e}"))?;
     case.peak_rss_bytes = counted(&stderr, "maximum resident set size");
-    Ok((case, counted(&stderr, "cycles elapsed")))
+    let cycles = counted(&stderr, "cycles elapsed");
+    let instructions = counted(&stderr, "instructions retired");
+    let spent = cycles.zip(instructions);
+    let spent = spent.map(|(cycles, instructions)| Spent {
+        cycles,
+        instructions,
+    });
+    Ok((case, spent))
 }
 
-/// 1 つのプロジェクトを比べる回数。前どうしが離れていたら、[`MOST_ROUNDS`] まで続ける。
+/// 1 つのプロジェクトを比べる回数。前どうしが離れているか、遅く見えたら、外乱かもしれないので [`MOST_ROUNDS`] まで続ける。
 const ROUNDS: usize = 4;
-const MOST_ROUNDS: usize = 12;
+const MOST_ROUNDS: usize = 8;
 
 /// `name` を、前 (`old`)・後 (自分)・前の順と、その逆の順で、交互に動かす。
 fn compare_case(old: &Path, name: &str) -> Result<Rounds, String> {
@@ -142,12 +149,19 @@ fn compare_case(old: &Path, name: &str) -> Result<Rounds, String> {
     let mut rounds = Rounds::new(name.to_owned());
     let mut heard: Option<CaseReport> = None;
     for round in 0..MOST_ROUNDS {
-        if round >= ROUNDS && rounds.verdict() != Verdict::Unsure {
+        if round >= ROUNDS && rounds.verdict() == Verdict::Same {
             break;
         }
-        for program in [old, &new, old] {
-            let (case, cycles) = run_program(program, name, Mode::Ratio)?;
-            let cycles = cycles.ok_or("周期の数を答えるのは macOS の time だけです")?;
+        let Rounds {
+            before,
+            itself,
+            after,
+            ..
+        } = &mut rounds;
+        // 役は、プログラムの場所では見分けない: 同じプログラムどうしも比べられる。
+        for (program, kept) in [(old, before), (&*new, after), (old, itself)] {
+            let (case, spent) = run_program(program, name, Mode::Ratio)?;
+            let spent = spent.ok_or("周期の数を答えるのは macOS の time だけです")?;
             let same = heard.get_or_insert_with(|| case.clone());
             // 仕事が違えば、比べても意味がない。
             let work = |own: &CaseReport| {
@@ -163,13 +177,7 @@ fn compare_case(old: &Path, name: &str) -> Result<Rounds, String> {
                     "{name}: 前と後で、書き出す長さか、音のピークが違います。同じ仕事をするものだけを比べられます"
                 ));
             }
-            if program == new {
-                rounds.after.push(cycles);
-            } else if rounds.before.len() > rounds.itself.len() {
-                rounds.itself.push(cycles);
-            } else {
-                rounds.before.push(cycles);
-            }
+            kept.push(spent);
         }
     }
     Ok(rounds)
