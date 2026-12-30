@@ -24,7 +24,7 @@ use crate::choices::{
     AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
     SatShape, WaveTable,
 };
-use crate::devices::{DeviceKind, PadSettings};
+use crate::devices::{DeviceKind, Held, PadSettings};
 use crate::dynamics::{Detector, MAX_LOOKAHEAD_MS};
 use crate::echo::{DelayMode, DelaySync};
 use crate::note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
@@ -356,6 +356,18 @@ macro_rules! param_values {
             Number(f32),
             $($kind($kind),)*
         }
+
+        $(impl Held for $kind {
+            const BLANK: Self = Self::FIRST;
+
+            fn put(&mut self, value: ParamValue) -> bool {
+                let ParamValue::$kind(own) = value else {
+                    return false;
+                };
+                *self = own;
+                true
+            }
+        })*
 
         $(impl From<$kind> for ParamValue {
             fn from(value: $kind) -> Self {

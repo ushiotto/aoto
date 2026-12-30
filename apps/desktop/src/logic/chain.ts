@@ -18,37 +18,12 @@ export interface Chain {
 export function chainOf(track: Track): Chain {
   const chain: Chain = {};
   for (const device of track.devices) {
-    switch (device.kind) {
-      case "instrument":
-        chain.instrument ??= device;
-        break;
-      case "drive":
-        chain.drive ??= device;
-        break;
-      case "crush":
-        chain.crush ??= device;
-        break;
-      case "filter":
-        chain.filter ??= device;
-        break;
-      case "gain":
-        chain.gain ??= device;
-        break;
-      // ノートのデバイスと、EQ とそのほかのエフェクトは、帯には出さない (デバイスチェーンの欄で動かす)。
-      case "eq":
-      case "saturator":
-      case "delay":
-      case "reverb":
-      case "chorus":
-      case "compressor":
-      case "limiter":
-      case "scale":
-      case "chord":
-      case "arpeggiator":
-        break;
-      default:
-        device satisfies never;
-    }
+    // ほかの種類は、帯には出さない (デバイスチェーンの欄で動かす)。
+    if (device.kind === "instrument") chain.instrument ??= device;
+    else if (device.kind === "drive") chain.drive ??= device;
+    else if (device.kind === "crush") chain.crush ??= device;
+    else if (device.kind === "filter") chain.filter ??= device;
+    else if (device.kind === "gain") chain.gain ??= device;
   }
   return chain;
 }

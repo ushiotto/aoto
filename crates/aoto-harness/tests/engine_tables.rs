@@ -726,6 +726,19 @@ fn chain_parts() -> String {
     )
 }
 
+/// デバイスの種類ごとの、画面での名前 (`DeviceKind::label`)。
+fn device_names() -> String {
+    let rows = DeviceKind::ALL.iter();
+    let rows = rows.map(|kind| format!("  {}: \"{}\",\n", kind.name(), kind.label()));
+    format!(
+        "{}import type {{ DeviceKind }} from \"./DeviceKind\";\n\n\
+         /** デバイスの種類の、画面での名前 (Rust の `DeviceKind::label` の写し)。 */\n\
+         export const KIND_NAMES: {{ readonly [kind in DeviceKind]: string }} = {{\n{}}};\n",
+        header(),
+        rows.collect::<String>()
+    )
+}
+
 /// ラックとチェーンとマクロの数の上限。
 fn rack_limits() -> String {
     format!(
@@ -1183,6 +1196,7 @@ fn export_bindings_engine_tables() {
         ("MACRO_REACHES.ts", macro_reaches::macro_reaches(header())),
         ("SAMPLE_JOIN.ts", sample_join()),
         ("CHAIN_PARTS.ts", chain_parts()),
+        ("DEVICES.ts", device_names()),
         ("RACK_LIMITS.ts", rack_limits()),
         ("BOUNCE_LIMITS.ts", bounce_limits()),
         ("PAD_LIMITS.ts", pad_limits()),

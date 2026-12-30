@@ -521,9 +521,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
    動かし方 (`Smoothing`) を書く (書くまでコンパイルが通らない)。範囲や既定値を書くのは、ここだけ。コマンドの検査、エラーの文、
    CLI のヘルプ (`aoto device-set-param --help`)、`show` の `parameters`、画面の `src/parameters.ts` (生成された
    `src/bindings/PARAMETERS.ts`) は、どれもこの表から作る。
-2. **デバイス** — `crates/aoto-core/src/devices.rs` の `DeviceSettings` の、そのデバイスの variant に項目を足し、
-   `DeviceKind::params`・`default_of`・`get`・`set` に足す (`aoto-core/tests/devices.rs` の
-   `the_parameter_table_agrees_with_itself` が、表とデバイスの食い違いを見つける)。
+2. **デバイス** — `crates/aoto-core/src/devices.rs` の、そのデバイスの設定値 (`settings!`、項目の少ないものは `devices!` の表の中) に
+   1 行足す。パラメータの一覧・既定値・読み・書きは、そこから作られる (`aoto-core/tests/devices.rs` の
+   `the_parameter_table_agrees_with_itself` が、表とデバイスの食い違いを見つける)。選ぶ値なら、選択肢の型を `choices!` で作り、
+   `parameters.rs` の `param_values!` に並べる。
    保存したファイルの形が変わるので、ファイルの版を上げる (古いファイルのデバイスに、既定値を書き込む手順)。
 3. **音** — `crates/aoto-engine/src/chain.rs` の `Unit::tune` で使う。`value(ParamId::…)` が、いまの値を返す
    (`Smoothing::Ramp { ms }` のパラメータは、エンジンがその時間をかけて新しい値へ動かす。その途中の値が返る)。
@@ -535,8 +536,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 
 画面のつまみは、表から自動で並ぶ (`src/logic/devices.ts` の `rowsOf`)。名前が「選ぶパラメータの名前 + 何か」なら、その行に入る。
 
-新しい種類のデバイスは、`DeviceKind` と `DeviceSettings` に variant を足す (`DeviceKind::ALL`、`chain.rs` の `Unit::new` と
-`latency`。どれも、書くまでコンパイルが通らない)。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
+新しい種類のデバイスは、`devices!` の表 (`crates/aoto-core/src/devices.rs`) に 1 行足す: 名前、画面での名前、チェーンの部分、長い履歴を
+持つか、設定値。どれかが欠けていると、コンパイルが通らない。`chain.rs` の `Unit::new` と `latency` も、書くまで通らない。ファイルの版も上げる (前の版の aoto が、知らない種類を「新しい版」として断れるように)。
 
 ## Command ではない操作 (文書・設定) を足す
 
