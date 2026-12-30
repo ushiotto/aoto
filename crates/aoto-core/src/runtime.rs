@@ -763,6 +763,9 @@ impl Runtime {
 
     /// どのトラックも、起動したものを鳴らすことになっていなければ、行の終わりを印にする ([`RowRequest::ends`])。
     /// エンジンが行を移していて、まだその報告を受け取っていないトラックがあれば、エンジンは印に従わない。
+    ///
+    /// 何が鳴っているかは、最後に受け取った報告で決める。待っていた起動がもう鳴り始めていて、その報告が届く前に、待たない起動を重ねると、
+    /// 続けてよかった行も終わる: 終わったはずの行が、あとですべてのトラックを移すよりよい。
     fn end_silent_row(&mut self) {
         let mut tracks = self.requests.chunk_by(|a, b| a.track == b.track);
         let sounds = tracks.any(|own| own.first().is_some_and(|own| self.keeps_row(own.track)));
