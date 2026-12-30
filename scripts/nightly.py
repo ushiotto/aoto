@@ -4,7 +4,8 @@
   scripts/nightly.py plan <出力> [--shards N] [--package P]... 全部のテストを普段の数で 1 度動かし、ランダムなものと、かかる時間を
                                                              見つけて、N 組に分ける (時間がそろうように)
   scripts/nightly.py run <計画> <番号> <出力>                  その組を回す (1 つのテストにかける時間は、plan の --minutes)
-  scripts/nightly.py report <ディレクトリ> [--issue]           計画と結果を全部合わせて言う。--issue: 見つけたものを issue に書く
+  scripts/nightly.py report <ディレクトリ> [--issue]           計画と結果を全部合わせて言う。--issue: 見つけたものを issue に書く。
+                                                             見つけたものがあれば、書いたあとで失敗して終わる
 
 ランダムなテストの一覧は、どこにも書かない: 数を決める aoto_cases::usual が、呼ばれたことを AOTO_CASES_LOG のファイルに残す。
 時計はテストの中に入れない: 数を 1、4、16…倍と増やしながら、毎回別のプロセスで、時間の分だけ回す。時間で切った回は数えない。
@@ -373,8 +374,11 @@ def report(arguments):
         print(write_issue(results, os.environ.get("NIGHTLY_NOTE", "")))
     if not plans or lacking:
         print(f"error: 計画が {len(plans)} 個。{len(lacking)} 個のテストの結果がありません", file=sys.stderr)
-        return 1
-    return 0
+    # 緑なら、何も見つからなかったと読まれる。
+    fallen = [own["test"] for own in results if own["found"]]
+    if fallen:
+        print(f"error: 落ちる例が見つかったテストが {len(fallen)} 個: {'、'.join(fallen)}", file=sys.stderr)
+    return 1 if not plans or lacking or fallen else 0
 
 
 def main(arguments):
