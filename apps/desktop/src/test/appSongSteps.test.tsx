@@ -53,9 +53,9 @@ test("moves of the chosen placement are one step until its edge is pulled or it 
     "arrange_move",
   ]);
   const [first, second, pulled, after, again] = gestures();
-  expect(first).toMatch(/^place:2:/u);
+  expect(first).toMatch(/^0a1:place:2:/u);
   expect(second).toBe(first);
-  expect(pulled).toMatch(/^span:2:/u);
+  expect(pulled).toMatch(/^0a1:span:2:/u);
   expect(new Set([first, pulled, after, again]).size).toBe(4);
 });
 
@@ -69,7 +69,7 @@ test("several chosen ones move as one step until the choice changes", async () =
   await press(NEXT);
   const [first, second, again] = gestures();
   expect(sent().map(({ type }) => type)).toEqual(["placements_move", "placements_move", "placements_move"]);
-  expect(first).toMatch(/^placements:/u);
+  expect(first).toMatch(/^0a1:placements:/u);
   expect(second).toBe(first);
   expect(again).not.toBe(first);
 });

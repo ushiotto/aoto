@@ -84,8 +84,9 @@ export const CASES: Unfinished[] = [
       hold();
       carry(() => button("Bass シーン1 Riff"))();
       await settled();
-      // もう離してあるので、終わりの操作はない。
-      return () => undefined;
+      return () => {
+        // もう離してあるので、終わりの操作はない。
+      };
     },
     trace: ".landing",
     gone: song(bass({ clips: [null, null] })),

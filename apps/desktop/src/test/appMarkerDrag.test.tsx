@@ -143,7 +143,7 @@ test("arrows move by 10 ms, with ⇧ by 1 ms, and quick steps are one gesture of
   expect(commandsSent()).toEqual([moved(24_480), moved(24_960), moved(24_912)]);
   const keys = new Set(sentAll().map(({ gesture }) => gesture));
   expect(keys.size).toBe(1);
-  expect(Array.from(keys)[0]).toMatch(/^marker:51:2:/u);
+  expect(Array.from(keys)[0]).toMatch(/^0a1:marker:51:2:/u);
   expect(reading()).toBe("マーカー 2 / 3 · 音の 519 ms");
 });
 
