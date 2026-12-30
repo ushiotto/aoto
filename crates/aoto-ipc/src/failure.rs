@@ -1,13 +1,13 @@
 //! 依頼が通らなかった理由と、その種類。画面と CLI は、同じ断りを同じ名前で見分ける。
 
-use aoto_core::Revision;
+use aoto_core::{CommandError, Revision};
 use serde::{Deserialize, Serialize};
 
 use crate::version;
 use crate::{AudioRefusalReason, DocumentId, FileIdentity};
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireFailure"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Failure {
@@ -25,7 +25,13 @@ pub enum Failure {
     Busy,
     /// アプリがリクエストを断った (存在しないトラック、読めないファイルなど)。状態は変わっていない。
     #[error("{message}")]
-    Rejected { message: String },
+    Rejected {
+        message: String,
+        /// コマンドが通らなかったのなら、その理由。`message` は、これを英語にしたもの。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        why: Option<Box<CommandError>>,
+    },
     /// 依頼が前提にした文書か revision ([`Expected`]) が、いまと違う。状態は変わっていない。
     #[error("{message}")]
     Stale { message: String },
@@ -236,7 +242,7 @@ impl FailureKind {
 /// 画面への断り: 種類と、人が読む文。アプリ本体の `execute` コマンドが、失敗として画面に返す。
 ///
 /// CLI への応答 ([`Failure`]) と同じ種類を使うので、画面と CLI は、同じ断りを同じ名前で見分ける。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Refusal {
     pub kind: FailureKind,
@@ -246,6 +252,10 @@ pub struct Refusal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub found: Option<FileIdentity>,
+    /// コマンドが通らなかったのなら ([`Failure::Rejected`])、その理由。画面は、これから日本語の文を作る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<Box<CommandError>>,
 }
 
 impl From<&Failure> for Refusal {
@@ -255,6 +265,10 @@ impl From<&Failure> for Refusal {
             message: failure.to_string(),
             found: match failure {
                 Failure::Conflict { found, .. } => found.clone(),
+                _ => None,
+            },
+            why: match failure {
+                Failure::Rejected { why, .. } => why.clone(),
                 _ => None,
             },
         }

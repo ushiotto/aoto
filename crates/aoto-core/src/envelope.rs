@@ -107,7 +107,9 @@ pub struct Envelope {
 }
 
 /// エンベロープが通らなかった理由。どれも、何も変えていない。
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum EnvelopeError {
     /// 時間で動かせない値。
     #[error("{param} cannot be automated: it only takes effect on the next note")]
@@ -127,9 +129,23 @@ pub enum EnvelopeError {
     #[error("a clip, or the song of a track or of the master, can have at most {MAX_ENVELOPES_PER_CLIP} envelopes, found {found}")]
     TooManyEnvelopes { found: usize },
     #[error("a point must be between beat 0 and {last}, found {found}")]
-    OutOfTime { found: f64, last: f64 },
+    OutOfTime {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        last: f64,
+    },
     #[error("the points of an envelope must be in order, one per beat: found beat {found} after beat {after}")]
-    OutOfOrder { found: f64, after: f64 },
+    OutOfOrder {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        after: f64,
+    },
     #[error("there is no envelope for {target}")]
     NoEnvelope { target: Automated },
     /// マスターに、クリップはない。

@@ -814,6 +814,10 @@ CLI のサブコマンドは `Command` から自動で作られる (`clap` の f
 - **断りは種類で分ける。** Tauri のコマンドは、通らなかった理由を `aoto_ipc::Refusal` (`{"kind":"stale","message":"…"}`) で返す。
   種類 (`FailureKind`) は CLI への応答の `kind` と同じ 1 つの enum で、画面は種類ごとの反応を表 (`refusal.ts` の `HANDLING`) から選ぶ。
   文面は読まない。種類を Rust に足すと、表に行が無いので `tsc` が落ちる。
+- **コマンドが通らなかった理由は、データでも渡す。** `Refusal.why` と `Failure::Rejected` の `why` は `CommandError` そのもの
+  (`{"name":"no_such_track","of":3}`。中の理由は `of` の中に入れ子)。英語の文 (`message`) は、これを `Display` で書いたもので、CLI が出す。
+  見つけた数が JSON の数にならないとき (無限大、数でないもの) は、`"inf"`・`"-inf"`・`"NaN"` と書く (`aoto-core/src/found.rs`): `null` だと読み戻せず、
+  断りそのものが届かない。理由に種類を足したら、見本を足す (`aoto-ipc/tests/refusals/samples.rs`。すべての種類が行って戻ることを確かめる)。
 - **「どれか」は ID で持つ。** 画面が送る `Command` は、トラック・シーン・クリップ・ノート・デバイスを ID で指す。
   画面が組み立てる型は `ScreenCommand` (`action.ts`。生成された `Command` から、番号で指す書き方だけを除いた型) で、
   番号で指すと `tsc` が通らない。選択 (`slots.ts` の `Slot`) もドラッグ (`rollDrag.ts` の `Drag`) も ID を持ち、

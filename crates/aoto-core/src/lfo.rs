@@ -110,19 +110,33 @@ pub struct Lfo {
 }
 
 /// LFO が通らなかった理由。どれも、何も変えていない。
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum LfoError {
     #[error(
         "an LFO turns once every {} to {} beats, or {}hz to {}hz, found {rate}",
         LFO_BEATS.start(), LFO_BEATS.end(), LFO_HZ.start(), LFO_HZ.end()
     )]
-    Rate { rate: LfoRate },
+    Rate {
+        #[serde(with = "crate::found::rate")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundRate"))]
+        rate: LfoRate,
+    },
     #[error("the phase of an LFO must be between 0 and 1 of a turn, found {found}")]
-    Phase { found: f32 },
+    Phase {
+        #[serde(with = "crate::found::single")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f32,
+    },
     #[error(
         "the depth of an LFO must be between -1 and 1 of the travel of the knob, found {found}"
     )]
-    Depth { found: f32 },
+    Depth {
+        #[serde(with = "crate::found::single")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f32,
+    },
     /// あいだの値がないか、次のノートからしか効かない値。
     #[error("an LFO cannot move {target}: it has no values in between, or only takes effect on the next note")]
     NotLinear { target: Automated },

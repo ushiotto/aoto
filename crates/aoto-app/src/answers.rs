@@ -112,7 +112,13 @@ pub(crate) fn failure(error: &Error) -> Failure {
     ) {
         Failure::NoSuchTake { message }
     } else {
-        Failure::Rejected { message }
+        Failure::Rejected {
+            message,
+            why: match error {
+                Error::Command(why) => Some(Box::new(why.clone())),
+                _ => None,
+            },
+        }
     }
 }
 

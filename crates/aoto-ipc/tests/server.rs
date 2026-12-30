@@ -107,7 +107,7 @@ impl State {
         }
         thread::yield_now();
         let mut s = self.session.lock().expect("lock");
-        let rejected = |message: String| Response::Error(Failure::Rejected { message });
+        let rejected = |message: String| Response::Error(Failure::Rejected { message, why: None });
         let response = match request {
             Request::Show => Response::ok(self.answer(&s)),
             Request::Dispatch {
@@ -457,6 +457,7 @@ fn tempo(bpm: f64) -> Request {
 fn rejected(message: &str) -> Response {
     Response::Error(Failure::Rejected {
         message: message.to_owned(),
+        why: None,
     })
 }
 
@@ -553,7 +554,8 @@ fn a_request_can_expect_a_revision_and_need_not_send_one() {
         call(path, &dispatch(Some(0))),
         Ok(Response::Ok(view)) if view.view.revision.get() == 1
     ));
-    let Ok(Response::Error(Failure::Rejected { message })) = call(path, &dispatch(Some(0))) else {
+    let Ok(Response::Error(Failure::Rejected { message, .. })) = call(path, &dispatch(Some(0)))
+    else {
         panic!("a stale request was accepted");
     };
     assert!(
@@ -656,6 +658,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             r#"{"kind":"rejected","message":"m"}"#,
             Failure::Rejected {
                 message: "m".to_owned(),
+                why: None,
             },
         ),
         (
@@ -2404,6 +2407,7 @@ fn call_does_not_ask_another_server_and_does_not_read_a_refusal_as_the_first_att
     for told in [
         Failure::Rejected {
             message: "m".to_owned(),
+            why: None,
         },
         Failure::Stale {
             message: "m".to_owned(),
@@ -2778,6 +2782,7 @@ fn start_telling(
         let tell = tell.clone();
         aoto_ipc::Reply::new(Response::Error(Failure::Rejected {
             message: message.clone(),
+            why: None,
         }))
         .then(move |complete| tell.send(complete).expect("tell"))
     })
@@ -2803,7 +2808,7 @@ fn the_answer_is_reported_written_only_after_its_last_byte_was_handed_over() {
     );
     let reply = client.reply().expect("the whole answer");
     assert!(
-        matches!(&reply, Response::Error(Failure::Rejected { message }) if *message == long),
+        matches!(&reply, Response::Error(Failure::Rejected { message, .. }) if *message == long),
         "応答は、最後まで届く"
     );
     assert_eq!(written.recv_timeout(DEADLINE), Ok(true));

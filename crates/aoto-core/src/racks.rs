@@ -120,7 +120,9 @@ fn reach(param: ParamId) -> String {
 }
 
 /// ラックの表が、決まりに合わない理由。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum RackError {
     #[error("device {device} is in rack {rack}, and a device in a rack cannot have a key: put the compressor outside the rack to give it one")]
     Keyed { rack: RackId, device: DeviceId },

@@ -1,0 +1,487 @@
+//! 断りの見本: [`CommandError`] と、その中の理由の、すべての種類を 1 つずつ。
+//!
+//! 種類が足りなければ、`refusals.rs` の `there_is_a_sample_of_every_reason` が落ちる。数には、JSON の数にならないものも混ぜてある。
+
+use aoto_core::{
+    ChainError, ClipParam, ClipParamError, CommandError, DeviceKind, EnvelopeError, Host, LfoError,
+    LfoRate, Location, MixError, MixParam, NoRackChain, PadError, ParamError, ParamId, ParamValue,
+    RackError, RoutingError, Supply, TrackRole, WarpError,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+fn json<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).expect("a sample")
+}
+
+/// 番号か ID。
+fn number<T: DeserializeOwned>(value: u64) -> T {
+    json(json!(value))
+}
+
+/// すべての見本。
+pub fn all() -> Vec<CommandError> {
+    let mut all = own();
+    all.extend(pad_errors().into_iter().map(CommandError::Pad));
+    all.extend(param_errors().into_iter().map(CommandError::InvalidParam));
+    all.push(CommandError::InvalidMix(MixError {
+        param: MixParam::Pan,
+        allowed: "-1 to 1".to_owned(),
+        found: 2.5,
+    }));
+    all.extend(routing_errors().into_iter().map(CommandError::Routing));
+    all.push(CommandError::InvalidClipParam(ClipParamError {
+        param: ClipParam::Fine,
+        allowed: "-100 to 100".to_owned(),
+        found: f32::INFINITY,
+    }));
+    all.extend(warp_errors().into_iter().map(CommandError::Warp));
+    all.extend(envelope_errors().into_iter().map(CommandError::Envelope));
+    all.extend(lfo_errors().into_iter().map(CommandError::Lfo));
+    all.extend(chain_errors().into_iter().map(CommandError::Chain));
+    all.extend(rack_errors().into_iter().map(CommandError::Rack));
+    let inside = all.iter().map(|own| CommandError::InBatch {
+        position: 2,
+        source: Box::new(own.clone()),
+    });
+    let inside: Vec<_> = inside.collect();
+    all.extend(inside);
+    all
+}
+
+fn own() -> Vec<CommandError> {
+    vec![
+        CommandError::NoSuchTrack(number(1)),
+        CommandError::NoSuchScene(number(2)),
+        CommandError::NoSuchClip {
+            track: number(1),
+            clip: number(2),
+        },
+        CommandError::NoSuchPlacement {
+            track: number(1),
+            placement: json(json!({"clip": 7})),
+        },
+        CommandError::InTheSong {
+            track: number(1),
+            clip: number(2),
+        },
+        CommandError::NoPlacementsNamed,
+        CommandError::EmptySong,
+        CommandError::PlacementNamedTwice(json(json!({"clip": 7}))),
+        CommandError::NotInTheSong(json(json!({"clip": 7}))),
+        CommandError::TooManyParts { found: 3 },
+        CommandError::NoSuchNote(json(json!({"id": 9}))),
+        CommandError::NoNotesNamed,
+        CommandError::NothingToEdit {
+            track: number(1),
+            scene: number(2),
+        },
+        CommandError::NoteNamedTwice(json(json!({"id": 9}))),
+        CommandError::EmptySlot {
+            track: number(1),
+            scene: number(2),
+        },
+        CommandError::NoSuchDevice {
+            track: json(json!("master")),
+            device: number(3),
+        },
+        CommandError::NoSuchPad {
+            track: number(1),
+            pad: number(4),
+        },
+        CommandError::NoSuchAsset(number(5)),
+        CommandError::NoSuchMapping(number(6)),
+        CommandError::AssetInUse {
+            asset: number(11),
+            by: Location::Device {
+                track: Host::Master,
+                device: 2,
+            },
+        },
+        CommandError::NoClips {
+            track: number(1),
+            role: TrackRole::Return,
+        },
+        CommandError::NoInstrument { track: number(1) },
+        CommandError::NeedsInstrumentTrack { track: number(1) },
+        CommandError::NeedsAudioTrack { track: number(1) },
+        CommandError::NothingToMonitor { track: number(1) },
+        CommandError::SlotTaken {
+            track: number(1),
+            scene: number(2),
+        },
+        CommandError::NoSuchTrackPlace {
+            position: 3,
+            last: 3,
+        },
+        CommandError::NoSuchScenePlace {
+            position: 3,
+            last: 3,
+        },
+        CommandError::NoEmptySlotBelow {
+            track: number(1),
+            scene: number(2),
+        },
+        CommandError::NotANoteClip {
+            track: number(1),
+            scene: number(2),
+        },
+        CommandError::NotAnAudioClip {
+            track: number(1),
+            scene: number(2),
+        },
+        CommandError::NoSuchLfo {
+            track: number(1),
+            lfo: number(1),
+        },
+        CommandError::NoSuchRack {
+            track: json(json!("master")),
+            rack: number(1),
+        },
+        CommandError::NoSuchRackChain {
+            track: json(json!("master")),
+            rack: number(1),
+            chain: number(2),
+        },
+        CommandError::NoSuchMacro {
+            track: json(json!("master")),
+            r#macro: json(json!({"rack": 1, "macro": 2})),
+        },
+        CommandError::InvalidValue("what is wrong".to_owned()),
+        CommandError::StaleRevision {
+            expected: number(8),
+            actual: number(8),
+        },
+        CommandError::Exhausted(Supply::Ids),
+        CommandError::NotAnEdit,
+        CommandError::EmptyBatch,
+        CommandError::GestureNeedsEdit,
+        CommandError::BrokenHistory("what is wrong".to_owned()),
+        CommandError::TooManyLaunches {
+            track: number(11),
+            limit: 3,
+        },
+        CommandError::NothingToUndo,
+        CommandError::NothingToRedo,
+    ]
+}
+
+fn chain_errors() -> Vec<ChainError> {
+    vec![
+        ChainError::InstrumentIsFixed,
+        ChainError::Full,
+        ChainError::TooManyHistories,
+        ChainError::NoSuchPosition {
+            position: 3,
+            first: 3,
+            last: 3,
+        },
+        ChainError::NoSuchNotePosition {
+            position: 3,
+            first: 3,
+            last: 3,
+        },
+        ChainError::NoPlaceForNotes,
+        ChainError::NoInstrument,
+        ChainError::OutOfOrder,
+        ChainError::NoPlaceForInstrument,
+    ]
+}
+
+fn envelope_errors() -> Vec<EnvelopeError> {
+    vec![
+        EnvelopeError::NotAutomatable {
+            param: ParamId::DriveDb,
+        },
+        EnvelopeError::OnlyHolds {
+            param: ParamId::DriveDb,
+        },
+        EnvelopeError::LineToOff {
+            param: ParamId::DriveDb,
+        },
+        EnvelopeError::NoPoints,
+        EnvelopeError::TooManyPoints { found: 3 },
+        EnvelopeError::TooManyEnvelopes { found: 3 },
+        EnvelopeError::OutOfTime {
+            found: f64::INFINITY,
+            last: f64::INFINITY,
+        },
+        EnvelopeError::OutOfOrder {
+            found: f64::INFINITY,
+            after: f64::INFINITY,
+        },
+        EnvelopeError::NoEnvelope {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        EnvelopeError::OnMaster,
+        EnvelopeError::NotOnMaster {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        EnvelopeError::NoSuchPoint { point: 3, count: 3 },
+        EnvelopeError::NoSuchTarget {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        EnvelopeError::Twice {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        EnvelopeError::Unsorted {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+    ]
+}
+
+fn lfo_errors() -> Vec<LfoError> {
+    vec![
+        LfoError::Rate {
+            rate: LfoRate::Hz(f64::NAN),
+        },
+        LfoError::Phase { found: 0.1 },
+        LfoError::Depth { found: 0.1 },
+        LfoError::NotLinear {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        LfoError::TooMany { found: 3 },
+        LfoError::TooManyTargets { found: 3 },
+        LfoError::NoTarget {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        LfoError::NoSuchTarget {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        LfoError::Unsorted {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+    ]
+}
+
+fn pad_errors() -> Vec<PadError> {
+    vec![
+        PadError::TooMany,
+        PadError::Note { pad: number(11) },
+        PadError::Strength { pad: number(11) },
+        PadError::LongName { pad: number(11) },
+        PadError::Value {
+            pad: number(11),
+            param: ParamId::DriveDb,
+        },
+        PadError::Taken {
+            pad: number(11),
+            note: 36,
+            low: 36,
+            high: 36,
+        },
+        PadError::Disordered { pad: number(11) },
+        PadError::NoChain { pad: number(11) },
+        PadError::OtherRack {
+            problem: NoRackChain::NoRack,
+        },
+        PadError::NoInstrument,
+    ]
+}
+
+fn param_errors() -> Vec<ParamError> {
+    vec![
+        ParamError::OutOfRange {
+            param: ParamId::DriveDb,
+            allowed: "what is wrong".to_owned(),
+            found: 0.1,
+        },
+        ParamError::NotANumber {
+            param: ParamId::DriveDb,
+            allowed: "what is wrong".to_owned(),
+        },
+        ParamError::NotAnInteger {
+            param: ParamId::DriveDb,
+            allowed: "what is wrong".to_owned(),
+            found: 0.1,
+        },
+        ParamError::NotAChoice {
+            param: ParamId::DriveDb,
+            allowed: "what is wrong".to_owned(),
+            found: ParamValue::Number(f32::NAN),
+        },
+        ParamError::NoSuchParam {
+            device: DeviceKind::Compressor,
+            param: ParamId::DriveDb,
+        },
+        ParamError::NotOfAPad {
+            param: ParamId::DriveDb,
+        },
+    ]
+}
+
+fn rack_errors() -> Vec<RackError> {
+    vec![
+        RackError::Keyed {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::NotAnEffect {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::NoSuchDevice {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::Twice {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::Apart {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::Empty { rack: number(11) },
+        RackError::Gain { chain: number(11) },
+        RackError::TooManyRacks,
+        RackError::TooManyChains { rack: number(11) },
+        RackError::LongName { chain: number(11) },
+        RackError::RackInRack {
+            inside: number(11),
+            position: 3,
+            before: 3,
+            after: 3,
+        },
+        RackError::Inside {
+            rack: number(11),
+            position: 3,
+            before: 3,
+            after: 3,
+        },
+        RackError::Leaves {
+            rack: number(11),
+            device: number(11),
+            first: 3,
+            last: 3,
+        },
+        RackError::Disordered { rack: number(11) },
+        RackError::Backwards,
+        RackError::Grouped {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::NotGrouped { device: number(11) },
+        RackError::KeyedAlready { device: number(11) },
+        RackError::Parallel {
+            rack: number(11),
+            chains: 3,
+        },
+        RackError::NotAtUnity { rack: number(11) },
+        RackError::Silenced { rack: number(11) },
+        RackError::OnlyChain {
+            rack: number(11),
+            chain: number(11),
+        },
+        RackError::LastDevices {
+            rack: number(11),
+            chain: number(11),
+        },
+        RackError::Beyond {
+            chain: number(11),
+            position: 3,
+            first: 3,
+            last: 3,
+        },
+        RackError::LastOut {
+            rack: number(11),
+            device: number(11),
+        },
+        RackError::TooManyMacros { rack: number(11) },
+        RackError::TooManyMacroTargets { id: number(11) },
+        RackError::LongMacroName { id: number(11) },
+        RackError::MacroValue { id: number(11) },
+        RackError::MacroOutside {
+            rack: number(11),
+            id: number(11),
+            device: number(11),
+        },
+        RackError::MacroParam {
+            id: number(11),
+            device: number(11),
+            param: ParamId::DriveDb,
+        },
+        RackError::MacroNotLinear {
+            id: number(11),
+            param: ParamId::DriveDb,
+        },
+        RackError::MacroRange {
+            id: number(11),
+            param: ParamId::DriveDb,
+        },
+        RackError::MacroNotMapped {
+            id: number(11),
+            device: number(11),
+            param: ParamId::DriveDb,
+        },
+        RackError::MacroUnsorted { id: number(11) },
+        RackError::MacroContested {
+            device: number(11),
+            param: ParamId::DriveDb,
+        },
+    ]
+}
+
+fn routing_errors() -> Vec<RoutingError> {
+    let mut all = vec![
+        RoutingError::NotAGroup(number(11)),
+        RoutingError::NotAReturn(number(11)),
+        RoutingError::ReturnIntoGroup,
+        RoutingError::Loop(number(11)),
+        RoutingError::TooDeep,
+        RoutingError::TooManyReturns,
+        RoutingError::Unordered(number(11)),
+        RoutingError::NoSuchSend {
+            from: number(11),
+            to: number(11),
+        },
+        RoutingError::NoKey(DeviceKind::Compressor),
+        RoutingError::NoSuchKey(number(11)),
+        RoutingError::TooManyKeys,
+    ];
+    all.push(RoutingError::Level(MixError {
+        param: MixParam::Pan,
+        allowed: "-1 to 1".to_owned(),
+        found: 2.5,
+    }));
+    all.extend(rack_errors().into_iter().map(RoutingError::Rack));
+    all
+}
+
+fn warp_errors() -> Vec<WarpError> {
+    vec![
+        WarpError::NoTempo,
+        WarpError::TooFewMarkers,
+        WarpError::TooManyMarkers { found: 3 },
+        WarpError::NoSuchMarker {
+            marker: 3,
+            count: 3,
+        },
+        WarpError::OutOfSound {
+            found: 48_000,
+            frames: 48_000,
+        },
+        WarpError::OutOfTime {
+            found: f64::INFINITY,
+        },
+        WarpError::OutOfOrder {
+            frame: 48_000,
+            beat: f64::INFINITY,
+            after_frame: 48_000,
+            after_beat: f64::INFINITY,
+        },
+        WarpError::TempoOutOfRange {
+            from: 48_000,
+            to: 48_000,
+            found: f64::INFINITY,
+        },
+        WarpError::SlopeOutOfRange {
+            from: 48_000,
+            to: 48_000,
+            found: f64::INFINITY,
+        },
+        WarpError::NoBars {
+            found: f64::INFINITY,
+        },
+    ]
+}
