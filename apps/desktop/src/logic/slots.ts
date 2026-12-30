@@ -140,6 +140,12 @@ export function openEmpty(project: Project, selected: Slot | null): { track: Tra
   return at?.track.role === "audio" && at.slot.clip === null ? at : null;
 }
 
+/** ノートを置ける、空のスロット。そうでなければ null。 */
+export function openBlank(project: Project, selected: Slot | null): { track: Track; slot: SlotView } | null {
+  const at = selected && slotAt(project, selected);
+  return at && takesNotes(at.track) && at.slot.clip === null ? at : null;
+}
+
 /** 下の欄に、案内でないもの (クリップの中身か、置く音の一覧) が出るか。 */
 export const opensBelow = (project: Project, selected: Chosen | null): boolean =>
   openClip(project, selected) !== null || openEmpty(project, chosenSlot(selected)) !== null;

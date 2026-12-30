@@ -1,7 +1,13 @@
 // MIDI ファイルのトラックを選んで、空のスロットに置くこと。並べ方と、落とすものの言葉。DOM に依存しない。
+import { fileName } from "./cli";
+import type { ExportNews } from "./exportReport";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
-import type { MidiExtra, MidiFit, MidiListing, MidiPlaced, MidiTrack } from "../types";
+import { slotIds, type Slot } from "./slots";
+import type { MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack, MidiWritten } from "../types";
+
+/** 読み書きのあとの知らせ。 */
+export type MidiNews = ExportNews;
 
 /** 名前が MIDI ファイルのものか (`.mid`・`.midi`)。 */
 export const isMidiPath = (path: string): boolean => /\.midi?$/iu.test(path);
@@ -58,12 +64,13 @@ export const firstPlaceable = ({ tracks }: MidiListing): number | null =>
   tracks.find(({ fit }) => fit.notes > 0)?.number ?? null;
 
 /** 選んだトラックを置けないわけ。置けるなら null。 */
-export function midiUnready({ tracks }: MidiListing, chosen: number | null): string | null {
+export function midiUnready({ tracks }: MidiListing, chosen: number | null, channel: number | null): string | null {
   if (tracks.length === 0) return "このファイルには、ノートがありません";
   const track = tracks.find(({ number }) => number === chosen);
   if (track === undefined) return "トラックを選んでください";
   if (track.fit.notes === 0) return "このトラックには、置けるノートがありません";
-  return track.fit.notes > MOST_NOTES
+  // 数は、すべてのチャンネルのもの。1 つにしぼったときの数は、アプリが確かめる。
+  return channel === null && track.fit.notes > MOST_NOTES
     ? `ノートが多すぎます (${String(track.fit.notes)} 個。1 つのクリップは 4,096 個まで)`
     : null;
 }
@@ -71,6 +78,34 @@ export function midiUnready({ tracks }: MidiListing, chosen: number | null): str
 /** クリップ 1 つのノートの上限。超えたものは、アプリも断る。 */
 const MOST_NOTES = 4_096;
 
-/** 置いたあとの 1 行。 */
-export const midiPlacedText = ({ fit, extras }: MidiPlaced): string =>
-  [`${String(fit.notes)} ノートを置きました`, ...fitNotes(fit), ...extraNotes(extras)].join("。");
+/** 置いたあとの知らせ。 */
+export const placedNews = ({ fit, extras }: MidiPlaced): MidiNews => ({
+  text: `${String(fit.notes)} ノートを置きました`,
+  notes: extraNotes(extras),
+  warnings: fitNotes(fit),
+});
+
+/** 書き出したあとの知らせ。 */
+export const writtenNews = (out: string, { tracks, notes, nested, sounds, envelopes }: MidiWritten): MidiNews => ({
+  text: `${plain(fileName(out))} を書き出しました · ${String(tracks)} トラック · ${String(notes)} ノート`,
+  notes: [
+    ...(sounds === 0 ? [] : [`オーディオのクリップ ${String(sounds)} 個は書いていない`]),
+    ...(envelopes === 0 ? [] : [`エンベロープと時間の線 ${String(envelopes)} 本は書いていない`]),
+  ],
+  warnings: nested === 0 ? [] : [`同じ高さの長いノートと重なる ${String(nested)} 個は、読む側で長さが入れ替わる`],
+});
+
+/** 置く依頼の中身。画面は、いつも ID で指す。 */
+export const midiOrder = (
+  path: string,
+  { from, channel }: { from: number; channel: number | null },
+  at: Slot,
+): MidiOrder => ({
+  path,
+  from,
+  ...(channel !== null && { channel }),
+  ...slotIds(at),
+});
+
+/** 書き出すときに、はじめに見せる名前。`name` は、クリップか曲の名前。 */
+export const midiName = (name: string): string => `${name.replaceAll(/[/:]/gu, "-").trim() || "untitled"}.mid`;

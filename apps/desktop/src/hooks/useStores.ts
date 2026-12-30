@@ -74,6 +74,6 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     song: session.song,
     running: session.exporting,
   });
-  const makers = useMakers({ read, sendFile, send, notice, session });
+  const makers = useMakers({ read, sendFile, send, failed, notice, session });
   return { assets, takes, presets, sounds, imports, exports, ...makers };
 }

@@ -3851,6 +3851,50 @@ body.mapping [data-map],
   gap: 4px 16px;
 }
 
+/* MIDI ファイルの中のトラック。1 行に 1 つで、押すと選ぶ。 */
+.midi-tracks {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.midi-tracks li {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.midi-tracks button {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  text-align: left;
+}
+
+.midi-tracks button .fit {
+  flex: 1;
+}
+
+.midi-tracks button[aria-pressed="true"] {
+  background: var(--clip);
+  border-color: var(--accent);
+}
+
+.midi-lost {
+  padding-left: 8px;
+  font-size: 11px;
+  color: var(--error);
+}
+
 /* 前の段で押したボタンと同じ場所に出さないボタン。左の端に離す。 */
 .dialog-buttons button.apart {
   margin-right: auto;

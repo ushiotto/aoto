@@ -6,7 +6,6 @@ import type { Command, Request } from "./types";
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
 /** MIDI ファイルの読み書き。 */
-const MIDI_FILES = "MIDI ファイルを選んで置く・書き出す画面は、GitHub の issue 404";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
@@ -26,9 +25,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
-  midi_export: MIDI_FILES,
-  midi_import: MIDI_FILES,
-  midi_read: MIDI_FILES,
   midi_send:
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   sound_folders:

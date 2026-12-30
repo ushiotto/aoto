@@ -44,18 +44,29 @@ const slices: SliceActions = {
   end: null,
   putAway: nothing,
 };
+const midi: ComponentProps<typeof PianoRoll>["midi"] = {
+  source: null,
+  choice: { from: null, channel: null },
+  choose: nothing,
+  ask: nothing,
+  open: nothing,
+  close: nothing,
+  start: nothing,
+  problem: null,
+};
 const grasp: Grasp = { drag: null, turn: nothing };
 
 /** 選んだスロットの欄だけを描く。音声ファイルと録音の操作と、つまみのドラッグは、何もしない (画面全体のテストで見る)。 */
 export const StillRoll = (
   props: Omit<
     ComponentProps<typeof PianoRoll>,
-    "memory" | "assets" | "takes" | "slices" | "grasp" | "busy" | "unopened"
+    "memory" | "assets" | "takes" | "slices" | "midi" | "grasp" | "busy" | "unopened"
   >,
 ) => (
   <PianoRoll
     {...props}
     memory={useRollMemory()}
+    midi={midi}
     busy={false}
     unopened={null}
     assets={assets}

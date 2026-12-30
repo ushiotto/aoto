@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { firstPlaceable, isMidiPath, midiPlacedText, midiRow, midiTiming, midiUnready } from "./midiFile";
+import {
+  firstPlaceable,
+  isMidiPath,
+  midiName,
+  midiOrder,
+  midiRow,
+  midiTiming,
+  midiUnready,
+  placedNews,
+  writtenNews,
+} from "./midiFile";
 import type { MidiListing, MidiTrack } from "../types";
 
 const FIT = { notes: 12, late: 0, empty: 0, cut: 0 };
@@ -64,15 +74,44 @@ describe("MIDI ファイルのトラック", () => {
     const full = track({ number: 3, fit: { ...FIT, notes: 4_096 } });
     const many = track({ number: 4, fit: { ...FIT, notes: 4_097 } });
     const all = listing([none, track(), full, many]);
-    expect([2, 3].map((own) => midiUnready(all, own))).toEqual([null, null]);
-    expect(midiUnready(all, 1)).toContain("置けるノートがありません");
-    expect(midiUnready(all, 4)).toContain("4097 個");
-    expect(midiUnready(all, null)).toBe("トラックを選んでください");
-    expect(midiUnready(listing([]), null)).toBe("このファイルには、ノートがありません");
+    expect([2, 3].map((own) => midiUnready(all, own, null))).toEqual([null, null]);
+    expect(midiUnready(all, 1, null)).toContain("置けるノートがありません");
+    expect(midiUnready(all, 4, null)).toContain("4097 個");
+    // 1 つのチャンネルの数は、ここでは分からない。
+    expect(midiUnready(all, 4, 10)).toBeNull();
+    expect(midiUnready(all, null, null)).toBe("トラックを選んでください");
+    expect(midiUnready(listing([]), null, null)).toBe("このファイルには、ノートがありません");
   });
 
   it("置いたあとも、入らなかったものを言う", () => {
-    const placed = { track: 1, scene: 1, fit: { ...FIT, cut: 1 }, extras: [] };
-    expect(midiPlacedText(placed)).toBe("12 ノートを置きました。1 個は、クリップの終わりで切れる");
+    const placed = { track: 1, scene: 1, fit: { ...FIT, cut: 1 }, extras: ["program" as const] };
+    expect(placedNews(placed)).toEqual({
+      text: "12 ノートを置きました",
+      notes: ["音色は入らない"],
+      warnings: ["1 個は、クリップの終わりで切れる"],
+    });
+  });
+
+  it("書いたあとも、書かなかったものを言う", () => {
+    const written = { tracks: 2, notes: 30, nested: 0, sounds: 0, envelopes: 0 };
+    const text = "a.mid を書き出しました · 2 トラック · 30 ノート";
+    expect(writtenNews("/tmp/a.mid", written)).toEqual({ text, notes: [], warnings: [] });
+    const lost = writtenNews("/tmp/a.mid", { ...written, nested: 3, sounds: 4, envelopes: 5 });
+    expect(lost.notes).toEqual([
+      "オーディオのクリップ 4 個は書いていない",
+      "エンベロープと時間の線 5 本は書いていない",
+    ]);
+    expect(lost.warnings).toEqual(["同じ高さの長いノートと重なる 3 個は、読む側で長さが入れ替わる"]);
+  });
+
+  it("置く依頼は ID で指し、チャンネルは選んだときだけ書く", () => {
+    const order = { path: "/tmp/a.mid", from: 2, track: { id: 10 }, scene: { id: 1 } };
+    const at = { track: 10, scene: 1 };
+    expect(midiOrder("/tmp/a.mid", { from: 2, channel: null }, at)).toEqual(order);
+    expect(midiOrder("/tmp/a.mid", { from: 2, channel: 10 }, at)).toEqual({ ...order, channel: 10 });
+  });
+
+  it("はじめの名前に、フォルダの区切りを入れない", () => {
+    expect(["Riff", "a/b:c", " "].map((name) => midiName(name))).toEqual(["Riff.mid", "a-b-c.mid", "untitled.mid"]);
   });
 });

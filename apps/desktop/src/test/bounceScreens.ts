@@ -1,6 +1,7 @@
-// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、トラックのバウンスのもの。
+// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、トラックのバウンスと、MIDI ファイルのもの。
 import type { BounceReport } from "../types";
 import { answering } from "./appHarness";
+import { MIDI_FILE_SCREENS } from "./midiFileScreens";
 import { button, dialog, press } from "./screenSteps";
 
 /** 新しいトラックは、いまある最初のトラックのつもり: 「見る」が出る。 */
@@ -23,6 +24,7 @@ const open = async () => {
 };
 
 export const BOUNCE_SCREENS: Record<string, () => Promise<unknown>> = {
+  ...MIDI_FILE_SCREENS,
   "the bounce of a clip": open,
   "a bounce that is done": async () => {
     await open();

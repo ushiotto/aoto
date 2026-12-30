@@ -170,6 +170,12 @@
 | もとのトラックを、消す・ミュートして残す | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスでできたクリップか配置を選んで見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
+| 空のスロットに置く MIDI ファイルを選んで、読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-read <FILE>` |
+| 置くトラックを、ファイルの中から選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
+| 選んだトラックのノートを、空のスロットに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-import <FILE> <TRACK> <SCENE> --from <N>` |
+| 開いているクリップのノートを、MIDI ファイルに書く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-export <OUT> <TRACK> <SCENE>` |
+| 曲に並べたノートを、MIDI ファイルに書く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-export <OUT> --song` |
+| MIDI ファイルの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE>` |
 | 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
 | 起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ。パンチを入れていれば、その範囲だけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-start` |

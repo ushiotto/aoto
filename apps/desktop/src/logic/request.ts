@@ -113,6 +113,11 @@ export type SliceAskRequest = Extract<Request, { op: "clip_slice" }> & {
 /** クリップの音の一部を、そのまま聞く依頼。何も変えない。文書を必ず書く。 */
 export type PartHearRequest = Extract<Request, { op: "clip_hear" }> & { expected_document: DocumentId };
 
+/** MIDI ファイルを読むだけの依頼。文書には触らない。 */
+export type MidiReadRequest = Extract<Request, { op: "midi_read" }>;
+/** ノートを MIDI ファイルに書く依頼。文書は変えない。どの文書のものかは、送る直前に画面が確かめる。 */
+export type MidiExportRequest = Extract<Request, { op: "midi_export" }>;
+
 /** 確かめ直さずに、ほかの依頼と同じ列で送ってよい依頼。 */
 export type AsideRequest =
   | OutsideRequest
@@ -123,7 +128,9 @@ export type AsideRequest =
   | UndoPerformanceRequest
   | PadPlayRequest
   | SliceAskRequest
-  | PartHearRequest;
+  | PartHearRequest
+  | MidiReadRequest
+  | MidiExportRequest;
 
 /**
  * Command ではない、文書の中身かファイルを扱う依頼。どの文書の、何についてのものかを確かめてから送る
@@ -138,8 +145,6 @@ export type DocumentRequest = Exclude<
   | {
       op:
         | "midi_learn"
-        | "midi_read"
-        | "midi_export"
         | "record_stop"
         | `song_record_${string}`
         | "monitor_listen"
