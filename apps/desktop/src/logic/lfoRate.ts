@@ -46,7 +46,6 @@ export function rateText(rate: LfoRate, signature: TimeSignature): string {
 }
 
 export type RateUnit = "beats" | "hz";
-export const unitOf = (rate: LfoRate): RateUnit => ("hz" in rate ? "hz" : "beats");
 
 /** いまの速さを、もう一方の単位で打ち始めるときの数。テンポ `tempo` で、同じ長さになる。 */
 export function rateIn(unit: RateUnit, rate: LfoRate, tempo: number): string {
