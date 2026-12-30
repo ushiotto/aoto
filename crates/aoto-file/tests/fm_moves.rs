@@ -2,19 +2,11 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, Session};
 use aoto_file::format::decode;
 use serde_json::Value;
-
-fn dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
-}
-
-fn fixture(name: &str) -> String {
-    std::fs::read_to_string(dir().join(name)).expect(name)
-}
 
 fn named(text: &str, version: u64) -> String {
     let mut file: Value = serde_json::from_str(text).expect("json");
@@ -32,9 +24,7 @@ fn opens(text: &str) -> Result<Session, String> {
 #[test]
 fn files_of_version_40_only_change_their_number() {
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir()).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
+    for name in files() {
         let Some(rest) = name.strip_prefix("v40-") else {
             continue;
         };

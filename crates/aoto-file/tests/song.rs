@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{
     Automation, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, PointShape, Session,
@@ -13,11 +13,6 @@ use aoto_core::{
 use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn sample() -> Session {
     let session = decode(&fixture("v27-song.aoto")).expect("open");

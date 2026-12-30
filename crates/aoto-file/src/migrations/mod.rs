@@ -17,7 +17,8 @@
 //!    入力だけで結果が決まるようにする (時計・乱数・環境を見ない)。形が合わないところは触らずに残す
 //!    (あとの型つきの読み取りが、場所つきで断る)。
 //! 2. [`STEPS`] の末尾に足す。[`crate::format::CURRENT_VERSION`] は `STEPS` の長さなので、自動で上がる。
-//! 3. 新しい版で保存したファイルを `tests/fixtures/vM-<名前>.aoto` として足す (`tests/fixtures/README.md`)。
+//! 3. その版で新しくなったものを使うファイルを、新しい版で保存し、`tests/fixtures/vM-<名前>.aoto` として 1 個だけ足す
+//!    (`tests/fixtures/README.md`)。前からある名前のものは、テストのたびにいまの aoto で作って比べるので、足さない。
 //!
 //! 出したことのある手順は書き換えない。直したいときは、次の版の手順として足す。
 
@@ -149,7 +150,12 @@ pub const STEPS: &[Step] = &[
 ///
 /// 途中の手順が、ペイロードを運べないとき。その手順の版 ([`Step::from`]) と、理由を返す。
 pub(crate) fn upgrade(version: u64, payload: &mut Value) -> Result<(), (u64, Refusal)> {
-    for step in STEPS.iter().filter(|step| step.from >= version) {
+    upgrade_by(STEPS, version, payload)
+}
+
+/// [`upgrade`] を、手順 `steps` でする。いつもは [`STEPS`]。テストだけが、1 つ壊したものを渡す。
+fn upgrade_by(steps: &[Step], version: u64, payload: &mut Value) -> Result<(), (u64, Refusal)> {
+    for step in steps.iter().filter(|step| step.from >= version) {
         if let Some(check) = step.check {
             check(payload).map_err(|refusal| (step.from, refusal))?;
         }
@@ -198,5 +204,155 @@ mod tests {
             "src/migrations/ のファイルと STEPS が合いません。\
              手順 1 つにつき vN_to_vM.rs を 1 つ置き、その STEP を STEPS に並べてください"
         );
+    }
+}
+
+/// 手順を 1 つずつわざと壊して、置いてある見本が、どれも見つけることを確かめる。見本を減らしても、足し忘れても、見張りが薄くなれば落ちる。
+#[cfg(test)]
+mod broken {
+    use aoto_cases::stored::{stored, Stored};
+    use serde_json::Value;
+
+    use super::{upgrade_by, Refusal, Step, STEPS};
+
+    /// 壊し方。
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Break {
+        /// 書き換えない。
+        NoRun,
+        /// 書き換えたあとで、ノートを 1 つ、半音ずらす。
+        Damage,
+        /// その版のものかを見ない。
+        NoCheck,
+        /// その版のものでも断る。
+        RefuseAll,
+    }
+
+    fn damage(value: &mut Value) -> bool {
+        match value {
+            Value::Object(own) => {
+                if let Some(pitch) = own.get("pitch").and_then(Value::as_u64) {
+                    own.insert("pitch".to_owned(), (pitch ^ 1).into());
+                    return true;
+                }
+                own.values_mut().any(damage)
+            }
+            Value::Array(own) => own.iter_mut().any(damage),
+            _ => false,
+        }
+    }
+
+    impl Break {
+        const ALL: [Self; 4] = [Self::NoRun, Self::Damage, Self::NoCheck, Self::RefuseAll];
+
+        /// 手順 `step` を壊したもの。
+        fn of(self, step: Step) -> Step {
+            match self {
+                Self::NoRun => Step {
+                    run: |_| {},
+                    ..step
+                },
+                // 書き換えそのものは、この前に、元の手順がする (`steps`)。
+                Self::Damage => Step {
+                    check: None,
+                    run: |payload| {
+                        damage(payload);
+                    },
+                    ..step
+                },
+                Self::NoCheck => Step {
+                    check: None,
+                    ..step
+                },
+                Self::RefuseAll => Step {
+                    check: Some(|_| Err(Refusal::Shape("broken".to_owned()))),
+                    ..step
+                },
+            }
+        }
+
+        /// 版 `at` の手順だけを壊した、すべての手順。
+        fn steps(self, at: u64) -> Vec<Step> {
+            let mut steps = Vec::new();
+            for step in STEPS.iter().copied() {
+                if step.from != at {
+                    steps.push(step);
+                    continue;
+                }
+                if self == Self::Damage {
+                    steps.push(step);
+                }
+                steps.push(self.of(step));
+            }
+            steps
+        }
+    }
+
+    /// 上げた結果。断ったなら、断ったことだけ。
+    fn outcome(steps: &[Step], own: &Stored) -> Option<Value> {
+        let mut file: Value = serde_json::from_str(&own.text).expect("json");
+        let mut payload = match own.version {
+            0 => file,
+            _ => file["payload"].take(),
+        };
+        upgrade_by(steps, own.version, &mut payload).ok()?;
+        Some(payload)
+    }
+
+    /// 版 `at` の手順を通るもの: その版までの見本と、次の版の見本に版 `at` と書いたもの (新しいものを持っていれば、断られる)。
+    fn cases(all: &[Stored], at: u64) -> Vec<Stored> {
+        let next = all.iter().filter(|own| own.version == at + 1 && at > 0);
+        let mut cases: Vec<_> = next.map(|own| own.labelled(at)).collect();
+        if at == 3 {
+            // 写しにだけある、版 3 が知らない項目。写しは変更に作り直されるので、手順の検査が見なければ、黙って消える。
+            let before = all.iter().filter(|own| own.version == at);
+            cases.extend(before.cloned().map(|mut own| {
+                let mut file: Value = serde_json::from_str(&own.text).expect("json");
+                file["payload"]["undo"][0]["unheard_of"] = true.into();
+                own.text = file.to_string();
+                own
+            }));
+        }
+        // 近い版から。ほとんどの壊れ方は、すぐに見つかる。
+        cases.extend(all.iter().rev().filter(|own| own.version <= at).cloned());
+        cases
+    }
+
+    /// その手順が、見本のどれかを書き換えるか。
+    fn rewrites(step: &Step, cases: &[Stored]) -> bool {
+        let before: Vec<_> = STEPS
+            .iter()
+            .copied()
+            .filter(|own| own.from < step.from)
+            .collect();
+        cases.iter().any(|own| {
+            outcome(&before, own).is_some_and(|payload| {
+                let mut after = payload.clone();
+                (step.run)(&mut after);
+                after != payload
+            })
+        })
+    }
+
+    #[test]
+    fn the_stored_files_notice_every_broken_step() {
+        let all = stored();
+        let mut unseen = Vec::new();
+        for step in STEPS {
+            let cases = cases(&all, step.from);
+            for how in Break::ALL {
+                let idle = match how {
+                    Break::NoRun => !rewrites(step, &cases),
+                    Break::NoCheck => step.check.is_none(),
+                    Break::Damage | Break::RefuseAll => false,
+                };
+                let steps = how.steps(step.from);
+                let seen = |own: &Stored| outcome(&steps, own) != outcome(STEPS, own);
+                if !idle && !cases.iter().any(seen) {
+                    unseen.push((step.from, how));
+                }
+            }
+        }
+        assert_eq!(unseen, [], "この手順を壊しても、どの見本も気づきません");
     }
 }

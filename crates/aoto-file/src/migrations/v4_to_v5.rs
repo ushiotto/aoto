@@ -338,3 +338,48 @@ fn undo_len(session: &Value) -> usize {
     let undo = session.pointer("/history/undo").and_then(Value::as_array);
     undo.map_or(0, Vec::len)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 履歴の中でトラックが前に入り、後ろから抜けても、音作りの変更は、そのときその位置にいたトラックを指す。
+    #[test]
+    fn a_setting_belongs_to_the_track_that_stood_there_at_that_step() {
+        let track = |id: u64| {
+            let mut track = json!({"id": id, "name": "x"});
+            for (param, _) in PARAMS {
+                track[*param] = json!(0.0);
+            }
+            track
+        };
+        let moved = |kind: &str, at: u64, id: u64| json!({"changes": [{"type": kind, "track": at, "value": track(id)}]});
+        let louder = |at: u64| {
+            let (before, mut after) = (track(0), track(0));
+            after["gain_db"] = json!(1.0);
+            let change =
+                json!({"type": "track_settings", "track": at, "before": before, "after": after});
+            json!({"changes": [change]})
+        };
+        // はじめは B (11) だけ。その前に A (10) が入り、後ろで C (12) が入って抜ける。やり直すと、A が抜ける。
+        let undo = [
+            louder(1),
+            moved("track_added", 1, 10),
+            louder(2),
+            moved("track_added", 3, 12),
+            louder(3),
+            moved("track_removed", 3, 12),
+        ];
+        let redo = [louder(1), moved("track_removed", 1, 10)];
+        let mut session = json!({
+            "next_id": 100,
+            "project": {"tracks": [track(10), track(11)]},
+            "history": {"undo": undo, "redo": redo},
+        });
+        migrate(&mut session);
+        let changes = entries(&session).flatten();
+        let settings = changes.filter(|change| change["type"] == "param");
+        let of: Vec<_> = settings.map(|change| change["track_id"].as_u64()).collect();
+        assert_eq!(of, [11, 11, 12, 11].map(Some));
+    }
+}

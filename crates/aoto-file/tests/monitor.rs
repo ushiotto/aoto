@@ -2,17 +2,12 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, Monitor, Session};
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn monitors(session: &Session) -> Vec<Monitor> {
     let tracks = session.project().tracks.iter();
