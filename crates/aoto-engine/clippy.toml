@@ -7,8 +7,8 @@ allow-indexing-slicing-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
 
-# 1 つの関数の長さの上限。ほかのクレートは 150 行。ここには、まだ長いものがあり、分け終えたときに 150 に下げる (#392)。
-too-many-lines-threshold = 400
+# 1 つの関数の長さの上限。ほかのクレートと同じ (ルートの clippy.toml)。
+too-many-lines-threshold = 150
 
 # aoto-engine は音声スレッドで動く。I/O・スレッド・ロック・時計・環境変数に触れない
 # (メモリ確保は tests/realtime.rs が検査する)。

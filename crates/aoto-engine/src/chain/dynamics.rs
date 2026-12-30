@@ -1500,7 +1500,7 @@ mod tests {
             let mut arrived = 0;
             let loudest = 4.0;
             let mut count = 0u32;
-            let smoothing = |param: ParamId| super::super::ramp_frames(param.descriptor().smoothing, SampleRate::clamped(rate));
+            let smoothing = |param: ParamId| super::super::smoothed::ramp_frames(param.descriptor().smoothing, SampleRate::clamped(rate));
             for (turn, frames) in std::iter::once((Turn::Input(0.0), 500)).chain(turns) {
                 let before = present;
                 match turn {

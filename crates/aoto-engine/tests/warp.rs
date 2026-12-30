@@ -1593,14 +1593,27 @@ struct Due {
     steps: Vec<usize>,
 }
 
+/// 立ち上げの重みを割り戻したもの ([`Scene::lift`])。
+struct Risen {
+    flat: Vec<f64>,
+    /// 割り戻せた打音と、その音量と微調整。
+    hits: Vec<(usize, (f64, f32))>,
+    /// 時刻を見ない打音。
+    unseen: Vec<usize>,
+    faint: usize,
+    covered: usize,
+}
+
+/// 始まりと終わりのフレーム。
+type Part = (usize, usize);
+
 /// 区間とループの外に置く、大きな音。1 フレームでも読めば、聞こえる。
 const OUTSIDE: f64 = 40.0;
 const HIT: f64 = 1.0;
 
 impl Scene {
-    /// 鳴らした音と、打音が鳴るはずのフレームと、テンポが変わって先へ延びた打音の、もとのフレームと、移った直後で、
-    /// まだ混ぜている途中の打音のフレーム。
-    fn play(&self) -> (Vec<f64>, Due, usize) {
+    /// 打音のあるクリップを、鳴らすところまで。返すのは、打音のフレームと、区間と、ループも。
+    fn stage(&self) -> (Studio, Vec<usize>, Part, Option<Part>) {
         let total = self.gaps.iter().sum::<usize>() + 5_000;
         let place =
             |part: f64, (start, end): (usize, usize)| start + whole((end - start) as f64 * part);
@@ -1654,6 +1667,13 @@ impl Scene {
             studio.run(&around(start as u64, end as u64));
         }
         studio.run(&[launch(1)]);
+        (studio, hits, span, looped)
+    }
+
+    /// 鳴らした音と、打音が鳴るはずのフレームと、テンポが変わって先へ延びた打音の、もとのフレームと、移った直後で、
+    /// まだ混ぜている途中の打音のフレーム。
+    fn play(&self) -> (Vec<f64>, Due, usize) {
+        let (mut studio, hits, span, looped) = self.stage();
         let mut engine = Engine::new(SR);
         let (mut out, mut expected, mut nearly) = (Vec::new(), Vec::new(), Vec::new());
         let (mut mixed, mut seeks, mut steps) = (Vec::new(), Vec::new(), Vec::new());
@@ -1819,41 +1839,17 @@ impl Scene {
         self.judge(&out, &lists, slack)
     }
 
-    fn judge(
-        &self,
-        out: &[f64],
-        Due {
+    /// 頭出しの直後の打音の、立ち上げの重みを割り戻す。
+    fn lift(&self, out: &[f64], lists: &Due, (lobe, slack): (usize, usize)) -> Risen {
+        let Due {
             expected,
             nearly,
             mixed,
             gone,
             seeks,
-            changes,
             steps,
-        }: &Due,
-        slack: usize,
-    ) -> Result<Tally, TestCaseError> {
-        // 高く読めば、打音は、読む速さで割った大きさ (折り返しを消すカーネル) になる。
-        let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
-        let level = HIT / speed.exp2().max(1.0);
-        let most = out.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
-        prop_assert!(most <= HIT * 1.05, "外の音: {}", most);
-        // 山: まわり (カーネルの長さ) でいちばん大きいところ。
-        let near = whole((10.0 / speed.exp2()).max(10.0));
-        // 低く読んで速く縮めると、打音の間がそれより狭いことがある。となりの山を、同じ打音と数えない。
-        let mut due: Vec<usize> = expected.iter().chain(mixed).copied().collect();
-        due.sort_unstable();
-        let nearest = |at: usize| {
-            let others = due.iter().map(|other| other.abs_diff(at));
-            others.filter(|far| *far > 0).min().unwrap_or(usize::MAX)
-        };
-        let least = self.resolved(slack);
-        let clear = expected.iter().map(|at| nearest(*at));
-        let clear = clear.filter(|gap| *gap >= least);
-        let wide = clear.fold(near, |wide, gap| wide.min(gap - 1 - slack));
-        // 頭出しの直後は、立ち上げの重みが掛かっている。低い打音は幅が広いので、いちばん大きいところが、鳴った時刻から後ろへずれる。
-        // 重みは決まっているので、割り戻してから、同じ 1 フレームの幅で見る。
-        let lobe = whole((1.0 / speed.exp2()).max(1.0).ceil());
+            ..
+        } = lists;
         let far = self.skirt();
         let mut flat = out.to_vec();
         let (mut risen_hits, mut unseen) = (Vec::new(), Vec::new());
@@ -1889,30 +1885,33 @@ impl Scene {
                 risen_hits.push((*at, *gain));
             }
         }
-        for (at, gain) in &risen_hits {
-            let around = at.saturating_sub(lobe)..=at + lobe;
-            let top = around.max_by(|a, b| flat[*a].abs().total_cmp(&flat[*b].abs()));
-            let top = top.unwrap_or(0);
-            prop_assert!(top.abs_diff(*at) <= slack, "立ち上げの中: {} ({})", top, at);
-            let size = flat[top].abs() / self.own_shape(gain.1)[0] / gain.0;
-            prop_assert!(
-                (0.97..1.03).contains(&size),
-                "立ち上げの中: {} ({})",
-                size,
-                at
-            );
+        Risen {
+            flat,
+            hits: risen_hits,
+            unseen,
+            faint,
+            covered,
         }
-        let mut heard = Vec::new();
-        for n in 0..out.len() {
-            let around = &flat[n.saturating_sub(wide)..(n + wide + 1).min(out.len())];
-            let top = around.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
-            let apart = heard.last().is_none_or(|last| n - last > wide);
-            if apart && flat[n].abs() >= level * 0.45 && flat[n].abs() >= top {
-                heard.push(n);
-            }
-        }
+    }
+
+    /// フレームごとの、許す大きさの上限と、手前で待った打音の数。
+    fn allowed(
+        &self,
+        lists: &Due,
+        frames: usize,
+        (near, lobe, slack): (usize, usize, usize),
+    ) -> (Vec<f64>, usize) {
+        let Due {
+            expected,
+            nearly,
+            mixed,
+            ..
+        } = lists;
+        let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
+        let level = HIT / speed.exp2().max(1.0);
+        let far = self.skirt();
         // 打音から離れたところは、まったくの無音 (補間の裾と、拍を待つ 1 ms のほかは): 小さな漏れも、見逃さない。
-        let mut quiet = vec![1e-4; out.len()];
+        let mut quiet = vec![1e-4; frames];
         let mut loud = |at: usize, reach: usize, most: f64| {
             let end = quiet.len();
             for quiet in &mut quiet[at.saturating_sub(reach).min(end)..(at + reach + 1).min(end)] {
@@ -1957,6 +1956,70 @@ impl Scene {
                 quiet[(*before).min(end)..(due + 1).min(end)].fill(HIT * 1.05);
             }
         }
+        (quiet, held)
+    }
+
+    fn judge(&self, out: &[f64], lists: &Due, slack: usize) -> Result<Tally, TestCaseError> {
+        let Due {
+            expected,
+            nearly,
+            mixed,
+            changes,
+            steps,
+            ..
+        } = lists;
+        // 高く読めば、打音は、読む速さで割った大きさ (折り返しを消すカーネル) になる。
+        let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
+        let level = HIT / speed.exp2().max(1.0);
+        let most = out.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+        prop_assert!(most <= HIT * 1.05, "外の音: {}", most);
+        // 山: まわり (カーネルの長さ) でいちばん大きいところ。
+        let near = whole((10.0 / speed.exp2()).max(10.0));
+        // 低く読んで速く縮めると、打音の間がそれより狭いことがある。となりの山を、同じ打音と数えない。
+        let mut due: Vec<usize> = expected.iter().chain(mixed).copied().collect();
+        due.sort_unstable();
+        let nearest = |at: usize| {
+            let others = due.iter().map(|other| other.abs_diff(at));
+            others.filter(|far| *far > 0).min().unwrap_or(usize::MAX)
+        };
+        let least = self.resolved(slack);
+        let clear = expected.iter().map(|at| nearest(*at));
+        let clear = clear.filter(|gap| *gap >= least);
+        let wide = clear.fold(near, |wide, gap| wide.min(gap - 1 - slack));
+        // 頭出しの直後は、立ち上げの重みが掛かっている。低い打音は幅が広いので、いちばん大きいところが、鳴った時刻から後ろへずれる。
+        // 重みは決まっているので、割り戻してから、同じ 1 フレームの幅で見る。
+        let lobe = whole((1.0 / speed.exp2()).max(1.0).ceil());
+        let far = self.skirt();
+        let Risen {
+            flat,
+            hits: risen_hits,
+            unseen,
+            faint,
+            mut covered,
+        } = self.lift(out, lists, (lobe, slack));
+        for (at, gain) in &risen_hits {
+            let around = at.saturating_sub(lobe)..=at + lobe;
+            let top = around.max_by(|a, b| flat[*a].abs().total_cmp(&flat[*b].abs()));
+            let top = top.unwrap_or(0);
+            prop_assert!(top.abs_diff(*at) <= slack, "立ち上げの中: {} ({})", top, at);
+            let size = flat[top].abs() / self.own_shape(gain.1)[0] / gain.0;
+            prop_assert!(
+                (0.97..1.03).contains(&size),
+                "立ち上げの中: {} ({})",
+                size,
+                at
+            );
+        }
+        let mut heard = Vec::new();
+        for n in 0..out.len() {
+            let around = &flat[n.saturating_sub(wide)..(n + wide + 1).min(out.len())];
+            let top = around.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
+            let apart = heard.last().is_none_or(|last| n - last > wide);
+            if apart && flat[n].abs() >= level * 0.45 && flat[n].abs() >= top {
+                heard.push(n);
+            }
+        }
+        let (quiet, held) = self.allowed(lists, out.len(), (near, lobe, slack));
         for n in 0..out.len() {
             prop_assert!(
                 out[n].abs() <= quiet[n],

@@ -413,6 +413,22 @@ struct Reach {
     seen: BTreeSet<String>,
 }
 
+impl Reach {
+    /// `aimed` を動かす LFO の、形と時計を書き留める。返すのは、その数。
+    fn see(&mut self, lfos: &[Lfo], aimed: Automated) -> usize {
+        let pulling = lfos.iter().filter(|lfo| lfo.depth(aimed).is_some());
+        pulling
+            .map(|lfo| {
+                let clock = match lfo.rate {
+                    LfoRate::Beats(_) => "beats",
+                    LfoRate::Hz(_) => "hz",
+                };
+                self.seen.insert(format!("{} {clock}", lfo.shape));
+            })
+            .count()
+    }
+}
+
 type Start = (Option<(f64, f64)>, Vec<(usize, Deed)>);
 
 /// はじめの 2 つの LFO と量のあと、`deeds` を書いたフレームでする。計画は、`swaps` フレームごとに、中身の同じものと取り替える。
@@ -564,17 +580,7 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
             if !modulated {
                 continue;
             }
-            for lfo in &project.tracks[0].lfos {
-                if lfo.depth(aimed).is_some() {
-                    let clock = match lfo.rate {
-                        LfoRate::Beats(_) => "beats",
-                        LfoRate::Hz(_) => "hz",
-                    };
-                    reach.seen.insert(format!("{} {clock}", lfo.shape));
-                }
-            }
-            let pulls = project.tracks[0].lfos.iter();
-            let pulls = pulls.filter(|lfo| lfo.depth(aimed).is_some()).count();
+            let pulls = reach.see(&project.tracks[0].lfos, aimed);
             let notes = [
                 (pulls > 1, "two on one value"),
                 (there <= 0.0, "the lower end"),

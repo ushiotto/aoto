@@ -200,8 +200,9 @@ mod tests {
     use aoto_core::{DeviceKind, DeviceSettings, ParamId, ParamValue, SampleRate};
     use proptest::prelude::*;
 
+    use super::super::smoothed::ramp_frames;
     use super::super::tests::{id, Rig};
-    use super::super::{ramp_frames, DevicePlan, Frame, LayoutPlan, Smoothed, BYPASS, SWITCH};
+    use super::super::{DevicePlan, Frame, LayoutPlan, Smoothed, BYPASS, SWITCH};
 
     const RATE: u32 = 48_000;
 
