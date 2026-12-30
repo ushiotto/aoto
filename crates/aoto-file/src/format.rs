@@ -16,7 +16,9 @@
 //!
 //! 読み取りの順番は [`decode`] にある: JSON → 封筒を開く → いまの版まで上げる ([`crate::migrations`]。
 //! 版 4 以下のファイルは、途中で版 4 の型で読み、版 4 の aoto と同じ検査を通す) →
-//! 型つきで読む → 項目の過不足を見る。値の範囲の検査 ([`crate::validation`]) はそのあと。
+//! 型つきで読む → 項目の過不足を見る。いまの版の aoto が書いたままのファイルは、先に、型のない木を作らずに読む ([`as_written`])。値の範囲の検査 ([`crate::validation`]) はそのあと。
+
+use std::io::Write;
 
 use aoto_core::Session;
 use serde::{Deserialize, Serialize};
@@ -126,12 +128,43 @@ fn seal<T: Serialize>(payload: &T) -> Result<String, serde_json::Error> {
 /// JSON でないとき、封筒が正しくないとき、いまの aoto より新しい版のとき、
 /// いまの版の形と合わない (型が違う、知らない項目がある、項目が足りない) とき。
 pub fn decode(text: &str) -> Result<Session, FormatError> {
+    if let Some(session) = as_written(text) {
+        return Ok(session);
+    }
     let payload = current_payload(text)?;
     let session = Session::deserialize(&payload).map_err(FormatError::Shape)?;
     let written = serde_json::to_value(&session).map_err(FormatError::Shape)?;
     same_fields(&payload, &written, &mut String::new())
         .map_err(|refusal| FormatError::refused(CURRENT_VERSION, refusal))?;
     Ok(session)
+}
+
+/// いまの版の aoto が書いたままのファイルなら、型のない木を作らずに読む。
+///
+/// 木は、大きい曲では、ファイルの何十倍ものメモリになる。木が要るのは、古い版を上げるためと、項目の過不足を見るため
+/// ([`same_fields`])。書き直したものがファイルと 1 バイトも違わなければ、どちらもいらない: 版はいまのもので、知らない項目も、
+/// 足りない項目も、別の書き方も、2 度書いた項目もない。違うか、読めなければ `None`: 断る理由は、木を作って言う。
+fn as_written(text: &str) -> Option<Session> {
+    let head = format!(r#"{{"format":"{FORMAT}","version":{CURRENT_VERSION},"payload":"#);
+    let payload = text.strip_prefix(&head)?.strip_suffix('}')?;
+    let session = serde_json::from_str(payload).ok()?;
+    let mut rest = Same(payload.as_bytes());
+    serde_json::to_writer(&mut rest, &session).ok()?;
+    rest.0.is_empty().then_some(session)
+}
+
+/// 書かれたものが、残りの頭と同じかだけを見る書き先。違えば失敗する。
+struct Same<'a>(&'a [u8]);
+
+impl Write for Same<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = (self.0.strip_prefix(bytes)).ok_or(std::io::ErrorKind::InvalidData)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// ファイルの中身を、いまの版の封筒に書き直す。同じ入力からは、いつも同じ文字列ができる。
@@ -228,5 +261,45 @@ pub(crate) fn same_fields(file: &Value, written: &Value, at: &mut String) -> Res
         (file, written) => Err(Refusal::Shape(format!(
             "{at} is {file}, but it must be written as {written}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
+        /// 保存したファイルは、どれも木を作らずに読める。1 か所でも手が入れば、そうは読まず、断る理由を木から言う。
+        #[test]
+        fn every_saved_file_is_read_without_the_tree_and_no_other(
+            commands in proptest::collection::vec(aoto_core::strategies::any_command(), 0..40),
+            pick in any::<proptest::sample::Index>(),
+        ) {
+            let mut session = Session::demo();
+            for command in &commands {
+                let _ = session.dispatch(command);
+            }
+            let text = encode(&session).expect("encode");
+            let by_tree = decode(&format!("{text} ")).expect("open");
+            prop_assert_eq!(as_written(&text), Some(by_tree));
+
+            // 文字列の中の `"` には `\` が付くので、`{"` は、いつもオブジェクトの始まり。
+            let objects: Vec<usize> = text.match_indices("{\"").map(|(at, _)| at + 1).collect();
+            let (before, after) = text.split_at(*pick.get(&objects));
+            let unknown = format!("{before}\"no such field\":1,{after}");
+            prop_assert!(as_written(&unknown).is_none());
+            prop_assert!(decode(&unknown).is_err());
+            let field = after.split_inclusive([',', '}']).next().expect("a field");
+            if let Some(field) = field.strip_suffix(',') {
+                if serde_json::from_str::<Value>(&format!("{{{field}}}")).is_ok() {
+                    let twice = format!("{before}{field},{after}");
+                    prop_assert!(as_written(&twice).is_none());
+                    prop_assert!(decode(&twice).is_err());
+                }
+            }
+        }
     }
 }
