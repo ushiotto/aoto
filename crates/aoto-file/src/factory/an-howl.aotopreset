@@ -1,0 +1,5 @@
+{"format":"aoto-preset","version":7,"payload":{"kind":"chain","devices":[
+{"kind":"instrument","bypassed":false,"params":{"instrument":"analog","an_level2":0.5,"an_semi2":7.0,"an_filter":"ladder","an_cutoff_hz":1300.0,"an_resonance":0.97,"an_drive_db":6.0,"an_track":1.0,"smp_attack_ms":5.0,"smp_release_ms":250.0,"smp_gain_db":2.0}},
+{"kind":"drive","bypassed":false,"params":{"distortion":"fold","drive_db":24.0}},
+{"kind":"gain","bypassed":false,"params":{"gain_db":-3.0}}],"lfos":[
+{"shape":"triangle","rate":{"beats":2.0},"phase":0.0,"seed":1,"targets":[{"device":1,"param":"an_cutoff_hz","depth":0.3}]}]}}

@@ -7,7 +7,7 @@
 
 mod synth_support;
 
-use aoto_engine::synth::filter::{Ladder, Svf, SvfMode, MAX_FILTER_HZ, MIN_FILTER_HZ};
+use aoto_engine::synth::group::{Feed, Group, Memory, Shape, MAX_FILTER_HZ, MIN_FILTER_HZ};
 use aoto_engine::synth::noise::WhiteNoise;
 use aoto_engine::synth::osc::{Oscillator, Waveform};
 use aoto_engine::synth::pitch_to_hz;
@@ -374,66 +374,76 @@ fn settled_gain(mut tick: impl FnMut(f64) -> f64, hz: f64) -> f64 {
     db((rms(&out[24_000..]) * 2f64.sqrt()).powi(2))
 }
 
+/// 発音 1 つだけを、1 フレームずつ通す。
+struct Alone {
+    shape: Shape,
+    memory: Memory,
+}
+
+impl Alone {
+    fn new(shape: Shape) -> Self {
+        Self {
+            shape,
+            memory: Memory::default(),
+        }
+    }
+
+    fn tick(&mut self, wave: f64, (hz, resonance, drive): (f64, f64, f64)) -> f64 {
+        let feed = Feed {
+            wave,
+            warp: (std::f64::consts::PI * hz / SR).tan(),
+            resonance,
+        };
+        let mut group = Group::of(self.shape);
+        group.push((self.shape, drive), &self.memory, std::iter::once(feed));
+        group.run(1);
+        self.memory = group.memory(0);
+        let heard = group.heard(0).next();
+        heard.expect("a frame")
+    }
+}
+
 #[test]
 fn filters_pass_below_the_cutoff_and_roll_off_above_it() {
     let cutoff = 1000.0;
-    let svf = |mode, hz| {
-        let mut filter = Svf::new();
-        filter.set(cutoff, 0.0, SR);
-        settled_gain(|x| filter.tick(x, mode), hz)
+    let gain = |shape, resonance, hz| {
+        let mut filter = Alone::new(shape);
+        // 入力を小さくして、ラダーの曲線がほぼ直線のところで測る。
+        settled_gain(
+            |x| filter.tick(x * 0.01, (cutoff, resonance, 1.0)) * 100.0,
+            hz,
+        )
     };
-    let ladder = |hz| {
-        let mut filter = Ladder::new();
-        filter.set(cutoff, SR);
-        // 入力を小さくして、tanh がほぼ直線のところで測る。
-        settled_gain(|x| filter.tick(x * 0.01, 0.0, 1.0) * 100.0, hz)
-    };
-    let report = [
-        (
-            "svf lowpass",
-            svf(SvfMode::Lowpass, 125.0),
-            svf(SvfMode::Lowpass, 8000.0),
-        ),
-        (
-            "svf highpass",
-            svf(SvfMode::Highpass, 8000.0),
-            svf(SvfMode::Highpass, 125.0),
-        ),
-        ("ladder", ladder(125.0), ladder(8000.0)),
-    ];
-    for (name, pass, stop) in report {
-        println!("{name}: pass {pass:.2} dB, 3 octaves into the stop band {stop:.2} dB");
-        assert!(pass.abs() < 0.5, "{name} pass band: {pass} dB");
-    }
     // 12 dB/oct と 24 dB/oct。3 オクターブ先で、それぞれ 36 dB と 72 dB 落ちる (台形積分の曲がりで少し増える)。
-    assert!(
-        (-42.0..-34.0).contains(&report[0].2),
-        "svf lowpass: {}",
-        report[0].2
-    );
-    assert!(
-        (-38.0..-34.0).contains(&report[1].2),
-        "svf highpass: {}",
-        report[1].2
-    );
-    assert!(
-        (-84.0..-68.0).contains(&report[2].2),
-        "ladder: {}",
-        report[2].2
-    );
-    let band = svf(SvfMode::Bandpass, cutoff);
+    for (shape, pass, stop, bounds) in [
+        (Shape::Lowpass, 125.0, 8000.0, -42.0..-34.0),
+        (Shape::Highpass, 8000.0, 125.0, -38.0..-34.0),
+        (Shape::Ladder, 125.0, 8000.0, -84.0..-68.0),
+    ] {
+        let (pass, stop) = (gain(shape, 0.0, pass), gain(shape, 0.0, stop));
+        println!("{shape:?}: pass {pass:.2} dB, 3 octaves into the stop band {stop:.2} dB");
+        assert!(pass.abs() < 0.5, "{shape:?} pass band: {pass} dB");
+        assert!(bounds.contains(&stop), "{shape:?} stop band: {stop} dB");
+    }
+    let band = gain(Shape::Bandpass, 0.0, cutoff);
     assert!(
         (band - db(0.25)).abs() < 0.5,
-        "svf bandpass at the cutoff: {band} dB"
+        "bandpass at the cutoff: {band} dB"
     );
+    // 帰還を遅れなしで解いているので、ラダーのカットオフでの大きさは、どの高さでも式のとおり: 4 段で 1/4、位相は半周。
+    for cutoff in [500.0, 4_000.0, 12_000.0] {
+        let mut filter = Alone::new(Shape::Ladder);
+        let set = (cutoff, 0.4, 1.0);
+        let heard = settled_gain(|x| filter.tick(x * 0.01, set) * 100.0, cutoff * 0.999);
+        let told = db((0.25_f64 / (1.0 - 4.5 * 0.4 / 4.0)).powi(2));
+        assert!(
+            (heard - told).abs() < 0.1,
+            "{cutoff} Hz: {heard} dB, not {told} dB"
+        );
+    }
     // レゾナンスを上げると、カットオフに山ができる。
-    let mut filter = Svf::new();
-    filter.set(cutoff, 1.0, SR);
-    let peak = settled_gain(|x| filter.tick(x, SvfMode::Lowpass), cutoff);
-    assert!(
-        (peak - db(625.0)).abs() < 0.5,
-        "svf resonance peak: {peak} dB"
-    );
+    let peak = gain(Shape::Lowpass, 1.0, cutoff);
+    assert!((peak - db(625.0)).abs() < 0.5, "resonance peak: {peak} dB");
 }
 
 /// カットオフ・レゾナンス・入力を毎フレームでたらめに動かしても、出力は有限。
@@ -441,43 +451,47 @@ fn filters_pass_below_the_cutoff_and_roll_off_above_it() {
 fn filters_stay_finite_under_any_modulation() {
     let mut noise = WhiteNoise::new(11);
     let mut unit = move || f64::midpoint(noise.tick(), 1.0);
-    let mut svf = Svf::new();
-    let mut ladder = Ladder::new();
+    let shapes = [Shape::Lowpass, Shape::Bandpass, Shape::Highpass];
+    let mut others = shapes.map(Alone::new);
+    let mut ladder = Alone::new(Shape::Ladder);
     let mut ladder_peak = 0.0f64;
     for frame in 0..400_000 {
-        // 端の値 (範囲の外を含む) も混ぜる。
+        // 端の値も混ぜる。
         let cutoff = match frame % 7 {
-            0 => 0.0,
-            1 => 1e9,
+            0 => MIN_FILTER_HZ,
+            1 => MAX_FILTER_HZ,
             _ => MIN_FILTER_HZ * (MAX_FILTER_HZ / MIN_FILTER_HZ).powf(unit()),
         };
-        let resonance = unit() * 1.2 - 0.1;
+        let set = (cutoff, unit(), 0.1 + unit() * 30.0);
         let input = (unit() * 2.0 - 1.0) * 4.0;
-        svf.set(cutoff, resonance, SR);
-        ladder.set(cutoff, SR);
-        let mode = [SvfMode::Lowpass, SvfMode::Bandpass, SvfMode::Highpass][frame % 3];
-        let a = svf.tick(input, mode);
-        let b = ladder.tick(input, resonance, unit() * 30.0);
-        assert!(a.is_finite() && a.abs() < 1e6, "svf frame {frame}: {a}");
-        assert!(b.is_finite(), "ladder frame {frame}: {b}");
-        ladder_peak = ladder_peak.max(b.abs());
+        for own in &mut others {
+            let out = own.tick(input, set);
+            assert!(
+                out.is_finite() && out.abs() < 1e6,
+                "{:?} frame {frame}: {out}",
+                own.shape
+            );
+        }
+        let out = ladder.tick(input, set);
+        assert!(out.is_finite(), "ladder frame {frame}: {out}");
+        ladder_peak = ladder_peak.max(out.abs());
     }
-    // ラダーは tanh のあとに安定な 1 次ローパスが 4 つ並ぶだけなので、出力は小さいまま。
+    // ラダーは、±1 で頭打ちの曲線のあとに安定な 1 次ローパスが 4 つ並ぶだけなので、出力は小さいまま。
     assert!(ladder_peak < 4.0, "ladder peak {ladder_peak}");
 }
 
 #[test]
-fn ladder_self_oscillates_at_full_resonance_without_growing() {
-    let mut ladder = Ladder::new();
-    ladder.set(1000.0, SR);
-    let out: Vec<f64> = (0..96_000)
-        .map(|i| ladder.tick(if i == 0 { 1.0 } else { 0.0 }, 1.0, 1.0))
-        .collect();
-    let tail = &out[48_000..];
-    let peak = tail.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    println!(
-        "ladder self-oscillation: peak {peak:.3}, {:.1} Hz",
-        fundamental_near(&tail[..32_768], 1000.0, 200.0)
-    );
-    assert!((0.05..1.5).contains(&peak), "self-oscillation peak {peak}");
+fn ladder_self_oscillates_at_the_cutoff_without_growing() {
+    for cutoff in [1_000.0, 6_000.0] {
+        let mut ladder = Alone::new(Shape::Ladder);
+        let out: Vec<f64> = (0..96_000)
+            .map(|i| ladder.tick(if i == 0 { 1.0 } else { 0.0 }, (cutoff, 1.0, 1.0)))
+            .collect();
+        let tail = &out[48_000..];
+        let peak = tail.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        let hz = fundamental_near(&tail[..32_768], cutoff, cutoff * 0.2);
+        println!("ladder at {cutoff} Hz: peak {peak:.3}, {hz:.1} Hz");
+        assert!((0.05..1.5).contains(&peak), "peak {peak} at {cutoff} Hz");
+        assert!((hz / cutoff - 1.0).abs() < 0.03, "{hz} Hz at {cutoff} Hz");
+    }
 }

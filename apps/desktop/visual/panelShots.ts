@@ -2,6 +2,7 @@
 import { LONG_SHOTS } from "./longShots";
 import { RACK_SHOTS } from "./rackShots";
 import type { Shot } from "./shots";
+import { SYNTH_SHOTS } from "./synthShots";
 import { SONG_SHOTS } from "./songShots";
 
 const BASS = { track: "Bass", device: "4 Filter" };
@@ -99,18 +100,7 @@ export const PANEL_SHOTS: Shot[] = [
     script: "chain_chorus",
     chain: { track: "Kick", device: "2 Chorus" },
   },
-  {
-    name: "chain-fm",
-    shows: "FM の音源のつまみ: 比と深さ、深さの包絡、音量の包絡",
-    script: "chain_fm",
-    chain: { track: "Bass", device: "1 Source" },
-  },
-  {
-    name: "chain-wavetable",
-    shows: "ウェーブテーブルの音源: いまの位置とワープの波形 1 周期、表、位置とその包絡、ワープ",
-    script: "chain_wavetable",
-    chain: { track: "Bass", device: "1 Source" },
-  },
+  ...SYNTH_SHOTS,
   {
     name: "chain-compressor",
     shows:

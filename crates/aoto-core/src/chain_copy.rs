@@ -127,7 +127,7 @@ impl Project {
         let added = added.map(|(device, (_, value))| Change::DeviceAdded {
             track: own.place,
             device,
-            value: *value,
+            value: Box::new(*value),
         });
         Ok(added.chain(own.rerack(after)).collect())
     }

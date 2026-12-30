@@ -534,7 +534,7 @@ fn every_factory_preset_sounds_and_stays_in_bounds() {
     let folder = Folder::new();
     let list = run(&mut folder.app("list"), &Request::PresetList);
     let presets = list.presets.expect("a report").presets.expect("a list");
-    assert!((1..=16).contains(&presets.len()));
+    assert!((1..=20).contains(&presets.len()));
     for preset in presets {
         assert_eq!(preset.state, PresetState::Ready, "{}", preset.name);
         let mut app = folder.app(&preset.name);

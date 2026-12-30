@@ -61,11 +61,13 @@ test("without a source, the first effect can move and others can move before it"
 
 test("every parameter of the table is on exactly one row of its device", () => {
   const kinds = Array.from(new Set(PARAMETERS.map((parameter) => parameter.device)));
-  const synths = (["fm", "wavetable"] as const).flatMap((source) => rowsOf({ kind: "instrument", instrument: source }));
+  const synths = (["fm", "wavetable", "analog"] as const).flatMap((source) =>
+    rowsOf({ kind: "instrument", instrument: source }),
+  );
   // サンプラーとシンセの両方に出るもの (音量の包絡) は、サンプラーのほうで 1 度だけ数える。
   const rows = [
     ...kinds.flatMap((kind) => rowsOf({ kind, instrument: "sampler" })),
-    ...synths.filter(({ key }) => /^(fm|wt)_/u.test(key)),
+    ...synths.filter(({ key }) => /^(fm|wt|an)_/u.test(key)),
   ];
   const shown = [
     ...rows.map((row) => row.choice?.id).filter((id) => id !== undefined),
