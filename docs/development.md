@@ -542,12 +542,17 @@ aoto --live render out.wav                        # 起動中のアプリで、�
   "seconds": 2.0,
   "peak_db": -0.00002019107875887899,
   "rms_db": -8.475428565457712,
-  "samples_over_0db": 0
+  "samples_over_0db": 0,
+  "lufs": -10.93,
+  "loudness_range": null,
+  "true_peak_db": 0.15
 }
 ```
 
 - `peak_db` が 0 を超えていれば割れている (`samples_over_0db` がその数)。aoto では、割れること自体は不具合ではない。
   意図どおりかを見る。
+- `lufs` は聞こえる大きさ、`loudness_range` はその幅 (3 秒より短ければ null)、`true_peak_db` はサンプルのあいだまで見たピーク (見積もり。
+  誤差は docs/architecture.md)。
 - 変更の前後で同じプロジェクトを書き出し、JSON を PR の「検証」に貼る。
 - `aoto --live clip-launch` などは実際にスピーカーから音が出る。確認には `render` を使う。
 

@@ -468,6 +468,9 @@ fn asset_answer(full: bool) -> AssetAnswer {
                 peak_db: Some(0.5),
                 rms_db: None,
                 samples_over_0db: 1,
+                lufs: Some(0.5),
+                loudness_range: None,
+                true_peak_db: Some(0.5),
                 cut_off_db: Some(0.5),
                 samples: Vec::new(),
                 gain_db: Some(0.5),
@@ -1342,6 +1345,9 @@ fn stem(silenced: Option<StemSilence>) -> StemReport {
         peak_db: Some(0.5),
         rms_db: None,
         samples_over_0db: 1,
+        lufs: Some(0.5),
+        loudness_range: None,
+        true_peak_db: Some(0.5),
         cut_off_db: silenced.map(|_| 0.5),
     }
 }

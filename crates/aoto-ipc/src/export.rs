@@ -148,6 +148,12 @@ pub struct ExportReport {
     pub rms_db: Option<f64>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub samples_over_0db: u64,
+    /// 聞こえる大きさ (ITU-R BS.1770 の LUFS)。ファイルに入れた全部を測る。0.4 秒より短いか、無音に近ければ (-70 LUFS 以下) null。
+    pub lufs: Option<f64>,
+    /// 大きさの幅 (EBU Tech 3342 の LU)。3 秒より短いか、無音に近ければ null。
+    pub loudness_range: Option<f64>,
+    /// サンプルのあいだまで見たピーク (dBTP)。`peak_db` より小さくはならない。無音なら null。
+    pub true_peak_db: Option<f64>,
     /// 曲か、余韻を付けた書き出しが、音の途中で切れているとき: 終わりのピーク (dBFS)。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -197,6 +203,10 @@ pub struct StemReport {
     pub rms_db: Option<f64>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub samples_over_0db: u64,
+    /// ミックスのもの ([`ExportReport::lufs`] など) と同じ測り方。
+    pub lufs: Option<f64>,
+    pub loudness_range: Option<f64>,
+    pub true_peak_db: Option<f64>,
     /// [`ExportReport::cut_off_db`] と同じ。`silent` の余韻はミックスで終わりを決めるので、ミックスで打ち消し合う音は、ここだけに残りうる。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
