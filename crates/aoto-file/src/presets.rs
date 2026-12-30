@@ -43,7 +43,13 @@ use crate::unique::Unique;
 pub const FORMAT: &str = "aoto-preset";
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-const STEPS: [Step; 4] = [without_lfos, without_racks, without_macros, without_pads];
+const STEPS: [Step; 5] = [
+    without_lfos,
+    without_racks,
+    without_macros,
+    without_pads,
+    without_moving_sources,
+];
 
 type Step = fn(&Value) -> Result<(), PresetError>;
 
@@ -83,11 +89,34 @@ fn without_pads(payload: &Value) -> Result<(), PresetError> {
     Ok(())
 }
 
+/// 版 5 → 6: LFO が、音源の値 (FM の比・ずれ・深さ) を動かせるようになった。書き換えるところはない。版 5 の LFO は音源を動かせないので、
+/// あれば壊れている。
+fn without_moving_sources(payload: &Value) -> Result<(), PresetError> {
+    let list = |own: &Value, key: &str| own.get(key).and_then(Value::as_array).cloned();
+    let devices = list(payload, "devices").unwrap_or_default();
+    let is_source = |target: &Value| {
+        let device = target.get("device").and_then(Value::as_u64);
+        let index = device.and_then(|own| usize::try_from(own.checked_sub(1)?).ok());
+        let device = index.and_then(|index| devices.get(index));
+        device.is_some_and(|own| own.get("kind").is_some_and(|kind| kind == "instrument"))
+    };
+    let lfos = list(payload, "lfos").unwrap_or_default();
+    let mut targets = lfos.iter().filter_map(|own| list(own, "targets")).flatten();
+    if targets.any(|own| is_source(&own)) {
+        return Err(broken("an LFO moves the instrument"));
+    }
+    Ok(())
+}
+
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+/// `preset` を書く版。音源を動かす LFO があるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
 fn needed(preset: &Preset) -> u64 {
+    let mut pulls = preset.lfos().iter().flat_map(|own| &own.targets);
+    if pulls.any(|own| own.param.device() == DeviceKind::Instrument) {
+        return 6;
+    }
     if preset.devices().iter().any(|own| !own.pads.is_empty()) {
         return 5;
     }

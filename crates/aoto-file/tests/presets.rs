@@ -278,6 +278,39 @@ fn a_chain_keeps_only_lfos_that_move_what_is_in_it() {
     refusal(&device.to_string());
 }
 
+/// FM の深さを動かす LFO のあるチェーン。
+fn swaying_fm(version: u64) -> String {
+    let lfo = json!({
+        "shape": "sine",
+        "rate": { "beats": 4.0 },
+        "phase": 0.0,
+        "seed": 1,
+        "targets": [{ "device": 1, "param": "fm_index", "depth": 0.5 }],
+    });
+    let devices = [device("instrument", &json!({ "instrument": "fm" }))];
+    let payload = json!({ "kind": "chain", "devices": devices, "lfos": [lfo] });
+    json!({ "format": "aoto-preset", "version": version, "payload": payload }).to_string()
+}
+
+/// 音源を動かす LFO は、版 6 から。前の aoto は、壊れているとは言わず、新しいものとして断る。音源を動かさないものは、前の版のまま書く。
+#[test]
+fn an_lfo_on_the_instrument_is_written_as_a_version_older_ones_call_newer() {
+    let version = |text: &str| {
+        let written: Value =
+            serde_json::from_str(&encode(&decode(text).expect("open"))).expect("json");
+        written["version"].as_u64()
+    };
+    assert_eq!(version(&swaying_fm(6)), Some(6));
+    assert_eq!(version(&swaying(2, |_| {})), Some(2));
+    for old in 2..6 {
+        let error = refusal(&swaying_fm(old));
+        assert!(
+            error.to_string().contains("an LFO moves the instrument"),
+            "{error}"
+        );
+    }
+}
+
 /// あとの版がパラメータを足したとき、前のプリセットでは、それが書かれていない。表の既定値になる。
 #[test]
 fn a_parameter_the_file_does_not_name_gets_its_default() {
