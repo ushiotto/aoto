@@ -753,6 +753,10 @@ impl Spot {
 }
 
 /// `preset` を `spot` に当てる編集。`sounds` は、プリセットの音の、プロジェクトに書く中身。変わるものがなければ空。
+#[expect(
+    clippy::too_many_lines,
+    reason = "プリセットの種類ごとに分けるまで (#392)"
+)]
 pub(crate) fn edits(
     project: &Project,
     spot: &Spot,

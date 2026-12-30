@@ -949,6 +949,7 @@ impl Change {
     ///
     /// いまの状態が、この変更の前提と合わないとき ([`Refused::BrokenHistory`])、
     /// 適用したあとの値がコマンドの範囲の外になるとき。その場合、`project` は変わらない。
+    #[expect(clippy::too_many_lines, reason = "版 4 の履歴の読み方で、もう変えない")]
     fn apply(&self, project: &mut Project, direction: Direction) -> Result<(), Refused> {
         use Direction::{Back, Forward};
         match (self, direction) {

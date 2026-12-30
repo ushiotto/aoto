@@ -217,6 +217,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 未保存の印は、履歴の位置が保存したときと違うこと (revision からは決めない)。印がなければ、プロジェクトは保存したものと 1 バイトも違わない | `aoto-app/tests/execute.rs` の `a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may` (手本 `Saved` と突き合わせる) | 3 |
 | 版 3 までのファイル (写しの履歴) を上げても、Undo / Redo でたどる状態は変わらない | `aoto-file/tests/format.rs` の `a_version_3_history_of_any_commands_walks_the_same_states_after_the_migration` ほか | 3 |
 | Rust の型 (列挙やその項目) を引く数の表は、画面に手で書かず、Rust から生成する。画面だけの数なら、理由を書く | lint `aoto/no-hand-table` (`apps/desktop/lint/handTable.ts`)、生成した表は `check.sh types` | 2 |
+| Rust の関数は 150 行まで、`src/` のファイルは 1,000 行まで。前から超えているファイルには天井があり、伸ばせない (大きく減ったら、天井も下げる)。長い関数を残してよいのは、データの表と、1 つの場合に 1 行の `match` だけ | clippy `too_many_lines` (`clippy.toml`。エンジンは、分け終えるまで 400)、`aoto-harness/tests/file_sizes.rs` | 2・3 |
 | 画面のコメントが「Rust と同じ」と言うなら、それを確かめるテストの名前も言う。そのテストがなくなれば落ちる | lint `aoto/same-needs-test` (`apps/desktop/lint/comments.ts`) | 2 |
 | 画面のつまみ (− / ＋) は、Command を足すたびに「続けて動かすとまとまるか・再生か・1 回が 1 段か」を選ぶ | `apps/desktop/src/logic/gesture.ts` の `STEPPED` (選ぶまで型が通らない) | 2 |
 | 画面は、いま描いているものより新しい表示だけを描く (通し番号で比べる。revision でも届いた順でもない)。前の文書の遅れた答えは捨てる | `apps/desktop/src/logic/viewOrder.test.ts`、`session.test.ts`、`src/test/appSync.test.tsx` | 3 |

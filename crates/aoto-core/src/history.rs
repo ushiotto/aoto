@@ -1252,6 +1252,7 @@ impl Change {
     ///
     /// いまの状態が、この変更の前提と合わないとき ([`CommandError::BrokenHistory`])、
     /// 適用したあとの値がコマンドの範囲の外になるとき。その場合、`project` は変わらない。
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     pub(crate) fn apply(
         &self,
         project: &mut Project,
@@ -2139,6 +2140,7 @@ impl Change {
     /// この変更のすぐあとに `next` を適用したのと同じ働きをする、1 つの変更。そう言い切れるときだけ `Some`:
     /// どちらも同じ宛先の同じパラメータの書き換えで、この変更のあとの値が `next` のまえの値とビットまで同じとき
     /// (モジュールの説明の「ジェスチャー」)。
+    #[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
     fn followed_by(&self, next: &Self) -> Option<Self> {
         let (mine, theirs) = (self.touched()?, next.touched()?);
         if mine != 0 && theirs != 0 && mine != theirs {

@@ -7,6 +7,10 @@ allow-indexing-slicing-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
 
+# 1 つの関数の長さの上限 (空の行とコメントは数えない)。超えたら分ける。残してよいのは、データの表と、1 つの場合に 1 行の `match` だけで、
+# その場所に `#[expect(clippy::too_many_lines, reason = "...")]` を書く。
+too-many-lines-threshold = 150
+
 # 「ディスクに届いた」と言うのは `dir::durable` (F_FULLFSYNC) だけ。保存と記録の書き出しを、装置のキャッシュまでは
 # 待たない呼び出しや、意味が OS・ツールチェーンしだいの呼び出しに、気づかずに置き換えない。
 disallowed-methods = [

@@ -1605,6 +1605,7 @@ fn pad_target(
 
 /// 操作を、`aoto-app` に渡す依頼にする。`show` と `render` は、どちらも見せてもらうだけ。
 /// `input` は、`batch` がコマンドを読む標準入力。
+#[expect(clippy::too_many_lines, reason = "組ごとのファイルに分けるまで (#392)")]
 fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, CliError> {
     let expected = Expected {
         document: cli.expected_document,
