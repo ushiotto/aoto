@@ -18,6 +18,7 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
+  pad_set_chain: "パッドの出るチェーンを画面で選ぶところは、次の PR (issue 47)",
 };
 
 /**

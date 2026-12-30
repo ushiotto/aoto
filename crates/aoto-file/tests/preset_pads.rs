@@ -54,6 +54,7 @@ fn pad(note: u8) -> impl Strategy<Value = PresetPad> {
             PresetPad {
                 plan,
                 sound: own.map(sound),
+                chain: None,
             }
         },
     )
@@ -95,6 +96,7 @@ fn the_largest_kit_fits_in_a_preset() {
         PresetPad {
             plan,
             sound: Some(sound(index)),
+            chain: None,
         }
     });
     let preset = kit(pads.collect());
@@ -166,4 +168,53 @@ fn a_table_against_the_rules_is_refused_with_its_reason() {
         refused(5, &drums(&json!([wild]))),
         PresetError::Value(_)
     ));
+}
+
+/// ドラムと、そのすぐうしろの、チェーン 2 本のラックの、チェーン全体のプリセット。パッドは `chain` を名指しする。
+fn chained(version: u32, chain: &Value, rack: &Value) -> String {
+    let mut pad = one(36, 1, 127);
+    pad["chain"] = chain.clone();
+    let gain = json!({ "kind": "gain", "bypassed": false, "params": {} });
+    json!({
+        "format": "aoto-preset",
+        "version": version,
+        "payload": {
+            "kind": "chain",
+            "devices": [drums(&json!([pad])), gain, gain],
+            "racks": [{ "chains": [
+                { "name": "", "gain_db": 0.0, "muted": false, "devices": rack },
+                { "name": "", "gain_db": 0.0, "muted": true, "devices": [] },
+            ] }],
+        },
+    })
+    .to_string()
+}
+
+#[test]
+fn a_pad_names_a_chain_of_the_rack_right_behind_the_drums() {
+    for chain in [1, 2] {
+        let text = chained(6, &json!(chain), &json!([2]));
+        let preset = decode(&text).expect("a preset");
+        assert_eq!(preset.pads()[0].chain, Some(chain));
+        let written = encode(&preset);
+        assert!(written.contains("\"version\":6"));
+        assert_eq!(decode(&written).expect("read back"), preset);
+    }
+    let refused = |version, chain: Value, rack: Value| {
+        let error = decode(&chained(version, &chain, &rack)).expect_err("refused");
+        error.to_string()
+    };
+    assert!(refused(5, json!(1), json!([2])).contains("unknown field"));
+    for chain in [json!(0), json!(3)] {
+        assert!(refused(6, chain, json!([2])).contains("behind the instrument"));
+    }
+    // ラックは、音源のすぐうしろではない。
+    assert!(refused(6, json!(1), json!([3])).contains("behind the instrument"));
+    for chain in [json!(-1), json!(1.5), json!("2"), json!(null)] {
+        assert!(refused(6, chain, json!([2])).contains("the chain of a pad"));
+    }
+    // 音源だけのプリセットに、ラックはない。
+    let mut pad = one(36, 1, 127);
+    pad["chain"] = json!(1);
+    assert!(decode(&file(6, &drums(&json!([pad])))).is_err());
 }
