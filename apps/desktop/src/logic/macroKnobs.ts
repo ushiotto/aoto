@@ -28,7 +28,7 @@ export function macroKnobs(project: Project, owner: Owner): Knobs | null {
 }
 
 /**
- * マクロが `share` のところにあるときの、先の値。式は Rust の `MacroTarget::at` と同じで、答えの表 (`MACRO_REACHES.ts`) と突き合わせる。
+ * マクロが `share` のところにあるときの、先の値。式は Rust の `MacroTarget::at` と同じで、答えの表 (`MACRO_REACHES.ts`) と src/test/macroReaches.test.ts が突き合わせる。
  * 画面に出すだけのもの: 書く値は、アプリが決める。
  */
 export function reached({ param, from, to }: MacroTarget, share: number): number {

@@ -1,5 +1,5 @@
 // まとめて取り込む音の行き先。決めるのはアプリ (crates/aoto-app/src/several.rs) で、これは、落とす前に見せるための写し: 同じ表
-// (crates/aoto-app/tests/fixtures/spread.json) で、両方を確かめる。DOM に依存しない。
+// (crates/aoto-app/tests/fixtures/spread.json) で、両方を確かめる (spread.test.ts)。DOM に依存しない。
 import type { Project, SceneId, Spread, Track, TrackId } from "../types";
 import { drumsOf, type PadPlace } from "./foundPads";
 import { freeNotes, freeScenes } from "./freeSpots";

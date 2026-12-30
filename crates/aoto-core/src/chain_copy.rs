@@ -16,7 +16,7 @@ use crate::history::Change;
 use crate::ids::{
     DeviceId, Host, HostRef, IdAllocator, RackChainId, RackChainRef, RackId, RackRef, TrackId,
 };
-use crate::macros::MacroTarget;
+use crate::macros::{Macro, MacroTarget, MAX_MACRO_TARGETS};
 use crate::mapping::MapTarget;
 use crate::project::{Project, Track};
 use crate::racks::{Rack, RackChain, RackError, MAX_CHAINS_PER_RACK};
@@ -115,6 +115,10 @@ impl Project {
             },
         );
         aim(within, &copies);
+        let full = |own: &&Macro| own.targets.len() > MAX_MACRO_TARGETS;
+        if let Some(own) = within.macros.iter().find(full) {
+            return Err(RackError::TooManyMacroTargets { id: own.id }.into());
+        }
 
         // もとのチェーンの、いちばんうしろのデバイスのうしろ。空のチェーンには、入れるデバイスもない。
         let last = own
