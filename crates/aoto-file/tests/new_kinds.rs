@@ -3,6 +3,7 @@
 
 #![cfg(test)]
 
+use aoto_cases::stored::fixture;
 use aoto_file::format::decode;
 use serde_json::{json, Value};
 
@@ -41,121 +42,25 @@ fn a_version_7_file_is_a_version_8_file_as_it_is() {
     );
 }
 
-/// 版 13 の見本も (サンプラーを使うものも)、版の番号のほかは何も変わらずに版 14 になる。
+/// どの版の見本も (その版で新しかったデバイス、割り当て、オーディオクリップ、LFO、ワープを使うものも)、版の番号のほかは何も変わらずに
+/// 次の版になる。
 #[test]
-fn a_version_13_file_is_a_version_14_file_as_it_is() {
-    for (old, new) in [
-        (V13, include_str!("fixtures/v14-history.aoto")),
-        (
-            include_str!("fixtures/v13-sampler.aoto"),
-            include_str!("fixtures/v14-sampler.aoto"),
-        ),
-        (
-            include_str!("fixtures/v13-routing.aoto"),
-            include_str!("fixtures/v14-routing.aoto"),
-        ),
-        (
-            include_str!("fixtures/v13-follow.aoto"),
-            include_str!("fixtures/v14-follow.aoto"),
-        ),
+fn files_of_the_version_before_a_new_kind_only_change_their_number() {
+    for (before, names) in [
+        (13, &["history", "sampler", "routing", "follow"][..]),
+        (14, &["echoes", "history", "sampler", "routing"]),
+        (19, &["history", "clips", "mapping", "routing", "master"]),
+        (25, &["history", "lfo", "warp", "echoes", "master"]),
     ] {
-        assert_eq!(old.replacen("\"version\":13", "\"version\":14", 1), new);
-        assert_eq!(
-            decode(old).expect("version 13"),
-            decode(new).expect("version 14")
-        );
-    }
-}
-
-/// 版 14 の見本も (ディレイとリバーブを使うものも)、版の番号のほかは何も変わらずに版 15 になる。
-#[test]
-fn a_version_14_file_is_a_version_15_file_as_it_is() {
-    for (old, new) in [
-        (V14, include_str!("fixtures/v15-echoes.aoto")),
-        (
-            include_str!("fixtures/v14-history.aoto"),
-            include_str!("fixtures/v15-history.aoto"),
-        ),
-        (
-            include_str!("fixtures/v14-sampler.aoto"),
-            include_str!("fixtures/v15-sampler.aoto"),
-        ),
-        (
-            include_str!("fixtures/v14-routing.aoto"),
-            include_str!("fixtures/v15-routing.aoto"),
-        ),
-    ] {
-        assert_eq!(old.replacen("\"version\":14", "\"version\":15", 1), new);
-        assert_eq!(
-            decode(old).expect("version 14"),
-            decode(new).expect("version 15")
-        );
-    }
-}
-
-/// 版 19 の見本も (割り当てやオーディオクリップを使うものも)、版の番号のほかは何も変わらずに版 20 になる。
-#[test]
-fn a_version_19_file_is_a_version_20_file_as_it_is() {
-    for (old, new) in [
-        (
-            include_str!("fixtures/v19-history.aoto"),
-            include_str!("fixtures/v20-history.aoto"),
-        ),
-        (
-            include_str!("fixtures/v19-clips.aoto"),
-            include_str!("fixtures/v20-clips.aoto"),
-        ),
-        (
-            include_str!("fixtures/v19-mapping.aoto"),
-            include_str!("fixtures/v20-mapping.aoto"),
-        ),
-        (
-            include_str!("fixtures/v19-routing.aoto"),
-            include_str!("fixtures/v20-routing.aoto"),
-        ),
-        (
-            include_str!("fixtures/v19-master.aoto"),
-            include_str!("fixtures/v20-master.aoto"),
-        ),
-    ] {
-        assert_eq!(old.replacen("\"version\":19", "\"version\":20", 1), new);
-        assert_eq!(
-            decode(old).expect("version 18"),
-            decode(new).expect("version 20")
-        );
-    }
-}
-
-/// 版 25 の見本も (LFO やワープを使うものも)、版の番号のほかは何も変わらずに版 26 になる。
-#[test]
-fn a_version_25_file_is_a_version_26_file_as_it_is() {
-    for (old, new) in [
-        (
-            include_str!("fixtures/v25-history.aoto"),
-            include_str!("fixtures/v26-history.aoto"),
-        ),
-        (
-            include_str!("fixtures/v25-lfo.aoto"),
-            include_str!("fixtures/v26-lfo.aoto"),
-        ),
-        (
-            include_str!("fixtures/v25-warp.aoto"),
-            include_str!("fixtures/v26-warp.aoto"),
-        ),
-        (
-            include_str!("fixtures/v25-echoes.aoto"),
-            include_str!("fixtures/v26-echoes.aoto"),
-        ),
-        (
-            include_str!("fixtures/v25-master.aoto"),
-            include_str!("fixtures/v26-master.aoto"),
-        ),
-    ] {
-        assert_eq!(old.replacen("\"version\":25", "\"version\":26", 1), new);
-        assert_eq!(
-            decode(old).expect("version 25"),
-            decode(new).expect("version 26")
-        );
+        for name in names {
+            let of = |version: u32| fixture(&format!("v{version}-{name}.aoto"));
+            let (old, new) = (of(before), of(before + 1));
+            let numbered = |version: u32| format!("\"version\":{version}");
+            let expected = old.replacen(&numbered(before), &numbered(before + 1), 1);
+            assert_eq!(expected, new, "{name}");
+            let [old, new] = [&old, &new].map(|text| decode(text).expect("a file"));
+            assert_eq!(old, new, "{name}");
+        }
     }
 }
 
@@ -190,7 +95,7 @@ fn a_file_whose_chain_is_out_of_order_is_refused() {
     }
 
     // 音源のないリターンには、ノートのデバイスの場所もない。
-    let mut file = json_of(include_str!("fixtures/v20-routing.aoto"));
+    let mut file = json_of(&fixture("v20-routing.aoto"));
     let mut chord = json_of(V20)["payload"]["project"]["tracks"][0]["devices"][0].clone();
     chord["id"] = file["payload"]["next_id"].clone();
     file["payload"]["next_id"] = json!(chord["id"].as_u64().expect("next_id") + 1);
@@ -203,7 +108,7 @@ fn a_file_whose_chain_is_out_of_order_is_refused() {
     assert!(error.contains("no place for a note device"), "{error}");
 
     // マスターにも。
-    let mut file = json_of(include_str!("fixtures/v20-master.aoto"));
+    let mut file = json_of(&fixture("v20-master.aoto"));
     let mut chord = json_of(V20)["payload"]["project"]["tracks"][0]["devices"][0].clone();
     chord["id"] = file["payload"]["next_id"].clone();
     file["payload"]["next_id"] = json!(chord["id"].as_u64().expect("next_id") + 1);
@@ -232,11 +137,11 @@ fn the_keys_of_the_compressors_survive_the_file() {
 fn a_file_labelled_with_an_older_version_that_holds_a_new_kind_is_refused_wherever_it_is() {
     refused_wherever_it_is(V8, V7, 7, ["eq", "saturator"]);
     refused_wherever_it_is(V14, V13, 13, ["delay", "reverb"]);
-    let before = include_str!("fixtures/v14-history.aoto");
+    let before = &fixture("v14-history.aoto");
     refused_wherever_it_is(V15, before, 14, ["compressor", "limiter"]);
-    let before = include_str!("fixtures/v19-history.aoto");
+    let before = &fixture("v19-history.aoto");
     refused_wherever_it_is(V20, before, 19, ["scale", "chord", "arpeggiator"]);
-    let before = include_str!("fixtures/v25-history.aoto");
+    let before = &fixture("v25-history.aoto");
     refused_wherever_it_is(V26, before, 25, ["chorus"]);
 }
 

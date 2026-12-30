@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 use std::time::{Duration, Instant};
 
 use aoto_core::strategies::{rack_turn, RackSeed};
@@ -16,11 +16,6 @@ use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
 use proptest::prelude::*;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn sample() -> Session {
     let session = decode(&fixture("v28-racks.aoto")).expect("open");
@@ -71,11 +66,8 @@ fn assert_every_state_fits(mut session: Session) {
 /// 前の版のファイルは、番号のほかは変わらず、ラックなしで開く。
 #[test]
 fn a_version_27_file_only_changes_its_number_and_has_no_rack() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
+    for name in files() {
         let Some(rest) = name.strip_prefix("v27-") else {
             continue;
         };

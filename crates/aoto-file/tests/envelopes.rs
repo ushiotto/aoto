@@ -2,6 +2,7 @@
 
 #![cfg(test)]
 
+use aoto_cases::stored::{files, fixture};
 use aoto_core::{Command, Session};
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
@@ -25,16 +26,12 @@ fn refusal(file: &Value) -> String {
 /// 版 21 の見本は、どれも、版の番号のほかは何も変わらずに版 22 になる。
 #[test]
 fn a_version_21_file_is_a_version_22_file_as_it_is() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let path = entry.expect("entry").path();
-        let name = path.file_name().and_then(|name| name.to_str());
-        let Some(name) = name.and_then(|name| name.strip_prefix("v21-")) else {
+    for file in files() {
+        let Some(name) = file.strip_prefix("v21-") else {
             continue;
         };
-        let old = std::fs::read_to_string(&path).expect("old");
-        let new = std::fs::read_to_string(format!("{dir}/v22-{name}")).expect("new");
+        let (old, new) = (fixture(&file), fixture(&format!("v22-{name}")));
         assert_eq!(old.replacen("\"version\":21", "\"version\":22", 1), new);
         let (old, new) = (decode(&old).expect("21"), decode(&new).expect("22"));
         assert_eq!(old, new, "{name}");
@@ -88,7 +85,7 @@ fn a_version_21_file_with_envelopes_is_refused_wherever_they_are() {
         }
         kinds.insert(change["type"].as_str().expect("type").to_owned());
         for side in ["undo", "redo"] {
-            let mut old = json_of(include_str!("fixtures/v21-history.aoto"));
+            let mut old = json_of(&fixture("v21-history.aoto"));
             old["payload"]["history"][side][0]["changes"][0] = change.clone();
             let error = refusal(&old);
             let at = format!("/history/{side}/0/changes/0");

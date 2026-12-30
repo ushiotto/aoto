@@ -4,18 +4,13 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, HostRef, Macro, Project, Session};
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use aoto_file::CURRENT_VERSION;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 /// 開くときの検査をすべて通るか。だめなら、その文。
 fn opens(file: &Value) -> Result<Session, String> {
@@ -48,7 +43,6 @@ fn without_history(file: &Value) -> Value {
 
 /// 版 `version` のどの見本も、番号のほかは変わらずに開き、次の版の見本とも、番号しか違わない。
 fn only_the_number_changes(version: u64) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let numbered = |text: &str, to: u64| {
         let (old, new) = (
             format!("\"version\":{version}"),
@@ -57,9 +51,7 @@ fn only_the_number_changes(version: u64) {
         text.replacen(&old, &new, 1).trim_end().to_owned()
     };
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
+    for name in files() {
         let Some(rest) = name.strip_prefix(&format!("v{version}-")) else {
             continue;
         };

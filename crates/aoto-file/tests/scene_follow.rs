@@ -2,17 +2,12 @@
 
 #![cfg(test)]
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, Session};
 use aoto_file::format::decode;
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 fn opens(file: &Value) -> Result<Session, String> {
     let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
@@ -27,11 +22,8 @@ fn sample() -> Value {
 /// 版 37 のどの見本も、番号のほかは変わらずに開く。新しい版で作り直した同じ見本も、番号しか違わない。
 #[test]
 fn files_of_version_37_only_change_their_number() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
+    for name in files() {
         let Some(rest) = name.strip_prefix("v37-") else {
             continue;
         };

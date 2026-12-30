@@ -5,17 +5,12 @@
 
 mod common;
 
-use std::path::Path;
+use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, Session, MAX_SONG_BEATS};
 use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
-
-fn fixture(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    std::fs::read_to_string(dir.join(name)).expect("fixture")
-}
 
 /// 開くときの検査をすべて通るか。だめなら、その文。
 fn opens(file: &Value) -> Result<Session, String> {
@@ -44,11 +39,8 @@ fn without_history(file: &Value) -> Value {
 /// 版 32 のどの見本も、番号のほかは変わらずに開く: 線のない文書に、新しい項目は現れない。
 #[test]
 fn files_of_version_32_only_change_their_number() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut seen = 0;
-    for entry in std::fs::read_dir(dir).expect("fixtures") {
-        let name = entry.expect("entry").file_name();
-        let name = name.to_str().expect("a name").to_owned();
+    for name in files() {
         if !name.starts_with("v32-") {
             continue;
         }
