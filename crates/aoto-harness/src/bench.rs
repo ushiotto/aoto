@@ -12,7 +12,7 @@ use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{Engine, Export, Offline, Play};
 use serde::{Deserialize, Serialize};
 
-use crate::projects::{self, BuildError};
+use crate::projects::{self, BuildError, Synth};
 use crate::sounds;
 
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -208,7 +208,12 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
         ]
         .map(str::to_owned),
     );
+    names.extend(Synth::ALL.map(|own| own.name().to_owned()));
     Ok(names)
+}
+
+fn synth(name: &str) -> Option<Synth> {
+    Synth::ALL.into_iter().find(|own| own.name() == name)
 }
 
 /// 名前からプロジェクト (を持つセッション) を組み立てる。知らない名前は `None`。
@@ -217,6 +222,9 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
 ///
 /// プロジェクトを組み立てられなかったとき。
 pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
+    if let Some(synth) = synth(name) {
+        return projects::all_voices_synthesized(synth).map(Some);
+    }
     Ok(match name {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
@@ -283,6 +291,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             CROSSING | RINGING | FOLLOWING | SONG | SAMPLED | SAMPLED_HIGH | STRIKING_PADS,
             Mode::Full,
         ) => (8_192, 5),
+        (name, Mode::Full) if synth(name).is_some() => (8_192, 5),
         (ARPEGGIATED | ARPEGGIATED_FULL | ARPEGGIATED_WIDE, Mode::Full) => (16_384, 5),
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
@@ -1116,6 +1125,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \
          ファイルを 48 kHz で 2 オクターブ上げて読むのと同じ)、`all_voices_sampled_in_tiny_loops` は、さらに 48 フレームのループを\n  \
          回すもの (補間のタップが、毎フレーム何周もする)、\n  \
+         `all_voices_fm…`・`all_voices_wavetable…`・`all_voices_analog…` は、同じ数の発音をシンセで鳴らし続けるもの (うしろのエフェクトは\n  \
+         バイパス。`…_shaped` はワープと位置の包絡、`…_ladder` は波をすべて鳴らして歪ませたもの、`…_moving` はさらに値を LFO で動かすもの)、\n  \
          `all_tracks_audio_clips` は、上限の数のトラックすべてで、ステレオのオーディオクリップをループで鳴らし続けるもの、\n  \
          `all_tracks_audio_clips_two_octaves_up` は、それを 2 オクターブ上げたもの (1 フレームに 4 フレーム読む)、\n  \
          `all_tracks_audio_clips_restarting` は、4 オクターブ上げて、6 フレームごとに頭へ戻し続けるもの (いつも、前の音と混ぜている途中)、\n  \

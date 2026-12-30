@@ -20,6 +20,10 @@ use aoto_engine::voices::VOICES_PER_TRACK;
 
 use crate::sounds::Sound;
 
+mod synths;
+
+pub use synths::{all_voices_synthesized, Synth};
+
 /// 決まったプロジェクトを組み立てられなかった。コマンドや値の範囲が変わったときに起きる。
 #[derive(Debug, Clone, PartialEq)]
 pub enum BuildError {
