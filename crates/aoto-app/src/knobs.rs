@@ -154,7 +154,7 @@ pub(crate) struct Turn {
 }
 
 /// 録っている演奏の、つまみ。
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Knobs {
     /// 時刻と、進んだ長さ。
     count: Option<Count>,
@@ -209,6 +209,12 @@ impl Knobs {
         }
         self.seen = Some((heard.at_ms, heard.position, laps));
         self.now = self.now.max(elapsed).max(began.ticks());
+    }
+
+    /// いまの拍。折り返した印と報告の片方しか届いていないあいだは `None`。
+    pub(crate) fn position(&self, performance: &Performance) -> Option<Beats> {
+        let seen = self.seen.filter(|own| own.2 == performance.laps());
+        seen.map(|own| own.1)
     }
 
     /// 遅れて届く動きのためだけに覚えている長さより前。

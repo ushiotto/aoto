@@ -209,6 +209,7 @@ export type { RecordState } from "./RecordState";
 export type { Recording } from "./Recording";
 export type { RecordingChange } from "./RecordingChange";
 export type { Recoverable } from "./Recoverable";
+export type { RecoveredPerformance } from "./RecoveredPerformance";
 export type { RecoveredWork } from "./RecoveredWork";
 export type { Reduction } from "./Reduction";
 export type { Ref } from "./Ref";

@@ -73,7 +73,7 @@
 //! マクロで回したつまみなら、マクロの位置 ([`Change::MacroValue`]) も一緒に集める ([`crate::Session::draw`])。ラックの表を変えた段
 //! ([`Change::Racks`]) があれば、値も位置も、そこまで: 表は、そのときの位置ごと覚えているので、位置だけを越えさせると、Undo が古い位置を戻す。
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -2885,14 +2885,14 @@ impl Entry {
             }
             return mine.next().is_none().then_some(merged);
         }
-        let mut mine = dials(&self.changes)?;
-        let merged = dials(changes)?.into_iter().filter_map(|(dial, next)| {
-            let before = mine.iter().position(|(own, _)| *own == dial);
-            match before.map(|index| mine.swap_remove(index)) {
-                Some((_, before)) => Some(before.followed_by(next)),
-                None => (!next.changes_nothing()).then(|| Some(next.clone())),
-            }
-        });
+        let mut mine: HashMap<_, _> = dials(&self.changes)?.into_iter().collect();
+        let merged =
+            dials(changes)?
+                .into_iter()
+                .filter_map(|(dial, next)| match mine.remove(&dial) {
+                    Some(before) => Some(before.followed_by(next)),
+                    None => (!next.changes_nothing()).then(|| Some(next.clone())),
+                });
         let merged: Option<Vec<Change>> = merged.collect();
         merged.filter(|_| mine.is_empty())
     }
@@ -2908,7 +2908,7 @@ impl Entry {
 }
 
 /// 続けて動かすつまみ 1 つ。違うつまみの書き換えは、どちらを先にしても同じ結果になる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Dial {
     Param(DeviceId, ParamId),
     Pad(PadId, ParamId),
@@ -2935,51 +2935,46 @@ impl Dial {
 
 /// `change` が、つまみ 1 つの書き換えなら、そのつまみ。
 fn dial_of(change: &Change) -> Option<Dial> {
-    dials(std::slice::from_ref(change))?
-        .first()
-        .map(|own| own.0)
+    match change {
+        Change::Param {
+            device_id, param, ..
+        } => Some(Dial::Param(*device_id, *param)),
+        Change::PadParam { pad_id, param, .. } => Some(Dial::Pad(*pad_id, *param)),
+        Change::StripValue {
+            track_id, param, ..
+        } => Some(Dial::Strip(*track_id, *param)),
+        // 足す・消すのは、量の書き換えではない。
+        Change::Send {
+            track_id,
+            to,
+            before: Some(before),
+            after: Some(after),
+        } if before.pre == after.pre => Some(Dial::Send(*track_id, *to)),
+        Change::Envelope {
+            clip_id,
+            target,
+            before: Some(_),
+            after: Some(_),
+        } => Some(Dial::Envelope(*clip_id, *target)),
+        Change::SongLine {
+            track_id,
+            target,
+            edit,
+        } if edit.keeps_the_line() => Some(Dial::Line(*track_id, *target)),
+        Change::MacroValue { macro_id, .. } => Some(Dial::Macro(*macro_id)),
+        Change::MasterVolume { .. } => Some(Dial::Master),
+        _ => None,
+    }
 }
 
 /// `changes` が、互いに違うつまみの書き換えだけなら、つまみと、その変更。
 fn dials(changes: &[Change]) -> Option<Vec<(Dial, &Change)>> {
-    let mut found: Vec<(Dial, &Change)> = Vec::with_capacity(changes.len());
-    for change in changes {
-        let dial = match change {
-            Change::Param {
-                device_id, param, ..
-            } => Dial::Param(*device_id, *param),
-            Change::PadParam { pad_id, param, .. } => Dial::Pad(*pad_id, *param),
-            Change::StripValue {
-                track_id, param, ..
-            } => Dial::Strip(*track_id, *param),
-            // 足す・消すのは、量の書き換えではない。
-            Change::Send {
-                track_id,
-                to,
-                before: Some(before),
-                after: Some(after),
-            } if before.pre == after.pre => Dial::Send(*track_id, *to),
-            Change::Envelope {
-                clip_id,
-                target,
-                before: Some(_),
-                after: Some(_),
-            } => Dial::Envelope(*clip_id, *target),
-            Change::SongLine {
-                track_id,
-                target,
-                edit,
-            } if edit.keeps_the_line() => Dial::Line(*track_id, *target),
-            Change::MacroValue { macro_id, .. } => Dial::Macro(*macro_id),
-            Change::MasterVolume { .. } => Dial::Master,
-            _ => return None,
-        };
-        if found.iter().any(|(own, _)| *own == dial) {
-            return None;
-        }
-        found.push((dial, change));
-    }
-    Some(found)
+    let mut found = HashSet::with_capacity(changes.len());
+    let own = changes.iter().map(|change| {
+        let dial = dial_of(change)?;
+        found.insert(dial).then_some((dial, change))
+    });
+    own.collect()
 }
 
 /// `changes` が、ノートの書き換えだけで、番号が増えていくか (だから、どれも違うノート)。いくつものノートをまとめて直すコマンドは、
@@ -2990,16 +2985,24 @@ fn in_note_order(changes: &[Change]) -> bool {
 }
 
 /// 続けて行ったつまみの書き換え `changes` を、同じつまみなら 1 つにまとめたもの。
-fn condensed(changes: impl IntoIterator<Item = Change>) -> Vec<Change> {
+///
+/// つなげるのは同じつまみだけなので、前のものは、つまみで引く: 演奏 1 回で、つまみ 2,000 個を 14 万回動かすことがある。
+fn condensed(changes: impl IntoIterator<Item = (Dial, Change)>) -> Vec<Change> {
     let mut kept: Vec<Change> = Vec::new();
-    for change in changes {
-        let joined = kept.iter_mut().rev().find_map(|own| {
-            let joined = own.followed_by(&change)?;
-            Some((own, joined))
+    let mut places: HashMap<Dial, Vec<usize>> = HashMap::new();
+    for (dial, change) in changes {
+        let own = places.entry(dial).or_default();
+        let joined = own.iter().rev().find_map(|index| {
+            let joined = kept.get(*index)?.followed_by(&change)?;
+            Some((*index, joined))
         });
-        match joined {
-            Some((own, joined)) => *own = joined,
-            None => kept.push(change),
+        if let Some((index, joined)) = joined {
+            if let Some(own) = kept.get_mut(index) {
+                *own = joined;
+            }
+        } else {
+            own.push(kept.len());
+            kept.push(change);
         }
     }
     kept
@@ -3230,17 +3233,25 @@ impl History {
         let own = self.undo.iter().rev();
         let own = own.take_while(|own| own.position.0 > since && own.is_of_dials());
         let from = self.undo.len() - own.count();
+        // 同じつまみが 2 度あれば、早いほうから。
+        let mut starts: HashMap<Dial, u64> = HashMap::with_capacity(turned.len());
+        for (dial, since) in turned {
+            let own = starts.entry(*dial).or_insert(since.0);
+            *own = since.0.min(*own);
+        }
         let mut found = Vec::new();
         for mut entry in self.undo.split_off(from) {
             self.bytes -= entry.bytes();
             let at = entry.position.0;
-            let is_own = |change: &Change| {
-                let dial = dial_of(change);
-                let mut turned = turned.iter();
-                turned.any(|(own, since)| Some(*own) == dial && at > since.0)
-            };
-            let (taken, rest) = entry.changes.into_iter().partition(is_own);
-            found.extend::<Vec<Change>>(taken);
+            let mut rest = Vec::new();
+            for change in entry.changes {
+                let dial = dial_of(&change);
+                let dial = dial.filter(|own| starts.get(own).is_some_and(|since| at > *since));
+                match dial {
+                    Some(dial) => found.push((dial, change)),
+                    None => rest.push(change),
+                }
+            }
             entry.changes = rest;
             if !entry.changes.is_empty() {
                 self.bytes += entry.bytes();
@@ -3782,10 +3793,84 @@ impl Ids {
 mod tests {
     use super::*;
     use crate::difference::tests::{commands, stage};
+    use crate::ids::IdAllocator;
     use crate::{Command, Session};
 
     fn tempo(before: f64, after: f64) -> Vec<Change> {
         vec![Change::Tempo { before, after }]
+    }
+
+    /// 前のものを、うしろから 1 つずつ見る [`condensed`]。つまみで引いても、これと同じになる。
+    fn condensed_one_by_one(changes: Vec<Change>) -> Vec<Change> {
+        let mut kept: Vec<Change> = Vec::new();
+        for change in changes {
+            let joined = kept.iter_mut().rev().find_map(|own| {
+                let joined = own.followed_by(&change)?;
+                Some((own, joined))
+            });
+            match joined {
+                Some((own, joined)) => *own = joined,
+                None => kept.push(change),
+            }
+        }
+        kept
+    }
+
+    /// トラック 3 本の、つまみと線の書き換え。
+    fn any_turn() -> impl proptest::strategy::Strategy<Value = Command> {
+        use proptest::prelude::*;
+        let param = || prop_oneof![Just(MixParam::Pan), Just(MixParam::VolumeDb)];
+        let value = || (0_u8..4).prop_map(|own| f32::from(own) / 4.0);
+        let line = (
+            1_usize..=3,
+            param(),
+            prop::collection::vec(value(), 1..3),
+            any::<bool>(),
+        );
+        prop_oneof![
+            4 => (1_usize..=3, param(), value()).prop_map(|(track, param, value)| Command::TrackSetMix {
+                track: track.into(),
+                param,
+                value,
+            }),
+            1 => value().prop_map(|volume_db| Command::MasterSetVolume { volume_db }),
+            3 => line.prop_map(|(track, param, values, in_song)| Command::EnvelopeSet {
+                track: track.into(),
+                scene: if in_song { crate::LineHome::Song } else { 1.into() },
+                target: crate::EnvelopeTarget::TrackMix { param },
+                points: (0_u32..).zip(values).map(|(at, own)| format!("{at}:{own}").parse().expect("a point")).collect(),
+            }),
+        ]
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn condensing_by_dial_is_the_same_as_looking_at_every_change(
+            turns in proptest::collection::vec(any_turn(), 1..60),
+        ) {
+            let mut session = Session::default();
+            session.dispatch(&Command::SceneAdd { name: "A".to_owned() }).expect("scene");
+            for name in ["1", "2", "3"] {
+                session.dispatch(&Command::TrackAdd { name: name.to_owned() }).expect("track");
+            }
+            for track in 1..=3_usize {
+                let name = "c".to_owned();
+                session.dispatch(&Command::ClipSet { track: track.into(), scene: 1.into(), name }).expect("clip");
+            }
+            let mut changes = Vec::new();
+            for turn in &turns {
+                let mut project = session.project().clone();
+                let mut ids = IdAllocator::after(project.max_id());
+                let crate::command::Route::Edit(edit) = turn.route() else { panic!("an edit") };
+                let planned = project.plan(edit, &mut ids).expect("plan");
+                apply_all(&planned, &mut project, Direction::Forward).expect("apply");
+                changes.extend(planned);
+                session.dispatch(turn).expect("turn");
+            }
+            let own: Vec<_> = changes.into_iter().filter_map(|own| Some((dial_of(&own)?, own))).collect();
+            let slow = condensed_one_by_one(own.iter().map(|own| own.1.clone()).collect());
+            proptest::prop_assert_eq!(condensed(own), slow);
+        }
     }
 
     /// 上限を小さくして、古い段から捨てられることを見る。

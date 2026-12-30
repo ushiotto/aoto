@@ -277,7 +277,10 @@ fn recovery_dir_from(chosen: Option<OsString>, home: Option<OsString>) -> Result
 fn keep_the_journal_flushed(handle: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut watch = ProtectionWatch::START;
+        let began = Instant::now();
         loop {
+            // 書いた下書きも、すぐあとの書き出しで、ディスクに届く。
+            (handle.state::<AppState>()).draft_the_performance(began.elapsed());
             let changed = watch.flush(&mut handle.state::<AppState>().app());
             if let Some(change) = changed {
                 match &change.protection {

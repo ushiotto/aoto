@@ -53,6 +53,7 @@ test("the button says why it cannot start while the input is recorded", () => {
 test("the progress says what it waits for, then where it began and how many clips", () => {
   expect(progressText({ turn: 1, clips: 0, knobs: 0 }, 0, FOUR)).toBe("再生すると録りはじめます");
   expect(progressText({ ...LIVE, began: 16 }, 3, FOUR)).toBe("小節 5 から · 3 個");
+  expect(progressText({ ...LIVE, knobs: 2 }, 8, FOUR)).toBe("小節 1 から · 8 個 · つまみ 2 つ");
 });
 
 test("a result says what was laid, where it began and ended, and nothing more when all went well", () => {
@@ -64,6 +65,15 @@ test("a result says what was laid, where it began and ended, and nothing more wh
   });
   const three = project({ transport: transport({ time_signature: { numerator: 3, denominator: 4 } }) });
   expect(told({ to: 6 }, { project: three })?.detail).toContain("小節 3 で終わりました");
+});
+
+test("knob movements are counted, and a value that could not be written draws attention with its name", () => {
+  expect(told({ knobs: 3 })).toMatchObject({ title: "演奏を曲に並べました (12 個 · つまみ 3 つ)", look: "done" });
+  expect(told({ placed: 0, knobs: 1 })?.title).toBe("つまみの動きを曲に書きました (1 つ)");
+  const left = { track: "master", target: { type: "track_mix", param: "volume_db" }, message: "" } as const;
+  const text = told({ knobs_left_out: [{ ...left, reason: "document_full" }] });
+  expect(text?.look).toBe("troubled");
+  expect(text?.detail).toMatch(/「Master · 音量」は、曲全体の/u);
 });
 
 test("an end that was not asked for, copies and what was left out are told", () => {

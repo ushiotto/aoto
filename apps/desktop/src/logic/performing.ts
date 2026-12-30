@@ -1,6 +1,7 @@
 // 演奏を曲に録る: 送る依頼と、進み・結果を言う言葉。React にも Tauri にも依存しない。
 import type { SongRecorded, SongRecording, TimeSignature, View } from "../types";
 import type { Delivery } from "./outbox";
+import { knobsText, leftOutNotes } from "./performedKnobs";
 import type { BarText } from "./recordingText";
 import { ENDS } from "./recordingText";
 import { whyNot } from "./refusal";
@@ -34,16 +35,19 @@ const barAt = (beat: number, signature: TimeSignature) => Math.floor(beat / barO
 export const whyNotPerforming = ({ recording }: Pick<View, "recording">): string | null =>
   recording === undefined ? null : "入力を録音しているあいだは、曲に録れません。先に録音を終えてください";
 
-/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。 */
-export const progressText = ({ began }: SongRecording, clips: number, signature: TimeSignature): string =>
-  began === undefined ? "再生すると録りはじめます" : `小節 ${barAt(began, signature)} から · ${clips} 個`;
+/** 録っている演奏の進み。`clips` は、いま終えたら並ぶ数。つまみは、手が触った値の数。 */
+export const progressText = ({ began, knobs }: SongRecording, clips: number, signature: TimeSignature): string =>
+  began === undefined
+    ? "再生すると録りはじめます"
+    : `小節 ${barAt(began, signature)} から · ${clips} 個${knobsText(knobs)}`;
 
-function titleOf({ from, placed, changed, problem, end }: SongRecorded): string {
+function titleOf({ from, placed, knobs, changed, problem, end }: SongRecorded): string {
   if (problem !== undefined) return "演奏を曲に並べられませんでした";
   if (end === "document_replaced" || end === "quit") return "演奏は、曲に並べずに捨てました";
   if (from === null) return "演奏を録りませんでした";
   if (!changed) return "曲は変わっていません";
-  return placed === 0 ? "曲の、止めていたところを空けました" : `演奏を曲に並べました (${placed} 個)`;
+  if (placed > 0) return `演奏を曲に並べました (${placed} 個${knobsText(knobs)})`;
+  return knobs > 0 ? `つまみの動きを曲に書きました (${knobs} つ)` : "曲の、止めていたところを空けました";
 }
 
 /** 人が、そうなると分かっていてした終わり方: 注意の色にはしない。 */
@@ -63,6 +67,7 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
   if (result.document !== document && result.end !== "document_replaced") return null;
   const { from, to, from_copies: copies, left_out: left, problem, end, changed } = result;
   const { time_signature: signature } = project.transport;
+  const leftOut = leftOutNotes(project, result);
   const notes = [
     problem === undefined ? null : `理由: ${problem}`,
     ENDS[end],
@@ -71,8 +76,9 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
       : `小節 ${barAt(from, signature)} で録りはじめ、小節 ${barAt(to, signature)} で終わりました`,
     copies > 0 ? `${copies} 個は、録っているあいだに消えたので、鳴ったときの写しから置きました` : null,
     left > 0 ? `${left} 個は、短すぎるか、トラックか音がもう無いので、置いていません` : null,
+    ...leftOut,
   ].filter((note) => note !== null);
-  const troubled = !changed || left > 0 || !WANTED.has(end);
+  const troubled = !changed || left > 0 || leftOut.length > 0 || !WANTED.has(end);
   return {
     label: "演奏の結果",
     title: titleOf(result),
