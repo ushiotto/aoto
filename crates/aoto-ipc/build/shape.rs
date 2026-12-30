@@ -59,8 +59,8 @@ pub fn shape(read: impl Fn(&str) -> Option<String>) -> Shape {
             }
         }
     }
-    let [a, b, c, d, e, f, g, h] = hash.to_be_bytes();
-    let folded = u32::from_be_bytes([a, b, c, d]) ^ u32::from_be_bytes([e, f, g, h]);
+    // 31 ビットに畳む。いつも収まる。
+    let folded = u32::try_from((hash ^ (hash >> 32)) & u64::from(FIRST - 1)).unwrap_or(0);
     Shape {
         files,
         missing,

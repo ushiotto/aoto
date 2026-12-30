@@ -42,7 +42,8 @@ fn of(path: &Path, user: u32) -> Vec<Elsewhere> {
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let name = entry.file_name().into_string().ok()?;
-            let named = name.starts_with("aoto-v") && name.ends_with(".sock") && name != own;
+            let version = name.strip_prefix("aoto-v")?.strip_suffix(".sock")?;
+            let named = !version.is_empty() && name != own;
             // リンクは、たどらずに外す。
             let about = named.then(|| entry.metadata().ok()).flatten()?;
             let ours = about.file_type().is_socket() && about.uid() == user;

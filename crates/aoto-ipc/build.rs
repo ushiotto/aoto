@@ -35,11 +35,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let made = made::made(&folder, &shape.files, now);
-    let version = shape.version;
-    let out = Path::new(&std::env::var("OUT_DIR")?).join("protocol.rs");
+    let version = grouped(u64::from(shape.version));
+    let made = made.map_or("None".to_owned(), |own| format!("Some({})", grouped(own)));
+    let text = format!("const VERSION: u32 = {version};\nconst MADE: Option<u64> = {made};\n");
     std::fs::write(
-        out,
-        format!("const VERSION: u32 = {version};\nconst MADE: Option<u64> = {made:?};\n"),
+        Path::new(&std::env::var("OUT_DIR")?).join("protocol.rs"),
+        text,
     )?;
     Ok(())
+}
+
+/// `1234567` を `1_234_567` と書く (作るコードも、clippy が読む)。
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push('_');
+        }
+        text.push(digit);
+    }
+    text
 }
