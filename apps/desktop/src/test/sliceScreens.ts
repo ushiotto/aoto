@@ -1,4 +1,4 @@
-// オーディオクリップを切り分ける段: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operations.test.tsx)。
+// オーディオクリップを切り分ける段: 途中のもの (unfinished.test.tsx) と、押して回る画面 (operationPresses.ts)。
 import { act, fireEvent } from "@testing-library/react";
 import { answering, external } from "./appHarness";
 import { settled } from "./chainHarness";

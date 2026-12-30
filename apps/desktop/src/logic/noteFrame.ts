@@ -3,6 +3,9 @@ import type { ClipId, Note } from "../types";
 import { choiceOf, type NoteChoice } from "./noteChoice";
 import { DRAG_THRESHOLD, GRID_HEIGHT, highestOf, isVisible, ROW_HEIGHT } from "./rollMath";
 
+/** 欄の、画面の中での場所 (`getBoundingClientRect`)。 */
+type Box = Pick<DOMRect, "left" | "top" | "width">;
+
 interface Point {
   x: number;
   y: number;
@@ -27,7 +30,7 @@ export interface NoteFrame extends FrameArea {
 }
 
 /** `client` を、欄の中の位置にする。外なら、縁。 */
-const within = (client: Point, box: DOMRect): Point => ({
+const within = (client: Point, box: Box): Point => ({
   x: Math.max(0, Math.min(box.width, client.x - box.left)),
   y: Math.max(0, Math.min(GRID_HEIGHT, client.y - box.top)),
 });
@@ -36,7 +39,7 @@ const within = (client: Point, box: DOMRect): Point => ({
 export function startFrame(
   area: FrameArea,
   client: Point,
-  box: DOMRect,
+  box: Box,
   held: { choice: NoteChoice | null; adds: boolean },
 ): NoteFrame {
   const from = within(client, box);
@@ -44,7 +47,7 @@ export function startFrame(
   return { ...area, from, to: from, width: box.width, base, adds: held.adds, moved: false };
 }
 
-export function pullFrame(frame: NoteFrame, client: Point, box: DOMRect): NoteFrame {
+export function pullFrame(frame: NoteFrame, client: Point, box: Box): NoteFrame {
   const to = within(client, box);
   const moved = frame.moved || Math.hypot(to.x - frame.from.x, to.y - frame.from.y) >= DRAG_THRESHOLD;
   return moved ? { ...frame, to, moved } : frame;
