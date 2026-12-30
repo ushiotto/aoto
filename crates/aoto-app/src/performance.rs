@@ -7,13 +7,15 @@
 //!   曲に戻していたところは、書かなかったのと同じ: 前の周に書いたものも、そのまま残る。
 //! - **曲のどの拍を、いつ最後に通ったか** も覚える ([`Performance::road`])。録り始めてから進んだ長さ (ループで戻っても戻らない。録り始めた拍から
 //!   数える) で言う。つまみの動き ([`crate::knobs`]) は、これで曲に置く。
+//! - **パンチを入れていたら、範囲の中だけを書く** ([`Performance::within`])。外で鳴ったものも、聞いてはいる: 範囲に入る前から
+//!   鳴っているクリップは、途中から並ぶ。
 //! - **`offset` は、クリップの頭からどれだけ進んでいるか。** 折り返しをまたいで鳴り続けると、頭は曲の頭より前になりうる。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use aoto_core::{
-    Beats, Clip, ClipId, Passage, Performed, PerformedClip, PerformedStretch, Project, TakeEnd,
-    TrackId,
+    BeatRange, Beats, Clip, ClipId, Passage, Performed, PerformedClip, PerformedStretch, Project,
+    TakeEnd, TrackId,
 };
 use aoto_engine::marks::{Marked, Played, PlayedMark};
 use aoto_ipc::{PerformedNow, PerformedSpan, PerformedTrack};
@@ -61,6 +63,8 @@ pub(crate) enum Source {
 /// 録っている演奏。印を順に聞く。
 #[derive(Debug, Clone, Default)]
 pub struct Performance {
+    /// 書いてよい範囲。`None` なら、どこでも。
+    window: Option<BeatRange>,
     /// ループで戻ったぶんの長さと、戻った回数。
     lap: u64,
     laps: usize,
@@ -79,15 +83,50 @@ pub struct Performance {
 }
 
 impl Performance {
+    /// `window` の中だけを書く演奏。
+    #[must_use]
+    pub fn within(window: Option<BeatRange>) -> Self {
+        Self {
+            window,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub const fn window(&self) -> Option<BeatRange> {
+        self.window
+    }
+
+    /// いま拍 `position` にいて、曲が `looped` で折り返すなら、範囲はもう終わっていて、戻ってもこないか。
+    pub(crate) fn is_past(&self, position: Beats, looped: Option<BeatRange>) -> bool {
+        self.window
+            .is_some_and(|window| !comes_back(window, position, looped))
+    }
+
+    /// `road` のうち、書いてよいところ。
+    pub(crate) fn in_window(&self, road: Vec<Passage>) -> Vec<Passage> {
+        let Some(window) = self.window else {
+            return road;
+        };
+        let (start, end) = (window.start().ticks(), window.end().ticks());
+        let cut = |own: Passage| {
+            let (from, at) = (own.from.ticks(), own.at.ticks());
+            let stop = at + own.to.ticks().saturating_sub(from);
+            let (first, last) = (at.max(start), stop.min(end));
+            (first < last).then(|| Passage {
+                from: Beats::from_ticks(from + (first - at)),
+                to: Beats::from_ticks(from + (last - at)),
+                at: Beats::from_ticks(first),
+            })
+        };
+        road.into_iter().filter_map(cut).collect()
+    }
+
     /// 鳴ったクリップを、いまの文書から写しておく。あとで消されても、並べられるように。印を聞くたびに、すぐあとで呼ぶ。
     pub fn keep_copies(&mut self, project: &Project) {
         let missing = self.copies.iter_mut().filter(|(_, own)| own.is_none());
         for (id, copy) in missing {
-            let mut slots = project
-                .tracks
-                .iter()
-                .flat_map(|own| own.clips.iter().flatten());
-            *copy = slots.find(|own| own.id == *id).cloned().map(Box::new);
+            *copy = project.clip_wherever(*id).cloned().map(Box::new);
         }
     }
 
@@ -238,6 +277,11 @@ impl Performance {
                 Played::Stopped => None,
                 Played::Clip { clip, .. } => Some(*clip),
             };
+            let since = match self.window {
+                Some(window) if *since >= window.end() => return None,
+                Some(window) => window.start().max(*since),
+                None => *since,
+            };
             let start = since.to_f64();
             Some(PerformedNow { start, clip })
         };
@@ -308,15 +352,28 @@ impl Performance {
                 offset: origin.elapsed(since),
             },
         };
-        if since < end {
+        let from = self.window.map_or(since, |own| since.max(own.start()));
+        let end = self.window.map_or(end, |own| end.min(own.end()));
+        if from < end {
             let new = Stretch {
                 start: since,
                 end,
                 what,
             };
-            put(self.laid.entry(track).or_default(), new);
+            put(self.laid.entry(track).or_default(), new.starting_at(from));
         }
     }
+}
+
+/// 曲が `position` から進んで、`window` の中に (まだ) いるか、また入るか。`looped` は、折り返す範囲。
+///
+/// 範囲の手前でループしているなら、待つ: ループを切れば、範囲に進む。
+///
+/// ちょうどループの終わりにいたら、折り返すものとして待つ: ブロックがそこで切れると、折り返す前の位置が届く。折り返さずに
+/// 進むなら、次に届く位置で分かる。
+fn comes_back(window: BeatRange, position: Beats, looped: Option<BeatRange>) -> bool {
+    let meets = |own: BeatRange| window.start() < own.end() && window.end() > own.start();
+    position < window.end() || looped.is_some_and(|own| position <= own.end() && meets(own))
 }
 
 /// `new` を通った。前にそこを通ったことは、`new` の範囲だけなくなる。

@@ -19,6 +19,18 @@ pub struct SongRecording {
     pub clips: usize,
     /// 手が触った値の数 (曲の線にできるもの)。
     pub knobs: usize,
+    /// パンチを入れて始めたら、曲に並ぶ範囲。始めたときのもので、あとで動かしても変わらない。入れていなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub punch: Option<PunchedRange>,
+}
+
+/// 曲の `[start, end)` (拍)。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct PunchedRange {
+    pub start: f64,
+    pub end: f64,
 }
 
 /// 演奏のあいだに手が動かしたのに、曲の線にならなかった (か、途中までになった) 値。つまみの値は、どれも、手が置いたところ。
@@ -50,6 +62,8 @@ pub enum KnobLeftOutReason {
     DocumentFull,
     /// 並べるときには、トラックか、つまみがなくなっていた。
     Gone,
+    /// 線は書いた。前には線がなかったので、パンチの範囲の外では、触る前の値のまま: 曲を鳴らすと、つまみは、手が置いたところから、そこへ戻る。
+    OutsidePunch,
 }
 
 /// 演奏を曲に録った結果。

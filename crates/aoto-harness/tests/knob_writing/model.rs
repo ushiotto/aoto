@@ -464,17 +464,33 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
                 let undoes = matches!(step, Step::Undo);
                 let mut after = model.clone();
                 after.end_all(&rig);
-                let known = model.can_undo() || after.can_undo();
-                let passes = if undoes { after.undo() } else { after.redo() };
-                let command = if undoes { Command::Undo } else { Command::Redo };
-                if undoes && !known {
+                if undoes && !(model.can_undo() || after.can_undo()) {
                     // 用意の段まで戻ってしまう。
                     continue;
                 }
-                prop_assert_eq!(rig.attempt(command).is_ok(), passes);
-                if passes {
-                    model = after;
+                let (there, back) = if undoes {
+                    (Command::Undo, Command::Redo)
+                } else {
+                    (Command::Redo, Command::Undo)
+                };
+                // 手を終えて書いた線が、もとと同じなら、段はできない。同じかどうかは、1 度戻して、終えたところを見るまで分からない。
+                let foreseen = if undoes { true } else { after.clone().redo() };
+                let passes = rig.attempt(there.clone()).is_ok();
+                prop_assert!(passes || !foreseen);
+                if !passes {
+                    continue;
                 }
+                let gone = rig.project();
+                rig.run(back);
+                after.check(&rig)?;
+                let stays = undoes && !after.can_undo();
+                if !stays {
+                    let known = if undoes { after.undo() } else { after.redo() };
+                    prop_assert!(known);
+                    rig.run(there);
+                    prop_assert_eq!(rig.project(), gone);
+                }
+                model = after;
             }
             _ => {
                 let Some((command, part)) = plain(&step, now) else {
