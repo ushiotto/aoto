@@ -348,12 +348,12 @@
   .sound-filters select {
     flex: none;
     width: 68px;
-    height: 24px;
     padding: 0 4px;
   }
 
-  .sound-filters button {
-    height: 24px;
+  /* 絞る一覧と同じ高さ。 */
+  .found-search .sample-search {
+    height: 22px;
   }
 }
 
