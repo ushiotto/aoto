@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { useFoundDrag } from "../hooks/useFoundDrag";
+import { useArrivals } from "../hooks/useArrivals";
 import type { Session } from "../hooks/useSession";
 import { useStripFold } from "../hooks/useStripFold";
 import { findHost } from "../logic/host";
@@ -19,12 +19,12 @@ interface Props extends Pick<ComponentProps<typeof Board>, "view" | "meters"> {
 export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
-  const { arrival, grip } = useFoundDrag(session, view);
+  const { arrival, landing, note, grip } = useArrivals(session, view);
   const fold = useStripFold(opensBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
-    <DrivenBy view={view} audio={session.audio.status}>
+    <DrivenBy view={view} audio={session.audio.status} landing={landing}>
       <div className={`desk${fold.folded ? " folded" : ""}`}>
         <div className="stage">
           <Board
@@ -33,6 +33,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
             selected={selected}
             lifted={lifted}
             arrival={arrival}
+            note={note}
             meters={meters}
             fold={fold}
             panel={chained ? { host: chained.id, face: session.face } : null}

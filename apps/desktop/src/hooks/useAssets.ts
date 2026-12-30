@@ -1,6 +1,15 @@
 import { useCallback, useState } from "react";
 import { pickAudioFile } from "../api";
-import { assetRequest, importing, importingFound, locating, needsFile, VERIFY, type AssetAim } from "../logic/assets";
+import {
+  assetRequest,
+  importing,
+  importingFound,
+  importingInto,
+  locating,
+  needsFile,
+  VERIFY,
+  type AssetAim,
+} from "../logic/assets";
 import { slotOf } from "../logic/foundImport";
 import { foundWhy, type FoundWhy } from "../logic/foundWhy";
 import type { Delivery } from "../logic/outbox";
@@ -36,6 +45,10 @@ export interface AssetActions {
   verify: (seen: View) => void;
   /** ファイルを選ばない依頼: 調べる・隔離する・戻す・集める。 */
   tidy: (seen: View, aim: AssetAim) => void;
+  /** Finder から落ちたファイル `path` を取り込み、`into` に置く (なければ、取り込むだけ)。 */
+  importDropped: (seen: View, path: string, into?: ImportTarget) => void;
+  /** 頼む前に断るわけを、下の帯に出す。 */
+  refuse: (why: string) => void;
   /** 一覧を開く・閉じる。 */
   show: (open: boolean) => void;
   /** 写せなかったファイルの知らせを、片づける。 */
@@ -92,12 +105,12 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
     [send],
   );
   const start = useCallback(
-    async (seen: View, aim: AssetAim): Promise<boolean> => {
+    async (seen: View, aim: AssetAim, given?: string): Promise<boolean> => {
       setProblem(null);
       const run = async (): Promise<Performed | null> => {
         const ready = await prepare(seen, aim);
         if ("why" in ready) return ready;
-        const path = needsFile(aim) ? await pickAudioFile() : "";
+        const path = needsFile(aim) ? (given ?? (await pickAudioFile())) : "";
         // 選ぶのをやめたら、何も言わない。
         return path === null ? null : deliver(seen, ready.current, aim, path);
       };
@@ -146,6 +159,12 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
     },
     [start],
   );
+  const importDropped = useCallback(
+    (seen: View, path: string, into?: ImportTarget) => {
+      void start(seen, importingInto(into), path);
+    },
+    [start],
+  );
   const show = useCallback(
     (shown: boolean) => {
       setProblem(null);
@@ -153,5 +172,5 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
     },
     [open],
   );
-  return { importFile, importFound, locate, verify, tidy, show, closeBehind, problem };
+  return { importFile, importFound, importDropped, refuse: failed, locate, verify, tidy, show, closeBehind, problem };
 }

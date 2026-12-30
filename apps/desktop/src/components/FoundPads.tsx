@@ -1,7 +1,7 @@
 import type { Found } from "../hooks/useFound";
 import { usePads } from "../hooks/usePads";
 import type { Session } from "../hooks/useSession";
-import { drumsOf, PADS_FULL, padTarget, type PadLanding } from "../logic/foundPads";
+import { drumsOf, PADS_FULL, padTarget } from "../logic/foundPads";
 import { plain } from "../logic/plainText";
 import type { Track, View } from "../types";
 import { OpButton } from "./OpButton";
@@ -10,7 +10,6 @@ import { PadGrid } from "./PadGrid";
 interface Props {
   view: View;
   found: Found;
-  landing: PadLanding | null;
   session: Pick<Session, "sound" | "run" | "selected">;
 }
 
@@ -24,7 +23,7 @@ export function FoundPads(props: Props) {
  * 音を探す欄の中の、選んでいるドラムのパッド。見つけた音は、マスへ運ぶか、マスを選んでボタンで入れる (どちらも依頼は 1 つ)。
  * マス目のキーは、デバイスの欄のものと同じ: Enter でそのパッドを聞き、Delete で消す。
  */
-function Kit({ view, track, found: { list, why, start }, landing, session }: Props & { track: Track }) {
+function Kit({ view, track, found: { list, why, start }, session }: Props & { track: Track }) {
   const pads = usePads(view, track, session.sound.send, session.run);
   const { note } = pads.choice;
   const target = padTarget(view.project, { track: track.id, note, pad: pads.pad?.id ?? null });
@@ -36,7 +35,6 @@ function Kit({ view, track, found: { list, why, start }, landing, session }: Pro
         track={track}
         pads={pads}
         prefix={plain(track.name)}
-        landing={landing}
         middle={
           <OpButton
             operation="sound_import"
