@@ -401,6 +401,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | サンプルは、台帳と合うものだけが鳴る。ない・壊れた・大きすぎるものは、無音と状態になる | `aoto-file/tests/samples.rs`、`aoto-app/tests/assets/samples.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
+| 鳴らしながら編集したチェーンの音 (バイパス、並べ替え、挿す・抜く、余韻、動く値、つなぎの途中の編集、鳴らし直し) を、エフェクトの種類ごとに、1 ビットも変えない | `aoto-harness/tests/migrated_audio.rs` (`migrated/edited.rs`) | 3 |
 | 音源の部品 (`aoto_engine::synth`) は、処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
 | FM の発音は、途中から鳴らしても、頭から鳴らしたものと合う。ブロックの切り方で変わらない。鳴っているあいだに回したつまみは、跳ねずに効く | `aoto-engine/src/voices/fm.rs` のテスト、`aoto-engine/tests/fm.rs` | 3 |
 | ウェーブテーブルの発音も同じ。表は折り返さず、ワープしても直流が残らない | `aoto-engine/src/voices/wavetable.rs`・`tables.rs` のテスト、`aoto-engine/tests/wavetable.rs` | 3 |

@@ -9,7 +9,7 @@
 //!    種がノートの ID で、版 4 までの見本を上げたものと版 5 の見本は、ID の振り方が違う。
 //! 2. **その音が、意図せず変わらない。** 音の指紋のプロジェクトと、版 4 の見本を上げたもの・版 5 の見本のすべてのシーンのハッシュを、
 //!    OS と CPU ごとに `tests/migrated/bits.txt` に記録してある (三角関数などの最下位ビットが違うため。
-//!    幅を持たせて比べることはしない)。**記録のない環境では、テストが落ちる** (何も比べずに通ることはない)。
+//!    幅を持たせて比べることはしない)。鳴らしながら編集したチェーン (`migrated/edited.rs`) も、同じ記録に入る。**記録のない環境では、テストが落ちる** (何も比べずに通ることはない)。
 //!
 //! 版 4 までの aoto が鳴らした音そのものとの比較は、音源を作り直したとき (#26) に終わった (前のテストは
 //! `legacy_audio.rs`)。いまの記録は、作り直したあとの音。チェーンの加工が前のエンジンと同じビットであることは、
@@ -26,6 +26,9 @@ use std::path::PathBuf;
 use aoto_core::{Command, Project, Session};
 use aoto_engine::render_offline;
 use aoto_harness::{projects, sounds};
+
+#[path = "migrated/edited.rs"]
+mod edited;
 
 const SAMPLE_RATE: u32 = 48_000;
 const FRAMES: usize = 96_000;
@@ -171,7 +174,7 @@ fn an_untouched_mixer_is_bit_identical_to_the_version_without_one() {
     }
 }
 
-/// 記録するもの: 音の指紋のプロジェクトと、版 4 (上げたもの) と版 5 の見本のシーンそれぞれ。(名前, ハッシュ, 鳴っているか)。
+/// 記録するもの: 音の指紋のプロジェクトと、版 4 (上げたもの) と版 5 の見本のシーンそれぞれと、鳴らしながら編集したチェーン。(名前, ハッシュ, 鳴っているか)。
 fn recorded_cases() -> Vec<(String, u64, bool)> {
     let golden = projects::golden().expect("build the golden projects");
     let mut cases: Vec<(String, Session)> = golden
@@ -187,12 +190,25 @@ fn recorded_cases() -> Vec<(String, u64, bool)> {
     }
     cases
         .into_iter()
-        .map(|(name, session)| {
-            let samples = rendered(&session);
+        .map(|(name, session)| (name, rendered(&session)))
+        .chain(edited::cases())
+        .map(|(name, samples)| {
             let sounding = samples.iter().any(|sample| *sample != 0.0);
             (name, hash(&samples), sounding)
         })
         .collect()
+}
+
+/// 編集したチェーンの場面は、どれも別の音。同じ音が 2 つあれば、その場面は何も確かめていない。
+#[test]
+fn every_edited_chain_sounds_of_its_own() {
+    let mut heard: BTreeMap<u64, String> = BTreeMap::new();
+    for (name, samples) in edited::cases() {
+        assert!(samples.iter().all(|sample| sample.is_finite()), "{name}");
+        if let Some(twin) = heard.insert(hash(&samples), name.clone()) {
+            panic!("{name} は {twin} と同じ音です");
+        }
+    }
 }
 
 /// どの環境の記録にも、同じ名前が並ぶ。1 つの環境だけに足した記録は、その環境の CI を待たずに、ここで見つかる。
