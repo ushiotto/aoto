@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 import { flushSync } from "react-dom";
+import type { Spots } from "../logic/spread";
 import { onFileDrag, type FileDrag } from "../api";
 import { filesArrival, filesAt, liveFiles, type FileHold } from "../logic/fileDrop";
 import { droppedAt, type Arrival } from "../logic/foundDrag";
@@ -26,6 +27,11 @@ export function useFileDrop(
   const { refuse } = assets;
   const [hold, setHold] = useBound<FileHold>((held) => (modal ? null : liveFiles(held, view)));
   const arrival = filesArrival(view, hold, imports.last?.busy === true || job !== null);
+  /** いくつもの音を取り込み、入ったら、はじめのクリップを選ぶ。 */
+  const takeAll = async (paths: readonly string[], { track, scenes: [scene], into }: Spots) => {
+    const isIn = await assets.importSeveral(view, paths, into);
+    if (isIn && track !== null && scene !== undefined) select({ track, scene });
+  };
   const drop = ({ at }: Extract<FileDrag, { type: "drop" }>) => {
     if (modal) {
       refuse("ダイアログが出ているあいだは、ファイルを取り込めません。閉じてから、もう 1 度落としてください");
@@ -34,7 +40,10 @@ export function useFileDrop(
     const slot = arrival?.at ?? null;
     const target = droppedAt(arrival, pointingAt(at, false));
     const [path] = hold?.paths ?? [];
-    if (target?.what === "midi" && path !== undefined && slot !== null) {
+    const spots = target === null ? undefined : arrival?.spots;
+    if (spots !== undefined) {
+      void takeAll(hold?.paths ?? [], spots);
+    } else if (target?.what === "midi" && path !== undefined && slot !== null) {
       select(slot);
       midiFiles.reading.open(slot, path);
     } else if (target !== null && path !== undefined) assets.importDropped(view, path, target.into);

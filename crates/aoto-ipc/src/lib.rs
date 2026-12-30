@@ -45,6 +45,7 @@ mod preview;
 mod recorded;
 mod recording;
 mod server;
+mod several;
 mod slice;
 mod song_recording;
 mod sounds;
@@ -104,6 +105,7 @@ pub use recording::{
     TakeList, TakeResult, UnreadableTake,
 };
 pub use server::{serve, serve_with, Reply, Server};
+pub use several::{SeveralOrder, Spread, MAX_FILES_AT_ONCE};
 pub use slice::{SliceBy, SliceCut, SliceOrder, SliceReport};
 pub use song_recording::{
     beats as song_beats, KnobLeftOut, KnobLeftOutReason, PerformanceChange, PerformedNow,
@@ -297,6 +299,15 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         seen: Option<SoundSeen>,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// いくつもの音声ファイルを、1 つの編集で取り込む ([`Request::AssetImport`] の、まとめて頼む形)。Undo 1 回ですべて戻る。
+    ///
+    /// 1 つでも取り込めなければ、何も変えずに断り、取り込めないファイルをすべて言う。入れるところが足りないときも断る。
+    /// もうあるものは替えない ([`Spread`])。取り込んだものは、ファイルの順に [`View::imported_together`]。
+    AssetsImport {
+        order: SeveralOrder,
         #[serde(flatten)]
         expected: Expected,
     },
@@ -942,6 +953,7 @@ impl Request {
             | Self::Touch { .. }
             | Self::PresetLoad { .. }
             | Self::AssetImport { .. }
+            | Self::AssetsImport { .. }
             | Self::MidiImport { .. }
             | Self::Bounce { .. }
             | Self::ClipSlice { .. }
@@ -1143,6 +1155,9 @@ pub struct AssetAnswer {
     /// `asset-import` の結果 ([`View::imported`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported: Option<Imported>,
+    /// `assets-import` の結果 ([`View::imported_together`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_together: Option<Vec<Imported>>,
     /// `asset-verify` / `asset-unused` / `asset-purge` / `asset-restore` の結果。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_report: Option<Box<AssetReport>>,
@@ -1238,6 +1253,7 @@ impl From<&View> for AssetAnswer {
             asset_help: view.asset_help.clone(),
             left_behind: view.left_behind.clone(),
             imported: view.imported,
+            imported_together: view.imported_together.clone(),
             asset_report: view.asset_report.clone(),
             result_of: view.result_of.clone(),
             recording: view.recording.clone(),
@@ -1801,7 +1817,7 @@ pub enum SendError {
 /// 既定のソケットの名前にも入る ([`default_socket_name`]) ので、版の違う CLI とアプリは、ふつうは互いを見つけない。
 ///
 /// 形を変えたら 1 上げる。上げ忘れると `tests/protocol.rs` が落ちる。
-pub const PROTOCOL_VERSION: u32 = 104;
+pub const PROTOCOL_VERSION: u32 = 105;
 
 /// 版 `version` のアプリが、既定で待ち受けるソケットの名前。版が違えば名前も違う。
 /// 版 1 (この数ができる前) の名前は `aoto.sock`。
@@ -2153,6 +2169,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub imported: Option<Imported>,
+    /// `assets_import` で取り込んだものと、入れたところ (ファイルの順)。ほかの答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub imported_together: Option<Vec<Imported>>,
     /// `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

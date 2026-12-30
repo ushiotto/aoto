@@ -615,7 +615,7 @@ impl App {
         };
         if !self.exports.has_thread() {
             self.jobs.named(id);
-            return Ok(Begun::Done(exported(export.run().outcome?)));
+            return Ok(Begun::Done(Box::new(exported(export.run().outcome?))));
         }
         self.exports.push(Asked {
             id,

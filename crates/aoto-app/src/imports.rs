@@ -50,7 +50,7 @@ impl Playing {
         })
     }
 
-    fn of(project: &Project, track: TrackId) -> Option<Self> {
+    pub(crate) fn of(project: &Project, track: TrackId) -> Option<Self> {
         let track = project.tracks.iter().find(|it| it.id == track)?;
         let source = track.source()?;
         Some(Self {

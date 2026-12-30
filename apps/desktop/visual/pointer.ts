@@ -20,11 +20,11 @@ export const grippable = (page: Page, from: string | { sound: string } | { pad: 
   return page.getByRole("option", { name: from.sound });
 };
 
-/** Finder から `names` のファイルを、スロット `to` の上まで運ぶ。落とさないので、何も送らない。 */
-export async function bringFiles(page: Page, { names, to }: { names: string[]; to: string }) {
+/** Finder から `names` のファイルを、`to` (スロットか、ドラムのマス) の上まで運ぶ。落とさないので、何も送らない。 */
+export async function bringFiles(page: Page, { names, to }: { names: string[]; to: string | { pad: string } }) {
   await takeReceived(page);
-  const box = await page.getByRole("button", { name: to, exact: true }).boundingBox();
-  if (box === null) throw new Error(`スロットがありません: ${to}`);
+  const box = await grippable(page, to).boundingBox();
+  if (box === null) throw new Error(`行き先がありません: ${JSON.stringify(to)}`);
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const paths = names.map((name) => `/Users/demo/Music/samples/${name}`);
   await page.evaluate((drag) => window.aotoDragFile?.(drag), { type: "enter" as const, paths, at });
