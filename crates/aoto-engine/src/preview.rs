@@ -685,6 +685,8 @@ impl Voice {
                     return Some(at + 1);
                 }
                 (self.phase, self.dipping) = (Phase::Waiting, false);
+                // 黙ったら、大きさも移り終わる ([`Self::add`] が、次のコールバックの頭でするのと同じ)。
+                self.gain = Gain::at(self.gain.to);
                 self.gaps += 1;
             }
         }
