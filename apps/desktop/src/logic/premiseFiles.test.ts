@@ -85,6 +85,8 @@ test("several files need every place they were shown to take, and no other", () 
   expect([objection(down, seen, song([3])), objection(up, seen, song([], 38))]).toEqual([null, null]);
   expect(objection(down, seen, song([2]))).toContain("空きが、見ていたときと変わっています");
   expect(objection(up, seen, song([], 37))).toContain("空きが、見ていたときと変わっています");
+  const kick = view({ project: { ...seen.project, tracks: [drumTrack([padOn(20, 60, null)], "kick")] } });
+  expect(objection(up, seen, kick)).toContain("空きが、見ていたときと変わっています");
   expect(objection(down, seen, view({ project: project({ tracks: [] }) }))).not.toBeNull();
   expect(objection({ op: "assets_import", order: { files } }, seen, song([1, 2, 3]))).toBeNull();
 });
