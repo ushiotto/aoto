@@ -3,7 +3,7 @@
 //! # 形: 台形積分のステートバリアブルフィルター
 //!
 //! どのバンドも、[`super::Svf`] と同じ積分器 2 つ (`ic1`、`ic2`) に、出力の混ぜ方 (`m0`、`m1`、`m2`) を足したもの。
-//! 直接型 ([`crate::dsp::Biquad`]) ではなくこの形にしたのは、つまみを動かしている最中のため:
+//! 直接型 (係数と、過去の入出力を持つ形) ではなくこの形にしたのは、つまみを動かしている最中のため:
 //!
 //! - **係数をどう動かしても発散しない。** 入力が 0 のとき、1 フレームで `ic1² + ic2²` はちょうど `4·g·k·v1²` だけ減る。`g` と `k` は
 //!   正なので、フレームごとに別の周波数・Q・ゲインにしても、増えることがない
@@ -500,12 +500,15 @@ pub fn eq_response_db(settings: &EqSettings, hz: f64, rate: f64) -> f64 {
 }
 
 #[cfg(test)]
+mod cookbook;
+
+#[cfg(test)]
 mod tests {
     use aoto_core::{DeviceKind, DeviceSettings, ParamId, ParamValue, Range, SampleRate};
     use proptest::prelude::*;
 
+    use super::cookbook::{Kind, Recipe};
     use super::*;
-    use crate::dsp::{BiquadKind, BiquadParams, Coefficients as Biquad};
 
     const RATES: [u32; 7] = [8_000, 44_100, 48_000, 96_000, 192_000, 384_000, 768_000];
 
@@ -556,9 +559,9 @@ mod tests {
     const OFF: ParamValue = ParamValue::BandSwitch(BandSwitch::Disabled);
 
     /// バンド 1 つだけを効かせた設定と、同じ設定の RBJ の 2 次フィルター。
-    fn one_band() -> Vec<(EqSettings, BiquadParams)> {
+    fn one_band() -> Vec<(EqSettings, Recipe)> {
         let number = ParamValue::Number;
-        let band = |kind, freq_hz, q, gain_db| BiquadParams {
+        let band = |kind, freq_hz, q, gain_db| Recipe {
             kind,
             freq_hz,
             q,
@@ -571,7 +574,7 @@ mod tests {
                     (ParamId::EqLowCutHz, number(250.0)),
                     (ParamId::EqLowCutQ, number(2.0)),
                 ]),
-                band(BiquadKind::HighPass, 250.0, 2.0, 0.0),
+                band(Kind::HighPass, 250.0, 2.0, 0.0),
             ),
             (
                 settings(&[
@@ -579,7 +582,7 @@ mod tests {
                     (ParamId::EqLowShelfDb, number(-15.0)),
                     (ParamId::EqLowShelfQ, number(1.5)),
                 ]),
-                band(BiquadKind::LowShelf, 300.0, 1.5, -15.0),
+                band(Kind::LowShelf, 300.0, 1.5, -15.0),
             ),
             (
                 settings(&[
@@ -587,7 +590,7 @@ mod tests {
                     (ParamId::EqBell1Db, number(24.0)),
                     (ParamId::EqBell1Q, number(4.0)),
                 ]),
-                band(BiquadKind::Peaking, 1_000.0, 4.0, 24.0),
+                band(Kind::Bell, 1_000.0, 4.0, 24.0),
             ),
             (
                 settings(&[
@@ -595,7 +598,7 @@ mod tests {
                     (ParamId::EqBell2Db, number(-12.0)),
                     (ParamId::EqBell2Q, number(0.5)),
                 ]),
-                band(BiquadKind::Peaking, 3_100.0, 0.5, -12.0),
+                band(Kind::Bell, 3_100.0, 0.5, -12.0),
             ),
             (
                 settings(&[
@@ -603,7 +606,7 @@ mod tests {
                     (ParamId::EqHighShelfDb, number(9.0)),
                 ]),
                 band(
-                    BiquadKind::HighShelf,
+                    Kind::HighShelf,
                     2_500.0,
                     f64::from(std::f32::consts::FRAC_1_SQRT_2),
                     9.0,
@@ -615,7 +618,7 @@ mod tests {
                     (ParamId::EqHighCutHz, number(3_500.0)),
                     (ParamId::EqHighCutQ, number(6.0)),
                 ]),
-                band(BiquadKind::LowPass, 3_500.0, 6.0, 0.0),
+                band(Kind::LowPass, 3_500.0, 6.0, 0.0),
             ),
         ]
     }
@@ -629,12 +632,11 @@ mod tests {
             let frames = rate as usize / 8;
             for (settings, twin) in one_band() {
                 let mut eq = tuned(&settings, rate);
-                let twin = Biquad::design(twin, SampleRate::clamped(rate));
                 for hz in [60.0, 250.0, 700.0, 1_000.0, 1_300.0, 3_100.0, 3_900.0] {
                     let formula = eq_response_db(&settings, hz, hz_of);
                     eq.clear();
                     let heard = measured_db(&mut eq, hz, rate, frames);
-                    let rbj = twin.magnitude_db(hz, SampleRate::clamped(rate));
+                    let rbj = twin.magnitude_db(hz, hz_of);
                     assert!(
                         (heard - formula).abs() < 1e-3,
                         "{rate} Hz, {hz} Hz: 音は {heard} dB、式は {formula} dB\n{settings:?}"

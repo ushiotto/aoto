@@ -221,7 +221,7 @@ fn join(clip: &mut Pool, keys: &mut Pool, hits: &Hits) {
 
 /// トラック 1 つぶんの発音プール。確保するのは [`Pool::new`] だけ (制御側)。
 #[derive(Debug)]
-pub struct Pool {
+pub(crate) struct Pool {
     slots: Vec<Slot>,
     /// 横取りされて、消えていく途中の発音の置き場 ([`VOICES_PER_TRACK`] 個。発音の置き場とは別)。
     tails: Vec<Option<(Voice, Fade)>>,
@@ -256,7 +256,7 @@ impl Default for Pool {
 
 impl Pool {
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::holding(MAX_NOTES_PER_CLIP)
     }
 
@@ -287,13 +287,13 @@ impl Pool {
 
     /// 鳴っているものが何もないか (余韻も、消えていく途中の発音も)。
     #[must_use]
-    pub const fn is_idle(&self) -> bool {
+    pub(crate) const fn is_idle(&self) -> bool {
         self.voiced | self.fading == 0
     }
 
     /// 数えたもの。`sounding` と `fading` は、いまの数。
     #[must_use]
-    pub const fn census(&self) -> Census {
+    pub(crate) const fn census(&self) -> Census {
         let mut census = self.census;
         census.sounding = self.voiced.count_ones() as u64;
         census.fading = self.fading.count_ones() as u64;
@@ -301,7 +301,7 @@ impl Pool {
     }
 
     /// 押さえている発音の、クリップとノート (発音した順)。
-    pub fn held(&self) -> impl Iterator<Item = (ClipId, NoteId)> + '_ {
+    pub(crate) fn held(&self) -> impl Iterator<Item = (ClipId, NoteId)> + '_ {
         let mut at = self.held.head;
         let slots = std::iter::from_fn(move || {
             let slot = self.slots.get(usize::from(at))?;

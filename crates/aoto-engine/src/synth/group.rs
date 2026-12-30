@@ -12,10 +12,10 @@ pub const MAX_FILTER_HZ: f64 = 22_000.0;
 const LADDER_MAX_FEEDBACK: f64 = 4.5;
 
 /// 1 組に並べる発音の数。
-pub const WIDTH: usize = LANES;
+pub(crate) const WIDTH: usize = LANES;
 
 /// 1 度に通すフレーム数の上限。
-pub const SPAN: usize = 32;
+pub(crate) const SPAN: usize = 32;
 
 /// フィルターの形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +80,7 @@ impl Group {
 
     /// `shape` の発音と、同じ組で通せるか。
     #[must_use]
-    pub fn admits(&self, shape: Shape) -> bool {
+    pub(crate) fn admits(&self, shape: Shape) -> bool {
         self.ladder == (shape == Shape::Ladder)
     }
 

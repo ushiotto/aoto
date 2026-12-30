@@ -3,10 +3,10 @@
 use std::f64::consts::TAU;
 
 /// パルス幅 (矩形波の +1 の割合、三角波の上りの割合) の範囲。
-pub const MIN_PULSE_WIDTH: f64 = 0.01;
-pub const MAX_PULSE_WIDTH: f64 = 0.99;
+pub(crate) const MIN_PULSE_WIDTH: f64 = 0.01;
+pub(crate) const MAX_PULSE_WIDTH: f64 = 0.99;
 /// 1 フレームで進む位相 (周波数 / サンプルレート) の上限。ナイキスト周波数にあたる。
-pub const MAX_PHASE_INCREMENT: f64 = 0.5;
+pub(crate) const MAX_PHASE_INCREMENT: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Waveform {
@@ -21,7 +21,7 @@ pub enum Waveform {
 
 /// 高さ 2 の段差 (-1 から +1) を 2 フレームにならす補正。`phase` は段差からの位相 (0 以上 1 未満)。
 #[must_use]
-pub fn poly_blep(phase: f64, increment: f64) -> f64 {
+pub(crate) fn poly_blep(phase: f64, increment: f64) -> f64 {
     if phase < increment {
         let x = phase / increment;
         2.0 * x - x * x - 1.0

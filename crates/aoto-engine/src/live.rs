@@ -37,7 +37,7 @@ use aoto_core::{MidiMessage, PadId, SampleFrame, TrackId};
 pub const KEYS: usize = crate::voices::VOICES_PER_TRACK;
 
 /// ピッチベンドの幅 (半音)。
-pub const BEND_SEMITONES: f64 = 2.0;
+pub(crate) const BEND_SEMITONES: f64 = 2.0;
 
 /// ペダルのコントロールチェンジと、踏んだとみなす値。
 const SUSTAIN: u8 = 64;
@@ -78,7 +78,7 @@ pub enum LiveDeed {
 }
 
 /// 聞くために鳴らしたパッドを離すまでの長さ。押さえているあいだだけ鳴るパッド (`gated`) も、頭の音が分かる長さ。
-pub const TAP_SECONDS: f64 = 0.25;
+pub(crate) const TAP_SECONDS: f64 = 0.25;
 
 /// 離すのを待っている、聞くために鳴らしたパッドの数。超えたら、いちばん古いものを離す。
 pub(crate) const TAPS: usize = 16;
