@@ -2953,6 +2953,8 @@ sound_play ─▶ Previews (番号) ─▶ 読むスレッド: Play::run ─▶ 
 出力デバイス・サンプルレート・バッファの大きさ・左右を出すチャンネルの組は、アプリの設定で、プロジェクトには入らない。画面 (下の帯の音声の状態と、
 音声の設定の欄) と CLI (`aoto --live audio-status / audio-devices / audio-set / audio-restart`) が、同じ依頼を送る。
 決めるのは `apps/desktop/src-tauri/src/audio_control.rs` の `Controller` (契約は、モジュール先頭のコメントが正)。
+中身は `audio_control/` に、開く流れを決める (`resolve.rs`)・開け閉めと立て直し (`stream.rs`)・設定の依頼 (`requests.rs`)・
+録音とモニター (`inputs.rs`)・読むだけのもの (`readings.rs`)・`App` につなぐ口 (`port.rs`) で分けてある。
 デバイスには `audio_devices::Backend` (一覧を取る・いまの既定の出力を聞く・流れを開く) を通してしか触らず、実装は本物 (`Cpal`) と
 テスト用 (`mock::Mock`) の 2 つ。テストは、どれもテスト用の層と、にせの時計で動く (本物のデバイスは開かない)。
 
