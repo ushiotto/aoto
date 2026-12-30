@@ -789,3 +789,20 @@ proptest::proptest! {
         prop_assert_eq!(project(&json(&session)), project(&newest));
     }
 }
+
+/// 表のどの選択肢も、名前で書けば、そのまま読める (CLI)。種類を足して、読む側に足し忘れると落ちる。
+#[test]
+fn every_choice_of_the_table_is_read_back_from_its_name() {
+    let mut seen = 0;
+    for param in aoto_core::ParamId::all() {
+        let aoto_core::Range::Choice { choices } = param.descriptor().range else {
+            continue;
+        };
+        for choice in choices {
+            let read: Result<aoto_core::ParamValue, _> = choice.to_string().parse();
+            assert_eq!(read.as_ref(), Ok(choice), "{param} {choice}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 40, "{seen}");
+}

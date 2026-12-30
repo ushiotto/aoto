@@ -2,6 +2,8 @@
 
 #![cfg(test)]
 
+mod common;
+
 use std::path::Path;
 
 use aoto_core::{Command, Instrument, ParamId, Session};
@@ -53,7 +55,7 @@ fn files_of_the_version_before_only_change_their_number() {
             continue;
         }
         let old = fixture(&name);
-        let saved = encode(&decode(&old).expect("an old file")).expect("save");
+        let saved = common::without_fm(&encode(&decode(&old).expect("an old file")).expect("save"));
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
         let old = old.replacen(&format!("\"version\":{BEFORE}"), &now, 1);
         assert_eq!(saved.trim_end(), old.trim_end(), "{name}");
@@ -136,7 +138,8 @@ fn a_name_that_reads_drums_is_not_the_instrument() {
     ] {
         session.dispatch(&command).expect("edit");
     }
-    let mut file = json_of(&session);
+    let saved = common::without_fm(&encode(&session).expect("save"));
+    let mut file: Value = serde_json::from_str(&saved).expect("json");
     file["version"] = json!(BEFORE);
     opens(&file).expect("an old file");
 }

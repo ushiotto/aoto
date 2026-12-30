@@ -7,7 +7,7 @@ import { keyRows } from "./mapKeys";
 import type { Survey } from "./mapParts";
 import type { Script } from "./stage";
 
-export { chainSurveys, clipSurveys, routingSurveys, samplerSurveys } from "./mapChain";
+export { chainSurveys, clipSurveys, fmSurvey, routingSurveys, samplerSurveys } from "./mapChain";
 export { trackSurvey } from "./mapTracks";
 
 /** ラックの調査: 見出しと、チェーンの行と道具と、消してよいかの確認。中のデバイスの部品は、ラックの外のものと同じ。 */

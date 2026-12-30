@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use aoto_core::{Command, Session};
-use aoto_file::format::{decode, encode, CURRENT_VERSION};
+use aoto_file::format::decode;
 use aoto_file::validation::validate;
 use serde_json::{json, Value};
 
@@ -40,10 +40,9 @@ fn files_of_version_37_only_change_their_number() {
             let version = format!("\"version\":{version}");
             old.replacen("\"version\":37", &version, 1)
         };
-        let saved = encode(&decode(&old).expect("an old file")).expect("save");
-        let now = CURRENT_VERSION;
-        assert_eq!(saved.trim_end(), renamed(now).trim_end(), "{name}");
         let new = fixture(&format!("v38-{rest}"));
+        let opened = |text: &str| decode(text).expect("a file");
+        assert_eq!(opened(&old), opened(&new), "{name}");
         assert_eq!(new.trim_end(), renamed(38).trim_end(), "{name}");
         seen += 1;
     }

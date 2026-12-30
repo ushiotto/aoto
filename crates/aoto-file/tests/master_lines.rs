@@ -3,6 +3,8 @@
 
 #![cfg(test)]
 
+mod common;
+
 use std::path::Path;
 
 use aoto_core::{Command, Host, Session};
@@ -53,7 +55,7 @@ fn files_of_version_34_only_change_their_number() {
             continue;
         }
         let old = fixture(&name);
-        let saved = encode(&decode(&old).expect("an old file")).expect("save");
+        let saved = common::without_fm(&encode(&decode(&old).expect("an old file")).expect("save"));
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
         let old = old.replacen("\"version\":34", &now, 1);
         assert_eq!(saved.trim_end(), old.trim_end(), "{name}");
@@ -93,7 +95,8 @@ fn a_line_on_the_master_needs_version_35() {
     let file = json_of(&cleared);
     assert_eq!(file.pointer(LINES), None);
     refused(file.clone(), "/history/undo/");
-    let mut bare = without_history(&file);
+    let saved = common::without_fm(&encode(&cleared).expect("save"));
+    let mut bare = without_history(&serde_json::from_str(&saved).expect("json"));
     assert!(bare.pointer("/payload/project/tracks/0/lines").is_some());
     bare["version"] = json!(34);
     opens(&bare).expect("lines of tracks alone");

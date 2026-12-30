@@ -9,19 +9,38 @@ use proptest::test_runner::Config;
 /// 普段の数に掛ける倍率を入れる環境変数。
 pub const TIMES: &str = "AOTO_CASES_TIMES";
 
+/// ここに名前のあるファイルへ、呼ばれるたびに 1 行足す。`scripts/nightly.py` が、どれがランダムなテストかを、これで見つける。
+pub const LOG: &str = "AOTO_CASES_LOG";
+
 /// 普段 `cases` 通り回すテストの設定。ほかの欄も決めるなら `Config { max_shrink_iters: 300, ..usual(96) }`。
 ///
 /// # Panics
 ///
-/// 倍率が 1 以上の整数でないとき。黙って普段の数に戻すと、増やしたつもりの実行が、増えていないまま通る。
+/// 倍率が 1 以上の整数でないときと、[`LOG`] に書けないとき。黙って普段の数に戻すと、増やしたつもりの実行が、増えていないまま通る。
 #[must_use]
 pub fn usual(cases: u32) -> Config {
+    if let Some(path) = std::env::var_os(LOG) {
+        #[expect(
+            clippy::expect_used,
+            reason = "書けないと、夜の実行が、このテストを見落とす"
+        )]
+        note(&path, cases).expect(LOG);
+    }
     let times = std::env::var_os(TIMES).map(|own| own.to_string_lossy().into_owned());
     match times_of(times.as_deref()) {
         Ok(times) => scaled(cases, times),
         #[expect(clippy::panic, reason = "テストの設定の間違いは、そのテストを落とす")]
         Err(wrong) => panic!("{TIMES}={wrong}: 1 以上の整数にしてください"),
     }
+}
+
+fn note(path: &std::ffi::OsStr, cases: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    log.write_all(format!("{cases}\n").as_bytes())
 }
 
 /// `prop_assume!` などで捨ててよい例の数も、同じだけ増やす。元のままだと、前提のあるテストは、数を増やしただけで途中で止まる。

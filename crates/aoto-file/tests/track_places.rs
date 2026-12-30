@@ -2,6 +2,8 @@
 
 #![cfg(test)]
 
+mod common;
+
 use std::path::Path;
 
 use aoto_core::{Command, Session};
@@ -48,7 +50,7 @@ fn files_of_version_36_only_change_their_number() {
             let version = format!("\"version\":{version}");
             old.replacen("\"version\":36", &version, 1)
         };
-        let saved = encode(&decode(&old).expect("an old file")).expect("save");
+        let saved = common::without_fm(&encode(&decode(&old).expect("an old file")).expect("save"));
         let now = CURRENT_VERSION;
         assert_eq!(saved.trim_end(), renamed(now).trim_end(), "{name}");
         let new = fixture(&format!("v37-{rest}"));
@@ -89,7 +91,8 @@ fn a_step_that_moves_a_track_needs_version_37() {
     ] {
         session.dispatch(&command).expect("edit");
     }
-    let mut file: Value = serde_json::from_str(&encode(&session).expect("save")).expect("json");
+    let mut file: Value =
+        serde_json::from_str(&common::without_fm(&encode(&session).expect("save"))).expect("json");
     file["version"] = json!(36);
     assert_eq!(opens(&file).expect("open").project(), session.project());
 }

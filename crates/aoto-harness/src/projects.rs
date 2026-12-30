@@ -139,6 +139,20 @@ pub fn golden() -> Result<Vec<(&'static str, Session)>, BuildError> {
                 ],
             )?,
         ),
+        (
+            "solo_fm",
+            solo(
+                Instrument::Fm,
+                36,
+                &[
+                    Command::tune(1, ParamId::FmRatio, 1.41),
+                    Command::tune(1, ParamId::FmIndex, 12.0),
+                    Command::tune(1, ParamId::FmDecayMs, 300.0),
+                    Command::tune(1, ParamId::FmSustain, 0.2),
+                    Command::tune(1, ParamId::SmpReleaseMs, 80.0),
+                ],
+            )?,
+        ),
         ("demo_eq_saturator", equalized_and_saturated()?),
         ("demo_delay_reverb", echoing()?),
         ("demo_chorus", swaying()?),

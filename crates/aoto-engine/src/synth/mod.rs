@@ -1,32 +1,25 @@
-//! 状態を持つ音源の部品。イベントの待ち行列、固定容量の発音プール、オシレーター、フィルター、
-//! それらを組んだ音源、いまの 3 つの音源 (saw / kick / hat) の移植。
+//! 状態を持つ音源の部品: オシレーター、雑音、フィルター、それらを組んだ減算方式の発音。
 //!
-//! [`crate::Engine::render`] は、まだこの部品を使っていない (つなぐのは別の変更)。
+//! エンジンの発音 ([`crate::voices`]) が使うのは、[`osc::Oscillator`]・[`noise::WhiteNoise`]・[`pitch_to_hz`]。
+//! ほかは、これからの音源 (ウェーブテーブル、減算方式) の部品。置き場と横取りは `voices` が持つ。
 //!
 //! 契約:
 //!
 //! - 確保するのは `new` (と [`wavetable::Wavetable`] を作る関数) だけ。
-//!   イベントの追加・発音・消音・`tick`・`render`・`process` は確保・ロック・I/O をしない。
+//!   発音・消音・`tick` は確保・ロック・I/O をしない。
 //! - 状態は 1 フレームずつ進む。位相は毎フレーム足し込むので、音程を途中で変えても波形は途切れない。
-//! - 同じイベントを同じフレームに置けば、ブロックをどう切っても同じ出力になる。
 //! - 設定の範囲は定数 (`MIN_*` / `MAX_*`) で、外の値は端に寄せる。範囲の中の設定なら出力は有限。
 //! - 大きさは止めない。[`filter::Ladder`] の `tanh` だけが例外で、これはその部品の音そのもの。
 //! - 出力はモノラルの 64-bit float。
 
 mod envelope;
-pub mod event;
 pub mod filter;
-pub mod fm;
-pub mod legacy;
 pub mod noise;
 pub mod osc;
-pub mod pool;
 pub mod subtractive;
 pub mod wavetable;
 
 pub use envelope::{AdsrParams, MAX_ENVELOPE_SECONDS};
-pub use event::{EventQueue, QueueFull, Scheduled};
-pub use pool::{SynthEvent, VoicePool};
 
 /// 音程 (MIDI ノート番号、小数は半音より細かいずれ) の範囲。
 pub const MIN_PITCH: f64 = 0.0;
@@ -38,14 +31,6 @@ pub const MAX_GLIDE_SECONDS: f64 = 10.0;
 /// 音量の設定の上限 (1 が等倍)。
 pub const MAX_LEVEL: f64 = 4.0;
 
-/// どのノートかを指す名前。同じ名前の発音と消音が対になる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NoteKey {
-    pub channel: u8,
-    /// ノート番号、またはノートごとの ID。
-    pub id: u32,
-}
-
 /// 発音の中身。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoteOn {
@@ -55,36 +40,27 @@ pub struct NoteOn {
     pub velocity: f64,
     /// 雑音の種。同じ種なら同じ雑音になる。
     pub seed: u64,
-    /// ノートの本当の始まりが、発音するフレームより何フレーム前か (0 以上 1 未満)。
-    /// 拍の上の位置はフレームの境目に乗らないので、その端数を渡す。
-    /// [`legacy`] の音源は、これを位相と音量の出発点に使う。ほかの音源は使わない。
-    pub sub_frame: f64,
-    /// ノートの長さ (秒) が先に分かっているとき。[`legacy`] の音源だけが使う
-    /// (終わりの手前から音量を絞る。ハットは長さで減り方が変わる)。
-    pub gate_seconds: Option<f64>,
 }
 
 impl NoteOn {
-    /// 端数も長さもない発音。
+    /// 種 0 の発音。
     #[must_use]
     pub const fn new(pitch: f64, velocity: f64) -> Self {
         Self {
             pitch,
             velocity,
             seed: 0,
-            sub_frame: 0.0,
-            gate_seconds: None,
         }
     }
 }
 
-/// 発音 1 つぶんの音源。[`VoicePool`] が固定の数だけ持ち、使い回す。
+/// 発音 1 つぶんの音源。使い回す。
 pub trait Voice {
     /// 発音どうしで共有する設定 (音色)。
     type Params;
 
     /// 鳴らし始める。前に鳴らしていた音の状態は残さない (横取りされた直後でも、新品と同じ音になる)。
-    /// `previous_pitch` は、このプールで直前に発音されたノートの音程 (グライドの出発点)。
+    /// `previous_pitch` は、直前に発音されたノートの音程 (グライドの出発点)。
     fn note_on(&mut self, note: &NoteOn, previous_pitch: Option<f64>);
 
     /// 鍵を離す。余韻があれば鳴らし続け、鳴り終わったら [`Voice::is_active`] が `false` になる。
