@@ -79,6 +79,8 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   aoto-harness knob_writing`)。めったに起きない例を探すときと、ランダムなテストを足した・直したときに使う。
 - まれな例が見つかったら、出てきた `cc …` の行を `proptest-regressions` のファイルに足し、直しと一緒に、それだけの PR にする。
   次からは、普段の CI が必ずその例を試す。
+- 種は、テストのファイルの場所で探される。`proptest!` を別のファイルへ動かしたら、種も一緒に `git mv` する
+  (忘れると `aoto-harness/tests/stored_failures.rs` が落ちる)。
 
 ### 夜の実行 (ランダムなテストだけ)
 
