@@ -7,7 +7,16 @@ import { answering } from "./appHarness";
 import { button, dialog, press, shown } from "./screenSteps";
 
 const TITLE = "音を書き出す";
-const REPORT: ExportReport = { frames: 96000, seconds: 2, peak_db: -6, rms_db: -20, samples_over_0db: 0 };
+const REPORT: ExportReport = {
+  frames: 96000,
+  seconds: 2,
+  peak_db: -6,
+  rms_db: -20,
+  samples_over_0db: 0,
+  lufs: -18,
+  loudness_range: null,
+  true_peak_db: -5.8,
+};
 
 const open = async () => {
   vi.mocked(api.pickFileToExport).mockResolvedValue("/Users/me/song.wav");

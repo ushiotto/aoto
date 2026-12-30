@@ -12,7 +12,7 @@ use std::sync::Arc;
 use aoto_audiofile::Format;
 use aoto_core::{Beats, CommandError, Launch, Project, Runtime, SongPosition};
 use aoto_engine::{
-    frame_of, render_extent, song_end, song_frames, Export, Extent, Piece, Play, Stats, Tail,
+    frame_of, render_extent, song_end, song_frames, Export, Extent, Piece, Play, Tail,
 };
 use aoto_file::{Before, ExportError, Files, Progress};
 use aoto_ipc::{
@@ -123,12 +123,10 @@ pub struct Rendering<'a> {
 /// 書き出した音の要約。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rendered {
-    /// ファイルに入れた音のもの (正規化のあと)。
-    pub stats: Stats,
+    /// ミックスに入れた音のもの (正規化のあと)。
+    pub mix: Measured,
     /// 正規化で掛けたゲイン (dB)。頼んでいなければ `None`。
     pub gain_db: Option<f64>,
-    /// 音の途中で切れたとき: 終わりの 10 ミリ秒のピーク (dBFS)。
-    pub cut_off_db: Option<f64>,
     /// トラックの並び順の、ステムの要約。頼んでいなければ、空。
     pub stems: Vec<Measured>,
 }
@@ -335,12 +333,11 @@ impl Rendering<'_> {
             Piece::Heard(samples) => take.write(samples),
         };
         render_extent(project, runtime, self.sample_rate, extent, export, write)?;
-        let (file, (stats, cut_off_db)) = take.finish()?;
+        let (file, mix) = take.finish()?;
         file.finish()?;
         Ok(Rendered {
-            stats,
+            mix,
             gain_db: gain.map(level::Gain::db),
-            cut_off_db,
             stems: Vec::new(),
         })
     }
@@ -473,14 +470,22 @@ impl Exporting {
         // 起動したクリップを、余韻なしで小節の長さに切るのは、並べて回すためなので、知らせない。
         let whole =
             matches!(self.order.what, ExportWhat::Song { .. }) || !self.order.tail.is_none();
+        let Measured {
+            stats,
+            loudness,
+            cut_off_db,
+        } = done.mix;
         Ok(ExportReport {
-            frames: done.stats.frames as u64,
-            seconds: done.stats.seconds,
-            peak_db: done.stats.peak_db,
-            rms_db: done.stats.rms_db,
-            samples_over_0db: done.stats.samples_over_0db as u64,
+            frames: stats.frames as u64,
+            seconds: stats.seconds,
+            peak_db: stats.peak_db,
+            rms_db: stats.rms_db,
+            samples_over_0db: stats.samples_over_0db as u64,
+            lufs: loudness.lufs,
+            loudness_range: loudness.range_lu,
+            true_peak_db: loudness.true_peak_db,
             gain_db: done.gain_db,
-            cut_off_db: done.cut_off_db.filter(|_| whole),
+            cut_off_db: cut_off_db.filter(|_| whole),
             samples: states,
             stems: (self.order.stems).then(|| stems::report(&self.project, done.stems, whole)),
         })

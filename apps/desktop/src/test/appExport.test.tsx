@@ -11,7 +11,16 @@ import { view } from "./fixtures";
 vi.mock(import("../api"));
 
 const JOB: Job = { id: "00000000000000a1.9", kind: "export", state: "running", done_bytes: 0 };
-const REPORT: ExportReport = { frames: 96000, seconds: 2, peak_db: -6, rms_db: -20, samples_over_0db: 0 };
+const REPORT: ExportReport = {
+  frames: 96000,
+  seconds: 2,
+  peak_db: -6,
+  rms_db: -20,
+  samples_over_0db: 0,
+  lufs: -18,
+  loudness_range: null,
+  true_peak_db: -5.8,
+};
 const FULL: Refusal = { kind: "rejected", message: "not enough space" };
 
 beforeEach(() => {

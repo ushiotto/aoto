@@ -11,12 +11,18 @@ pub(super) fn settle_report(report: &mut Value) {
     report["rms_db"] = json!(-14.2);
     report["samples_over_0db"] = json!(1_284);
     report["cut_off_db"] = json!(-9.6);
+    report["lufs"] = json!(-8.4);
+    report["loudness_range"] = json!(3.2);
+    report["true_peak_db"] = json!(2.6);
     let files = report.pointer_mut("/stems/files");
     let files = files.and_then(Value::as_array_mut);
     for (at, file) in files.into_iter().flatten().enumerate() {
         file["peak_db"] = json!(if at < 4 { 2.5 } else { -7.0 });
         file["rms_db"] = json!(-18.0);
         file["samples_over_0db"] = json!(if at < 4 { 310 } else { 0 });
+        file["lufs"] = json!(-12.5);
+        file["loudness_range"] = json!(4.0);
+        file["true_peak_db"] = json!(if at < 4 { 3.1 } else { -6.5 });
         if let Some(own) = file.as_object_mut() {
             own.remove("cut_off_db");
         }
