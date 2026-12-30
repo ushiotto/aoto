@@ -729,7 +729,9 @@ impl Engine {
             }
             if let (Some(score), Some(before)) = (scores.get_mut(own), self.scores.get_mut(before))
             {
-                if old.is_active() {
+                // 鳴っていないトラックの履歴は、もう捨ててある。マスターの時計は、鳴っていなくても進んでいて、このあと着く音の拍を
+                // 遅れのぶん前で読むので、いつも引き継ぐ。
+                if old.is_active() || chain.host() == Host::Master {
                     score.follow(before);
                 }
             }

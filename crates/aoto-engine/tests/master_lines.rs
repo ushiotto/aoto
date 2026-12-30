@@ -5,6 +5,8 @@
 
 #![cfg(test)]
 
+use std::collections::BTreeMap;
+
 use aoto_core::{
     Command, DeviceKind, Generation, Host, HostRef, LineHome, ParamId, ParamValue, Ref,
     ResumeScope, Session, SongPosition, MAX_LOOKAHEAD_MS,
@@ -398,6 +400,43 @@ fn a_jump_of_the_master_in_silence_is_joined_the_same_when_equal_plans_arrive() 
     assert_eq!(first_difference(&once, &again), None);
 }
 
+/// 音が遅れてマスターに着くなら、無音のあいだに届いた計画も、線を遅れのぶん前で読むための時計を忘れない: 配置の頭で飛ぶ線が、その音より先に
+/// 飛ばない。
+#[test]
+fn equal_plans_in_silence_keep_the_clock_that_a_late_master_reads() {
+    for to in [To::Volume, To::Gain] {
+        let stage = band(true, 0.0, &[(1.0, 0.5)]);
+        let stage = drawn(stage, &[Host::Master], to, "0:-1:hold 1:0");
+        for size in [60, 480, 1_000] {
+            let once = cut(&stage, 40_000, &[size], false);
+            assert!(once.iter().any(|own| *own != 0.0));
+            let again = cut(&stage, 40_000, &[size], true);
+            assert_eq!(first_difference(&once, &again), None, "{to:?} {size}");
+        }
+    }
+}
+
+/// 半拍を単位にした、すき間と長さの並びから、配置 (拍: 始まり、長さ)。
+fn spread(places: &[(u32, u32)]) -> Vec<(f64, f64)> {
+    let mut from = 0;
+    let place = |(gap, length): &(u32, u32)| {
+        let start = from + gap;
+        from = start + length;
+        (f64::from(start) / 2.0, f64::from(*length) / 2.0)
+    };
+    places.iter().map(place).collect()
+}
+
+/// 1/4 拍ごとの点 (値と、段か) の線。
+fn written(points: &BTreeMap<u32, (i32, bool)>) -> String {
+    let point = |(at, (value, hold)): (&u32, &(i32, bool))| {
+        let shape = if *hold { ":hold" } else { "" };
+        format!("{}:{value}{shape}", f64::from(*at) / 4.0)
+    };
+    let points: Vec<_> = points.iter().map(point).collect();
+    points.join(" ")
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -417,26 +456,52 @@ proptest! {
             prop::collection::vec(1_usize..2_000, 1..6),
         ],
     ) {
-        let mut from = 0;
-        let places: Vec<_> = places.iter().map(|(gap, length)| {
-            let start = from + gap;
-            from = start + length;
-            (f64::from(start) / 2.0, f64::from(*length) / 2.0)
-        }).collect();
         let to = if on_volume { To::Volume } else { To::Gain };
-        let mut stage = band(late, note, &places);
+        let mut stage = band(late, note, &spread(&places));
         if !points.is_empty() {
-            let points: Vec<_> = points.iter().map(|(at, (value, hold))| {
-                let shape = if *hold { ":hold" } else { "" };
-                format!("{}:{value}{shape}", f64::from(*at) / 4.0)
-            }).collect();
-            stage = drawn(stage, &[Host::Master], to, &points.join(" "));
+            stage = drawn(stage, &[Host::Master], to, &written(&points));
         }
         if hand {
             run(&mut stage, &[Command::MasterSetVolume { volume_db: -9.0 }]);
         }
         let once = cut(&stage, 150_000, &sizes, false);
         let again = cut(&stage, 150_000, &sizes, true);
+        prop_assert_eq!(first_difference(&once, &again), None);
+    }
+
+    /// グループとリターンの線でも同じ。鳴っていないあいだも、ディレイの余韻と遅らせた音だけになっても、計画の取り替えは音に出ない。
+    #[test]
+    fn equal_plans_change_nothing_along_a_line_of_a_group_and_a_return(
+        late in any::<bool>(),
+        on_volume in any::<bool>(),
+        note in prop::sample::select(&[0.0, 0.25]),
+        places in prop::collection::vec((0_u32..5, 1_u32..4), 1..4),
+        points in prop::collection::btree_map(0_u32..16, (-24_i32..=6, any::<bool>()), 1..12),
+        delay_ms in prop::sample::select(&[5.0_f32, 180.0]),
+        size in prop::sample::select(&[60_usize, 480, 1_000, 1_733]),
+    ) {
+        let mut stage = band(late, note, &spread(&places));
+        let own = [Host::Track(3.into()), Host::Track(4.into())];
+        run(&mut stage, &[
+            Command::GroupAdd { name: "g".into() },
+            Command::ReturnAdd { name: "r".into() },
+            Command::TrackSetOutput { track: 1.into(), group: Some(3.into()) },
+            Command::SendSet { track: 2.into(), to: 4.into(), level_db: 0.0 },
+        ]);
+        for host in own {
+            run(&mut stage, &[
+                insert(host, 1, DeviceKind::Delay),
+                turn(host, 1, ParamId::DelayTimeMs, delay_ms),
+                insert(host, 2, DeviceKind::Compressor),
+                turn(host, 2, ParamId::CompLookaheadMs, MAX_LOOKAHEAD_MS),
+                insert(host, 3, DeviceKind::Gain),
+            ]);
+        }
+        let to = if on_volume { To::Volume } else { To::Gain };
+        let stage = drawn(stage, &own, to, &written(&points));
+        let once = cut(&stage, 150_000, &[size], false);
+        prop_assert!(once.iter().any(|own| *own != 0.0));
+        let again = cut(&stage, 150_000, &[size], true);
         prop_assert_eq!(first_difference(&once, &again), None);
     }
 }
