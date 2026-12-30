@@ -1,0 +1,366 @@
+//! パッドが名指しするチェーン ([`Command::PadSetChain`]) を、エンジンを通して確かめる。
+//!
+//! 比べる相手は、名指しのないエンジン: チェーンごとに、ほかのチェーンと、そこに入らないパッドをミュートして鳴らし、足したもの。
+
+#![cfg(test)]
+
+mod sampler_support;
+
+use aoto_core::{BandSwitch, Command, DeviceKind, Host, HostRef, ParamId, ParamValue};
+use aoto_engine::Engine;
+use aoto_pcm::Pcm;
+use proptest::prelude::*;
+use sampler_support::*;
+
+const TRACK: HostRef = Host::Track(aoto_core::Ref::Position(1));
+/// 1 拍のフレーム数 (120 BPM)。
+const BEAT: usize = 24_000;
+const PADS: usize = 4;
+
+fn sound_of(seed: usize, frames: usize) -> Pcm {
+    let cycles = 0.003 + seed as f64 * 0.0017;
+    let wave = |n: usize| {
+        let fall = 1.0 - n as f64 / frames as f64;
+        0.3 * fall * (std::f64::consts::TAU * cycles * n as f64).sin()
+    };
+    sound(48_000, &[(0..frames).map(wave).collect()])
+}
+
+fn effect(kind: DeviceKind) -> Vec<(ParamId, f32)> {
+    match kind {
+        DeviceKind::Drive => vec![(ParamId::DriveDb, 18.0)],
+        DeviceKind::Saturator => vec![(ParamId::SatDriveDb, 12.0)],
+        DeviceKind::Gain => vec![(ParamId::GainDb, -3.0)],
+        _ => Vec::new(),
+    }
+}
+
+const KINDS: [DeviceKind; 5] = [
+    DeviceKind::Drive,
+    DeviceKind::Saturator,
+    DeviceKind::Gain,
+    DeviceKind::Delay,
+    DeviceKind::Filter,
+];
+
+/// パッド 4 枚のキット。音源のすぐうしろに、`lanes` (中のデバイス 1 つ。`None` なら空) のラックだけがある。
+fn kit(notes: &[NoteSpec], lanes: &[Option<DeviceKind>]) -> Studio {
+    let mut studio = Studio::new(4.0, notes);
+    for at in 0..PADS {
+        let asset = studio.add(sound_of(at, 9_000));
+        studio.run(&[Command::PadAdd {
+            track: 1.into(),
+            note: 36 + u8::try_from(at).expect("small"),
+            asset: Some(asset.into()),
+            low: None,
+            high: None,
+            name: None,
+        }]);
+    }
+    let count = studio.session.project().tracks[0].devices.len();
+    let gone = (1..count).map(|_| Command::DeviceRemove {
+        track: TRACK,
+        device: 2.into(),
+    });
+    let gone: Vec<_> = gone.collect();
+    studio.run(&gone);
+    // ラックには、はじめに 1 つ要る: 空の 1 本めには、何もしない Gain を置く。
+    let mut position = 2;
+    for (at, kind) in lanes.iter().enumerate() {
+        if at == 0 {
+            let kind = kind.unwrap_or(DeviceKind::Gain);
+            studio.run(&[
+                insert(position, kind, None),
+                Command::RackGroup {
+                    track: TRACK,
+                    first: 2.into(),
+                    last: 2.into(),
+                },
+            ]);
+        } else {
+            studio.run(&[
+                Command::RackChainAdd {
+                    track: TRACK,
+                    rack: 1.into(),
+                    name: None,
+                },
+                mute(at, false),
+            ]);
+            let Some(kind) = kind else { continue };
+            let place = serde_json::json!({"rack": 1, "chain": at + 1});
+            studio.run(&[insert(position, *kind, Some(place))]);
+        }
+        if let Some(kind) = kind {
+            for (param, value) in effect(*kind) {
+                studio.run(&[Command::DeviceSetParam {
+                    track: TRACK,
+                    device: position.into(),
+                    param,
+                    value: ParamValue::Number(value),
+                }]);
+            }
+        }
+        position += 1;
+    }
+    studio.run(&[LAUNCH]);
+    studio
+}
+
+fn insert(position: usize, kind: DeviceKind, chain: Option<serde_json::Value>) -> Command {
+    let mut json = serde_json::json!({
+        "type": "device_insert", "track": 1, "position": position, "kind": kind,
+    });
+    if let Some(chain) = chain {
+        json["chain"] = chain;
+    }
+    serde_json::from_value(json).expect("a command")
+}
+
+fn mute(lane: usize, muted: bool) -> Command {
+    let (rack, chain) = (1.into(), (lane + 1).into());
+    Command::RackChainSetMute {
+        track: TRACK,
+        rack,
+        chain,
+        muted,
+    }
+}
+
+fn exit(pad: usize, lane: Option<usize>) -> Command {
+    Command::PadSetChain {
+        track: 1.into(),
+        pad: (pad + 1).into(),
+        chain: lane.map(|lane| (lane + 1).into()),
+    }
+}
+
+fn silence(pad: usize) -> Command {
+    Command::DeviceSetParam {
+        track: TRACK,
+        device: aoto_core::ParamHome::Pad {
+            pad: (pad + 1).into(),
+        },
+        param: ParamId::PadMute,
+        value: BandSwitch::Enabled.into(),
+    }
+}
+
+fn render(studio: &Studio, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0_f32; frames * 2];
+    Engine::new(SR).render(&studio.plan(), &mut out);
+    out
+}
+
+/// パッド `pad` が `lane` に入るか。決まりを、エンジンとは別に書いたもの。
+fn enters(exits: &[Option<usize>], pad: usize, lane: usize) -> bool {
+    match exits[pad] {
+        Some(named) => named == lane,
+        None => lane == 0 || !exits.contains(&Some(lane)),
+    }
+}
+
+fn beat() -> impl Strategy<Value = NoteSpec> {
+    let pitch = 36u8..36 + 4;
+    (pitch, 0u8..8, 1u8..=127).prop_map(|(note, at, hit)| (note, f64::from(at) / 4.0, 0.2, hit))
+}
+
+fn lanes() -> impl Strategy<Value = Vec<Option<DeviceKind>>> {
+    let kind = prop::option::weighted(0.7, prop::sample::select(KINDS.to_vec()));
+    prop::collection::vec(kind, 1..=4)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// 名指しのあるキットは、チェーンごとに分けて鳴らしたものの和。
+    #[test]
+    fn a_kit_with_exits_is_the_sum_of_its_chains(
+        notes in prop::collection::vec(beat(), 1..8),
+        lanes in lanes(),
+        dice in prop::collection::vec(prop::option::weighted(0.6, 0usize..4), PADS),
+    ) {
+        let exits: Vec<_> = dice.iter().map(|own| own.map(|lane| lane % lanes.len())).collect();
+        let mut whole = kit(&notes, &lanes);
+        for (pad, lane) in exits.iter().enumerate() {
+            whole.run(&[exit(pad, *lane)]);
+        }
+        let heard = render(&whole, BEAT * 3);
+        let mut sum = vec![0.0_f64; heard.len()];
+        for lane in 0..lanes.len() {
+            let mut alone = kit(&notes, &lanes);
+            let others = (0..lanes.len()).filter(|own| *own != lane);
+            alone.run(&others.map(|own| mute(own, true)).collect::<Vec<_>>());
+            let out = (0..PADS).filter(|pad| !enters(&exits, *pad, lane));
+            alone.run(&out.map(silence).collect::<Vec<_>>());
+            for (sum, own) in sum.iter_mut().zip(render(&alone, BEAT * 3)) {
+                *sum += f64::from(own);
+            }
+        }
+        let apart = heard.iter().zip(&sum).map(|(a, b)| (f64::from(*a) - b).abs());
+        let apart = apart.fold(0.0, f64::max);
+        prop_assert!(apart < 1e-5, "{apart} with {exits:?} in {lanes:?}");
+    }
+}
+
+/// 名指しされたチェーンだけが鳴るとき (いつもの入口は無音) も、余韻まで鳴りきる。
+#[test]
+fn a_named_chain_rings_out_while_the_rest_is_silent() {
+    let lanes = [None, Some(DeviceKind::Delay)];
+    let studio = |named: bool| {
+        let mut studio = kit(&[(37, 0.0, 0.2, 100)], &lanes);
+        if named {
+            studio.run(&[exit(1, Some(1))]);
+        } else {
+            studio.run(&[mute(0, true)]);
+        }
+        studio.run(&[Command::TrackStop { track: 1.into() }]);
+        studio
+    };
+    let render = |studio: &mut Studio| {
+        let mut engine = Engine::new(SR);
+        let mut out = vec![0.0_f32; BEAT * 2];
+        studio.run(&[LAUNCH]);
+        engine.render(&studio.plan(), &mut out);
+        studio.run(&[Command::TrackStopNow { track: 1.into() }]);
+        let mut tail = vec![0.0_f32; BEAT * 12];
+        engine.render(&studio.plan(), &mut tail);
+        out.extend(tail);
+        out
+    };
+    let (named, old) = (render(&mut studio(true)), render(&mut studio(false)));
+    let last = |out: &[f32]| out.iter().rposition(|x| *x != 0.0);
+    assert!(last(&named) > Some(BEAT * 3), "{:?}", last(&named));
+    assert_eq!(last(&named), last(&old));
+    assert!(named.iter().zip(&old).all(|(a, b)| (a - b).abs() < 1e-6));
+}
+
+/// 鳴っている途中の編集。
+#[derive(Debug, Clone, Copy)]
+enum Turn {
+    Exit(usize, Option<usize>),
+    Mute(usize, bool),
+    Add,
+    Copy(usize),
+    Remove(usize),
+    /// ラックの前にエフェクトを挿す・抜く: 名指しが休む・戻る。
+    Before(bool),
+}
+
+fn turn() -> impl Strategy<Value = Turn> {
+    let exits = (0..PADS, prop::option::weighted(0.7, 0usize..4));
+    prop_oneof![
+        6 => exits.prop_map(|(pad, lane)| Turn::Exit(pad, lane)),
+        2 => (0usize..4, any::<bool>()).prop_map(|(lane, muted)| Turn::Mute(lane, muted)),
+        1 => Just(Turn::Add),
+        1 => (0usize..4).prop_map(Turn::Copy),
+        2 => (1usize..4).prop_map(Turn::Remove),
+        2 => any::<bool>().prop_map(Turn::Before),
+    ]
+}
+
+/// `turn` を当てる。できない編集は、何も変えない。
+fn take(studio: &mut Studio, turn: Turn) {
+    let rack = 1.into();
+    let front = studio.session.project().tracks[0].racks.first();
+    let front = front.and_then(|own| own.devices().next());
+    let behind = studio.session.project().tracks[0]
+        .devices
+        .get(1)
+        .map(|own| own.id);
+    let rests = front.is_some() && front != behind;
+    let command = match turn {
+        Turn::Exit(pad, lane) => exit(pad, lane),
+        Turn::Mute(lane, muted) => mute(lane, muted),
+        Turn::Add => Command::RackChainAdd {
+            track: TRACK,
+            rack,
+            name: None,
+        },
+        Turn::Copy(lane) => Command::RackChainDuplicate {
+            track: TRACK,
+            rack,
+            chain: (lane + 1).into(),
+        },
+        Turn::Remove(lane) => Command::RackChainRemove {
+            track: TRACK,
+            rack,
+            chain: (lane + 1).into(),
+        },
+        Turn::Before(true) if !rests => insert(2, DeviceKind::Gain, None),
+        Turn::Before(false) if rests => Command::DeviceRemove {
+            track: TRACK,
+            device: 2.into(),
+        },
+        Turn::Before(_) => return,
+    };
+    let _ = studio.session.dispatch(&command);
+}
+
+/// 長く鳴る、ゆっくりした音のキットで、`turns` (フレームと編集) を鳴らしながら行う。`cut` は、ブロックの長さ。
+fn edited(turns: &[(usize, Turn)], cut: usize) -> Vec<f32> {
+    let notes = [
+        (36, 0.0, 0.2, 100),
+        (37, 0.25, 0.2, 100),
+        (38, 0.5, 0.2, 100),
+    ];
+    let lanes = [None, Some(DeviceKind::Gain), Some(DeviceKind::Saturator)];
+    let mut studio = kit(&notes, &lanes);
+    studio.run(&[exit(1, Some(1)), exit(2, Some(2))]);
+    let mut engine = Engine::new(SR);
+    let (mut heard, mut at) = (Vec::new(), 0);
+    let ends = turns.iter().map(|(at, turn)| (*at, Some(*turn)));
+    for (end, turn) in ends.chain([(BEAT * 2, None)]) {
+        let plan = studio.plan();
+        while at < end {
+            let frames = cut.min(end - at);
+            let mut out = vec![0.0_f32; frames * 2];
+            engine.render(&plan, &mut out);
+            heard.extend(out);
+            at += frames;
+        }
+        if let Some(turn) = turn {
+            take(&mut studio, turn);
+        }
+    }
+    heard
+}
+
+/// いちばん大きな、隣のフレームとの差。
+fn steepest(heard: &[f32]) -> f32 {
+    let left = heard.chunks_exact(2).map(|own| own[0]);
+    let next = left.clone().skip(1);
+    left.zip(next)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// 名指しとラックの形を、鳴っている途中でどう変えても、ブロックの切り方で音は変わらず、プチッとも言わない。
+    #[test]
+    fn edits_in_the_middle_of_hits_are_smooth_in_any_blocks(
+        turns in prop::collection::vec((0usize..BEAT * 2, turn()), 1..8),
+        cut in prop::sample::select(vec![64usize, 173, 480, 1_024]),
+    ) {
+        let mut turns = turns;
+        turns.sort_by_key(|own| own.0);
+        let heard = edited(&turns, 512);
+        let again = edited(&turns, cut);
+        let bits = |own: &[f32]| own.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        prop_assert!(bits(&heard) == bits(&again), "blocks of {cut}");
+        // 5 ms で切り替わるので、1 フレームに動くのは、鳴っている音の動きと、音量の 1/240 くらい。
+        let most = steepest(&heard);
+        prop_assert!(most < 0.08, "a step of {most}");
+    }
+}
+
+/// 上の性質テストの物差し: 編集のないキットと、ミュートだけのキットは、どのくらい動くか。
+#[test]
+fn the_steps_of_a_kit_without_edits() {
+    let still = steepest(&edited(&[], 512));
+    let muted = [(5_000, Turn::Mute(1, true)), (9_000, Turn::Mute(1, false))];
+    let muted = steepest(&edited(&muted, 512));
+    println!("still {still}, muted {muted}");
+    assert!(still < 0.05 && muted < 0.05, "{still} {muted}");
+}
