@@ -1,12 +1,11 @@
 //! 準備済みの計画 (`aoto_engine::plan`) が守る性質。契約は、モジュール先頭のコメント。
 //! 受け渡し (`aoto_engine::exchange`) の性質は `tests/exchange.rs`、索引からイベントを取り出す走査は `tests/scheduler.rs`、
-//! 発音は `tests/voices.rs`。
+//! 発音は `tests/voices.rs`、続けて作った計画といちから作った計画の比べは `src/plan/again.rs`。
 //!
 //! 落ちたら、テストの期待値ではなく計画の側を直す: 索引を使い回す条件、計画を取り替えても状態を持ち越すこと。
 
 #![cfg(test)]
 
-use aoto_core::strategies::any_command;
 use aoto_core::{
     Automation, Clip, Command, DeviceKind, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef,
     Filter, Generation, Instrument, LfoRate, LfoShape, MixParam, ParamId, PointShape, SampleFrame,
@@ -102,34 +101,6 @@ fn blocks() -> impl Strategy<Value = Vec<usize>> {
 
 proptest! {
     #![proptest_config(aoto_cases::usual(256))]
-
-    /// どんなコマンドの並びのあとでも (編集、起動と停止、Undo、テンポ、トラックの出入り)、1 つの `Planner` で続けて作った
-    /// 計画 (変わっていないクリップの索引を使い回す) は、いちから作った計画と同じもので、同じ音になる (1 ビットも違わない)。
-    #[test]
-    fn continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands(
-        steps in prop::collection::vec((any_command(), 1usize..700), 1..40),
-        rate in prop::sample::select(&RATES),
-        scene in 1usize..=4,
-    ) {
-        let mut session = Session::demo();
-        let _ = session.dispatch(&Command::SceneLaunch { scene: scene.into() });
-        let mut planner = Planner::new(rate);
-        let mut continued = Engine::new(rate);
-        let mut fresh = Engine::new(rate);
-        for (command, frames) in steps {
-            let _ = session.dispatch(&command);
-            let (project, runtime) = (session.project(), session.runtime());
-            let plan = planner.plan(Generation::FIRST, project, runtime).expect("room");
-            let again = RenderPlan::new(Generation::FIRST, project, runtime, rate);
-            prop_assert!(plan == again, "{:?} のあと", command);
-            prop_assert_ne!(plan.stamp(), again.stamp(), "作るたびに、違う印");
-            let mut actual = vec![0.0f32; frames * 2];
-            let mut expected = vec![0.0f32; frames * 2];
-            continued.render(&plan, &mut actual);
-            fresh.render(&again, &mut expected);
-            prop_assert_eq!(bits(&actual), bits(&expected), "{:?} のあと", command);
-        }
-    }
 
     /// (e) 中身が同じ計画に取り替えても (ノートが鳴っている最中でも)、取り替えなかったときと 1 ビットも違わない。
     /// 取り替える計画は、別々に作る (同じ確保を指さない)。受け渡しの口 (`exchange`) を通しても同じ。

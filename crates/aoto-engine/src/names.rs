@@ -9,7 +9,7 @@
 //! - **線** (エンベロープ) は、株の線と同じ中身のあいだ、株。違えば自分の ID。
 //!
 //! 覚えているのは、続けて計画を作っているあいだだけ: ファイルを開き直すと、仲間がもういない配置のノートは、自分の ID で鳴る
-//! (ノートの ID を種にする音 — ハットの雑音、くじのアルペジオ — は、開き直す前と違う雑音になる)。
+//! (ノートの ID を種にするハットの雑音は、開き直す前と違う雑音になる)。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,6 +23,7 @@ pub(crate) type NoteNames = Arc<[(NoteId, NoteId)]>;
 
 /// 分けた配置の名前。
 #[derive(Debug, Default)]
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Names {
     /// 分けた右の、ノートの名前。`None` なら、はじめて見たときに同じ中身の仲間がいなかった: どれも自分の ID。
     notes: BTreeMap<ClipId, Option<NoteNames>>,

@@ -302,7 +302,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 音声の台本 (スクリーンショット用) は、音声の持ち主の答えから作る (手で書き換えない) | 同 `the_audio_script_for_the_screenshots_matches_the_controller` | 3 |
 | 計画は、制御側のスレッドでだけ解放する (値ごとに、ちょうど 1 度)。速く送り続けても、生きている計画の数は上限を超えず、いちばん新しいものが勝ち、終わったあとに残らない。受け手を捨てるのと同時に送っても同じ | `aoto-harness/tests/plan_exchange.rs` (2 スレッド、1 万回)、`aoto-engine/tests/exchange.rs` | 3 |
 | 受け渡しの容量は 2 以上 (1 つでは、新しい計画が永久に届かない) | コンパイル (`exchange::Capacity::of`)、`aoto-engine/tests/exchange.rs` の `a_capacity_below_two_is_refused` / `the_newest_value_arrives_at_the_minimum_capacity` | 1 |
-| 続けて作った計画 (索引を使い回す) は、いちから作った計画と同じもので、同じ音になる (どんなコマンドの並びのあとでも) | `aoto-engine/tests/plan.rs` の `continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands` | 3 |
+| 続けて作った計画 (索引と線を使い回す) は、分けた配置のノートの名前だけを覚えていて残りをいちから作った計画と同じもので、同じ音になる (どんなコマンドの並びのあとでも) | `aoto-engine/src/plan/again.rs` の `continued_plans_sound_bit_identical_to_fresh_plans_across_any_commands` / `a_line_whose_points_moved_is_made_again` | 3 |
 | 発音と消音のフレームは、エンジンの部品 (時計、索引、走査) を使わずに式から求めたものと同じ (決まった意地の悪い例、切り方 512 通り。音はどの切り方でも 1 ビットも違わない) | `aoto-engine/tests/plan_oracle.rs` | 3 |
 | 音源の波形・包絡・音量は、エンジンの部品を使わない式と合う (サンプラーのほかの 4 つの音源、3 つのテンポとレート。1 サンプルの差は 2e-6 まで) | `aoto-engine/tests/voices.rs` の `every_instrument_matches_formulas_that_share_no_engine_code` | 3 |
 | 出力は、ブロックの切り方によらない (1 フレームのブロックも、境ちょうどのイベントも) | 同 `output_does_not_depend_on_how_the_blocks_are_cut` | 3 |

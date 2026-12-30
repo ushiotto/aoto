@@ -571,8 +571,10 @@ struct Reference {
     struck: Vec<(LiveSource, u8)>,
     /// クリップから来た音と、鍵から来た音の発音。
     voices: [Vec<Voice>; 2],
-    /// 音源に届いた音と、はじめのアルペジエーターに入った音の、フレーム。
+    /// 音源に届いた音のフレーム。すべてと、上限が数えるもの (ノートのデバイスを通った音)。
     started: Vec<u64>,
+    counted: Vec<u64>,
+    /// はじめのアルペジエーターに入った音のフレーム。
     taken: Vec<u64>,
     /// 横取りされた音と、そのフレーム。
     stolen: Vec<(u64, (Pair, Input))>,
@@ -611,6 +613,7 @@ impl Reference {
             struck: Vec::new(),
             voices: [Vec::new(), Vec::new()],
             started: Vec::new(),
+            counted: Vec::new(),
             taken: Vec::new(),
             stolen: Vec::new(),
             pressed: Vec::new(),
@@ -774,6 +777,8 @@ impl Reference {
     /// 音源に届いた出来事を、発音にする。
     fn sound(&mut self, events: &[Event]) {
         let plain = self.chain.is_empty();
+        // 見るのは、`hurried` の 1 ms だけ。
+        self.started.retain(|own| own + 128 > self.frame);
         for event in events {
             match event {
                 Event::Off(cause) => {
@@ -784,11 +789,14 @@ impl Reference {
                     let kept = if plain {
                         tones.len()
                     } else {
-                        room(&mut self.started, self.frame).min(tones.len())
+                        room(&mut self.counted, self.frame).min(tones.len())
                     };
                     self.crowded |= kept < tones.len();
                     for tone in &tones[tones.len() - kept..] {
                         self.started.push(self.frame);
+                        if !plain {
+                            self.counted.push(self.frame);
+                        }
                         let voices = &mut self.voices[usize::from(!tone.origin.is_note())];
                         voices.push(Voice {
                             cause: *cause,
@@ -834,7 +842,7 @@ impl Reference {
         let counted = if stepped {
             &mut self.taken
         } else {
-            &mut self.started
+            &mut self.counted
         };
         let mut left = room(counted, self.frame);
         for event in events.iter_mut().rev() {
@@ -3251,6 +3259,36 @@ fn a_key_of_no_length_takes_nothing_from_the_others() {
     assert_eq!(
         traced(&session, &deeds, 10),
         [(0, vec![]), (5, vec![80, 87])]
+    );
+}
+
+/// 区切りの上限が数えるのは、ノートのデバイスを通った音だけ。デバイスのないあいだにいくつ鳴らしても、同じ区切りのうちにデバイスが戻ったとき、
+/// 枠はまるごと残っている。
+#[test]
+fn what_sounded_without_note_devices_does_not_use_up_the_limit() {
+    let session = chained(&[(DeviceKind::Scale, &[])]);
+    let remove = Command::DeviceRemove {
+        track: 1.into(),
+        device: 1.into(),
+    };
+    // 1 フレームに 1 つ弾いて、次のフレームで離す: 横取りも、持てる数も、かかわらない。
+    let tap = |at: usize| {
+        let key = 40 + u8::try_from(at % 40).expect("a key");
+        [(at, Act::Play(on(key, 100))), (at + 1, Act::Play(off(key)))]
+    };
+    let run = |through: usize| {
+        let mut acts = vec![(0, Act::Edit(remove.clone()))];
+        acts.extend((1..50).flat_map(tap));
+        acts.push((55, Act::Edit(Command::Undo)));
+        acts.extend((60..60 + through).flat_map(tap));
+        acts.sort_by_key(|(at, _)| *at);
+        compare(&session, 127, &acts).expect("the engine and the definition agree")
+    };
+    assert_eq!(run(64), Outcome::Whole { crowded: false });
+    assert_eq!(
+        run(65),
+        Outcome::Whole { crowded: true },
+        "65 個めは入らない"
     );
 }
 
