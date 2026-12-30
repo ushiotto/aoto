@@ -70,10 +70,10 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     .filter(([, kind]) => kind === "steps")
     .map(([variant]) => variant);
   expect(stepped.length).toBeGreaterThan(0);
-  // エンベロープの点とワープのマーカーとノートを動かすのも、曲の配置を動かす・端を引くのも、値の書き換え。
+  // エンベロープの点とワープのマーカーとノートを動かすのも、選んだノートの強さを同じだけ変えるのも、曲の配置を動かす・端を引くのも、値の書き換え。
   for (const variant of stepped)
     expect(variant).toMatch(
-      /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^arrange_(move|trim)$|^placements_move$/u,
+      /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^notes_velocity$|^arrange_(move|trim)$|^placements_move$/u,
     );
   expect(new Set(Object.keys(STEPPED))).toEqual(new Set(commandVariants()));
 });
@@ -227,4 +227,12 @@ test("a gesture does not go on into another document, even at the same revision 
   expect(nextGesture(before, tempo(122), at(40, "00000000000000a1.1"), 1100)?.key).toBe("tempo:40");
   // 同じ文書なら、revision が進んでいても続き (合言葉は、始めたときのまま)。
   expect(nextGesture(before, tempo(122), at(40), 1100)?.key).toBe("tempo:12");
+});
+
+test("presses that change how strong the same notes are go on as one step", () => {
+  const clip = { track: { id: 1 }, scene: { clip: 5 } };
+  const one = (id: number) => gestureTarget({ type: "note_set_velocity", ...clip, note: { id }, velocity: 90 });
+  expect(one(7)).toBe("loud:5:7");
+  expect(one(8)).not.toBe(one(7));
+  expect(gestureTarget({ type: "notes_velocity", ...clip, notes: [{ id: 7 }], by: 1 })).toBe("louds:5");
 });

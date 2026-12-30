@@ -57,15 +57,17 @@
 | 選んだ配置を (いくつもなら、まとめて)、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥← / ⌥→ / ⌥↑ / ⌥↓ | 曲 | `aoto --live arrange-move / aoto --live placements-move` |
 | 選んだ配置の終わりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥⇧← / ⌥⇧→ | 曲 | `aoto --live arrange-trim` |
 | 選んだ配置の始まりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⇧⌘← / ⇧⌘→ | 曲 | `aoto --live arrange-trim` |
-| 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
+| 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール・強さの欄 | `aoto --live note-remove / aoto --live notes-remove` |
 | 選んだノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
 | 選んだノートを 1 オクターブ動かす | ⇧↑ / ⇧↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
-| 選んだノートを切り取る | ⌘X | ピアノロール | `aoto --live note-remove / aoto --live notes-remove` |
-| 選んだノートをコピーする | ⌘C | ピアノロール | — |
-| コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍) | ⌘V | ピアノロール | `aoto --live notes-add` |
-| 選んだノートを、すぐ後ろに複製する | ⌘D | ピアノロール | `aoto --live notes-copy` |
-| 選んだノートを格子にそろえる (格子と量は、ピアノロールの Quant… で選んだもの) | ⌘U | ピアノロール | `aoto --live notes-quantize` |
-| クリップのノートをすべて選ぶ | ⌘A | ピアノロール | — |
+| 選んだノートの強さを 1 変える | ↑ / ↓ | 強さの欄 | `aoto --live note-set-velocity / aoto --live notes-velocity` |
+| 選んだノートの強さを 10 変える | ⇧↑ / ⇧↓ | 強さの欄 | `aoto --live note-set-velocity / aoto --live notes-velocity` |
+| 選んだノートを切り取る | ⌘X | ピアノロール・強さの欄 | `aoto --live note-remove / aoto --live notes-remove` |
+| 選んだノートをコピーする | ⌘C | ピアノロール・強さの欄 | — |
+| コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍) | ⌘V | ピアノロール・強さの欄 | `aoto --live notes-add` |
+| 選んだノートを、すぐ後ろに複製する | ⌘D | ピアノロール・強さの欄 | `aoto --live notes-copy` |
+| 選んだノートを格子にそろえる (格子と量は、ピアノロールの Quant… で選んだもの) | ⌘U | ピアノロール・強さの欄 | `aoto --live notes-quantize` |
+| クリップのノートをすべて選ぶ | ⌘A | ピアノロール・強さの欄 | — |
 | 選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み) | ← / → / ↑ / ↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を細かく動かす (←→ 1/100 拍) | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を消す | ⌫ / ⌦ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-remove-point / aoto --live envelope-set / aoto --live envelope-clear` |
@@ -311,7 +313,7 @@
 | ノートをそろえる欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | そろえる量と、終わりもそろえるかを選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | ノートを置く (空いたところをダブルクリック) | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
-| ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。長さと強さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
+| ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
 | マスターの全体の大きさとピークを測り直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live meter-reset` |

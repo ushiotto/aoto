@@ -1,7 +1,7 @@
 // ピアノロールのノートのキー (src/logic/keymap.ts の表の一部)。
-import { ARROWS, cmd, DELETE, pointer, POINTER_ONLY, screenOnly, shift, type Operation } from "./keyPress";
+import { ARROWS, cmd, DELETE, key, pointer, POINTER_ONLY, screenOnly, shift, type Operation } from "./keyPress";
 import { local } from "./localOps";
-import { copyNotes, cutNotes, deleteNotes, duplicateNotes, nudgeNotes, pasteNotes } from "./noteKeys";
+import { copyNotes, cutNotes, deleteNotes, duplicateNotes, louderNotes, nudgeNotes, pasteNotes } from "./noteKeys";
 import { quantizeNotes } from "./quantizeNotes";
 
 export const NOTE_KEYS = [
@@ -9,7 +9,7 @@ export const NOTE_KEYS = [
     id: "note_delete",
     label: "選んだノートを消す (選んでいないノートにフォーカスがあれば、それ)",
     chords: DELETE,
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: { kind: "actions", commands: ["note_remove", "notes_remove"], build: deleteNotes },
   },
@@ -30,10 +30,26 @@ export const NOTE_KEYS = [
     produces: { kind: "actions", commands: ["note_move", "notes_move"], build: nudgeNotes(true) },
   },
   {
+    id: "note_louder",
+    label: "選んだノートの強さを 1 変える",
+    chords: [key("ArrowUp"), key("ArrowDown")],
+    areas: ["velocity"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["note_set_velocity", "notes_velocity"], build: louderNotes(1) },
+  },
+  {
+    id: "note_louder_ten",
+    label: "選んだノートの強さを 10 変える",
+    chords: [shift("ArrowUp"), shift("ArrowDown")],
+    areas: ["velocity"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["note_set_velocity", "notes_velocity"], build: louderNotes(10) },
+  },
+  {
     id: "note_cut",
     label: "選んだノートを切り取る",
     chords: [cmd("x")],
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: { kind: "actions", commands: ["note_remove", "notes_remove"], build: cutNotes },
   },
@@ -41,7 +57,7 @@ export const NOTE_KEYS = [
     id: "note_copy",
     label: "選んだノートをコピーする",
     chords: [cmd("c")],
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: {
       kind: "ui",
@@ -53,7 +69,7 @@ export const NOTE_KEYS = [
     id: "note_paste",
     label: "コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍)",
     chords: [cmd("v")],
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: { kind: "actions", commands: ["notes_add"], build: pasteNotes },
   },
@@ -61,7 +77,7 @@ export const NOTE_KEYS = [
     id: "note_duplicate",
     label: "選んだノートを、すぐ後ろに複製する",
     chords: [cmd("d")],
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: { kind: "actions", commands: ["notes_copy"], build: duplicateNotes },
   },
@@ -69,7 +85,7 @@ export const NOTE_KEYS = [
     id: "note_quantize",
     label: "選んだノートを格子にそろえる (格子と量は、ピアノロールの Quant… で選んだもの)",
     chords: [cmd("u")],
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: { kind: "actions", commands: ["notes_quantize"], build: quantizeNotes },
   },
@@ -77,7 +93,7 @@ export const NOTE_KEYS = [
     id: "note_all",
     label: "クリップのノートをすべて選ぶ",
     chords: [cmd("a")],
-    areas: ["roll"],
+    areas: ["roll", "velocity"],
     repeat: false,
     produces: {
       kind: "ui",
@@ -109,6 +125,6 @@ export const NOTE_POINTERS = [
       "notes_velocity",
       "note_remove",
     ],
-    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。長さと強さは CLI",
+    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI",
   ),
 ] as const satisfies readonly Operation[];

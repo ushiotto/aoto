@@ -148,7 +148,7 @@ macro_rules! commands {
 // doc コメントにすると CLI の --help 冒頭に出てしまうので通常コメントにしている。
 commands! {
     Tracks {
-        /// トラックを末尾に追加する
+        /// トラックを末尾に追加する。名前は 255 バイトまでで、制御文字は使えない (トラック・シーン・クリップで同じ)
         TrackAdd { name: String },
         /// オーディオのクリップを鳴らすトラックを末尾に追加する。音源はなく、ノートのクリップは置けない (ノートは track-add のトラックに)
         AudioTrackAdd { name: String },
@@ -179,7 +179,7 @@ commands! {
         SendRemove { track: TrackRef, to: TrackRef },
         /// トラックを削除する。グループなら中身ごと消す (中身を残すには、先に track-set-output で外へ出す)。リターンなら、そこへのセンドも消す。鍵にしていたコンプレッサーは、自分に入ってくる音を鍵にする。鳴っている音は、余韻も残さず、すぐ切れる
         TrackRemove { track: TrackRef },
-        /// トラック名を変える
+        /// トラック名を変える (255 バイトまで)
         TrackRename { track: TrackRef, name: String },
         /// トラックを position (動かしたあとの位置。1 始まり) へ動かす。グループなら中身ごと動き、離れて並んでいた中身も、そこで 1 つながりになる (position は、その先頭のものの位置)。
         /// 場所を変えるだけで、音も行き先も変わらない: グループに入れる・出すのは track-set-output。鳴っているものは、そのまま鳴り続ける
@@ -360,11 +360,11 @@ commands! {
         },
     }
     ClipContents {
-        /// シーンを末尾に追加する
+        /// シーンを末尾に追加する (255 バイトまで)
         SceneAdd { name: String },
         /// シーンを、次の境界で起動する (その行にクリップがないトラックの扱いは launch-set-empty-slots。再生のコマンド)
         SceneLaunch { scene: SceneRef },
-        /// スロットにクリップを置く (既存のクリップは置き換え)
+        /// スロットにクリップを置く (既存のクリップは置き換え)。名前は 255 バイトまで
         ClipSet {
             track: TrackRef,
             scene: SceneRef,
@@ -481,7 +481,7 @@ commands! {
     Scenes {
         /// 空のシーンを、並びの position (挿したあとの位置。1 始まり。末尾の次まで) に挿す
         SceneInsert { position: usize, name: String },
-        /// シーンの名前を変える
+        /// シーンの名前を変える (255 バイトまで)
         SceneRename { scene: SceneRef, name: String },
         /// シーンを、その行のクリップごと消す。鳴っているクリップは止まる。それを名指しするフォローアクションは「何もしない」になり、
         /// シーンとそのスロットの MIDI の割り当ても消える。曲に置いたものは残る

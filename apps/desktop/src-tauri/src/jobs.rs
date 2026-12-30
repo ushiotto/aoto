@@ -249,20 +249,30 @@ impl AppState {
 
     /// 音を読む仕事と探す仕事を見回る ([`App::tend_lanes`])。返すのは、スレッドが返るのを待たずに終わったものについて、知らせること。
     pub fn tend_lanes(&self, now: Duration) -> Vec<Told> {
-        let ended = {
-            let mut app = self.app();
-            let ended = app.tend_lanes(now);
-            let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
-            let ended = ended.into_iter().map(|(id, error)| {
-                let at = started.iter().position(|started| started.job == id);
-                (id, error, at.map(|at| started.remove(at)))
-            });
-            ended.collect::<Vec<_>>()
+        let mut app = self.app();
+        let ended = app.tend_lanes(now);
+        self.told_of(ended)
+    }
+
+    /// 終える ([`App::leave`])。返すのは、それで終わった、読む仕事などについて知らせること: 次の見回りより先に、プロセスが
+    /// 終わりうる。スレッドは待たない。文書の錠を `limit` までに取れなければ、何もしない。
+    pub fn leave_lanes(&self, limit: Duration) -> Vec<Told> {
+        let Some(mut app) = self.app_within(limit) else {
+            return Vec::new();
         };
-        let told = ended
-            .into_iter()
-            .map(|(id, error, started)| told(id, Err(error), started));
-        told.collect()
+        app.leave();
+        let ended = app.answered_lanes();
+        self.told_of(ended)
+    }
+
+    /// スレッドが返る前に終わったものについて、始めた側に知らせること。文書の錠を持ったまま呼ぶ。
+    fn told_of(&self, ended: Vec<(JobId, aoto_app::Error)>) -> Vec<Told> {
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended = ended.into_iter().map(|(id, error)| {
+            let at = started.iter().position(|started| started.job == id);
+            told(id, Err(error), at.map(|at| started.remove(at)))
+        });
+        ended.collect()
     }
 
     /// 終わった仕事 `id` をアプリに渡し、画面に知らせることを決める。

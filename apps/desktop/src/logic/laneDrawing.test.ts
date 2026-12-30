@@ -65,6 +65,19 @@ test("the marks stand around the point in hand, with its number, place and value
   expect(marksOf(POINTS, { ...lane, length: 2 }, null, null)).toHaveLength(2);
 });
 
+test("points closer than a hundredth of a beat are read apart, and the usual ones stay short", () => {
+  const labels = marksOf(many, { ...lane, points: many }, null, 2000).map(({ label }) => label.split("、")[0]);
+  expect(new Set(labels).size).toBe(MARKS);
+  expect(readingOf(lane, many, { first: 1, last: 1 })).toContain("0.001 拍目");
+  const near = [at(1, 200), at(1.25, 200), at(1.251, 200), at(1.26, 200)];
+  expect(marksOf(near, lane, null, null).map(({ label }) => label.split("、")[0])).toEqual([
+    "1 拍目",
+    "1.25 拍目",
+    "1.251 拍目",
+    "1.26 拍目",
+  ]);
+});
+
 test("the reading names the chosen point, and the pointer the value in the unit of the knob", () => {
   expect(readingOf(laneFor(CUTOFF), [], null)).toBe("点なし (押すと足す)");
   expect(readingOf(lane, POINTS, null)).toBe("3 点");

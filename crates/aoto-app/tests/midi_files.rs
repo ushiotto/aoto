@@ -97,9 +97,13 @@ fn import(path: PathBuf, from: usize, track: usize) -> Request {
 
 /// 音程・始まり・長さ (tick) のノートのトラックが 1 つのファイル。
 fn midi(ppq: u16, notes: &[(u8, u64, u64)]) -> Vec<u8> {
+    midi_named("Bass", ppq, notes)
+}
+
+fn midi_named(name: &str, ppq: u16, notes: &[(u8, u64, u64)]) -> Vec<u8> {
     let mut events = vec![Event {
         tick: 0,
-        kind: Kind::TrackName(b"Bass".to_vec()),
+        kind: Kind::TrackName(name.as_bytes().to_vec()),
     }];
     for &(key, start, length) in notes {
         let (channel, end) = (0, start + length);
@@ -141,6 +145,22 @@ fn midi(ppq: u16, notes: &[(u8, u64, u64)]) -> Vec<u8> {
     let mut content = Vec::new();
     aoto_midifile::write(&mut content, &file, true).expect("encoded");
     content
+}
+
+/// ファイルの名前は、断られるもの (行を分ける字、向きを変える字、長すぎるもの) でも、直して置く。
+#[test]
+fn a_name_that_could_not_be_typed_is_tidied() {
+    let mut desk = Desk::new();
+    let written = format!(" Lead\n\u{202e}{}", "音".repeat(200));
+    let path = desk.put("a.mid", &midi_named(&written, 96, &[(40, 0, 96)]));
+    let read = Request::MidiRead { path: path.clone() };
+    let listing = desk.app.execute(&read).expect("read").midi_listing;
+    desk.app.execute(&import(path, 1, 1)).expect("placed");
+    // 255 バイトに収まる、いちばん長いもの。
+    let tidied = format!("Lead  {}", "音".repeat(83));
+    assert_eq!(listing.expect("a listing").tracks[0].name, tidied);
+    let project = serde_json::to_string(desk.app.document().session().project()).expect("json");
+    assert!(project.contains(&format!("\"{tidied}\"")), "{project}");
 }
 
 #[test]

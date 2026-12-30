@@ -13,7 +13,7 @@ rtrb = "0.4"
 aoto-cases.workspace = true
 # 境を出すのは本物のエンジン: 頼みから、テイクの最初のサンプルまでを、通しで確かめる。
 aoto-engine.workspace = true
-assert_no_alloc = "1"
+assert_no_alloc = { version = "1", default-features = false }
 proptest = "1"
 
 [lints]

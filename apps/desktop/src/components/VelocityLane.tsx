@@ -1,5 +1,7 @@
 import { movingIn } from "../logic/rollDrag";
 import type { NoteDrag } from "../hooks/useNoteDrag";
+import { keyArea, keyNote, keyPlays } from "../logic/keyFocus";
+import { shortcutOf } from "../logic/keyHelp";
 import { isChosen, type NoteChoice } from "../logic/noteChoice";
 import { noteLeft, noteName, VELOCITY_HEIGHT, velocityBarHeight } from "../logic/rollMath";
 import type { Clip } from "../types";
@@ -11,7 +13,10 @@ interface Props {
   choice: NoteChoice | null;
 }
 
-/** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグで強さを変える。 */
+/** 棒に効くキー (登録簿から)。 */
+const LOUDER_KEYS = `${shortcutOf("note_louder")} で変える (${shortcutOf("note_louder_ten")} で 10 ずつ)`;
+
+/** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグするか、フォーカスして ↑↓ で強さを変える。 */
 export function VelocityLane({ clip, noteDrag, choice }: Props) {
   const { drag, shown, begin, handlers } = noteDrag;
   const moving = movingIn(drag);
@@ -21,20 +26,23 @@ export function VelocityLane({ clip, noteDrag, choice }: Props) {
         <span>127</span>
         <span>Vel</span>
       </div>
-      <div className="roll-velocity" style={{ height: VELOCITY_HEIGHT }}>
+      <div className="roll-velocity" style={{ height: VELOCITY_HEIGHT }} {...keyArea("velocity")}>
         {shown.map((note) => (
           <div
             key={note.id}
             className={`velocity${isChosen(choice, note.id) ? " chosen" : ""}${moving.has(note.id) ? " dragging" : ""}`}
             // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <input type="range"> は横向きで、ノートの位置に立つ縦の棒にならない
             role="slider"
+            tabIndex={0}
             aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノートの強さ`}
             aria-valuemin={1}
             aria-valuemax={127}
             aria-valuenow={note.velocity}
-            title={`${noteName(note.pitch)} · 強さ ${note.velocity}`}
+            title={`${noteName(note.pitch)} · 強さ ${note.velocity} — ${LOUDER_KEYS}`}
             style={{ left: noteLeft(note, clip.length_beats) }}
             onPointerDown={begin("velocity", note.id)}
+            {...keyNote(note.id)}
+            {...keyPlays}
             {...handlers}
           >
             <div style={{ height: velocityBarHeight(note.velocity) }} />
