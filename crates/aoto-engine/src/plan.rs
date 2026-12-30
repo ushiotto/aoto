@@ -1775,34 +1775,14 @@ impl Planner {
                             audible: heard.output,
                         },
                         standing: runtime.launch_of(track.id),
-                        launches: runtime
-                            .requests_of(track.id)
-                            .iter()
-                            .map(|request| {
-                                let clip = match request.action {
-                                    LaunchAction::Start { clip } => {
-                                        track.clips.iter().flatten().find(|own| own.id == clip)
-                                    }
-                                    _ => None,
-                                };
-                                let index = clip.map(|clip| {
-                                    self.index(
-                                        (clip, (clip.id, None)),
-                                        sample_of(clip),
-                                        (frame_ticks, &ear),
-                                        &mut kept,
-                                    )
-                                });
-                                PlannedLaunch {
-                                    launch: request.launch,
-                                    deed: crate::launch::deed(request.action, index),
-                                    quantize: request.quantize,
-                                    seeks: request.seeks,
-                                    pressed: request.pressed,
-                                    moved: request.moved,
-                                }
-                            })
-                            .collect(),
+                        launches: launches_of(track, runtime, |clip| {
+                            self.index(
+                                (clip, (clip.id, None)),
+                                sample_of(clip),
+                                (frame_ticks, &ear),
+                                &mut kept,
+                            )
+                        }),
                         has_clips: track.role.has_clips(),
                         cells: if runtime.row_follows()
                             || runtime.requests_of(track.id).iter().any(|own| own.follows)
@@ -1831,23 +1811,6 @@ impl Planner {
                 },
             )
             .collect();
-        let settings = &project.transport;
-        let state = runtime.transport();
-        let bars = u64::from(settings.metronome.count_in_bars);
-        let transport = TransportPlan {
-            playing: state.playing(),
-            origin: state.position(),
-            starts: state.starts(),
-            seeks: state.seeks(),
-            stops: state.stops(),
-            counted_in: state.counted_in(),
-            align: state.align().grid(),
-            loop_range: settings.loop_range.active(),
-            signature: settings.time_signature,
-            click: settings.metronome.enabled,
-            click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
-            count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
-        };
         let own = (Host::Master, project.master.lines.as_slice());
         let song = self.lanes.along_the_song(own, bpm, self.rate);
         let master_lanes = TrackLanes::of_master(&project.master, runtime.hands(), song);
@@ -1859,7 +1822,7 @@ impl Planner {
             generation,
             rate: self.rate,
             bpm,
-            transport,
+            transport: transport_of(project, runtime),
             racks: racks(
                 &tracks,
                 (&master, &layouts.master),
@@ -1909,4 +1872,54 @@ impl Planner {
         used.insert(clip.id, kept);
         index
     }
+}
+
+/// 計画の時計: 鳴っているか、どこからか、ループ、拍子、メトロノーム。
+fn transport_of(project: &Project, runtime: &Runtime) -> TransportPlan {
+    let settings = &project.transport;
+    let state = runtime.transport();
+    let bars = u64::from(settings.metronome.count_in_bars);
+    TransportPlan {
+        playing: state.playing(),
+        origin: state.position(),
+        starts: state.starts(),
+        seeks: state.seeks(),
+        stops: state.stops(),
+        counted_in: state.counted_in(),
+        align: state.align().grid(),
+        loop_range: settings.loop_range.active(),
+        signature: settings.time_signature,
+        click: settings.metronome.enabled,
+        click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
+        count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
+    }
+}
+
+/// `track` に頼まれている起動。`index` は、クリップの索引を作る。
+fn launches_of(
+    track: &Track,
+    runtime: &Runtime,
+    mut index: impl FnMut(&Clip) -> Arc<ClipPlan>,
+) -> Vec<PlannedLaunch> {
+    runtime
+        .requests_of(track.id)
+        .iter()
+        .map(|request| {
+            let clip = match request.action {
+                LaunchAction::Start { clip } => {
+                    track.clips.iter().flatten().find(|own| own.id == clip)
+                }
+                _ => None,
+            };
+            let index = clip.map(&mut index);
+            PlannedLaunch {
+                launch: request.launch,
+                deed: crate::launch::deed(request.action, index),
+                quantize: request.quantize,
+                seeks: request.seeks,
+                pressed: request.pressed,
+                moved: request.moved,
+            }
+        })
+        .collect()
 }
