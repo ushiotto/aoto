@@ -159,6 +159,10 @@ left_behind?: LeftBehind,
  */
 imported?: Imported, 
 /**
+ * `assets_import` で取り込んだものと、入れたところ (ファイルの順)。ほかの答えには無い。
+ */
+imported_together?: Array<Imported>, 
+/**
  * `asset_verify` / `asset_unused` / `asset_purge` / `asset_restore` の結果。ほかの依頼への答えには無い。
  */
 asset_report?: AssetReport, 

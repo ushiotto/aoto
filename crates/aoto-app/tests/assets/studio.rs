@@ -12,7 +12,9 @@ use aoto_app::{App, Work, Worker};
 use aoto_core::{Command, Session};
 use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
-use aoto_ipc::{AssetReport, AssetStatus, Expected, ImportTarget, Request, View};
+use aoto_ipc::{
+    AssetReport, AssetStatus, Expected, ImportTarget, Request, SeveralOrder, Spread, View,
+};
 
 pub const ANY: Expected = Expected::NOTHING;
 
@@ -111,6 +113,14 @@ pub fn import(path: PathBuf) -> Request {
         path,
         into: None,
         seen: None,
+        expected: ANY,
+    }
+}
+
+/// `files` を、まとめて取り込む。
+pub fn import_several(files: Vec<PathBuf>, into: Option<Spread>) -> Request {
+    Request::AssetsImport {
+        order: SeveralOrder { files, into },
         expected: ANY,
     }
 }

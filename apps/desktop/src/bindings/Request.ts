@@ -31,6 +31,7 @@ import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
 import type { Revision } from "./Revision";
 import type { SceneId } from "./SceneId";
+import type { SeveralOrder } from "./SeveralOrder";
 import type { SliceOrder } from "./SliceOrder";
 import type { SlotRef } from "./SlotRef";
 import type { SoundCursor } from "./SoundCursor";
@@ -121,6 +122,14 @@ expected_document?: DocumentId,
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
 expected_revision?: Revision, } | { "op": "asset_import", path: string, into?: ImportTarget, seen?: SoundSeen, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "assets_import", order: SeveralOrder, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

@@ -106,7 +106,7 @@ impl App {
         };
         if !self.searches.has_thread() {
             self.jobs.named(id);
-            return Ok(Begun::Done(looked(search.run().outcome?)));
+            return Ok(Begun::Done(Box::new(looked(search.run().outcome?))));
         }
         self.searches.push(Asked {
             id,
