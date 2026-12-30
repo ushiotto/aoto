@@ -722,6 +722,8 @@ fn gains(session: &Session) -> std::collections::BTreeMap<aoto_core::DeviceId, P
 }
 
 proptest::proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// レビュー (#85): パラメータの変更は、デバイスを位置ではなく ID で指す。同じ種類のデバイスを並べ替えながら
     /// (同じ合言葉のジェスチャーで) 値を動かしても、値はいつも指したデバイスに入り、Undo はそのデバイスの値を戻す。
     /// 1 つの段にまとまるのは、同じデバイス (同じ ID) の同じパラメータが続いたときだけ。

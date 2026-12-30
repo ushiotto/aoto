@@ -84,9 +84,15 @@ test("what was done is said, and what to know about it only when there is someth
   expect(doneTexts({ did: "renamed", from: "A", to: "B" })).toEqual(["「A」を「B」にしました"]);
   expect(doneTexts({ did: "deleted", name: "A" })).toHaveLength(1);
   const left = { file: "a.wav", bytes: 10 };
-  expect(doneTexts({ did: "deleted", name: "A", left_sound: { ...left, state: "unused" } })[1]).toContain("ありません");
-  expect(doneTexts({ did: "deleted", name: "A", left_sound: { ...left, state: "unknown" } })[1]).toContain(
+  expect(doneTexts({ did: "deleted", name: "A", left_sounds: [{ ...left, state: "unused" }] })[1]).toContain(
+    "ありません",
+  );
+  expect(doneTexts({ did: "deleted", name: "A", left_sounds: [{ ...left, state: "unknown" }] })[1]).toContain(
     "分かりません",
   );
+  const second = { file: "b.wav", bytes: 20, state: "unused" } as const;
+  const [, text] = doneTexts({ did: "deleted", name: "A", left_sounds: [{ ...left, state: "unused" }, second] });
+  expect(text).toContain("2 個");
+  expect(text).not.toContain("a.wav");
   expect(doneTexts({ did: "folder_set" })[0]).toContain("動かしていません");
 });

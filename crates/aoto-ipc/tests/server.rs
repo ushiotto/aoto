@@ -1092,7 +1092,7 @@ fn noise() -> impl Strategy<Value = Vec<u8>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(aoto_cases::usual(256))]
 
     /// どんなバイト列を送っても、サーバーは panic せず、止まらず、応答は必ず `Response` として読める。
     #[test]
@@ -2001,7 +2001,7 @@ fn cut() -> impl Strategy<Value = Cut> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     /// 接続がどこで切れても、同じ id の同じ 1 行をもう 1 度送れば、依頼はちょうど 1 度だけ実行され、
     /// 返ってくるのは、その 1 度の実行の応答 (覚えている数の内側での話)。手本は、依頼を 1 つずつ 1 度だけ実行した Session。
@@ -2636,7 +2636,7 @@ fn fault() -> impl Strategy<Value = Fault> {
 const WINDOW: usize = 3;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(32))]
+    #![proptest_config(aoto_cases::usual(32))]
 
     /// 本物の `call` を、途中で切れる中継ごしに使う。依頼は、どこで何が起きても、多くて 1 度しか実行されず、
     /// `call` が返すのは、その 1 度の実行の応答か「結果は分からない」。「結果は分からない」でよいのは、

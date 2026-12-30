@@ -375,7 +375,7 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(128))]
+        #![proptest_config(aoto_cases::usual(128))]
 
         /// 途中から鳴らすと、頭から鳴らし続けたときと同じ (丸めを除く)。矩形波は、段差のフレームで符号が分かれうるので、サインで。
         #[test]

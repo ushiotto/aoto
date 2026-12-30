@@ -405,7 +405,7 @@ fn a_click_before_the_end_fades_out() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     /// 止めるフレームがブロックの途中に来ても、どう切っても、同じ音。
     #[test]

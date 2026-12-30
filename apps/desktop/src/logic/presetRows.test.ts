@@ -161,6 +161,7 @@ test("the words of a row and of the place", () => {
   expect(contentsOf(entry({ kind: "chain", devices: ["instrument", "eq"], sound: "sound-1.wav" }))).toBe(
     "チェーン · Source, EQ · sound-1.wav",
   );
+  expect(contentsOf(entry({ devices: ["instrument"], pads: 16 }))).toBe("デバイス · パッド 16 · Source");
   expect(contentsOf(entry())).toBe("デバイス · Filter");
   expect(contentsOf(entry({ kind: "chain", devices: ["drive", "eq"], racks: 2 }))).toBe(
     "チェーン · ラック 2 · Drive, EQ",

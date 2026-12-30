@@ -1571,6 +1571,8 @@ fn super_states(session: &Session) -> (Vec<Value>, Vec<Value>) {
 }
 
 proptest::proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// どのコマンドで作ったプロジェクトでも (どの列挙のどの値も、strategies が作る)、別の書き方は断る。
     #[test]
     fn any_project_refuses_another_spelling(

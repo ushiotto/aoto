@@ -563,7 +563,7 @@ fn window() -> impl Strategy<Value = (u32, u32, u16)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     #[test]
     fn the_recorded_frames_are_the_frames_of_the_window(

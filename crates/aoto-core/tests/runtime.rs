@@ -96,6 +96,8 @@ fn clearing_a_waiting_clip_leaves_the_one_before_it_playing() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn a_runtime_command_changes_nothing_but_the_runtime_and_an_edit_starts_nothing(
         cmds in prop::collection::vec(any_command(), 0..80)

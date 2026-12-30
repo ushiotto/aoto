@@ -68,7 +68,7 @@ fn encoded(file: &MidiFile, running: bool) -> Vec<u8> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { timeout: 5000, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { timeout: 5000, ..aoto_cases::usual(256) })]
 
     #[test]
     fn round_trip(file in files()) {

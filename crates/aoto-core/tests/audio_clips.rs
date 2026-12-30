@@ -374,6 +374,8 @@ fn the_json_of_a_clip_holds_either_notes_or_audio() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     /// オーディオクリップの編集が続いても、取り消しで元に戻り、検査を通り、失敗は何も変えない。
     #[test]
     fn audio_edits_undo_validate_and_fail_cleanly(

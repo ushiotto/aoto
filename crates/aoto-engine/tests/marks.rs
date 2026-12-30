@@ -623,7 +623,7 @@ fn any_step() -> impl Strategy<Value = Step> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 印だけをつないだものは、いつもエンジンの報告と同じ (`play` がブロックごとに見比べる)。ブロックの切り方で、印は変わらない。
     #[test]

@@ -1008,7 +1008,7 @@ impl Model {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(aoto_cases::usual(300))]
 
     /// どんな順のイベントでも、押さえている鍵は手順どおりで、鳴っている発音は鍵の数と合い、すべての入力がなくなれば静かになる。
     /// 出力は、ブロックの切り方によらない。

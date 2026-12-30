@@ -27,6 +27,6 @@ envelopes_removed?: number,
  */
 lfo_targets_removed?: number, } | { "did": "renamed", from: string, to: string, } | { "did": "deleted", name: string, 
 /**
- * 使っていた音 (ライブラリの `sounds/` の中)。消さずに残してある。ほかに使うプリセットがあれば、項目ごと出ない。
+ * 使っていた音 (ライブラリの `sounds/` の中)。消さずに残してある。ほかに使うプリセットがあるものは入らず、1 つもなければ、項目ごと出ない。
  */
-left_sound?: LeftSound, } | { "did": "folder_set" };
+left_sounds?: Array<LeftSound>, } | { "did": "folder_set" };

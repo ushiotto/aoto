@@ -925,7 +925,7 @@ fn every_track_of_a_scene_starts_on_the_same_frame() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// クリップは自分の時計で回る: トランスポートのループがどこにあっても、どう折り返しても、出る音は、ループを切って
     /// いるときと 1 ビットも違わない。1 フレームに満たないノート、折り返しをまたぐノート、フレームに割り切れないテンポ、
@@ -970,7 +970,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(aoto_cases::usual(64))]
 
     /// どんな起動と停止の列でも、どう切っても、同じ音で、同じ状態になる。
     #[test]

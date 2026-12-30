@@ -100,7 +100,7 @@ fn beats() -> impl Strategy<Value = Vec<(f64, f64, u8)>> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// パッドの 1 打は、同じ設定のサンプラーがノート 60 で鳴らすのと同じ音。頭からでも、途中へ移ってからでも。続けて打つと、前の 1 打が
     /// 止まる ([`a_pad_without_a_group_cuts_its_own_earlier_hit`]) ところだけが、サンプラーと違う。
@@ -649,7 +649,7 @@ fn choking() -> impl Strategy<Value = (Vec<u8>, Vec<NoteSpec>)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// 途中へ移ってから鳴らしても、頭から鳴らし続けたのと同じパッドが鳴る (止められたものは、鳴らない)。どちらも、ブロックの切り方によらない。
     #[test]

@@ -304,7 +304,7 @@ fn requests() -> impl Strategy<Value = Request> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(aoto_cases::usual(300))]
 
     /// 答えがなくなっても、入れ替わって届いても、画面の曲はアプリのものと同じか、持っていないと分かる。読み直せば、そろう。
     /// 番号が同じなら、いつも同じ並び。

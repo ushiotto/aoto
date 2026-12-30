@@ -21,6 +21,7 @@ ts-rs = { version = "12.0.1", optional = true, features = ["no-serde-warnings"] 
 proptest = { version = "1", optional = true }
 
 [dev-dependencies]
+aoto-cases.workspace = true
 # テストは clap が知っている一覧 (全サブコマンド、enum の全値) と、コマンド生成器を使う。
 aoto-core = { path = ".", features = ["cli", "proptest"] }
 clap.workspace = true

@@ -94,6 +94,8 @@ fn a_file_is_read_forward_to_the_end_of_its_chunks() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn round_trip(
         channels in 1u16..=16,

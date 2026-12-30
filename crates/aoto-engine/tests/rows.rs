@@ -866,7 +866,7 @@ fn busy(tempo: f64, actions: &[Command]) -> Session {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(aoto_cases::usual(96))]
 
     /// どんな命令の列でも、ブロックをどう切っても、同じ中身の新しい計画に取り替えても、同じ音で、同じ状態になる。制御側が報告を
     /// 受け取っていても、いなくても。

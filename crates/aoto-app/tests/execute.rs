@@ -1574,6 +1574,8 @@ fn the_answer_to_a_verification_carries_what_it_read_and_no_view_ever_does() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
     #[test]
     fn a_failed_request_changes_nothing_and_a_successful_one_only_what_its_class_may(
         // 場所は仮の名前で作り、作業フォルダを作ってから本物の場所に読み替える。

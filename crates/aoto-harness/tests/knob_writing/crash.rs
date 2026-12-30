@@ -167,7 +167,7 @@ pub fn any_step() -> impl Strategy<Value = Command> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(aoto_cases::usual(48))]
 
     // 下書きは、演奏を変えない: 書きながら録った曲も、書かずに録った曲も、履歴まで同じ。
     // どこで落ちても、取り戻した曲は、最後の下書きのところで終えた曲と、履歴まで同じ。

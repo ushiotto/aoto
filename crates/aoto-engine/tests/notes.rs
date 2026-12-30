@@ -1956,7 +1956,7 @@ fn the_sounding_notes_are_the_ones_the_definition_gives() {
     let config = ProptestConfig {
         source_file: Some(file!()),
         test_name: Some("the_sounding_notes_are_the_ones_the_definition_gives"),
-        ..ProptestConfig::with_cases(600)
+        ..aoto_cases::usual(600)
     };
     let (hurried, crowded, all) = (Cell::new(0), Cell::new(0), Cell::new(0));
     let result = TestRunner::new(config).run(&(a_song(), some_acts(2_500)), |(session, acts)| {
@@ -1985,7 +1985,7 @@ fn the_sounding_notes_are_the_ones_the_definition_gives() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
+    #![proptest_config(aoto_cases::usual(600))]
 
     /// 同じことは、ブロックの切り方でも、中身の同じ計画への取り替えでも、1 ビットも変わらない。
     #[test]

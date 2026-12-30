@@ -143,7 +143,7 @@ fn assert_routed(project: &Project) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(400))]
+    #![proptest_config(aoto_cases::usual(400))]
 
     /// どんな編集・バッチ・Undo・Redo の並びでも、輪も、宛先のないセンドも、いないグループもできない。
     /// 断ったものは何も変えず、保存して読み直した履歴も検査を通る。
@@ -513,7 +513,7 @@ fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+    #![proptest_config(aoto_cases::usual(32))]
 
     #[test]
     fn the_refused_routes_agree_with_the_commands_in_any_project(

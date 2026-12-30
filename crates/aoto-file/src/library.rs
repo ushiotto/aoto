@@ -14,11 +14,11 @@
 //!   届く。だから、並べたときのしるし ([`Seen`]) を添えてもらい、排他を取ってから比べる。違えば断る ([`LibraryError::NotAsSeen`])。
 //! - **読めないものには触らない。** 新しい aoto のもの・壊れたものは、そういうものとして並べ、置き換えも、消しも、名前の変更もしない。
 //! - **音のないプリセットを作らない。** 音を先に置き、届いてからプリセットを書く。途中で止まって残るのは、完全な音のファイルだけ。
-//! - プリセットを消しても、音は残す。使うプリセットがなくなったことは、答えで言う ([`Deleted::left_sound`])。
+//! - プリセットを消しても、音は残す。使うプリセットがなくなったことは、答えで言う ([`Deleted::left_sounds`])。
 //! - **フォルダは、操作ごとに 1 度だけ開く** ([`Library`])。設定が読めない・リンクに替わっているときは、既定に戻さず断る。
 //! - 書くのは、プロジェクトの保存と同じ手順 ([`crate::save`])。フォルダは、初めて書くときに作る。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use aoto_core::{asset_file_name, AssetSource};
 
-use crate::assets::{copy_and_judge, prepare_copy, Judged, Ready, Task, Verdict};
+use crate::assets::{copy_all_and_judge, prepare_copy, Judged, Ready, Task, Verdict};
 use crate::dir::{is_exhausted, Dir, Found, Look};
 use crate::identity::{Identify as _, Stamp};
 use crate::own::{Check, Own, OwnError};
@@ -85,6 +85,12 @@ pub enum LibraryError {
     Setting { path: PathBuf, problem: String },
     #[error("it was cancelled")]
     Cancelled,
+    /// 保存するキットの音がない。画面に並ぶのは、音ではなくパッドなので、使うパッドを言う。
+    #[error("{pads}: {source}")]
+    PadSound {
+        pads: String,
+        source: Box<AssetError>,
+    },
     #[error(transparent)]
     File(#[from] FileError),
 }
@@ -230,8 +236,8 @@ pub struct Entry {
     pub seen: Option<Seen>,
     /// 中身。使えなければ、その理由。
     pub preset: Result<Preset, PresetError>,
-    /// 要る音について、見たこと。音が要らなければ `None`。
-    pub sound: Option<Sighting>,
+    /// 要る音 ([`Preset::sounds`] の順) について、見たこと。音が要らなければ空。
+    pub sounds: Vec<Sighting>,
 }
 
 /// ライブラリの音について、見たこと。見たところより多くは言わない。
@@ -310,8 +316,8 @@ pub struct Listing {
 /// 消したプリセットのあとに残ったもの。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Deleted {
-    /// 使っていた音のファイル。ほかに使うプリセットがあると分かっていれば `None`。
-    pub left_sound: Option<LeftSound>,
+    /// 使っていた音のファイル。ほかに使うプリセットがあると分かっているものは、入らない。
+    pub left_sounds: Vec<LeftSound>,
 }
 
 /// 残してある音。
@@ -418,7 +424,7 @@ impl Library {
                 name: (*name).to_owned(),
                 seen: None,
                 preset: presets::decode(text),
-                sound: None,
+                sounds: Vec::new(),
             })
             .collect();
         let none = |entries| Listing {
@@ -432,6 +438,8 @@ impl Library {
             return Ok(none(entries));
         };
         let sounds = shelves.sounds()?;
+        // 同じ音を使うプリセットがいくつあっても、見るのは 1 度。
+        let mut looked = BTreeMap::new();
         let mut names = stems(&dir)?;
         names.sort_by_cached_key(|name| (folded(&name.to_string_lossy()), name.clone()));
         let omitted = names.len().saturating_sub(MAX_LISTED);
@@ -461,13 +469,17 @@ impl Library {
                 .map(|stored| stored.seen(&shelves.root))
                 .transpose()?;
             let preset = read.map(|stored| stored.preset);
-            let sound = preset.as_ref().ok().and_then(Preset::sound);
-            let sound = sound.map(|sound| self.checks.state(&sounds, &sound.content));
+            let wanted = preset.as_ref().map_or_default(Preset::sounds);
+            let wanted = wanted.into_iter().map(|sound| {
+                let state = looked.entry(sound.content);
+                *state.or_insert_with(|| self.checks.state(&sounds, &sound.content))
+            });
+            let found = wanted.collect();
             entries.push(Entry {
                 name,
                 seen,
                 preset,
-                sound,
+                sounds: found,
             });
         }
         Ok(Listing { entries, omitted })
@@ -493,7 +505,7 @@ impl Library {
         Ok(usable(&dir, &name)?.preset)
     }
 
-    /// `preset` を `name` として書く。音があれば、`from` (プロジェクトのアセットのフォルダ) から先に写す。
+    /// `preset` を `name` として書く。音があれば、`from` (プロジェクトのアセットのフォルダ) から、すべて先に写す。
     /// 同じ名前のものは、`overwrite` のしるしのものだけを置き換える。
     ///
     /// # Errors
@@ -515,7 +527,7 @@ impl Library {
         };
         let writing = Writing::begin(shelves, &task)?;
         let there = may_write(&writing, name, overwrite)?;
-        if let Some(sound) = preset.sound() {
+        for sound in preset.sounds() {
             let from = from.ok_or(FileError::Asset(AssetError::NoFolder))?;
             let sounds = &writing.sounds;
             let copying = Task {
@@ -523,7 +535,8 @@ impl Library {
                 wait: task.wait,
                 progress: task.progress,
             };
-            let (_, ready) = prepare_copy(copying, from, sounds, Held::default(), sound)?;
+            let (_, ready) = prepare_copy(copying, from, sounds, Held::default(), sound)
+                .map_err(|error| on_the_pads(preset, sound, error))?;
             ready.commit(sounds)?;
         }
         if task.progress.is_cancelled() {
@@ -601,18 +614,17 @@ impl Library {
         flushed(&task.files, dir, || {
             format!("deleting the preset {:?}", name.0)
         })?;
-        let Some(sound) = preset.sound() else {
-            return Ok(Deleted::default());
-        };
-        if !has(&writing.sounds, sound) {
-            return Ok(Deleted::default());
-        }
+        let mut left = preset.sounds();
+        left.retain(|sound| has(&writing.sounds, sound));
+        let left = left.into_iter().map(|sound| sound.content).collect();
+        let (left, state) = unused(dir, left);
+        let left = left.into_iter().map(|content| LeftSound {
+            file: asset_file_name(&content),
+            bytes: content.bytes(),
+            state,
+        });
         Ok(Deleted {
-            left_sound: remaining_use(dir, &sound.content).map(|state| LeftSound {
-                file: asset_file_name(&sound.content),
-                bytes: sound.content.bytes(),
-                state,
-            }),
+            left_sounds: left.collect(),
         })
     }
 
@@ -623,27 +635,27 @@ impl Library {
         Ok((shelves, presets))
     }
 
-    /// プリセットの音 `sound` を、プロジェクトのアセットのフォルダ `to` に写す準備をする。中身まで読むので、合っていたか・
-    /// 違ったかを覚える ([`Entry::sound`])。
+    /// プリセットの音 `sounds` を、プロジェクトのアセットのフォルダ `to` に写す準備をする。中身まで読むので、合っていたか・
+    /// 違ったかを覚える ([`Entry::sounds`])。返す中身は、`sounds` の順。
     ///
     /// # Errors
     ///
-    /// [`prepare_copy`] と同じ。
+    /// [`crate::assets::prepare_copy`] と同じ。1 つでも写せなければ、どれも増えていない。
     pub fn lend<F: Files>(
         &self,
         task: Task<'_, F>,
-        sound: &AssetSource,
+        sounds: &[&AssetSource],
         to: &AssetFolder,
-    ) -> Result<(AssetSource, Ready<F>), LibraryError> {
+    ) -> Result<(Vec<AssetSource>, Ready<F>), LibraryError> {
         let from = match self.open()? {
             Some(shelves) => shelves.sounds()?,
             // プリセットを読んだあとで、ライブラリごとなくなった。
             None => AssetFolder::at(&self.root)?,
         };
-        let mut judged = None;
-        let lent = copy_and_judge(task, &from, to, Held::default(), sound, &mut judged);
-        if let Some(judged) = judged {
-            self.checks.remember(sound.content, judged);
+        let mut judged = Vec::new();
+        let lent = copy_all_and_judge(task, &from, to, Held::default(), sounds, &mut judged);
+        for (sound, judged) in judged {
+            self.checks.remember(sound, judged);
         }
         Ok(lent?)
     }
@@ -687,12 +699,15 @@ impl Writing {
     }
 }
 
-/// `sound` の音を使うプリセットが、`dir` にまだあるか。あれば `None`。
+/// `sounds` のうち、`dir` のプリセットのどれも使っていないと見えるもの。どのプリセットも、読むのは 1 度だけ。
 ///
 /// 読めないもの (新しい aoto のもの、壊れたもの) は、使っているかもしれない: 使われていないとは言わない。
-fn remaining_use(dir: &Dir, sound: &Identity) -> Option<SoundUse> {
+fn unused(dir: &Dir, mut sounds: BTreeSet<Identity>) -> (BTreeSet<Identity>, SoundUse) {
+    if sounds.is_empty() {
+        return (sounds, SoundUse::Unused);
+    }
     let Ok(names) = stems(dir) else {
-        return Some(SoundUse::Unknown);
+        return (sounds, SoundUse::Unknown);
     };
     let mut state = SoundUse::Unused;
     for stem in &names {
@@ -700,14 +715,14 @@ fn remaining_use(dir: &Dir, sound: &Identity) -> Option<SoundUse> {
             // 調べているあいだに消えた。
             Ok(None) => {}
             Ok(Some(Ok(other))) => {
-                if other.preset.sound().map(|other| other.content) == Some(*sound) {
-                    return None;
+                for sound in other.preset.sounds() {
+                    sounds.remove(&sound.content);
                 }
             }
             Ok(Some(Err(_))) | Err(_) => state = SoundUse::Unknown,
         }
     }
-    Some(state)
+    (sounds, state)
 }
 
 /// フォルダの変更を届かせる。できなければ、`what` は済んでいるが、確かめられなかった。
@@ -983,6 +998,28 @@ fn read_setting(own: &Own) -> Result<Option<PathBuf>, LibraryError> {
     }
 }
 
+/// 音 `sound` がなくて `preset` を保存できない理由に、その音を使うパッド (番号は 1 始まり) を添える。
+fn on_the_pads(preset: &Preset, sound: &AssetSource, error: FileError) -> LibraryError {
+    let FileError::Asset(source @ AssetError::NoSound { .. }) = error else {
+        return error.into();
+    };
+    let pads = (1_usize..).zip(preset.pads());
+    let mut users = pads.filter(|(_, pad)| {
+        let own = pad.sound.as_ref();
+        own.is_some_and(|own| own.content == sound.content)
+    });
+    let Some((number, pad)) = users.next() else {
+        return FileError::from(source).into();
+    };
+    let first = format!("pad {number} ({:?})", pad.plan.name());
+    let pads = match users.count() {
+        0 => first,
+        more => format!("{first} and {more} more"),
+    };
+    let source = Box::new(source);
+    LibraryError::PadSound { pads, source }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1010,10 +1047,10 @@ mod tests {
             wait: LOCK_WAIT,
             progress: &Progress::default(),
         };
-        let mut judged = None;
-        let copied = copy_and_judge(task, &from, &to, Held::default(), &wanted, &mut judged);
+        let mut judged = Vec::new();
+        let copied = copy_all_and_judge(task, &from, &to, Held::default(), &[&wanted], &mut judged);
         let refused = copied.map(drop).is_err();
-        let judged = judged.expect("it was read");
+        let (_, judged) = judged.pop().expect("it was read");
         let checks = Checks::default();
         let sound = |n: u64| Identity::from_digest(n, [0; 32]);
         for n in 0..2_000 {

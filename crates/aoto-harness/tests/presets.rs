@@ -10,7 +10,7 @@ use aoto_app::{gather, App, LibraryHome, SAMPLE_BUDGET_BYTES};
 use aoto_core::strategies::{param_value, rack, RackSeed};
 use aoto_core::{
     Automation, ChainPart, Command, Device, DeviceKind, EnvelopeTargetRef, HostRef, Instrument,
-    LfoRate, LfoShape, MixParam, ParamValue, Project, Rack, RackPlan, Session,
+    LfoRate, LfoShape, MixParam, ParamHome, ParamId, ParamValue, Project, Rack, RackPlan, Session,
 };
 use aoto_engine::{render_blocks, Export};
 use aoto_ipc::{Expected, PresetState, Request, View};
@@ -147,7 +147,7 @@ fn device() -> impl Strategy<Value = (DeviceKind, Vec<ParamValue>)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     #[test]
     fn a_loaded_chain_renders_bit_for_bit_like_the_one_it_was_saved_from(
@@ -286,7 +286,7 @@ fn racks_loaded_into_another_project_render_bit_for_bit_the_same() {
         prop::collection::vec(rack(), 1..12),
     );
     let met = std::cell::Cell::new([0; 3]);
-    let mut runner = TestRunner::new(ProptestConfig::with_cases(24));
+    let mut runner = TestRunner::new(aoto_cases::usual(24));
     let done = runner.run(&cases, |(effects, seeds)| {
         let folder = Folder::new();
         let library = || Ok(LibraryHome::at(folder.0.join("library")));
@@ -355,7 +355,7 @@ fn sway(session: &mut Session, param: usize) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(aoto_cases::usual(24))]
 
     /// ラックを 1 つずつ保存して、それ自身と入れ替えると、ID だけが新しくなり、音は 1 ビットも変わらない。別のものと入れ替えてから戻しても同じ。
     #[test]
@@ -455,6 +455,77 @@ fn a_sampler_preset_sounds_the_same_in_another_project() {
     let mut second = folder.app("second");
     run(&mut second, &load("sampled", TRACK.into()));
     assert_eq!(bits(&heard(&mut second, 24_000)), bits(&before));
+}
+
+/// キットも同じ。シーンのクリップのノートごとに、値の違うパッドを置く。
+#[test]
+fn a_kit_sounds_the_same_in_another_project() {
+    let folder = Folder::new();
+    let mut first = folder.app("first");
+    let path = folder.0.join("tone.wav");
+    std::fs::write(&path, wav()).expect("wav");
+    let import = Request::AssetImport {
+        path: path.clone(),
+        into: None,
+        seen: None,
+        expected: Expected::NOTHING,
+    };
+    run(&mut first, &import);
+    let keys = [36, 38, 42];
+    let play = |app: &mut App| {
+        for (at, pitch) in (0_u8..).zip(keys) {
+            let (track, scene) = (TRACK.into(), SCENE.into());
+            let note = Command::NoteAdd {
+                track,
+                scene,
+                pitch,
+                start: f64::from(at) * 0.25,
+                length: 0.2,
+                velocity: 100,
+            };
+            dispatch(app, note);
+        }
+    };
+    play(&mut first);
+    for (number, note) in (1_u8..).zip(keys) {
+        let (track, pad) = (TRACK.into(), usize::from(number).into());
+        let (asset, low, high) = (Some(1.into()), None, None);
+        dispatch(
+            &mut first,
+            Command::PadAdd {
+                track,
+                note,
+                asset,
+                low,
+                high,
+                name: None,
+            },
+        );
+        for (param, value) in [
+            (ParamId::SmpStart, f32::from(number) * 0.05),
+            (ParamId::SmpGainDb, -f32::from(number)),
+            (ParamId::PadPan, 0.1 * f32::from(number)),
+        ] {
+            let set = Command::DeviceSetParam {
+                track: track.into(),
+                device: ParamHome::Pad { pad },
+                param,
+                value: ParamValue::Number(value),
+            };
+            dispatch(&mut first, set);
+        }
+    }
+    let before = heard(&mut first, 48_000);
+    run(&mut first, &save("kit", TRACK.into()));
+    std::fs::remove_file(&path).expect("remove");
+    drop(first);
+    std::fs::remove_dir_all(folder.0.join("first")).expect("remove");
+
+    let mut second = folder.app("second");
+    play(&mut second);
+    assert_ne!(bits(&heard(&mut second, 48_000)), bits(&before));
+    run(&mut second, &load("kit", TRACK.into()));
+    assert_eq!(bits(&heard(&mut second, 48_000)), bits(&before));
 }
 
 /// aoto に入っているプリセットは、どれも鳴り、値が壊れず、度を越して大きくない。
