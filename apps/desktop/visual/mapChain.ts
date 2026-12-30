@@ -175,6 +175,12 @@ export function clipSurveys(state: Script): Survey[] {
   ];
 }
 
+/** FM の音源の調査: ほかの音源にはないつまみ。 */
+export const fmSurvey = (state: Script): Survey => {
+  const source = state.project.tracks[0]?.devices.findIndex((device) => device.kind === "instrument") ?? 0;
+  return controlSurvey("fm", (page) => openDevice(page, state, source), `${PANEL} .device-body :is(${CONTROLS})`);
+};
+
 /** 欄の中だけで効くキー。 */
 const keySurvey = (state: Script): Survey => ({
   id: "chain-keys",
