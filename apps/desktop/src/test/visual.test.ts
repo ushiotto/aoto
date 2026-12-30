@@ -19,7 +19,7 @@ test("CI takes the screenshots with the browser that package.json pins", () => {
   ).toMatch(/^\d+\.\d+\.\d+$/u);
   expect(
     image,
-    "CI の frontend ジョブのコンテナ (.github/workflows/ci.yml の `container: mcr.microsoft.com/playwright:v<版>-noble`) を、apps/desktop/package.json の @playwright/test と同じ版にしてください。版を上げたあとは scripts/update-visual.sh --from-ci で基準の画像も撮り直します。",
+    "CI の visual ジョブのコンテナ (.github/workflows/ci.yml の `container: mcr.microsoft.com/playwright:v<版>-noble`) を、apps/desktop/package.json の @playwright/test と同じ版にしてください。版を上げたあとは scripts/update-visual.sh --from-ci で基準の画像も撮り直します。",
   ).toBe(pinned);
 });
 
