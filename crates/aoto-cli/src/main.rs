@@ -2313,6 +2313,26 @@ mod tests {
         command().debug_assert();
     }
 
+    /// 音量の包絡と大きさは、FM でも使うので `amp_*` とも書ける。同じ依頼になり、ヘルプにもその名前がある。
+    #[test]
+    fn the_amp_names_mean_the_values_of_the_sampler() {
+        let read = |name: &str| {
+            let action = parse(&["device-set-param", "1", "1", name, "0.5"]);
+            format!("{action:?}")
+        };
+        let mut sub = command();
+        let sub = sub.find_subcommand_mut("device-set-param");
+        let help = sub
+            .expect("device-set-param")
+            .render_long_help()
+            .to_string();
+        for own in ["attack_ms", "decay_ms", "sustain", "release_ms", "gain_db"] {
+            let (amp, stored) = (format!("amp_{own}"), format!("smp_{own}"));
+            assert_eq!(read(&amp), read(&stored));
+            assert!(help.contains(&amp), "{amp} is not in the help");
+        }
+    }
+
     /// パラメータの範囲・単位・既定値は、`aoto_core` の表 1 つから来る。ヘルプ・コマンドの検査・`show` の一覧が
     /// 食い違わないことを、表の行ごとに確かめる (ヘルプの文は、ここに書いた形と突き合わせる)。
     #[test]
