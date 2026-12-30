@@ -615,6 +615,40 @@ fn the_dice_of_the_clips_go_on_from_row_to_row() {
     assert!(moved.contains(&true) && moved.contains(&false), "{moved:?}");
 }
 
+/// トラックを止めたあとで、行が、同じ起動のままそのトラックをまた鳴らしたら、制御側もそう言う。CI が見つけた例 (#384)。
+#[test]
+fn a_track_the_row_starts_again_after_a_stop_is_known_to_sound() {
+    let again = either(1, 2, (Deed::Nothing, 0), (Deed::Again, 1));
+    let quarter = quantize(LaunchQuantize::Quarter);
+    let s = busy(240.0, &[again, quarter]);
+    for back in [false, true] {
+        let mut s = s.clone();
+        let mut engine = new_engine();
+        bits(&mut engine, &plan(&s), BEAT / 2);
+        let to_song = Command::ArrangeReturn {
+            track: Some(2.into()),
+            now: false,
+        };
+        run(&mut s, &[if back { to_song } else { stop(2) }]);
+        let track = s.project().tracks[1].id;
+        let now = |s: &Session, engine: &Engine| {
+            let report = engine.launches().report();
+            let runtime = s.runtime_as_of(&report);
+            (
+                runtime.launch_of(track),
+                runtime.outcomes().launch_of(track),
+            )
+        };
+        bits(&mut engine, &plan(&s), BEAT);
+        assert_eq!(now(&s, &engine), (None, None), "back {back}");
+        bits(&mut engine, &plan(&s), BEAT);
+        assert_eq!(now(&s, &engine), (Some(1), Some(1)), "back {back}");
+        // 書き写しても、同じことを言う。
+        s.settle_launches(&engine.launches().report(), false);
+        assert_eq!(now(&s, &engine), (Some(1), Some(1)), "back {back}");
+    }
+}
+
 fn deed() -> impl Strategy<Value = Deed> {
     prop_oneof![
         5 => prop::sample::select(vec![

@@ -1215,8 +1215,13 @@ impl Runtime {
                 // 待っているうちに行が移って、取り消された: 前から鳴っているものは、まだ鳴っている。
                 let other = lane.is_some_and(|own| own.active.is_some() || own.song.is_some());
                 let stopped = lane.is_some() && !other;
+                let restarted = lane.is_some_and(|own| own.active.is_some());
                 match entry.action {
                     LaunchAction::Start { .. } if other => entry.action = LaunchAction::Cancelled,
+                    // 止めた・曲に戻したあとで、行が、前と同じ起動のまま、また鳴らした。
+                    LaunchAction::Stop | LaunchAction::Return if restarted => {
+                        entry.action = LaunchAction::Cancelled;
+                    }
                     LaunchAction::Start { .. } => {
                         entry.action = LaunchAction::Stop;
                         entry.quantize = LaunchQuantize::None;
