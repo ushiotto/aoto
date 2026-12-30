@@ -1,7 +1,8 @@
 // トラックの LFO の欄: 何が並び、何を送るか。DOM に依存しない。
 import type { DeviceId, Lfo, LfoId, LfoRate, LfoShape, Project, Track, TrackId, TransportSettings } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { valuesOf, laneKey, partIn, pointingAt, storedIn } from "./laneValues";
+import { applies } from "./devices";
+import { valuesOf, laneKey, partIn, pointingAt, storedIn, UNUSED } from "./laneValues";
 import { plain, scaleOf, type LaneTarget } from "./laneScale";
 import { barOf } from "./lfoRate";
 import { percentEdit, typedPercent } from "./percent";
@@ -130,18 +131,17 @@ export interface LfoOption {
   map: string;
   moved: boolean;
 }
-/** `lfo` が動かせる、同じトラックの値のすべて。線の引ける値 (`linear`) だけ。 */
+/** `lfo` が動かせる、同じトラックの値のすべて。線の引ける値 (`linear`) だけ。いまの音源が使わない値は、もう動かしているものだけ。 */
 export const targetGroups = (project: Project, track: Track, lfo: Lfo) =>
-  valuesOf(project, track, (automation) => automation === "linear").map(({ label, options }) => ({
-    label,
-    options: options.map(({ key, target, label: name }): LfoOption => ({
-      key,
-      target,
-      label: name,
-      map: targetText(partIn(track.id, target)),
-      moved: depthOf(lfo, key) !== undefined,
-    })),
-  }));
+  valuesOf(project, track, (automation) => automation === "linear")
+    .map(({ label, options }) => ({
+      label,
+      options: options.flatMap(({ key, target, label: name, used }): LfoOption[] => {
+        const moved = depthOf(lfo, key) !== undefined;
+        return used || moved ? [{ key, target, label: name, map: targetText(partIn(track.id, target)), moved }] : [];
+      }),
+    }))
+    .filter(({ options }) => options.length > 0);
 
 /** 先 1 つの札。`idle` は、いま動かしても聞こえない理由。 */
 export interface Chip {
@@ -154,6 +154,8 @@ export interface Chip {
 function idleOf(track: Track, target: LaneTarget): string | null {
   const stored = storedIn(track, target);
   if (stored !== undefined && scaleOf(target).isOff(stored)) return "つまみがオフなので、動かない";
+  const device = target.type === "device_param" && track.devices.find(({ id }) => id === target.device);
+  if (device && !applies(device, target.param)) return UNUSED;
   const passed = (id: DeviceId) => track.devices.some((device) => device.id === id && device.bypassed);
   return target.type === "device_param" && passed(target.device) ? "デバイスがバイパス中なので、聞こえない" : null;
 }
