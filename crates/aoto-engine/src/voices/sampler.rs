@@ -18,14 +18,16 @@
 //! 鳴るのは、選んだ区間の中だけ。つなぎに使う音も、端の近くの補間が読むタップも、区間の外は無音として読む ([`Patch::line_up`])。
 
 use aoto_core::{
-    AudioClip, DeviceSettings, FrameSpan, Pad, PadId, RackChainId, SampleMode, SampleRate,
-    SamplerSettings, MAX_ASSET_FRAMES,
+    DeviceSettings, Pad, PadId, RackChainId, SampleMode, SampleRate, SamplerSettings,
+    MAX_ASSET_FRAMES,
 };
 use aoto_pcm::{Sample, PAD_FRAMES};
 
 use super::envelope::{Contour, Envelope, Stage};
 use super::kernel::{Kernel, Kernels};
-use super::map::Map;
+use super::map::{Lender, Map};
+use super::regions::{Regions, Repeated};
+use super::ring::{Ring, Turn};
 use super::source::{Fade, RELEASE_SECONDS};
 use crate::chain::Frame;
 use crate::strip::balance;
@@ -146,9 +148,11 @@ pub(crate) struct Patch {
     close: Close,
     /// 音を伸び縮みさせるなら、その写し。オーディオクリップだけ。
     pub(super) map: Option<Map>,
+    /// 短いループの写し。なくても、鳴る音は同じ ([`Patch::prepare`])。
+    ring: Ring,
 }
 
-fn count(value: f64) -> u64 {
+pub(super) fn count(value: f64) -> u64 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -167,126 +171,9 @@ pub(super) fn frames(ms: f32, rate: SampleRate) -> u32 {
     u32::try_from(count(f64::from(ms) / 1_000.0 * f64::from(rate.hz()))).unwrap_or(u32::MAX)
 }
 
-/// 鳴らす区間と、くり返し方。どれも、ファイルのフレーム。
-///
-/// 画面の波形は、ここと同じ答えを描く: 答えの表を `aoto-harness` の `engine_tables` が書き出し、画面のテストが突き合わせる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Regions {
-    /// 鳴らす区間 (`start..end`)。空ではない。
-    pub start: u64,
-    pub end: u64,
-    /// くり返す区間。ループが切・ワンショット・空なら `None`。
-    pub repeated: Option<Repeated>,
-}
-
-/// くり返す区間 (`from..to`) と、そのつなぎ方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Repeated {
-    pub from: u64,
-    pub to: u64,
-    pub join: Join,
-}
-
-/// ループの折り返しのつなぎ方 (中身は [`Seam`])。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Join {
-    /// この長さ (フレーム) を重ねる。
-    Cross(u64),
-    /// そのままつなぐ。
-    Exact,
-    /// 重ねずに、前後で音量を 0 まで動かす。
-    Dip,
-}
-
-impl Join {
-    /// 長さ `around` フレームのループを、`fade_ms` かけてつなぐ。`before` は、つなぎに使える、ループの頭より手前の音のフレーム数。
-    fn of(fade_ms: f32, around: u64, before: u64, rate: SampleRate) -> Self {
-        let source_rate = f64::from(rate.hz());
-        let wanted = count(f64::from(fade_ms) / 1_000.0 * source_rate);
-        let fade = wanted.min(around).min(before);
-        let long = around as f64 >= LONG_LOOP_SECONDS * source_rate;
-        if wanted == 0 {
-            Self::Exact
-        } else if long && (fade as f64) < EDGE_SECONDS * source_rate {
-            Self::Dip
-        } else if fade == 0 {
-            Self::Exact
-        } else {
-            Self::Cross(fade)
-        }
-    }
-
-    fn seam(self) -> Seam {
-        match self {
-            Self::Cross(fade) => Seam::Cross(fade * ONE),
-            Self::Exact => Seam::Exact,
-            Self::Dip => Seam::Dip,
-        }
-    }
-}
-
 /// `gain_db` の倍率。
 pub(super) fn gain_of(gain_db: f32) -> f64 {
     (f64::from(gain_db) / 20.0 * std::f64::consts::LOG2_10).exp2()
-}
-
-impl Regions {
-    /// `frames` フレーム、レート `rate` の音を `settings` で鳴らすときの区間。鳴らす区間が空なら `None`。
-    #[must_use]
-    pub fn of(settings: &SamplerSettings, frames: u64, rate: SampleRate) -> Option<Self> {
-        let total = frames as f64;
-        let place = |fraction: f32| count(f64::from(fraction) * total);
-        let (start, end) = (place(settings.smp_start), place(settings.smp_end));
-        if end <= start {
-            return None;
-        }
-        let looped = settings.smp_loop.is_on() && settings.smp_mode != SampleMode::OneShot;
-        let repeated = looped.then(|| {
-            let inside = |fraction: f32| place(fraction).clamp(start, end);
-            let (from, to) = (
-                inside(settings.smp_loop_start),
-                inside(settings.smp_loop_end),
-            );
-            let around = to.checked_sub(from).filter(|around| *around > 0)?;
-            // つなぎに使えるのは、鳴る向きに見て、ループの頭より手前の、区間の中の音。
-            let before = if settings.smp_reverse.is_on() {
-                end - to
-            } else {
-                from - start
-            };
-            let join = Join::of(settings.smp_loop_fade_ms, around, before, rate);
-            Some(Repeated { from, to, join })
-        });
-        Some(Self {
-            start,
-            end,
-            repeated: repeated.flatten(),
-        })
-    }
-
-    /// `frames` フレーム、レート `rate` の音を、オーディオクリップ `audio` として鳴らすときの、鳴り始めるフレームと区間。
-    /// 区間がファイルの外なら `None`。
-    #[must_use]
-    pub fn of_clip(audio: &AudioClip, frames: u64, rate: SampleRate) -> Option<(u64, Self)> {
-        let spans = audio.spans(frames)?;
-        let FrameSpan { start, end } = spans.region;
-        let repeated = spans.repeated.map(|span| Repeated {
-            from: span.start,
-            to: span.end,
-            join: Join::of(
-                audio.loop_fade_ms,
-                span.end - span.start,
-                span.start - start,
-                rate,
-            ),
-        });
-        let regions = Self {
-            start,
-            end,
-            repeated,
-        };
-        Some((spans.start, regions))
-    }
 }
 
 impl Patch {
@@ -316,6 +203,30 @@ impl Patch {
             exit,
             ..Self::new(&pad.sampler, sample?, rate)?
         })
+    }
+
+    /// 折り返しをそのままつなぐ短いループなら、読むための写しを `lender` から借りる。計画を作るときに 1 度だけ。
+    pub(crate) fn prepare(&mut self, lender: &mut Lender) {
+        let Some(Cycle {
+            start,
+            end,
+            seam: Seam::Exact,
+        }) = self.cycle
+        else {
+            return;
+        };
+        let start = (start >> 32).cast_signed();
+        let Ok(around) = usize::try_from((end >> 32).cast_signed() - start) else {
+            return;
+        };
+        let first = if self.reverse {
+            self.origin - start
+        } else {
+            self.origin + start
+        };
+        let turn = Turn::of(&self.sample, first, around, self.reverse);
+        let copy = |samples: &[f32], out: &mut [f32]| self.copy(samples, start, out);
+        self.ring = lender.rings.lend(&self.sample, turn, copy);
     }
 
     /// 終わりのフレームのすぐ次から、`next` が、同じ音を同じ鳴らし方で始めるか (スライスの隣どうし)。どの音量も 1 のままで、
@@ -422,6 +333,7 @@ impl Patch {
             exit: None,
             close: Close::Inside,
             map: None,
+            ring: Ring::default(),
         })
     }
 
@@ -461,6 +373,7 @@ impl Patch {
             exit: None,
             close: Close::Inside,
             map: None,
+            ring: Ring::default(),
         })
     }
 
@@ -1181,7 +1094,20 @@ impl Sampler {
     /// 位置 `at` を、ループの終わりの次が頭のフレームだとして、補間して読む。
     fn read_around(&self, at: u64, cycle: Cycle) -> Frame {
         let frame = |at: u64| (at >> 32).cast_signed();
-        let around = (frame(cycle.start), frame(cycle.end), self.head.wrapped);
+        let (start, wrapped) = (frame(cycle.start), self.head.wrapped);
+        // 1 周めに、ループの頭より手前のタップを読むときは、写しにはない、手前の音がいる。
+        let first = frame(at) + 1 - signed(self.kernel.half());
+        if wrapped || first >= start {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "下の 32 bit (1 フレームの中の位置) だけを取る"
+            )]
+            let fraction = at as u32;
+            if let Some(read) = self.patch.ring.read(self.kernel, fraction, first - start) {
+                return read;
+            }
+        }
+        let around = (start, frame(cycle.end), wrapped);
         self.patch
             .read_through(self.kernel, at.cast_signed(), Some(around))
     }
