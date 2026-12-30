@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import { commandVariants } from "../test/sources";
 import { PARAMETERS } from "../parameters";
 import type { ParamId, ParamValue } from "../types";
 import type { SentCommand } from "./action";
@@ -75,7 +74,6 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     expect(variant).toMatch(
       /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^notes_velocity$|^arrange_(move|trim)$|^placements_move$/u,
     );
-  expect(new Set(Object.keys(STEPPED))).toEqual(new Set(commandVariants()));
 });
 
 test("steps on the same control in quick succession share one key", () => {

@@ -1,11 +1,11 @@
 // つまみを続けて動かしたときに、Undo 1 回で動かす前に戻れるようにする「ジェスチャー」の合言葉。DOM にも時計にも依存しない。
 // アプリは、同じ合言葉で続けた同じものの値の書き換えを、履歴の 1 段にまとめる (crates/aoto-core/src/history.rs)。
+import { PLAYBACK, type MERGES } from "../parameters";
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
 import { clipName, lfoName, lineName, noteName, placeName } from "./gestureNames";
 import { macroKey, padKey } from "./owner";
 import type { Believed } from "./request";
-import { WHOLE_STEPS } from "./wholeSteps";
 
 /** これより間が空いたら、同じつまみでも別のジェスチャーにする (ミリ秒)。 */
 export const GESTURE_WINDOW_MS = 800;
@@ -35,137 +35,106 @@ export interface Gesture {
 }
 
 /**
- * 操作が、続いているジェスチャーをどうするか。
+ * 続けて動かすとアプリがまとめる操作 (`MERGES`: 実際に続けて動かして調べた、生成された表) を、画面でも、まとめるか。
  *
  * - `steps`: 続けて動かすと 1 つにまとまる。− / ＋ で少しずつ動かす値だけ。
- * - `playback`: 再生の操作。アプリの履歴ではジェスチャーを切らない: つまみを掴んだまま鳴らしても・止めても、
- *   ドラッグ 1 回は Undo 1 回のまま。
- * - `once`: 1 回が 1 段。続いていたジェスチャーを終わらせる。
+ * - `once`: 1 回が 1 段。設定・名前・種類を選ぶ操作は、続けても、1 つずつ戻せるほうがよい。
  *
- * 足す・消す・名前を付ける・種類を選ぶ操作は 1 回が 1 段。Undo / Redo と再生には、合言葉を付けられない (アプリが断る)。
- * Command を足したら、ここで選ぶ (選ぶまで型が通らない)。
+ * 同じことをする Command を足すと、`MERGES` に載り、ここで選ぶまで型が通らない。`MERGES` にないもの (足す・消す・動かす) は、
+ * どれも 1 回が 1 段なので、書かない。
  */
-export const STEPPED: Readonly<Record<SentCommand["type"], "steps" | "playback" | "once">> = {
-  tempo_set: "steps",
-  // トランスポート: 設定は 1 回が 1 段 (メトロノームの音量だけは、続けて動かす)。再生・停止・頭出しは、再生のコマンド (合言葉を付けられない)。
-  time_signature_set: "once",
-  loop_set: "once",
-  loop_set_enabled: "once",
-  punch_set: "once",
-  punch_set_enabled: "once",
-  metronome_set_enabled: "once",
-  metronome_set_level: "steps",
-  count_in_set: "once",
-  transport_start: "playback",
-  transport_stop: "playback",
-  transport_toggle: "playback",
-  transport_seek: "playback",
-  // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
-  device_set_param: "steps",
-  track_set_mix: "steps",
-  master_set_volume: "steps",
-  send_set: "steps",
-  rack_chain_set_gain: "steps",
-  macro_set: "steps",
-  send_set_pre: "once",
-  send_remove: "once",
-  track_set_output: "once",
-  track_set_sample: "once",
-  track_clear_sample: "once",
-  return_add: "once",
-  group_add: "once",
-  track_set_mute: "once",
-  track_set_solo: "once",
-  track_set_arm: "once",
-  track_set_monitor: "once",
-  device_insert: "once",
-  device_remove: "once",
-  device_move: "once",
-  device_set_bypass: "once",
-  device_set_key: "once",
-  track_add: "once",
-  track_remove: "once",
-  track_rename: "once",
-  track_stop: "playback",
-  track_stop_now: "playback",
-  arrange_return: "playback",
-  asset_add: "once",
-  asset_remove: "once",
-  asset_replace: "once",
-  // 起動の設定は、選ぶもの: 1 回が 1 段。
-  launch_set_quantize: "once",
-  launch_set_empty_slots: "once",
+export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">> = {
+  // 曲の配置 (arrange_move・arrange_trim・placements_move) も、ノートも、同じもの (いくつもなら、同じ選択) のあいだだけ ({@link gestureTarget})。
+  // ドラッグ 1 回は、離したときの 1 つだけ (src/logic/action.ts の `Alone`)。
+  arrange_move: "steps",
+  arrange_offset: "once",
+  arrange_trim: "steps",
+  clip_scale_warp: "once",
+  clip_set_follow: "once",
   clip_set_launch_mode: "once",
   clip_set_launch_quantize: "once",
-  // フォローアクション: 間隔も割合も、1 回が 1 段。種は、再生の状態。
-  clip_set_follow: "once",
-  clip_clear_follow: "once",
-  audio_track_add: "once",
-  clip_set_audio: "once",
-  clip_set_region: "steps",
-  clip_set_start: "steps",
+  clip_set_length: "once",
   clip_set_loop: "steps",
   clip_set_loop_enabled: "once",
+  clip_set_region: "steps",
   clip_set_sound: "steps",
-  // ワープ: 1 回が 1 段。マーカーを矢印で続けて動かすのだけは、まとまる。
+  clip_set_start: "steps",
   clip_set_warp: "once",
-  clip_set_warp_tempo: "once",
   clip_set_warp_bars: "once",
-  clip_scale_warp: "once",
-  warp_marker_add: "once",
-  warp_marker_move: "steps",
-  warp_marker_remove: "once",
-  follow_set_seed: "playback",
-  // エンベロープの点: 矢印で続けて動かすと、同じ点のあいだはまとまる ({@link gestureTarget})。ドラッグ 1 回は、離したときの 1 つだけ
-  // (src/logic/action.ts の `Alone`)。
-  envelope_set: "steps",
-  envelope_clear: "once",
-  envelope_arm: "playback",
-  envelope_resume: "playback",
-  envelope_set_point: "once",
+  clip_set_warp_tempo: "once",
+  count_in_set: "once",
+  device_set_bypass: "once",
+  // 数のパラメータだけ ({@link gestureTarget})。種類を選ぶパラメータ (音源など) は 1 回が 1 段。
+  device_set_param: "steps",
   envelope_move_point: "steps",
   envelope_remove_point: "once",
-  // LFO: 量と始まりは、矢印で続けて動かせる ({@link gestureTarget})。ほかは、選ぶか打つかなので、1 回が 1 段。
-  lfo_add: "once",
-  lfo_remove: "once",
-  lfo_set_shape: "once",
-  lfo_set_rate: "once",
-  lfo_set_phase: "steps",
-  lfo_set_seed: "once",
+  envelope_set: "steps",
+  envelope_set_point: "once",
+  launch_set_empty_slots: "once",
+  launch_set_quantize: "once",
   lfo_set_depth: "steps",
-  lfo_clear_target: "once",
-  scene_launch: "playback",
-  clip_set: "once",
-  clip_clear: "once",
-  clip_move: "once",
-  clip_copy: "once",
-  clip_duplicate: "once",
-  clip_set_length: "once",
-  clip_launch: "playback",
-  note_add: "once",
-  note_remove: "once",
-  // ノートを矢印で続けて動かす・強さを変えると、同じ選択のあいだはまとまる ({@link gestureTarget})。ドラッグは 1 回が 1 段 (`Alone`)。
+  lfo_set_phase: "steps",
+  lfo_set_rate: "once",
+  lfo_set_seed: "once",
+  lfo_set_shape: "once",
+  loop_set: "once",
+  loop_set_enabled: "once",
+  macro_set: "steps",
+  master_set_volume: "steps",
+  metronome_set_enabled: "once",
+  metronome_set_level: "steps",
   note_move: "steps",
-  notes_move: "steps",
   note_set_length: "once",
   note_set_velocity: "steps",
+  notes_move: "steps",
+  notes_quantize: "once",
+  notes_stretch: "once",
   notes_velocity: "steps",
-  // 曲の配置を矢印で続けて動かす・端を続けて引くと、同じ配置 (いくつもなら、同じ選択) のあいだはまとまる。ドラッグと、何かを切るものは
-  // 1 回が 1 段 (`Alone`)。
-  arrange_move: "steps",
-  arrange_trim: "steps",
+  pad_rename: "once",
+  pad_set_chain: "once",
+  pad_set_keys: "once",
+  pad_set_sample: "once",
   placements_move: "steps",
-  ...WHOLE_STEPS,
-  undo: "once",
-  redo: "once",
+  punch_set: "once",
+  punch_set_enabled: "once",
+  rack_chain_set_gain: "steps",
+  scene_rename: "once",
+  scene_set_follow: "once",
+  send_set: "steps",
+  send_set_pre: "once",
+  tempo_set: "steps",
+  time_signature_set: "once",
+  track_rename: "once",
+  track_set_arm: "once",
+  track_set_mix: "steps",
+  track_set_monitor: "once",
+  track_set_mute: "once",
+  track_set_output: "once",
+  track_set_solo: "once",
+  warp_marker_add: "once",
+  warp_marker_move: "steps",
 };
+
+/**
+ * 操作が、続いているジェスチャーをどうするか。`steps` と `once` は {@link STEPPED}。`once` は、続いていたジェスチャーを終わらせる。
+ *
+ * `playback` は再生の操作 (`PLAYBACK`)。アプリの履歴ではジェスチャーを切らない: つまみを掴んだまま鳴らしても・止めても、
+ * ドラッグ 1 回は Undo 1 回のまま。再生と Undo / Redo には、合言葉を付けられない (アプリが断る)。
+ */
+export function stepOf(command: SentCommand["type"]): "steps" | "playback" | "once" {
+  if (isPlayback(command)) return "playback";
+  return isMerging(command) ? STEPPED[command] : "once";
+}
+
+const isPlayback = (command: string): boolean => PLAYBACK.some((own) => own === command);
+const isMerging = (command: string): command is keyof typeof STEPPED => Object.hasOwn(STEPPED, command);
 
 /**
  * 続けて動かすと 1 つにまとまる操作なら、その対象 (「テンポ」「ID 1005 のデバイスの gain_db」)。まとまらない操作は null。アプリが
  * まとめるのも、同じ対象の書き換えだけ。デバイスの ID は文書の中で 1 つなので、トラックは書かない (合言葉は 64 文字まで)。
  */
 export function gestureTarget(command: SentCommand): string | null {
-  if (STEPPED[command.type] !== "steps") return null;
+  if (stepOf(command.type) !== "steps") return null;
   if (command.type === "track_set_mix") return `mix:${command.track.id}:${command.param}`;
   if (command.type === "send_set") return `send:${command.track.id}:${command.to.id}`;
   if (command.type === "rack_chain_set_gain") return `chain:${command.chain.id}`;
@@ -219,7 +188,7 @@ export function nextGesture(
 ): Gesture | null {
   const target = gestureTarget(command);
   if (target === null)
-    return STEPPED[command.type] === "playback" && previous !== null && previous.grip !== null
+    return stepOf(command.type) === "playback" && previous !== null && previous.grip !== null
       ? previous
       : endGesture(previous);
   const next = continued(previous?.within === within ? previous : endGesture(previous), target, seen, now, null);

@@ -15,8 +15,10 @@ TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-core --features ts export_bindings
 TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-ipc --features ts export_bindings
 # エンジンの答えの表 (EQ の周波数特性、デバイスの遅れ)。
 TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-harness --test engine_tables export_bindings
+# Command の表 (CLI の引数の順、再生のもの、続けるとまとまるもの)。
+TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-cli --bin aoto export_bindings
 
-# 大文字だけの名前のファイルは、型ではなく値 (パラメータの表、エンジンの答えの表)。index.ts は型だけを再 export するので、載せない。
+# 大文字だけの名前のファイルは、型ではなく値 (パラメータの表、エンジンの答えの表、Command の表)。index.ts は型だけを再 export するので、載せない。
 exports=$(for file in "$out"/*.ts; do
   name=$(basename "$file" .ts)
   case "$name" in (*[!A-Z_]*) ;; (*) continue ;; esac

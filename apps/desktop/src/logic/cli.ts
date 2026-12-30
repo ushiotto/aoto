@@ -17,20 +17,22 @@ import { isRecordingRequest, recordingLine } from "./cliRecording";
 import { argument, audioWords, touchWords } from "./cliWords";
 import { envelopeText, pointText, sourceText, targetText } from "./mapWords";
 import { byteWords, inputWords } from "./midi";
-import { flagWords, POSITIONALS } from "./cliOrder";
+import { flagWords, wordsOf } from "./cliOrder";
 
 /** 音声ファイルの中身 (`asset_add` / `asset_replace` の `source`) は、CLI では 5 つの引数。 */
-const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: AssetSource): string[] => [
-  name,
-  `sha256:${content.sha256}:${content.bytes}`,
-  ...[channels, rate, frames].map(String),
-];
+const sourceWords = ({ name, content, channels, sample_rate: rate, frames }: AssetSource) => ({
+  name: [name],
+  content: [`sha256:${content.sha256}:${content.bytes}`],
+  channels: [String(channels)],
+  sample_rate: [String(rate)],
+  frames: [String(frames)],
+});
 
 /** エンベロープに戻すもの (`envelope_resume` の `scope`): すべてなら、何も書かない。 */
-const scopeWords = (scope: ResumeScope): string[] => [
-  ...(scope.type === "all" ? [] : [argument(scope.track)]),
-  ...(scope.type === "value" ? [envelopeText(scope.target)] : []),
-];
+const scopeWords = (scope: ResumeScope) => ({
+  track: scope.type === "all" ? [] : [argument(scope.track)],
+  target: scope.type === "value" ? [envelopeText(scope.target)] : [],
+});
 
 /** LFO の速さ: 1 周の拍数か、1 秒に回る数 (`0.5hz`)。 */
 const rateText = (rate: LfoRate): string => ("hz" in rate ? `${rate.hz}hz` : String(rate.beats));
@@ -40,7 +42,7 @@ const noteText = ({ pitch, start, length, velocity }: NewNote): string => [pitch
 
 /** 項目 1 つだけでは書き方が決まらない引数 (音声ファイルの中身、エンベロープの先と点、MIDI の割り当ての出どころ・先)。 */
 function compound(command: Command): Readonly<Record<string, readonly string[]>> {
-  if (command.type === "envelope_resume") return { scope: scopeWords(command.scope) };
+  if (command.type === "envelope_resume") return scopeWords(command.scope);
   if ("target" in command && "scene" in command) {
     const target = [envelopeText(command.target)];
     if (command.type === "envelope_set") return { target, points: command.points.map((point) => pointText(point)) };
@@ -50,7 +52,7 @@ function compound(command: Command): Readonly<Record<string, readonly string[]>>
   if (command.type === "lfo_set_depth" || command.type === "lfo_clear_target")
     return { target: [envelopeText(command.target)] };
   if (command.type === "lfo_add" || command.type === "lfo_set_rate") return { rate: [rateText(command.rate)] };
-  if (command.type === "asset_add" || command.type === "asset_replace") return { source: sourceWords(command.source) };
+  if (command.type === "asset_add" || command.type === "asset_replace") return sourceWords(command.source);
   if (command.type === "mapping_add")
     return { source: [sourceText(command.source)], target: [targetText(command.target)] };
   return command.type === "mapping_set_source" ? { source: [sourceText(command.source)] } : {};
@@ -67,11 +69,12 @@ const partWords = (part: OutlinePart | undefined): string[] =>
 export function toCli(command: Command, expected: Expected = {}, gesture?: string): string {
   const fields: Record<string, unknown> = command;
   const words = compound(command);
-  const order: readonly string[] = POSITIONALS[command.type];
   return liveLine(
     command.type.replaceAll("_", "-"),
     // null と、省いた項目は「指定しない」: 引数ごと書かない (`clip-set-launch-quantize` の境界。省くと、曲の設定に従う)。
-    order.flatMap((field) => words[field] ?? ((fields[field] ?? null) === null ? [] : [argument(fields[field])])),
+    wordsOf(command.type).flatMap(
+      (field) => words[field] ?? ((fields[field] ?? null) === null ? [] : [argument(fields[field])]),
+    ),
     optionWords(expected, gesture),
     flagWords(command),
   );

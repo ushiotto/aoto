@@ -52,7 +52,7 @@ use crate::timeline::Timeline;
 /// メトロノームの音の長さ (秒)。
 pub const CLICK_SECONDS: f64 = 0.03;
 /// 鳴っている途中のメトロノームの音を消すのにかける時間 (秒)。発音の余韻と同じ。
-pub const CLICK_FADE_SECONDS: f64 = crate::voices::RELEASE_SECONDS;
+pub(crate) const CLICK_FADE_SECONDS: f64 = crate::voices::RELEASE_SECONDS;
 /// メトロノームの音の高さ (Hz): 小節の頭と、それ以外。
 pub const CLICK_ACCENT_HZ: f64 = 2000.0;
 pub const CLICK_BEAT_HZ: f64 = 1000.0;
@@ -284,7 +284,7 @@ impl Transport {
 
     /// 数えているカウントインが、フレーム `frame` の頭までに数えた拍 (tick に満たない端数まで)。数えていなければ `None`。
     #[must_use]
-    pub fn counted_at(&self, frame: SampleFrame) -> Option<BeatPosition> {
+    pub(crate) fn counted_at(&self, frame: SampleFrame) -> Option<BeatPosition> {
         self.count_in.as_ref()?.position_at(frame)
     }
 
@@ -448,7 +448,7 @@ impl Transport {
     /// メトロノームが従う時計と、その時計で鳴らすかどうか: カウントインを数えていれば、その時計 (いつも鳴らす)。
     /// 曲が動いていて、メトロノームが入っていれば、曲の時計。どちらでもなければ `None`。
     #[must_use]
-    pub fn click_clock(&self, plan: &TransportPlan) -> Option<&Timeline> {
+    pub(crate) fn click_clock(&self, plan: &TransportPlan) -> Option<&Timeline> {
         self.counting()
             .or_else(|| self.timeline().filter(|_| plan.click))
     }
@@ -489,7 +489,7 @@ impl Click {
     }
 
     #[must_use]
-    pub const fn is_sounding(&self) -> bool {
+    pub(crate) const fn is_sounding(&self) -> bool {
         self.sounding.is_some()
     }
 

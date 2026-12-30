@@ -1,12 +1,12 @@
 // Command を足すたびに行が増える一覧は、名前の順に並べる。どの PR も末尾に足すと、同じ行でぶつかる。
 import { expect, test } from "vitest";
 import { cliOnly, cliOnlyRequests } from "../cliOnly";
-import { WHOLE_STEPS } from "../logic/wholeSteps";
+import { STEPPED } from "../logic/gesture";
 
 test.each([
   { list: "src/cliOnly.ts の cliOnly", names: Object.keys(cliOnly) },
   { list: "src/cliOnly.ts の cliOnlyRequests", names: Object.keys(cliOnlyRequests) },
-  { list: "src/logic/wholeSteps.ts の WHOLE_STEPS", names: Object.keys(WHOLE_STEPS) },
+  { list: "src/logic/gesture.ts の STEPPED", names: Object.keys(STEPPED) },
 ])("the entries of $list are sorted by name", ({ list, names }) => {
   expect(
     names,
