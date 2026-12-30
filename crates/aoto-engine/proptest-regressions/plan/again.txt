@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b6db1da6d169129912c9b97d5c9196ab7e99d3ee0e5a9667a48e269d84c78625 # shrinks to steps = [(TrackAdd { name: "a" }, 2), (TempoSet { bpm: 965.6795069202616 }, 1)], rate = 8000, scene = 1
+cc 324d3a72dc8ed7219de31ae8b32f527131e62d1d7694f2f40334a5ca145e120d # shrinks to a placement cut in two whose left part is moved afterwards
