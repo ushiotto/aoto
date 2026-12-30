@@ -128,12 +128,13 @@ const HOLDS: Record<NonNullable<PresetEntry["kind"]>, string> = {
   rack: "ラック",
 };
 
-/** 何が入っているか。読めないものは、分からない。ラックの数を言うのは、チェーンのプリセットだけ。 */
-export function contentsOf({ kind: holds, devices, racks, sound }: PresetEntry): string {
+/** 何が入っているか。読めないものは、分からない。ラックの数を言うのは、チェーンのプリセットだけ。数は、長い行で切れないように、先に言う。 */
+export function contentsOf({ kind: holds, devices, racks, pads, sound }: PresetEntry): string {
   if (devices.length === 0) return holds === "chain" ? "チェーン · デバイスなし" : "";
   const names = devices.map((kind) => KIND_NAMES[kind]).join(", ");
   const count = holds === "chain" && racks !== undefined ? `ラック ${racks}` : "";
-  const parts = [holds === undefined ? "" : HOLDS[holds], count, names, sound ?? ""];
+  const kit = pads === undefined ? "" : `パッド ${pads}`;
+  const parts = [holds === undefined ? "" : HOLDS[holds], count, kit, names, sound ?? ""];
   return parts.filter((part) => part !== "").join(" · ");
 }
 

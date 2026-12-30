@@ -234,7 +234,7 @@ fn the_library_requests_leave_the_project_alone() {
         done(&gone),
         PresetDone::Deleted {
             name,
-            left_sound: None
+            left_sounds: Vec::new()
         }
     );
     assert_eq!(app.document(), &before);
@@ -1781,26 +1781,6 @@ fn pad(track: usize, note: u8) -> Command {
         high: None,
         name: None,
     }
-}
-
-/// パッドはトラックのもので、プリセットには入らない: ドラムを選んでいるあいだは、音源ごとは保存しない。隠れているだけなら、保存できる。
-#[test]
-fn the_drums_are_not_saved_but_hidden_pads_do_not_stand_in_the_way() {
-    let work = Workspace::new("drums-saved");
-    let mut app = work.app();
-    edit(&mut app, pad(1, 36));
-    for request in [save("kit", 1, None), save("kit", 1, Some(1))] {
-        let before = app.document().clone();
-        let error = app.execute(&request).expect_err("refused");
-        assert!(matches!(error, Error::PadsStayHere), "{error}");
-        assert_eq!(app.document(), &before);
-        assert!(!work.dir.join("library").exists());
-    }
-    run(&mut app, &save("an effect", 1, Some(2)));
-    let saw = aoto_core::Instrument::Saw;
-    edit(&mut app, Command::tune(1, ParamId::Instrument, saw));
-    run(&mut app, &save("kit", 1, None));
-    run(&mut app, &save("source", 1, Some(1)));
 }
 
 /// 音源を持つプリセットは、パッドも消す。見えていなかったものなら、そう言う。Undo 1 回で、ID まで戻る。

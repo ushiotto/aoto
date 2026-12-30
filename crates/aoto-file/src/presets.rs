@@ -15,6 +15,8 @@
 //!   決まりは、プロジェクトのラックと同じ 1 つの関数 ([`check_plan`]) が見る。
 //! - ラックのプリセット (`"kind":"rack"`) は、ラック 1 つと、その中のデバイスだけのチェーンと同じ形。ラックの外のデバイスはない。版は上げない:
 //!   ラックを読める aoto (版 3 から) は、知らない種類を「新しい aoto のもの」として断る。
+//! - ドラムの音源には、パッドの表も入る (`pads`): 名前・ノート・強さ・鳴らし方の値と、1 枚ずつの音の指紋。決まりは、プロジェクトのパッドと
+//!   同じ 1 つの関数 ([`check_pad_plans`]) が見る。パッドの名前は、付けた (か、取り込んだファイルの) 名前のまま入る。
 //! - コンプレッサーの鍵 (ほかのトラック) は、持ち運べないので入らない。入れなかったことは残す (`key_left_out`)。
 //!
 //! # 前とあとの版
@@ -24,10 +26,13 @@
 //! - ほかの変え方をするときは [`STEPS`] に手順を足す ([`CURRENT_VERSION`] が上がる)。
 //! - 書くときは、中身に要るいちばん古い版で書く ([`needed`]): 新しいものの入っていないプリセットは、古い aoto でも読める。
 
+use std::collections::BTreeSet;
+
 use aoto_core::{
-    check_plan, AssetSource, Automation, ChainPart, Device, DeviceKind, DeviceSettings, Identity,
-    LfoError, LfoRate, LfoShape, MacroAim, MacroPlan, ParamError, ParamId, ParamValue, RackError,
-    RackLane, RackPlan, Range, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
+    check_pad_plans, check_plan, AssetSource, Automation, ChainPart, Device, DeviceKind,
+    DeviceSettings, Identity, Instrument, LfoError, LfoRate, LfoShape, MacroAim, MacroPlan, Pad,
+    PadError, PadPlan, ParamError, ParamId, ParamValue, RackError, RackLane, RackPlan, Range,
+    MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS, MAX_PADS_PER_TRACK,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -38,7 +43,7 @@ use crate::unique::Unique;
 pub const FORMAT: &str = "aoto-preset";
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-const STEPS: [Step; 3] = [without_lfos, without_racks, without_macros];
+const STEPS: [Step; 4] = [without_lfos, without_racks, without_macros, without_pads];
 
 type Step = fn(&Value) -> Result<(), PresetError>;
 
@@ -68,11 +73,24 @@ fn without_macros(payload: &Value) -> Result<(), PresetError> {
     Ok(())
 }
 
+/// 版 4 → 5: ドラムの音源にパッドが入るようになった。書き換えるところはない。版 4 にパッドはないので、あれば壊れている。
+fn without_pads(payload: &Value) -> Result<(), PresetError> {
+    let devices = payload.get("devices").and_then(Value::as_array);
+    let mut devices = devices.into_iter().flatten();
+    if devices.any(|own| own.get("pads").is_some()) {
+        return Err(broken("a device has an unknown field \"pads\""));
+    }
+    Ok(())
+}
+
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+/// `preset` を書く版。パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
 fn needed(preset: &Preset) -> u64 {
+    if preset.devices().iter().any(|own| !own.pads.is_empty()) {
+        return 5;
+    }
     match preset.racks() {
         [] => 2,
         racks if racks.iter().all(|own| own.macros.is_empty()) => 3,
@@ -131,6 +149,15 @@ pub struct PresetDevice {
     pub sound: Option<AssetSource>,
     /// コンプレッサーに、ほかのトラックの鍵が付いていた (持ち運べないので、入っていない)。
     pub key_left_out: bool,
+    /// ドラムの音源の、パッドの表。ノートの順、同じノートなら弱いほうから。ドラムでなければ空。
+    pub pads: Vec<PresetPad>,
+}
+
+/// プリセットの中のパッド 1 枚。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PresetPad {
+    pub plan: PadPlan,
+    pub sound: Option<AssetSource>,
 }
 
 /// プリセットとして読めない理由。
@@ -148,6 +175,9 @@ pub enum PresetError {
     /// 理由の中の番号は、プリセットの中で数えたもの。
     #[error("it is not a valid aoto preset: {}", counted(.0))]
     Rack(#[from] RackError),
+    /// 理由の中の番号は、プリセットの中で数えたもの。
+    #[error("it is not a valid aoto preset: {}", .0.to_string().replace("id:", ""))]
+    Pads(#[from] PadError),
 }
 
 /// [`check_plan`] の理由。ファイルに ID はないので、ID の印を外して、番号として見せる (理由は、名前を引かない)。
@@ -213,7 +243,14 @@ impl PresetDevice {
             settings,
             sound,
             key_left_out: device.settings.key().is_some(),
+            pads: Vec::new(),
         }
+    }
+
+    /// ドラムの音源か。
+    #[must_use]
+    pub fn is_drums(&self) -> bool {
+        self.settings.get(ParamId::Instrument) == Some(Instrument::Drums.into())
     }
 
     fn part(&self) -> ChainPart {
@@ -247,10 +284,28 @@ impl Preset {
         }
     }
 
-    /// 要る音。音源は 1 つまでなので、多くて 1 つ。
+    /// サンプラーの音。音源は 1 つまでなので、多くて 1 つ。
     #[must_use]
     pub fn sound(&self) -> Option<&AssetSource> {
         self.devices().iter().find_map(|own| own.sound.as_ref())
+    }
+
+    /// パッドの表。
+    #[must_use]
+    pub fn pads(&self) -> &[PresetPad] {
+        let mut devices = self.devices().iter();
+        devices
+            .find(|own| !own.pads.is_empty())
+            .map_or(&[], |own| &own.pads)
+    }
+
+    /// 要る音すべて。同じ中身は 1 度だけ: サンプラーの音、パッドの音の順。
+    #[must_use]
+    pub fn sounds(&self) -> Vec<&AssetSource> {
+        let mut seen = BTreeSet::new();
+        let pads = self.pads().iter().filter_map(|pad| pad.sound.as_ref());
+        let all = self.sound().into_iter().chain(pads);
+        all.filter(|sound| seen.insert(sound.content)).collect()
     }
 
     /// 音源が入っているか。
@@ -286,6 +341,12 @@ impl Preset {
         }
         let settings: Vec<DeviceSettings> = devices.iter().map(|own| own.settings).collect();
         check_plan(&settings, self.racks())?;
+        for own in devices {
+            if !own.pads.is_empty() && !own.is_drums() {
+                return Err(broken("only the drums have pads"));
+            }
+            check_pad_plans(own.pads.iter().map(|pad| &pad.plan))?;
+        }
         if let Self::Rack { devices, rack, .. } = self {
             // 中のデバイスがどれも違うことは、上の決まりが見た。
             let held: usize = rack.chains.iter().map(|own| own.devices.len()).sum();
@@ -394,18 +455,44 @@ fn encode_device(device: &PresetDevice) -> Value {
     fields.insert("bypassed".to_owned(), device.bypassed.into());
     fields.insert("params".to_owned(), Value::Object(params.collect()));
     if let Some(sound) = &device.sound {
-        let AssetSource {
-            name: _,
-            content,
-            channels,
-            sample_rate,
-            frames,
-        } = sound;
-        let sound = json!({ "content": content, "channels": channels, "sample_rate": sample_rate, "frames": frames });
-        fields.insert("sound".to_owned(), sound);
+        fields.insert("sound".to_owned(), encode_sound(sound));
+    }
+    if !device.pads.is_empty() {
+        let pads = device.pads.iter().map(encode_pad);
+        fields.insert("pads".to_owned(), pads.collect());
     }
     if device.key_left_out {
         fields.insert("key_left_out".to_owned(), true.into());
+    }
+    Value::Object(fields)
+}
+
+fn encode_sound(sound: &AssetSource) -> Value {
+    let AssetSource {
+        name: _,
+        content,
+        channels,
+        sample_rate,
+        frames,
+    } = sound;
+    json!({ "content": content, "channels": channels, "sample_rate": sample_rate, "frames": frames })
+}
+
+fn encode_pad(pad: &PresetPad) -> Value {
+    let PresetPad { plan, sound } = pad;
+    let params = Pad::params().filter_map(|param| {
+        let value = plan.get(param)?;
+        Some((param.name().to_owned(), json!(value)))
+    });
+    let (low, high) = plan.strengths();
+    let mut fields = Map::new();
+    fields.insert("name".to_owned(), plan.name().into());
+    fields.insert("note".to_owned(), plan.note().into());
+    fields.insert("low".to_owned(), low.into());
+    fields.insert("high".to_owned(), high.into());
+    fields.insert("params".to_owned(), Value::Object(params.collect()));
+    if let Some(sound) = sound {
+        fields.insert("sound".to_owned(), encode_sound(sound));
     }
     Value::Object(fields)
 }
@@ -671,12 +758,10 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
         settings.set(param, decode_value(param, &value)?)?;
     }
     let sound = fields.maybe("sound").map(decode_sound).transpose()?;
-    if let Some(sound) = &sound {
-        if kind != DeviceKind::Instrument {
-            return Err(broken(format!("a {kind} device has no sound")));
-        }
-        sound.check().map_err(|error| broken(error.to_string()))?;
+    if sound.is_some() && kind != DeviceKind::Instrument {
+        return Err(broken(format!("a {kind} device has no sound")));
     }
+    let pads = fields.maybe("pads").map(decode_pads).transpose()?;
     let key_left_out = match fields.maybe("key_left_out") {
         None => false,
         Some(Value::Bool(true)) if kind == DeviceKind::Compressor => true,
@@ -688,7 +773,44 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
         settings,
         sound,
         key_left_out,
+        pads: pads.unwrap_or_default(),
     })
+}
+
+/// 形だけを読む。決まりは [`Preset::check`] が見る。書く側は、パッドがなければ項目ごと書かない。
+fn decode_pads(value: Value) -> Result<Vec<PresetPad>, PresetError> {
+    let pads = list(value, "the pads")?;
+    // 長い並びは、1 つずつ読む前に断る。
+    if pads.len() > MAX_PADS_PER_TRACK {
+        return Err(PadError::TooMany.into());
+    }
+    if pads.is_empty() {
+        return Err(broken("the list of pads is empty"));
+    }
+    pads.into_iter().map(decode_pad).collect()
+}
+
+/// 知らないパラメータは、新しい aoto のもの。
+fn decode_pad(value: Value) -> Result<PresetPad, PresetError> {
+    fn part<T: for<'a> Deserialize<'a>>(fields: &mut Fields, key: &str) -> Result<T, PresetError> {
+        let value = fields.take(key)?;
+        T::deserialize(value).map_err(|error| broken(format!("the {key} of a pad: {error}")))
+    }
+    let mut fields = Fields::of(value, "a pad")?;
+    let Value::Object(params) = fields.take("params")? else {
+        return Err(broken("the params of a pad are not an object"));
+    };
+    let strengths = (part(&mut fields, "low")?, part(&mut fields, "high")?);
+    let name = part(&mut fields, "name")?;
+    let mut plan = PadPlan::new(name, part(&mut fields, "note")?, strengths);
+    for (name, value) in params {
+        let param = Pad::params().find(|param| param.name() == name);
+        let param = param.ok_or_else(|| newer(format!("a parameter {name:?} of a pad")))?;
+        plan.set(param, decode_value(param, &value)?)?;
+    }
+    let sound = fields.maybe("sound").map(decode_sound).transpose()?;
+    fields.end()?;
+    Ok(PresetPad { plan, sound })
 }
 
 /// 音。名前は書いていない ([`sound_name`])。あれば、知らない項目として断る。
@@ -707,6 +829,7 @@ fn decode_sound(value: Value) -> Result<AssetSource, PresetError> {
         frames: part(&mut fields, "frames")?,
     };
     fields.end()?;
+    sound.check().map_err(|error| broken(error.to_string()))?;
     Ok(sound)
 }
 

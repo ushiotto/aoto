@@ -1,5 +1,5 @@
 // プリセットの欄の中でしていること (名前を打つ、尋ねる) と、アプリがしたことの言葉。React にも Tauri にも依存しない。
-import type { PresetDone, PresetEntry, PresetReport } from "../types";
+import type { LeftSound, PresetDone, PresetEntry, PresetReport } from "../types";
 import type { DialogOperations, DialogView } from "./closeDialog";
 import { isFactory, shownName } from "./presetName";
 import { contentsOf } from "./presetRows";
@@ -68,14 +68,16 @@ export const ASK_OPERATIONS: Readonly<Record<"replace" | "delete", DialogOperati
 };
 
 /** 残した音についての言葉。 */
-const leftText = ({
-  file,
-  bytes,
-  state,
-}: NonNullable<Extract<PresetDone, { did: "deleted" }>["left_sound"]>): string =>
-  state === "unused"
-    ? `使っていた音は、ライブラリに残っています (${file}、${formatBytes(bytes)})。ほかに使うプリセットはありません`
-    : `使っていた音は、ライブラリに残っています (${file}、${formatBytes(bytes)})。読めないプリセットがあるので、ほかで使っているかは分かりません`;
+function leftText([first, ...more]: readonly LeftSound[]): string[] {
+  if (first === undefined) return [];
+  const bytes = more.reduce((sum, own) => sum + own.bytes, first.bytes);
+  const what = more.length === 0 ? first.file : `${more.length + 1} 個`;
+  const left = `使っていた音は、ライブラリに残っています (${what}、${formatBytes(bytes)})。`;
+  // どの音についても、アプリが見たプリセットは同じ。
+  return first.state === "unused"
+    ? [`${left}ほかに使うプリセットはありません`]
+    : [`${left}読めないプリセットがあるので、ほかで使っているかは分かりません`];
+}
 
 /** アプリがしたことの言葉。1 つめが、したこと。続くのは、知っておくこと。`changed` は、文書が変わったか。 */
 export function doneTexts(done: PresetDone, changed = true): string[] {
@@ -105,10 +107,7 @@ export function doneTexts(done: PresetDone, changed = true): string[] {
     case "renamed":
       return [`「${shownName(done.from)}」を「${shownName(done.to)}」にしました`];
     case "deleted":
-      return [
-        `「${shownName(done.name)}」を消しました`,
-        ...(done.left_sound === undefined ? [] : [leftText(done.left_sound)]),
-      ];
+      return [`「${shownName(done.name)}」を消しました`, ...leftText(done.left_sounds ?? [])];
     case "folder_set":
       return ["ライブラリのフォルダを替えました。中身は動かしていません"];
     default:

@@ -20,6 +20,7 @@ fn plain(settings: DeviceSettings) -> PresetDevice {
         settings,
         sound: None,
         key_left_out: false,
+        pads: Vec::new(),
     }
 }
 
