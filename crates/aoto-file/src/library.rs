@@ -297,7 +297,7 @@ impl Checks {
 
 /// `sounds` の、`sound` の名前にあるもの。
 fn look(sounds: &AssetFolder, sound: &Identity) -> Result<Look, FileError> {
-    let Some(dir) = sounds.open()? else {
+    let Some(dir) = sounds.open(&crate::Disk)? else {
         return Ok(Look::Missing);
     };
     let name = OsString::from(asset_file_name(sound));
@@ -360,7 +360,7 @@ impl Shelves {
 
     /// プリセットの置き場。フォルダがなければ `None`。
     fn presets(&self) -> Result<Option<Dir>, FileError> {
-        AssetFolder::within(self.again()?, PRESETS).open()
+        AssetFolder::within(self.again()?, PRESETS).open(&crate::Disk)
     }
 
     /// 音の置き場。まだフォルダがないこともある。
@@ -402,13 +402,13 @@ impl Library {
     /// 途中で差し替わっても、別のフォルダに届かない。フォルダそのものがリンクなら、断る (リンクの先は、選んだ場所ではない)。
     /// 入れ物のフォルダがないのは、まだ作っていないのとは違う (外付けのディスクが外れた、など) ので、断る。
     fn open(&self) -> Result<Option<Shelves>, FileError> {
-        let root = AssetFolder::at(&self.root)?.open()?;
+        let root = AssetFolder::at(&crate::Disk, &self.root)?.open(&crate::Disk)?;
         Ok(root.map(|root| Shelves { root }))
     }
 
     /// 開く。なければ作る (作るのは、いちばん下のフォルダだけ)。
     fn open_or_make(&self, files: &(impl Files + ?Sized)) -> Result<Shelves, FileError> {
-        let root = AssetFolder::at(&self.root)?.open_or_make(files)?;
+        let root = AssetFolder::at(files, &self.root)?.open_or_make(files)?;
         Ok(Shelves { root })
     }
 
@@ -650,7 +650,7 @@ impl Library {
         let from = match self.open()? {
             Some(shelves) => shelves.sounds()?,
             // プリセットを読んだあとで、ライブラリごとなくなった。
-            None => AssetFolder::at(&self.root)?,
+            None => AssetFolder::at(&task.files, &self.root)?,
         };
         let mut judged = Vec::new();
         let lent = copy_all_and_judge(task, &from, to, Held::default(), sounds, &mut judged);
@@ -1029,8 +1029,8 @@ mod tests {
     #[test]
     fn what_is_remembered_about_sounds_is_bounded() {
         let dir = aoto_cases::Folder::new("checks");
-        let from = AssetFolder::at(&dir.join("from")).expect("from");
-        let to = AssetFolder::at(&dir.join("to")).expect("to");
+        let from = AssetFolder::at(&crate::Disk, &dir.join("from")).expect("from");
+        let to = AssetFolder::at(&crate::Disk, &dir.join("to")).expect("to");
         std::fs::create_dir_all(from.path()).expect("dir");
         let content = Identity::from_digest(4, [0; 32]);
         std::fs::write(from.path().join(asset_file_name(&content)), b"junk").expect("write");

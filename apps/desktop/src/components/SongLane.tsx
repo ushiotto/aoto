@@ -1,6 +1,7 @@
 import { memo } from "react";
-import { drawingOf, drawsAlike, pathOf } from "../logic/songBlocks";
-import type { Sight } from "../logic/window";
+import { BLOCK_HEIGHT as HEIGHT, drawingOf, drawsAlike, pathOf } from "../logic/songBlocks";
+import { fadesText, gripsOf, slopesOf } from "../logic/songFade";
+import { shareAt, type Sight } from "../logic/window";
 import type { PlacementSummary } from "../types";
 
 interface Props {
@@ -12,8 +13,6 @@ interface Props {
   width: number;
 }
 
-/** 配置を描く高さ (px)。行の高さ (--song-row-h) から、上下の余白を除いたもの。 */
-const HEIGHT = 20;
 /** 帯は、配置より低く描く: 1 つの長い配置と、見分けが付く。 */
 const BAND = 8;
 
@@ -22,10 +21,13 @@ export const SongLane = memo(
   function SongLane({ song, name, seen, width }: Props) {
     if (song === null) return <div className="song-lane dim">曲を読んでいます</div>;
     const { blocks, bands, named } = drawingOf(song, seen, width);
+    const px = (beat: number) => shareAt(seen, beat) * width;
+    const slopes = named.map(({ own }) => slopesOf(own, px, HEIGHT)).join("");
     return (
       <div className="song-lane">
         <svg aria-hidden="true" width={width} height={HEIGHT}>
           <path className="song-blocks" d={pathOf(blocks, HEIGHT)} />
+          {slopes !== "" && <path className="song-slopes" d={slopes} />}
           <path className="song-bands" d={pathOf(bands, BAND)} transform={`translate(0 ${(HEIGHT - BAND) / 2})`}>
             <title>狭い配置の集まり。拡大すると、1 つずつ選べる</title>
           </path>
@@ -39,6 +41,10 @@ export const SongLane = memo(
               style={{ left: block.x, width: block.width - 1 }}
             >
               {block.kind === "audio" ? `~ ${block.name}` : block.name}
+              {fadesText(block.own) !== null && <span className="spoken">、{fadesText(block.own)}</span>}
+              {gripsOf(block, px).map(({ side, left }) => (
+                <span key={side} className="song-grip" style={{ left }} />
+              ))}
             </li>
           ))}
         </ul>

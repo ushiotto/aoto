@@ -197,6 +197,7 @@ pub(crate) enum Plan {
 
 /// 頼まれたときの文書の、音声ファイルのフォルダ。どこかを書き留めただけで、まだディスクを見ていない:
 /// 外付けのディスクなら、パスを引くだけでも待つので、見るのは準備の中。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AssetsOf {
     /// 保存してあるプロジェクトの隣。
     Project(PathBuf),
@@ -207,13 +208,13 @@ pub(crate) enum AssetsOf {
 }
 
 impl AssetsOf {
-    pub(crate) fn find(self) -> Result<AssetFolder, Error> {
+    pub(crate) fn find(&self, files: &(impl Files + ?Sized)) -> Result<AssetFolder, FileError> {
         Ok(match self {
-            Self::Project(path) => AssetFolder::of_project(&path)?,
+            Self::Project(path) => AssetFolder::of_project(files, path)?,
             Self::Unsaved(folder, document) => {
-                AssetFolder::staging(&folder, &document.to_string())?
+                AssetFolder::staging(files, folder, &document.to_string())?
             }
-            Self::Nowhere => return Err(FileError::from(AssetError::NoFolder).into()),
+            Self::Nowhere => return Err(AssetError::NoFolder.into()),
         })
     }
 }

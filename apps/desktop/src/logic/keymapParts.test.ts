@@ -27,6 +27,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "placement_step",
     "placement_end",
     "placement_start",
+    "placement_fade_in",
+    "placement_fade_out",
     "note_nudge",
     "note_octave",
     "note_louder",
