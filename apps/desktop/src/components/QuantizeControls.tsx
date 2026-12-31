@@ -14,6 +14,8 @@ export interface NoteTools {
   choice: NoteChoice | null;
   /** そろえ方。 */
   quantize: QuantizeHand;
+  /** 弾いた音を、重ねて録る操作。 */
+  record: ReactNode;
 }
 
 interface Props extends NoteTools {
@@ -24,7 +26,7 @@ interface Props extends NoteTools {
 }
 
 /** 選んだノートを格子にそろえる欄を開くボタンと、その欄。 */
-export function QuantizeControls({ target, choice, quantize, run, children }: Props) {
+export function QuantizeControls({ target, choice, quantize, record, run, children }: Props) {
   const { open, id, opener, close, toggle } = usePanel();
   const { values } = quantize;
   const apply = () => {
@@ -43,7 +45,14 @@ export function QuantizeControls({ target, choice, quantize, run, children }: Pr
       >
         Quant…
       </OpButton>
-      {open ? <QuantizePanel id={id} quantize={quantize} apply={choice && apply} close={close} /> : children}
+      {open ? (
+        <QuantizePanel id={id} quantize={quantize} apply={choice && apply} close={close} />
+      ) : (
+        <>
+          {record}
+          {children}
+        </>
+      )}
     </>
   );
 }

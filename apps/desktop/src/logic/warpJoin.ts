@@ -4,25 +4,41 @@
 // 突き合わせる。ずれたら、こちらを直す。エンジンは、鳴る長さを出力のレートで数え、読む速さもそれで決まるので、出力のレートも要る:
 // 同じ音でも、重ねるか下げるかが、レートで分かれることがある。
 import { WARP_JOIN } from "../parameters";
-import type { AssetSource, AudioClip, SampleOutline, WarpMarker } from "../types";
+import type { AssetSource, AudioClip, FrameSpan, SampleOutline, WarpMarker } from "../types";
 import { secondsText } from "./sampler";
 import { markerMap, speedOf } from "./warp";
 import type { Join } from "./waveform";
 
 /** つなぎ方を決めるもののうち、クリップとファイルの大きさからは分からないもの。 */
 export interface Hits {
-  /** 打音の頭 (ファイルのフレーム、早いものから)。 */
+  /** 知っている打音の頭 (ファイルのフレーム、早いものから)。 */
   onsets: readonly number[];
-  /** `onsets` の後ろに、入りきらなかった打音があるか。 */
-  more: boolean;
+  /** ここまでの打音は、すべて `onsets` にある。うしろは、抜けているかもしれない。 */
+  known: number;
+  /** 頭と終わりの、それぞれすぐ手前の打音を、アプリに確かめた範囲。その 2 つは `onsets` にある。 */
+  checked: readonly FrameSpan[];
   /** 出力のレート。出力が開いていなければ null で、ファイルと同じレートで鳴るものとする。 */
   output: number | null;
 }
 
-export const NO_HITS: Hits = { onsets: [], more: false, output: null };
+export const NO_HITS: Hits = { onsets: [], known: Infinity, checked: [], output: null };
 
-export const hitsOf = (outline: SampleOutline | null, output: number | null): Hits =>
-  outline ? { onsets: outline.onsets, more: outline.onsets_left_out > 0, output } : { ...NO_HITS, output };
+/**
+ * 音の全体の絵 `outline` と、ループの範囲を頼んだ答え `parts` (どちらも同じ中身のもの) から分かる打音。
+ *
+ * 前のループの答えも、その打音が音のそこにあることは変わらないので、知っている打音に足す: ループを少しずつ動かしているあいだ、次の答えが
+ * 届くまで、重なりが跳ばない。ただし、確かめた範囲になるのは、頼んだ範囲だけ。
+ */
+export function hitsOf(outline: SampleOutline | null, parts: readonly SampleOutline[], output: number | null): Hits {
+  if (outline === null) return { ...NO_HITS, output };
+  const { onsets, onsets_left_out: left } = outline;
+  if (left === 0) return { ...NO_HITS, onsets, output };
+  const known = onsets.at(-1) ?? 0;
+  const ends = parts.flatMap(({ hit_before: before, last_hit: last }) => [before, last]);
+  const later = new Set(ends.filter((hit) => hit !== null && hit > known));
+  const found = Array.from(later, Number).toSorted((a, b) => a - b);
+  return { onsets: [...onsets, ...found], known, checked: parts.map(({ span }) => span), output };
+}
 
 /** 伸び縮みさせるループのつなぎ方。 */
 export interface Lap {
@@ -34,9 +50,12 @@ export interface Lap {
   dipped: boolean;
   /** 設定より短いか。 */
   shorter: boolean;
-  /** 知らない打音があって、これより短いかもしれないか。 */
+  /** 知らない打音があって、これより短いかもしれないか。アプリに尋ねれば分かる ({@link hitsOf})。 */
   unsure: boolean;
 }
+
+/** 読む速さの、1 を分ける数 (エンジンの `ONE`)。 */
+const STEPS = 2 ** 32;
 
 const isNear = (a: number, b: number) => Math.abs(a / b - 1) < WARP_JOIN.same;
 
@@ -68,15 +87,15 @@ export function lapOf(
   { sample_rate: rate }: AssetSource,
   tempo: number,
   { from, loop: [start, end], plain }: Looped,
-  { onsets, more, output }: Hits,
+  { onsets, known, checked, output }: Hits,
 ): Lap | null {
   const markers = audio.warp?.enabled === true ? audio.warp.markers : [];
   const map = markerMap(markers);
   const own = speedOf(audio);
   if (map === null || runsAlong(markers, (own * rate * 60) / tempo)) return null;
   const heardAt = output ?? rate;
-  /** 出力の 1 フレームに読む、ファイルのフレーム数。 */
-  const speed = (own * rate) / heardAt;
+  /** 出力の 1 フレームに読む、ファイルのフレーム数。エンジンは 1/2³² きざみに丸めて数えるので、割り切れる比でも、端数の側が決まる。 */
+  const speed = Math.round(((own * rate) / heardAt) * STEPS) / STEPS;
   const frames = (seconds: number) => Math.max(1, Math.round(seconds * heardAt));
   // 打音の頭のすぐ後ろは、補間が頭にかからないところまで空ける。
   const clear = frames(WARP_JOIN.away) + halfAt(speed);
@@ -95,15 +114,14 @@ export function lapOf(
     dipped,
     // 1 フレームに満たない違いは、丸めただけ。
     shorter: (over + 1) * speed < plain.overlap,
-    unsure: more && over > 0 && (onsets.at(-1) ?? 0) < end,
+    unsure: over > 0 && known < end && !checked.some((span) => span.start === start && span.end === end),
   };
 }
 
 /** つなぎ方が、設定のとおりではないときの説明。 */
-export function lapNote({ over, dipped, shorter, unsure }: Lap): string | null {
+export function lapNote({ over, dipped, shorter }: Lap): string | null {
   if (dipped)
     return `重ねる音が ${secondsText(WARP_JOIN.shortest)} に満たないので、クロスフェードをせず、つなぎ目で音量を短く下げてつなぎます`;
-  if (!shorter && !unsure) return null;
-  const doubt = unsure ? "。打音が多く、全部は見ていないので、もっと短いことがあります" : "";
-  return `伸び縮みさせるループのクロスフェードは、実際は ${secondsText(over)} (${secondsText(WARP_JOIN.longest)} まで。つなぎ目の手前の打音は重ねない)${doubt}`;
+  if (!shorter) return null;
+  return `伸び縮みさせるループのクロスフェードは、実際は ${secondsText(over)} (${secondsText(WARP_JOIN.longest)} まで。つなぎ目の手前の打音は重ねない)`;
 }

@@ -103,7 +103,7 @@ export function closeDialog(state: CloseState): DialogView<CloseChoice> | null {
       // 保存していない変更は無い: 並べられなかった演奏のことだけを言う。
       if (!state.dirty)
         return {
-          title: "演奏は、曲に入っていません",
+          title: "録ったものが、文書に入っていません",
           lines: ["ほかに、保存していない変更はありません。"],
           error: state.error,
           buttons: [

@@ -12,6 +12,8 @@ const outline = (start: number, end: number, points: [number, number][]): Sample
   points,
   onsets: [],
   onsets_left_out: 0,
+  hit_before: null,
+  last_hit: null,
 });
 
 test("lines and bands are placed in the window", () => {

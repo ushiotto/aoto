@@ -15,9 +15,9 @@ export const RECORDING = [
   ...MIDI_FILES,
   request(
     "record_start",
-    "選んだ空のスロットに録音を始める (録音の対象にしたオーディオトラックだけ)",
+    "選んだスロットに録音を始める (録音の対象にしたトラックだけ)。オーディオトラックなら入力の音、音源のトラックなら弾いた音。ノートのクリップには重ねる",
     ["record_start"],
-    "aoto --live record-start <TRACK> <SCENE>",
+    "aoto --live record-start <TRACK> <SCENE> [--quantize <GRID>]",
   ),
   request("record_stop", "録音を、次の境界で終える", ["record_stop"], "aoto --live record-stop"),
   request(

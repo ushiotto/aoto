@@ -1,6 +1,6 @@
 // ファイルの操作 (新規・開く・保存) を、人に尋ねながら依頼にする。React にも Tauri にも依存しない。
 import type { View } from "../types";
-import type { Laid } from "./performing";
+import type { Laid } from "./layFirst";
 import { objection, stated, type Stated } from "./premiseFiles";
 import { believedOf, expecting, openRequest, saveRequest, type FileRequest } from "./request";
 

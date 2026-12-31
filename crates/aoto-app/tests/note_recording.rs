@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use aoto_app::{App, AudioAsk, Document, Error, Sound};
 use aoto_core::{
-    Beats, ClipId, Command, NewNote, Project, QuantizeGrid, SampleFrame, Session, TakeEnd, TrackId,
-    MAX_NOTES_PER_CLIP,
+    Beats, ClipId, Command, CommandError, NewNote, Project, QuantizeGrid, SampleFrame, Session,
+    TakeEnd, TrackId, MAX_NOTES_PER_CLIP,
 };
 use aoto_engine::jot::{Jot, Jotted};
 use aoto_ipc::{AudioRefusal, AudioReport, Expected, NoteRecorded, Request, SlotRef, View};
@@ -407,7 +407,11 @@ fn a_track_undone_meanwhile_leaves_nothing_to_place_into() {
     let (view, _) = stage.app.tend_notes().expect("told");
     let result = result(view.as_news());
     assert_eq!((result.scene, result.left_out), (None, 1));
-    assert!(result.problem.is_some());
+    assert!(matches!(
+        result.why.as_deref(),
+        Some(CommandError::NoSuchTrack { .. })
+    ));
+    assert_eq!(result.problem, result.why.map(|why| why.to_string()));
     assert_eq!(stage.app.document().session().revision(), revision);
 }
 
@@ -517,4 +521,33 @@ fn lost_keys_and_bends_are_told() {
     let _ = stage.app.tend_notes();
     let result = stage.stop(4.0);
     assert_eq!((result.lost, result.bent), (3, true));
+}
+
+/// 境界を待っているあいだに、もう 1 度頼むと、その場で置く。押さえたままの鍵は、そこまで。
+#[test]
+fn a_second_stop_places_the_notes_without_waiting_for_the_boundary() {
+    let mut stage = Stage::rolling(1, 0.0);
+    stage.play(1, 60, 0.5, 1.0);
+    stage.hear(
+        2.0,
+        Jotted::Struck {
+            key: 2,
+            pitch: 64,
+            velocity: 90,
+        },
+    );
+    stage.device.0.lock().expect("lock").beat = 2.5;
+    let waiting = stage.ask(&STOP).expect("stopping");
+    assert!(waiting.note_recording.expect("recording").stopping);
+    let revision = waiting.revision;
+    let view = stage.ask(&STOP).expect("ended");
+    assert!(view.note_recording.is_none() && view.revision > revision && view.dirty);
+    let found = result(view);
+    assert_eq!(
+        (found.end, found.scene, found.notes),
+        (TakeEnd::Asked, Some(1), 2)
+    );
+    let placed = vec![(60, 0.5, 0.5), (64, 2.0, 0.5)];
+    assert_eq!(stage.clip(1), Some((4.0, placed)));
+    assert!(matches!(stage.ask(&STOP), Err(Error::NotRecording)));
 }

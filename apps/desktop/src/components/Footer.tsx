@@ -6,7 +6,7 @@ import { ExportBar } from "./ExportBar";
 import { LearnBar } from "./LearnBar";
 import { MadeBars } from "./MadeBars";
 import { MonitorBar } from "./MonitorBar";
-import { RecordingBars } from "./RecordingBar";
+import { RecordingBars } from "./RecordingBars";
 import { StatusBar } from "./StatusBar";
 
 interface Props {

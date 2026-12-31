@@ -1,11 +1,11 @@
 import type { TakeActions } from "../hooks/useTakes";
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
-import { toggleArm } from "../logic/mixer";
 import { whyNotRecording } from "../logic/recording";
 import type { Slot } from "../logic/slots";
 import type { Track, View } from "../types";
 import { OpButton } from "./OpButton";
+import { RecordButton } from "./RecordButton";
 
 interface Props {
   view: View;
@@ -16,35 +16,14 @@ interface Props {
   run: (action: Action) => void;
 }
 
-/** 空のスロットに録音を始めるボタン (トラックを録音の対象にしていなければ、対象にするボタン) と、テイクの一覧を開くボタン。 */
+/** 空のスロットに録音を始めるボタンと、テイクの一覧を開くボタン。 */
 export function RecordHere({ view, track, at, takes, run }: Props) {
-  const { armed } = track.strip;
-  const why = whyNotRecording(view);
+  const record = () => {
+    takes.record(view, at);
+  };
   return (
     <>
-      {armed ? (
-        <OpButton
-          operation="record_start"
-          title={why ?? tooltipOf("record_start")}
-          disabled={why !== null}
-          onClick={({ detail }) => {
-            // 「録音の対象にする」を続けて押した 2 打めが、同じところに出てきたこのボタンに当たっても、録りはじめない。
-            if (detail <= 1) takes.record(view, at);
-          }}
-        >
-          録音
-        </OpButton>
-      ) : (
-        <OpButton
-          operation="track_arm"
-          title="このトラックを録音の対象にする (R)。録音は、そのあとで始める"
-          onClick={() => {
-            run(toggleArm(track));
-          }}
-        >
-          録音の対象にする
-        </OpButton>
-      )}
+      <RecordButton track={track} label="録音" why={whyNotRecording(view)} record={record} run={run} />
       <OpButton
         operation="takes_open"
         title={tooltipOf("takes_open")}

@@ -16,14 +16,17 @@ const millis = (frames: number, sampleRate: number): string =>
   `${Math.max(1, Math.round((frames / Math.max(1, sampleRate)) * 1000))} ms`;
 
 /** 録っているスロットの名前。別の文書のものか、もう無ければ、そのこと。 */
-function placeOf({ document, track, scene }: Recording, view: View): string {
+export function placeOf(
+  { document, track, scene }: Pick<Recording, "document" | "track" | "scene">,
+  view: View,
+): string {
   if (document !== view.document) return "前の文書のスロット";
   const found = slotAt(view.project, { track, scene });
   return found === null ? "もう無いスロット" : `${found.track.name} › シーン ${found.slot.number}`;
 }
 
 /** 始まりを待っているときに、何を待っているか。 */
-function awaited({ project, runtime }: View): string {
+export function awaited({ project, runtime }: View): string {
   if (!runtime.transport.playing) return "再生すると録りはじめます";
   return project.transport.punch.enabled ? "パンチの範囲を待っています" : "次の境界から録ります";
 }

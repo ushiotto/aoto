@@ -1,5 +1,6 @@
 //! 保存していない編集の守りと、前の起動が残した作業。
 
+use aoto_core::CommandError;
 use serde::{Deserialize, Serialize};
 
 use crate::decimal;
@@ -23,7 +24,7 @@ pub enum Protection {
 }
 
 /// 取り戻した作業 ([`Request::Recover`]) が、どの記録の、どこまでか。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RecoveredWork {
     /// 取り戻した記録の名前。
@@ -46,7 +47,7 @@ pub struct RecoveredWork {
 }
 
 /// 取り戻した、録っている途中のノート。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RecoveredNotes {
     /// クリップに入れたノートの数。
@@ -57,6 +58,10 @@ pub struct RecoveredNotes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+    /// 置けなかった理由の、データ。`problem` は、これを英語にしたもの。コマンドの断りでなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<Box<CommandError>>,
 }
 
 /// 取り戻した、録っている途中の演奏。

@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { view } from "../test/fixtures";
 import type { View } from "../types";
-import type { Laid } from "./performing";
+import type { Laid } from "./layFirst";
 import { FILE_ACTIONS, fileOrder, fileRequestFor, type FilePrompts } from "./fileRequests";
 
 const DOC = "00000000000000a1.0";
