@@ -75,6 +75,17 @@ test("what stayed with a copied chain is not lost, so nothing is promised to com
   );
 });
 
+test("what went with a deleted range is counted, and only the kinds that went", () => {
+  expect(told({ removed_time: [{ placements: 3, points: 2 }] })).toBe(
+    "曲から配置 3 個と線の点 2 個が消えた (⌘Z で戻る)",
+  );
+  const several = [
+    { placements: 0, points: 2 },
+    { placements: 0, points: 5 },
+  ];
+  expect(told({ removed_time: several })).toBe("曲から線の点 7 個が消えた (⌘Z で戻る)");
+});
+
 test("everything one edit did comes before any name, and only what was lost comes back", () => {
   const target = { track: 10, rack: 70, macro: 90, device: 3, param: "cutoff_hz" } as const;
   const source = { input: null, channel: 1, control: { cc: 74 } } as const;

@@ -49,6 +49,15 @@ impl App {
             | Entry::Noted { .. }
             | Entry::DraftNotes { .. } => (&[][..], &None),
         };
+        let retimes = |own: &Command| {
+            matches!(
+                own,
+                Command::ArrangeInsertTime { .. } | Command::ArrangeDeleteTime { .. }
+            )
+        };
+        if self.performing.is_live() && commands.iter().any(retimes) {
+            return Err(Error::TimeUnderPerformance);
+        }
         let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
         self.expect_edits(expected, commands)?;
         // 先に置いたら、revision が進む。頼んだ人が見ていたものと同じことは、もう確かめた。

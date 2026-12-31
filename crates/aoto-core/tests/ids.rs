@@ -521,6 +521,10 @@ proptest! {
                         2 * (1 + notes) * placements
                     }
                     Command::ArrangeScene { .. } => 2 * (1 + notes) * s.project().tracks.len(),
+                    // トラックごとに、継ぎ目で割れた右。
+                    Command::ArrangeInsertTime { .. } | Command::ArrangeDeleteTime { .. } => {
+                        (1 + notes) * s.project().tracks.len()
+                    }
                     Command::ClipCopy { .. }
                     | Command::ClipDuplicate { .. }
                     | Command::ArrangeMove { .. }
@@ -738,6 +742,8 @@ proptest! {
                 | Command::ArrangeTrim { .. }
                 | Command::ArrangeDuplicate { .. }
                 | Command::ArrangeScene { .. }
+                | Command::ArrangeInsertTime { .. }
+                | Command::ArrangeDeleteTime { .. }
                 | Command::PlacementsMove { .. }
                 | Command::PlacementsCopy { .. }
                 | Command::PlacementsRemove { .. } => {

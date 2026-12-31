@@ -263,6 +263,17 @@ pub enum ValueError {
     },
     #[error("give the length of a fade: --fade-in, --fade-out or both")]
     NoFadeNamed,
+    #[error("the time to insert must be longer than 0 beats")]
+    NoTimeToInsert,
+    /// 時間を入れると、曲にあるものが、曲の終わりを越える。
+    #[error(
+        "something in the song would reach beat {end}: the song ends at {MAX_SONG_BEATS} beats"
+    )]
+    PastTheSong {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        end: f64,
+    },
 
     // ---- 位置と範囲と、メトロノーム ----
     #[error("a position must be between 0 and {MAX_SONG_BEATS} beats")]

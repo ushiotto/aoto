@@ -478,7 +478,34 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
             Command::ArrangeFade { track, placement, fade_in, fade_out }
         }),
         3 => whole.boxed(),
+        3 => time_edits().boxed(),
         4 => several_placements().boxed(),
+    ]
+}
+
+/// 曲の時間を入れる・抜く編集。長さ 0、逆向きの範囲、曲の終わりを越えるものも出る。
+pub fn time_edits() -> impl Strategy<Value = Command> {
+    let beat = || {
+        prop_oneof![
+            8 => (0u8..96).prop_map(|step| f64::from(step) / 4.0),
+            2 => 0.0f64..24.0,
+            1 => prop::sample::select(vec![-1.0, 1.0 / 3.0, 1e6]),
+        ]
+    };
+    let length = prop_oneof![
+        8 => (0u8..32).prop_map(|step| f64::from(step) / 4.0),
+        2 => 0.0f64..8.0,
+        1 => prop::sample::select(vec![-1.0, 1e-9, 999_990.0, 1e6, 1e8]),
+    ];
+    prop_oneof![
+        (beat(), length).prop_map(|(at, length)| Command::ArrangeInsertTime {
+            at: SongPosition::Beats(at),
+            length,
+        }),
+        (beat(), beat()).prop_map(|(start, end)| Command::ArrangeDeleteTime {
+            start: SongPosition::Beats(start),
+            end: SongPosition::Beats(end),
+        }),
     ]
 }
 
@@ -1273,6 +1300,8 @@ pub const fn needs_the_song(command: &Command) -> bool {
             | Command::ArrangeDuplicate { .. }
             | Command::ArrangeOffset { .. }
             | Command::ArrangeFade { .. }
+            | Command::ArrangeInsertTime { .. }
+            | Command::ArrangeDeleteTime { .. }
             | Command::ArrangeScene { .. }
             | Command::PlacementsMove { .. }
             | Command::PlacementsCopy { .. }

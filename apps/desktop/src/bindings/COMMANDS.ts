@@ -12,6 +12,13 @@ export const CLI_ORDER = {
       "start"
     ]
   },
+  "arrange_delete_time": {
+    "flags": [],
+    "words": [
+      "start",
+      "end"
+    ]
+  },
   "arrange_duplicate": {
     "flags": [
       "at"
@@ -29,6 +36,13 @@ export const CLI_ORDER = {
     "words": [
       "track",
       "placement"
+    ]
+  },
+  "arrange_insert_time": {
+    "flags": [],
+    "words": [
+      "at",
+      "length"
     ]
   },
   "arrange_move": {
@@ -1209,7 +1223,9 @@ export const PLAYBACK = [
 
 /** 同じ合言葉で続けると、Undo の 1 段にまとまるコマンド。 */
 export const MERGES = [
+  "arrange_delete_time",
   "arrange_fade",
+  "arrange_insert_time",
   "arrange_move",
   "arrange_offset",
   "arrange_trim",

@@ -7,6 +7,7 @@ use crate::ids::IdAllocator;
 use crate::placements::Shift;
 use crate::project::Project;
 use crate::time::Beats;
+use crate::time_edit::TimeEdit;
 use crate::value_error::ValueError;
 
 impl Project {
@@ -97,6 +98,14 @@ impl Project {
                 let rise = fade_in.map(beats_in_the_song).transpose()?;
                 let fall = fade_out.map(beats_in_the_song).transpose()?;
                 self.arrange_fade((*track, *placement), (rise, fall), ids)
+            }
+            Song::ArrangeInsertTime { at, length } => {
+                let edit = TimeEdit::insert(self.beats_of(*at)?, beats_in_the_song(*length)?)?;
+                self.retimed(edit, ids)
+            }
+            Song::ArrangeDeleteTime { start, end } => {
+                let edit = TimeEdit::delete(self.beats_of(*start)?, self.beats_of(*end)?)?;
+                self.retimed(edit, ids)
             }
             Song::ArrangeScene {
                 scene,

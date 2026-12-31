@@ -1,6 +1,6 @@
 // いちばん新しい編集が、頼まれたことのほかに起こしたこと (Rust の `Aftermath`) の、画面の言葉。下の帯に 1 行で出す: 何かがいなくなった場所は、
 // もう画面にないかもしれない。どれも「何がいくつどうなった: だれの何」の形で、次の編集 (Undo を含む) で、答えごと消える。
-import type { Aftermath, ChainHearing, DroppedMapping, PadCount, Project, TrackId } from "../types";
+import type { Aftermath, ChainHearing, DroppedMapping, PadCount, Project, RemovedTime, TrackId } from "../types";
 import { masterOf } from "./host";
 import type { LaneTarget } from "./laneScale";
 import { captionOf, paramText } from "./macros";
@@ -121,6 +121,15 @@ const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly To
     ),
   dropped_pads: ({ project, dropped_pads: lost = [] }) =>
     tell(lost, `隠れていたドラムのパッド ${padCount(lost)} 枚が消えた`, ({ track }) => trackName(project, track)),
+  removed_time: ({ removed_time: lost = [] }) => {
+    const sum = (key: keyof RemovedTime) => lost.reduce((all, own) => all + own[key], 0);
+    const parts = [
+      [sum("placements"), "配置"],
+      [sum("points"), "線の点"],
+    ] as const;
+    const gone = parts.filter(([count]) => count > 0).map(([count, what]) => `${what} ${count} 個`);
+    return gone.length === 0 ? [] : [{ what: `曲から${gone.join("と")}が消えた`, names: [] }];
+  },
   unchained_pads: ({ project, unchained_pads: lost = [] }) =>
     tell(lost, `出ていたチェーンがなくなり、パッド ${padCount(lost)} 枚が名指しなしに戻った`, ({ track }) =>
       trackName(project, track),
@@ -185,5 +194,7 @@ export function aftermathText(seen: Seen): string | null {
   const all = [...lost, ...kept];
   if (all.length === 0) return null;
   const heads = [lost.length > 0 ? `${said(lost)} (⌘Z で戻る)` : "", said(kept)].filter((head) => head !== "");
-  return `${heads.join("、")}: ${all.flatMap(({ names }) => names).join("、")}`;
+  // 数だけで足りるもの (抜いた時間) には、名前がない。
+  const names = all.flatMap((told) => told.names);
+  return [heads.join("、"), ...(names.length > 0 ? [names.join("、")] : [])].join(": ");
 }

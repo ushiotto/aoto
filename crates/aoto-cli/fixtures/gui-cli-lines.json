@@ -4304,6 +4304,47 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "arrange_insert_time",
+        "at": 16,
+        "length": 8.5
+      }
+    },
+    "line": "aoto --live arrange-insert-time 16 8.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_insert_time",
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        },
+        "length": 4
+      }
+    },
+    "line": "aoto --live arrange-insert-time 9:1:0 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_delete_time",
+        "start": 16,
+        "end": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        }
+      }
+    },
+    "line": "aoto --live arrange-delete-time 16 9:1:0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "placements_move",
         "placements": [
           {
@@ -8453,6 +8494,53 @@
       "expected_revision": 12
     },
     "line": "aoto --live arrange-fade --fade-in=0 --fade-out=2 1 2 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_insert_time",
+        "at": 16,
+        "length": 8.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-insert-time 16 8.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_insert_time",
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        },
+        "length": 4
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-insert-time 9:1:0 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "arrange_delete_time",
+        "start": 16,
+        "end": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live arrange-delete-time 16 9:1:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
