@@ -16,7 +16,7 @@ use aoto_core::follow::{draw_row, follow, Followed};
 use aoto_core::{Beats, ClipOrigin, LaunchQuantize, SampleFrame, SceneId};
 
 use crate::launch::{Mark, Now};
-use crate::plan::{PlannedRow, Rows};
+use crate::plan::{counted_after_turn, counted_from, PlannedRow, Rows};
 use crate::timeline::Timeline;
 use aoto_core::Meter;
 
@@ -28,6 +28,8 @@ pub struct Row {
     /// いまのシーン。
     pub scene: SceneId,
     pub origin: ClipOrigin,
+    /// 小節を数える拍子のある、曲の拍 ([`crate::launch::Active::counted`] と同じ)。
+    pub counted: Beats,
     /// この起動で起きた、行のフォローアクションの数。
     pub step: u64,
     /// 行の頭から、ここまでのフォローアクションは、もう済んでいる。
@@ -67,7 +69,7 @@ impl RowClock {
     fn plan_ahead(&mut self, rows: &Rows, position: Beats) {
         self.next = self.active.and_then(|own| {
             let follow = rows.find(own.scene)?.1.follow.as_ref()?;
-            let every = follow.every(own.origin).ticks();
+            let every = follow.every(own.counted).ticks();
             let elapsed = own.origin.elapsed(position).ticks();
             let from = own.done.ticks().saturating_add(1).max(elapsed);
             Some(Beats::from_ticks(
@@ -83,6 +85,7 @@ impl RowClock {
             launch: entry.launch,
             scene,
             origin,
+            counted: beat,
             step: 0,
             done: origin.elapsed(position),
         });
@@ -102,6 +105,7 @@ impl RowClock {
     pub(crate) fn adopt(&mut self, rows: &Rows, applied: u64, now: &Now<'_>, going: bool) {
         if let Some(own) = self.active.as_mut().filter(|_| now.sought) {
             own.origin = ClipOrigin::SONG_START;
+            own.counted = Beats::ZERO;
             own.done = own.origin.elapsed(now.position);
         }
         // いまのシーンが消えたら (消えて、戻っていても)、終わる。
@@ -191,6 +195,7 @@ impl RowClock {
         self.active = target.map(|scene| Row {
             scene: scene.id,
             origin,
+            counted: counted_from(origin, position),
             step,
             done: Beats::ZERO,
             ..own
@@ -210,9 +215,13 @@ impl RowClock {
         self.next = None;
     }
 
-    pub(crate) fn wrap(&mut self, by: Beats) {
+    pub(crate) fn wrap(&mut self, rows: &Rows, by: Beats, start: Beats) {
         if let Some(own) = &mut self.active {
             own.origin = own.origin.moved_back(by);
+            if let Some(counted) = counted_after_turn(own.origin, start) {
+                own.counted = counted;
+                self.plan_ahead(rows, start);
+            }
         }
     }
 
@@ -220,6 +229,7 @@ impl RowClock {
         if let Some(own) = &mut self.active {
             if own.origin == ClipOrigin::at(from) {
                 own.origin = ClipOrigin::at(to);
+                own.counted = to;
             }
             own.done = own.done.min(own.origin.elapsed(to));
         }
@@ -238,7 +248,7 @@ impl RowClock {
         let every = rows
             .find(own.scene)
             .and_then(|(_, scene)| scene.follow.as_ref());
-        let every = every.map_or(1, |follow| follow.every(own.origin).ticks().max(1));
+        let every = every.map_or(1, |follow| follow.every(own.counted).ticks().max(1));
         let ahead = u64::try_from(own.origin.after(Beats::ZERO)).unwrap_or(0);
         let laps = ahead.saturating_sub(position.ticks()).div_ceil(every);
         let by = Beats::from_ticks(laps.saturating_mul(every));
@@ -258,11 +268,12 @@ impl RowClock {
 
     /// [`crate::launch::Launches::to_words`] の、行のぶん。
     pub(crate) fn to_words(self) -> [u64; ROW_WORDS] {
-        let [launch, scene, origin, step, done] = self.active.map_or([0; 5], |own| {
+        let [launch, scene, origin, counted, step, done] = self.active.map_or([0; 6], |own| {
             [
                 own.launch,
                 own.scene.get(),
                 own.origin.ticks().cast_unsigned(),
+                own.counted.ticks(),
                 own.step,
                 own.done.ticks(),
             ]
@@ -272,16 +283,19 @@ impl RowClock {
             .map_or([0; 2], |queued| [queued.launch, queued.beat.ticks()]);
         // 次の拍は 0 にならない (間隔は 1 拍から)。
         let next = self.next.map_or(0, Beats::ticks);
-        [launch, scene, origin, step, done, next, waiting, target]
+        [
+            launch, scene, origin, counted, step, done, next, waiting, target,
+        ]
     }
 
     pub(crate) fn from_words(words: [u64; ROW_WORDS]) -> Self {
-        let [launch, scene, origin, step, done, next, waiting, target] = words;
+        let [launch, scene, origin, counted, step, done, next, waiting, target] = words;
         Self {
             active: (launch != 0).then(|| Row {
                 launch,
                 scene: SceneId::from_number(scene),
                 origin: ClipOrigin::from_ticks(origin.cast_signed()),
+                counted: Beats::from_ticks(counted),
                 step,
                 done: Beats::from_ticks(done),
             }),
@@ -307,4 +321,4 @@ impl RowClock {
     }
 }
 
-pub(crate) const ROW_WORDS: usize = 8;
+pub(crate) const ROW_WORDS: usize = 9;

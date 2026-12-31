@@ -4,6 +4,8 @@
 //! メトロノームはチェーンを通らないので、そのままでは音符より早く鳴る。同じ長さの線を通して、そろえる。
 //! 遅れがなければ、線は通らない。線は、エンジンを作るときに、上限 ([`max_compensation_frames`]) まで確保しておく。
 
+use std::borrow::Cow;
+
 use aoto_core::{SampleFrame, SampleRate};
 
 use crate::route::{max_compensation_frames, Line, Tap};
@@ -25,7 +27,7 @@ pub(crate) struct Metronome {
 /// 1 ブロックに鳴らすもの: 時計 (鳴らさないなら `None`)、拍子、音量、ブロックの先頭のフレーム。
 pub(crate) struct Beat<'a> {
     pub(crate) clock: Option<&'a Timeline>,
-    pub(crate) meter: Meter,
+    pub(crate) meter: Cow<'a, Meter>,
     pub(crate) gain: f64,
     pub(crate) start: SampleFrame,
 }
