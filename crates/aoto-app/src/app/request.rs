@@ -97,7 +97,7 @@ impl App {
         let done = self.carry(order.into().0);
         self.answered(false);
         let later = self.later(&done);
-        Withheld::new(done, None, later).wait()
+        Withheld::new(done, None, later, std::mem::take(&mut self.parting)).wait()
     }
 
     /// [`App::execute`] と同じ。ただし、記録の頭は錠の外で書き ([`App::with_journalist`])、書き終えるまで言えない答えは、
@@ -118,7 +118,7 @@ impl App {
         let done = self.carry(asked);
         let gate = self.answered(tells);
         let later = self.later(&done);
-        Withheld::new(done, gate, later)
+        Withheld::new(done, gate, later, std::mem::take(&mut self.parting))
     }
 
     /// [`App::execute_apart`] と同じ。ただし、だれも答えを待っていない依頼 (割り当てたつまみ) のためのもの: 通ったら、答えは、
@@ -137,6 +137,8 @@ impl App {
     /// 答え `done` の、錠を放してからする仕上げ。断りには、ない。
     fn later(&mut self, done: &Result<View, Error>) -> Option<Later> {
         let picture = self.picture.take();
+        // 断った答えでも、行き先は替わっていることがある (置き換えは済んだが、書き出しを確かめられなかった保存)。
+        self.hold_assets();
         done.as_ref().ok()?;
         Some(Later {
             look: self.assets_to_look_at(),

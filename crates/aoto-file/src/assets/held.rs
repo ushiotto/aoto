@@ -1,5 +1,6 @@
 //! 開いている文書が、アセットのフォルダを押さえておくこと。片付けは、ほかの誰も押さえていないときだけ、独り占めして進む。
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::{AssetError, AssetFolder};
@@ -11,7 +12,7 @@ use crate::{FileError, Files};
 /// 掛ける相手は、開いたフォルダそのもの (`flock`)。ファイルは増えない。持っているあいだ、ほかの aoto の片付けは進まない。
 #[derive(Debug, Default)]
 pub struct Held {
-    dir: Option<Dir>,
+    dir: Option<Arc<Dir>>,
     /// 押さえられなかった理由 (ほかの aoto が片付けている最中、排他のできないファイルシステム)。
     problem: Option<String>,
 }
@@ -43,11 +44,16 @@ impl Held {
             self.release();
             return true;
         };
-        if self.dir.as_ref().is_some_and(|held| held.is_same(&dir)) {
+        self.take_open(&Arc::new(dir))
+    }
+
+    /// 開いてあるフォルダ `dir` を押さえる。もう押さえてあるなら、何もしない。返すのは、ほかの誰かが片付けている最中でないか。
+    pub(super) fn take_open(&mut self, dir: &Arc<Dir>) -> bool {
+        if self.dir.as_ref().is_some_and(|held| held.is_same(dir)) {
             return true;
         }
         let (dir, problem, free) = match dir.share() {
-            Ok(Taken::Yes) => (Some(dir), None, true),
+            Ok(Taken::Yes) => (Some(Arc::clone(dir)), None, true),
             Ok(Taken::Busy) => (None, Some("another aoto is clearing it".to_owned()), false),
             Err(error) => (None, Some(cannot_lock(&error)), true),
         };

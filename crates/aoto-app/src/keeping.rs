@@ -1,0 +1,66 @@
+//! いまの文書の、音声ファイルのフォルダを開いたまま持つもの ([`Keeping`])。開き直して比べるのは、アプリの錠の外 ([`crate::later`])。
+
+use std::sync::Arc;
+
+use aoto_file::assets::{Kept, Seen};
+use aoto_file::Files;
+
+use crate::jobs::AssetsOf;
+
+/// 文書の行き先と、そのフォルダ。
+#[derive(Clone)]
+pub(crate) struct Shared {
+    of: Arc<AssetsOf>,
+    kept: Arc<Kept>,
+}
+
+impl Shared {
+    /// 開き直して、いま持っているものと比べる ([`Kept::look`])。
+    pub(crate) fn look(&self, files: &(impl Files + ?Sized)) -> Arc<Seen> {
+        self.kept.look(files, || self.of.find(files))
+    }
+
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.kept, &other.kept)
+    }
+}
+
+/// いまの文書のもの。
+pub(crate) struct Keeping(Shared);
+
+impl Keeping {
+    pub(crate) fn new(of: AssetsOf) -> Self {
+        Self(Shared {
+            of: Arc::new(of),
+            kept: Arc::default(),
+        })
+    }
+
+    pub(crate) fn of(&self) -> &AssetsOf {
+        &self.0.of
+    }
+
+    pub(crate) fn kept(&self) -> &Kept {
+        &self.0.kept
+    }
+
+    pub(crate) fn shared(&self) -> Shared {
+        self.0.clone()
+    }
+
+    /// 文書が、別の行き先に移った。返したものは、アプリの錠を放してから手放す。
+    pub(crate) fn part(self) -> Parting {
+        self.0.kept.leave();
+        Parting(self.0)
+    }
+}
+
+/// 移ったあとの、前の行き先のもの。手放すと、押さえを外して、フォルダを閉じる: 答えないドライブでは返らないことがあるので、
+/// アプリの錠の外で ([`crate::Withheld`] が運ぶ)。
+pub(crate) struct Parting(Shared);
+
+impl Drop for Parting {
+    fn drop(&mut self) {
+        self.0.kept.let_go();
+    }
+}

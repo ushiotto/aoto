@@ -128,6 +128,7 @@ mod error;
 mod exports;
 mod imports;
 mod jobs;
+mod keeping;
 mod knobs;
 mod lane;
 mod later;
@@ -167,7 +168,6 @@ use std::path::PathBuf;
 pub use answering::STUCK_AFTER;
 use aoto_file::recovery::Entry;
 pub use aoto_file::sounds::Listener;
-use aoto_file::Held;
 pub use aoto_file::{Disk, LibraryHome, SoundHome};
 use aoto_ipc::{
     AssetReport, BounceReport, ExportReport, Imported, JobId, LeftBehind, MidiListing, MidiPlaced,
@@ -232,7 +232,10 @@ pub struct App {
     /// (通しても、プロセスと一緒に失われるため)。
     quitting: bool,
     /// 開いている文書の、音声ファイルのフォルダを押さえておくもの (ほかの aoto の片付けを止める)。
-    held: Held,
+    keeping: Option<keeping::Keeping>,
+    /// 前の行き先のもの。空にするのは、答え ([`Withheld`]): 行き先を替えた依頼や、仕事の確定の答えが、自分で運び出す。答えのない
+    /// ところ (断られたつまみの依頼) で入ったものは、次の答えまで待つ。答えがもう来なければ、[`App`] と一緒に手放される。
+    parting: Vec<keeping::Parting>,
     /// 復旧用の記録のフォルダ (使えなかったときも)。この中には保存しない。
     recovery_area: Option<PathBuf>,
     /// サンプラーが鳴らす音の、置き場と読み込み。
