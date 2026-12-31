@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Bpm, Command, Generation, SampleFrame, Session, SongPosition, Tempo, TempoChange,
-    TempoMap, TICKS_PER_BEAT,
+    Beats, Bpm, Command, Generation, Instrument, ParamId, SampleFrame, Session, SongPosition,
+    Tempo, TempoChange, TempoMap, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
@@ -120,6 +120,82 @@ fn a_frame_is_counted_from_the_start_over_every_change() {
         let position = engine.resume_point().expect("adopted").position;
         assert_eq!(position.beats(), Beats::from_f64(beats).expect("beats"));
     }
+}
+
+/// 1 フレームも書かないうちに次の計画が届けば、前の計画で越えるつもりだった変化は、なかったことになる。
+#[test]
+fn a_plan_that_never_played_leaves_nothing_of_its_changes() {
+    let mut s = Session::default();
+    run(&mut s, &[Command::TransportStart]);
+    // フレーム 0 の途中で、999 BPM になる曲と、ならない曲。
+    let (first, last) = (vec![(0, 120.0), (100, 999.0)], vec![(0, 120.0)]);
+    let place = |plans: &[&Tempos]| {
+        let mut engine = Engine::new(SR);
+        for own in plans {
+            engine.render(&plan(&s, own), &mut []);
+        }
+        engine.render(&plan(&s, plans[plans.len() - 1]), &mut [0.0; 2_000]);
+        engine.resume_point().expect("adopted").position
+    };
+    assert_ne!(place(&[&first]), place(&[&last]));
+    assert_eq!(place(&[&first, &last]), place(&[&last]));
+    assert_eq!(place(&[&last, &first]), place(&[&first]));
+}
+
+/// 変化のあとに始まるハットは、そこのテンポの長さで減る: そこから始めたときと、1 ビットも違わない。
+#[test]
+fn a_hat_after_a_change_decays_at_the_tempo_it_starts_in() {
+    let tempos = vec![(0, 120.0), (2 * BEAT, 60.0)];
+    let heard = |from: f64| {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            &[
+                Command::TrackAdd {
+                    name: "Hats".to_owned(),
+                },
+                Command::tune(1, ParamId::Instrument, Instrument::Hat),
+                Command::SceneAdd {
+                    name: "A".to_owned(),
+                },
+                Command::ClipSet {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    name: "one".to_owned(),
+                },
+                Command::ClipSetLength {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    beats: 8.0,
+                },
+                Command::NoteAdd {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    pitch: 60,
+                    start: 3.0,
+                    length: 0.25,
+                    velocity: 100,
+                },
+                Command::ArrangeAdd {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    start: at(0.0),
+                    length: None,
+                },
+                Command::TransportSeek { position: at(from) },
+                Command::TransportStart,
+            ],
+        );
+        let mut engine = Engine::playing(SR, Play::Song);
+        // 3 拍は、頭から 96,000 フレーム。
+        let before = if from > 0.0 { 0 } else { 96_000 };
+        let mut out = vec![0.0f32; (before + 12_000) * 2];
+        engine.render(&plan(&s, &tempos), &mut out);
+        out.split_off(before * 2)
+    };
+    let (through, straight) = (heard(0.0), heard(3.0));
+    assert!(straight.iter().any(|x| x.abs() > 0.01));
+    assert_eq!(through, straight);
 }
 
 /// 鳴らし方 1 つ。

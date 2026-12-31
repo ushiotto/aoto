@@ -326,6 +326,34 @@ fn a_press_from_before_more_changes_than_are_kept_waits_for_the_next_boundary() 
     }
 }
 
+/// 覚えていないところを、覚えているいちばん古いところで代えない: 代えると、押したあとに来た別の境界 (5 拍) から始まる。
+#[test]
+fn a_forgotten_press_does_not_count_for_a_boundary_that_came_after_it() {
+    // 4 拍から 480 BPM ほど (1 拍が 125 ms) で、5 拍までに 300 回変わる。
+    let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+    stage.changes = (0..300u32)
+        .map(|step| change(4.0 + f64::from(step) / 400.0, 480.0 + f64::from(step % 2)))
+        .collect();
+    stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + 200 * MS);
+    assert_eq!(stage.origin(), None);
+    assert_eq!(stage.queued(), Some(beats(6.0)));
+}
+
+/// 境界が、変化を越えるフレームの中にあれば、そのフレームから数える。前のテンポのまま数えると、1 フレーム遅い。
+#[test]
+fn a_boundary_inside_the_frame_of_a_change_is_counted_from_that_frame() {
+    // 境界の 100 tick 手前で 999 BPM になるので、境界は 1 フレーム早い。
+    for (arrives, origin) in [(250 * MS - 1, Some(4.0)), (250 * MS, None)] {
+        let mut stage = Stage::rolling(LaunchQuantize::Bar, 480);
+        stage.changes = vec![TempoChange {
+            at: Beats::from_ticks(4 * TICKS_PER_BEAT - 100),
+            ..change(4.0, 999.0)
+        }];
+        stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + arrives);
+        assert_eq!(stage.origin(), origin, "{arrives}");
+    }
+}
+
 /// 間隔が短ければ、許す遅れも短い (間隔の 1/4): 次の境界のために押したものを、前の境界に数えない。
 #[test]
 fn the_tolerance_never_exceeds_a_quarter_of_the_interval() {

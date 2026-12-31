@@ -670,36 +670,36 @@ fn notes_are_as_old_as_the_reader_says_when_the_tempo_changes_on_the_way() {
 }
 
 /// 何千周しても、時計は本当の位置より手前には来ず、進みすぎるのは、変化か折り返しを 1 つ越えるたびに
-/// `1 / (60,000,000 × レート)` tick まで。どの周でも、折り返すフレームは読み手と同じ。
-#[test]
-fn thousands_of_laps_over_changes_stay_within_a_bound_of_the_true_place() {
-    const LAPS: u32 = 10_000;
-    let beat = TICKS_PER_BEAT;
-    // 約せないテンポを、約せない場所に。1/3 拍の中に 4 つ、うち 2 つは同じフレームの中。
+/// `1 / (60,000,000 × レート)` tick を、いちばん遅いテンポで進む時間まで。どの周でも、折り返すフレームは読み手と同じ。
+fn stays_near(laps: u32, tempo: u32, changes: Vec<(u64, u32)>, turns: (u64, u64)) {
+    let crossed = f64::from(u32::try_from(changes.len()).expect("few") + 1);
     let case = Case {
         rate: SR,
-        tempo: 12_700,
-        changes: vec![
-            (beat / 7, 17_400),
-            (beat / 11, 99_900),
-            (300, 61_300),
-            (beat / 23, 20_300),
-        ],
+        tempo,
+        changes,
         sounds: Vec::new(),
-        turns: Some((beat / 13, beat / 13 + beat / 3)),
+        turns: Some(turns),
         seeks: Vec::new(),
         blocks: Vec::new(),
         swaps: false,
     };
     let reader = case.reader();
-    let turns = case.turns.expect("a loop");
     let plan = case.plan(&case.studio(Voice::Notes));
     let mut engine = Engine::playing(SR, Play::Song);
     let mut leg = Leg::at(0, 0);
     let mut frame = 0;
     let unit = 1.0 / (60_000_000.0 * f64::from(SR));
+    let pace = |tempo| f64::from(tempo) * TICKS_PER_BEAT as f64 / 6_000.0 / f64::from(SR);
+    let slowest = pace(
+        reader
+            .tempos
+            .iter()
+            .map(|own| own.1)
+            .min()
+            .expect("a tempo"),
+    );
     let mut furthest = 0.0f64;
-    for lap in 1..=LAPS {
+    for lap in 1..=laps {
         leg = leg.turned(&reader, turns);
         // 折り返した次のフレームまで進んで、そこの位置を見る。
         let next = usize::try_from(leg.frame + 1).expect("frames");
@@ -709,11 +709,11 @@ fn thousands_of_laps_over_changes_stay_within_a_bound_of_the_true_place() {
         let tick = position.beats().ticks();
         let since = Exact::new(leg.frame + 1, 1).minus(leg.time(&reader, tick));
         let tempo = reader.tempos.iter().rfind(|(from, _)| *from <= tick);
-        let pace = f64::from(tempo.expect("a tempo").1) * beat as f64 / 6_000.0 / f64::from(SR);
+        let pace = pace(tempo.expect("a tempo").1);
         let place = since.over as f64 / since.under as f64 * pace;
         let ahead = position.fraction() as f64 / 2.0f64.powi(64) - place;
-        // 折り返しと、4 つの変化。
-        let bound = f64::from(lap) * 5.0 * unit;
+        // 折り返しと、変化。
+        let bound = f64::from(lap) * crossed * unit * pace / slowest;
         assert!(
             (-1e-11..=bound + 1e-11).contains(&ahead),
             "lap {lap}: {ahead} of {bound}"
@@ -721,8 +721,30 @@ fn thousands_of_laps_over_changes_stay_within_a_bound_of_the_true_place() {
         furthest = furthest.max(ahead);
     }
     // 丸めているのは確かで、フレームの 1,000 万分の 1 より、ずっと小さい。
-    println!("{furthest:e} tick after {LAPS} laps");
+    println!("{furthest:e} tick after {laps} laps");
     assert!(furthest > unit && furthest < 1e-6, "{furthest:e}");
+}
+
+#[test]
+fn thousands_of_laps_over_changes_stay_within_a_bound_of_the_true_place() {
+    let beat = TICKS_PER_BEAT;
+    // 約せないテンポを、約せない場所に。1/3 拍の中に 4 つ、うち 2 つは同じフレームの中。
+    let changes = vec![
+        (beat / 7, 17_400),
+        (beat / 11, 99_900),
+        (300, 61_300),
+        (beat / 23, 20_300),
+    ];
+    stays_near(10_000, 12_700, changes, (beat / 13, beat / 13 + beat / 3));
+}
+
+/// 20 BPM の終わりから 999 BPM の頭へ: 終わりを 1 tick 足らず過ぎた頭から折り返すと、行き先では何 tick も過ぎている。
+/// そういう周が、2,000 周のうちに何十もある。
+#[test]
+fn laps_from_the_slowest_tempo_to_the_fastest_stay_there_too() {
+    let beat = TICKS_PER_BEAT;
+    let changes = vec![(beat / 3, 2_000)];
+    stays_near(2_000, 99_900, changes, (beat / 17, beat / 3 + beat / 97));
 }
 
 /// 比べるものがあることを、数で確かめる: 立ち上がりと、終わったあとばかりを見ていない。
