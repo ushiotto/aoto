@@ -248,7 +248,7 @@ impl App {
         let project = self.document.session().project();
         let aim = project.empty_audio_slot(slot.track, slot.scene)?;
         project.check_room_for_asset()?;
-        let folder = self.asset_folder()?;
+        let folder = self.asset_place()?;
         let takes = self.takes()?;
         let take = take.to_owned();
         let request = Request::TakeRecover {

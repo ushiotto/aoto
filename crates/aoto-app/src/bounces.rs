@@ -713,7 +713,7 @@ impl Performance {
         task: Task<'_, F>,
         folder: &AssetFolder,
     ) -> Result<(AssetSource, Ready<F>, Heard), Error> {
-        let (samples, states, _gathered) = self.sounds.ready(&self.project);
+        let (samples, states, _gathered) = self.sounds.ready(&task.files, &self.project);
         let unready = states.iter().filter(|own| own.state != SampleStatus::Ready);
         let assets = &self.project.assets;
         let names = unready.map(|own| {

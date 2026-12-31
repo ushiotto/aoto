@@ -42,7 +42,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,6 +61,7 @@ use aoto_ipc::{
     SoundReport,
 };
 
+use crate::app::without_folder;
 use crate::bounces::{Bouncing, Heard, Performance};
 use crate::imports::Landing;
 use crate::keeping::Shared;
@@ -115,7 +116,7 @@ pub struct Work {
 /// 確定するか手放すまで放さない ([`Ready`])。
 pub(crate) enum Plan {
     Import {
-        folder: AssetFolder,
+        folder: AssetsOf,
         path: PathBuf,
         /// 索引で見つけた音なら、そのしるし。
         seen: Option<Token>,
@@ -124,14 +125,20 @@ pub(crate) enum Plan {
     },
     /// いくつもの音声ファイル。
     Several {
-        folder: AssetFolder,
+        folder: AssetsOf,
         files: Vec<PathBuf>,
     },
     Locate {
-        folder: AssetFolder,
+        folder: AssetsOf,
         path: PathBuf,
         wanted: Identity,
         replace: bool,
+    },
+    /// 見つかったフォルダ `from` から、足りないものを写す。
+    Collect {
+        from: PathBuf,
+        to: AssetsOf,
+        contents: BTreeSet<Identity>,
     },
     Bring {
         from: AssetFolder,
@@ -149,7 +156,7 @@ pub(crate) enum Plan {
         contents: BTreeSet<Identity>,
     },
     Verify {
-        folder: AssetFolder,
+        folder: AssetsOf,
         contents: BTreeSet<Identity>,
     },
     Survey {
@@ -162,12 +169,12 @@ pub(crate) enum Plan {
         purging: Option<Shared>,
     },
     Restore {
-        folder: AssetFolder,
+        folder: AssetsOf,
         batch: Option<String>,
     },
     /// テイクの音を取り込む。記録を読むのも、ここ (長い録音では、時間がかかる)。
     Take {
-        folder: AssetFolder,
+        folder: AssetsOf,
         takes: Takes,
         take: String,
         /// クリップにする周の番号。なければ、録り終えたときに選んだ周。
@@ -195,7 +202,7 @@ pub(crate) enum Plan {
     MidiExport(MidiWriting),
     /// トラックの音を鳴らして書く。
     Bounce {
-        folder: AssetFolder,
+        folder: AssetsOf,
         performance: Box<Performance>,
     },
 }
@@ -213,6 +220,16 @@ pub(crate) enum AssetsOf {
 }
 
 impl AssetsOf {
+    /// 人に見せるパス。ディスクを見ないので、プロジェクトファイルのリンクをたどらない。
+    pub(crate) fn shown(&self) -> PathBuf {
+        let beside = |path: &Path| PathBuf::from(assets::folder_name(path.as_os_str()));
+        match self {
+            Self::Project(path) => beside(path),
+            Self::Unsaved(folder, document) => beside(&folder.join(document.to_string())),
+            Self::Nowhere => PathBuf::new(),
+        }
+    }
+
     pub(crate) fn find(&self, files: &(impl Files + ?Sized)) -> Result<AssetFolder, FileError> {
         Ok(match self {
             Self::Project(path) => AssetFolder::of_project(files, path)?,
@@ -231,6 +248,8 @@ pub(crate) enum Prepared {
     /// ファイルの順。
     Several(Vec<AssetSource>, Ready<Disk>),
     Locate(Located, Ready<Disk>),
+    /// 見つかったフォルダと、そこから写したもの。
+    Collect(PathBuf, Ready<Disk>),
     Bring(Ready<Disk>),
     SaveAs(Target, Ready<Disk>),
     Verify(BTreeMap<Identity, AssetCheck>),
@@ -245,6 +264,32 @@ pub(crate) enum Prepared {
     MidiListing(Box<MidiListing>),
     MidiClip(Box<MidiClip>),
     MidiWritten(Box<MidiWritten>),
+}
+
+impl Prepared {
+    /// 文書のフォルダの音を、準備が押さえているか (写した・戻す・片付ける)。確定は、それを文書の押さえに引き継ぐ。
+    pub(crate) fn holds_sounds(&self) -> bool {
+        match self {
+            Self::Import(..)
+            | Self::Several(..)
+            | Self::Locate(..)
+            | Self::Collect(..)
+            | Self::Bring(_)
+            | Self::SaveAs(..)
+            | Self::Survey(_)
+            | Self::Restore(_)
+            | Self::Take(_)
+            | Self::Bounce(..) => true,
+            Self::Preset(ready) => ready.sounds.is_some(),
+            Self::Verify(_)
+            | Self::Takes(_)
+            | Self::Library(_)
+            | Self::Sounds(_)
+            | Self::MidiListing(_)
+            | Self::MidiClip(_)
+            | Self::MidiWritten(_) => false,
+        }
+    }
 }
 
 /// 取り込む準備のできたテイク。
@@ -319,6 +364,7 @@ impl Plan {
                 seen,
                 hits,
             } => {
+                let folder = folder.find(&task.files)?;
                 let (held, seen) = (Held::default(), seen.as_ref());
                 if hits {
                     let (source, hits, ready) =
@@ -329,6 +375,7 @@ impl Plan {
                 Prepared::Import(source, Vec::new(), ready)
             }
             Self::Several { folder, files } => {
+                let folder = folder.find(&task.files)?;
                 let held = Held::default();
                 let (sources, ready) = assets::prepare_import_several(task, &folder, held, &files)?;
                 Prepared::Several(sources, ready)
@@ -339,6 +386,7 @@ impl Plan {
                 wanted,
                 replace,
             } => {
+                let folder = folder.find(&task.files)?;
                 let (located, ready) = assets::prepare_locate(
                     task,
                     &folder,
@@ -348,6 +396,16 @@ impl Plan {
                     replace,
                 )?;
                 Prepared::Locate(located, ready)
+            }
+            Self::Collect { from, to, contents } => {
+                let from = AssetFolder::at(&task.files, &from)?;
+                if !from.exists(&task.files)? {
+                    let missing = std::io::ErrorKind::NotFound.into();
+                    return Err(FileError::io_at(&from.path())(missing).into());
+                }
+                let to = to.find(&task.files)?;
+                let ready = assets::prepare_bring(task, &from, &to, Held::default(), &contents)?;
+                Prepared::Collect(from.path(), ready)
             }
             Self::Bring { from, to, contents } => Prepared::Bring(assets::prepare_bring(
                 task,
@@ -368,10 +426,13 @@ impl Plan {
                 let ready = assets::prepare_bring(task, &from, &to, Held::default(), &contents)?;
                 Prepared::SaveAs(target, ready)
             }
-            Self::Verify { folder, contents } => {
-                let checked = folder.verify(&task.files, &contents, task.progress)?;
-                Prepared::Verify(checked)
-            }
+            Self::Verify { folder, contents } => Prepared::Verify(match folder.find(&task.files) {
+                Ok(folder) => folder.verify(&task.files, &contents, task.progress)?,
+                Err(error) => {
+                    let state = without_folder(&error);
+                    contents.into_iter().map(|own| (own, state)).collect()
+                }
+            }),
             Self::Survey {
                 folder,
                 project,
@@ -397,6 +458,7 @@ impl Plan {
                 take,
                 lap,
             } => {
+                let folder = folder.find(&task.files)?;
                 let hold = takes.hold(&take)?;
                 let stored = hold.take();
                 if stored.frames == 0 {
@@ -424,6 +486,7 @@ impl Plan {
                 folder,
                 performance,
             } => {
+                let folder = folder.find(&task.files)?;
                 let (source, ready, heard) = performance.write(task, &folder)?;
                 Prepared::Bounce(source, ready, heard)
             }
@@ -436,6 +499,7 @@ impl Plan {
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
             }
             Self::Restore { folder, batch } => {
+                let folder = folder.find(&task.files)?;
                 let found =
                     assets::prepare_restore(task, &folder, Held::default(), batch.as_deref())?;
                 Prepared::Restore(found)
@@ -475,9 +539,7 @@ pub(crate) enum Commit {
         asset: AssetId,
         wanted: Identity,
     },
-    Collect {
-        from: PathBuf,
-    },
+    Collect,
     Verify,
     Unused,
     Purge,
