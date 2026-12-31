@@ -17,7 +17,7 @@ export const expecting = (believed: Believed): Required<Expected> => ({
 });
 
 /** 波形の絵を読む依頼。答えに、表示の全体は付かない (`ReadAnswer`)。列に並べず、src/api.ts の `read` で送る。 */
-export type ReadRequest = Extract<Request, { op: "sample_outline" }>;
+export type ReadRequest = Extract<Request, { op: "sample_outline" | "table_outline" }>;
 /** 開くクリップを読む依頼。答えは、中身の付いた表示。列に並べず、src/api.ts の `readClip` で送る。 */
 export type ClipRequest = Extract<Request, { op: "clip_detail" }>;
 /** 開く曲の時間の線を読む依頼。答えは、その点の付いた表示。列に並べず、src/api.ts の `readLine` で送る。 */
@@ -95,6 +95,9 @@ export const undoPerformance = ({ document, revision }: Believed): UndoPerforman
   command: { type: "undo" },
   ...expecting({ document, revision }),
 });
+
+/** 曲を止める、前提のない依頼。文書の版を添えると、答えを待っている編集が通ったあとで、断られる (src/logic/hurry.ts)。 */
+export const STOP_SONG: Request = { op: "dispatch", command: { type: "transport_stop" } };
 
 /**
  * ドラムのパッドを 1 度鳴らす依頼。何も変えない。文書を必ず書く: 送るまでに別の曲に替わっていたら、アプリが断る (パッドは ID で指すので、

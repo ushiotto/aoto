@@ -8,4 +8,4 @@ import type { TrackId } from "./TrackId";
 /**
  * 取り込んだ音の行き先 ([`Request::AssetImport`])。
  */
-export type ImportTarget = { "type": "slot", track: Ref<TrackId>, scene: Ref<SceneId>, } | { "type": "sampler", track: Ref<TrackId>, } | { "type": "new_audio_track", scene: Ref<SceneId>, } | { "type": "pad", track: Ref<TrackId>, pad: Ref<PadId>, } | { "type": "new_pad", track: Ref<TrackId>, note: number, } | { "type": "sliced", scene: Ref<SceneId>, by: SliceBy, };
+export type ImportTarget = { "type": "slot", track: Ref<TrackId>, scene: Ref<SceneId>, } | { "type": "sampler", track: Ref<TrackId>, } | { "type": "table", track: Ref<TrackId>, } | { "type": "new_audio_track", scene: Ref<SceneId>, } | { "type": "pad", track: Ref<TrackId>, pad: Ref<PadId>, } | { "type": "new_pad", track: Ref<TrackId>, note: number, } | { "type": "sliced", scene: Ref<SceneId>, by: SliceBy, };

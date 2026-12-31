@@ -349,6 +349,12 @@ pub(crate) fn sampler(track: usize) -> ImportTarget {
     }
 }
 
+pub(crate) fn wave_table(track: usize) -> ImportTarget {
+    ImportTarget::Table {
+        track: track.into(),
+    }
+}
+
 pub(crate) fn locate(asset: usize, name: &str, replace: bool) -> Request {
     Request::AssetLocate {
         asset: asset.into(),

@@ -1,5 +1,6 @@
 //! 保存と、復旧用の記録。
 
+use crate::ahead::{Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
@@ -81,18 +82,22 @@ impl App {
     ) -> Result<Begun, Error> {
         let elsewhere = path.filter(|path| self.document.path() != Some(path));
         if let Some(target) = elsewhere {
-            aoto_file::save::check_destination(target, self.recovery_area.as_deref())?;
+            aoto_file::save::check_destination(
+                &*self.files,
+                target,
+                self.recovery_area.as_deref(),
+            )?;
             let contents = self.document.session().asset_contents();
             // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。
             let long = !contents.is_empty()
-                || (self.jobs.running.is_none() && aoto_file::is_taken(target));
+                || (self.jobs.running.is_none() && aoto_file::is_taken(&*self.files, target));
             // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
             if let (true, Ok(from)) = (long, self.asset_folder()) {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 let plan = Plan::SaveAs {
                     path: target.to_owned(),
                     belief: self.document.belief(target, acknowledged),
-                    writing: self.document.check_target(target)?,
+                    writing: self.document.check_target(&*self.files, target)?,
                     from,
                     to: AssetFolder::of_project(&*self.files, target)?,
                     contents,
@@ -196,22 +201,26 @@ impl App {
         request: &Request,
         journal: DocumentId,
         force: bool,
+        found: Option<Found>,
     ) -> Result<Begun, Error> {
         let missing = || Error::NoSuchJournal { journal };
         let recovery = self.recovery.as_ref().map_err(|_| missing())?;
-        let file = recovery.pending(journal).ok_or_else(missing)?;
-        let recovered = aoto_file::recovery::read(file).map_err(FileError::from)?;
+        recovery.pending(journal).ok_or_else(missing)?;
+        // 読むのは、錠を取る前 ([`App::ahead`])。
+        let Some(Found::Journal(read)) = found else {
+            return Err(Error::Overtaken);
+        };
+        let Journal { recovered, now } = *read?;
         // 記録が始まったときのファイルの中身が、いまもそこにあるか。まだ保存していなかった文書の記録は、比べる相手がない。
         let matches = match &recovered.origin.path {
             Some(path) => {
-                let found = aoto_file::identity_at(path)?;
-                if found != recovered.origin.base && !force {
+                if now != recovered.origin.base && !force {
                     return Err(Error::JournalMismatch {
                         journal,
                         path: path.clone(),
                     });
                 }
-                found == recovered.origin.base
+                now == recovered.origin.base
             }
             None => true,
         };
@@ -308,9 +317,14 @@ impl App {
     }
 
     /// [`Request::Open`]
-    pub(crate) fn open(&mut self, path: &Path) -> Result<(), Error> {
+    pub(crate) fn open(&mut self, path: &Path, found: Option<Found>) -> Result<(), Error> {
         let replaced = self.document.id();
-        self.document.open(path)?;
+        // 読むのは、錠を取る前 ([`App::ahead`])。
+        let Some(Found::Project(read)) = found else {
+            return Err(Error::Overtaken);
+        };
+        let (session, identity) = *read?;
+        self.document.open(path, session, identity);
         self.writer.drop_passes();
         self.forget_journal(replaced);
         Ok(())

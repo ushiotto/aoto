@@ -212,10 +212,14 @@ impl Source {
                 .source()
                 .and_then(|device| fm::Patch::of(&device.settings, rate))
                 .map_or(Self::Sampler(None), Self::Fm),
-            Instrument::Wavetable => track
-                .source()
-                .and_then(|device| wavetable::Patch::of(&device.settings, rate))
-                .map_or(Self::Sampler(None), Self::Wavetable),
+            Instrument::Wavetable => {
+                let asset = track.table().and_then(|id| project.asset(id.into()).ok());
+                let own = asset.and_then(|asset| samples.table(&asset.source));
+                let patch = track
+                    .source()
+                    .and_then(|device| wavetable::Patch::of(&device.settings, own, rate));
+                patch.map_or(Self::Sampler(None), Self::Wavetable)
+            }
             Instrument::Analog => track
                 .source()
                 .and_then(|device| analog::Patch::of(&device.settings, rate))

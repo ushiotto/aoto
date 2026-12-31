@@ -118,6 +118,7 @@
 //! assert!(!app.document().dirty());
 //! ```
 
+mod ahead;
 mod answering;
 mod answers;
 mod app;
@@ -165,6 +166,7 @@ mod writing;
 
 use std::path::PathBuf;
 
+pub use ahead::{Ahead, Fetched};
 pub use answering::STUCK_AFTER;
 use aoto_file::recovery::Entry;
 pub use aoto_file::sounds::Listener;

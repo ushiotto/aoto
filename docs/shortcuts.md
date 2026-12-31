@@ -144,6 +144,8 @@
 | 曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える) | — | 配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは ⌘D | `aoto --live arrange-move / aoto --live arrange-trim / aoto --live placements-move / aoto --live placements-copy` |
 | サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
 | サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
+| ウェーブテーブルの表にする音声ファイルを選ぶ | — | デバイスチェーンでウェーブテーブルの表を own にして「表を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-table` |
+| ウェーブテーブルの表にした音声ファイルを外す | — | デバイスチェーンでウェーブテーブルの表を own にして「表を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-table` |
 | 空のスロットに置く音声ファイルを選ぶ | — | オーディオトラックの空のスロットを矢印で選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-audio` |
 | オーディオクリップの音をくり返す・くり返さない | — | オーディオクリップを選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-loop-enabled` |
 | オーディオクリップの区間・始まり・ループ・フェード・音量・高さを変える | — | オーディオクリップを選び、下の欄のハンドルやつまみへ Tab で移り、矢印 (⇧ で細かく) | `aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
@@ -164,6 +166,7 @@
 | 音のフォルダを調べて、一覧を新しくする | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-scan` |
 | 見つけた音を、長さ・サンプリングレート・チャンネル数で絞る・絞るのをやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS] [--min-seconds <S>] [--max-seconds <S>] [--sample-rate <HZ>] [--channels <N>]` |
 | 音を、はじめから探し直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
+| 表にする音声ファイルを選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | サンプラーの音を選ぶ欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだとおりに、音を書き出す (保存先を選んでから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live render <out.wav> --scene <SCENE>` |
 | 書き出す先を選び直す | — | Tab でボタンへ移り、Enter か Space | — |

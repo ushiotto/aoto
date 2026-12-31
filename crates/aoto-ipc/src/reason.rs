@@ -237,7 +237,12 @@ pub enum AppReason {
         folder: String,
     },
 
+    /// 開く・取り戻すファイルを読んでいるあいだに、いまの文書が編集されたか、保存されたか、替わった。
+    Overtaken,
+
     // ---- 録音 ----
+    /// 頼んだあとに、画面が音を止めたので、鳴らさなかった。
+    Silenced,
     PunchIsOver,
     /// 弾いた音を録るクリップか文書に、もう 1 つもノートが入らない。
     NoRoomForNotes,

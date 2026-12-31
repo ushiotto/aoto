@@ -1,5 +1,6 @@
 //! [`App::execute`] に渡せるもの。
 
+use crate::ahead::Fetched;
 use crate::exports::Exported;
 use crate::jobs::Finished;
 use crate::reads::ReadDone;
@@ -13,6 +14,8 @@ pub struct Order<'r>(pub(crate) Asked<'r>);
 
 pub(crate) enum Asked<'r> {
     Request(&'r Request),
+    /// 依頼と、そのために錠の外で読んでおいたもの。
+    Fetched(&'r Request, Box<Fetched>),
     /// 依頼と、パッドを押した時刻。
     Pressed(&'r Request, u64),
     Finished(Box<Finished>),
@@ -24,6 +27,15 @@ pub(crate) enum Asked<'r> {
 }
 
 impl<'r> Order<'r> {
+    /// 依頼に、錠の外で読んでおいたもの ([`crate::App::ahead`]) を添える。なければ、依頼だけ。
+    #[must_use]
+    pub fn with(request: &'r Request, fetched: Option<Fetched>) -> Self {
+        Self(match fetched {
+            Some(fetched) => Asked::Fetched(request, Box::new(fetched)),
+            None => Asked::Request(request),
+        })
+    }
+
     /// 割り当てたパッドを、時刻 `at` (ホストの時計、ナノ秒) に押した依頼。同じ依頼をそのまま渡すのと、起動の境界の決まり方だけが
     /// 違う (`aoto_engine::launch` の「パッドで押した依頼」)。
     #[must_use]

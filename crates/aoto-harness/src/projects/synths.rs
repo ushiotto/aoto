@@ -19,6 +19,8 @@ pub enum Synth {
     WavetableShaped,
     /// 同じものの、位置とワープを LFO が動かす。
     WavetableMoving,
+    /// 音声ファイルから作った表 ([`crate::sounds::cycles`])。
+    WavetableOwn,
     Analog,
     /// 波をすべて鳴らして、`ladder` で歪ませる。
     AnalogLadder,
@@ -27,12 +29,13 @@ pub enum Synth {
 }
 
 impl Synth {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Fm,
         Self::FmMoving,
         Self::Wavetable,
         Self::WavetableShaped,
         Self::WavetableMoving,
+        Self::WavetableOwn,
         Self::Analog,
         Self::AnalogLadder,
         Self::AnalogMoving,
@@ -47,6 +50,7 @@ impl Synth {
             Self::Wavetable => "all_voices_wavetable",
             Self::WavetableShaped => "all_voices_wavetable_shaped",
             Self::WavetableMoving => "all_voices_wavetable_moving",
+            Self::WavetableOwn => "all_voices_wavetable_own",
             Self::Analog => "all_voices_analog",
             Self::AnalogLadder => "all_voices_analog_ladder",
             Self::AnalogMoving => "all_voices_analog_moving",
@@ -56,9 +60,10 @@ impl Synth {
     const fn instrument(self) -> Instrument {
         match self {
             Self::Fm | Self::FmMoving => Instrument::Fm,
-            Self::Wavetable | Self::WavetableShaped | Self::WavetableMoving => {
-                Instrument::Wavetable
-            }
+            Self::Wavetable
+            | Self::WavetableShaped
+            | Self::WavetableMoving
+            | Self::WavetableOwn => Instrument::Wavetable,
             Self::Analog | Self::AnalogLadder | Self::AnalogMoving => Instrument::Analog,
         }
     }
@@ -89,6 +94,7 @@ impl Synth {
         match self {
             Self::Fm | Self::FmMoving => vec![(ParamId::FmIndex, 12.0.into())],
             Self::Wavetable => wavetable.to_vec(),
+            Self::WavetableOwn => vec![(ParamId::WtPosition, 0.3.into())],
             Self::WavetableShaped | Self::WavetableMoving => {
                 wavetable.into_iter().chain(shaped).collect()
             }
@@ -127,6 +133,11 @@ pub fn all_voices_synthesized(synth: Synth) -> Result<Session, BuildError> {
             .collect()
     })?;
     let mut commands = Vec::new();
+    if synth == Synth::WavetableOwn {
+        commands.push(Command::AssetAdd {
+            source: Box::new(crate::sounds::cycles()),
+        });
+    }
     for number in 1..=MAX_TRACKS {
         let track = number.into();
         commands.push(Command::tune(
@@ -140,6 +151,12 @@ pub fn all_voices_synthesized(synth: Synth) -> Result<Session, BuildError> {
             device: device.into(),
             bypassed: true,
         }));
+        if synth == Synth::WavetableOwn {
+            commands.push(Command::TrackSetTable {
+                track: number.into(),
+                asset: 1.into(),
+            });
+        }
         let values = synth.values().into_iter();
         commands.extend(values.map(|(param, value)| Command::tune(number, param, value)));
         if !synth.moving().is_empty() {

@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+mod ahead;
 mod bound;
 mod file_mode;
 mod jobs;
@@ -17,3 +18,4 @@ mod samples;
 mod several;
 mod studio;
 mod targets;
+mod touches;

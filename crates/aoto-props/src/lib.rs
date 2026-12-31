@@ -18,8 +18,13 @@
 //! テストだけが使うクレート (`[dev-dependencies]` にだけ書く)。`aoto-file` の `src/` の中の単体テストからは使えない: そこでの
 //! `Files` は、このクレートの知る `Files` とは別のものになる。`aoto-file/tests/` からは使える。
 
+mod told;
+
+pub use told::{Told, Touched};
+
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{File, Metadata};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use aoto_file::removal::Permit;
@@ -29,8 +34,9 @@ use aoto_file::{Dir, Disk, Files, Replace, Which};
 pub mod parts {
     //! [`crate::files`] が書く実装の使う名前。
     pub use std::ffi::OsStr;
-    pub use std::fs::File;
+    pub use std::fs::{File, Metadata};
     pub use std::io::Result;
+    pub use std::path::{Path, PathBuf};
     pub use std::time::SystemTime;
 
     pub use aoto_file::removal::Permit;
@@ -70,6 +76,18 @@ pub trait Over {
 
     fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
         self.under().open_folder(which)
+    }
+
+    fn open_file(&self, path: &Path) -> std::io::Result<File> {
+        self.under().open_file(path)
+    }
+
+    fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+        self.under().metadata(path)
+    }
+
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        self.under().real_path(path)
     }
 
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -139,6 +157,27 @@ macro_rules! files {
                 which: $crate::parts::Which<'_>,
             ) -> $crate::parts::Result<$crate::parts::Dir> {
                 $crate::Over::open_folder(self, which)
+            }
+
+            fn open_file(
+                &self,
+                path: &$crate::parts::Path,
+            ) -> $crate::parts::Result<$crate::parts::File> {
+                $crate::Over::open_file(self, path)
+            }
+
+            fn metadata(
+                &self,
+                path: &$crate::parts::Path,
+            ) -> $crate::parts::Result<$crate::parts::Metadata> {
+                $crate::Over::metadata(self, path)
+            }
+
+            fn real_path(
+                &self,
+                path: &$crate::parts::Path,
+            ) -> $crate::parts::Result<$crate::parts::PathBuf> {
+                $crate::Over::real_path(self, path)
             }
 
             fn create(

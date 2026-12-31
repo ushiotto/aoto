@@ -133,10 +133,10 @@ const openSampler = (state: Script, dialogs: SamplerScript, picking: boolean) =>
   await page.getByRole("button", { name: "<track> 1 Source", exact: true }).click();
   // 鳴らせる音なら波形の絵が、鳴らせない音なら理由が出るまで待つ (部品は、そのときの画面で数える)。
   await page.locator(".wave-shape[d^=M], .sample-state button").first().waitFor({ state: "attached" });
-  if (picking) await page.getByRole("button", { name: "音を選ぶ…", exact: true }).click();
+  if (picking) await page.getByRole("button", { name: /^(?:音|表)を選ぶ…$/u }).click();
   await expect(page.locator(".sample-picker")).toHaveCount(picking ? 1 : 0);
 };
-type SamplerScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_sampler${string}`>;
+type SamplerScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_${"sampler" | "own_table"}${string}`>;
 
 /** サンプラーの調査: つまみと波形のハンドル、音を選ぶ欄、鳴らせないときにできること。 */
 export function samplerSurveys(state: Script): Survey[] {
@@ -149,6 +149,10 @@ export function samplerSurveys(state: Script): Survey[] {
     ),
     controlSurvey("sampler-picker", openSampler(state, "map_sampler", true), `.sample-picker :is(${CONTROLS})`, 1),
     ...STUCK.map((script) => controlSurvey(script, openSampler(state, script, false), ".sample-state button", 1)),
+    // つまみは、aoto の表と同じ (`synthSurvey`)。
+    controlSurvey("own-table", openSampler(state, "map_own_table", false), `${PANEL} .sample-head button`, 1),
+    controlSurvey("own-table-picker", openSampler(state, "map_own_table", true), `.sample-picker :is(${CONTROLS})`, 1),
+    controlSurvey("own-table-missing", openSampler(state, "map_own_table_missing", false), ".sample-state button", 1),
   ];
 }
 

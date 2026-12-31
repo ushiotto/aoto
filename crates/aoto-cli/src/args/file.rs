@@ -55,7 +55,7 @@ pub(crate) enum FileAction {
     /// 音声ファイル (WAV: 16 / 24 / 32 bit 整数、32 bit 浮動小数) を取り込む。確かめて、プロジェクトの隣のフォルダ
     /// (<ファイル名>.assets) に写し終えてから、参照を足す。もとのファイルは変えない。Undo で戻るのは参照だけ (ファイルは残る)
     ///
-    /// --track・--new-track・--sampler・--drums を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
+    /// --track・--new-track・--sampler・--table・--drums を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
     #[command(group(clap::ArgGroup::new("place").args(["track", "new_track"])))]
     #[command(group(clap::ArgGroup::new("hit").args(["pad", "note"])))]
     AssetImport {
@@ -74,8 +74,12 @@ pub(crate) enum FileAction {
         /// (Undo で、音源も前の音も戻る)。写しているあいだに、音か音源を選び直したら、そちらを残して、何も取り込まない
         #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene"])]
         sampler: Option<TrackRef>,
+        /// このトラック (番号か id:<n>) の、ウェーブテーブルの表にする。トラックの音源はウェーブテーブルに替わる (Undo で戻る)。長さは、
+        /// 2,048 フレームの倍数 (256 周期まで) か、全体で 1 周期 (16 から 2,047 フレーム)。ほかは断り、何も取り込まない
+        #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene", "sampler"])]
+        table: Option<TrackRef>,
         /// このトラック (番号か id:<n>) のドラムのパッドの音にする。どのパッドかは、--pad か --note
-        #[arg(long, value_name = "TRACK", requires = "hit", conflicts_with_all = ["place", "scene", "sampler"])]
+        #[arg(long, value_name = "TRACK", requires = "hit", conflicts_with_all = ["place", "scene", "sampler", "table"])]
         drums: Option<TrackRef>,
         /// このパッド (番号か id:<n>) の音にする。前の音は替わる
         #[arg(long, requires = "drums")]
@@ -180,6 +184,13 @@ pub(crate) enum FileAction {
         #[arg(long, requires = "start")]
         points: Option<u16>,
     },
+    /// (--live のみ) ウェーブテーブルの表にしている音声ファイルの、並んだ波形の絵を JSON で表示する。`table_outline` の "waves" に、1 周期
+    /// ずつ: 128 等分した幅ごとの、いちばん低いところと高いところが 1 文字ずつ (0-9A-Za-z の順に高く、0 が -1.8、z が 1.8)。読み込めていない
+    /// 表 (show の "samples" で、form が table のものが ready でない) なら断る。何も変えない
+    TableOutline {
+        /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
+        asset: AssetRef,
+    },
     /// クリップ 1 つの中身 (ノートか音、エンベロープ、起動の設定) を、`clip_detail` に表示する。何も変えない
     ClipDetail {
         /// トラックの番号 (1 始まり) か id:<n>
@@ -222,6 +233,7 @@ impl FileAction {
                 scene,
                 new_track,
                 sampler,
+                table,
                 drums,
                 pad,
                 note,
@@ -230,6 +242,7 @@ impl FileAction {
                 path: path.clone(),
                 into: match (*sampler, *track, *scene) {
                     _ if drums.is_some() => pad_target(*drums, *pad, *note),
+                    _ if table.is_some() => table.map(|track| ImportTarget::Table { track }),
                     (Some(track), _, _) => Some(ImportTarget::Sampler { track }),
                     (None, Some(track), Some(scene)) => Some(ImportTarget::Slot { track, scene }),
                     (None, None, Some(scene)) if *new_track => {
@@ -297,6 +310,7 @@ impl FileAction {
                     points: points.unwrap_or(1024),
                 }),
             },
+            Self::TableOutline { asset } => Request::TableOutline { asset: *asset },
             Self::ClipDetail { track, scene } => Request::ClipDetail {
                 track: *track,
                 scene: *scene,

@@ -392,7 +392,10 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
             aim: Leveling::default(),
             dither: false,
         };
-        let (from, before) = ((session.project(), None), Before::at(&out));
+        let (from, before) = (
+            (session.project(), None),
+            Before::at(&aoto_file::Disk, &out),
+        );
         let runtime = Runtime::default();
         order.write(Disk, from, &runtime, &Samples::NONE, (progress, before))
     };
@@ -434,7 +437,7 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
     let progress = Arc::new(Progress::default());
     assert!(progress.cancel());
     let from = (rig.app.document().session().project(), None);
-    let own = (&progress, Before::at(&out));
+    let own = (&progress, Before::at(&aoto_file::Disk, &out));
     let refused = order.write(Disk, from, &Runtime::default(), &Samples::NONE, own);
     let refused = refused.expect_err("cancelled");
     assert!(matches!(refused, RenderError::File(ExportError::Cancelled)));

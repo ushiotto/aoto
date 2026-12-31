@@ -197,4 +197,25 @@ fn the_outline_of_a_loaded_sound_is_printed() {
     assert_eq!(outline["onsets_left_out"], 0);
     let without = run(&["show"]).expect("show");
     assert!(without["sample_outline"].is_null(), "{without}");
+    // 表にしたら、並んだ波形の絵。無音は、真ん中の高さが続く。
+    assert_eq!(
+        run(&["table-outline", "1"]),
+        Err(crate::report::EXIT_FAILED)
+    );
+    let table = workspace.dir.join("table.wav");
+    let file = std::fs::File::create(&table).expect("create");
+    let format = aoto_audiofile::Format::F32;
+    let mut writer = aoto_audiofile::WavWriter::new(file, 1, 48_000, format).expect("format");
+    writer.write(&[0.0; 2 * 2_048]).expect("write");
+    writer.finish().expect("finish");
+    run(&["asset-import", &table.to_string_lossy()]).expect("import");
+    run(&["track-set-table", "1", "2"]).expect("choose");
+    let load = loads.try_recv().expect("a load");
+    live.app().loaded(load.run());
+    let shown = run(&["table-outline", "2"]).expect("outline");
+    let flat = "V".repeat(256);
+    assert_eq!(
+        shown["table_outline"]["waves"],
+        serde_json::json!([flat, flat])
+    );
 }

@@ -65,8 +65,9 @@ mod warp;
 
 pub use aftermath::Aftermath;
 pub use assets::{
-    asset_file_name, Asset, AssetSource, MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS,
-    MAX_ASSET_NAME_BYTES,
+    asset_file_name, Asset, AssetSlot, AssetSource, Need, MAX_ASSETS, MAX_ASSET_BYTES,
+    MAX_ASSET_CHANNELS, MAX_ASSET_NAME_BYTES, MAX_TABLE_CYCLES, SHORTEST_TABLE_FRAMES,
+    TABLE_CYCLE_FRAMES,
 };
 pub use audio_clip::{
     cut_clips, whole_beats, AudioClip, AudioSpans, ClipCatalog, ClipParam, ClipParamDescriptor,

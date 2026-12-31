@@ -1,10 +1,11 @@
 //! ミキサーのつまみと、トラックのサンプルの編集。
 
+use crate::assets::AssetSlot;
 use crate::change::Change;
-use crate::choices::Instrument;
+use crate::choices::{Instrument, WaveTable};
 use crate::command::family::{Mixing, TrackSamples};
 use crate::command::CommandError;
-use crate::ids::{Host, TrackRef};
+use crate::ids::{AssetId, Host, TrackRef};
 use crate::mixer::{MixParam, Switch};
 use crate::parameters::{ParamId, ParamValue};
 use crate::project::Project;
@@ -57,36 +58,59 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         match command {
             TrackSamples::TrackSetSample { track, asset } => {
-                let sample = Some(self.asset_position(*asset)?.1.id);
-                let (track_id, device) = self.instrument_of(*track)?;
-                let track_id = Host::Track(track_id);
-                let chosen = |instrument| ParamValue::Instrument(instrument);
-                Ok(vec![
-                    Change::Param {
-                        track_id,
-                        device_id: device.id,
-                        param: ParamId::Instrument,
-                        before: chosen(self.track(*track)?.instrument()),
-                        after: chosen(Instrument::Sampler),
-                    },
-                    Change::Sample {
-                        track_id,
-                        device_id: device.id,
-                        before: device.settings.sample(),
-                        after: sample,
-                    },
-                ])
+                let asset = self.asset_position(*asset)?.1.id;
+                self.place_asset(*track, AssetSlot::Sample, Some(asset))
             }
             TrackSamples::TrackClearSample { track } => {
-                let (track_id, device) = self.instrument_of(*track)?;
-                Ok(vec![Change::Sample {
-                    track_id: Host::Track(track_id),
-                    device_id: device.id,
-                    before: device.settings.sample(),
-                    after: None,
-                }])
+                self.place_asset(*track, AssetSlot::Sample, None)
+            }
+            TrackSamples::TrackSetTable { track, asset } => {
+                let asset = self.asset_position(*asset)?.1;
+                AssetSlot::Table.takes(&asset.source)?;
+                self.place_asset(*track, AssetSlot::Table, Some(asset.id))
+            }
+            TrackSamples::TrackClearTable { track } => {
+                self.place_asset(*track, AssetSlot::Table, None)
             }
         }
+    }
+
+    /// トラックの音源の `slot` を `asset` にする。選ぶときは、それが鳴る音源 (と表) にする。
+    fn place_asset(
+        &self,
+        track: TrackRef,
+        slot: AssetSlot,
+        asset: Option<AssetId>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track_id, device) = self.instrument_of(track)?;
+        let host = Host::Track(track_id);
+        let heard: &[(ParamId, ParamValue)] = match slot {
+            AssetSlot::Sample => &[(
+                ParamId::Instrument,
+                ParamValue::Instrument(Instrument::Sampler),
+            )],
+            AssetSlot::Table => &[
+                (
+                    ParamId::Instrument,
+                    ParamValue::Instrument(Instrument::Wavetable),
+                ),
+                (ParamId::WtTable, ParamValue::WaveTable(WaveTable::Own)),
+            ],
+        };
+        let heard = heard.iter().filter(|_| asset.is_some());
+        let mut changes: Vec<Change> = heard
+            .filter_map(|(param, after)| {
+                Some(Change::Param {
+                    track_id: host,
+                    device_id: device.id,
+                    param: *param,
+                    before: device.settings.get(*param)?,
+                    after: *after,
+                })
+            })
+            .collect();
+        changes.push(slot.change((host, device.id), device.settings.asset(slot), asset));
+        Ok(changes)
     }
 
     /// ストリップの切り替え 1 つを `after` にする変更。

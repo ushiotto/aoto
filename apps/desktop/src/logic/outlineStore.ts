@@ -1,6 +1,6 @@
 // 波形の絵の置き場。絵は 1 枚で 11 KB ほどあり、表示 (`View`) には入らない。使う部品 (スロット、波形の欄) がいくつあっても、
 // 同じ中身 (指紋) の絵は 1 枚だけを、1 度だけ尋ねる。React にも Tauri にも依存しない (尋ね方は引数で受け取る)。
-import type { AssetId, SampleOutline } from "../types";
+import type { AssetId, Identity } from "../types";
 
 /** 欲しい絵: 中身の指紋と、いまの文書でその中身を持つ音声ファイル。 */
 export interface OutlineWish {
@@ -8,16 +8,21 @@ export interface OutlineWish {
   asset: AssetId;
 }
 
-export interface OutlineStore {
+/** 絵: 波形でも、ウェーブテーブルの表でも、どの中身のものかを名乗る。 */
+interface Drawn {
+  content: Identity;
+}
+
+export interface OutlineStore<Outline extends Drawn> {
   /** 絵を欲しいと言う。まだ無ければ尋ねる。戻り値を呼ぶと、要らなくなったと言う。 */
   want: (wish: OutlineWish) => () => void;
   /** 中身 `sha256` の絵。まだ無ければ null。 */
-  outline: (sha256: string) => SampleOutline | null;
+  outline: (sha256: string) => Outline | null;
   /** 中身 `sha256` の絵が届いたら知らせる。ほかの中身の絵では、知らせない: 512 個のスロットが待っていても、描くのは 8 個だけのことが多い。 */
   subscribe: (sha256: string, changed: () => void) => () => void;
 }
 
-interface Entry {
+interface Entry<Outline> {
   /**
    * いま頼んでいる音声ファイルと、頼んでいる部品の数。同じ中身を、別の ID のファイルが持つことがある: 片方が消えても、残ったほうの
    * ID で尋ねられるように、ID ごとに数える。
@@ -25,11 +30,11 @@ interface Entry {
   users: Map<AssetId, number>;
   /** 尋ねて、絵をもらえなかった ID。また頼まれるまでは、尋ね直さない。 */
   tried: Set<AssetId>;
-  outline: SampleOutline | null;
+  outline: Outline | null;
 }
 
 /** 次に尋ねる ID。もう絵があるか、どの ID でも尋ね終えていれば undefined。 */
-const untried = ({ users, tried, outline }: Entry): AssetId | undefined =>
+const untried = ({ users, tried, outline }: Entry<unknown>): AssetId | undefined =>
   outline === null ? Array.from(users.keys()).find((asset) => !tried.has(asset)) : undefined;
 
 /**
@@ -40,8 +45,10 @@ const untried = ({ users, tried, outline }: Entry): AssetId | undefined =>
  * - 断られたら、同じ中身を持つ、ほかの ID で尋ねる。
  * - どの部品も使わなくなった絵は、捨てる。
  */
-export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutline | null>): OutlineStore {
-  const entries = new Map<string, Entry>();
+export function createOutlineStore<Outline extends Drawn>(
+  ask: (asset: AssetId) => Promise<Outline | null>,
+): OutlineStore<Outline> {
+  const entries = new Map<string, Entry<Outline>>();
   const watchers = new Map<string, Set<() => void>>();
   let running = false;
 
@@ -67,7 +74,7 @@ export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutlin
 
   return {
     want({ sha256, asset }) {
-      const entry: Entry = entries.get(sha256) ?? { users: new Map(), tried: new Set(), outline: null };
+      const entry: Entry<Outline> = entries.get(sha256) ?? { users: new Map(), tried: new Set(), outline: null };
       entries.set(sha256, entry);
       entry.users.set(asset, (entry.users.get(asset) ?? 0) + 1);
       // 尋ねている最中の頼みは、その答えが採れなかったときだけ、尋ね直す。

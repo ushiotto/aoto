@@ -96,7 +96,7 @@ pub enum ParamId {
     FmDecayMs,
     /// FM の、鍵を押さえているあいだの変調の深さ (`fm_index` に対する割合)
     FmSustain,
-    /// ウェーブテーブルの表 (shapes、hollow、sync、vowel、steps、comb、clang、static)
+    /// ウェーブテーブルの表 (shapes、hollow、sync、vowel、steps、comb、clang、static、own)。own は、自分の音声ファイルから作った表 (track-set-table)
     WtTable,
     /// ウェーブテーブルの、表の中の位置。0 が最初の波形、1 が最後の波形
     WtPosition,

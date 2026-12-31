@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import { assetMark } from "../logic/assets";
 import { tooltipOf } from "../logic/keyHelp";
 import { recoveryMark } from "../logic/recoveryDialog";
-import { statusLine, statusText, statusTitle, type SessionState } from "../logic/report";
+import { isCalm, statusLine, statusText, statusTitle, type SessionState } from "../logic/report";
 import type { JobId } from "../types";
 import { JobProgress } from "./JobProgress";
 import { Notices } from "./Notices";
@@ -40,10 +40,7 @@ export function StatusBar({ status, bounced, showRecovery, showAssets, cancelJob
         $ {line}
       </span>
       <Notices status={status} bounced={bounced} />
-      <span
-        className={`result fit ${status.last.error === undefined || status.waiting !== null ? "dim" : "error"}`}
-        title={statusTitle(status)}
-      >
+      <span className={`result fit ${isCalm(status) ? "dim" : "error"}`} title={statusTitle(status)}>
         {result}
       </span>
       <span className="spacer" />

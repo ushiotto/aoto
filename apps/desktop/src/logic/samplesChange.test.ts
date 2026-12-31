@@ -7,6 +7,7 @@ const sample = (asset: number, state: SampleState["state"]): SampleState => ({
   asset,
   state,
   bytes: 1,
+  form: "sound" as const,
   broken_samples: 0,
 });
 const file = (asset: number, state: AssetState["state"]): AssetState => ({

@@ -1,5 +1,6 @@
 //! 依頼を 1 つ実行する、ただ 1 つの入口。
 
+use crate::ahead::{Ahead, Fetched, Found};
 use crate::jobs::Commit;
 use crate::later::Later;
 use crate::midi_files::MidiWant;
@@ -163,8 +164,13 @@ impl App {
             _ => None,
         };
         let done = match asked {
-            Asked::Request(request) => self.request(request, None),
-            Asked::Pressed(request, at) => self.request(request, Some(at)),
+            // 読んでおいたものがなければ、ここで読む。
+            Asked::Request(request) => {
+                let fetched = self.ahead(request).map(Ahead::read);
+                self.request(request, None, fetched)
+            }
+            Asked::Fetched(request, fetched) => self.request(request, None, Some(*fetched)),
+            Asked::Pressed(request, at) => self.request(request, Some(at), None),
             Asked::Finished(finished) => self.finish(*finished),
             Asked::Scanned(scanned) => self.scanned(scanned),
             Asked::Searched(searched) => self.searched(searched),
@@ -214,18 +220,22 @@ impl App {
         })
     }
 
-    fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
-        if self.quitting && request.class() != RequestClass::Read {
-            return Err(Error::Quitting);
-        }
-        if request.class() != RequestClass::Read {
-            self.listen_to_performance();
-            self.listen_to_notes();
-        }
-        let heard = self.before_request(request);
-        let done = self.carry_out(request, pressed, heard.as_ref())?;
+    fn request(
+        &mut self,
+        request: &Request,
+        pressed: Option<u64>,
+        mut fetched: Option<Fetched>,
+    ) -> Result<View, Error> {
+        let folder = fetched.as_mut().and_then(|own| own.folder.take());
+        let ready = match &fetched {
+            Some(own) => self.not_overtaken(own),
+            None => Ok(()),
+        };
+        let found = fetched.map(|own| own.found);
+        let done = ready.and_then(|()| self.reply(request, pressed, found));
+        self.adopt(folder, done.is_ok());
         // ここへ来るのは、依頼が通ったときだけ。
-        Ok(match done {
+        Ok(match done? {
             Reply::Done => self.passed(request, None, &AssetWork::default()),
             Reply::Audio(report) => self.passed(request, Some(*report), &AssetWork::default()),
             Reply::Work(Begun::Done(work)) => self.passed(request, None, &work),
@@ -238,12 +248,31 @@ impl App {
         })
     }
 
+    /// 依頼を実行する。`found` は、そのために読んでおいたもの。
+    fn reply(
+        &mut self,
+        request: &Request,
+        pressed: Option<u64>,
+        found: Option<Found>,
+    ) -> Result<Reply, Error> {
+        if self.quitting && request.class() != RequestClass::Read {
+            return Err(Error::Quitting);
+        }
+        if request.class() != RequestClass::Read {
+            self.listen_to_performance();
+            self.listen_to_notes();
+        }
+        let heard = self.before_request(request);
+        self.carry_out(request, pressed, heard.as_ref(), found)
+    }
+
     /// 依頼を、することへ渡す。
     fn carry_out(
         &mut self,
         request: &Request,
         pressed: Option<u64>,
         heard: Option<&Heard>,
+        found: Option<Found>,
     ) -> Result<Reply, Error> {
         const NOTHING: Expected = Expected::NOTHING;
         table!(self, request, {
@@ -252,6 +281,7 @@ impl App {
             JobCancel(job) => self.job_cancel(*job)?,
             AssetVerify() begins &NOTHING => self.verify(request)?,
             SampleOutline(asset, part) => self.sample_outline(request, *asset, *part)?,
+            TableOutline(asset) => self.table_outline(request, *asset)?,
             ClipDetail(track, scene) => self.clip_detail(request, *track, *scene)?,
             LineDetail(track, target) => self.line_detail(request, *track, *target)?,
             AssetUnused() begins &NOTHING => self.unused(request, false)?,
@@ -285,9 +315,9 @@ impl App {
                 self.touch(Touching { gesture: Some(gesture), grip: *grip, moves, commands }, *expected, heard)?;
             },
             New(expected) expects expected => self.start_afresh(),
-            Open(path, expected) expects expected => self.open(path)?,
+            Open(path, expected) expects expected => self.open(path, found)?,
             Save(path, overwrite, expected) expects expected => self.save_as(request, path.as_deref(), overwrite.as_ref())?,
-            Recover(journal, force, expected) expects expected => self.recover(request, *journal, *force)?,
+            Recover(journal, force, expected) expects expected => self.recover(request, *journal, *force, found)?,
             RecoveryDiscard(journal, expected) expects expected => self.discard(*journal).map_err(|error| self.applied_but_not_durable(error))?,
             RecordStart(slot, quantize, expected) expects expected => self.record(*slot, *quantize)?,
             RecordStop(take, expected) expects expected => self.stop_recording(take.as_deref())?,
@@ -392,6 +422,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
         | Request::AssetPurge { .. }

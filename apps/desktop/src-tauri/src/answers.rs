@@ -1,6 +1,10 @@
 //! 画面と CLI からの依頼に答え、CLI から来た変更を画面に知らせる。
 
-use aoto_ipc::{ExternalChange, Numbered, ReadAnswer, Refusal, Request, RequestClass, Windowed};
+use aoto_app::Order;
+use aoto_ipc::{
+    ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, SendTurn,
+    Windowed,
+};
 use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
@@ -15,12 +19,32 @@ pub fn handle(
     request: &Request,
     from: jobs::From,
 ) -> Result<Numbered, aoto_app::Error> {
+    in_turn(state, request, from, None)
+}
+
+/// [`handle`]。画面が送った順 `turn` が分かっていれば、もう止めた音を出す依頼を断る ([`crate::silence`])。
+fn in_turn(
+    state: &AppState,
+    request: &Request,
+    from: jobs::From,
+    turn: Option<&SendTurn>,
+) -> Result<Numbered, aoto_app::Error> {
+    if let Some(turn) = turn {
+        state.silence.heard(turn);
+    }
     let from_window = from == jobs::From::Window;
+    // 開く・取り戻すファイルは、錠を取る前に読む: 答えないドライブで、止まるのはこの依頼だけ。
+    let ahead = state.app().ahead(request);
+    let fetched = ahead.map(aoto_app::Ahead::read);
     let mut view = {
         let mut app = state.app();
+        if turn.is_some_and(|turn| state.silence.covers(turn)) {
+            return Err(aoto_app::Error::Silenced);
+        }
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
-        let view = app.run(after.as_ref().unwrap_or(request)).map(|view| {
+        let order = Order::with(after.as_ref().unwrap_or(request), fetched);
+        let view = app.run(order).map(|view| {
             if let Ok(view) = &view {
                 state.job_started(view, request, from);
             }
@@ -29,7 +53,11 @@ pub fn handle(
         drop(app);
         applied.map(deck::Applied::told);
         // 画面は、絵だけを受け取る ([`Given::Read`])。音が多いと、絵のたびに、すべてのファイルを見ることになる。
-        let picture = from_window && matches!(request, Request::SampleOutline { .. });
+        let picture = from_window
+            && matches!(
+                request,
+                Request::SampleOutline { .. } | Request::TableOutline { .. }
+            );
         let view = if picture { view.without_look() } else { view };
         view.wait()?
     };
@@ -51,10 +79,14 @@ pub fn ends_the_app<T, E>(request: &Request, result: &Result<T, E>) -> bool {
     matches!(request, Request::Quit { .. }) && result.is_ok()
 }
 
-/// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
+/// 画面への答え。`turn` は、画面が送った順。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
 /// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
-pub fn answer(state: &AppState, request: &Request) -> Result<Numbered, Refusal> {
-    handle(state, request, jobs::From::Window).map_err(|error| aoto_app::refusal(&error))
+pub fn answer(
+    state: &AppState,
+    request: &Request,
+    turn: Option<&SendTurn>,
+) -> Result<Numbered, Refusal> {
+    in_turn(state, request, jobs::From::Window, turn).map_err(|error| aoto_app::refusal(&error))
 }
 
 /// 画面への答え。波形の絵には、表示の全体を付けない。
@@ -65,12 +97,37 @@ pub enum Given {
     Read(Box<ReadAnswer>),
 }
 
+/// 画面からの依頼 `run` を、待ってよいスレッドで進める。
+///
+/// `async` でない Tauri のコマンドは、アプリのメインスレッドで動く。答えは、使っている音をディスクで見てから返す (`Withheld::wait`)
+/// ので、答えないドライブでは、`App` の錠が空いていても、窓もメニューも止まる。`async` にするだけでも足りない: コアの数しかない
+/// スレッドで待つので、それだけの依頼が止まれば、次の依頼は始まらない。ここの待ってよいスレッドは、512 まで増える。
+///
+/// CLI の依頼も、メインスレッドの外 (接続ごとのスレッド) で、同じ [`handle`] を通る。
+pub async fn apart<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    let done = tauri::async_runtime::spawn_blocking(run).await;
+    done.unwrap_or_else(|error| {
+        // 途中で落ちた。どこまで進んだかは、分からない。
+        Err(Refusal::from(&Failure::OutcomeUnknown {
+            message: error.to_string(),
+        }))
+    })
+}
+
 /// 画面からの依頼を実行する。画面がクリップを読んだら、画面はそれを開いている: 次に読むまで、それが変わったら、答えにも知らせにも
 /// 新しい中身を付ける。
-pub fn give(state: &AppState, request: &Request) -> Result<Given, Refusal> {
-    let view = answer(state, request)?;
+pub fn give(
+    state: &AppState,
+    request: &Request,
+    turn: Option<&SendTurn>,
+) -> Result<Given, Refusal> {
+    let view = answer(state, request, turn)?;
     Ok(match request {
-        Request::SampleOutline { .. } => Given::Read(Box::new(ReadAnswer::from(view.into_view()))),
+        Request::SampleOutline { .. } | Request::TableOutline { .. } => {
+            Given::Read(Box::new(ReadAnswer::from(view.into_view())))
+        }
         Request::ClipDetail { .. } | Request::LineDetail { .. } => {
             Given::View(Box::new(state.opened().read(view)))
         }

@@ -2,7 +2,7 @@
 import { screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { AssetReport, QuarantinedAssets, View } from "../types";
-import { answering, lastRequest, renderApp, requests, seen, sent, serve } from "./appHarness";
+import { answering, endJob, lastRequest, renderApp, requests, seen, sent, serve } from "./appHarness";
 import { settled } from "./chainHarness";
 import { project, view } from "./fixtures";
 import { drumTrack, padOn } from "./padFixture";
@@ -75,6 +75,26 @@ test("unused files are looked for, counted and put away", async () => {
   await settled();
   expect(lastRequest()).toEqual({ op: "asset_purge", ...seen(0) });
   expect(dialog().getByText("1 ファイル、1.0 KiB を隔離した")).toBeDefined();
+});
+
+const REFUSED = { kind: "rejected", message: "nothing was purged: 1 of the audio files is missing" } as const;
+const JOB = "00000000000000b1.4";
+const alert = () => dialog().getByRole("alert");
+
+test("putting away that its job refuses says the same, at the same place, as one refused at once", async () => {
+  const user = await look(UNUSED);
+  answering(REFUSED);
+  await user.click(press("隔離する"));
+  await settled();
+  const [said, place] = [alert().textContent, alert().parentElement?.className];
+  expect(said).toContain(REFUSED.message);
+  answering({ started: JOB, job: { id: JOB, kind: "purge", state: "running", done_bytes: 0 } });
+  await user.click(press("隔離する"));
+  await settled();
+  expect(dialog().queryByRole("alert")).toBeNull();
+  endJob(JOB, { op: "asset_purge", ...seen(0) }, REFUSED);
+  await settled();
+  expect([alert().textContent, alert().parentElement?.className]).toEqual([said, place]);
 });
 
 test("what would be deleted for good is asked about first, and Escape only takes the question away", async () => {

@@ -4,6 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { asRefusal, type SentOutcome } from "./logic/refusal";
 import type { ClipRequest, LineRequest, ReadRequest } from "./logic/request";
+import { createTurns } from "./logic/silencing";
 import type {
   AudioStatus,
   ExternalChange,
@@ -170,6 +171,9 @@ export const onCloseRequested = (handler: () => void): Promise<() => void> =>
     handler();
   });
 
+/** 送る順の番号。どちらの入口も、同じ数え方で。 */
+const turn = createTurns(crypto.randomUUID());
+
 /**
  * アプリに依頼する唯一の入口。CLI (`aoto --live ...`) が送るものと同じ形で、アプリの中の同じ実行口に届く。
  * 依頼の組み立て (前提の文書と revision を添える) は src/logic/request.ts。
@@ -178,7 +182,7 @@ export const onCloseRequested = (handler: () => void): Promise<() => void> =>
  * 呼ぶ側は、断りの種類で反応を選ぶ (src/logic/refusal.ts)。
  */
 export const execute = (request: Request): Promise<SentOutcome> =>
-  invoke<SentView>("execute", { request }).then(
+  invoke<SentView>("execute", { request, turn: turn(request) }).then(
     (view): SentOutcome => ({ ok: true, view }),
     (error: unknown): SentOutcome => ({ ok: false, refusal: asRefusal(error) }),
   );
@@ -191,7 +195,7 @@ export const readLine = (request: LineRequest): Promise<SentOutcome> => execute(
 
 /** 波形の絵を読む依頼を、{@link execute} と同じ入口に送る。答えに、表示の全体は付かない。断られたら null。 */
 export const read = (request: ReadRequest): Promise<ReadAnswer | null> =>
-  invoke<ReadAnswer>("execute", { request }).catch(() => null);
+  invoke<ReadAnswer>("execute", { request, turn: turn(request) }).catch(() => null);
 
 const FILTERS = [{ name: "aoto プロジェクト", extensions: ["aoto"] }];
 

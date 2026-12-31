@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::assets::AssetSlot;
 use crate::change::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::command::CommandError;
 use crate::devices::{Device, DeviceSettings};
@@ -50,6 +51,7 @@ enum Thing {
     Bypass(DeviceId),
     Param(DeviceId, ParamName),
     Sample(DeviceId),
+    Table(DeviceId),
     Pad(PadId),
     PadParam(PadId, ParamName),
     Key(DeviceId),
@@ -107,6 +109,7 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
             device_id, param, ..
         } => Thing::Param(*device_id, *param),
         Change::Sample { device_id, .. } => Thing::Sample(*device_id),
+        Change::Table { device_id, .. } => Thing::Table(*device_id),
         Change::Key { device_id, .. } => Thing::Key(*device_id),
         Change::Pad { before, after, .. } => {
             let own = before.as_ref().or(after.as_ref());
@@ -259,6 +262,7 @@ fn owner(change: &Change) -> Option<Owner> {
         Change::DeviceBypass { track_id, .. }
         | Change::Param { track_id, .. }
         | Change::Sample { track_id, .. }
+        | Change::Table { track_id, .. }
         | Change::Key { track_id, .. }
         | Change::Racks { track_id, .. }
         | Change::MacroValue { track_id, .. }
@@ -1047,12 +1051,15 @@ impl<'a> Walk<'a> {
         }
         for rig in self.rigs() {
             for (old, new) in rig.lasting() {
-                let (key, sample) = (old.settings.key(), old.settings.sample());
+                let key = old.settings.key();
                 if key != new.settings.key() {
                     self.rekey(rig.host, old.id, key, None)?;
                 }
-                if sample != new.settings.sample() {
-                    self.resample(rig.host, old.id, sample, None)?;
+                for slot in AssetSlot::ALL {
+                    let before = old.settings.asset(slot);
+                    if before != new.settings.asset(slot) {
+                        self.refile(slot, (rig.host, old.id), before, None)?;
+                    }
                 }
             }
         }
@@ -1093,22 +1100,17 @@ impl<'a> Walk<'a> {
         })
     }
 
-    fn resample(
+    fn refile(
         &mut self,
-        track_id: Host<TrackId>,
-        device_id: DeviceId,
+        slot: AssetSlot,
+        device: (Host<TrackId>, DeviceId),
         before: Option<AssetId>,
         after: Option<AssetId>,
     ) -> Step {
         if before == after {
             return Ok(());
         }
-        self.make(Change::Sample {
-            track_id,
-            device_id,
-            before,
-            after,
-        })
+        self.make(slot.change(device, before, after))
     }
 
     fn pull_devices(&mut self) -> Step {
@@ -1356,12 +1358,15 @@ impl<'a> Walk<'a> {
                 })?;
             }
             self.make_all(params(track_id, device_id, &old.settings, &new.settings))?;
-            let (key, sample) = (new.settings.key(), new.settings.sample());
+            let key = new.settings.key();
             if key != old.settings.key() {
                 self.rekey(track_id, device_id, None, key)?;
             }
-            if sample != old.settings.sample() {
-                self.resample(track_id, device_id, None, sample)?;
+            for slot in AssetSlot::ALL {
+                let after = new.settings.asset(slot);
+                if after != old.settings.asset(slot) {
+                    self.refile(slot, (track_id, device_id), None, after)?;
+                }
             }
         }
         let [before, after] = rig.racks;

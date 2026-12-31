@@ -200,7 +200,6 @@ fn merging() -> BTreeMap<String, Twice> {
 /// 続けて 2 度は動かせなかったコマンド。まとまるかどうかを、ここでは確かめていない (画面では 1 回が 1 段)。
 /// どれも、値を変えるのではなく、あるものを消す・外す・よそへ移すか、空いているところに置く。同じものに 2 度めはない。
 const UNREACHED: &[&str] = &[
-    "asset_remove",
     "clip_clear_follow",
     "clip_move",
     "clip_set_audio",
@@ -218,6 +217,7 @@ const UNREACHED: &[&str] = &[
     "scene_clear_follow",
     "send_remove",
     "track_clear_sample",
+    "track_clear_table",
     "warp_marker_remove",
 ];
 

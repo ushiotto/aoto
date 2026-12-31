@@ -195,6 +195,7 @@ pub(crate) fn asset_import_words(
             vec![format!("--track={track}"), format!("--scene={scene}")]
         }
         Some(ImportTarget::Sampler { track }) => vec![format!("--sampler={track}")],
+        Some(ImportTarget::Table { track }) => vec![format!("--table={track}")],
         Some(ImportTarget::NewAudioTrack { scene }) => {
             vec!["--new-track".to_owned(), format!("--scene={scene}")]
         }

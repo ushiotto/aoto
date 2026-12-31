@@ -29,7 +29,6 @@
 //!
 //! 接続ごとに読み書きのスレッドを持つので、黙っている接続がほかの接続を待たせることはない。
 //! 依頼を読み解いてハンドラーを呼ぶのは 1 本のスレッドだけで、リクエストは届いた順に 1 つずつ渡る。
-
 mod answer;
 mod assets;
 mod audio;
@@ -61,6 +60,7 @@ mod recovery;
 mod reopening;
 mod request;
 mod samples;
+mod send_turn;
 mod server;
 mod several;
 mod slice;
@@ -131,9 +131,10 @@ pub use recovery::{
 pub use reopening::{NotReopened, WhyNotReopened};
 pub use request::{ImportTarget, Request, RequestClass, SlotRef};
 pub use samples::{
-    OutlinePart, SampleOutline, SampleState, SampleStatus, SamplesChange, MAX_OUTLINE_ONSETS,
-    MAX_OUTLINE_POINTS,
+    OutlinePart, SampleForm, SampleOutline, SampleState, SampleStatus, SamplesChange, TableOutline,
+    MAX_OUTLINE_ONSETS, MAX_OUTLINE_POINTS,
 };
+pub use send_turn::{SendTurn, Sounding};
 pub use server::{serve, serve_with, Reply, Server};
 pub use several::{SeveralOrder, Spread, MAX_FILES_AT_ONCE};
 pub use slice::{SliceBy, SliceCut, SliceOrder, SliceReport};

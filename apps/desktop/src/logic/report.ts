@@ -33,8 +33,10 @@ export function reportOf(delivery: Delivery, quiet = false): { event: SessionEve
     // 帯には、種類で言える文だけ。アプリの英語の文は、ポインターを重ねると出る。
     const { short, full } = briefly(outcome.refusal);
     const error = short ?? full;
+    // 止めたのは、本人。失敗ではないので、そう見せない。
+    const calm = outcome.refusal.app?.name === "silenced";
     return {
-      event: { kind: "failed", line, error, ...(full === error ? {} : { full }), dropped },
+      event: { kind: "failed", line, error, ...(full === error ? {} : { full }), ...(calm && { calm }), dropped },
       reload: reloadsAfter(outcome.refusal) && !(quiet && outcome.refusal.kind === "stale"),
     };
   }
@@ -61,6 +63,10 @@ function resultText({ last, waiting }: Status, error: string | undefined): strin
 
 /** 画面下部の右端に出す結果。 */
 export const statusText = (status: Status): string => resultText(status, status.last.error);
+
+/** 失敗を言っていないか。 */
+export const isCalm = ({ last, waiting }: Status): boolean =>
+  last.error === undefined || last.calm === true || waiting !== null;
 
 /** ポインターを重ねると出る結果。断られた理由の、英語の文も言う。 */
 export const statusTitle = (status: Status): string => resultText(status, status.last.full ?? status.last.error);

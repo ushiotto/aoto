@@ -16,11 +16,11 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    rack_behind_the_source, rack_with, AssetId, AssetRef, AssetSource, Automated, ChainError,
-    ChainPart, ChainPlace, Command, CommandError, Device, DeviceId, DeviceRef, DeviceSettings,
-    EnvelopeTargetRef, Host, HostRef, Identity, Instrument, Lfo, LfoRef, Pad, PadPlan, ParamHome,
-    ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan, RackRef, Track, TrackId,
-    TrackRef, TrackRole,
+    rack_behind_the_source, rack_with, AssetId, AssetRef, AssetSlot, AssetSource, Automated,
+    ChainError, ChainPart, ChainPlace, Command, CommandError, Device, DeviceId, DeviceRef,
+    DeviceSettings, EnvelopeTargetRef, Host, HostRef, Identity, Instrument, Lfo, LfoRef, Pad,
+    PadPlan, ParamHome, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan, RackRef,
+    Track, TrackId, TrackRef, TrackRole, WaveTable,
 };
 use aoto_file::assets::{Placed, Task};
 use aoto_file::library::{
@@ -276,7 +276,8 @@ fn entry(entry: Entry) -> PresetEntry {
         }),
         pads: (preset.as_ref())
             .map_or(0, |own| u32::try_from(own.pads().len()).unwrap_or(u32::MAX)),
-        sound: (preset.as_ref().and_then(Preset::sound)).map(|sound| sound.name.clone()),
+        sound: (preset.as_ref().and_then(|own| own.sound().or(own.table())))
+            .map(|sound| sound.name.clone()),
         sound_checked: match sound {
             None | Some(Sighting::Missing | Sighting::Unreadable) => None,
             Some(Sighting::Length { .. }) => Some(SoundDepth::Length),
@@ -532,7 +533,7 @@ pub(crate) fn snapshot(
         Some(at + 1)
     };
     let own = |device: &Device| {
-        let mut own = PresetDevice::of(device, sound(device.settings.sample()));
+        let mut own = PresetDevice::of(device, sound);
         // ほかの音源を選んでいるあいだの、隠れているパッドは入らない: 見えないし、鳴らない。
         if own.is_drums() {
             let pads = pads(project, host).iter().map(|pad| PresetPad {
@@ -1086,7 +1087,7 @@ fn tune(
     }
     if let Some(sound) = &wanted.sound {
         let asset = shelf.asset(&mut edits, sound);
-        if now.sample().map(AssetRef::from) != Some(asset) {
+        if now.asset(AssetSlot::Sample).map(AssetRef::from) != Some(asset) {
             edits.push(Command::TrackSetSample { track, asset });
             // サンプルを選ぶと、サンプラーになる。
             let _ = now.set(
@@ -1094,8 +1095,21 @@ fn tune(
                 ParamValue::Instrument(Instrument::Sampler),
             );
         }
-    } else if now.sample().is_some() {
+    } else if now.asset(AssetSlot::Sample).is_some() {
         edits.push(Command::TrackClearSample { track });
+    }
+    // 音声ファイルの表を選んでいないプリセットは、トラックが覚えているファイルに触らない (鳴らない)。
+    let there = now.asset(AssetSlot::Table).map(AssetRef::from);
+    if let Some(table) = &wanted.table {
+        let asset = shelf.asset(&mut edits, table);
+        if there != Some(asset) {
+            edits.push(Command::TrackSetTable { track, asset });
+            // 選ぶと、その表を読むウェーブテーブルになる。
+            let _ = now.set(ParamId::Instrument, Instrument::Wavetable.into());
+            let _ = now.set(ParamId::WtTable, WaveTable::Own.into());
+        }
+    } else if wanted.plays_own_table() && there.is_some() {
+        edits.push(Command::TrackClearTable { track });
     }
     edits.extend(set(host, own.id.into(), &now, &wanted.settings));
     if !same {
