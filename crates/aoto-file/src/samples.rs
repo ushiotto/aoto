@@ -54,7 +54,7 @@ impl AssetFolder {
         let bytes = source.content.bytes();
         progress.expect(bytes);
         let part = progress.part(bytes);
-        let loaded = match self.open() {
+        let loaded = match self.open(files) {
             Ok(Some(dir)) => load(files, &dir, source, &part),
             Ok(None) => Err(Unloaded::Missing),
             Err(_) => Err(Unloaded::Unreadable),

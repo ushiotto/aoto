@@ -213,7 +213,8 @@ fn hits_of_a_long_sound(dir: &Path, folder: &Path) {
     let ballast = vec![0_u8; HEAP.max_allocated().saturating_sub(HEAP.allocated())];
     let base = HEAP.allocated();
     for (round, with_hits) in [false, true, false, true].into_iter().enumerate() {
-        let assets = AssetFolder::of_project(&dir.join(format!("{round}.aoto"))).expect("folder");
+        let assets =
+            AssetFolder::of_project(&Disk, &dir.join(format!("{round}.aoto"))).expect("folder");
         let progress = Progress::default();
         let task = Task {
             files: Disk,
@@ -250,7 +251,7 @@ fn hits_of_a_long_sound(dir: &Path, folder: &Path) {
 
     // 写し終えて、頭を探しているところでやめる。かかった時間を書き出すだけ (どこでやめても残らないことは、
     // `aoto-app/tests/assets/jobs.rs` が見る)。
-    let assets = AssetFolder::of_project(&dir.join("cancelled.aoto")).expect("folder");
+    let assets = AssetFolder::of_project(&Disk, &dir.join("cancelled.aoto")).expect("folder");
     let progress = Progress::default();
     let task = Task {
         files: Disk,

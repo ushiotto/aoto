@@ -89,7 +89,7 @@ use crate::progress::{Metered, Part, Progress};
 use crate::removal::{self, Cleared};
 use crate::temporary::{Draft, Own, Sealed};
 use crate::validation::check_size;
-use crate::{AssetFolder, Disk, Displaced, FileError, Files, Identify, Identity};
+use crate::{AssetFolder, Disk, Displaced, FileError, Files, Identify, Identity, Which};
 
 /// 排他を、ふだん待つ時間の上限。書き手は、読んで・変えて・書くあいだしか排他を持たないので、
 /// これだけ待っても取れないのは、相手が止まっているとき。
@@ -222,8 +222,8 @@ impl Place {
     /// # Errors
     ///
     /// フォルダを開き直せないとき。
-    pub(crate) fn assets(&self) -> Result<AssetFolder, FileError> {
-        let dir = self.dir.enter(Path::new("."));
+    pub(crate) fn assets(&self, files: &(impl Files + ?Sized)) -> Result<AssetFolder, FileError> {
+        let dir = files.open_folder(Which::From(&self.dir, Path::new(".")));
         let dir = dir.map_err(FileError::io(&self.path))?;
         Ok(AssetFolder::beside(dir, &self.name))
     }
@@ -357,11 +357,16 @@ impl Place {
 ///
 /// `path` がファイル名で終わっていないとき、フォルダを開けないとき、リンクが輪になっているとき。
 pub fn resolve(path: &Path) -> Result<Place, FileError> {
+    resolve_on(&Disk, path)
+}
+
+/// [`resolve`] を、ファイルシステム (`files`) を決めて行う。
+pub(crate) fn resolve_on(files: &(impl Files + ?Sized), path: &Path) -> Result<Place, FileError> {
     let not_a_name = || FileError::NotAFileName {
         path: path.to_owned(),
     };
     let io = |error| FileError::io(path)(error);
-    let mut dir = Dir::open(folder(path)).map_err(io)?;
+    let mut dir = files.open_folder(Which::At(folder(path))).map_err(io)?;
     let mut name = path.file_name().ok_or_else(not_a_name)?.to_owned();
     let mut shown = path.to_owned();
     for _ in 0..LINKS {
@@ -374,7 +379,7 @@ pub fn resolve(path: &Path) -> Result<Place, FileError> {
             });
         };
         if let Some(parent) = to.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            dir = dir.enter(parent).map_err(io)?;
+            dir = files.open_folder(Which::From(&dir, parent)).map_err(io)?;
         }
         to.file_name().ok_or_else(not_a_name)?.clone_into(&mut name);
         shown = dir.shown(&name);

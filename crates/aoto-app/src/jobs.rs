@@ -207,11 +207,11 @@ pub(crate) enum AssetsOf {
 }
 
 impl AssetsOf {
-    pub(crate) fn find(self) -> Result<AssetFolder, Error> {
+    pub(crate) fn find(self, files: &(impl Files + ?Sized)) -> Result<AssetFolder, Error> {
         Ok(match self {
-            Self::Project(path) => AssetFolder::of_project(&path)?,
+            Self::Project(path) => AssetFolder::of_project(files, &path)?,
             Self::Unsaved(folder, document) => {
-                AssetFolder::staging(&folder, &document.to_string())?
+                AssetFolder::staging(files, &folder, &document.to_string())?
             }
             Self::Nowhere => return Err(FileError::from(AssetError::NoFolder).into()),
         })
