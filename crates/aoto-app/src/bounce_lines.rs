@@ -79,7 +79,7 @@ impl Rests {
         let next = self.spans.partition_point(|(start, _)| *start < at);
         let (start, end) = self.spans.get(next.checked_sub(1)?)?;
         let before = at.saturating_sub(self.ahead()).max(*start);
-        (at <= *end).then(|| before as f64 / per_beat)
+        (at <= *end).then_some(before as f64 / per_beat)
     }
 
     /// 曲の線 `points` の、すき間のあとの配置の頭での飛びを、手前の無音の中へ早めたもの。点の数の上限を超えるなら、早めない (もととの違いが残る)。
