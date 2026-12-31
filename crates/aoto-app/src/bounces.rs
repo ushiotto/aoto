@@ -551,6 +551,7 @@ fn whole_song(source: &Track) -> Result<Beats, BounceError> {
 }
 
 /// `source` を鍵にしているトラック (とマスター) の名前。
+/// グループは、バウンスできないのでここへ来ない: オフで一緒に黙る中身が鍵かは、見なくてよい。
 fn keyed_by(project: &Project, source: TrackId) -> Vec<&str> {
     let tracks = project.tracks.iter();
     let chains = tracks.map(|track| (track.name.as_str(), &track.devices));
