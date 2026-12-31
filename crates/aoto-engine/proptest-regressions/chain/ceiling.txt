@@ -10,3 +10,4 @@ cc b436de82fab8e8da9e12634617f4303db6185ba763ed62a3a7433b8b21f154e4 # shrinks to
 cc 6f24372986e2a1c499f971afb08dc525c26ecf121bb7948acdf6d42b9284ec51 # shrinks to plans = [([Remove(0)], 67), ([RemoveLast, Insert(1, Limiter, 0.0)], 437), ([Bypass(1)], 572), ([Remove(1), Insert(0, Limiter, -26.026447), BypassLast], 74)], seed = 0.4834162159299206
 cc 6bf646e94eb65cd5a74317fa6248fc2c28b38e73e4c216e58879f0c21da78ff8 # shrinks to plans = [([Move(3, 1)], 300), ([Insert(0, Gain, 0.0), BypassLast, Insert(4, Limiter, -9.889042), BypassLast], 1), ([Move(0, 4), BypassLast], 144), ([Move(4, 0), BypassLast], 131)], seed = 0.5569874905328661
 cc 01f5fb8b1f8905a35f391d87157a7697d155647ce81f43fbeabec5640e7f4975 # shrinks to plans = [([Move(0, 7), Insert(3, Limiter, -13.933347)], 1), ([Move(3, 0), RemoveLast], 313)]
+cc b8bd68d5444e5410f2c8d4bb1d59168dcc58fb5e69b8539d95131e10dfa9d577 # a limiter moved to the front while the bypassed gain behind it is still fading

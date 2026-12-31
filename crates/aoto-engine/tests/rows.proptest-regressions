@@ -1,0 +1,4 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+cc 13e4235f1045830df01832481f081f6d9ac9b2fa5b3e2d0305124f549f589b28 # a scene is removed while the rows follow with Previous
