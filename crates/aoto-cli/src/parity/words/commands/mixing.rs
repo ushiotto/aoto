@@ -28,5 +28,9 @@ pub(crate) fn track_samples(command: TrackSamples<'_>) -> Line {
             ("track-set-sample", vec![s(track), s(asset)])
         }
         TrackSamples::TrackClearSample { track } => ("track-clear-sample", vec![s(track)]),
+        TrackSamples::TrackSetTable { track, asset } => {
+            ("track-set-table", vec![s(track), s(asset)])
+        }
+        TrackSamples::TrackClearTable { track } => ("track-clear-table", vec![s(track)]),
     }
 }

@@ -86,5 +86,38 @@ pub(crate) fn assets() -> Vec<(Request, bool)> {
         // 使っている音声ファイルは、外すまで消せない。
         no(Command::AssetRemove { asset: 1.into() }),
         ok(Command::TrackClearSample { track }),
+        // ウェーブテーブルの表にする音。長さの合わないものは選べない。
+        no(Command::TrackSetTable {
+            track,
+            asset: 1.into(),
+        }),
+        ok(Command::AssetAdd {
+            source: Box::new(aoto_core::AssetSource {
+                name: "cycle.wav".to_owned(),
+                frames: 16,
+                channels: 1,
+                ..nowhere()
+            }),
+        }),
+        ok(Command::AssetAdd {
+            source: Box::new(aoto_core::AssetSource {
+                name: "other cycle.wav".to_owned(),
+                frames: 20,
+                channels: 1,
+                ..nowhere()
+            }),
+        }),
+        ok(Command::TrackSetTable {
+            track,
+            asset: 2.into(),
+        }),
+        ok(Command::TrackSetTable {
+            track,
+            asset: 3.into(),
+        }),
+        no(Command::AssetRemove { asset: 3.into() }),
+        ok(Command::TrackClearTable { track }),
+        ok(Command::AssetRemove { asset: 3.into() }),
+        ok(Command::AssetRemove { asset: 2.into() }),
     ]
 }

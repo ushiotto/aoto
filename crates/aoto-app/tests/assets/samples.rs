@@ -786,7 +786,7 @@ proptest! {
                 .tracks
                 .iter()
                 .flat_map(aoto_core::Track::sounds)
-                .filter_map(|id| project.assets.iter().find(|asset| asset.id == id))
+                .filter_map(|need| project.assets.iter().find(|asset| asset.id == need.asset()))
                 .map(|asset| asset.source.content)
                 .collect();
             for (seed, name) in (1..).zip(NAMES) {

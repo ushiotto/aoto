@@ -1,5 +1,6 @@
 // 画面の下に出る行の例のうち、文書の操作 (読む・新規・開く・保存・前の起動の作業)。src/logic/cli.test.ts が、
 // Command の例と合わせて crates/aoto-cli/fixtures/gui-cli-lines.json に書き出す。
+import { ASSET_EXAMPLES } from "./assetExamples";
 import { IMPORTS } from "./cliImports";
 import { PRESETS } from "./cliPresets";
 import { READS } from "./cliReads";
@@ -8,7 +9,7 @@ import { ENVELOPE_EXAMPLES } from "./envelopeExamples";
 import { CLIP_EXAMPLES } from "./clipExamples";
 import { WARP_EXAMPLES } from "./warpExamples";
 import type { ScreenTarget } from "../logic/mapTargets";
-import type { AssetSource, Command, Request } from "../types";
+import type { Command, Request } from "../types";
 
 /** 断られた保存で、ディスクにあった版の指紋。 */
 const FOUND = { bytes: 1234, sha256: "0123456789abcdef".repeat(4) };
@@ -185,24 +186,6 @@ export const TRANSPORT_EXAMPLES: Command[] = [
   { type: "transport_seek", position: 12.25 },
 ];
 
-const KICK: AssetSource = {
-  name: "my kick.wav",
-  content: { bytes: 144, sha256: "0123456789abcdef".repeat(4) },
-  channels: 1,
-  sample_rate: 48000,
-  frames: 50,
-};
-
-/** 音声ファイルのコマンド (CLI だけ)。 */
-export const ASSET_COMMANDS: Command[] = [
-  { type: "track_set_sample", track: 1, asset: 2 },
-  { type: "track_set_sample", track: { id: 7 }, asset: { id: 40 } },
-  { type: "track_clear_sample", track: { id: 7 } },
-  { type: "asset_add", source: KICK },
-  { type: "asset_replace", asset: { id: 40 }, source: { ...KICK, name: "-my kick.wav" } },
-  { type: "asset_remove", asset: 1 },
-];
-
 /** MIDI の割り当て。入力の ID は、負の数のことがある。 */
 export const MAPPING_EXAMPLES: Command[] = [
   {
@@ -229,4 +212,5 @@ export const GROUPED_EXAMPLES: Command[] = [
   ...TRANSPORT_EXAMPLES,
   ...ENVELOPE_EXAMPLES,
   ...WARP_EXAMPLES,
+  ...ASSET_EXAMPLES,
 ];

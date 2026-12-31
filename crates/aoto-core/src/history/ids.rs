@@ -260,6 +260,7 @@ impl Ids {
             | Change::DeviceBypass { .. }
             | Change::Param { .. }
             | Change::Sample { .. }
+            | Change::Table { .. }
             | Change::PadParam { .. }
             | Change::Key { .. }
             | Change::MacroValue { .. }

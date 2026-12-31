@@ -33,6 +33,7 @@ fn kit(pads: Vec<PresetPad>) -> Preset {
         bypassed: false,
         settings,
         sound: None,
+        table: None,
         key_left_out: false,
         pads,
     }))

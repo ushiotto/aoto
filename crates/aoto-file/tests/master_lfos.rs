@@ -86,7 +86,8 @@ fn an_lfo_on_the_master_needs_version_44() {
     // 版 47 で足した項目は、外す。
     let bare = without_history(&file)
         .to_string()
-        .replace(",\"off\":false", "");
+        .replace(",\"off\":false", "")
+        .replace(",\"table\":null", "");
     let mut bare: Value = serde_json::from_str(&bare).expect("json");
     assert!(bare.pointer("/payload/project/tracks/0/lfos").is_some());
     bare["version"] = json!(43);

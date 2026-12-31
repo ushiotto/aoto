@@ -37,7 +37,9 @@ test("a wave too fine for the plot is a band, not a flat line", () => {
 });
 
 test("every table has a picture that changes with the position, up to the very end", () => {
-  for (const table of CHOICES.wt_table) {
+  // 音声ファイルから作る表の絵は、ここにはない (描かない)。
+  expect(wavePath({ wt_table: "own", wt_position: 0.5, wt_warp: 0 })).toBe("");
+  for (const table of CHOICES.wt_table.filter((name) => name !== "own")) {
     const [start, middle, end] = [0, 0.51, 1].map((position) => JSON.stringify(drawn(table, position)));
     expect(new Set([start, middle, end]).size).toBe(3);
     expect(end).not.toContain("null");

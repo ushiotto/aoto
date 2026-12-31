@@ -111,7 +111,7 @@ pub enum Mode {
 }
 
 /// 何も言わなければ [`Mode::Ratio`] で比べるもの: 音源、エフェクト、道、曲を 1 つずつは含んで、全部で 1 分ほど。
-pub const COMPARED: [&str; 11] = [
+pub const COMPARED: [&str; 12] = [
     BUSY,
     DEVICES,
     RACKED,
@@ -122,6 +122,7 @@ pub const COMPARED: [&str; 11] = [
     SONG,
     CROSSING,
     Synth::Fm.name(),
+    Synth::Wavetable.name(),
     Synth::Analog.name(),
 ];
 
@@ -722,7 +723,7 @@ fn measure_block(
             Generation::FIRST,
             session.project(),
             session.runtime(),
-            sounds::samples(),
+            sounds::samples_for(session.project()),
             SAMPLE_RATE,
         )
     };
@@ -748,7 +749,7 @@ fn measure_block(
     for _ in 0..songs {
         // 曲を鳴らせるのは書き出しだけで、巻き戻せない: 回ごとに作る (測らない)。
         let export = Export {
-            samples: sounds::samples(),
+            samples: sounds::samples_for(session.project()),
             play: Play::Song,
             ..Export::PLAIN
         };
