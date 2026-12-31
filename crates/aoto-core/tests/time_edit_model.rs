@@ -5,8 +5,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    AssetSource, Command, EnvelopePoint, HostRef, Identity, LineHome, LineHomeRef, ParamValue,
-    Placement, PointShape, Session, Track,
+    AssetSource, Bend, Command, EnvelopePoint, HostRef, Identity, LineHome, LineHomeRef,
+    ParamValue, Placement, PointShape, Session, Track,
 };
 use proptest::prelude::*;
 
@@ -109,31 +109,39 @@ fn stage() -> Session {
 }
 
 type Laid = (usize, u32, u32, u32);
-type Point = (u32, i8, bool);
+/// 始まりと、値と、曲がり。`None` なら、段。
+type Point = (u32, i8, Option<f64>);
 
 /// トラックと、始まりと、長さと、`offset`。
 fn laid() -> impl Strategy<Value = Vec<Laid>> {
     prop::collection::vec((1usize..4, 0..LAST, 1u32..40, 0u32..30), 1..12)
 }
 
+fn bend() -> impl Strategy<Value = Option<f64>> {
+    prop_oneof![
+        3 => Just(None),
+        2 => Just(Some(0.0)),
+        4 => (-1.0..=1.0f64).prop_map(Some),
+        1 => prop::sample::select(vec![Some(-1.0), Some(1.0)]),
+    ]
+}
+
 /// 平らなところも、継ぎ目にちょうど乗る点も出る。
 fn points() -> impl Strategy<Value = Vec<Point>> {
-    prop::collection::btree_map(0..LAST, (-4i8..1, any::<bool>()), 1..12).prop_map(|own| {
+    prop::collection::btree_map(0..LAST, (-4i8..1, bend()), 1..12).prop_map(|own| {
         own.into_iter()
-            .map(|(at, (db, hold))| (at, db, hold))
+            .map(|(at, (db, bend))| (at, db, bend))
             .collect()
     })
 }
 
 fn line(host: HostRef, points: &[Point]) -> Command {
-    let point = |(at, db, hold): &Point| EnvelopePoint {
+    let point = |(at, db, bend): &Point| EnvelopePoint {
         beat: beats(*at),
         value: ParamValue::Number(f32::from(*db) * 3.0),
-        shape: if *hold {
-            PointShape::Hold
-        } else {
-            PointShape::LINEAR
-        },
+        shape: bend.map_or(PointShape::Hold, |own| {
+            PointShape::Line(Bend::new(own).unwrap())
+        }),
     };
     Command::EnvelopeSet {
         track: host,
@@ -207,11 +215,15 @@ fn levels(session: &Session, quarter: u32) -> [f64; 2] {
             return number(&points[0]);
         };
         match points.get(next) {
-            Some(after) if matches!(before.shape, PointShape::Line(_)) => {
+            Some(after) => {
+                let PointShape::Line(bend) = before.shape else {
+                    return number(before);
+                };
                 let part = (at - before.beat) / (after.beat - before.beat);
-                number(before) + (number(after) - number(before)) * part
+                let (from, to) = (number(before), number(after));
+                from + (to - from) * aoto_cases::bent(bend.get(), to > from, part)
             }
-            _ => number(before),
+            None => number(before),
         }
     })
 }
@@ -317,7 +329,7 @@ proptest! {
 #[test]
 fn a_cut_edge_has_no_fade() {
     let faded = || {
-        let mut session = song(&[(3, 0, 32, 0)], [&[(0, 0, true)]; 2], [(0, 4); 2]);
+        let mut session = song(&[(3, 0, 32, 0)], [&[(0, 0, None)]; 2], [(0, 4); 2]);
         let fade = Command::ArrangeFade {
             track: 3.into(),
             placement: 1.into(),

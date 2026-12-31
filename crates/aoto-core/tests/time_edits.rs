@@ -365,3 +365,53 @@ fn a_full_song_moves_with_the_time() {
     assert_eq!(session.aftermath().removed_time, [lost]);
     assert_eq!(points(&session, 1), written("0:-1"));
 }
+
+/// 曲がった線の、ほとんど動かないところ: 端の値は丸めると同じでも、曲がりは割合どおりに分かれ、抜けばビットまで戻る。
+#[test]
+fn a_curve_is_cut_where_it_hardly_moves() {
+    let curved = |beat: f64, value: f32, bend: f64| EnvelopePoint {
+        beat,
+        value: aoto_core::ParamValue::Number(value),
+        shape: aoto_core::PointShape::Line(aoto_core::Bend::new(bend).unwrap()),
+    };
+    // 下がる線を上へ曲げると、はじめはほとんど動かない。
+    let line = vec![curved(0.0, -20.0, 1.0), curved(1_000.0, -20.5, 0.0)];
+    let set = Command::EnvelopeSet {
+        track: 1.into(),
+        scene: SONG,
+        target: VOLUME.parse().unwrap(),
+        points: line.clone(),
+    };
+    let mut session = stage();
+    run(&mut session, &[set, insert(0.5, 100.0)]);
+    let bend = |own: &EnvelopePoint| match own.shape {
+        aoto_core::PointShape::Hold => None,
+        aoto_core::PointShape::Line(own) => Some(own.get()),
+    };
+    let own = points(&session, 1);
+    assert_eq!(
+        own.iter().map(|own| own.beat).collect::<Vec<_>>(),
+        [0.0, 0.5, 100.5, 1_100.0]
+    );
+    assert!(own[..3].iter().all(|own| own.value == line[0].value));
+    assert_eq!(bend(&own[1]), None);
+    let parts = bend(&own[0]).zip(bend(&own[2])).unwrap();
+    assert!(
+        (parts.0 - 0.000_5).abs() < 1e-15 && parts.0 + parts.1 == 1.0,
+        "{parts:?}"
+    );
+    run(&mut session, &[delete(0.5, 100.5)]);
+    assert_eq!(points(&session, 1), line);
+    // 抜いても、残りは、残りのぶんだけ曲がる。値が動かないからといって、1 本につながない。
+    run(&mut session, &[delete(0.25, 0.5)]);
+    let own = points(&session, 1);
+    assert_eq!(
+        own.iter().map(|own| own.beat).collect::<Vec<_>>(),
+        [0.0, 0.25, 999.75]
+    );
+    let parts = bend(&own[0]).zip(bend(&own[1])).unwrap();
+    assert!(
+        (parts.0 - 0.000_25).abs() < 1e-15 && (parts.1 - 0.999_5).abs() < 1e-15,
+        "{parts:?}"
+    );
+}
