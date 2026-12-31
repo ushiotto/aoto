@@ -1,6 +1,6 @@
 use aoto_core::{
     AssetSource, ClipId, Command, HostRef, Identity, LineHome, NewNote, PlacementRef, Session,
-    SignatureChange, SongPosition,
+    SongPosition,
 };
 use proptest::prelude::*;
 

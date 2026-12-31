@@ -10,6 +10,18 @@ pub(crate) fn timeline(command: Timeline<'_>) -> Line {
             numerator,
             denominator,
         } => ("time-signature-set", vec![s(numerator), s(denominator)]),
+        Timeline::SignatureChangeSet {
+            at,
+            numerator,
+            denominator,
+        } => (
+            "signature-change-set",
+            vec![s(at), s(numerator), s(denominator)],
+        ),
+        Timeline::SignatureChangeRemove { at } => ("signature-change-remove", vec![s(at)]),
+        Timeline::SignatureChangeMove { from, to } => {
+            ("signature-change-move", vec![s(from), s(to)])
+        }
         Timeline::LoopSet { start, end } => ("loop-set", vec![s(start), s(end)]),
         Timeline::LoopSetEnabled { enabled } => ("loop-set-enabled", vec![s(enabled)]),
         Timeline::PunchSet { start, end } => ("punch-set", vec![s(start), s(end)]),
