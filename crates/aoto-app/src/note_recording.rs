@@ -19,6 +19,7 @@ use aoto_ipc::{DocumentId, Expected, NoteRecorded, NoteRecording, Request, SlotR
 
 use crate::noting::{From, Into, Noting, Written};
 use crate::overdub::Overdub;
+use crate::overdub_seen::Seen;
 use crate::{App, Entry, Error, Withheld};
 
 /// 録っている 1 回。
@@ -26,7 +27,7 @@ pub(crate) struct Live {
     /// 何度めの録音か (仮の ID に入れる)。
     pub(crate) number: u32,
     pub(crate) document: DocumentId,
-    take: String,
+    pub(crate) take: String,
     track: TrackId,
     scene: SceneId,
     pub(crate) into: Option<ClipId>,
@@ -47,6 +48,8 @@ pub(crate) struct NoteRecordings {
     pub(crate) live: Option<Live>,
     /// 重ねて聞かせているもの。
     pub(crate) over: Overdub,
+    /// 重ねて録っているもののうち、画面に知らせたもの。
+    pub(crate) seen: Seen,
     count: u32,
     last: Option<NoteRecorded>,
 }
@@ -104,7 +107,7 @@ impl Live {
     }
 
     /// あといくつ入るかと、それより弾いたときの理由。
-    fn room(&self, project: &Project) -> (usize, TakeEnd) {
+    pub(crate) fn room(&self, project: &Project) -> (usize, TakeEnd) {
         let over = self.into.and_then(|clip| project.clip_wherever(clip));
         let there = over.map_or(0, |clip| clip.notes().len());
         let clip = MAX_NOTES_PER_CLIP.saturating_sub(there);

@@ -1,5 +1,5 @@
 // ピアノロールの座標計算。DOM に依存しないのでテストしやすい。
-import type { Note, NoteId } from "../types";
+import type { NewNote, Note, NoteId } from "../types";
 
 /** 1 マスの長さ (拍)。16 分音符。 */
 export const STEP_BEATS = 0.25;
@@ -185,7 +185,7 @@ export function velocityLefts(notes: readonly Note[], clipBeats: number): Map<No
 
 /** グリッド上のノートの置き場所。クリップの終わりからはみ出す分は描かない。 */
 export function noteBox(
-  note: Note,
+  note: Note | NewNote,
   clipBeats: number,
   lowest: number,
 ): { left: string; width: string; top: number; height: number; opacity: number } {

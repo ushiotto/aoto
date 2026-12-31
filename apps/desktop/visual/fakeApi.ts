@@ -221,6 +221,7 @@ export const {
   onJobChanged,
   onJobEnded,
   onRecordingChanged,
+  onOverdubChanged,
   onPerformanceChanged,
   wantPerformance,
   onSamplesChanged,

@@ -2,14 +2,18 @@ import { useNoteChoice } from "../hooks/useNoteChoice";
 import { useNoteDrag } from "../hooks/useNoteDrag";
 import { keyArea } from "../logic/keyFocus";
 import { addNote } from "../logic/rollDrag";
-import { ClipPlayhead } from "./ClipPlayhead";
 import { NoteGrid } from "./NoteGrid";
 import type { NoteTools } from "./QuantizeControls";
 import { NotRecordedOver, RecordOver, type RecordOverProps } from "./RecordOver";
+import { RollLive, type RollLiveProps } from "./RollLive";
 import { RollToolbar, type RollToolbarProps } from "./RollToolbar";
 import { VelocityLane } from "./VelocityLane";
 
-interface Props extends Omit<RollToolbarProps, "target" | "notes">, Pick<RecordOverProps, "noteGrid" | "takes"> {
+interface Props
+  extends
+    Omit<RollToolbarProps, "target" | "notes">,
+    Pick<RecordOverProps, "noteGrid" | "takes">,
+    Pick<RollLiveProps, "overdub"> {
   /** 新しい中身を待っている。 */
   busy: boolean;
   quantize: NoteTools["quantize"];
@@ -18,7 +22,7 @@ interface Props extends Omit<RollToolbarProps, "target" | "notes">, Pick<RecordO
 }
 
 /** 1 つのクリップのノートを編集する。 */
-export function ClipEditor({ busy, quantize, noteGrid, takes, ...bar }: Props) {
+export function ClipEditor({ busy, quantize, noteGrid, takes, overdub, ...bar }: Props) {
   const { view, track, clip, lowest, run } = bar;
   // トラックもクリップも ID で指す。並びが変わっても、開いているクリップだけを書き換える。
   const target = { track: track.id, clip: clip.id };
@@ -38,7 +42,7 @@ export function ClipEditor({ busy, quantize, noteGrid, takes, ...bar }: Props) {
           run(addNote(target, cell));
         }}
       >
-        <ClipPlayhead view={view} track={track} clip={clip} />
+        <RollLive view={view} track={track} clip={clip} lowest={lowest} overdub={overdub} />
       </NoteGrid>
       <VelocityLane clip={clip} noteDrag={noteDrag} choice={hand.choice} />
     </section>

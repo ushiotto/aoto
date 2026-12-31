@@ -3,6 +3,7 @@ import {
   onExternalChange,
   onJobChanged,
   onJobEnded,
+  onOverdubChanged,
   onPerformanceChanged,
   onPlayheadMoved,
   onProtectionChanged,
@@ -20,7 +21,11 @@ import type {
   RecordingChange,
 } from "../types";
 import { useJobWatch } from "./useJobWatch";
-import { usePerformedFeed, type PerformedFeed } from "./usePerformed";
+import { hearOverdubbed } from "../logic/overdubbed";
+import { hearPerformed } from "../logic/performed";
+import { useFeed } from "./useFeed";
+import type { OverdubFeed } from "./useOverdubbed";
+import type { PerformedFeed } from "./usePerformed";
 
 interface Handlers {
   /** いまの状態を読む。 */
@@ -41,6 +46,12 @@ interface Handlers {
   onSamples: (change: SamplesChange) => void;
 }
 
+/** 録っているあいだだけ届くものの置き場。 */
+export interface Feeds {
+  performed: PerformedFeed;
+  overdub: OverdubFeed;
+}
+
 /** 購読できなかったとき、もう 1 度試すまでの間隔 (ミリ秒)。 */
 export const RESUBSCRIBE_MS = 2000;
 
@@ -54,10 +65,11 @@ export const RESUBSCRIBE_MS = 2000;
  * 購読できなくても、いまの状態は読み、画面は使える。購読は、できるまで試し続け、できたら読み直す: 諦めると、進んでいる仕事が
  * 画面に出ず、やめられない。`job` (いま出している仕事) の知らせが途絶えたときも、読み直す。
  *
- * 録っている演奏の中身だけは、描き直しが画面全体に及ばないよう、返す置き場に入れる。購読したら、その全体も頼む。
+ * 録っている演奏と、重ねて録っているノートの中身だけは、描き直しが画面全体に及ばないよう、返す置き場に入れる。購読したら、その全体も頼む。
  */
-export function useViewSync(job: Job | null, handlers: Handlers): PerformedFeed {
-  const performed = usePerformedFeed();
+export function useViewSync(job: Job | null, handlers: Handlers): Feeds {
+  const performed = useFeed(hearPerformed);
+  const overdub = useFeed(hearOverdubbed);
   const load = useEffectEvent(handlers.load);
   useJobWatch(job, handlers.load);
   const onExternal = useEffectEvent(handlers.onExternal);
@@ -95,6 +107,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): PerformedFeed 
       () => onJobChanged(onJob),
       () => onRecordingChanged(onRecording),
       () => onPerformanceChanged(performed.hear),
+      () => onOverdubChanged(overdub.hear),
       () => onJobEnded(onJobEnd),
       () => onSamplesChanged(onSamples),
     ]);
@@ -103,6 +116,6 @@ export function useViewSync(job: Job | null, handlers: Handlers): PerformedFeed 
       clearTimeout(retry);
       for (const stop of stops) stop();
     };
-  }, [performed]);
-  return performed;
+  }, [performed, overdub]);
+  return { performed, overdub };
 }
