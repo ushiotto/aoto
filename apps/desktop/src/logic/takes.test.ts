@@ -92,8 +92,9 @@ test("a take that cannot be read can be discarded, one that is being written or 
   expect(discarding(list, "nobody.0")).toBeNull();
 });
 
+const laps = (stored: StoredTake) => takeRows(takeList(stored)).takes[0]?.laps;
+
 test("the laps of a take are rows of their own, telling the one that is used unless another is chosen", () => {
-  const laps = (stored: StoredTake) => takeRows(takeList(stored)).takes[0]?.laps;
   expect(laps(lappedTake())).toEqual([
     { number: 1, detail: "1 周め · 1.0 秒" },
     { number: 2, detail: "2 周め · 1.0 秒 · 選ばなければ、これが入ります" },
