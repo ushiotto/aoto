@@ -52,8 +52,6 @@ type Bounds = Option<Vec<(f64, f64)>>;
 pub struct After {
     exact: Option<String>,
     bounds: Bounds,
-    /// 見た線の、場所ごとの値。
-    seen: Option<Vec<f64>>,
 }
 
 /// 履歴の 1 段。
@@ -142,24 +140,65 @@ fn exact(project: &Project, part: Part) -> String {
     }
 }
 
-fn sampled(rig: &Rig, scene: usize, knob: usize) -> Option<Vec<f64>> {
-    let clip = rig.clip(scene);
+fn sampled(project: &Project, scene: usize, knob: usize) -> Option<Vec<f64>> {
+    let clip = project.tracks[0].clips[scene].as_ref().expect("clip");
     let grid = 0..usize::try_from(GRID).expect("small");
-    grid.map(|at| value_at(&clip, KNOBS[knob].1, place(at)))
+    grid.map(|at| value_at(clip, KNOBS[knob].1, place(at)))
         .collect()
+}
+
+/// 状態 `project` が、`before` に段 `step` を重ねたものか。`all` は、変わりうるもの: 段にないものは、変わっていない。
+fn is_after(step: &Step, before: &Project, project: &Project, all: &[Part]) -> bool {
+    let mut others = all.iter().filter(|part| !step.parts.contains_key(part));
+    let same = others.all(|part| exact(before, *part) == exact(project, *part));
+    let mut own = step
+        .parts
+        .iter()
+        .map(|(part, own)| match (&own.exact, *part) {
+            (Some(wanted), part) => exact(project, part) == *wanted,
+            (None, Part::Line(scene, knob)) => {
+                let found = sampled(project, scene, knob);
+                let mut both = found.iter().flatten().zip(own.bounds.iter().flatten());
+                found.is_some() == own.bounds.is_some()
+                    && both
+                        .all(|(value, (low, high))| low - 1e-6 <= *value && *value <= high + 1e-6)
+            }
+            (None, _) => true,
+        });
+    same && own.all(|own| own)
+}
+
+/// 段 `steps` を、順に、状態 `states` (はじめと、アプリの段 1 つごと) に当てる。どの段も、次の状態にするか、何も変えずに段にならなかった。
+/// `found` は、段ごとの、そのあとの状態の番号。
+fn fits(steps: &[Step], states: &[Project], all: &[Part], found: &mut Vec<usize>) -> bool {
+    let at = found.last().copied().unwrap_or(0);
+    let Some(step) = steps.get(found.len()) else {
+        return at + 1 == states.len();
+    };
+    for next in [at + 1, at] {
+        let own = states.get(next);
+        if own.is_some_and(|own| is_after(step, &states[at], own, all)) {
+            found.push(next);
+            if fits(steps, states, all, found) {
+                return true;
+            }
+            found.pop();
+        }
+    }
+    false
 }
 
 pub fn turned(value: f32) -> After {
     After {
         exact: Some(value.to_bits().to_string()),
-        ..After::default()
+        bounds: None,
     }
 }
 
 pub fn constant(value: f64) -> After {
     After {
+        exact: None,
         bounds: Some(vec![(value, value); 128]),
-        ..After::default()
     }
 }
 
@@ -174,7 +213,7 @@ impl Model {
                 part,
                 After {
                     exact,
-                    ..After::default()
+                    bounds: None,
                 },
             )
         });
@@ -381,8 +420,8 @@ impl Model {
             parts.insert(
                 part,
                 After {
+                    exact: None,
                     bounds,
-                    ..After::default()
                 },
             );
             turned.push((pass.knob, pass.since));
@@ -687,14 +726,12 @@ impl Model {
             }
             let steps = self.steps.iter_mut().rev();
             let mut own = steps.filter_map(|own| own.parts.get_mut(&part));
-            let own = own.next().expect("a step changed it");
-            own.exact = Some(found);
-            if let Part::Line(scene, knob) = part {
-                own.seen = sampled(rig, scene, knob);
-            }
+            own.next().expect("a step changed it").exact = Some(found);
         }
-        self.find_unmade(rig);
+        self.see_between(rig)?;
         self.settle();
+        let session = rig.app.document().session();
+        prop_assert_eq!(self.steps.len(), session.undo_depth() - self.depth);
         let writing = rig.app.playhead().playhead.writing;
         let hands = writing.map_or_default(|own| own.hands);
         let going = self.passes.iter().filter(|own| own.is_going(self.looked));
@@ -702,45 +739,29 @@ impl Model {
         Ok(())
     }
 
-    /// 1 つの依頼が、線を書いてから、もう 1 度同じ線を書くと、あいだの線は見えない。それが前と同じ線だったなら、アプリは段を作っていない。
-    /// アプリの段がほんとうに足りず、前の線が、書いたはずの幅に入っているときだけ、同じだったことにする。
-    fn find_unmade(&mut self, rig: &Rig) {
-        let made = rig.app.document().session().undo_depth() - self.depth;
-        for at in 0..self.steps.len() {
-            let mut settled = self.clone();
-            settled.settle();
-            if settled.steps.len() <= made {
-                return;
-            }
-            let step = &self.steps[at];
-            if step.replaced.is_none() || step.parts.values().any(|own| own.exact.is_some()) {
-                continue;
-            }
-            let before = |part: &Part| {
-                let mut steps = self.steps[..at].iter().rev();
-                let own = steps.find_map(|own| own.parts.get(part));
-                own.unwrap_or(&self.base[part]).clone()
-            };
-            let same = step.parts.iter().map(|(part, own)| {
-                let before = before(part);
-                let both = before
-                    .seen
-                    .iter()
-                    .flatten()
-                    .zip(own.bounds.iter().flatten());
-                let fits = before.seen.is_some()
-                    && both
-                        .into_iter()
-                        .all(|(value, (low, high))| low - 1e-6 <= *value && *value <= high + 1e-6);
-                fits.then_some((*part, before))
-            });
-            if let Some(same) = same.collect::<Option<Vec<_>>>() {
-                for (part, before) in same {
-                    let own = self.steps[at].parts.get_mut(&part).expect("its part");
-                    (own.exact, own.seen) = (before.exact, before.seen);
-                }
+    /// できたばかりの段の、あいだの状態も見る。1 つの依頼が、線を書いてから、ほかのこともすると、あいだの線は、あとからは見えない。それが
+    /// 前や次の線と同じなら、アプリは段を作らないので、見ないと、段の数が分からない (#466、#499)。履歴の写しを 1 段ずつ戻して見る。
+    fn see_between(&mut self, rig: &Rig) -> Result<(), TestCaseError> {
+        let fresh = self.steps.iter().rposition(|own| own.replaced.is_none());
+        let fresh = fresh.map_or(0, |last| last + 1);
+        let mut session = rig.app.document().session().clone();
+        let made = (session.undo_depth() - self.depth).checked_sub(fresh);
+        let mut states = vec![session.project().clone()];
+        for _ in 0..made.unwrap_or(0) {
+            session.dispatch(&Command::Undo).expect("undo");
+            states.push(session.project().clone());
+        }
+        states.reverse();
+        let all: Vec<Part> = self.base.keys().copied().collect();
+        let mut found = Vec::new();
+        let fits = made.is_some() && fits(&self.steps[fresh..], &states, &all, &mut found);
+        prop_assert!(fits, "段の数か中身が違う: {:#?}", &self.steps[fresh..]);
+        for (step, at) in self.steps[fresh..].iter_mut().zip(found) {
+            for (part, own) in &mut step.parts {
+                own.exact = Some(exact(&states[at], *part));
             }
         }
+        Ok(())
     }
 
     /// できたばかりの段から、変わらなかったものを外す。何も残らなければ、段はできていない。
@@ -773,7 +794,7 @@ impl Model {
         (scene, knob): (usize, usize),
         wanted: &Bounds,
     ) -> Result<(), TestCaseError> {
-        let found = sampled(rig, scene, knob);
+        let found = sampled(&rig.project(), scene, knob);
         prop_assert_eq!(
             found.is_some(),
             wanted.is_some(),
