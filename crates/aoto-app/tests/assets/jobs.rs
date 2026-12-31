@@ -184,24 +184,32 @@ const KINDS: [Kind; 12] = [
 ];
 
 /// 仕事 `kind` を始められる状態のアプリ。
-pub struct Scene {
+pub struct Scene<F = Watched> {
     pub workspace: Workspace,
     pub app: App,
-    works: Receiver<Work>,
-    pub files: Watched,
+    pub works: Receiver<Work>,
+    pub files: F,
     request: Request,
 }
 
 pub const FOLDER: &str = "songs/one.aoto.assets";
 
 impl Scene {
-    /// 音声ファイルを 2 つ使う、保存した曲 (`Recover` では、保存していない曲を残して落ちたあと)。
+    /// 量を数え、準備を止められるディスクの上の、[`Scene::on`]。
     pub fn new(kind: Kind, bytes: usize) -> Self {
+        let scene = Self::on(kind, bytes, Watched::default());
+        scene.files.spent();
+        scene
+    }
+}
+
+impl<F: Files + Clone + Send + Sync + 'static> Scene<F> {
+    /// 音声ファイルを 2 つ使う、保存した曲 (`Recover` では、保存していない曲を残して落ちたあと)。
+    pub fn on(kind: Kind, bytes: usize, files: F) -> Self {
         let workspace = Workspace::new("jobs");
         for (name, seed) in [("kick.wav", 1), ("hat.wav", 2), ("snare.wav", 3)] {
             std::fs::write(workspace.at(name), long_wav(seed, bytes)).expect("wav");
         }
-        let files = Watched::default();
         let mut app = workspace.app_on(files.clone());
         // ほかの曲。音声ファイルを 1 つ使う。
         run(&mut app, &save(Some(workspace.at("songs/other.aoto"))));
@@ -222,7 +230,6 @@ impl Scene {
         }
         let request = Self::request(kind, &workspace, &mut app);
         let (works, received) = channel();
-        files.spent();
         Self {
             app: app.with_worker(works),
             works: received,
@@ -308,6 +315,17 @@ impl Scene {
         (id, work)
     }
 
+    pub fn project(&self) -> Project {
+        self.app.document().session().project().clone()
+    }
+
+    /// いま頼もうとしている依頼。
+    pub fn asked(&self) -> Request {
+        self.request.clone()
+    }
+}
+
+impl Scene {
     /// 準備を別のスレッドで進め、`at` 番めの操作の直前で止める。そこまで行かずに終わったら `None`。
     fn park(&mut self, work: Work, at: usize) -> Result<Parked, Box<Finished>> {
         self.files.steps.store(0, Ordering::SeqCst);
@@ -330,10 +348,6 @@ impl Scene {
                 return Err(Box::new(running.join().expect("join")));
             }
         }
-    }
-
-    pub fn project(&self) -> Project {
-        self.app.document().session().project().clone()
     }
 
     /// 仕事が通ったあとの、この仕事らしい結果。

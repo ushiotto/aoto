@@ -3,7 +3,10 @@ import type { SampleStatus } from "../types";
 import { sampleNote, stateOf } from "./sampleState";
 
 const note = (state: SampleStatus, broken = 0) =>
-  sampleNote({ samples: [{ asset: 40, state, bytes: 3 * 1024 * 1024, broken_samples: broken }] }, 40);
+  sampleNote(
+    { samples: [{ asset: 40, state, bytes: 3 * 1024 * 1024, form: "sound" as const, broken_samples: broken }] },
+    40,
+  );
 
 test("a sound that plays needs no words, unless some of its samples were not numbers", () => {
   expect(note("ready")).toBeNull();
@@ -29,5 +32,7 @@ test("waiting states ask nothing of the user, the others say what can be done", 
 test("a sound the app says nothing about has no note", () => {
   expect(sampleNote({}, 40)).toBeNull();
   expect(sampleNote({ samples: [] }, 40)).toBeNull();
-  expect(stateOf({ samples: [{ asset: 41, state: "ready", bytes: 1, broken_samples: 0 }] }, 40)).toBeUndefined();
+  expect(
+    stateOf({ samples: [{ asset: 41, state: "ready", bytes: 1, form: "sound" as const, broken_samples: 0 }] }, 40),
+  ).toBeUndefined();
 });

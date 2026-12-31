@@ -11,10 +11,10 @@ use std::sync::mpsc::{channel, Receiver};
 use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
-    AssetSource, Automated, Automation, ChainError, ChainPart, Command, CommandError, Device,
-    DeviceKind, DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef, LfoError,
-    LfoRate, LfoShape, LineHome, MapTargetRef, MixParam, ParamId, ParamValue, PointShape, Project,
-    RackError, Range, Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
+    AssetSlot, AssetSource, Automated, Automation, ChainError, ChainPart, Command, CommandError,
+    Device, DeviceKind, DeviceRef, DeviceSettings, EnvelopePoint, EnvelopeTargetRef, HostRef,
+    LfoError, LfoRate, LfoShape, LineHome, MapTargetRef, MixParam, ParamId, ParamValue, PointShape,
+    Project, RackError, Range, Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
 };
 use aoto_file::library::LibraryError;
 use aoto_file::{AssetError, Dir, Disk, FileError, Files, Replace};
@@ -921,7 +921,7 @@ fn a_sound_becomes_one_asset_and_a_refusal_adds_no_file() {
     let now = project(&app);
     assert_eq!(now.assets.len(), 1);
     assert_eq!(
-        now.tracks[0].devices[0].settings.sample(),
+        now.tracks[0].devices[0].settings.asset(AssetSlot::Sample),
         Some(now.assets[0].id)
     );
 
@@ -962,7 +962,7 @@ fn a_sound_becomes_one_asset_and_a_refusal_adds_no_file() {
         .find(|own| own.id == voice)
         .expect("there");
     // `Track::sounds` は、サンプラーのときだけ数えるので、設定そのものを見る。
-    assert_eq!(own.devices[0].settings.sample(), None);
+    assert_eq!(own.devices[0].settings.asset(AssetSlot::Sample), None);
 
     // 音がなくなったプリセットは、黙って無音にならず、断られる。
     std::fs::remove_dir_all(work.dir.join("library/sounds")).expect("remove");

@@ -1,6 +1,8 @@
 //! 画面と CLI からの依頼に答え、CLI から来た変更を画面に知らせる。
 
-use aoto_ipc::{ExternalChange, Numbered, ReadAnswer, Refusal, Request, RequestClass, Windowed};
+use aoto_ipc::{
+    ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, Windowed,
+};
 use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
@@ -29,7 +31,11 @@ pub fn handle(
         drop(app);
         applied.map(deck::Applied::told);
         // 画面は、絵だけを受け取る ([`Given::Read`])。音が多いと、絵のたびに、すべてのファイルを見ることになる。
-        let picture = from_window && matches!(request, Request::SampleOutline { .. });
+        let picture = from_window
+            && matches!(
+                request,
+                Request::SampleOutline { .. } | Request::TableOutline { .. }
+            );
         let view = if picture { view.without_look() } else { view };
         view.wait()?
     };
@@ -65,12 +71,33 @@ pub enum Given {
     Read(Box<ReadAnswer>),
 }
 
+/// 画面からの依頼 `run` を、待ってよいスレッドで進める。
+///
+/// `async` でない Tauri のコマンドは、アプリのメインスレッドで動く。答えは、使っている音をディスクで見てから返す (`Withheld::wait`)
+/// ので、答えないドライブでは、`App` の錠が空いていても、窓もメニューも止まる。`async` にするだけでも足りない: コアの数しかない
+/// スレッドで待つので、それだけの依頼が止まれば、次の依頼は始まらない。ここの待ってよいスレッドは、512 まで増える。
+///
+/// CLI の依頼も、メインスレッドの外 (接続ごとのスレッド) で、同じ [`handle`] を通る。
+pub async fn apart<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    let done = tauri::async_runtime::spawn_blocking(run).await;
+    done.unwrap_or_else(|error| {
+        // 途中で落ちた。どこまで進んだかは、分からない。
+        Err(Refusal::from(&Failure::OutcomeUnknown {
+            message: error.to_string(),
+        }))
+    })
+}
+
 /// 画面からの依頼を実行する。画面がクリップを読んだら、画面はそれを開いている: 次に読むまで、それが変わったら、答えにも知らせにも
 /// 新しい中身を付ける。
 pub fn give(state: &AppState, request: &Request) -> Result<Given, Refusal> {
     let view = answer(state, request)?;
     Ok(match request {
-        Request::SampleOutline { .. } => Given::Read(Box::new(ReadAnswer::from(view.into_view()))),
+        Request::SampleOutline { .. } | Request::TableOutline { .. } => {
+            Given::Read(Box::new(ReadAnswer::from(view.into_view())))
+        }
         Request::ClipDetail { .. } | Request::LineDetail { .. } => {
             Given::View(Box::new(state.opened().read(view)))
         }

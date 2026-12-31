@@ -131,8 +131,8 @@ pub use recovery::{
 pub use reopening::{NotReopened, WhyNotReopened};
 pub use request::{ImportTarget, Request, RequestClass, SlotRef};
 pub use samples::{
-    OutlinePart, SampleOutline, SampleState, SampleStatus, SamplesChange, MAX_OUTLINE_ONSETS,
-    MAX_OUTLINE_POINTS,
+    OutlinePart, SampleForm, SampleOutline, SampleState, SampleStatus, SamplesChange, TableOutline,
+    MAX_OUTLINE_ONSETS, MAX_OUTLINE_POINTS,
 };
 pub use server::{serve, serve_with, Reply, Server};
 pub use several::{SeveralOrder, Spread, MAX_FILES_AT_ONCE};

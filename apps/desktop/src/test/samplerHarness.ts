@@ -17,6 +17,7 @@ export const loaded = (id: AssetId, state: SampleStatus = "ready"): SampleState 
   asset: id,
   state,
   bytes: 2048,
+  form: "sound" as const,
   broken_samples: 0,
 });
 

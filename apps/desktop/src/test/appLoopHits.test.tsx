@@ -26,7 +26,7 @@ const looping = (start: number, asset: number) =>
   });
 /** 45,000 と 46,000 フレームの打音は、全体の絵には入っていない。 */
 const crowded = (start: number) => looping(start, PAD.id);
-const parts = () => vi.mocked(api.read).mock.calls.flatMap(([request]) => (request.part ? [request.part] : []));
+const parts = () => vi.mocked(api.read).mock.calls.flatMap(([request]) => ("part" in request ? [request.part] : []));
 const loopAt = (start: number) => ({ start, end: 48_000, points: 1 });
 const dipped = () => face().queryByText(/クロスフェードをせず/u) !== null;
 const doubted = () => face().queryByText(/全部は見ていない/u) !== null;

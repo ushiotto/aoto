@@ -111,6 +111,7 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         AssetVerify {} => words(&["asset-verify"]),
         AssetUnused {} => words(&["asset-unused"]),
         SampleOutline { asset, part } => sample_outline_words(asset, part.as_ref()),
+        TableOutline { asset } => words(&["table-outline", &s(asset)]),
         ClipDetail { track, scene } => line("clip-detail", [s(track), s(scene)]),
         LineDetail { track, target } => line("line-detail", [s(track), s(target)]),
         AssetPurge { expected } with expected => words(&["asset-purge"]),

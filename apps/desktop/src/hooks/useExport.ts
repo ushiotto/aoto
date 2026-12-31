@@ -10,7 +10,7 @@ import {
   type ExportChoices,
   type Rate,
 } from "../logic/exportOrder";
-import type { Exported, Unexported } from "../logic/exportReport";
+import { leftOut, type Exported, type Unexported } from "../logic/exportReport";
 import { launched } from "../logic/launching";
 import type { Delivery } from "../logic/outbox";
 import { whyNot } from "../logic/refusal";
@@ -55,10 +55,12 @@ interface Wiring {
 }
 
 /** 終わりを、知らせにする。利用者がやめたもの (`cancelled`) は、知らせない。 */
-function endOf({ out, format }: ExportOrder, delivery: Delivery): ExportEnd | null {
+function endOf(asked: View["document"], { out, format }: ExportOrder, delivery: Delivery): ExportEnd | null {
   if (delivery.sent && delivery.outcome.ok) {
-    const report = delivery.outcome.view.exported;
-    return report === undefined ? null : { out, format, report };
+    const { exported: report, document, project } = delivery.outcome.view;
+    if (report === undefined) return null;
+    // 書き出しているあいだに文書が替わっていたら、同じ番号は、別の音を指す。
+    return { out, format, report, left: document === asked ? leftOut(report, project.assets) : [] };
   }
   if (delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "cancelled") return null;
   return { out, why: whyNot(delivery) };
@@ -144,7 +146,7 @@ export function useExport({ send, open, document, song, running }: Wiring): Expo
             setProblem(whyNot(delivery));
           },
           ended: (delivery) => {
-            setEnd(endOf(order, delivery));
+            setEnd(endOf(asked, order, delivery));
           },
         },
       ),

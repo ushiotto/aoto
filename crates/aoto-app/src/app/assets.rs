@@ -11,8 +11,8 @@ use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
 use aoto_file::sounds::Token;
 use aoto_file::{
-    assets, assets::Kept, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity,
-    LeftFile, Quarantined, References, Unused, UnusedFile,
+    assets::Kept, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile,
+    Quarantined, References, Unused, UnusedFile,
 };
 use aoto_ipc::{
     AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, ImportTarget, LeftAsset,
@@ -88,8 +88,12 @@ impl App {
 
     /// いまの文書の押さえ。片付けは、これを通す。
     pub(crate) fn kept(&self) -> Result<&Kept, Error> {
+        self.keeping().map(Keeping::kept)
+    }
+
+    fn keeping(&self) -> Result<&Keeping, Error> {
         let none = || Error::from(FileError::from(AssetError::NoFolder));
-        self.keeping.as_ref().map(Keeping::kept).ok_or_else(none)
+        self.keeping.as_ref().ok_or_else(none)
     }
 
     /// 音声ファイルの取り込みを始める。参照を足せないと分かっているときは、写さない。
@@ -103,7 +107,7 @@ impl App {
         let project = self.document.session().project();
         project.check_room_for_asset()?;
         let landing = Landing::of(project, into, path)?;
-        let folder = self.asset_folder()?;
+        let folder = self.asset_place()?;
         let plan = Plan::Import {
             folder,
             path: path.to_owned(),
@@ -121,7 +125,7 @@ impl App {
     ) -> Result<Begun, Error> {
         let landings = Landings::of(self.document.session().project(), order)?;
         let plan = Plan::Several {
-            folder: self.asset_folder()?,
+            folder: self.asset_place()?,
             files: order.files.clone(),
         };
         self.begin(request, Commit::Several(landings), plan)
@@ -137,7 +141,7 @@ impl App {
     ) -> Result<Begun, Error> {
         let asset = self.document.session().project().asset(asset)?;
         let (asset, wanted) = (asset.id, asset.source.content);
-        let folder = self.asset_folder()?;
+        let folder = self.asset_place()?;
         let plan = Plan::Locate {
             folder,
             path: path.to_owned(),
@@ -149,16 +153,12 @@ impl App {
 
     /// 足りない音声ファイルを、見つかったフォルダ `from` から写す仕事を始める。
     pub(crate) fn collect(&mut self, request: &Request, from: &Path) -> Result<Begun, Error> {
-        let from = AssetFolder::at(&*self.files, from)?;
-        if !from.exists(&*self.files)? {
-            let missing = std::io::ErrorKind::NotFound.into();
-            return Err(FileError::io_at(&from.path())(missing).into());
-        }
-        let to = self.asset_folder()?;
-        let commit = Commit::Collect { from: from.path() };
-        let contents = self.document.session().asset_contents();
-        let plan = Plan::Bring { from, to, contents };
-        self.begin(request, commit, plan)
+        let plan = Plan::Collect {
+            from: from.to_owned(),
+            to: self.asset_place()?,
+            contents: self.document.session().asset_contents(),
+        };
+        self.begin(request, Commit::Collect, plan)
     }
 
     /// いまの文書の音声ファイルのフォルダがどこか ([`App::asset_folder`] と同じところ)。ディスクは見ない。
@@ -166,49 +166,50 @@ impl App {
         assets_of(&self.document, &self.recovery)
     }
 
+    /// [`App::assets_of`]。ただし、復旧用のフォルダも使えないなら、ディスクを見なくても分かるので、ここで断る。
+    pub(crate) fn asset_place(&self) -> Result<AssetsOf, Error> {
+        match self.assets_of() {
+            AssetsOf::Nowhere => Err(FileError::from(AssetError::NoFolder).into()),
+            place => Ok(place),
+        }
+    }
+
     /// 使っている音声ファイルの中身を、すべて確かめる仕事を始める。
     pub(crate) fn verify(&mut self, request: &Request) -> Result<Begun, Error> {
         let contents = aoto_file::used_now(self.document.session());
-        match self.asset_folder() {
-            Ok(folder) if !contents.is_empty() => {
-                let plan = Plan::Verify { folder, contents };
-                self.begin(request, Commit::Verify, plan)
-            }
+        if contents.is_empty() {
             // 読むものがない。
-            Ok(_) => Ok(Begun::Done(Box::new(self.verified(&BTreeMap::new())))),
-            Err(error) => {
-                let state = without_folder(&error);
-                let checked = contents.into_iter().map(|content| (content, state));
-                Ok(Begun::Done(Box::new(self.verified(&checked.collect()))))
-            }
+            return Ok(Begun::Done(Box::new(self.verified(&BTreeMap::new()))));
         }
+        let folder = self.assets_of();
+        self.begin(request, Commit::Verify, Plan::Verify { folder, contents })
     }
 
     /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの (保存してあるファイルが指すものも)。
     pub(crate) fn references(&self) -> Result<References, Error> {
         let references = references(&self.document, &self.recovery)?;
         Ok(match self.document.path() {
-            Some(path) => aoto_file::references_of(path, references)?,
+            Some(path) => aoto_file::references_of(&*self.files, path, references)?,
             None => references,
         })
     }
 
     /// 使われていない音声ファイルを確かめる仕事を始める。`purge` なら、確定で隔離する。
+    ///
+    /// ここで読むのは、復旧用のフォルダの記録だけ。プロジェクトの隣は、答えないドライブかもしれないので、見るのは準備の中。
     pub(crate) fn unused(&mut self, request: &Request, purge: bool) -> Result<Begun, Error> {
-        let folder = self.asset_folder()?;
-        let references = self.references()?;
-        let commit = if purge {
+        let references = references(&self.document, &self.recovery)?;
+        let (commit, purging) = if purge {
             self.hold_assets();
-            let kept = self.kept()?;
-            assets::may_purge(&*self.files, &folder, &mut kept.held(), &references)?;
-            Commit::Purge
+            (Commit::Purge, Some(self.keeping()?.shared()))
         } else {
-            Commit::Unused
+            (Commit::Unused, None)
         };
         let plan = Plan::Survey {
-            folder,
-            keep: references.keep,
-            purging: purge,
+            folder: self.assets_of(),
+            project: self.document.path().map(Path::to_owned),
+            references,
+            purging,
         };
         self.begin(request, commit, plan)
     }
@@ -219,7 +220,7 @@ impl App {
         request: &Request,
         batch: Option<&str>,
     ) -> Result<Begun, Error> {
-        let folder = self.asset_folder()?;
+        let folder = self.asset_place()?;
         let plan = Plan::Restore {
             folder,
             batch: batch.map(str::to_owned),
@@ -247,9 +248,9 @@ pub(crate) fn asset_state(
 }
 
 /// フォルダを開けないときの、どの音声ファイルの状態でもあるもの。
-fn without_folder(error: &Error) -> AssetCheck {
+pub(crate) fn without_folder(error: &FileError) -> AssetCheck {
     match error {
-        Error::File(FileError::Asset(AssetError::NoFolder)) => AssetCheck::Missing,
+        FileError::Asset(AssetError::NoFolder) => AssetCheck::Missing,
         _ => AssetCheck::Unreadable,
     }
 }

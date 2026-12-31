@@ -90,7 +90,7 @@ impl App {
         let bouncing = Bouncing::of(session, order, rate.unwrap_or(bounces::DEFAULT_RATE))?;
         let performance = bouncing.perform(session.project(), |own| self.sounds_of(own))?;
         let plan = Plan::Bounce {
-            folder: self.asset_folder()?,
+            folder: self.asset_place()?,
             performance: Box::new(performance),
         };
         self.begin(request, Commit::Bounce(Box::new(bouncing)), plan)

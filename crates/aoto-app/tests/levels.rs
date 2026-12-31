@@ -162,7 +162,7 @@ fn run_on(
     progress: &Arc<Progress>,
 ) -> Result<Rendered, RenderError> {
     let from = (session.project(), None);
-    let own = (progress, Before::at(order.out));
+    let own = (progress, Before::at(&aoto_file::Disk, order.out));
     order.write(disk, from, session.runtime(), &Samples::NONE, own)
 }
 

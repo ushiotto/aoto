@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use aoto_core::{
-    tidy_name, AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Pad, PadId,
-    Project, SceneId, Session, TrackId, TrackRole,
+    tidy_name, AssetId, AssetSlot, AssetSource, Command, CommandError, DeviceId, Instrument, Pad,
+    PadId, Project, SceneId, Session, TrackId, TrackRole,
 };
 use aoto_ipc::{ImportTarget, Imported, SliceBy};
 
@@ -23,6 +23,8 @@ pub(crate) enum Landing {
     Slot(TrackId, SceneId),
     /// このトラックのサンプラーの音。頼まれたときに鳴っていたものを、まだ鳴らしていれば。
     Sampler(TrackId, Option<Playing>),
+    /// このトラックの、ウェーブテーブルの表。頼まれたときの音源と表のままなら。
+    Table(TrackId, Option<Playing>),
     /// 新しいオーディオトラックの、このシーン。トラックの名前 ([`track_name`]) も。
     NewAudioTrack(SceneId, Option<String>),
     /// このドラムのパッドの音。頼まれたときの音と音源のままなら。
@@ -39,6 +41,7 @@ pub(crate) struct Playing {
     device: DeviceId,
     instrument: Instrument,
     sample: Option<AssetId>,
+    table: Option<AssetId>,
 }
 
 impl Playing {
@@ -56,7 +59,8 @@ impl Playing {
         Some(Self {
             device: source.id,
             instrument: track.instrument(),
-            sample: source.settings.sample(),
+            sample: source.settings.asset(AssetSlot::Sample),
+            table: source.settings.asset(AssetSlot::Table),
         })
     }
 }
@@ -77,6 +81,10 @@ impl Landing {
             Some(&ImportTarget::Sampler { track }) => {
                 let track = project.sampler_track(track)?;
                 Self::Sampler(track, Playing::of(project, track))
+            }
+            Some(&ImportTarget::Table { track }) => {
+                let track = project.sampler_track(track)?;
+                Self::Table(track, Playing::of(project, track))
             }
             Some(&ImportTarget::NewAudioTrack { scene }) => {
                 Self::NewAudioTrack(project.scene_for_new_audio_track(scene)?, track_name(path))
@@ -105,7 +113,11 @@ impl Landing {
     /// 入れるのに要る、新しい ID の数。切り分ける数は、[`commands`](Self::commands) が確かめる。
     pub(crate) const fn new_ids(&self) -> usize {
         match self {
-            Self::Assets | Self::Sampler(..) | Self::Pad(..) | Self::Sliced(..) => 1,
+            Self::Assets
+            | Self::Sampler(..)
+            | Self::Table(..)
+            | Self::Pad(..)
+            | Self::Sliced(..) => 1,
             Self::Slot(..) | Self::NewPad(..) => 2,
             Self::NewAudioTrack(..) => 3,
         }
@@ -119,11 +131,13 @@ impl Landing {
                 let empty = project.empty_audio_slot((*track).into(), (*scene).into());
                 empty.is_err().then_some(Stopped::SlotLost)
             }
-            Self::Sampler(track, playing) => match project.sampler_track((*track).into()) {
-                Ok(track) if Playing::of(project, track) == *playing => None,
-                Ok(_) => Some(Stopped::SamplerChanged),
-                Err(_) => Some(Stopped::TrackLost),
-            },
+            Self::Sampler(track, playing) | Self::Table(track, playing) => {
+                match project.sampler_track((*track).into()) {
+                    Ok(track) if Playing::of(project, track) == *playing => None,
+                    Ok(_) => Some(Stopped::SamplerChanged),
+                    Err(_) => Some(Stopped::TrackLost),
+                }
+            }
             Self::NewAudioTrack(scene, _) => {
                 no_track_there(project.scene_for_new_audio_track((*scene).into()))
             }
@@ -161,9 +175,10 @@ impl Landing {
         let (track, scene) = match self {
             Self::Assets => (None, None),
             Self::Slot(track, scene) => (Some(*track), Some(*scene)),
-            Self::Sampler(track, _) | Self::Pad(track, ..) | Self::NewPad(track, ..) => {
-                (Some(*track), None)
-            }
+            Self::Sampler(track, _)
+            | Self::Table(track, _)
+            | Self::Pad(track, ..)
+            | Self::NewPad(track, ..) => (Some(*track), None),
             Self::NewAudioTrack(scene, _) | Self::Sliced(scene, ..) => {
                 (Some(made?.id), Some(*scene))
             }
@@ -182,6 +197,7 @@ impl Landing {
             Self::Assets
             | Self::Slot(..)
             | Self::Sampler(..)
+            | Self::Table(..)
             | Self::NewAudioTrack(..)
             | Self::Sliced(..) => None,
         };
@@ -227,6 +243,14 @@ impl Landing {
                 track: track.into(),
                 asset,
             }],
+            Self::Table(track, _) => {
+                // ファイルを置く前に、長さを確かめる。
+                source.cycles().map_err(CommandError::from)?;
+                vec![Command::TrackSetTable {
+                    track: track.into(),
+                    asset,
+                }]
+            }
             Self::Pad(track, pad, _) => vec![Command::PadSetSample {
                 track: track.into(),
                 pad: pad.into(),

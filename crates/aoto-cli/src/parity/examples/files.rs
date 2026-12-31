@@ -62,6 +62,9 @@ pub(crate) fn files() -> Vec<(Request, bool)> {
         (import_into(HAT, sampler(1)), true),
         ok(Command::Undo),
         (import_into(HAT, sampler(99)), false),
+        (import_into(HAT, wave_table(1)), true),
+        ok(Command::Undo),
+        (import_into(HAT, wave_table(99)), false),
         // まとめて。Undo 1 回で、どれも元に戻る。
         (together(&[HAT, HAT], None), true),
         ok(Command::Undo),

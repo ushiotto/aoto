@@ -19,4 +19,4 @@ export { LIMITS } from "./bindings/LIMITS";
 export { MIN_PLACEMENT } from "./bindings/MIN_PLACEMENT";
 export { SONG_LIMIT } from "./bindings/SONG_LIMIT";
 export { WARP_TEMPOS } from "./bindings/WARP_TEMPOS";
-export { WAVE_LEVELS, WAVE_NARROWEST, WAVE_SHAPES } from "./bindings/WAVE_SHAPES";
+export { WAVE_CYCLE, WAVE_LEVELS, WAVE_MOST, WAVE_NARROWEST, WAVE_SHAPES } from "./bindings/WAVE_SHAPES";

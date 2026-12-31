@@ -48,6 +48,7 @@ fn device(settings: DeviceSettings, sound: Option<AssetSource>) -> Preset {
         bypassed: false,
         settings,
         sound,
+        table: None,
         key_left_out: false,
         pads: Vec::new(),
     }))
@@ -192,6 +193,7 @@ impl Shelf {
             bypassed: false,
             settings,
             sound: None,
+            table: None,
             key_left_out: false,
             pads: pads.collect(),
         };

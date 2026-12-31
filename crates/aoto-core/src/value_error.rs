@@ -5,7 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::assets::{MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS, MAX_ASSET_NAME_BYTES};
+use crate::assets::{
+    MAX_ASSETS, MAX_ASSET_BYTES, MAX_ASSET_CHANNELS, MAX_ASSET_NAME_BYTES, MAX_TABLE_CYCLES,
+    SHORTEST_TABLE_FRAMES, TABLE_CYCLE_FRAMES,
+};
 use crate::follow::{MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT};
 use crate::history::MAX_GESTURE_BYTES;
 use crate::ids::PlacementRef;
@@ -70,6 +73,17 @@ impl NoteOf {
     }
 }
 
+/// ウェーブテーブルになる、いちばん近い長さと、することを言う文。
+fn nearest(below: Option<u64>, above: Option<u64>) -> String {
+    let lengths: Vec<String> = [below, above]
+        .into_iter()
+        .flatten()
+        .map(|own| own.to_string())
+        .collect();
+    let lengths = lengths.join(" or ");
+    format!("Cut or pad it to {lengths} frames in another program")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "name", content = "of", rename_all = "snake_case")]
@@ -127,6 +141,16 @@ pub enum ValueError {
         #[cfg_attr(feature = "ts", ts(type = "number"))]
         frames: u64,
         channels: u16,
+    },
+    /// ウェーブテーブルにならない長さ。`below` と `above` は、なる長さのうち、いちばん近いもの。
+    #[error("a wavetable needs a file of 1 to {MAX_TABLE_CYCLES} cycles of {TABLE_CYCLE_FRAMES} frames each, or one single cycle of {SHORTEST_TABLE_FRAMES} frames or more, but this one has {found} frames. {}", nearest(*.below, *.above))]
+    TableFrames {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        found: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+        below: Option<u64>,
+        #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+        above: Option<u64>,
     },
     #[error("a project holds at most {MAX_ASSETS} assets")]
     TooManyAssets,

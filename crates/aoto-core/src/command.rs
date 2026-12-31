@@ -359,6 +359,11 @@ commands! {
         TrackSetSample { track: TrackRef, asset: AssetRef },
         /// トラックのサンプラーのサンプルを外す (サンプラーのまま、鳴らなくなる)
         TrackClearSample { track: TrackRef },
+        /// トラックの音源をウェーブテーブルにして、asset の音を表にする (表の選択は own になる)。2,048 フレームずつを 1 周期の波形にし、256 周期まで。
+        /// 2,048 フレームより短いファイルは、全体で 1 周期 (16 フレームから)。ほかの長さは断る。ステレオは左右の平均。直流は周期ごとに除く (直流だけの周期は無音)
+        TrackSetTable { track: TrackRef, asset: AssetRef },
+        /// トラックのウェーブテーブルの表にした音を外す (表の選択が own のままなら、鳴らなくなる)
+        TrackClearTable { track: TrackRef },
     }
     edit Pads {
         /// ドラムのパッドを足して、トラックの音源をドラムにする。note を弾くと asset の音を鳴らす (アセットの足し方は asset-import。省くと、音のないパッド)。

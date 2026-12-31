@@ -69,8 +69,8 @@ impl<F: Files> Bundle<F> {
     /// `path` に何かあるとき ([`ExportError::Exists`])。aoto が片付けるフォルダの中のとき。書けないとき。空きが足りないとき。
     /// ほかの aoto が同じところへ書き出しているとき。
     pub fn begin(files: F, path: &Path, names: &[String], most: u64) -> Result<Self, ExportError> {
-        check_destination(path, None)?;
-        let place = resolve(path)?.with_note(NOTE);
+        check_destination(&files, path, None)?;
+        let place = resolve(&files, path)?.with_note(NOTE);
         let io = || FileError::io_at(path);
         let vacant = |place: &Place| match place.dir().look(place.name()) {
             Ok(Look::Missing) => Ok(()),

@@ -25,6 +25,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::assets::AssetSlot;
 use crate::choices::{
     AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
     SatShape, WaveTable,
@@ -152,7 +153,7 @@ macro_rules! keeps {
 /// デバイスの表から、種類 ([`DeviceKind`]) と設定値 ([`DeviceSettings`])、その対応をすべて作る。
 ///
 /// 1 行は: 説明、型での名前、JSON と CLI での名前、画面での名前、チェーンの部分、長い履歴を持つか、設定値。
-/// 設定値は、項目をまとめた型 1 つ `(EqSettings)` か、その場に書く `{ [値] [asset 音] [track 鍵] [まとめた型] }`。
+/// 設定値は、項目をまとめた型 1 つ `(EqSettings)` か、その場に書く `{ [値] [asset 音: 場所] [track 鍵] [まとめた型] }`。
 /// 項目の名前は、JSON でも画面でも、パラメータの名前と同じ。
 macro_rules! devices {
     ($(
@@ -161,7 +162,7 @@ macro_rules! devices {
         $(($whole:ident))?
         $({
             [$($(#[$field_doc:meta])* $param:ident $field:ident: $type:ident,)*]
-            [$($(#[$asset_doc:meta])* asset $asset:ident)?]
+            [$($(#[$asset_doc:meta])* asset $asset:ident: $slot:ident,)*]
             [$($(#[$track_doc:meta])* track $track:ident)?]
             [$($(#[$group_doc:meta])* $group:ident: $group_type:ident,)*]
         })?,
@@ -235,7 +236,7 @@ macro_rules! devices {
                 #[serde(rename = $name)]
                 $kind $(($whole))? $({
                     $($(#[$field_doc])* $field: $type,)*
-                    $($(#[$asset_doc])* $asset: Option<AssetId>,)?
+                    $($(#[$asset_doc])* $asset: Option<AssetId>,)*
                     $($(#[$track_doc])* $track: Option<TrackId>,)?
                     $($(#[$group_doc])* #[serde(flatten)] $group: $group_type,)*
                 })?,
@@ -256,7 +257,7 @@ macro_rules! devices {
                 let mut settings = match kind {
                     $(DeviceKind::$kind => Self::$kind $(($whole::BLANK))? $({
                         $($field: <$type as Held>::BLANK,)*
-                        $($asset: None,)?
+                        $($asset: None,)*
                         $($track: None,)?
                         $($group: $group_type::BLANK,)*
                     })?,)*
@@ -267,11 +268,19 @@ macro_rules! devices {
                 settings
             }
 
-            /// 音源が覚えている、サンプラーのアセット。
+            /// `slot` に覚えているアセット。選んでいない音源のものも。
             #[must_use]
-            pub const fn sample(&self) -> Option<AssetId> {
-                match self {
-                    $($($(Self::$kind { $asset, .. } => *$asset,)?)?)*
+            pub const fn asset(&self, slot: AssetSlot) -> Option<AssetId> {
+                match (self, slot) {
+                    $($($((Self::$kind { $asset, .. }, AssetSlot::$slot) => *$asset,)*)?)*
+                    _ => None,
+                }
+            }
+
+            /// [`Self::asset`] の置き場所。その場所のないデバイスなら `None`。
+            pub(crate) const fn asset_mut(&mut self, slot: AssetSlot) -> Option<&mut Option<AssetId>> {
+                match (self, slot) {
+                    $($($((Self::$kind { $asset, .. }, AssetSlot::$slot) => Some($asset),)*)?)*
                     _ => None,
                 }
             }
@@ -327,7 +336,9 @@ devices! {
         [Instrument instrument: Instrument,]
         [
             /// サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
-            asset sample
+            asset sample: Sample,
+            /// ウェーブテーブルの表 `own` にするアセット (なければ鳴らない)。ほかの表や音源を選んでいるあいだも、覚えている。
+            asset table: Table,
         ]
         []
         [
@@ -689,6 +700,13 @@ settings! {
 }
 
 impl DeviceSettings {
+    /// 覚えているアセットすべてと、その場所。
+    pub fn assets(&self) -> impl Iterator<Item = (AssetSlot, AssetId)> + '_ {
+        AssetSlot::ALL
+            .into_iter()
+            .filter_map(|slot| Some((slot, self.asset(slot)?)))
+    }
+
     /// `param` を `value` にする。値は、書かれたとおりに入る (0 の符号も)。
     ///
     /// # Errors
@@ -724,7 +742,7 @@ impl PartialEq for DeviceSettings {
     fn eq(&self, other: &Self) -> bool {
         let kind = self.kind();
         kind == other.kind()
-            && self.sample() == other.sample()
+            && (AssetSlot::ALL.iter()).all(|slot| self.asset(*slot) == other.asset(*slot))
             && self.key() == other.key()
             && kind
                 .params()

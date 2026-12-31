@@ -255,6 +255,15 @@ fn aside(name: &OsStr, attempt: u32) -> OsString {
     aside
 }
 
+/// `<name>.assets`: `name` (プロジェクトファイルか、まだ保存していない文書の名前。パスでもよい) の、アセットのフォルダの名前。
+/// ディスクは見ない: シンボリックリンクもたどらない。
+#[must_use]
+pub fn folder_name(name: &OsStr) -> OsString {
+    let mut folder = name.to_owned();
+    folder.push(".assets");
+    folder
+}
+
 impl AssetFolder {
     /// プロジェクトファイル `project` のアセットのフォルダ: `<ファイル名>.assets`。
     /// `project` がシンボリックリンクなら、リンクの先の隣 (保存が置き換える場所と同じ)。
@@ -263,7 +272,7 @@ impl AssetFolder {
     ///
     /// プロジェクトファイルのフォルダを開けないとき。
     pub fn of_project(files: &(impl Files + ?Sized), project: &Path) -> Result<Self, FileError> {
-        crate::save::resolve_on(files, project)?.assets(files)
+        crate::save::resolve(files, project)?.assets(files)
     }
 
     /// まだ保存していない文書 `document` のアセットのフォルダ: `parent` (復旧用のフォルダ) の `<document>.assets`。
@@ -283,8 +292,7 @@ impl AssetFolder {
 
     /// `parent` の中の `<name>.assets`。
     pub(crate) fn beside(parent: Dir, name: &OsStr) -> Self {
-        let mut folder = name.to_owned();
-        folder.push(".assets");
+        let folder = folder_name(name);
         Self {
             parent,
             name: folder,
