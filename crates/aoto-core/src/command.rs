@@ -1336,7 +1336,22 @@ impl Command {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+/// 使い切ったもの ([`CommandError::Exhausted`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum Supply {
+    #[error("ids")]
+    Ids,
+    #[error("revisions")]
+    Revisions,
+    #[error("history positions")]
+    HistoryPositions,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum CommandError {
     #[error("track {0} does not exist")]
     NoSuchTrack(TrackRef),
@@ -1485,7 +1500,7 @@ pub enum CommandError {
         actual: Revision,
     },
     #[error("this project has run out of {0}")]
-    Exhausted(&'static str),
+    Exhausted(Supply),
     /// バッチの中のコマンドが通らなかった。`position` は 1 始まりで、何番めのコマンドか。何も変えていない。
     #[error("command {position} of the batch: {source} (nothing was changed)")]
     InBatch {

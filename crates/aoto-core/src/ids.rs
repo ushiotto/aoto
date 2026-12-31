@@ -67,7 +67,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::CommandError;
+use crate::command::{CommandError, Supply};
 
 /// ID と revision の上限。JavaScript の数 (`Number.MAX_SAFE_INTEGER`) で正確に表せる範囲に収める。
 pub const MAX_COUNTER: u64 = (1 << 53) - 1;
@@ -872,7 +872,7 @@ impl IdAllocator {
 
     pub(crate) fn allocate<I: Raw>(&mut self) -> Result<I, CommandError> {
         if !(1..=MAX_COUNTER).contains(&self.0) {
-            return Err(CommandError::Exhausted("ids"));
+            return Err(CommandError::Exhausted(Supply::Ids));
         }
         let id = I::from_raw(self.0);
         self.0 += 1;
@@ -925,7 +925,7 @@ impl Revision {
 
     pub(crate) fn next(self) -> Result<Self, CommandError> {
         if self.0 >= MAX_COUNTER {
-            return Err(CommandError::Exhausted("revisions"));
+            return Err(CommandError::Exhausted(Supply::Revisions));
         }
         Ok(Self(self.0 + 1))
     }

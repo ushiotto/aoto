@@ -25,6 +25,11 @@ pub struct Playhead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub count_in_left: Option<f64>,
+    /// 再生を始めてから鳴らした秒。頭出しでも折り返しでも続き、始めるたびに (音声の流れを開き直しても) 0 から。止まっていれば、止めたところのまま。
+    /// 秒の速さの LFO は、これで回る。音声スレッドが書いていなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub played_seconds: Option<f64>,
     /// この位置を読んだ時刻 (アプリの起動からのミリ秒)。音声スレッドが書いた位置を読んだときだけ付く。
     /// 付いていなければ、位置は「命じた位置」(`runtime.transport.position`) で、時刻から先を求めない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,13 +82,15 @@ pub struct PlayheadChange {
 }
 
 /// 音声スレッドが書いた位置を、制御側が読んだもの。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Heard {
     /// 次に書くブロックの先頭の位置 (tick 未満は切り捨て)。
     pub position: Beats,
     pub rolling: bool,
     /// カウントインを数えているなら、その残り。
     pub count_in_left: Option<Beats>,
+    /// 再生を始めてから鳴らした秒 ([`Playhead::played_seconds`])。流れが動いていなければ `None`。
+    pub played_seconds: Option<f64>,
     /// 読んだ時刻 (アプリの起動からのミリ秒)。
     pub at_ms: u64,
     /// 同じ時刻を、UNIX 時刻のミリ秒で。頼む側の言う時刻 ([`crate::HandMove::at`]) と比べるのに使う。
@@ -107,6 +114,7 @@ impl Playhead {
         },
         rolling: false,
         count_in_left: None,
+        played_seconds: None,
         at_ms: None,
         pending: false,
         slots: Vec::new(),
@@ -175,6 +183,7 @@ impl Playhead {
                 .as_ref()
                 .and_then(|heard| heard.count_in_left)
                 .map(Beats::to_f64),
+            played_seconds: heard.as_ref().and_then(|heard| heard.played_seconds),
             at_ms: heard.as_ref().map(|heard| heard.at_ms),
             pending: heard.is_some_and(|heard| heard.pending),
         }

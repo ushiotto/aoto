@@ -195,8 +195,21 @@ impl PartialEq for Pad {
     }
 }
 
+/// パッドが名指しするチェーンが、なぜないか ([`PadError::OtherRack`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum NoRackChain {
+    #[error("there is none: put a rack there first (rack-group, rack-move)")]
+    NoRack,
+    #[error("it has no such chain (show lists them; rack-chain-add adds one)")]
+    NoSuchChain,
+}
+
 /// パッドの表が、決まりに合わない理由。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum PadError {
     #[error("a drum kit holds at most {MAX_PADS_PER_TRACK} pads: remove one (pad-remove) before adding another")]
     TooMany,
@@ -222,7 +235,7 @@ pub enum PadError {
     #[error(
         "a pad can name a chain only of the rack directly behind the instrument, and {problem}"
     )]
-    OtherRack { problem: &'static str },
+    OtherRack { problem: NoRackChain },
     #[error("only a track with an instrument has pads")]
     NoInstrument,
 }
@@ -416,14 +429,14 @@ impl Project {
         let named = |chain| {
             let rack = rack_behind_the_source(&own.devices, &own.racks);
             let rack = rack.ok_or(PadError::OtherRack {
-                problem: "there is none: put a rack there first (rack-group, rack-move)",
+                problem: NoRackChain::NoRack,
             })?;
             let found = match chain {
                 Ref::Position(number) => number.checked_sub(1).and_then(|at| rack.chains.get(at)),
                 Ref::Id { id } => rack.chains.iter().find(|own| own.id == id),
             };
             found.map(|own| own.id).ok_or(PadError::OtherRack {
-                problem: "it has no such chain (show lists them; rack-chain-add adds one)",
+                problem: NoRackChain::NoSuchChain,
             })
         };
         let chain = chain.map(named).transpose()?;

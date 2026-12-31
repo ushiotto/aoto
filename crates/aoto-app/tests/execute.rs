@@ -1616,7 +1616,12 @@ proptest! {
                         .map(|found| FileIdentity { bytes: found.bytes(), sha256: found.sha256() }),
                     _ => None,
                 };
-                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string(), found });
+                // コマンドが通らなかった理由は、データでも届く。
+                let why = match &error {
+                    Error::Command(why) if kind == FailureKind::Rejected => Some(Box::new(why.clone())),
+                    _ => None,
+                };
+                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string(), found, why });
                 // 音声の依頼を断った理由は、CLI への応答に種類つきで入る。
                 if let Error::Audio(refusal) = error {
                     prop_assert_eq!(

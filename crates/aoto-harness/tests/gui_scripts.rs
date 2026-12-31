@@ -1433,7 +1433,7 @@ fn scripts() -> Vec<Script> {
             .steps(vec![click_clip(2, 2)])
             .heard(TAKEN),
         script("lfo_full", Session::demo()).setup(swinging_full()),
-        // 秒の速さは、いまの位置が分からないので、帯だけ。
+        // 秒の速さで、音声の流れがまだ鳴らしていない: どこまで回ったか分からないので、帯だけ。
         script("lfo_return", Session::demo()).setup(
             [return_add("Room"), insert(7, 1, DeviceKind::Reverb)]
                 .into_iter()
@@ -1619,6 +1619,7 @@ fn to_text(script: &Script) -> String {
                 position: engine.beat_position().expect("a position").beats(),
                 rolling: engine.is_rolling(),
                 count_in_left: None,
+                played_seconds: Some(engine.played_seconds()),
                 at_ms: 0,
                 unix_ms: 0,
                 grain_ms: 0,

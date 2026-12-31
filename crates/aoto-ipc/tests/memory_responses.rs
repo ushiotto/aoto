@@ -68,7 +68,7 @@ fn large_responses_held_by_every_connection_at_once_stay_within_the_stated_memor
         let mut message = format!("{call}:");
         message.reserve_exact(RESPONSE);
         message.extend(std::iter::repeat_n('x', RESPONSE - message.len()));
-        Response::Error(Failure::Rejected { message })
+        Response::Error(Failure::Rejected { message, why: None })
     })
     .expect("serve");
 

@@ -684,13 +684,17 @@ pub struct ParamDescriptor {
 }
 
 /// 値が通らなかった理由。
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum ParamError {
     /// 範囲の外。`allowed` は、取れる値の説明 ([`ParamDescriptor::allowed`])。
     #[error("{param} must be {allowed}, found {found}")]
     OutOfRange {
         param: ParamId,
         allowed: String,
+        #[serde(with = "crate::found::single")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
         found: f32,
     },
     /// 数ではない (NaN)。
@@ -701,6 +705,8 @@ pub enum ParamError {
     NotAnInteger {
         param: ParamId,
         allowed: String,
+        #[serde(with = "crate::found::single")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
         found: f32,
     },
     /// そのパラメータの選択肢ではない (数のパラメータに選択肢、選択肢のパラメータに数や別の種類の選択肢)。
@@ -708,6 +714,8 @@ pub enum ParamError {
     NotAChoice {
         param: ParamId,
         allowed: String,
+        #[serde(with = "crate::found::value")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundValue"))]
         found: ParamValue,
     },
     /// そのデバイスにはないパラメータ。

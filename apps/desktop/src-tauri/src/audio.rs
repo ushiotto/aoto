@@ -75,7 +75,7 @@ pub const MAX_BLOCK_FRAMES: usize = 4096;
 const NONE: u64 = u64::MAX;
 
 /// 音声スレッドが、コールバックの終わりに書く進み具合。どれも、同じコールバックの終わりのもの。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Progress {
     /// 最後に当てた計画。これより新しい計画の中身は、まだ下の値に入っていない。
     pub adopted: Stamp,
@@ -85,12 +85,14 @@ pub struct Progress {
     pub rolling: bool,
     /// 数えているカウントインの残り。数えていなければ `None`。
     pub count_in_left: Option<Beats>,
+    /// 再生を始めてから鳴らした秒 ([`Engine::played_seconds`])。
+    pub played_seconds: f64,
 }
 
 /// [`Progress`] を数にしたもの: 位置などの [`HEAD`] 個と、起動の状態。
 pub(crate) type Words = [u64; HEAD + LAUNCH_WORDS];
 
-const HEAD: usize = 12;
+const HEAD: usize = 13;
 
 impl Progress {
     fn to_words(self) -> Words {
@@ -115,6 +117,7 @@ impl Progress {
             applied.stops,
             u64::from(applied.playing) | u64::from(self.rolling) << 1,
             self.count_in_left.map_or(NONE, Beats::ticks),
+            self.played_seconds.to_bits(),
         ];
         let mut words = [0; HEAD + LAUNCH_WORDS];
         for (place, word) in words
@@ -127,7 +130,7 @@ impl Progress {
     }
 
     fn from_words(words: &Words) -> Self {
-        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left, launches @ ..] =
+        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left, played, launches @ ..] =
             *words;
         let some = |ticks: u64| (ticks != NONE).then(|| Beats::from_ticks(ticks));
         Self {
@@ -147,6 +150,7 @@ impl Progress {
             },
             rolling: flags & 2 != 0,
             count_in_left: some(left),
+            played_seconds: f64::from_bits(played),
         }
     }
 }
@@ -797,6 +801,7 @@ impl Renderer {
                     .engine
                     .counted()
                     .map(|counted| whole.checked_sub(counted).unwrap_or(Beats::ZERO)),
+                played_seconds: core.engine.played_seconds(),
             };
             self.link.progress.write(&progress.to_words());
         }

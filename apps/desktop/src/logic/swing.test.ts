@@ -9,7 +9,12 @@ import { bandAt, bandStyles, bandText, swingMoves, swingsOf, swingText, type Swi
 
 const PAN_NAME = "track_mix/id:10/pan";
 const pan = (depth: number, change: Partial<Lfo> = {}) => lfo({ targets: [{ target: PAN, depth }], ...change });
-const moment = (beats: number) => ({ beats, unwrapped: beats, countingIn: false });
+const moment = (beats: number, played: number | null = null) => ({
+  beats,
+  unwrapped: beats,
+  played,
+  countingIn: false,
+});
 const none = playhead();
 
 function swingOf(lfos: Lfo[], now: Playhead = none, points: Parameters<typeof at>[] = []): Swing {
@@ -95,14 +100,13 @@ test("over a line of the song or of a placement nothing is drawn, only said: its
   expect(bandOver({ song }, 8)[0]).toMatchObject({ low: 0.65, high: 0.85 });
 });
 
-test("a rate in Hz has a band and no mark, and asks for no frames", () => {
-  const hz = swingOf([pan(0.1, { rate: { hz: 2 } })]);
-  expect(bandAt(hz, 0, moment(1))?.mark).toBeNull();
-  expect([swingMoves(hz), swingMoves(swingOf([pan(0.1)])), swingMoves(swingOf([pan(0.1), HOLD]))]).toEqual([
-    false,
-    true,
-    true,
-  ]);
+test("a rate in Hz has its mark by the seconds played, wherever the song is, and none while they are unknown", () => {
+  const hz = swingOf([pan(0.25, { rate: { hz: 2 } })]);
+  // 2 Hz の 1/8 秒は、サインの頂上。
+  for (const beats of [0, 1, 77.7]) expect(bandAt(hz, 0, moment(beats, 5.125))?.mark).toBeCloseTo(0.75);
+  expect(bandAt(hz, 0, moment(1, 5.375))?.mark).toBeCloseTo(0.25);
+  expect(bandAt(hz, 0, moment(1))).toMatchObject({ low: 0.25, high: 0.75, mark: null });
+  expect([hz, swingOf([pan(0.1), HOLD])].map((swing) => swingMoves(swing))).toEqual([true, true]);
 });
 
 test("the text of a band becomes its styles", () => {

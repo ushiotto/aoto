@@ -118,7 +118,9 @@ impl PartialEq for TrackSend {
 }
 
 /// 音の行き先の決まりに反する操作。
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum RoutingError {
     #[error("{0} is not a group: the output of a track goes to the master or to a group (make one with group-add)")]
     NotAGroup(TrackId),
