@@ -30,6 +30,7 @@ pub fn answer(result: Result<&View, &Error>) -> Response {
             recovery_bytes: view.recovery_bytes,
             protection: view.protection.clone(),
             recovered: view.recovered.clone(),
+            not_reopened: view.not_reopened.clone().map(Box::new),
             audio: view.audio.clone().map(Box::new),
             job: view.job.clone().map(Box::new),
             started: view.started,

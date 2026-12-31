@@ -9,7 +9,7 @@ use aoto_core::Session;
 use aoto_ipc::{Meters, Numbered, Numbers, Opened, PlayheadChange, Request, View, Windowed};
 
 use crate::audio_control::Controller;
-use crate::{audio_control, deck, jobs, midi, performing};
+use crate::{audio_control, deck, jobs, midi, performing, reopening};
 
 pub struct AppState {
     pub app: Mutex<Held>,
@@ -29,6 +29,8 @@ pub struct AppState {
     pub opened: Mutex<Opened>,
     /// 画面が、録っている演奏の全体を頼んだか。
     pub wanted: performing::Wanted,
+    /// 前回のプロジェクトを覚えるところ ([`reopening`])。
+    pub last: reopening::Desk,
 }
 
 /// `app` の錠の中にあるもの: アプリと、そこから取り出した表示に番号を付ける側。番号は、錠を持っている者だけが、取り出した順に付けられる。
@@ -109,6 +111,7 @@ impl AppState {
             started: Mutex::new(Vec::new()),
             opened: Mutex::default(),
             wanted: performing::Wanted::default(),
+            last: reopening::Desk::default(),
         }
     }
 

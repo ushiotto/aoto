@@ -136,11 +136,16 @@ pub fn notify_window(handle: &tauri::AppHandle, view: Numbered, request: Request
         | RequestClass::Settings
         | RequestClass::Library => {}
         RequestClass::Command(_) | RequestClass::Document => {
-            let view = handle.state::<AppState>().for_window(view);
-            let change = ExternalChange { view, request };
-            if let Err(e) = handle.emit("external_change", change) {
-                report(format_args!("could not notify the window: {e}"));
-            }
+            tell_window(handle, view, request);
         }
+    }
+}
+
+/// 画面の外で変わったあとの表示を、そうした依頼と一緒に、画面に渡す。
+pub fn tell_window(handle: &tauri::AppHandle, view: Numbered, request: Request) {
+    let view = handle.state::<AppState>().for_window(view);
+    let change = ExternalChange { view, request };
+    if let Err(e) = handle.emit("external_change", change) {
+        report(format_args!("could not notify the window: {e}"));
     }
 }

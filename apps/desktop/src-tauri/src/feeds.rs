@@ -18,6 +18,9 @@ pub const TICK_INTERVAL: Duration = Duration::from_millis(50);
 /// 失われるのは、この時間ぶんまで (編集が続くあいだは、`aoto_app::SYNC_EVERY` 個ごとにも書き出す)。
 pub const JOURNAL_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 
+/// 文書が替わったかを見て、前回のプロジェクトとして覚える間隔 ([`AppState::remember`])。終わるときにも覚える。
+pub const REMEMBER_INTERVAL: Duration = Duration::from_millis(500);
+
 /// 復旧用の記録を、1 度ディスクへ書き出す。守りの状態が変わったら、そのたびに 1 度だけ、画面と標準エラーに
 /// 知らせる (依頼への答えには、いつも状態が出ている: `View.protection`。これは、依頼なしで変わったときのためのもの)。
 pub fn flushing() -> impl FnMut(&AppHandle, &AppState) + Send {
