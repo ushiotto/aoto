@@ -535,7 +535,7 @@ fn a_job_that_waits_behind_a_question_that_hangs_can_be_cancelled() {
     let ask = asking(scene.workspace.at("hat.wav"));
     run(&mut scene.app, &ask);
     let question = scene.works.try_recv().expect("the work");
-    let parked = scene.park(question, 1);
+    let parked = scene.park(question, 0);
     let Ok(parked) = parked else {
         panic!("the question reads the sound");
     };
