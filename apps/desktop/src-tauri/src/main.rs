@@ -14,6 +14,8 @@
 )]
 
 mod answers;
+#[cfg(test)]
+mod answers_tests;
 mod audio;
 mod audio_control;
 mod audio_devices;
@@ -76,18 +78,17 @@ use menu::{menu, QUIT_MENU};
 use places::{memory_at, preferences_at, recovery_dir};
 use state::AppState;
 
-/// 画面からの依頼。`request` は CLI が送るものと同じ形。
+/// 画面からの依頼。`request` は CLI が送るものと同じ形。答えを待つのは、画面のスレッドではない ([`answers::apart`])。
 #[tauri::command]
-fn execute(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-    request: Request,
-) -> Result<Given, Refusal> {
-    let result = give(&state, &request);
-    if ends_the_app(&request, &result) {
-        closing::end_the_process(&app);
-    }
-    result
+async fn execute(app: tauri::AppHandle, request: Request) -> Result<Given, Refusal> {
+    answers::apart(move || {
+        let result = give(&app.state::<AppState>(), &request);
+        if ends_the_app(&request, &result) {
+            closing::end_the_process(&app);
+        }
+        result
+    })
+    .await
 }
 
 /// 画面に出せない不具合を標準エラーに書く (ターミナルから起動したときに見える)。
