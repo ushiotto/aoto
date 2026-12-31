@@ -481,6 +481,7 @@ impl Master {
     /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。線が動かしている値は、つまみでは動かない。
     pub(crate) fn settle(&mut self, plan: &RenderPlan, rate: SampleRate, quiet: Quiet) {
         let volume_db = plan.master_db();
+        let begins = !self.fader.live;
         match quiet {
             Quiet::Sounding => {}
             // 線の値がいままでと同じなら、線の飛んだところをつないでいる途中も、そのまま続ける: 中身が同じ計画がもう 1 度
@@ -493,12 +494,17 @@ impl Master {
             Quiet::Replaced | Quiet::Moved => self.fader.renew(volume_db),
         }
         self.steer(volume_db, rate);
+        if quiet == Quiet::Moved {
+            // 鳴っているものはなく、ここから鳴る音は、これより前の線を通らない。遅れて着くまでは、ここの値で待つ: 前の値から滑らない。
+            self.fader.begin(0);
+        } else if begins {
+            // 音が着くまでの遅れは、時計の側が知っている ([`crate::envelope::Score`])。
+            self.fader.begin(u32::MAX);
+        }
     }
 
     fn steer(&mut self, volume_db: f32, rate: SampleRate) {
         self.fader.settle(&Self::plan(volume_db), rate);
-        // 音が着くまでの遅れは、時計の側が知っている ([`crate::envelope::Score`])。
-        self.fader.begin(u32::MAX);
         self.gain = db_to_gain(self.fader.volume_db.current());
     }
 

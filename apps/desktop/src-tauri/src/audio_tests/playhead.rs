@@ -76,6 +76,45 @@ fn every_answer_carries_the_playhead_the_audio_thread_last_wrote() {
     );
 }
 
+/// 鳴らした秒は、エンジンの秒の速さの LFO が数えているもの: 頭出しでも折り返しでも続き、止めれば止まり、始めるたびに、流れを開き直しても、0 から。
+#[test]
+fn the_seconds_played_go_on_over_a_seek_and_a_loop_and_start_again_with_the_song() {
+    let rig = one_note_at_beat_one();
+    let played = || {
+        let playhead = handle(&rig.state, &Request::Show).expect("show").playhead;
+        playhead.played_seconds.expect("seconds")
+    };
+    let pump = |frames| rig.mock.pump(frames).expect("a stream");
+    let is = |seconds: f64| assert!((played() - seconds).abs() < 1e-9, "{} {seconds}", played());
+    pump(480);
+    let before = played();
+    pump(24_000);
+    is(before + 0.5);
+    rig.edit(Command::TransportSeek {
+        position: 8.0.into(),
+    });
+    pump(24_000);
+    is(before + 1.0);
+    rig.edit(Command::LoopSet {
+        start: 8.0.into(),
+        end: 9.0.into(),
+    });
+    rig.edit(Command::LoopSetEnabled { enabled: true });
+    pump(96_000);
+    is(before + 3.0);
+    // 止めているあいだは、止めたところのまま。
+    rig.edit(Command::TransportStop);
+    pump(4_800);
+    is(before + 3.0);
+    rig.edit(Command::TransportStart);
+    pump(4_800);
+    is(0.1);
+    // 次の流れは、数え直す。秒なので、レートによらない。
+    rig.set(rate(44_100)).expect("44.1 kHz");
+    pump(22_050);
+    is(0.5);
+}
+
 /// 流れがないあいだの頭出しは、次の流れで効く (前の流れが止まった位置へ、戻らない)。
 #[test]
 fn a_seek_made_while_the_stream_was_gone_is_where_the_next_stream_starts() {

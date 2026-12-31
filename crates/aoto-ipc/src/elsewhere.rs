@@ -18,7 +18,7 @@ const TOGETHER: Duration = Duration::from_millis(800);
 const AT_MOST: usize = 8;
 
 /// 動いている、別の版のアプリ。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Elsewhere {
     pub path: PathBuf,
     /// そのアプリとの版の違い ([`Failure::ProtocolMismatch`])。どちらが古いかを言う。

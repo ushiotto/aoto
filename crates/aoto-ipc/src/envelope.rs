@@ -9,7 +9,7 @@ use crate::{
 
 /// 接続の最初に交わす 1 行。クライアントが先に [`Greeting::Hello`] を送り、サーバーが同じ形で答える。
 /// 版が合わないときのサーバーの答えは [`Greeting::Error`] ([`Failure::ProtocolMismatch`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireGreeting"))]
 #[serde(rename_all = "snake_case")]
 pub enum Greeting {

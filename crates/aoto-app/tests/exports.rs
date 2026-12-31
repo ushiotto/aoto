@@ -77,6 +77,7 @@ impl Sound for Engine {
             position: Beats::ZERO,
             rolling: true,
             count_in_left: None,
+            played_seconds: None,
             at_ms: 0,
             unix_ms: 0,
             grain_ms: 1,

@@ -1,5 +1,7 @@
 //! ファイルから読んだプロジェクトの検査と、どこが悪いかの言い方。
 
+use serde::{Deserialize, Serialize};
+
 use crate::assets::{asset_uses, check_asset_count, dangling};
 use crate::command::CommandError;
 use crate::devices::{check_chain, check_histories, ChainError};
@@ -190,7 +192,9 @@ impl Project {
 }
 
 /// プロジェクトの中の場所。番号は 1 始まり。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum Location {
     Project,
     Asset(usize),

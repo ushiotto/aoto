@@ -20,6 +20,7 @@ mod envelope;
 mod exits;
 mod families;
 pub mod follow;
+mod found;
 mod history;
 mod identity;
 mod ids;
@@ -70,7 +71,7 @@ pub use choices::{
     AnalogFilter, AnalogWave, BandSwitch, Distortion, Filter, FmShape, Instrument, SampleMode,
     SatShape, WaveTable,
 };
-pub use command::{family, Command, CommandClass, CommandError, Family};
+pub use command::{family, Command, CommandClass, CommandError, Family, Supply};
 pub use devices::{
     AnalogSettings, ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings,
     CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, FmSettings,
@@ -120,7 +121,8 @@ pub use notes::{NewNote, NotesRef, QuantizeGrid};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
 pub use pad_plan::{check_pad_plans, PadPlan};
 pub use pads::{
-    check_pad_chains, check_pads, Pad, PadCount, PadError, MAX_PADS_PER_TRACK, MAX_PAD_NAME_BYTES,
+    check_pad_chains, check_pads, NoRackChain, Pad, PadCount, PadError, MAX_PADS_PER_TRACK,
+    MAX_PAD_NAME_BYTES,
 };
 pub use parameters::{
     Automation, Catalog, InvalidParamValue, PadUse, ParamDescriptor, ParamError, ParamId,

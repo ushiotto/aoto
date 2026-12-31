@@ -6,7 +6,7 @@ export const script: Script = {
   revision: 22,
   runtime: {"follow_seed":0,"launches":1,"requests":[{"action":{"clip":9,"type":"start"},"follows":true,"launch":1,"moved":null,"quantize":"none","seeks":0,"track":1}],"revision":1,"transport":{"align":"bar","counted_in":false,"playing":true,"position":0,"seeks":0,"starts":1,"stops":0}},
   refused_keys: [{"device":16,"sources":[{"reason":"id:1 would feed itself: outputs, sends and compressor keys cannot form a loop","to":[1]}]}],
-  playhead: {"beats":0.00008329199735449736,"overrides":[{"launch":1,"target":{"param":"pan","type":"track_mix"},"track":1}],"position":{"bar":1,"beat":1,"tick":0},"rolling":true,"slots":[{"clip":9,"origin":0.0,"phase":"playing","position":0.00008329199735449736,"target":null,"track":1}],"sources":[{"next":null,"source":"session","target":null,"track":1}]},
+  playhead: {"beats":0.00008329199735449736,"overrides":[{"launch":1,"target":{"param":"pan","type":"track_mix"},"track":1}],"played_seconds":0.000041666666666666665,"position":{"bar":1,"beat":1,"tick":0},"rolling":true,"slots":[{"clip":9,"origin":0.0,"phase":"playing","position":0.00008329199735449736,"target":null,"track":1}],"sources":[{"next":null,"source":"session","target":null,"track":1}]},
   meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"reductions":[{"device":16,"key_wait_frames":0,"reduction_db":0.0},{"device":17,"key_wait_frames":0,"reduction_db":0.0}],"tracks":[{"id":1,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}}]},
   steps: [
   ],

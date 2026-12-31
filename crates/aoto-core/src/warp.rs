@@ -158,7 +158,9 @@ pub enum WarpScale {
 }
 
 /// ワープが通らなかった理由。どれも、何も変えていない。
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum WarpError {
     #[error("the clip has no source tempo yet: say it first (clip-set-warp-tempo or clip-set-warp-bars)")]
     NoTempo,
@@ -169,31 +171,66 @@ pub enum WarpError {
     #[error("the clip has no warp marker {marker}: it has {count}")]
     NoSuchMarker { marker: usize, count: usize },
     #[error("a warp marker must be at frame {frames} or earlier, found {found}")]
-    OutOfSound { found: u64, frames: u64 },
+    OutOfSound {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        found: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        frames: u64,
+    },
     #[error(
         "a warp marker must be between beat -{MAX_WARP_BEATS} and {MAX_WARP_BEATS}, found {found}"
     )]
-    OutOfTime { found: f64 },
+    OutOfTime {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
+    },
     #[error(
         "warp markers must go forward in the sound and in the beats: frame {frame} at beat {beat} \
          does not come after frame {after_frame} at beat {after_beat}"
     )]
     OutOfOrder {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
         frame: u64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
         beat: f64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
         after_frame: u64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
         after_beat: f64,
     },
     #[error("the source tempo must be between {MIN_BPM} and {MAX_BPM} BPM everywhere, but from frame {from} to {to} it would be {found:.3}")]
-    TempoOutOfRange { from: u64, to: u64, found: f64 },
+    TempoOutOfRange {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        from: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        to: u64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
+    },
     #[error(
         "warp markers must be {:.0} to {:.0} frames apart per beat, but from frame {from} to {to} it would be {found}",
         SLOPES.0,
         SLOPES.1
     )]
-    SlopeOutOfRange { from: u64, to: u64, found: f64 },
+    SlopeOutOfRange {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        from: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        to: u64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
+    },
     #[error("the number of bars must be above 0, found {found}")]
-    NoBars { found: f64 },
+    NoBars {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
+    },
 }
 
 #[expect(

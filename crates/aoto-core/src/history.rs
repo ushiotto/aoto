@@ -84,7 +84,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetSource;
 use crate::change::{apply_all, Change, Direction, Places, Reshaped};
-use crate::command::CommandError;
+use crate::command::{CommandError, Supply};
 use crate::ids::{ClipId, MAX_COUNTER};
 use crate::project::Project;
 pub(crate) use dials::Dial;
@@ -310,7 +310,7 @@ impl History {
     /// 位置の番号が上限 ([`MAX_COUNTER`]) に達しているとき。
     pub(crate) fn fresh_position(&self) -> Result<Position, CommandError> {
         if !(1..=MAX_COUNTER).contains(&self.next_position) {
-            return Err(CommandError::Exhausted("history positions"));
+            return Err(CommandError::Exhausted(Supply::HistoryPositions));
         }
         Ok(Position(self.next_position))
     }
