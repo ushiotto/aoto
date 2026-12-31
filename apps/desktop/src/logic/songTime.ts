@@ -8,9 +8,8 @@ import { AGAIN } from "./songKeyEdit";
 import { isLow, type Moving, type Scrolled } from "./songMoving";
 import { sameRange, type LoopSpan } from "./songRuler";
 import { songTracks } from "./songSight";
-import { changesOf, sameChanges } from "./songSignature";
 import { sameLines, sameSongs } from "./songSpans";
-import { lostChanges } from "./signatureLost";
+import { hasChangesFrom, lostChanges, sameSignatures } from "./signatureLost";
 
 /** 見せて、もう 1 度押すのを待っている、抜く範囲。 */
 export interface TimeAsked {
@@ -34,7 +33,7 @@ const hasLines = ({ tracks, master }: Project): boolean =>
 /** 範囲の頭から後ろに、動くか消えるものがあるか。線の点の場所は届いていないので、線があれば、あることにする。 */
 const reaches = (project: Project, start: number): boolean =>
   hasLines(project) ||
-  changesOf(project).some(({ at }) => at >= start) ||
+  hasChangesFrom(project, start) ||
   project.tracks.some(({ song }) => (song?.placements ?? []).some(({ end }) => end > start));
 
 /** ループの範囲と同じ長さの時間を、その頭に入れる。 */
@@ -73,7 +72,7 @@ export const liveTime = (asked: TimeAsked, { document, project }: Pick<View, "do
   sameRange(asked.range, rangeOf(project)) &&
   sameSongs(asked.project, project) &&
   sameLines(asked.project, project) &&
-  sameChanges(changesOf(asked.project), changesOf(project))
+  sameSignatures(asked.project, project)
     ? asked
     : null;
 

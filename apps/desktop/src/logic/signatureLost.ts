@@ -1,8 +1,8 @@
-// 曲の範囲を抜くと、消える拍子の変化の数。DOM に依存しない。
+// 曲の時間を入れる・抜くときの、拍子の変化: 動くものがあるか、消える数、見せたままか。DOM に依存しない。
 import type { Project } from "../types";
 import type { LoopSpan } from "./songRuler";
 import { lineUnder } from "./songLines";
-import { changesOf } from "./songSignature";
+import { changesOf, sameChanges } from "./songSignature";
 import { changing, signatureAtStart, stretchAt } from "./timed";
 
 /**
@@ -27,3 +27,10 @@ export function lostChanges(project: Project, { start, end }: LoopSpan): number 
   const stays = isIdle ? 0 : 1;
   return inside.length + (following === undefined ? 0 : 1) - stays;
 }
+
+/** `start` かその後ろに、変化があるか。 */
+export const hasChangesFrom = (project: Project, start: number): boolean =>
+  changesOf(project).some(({ at }) => at >= start);
+
+/** 変化の並びが、どちらの中身でも同じか。 */
+export const sameSignatures = (a: Project, b: Project): boolean => sameChanges(changesOf(a), changesOf(b));
