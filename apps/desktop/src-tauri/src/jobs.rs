@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use aoto_app::{
     Exporter, Exporting, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner,
-    Search, Searcher, SoundHome, Work, Worker, SAMPLE_BUDGET_BYTES,
+    Search, Searcher, SoundHome, Work, SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, View};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
@@ -74,14 +74,6 @@ pub enum Told {
     External(Box<Numbered>, Request),
     /// CLI が始めた仕事が通らなかった (知るのは、待っている CLI)。
     Nothing,
-}
-
-struct Channel(Sender<Work>);
-
-impl Worker for Channel {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
 }
 
 struct Scans(Sender<Scan>);
@@ -182,7 +174,7 @@ impl AppState {
     /// 仕事を、このあと [`crate::background`] が進めるようにする。
     pub fn with_jobs(self) -> (Self, Receiver<Work>) {
         let (works, received) = std::sync::mpsc::channel();
-        (self.with(|app| app.with_worker(Channel(works))), received)
+        (self.with(|app| app.with_worker(works)), received)
     }
 
     /// 依頼 `request` が仕事を始めていたら、誰が始めたかを覚える。`app` の錠を持ったまま呼ぶ。

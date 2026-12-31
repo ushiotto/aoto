@@ -5,7 +5,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{Read, Reader, Work, Worker, STUCK_AFTER};
+use aoto_app::{Read, Reader, STUCK_AFTER};
 use aoto_core::Command;
 use aoto_ipc::{Answer, JobId, JobKind, JobState, Response};
 
@@ -18,13 +18,6 @@ struct Reads(Sender<Read>);
 impl Reader for Reads {
     fn start(&mut self, read: Read) -> Result<(), String> {
         self.0.send(read).map_err(|error| error.to_string())
-    }
-}
-
-struct Works(Sender<Work>);
-impl Worker for Works {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
     }
 }
 
@@ -335,7 +328,7 @@ fn a_read_that_cannot_be_started_is_not_waited_for() {
 fn an_import_stays_in_the_answer_of_a_read_that_ended() {
     let mut bench = Bench::new("both");
     let (sender, works) = channel();
-    bench.app = bench.app.with_worker(Works(sender));
+    bench.app = bench.app.with_worker(sender);
     let import = Request::AssetImport {
         path: bench.workspace.samples().join("Snare.wav"),
         into: None,
@@ -364,7 +357,7 @@ fn many_reads_do_not_push_out_the_result_of_another_job() {
     let (sender, scans) = channel();
     bench.app = bench.app.with_scanner(Scans(sender));
     let (worker, works) = channel();
-    bench.app = bench.app.with_worker(Works(worker));
+    bench.app = bench.app.with_worker(worker);
     let import = Request::AssetImport {
         path: bench.workspace.samples().join("Snare.wav"),
         into: None,

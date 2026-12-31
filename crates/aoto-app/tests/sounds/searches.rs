@@ -254,18 +254,10 @@ fn searches_end_when_nobody_can_run_them() {
 /// 忘れると、CLI は、済んだのに「済んだか分からない」と言う。
 #[test]
 fn many_searches_do_not_push_out_the_result_of_another_job() {
-    struct Works(Sender<aoto_app::Work>);
-    impl aoto_app::Worker for Works {
-        fn start(&mut self, work: aoto_app::Work) -> Result<(), String> {
-            self.0.send(work).map_err(|error| error.to_string())
-        }
-    }
     let mut bench = Bench::new("many");
     let (sender, scans) = channel();
     let (worker, works) = channel();
-    bench.app = (bench.app)
-        .with_scanner(Scans(sender))
-        .with_worker(Works(worker));
+    bench.app = (bench.app).with_scanner(Scans(sender)).with_worker(worker);
     let scan = run(&mut bench.app, &SCAN).started.expect("a job");
     let scanned = scans.try_recv().expect("the scan").run();
     bench.app.execute(scanned).expect("scanned");

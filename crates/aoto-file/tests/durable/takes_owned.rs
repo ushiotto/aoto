@@ -6,8 +6,9 @@ use std::fs::File;
 use aoto_core::{GapReason, TakeGap};
 use aoto_file::takes::{TakeError, TakeState};
 use aoto_file::{Disk, Progress};
+use aoto_props::Op;
 
-use crate::faults::{Fault, Faulty, Op};
+use crate::faults::{Fault, Faulty};
 use crate::takes::{about, attempt, publish, record, sound, write, Place, GAP, NAME, SUMMARY};
 
 const DOCUMENT: &str = "0123456789abcdef.0";

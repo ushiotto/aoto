@@ -14,14 +14,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_app::{App, Error, Scan, Scanned, Scanner, SoundHome, Work, Worker};
+use aoto_app::{App, Error, Scan, Scanned, Scanner, SoundHome, Work};
 use aoto_core::{Command, Session};
-use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
 use aoto_ipc::{
     Expected, FailureKind, JobId, JobKind, JobState, Request, SoundIndex, SoundQuery, SoundReport,
     View,
 };
+use aoto_props::Over;
 
 const ANY: Expected = Expected::NOTHING;
 
@@ -71,14 +71,6 @@ impl Workspace {
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Works(Sender<Work>);
-
-impl Worker for Works {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
     }
 }
 
@@ -185,33 +177,17 @@ impl Gate {
 #[derive(Clone)]
 struct Slow(Arc<Gate>);
 
-impl Files for Slow {
+aoto_props::files!(Slow);
+impl Over for Slow {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         self.0.pass(what(file));
         Disk.read(file, buffer)
     }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
+
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         let done = Disk.rename(dir, from, to, replace);
         self.0.pass(At::Placed);
         done
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -246,7 +222,7 @@ impl Stuck {
         let (scan_to, scans) = channel();
         let mut app = App::with_recovery_on(Session::demo(), &recovery, files, |_| {})
             .with_sounds(Ok(workspace.home()))
-            .with_worker(Works(work_to))
+            .with_worker(work_to)
             .with_scanner(Scans(scan_to));
         let started = run(&mut app, &SCAN);
         let scan = started.started.expect("a job");

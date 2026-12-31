@@ -2,7 +2,6 @@
 //! 誰かのものかもしれないファイルを上書きも削除もしないこと。
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::symlink;
@@ -10,14 +9,14 @@ use std::path::{Path, PathBuf};
 
 use aoto_core::{asset_file_name, AssetSource, Command, Session, MAX_ASSET_BYTES};
 use aoto_file::assets::{self, Located, Task};
-use aoto_file::removal::Permit;
 use aoto_file::{
-    AssetCheck, AssetError, AssetFolder, Belief, Depth, Dir, Disk, FileError, Files, Held,
-    Identify, Identity, LeftFile, Progress, References, Replace, LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Belief, Depth, Disk, FileError, Files, Held, Identify,
+    Identity, LeftFile, Progress, References, LOCK_WAIT,
 };
+use aoto_props::{Op, Over};
 use proptest::prelude::*;
 
-use crate::faults::{files_in, Fault, Faulty, Folder, Op};
+use crate::faults::{files_in, Fault, Faulty, Folder};
 
 /// 16 bit モノラルの WAV。`seed` が違えば中身も違う。
 pub fn wav(frames: u16, seed: u8) -> Vec<u8> {
@@ -475,29 +474,11 @@ fn a_file_that_is_not_a_complete_supported_wav_is_refused_before_anything_is_mad
 /// 写しているあいだに (最初の書き込みのところで)、もとのファイルを書き換える。
 struct Meddling<F: Fn()>(F);
 
-impl<F: Fn()> Files for Meddling<F> {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
+aoto_props::files!([F: Fn()] Meddling<F>);
+impl<F: Fn()> Over for Meddling<F> {
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         (self.0)();
         Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

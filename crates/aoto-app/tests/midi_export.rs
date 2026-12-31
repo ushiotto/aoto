@@ -6,9 +6,9 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Error, MidiExportError, Work, Worker};
+use aoto_app::{App, Error, MidiExportError, Work};
 use aoto_core::{ClipRef, Command, NewNote, Session, SongPosition, MAX_NOTES_PER_CLIP};
 use aoto_file::ExportError;
 use aoto_ipc::{Expected, MidiExportOrder, MidiOrder, MidiWhat, MidiWritten, Request};
@@ -16,14 +16,6 @@ use proptest::prelude::*;
 
 /// 音程・始まり・長さ (960 分の 1 拍)。
 type Written = (u8, u32, u32);
-
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
 
 /// シーン 2 つと、ノートのトラック (1)、オーディオトラック (2)。
 struct Desk {
@@ -100,7 +92,7 @@ impl Desk {
     fn waiting(&mut self) -> Receiver<Work> {
         let (sender, works) = channel();
         let app = std::mem::replace(&mut self.app, App::new(Session::default(), |_| {}));
-        self.app = app.with_worker(Queue(sender));
+        self.app = app.with_worker(sender);
         works
     }
 
