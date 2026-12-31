@@ -28,7 +28,10 @@ impl App {
         }
         let prepared = finished.outcome?;
         // 仕事の押さえを手放す前に、いまの文書のものとして押さえる: 参照を足すまでのあいだに、片付けられないように。
-        self.hold_assets_anew();
+        // 押さえのない仕事では、ディスクに触らない: テイクやプリセットを並べるだけで、答えないドライブを待つことになる。
+        if prepared.holds_sounds() {
+            self.hold_assets_anew();
+        }
         let mut work = AssetWork::default();
         match (running.commit, prepared) {
             (Commit::Take { take, slot }, Prepared::Take(found)) => {
@@ -132,7 +135,7 @@ impl App {
                     })?;
                 }
             }
-            (Commit::Collect { from }, Prepared::Bring(ready)) => {
+            (Commit::Collect, Prepared::Collect(from, ready)) => {
                 let left = ready.commit(&self.asset_folder()?)?;
                 work.left_behind = left_behind(&from, left);
             }
