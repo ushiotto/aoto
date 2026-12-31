@@ -954,10 +954,11 @@
         },
         "waves": 32,
         "fade": 0,
-        "dry_run": true
+        "dry_run": true,
+        "outline": true
       }
     },
-    "line": "aoto --live table-cut --note=45 --waves=32 --start=4800 --end=96000 --fade=0 --dry-run 1 --file '/tmp/my voice.wav' --seen a1b2"
+    "line": "aoto --live table-cut --note=45 --waves=32 --start=4800 --end=96000 --fade=0 --dry-run --outline 1 --file '/tmp/my voice.wav' --seen a1b2"
   },
   {
     "request": {

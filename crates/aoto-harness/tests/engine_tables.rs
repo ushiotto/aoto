@@ -21,6 +21,7 @@
 //! - `WARP_ROOMS.ts` — マーカーを、拍を変えずに動かせる範囲 (コマンドが通るかどうか)。画面の式は `apps/desktop/src/logic/warpRoom.ts`。
 //! - `SONG_CUTS.ts` — 曲の配置を置いたとき、下にあるものがどう切られるか (コマンドの答え)。画面の式は `apps/desktop/src/logic/songCut.ts`。
 //! - `MIN_PLACEMENT.ts` — 曲の配置の、いちばん短い長さ (画面の式が読む)。
+//! - `TABLE_CUT_LIMITS.ts` — 音から表を切るときの、1 周期の長さの範囲と、ふつうの混ぜる割合。
 //! - `BOUNCE_LIMITS.ts` — バウンスの周の数と、余韻を待つ長さの上限。
 //! - `IMPORT_LIMITS.ts` — まとめて取り込めるファイルの数の上限。
 //! - `PAD_LIMITS.ts` — トラック 1 つの、ドラムのパッドの数の上限と、聞くときの強さ。
@@ -57,7 +58,7 @@ use aoto_engine::voices::{
     clip_lap, clip_slopes, Join, Regions, WarpJoin, EDGE_SECONDS, LONG_LOOP_SECONDS,
 };
 use aoto_ipc::{BounceOrder, SampleOutline};
-use aoto_pcm::{Loader, Shelf};
+use aoto_pcm::{Cutting, Loader, Shelf};
 use serde_json::json;
 
 const RATES: [u32; 6] = [8_000, 32_000, 44_100, 48_000, 96_000, 192_000];
@@ -807,6 +808,16 @@ fn rack_limits() -> String {
     )
 }
 
+/// 音から表を切るときの、1 周期の長さの範囲と、ふつうの混ぜる割合。
+fn table_cut_limits() -> String {
+    let (least, most) = (Cutting::LENGTHS.start(), Cutting::LENGTHS.end());
+    let fade = Cutting::FADE;
+    format!(
+        "{}\n/** 音から表を切るときの、1 周期のフレーム数の範囲と、ふつうの混ぜる割合。Rust の `Cutting::LENGTHS`、`Cutting::FADE` の写し。 */\nexport const TABLE_CUT_LIMITS = {{ least: {least}, most: {most}, fade: {fade} }} as const;\n",
+        header(),
+    )
+}
+
 /// バウンスの上限。
 fn bounce_limits() -> String {
     let (turns, tail) = (BounceOrder::MAX_TURNS, BounceOrder::TAIL_SECONDS);
@@ -1290,6 +1301,7 @@ fn export_bindings_engine_tables() {
         ("RACK_LIMITS.ts", rack_limits()),
         ("LIMITS.ts", limits::limits(header())),
         ("BOUNCE_LIMITS.ts", bounce_limits()),
+        ("TABLE_CUT_LIMITS.ts", table_cut_limits()),
         ("PAD_LIMITS.ts", pad_limits()),
         ("IMPORT_LIMITS.ts", import_limits()),
         ("SCALES.ts", scales()),

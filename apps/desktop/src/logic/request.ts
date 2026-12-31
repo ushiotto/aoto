@@ -1,5 +1,5 @@
 // アプリに送る依頼の組み立て。画面からの依頼には、必ず「見ていた文書と revision」を添える。
-import type { DocumentId, Expected, FileIdentity, Request, Revision, View } from "../types";
+import type { DocumentId, Expected, FileIdentity, Request, Revision, TableCutOrder, View } from "../types";
 import type { SentCommand } from "./action";
 
 /** 画面が見ていた文書と、その revision。依頼の前提になる。 */
@@ -113,6 +113,12 @@ export type SliceAskRequest = Extract<Request, { op: "clip_slice" }> & {
   expected_document: DocumentId;
 };
 
+/** 音から表を切るところを尋ねるだけの依頼。何も変えない。文書を必ず書く。仕事になる。 */
+export type TableAskRequest = Extract<Request, { order: TableCutOrder }> & {
+  order: { dry_run: true };
+  expected_document: DocumentId;
+};
+
 /** クリップの音の一部を、そのまま聞く依頼。何も変えない。文書を必ず書く。 */
 export type PartHearRequest = Extract<Request, { op: "clip_hear" }> & { expected_document: DocumentId };
 
@@ -131,6 +137,7 @@ export type AsideRequest =
   | UndoPerformanceRequest
   | PadPlayRequest
   | SliceAskRequest
+  | TableAskRequest
   | PartHearRequest
   | MidiReadRequest
   | MidiExportRequest;
@@ -141,7 +148,7 @@ export type AsideRequest =
  */
 export type DocumentRequest = Exclude<
   Request,
-  | Exclude<AsideRequest, SliceAskRequest>
+  | Exclude<AsideRequest, SliceAskRequest | TableAskRequest>
   | ReadRequest
   | ClipRequest
   | LineRequest

@@ -301,7 +301,8 @@
   text-align: right;
 }
 
-.slice-bar select {
+.slice-bar select,
+.cut-fields select {
   height: 22px;
   font: inherit;
   color: inherit;
@@ -341,4 +342,40 @@
   .roll:has(.lane-plot) .wave-stage > .wave-plot {
     height: 80px;
   }
+}
+
+/* 音から表を切る欄。印は、波形の上から下げる線。答えが古いあいだは、薄くする。 */
+.table-cutter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cut-fields,
+.cut-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.cut-sound,
+.cut-said {
+  font-size: 11px;
+}
+
+.cut-marks path {
+  fill: none;
+  stroke: var(--accent);
+  vector-effect: non-scaling-stroke;
+}
+
+.cut-marks .cut-unpitched,
+.cut-marks .cut-open {
+  stroke: var(--warn);
+}
+
+.cut-marks.stale {
+  opacity: 0.35;
 }

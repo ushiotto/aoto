@@ -206,7 +206,7 @@ impl App {
             Some("the app is quitting".to_owned())
         } else if aim.document != now {
             Some("another project was opened".to_owned())
-        } else if self.jobs.running.is_some() {
+        } else if self.jobs.busy().is_some() {
             // ほかの仕事が終わったら、また来る。
             return false;
         } else {

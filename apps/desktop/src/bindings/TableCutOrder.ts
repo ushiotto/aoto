@@ -31,4 +31,8 @@ fade: number,
 /**
  * 真なら、切るところを答えるだけで、何も変えない。
  */
-dry_run?: boolean, };
+dry_run?: boolean, 
+/**
+ * 真で、[`Self::dry_run`] も真なら、答えに、読んだ音の波形の絵を載せる ([`TableCutReport::outline`])。
+ */
+outline?: boolean, };

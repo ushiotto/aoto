@@ -10,6 +10,8 @@
 //!   ([`crate::App::with_worker`] を呼んでいない: ファイルモード、テスト)、依頼の中で続けて行い、終わってから答える。
 //! - 仕事は 1 度に 1 つ。進んでいるあいだの、ほかの仕事は断る ([`Error::JobRunning`])。並べて待たせない: 待っている
 //!   あいだに文書が変わると、頼んだ人が見ていないものに対して始まるため。
+//! - 尋ねるだけの仕事 (切るところ。[`aoto_ipc::JobKind::TableAsk`]) は、数えない。何も書かず、画面が値を変えるたびに頼むものなので、
+//!   ほかの仕事が**始まったら**、やめて代わる ([`Jobs::take_place`])。断られた依頼は、尋ねているものをやめさせない。
 //! - 仕事のあいだも、編集・再生・保存・開くは、ふつうに通る。仕事が頼まれたときの文書と場所がもうなければ、
 //!   仕事のほうをやめる ([`Stopped`])。決めるのは `App::stop_if_overtaken` だけで、どの依頼のあとにも通る。
 //! - 利用者の音のフォルダを見る仕事と、見つけた音を読む仕事は、ここに入らず、並んで進む ([`crate::sounds`]、[`crate::reads`]):
@@ -564,10 +566,16 @@ pub(crate) enum Commit {
 }
 
 impl Commit {
+    /// 尋ねるだけの仕事か。何も書かず、何も押さえていないので、ほかの仕事に、いつでも場所を譲れる。
+    const fn is_question(&self) -> bool {
+        matches!(self, Self::TableCut(None))
+    }
+
     fn kind(&self) -> JobKind {
         match self {
             Self::Bounce(_) => JobKind::Bounce,
-            Self::TableCut(_) => JobKind::TableCut,
+            Self::TableCut(Some(_)) => JobKind::TableCut,
+            Self::TableCut(None) => JobKind::TableAsk,
             Self::Import { .. } | Self::Several(_) => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
@@ -719,6 +727,23 @@ impl Jobs {
             running: None,
             ended: BTreeMap::new(),
             worker: None,
+        }
+    }
+
+    /// ほかの仕事を断らせる仕事。尋ねるだけのものは、数えない ([`Jobs::take_place`])。
+    pub(crate) fn busy(&self) -> Option<&Running> {
+        self.running
+            .as_ref()
+            .filter(|running| !running.commit.is_question())
+    }
+
+    /// 渡し終えた仕事 `running` を、進んでいる仕事にする。尋ねるだけの仕事が進んでいたら、やめて、代わる: 答えは、ここで決まる。
+    /// スレッドは、それが読むのをやめて返ってから、次へ進む。
+    pub(crate) fn take_place(&mut self, running: Running) {
+        if let Some(question) = self.running.replace(running) {
+            question.progress.cancel();
+            let gave_way = Err(Arc::new(Error::QuestionGaveWay));
+            self.remember(Line::Jobs, question.name(), gave_way);
         }
     }
 

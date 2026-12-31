@@ -70,6 +70,7 @@ const WINDOW_ONLY: &[&str] = &[
     "DEVICES",
     "RACK_LIMITS",
     "BOUNCE_LIMITS",
+    "TABLE_CUT_LIMITS",
     "PAD_LIMITS",
     "IMPORT_LIMITS",
     "SCALES",

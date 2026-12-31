@@ -24,7 +24,7 @@ impl App {
     /// 仕事を始められるか: 前提がいまと合っていて、ほかの仕事が進んでいないか。
     pub(crate) fn may_begin(&self, expected: aoto_ipc::Expected) -> Result<(), Error> {
         self.document.expect(expected)?;
-        match &self.jobs.running {
+        match self.jobs.busy() {
             Some(running) => Err(Error::JobRunning { job: running.id }),
             None => Ok(()),
         }
@@ -58,7 +58,7 @@ impl App {
         if let Some(worker) = &mut self.jobs.worker {
             worker.start(work).map_err(Error::NoWorker)?;
             self.jobs.named(id);
-            self.jobs.running = Some(running);
+            self.jobs.take_place(running);
             return Ok(Begun::Started(id));
         }
         self.jobs.named(id);

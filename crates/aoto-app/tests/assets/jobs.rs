@@ -175,7 +175,7 @@ pub enum Kind {
     Recover,
 }
 
-const KINDS: [Kind; 14] = [
+pub const KINDS: [Kind; 14] = [
     Kind::Import,
     Kind::Several,
     Kind::Slice,
@@ -483,6 +483,7 @@ pub fn table_cut(source: TableSource) -> Request {
             waves: 3,
             fade: 0.125,
             dry_run: false,
+            outline: false,
         },
         expected: ANY,
     }
