@@ -452,3 +452,43 @@ fn steps_of_one_marker_in_one_gesture_are_one_undo_step() {
     run(&mut s, &[Command::Undo]);
     assert_eq!(markers(&s), before);
 }
+
+/// 曲に置いたクリップの「2 小節」は、置いたところの小節。スロットのクリップは、曲の頭の小節。
+#[test]
+fn the_bars_of_a_placed_clip_are_those_of_its_place() {
+    let mut session = session();
+    let place = |start| Command::ArrangeAdd {
+        track: track(),
+        scene: 1.into(),
+        start: aoto_core::SongPosition::Beats(start),
+        length: Some(2.0),
+    };
+    run(&mut session, &[place(0.0), place(4.0), place(9.0)]);
+    let change = |at, numerator| aoto_core::SignatureChange {
+        at: aoto_core::Beats::from_f64(at).expect("beats"),
+        signature: aoto_core::TimeSignature::new(numerator, 4).expect("signature"),
+    };
+    let changes = vec![change(4.0, 3), change(7.0, 5)];
+    let mut session = session.with_signatures(changes).expect("in order");
+    let song = session.project().tracks[6].song.iter();
+    let placed: Vec<ClipRef> = song.map(|own| ClipRef::from(own.clip.id)).collect();
+    for (scene, beats) in [slot()]
+        .into_iter()
+        .chain(placed)
+        .zip([8.0, 8.0, 6.0, 10.0])
+    {
+        let bars = |beats| Command::ClipSetWarpBars {
+            track: track(),
+            scene,
+            bars: beats,
+        };
+        run(&mut session, &[bars(2.0)]);
+        let (_, clip) = session.project().clip(track(), scene).expect("a clip");
+        let last = clip
+            .audio()
+            .and_then(|own| own.warp.as_ref())
+            .expect("warp");
+        let last = last.markers.last().expect("marker");
+        assert!((last.beat - beats).abs() < 1e-6, "{scene:?}: {last:?}");
+    }
+}
