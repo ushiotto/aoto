@@ -1,6 +1,7 @@
 // サンプラーの音の読み込みの状態を、画面に出す文と、できることにする。DOM に依存しない。
 import type { Asset, AssetId, SampleState, SampleStatus, View } from "../types";
 import { formatBytes } from "./bytes";
+import { sampleIn } from "./soundIndex";
 
 /** 状態ごとに、利用者ができること。`choose` は別の音を選ぶ、`list` は足りないファイルの一覧を出す。 */
 export type SampleRemedy = "locate" | "verify" | "choose" | "list";
@@ -44,7 +45,7 @@ const NOTES: Readonly<Record<SampleStatus, (state: SampleState) => SampleNote | 
 };
 
 export const stateOf = (view: Pick<View, "samples">, asset: AssetId): SampleState | undefined =>
-  view.samples?.find((state) => state.asset === asset);
+  sampleIn(view.samples, asset);
 
 /** 音 `asset` の状態の説明。鳴らせて、言うことが無ければ null。 */
 export function sampleNote(view: Pick<View, "samples">, asset: AssetId): SampleNote | null {

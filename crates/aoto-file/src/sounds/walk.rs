@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::index::{encode, Encoded, Entry, Mark, Opened, Problem, Root, Shape, SHOWN_UNREADABLE};
 use super::source::{Kind, Opened as Reading, Seen, Source};
-use super::{SoundError, Tally, MAX_DEPTH, MAX_HEADER_BYTES, MAX_NAMES, MAX_SOUNDS};
+use super::{SoundError, Tally, Unread, MAX_DEPTH, MAX_HEADER_BYTES, MAX_NAMES, MAX_SOUNDS};
 use crate::assets::{examine, Task};
 use crate::dir::is_exhausted;
 use crate::{AssetError, FileError, Files};
@@ -90,6 +90,7 @@ pub(super) fn scan<F: Files>(
             None => Root {
                 path: path.clone(),
                 missing: None,
+                code: None,
                 tally,
             },
             // 途中まで見えたものは捨てて、前に調べ終えたときのものを残す。
@@ -102,7 +103,8 @@ pub(super) fn scan<F: Files>(
                 let before = before.and_then(|before| before.folder(path));
                 Root {
                     path: path.clone(),
-                    missing: Some(why),
+                    missing: Some(why.text),
+                    code: why.code,
                     tally: before.map_or_else(Tally::default, |root| root.tally.clone()),
                 }
             }
@@ -186,11 +188,11 @@ const REPLACED: &str = "it was moved or replaced while it was being scanned";
 
 impl<F: Files> Walk<'_, '_, F> {
     /// 根のフォルダを調べる。返すのは、調べられなかったなら、その理由。
-    fn root(&mut self, path: &Path) -> Result<Option<String>, SoundError> {
+    fn root(&mut self, path: &Path) -> Result<Option<Unread>, SoundError> {
         let (source, id) = match open_root(path) {
             Ok(opened) => opened,
             Err(error) if is_exhausted(&error) => return Err(FileError::io(path)(error).into()),
-            Err(error) => return Ok(Some(error.to_string())),
+            Err(error) => return Ok(Some(Unread::of(&error))),
         };
         self.volume = id.0;
         let root = Level {
@@ -204,8 +206,8 @@ impl<F: Files> Walk<'_, '_, F> {
         // 途中で外されたボリュームでは、残りがすべて「読めない・ない」に見える。なくなったのは、音ではない。
         Ok(match open_root(path) {
             Ok((_, now)) if now == id => None,
-            Ok(_) => Some(REPLACED.to_owned()),
-            Err(error) => Some(error.to_string()),
+            Ok(_) => Some(Unread::of(&std::io::Error::other(REPLACED))),
+            Err(error) => Some(Unread::of(&error)),
         })
     }
 
@@ -231,7 +233,7 @@ impl<F: Files> Walk<'_, '_, F> {
         level: &Level<'_>,
         at: &str,
         depth: usize,
-    ) -> Result<Option<String>, SoundError> {
+    ) -> Result<Option<Unread>, SoundError> {
         let (first, before) = (self.found.len(), self.tally.clone());
         self.strayed = false;
         let mut inner = Vec::new();
@@ -246,7 +248,7 @@ impl<F: Files> Walk<'_, '_, F> {
         match problem {
             Some(error) if depth == 0 => {
                 exhausted(at, &error)?;
-                return Ok(Some(error.to_string()));
+                return Ok(Some(Unread::of(&error)));
             }
             Some(error) => self.unreadable(at, &error)?,
             None => {}

@@ -136,6 +136,9 @@ pub(super) struct Root {
     /// 読めなかったなら、その理由。音は、その前に調べたときのもの。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) missing: Option<String>,
+    /// 読めなかったのが、OS に断られたからなら、その番号。前の aoto が書いた索引にはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) code: Option<i32>,
     pub(super) tally: Tally,
 }
 
@@ -467,6 +470,7 @@ mod tests {
         Root {
             path: path.into(),
             missing: missing.then(|| "it is gone".to_owned()),
+            code: None,
             tally: Tally {
                 files,
                 unusable: files,

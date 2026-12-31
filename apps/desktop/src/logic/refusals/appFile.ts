@@ -10,6 +10,8 @@ const named = (path: string): string => quoted(path.replace(/\/+$/u, "").split("
 
 const DISK: Readonly<Record<DiskRefusal, string>> = {
   forbidden: "許可がありません。アクセス権を確かめてください",
+  not_allowed:
+    "macOS が断りました。ファイルがロックされていないかと、システム設定の「プライバシーとセキュリティ」を確かめてください",
   full: "ディスクの空きが足りません。空けてから、もう 1 度試してください",
   gone: "見つかりません。消えたか、ディスクが外れています",
   read_only: "書き込めないディスクです",

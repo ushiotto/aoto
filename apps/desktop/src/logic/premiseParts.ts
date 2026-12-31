@@ -8,7 +8,7 @@ import { laneKey } from "./laneValues";
 import { samePoints, type Points } from "./lanePoints";
 import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
-import { samplerOf, soundOf } from "./sampler";
+import { assetOf, samplerOf, soundOf } from "./sampler";
 
 /** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
 export interface Between {
@@ -170,8 +170,7 @@ export const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }
 export const mappingThere: Premise<{ mapping: Id }> = ({ mapping }, { now }) =>
   now.mappings?.some(({ id }) => id === mapping.id) === true;
 
-const fileOf = (project: Project, { id }: Id) =>
-  project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
+const fileOf = (project: Project, { id }: Id) => assetOf(project, id)?.source.content.sha256;
 
 /** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
 export const sameSound: Premise<{ track: At }> = ({ track }, { seen, now }) =>

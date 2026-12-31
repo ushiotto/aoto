@@ -17,6 +17,7 @@ import type {
   TrackId,
 } from "../../types";
 import { MIX_NAMES } from "../laneValues";
+import { assetIn } from "../soundIndex";
 import { finderIn, quoted, type Named } from "./find";
 import { labelOf, spaced } from "./values";
 
@@ -100,7 +101,7 @@ export function namesIn(project: Project) {
       return lacking({ noun: "シーン", ref, known: own && own.name !== "" ? quoted(own.name) : undefined });
     },
     noAsset: (ref: Ref<AssetId>) => {
-      const own = typeof ref === "number" ? undefined : project.assets?.find(({ id }) => id === ref.id);
+      const own = typeof ref === "number" ? undefined : assetIn(project.assets, ref.id);
       return lacking({ noun: "音", ref, known: own && quoted(own.source.name) });
     },
     missingIn,

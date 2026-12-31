@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::DiskRefusal;
+
 /// 音のフォルダの依頼 (`sound_*`) への答え。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -70,6 +72,10 @@ pub struct SoundFolder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+    /// OS が断ったなら、その種類。画面は、これで言い分ける。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<DiskRefusal>,
     /// 調べて数えたもの。まだ調べていなければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
