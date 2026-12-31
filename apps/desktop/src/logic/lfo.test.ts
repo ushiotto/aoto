@@ -7,7 +7,6 @@ import {
   addLfoRefusal,
   addTarget,
   addTargetRefusal,
-  chipsOf,
   clearTarget,
   dialFill,
   loopNote,
@@ -22,9 +21,9 @@ import {
   setShape,
   SHAPES,
   stepPart,
-  targetGroups,
   type LfoPart,
 } from "./lfo";
+import { chipsOf, targetGroups } from "./lfoTargets";
 
 const AT = { track: 10, lfo: 30 };
 const REFS = { track: { id: 10 }, lfo: { id: 30 } };
@@ -117,7 +116,7 @@ test("a chip says why its target is not heard", () => {
 test("eight LFOs, and eight targets each, are the most", () => {
   expect([addLfoRefusal(lfoTrack(many(7))), addLfoRefusal(lfoTrack(many(8)))]).toEqual([
     null,
-    "LFO は、トラック 1 つに 8 個まで",
+    "LFO は、1 トラックに 8 個まで",
   ]);
   const targets = Array.from({ length: 8 }, (_, to) => ({ target: { type: "send_level", to } as const, depth: 0.1 }));
   expect([addTargetRefusal(lfo()), addTargetRefusal(lfo({ targets }))]).toEqual([null, "先は、LFO 1 つに 8 個まで"]);

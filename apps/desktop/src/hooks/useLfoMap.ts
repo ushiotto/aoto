@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import type { Action } from "../logic/action";
-import { addTarget, addTargetRefusal, lfosOf, targetGroups } from "../logic/lfo";
+import { addTarget, addTargetRefusal, lfosOf } from "../logic/lfo";
+import { targetGroups } from "../logic/lfoTargets";
+import type { LineHost } from "../logic/lineHost";
 import { askedOf, endedText } from "../logic/pressOwner";
-import type { LfoId, Track, View } from "../types";
+import type { LfoId, View } from "../types";
 import { PRESSES, useChooser, usePressOwner } from "./usePresses";
 
 export interface LfoMap {
@@ -19,12 +21,12 @@ const start = (lfo: LfoId) => {
 };
 
 /**
- * 「Map」: 押しているあいだ、このトラックのつまみを押すと、その LFO の先になる。もう動かしているつまみなら、何も変えずに終えて、その札へ移る。
+ * 「Map」: 押しているあいだ、このトラック (かマスター) のつまみを押すと、その LFO の先になる。もう動かしているつまみなら、何も変えずに終えて、その札へ移る。
  * 選んでいることは src/logic/pressOwner.ts が持つ。LFO が消えた、先が上限まで来た、別のトラックや文書を開いたら (欄ごと消える) 終わる。
  */
 export function useLfoMap(
   { project }: View,
-  track: Track,
+  track: LineHost,
   run: (action: Action) => void,
   reveal: (lfo: LfoId, key: string) => void,
 ): LfoMap {
