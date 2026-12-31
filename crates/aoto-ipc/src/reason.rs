@@ -57,7 +57,6 @@ pub enum PresetPlace {
     OtherPart,
     WholeRack,
     NotARack,
-    NoLfoHere,
 }
 
 /// 頼まれた仕事が、終わる前に要らなくなった理由。どれも、何も変わっていない。

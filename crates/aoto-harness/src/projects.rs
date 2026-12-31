@@ -11,8 +11,8 @@ use aoto_core::{
     InvalidProject, LaunchQuantize, LfoRate, LfoShape, LineHome, MixParam, ParamHome, ParamId,
     ParamValue, PointShape, RackChainRef, RackRef, Ref, SampleMode, SatShape, ScaleRoot, ScaleType,
     Scaling, Session, SongPosition, Strip, WaveTable, MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK,
-    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_NOTES_PER_CLIP, MAX_PLACEMENTS,
-    MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
+    MAX_ENVELOPES_PER_CLIP, MAX_GROUP_DEPTH, MAX_LFOS_PER_TRACK, MAX_NOTES_PER_CLIP,
+    MAX_PLACEMENTS, MAX_RACKS_PER_HOST, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::plan::Crowded;
 
@@ -2476,23 +2476,25 @@ pub fn demo_song_with_a_moving_master() -> Result<Session, BuildError> {
     session(demo_song()?, &commands)
 }
 
+/// [`all_tracks_mastered`] のマスターで動かす値と、その端から端。
+const MASTER_VALUES: [(&str, f32, f32); 8] = [
+    ("track_mix/volume_db", -6.0, 0.0),
+    ("device_param/1/reverb_mix", 0.1, 0.6),
+    ("device_param/2/comp_threshold_db", -40.0, -10.0),
+    ("device_param/2/comp_ratio", 2.0, 8.0),
+    ("device_param/2/comp_makeup_db", 0.0, 6.0),
+    ("device_param/2/comp_mix", 0.5, 1.0),
+    ("device_param/3/lim_input_db", 0.0, 12.0),
+    ("device_param/3/lim_ceiling_db", -6.0, 0.0),
+];
+
 /// [`all_tracks_mastered`] のマスターの、音量とデバイスの 7 つの値を、曲の時間の線で動かし続けるもの。
 ///
 /// # Errors
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_tracks_mastered_along_the_song() -> Result<Session, BuildError> {
-    let targets = [
-        ("track_mix/volume_db", -6.0, 0.0),
-        ("device_param/1/reverb_mix", 0.1, 0.6),
-        ("device_param/2/comp_threshold_db", -40.0, -10.0),
-        ("device_param/2/comp_ratio", 2.0, 8.0),
-        ("device_param/2/comp_makeup_db", 0.0, 6.0),
-        ("device_param/2/comp_mix", 0.5, 1.0),
-        ("device_param/3/lim_input_db", 0.0, 12.0),
-        ("device_param/3/lim_ceiling_db", -6.0, 0.0),
-    ];
-    let commands: Result<Vec<Command>, BuildError> = targets
+    let commands: Result<Vec<Command>, BuildError> = MASTER_VALUES
         .into_iter()
         .map(|(to, low, high)| {
             let points: Vec<String> = (0..64)
@@ -2506,6 +2508,32 @@ pub fn all_tracks_mastered_along_the_song() -> Result<Session, BuildError> {
         })
         .collect();
     session(all_tracks_mastered()?, &commands?)
+}
+
+/// [`all_tracks_mastered`] のマスターの同じ値を、上限の数の LFO が、どれも揺らすもの。
+///
+/// # Errors
+///
+/// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
+pub fn all_tracks_mastered_swaying() -> Result<Session, BuildError> {
+    let track = Host::Master;
+    let mut commands = Vec::new();
+    for lfo in 1..=MAX_LFOS_PER_TRACK {
+        let (shape, rate) = (LfoShape::Sine, LfoRate::Beats(0.25 * lfo as f64));
+        commands.push(Command::LfoAdd { track, shape, rate });
+        for (to, ..) in MASTER_VALUES {
+            let target = to.parse();
+            let target = target.map_err(|error| BuildError::Json(format!("{to}: {error}")))?;
+            let (lfo, depth) = (lfo.into(), 0.05);
+            commands.push(Command::LfoSetDepth {
+                track,
+                lfo,
+                target,
+                depth,
+            });
+        }
+    }
+    session(all_tracks_mastered()?, &commands)
 }
 
 /// ノートが始まるまでの拍 ([`all_notes_waiting`])。

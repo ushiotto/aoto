@@ -8,7 +8,7 @@ use crate::broken::Broken;
 use crate::chain::{Around, Chain, Frame, Sides, Tables, TailBound};
 use crate::envelope::{Drive, Score};
 use crate::launch::{Entry, Lane};
-use crate::lfo::{SongClock, TrackMods};
+use crate::lfo::SongClock;
 use crate::loudness::heard::Start;
 use crate::meters::{self, Window};
 use crate::metronome::Beat;
@@ -180,7 +180,7 @@ impl Engine {
         let held = held.map_or(Beats::ZERO, BeatPosition::beats);
         let last = plan.tracks().len();
         let drive = self.scores.get_mut(last);
-        let drive = drive.filter(|_| !plan.master_lanes().is_empty());
+        let drive = drive.filter(|_| plan.master_moves());
         let drive = drive.map(|score| {
             // マスターは、曲から離れない。鳴っているものがなくても、時計は進める。
             score.record(None, block.start(), len);
@@ -189,7 +189,7 @@ impl Engine {
                 score,
                 lanes: plan.master_lanes(),
                 clock: &self.clock,
-                mods: TrackMods::NONE,
+                mods: plan.master_mods(),
                 stamp: plan.stamp().to_raw(),
             }
         });

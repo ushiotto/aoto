@@ -76,6 +76,12 @@ test("an LFO is found by its ID on its own track", () => {
   const add = { type: "lfo_add", track: { id: 10 }, shape: "sine", rate: { hz: 1 } } as const;
   expect(holdsLine(add, { seen, now: seen })).toBe(true);
   expect(holdsLine(add, { seen, now: project({ tracks: [] }) })).toBe(false);
+  // マスターは消えないので、足すのはいつでもできる。LFO は、マスターのものだけを見る。
+  const swayed = project({ tracks: [], master: { volume_db: 0, devices: [], lfos: [lfo] } });
+  expect(holdsLine({ ...add, track: "master" }, { seen, now: project({ tracks: [] }) })).toBe(true);
+  expect(holdsLine({ ...remove, track: "master" }, { seen: swayed, now: swayed })).toBe(true);
+  expect(holdsLine({ ...remove, track: "master" }, { seen: swayed, now: seen })).toBe(false);
+  expect(holdsLine(remove, { seen: swayed, now: swayed })).toBe(false);
 });
 
 test("a line along the song holds while the points that were seen are the points of now", () => {

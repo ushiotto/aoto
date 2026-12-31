@@ -2,7 +2,8 @@
 
 use crate::change::bit;
 use crate::change::checks::{
-    check_asset_exists, check_track_targets, keep_histories, keep_mapped, keep_routed,
+    check_asset_exists, check_master_targets, check_track_targets, keep_histories, keep_mapped,
+    keep_routed,
 };
 use crate::change::family::Devices;
 use crate::change::find::{broken, insertion, position, track_at, track_by_id};
@@ -10,7 +11,6 @@ use crate::change::{Change, Direction};
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
 use crate::ids::{DeviceId, Host, TrackId};
-use crate::mixer::Master;
 use crate::parameters::ParamError;
 use crate::project::{Project, SameBits};
 
@@ -255,12 +255,6 @@ impl Devices<'_> {
             Self::DeviceAdded { .. } | Self::DeviceRemoved { .. } => size_of::<Device>(),
         }
     }
-}
-
-/// 変更を当てたあとのマスターの曲の線の先が、どれもマスターにあるか。
-fn check_master_targets(master: &Master) -> Result<(), CommandError> {
-    let checked = master.check_lines();
-    checked.map_err(|problem| broken(format!("the master along the song: {problem}")))
 }
 
 /// `host` のチェーンと、その最初のエフェクトの位置 (0 始まり)。

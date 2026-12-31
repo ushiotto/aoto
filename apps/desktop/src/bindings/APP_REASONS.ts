@@ -104,7 +104,6 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"preset_misfit","of":{"name":"Warm","why":"other_part"}},
   {"name":"preset_misfit","of":{"name":"Warm","why":"whole_rack"}},
   {"name":"preset_misfit","of":{"name":"Warm","why":"not_a_rack"}},
-  {"name":"preset_misfit","of":{"name":"Warm","why":"no_lfo_here"}},
   {"name":"several_refused","of":{"of":3,"refused":2,"first":null}},
   {"name":"several_refused","of":{"of":3,"refused":2,"first":{"name":"broken_sound","of":{"path":"/Users/me/Sounds/kick.wav"}}}},
 ];

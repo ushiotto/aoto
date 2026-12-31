@@ -261,13 +261,13 @@ fn owner(change: &Change) -> Option<Owner> {
         | Change::Key { track_id, .. }
         | Change::Racks { track_id, .. }
         | Change::MacroValue { track_id, .. }
-        | Change::SongLine { track_id, .. } => id(track_id),
+        | Change::SongLine { track_id, .. }
+        | Change::Lfo { track_id, .. } => id(track_id),
         Change::Output { track_id, .. }
         | Change::Send { track_id, .. }
         | Change::StripValue { track_id, .. }
         | Change::StripSwitch { track_id, .. }
         | Change::StripMonitor { track_id, .. }
-        | Change::Lfo { track_id, .. }
         | Change::Pad { track_id, .. }
         | Change::PadParam { track_id, .. }
         | Change::Song { track_id, .. } => Some(Owner::Id(*track_id)),
@@ -976,33 +976,39 @@ impl<'a> Walk<'a> {
                 self.make(line_change(host, own.target, Some(own), None))?;
             }
         }
-        for (old, new) in self.lasting() {
-            for lfo in old.lfos.iter().rev() {
-                let kept = new.lfos.iter().any(|own| own.id == lfo.id);
+        let tracks = before.tracks.iter().map(|own| Host::Track(own.id));
+        for host in tracks.chain([Host::Master]) {
+            // 消えるトラックの LFO は、トラックと一緒に消える。
+            let (Some(old), Some(new)) = (before.lfos_of(host), after.lfos_of(host)) else {
+                continue;
+            };
+            for lfo in old.iter().rev() {
+                let kept = new.iter().any(|own| own.id == lfo.id);
                 let mut left = lfo.clone();
                 for own in &lfo.targets {
-                    if new.stored(own.target).is_none() {
+                    if after.stored(host, own.target).is_none() {
                         left.aim(own.target, None);
                     }
                 }
-                self.retune(old.id, Some(lfo), kept.then_some(&left))?;
+                self.retune(host, Some(lfo), kept.then_some(&left))?;
             }
         }
         Ok(())
     }
 
     /// LFO を `before` から `after` にする。足すときは、末尾に。
-    fn retune(&mut self, track_id: TrackId, before: Option<&Lfo>, after: Option<&Lfo>) -> Step {
+    fn retune(&mut self, host: Host<TrackId>, before: Option<&Lfo>, after: Option<&Lfo>) -> Step {
         if before == after {
             return Ok(());
         }
-        let lfos = &self.track(track_id)?.lfos;
+        let missing = || broken("there is no such track");
+        let lfos = self.state.lfos_of(host).ok_or_else(missing)?;
         let lfo = match before {
             Some(before) => number(lfos, |own| own.id == before.id)?,
             None => lfos.len() + 1,
         };
         self.make(Change::Lfo {
-            track_id,
+            track_id: host,
             lfo,
             before: before.cloned().map(Box::new),
             after: after.cloned().map(Box::new),
@@ -1153,6 +1159,7 @@ impl<'a> Walk<'a> {
         }
         let (old, new) = (&self.before.master, &self.after.master);
         self.draw(Host::Master, &old.lines, &new.lines)?;
+        self.sway(Host::Master, &new.lfos)?;
         for (old, new) in self.lasting() {
             self.set_track(old, new)?;
         }
@@ -1185,8 +1192,9 @@ impl<'a> Walk<'a> {
             volume_db,
             devices: _,
             racks: _,
-            // 先のデバイスが戻ってから描く ([`Self::up`])。
+            // 先のデバイスが戻ってから ([`Self::up`])。
             lines: _,
+            lfos: _,
         } = master;
         let old = self.before;
         if !old.tempo.same_bits(tempo) {
@@ -1409,12 +1417,18 @@ impl<'a> Walk<'a> {
         }
         self.set_pads(track_id, pads)?;
         self.set_strip(track_id, old.strip, *strip)?;
-        for lfo in lfos {
-            let mut before = self.track(track_id)?.lfos.iter();
-            let before = before.find(|own| own.id == lfo.id).cloned();
-            self.retune(track_id, before.as_ref(), Some(lfo))?;
-        }
+        self.sway(Host::Track(track_id), lfos)?;
         self.draw(Host::Track(track_id), &old.lines, lines)
+    }
+
+    /// `host` の LFO を `lfos` にする。消えるものは、もう消えている ([`Self::lift_lines`])。
+    fn sway(&mut self, host: Host<TrackId>, lfos: &[Lfo]) -> Step {
+        for lfo in lfos {
+            let mut before = self.state.lfos_of(host).unwrap_or_default().iter();
+            let before = before.find(|own| own.id == lfo.id).cloned();
+            self.retune(host, before.as_ref(), Some(lfo))?;
+        }
+        Ok(())
     }
 
     /// `host` の曲の線を、`old` から `new` にする。消えるものは、もう消えている ([`Self::lift_lines`])。
