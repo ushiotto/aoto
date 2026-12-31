@@ -23,6 +23,8 @@ const SR: u32 = 48_000;
 /// 1/32 拍のフレーム数と tick。場所は、すべてこの倍数で書く。
 const FRAMES: usize = 375;
 const TICKS: u64 = TICKS_PER_BEAT / 32;
+/// 新しい計画が届く間隔 (フレーム)。
+const SWAP: usize = 3_000;
 /// 小節を書き出しておく長さ。
 const WRITTEN: usize = 32 * 160;
 
@@ -144,19 +146,25 @@ impl Case {
         RenderPlan::new(Generation::FIRST, s.project(), s.runtime(), SR).with_meter(self.meter())
     }
 
-    /// `frames` フレームぶんを、`cuts` の長さで切って鳴らす。`seen` は、切れ目ごとに、書き終えたフレームの数と一緒に呼ぶ。
+    /// `frames` フレームぶんを、`cuts` の長さで切って鳴らす。計画は `next_plan` が作る: はじめと、前のものから [`SWAP`] フレームたったあとの切れ目で、
+    /// 新しいものに替わる (1 つの計画は、デバイスをエンジンに渡すので、2 度は使えない)。`seen` は、切れ目ごとに、書き終えたフレームの数と一緒に呼ぶ。
     fn play(
         &self,
         engine: &mut Engine,
-        plan: &RenderPlan,
+        mut next_plan: impl FnMut() -> RenderPlan,
         frames: usize,
         mut seen: impl FnMut(&Engine, usize),
     ) -> Vec<f32> {
         let mut out = vec![0.0; frames * 2];
         let mut done = 0;
+        let (mut plan, mut since) = (next_plan(), 0);
         for cut in self.cuts.iter().cycle() {
+            if since >= SWAP {
+                (plan, since) = (next_plan(), 0);
+            }
             let next = (done + cut).min(frames);
-            engine.render(plan, &mut out[done * 2..next * 2]);
+            engine.render(&plan, &mut out[done * 2..next * 2]);
+            since += next - done;
             done = next;
             seen(engine, done);
             if done == frames {
@@ -293,7 +301,7 @@ proptest! {
         run(&mut s, &case.setup());
         run(&mut s, &[Command::MetronomeSetEnabled { enabled: true }, Command::TransportStart]);
         let length = 32 * 20;
-        let heard = case.play(&mut Engine::new(SR), &case.plan(&s), length * FRAMES, |_, _| {});
+        let heard = case.play(&mut Engine::new(SR), || case.plan(&s), length * FRAMES, |_, _| {});
 
         let bars = case.bars();
         let own = case.signature_at(case.from);
@@ -340,17 +348,17 @@ proptest! {
         let mut stopped = s.clone();
         run(&mut stopped, &launch);
         let mut engine = Engine::new(SR);
-        case.play(&mut engine, &case.plan(&stopped), 1, |_, _| {});
+        case.play(&mut engine, || case.plan(&stopped), 1, |_, _| {});
         let before = *lines.iter().rfind(|line| **line <= case.from).expect("a border");
         prop_assert_eq!(head(&engine), Some(said(before)), "stopped at {}", case.from);
 
         run(&mut s, &[Command::TransportStart]);
         let mut engine = Engine::new(SR);
-        case.play(&mut engine, &case.plan(&s), gone * FRAMES, |_, _| {});
+        case.play(&mut engine, || case.plan(&s), gone * FRAMES, |_, _| {});
         run(&mut s, &launch);
         let now = case.from + gone;
         let next = *lines.iter().find(|line| **line >= now).expect("a border");
-        let plan = case.plan(&s);
+        let plan = || case.plan(&s);
         case.play(&mut engine, &plan, (next - now) * FRAMES + 1, |engine, done| {
             assert_eq!(head(engine).is_some(), done > (next - now) * FRAMES, "at {now}, border {next}");
         });
@@ -436,10 +444,11 @@ fn follows(case: &Case, counts: (u16, u16), rows: bool) -> Result<(), TestCaseEr
         }
         moves.push(now);
     }
+    // 鳴っている途中で、中身の同じ新しい計画が何度も届く: 次に移るところは、そのたびに決め直される。
     let mut wrong = None;
     case.play(
         &mut Engine::new(SR),
-        &case.plan(&s),
+        || case.plan(&s),
         length * FRAMES,
         |engine, done| {
             let launches = engine.launches();
