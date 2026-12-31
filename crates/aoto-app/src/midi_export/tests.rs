@@ -257,9 +257,10 @@ fn the_first_track_holds_the_tempo_and_the_meter() {
 fn a_song_file_holds_every_change_of_the_signature() {
     let mut session = session_of(&[(40, 0.0, 1.0)], 4.0);
     place(&mut session, 0.0, 16.0);
-    let change = |ticks, numerator, denominator| SignatureChange {
-        at: Beats::from_ticks(ticks),
-        signature: TimeSignature::new(numerator, denominator).expect("signature"),
+    let change = |ticks, numerator, denominator| Command::SignatureChangeSet {
+        at: Beats::from_ticks(ticks).to_f64().into(),
+        numerator,
+        denominator,
     };
     let beat = TICKS_PER_BEAT;
     // 3 つめと 4 つめは、ファイルでは同じ tick になる: あとのものが残る。
@@ -269,7 +270,9 @@ fn a_song_file_holds_every_change_of_the_signature() {
         change(13 * beat, 5, 16),
         change(13 * beat + 1, 2, 2),
     ];
-    let session = session.with_signatures(changes).expect("in order");
+    for change in &changes {
+        session.dispatch(change).expect("a change");
+    }
     let (file, _) = song_file(session.project()).expect("a song");
     let told = |file: &MidiFile| {
         let map = file.time_signature_map().into_iter();

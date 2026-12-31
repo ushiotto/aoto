@@ -400,13 +400,12 @@ fn a_follow_action_noticed_late_still_ends_at_its_turn() {
 /// 「1 小節で止まる」の長さは、始まったところの小節 (4 拍)。鳴っている途中で 3/4 になっても、書くのは、止まるところまで。
 #[test]
 fn a_pass_ends_at_the_bars_where_its_clip_began() {
-    let three = aoto_core::SignatureChange {
-        at: aoto_core::Beats::from_f64(2.0).expect("beats"),
-        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
-    };
-    let steady = Rig::new(8.0);
-    let song = steady.app.document().session().with_signatures(vec![three]);
-    let mut rig = Rig::of(song.expect("in order"));
+    let mut rig = Rig::new(8.0);
+    rig.run(Command::SignatureChangeSet {
+        at: 2.0.into(),
+        numerator: 3,
+        denominator: 4,
+    });
     rig.run(Command::ClipSetFollow {
         track: 1.into(),
         scene: 1.into(),

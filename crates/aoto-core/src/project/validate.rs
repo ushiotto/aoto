@@ -16,6 +16,7 @@ use crate::project::{
     check_velocity, Clip, Project, Track,
 };
 use crate::racks::check_racks;
+use crate::signatures::check_list;
 use crate::song::{check_placement_count, check_song};
 use std::collections::BTreeSet;
 
@@ -32,6 +33,10 @@ impl Project {
         let whole = Location::Project;
         located(whole, &self.tempo, check_tempo(self.tempo))?;
         located(whole, &"transport", self.transport.check())?;
+        check_list(&self.signatures).map_err(|problem| InvalidProject {
+            location: whole,
+            problem,
+        })?;
         let volume = MixParam::VolumeDb.check(self.master.volume_db);
         volume.map_err(|error| InvalidProject {
             location: whole,

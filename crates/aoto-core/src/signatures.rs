@@ -222,6 +222,19 @@ fn taken(changes: &mut Vec<SignatureChange>, at: Beats) -> Result<SignatureChang
     Ok(changes.remove(index))
 }
 
+/// コマンドを通らずに来た並び (ファイル、履歴、復旧用の記録) が、コマンドで作れるものか。悪いところは、番号 (1 始まり) で言う。
+pub(crate) fn check_list(changes: &[SignatureChange]) -> Result<(), String> {
+    let pairs = (2..).zip(changes.windows(2));
+    for (number, pair) in pairs {
+        if !pair.is_sorted_by(|a, b| a.at < b.at) {
+            return Err(format!(
+                "signature change {number} does not start after the one before it"
+            ));
+        }
+    }
+    check_changes(changes).map_err(|error| error.to_string())
+}
+
 /// 並びとして置けるか: 曲の頭にも、曲の終わりより先にもなく、多すぎない。並びの順は、見ない。
 pub(crate) fn check_changes(changes: &[SignatureChange]) -> Result<(), ValueError> {
     if changes.iter().any(|own| own.at == Beats::ZERO) {

@@ -90,18 +90,11 @@ impl Project {
 
 /// 曲の途中の、拍子の変化。`at` から先が `signature` になる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct SignatureChange {
     pub at: Beats,
     pub signature: TimeSignature,
-}
-
-/// 変化の並びとして正しいか: 始まる順で、曲の頭にはない。
-pub(crate) fn in_order(changes: &[SignatureChange]) -> bool {
-    let starts = changes.iter().map(|own| own.at);
-    std::iter::once(Beats::ZERO)
-        .chain(starts)
-        .is_sorted_by(|a, b| a < b)
 }
 
 /// 曲のテンポ。
@@ -198,7 +191,7 @@ impl Meter {
         let first = project.transport.time_signature;
         let changes = project.signatures.iter();
         let own = Self::changing(first, changes.map(|own| (own.at, own.signature)));
-        // 並びはいつも正しい (`Project::check`)。
+        // 並びはいつも正しい ([`Project::validate`])。
         own.unwrap_or_else(|| Self::constant(first))
     }
 

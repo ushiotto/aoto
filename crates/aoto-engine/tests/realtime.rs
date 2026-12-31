@@ -1384,21 +1384,20 @@ fn render_never_allocates_through_seeks_loop_wraps_count_ins_and_clicks() {
 /// 拍子の並びを写しも解放もしない。計画は、音声スレッドの外で捨てる。
 #[test]
 fn a_song_of_many_signatures_costs_the_callback_no_allocation_and_no_free() {
-    let signature = |numerator| TimeSignature::new(numerator, 8).expect("signature");
-    let changes = (1..=256_u64).map(|at| {
-        let numerator = if at.is_multiple_of(2) { 2 } else { 3 };
-        SignatureChange {
-            at: Beats::from_ticks(at * TICKS_PER_BEAT),
-            signature: signature(numerator),
-        }
-    });
     let mut s = Session::demo();
     s.dispatch(&Command::TimeSignatureSet {
         numerator: 4,
         denominator: 8,
     })
     .expect("signature");
-    let mut s = s.with_signatures(changes.collect()).expect("in order");
+    for at in 1..=256_u16 {
+        s.dispatch(&Command::SignatureChangeSet {
+            at: f64::from(at).into(),
+            numerator: if at.is_multiple_of(2) { 2 } else { 3 },
+            denominator: 8,
+        })
+        .expect("a change");
+    }
     for scene in 1..=s.project().scenes.len() {
         // 空の行は、進む先にならない。
         let _ = s.dispatch(&Command::SceneSetFollow {
