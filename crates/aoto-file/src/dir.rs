@@ -20,6 +20,32 @@ use crate::files::Replace;
 use crate::identity::Stamp;
 use crate::removal::Permit;
 
+/// 排他 (`flock`) を掛けてあるファイル。手放すと、排他をはっきり外す。
+///
+/// 閉じるだけでは足りない: `flock` は、開いたものと、その写しが全部閉じるまで続く。子プロセスは、始まる途中で、親の開いている
+/// ものの写しを少しのあいだ持つので、手放したはずのものを、次の人が「使われている」と断られる (#462)。
+#[derive(Debug)]
+pub(crate) struct Locked(File);
+
+impl Locked {
+    /// もう排他を掛けてある `file` を持つ。
+    pub(crate) fn holding(file: File) -> Self {
+        Self(file)
+    }
+
+    /// 子プロセスが持つのと同じ、開いたファイルの写し。
+    #[cfg(test)]
+    pub(crate) fn copy_of_a_child(&self) -> File {
+        self.0.try_clone().expect("a copy")
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// 開いたまま持つフォルダ。
 #[derive(Debug)]
 pub struct Dir {
@@ -302,6 +328,17 @@ impl Dir {
         taken
     }
 
+    /// 押さえていたのを、いま外す。閉じるだけでは足りないわけは、[`Locked`]。
+    pub(crate) fn unlock(&self) {
+        let _ = self.flock(rustix::fs::FlockOperation::Unlock);
+    }
+
+    /// 子プロセスが持つのと同じ、この開いたフォルダの写し。
+    #[cfg(test)]
+    pub(crate) fn copy_of_a_child(&self) -> std::os::fd::OwnedFd {
+        self.fd.try_clone().expect("a copy")
+    }
+
     fn flock(&self, operation: rustix::fs::FlockOperation) -> std::io::Result<Taken> {
         loop {
             match rustix::fs::flock(&self.fd, operation) {
@@ -503,4 +540,26 @@ pub(crate) fn ours_alone(found: &Metadata) -> Result<(), &'static str> {
         return Err("a file of another user");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 子プロセスが写しをまだ持っていても、手放した排他は、すぐに次の人が取れる (#462)。
+    #[test]
+    fn a_lock_let_go_is_free_even_while_a_child_still_holds_a_copy() {
+        let path = std::env::temp_dir().join(format!("aoto-dir-child-{}", std::process::id()));
+        let open = || {
+            let file = File::create(&path).expect("open");
+            file.try_lock().map(|()| Locked::holding(file))
+        };
+        let held = open().expect("the first");
+        let copy = held.copy_of_a_child();
+        assert!(open().is_err(), "持っているあいだは、取れない");
+        drop(held);
+        open().expect("free as soon as it is let go");
+        drop(copy);
+        let _ = std::fs::remove_file(&path);
+    }
 }

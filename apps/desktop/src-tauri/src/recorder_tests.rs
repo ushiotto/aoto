@@ -388,7 +388,7 @@ fn changing_the_input_touches_neither_the_output_nor_the_running_take() {
     studio.stop();
     let result = studio.finish();
     assert_eq!((result.sample_rate, result.frames), (48_000, 2 * RATE));
-    assert!(matches!(result.fate, TakeFate::Placed { .. }));
+    assert!(matches!(result.fate, TakeFate::Placed { .. }), "{result:?}");
     studio.edit(Command::Undo);
     studio.assert_put_away();
     studio.start();
@@ -618,7 +618,7 @@ fn the_input_s_own_reports_of_dropouts_are_counted() {
     studio.stop();
     let result = studio.finish();
     assert_eq!((result.xruns, reason(&result)), (3, None));
-    assert!(matches!(result.fate, TakeFate::Placed { .. }));
+    assert!(matches!(result.fate, TakeFate::Placed { .. }), "{result:?}");
 }
 
 /// 入力が止まって終わった録音の頼みを、エンジンが持ち続けない。
@@ -704,7 +704,10 @@ fn losing_the_input_ends_the_take_with_what_arrived_and_the_song_goes_on() {
         let result = studio.finish();
         assert_eq!(end_of(&result), TakeEnd::InputLost, "{name}");
         assert_eq!(reason(&result), Some(AudioRefusalReason::InputLost));
-        assert!(matches!(result.fate, TakeFate::Placed { .. }), "{name}");
+        assert!(
+            matches!(result.fate, TakeFate::Placed { .. }),
+            "{name}: {result:?}"
+        );
         assert!((RATE * 9 / 10..RATE * 12 / 10).contains(&result.frames));
         assert_eq!(studio.mock.opened(), opened, "{name}");
         studio.assert_put_away();
@@ -724,7 +727,10 @@ fn reopening_the_output_ends_the_take_and_the_next_one_works() {
         studio.run(&request);
         let result = studio.finish();
         assert_eq!(end_of(&result), TakeEnd::OutputLost, "{name}");
-        assert!(matches!(result.fate, TakeFate::Placed { .. }), "{name}");
+        assert!(
+            matches!(result.fate, TakeFate::Placed { .. }),
+            "{name}: {result:?}"
+        );
         assert!(result.frames >= RATE * 9 / 10, "{name}: {}", result.frames);
         studio.assert_put_away();
     }
@@ -771,7 +777,7 @@ fn opening_another_document_ends_the_take_and_keeps_it() {
     studio.run(&Request::New { expected: ANY });
     let result = studio.finish();
     assert_eq!(end_of(&result), TakeEnd::DocumentReplaced);
-    assert!(matches!(result.fate, TakeFate::Kept { .. }));
+    assert!(matches!(result.fate, TakeFate::Kept { .. }), "{result:?}");
     let takes = studio.takes();
     assert_eq!(takes.len(), 1);
     assert_eq!(takes[0].state, StoredTakeState::Finished);
