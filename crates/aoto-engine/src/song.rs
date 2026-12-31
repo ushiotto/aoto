@@ -27,13 +27,12 @@ pub(crate) mod fade;
 
 use std::sync::Arc;
 
-use aoto_core::{
-    Beats, Bpm, Clip, ClipContent, ClipId, ClipOrigin, Fades, Placement, Project, Track,
-};
+use aoto_core::{Beats, Clip, ClipContent, ClipId, ClipOrigin, Fades, Placement, Project, Track};
 
 use crate::launch::Entry;
 use crate::names::{name, Names};
 use crate::plan::ClipPlan;
+use crate::song_time::SongTime;
 use crate::timeline::Timeline;
 use fade::Slope;
 
@@ -281,7 +280,7 @@ pub fn frame_of(project: &Project, beat: Beats, sample_rate: u32) -> u64 {
 
 fn clock(project: &Project, sample_rate: u32) -> Timeline {
     let rate = aoto_core::SampleRate::clamped(sample_rate);
-    Timeline::new(rate, Bpm::clamped(project.tempo))
+    Timeline::new(rate, SongTime::of(project).tempo().of_the_whole_song())
 }
 
 /// `project` の曲の長さ (フレーム)。拍 0 から、最後の配置の終わりまでで、端数は次のフレームへ切り上げる。配置がなければ `None`。

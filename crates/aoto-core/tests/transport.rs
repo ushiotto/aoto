@@ -8,7 +8,7 @@
 
 use aoto_core::{
     BarBeatTick, Beats, Bpm, Command, PunchWindow, SampleFrame, SampleRate, Session, SongPosition,
-    TempoMap, TimeSignature, TransportSettings, TICKS_PER_BEAT,
+    TempoClock, TimeSignature, TransportSettings, TICKS_PER_BEAT,
 };
 
 fn signature(numerator: u8, denominator: u8) -> TimeSignature {
@@ -271,16 +271,20 @@ fn the_punch_window_takes_its_in_point_and_leaves_out_its_out_point() {
 
     // フレームで: 入りの拍を含むフレームから、出の拍を含むフレームの手前まで。
     // 120 BPM、48 kHz: 2 拍 = 48000 フレーム、6 拍 = 144000 フレーム。
-    let clock = TempoMap::constant(Bpm::new(120.0).expect("bpm"))
-        .clock(SampleRate::new(48_000).expect("rate"));
+    let clock = TempoClock::constant(
+        Bpm::new(120.0).expect("bpm"),
+        SampleRate::new(48_000).expect("rate"),
+    );
     let frame = SampleFrame::new;
     assert!(!window.contains_frame(&clock, frame(47_999)));
     assert!(window.contains_frame(&clock, frame(48_000)));
     assert!(window.contains_frame(&clock, frame(143_999)));
     assert!(!window.contains_frame(&clock, frame(144_000)));
     // 割り切れないテンポでも、フレームの窓は、拍の窓を含むフレームちょうど。
-    let clock = TempoMap::constant(Bpm::new(133.7).expect("bpm"))
-        .clock(SampleRate::new(44_100).expect("rate"));
+    let clock = TempoClock::constant(
+        Bpm::new(133.7).expect("bpm"),
+        SampleRate::new(44_100).expect("rate"),
+    );
     let (first, past) = (clock.frame_at(start), clock.frame_at(end));
     assert!(window.contains_frame(&clock, first) && !window.contains_frame(&clock, past));
     assert!(clock.beats_at(first) <= start && start < clock.beats_at(first.saturating_add(1)));

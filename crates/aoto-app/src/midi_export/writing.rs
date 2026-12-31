@@ -75,11 +75,11 @@ impl App {
             }
             MidiWhat::Song => Score::Song(Box::new(project.clone())),
         };
-        aoto_file::save::check_destination(out, self.recovery_area.as_deref())?;
+        aoto_file::save::check_destination(&*self.files, out, self.recovery_area.as_deref())?;
         let writing = MidiWriting {
             out: out.to_owned(),
             project: self.document.path().map(Path::to_owned),
-            before: Before::at(out),
+            before: Before::at(&*self.files, out),
             score,
         };
         self.begin(request, Commit::MidiExport, Plan::MidiExport(writing))

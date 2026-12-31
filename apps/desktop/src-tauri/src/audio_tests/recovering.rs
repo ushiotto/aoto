@@ -73,7 +73,15 @@ fn a_device_unplugged_while_playing_fails_over_to_the_default_and_plays_the_docu
 
     // そのあとの編集も、新しい流れに届く。
     rig.edit(Command::TempoSet { bpm: 99.0 });
-    assert_eq!(rig.mock.latest().expect("a plan").bpm(), Bpm::clamped(99.0));
+    assert_eq!(
+        rig.mock
+            .latest()
+            .expect("a plan")
+            .time()
+            .tempo()
+            .at(aoto_core::Beats::ZERO),
+        Bpm::clamped(99.0)
+    );
     rig.assert_consistent();
 }
 
@@ -131,7 +139,10 @@ fn with_no_output_left_it_stays_failed_edits_still_work_and_the_next_start_plays
     // 鳴るのは、止まっているあいだに編集した、いまの文書。
     let plan = rig.mock.latest().expect("a plan");
     assert_eq!(plan, rig.plan_at(96_000));
-    assert_eq!(plan.bpm(), Bpm::clamped(77.0));
+    assert_eq!(
+        plan.time().tempo().at(aoto_core::Beats::ZERO),
+        Bpm::clamped(77.0)
+    );
     rig.assert_consistent();
 }
 

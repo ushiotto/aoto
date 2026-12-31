@@ -435,6 +435,89 @@ const OPENING_CALLS: [&str; 5] = [
     ".source.enter(",
 ];
 
+/// パスのファイルを直に開く・見る・たどってよいコードと、その理由。ほかは、ディスクの口 (`Files::open_file`・`metadata`・`real_path`) を通す:
+/// 通さないと、錠の中で触っていても、`aoto-app/tests/assets/touches.rs` が数えられない。
+const LOOKS: [(&str, &str); 16] = [
+    (
+        "crates/aoto-file/src/files.rs",
+        "操作の口 (Files) の、本物のディスク",
+    ),
+    (
+        "crates/aoto-file/src/own.rs",
+        "aoto の設定の場所。利用者のドライブにはない",
+    ),
+    ("crates/aoto-file/src/setting.rs", "aoto の設定の場所"),
+    ("crates/aoto-file/src/recovery.rs", "復旧用の記録の場所"),
+    ("crates/aoto-app/src/recovery.rs", "復旧用の記録の場所"),
+    (
+        "crates/aoto-file/src/library.rs",
+        "選んだライブラリの場所。仕事の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/assets/original.rs",
+        "取り込むもとのファイル。準備の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/sounds/mod.rs",
+        "足す音のフォルダ。仕事の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/lib.rs",
+        "ファイルがあるか (load_or_default)。CLI のファイルモードだけ",
+    ),
+    (
+        "crates/aoto-app/src/document.rs",
+        "ProjectFile。CLI のファイルモードだけで、錠はない",
+    ),
+    (
+        "crates/aoto-app/src/on_file/rounds.rs",
+        "CLI のファイルモードだけで、錠はない",
+    ),
+    (
+        "apps/desktop/src-tauri/src/reopening.rs",
+        "起動のとき、前回のプロジェクトが答えるかを、錠の外で先に見る",
+    ),
+    (
+        "apps/desktop/src-tauri/src/private_file.rs",
+        "アプリの設定ファイル",
+    ),
+    (
+        "apps/desktop/src-tauri/src/preferences.rs",
+        "アプリの設定ファイル",
+    ),
+    (
+        "apps/desktop/src-tauri/src/listen_tests.rs",
+        "テスト (名前で選んで動かすもの)",
+    ),
+    (
+        "crates/aoto-ipc/src/elsewhere.rs",
+        "起動中のアプリのソケットの場所を並べる。CLI の側",
+    ),
+];
+
+/// 出荷しない、テストと計測の道具のクレート。
+const TOOLS: [&str; 3] = [
+    "crates/aoto-cases/",
+    "crates/aoto-harness/",
+    "crates/aoto-props/",
+];
+
+/// パスのファイルを開く・見る・たどる、std の呼び方。
+const LOOKING_CALLS: [&str; 12] = [
+    "File::open(",
+    "OpenOptions::new(",
+    "fs::metadata(",
+    "fs::symlink_metadata(",
+    "fs::canonicalize(",
+    "fs::read(",
+    "fs::read_to_string(",
+    "fs::read_dir(",
+    ".canonicalize()",
+    ".exists()",
+    ".try_exists()",
+    ".read_dir()",
+];
+
 /// テストのモジュールの宣言 `line` の名前と、中身がこのファイルにあるか (`mod … {`)。
 fn module(line: &str) -> Option<(&str, bool)> {
     let rest = line.strip_prefix("mod ")?;
@@ -622,6 +705,27 @@ fn folders_are_opened_through_the_disk_that_a_test_can_replace() {
     assert_eq!(
         seen, expected,
         "OPENS に、もうフォルダを直に開いていないファイルがあります"
+    );
+}
+
+/// パスのファイルを開くこと・見ることも、テストの身代わりのディスクに、いつも見える。
+#[test]
+fn paths_are_looked_at_through_the_disk_that_a_test_can_replace() {
+    let (mut seen, mut elsewhere) = callers(&LOOKING_CALLS, &LOOKS);
+    let ships = |line: &String| !TOOLS.iter().any(|tool| line.starts_with(tool));
+    seen.retain(ships);
+    elsewhere.retain(ships);
+    assert!(
+        elsewhere.is_empty(),
+        "パスのファイルを直に開くか見ています:\n{}\n\
+         答えないドライブでは、見るだけでも返りません。アプリの錠の中で触っていないかを数えられるように、aoto_file::Files の \
+         open_file・metadata・real_path を呼んでください。利用者のドライブに触らないものなら、LOOKS に理由を書いてください。",
+        elsewhere.join("\n")
+    );
+    let expected: BTreeSet<String> = LOOKS.iter().map(|(file, _)| (*file).to_owned()).collect();
+    assert_eq!(
+        seen, expected,
+        "LOOKS に、もうファイルを直に見ていないファイルがあります"
     );
 }
 

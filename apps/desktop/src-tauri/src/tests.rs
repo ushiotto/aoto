@@ -330,7 +330,10 @@ fn a_refused_command_changes_neither_the_document_nor_the_sound() {
 fn undo_goes_through_the_same_door_and_restores_the_sound() {
     let (state, mut output) = state();
     handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("tempo");
-    assert_eq!(live(&mut output).bpm(), Bpm::clamped(99.0));
+    assert_eq!(
+        live(&mut output).time().tempo().at(aoto_core::Beats::ZERO),
+        Bpm::clamped(99.0)
+    );
     let view = handle(&state, &dispatch(Command::Undo)).expect("undo");
     assert_eq!(*view.project, Project::demo());
     assert_sounds_like(&mut output, &view);

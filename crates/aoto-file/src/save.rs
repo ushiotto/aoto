@@ -89,7 +89,7 @@ use crate::progress::{Metered, Part, Progress};
 use crate::removal::{self, Cleared};
 use crate::temporary::{Draft, Own, Sealed};
 use crate::validation::check_size;
-use crate::{AssetFolder, Disk, Displaced, FileError, Files, Identify, Identity, Which};
+use crate::{AssetFolder, Displaced, FileError, Files, Identify, Identity, Which};
 
 /// 排他を、ふだん待つ時間の上限。書き手は、読んで・変えて・書くあいだしか排他を持たないので、
 /// これだけ待っても取れないのは、相手が止まっているとき。
@@ -272,9 +272,9 @@ impl Place {
     /// # Errors
     ///
     /// [`Place::open`] と同じ。読めないとき、プロジェクトファイルの上限より大きいとき。
-    pub fn identity(&self) -> Result<Option<Identity>, FileError> {
+    pub fn identity(&self, files: &(impl Files + ?Sized)) -> Result<Option<Identity>, FileError> {
         let progress = Progress::default();
-        let seen = self.see(&Disk, &progress.part(0), None)?;
+        let seen = self.see(files, &progress.part(0), None)?;
         Ok(seen.map(|(seen, _)| seen.identity))
     }
 
@@ -356,12 +356,7 @@ impl Place {
 /// # Errors
 ///
 /// `path` がファイル名で終わっていないとき、フォルダを開けないとき、リンクが輪になっているとき。
-pub fn resolve(path: &Path) -> Result<Place, FileError> {
-    resolve_on(&Disk, path)
-}
-
-/// [`resolve`] を、ファイルシステム (`files`) を決めて行う。
-pub(crate) fn resolve_on(files: &(impl Files + ?Sized), path: &Path) -> Result<Place, FileError> {
+pub fn resolve(files: &(impl Files + ?Sized), path: &Path) -> Result<Place, FileError> {
     let not_a_name = || FileError::NotAFileName {
         path: path.to_owned(),
     };
@@ -689,12 +684,16 @@ impl WriteLock {
 /// # Errors
 ///
 /// 中のとき ([`FileError::Managed`])。
-pub fn check_destination(path: &Path, managed: Option<&Path>) -> Result<(), FileError> {
+pub fn check_destination(
+    files: &(impl Files + ?Sized),
+    path: &Path,
+    managed: Option<&Path>,
+) -> Result<(), FileError> {
     // 開けないフォルダのことは、保存そのものが言う。
-    let Ok(place) = resolve(path) else {
+    let Ok(place) = resolve(files, path) else {
         return Ok(());
     };
-    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let real = |path: &Path| files.real_path(path).unwrap_or_else(|_| path.to_owned());
     let folder = real(folder(&place.path));
     let is_assets = |name: &OsStr| {
         let extension = Path::new(name).extension();
@@ -750,7 +749,7 @@ pub(crate) fn replace_when<E: From<FileError>>(
     let Target { belief, seen } = target;
     let (Target { seen, .. }, mode) = Target::compare(files, place, belief, seen, writing, &part)?;
     if seen.is_none() {
-        check_destination(&place.path, None)?;
+        check_destination(files, &place.path, None)?;
     } else {
         // 書き込めないファイル (読み取り専用にしてある) は、置き換えずに断る。
         place.dir.check_writable(&place.name).map_err(io())?;
@@ -840,7 +839,7 @@ impl<F: Files + ?Sized> Saving<'_, F> {
         };
         self.discard(sealed);
         if error.kind() == std::io::ErrorKind::AlreadyExists {
-            return Err(place.conflict(Conflict::Exists, place.identity().ok().flatten()));
+            return Err(place.conflict(Conflict::Exists, place.identity(self.files).ok().flatten()));
         }
         Err(FileError::io(&place.path)(error))
     }
@@ -858,7 +857,7 @@ impl<F: Files + ?Sized> Saving<'_, F> {
     ) -> Result<(), FileError> {
         let (files, place) = (self.files, self.place);
         let (dir, name, temporary) = (&place.dir, &place.name, sealed.name());
-        let changed = || place.conflict(Conflict::Changed, place.identity().ok().flatten());
+        let changed = || place.conflict(Conflict::Changed, place.identity(files).ok().flatten());
         let swapped = match moves::swap(files, dir, sealed, name) {
             Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
                 // 入れ替えられないボリューム。直前に見た目を確かめて、置き換える (「言えること・言えないこと」)。
@@ -920,7 +919,7 @@ impl<F: Files + ?Sized> Saving<'_, F> {
             path: place.path.clone(),
             kept: dir.shown(&kept),
             written: moves::holds(dir, name, sealed).then_some(writing),
-            found: place.identity().ok().flatten(),
+            found: place.identity(files).ok().flatten(),
         })
         .into())
     }
