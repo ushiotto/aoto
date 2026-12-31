@@ -27,8 +27,19 @@ fn stored(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// `seeds` を読むテストの場所になりうるファイル。proptest の `SourceParallel` の裏返し: `lib.rs` か `main.rs` のあるフォルダの隣の
-/// `proptest-regressions` に、同じ形で並ぶ。どちらもなければ (`tests/x.rs`)、テストの隣の `x.proptest-regressions`。
+/// proptest が、テストのファイル `source` の種を探す場所 (`SourceParallel`)。上へたどって最初に `lib.rs` か `main.rs` のあるフォルダの、
+/// 隣の `proptest-regressions` に、同じ形で並ぶ。`root` までのどこにもなければ (`tests/x.rs`)、テストの隣の `x.proptest-regressions`。
+fn place(root: &Path, source: &Path) -> PathBuf {
+    let above = source.ancestors().skip(1);
+    let mut above = above.take_while(|dir| dir.starts_with(root));
+    let top = above.find(|dir| dir.join("lib.rs").is_file() || dir.join("main.rs").is_file());
+    match top.and_then(|top| Some((top.parent()?, source.strip_prefix(top).ok()?))) {
+        Some((beside, own)) => beside.join(FOLDER).join(own).with_extension("txt"),
+        None => source.with_extension(FOLDER),
+    }
+}
+
+/// `seeds` を読むつもりのテストになりうるファイル。
 fn sources(seeds: &Path) -> Vec<PathBuf> {
     if seeds.extension().is_some_and(|own| own == FOLDER) {
         return vec![seeds.with_extension("rs")];
@@ -44,17 +55,67 @@ fn sources(seeds: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// その種を読むテストがあるか。
-fn is_read(seeds: &Path) -> bool {
-    sources(seeds).iter().any(|source| {
-        std::fs::read_to_string(source).is_ok_and(|text| {
-            text.lines().any(|line| {
-                line.trim_start()
-                    .trim_start_matches("proptest::")
-                    .starts_with("proptest!")
-            })
+/// ランダムなテストのあるファイルか。
+fn tries(source: &Path) -> bool {
+    std::fs::read_to_string(source).is_ok_and(|text| {
+        text.lines().any(|line| {
+            line.trim_start()
+                .trim_start_matches("proptest::")
+                .starts_with("proptest!")
         })
     })
+}
+
+/// その種が読まれないなら、そのわけ。
+fn lost(root: &Path, seeds: &Path) -> Option<String> {
+    let sources = sources(seeds);
+    let mut tried = sources.iter().filter(|source| tries(source)).peekable();
+    let short = |path: &Path| {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    };
+    let Some(first) = tried.peek().map(|source| place(root, source)) else {
+        return Some(format!("{}: 読むテストがない", short(seeds)));
+    };
+    let read = tried.any(|source| place(root, source) == seeds);
+    (!read).then(|| format!("{}: 正しい場所は {}", short(seeds), short(&first)))
+}
+
+/// `main.rs` のあるフォルダのテストの隣に置いた種は、読まれない: 並びのフォルダを指して落ちる。
+#[test]
+fn seeds_beside_a_test_that_looks_elsewhere_are_lost() {
+    let folder = aoto_cases::Folder::new("stored-failures");
+    let root: &Path = folder.as_ref();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+        std::fs::write(&path, text).expect("write");
+        path
+    };
+    write("a/tests/durable/main.rs", "mod journal;");
+    let random = format!("{}! {{}}", "proptest");
+    write("a/tests/durable/journal.rs", &random);
+    write("a/tests/alone.rs", &random);
+    let beside = write("a/tests/durable/journal.proptest-regressions", "cc 1");
+    let why = lost(root, &beside).expect("lost");
+    assert!(
+        why.ends_with("a/tests/proptest-regressions/journal.txt"),
+        "{why}"
+    );
+    for read in [
+        "a/tests/proptest-regressions/journal.txt",
+        "a/tests/alone.proptest-regressions",
+    ] {
+        assert_eq!(lost(root, &write(read, "cc 1")), None, "{read}");
+    }
+    for unread in [
+        "a/tests/proptest-regressions/alone.txt",
+        "a/tests/gone.proptest-regressions",
+    ] {
+        assert!(lost(root, &write(unread, "cc 1")).is_some(), "{unread}");
+    }
 }
 
 #[test]
@@ -65,22 +126,13 @@ fn every_stored_failure_is_still_tried() {
     stored(&root.join("apps/desktop/src-tauri"), &mut found);
     // 何も見つけない検査は、いつも通る。
     assert!(found.len() > 20, "only {} files", found.len());
-    let lost: Vec<String> = found
-        .iter()
-        .filter(|seeds| !is_read(seeds))
-        .map(|seeds| {
-            seeds
-                .strip_prefix(&root)
-                .unwrap_or(seeds)
-                .display()
-                .to_string()
-        })
-        .collect();
+    let lost: Vec<String> = found.iter().filter_map(|own| lost(&root, own)).collect();
     assert!(
         lost.is_empty(),
-        "\n前に見つけた失敗の種を、読むテストがありません:\n  {}\n\n\
+        "\n前に見つけた失敗の種が、試されていません:\n  {}\n\n\
          テスト (`proptest!`) を別のファイルへ動かしたら、種のファイルも、同じ形の場所へ `git mv` してください \
-         (`src/a/b.rs` なら `proptest-regressions/a/b.txt`、`tests/x.rs` なら `tests/x.proptest-regressions`)。\n",
+         (`src/a/b.rs` なら `proptest-regressions/a/b.txt`、`tests/x.rs` なら `tests/x.proptest-regressions`、\
+         `main.rs` のある `tests/a/b.rs` なら `tests/proptest-regressions/b.txt`)。\n",
         lost.join("\n  ")
     );
 }
