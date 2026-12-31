@@ -13,21 +13,21 @@ pub(super) const ANY_GROWL: &str = "<sound>.wav";
 
 /// 1 秒: 高さの上がっていくのこぎり波、まんなかだけは高さのない雑音。
 pub(super) fn growl() -> Vec<u8> {
-    let (mut phase, mut noise) = (0.0_f64, 0x2545_f491_u32);
-    let samples: Vec<f32> = (0..48_000_u32)
+    let (mut phase, mut noise) = (0.0_f32, 0x2545_f491_u32);
+    let samples: Vec<f32> = (0..48_000_u16)
         .map(|frame| {
-            let at = f64::from(frame) / 48_000.0;
+            let at = f32::from(frame) / 48_000.0;
             phase = (phase + (55.0 + 110.0 * at) / 48_000.0).fract();
             noise ^= noise << 13;
             noise ^= noise >> 17;
             noise ^= noise << 5;
-            let hiss = f64::from(noise) / f64::from(u32::MAX) * 2.0 - 1.0;
-            let value = if (0.4..0.6).contains(&at) {
+            let hiss = u16::try_from(noise >> 16).expect("16 bits");
+            let hiss = f32::from(hiss) / 32_768.0 - 1.0;
+            if (0.4..0.6).contains(&at) {
                 hiss * 0.6
             } else {
                 (phase * 2.0 - 1.0) * (1.0 - 0.5 * at)
-            };
-            value as f32
+            }
         })
         .collect();
     let file = std::io::Cursor::new(Vec::new());
