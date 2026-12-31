@@ -645,6 +645,15 @@ fn the_report_of_the_stems_says_what_became_of_each_track() {
     let solo = Some(StemSilence::Solo);
     assert_eq!(why, [Some(StemSilence::Muted), solo, solo, None]);
     assert!(silent.files.iter().all(|own| own.peak_db.is_none()));
+
+    // オフなら、ほかのわけより先に、そう言う。
+    rig.run(Command::TrackSetOff {
+        track: 1.into(),
+        off: true,
+    });
+    let (_, silent) = export(&mut rig, cut);
+    assert_eq!(silent.files[0].silenced, Some(StemSilence::Off));
+    assert_eq!(silent.files[1].silenced, solo);
 }
 
 /// 復旧用のフォルダには、書き出さない (aoto が自分で片付けるところ)。ステムのフォルダも。中のフォルダでも、始める前に断る。

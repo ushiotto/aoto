@@ -113,6 +113,7 @@ export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">
   track_set_mix: "steps",
   track_set_monitor: "once",
   track_set_mute: "once",
+  track_set_off: "once",
   track_set_output: "once",
   track_set_solo: "once",
   warp_marker_add: "once",

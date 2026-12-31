@@ -331,6 +331,11 @@ impl Slots {
                     Whose::Changed => {}
                 }
             }
+            if track.off && chain.route.is_shut() {
+                // オフで、もう何も出ない。拍だけは進めておき、戻したときに、いまの位置から入る。
+                *sounded = Entry::Silent;
+                continue;
+            }
             let sounding = lane.sounding(track);
             let launch = lane.entry();
             // 起動し直した (か、フォローアクションで移った) トラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
@@ -349,7 +354,7 @@ impl Slots {
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
             if !same {
-                flow.drop_clip(frame);
+                flow.drop_clip(frame, clip.is_some());
             }
             let changed = flow.take_changed();
             if changed.is_some() {

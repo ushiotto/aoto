@@ -69,7 +69,7 @@ fn save_bringing(
     let writing = aoto_file::check_target(path, session)?;
     let progress = Progress::default();
     let target = aoto_file::prepare_target(&task(files, &progress), path, belief, writing)?;
-    let to = AssetFolder::of_project(path)?;
+    let to = AssetFolder::of_project(&Disk, path)?;
     let contents = session.asset_contents();
     let task = task(files, &progress);
     let ready = assets::prepare_bring(task, from, &to, Held::default(), &contents)?;
@@ -95,7 +95,7 @@ impl Studio {
     }
 
     fn assets(&self) -> AssetFolder {
-        AssetFolder::of_project(&self.folder.song()).expect("folder")
+        AssetFolder::of_project(&Disk, &self.folder.song()).expect("folder")
     }
 
     fn dir(&self) -> PathBuf {
@@ -308,7 +308,7 @@ fn a_save_elsewhere_brings_the_assets_before_the_project_file_changes() {
         }
         // もとのプロジェクトのままか、すべてのアセットがそろった新しいプロジェクト。間はない。
         let now = aoto_file::load(&target).unwrap_or_else(|error| panic!("{fault:?}: {error}"));
-        let to = AssetFolder::of_project(&target).expect("folder");
+        let to = AssetFolder::of_project(&Disk, &target).expect("folder");
         if now == session {
             let contents = sources.iter().map(|source| &source.content);
             assert_eq!(
@@ -376,11 +376,9 @@ fn a_save_elsewhere_never_replaces_a_different_file_and_leaves_missing_ones_behi
     assert!(!theirs.exists());
     // ないものは持っていけないが、保存は止めない。
     save(Belief::Unchecked).expect("save");
-    let states = AssetFolder::of_project(&target).expect("folder").check(
-        &Disk,
-        [&gone.content, &kick.content],
-        Depth::Full,
-    );
+    let states = AssetFolder::of_project(&Disk, &target)
+        .expect("folder")
+        .check(&Disk, [&gone.content, &kick.content], Depth::Full);
     assert_eq!(states, [AssetCheck::Missing, AssetCheck::Ok]);
 }
 

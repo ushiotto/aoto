@@ -701,7 +701,7 @@ impl Recovery {
     ///
     /// 記録のフォルダを開けないとき。
     pub(crate) fn assets_of(&self, document: DocumentId) -> Result<AssetFolder, FileError> {
-        AssetFolder::staging(self.folder.path(), &document.to_string())
+        AssetFolder::staging(&*self.files, self.folder.path(), &document.to_string())
     }
 
     /// 文書 `document` の音声ファイルのうち、行き先に写せなかったもの `left` を、片付けずに残すと書き付ける。

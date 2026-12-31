@@ -261,6 +261,8 @@ impl Player {
                 own.unlatch();
             }
             self.held.retain(|own| own.fresh || !own.read);
+            // 捨てた音の時刻も、ここまで。途中から入った音は、それより前に鳴り始めていることがある。
+            self.recount();
         }
         // 弾き直した高さは、離れて持ち続けていたほうを捨てる: ループで何度弾いても、持つ音は増えない。
         // 弾き直したほうは、もう離れていても残す (渡されたフレームで終わるステップ)。
@@ -276,6 +278,14 @@ impl Player {
             own.fresh = false;
         }
         self.sort();
+    }
+
+    /// いちばん新しい音の時刻を、いま持っている音だけから数え直す。
+    fn recount(&mut self) {
+        self.last = [i64::MIN; 2];
+        for own in self.held.iter().filter(|own| !own.fresh) {
+            own.note.origin.renew(&mut self.last, own.on);
+        }
     }
 
     /// 鳴り始めた順に並べる。同じ時刻なら、低いほうから。
@@ -911,12 +921,16 @@ impl Flow {
         players.for_each(|player| player.drop(|origin| origin.is_of(whose), frame));
     }
 
-    /// クリップから来た音を、すべて捨てる。
-    pub(crate) fn drop_clip(&mut self, frame: SampleFrame) {
+    /// クリップから来た音を、すべて捨てる。クリップに入り直す (`enters`) なら、並びの頭は、いまも持っている鍵のうち、いちばん新しいものから
+    /// 数え直す: もう離れて、持ってもいない鍵の時刻は、入り直す先では意味を持たない (止めていた長さで、並びが変わってしまう)。
+    pub(crate) fn drop_clip(&mut self, frame: SampleFrame, enters: bool) {
         for player in &mut self.players {
             player.drop(Origin::is_clip, frame);
             // 前のクリップの音の時刻は、入り直す先では意味を持たない。
             player.last[0] = i64::MIN;
+            if enters {
+                player.recount();
+            }
         }
     }
 
@@ -1208,6 +1222,11 @@ impl Hand {
     pub(crate) const fn reenter(&mut self) {
         self.again |= self.held & !self.entering;
         self.entering = self.held;
+    }
+
+    /// まだ流れに入っていない鍵を、入れないことにする (押さえているのは変わらない)。
+    pub(crate) const fn skip_entering(&mut self) {
+        (self.entering, self.again) = (0, 0);
     }
 
     /// まだ流れに入っていない鍵を取り出す。`midway` なら、途中から入れ直すものだけ。

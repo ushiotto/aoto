@@ -153,6 +153,8 @@ pub(crate) fn mixing() -> Vec<(Request, bool)> {
             value: 1.5,
         }),
         ok(Command::TrackSetMute { track, muted: true }),
+        ok(Command::TrackSetOff { track, off: true }),
+        ok(Command::TrackSetOff { track, off: false }),
         ok(Command::TrackSetSolo {
             track,
             soloed: true,

@@ -46,6 +46,7 @@ test("returns have no clips and cannot be armed", () => {
   const names = Array.from(mappables(SONG).keys());
   expect(names.filter((name) => /^(?:clip_launch|track_stop|track_arm)\/id:20/u.test(name))).toEqual([]);
   expect(names).toContain("track_mute/id:20");
+  expect(names).toContain("track_off/id:20");
 });
 
 test("audio tracks launch and stop their clips, but have nothing to arm", () => {

@@ -91,7 +91,7 @@ function stemWarnings({ files }: StemsReport, format: ExportFormat): string[] {
 function stemNotes({ files, mastered }: StemsReport): string[] {
   const silenced = files.filter((one) => one.silenced !== undefined);
   return [
-    ...(silenced.length === 0 ? [] : [`ミュートかソロで無音のステム: ${named(silenced)}`]),
+    ...(silenced.length === 0 ? [] : [`ミュート・オフ・ソロのために無音のステム: ${named(silenced)}`]),
     ...(mastered ? ["ステムを足しても、マスターの音量とデバイスのぶん、ミックスとは違います"] : []),
   ];
 }

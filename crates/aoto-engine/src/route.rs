@@ -99,8 +99,10 @@ pub(crate) struct EdgePlan {
     pub(crate) delay: u32,
     /// 音源からこの道を出るまでの遅れ (チェーンと `delay`)。エンベロープの時計は、これだけ遅れて読む。
     pub(crate) late: u32,
-    /// 開いているか (ミュートとソロ)。出力では、ストリップの門が見るので、いつも真。
+    /// 開いているか (ミュートとソロと、オフ)。出力のミュートとソロは、ストリップの門が見る。
     pub(crate) open: bool,
+    /// 出どころのトラックがオフか。どの道も一緒に閉じ、閉じきったらトラックごと休む ([`Route::is_shut`])。
+    pub(crate) off: bool,
     /// センドの量 (dB)。
     pub(crate) level_db: f32,
     /// ストリップの前から送るか。
@@ -327,6 +329,7 @@ pub(crate) fn compile(
             let meets = to.map_or(Some(total), |to| arrival.get(to).copied());
             meets.unwrap_or(left).saturating_sub(left)
         };
+        let off = heard.get(*index).is_some_and(|heard| heard.off);
         let open = heard.get(*index).map(|heard| heard.sends.as_slice());
         let sends = track.sends.iter().zip(open.unwrap_or_default());
         let mut edges: Vec<EdgePlan> = sends
@@ -338,7 +341,8 @@ pub(crate) fn compile(
                 place: to.and_then(place),
                 cue: None,
                 delay: delay(*to),
-                open: *open,
+                open: *open && !off,
+                off,
                 level_db: send.level_db,
                 pre: send.pre,
             })
@@ -353,7 +357,8 @@ pub(crate) fn compile(
                 place: to.and_then(place),
                 cue: Some(cue),
                 delay: key.lag,
-                open: true,
+                open: !off,
+                off,
                 level_db: 0.0,
                 pre: true,
             });
@@ -366,7 +371,8 @@ pub(crate) fn compile(
             place: to.and_then(place),
             cue: None,
             delay: delay(to),
-            open: true,
+            open: !off,
+            off,
             level_db: 0.0,
             pre: false,
         });
@@ -957,9 +963,9 @@ impl Edge {
     }
 
     /// `len` フレームのブロックで、出どころが `flow` フレームめまで鳴り、`steady` ならそのあとも続くとき、この道の先に
-    /// 音が来るのはどこまでで、そのあとも続くか。なくなる道は、閉じきるフレームまで。
+    /// 音が来るのはどこまでで、そのあとも続くか。なくなる道と、オフのトラックの道は、閉じきるフレームまで。
     pub(crate) fn reach(&self, flow: usize, len: usize, steady: bool) -> (usize, bool) {
-        if !self.leaving {
+        if !self.leaving && !self.plan.off {
             return (flow, steady);
         }
         let left = usize::try_from(self.gate.left()).unwrap_or(usize::MAX);
@@ -1142,8 +1148,12 @@ impl Edge {
 
     /// 主な出力の道の割合を `buf` (ストリップを通ったあと) にかける。開ききっていれば、触らない。
     pub(crate) fn enter(&mut self, buf: &mut [Frame]) {
-        for frame in buf {
+        for (index, frame) in buf.iter_mut().enumerate() {
             if !self.ramping() {
+                if self.is_shut() {
+                    let rest = buf.get_mut(index..).unwrap_or_default();
+                    rest.fill([0.0; 2]);
+                }
                 return;
             }
             self.advance();
@@ -1386,6 +1396,12 @@ impl Route {
         } else {
             self.line.push(now);
         }
+    }
+
+    /// オフのトラックの、どの道も閉じきったか。もう何も出ないので、トラックごと休ませてよい。
+    pub(crate) fn is_shut(&self) -> bool {
+        let mut edges = self.edges.iter();
+        edges.all(|edge| edge.gate.current() <= 0.0 && !edge.gate.ramping())
     }
 
     /// 主な出力の道。

@@ -791,7 +791,8 @@ fn a_listed_sound_is_imported_only_while_it_is_the_one_that_was_listed() {
     shelf.add(&root).expect("add");
     shelf.scan();
     let seen = shelf.all()[0].seen.clone();
-    let folder = AssetFolder::at(&shelf.root("project").join("song.aoto.assets")).expect("folder");
+    let folder =
+        AssetFolder::at(&Disk, &shelf.root("project").join("song.aoto.assets")).expect("folder");
     let place = folder.path();
 
     let changed =
@@ -891,7 +892,8 @@ fn nothing_in_the_folders_of_the_user_is_ever_opened_for_writing() {
         let drawn = with(&Disk, |task| shelf.home.outline(&task, path, seen));
         assert_eq!(drawn.expect("outline").0.not_kept, None);
     }
-    let folder = AssetFolder::at(&shelf.root("project").join("song.aoto.assets")).expect("folder");
+    let folder =
+        AssetFolder::at(&Disk, &shelf.root("project").join("song.aoto.assets")).expect("folder");
     import(&folder, &sounds[0].path, Some(&sounds[0].seen)).expect("import");
     shelf.remove(&added).expect("remove");
     let after = snapshot(&root);

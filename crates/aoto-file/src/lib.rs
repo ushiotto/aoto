@@ -47,7 +47,7 @@ pub use assets::{
 pub use bundle::{Bundle, Part};
 pub use dir::Dir;
 pub use export::{Before, Export, ExportError};
-pub use files::{Disk, Files, Heard, Replace};
+pub use files::{Disk, Files, Heard, Replace, Which};
 pub use foreign::read_whole;
 pub use format::{FormatError, CURRENT_VERSION};
 pub use identity::Identify;
@@ -491,7 +491,7 @@ pub fn save_bringing<F: Files>(
     let Target { belief, seen } = target;
     let part = progress.part(0);
     let (target, _) = Target::compare(files, &place, belief, seen, writing, &part)?;
-    left.extend(ready.commit(&place.assets()?)?);
+    left.extend(ready.commit(&place.assets(files)?)?);
     save::replace(files, &lock, &place, text.as_bytes(), target)
 }
 
@@ -513,9 +513,8 @@ pub fn purge_assets<F: Files, E: From<FileError>>(
 ) -> Result<Unused, E> {
     let place = save::resolve(path)?;
     let _lock = save::lock(&place, wait)?;
-    survey.purge(&place.assets()?, held, || {
-        Ok(with_file(&place, references()?)?)
-    })
+    let folder = place.assets(survey.files())?;
+    survey.purge(&folder, held, || Ok(with_file(&place, references()?)?))
 }
 
 /// `references` に、プロジェクトファイル `path` のプロジェクトと履歴が指すものを足す。

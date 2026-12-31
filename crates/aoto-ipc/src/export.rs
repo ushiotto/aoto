@@ -233,6 +233,8 @@ pub struct StemReport {
 pub enum StemSilence {
     /// ミュートしてある。
     Muted,
+    /// トラックか、入っているグループがオフ。
+    Off,
     /// ほかのトラックがソロ。
     Solo,
 }

@@ -8,7 +8,7 @@ import type { TrackId } from "./TrackId";
  */
 export type BounceOrder = { track: Ref<TrackId>, what: BounceWhat, 
 /**
- * もとのトラックを、同じ編集で消すか。偽なら、ミュートして残す。
+ * もとのトラックを、同じ編集で消すか。偽なら、オフにして残す (ほかのトラックの鍵なら、ミュートして)。
  */
 replace: boolean, 
 /**

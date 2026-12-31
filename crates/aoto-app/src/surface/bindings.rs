@@ -93,6 +93,7 @@ impl State {
             | MapTarget::Macro { .. } => mapping.current(project).map_or(Self::Fixed, Self::Value),
             MapTarget::TrackArm { track } => switch(track, |strip| strip.armed),
             MapTarget::TrackMute { track } => switch(track, |strip| strip.muted),
+            MapTarget::TrackOff { track } => switch(track, |strip| strip.off),
             MapTarget::TrackSolo { track } => switch(track, |strip| strip.soloed),
             MapTarget::PlayStop => Self::On(session.runtime().transport().playing()),
             MapTarget::ClipLaunch { track: on, scene } => {

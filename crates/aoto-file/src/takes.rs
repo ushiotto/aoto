@@ -841,7 +841,7 @@ mod tests {
             rate: 48_000,
             frames: aoto_core::MAX_ASSET_BYTES / 8,
         };
-        let folder = AssetFolder::of_project(&dir.join("song.aoto")).expect("folder");
+        let folder = AssetFolder::of_project(&crate::Disk, &dir.join("song.aoto")).expect("folder");
         let progress = Progress::default();
         let task = Task {
             files: Disk,

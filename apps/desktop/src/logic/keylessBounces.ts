@@ -16,7 +16,7 @@ export const BOUNCES = [
     "aoto --live bounce <TRACK> <SCENE> --turns <N>",
   ),
   screenOnly("bounce_settled", "前の周の余韻が重なった、最後の 1 周だけを書く・書かない", CHOICE),
-  screenOnly("bounce_replace", "もとのトラックを、消す・ミュートして残す", CHOICE),
+  screenOnly("bounce_replace", "もとのトラックを、消す・オフにして残す", CHOICE),
   screenOnly("bounce_show", "バウンスでできたクリップか配置を選んで見せる", "選んで見せるだけで、中身は変えない"),
   screenOnly("bounce_news_close", "バウンスの結果を片づける", "読んだ結果を画面から消すだけで、できたものは変えない"),
 ] as const;

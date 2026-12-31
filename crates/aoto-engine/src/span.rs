@@ -7,6 +7,7 @@ use aoto_core::{
 use crate::broken::Broken;
 use crate::chain::{Around, Chain, Frame, Sides, Tables, TailBound};
 use crate::envelope::{Drive, Score};
+use crate::inlet::{expect, Inlet};
 use crate::launch::{Entry, Lane};
 use crate::lfo::SongClock;
 use crate::loudness::heard::Start;
@@ -342,7 +343,64 @@ struct Seat<'a> {
 
 impl Seat<'_> {
     /// このトラックの 1 区切りを作り、行き先 (マスターなら `chunk`) に足す。
-    fn render(self, desk: &mut Desk<'_>, span: &Span, heard: Option<&[Frame]>, chunk: &mut [f32]) {
+    fn render(
+        mut self,
+        desk: &mut Desk<'_>,
+        span: &Span,
+        heard: Option<&[Frame]>,
+        chunk: &mut [f32],
+    ) {
+        if !self.is_put_away() {
+            self.again().sound(desk, span, heard, chunk);
+        }
+        // 閉じきったブロックのうちに捨てる (次のブロックまで持ち越さない): すぐに戻しても、前の音が残っているかは、切り方によらない。
+        if self.is_put_away() {
+            self.put_away(desk);
+        }
+    }
+
+    /// オフで、出口が閉じきっているか。もう何も出ない。
+    fn is_put_away(&self) -> bool {
+        self.track.off && self.chain.route.is_shut()
+    }
+
+    /// 鳴っているものと余韻を、その場で捨てる。弾いた音で起きていても、入ってくる音があっても。何が起動しているかと、押さえている鍵は残る
+    /// (書き取りが見ている)。
+    fn put_away(&mut self, desk: &mut Desk<'_>) {
+        let inlet = desk.inlets.get_mut(self.position);
+        if let Some(inlet) = inlet.filter(|inlet| inlet.fed > 0) {
+            inlet.forget();
+        }
+        self.hand.skip_entering();
+        *self.gate = Gate::SHUT;
+        self.pool.clear();
+        self.played.clear();
+        self.moving.clear();
+        self.flow.clear();
+        self.chain.clear();
+        self.score.clear();
+        self.strip.clear();
+    }
+
+    const fn again(&mut self) -> Seat<'_> {
+        Seat {
+            position: self.position,
+            track: self.track,
+            lane: self.lane,
+            strip: self.strip,
+            window: self.window,
+            pool: self.pool,
+            played: self.played,
+            moving: self.moving,
+            hand: self.hand,
+            gate: self.gate,
+            chain: self.chain,
+            flow: self.flow,
+            score: self.score,
+        }
+    }
+
+    fn sound(self, desk: &mut Desk<'_>, span: &Span, heard: Option<&[Frame]>, chunk: &mut [f32]) {
         let Self {
             position,
             track,
@@ -358,13 +416,13 @@ impl Seat<'_> {
             flow,
             score,
         } = self;
+        let inlet = desk.inlets.get_mut(position);
+        let inlet = inlet.filter(|inlet| inlet.fed > 0);
         let len = span.len;
         let ramp = desk.rate.hz() / GATE_PER_SECOND;
         // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
         let sounding = desk.song.timeline.and(lane.sounding(track));
         let clip = sounding.map(|(clip, _)| clip);
-        let inlet = desk.inlets.get_mut(position);
-        let inlet = inlet.filter(|inlet| inlet.fed > 0);
         let voiceless = inlet.is_some();
         let idle = clip.is_none() && pool.is_idle() && played.is_idle();
         let idle = idle && flow.is_idle() && !hand.is_entering();
@@ -913,81 +971,5 @@ impl Sink for Stage<'_> {
             age: None,
         };
         self.flow.wait(self.notes, own, &mut self.outlet);
-    }
-}
-
-/// トラック 1 つに、ほかのトラックから入ってくる音 (ブロック 1 つぶん)。
-pub(super) struct Inlet {
-    /// 入ってきた音の和 (`CHUNK_FRAMES` ぶん。使っていないところは 0)。
-    sum: Vec<Frame>,
-    /// ここまで入ってきた (無音でも、出どころが鳴っているあいだは入ってきている)。0 なら、何も入ってこない。
-    fed: usize,
-    /// このブロックのあとも続くか。
-    steady: bool,
-    /// `sum` に足したか。
-    heard: bool,
-    /// 入ってくる音が、このブロックの頭で、何フレーム前から鳴っているか (いちばん古いもの)。
-    since: u32,
-}
-
-impl Inlet {
-    pub(super) fn new() -> Self {
-        Self {
-            sum: vec![[0.0; 2]; CHUNK_FRAMES],
-            fed: 0,
-            steady: false,
-            heard: false,
-            since: 0,
-        }
-    }
-
-    /// 出どころ 1 つが、`frames` フレームめまで鳴っている。`steady` なら、このあとも続く。
-    /// 道が閉じていても、出どころが無音でも言う: いつ余韻だけになるかが、ブロックの切り方によらない。
-    fn expect(&mut self, frames: usize, steady: bool, since: u32) {
-        self.fed = self.fed.max(frames);
-        if frames > 0 {
-            self.since = self.since.max(since);
-        }
-        self.steady |= steady;
-    }
-
-    fn add(&mut self, frames: &[Frame]) {
-        self.heard = true;
-        for (sum, frame) in self.sum.iter_mut().zip(frames) {
-            sum[0] += frame[0];
-            sum[1] += frame[1];
-        }
-    }
-
-    /// 入ってきた音を `out` に写し、空に戻す。返すのは、[`Engine::render_span`] の `(fed, steady, heard)`。
-    fn drain(&mut self, out: &mut [Frame]) -> (usize, bool, bool) {
-        let taken = (self.fed, self.steady, self.heard);
-        if let Some(sum) = self.sum.get_mut(..out.len()) {
-            out.copy_from_slice(sum);
-            if self.heard {
-                sum.fill([0.0; 2]);
-            }
-        }
-        (self.fed, self.steady, self.heard, self.since) = (0, false, false, 0);
-        taken
-    }
-}
-
-/// 道 `to` の先に、`fed` フレームめまで (`steady` なら、そのあとも) 音が来ると伝える。`since` は、その音が何フレーム前から鳴っているか。
-/// `mixed` は、マスターのぶん。
-fn expect(
-    inlets: &mut [Inlet],
-    mixed: &mut (usize, bool),
-    to: &route::EdgePlan,
-    ((fed, steady), since): ((usize, bool), u32),
-) {
-    match to.feeds() {
-        Some(Host::Track(at)) => {
-            if let Some(next) = inlets.get_mut(at) {
-                next.expect(fed, steady, since);
-            }
-        }
-        Some(Host::Master) => *mixed = (mixed.0.max(fed), mixed.1 | steady),
-        None => {}
     }
 }

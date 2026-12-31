@@ -45,6 +45,19 @@ export const toggleSolo =
     return strip === undefined ? null : { type: "track_set_solo", track: { id: track.id }, soloed: !strip.soloed };
   };
 
+export const toggleOff =
+  (track: Track): Intent =>
+  (project) => {
+    const strip = stripOf(project, track);
+    return strip === undefined ? null : { type: "track_set_off", track: { id: track.id }, off: !strip.off };
+  };
+
+/** オフのボタンの説明。`by` は、外側のオフのグループの名前 (なければ null)。 */
+export const offTitle = (by: string | null): string =>
+  by === null
+    ? "オフ: 音も計算も止める。センドと、ほかのトラックのコンプレッサーを動かす音 (鍵) も止まる。クリップは進み続ける"
+    : `グループ ${by} がオフなので、このトラックも鳴らない`;
+
 export const toggleArm =
   (track: Track): Intent =>
   (project) => {

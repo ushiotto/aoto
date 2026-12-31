@@ -4,12 +4,14 @@ import type { Strip } from "../types";
 import type { Intent } from "./action";
 import {
   formatPan,
+  offTitle,
   rackCount,
   setMonitor,
   stepMaster,
   stepMix,
   stepped,
   toggleArm,
+  toggleOff,
   toggleMute,
   toggleSolo,
 } from "./mixer";
@@ -42,6 +44,8 @@ test("the switches flip the value the track has now", () => {
   expect(on({}, toggleMute(track()))).toEqual({ type: "track_set_mute", track: { id: 10 }, muted: true });
   expect(on({ muted: true }, toggleMute(track()))).toEqual({ type: "track_set_mute", track: { id: 10 }, muted: false });
   expect(on({ soloed: true }, toggleSolo(track()))).toMatchObject({ type: "track_set_solo", soloed: false });
+  expect(on({}, toggleOff(track()))).toEqual({ type: "track_set_off", track: { id: 10 }, off: true });
+  expect(on({ off: true }, toggleOff(track()))).toMatchObject({ type: "track_set_off", off: false });
   expect(on({}, toggleArm(track()))).toMatchObject({ type: "track_set_arm", armed: true });
   expect(on({}, setMonitor(track(), "in"))).toMatchObject({ type: "track_set_monitor", monitor: "in" });
   expect(on({ monitor: "in" }, setMonitor(track(), "in"))).toBeNull();
@@ -49,7 +53,13 @@ test("the switches flip the value the track has now", () => {
 
 test("nothing is sent for a track that is gone", () => {
   const gone = track({ id: 99 });
-  for (const intent of [stepMix(gone, "pan", 1), toggleMute(gone), toggleSolo(gone), toggleArm(gone)]) {
+  for (const intent of [
+    stepMix(gone, "pan", 1),
+    toggleMute(gone),
+    toggleSolo(gone),
+    toggleArm(gone),
+    toggleOff(gone),
+  ]) {
     expect(intent(project())).toBeNull();
   }
 });
@@ -68,4 +78,9 @@ test("pan reads as a side and an amount", () => {
 
 test("the button that opens the chain says how many racks there are", () => {
   expect([rackCount(), rackCount([]), rackCount([{ id: 1, chains: [] }])]).toEqual(["", "", " ラック 1"]);
+});
+
+test("the switch tells that what is keyed by the track stops, or which group holds it", () => {
+  expect(offTitle(null)).toContain("鍵");
+  expect(offTitle("Drums")).toBe("グループ Drums がオフなので、このトラックも鳴らない");
 });

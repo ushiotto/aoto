@@ -5,6 +5,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -24,11 +25,31 @@ pub enum Replace {
     Never,
 }
 
+/// どのフォルダを開くか ([`Files::open_folder`])。
+#[derive(Debug, Clone, Copy)]
+pub enum Which<'a> {
+    /// このパスのフォルダ。途中のリンクも、最後のリンクもたどる。
+    At(&'a Path),
+    /// このパスのフォルダ。最後がリンクなら、開かない。
+    Exactly(&'a Path),
+    /// 開いてあるフォルダから見た、このパスのフォルダ。リンクはたどる。
+    From(&'a Dir, &'a Path),
+    /// 開いてあるフォルダの中の、この名前のフォルダ。リンクなら、開かない。
+    Inside(&'a Dir, &'a OsStr),
+}
+
 /// 保存がファイルシステムに頼む操作。どれも、開いてあるフォルダ ([`Dir`]) の中の名前に対して行う。
 ///
 /// ふだんの実装は [`Disk`]。テストは、これを包んで、決めた操作で失敗する・止まる実装を作る (`aoto-props` の `Over`)。
 /// どの操作にも、もとの実装はない: 包むものが 1 つ頼み忘れると、包んだ先を黙って素通りするので、コンパイルで止める。
 pub trait Files {
+    /// フォルダを開く。答えないボリュームでは、いつまでも返らないことがある。
+    ///
+    /// # Errors
+    ///
+    /// フォルダがない・開けないとき。
+    fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir>;
+
     /// `dir` の `name` に、新しいファイルを権限 `mode` で作る。その名前にもう何かあれば失敗する (`AlreadyExists`)。
     ///
     /// # Errors
@@ -131,6 +152,10 @@ impl<F> Heard<F> {
 }
 
 impl<F: Files> Files for Heard<F> {
+    fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
+        self.answered(self.files.open_folder(which))
+    }
+
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         self.answered(self.files.create(dir, name, mode))
     }
@@ -188,6 +213,10 @@ impl<F: Files> Files for Heard<F> {
 macro_rules! forward {
     ($pointer:ty) => {
         impl<F: Files + ?Sized> Files for $pointer {
+            fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
+                (**self).open_folder(which)
+            }
+
             fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
                 (**self).create(dir, name, mode)
             }
@@ -269,6 +298,15 @@ forward!(Arc<F>);
 pub struct Disk;
 
 impl Files for Disk {
+    fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
+        match which {
+            Which::At(path) => Dir::open(path),
+            Which::Exactly(path) => Dir::open_exactly(path),
+            Which::From(dir, relative) => dir.enter(relative),
+            Which::Inside(dir, name) => dir.enter_exactly(name),
+        }
+    }
+
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         dir.create(name, mode)
     }

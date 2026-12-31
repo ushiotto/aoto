@@ -115,8 +115,12 @@ impl ProjectFile {
     /// このファイルの中身 `session` を開いた、依頼 1 つぶんのアプリ。
     fn app(&self, files: &Disk, session: Session) -> App {
         let document = Document::on_file(self, session);
-        let mut app = App::opening(document, NO_RECOVERY_FOLDER, Publish(|_: &Document| {}));
-        app.files = Arc::clone(files);
+        let app = App::opening(
+            Arc::clone(files),
+            document,
+            NO_RECOVERY_FOLDER,
+            Publish(|_: &Document| {}),
+        );
         app.with_library(self.library()).with_sounds(self.sounds())
     }
 }

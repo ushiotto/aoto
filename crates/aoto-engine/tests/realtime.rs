@@ -1404,6 +1404,10 @@ fn the_mixer_and_the_meters_never_allocate() {
                 value: if on { -1.0 } else { 1.0 },
             },
             Command::TrackSetMute { track, muted: on },
+            Command::TrackSetOff {
+                track: (usize::from(round) % 5 + 2).into(),
+                off: round % 3 != 0,
+            },
             Command::TrackSetSolo {
                 track: 1.into(),
                 soloed: on,

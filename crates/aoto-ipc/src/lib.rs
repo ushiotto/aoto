@@ -85,7 +85,7 @@ pub use audio::{
     InputChannels, InputDevice, InputSettings, MonitorState, Monitoring, NotAPair, NotAnInput,
     RateChoice,
 };
-pub use bounce::{BounceOrder, BounceReport, BounceWhat};
+pub use bounce::{BounceKept, BounceOrder, BounceReport, BounceWhat};
 pub use client::{call, default_socket_name, default_socket_path, send, socket_path, SendError};
 pub use elsewhere::{elsewhere, Elsewhere};
 pub use envelope::{Envelope, Greeting, Hello};

@@ -23,7 +23,7 @@ use std::fs::File;
 use std::time::SystemTime;
 
 use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Replace};
+use aoto_file::{Dir, Disk, Files, Replace, Which};
 
 #[doc(hidden)]
 pub mod parts {
@@ -34,7 +34,7 @@ pub mod parts {
     pub use std::time::SystemTime;
 
     pub use aoto_file::removal::Permit;
-    pub use aoto_file::{Dir, Files, Replace};
+    pub use aoto_file::{Dir, Files, Replace, Which};
 }
 
 /// ディスクの中身か名前を変える操作。[`Over::around`] を通るのは、これだけ (読む・見る・時計は通らない)。
@@ -66,6 +66,10 @@ pub trait Over {
     /// 操作そのもの (下の `write` など) を書いたものは、ここを通らない。
     fn around<T>(&self, _op: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         act()
+    }
+
+    fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
+        self.under().open_folder(which)
     }
 
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -130,6 +134,13 @@ pub trait Over {
 macro_rules! files {
     ([$($generics:tt)*] $own:ty) => {
         impl<$($generics)*> $crate::parts::Files for $own {
+            fn open_folder(
+                &self,
+                which: $crate::parts::Which<'_>,
+            ) -> $crate::parts::Result<$crate::parts::Dir> {
+                $crate::Over::open_folder(self, which)
+            }
+
             fn create(
                 &self,
                 dir: &$crate::parts::Dir,

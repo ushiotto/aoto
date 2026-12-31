@@ -75,7 +75,7 @@ fn expected(frames: u64) -> Vec<f32> {
 }
 
 fn assets_of(folder: &Folder) -> AssetFolder {
-    AssetFolder::of_project(&folder.song()).expect("folder")
+    AssetFolder::of_project(&Disk, &folder.song()).expect("folder")
 }
 
 pub(crate) struct Place {

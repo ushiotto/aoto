@@ -14,7 +14,7 @@ use super::ready::Ready;
 use super::writing::{Input, There, Writing, Wrong};
 use super::{total_bytes, AssetCheck, AssetError, AssetFolder, Depth, LeftFile, Task};
 use crate::dir::{is_exhausted, Dir, Found, Look};
-use crate::{quarantine, Disk, FileError, Files};
+use crate::{quarantine, FileError, Files};
 
 /// [`prepare_locate`] の結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,9 +143,12 @@ pub fn prepare_bring<F: Files>(
     if contents.is_empty() {
         return Ok(nothing(Vec::new(), held));
     }
-    let source = from.open()?;
-    if source.as_ref().is_some_and(|source| to.is_at(source)) {
-        let states = to.check(&Disk, contents, Depth::Quick);
+    let source = from.open(&task.files)?;
+    if source
+        .as_ref()
+        .is_some_and(|source| to.is_at(&task.files, source))
+    {
+        let states = to.check(&task.files, contents, Depth::Quick);
         let missing = contents.iter().zip(states);
         let missing = missing.filter(|(_, state)| *state != AssetCheck::Ok);
         let left = missing.map(|(content, _)| behind(content, "it is not there".to_owned()));
@@ -166,7 +169,7 @@ pub fn prepare_bring<F: Files>(
             None => Err(format!("{} is not there", from.path().display())),
         });
     }
-    if !to.exists()? && found.iter().all(Result::is_err) {
+    if !to.exists(&task.files)? && found.iter().all(Result::is_err) {
         let left = contents.iter().zip(found);
         let left = left.filter_map(|(content, found)| Some(behind(content, found.err()?)));
         return Ok(nothing(left.collect(), held));

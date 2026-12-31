@@ -52,6 +52,7 @@ test.each<[DroppedMapping["target"], string | null, string | null, string]>([
   [{ type: "track_arm", track: 99 }, "Kick", null, "Kick · R"],
   [{ type: "track_mute", track: 99 }, "Kick", null, "Kick · ミュート"],
   [{ type: "track_solo", track: 99 }, "Kick", null, "Kick · ソロ"],
+  [{ type: "track_off", track: 99 }, "Kick", null, "Kick · オフ"],
 ])("a mapping that went with %o is told with the names of what is gone", (target, on, name, text) => {
   const lost = { source: { input: null, channel: 1, control: { cc: 74 } }, target, track: on, name };
   expect(told({ dropped_mappings: [lost] })).toBe(`MIDI の割り当て 1 個が消えた (⌘Z で戻る): 1/cc/74 (${text})`);

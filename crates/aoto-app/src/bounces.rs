@@ -19,7 +19,7 @@ use aoto_engine::{
 };
 use aoto_file::assets::{prepare_made, AssetFolder, Held, Making, Ready, Task};
 use aoto_file::{FileError, Files};
-use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, SampleStatus};
+use aoto_ipc::{BounceKept, BounceOrder, BounceReport, BounceWhat, SampleStatus};
 
 use crate::bounce_lines::{along_the_song, sounding, written_out, Rests};
 use crate::exports::{Ending, Sounds, EXPORT_RATES};
@@ -391,6 +391,14 @@ impl Bouncing {
         if self.replace {
             return all;
         }
+        if keyed_by(project, now.id).is_empty() {
+            all.push(Command::TrackSetOff {
+                track: source,
+                off: true,
+            });
+            return all;
+        }
+        // 鍵は、オフにすると黙る。ミュートなら、いままでどおり効く。
         all.push(Command::TrackSetMute {
             track: source,
             muted: true,
@@ -496,6 +504,13 @@ impl Bouncing {
             peak_db: heard.stats.peak_db,
             samples_over_0db: heard.stats.samples_over_0db as u64,
             cut_off_db: heard.cut_off_db,
+            kept: (!self.replace).then(|| {
+                if keyed_by(project, self.source.id).is_empty() {
+                    BounceKept::Off
+                } else {
+                    BounceKept::Muted
+                }
+            }),
             follow_left: match &self.what {
                 What::Song { .. } => false,
                 What::Clip {
@@ -535,8 +550,9 @@ fn whole_song(source: &Track) -> Result<Beats, BounceError> {
     ends.max().ok_or(BounceError::EmptySong)
 }
 
-/// `source` を鍵にしているものがあれば、断る。
-fn is_no_key(project: &Project, source: TrackId) -> Result<(), BounceError> {
+/// `source` を鍵にしているトラック (とマスター) の名前。
+/// グループは、バウンスできないのでここへ来ない: オフで一緒に黙る中身が鍵かは、見なくてよい。
+fn keyed_by(project: &Project, source: TrackId) -> Vec<&str> {
     let tracks = project.tracks.iter();
     let chains = tracks.map(|track| (track.name.as_str(), &track.devices));
     let master = ("the master", &project.master.devices);
@@ -544,7 +560,12 @@ fn is_no_key(project: &Project, source: TrackId) -> Result<(), BounceError> {
         let mut keys = devices.iter().map(|own| own.settings.key());
         keys.any(|key| key == Some(source))
     });
-    let tracks = keyed.map(|(name, _)| name).collect::<Vec<_>>().join(", ");
+    keyed.map(|(name, _)| name).collect()
+}
+
+/// `source` を鍵にしているものがあれば、断る。
+fn is_no_key(project: &Project, source: TrackId) -> Result<(), BounceError> {
+    let tracks = keyed_by(project, source).join(", ");
     if tracks.is_empty() {
         Ok(())
     } else {
