@@ -56,6 +56,8 @@ function intoWords(into: Exclude<ImportTarget, { type: "sliced" }> | undefined):
       return ["--track", argument(into.track), "--scene", argument(into.scene)];
     case "sampler":
       return ["--sampler", argument(into.track)];
+    case "table":
+      return ["--table", argument(into.track)];
     case "new_audio_track":
       return ["--new-track", "--scene", argument(into.scene)];
     case "pad":

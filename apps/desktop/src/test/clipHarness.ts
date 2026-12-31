@@ -31,6 +31,7 @@ const loaded = ({ id }: Asset, state: SampleStatus = "ready"): SampleState => ({
   asset: id,
   state,
   bytes: 2048,
+  form: "sound" as const,
   broken_samples: 0,
 });
 export const states = (state: SampleStatus = "ready") => [BREAK, COPY, PAD].map((asset) => loaded(asset, state));

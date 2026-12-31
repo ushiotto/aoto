@@ -353,12 +353,13 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
 }
 
 fn into() -> impl Strategy<Value = Option<ImportTarget>> {
-    let at = (0_u8..8, 0_usize..4, 0_usize..4);
+    let at = (0_u8..9, 0_usize..4, 0_usize..4);
     prop::option::of(at.prop_map(|(kind, track, place)| {
         let (track, scene) = (track.into(), place.into());
         match kind {
             0 => ImportTarget::Slot { track, scene },
             1 => ImportTarget::Sampler { track },
+            8 => ImportTarget::Table { track },
             2 => ImportTarget::NewAudioTrack { scene },
             3 => ImportTarget::Pad {
                 track,

@@ -274,6 +274,7 @@ export type { Revision } from "./Revision";
 export type { RoutingError } from "./RoutingError";
 export type { RowState } from "./RowState";
 export type { Runtime } from "./Runtime";
+export type { SampleForm } from "./SampleForm";
 export type { SampleMode } from "./SampleMode";
 export type { SampleOutline } from "./SampleOutline";
 export type { SampleState } from "./SampleState";

@@ -37,6 +37,8 @@ pub enum ImportTarget {
     Slot { track: TrackRef, scene: SceneRef },
     /// サンプラーの音にする (`track_set_sample`)。トラックの音源はサンプラーに替わり、前の音もこれに替わる。
     Sampler { track: TrackRef },
+    /// ウェーブテーブルの表にする (`track_set_table`)。トラックの音源はウェーブテーブルに替わり、前の表もこれに替わる。長さが合わなければ断る。
+    Table { track: TrackRef },
     /// オーディオトラックを、いちばん後ろに足して、そのシーンに鳴らすクリップを置く。名前は、拡張子を除いたファイルの名前。
     NewAudioTrack { scene: SceneRef },
     /// ドラムのパッドの音にする (`pad_set_sample`)。前の音はこれに替わる。
