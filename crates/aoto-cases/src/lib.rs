@@ -9,7 +9,7 @@ mod folder;
 pub mod stored;
 mod wav;
 
-pub use folder::{Folder, KEEP};
+pub use folder::{Folder, Held, KEEP};
 pub use wav::{wav, Shape};
 
 use proptest::test_runner::Config;

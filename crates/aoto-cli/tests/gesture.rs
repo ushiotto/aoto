@@ -6,20 +6,16 @@
 
 #![cfg(test)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
 
-struct Project(PathBuf);
+struct Project(aoto_cases::Held);
 
 impl Project {
     fn new(name: &str) -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("aoto-cli-gesture-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir_all(&directory).expect("directory");
-        Self(directory.join("song.aoto"))
+        Self(aoto_cases::Folder::new(&format!("cli-gesture-{name}")).holding("song.aoto"))
     }
 
     fn path(&self) -> &Path {
@@ -59,14 +55,6 @@ impl Project {
         for expected in states.iter().skip(1) {
             self.run(&["redo"]);
             assert_eq!(&self.state(), expected, "redo");
-        }
-    }
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        if let Some(directory) = self.0.parent() {
-            let _ = std::fs::remove_dir_all(directory);
         }
     }
 }

@@ -57,7 +57,7 @@ fn follow(
     until: Until,
     last: Option<&serde_json::Value>,
 ) -> Followed {
-    let project = temp("follow-take");
+    let project = temp("follow-take").holding("song.aoto");
     let mut answers: std::collections::VecDeque<Answer> = states
         .iter()
         .map(|state| {
@@ -165,7 +165,7 @@ fn a_recording_is_followed_until_it_can_start_or_has_ended() {
 /// 演奏を曲に並べられなかった `song-record-stop` は、成功に見えない。
 #[test]
 fn a_performance_that_could_not_be_laid_is_a_failure() {
-    let mut answer = opened(&temp("not-laid"));
+    let mut answer = opened(&temp("not-laid").holding("song.aoto"));
     let mut result = serde_json::json!({
         "turn": 1, "document": "00000000000000a1.0", "end": "asked", "from": 0.0, "to": 4.0,
         "placed": 0, "from_copies": 0, "left_out": 0, "knobs": 0, "changed": false, "revision": 0,
@@ -199,7 +199,7 @@ fn a_recording_whose_end_was_not_heard_is_unknown_and_named() {
     unknown(follow(&states, Until::Settled, None).answer);
 
     // アプリは動いているが、もう忘れている。最初の答えにあるのは、別の録音の結果。
-    let mut first = opened(&temp("forgotten-take"));
+    let mut first = opened(&temp("forgotten-take").holding("song.aoto"));
     first.files.recording = Some(
         serde_json::from_value(serde_json::json!({
             "take": "00000000000000a1.0", "state": "finishing", "document": "00000000000000a1.0",
@@ -222,8 +222,8 @@ fn a_recording_whose_end_was_not_heard_is_unknown_and_named() {
 
 #[test]
 fn an_app_that_cannot_be_found_may_be_another_version() {
-    let socket = temp("no-app").with_extension("sock");
-    let _ = std::fs::remove_file(&socket);
+    let folder = temp("no-app");
+    let socket = folder.join("none.sock");
     let error = run_with(&live(&["track-add", "Bass"]), &socket)
         .expect_err("no app")
         .to_string();

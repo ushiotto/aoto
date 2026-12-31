@@ -18,22 +18,16 @@ pub const ANY: Expected = Expected::NOTHING;
 
 /// 16 bit モノラル 48 kHz の WAV。`seed` が違えば中身も違い、長さは同じ。
 pub fn wav(seed: u8) -> Vec<u8> {
-    let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    out.resize(out.len() + 100, seed);
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &[seed; 100])
 }
 
 pub struct Workspace {
-    pub dir: PathBuf,
+    pub dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     pub fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-assets-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("assets-{name}"));
         std::fs::create_dir_all(dir.join("songs")).expect("dir");
         for (name, seed) in [("kick.wav", 1), ("hat.wav", 2), ("snare.wav", 3)] {
             std::fs::write(dir.join(name), wav(seed)).expect("wav");
@@ -83,12 +77,6 @@ impl Workspace {
         entries
             .filter(|entry| entry.path().extension() == Some(OsStr::new("assets")))
             .count()
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

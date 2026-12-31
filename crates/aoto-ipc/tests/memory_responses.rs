@@ -60,8 +60,7 @@ fn large_responses_held_by_every_connection_at_once_stay_within_the_stated_memor
     let bound = (held + 4) * RESPONSE;
     assert!(held * RESPONSE > 3 * limits.max_recorded_bytes);
 
-    let path =
-        std::env::temp_dir().join(format!("aoto-memory-responses-{}.sock", std::process::id()));
+    let path = aoto_cases::Folder::new("memory-responses").holding("app.sock");
     let calls: &AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
     let server = serve_with(&path, limits, move |_| {
         let call = calls.fetch_add(1, Ordering::SeqCst);

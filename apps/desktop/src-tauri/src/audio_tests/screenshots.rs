@@ -88,7 +88,8 @@ fn heard_sound(devices: Vec<AudioDevice>, name: &str, parts: &[(usize, f32)]) ->
     let rig = Rig::stopped(devices, Preferences::nowhere());
     let _rung = rig.state.audio().previews().0.connect();
     rig.state.launch_audio();
-    let path = std::env::temp_dir().join(format!("aoto-heard-{}-{name}", std::process::id()));
+    let folder = aoto_cases::Folder::new("heard");
+    let path = folder.join(name);
     let sound = crate::preview_tests::wav(48_000, parts);
     std::fs::write(&path, sound).expect("wav");
     rig.ask(&Request::SoundPlay {

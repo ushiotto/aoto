@@ -129,13 +129,11 @@ mod tests {
     use super::*;
     use crate::Disk;
 
-    struct Folder(PathBuf);
+    struct Folder(aoto_cases::Folder);
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("aoto-hear-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("dir");
+            let dir = aoto_cases::Folder::new(&format!("hear-{name}"));
             Self(dir)
         }
 
@@ -144,12 +142,6 @@ mod tests {
             let path = self.0.join("a.wav");
             std::fs::write(&path, wav(channels, values)).expect("wav");
             path
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

@@ -820,8 +820,7 @@ mod tests {
 
     #[test]
     fn a_take_longer_than_an_asset_is_refused_before_anything_is_copied() {
-        let dir = std::env::temp_dir().join(format!("aoto-take-long-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("take-long");
         let audio = dir.join("audio.pcm");
         std::fs::write(&audio, [0; 64]).expect("write");
         let sound = Sound {
@@ -841,6 +840,5 @@ mod tests {
         let error = error.map(drop).expect_err("too long");
         assert!(error.to_string().contains("more than the limit"), "{error}");
         assert!(!folder.path().exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

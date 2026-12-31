@@ -8,7 +8,6 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
-use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -80,7 +79,7 @@ impl Over for Drip {
 /// 音を読むスレッドが、最初に止めるところで止まっているアプリ。
 struct Hung {
     app: App,
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
     ask: Request,
     job: JobId,
     reads: Receiver<Read>,
@@ -96,10 +95,8 @@ impl Hung {
     }
 
     fn at(name: &str, at: At, sound: &[u8]) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-hung-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("hung-{name}")).real();
         std::fs::create_dir_all(dir.join("Samples")).expect("dir");
-        let dir = std::fs::canonicalize(dir).expect("real");
         std::fs::write(dir.join("Samples/Long.wav"), sound).expect("wav");
         let (arrive, arrived) = channel();
         let (go, may_go) = channel();
@@ -171,7 +168,6 @@ impl Drop for Hung {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -184,12 +180,7 @@ fn search() -> Request {
 }
 
 fn wav(bytes: u32) -> Vec<u8> {
-    let mut out = b"RIFF".to_vec();
-    out.extend((36 + bytes).to_le_bytes());
-    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data");
-    out.extend(bytes.to_le_bytes());
-    out.resize(out.len() + bytes as usize, 7);
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &vec![7; bytes as usize])
 }
 
 fn run(app: &mut App, request: &Request) -> View {
@@ -359,8 +350,7 @@ impl Listener for Counting {
 #[test]
 fn a_preview_whose_disk_hangs_is_noticed_and_reads_no_further() {
     in_time(|| {
-        let dir = std::env::temp_dir().join(format!("aoto-hung-play-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("hung-play");
         let path = dir.join("Long.wav");
         std::fs::write(&path, wav(600_000)).expect("wav");
         let (arrive, arrived) = channel();
@@ -404,6 +394,5 @@ fn a_preview_whose_disk_hangs_is_noticed_and_reads_no_further() {
         assert_ne!(refusal.kind, FailureKind::NotAnswering);
         // 読んであった 64 KiB のうちだけ。
         assert!(blocks.try_iter().sum::<usize>() <= 32 * 1_024);
-        let _ = std::fs::remove_dir_all(&dir);
     });
 }

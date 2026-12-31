@@ -463,8 +463,7 @@ fn an_app_that_ends_writes_the_journal_itself() {
 fn the_sounds_are_looked_at_after_the_wait_for_the_journal() {
     let mut rig = Rig::new();
     let sound = rig.dir.0.join("kick.wav");
-    let mut wav = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    wav.resize(wav.len() + 100, 1);
+    let wav = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
     std::fs::write(&sound, &wav).expect("a sound");
     let song = rig.app.document().path().expect("saved").to_owned();
     // 取り込みと保存を、待たせずに済ませる。

@@ -526,8 +526,8 @@ pub fn close(found: Option<f64>, wanted: f64) -> bool {
 }
 
 /// このプロセスだけのファイル。
-pub fn scratch(name: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("aoto-knob-{name}-{}.aoto", std::process::id()))
+pub fn scratch(name: &str) -> aoto_cases::Held {
+    aoto_cases::Folder::new(&format!("knob-{name}")).holding("song.aoto")
 }
 
 /// MIDI のつまみ `1/cc/20`。

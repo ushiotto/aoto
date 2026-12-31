@@ -1028,8 +1028,7 @@ mod tests {
     /// 覚えるのは 2,000 個まで。次の 1 つで、前のものを忘れる。
     #[test]
     fn what_is_remembered_about_sounds_is_bounded() {
-        let dir = std::env::temp_dir().join(format!("aoto-checks-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("checks");
         let from = AssetFolder::at(&dir.join("from")).expect("from");
         let to = AssetFolder::at(&dir.join("to")).expect("to");
         std::fs::create_dir_all(from.path()).expect("dir");
@@ -1062,7 +1061,6 @@ mod tests {
         let after = known();
         checks.remember(content, judged);
         let state = checks.state(&from, &content);
-        std::fs::remove_dir_all(&dir).expect("remove");
         assert!(refused);
         assert_eq!((full, after), (2_000, 1));
         assert_eq!(state, Sighting::Read(Verdict::BadHeader));

@@ -13,6 +13,7 @@ too-many-lines-threshold = 150
 
 # アプリが終わるまで続く背景の仕事を起こすのは、src/background.rs だけ。そこに 1 行足せば、名前・終わり方・起こせなかったときの扱いがそろう。
 disallowed-methods = [
+    { path = "std::env::temp_dir", reason = "テストのフォルダは aoto_cases::Folder で作る (名前が毎回違い、落ちても消える)" },
     { path = "std::thread::spawn", reason = "背景の仕事は src/background.rs の start に 1 行足す (each: 来たものを 1 つずつ、again: 繰り返す)。ひとりで終わるスレッドは、理由を #[expect] に書く" },
     { path = "std::thread::Builder::spawn", reason = "背景の仕事は src/background.rs の start に 1 行足す (each: 来たものを 1 つずつ、again: 繰り返す)。ひとりで終わるスレッドは、理由を #[expect] に書く" },
 ]

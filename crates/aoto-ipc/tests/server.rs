@@ -35,6 +35,8 @@ struct Fixture {
     path: PathBuf,
     server: Server,
     state: Arc<State>,
+    /// ソケットのあるフォルダ。`path` を渡した呼び手が持つときは、ない。
+    held: Option<aoto_cases::Held>,
 }
 
 /// サーバーの後ろにあるもの (アプリの代わり)。サーバーを止めて起動し直しても、同じものを渡せる。
@@ -269,14 +271,15 @@ mod oracle {
 }
 use oracle::Oracle;
 
-fn socket() -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let n = NEXT.fetch_add(1, Ordering::SeqCst);
-    std::env::temp_dir().join(format!("aoto-{}-{n}.sock", std::process::id()))
+fn socket() -> aoto_cases::Held {
+    aoto_cases::Folder::new("server").holding("app.sock")
 }
 
 fn start(limits: Limits) -> Fixture {
-    start_at(socket(), limits, State::new())
+    let socket = socket();
+    let mut fixture = start_at(socket.to_path_buf(), limits, State::new());
+    fixture.held = Some(socket);
+    fixture
 }
 
 /// `path` で、`state` を後ろに持つサーバーを始める。
@@ -290,6 +293,7 @@ fn start_at(path: PathBuf, limits: Limits, state: Arc<State>) -> Fixture {
         path,
         server,
         state,
+        held: None,
     }
 }
 
@@ -1174,8 +1178,8 @@ proptest! {
 
 #[test]
 fn shutdown_leaves_nothing_behind_and_the_socket_can_be_served_again() {
-    let fixture = start(Limits::default());
-    let path = fixture.path.clone();
+    let path = socket();
+    let fixture = start_at(path.to_path_buf(), Limits::default(), State::new());
     fixture.stop();
     assert!(matches!(
         call(&path, &Request::Show),
@@ -1318,7 +1322,6 @@ fn after_greeting(greeting: &'static str, exchange: impl FnOnce(&std::path::Path
         exchange(&path);
         app.join().expect("app")
     });
-    let _ = std::fs::remove_file(&path);
     received
 }
 
@@ -1785,9 +1788,10 @@ fn a_retry_that_arrives_while_the_first_attempt_is_running_waits_for_it_and_runs
     })
     .expect("serve");
     let fixture = Fixture {
-        path,
+        path: path.to_path_buf(),
         server,
         state,
+        held: Some(path),
     };
 
     let change = with_id("the-change", &tempo(90.0));
@@ -2188,7 +2192,6 @@ fn scripted(turns: &[Turn], exchange: impl FnOnce(&std::path::Path)) -> Vec<Stri
         drop(stopping);
         app.join().expect("app")
     });
-    let _ = std::fs::remove_file(&path);
     lines
 }
 
@@ -2460,7 +2463,7 @@ enum Break {
 /// クライアントとサーバーのあいだに入る中継。ふだんは 1 行ずつそのまま渡す。[`Relay::next`] で決めたときだけ、
 /// 次の接続を途中で切る。切るのは、最初の 1 通がサーバーで片付いた (実行されたか、読めずに断られた) あと。
 struct Relay {
-    path: PathBuf,
+    path: aoto_cases::Held,
     /// 中継する先。
     target: Arc<Mutex<PathBuf>>,
     plan: Arc<Mutex<Option<Plan>>>,
@@ -2577,7 +2580,6 @@ impl Drop for Relay {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -2629,7 +2631,7 @@ fn every_start_of_a_server_has_another_instance_id() {
     let path = socket();
     let mut seen = std::collections::HashSet::new();
     for _ in 0..8 {
-        let fixture = start_at(path.clone(), Limits::default(), Arc::clone(&state));
+        let fixture = start_at(path.to_path_buf(), Limits::default(), Arc::clone(&state));
         let (one, another) = (Client::connect(&fixture), Client::connect(&fixture));
         assert_eq!(one.instance, another.instance, "同じ待ち受けは、同じ名前");
         assert!(
@@ -2682,7 +2684,8 @@ proptest! {
     ) {
         let limits = Limits { max_recorded_requests: WINDOW, ..Limits::default() };
         let state = State::new();
-        let path = socket();
+        let held = socket();
+        let path = held.to_path_buf();
         let app = Arc::new(Mutex::new(Some(start_at(path.clone(), limits, Arc::clone(&state)))));
         let relay = Relay::to(path.clone());
         let mut oracle = Oracle::demo();
@@ -2771,7 +2774,7 @@ proptest! {
 fn start_telling(
     limits: Limits,
     message: String,
-) -> (PathBuf, Server, std::sync::mpsc::Receiver<bool>) {
+) -> (aoto_cases::Held, Server, std::sync::mpsc::Receiver<bool>) {
     let path = socket();
     let (tell, written) = std::sync::mpsc::channel();
     let server = serve_with(&path, limits, move |_: Request| {

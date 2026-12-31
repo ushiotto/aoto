@@ -73,22 +73,12 @@ fn write_index(path: &Path, folder: &Path) -> usize {
 
 /// `frames` フレームの、16 bit・モノラルの WAV。
 fn wav(frames: u32) -> Vec<u8> {
-    let size = frames * 2;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + size).to_le_bytes());
-    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    wav.extend(48_000_u32.to_le_bytes());
-    wav.extend(96_000_u32.to_le_bytes());
-    wav.extend(b"\x02\0\x10\0data");
-    wav.extend(size.to_le_bytes());
-    wav.resize(44 + size as usize, 1);
-    wav
+    aoto_cases::wav(aoto_cases::Shape::MONO, &vec![1; frames as usize * 2])
 }
 
 #[test]
 fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
-    let dir = std::env::temp_dir().join(format!("aoto-sounds-size-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = aoto_cases::Folder::new("sounds-size");
     std::fs::create_dir_all(dir.join("app")).expect("dir");
     let dir = std::fs::canonicalize(&dir).expect("real");
     let folder = dir.join("Samples");
@@ -172,7 +162,6 @@ fn a_hundred_thousand_sounds_stay_small_in_the_index_and_in_memory() {
     }
     outline_of_a_long_sound(&home, &folder);
     hits_of_a_long_sound(&dir, &folder);
-    std::fs::remove_dir_all(&dir).expect("clean");
 }
 
 /// 絵を作るのに使うメモリは、音の長さによらない。時間は、2 度めと比べて書き出す。

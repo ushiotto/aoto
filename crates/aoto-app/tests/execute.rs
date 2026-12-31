@@ -61,18 +61,12 @@ const SOMEONE_ELSES: &str = "someone else's";
 
 /// テスト 1 回ぶんの作業フォルダ。読めないファイル・書けない場所も用意する。
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "aoto-app-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("app-{name}"));
         std::fs::create_dir_all(dir.join("folder.aoto")).expect("folder");
         std::fs::create_dir_all(dir.join("read-only")).expect("read-only");
         let workspace = Self { dir };
@@ -216,7 +210,6 @@ fn sounds_brought(
 impl Drop for Workspace {
     fn drop(&mut self) {
         self.set_read_only(false);
-        let _ = std::fs::remove_dir_all(&self.dir);
         let _ = std::fs::remove_dir_all(self.recovery());
     }
 }

@@ -222,10 +222,8 @@ mod tests {
 
     use super::*;
 
-    fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("aoto-preferences-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn folder(name: &str) -> aoto_cases::Folder {
+        let dir = aoto_cases::Folder::new(&format!("preferences-{name}"));
         dir
     }
 
@@ -290,13 +288,11 @@ mod tests {
         let text = fs::read_to_string(dir.join("nested/preferences.json")).expect("read");
         assert!(!text.contains("midi"), "{text}");
         assert!(!text.contains("preview"), "{text}");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_file_that_cannot_be_read_gives_the_defaults_and_says_why_and_is_left_alone() {
         let dir = folder("corrupt");
-        fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("preferences.json");
         let good =
             "{\"format\":\"aoto-preferences\",\"version\":1,\"audio\":{\"device\":\"default\",\
@@ -388,18 +384,16 @@ mod tests {
         fs::write(&path, "garbage").expect("write");
         preferences.save(&chosen()).expect("save");
         assert_eq!(preferences.load().settings, chosen());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_failed_write_keeps_the_previous_file_and_leaves_nothing_behind() {
         let dir = folder("failed-write");
-        fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("preferences.json");
         let preferences = Preferences::at(path.clone());
         preferences.save(&chosen()).expect("save");
         // 置き換える先がフォルダだと、置き換えは失敗する。
-        let blocked = Preferences::at(dir.clone());
+        let blocked = Preferences::at(dir.to_path_buf());
         assert!(blocked.save(&Settings::default()).is_err());
         assert_eq!(preferences.load().settings, chosen());
         let mut left: Vec<_> = fs::read_dir(&dir)
@@ -408,7 +402,6 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["preferences.json"]);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// 設定ファイルは、利用者だけが読み書きできる (0600): 書き直しても、広げない。隣に、同じ名前の書きかけ
@@ -419,7 +412,6 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = folder("private");
-        fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("preferences.json");
         let preferences = Preferences::at(path.clone());
         let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
@@ -467,7 +459,6 @@ mod tests {
             fs::read_dir(&dir).expect("dir").count(),
             2 + TEMPORARY_NAMES
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

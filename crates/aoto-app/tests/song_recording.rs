@@ -297,8 +297,7 @@ fn cancelling_or_never_beginning_changes_nothing() {
 /// 録り始めてから並べるまでは、保存していない変更がある。断られた終了は、何も変えない。
 #[test]
 fn a_performance_counts_as_unsaved_work() {
-    let folder = std::env::temp_dir().join(format!("aoto-song-recording-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
+    let folder = aoto_cases::Folder::new("song-recording");
     let quit = |discard| Request::Quit {
         discard,
         expected: ANY,
@@ -310,7 +309,6 @@ fn a_performance_counts_as_unsaved_work() {
         expected: ANY,
     });
     assert!(!saved.expect("saved").dirty);
-    std::fs::remove_dir_all(&folder).expect("removed");
     assert!(!stage.ask(&START).expect("started").dirty);
     stage.hear(0.0, Marked::Began);
     stage.launch(0.0, stage.clip(1));

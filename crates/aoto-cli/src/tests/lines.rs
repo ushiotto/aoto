@@ -133,7 +133,8 @@ fn file_actions_need_the_running_app() {
             path: PathBuf::from("song.aoto")
         })
     );
-    let path = std::env::temp_dir().join(format!("aoto-nolive-{}.aoto", std::process::id()));
+    let folder = aoto_cases::Folder::new("nolive");
+    let path = folder.join("song.aoto");
     assert_eq!(
         parse(&["quit"]),
         Action::File(FileAction::Quit { discard: false })
@@ -165,8 +166,8 @@ fn file_actions_need_the_running_app() {
 
 #[test]
 fn playback_commands_are_refused_on_a_project_file_and_point_to_live_and_render() {
-    let path = std::env::temp_dir().join(format!("aoto-playback-{}.aoto", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let folder = aoto_cases::Folder::new("playback");
+    let path = folder.join("song.aoto");
     let cli = |args: &[&str]| Cli {
         project: path.clone(),
         live: false,
@@ -192,9 +193,9 @@ fn playback_commands_are_refused_on_a_project_file_and_point_to_live_and_render(
         }
         assert_eq!(std::fs::read(&path).expect("read"), saved, "{args:?}");
     }
-    let _ = std::fs::remove_file(&path);
 
     // ファイルがまだなければ、作りもしない。
+    std::fs::remove_file(&path).expect("remove");
     assert!(run(&cli(&["scene-launch", "1"])).is_err());
     assert!(!path.exists());
 

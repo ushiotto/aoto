@@ -85,7 +85,7 @@ const VERSIONS: [(u64, &str); 2] = [
 
 /// 一時フォルダの中の、プロジェクトの置き場所と、記録のフォルダ。
 struct Place {
-    root: PathBuf,
+    root: aoto_cases::Folder,
     /// これまでに起動したアプリの名前と、台本に出す名前。
     runs: Vec<(String, String)>,
     /// これまでに見つかった、ディスクの版の本物の指紋 (見つかった順)。
@@ -99,11 +99,7 @@ impl Place {
         // テストは同時に走るので、同じ名前でも、場所を分ける。
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let place = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "aoto-gui-dialogs-{name}-{}-{place}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = aoto_cases::Folder::new(&format!("gui-dialogs-{name}-{place}"));
         std::fs::create_dir_all(root.join("music")).expect("dir");
         Self {
             root,
@@ -243,12 +239,6 @@ impl Place {
             value["recovery_bytes"] = json!(total);
         }
         value
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

@@ -81,15 +81,13 @@ struct Rig {
     app: App,
     works: Receiver<Exporting>,
     engine: Engine,
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Rig {
     /// トラック 1 に、音の違うクリップ 3 つ (シーン 1〜3。2 は toggle)。
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-exports-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("exports-{name}"));
         let (sender, works) = channel();
         let engine = Engine(Arc::new(AtomicU64::new(CLOSED)));
         let app = App::with_sound(Session::default(), engine.clone()).with_exporter(sender);
@@ -183,12 +181,6 @@ impl Rig {
         entries
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect()
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

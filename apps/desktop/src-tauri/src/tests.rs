@@ -101,8 +101,8 @@ pub(super) fn dispatch(command: Command) -> Request {
     }
 }
 
-fn temp(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("aoto-desktop-{name}-{}.aoto", std::process::id()))
+fn temp(name: &str) -> aoto_cases::Held {
+    aoto_cases::Folder::new(&format!("desktop-{name}")).holding("song.aoto")
 }
 
 /// 音声スレッドが次のコールバックで鳴らす計画。
@@ -346,7 +346,7 @@ fn saving_keeps_playing_and_opening_starts_silent() {
     let saved = handle(
         &state,
         &Request::Save {
-            path: Some(path.clone()),
+            path: Some(path.to_path_buf()),
             overwrite: None,
             expected: Expected::NOTHING,
         },
@@ -373,12 +373,11 @@ fn saving_keeps_playing_and_opening_starts_silent() {
     let opened = handle(
         &state,
         &Request::Open {
-            path: path.clone(),
+            path: path.to_path_buf(),
             expected: Expected::NOTHING,
         },
     )
     .expect("open");
-    let _ = std::fs::remove_file(&path);
     assert_eq!(opened.path.as_deref(), path.to_str());
     assert!(!opened.dirty);
     // 開いた直後は鳴り出さない。音声スレッドにも止まった状態が届く。
@@ -399,7 +398,7 @@ fn a_failed_open_or_save_reports_the_file_and_changes_nothing() {
     let error = handle(
         &state,
         &Request::Open {
-            path: missing,
+            path: missing.to_path_buf(),
             expected: Expected::NOTHING,
         },
     )
@@ -1086,7 +1085,8 @@ fn left_behind(recovery: &std::path::Path) -> usize {
 fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_once() {
     let state = std::sync::Arc::new(state().0);
     let (end, ended) = std::sync::mpsc::channel();
-    let path = temp("quit-door").with_extension("sock");
+    let folder = aoto_cases::Folder::new("quit-door");
+    let path = folder.join("app.sock");
     let server = aoto_ipc::serve(&path, {
         let state = std::sync::Arc::clone(&state);
         move |request: Request| {
@@ -1133,7 +1133,8 @@ fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_on
 /// プロセスを終えられなかったら、また依頼を受け、捨てるはずだった変更も、また書き留められている。
 #[test]
 fn an_exit_that_does_not_happen_leaves_the_app_usable_and_journalled() {
-    let recovery = temp("no-exit").with_extension("recovery");
+    let folder = aoto_cases::Folder::new("no-exit");
+    let recovery = folder.join("recovery");
     let state = journalling(&recovery);
     handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
     handle(&state, &quit(true)).expect("discard");
@@ -1151,7 +1152,8 @@ fn an_exit_that_does_not_happen_leaves_the_app_usable_and_journalled() {
 /// 終える依頼が通ったあとの終了では、捨てた作業は残らない。
 #[test]
 fn leaving_without_a_quit_request_keeps_the_journal_and_after_one_there_is_none() {
-    let recovery = temp("leave").with_extension("recovery");
+    let folder = aoto_cases::Folder::new("leave");
+    let recovery = folder.join("recovery");
     for (asked, left) in [(false, 1), (true, 0)] {
         let state = journalling(&recovery);
         handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");

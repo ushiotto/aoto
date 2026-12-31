@@ -298,8 +298,8 @@ fn an_input_that_cannot_be_opened_is_tried_again_only_when_asked_or_replugged() 
 /// 選んだ入力は、設定ファイルに残り、次に起動したときに効く。音声の設定は、そのまま。
 #[test]
 fn the_choice_is_kept_in_the_preferences_next_to_the_audio_settings() {
-    let dir = std::env::temp_dir().join(format!("aoto-midi-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = aoto_cases::Folder::new("midi");
+    let dir = folder.join("not yet");
     let preferences = Preferences::at(dir.join("preferences.json"));
     let rig = Rig::with(preferences.clone());
     rig.set(MidiInputs::All).expect("same");
@@ -312,7 +312,6 @@ fn the_choice_is_kept_in_the_preferences_next_to_the_audio_settings() {
     let again = Rig::with(preferences);
     assert_eq!(again.midi.opened("keys"), 0);
     assert_eq!(again.midi.opened("pads"), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 流れを開き直しても、アームを外しても、列があふれても、鳴りっぱなしにならない。

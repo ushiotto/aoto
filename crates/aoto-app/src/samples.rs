@@ -508,7 +508,8 @@ mod tests {
         let library = RefCell::new(Library::new());
         library.borrow_mut().load_with(asked, 1 << 20);
         let files: jobs::Disk = Arc::new(Disk);
-        let nowhere = std::env::temp_dir().join("aoto-no-such-folder.assets");
+        let folder = aoto_cases::Folder::new("samples");
+        let nowhere = folder.join("none.assets");
         let next = |project: &Project| {
             let folder = || AssetFolder::at(&nowhere).ok();
             library.borrow_mut().load_next(&files, project, folder);

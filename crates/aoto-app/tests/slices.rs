@@ -2,8 +2,6 @@
 
 #![cfg(test)]
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{App, Error, Load, SliceError, SAMPLE_BUDGET_BYTES};
@@ -23,13 +21,7 @@ const HITS: [u32; 5] = [0, 20, 40, 50, 60];
 struct Desk {
     app: App,
     loads: Receiver<Load>,
-    dir: PathBuf,
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: aoto_cases::Folder,
 }
 
 /// `seconds` 秒のブレイク (16 bit ステレオ)。打音は、減っていく低い音と雑音を代わりばんこに。
@@ -60,32 +52,18 @@ fn wav(rate: u32, seconds: u32) -> Vec<u8> {
             data.extend(value.to_le_bytes());
         }
     }
-    let size = u32::try_from(data.len()).expect("short");
-    let mut file = Vec::new();
-    file.extend(b"RIFF");
-    file.extend((36 + size).to_le_bytes());
-    file.extend(b"WAVEfmt ");
-    file.extend(16_u32.to_le_bytes());
-    file.extend(1_u16.to_le_bytes());
-    file.extend(2_u16.to_le_bytes());
-    file.extend(rate.to_le_bytes());
-    file.extend((rate * 4).to_le_bytes());
-    file.extend(4_u16.to_le_bytes());
-    file.extend(16_u16.to_le_bytes());
-    file.extend(b"data");
-    file.extend(size.to_le_bytes());
-    file.extend(data);
-    file
+    let shape = aoto_cases::Shape {
+        channels: 2,
+        rate,
+        is_float: false,
+    };
+    aoto_cases::wav(shape, &data)
 }
 
 impl Desk {
     /// テンポ `bpm` のプロジェクトの、トラック 1・シーン 1 に、ブレイクのクリップ。音は、まだ読み込んでいない。
     fn unloaded(rate: u32, bpm: f64) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-slices-{}-{own}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("slices");
         std::fs::write(dir.join("break.wav"), wav(rate, 2)).expect("wav");
         let (loads, received) = channel();
         let app = App::with_recovery(Session::default(), &dir.join("recovery"), |_| {})

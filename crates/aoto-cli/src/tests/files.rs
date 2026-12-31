@@ -6,8 +6,6 @@ use super::*;
 #[test]
 fn an_import_can_fill_an_empty_slot_in_one_step() {
     let dir = temp("import-slot");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
     let project = dir.join("song.aoto");
     let file = std::fs::File::create(dir.join("tone.wav")).expect("create");
     let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
@@ -48,8 +46,6 @@ fn an_import_can_fill_an_empty_slot_in_one_step() {
 #[test]
 fn an_import_can_fill_a_new_track_or_a_sampler_in_one_step() {
     let dir = temp("import-into");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
     let project = dir.join("song.aoto");
     let file = std::fs::File::create(dir.join("Break 1.wav")).expect("create");
     let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
@@ -133,8 +129,6 @@ fn an_import_can_fill_a_new_track_or_a_sampler_in_one_step() {
 #[test]
 fn several_files_are_imported_in_one_step() {
     let dir = temp("import-several");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
     let project = dir.join("song.aoto");
     let sound = |name: &str, level: f32| {
         let file = std::fs::File::create(dir.join(name)).expect("create");
@@ -216,8 +210,6 @@ fn several_files_are_imported_in_one_step() {
 #[test]
 fn a_sound_is_sliced_without_the_running_app() {
     let dir = temp("sound-slice");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
     let file = std::fs::File::create(dir.join("Break.wav")).expect("create");
     let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("format");
     let hits = |at: usize| if at / 12_000 % 2 == 1 { 0.5 } else { 0.0 };
@@ -269,8 +261,8 @@ fn a_sound_is_sliced_without_the_running_app() {
 
 #[test]
 fn on_a_file_a_batch_is_one_step_and_a_failing_one_leaves_the_file_alone() {
-    let path = std::env::temp_dir().join(format!("aoto-batch-{}.aoto", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let folder = aoto_cases::Folder::new("batch");
+    let path = folder.join("song.aoto");
     let run_on_file = |args: &[&str]| {
         let mut cli = Cli::try_parse_from(std::iter::once("aoto").chain(args.iter().copied()))
             .expect("parse");
@@ -314,17 +306,12 @@ fn on_a_file_a_batch_is_one_step_and_a_failing_one_leaves_the_file_alone() {
     let undone = shown(run_on_file(&["undo"]).expect("undo"));
     assert_eq!(undone["tracks"], serde_json::json!([]));
     assert_eq!(undone["scenes"], serde_json::json!([]));
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_file_name(format!(
-        ".{}.lock",
-        path.file_name().and_then(|name| name.to_str()).expect("name")
-    )));
 }
 
 #[test]
 fn show_exposes_ids_and_the_revision_and_commands_can_use_them() {
-    let path = std::env::temp_dir().join(format!("aoto-ids-{}.aoto", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let folder = aoto_cases::Folder::new("ids");
+    let path = folder.join("song.aoto");
     let run_with = |revision: Option<&str>, args: &[&str]| {
         run(&Cli {
             project: path.clone(),
@@ -364,14 +351,13 @@ fn show_exposes_ids_and_the_revision_and_commands_can_use_them() {
         .to_string();
     assert!(error.contains("--expected-revision"), "{error}");
     let unchanged = std::fs::read_to_string(&path).expect("read");
-    let _ = std::fs::remove_file(&path);
     assert_eq!(unchanged, text);
 }
 
 #[test]
 fn commands_persist_between_invocations() {
-    let path = std::env::temp_dir().join(format!("aoto-test-{}.aoto", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let folder = aoto_cases::Folder::new("test");
+    let path = folder.join("song.aoto");
     let cli = |args: &[&str]| Cli {
         project: path.clone(),
         live: false,
@@ -385,7 +371,6 @@ fn commands_persist_between_invocations() {
     assert!(run(&cli(&["clip-set", "1", "1", "Riff"])).is_err());
     run(&cli(&["undo"])).expect("undo");
     let shown = run(&cli(&["show"])).expect("show");
-    let _ = std::fs::remove_file(&path);
     assert!(
         shown.contains("\"Bass\"") && shown.contains("120.0"),
         "{shown}"
@@ -395,9 +380,7 @@ fn commands_persist_between_invocations() {
 /// 音の終わりが切れるクリップは、コマンドの結果と `show` に出る。鳴りきるようにすれば、出ない。
 #[test]
 fn the_answer_names_the_clips_whose_sound_is_cut() {
-    let directory = std::env::temp_dir().join(format!("aoto-cli-cut-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("directory");
+    let directory = aoto_cases::Folder::new("cli-cut");
     let project = directory.join("song.aoto");
     let aoto = |args: &[&str]| {
         let named = ["aoto", "--project", project.to_str().expect("path")];
@@ -419,5 +402,4 @@ fn the_answer_names_the_clips_whose_sound_is_cut() {
         aoto(&["tempo-set", "240"]).is_array(),
         "速くすれば、また切れる"
     );
-    let _ = std::fs::remove_dir_all(&directory);
 }

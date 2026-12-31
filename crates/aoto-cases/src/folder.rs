@@ -1,5 +1,6 @@
 //! テスト 1 つだけのフォルダ ([`Folder`])。
 
+use std::ffi::OsStr;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,6 +11,7 @@ pub const KEEP: &str = "AOTO_KEEP_FOLDERS";
 /// テスト 1 つだけの、空のフォルダ。持っているあいだだけあり、テストが途中で落ちても、手放すときに中身ごと消える。
 ///
 /// 名前は呼ぶたびに違うので、並んで動くテストも、前の実行の残りも、混ざらない。[`Path`] として使える。
+///
 /// `Folder::new("x").join("y")` と続けて書くと、その場で手放して、フォルダが消える。いちど変数に入れて持つ。
 #[derive(Debug)]
 #[must_use = "持っていないと、すぐに消える"]
@@ -48,6 +50,36 @@ impl Folder {
         self.0 = real;
         self
     }
+
+    /// この中の `name` (まだ何もない) を、フォルダごと持つ。ファイル 1 つだけを使うテストに。
+    pub fn holding(self, name: &str) -> Held {
+        Held {
+            path: self.0.join(name),
+            _folder: self,
+        }
+    }
+}
+
+/// [`Folder`] の中の、名前 1 つ。持っているあいだ、フォルダもある。[`Path`] として使える。
+#[derive(Debug)]
+#[must_use = "持っていないと、フォルダごと消える"]
+pub struct Held {
+    path: PathBuf,
+    _folder: Folder,
+}
+
+impl Deref for Held {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for &Held {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl Deref for Folder {
@@ -58,15 +90,22 @@ impl Deref for Folder {
     }
 }
 
-impl AsRef<Path> for Folder {
+/// 借りたものだけが、パスとして渡せる: `canonicalize(folder)` のように手放すと、その場で消えるので、コンパイルで止める。
+impl AsRef<Path> for &Folder {
     fn as_ref(&self) -> &Path {
         &self.0
     }
 }
 
+impl AsRef<OsStr> for &Folder {
+    fn as_ref(&self) -> &OsStr {
+        self.0.as_os_str()
+    }
+}
+
 impl Drop for Folder {
     fn drop(&mut self) {
-        if !std::env::var_os(KEEP).is_some_and(|keep| keep == "1") {
+        if std::env::var_os(KEEP).is_none_or(|keep| keep != "1") {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
@@ -90,6 +129,15 @@ mod tests {
         broken.join().expect_err("it broke");
         assert!(!path.exists());
         assert!(other.is_dir());
+    }
+
+    #[test]
+    fn what_is_held_in_a_folder_keeps_the_folder() {
+        let held = Folder::new("held").holding("a");
+        std::fs::write(&held, "a").expect("the folder is there");
+        let path = held.to_path_buf();
+        drop(held);
+        assert!(!path.exists() && path.parent().is_some_and(|dir| !dir.exists()));
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! 仕事 (音声ファイルの取り込みなど) を、アプリ本体が別のスレッドで進めること。
 //! どの順に進むかは、仕事を手で進めて決める (時計に頼らない)。
 
-use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -23,7 +22,7 @@ use super::AppState;
 
 /// 仕事を手で進める状態と、取り込める音声ファイル。
 pub(super) struct Bench {
-    pub(super) dir: PathBuf,
+    pub(super) dir: aoto_cases::Folder,
     pub(super) state: AppState,
     works: Receiver<Work>,
     pub(super) scans: Receiver<Scan>,
@@ -34,9 +33,7 @@ pub(super) struct Bench {
 
 impl Bench {
     pub(super) fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-jobs-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("jobs-{name}"));
         std::fs::write(dir.join("kick.wav"), wav(1000)).expect("wav");
         let (state, _) = state();
         let (state, works) = state.with_jobs();
@@ -85,26 +82,8 @@ impl Bench {
     }
 }
 
-impl Drop for Bench {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 pub(super) fn wav(frames: u32) -> Vec<u8> {
-    let bytes = frames * 2;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + bytes).to_le_bytes());
-    wav.extend(b"WAVEfmt ");
-    wav.extend(16u32.to_le_bytes());
-    wav.extend([1, 0, 1, 0]);
-    wav.extend(48_000u32.to_le_bytes());
-    wav.extend(96_000u32.to_le_bytes());
-    wav.extend([2, 0, 16, 0]);
-    wav.extend(b"data");
-    wav.extend(bytes.to_le_bytes());
-    wav.resize(wav.len() + bytes as usize, 0);
-    wav
+    aoto_cases::wav(aoto_cases::Shape::MONO, &vec![0; frames as usize * 2])
 }
 
 /// 準備が途中で止まっていても、編集・停止・`show`・音声の刻みは、錠を待たずに終わる。
@@ -433,9 +412,7 @@ fn the_preparation_does_not_need_the_app_lock() {
 /// 選んだサンプルは、別のスレッドで読まれて、計画に入る。読んでいるあいだも、依頼は通り、取り込みの仕事も進む。
 #[test]
 fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
-    let dir = std::env::temp_dir().join(format!("aoto-loads-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = aoto_cases::Folder::new("loads");
     let mut tone = wav(1000);
     tone[44..].fill(64);
     std::fs::write(dir.join("kick.wav"), tone).expect("wav");

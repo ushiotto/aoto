@@ -511,7 +511,8 @@ fn a_refused_request_leaves_the_hand_on_the_knob() {
 /// 前提が、書く前の revision でも、保存・編集・Undo は通り、線は自分の知らせを持つ。
 #[test]
 fn a_premise_from_before_the_line_holds_for_every_kind_of_request() {
-    let path = std::env::temp_dir().join(format!("aoto-knob-writing-{}.aoto", std::process::id()));
+    let folder = aoto_cases::Folder::new("knob-writing");
+    let path = folder.join("song.aoto");
     drop(std::fs::remove_file(&path));
     for (at, name) in ["save", "edit", "undo", "later"].into_iter().enumerate() {
         let mut rig = Rig::armed(4.0);
@@ -592,7 +593,8 @@ fn an_edit_of_the_line_under_the_hand_is_kept_around_what_the_hand_did() {
 
 #[test]
 fn a_hand_on_a_knob_is_unsaved_work() {
-    let path = std::env::temp_dir().join(format!("aoto-knob-quit-{}.aoto", std::process::id()));
+    let folder = aoto_cases::Folder::new("knob-quit");
+    let path = folder.join("song.aoto");
     drop(std::fs::remove_file(&path));
     let mut rig = Rig::armed(4.0);
     let save = |rig: &mut Rig| {
