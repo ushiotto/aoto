@@ -3,10 +3,11 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use aoto_app::App;
+use aoto_app::{App, Load};
 use aoto_core::{Command, Session};
 use aoto_file::Files;
 use aoto_ipc::{
@@ -225,4 +226,15 @@ impl Over for Dying {
         let days = u64::try_from(self.days.load(Ordering::SeqCst)).expect("days");
         SystemTime::now() + Duration::from_secs(days * 86_400)
     }
+}
+
+/// 頼まれているものを 1 つずつ。`run` で進めるたびに次が頼まれつづけるなら (読み込みが、終わるたびに自分で始まるなど)、待ちつづけずに落ちる。
+pub fn each_load(loads: &Receiver<Load>, mut run: impl FnMut(Load)) {
+    for _ in 0..100 {
+        let Ok(load) = loads.try_recv() else {
+            return;
+        };
+        run(load);
+    }
+    panic!("the loads never end: each one starts the next");
 }
