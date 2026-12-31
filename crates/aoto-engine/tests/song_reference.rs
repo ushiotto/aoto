@@ -701,13 +701,14 @@ fn stays_near(laps: u32, tempo: u32, changes: Vec<(u64, u32)>, turns: (u64, u64)
     let mut furthest = 0.0f64;
     for lap in 1..=laps {
         leg = leg.turned(&reader, turns);
-        // 折り返した次のフレームまで進んで、そこの位置を見る。
-        let next = usize::try_from(leg.frame + 1).expect("frames");
+        // 折り返して少し進んだところの位置を見る。ブロックの終わりが、いつも折り返したフレームのすぐあとに来ないようにする。
+        let look = leg.frame + 1 + i128::from(lap % 5);
+        let next = usize::try_from(look).expect("frames");
         engine.render(&plan, &mut vec![0.0; (next - frame) * 2]);
         frame = next;
         let position = engine.resume_point().expect("adopted").position;
         let tick = position.beats().ticks();
-        let since = Exact::new(leg.frame + 1, 1).minus(leg.time(&reader, tick));
+        let since = Exact::new(look, 1).minus(leg.time(&reader, tick));
         let tempo = reader.tempos.iter().rfind(|(from, _)| *from <= tick);
         let pace = pace(tempo.expect("a tempo").1);
         let place = since.over as f64 / since.under as f64 * pace;

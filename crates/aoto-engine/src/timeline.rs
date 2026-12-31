@@ -199,14 +199,9 @@ impl Timeline {
         ended
     }
 
-    /// 計画が替わって、曲のテンポが `tempo` になった。フレーム `frame` はまだ書いていないので、前の計画で越えるつもりだった変化は、
-    /// なかったことにする。
+    /// 計画が替わって、曲のテンポが `tempo` になった。フレーム `frame` はまだ書いていないので、そこで前の計画の変化を越えるつもりだったなら、
+    /// なかったことにして、頭から決め直す。
     pub(crate) fn adopt(&mut self, tempo: &Tempo, frame: SampleFrame) {
-        let unwritten = self.clock.origin() >= frame;
-        if let Some(plain) = self.plain.take_if(|_| unwritten) {
-            self.clock = plain;
-            self.frame_ticks = whole_ticks_per_frame(self.clock.sample_rate(), self.bpm);
-        }
         let bpm = tempo.at(self.clock.beats_at(frame));
         if self.plain.is_some() || self.bpm != bpm {
             self.retempo(frame, bpm);
