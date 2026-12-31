@@ -4,10 +4,15 @@ import type { LaunchSettings } from "./LaunchSettings";
 import type { Mapping } from "./Mapping";
 import type { Master } from "./Master";
 import type { Scene } from "./Scene";
+import type { SignatureChange } from "./SignatureChange";
 import type { Track } from "./Track";
 import type { TransportSettings } from "./TransportSettings";
 
 export type Project = { tempo: number, 
+/**
+ * 途中の拍子の変化。始まる順で、曲の頭には置けない。
+ */
+signatures: Array<SignatureChange>, 
 /**
  * 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
  */

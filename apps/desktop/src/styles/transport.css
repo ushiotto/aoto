@@ -30,6 +30,10 @@
   font-weight: 700;
 }
 
+.signature-where {
+  flex: none;
+}
+
 .signature {
   flex: none;
   display: flex;

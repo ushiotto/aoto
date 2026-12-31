@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::project::Project;
+use crate::song::in_beats;
 use crate::time::{Beats, Bpm, Grid, TimeSignature, TICKS_PER_BEAT};
 
 /// 曲のテンポと拍子。
@@ -93,6 +94,9 @@ impl Project {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct SignatureChange {
+    /// 曲の頭からの拍。
+    #[serde(with = "in_beats")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub at: Beats,
     pub signature: TimeSignature,
 }

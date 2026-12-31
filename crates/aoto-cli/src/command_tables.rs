@@ -216,6 +216,8 @@ const UNREACHED: &[&str] = &[
     "rack_ungroup",
     "scene_clear_follow",
     "send_remove",
+    "signature_change_move",
+    "signature_change_remove",
     "track_clear_sample",
     "track_clear_table",
     "warp_marker_remove",

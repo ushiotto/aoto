@@ -5,9 +5,9 @@ import { keyArea } from "../logic/keyFocus";
 import { SongLinePanel } from "./SongLinePanel";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
-import { SongRuler } from "./SongRuler";
+import { SongSignaturePanel } from "./SongSignaturePanel";
 import { SongTold } from "./SongTold";
-import { SongZoom } from "./SongZoom";
+import { SongTop } from "./SongTop";
 
 /** 1 つの文字列で書く: JSX の行の折り返しは、空白になって見える。 */
 const EMPTY =
@@ -33,7 +33,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
     fades,
     moving,
     leave,
-    ruler,
+    top,
     target,
     rows,
     shown,
@@ -48,18 +48,16 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
     <>
       <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target} {...leave}>
         <div className="song-rows" {...box}>
-          <div className="song-top">
-            <SongZoom
-              hand={hand}
-              view={view}
-              away={away}
-              run={run}
-              lined={line.open}
-              toggleLine={door.toggle}
-              time={time}
-            />
-            <SongRuler lane={hand.lane} hand={ruler} seen={seen} width={width} transport={project.transport} />
-          </div>
+          <SongTop
+            top={top}
+            hand={hand}
+            view={view}
+            away={away}
+            run={run}
+            lined={line.open}
+            toggleLine={door.toggle}
+            time={time}
+          />
           {isEmpty && <p className="song-empty">{EMPTY}</p>}
           <div style={{ height: rows.before }} />
           {shown.map((row) => (
@@ -89,6 +87,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
           <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : fades}</output>
         </div>
       </main>
+      <SongSignaturePanel project={project} hand={top.signature} run={run} />
       {line.open && (
         <SongLinePanel
           {...{ view, line, selected, unread, showLine, bands, run, host, showChain }}

@@ -11,6 +11,7 @@ const NO_AFTERMATH: Required<Aftermath> = {
   unchained_pads: [],
   chain_hearing: [],
   removed_time: [],
+  short_bars: [],
 };
 
 /** 台本の 1 手の答えに入れる、その編集があとに残したこと。 */

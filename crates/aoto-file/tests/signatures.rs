@@ -113,7 +113,7 @@ fn a_refused_list_says_what_is_wrong() {
             "time-signature-set",
         ),
         (
-            json!([{"at": u64::MAX, "signature": one["signature"]}]),
+            json!([{"at": 1_000_000.5, "signature": one["signature"]}]),
             "1000000 beats",
         ),
         (
@@ -124,9 +124,8 @@ fn a_refused_list_says_what_is_wrong() {
         let error = with(list);
         assert!(error.contains(wanted), "{error:?} lacks {wanted:?}");
     }
-    let step = one["at"].as_u64().expect("ticks");
     let many = (1..=MAX_SIGNATURE_CHANGES as u64 + 1)
-        .map(|at| json!({"at": at * step, "signature": one["signature"]}));
+        .map(|at| json!({"at": at, "signature": one["signature"]}));
     let error = with(many.collect());
     assert!(error.contains("at most"), "{error}");
 }
@@ -159,7 +158,7 @@ proptest! {
     fn a_random_list_opens_only_when_commands_could_have_made_it(
         mut list in prop::collection::vec(
             (
-                prop_oneof![1 => Just(0_u64), 12 => 1..40_u64, 1 => Just(1_000_000), 1 => Just(1_000_001)],
+                prop_oneof![1 => Just(0_u32), 12 => 1..40_u32, 1 => Just(1_000_000), 1 => Just(1_000_001)],
                 prop_oneof![1 => Just(0_u8), 12 => 1..65_u8, 1 => Just(65)],
                 prop_oneof![1 => Just(0_u8), 1 => Just(3), 1 => Just(128), 20 => prop::sample::select(&[1_u8, 2, 4, 8, 16, 32, 64][..])],
             ),
@@ -171,7 +170,6 @@ proptest! {
             list.sort_unstable();
             list.dedup_by_key(|own| own.0);
         }
-        let beat = aoto_core::Beats::from_f64(1.0).expect("a beat").ticks();
         let good = list.iter().all(|(at, numerator, denominator)| {
             (1..=1_000_000).contains(at)
                 && (1..=64).contains(numerator)
@@ -181,7 +179,7 @@ proptest! {
         file["payload"]["project"]["signatures"] = list
             .iter()
             .map(|(at, numerator, denominator)| json!({
-                "at": at * beat,
+                "at": f64::from(*at),
                 "signature": {"numerator": numerator, "denominator": denominator},
             }))
             .collect();

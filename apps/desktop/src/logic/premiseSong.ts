@@ -5,6 +5,7 @@ import { sameClip, sceneThere, trackIn, type Between } from "./premiseParts";
 import { sameLines, sameSongs, sameSpans } from "./songSpans";
 import { sameRange } from "./songRuler";
 import { endOfSong } from "./songSight";
+import { changesOf, sameChangeAt, sameChanges } from "./songSignature";
 
 /** 曲に置く操作。 */
 type PutCommand = Extract<SentCommand, { type: "arrange_scene" | "arrange_add" }>;
@@ -78,12 +79,33 @@ const isTime = (command: SentCommand): command is TimeCommand =>
 /** 範囲にしたループが、見ていたまま。抜くなら、曲も線も: 見せたもののほかは、消さない。 */
 const holdsTime = ({ type }: TimeCommand, { seen, now }: Between): boolean =>
   sameRange(seen.transport.loop, now.transport.loop) &&
-  (type === "arrange_insert_time" || (sameSongs(seen, now) && sameLines(seen, now)));
+  (type === "arrange_insert_time" ||
+    (sameSongs(seen, now) && sameLines(seen, now) && sameChanges(changesOf(seen), changesOf(now))));
 
-export type SongCommand = TimeCommand | PutCommand | MoveCommand | OffsetCommand | FadeCommand | SeveralCommand;
+type SignatureCommand = Extract<
+  SentCommand,
+  { type: "signature_change_set" | "signature_change_remove" | "signature_change_move" }
+>;
+const isSignature = (command: SentCommand): command is SignatureCommand =>
+  ["signature_change_set", "signature_change_remove", "signature_change_move"].includes(command.type);
+/** 指した拍の変化が、見ていたまま。変化に ID はないので、別のものに替わっていたら、触らない。 */
+const holdsSignature = (command: SignatureCommand, { seen, now }: Between): boolean =>
+  command.type === "signature_change_move"
+    ? sameChangeAt(seen, now, command.from) && sameChangeAt(seen, now, command.to)
+    : sameChangeAt(seen, now, command.at);
+
+export type SongCommand =
+  SignatureCommand | TimeCommand | PutCommand | MoveCommand | OffsetCommand | FadeCommand | SeveralCommand;
 export const isSong = (command: SentCommand): command is SongCommand =>
-  isTime(command) || isPut(command) || isMove(command) || isOffset(command) || isFade(command) || isSeveral(command);
+  isSignature(command) ||
+  isTime(command) ||
+  isPut(command) ||
+  isMove(command) ||
+  isOffset(command) ||
+  isFade(command) ||
+  isSeveral(command);
 export function holdsSong(command: SongCommand, between: Between): boolean {
+  if (isSignature(command)) return holdsSignature(command, between);
   if (isTime(command)) return holdsTime(command, between);
   if (isPut(command)) return holdsPut(command, between);
   if (isSeveral(command)) return holdsSeveral(command, between);

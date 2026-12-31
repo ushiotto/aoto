@@ -23,7 +23,7 @@ import type {
   View,
 } from "../types";
 import { lineOf } from "./linesSent";
-import { sentTime } from "./sentTime";
+import { sentChanges, sentTime } from "./sentTime";
 
 const CONTENT: unique symbol = Symbol("content");
 type Kept<Summary> = Summary & { [CONTENT]: Clip };
@@ -122,10 +122,10 @@ export function summarize(whole: Given, open?: ClipId | null): Project {
       },
     }),
   }));
-  const { open: _, ...rest } = { open: undefined, ...whole };
+  const { open: _, signatures, ...bareWhole } = { open: undefined, ...whole };
   const { lines, ...bare } = whole.master;
   const master = { ...bare, ...(lines && { lines: lines.map((line) => lineOf(line)) }) };
-  const project = { ...rest, tracks, master };
+  const project = { ...bareWhole, ...sentChanges(signatures), tracks, master };
   return opening(project, open === undefined ? (wholesIn(project)[0]?.id ?? null) : open);
 }
 

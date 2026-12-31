@@ -1,6 +1,6 @@
 //! 曲の上の位置を、文字から読むのと、`小節:拍:tick` で書くの。
 
-use aoto_core::{BarBeatTick, Beats, Meter, SongPosition, TimeSignature};
+use aoto_core::{BarBeatTick, Beats, Grid, Meter, SongPosition, TimeSignature};
 use serde_json::{json, Value};
 
 use super::{lined, lines, Row};
@@ -74,6 +74,30 @@ fn changing() -> Vec<Value> {
     songs.collect()
 }
 
+/// 途中で変わる曲の、`bars` 小節ごとの線 (小節の番号は、曲の頭から数える): `beats` か、そのうしろの最初のものと、`beats` か、その手前の最後のもの。
+fn borders() -> Vec<Value> {
+    let of = |(numerator, denominator)| TimeSignature::new(numerator, denominator).expect("one");
+    let at = |beats| Beats::from_f64(beats).expect("a position");
+    let songs = SONGS.iter().flat_map(|(first, changes)| {
+        let parts = changes.iter().map(|(start, own)| (at(*start), of(*own)));
+        let meter = Meter::changing(of(*first), parts).expect("in order");
+        let told = changes
+            .iter()
+            .map(|(start, own)| json!({"start": start, "signature": of(*own)}));
+        let told: Vec<Value> = told.collect();
+        let places = NEAR
+            .iter()
+            .flat_map(|beats| [1, 2, 4].map(|bars| (*beats, bars)));
+        places.map(move |(beats, bars)| {
+            let grid = Grid::Bars(bars);
+            json!({"beats": beats, "bars": bars, "signature": of(*first), "changes": told,
+                "after": meter.at_or_after(grid, at(beats)).to_f64(),
+                "before": meter.at_or_before(grid, at(beats)).to_f64()})
+        })
+    });
+    songs.collect()
+}
+
 fn texts() -> Vec<Row> {
     let row = |text: &&str| {
         let read = text.parse::<SongPosition>().ok();
@@ -106,10 +130,14 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
          /** 途中で拍子の変わる曲で。`start` は、その小節の頭の拍、`here` は、そこの拍子。 */\n\
          export const CHANGING_POSITIONS: readonly {{\n  beats: number;\n  signature: TimeSignature;\n  \
          changes: readonly {{ start: number; signature: TimeSignature }}[];\n  \
-         shown: readonly [number, number, number];\n  start: number;\n  here: TimeSignature;\n}}[] = [\n{}];\n",
+         shown: readonly [number, number, number];\n  start: number;\n  here: TimeSignature;\n}}[] = [\n{}];\n\n\
+         /** 途中で拍子の変わる曲の、`bars` 小節ごとの線。`beats` か、そのうしろの最初のもの (`after`) と、手前の最後のもの (`before`)。 */\n\
+         export const CHANGING_BORDERS: readonly {{\n  beats: number;\n  bars: number;\n  signature: TimeSignature;\n  \
+         changes: readonly {{ start: number; signature: TimeSignature }}[];\n  after: number;\n  before: number;\n}}[] = [\n{}];\n",
         lines(&rows),
         lined(shown.iter()),
         lined(changing().iter()),
+        lined(borders().iter()),
     );
     ("positions.ts", text, rows)
 }

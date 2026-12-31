@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::change::Change;
 use crate::command::{Command, CommandError};
 use crate::project::Project;
+use crate::song::in_beats;
 use crate::song_time::{Meter, SignatureChange};
 use crate::time::{Beats, TimeSignature};
 use crate::time_edit::TimeEdit;
@@ -29,7 +30,9 @@ pub struct ShortBar {
     /// 小節の番号 (1 始まり)。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub bar: u64,
-    /// 残った長さ。
+    /// 残った長さ (拍)。
+    #[serde(with = "in_beats")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub beats: Beats,
     /// その小節の拍子。
     pub signature: TimeSignature,

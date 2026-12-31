@@ -6,7 +6,7 @@ import { slot, song, warped } from "./clipHarness";
 import { project, transport } from "./fixtures";
 import { openLfos } from "./lfoScreens";
 import { KICK_TRACK, RACK_SCREENS } from "./rackScreens";
-import { press } from "./screenSteps";
+import { change, openFlag, press } from "./songSignature";
 import { summaryOf } from "./summary";
 import { BARS, TEMPO } from "./warpHarness";
 
@@ -15,6 +15,7 @@ const { launch: _, ...PLACED } = summaryOf(audioClip({ id: 70 }));
 const placements = [{ start: 0, end: 32, offset: 0, fade_in: 0, fade_out: 0, clip: PLACED }];
 export const SONG = project({
   ...WARPED,
+  signatures: [change(16, 3)],
   tracks: [...WARPED.tracks.map((track) => Object.assign({ ...track }, { song: { at: 1, placements } })), KICK_TRACK],
   mappings: [
     {
@@ -54,6 +55,7 @@ export const FIELDS = [
     typed: "9:1",
     shown: "2:1:000",
   },
+  { file: "SongSignaturePanel", open: () => openFlag(), name: "拍子の変わる位置", typed: "9:1", shown: "5:1:000" },
   { file: "MappingRange", open: () => prefs("Map"), name: /左端の値$/u, typed: "7", shown: "-1" },
   { file: "AudioInput", open: () => prefs("Input"), name: "録音のずらし (フレーム)", typed: "999999", shown: "0" },
   { file: "WarpBar", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },

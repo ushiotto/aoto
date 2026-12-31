@@ -3,6 +3,7 @@
 import type { EnvelopePoint, ParamValue, PointShape } from "../types";
 import type { Scale } from "./laneScale";
 import { STEP_BEATS } from "./rollMath";
+import { gapAt, lineNear, type Lines } from "./songLines";
 import type { Direction } from "./trackCommands";
 
 export type Points = readonly EnvelopePoint[];
@@ -15,12 +16,19 @@ export interface PointSpan {
 
 /** 細かく動かすときの、時間の刻み (拍)。ふつうは、ピアノロールと同じ 16 分音符。 */
 const FINE_BEATS = 0.01;
-export const stepOf = (fine: boolean, step = STEP_BEATS): number => (fine ? FINE_BEATS : step);
+/** 点をそろえる格子: いつも同じ間 (拍) か、曲の目盛りの線 (拍子の変わる曲では、間が場所で違う)。 */
+export type Grid = number | Lines;
+/** `beat` のところの、格子の間。 */
+export const stepOf = (fine: boolean, grid: Grid = STEP_BEATS, beat = 0): number => {
+  if (fine) return FINE_BEATS;
+  return typeof grid === "number" ? grid : gapAt(grid, beat);
+};
 /** 小数の足し算の誤差を落とす。 */
 const tidy = (beat: number) => Number(beat.toFixed(9));
 
 /** `beat` にいちばん近い格子の拍。クリップの外へは出ない。 */
-export function snapped(beat: number, length: number, fine: boolean, grid?: number): number {
+export function snapped(beat: number, length: number, fine: boolean, grid?: Grid): number {
+  if (!fine && typeof grid === "object") return Math.min(length, tidy(lineNear(grid, beat)));
   const step = stepOf(fine, grid);
   return Math.min(length, Math.max(0, tidy(Math.round(beat / step) * step)));
 }
@@ -94,8 +102,8 @@ function shiftOf(points: Points, { first, last }: PointSpan, beats: number, leng
 export interface Shift {
   beats: number;
   height: number;
-  /** 時間の格子 (拍)。細かく動かすときは使わない。 */
-  step?: number;
+  /** 時間の格子。細かく動かすときは使わない。 */
+  step?: Grid;
 }
 
 const replaced = (
@@ -109,7 +117,7 @@ const replaced = (
  * 動く。
  */
 export function shifted(points: Points, span: PointSpan, by: Shift, length: number, fine: boolean, scale: Scale) {
-  const beats = shiftOf(points, span, by.beats, length, stepOf(fine, by.step));
+  const beats = shiftOf(points, span, by.beats, length, stepOf(fine, by.step, points[span.first]?.beat));
   const alone = span.first === span.last;
   const still = ({ value }: EnvelopePoint) => !alone && (typeof value !== "number" || scale.isOff(value));
   const heights = points
@@ -135,9 +143,9 @@ export function stepped(
   direction: Direction,
   length: number,
   fine: boolean,
-  grid?: number,
+  grid?: Grid,
 ) {
-  const step = stepOf(fine, grid);
+  const step = stepOf(fine, grid, points[span.first]?.beat);
   const beats = shiftOf(points, span, direction * step, length, step);
   return beats === 0 ? null : replaced(points, span, ({ beat }) => ({ beat: tidy(beat + beats) }));
 }
@@ -210,7 +218,7 @@ export function added(points: Points, beat: number, value: ParamValue, scale: Sc
  * ボタンで足す点の拍: 選んだ点 (なければ、最後の点) と次の点のまん中。次がなければ、1 拍うしろ。クリップの終わりにある点なら、その前。
  * 空なら、頭。入る隙間がなければ null。
  */
-export function freeBeat(points: Points, chosen: number | null, length: number, step?: number): number | null {
+export function freeBeat(points: Points, chosen: number | null, length: number, step?: Grid): number | null {
   const shown = shownCount(points, length);
   if (shown === 0) return 0;
   const at = chosen ?? shown - 1;

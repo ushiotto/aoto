@@ -169,6 +169,10 @@ export const LAUNCH_EXAMPLES: Command[] = [
 export const TRANSPORT_EXAMPLES: Command[] = [
   // トランスポート。位置は、拍か、小節:拍:tick。負の音量は `--` のうしろ。
   { type: "time_signature_set", numerator: 7, denominator: 8 },
+  { type: "signature_change_set", at: { bar: 9, beat: 1, tick: 0 }, numerator: 3, denominator: 4 },
+  { type: "signature_change_set", at: 40.5, numerator: 5, denominator: 16 },
+  { type: "signature_change_move", from: 40.5, to: { bar: 12, beat: 1, tick: 0 } },
+  { type: "signature_change_remove", at: 32 },
   { type: "loop_set", start: { bar: 2, beat: 1, tick: 0 }, end: { bar: 4, beat: 3, tick: 120 } },
   { type: "loop_set", start: 0, end: 9.5 },
   { type: "loop_set_enabled", enabled: true },

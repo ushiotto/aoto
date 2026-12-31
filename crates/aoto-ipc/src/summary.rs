@@ -12,8 +12,8 @@ use std::sync::Arc;
 use aoto_core::{
     line_to, Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings,
     Device, Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, Mapping, Master, Pad,
-    Placement, Project, ProjectFields, Rack, Revision, Scene, Strip, Track, TrackId, TrackRole,
-    TrackSend, TransportSettings,
+    Placement, Project, ProjectFields, Rack, Revision, Scene, SignatureChange, Strip, Track,
+    TrackId, TrackRole, TrackSend, TransportSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,10 @@ impl DerefMut for OnScreen {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ProjectSummary {
     pub tempo: f64,
+    /// 途中の拍子の変化。始まる順。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SignatureChange>>", optional))]
+    pub signatures: Vec<SignatureChange>,
     pub transport: TransportSettings,
     pub launch: LaunchSettings,
     pub master: MasterSummary,
@@ -270,8 +274,7 @@ impl ProjectSummary {
         // 項目を並べて分ける: プロジェクトに項目を足したら、画面に渡すかを、ここで決めるまでコンパイルできない。
         let ProjectFields {
             tempo_at_start: tempo,
-            // 置くコマンドができるまで、画面には出さない (#306)。
-            signatures: _,
+            signatures,
             transport,
             launch,
             master,
@@ -282,6 +285,7 @@ impl ProjectSummary {
         } = project.fields();
         Self {
             tempo,
+            signatures: signatures.to_vec(),
             transport: *transport,
             launch: *launch,
             master: MasterSummary::of(master, changes),
