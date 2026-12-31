@@ -2665,7 +2665,7 @@ fn the_most_envelopes_and_points_cost_the_callback_no_allocation_and_no_free() {
                 .map(|at| aoto_core::EnvelopePoint {
                     beat: 0.1 + width * at as f64 / POINTS as f64,
                     value: ends[at % 2].into(),
-                    shape: aoto_core::PointShape::Linear,
+                    shape: aoto_core::PointShape::LINEAR,
                 })
                 .collect(),
         });

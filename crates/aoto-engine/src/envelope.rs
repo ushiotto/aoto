@@ -376,7 +376,7 @@ impl Lane {
             }
             let hold = (*value, Shape::Hold);
             let ((value, shape), end) = match (value.number(), next, shape, scale) {
-                (Some(start), Some((until, to, _)), PointShape::Linear, Some(scale)) => {
+                (Some(start), Some((until, to, _)), PointShape::Line(_), Some(scale)) => {
                     let to = to.number().unwrap_or(start);
                     let ticks = until.saturating_sub(*from) as f64;
                     let (a, b) = (f64::from(start), f64::from(to));

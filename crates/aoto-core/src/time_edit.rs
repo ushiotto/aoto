@@ -182,7 +182,7 @@ impl<'a> Parts<'a> {
     /// 左の最後の点が、次の点へ線で動いているか。
     fn rises(&self) -> bool {
         let last = self.left.last();
-        last.is_some_and(|own| own.shape == PointShape::Linear) && self.next().is_some()
+        last.is_some_and(|own| matches!(own.shape, PointShape::Line(_))) && self.next().is_some()
     }
 
     /// 左の最後の点から伸びる線の、`at` での値。1 つめの点より手前なら、その値。
@@ -201,10 +201,10 @@ impl<'a> Parts<'a> {
         let climbs = self.rises() && ends.is_some_and(|(last, next)| last.value != next.value);
         if let Some(reached) = self.reached(at)?.filter(|_| climbs) {
             if self.begins {
-                own.push(point(at, reached, PointShape::Linear));
+                own.push(point(at, reached, PointShape::LINEAR));
             } else {
                 own.push(point(at, reached, PointShape::Hold));
-                own.push(point(seam, reached, PointShape::Linear));
+                own.push(point(seam, reached, PointShape::LINEAR));
             }
         }
         own.extend(self.moved);
@@ -241,8 +241,9 @@ impl<'a> Parts<'a> {
         let goes_on = self.inside.is_empty() && before == after;
         if let Some(governs) = governs.filter(|_| !goes_on) {
             let last = own.last();
-            let steps = last.is_some_and(|own| own.shape == PointShape::Hold && own.value == after);
-            let stays = governs.shape == PointShape::Hold || first.is_none();
+            let steps =
+                last.is_some_and(|own| matches!(own.shape, PointShape::Hold) && own.value == after);
+            let stays = matches!(governs.shape, PointShape::Hold) || first.is_none();
             if !(steps && stays) {
                 own.push(point(from, after, governs.shape));
             }
@@ -262,8 +263,8 @@ impl<'a> Parts<'a> {
         let made = self.rises()
             && self.begins
             && tick(held)? == seam
-            && held.shape == PointShape::Hold
-            && joint.shape == PointShape::Linear
+            && matches!(held.shape, PointShape::Hold)
+            && matches!(joint.shape, PointShape::Line(_))
             && held.value == joint.value;
         Ok(made && value(self.target, last, Some(next), seam)? == joint.value)
     }

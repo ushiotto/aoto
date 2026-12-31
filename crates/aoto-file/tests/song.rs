@@ -232,7 +232,7 @@ fn the_largest_step_can_be_saved_and_taken_back() {
                 points: vec![EnvelopePoint {
                     beat: fraction(lines.len()),
                     value: device.settings.get(*param).expect("a value"),
-                    shape: PointShape::Linear,
+                    shape: PointShape::LINEAR,
                 }],
             });
         }

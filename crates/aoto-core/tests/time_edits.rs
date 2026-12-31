@@ -214,7 +214,10 @@ fn a_line_that_has_barely_left_its_point_still_stands_still_in_the_gap() {
         let gap: Vec<_> = own.iter().map(|own| (own.beat, own.value)).collect();
         assert_eq!(own.len(), 4, "{before}: {gap:?}");
         assert_eq!((own[1].value, own[2].value), (own[0].value, own[0].value));
-        assert_eq!(own[1].shape, aoto_core::PointShape::Hold, "{before}");
+        assert!(
+            matches!(own[1].shape, aoto_core::PointShape::Hold),
+            "{before}"
+        );
         run(&mut session, &[delete(at, at + 500.0)]);
         assert_eq!(points(&session, 1), written(before), "{before} and back");
     }
@@ -230,7 +233,7 @@ fn both_sides_of_a_deleted_range_keep_their_values() {
     let beats: Vec<f64> = own.iter().map(|own| own.beat).collect();
     assert_eq!(beats, [0.0, edge, 4.0, 8.0]);
     assert_eq!(points(&session, 1)[2..], written("4:-8 8:-12"));
-    assert_eq!(own[1].shape, aoto_core::PointShape::Hold);
+    assert!(matches!(own[1].shape, aoto_core::PointShape::Hold));
     // もう段になっているところから抜いても、点は増えない。
     run(&mut session, &[delete(4.0, 6.0)]);
     assert_eq!(session.project().tracks[0].lines[0].points.len(), 4);

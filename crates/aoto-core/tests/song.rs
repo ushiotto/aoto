@@ -39,7 +39,7 @@ fn point(beat: f64, value: f32) -> EnvelopePoint {
     EnvelopePoint {
         beat,
         value: ParamValue::Number(value),
-        shape: PointShape::Linear,
+        shape: PointShape::LINEAR,
     }
 }
 

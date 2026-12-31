@@ -330,7 +330,7 @@ fn what_moves_the_strip_is_not_in_the_sound() {
             .map(|(beat, value)| EnvelopePoint {
                 beat,
                 value: ParamValue::Number(value),
-                shape: PointShape::Linear,
+                shape: PointShape::LINEAR,
             })
             .to_vec(),
     };

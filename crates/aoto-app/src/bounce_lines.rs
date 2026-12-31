@@ -109,7 +109,9 @@ impl Rests {
             while rest.next_if(|it| it.beat <= start).is_some() {}
             let last = own.last().map(|it| it.beat);
             let until = tick_before(early).filter(|beat| last.is_some_and(|last| last < *beat));
-            own.extend(until.and_then(|beat| at(&points, beat)).map(held));
+            if let Some(beat) = until {
+                stop(&mut own, &points, beat);
+            }
             own.push(held(EnvelopePoint { beat: early, ..now }));
             own.push(now);
         }
@@ -149,11 +151,9 @@ fn cut(points: &[EnvelopePoint], from: Beats, to: Beats) -> Vec<EnvelopePoint> {
     own.extend(at(points, start));
     own.extend(points.iter().filter(|it| it.beat > start && it.beat < end));
     let last = Beats::from_ticks(to.ticks().saturating_sub(1)).to_f64();
-    let rises = own
-        .last()
-        .is_some_and(|it| it.shape == PointShape::Linear && it.beat < last);
-    if rises {
-        own.extend(at(points, last));
+    let rises = |it: &EnvelopePoint| matches!(it.shape, PointShape::Line(_)) && it.beat < last;
+    if own.last().is_some_and(rises) {
+        stop(&mut own, points, last);
     }
     if let Some(last) = own.last_mut() {
         last.shape = PointShape::Hold;
@@ -161,7 +161,20 @@ fn cut(points: &[EnvelopePoint], from: Beats, to: Beats) -> Vec<EnvelopePoint> {
     own
 }
 
-/// 拍 `beat` での線の値。そこから先の形も、線のもの。
+/// 線 `points` を途中まで写した `own` を、拍 `beat` で止める。最後の点からの線は、そこまでのぶんだけ曲がる。
+fn stop(own: &mut Vec<EnvelopePoint>, points: &[EnvelopePoint], beat: f64) {
+    let Some(last) = own.last_mut() else {
+        return;
+    };
+    let next = points.iter().find(|it| it.beat > last.beat);
+    if let Some(next) = next {
+        let share = (beat - last.beat) / (next.beat - last.beat);
+        (last.shape, _) = last.shape.split(share);
+    }
+    own.extend(at(points, beat).map(held));
+}
+
+/// 拍 `beat` での線の値。そこから先の形も、線のもの (途中なら、残りのぶんの曲がり)。
 fn at(points: &[EnvelopePoint], beat: f64) -> Option<EnvelopePoint> {
     let next = points.iter().position(|it| it.beat > beat);
     let next = next.unwrap_or(points.len());
@@ -174,22 +187,16 @@ fn at(points: &[EnvelopePoint], beat: f64) -> Option<EnvelopePoint> {
             ..*first
         });
     };
-    let value = match (
-        before.shape,
-        before.value,
-        after.map(|it| (it.beat, it.value)),
-    ) {
-        (PointShape::Linear, ParamValue::Number(from), Some((end, ParamValue::Number(to)))) => {
-            let part = (beat - before.beat) / (end - before.beat);
+    let part = after.map(|it| (beat - before.beat) / (it.beat - before.beat));
+    let (_, shape) = before.shape.split(part.unwrap_or(0.0));
+    let value = match (before.shape, before.value, after.map(|it| it.value)) {
+        (PointShape::Line(bend), ParamValue::Number(from), Some(ParamValue::Number(to))) => {
+            let part = bend.height(to > from, part.unwrap_or(0.0));
             ParamValue::Number(between(from, to, part))
         }
         (_, value, _) => value,
     };
-    Some(EnvelopePoint {
-        beat,
-        value,
-        ..*before
-    })
+    Some(EnvelopePoint { beat, value, shape })
 }
 
 #[expect(
@@ -333,7 +340,8 @@ fn one_line(placed: &[Placement], now: &Track, target: Automated, knob: f32) -> 
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Command, Session};
+    use aoto_core::{Bend, Command, Session};
+    use proptest::prelude::*;
 
     use super::*;
 
@@ -341,7 +349,7 @@ mod tests {
         EnvelopePoint {
             beat,
             value: ParamValue::Number(value),
-            shape: PointShape::Linear,
+            shape: PointShape::LINEAR,
         }
     }
 
@@ -363,7 +371,8 @@ mod tests {
             let (Some(first), Some(end)) = (lap.first(), lap.last()) else {
                 panic!("an empty lap")
             };
-            assert_eq!((first.beat, end.shape), (0.0, PointShape::Hold), "{line:?}");
+            assert_eq!(first.beat, 0.0, "{line:?}");
+            assert!(matches!(end.shape, PointShape::Hold), "{line:?}");
             assert!(end.beat < 2.0, "{line:?}");
             assert_eq!(written_out(&line, period, 3).len(), lap.len() * 3);
         }
@@ -461,6 +470,53 @@ mod tests {
         let own = rests.hurried(line.to_vec(), &song);
         let values = [1.0, 1.5, 1.995, 2.0, 2.25].map(|beat| value(&own, beat));
         assert_eq!(values, [4.0, 0.0, 5.0, 5.0, 7.0]);
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(5_000))]
+
+        /// 曲がった線も、切り出したところは、どの拍でも元のまま。切るたびに、値を `f32` に丸めるぶんだけ違いうる。
+        #[test]
+        fn a_piece_of_a_curve_is_the_same_curve(
+            own in prop::collection::vec((1u32..40, -60.0..6.0f32, -1.0..=1.0f64, any::<bool>()), 1..6),
+            (from, long) in (0u32..160, 1u32..120),
+            places in prop::collection::vec(0.0..1.0f64, 1..20),
+        ) {
+            let mut beat = 0.0;
+            let line: Vec<EnvelopePoint> = own.iter().map(|(gap, value, bend, hold)| {
+                let bend = Bend::new(*bend).expect("a bend");
+                let shape = if *hold { PointShape::Hold } else { PointShape::Line(bend) };
+                let own = EnvelopePoint { beat, value: ParamValue::Number(*value), shape };
+                beat += f64::from(*gap) / 16.0;
+                own
+            }).collect();
+            let (from, to) = (f64::from(from) / 16.0, f64::from(from + long) / 16.0);
+            let piece = cut(&line, beats(from), beats(to));
+            for place in places {
+                let beat = from + (to - from) * place * 0.999_999;
+                let number = |line: &[EnvelopePoint]| {
+                    let own = at(line, beat).and_then(|own| own.value.number());
+                    f64::from(own.expect("a number"))
+                };
+                let (own, there) = (number(&piece), slow(&line, beat));
+                prop_assert!((own - there).abs() <= 60.0 * 4.0 / 16_777_216.0, "{beat}: {own} is not {there}\n{piece:?}\n{line:?}");
+            }
+        }
+    }
+
+    /// 線の定義そのもの。
+    fn slow(line: &[EnvelopePoint], beat: f64) -> f64 {
+        let number = |own: &EnvelopePoint| f64::from(own.value.number().expect("a number"));
+        let Some(from) = line.iter().rposition(|own| own.beat <= beat) else {
+            return number(&line[0]);
+        };
+        let (own, next) = (&line[from], line.get(from + 1));
+        let (PointShape::Line(bend), Some(next)) = (own.shape, next) else {
+            return number(own);
+        };
+        let (a, b) = (number(own), number(next));
+        let part = (beat - own.beat) / (next.beat - own.beat);
+        a + (b - a) * aoto_cases::bent(bend.get(), b > a, part)
     }
 
     /// 途中から始まる配置は、線も途中から。

@@ -304,7 +304,7 @@ fn line(envelope: &Envelope, aim: &Aim, (frame, length): (f64, f64), at: f64) ->
     let own = &points[last];
     let Some(next) = points
         .get(last + 1)
-        .filter(|_| own.shape == PointShape::Linear)
+        .filter(|_| matches!(own.shape, PointShape::Line(_)))
     else {
         return Some(place(own));
     };

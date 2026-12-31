@@ -13,7 +13,7 @@
 //!
 //! 点 ([`EnvelopePoint`]) の値は、つまみと同じ単位の、そのままの値 (割合ではない)。通るかどうかは、`device-set-param` と
 //! `track-set-mix` と同じ表 ([`crate::ParamId::descriptor`]、[`crate::MixParam::descriptor`]) が決める。
-//! 線 ([`PointShape::Linear`]) は、つまみの目盛りの上でまっすぐ (周波数は対数)。どの値が動かせて、線が引けるかも、同じ表
+//! 線 ([`PointShape::Line`]) は、つまみの目盛りの上で、まっすぐか、決まった式で曲がる ([`crate::Bend`]。周波数は対数)。どの値が動かせて、線が引けるかも、同じ表
 //! ([`crate::Automation`]) にある。
 //!
 //! 最初の点より前は最初の点の値、最後の点より後は最後の点の値。クリップの終わりより後ろの点は、消えずに残り、鳴らない:
@@ -26,6 +26,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
+use crate::curve::Bend;
 use crate::ids::{
     driven_device, ClipId, DeviceId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw,
     TrackId, TrackRef,
@@ -65,15 +66,84 @@ pub type Automated = EnvelopeTarget<DeviceId, TrackId>;
 pub type EnvelopeTargetRef = EnvelopeTarget<DeviceRef, TrackRef>;
 
 /// 点から、次の点までの動き方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "snake_case")]
+///
+/// `==` はない: 線かどうかは `matches!` で、曲がりのある線も含めて見る。まっすぐな線とだけ比べると、曲がった線を段のように扱ってしまう。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(try_from = "WrittenShape", into = "WrittenShape")]
 pub enum PointShape {
     /// 次の点まで、この点の値のまま。
     Hold,
+    /// 次の点まで、線で動く。曲がりがなければ、つまみの目盛りの上でまっすぐ。
+    Line(Bend),
+}
+
+/// [`PointShape`] の、ファイルと通信での書き方。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "PointShape"))]
+#[serde(rename_all = "snake_case")]
+enum WrittenShape {
+    /// 次の点まで、この点の値のまま。
+    Hold,
     /// 次の点まで、つまみの目盛りの上でまっすぐ。
-    #[default]
     Linear,
+    /// 曲がった線。ファイルの版 50 からのもの: まだ書けず、読めば断る。
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Curve(f64),
+}
+
+impl PointShape {
+    /// まっすぐな線。
+    pub const LINEAR: Self = Self::Line(Bend::NONE);
+
+    /// 次の点までの `share` (0 から 1) のところで切ったときの、前と後ろの動き方。
+    #[must_use]
+    pub fn split(self, share: f64) -> (Self, Self) {
+        match self {
+            Self::Hold => (Self::Hold, Self::Hold),
+            Self::Line(bend) => {
+                let (head, tail) = bend.split(share);
+                (Self::Line(head), Self::Line(tail))
+            }
+        }
+    }
+}
+
+impl Default for PointShape {
+    fn default() -> Self {
+        Self::LINEAR
+    }
+}
+
+impl SameBits for PointShape {
+    fn same_bits(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Hold, Self::Hold) => true,
+            (Self::Line(own), Self::Line(other)) => own.get().same_bits(&other.get()),
+            (Self::Hold | Self::Line(_), _) => false,
+        }
+    }
+}
+
+impl From<PointShape> for WrittenShape {
+    fn from(shape: PointShape) -> Self {
+        match shape {
+            PointShape::Hold => Self::Hold,
+            PointShape::Line(bend) if bend.is_none() => Self::Linear,
+            PointShape::Line(bend) => Self::Curve(bend.get()),
+        }
+    }
+}
+
+impl TryFrom<WrittenShape> for PointShape {
+    type Error = &'static str;
+
+    fn try_from(shape: WrittenShape) -> Result<Self, Self::Error> {
+        match shape {
+            WrittenShape::Hold => Ok(Self::Hold),
+            WrittenShape::Linear => Ok(Self::LINEAR),
+            WrittenShape::Curve(_) => Err("a point holds or is linear"),
+        }
+    }
 }
 
 /// エンベロープの点 1 つ。
@@ -86,6 +156,7 @@ pub struct EnvelopePoint {
     /// クリップの頭からの拍。曲の線では、曲の頭からの拍。
     pub beat: f64,
     pub value: ParamValue,
+    #[cfg_attr(feature = "ts", ts(as = "WrittenShape"))]
     pub shape: PointShape,
 }
 
@@ -93,7 +164,9 @@ impl PartialEq for EnvelopePoint {
     /// 小数をビットまで見る (`SameBits`)。
     fn eq(&self, other: &Self) -> bool {
         let Self { beat, value, shape } = self;
-        beat.same_bits(&other.beat) && value.same_bits(&other.value) && *shape == other.shape
+        beat.same_bits(&other.beat)
+            && value.same_bits(&other.value)
+            && shape.same_bits(&other.shape)
     }
 }
 
@@ -305,7 +378,7 @@ impl FromStr for PointShape {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text {
             "hold" => Ok(Self::Hold),
-            "linear" => Ok(Self::Linear),
+            "linear" => Ok(Self::LINEAR),
             _ => Err(InvalidSelector::expected("hold or linear", text)),
         }
     }
@@ -431,15 +504,15 @@ impl Envelope {
             }
             before = Some(found);
             self.target.accept(point.value)?;
-            if let (Automated::DeviceParam { param, .. }, Automation::Hold, PointShape::Linear) =
+            if let (Automated::DeviceParam { param, .. }, Automation::Hold, PointShape::Line(_)) =
                 (self.target, automation, point.shape)
             {
                 return Err(EnvelopeError::OnlyHolds { param }.into());
             }
         }
         let lines = self.points.windows(2);
-        let mut lines =
-            lines.filter(|pair| matches!(pair, [from, _] if from.shape == PointShape::Linear));
+        let mut lines = lines
+            .filter(|pair| matches!(pair, [from, _] if matches!(from.shape, PointShape::Line(_))));
         if let Automated::DeviceParam { param, .. } = self.target {
             if lines.any(|pair| pair.iter().any(|point| param.is_off(point.value))) {
                 return Err(EnvelopeError::LineToOff { param }.into());

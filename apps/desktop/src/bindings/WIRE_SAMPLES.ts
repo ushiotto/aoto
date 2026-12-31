@@ -37,5 +37,9 @@ export const WIRE_SAMPLES = {
       }
     ]
   ],
+  "point_shape": [
+    "hold",
+    "linear"
+  ],
   "request": "0"
 } as const;

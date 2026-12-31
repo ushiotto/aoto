@@ -132,7 +132,7 @@ fn line(host: HostRef, points: &[Point]) -> Command {
         shape: if *hold {
             PointShape::Hold
         } else {
-            PointShape::Linear
+            PointShape::LINEAR
         },
     };
     Command::EnvelopeSet {
@@ -207,7 +207,7 @@ fn levels(session: &Session, quarter: u32) -> [f64; 2] {
             return number(&points[0]);
         };
         match points.get(next) {
-            Some(after) if before.shape == PointShape::Linear => {
+            Some(after) if matches!(before.shape, PointShape::Line(_)) => {
                 let part = (at - before.beat) / (after.beat - before.beat);
                 number(before) + (number(after) - number(before)) * part
             }

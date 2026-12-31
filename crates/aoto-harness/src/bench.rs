@@ -254,7 +254,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         RACKED => Some(projects::all_tracks_racked()?),
-        ENVELOPED => Some(projects::all_tracks_enveloped(64, PointShape::Linear, 4.0)?),
+        ENVELOPED => Some(projects::all_tracks_enveloped(64, PointShape::LINEAR, 4.0)?),
         // 16 フレームに 1 点: 上限の数の点を、4 拍のクリップに置いたのと同じ詰まり方。
         JUMPING => Some(projects::all_tracks_enveloped(256, PointShape::Hold, 0.25)?),
         MOST_LINES => Some(projects::all_tracks_with_the_most_eq_lines()?),

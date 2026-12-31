@@ -106,7 +106,7 @@ fn heard(project: &Project, host: Host<TrackId>, param: MixParam, beat: f64) -> 
         .find(|own| own.target == target)?;
     let after = line.points.partition_point(|own| own.beat <= beat);
     let from = &line.points[after.saturating_sub(1)];
-    assert_eq!(from.shape, PointShape::Hold, "離れた動きは、段");
+    assert!(matches!(from.shape, PointShape::Hold), "離れた動きは、段");
     from.value.number().map(f64::from)
 }
 

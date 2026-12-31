@@ -5,10 +5,12 @@
 //! (`with_cases`、`cases:`、設定のない `proptest!`) は、夜に増えないので `scripts/tests/ci_test.py` が止める。
 //! テストだけが使うクレート (`[dev-dependencies]` にだけ書く)。
 
+mod bent;
 mod folder;
 pub mod stored;
 mod wav;
 
+pub use bent::bent;
 pub use folder::{Folder, Held, KEEP};
 pub use wav::{wav, Shape};
 
