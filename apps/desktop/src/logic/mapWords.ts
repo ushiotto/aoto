@@ -40,6 +40,7 @@ export function targetText(target: AnyTarget): string {
     case "track_arm":
     case "track_mute":
     case "track_solo":
+    case "track_off":
       return [target.type, refText(target.track)].join("/");
     case "master_volume":
     case "play_stop":

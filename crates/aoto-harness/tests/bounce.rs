@@ -130,6 +130,9 @@ enum Key {
     Group,
     /// 中身がミュートのグループ: 鍵は、鳴らない。
     MutedInside,
+    /// オフのトラックか、オフのグループの中のトラック: どちらも、鳴らない。
+    OffTrack,
+    OffAround,
 }
 
 const KICK: usize = 1;
@@ -240,11 +243,11 @@ fn band(key: Key) -> Session {
     );
     let from = match key {
         Key::None => return session,
-        Key::Track | Key::MutedTrack | Key::SoloedTrack => KICK,
+        Key::Track | Key::MutedTrack | Key::SoloedTrack | Key::OffTrack | Key::OffAround => KICK,
         Key::Return => RETURN,
         Key::Group | Key::MutedInside => KEYS,
     };
-    let to_group = matches!(key, Key::Group | Key::MutedInside);
+    let to_group = matches!(key, Key::Group | Key::MutedInside | Key::OffAround);
     run(
         &mut session,
         [
@@ -264,6 +267,14 @@ fn band(key: Key) -> Session {
             Command::TrackSetOutput {
                 track: KICK.into(),
                 group: to_group.then(|| KEYS.into()),
+            },
+            Command::TrackSetOff {
+                track: KICK.into(),
+                off: key == Key::OffTrack,
+            },
+            Command::TrackSetOff {
+                track: KEYS.into(),
+                off: key == Key::OffAround,
             },
             Command::SendSet {
                 track: KICK.into(),
@@ -288,7 +299,7 @@ fn band(key: Key) -> Session {
     session
 }
 
-/// 鍵で下がった音は、下がったまま入る: 鍵がミュートでも、ソロでも、リターンでもグループでも。外のグループのデバイスは入らない。
+/// 鍵で下がった音は、下がったまま入る: 鍵がミュートでも、ソロでも、リターンでもグループでも。オフの鍵は、オフのグループの中のものも、下げない。外のグループのデバイスは入らない。
 #[test]
 fn the_ducking_of_any_key_is_in_the_sound() {
     let plain = chain("no key", &band(Key::None), SOURCE);
@@ -299,7 +310,10 @@ fn the_ducking_of_any_key_is_in_the_sound() {
     assert_same("MutedTrack", &ducked(Key::MutedTrack), &track);
     assert_same("SoloedTrack", &ducked(Key::SoloedTrack), &track);
     assert!(differ(&ducked(Key::Return), &ducked(Key::MutedInside)));
-    assert!(differ(&ducked(Key::Group), &ducked(Key::MutedInside)));
+    let silent = ducked(Key::MutedInside);
+    assert!(differ(&ducked(Key::Group), &silent));
+    assert_same("OffTrack", &ducked(Key::OffTrack), &silent);
+    assert_same("OffAround", &ducked(Key::OffAround), &silent);
 }
 
 /// ストリップの値も、それを動かす線と LFO も、取り出した音には入らない。デバイスを動かすものは入る。

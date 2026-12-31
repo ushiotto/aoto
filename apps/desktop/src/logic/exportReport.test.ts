@@ -115,10 +115,15 @@ test("with stems, what is said of the mix says so", () => {
 });
 
 test("silenced stems and a master that changes the sum are noted, not warned of", () => {
-  const files = [stem("01 A", { silenced: "muted" }), stem("02 B", { silenced: "solo" }), stem("03 C")];
+  const files = [
+    stem("01 A", { silenced: "muted" }),
+    stem("02 B", { silenced: "solo" }),
+    stem("03 C"),
+    stem("04 D", { silenced: "off" }),
+  ];
   const { notes, warnings } = exportNews({ out: "/s", format: "f32", report: stems(files, true) });
   expect(notes).toEqual([
-    "ミュートかソロで無音のステム: 01 A、02 B",
+    "ミュート・オフ・ソロのために無音のステム: 01 A、02 B、04 D",
     "ステムを足しても、マスターの音量とデバイスのぶん、ミックスとは違います",
   ]);
   expect(warnings).toEqual([]);

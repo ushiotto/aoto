@@ -57,6 +57,7 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
     case "track_set_mix":
     case "track_set_mute":
     case "track_set_solo":
+    case "track_set_off":
     case "track_stop":
     case "track_stop_now":
       return trackThere(command, between);

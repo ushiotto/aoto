@@ -51,6 +51,20 @@
   border-top: var(--bw) solid var(--ink);
 }
 
+/* 切り替え 4 つと、メーター。メーターに幅を残すため、ボタンは少し細い。 */
+.param.switches {
+  gap: 4px;
+}
+
+.param.switches .switch {
+  width: 19px;
+}
+
+.param.switches .switch.off {
+  width: 28px;
+  font-size: 10px;
+}
+
 /* 音源のないストリップは、下にそろえる: 音量・パン・ミュートの行が、どの列でも同じ高さに並ぶ。 */
 .strip.master,
 .strip.return,
@@ -86,7 +100,8 @@
   background: var(--accent);
 }
 
-.param .switch.mute[aria-pressed="true"] {
+.param .switch.mute[aria-pressed="true"],
+.param .switch.off[aria-pressed="true"] {
   color: var(--bg);
   background: var(--ink);
 }

@@ -101,6 +101,7 @@ export const KEYLESS = [
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
   pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
   pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
+  pointer("track_off", "トラックをオフにする (音も計算も止める)・戻す", ["track_set_off"], TAB_THEN_ENTER),
   pointer("track_arm", "トラックを、MIDI の入力と録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
   pointer(
     "track_output",

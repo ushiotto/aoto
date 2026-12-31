@@ -8,6 +8,7 @@ import {
   feedsOf,
   flowOf,
   groupsAround,
+  offBy,
   keyOf,
   labelsOf,
   neighbourSend,
@@ -78,6 +79,14 @@ test("the groups around a track are listed from the inside, and a loop does not 
   expect(groupsAround(tracks, bass)).toEqual([]);
   const looped = { ...mix, output: 30 };
   expect(groupsAround([kick, drums, looped], kick)).toEqual([drums, looped]);
+});
+
+test("a track is held silent by the nearest group around it that is off", () => {
+  const strip = { ...drums.strip, off: true };
+  expect(offBy([kick, drums, mix], kick)).toBeNull();
+  expect(offBy([{ ...kick, strip }, drums, mix], kick)).toBeNull();
+  expect(offBy([kick, drums, { ...mix, strip }], kick)).toBe(mix.name);
+  expect(offBy([kick, { ...drums, strip }, { ...mix, strip }], kick)).toBe(drums.name);
 });
 
 test("a route says how deep the track is, what it goes into, and the whole way to the master", () => {

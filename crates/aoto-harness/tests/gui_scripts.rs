@@ -209,6 +209,10 @@ fn mixer() -> Vec<Command> {
             track: 4.into(),
             armed: true,
         },
+        Command::TrackSetOff {
+            track: 6.into(),
+            off: true,
+        },
         Command::MasterSetVolume { volume_db: 6.0 },
     ]
 }
@@ -1752,6 +1756,7 @@ fn mapped_commands() -> String {
         MapTarget::TrackMute { track },
         MapTarget::TrackMute { track: muted },
         MapTarget::TrackSolo { track },
+        MapTarget::TrackOff { track },
     ];
     // 埋まったスロットと、空のスロット。
     let clips = &session.project().tracks[0].clips;
