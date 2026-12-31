@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { SRC } from "./sources";
 
 /** 窓の大きさ 2 つを合わせた枚数の上限。 */
-const MOST_PICTURES = 440;
+const MOST_PICTURES = 400;
 const pictures = readdirSync(join(SRC, "../visual/baseline"), { recursive: true }).filter((name) =>
   String(name).endsWith(".png"),
 );

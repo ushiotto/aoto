@@ -1,6 +1,7 @@
 // 画面のスクリーンショットと、動いている画面に対する検査 (visual/)。`npm run visual` が読む。
 import { defineConfig } from "@playwright/test";
 import { SAME_PICTURE } from "./visual/pictureRule";
+import { SHOWS } from "./visual/shown";
 import { DEFAULT_WINDOW, MIN_WINDOW } from "./visual/windows";
 
 /**
@@ -13,8 +14,8 @@ const tour = { testMatch: "tour.spec.ts" };
 
 export default defineConfig({
   testDir: "visual",
-  // 機能地図の調査の組を、画面の部品を数えて決める。テストを読み込む前に動く。
-  globalSetup: "./visual/mapPlan.ts",
+  // 機能地図の調査の組を、画面の部品を数えて決める。テストを読み込む前に動く。画像に写るものを調べるだけのとき (visual/shown.ts) は、要らない。
+  ...(SHOWS ? {} : { globalSetup: "./visual/mapPlan.ts" }),
   outputDir: "visual/test-results",
   snapshotPathTemplate: "visual/baseline/{arg}{ext}",
   fullyParallel: true,

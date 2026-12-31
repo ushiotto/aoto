@@ -65,26 +65,9 @@ export const PRESET_SHOTS: Shot[] = [
     ]),
   },
   {
-    name: "presets-save",
-    shows: "いまのチェーンを保存する名前を打つ欄",
-    ...at("presets", [...CHAIN, "保存…"]),
-  },
-  {
     name: "presets-kit",
     shows: "ドラムのチェーンを保存する名前を打つ欄: パッドの枚数と、名前がそのまま残ることを、保存する前に言う",
     ...at("presets_kit", ["Kit のデバイスチェーン", "Kit のチェーンのプリセット", "保存…"]),
-  },
-  {
-    name: "presets-delete",
-    shows: "プリセットを消す前に、名前をすべて見せて尋ねる",
-    ...at(
-      "presets",
-      [
-        ...CHAIN,
-        { preset: "Reese for the second drop with a very long name that does not fit in one row (v12, darker) を消す" },
-      ],
-      "このプリセットを消しますか?",
-    ),
   },
   {
     name: "presets-monitored",

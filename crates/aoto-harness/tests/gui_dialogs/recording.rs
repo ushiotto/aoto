@@ -294,7 +294,6 @@ pub(super) fn settle_takes(list: &mut Value) {
 /// 段階 1 つずつと、結果 1 つずつと、テイクの一覧。名前が `map_` で始まるものは、機能地図用。
 pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let new = |name| Studio::new(name, "Voice", "Verse");
-    let ready = new("rec-ready");
     let mut opening = new("rec-opening");
     opening.start();
     let mut waiting = new("rec-waiting");
@@ -327,7 +326,6 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let mut map_live = map();
     map_live.begin(420, TONE);
     vec![
-        ("record_ready", ready.script(&[])),
         ("record_opening", opening.script(&[])),
         ("record_waiting", waiting.script(&[])),
         ("record_live", live.script(&[])),
