@@ -3,9 +3,9 @@
 
 use std::sync::LazyLock;
 
-use aoto_core::{AssetSource, Identity, SampleRate, Session};
+use aoto_core::{AssetSource, Identity, Project, SampleRate, Session, TABLE_CYCLE_FRAMES};
 use aoto_engine::{render_blocks, Export, Play};
-use aoto_pcm::{Loader, Samples, Shelf, SoundKey};
+use aoto_pcm::{Cut, Loader, Samples, Shelf, SoundKey};
 
 /// 作るサンプル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +73,30 @@ impl Sound {
     }
 }
 
+/// ウェーブテーブルの表にする音: 段差の位置が少しずつ動く波を 16 周期。aoto の表と同じ数。
+#[must_use]
+pub fn cycles() -> AssetSource {
+    AssetSource {
+        name: "cycles.wav".to_owned(),
+        content: Identity::from_digest(1 << 20, [3; 32]),
+        channels: 1,
+        sample_rate: 44_100,
+        frames: 16 * TABLE_CYCLE_FRAMES,
+    }
+}
+
+/// [`cycles`] を切ったもの。
+fn cut() -> Option<Cut> {
+    let source = cycles();
+    let rate = SampleRate::new(source.sample_rate).ok()?;
+    let mut loader = Loader::new(source.frames, source.channels, rate)?;
+    for frame in 0..source.frames {
+        let (cycle, at) = (frame / TABLE_CYCLE_FRAMES, frame % TABLE_CYCLE_FRAMES);
+        loader.push(&[if at < 128 + 56 * cycle { 0.5 } else { -0.5 }]);
+    }
+    Cut::of(source.content, &loader.finish()?).ok()
+}
+
 /// すべてのサンプルを読み込んだもの。置き場ごと、プロセスが終わるまで持つ。
 static LOADED: LazyLock<(Shelf, Samples)> = LazyLock::new(|| {
     let mut shelf = Shelf::new(1 << 24);
@@ -96,6 +120,28 @@ static LOADED: LazyLock<(Shelf, Samples)> = LazyLock::new(|| {
     let samples = shelf.lend(Sound::ALL.map(|sound| SoundKey::from(&sound.source())));
     (shelf, samples)
 });
+
+/// [`cycles`] の表だけを読み込んだもの。
+static TABLE: LazyLock<(Shelf, Samples)> = LazyLock::new(|| {
+    let mut shelf = Shelf::new(1 << 24);
+    // 作れなければ、無音になる (下のテストが見る)。
+    if let (Some(cut), Ok(room)) = (cut(), shelf.reserve(0)) {
+        let _ = shelf.insert_table(room, cut);
+    }
+    let samples = shelf.lend(SoundKey::table(&cycles()));
+    (shelf, samples)
+});
+
+/// `project` に要るもの: [`cycles`] を使うなら、その表だけ。ほかは [`samples`]。表を作る手間は大きいので、使わないものの計測には入れない。
+#[must_use]
+pub fn samples_for(project: &Project) -> &'static Samples {
+    let own = cycles();
+    if project.assets.iter().any(|asset| asset.source == own) {
+        &TABLE.1
+    } else {
+        samples()
+    }
+}
 
 /// 計画に渡す、読み込んだサンプル。
 #[must_use]
@@ -129,6 +175,12 @@ pub fn render_as(play: Play, session: &Session, sample_rate: u32, frames: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cycles_are_loaded_as_a_table() {
+        let table = TABLE.1.table(&cycles()).expect("loaded");
+        assert_eq!(table.frames(), 16);
+    }
 
     #[test]
     fn every_sound_is_loaded_as_its_source_says_and_is_not_silent() {
