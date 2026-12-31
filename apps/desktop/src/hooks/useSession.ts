@@ -26,6 +26,7 @@ export interface Session
       | "chooseConflict"
       | "recoveries"
       | "performed"
+      | "overdub"
       | "select"
       | "lift"
     > {

@@ -1,6 +1,6 @@
 //! 手で弾いた音をノートに録っていることと、その結果。
 
-use aoto_core::{CommandError, Revision, SceneId, TakeEnd, TrackId};
+use aoto_core::{ClipId, CommandError, NewNote, Revision, SceneId, TakeEnd, TrackId};
 use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
@@ -58,4 +58,19 @@ pub struct NoteRecorded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub why: Option<Box<CommandError>>,
+}
+
+/// 重ねて録っているクリップに、弾き終えたノート (文書には、まだない)。いま終えたら置くところにある。画面だけが受け取る。鍵を離したときにだけ届く。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct OverdubChange {
+    pub document: DocumentId,
+    /// どの録音か ([`NoteRecording::take`])。
+    pub take: String,
+    pub clip: ClipId,
+    /// この録音の、何番めの知らせか (1 始まり)。飛んでいたら、画面は全体を頼み直す。
+    pub number: u32,
+    /// 全体か。違えば、`notes` は前の知らせから離した鍵のものだけ。
+    pub whole: bool,
+    pub notes: Vec<NewNote>,
 }

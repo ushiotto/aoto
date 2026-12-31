@@ -76,7 +76,7 @@ pub(crate) fn request_from_line(line: &str) -> Request {
             "画面に出る行を CLI が読めません: {line}\n{error}\n\
              引数の並びは生成された表 (apps/desktop/src/bindings/COMMANDS.ts) から来ます。scripts/gen-types.sh を実行し、\
              引数 1 つの書き方が違うなら apps/desktop/src/logic/cli.ts を直して、\
-             apps/desktop で `npx vitest run -u src/logic/cli.test.ts` を実行してください。"
+             apps/desktop で `npx vitest run src/logic/cli.test.ts -u` を実行してください。"
         )
     });
     assert!(

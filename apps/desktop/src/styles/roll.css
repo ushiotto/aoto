@@ -215,6 +215,13 @@
   pointer-events: none;
 }
 
+/* 重ねて録っていて、弾き終えたノート。終えるまでは文書にないので、押せない。 */
+.note.overdubbed {
+  background: var(--clip);
+  border: 1px dashed var(--accent);
+  pointer-events: none;
+}
+
 /* 空いたところからの囲み。 */
 .note-frame {
   position: absolute;

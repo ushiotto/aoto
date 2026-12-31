@@ -2,17 +2,16 @@ import type { ComponentProps } from "react";
 import { useRollMemory } from "../hooks/useRollMemory";
 import { PianoRoll } from "../components/PianoRoll";
 import { Slots } from "../components/Slots";
+import { useFeed } from "../hooks/useFeed";
+import { hearOverdubbed } from "../logic/overdubbed";
 import { NO_AUDIO } from "../logic/audio";
 import { useCarrying } from "../hooks/useCarrying";
-import type { AssetActions } from "../hooks/useAssets";
-import type { SliceActions } from "../hooks/useSlices";
-import type { TakeActions } from "../hooks/useTakes";
-import type { Grasp } from "../hooks/useTurn";
+import type { Session } from "../hooks/useSession";
 
 const nothing = () => {
   /* 何もしない */
 };
-const assets: AssetActions = {
+const assets: Session["assets"] = {
   importSeveral: () => Promise.resolve(false),
   importFound: () => Promise.resolve({ at: null }),
   importFile: () => Promise.resolve(false),
@@ -25,7 +24,7 @@ const assets: AssetActions = {
   show: nothing,
   problem: null,
 };
-const takes: TakeActions = {
+const takes: Session["takes"] = {
   record: nothing,
   unstarted: () => null,
   stop: nothing,
@@ -36,7 +35,7 @@ const takes: TakeActions = {
   problem: null,
   performing: { start: nothing, stop: nothing, drop: nothing, undo: nothing, putAway: nothing },
 };
-const slices: SliceActions = {
+const slices: Session["slices"] = {
   held: new Map(),
   keep: nothing,
   ask: () => Promise.resolve(null),
@@ -56,13 +55,13 @@ const midi: ComponentProps<typeof PianoRoll>["midi"] = {
   start: nothing,
   problem: null,
 };
-const grasp: Grasp = { drag: null, turn: nothing };
+const grasp: Session["grasp"] = { drag: null, turn: nothing };
 
 /** 選んだスロットの欄だけを描く。音声ファイルと録音の操作と、つまみのドラッグは、何もしない (画面全体のテストで見る)。 */
 export const StillRoll = (
   props: Omit<
     ComponentProps<typeof PianoRoll>,
-    "memory" | "assets" | "takes" | "slices" | "midi" | "grasp" | "busy" | "unopened"
+    "memory" | "assets" | "takes" | "slices" | "midi" | "grasp" | "overdub" | "busy" | "unopened"
   >,
 ) => (
   <PianoRoll
@@ -75,6 +74,7 @@ export const StillRoll = (
     takes={takes}
     slices={slices}
     grasp={grasp}
+    overdub={useFeed(hearOverdubbed)}
   />
 );
 

@@ -180,7 +180,7 @@ impl Spread {
 
 fn mean(bins: impl Iterator<Item = (u64, f64)>) -> Option<f64> {
     let (count, sum) = bins.fold((0, 0.0), |(count, sum), own| (count + own.0, sum + own.1));
-    (count > 0).then(|| sum / count as f64)
+    (count > 0).then_some(sum / count as f64)
 }
 
 /// サンプルのあいだまで見たピーク。左右の大きいほう。

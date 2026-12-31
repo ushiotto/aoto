@@ -150,7 +150,7 @@ test("the lines the GUI shows are the ones the real CLI is tested against", asyn
     `${JSON.stringify(lines, null, 2)}\n`,
     [
       "画面に出る CLI の行が、crates/aoto-cli/fixtures/gui-cli-lines.json (実際の CLI で読めることを確かめた行) と違います。",
-      "意図した変更なら `npx vitest run -u src/logic/cli.test.ts` で書き直し、`cargo test -p aoto-cli` が通ることを確かめてコミットしてください。",
+      "意図した変更なら `npx vitest run src/logic/cli.test.ts -u` で書き直し、`cargo test -p aoto-cli` が通ることを確かめてコミットしてください。",
     ].join("\n"),
   ).toMatchFileSnapshot("../../../../crates/aoto-cli/fixtures/gui-cli-lines.json");
 });
