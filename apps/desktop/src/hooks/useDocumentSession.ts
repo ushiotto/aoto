@@ -142,10 +142,8 @@ export function useDocumentSession(): DocumentSession {
     onJobEnd: (end) => {
       jobEnded(endOf(end));
     },
-    onSamples: (changed) => {
-      const seen = arrived(changed);
-      editor.heard(seen);
-      emit({ kind: "samples", view: seen });
+    onSamples: (change) => {
+      emit({ kind: "samples", change });
     },
   });
 

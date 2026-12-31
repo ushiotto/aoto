@@ -14,6 +14,7 @@ import type {
   PerformanceChange,
   PlayheadChange,
   ProtectionChange,
+  SamplesChange,
   ReadAnswer,
   RecordingChange,
   Request,
@@ -104,11 +105,11 @@ export const onJobEnded = (handler: (end: JobEnd) => void): Promise<() => void> 
   });
 
 /**
- * サンプラーの音を読み込めた (読めなかった)。依頼の答えではないので、いまの表示がまるごと届く。
+ * サンプラーの音を読み込めた (読めなかった)。プロジェクトは変わらないので、音の状態だけが届く (src/logic/samplesChange.ts)。
  * 購読が成り立ってから、購読解除の関数を返す。
  */
-export const onSamplesChanged = (handler: (view: SentView) => void): Promise<() => void> =>
-  listen<SentView>("samples_changed", (e) => {
+export const onSamplesChanged = (handler: (change: SamplesChange) => void): Promise<() => void> =>
+  listen<SamplesChange>("samples_changed", (e) => {
     handler(e.payload);
   });
 

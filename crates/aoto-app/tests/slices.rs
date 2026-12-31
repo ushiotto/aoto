@@ -89,7 +89,7 @@ impl Desk {
     fn with(rate: u32, bpm: f64) -> Self {
         let mut desk = Self::unloaded(rate, bpm);
         while let Ok(load) = desk.loads.try_recv() {
-            desk.app.execute(load.run()).expect("loaded");
+            desk.app.loaded(load.run());
         }
         desk
     }

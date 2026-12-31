@@ -74,14 +74,6 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.onSamplesChanged).mockImplementation(subscribed("onSamplesChanged"));
 }
 
-/** 音の読み込みが進んだ、とアプリが知らせてきた。 */
-export function tellSamples(change: Partial<View>) {
-  const changed = advance(change);
-  act(() => {
-    vi.mocked(api.onSamplesChanged).mock.lastCall?.[0](forWindow(changed));
-  });
-}
-
 /** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */
 export function tellProtection(protection: Protection, of: View = app.current) {
   const { document, sequence } = of;
