@@ -56,7 +56,7 @@ use aoto_engine::swung;
 use aoto_engine::voices::{
     clip_lap, clip_slopes, Join, Regions, WarpJoin, EDGE_SECONDS, LONG_LOOP_SECONDS,
 };
-use aoto_ipc::BounceOrder;
+use aoto_ipc::{BounceOrder, SampleOutline};
 use aoto_pcm::{Loader, Shelf};
 use serde_json::json;
 
@@ -589,6 +589,39 @@ fn crossed() -> Vec<(ClipRow, Vec<u64>, u32)> {
     rows
 }
 
+/// 打音が、波形の絵に入りきる数 ([`MAX_OUTLINE_ONSETS`](aoto_ipc::MAX_OUTLINE_ONSETS)) より多い音の、終わりのほうのループ。端は、すぐ手前の打音からの距離を
+/// 変えてある: 重ねるか、短くするか、下げるかが、分かれる。
+fn crowded() -> Vec<(ClipRow, Vec<u64>, u32)> {
+    const RATE: u32 = 8_000;
+    const FRAMES: u64 = 2_100_000;
+    // 頭は、1 秒に 20 個まで (400 フレームより空ける)。
+    const GAP: u64 = 410;
+    let hits: Vec<u64> = (1..=5_000).map(|hit| hit * GAP).collect();
+    let mut rows = Vec::new();
+    for (head, tail, output) in [
+        (0, 0, 48_000),
+        (20, 400, 48_000),
+        (60, 300, 8_000),
+        (300, 409, 44_100),
+        (350, 380, 48_000),
+        (409, 30, 48_000),
+    ] {
+        let asset = serde_json::from_value(json!(1)).expect("an id");
+        let mut audio = AudioClip::whole(asset, &source(FRAMES, RATE));
+        (audio.looping, audio.loop_fade_ms) = (true, 100.0);
+        audio.loop_span = FrameSpan {
+            start: 4_500 * GAP + head,
+            end: 4_900 * GAP + tail,
+        };
+        let beats = FRAMES as f64 / f64::from(RATE) * 150.0 / 60.0;
+        let markers = json!([{ "frame": 0, "beat": 0.0 }, { "frame": FRAMES, "beat": beats }]);
+        let warp = json!({ "enabled": true, "mode": "beats", "markers": markers });
+        audio.warp = serde_json::from_value(warp).expect("a map in range");
+        rows.push(((FRAMES, RATE, audio, 120.0), hits.clone(), output));
+    }
+    rows
+}
+
 /// 伸び縮みさせるループのつなぎ方を決める長さ。
 fn warp_join() -> String {
     let WarpJoin {
@@ -636,6 +669,7 @@ fn clip_regions() -> String {
     });
     let rows: Vec<String> = plain
         .chain(crossed())
+        .chain(crowded())
         .map(|((frames, rate, audio, tempo), hits, output)| {
             let out = SampleRate::new(output).expect("a rate in range");
             let (frames, rate, audio, tempo) = (&frames, &rate, &audio, &tempo);
@@ -656,11 +690,30 @@ fn clip_regions() -> String {
             let source = source(*frames, *rate);
             let sample = shelf.insert(room, source.content, pcm).expect("room");
             let lap = clip_lap(audio, &sample, out, *tempo);
+            // アプリが画面に答えるもの: 音の全体の絵と、ループの範囲の絵。
+            let outline = |span: FrameSpan| {
+                SampleOutline::new((audio.asset, source.content), span, Vec::new(), sample.onsets())
+            };
+            let whole = outline(FrameSpan {
+                start: 0,
+                end: *frames,
+            });
+            let listed = if whole.onsets_left_out == 0 {
+                whole.onsets
+            } else {
+                Vec::new()
+            };
+            let edges = looped.map(|[start, end]| {
+                let part = outline(FrameSpan { start, end });
+                [part.hit_before, part.last_hit]
+            });
             format!(
-                "  {{ frames: {frames}, rate: {rate}, output: {output}, tempo: {tempo}, audio: {}, onsets: {}, start: {}, played: {}, loop: {}, join: {}, lap: {}, slopes: {}, beats: {}, half: {}, own_tempo: {} }},\n",
+                "  {{ frames: {frames}, rate: {rate}, output: {output}, tempo: {tempo}, audio: {}, onsets: {}, left_out: {}, edges: {}, start: {}, played: {}, loop: {}, join: {}, lap: {}, slopes: {}, beats: {}, half: {}, own_tempo: {} }},\n",
                 // 32-bit float のいちばん短い 10 進のまま。
                 serde_json::to_string(audio).expect("json"),
-                json!(sample.onsets()),
+                json!(listed),
+                whole.onsets_left_out,
+                json!(edges),
                 json!(found.map(|(start, _)| start)),
                 json!(played),
                 json!(looped),
@@ -680,11 +733,13 @@ fn clip_regions() -> String {
         "{}import type {{ AudioClip }} from \"./AudioClip\";\n\n\
          /**\n * 長さ `frames`・レート `rate` のファイルを、レート `output` のエンジンで鳴らすときの、オーディオクリップの鳴り始め `start`、鳴らす区間 `played`、くり返す区間 `loop`、つなぎ方 `join` (SAMPLE_REGIONS と同じ書き方)、\n \
          * 伸び縮みさせてくり返すときのつなぎ方 (重ねる長さは、出力のフレーム) と、そのあいだに読むファイルのフレーム `lap`、打音の頭 `onsets`、\n \
+         * 絵に入りきらなかった打音の数 `left_out` (あれば、`onsets` は空にしてある)、ループの頭と終わりの、それぞれすぐ手前の打音 `edges`、\n \
          * 立ち上がりと終わりの消える部分の長さ `slopes` (ファイルのフレーム)、テンポ `tempo` の曲で鳴らしきるのに要る拍 `beats` と、\n \
          * その半分の拍で読んでいるファイルのフレーム `half`、ワープのもとのテンポ `own_tempo`。\n \
          * 画面の式 (src/logic/clipWave.ts) を突き合わせるためのもので、アプリには入らない。\n */\n\
          export const CLIP_REGIONS: ReadonlyArray<{{\n  readonly frames: number;\n  readonly rate: number;\n  readonly output: number;\n  readonly tempo: number;\n  \
-         readonly audio: AudioClip;\n  readonly onsets: readonly number[];\n  readonly start: number | null;\n  \
+         readonly audio: AudioClip;\n  readonly onsets: readonly number[];\n  readonly left_out: number;\n  \
+         readonly edges: readonly [before: number | null, last: number | null] | null;\n  readonly start: number | null;\n  \
          readonly lap: readonly [join: number | \"exact\" | \"dip\", heard: number] | null;\n  \
          readonly played: readonly [number, number] | null;\n  readonly loop: readonly [number, number] | null;\n  \
          readonly join: number | \"exact\" | \"dip\" | null;\n  \

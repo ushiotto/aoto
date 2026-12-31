@@ -1,7 +1,8 @@
 // エンジンが作った、オーディオクリップの鳴る区間の答えの表と、画面の式の答えを同じ形にするもの。答え合わせだけに使い、アプリには入れない。
 import { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
 import type { clipDrawing, clipRegions, ClipTime } from "../logic/clipWave";
-import type { Hits, Lap } from "../logic/warpJoin";
+import { hitsOf, NO_HITS, type Hits, type Lap } from "../logic/warpJoin";
+import type { FrameSpan, SampleOutline } from "../types";
 import { joinOf } from "./sampleRegions";
 
 export { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
@@ -11,7 +12,31 @@ type Row = (typeof CLIP_REGIONS)[number];
 const EXACT = "where the engine reads";
 
 /** その音の打音の頭と、出力のレート。 */
-export const hitsIn = ({ onsets, output }: Row): Hits => ({ onsets, more: false, output });
+export const hitsIn = (row: Row): Hits =>
+  row.left_out > 0 ? asked(row) : { ...NO_HITS, onsets: row.onsets, output: row.output };
+
+/** 入りきらない打音のある絵。どこに打音があるかは、1 つも言わない。 */
+const outlineOf = (
+  { start, end }: FrameSpan,
+  [before, last]: readonly [number | null, number | null],
+): SampleOutline => ({
+  asset: 1,
+  content: { bytes: 1, sha256: "a" },
+  span: { start, end },
+  points: [],
+  onsets: [],
+  onsets_left_out: 1,
+  hit_before: before,
+  last_hit: last,
+});
+/** 打音が入りきらない音で、ループの端を尋ねる前に知っていること。 */
+export const unasked = ({ frames, output }: Row): Hits =>
+  hitsOf(outlineOf({ start: 0, end: frames }, [null, null]), [], output);
+/** 同じ音で、ループの範囲を尋ねた答えが届いたとき。 */
+export function asked({ frames, output, loop, edges }: Row): Hits {
+  const answers = loop && edges ? [outlineOf({ start: loop[0], end: loop[1] }, edges)] : [];
+  return hitsOf(outlineOf({ start: 0, end: frames }, [null, null]), answers, output);
+}
 
 /** 折り返しに重ねるフレーム数と、そのあいだに読む長さ。 */
 const lapped = (over: number, heard: number, dipped: boolean) => ({ over, heard: heard.toFixed(3), dipped });
