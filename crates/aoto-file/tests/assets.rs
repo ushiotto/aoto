@@ -91,7 +91,8 @@ fn the_history_of_asset_edits_survives_a_save_and_returns_the_same_ids() {
 /// 書き換えられたファイルの表。フォルダの外を指す書き方は、どれも知らない項目か、指紋の形でないもの。
 #[test]
 fn a_hostile_asset_table_is_refused() {
-    let text = fixture("v43-assets.aoto");
+    let old = decode(&fixture("v43-assets.aoto")).expect("the sample");
+    let text = encode(&old).expect("saved now");
     let asset = "/payload/project/assets/0";
     for (key, value) in [
         ("path", json!("../../secret.wav")),

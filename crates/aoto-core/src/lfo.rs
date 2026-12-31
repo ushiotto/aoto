@@ -142,13 +142,13 @@ pub enum LfoError {
     /// あいだの値がないか、次のノートからしか効かない値。
     #[error("an LFO cannot move {target}: it has no values in between, or only takes effect on the next note")]
     NotLinear { target: Automated },
-    #[error("a track can have at most {MAX_LFOS_PER_TRACK} LFOs, found {found}")]
+    #[error("a track (or the master) can have at most {MAX_LFOS_PER_TRACK} LFOs, found {found}")]
     TooMany { found: usize },
     #[error("an LFO can move at most {MAX_LFO_TARGETS} values, found {found}")]
     TooManyTargets { found: usize },
     #[error("the LFO does not move {target}")]
     NoTarget { target: Automated },
-    #[error("the LFO moves {target}, which is not on this track")]
+    #[error("the LFO moves {target}, which is not there")]
     NoSuchTarget { target: Automated },
     /// 同じ先が 2 つあるか、並び順が違う (コマンドでは作れない)。
     #[error("the targets of an LFO are not in their order, one of each: {target} comes too late")]

@@ -22,14 +22,14 @@ export function lfoText(why: LfoError, names: Names): string {
     case "not_linear":
       return `${names.target(why.of.target)}は、LFO では動かせません。段で切り替わるか、次のノートから効く値です`;
     case "too_many":
-      return `LFO は、トラック 1 本に ${LIMITS.lfos} 個までです`;
+      return `LFO は、トラック 1 本 (マスターも) に ${LIMITS.lfos} 個までです`;
     case "too_many_targets":
       return `LFO の先は ${LIMITS.lfo_targets} 個までです`;
     case "no_target":
       return `この LFO は、${names.target(why.of.target)}を動かしていません`;
     case "no_such_target": {
       const { target } = why.of;
-      return names.goneTarget(target) ?? `LFO の先の${names.target(target)}が、このトラックにありません`;
+      return names.goneTarget(target) ?? `LFO の先の${names.target(target)}が、もうありません`;
     }
     case "unsorted":
       return "LFO の先の並び順が違うか、同じ先が 2 つあります";
