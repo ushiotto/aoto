@@ -3,7 +3,7 @@ import type { FileIdentity } from "../types";
 import { fileName } from "./cli";
 import type { DialogButton, DialogView } from "./closeDialog";
 import type { ConflictChoice, ConflictState, Situation } from "./conflict";
-import { formatBytes } from "./recoveryDialog";
+import { formatBytes } from "./bytes";
 
 /** 版の見分けに出す、指紋の先頭の桁数。 */
 const SHOWN_DIGITS = 12;

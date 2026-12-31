@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { recoverable, view } from "../test/fixtures";
 import type { RecoveryState } from "./recovery";
-import { formatBytes, formatWhen, recoveryDialog, recoveryMark } from "./recoveryDialog";
+import { formatWhen, recoveryDialog, recoveryMark } from "./recoveryDialog";
 
 const SONG = "/music/song.aoto";
 const WHEN = new Date(2026, 11, 5, 9, 3).getTime();
@@ -31,16 +31,7 @@ test("a performance that was being recorded is told between the edits and the to
   expect(lines?.[2]).toContain("演奏を、曲に並べました (2 個)");
 });
 
-test("sizes and times are readable", () => {
-  expect([0, 1023, 1024, 1536, 5 * 1024 ** 2, 3 * 1024 ** 3, 2048 * 1024 ** 3].map((n) => formatBytes(n))).toEqual([
-    "0 B",
-    "1023 B",
-    "1.0 KiB",
-    "1.5 KiB",
-    "5.0 MiB",
-    "3.0 GiB",
-    "2048.0 GiB",
-  ]);
+test("times are readable", () => {
   expect(formatWhen(WHEN)).toBe("2026-12-05 09:03");
 });
 

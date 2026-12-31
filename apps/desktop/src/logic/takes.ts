@@ -3,7 +3,8 @@
 // aoto は、頼まれるまでテイクを消さない。捨てるときは、どのテイクかを見せて尋ねる: 元に戻せない。
 import type { StoredTake, StoredTakeState, TakeList, View } from "../types";
 import type { DialogOperations, DialogView } from "./closeDialog";
-import { formatBytes, formatWhen } from "./recoveryDialog";
+import { formatBytes } from "./bytes";
+import { formatWhen } from "./recoveryDialog";
 import { believedOf, expecting, type DocumentRequest, type OutsideRequest } from "./request";
 import { lengthText, soundNotes } from "./recordingText";
 import { openEmpty, slotIds, type Slot } from "./slots";

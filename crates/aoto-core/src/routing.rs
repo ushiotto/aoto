@@ -154,16 +154,16 @@ pub enum RoutingError {
 }
 
 /// 同じ理由で断られる行き先。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedTargets {
-    /// 選んだときに、コマンドが断る文 ([`RoutingError`])。
-    pub reason: String,
+    /// 選んだときに、コマンドが断る理由 ([`RoutingError`])。
+    pub why: CommandError,
     pub to: Vec<TrackId>,
 }
 
 /// トラック 1 本の、つなげない行き先 ([`Project::refused_routes`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedRoutes {
     pub track: TrackId,
@@ -174,7 +174,7 @@ pub struct RefusedRoutes {
 }
 
 /// コンプレッサー 1 つの、鍵にできないトラック ([`Project::refused_keys`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedKeys {
     pub device: DeviceId,
@@ -182,12 +182,12 @@ pub struct RefusedKeys {
 }
 
 /// いまは足せない役割 ([`Project::refused_adds`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedAdd {
     pub role: TrackRole,
-    /// 足したときに、コマンドが断る文。
-    pub reason: String,
+    /// 足したときに、コマンドが断る理由。
+    pub why: CommandError,
 }
 
 /// `targets` を 1 つずつ `check` し、断られるものを、理由ごとにまとめる。
@@ -198,13 +198,10 @@ fn refused(
     let mut all: Vec<RefusedTargets> = Vec::new();
     for to in targets.iter().copied() {
         let Err(error) = check(to) else { continue };
-        let reason = error.to_string();
-        match all.iter_mut().find(|one| one.reason == reason) {
+        let why = CommandError::from(error);
+        match all.iter_mut().find(|one| one.why == why) {
             Some(same) => same.to.push(to),
-            None => all.push(RefusedTargets {
-                reason,
-                to: vec![to],
-            }),
+            None => all.push(RefusedTargets { why, to: vec![to] }),
         }
     }
     all
@@ -568,8 +565,8 @@ impl Project {
             TrackRole::Group,
         ];
         let refused = roles.into_iter().filter_map(|role| {
-            let reason = self.check_room(role).err()?.to_string();
-            Some(RefusedAdd { role, reason })
+            let why = self.check_room(role).err()?;
+            Some(RefusedAdd { role, why })
         });
         refused.collect()
     }

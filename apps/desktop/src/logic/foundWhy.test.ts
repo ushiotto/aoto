@@ -1,13 +1,14 @@
 import { expect, test } from "vitest";
-import type { FailureKind } from "../types";
+import type { DiskRefusal, FailureKind, Refusal } from "../types";
 import { foundWhy } from "./foundWhy";
+import { explained } from "./refusals/command";
 
 const PATH = "/s/a.wav";
-const why = (kind: FailureKind, message: string) =>
-  foundWhy(
-    { sent: true, request: { op: "show" }, outcome: { ok: false, refusal: { kind, message } }, dropped: 0 },
-    PATH,
-  );
+const told = (refusal: Refusal) =>
+  foundWhy({ sent: true, request: { op: "show" }, outcome: { ok: false, refusal: explained(refusal) }, dropped: 0 });
+const why = (kind: FailureKind, message: string) => told({ kind, message });
+const disk = (reason: DiskRefusal, message: string) =>
+  told({ kind: "rejected", message, app: { name: "disk", of: { path: PATH, why: reason } } });
 
 test.each<[FailureKind, string]>([
   ["sound_gone", "音のファイルがありません。調べ直してください"],
@@ -27,32 +28,24 @@ test.each<[FailureKind, RegExp]>([
   expect(lost).toBe(false);
 });
 
-test("a disk that does not answer, and a missing permission, can be tried again", () => {
+test("a disk that does not answer can be tried again", () => {
   expect(why("not_answering", "no")).toMatchObject({ text: "ディスクが答えないので、音を読めません", lost: false });
-  for (const code of [1, 13]) {
-    const { text, full, lost } = why("rejected", `${PATH}: denied (os error ${String(code)})`);
-    expect(text).toContain("許可がありません");
-    expect(full).toContain("denied");
-    expect(lost).toBe(false);
-  }
 });
 
-test("a known reason is not taken for another by what the path says", () => {
-  const odd = "/s/(os error 13)/a.wav";
-  const told = (kind: FailureKind, message: string) =>
-    foundWhy(
-      { sent: true, request: { op: "show" }, outcome: { ok: false, refusal: { kind, message } }, dropped: 0 },
-      odd,
-    );
-  const changed = told("sound_changed", `${odd}: another file`);
-  expect(changed.text).toContain("変わって");
-  expect(changed.lost).toBe(true);
-  expect(told("sound_changed", `${odd}: another file (os error 13)`).text).toContain("変わって");
-  expect(told("rejected", `${odd}: Input/output error (os error 5)`).text).toBe("Input/output error (os error 5)");
+test("what the disk refused is said without the name, which stands above it, and can be tried again", () => {
+  const { text, full, lost } = disk("forbidden", `${PATH}: denied`);
+  expect(text).toBe("許可がありません。アクセス権を確かめてください");
+  expect(full).toBe(`「a.wav」: ${text}\n${PATH}: denied`);
+  expect(lost).toBe(false);
+  expect(disk("other", `${PATH}: Input/output error`).text).toBe("ディスクの読み書きに失敗しました");
 });
 
-test("an unknown reason is shown as it is, without the place, which stands above it by name", () => {
-  const full = `${PATH}: Input/output error (os error 5)`;
-  expect(why("rejected", full)).toEqual({ text: "Input/output error (os error 5)", full, lost: false });
-  expect(foundWhy({ sent: false }, PATH).text).toContain("送っていません");
+test("the sentence of the app is never read, whatever it says", () => {
+  expect(why("sound_changed", "/s/(os error 13)/a.wav: another file (os error 13)").text).toContain("変わって");
+  expect(why("rejected", "/s/a.wav: denied (os error 13)")).toEqual({
+    text: "実行できませんでした",
+    full: "/s/a.wav: denied (os error 13)",
+    lost: false,
+  });
+  expect(foundWhy({ sent: false }).text).toContain("送っていません");
 });

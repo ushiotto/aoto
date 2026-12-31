@@ -32,14 +32,14 @@ const outlineRequest = ({ path, seen }: Sound): OutsideRequest => ({ op: "sound_
 
 const unread = (text: string): FoundWave => ({ state: "failed", why: { text, full: text, lost: false } });
 
-function waveOf(delivery: Delivery, path: string): FoundWave {
+function waveOf(delivery: Delivery): FoundWave {
   if (delivery.sent && delivery.outcome.ok) {
     const outline = delivery.outcome.view.sounds?.outline;
     return outline === undefined ? unread("答えに、波形がありません") : { state: "drawn", points: outline.points };
   }
   // CLI からの頼みが、代わりに読まれた。誤りではない。
   const replaced = delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "replaced";
-  return replaced ? unread("波形は、まだ読んでいません") : { state: "failed", why: foundWhy(delivery, path) };
+  return replaced ? unread("波形は、まだ読んでいません") : { state: "failed", why: foundWhy(delivery) };
 }
 
 export function createFoundOutline({ send, cancel, changed }: Deps): FoundOutline {
@@ -66,7 +66,7 @@ export function createFoundOutline({ send, cancel, changed }: Deps): FoundOutlin
     if (own === turn) {
       going = null;
       beginning = false;
-      changed(waveOf(delivery, sound.path), sound);
+      changed(waveOf(delivery), sound);
     } else if (!sent.begun) {
       beginning = false;
       void ask();
