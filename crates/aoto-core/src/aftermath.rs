@@ -16,6 +16,7 @@ use crate::macros::{self, DroppedMacroTarget};
 use crate::mapping::DroppedMapping;
 use crate::pads::PadCount;
 use crate::project::Project;
+use crate::signatures::ShortBar;
 use crate::time_edit::RemovedTime;
 
 /// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと。次の編集 (Undo を含む) で、すべて空になる。空の項目は、JSON に出ない。
@@ -55,7 +56,11 @@ pub struct Aftermath {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<ChainHearing>>", optional))]
     pub chain_hearing: Vec<ChainHearing>,
-    /// 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点の数。編集 1 つに 1 つ。
+    /// 拍子の変化がその途中に来て、短く終わるようになった小節。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<ShortBar>>", optional))]
+    pub short_bars: Vec<ShortBar>,
+    /// 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点と拍子の変化の数。編集 1 つに 1 つ。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<RemovedTime>>", optional))]
     pub removed_time: Vec<RemovedTime>,
@@ -71,6 +76,8 @@ impl Aftermath {
             .extend(project.mappings_lost_by(command, planned));
         self.dropped_pads.extend(project.hidden_pads_lost(command));
         self.returned_pads.extend(project.pads_returning(command));
+        self.short_bars
+            .extend(project.bars_cut_by(command, planned));
         self.removed_time
             .extend(project.lost_with_time(command, planned));
     }

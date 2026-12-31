@@ -962,6 +962,18 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 numerator,
                 denominator
             }),
+        (
+            position(),
+            1_u8..9,
+            prop::sample::select(&[0u8, 2, 4, 8, 16][..])
+        )
+            .prop_map(|(at, numerator, denominator)| Command::SignatureChangeSet {
+                at,
+                numerator,
+                denominator
+            }),
+        position().prop_map(|at| Command::SignatureChangeRemove { at }),
+        (position(), position()).prop_map(|(from, to)| Command::SignatureChangeMove { from, to }),
         (position(), position()).prop_map(|(start, end)| Command::LoopSet { start, end }),
         any::<bool>().prop_map(|enabled| Command::LoopSetEnabled { enabled }),
         (position(), position()).prop_map(|(start, end)| Command::PunchSet { start, end }),
