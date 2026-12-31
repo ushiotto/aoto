@@ -315,7 +315,8 @@ impl Document {
                     RecoveredNotes {
                         notes: at.map_or(0, |at| at.notes),
                         scene: at.map(|at| at.scene),
-                        problem: own.err(),
+                        problem: own.as_ref().err().map(ToString::to_string),
+                        why: own.err().map(Box::new),
                     }
                 }),
             }),

@@ -43,6 +43,8 @@ const OUTLINE = {
   points: [],
   onsets: [6000, 24_000],
   onsets_left_out: 0,
+  hit_before: null,
+  last_hit: null,
 };
 
 test("only a clip with warp on has a strip", () => {

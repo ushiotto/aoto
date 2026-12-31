@@ -15,6 +15,8 @@ const picture = ({ sha256, part }: PartWish): SampleOutline => ({
   points: [[-1, 1]],
   onsets: [],
   onsets_left_out: 0,
+  hit_before: null,
+  last_hit: null,
 });
 
 /** 答えを、テストが決めるまで返さないアプリ役。 */

@@ -30,7 +30,7 @@ export const operationOf = (element: Element): Operation | undefined =>
     (operation) => operation.id === (element instanceof HTMLElement ? element.dataset["operation"] : undefined),
   );
 
-/** 文書を替える・閉じる前に、録っている演奏を終えて曲に並べる (src/logic/performing.ts の `layFirst`)。 */
+/** 文書を替える・閉じる前に、録っている演奏を終えて曲に並べる (src/logic/layFirst.ts)。 */
 const LAYS_FIRST = "song_record_stop";
 
 /** その操作が、アプリに送ってよいもの。 */

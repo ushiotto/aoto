@@ -2,9 +2,10 @@
 import type { ImportTarget, SlotRef, Spread, View } from "../types";
 import { sameInstrument, samePad, sameSampler, sameSound, trackIn } from "./premiseParts";
 import { freeNotes, freeScenes } from "./freeSpots";
-import { isEmptyFor, openBlank } from "./slots";
+import { isEmptyFor, openBlank, slotAt } from "./slots";
 
 export const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
+const CLIP_GONE = "重ねるクリップが、もうありません。何もしていません";
 const SAMPLER_CHANGED = "そのサンプラーは、もう無いか、別の音に替わっています。何もしていません";
 const PAD_CHANGED = "そのパッドは、もう無いか、別の音に替わっています。何もしていません";
 const NOTE_TAKEN = "そのトラックは、もう無いか、音源が替わったか、そのノートのパッドができています。何もしていません";
@@ -20,6 +21,21 @@ export const blankThere = ({ track, scene }: SlotRef, { project }: View) =>
   typeof track !== "number" &&
   typeof scene !== "number" &&
   openBlank(project, { track: track.id, scene: scene.id }) !== null;
+
+/** 依頼が指すスロットの、クリップの ID。空か、スロットが無ければ null。 */
+const clipIn = ({ track, scene }: SlotRef, { project }: View) =>
+  typeof track === "number" || typeof scene === "number"
+    ? null
+    : (slotAt(project, { track: track.id, scene: scene.id })?.slot.clip?.id ?? null);
+
+/**
+ * 録音を始めるスロット `slot` が、見ていたときと同じか: 空なら、まだ空。ノートのクリップに重ねるなら、同じクリップが、まだある。
+ */
+export function recordObjection(slot: SlotRef, seen: View, now: View): string | null {
+  if (emptyThere(slot, now) || blankThere(slot, now)) return clipIn(slot, seen) === null ? null : CLIP_GONE;
+  const own = clipIn(slot, now);
+  return own !== null && own === clipIn(slot, seen) ? null : SLOT_TAKEN;
+}
 
 /** `count` 個を入れる先 `into` に入れられない理由。見せていたところと、1 つでも違えば、入れない。 */
 export function spreadObjection(into: Spread, count: number, seen: View, now: View): string | null {

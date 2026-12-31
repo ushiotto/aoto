@@ -57,6 +57,15 @@
   font-size: 13px;
 }
 
+/* 重ねて録れるノートのクリップでは、狭い窓で必ずはみ出す。横に隠れたボタンがあると分からないので、2 行に折り返す。 */
+@media (width < 1280px) {
+  .roll-bar:has([data-operation="quantize_open"]):has([data-operation="record_start"]) {
+    height: var(--roll-bar-wrapped-h);
+    flex-wrap: wrap;
+    align-content: center;
+  }
+}
+
 /* 帯が並びきらなくても、クリップの名前の頭は残す。 */
 .roll-bar > strong {
   min-width: 6ch;
@@ -283,4 +292,11 @@
 .roll-bar .lane-pick.open {
   flex: 0 3 150px;
   min-width: 74px;
+}
+
+/* 折り返した帯の裏にも、フォーカスの移ったノートを入れない。 */
+@media (width < 1280px) {
+  .roll:has([data-operation="quantize_open"]):has([data-operation="record_start"]) :is(.note, .velocity) {
+    scroll-margin-top: var(--roll-bar-wrapped-h);
+  }
 }

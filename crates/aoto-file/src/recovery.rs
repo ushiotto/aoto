@@ -47,7 +47,9 @@ use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Drawn, Laying, Noted, NotedAt, Performed, Position, Session};
+use aoto_core::{
+    Command, CommandError, Drawn, Laying, Noted, NotedAt, Performed, Position, Session,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -255,7 +257,7 @@ struct Drafts {
 #[derive(Default)]
 struct Laid {
     performance: Option<Relaid>,
-    notes: Option<Result<NotedAt, String>>,
+    notes: Option<Result<NotedAt, CommandError>>,
 }
 
 impl Drafts {
@@ -296,9 +298,7 @@ impl Drafts {
         use aoto_core::CommandError::EmptyBatch;
         let noted = self.noted.take().map(|noted| session.note(&noted));
         Laid {
-            notes: noted
-                .filter(|own| !matches!(own, Err(EmptyBatch)))
-                .map(|own| own.map_err(|error| error.to_string())),
+            notes: noted.filter(|own| !matches!(own, Err(EmptyBatch))),
             performance: self.lay(session),
         }
     }
@@ -798,7 +798,7 @@ pub struct Recovered {
     /// 録っている途中で落ちた演奏。もう `session` に並べてある。
     pub performance: Option<Relaid>,
     /// 弾いている途中で落ちたノートを、置いたところ。置けなければ、その理由。もう `session` に入れてある。
-    pub notes: Option<Result<NotedAt, String>>,
+    pub notes: Option<Result<NotedAt, CommandError>>,
     /// 最後の行が読めなかった (書いている途中で止まった) ので、落としたか。落としたのは、その 1 行だけ:
     /// 答える前に止まった編集 1 つぶん。その前までは、すべて当ててある。
     pub torn: bool,

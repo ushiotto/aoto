@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Driven, Swung, Turned } from "../hooks/useDriven";
 import { useHeard } from "../hooks/useHeard";
 import { PadUnder } from "../hooks/usePadUnder";
-import { OutputRate } from "../hooks/useOutputRate";
+import { OutputRate } from "../hooks/useLoopHits";
 import { drives } from "../logic/driven";
 import { turnedBy } from "../logic/macroMarks";
 import { swingsOf } from "../logic/swing";

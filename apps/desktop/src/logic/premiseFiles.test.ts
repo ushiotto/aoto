@@ -2,8 +2,8 @@
 import { expect, test } from "vitest";
 import { samplerDevice } from "../test/samplerFixture";
 import { drumTrack, padOn } from "../test/padFixture";
-import { clipsIn, project, scenesOf, track, view } from "../test/fixtures";
-import type { Project } from "../types";
+import { clip, clipsIn, project, scenesOf, track, view } from "../test/fixtures";
+import type { Clip, Project } from "../types";
 import type { Source } from "./sampler";
 import { objection, stated, type Aim } from "./premiseFiles";
 
@@ -95,4 +95,18 @@ test("only a request whose premises hold can be sent as stated", () => {
   const request = { op: "asset_import", path: "/tmp/a.wav" } as const;
   expect(stated(request, FILES, FILES)).toBe(request);
   expect(stated(request, FILES, { ...FILES, document: "00000000000000a1.7" })).toBeNull();
+});
+
+const holding = (...clips: Clip[]) =>
+  view({ project: project({ tracks: [track({ clips: [clips[0] ?? null, null] })] }) });
+
+test("a recording starts only into the slot that was seen: still empty, or still holding the same clip", () => {
+  const [empty, held, other] = [holding(), holding(clip({ id: 50 })), holding(clip({ id: 51 }))];
+  const start: Aim = { op: "record_start", slot: { track: { id: 10 }, scene: { id: 1 } } };
+  expect(objection(start, empty, empty)).toBeNull();
+  expect(objection(start, held, held)).toBeNull();
+  expect(objection(start, empty, held)).toContain("もう空ではない");
+  expect(objection(start, held, other)).toContain("もう空ではない");
+  expect(objection(start, held, empty)).toContain("重ねるクリップが、もうありません");
+  expect(objection({ ...start, slot: { track: 1, scene: 1 } }, held, held)).not.toBeNull();
 });
