@@ -132,6 +132,8 @@ fn a_copied_track_names_its_notes_after_its_own() {
         run(&mut session, &[copy]);
         let (old, new) = (notes(&session, 0), notes(&session, 1));
         assert_eq!(old.len(), new.len());
+        let copied = &session.project().tracks[1].song[0].clip;
+        assert!(copied.notes().iter().all(|own| own.stem.is_none()));
         let first: Vec<NoteId> = new[0].iter().map(|own| own.0).collect();
         assert!(new.iter().all(|own| names(own) == first), "{gone}");
         assert!(names(&old[0]).iter().all(|own| !first.contains(own)));

@@ -230,7 +230,8 @@ proptest! {
         let mut session = stage();
         for (command, touch, pitch) in edits {
             let _ = session.dispatch(&command);
-            let last = session.project().tracks[0].song.last().map(|own| own.clip.id);
+            let song = session.project().tracks.first().map(|own| &own.song);
+            let last = song.and_then(|song| Some(song.last()?.clip.id));
             if let Some(clip) = last.filter(|_| touch) {
                 let _ = session.dispatch(&Command::NoteMove {
                     track: 1.into(),

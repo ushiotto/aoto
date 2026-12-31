@@ -92,8 +92,8 @@ struct Names {
 }
 
 impl Names {
-    /// `placements` (始まりの順) のうち、`old` にないクリップを、すぐ左の仲間と組にする。
-    fn pair(&mut self, placements: &[Value], old: &BTreeSet<u64>) {
+    /// `placements` (始まりの順) の、株でないクリップを、すぐ左の仲間と組にする。1 度決まったものは、変えない。
+    fn pair(&mut self, placements: &[Value]) {
         let mut kin: BTreeMap<(u64, i64), &Value> = BTreeMap::new();
         for own in placements {
             let Some((family, clip)) = family(own).zip(own.get("clip")) else {
@@ -103,7 +103,7 @@ impl Names {
             let Some((left, id)) = left.zip(id_of(clip)) else {
                 continue;
             };
-            if id == family.0 || old.contains(&id) || self.seen.contains(&id) {
+            if id == family.0 || self.seen.contains(&id) {
                 continue;
             }
             if let Some(pairs) = twins(clip, left) {
@@ -115,10 +115,8 @@ impl Names {
 
     /// 履歴の変更 1 つが分けたもの。
     fn read_change(&mut self, change: &Value) {
-        let list = |key: &str| change.get(key).and_then(Value::as_array);
-        if let Some((removed, added)) = list("removed").zip(list("added")) {
-            let old = removed.iter().filter_map(|own| id_of(own.get("clip")?));
-            self.pair(added, &old.collect());
+        if let Some(added) = change.get("added").and_then(Value::as_array) {
+            self.pair(added);
         }
     }
 
@@ -127,7 +125,7 @@ impl Names {
         match value {
             Value::Object(fields) => {
                 if let Some(song) = fields.get("song").and_then(Value::as_array) {
-                    self.pair(song, &BTreeSet::new());
+                    self.pair(song);
                 }
                 fields.values().for_each(|own| self.read_songs(own));
             }
