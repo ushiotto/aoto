@@ -113,7 +113,9 @@ pub struct NewNote {
 }
 
 impl NewNote {
-    const fn like(note: &Note) -> Self {
+    /// `note` の中身 (ID のほか)。
+    #[must_use]
+    pub const fn like(note: &Note) -> Self {
         Self {
             pitch: note.pitch,
             start: note.start,

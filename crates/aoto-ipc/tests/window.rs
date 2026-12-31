@@ -32,6 +32,7 @@ const WINDOW_ONLY: &[&str] = &[
     "ProtectionChange",
     "RecordingChange",
     "SamplesChange",
+    "OverdubChange",
     "PerformanceChange",
     "PerformedTrack",
     "PerformedSpan",

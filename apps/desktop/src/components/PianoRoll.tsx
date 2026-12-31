@@ -9,7 +9,7 @@ import { ClipEditor } from "./ClipEditor";
 import { ComingClip } from "./ComingClip";
 import { SlotToFill } from "./SlotToFill";
 
-interface Props extends Pick<Session, "run" | "assets" | "takes" | "slices" | "grasp"> {
+interface Props extends Pick<Session, "run" | "assets" | "takes" | "slices" | "grasp" | "overdub"> {
   view: View;
   memory: RollMemory;
   midi: Session["midiFiles"]["reading"];
@@ -40,6 +40,7 @@ export function PianoRoll({
   midi,
   page = "session",
   grasp,
+  overdub,
   run,
 }: Props) {
   // 選んだスロットは ID で持つ。トラック・シーン・クリップがなくなっていたら (CLI が消した)、開いていない扱いにする。
@@ -98,6 +99,7 @@ export function PianoRoll({
       quantize={quantize}
       noteGrid={noteGrid}
       takes={takes}
+      overdub={overdub}
       onShiftOctave={shiftOctaves}
       run={run}
     />

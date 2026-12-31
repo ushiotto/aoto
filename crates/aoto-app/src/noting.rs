@@ -52,6 +52,8 @@ pub(crate) struct Noting {
     presses: Vec<Press>,
     /// 押さえている鍵の、`presses` での場所。
     held: BTreeMap<u64, usize>,
+    /// もう離した鍵の、`presses` での場所。離した順。
+    let_go: Vec<usize>,
     home: Option<Home>,
     /// 重ねているクリップの、いまの長さ。
     lap: Option<Beats>,
@@ -136,6 +138,7 @@ impl Noting {
                 if let Some(own) = index.and_then(|index| self.presses.get_mut(index)) {
                     own.let_go(at, self.lap);
                 }
+                self.let_go.extend(index);
             }
             Jotted::Early {
                 pitch,
@@ -151,6 +154,7 @@ impl Noting {
                     until: None,
                 };
                 own.let_go(at.saturating_add(length), self.lap);
+                self.let_go.push(self.presses.len());
                 self.presses.push(own);
             }
             Jotted::Bent => self.bent = true,
@@ -258,42 +262,32 @@ impl Noting {
                 written.outside += 1;
                 continue;
             };
-            let line = grid.map_or(at, |grid| nearest(at, grid));
-            let later = line.checked_sub(at).unwrap_or(Beats::ZERO);
-            let mut push = |at: Beats, held: Beats, second: bool| {
-                let of = From {
-                    press,
-                    second,
-                    later,
-                };
-                notes.push((at, own.pitch, held, own.velocity, of));
-            };
-            // クリップの終わりから先の線は、頭。
-            let at = if line < length { line } else { Beats::ZERO };
-            let rest = length.checked_sub(at).unwrap_or(Beats::ZERO);
-            if held >= length {
-                push(Beats::ZERO, length, false);
-            } else if held <= rest {
-                push(at, held, false);
-            } else {
-                push(at, rest, false);
-                if let Some(over) = held.checked_sub(rest).filter(|_| splits) {
-                    push(Beats::ZERO, over, true);
-                }
-            }
+            notes.extend(own.placed((press, at, held), (length, splits), grid));
         }
         notes.sort_by_key(|(at, pitch, ..)| (*at, *pitch));
         written.of = notes.iter().map(|own| own.4).collect();
-        let notes = notes.into_iter();
-        written.notes = notes
-            .map(|(at, pitch, held, velocity, _)| NewNote {
-                pitch,
-                start: at.to_f64(),
-                length: held.to_f64(),
-                velocity,
-            })
-            .collect();
+        written.notes = notes.into_iter().map(note_of).collect();
         written
+    }
+
+    /// 離した順の、`seen` 番めから先の鍵。離した鍵は、もう変わらない。
+    pub(crate) fn let_go_since(&self, seen: usize) -> &[usize] {
+        self.let_go.get(seen..).unwrap_or(&[])
+    }
+
+    /// 長さ `length` のクリップに重ねるなら、`press` 番めの鍵が入るところ ([`written`](Self::written) と同じ)。
+    pub(crate) fn written_alone(
+        &self,
+        press: usize,
+        length: Beats,
+        grid: Option<QuantizeGrid>,
+    ) -> Vec<NewNote> {
+        let own = self.presses.get(press);
+        let found = own.and_then(|own| Some((own, own.inside(Beats::ZERO, length, true)?)));
+        found.map_or_default(|(own, (at, held))| {
+            let placed = own.placed((press, at, held), (length, true), grid);
+            placed.map(note_of).collect()
+        })
     }
 
     fn enter(&mut self, at: Beats, lap: Option<Beats>) {
@@ -328,7 +322,43 @@ impl Noting {
     }
 }
 
+/// 置くところの決まったノート 1 つ: 位置、音程、長さ、強さ、もとの鍵。
+type Placed = (Beats, u8, Beats, u8, From);
+
 impl Press {
+    /// 位置 `at` から `held` のあいだ鳴っていた、`press` 番めの鍵を、長さ `length` のクリップに置く。`splits` なら、終わりを越えたぶんは、
+    /// 頭からの 2 つめ。ほかの鍵には、よらない。
+    fn placed(
+        &self,
+        (press, at, held): (usize, Beats, Beats),
+        (length, splits): (Beats, bool),
+        grid: Option<QuantizeGrid>,
+    ) -> impl Iterator<Item = Placed> {
+        let line = grid.map_or(at, |grid| nearest(at, grid));
+        let later = line.checked_sub(at).unwrap_or(Beats::ZERO);
+        let (pitch, velocity) = (self.pitch, self.velocity);
+        let note = move |at: Beats, held: Beats, second: bool| {
+            let of = From {
+                press,
+                second,
+                later,
+            };
+            (at, pitch, held, velocity, of)
+        };
+        // クリップの終わりから先の線は、頭。
+        let at = if line < length { line } else { Beats::ZERO };
+        let rest = length.checked_sub(at).unwrap_or(Beats::ZERO);
+        let (first, second) = if held >= length {
+            (note(Beats::ZERO, length, false), None)
+        } else {
+            let over = held.checked_sub(rest).filter(|own| *own > Beats::ZERO);
+            let over = over.filter(|_| splits);
+            let first = note(at, held.min(rest), false);
+            (first, over.map(|over| note(Beats::ZERO, over, true)))
+        };
+        std::iter::once(first).chain(second)
+    }
+
     fn let_go(&mut self, end: Beats, lap: Option<Beats>) {
         if let Some(start) = self.since.take() {
             self.until = Some(end);
@@ -356,6 +386,15 @@ impl Press {
         }
         let (from, all) = found?;
         Some((from.checked_sub(start)?, all))
+    }
+}
+
+fn note_of((at, pitch, held, velocity, _): Placed) -> NewNote {
+    NewNote {
+        pitch,
+        start: at.to_f64(),
+        length: held.to_f64(),
+        velocity,
     }
 }
 

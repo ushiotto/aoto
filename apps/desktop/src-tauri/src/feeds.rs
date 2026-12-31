@@ -105,6 +105,11 @@ pub fn ticking() -> impl FnMut(&AppHandle, &AppState) + Send {
         {
             report(format_args!("could not notify the window: {e}"));
         }
+        if let Some(Err(e)) =
+            (told.overdub).map(|now| handle.emit(performing::OVERDUB_CHANGED, now))
+        {
+            report(format_args!("could not notify the window: {e}"));
+        }
         for (view, request) in told.views {
             notify_window(handle, view, request);
         }

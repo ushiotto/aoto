@@ -1,15 +1,19 @@
-//! 録っている演奏を、画面に知らせる ([`App::performance_change`](aoto_app::App::performance_change))。
+//! 録っている演奏と、重ねて録っているノートを、画面に知らせる ([`App::performance_change`](aoto_app::App::performance_change)、
+//! [`App::overdub_change`](aoto_app::App::overdub_change))。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use aoto_ipc::{Numbered, PerformanceChange, Request};
+use aoto_ipc::{Numbered, OverdubChange, PerformanceChange, Request};
 
 use super::AppState;
 
 /// 演奏が替わったという知らせ。
 pub const PERFORMANCE_CHANGED: &str = "performance_changed";
-/// 画面が、全体を頼む知らせ: 開いたとき・開き直したとき・番号が飛んでいたとき。答えは、次の [`PERFORMANCE_CHANGED`]。
+/// 重ねて録っているクリップに、弾き終えたノートが増えたという知らせ。
+pub const OVERDUB_CHANGED: &str = "overdub_changed";
+/// 画面が、全体を頼む知らせ: 開いたとき・開き直したとき・番号が飛んでいたとき。答えは、次の [`PERFORMANCE_CHANGED`] と
+/// [`OVERDUB_CHANGED`]。
 pub const PERFORMANCE_WANTED: &str = "performance_wanted";
 
 /// 画面が、全体を頼んだか。
@@ -20,6 +24,7 @@ pub struct Wanted(AtomicBool);
 #[derive(Default)]
 pub struct Told {
     pub change: Option<PerformanceChange>,
+    pub overdub: Option<OverdubChange>,
     pub views: Vec<(Numbered, Request)>,
 }
 
@@ -36,10 +41,12 @@ impl AppState {
         let whole = self.wanted.0.swap(false, Ordering::AcqRel);
         let change = app.performance_change(whole);
         let noted = app.tend_notes();
+        let overdub = app.overdub_change(whole);
         let views = app.number(told.into_iter().chain(noted).collect());
         drop(app);
         Told {
             change,
+            overdub,
             views: (views.into_iter())
                 .map(|(view, request)| (view.as_news(), request))
                 .collect(),

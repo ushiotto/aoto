@@ -193,6 +193,7 @@ export type { NoteRecording } from "./NoteRecording";
 export type { NoteTransform } from "./NoteTransform";
 export type { NotesRef } from "./NotesRef";
 export type { OutlinePart } from "./OutlinePart";
+export type { OverdubChange } from "./OverdubChange";
 export type { Override } from "./Override";
 export type { Pad } from "./Pad";
 export type { PadCount } from "./PadCount";

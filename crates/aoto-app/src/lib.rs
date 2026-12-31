@@ -139,6 +139,7 @@ mod noting;
 mod on_file;
 mod order;
 mod overdub;
+mod overdub_seen;
 pub mod performance;
 mod plays;
 mod preset_racks;
