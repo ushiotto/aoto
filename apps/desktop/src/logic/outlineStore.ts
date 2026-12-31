@@ -13,7 +13,8 @@ export interface OutlineStore {
   want: (wish: OutlineWish) => () => void;
   /** 中身 `sha256` の絵。まだ無ければ null。 */
   outline: (sha256: string) => SampleOutline | null;
-  subscribe: (changed: () => void) => () => void;
+  /** 中身 `sha256` の絵が届いたら知らせる。ほかの中身の絵では、知らせない: 512 個のスロットが待っていても、描くのは 8 個だけのことが多い。 */
+  subscribe: (sha256: string, changed: () => void) => () => void;
 }
 
 interface Entry {
@@ -41,7 +42,7 @@ const untried = ({ users, tried, outline }: Entry): AssetId | undefined =>
  */
 export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutline | null>): OutlineStore {
   const entries = new Map<string, Entry>();
-  const watchers = new Set<() => void>();
+  const watchers = new Map<string, Set<() => void>>();
   let running = false;
 
   const pump = async () => {
@@ -58,7 +59,7 @@ export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutlin
       const outline = await ask(next.asset).catch(() => null);
       if (outline?.content.sha256 === next.sha256) {
         next.entry.outline = outline;
-        for (const changed of watchers) changed();
+        for (const changed of watchers.get(next.sha256) ?? []) changed();
       }
     }
     running = false;
@@ -86,10 +87,12 @@ export function createOutlineStore(ask: (asset: AssetId) => Promise<SampleOutlin
       };
     },
     outline: (sha256) => entries.get(sha256)?.outline ?? null,
-    subscribe(changed) {
-      watchers.add(changed);
+    subscribe(sha256, changed) {
+      const own = watchers.get(sha256) ?? new Set();
+      watchers.set(sha256, own.add(changed));
       return () => {
-        watchers.delete(changed);
+        own.delete(changed);
+        if (own.size === 0 && watchers.get(sha256) === own) watchers.delete(sha256);
       };
     },
   };

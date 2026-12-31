@@ -2,6 +2,7 @@ import type { AssetActions } from "../hooks/useAssets";
 import type { Action } from "../logic/action";
 import { removeAsset, restoring, type AssetRow } from "../logic/assets";
 import { folderHolding, housekeepingFor, type Housekeeping } from "../logic/housekeeping";
+import { fileIn } from "../logic/soundIndex";
 import type { View } from "../types";
 import { OpButton } from "./OpButton";
 import { WhyButton } from "./WhyButton";
@@ -19,7 +20,7 @@ export function AssetEntry({ view, row, tidied, assets, run }: Props) {
   const { asset, detail, state, broken, whyKept } = row;
   const { name } = asset.source;
   const report = housekeepingFor(tidied, view)?.report;
-  const file = view.asset_files?.find((own) => own.asset === asset.id)?.file ?? null;
+  const file = fileIn(view.asset_files, asset.id)?.file ?? null;
   const folder = broken && report !== undefined ? folderHolding(report, file) : null;
   return (
     <li>
