@@ -1085,12 +1085,12 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `一覧…` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere | button | `録音の対象にする` | クリック | `track_set_arm` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere › RecordButton | button | `録音の対象にする` | クリック | `track_set_arm` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere | button | `テイク…` | クリック | `take_list` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `探す…` | クリック | `asset_locate` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `足りないファイル…` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › SoundState | button | `確かめ直す` | クリック | `asset_verify` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere | button | `録音` | クリック | `record_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › RecordHere › RecordButton | button | `録音` | クリック | `record_start` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> で入力の音を聞く` | 選択 | `track_set_monitor` |
 | Workspace › Footer › MonitorBar | button | `入力を聞く` | クリック | `monitor_listen` |
 | Workspace › Footer › MonitorBar | button | `聞くのをやめる` | クリック | `monitor_listen` |
@@ -1104,6 +1104,12 @@
 | Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `取り消す` | クリック | `undo` |
 | Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `曲を聞く` | クリック | `arrange_return` |
 | Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `演奏の結果を片づける` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › BlankSlot › RecordNotes › RecordButton | button | `弾いて録る` | クリック | `record_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › BlankSlot › RecordNotes › Choice | combobox | `録りながら、始まりを寄せる格子` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › RecordNotes › RecordButton | button | `重ねて録る` | クリック | `record_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › RecordNotes › Choice | combobox | `録りながら、始まりを寄せる格子` | 選択 | — (画面の中だけ) |
+| Workspace › Footer › RecordingBars › NotingBar | button | `ノートの録音を終える` | クリック | `record_stop` |
+| Workspace › Footer › RecordingBars › NotingBar | button | `ノートの録音の結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Choice | combobox | `書くもの` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Pick | combobox | `クリップ` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › NumberField › ValueInput | textbox | `鳴らす周の数` | 入力して Enter | — (画面の中だけ) |

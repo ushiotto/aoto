@@ -3,6 +3,8 @@ import type { Shot } from "./shots";
 
 /** 録音先: 右の端に足したオーディオトラックの、いちばん下の空のスロット。 */
 const SLOT = { right: 6, down: 6 };
+/** 足した音源のトラックの、いちばん上のクリップ。 */
+const PULSE = { right: 6, down: 0 };
 const LIST = "録ったテイク";
 const at = (
   script: NonNullable<Shot["dialogs"]>["script"],
@@ -48,6 +50,31 @@ export const RECORDING_SHOTS: Shot[] = [
   },
   { name: "record-refused", shows: "マイクを使えなかった。どこで許可するかを言う", ...at("record_refused") },
   { name: "record-kept", shows: "テイクのまま残った: 理由、欠け、無音、取りこぼし", ...at("takes") },
+  {
+    name: "notes-ready",
+    shows: "録音の対象にした音源のトラックの空のスロット: 弾いて録るボタンと、寄せる格子",
+    ...at("notes_ready"),
+  },
+  {
+    name: "notes-clip",
+    shows: "ノートのクリップを開いた: 重ねて録るボタンが、上の帯に収まる",
+    ...at("notes_ready"),
+    dialogs: { script: "notes_ready", presses: [], slot: PULSE, shows: null },
+  },
+  { name: "notes-waiting", shows: "重ねるクリップに録り始めた: 再生を待っている", ...at("notes_waiting") },
+  { name: "notes-live", shows: "空のスロットに弾いている: 数と、スロットのしるし", ...at("notes_live") },
+  {
+    name: "notes-over",
+    shows: "開いているクリップに重ねて弾いている。もう 1 度始めるボタンは押せない",
+    ...at("notes_over"),
+    dialogs: { script: "notes_over", presses: [], slot: PULSE, shows: null },
+  },
+  { name: "notes-laid", shows: "弾いた音がクリップになった。いくつ、どこに置いたかを言う", ...at("notes_laid") },
+  {
+    name: "notes-troubled",
+    shows: "頼んだスロットが埋まっていたので、次の空きに置いた。音にならなかった鍵と、入らないベンドのことも言う",
+    ...at("notes_troubled"),
+  },
   {
     name: "monitor-off",
     shows: "入力を聞くことにしてある曲を開いたところ: まだ聞いていない。ハウリングのことを言う",
