@@ -39,6 +39,24 @@ pub struct RecoveredWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub performance: Option<RecoveredPerformance>,
+    /// 弾いた音をノートに録っている途中で落ちていたら、そのノート。Undo の 1 段として置いてある。落ちる直前の部分は、入っていない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub notes: Option<RecoveredNotes>,
+}
+
+/// 取り戻した、録っている途中のノート。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct RecoveredNotes {
+    /// クリップに入れたノートの数。
+    pub notes: usize,
+    /// クリップのある行 (1 始まり)。置けなければ null。
+    pub scene: Option<usize>,
+    /// 置けなかった理由。編集は、すべて取り戻してある。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub problem: Option<String>,
 }
 
 /// 取り戻した、録っている途中の演奏。

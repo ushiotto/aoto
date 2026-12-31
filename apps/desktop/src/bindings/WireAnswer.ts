@@ -25,6 +25,8 @@ import type { MidiPlaced } from "./MidiPlaced";
 import type { MidiWritten } from "./MidiWritten";
 import type { MixDescriptor } from "./MixDescriptor";
 import type { NotReopened } from "./NotReopened";
+import type { NoteRecorded } from "./NoteRecorded";
+import type { NoteRecording } from "./NoteRecording";
 import type { PadCount } from "./PadCount";
 import type { ParamDescriptor } from "./ParamDescriptor";
 import type { Playhead } from "./Playhead";
@@ -242,6 +244,14 @@ song_recording?: SongRecording,
  * 最後に曲に録った演奏の結果 ([`View::song_recorded`])。
  */
 song_recorded?: SongRecorded, 
+/**
+ * 弾いた音をノートに録っている。どの答えにも出る。なければ、項目ごと出ない。
+ */
+note_recording?: NoteRecording, 
+/**
+ * このアプリで最後に、弾いた音をノートに録った結果。どの答えにも出る。
+ */
+note_recorded?: NoteRecorded, 
 /**
  * 最後に終わった録音の結果 ([`View::take`])。
  */

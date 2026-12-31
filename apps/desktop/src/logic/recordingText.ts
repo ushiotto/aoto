@@ -72,6 +72,7 @@ export const ENDS: Readonly<Record<TakeEnd, string | null>> = {
   crowded: "曲の折り返しが多すぎたので、そこで終わりました",
   song_full: "曲がいっぱいになったので、そこで終わりました",
   clip_left: "クリップが鳴りやんだので、そこで終わりました",
+  clip_full: "クリップがノートでいっぱいになったので、そこで終わりました",
   quit: "アプリを終えたので、そこで終わりました",
 };
 

@@ -7,11 +7,15 @@ pub use aoto_app::{
     Acknowledged, App, AudioAsk, Document, Sound, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS,
 };
 pub use aoto_core::{
-    Automated, ClipId, Command, EnvelopeTarget, Generation, MidiMessage, MixParam, ParamValue,
-    PointShape, Project, Ref, Runtime, Session, TakeEnd,
+    Automated, ClipId, Command, EnvelopeTarget, Generation, Grid, MidiMessage, MixParam,
+    ParamValue, PointShape, Project, PunchWindow, Ref, Runtime, Session, TakeEnd, TrackId,
 };
+pub use aoto_engine::jot::{Jot, JotOrder, Jotted};
+use aoto_engine::live::{LiveDeed, LiveEvent};
 pub use aoto_engine::marks::{Marked, PlayedMark};
+use aoto_engine::plan::RenderPlan;
 pub use aoto_engine::record::AskedAt;
+use aoto_engine::record::RecordOrder;
 pub use aoto_engine::{Engine, Play};
 pub use aoto_ipc::{
     AudioRefusal, AudioReport, Expected, HandGrip, HandMove, Heard, Request, View,
@@ -41,6 +45,10 @@ pub struct Stage {
     pub open: bool,
     /// まだ読まれていない、演奏の印。
     pub marks: Vec<PlayedMark>,
+    /// これから弾くもの: 届くフレームと、起きること。
+    pub keys: std::collections::VecDeque<(u64, LiveDeed)>,
+    /// まだ読まれていない、弾いた鍵の印。
+    pub jots: Vec<Jot>,
 }
 
 impl Stage {
@@ -118,6 +126,56 @@ impl Sound for Deck {
 
     fn performed(&mut self) -> Vec<PlayedMark> {
         std::mem::take(&mut self.0.lock().expect("stage").marks)
+    }
+
+    fn start_notes(
+        &mut self,
+        document: &Document,
+        track: TrackId,
+        into: Option<ClipId>,
+    ) -> Result<(), AudioRefusal> {
+        let transport = document.session().runtime().transport();
+        let project = document.session().project();
+        let mut stage = self.0.lock().expect("stage");
+        let grid = |rolling: bool| if rolling { Grid::Bar } else { Grid::None };
+        let when = RecordOrder {
+            document: document.generation(),
+            starts: transport.starts(),
+            seeks: transport.seeks(),
+            stops: transport.stops(),
+            start: grid(stage.engine.is_rolling()),
+            stop: Grid::Bar,
+            punch: PunchWindow::of(&project.transport).map(PunchWindow::range),
+        };
+        stage.jots.clear();
+        stage.engine.jot_down(JotOrder { when, track, into });
+        Ok(())
+    }
+
+    fn stop_notes(&mut self) {
+        self.0.lock().expect("stage").engine.stop_jotting();
+    }
+
+    fn end_notes(&mut self, why: TakeEnd) -> Vec<Jot> {
+        let mut stage = self.0.lock().expect("stage");
+        let mut left = std::mem::take(&mut stage.jots);
+        if let Some(at) = stage.engine.jotting_at() {
+            left.push(Jot {
+                frame: aoto_core::SampleFrame::ZERO,
+                at,
+                what: Jotted::Ended(why),
+            });
+        }
+        stage.engine.cancel_jotting();
+        left
+    }
+
+    fn noted(&mut self) -> Vec<Jot> {
+        std::mem::take(&mut self.0.lock().expect("stage").jots)
+    }
+
+    fn noting_at(&self) -> Option<aoto_core::Beats> {
+        self.0.lock().expect("stage").engine.jotting_at()
     }
 
     fn launches(&self, document: &Document) -> Acknowledged {
@@ -224,6 +282,8 @@ impl Rig {
             stalled: 0,
             open: true,
             marks: Vec::new(),
+            keys: std::collections::VecDeque::new(),
+            jots: Vec::new(),
         })));
         Self {
             app: match recovery {
@@ -251,9 +311,18 @@ impl Rig {
         let frames = usize::try_from(BLOCK).expect("small");
         stage.out.resize(from + frames * 2, 0.0);
         let (generation, project, runtime) = &stage.playing;
-        stage
-            .engine
-            .render_project(*generation, project, runtime, &mut stage.out[from..]);
+        let plan = RenderPlan::new(*generation, project, runtime, RATE);
+        let mut events = Vec::new();
+        while let Some((at, deed)) = stage
+            .keys
+            .pop_front_if(|(at, _)| *at < stage.frames + BLOCK)
+        {
+            let offset = usize::try_from(at.saturating_sub(stage.frames)).expect("small");
+            events.push(LiveEvent { offset, deed });
+        }
+        let out = &mut stage.out[from..];
+        stage.engine.render_live(&plan, &events, out);
+        stage.jots.extend_from_slice(stage.engine.jots());
         let marks = stage.engine.played_marks().to_vec();
         stage.marks.extend(marks);
         stage.frames += BLOCK;
@@ -295,6 +364,7 @@ impl Rig {
             self.block();
             if turn % 5 == 4 {
                 told.extend(self.app.tend_performance());
+                told.extend(self.app.tend_notes());
                 told.extend(self.app.tend_writing());
             }
         }

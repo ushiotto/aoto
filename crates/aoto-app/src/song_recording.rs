@@ -256,6 +256,10 @@ impl App {
             let take = live.take.clone();
             return Err(Error::AlreadyRecording { take });
         }
+        if let Some(take) = self.notes.take() {
+            let take = take.to_owned();
+            return Err(Error::AlreadyRecording { take });
+        }
         if self.performing.is_live() {
             return Err(Error::AlreadyRecordingTheSong);
         }

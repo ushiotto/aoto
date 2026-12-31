@@ -9,9 +9,9 @@ use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Failure,
     Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
-    NotReopened, Playhead, PresetReport, Protection, Recording, Recoverable, RecoveredWork,
-    Reduction, SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport,
-    TakeList, TakeResult, View,
+    NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection, Recording,
+    Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, SliceReport, SongRecorded,
+    SongRecording, SoundReport, TakeList, TakeResult, View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +160,14 @@ pub struct AssetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub song_recorded: Option<Box<SongRecorded>>,
+    /// 弾いた音をノートに録っている。どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note_recording: Option<NoteRecording>,
+    /// このアプリで最後に、弾いた音をノートに録った結果。どの答えにも出る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note_recorded: Option<Box<NoteRecorded>>,
     /// 最後に終わった録音の結果 ([`View::take`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -259,6 +267,8 @@ impl From<&View> for AssetAnswer {
             recording: view.recording.clone(),
             song_recording: view.song_recording.clone(),
             song_recorded: view.song_recorded.clone(),
+            note_recording: view.note_recording.clone(),
+            note_recorded: view.note_recorded.clone(),
             take: view.take.clone(),
             takes: view.takes.clone(),
             presets: view.presets.clone(),

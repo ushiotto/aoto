@@ -114,6 +114,12 @@ pub enum Error {
     /// 曲が、パンチの範囲をもう過ぎていて、戻らない。
     #[error("the song has passed the punch range and does not come back to it: nothing would be recorded. Move the song before its end (`aoto --live transport-seek`), or turn punch off (`aoto --live punch-set-enabled false`). Nothing was changed")]
     PunchIsOver,
+    /// 弾いた音を入れる余地が、もうない。
+    #[error("there is no room for another note: the clip or the project already holds as many as it can. Nothing was changed")]
+    NoRoomForNotes,
+    /// 音の録音に、格子を付けた。
+    #[error("only played notes can be quantised, and this track records its audio input: leave --quantize out. Nothing was changed")]
+    NothingToQuantize,
     #[error("nothing is being recorded")]
     NotRecording,
     /// 終えるよう頼まれた録音は、もう終わっていて、別の録音が進んでいる。

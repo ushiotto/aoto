@@ -48,6 +48,7 @@ mod limits;
 mod meters;
 mod midi;
 mod midi_file;
+mod note_recording;
 mod omitted;
 mod opened;
 mod playhead;
@@ -108,6 +109,7 @@ pub use midi_file::{
     MidiExportOrder, MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack, MidiWhat,
     MidiWritten,
 };
+pub use note_recording::{NoteRecorded, NoteRecording};
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{
@@ -123,7 +125,8 @@ pub use recording::{
     TakeList, TakeResult, UnreadableTake,
 };
 pub use recovery::{
-    EditCount, Protection, ProtectionChange, Recoverable, RecoveredPerformance, RecoveredWork,
+    EditCount, Protection, ProtectionChange, Recoverable, RecoveredNotes, RecoveredPerformance,
+    RecoveredWork,
 };
 pub use reopening::{NotReopened, WhyNotReopened};
 pub use request::{ImportTarget, Request, RequestClass, SlotRef};

@@ -174,3 +174,56 @@ fn a_queue_nobody_reads_ends_loudly() {
     let last = found.last().expect("an end");
     assert_eq!(last.what, Jotted::Ended(TakeEnd::Crowded));
 }
+
+/// 依頼だけで録る: 弾いた鍵がクリップになり、始まりと終わりが画面に知らされ、Undo 1 回で消える。
+#[test]
+fn a_recording_asked_for_becomes_a_clip_and_the_window_is_told() {
+    let mut studio = Studio::with_keys("asked");
+    let slot = SlotRef {
+        track: 2.into(),
+        scene: 2.into(),
+    };
+    studio.edit(Command::SceneAdd {
+        name: "B".to_owned(),
+    });
+    let start = Request::RecordStart {
+        slot,
+        quantize: None,
+        expected: ANY,
+    };
+    studio.run(&start);
+    studio.edit(Command::TransportStart);
+    let mut told = Vec::new();
+    let mut go = |studio: &mut Studio, blocks: usize| {
+        for _ in 0..blocks / 5 {
+            studio.roll(5);
+            let views = studio.state.tend_performance().views;
+            told.extend(views.into_iter().map(|(_, request)| request));
+        }
+    };
+    go(&mut studio, BEAT);
+    studio.key([0x90, 60, 90]);
+    go(&mut studio, BEAT);
+    studio.key([0x80, 60, 0]);
+    let view = studio.run(&Request::RecordStop {
+        take: None,
+        expected: ANY,
+    });
+    assert!(view.note_recording.expect("notes").stopping);
+    go(&mut studio, BEAT * 3);
+    let [Request::RecordStart { .. }, Request::RecordStop {
+        take: Some(take), ..
+    }] = told.as_slice()
+    else {
+        panic!("{told:?}");
+    };
+    let view = studio.run(&Request::Show);
+    let result = view.note_recorded.expect("a result");
+    assert_eq!((&result.take, result.notes, result.lost), (take, 1, 0));
+    let clip = |view: &View| view.project.tracks[1].clips[1].clone();
+    let own = clip(&studio.run(&Request::Show)).expect("a clip");
+    assert_eq!((own.length_beats, own.notes().len()), (4.0, 1));
+    assert!((1.0..1.1).contains(&own.notes()[0].start), "{own:?}");
+    studio.edit(Command::Undo);
+    assert!(clip(&studio.run(&Request::Show)).is_none());
+}

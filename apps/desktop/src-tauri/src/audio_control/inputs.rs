@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_app::{Document, InputEnd};
-use aoto_core::{ClipId, SampleRate, TakeEnd, TrackId};
+use aoto_core::{Beats, ClipId, SampleRate, TakeEnd, TrackId};
 use aoto_engine::jot::{Jot, JotOrder};
 use aoto_engine::marks::PlayedMark;
 use aoto_engine::monitor::Dial;
@@ -232,6 +232,11 @@ impl Controller {
             desk.reclaim_scrolls();
         }
         self.jots.as_mut().map_or_else(Vec::new, Reader::read)
+    }
+
+    /// 書き取っている最中の、いまの拍 ([`Sound::noting_at`])。
+    pub fn noting_at(&self) -> Option<Beats> {
+        self.live.as_ref()?.wire.link.progress()?.jotting
     }
 
     fn marking_desk(&mut self) -> Option<&mut Desk> {

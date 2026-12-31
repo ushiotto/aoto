@@ -2,6 +2,7 @@
 //!
 //! 時計は、書いたフレームの数で進む。名前のついた場合 ([`cases`]) と、いつ・だれが・どこで触っていたかを 1 ミリ秒ずつ数える単純な
 //! 数え方と比べるもの ([`model`]) がある。演奏を曲に録るときの、曲の線は [`song`]。
+//! 手で弾いた音をノートに録るのは [`notes`]。
 
 #![cfg(test)]
 
@@ -12,6 +13,7 @@ mod expected;
 mod found;
 mod macros;
 mod model;
+mod notes;
 mod punch;
 mod rig;
 mod song;
