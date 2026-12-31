@@ -9,6 +9,7 @@ import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
 import { stated, type Stated } from "./premiseFiles";
 import { discardRequest, recoverRequest } from "./request";
+import { unreadIn, type Mismatch } from "./recoveryUnread";
 import { createSteps, readNow, UNREADABLE } from "./steps";
 import { isNewer } from "./viewOrder";
 
@@ -18,12 +19,19 @@ export interface Shelf {
   bytes: number;
 }
 
+/** 確かめる段。 */
+interface Unsaved {
+  phase: "unsaved";
+  entry: Recoverable;
+  seen: View;
+}
+
 /**
  * 手順の、いまの段。
  *
  * - `list`: 一覧を出して、選んでもらっている。`error` は、直前に選んだことが通らなかった理由。
  * - `unsaved`: いまの文書に、保存していない編集がある。取り戻すと失われるので、確かめている。
- * - `mismatch`: 作業を始めたときのファイルの中身と、いまの中身が違う。それでも取り戻すかを、確かめている。いまの編集も
+ * - `mismatch`: 作業を始めたときのファイルの中身と、いまの中身が違う (`unread` があれば、その理由でファイルを見られない)。それでも取り戻すかを、確かめている。いまの編集も
  *   失うなら、ここでは送らず、`force` で確かめる (直前の確認と同じ場所の押し直しを、`force` への同意にしない)。
  * - `force`: いまの編集を失い、ファイルとも合わない作業を、それでも取り戻すかを、確かめている。
  * - `discard`: 作業を捨てるかを、確かめている。
@@ -35,7 +43,9 @@ export interface Shelf {
 export type RecoveryState =
   | { phase: "idle" }
   | { phase: "list"; shelf: Shelf; error: string | null }
-  | { phase: "unsaved" | "mismatch" | "force"; entry: Recoverable; seen: View }
+  | Unsaved
+  | Mismatch
+  | (Omit<Mismatch, "phase"> & { phase: "force" })
   | { phase: "discard"; entry: Recoverable }
   | { phase: "working"; doing: "reading" | "recovering" | "discarding" }
   | { phase: "recovered"; at: Pick<View, "path" | "dirty" | "project">; work: RecoveredWork };
@@ -144,10 +154,7 @@ function listOf(view: View | null, error: string | null): RecoveryState {
 }
 
 /** 確かめる段。答えを待つあいだに、相手 (作業と、替えられる文書) が `now` から無くなっていたら、尋ねずに一覧へ戻る。 */
-function questionOn(
-  asking: { phase: "unsaved" | "mismatch"; entry: Recoverable; seen: View },
-  now: View,
-): RecoveryState {
+function questionOn(asking: Unsaved | Mismatch, now: View): RecoveryState {
   if (stillThere(asking, now)) return asking;
   return listOf(now, now.document === asking.seen.document ? GONE : REPLACED);
 }
@@ -169,8 +176,8 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
     set(listOf(now === null ? latest : newest(now), error));
   };
 
-  const ask = (phase: "unsaved" | "mismatch", entry: Recoverable, seen: View) => {
-    set(questionOn({ phase, entry, seen }, newest(seen)));
+  const ask = (asking: Unsaved | Mismatch) => {
+    set(questionOn(asking, newest(asking.seen)));
   };
 
   /** 段を 1 つ進める。途中で投げられたら (アプリに届かない、など)、一覧へ戻って理由を出す。 */
@@ -202,12 +209,12 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
     if (delivery.sent && delivery.outcome.ok) {
       // 答えを待つあいだに、別の文書に替わっていることがある。いまの文書が、選んだ作業を取り戻したものかを見る。
       const now = newest(delivery.outcome.view);
-      const result = resultIn(now, entry.journal);
-      if (result === null) list("取り戻しましたが、いまは別の文書を開いています", now);
-      else set(result);
-    } else if (!force && delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "conflict") {
-      ask("mismatch", entry, seen);
-    } else list(whyNot(delivery));
+      set(resultIn(now, entry.journal) ?? listOf(now, "取り戻しましたが、いまは別の文書を開いています"));
+      return;
+    }
+    const unread = force ? undefined : unreadIn(delivery);
+    if (unread === undefined) list(whyNot(delivery));
+    else ask({ phase: "mismatch", entry, seen, unread });
   };
 
   const discard = async (journal: DocumentId, alive: () => boolean) => {
@@ -242,7 +249,7 @@ export function createRecoveries(deps: RecoveryDeps): Recoveries {
         start("reading", async (alive) => {
           const found = await reread(journal, alive);
           if (found === null) return;
-          if (found.seen.dirty) ask("unsaved", found.entry, found.seen);
+          if (found.seen.dirty) ask({ phase: "unsaved", ...found });
           else await recover(found.entry, found.seen, false, alive);
         });
     },

@@ -15,6 +15,7 @@ const DISK: Readonly<Record<DiskRefusal, string>> = {
   full: "ディスクの空きが足りません。空けてから、もう 1 度試してください",
   gone: "見つかりません。消えたか、ディスクが外れています",
   read_only: "書き込めないディスクです",
+  not_answering: "ディスクが答えません。つながっているか確かめてください",
   other: "ディスクの読み書きに失敗しました",
 };
 
@@ -23,6 +24,7 @@ export const diskText = (why: DiskRefusal): string => DISK[why];
 
 const INPUT = [
   "disk",
+  "project_not_read",
   "not_a_file",
   "unsupported_sound",
   "broken_sound",
@@ -110,6 +112,8 @@ function inputText(why: Input): string {
   switch (why.name) {
     case "disk":
       return `${named(why.of.path)}: ${DISK[why.of.why]}`;
+    case "project_not_read":
+      return `取り戻す作業のファイル${named(why.of.path)}を見られません: ${DISK[why.of.why]}`;
     case "not_a_file":
       return `${named(why.of.path)}は、ファイルではありません`;
     case "unsupported_sound":

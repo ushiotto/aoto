@@ -14,13 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{execute_on_file, App, Error, ProtectionWatch, PENDING_LIMIT_BYTES, SYNC_EVERY};
+use aoto_app::{
+    execute_on_file, App, Error, Order, ProtectionWatch, PENDING_LIMIT_BYTES, SYNC_EVERY,
+};
 use aoto_core::{Command, Session};
 use aoto_file::recovery::{COUNTED_BYTES_EACH, COUNTED_BYTES_TOTAL};
 use aoto_file::{Belief, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
-    Expected, Failure, FileIdentity, Protection, Recoverable, RecoveredWork, Request, Response,
-    View,
+    DiskRefusal, Expected, Failure, FileIdentity, Protection, Recoverable, RecoveredWork, Request,
+    Response, View,
 };
 use aoto_props::{Op, Over};
 use serde_json::{json, Value};
@@ -465,6 +467,55 @@ fn unsaved_work_whose_file_has_changed_is_never_applied_silently() {
     );
     run(&mut app, &save(None, found.as_ref()));
     assert_eq!(workspace.journals(), Vec::<String>::new());
+}
+
+/// プロジェクトのドライブがない・答えないなら、断る理由はそれで、何も変えない。見ずに取り戻すと言えば、ドライブに触らずに取り戻せて、別の場所に
+/// 保存できる。
+#[test]
+fn unsaved_work_is_recovered_without_the_drive_of_its_project() {
+    for silent in [false, true] {
+        let workspace = Workspace::new("no-drive");
+        let song = workspace.song();
+        let lost = work_then_crash(&workspace, &song);
+        let away = workspace.dir.join("unplugged");
+        std::fs::rename(workspace.dir.join("projects"), &away).expect("unplugged");
+
+        let mut app = workspace.app();
+        let found = app.view().recovery[0].clone();
+        let before = (saved_form(app.document().session()), workspace.journals());
+        let request = recover(&found, false);
+        let ahead = app.ahead(&request).expect("something to read");
+        let fetched = ahead.read_by(|look| if silent { None } else { Some(look()) });
+        let order = Order::with(&request, Some(fetched));
+        let refused = app.execute_apart(order).wait().expect_err("no drive");
+        let expected = if silent {
+            DiskRefusal::NotAnswering
+        } else {
+            DiskRefusal::Gone
+        };
+        assert!(
+            matches!(&refused, Error::ProjectNotRead { why, path, .. } if *why == expected && *path == song),
+            "{refused}"
+        );
+        assert!(refused.to_string().contains("--force"), "{refused}");
+        let after = (saved_form(app.document().session()), workspace.journals());
+        assert_eq!(after, before);
+
+        let request = recover(&found, true);
+        let ahead = app.ahead(&request).expect("something to read");
+        let fetched = ahead.read_by(|_| panic!("the drive was looked at"));
+        let order = Order::with(&request, Some(fetched));
+        let view = app.execute_apart(order).wait().expect("recovered");
+        assert!(view.dirty);
+        assert_eq!(saved_form(app.document().session()), saved_form(&lost));
+        let elsewhere = workspace.dir.join("elsewhere.aoto");
+        assert!(!run(&mut app, &save(Some(&elsewhere), None)).dirty);
+        // もとの場所にあったものは、そのまま。
+        assert_eq!(
+            saved_form(&aoto_file::load(&away.join("song.aoto")).expect("load")),
+            saved_form(&Session::demo())
+        );
+    }
 }
 
 #[test]

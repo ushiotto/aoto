@@ -38,7 +38,10 @@ impl Door {
 aoto_props::files!(Door);
 impl Over for Door {
     fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
-        let stop = self.0.lock().expect("lock").take();
+        // 復旧用のフォルダは、この Mac のディスクにある。
+        let ours =
+            matches!(which, Which::At(path) | Which::Exactly(path) if path.ends_with("recovery"));
+        let stop = self.0.lock().expect("lock").take_if(|_| !ours);
         if let Some((here, freed)) = stop {
             let _ = here.send(());
             // 錠の中で開くように戻っても、いつまでも止まらず、落ちる。
@@ -255,4 +258,37 @@ fn a_target_on_a_drive_that_does_not_answer_holds_up_only_its_own_request() {
         app.execute(finished).expect("done");
     }
     assert!(folder.join("two.aoto").exists() && folder.join("song.mid").exists());
+}
+
+/// 答えないドライブのプロジェクトの作業も、見ずに取り戻すと頼めば、錠の中でドライブに触らずに取り戻せる。待つのは、音の様子を見る、その答えだけ。
+#[test]
+fn work_on_a_drive_that_does_not_answer_is_recovered_without_looking() {
+    let folder = aoto_cases::Folder::new("hung-recover");
+    let door = Door::default();
+    let mut app = song(&folder, &door);
+    app.execute(&Request::dispatch(Command::TempoSet { bpm: 99.0 }))
+        .expect("an edit");
+    drop(app);
+    let recovery = folder.join("recovery");
+    let mut app = App::with_recovery_on(Session::default(), &recovery, door.clone(), |_| {});
+    let recover = Request::Recover {
+        journal: app.view().recovery[0].journal,
+        force: true,
+        expected: ANY,
+    };
+    let (arrived, free) = door.shut();
+    let fetched = app.ahead(&recover).expect("something to read").read();
+    let answer = app.execute_apart(Order::with(&recover, Some(fetched)));
+    assert!(arrived.try_recv().is_err(), "the drive was touched");
+    let tempo = app.document().session().project().tempo_at_start();
+    assert!((tempo - 99.0).abs() < f64::EPSILON);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| answer.wait().expect("recovered").assets.len());
+        arrived.recv_timeout(DEADLINE).expect("the look opens");
+        let edit = Request::dispatch(Command::TempoSet { bpm: 98.0 });
+        drop(app.execute_apart(&edit));
+        assert!(!waiting.is_finished());
+        drop(free);
+        assert_eq!(waiting.join().expect("joined"), 1);
+    });
 }
