@@ -88,6 +88,17 @@ impl RecordOrder {
     }
 }
 
+impl From<RecordOrder> for AskedAt {
+    fn from(order: RecordOrder) -> Self {
+        Self {
+            document: order.document,
+            starts: order.starts,
+            seeks: order.seeks,
+            stops: order.stops,
+        }
+    }
+}
+
 impl AskedAt {
     pub(crate) const fn standing(&self, document: Generation, applied: Applied) -> Standing {
         if document.get() < self.document.get() {
@@ -174,6 +185,11 @@ impl Recorder {
 
     pub(crate) fn edges(&self) -> impl Iterator<Item = RecordEdge> + '_ {
         self.edges.iter().copied()
+    }
+
+    /// いちばん新しい境を取り出す。
+    pub(crate) fn take_edge(&mut self) -> Option<RecordEdge> {
+        self.edges.pop()
     }
 
     fn push(&mut self, mut edge: RecordEdge) {
