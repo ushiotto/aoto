@@ -70,6 +70,15 @@ test("the news names the new track, its length and peak, and what to look out fo
   });
 });
 
+test("how the track it came from was silenced is told while the bounce is the newest edit", () => {
+  const off = ended(viewOf(PLACED), { ...REPORT, kept: "off" });
+  const muted = ended(viewOf(PLACED), { ...REPORT, kept: "muted" });
+  expect(bounceNews(off, true).notes[0]).toBe("もとのトラックはオフにした");
+  expect(bounceNews(muted, true).notes[0]).toContain("鍵なので、オフではなくミュートにした");
+  expect(bounceNews(ended(viewOf(PLACED)), true).notes).toHaveLength(1);
+  expect(bounceNews(off, false).notes).toEqual([]);
+});
+
 test("what the removed track took with it is told with the news, while the bounce is the newest edit", () => {
   const now = { ...viewOf(PLACED), bounced: REPORT, dropped_mappings: [MAPPING] };
   const end = ended(now);

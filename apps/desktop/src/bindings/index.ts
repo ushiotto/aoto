@@ -35,6 +35,7 @@ export type { Automation } from "./Automation";
 export type { BandSwitch } from "./BandSwitch";
 export type { BarBeatTick } from "./BarBeatTick";
 export type { Beats } from "./Beats";
+export type { BounceKept } from "./BounceKept";
 export type { BounceOrder } from "./BounceOrder";
 export type { BounceReport } from "./BounceReport";
 export type { BounceWhat } from "./BounceWhat";

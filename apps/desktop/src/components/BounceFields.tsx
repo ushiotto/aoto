@@ -12,7 +12,8 @@ interface Props {
 
 const WHATS = ["song", "clip"] as const;
 const WHAT_NAMES = { song: "曲の配置すべて", clip: "クリップ 1 つ" } as const;
-const KEEP = "もとのトラックは、ミュートして残します (CPU は使い続けます)。MIDI の割り当ても、もとに残ります";
+const KEEP =
+  "もとのトラックは、オフにして残します (ほかのトラックの鍵なら、ミュートして)。MIDI の割り当ても、もとに残ります";
 const REMOVE =
   "もとのトラックを消します。MIDI の割り当ても消え、ほかのクリップへ移るフォローアクションは引き継ぎません (Undo 1 回で戻ります)";
 

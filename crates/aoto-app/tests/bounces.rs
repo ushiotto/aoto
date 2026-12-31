@@ -14,7 +14,7 @@ use aoto_core::{
     Project, Runtime, Session, MAX_TRACKS,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
-use aoto_ipc::{BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
+use aoto_ipc::{BounceKept, BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
 use proptest::prelude::*;
 
 const SR: u32 = 48_000;
@@ -901,7 +901,9 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
     let tracks = &view.project.tracks;
     let (source, own) = (&tracks[SOURCE - 1], &tracks[tracks.len() - 1]);
     let old = &before.tracks[SOURCE - 1];
-    assert_eq!((source.strip.muted, own.strip.muted), (true, false));
+    assert_eq!(report.kept, Some(BounceKept::Off));
+    assert_eq!((source.strip.off, own.strip.off), (true, false));
+    assert_eq!((source.strip.muted, own.strip.muted), (false, false));
     assert_eq!((own.strip.volume_db, own.strip.pan), (-4.5, 0.3));
     assert_eq!((own.output, &own.sends), (old.output, &old.sends));
     // 曲の線は、ストリップのものだけ (コンプレッサーの線は、音に入った)。
@@ -913,8 +915,8 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
         (0.2, old.lfos[0].rate, 77)
     );
     assert_eq!((own.clips.iter().flatten().count(), own.song.len()), (0, 1));
-    // ストリップの前からのセンドは、ミュートしても鳴るので、もとのほうは、あとからにする。
-    assert_eq!((source.sends[0].pre, own.sends[0].pre), (false, true));
+    // オフなら、前からのセンドも黙る: もとは、そのまま。
+    assert_eq!((source.sends[0].pre, own.sends[0].pre), (true, true));
     assert_eq!(folder.sounds(), 1);
 
     let view = app
@@ -922,6 +924,40 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
         .expect("undo");
     assert_eq!(view.project, before);
     assert_eq!(folder.sounds(), 1, "取り込みと同じ: ファイルは残る");
+}
+
+/// ほかのトラックの鍵になっているもとは、ミュートして残す: 鍵は効き続け、前からのセンドも 2 重に鳴らず、曲は同じに聞こえる。
+#[test]
+fn a_key_is_kept_muted_and_goes_on_ducking() {
+    let mut session = band();
+    let (track, to) = (KICK.into(), RETURN.into());
+    let send = Command::SendSet {
+        track,
+        to,
+        level_db: -6.0,
+    };
+    let pre = |pre| Command::SendSetPre { track, to, pre };
+    run(&mut session, [send, pre(true)]);
+    let folder = Folder::new();
+    let length = frames(40.0);
+    let mut app = folder.app(session);
+    let before = heard(&app, KICK, None, length);
+    let kick = BounceOrder {
+        track,
+        ..order(BounceWhat::Song)
+    };
+    let (view, report) = bounce(&mut app, kick);
+    assert_eq!(report.kept, Some(BounceKept::Muted));
+    let own = view.project.tracks.len();
+    let (source, new) = (
+        &view.project.tracks[KICK - 1],
+        &view.project.tracks[own - 1],
+    );
+    assert_eq!((source.strip.muted, source.strip.off), (true, false));
+    assert_eq!((source.sends[0].pre, new.sends[0].pre), (false, true));
+    let after = heard(&app, own, None, length);
+    let (far, at) = worst(&before.mix, &after.mix);
+    assert!(far < 1e-5, "{far} at {at}");
 }
 
 /// パッドは、もとのトラックのもの: 新しいトラックには移さない。音のないパッドだけなら、無音だと言って断る。
