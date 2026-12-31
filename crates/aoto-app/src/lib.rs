@@ -134,6 +134,7 @@ mod later;
 mod level;
 mod midi_export;
 mod midi_files;
+mod noting;
 mod on_file;
 mod order;
 pub mod performance;
