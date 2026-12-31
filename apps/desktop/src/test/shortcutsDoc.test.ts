@@ -7,7 +7,7 @@ import { SRC } from "./sources";
 const DOC = [
   "# ショートカット",
   "",
-  "<!-- 生成物。手で書き換えない。apps/desktop/src/logic/keymap.ts の表を変えて、apps/desktop で `npx vitest run -u src/test/shortcutsDoc.test.ts` を実行すると、作り直される。 -->",
+  "<!-- 生成物。手で書き換えない。apps/desktop/src/logic/keymap.ts の表を変えて、apps/desktop で `npx vitest run src/test/shortcutsDoc.test.ts -u` を実行すると、作り直される。 -->",
   "",
   "画面の操作と、そのキー。キーの無い操作は、キーボードでの行き方を書いてある。どの操作も、右の CLI で同じことができる",
   "(`—` は、画面の中だけで終わる操作)。アプリの中では、下の帯の `Keys` か ⌘/ で同じ一覧が出る。",
@@ -25,6 +25,6 @@ const DOC = [
 test("docs/shortcuts.md is the table generated from the registry", async () => {
   await expect(
     DOC,
-    "docs/shortcuts.md が、キーの登録簿 (src/logic/keymap.ts) と違います。手で書き換えず、apps/desktop で `npx vitest run -u src/test/shortcutsDoc.test.ts` を実行して作り直し、差分をコミットしてください。",
+    "docs/shortcuts.md が、キーの登録簿 (src/logic/keymap.ts) と違います。手で書き換えず、apps/desktop で `npx vitest run src/test/shortcutsDoc.test.ts -u` を実行して作り直し、差分をコミットしてください。",
   ).toMatchFileSnapshot(join(SRC, "../../../docs/shortcuts.md"));
 });

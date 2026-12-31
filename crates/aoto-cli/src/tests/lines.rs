@@ -61,7 +61,7 @@ fn subcommands_map_to_core_commands() {
 fn every_line_the_gui_shows_reproduces_its_request() {
     const FIX: &str = "apps/desktop/src/logic/cli.ts (行を作る関数) を直すか、\
         apps/desktop/src/logic/cli.test.ts の EXAMPLES に例を足して、\
-        apps/desktop で `npx vitest run -u src/logic/cli.test.ts` を実行してください \
+        apps/desktop で `npx vitest run src/logic/cli.test.ts -u` を実行してください \
         (crates/aoto-cli/fixtures/gui-cli-lines.json が書き直されます)。";
     let entries: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../fixtures/gui-cli-lines.json")).expect("fixture");
