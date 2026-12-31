@@ -1,12 +1,16 @@
 //! 仕事 (音声ファイルの取り込みなど) を、アプリ本体が別のスレッドで進めること。
 //! どの順に進むかは、仕事を手で進めて決める (時計に頼らない)。
 
+use std::ffi::OsStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_app::{Exporting, LibraryHome, Read, Scan, Search, SoundHome, Work};
+use aoto_app::{App, Exporting, LibraryHome, Read, Scan, Search, SoundHome, Work};
 use aoto_core::{BandSwitch, Command, Instrument, ParamHome, ParamId, ParamValue};
 use aoto_engine::plan::RenderPlan;
+use aoto_file::{Dir, Disk, Files};
 use aoto_ipc::{
     AudioChange, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, FailureKind, Job,
     JobKind, JobState, RateChoice, Request, SampleStatus, SoundIndex, View,
@@ -503,6 +507,57 @@ fn a_look_at_a_lost_sound_tells_the_window_nothing() {
     let look = loads.try_recv().expect("a look");
     assert!(state.load_through(look).is_none());
     assert!(loads.try_recv().is_err());
+}
+
+/// ファイルを見た (長さを尋ねた) 回数を数えるディスク。
+#[derive(Clone, Default)]
+struct Counted(Arc<AtomicUsize>);
+
+aoto_props::files!(Counted);
+impl aoto_props::Over for Counted {
+    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Disk.length_of(dir, name)
+    }
+}
+
+/// 画面が波形の絵を頼んでも、音声ファイルは見ない: 画面は絵だけを受け取る。CLI には表示の全体を返すので、見る。
+#[test]
+fn a_picture_for_the_window_looks_at_no_file_and_one_for_the_cli_does() {
+    let bench = Bench::new("picture-looks");
+    handle(&bench.state, &bench.import()).expect("begin");
+    bench.state.work_through(bench.work());
+    let choose = Command::TrackSetSample {
+        track: 1.into(),
+        asset: 1.into(),
+    };
+    handle(&bench.state, &dispatch(choose)).expect("choose");
+    handle(&bench.state, &bench.save("song.aoto")).expect("save");
+    let files = Counted::default();
+    let disk = files.clone();
+    let folder = bench.dir.join("other-recovery");
+    let session = aoto_core::Session::default();
+    let (state, _output) = state();
+    let state = state.with(|_| App::with_recovery_on(session, &folder, disk, |_: &_| {}));
+    let (state, loads) = state.with_loads();
+    let open = Request::Open {
+        path: bench.dir.join("song.aoto"),
+        expected: Expected::NOTHING,
+    };
+    handle(&state, &open).expect("open");
+    let load = loads.try_recv().expect("a load");
+    state.load_through(load).expect("loaded");
+    let picture = Request::SampleOutline {
+        asset: 1.into(),
+        part: None,
+    };
+    let looks = |from| {
+        files.0.store(0, Ordering::SeqCst);
+        let view = super::answers::handle(&state, &picture, from).expect("drawn");
+        assert!(view.sample_outline.is_some());
+        files.0.load(Ordering::SeqCst)
+    };
+    assert_eq!((looks(From::Window), looks(From::Cli)), (0, 1));
 }
 
 /// 名指したパッドが、出力で鳴る (アームも起動もいらない)。鳴らないと分かっているものは、理由を言って断り、何も鳴らない。

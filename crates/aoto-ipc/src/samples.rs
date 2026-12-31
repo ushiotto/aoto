@@ -38,7 +38,8 @@ pub struct SamplesChange {
     pub since: u64,
     /// 使っている音すべての、いまの状態 ([`crate::View::samples`])。
     pub samples: Vec<SampleState>,
-    /// いま読んだ (読めなかった) 音のファイルの、読むときに見えた状態。同じ中身のアセットの数だけ。
+    /// いま読んだ (読めなかった) 音のファイルの、読むときに見えた状態。同じ中身のアセットの数だけ。`samples` と違って、ほかの音のぶんは
+    /// 載らないので、この知らせが届かなければ、次の知らせでは追いつかない: 次の答え ([`crate::View::assets`]) で出る。
     pub files: Vec<AssetState>,
 }
 
