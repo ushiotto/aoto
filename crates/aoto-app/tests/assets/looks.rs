@@ -193,7 +193,7 @@ fn lost(workspace: &Workspace, files: &Counted) -> (App, Receiver<Load>) {
     }
     let mut app = app.with_loader(asked, SAMPLE_BUDGET_BYTES);
     each_load(&loads, |load| {
-        app.execute(load.run()).expect("loaded");
+        app.loaded(load.run());
     });
     assert_eq!(unheard(&app), 3);
     files.looks();
@@ -241,7 +241,7 @@ proptest! {
             if let Some(load) = loads.try_recv().ok().filter(|_| ends) {
                 let loaded = load.run();
                 files.looks();
-                let _ = app.execute_apart(loaded);
+                app.loaded(loaded);
                 prop_assert_eq!(files.looks(), 0, "while taking what was loaded");
             }
         }
@@ -276,10 +276,10 @@ fn a_look_for_lost_sounds_is_asked_for_by_requests_only() {
     files.looks();
     let looked = first.run();
     assert_eq!(files.looks(), 3, "each lost sound once");
-    app.execute(looked).expect("looked");
+    app.loaded(looked);
     let second = loads.try_recv().expect("the five requests want one more");
     assert!(second.only_looks());
-    app.execute(second.run()).expect("looked");
+    app.loaded(second.run());
     app.flush();
     assert_eq!(begun(&loads), (0, 0), "a look that ends starts nothing");
     assert_eq!(app.view().sequence, sequence, "nothing to tell the window");
@@ -297,7 +297,7 @@ fn sounds_that_came_back_are_read_after_one_request() {
     let mut kinds = Vec::new();
     each_load(&loads, |load| {
         kinds.push(load.only_looks());
-        app.execute(load.run()).expect("loaded");
+        app.loaded(load.run());
     });
     assert_eq!(kinds, [true, false, false, false]);
     let samples = app.view().samples;
@@ -313,7 +313,7 @@ fn a_new_sound_goes_before_the_look_for_lost_ones() {
     // 取り込みは、読めなかった音を直したかもしれないので、もう 1 度読んでみる。それが片づいてから。
     run(&mut app, &import(tone(&workspace)));
     each_load(&loads, |load| {
-        app.execute(load.run()).expect("loaded");
+        app.loaded(load.run());
     });
     run(&mut app, &Request::Show);
     let look = loads.try_recv().expect("a look");
@@ -325,10 +325,10 @@ fn a_new_sound_goes_before_the_look_for_lost_ones() {
     files.looks();
     let looked = look.run();
     assert_eq!(files.looks(), 0, "told to stop");
-    app.execute(looked).expect("stopped");
+    app.loaded(looked);
     let read = loads.try_recv().expect("the new sound");
     assert!(!read.only_looks());
-    app.execute(read.run()).expect("loaded");
+    app.loaded(read.run());
     assert_eq!(begun(&loads), (1, 0), "and then the look");
 }
 
@@ -340,4 +340,34 @@ fn tone(workspace: &Workspace) -> std::path::PathBuf {
     *last ^= 1;
     std::fs::write(&path, bytes).expect("written");
     path
+}
+
+/// 絵だけを受け取る画面への答えは、音のファイルを 1 つも見ない。絵は付く。CLI への答えは、いつもどおり見る。
+#[test]
+fn a_picture_for_the_window_looks_at_no_file() {
+    let workspace = Workspace::new("picture");
+    let files = Counted::default();
+    let (asked, loads) = channel();
+    let mut app = song(&workspace, &files).with_loader(asked, SAMPLE_BUDGET_BYTES);
+    run(
+        &mut app,
+        &dispatch(Command::TrackAdd {
+            name: "T".to_owned(),
+        }),
+    );
+    let (track, asset) = (1.into(), 1.into());
+    run(
+        &mut app,
+        &dispatch(Command::TrackSetSample { track, asset }),
+    );
+    each_load(&loads, |load| {
+        app.loaded(load.run());
+    });
+    files.looks();
+    let picture = Request::SampleOutline { asset, part: None };
+    let answer = app.execute_apart(&picture).without_look().wait();
+    assert!(answer.expect("drawn").sample_outline.is_some());
+    assert_eq!(files.looks(), 0);
+    let answer = app.execute_apart(&picture).wait().expect("drawn");
+    assert_eq!((files.looks(), answer.assets.len()), (3, 3));
 }

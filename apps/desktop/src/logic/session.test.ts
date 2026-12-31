@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { runtime, view } from "../test/fixtures";
-import type { Protection, View } from "../types";
+import type { Protection, SampleState, View } from "../types";
 import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
 
 const AT = { track: 10, scene: 1 };
@@ -28,10 +28,11 @@ test("a loaded project is shown without touching the last command", () => {
 
 test("a sample that finished loading updates the view and leaves the last command", () => {
   const ran = sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: later(1), dropped: 0 });
-  const next = sessionReducer(ran, { kind: "samples", view: later(2) });
-  expect(next.view).toEqual(later(2));
+  const samples: SampleState[] = [{ asset: 1, state: "ready", bytes: 1, broken_samples: 0 }];
+  const change = { document: view().document, since: "6", sequence: "7", samples, files: [] };
+  const next = sessionReducer(ran, { kind: "samples", change });
+  expect(next.view).toEqual(later(2, { samples, asset_files: [] }));
   expect(next.last).toEqual({ line: "aoto --live undo" });
-  expect(sessionReducer(next, { kind: "samples", view: later(1) })).toBe(next);
 });
 
 test("a command that ran replaces the view and becomes the last command", () => {

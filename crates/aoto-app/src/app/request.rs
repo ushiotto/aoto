@@ -160,7 +160,6 @@ impl App {
             Asked::Request(Request::TakeStatus { take }) => Some(take.clone()),
             _ => None,
         };
-        let asks = !matches!(asked, Asked::Loaded(_));
         let done = match asked {
             Asked::Request(request) => self.request(request, None),
             Asked::Pressed(request, at) => self.request(request, Some(at)),
@@ -169,13 +168,12 @@ impl App {
             Asked::Searched(searched) => self.searched(searched),
             Asked::Read(done) => self.read_done(done),
             Asked::Exported(done) => self.exported(done),
-            Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
         let dropped = self.drop_lost_performance() | self.drop_lost_notes();
         self.stop_if_overtaken();
         let settled = self.follow_recording();
-        self.load_samples(asks);
+        self.load_samples(true);
         // 名前で尋ねられたら、その録音の結果だけを答える。まだ終わっていなければ、何も載せない。
         let take = match &named {
             Some(take) => self.recordings.result(take),

@@ -96,6 +96,14 @@ impl<T: Shielded> Withheld<T> {
         self.finished()
     }
 
+    /// 音声ファイルを見ずに取り出すようにする: 答えを受け取る者が、ファイルの状態を読まないとき (画面の、波形の絵)。
+    pub fn without_look(mut self) -> Self {
+        if let Some(later) = &mut self.later {
+            later.look = None;
+        }
+        self
+    }
+
     /// 仕上げをして、取り出す。
     fn finished(self) -> T {
         let mut value = self.value;

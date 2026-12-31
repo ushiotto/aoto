@@ -1,6 +1,6 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
-use crate::app::asset_folder;
+use crate::app::{asset_folder, asset_state};
 use crate::later::Picture;
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
@@ -9,12 +9,19 @@ use aoto_core::{
     asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, PadRef, SceneRef,
     Track, TrackRef,
 };
-use aoto_ipc::{AudioRefusal, OutlinePart, SampleStatus, View};
+use aoto_ipc::{AssetDepth, AudioRefusal, OutlinePart, SampleStatus, SamplesChange, View};
 
 use crate::{AssetWork, MidiAsk};
 use aoto_core::{AssetRef, MapTargetRef};
 use aoto_ipc::{AudioReport, Expected, Request, SoundSeen};
 use std::path::Path;
+
+/// 読み込みだけが続けて進んだあいだの、通し番号の始まり (その前に何かが変わった番号) と終わり。
+#[derive(Clone, Copy)]
+pub(crate) struct LoadRun {
+    start: u64,
+    end: u64,
+}
 
 impl App {
     /// いまの文書に要る音のうち、まだないものの読み込みを進める。どの依頼のあとにも呼ぶ。`asked` は、依頼があったか:
@@ -29,15 +36,37 @@ impl App {
         (self.library).load_next(&self.files, document.session().project(), folder, asked);
     }
 
-    /// 読み込みが 1 つ終わった。鳴らすものが増えたら、鳴らす側へ渡す。
-    pub(crate) fn loaded(&mut self, loaded: Loaded) -> View {
-        if self.library.take(loaded) {
+    /// 終わった読み込みを受け取り、鳴らすものが増えたら、鳴らす側へ渡して、次を始める。依頼ではない: プロジェクトは変わらない。
+    /// 返すのは、画面に知らせること。見えるものが変わらなければ (やめた読み込み、読めなかった音のファイルを見ただけ) `None`。
+    pub fn loaded(&mut self, loaded: Loaded) -> Option<SamplesChange> {
+        let known = self.library.take(loaded).map(|(content, check)| {
+            // 続けて読み込みだけが進んでいるなら、その前から、プロジェクトは同じ。
+            let run = self.loads.filter(|run| run.end == self.sequence);
+            let start = run.map_or(self.sequence, |run| run.start);
             self.sequence = self.sequence.saturating_add(1);
+            self.loads = Some(LoadRun {
+                start,
+                end: self.sequence,
+            });
             if self.lend_samples() {
                 self.sound.publish(&self.document);
             }
-        }
-        self.bare_view()
+            (start, content, check)
+        });
+        self.load_samples(false);
+        let (since, content, check) = known?;
+        let project = self.document.session().project();
+        let same = |asset: &&aoto_core::Asset| asset.source.content == content;
+        let files = project.assets.iter().filter(same);
+        Some(SamplesChange {
+            document: self.document.id(),
+            sequence: self.sequence,
+            since,
+            samples: self.library.states(project, self.document.samples()),
+            files: files
+                .map(|asset| asset_state(asset, check, AssetDepth::Length))
+                .collect(),
+        })
     }
 
     /// いまの文書が使う音を、文書に持たせる。返すのは、変わったか。

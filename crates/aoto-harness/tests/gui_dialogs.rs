@@ -539,7 +539,7 @@ fn sounding_and(
     let mut app = place.start(NOW).with_loader(asked, budget);
     open(&mut app, &song);
     while let Ok(load) = loads.try_recv() {
-        app.execute(load.run()).expect("loaded");
+        app.loaded(load.run());
     }
     let start = app.view();
     // 波形の絵は、使っていて、読めた音のものだけがある。

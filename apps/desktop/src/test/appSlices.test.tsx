@@ -1,9 +1,10 @@
 // オーディオクリップを切り分ける段: 切れ目はアプリが答え、手で足す・動かす・消すのは画面だけ。切り分けるまで、何も変えない。
 import { screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { holdNextAnswer, tellSamples } from "./appHarness";
+import { holdNextAnswer } from "./appHarness";
 import { advance } from "./appRole";
 import { down, move, settled, up } from "./chainHarness";
+import { tellSamples } from "./sampleNews";
 import { changed, commandsSent, song, states } from "./clipHarness";
 import {
   answeringTo,
@@ -137,7 +138,7 @@ test("without the sound loaded the hits are off, and beats and lines by hand sti
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "打音" }).disabled).toBe(true);
   await pressAt(100);
   expect(lines()).toEqual([0, 10_000]);
-  tellSamples({ samples: states() });
+  tellSamples(states());
   await click("打音");
   expect(lines()).toEqual([0, ...HITS]);
 });

@@ -184,7 +184,7 @@ fn the_outline_of_a_loaded_sound_is_printed() {
     );
     run(&["track-set-sample", "1", "1"]).expect("choose");
     let load = loads.try_recv().expect("a load");
-    live.app().execute(load.run()).expect("loaded");
+    live.app().loaded(load.run());
     let shown = run(&["sample-outline", "1"]).expect("outline");
     let outline = &shown["sample_outline"];
     assert_eq!(
