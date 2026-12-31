@@ -1,12 +1,12 @@
 // プロジェクトの音声ファイルの一覧と、取り込む・探す・確かめる依頼。React にも Tauri にも依存しない。
 import type { Asset, AssetId, AssetStatus, ImportTarget, SoundEntry, Spread, Track, View } from "../types";
 import type { ScreenCommand } from "./action";
-import { checkedFor, type Checked } from "./assetCheck";
+import { checkedFor, seenState, type Checked } from "./assetCheck";
 import { usersOf } from "./assetUse";
 import type { Aim } from "./premiseFiles";
 import { plain } from "./plainText";
 import { believedOf, expecting, type DocumentRequest } from "./request";
-import { formatText } from "./sampler";
+import { assetOf, formatText } from "./sampler";
 import { lacksSongs } from "./songContent";
 import type { SlotIds } from "./slots";
 
@@ -108,7 +108,7 @@ function conditionsOf(view: View, checked: Checked | null): ReadonlyMap<AssetId,
   const states = checkedFor(checked, view)?.states;
   return new Map(
     (view.project.assets ?? []).map(({ id }) => {
-      const now = view.asset_files?.find((file) => file.asset === id)?.state ?? "ok";
+      const now = seenState(view, id) ?? "ok";
       const known = states?.get(id);
       // いま見える状態は、あるかと長さだけ。中身は、確かめたときの結果で言う。
       const state = now === "ok" ? (known ?? now) : now;
@@ -128,7 +128,7 @@ function whyKept(view: View, users: readonly Track[]): string | null {
 /** アセットのフォルダの中のファイル `file` を、人の読む名前で。曲のものでなければ、そのまま。 */
 export function fileTitle({ asset_files: files, project }: View, file: string): string {
   const id = files?.find((own) => own.file === file)?.asset;
-  return project.assets?.find((asset) => asset.id === id)?.source.name ?? file;
+  return assetOf(project, id ?? null)?.source.name ?? file;
 }
 
 /** 音声ファイル `asset` を、一覧から外す。ファイルは消えない。 */

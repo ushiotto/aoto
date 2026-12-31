@@ -214,7 +214,15 @@ export function createSentSongs() {
       const { placements } = song;
       return { ...track, song: placements !== null && (all || !same) ? { at, placements } : { at } };
     });
-    return { ...view, project: { ...view.project, tracks } };
+    const { project, samples, asset_files: files, ...rest } = view;
+    const { assets, ...parts } = project;
+    // アプリの答えの並びは、いつも新しい。
+    return {
+      ...rest,
+      ...(samples && { samples: [...samples] }),
+      ...(files && { asset_files: [...files] }),
+      project: { ...parts, tracks, ...(assets && { assets: [...assets] }) },
+    };
   };
   return {
     send,
