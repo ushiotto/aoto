@@ -5,7 +5,7 @@ import { chosenText } from "../logic/noteChoice";
 import type { Clip, Project, Track } from "../types";
 import type { Action } from "../logic/action";
 import { FollowControls } from "./FollowControls";
-import { ClipLaunch, ClipPlace, PlaceOffset } from "./ClipLaunch";
+import { ClipLaunch, ClipPlace, PlaceFades, PlaceOffset } from "./ClipLaunch";
 import { QuantizeControls, type NoteTools } from "./QuantizeControls";
 import { OpButton } from "./OpButton";
 
@@ -37,6 +37,7 @@ export function ClipBar({ project, track, clip, target, info, notes, run, childr
   const rest = (
     <>
       {own ? <PlaceOffset track={track} own={own} run={run} /> : <ClipLaunch clip={clip} target={target} run={run} />}
+      {own && <PlaceFades track={track} own={own} run={run} />}
       {children}
       <OpButton
         operation="clip_length"

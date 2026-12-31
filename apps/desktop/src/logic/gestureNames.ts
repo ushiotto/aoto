@@ -32,6 +32,14 @@ export function placeName({ type, track, placement }: Extract<SentCommand, { typ
   return `${type === "arrange_move" ? "place" : "span"}:${own}`;
 }
 
+/** 曲の配置のフェードの、合言葉での名前。始まりと終わりは、別のもの。両方を決めるものは、続きにしない。 */
+export function fadeOf(command: Extract<SentCommand, { type: "arrange_fade" }>): string | null {
+  const { track, placement, fade_in, fade_out } = command;
+  if (fade_in !== null && fade_out !== null) return null;
+  const own = typeof placement === "object" ? placement.clip : `${track.id}-${placement}`;
+  return `${fade_in === null ? "fall" : "rise"}:${own}`;
+}
+
 /** 選んだノートを動かす・強さを変えるときの、合言葉での名前。1 つ用の Command なら、ノートの番号も。 */
 export function noteName(
   command: Extract<SentCommand, { type: "note_move" | "notes_move" | "note_set_velocity" | "notes_velocity" }>,
