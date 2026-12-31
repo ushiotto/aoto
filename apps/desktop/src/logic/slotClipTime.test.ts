@@ -12,7 +12,8 @@ const markers = [
 
 test("a clip in a slot is drawn with the tempo and the bars of the start of the song", () => {
   expect(slotClipTime(waltz, { length_beats: 8 })).toEqual({ length: 8, tempo: 97.5 });
-  const audio = { ...audioClip({ id: 1 }).audio, warp: { enabled: true, mode: "beats" as const, markers } };
-  const lines = slotClipBeats(waltz, audio, wholeOf(6000));
+  const own = audioClip({ id: 1 });
+  const audio = { ...own.audio, warp: { enabled: true, mode: "beats" as const, markers } };
+  const lines = slotClipBeats(waltz, { ...own, audio }, wholeOf(6000));
   expect(lines.map(({ bar }) => bar)).toEqual([true, false, false, true, false, false, true]);
 });

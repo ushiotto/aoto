@@ -147,7 +147,7 @@ const holdsWarp = (command: WarpCommand, between: Between) =>
 const sameLength: Premise<InSlot> = (at, { seen, now }) => {
   const [mine, own] = [seen, now].map((project) => {
     const clip = clipIn(project, at);
-    return clip && !isNoteClip(clip) ? barsRead(project, clip.audio) : [];
+    return clip && !isNoteClip(clip) ? barsRead(project, clip.id, clip.audio) : [];
   });
   return own?.every((part, index) => part === mine?.[index]) === true;
 };
