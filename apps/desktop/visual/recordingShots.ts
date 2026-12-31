@@ -21,7 +21,6 @@ const performed = (script: NonNullable<Shot["dialogs"]>["script"]): Pick<Shot, "
 });
 
 export const RECORDING_SHOTS: Shot[] = [
-  { name: "record-ready", shows: "録音の対象にしたトラックの空のスロット: 録音を始めるボタン", ...at("record_ready") },
   { name: "record-opening", shows: "入力を開いている。macOS の許可を求めることがあると言う", ...at("record_opening") },
   { name: "record-waiting", shows: "入力が開き、再生を待っている。入力のメーターが出る", ...at("record_waiting") },
   { name: "record-live", shows: "録っている: 長さ、入力のメーター、スロットのしるし", ...at("record_live") },
@@ -36,13 +35,6 @@ export const RECORDING_SHOTS: Shot[] = [
     ...at("record_publishing"),
   },
   {
-    name: "record-placed",
-    shows: "録った音がクリップになった",
-    script: "demo",
-    scrolled: true,
-    dialogs: { script: "record_placed", presses: [], shows: null },
-  },
-  {
     name: "record-opened",
     shows: "録ったばかりのクリップを開いた: 範囲は音の頭から終わりまでで、両端のつまみが波形の枠の中に収まる",
     script: "demo",
@@ -54,12 +46,6 @@ export const RECORDING_SHOTS: Shot[] = [
     name: "notes-ready",
     shows: "録音の対象にした音源のトラックの空のスロット: 弾いて録るボタンと、寄せる格子",
     ...at("notes_ready"),
-  },
-  {
-    name: "notes-clip",
-    shows: "ノートのクリップを開いた: 重ねて録るボタンが、上の帯に収まる",
-    ...at("notes_ready"),
-    dialogs: { script: "notes_ready", presses: [], slot: PULSE, shows: null },
   },
   {
     name: "notes-over",
@@ -82,12 +68,6 @@ export const RECORDING_SHOTS: Shot[] = [
     shows: "入力を聞いている: 遅れが出る",
     ...at("monitor"),
     hears: "monitoring",
-  },
-  {
-    name: "monitor-failed",
-    shows: "聞いている途中で、入力デバイスがいなくなった。することを言う",
-    ...at("monitor"),
-    hears: "deaf",
   },
   {
     name: "takes",

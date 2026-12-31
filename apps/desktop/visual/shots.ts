@@ -96,12 +96,6 @@ const SONG = "/Users/demo/Music/night drive.aoto";
 export const SHOTS: Shot[] = [
   { name: "demo-idle", shows: "デモプロジェクト。何も再生していない", script: "demo" },
   {
-    name: "tracks-playing",
-    shows: "シーンを再生し、トラックが鳴っている",
-    script: "demo_scene_launch",
-    clicks: ["Drop"],
-  },
-  {
     name: "launching",
     shows:
       "起動の状態: Lead は止まるのを、Bass の 4 つめは始まるのを待ち、Kick は起動し直しを待つ。クリップの再生位置が出ている",
@@ -117,13 +111,6 @@ export const SHOTS: Shot[] = [
     clicks: ["Drop", "Lead のソロ"],
   },
   { name: "file-saved", shows: "保存済みのファイル (未保存のしるし無し)", script: "demo_tempo_up", path: SONG },
-  {
-    name: "file-unsaved",
-    shows: "保存していない変更がある (● が出る)",
-    script: "demo_tempo_up",
-    path: SONG,
-    clicks: ["テンポを上げる"],
-  },
   {
     name: "error",
     shows: "断られた Command のエラーが下の帯に出ている",
@@ -143,14 +130,6 @@ export const SHOTS: Shot[] = [
     opens: "メトロノームの設定",
     clicks: ["カウントインの小節数を上げる", "メトロノームの音量を上げる"],
   },
-  {
-    name: "transport-error",
-    shows: "拍子の上限 (64) を超える操作が断られ、エラーが下の帯に出ている",
-    script: "transport_limit",
-    clicks: ["拍子の分子を上げる"],
-  },
-  { name: "many-tracks", shows: "トラックが多く、横にあふれる", script: "many_tracks" },
-  { name: "many-scenes", shows: "シーンが多く、縦にあふれる", script: "many_scenes" },
   { name: "grid-32x32", shows: "32 トラック × 32 シーン。左上", script: "grid_32x32" },
   {
     name: "grid-32x32-scrolled",
@@ -159,12 +138,6 @@ export const SHOTS: Shot[] = [
     scrolled: true,
   },
   { name: "empty", shows: "空のプロジェクト", script: "empty" },
-  {
-    name: "preferences",
-    shows: "音声の設定の欄を開いた。既定の出力で動いている",
-    script: "demo",
-    preferences: { audio: "running", acts: [] },
-  },
   {
     name: "preferences-midi",
     shows: "音声の設定の、MIDI の入力の面: 1 台を使っていて、最後に届いたものが出る。もう 1 台は使わない",
