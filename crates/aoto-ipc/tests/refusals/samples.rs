@@ -4,9 +4,10 @@
 //! 値にする (`every_sample_holds_the_numbers_json_cannot_write`)。
 
 use aoto_core::{
-    ChainError, ClipParam, ClipParamError, CommandError, DeviceKind, EnvelopeError, Host, LfoError,
-    LfoRate, Location, MixError, MixParam, NoRackChain, PadError, ParamError, ParamId, ParamValue,
-    RackError, RoutingError, Supply, TrackRole, WarpError,
+    ChainError, ClipParam, ClipParamError, CommandError, DeviceKind, EnvelopeError, FollowOf, Host,
+    LfoError, LfoRate, Location, Misfit, MixError, MixParam, NoRackChain, NoteOf, PadError,
+    ParamError, ParamId, ParamValue, RackError, RoutingError, Supply, TimeError, TimeSignature,
+    TrackRole, ValueError, WarpError,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -41,6 +42,7 @@ pub fn all() -> Vec<CommandError> {
     all.extend(lfo_errors().into_iter().map(CommandError::Lfo));
     all.extend(chain_errors().into_iter().map(CommandError::Chain));
     all.extend(rack_errors().into_iter().map(CommandError::Rack));
+    all.extend(value_errors().into_iter().map(CommandError::InvalidValue));
     let inside = all.iter().map(|own| CommandError::InBatch {
         position: 2,
         source: Box::new(own.clone()),
@@ -148,7 +150,6 @@ fn own() -> Vec<CommandError> {
             track: json(json!("master")),
             r#macro: json(json!({"rack": 1, "macro": 2})),
         },
-        CommandError::InvalidValue("what is wrong".to_owned()),
         CommandError::StaleRevision {
             expected: number(8),
             actual: number(8),
@@ -483,6 +484,154 @@ fn warp_errors() -> Vec<WarpError> {
         },
         WarpError::NoBars {
             found: f64::INFINITY,
+        },
+    ]
+}
+
+fn value_errors() -> Vec<ValueError> {
+    let mut all = plain_value_errors();
+    all.extend(measured_value_errors());
+    all.extend(
+        [
+            TimeError::BpmOutOfRange,
+            TimeError::SampleRateOutOfRange,
+            TimeError::InvalidTimeSignature,
+            TimeError::BeatsOutOfRange,
+            TimeError::TempoChangesOutOfOrder,
+            TimeError::ReversedRange,
+            TimeError::EmptyLoop,
+        ]
+        .map(ValueError::Time),
+    );
+    all.extend(
+        [NoteOf::Clip, NoteOf::New, NoteOf::Copy].map(|note| ValueError::Note {
+            note,
+            number: 3,
+            why: Box::new(ValueError::Pitch),
+        }),
+    );
+    all
+}
+
+fn plain_value_errors() -> Vec<ValueError> {
+    vec![
+        ValueError::TooManyTracks,
+        ValueError::Tempo,
+        ValueError::ClipLength,
+        ValueError::TooManyNotes,
+        ValueError::Pitch,
+        ValueError::Velocity,
+        ValueError::NoteStart,
+        ValueError::NoteLength,
+        ValueError::QuantizeAmount,
+        ValueError::AssetName,
+        ValueError::TooManyAssets,
+        ValueError::GestureKey,
+        ValueError::FollowChance,
+        ValueError::MidiInput,
+        ValueError::NoteSetsNoValue,
+        ValueError::MappingWithoutRange,
+        ValueError::MappingWithRange,
+        ValueError::TargetWithoutDevice,
+        ValueError::TargetWithoutMacro,
+        ValueError::TooManyMappings,
+        ValueError::PlacementRange,
+        ValueError::ShortPlacement,
+        ValueError::PlacementOffset,
+        ValueError::MixedPerformance,
+        ValueError::EmptyScene,
+        ValueError::Position,
+        ValueError::BarsFromOne,
+        ValueError::Range,
+        ValueError::BackwardsRange,
+        ValueError::ShortRange,
+        ValueError::MetronomeLevel,
+        ValueError::CountIn,
+    ]
+}
+
+fn measured_value_errors() -> Vec<ValueError> {
+    let signature = TimeSignature::default();
+    vec![
+        ValueError::LongName { found: 300 },
+        ValueError::UnfitName { letter: 0x202E },
+        ValueError::AssetBytes { found: 0 },
+        ValueError::AssetChannels { found: 9 },
+        ValueError::AssetRate { found: 1 },
+        ValueError::AssetFrames {
+            bytes: 4,
+            frames: 100,
+            channels: 2,
+        },
+        ValueError::FrameRange {
+            start: 9,
+            end: 3,
+            frames: 100,
+        },
+        ValueError::StartFrame {
+            start: 100,
+            frames: 100,
+        },
+        ValueError::MixNotANumber {
+            param: MixParam::Pan,
+            found: ParamValue::Number(f32::NAN),
+        },
+        ValueError::MacroShare {
+            found: ParamValue::Number(f32::INFINITY),
+        },
+        ValueError::NotAKnob { command: 1 },
+        ValueError::SameKnob {
+            first: 1,
+            second: 2,
+        },
+        ValueError::MoveOfNoCommand {
+            command: 3,
+            count: 2,
+        },
+        ValueError::FollowCount { of: FollowOf::Clip },
+        ValueError::FollowCount {
+            of: FollowOf::Scene,
+        },
+        ValueError::NoFollowChance { of: FollowOf::Clip },
+        ValueError::NoFollowChance {
+            of: FollowOf::Scene,
+        },
+        ValueError::MidiChannel { found: 17 },
+        ValueError::MidiCc { found: 121 },
+        ValueError::MidiNote { found: 200 },
+        ValueError::MapRange {
+            whole: true,
+            from: f32::NAN,
+            to: f32::NAN,
+            found: f32::NAN,
+        },
+        ValueError::AlreadyMapped(json(json!({
+            "input": null, "channel": 1, "control": { "cc": 74 }
+        }))),
+        ValueError::TooManyPlacements { found: 3 },
+        ValueError::Placement {
+            placement: json(json!({ "clip": 7 })),
+            why: Misfit::TooEarly {
+                start: f64::NAN,
+                by: f64::INFINITY,
+            },
+        },
+        ValueError::Placement {
+            placement: json(json!({ "clip": 7 })),
+            why: Misfit::NoTrack,
+        },
+        ValueError::Split {
+            start: f64::NAN,
+            end: f64::NAN,
+        },
+        ValueError::NoSuchBeat {
+            signature,
+            found: 9,
+        },
+        ValueError::NoSuchTick {
+            signature,
+            last: 239,
+            found: 300,
         },
     ]
 }

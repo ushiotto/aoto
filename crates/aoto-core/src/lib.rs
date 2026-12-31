@@ -55,6 +55,7 @@ mod take;
 mod time;
 mod track_places;
 mod transport;
+mod value_error;
 mod warp;
 
 pub use aftermath::Aftermath;
@@ -165,6 +166,7 @@ pub use transport::{
     TransportState, DEFAULT_METRONOME_DB, MAX_COUNT_IN_BARS, MAX_METRONOME_DB, MAX_SONG_BEATS,
     MIN_LOOP_BEATS, MIN_METRONOME_DB, POSITION_TICKS_PER_BEAT,
 };
+pub use value_error::{FollowOf, Misfit, NoteOf, ValueError};
 pub use warp::{
     Warp, WarpError, WarpMarker, WarpMarkers, WarpMode, WarpScale, MAX_WARP_BEATS,
     MAX_WARP_MARKERS, WARP_TEMPOS,

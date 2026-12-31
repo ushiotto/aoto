@@ -60,6 +60,6 @@ export function clipParamText(param: ClipParam, found: FoundNumber): string {
   return `「${label}」は ${between(min, max, unit)}です。${refusedValue(foundText(found, unitText(unit)))}`;
 }
 
-/** 長すぎる名前。 */
+/** 長すぎる名前。`whose` は、だれのか (まだ無いものなら、空)。 */
 export const longName = (whose: string, bytes: number): string =>
-  `${whose}の名前が長すぎます。${bytes} バイトまでです (かなと漢字は 1 字 3 バイト)`;
+  `${whose}${whose === "" ? "" : "の"}名前が長すぎます。${bytes} バイトまでです (かなと漢字は 1 字 3 バイト)`;
