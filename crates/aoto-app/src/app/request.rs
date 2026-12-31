@@ -1,5 +1,6 @@
 //! 依頼を 1 つ実行する、ただ 1 つの入口。
 
+use crate::ahead::{Ahead, Fetched, Found};
 use crate::jobs::Commit;
 use crate::later::Later;
 use crate::midi_files::MidiWant;
@@ -163,8 +164,13 @@ impl App {
             _ => None,
         };
         let done = match asked {
-            Asked::Request(request) => self.request(request, None),
-            Asked::Pressed(request, at) => self.request(request, Some(at)),
+            // 読んでおいたものがなければ、ここで読む。
+            Asked::Request(request) => {
+                let fetched = self.ahead(request).map(Ahead::read);
+                self.request(request, None, fetched)
+            }
+            Asked::Fetched(request, fetched) => self.request(request, None, Some(*fetched)),
+            Asked::Pressed(request, at) => self.request(request, Some(at), None),
             Asked::Finished(finished) => self.finish(*finished),
             Asked::Scanned(scanned) => self.scanned(scanned),
             Asked::Searched(searched) => self.searched(searched),
@@ -214,18 +220,22 @@ impl App {
         })
     }
 
-    fn request(&mut self, request: &Request, pressed: Option<u64>) -> Result<View, Error> {
-        if self.quitting && request.class() != RequestClass::Read {
-            return Err(Error::Quitting);
-        }
-        if request.class() != RequestClass::Read {
-            self.listen_to_performance();
-            self.listen_to_notes();
-        }
-        let heard = self.before_request(request);
-        let done = self.carry_out(request, pressed, heard.as_ref())?;
+    fn request(
+        &mut self,
+        request: &Request,
+        pressed: Option<u64>,
+        mut fetched: Option<Fetched>,
+    ) -> Result<View, Error> {
+        let folder = fetched.as_mut().and_then(|own| own.folder.take());
+        let ready = match &fetched {
+            Some(own) => self.not_overtaken(own),
+            None => Ok(()),
+        };
+        let found = fetched.map(|own| own.found);
+        let done = ready.and_then(|()| self.reply(request, pressed, found));
+        self.adopt(folder, done.is_ok());
         // ここへ来るのは、依頼が通ったときだけ。
-        Ok(match done {
+        Ok(match done? {
             Reply::Done => self.passed(request, None, &AssetWork::default()),
             Reply::Audio(report) => self.passed(request, Some(*report), &AssetWork::default()),
             Reply::Work(Begun::Done(work)) => self.passed(request, None, &work),
@@ -238,12 +248,31 @@ impl App {
         })
     }
 
+    /// 依頼を実行する。`found` は、そのために読んでおいたもの。
+    fn reply(
+        &mut self,
+        request: &Request,
+        pressed: Option<u64>,
+        found: Option<Found>,
+    ) -> Result<Reply, Error> {
+        if self.quitting && request.class() != RequestClass::Read {
+            return Err(Error::Quitting);
+        }
+        if request.class() != RequestClass::Read {
+            self.listen_to_performance();
+            self.listen_to_notes();
+        }
+        let heard = self.before_request(request);
+        self.carry_out(request, pressed, heard.as_ref(), found)
+    }
+
     /// 依頼を、することへ渡す。
     fn carry_out(
         &mut self,
         request: &Request,
         pressed: Option<u64>,
         heard: Option<&Heard>,
+        found: Option<Found>,
     ) -> Result<Reply, Error> {
         const NOTHING: Expected = Expected::NOTHING;
         table!(self, request, {
@@ -262,6 +291,7 @@ impl App {
             AssetImport(path, into, seen, expected) begins expected => self.import(request, path, into.as_ref(), seen.as_ref())?,
             AssetsImport(order, expected) begins expected => self.import_several(request, order)?,
             Bounce(order, expected) begins expected => self.bounce(request, order)?,
+            TableCut(order, expected) begins expected => self.cut_table(request, order)?,
             ClipSlice(order, expected) expects expected => self.clip_slice(order)?,
             AssetLocate(asset, path, replace, expected) begins expected => self.locate(request, *asset, path, *replace)?,
             AudioStatus() => self.ask(AudioAsk::Status)?,
@@ -286,9 +316,9 @@ impl App {
                 self.touch(Touching { gesture: Some(gesture), grip: *grip, moves, commands }, *expected, heard)?;
             },
             New(expected) expects expected => self.start_afresh(),
-            Open(path, expected) expects expected => self.open(path)?,
+            Open(path, expected) expects expected => self.open(path, found)?,
             Save(path, overwrite, expected) expects expected => self.save_as(request, path.as_deref(), overwrite.as_ref())?,
-            Recover(journal, force, expected) expects expected => self.recover(request, *journal, *force)?,
+            Recover(journal, force, expected) expects expected => self.recover(request, *journal, *force, found)?,
             RecoveryDiscard(journal, expected) expects expected => self.discard(*journal).map_err(|error| self.applied_but_not_durable(error))?,
             RecordStart(slot, quantize, expected) expects expected => self.record(*slot, *quantize)?,
             RecordStop(take, expected) expects expected => self.stop_recording(take.as_deref())?,
@@ -362,6 +392,7 @@ impl App {
             exported: work.exported.clone(),
             bounced: work.bounced.clone(),
             sliced: work.sliced.clone(),
+            table_cut: work.table_cut.clone(),
             midi_listing: work.midi_listing.clone(),
             midi_placed: work.midi_placed.clone(),
             midi_written: work.midi_written.clone(),
@@ -383,6 +414,7 @@ fn reaches_the_sound(request: &Request) -> bool {
     match request {
         // 切れ目を尋ねるだけ。
         Request::ClipSlice { order, .. } if order.dry_run => false,
+        Request::TableCut { order, .. } if order.dry_run => false,
         // 読むだけ。保存も、前の起動の記録を捨てるのも、鳴らすものを変えない。
         // 音声の依頼は、文書を変えない: 流れを開き直したときは、音を鳴らす側が、受け取った文書を自分で鳴らす。
         // 終える依頼は、文書を変えない (鳴っているものは、プロセスが終わるときに止まる)。
@@ -451,6 +483,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::MidiImport { .. }
         | Request::Bounce { .. }
         | Request::ClipSlice { .. }
+        | Request::TableCut { .. }
         | Request::AssetLocate { .. }
         | Request::TakeRecover { .. }
         | Request::PresetLoad { .. }
@@ -469,6 +502,7 @@ fn may_mend_samples(request: &Request) -> bool {
             | Request::AssetImport { .. }
             | Request::AssetsImport { .. }
             | Request::Bounce { .. }
+            | Request::TableCut { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::AssetRestore { .. }

@@ -2,6 +2,7 @@
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
 use crate::jobs::{Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
+use crate::table_cuts::TableReady;
 use crate::{jobs, App, AssetWork, Error, Withheld};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
 use aoto_file::assets::Located;
@@ -118,6 +119,21 @@ impl App {
                 self.edit_together(commands)?;
                 let report = bouncing.report(self.document.session().project(), &heard);
                 work.bounced = report.map(Box::new);
+            }
+            (Commit::TableCut(landing), Prepared::TableCut(ready)) => {
+                let TableReady { made, mut report } = *ready;
+                if let Some((landing, (source, ready))) = landing.zip(made) {
+                    // 断るなら、ファイルを置く前に。
+                    let session = self.document.session();
+                    session.check_room_for_edit(landing.new_ids())?;
+                    let commands = landing.clone().commands(session, source, &[])?;
+                    ready.commit(&self.asset_folder()?)?;
+                    self.edit_together(commands)?;
+                    let landed = landing.landed(self.document.session().project());
+                    report.asset = landed.map(|own| own.asset);
+                    report.track = landed.and_then(|own| own.track);
+                }
+                work.table_cut = Some(Box::new(report));
             }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。

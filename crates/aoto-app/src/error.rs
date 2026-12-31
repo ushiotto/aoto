@@ -9,6 +9,7 @@ use crate::plays::HearError;
 use crate::presets::Misfit;
 use crate::several::SeveralError;
 use crate::slices::SliceError;
+use crate::table_cuts::TableCutError;
 use crate::MAX_SEARCHES;
 use aoto_core::{CommandError, TrackRef};
 use aoto_file::library::LibraryError;
@@ -73,6 +74,12 @@ pub enum Error {
         expected: DocumentId,
         actual: DocumentId,
     },
+    /// 開く・取り戻すファイルを錠の外で読んでいるあいだに、いまの文書が編集されたか、保存されたか、替わった。何も変えていない。
+    #[error(
+        "the project that is open was edited, saved or replaced while the file was still being read, so it was left as it \
+         is and nothing was lost. To replace it after all, repeat the request"
+    )]
+    Overtaken,
     /// 保存していない変更があるのに、捨てると言わずにアプリを終えようとした。何も変えていない。
     #[error(
         "there are unsaved changes, so the app was not quit: save first (`aoto --live save [PATH]`), \
@@ -192,6 +199,9 @@ pub enum Error {
     /// クリップを切れなかった。
     #[error(transparent)]
     Slice(#[from] SliceError),
+    /// 音から表を切れなかった。
+    #[error(transparent)]
+    TableCut(#[from] TableCutError),
     /// いくつもの音声ファイルを、まとめて取り込めなかった。
     #[error(transparent)]
     Several(#[from] SeveralError),

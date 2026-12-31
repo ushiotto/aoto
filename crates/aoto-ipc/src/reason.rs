@@ -193,6 +193,14 @@ pub enum AppReason {
     LongSound,
     NotLoaded,
 
+    // ---- 音から切った表 ----
+    SilentCut,
+    /// 範囲が、1 周期より短い (フレーム)。
+    ShortCut {
+        frames: usize,
+        needed: usize,
+    },
+
     // ---- プリセット ----
     PresetTaken {
         name: String,
@@ -236,6 +244,9 @@ pub enum AppReason {
     OwnPlace {
         folder: String,
     },
+
+    /// 開く・取り戻すファイルを読んでいるあいだに、いまの文書が編集されたか、保存されたか、替わった。
+    Overtaken,
 
     // ---- 録音 ----
     /// 頼んだあとに、画面が音を止めたので、鳴らさなかった。

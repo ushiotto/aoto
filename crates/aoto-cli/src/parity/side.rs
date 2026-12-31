@@ -10,6 +10,8 @@ pub(crate) const NAMES: [&str; 4] = ["a.aoto", "b.aoto", "garbage.aoto", "no-suc
 pub(crate) const KICK: &str = "kick.wav";
 
 pub(crate) const HAT: &str = "hat.wav";
+/// 表に切れる音。
+pub(crate) const TONE: &str = "- tone.wav";
 
 pub(crate) const TUNE: &str = "tune.mid";
 
@@ -22,10 +24,20 @@ pub(crate) const TUNE_BYTES: &[u8] =
 
 /// 48 kHz モノラルの、無音の WAV の中身。
 pub(crate) fn wav(frames: usize) -> Vec<u8> {
+    wav_of(&vec![0.0; frames])
+}
+
+/// 480 フレームで 1 周する波の、WAV の中身。表に切れる。
+fn tone() -> Vec<u8> {
+    let saw = |at: u16| f32::from(at % 480) / 480.0 - 0.5;
+    wav_of(&(0..4_800).map(saw).collect::<Vec<_>>())
+}
+
+fn wav_of(samples: &[f32]) -> Vec<u8> {
     let bytes = std::io::Cursor::new(Vec::new());
     let mut writer =
         aoto_audiofile::WavWriter::new(bytes, 1, 48_000, aoto_audiofile::Format::I16).expect("wav");
-    writer.write(&vec![0.0; frames]).expect("write");
+    writer.write(samples).expect("write");
     writer.finish().expect("finish").into_inner()
 }
 
@@ -65,6 +77,7 @@ impl Side {
         for (name, frames) in [(KICK, 10), (HAT, 20)] {
             std::fs::write(dir.join(name), wav(frames)).expect("wav");
         }
+        std::fs::write(dir.join(TONE), tone()).expect("tone");
         std::fs::write(dir.join(TUNE), TUNE_BYTES).expect("midi");
         aoto_file::save(
             &dir.join(SEED),
@@ -122,6 +135,15 @@ impl Side {
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
+    }
+
+    /// 切る音の場所を、作業フォルダの中に。
+    fn cut_here(&self, order: &TableCutOrder) -> TableCutOrder {
+        let mut order = order.clone();
+        if let TableSource::File { path, .. } = &mut order.source {
+            *path = self.dir.join(&*path);
+        }
+        order
     }
 
     /// 依頼の中の場所 (名前) を、この側のフォルダの中の場所にする。
@@ -209,6 +231,10 @@ impl Side {
                     files: order.files.iter().map(|path| self.dir.join(path)).collect(),
                     ..order.clone()
                 },
+                expected: *expected,
+            },
+            Request::TableCut { order, expected } => Request::TableCut {
+                order: self.cut_here(order),
                 expected: *expected,
             },
             Request::MidiImport { order, expected } => Request::MidiImport {

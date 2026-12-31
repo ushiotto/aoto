@@ -14,7 +14,7 @@ use crate::omitted::is_false;
 use crate::{
     AudioChange, BounceOrder, DocumentId, Expected, ExportOrder, FileIdentity, HandGrip, HandMove,
     JobId, MidiExportOrder, MidiInputs, MidiOrder, OutlinePart, PresetSeen, PreviewChange,
-    SeveralOrder, SliceBy, SliceOrder, SoundCursor, SoundQuery, SoundSeen,
+    SeveralOrder, SliceBy, SliceOrder, SoundCursor, SoundQuery, SoundSeen, TableCutOrder,
 };
 
 pub use class::RequestClass;
@@ -666,6 +666,17 @@ requests! {
     /// [`SliceOrder::dry_run`] なら、切れ目を答えるだけ。
     ClipSlice {
         order: SliceOrder,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 音から波形を切って、ウェーブテーブルの表にする。
+    ///
+    /// 範囲に等間隔に置いたところから 1 周期ずつ切り、2,048 フレームに伸ばして並べた、新しい音声ファイルを作る。ファイルを足すことと、トラックの表に
+    /// 選ぶこと (音源も替わる) は 1 つの編集で、Undo 1 回で戻る (書いたファイルは残る)。もとの音は変わらない。どこを切ったかは、文書に残らない。
+    ///
+    /// 音声ファイルの仕事になる ([`View::job`])。結果は [`View::table_cut`]。[`TableCutOrder::dry_run`] なら、切るところを答えるだけ。
+    TableCut {
+        order: TableCutOrder,
         #[serde(flatten)]
         expected: Expected,
     },

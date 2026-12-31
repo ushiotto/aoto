@@ -6,12 +6,14 @@ pub(crate) mod help;
 pub(crate) mod preset;
 pub(crate) mod render;
 pub(crate) mod sound;
+pub(crate) mod table;
 pub(crate) mod take;
 pub(crate) mod values;
 
 use crate::args::audio::AudioAction;
 use crate::args::file::FileAction;
 use crate::args::render::RenderArgs;
+use crate::args::table::TableAction;
 use crate::args::values::{batch_commands, slice_by};
 use crate::error::CliError;
 use crate::Cli;
@@ -172,6 +174,8 @@ pub(crate) enum Action {
         moves: String,
     },
     #[command(flatten)]
+    Table(TableAction),
+    #[command(flatten)]
     Audio(AudioAction),
     #[command(flatten)]
     Command(Command),
@@ -284,6 +288,7 @@ pub(crate) fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, C
         },
         Action::Render(render) => render.request(cli.live)?,
         Action::File(action) => action.request(expected),
+        Action::Table(action) => action.request(expected),
         Action::Audio(action) => action.request(expected)?,
     };
     if expected != Expected::NOTHING && request.expected().is_none() {

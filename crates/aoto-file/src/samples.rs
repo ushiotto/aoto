@@ -8,16 +8,18 @@
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read};
+use std::path::Path;
 
 use aoto_audiofile::WavReader;
 use aoto_core::{asset_file_name, AssetSource, SampleRate};
-use aoto_pcm::{Loader, Pcm};
+use aoto_pcm::{resident_bytes, Loader, Pcm};
 
-use crate::assets::AssetFolder;
+use crate::assets::{AssetError, AssetFolder, Original};
 use crate::dir::{is_exhausted, Dir, Found};
 use crate::identity::Fingerprinting;
 use crate::progress::{Metered, Part, Progress};
-use crate::Files;
+use crate::sounds::Token;
+use crate::{FileError, Files};
 
 /// 音を読み込めなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -118,6 +120,58 @@ fn decode(file: impl Read, source: &AssetSource) -> Result<Pcm, Unloaded> {
         return Err(Unloaded::Damaged);
     }
     loader.finish().ok_or(Unloaded::Damaged)
+}
+
+/// プロジェクトの外の WAV `path` を、名前と一緒に読む。長くかかる。`seen` があれば、索引で見つけた音のしるし。`most` バイトのメモリに
+/// 入らないか、確保できなければ、`None`。
+///
+/// # Errors
+///
+/// 取り込めないファイルのとき、読めないとき、読んでいるあいだに変わったとき、やめると言われたとき。
+pub fn read_sound(
+    files: &(impl Files + ?Sized),
+    progress: &Progress,
+    path: &Path,
+    seen: Option<&Token>,
+    most: u64,
+) -> Result<Option<(String, Pcm)>, FileError> {
+    let original = match seen {
+        Some(seen) => Original::listed(progress, path, seen)?,
+        None => Original::open(progress, path)?,
+    };
+    let (channels, rate, frames) = original.shape();
+    let broken = || AssetError::Broken {
+        path: path.to_owned(),
+    };
+    let rate = SampleRate::new(rate).map_err(|_| broken())?;
+    let room = resident_bytes(frames, channels) <= most;
+    let Some(mut loader) = room.then(|| Loader::new(frames, channels, rate)).flatten() else {
+        return Ok(None);
+    };
+    progress.expect(original.length());
+    let part = progress.part(original.length());
+    let input = original.reader(files, &part)?;
+    let read = WavReader::forward(input).and_then(|wav| each_block(wav, |own| loader.push(own)));
+    // 途中で変わったための失敗を、音のせいにしない。
+    if !original.is_untouched().map_err(FileError::io(path))? {
+        return Err(AssetError::SourceChanged {
+            path: path.to_owned(),
+        }
+        .into());
+    }
+    if let Err(error) = read {
+        return Err(match error {
+            aoto_audiofile::Error::Io(error)
+                if error.kind() != std::io::ErrorKind::UnexpectedEof =>
+            {
+                FileError::io(path)(error)
+            }
+            _ => broken().into(),
+        });
+    }
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let sound = loader.finish().ok_or_else(broken)?;
+    Ok(Some((name.to_string_lossy().into_owned(), sound)))
 }
 
 /// `wav` を終わりまで読み、チャンネル交互のサンプルを、ひとかたまりずつ `each` に渡す。返すのは、読み終えた入力。

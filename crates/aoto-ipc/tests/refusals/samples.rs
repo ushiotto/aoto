@@ -691,6 +691,11 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::LongMidi,
         AppReason::LongRest,
         AppReason::SilentBounce,
+        AppReason::SilentCut,
+        AppReason::ShortCut {
+            frames: 300,
+            needed: 2_048,
+        },
         AppReason::LongBounce {
             turns: 8,
             beats: 2_048.0,
@@ -739,6 +744,7 @@ fn plain_of_the_app() -> Vec<AppReason> {
             folder: "/Users/me/Sounds".to_owned(),
         },
         AppReason::Silenced,
+        AppReason::Overtaken,
         AppReason::PunchIsOver,
         AppReason::NoRoomForNotes,
         AppReason::EmptyTake,

@@ -93,6 +93,7 @@ impl Request {
         match self {
             // 音声の状態と一覧も、読むだけ (起動中のアプリが要る)。
             Self::ClipSlice { order, .. } if order.dry_run => RequestClass::Read,
+            Self::TableCut { order, .. } if order.dry_run => RequestClass::Check,
             Self::Show
             | Self::JobStatus { .. }
             | Self::SampleOutline { .. }
@@ -147,6 +148,7 @@ impl Request {
             | Self::MidiImport { .. }
             | Self::Bounce { .. }
             | Self::ClipSlice { .. }
+            | Self::TableCut { .. }
             | Self::AssetLocate { .. }
             | Self::AssetCollect { .. } => RequestClass::Command(CommandClass::Edit),
             Self::New { .. }

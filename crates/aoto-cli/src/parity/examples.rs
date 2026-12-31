@@ -24,6 +24,7 @@ pub(crate) use requests::*;
 pub(crate) fn table() -> Vec<(Request, bool)> {
     [
         slicing::slicing(),
+        slicing::table_cuts(),
         sound::sound(),
         assets::assets(),
         pads::pads(),

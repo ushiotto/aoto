@@ -69,6 +69,7 @@ use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::several::Landings;
+use crate::table_cuts::{TableCutting, TableReady};
 use crate::{recording, sounds, AssetWork, Error};
 
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
@@ -205,6 +206,8 @@ pub(crate) enum Plan {
         folder: AssetsOf,
         performance: Box<Performance>,
     },
+    /// 音から表を切る。
+    TableCut(Box<TableCutting>),
 }
 
 /// 頼まれたときの文書の、音声ファイルのフォルダ。どこかを書き留めただけで、まだディスクを見ていない:
@@ -261,6 +264,7 @@ pub(crate) enum Prepared {
     Sounds(Box<SoundReport>),
     Preset(Box<PresetReady>),
     Bounce(AssetSource, Ready<Disk>, Heard),
+    TableCut(Box<TableReady>),
     MidiListing(Box<MidiListing>),
     MidiClip(Box<MidiClip>),
     MidiWritten(Box<MidiWritten>),
@@ -281,6 +285,7 @@ impl Prepared {
             | Self::Take(_)
             | Self::Bounce(..) => true,
             Self::Preset(ready) => ready.sounds.is_some(),
+            Self::TableCut(ready) => ready.made.is_some(),
             Self::Verify(_)
             | Self::Takes(_)
             | Self::Library(_)
@@ -490,6 +495,7 @@ impl Plan {
                 let (source, ready, heard) = performance.write(task, &folder)?;
                 Prepared::Bounce(source, ready, heard)
             }
+            Self::TableCut(cutting) => Prepared::TableCut(Box::new(cutting.run(task)?)),
             Self::Midi { path, want, meter } => want.read(&path, meter, task.progress)?,
             Self::MidiExport(writing) => {
                 Prepared::MidiWritten(Box::new(writing.run(task.files, task.progress)?))
@@ -511,6 +517,8 @@ impl Plan {
 /// 確定ですること。頼まれたときに決まり、`App` が持つ (準備するスレッドには渡らない)。
 pub(crate) enum Commit {
     Bounce(Box<Bouncing>),
+    /// 切った表を鳴らすところ。尋ねるだけなら、ない。
+    TableCut(Option<Landing>),
     Import {
         landing: Landing,
     },
@@ -559,6 +567,7 @@ impl Commit {
     fn kind(&self) -> JobKind {
         match self {
             Self::Bounce(_) => JobKind::Bounce,
+            Self::TableCut(_) => JobKind::TableCut,
             Self::Import { .. } | Self::Several(_) => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
