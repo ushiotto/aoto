@@ -1,6 +1,7 @@
 // 画面の画像を 1 枚残す (visual/out/)。scripts/update-visual.sh --from-ci で、CI の残したものが基準になる。
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { SHOWS, writeShown } from "./shown";
 
 const OUT = join(import.meta.dirname, "out");
 
@@ -21,4 +22,5 @@ export const painted = (page: Page) =>
 export async function takePicture(page: Page, folder: string, image: string) {
   await painted(page);
   await page.screenshot({ path: join(OUT, folder, image), animations: "disabled", caret: "hide" });
+  if (SHOWS) await writeShown(page, join(OUT, folder, image));
 }

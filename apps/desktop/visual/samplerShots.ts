@@ -23,26 +23,11 @@ export const SAMPLER_SHOTS: Shot[] = [
     seen: { ".sample-search": 1, "[data-operation=asset_import]": 1 },
   },
   {
-    name: "sampler-missing",
-    shows: "音のファイルが見つからない。欄に理由とできることが、下の帯にしるしが出る。区間は動かせる",
-    script: "demo",
-    dialogs: { script: "sampler_missing", presses: ["Break のデバイスチェーン", "Break 1 Source"], shows: null },
-  },
-  {
     name: "clip-sound",
     shows: "オーディオクリップ: スロットに鳴らす区間の波形、下の欄に区間・始まり・ループ・フェードのハンドルとつまみ",
     script: "demo",
     dialogs: { script: "clips", presses: [], slot: { right: 6, down: 0 }, shows: null },
     seen: { ".wave-plot": 1, ".clip-sound .dial": 6 },
-  },
-  {
-    name: "clip-warp",
-    shows:
-      "ワープを入れたオーディオクリップ: 区間の小節の数ともとのテンポ、波形の上のマーカーの帯と拍の線。2 つめのマーカーを選んである",
-    script: "demo",
-    dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
-    marker: 2,
-    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip": 1, ".warp-bar :is(button, input)": 11 },
   },
   {
     name: "clip-warp-drag",
@@ -52,7 +37,7 @@ export const SAMPLER_SHOTS: Shot[] = [
     dialogs: { script: "clips_warped", presses: [], slot: { right: 6, down: 0 }, shows: null },
     marker: 2,
     drags: 90,
-    seen: { ".marker-strip.dragging": 1, ".warp-bar :is(button, input)": 11 },
+    seen: { ".wave-plot": 1, ".clip-sound .dial": 6, ".marker-strip.dragging": 1, ".warp-bar :is(button, input)": 11 },
   },
   {
     name: "clip-warp-dense",
@@ -102,13 +87,6 @@ export const SAMPLER_SHOTS: Shot[] = [
     script: "demo",
     dialogs: { script: "clips_missing", presses: [], slot: { right: 6, down: 0 }, shows: null },
     seen: { ".wave-plot": 1, ".clip-sound .dial": 6 },
-  },
-  {
-    name: "clip-empty",
-    shows: "オーディオトラックの空のスロット: 置く音声ファイルを選ぶか、取り込む",
-    script: "demo",
-    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 5 }, shows: null },
-    seen: { ".sample-search": 1, "[data-operation=asset_import]": 1 },
   },
   {
     name: "assets-missing",

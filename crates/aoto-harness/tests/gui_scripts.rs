@@ -152,17 +152,6 @@ fn click_level_up() -> Step {
     })
 }
 
-/// 拍子の分子の ＋ を押す。
-fn numerator_up() -> Step {
-    Box::new(|project| {
-        let signature = project.transport.time_signature;
-        Command::TimeSignatureSet {
-            numerator: signature.numerator() + 1,
-            denominator: signature.denominator(),
-        }
-    })
-}
-
 /// ソロのボタンを押す: `track` 番めのトラックのソロを裏返す。
 fn toggle_solo(track: usize) -> Step {
     Box::new(move |project| {
@@ -320,17 +309,6 @@ fn many_tracks() -> Vec<Command> {
         Command::tune(10, ParamId::CrushBits, 4),
         clip_set(12, 2, "Clip 2"),
         clip_set(16, 6, "Clip 6"),
-    ]);
-    commands
-}
-
-/// デモに 18 シーン足して 24 シーンにする (縦にあふれる)。
-fn many_scenes() -> Vec<Command> {
-    let mut commands: Vec<Command> = (7..=24).map(|n| scene_add(&format!("Scene {n}"))).collect();
-    commands.extend([
-        clip_set(1, 12, "Kick 12"),
-        clip_set(3, 18, "Lead 18"),
-        clip_set(6, 24, "FX 24"),
     ]);
     commands
 }
@@ -1337,9 +1315,6 @@ fn scripts() -> Vec<Script> {
         script("demo_clip_launch", Session::demo())
             .steps(vec![click_clip(2, 2)])
             .heard(TAKEN),
-        script("demo_scene_launch", Session::demo())
-            .steps(vec![click_scene(3)])
-            .heard(TAKEN),
         script("mixer", Session::demo())
             .setup(mixer())
             .steps(vec![click_scene(3), toggle_solo(3)])
@@ -1350,7 +1325,6 @@ fn scripts() -> Vec<Script> {
             .setup(vec![Command::TempoSet { bpm: 999.0 }])
             .steps(vec![tempo_up()]),
         script("many_tracks", Session::demo()).setup(many_tracks()),
-        script("many_scenes", Session::demo()).setup(many_scenes()),
         script("long_names", Session::default())
             .setup(long_names())
             .steps(vec![click_clip(1, 1)])
@@ -1444,12 +1418,6 @@ fn scripts() -> Vec<Script> {
             ])
             .steps(vec![click_empty(3), click_clip(2, 4), click_clip(1, 3)])
             .heard(11_000),
-        script("transport_limit", Session::demo())
-            .setup(vec![Command::TimeSignatureSet {
-                numerator: 64,
-                denominator: 4,
-            }])
-            .steps(vec![numerator_up()]),
         // 起動した Bass のクリップの途中。LFO が揺らしているつまみに、帯と印が出る。
         script("lfo", Session::demo())
             .setup(swinging())

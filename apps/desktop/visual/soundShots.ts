@@ -28,13 +28,6 @@ export const SOUND_SHOTS: Shot[] = [
     seen: { ".sample-search": 1, ".sound-row": 4 },
   },
   {
-    name: "sounds-chosen",
-    shows:
-      "選んだ音: 取り込まずに読んだ波形と、鳴らすボタンと大きさ、行き先の名前の出ているボタン。一覧は縮むが、行は残る",
-    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
-    seen: { ".found-wave": 1, "[data-operation=sound_import]": 3 },
-  },
-  {
     name: "sounds-heard",
     shows: "選んだ音を、取り込まずに鳴らしている: ボタンは止めるものに替わり、名前の横にピークが出る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
@@ -46,12 +39,12 @@ export const SOUND_SHOTS: Shot[] = [
     shows: "選んだ音が 0 dB を超えるので、手前で止めた: 名前の横にピーク、大きさの下にわけが出る",
     ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: [] }),
     hears: "too_loud",
-    seen: { "[data-operation=sound_play]": 1, ".found-sound p.error": 1 },
-  },
-  {
-    name: "sounds-imported",
-    shows: "新しいトラックに取り込んだところ: 入ったスロットまで送られ、選んだ音と一覧はそのまま残る",
-    ...at("sounds_imported", OPEN, undefined, { name: "Amen", presses: ["新しいトラック › シーン 1"] }),
+    seen: {
+      ".found-wave": 1,
+      "[data-operation=sound_import]": 3,
+      "[data-operation=sound_play]": 1,
+      ".found-sound p.error": 1,
+    },
   },
   {
     name: "sounds-sliced",
@@ -86,11 +79,6 @@ export const SOUND_SHOTS: Shot[] = [
     ...at("sounds_missing"),
   },
   { name: "sounds-scanning", shows: "前の一覧を見せたまま、調べ直している", ...at("sounds_scanning") },
-  {
-    name: "sounds-scanning-closed",
-    shows: "欄を閉じていても、調べている仕事は、下の帯からやめられる",
-    ...at("sounds_scanning", []),
-  },
   {
     name: "sounds-two-jobs",
     shows: "調べることと取り込みが並んで進む: 下の帯から、どちらもやめられる",

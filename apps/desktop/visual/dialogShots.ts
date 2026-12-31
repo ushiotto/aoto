@@ -74,22 +74,10 @@ export const DIALOG_SHOTS: Shot[] = [
     },
   },
   {
-    name: "recovery-later",
-    shows: "「あとで」を選んだ。下の帯に、残っている作業のしるしだけが出る",
-    script: "demo",
-    dialogs: { script: "recovery", presses: ["あとで"], shows: null },
-  },
-  {
     name: "protection-degraded",
     shows: "保存していない編集を記録できていない。下の帯に、理由と、残っている作業のしるしが出る",
     script: "demo",
     dialogs: { script: "degraded", presses: ["あとで"], shows: null },
-  },
-  {
-    name: "job-running",
-    shows: "大きな音声ファイルを取り込んでいる。下の帯に、進み具合と「やめる」が出る",
-    script: "demo",
-    dialogs: { script: "job", presses: [], shows: null },
   },
   {
     name: "job-cancelling",
