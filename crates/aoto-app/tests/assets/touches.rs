@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 
-use aoto_app::{App, Error, Exported, Exporting, LibraryHome};
+use aoto_app::{App, Error, Exported, Exporting, LibraryHome, Order, Withheld};
 use aoto_core::{Command, Session, TakeEnd, TakeSummary, TakeTurn};
 use aoto_file::recovery::Folder;
 use aoto_file::takes::About;
@@ -46,9 +46,6 @@ const PLACES: &str =
 /// 片付ける・戻す・どれを片付けられるかを答える。
 const MOVES: &str = "使われていない音かは、参照がもう増えないところでしか決まらない";
 /// #482 の続きで、錠の前へ移す。
-const READS: &str =
-    "まだ: プロジェクトファイルを、錠の中で読んでいる。先に読んで、替えるところだけを中でできる";
-/// #482 の続きで、錠の前へ移す。
 const AIMS: &str = "まだ: 書き出す先を、錠の中で確かめている。先に見ておける";
 
 /// 決まり。依頼を足すと、ここがコンパイルできなくなる: まず [`NEVER`] に入れ、触るなら理由を書く。
@@ -69,9 +66,8 @@ pub fn allowed(request: &Request) -> Allowed {
     };
     match request {
         Request::Save { .. } => both(WRITES, WRITES),
-        Request::Open { .. } => start(READS),
-        Request::Recover { .. } => both(READS, PLACES),
-        Request::AssetImport { .. }
+        Request::Recover { .. }
+        | Request::AssetImport { .. }
         | Request::AssetsImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetCollect { .. }
@@ -89,6 +85,7 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::Batch { .. }
         | Request::Touch { .. }
         | Request::New { .. }
+        | Request::Open { .. }
         | Request::RecoveryDiscard { .. }
         | Request::Quit { .. }
         | Request::SampleOutline { .. }
@@ -569,14 +566,27 @@ fn set((name, kind, ask): Setting) -> (Scene<Told>, Touched, Request) {
     (scene, told, request)
 }
 
+/// アプリ本体と同じに、読むものを錠の外で読んでから、依頼を実行する。返すのは、答えと、錠の中で触ったところ。
+fn ask(
+    app: &mut App,
+    told: &Touched,
+    request: &Request,
+) -> (Withheld<Result<View, Error>>, Vec<PathBuf>) {
+    drop(told.since());
+    let ahead = app.ahead(request);
+    let mut touched = told.since();
+    let fetched = ahead.map(|ahead| told.apart(|| ahead.read()));
+    let answer = app.execute_apart(Order::with(request, fetched));
+    touched.extend(told.since());
+    (answer, touched)
+}
+
 fn see(setting: Setting) -> Seen {
     let name = setting.0;
     let (mut scene, told, request) = set(setting);
     let (exporter, waiting) = channel();
     scene.app = scene.app.with_exporter(exporter);
-    drop(told.since());
-    let answer = scene.app.execute_apart(&request);
-    let start = told.since();
+    let (answer, start) = ask(&mut scene.app, &told, &request);
     let answer = told.apart(|| answer.wait());
     // 音を鳴らす側のないアプリでは、鳴らすところで断られる。フォルダを探すのは、その前。
     let is_silent = matches!(
@@ -662,9 +672,7 @@ proptest! {
                     || SETTINGS.iter().any(|(name, ..)| *name == request.name()),
                 "{} には、場面がありません", request.name()
             );
-            drop(told.since());
-            let answer = scene.app.execute_apart(&request);
-            let start = told.since();
+            let (answer, start) = ask(&mut scene.app, &told, &request);
             prop_assert!(own.start.is_some() || start.is_empty(), "start of {:?}: {:?}", request, start);
             drop(answer);
             if let Ok(work) = scene.works.try_recv() {

@@ -9,9 +9,9 @@
 //!
 //! - **書くのは、文書が替わったとき** (新規・開く・別名で保存・取り戻す)。だれが、どこから替えても同じ ([`AppState::remember`])。
 //!   開き直せなかったときは、文書が替わっていないので、「ファイルがない」とは書かず、前のものを覚えたままでいる。
-//! - **開くのは、ふつうの [`Request::Open`]**。窓が出るのを待たせないように、背景で 1 度だけ頼む ([`AppState::reopen`])。答えない
-//!   ディスクを、文書の錠を持ったまま待たないように、先に錠なしで確かめる。起動のときの文書と revision を前提にするので、
-//!   先にだれかが編集していたら、断られて、その編集が残る。再生も録音も始めず、Undo の段にもならない。
+//! - **開くのは、ふつうの [`Request::Open`]**。窓が出るのを待たせないように、背景で 1 度だけ頼む ([`AppState::reopen`])。ファイルは、
+//!   文書の錠を取る前に読む (`aoto_app::Ahead`)。起動のときの文書と revision を前提にするので、先にだれかが編集していたら
+//!   (読んでいるあいだでも)、断られて、その編集が残る。再生も録音も始めず、Undo の段にもならない。
 //! - **開く前に `opening` をディスクまで届け、済んだら (断られても) 外す。** 起動のときに付いていたら、開いている途中で終わっている:
 //!   また落ちるといけないので、開かずに、そう言う。だれかがそのファイルを開き直せば、外れる。
 //!   ふつうに終えるときも、外す ([`AppState::leave_reopening`]): ディスクの答えを待つあいだに終えたのは、落ちたのではない。
@@ -323,7 +323,8 @@ fn open_apart(state: &AppState, path: &Path, open: &Request) -> Result<Numbered,
     }
     handle(state, open, jobs::From::Cli).map_err(|error| {
         let refusal = aoto_app::refusal(&error);
-        if refusal.kind == FailureKind::Stale {
+        let overtaken = matches!(error, aoto_app::Error::Overtaken);
+        if overtaken || refusal.kind == FailureKind::Stale {
             WhyNotReopened::Edited
         } else {
             unreadable(refusal.message)

@@ -58,6 +58,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             why: place(why)?,
         }),
         Error::Silenced => Some(AppReason::Silenced),
+        Error::Overtaken => Some(AppReason::Overtaken),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),
         Error::EmptyTake { .. } => Some(AppReason::EmptyTake),
         Error::NoSuchLap { lap, laps, .. } => Some(AppReason::NoSuchLap {
