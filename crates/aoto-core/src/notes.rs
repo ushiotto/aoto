@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::change::Change;
 use crate::command::{default_velocity, CommandError};
 use crate::ids::{ClipRef, IdAllocator, InvalidSelector, NoteId, NoteRef, Ref, TrackRef};
+use crate::note_transform::{Extent, NoteTransform};
 use crate::project::{check_note, check_note_count, Clip, Note, Project, MAX_CLIP_BEATS};
 use crate::time::{Beats, TICKS_PER_BEAT};
 use crate::value_error::{NoteOf, ValueError};
@@ -391,6 +392,19 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         quantize.check()?;
         self.notes_replaced(notes, |note, clip| quantize.apply(note, clip.length_beats))
+    }
+
+    /// `notes` の形を `how` のとおりに変える変更。
+    pub(crate) fn notes_transformed(
+        &self,
+        notes: Named<'_>,
+        how: NoteTransform,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (track, scene, named) = notes;
+        let (_, _, _, own) = self.notes_position(track, scene)?;
+        let chosen = named.resolve(own, (track, scene))?.into_iter();
+        let extent = Extent::of(chosen.filter_map(|index| own.get(index)))?;
+        self.notes_replaced(notes, |note, _| extent.turned(note, how))
     }
 
     fn notes_replaced(

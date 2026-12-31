@@ -7,6 +7,7 @@ import { quantizeChosen } from "../logic/quantizeNotes";
 import type { ClipTarget } from "../logic/rollDrag";
 import { OpButton } from "./OpButton";
 import { QuantizePanel } from "./QuantizePanel";
+import { TransformButtons } from "./TransformButtons";
 
 /** ノートの欄だけにあるもの。 */
 export interface NoteTools {
@@ -25,7 +26,7 @@ interface Props extends NoteTools {
   children: ReactNode;
 }
 
-/** 選んだノートを格子にそろえる欄を開くボタンと、その欄。 */
+/** 選んだノートを格子にそろえる・形を変える欄を開くボタンと、その欄。 */
 export function QuantizeControls({ target, choice, quantize, record, run, children }: Props) {
   const { open, id, opener, close, toggle } = usePanel();
   const { values } = quantize;
@@ -40,13 +41,15 @@ export function QuantizeControls({ target, choice, quantize, record, run, childr
         aria-label="ノートをそろえる"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        title="選んだノートを格子にそろえる"
+        title="選んだノートを格子にそろえる・形を変える (2 倍、半分、逆順、上下の反転)"
         onClick={toggle}
       >
         Quant…
       </OpButton>
       {open ? (
-        <QuantizePanel id={id} quantize={quantize} apply={choice && apply} close={close} />
+        <QuantizePanel id={id} quantize={quantize} apply={choice && apply} close={close}>
+          <TransformButtons target={target} choice={choice} run={run} />
+        </QuantizePanel>
       ) : (
         <>
           {record}

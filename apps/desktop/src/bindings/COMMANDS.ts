@@ -718,6 +718,15 @@ export const CLI_ORDER = {
       "beats"
     ]
   },
+  "notes_transform": {
+    "flags": [],
+    "words": [
+      "track",
+      "scene",
+      "notes",
+      "how"
+    ]
+  },
   "notes_velocity": {
     "flags": [],
     "words": [
@@ -1225,6 +1234,7 @@ export const MERGES = [
   "notes_move",
   "notes_quantize",
   "notes_stretch",
+  "notes_transform",
   "notes_velocity",
   "pad_rename",
   "pad_set_chain",

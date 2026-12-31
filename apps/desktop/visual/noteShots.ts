@@ -28,11 +28,11 @@ export const NOTE_SHOTS: Shot[] = [
   },
   {
     name: "notes-quantize",
-    shows: "選んだノートを格子にそろえる欄。帯の、うしろのボタンの場所を使う",
+    shows: "選んだノートを格子にそろえる・形を変える欄。帯の、うしろのボタンの場所を使う",
     ...bass,
     last: "ノートをそろえる",
     notes: { all: true },
-    seen: { ...COUNT, ".quantize-panel": 1 },
+    seen: { ...COUNT, ".quantize-panel": 1, ".quantize-panel button": 8 },
   },
   {
     name: "notes-louder",

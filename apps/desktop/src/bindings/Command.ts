@@ -26,6 +26,7 @@ import type { MixParam } from "./MixParam";
 import type { Monitor } from "./Monitor";
 import type { NewNote } from "./NewNote";
 import type { NoteId } from "./NoteId";
+import type { NoteTransform } from "./NoteTransform";
 import type { NotesRef } from "./NotesRef";
 import type { PadId } from "./PadId";
 import type { ParamHome } from "./ParamHome";
@@ -134,7 +135,7 @@ amount: number,
 /**
  * 終わりも格子に寄せる (始まりの次の線より前にはしない)
  */
-ends: boolean, } | { "type": "clip_launch", track: Ref<TrackId>, scene: ClipRef, } | { "type": "launch_set_quantize", quantize: LaunchQuantize, } | { "type": "launch_set_empty_slots", empty_slots: EmptySlots, } | { "type": "clip_set_launch_mode", track: Ref<TrackId>, scene: ClipRef, mode: LaunchMode, } | { "type": "clip_set_launch_quantize", track: Ref<TrackId>, scene: ClipRef, quantize: LaunchQuantize | null, } | { "type": "clip_set_follow", track: Ref<TrackId>, scene: ClipRef, 
+ends: boolean, } | { "type": "notes_transform", track: Ref<TrackId>, scene: ClipRef, notes: NotesRef, how: NoteTransform, } | { "type": "clip_launch", track: Ref<TrackId>, scene: ClipRef, } | { "type": "launch_set_quantize", quantize: LaunchQuantize, } | { "type": "launch_set_empty_slots", empty_slots: EmptySlots, } | { "type": "clip_set_launch_mode", track: Ref<TrackId>, scene: ClipRef, mode: LaunchMode, } | { "type": "clip_set_launch_quantize", track: Ref<TrackId>, scene: ClipRef, quantize: LaunchQuantize | null, } | { "type": "clip_set_follow", track: Ref<TrackId>, scene: ClipRef, 
 /**
  * 間隔 (1〜1024)
  */

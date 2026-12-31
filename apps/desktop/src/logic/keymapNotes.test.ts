@@ -16,6 +16,10 @@ test("the keys of the notes work in the piano roll and its strengths only, and o
     "note_paste",
     "note_duplicate",
     "note_quantize",
+    "note_double",
+    "note_halve",
+    "note_reverse",
+    "note_invert",
     "note_all",
   ]);
 });
