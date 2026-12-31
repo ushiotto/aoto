@@ -227,3 +227,47 @@ fn a_recording_asked_for_becomes_a_clip_and_the_window_is_told() {
     studio.edit(Command::Undo);
     assert!(clip(&studio.run(&Request::Show)).is_none());
 }
+
+/// 重ねて弾いた音は、録り終える前に、次の周のデバイスの出力から聞こえる。流れを開き直しても残る。文書は変わらない。
+#[test]
+fn an_overdub_reaches_the_output_in_the_next_lap() {
+    let mut studio = Studio::with_keys("dub");
+    let (track, scene) = (2.into(), 1.into());
+    studio.edit(Command::ClipLaunch { track, scene });
+    let slot = SlotRef {
+        track,
+        scene: 1.into(),
+    };
+    studio.run(&Request::RecordStart {
+        slot,
+        quantize: None,
+        expected: ANY,
+    });
+    studio.edit(Command::TransportStart);
+    // `blocks` のうちに、音が出たか。
+    let go = |studio: &mut Studio, blocks: usize| {
+        let mut sounds = false;
+        for block in 1..=blocks {
+            let out = studio.pump(BLOCK).unwrap_or_default();
+            sounds |= out.iter().any(|own| *own != 0.0);
+            if block % 5 == 0 {
+                studio.state.tick_audio();
+                studio.state.tend_performance();
+            }
+        }
+        sounds
+    };
+    let before = studio.run(&Request::Show).project;
+    assert!(!go(&mut studio, BEAT), "空のクリップ");
+    studio.key([0x90, 60, 90]);
+    assert!(go(&mut studio, BEAT / 2), "手");
+    studio.key([0x80, 60, 0]);
+    go(&mut studio, BEAT);
+    // 次の周の、同じ拍の手前まで。
+    assert!(!go(&mut studio, BEAT * 2), "まだ");
+    assert!(go(&mut studio, BEAT), "次の周");
+    studio.run(&Request::AudioRestart);
+    go(&mut studio, BEAT);
+    assert_eq!(studio.run(&Request::Show).project, before);
+    assert!(go(&mut studio, BEAT * 4), "開き直したあと");
+}
