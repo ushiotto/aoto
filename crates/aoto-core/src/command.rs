@@ -1142,41 +1142,42 @@ commands! {
         },
     }
     edit Lfos {
-        /// トラックに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる (マスターには足せない)。
+        /// トラックかマスターに LFO を足す。動かす先は、まだない (lfo-set-depth で足す)。どの種類のトラックにも足せる。
+        /// マスターの LFO が動かせるのは、マスターの音量と、マスターのデバイスの値。
         /// rate は、1 周の拍数 (`4`、`0.25`。0.0625 から 256) か、1 秒に回る数 (`0.5hz`。0.01hz から 20hz)。
         /// 拍なら、位相は曲の位置だけで決まる (頭出しとループの折り返しで、曲と一緒に跳ぶ。曲のループが 1 周より短いと、折り返すたびに跳ぶ)。
         /// hz なら、再生を始めてから鳴らした長さだけで決まる (始めるたびに、周の頭から)。どちらも、止めているあいだは止まる
         LfoAdd {
-            track: TrackRef,
+            track: HostRef,
             #[cfg_attr(feature = "cli", arg(value_enum))]
             shape: LfoShape,
             rate: LfoRate,
         },
-        /// LFO を消す。動かしていた値は、もとの値に戻る。一覧は show の tracks の lfos
-        LfoRemove { track: TrackRef, lfo: LfoRef },
+        /// LFO を消す。動かしていた値は、もとの値に戻る。一覧は show の tracks と master の lfos
+        LfoRemove { track: HostRef, lfo: LfoRef },
         /// LFO の形を替える。値の飛ぶところ (`square`、`saw`、`sample_hold`) も、つまみを動かしたときより速くは動かない (端から端まで、その値の傾斜の時間)
         LfoSetShape {
-            track: TrackRef,
+            track: HostRef,
             lfo: LfoRef,
             #[cfg_attr(feature = "cli", arg(value_enum))]
             shape: LfoShape,
         },
         /// LFO の速さを替える。書き方は lfo-add と同じ
         LfoSetRate {
-            track: TrackRef,
+            track: HostRef,
             lfo: LfoRef,
             rate: LfoRate,
         },
         /// LFO を、周のどこから始めるかを決める (1 周を 1 とした割合。0 から 1)
         LfoSetPhase {
-            track: TrackRef,
+            track: HostRef,
             lfo: LfoRef,
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
             phase: f32,
         },
         /// `sample_hold` の値を決める種を替える。同じ種なら、同じ周でいつも同じ値
         LfoSetSeed {
-            track: TrackRef,
+            track: HostRef,
             lfo: LfoRef,
             seed: u32,
         },
@@ -1184,7 +1185,7 @@ commands! {
         /// depth は、つまみの端から端までを 1 とした割合 (-1 から 1。負なら逆向き)。もとの値 (手の上書き、なければエンベロープ、なければ
         /// つまみ) に足し、全部の LFO を足してから範囲に収める。つまみの値もエンベロープも変わらない。例: `lfo-set-depth 1 1 device_param/4/cutoff_hz 0.2`
         LfoSetDepth {
-            track: TrackRef,
+            track: HostRef,
             lfo: LfoRef,
             target: EnvelopeTargetRef,
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
@@ -1192,7 +1193,7 @@ commands! {
         },
         /// LFO が target を動かすのをやめる
         LfoClearTarget {
-            track: TrackRef,
+            track: HostRef,
             lfo: LfoRef,
             target: EnvelopeTargetRef,
         },
@@ -1470,8 +1471,8 @@ pub enum CommandError {
     /// LFO が通らない (範囲の外の値、動かせない先、数)。何も変えていない。
     #[error("{0}")]
     Lfo(#[from] LfoError),
-    #[error("track {track} has no LFO {lfo}")]
-    NoSuchLfo { track: TrackRef, lfo: LfoRef },
+    #[error("{} has no LFO {lfo}", .track.named())]
+    NoSuchLfo { track: HostRef, lfo: LfoRef },
     /// チェーンの決まりに反する (音源は動かせない、多すぎる、置けない位置)。何も変えていない。
     #[error("{0}")]
     Chain(#[from] ChainError),

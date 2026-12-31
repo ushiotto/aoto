@@ -57,12 +57,12 @@ fn stage() -> Session {
                 "0:-6:hold 0.0113:-40:hold 0.05:0:hold 0.091:-60 0.17:0 0.2003:-24:hold",
             ),
             Command::LfoAdd {
-                track,
+                track: aoto_core::Host::Track(track),
                 shape: LfoShape::Square,
                 rate: LfoRate::Hz(20.0),
             },
             Command::LfoSetDepth {
-                track,
+                track: aoto_core::Host::Track(track),
                 lfo: 1.into(),
                 target: target(GAIN),
                 depth: 0.2,

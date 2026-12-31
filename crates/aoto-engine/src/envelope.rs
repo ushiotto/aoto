@@ -997,8 +997,26 @@ impl Cursor {
         *self = Self::new(self.target);
     }
 
-    /// `lanes` に替わっても、前のフレームで読んだ値が同じか (読んでいなければ、曲の線の有無と、手のものかが同じか)。
-    pub(crate) fn keeps(&self, lanes: &TrackLanes) -> bool {
+    /// `lanes` と `mods` に替わり、つまみの値が `stored` になっても、前のフレームで読んだ値が同じか (読んでいなければ、曲の線と
+    /// LFO の有無と、手のものかが同じか)。
+    pub(crate) fn keeps(&self, lanes: &TrackLanes, mods: &TrackMods, stored: f32) -> bool {
+        self.keeps_line(lanes) && self.keeps_sway(mods, stored)
+    }
+
+    fn keeps_sway(&self, mods: &TrackMods, stored: f32) -> bool {
+        let knob = mods.find(self.target).and_then(|at| mods.knob(at));
+        let (Some(knob), Some(own)) = (knob, self.swung) else {
+            return knob.is_some() == self.knob.is_some();
+        };
+        let base = if self.seen.is_some() {
+            own.base
+        } else {
+            stored
+        };
+        knob.swing(base, own.now).to_bits() == own.value.to_bits()
+    }
+
+    fn keeps_line(&self, lanes: &TrackLanes) -> bool {
         let song = lanes.find(LineHome::Song, self.target);
         if self.by_hand != lanes.hands_on(self.target) || self.song.is_some() != song.is_some() {
             return false;

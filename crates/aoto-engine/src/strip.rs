@@ -36,7 +36,7 @@ use aoto_core::{Automated, MixParam, SampleRate, Smoothing};
 
 use crate::chain::{db_to_gain, Frame, Smoothed};
 use crate::envelope::{
-    coast, glide, Cursor, Drive, Motion, Pace, Page, Reading, TrackLanes, Trail, RUN, SHORTEST,
+    coast, glide, Cursor, Drive, Motion, Pace, Page, Reading, Trail, RUN, SHORTEST,
 };
 use crate::plan::RenderPlan;
 use crate::route::SWITCH;
@@ -205,10 +205,11 @@ impl Strip {
         self.faders.iter_mut().for_each(Cursor::forget);
     }
 
-    /// 音量の線の読み方が、いままでと同じか: 前のフレームで読んだ値も、読むところも。
-    fn keeps(&self, lanes: &TrackLanes, late: u32) -> bool {
+    /// マスターの音量の読み方が、いままでと同じか: 線と LFO から前のフレームで読んだ値も、読むところも。
+    fn keeps(&self, plan: &RenderPlan) -> bool {
         let [volume, _] = &self.faders;
-        volume.keeps(lanes) && (self.fresh || self.reading.aims_at(late))
+        volume.keeps(plan.master_lanes(), plan.master_mods(), plan.master_db())
+            && (self.fresh || self.reading.aims_at(plan.mixed_after()))
     }
 
     /// ブロックの先頭で、値を `plan` へ向かわせる。同じ目標を何度言っても、1 度と同じ。
@@ -445,7 +446,7 @@ pub(crate) enum Quiet {
     Sounding,
     /// 無音で、計画が替わっただけ。
     Replaced,
-    /// 無音で、曲の位置か、鳴らすクリップが替わった。
+    /// 無音で、曲の位置か、鳴らすクリップが替わった (止まっていた曲が動きだした)。
     Moved,
 }
 
@@ -486,7 +487,7 @@ impl Master {
             Quiet::Sounding => {}
             // 線の値がいままでと同じなら、線の飛んだところをつないでいる途中も、そのまま続ける: 中身が同じ計画がもう 1 度
             // 届いただけで、つなぎを飛ばさない。
-            Quiet::Replaced if self.fader.keeps(plan.master_lanes(), plan.mixed_after()) => {
+            Quiet::Replaced if self.fader.keeps(plan) => {
                 if !self.fader.is_driven() {
                     self.fader.volume_db.aim(volume_db, 0);
                 }

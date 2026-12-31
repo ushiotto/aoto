@@ -56,7 +56,7 @@ impl Project {
         let clips = host.into_iter().flat_map(Track::every_clip);
         let song = self.lines_of(own.id).into_iter().flatten();
         let envelopes = clips.flat_map(|clip| &clip.envelopes).chain(song);
-        let lfos = host.into_iter().flat_map(|own| &own.lfos);
+        let lfos = self.lfos_of(own.id).into_iter().flatten();
         let targets = lfos.flat_map(|lfo| &lfo.targets);
         let mapped = self.mappings.iter().filter(
             |own| matches!(own.target, MapTarget::DeviceParam { device, .. } if devices.contains(&device)),

@@ -7,7 +7,7 @@
 use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, Session};
-use aoto_file::format::{decode, encode, CURRENT_VERSION};
+use aoto_file::format::{decode, encode};
 use serde_json::{json, Value};
 
 fn edited(text: &str, at: &str, edit: impl FnOnce(&mut Value)) -> String {
@@ -91,7 +91,7 @@ fn the_history_of_asset_edits_survives_a_save_and_returns_the_same_ids() {
 /// 書き換えられたファイルの表。フォルダの外を指す書き方は、どれも知らない項目か、指紋の形でないもの。
 #[test]
 fn a_hostile_asset_table_is_refused() {
-    let text = fixture(&format!("v{CURRENT_VERSION}-assets.aoto"));
+    let text = fixture("v43-assets.aoto");
     let asset = "/payload/project/assets/0";
     for (key, value) in [
         ("path", json!("../../secret.wav")),

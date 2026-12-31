@@ -819,7 +819,10 @@ impl Engine {
             Turn::Retriggered => Whose::Retriggered,
             Turn::Kept => Whose::All,
         };
-        let moved = quiet != Quiet::Sounding && (sought || turn == Turn::Retriggered);
+        // 止まっていたところから動くのも、移ったうち: 位置は同じでも、秒の速さの LFO は周の頭に戻る。
+        let began = halted && self.is_rolling();
+        let moved = sought || began || turn == Turn::Retriggered;
+        let moved = moved && quiet != Quiet::Sounding;
         let quiet = if moved { Quiet::Moved } else { quiet };
         self.enter(plan, whose, Beats::ZERO, quiet);
     }

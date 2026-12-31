@@ -92,19 +92,19 @@ fn orders(act: &Act) -> Vec<Command> {
             quantize(LaunchQuantize::None),
         ],
         Act::Sway(lfo, to, depth) => vec![Command::LfoSetDepth {
-            track,
+            track: aoto_core::Host::Track(track),
             lfo: (*lfo).into(),
             target: target(TARGETS[*to].to),
             depth: *depth,
         }],
         Act::Shape(lfo, shape, rate) => vec![
             Command::LfoSetShape {
-                track,
+                track: aoto_core::Host::Track(track),
                 lfo: (*lfo).into(),
                 shape: *shape,
             },
             Command::LfoSetRate {
-                track,
+                track: aoto_core::Host::Track(track),
                 lfo: (*lfo).into(),
                 rate: *rate,
             },
@@ -161,7 +161,14 @@ fn agree_laid_out(
     arrange(&mut session);
     for (shape, rate) in shapes {
         let (shape, rate) = (*shape, *rate);
-        run(&mut session, &[Command::LfoAdd { track, shape, rate }]);
+        run(
+            &mut session,
+            &[Command::LfoAdd {
+                track: aoto_core::Host::Track(track),
+                shape,
+                rate,
+            }],
+        );
     }
     run(&mut session, &[start.command()]);
     acts.sort_by_key(|(at, _)| *at);

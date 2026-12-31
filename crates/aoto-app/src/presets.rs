@@ -60,8 +60,6 @@ pub enum Misfit {
     WholeRack,
     #[error("only the preset of a rack takes the place of a rack: to have this one instead, remove the rack (rack-remove) and load it without --replaces-rack")]
     NotARack,
-    #[error("it has an LFO, and the master has no place for one")]
-    NoLfoHere,
     #[error(transparent)]
     Refused(CommandError),
 }
@@ -292,15 +290,6 @@ fn entry(entry: Entry) -> PresetEntry {
     }
 }
 
-/// チェーンの持ち主に、何の置き場があるか。
-#[derive(Clone, Copy)]
-struct Place {
-    /// 音源。
-    plays: bool,
-    /// LFO。トラックにはどれにもある。
-    sways: bool,
-}
-
 /// 置き換えるもの。
 #[derive(Clone, Copy)]
 enum Gone {
@@ -309,25 +298,22 @@ enum Gone {
     Rack,
 }
 
-/// `preset` を、`place` のチェーンに当てられない理由。`replaces` は、置き換えるもの。
+/// `preset` を、(`plays` なら、音源のある) チェーンに当てられない理由。`replaces` は、置き換えるもの。
 /// 中身だけで決まるもの: 読み込み ([`edits`]) も、並べる答え ([`misfits`]) も、これに尋ねる。
-fn misfit(preset: &Preset, place: Place, replaces: Option<Gone>) -> Option<Misfit> {
-    let Place { plays, sways } = place;
+fn misfit(preset: &Preset, plays: bool, replaces: Option<Gone>) -> Option<Misfit> {
     let own = match preset {
         Preset::Chain { .. } => {
             return match (plays, preset.plays()) {
                 (false, true) => Some(Misfit::NoInstrumentHere),
                 (true, false) => Some(Misfit::NeedsInstrument),
-                _ if !sways && !preset.lfos().is_empty() => Some(Misfit::NoLfoHere),
                 _ => replaces.map(|gone| match gone {
                     Gone::Device(_) => Misfit::WholeChain,
                     Gone::Rack => Misfit::NotARack,
                 }),
             }
         }
-        Preset::Rack { lfos, .. } => {
+        Preset::Rack { .. } => {
             return match replaces {
-                _ if !sways && !lfos.is_empty() => Some(Misfit::NoLfoHere),
                 Some(Gone::Device(_)) => Some(Misfit::WholeRack),
                 Some(Gone::Rack) | None => None,
             }
@@ -371,14 +357,12 @@ fn misfits(preset: &Preset) -> Vec<PresetMisfit> {
         (PresetHost::Group, TrackRole::Group.has_instrument()),
         (PresetHost::Master, false),
     ] {
-        let sways = host != PresetHost::Master;
-        let place = Place { plays, sways };
-        match misfit(preset, place, None) {
+        match misfit(preset, plays, None) {
             Some(why) => add(why, Some(host), None),
-            None => fitting = fitting.or(Some(place)),
+            None => fitting = fitting.or(Some(plays)),
         }
     }
-    let instead = |gone| fitting.and_then(|place| misfit(preset, place, Some(gone)));
+    let instead = |gone| fitting.and_then(|plays| misfit(preset, plays, Some(gone)));
     for part in [ChainPart::Notes, ChainPart::Instrument, ChainPart::Audio] {
         if let Some(why) = instead(Gone::Device(part)) {
             add(why, None, Some(part));
@@ -402,15 +386,14 @@ pub(crate) fn envelopes(project: &Project) -> usize {
 
 /// LFO が動かす先の数。
 pub(crate) fn pulls(project: &Project) -> usize {
-    let lfos = project.tracks.iter().flat_map(|track| &track.lfos);
+    let tracks = project.tracks.iter().flat_map(|track| &track.lfos);
+    let lfos = tracks.chain(&project.master.lfos);
     lfos.map(|lfo| lfo.targets.len()).sum()
 }
 
-/// チェーンの持ち主の LFO。マスターにはない。
+/// チェーンの持ち主の LFO。
 fn lfos(project: &Project, host: Host<TrackId>) -> &[Lfo] {
-    let Host::Track(id) = host else { return &[] };
-    let track = project.tracks.iter().find(|own| own.id == id);
-    track.map_or(&[], |track| &track.lfos)
+    project.lfos_of(host).unwrap_or_default()
 }
 
 /// LFO の先のデバイス。デバイスの値でなければ `None`。
@@ -771,14 +754,10 @@ pub(crate) fn edits(
     let replaced = devices.iter().find(|own| Some(own.id) == spot.replaces);
     let gone = replaced.map(|own| Gone::Device(own.kind().part()));
     let gone = gone.or(spot.replaces_rack.map(|_| Gone::Rack));
-    let place = Place {
-        plays: instrument.is_some(),
-        sways: spot.host != Host::Master,
-    };
     if spot.replaces.is_some() && spot.replaces_rack.is_some() {
         return Err(Misfit::TwoPlaces);
     }
-    if let Some(why) = misfit(preset, place, gone) {
+    if let Some(why) = misfit(preset, instrument.is_some(), gone) {
         return Err(why);
     }
     let mut edits = Vec::new();
@@ -831,14 +810,9 @@ pub(crate) fn edits(
                     })
                 });
                 edits.extend(named);
-                sway(
-                    &mut edits,
-                    track,
-                    (lfos(project, spot.host), devices),
-                    swaying,
-                    Base::default(),
-                );
             }
+            let swayed = (lfos(project, spot.host), devices);
+            sway(&mut edits, host, swayed, swaying, Base::default());
         }
         Preset::Rack {
             devices: wanted,
@@ -881,10 +855,8 @@ pub(crate) fn edits(
                 let own = wanted.get(device.checked_sub(1)?)?;
                 own.settings.get(param)
             });
-            if let Host::Track(track) = host {
-                let lfos = lfos(project, spot.host);
-                sway(&mut edits, track, (lfos, gone), swaying, base);
-            }
+            let lfos = lfos(project, spot.host);
+            sway(&mut edits, host, (lfos, gone), swaying, base);
         }
         Preset::Device(device) if device.settings.kind().part() == ChainPart::Instrument => {
             let own = instrument.and_then(|index| devices.get(index));
@@ -958,7 +930,7 @@ fn rack_place<'a>(
 /// `devices` を抜いて先のなくなる LFO を消し、`wanted` を、うしろに足す。はじめから先のなかった LFO には、触らない。
 fn sway(
     edits: &mut Vec<Command>,
-    track: TrackRef,
+    track: HostRef,
     (lfos, devices): (&[Lfo], &[Device]),
     wanted: &[PresetLfo],
     base: Base,

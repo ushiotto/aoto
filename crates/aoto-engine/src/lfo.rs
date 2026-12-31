@@ -22,7 +22,7 @@
 //! かけてつなぐ。どこでも、つまみの端から端までを、その値の傾斜の時間 (多くは 5 ms) より速くは動かない。
 
 use aoto_core::{
-    Automated, Beats, Lfo, LfoRate, LfoShape, SampleFrame, SampleRate, Track, TICKS_PER_BEAT,
+    Automated, Beats, Lfo, LfoRate, LfoShape, SampleFrame, SampleRate, TICKS_PER_BEAT,
 };
 
 use crate::envelope::{Ring, Scale};
@@ -345,22 +345,15 @@ impl Knob {
     }
 }
 
-/// トラック 1 つの、LFO が揺らすつまみ。
+/// トラック 1 つ (かマスター) の、LFO が揺らすつまみ。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TrackMods {
     knobs: Vec<Knob>,
 }
 
 impl TrackMods {
-    /// LFO のないもの。
-    pub(crate) const NONE: &'static Self = &Self { knobs: Vec::new() };
-
-    /// 確保する (制御側で呼ぶ)。
-    pub(crate) fn of(track: &Track, rate: SampleRate) -> Self {
-        Self::from(&track.lfos, rate)
-    }
-
-    fn from(lfos: &[Lfo], rate: SampleRate) -> Self {
+    /// トラックかマスターの LFO `lfos` の。確保する (制御側で呼ぶ)。
+    pub(crate) fn of(lfos: &[Lfo], rate: SampleRate) -> Self {
         let mut knobs: Vec<Knob> = Vec::new();
         for (index, lfo) in lfos.iter().enumerate() {
             let wave = Wave::new(lfo, rate);
@@ -410,7 +403,7 @@ pub fn swung(
     (at, played): (Beats, u64),
     rate: SampleRate,
 ) -> Option<f32> {
-    let mods = TrackMods::from(lfos, rate);
+    let mods = TrackMods::of(lfos, rate);
     let knob = mods.knob(mods.find(target)?)?;
     let now = Instant {
         beat: at.ticks(),

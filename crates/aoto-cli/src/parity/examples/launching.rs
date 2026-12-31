@@ -141,14 +141,19 @@ pub(crate) fn envelopes() -> Vec<(Request, bool)> {
             target: "track_mix/volume_db".parse().expect("target"),
         }),
         ok(Command::LfoAdd {
-            track,
+            track: Host::Track(track),
             shape: aoto_core::LfoShape::SawDown,
             rate: aoto_core::LfoRate::Beats(0.25),
         }),
         no(Command::LfoAdd {
-            track,
+            track: Host::Track(track),
             shape: aoto_core::LfoShape::Sine,
             rate: aoto_core::LfoRate::Hz(200.0),
+        }),
+        ok(Command::LfoAdd {
+            track: Host::Master,
+            shape: aoto_core::LfoShape::Sine,
+            rate: aoto_core::LfoRate::Hz(0.5),
         }),
     ]
 }

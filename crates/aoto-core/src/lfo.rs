@@ -1,10 +1,11 @@
-//! トラックの LFO: 決まった形をくり返して、同じトラックの値を揺らす。
+//! トラックとマスターの LFO: 決まった形をくり返して、同じトラック (かマスター) の値を揺らす。
 //!
 //! # 置き場所と先
 //!
 //! LFO は **トラックのもの** ([`crate::Track::lfos`])。デバイスではないので、チェーンの並びにも、音の通り道にも入らない。どの種類の
-//! トラックにもある (リターンとグループには、クリップがなくても、揺らしたいデバイスがある)。マスターにはない: エンベロープと
-//! 同じで、先 ([`Automated`]) は「このトラックのもの」と書くので、トラックでないものは指せない。
+//! トラックにもある (リターンとグループには、クリップがなくても、揺らしたいデバイスがある)。マスターにもある
+//! ([`crate::Master::lfos`]): 揺らせるのは、マスターの音量と、マスターのデバイスの値。先 ([`Automated`]) は「この持ち主のもの」と書くので、
+//! ほかのトラックのものは指せない。
 //!
 //! 1 つの LFO が、いくつかの先を、別々の量で動かす ([`LfoTarget`])。先はエンベロープと同じもので、デバイスは ID で指すので、
 //! 並べ替えても同じものを動かす。先が消えるときは、そこを指すものだけが同じ編集の中で消え、Undo で一緒に戻る。
@@ -35,9 +36,10 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{order, Automated};
-use crate::ids::{InvalidSelector, LfoId};
-use crate::parameters::Automation;
-use crate::project::{SameBits, Track};
+use crate::ids::{Host, InvalidSelector, LfoId, TrackId};
+use crate::mixer::Master;
+use crate::parameters::{Automation, ParamValue};
+use crate::project::{Project, SameBits, Track};
 
 /// トラック 1 つの LFO の数の上限。
 pub const MAX_LFOS_PER_TRACK: usize = 8;
@@ -320,16 +322,45 @@ impl Lfo {
 
 /// `track` の LFO が、決まりに合い、先がどれもそのトラックにあるか。違えば、番号 (1 始まり) と理由。
 pub(crate) fn check_lfos(track: &Track) -> Result<(), (usize, LfoError)> {
-    let found = track.lfos.len();
+    check_all(&track.lfos, |target| track.stored(target))
+}
+
+/// 並び `lfos` が、決まりに合い、先がどれも `stored` にあるか。
+fn check_all(
+    lfos: &[Lfo],
+    stored: impl Fn(Automated) -> Option<ParamValue>,
+) -> Result<(), (usize, LfoError)> {
+    let found = lfos.len();
     if found > MAX_LFOS_PER_TRACK {
         return Err((found, LfoError::TooMany { found }));
     }
-    for (number, lfo) in (1..).zip(&track.lfos) {
+    for (number, lfo) in (1..).zip(lfos) {
         lfo.check().map_err(|error| (number, error))?;
         let mut targets = lfo.targets.iter().map(|own| own.target);
-        if let Some(target) = targets.find(|target| track.stored(*target).is_none()) {
+        if let Some(target) = targets.find(|target| stored(*target).is_none()) {
             return Err((number, LfoError::NoSuchTarget { target }));
         }
     }
     Ok(())
+}
+
+impl Master {
+    /// LFO が、決まりに合っているか ([`check_lfos`] と同じ)。
+    pub(crate) fn check_lfos(&self) -> Result<(), (usize, LfoError)> {
+        check_all(&self.lfos, |target| self.stored(target))
+    }
+}
+
+impl Project {
+    /// `host` の LFO ([`Track::lfos`]、[`Master::lfos`])。そのトラックがなければ `None`。
+    #[must_use]
+    pub fn lfos_of(&self, host: Host<TrackId>) -> Option<&[Lfo]> {
+        match host {
+            Host::Master => Some(&self.master.lfos),
+            Host::Track(id) => {
+                let track = self.tracks.iter().find(|own| own.id == id)?;
+                Some(&track.lfos)
+            }
+        }
+    }
 }

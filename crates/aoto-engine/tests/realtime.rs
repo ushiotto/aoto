@@ -2313,6 +2313,93 @@ fn moving_the_master_along_the_song_never_allocates_or_frees() {
     assert!(heard > 40, "{heard}");
 }
 
+/// マスターの LFO が音量とデバイスを揺らしているあいだも (線と一緒でも、LFO だけでも)、頭出し・停止・量の書き換え・LFO の抜き差し・遅れの
+/// 長くなる計画への取り替えのどれも、確保も解放もしない。
+#[test]
+fn swaying_the_master_with_lfos_never_allocates_or_frees() {
+    let mut s = Session::demo();
+    let set = |to: &str, points: &str| Command::EnvelopeSet {
+        track: HostRef::Master,
+        scene: LineHome::Song,
+        target: to.parse().unwrap(),
+        points: (points.split_whitespace())
+            .map(|own| own.parse().unwrap())
+            .collect(),
+    };
+    let add = |rate| Command::LfoAdd {
+        track: HostRef::Master,
+        shape: aoto_core::LfoShape::Sine,
+        rate,
+    };
+    let depth = |lfo: usize, to: &str, depth| Command::LfoSetDepth {
+        track: HostRef::Master,
+        lfo: lfo.into(),
+        target: to.parse().unwrap(),
+        depth,
+    };
+    let insert = |position, kind| Command::DeviceInsert {
+        track: HostRef::Master,
+        position,
+        kind,
+        chain: None,
+    };
+    let mut steps = vec![
+        insert(1, DeviceKind::Limiter),
+        insert(2, DeviceKind::Eq),
+        set("track_mix/volume_db", "0:-9 1:0"),
+        add(aoto_core::LfoRate::Hz(20.0)),
+        depth(1, "track_mix/volume_db", 0.1),
+        depth(1, "device_param/2/eq_bell1_db", 0.5),
+        add(aoto_core::LfoRate::Beats(0.25)),
+        depth(2, "device_param/2/eq_bell1_db", 0.5),
+        Command::SceneLaunch { scene: 3.into() },
+    ];
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0_f32; 1_024];
+    let mut heard = 0;
+    for round in 0..60 {
+        for step in &steps {
+            s.dispatch(step).unwrap();
+        }
+        steps = vec![match round {
+            10 | 25 => insert(1, DeviceKind::Saturator),
+            20 | 50 => Command::DeviceRemove {
+                track: HostRef::Master,
+                device: 1.into(),
+            },
+            30 => Command::EnvelopeClear {
+                track: HostRef::Master,
+                scene: LineHome::Song,
+                target: "track_mix/volume_db".parse().unwrap(),
+            },
+            35 => Command::LfoRemove {
+                track: HostRef::Master,
+                lfo: 1.into(),
+            },
+            40 => Command::TransportStop,
+            45 => Command::SceneLaunch { scene: 3.into() },
+            _ if round % 3 == 0 => Command::TransportSeek {
+                position: "1.5".parse().unwrap(),
+            },
+            // LFO 1 は途中で消えるので、いつもある、終わりのものを。
+            _ => depth(
+                if round < 35 { 2 } else { 1 },
+                "track_mix/volume_db",
+                0.01 * (round % 7) as f32,
+            ),
+        }];
+        sender.send(plan(&s));
+        assert_no_alloc(|| {
+            let plan = receiver.latest().expect("a plan");
+            engine.render(plan, &mut out);
+        });
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+        sender.reclaim();
+    }
+    assert!(heard > 40, "{heard}");
+}
+
 /// 上限いっぱいの LFO が、すべてのトラックの値を揺らしているあいだも、頭出し・停止・速さの書き換え・先のデバイスの抜き差し・遅れの
 /// 長くなる計画への取り替えのどれも、確保も解放もしない。
 #[test]

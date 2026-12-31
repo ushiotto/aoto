@@ -1553,9 +1553,9 @@ fn a_chain_takes_the_lfos_that_move_it_and_says_what_it_left() {
     assert_eq!(project(&app).tracks[0], before.tracks[0]);
 }
 
-/// マスターには LFO の置き場がなく、トラックの数の上限も超えない。どちらも、何も変えずに断る。
+/// LFO のあるチェーンは、マスターにも当てられ、マスターからもしまえる。LFO の数の上限は超えず、何も変えずに断る。
 #[test]
-fn a_chain_with_an_lfo_is_refused_where_there_is_no_place_for_it() {
+fn a_chain_with_an_lfo_goes_on_the_master_and_never_over_the_limit() {
     let work = Workspace::new("lfo-misfits");
     let mut app = work.app();
     edit(&mut app, Command::ReturnAdd { name: "r".into() });
@@ -1578,20 +1578,38 @@ fn a_chain_with_an_lfo_is_refused_where_there_is_no_place_for_it() {
         },
     );
     run(&mut app, &save("space", place, None));
-    assert_eq!(
-        misfit(&mut app, &load("space", HostRef::Master)),
-        Misfit::NoLfoHere
-    );
+    run(&mut app, &load("space", HostRef::Master));
+    {
+        let master = &project(&app).master;
+        let [lfo] = &master.lfos[..] else {
+            panic!("{:?}", master.lfos)
+        };
+        let target = Automated::DeviceParam {
+            device: master.devices[0].id,
+            param: ParamId::CutoffHz,
+        };
+        assert_eq!(lfo.depth(target), Some(0.5));
+        assert_eq!(lfo.rate, LfoRate::Hz(1.0));
+    }
+    // マスターからしまったものは、もとと同じ中身。
+    run(&mut app, &save("from-master", HostRef::Master, None));
+    let track_lfos = project(&app).tracks[place - 1].lfos.clone();
+    run(&mut app, &load("from-master", place));
+    let again = &project(&app).tracks[place - 1].lfos;
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].targets.len(), track_lfos[0].targets.len());
+    assert_eq!(again[0].seed, track_lfos[0].seed);
+    // 当て直すと、抜いたデバイスと一緒に、前の LFO も入れ替わる。
+    run(&mut app, &load("from-master", HostRef::Master));
+    assert_eq!(project(&app).master.lfos.len(), 1);
     let listed = run(&mut app, &Request::PresetList).presets.expect("report");
     let listed = listed.presets.expect("list");
     let entry = listed
         .iter()
         .find(|own| own.name == "space")
         .expect("listed");
-    let mut hosts = entry.misfits.iter();
-    assert!(hosts.any(
-        |own| own.hosts == [PresetHost::Master] && own.reason == Misfit::NoLfoHere.to_string()
-    ));
+    let mut hosts = entry.misfits.iter().flat_map(|own| &own.hosts);
+    assert!(!hosts.any(|own| *own == PresetHost::Master));
     edit(
         &mut app,
         Command::ReturnAdd {
