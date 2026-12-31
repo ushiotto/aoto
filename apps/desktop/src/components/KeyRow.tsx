@@ -1,7 +1,8 @@
 import type { Action } from "../logic/action";
 import type { ChainHost } from "../logic/host";
 import { homeOf } from "../logic/racks";
-import { keyTargets, setKey } from "../logic/routing";
+import { keyTargets } from "../logic/routeTargets";
+import { setKey } from "../logic/routing";
 import type { DeviceId, TrackId, View } from "../types";
 import { RouteSelect } from "./RouteSelect";
 

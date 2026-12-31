@@ -208,6 +208,7 @@ pub(crate) fn follow_take(
                 (TakeFate::Nothing, _) if until == Until::Begun => {
                     Err(CliError::App(Failure::Cancelled {
                         message: format!("recording {take} was stopped before it began"),
+                        app: None,
                     }))
                 }
                 _ => Ok(answer),

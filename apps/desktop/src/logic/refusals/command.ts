@@ -2,6 +2,7 @@
 import { LIMITS } from "../../parameters";
 import type { CommandError, Project, Refusal, Supply, TrackRole } from "../../types";
 import { MIX_NAMES } from "../laneValues";
+import { appText } from "./app";
 import { innerText, isInner, type InnerReason } from "./inner";
 import { missingText, type MissingReason } from "./missing";
 import { namesIn, type Names } from "./names";
@@ -142,5 +143,9 @@ export const reasonText = (why: CommandError, project: Project): string => comma
 export type Refused = Refusal & { said?: string };
 
 /** 断り `refusal` に、画面の文を付ける。`project` は、いま画面にあるもの。 */
-export const explained = (refusal: Refusal, project?: Project): Refused =>
-  refusal.why === undefined || project === undefined ? refusal : { ...refusal, said: reasonText(refusal.why, project) };
+export function explained(refusal: Refusal, project?: Project): Refused {
+  if (refusal.app !== undefined) return { ...refusal, said: appText(refusal.app) };
+  return refusal.why === undefined || project === undefined
+    ? refusal
+    : { ...refusal, said: reasonText(refusal.why, project) };
+}

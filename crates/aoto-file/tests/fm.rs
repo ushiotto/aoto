@@ -2,20 +2,18 @@
 
 #![cfg(test)]
 
+#[path = "common/opening.rs"]
+mod opening;
+
 use aoto_cases::stored::{files, fixture};
 
-use aoto_core::{Command, Session};
+use aoto_core::Command;
 use aoto_file::format::decode;
+use opening::opens;
 use serde_json::{json, Value};
 
 fn json_of(text: &str) -> Value {
     serde_json::from_str(text).expect("json")
-}
-
-fn opens(file: &Value) -> Result<Session, String> {
-    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
-    aoto_file::validation::validate(&session).map_err(|error| error.to_string())?;
-    Ok(session)
 }
 
 /// 音源の `fm_*` を外す。外した数を返す。

@@ -2,6 +2,7 @@
 import type { FailureKind } from "../types";
 import type { Delivery } from "./outbox";
 import { briefly, whyNot } from "./refusal";
+import { diskText } from "./refusals/appFile";
 import type { Refused } from "./refusals/command";
 
 export interface FoundWhy {
@@ -15,22 +16,16 @@ export interface FoundWhy {
 
 const LOST: ReadonlySet<FailureKind> = new Set(["sound_gone", "sound_changed", "sound_not_downloaded"]);
 
-/** 読む許可がないときの、OS の断りの番号 (macOS と Linux で同じ)。文の終わりにある。 */
-const FORBIDDEN = /\(os error (?:1|13)\)$/u;
-
-/** `path` の音への頼みが、通らなかった理由。どの音のことかは欄に名前で出ているので、知らない理由からも、文のはじめの場所は省く。 */
-export function foundWhy(delivery: Delivery, path: string): FoundWhy {
+/** 音への頼みが、通らなかった理由。 */
+export function foundWhy(delivery: Delivery): FoundWhy {
   if (!delivery.sent || delivery.outcome.ok) return { text: whyNot(delivery), full: whyNot(delivery), lost: false };
-  return refusedWhy(delivery.outcome.refusal, path);
+  return refusedWhy(delivery.outcome.refusal);
 }
 
-/** `path` の音が、`refusal` で断られた理由。 */
-export function refusedWhy(refusal: Refused, path: string): FoundWhy {
+/** 音が、`refusal` で断られた理由。どの音のことかは欄に名前で出ているので、ディスクの断りでは、名前を省く。 */
+export function refusedWhy(refusal: Refused): FoundWhy {
   const { short, full } = briefly(refusal);
-  const lost = LOST.has(refusal.kind);
-  // 種類で分かるものは、文を読まない: 文には場所も入っていて、何とでも書いてありうる。
-  if (short !== null) return { text: short, full, lost };
-  const { message } = refusal;
-  if (FORBIDDEN.test(message)) return { text: "読む許可がありません。アクセス権を確かめてください", full, lost };
-  return { text: message.startsWith(`${path}: `) ? message.slice(path.length + 2) : message, full, lost };
+  const { app } = refusal;
+  const text = app?.name === "disk" ? diskText(app.of.why) : (short ?? full);
+  return { text, full, lost: LOST.has(refusal.kind) };
 }

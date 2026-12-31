@@ -4,7 +4,8 @@
 // 違うことがある。だから、したことは、いつもアプリの答えから言う。
 import type { AssetFile, AssetReport, QuarantinedAssets, Request, ResultOf, View } from "../types";
 import { isResultOf, placeOf } from "./assetCheck";
-import { formatBytes, formatWhen } from "./recoveryDialog";
+import { formatBytes } from "./bytes";
+import { formatWhen } from "./recoveryDialog";
 
 /** 隔離してから、aoto が消してよくなるまでの日数 (アプリの期限と同じ。crates/aoto-harness/tests/gui_dialogs/tidying.rs が、本物のアプリと突き合わせる)。 */
 export const KEPT_DAYS = 30;

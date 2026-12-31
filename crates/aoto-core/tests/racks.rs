@@ -253,7 +253,7 @@ fn a_compressor_in_a_rack_gets_no_key_and_the_window_is_told() {
     let sources = &refused[0].sources;
     assert_eq!(sources.len(), 1, "どのトラックも、同じ理由");
     assert_eq!(sources[0].to.len(), 2);
-    assert_eq!(sources[0].reason, keyed.to_string());
+    assert_eq!(sources[0].why, RoutingError::Rack(keyed).into());
     session.dispatch(&key(None)).expect("no key is fine");
 
     // 鍵のあるコンプレッサーは、ラックに入らない。

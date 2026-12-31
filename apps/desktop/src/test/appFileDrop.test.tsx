@@ -89,9 +89,10 @@ test("a slot that is filled meanwhile no longer takes the file", async () => {
 });
 
 test("what the app says about a file it cannot read is in the bar", async () => {
-  answering({ kind: "rejected", message: "this is not a WAV file" });
+  const app = { name: "unsupported_sound", of: { path: "/tmp/notes.txt" } } as const;
+  answering({ kind: "rejected", message: "this is not a WAV file", app });
   await sent(carryFiles(["/tmp/notes.txt"], null));
-  expect(said()).toContain("this is not a WAV file");
+  expect(said()).toContain("「notes.txt」は、読めない形式です");
 });
 
 test("the window listens once, however often the screen is drawn", () => {

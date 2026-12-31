@@ -3,6 +3,7 @@ import { namesIn } from "../logic/refusals/names";
 import type { Project } from "../types";
 import { project, track } from "./fixtures";
 
+export { APP_REASONS } from "../bindings/APP_REASONS";
 export { REFUSALS } from "../bindings/REFUSALS";
 
 /** 見本の指すものが、1 つもない。 */
