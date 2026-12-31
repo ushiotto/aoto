@@ -54,6 +54,7 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"empty_take"},
   {"name":"take_placed"},
   {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"forbidden"}},
+  {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"not_allowed"}},
   {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"full"}},
   {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"gone"}},
   {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"read_only"}},

@@ -733,6 +733,7 @@ pub fn of_the_app() -> Vec<AppReason> {
     let mut all = plain_of_the_app();
     let disk = [
         DiskRefusal::Forbidden,
+        DiskRefusal::NotAllowed,
         DiskRefusal::Full,
         DiskRefusal::Gone,
         DiskRefusal::ReadOnly,
