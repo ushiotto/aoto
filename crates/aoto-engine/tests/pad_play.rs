@@ -11,13 +11,14 @@
 mod sampler_support;
 
 use aoto_core::{
-    BandSwitch, Command, DeviceKind, Generation, MidiMessage, PadId, ParamHome, ParamId,
+    BandSwitch, Command, DeviceKind, Generation, Grid, MidiMessage, PadId, ParamHome, ParamId,
     ParamValue, SampleMode, SongPosition, TrackId,
 };
+use aoto_engine::jot::{JotOrder, Jotted};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
 use aoto_engine::marks::{Marked, PlayedMark};
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::record::AskedAt;
+use aoto_engine::record::{AskedAt, RecordOrder};
 use aoto_engine::{Engine, Play};
 use aoto_pcm::SoundKey;
 use sampler_support::*;
@@ -389,4 +390,54 @@ fn a_pressed_pad_leaves_no_mark_of_the_performance() {
     let sources = |mark: &&PlayedMark| matches!(mark.what, Marked::Source { .. });
     assert_eq!(alone.iter().filter(wraps).count(), 2);
     assert_eq!(alone.iter().filter(sources).count(), 2, "{alone:?}");
+}
+
+/// 弾いた鍵の印では、パッドは、そのノートを 250 ms 押したものになる。アームしていなくても鳴るので、出る。
+#[test]
+fn a_pad_is_jotted_down_as_its_note() {
+    let mut studio = kit(&[]);
+    studio.run(&[Command::TransportStart]);
+    let (plan, mut engine) = (studio.plan(), Engine::new(SR));
+    let (track, _) = names(&studio);
+    let transport = studio.session.runtime().transport();
+    engine.jot_down(JotOrder {
+        when: RecordOrder {
+            document: Generation::FIRST,
+            starts: transport.starts(),
+            seeks: transport.seeks(),
+            stops: transport.stops(),
+            start: Grid::None,
+            stop: Grid::None,
+            punch: None,
+        },
+        track,
+        into: None,
+    });
+    let events = [press(&studio, 100, 0), press(&studio, 200, 1)];
+    let mut out = vec![0.0; 2 * HOLD * 2];
+    engine.render_live(&plan, &events, &mut out);
+    let found: Vec<(u64, Jotted)> = engine
+        .jots()
+        .iter()
+        .map(|jot| (jot.frame.get(), jot.what))
+        .collect();
+    let [(0, Jotted::Opened { lap: None }), (
+        100,
+        Jotted::Struck {
+            key: first,
+            pitch: 42,
+            velocity: 100,
+        },
+    ), (
+        200,
+        Jotted::Struck {
+            key: second,
+            pitch: 46,
+            velocity: 100,
+        },
+    ), (12_100, Jotted::Let { key: up }), (12_200, Jotted::Let { key: last })] = found[..]
+    else {
+        panic!("{found:?}");
+    };
+    assert_eq!((first, second), (up, last));
 }

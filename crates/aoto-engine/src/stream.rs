@@ -1146,6 +1146,13 @@ impl Fingers {
         }
     }
 
+    /// `hand` が押さえている鍵の、弾いた音と、ベンドの倍率。
+    pub(crate) fn held_by(&self, hand: Hand) -> impl Iterator<Item = (Strike, f64)> + '_ {
+        let own = self.0.iter().enumerate();
+        let own = own.filter(move |(index, _)| hand.held >> index & 1 == 1);
+        own.filter_map(|(_, own)| own.map(|own| (own.strike, own.bend)))
+    }
+
     pub(crate) fn shift(&mut self, by: i64) {
         for own in self.0.iter_mut().flatten() {
             own.on = own.on.saturating_add(by);
