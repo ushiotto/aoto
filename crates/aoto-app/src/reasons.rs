@@ -32,11 +32,11 @@ fn shown(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn disk(path: &Path, source: &std::io::Error) -> Option<AppReason> {
-    Some(AppReason::Disk {
+fn disk(path: &Path, source: &std::io::Error) -> AppReason {
+    AppReason::Disk {
         path: shown(path),
         why: DiskRefusal::from(source),
-    })
+    }
 }
 
 /// 画面が言う理由。言わないものなら `None`。
@@ -81,9 +81,9 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::OtherRecording { .. }
         | Error::OtherPerformance { .. }
         | Error::TakeInUse { .. }
-        | Error::UnknownTake { .. } => None,
+        | Error::UnknownTake { .. }
         // 画面からは起こせない。
-        Error::PlaybackNeedsApp
+        | Error::PlaybackNeedsApp
         | Error::DocumentNeedsApp
         | Error::InvalidIdentity(_)
         | Error::NoOutline(_)
@@ -91,9 +91,9 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::OutlinePoints { .. }
         | Error::OnePart
         | Error::Several(_)
-        | Error::Hear(_) => None,
+        | Error::Hear(_)
         // 運が悪いときだけ。
-        Error::NoSuchJournal { .. }
+        | Error::NoSuchJournal { .. }
         | Error::NotJournalled { .. }
         | Error::NoWorker(_)
         | Error::JobBroke
@@ -106,7 +106,9 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
 
 fn file(error: &FileError) -> Option<AppReason> {
     match error {
-        FileError::Io { path, source } => disk(path, source),
+        FileError::Io { path, source } | FileError::Recovery(JournalError::Io { path, source }) => {
+            Some(disk(path, source))
+        }
         FileError::Format { path, source } => Some(match source {
             FormatError::Newer { .. } => AppReason::NewerProject { path: shown(path) },
             FormatError::Json(_)
@@ -124,7 +126,6 @@ fn file(error: &FileError) -> Option<AppReason> {
         FileError::Managed { path } => Some(AppReason::ManagedPlace { path: shown(path) }),
         FileError::Foreign { path, .. } => Some(AppReason::ForeignFile { path: shown(path) }),
         FileError::Asset(error) => asset(error),
-        FileError::Recovery(JournalError::Io { path, source }) => disk(path, source),
         FileError::Conflict { .. }
         | FileError::Locked { .. }
         | FileError::NotDurable { .. }
@@ -180,7 +181,7 @@ fn asset(error: &AssetError) -> Option<AppReason> {
 
 fn take(error: &TakeError) -> Option<AppReason> {
     match error {
-        TakeError::Io { path, source } => disk(path, source),
+        TakeError::Io { path, source } => Some(disk(path, source)),
         TakeError::AlreadyPublished { .. } => Some(AppReason::TakePlaced),
         TakeError::NoSuchTake { .. }
         | TakeError::Busy { .. }
@@ -289,7 +290,7 @@ fn slice(error: &SliceError) -> Option<AppReason> {
 fn midi_file(error: &MidiFileError) -> Option<AppReason> {
     match error {
         MidiFileError::Unreadable { path, source } => match source {
-            aoto_midifile::Error::Io(source) => disk(path, source),
+            aoto_midifile::Error::Io(source) => Some(disk(path, source)),
             aoto_midifile::Error::Unsupported
             | aoto_midifile::Error::Invalid
             | aoto_midifile::Error::Truncated
@@ -309,7 +310,7 @@ fn midi_export(error: &MidiExportError) -> Option<AppReason> {
         MidiExportError::Nothing => Some(AppReason::NoNoteToWrite),
         MidiExportError::TooMany => Some(AppReason::LongMidi),
         MidiExportError::LongRest => Some(AppReason::LongRest),
-        MidiExportError::Io { path, source } => disk(path, source),
+        MidiExportError::Io { path, source } => Some(disk(path, source)),
         MidiExportError::File(error) => export(error),
         MidiExportError::NoNotes | MidiExportError::Unwritable(_) => None,
     }
@@ -409,11 +410,11 @@ mod tests {
         }
     }
 
-    fn on_disk(why: DiskRefusal) -> Option<AppReason> {
-        Some(AppReason::Disk {
+    fn on_disk(why: DiskRefusal) -> AppReason {
+        AppReason::Disk {
             path: "/s/a.wav".to_owned(),
             why,
-        })
+        }
     }
 
     #[test]
@@ -426,7 +427,11 @@ mod tests {
             (io::ErrorKind::Interrupted, DiskRefusal::Other),
         ];
         for (kind, why) in kinds {
-            assert_eq!(of(&Error::File(refused(kind))), on_disk(why), "{kind:?}");
+            assert_eq!(
+                of(&Error::File(refused(kind))),
+                Some(on_disk(why)),
+                "{kind:?}"
+            );
         }
         // macOS は、許可がないことを 2 つの番号で言う (アクセス権の 13 と、プライバシーの設定の 1)。
         for code in [1, 13] {
@@ -448,13 +453,13 @@ mod tests {
                 source: io::Error::from(io::ErrorKind::NotFound).into(),
             }),
         ] {
-            assert_eq!(of(&error), on_disk(DiskRefusal::Gone), "{error}");
+            assert_eq!(of(&error), Some(on_disk(DiskRefusal::Gone)), "{error}");
         }
         let several = FileError::Asset(AssetError::Several {
             of: 3,
             refused: vec![gone()],
         });
-        let first = on_disk(DiskRefusal::Gone).map(Box::new);
+        let first = Some(Box::new(on_disk(DiskRefusal::Gone)));
         assert_eq!(
             of(&Error::File(several)),
             Some(AppReason::SeveralRefused {

@@ -637,10 +637,10 @@ fn measured_value_errors() -> Vec<ValueError> {
     ]
 }
 
-/// アプリの断りの理由の、すべての種類。
-pub fn of_the_app() -> Vec<AppReason> {
+/// 値で枝分かれしない、アプリの断りの理由。
+fn plain_of_the_app() -> Vec<AppReason> {
     let path = || "/Users/me/Sounds/kick.wav".to_owned();
-    let mut all = vec![
+    vec![
         AppReason::NotAFile { path: path() },
         AppReason::UnsupportedSound { path: path() },
         AppReason::BrokenSound { path: path() },
@@ -723,7 +723,13 @@ pub fn of_the_app() -> Vec<AppReason> {
         AppReason::PunchIsOver,
         AppReason::EmptyTake,
         AppReason::TakePlaced,
-    ];
+    ]
+}
+
+/// アプリの断りの理由の、すべての種類。
+pub fn of_the_app() -> Vec<AppReason> {
+    let path = || "/Users/me/Sounds/kick.wav".to_owned();
+    let mut all = plain_of_the_app();
     let disk = [
         DiskRefusal::Forbidden,
         DiskRefusal::Full,
