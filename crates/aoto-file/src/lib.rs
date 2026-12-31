@@ -217,12 +217,12 @@ impl FileError {
 /// ファイルが読めないとき、大きすぎるとき、中身が aoto のプロジェクトでないとき、
 /// いまの aoto より新しい版のとき、プロジェクトや履歴にコマンドでは作れない値があるとき。
 pub fn load(path: &Path) -> Result<Session, FileError> {
-    load_identified(path).map(|(session, _)| session)
+    load_identified(&Disk, path).map(|(session, _)| session)
 }
 
 /// 上限 ([`MAX_FILE_BYTES`]) を超えるファイルは、中身を読み込む前に断る。
-fn read_within_limit(path: &Path) -> Result<String, FileError> {
-    let file = std::fs::File::open(path).map_err(FileError::io(path))?;
+fn read_within_limit(files: &(impl Files + ?Sized), path: &Path) -> Result<String, FileError> {
+    let file = files.open_file(path).map_err(FileError::io(path))?;
     read_file_within_limit(file, path)
 }
 
@@ -258,8 +258,11 @@ pub fn load_or_default(path: &Path) -> Result<Session, FileError> {
 /// # Errors
 ///
 /// [`load`] と同じ。
-pub fn load_identified(path: &Path) -> Result<(Session, Identity), FileError> {
-    decode_identified(&read_within_limit(path)?, path)
+pub fn load_identified(
+    files: &(impl Files + ?Sized),
+    path: &Path,
+) -> Result<(Session, Identity), FileError> {
+    decode_identified(&read_within_limit(files, path)?, path)
 }
 
 fn decode_identified(text: &str, path: &Path) -> Result<(Session, Identity), FileError> {
@@ -274,7 +277,19 @@ fn decode_identified(text: &str, path: &Path) -> Result<(Session, Identity), Fil
 ///
 /// 読めないとき、ふつうのファイルでないとき。
 pub fn identity_at(path: &Path) -> Result<Option<Identity>, FileError> {
-    save::resolve(path)?.identity()
+    identity_on(&Disk, path)
+}
+
+/// [`identity_at`] を、ファイルシステムの操作 (`files`) を決めて行う。
+///
+/// # Errors
+///
+/// [`identity_at`] と同じ。
+pub fn identity_on(
+    files: &(impl Files + ?Sized),
+    path: &Path,
+) -> Result<Option<Identity>, FileError> {
+    save::resolve(files, path)?.identity(files)
 }
 
 /// プロジェクトファイルを読み、`change` で書き換え、保存する。ファイルがなければ空のプロジェクトから始める。
@@ -308,7 +323,7 @@ pub fn edit_with<T, E: From<FileError>>(
     path: &Path,
     change: impl FnOnce(&mut Session) -> Result<T, E>,
 ) -> Result<T, E> {
-    let place = save::resolve(path)?;
+    let place = save::resolve(files, path)?;
     let lock = save::lock(&place, wait)?;
     // 排他の中で読んだ中身が、書くときの前提。排他を守らない書き手が割り込んでも、黙って上書きしない。
     // 読むのも、書くのと同じ、開いてあるフォルダの同じ名前から。
@@ -334,7 +349,7 @@ fn read_believing(place: &Place) -> Result<(Session, Belief), FileError> {
 ///
 /// [`load`] と同じ。
 pub fn read_to_edit(path: &Path) -> Result<(Session, Belief), FileError> {
-    read_believing(&save::resolve(path)?)
+    read_believing(&save::resolve(&Disk, path)?)
 }
 
 /// [`edit_unchanged`] がしたこと。
@@ -367,7 +382,7 @@ pub fn edit_unchanged<T, E: From<FileError>>(
     belief: Belief,
     change: impl FnOnce() -> Result<(Session, T), E>,
 ) -> Result<Edited<T>, E> {
-    let place = save::resolve(path)?;
+    let place = save::resolve(files, path)?;
     let lock = match save::lock(&place, wait) {
         Err(FileError::Locked { .. }) => return Ok(Edited::Busy),
         lock => lock?,
@@ -411,7 +426,7 @@ pub fn save_with(
     session: &Session,
     belief: Belief,
 ) -> Result<Identity, FileError> {
-    let place = save::resolve(path)?;
+    let place = save::resolve(files, path)?;
     let lock = save::lock(&place, wait)?;
     write(files, &lock, &place, session, belief)
 }
@@ -423,9 +438,13 @@ pub fn save_with(
 ///
 /// 保存先のフォルダが、aoto の管理するフォルダの中のとき。書く中身か、保存先にあるものが、プロジェクトファイルの上限より
 /// 大きいとき。
-pub fn check_target(path: &Path, session: &Session) -> Result<Identity, FileError> {
-    save::check_destination(path, None)?;
-    let place = save::resolve(path)?;
+pub fn check_target(
+    files: &(impl Files + ?Sized),
+    path: &Path,
+    session: &Session,
+) -> Result<Identity, FileError> {
+    save::check_destination(files, path, None)?;
+    let place = save::resolve(files, path)?;
     if let Some((_, found)) = place.open()? {
         validation::check_size(found.len()).map_err(FileError::invalid(place.path()))?;
     }
@@ -435,8 +454,11 @@ pub fn check_target(path: &Path, session: &Session) -> Result<Identity, FileErro
 
 /// `path` に、いまファイルがあるか。中身は読まない。分からなければ、あることにする。
 #[must_use]
-pub fn is_taken(path: &Path) -> bool {
-    !matches!(save::resolve(path).and_then(|place| place.open()), Ok(None))
+pub fn is_taken(files: &(impl Files + ?Sized), path: &Path) -> bool {
+    !matches!(
+        save::resolve(files, path).and_then(|place| place.open()),
+        Ok(None)
+    )
 }
 
 /// `path` にあるものを読んで、`belief` と違えば断る。音声ファイルを写す前に行う: 断られる保存は、何も写さない。
@@ -453,7 +475,7 @@ pub fn prepare_target<F: Files>(
     belief: Belief,
     writing: Identity,
 ) -> Result<Target, FileError> {
-    let place = save::resolve(path)?;
+    let place = save::resolve(&task.files, path)?;
     let part = task.progress.part(0);
     let compared = Target::compare(&task.files, &place, belief, None, writing, &part)?;
     Ok(compared.0)
@@ -479,11 +501,11 @@ pub fn save_bringing<F: Files>(
     ready: assets::Ready<F>,
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
-    save::check_destination(path, None)?;
+    save::check_destination(files, path, None)?;
     if !ready.covers(&session.asset_contents()) {
         return Err(AssetError::MoreAssets.into());
     }
-    let place = save::resolve(path)?;
+    let place = save::resolve(files, path)?;
     let lock = save::lock(&place, wait)?;
     let text = encode_within_limit(&place, session)?;
     let writing = Identity::of(text.as_bytes());
@@ -511,7 +533,7 @@ pub fn purge_assets<F: Files, E: From<FileError>>(
     held: &mut Held,
     references: impl FnOnce() -> Result<References, E>,
 ) -> Result<Unused, E> {
-    let place = save::resolve_on(survey.files(), path)?;
+    let place = save::resolve(survey.files(), path)?;
     let _lock = save::lock(&place, wait)?;
     let folder = place.assets(survey.files())?;
     survey.purge(&folder, held, || Ok(with_file(&place, references()?)?))
@@ -527,7 +549,7 @@ pub fn references_of(
     path: &Path,
     references: References,
 ) -> Result<References, FileError> {
-    with_file(&save::resolve_on(files, path)?, references)
+    with_file(&save::resolve(files, path)?, references)
 }
 
 /// `references` に、`place` にいまあるプロジェクトファイルが指すものを足す。
