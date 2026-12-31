@@ -121,7 +121,7 @@ test("time needs the loop it was read from, and to delete it the song and its li
   const songs: Project[] = [
     { ...SEEN },
     { ...SEEN, transport: { ...SEEN.transport, loop: { ...loop, end: loop.end + 4 } } },
-    { ...SEEN, tracks: songProject([placement(1, 0, 3)]).tracks },
+    { ...SEEN, tracks: SEEN.tracks.map((own) => (own.id === 10 ? { ...own, song: { at: 1, placements: [] } } : own)) },
     { ...SEEN, master: { ...SEEN.master, lines: [{ at: 1, target, points: 1 }] } },
   ];
   const held = (own: ScreenCommand) =>

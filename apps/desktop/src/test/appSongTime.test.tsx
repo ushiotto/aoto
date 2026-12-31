@@ -67,11 +67,18 @@ test("the button asks the same way, and a press elsewhere forgets", async () => 
   expect(sent()).toEqual([DELETED]);
 });
 
-test("Escape and a changed range forget what was shown; an empty range needs no second press", async () => {
+test("Escape, a moved focus and a changed range forget what was shown; an empty range needs no second press", async () => {
   const { press } = await song(OVER);
   await press(REMOVE);
   await press("{Escape}");
   expect(live()).toBe("");
+  await press(REMOVE);
+  expect(live()).toBe(ASKS);
+  act(() => {
+    button("曲を拡大").focus();
+  });
+  expect(live()).toBe("");
+  focusSong();
   await press(REMOVE);
   await act(async () => {
     external({ project: songOf(4, 11), revision: 9 }, { op: "show" });
