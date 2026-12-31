@@ -51,12 +51,19 @@ pub(super) struct Wreck {
     states: Vec<String>,
     /// 書き出しを確かめられなかった保存が、あったかもしれないか。
     shaky: bool,
+    /// もう起動してみた、残りもの。違う操作の途中で落ちても、残るものは同じことが多い。
+    known: Vec<(Contents, Result<usize, String>)>,
 }
 
 impl Rig {
     pub(super) fn wreck(self, shaky: bool) -> Wreck {
         let Self { dir, states, .. } = self;
-        Wreck { dir, states, shaky }
+        Wreck {
+            dir,
+            states,
+            shaky,
+            known: Vec::new(),
+        }
     }
 
     fn act(&mut self, act: Act) {
@@ -180,15 +187,20 @@ impl Wreck {
     }
 
     /// 落ちたあとに、答えたものが戻るか。
-    pub(super) fn check(&self, crash: &Crash) -> Result<(), String> {
+    pub(super) fn check(&mut self, crash: &Crash) -> Result<(), String> {
         let unsynced = usize::try_from(SYNC_EVERY).unwrap() - 1;
         for (how, left, lost) in [
             ("process", &crash.process, 0),
             ("power", &crash.power, unsynced),
         ] {
-            let kept = self
-                .come_back(left)
-                .map_err(|problem| format!("{how}: {problem}"))?;
+            let known = self.known.iter().find(|own| own.0 == *left);
+            let known = known.map(|own| own.1.clone());
+            let kept = known.unwrap_or_else(|| {
+                let kept = self.come_back(left);
+                self.known.push((left.clone(), kept.clone()));
+                kept
+            });
+            let kept = kept.map_err(|problem| format!("{how}: {problem}"))?;
             if kept + lost < crash.answered {
                 let answered = crash.answered;
                 return Err(format!("{how}: {answered} was answered, {kept} came back"));
@@ -205,7 +217,8 @@ const MOST: usize = 200;
 fn at_every_operation(limit: Option<u64>, before: &[Act], acts: &[Act], fails: bool) {
     let mut wrong = Vec::new();
     let mut tried = 0;
-    let mut run = |dies: usize, fails: Option<usize>| {
+    // 返すのは、操作の数。落ちるのは、`from` 回めからのすべてと、終わったあと。
+    let mut run = |from: usize, fails: Option<usize>| {
         let mut rig = Rig::new();
         if let Some(limit) = limit {
             rig.recovery().limit = limit;
@@ -213,26 +226,28 @@ fn at_every_operation(limit: Option<u64>, before: &[Act], acts: &[Act], fails: b
         for act in before {
             rig.act(*act);
         }
-        rig.disk.arm(Some(dies), fails);
+        rig.disk.arm(from..MOST, fails);
         for act in acts {
             rig.act(*act);
         }
-        rig.disk.arm(None, None);
-        let crash = rig.disk.crash();
-        let over = crash.is_none();
-        let crash = crash.unwrap_or_else(|| rig.disk.dies_now());
-        if let Err(problem) = rig.wreck(fails.is_some()).check(&crash) {
-            wrong.push(format!("dies at {dies}, fails at {fails:?}: {problem}"));
+        let (operations, mut crashes) = rig.disk.disarm();
+        assert!(operations < MOST, "it never ends");
+        crashes.push(rig.disk.dies_now());
+        let mut wreck = rig.wreck(fails.is_some());
+        for crash in crashes {
+            if let Err(problem) = wreck.check(&crash) {
+                let dies = crash.at;
+                wrong.push(format!("dies at {dies}, fails at {fails:?}: {problem}"));
+            }
+            tried += 1;
         }
-        tried += 1;
-        over
+        operations
     };
-    let last = (1..MOST).find(|dies| run(*dies, None)).expect("an end");
-    for failing in (1..last).filter(|_| fails) {
-        let end = (failing + 1..MOST).find(|dies| run(*dies, Some(failing)));
-        assert!(end.is_some(), "it never ends");
+    let last = run(1, None);
+    for failing in (1..=last).filter(|_| fails) {
+        run(failing + 1, Some(failing));
     }
-    assert!(last > 5, "a save has more operations than {last}");
+    assert!(last > 4, "a save has more operations than {last}");
     assert!(
         wrong.is_empty(),
         "{} of {tried} went wrong:\n{}",
