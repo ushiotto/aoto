@@ -1,6 +1,7 @@
 // クリップの中身 (ノートか、オーディオか) と、それを置けるトラック。DOM に依存しない。
 import type {
   Asset,
+  AudioClip,
   Clip,
   ClipId,
   ClipSummary,
@@ -12,6 +13,7 @@ import type {
 } from "../types";
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
+import { signatureAtStart } from "./timed";
 
 /** ノートのクリップ。 */
 export type NoteClip = Extract<Clip, { notes: Note[] }>;
@@ -58,6 +60,12 @@ export function soundClipIn(project: Project, id: ClipId): { track: Track; clip:
   if (track === undefined || clip === null || isNoteClip(clip)) return null;
   const asset = assetOf(project, clip.audio.asset);
   return asset && { track, clip, asset };
+}
+
+/** 「この区間は 2 小節」が当てにするもの: 区間と、曲の頭の拍子 (スロットのクリップは、曲に置かれていない)。 */
+export function barsRead(project: Project, { region }: Pick<AudioClip, "region">): readonly number[] {
+  const { numerator, denominator } = signatureAtStart(project);
+  return [region.start, region.end, numerator, denominator];
 }
 
 /** オーディオクリップが鳴らす音の名前: どの音声ファイルの、どの中身か。ノートのクリップなら null。 */

@@ -310,13 +310,14 @@ pub struct CutClip {
 /// `project` のオーディオクリップのうち、いまのテンポと設定では、音が鳴りきる前に頭へ戻るもの (トラックの順、その中はシーンの順、続いて曲の順)。
 #[must_use]
 pub fn cut_clips(project: &Project) -> Vec<CutClip> {
+    let tempo = project.tempo_of_the_whole_song();
     let clips = project.tracks.iter().flat_map(Track::every_clip);
     let cut = clips.filter_map(|clip| {
         let ClipContent::Audio(audio) = &clip.content else {
             return None;
         };
         let asset = project.assets.iter().find(|it| it.id == audio.asset)?;
-        let sound_beats = audio.beats(&asset.source, project.tempo)?;
+        let sound_beats = audio.beats(&asset.source, tempo)?;
         // 計算の丸めより長く残っているときだけ。
         (sound_beats > clip.length_beats + 1e-6).then_some(CutClip {
             clip: clip.id,

@@ -597,7 +597,9 @@ proptest! {
 /// いまの `session` を、何も変えない依頼。どれも、いまの値から作る。
 fn idle(session: &Session, which: u8) -> Step {
     let project = session.project();
-    let tempo = Command::TempoSet { bpm: project.tempo };
+    let tempo = Command::TempoSet {
+        bpm: project.tempo_at_start(),
+    };
     let volume = Command::MasterSetVolume {
         volume_db: project.master.volume_db,
     };

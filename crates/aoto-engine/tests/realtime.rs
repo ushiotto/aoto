@@ -214,8 +214,10 @@ fn render_never_allocates_on_the_timeline_path() {
     let clip = s.project().tracks[0].clips[0].as_ref().expect("clip");
     let mut buffer = EventBuffer::new();
     let events = assert_no_alloc(|| {
-        let mut timeline =
-            Timeline::new(SampleRate::clamped(48_000), Bpm::clamped(s.project().tempo));
+        let mut timeline = Timeline::new(
+            SampleRate::clamped(48_000),
+            Bpm::clamped(s.project().tempo_at_start()),
+        );
         let mut events = 0usize;
         let mut start = SampleFrame::ZERO;
         for round in 0..20u32 {
@@ -255,7 +257,7 @@ fn render_never_allocates_on_the_timeline_path() {
         let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
         let timeline = Timeline::new(
             SampleRate::clamped(48_000),
-            Bpm::clamped(session.project().tempo),
+            Bpm::clamped(session.project().tempo_at_start()),
         );
         let index = ClipPlan::new(clip, timeline.whole_ticks_per_frame());
         let events = assert_no_alloc(|| {
@@ -1085,7 +1087,7 @@ fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free(
             receiver
                 .latest()
                 .map(|plan| plan.time().tempo().at(aoto_core::Beats::ZERO)),
-            Some(aoto_core::Bpm::clamped(s.project().tempo))
+            Some(aoto_core::Bpm::clamped(s.project().tempo_at_start()))
         );
     }
 }

@@ -226,14 +226,16 @@ fn track_of(
 
 /// テンポと拍子。
 fn conductor(project: &Project) -> Vec<Event> {
-    let meter = project.transport.time_signature;
+    let meter = project.signature_at_start();
     let power = meter.denominator().trailing_zeros();
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "テンポには上下の限りがあり、値は 24 ビットに収まる"
     )]
-    let tempo = (60e6 / project.tempo).round().clamp(1.0, 16_777_215.0) as u32;
+    let tempo = (60e6 / project.tempo_at_start())
+        .round()
+        .clamp(1.0, 16_777_215.0) as u32;
     let meter = smf::TimeSignature {
         numerator: meter.numerator(),
         denominator_power: u8::try_from(power).unwrap_or(2),

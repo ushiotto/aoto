@@ -2,8 +2,9 @@ import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import type { TrackSource } from "../types";
 import { returnAll, returnTrack, sourceWords } from "./songSource";
+import { steady } from "./timed";
 
-const FOUR = { numerator: 4, denominator: 4 };
+const FOUR = steady({ numerator: 4, denominator: 4 });
 const words = (sources: TrackSource[]) => sourceWords({ playhead: { ...view().playhead, sources } }, 10, FOUR);
 
 test("a track in the song has no word", () => {

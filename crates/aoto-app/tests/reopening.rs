@@ -89,5 +89,8 @@ fn taking_back_unsaved_work_takes_the_note_away() {
         expected: Expected::NOTHING,
     });
     let view = view.expect("recover");
-    assert_eq!((view.project.tempo, view.not_reopened), (99.0, None));
+    assert_eq!(
+        (view.project.tempo_at_start(), view.not_reopened),
+        (99.0, None)
+    );
 }

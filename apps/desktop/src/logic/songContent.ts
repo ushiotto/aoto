@@ -7,8 +7,11 @@ import type {
   SampleState,
   SentView,
   SongSummary,
+  TimeSignature,
   TrackSummary,
+  TransportSettings,
 } from "../types";
+import type { Timed } from "./timed";
 
 /**
  * 画面が使う形: 曲の並びは、いつも書いてある (まだ持っていなければ null)。アプリから届いたままの形 ({@link SentView}) では、変わって
@@ -16,8 +19,12 @@ import type {
  */
 type DrawnSong = Omit<SongSummary, "placements"> & { placements: PlacementSummary[] | null };
 export type DrawnTrack = Omit<TrackSummary, "song"> & { song?: DrawnSong };
+/** 拍子は、どこのものかを言って読む (src/logic/timed.ts)。 */
+type DrawnTransport = Omit<TransportSettings, "time_signature"> & { time_signature: Timed<TimeSignature> };
 /** 音声ファイルの並びは、書き換えない: 並びごとに 1 度だけ作る索引 (src/logic/soundIndex.ts) で引く。 */
-export type DrawnProject = Omit<ProjectSummary, "tracks" | "assets"> & {
+export type DrawnProject = Omit<ProjectSummary, "tempo" | "transport" | "tracks" | "assets"> & {
+  tempo: Timed<number>;
+  transport: DrawnTransport;
   tracks: DrawnTrack[];
   assets?: readonly Asset[];
 };

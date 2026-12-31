@@ -9,12 +9,12 @@ import type {
   SceneId,
   SongPosition,
   Span,
-  TimeSignature,
   View,
 } from "../types";
 import { aimsOrder, FIRST_AIMS, type Aims } from "./exportLevel";
 import type { OutsideRequest } from "./request";
 import { formatPosition } from "./transport";
+import type { SongMeter } from "./timed";
 
 export const WHATS = ["song", "scene", "playing"] as const;
 export type What = (typeof WHATS)[number];
@@ -91,10 +91,10 @@ export function sceneIn({ scene }: ExportChoices, selected: SceneId | null, { pr
 }
 
 /** 欄に出す、曲の位置。決めていなければ空。 */
-export function positionText(at: SongPosition | null, signature: TimeSignature): string {
+export function positionText(at: SongPosition | null, meter: SongMeter): string {
   if (at === null) return "";
   return typeof at === "number"
-    ? formatPosition(at, signature)
+    ? formatPosition(at, meter)
     : `${at.bar}:${at.beat}:${String(at.tick).padStart(3, "0")}`;
 }
 

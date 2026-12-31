@@ -7,6 +7,7 @@ import { believedOf, expecting, type PartHearRequest, type SliceAskRequest } fro
 import { stated, type Stated } from "./premiseFiles";
 import { cutBy, isCurrent, type SliceLines } from "./sliceLines";
 import { slotIds, slotOf } from "./slots";
+import { tempoAtStart } from "./timed";
 
 /** 曲に置いたクリップには、シーンがないので、切れない。 */
 export const canSlice = ({ project }: View, clip: Clip): boolean => slotOf(project, clip.id) !== null;
@@ -24,7 +25,7 @@ export function fadesInWay({ audio }: SoundClip): string | null {
 /** 鳴り始めだけで切る頼み方: いつも切れるところだけが、線になる。 */
 export const byStart = ({ project }: View, clip: SoundClip, { source }: Asset): SliceBy => ({
   type: "at",
-  frames: [clipRegions(clip.audio, source, project.tempo)?.start ?? 0],
+  frames: [clipRegions(clip.audio, source, tempoAtStart(project))?.start ?? 0],
 });
 
 /** 切れるところと、切れ目を尋ねる。クリップがもうスロットに無ければ null。 */

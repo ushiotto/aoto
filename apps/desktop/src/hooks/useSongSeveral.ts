@@ -25,8 +25,7 @@ export function useSongSeveral(
 ): SongSeveral {
   const { project } = view;
   const { chosen, selected } = choice;
-  const { seen, width } = hand;
-  const scale = { seen, width, signature: project.transport.time_signature };
+  const { scale } = hand;
   const { asked, ask, before, pressed } = useTwice<GroupAsked>((one) => liveGroupAsked(one, view, chosen));
   const latest = useLatest(selected);
 

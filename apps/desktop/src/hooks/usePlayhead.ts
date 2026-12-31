@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { moves, positionAt, still, type Anchor, type Moment } from "../logic/playhead";
 import type { Playhead, View } from "../types";
+import { tempoAt } from "../logic/timed";
 
 /** 描いた位置と、そのもとになった「受け取った位置」。 */
 interface Drawn<Text extends string> {
@@ -20,7 +21,7 @@ export function usePlayhead<Text extends string>(view: View, show: (moment: Mome
   const moving = view.runtime.transport.playing && moves(playhead);
   const [drawn, setDrawn] = useState<Drawn<Text> | null>(null);
   const format = useEffectEvent(show);
-  const tempo = project.tempo;
+  const tempo = tempoAt(project, playhead.beats);
   const loop = project.transport.loop;
   useEffect(() => {
     let frame = 0;
@@ -46,7 +47,7 @@ export function usePlayhead<Text extends string>(view: View, show: (moment: Mome
 /** 押したときの再生位置を答える関数。動いているあいだも、描き直さない。 */
 export function usePlaceNow({ playhead, project, runtime }: View): () => Pick<Moment, "beats"> & { rolling: boolean } {
   const anchor = useRef<Anchor | null>(null);
-  const { tempo } = project;
+  const tempo = tempoAt(project, playhead.beats);
   const { loop } = project.transport;
   useEffect(() => {
     anchor.current = { playhead, receivedMs: performance.now(), tempo, loop };

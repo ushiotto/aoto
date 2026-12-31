@@ -6,6 +6,7 @@ import { barAt } from "./performProgress";
 import type { BarText } from "./recordingText";
 import { ENDS } from "./recordingText";
 import type { PerformRequest } from "./request";
+import { meterOf } from "./timed";
 
 /** 録り始める依頼。前提は文書だけ: 続けて編集していても、録り始められる。 */
 export const performRequest = ({ document }: Pick<View, "document">): PerformRequest => ({
@@ -72,14 +73,14 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
   if (result.document !== document && result.end !== "document_replaced") return null;
   const { from, to, from_copies: copies, left_out: left, end, changed } = result;
   const unlaid = unplacedText(result, view);
-  const { time_signature: signature } = project.transport;
+  const meter = meterOf(project);
   const leftOut = leftOutNotes(project, result);
   const notes = [
     unlaid === null ? null : `理由: ${unlaid}`,
     endOf(result),
     from === null || to === null
       ? null
-      : `小節 ${barAt(from, signature)} で録りはじめ、小節 ${barAt(to, signature)} で終わりました`,
+      : `小節 ${barAt(from, meter)} で録りはじめ、小節 ${barAt(to, meter)} で終わりました`,
     copies > 0 ? `${copies} 個は、録っているあいだに消えたので、鳴ったときの写しから置きました` : null,
     left > 0 ? `${left} 個は、短すぎるか、トラックか音がもう無いので、置いていません` : null,
     ...leftOut,

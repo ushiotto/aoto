@@ -3,9 +3,10 @@ import { gripPlace, landingOf, pullPlace, type PlaceHold, type Pointed } from ".
 import type { PlacementSummary, Project } from "../types";
 import { placement } from "./songRoll";
 import { songProject } from "./songTracks";
+import { steady } from "../logic/timed";
 
 // 32 拍が 800 px: 1 拍 25 px、線は小節ごと (100 px)。
-export const SCALE = { seen: { start: 0, end: 32 }, width: 800, signature: { numerator: 4, denominator: 4 } };
+export const SCALE = { seen: { start: 0, end: 32 }, width: 800, meter: steady({ numerator: 4, denominator: 4 }) };
 export const ONE: PlacementSummary[] = [placement(1, 0, 4), placement(2, 4.5, 8.5), placement(3, 12, 20)];
 export const TWO: PlacementSummary[] = [placement(4, 0, 16)];
 export const SONG = songProject(ONE, TWO);

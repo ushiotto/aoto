@@ -15,9 +15,9 @@
 
 use aoto_core::{BeatRange, Beats, Generation, Grid, RecordEdge, SampleFrame, TakeEnd};
 
-use crate::song_time::Meter;
 use crate::timeline::Timeline;
 use crate::transport::Applied;
+use aoto_core::Meter;
 
 /// 1 度の `render` で出せる印の数。いちばん短いループ (0.25 拍) を、いちばん速いテンポと低いレートで回しても、
 /// 4096 フレームのブロックで足りる。もっと長いブロックで足りなくなったら、最後の 1 つは終わりの印 ([`TakeEnd::Crowded`]) になる:

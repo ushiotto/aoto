@@ -143,7 +143,7 @@ fn a_job_on_a_drive_that_does_not_answer_holds_up_only_itself() {
             drop(free);
             let finished = working.join().expect("joined");
             let view = app.execute(finished).expect("done");
-            assert!((view.project.tempo - tempo).abs() < f64::EPSILON);
+            assert!((view.project.tempo_at_start() - tempo).abs() < f64::EPSILON);
         });
     }
 }

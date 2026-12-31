@@ -1,9 +1,10 @@
 // 曲の目盛りの上でできること: 押せば再生位置を移し、横に動かせばループの範囲を決める。位置は、描いてある線に合わせる。DOM に依存しない。
-import type { Project, TimeSignature } from "../types";
+import type { Project } from "../types";
 import type { Alone, ScreenCommand } from "./action";
 import { DRAG_THRESHOLD } from "./clipMoves";
 import { markStep } from "./songSight";
 import { placeAt, shareAt, type Sight } from "./window";
+import { sameMeter, signatureAt, type SongMeter } from "./timed";
 
 /** ループの端を掴める、端からの近さ (px)。 */
 const GRAB = 5;
@@ -12,7 +13,7 @@ const GRAB = 5;
 export interface Scale {
   seen: Sight;
   width: number;
-  signature: TimeSignature;
+  meter: SongMeter;
 }
 
 export type LoopSpan = Pick<Project["transport"]["loop"], "start" | "end">;
@@ -28,7 +29,7 @@ export interface RulerHold {
   end: "start" | "end" | null;
   /** 押したときの範囲と拍子。替わったら、ドラッグは終わる。 */
   loop: LoopSpan;
-  signature: TimeSignature;
+  meter: SongMeter;
   /** ⌘ を押しているか: 描いてある線ではなく、拍に合わせる。 */
   fine: boolean;
 }
@@ -38,8 +39,8 @@ export const beatAt = (x: number, { seen, width }: Scale): number =>
   placeAt(seen, Math.max(0, Math.min(1, x / Math.max(1, width))));
 export const lineNear = (beat: number, step: number): number => Math.max(0, Math.round(beat / step) * step);
 /** 線の間。`fine` なら、いつも 1 拍。 */
-export const stepOf = ({ seen, width, signature }: Scale, fine: boolean): number =>
-  fine ? 4 / signature.denominator : markStep(seen, width, signature);
+export const stepOf = ({ seen, width, meter }: Scale, fine: boolean): number =>
+  fine ? 4 / signatureAt(meter, seen.start).denominator : markStep(seen, width, meter);
 
 /** `x` (px) を押した。 */
 export function pressRuler(x: number, scale: Scale, loop: LoopSpan): RulerHold {
@@ -53,20 +54,14 @@ export function pressRuler(x: number, scale: Scale, loop: LoopSpan): RulerHold {
     to: null,
     end,
     loop: { start, end: until },
-    signature: scale.signature,
+    meter: scale.meter,
     fine: false,
   };
 }
 
 /** 範囲か拍子が、ほかから変わったら null: 見せていたものと、違う意味になる。 */
-export const liveRuler = (
-  hold: RulerHold,
-  loop: LoopSpan,
-  { numerator, denominator }: TimeSignature,
-): RulerHold | null =>
-  sameRange(hold.loop, loop) && hold.signature.numerator === numerator && hold.signature.denominator === denominator
-    ? hold
-    : null;
+export const liveRuler = (hold: RulerHold, loop: LoopSpan, meter: SongMeter): RulerHold | null =>
+  sameRange(hold.loop, loop) && sameMeter(hold.meter, meter) ? hold : null;
 
 /** `x` まで動かした。少しだけなら、まだ押しただけ。 */
 export const pullRuler = (hold: RulerHold, { x, fine }: { x: number; fine: boolean }, scale: Scale): RulerHold => ({

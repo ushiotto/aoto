@@ -621,7 +621,7 @@ mod tests {
         let mut back = load(&path).expect("load");
         assert_eq!(back, session);
         back.dispatch(&Command::Undo).expect("undo");
-        assert_eq!(back.project().tempo, 174.0);
+        assert_eq!(back.project().tempo_at_start(), 174.0);
     }
 
     #[test]

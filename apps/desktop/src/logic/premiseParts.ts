@@ -1,7 +1,7 @@
 // 依頼が当てにしていることの、1 つずつ。どの依頼が何を当てにするかは、src/logic/premise.ts が決める。
 import type { Clip, Project, Track } from "../types";
 import type { ScreenCommand, SentCommand } from "./action";
-import { clipSoundOf, contentOf, isNoteClip, notesOf, placementIn } from "./clips";
+import { barsRead, clipSoundOf, contentOf, isNoteClip, notesOf, placementIn } from "./clips";
 import { findHost, hostIdOf } from "./host";
 import { pointsAt } from "./lane";
 import { laneKey } from "./laneValues";
@@ -147,8 +147,7 @@ const holdsWarp = (command: WarpCommand, between: Between) =>
 const sameLength: Premise<InSlot> = (at, { seen, now }) => {
   const [mine, own] = [seen, now].map((project) => {
     const clip = clipIn(project, at);
-    const { numerator, denominator } = project.transport.time_signature;
-    return clip && !isNoteClip(clip) ? [clip.audio.region.start, clip.audio.region.end, numerator, denominator] : [];
+    return clip && !isNoteClip(clip) ? barsRead(project, clip.audio) : [];
   });
   return own?.every((part, index) => part === mine?.[index]) === true;
 };

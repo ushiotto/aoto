@@ -64,7 +64,7 @@ fn a_live_save_over_a_file_edited_in_between_exits_with_the_conflict_code_until_
     assert_eq!(std::fs::read(&file).expect("read"), on_disk);
     run(&["--live"], &["save", "--overwrite", &token]).expect("on purpose");
     let saved = aoto_file::load(&file).expect("load");
-    assert!((saved.project().tempo - 140.0).abs() < f64::EPSILON);
+    assert!((saved.project().tempo_at_start() - 140.0).abs() < f64::EPSILON);
     // 置き換えは済んだが、書き出しを確かめられなかった依頼は、起動中のアプリのものも、ファイルに対するものも、
     // 終了コード 7 (`"kind":"not_durable"`): 「通らなかった」(1) と、機械が見分けられる。
     let on_file = CliError::OnFile(aoto_app::Error::File(aoto_file::FileError::NotDurable {

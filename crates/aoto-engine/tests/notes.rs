@@ -639,7 +639,7 @@ impl Reference {
 
     fn read(&mut self, session: &Session) {
         let project = session.project();
-        self.bpm = integer(project.tempo);
+        self.bpm = integer(project.tempo_at_start());
         self.clips = project.tracks[0].clips.iter().flatten().cloned().collect();
         // トラックから出たクリップは、消したのと同じに止まり、待っている起動も取り消される。戻ってきても、ひとりでには鳴らない。
         // トラックの中で移っても、同じクリップ。

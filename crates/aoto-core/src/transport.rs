@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::CommandError;
 use crate::launch::LaunchQuantize;
 use crate::project::SameBits;
+use crate::song_time::Meter;
 use crate::time::{BeatRange, Beats, SampleFrame, TempoClock, TimeSignature, TICKS_PER_BEAT};
 use crate::value_error::ValueError;
 
@@ -81,12 +82,12 @@ impl SongPosition {
     /// 曲の頭。
     pub const START: Self = Self::Beats(0.0);
 
-    /// 拍子 `signature` での、曲の頭からの位置。
+    /// 拍子 `meter` の曲での、曲の頭からの位置。
     ///
     /// # Errors
     ///
     /// 数でない・負・[`MAX_SONG_BEATS`] を超える位置、0 の小節や拍、小節に入らない拍、拍に入らない tick。
-    pub fn resolve(self, signature: TimeSignature) -> Result<Beats, CommandError> {
+    pub fn resolve(self, meter: &Meter) -> Result<Beats, CommandError> {
         let ticks = match self {
             Self::Beats(beats) => {
                 if !beats.is_finite() || !(0.0..=MAX_SONG_BEATS).contains(&beats) {
@@ -95,11 +96,12 @@ impl SongPosition {
                 Beats::from_f64(beats).map_err(ValueError::from)?.ticks()
             }
             Self::Bar { bar, beat, tick } => {
-                let unit = signature.beat_unit().ticks();
-                let numerator = u32::from(signature.numerator());
                 if bar == 0 || beat == 0 {
                     return Err(ValueError::BarsFromOne.into());
                 }
+                let (start, signature) = meter.bar(u64::from(bar - 1));
+                let unit = signature.beat_unit().ticks();
+                let numerator = u32::from(signature.numerator());
                 if beat > numerator {
                     return Err(ValueError::NoSuchBeat {
                         signature,
@@ -116,8 +118,8 @@ impl SongPosition {
                     }
                     .into());
                 }
-                u64::from(bar - 1)
-                    .saturating_mul(signature.bar().ticks())
+                start
+                    .ticks()
                     .saturating_add(u64::from(beat - 1) * unit)
                     .saturating_add(offset)
             }
@@ -183,15 +185,14 @@ pub struct BarBeatTick {
 }
 
 impl BarBeatTick {
-    /// 拍子 `signature` での `position` (tick 未満は切り捨て)。
+    /// 拍子 `meter` の曲での `position` (tick 未満は切り捨て)。
     #[must_use]
-    pub fn of(position: Beats, signature: TimeSignature) -> Self {
-        let bar = signature.bar().ticks();
+    pub fn of(position: Beats, meter: &Meter) -> Self {
+        let (bar, start, signature) = meter.bar_of(position);
         let unit = signature.beat_unit().ticks();
-        let within = position.ticks() % bar;
+        let within = position.ticks() - start.ticks();
         Self {
-            bar: u32::try_from(position.ticks() / bar)
-                .map_or(u32::MAX, |bar| bar.saturating_add(1)),
+            bar: u32::try_from(bar).map_or(u32::MAX, |bar| bar.saturating_add(1)),
             beat: u32::try_from(within / unit).map_or(u32::MAX, |beat| beat.saturating_add(1)),
             tick: u32::try_from(within % unit / TICK).unwrap_or(u32::MAX),
         }
@@ -332,7 +333,7 @@ pub(crate) fn check_count_in(bars: u8) -> Result<(), CommandError> {
 #[serde(deny_unknown_fields)]
 pub struct TransportSettings {
     /// 拍子 (曲に 1 つ)。小節は、曲の頭から数える。
-    pub time_signature: TimeSignature,
+    pub(crate) time_signature: TimeSignature,
     /// ループの範囲。
     #[serde(rename = "loop")]
     pub loop_range: Span,

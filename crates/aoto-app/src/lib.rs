@@ -36,7 +36,7 @@
 //!
 //! ```compile_fail,E0594
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
-//! app.document().session().project().tempo = 1.0;
+//! app.document().session().project().launch.quantize = aoto_core::LaunchQuantize::None;
 //! ```
 //!
 //! ```compile_fail,E0616
@@ -112,7 +112,7 @@
 //!
 //! let mut app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut view = app.execute(&Request::Show).expect("show");
-//! view.project.tempo = 1.0;
+//! view.project.launch.quantize = aoto_core::LaunchQuantize::None;
 //! view.dirty = true;
 //! assert_eq!(app.document().session().project(), &aoto_core::Project::demo());
 //! assert!(!app.document().dirty());

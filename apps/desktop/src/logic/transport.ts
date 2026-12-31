@@ -4,6 +4,7 @@ import type { SongPosition, TimeSignature } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { Texts } from "./draft";
 import type { Direction } from "./trackCommands";
+import { signatureAt, signatureAtStart, type SongMeter } from "./timed";
 
 /** 再生を始める。再生中なら、いまの位置から鳴らし直す。 */
 export const START: ScreenCommand = { type: "transport_start" };
@@ -66,8 +67,8 @@ export const stepNumerator =
   (direction: Direction): Intent =>
   (project) => ({
     type: "time_signature_set",
-    numerator: project.transport.time_signature.numerator + direction,
-    denominator: project.transport.time_signature.denominator,
+    numerator: signatureAtStart(project).numerator + direction,
+    denominator: signatureAtStart(project).denominator,
   });
 
 /** 拍子の分母を選ぶ。 */
@@ -75,7 +76,7 @@ export const setDenominator =
   (denominator: Denominator): Intent =>
   (project) => ({
     type: "time_signature_set",
-    numerator: project.transport.time_signature.numerator,
+    numerator: signatureAtStart(project).numerator,
     denominator: Number(denominator),
   });
 
@@ -107,7 +108,8 @@ const unitTicks = (signature: TimeSignature) => (TICKS * 4) / signature.denomina
  * 曲の頭からの拍を、いまの拍子の `小節:拍:tick` で書く (`aoto_core::BarBeatTick` と同じ読み方。答え合わせ: src/test/positions.test.ts)。
  * tick に満たない端数は切り捨てる。tick は、いつも 3 桁 (位置が動いているあいだ、幅が変わらない)。
  */
-export function formatPosition(beats: number, signature: TimeSignature): string {
+export function formatPosition(beats: number, meter: SongMeter): string {
+  const signature = signatureAt(meter, beats);
   // 2 進の小数の誤差で、tick ちょうどの値が 1 つ下に落ちないようにする (0.1 拍 = 48 tick)。
   const ticks = Math.floor(Math.max(0, beats) * TICKS + 1e-6);
   const unit = unitTicks(signature);
