@@ -86,22 +86,34 @@ impl Desk {
         })
     }
 
+    /// 頼まれている読み込み。読めなかった音のファイルを見るだけのものは、済ませて、その先を見る。
+    fn next(&mut self) -> Option<Load> {
+        for _ in 0..100 {
+            let load = self.loads.try_recv().ok()?;
+            if !load.only_looks() {
+                return Some(load);
+            }
+            self.app.execute(load.run()).expect("looked");
+        }
+        panic!("the looks never end: each one starts the next");
+    }
+
     /// 頼まれている読み込みを 1 つ終わらせる。
     fn finish(&mut self) -> View {
-        let load = self.loads.try_recv().expect("a load was asked for");
+        let load = self.next().expect("a load was asked for");
         self.app.execute(load.run()).expect("loaded")
     }
 
     /// 頼まれている読み込みがなくなるまで進める。
     fn settle(&mut self) -> View {
-        while let Ok(load) = self.loads.try_recv() {
+        each_load(&self.loads, |load| {
             self.app.execute(load.run()).expect("loaded");
-        }
+        });
         self.app.view()
     }
 
-    fn is_idle(&self) -> bool {
-        self.loads.try_recv().is_err()
+    fn is_idle(&mut self) -> bool {
+        self.next().is_none()
     }
 
     /// 前に尋ねてから、鳴らす側に渡った文書。

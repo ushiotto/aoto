@@ -447,7 +447,11 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
     let begun = loads.try_recv().expect("a load");
     handle(&bench.state, &bench.import()).expect("a job during the load");
     bench.state.work_through(bench.work());
-    let view = bench.state.load_through(begun).expect("loaded");
+    let view = bench
+        .state
+        .load_through(begun)
+        .expect("a read")
+        .expect("loaded");
     assert_eq!(view.samples[0].state, SampleStatus::Ready);
     let sounding = output.latest().expect("a plan");
     assert_ne!(sounding, silent);
@@ -469,6 +473,35 @@ fn a_chosen_sample_reaches_the_audio_thread_after_it_was_read_elsewhere() {
         output.latest().expect("a plan"),
         expected(bench.state.app().document().samples())
     );
+}
+
+/// 読めなかったことは、画面に知らせる。そのファイルが戻ったかを見ただけなら、知らせない (依頼のたびに、表示をまるごと送らない)。
+#[test]
+fn a_look_at_a_lost_sound_tells_the_window_nothing() {
+    let bench = Bench::new("lost-look");
+    handle(&bench.state, &bench.import()).expect("begin");
+    bench.state.work_through(bench.work());
+    let choose = Command::TrackSetSample {
+        track: 1.into(),
+        asset: 1.into(),
+    };
+    handle(&bench.state, &dispatch(choose)).expect("choose");
+    handle(&bench.state, &bench.save("song.aoto")).expect("save");
+    std::fs::remove_dir_all(bench.dir.join("song.aoto.assets")).expect("lost");
+    let (state, _output) = state();
+    let (state, loads) = state.with_loads();
+    let open = Request::Open {
+        path: bench.dir.join("song.aoto"),
+        expected: Expected::NOTHING,
+    };
+    handle(&state, &open).expect("open");
+    let read = loads.try_recv().expect("a load");
+    let told = state.load_through(read).expect("told").expect("a view");
+    assert_eq!(told.samples[0].state, SampleStatus::Missing);
+    handle(&state, &Request::Show).expect("show");
+    let look = loads.try_recv().expect("a look");
+    assert!(state.load_through(look).is_none());
+    assert!(loads.try_recv().is_err());
 }
 
 /// 名指したパッドが、出力で鳴る (アームも起動もいらない)。鳴らないと分かっているものは、理由を言って断り、何も鳴らない。
@@ -520,7 +553,7 @@ fn a_pad_is_heard_once_its_sound_is_loaded_and_refused_while_it_cannot_sound() {
     refused(1, 100, "not loaded");
     refused(2, 100, "no sound");
     let load = loads.try_recv().expect("a load");
-    state.load_through(load).expect("loaded");
+    state.load_through(load).expect("a read").expect("loaded");
     assert!(!sounds());
     let before = state.app().document().clone();
     assert!(hit(1, 100).expect("heard"));
@@ -601,7 +634,10 @@ fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_docum
         },
     )
     .expect("rate");
-    let view = state.load_through(reading).expect("dropped");
+    let view = state
+        .load_through(reading)
+        .expect("a read")
+        .expect("dropped");
     assert_eq!(sounds(&view), []);
     let plan = |state: &AppState| {
         let app = state.app();
@@ -617,6 +653,7 @@ fn a_load_that_ends_after_a_new_document_and_a_new_rate_plays_only_its_own_docum
     handle(&state, &open).expect("open again");
     let view = state
         .load_through(loads.try_recv().expect("a load"))
+        .expect("a read")
         .expect("loaded");
     assert_eq!(sounds(&view), [SampleStatus::Ready]);
     let (latest, expected) = plan(&state);
