@@ -162,6 +162,7 @@ fn a_deleted_range_takes_what_lies_inside_and_closes_up() {
     let lost = RemovedTime {
         placements: 1,
         points: 2,
+        signatures: 0,
     };
     assert_eq!(session.aftermath().removed_time, [lost]);
 }
@@ -341,6 +342,7 @@ fn a_full_song_moves_with_the_time() {
     let lost = RemovedTime {
         placements: MAX_PLACEMENTS,
         points: 2 * MAX_ENVELOPE_POINTS,
+        signatures: 0,
     };
     assert_eq!(session.aftermath().removed_time, [lost]);
     assert_eq!(points(&session, 1), written("0:-1"));

@@ -123,13 +123,18 @@ fn cut(table: &Table, from: usize, to: usize) -> (Table, usize) {
     (after, lost)
 }
 
+/// 1/4 拍の位置。半分は、拍子が変わらなければ小節の頭になりやすいところ。
+fn place(last: usize) -> impl Strategy<Value = usize> {
+    prop_oneof![1..last, (1..last.div_ceil(4)).prop_map(|own| own * 4)]
+}
+
 fn own() -> impl Strategy<Value = Own> {
     let of = |own: &'static [Own]| prop::sample::select(own);
     of(&[(4, 4), (3, 4), (7, 8), (5, 16), (2, 4), (1, 4), (6, 8)])
 }
 
 prop_compose! {
-    fn tables()(first in own(), marks in prop::collection::btree_map(1..LAST, own(), 0..9)) -> Table {
+    fn tables()(first in own(), marks in prop::collection::btree_map(place(LAST), own(), 0..9)) -> Table {
         let mut table = vec![None; LAST * 2];
         table[0] = Some(first);
         for (at, own) in marks {
@@ -144,7 +149,7 @@ proptest! {
 
     /// 抜いたあとの小節は、表から抜いたもの。消えた数も言う。取り消せば、並びごと戻る。
     #[test]
-    fn a_cut_keeps_the_bars_of_what_follows(table in tables(), from in 0..LAST, by in 1..60_usize) {
+    fn a_cut_keeps_the_bars_of_what_follows(table in tables(), from in prop_oneof![1 => Just(0), 9 => place(LAST)], by in place(60)) {
         let mut session = song(&table);
         prop_assert_eq!(&table_of(&session), &table);
         let before = session.project().clone();
@@ -170,7 +175,7 @@ proptest! {
 
     /// 入れた時間は手前の拍子で、後ろは一緒に動く。入れて抜けば、元に戻る。
     #[test]
-    fn inserted_time_goes_on_with_the_bars_before_it(table in tables(), at in 0..LAST, by in 1..60_usize) {
+    fn inserted_time_goes_on_with_the_bars_before_it(table in tables(), at in prop_oneof![1 => Just(0), 9 => place(LAST)], by in place(60)) {
         let mut session = song(&table);
         let before = session.project().clone();
         run(&mut session, &Command::ArrangeInsertTime { at: beats(at).into(), length: beats(by) });
@@ -190,7 +195,7 @@ proptest! {
 
     /// 置く・動かす・消すと、短くなった小節をぜんぶ言い、前から短いものは言わない。1 回の取り消しで戻る。
     #[test]
-    fn a_bar_cut_short_is_told(table in tables(), at in 1..LAST, to in 1..LAST, own in own(), which in 0..3) {
+    fn a_bar_cut_short_is_told(table in tables(), at in place(LAST), to in place(LAST), own in own(), which in 0..3) {
         let mut session = song(&table);
         let before = session.project().clone();
         let mut wanted = table.clone();
@@ -234,6 +239,37 @@ proptest! {
             prop_assert_eq!(session.project(), &before);
         }
     }
+}
+
+/// 抜いたあと、継ぎ目が小節の頭で、拍子も手前と同じなら、そこに変化は残らない。小節の途中か、違う拍子なら残る。
+#[test]
+fn a_change_that_would_do_nothing_does_not_stay_at_the_seam() {
+    let changes = |marks: &[(usize, Own)], from: usize, to: usize| {
+        let mut table = vec![None; LAST];
+        table[0] = Some((4, 4));
+        for (at, own) in marks {
+            table[*at] = Some(*own);
+        }
+        let mut session = song(&table);
+        let cut = Command::ArrangeDeleteTime {
+            start: beats(from).into(),
+            end: beats(to).into(),
+        };
+        run(&mut session, &cut);
+        let lost = &session.aftermath().removed_time;
+        let lost: usize = lost.iter().map(|own| own.signatures).sum();
+        let told = table_of(&session).into_iter().enumerate().skip(1);
+        let told: Vec<_> = told.filter_map(|(at, own)| Some((at, own?))).collect();
+        (told, lost)
+    };
+    // 4/4 へ戻る変化の先まで抜く: 16 (2 小節めの頭) には何も残らず、2 つとも消える。
+    let there_and_back = [(32, (3, 4)), (56, (4, 4))];
+    assert_eq!(changes(&there_and_back, 16, 72), (vec![], 2));
+    assert_eq!(changes(&there_and_back, 20, 72), (vec![(20, (4, 4))], 1));
+    assert_eq!(
+        changes(&there_and_back, 16, 44),
+        (vec![(16, (3, 4)), (28, (4, 4))], 0)
+    );
 }
 
 /// 断るときは、何も変えない。曲の頭、許されるいちばん長い曲より先、ほかの変化の上、数の上限。

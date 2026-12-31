@@ -892,7 +892,7 @@ commands! {
         /// 曲の頭の拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す。途中の変化は動かない
         TimeSignatureSet { numerator: u8, denominator: u8 },
         /// 曲の途中で拍子を変える: at から先の拍子を決める (そこに変化があれば、置き換える)。at からは、新しい小節。小節の途中に置くと、
-        /// 前の小節はそこで短く終わり、結果の "short_bars" がその小節の番号と長さを言う。曲の頭は time-signature-set
+        /// 前の小節はそこで短く終わり、結果の `short_bars` がその小節の番号と長さを言う。曲の頭は time-signature-set
         SignatureChangeSet {
             at: SongPosition,
             numerator: u8,
