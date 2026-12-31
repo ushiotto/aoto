@@ -57,6 +57,7 @@ fn order(path: PathBuf) -> TableCutOrder {
         waves: 4,
         fade: 0.0,
         dry_run: false,
+        outline: false,
     }
 }
 
@@ -217,6 +218,35 @@ fn a_note_gives_its_period_and_two_channels_are_averaged_openly() {
     };
     let told = cuts(&run(&mut app, &ask(note)));
     assert!(told.waves.iter().all(|own| own.frames == 109), "{told:?}");
+}
+
+/// 絵は、頼んだときだけ、範囲によらず音の全体のもの。切るときには載せない。
+#[test]
+fn the_picture_of_the_whole_sound_comes_with_the_answer_when_it_is_asked_for() {
+    let (_workspace, mut app, path) = stage();
+    let samples = four_waves();
+    let asked = |dry_run, outline| {
+        ask(TableCutOrder {
+            start: Some(2_048),
+            end: Some(6_000),
+            waves: 1,
+            dry_run,
+            outline,
+            ..order(path.clone())
+        })
+    };
+    let told = cuts(&run(&mut app, &asked(true, true)));
+    assert_eq!((told.frames, told.start, told.end), (8_192, 2_048, 6_000));
+    let points = told.outline.expect("the picture");
+    assert_eq!(points.len(), 1_024);
+    for ([low, high], own) in points.iter().zip(samples.chunks(8)) {
+        let least = f64::from(*own.iter().min().expect("8")) / 32.768;
+        let most = f64::from(*own.iter().max().expect("8")) / 32.768;
+        assert!((f64::from(*low) - least).abs() <= 1.0, "{low} {least}");
+        assert!((f64::from(*high) - most).abs() <= 1.0, "{high} {most}");
+    }
+    assert_eq!(cuts(&run(&mut app, &asked(true, false))).outline, None);
+    assert_eq!(cuts(&run(&mut app, &asked(false, true))).outline, None);
 }
 
 type Refused = fn(&Error) -> bool;

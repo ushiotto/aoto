@@ -483,6 +483,7 @@ pub fn table_cut(source: TableSource) -> Request {
             waves: 3,
             fade: 0.125,
             dry_run: false,
+            outline: false,
         },
         expected: ANY,
     }

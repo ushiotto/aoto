@@ -21,10 +21,19 @@ name: string, sample_rate: number,
  */
 mixed: boolean, 
 /**
+ * 音の全体の長さ (フレーム)。
+ */
+frames: number, 
+/**
  * 切った範囲 (`end` の手前まで)。
  */
 start: number, end: number, cycle: TableCycle, fade: number, 
 /**
  * 表の順に。
  */
-waves: Array<TableWave>, };
+waves: Array<TableWave>, 
+/**
+ * 頼まれたときだけの、音の全体の絵: 長さを等分した区間 (多くても 1024 個) ごとの `[最小, 最大]`。フルスケールが 1000
+ * ([`crate::SampleOutline::points`] と同じ)。切ったところと、同じ 1 度の読み込みから作る。
+ */
+outline?: Array<[number, number]>, };

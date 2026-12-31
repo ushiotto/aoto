@@ -61,6 +61,7 @@ fn cut(source: TableSource, cycle: TableCycle, dry_run: bool) -> Request {
             waves: 3,
             fade: 0.25,
             dry_run,
+            outline: dry_run,
         },
         expected: Expected::NOTHING,
     }

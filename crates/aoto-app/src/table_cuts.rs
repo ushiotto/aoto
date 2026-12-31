@@ -169,11 +169,13 @@ fn cut(
         name,
         sample_rate: rate,
         mixed: sound.is_stereo(),
+        frames: sound.frames() as u64,
         start: start as u64,
         end: end as u64,
         cycle: order.cycle,
         fade: order.fade,
         waves,
+        outline: (order.dry_run && order.outline).then(|| sound.outline().to_vec()),
     };
     Ok((cycles, report))
 }
@@ -213,6 +215,7 @@ mod tests {
             waves: 4,
             fade: 0.0,
             dry_run: true,
+            outline: false,
         };
         let progress = Progress::default();
         let whole = cut(&sound, String::new(), &order, &progress).expect("cut");
