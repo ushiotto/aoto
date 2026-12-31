@@ -69,6 +69,7 @@ mod sounds;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 mod summary;
+mod table_cut;
 mod touch;
 mod version;
 mod view;
@@ -152,6 +153,7 @@ pub use summary::{
     MasterSummary, OnScreen, PlacedClipSummary, ProjectSummary, SongSummary, TrackSummary,
     SWUNG_POINTS,
 };
+pub use table_cut::{TableCutOrder, TableCutReport, TableCycle, TableSource, TableWave};
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };

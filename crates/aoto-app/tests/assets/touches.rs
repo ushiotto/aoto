@@ -16,7 +16,7 @@ use aoto_ipc::strategies::{aim, any_request};
 use aoto_ipc::{
     AssetState, AssetStatus, BounceOrder, BounceWhat, ExportFormat, ExportOrder, ExportTail,
     ExportWhat, FailureKind, ImportTarget, MidiExportOrder, MidiOrder, MidiWhat, PresetSeen,
-    Request, SliceBy, SliceOrder, SlotRef, View,
+    Request, SliceBy, SliceOrder, SlotRef, TableCutOrder, View,
 };
 use aoto_props::{Told, Touched};
 use proptest::prelude::*;
@@ -74,6 +74,8 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::TakeRecover { .. }
         | Request::Bounce { .. }
         | Request::PresetLoad { .. } => commit(PLACES),
+        // 尋ねるだけなら、何も置かない。
+        Request::TableCut { order, .. } if !order.dry_run => commit(PLACES),
         Request::AssetPurge { .. } | Request::AssetRestore { .. } | Request::AssetUnused => {
             commit(MOVES)
         }
@@ -111,6 +113,7 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::TakeStatus { .. }
         | Request::TakeDiscard { .. }
         | Request::ClipSlice { .. }
+        | Request::TableCut { .. }
         | Request::ClipHear { .. }
         | Request::AssetVerify
         | Request::MidiRead { .. }
@@ -137,7 +140,7 @@ pub fn allowed(request: &Request) -> Allowed {
 /// 1 つの場面: 依頼と、それを通せる状態のアプリ。
 type Setting = (&'static str, Kind, fn(&mut Scene<Told>) -> Request);
 
-const SETTINGS: [Setting; 39] = [
+const SETTINGS: [Setting; 42] = [
     ("Show", Kind::Import, |_| Request::Show),
     ("Dispatch", Kind::Import, |_| tempo()),
     ("Batch", Kind::Import, |_| Request::Batch {
@@ -336,6 +339,20 @@ const SETTINGS: [Setting; 39] = [
         Request::Bounce {
             order,
             expected: ANY,
+        }
+    }),
+    ("TableCut", Kind::Cut, |scene| scene.asked()),
+    ("TableCut", Kind::CutOwn, |scene| scene.asked()),
+    ("TableCut", Kind::Cut, |scene| {
+        let Request::TableCut { order, expected } = scene.asked() else {
+            panic!("the kind asks for a cut");
+        };
+        Request::TableCut {
+            order: TableCutOrder {
+                dry_run: true,
+                ..order
+            },
+            expected,
         }
     }),
     ("ClipSlice", Kind::Import, |scene| {
@@ -688,11 +705,16 @@ fn a_song_whose_folder_is_gone_is_refused_by_the_job_in_the_same_words() {
             "AssetVerify",
             "TakeRecover",
             "Bounce",
+            "TableCut",
         ];
         if !kinds.contains(&setting.0) {
             continue;
         }
         let (mut scene, _told, request) = set(setting);
+        // 外の音を切るところを尋ねるだけなら、曲のフォルダは要らない。
+        if matches!(&request, Request::TableCut { order, .. } if order.dry_run) {
+            continue;
+        }
         let named = format!("{request:?}");
         let song = scene.workspace.at("songs/one.aoto");
         std::fs::rename(scene.workspace.at("songs"), scene.workspace.at("away")).expect("gone");
@@ -719,5 +741,5 @@ fn a_song_whose_folder_is_gone_is_refused_by_the_job_in_the_same_words() {
         }
         refused.insert(setting.0);
     }
-    assert_eq!(refused.len(), 8);
+    assert_eq!(refused.len(), 9);
 }

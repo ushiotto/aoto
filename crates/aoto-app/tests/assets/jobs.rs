@@ -18,7 +18,10 @@ use std::time::Duration;
 use aoto_app::{App, Error, Finished, Stopped, Work};
 use aoto_core::{asset_file_name, AssetSource, ClipContent, Command, Project};
 use aoto_file::{Dir, Disk, Files, Identify, Identity};
-use aoto_ipc::{FailureKind, FileIdentity, ImportTarget, JobId, JobState, Request, SliceBy, View};
+use aoto_ipc::{
+    FailureKind, FileIdentity, ImportTarget, JobId, JobState, Request, SliceBy, TableCutOrder,
+    TableCycle, TableSource, View,
+};
 use aoto_props::{Op, Over};
 
 use crate::studio::*;
@@ -157,6 +160,10 @@ pub enum Kind {
     Several,
     /// 取り込んで、打音の頭で切り分ける。
     Slice,
+    /// プロジェクトの外の音から、表を切る。
+    Cut,
+    /// プロジェクトの音から、表を切る。
+    CutOwn,
     Locate,
     Swap,
     Collect,
@@ -168,10 +175,12 @@ pub enum Kind {
     Recover,
 }
 
-const KINDS: [Kind; 12] = [
+const KINDS: [Kind; 14] = [
     Kind::Import,
     Kind::Several,
     Kind::Slice,
+    Kind::Cut,
+    Kind::CutOwn,
     Kind::Locate,
     Kind::Swap,
     Kind::Collect,
@@ -208,7 +217,11 @@ impl<F: Files + Clone + Send + Sync + 'static> Scene<F> {
     pub fn on(kind: Kind, bytes: usize, files: F) -> Self {
         let workspace = Workspace::new("jobs");
         for (name, seed) in [("kick.wav", 1), ("hat.wav", 2), ("snare.wav", 3)] {
-            std::fs::write(workspace.at(name), long_wav(seed, bytes)).expect("wav");
+            let whole = long_wav(seed, bytes);
+            // 値の変わらない音は、無音として断られる。
+            let cut = matches!(kind, Kind::Cut | Kind::CutOwn);
+            let whole = if cut { struck(whole) } else { whole };
+            std::fs::write(workspace.at(name), whole).expect("wav");
         }
         let mut app = workspace.app_on(files.clone());
         // ほかの曲。音声ファイルを 1 つ使う。
@@ -260,6 +273,18 @@ impl<F: Files + Clone + Send + Sync + 'static> Scene<F> {
                 run(app, &dispatch(Command::SceneAdd { name: "S".into() }));
                 run(app, &save(None));
                 import_into(workspace.at("snare.wav"), SLICED)
+            }
+            Kind::Cut | Kind::CutOwn => {
+                run(app, &dispatch(Command::TrackAdd { name: "T".into() }));
+                run(app, &save(None));
+                table_cut(if kind == Kind::Cut {
+                    TableSource::File {
+                        path: workspace.at("snare.wav"),
+                        seen: None,
+                    }
+                } else {
+                    TableSource::Asset { asset: 1.into() }
+                })
             }
             Kind::Locate => {
                 std::fs::remove_file(stored("kick.wav")).expect("remove");
@@ -327,7 +352,7 @@ impl<F: Files + Clone + Send + Sync + 'static> Scene<F> {
 
 impl Scene {
     /// 準備を別のスレッドで進め、`at` 番めの操作の直前で止める。そこまで行かずに終わったら `None`。
-    fn park(&mut self, work: Work, at: usize) -> Result<Parked, Box<Finished>> {
+    pub fn park(&mut self, work: Work, at: usize) -> Result<Parked, Box<Finished>> {
         self.files.steps.store(0, Ordering::SeqCst);
         let (arrived, has_arrived) = channel();
         let (go, may_go) = channel();
@@ -364,6 +389,8 @@ impl Scene {
             .collect();
         let expected: &[&str] = match kind {
             Kind::Import | Kind::Slice => &["kick.wav", "hat.wav", "snare.wav"],
+            Kind::Cut => &["kick.wav", "hat.wav", "snare table.wav"],
+            Kind::CutOwn => &["kick.wav", "hat.wav", "kick table.wav"],
             Kind::Several => &["kick.wav", "hat.wav", "snare.wav", "kick.wav"],
             Kind::Swap => &["snare.wav", "hat.wav"],
             _ => &["kick.wav", "hat.wav"],
@@ -397,6 +424,11 @@ impl Scene {
                 assert!(track.pads.len() > 1, "{:?}", track.pads);
                 assert!(track.clips.iter().any(Option::is_some));
             }
+            Kind::Cut | Kind::CutOwn => {
+                let made = view.table_cut.as_ref().expect("the cuts");
+                assert_eq!(made.waves.len(), 3);
+                assert_eq!(made.asset, view.project.assets.last().map(|own| own.id));
+            }
             Kind::Import
             | Kind::Several
             | Kind::Locate
@@ -420,14 +452,14 @@ fn prepare(work: Work) -> JoinHandle<Finished> {
 }
 
 /// ファイルの操作の直前で止まっている準備。
-struct Parked {
+pub struct Parked {
     go: Sender<()>,
     running: JoinHandle<Finished>,
 }
 
 impl Parked {
     /// 放して、終わりまで進める。
-    fn finish(self) -> Finished {
+    pub fn finish(self) -> Finished {
         // もう待つのをやめていたら、ここで分かる。
         self.go.send(()).expect("the preparation is still waiting");
         self.running.join().expect("join")
@@ -437,6 +469,23 @@ impl Parked {
 /// `bytes` バイトの中身の WAV。`seed` が違えば中身も違う。
 pub fn long_wav(seed: u8, bytes: usize) -> Vec<u8> {
     aoto_cases::wav(aoto_cases::Shape::MONO, &vec![seed; bytes / 2 * 2])
+}
+
+/// 1 番めのトラックへ、500 フレームずつ、3 つ切る。
+pub fn table_cut(source: TableSource) -> Request {
+    Request::TableCut {
+        order: TableCutOrder {
+            source,
+            track: 1.into(),
+            start: None,
+            end: None,
+            cycle: TableCycle::Frames { frames: 500 },
+            waves: 3,
+            fade: 0.125,
+            dry_run: false,
+        },
+        expected: ANY,
+    }
 }
 
 const SLICED: ImportTarget = ImportTarget::Sliced {

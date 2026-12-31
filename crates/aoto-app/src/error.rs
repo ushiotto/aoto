@@ -9,6 +9,7 @@ use crate::plays::HearError;
 use crate::presets::Misfit;
 use crate::several::SeveralError;
 use crate::slices::SliceError;
+use crate::table_cuts::TableCutError;
 use crate::MAX_SEARCHES;
 use aoto_core::{CommandError, TrackRef};
 use aoto_file::library::LibraryError;
@@ -198,6 +199,9 @@ pub enum Error {
     /// クリップを切れなかった。
     #[error(transparent)]
     Slice(#[from] SliceError),
+    /// 音から表を切れなかった。
+    #[error(transparent)]
+    TableCut(#[from] TableCutError),
     /// いくつもの音声ファイルを、まとめて取り込めなかった。
     #[error(transparent)]
     Several(#[from] SeveralError),

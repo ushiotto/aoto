@@ -104,6 +104,8 @@ pub enum JobKind {
     Export,
     /// トラックの音を書き出して、新しいオーディオトラックにする。
     Bounce,
+    /// 音から波形を切って、ウェーブテーブルの表にする。
+    TableCut,
     /// MIDI ファイルを読む・クリップにする・書く。
     Midi,
 }
@@ -132,6 +134,7 @@ impl JobKind {
             Self::Outline => "outline",
             Self::Export => "export",
             Self::Bounce => "bounce",
+            Self::TableCut => "table_cut",
         }
     }
 }

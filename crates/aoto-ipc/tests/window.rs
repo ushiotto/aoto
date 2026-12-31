@@ -314,6 +314,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         exported: None,
         bounced: None,
         sliced: None,
+        table_cut: None,
         midi_listing: None,
         midi_placed: None,
         midi_written: None,

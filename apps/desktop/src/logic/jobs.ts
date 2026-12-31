@@ -132,6 +132,7 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   outline: "音の波形の読み込み",
   export: "音の書き出し",
   bounce: "トラックのバウンス",
+  table_cut: "音から切る表の作成",
   midi: "MIDI ファイルの読み書き",
 };
 

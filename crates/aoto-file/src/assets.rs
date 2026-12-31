@@ -114,7 +114,7 @@ pub enum AssetError {
     /// まとめて取り込むファイルのうち、取り込めないもののすべて。
     #[error("{} of {of} files cannot be imported, so nothing was imported: {}", refused.len(), reasons(refused))]
     Several { of: usize, refused: Vec<FileError> },
-    #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
+    #[error("{}: the file changed while it was being read. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
     /// 探しているアセットの中身ではない。
     #[error(

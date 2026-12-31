@@ -423,6 +423,7 @@ impl Rig {
             | Request::MidiImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::TableCut { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::JobStatus { .. }

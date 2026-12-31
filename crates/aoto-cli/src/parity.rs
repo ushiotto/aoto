@@ -46,7 +46,7 @@ use aoto_ipc::{
     ExportFormat, ExportOrder, ExportTail, ExportWhat, FileIdentity, HandGrip, ImportTarget,
     MidiExportOrder, MidiInputs, MidiOrder, MidiWhat, OutlinePart, PresetSeen, RateChoice, Request,
     Response, SeveralOrder, Shown, SliceBy, SliceOrder, SlotRef, SoundCursor, SoundQuery,
-    SoundSeen, Spread,
+    SoundSeen, Spread, TableCutOrder, TableCycle, TableSource,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};

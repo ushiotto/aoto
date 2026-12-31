@@ -6,6 +6,7 @@
 
 mod ahead;
 mod bound;
+mod cuts;
 mod file_mode;
 mod jobs;
 mod looks;

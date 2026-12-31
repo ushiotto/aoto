@@ -48,6 +48,7 @@ import type { SongRecorded } from "./SongRecorded";
 import type { SongRecording } from "./SongRecording";
 import type { SoundReport } from "./SoundReport";
 import type { StayedTargets } from "./StayedTargets";
+import type { TableCutReport } from "./TableCutReport";
 import type { TableOutline } from "./TableOutline";
 import type { TakeList } from "./TakeList";
 import type { TakeResult } from "./TakeResult";
@@ -302,6 +303,10 @@ bounced?: BounceReport,
  * 切ったクリップの結果 ([`View::sliced`])。
  */
 sliced?: SliceReport, 
+/**
+ * 切ってできた表 ([`View::table_cut`])。
+ */
+table_cut?: TableCutReport, 
 /**
  * 読んだ MIDI ファイル ([`View::midi_listing`])。
  */
