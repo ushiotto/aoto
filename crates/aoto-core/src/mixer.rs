@@ -223,6 +223,10 @@ impl std::fmt::Display for Monitor {
 /// トラック 1 本のチャンネルストリップ。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "互いに独立した切り替えで、どの組み合わせもありうる"
+)]
 pub struct Strip {
     /// 音量 (dB)。
     pub volume_db: f32,

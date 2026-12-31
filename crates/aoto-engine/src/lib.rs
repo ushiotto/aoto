@@ -20,6 +20,7 @@ pub mod chain;
 mod envelope;
 pub mod exchange;
 mod export;
+mod inlet;
 pub mod jot;
 pub mod launch;
 mod lfo;
@@ -65,6 +66,7 @@ use envelope::Score;
 pub use export::{
     render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
 };
+use inlet::Inlet;
 use jot::{Down, Jotter};
 use launch::{Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
@@ -81,7 +83,6 @@ use row::RowClock;
 use serde::Serialize;
 use slots::{Clock, Slots, Whose};
 pub use song::{frame_of, song_end, song_frames, Play};
-use span::Inlet;
 use stems::Taps;
 use stream::{signed, Flow};
 use strip::{Master, Paces, Quiet};

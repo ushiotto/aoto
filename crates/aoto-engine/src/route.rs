@@ -329,9 +329,8 @@ pub(crate) fn compile(
             let meets = to.map_or(Some(total), |to| arrival.get(to).copied());
             meets.unwrap_or(left).saturating_sub(left)
         };
-        let own = heard.get(*index);
-        let off = own.is_some_and(|own| own.off);
-        let open = own.map(|own| own.sends.as_slice());
+        let off = heard.get(*index).is_some_and(|heard| heard.off);
+        let open = heard.get(*index).map(|heard| heard.sends.as_slice());
         let sends = track.sends.iter().zip(open.unwrap_or_default());
         let mut edges: Vec<EdgePlan> = sends
             .zip(targets)
