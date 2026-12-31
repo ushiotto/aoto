@@ -19,9 +19,7 @@ const LOOP = "の音が、自分に戻ってきます。出力・センド・コ
 
 test("what cannot be added now says why", () => {
   const full = view({
-    refused_adds: [
-      { role: "return", reason: "at most 12", why: { name: "routing", of: { name: "too_many_returns" } } },
-    ],
+    refused_adds: [{ role: "return", why: { name: "routing", of: { name: "too_many_returns" } } }],
   });
   expect([addRefusal(full, "return"), addRefusal(full, "group"), addRefusal(view(), "return")]).toEqual([
     "リターンは 12 本までです",
@@ -34,13 +32,13 @@ test("the targets are the groups and the returns; what cannot be chosen says why
   const refused_routes: RefusedRoutes[] = [
     {
       track: 31,
-      outputs: [{ reason: "a loop", why: { name: "routing", of: { name: "loop", of: 31 } }, to: [30, 31] }],
+      outputs: [{ why: { name: "routing", of: { name: "loop", of: 31 } }, to: [30, 31] }],
       sends: [],
     },
     {
       track: 20,
-      outputs: [{ reason: "never", why: { name: "routing", of: { name: "return_into_group" } }, to: [30, 31] }],
-      sends: [{ reason: "itself", why: { name: "routing", of: { name: "loop", of: 20 } }, to: [20] }],
+      outputs: [{ why: { name: "routing", of: { name: "return_into_group" } }, to: [30, 31] }],
+      sends: [{ why: { name: "routing", of: { name: "loop", of: 20 } }, to: [20] }],
     },
   ];
   const shown = view({ project: song, refused_routes });
@@ -66,7 +64,7 @@ test("a key is any other strip, by its ID; what cannot be a key says why", () =>
     refused_keys: [
       {
         device: 7,
-        sources: [{ reason: "a loop", why: { name: "routing", of: { name: "loop", of: 11 } }, to: [30, 10] }],
+        sources: [{ why: { name: "routing", of: { name: "loop", of: 11 } }, to: [30, 10] }],
       },
     ],
   });

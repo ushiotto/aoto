@@ -7,10 +7,6 @@ import type { TrackId } from "./TrackId";
  */
 export type RefusedTargets = { 
 /**
- * 選んだときに、コマンドが断る文 ([`RoutingError`])。
- */
-reason: string, 
-/**
- * 同じ理由を、データで。画面は、これから日本語の文を作る。
+ * 選んだときに、コマンドが断る理由 ([`RoutingError`])。
  */
 why: CommandError, to: Array<TrackId>, };

@@ -18,7 +18,7 @@ async function openCompressor(key: number | null) {
   const refused_keys = [
     {
       device: 1008,
-      sources: [{ reason: "a loop", why: { name: "routing", of: { name: "loop", of: 10 } } as const, to: [10, 12] }],
+      sources: [{ why: { name: "routing", of: { name: "loop", of: 10 } } as const, to: [10, 12] }],
     },
   ];
   serve(view({ project: project({ tracks }), refused_keys }));

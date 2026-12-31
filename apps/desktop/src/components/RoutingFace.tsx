@@ -2,13 +2,10 @@ import { useLanding } from "../hooks/useLanding";
 import { useMore } from "../hooks/useMore";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
-import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
-import { sendKey } from "../logic/owner";
-import { outputTargets } from "../logic/routeTargets";
-import { groupsAround, labelsOf, neighbourSend, removeSend, setOutput } from "../logic/routing";
+import { groupsAround, labelsOf, neighbourSend, removeSend, sendRemoverOf } from "../logic/routing";
 import type { Track, TrackId, View } from "../types";
 import { AddSend } from "./AddSend";
-import { RouteSelect } from "./RouteSelect";
+import { RouteOutput } from "./RouteOutput";
 import { SendRow } from "./SendRow";
 
 interface Props {
@@ -24,25 +21,12 @@ export function RoutingFace({ view, track, run, grasp }: Props) {
   const labels = labelsOf(tracks);
   const around = groupsAround(tracks, track).map(({ id, name }) => labels.get(id) ?? name);
   const landing = useLanding<HTMLDivElement, TrackId>((face, to) =>
-    face.querySelector<HTMLElement>(
-      to === null ? ".chain-add" : `li[${OWNER_ATTRIBUTE}="${sendKey(track.id, to)}"] .send-remove`,
-    ),
+    face.querySelector<HTMLElement>(to === null ? ".chain-add" : sendRemoverOf(track.id, to)),
   );
   const more = useMore<HTMLOListElement>(track.sends.length);
   return (
     <div ref={landing.root} className="routing">
-      <div className="route-output">
-        <span className="dim">Output</span>
-        <RouteSelect
-          label={`${track.name} の出力`}
-          value={track.output}
-          first="Master"
-          targets={outputTargets(view, track)}
-          onChoose={(group) => {
-            run(setOutput(track.id, group));
-          }}
-        />
-      </div>
+      <RouteOutput view={view} track={track} run={run} />
       {around.length > 1 && <p className="device-note">{around.join(" → ")} → Master</p>}
       <span className="dim">Sends · {track.sends.length}</span>
       <ol {...more} className="chain-list" aria-label={`${track.name} のセンド`}>

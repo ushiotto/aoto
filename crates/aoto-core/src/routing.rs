@@ -157,9 +157,7 @@ pub enum RoutingError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedTargets {
-    /// 選んだときに、コマンドが断る文 ([`RoutingError`])。
-    pub reason: String,
-    /// 同じ理由を、データで。画面は、これから日本語の文を作る。
+    /// 選んだときに、コマンドが断る理由 ([`RoutingError`])。
     pub why: CommandError,
     pub to: Vec<TrackId>,
 }
@@ -188,9 +186,7 @@ pub struct RefusedKeys {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedAdd {
     pub role: TrackRole,
-    /// 足したときに、コマンドが断る文。
-    pub reason: String,
-    /// 同じ理由を、データで。画面は、これから日本語の文を作る。
+    /// 足したときに、コマンドが断る理由。
     pub why: CommandError,
 }
 
@@ -202,14 +198,10 @@ fn refused(
     let mut all: Vec<RefusedTargets> = Vec::new();
     for to in targets.iter().copied() {
         let Err(error) = check(to) else { continue };
-        let reason = error.to_string();
-        match all.iter_mut().find(|one| one.reason == reason) {
+        let why = CommandError::from(error);
+        match all.iter_mut().find(|one| one.why == why) {
             Some(same) => same.to.push(to),
-            None => all.push(RefusedTargets {
-                reason,
-                why: error.into(),
-                to: vec![to],
-            }),
+            None => all.push(RefusedTargets { why, to: vec![to] }),
         }
     }
     all
@@ -574,8 +566,7 @@ impl Project {
         ];
         let refused = roles.into_iter().filter_map(|role| {
             let why = self.check_room(role).err()?;
-            let reason = why.to_string();
-            Some(RefusedAdd { role, reason, why })
+            Some(RefusedAdd { role, why })
         });
         refused.collect()
     }

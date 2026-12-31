@@ -348,8 +348,7 @@ fn assert_refused_adds_agree(s: &Session) -> Vec<TrackRole> {
     ];
     let tried = adds.into_iter().filter_map(|(role, add)| {
         let why = s.clone().dispatch(&add).err()?;
-        let reason = why.to_string();
-        Some(RefusedAdd { role, reason, why })
+        Some(RefusedAdd { role, why })
     });
     let listed = s.project().refused_adds();
     assert_eq!(listed, tried.collect::<Vec<_>>());
@@ -400,8 +399,7 @@ fn assert_refusals_agree(s: &Session) {
         let flat = |refused: Option<&Vec<RefusedTargets>>| {
             let refused = refused.into_iter().flatten();
             let mut all: Vec<_> = refused
-                .inspect(|one| assert_eq!(one.reason, one.why.to_string()))
-                .flat_map(|one| one.to.iter().map(|to| (*to, one.reason.clone())))
+                .flat_map(|one| one.to.iter().map(|to| (*to, one.why.to_string())))
                 .collect();
             all.sort();
             all
@@ -432,8 +430,7 @@ fn assert_refusals_agree(s: &Session) {
             let mut flat: Vec<_> = listed
                 .sources
                 .iter()
-                .inspect(|one| assert_eq!(one.reason, one.why.to_string()))
-                .flat_map(|one| one.to.iter().map(|to| (*to, one.reason.clone())))
+                .flat_map(|one| one.to.iter().map(|to| (*to, one.why.to_string())))
                 .collect();
             flat.sort();
             let mut tried: Vec<_> = project
@@ -472,7 +469,6 @@ fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
     assert_eq!(
         of(outer).outputs,
         [RefusedTargets {
-            reason: itself.to_string(),
             why: itself,
             to: vec![inner, outer]
         }]
@@ -480,8 +476,8 @@ fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
     assert_eq!(of(inner).outputs[0].to, [inner]);
     assert_eq!(of(inner).sends, []);
     assert_eq!(
-        of(room).outputs[0].reason,
-        RoutingError::ReturnIntoGroup.to_string()
+        of(room).outputs[0].why,
+        RoutingError::ReturnIntoGroup.into()
     );
     assert_eq!(of(room).sends[0].to, [room]);
     assert_eq!(of(hall).sends[0].to, [room, hall]);
@@ -500,7 +496,7 @@ fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
     let [too_deep, itself] = last.outputs.as_slice() else {
         panic!("{last:?}");
     };
-    assert_eq!(too_deep.reason, RoutingError::TooDeep.to_string());
+    assert_eq!(too_deep.why, RoutingError::TooDeep.into());
     // 9 段めになるのは、いちばん内側のグループに入れたときだけ。
     assert_eq!(too_deep.to, [id(&deep, 1)]);
     assert_eq!(itself.to, [id(&deep, MAX_GROUP_DEPTH + 1)]);

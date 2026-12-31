@@ -152,7 +152,7 @@ test("a send another client made the wrong way round is refused in the open pane
     {
       track: 20,
       outputs: [],
-      sends: [{ reason: "it would loop", why: { name: "routing", of: { name: "loop", of: 20 } } as const, to: [21] }],
+      sends: [{ why: { name: "routing", of: { name: "loop", of: 20 } } as const, to: [21] }],
     },
   ];
   act(() => {
@@ -194,7 +194,6 @@ test("at the limit, nothing invites to add another return: the buttons are off a
     refused_adds: [
       {
         role: "return",
-        reason: "a project holds at most 12 returns",
         why: { name: "routing", of: { name: "too_many_returns" } },
       },
     ],

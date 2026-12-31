@@ -7,10 +7,6 @@ import type { TrackRole } from "./TrackRole";
  */
 export type RefusedAdd = { role: TrackRole, 
 /**
- * 足したときに、コマンドが断る文。
- */
-reason: string, 
-/**
- * 同じ理由を、データで。画面は、これから日本語の文を作る。
+ * 足したときに、コマンドが断る理由。
  */
 why: CommandError, };

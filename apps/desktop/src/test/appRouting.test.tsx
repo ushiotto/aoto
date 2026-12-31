@@ -74,7 +74,7 @@ test("an output is chosen; what is refused is there, disabled, with the reason",
     refused_routes: [
       {
         track: 30,
-        outputs: [{ reason: "it would loop", why: { name: "routing", of: { name: "loop", of: 30 } }, to: [30] }],
+        outputs: [{ why: { name: "routing", of: { name: "loop", of: 30 } }, to: [30] }],
         sends: [],
       },
     ],
@@ -98,7 +98,7 @@ test("a send is added to a return that has none yet; a loop is there, disabled, 
       {
         track: 10,
         outputs: [],
-        sends: [{ reason: "it would loop", why: { name: "routing", of: { name: "loop", of: 10 } }, to: [21] }],
+        sends: [{ why: { name: "routing", of: { name: "loop", of: 10 } }, to: [21] }],
       },
     ],
   });

@@ -5,6 +5,8 @@ import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips } from "./clips";
 import { pointAt } from "./host";
+import { OWNER_ATTRIBUTE } from "./keyFocus";
+import { sendKey } from "./owner";
 import type { HostId } from "./slots";
 import { exact } from "./paramValue";
 import { formatTrackNumber } from "./trackCommands";
@@ -59,6 +61,10 @@ export const togglePre =
     const send = track?.sends.find((one) => one.to === to);
     return send === undefined ? null : { type: "send_set_pre", track: { id: from }, to: { id: to }, pre: !send.pre };
   };
+
+/** トラック `from` から `to` へのセンドの行の、「外す」ボタンを探す言葉。 */
+export const sendRemoverOf = (from: TrackId, to: TrackId): string =>
+  `li[${OWNER_ATTRIBUTE}="${sendKey(from, to)}"] .send-remove`;
 
 /** 画面に出すトラックの名前 (`09 Drums`)。番号は、並びの中の位置 (1 始まり。CLI の番号と同じ)。 */
 export function labelsOf(tracks: readonly Track[]): ReadonlyMap<TrackId, string> {
