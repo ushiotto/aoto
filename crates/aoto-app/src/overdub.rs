@@ -194,7 +194,7 @@ impl App {
         let from = from.filter(|(note, _)| note.start < length);
         let passed: Vec<_> = from
             .zip(placed)
-            .map(|((_, of), note)| (id_of(live.number, *of), note.id))
+            .map(|((_, of), note)| (id_of(live.number, *of), note.name()))
             .filter(|(id, _)| self.notes.over.has(*id))
             .collect();
         #[expect(

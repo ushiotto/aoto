@@ -217,6 +217,8 @@ pub struct App {
     document: Document,
     /// 状態の通し番号 ([`View::sequence`])。何かを変えうる依頼が通るたびに 1 増える。
     sequence: u64,
+    /// 読み込みだけが、続けて進んだあいだ。
+    loads: Option<app::LoadRun>,
     /// 音を鳴らす側。鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。音声の依頼も、ここへ渡す。
     sound: speaker::Speaker,
     /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは、使わない理由。

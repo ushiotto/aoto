@@ -3,6 +3,8 @@
 use aoto_core::{AssetId, FrameSpan, Identity};
 use serde::{Deserialize, Serialize};
 
+use crate::{decimal, AssetState, DocumentId};
+
 /// サンプラーが使っている音 1 つの、読み込みの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -15,6 +17,30 @@ pub struct SampleState {
     /// 数でない値 (NaN・無限大) だったので、0 にして鳴らしているサンプルの数。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub broken_samples: u64,
+}
+
+/// 音の読み込みが進んだことを、画面に知らせるイベント。プロジェクトは変わっていないので、表示の全体は送らない。
+///
+/// 使えるのは、`since` から `sequence` までの番号の表示を出しているときだけ: そのあいだに進んだのは読み込みだけなので、
+/// プロジェクトは同じもの。これより新しい表示は、もっと新しい状態を運んできている。これより古い表示しか出ていなければ、
+/// プロジェクトを変えた答えがまだ届いていないので、届くまで取っておく。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SamplesChange {
+    pub document: DocumentId,
+    /// 進んだあとの通し番号。
+    #[serde(with = "decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub sequence: u64,
+    /// 読み込みのほかに何かが変わった、最後の通し番号。1 つ前の知らせが届かなくても、これで、同じプロジェクトだと分かる。
+    #[serde(with = "decimal")]
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    pub since: u64,
+    /// 使っている音すべての、いまの状態 ([`crate::View::samples`])。
+    pub samples: Vec<SampleState>,
+    /// いま読んだ (読めなかった) 音のファイルの、読むときに見えた状態。同じ中身のアセットの数だけ。`samples` と違って、ほかの音のぶんは
+    /// 載らないので、この知らせが届かなければ、次の知らせでは追いつかない: 次の答え ([`crate::View::assets`]) で出る。
+    pub files: Vec<AssetState>,
 }
 
 /// 波形の絵の、欲しいところ: `start` 以上 `end` 未満のフレーム。

@@ -1,5 +1,6 @@
 //! サンプラーの音の読み込みを、アプリの入口から。読み込みは、テストが手で進める ([`Desk::finish`])。
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver};
@@ -93,7 +94,7 @@ impl Desk {
             if !load.only_looks() {
                 return Some(load);
             }
-            self.app.execute(load.run()).expect("looked");
+            self.app.loaded(load.run());
         }
         panic!("the looks never end: each one starts the next");
     }
@@ -101,13 +102,14 @@ impl Desk {
     /// 頼まれている読み込みを 1 つ終わらせる。
     fn finish(&mut self) -> View {
         let load = self.next().expect("a load was asked for");
-        self.app.execute(load.run()).expect("loaded")
+        self.app.loaded(load.run());
+        self.app.view()
     }
 
     /// 頼まれている読み込みがなくなるまで進める。
     fn settle(&mut self) -> View {
         each_load(&self.loads, |load| {
-            self.app.execute(load.run()).expect("loaded");
+            self.app.loaded(load.run());
         });
         self.app.view()
     }
@@ -490,7 +492,8 @@ fn a_load_that_is_no_longer_wanted_is_dropped_and_the_wanted_one_follows() {
     assert!(desk.is_idle());
     desk.heard();
     let sequence = desk.app.view().sequence;
-    let view = desk.app.execute(first.run()).expect("dropped");
+    desk.app.loaded(first.run());
+    let view = desk.app.view();
     assert_eq!(view.sequence, sequence, "見えるものは変わっていない");
     assert_eq!(status(&view), [SampleStatus::Loading]);
     assert_eq!(desk.heard(), [] as [aoto_app::Document; 0]);
@@ -576,7 +579,7 @@ fn a_save_elsewhere_and_a_quit_keep_the_loading_straight() {
     desk.run(&save(Some(desk.workspace.at("songs/two.aoto"))));
     // 前のフォルダが消えても、読めなかったのは前の場所のこと: いまの場所で読み直す。
     std::fs::remove_dir_all(desk.workspace.at("songs/one.aoto.assets")).expect("remove");
-    desk.app.execute(first.run()).expect("loaded");
+    desk.app.loaded(first.run());
     assert_eq!(status(&desk.settle()), [SampleStatus::Ready; 2]);
     // 終えると決めたら、読みはじめない。取りやめたら、また読む。
     desk.choose(1, 3);
@@ -586,7 +589,7 @@ fn a_save_elsewhere_and_a_quit_keep_the_loading_straight() {
         expected: ANY,
     };
     desk.run(&quit);
-    desk.app.execute(unwanted.run()).expect("dropped");
+    desk.app.loaded(unwanted.run());
     assert!(desk.is_idle());
     desk.app.resume();
     desk.run(&Request::Show);
@@ -721,7 +724,10 @@ proptest! {
         }
         desk.run(&save(None));
         let song = desk.workspace.at("songs/one.aoto");
+        let mut shown = BTreeMap::new();
         for step in steps {
+            let now = desk.app.view();
+            shown.insert(now.sequence, now);
             let command = match step {
                 Step::Choose(track, asset) => Command::TrackSetSample {
                     track: track.into(),
@@ -756,7 +762,20 @@ proptest! {
                 }
                 Step::Finish => {
                     if let Ok(load) = desk.loads.try_recv() {
-                        desk.app.execute(load.run()).expect("loaded");
+                        let change = desk.app.loaded(load.run());
+                        // 知らせが使えるという番号の表示は、どれも、いまと同じプロジェクトのもの。
+                        let now = desk.app.view();
+                        if let Some(change) = change {
+                            prop_assert_eq!(&change.samples, &now.samples);
+                            prop_assert!(change.since < change.sequence);
+                            let fits = shown.range(change.since..change.sequence);
+                            for (_, view) in fits {
+                                prop_assert_eq!(&view.document, &change.document);
+                                prop_assert_eq!(&view.project, &now.project);
+                                prop_assert_eq!(view.revision, now.revision);
+                            }
+                        }
+                        shown.insert(now.sequence, now);
                     }
                     continue;
                 }
@@ -813,10 +832,12 @@ fn a_load_of_another_app_does_not_end_the_running_one() {
     other.choose(1, 2);
     let own = desk.loads.try_recv().expect("a load");
     let foreign = other.loads.try_recv().expect("a load");
-    let view = desk.app.execute(foreign.run()).expect("ignored");
+    desk.app.loaded(foreign.run());
+    let view = desk.app.view();
     assert_eq!(status(&view), [SampleStatus::Loading]);
     assert!(desk.is_idle());
-    let view = desk.app.execute(own.run()).expect("loaded");
+    desk.app.loaded(own.run());
+    let view = desk.app.view();
     assert_eq!(status(&view), [SampleStatus::Ready]);
     assert_eq!(desk.first("kick.wav"), Some(value(1)));
 }
@@ -910,7 +931,7 @@ fn a_sound_that_is_being_read_counts_before_it_arrives() {
     let reading = desk.loads.try_recv().expect("a load");
     let view = desk.choose(1, 3);
     assert_eq!(status(&view), [SampleStatus::Waiting]);
-    desk.app.execute(reading.run()).expect("cancelled");
+    desk.app.loaded(reading.run());
     // やめた読み込みの場所は、返っている。
     assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
     drop(held);
@@ -931,7 +952,8 @@ fn an_undo_after_a_clear_and_a_purge_loads_the_sound_again() {
         assert_eq!(report(&view).unused, [], "取り消せば使う");
     }
     assert!(kick.exists());
-    let view = desk.app.execute(reading.run()).expect("dropped");
+    desk.app.loaded(reading.run());
+    let view = desk.app.view();
     assert_eq!(view.samples, []);
     desk.edit(Command::Undo);
     let view = desk.edit(Command::Undo);
@@ -1028,7 +1050,7 @@ fn a_document_swapped_in_the_middle_of_a_load_never_gets_the_other_ones_sound() 
     let view = desk.choose(1, 1);
     assert_eq!(status(&view), [SampleStatus::Loading]);
     desk.heard();
-    desk.app.execute(reading.run()).expect("dropped");
+    desk.app.loaded(reading.run());
     assert_eq!(status(&desk.settle()), [SampleStatus::Ready]);
     let heard = desk.heard();
     let kick = desk.content("kick.wav");
@@ -1099,4 +1121,43 @@ fn an_export_borrows_the_sounds_the_app_has_read() {
     assert_eq!(status(&desk.finish()), [SampleStatus::Ready]);
     std::fs::remove_file(desk.stored("kick.wav")).expect("gone from the disk");
     assert!(written(&desk.run(&export)) == gathered);
+}
+
+/// 知らせは、読み込みだけが進んだあいだの表示に使える。1 つ届かなくても、次の知らせだけで追いつく。編集のあとは、その編集から。
+#[test]
+fn news_of_loads_say_from_which_view_on_they_fit() {
+    let mut desk = Desk::with_song("news-of-loads", 3);
+    desk.choose(1, 1);
+    desk.choose(2, 2);
+    let start = desk.choose(3, 3).sequence;
+    std::fs::remove_file(desk.stored("hat.wav")).expect("remove");
+    let mut told = Vec::new();
+    while let Some(load) = desk.next() {
+        told.extend(desk.app.loaded(load.run()));
+    }
+    let numbers: Vec<_> = told.iter().map(|it| (it.since, it.sequence)).collect();
+    assert_eq!(
+        numbers,
+        [(start, start + 1), (start, start + 2), (start, start + 3)]
+    );
+    let files: Vec<_> = told
+        .iter()
+        .flat_map(|it| &it.files)
+        .map(|it| it.state)
+        .collect();
+    let (ok, missing) = (aoto_ipc::AssetStatus::Ok, aoto_ipc::AssetStatus::Missing);
+    assert_eq!(
+        files,
+        [ok, missing, ok],
+        "the file that was read, and no other"
+    );
+    let last = told.last().expect("the last");
+    assert_eq!(last.samples, desk.app.view().samples);
+    // 編集のあとの読み込みは、その編集の表示から。
+    desk.choose(2, 1);
+    std::fs::copy(desk.workspace.at("hat.wav"), desk.stored("hat.wav")).expect("copy");
+    let edited = desk.choose(2, 2).sequence;
+    let load = desk.next().expect("read again");
+    let change = desk.app.loaded(load.run()).expect("told");
+    assert_eq!((change.since, change.sequence), (edited, edited + 1));
 }

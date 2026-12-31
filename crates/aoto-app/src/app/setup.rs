@@ -129,6 +129,7 @@ impl App {
         let mut app = Self {
             document,
             sequence: 0,
+            loads: None,
             sound: Speaker::new(sound),
             recovery: Err(unprotected.to_owned()),
             files: Arc::new(Disk),

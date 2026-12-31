@@ -1,14 +1,16 @@
 //! 続けて作った計画と、いちから作った計画を比べる。
 //!
-//! [`Planner`] が前の計画から持ち越すもののうち、覚えていないと決まらないのは、分けた配置のノートの名前だけ ([`crate::names`]):
-//! 左を動かすか消したあとでは、もう 1 つだったことが、いまのプロジェクトからは分からない。だから、比べる相手は、**名前だけ** を覚えていて、
-//! 索引も線も置き場もいちから作る [`namesake`]。名前も忘れた作り手との違いは、下の 1 つのテストが言う。
+//! [`Planner`] が前の計画から持ち越すもののうち、覚えていないと決まらないのは、分けた配置の線の名前だけ ([`crate::names`]):
+//! 左を動かすか消したあとでは、同じ線だったことが、いまのプロジェクトからは分からない。だから、比べる相手は、**名前だけ** を覚えていて、
+//! 索引も線も置き場もいちから作る [`namesake`]。ノートの名前は文書が持つので、線がなければ、何も覚えていない作り手とも同じになる。
+
+use std::collections::BTreeMap;
 
 use aoto_core::strategies::any_command;
-use aoto_core::{Command, Generation, LineHome, NoteId, Session};
+use aoto_core::{Command, Generation, LineHome, Note, NoteId, Session};
 use proptest::prelude::*;
 
-use super::planner::{Kept, KeptLane, KeptLanes};
+use super::planner::{KeptLane, KeptLanes};
 use super::{Planner, RenderPlan};
 use crate::chain::Tanks;
 use crate::voices::Lender;
@@ -16,15 +18,6 @@ use crate::Engine;
 
 /// `planner` と同じ名前を次に付ける、索引も線も置き場も持たない作り手。前の中身は、名前を決めるためだけに渡す。
 fn namesake(planner: &Planner) -> Planner {
-    let kept = planner.kept.iter().map(|(id, own)| {
-        let own = Kept {
-            content: own.content.clone(),
-            sample: own.sample.clone(),
-            length_bits: own.length_bits,
-            indexes: Vec::new(),
-        };
-        (*id, own)
-    });
     let before = planner.lanes.before.iter().map(|(id, own)| {
         let own = KeptLane {
             envelopes: own.envelopes.clone(),
@@ -37,7 +30,7 @@ fn namesake(planner: &Planner) -> Planner {
     });
     Planner {
         rate: planner.rate,
-        kept: kept.collect(),
+        kept: BTreeMap::new(),
         lanes: KeptLanes {
             before: before.collect(),
             ..KeptLanes::default()
@@ -101,10 +94,10 @@ fn arrange(start: &str, length: Option<&str>) -> Command {
     }
 }
 
-/// 分けた配置の左を動かすか消すと、続けて作った計画の右のノートは左の名前のまま、いちから作った計画では自分の ID になる。
-/// 違うのは名前だけ (#407 の CI が見つけた 3 つのコマンドと、分けて動かす・消す)。鳴っている右が途切れないために覚えている。
+/// 分けた配置の左を動かしても消しても、右のノートは左の名前のまま。続けて作った計画も、いちから作った計画も、開き直したあとのように
+/// 何も覚えていなくても同じ (#407 の CI が見つけた 3 つのコマンドと、分けて動かす・消す。#408)。
 #[test]
-fn a_right_part_keeps_its_names_when_the_left_goes_and_a_fresh_plan_cannot_know_them() {
+fn a_right_part_keeps_its_names_when_the_left_goes_even_in_a_fresh_plan() {
     let (track, placement) = (1.into(), 1.into());
     let split = |at: &str| Command::ArrangeSplit {
         track,
@@ -138,21 +131,15 @@ fn a_right_part_keeps_its_names_when_the_left_goes_and_a_fresh_plan_cannot_know_
         };
         let left = ids(&session, 0);
         session.dispatch(last).expect("the left part goes");
-        let mut other = namesake(&planner);
         let plan = next(&mut planner, &session);
-        assert!(plan == next(&mut other, &session), "名前のほかは同じ");
-        assert!(
-            plan != next(&mut Planner::new(48_000), &session),
-            "{last:?}"
-        );
+        let fresh = next(&mut Planner::new(48_000), &session);
+        assert!(plan == fresh, "{last:?}");
 
         let right = session.project().tracks[0]
             .song
             .last()
             .expect("the right part");
-        let names = planner.names.notes(right.clip.id).expect("remembered");
-        let mut names: Vec<NoteId> = names.iter().map(|own| own.1).collect();
-        names.sort_unstable();
+        let names: Vec<NoteId> = right.clip.notes().iter().map(Note::name).collect();
         assert_eq!(names, left, "{last:?}");
     }
 }

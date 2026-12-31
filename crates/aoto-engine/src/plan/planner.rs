@@ -16,7 +16,7 @@ use super::{racks, Cells, ClipPlan, Index, PlannedLaunch, RenderPlan, Rows, Stam
 use crate::chain::{effects_of, DevicePlan, Layouts, Tanks, MAX_ALIVE};
 use crate::envelope::{Lanes, TrackLanes};
 use crate::lfo::TrackMods;
-use crate::names::{name, Names, NoteNames};
+use crate::names::{name, Names};
 use crate::notes::NoteChain;
 use crate::route;
 use crate::song::Row;
@@ -44,9 +44,6 @@ pub(super) struct Kept {
     pub(super) indexes: Vec<Arc<ClipPlan>>,
 }
 
-/// クリップの名前と、ノートの名前 ([`crate::names`])。
-pub(super) type Named<'a> = (ClipId, Option<&'a NoteNames>);
-
 impl Kept {
     fn is_of(&self, clip: &Clip, sample: Option<&Sample>) -> bool {
         let same = match (&self.content, &clip.content) {
@@ -63,7 +60,7 @@ impl Kept {
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
     fn index(
         &mut self,
-        (clip, named, passed): (&Clip, Named<'_>, &Passed),
+        (clip, named, passed): (&Clip, ClipId, &Passed),
         (frame_ticks, ear): (u64, &Ear),
         (rate, lender): (SampleRate, &mut Lender),
     ) -> Arc<ClipPlan> {
@@ -339,20 +336,12 @@ impl Planner {
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
         let dubbed = Dubbed::new(dub, project);
-        let names = self.names.next(
-            project,
-            |id| {
-                self.kept
-                    .get(&id)
-                    .map(|own| (&own.content, own.length_bits))
-            },
-            |id| {
-                self.lanes
-                    .before
-                    .get(&id)
-                    .map(|own| own.envelopes.as_slice())
-            },
-        );
+        let names = self.names.next(project, |id| {
+            self.lanes
+                .before
+                .get(&id)
+                .map(|own| own.envelopes.as_slice())
+        });
         let sample_of = |clip: &Clip| {
             let asset = project.asset(clip.audio()?.asset.into()).ok()?;
             samples.get(&asset.source)
@@ -439,9 +428,14 @@ impl Planner {
                         },
                         song: Row::of(track, &names, |own| {
                             let clip = &own.clip;
-                            let own = (clip, (name(own), names.notes(clip.id)), &dubbed.none);
+                            let label = name(own);
                             let index = (frame_ticks, &ear);
-                            self.index(own, sample_of(clip), index, &mut kept)
+                            self.index(
+                                (clip, label, &dubbed.none),
+                                sample_of(clip),
+                                index,
+                                &mut kept,
+                            )
                         }),
                         lanes,
                         mods,
@@ -489,7 +483,7 @@ impl Planner {
     /// 2 つ以上ある) `used` から、そうでなければ前の計画のものから取り、`used` に移す。なければ作る。
     fn index(
         &mut self,
-        (clip, named, passed): (&Clip, Named<'_>, &Passed),
+        (clip, named, passed): (&Clip, ClipId, &Passed),
         sample: Option<&Sample>,
         (frame_ticks, ear): (u64, &Ear),
         used: &mut BTreeMap<ClipId, Kept>,

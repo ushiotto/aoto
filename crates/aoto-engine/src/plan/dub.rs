@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use aoto_core::{Clip, ClipContent, ClipId, Note, NoteId, Project};
 
-use super::planner::Named;
-
-/// 仮の ID ([`NoteId::passing`]) と、それが文書に置かれてもらった ID。仮の ID の順。
+/// 仮の ID ([`NoteId::passing`]) と、それが文書に置かれてもらった名前 ([`Note::name`])。仮の ID の順。
 pub(crate) type Passed = Arc<[(NoteId, NoteId)]>;
 
 /// クリップ 1 つに、文書の外から重ねるもの。
@@ -80,9 +78,9 @@ impl Dubbed {
     }
 
     /// スロットのクリップ `clip` が鳴らすもの。
-    pub(super) fn of<'a>(&'a self, clip: &'a Clip) -> (&'a Clip, Named<'a>, &'a Passed) {
+    pub(super) fn of<'a>(&'a self, clip: &'a Clip) -> (&'a Clip, ClipId, &'a Passed) {
         let own = self.own.as_ref().filter(|own| own.0.id == clip.id);
         let (clip, passed) = own.map_or((clip, &self.none), |own| (&own.0, &own.1));
-        (clip, (clip.id, None), passed)
+        (clip, clip.id, passed)
     }
 }

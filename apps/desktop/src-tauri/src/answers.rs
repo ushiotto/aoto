@@ -15,6 +15,7 @@ pub fn handle(
     request: &Request,
     from: jobs::From,
 ) -> Result<Numbered, aoto_app::Error> {
+    let from_window = from == jobs::From::Window;
     let mut view = {
         let mut app = state.app();
         // 止める・頭出しする前に届いていた動きは、その前のもの。
@@ -27,6 +28,9 @@ pub fn handle(
         });
         drop(app);
         applied.map(deck::Applied::told);
+        // 画面は、絵だけを受け取る ([`Given::Read`])。音が多いと、絵のたびに、すべてのファイルを見ることになる。
+        let picture = from_window && matches!(request, Request::SampleOutline { .. });
+        let view = if picture { view.without_look() } else { view };
         view.wait()?
     };
     if matches!(request, Request::MidiSend { .. }) {

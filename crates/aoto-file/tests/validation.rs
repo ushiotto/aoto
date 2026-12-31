@@ -901,6 +901,7 @@ fn numbers_survive_a_save_and_load_exactly() {
     let mut clip = Clip::empty(id(), "tiny");
     clip.length_beats = f64::MIN_POSITIVE;
     clip.notes_mut().expect("notes").push(Note {
+        stem: None,
         id: id(),
         pitch: 0,
         start: 1.053_257_813_750_945e-308,
@@ -1079,6 +1080,7 @@ fn valid_note(clip_beats: f64) -> impl Strategy<Value = Note> {
         prop_oneof![Just(1u8), Just(127), 1u8..=127],
     )
         .prop_map(|(pitch, start, length, velocity)| Note {
+            stem: None,
             id: id(),
             pitch,
             start,
@@ -1329,6 +1331,7 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
         content: ClipContent::Notes(
             vec![
                 Note {
+                    stem: None,
                     id: id(),
                     pitch: 127,
                     start: 0.0,

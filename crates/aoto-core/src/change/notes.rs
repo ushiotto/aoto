@@ -70,7 +70,8 @@ impl Notes<'_> {
                 let length_beats = clip.length_beats;
                 let notes = clip.notes_mut().ok_or_else(no_notes)?;
                 let index = position(*note, notes.len(), "note")?;
-                let recorded = |target: &Note| target == from && from.id == to.id;
+                let recorded =
+                    |target: &Note| target == from && (from.id, from.stem) == (to.id, to.stem);
                 if !notes.get(index).is_some_and(recorded) {
                     return Err(broken(format!(
                         "note {note} of track {track} / {at} is not the one that was recorded"
@@ -104,9 +105,10 @@ impl Notes<'_> {
                     start,
                     length,
                     velocity,
+                    stem,
                 } = before;
                 let moved = *pitch != after.pitch || !start.same_bits(&after.start);
-                (*id == after.id).then_some(
+                (*id == after.id && *stem == after.stem).then_some(
                     bit(moved, 0)
                         | bit(!length.same_bits(&after.length), 1)
                         | bit(*velocity != after.velocity, 2),
