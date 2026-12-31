@@ -12,8 +12,7 @@
 
 use aoto_core::{
     Beats, Command, FollowDeed, FollowUnit, Generation, Grid, LaunchQuantize, SceneDeed,
-    SceneFollowUnit, Session, SignatureChange, SongPosition, TimeSignature, MIN_FOLLOW,
-    MIN_SCENE_FOLLOW, TICKS_PER_BEAT,
+    SceneFollowUnit, Session, SongPosition, MIN_FOLLOW, MIN_SCENE_FOLLOW, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;

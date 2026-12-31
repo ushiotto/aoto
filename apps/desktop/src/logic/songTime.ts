@@ -10,6 +10,7 @@ import { sameRange, type LoopSpan } from "./songRuler";
 import { songTracks } from "./songSight";
 import { changesOf, sameChanges } from "./songSignature";
 import { sameLines, sameSongs } from "./songSpans";
+import { lostChanges } from "./signatureLost";
 
 /** 見せて、もう 1 度押すのを待っている、抜く範囲。 */
 export interface TimeAsked {
@@ -55,10 +56,6 @@ const cutRows = (project: Project, range: LoopSpan): GroupRow[] =>
     places: [],
     cuts: cutBy(track.song?.placements ?? [], null, range),
   }));
-
-/** 範囲と一緒に消える、拍子の変化の数。終わりにあるものは、詰めた先に残る。 */
-const lostChanges = (project: Project, { start, end }: LoopSpan): number =>
-  changesOf(project).filter(({ at }) => at >= start && at < end).length;
 
 /** 範囲を抜くと失うものがあれば、見せて待つもの。無ければ null。`box` は、行の並ぶところのスクロール。 */
 export function askTime({ project, document }: View, box: Scrolled | null): TimeAsked | null {

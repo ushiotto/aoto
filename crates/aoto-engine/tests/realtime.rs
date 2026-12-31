@@ -9,10 +9,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
+    ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
     Generation, Host, HostRef, LineHome, MidiMessage, ParamId, SceneDeed, SceneFollowUnit, Session,
-    SignatureChange, TimeSignature, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS,
-    MAX_TRACKS, TICKS_PER_BEAT,
+    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
