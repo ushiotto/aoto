@@ -41,7 +41,7 @@ fn written(commands: &[Command]) -> Value {
 fn the_changes_and_their_history_survive_saving_and_opening() {
     let mut session = opened(&sample()).expect("open");
     let first = session.project().clone();
-    assert!(!first.fields().signatures.is_empty());
+    assert_ne!(first.fields().signatures, []);
     let mut states = vec![first];
     while session.dispatch(&Command::Undo).is_ok() {
         states.push(session.project().clone());
@@ -118,7 +118,7 @@ fn a_refused_list_says_what_is_wrong() {
         ),
         (
             json!([{"at": one["at"], "signature": {"numerator": 3, "denominator": 5}}]),
-            "3/5",
+            "power of two",
         ),
     ] {
         let error = with(list);
