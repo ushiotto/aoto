@@ -122,14 +122,13 @@ impl Project {
         let mut tracks = self.tracks.iter();
         let track = tracks.find(|track| Host::Track(track.id) == host);
         let clips = track.into_iter().flat_map(Track::every_clip);
-        let lfos = track.into_iter().flat_map(|track| (1..).zip(&track.lfos));
+        let lfos = (1..).zip(self.lfos_of(host).unwrap_or_default());
         let lfos = lfos.filter_map(|(number, lfo)| {
             let mut after = lfo.clone();
             let own = lfo.targets.iter().filter(|own| gone(own.target));
             own.for_each(|own| after.aim(own.target, None));
-            let track_id = host.track()?;
             (after != *lfo).then(|| Change::Lfo {
-                track_id,
+                track_id: host,
                 lfo: number,
                 before: Some(Box::new(lfo.clone())),
                 after: Some(Box::new(after)),

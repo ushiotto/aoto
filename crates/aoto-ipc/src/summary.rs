@@ -105,6 +105,9 @@ pub struct MasterSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineSummary>>", optional))]
     pub lines: Vec<LineSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
+    pub lfos: Vec<Lfo>,
 }
 
 /// [`Track`] の、クリップを要約にしたもの。
@@ -316,12 +319,14 @@ impl MasterSummary {
             devices,
             racks,
             lines,
+            lfos,
         } = master;
         Self {
             volume_db: *volume_db,
             devices: devices.clone(),
             racks: racks.clone(),
             lines: lines_of(Host::Master, lines, changes),
+            lfos: lfos.clone(),
         }
     }
 }

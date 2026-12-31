@@ -362,6 +362,8 @@ pub struct RenderPlan {
     master_db: f32,
     /// マスターの、曲の線。
     master_lanes: TrackLanes,
+    /// マスターの LFO が揺らすもの。
+    master_mods: TrackMods,
     /// 音がマスターの音量に着くまでの遅れ (どのトラックも同じ)。
     mixed: u32,
     /// マスターの、音量のあとのエフェクト。
@@ -428,7 +430,7 @@ impl Index {
 fn racks(
     tracks: &[TrackPlan],
     (master, layout): (&[DevicePlan], &LayoutPlan),
-    (lanes, mixed): (&TrackLanes, u32),
+    (lanes, mods, mixed): (&TrackLanes, &TrackMods, u32),
     tanks: &mut Tanks,
     rate: SampleRate,
 ) -> Racks {
@@ -445,7 +447,12 @@ fn racks(
     let chains = chains.chain([(
         Host::Master,
         (master, layout, &[][..]),
-        lanes.targets().to_vec(),
+        lanes
+            .targets()
+            .iter()
+            .copied()
+            .chain(mods.targets())
+            .collect(),
         mixed,
     )]);
     let chains = chains.map(|(host, (effects, layout, edges), driven, arrived)| {
@@ -455,13 +462,15 @@ fn racks(
     let scores = tracks.iter().zip(&latest);
     let scores = scores.map(|(track, late)| Score::new(&track.lanes, *late));
     let delays: Vec<u32> = master.iter().map(|device| device.delay).collect();
-    let scores = scores.chain([Score::of_master(lanes, mixed + layout.leaves(&delays))]);
+    let last = mixed + layout.leaves(&delays);
+    let scores = scores.chain([Score::of_master(lanes, last)]);
     let housing = (
         chains.collect(),
         (0..cues).map(|_| Cue::new()).collect(),
         tracks.iter().map(|track| Flow::new(&track.notes)).collect(),
         scores.collect(),
-        SongClock::new(latest.iter().copied().max().unwrap_or(0)),
+        // マスターは、すべての遅れのあとで読む。
+        SongClock::new(latest.iter().copied().fold(last, u32::max)),
     );
     Racks::new(tanks.home(), housing)
 }
@@ -500,6 +509,7 @@ impl Clone for RenderPlan {
             transport: self.transport,
             master_db: self.master_db,
             master_lanes: self.master_lanes.clone(),
+            master_mods: self.master_mods.clone(),
             mixed: self.mixed,
             master: self.master.clone(),
             master_layout: self.master_layout.clone(),
@@ -513,7 +523,7 @@ impl Clone for RenderPlan {
             racks: racks(
                 &self.tracks,
                 (&self.master, &self.master_layout),
-                (&self.master_lanes, self.mixed),
+                (&self.master_lanes, &self.master_mods, self.mixed),
                 &mut Tanks::default(),
                 self.rate,
             ),
@@ -562,6 +572,7 @@ impl PartialEq for RenderPlan {
             transport,
             master_db,
             master_lanes,
+            master_mods,
             mixed,
             master,
             master_layout,
@@ -580,7 +591,7 @@ impl PartialEq for RenderPlan {
             rate,
             bpm,
             transport,
-            (master, master_layout, master_lanes, mixed),
+            (master, master_layout, master_lanes, master_mods, mixed),
             (launches, rows, follow_seed),
             tracks,
             latency,
@@ -593,6 +604,7 @@ impl PartialEq for RenderPlan {
                 &other.master,
                 &other.master_layout,
                 &other.master_lanes,
+                &other.master_mods,
                 &other.mixed,
             ),
             (&other.launches, &other.rows, &other.follow_seed),
@@ -738,6 +750,16 @@ impl RenderPlan {
 
     pub(crate) const fn master_lanes(&self) -> &TrackLanes {
         &self.master_lanes
+    }
+
+    /// マスターの LFO。
+    pub(crate) const fn master_mods(&self) -> &TrackMods {
+        &self.master_mods
+    }
+
+    /// 音量のほかに、マスターの値を動かすものがあるか。
+    pub(crate) const fn master_moves(&self) -> bool {
+        !(self.master_lanes.is_empty() && self.master_mods.is_empty())
     }
 
     /// 音がマスターの音量に着くまでの遅れ。

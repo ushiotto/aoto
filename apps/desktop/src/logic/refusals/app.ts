@@ -15,7 +15,6 @@ const PLACES: Readonly<Record<PresetPlace, string>> = {
   other_part: "入る場所が違うので、そのデバイスとは替えられません (ノートのデバイスは音源の前、エフェクトは後ろです)",
   whole_rack: "ラックなので、ラックの中には入れられず、1 つのデバイスとも替えられません",
   not_a_rack: "ラックではないので、ラックとは替えられません。先にラックを消してから入れてください",
-  no_lfo_here: "LFO を含むので、マスターには入れられません",
 };
 
 const STOPS: Readonly<Record<StopReason, string>> = {

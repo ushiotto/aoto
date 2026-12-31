@@ -187,15 +187,8 @@ fn troubled() -> Value {
 pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     let new = |name| Studio::new(name, "Keys", "Verse");
     let map = || Studio::new("notes-map", "<track>", "<scene>");
-    let mut waiting = new("notes-waiting");
-    waiting.start(1);
-    let mut live = new("notes-live");
-    live.play(live.scene, 8.0);
     let mut over = new("notes-over");
     over.play(1, 0.0);
-    let mut laid = new("notes-laid");
-    laid.play(laid.scene, 8.0);
-    laid.end(12.0);
     let mut map_live = map();
     map_live.play(map_live.scene, 8.0);
     let mut map_laid = map();
@@ -203,10 +196,7 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
     map_laid.end(12.0);
     vec![
         ("notes_ready", new("notes-ready").script()),
-        ("notes_waiting", waiting.script()),
-        ("notes_live", live.script()),
         ("notes_over", over.script()),
-        ("notes_laid", laid.script()),
         ("notes_troubled", troubled()),
         ("map_notes_ready", map().script()),
         ("map_notes_live", map_live.script()),

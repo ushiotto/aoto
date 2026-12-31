@@ -3,4 +3,4 @@
 /**
  * プリセットを、そこに当てられない理由。
  */
-export type PresetPlace = "no_instrument_here" | "needs_instrument" | "instrument_is_fixed" | "other_part" | "whole_rack" | "not_a_rack" | "no_lfo_here";
+export type PresetPlace = "no_instrument_here" | "needs_instrument" | "instrument_is_fixed" | "other_part" | "whole_rack" | "not_a_rack";

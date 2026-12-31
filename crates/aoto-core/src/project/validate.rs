@@ -54,6 +54,10 @@ impl Project {
             location: whole,
             problem: format!("master: the envelopes along the song: {error}"),
         })?;
+        (self.master.check_lfos()).map_err(|(lfo, error)| InvalidProject {
+            location: whole,
+            problem: format!("master: LFO {lfo}: {error}"),
+        })?;
         let count = self.tracks.len();
         located(whole, &count, check_track_count(count))?;
         let count = self.placements();

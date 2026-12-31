@@ -435,9 +435,9 @@ changes! {
         },
     }
     Lfos {
-        /// トラックの LFO 1 つ (並びの `lfo` 番め、1 始まり): 足す (`before` がない)・消す (`after` がない)・書き換える (ID は変わらない)。
+        /// トラックかマスターの LFO 1 つ (並びの `lfo` 番め、1 始まり): 足す (`before` がない)・消す (`after` がない)・書き換える (ID は変わらない)。
         Lfo {
-            track_id: TrackId,
+            track_id: Host<TrackId>,
             lfo: usize,
             before: Option<Box<Lfo>>,
             after: Option<Box<Lfo>>,

@@ -9,8 +9,8 @@
 
 use aoto_core::{
     tidy_name, AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError,
-    EnvelopePoint, FollowAction, FollowDeed, FollowUnit, Identity, Launch, LineHomeRef, MixParam,
-    Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef,
+    EnvelopePoint, FollowAction, FollowDeed, FollowUnit, Host, Identity, Launch, LineHomeRef,
+    MixParam, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef,
     MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
 use aoto_engine::{
@@ -614,23 +614,23 @@ fn strip(
         let lfo = number.into();
         all.extend([
             Command::LfoAdd {
-                track,
+                track: Host::Track(track),
                 shape: own.shape,
                 rate: own.rate,
             },
             Command::LfoSetPhase {
-                track,
+                track: Host::Track(track),
                 lfo,
                 phase: own.phase,
             },
             Command::LfoSetSeed {
-                track,
+                track: Host::Track(track),
                 lfo,
                 seed: own.seed,
             },
         ]);
         all.extend(targets.into_iter().map(|it| Command::LfoSetDepth {
-            track,
+            track: Host::Track(track),
             lfo,
             target: it.target.into(),
             depth: it.depth,

@@ -61,15 +61,12 @@ export const RECORDING_SHOTS: Shot[] = [
     ...at("notes_ready"),
     dialogs: { script: "notes_ready", presses: [], slot: PULSE, shows: null },
   },
-  { name: "notes-waiting", shows: "重ねるクリップに録り始めた: 再生を待っている", ...at("notes_waiting") },
-  { name: "notes-live", shows: "空のスロットに弾いている: 数と、スロットのしるし", ...at("notes_live") },
   {
     name: "notes-over",
     shows: "開いているクリップに重ねて弾いている。もう 1 度始めるボタンは押せない",
     ...at("notes_over"),
     dialogs: { script: "notes_over", presses: [], slot: PULSE, shows: null },
   },
-  { name: "notes-laid", shows: "弾いた音がクリップになった。いくつ、どこに置いたかを言う", ...at("notes_laid") },
   {
     name: "notes-troubled",
     shows: "頼んだスロットが埋まっていたので、次の空きに置いた。音にならなかった鍵と、入らないベンドのことも言う",

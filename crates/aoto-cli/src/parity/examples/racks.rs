@@ -220,44 +220,44 @@ pub(crate) fn moved_racks() -> Vec<(Request, bool)> {
         ok(Command::Undo),
         ok(Command::Undo),
         ok(Command::LfoSetShape {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             shape: aoto_core::LfoShape::SampleHold,
         }),
         ok(Command::LfoSetRate {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             rate: aoto_core::LfoRate::Hz(0.5),
         }),
         ok(Command::LfoSetPhase {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             phase: 0.25,
         }),
         ok(Command::LfoSetSeed {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             seed: 7,
         }),
         ok(Command::LfoSetDepth {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             target: "track_mix/pan".parse().expect("target"),
             depth: -0.5,
         }),
         no(Command::LfoSetDepth {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             target: "device_param/1/instrument".parse().expect("target"),
             depth: 0.5,
         }),
         ok(Command::LfoClearTarget {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
             target: "track_mix/pan".parse().expect("target"),
         }),
         ok(Command::LfoRemove {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
         }),
     ]

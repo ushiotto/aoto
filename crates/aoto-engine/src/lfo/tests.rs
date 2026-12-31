@@ -825,14 +825,14 @@ fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
             point.parse().expect("point")
         };
         Command::EnvelopeSet {
-            track: track.into(),
+            track,
             scene: 1.into(),
             target: target(own.to),
             points: [(0.0, 0.2), (0.04, 0.9), (0.08, 0.2)].map(point).into(),
         }
     };
     let clear = |own: &Aim| Command::EnvelopeClear {
-        track: track.into(),
+        track,
         scene: 1.into(),
         target: target(own.to),
     };
@@ -848,7 +848,10 @@ fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
     run(&mut session, &each(&|own| knob(own, 0.5)));
     let mut engine = Engine::new(SR);
     let mut last: Vec<Option<f64>> = vec![None; group.len()];
-    let launch = Command::ClipLaunch { track, scene };
+    let launch = Command::ClipLaunch {
+        track: 1.into(),
+        scene,
+    };
     // 名前と、すること。4 拍の四角は、このあいだ、上に張り付いたまま。
     for (name, steps) in [
         ("nothing", vec![]),
@@ -862,7 +865,7 @@ fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
         run(&mut session, &steps);
         let now = plan(&session);
         let ids = group.iter().map(|(_, own)| {
-            let id = session.project().envelope_target(track, target(own.to));
+            let id = session.project().envelope_target(1.into(), target(own.to));
             id.expect("id")
         });
         let ids: Vec<_> = ids.collect();

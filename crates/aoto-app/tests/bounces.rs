@@ -171,17 +171,17 @@ fn band() -> Session {
                 source: Some(KICK.into()),
             },
             Command::LfoAdd {
-                track: source,
+                track: Host::Track(source),
                 shape: LfoShape::Triangle,
                 rate: LfoRate::Beats(3.0),
             },
             Command::LfoSetPhase {
-                track: source,
+                track: Host::Track(source),
                 lfo: 1.into(),
                 phase: 0.2,
             },
             Command::LfoSetDepth {
-                track: source,
+                track: Host::Track(source),
                 lfo: 1.into(),
                 target: EnvelopeTarget::TrackMix {
                     param: MixParam::Pan,
@@ -189,7 +189,7 @@ fn band() -> Session {
                 depth: 0.25,
             },
             Command::LfoSetDepth {
-                track: source,
+                track: Host::Track(source),
                 lfo: 1.into(),
                 target: EnvelopeTarget::DeviceParam {
                     device: (next + 1).into(),
@@ -517,7 +517,7 @@ fn a_sound_after_a_silence_begins_at_its_own_value() {
             },
             // LFO は、起動した時刻から回る。周を比べるのに、要らない。
             Command::LfoRemove {
-                track,
+                track: Host::Track(track),
                 lfo: 1.into(),
             },
         ],
@@ -720,7 +720,7 @@ fn song_of(own: &Drawn) -> Session {
     clear.extend(lines);
     if !own.glides {
         clear.push(Command::LfoRemove {
-            track,
+            track: Host::Track(track),
             lfo: 1.into(),
         });
     }
