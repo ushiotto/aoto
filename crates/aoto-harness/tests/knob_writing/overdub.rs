@@ -1,6 +1,9 @@
 //! 重ねて弾いた音は、録り終える前に、次の周からクリップから聞こえる (#474)。聞こえるものは、置くものと同じ。
 
-use aoto_core::{Instrument, LaunchQuantize, NewNote, Note, ParamId, QuantizeGrid, MAX_COUNTER};
+use aoto_core::{
+    Instrument, LaunchQuantize, NewNote, Note, ParamId, QuantizeGrid, MAX_COUNTER,
+    MAX_NOTES_PER_CLIP,
+};
 use aoto_engine::live::LiveDeed;
 
 use super::notes::{hand_over, key, session, start, STOP};
@@ -299,6 +302,109 @@ fn a_busy_lap_costs_one_plan() {
     assert!((4..=6).contains(&plans), "{plans}");
 }
 
+/// 画面には、鍵を離したら、次の見回りで、置くところのノートが届く。もう届いたものは、送り直さない。集めると、置いたものと同じ。
+#[test]
+fn a_note_is_shown_when_its_key_is_let_go() {
+    // 押さえたままの鍵 (72) は、あとから弾いた 74 より後に届く。76 は、継ぎ目を越えて 2 つ。
+    let keys = vec![
+        key(60_000, 72, Some(90)),
+        key(66_000, 74, Some(90)),
+        key(70_000, 74, None),
+        key(130_000, 72, None),
+        key(140_000, 76, Some(90)),
+        key(150_000, 76, None),
+    ];
+    for grid in [None, Some(QuantizeGrid::Eighth)] {
+        let mut rig = dubbing(Instrument::Saw, keys.clone(), grid);
+        let mut told = Vec::new();
+        for turn in 1..=80_u64 {
+            rig.play(50);
+            told.extend(rig.app.overdub_change(false).map(|own| (turn * 2_400, own)));
+        }
+        let at: Vec<_> = told.iter().map(|(at, _)| *at).collect();
+        assert_eq!(at.len(), 3, "鍵を離すたびに 1 度");
+        for (at, up) in at.iter().zip([70_000, 130_000, 150_000]) {
+            assert!((up..=up + 2 * 2_400).contains(at), "{up} に離して {at}");
+        }
+        for (at, (_, own)) in told.iter().enumerate() {
+            assert_eq!((own.number as usize, own.whole), (at + 1, at == 0));
+        }
+        let mut shown: Vec<_> = told.iter().flat_map(|own| own.1.notes.clone()).collect();
+        let whole = rig.app.overdub_change(true).expect("all");
+        assert_eq!((whole.number, whole.whole), (4, true));
+        assert_eq!(rig.app.overdub_change(false), None);
+        stop(&mut rig);
+        rig.play(100);
+        assert_eq!(rig.app.overdub_change(true), None);
+        let clip = rig.clip(0);
+        let mut placed: Vec<_> = clip.notes()[1..].iter().map(NewNote::like).collect();
+        for notes in [&mut shown, &mut placed] {
+            notes.sort_by(|a, b| {
+                (a.pitch, a.start)
+                    .partial_cmp(&(b.pitch, b.start))
+                    .expect("numbers")
+            });
+        }
+        assert_eq!(shown, placed);
+        assert_eq!(whole.notes.len(), placed.len());
+    }
+}
+
+/// 見せたものが変わるのは、クリップを縮めたときと、入りきらないとき。そのときは、すべてを送り直す。ほかの編集では、送らない。
+#[test]
+fn what_was_shown_is_sent_again_only_when_it_changed() {
+    let keys = vec![
+        key(60_000, 72, Some(90)),
+        key(66_000, 72, None),
+        key(84_000, 74, Some(90)),
+        key(86_000, 74, None),
+    ];
+    let mut rig = dubbing(Instrument::Saw, keys, None);
+    rig.play(2_500);
+    assert_eq!(rig.app.overdub_change(false).expect("both").notes.len(), 2);
+    rig.run(added(vec![BASE]));
+    assert_eq!(rig.app.overdub_change(false), None);
+    rig.run(Command::ClipSetLength {
+        track: 1.into(),
+        scene: 1.into(),
+        beats: 1.0,
+    });
+    let less = rig.app.overdub_change(false).expect("fewer");
+    assert_eq!((less.whole, less.notes.len()), (true, 1));
+    rig.run(Command::Undo);
+    let again = rig.app.overdub_change(false).expect("both again");
+    assert_eq!((again.whole, again.notes.len()), (true, 2));
+    // ほかの編集でクリップが埋まり、あと 1 つしか入らない。
+    let there = rig.clip(0).notes().len();
+    rig.run(added(vec![BASE; MAX_NOTES_PER_CLIP - there - 1]));
+    let cut = rig.app.overdub_change(false).expect("one");
+    assert_eq!((cut.whole, cut.notes.len()), (true, 1));
+}
+
+/// クリップを鳴らし直しても押さえたままの鍵は、開き直した画面にも、離すまで出さない (そこまでの長さが、もう分かっていても)。
+#[test]
+fn a_key_held_over_a_relaunch_is_shown_when_let_go() {
+    let keys = vec![
+        key(60_000, 74, Some(90)),
+        key(66_000, 74, None),
+        key(84_000, 72, Some(90)),
+        key(120_000, 72, None),
+    ];
+    let mut rig = dubbing(Instrument::Saw, keys, None);
+    rig.play(2_000);
+    rig.run(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    rig.play(300);
+    let whole = rig.app.overdub_change(true).expect("one");
+    let pitches: Vec<_> = whole.notes.iter().map(|own| own.pitch).collect();
+    assert_eq!(pitches, [74]);
+    rig.play(500);
+    let more = rig.app.overdub_change(false).expect("the held one");
+    assert!(!more.whole && more.notes.iter().all(|own| own.pitch == 72));
+}
+
 /// ほかの編集と Undo のあいだも残る。クリップを消せば、先に置かれて、音は止まる。別の文書には、持ち越さない。
 #[test]
 fn what_was_added_follows_the_document() {
@@ -366,16 +472,27 @@ proptest! {
         let [mut ended, mut going] = [keys.clone(), keys].map(|keys| dubbing(Instrument::Saw, keys, grid));
         let before = ended.app.document().session().clone();
         let end = (last / BLOCK + wait) * BLOCK_MS + 1_000;
-        ended.play(end);
+        // 画面に見せるものは、離すたびに集めても、置いたものと同じ。
+        let mut shown = Vec::new();
+        for _ in 0..end.div_ceil(50) {
+            ended.play(50);
+            shown.extend(ended.app.overdub_change(false).map_or_default(|own| own.notes));
+        }
         prop_assert_eq!(ended.app.document().session(), &before);
         let own = heard(&ended);
         stop(&mut ended);
         ended.play(1_500);
         let clip = ended.clip(0);
         let placed: Vec<Shape> = clip.notes()[1..].iter().map(shape).collect();
+        let bits = |own: &NewNote| (own.pitch, own.start.to_bits(), own.length.to_bits(), own.velocity);
+        let mut shown: Vec<Shape> = shown.iter().map(bits).collect();
+        let mut sorted = placed.clone();
+        shown.sort_unstable();
+        sorted.sort_unstable();
+        prop_assert_eq!(shown, sorted);
         prop_assert_eq!(own, placed);
         prop_assert_eq!(ended.app.document().session().revision().get(), before.revision().get() + 1);
-        going.play(end + 1_500);
+        going.play(end.div_ceil(50) * 50 + 1_500);
         prop_assert_eq!(apart(&sound(&ended), &sound(&going)), None);
     }
 }

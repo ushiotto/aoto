@@ -11,6 +11,7 @@ import type {
   JobEnd,
   Meters,
   MidiStatus,
+  OverdubChange,
   PerformanceChange,
   PlayheadChange,
   ProtectionChange,
@@ -92,7 +93,16 @@ export const onPerformanceChanged = (handler: (change: PerformanceChange) => voi
     handler(e.payload);
   });
 
-/** 録っている演奏の全体を頼む。答えは、次の {@link onPerformanceChanged} (録っていなければ、来ない)。 */
+/**
+ * 重ねて録っているクリップに、弾き終えたノートが増えた。番号が飛んでいたら、{@link wantPerformance}。
+ * 購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onOverdubChanged = (handler: (change: OverdubChange) => void): Promise<() => void> =>
+  listen<OverdubChange>("overdub_changed", (e) => {
+    handler(e.payload);
+  });
+
+/** 録っている演奏と、重ねて録っているノートの全体を頼む。答えは、次の {@link onPerformanceChanged} と {@link onOverdubChanged} (録っていなければ、来ない)。 */
 export const wantPerformance = (): Promise<void> => emit("performance_wanted");
 
 /**

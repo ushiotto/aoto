@@ -267,6 +267,12 @@ fn an_overdub_reaches_the_output_in_the_next_lap() {
     assert!(!go(&mut studio, BEAT * 2), "まだ");
     assert!(go(&mut studio, BEAT), "次の周");
     assert_eq!(studio.run(&Request::Show).project, before);
+    // 画面が開き直して頼めば、聞こえているものが、すべて届く。頼まなければ、もう何も。
+    assert_eq!(studio.state.tend_performance().overdub, None);
+    studio.state.want_the_performance();
+    let told = studio.state.tend_performance().overdub.expect("notes");
+    assert!(told.whole);
+    assert_eq!(told.notes.len(), 1);
     // 流れを開き直すと、録音は終わって、置かれる。
     studio.run(&Request::AudioRestart { refused: ANY });
     go(&mut studio, BEAT);

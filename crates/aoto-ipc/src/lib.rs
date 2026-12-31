@@ -109,7 +109,7 @@ pub use midi_file::{
     MidiExportOrder, MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack, MidiWhat,
     MidiWritten,
 };
-pub use note_recording::{NoteRecorded, NoteRecording};
+pub use note_recording::{NoteRecorded, NoteRecording, OverdubChange};
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};
 pub use presets::{

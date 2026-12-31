@@ -23,7 +23,7 @@ import { useEditor } from "./useEditor";
 import { useEdits, type Edits, type Roll } from "./useEdits";
 import { useFileActions, type FileActions } from "./useFileActions";
 import { useSendFile, type SendFile } from "./useSendFile";
-import { useViewSync } from "./useViewSync";
+import { useViewSync, type Feeds } from "./useViewSync";
 
 /** 画面だけの、選ぶ・持つ・開く。 */
 interface Picking {
@@ -44,7 +44,8 @@ export interface DocumentSession
   extends SessionState, Picking, FileActions, Omit<Edits, "shown">, Pick<SendFile, "sendFile" | "line" | "after"> {
   roll: Roll;
   /** 録っている演奏の、曲に並ぶことになるもの。 */
-  performed: ReturnType<typeof useViewSync>;
+  performed: Feeds["performed"];
+  overdub: Feeds["overdub"];
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /**
@@ -118,7 +119,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { sendFile, aside, line, pressed, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
-  const performed = useViewSync(state.job ?? state.scan ?? state.exporting, {
+  const { performed, overdub } = useViewSync(state.job ?? state.scan ?? state.exporting, {
     load() {
       void read();
     },
@@ -180,6 +181,7 @@ export function useDocumentSession(): DocumentSession {
     grasp,
     roll,
     performed,
+    overdub,
     ...picks,
     read,
     sendFile,
