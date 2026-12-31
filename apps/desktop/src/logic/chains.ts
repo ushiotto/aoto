@@ -37,6 +37,9 @@ export function createChains(): Chains {
       return latest;
     },
     advance(own, request, view, waiting) {
+      // 止める依頼は前提を持たない (src/logic/silencing.ts の `unconditional`) ので、答えに、ほかの誰かの編集が入っていることがある。
+      // 見て押したものではないので、続きの前提にしない。止めても revision は進まないので、ふつうの続きは、前のままの前提で通る。
+      if (request.op === "dispatch" && !("expected_revision" in request)) return;
       own.base = view;
       const joined = (later: Chain) => (sawOwnOnly(later, request, view) ? own : later);
       for (const entry of waiting) entry.chain &&= joined(entry.chain);

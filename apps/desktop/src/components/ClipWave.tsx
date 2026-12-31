@@ -63,7 +63,7 @@ export function ClipWave({
       {...clipDrawing(audio, source, time, hits)}
       handles={handles}
       textOf={(handle) => clipHandleText(handle, source)}
-      beats={slotClipBeats(view.project, audio, sight.seen)}
+      beats={slotClipBeats(view.project, clip, sight.seen)}
       above={above}
       over={over}
       notes={[...clipNotes(audio, source, time, hits), ...notes]}

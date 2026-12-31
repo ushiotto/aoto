@@ -11,9 +11,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Command, FollowDeed, FollowUnit, Generation, Grid, LaunchQuantize, Meter, SceneDeed,
-    SceneFollowUnit, Session, SongPosition, TimeSignature, MIN_FOLLOW, MIN_SCENE_FOLLOW,
-    TICKS_PER_BEAT,
+    Beats, Command, FollowDeed, FollowUnit, Generation, Grid, LaunchQuantize, SceneDeed,
+    SceneFollowUnit, Session, SignatureChange, SongPosition, TimeSignature, MIN_FOLLOW,
+    MIN_SCENE_FOLLOW, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
@@ -75,12 +75,17 @@ impl Case {
         std::iter::once((0, self.first)).chain(later).collect()
     }
 
-    fn meter(&self) -> Meter {
+    /// `s` の曲を、この拍子で。
+    fn song(&self, s: &Session) -> Session {
         let of = |(numerator, denominator)| {
             TimeSignature::new(numerator, denominator).expect("signature")
         };
         let later = self.parts().into_iter().skip(1);
-        Meter::changing(of(self.first), later.map(|(at, own)| (beats(at), of(own)))).expect("meter")
+        let changes = later.map(|(at, own)| SignatureChange {
+            at: beats(at),
+            signature: of(own),
+        });
+        s.with_signatures(changes.collect()).expect("in order")
     }
 
     fn bars(&self) -> Vec<Bar> {
@@ -125,6 +130,10 @@ impl Case {
     fn setup(&self) -> Vec<Command> {
         let mut own = vec![
             Command::TempoSet { bpm: 240.0 },
+            Command::TimeSignatureSet {
+                numerator: self.first.0,
+                denominator: self.first.1,
+            },
             Command::TransportSeek {
                 position: at(self.from),
             },
@@ -143,7 +152,8 @@ impl Case {
     }
 
     fn plan(&self, s: &Session) -> RenderPlan {
-        RenderPlan::new(Generation::FIRST, s.project(), s.runtime(), SR).with_meter(self.meter())
+        let s = self.song(s);
+        RenderPlan::new(Generation::FIRST, s.project(), s.runtime(), SR)
     }
 
     /// `frames` フレームぶんを、`cuts` の長さで切って鳴らす。計画は `next_plan` が作る: はじめと、前のものから [`SWAP`] フレームたったあとの切れ目で、

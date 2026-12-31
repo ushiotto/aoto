@@ -7,8 +7,8 @@ import { createRush, meant, PATIENCE_MS } from "./hurry";
 import type { Outcome } from "./refusal";
 import type { AsideRequest } from "./request";
 import type { SentCommand } from "./action";
-import { stopsOf, voiceOf, voiceOfCommand, type Voice } from "./silencing";
-import { createLedger, doomedBy, emptyTally, isRequest, OUTSIDE, pendingOf, type Entry } from "./waiting";
+import { voiceOf, voiceOfCommand, type Voice } from "./silencing";
+import { createLedger, sweptBy, emptyTally, isRequest, OUTSIDE, pendingOf, type Entry, requestOf } from "./waiting";
 
 /**
  * 送る直前に作った依頼。null は、送れなかった (対象がもう無い)。`"nothing"` は、押したときも送るときも、することが
@@ -127,6 +127,7 @@ export interface Replaceable {
  *   分からないもの (`outcome_unknown`) として扱う。送り直さない。
  * - 音を止める依頼 (src/logic/silencing.ts) は、{@link PATIENCE_MS} たっても送れなければ、列を追い越して送る (src/logic/hurry.ts)。
  *   前の依頼が読み直しになって、待っていたものを捨てるときも、止める依頼だけは捨てずに、その場で送る。
+ *   止める依頼は、順番どおりに送るときも、前提を付けない: ほかの誰かの編集のために断られない。
  *   前に並んでいた、同じ音を出す依頼は送らず、数に入れる。編集は残す。止める依頼の答えが返るまで、次は送らない: あとで頼んだ起動が、
  *   停止より先に届かないように。もう送ってあった起動は、アプリが断る (`SendTurn`)。
  */
@@ -139,6 +140,8 @@ export function createOutbox(courier: Courier): Outbox {
   const answered = createAnswered();
   const { drop, giveUp, finish, idle, emptied } = createLedger(queue);
   const { rushing, rush } = createRush({ courier, queue, drop, finish, remember: answered.remember });
+  /** 送って、答えを待っている依頼。押した順。 */
+  const going = () => [...(unanswered === null ? [] : [unanswered]), ...rushing.keys()];
 
   /** 列に並べる。止めるものなら、長く待たせない。`entry` そのものを並べる (つながりは、あとで書き換わる)。 */
   const line = (entry: Omit<Entry, "settle">, resolve: (delivery: Delivery) => void) => {
@@ -172,7 +175,7 @@ export function createOutbox(courier: Courier): Outbox {
         continue;
       }
       queue.shift();
-      const request = entry.next();
+      const request = requestOf(entry);
       if (!isRequest(request)) {
         giveUp(entry, request);
         continue;
@@ -186,11 +189,9 @@ export function createOutbox(courier: Courier): Outbox {
         if (own === null) answered.remember(outcome.view);
         else chains.advance(own, request, outcome.view, queue);
       }
-      const doomed = doomedBy(queue, entry, outcome);
-      // 音を止めるものは、見ていた状態が違っていても捨てない。残して、すぐに送る。
-      const silencing = doomed.filter(({ voice }) => stopsOf(voice()).length > 0);
-      finish(entry, { sent: true, request, outcome, dropped: drop(doomed.filter((one) => !silencing.includes(one))) });
-      for (const stop of silencing) rush(stop);
+      const { stops, lost } = sweptBy(queue, entry, outcome);
+      finish(entry, { sent: true, request, outcome, dropped: drop(lost) });
+      for (const stop of stops) rush(stop);
     }
     running = false;
     emptied();
@@ -209,7 +210,7 @@ export function createOutbox(courier: Courier): Outbox {
   ): Promise<Delivery> => {
     const own = chains.enter(seen, fresh);
     return new Promise((resolve) => {
-      const pressed = meant(voice, queue, seen.runtime.transport.playing);
+      const pressed = meant(voice, [...going(), ...queue], seen.runtime.transport.playing);
       const entry = {
         chain: own,
         document: seen.document,
@@ -240,7 +241,7 @@ export function createOutbox(courier: Courier): Outbox {
         line({ ...OUTSIDE, next, quiet, voice }, resolve);
       });
     },
-    pending: () => pendingOf([...rushing.keys(), ...(unanswered === null ? [] : [unanswered])], queue),
+    pending: () => pendingOf(going(), queue),
     idle: () => (running ? idle() : Promise.resolve(emptyTally())),
   };
 }

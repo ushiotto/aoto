@@ -125,9 +125,14 @@ struct Stage {
 impl Stage {
     /// アームしたトラックが 1 本、シーンが 2 つ。2 つめのシーンに、4 拍のクリップ (音が 1 つ)。
     fn new() -> Self {
+        Self::of(Session::default())
+    }
+
+    /// 同じものを、空の `session` に。
+    fn of(session: Session) -> Self {
         let device = Fake::default();
         let mut own = Self {
-            app: App::with_sound(Session::default(), device.clone()),
+            app: App::with_sound(session, device.clone()),
             device,
         };
         own.edit(Command::TrackAdd {
@@ -197,7 +202,11 @@ impl Stage {
 
     /// `scene` に録り始めて、曲の `at` 拍から録っている。
     fn rolling(scene: usize, at: f64) -> Self {
-        let mut own = Self::new();
+        Self::new().begun(scene, at)
+    }
+
+    fn begun(self, scene: usize, at: f64) -> Self {
+        let mut own = self;
         let view = own.ask(&start(scene, None)).expect("started");
         assert!(!view.note_recording.expect("recording").begun);
         let lap = (scene == 2).then(|| beats(4.0));
@@ -234,6 +243,23 @@ impl Stage {
         let notes = clip.notes().iter();
         let notes = notes.map(|own| (own.pitch, own.start, own.length));
         Some((clip.length_beats, notes.collect()))
+    }
+}
+
+/// 新しいクリップの長さは、録り始めたところの小節で切り上げる。途中で拍子が変わっても、その小節のまま。
+#[test]
+fn a_new_clip_is_as_long_as_the_bars_where_the_recording_began() {
+    let three = aoto_core::SignatureChange {
+        at: beats(4.0),
+        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
+    };
+    for (from, to, length) in [(4.0, 9.5, 6.0), (0.0, 5.5, 8.0), (3.0, 6.5, 4.0)] {
+        let song = Session::default().with_signatures(vec![three]);
+        let mut stage = Stage::of(song.expect("in order")).begun(1, from);
+        stage.play(1, 60, from, from + 1.0);
+        stage.stop(to);
+        let told = stage.clip(1).expect("a clip");
+        assert_eq!(told, (length, vec![(60, 0.0, 1.0)]), "from {from}");
     }
 }
 

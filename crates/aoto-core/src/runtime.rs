@@ -182,6 +182,8 @@ pub struct ActiveReport {
     pub launch: u64,
     /// 鳴っているクリップの頭。
     pub origin: ClipOrigin,
+    /// 小節を数える拍子のある、曲の拍 (始まったところ。折り返しても動かない)。
+    pub counted: Beats,
     /// フォローアクションが移した先のクリップ。移っていなければ、依頼のクリップが鳴っている。
     pub moved: Option<ClipId>,
 }

@@ -77,7 +77,11 @@ impl Live {
             // 重ねていたクリップが、もうない。鳴っていたときの長さの、新しいクリップにする。
             (None, Some(length)) => Into::Over { length },
             (None, None) => Into::New {
-                bar: project.signature_at_start().bar(),
+                // スロットのクリップに拍子はないので、録り始めたところの 1 小節で切り上げる。
+                bar: {
+                    let began = self.own.began().unwrap_or_default();
+                    project.time().meter().at(began).bar()
+                },
                 most: Beats::from_f64(MAX_CLIP_BEATS).unwrap_or(Beats::ZERO),
             },
         };

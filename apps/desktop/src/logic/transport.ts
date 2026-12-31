@@ -4,7 +4,7 @@ import type { SongPosition, TimeSignature } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { Texts } from "./draft";
 import type { Direction } from "./trackCommands";
-import { signatureAt, signatureAtStart, type SongMeter } from "./timed";
+import { signatureAtStart, stretchAt, type SongMeter } from "./timed";
 
 /** 再生を始める。再生中なら、いまの位置から鳴らし直す。 */
 export const START: ScreenCommand = { type: "transport_start" };
@@ -109,14 +109,14 @@ const unitTicks = (signature: TimeSignature) => (TICKS * 4) / signature.denomina
  * tick に満たない端数は切り捨てる。tick は、いつも 3 桁 (位置が動いているあいだ、幅が変わらない)。
  */
 export function formatPosition(beats: number, meter: SongMeter): string {
-  const signature = signatureAt(meter, beats);
   // 2 進の小数の誤差で、tick ちょうどの値が 1 つ下に落ちないようにする (0.1 拍 = 48 tick)。
-  const ticks = Math.floor(Math.max(0, beats) * TICKS + 1e-6);
+  const { start, bar: first, signature } = stretchAt(meter, beats + 1e-6 / TICKS);
+  const ticks = Math.floor(Math.max(0, beats - start) * TICKS + 1e-6);
   const unit = unitTicks(signature);
   const bar = unit * signature.numerator;
   const inBar = ticks % bar;
   const tick = Math.floor(inBar % unit);
-  return `${Math.floor(ticks / bar) + 1}:${Math.floor(inBar / unit) + 1}:${String(tick).padStart(3, "0")}`;
+  return `${Math.floor(ticks / bar) + first}:${Math.floor(inBar / unit) + 1}:${String(tick).padStart(3, "0")}`;
 }
 
 /**

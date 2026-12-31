@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::project::Project;
 use crate::time::{Beats, Bpm, Grid, TimeSignature, TICKS_PER_BEAT};
 
@@ -33,10 +35,12 @@ impl SongTime {
     /// 名前で「曲の頭の」と言うもの ([`Project::tempo_at_start`]、[`Project::signature_at_start`]) だけ。
     #[must_use]
     pub fn of(project: &Project) -> Self {
-        Self::constant(
-            Bpm::clamped(project.tempo),
-            project.transport.time_signature,
-        )
+        Self {
+            tempo: Tempo {
+                bpm: Bpm::clamped(project.tempo),
+            },
+            meter: Arc::new(Meter::of(project)),
+        }
     }
 
     #[must_use]
@@ -53,15 +57,6 @@ impl SongTime {
     #[must_use]
     pub fn shared_meter(&self) -> Arc<Meter> {
         Arc::clone(&self.meter)
-    }
-
-    /// 拍子だけを替えたもの。
-    #[must_use]
-    pub fn with_meter(self, meter: Meter) -> Self {
-        Self {
-            meter: Arc::new(meter),
-            ..self
-        }
     }
 }
 
@@ -91,6 +86,22 @@ impl Project {
     pub const fn signature_at_start(&self) -> TimeSignature {
         self.transport.time_signature
     }
+}
+
+/// 曲の途中の、拍子の変化。`at` から先が `signature` になる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignatureChange {
+    pub at: Beats,
+    pub signature: TimeSignature,
+}
+
+/// 変化の並びとして正しいか: 始まる順で、曲の頭にはない。
+pub(crate) fn in_order(changes: &[SignatureChange]) -> bool {
+    let starts = changes.iter().map(|own| own.at);
+    std::iter::once(Beats::ZERO)
+        .chain(starts)
+        .is_sorted_by(|a, b| a < b)
 }
 
 /// 曲のテンポ。
@@ -180,6 +191,34 @@ impl Meter {
             own.later.push(last);
         }
         Some(own)
+    }
+
+    /// `project` の拍子。
+    fn of(project: &Project) -> Self {
+        let first = project.transport.time_signature;
+        let changes = project.signatures.iter();
+        let own = Self::changing(first, changes.map(|own| (own.at, own.signature)));
+        // 並びはいつも正しい (`Project::check`)。
+        own.unwrap_or_else(|| Self::constant(first))
+    }
+
+    /// 曲の頭から `bars` 小節 (半端もある) の長さ。拍子が変わらなければ、1 小節の長さの `bars` 倍と、ビットまで同じ。
+    #[must_use]
+    pub fn beats_of(&self, bars: f64) -> f64 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "負や数でないものは 0 番めの小節。大きすぎれば、最後の区間の小節"
+        )]
+        let own = self
+            .stretch(self.later.partition_point(|own| own.bar <= bars as u64))
+            .0;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "曲の小節の番号は、f64 で正確に書ける"
+        )]
+        let since = bars - own.bar as f64;
+        Beats::from_ticks(own.start).to_f64() + since * own.signature.bar().to_f64()
     }
 
     /// 2 つめからの区間のうち、はじめの `count` 個に入ったところの区間と、その次の区間の始まり。

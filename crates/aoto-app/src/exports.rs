@@ -22,6 +22,7 @@ use aoto_ipc::{
 };
 use aoto_pcm::Samples;
 
+use crate::ahead::Found;
 use crate::jobs::{AssetsOf, Disk, Line, Stopped};
 use crate::lane::Asked;
 use crate::level::{self, Leveling, Measured, Take, TARGETS};
@@ -189,7 +190,7 @@ impl Span {
         match self {
             Self::Launched { bars } => {
                 // 起動したクリップの書き出しは、曲の頭から数える。
-                let beats = bars * project.signature_at_start().bar().to_f64();
+                let beats = meter.beats_of(bars);
                 let seconds = beats * 60.0 / project.tempo_of_the_whole_song();
                 if !seconds.is_finite() || seconds <= 0.0 {
                     return Err(RenderError::Length);
@@ -594,6 +595,7 @@ impl App {
         &mut self,
         request: &Request,
         order: &ExportOrder,
+        found: Option<Found>,
     ) -> Result<Begun, Error> {
         if let Some(running) = self.export() {
             return Err(Error::ExportRunning { job: running.id });
@@ -611,11 +613,8 @@ impl App {
             dither: order.dither,
         };
         rendering.size(project)?;
-        aoto_file::save::check_destination(
-            &*self.files,
-            &order.out,
-            self.recovery_area.as_deref(),
-        )?;
+        let aim = self.aimed(&order.out, found);
+        aim.checked?;
         let sounds = self.sounds_of(project);
         let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
@@ -628,7 +627,7 @@ impl App {
             source: self.document.path().map(Path::to_owned),
             runtime: self.heard_by(order)?,
             sounds,
-            before: Before::at(&*self.files, &order.out),
+            before: aim.before,
         };
         if !self.exports.has_thread() {
             self.jobs.named(id);

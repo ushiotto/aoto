@@ -2,9 +2,8 @@
 import type { Request, View } from "../types";
 import { attempt, type Courier } from "./courier";
 import type { Delivery } from "./outbox";
-import { STOP_SONG } from "./request";
 import { startsOf, stopsOf, type Voice } from "./silencing";
-import { isRequest, type Entry } from "./waiting";
+import { isRequest, requestOf, type Entry } from "./waiting";
 
 /**
  * 止める依頼が、列で順番を待つ長さ (ミリ秒)。過ぎたら、追い越す。アプリがふつうに答えていれば、ここまで待たない: 順番は変わらず、
@@ -13,13 +12,13 @@ import { isRequest, type Entry } from "./waiting";
 export const PATIENCE_MS = 100;
 
 /**
- * 逆にするものを、押したときに鳴っていたかで、止めるか鳴らすかに決める。列に、まだ送っていない自分の起動・停止があれば、いちばんあとの
- * ものが通ったあとの向きで決める。送る依頼は変えない (ふつうは、アプリが決める)。決めたことは、追い越すときと、捨てるときに使う。
+ * 逆にするものを、押したときに鳴っていたかで、止めるか鳴らすかに決める。答えを待っている自分の起動・停止 (`mine`。送ったものも、まだのものも)
+ * があれば、いちばんあとのものが通ったあとの向きで決める。止めると決めたら、停止として送る (src/logic/waiting.ts の `requestOf`)。
  */
-export function meant(voice: Voice, queue: readonly Pick<Entry, "voice">[], playing: boolean): Voice {
+export function meant(voice: Voice, mine: readonly Pick<Entry, "voice">[], playing: boolean): Voice {
   if (voice === null || !("turns" in voice)) return voice;
   const sound = voice.turns;
-  const last = queue.findLast((own) => startsOf(own.voice()) === sound || stopsOf(own.voice()).includes(sound));
+  const last = mine.findLast((own) => startsOf(own.voice()) === sound || stopsOf(own.voice()).includes(sound));
   const isGoing = last === undefined ? playing : startsOf(last.voice()) === sound;
   return isGoing ? { stops: [sound] } : { starts: sound };
 }
@@ -57,7 +56,7 @@ export function createRush({ courier, queue, drop, finish, remember }: Line): Ru
       if (at === -1) return;
       const stops = stopsOf(entry.voice());
       if (stops.length === 0) return;
-      const request = stops.includes("song") ? STOP_SONG : entry.next();
+      const request = requestOf(entry);
       // することが無くなっていれば、並んだまま: 前の依頼が通れば、できるかもしれない。
       if (!isRequest(request)) return;
       // 前に並んでいて、送ると、止めた音をまた出すもの。
