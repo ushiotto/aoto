@@ -132,8 +132,9 @@ test("time needs the loop it was read from, and to delete it the song and its li
   expect(held(remove)).toEqual([true, false, false, false]);
 });
 
+const at = (...signatures: SignatureChange[]): Project => ({ ...SEEN, signatures });
+
 test("a change of the signature is touched only while it is as it was seen, and nothing else came to its new place", () => {
-  const at = (...signatures: SignatureChange[]): Project => ({ ...SEEN, signatures });
   const seen = at(change(8, 3));
   const commands: ScreenCommand[] = [removeChange(8), { type: "signature_change_move", from: 8, to: 12 }];
   const sent = (now: Project) =>
@@ -146,7 +147,7 @@ test("a change of the signature is touched only while it is as it was seen, and 
 
 test("a range is not taken out of a song whose changes became others", () => {
   const command: ScreenCommand = { type: "arrange_delete_time", start: 0, end: 4 };
-  const seen = { ...SEEN, signatures: [change(8, 3)] };
-  const sent = (now: Project) => isSong(command) && holdsSong(command, { seen, now });
-  expect([sent({ ...seen }), sent(SEEN), sent({ ...SEEN, signatures: [change(9, 3)] })]).toEqual([true, false, false]);
+  const seen = at(change(8, 3));
+  const sent = (now: Project) => [command].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen, now }));
+  expect([sent(at(change(8, 3))), sent(SEEN), sent(at(change(9, 3)))]).toEqual([[true], [false], [false]]);
 });

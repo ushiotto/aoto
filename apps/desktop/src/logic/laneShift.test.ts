@@ -14,8 +14,9 @@ const LINES: Lines = { meter: changing(FOUR, [{ start: 8, signature: { numerator
 const on = (...beats: number[]): Points => beats.map((beat) => at(beat, 200));
 const one = { first: 0, last: 0 };
 
+const to = (points: Points, beats: number) => alongLines(points, one, { beats }, 100, LINES);
+
 test("a point on a line lands on a line of the other signature, and one beside a line keeps its distance", () => {
-  const to = (points: Points, beats: number) => alongLines(points, one, { beats }, 100, LINES);
   expect([5, 6, 7.2, 10].map((beats) => 4 + to(on(4), beats))).toEqual([8, 11, 11, 14]);
   expect(5 + to(on(5), 5.6)).toBe(12);
   expect(11 + to(on(11), -5)).toBe(8);
@@ -65,8 +66,8 @@ test("of the lines that are free, the point goes to one of the nearest", () => {
 const beatsOf = (points: Points | null) => points?.map(({ beat }) => beat);
 
 test("the hand and the keys go along the lines, but not when they move finely or the song has one signature", () => {
-  const hand = (fine: boolean, step: Lines) =>
-    beatsOf(shifted(on(4), one, { beats: 6.4, height: 0, step }, 100, fine, HZ));
+  const hand = (fine: boolean, lines: Lines) =>
+    beatsOf(shifted(on(4), one, { beats: 6.4, height: 0, step: lines }, 100, fine, HZ));
   expect([hand(false, LINES), hand(true, LINES)]).toEqual([[11], [10.4]]);
   expect(hand(false, { meter: steady(FOUR), bars: 1 })).toEqual([12]);
   expect(beatsOf(stepped(on(8), one, 1, 100, false, LINES))).toEqual([11]);
