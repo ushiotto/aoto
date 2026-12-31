@@ -1,6 +1,6 @@
 //! 演奏を曲に録っていることと、その結果。
 
-use aoto_core::{Automated, Beats, ClipId, Host, Revision, TakeEnd, TrackId};
+use aoto_core::{Automated, Beats, ClipId, CommandError, Host, Revision, TakeEnd, TrackId};
 use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
@@ -99,6 +99,10 @@ pub struct SongRecorded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+    /// 並べられなかった理由の、データ。`problem` は、これを英語にしたもの。コマンドの断りでなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<Box<CommandError>>,
 }
 
 /// 拍を、JSON の数に。

@@ -2,6 +2,7 @@
 import type { StoredTakeState } from "./StoredTakeState";
 import type { TakeGap } from "./TakeGap";
 import type { TakeSummary } from "./TakeSummary";
+import type { TakeTurn } from "./TakeTurn";
 
 /**
  * 置いてあるテイク 1 つ。
@@ -22,4 +23,9 @@ frames: number, gaps: Array<TakeGap>,
 /**
  * 記録が欠けていて、`gaps` のほかにも無音で埋めたところがあるかもしれない。
  */
-unexplained: boolean, summary: TakeSummary | null, bytes: number, };
+unexplained: boolean, summary: TakeSummary | null, 
+/**
+ * 周 (ループの 1 周か、パンチの 1 回) の全部。どれをクリップにするかは [`crate::Request::TakeRecover`] の `lap` で選ぶ。
+ * 途中で落ちたテイクでは、分からないので空。
+ */
+laps: Array<TakeTurn>, bytes: number, };

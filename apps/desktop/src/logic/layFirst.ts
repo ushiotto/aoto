@@ -13,8 +13,12 @@ export interface Laid {
   problem: string | null;
 }
 
-const problemOf = ({ song_recorded: result }: View, turn: number): string | null =>
-  result?.turn === turn && result.problem !== undefined ? `演奏を曲に並べられませんでした: ${result.problem}` : null;
+/** 演奏 `turn` を、曲に並べられなかった理由。 */
+function problemOf(view: View, turn: number): string | null {
+  const { song_recorded: result } = view;
+  const why = result?.turn === turn ? unplacedText(result, view) : null;
+  return why === null ? null : `演奏を曲に並べられませんでした: ${why}`;
+}
 
 type Send = (request: PerformRequest | StopRequest) => Promise<Delivery>;
 type Read = () => Promise<View | null>;

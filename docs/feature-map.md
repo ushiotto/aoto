@@ -1236,12 +1236,20 @@
 | Workspace › Overlays › Lists › AssetsDialog › Dialog › TidyAssets › Findings › Quarantine | button | `2026-10-01 21:30、nothing used it、1 ファイル、750.0 KiB を戻す` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_restore` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `中身を確かめる` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | `asset_verify` |
 | Workspace › Overlays › Lists › AssetsDialog › Dialog | button | `閉じる (Esc)` | 音声ファイルの一覧で、使われていないファイルを調べ、期限の来た隔離があるのに隔離しようとしてクリック | — (画面の中だけ) |
-| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
-| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
-| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Take › Discard | button | `2026-12-24 21:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
-| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › Discard | button | `00000000000000d0.4 を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Recover | button | `2026-12-24 22:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › DiscardTake | button | `2026-12-24 22:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Recover | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | 録ったテイクの一覧でクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › DiscardTake | button | `2026-12-24 21:30:00 · <track> › <scene> を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › DiscardTake | button | `00000000000000d0.4 を捨てる` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Dialog | button | `閉じる (Esc)` | 録ったテイクの一覧でクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry | button | `2026-12-24 21:30:00 · <track> › <scene> の周` | ループしながら録ったテイクの周を開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Recover | button | `2026-12-24 21:30:00 · <track> › <scene> をスロットに入れる` | ループしながら録ったテイクの周を開いてクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › DiscardTake | button | `2026-12-24 21:30:00 · <track> › <scene> を捨てる` | ループしながら録ったテイクの周を開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Lap › Recover | button | `2026-12-24 21:30:00 · <track> › <scene> の 1 周め をスロットに入れる` | ループしながら録ったテイクの周を開いてクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Lap › Recover | button | `2026-12-24 21:30:00 · <track> › <scene> の 2 周め をスロットに入れる` | ループしながら録ったテイクの周を開いてクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Lap › Recover | button | `2026-12-24 21:30:00 · <track> › <scene> の 3 周め をスロットに入れる` | ループしながら録ったテイクの周を開いてクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog › Rows › TakeEntry › Lap › Recover | button | `2026-12-24 21:30:00 · <track> › <scene> の 4 周め をスロットに入れる` | ループしながら録ったテイクの周を開いてクリック | `take_recover` `take_list` |
+| Workspace › Overlays › Lists › TakesDialog › Dialog | button | `閉じる (Esc)` | ループしながら録ったテイクの周を開いてクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Ask › Dialog | button | `戻る` | テイクを捨てるときクリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › TakesDialog › Ask › Dialog | button | `捨てる` | テイクを捨てるときクリック | `take_discard` `take_list` |
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `閉じる` | 残った作業を取り戻したあとクリック | — (画面の中だけ) |

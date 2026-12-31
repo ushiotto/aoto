@@ -141,6 +141,8 @@ pub enum Error {
     UnknownTake { take: String },
     #[error("take {take} has no sound in it: it was stopped before anything reached the disk")]
     EmptyTake { take: String },
+    #[error("take {take} has no lap {lap}: {}. `aoto --live take-list` shows the laps", laps_known(*laps))]
+    NoSuchLap { take: String, lap: u32, laps: u32 },
     /// ライブラリの場所を決められないので、プリセットを扱えない。
     #[error("the library cannot be used: {0}")]
     NoLibrary(String),
@@ -288,5 +290,14 @@ impl Error {
     #[must_use]
     pub fn is_locked(&self) -> bool {
         matches!(self.cause(), Self::File(FileError::Locked { .. }))
+    }
+}
+
+/// どの周ならあるか。
+fn laps_known(laps: u32) -> String {
+    match laps {
+        0 => "its laps are not known, because the recording was cut off".to_owned(),
+        1 => "it has only one".to_owned(),
+        _ => format!("they are numbered 1 to {laps}"),
     }
 }

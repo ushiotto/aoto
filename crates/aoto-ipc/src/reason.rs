@@ -242,6 +242,11 @@ pub enum AppReason {
     /// 弾いた音を録るクリップか文書に、もう 1 つもノートが入らない。
     NoRoomForNotes,
     EmptyTake,
+    /// テイクに、その番号の周がない。`laps` は、ある周の数。
+    NoSuchLap {
+        lap: u32,
+        laps: u32,
+    },
     TakePlaced,
 
     // ---- 音声 ----

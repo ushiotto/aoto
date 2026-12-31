@@ -351,6 +351,8 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
         ("map_record_ready", map().script(&[Request::TakeList])),
         ("map_record_live", map_live.script(&[])),
         ("map_takes", takes(map())),
+        ("takes_laps", laps(new("rec-laps"))),
+        ("map_takes_laps", laps(map())),
     ]
 }
 
@@ -416,5 +418,27 @@ fn takes(mut studio: Studio) -> Value {
         [StoredTakeState::Published, StoredTakeState::Finished]
     );
     assert_eq!(listed.unreadable.len(), 1);
+    studio.script(&[Request::TakeList])
+}
+
+/// ループしながら録った 4 周。4 周めは途中まで。スロットは空に戻しておく。画面から、一覧を読む。
+fn laps(mut studio: Studio) -> Value {
+    studio.begin(150, TONE);
+    for blocks in [150, 150, 60] {
+        let turn = RecordEdge {
+            closed: Some(Beats::ZERO),
+            complete: true,
+            opened: Some(Beats::ZERO),
+            ..studio.edge(None)
+        };
+        studio.roll(blocks, Some(turn), Some(TONE));
+    }
+    studio.end();
+    studio.deliver();
+    studio.edit(Command::Undo);
+    let listed = run(&mut studio.app, &Request::TakeList).takes;
+    let laps = listed.expect("takes").takes[0].laps.clone();
+    let complete: Vec<bool> = laps.iter().map(|lap| lap.complete).collect();
+    assert_eq!(complete, [true, true, true, false]);
     studio.script(&[Request::TakeList])
 }

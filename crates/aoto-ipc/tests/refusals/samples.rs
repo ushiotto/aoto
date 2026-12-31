@@ -723,6 +723,7 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::PunchIsOver,
         AppReason::NoRoomForNotes,
         AppReason::EmptyTake,
+        AppReason::NoSuchLap { lap: 9, laps: 4 },
         AppReason::TakePlaced,
     ]
 }

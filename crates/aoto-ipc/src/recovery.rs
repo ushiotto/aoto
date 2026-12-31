@@ -65,7 +65,7 @@ pub struct RecoveredNotes {
 }
 
 /// 取り戻した、録っている途中の演奏。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RecoveredPerformance {
     /// 曲に置いた配置の数。
@@ -78,6 +78,10 @@ pub struct RecoveredPerformance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub problem: Option<String>,
+    /// 並べられなかった理由の、データ。`problem` は、これを英語にしたもの。コマンドの断りでなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub why: Option<Box<CommandError>>,
 }
 
 /// 前の起動が残した、保存していない作業 1 つ (復旧用の記録 1 つ)。

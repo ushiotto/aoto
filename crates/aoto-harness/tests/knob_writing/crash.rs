@@ -241,6 +241,7 @@ fn the_next_run_offers_the_performance_and_says_what_it_laid() {
         knobs: 0,
         knobs_left_out: 0,
         problem: None,
+        why: None,
     };
     assert_eq!(own.performance, Some(laid));
     assert!(view.dirty);
