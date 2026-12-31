@@ -9,9 +9,9 @@ use crate::samples::{Library, SampleLoader};
 use crate::sound_side::Publish;
 use crate::sounds::{Scanner, Scans};
 use crate::speaker::Speaker;
-use crate::{note_recording, song_recording, writing, App, Sound};
+use crate::{jobs, note_recording, song_recording, writing, App, Sound};
 use aoto_core::Session;
-use aoto_file::{Disk, Files, Held, LibraryHome, SoundHome};
+use aoto_file::{Disk, Files, LibraryHome, SoundHome};
 use aoto_ipc::JobKind;
 use std::path::Path;
 use std::sync::Arc;
@@ -41,7 +41,12 @@ impl App {
     /// [`App::new`] と同じ。`sound` は、音声の依頼も受ける、音を鳴らす側 (アプリ本体の、音声デバイスを持つ側)。
     #[must_use]
     pub fn with_sound(session: Session, sound: impl Sound + 'static) -> Self {
-        Self::opening(Document::unsaved(session), NO_RECOVERY_FOLDER, sound)
+        Self::opening(
+            Arc::new(Disk),
+            Document::unsaved(session),
+            NO_RECOVERY_FOLDER,
+            sound,
+        )
     }
 
     /// [`App::with_sound`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める ([`App::with_recovery`])。
@@ -58,9 +63,10 @@ impl App {
                 let mut app = Self::with_sound(session, sound);
                 app.recovery = Recovery::open(recovery, Arc::new(Disk));
                 app.recovery_area = Some(recovery.to_owned());
+                app.hold_assets();
                 app
             }
-            Err(reason) => Self::opening(Document::unsaved(session), reason, sound),
+            Err(reason) => Self::opening(Arc::new(Disk), Document::unsaved(session), reason, sound),
         }
     }
 
@@ -72,7 +78,12 @@ impl App {
         reason: &str,
         publish: impl FnMut(&Document) + Send + 'static,
     ) -> Self {
-        Self::opening(Document::unsaved(session), reason, Publish(publish))
+        Self::opening(
+            Arc::new(Disk),
+            Document::unsaved(session),
+            reason,
+            Publish(publish),
+        )
     }
 
     /// [`App::new`] に加えて、保存していない編集を `recovery` (フォルダ) に書き留める。
@@ -111,7 +122,9 @@ impl App {
         let mut app = Self::new(session, publish);
         app.recovery = Recovery::open(recovery, Arc::new(files.clone()));
         app.recovery_area = Some(recovery.to_owned());
-        app.with_files(files)
+        let mut app = app.with_files(files);
+        app.hold_assets();
+        app
     }
 
     /// ファイルの中身を、`files` を通して読み書きする (復旧用の記録は、作ったときのまま)。テストが、止まるディスクを渡すために使う。
@@ -121,7 +134,9 @@ impl App {
         self
     }
 
+    /// `document` を開いた状態から始める。フォルダを押さえるのも、`files` を通す。
     pub(crate) fn opening(
+        files: jobs::Disk,
         document: Document,
         unprotected: &str,
         sound: impl Sound + 'static,
@@ -132,10 +147,11 @@ impl App {
             loads: None,
             sound: Speaker::new(sound),
             recovery: Err(unprotected.to_owned()),
-            files: Arc::new(Disk),
+            files,
             jobs: Jobs::new(),
             quitting: false,
-            held: Held::default(),
+            keeping: None,
+            parting: Vec::new(),
             recovery_area: None,
             library: Library::new(),
             picture: None,

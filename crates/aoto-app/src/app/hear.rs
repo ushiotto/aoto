@@ -1,6 +1,6 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
-use crate::app::{asset_folder, asset_state};
+use crate::app::asset_state;
 use crate::later::Picture;
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
@@ -31,9 +31,9 @@ impl App {
             self.library.stop();
             return;
         }
-        let (document, recovery) = (&self.document, &self.recovery);
-        let folder = || asset_folder(document, recovery).ok();
-        (self.library).load_next(&self.files, document.session().project(), folder, asked);
+        let place = self.assets_of();
+        let project = self.document.session().project();
+        (self.library).load_next(&self.files, project, &place, asked);
     }
 
     /// 終わった読み込みを受け取り、鳴らすものが増えたら、鳴らす側へ渡して、次を始める。依頼ではない: プロジェクトは変わらない。

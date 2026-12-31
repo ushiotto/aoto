@@ -25,7 +25,7 @@ fn make(
     most: u64,
     progress: &Progress,
 ) -> Result<AssetSource, FileError> {
-    let assets = AssetFolder::of_project(&folder.song())?;
+    let assets = AssetFolder::of_project(&Disk, &folder.song())?;
     let task = Task {
         files,
         wait: LOCK_WAIT,
@@ -125,7 +125,7 @@ fn a_failure_at_any_step_leaves_no_half_of_a_sound() {
 #[test]
 fn a_refused_cancelled_or_broken_sound_leaves_nothing() {
     let folder = Folder::new("made-refused");
-    let assets_folder = AssetFolder::of_project(&folder.song()).expect("folder");
+    let assets_folder = AssetFolder::of_project(&Disk, &folder.song()).expect("folder");
     let started = AtomicBool::new(false);
     let attempt = |most, cancels: bool| {
         let progress = Progress::default();
@@ -164,7 +164,7 @@ fn a_refused_cancelled_or_broken_sound_leaves_nothing() {
 #[test]
 fn nothing_is_made_before_the_first_sound() {
     let folder = Folder::new("made-silent");
-    let assets_folder = AssetFolder::of_project(&folder.song()).expect("folder");
+    let assets_folder = AssetFolder::of_project(&Disk, &folder.song()).expect("folder");
     let progress = Progress::default();
     let task = Task {
         files: Disk,
