@@ -71,7 +71,7 @@ fn a_voice_goes_on_over_the_seam_only_when_no_time_is_there() {
         let frames = frames_of(&song, SR, 8.0);
         let whole = Stage::new(&song, Play::Song).render(frames);
         over += held(&song, at - 0.05).min(held(&song, at + 0.05));
-        run(&mut song, &[insert.clone()]);
+        run(&mut song, std::slice::from_ref(&insert));
         assert_eq!(held(&song, at + 1.0), 0, "{name}");
         run(&mut song, &[delete(at + by)]);
         assert!(song.project().placements() > 1, "{name}");
