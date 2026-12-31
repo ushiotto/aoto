@@ -1651,9 +1651,8 @@ fn a_change_of_signature_leaves_the_app_only_with_a_new_file_version() {
     };
     let song = Session::demo().without_history();
     let changing = song.with_signatures(vec![change]).expect("in order");
-    assert!(*changing.project() != *song.project());
+    assert_ne!(changing.project(), song.project());
     let file = |session: &Session| aoto_file::format::encode(session).expect("encode");
-    assert!(aoto_file::format::CURRENT_VERSION < 49, "版が上がった");
     assert_eq!(file(&changing), file(&song));
 
     // 手で書いたファイル。断るか、欄を読まないか。

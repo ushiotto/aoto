@@ -81,7 +81,7 @@ export const sameMeter = (a: SongMeter, b: SongMeter): boolean =>
   a.later.length === b.later.length &&
   a.later.every(({ start, signature }, at) => {
     const other = b.later[at];
-    return other !== undefined && other.start === start && same(other.signature, signature);
+    return other?.start === start && same(other.signature, signature);
   });
 
 /** `beat` を含む、拍子の変わらないひと続き。 */
