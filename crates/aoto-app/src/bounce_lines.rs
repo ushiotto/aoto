@@ -342,6 +342,8 @@ fn one_line(placed: &[Placement], now: &Track, target: Automated, knob: f32) -> 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use aoto_core::{Bend, Command, Session};
     use proptest::prelude::*;
 
@@ -525,6 +527,62 @@ mod tests {
         let value = |beat| at(&own, beat).map(|own| own.value);
         assert_eq!(value(0.4), Some(ParamValue::Number(4.0)));
         assert_eq!(value(1.07), Some(ParamValue::Number(5.0)));
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(5_000))]
+
+        /// 近い配置がいくつ、1 本の曲がった線の途中から始まっても、音のあるところの値は元のまま。早めるのは、無音の中だけ。
+        #[test]
+        fn jumps_close_together_on_one_curve_keep_what_is_heard(
+            own in prop::collection::vec((1u64..400, -60.0..6.0f32, -1.0..=1.0f64, any::<bool>()), 1..8),
+            placements in prop::collection::vec(
+                (0u64..150, 60u64..200, any::<bool>(), prop::option::of((-60.0..6.0f32, -1.0..=1.0f64))),
+                1..8,
+            ),
+        ) {
+            // 960 BPM で、1 フレームが 960 分の 1 拍。値が追いつく時間は 97 フレームで、いちばん短い配置は 60 フレーム。
+            let ticks = |frame: u64| frame * (aoto_core::TICKS_PER_BEAT / 960);
+            let beat = |tick: u64| Beats::from_ticks(tick).to_f64();
+            let bent = |bend: f64| PointShape::Line(Bend::new(bend).expect("a bend"));
+            let mut line = BTreeMap::new();
+            let mut frame = 0;
+            for (gap, value, bend, hold) in own {
+                line.insert(ticks(frame), (value, if hold { PointShape::Hold } else { bent(bend) }));
+                frame += gap;
+            }
+            // 鳴らない配置もある。飛びは、配置の頭にある ([`one_line`] が書く線のように)。
+            let mut rests = Rests::new(15_360, 960.0);
+            let one = placed(0.0, 1.0);
+            let (mut now, mut song, mut heard) = (0, Vec::new(), Vec::new());
+            for (gap, long, sounds, jump) in placements {
+                let (start, end) = (now + gap, now + gap + long);
+                let (from, to) = (Beats::from_ticks(ticks(start)), Beats::from_ticks(ticks(end)));
+                song.push(Placement { start: from, end: to, ..one.clone() });
+                if let Some((value, bend)) = jump {
+                    if let Some(before) = ticks(start).checked_sub(1) {
+                        line.entry(before).or_insert((-value, PointShape::Hold));
+                    }
+                    line.insert(ticks(start), (value, bent(bend)));
+                }
+                for frame in now..end {
+                    let sounds = sounds && frame >= start;
+                    rests.add(&[if sounds { 0.5 } else { 0.0 }; 2]);
+                    heard.extend(sounds.then_some(frame));
+                }
+                now = end;
+            }
+            rests.close();
+            let line = line.into_iter().map(|(tick, (value, shape))| EnvelopePoint { shape, ..point(beat(tick), value) });
+            let line: Vec<EnvelopePoint> = line.collect();
+            let hurried = rests.hurried(line.clone(), &song);
+            prop_assert!(hurried.windows(2).all(|pair| pair[0].beat < pair[1].beat), "{hurried:?}\n{line:?}");
+            for frame in heard {
+                let there = slow(&line, beat(ticks(frame)));
+                let own = slow(&hurried, beat(ticks(frame)));
+                prop_assert!((own - there).abs() <= 60.0 * 8.0 / 16_777_216.0, "{frame}: {own} is not {there}\n{hurried:?}\n{line:?}");
+            }
+        }
     }
 
     /// 線の定義そのもの。
