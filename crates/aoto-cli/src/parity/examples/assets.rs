@@ -27,6 +27,7 @@ pub(crate) fn assets() -> Vec<(Request, bool)> {
             },
             false,
         ),
+        (Request::TableOutline { asset: 1.into() }, false),
         (
             Request::ClipDetail {
                 track: 1.into(),

@@ -22,7 +22,8 @@ use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{AssetId, AssetSource, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
 use aoto_file::{Belief, Identify};
 use aoto_ipc::{
-    Expected, FileIdentity, OutlinePart, Request, SampleStatus, View, MAX_OUTLINE_POINTS,
+    Expected, FileIdentity, OutlinePart, Request, SampleForm, SampleStatus, View,
+    MAX_OUTLINE_POINTS,
 };
 use serde_json::{json, Value};
 
@@ -441,6 +442,41 @@ fn beat(loudness: i32, rate: u32) -> Vec<u8> {
     writer.finish().expect("a file").into_inner()
 }
 
+/// ウェーブテーブルの表にするファイルの名前。
+const TEETH: &str = "teeth 8 waves.wav";
+
+/// 波形 8 個。段差が 1 つずつ増え、幅も変わる。
+fn teeth() -> Vec<u8> {
+    let samples: Vec<f32> = (0..8 * 2_048)
+        .map(|frame| {
+            let (wave, at) = (frame / 2_048, frame % 2_048);
+            let stair = at * (wave + 2) / 2_048;
+            let level = if stair % 2 == 0 { 8 - stair } else { stair - 9 };
+            f32::from(i16::try_from(level).expect("a small level")) / 8.0
+        })
+        .collect();
+    let file = std::io::Cursor::new(Vec::new());
+    let mut writer = WavWriter::new(file, 1, 48_000, Format::F32).expect("a header");
+    writer.write(&samples).expect("samples");
+    writer.finish().expect("a file").into_inner()
+}
+
+/// 音声ファイル `files` の先頭を、ウェーブテーブルの表にした曲。位置は、波形 2 つのあいだ。
+fn own_table(track: &str, files: &[&str], fate: Fate) -> Value {
+    let commands = [
+        Command::TrackRename {
+            track: 1.into(),
+            name: track.to_owned(),
+        },
+        Command::TrackSetTable {
+            track: 1.into(),
+            asset: files.len().into(),
+        },
+        Command::tune(1, ParamId::WtPosition, 0.5),
+    ];
+    sounding(files, &commands, fate, SAMPLE_BUDGET_BYTES)
+}
+
 /// 保存したあとで、ファイルに起きたこと。
 #[derive(Clone, Copy, PartialEq)]
 enum Fate {
@@ -508,6 +544,7 @@ fn sounding_and(
         let bytes = match *name {
             DENSE => dense(),
             SLOW => beat(gain, 8_000),
+            TEETH | "<table>.wav" => teeth(),
             _ => beat(gain, 48_000),
         };
         place.sounds.push(Identity::of(&bytes));
@@ -560,7 +597,9 @@ fn sounding_and(
         .samples
         .iter()
         .filter(|sample| sample.state == SampleStatus::Ready);
-    assert_eq!(outlines.len(), ready.count());
+    let (as_tables, as_sounds): (Vec<_>, Vec<_>) =
+        ready.partition(|sample| sample.form == SampleForm::Table);
+    assert_eq!(outlines.len(), as_sounds.len());
     // 拡大した場面が見せる範囲の、細かい絵。
     for (name, start, end) in CLOSER {
         let found = assets.iter().find(|asset| asset.source.name == name);
@@ -568,8 +607,20 @@ fn sounding_and(
         let part = OutlinePart { start, end, points };
         outlines.extend(found.and_then(|asset| picture(asset.id, Some(part))));
     }
+    let tables: Vec<Value> = as_tables
+        .iter()
+        .map(|own| {
+            let asset = own.asset.into();
+            json!(run(&mut app, &Request::TableOutline { asset }).table_outline)
+        })
+        .collect();
     let steps = then(&mut place, &mut app);
-    json!({ "start": place.settle(&whole(&start)), "steps": steps, "outlines": outlines })
+    let mut script =
+        json!({ "start": place.settle(&whole(&start)), "steps": steps, "outlines": outlines });
+    if !tables.is_empty() {
+        script["tables"] = json!(tables);
+    }
+    script
 }
 
 fn bytes_of(path: &Path) -> usize {
@@ -796,7 +847,7 @@ fn dense_commands() -> Vec<Command> {
 }
 
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 17] {
+fn samplers() -> [(&'static str, Value); 20] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -804,6 +855,7 @@ fn samplers() -> [(&'static str, Value); 17] {
     ];
     // 2 つめは、まだ選んでいない音 (選ぶと、依頼が出る)。
     const MAP: [&str; 2] = ["<asset>.wav", "<asset>.wav"];
+    const TABLES: [&str; 2] = ["<table>.wav", "<asset>.wav"];
     let (kept, all) = (Fate::Kept, SAMPLE_BUDGET_BYTES);
     let clip = |fate, budget| clips("<track>", "<clip>", &MAP, fate, budget);
     let map = |fate, budget| sampler("<track>", &MAP, fate, budget);
@@ -817,6 +869,12 @@ fn samplers() -> [(&'static str, Value); 17] {
         ("map_sampler_missing", map(Fate::Missing, all)),
         ("map_sampler_damaged", map(Fate::Damaged, all)),
         ("map_sampler_over", map(kept, 1)),
+        ("own_table", own_table("Teeth", &[TEETH], kept)),
+        ("map_own_table", own_table("<track>", &TABLES, kept)),
+        (
+            "map_own_table_missing",
+            own_table("<track>", &TABLES, Fate::Missing),
+        ),
         ("clips", clips("Loops", "Break", &FILES, kept, all)),
         (
             "clips_missing",

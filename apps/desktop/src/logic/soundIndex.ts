@@ -27,5 +27,10 @@ export const sampleIn = indexed<SampleState>(
   ({ asset }) => asset,
   ({ form }) => form === "sound",
 );
+/** ウェーブテーブルの表にしたものの、読み込みの状態 (`View.samples`)。 */
+export const tableIn = indexed<SampleState>(
+  ({ asset }) => asset,
+  ({ form }) => form === "table",
+);
 /** ディスクの上のファイルの状態 (`View.asset_files`)。 */
 export const fileIn = indexed<AssetState>(({ asset }) => asset);

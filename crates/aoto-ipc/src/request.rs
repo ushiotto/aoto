@@ -329,6 +329,9 @@ requests! {
         #[cfg_attr(feature = "ts", ts(optional))]
         part: Option<OutlinePart>,
     },
+    /// ウェーブテーブルの表にしている音声ファイルの、並んだ波形の絵を返す ([`View::table_outline`])。何も変えない。
+    /// まだ読み込めていない・どのトラックの表でもないファイルなら、断る ([`View::samples`] に、`form` が `table` で `ready` のものだけにある)。
+    TableOutline { asset: AssetRef },
     /// クリップ 1 つの中身の全部 (ノートか音、エンベロープ、起動の設定) を返す ([`View::clip_detail`])。何も変えない。
     /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
     ClipDetail { track: TrackRef, scene: ClipRef },

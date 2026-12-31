@@ -429,6 +429,15 @@
   },
   {
     "request": {
+      "op": "table_outline",
+      "asset": {
+        "id": 40
+      }
+    },
+    "line": "aoto --live table-outline id:40"
+  },
+  {
+    "request": {
       "op": "sample_outline",
       "asset": {
         "id": 40

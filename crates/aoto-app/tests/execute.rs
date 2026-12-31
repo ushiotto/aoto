@@ -488,6 +488,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
         | Request::AssetsImport { .. }
@@ -1740,6 +1741,7 @@ proptest! {
                 | Request::AssetVerify
                 | Request::AssetUnused
                 | Request::SampleOutline { .. }
+                | Request::TableOutline { .. }
                 | Request::ClipDetail { .. }
                 | Request::LineDetail { .. }
                 | Request::AssetPurge { .. }
@@ -1801,7 +1803,7 @@ proptest! {
             );
             match &request {
                 // このアプリは、音を読み込まない。
-                Request::SampleOutline { .. } => {
+                Request::SampleOutline { .. } | Request::TableOutline { .. } => {
                     prop_assert!(false, "読み込んでいない音の絵が返りました: {:?}", request);
                 }
                 Request::ClipDetail { track, scene } => {
@@ -2125,6 +2127,7 @@ proptest! {
                     | Request::AssetVerify
                     | Request::AssetUnused
                     | Request::SampleOutline { .. }
+                    | Request::TableOutline { .. }
                     | Request::ClipDetail { .. }
                     | Request::LineDetail { .. }
                     | Request::AudioStatus
@@ -2490,6 +2493,7 @@ impl Workspace {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }

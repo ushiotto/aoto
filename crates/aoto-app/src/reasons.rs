@@ -94,6 +94,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::DocumentNeedsApp
         | Error::InvalidIdentity(_)
         | Error::NoOutline(_)
+        | Error::NoTable(_)
         | Error::NoSuchPart { .. }
         | Error::OutlinePoints { .. }
         | Error::OnePart

@@ -90,6 +90,7 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::RecoveryDiscard { .. }
         | Request::Quit { .. }
         | Request::SampleOutline { .. }
+        | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
         | Request::JobStatus { .. }

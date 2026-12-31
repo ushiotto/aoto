@@ -334,6 +334,7 @@ export type { StoredTake } from "./StoredTake";
 export type { StoredTakeState } from "./StoredTakeState";
 export type { Strip } from "./Strip";
 export type { Supply } from "./Supply";
+export type { TableOutline } from "./TableOutline";
 export type { TakeEnd } from "./TakeEnd";
 export type { TakeFate } from "./TakeFate";
 export type { TakeGap } from "./TakeGap";

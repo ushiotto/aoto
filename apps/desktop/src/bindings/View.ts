@@ -44,6 +44,7 @@ import type { SongRecorded } from "./SongRecorded";
 import type { SongRecording } from "./SongRecording";
 import type { SoundReport } from "./SoundReport";
 import type { StayedTargets } from "./StayedTargets";
+import type { TableOutline } from "./TableOutline";
 import type { TakeList } from "./TakeList";
 import type { TakeResult } from "./TakeResult";
 
@@ -146,6 +147,10 @@ samples?: Array<SampleState>,
  * `sample_outline` の答え: 波形の絵。ほかの依頼への答えには無い (どの答えにも添えるには、大きい)。
  */
 sample_outline?: SampleOutline, 
+/**
+ * `table_outline` の答え: 表の、並んだ波形の絵。ほかの依頼への答えには無い。
+ */
+table_outline?: TableOutline, 
 /**
  * `clip_detail` の答え: クリップ 1 つの中身。ほかの依頼への答えには無い。
  */

@@ -7,9 +7,9 @@ import { performances } from "./fakePerformances";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
-import type { ReadRequest } from "../src/logic/request";
+import { readBy } from "./fakeReads";
 import { clipBy, given, lineBy, songs, hands } from "./fakeParts";
-import type { FailureKind, Meter, Meters, ReadAnswer, Request } from "../src/types";
+import type { FailureKind, Meter, Meters, Request } from "../src/types";
 import type { Stage, WholeView } from "./stage";
 
 function stage(): Stage {
@@ -81,18 +81,6 @@ function answerAudio(current: Stage, request: AudioRequest): Promise<Outcome> {
   return accept(current, {}).then(heard);
 }
 
-/** 台本にある、読み込んである音の波形の絵。 */
-function readBy(current: Stage, request: ReadRequest): ReadAnswer | null {
-  const { document, revision } = current.view;
-  // 頼まれた範囲のものだけを答える。全体の絵は、範囲のものより前にある。
-  const { asset, part } = request;
-  const found = current.outlines.find(
-    ({ asset: of, span }) =>
-      typeof asset !== "number" && of === asset.id && (!part || (span.start === part.start && span.end === part.end)),
-  );
-  return found === undefined ? null : { document, revision, sample_outline: found };
-}
-
 /** 文書の台本に、次の手としてある依頼には、本物のアプリの答えをそのまま返す (同じ依頼は、同じ CLI の行になる)。 */
 function answerScripted(current: Stage, request: DocumentRequest | JobRequest): Promise<Outcome> | null {
   const [scripted] = current.documentSteps;
@@ -160,7 +148,12 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 function performed(request: Request): Promise<Outcome> {
   const current = stage();
   if (request.op === "show") return Promise.resolve({ ok: true, view: given(current.view) });
-  if (request.op === "clip_detail" || request.op === "line_detail" || request.op === "sample_outline")
+  if (
+    request.op === "clip_detail" ||
+    request.op === "line_detail" ||
+    request.op === "sample_outline" ||
+    request.op === "table_outline"
+  )
     return refuse("rejected", `${request.op} は、read で送ってください。`);
   current.received.push(request);
   if (isJob(request)) {

@@ -226,6 +226,7 @@ impl Side {
             | Request::ClipSlice { .. }
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }

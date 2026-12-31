@@ -1,7 +1,7 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
 use crate::app::asset_state;
-use crate::later::Picture;
+use crate::later::{Drawing, Picture};
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
 use crate::{App, AudioAsk, Error};
@@ -162,7 +162,26 @@ impl App {
         let sound = sound.ok_or(Error::NoOutline(asset.id))?;
         let named = (asset.id, asset.source.content);
         // 描くのは、錠を放してから。
-        self.picture = Some(picture(named, sound, part)?);
+        self.picture = Some(Picture::Sound(picture(named, sound, part)?));
+        Ok(self.passed(request, None, &AssetWork::default()))
+    }
+
+    /// [`Request::TableOutline`]
+    pub(crate) fn table_outline(
+        &mut self,
+        request: &Request,
+        asset: AssetRef,
+    ) -> Result<View, Error> {
+        let project = self.document.session().project();
+        let asset = project.asset(asset)?;
+        let used = project
+            .tracks
+            .iter()
+            .any(|track| track.sounds().any(|need| need == Need::Table(asset.id)));
+        let table = self.document.samples().table(&asset.source);
+        let table = table.filter(|_| used).ok_or(Error::NoTable(asset.id))?;
+        let named = (asset.id, asset.source.content);
+        self.picture = Some(Picture::Table(named, table.clone()));
         Ok(self.passed(request, None, &AssetWork::default()))
     }
 
@@ -228,7 +247,7 @@ fn picture(
     named: (aoto_core::AssetId, aoto_core::Identity),
     sound: &aoto_pcm::Sample,
     part: Option<OutlinePart>,
-) -> Result<Picture, Error> {
+) -> Result<Drawing, Error> {
     let frames = sound.frames();
     let whole = FrameSpan {
         start: 0,
@@ -247,7 +266,7 @@ fn picture(
             (span.ok_or_else(nothing)?, Some(points))
         }
     };
-    Ok(Picture {
+    Ok(Drawing {
         named,
         sound: sound.clone(),
         span,

@@ -4,6 +4,9 @@ import { pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
 /** サンプラーの欄にあるボタンへの行き方。 */
 const IN_SAMPLER = `デバイスチェーンでサンプラーの「音を選ぶ…」を開き、${TAB_THEN_ENTER}`;
 
+/** 音声ファイルから作った表の欄にあるボタンへの行き方。 */
+const IN_TABLE = `デバイスチェーンでウェーブテーブルの表を own にして「表を選ぶ…」を開き、${TAB_THEN_ENTER}`;
+
 /** 空のスロットの欄にあるボタンへの行き方。 */
 const IN_SLOT = `オーディオトラックの空のスロットを矢印で選び、下の欄で、${TAB_THEN_ENTER}`;
 /** オーディオクリップの欄にあるボタンへの行き方。 */
@@ -12,6 +15,8 @@ const IN_CLIP = `オーディオクリップを選び、下の欄で、${TAB_THE
 export const SOUNDS = [
   pointer("sample_choose", "サンプラーの音を選ぶ", ["track_set_sample"], IN_SAMPLER),
   pointer("sample_clear", "サンプラーの音を外す", ["track_clear_sample"], IN_SAMPLER),
+  pointer("table_choose", "ウェーブテーブルの表にする音声ファイルを選ぶ", ["track_set_table"], IN_TABLE),
+  pointer("table_clear", "ウェーブテーブルの表にした音声ファイルを外す", ["track_clear_table"], IN_TABLE),
   pointer("clip_choose", "空のスロットに置く音声ファイルを選ぶ", ["clip_set_audio"], IN_SLOT),
   pointer("clip_loop", "オーディオクリップの音をくり返す・くり返さない", ["clip_set_loop_enabled"], IN_CLIP),
   pointer(
@@ -100,5 +105,6 @@ export const SOUNDS = [
     "aoto --live sound-search [WORDS] [--min-seconds <S>] [--max-seconds <S>] [--sample-rate <HZ>] [--channels <N>]",
   ),
   request("sound_retry", "音を、はじめから探し直す", ["sound_search"], "aoto --live sound-search [WORDS]"),
+  screenOnly("table_open", "表にする音声ファイルを選ぶ欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   screenOnly("sample_open", "サンプラーの音を選ぶ欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
 ] as const;
