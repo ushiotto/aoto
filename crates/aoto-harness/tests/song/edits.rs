@@ -256,7 +256,7 @@ fn the_names_of_a_split_are_kept_even_by_a_planner_that_never_saw_the_left() {
     let mut reopened = Stage::new(&song, Play::Song);
     reopened.render(at);
     let (kept, reopened) = (heard(&kept), heard(&reopened));
-    assert!(!kept.is_empty());
+    assert_ne!(kept.len(), 0);
     assert_eq!(kept, reopened);
     assert!(kept.iter().all(|id| original.contains(id)));
 }
