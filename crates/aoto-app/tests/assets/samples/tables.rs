@@ -206,3 +206,76 @@ fn a_table_waits_for_the_room_of_the_sound_it_is_made_from() {
     desk.app.flush();
     assert_eq!(found(&desk.finish()), state(SampleStatus::Ready));
 }
+
+/// 使っているものだけで上限がちょうど埋まり、どれも手放せなくても、最後の表は待ちつづけずに鳴る。書き出しも同じ。
+///
+/// 置き場の上限は、使える大きさ `B` の 2 倍。大きさ `t` の表を読むとき、ほかに使っているものは `B - t` までなので、`B + t` は空く。
+/// 要るのは、`t` ともとの音: もとの音は、いつも表より小さく、表は `B` に入っている。だから、足りなくなることはない。
+#[test]
+fn the_last_table_of_a_full_budget_never_waits_for_ever() {
+    // どの長さでも、いちばん大きいもとの音 (ステレオ) は、それから作る表より小さい。
+    let table_of = |frames| {
+        let source = AssetSource {
+            name: "t.wav".to_owned(),
+            content: Identity::from_digest(1, [0; 32]),
+            channels: 2,
+            sample_rate: 48_000,
+            frames,
+        };
+        SoundKey::table(&source).expect("a length of a table")
+    };
+    for frames in [16, 2_047].into_iter().chain((1..=256).map(|n| n * 2_048)) {
+        let key = table_of(frames);
+        assert!(key.reading_bytes() < 2 * key.bytes(), "{frames} frames");
+    }
+
+    // 本物のファイル: 16 周期の表 2 つと、サンプル 1 つ。余りは 0 バイト。
+    let frames = 16 * 2_048_u64;
+    let sound = aoto_pcm::resident_bytes(frames, 2);
+    let budget = sound + 2 * table_of(frames).bytes();
+    for tracks in [[1, 2, 3], [3, 1, 2], [2, 3, 1]] {
+        let mut desk = Desk::with_song_within("edge", 3, budget);
+        for level in [0.25_f32, 0.5, 0.75] {
+            let path = desk.workspace.at("wide.wav");
+            let file = std::fs::File::create(&path).expect("create");
+            let format = aoto_audiofile::Format::F32;
+            let writer = aoto_audiofile::WavWriter::new(file, 2, 48_000, format);
+            let mut writer = writer.expect("format");
+            let wave: Vec<_> = (0..frames)
+                .flat_map(|at| [if at % 2_048 < 1_024 { level } else { -level }; 2])
+                .collect();
+            writer.write(&wave).expect("write");
+            writer.finish().expect("finish");
+            desk.run(&import(path));
+        }
+        let [sampler, first, second] = tracks;
+        // 鳴らす側が、これまでの計画をすべて持ったまま。
+        let mut held = Vec::new();
+        for (step, command) in [
+            Command::TrackSetSample {
+                track: sampler.into(),
+                asset: 4.into(),
+            },
+            choose_table(first, 5),
+            choose_table(second, 6),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            desk.edit(command);
+            let view = desk.settle();
+            held.extend(desk.heard());
+            let states = found(&view);
+            assert_eq!(states.len(), step + 1);
+            let ready = |own: &(usize, SampleForm, SampleStatus)| own.2 == SampleStatus::Ready;
+            assert!(states.iter().all(ready), "{tracks:?}: {states:?}");
+        }
+        let view = desk.app.view();
+        assert_eq!(
+            view.samples.iter().map(|own| own.bytes).sum::<u64>(),
+            budget
+        );
+        assert!(desk.is_idle());
+        agrees_offline(&view, budget);
+    }
+}
