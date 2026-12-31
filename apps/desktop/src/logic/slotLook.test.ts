@@ -56,10 +56,12 @@ test("a look is the same when every value is, whatever objects it was made from"
   expect(sameLook(lookOf(0, { track: LOOPS }), { ...lookOf(0, { track: LOOPS }), sound: null })).toBe(false);
 });
 
+/** Bass の `scene` に、弾いた音を録っている。 */
+const into = (scene: number) => ({
+  view: view({ project: SONG, note_recording: noteRecording({ track: 10, scene }) }),
+});
+
 test("a slot into which notes are played is marked, empty or not", () => {
-  const into = (scene: number) => ({
-    view: view({ project: SONG, note_recording: noteRecording({ track: 10, scene }) }),
-  });
   expect(lookOf(1, into(2))).toMatchObject({ classes: "clip empty recording", label: "Bass シーン2 録音中" });
   expect(lookOf(0, into(1))).toMatchObject({ classes: "clip recording", label: "Bass シーン1 Riff 録音中" });
   expect(lookOf(0, into(2)).recording).toBe(false);

@@ -1,16 +1,12 @@
 import type { TakeActions } from "../hooks/useTakes";
-import type { PerformedFeed } from "../hooks/usePerformed";
 import type { MeterFeed } from "../hooks/useMeters";
 import { barText, lengthText, liveText } from "../logic/recordingText";
-import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import type { Recording, TakeResult, View } from "../types";
 import { LevelMeter } from "./LevelMeter";
-import { NotingBar } from "./NotingBar";
 import { OpButton } from "./OpButton";
-import { PerformanceBar } from "./PerformanceBar";
 
-interface Props {
+export interface RecordingBarProps {
   view: View;
   /** 片づけた結果 (テイクの名前)。 */
   putAway: readonly string[];
@@ -18,27 +14,11 @@ interface Props {
   meters: MeterFeed;
 }
 
-/** 録音の帯と、ノートの録音の帯と、曲に録った演奏の結果の帯。 */
-export function RecordingBars({
-  run,
-  performed,
-  ...bar
-}: Props & { run: (action: Action) => void; performed: PerformedFeed }) {
-  const { view, putAway, takes } = bar;
-  return (
-    <>
-      <RecordingBar {...bar} />
-      <NotingBar view={view} putAway={putAway} takes={takes} />
-      <PerformanceBar view={view} putAway={putAway} performing={takes.performing} performed={performed} run={run} />
-    </>
-  );
-}
-
 /**
  * 録音の帯: 進んでいるあいだは、段階・届いている音の大きさ・書けた長さと、終えるボタン。終わったら、結果と、することを、片づけるまで出す。
  * 録音も結果も無ければ、何も出さない。
  */
-function RecordingBar({ view, putAway, takes, meters }: Props) {
+export function RecordingBar({ view, putAway, takes, meters }: RecordingBarProps) {
   const { recording, take } = view;
   const text = barText(view, putAway);
   if (text === null) return null;
@@ -55,7 +35,12 @@ function RecordingBar({ view, putAway, takes, meters }: Props) {
   );
 }
 
-function Live({ recording, view, takes, meters }: Pick<Props, "view" | "takes" | "meters"> & { recording: Recording }) {
+function Live({
+  recording,
+  view,
+  takes,
+  meters,
+}: Pick<RecordingBarProps, "view" | "takes" | "meters"> & { recording: Recording }) {
   const { stoppable } = liveText(recording, view);
   return (
     <>

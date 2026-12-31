@@ -44,6 +44,18 @@ const below = async (name: string) => {
   await settled();
 };
 
+/** 1 度めの `record_stop` には、境界を待っていると答え、2 度めで置く。 */
+const endingAtTheSecond = (): Extract<Parameters<typeof answering>[0], (...given: never) => unknown> => {
+  let asked = 0;
+  return (request, current) => {
+    if (request.op !== "record_stop") return {};
+    asked += 1;
+    if (asked === 1) return { note_recording: noteRecording({ track: 10, stopping: true }) };
+    delete current.note_recording;
+    return { revision: current.revision + 1, dirty: true, note_recorded: noteRecorded({ track: 10 }) };
+  };
+};
+
 beforeEach(() => {
   serve(view({ project: stage() }));
 });
@@ -95,14 +107,7 @@ test("the bar tells the progress, ends the recording it shows, and lets the resu
 test("closing places the notes at once and then asks about the document with them", async () => {
   serve(view({ project: stage(), dirty: true, note_recording: noteRecording({ track: 10 }) }));
   await renderApp();
-  let asked = 0;
-  answering((request, current) => {
-    if (request.op !== "record_stop") return {};
-    asked += 1;
-    if (asked === 1) return { note_recording: noteRecording({ track: 10, stopping: true }) };
-    delete current.note_recording;
-    return { revision: current.revision + 1, dirty: true, note_recorded: noteRecorded({ track: 10 }) };
-  });
+  answering(endingAtTheSecond());
   askToClose();
   const dialog = await screen.findByRole("alertdialog", { name: "保存していない変更があります" });
   const stop = { op: "record_stop", take: "notes-1", ...DOC };

@@ -1106,8 +1106,8 @@
 | Workspace › Footer › RecordingBars › PerformanceBar › Ended | button | `演奏の結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › BlankSlot › RecordNotes › RecordButton | button | `弾いて録る` | クリック | `record_start` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › BlankSlot › RecordNotes › Choice | combobox | `録りながら、始まりを寄せる格子` | 選択 | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › RecordNotes › RecordButton | button | `重ねて録る` | クリック | `record_start` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › RecordNotes › Choice | combobox | `録りながら、始まりを寄せる格子` | 選択 | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › RecordOver › RecordNotes › RecordButton | button | `重ねて録る` | クリック | `record_start` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › RecordOver › RecordNotes › Choice | combobox | `録りながら、始まりを寄せる格子` | 選択 | — (画面の中だけ) |
 | Workspace › Footer › RecordingBars › NotingBar | button | `ノートの録音を終える` | クリック | `record_stop` |
 | Workspace › Footer › RecordingBars › NotingBar | button | `ノートの録音の結果を片づける` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › BounceDialog › Dialog › BounceWhatFields › Choice | combobox | `書くもの` | 選択 | — (画面の中だけ) |

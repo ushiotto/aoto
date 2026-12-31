@@ -19,8 +19,10 @@ const chosen = (state: Script, dialogs: "map_notes_ready", last: boolean) => asy
   const columns = await page.locator(".column:has(.clip)").count();
   const rows = await slots.count();
   // はじめの 1 度で、左上のスロット。
-  for (let step = 0; step < columns; step += 1) await page.keyboard.press("ArrowRight");
-  for (let step = 1; last && step < rows; step += 1) await page.keyboard.press("ArrowDown");
+  const down = last ? rows - 1 : 0;
+  for (let step = 0; step < columns + down; step += 1)
+    // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
+    await page.keyboard.press(step < columns ? "ArrowRight" : "ArrowDown");
   await page.locator(NOTES_HERE).first().waitFor({ state: "attached" });
 };
 

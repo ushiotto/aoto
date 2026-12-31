@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { samplerDevice } from "../test/samplerFixture";
 import { drumTrack, padOn } from "../test/padFixture";
 import { clip, clipsIn, project, scenesOf, track, view } from "../test/fixtures";
-import type { Project } from "../types";
+import type { Clip, Project } from "../types";
 import type { Source } from "./sampler";
 import { objection, stated, type Aim } from "./premiseFiles";
 
@@ -97,10 +97,11 @@ test("only a request whose premises hold can be sent as stated", () => {
   expect(stated(request, FILES, { ...FILES, document: "00000000000000a1.7" })).toBeNull();
 });
 
+const holding = (...clips: Clip[]) =>
+  view({ project: project({ tracks: [track({ clips: [clips[0] ?? null, null] })] }) });
+
 test("a recording starts only into the slot that was seen: still empty, or still holding the same clip", () => {
-  const holding = (id: number | null) =>
-    view({ project: project({ tracks: [track({ clips: [id === null ? null : clip({ id }), null] })] }) });
-  const [empty, held, other] = [holding(null), holding(50), holding(51)];
+  const [empty, held, other] = [holding(), holding(clip({ id: 50 })), holding(clip({ id: 51 }))];
   const start: Aim = { op: "record_start", slot: { track: { id: 10 }, scene: { id: 1 } } };
   expect(objection(start, empty, empty)).toBeNull();
   expect(objection(start, held, held)).toBeNull();
