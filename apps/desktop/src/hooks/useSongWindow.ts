@@ -39,7 +39,8 @@ export function useSongWindow({ view, sight, keep, run, line, showLine, ...choos
     /** 行き先に見せるもの: 引いているものか、もう 1 度押すのを待っているもの。 */
     moving: moving ?? edit.waiting,
     /** フォーカスが動くか、どこかを押したら、待つのをやめる。 */
-    leave: { onBlur: edit.drop, onPointerDownCapture: edit.drop },
+    leave: { onBlur: edit.drop, onPointerDownCapture: edit.pointed },
+    time: edit.time,
     ruler: useSongRuler(project.transport, hand, run),
     target,
     rows,

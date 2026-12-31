@@ -2,7 +2,8 @@
 import type { SentCommand } from "./action";
 import { placementIn } from "./clips";
 import { sameClip, sceneThere, trackIn, type Between } from "./premiseParts";
-import { sameSongs, sameSpans } from "./songSpans";
+import { sameLines, sameSongs, sameSpans } from "./songSpans";
+import { sameRange } from "./songRuler";
 import { endOfSong } from "./songSight";
 
 /** 曲に置く操作。 */
@@ -71,10 +72,19 @@ const holdsSeveral = (command: SeveralCommand, { seen, now }: Between): boolean 
   return placements.every(({ clip }) => now.tracks.some((track) => placementIn(track, clip) !== undefined));
 };
 
-export type SongCommand = PutCommand | MoveCommand | OffsetCommand | FadeCommand | SeveralCommand;
+type TimeCommand = Extract<SentCommand, { type: "arrange_insert_time" | "arrange_delete_time" }>;
+const isTime = (command: SentCommand): command is TimeCommand =>
+  command.type === "arrange_insert_time" || command.type === "arrange_delete_time";
+/** 範囲にしたループが、見ていたまま。抜くなら、曲も線も: 見せたもののほかは、消さない。 */
+const holdsTime = ({ type }: TimeCommand, { seen, now }: Between): boolean =>
+  sameRange(seen.transport.loop, now.transport.loop) &&
+  (type === "arrange_insert_time" || (sameSongs(seen, now) && sameLines(seen, now)));
+
+export type SongCommand = TimeCommand | PutCommand | MoveCommand | OffsetCommand | FadeCommand | SeveralCommand;
 export const isSong = (command: SentCommand): command is SongCommand =>
-  isPut(command) || isMove(command) || isOffset(command) || isFade(command) || isSeveral(command);
+  isTime(command) || isPut(command) || isMove(command) || isOffset(command) || isFade(command) || isSeveral(command);
 export function holdsSong(command: SongCommand, between: Between): boolean {
+  if (isTime(command)) return holdsTime(command, between);
   if (isPut(command)) return holdsPut(command, between);
   if (isSeveral(command)) return holdsSeveral(command, between);
   if (isFade(command)) return holdsFade(command, between);
