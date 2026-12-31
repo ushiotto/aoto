@@ -171,6 +171,8 @@ struct Player {
     entering: bool,
     /// クリップと弾いた鍵のそれぞれから、いちばん新しい音が来た時刻。
     last: [i64; 2],
+    /// クリップに入り直したフレーム ([`Flow::drop_clip`])。
+    entered: Option<SampleFrame>,
     /// 鳴らしている音 (後ろのデバイスを通す前) と、それが離れる時刻。
     out: Vec<Note>,
     off: Option<i64>,
@@ -221,6 +223,7 @@ impl Player {
             arrived: None,
             entering: false,
             last: [i64::MIN; 2],
+            entered: None,
             out: Vec::with_capacity(FINGERS),
             off: None,
             serial: 0,
@@ -235,6 +238,7 @@ impl Player {
         self.arrived = None;
         self.entering = false;
         self.last = [i64::MIN; 2];
+        self.entered = None;
     }
 
     const fn is_idle(&self) -> bool {
@@ -329,6 +333,7 @@ impl Player {
             own.grip = if hold { Grip::Latched } else { Grip::Up };
             hold || !own.read
         });
+        self.recount_if_entered(frame);
     }
 
     /// `whose` に当てはまる入力から来た音を、鳴らしているものも、持ち続けているものも、その場で捨てる。
@@ -338,6 +343,15 @@ impl Player {
         self.out.retain(|own| !whose(&own.origin));
         if self.out.is_empty() {
             self.off = None;
+        }
+        self.recount_if_entered(frame);
+    }
+
+    /// 入り直したフレームで離れた音は、入り直す前に離れたのと同じ: 並びの頭を決めない。入り直すのは、そのフレームで弾いたものより先のことがある
+    /// (計画を受け取ったところ)。
+    fn recount_if_entered(&mut self, frame: SampleFrame) {
+        if self.entered == Some(frame) {
+            self.recount();
         }
     }
 
@@ -929,6 +943,7 @@ impl Flow {
             // 前のクリップの音の時刻は、入り直す先では意味を持たない。
             player.last[0] = i64::MIN;
             if enters {
+                player.entered = Some(frame);
                 player.recount();
             }
         }
