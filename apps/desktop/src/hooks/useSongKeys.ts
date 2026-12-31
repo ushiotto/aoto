@@ -20,6 +20,8 @@ const EDITS = [
   "end_back",
   "end_next",
 ] as const;
+const FADES = ["fade_in_back", "fade_in_next", "fade_out_back", "fade_out_next"] as const;
+const fading = (fade: SongEdit["fade"]) => Object.fromEntries(FADES.map((name) => [name, fade(name)]));
 const editing = (edit: SongEdit["edit"]) => Object.fromEntries(EDITS.map((name) => [name, edit(name)]));
 
 /** 曲の画面が引き受けるキーの操作: 拡大・縮小・全体と、前・次の線への頭出しと、配置を選ぶこと。頭出しは、続けて押せば、答えを待たずに線 1 つずつ進む。曲の終わりで止まる。 */
@@ -72,6 +74,7 @@ export function useSongKeys(
     // 選んでいるあいだだけ、選んだものを直すキーと、Enter と Escape を引き受ける。
     ...(pick.own !== null && {
       ...editing(edit.edit),
+      ...fading(edit.fade),
       commit: pick.open,
       remove: edit.remove,
       split: () => {

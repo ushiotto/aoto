@@ -57,6 +57,8 @@
 | 選んだ配置を (いくつもなら、まとめて)、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥← / ⌥→ / ⌥↑ / ⌥↓ | 曲 | `aoto --live arrange-move / aoto --live placements-move` |
 | 選んだ配置の終わりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⌥⇧← / ⌥⇧→ | 曲 | `aoto --live arrange-trim` |
 | 選んだ配置の始まりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる) | ⇧⌘← / ⇧⌘→ | 曲 | `aoto --live arrange-trim` |
+| 選んだ音の配置の、入りのフェードが終わるところを、前・次の線へ (フェードは、配置の全体に 1 度だけ) | ⌥⌘← / ⌥⌘→ | 曲 | `aoto --live arrange-fade` |
+| 選んだ音の配置の、終わりのフェードが始まるところを、前・次の線へ | ⌥⇧⌘← / ⌥⇧⌘→ | 曲 | `aoto --live arrange-fade` |
 | 選んだノートを消す (選んでいないノートにフォーカスがあれば、それ) | ⌫ / ⌦ | ピアノロール・強さの欄 | `aoto --live note-remove / aoto --live notes-remove` |
 | 選んだノートを動かす (←→ 16 分音符、↑↓ 半音) | ← / → / ↑ / ↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
 | 選んだノートを 1 オクターブ動かす | ⇧↑ / ⇧↓ | ピアノロール | `aoto --live note-move / aoto --live notes-move` |
@@ -136,6 +138,7 @@
 | すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
 | 開いている曲の配置で、中身の何拍めから鳴らすかを決める | — | Tab で欄へ移って打つ | `aoto --live arrange-offset` |
+| 曲の音の配置の、両端のフェードの長さを決める (配置の上の角を引く。⌘ で拍に合わせる。下の欄に打ってもよい) | — | 配置を選んで、⌥⌘ と ←→ (終わりは、⇧ も)。Tab で欄へ移って打ってもよい | `aoto --live arrange-fade` |
 | 曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える) | — | 配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは ⌘D | `aoto --live arrange-move / aoto --live arrange-trim / aoto --live placements-move / aoto --live placements-copy` |
 | サンプラーの音を選ぶ | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-sample` |
 | サンプラーの音を外す | — | デバイスチェーンでサンプラーの「音を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-sample` |
@@ -174,7 +177,7 @@
 | トラックをバウンスするダイアログを開く (トラックの欄の I/O の面) | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだとおりに、トラックの音を書いて、新しいオーディオトラックにする | — | Tab でボタンへ移り、Enter か Space | `aoto --live bounce <TRACK> <SCENE> --turns <N>` |
 | 前の周の余韻が重なった、最後の 1 周だけを書く・書かない | — | Tab でボタンへ移り、Enter か Space | — |
-| もとのトラックを、消す・ミュートして残す | — | Tab でボタンへ移り、Enter か Space | — |
+| もとのトラックを、消す・オフにして残す | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスでできたクリップか配置を選んで見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 空のスロットに置く MIDI ファイルを選んで、読む (音を探す欄か、空のスロットの欄から) | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-read <FILE>` |
@@ -304,6 +307,7 @@
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
 | トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
 | トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |
+| トラックをオフにする (音も計算も止める)・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-off` |
 | トラックを、MIDI の入力と録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
 | 出力の先 (マスターかグループ) を選ぶ | — | トラックの行き先 (I/O) を開き、「出力」へ Tab で移り、矢印で選ぶ | `aoto --live track-set-output` |
 | リターンへのセンドを足す | — | トラックの行き先 (I/O) を開き、「センドを足す」へ Tab で移り、選ぶ | `aoto --live send-set` |

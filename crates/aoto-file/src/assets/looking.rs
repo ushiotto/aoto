@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::Arc;
 
 use aoto_core::{asset_file_name, Identity};
 
@@ -13,13 +14,13 @@ use crate::{quarantine, FileError, Files};
 /// 開いたままの、アセットのフォルダ。あとからでも、開いたときのフォルダの中を見る: そのあいだに、プロジェクトの保存先が
 /// 替わっても、フォルダの名前が変わっても、別のところを見て「ない」とは言わない。
 #[derive(Debug)]
-pub struct Looking(Result<Option<Dir>, FileError>);
+pub struct Looking(pub(super) Result<Option<Arc<Dir>>, FileError>);
 
 impl AssetFolder {
     /// 中を見るために開く。見るのは、[`Looking`] に頼んだとき。
     #[must_use]
-    pub fn look_inside(&self) -> Looking {
-        Looking(self.open())
+    pub fn look_inside(&self, files: &(impl Files + ?Sized)) -> Looking {
+        Looking(self.open(files).map(|dir| dir.map(Arc::new)))
     }
 }
 
@@ -28,6 +29,14 @@ impl Looking {
     #[must_use]
     pub const fn is_open(&self) -> bool {
         matches!(self.0, Ok(Some(_)))
+    }
+
+    /// 開いたフォルダ。
+    pub(super) const fn dir(&self) -> Option<&Arc<Dir>> {
+        match &self.0 {
+            Ok(Some(dir)) => Some(dir),
+            _ => None,
+        }
     }
 
     /// `contents` の状態 ([`Depth::Quick`]: あるかと長さだけ) を、同じ順で返す。同じ中身は 1 度だけ見る。フォルダが

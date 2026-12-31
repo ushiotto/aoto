@@ -42,6 +42,7 @@ mod bringing;
 mod copying;
 mod held;
 mod importing;
+mod kept;
 mod leaving;
 mod looking;
 mod making;
@@ -57,6 +58,7 @@ pub use held::Held;
 pub use importing::{
     prepare_import, prepare_import_several, prepare_import_with_hits, prepare_take,
 };
+pub use kept::{Kept, Seen};
 pub use leaving::{keep_behind, retire};
 pub use looking::Looking;
 pub use making::{prepare_made, Making};
@@ -76,7 +78,7 @@ use crate::dir::{is_exhausted, ours_alone, Dir, Found};
 use crate::identity::{exactly, Stamp};
 use crate::progress::{Metered, Part, Progress};
 use crate::quarantine::{Entry, Quarantined, Verified};
-use crate::{FileError, Files};
+use crate::{FileError, Files, Which};
 
 /// 取り込みが断った理由。どれも、プロジェクトは変わらず、中身の名前のファイルも増えていない。
 #[derive(Debug, thiserror::Error)]
@@ -260,8 +262,8 @@ impl AssetFolder {
     /// # Errors
     ///
     /// プロジェクトファイルのフォルダを開けないとき。
-    pub fn of_project(project: &Path) -> Result<Self, FileError> {
-        crate::save::resolve(project)?.assets()
+    pub fn of_project(files: &(impl Files + ?Sized), project: &Path) -> Result<Self, FileError> {
+        crate::save::resolve_on(files, project)?.assets(files)
     }
 
     /// まだ保存していない文書 `document` のアセットのフォルダ: `parent` (復旧用のフォルダ) の `<document>.assets`。
@@ -269,8 +271,13 @@ impl AssetFolder {
     /// # Errors
     ///
     /// `parent` を開けないとき。
-    pub fn staging(parent: &Path, document: &str) -> Result<Self, FileError> {
-        let dir = Dir::open_exactly(parent).map_err(FileError::io(parent))?;
+    pub fn staging(
+        files: &(impl Files + ?Sized),
+        parent: &Path,
+        document: &str,
+    ) -> Result<Self, FileError> {
+        let dir = files.open_folder(Which::Exactly(parent));
+        let dir = dir.map_err(FileError::io(parent))?;
         Ok(Self::beside(dir, OsStr::new(document)))
     }
 
@@ -289,12 +296,13 @@ impl AssetFolder {
     /// # Errors
     ///
     /// `path` が名前で終わっていないとき、それが入っているフォルダを開けないとき。
-    pub fn at(path: &Path) -> Result<Self, FileError> {
+    pub fn at(files: &(impl Files + ?Sized), path: &Path) -> Result<Self, FileError> {
         let not_a_name = || FileError::NotAFileName {
             path: path.to_owned(),
         };
         let name = path.file_name().ok_or_else(not_a_name)?.to_owned();
-        let parent = Dir::open(crate::save::folder(path)).map_err(FileError::io(path))?;
+        let parent = files.open_folder(Which::At(crate::save::folder(path)));
+        let parent = parent.map_err(FileError::io(path))?;
         Ok(Self { parent, name })
     }
 
@@ -317,13 +325,13 @@ impl AssetFolder {
     /// # Errors
     ///
     /// その名前にあるものが、フォルダとして開けないとき。
-    pub fn exists(&self) -> Result<bool, FileError> {
-        self.open().map(|dir| dir.is_some())
+    pub fn exists(&self, files: &(impl Files + ?Sized)) -> Result<bool, FileError> {
+        self.open(files).map(|dir| dir.is_some())
     }
 
     /// フォルダを開く。なければ `None`。シンボリックリンクはたどらない (アセットを、プロジェクトの外に置かせない)。
-    pub(crate) fn open(&self) -> Result<Option<Dir>, FileError> {
-        match self.parent.enter_exactly(&self.name) {
+    pub(crate) fn open(&self, files: &(impl Files + ?Sized)) -> Result<Option<Dir>, FileError> {
+        match files.open_folder(Which::Inside(&self.parent, &self.name)) {
             Ok(dir) => Ok(Some(dir)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
@@ -346,7 +354,7 @@ impl AssetFolder {
 
     /// フォルダを開く。なければ作り、作ったことを装置に届くまで書き出す。
     pub(crate) fn open_or_make(&self, files: &(impl Files + ?Sized)) -> Result<Dir, FileError> {
-        if let Some(dir) = self.open()? {
+        if let Some(dir) = self.open(files)? {
             return Ok(dir);
         }
         let shown = self.path();
@@ -359,7 +367,7 @@ impl AssetFolder {
         files
             .sync_dir(&self.parent)
             .map_err(FileError::io(&shown))?;
-        self.open()?.ok_or_else(|| self.not_a_folder())
+        self.open(files)?.ok_or_else(|| self.not_a_folder())
     }
 
     /// `contents` の状態を、同じ順で返す。フォルダは 1 度だけ開き、同じ中身は 1 度だけ読む。
@@ -370,7 +378,7 @@ impl AssetFolder {
         contents: impl IntoIterator<Item = &'a Identity>,
         depth: Depth,
     ) -> Vec<AssetCheck> {
-        let dir = self.open();
+        let dir = self.open(files);
         let progress = Progress::default();
         once_each(contents, |content| {
             let part = progress.part(content.bytes());
@@ -396,7 +404,7 @@ impl AssetFolder {
         progress: &Progress,
     ) -> Result<BTreeMap<Identity, AssetCheck>, FileError> {
         progress.expect(total_bytes(contents));
-        let dir = self.open();
+        let dir = self.open(files);
         let mut checks = BTreeMap::new();
         for content in contents {
             let part = progress.part(content.bytes());
@@ -420,8 +428,8 @@ impl AssetFolder {
     }
 
     /// `dir` が、いまこのフォルダか。
-    fn is_at(&self, dir: &Dir) -> bool {
-        matches!(self.open(), Ok(Some(now)) if now.is_same(dir))
+    fn is_at(&self, files: &(impl Files + ?Sized), dir: &Dir) -> bool {
+        matches!(self.open(files), Ok(Some(now)) if now.is_same(dir))
     }
 }
 

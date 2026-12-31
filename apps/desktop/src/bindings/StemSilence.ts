@@ -3,4 +3,4 @@
 /**
  * トラックの出力が閉じているわけ。
  */
-export type StemSilence = "muted" | "solo";
+export type StemSilence = "muted" | "off" | "solo";

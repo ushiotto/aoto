@@ -75,7 +75,7 @@ pub(crate) fn write(
             .and_then(|at: usize| at.checked_sub(1));
         let is_silent = at
             .and_then(|at| heard.get(at))
-            .is_some_and(|own| !own.output);
+            .is_some_and(|own| !own.speaks());
         let dither = (rendering.dither && !is_silent).then_some(stream);
         all.push(Take::new(part, rendering, &extent, gain, dither)?);
     }
@@ -111,6 +111,9 @@ pub(crate) fn write(
 
 /// トラックの出力が閉じているなら、そのわけ。
 fn silence(track: &Track, heard: &Heard) -> Option<StemSilence> {
+    if heard.off {
+        return Some(StemSilence::Off);
+    }
     match (heard.output, track.strip.muted) {
         (true, _) => None,
         (false, true) => Some(StemSilence::Muted),

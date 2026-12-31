@@ -106,4 +106,30 @@ export const PLACE_KEYS = [
       build: towards({ ArrowLeft: "start_back", ArrowRight: "start_next" }),
     },
   },
+  {
+    id: "placement_fade_in",
+    label: "選んだ音の配置の、入りのフェードが終わるところを、前・次の線へ (フェードは、配置の全体に 1 度だけ)",
+    chords: sideways({ alt: true, meta: true }),
+    areas: ["song"],
+    repeat: true,
+    produces: {
+      kind: "pointer",
+      commands: ["arrange_fade"],
+      how: ON_PLACE,
+      build: towards({ ArrowLeft: "fade_in_back", ArrowRight: "fade_in_next" }),
+    },
+  },
+  {
+    id: "placement_fade_out",
+    label: "選んだ音の配置の、終わりのフェードが始まるところを、前・次の線へ",
+    chords: sideways({ alt: true, meta: true, shift: true }),
+    areas: ["song"],
+    repeat: true,
+    produces: {
+      kind: "pointer",
+      commands: ["arrange_fade"],
+      how: ON_PLACE,
+      build: towards({ ArrowLeft: "fade_out_back", ArrowRight: "fade_out_next" }),
+    },
+  },
 ] as const satisfies readonly Operation[];

@@ -35,6 +35,7 @@ export const MAPPED_OPERATIONS: Readonly<Record<MappedTarget["type"], OperationI
   track_arm: "track_arm",
   track_mute: "track_mute",
   track_solo: "track_solo",
+  track_off: "track_off",
 };
 
 /** 部品が、割り当ての先としての自分の名前を書く属性。 */
@@ -66,6 +67,8 @@ export function pointing(target: MappedTarget): ScreenTarget {
     case "track_mute":
       return { type: target.type, track: { id: target.track } };
     case "track_solo":
+      return { type: target.type, track: { id: target.track } };
+    case "track_off":
       return { type: target.type, track: { id: target.track } };
     case "master_volume":
     case "play_stop":
@@ -103,6 +106,7 @@ export function mappables(project: Project): ReadonlyMap<string, Mappable> {
       { target: { type: "track_mix", track: id, param: "pan" }, label: `${name} · パン` },
       { target: { type: "track_mute", track: id }, label: `${name} · ミュート` },
       { target: { type: "track_solo", track: id }, label: `${name} · ソロ` },
+      { target: { type: "track_off", track: id }, label: `${name} · オフ` },
     );
     for (const send of track.sends)
       found.push({ target: { type: "send_level", track: id, to: send.to }, label: `${name} → ${nameOf(send.to)}` });

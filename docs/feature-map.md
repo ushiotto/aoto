@@ -84,6 +84,7 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のミュート` | クリック | `track_set_mute` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のオフ` | クリック | `track_set_off` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | ダブルクリックして入力、Enter | `scene_rename` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | Enter か F2 を押して入力、Enter | `scene_rename` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › SceneRow › SceneFace | button | `シーン 1 <scene> の名前を変える・動かす` | ダブルクリックして入力、Escape | — (画面の中だけ) |
@@ -352,6 +353,11 @@
 | (ウィンドウ全体) | (キー) | `⌥← / ⌥→ / ⌥↑ / ⌥↓` | 配置を選んで押す | `arrange_move` |
 | (ウィンドウ全体) | (キー) | `⌥⇧← / ⌥⇧→` | 配置を選んで押す | `arrange_trim` |
 | (ウィンドウ全体) | (キー) | `⇧⌘← / ⇧⌘→` | 配置を選んで押す | `arrange_trim` |
+| (ウィンドウ全体) | (キー) | `⌥⌘← / ⌥⌘→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥⇧⌘← / ⌥⇧⌘→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いた音` | 上の角 (フェードの切れ目) をドラッグ | `arrange_fade` |
+| PlaceFades | textbox | `入りのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
+| PlaceFades | textbox | `終わりのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線のトラック` | 選択 | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | button | `線のトラックの欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線の値` | 選択 | — (画面の中だけ) |

@@ -1,17 +1,18 @@
 //! 開いている文書が、アセットのフォルダを押さえておくこと。片付けは、ほかの誰も押さえていないときだけ、独り占めして進む。
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::{AssetError, AssetFolder};
 use crate::dir::{Dir, Taken};
-use crate::FileError;
+use crate::{FileError, Files};
 
 /// 開いている文書の、アセットのフォルダを共有で押さえておくもの。
 ///
 /// 掛ける相手は、開いたフォルダそのもの (`flock`)。ファイルは増えない。持っているあいだ、ほかの aoto の片付けは進まない。
 #[derive(Debug, Default)]
 pub struct Held {
-    dir: Option<Dir>,
+    dir: Option<Arc<Dir>>,
     /// 押さえられなかった理由 (ほかの aoto が片付けている最中、排他のできないファイルシステム)。
     problem: Option<String>,
 }
@@ -28,8 +29,8 @@ impl Drop for Held {
 impl Held {
     /// `folder` を押さえる。もう押さえてあるなら、何もしない。まだないフォルダなら、何も押さえない。
     /// 待たない。押さえられなければ、次に呼ばれたときにまた試す。
-    pub fn follow(&mut self, folder: &AssetFolder) {
-        let _ = self.take(folder);
+    pub fn follow(&mut self, files: &(impl Files + ?Sized), folder: &AssetFolder) {
+        let _ = self.take(files, folder);
     }
 
     /// 何も押さえない。
@@ -38,16 +39,21 @@ impl Held {
     }
 
     /// [`Held::follow`] と同じ。返すのは、ほかの誰かが片付けている最中でないか。
-    fn take(&mut self, folder: &AssetFolder) -> bool {
-        let Ok(Some(dir)) = folder.open() else {
+    fn take(&mut self, files: &(impl Files + ?Sized), folder: &AssetFolder) -> bool {
+        let Ok(Some(dir)) = folder.open(files) else {
             self.release();
             return true;
         };
-        if self.dir.as_ref().is_some_and(|held| held.is_same(&dir)) {
+        self.take_open(&Arc::new(dir))
+    }
+
+    /// 開いてあるフォルダ `dir` を押さえる。もう押さえてあるなら、何もしない。返すのは、ほかの誰かが片付けている最中でないか。
+    pub(super) fn take_open(&mut self, dir: &Arc<Dir>) -> bool {
+        if self.dir.as_ref().is_some_and(|held| held.is_same(dir)) {
             return true;
         }
         let (dir, problem, free) = match dir.share() {
-            Ok(Taken::Yes) => (Some(dir), None, true),
+            Ok(Taken::Yes) => (Some(Arc::clone(dir)), None, true),
             Ok(Taken::Busy) => (None, Some("another aoto is clearing it".to_owned()), false),
             Err(error) => (None, Some(cannot_lock(&error)), true),
         };
@@ -58,11 +64,12 @@ impl Held {
     /// 書く前に押さえる。片付けの最中なら、`wait` まで待つ: 写し終えたばかりのものを、片付けられないように。
     pub(super) fn before_writing(
         &mut self,
+        files: &(impl Files + ?Sized),
         folder: &AssetFolder,
         wait: Duration,
     ) -> Result<(), FileError> {
         let started = std::time::Instant::now();
-        while !self.take(folder) {
+        while !self.take(files, folder) {
             if started.elapsed() >= wait {
                 return Err(FileError::Locked {
                     path: folder.path(),
@@ -77,9 +84,10 @@ impl Held {
     /// ほかの誰も押さえていないと確かめて、独り占めする。返したものを手放すと、共有に戻る。
     pub(super) fn exclusively(
         &mut self,
+        files: &(impl Files + ?Sized),
         folder: &AssetFolder,
     ) -> Result<Exclusive<'_>, AssetError> {
-        self.take(folder);
+        self.take(files, folder);
         let path = folder.path();
         let refuse = |why: &str| AssetError::not_purged(format!("{}: {why}", path.display()));
         let problem = self.problem.as_deref();
@@ -142,16 +150,19 @@ mod tests {
     fn a_folder_let_go_is_free_even_while_a_child_still_holds_a_copy() {
         let dir = aoto_cases::Folder::new("held-child");
         std::fs::create_dir_all(dir.join("song.aoto.assets")).expect("dir");
-        let folder = AssetFolder::of_project(&dir.join("song.aoto")).expect("folder");
+        let folder = AssetFolder::of_project(&crate::Disk, &dir.join("song.aoto")).expect("folder");
         let (mut open, mut other) = (Held::default(), Held::default());
-        open.follow(&folder);
+        open.follow(&crate::Disk, &folder);
         let copy = open.dir.as_ref().expect("held").copy_of_a_child();
         assert!(
-            other.exclusively(&folder).is_err(),
+            other.exclusively(&crate::Disk, &folder).is_err(),
             "開いているあいだは、だめ"
         );
         open.release();
-        assert!(other.exclusively(&folder).is_ok(), "手放したら、すぐ");
+        assert!(
+            other.exclusively(&crate::Disk, &folder).is_ok(),
+            "手放したら、すぐ"
+        );
         drop(copy);
     }
 }

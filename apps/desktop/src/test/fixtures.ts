@@ -53,7 +53,7 @@ export interface Sound {
 }
 
 /** 新しいトラックのストリップ。 */
-const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false, monitor: "off" };
+const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed: false, monitor: "off", off: false };
 
 /**
  * トラック。チェーンは、新しいトラックと同じ並び (音源、歪み、クラッシャー、フィルター、音量) で、

@@ -21,13 +21,18 @@ impl Project {
 
     /// `track` のステムが、チェーンを出たところの音になる写し。
     ///
-    /// - `track` は、音量・パンが初めの値で、ミュートもセンドもなく、マスターへ出る。それを動かす線と LFO もない。
-    /// - 残すのは、`track` に音が着くもの (鍵と、そこへ入るもの) だけ。鍵のミュートは、そのまま: そこへ入る音に効く。
+    /// - `track` は、音量・パンが初めの値で、ミュートもセンドもなく、オフでもなく、マスターへ出る。それを動かす線と LFO もない。
+    /// - 残すのは、`track` に音が着くもの (鍵と、そこへ入るもの) だけ。鍵のミュートは、そのまま: そこへ入る音に効く。オフも、入っている
+    ///   グループのものまで、そのまま: 聞こえていたとおり、鍵は黙ったまま。
     /// - ソロは、どこにもない。ほかのトラックがソロでも、音は変わらない。
     #[must_use]
     pub fn up_to_chain(&self, track: TrackId) -> Self {
         let kept = feeding(self, track);
         let mut own = self.clone();
+        for (it, heard) in own.tracks.iter_mut().zip(self.heard()) {
+            // 入っているグループは、写しに残るとは限らない。
+            it.strip.off = heard.off;
+        }
         own.master = Master::default();
         own.mappings.clear();
         own.tracks.retain(|it| kept.contains(&it.id));

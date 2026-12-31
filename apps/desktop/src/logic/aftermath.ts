@@ -69,6 +69,8 @@ function goneText(project: Project, { target, track, name }: DroppedMapping): st
       return `${on} · ミュート`;
     case "track_solo":
       return `${on} · ソロ`;
+    case "track_off":
+      return `${on} · オフ`;
     case "scene_launch":
       return "シーン";
     case "master_volume":

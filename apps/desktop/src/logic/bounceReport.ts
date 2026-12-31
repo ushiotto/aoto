@@ -64,6 +64,14 @@ export function placeOf(end: BounceEnd, { document, project }: View): Chosen | n
 
 const db = (value: number) => `${value.toFixed(1)} dB`;
 
+/** もとのトラックを、どう残したか。 */
+function keptAs({ kept }: BounceReport): string[] {
+  if (kept === undefined) return [];
+  return kept === "off"
+    ? ["もとのトラックはオフにした"]
+    : ["もとのトラックは、ほかのトラックの鍵なので、オフではなくミュートにした"];
+}
+
 /** 知らせの文。`latest` は、いちばん新しい編集が、そのバウンスか。 */
 export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
   if ("why" in end) return { text: `${end.from} をバウンスできませんでした`, notes: [], warnings: [end.why] };
@@ -75,7 +83,7 @@ export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
       formatLength(report.frames / report.sample_rate),
       peak === null ? "無音" : `ピーク ${db(peak)}`,
     ].join(" · "),
-    notes: latest ? [...(lost === null ? [] : [lost]), "Undo 1 回で戻る (音声ファイルは残る)"] : [],
+    notes: latest ? [...keptAs(report), ...(lost === null ? [] : [lost]), "Undo 1 回で戻る (音声ファイルは残る)"] : [],
     warnings: [
       ...(over > 0 ? [`0 dB を超えた値が ${over} 個 (音声ファイルには、そのまま入っています)`] : []),
       ...(cut === undefined

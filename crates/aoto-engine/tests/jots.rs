@@ -678,4 +678,26 @@ proptest! {
             told.hear(jot);
         }
     }
+
+    /// トラックがオフでも、途中で切り替えても、弾いた音は同じに録れる。
+    #[test]
+    fn a_track_that_is_off_is_recorded_all_the_same(
+        keys in prop::collection::vec((any_frame(), 60..64_u8, any::<bool>()), 1..20),
+        switches in prop::collection::vec(any_frame(), 0..6),
+        first in any::<bool>(),
+    ) {
+        let set = |off| Command::TrackSetOff { track: 1.into(), off };
+        let mut steps = vec![(0, START), (0, NEW)];
+        steps.extend(keys.iter().map(|(frame, key, down)| (*frame, if *down { on(*key) } else { off(*key) })));
+        steps.sort_by_key(|(frame, _)| *frame);
+        let frames = 4 * BEAT + 1_000;
+        let session = band(&[]);
+        let whole = play(&session, &steps, frames, &[512], true).0;
+        let mut switches = switches;
+        switches.sort_unstable();
+        steps.extend(switches.into_iter().zip([!first, first].into_iter().cycle()).map(|(frame, off)| (frame, Step::Do(set(off)))));
+        steps.sort_by_key(|(frame, _)| *frame);
+        let base = band(&[set(first)]);
+        prop_assert_eq!(play(&base, &steps, frames, &[512], true).0, whole);
+    }
 }
