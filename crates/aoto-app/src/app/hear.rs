@@ -131,9 +131,9 @@ impl App {
         if start >= end || start >= frames {
             return Err(HearError::Nothing { start, end, frames }.into());
         }
-        let folder = self.asset_folder()?.path();
-        let path = folder.join(asset_file_name(&source.content));
-        Ok(Play::new(&self.files, &path, None).only(start..end))
+        let place = self.asset_place()?;
+        let file = asset_file_name(&source.content);
+        Ok(Play::stored(&self.files, place, file, start..end))
     }
 
     /// 音を鳴らす側に頼む。

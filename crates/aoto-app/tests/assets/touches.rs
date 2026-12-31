@@ -1,129 +1,28 @@
 //! どの依頼が、アプリの錠の中で、利用者のファイルのあるディスクに触るか。答えないドライブでは、触ったところで、アプリ全体が止まる。
 //!
-//! 数えるのは、パスかフォルダから始まる操作 (開く・見る・作る・名前を変える・消す)。開いてあるファイルの読み書きは、数えない: その前に、
-//! 必ず開いている。aoto 自身の復旧用のフォルダは、利用者のドライブにはないので、別にする。
+//! 数え方は [`aoto_props::Told`]。aoto 自身の復旧用のフォルダは、利用者のドライブにはないので、別にする。依頼ではないもの (録り終えた
+//! テイクが、ひとりでに入るところ) は、`tests/recording.rs`。
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
-use std::fs::{File, Metadata};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::path::PathBuf;
+use std::sync::mpsc::channel;
 
 use aoto_app::{App, Error, Exported, Exporting, LibraryHome};
 use aoto_core::{Command, Session, TakeEnd, TakeSummary, TakeTurn};
 use aoto_file::recovery::Folder;
 use aoto_file::takes::About;
-use aoto_file::{Dir, Disk, Files, Replace, SoundHome, Which};
+use aoto_file::{AssetFolder, Disk, SoundHome};
 use aoto_ipc::strategies::{aim, any_request};
 use aoto_ipc::{
-    BounceOrder, BounceWhat, ExportFormat, ExportOrder, ExportTail, ExportWhat, ImportTarget,
-    MidiExportOrder, MidiOrder, MidiWhat, PresetSeen, Request, SliceBy, SliceOrder, SlotRef, View,
+    AssetState, AssetStatus, BounceOrder, BounceWhat, ExportFormat, ExportOrder, ExportTail,
+    ExportWhat, FailureKind, ImportTarget, MidiExportOrder, MidiOrder, MidiWhat, PresetSeen,
+    Request, SliceBy, SliceOrder, SlotRef, View,
 };
-use aoto_props::{parts::Permit, Over};
+use aoto_props::{Told, Touched};
 use proptest::prelude::*;
 
 use crate::jobs::{Kind, Scene};
 use crate::studio::*;
-
-/// 触ったところを、1 つずつ知らせるディスク。
-#[derive(Clone)]
-struct Told(Sender<PathBuf>);
-
-impl Told {
-    fn new() -> (Self, Receiver<PathBuf>) {
-        let (tell, told) = channel();
-        (Self(tell), told)
-    }
-
-    fn at(&self, path: &Path) {
-        // 聞く側が先に終わっていても、よい。
-        let _ = self.0.send(path.to_owned());
-    }
-}
-
-aoto_props::files!(Told);
-impl Over for Told {
-    fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
-        match which {
-            Which::At(path) | Which::Exactly(path) => self.at(path),
-            Which::From(dir, _) | Which::Inside(dir, _) => self.at(dir.path()),
-        }
-        Disk.open_folder(which)
-    }
-
-    fn open_file(&self, path: &Path) -> std::io::Result<File> {
-        self.at(path);
-        Disk.open_file(path)
-    }
-
-    fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
-        self.at(path);
-        Disk.metadata(path)
-    }
-
-    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
-        self.at(path);
-        Disk.real_path(path)
-    }
-
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        self.at(dir.path());
-        Disk.create(dir, name, mode)
-    }
-
-    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
-        self.at(dir.path());
-        Disk.length_of(dir, name)
-    }
-
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.at(dir.path());
-        Disk.rename(dir, from, to, replace)
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        self.at(from.path());
-        self.at(to.path());
-        Disk.relocate(from, name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.at(dir.path());
-        Disk.unlink(dir, name, permit)
-    }
-
-    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        self.at(dir.path());
-        Disk.make(dir, name)
-    }
-
-    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.at(dir.path());
-        Disk.unlink_folder(dir, name, permit)
-    }
-
-    fn free(&self, dir: &Dir) -> std::io::Result<u64> {
-        self.at(dir.path());
-        Disk.free(dir)
-    }
-
-    fn sync(&self, _: &File) -> std::io::Result<()> {
-        Ok(())
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        self.at(dir.path());
-        Ok(())
-    }
-}
-
-/// 前に尋ねてから触ったところのうち、aoto の復旧用のフォルダの中でないもの。
-fn touched(told: &Receiver<PathBuf>, workspace: &Workspace) -> Vec<PathBuf> {
-    let own = workspace.at("recovery");
-    let real = std::fs::canonicalize(&own).unwrap_or_else(|_| own.clone());
-    let outside = |path: &PathBuf| !path.starts_with(&own) && !path.starts_with(&real);
-    told.try_iter().filter(outside).collect()
-}
 
 /// 錠の中で触ってよい理由。`None` なら、触らない。
 #[derive(Clone, Copy)]
@@ -144,18 +43,13 @@ const WRITES: &str = "書くのは、いまの文書がそのままで、ほか�
 /// 写し終えた音を、参照と一緒に置く。
 const PLACES: &str =
     "写し終えた音を正式な名前にするのは、参照を足す文書が、頼まれたときのままと言えるところ";
-/// 片付ける・戻す。
-const MOVES: &str = "動かしてよい音かは、参照がもう増えないところでしか決まらない";
-/// #482 の続きで、準備へ移す。
-const FINDS: &str = "まだ: 音のフォルダを、始めるところで探している。準備で探せる";
+/// 片付ける・戻す・どれを片付けられるかを答える。
+const MOVES: &str = "使われていない音かは、参照がもう増えないところでしか決まらない";
 /// #482 の続きで、錠の前へ移す。
 const READS: &str =
     "まだ: プロジェクトファイルを、錠の中で読んでいる。先に読んで、替えるところだけを中でできる";
 /// #482 の続きで、錠の前へ移す。
 const AIMS: &str = "まだ: 書き出す先を、錠の中で確かめている。先に見ておける";
-/// #482 の続きで、なくす。
-const HOLDS: &str =
-    "まだ: どの仕事の確定も、曲の音のフォルダを押さえ直す。音を足さない仕事には要らない";
 
 /// 決まり。依頼を足すと、ここがコンパイルできなくなる: まず [`NEVER`] に入れ、触るなら理由を書く。
 ///
@@ -176,30 +70,18 @@ pub fn allowed(request: &Request) -> Allowed {
     match request {
         Request::Save { .. } => both(WRITES, WRITES),
         Request::Open { .. } => start(READS),
-        Request::Recover { .. } => both(READS, HOLDS),
+        Request::Recover { .. } => both(READS, PLACES),
         Request::AssetImport { .. }
         | Request::AssetsImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetCollect { .. }
         | Request::TakeRecover { .. }
-        | Request::Bounce { .. } => both(FINDS, PLACES),
-        Request::AssetRestore { .. } => both(FINDS, MOVES),
-        Request::AssetPurge { .. } => commit(MOVES),
-        Request::AssetVerify => both(FINDS, HOLDS),
-        Request::PresetLoad { .. } => commit(PLACES),
-        Request::MidiExport { .. } => both(AIMS, HOLDS),
-        Request::Export { .. } => start(AIMS),
-        Request::ClipHear { .. } => start(FINDS),
-        Request::AssetUnused
-        | Request::MidiRead { .. }
-        | Request::MidiImport { .. }
-        | Request::TakeList
-        | Request::PresetList
-        | Request::PresetSave { .. }
-        | Request::PresetRename { .. }
-        | Request::PresetDelete { .. }
-        | Request::LibrarySet { .. }
-        | Request::SoundFolderRemove { .. } => commit(HOLDS),
+        | Request::Bounce { .. }
+        | Request::PresetLoad { .. } => commit(PLACES),
+        Request::AssetPurge { .. } | Request::AssetRestore { .. } | Request::AssetUnused => {
+            commit(MOVES)
+        }
+        Request::MidiExport { .. } | Request::Export { .. } => start(AIMS),
         Request::Show
         | Request::Dispatch { .. }
         | Request::Batch { .. }
@@ -231,6 +113,17 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::TakeStatus { .. }
         | Request::TakeDiscard { .. }
         | Request::ClipSlice { .. }
+        | Request::ClipHear { .. }
+        | Request::AssetVerify
+        | Request::MidiRead { .. }
+        | Request::MidiImport { .. }
+        | Request::TakeList
+        | Request::PresetList
+        | Request::PresetSave { .. }
+        | Request::PresetRename { .. }
+        | Request::PresetDelete { .. }
+        | Request::LibrarySet { .. }
+        | Request::SoundFolderRemove { .. }
         | Request::PadPlay { .. }
         | Request::SoundPlay { .. }
         | Request::SoundStop
@@ -642,9 +535,11 @@ struct Seen {
     commit: Vec<PathBuf>,
 }
 
-fn see((name, kind, ask): Setting) -> Seen {
-    let (files, told) = Told::new();
+/// 場面のとおりにしたアプリと、触ったところを聞く口と、依頼。
+fn set((name, kind, ask): Setting) -> (Scene<Told>, Touched, Request) {
+    let (files, mut told) = Told::new();
     let mut scene = Scene::on(kind, 5_000, files);
+    told.spare(&scene.workspace.at("recovery"));
     let at = |name: &str| scene.workspace.at(name);
     let library = LibraryHome::chosen_in(&at("library.json"), at("library"));
     let sounds = SoundHome::at(&at("app"));
@@ -653,12 +548,18 @@ fn see((name, kind, ask): Setting) -> Seen {
         .with_sounds(Ok(sounds));
     let request = ask(&mut scene);
     assert_eq!(request.name(), name);
+    (scene, told, request)
+}
+
+fn see(setting: Setting) -> Seen {
+    let name = setting.0;
+    let (mut scene, told, request) = set(setting);
     let (exporter, waiting) = channel();
     scene.app = scene.app.with_exporter(exporter);
-    touched(&told, &scene.workspace);
+    drop(told.since());
     let answer = scene.app.execute_apart(&request);
-    let start = touched(&told, &scene.workspace);
-    let answer = apart(&told, || answer.wait());
+    let start = told.since();
+    let answer = told.apart(|| answer.wait());
     // 音を鳴らす側のないアプリでは、鳴らすところで断られる。フォルダを探すのは、その前。
     let is_silent = matches!(
         (&request, &answer),
@@ -666,15 +567,15 @@ fn see((name, kind, ask): Setting) -> Seen {
     );
     assert!(answer.is_ok() || is_silent, "{name}: {:?}", answer.err());
     let work = scene.works.try_recv().ok();
-    let finished = work.map(|work| apart(&told, || work.run()));
+    let finished = work.map(|work| told.apart(|| work.run()));
     let export = waiting.try_recv().ok();
-    let written: Option<Exported> = export.map(|export: Exporting| apart(&told, || export.run()));
+    let written: Option<Exported> = export.map(|export: Exporting| told.apart(|| export.run()));
     let answer = match (finished, written) {
         (Some(finished), None) => Some(scene.app.execute_apart(finished)),
         (None, Some(written)) => Some(scene.app.execute_apart(written)),
         _ => None,
     };
-    let commit = touched(&told, &scene.workspace);
+    let commit = told.since();
     if let Some(answer) = answer {
         answer.wait().expect(name);
     }
@@ -683,13 +584,6 @@ fn see((name, kind, ask): Setting) -> Seen {
         start,
         commit,
     }
-}
-
-/// 錠の外で進むところ。触ってよいので、忘れる。
-fn apart<T>(told: &Receiver<PathBuf>, outside: impl FnOnce() -> T) -> T {
-    let done = outside();
-    while told.try_recv().is_ok() {}
-    done
 }
 
 /// どの場面でも、理由のないところでは触らない。理由のあるところでは、どれかの場面で本当に触る: 触らなくなった例外は、残せない。
@@ -731,8 +625,9 @@ proptest! {
     fn no_request_touches_the_disk_under_the_lock_without_a_reason(
         steps in prop::collection::vec((any_request(vec!["/nowhere/one.aoto".into()]), 0..4_u8), 1..12),
     ) {
-        let (files, told) = Told::new();
+        let (files, mut told) = Told::new();
         let mut scene = Scene::on(Kind::Import, 5_000, files);
+        told.spare(&scene.workspace.at("recovery"));
         // 書き出しは、進めない: 書き先は、テストを動かしたフォルダ。
         let (exporter, _exports) = channel();
         scene.app = scene.app.with_exporter(exporter);
@@ -749,22 +644,71 @@ proptest! {
                     || SETTINGS.iter().any(|(name, ..)| *name == request.name()),
                 "{} には、場面がありません", request.name()
             );
-            touched(&told, &scene.workspace);
+            drop(told.since());
             let answer = scene.app.execute_apart(&request);
-            let start = touched(&told, &scene.workspace);
+            let start = told.since();
             prop_assert!(own.start.is_some() || start.is_empty(), "start of {:?}: {:?}", request, start);
             drop(answer);
             if let Ok(work) = scene.works.try_recv() {
-                let finished = apart(&told, || work.run());
+                let finished = told.apart(|| work.run());
                 let answer = scene.app.execute_apart(finished);
-                let commit = touched(&told, &scene.workspace);
+                let commit = told.since();
                 prop_assert!(own.commit.is_some() || commit.is_empty(), "commit of {:?}: {:?}", request, commit);
                 drop(answer);
             }
-            touched(&told, &scene.workspace);
+            drop(told.since());
             scene.app.flush();
-            let flushed = touched(&told, &scene.workspace);
+            let flushed = told.since();
             prop_assert!(flushed.is_empty(), "while flushing: {:?}", flushed);
         }
     }
+}
+
+/// 始めるところで断っていたものが、仕事の中で断られるようになっても、言葉は前と同じで、文書は何も変わらない。画面も CLI も、仕事の終わりを
+/// 依頼の答えとして見せる ([`Request::JobStatus`])。
+#[test]
+fn a_song_whose_folder_is_gone_is_refused_by_the_job_in_the_same_words() {
+    let mut refused = BTreeSet::new();
+    for setting in SETTINGS {
+        let kinds = [
+            "AssetImport",
+            "AssetsImport",
+            "AssetLocate",
+            "AssetCollect",
+            "AssetRestore",
+            "AssetVerify",
+            "TakeRecover",
+            "Bounce",
+        ];
+        if !kinds.contains(&setting.0) {
+            continue;
+        }
+        let (mut scene, _told, request) = set(setting);
+        let named = format!("{request:?}");
+        let song = scene.workspace.at("songs/one.aoto");
+        std::fs::rename(scene.workspace.at("songs"), scene.workspace.at("away")).expect("gone");
+        // 前は、始めるところで、これを答えていた。
+        let before = AssetFolder::of_project(&Disk, &song).expect_err("gone");
+        let project = scene.project();
+        let id = run(&mut scene.app, &request).started.expect("a job");
+        let work = scene.works.try_recv().expect("the work");
+        let done = scene.app.execute(work.run());
+        assert_eq!(scene.project(), project, "{named}");
+        if matches!(request, Request::AssetVerify) {
+            let view = done.expect("verified");
+            let checked = report(&view).verified.as_ref().expect("what it read");
+            let unreadable = |own: &AssetState| own.state == AssetStatus::Unreadable;
+            assert!(checked.len() == 2 && checked.iter().all(unreadable));
+        } else {
+            let status = Request::JobStatus { job: id };
+            for error in [done.err(), scene.app.execute(&status).err()] {
+                let error = error.expect(&named);
+                let refusal = aoto_app::refusal(&error);
+                assert_eq!(refusal.message, before.to_string(), "{named}");
+                assert_eq!(refusal.kind, FailureKind::Rejected, "{named}");
+            }
+        }
+        refused.insert(setting.0);
+    }
+    assert_eq!(refused.len(), 8);
 }
