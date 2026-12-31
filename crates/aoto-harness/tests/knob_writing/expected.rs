@@ -52,6 +52,8 @@ type Bounds = Option<Vec<(f64, f64)>>;
 pub struct After {
     exact: Option<String>,
     bounds: Bounds,
+    /// 見た線の、場所ごとの値。
+    seen: Option<Vec<f64>>,
 }
 
 /// 履歴の 1 段。
@@ -118,6 +120,8 @@ pub struct Model {
     /// 最後に読んでから、途切れた長さ。
     stalled: u64,
     near: u64,
+    /// 数え始めたときの、アプリの履歴の段の数。
+    depth: usize,
 }
 
 fn place(at: usize) -> f64 {
@@ -148,14 +152,14 @@ fn sampled(rig: &Rig, scene: usize, knob: usize) -> Option<Vec<f64>> {
 pub fn turned(value: f32) -> After {
     After {
         exact: Some(value.to_bits().to_string()),
-        bounds: None,
+        ..After::default()
     }
 }
 
 pub fn constant(value: f64) -> After {
     After {
-        exact: None,
         bounds: Some(vec![(value, value); 128]),
+        ..After::default()
     }
 }
 
@@ -170,7 +174,7 @@ impl Model {
                 part,
                 After {
                     exact,
-                    bounds: None,
+                    ..After::default()
                 },
             )
         });
@@ -188,6 +192,7 @@ impl Model {
             gaps: Vec::new(),
             stalled: 0,
             near: NEAR,
+            depth: rig.app.document().session().undo_depth(),
         }
     }
 
@@ -376,8 +381,8 @@ impl Model {
             parts.insert(
                 part,
                 After {
-                    exact: None,
                     bounds,
+                    ..After::default()
                 },
             );
             turned.push((pass.knob, pass.since));
@@ -682,14 +687,60 @@ impl Model {
             }
             let steps = self.steps.iter_mut().rev();
             let mut own = steps.filter_map(|own| own.parts.get_mut(&part));
-            own.next().expect("a step changed it").exact = Some(found);
+            let own = own.next().expect("a step changed it");
+            own.exact = Some(found);
+            if let Part::Line(scene, knob) = part {
+                own.seen = sampled(rig, scene, knob);
+            }
         }
+        self.find_unmade(rig);
         self.settle();
         let writing = rig.app.playhead().playhead.writing;
         let hands = writing.map_or_default(|own| own.hands);
         let going = self.passes.iter().filter(|own| own.is_going(self.looked));
         prop_assert_eq!(hands.len(), going.count(), "{:?} {:?}", hands, self.passes);
         Ok(())
+    }
+
+    /// 1 つの依頼が、線を書いてから、もう 1 度同じ線を書くと、あいだの線は見えない。それが前と同じ線だったなら、アプリは段を作っていない。
+    /// アプリの段がほんとうに足りず、前の線が、書いたはずの幅に入っているときだけ、同じだったことにする。
+    fn find_unmade(&mut self, rig: &Rig) {
+        let made = rig.app.document().session().undo_depth() - self.depth;
+        for at in 0..self.steps.len() {
+            let mut settled = self.clone();
+            settled.settle();
+            if settled.steps.len() <= made {
+                return;
+            }
+            let step = &self.steps[at];
+            if step.replaced.is_none() || step.parts.values().any(|own| own.exact.is_some()) {
+                continue;
+            }
+            let before = |part: &Part| {
+                let mut steps = self.steps[..at].iter().rev();
+                let own = steps.find_map(|own| own.parts.get(part));
+                own.unwrap_or(&self.base[part]).clone()
+            };
+            let same = step.parts.iter().map(|(part, own)| {
+                let before = before(part);
+                let both = before
+                    .seen
+                    .iter()
+                    .flatten()
+                    .zip(own.bounds.iter().flatten());
+                let fits = before.seen.is_some()
+                    && both
+                        .into_iter()
+                        .all(|(value, (low, high))| low - 1e-6 <= *value && *value <= high + 1e-6);
+                fits.then_some((*part, before))
+            });
+            if let Some(same) = same.collect::<Option<Vec<_>>>() {
+                for (part, before) in same {
+                    let own = self.steps[at].parts.get_mut(&part).expect("its part");
+                    (own.exact, own.seen) = (before.exact, before.seen);
+                }
+            }
+        }
     }
 
     /// できたばかりの段から、変わらなかったものを外す。何も残らなければ、段はできていない。
