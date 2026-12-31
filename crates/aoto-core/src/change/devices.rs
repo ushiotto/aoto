@@ -1,5 +1,6 @@
 //! デバイスの変更。
 
+use crate::assets::AssetSlot;
 use crate::change::bit;
 use crate::change::checks::{
     check_asset_exists, check_master_targets, check_track_targets, keep_histories, keep_mapped,
@@ -9,7 +10,7 @@ use crate::change::family::Devices;
 use crate::change::find::{broken, insertion, position, track_at, track_by_id};
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
-use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind, DeviceSettings};
+use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind};
 use crate::ids::{DeviceId, Host, TrackId};
 use crate::parameters::ParamError;
 use crate::project::{Project, SameBits};
@@ -122,8 +123,8 @@ impl Devices<'_> {
                     check_asset_exists(project, *asset)?;
                 }
                 let target = device_by_id(project, *track_id, *device_id)?;
-                match &mut target.settings {
-                    DeviceSettings::Instrument { sample, .. } if sample == from => *sample = *to,
+                match target.settings.asset_mut(AssetSlot::Sample) {
+                    Some(sample) if sample == from => *sample = *to,
                     _ => {
                         return Err(broken(format!(
                             "the sample of {} is not the one that was recorded",

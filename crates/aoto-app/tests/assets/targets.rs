@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 
 use aoto_app::{App, Error, Stopped};
 use aoto_core::{
-    ClipContent, Command, Instrument, ParamId, ParamValue, Project, Ref, TrackRole, MAX_TRACKS,
+    AssetSlot, ClipContent, Command, Instrument, ParamId, ParamValue, Project, Ref, TrackRole,
+    MAX_TRACKS,
 };
 use aoto_ipc::{ImportTarget, JobState, Request, SliceBy};
 
@@ -117,7 +118,7 @@ fn landed(target: &ImportTarget, before: &Project, project: &Project) {
             let own = project.tracks[1].source().expect("the instrument");
             let old = before.tracks[1].source().expect("the instrument");
             assert_eq!(own.id, old.id, "同じデバイスのまま");
-            assert_eq!(own.settings.sample(), Some(asset.id));
+            assert_eq!(own.settings.asset(AssetSlot::Sample), Some(asset.id));
             assert_eq!(project.tracks[1].instrument(), Instrument::Sampler);
             assert_eq!(project.tracks.len(), before.tracks.len());
             return;
@@ -239,7 +240,10 @@ fn a_sampler_keeps_its_values_and_gets_its_former_sound_back() {
     let view = scene.app.execute(work.run()).expect("landed");
     let own = view.project.tracks[1].source().expect("it");
     let old = before.tracks[1].source().expect("it");
-    assert_ne!(own.settings.sample(), old.settings.sample());
+    assert_ne!(
+        own.settings.asset(AssetSlot::Sample),
+        old.settings.asset(AssetSlot::Sample)
+    );
     // 音のほかは、どの値も同じ。
     let back = Command::TrackSetSample {
         track: 2.into(),
@@ -636,7 +640,9 @@ fn a_target_is_found_after_the_numbers_changed() {
         let asset = project.assets.last().expect("an asset").id;
         let holds = |clip: &aoto_core::Clip| matches!(&clip.content, ClipContent::Audio(audio) if audio.asset == asset);
         let sampled = project.tracks.iter().filter(|it| {
-            let sample = it.source().and_then(|own| own.settings.sample());
+            let sample = it
+                .source()
+                .and_then(|own| own.settings.asset(AssetSlot::Sample));
             sample == Some(asset)
         });
         let sampled: Vec<_> = sampled.map(|it| it.id).collect();
