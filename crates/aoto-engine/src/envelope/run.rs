@@ -222,7 +222,7 @@ impl Segment {
             reason = "f32 の 2 つの値のあいだにあるので、あふれない"
         )]
         let kept = |value: f64| f64::from(value.clamp(low, high) as f32);
-        let gone = |head: &u64| head.saturating_sub(self.from) as f64;
+        let gone = |head: &u64| head.saturating_sub(self.head) as f64;
         let places = out.iter_mut().zip(heads);
         match self.shape {
             Shape::Hold => {}

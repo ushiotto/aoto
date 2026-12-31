@@ -13,6 +13,9 @@
 //! ```
 //!
 //! `frames` は区間の長さをフレームで数えたものなので、**境はテンポで動く**: 1 フレームの tick が変われば、作り直す。
+//!
+//! 急なところのうしろも、**線の頭から** 計算する。そこから切り直すと、頭の値を `f32` に丸めるぶんだけ別の線になる: テンポが替わって境が動いただけ
+//! で、鳴っているところの値の最後の桁が変わり、編集があったものとして、つなぎが始まる。
 
 use aoto_core::{Bend, ParamValue};
 
@@ -29,7 +32,7 @@ pub(super) struct Bent {
     pub(super) ticks: u64,
 }
 
-/// 区間 1 つ: 線の頭からの tick と、値と、線の終わりの値と、動き方。
+/// 区間 1 つ: 線の頭から何 tick めからか、線の頭での値 (段なら、ずっとその値)、線の終わりの値、動き方。
 pub(super) type Piece = (u64, ParamValue, f32, Shape);
 
 impl Bent {
@@ -96,22 +99,55 @@ impl Bent {
             return [Some((0, from.into(), to, self.shape(scale))), None];
         }
         let value = self.at(scale, border.min(heard));
-        let part = border as f64 / self.ticks as f64;
-        let (_, bend) = self.bend.split(part);
-        let rest = (border < heard).then(|| {
-            let rest = Self {
-                from: value.into(),
-                bend,
-                ticks: self.ticks - border,
-                ..*self
-            };
-            // 端の値が、丸めると同じになったら、平ら。
-            let shape = match bend.rate(self.to > self.from) {
-                Some(rate) if value.to_bits() != to.to_bits() => Self { rate, ..rest }.shape(scale),
-                _ => Shape::Hold,
-            };
-            (border, value.into(), to, shape)
-        });
+        let rest = (border < heard).then(|| (border, from.into(), to, self.shape(scale)));
         [hold(0, value), rest]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Automated, Envelope, EnvelopePoint, MixParam, PointShape, SampleRate};
+    use proptest::prelude::*;
+
+    use super::super::{Lane, Shape};
+    use super::*;
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(2_000))]
+
+        /// 急なところの境は、テンポで動く。どちらのテンポでも急でないところの値は、ビットまで同じ。
+        #[test]
+        fn a_tempo_moves_only_the_steep_part_of_a_curve(
+            (from, to) in (-1.0..=1.0f32, -1.0..=1.0f32),
+            bend in prop_oneof![-1.0..=1.0f64, Just(1.0), Just(-1.0)],
+            (start, ticks) in (0u64..100_000, 1_000u64..4_000_000),
+            tempos in (50.0..2_000.0f64, 50.0..2_000.0f64),
+            places in prop::collection::vec(0.0..1.0f64, 1..40),
+        ) {
+            let point = |tick: u64, value: f32, shape| EnvelopePoint {
+                beat: aoto_core::Beats::from_ticks(tick).to_f64(),
+                value: value.into(),
+                shape,
+            };
+            let shape = PointShape::Line(Bend::new(bend).expect("a bend"));
+            let envelope = Envelope {
+                target: Automated::TrackMix { param: MixParam::Pan },
+                points: vec![point(start, from, shape), point(start + ticks, to, PointShape::Hold)].into(),
+            };
+            let rate = SampleRate::new(48_000).expect("a rate");
+            let lane = |frame_ticks| Lane::new(&envelope, u64::MAX, frame_ticks, rate);
+            let (one, other) = (lane(tempos.0), lane(tempos.1));
+            for place in places {
+                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "長さより小さい")]
+                let tick = start + (place * ticks as f64) as u64;
+                let read = |lane: &Lane| {
+                    let own = lane.segments[lane.seek(0, tick)];
+                    (own.shape != Shape::Hold).then(|| own.at(tick))
+                };
+                if let (Some(one), Some(other)) = (read(&one), read(&other)) {
+                    prop_assert_eq!(one, other);
+                }
+            }
+        }
     }
 }

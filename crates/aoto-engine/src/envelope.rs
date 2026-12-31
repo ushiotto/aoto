@@ -316,6 +316,8 @@ enum Shape {
 struct Segment {
     /// クリップか曲の頭からの tick。
     from: u64,
+    /// 線の頭の tick と、そこの値。曲がった線の急なところのうしろでは、区間の頭より前 ([`bent`])。
+    head: u64,
     value: ParamValue,
     /// 線の終わりの値。
     end: f32,
@@ -334,7 +336,7 @@ impl Segment {
             return self.value;
         };
         let start = f64::from(start);
-        let gone = tick.saturating_sub(self.from) as f64;
+        let gone = tick.saturating_sub(self.head) as f64;
         let value = match self.shape {
             Shape::Hold => start,
             Shape::Line(slope) => start + slope * gone,
@@ -377,6 +379,7 @@ impl Lane {
         if let Some((_, value, _)) = heard.take_if(|(tick, ..)| *tick > 0) {
             segments.push(Segment {
                 from: 0,
+                head: 0,
                 value: *value,
                 end: value.number().unwrap_or(0.0),
                 shape: Shape::Hold,
@@ -391,16 +394,19 @@ impl Lane {
             let made = pieces(own, next, scale, (length, frame_ticks));
             for (gone, value, end, shape) in made.into_iter().flatten() {
                 let from = own.0 + gone;
-                let (breaks, meets) = segments.last().map_or((0, true), |last: &Segment| {
-                    (last.breaks, meets(scale, last.at(from), value))
-                });
-                segments.push(Segment {
+                let mut made = Segment {
                     from,
+                    head: own.0,
                     value,
                     end,
                     shape,
-                    breaks: breaks + u32::from(!meets),
-                });
+                    breaks: 0,
+                };
+                if let Some(last) = segments.last() {
+                    let meets = meets(scale, last.at(from), made.at(from));
+                    made.breaks = last.breaks + u32::from(!meets);
+                }
+                segments.push(made);
             }
         }
         let ends = segments.last().zip(segments.first());
