@@ -3,6 +3,7 @@
 use crate::ahead::{Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
+use crate::recovery::Recovery;
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Recovered};
@@ -111,7 +112,11 @@ impl App {
         })))
     }
 
-    /// ファイルに書く。`ready` は、保存先を比べた結果 (`acknowledged` は、もう使ってある) と、保存先に写し終えた音声ファイル。まだどこにも保存していなかった文書なら、
+    /// ファイルに書く。書き始める前に、触っているつまみの線と、これから書くもの ([`Entry::Saving`]) を、記録に書き留める:
+    /// 置き換えたあと、記録を消す前に落ちても、ファイルにあるのがこの文書のものだと分かる。だから、ここを過ぎた保存は、断られても、
+    /// 触っているつまみと、続いているジェスチャーを終わらせる (Undo の段が、1 つ増えることがある)。
+    ///
+    /// `ready` は、保存先を比べた結果 (`acknowledged` は、もう使ってある) と、保存先に写し終えた音声ファイル。まだどこにも保存していなかった文書なら、
     /// 写せなかった音声ファイルを、もとの場所に残す。
     pub(crate) fn write(
         &mut self,
@@ -122,17 +127,29 @@ impl App {
         let shown = self.asset_folder().ok();
         let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
         let unsaved = self.document.path().is_none();
+        let path = path.or(self.document.path()).ok_or(FileError::NoFileYet)?;
+        let path = path.to_owned();
         let mut left = Vec::new();
-        // 触っているつまみも、ここまでを書いて、保存する。保存が断られたら、触っているままにする。
+        // 触っているつまみも、ここまでを書いて、保存する。
         let held = self.hold_all();
-        let saved = (self.document).save(&*self.files, path, acknowledged, ready, &mut left);
+        let (contents, saving) = match self.document.begin_save(&path) {
+            Ok(begun) => begun,
+            Err(error) => {
+                self.give_back(held);
+                return Err(error.into());
+            }
+        };
+        let lines = self.keep(held);
+        let journalled = self.journal_saving(&lines, &saving);
+        let own = (path.as_path(), &contents);
+        let saved = (self.document).save(&*self.files, own, acknowledged, ready, &mut left);
         let saved = saved.map_err(Error::from);
         if saved.as_ref().is_err_and(|error| !error.is_not_durable()) {
-            self.give_back(held);
+            if !journalled {
+                self.journal(&lines);
+            }
             return saved.map(|()| None);
         }
-        // 書いた線は、もうファイルにあるか、始め直す記録に入る。
-        drop(self.keep(held));
         let mut keep_journal = saved.is_err();
         if unsaved && !left.is_empty() {
             // 残すと書き付けられなければ、記録を残す: 記録のあるフォルダは、次の起動も片付けない。
@@ -168,6 +185,27 @@ impl App {
                 entries,
             );
         }
+    }
+
+    /// これから保存することを、触っていたつまみの線 `lines` のうしろに書き留めて、ディスクに届かせる。書けなくても、保存は続ける
+    /// (書けなかったことは [`View::protection`] に出る)。
+    ///
+    /// 記録がまだなければ、何もしない: 保存が通れば要らず、断られたら、そのときに始めれば足りる。返すのは、書き留めたか。
+    fn journal_saving(&mut self, lines: &[Entry], saving: &Entry) -> bool {
+        if self.recovery.as_ref().map_or(true, Recovery::is_idle) {
+            return false;
+        }
+        self.journal(lines);
+        if let Ok(recovery) = &mut self.recovery {
+            let document = &self.document;
+            recovery.saving(
+                saving,
+                document.id(),
+                &document.origin(),
+                document.session(),
+            );
+        }
+        true
     }
 
     /// いまの文書の記録を消す (保存した。新規・開く・終えるで、保存していない変更を捨てた)。`document` は、その文書の名前。
@@ -208,20 +246,21 @@ impl App {
         let Some(Found::Journal(read)) = found else {
             return Err(Error::Overtaken);
         };
-        let Journal { recovered, now } = *read?;
-        // 記録が始まったときのファイルの中身が、いまもそこにあるか。まだ保存していなかった文書の記録は、比べる相手がない。
-        let matches = match &recovered.origin.path {
-            Some(path) => {
-                if now != recovered.origin.base && !force {
-                    return Err(Error::JournalMismatch {
-                        journal,
-                        path: path.clone(),
-                    });
-                }
-                now == recovered.origin.base
-            }
-            None => true,
-        };
+        let Journal { mut recovered, now } = *read?;
+        // 記録が始まったときのファイルの中身か、そのあとの保存が書いたものが、いまもそこにあるか。まだ保存していなかった文書の記録は、
+        // 比べる相手がない。
+        let matches = recovered.origin.settle_on(now);
+        if let Some(path) = recovered
+            .origin
+            .path
+            .as_ref()
+            .filter(|_| !matches && !force)
+        {
+            return Err(Error::JournalMismatch {
+                journal,
+                path: path.clone(),
+            });
+        }
         // まだ保存していなかった文書の音声ファイルは、記録の隣にある。新しい名前のほうへ写す
         // (ないものは写らず、取り戻したあとの `View::assets` に出る)。
         let contents = recovered.session.asset_contents();

@@ -434,8 +434,15 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
             Step::Refused(kind) => {
                 let session = rig.app.document().session().clone();
                 let request = refused(kind, now, taken);
+                // 保存は、書き始めてから断られたら、触っているものを、そこまでで書いて終わらせる (#523)。
+                let began = matches!(request, Request::Save { path: Some(_), .. });
+                if began {
+                    model.end_all(&rig);
+                }
                 prop_assert!(rig.app.execute(&request).is_err(), "{kind}");
-                prop_assert_eq!(rig.app.document().session(), &session);
+                if !began {
+                    prop_assert_eq!(rig.app.document().session(), &session);
+                }
             }
             Step::New => {
                 let new = Request::New {

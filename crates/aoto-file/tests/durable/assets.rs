@@ -67,14 +67,16 @@ fn save_bringing(
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
     aoto_file::check_present(files, path)?;
-    let writing = aoto_file::writing(path, session)?;
+    let own = aoto_file::contents(path, session)?;
+    let writing = own.identity();
     let progress = Progress::default();
     let target = aoto_file::prepare_target(&task(files, &progress), path, belief, writing)?;
     let to = AssetFolder::of_project(&Disk, path)?;
     let contents = session.asset_contents();
     let task = task(files, &progress);
     let ready = assets::prepare_bring(task, from, &to, Held::default(), &contents)?;
-    aoto_file::save_bringing(files, LOCK_WAIT, path, session, target, ready, left)
+    let own = (session, &own);
+    aoto_file::save_bringing(files, LOCK_WAIT, path, own, target, ready, left)
 }
 
 /// `folder` に、プロジェクト `song.aoto` のアセットのフォルダと、取り込むファイルを用意する。

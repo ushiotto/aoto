@@ -17,4 +17,5 @@ mod notes;
 mod overdub;
 mod punch;
 mod rig;
+mod saves;
 mod song;

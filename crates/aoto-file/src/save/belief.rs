@@ -64,6 +64,12 @@ pub struct Target {
 }
 
 impl Target {
+    /// 保存先にあると信じている中身。
+    #[must_use]
+    pub const fn belief(&self) -> Belief {
+        self.belief
+    }
+
     /// `place` にあるものを読み、`belief` と違えば断る。`writing` は、これから書く中身。
     pub(crate) fn compare(
         files: &(impl Files + ?Sized),
