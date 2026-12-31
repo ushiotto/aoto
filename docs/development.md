@@ -18,6 +18,7 @@
 ```sh
 scripts/check.sh              # 全部。PR を出す前に
 scripts/check.sh fmt clippy   # 名前を並べると、その検査だけ
+scripts/check.sh lint          # 画面を書いているあいだ。整形・lint・型だけ (テストは動かない。frontend に含まれる)
 scripts/check.sh fast -p aoto-engine chain::   # 書いているあいだ。最適化つきで速い。引数は cargo nextest run と同じ
 ```
 
@@ -38,6 +39,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `types` | `scripts/gen-types.sh` の結果が、コミット済みの `apps/desktop/src/bindings/` と一致するか |
 | `deny` | `cargo deny check` (ライセンス・脆弱性・禁止クレート。設定は `deny.toml`)。`cargo install --locked cargo-deny` が必要 |
 | `frontend` | `apps/desktop` の検査 (`npm run check` があればそれ、なければビルドとテスト) |
+| `lint` | `frontend` のはじめの部分だけ: Prettier、oxlint、stylelint、`tsc`。テストは動かさないので、書いているあいだに使う |
 | `visual` | 画面のスクリーンショット・機能地図・デザインの決まり (`apps/desktop/visual`)。画像を基準と比べるのは Linux (CI) だけ |
 | `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
 | `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
