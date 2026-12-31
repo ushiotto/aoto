@@ -4,9 +4,7 @@ use std::ops::ControlFlow;
 
 use aoto_core::{Beats, Clip, ClipContent, ClipId, Note, NoteId, MAX_NOTES_PER_CLIP};
 
-use super::planner::Named;
 use super::stab::StabTree;
-use crate::names::named;
 use crate::notes::NoteChain;
 use crate::scheduler::Offs;
 use crate::timeline::Playback;
@@ -281,7 +279,7 @@ impl ClipPlan {
     /// (音を渡していない)。
     #[must_use]
     pub fn new(clip: &Clip, frame_ticks: u64) -> Self {
-        Self::indexed(clip, (clip.id, None), frame_ticks, (None, &Ear::ALL))
+        Self::indexed(clip, clip.id, frame_ticks, (None, &Ear::ALL))
     }
 
     /// [`new`](Self::new) と同じだが、オーディオクリップは `patch` の音を鳴らし、発音するのは `ear` に聞こえるものだけ。
@@ -290,7 +288,7 @@ impl ClipPlan {
     /// 起きるかは、ノートと同じところ ([`crate::scheduler`]) が決める。
     pub(super) fn indexed(
         clip: &Clip,
-        (name, notes): Named<'_>,
+        name: ClipId,
         frame_ticks: u64,
         (patch, ear): (Option<Patch>, &Ear),
     ) -> Self {
@@ -300,7 +298,7 @@ impl ClipPlan {
             ClipContent::Notes(_) => {
                 let own = playback.notes().iter();
                 let own = own.map(|note| Entry {
-                    id: named(notes, note.id),
+                    id: note.name(),
                     ..Entry::of(&playback, note)
                 });
                 own.collect()

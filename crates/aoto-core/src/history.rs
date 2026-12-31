@@ -85,8 +85,8 @@ use serde::{Deserialize, Serialize};
 use crate::assets::AssetSource;
 use crate::change::{apply_all, Change, Direction, Places, Reshaped};
 use crate::command::{CommandError, Supply};
-use crate::ids::{ClipId, MAX_COUNTER};
-use crate::project::Project;
+use crate::ids::{ClipId, NoteId, MAX_COUNTER};
+use crate::project::{Clip, Project, Track};
 pub(crate) use dials::Dial;
 use dials::{condensed, dial_of, dials, earliest, in_note_order};
 use ids::Ids;
@@ -505,6 +505,11 @@ impl History {
         let mut stems: BTreeMap<ClipId, HistoryPlace> = songs
             .filter_map(|own| Some((own.stem?, HistoryPlace::Oldest)))
             .collect();
+        let clips = state.tracks.iter().flat_map(Track::every_clip);
+        let mut note_stems: BTreeMap<NoteId, HistoryPlace> = clips
+            .flat_map(Clip::notes)
+            .filter_map(|own| Some((own.stem?, HistoryPlace::Oldest)))
+            .collect();
 
         // そこから、いちばん新しい状態まで進む。途中でいまの状態を通るとき、ファイルにあるものと
         // ビットまで同じでなければならない (Undo → Redo で、保存したものと違う状態になる履歴を断る)。
@@ -543,10 +548,16 @@ impl History {
             for own in entry.changes.iter().flat_map(Change::placements) {
                 stems.extend(own.stem.map(|stem| (stem, place)));
             }
+            for own in entry.changes.iter().flat_map(Change::notes) {
+                note_stems.extend(own.stem.map(|stem| (stem, place)));
+            }
         }
         // 分けたもとの ID が何だったかは、履歴を最後までたどってから決まる: 後で配られた ID を、前の状態が指していることもある。
         for (stem, place) in stems {
             ids.check_stem(stem).map_err(invalid(place))?;
+        }
+        for (stem, place) in note_stems {
+            ids.check_note_stem(stem).map_err(invalid(place))?;
         }
         // いちばん新しい状態から、いまの状態まで戻る。
         for (index, entry) in self.redo.iter().enumerate() {

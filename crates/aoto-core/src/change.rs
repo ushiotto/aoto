@@ -647,6 +647,24 @@ impl Change {
         }
     }
 
+    /// この変更で現れるノート。
+    pub(crate) fn notes(&self) -> impl Iterator<Item = &Note> {
+        let (track, clip, note) = match self {
+            Self::TrackAdded { value, .. } => (Some(value), None, None),
+            Self::Slot { after, .. } => (None, after.as_ref(), None),
+            Self::NoteAdded { value, .. } => (None, None, Some(value)),
+            _ => (None, None, None),
+        };
+        let placed = match self {
+            Self::Song { added, .. } => added.as_slice(),
+            _ => &[],
+        };
+        let clips = track.into_iter().flat_map(|own| own.every_clip());
+        let clips = clips.chain(clip.map(|own| &**own));
+        let clips = clips.chain(placed.iter().map(|own| &own.clip));
+        clips.flat_map(Clip::notes).chain(note)
+    }
+
     /// この変更が (前向きにも逆向きにも) 使うアセットの中身。
     pub(crate) fn assets(&self) -> [Option<&AssetSource>; 2] {
         match self {

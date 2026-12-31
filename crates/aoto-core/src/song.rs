@@ -517,7 +517,7 @@ impl Placement {
                 own
             } else {
                 Self {
-                    clip: own.clip.replica(ids)?,
+                    clip: own.clip.offshoot(ids)?,
                     ..own
                 }
             });

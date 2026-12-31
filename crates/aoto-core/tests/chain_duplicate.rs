@@ -222,6 +222,7 @@ fn staying(project: &Project, chain: &RackChain) -> [usize; 3] {
     let song = song.chain(&project.master.lines);
     let envelopes = clips.flat_map(|clip| clip.envelopes.iter()).chain(song);
     let lfos = project.tracks.iter().flat_map(|own| own.lfos.iter());
+    let lfos = lfos.chain(&project.master.lfos);
     let targets = lfos.flat_map(|lfo| lfo.targets.iter());
     let mapped = project.mappings.iter().filter(
         |own| matches!(own.target, MapTarget::DeviceParam { device, .. } if chain.devices.contains(&device)),

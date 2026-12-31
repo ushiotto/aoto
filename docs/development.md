@@ -198,7 +198,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 分けただけの配置は、分ける前と 1 ビットも違わない (でたらめな分け方・ブロック・テンポ)。声が続くのは、分けたまま触っていないものどうしだけ | 同 `a_split_placement_sounds_as_before_the_split` (ほか 2 つ) / `only_the_untouched_parts_of_a_split_go_on` | 3 |
 | 曲とスロットは、一緒には鳴らない。曲のある文書の `--scene` は、曲のないものと同じ音 | 同 `the_song_and_the_slots_never_sound_together` | 3 |
 | 起動の世代と、曲に入った回数は、同じ数でも別のもの | `aoto_engine::launch::Entry` (型)、同 `a_launch_is_never_taken_for_the_placement_it_replaces` | 1 / 3 |
-| 曲を鳴らしながら分ける・取り消す・左を消す・戻すは、鳴っているものを 1 ビットも変えない (あいだの計画が飛ばされても)。名前は、開き直すまで | `aoto-harness/tests/song/edits.rs` の `splitting_and_undoing_while_it_sounds_changes_nothing` / `the_right_part_goes_on_when_the_left_is_deleted_and_comes_back` / `the_names_of_a_split_are_kept_in_the_session_and_not_after_reopening` | 3 |
+| 曲を鳴らしながら分ける・取り消す・左を消す・戻すは、鳴っているものを 1 ビットも変えない (あいだの計画が飛ばされても)。ノートの名前は文書が持つので、開き直しても、ハットの雑音まで同じ | `aoto-harness/tests/song/edits.rs` の `splitting_and_undoing_while_it_sounds_changes_nothing` / `the_right_part_goes_on_when_the_left_is_deleted_and_comes_back` / `the_names_of_a_split_are_kept_even_by_a_planner_that_never_saw_the_left`、`split_names.rs`、前の版のファイルは `aoto-file/tests/note_names.rs` | 3 |
 | 曲のループの折り返しは、ループの頭への頭出しと同じ。曲の中の頭出しは、起動したクリップの頭出しと同じ | 同 `a_wrap_into_a_placement_is_a_seek_to_the_head_of_the_loop` / `a_seek_in_the_song_is_a_seek_beside_a_launched_clip` | 3 |
 | 止めたトラックは、出力を開き直しても、曲に戻らない | 同 `a_stopped_track_stays_stopped_in_a_reopened_stream` | 3 |
 | トラックの音の出所 (曲・起動・停止) は、どんな順に頼んでも、流れを開き直しても (toggle でなければ、報告が古くても)、小さな表のとおりに移る | `aoto-harness/tests/song/table.rs` | 3 |
