@@ -206,13 +206,18 @@ proptest! {
             let mut read = recovery::read(&path).expect("read");
             prop_assert!(read.session.project().validate().is_ok());
             let whole = draft.as_ref().and_then(|(own, at)| laid(&live, own, at));
-            if let Some(whole) = whole {
+            if let Some(mut whole) = whole {
                 // 下書きが残っている: すべての編集のあとに、最後の下書きだけを並べたもの。
                 prop_assert_eq!(saved_form(&read.session), saved_form(&whole));
                 let own = read.performance.take().expect("a performance");
                 prop_assert_eq!((own.problem, own.lines_left_out), (None, 0));
+                // 線は、触り始めてからの同じつまみの編集と合わせて 1 段。だから戻るのは、落ちずに録り終えて戻したところ。
                 read.session.dispatch(&Command::Undo).expect("one step");
-                prop_assert_eq!(read.session.project(), live.project());
+                whole.dispatch(&Command::Undo).expect("one step");
+                prop_assert_eq!(saved_form(&read.session), saved_form(&whole));
+                if matches!(&draft, Some((Entry::Draft { lines, .. }, _)) if lines.is_empty()) {
+                    prop_assert_eq!(read.session.project(), live.project());
+                }
             } else if read.performance.as_ref().is_some_and(|own| own.problem.is_none()) {
                 // 先のなくなった線だけをやめて、残りを並べた。
                 read.session.dispatch(&Command::Undo).expect("one step");
@@ -224,6 +229,39 @@ proptest! {
             prop_assert_eq!(outline(&path).expect("outline").entries, Some(edits));
         }
         prop_assert_eq!(journal.entries(), written);
+    }
+}
+
+/// 下書きの線を、もとのつまみの編集と合わせて 1 段にするのは、落ちずに録り終えたときと同じ。編集が下書きの前でも後でも、
+/// 1 度の Undo で、触り始める前のつまみに戻る。
+#[test]
+fn one_undo_takes_back_the_line_of_a_draft_and_the_turns_it_was_drawn_from() {
+    let pan = Command::TrackSetMix {
+        track: 1.into(),
+        param: aoto_core::MixParam::Pan,
+        value: 0.565_316_1,
+    };
+    let turn = Entry::Dispatch {
+        command: pan.clone(),
+        gesture: None,
+    };
+    let draft = draft_of(performed(0, 2, 0, Some(0)));
+    for entries in [[&draft, &turn], [&turn, &draft]] {
+        let folder = Folder::new("turned");
+        let path = folder.dir.join("a.journal");
+        let demo = Session::demo();
+        let mut journal = Journal::create(&Disk, &path, &origin(), &demo).expect("create");
+        for entry in entries {
+            journal.append(&Disk, entry).expect("append");
+        }
+        let mut read = recovery::read(&path).expect("read").session;
+        let mut live = Session::demo();
+        live.dispatch(&pan).expect("a turn");
+        assert_ne!(read.project(), live.project());
+        let turned = |own: &Session| own.project().tracks[0].strip.pan;
+        assert_eq!(turned(&read).to_bits(), turned(&live).to_bits());
+        read.dispatch(&Command::Undo).expect("one step");
+        assert_eq!(read.project(), demo.project());
     }
 }
 
