@@ -92,6 +92,13 @@ pub(crate) fn song() -> Vec<(Request, bool)> {
             placement: 1.into(),
             beats: -1.0,
         }),
+        // ノートの配置には、フェードを付けられない。
+        no(Command::ArrangeFade {
+            track,
+            placement: 1.into(),
+            fade_in: Some(1.0),
+            fade_out: None,
+        }),
         ok(Command::ArrangeScene {
             scene: 1.into(),
             start: 100.0.into(),

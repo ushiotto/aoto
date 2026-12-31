@@ -21,6 +21,16 @@ export const CLI_ORDER = {
       "placement"
     ]
   },
+  "arrange_fade": {
+    "flags": [
+      "fade_in",
+      "fade_out"
+    ],
+    "words": [
+      "track",
+      "placement"
+    ]
+  },
   "arrange_move": {
     "flags": [
       "to_track"
@@ -1199,6 +1209,7 @@ export const PLAYBACK = [
 
 /** 同じ合言葉で続けると、Undo の 1 段にまとまるコマンド。 */
 export const MERGES = [
+  "arrange_fade",
   "arrange_move",
   "arrange_offset",
   "arrange_trim",

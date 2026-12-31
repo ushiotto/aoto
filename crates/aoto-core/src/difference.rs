@@ -32,8 +32,7 @@ use crate::mixer::{Master, MixParam, Strip, Switch};
 use crate::pads::Pad;
 use crate::project::{Clip, ClipContent, Note, Project, SameBits, Scene, Track};
 use crate::racks::Rack;
-use crate::song::{ClipAt, Moved, Placement};
-use crate::time::Beats;
+use crate::song::{ClipAt, Moved, Placement, SongPlace};
 
 /// 変更が触るもの 1 つ。位置で指すものは、段の中で同じものを指し続ける: トラックは末尾にしか足されず、触ったスロットより前に
 /// シーンの入る段と、シーンの消える段・動く段は、いつも作り直す ([`tangled`])。
@@ -525,7 +524,7 @@ impl Pending {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Spot {
     Slot(TrackId, SceneId),
-    Song(TrackId, Beats, Beats, Beats, Option<ClipId>),
+    Song(SongPlace, Option<ClipId>),
 }
 
 /// すべてのクリップと、いる場所。
@@ -536,10 +535,10 @@ fn places(project: &Project) -> impl Iterator<Item = (&Clip, Spot)> {
             let clip = clip.as_ref()?;
             Some((clip, Spot::Slot(track.id, scene.id)))
         });
-        let song = track.song.iter().map(|own| {
-            let spot = Spot::Song(track.id, own.start, own.end, own.offset, own.stem);
-            (&own.clip, spot)
-        });
+        let song = track
+            .song
+            .iter()
+            .map(|own| (&own.clip, Spot::Song(own.place(track.id), own.stem)));
         slots.chain(song)
     })
 }

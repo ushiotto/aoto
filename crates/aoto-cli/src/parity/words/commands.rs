@@ -45,6 +45,12 @@ pub(crate) fn command_flags(command: &Command) -> Vec<String> {
         }
         Command::ArrangeAdd { length, .. } => [flag("length", length.as_ref().map(s)), None],
         Command::ArrangeMove { to_track, .. } => [flag("to-track", to_track.as_ref().map(s)), None],
+        Command::ArrangeFade {
+            fade_in, fade_out, ..
+        } => [
+            flag("fade-in", fade_in.as_ref().map(s)),
+            flag("fade-out", fade_out.as_ref().map(s)),
+        ],
         Command::ArrangeDuplicate { at, .. } => [flag("at", at.as_ref().map(s)), None],
         Command::ArrangeReturn { now, .. } => [now.then(|| "--now".to_owned()), None],
         Command::ArrangeScene { length, rests, .. } => [

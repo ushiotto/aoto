@@ -415,8 +415,8 @@ fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
         }
         groups.push(versions);
     }
-    assert_eq!(names, ["sampler", "song", "split"]);
-    // 境より前の版のものがない名前 (`split`) は、比べる相手がない。
+    assert_eq!(names, ["fades", "sampler", "song", "split"]);
+    // 境より前の版のものがない名前 (`split`・`fades`) は、比べる相手がない。
     groups.retain(|versions| !versions.is_empty());
     for versions in &groups {
         // ID まで比べる相手: デバイスより前の版どうし、あとの版どうし。

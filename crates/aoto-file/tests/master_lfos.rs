@@ -83,7 +83,7 @@ fn an_lfo_on_the_master_needs_version_44() {
     }
     let file = json_of(&cleared);
     refused(file.clone(), "/history/undo/");
-    // 版 46 で足した項目は、外す。
+    // 版 47 で足した項目は、外す。
     let bare = without_history(&file)
         .to_string()
         .replace(",\"off\":false", "");

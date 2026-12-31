@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::{broken, check_clip_asset, track_by_id, Change};
 use crate::command::CommandError;
+use crate::fades::{is_zero, Fades};
 use crate::ids::{ClipId, IdAllocator, PlacementRef, TrackId, TrackRef};
 use crate::launch::ClipLaunchSettings;
 use crate::project::{check_clip, Clip, Project, Track};
@@ -85,6 +86,14 @@ pub struct Placement {
     #[serde(with = "in_beats")]
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub offset: Beats,
+    /// 始まりのフェードの長さ (拍)。音の配置だけ。なければ、項目ごと現れない ([`crate::fades`])。
+    #[serde(default, skip_serializing_if = "is_zero", with = "in_beats")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub fade_in: Beats,
+    /// 終わりのフェードの長さ (拍)。
+    #[serde(default, skip_serializing_if = "is_zero", with = "in_beats")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub fade_out: Beats,
     /// 分けた左右が受け継ぐ印。分けたことがなければ、項目ごと現れない。意味は、すき間なく接していて位相が続くときだけある。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -141,9 +150,10 @@ fn check_range(start: Beats, end: Beats) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// 位置と長さと `offset` が、範囲に収まっているか。
-fn check_times((start, end): Span, offset: Beats) -> Result<(), CommandError> {
+/// 位置と長さと `offset` とフェードが、範囲に収まっているか。
+fn check_times((start, end): Span, offset: Beats, fades: Fades) -> Result<(), CommandError> {
     check_range(start, end)?;
+    fades.check(between(start, end))?;
     if offset > Beats::whole(MAX_OFFSET_BEATS) {
         return Err(ValueError::PlacementOffset.into());
     }
@@ -152,7 +162,7 @@ fn check_times((start, end): Span, offset: Beats) -> Result<(), CommandError> {
 
 impl SongPlace {
     pub(crate) fn check_times(&self) -> Result<(), CommandError> {
-        check_times((self.start, self.end), self.offset)
+        check_times((self.start, self.end), self.offset, self.fades())
     }
 }
 
@@ -185,7 +195,7 @@ impl Placement {
     }
 
     fn check_times(&self) -> Result<(), CommandError> {
-        check_times((self.start, self.end), self.offset)
+        check_times((self.start, self.end), self.offset, self.fades())
     }
 
     /// 曲の中の場所。`track_id` は、この配置のあるトラック。
@@ -195,6 +205,8 @@ impl Placement {
             start: self.start,
             end: self.end,
             offset: self.offset,
+            fade_in: self.fade_in,
+            fade_out: self.fade_out,
         }
     }
 
@@ -202,8 +214,17 @@ impl Placement {
     pub(crate) fn check(&self, track: &Track) -> Result<(), String> {
         let text = |error: CommandError| error.to_string();
         self.check_times().map_err(text)?;
+        self.check_fades(self.fades())?;
         check_clip(&self.clip).map_err(text)?;
         self.check_on(track)
+    }
+
+    /// `fades` を付けられるものか (長さは見ない)。
+    fn check_fades(&self, fades: Fades) -> Result<(), String> {
+        if fades.is_none() || self.clip.audio().is_some() {
+            return Ok(());
+        }
+        Err("only a placement that plays a sound can have fades".to_owned())
     }
 
     /// クリップが、`track` に置けるものか。クリップの中身そのものは見ない。
@@ -306,7 +327,7 @@ pub(crate) fn put_song(
     Ok(())
 }
 
-/// 曲の中の、配置 1 つの場所: 動かす・端を切る・`offset` を替えると変わるもの。
+/// 曲の中の、配置 1 つの場所: 動かす・端を切る・`offset` かフェードを替えると変わるもの。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SongPlace {
     pub(crate) track_id: TrackId,
@@ -316,6 +337,10 @@ pub(crate) struct SongPlace {
     pub(crate) end: Beats,
     #[serde(with = "in_beats")]
     pub(crate) offset: Beats,
+    #[serde(default, skip_serializing_if = "is_zero", with = "in_beats")]
+    pub(crate) fade_in: Beats,
+    #[serde(default, skip_serializing_if = "is_zero", with = "in_beats")]
+    pub(crate) fade_out: Beats,
 }
 
 /// 中身はそのままで、場所の変わった配置。
@@ -356,7 +381,9 @@ pub(crate) fn move_in_song(
             let there =
                 there.ok_or_else(|| broken(format!("there is no track {}", to.track_id)))?;
             to.check_times()?;
-            let checked = own.check_on(there);
+            let checked = own
+                .check_on(there)
+                .and_then(|()| own.check_fades(to.fades()));
             checked.map_err(|problem| broken(format!("track {}: {problem}", to.track_id)))?;
             let on = spans.entry(to.track_id).or_default();
             on.push((to.start, to.end));
@@ -390,6 +417,8 @@ pub(crate) fn move_in_song(
                     start: to.start,
                     end: to.end,
                     offset: to.offset,
+                    fade_in: to.fade_in,
+                    fade_out: to.fade_out,
                     ..own
                 }),
             }
@@ -490,6 +519,8 @@ impl Placement {
             start,
             end,
             offset: Beats::ZERO,
+            fade_in: Beats::ZERO,
+            fade_out: Beats::ZERO,
             stem: None,
             clip: Clip {
                 launch: ClipLaunchSettings::default(),
@@ -498,9 +529,18 @@ impl Placement {
         })
     }
 
+    /// `span` に置く、この配置の写し。同じところから、同じフェードで鳴らす。分けた片方ではないので、株は継がない。
+    pub(crate) fn copied(&self, span: Span, ids: &mut IdAllocator) -> Result<Self, CommandError> {
+        Ok(Self {
+            offset: self.offset,
+            ..Self::of(&self.clip, span, ids)?
+        }
+        .faded(self.fades()))
+    }
+
     /// この配置の `spans` (始まりの順で、重ならない) だけを残したもの。
     ///
-    /// 2 つ以上に分かれるなら、どれも同じ株を持ち、2 つめからのクリップとノートは新しい ID になる。
+    /// 2 つ以上に分かれるなら、どれも同じ株を持ち、2 つめからのクリップとノートは新しい ID になる。フェードは、切られていない端にだけ残る。
     fn parted(&self, spans: &[Span], ids: &mut IdAllocator) -> Result<Vec<Self>, CommandError> {
         let stem = match spans {
             [_, _, ..] => Some(self.stem.unwrap_or(self.clip.id)),
@@ -508,11 +548,17 @@ impl Placement {
         };
         let mut parts = Vec::with_capacity(spans.len());
         for (start, end) in spans {
+            let kept = |fade: Beats, stays: bool| if stays { fade } else { Beats::ZERO };
+            let fades = Fades {
+                rise: kept(self.fade_in, *start == self.start),
+                fall: kept(self.fade_out, *end == self.end),
+            };
             let own = Self {
                 end: *end,
                 stem,
                 ..self.starting_at(*start)
-            };
+            }
+            .faded(fades);
             parts.push(if parts.is_empty() {
                 own
             } else {
@@ -706,7 +752,7 @@ impl Project {
         Ok(Laid::changes(changes))
     }
 
-    /// 配置の写しを `at` (省くと、もとのすぐ後ろ) に置く変更。分けた片方ではないので、株は継がない。
+    /// 配置の写しを `at` (省くと、もとのすぐ後ろ) に置く変更。
     pub(crate) fn arrange_duplicate(
         &self,
         (track, placement): (TrackRef, PlacementRef),
@@ -715,14 +761,7 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         let (own, found) = self.placed(track, placement)?;
         let start = at.unwrap_or(found.end);
-        let new = Placement {
-            offset: found.offset,
-            ..Placement::of(
-                &found.clip,
-                (start, start.saturating_add(found.length())),
-                ids,
-            )?
-        };
+        let new = found.copied((start, start.saturating_add(found.length())), ids)?;
         Ok(vec![Self::laying(own, new, ids)?])
     }
 
@@ -794,16 +833,17 @@ impl Project {
         let to = to.map_or(Ok(own), |to| {
             self.track_holding(found.clip.content.role(), to)
         })?;
+        let from = found.place(own.id);
         let new = SongPlace {
             track_id: to.id,
             start,
             end: start.saturating_add(found.length()),
-            offset: found.offset,
+            ..from
         };
-        self.relocated(&[(found, found.place(own.id), new)], ids)
+        self.relocated(&[(found, from, new)], ids)
     }
 
-    /// 配置の両端を動かす変更。中身は、曲の上で動かない。
+    /// 配置の両端を動かす変更。中身は、曲の上で動かない。フェードは、端についていく。
     pub(crate) fn arrange_trim(
         &self,
         (track, placement): (TrackRef, PlacementRef),
@@ -811,10 +851,13 @@ impl Project {
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
         let (own, found) = self.placed(track, placement)?;
+        let Fades { rise, fall } = found.fades().fitting(between(start, end));
         let new = SongPlace {
             start,
             end,
             offset: found.offset_from(start),
+            fade_in: rise,
+            fade_out: fall,
             track_id: own.id,
         };
         self.relocated(&[(found, found.place(own.id), new)], ids)

@@ -25,6 +25,8 @@ const placement = (start: number, end: number): PlacementSummary => ({
   start,
   end,
   offset: 0,
+  fade_in: 0,
+  fade_out: 0,
   clip: { id: 1, changed_at: 0, name: "A", length_beats: 4, notes: 1 },
 });
 const until = (end: number): Project => ({

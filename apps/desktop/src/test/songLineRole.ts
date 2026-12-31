@@ -13,7 +13,7 @@ import { summaryOf } from "./summary";
 const PAN: LaneTarget = { type: "track_mix", param: "pan" };
 const placed = (id: number, name: string, start: number, end: number, lines: LaneTarget[] = []) => {
   const { launch: _, ...own } = summaryOf(clip({ id, name, notes: [note({ id: id * 10 })] }));
-  return { start, end, offset: 0, clip: { ...own, lines } };
+  return { start, end, offset: 0, fade_in: 0, fade_out: 0, clip: { ...own, lines } };
 };
 const named = (id: number, name: string, placements: ReturnType<typeof placed>[], lines: Envelope[]): Track => {
   const { song: _, ...plain } = track({ id, name, filter: "lowpass", clips: [null, null] });

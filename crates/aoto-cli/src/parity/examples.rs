@@ -33,6 +33,7 @@ pub(crate) fn table() -> Vec<(Request, bool)> {
         notes::notes(),
         files::files(),
         files::audio_clips(),
+        files::audio_fades(),
         launching::launching(),
         launching::envelopes(),
         racks::racks(),

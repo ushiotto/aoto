@@ -13,7 +13,8 @@
 //!   ノートまで鳴ってしまう ([`Placed::floor`])。手前に始まって伸びているノートは、途中から 1 度だけ鳴る。
 //! - **分けただけの配置は、分ける前と同じ音。** 同じ株 ([`aoto_core::Placement::stem`]) で、すき間なく接し、頭も中身も同じものは、
 //!   計画を作るときに 1 つへ戻す。エンベロープだけが違うなら、別の 1 つのまま、同じ索引と同じ組 ([`Placed::run`]) を持つ: 声は続き、
-//!   線だけが替わる。
+//!   線だけが替わる。境にフェードがあるものは、もとが 1 つでも、別のもの。
+//! - **フェード**は、エフェクトの前で、オーディオクリップの発音に掛かる ([`fade`]、[`crate::voices`] の `shade`)。
 //!
 //! - **計画が替わっても、分け方が替わっただけなら続く。** 声は、名前 ([`crate::names`]) と頭が同じものへ引き継ぐ ([`Spot::follow`])。
 //! - **折り返しと頭出しは、いつも入り直す。** 同じ配置の中へ戻るときも。起動したクリップは自分の時計で続くが、曲には、曲の位置しかない。
@@ -22,14 +23,19 @@
 //! 曲を鳴らすのは、[`Play::Song`] で作ったエンジンだけ: アプリと、曲の書き出し ([`crate::Offline`])。起動したものだけの書き出しでは、
 //! トラックは「止めた」から始まる (#49)。
 
+pub(crate) mod fade;
+
 use std::sync::Arc;
 
-use aoto_core::{Beats, Bpm, Clip, ClipContent, ClipId, ClipOrigin, Placement, Project, Track};
+use aoto_core::{
+    Beats, Bpm, Clip, ClipContent, ClipId, ClipOrigin, Fades, Placement, Project, Track,
+};
 
 use crate::launch::Entry;
 use crate::names::{name, Names};
 use crate::plan::ClipPlan;
 use crate::timeline::Timeline;
+use fade::Slope;
 
 /// 何を鳴らすか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,6 +52,7 @@ pub enum Play {
 pub(crate) struct Placed {
     pub(crate) start: Beats,
     pub(crate) end: Beats,
+    pub(crate) fades: Fades,
     /// クリップの頭 (曲の頭より前なら負)。
     pub(crate) origin: ClipOrigin,
     /// クリップの頭からここまでは、鳴らさない (tick)。
@@ -57,6 +64,13 @@ pub(crate) struct Placed {
     pub(crate) clip: Arc<ClipPlan>,
     /// どのクリップの線で動くか。
     pub(crate) line: ClipId,
+}
+
+impl Placed {
+    /// 両端のフェード。なければ `None`。
+    pub(crate) fn slope(&self) -> Option<Slope> {
+        Slope::of(self.start, self.end, self.fades)
+    }
 }
 
 /// トラック 1 つの配置。始まりの順で、重ならない。
@@ -80,6 +94,7 @@ impl Row {
             let (placed, line) = match (joined, last) {
                 (Some((_, line)), Some(last)) if lined => {
                     last.end = own.end;
+                    last.fades.fall = own.fade_out;
                     before = Some((own, line));
                     continue;
                 }
@@ -88,6 +103,7 @@ impl Row {
                     let placed = Placed {
                         start: own.start,
                         end: own.end,
+                        fades: own.fades(),
                         origin: origin(own),
                         floor: own.offset.ticks(),
                         name: name(own),
@@ -101,6 +117,7 @@ impl Row {
             all.push(Placed {
                 start: own.start,
                 end: own.end,
+                fades: own.fades(),
                 line: names.line(line.id),
                 ..placed
             });
@@ -131,11 +148,13 @@ pub(crate) fn origin(own: &Placement) -> ClipOrigin {
     ClipOrigin::at(own.start).moved_back(own.offset)
 }
 
-/// `own` が、すぐ前の `last` を分けた残りのままか: 声が続く。
+/// `own` が、すぐ前の `last` を分けた残りのままか: 声が続く。境にフェードがあれば、続かない。
 fn goes_on(last: &Placement, own: &Placement) -> bool {
     last.stem.is_some()
         && last.stem == own.stem
         && last.end == own.start
+        && last.fade_out == Beats::ZERO
+        && own.fade_in == Beats::ZERO
         && origin(last) == origin(own)
         && sounds_the_same(sound(&last.clip), sound(&own.clip))
 }

@@ -59,6 +59,9 @@ pub(crate) fn song(command: Song<'_>) -> Line {
             placement,
             beats,
         } => ("arrange-offset", vec![s(track), s(placement), s(beats)]),
+        Song::ArrangeFade {
+            track, placement, ..
+        } => ("arrange-fade", vec![s(track), s(placement)]),
         Song::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
     }
 }

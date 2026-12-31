@@ -1,11 +1,15 @@
 //! 曲を書き出すあいだ、エンジンは確保も解放もしないか。
 
-use aoto_core::{Command, DeviceKind, Generation, LineHome, Session, SongPosition};
+use aoto_core::{
+    AssetSource, Command, DeviceKind, Generation, Identity, LineHome, SampleRate, Session,
+    SongPosition,
+};
+use aoto_pcm::{Loader, Shelf, SoundKey};
 use assert_no_alloc::assert_no_alloc;
 
 use super::Play;
 use crate::plan::Planner;
-use crate::{Engine, Export, Offline};
+use crate::{Engine, Export, Offline, RenderPlan};
 
 fn run(session: &mut Session, command: &Command) {
     let done = session.dispatch(command);
@@ -169,4 +173,117 @@ fn a_song_is_edited_and_wrapped_without_allocating_or_freeing() {
         }
     }
     assert!(crossed > 20, "{crossed}");
+}
+
+/// フェードのある音の配置を、入り、出て、折り返し、頭出しをし、鳴らしながらフェードを直す。
+#[test]
+fn a_fade_is_played_and_edited_without_allocating_or_freeing() {
+    let rate = SampleRate::new(48_000).expect("a rate");
+    let mut loader = Loader::new(48_000, 1, rate).expect("memory");
+    loader.push(&vec![0.5; 48_000]);
+    let pcm = loader.finish().expect("a sound");
+    let content = Identity::from_digest(1 << 20, [1; 32]);
+    let mut shelf = Shelf::new(1 << 24);
+    let room = shelf.reserve(pcm.bytes()).expect("room");
+    shelf.insert(room, content, pcm).expect("its room");
+    let at = SongPosition::Beats;
+    let add = |start: f64| Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: at(start),
+        length: Some(1.0),
+    };
+    let fade = |own: usize, rise: f64, fall: f64| Command::ArrangeFade {
+        track: 1.into(),
+        placement: own.into(),
+        fade_in: Some(rise),
+        fade_out: Some(fall),
+    };
+    let source = AssetSource {
+        name: "level.wav".to_owned(),
+        content,
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 48_000,
+    };
+    let mut song = Session::default();
+    for command in [
+        Command::AudioTrackAdd {
+            name: "A".to_owned(),
+        },
+        Command::SceneAdd {
+            name: "S".to_owned(),
+        },
+        Command::AssetAdd {
+            source: Box::new(source),
+        },
+        Command::ClipSetAudio {
+            track: 1.into(),
+            scene: 1.into(),
+            asset: 1.into(),
+            name: None,
+        },
+        Command::ClipSetLength {
+            track: 1.into(),
+            scene: 1.into(),
+            beats: 0.3,
+        },
+        add(0.0),
+        add(1.0),
+        add(2.5),
+        fade(1, 0.5, 0.5),
+        fade(3, 0.0, 1.0),
+        Command::LoopSet {
+            start: at(0.2),
+            end: at(3.3),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::TransportStart,
+    ] {
+        run(&mut song, &command);
+    }
+    let split = Command::ArrangeSplit {
+        track: 1.into(),
+        placement: 2.into(),
+        at: at(1.5),
+    };
+    let edits = [
+        fade(1, 0.1, 0.9),
+        fade(2, 1.0, 0.0),
+        split,
+        Command::TransportSeek { position: at(0.4) },
+        fade(1, 0.0, 0.0),
+        Command::TransportStop,
+    ];
+    let mut plans = Vec::new();
+    for edit in std::iter::once(None).chain(edits.iter().map(Some)) {
+        if let Some(edit) = edit {
+            run(&mut song, edit);
+        }
+        let sounds = shelf.lend(
+            song.project()
+                .assets
+                .iter()
+                .map(|own| SoundKey::from(&own.source)),
+        );
+        let (project, runtime) = (song.project(), song.runtime());
+        plans.push(RenderPlan::with_samples(
+            Generation::FIRST,
+            project,
+            runtime,
+            &sounds,
+            48_000,
+        ));
+    }
+    let mut engine = Engine::playing(48_000, Play::Song);
+    let mut out = vec![0.0f32; 2 * 128];
+    let (mut faded, mut crossed) = (0, 0);
+    for plan in &plans {
+        for _ in 0..150 {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            faded += out.iter().filter(|x| **x > 0.01 && **x < 0.49).count();
+            crossed += engine.work().placements;
+        }
+    }
+    assert!(faded > 10_000 && crossed > 3, "{faded} {crossed}");
 }

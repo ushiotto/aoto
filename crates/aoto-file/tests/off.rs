@@ -7,7 +7,7 @@ use aoto_file::format::decode;
 use serde_json::{json, Value};
 
 fn sample() -> Value {
-    serde_json::from_str(&fixture("v46-off.aoto")).expect("json")
+    serde_json::from_str(&fixture("v47-off.aoto")).expect("json")
 }
 
 /// 見本を開くと、オフはオフのまま、割り当ても残る。
@@ -24,7 +24,7 @@ fn the_sample_opens_with_its_tracks_off() {
     assert_eq!(session.project().mappings.len(), 1);
 }
 
-/// オフのトラックが、いまの状態・Undo・Redo のどれか 1 つにだけあっても、版 45 とは名乗れない。
+/// オフのトラックが、いまの状態・Undo・Redo のどれか 1 つにだけあっても、版 46 とは名乗れない。
 #[test]
 fn an_older_version_has_no_track_that_is_off() {
     let bare = |file: &Value| {
@@ -34,13 +34,13 @@ fn an_older_version_has_no_track_that_is_off() {
     };
     let sample = sample();
     let mut plain = bare(&sample);
-    plain["version"] = json!(45);
+    plain["version"] = json!(46);
     let project = plain["payload"]["project"].as_object_mut();
     project.expect("a project").remove("mappings");
     for side in ["undo", "redo"] {
         plain["payload"]["history"][side] = json!([]);
     }
-    decode(&plain.to_string()).expect("a file of version 45");
+    decode(&plain.to_string()).expect("a file of version 46");
     for at in ["project", "history/undo", "history/redo"] {
         let at = format!("/payload/{at}");
         let mut file = plain.clone();

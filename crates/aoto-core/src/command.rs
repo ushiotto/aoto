@@ -1023,6 +1023,18 @@ commands! {
             placement: PlacementRef,
             beats: f64,
         },
+        /// 曲の、音の配置の両端のフェードの長さ (拍) を決める。0 ならなし。くり返すクリップでも、配置の全体に 1 度だけ効き、周ごとには
+        /// 効かない。大きさはまっすぐ変わり (真ん中が -6 dB)、エフェクトの前にかかる。2 つの和は、配置の長さまで。ノートの配置には付けられない
+        ArrangeFade {
+            track: TrackRef,
+            placement: PlacementRef,
+            /// 始まりのフェード (拍)。省くと、いまのまま
+            #[cfg_attr(feature = "cli", arg(long))]
+            fade_in: Option<f64>,
+            /// 終わりのフェード (拍)。省くと、いまのまま
+            #[cfg_attr(feature = "cli", arg(long))]
+            fade_out: Option<f64>,
+        },
         /// シーンの行のクリップすべての写しを、曲の start に同じ長さで置く。短いクリップはくり返し、長いクリップは途中まで。
         /// 下にある配置は切られる。行にクリップがないトラックの曲は、--rests を付けなければそのまま
         ArrangeScene {
