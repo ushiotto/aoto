@@ -11,7 +11,7 @@ use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{
     Belief, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target, LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Expected, RecoveredPerformance, RecoveredWork};
+use aoto_ipc::{DocumentId, Expected, NotReopened, RecoveredPerformance, RecoveredWork};
 use aoto_pcm::Samples;
 
 use crate::jobs::{Disk, COMMIT_WAIT};
@@ -40,6 +40,8 @@ pub struct Document {
     saved: Option<Position>,
     /// 前の起動の作業を取り戻した文書なら、その結果 (どの記録の、どこまでか)。
     recovered: Option<RecoveredWork>,
+    /// 起動のときに開き直せなかった、前回のプロジェクト。文書の中身ではない: 編集しても、取り消しても変わらない。
+    not_reopened: Option<NotReopened>,
     /// サンプラーが鳴らす音のうち、読み込んであるもの。プロジェクトの一部ではない (ファイルにも Undo にも入らない):
     /// 鳴らす側が、文書と一緒に受け取るためのもの。
     samples: Samples,
@@ -77,6 +79,7 @@ impl Document {
             path,
             base: None,
             recovered: None,
+            not_reopened: None,
             samples: Samples::NONE,
             overtaken: None,
         }
@@ -251,6 +254,15 @@ impl Document {
         self.recovered.as_ref()
     }
 
+    /// 起動のときに開き直せなかった、前回のプロジェクト。
+    pub(crate) fn not_reopened(&self) -> Option<&NotReopened> {
+        self.not_reopened.as_ref()
+    }
+
+    pub(crate) fn could_not_reopen(&mut self, note: NotReopened) {
+        self.not_reopened = Some(note);
+    }
+
     /// いまの文書に替わる、次の文書の名前。
     pub(crate) fn next_id(&self) -> DocumentId {
         self.id.next()
@@ -415,6 +427,7 @@ impl Document {
                 self.path = Some(path);
                 self.base = Some(written);
                 self.saved = Some(self.session.position());
+                self.not_reopened = None;
                 Ok(())
             }
             Err(error) => {
@@ -422,6 +435,7 @@ impl Document {
                     self.path = Some(path);
                     self.base = Some(written);
                     self.saved = None;
+                    self.not_reopened = None;
                 }
                 Err(error)
             }

@@ -1502,6 +1502,35 @@ fn locating_releases_and_resetting_cuts() {
     );
 }
 
+/// 1 フレームより短いノートが 1 フレームに集まっても、仕事は上限までで止まる (#164): 発音は鳴る数の 3 倍まで、消音は押さえている
+/// 発音のぶんだけ。索引を読む数も、二分探索のぶんしか増えない。少しずつずれて、木のいくつもの節に分かれていても。
+#[test]
+fn a_crowd_of_notes_shorter_than_a_frame_costs_no_more_than_the_voices_that_can_sound() {
+    // 120 BPM・48 kHz の 1 フレーム。
+    let frame = 1.0 / 24_000.0;
+    for apart in [0.0, frame * 0.4] {
+        let work = |notes: usize| {
+            let all: Vec<NoteSpec> = (0..notes)
+                .map(|own| own as f64 / notes as f64 * apart)
+                .map(|own| (45, 100.5 * frame + own, 0.7 * frame, 100))
+                .collect();
+            let plan = plan(&session(Instrument::Saw, 120.0, 4.0, &all));
+            let mut engine = Engine::new(SR);
+            let out = render(&mut engine, &plan, 512);
+            assert!(out.iter().any(|x| *x != 0.0));
+            assert_eq!(engine.census().started, notes as u64);
+            engine.work()
+        };
+        let (few, many) = (work(100), work(MAX_NOTES_PER_CLIP));
+        let burst = 3 * VOICES_PER_TRACK as u64;
+        assert!(many.events <= burst + VOICES_PER_TRACK as u64, "{many:?}");
+        assert!(
+            many.index_reads <= few.index_reads + 512 * 2 * 6 + 2 * 14 * 14,
+            "{few:?} -> {many:?}"
+        );
+    }
+}
+
 /// 1 ブロックの仕事は、鳴っている発音の数と、そのブロックのイベントの数で決まる。ノートの数にはよらない。
 #[test]
 fn work_per_block_depends_on_active_voices_and_events_not_on_the_number_of_notes() {

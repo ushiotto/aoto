@@ -159,6 +159,7 @@ impl App {
             recovery_bytes: self.recovery.as_ref().map_or(0, Recovery::pending_bytes),
             protection: self.protection(),
             recovered: self.document.recovered().cloned(),
+            not_reopened: self.document.not_reopened().cloned(),
             audio: None,
             sample_outline: None,
             clip_detail: None,

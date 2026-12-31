@@ -13,25 +13,21 @@
 //!   次に設定を書くまで、そのまま残す。
 //! - **`pair` (左右を出す組) が無いファイルは、`1/2` と読む** (組を選べる前の aoto が書いたもの)。
 //! - **`midi` が無いファイルは「すべて」、`preview` が無いファイルは既定と読む。** 既定のままなら書かない: 選ばないうちは、前の aoto も読める。
-//! - **書くときは、途中で切れても前の中身が残るようにする。** 隣に新しく作ったファイルに書き、ディスクまで届けて
-//!   (`sync_all`) から置き換え、フォルダもディスクまで届ける。
-//! - **設定ファイルは、利用者だけが読み書きできる (0600)。** 書きかけのファイルは、作るときから 0600 で、必ず新しく作る
-//!   (既にあるものを開かない: 誰かが置いたリンクの先を切り詰めない)。消すのは、自分で作った書きかけだけ。
+//! - **書き方は、[`private_file`]:** 途中で切れても前の中身が残り、利用者だけが読み書きできる (0600)。
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io;
+use std::path::PathBuf;
 
 use aoto_ipc::{AudioSettings, MidiInputs, PreviewSettings};
 use serde::{Deserialize, Serialize};
+
+use crate::private_file;
 
 /// ファイルの種類の名前。
 const FORMAT: &str = "aoto-preferences";
 /// いまの版。形を変えたら上げる (古い版を読む手順を足すまで、古いファイルは既定の設定に戻る)。
 const VERSION: u32 = 1;
-
-/// 書きかけのファイルの名前を、いくつまで試すか (`.<名前>.<プロセス番号>.<0 から>.tmp`)。
-const TEMPORARY_NAMES: usize = 8;
 
 /// ファイルの中身。知らない項目があれば読まない (読み飛ばすと、次に書いたときに黙って消える)。
 #[derive(Debug, Serialize, Deserialize)]
@@ -112,13 +108,9 @@ impl Preferences {
 
     /// 書く。途中で失敗しても、前のファイルは残る。
     ///
-    /// 隣に、利用者だけが読み書きできる (0600) 書きかけのファイルを**新しく**作って書き、ディスクまで届けてから、
-    /// 置き換える。書きかけの名前に、すでに何かがあれば (前に落ちたときの残りか、ほかの誰かが置いたリンク)、それには
-    /// 触らず、別の名前を試す: 既にあるものを開いて切り詰めることも、消すこともしない。消すのは、ここで作ったものだけ。
-    ///
     /// # Errors
     ///
-    /// フォルダを作れない、書きかけの名前がどれもふさがっている、書けない、置き換えられないとき。
+    /// [`private_file::replace`] が失敗したとき。
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
@@ -132,48 +124,8 @@ impl Preferences {
         };
         let mut text = serde_json::to_vec(&stored)?;
         text.push(b'\n');
-        let folder = path
-            .parent()
-            .filter(|folder| !folder.as_os_str().is_empty());
-        if let Some(folder) = folder {
-            fs::create_dir_all(folder)?;
-        }
-        let (temporary, file) = create_beside(path)?;
-        let written = write_through(file, &text).and_then(|()| fs::rename(&temporary, path));
-        if written.is_err() {
-            // 置き換えられなかった書きかけ (ここで作ったもの) は、残さない。
-            let _ = fs::remove_file(&temporary);
-        }
-        written?;
-        // 置き換えたことを、フォルダごとディスクまで届ける。
-        File::open(folder.unwrap_or_else(|| Path::new(".")))?.sync_all()
+        private_file::replace(path, &text)
     }
-}
-
-/// `path` の隣に、書きかけのファイルを新しく作る。利用者だけが読み書きできる (作るときから 0600)。
-/// 同じ名前のものが既にあれば、開かずに、次の名前を試す ([`TEMPORARY_NAMES`] 個まで)。
-fn create_beside(path: &Path) -> io::Result<(PathBuf, File)> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut taken = None;
-    for n in 0..TEMPORARY_NAMES {
-        let temporary = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
-        match options.open(&temporary) {
-            Ok(file) => return Ok((temporary, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => taken = Some(error),
-            Err(error) => return Err(error),
-        }
-    }
-    Err(taken.unwrap_or_else(|| io::ErrorKind::AlreadyExists.into()))
-}
-
-/// `text` を `file` に書いて、ディスクまで届ける。
-fn write_through(mut file: File, text: &[u8]) -> io::Result<()> {
-    file.write_all(text)?;
-    file.sync_all()
 }
 
 /// ファイルの中身を読む。読めなければ、理由。
@@ -218,9 +170,12 @@ fn parse(text: &[u8]) -> Result<Settings, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use aoto_ipc::{BufferChoice, ChannelPair, DeviceChoice, RateChoice};
 
     use super::*;
+    use crate::private_file::TEMPORARY_NAMES;
 
     fn folder(name: &str) -> aoto_cases::Folder {
         let dir = aoto_cases::Folder::new(&format!("preferences-{name}"));

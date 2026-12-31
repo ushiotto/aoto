@@ -268,11 +268,13 @@ struct Owned {
 impl Owned {
     fn claim(name: &str, dir: Dir) -> Result<Self, TakeError> {
         let shown = dir.path().to_owned();
-        match dir.claim().map_err(TakeError::io(shown))? {
-            Taken::Yes => Ok(Self {
-                name: name.to_owned(),
-                dir,
-            }),
+        // 取れなくても、共有は残っていることがある ([`Dir::claim`])。`Owned` を先に作って、どの道でも外す。
+        let owned = Self {
+            name: name.to_owned(),
+            dir,
+        };
+        match owned.dir.claim().map_err(TakeError::io(shown))? {
+            Taken::Yes => Ok(owned),
             Taken::Busy => Err(TakeError::Busy {
                 name: name.to_owned(),
             }),
@@ -292,6 +294,13 @@ impl Owned {
             .write(&mut file, format!("\n{encoded}").as_bytes())
             .map_err(io())?;
         files.sync(&file).map_err(io())
+    }
+}
+
+/// 手放したら、すぐに次の持ち主が取れる: 録り終えたテイクは、書く側が手放した直後に、取り込む側が (待たずに) 押さえる。
+impl Drop for Owned {
+    fn drop(&mut self) {
+        self.dir.unlock();
     }
 }
 
@@ -814,8 +823,11 @@ impl<F: Files> Writing<F> {
 
 #[cfg(test)]
 mod tests {
-    use super::Sound;
+    use std::ffi::OsStr;
+
+    use super::{Owned, Sound, TakeError};
     use crate::assets::{prepare_take, Task};
+    use crate::dir::Dir;
     use crate::{AssetFolder, Disk, Held, Progress, LOCK_WAIT};
 
     #[test]
@@ -840,5 +852,25 @@ mod tests {
         let error = error.map(drop).expect_err("too long");
         assert!(error.to_string().contains("more than the limit"), "{error}");
         assert!(!folder.path().exists());
+    }
+
+    /// 子プロセスが、開いているものの写しをまだ持っていても、手放したテイクは、すぐに次の持ち主が取れる (#462)。
+    #[test]
+    fn a_take_let_go_is_free_even_while_a_child_still_holds_a_copy() {
+        let dir = std::env::temp_dir().join(format!("aoto-take-child-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("take")).expect("dir");
+        let folder = Dir::open(&dir).expect("open");
+        let enter = || folder.enter_exactly(OsStr::new("take")).expect("enter");
+        let writer = Owned::claim("take", enter()).expect("the writer");
+        let written = writer.dir.copy_of_a_child();
+        // 断られた人の、確かめるために開いたものの写しも、あとの人を止めない。
+        let late = enter();
+        let refused = late.copy_of_a_child();
+        let error = Owned::claim("take", late).map(drop).expect_err("written");
+        assert!(matches!(error, TakeError::Busy { .. }), "{error}");
+        drop(writer);
+        Owned::claim("take", enter()).expect("free as soon as the writer lets go");
+        drop((written, refused));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

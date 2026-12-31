@@ -45,9 +45,13 @@ mod preferences;
 #[cfg(test)]
 mod preview_tests;
 mod previews;
+mod private_file;
 mod recorder;
 #[cfg(test)]
 mod recorder_tests;
+mod reopening;
+#[cfg(test)]
+mod reopening_tests;
 mod scroll;
 #[cfg(test)]
 mod scroll_tests;
@@ -62,7 +66,6 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use aoto_app::{LibraryHome, SoundHome};
-use aoto_core::Session;
 use aoto_ipc::{AudioStatus, Refusal, Request};
 use tauri::{Emitter, Manager, RunEvent};
 
@@ -70,7 +73,7 @@ use answers::{ends_the_app, give, notify_window, serve_cli, Given};
 use audio_control::Controller;
 use background::Inbox;
 use menu::{menu, QUIT_MENU};
-use places::{preferences_at, recovery_dir};
+use places::{memory_at, preferences_at, recovery_dir};
 use state::AppState;
 
 /// 画面からの依頼。`request` は CLI が送るものと同じ形。
@@ -115,11 +118,14 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         move |status| notify_audio(&handle, status)
     });
     let recovery = recovery_dir();
+    let memory = memory_at(app.path().app_config_dir().ok());
+    let start = memory.load();
     let state = AppState::starting_from(
-        Session::demo(),
+        start.session(),
         audio,
         recovery.as_deref().map_err(String::as_str),
     );
+    let (state, reopening) = state.with_memory(memory, start);
     let (state, works) = state.with_jobs();
     let (state, writings) = state.with_journalist();
     let (state, loads) = state.with_loads();
@@ -156,6 +162,7 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         searches,
         exports,
         rung,
+        reopening,
     };
     background::start(&handle, inbox)?;
     // アプリが終わるまで待ち受ける。

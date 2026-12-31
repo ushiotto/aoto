@@ -48,7 +48,7 @@ use aoto_core::{Command, Drawn, Laying, Performed, Position, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::dir::{ours_alone, user, Dir, Found};
+use crate::dir::{ours_alone, user, Dir, Found, Locked};
 use crate::identity::Stamp;
 use crate::save::is_temporary_of;
 use crate::{format, removal, validation, Files, Identify, Identity};
@@ -528,7 +528,7 @@ pub fn remove(files: &(impl Files + ?Sized), path: &Path) -> Result<(), JournalE
 #[derive(Debug)]
 pub struct Folder {
     dir: Dir,
-    _lock: File,
+    _lock: Locked,
 }
 
 /// 復旧用のフォルダを使えない理由。
@@ -647,7 +647,10 @@ impl Folder {
             }
             Err(std::fs::TryLockError::Error(error)) => return Err(io(error)),
         }
-        let folder = Self { dir, _lock: lock };
+        let folder = Self {
+            dir,
+            _lock: Locked::holding(lock),
+        };
         folder.sweep(files, &names);
         Ok(folder)
     }

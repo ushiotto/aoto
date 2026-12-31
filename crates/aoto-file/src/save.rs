@@ -82,7 +82,7 @@ use serde::{Deserialize, Serialize};
 
 pub use belief::{Belief, Conflict, Target};
 
-use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look};
+use crate::dir::{is_exhausted, ours_alone, Dir, Found, Locked, Look};
 use crate::identity::{exactly, Stamp};
 use crate::moves;
 use crate::progress::{Metered, Part, Progress};
@@ -393,7 +393,7 @@ pub fn resolve(path: &Path) -> Result<Place, FileError> {
 #[derive(Debug)]
 pub struct WriteLock {
     /// 排他を掛けてあるファイル。持っているあいだ、排他が続く。
-    _held: File,
+    _held: Locked,
 }
 
 /// 書きかけを作ったことの書き留め (`.<ファイル名>.aoto-note` の中身)。
@@ -455,7 +455,7 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
     let started = Instant::now();
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(WriteLock { _held: file }),
+            Ok(()) => return Ok(WriteLock::holding(file)),
             Err(std::fs::TryLockError::WouldBlock) => {}
             Err(std::fs::TryLockError::Error(error)) => {
                 return Err(FileError::io(&shown)(error));
@@ -486,7 +486,9 @@ impl Notes {
 impl WriteLock {
     /// 排他を掛けてある `file` を持つ。
     pub(crate) fn holding(file: File) -> Self {
-        Self { _held: file }
+        Self {
+            _held: Locked::holding(file),
+        }
     }
 
     /// 止まった書き手が残した書きかけを消す。消すのは、書き留めにあって、名前も i ノードも合い、
