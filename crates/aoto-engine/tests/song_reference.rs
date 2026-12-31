@@ -711,8 +711,8 @@ fn stays_near(laps: u32, tempo: u32, changes: Vec<(u64, u32)>, turns: (u64, u64)
         let since = Exact::new(look, 1).minus(leg.time(&reader, tick));
         let tempo = reader.tempos.iter().rfind(|(from, _)| *from <= tick);
         let pace = pace(tempo.expect("a tempo").1);
-        let place = since.over as f64 / since.under as f64 * pace;
-        let ahead = position.fraction() as f64 / 2.0f64.powi(64) - place;
+        let truly = since.over as f64 / since.under as f64 * pace;
+        let ahead = position.fraction() as f64 / 2.0f64.powi(64) - truly;
         // 折り返しと、変化。
         let bound = f64::from(lap) * crossed * unit * pace / slowest;
         assert!(

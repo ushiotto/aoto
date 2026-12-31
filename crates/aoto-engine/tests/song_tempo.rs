@@ -17,6 +17,8 @@ use aoto_engine::{Engine, Play};
 use proptest::prelude::*;
 
 const SR: u32 = 48_000;
+/// 切り方と取り替えを比べる長さ。
+const FRAMES: usize = 24_000;
 
 /// (始まる tick, BPM)。はじめは tick 0。
 type Tempos = Vec<(u64, f64)>;
@@ -264,7 +266,6 @@ proptest! {
             ]);
         }
         let own = plan(&s, &case.tempos);
-        const FRAMES: usize = 24_000;
         let mut whole = vec![0.0f32; FRAMES * 2];
         let mut engine = Engine::playing(SR, Play::Launched);
         for part in whole.chunks_mut(2_048) {
