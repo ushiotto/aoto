@@ -153,3 +153,18 @@ test("the question before removing a group counts what is inside it", async () =
   await user.click(button("Drums を消す"));
   expect(screen.getByRole("alertdialog", { name: "Drums を消しますか" })).toBeDefined();
 });
+
+test("a track is switched off from its strip, and what is inside a group that is off is shown so", async () => {
+  const group = bus("group", { name: "Mix", strip: { ...track().strip, off: true } });
+  const member = track({ output: group.id });
+  serve(view({ project: project({ tracks: [member, group] }) }));
+  const user = await renderApp();
+  expect(button("Mix のオフ").getAttribute("aria-pressed")).toBe("true");
+  // 中身は、自分ではオフでない。黙っているわけは、ボタンの説明にある。
+  expect(button("Bass のオフ").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Bass のオフ").title).toContain("グループ Mix がオフ");
+  expect(button("Bass のオフ").closest(".column")?.classList.contains("off")).toBe(true);
+  await user.click(button("Bass のオフ"));
+  expect(sent()).toEqual({ type: "track_set_off", track: { id: 10 }, off: true });
+  expect(await screen.findByText(live("track-set-off id:10 true"))).toBeDefined();
+});

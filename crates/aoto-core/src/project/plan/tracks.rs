@@ -137,6 +137,7 @@ impl Project {
             | MapTarget::TrackStop { track }
             | MapTarget::TrackArm { track }
             | MapTarget::TrackMute { track }
+            | MapTarget::TrackOff { track }
             | MapTarget::TrackSolo { track } => gone.contains(track),
             MapTarget::MasterVolume
             | MapTarget::SceneLaunch { .. }

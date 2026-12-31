@@ -20,6 +20,12 @@ fn json_of(session: &Session) -> Value {
     serde_json::from_str(&encode(session).expect("encode")).expect("json")
 }
 
+/// `file` から、版 47 の、オフでないことの印 (`off`) を外したもの。
+fn before_off(file: &Value) -> Value {
+    let bare = file.to_string().replace(",\"off\":false", "");
+    serde_json::from_str(&bare).expect("json")
+}
+
 /// `value` の中の、ノートすべて。
 fn each_note(value: &mut Value, see: &mut impl FnMut(&mut Value)) {
     if value.get("pitch").is_some() && value.get("velocity").is_some() {
@@ -34,7 +40,7 @@ fn each_note(value: &mut Value, see: &mut impl FnMut(&mut Value)) {
 
 /// `session` を、版 44 の aoto が書いた形にする: ノートの名前がない。
 fn as_version_44(session: &Session) -> Value {
-    let mut file = json_of(session);
+    let mut file = before_off(&json_of(session));
     each_note(&mut file, &mut |note| {
         note.as_object_mut().expect("a note").remove("stem");
     });
@@ -158,7 +164,8 @@ fn equal_notes_added_after_the_split_stay_apart() {
 /// 名前が、いまの状態・Undo・Redo のどれか 1 つにだけあっても、版 44 とは名乗れない。
 #[test]
 fn a_named_note_needs_version_45() {
-    let refused = |mut file: Value| {
+    let refused = |file: Value| {
+        let mut file = before_off(&file);
         file["version"] = json!(44);
         let error = opens(&file).expect_err("refused");
         assert!(error.contains("split from"), "{error}");
@@ -174,7 +181,7 @@ fn a_named_note_needs_version_45() {
     assert_eq!(named(&session), 0);
     refused(json_of(&session));
 
-    let mut plain = json_of(&stage());
+    let mut plain = before_off(&json_of(&stage()));
     plain["version"] = json!(44);
     assert_eq!(opens(&plain).expect("open"), stage());
 }

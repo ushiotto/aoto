@@ -757,6 +757,7 @@ pub fn map_target() -> impl Strategy<Value = MapTargetRef> {
         1 => Just(MapTarget::TransportStop),
         1 => track().prop_map(|track| MapTarget::TrackArm { track }),
         1 => track().prop_map(|track| MapTarget::TrackMute { track }),
+        1 => track().prop_map(|track| MapTarget::TrackOff { track }),
         1 => track().prop_map(|track| MapTarget::TrackSolo { track }),
     ]
 }
@@ -839,6 +840,7 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 value
             }),
         (track(), any::<bool>()).prop_map(|(track, muted)| Command::TrackSetMute { track, muted }),
+        (track(), any::<bool>()).prop_map(|(track, off)| Command::TrackSetOff { track, off }),
         (track(), any::<bool>())
             .prop_map(|(track, soloed)| Command::TrackSetSolo { track, soloed }),
         (track(), any::<bool>()).prop_map(|(track, armed)| Command::TrackSetArm { track, armed }),

@@ -207,13 +207,23 @@ fn refused(
     all
 }
 
-/// ミュートとソロから決まる、トラック 1 本の音の道が開いているか ([`Project::heard`])。
+/// トラック 1 本の音の道が開いているか ([`Project::heard`])。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
-    /// 出力 (マスターかグループへ)。
+    /// オフか (自分か、入っているグループが)。オフなら、どの道にも、鍵にも、何も出ない: `output` と `sends` は、オフでないとしたときのもの。
+    pub off: bool,
+    /// ミュートとソロから決まる、出力 (マスターかグループへ)。
     pub output: bool,
-    /// センドごと ([`Track::sends`] の順)。
+    /// ミュートとソロから決まる、センドごと ([`Track::sends`] の順)。
     pub sends: Vec<bool>,
+}
+
+impl Heard {
+    /// 出力に音が出るか。
+    #[must_use]
+    pub const fn speaks(&self) -> bool {
+        self.output && !self.off
+    }
 }
 
 impl Track {
@@ -652,7 +662,7 @@ impl Project {
         all
     }
 
-    /// ミュートとソロから決まる、どの音の道が開いているか (トラックの並び順)。
+    /// どの音の道が開いているか (トラックの並び順)。
     ///
     /// ソロが 1 本でもあれば (ミュートしていても数える)、開くのは **ソロのものを通る道だけ**: 音が、ソロのものから来ているか、
     /// ソロのものへ向かっているか。だから:
@@ -663,6 +673,8 @@ impl Project {
     /// - リターンは、トラックやグループのソロでは黙らない (solo-safe)。黙るのは、別のリターンがソロのときだけ。
     ///
     /// ミュートは、出力と、ストリップのあとから送るセンドを閉じる。前から送るセンド (`pre`) は、ミュートしても送り続ける。
+    ///
+    /// オフは、どちらとも別に決まる: 自分か、入っているグループのどれかがオフなら、オフ。オフのトラックのソロも、ソロとして数える。
     #[must_use]
     pub fn heard(&self) -> Vec<Heard> {
         let solo = self.any_solo();
@@ -694,6 +706,10 @@ impl Project {
             }
             at += 1;
         }
+        let mut off: Vec<TrackId> = Vec::new();
+        for track in self.tracks.iter().filter(|track| track.strip.off) {
+            off.extend(self.with_members(track.id));
+        }
         let of = |track: &Track| {
             let safe = track.role == TrackRole::Return && !return_solo;
             let carries = !solo || safe || from.contains(&track.id);
@@ -701,6 +717,7 @@ impl Project {
             let live = !track.strip.muted;
             let sends = track.sends.iter();
             Heard {
+                off: off.contains(&track.id),
                 output: live && open(track.output),
                 sends: sends
                     .map(|send| (live || send.pre) && open(Some(send.to)))

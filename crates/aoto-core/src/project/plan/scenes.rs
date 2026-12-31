@@ -117,6 +117,7 @@ impl Project {
             | MapTarget::TransportStop
             | MapTarget::TrackArm { .. }
             | MapTarget::TrackMute { .. }
+            | MapTarget::TrackOff { .. }
             | MapTarget::TrackSolo { .. } => false,
         });
         for (track, own) in self.tracks.iter().enumerate() {

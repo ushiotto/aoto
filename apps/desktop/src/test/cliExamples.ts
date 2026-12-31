@@ -31,6 +31,7 @@ const LEARNED: readonly ScreenTarget[] = [
   { type: "track_arm", track: { id: 7 } },
   { type: "track_mute", track: { id: 7 } },
   { type: "track_solo", track: { id: 7 } },
+  { type: "track_off", track: { id: 7 } },
 ];
 
 /** つまみの動きを書く依頼: 掴んで動かした・放した。 */

@@ -1100,6 +1100,13 @@ export const CLI_ORDER = {
       "muted"
     ]
   },
+  "track_set_off": {
+    "flags": [],
+    "words": [
+      "track",
+      "off"
+    ]
+  },
   "track_set_output": {
     "flags": [],
     "words": [
@@ -1266,6 +1273,7 @@ export const MERGES = [
   "track_set_mix",
   "track_set_monitor",
   "track_set_mute",
+  "track_set_off",
   "track_set_output",
   "track_set_solo",
   "warp_marker_add",

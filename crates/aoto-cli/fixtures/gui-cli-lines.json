@@ -1550,6 +1550,19 @@
     "request": {
       "op": "midi_learn",
       "target": {
+        "type": "track_off",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2"
+    },
+    "line": "aoto --live midi-learn track_off/id:7 --expected-document 9f3c2a1b00e4d571.2"
+  },
+  {
+    "request": {
+      "op": "midi_learn",
+      "target": {
         "type": "clip_launch",
         "track": 1,
         "scene": 2
@@ -2349,6 +2362,30 @@
       }
     },
     "line": "aoto --live track-set-mute id:7 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_off",
+        "track": 2,
+        "off": true
+      }
+    },
+    "line": "aoto --live track-set-off 2 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_off",
+        "track": {
+          "id": 7
+        },
+        "off": false
+      }
+    },
+    "line": "aoto --live track-set-off id:7 false"
   },
   {
     "request": {
@@ -6211,6 +6248,34 @@
       "expected_revision": 12
     },
     "line": "aoto --live track-set-mute id:7 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_off",
+        "track": 2,
+        "off": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-off 2 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "track_set_off",
+        "track": {
+          "id": 7
+        },
+        "off": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live track-set-off id:7 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

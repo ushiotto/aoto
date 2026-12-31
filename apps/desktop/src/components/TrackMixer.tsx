@@ -2,7 +2,7 @@ import type { MeterFeed } from "../hooks/useMeters";
 import type { Action } from "../logic/action";
 import { hasClips, takesNotes } from "../logic/clips";
 import { mappable } from "../logic/mapTargets";
-import { formatPan, stepMix, toggleArm, toggleMute, toggleSolo } from "../logic/mixer";
+import { formatPan, stepMix, offTitle, toggleArm, toggleMute, toggleOff, toggleSolo } from "../logic/mixer";
 import { formatDb } from "../logic/trackCommands";
 import type { Track } from "../types";
 import { LevelMeter } from "./LevelMeter";
@@ -12,12 +12,14 @@ import { Stepper } from "./Stepper";
 interface Props {
   track: Track;
   meters: MeterFeed;
+  /** 外側のグループがオフなら、その名前。 */
+  offBy: string | null;
   run: (action: Action) => void;
 }
 
-/** トラックのチャンネルストリップ: チェーンを出たあとの音量とパン、ミュート・ソロ・アーム、メーター。 */
-export function TrackMixer({ track, meters, run }: Props) {
-  const { volume_db: volume, pan, muted, soloed, armed } = track.strip;
+/** トラックのチャンネルストリップ: チェーンを出たあとの音量とパン、ミュート・ソロ・アーム・オフ、メーター。 */
+export function TrackMixer({ track, meters, offBy, run }: Props) {
+  const { volume_db: volume, pan, muted, soloed, armed, off } = track.strip;
   const played = takesNotes(track);
   const switches = [
     { mark: "M", name: "mute", operation: "track_mute", label: "ミュート", on: muted, toggle: toggleMute },
@@ -30,6 +32,7 @@ export function TrackMixer({ track, meters, run }: Props) {
       on: armed,
       toggle: toggleArm,
     },
+    { mark: "オフ", name: "off", operation: "track_off", label: "オフ", on: off, toggle: toggleOff },
   ] as const;
   // 録音の対象になるのは、クリップを置けるトラックだけ。
   const shown = switches.filter(({ name }) => name !== "arm" || hasClips(track));
@@ -56,7 +59,7 @@ export function TrackMixer({ track, meters, run }: Props) {
           run(stepMix(track, "pan", d));
         }}
       />
-      <div className="param">
+      <div className="param switches">
         {shown.map(({ mark, name, operation, label, on, toggle }) => (
           <OpButton
             key={name}
@@ -66,7 +69,7 @@ export function TrackMixer({ track, meters, run }: Props) {
             className={`switch ${name}`}
             aria-label={`${track.name} の${label}`}
             aria-pressed={on}
-            title={label}
+            title={name === "off" ? offTitle(offBy) : label}
             onClick={() => {
               run(toggle(track));
             }}

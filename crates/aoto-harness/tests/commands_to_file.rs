@@ -152,6 +152,7 @@ fn needs_a_newer_version(command: &Command) -> bool {
                 | Command::DeviceSetBypass { .. }
                 | Command::TrackSetMix { .. }
                 | Command::TrackSetMute { .. }
+                | Command::TrackSetOff { .. }
                 | Command::TrackSetSolo { .. }
                 | Command::TrackSetArm { .. }
                 | Command::TrackSetMonitor { .. }
