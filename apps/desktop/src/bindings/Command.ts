@@ -191,7 +191,7 @@ fade_in: number | null,
 /**
  * 終わりのフェード (拍)。省くと、いまのまま
  */
-fade_out: number | null, } | { "type": "arrange_scene", scene: Ref<SceneId>, start: SongPosition, 
+fade_out: number | null, } | { "type": "arrange_insert_time", at: SongPosition, length: number, } | { "type": "arrange_delete_time", start: SongPosition, end: SongPosition, } | { "type": "arrange_scene", scene: Ref<SceneId>, start: SongPosition, 
 /**
  * 長さ (拍)。省くと、行でいちばん長いクリップ 1 周ぶんを、小節に切り上げた長さ
  */

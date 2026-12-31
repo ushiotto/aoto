@@ -5,10 +5,14 @@ import type { Command, Request } from "./types";
 
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
+/** 曲の時間を入れる・抜く。 */
+const TIME = "画面の操作 (曲の物差しの、ループの範囲から) は、次の PR で入る";
 /** MIDI ファイルの読み書き。 */
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
+  arrange_delete_time: TIME,
   arrange_fade: "画面の操作 (配置の角を引く、下の欄) は、次の PR で入る",
+  arrange_insert_time: TIME,
   asset_add: BY_FILE,
   asset_replace: BY_FILE,
   follow_set_seed:

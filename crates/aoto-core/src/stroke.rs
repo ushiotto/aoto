@@ -102,7 +102,7 @@ impl Scale {
 }
 
 /// 線の、`from` から `to` への途中の `tick` での値。
-fn between(target: Automated, from: Knot, to: Option<Knot>, tick: u64) -> ParamValue {
+pub(crate) fn between(target: Automated, from: Knot, to: Option<Knot>, tick: u64) -> ParamValue {
     let line = || {
         let (scale, to) = (Scale::of(target)?, to?);
         let (a, b) = (from.1.number()?, to.1.number()?);

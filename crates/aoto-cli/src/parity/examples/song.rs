@@ -154,6 +154,41 @@ pub(crate) fn song() -> Vec<(Request, bool)> {
     ]
 }
 
+/// 曲の時間を入れて、同じところを抜く。
+pub(crate) fn times() -> Vec<(Request, bool)> {
+    vec![
+        ok(Command::ArrangeAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            start: 100.0.into(),
+            length: Some(4.0),
+        }),
+        ok(Command::ArrangeInsertTime {
+            at: 101.0.into(),
+            length: 8.0,
+        }),
+        no(Command::ArrangeInsertTime {
+            at: 101.0.into(),
+            length: 0.0,
+        }),
+        no(Command::ArrangeInsertTime {
+            at: 0.0.into(),
+            length: 999_999.0,
+        }),
+        ok(Command::ArrangeDeleteTime {
+            start: 101.0.into(),
+            end: 109.0.into(),
+        }),
+        no(Command::ArrangeDeleteTime {
+            start: 4.0.into(),
+            end: 4.0.into(),
+        }),
+        ok(Command::PlacementsRemove {
+            placements: PlacementsRef::All,
+        }),
+    ]
+}
+
 pub(crate) fn playing() -> Vec<(Request, bool)> {
     let track: TrackRef = 1.into();
     vec![

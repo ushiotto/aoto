@@ -36,6 +36,7 @@ import type { Recording } from "./Recording";
 import type { Recoverable } from "./Recoverable";
 import type { RecoveredWork } from "./RecoveredWork";
 import type { Reduction } from "./Reduction";
+import type { RemovedTime } from "./RemovedTime";
 import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
@@ -182,6 +183,10 @@ unchained_pads?: Array<PadCount>,
  * 前からあるチェーンのうち、聞くパッドの変わったもの: 名指ししたパッドだけを聞くようになったか、名指しのないパッドをすべて聞くようになった。
  */
 chain_hearing?: Array<ChainHearing>, 
+/**
+ * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点の数。編集 1 つに 1 つ。
+ */
+removed_time?: Array<RemovedTime>, 
 /**
  * 使っている音声ファイルの状態。`project` の `assets` と同じ順: `state` が `ok` / `missing` / `changed` / `unreadable`。
  * いつも、いま見たもの: あるかと長さだけ (`checked` が `length`)。中身まで読んだ結果 (`asset-verify`) は
