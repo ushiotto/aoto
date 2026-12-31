@@ -899,6 +899,7 @@ impl Launches {
                     active: lane.source.active().map(|active| aoto_core::ActiveReport {
                         launch: active.launch,
                         origin: active.origin,
+                        counted: active.counted,
                         moved: active.moved,
                     }),
                     song: match lane.source {

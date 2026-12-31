@@ -108,6 +108,7 @@ fn moved_to(s: &Session, applied: u64, launch: u64, moved: Option<ClipId>) -> La
             active: Some(ActiveReport {
                 launch,
                 origin: ClipOrigin::at(beats(4.0)),
+                counted: beats(4.0),
                 moved,
             }),
             queued: None,

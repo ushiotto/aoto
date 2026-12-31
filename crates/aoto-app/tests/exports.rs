@@ -36,6 +36,7 @@ impl Engine {
         let active = (launch > 0).then_some(ActiveReport {
             launch,
             origin: ClipOrigin::SONG_START,
+            counted: aoto_core::Beats::ZERO,
             moved: None,
         });
         (launch != CLOSED).then(|| LaunchReport {

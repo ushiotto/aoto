@@ -219,6 +219,11 @@ impl Noting {
         self.open.then(|| home.start.saturating_add(most))
     }
 
+    /// 録り始めた、曲の拍 (重ねて録るなら、クリップの頭から進んだ長さ)。
+    pub(crate) fn began(&self) -> Option<Beats> {
+        self.home.map(|own| own.start)
+    }
+
     pub(crate) const fn has_begun(&self) -> bool {
         self.home.is_some()
     }
