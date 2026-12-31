@@ -207,6 +207,7 @@ pub(crate) fn library_set(folder: Option<&str>) -> Request {
 pub(crate) fn record_start(track: usize, scene: usize) -> Request {
     Request::RecordStart {
         slot: slot(track, scene),
+        quantize: None,
         expected: Expected::NOTHING,
     }
 }

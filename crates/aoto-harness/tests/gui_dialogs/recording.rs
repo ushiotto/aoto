@@ -168,7 +168,14 @@ impl Studio {
 
     fn start(&mut self) {
         let (slot, expected) = (self.slot(), expecting(&self.app.view()));
-        let started = run(&mut self.app, &Request::RecordStart { slot, expected });
+        let started = run(
+            &mut self.app,
+            &Request::RecordStart {
+                slot,
+                quantize: None,
+                expected,
+            },
+        );
         let take = started.recording.expect("a recording").take;
         self.place.name_run(&take, TAKES);
     }

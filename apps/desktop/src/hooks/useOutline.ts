@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { read } from "../api";
 import { createOutlineStore } from "../logic/outlineStore";
 import { createPartStore, finestOf, type PartStore, type PartWish } from "../logic/partStore";
@@ -42,7 +42,8 @@ function useWanted(store: PartStore, { asset, sha256, ready }: OutlineOf, part: 
  */
 export function useOutline({ asset, sha256, ready }: OutlineOf): SampleOutline | null {
   useEffect(() => (ready ? STORE.want({ sha256, asset }) : undefined), [ready, asset, sha256]);
-  const outline = useSyncExternalStore(STORE.subscribe, () => STORE.outline(sha256));
+  const subscribe = useCallback((changed: () => void) => STORE.subscribe(sha256, changed), [sha256]);
+  const outline = useSyncExternalStore(subscribe, () => STORE.outline(sha256));
   return ready ? outline : null;
 }
 

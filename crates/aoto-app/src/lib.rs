@@ -134,6 +134,8 @@ mod later;
 mod level;
 mod midi_export;
 mod midi_files;
+mod note_recording;
+mod noting;
 mod on_file;
 mod order;
 pub mod performance;
@@ -241,6 +243,8 @@ pub struct App {
     recordings: Recordings,
     /// 演奏を曲に録っていること。
     performing: song_recording::Performing,
+    /// 弾いた音をノートに録っていること。
+    notes: note_recording::NoteRecordings,
     /// 利用者のライブラリ (プリセット) がどこにあるか。渡されていなければ、使わない理由。
     home: Result<LibraryHome, String>,
     /// 音のフォルダの設定と索引がどこにあるか。渡されていなければ、使わない理由。

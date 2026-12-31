@@ -8,7 +8,7 @@ import { laneKey } from "./laneValues";
 import { samePoints, type Points } from "./lanePoints";
 import { envelopeText } from "./mapWords";
 import { insideOf, keyOf } from "./routing";
-import { samplerOf, soundOf } from "./sampler";
+import { assetOf, samplerOf, soundOf } from "./sampler";
 
 /** 押したときに見ていた中身 (`seen`) と、送る直前の中身 (`now`)。 */
 export interface Between {
@@ -68,8 +68,8 @@ export const onlySeenNotes: Premise<InSlot> = (at, { seen, now }) => {
   return notesIn(now, at).every(({ id }) => drawn.has(id));
 };
 
-const lfoThere: Premise<{ track: Id; lfo: Id }> = ({ track, lfo }, { now }) =>
-  trackIn(now, track)?.lfos?.some(({ id }) => id === lfo.id) === true;
+const lfoThere: Premise<{ track: At; lfo: Id }> = ({ track, lfo }, { now }) =>
+  (track === "master" ? now.master : trackIn(now, track))?.lfos?.some(({ id }) => id === lfo.id) === true;
 
 type OnLine = InSlot & Pick<Extract<ScreenCommand, { type: "envelope_clear" }>, "target">;
 const lineIn = (project: Project, at: OnLine) => pointsAt(contentIn(project, at), envelopeText(at.target));
@@ -89,7 +89,7 @@ type PointCommand = Exclude<LineCommand, { type: "envelope_arm" | "envelope_resu
 export const isLine = (command: SentCommand): command is LineCommand => /^(?:envelope|lfo)_/u.test(command.type);
 export function holdsLine(command: LineCommand, between: Between): boolean {
   if (command.type === "envelope_arm") return true;
-  if (command.type === "lfo_add") return trackThere(command, between);
+  if (command.type === "lfo_add") return hostIn(between.now, command.track) !== undefined;
   if ("lfo" in command) return lfoThere(command, between);
   if (command.type !== "envelope_resume") return holdsPoints(command, between);
   return command.scope.type === "all" || findHost(between.now, hostIdOf(command.scope.track)) !== undefined;
@@ -170,8 +170,7 @@ export const sendThere: Premise<{ track: Id; to: Id }> = ({ track, to }, { now }
 export const mappingThere: Premise<{ mapping: Id }> = ({ mapping }, { now }) =>
   now.mappings?.some(({ id }) => id === mapping.id) === true;
 
-const fileOf = (project: Project, { id }: Id) =>
-  project.assets?.find((asset) => asset.id === id)?.source.content.sha256;
+const fileOf = (project: Project, { id }: Id) => assetOf(project, id)?.source.content.sha256;
 
 /** サンプラーの音が、見ていたもの (同じデバイスの、同じ音声ファイルの、同じ中身)。 */
 export const sameSound: Premise<{ track: At }> = ({ track }, { seen, now }) =>

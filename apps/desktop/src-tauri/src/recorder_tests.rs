@@ -169,6 +169,7 @@ impl Studio {
                 track: 1.into(),
                 scene: scene.into(),
             },
+            quantize: None,
             expected: ANY,
         }
     }

@@ -130,7 +130,11 @@ impl Start {
         let clip = Command::ClipSet { track, scene, name };
         session.dispatch(&clip).expect("a clip");
         let (shape, rate) = (LfoShape::Sine, LfoRate::Hz(1.0));
-        let lfo = Command::LfoAdd { track, shape, rate };
+        let lfo = Command::LfoAdd {
+            track: Host::Track(track),
+            shape,
+            rate,
+        };
         session.dispatch(&lfo).expect("an LFO");
         for (how, device) in &self.driven {
             let (device, param) = ((*device).into(), ParamId::GainDb);
@@ -154,7 +158,7 @@ impl Start {
                     }],
                 },
                 1 => Command::LfoSetDepth {
-                    track,
+                    track: Host::Track(track),
                     lfo: 1.into(),
                     target,
                     depth: 0.5,

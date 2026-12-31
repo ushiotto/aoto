@@ -54,6 +54,8 @@ pub enum TakeEnd {
     SongFull,
     /// 弾いた音を重ねていたクリップが鳴りやんだ (止めた、別のクリップに替わった、消した)。
     ClipLeft,
+    /// クリップ 1 つに入るノートの数の上限に来た。
+    ClipFull,
     /// アプリを終えた。
     Quit,
 }
@@ -75,6 +77,7 @@ impl TakeEnd {
             Self::Crowded => "crowded",
             Self::SongFull => "song_full",
             Self::ClipLeft => "clip_left",
+            Self::ClipFull => "clip_full",
             Self::Quit => "quit",
         }
     }

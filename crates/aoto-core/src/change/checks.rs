@@ -5,6 +5,7 @@ use crate::command::CommandError;
 use crate::envelope::{check_song_lines, check_targets};
 use crate::ids::AssetId;
 use crate::lfo::check_lfos;
+use crate::mixer::Master;
 use crate::project::{check_follows, Clip, Project, Track};
 
 /// `clip` が鳴らすアセットが、表にあるか。
@@ -26,6 +27,14 @@ pub(super) fn check_track_targets(track: &Track) -> Result<(), CommandError> {
     check_targets(track).map_err(|(spot, problem)| broken(format!("{spot}: {problem}")))?;
     check_song_lines(track).map_err(|problem| broken(format!("along the song: {problem}")))?;
     check_lfos(track).map_err(|(lfo, problem)| broken(format!("LFO {lfo}: {problem}")))
+}
+
+/// 変更を当てたあとのマスターの、曲の線と LFO の先が、どれもマスターにあるか。
+pub(super) fn check_master_targets(master: &Master) -> Result<(), CommandError> {
+    let checked = master.check_lines();
+    checked.map_err(|problem| broken(format!("the master along the song: {problem}")))?;
+    let checked = master.check_lfos();
+    checked.map_err(|(lfo, problem)| broken(format!("LFO {lfo} of the master: {problem}")))
 }
 
 /// 変更を当てたあとの (か、これから入れる) `track` のフォローアクションが、そのトラックにあるクリップだけを名指ししているか。

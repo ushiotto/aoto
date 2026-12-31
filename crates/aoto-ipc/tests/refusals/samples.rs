@@ -721,6 +721,7 @@ fn plain_of_the_app() -> Vec<AppReason> {
             folder: "/Users/me/Sounds".to_owned(),
         },
         AppReason::PunchIsOver,
+        AppReason::NoRoomForNotes,
         AppReason::EmptyTake,
         AppReason::TakePlaced,
     ]
@@ -791,7 +792,6 @@ pub fn of_the_app() -> Vec<AppReason> {
         PresetPlace::OtherPart,
         PresetPlace::WholeRack,
         PresetPlace::NotARack,
-        PresetPlace::NoLfoHere,
     ];
     all.extend(places.map(|why| AppReason::PresetMisfit {
         name: "Warm".to_owned(),

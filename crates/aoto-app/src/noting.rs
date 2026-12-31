@@ -1,0 +1,522 @@
+//! 弾いた鍵の印 ([`aoto_engine::jot`]) から、クリップに入れるノートを作る。計算だけで、文書にも音にも触らない。
+//!
+//! - **新しいクリップ**: 始まりから終わりまでを、曲の小節に切り上げた長さ。途中で折り返したら (ループ、パンチの 2 度め)、最後に回った
+//!   範囲ちょうどの長さで、どの周で弾いたものも重ねる。範囲の外で弾いたものは入らず、数える。
+//! - **重ねるとき**: 位置は、弾いたときのクリップの長さで決める。並べるときのクリップより後ろになったものは入らず、数える
+//!   (長さを縮めたら、鳴らないところ)。
+//! - **クリップの終わりを越えて押さえていた鍵** は、終わりまでと、頭からの 2 つに分ける: エンジンは、クリップの終わりを越えて鳴らさない。
+//!   1 周ぶんより長く押さえていたら、クリップいっぱいの 1 つにする。
+//! - **格子に寄せる** なら、始まりだけを、いちばん近い線へ。それがクリップの終わりなら、頭へ。長さは変えない。
+
+use std::collections::BTreeMap;
+
+use aoto_core::{Beats, NewNote, QuantizeGrid, TakeEnd};
+use aoto_engine::jot::{Jot, Jotted};
+
+/// ノートのいちばん短い長さ。押したフレームのうちに離した鍵も、鳴ったなら残す。
+const SHORTEST: Beats = Beats::from_ticks(1);
+
+/// 押さえていたひと続き、`[start, end)`。新しいクリップなら曲の拍、重ねているならクリップの中の位置 (終わりは、越えてよい)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Piece {
+    start: Beats,
+    end: Beats,
+}
+
+/// 鍵 1 つを 1 度押したもの。周をまたいで押さえていたら、周ごとの `pieces`。
+#[derive(Debug, Clone, PartialEq)]
+struct Press {
+    pitch: u8,
+    velocity: u8,
+    pieces: Vec<Piece>,
+    /// まだ押さえているなら、いまの周での始まり。
+    since: Option<Beats>,
+}
+
+/// 新しいクリップの範囲。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Home {
+    start: Beats,
+    /// 折り返していれば、範囲の終わり。
+    end: Option<Beats>,
+}
+
+/// 書き取っているもの。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Noting {
+    /// 押した順。
+    presses: Vec<Press>,
+    /// 押さえている鍵の、`presses` での場所。
+    held: BTreeMap<u64, usize>,
+    home: Option<Home>,
+    /// 重ねているクリップの、いまの長さ。
+    lap: Option<Beats>,
+    open: bool,
+    /// 最後に閉じた拍。
+    closed: Option<Beats>,
+    bent: bool,
+    ended: Option<TakeEnd>,
+}
+
+/// クリップに入れるもの。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Written {
+    /// 新しいクリップの長さ (拍)。重ねるなら、いまの長さ。
+    pub(crate) beats: f64,
+    /// 始まりの順 (同じなら、低い音から)。
+    pub(crate) notes: Vec<NewNote>,
+    /// 範囲の外で弾いたので、入れなかった数。
+    pub(crate) outside: usize,
+}
+
+/// どこに入れるか。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Into {
+    /// 新しいクリップ。長さは `bar` の倍数で、`most` まで。
+    New { bar: Beats, most: Beats },
+    /// 長さが `length` のクリップに重ねる。
+    Over { length: Beats },
+}
+
+impl Noting {
+    pub(crate) fn hear(&mut self, jot: &Jot) {
+        let at = jot.at;
+        match jot.what {
+            Jotted::Opened { lap } => self.enter(at, lap),
+            Jotted::Turned { closed, lap } => {
+                self.leave(closed);
+                self.enter(at, lap);
+                self.hold_on(at);
+            }
+            Jotted::Closed { .. } => self.close(at),
+            Jotted::Struck {
+                key,
+                pitch,
+                velocity,
+            } => {
+                // パンチに 2 度めに入ったときは、押さえたままの鍵が、もう 1 度出る。
+                let known = self.held.get(&key).copied();
+                let since = Some(at);
+                if let Some(own) = known.and_then(|index| self.presses.get_mut(index)) {
+                    own.since = since;
+                } else {
+                    self.held.insert(key, self.presses.len());
+                    self.presses.push(Press {
+                        pitch,
+                        velocity,
+                        pieces: Vec::new(),
+                        since,
+                    });
+                }
+            }
+            Jotted::Let { key } => {
+                let index = self.held.remove(&key);
+                if let Some(own) = index.and_then(|index| self.presses.get_mut(index)) {
+                    own.let_go(at, self.lap);
+                }
+            }
+            Jotted::Early {
+                pitch,
+                velocity,
+                length,
+            } => {
+                let mut own = Press {
+                    pitch,
+                    velocity,
+                    pieces: Vec::new(),
+                    since: Some(at),
+                };
+                own.let_go(at.saturating_add(length), self.lap);
+                self.presses.push(own);
+            }
+            Jotted::Bent => self.bent = true,
+            Jotted::Ended(why) => {
+                if self.open {
+                    self.close(at);
+                }
+                self.held.clear();
+                self.ended = Some(why);
+            }
+        }
+    }
+
+    /// 押した数。
+    pub(crate) fn count(&self) -> usize {
+        self.presses.len()
+    }
+
+    /// 重ねているクリップの、鳴っていたときの長さ。
+    pub(crate) const fn lap(&self) -> Option<Beats> {
+        self.lap
+    }
+
+    /// 新しいクリップが、長さの上限に届く拍。折り返したら、範囲の長さで決まるので、ない。
+    pub(crate) fn limit(&self) -> Option<Beats> {
+        let home = self
+            .home
+            .filter(|own| self.lap.is_none() && own.end.is_none())?;
+        let most = Beats::from_f64(aoto_core::MAX_CLIP_BEATS).ok()?;
+        self.open.then(|| home.start.saturating_add(most))
+    }
+
+    pub(crate) const fn has_begun(&self) -> bool {
+        self.home.is_some()
+    }
+
+    pub(crate) const fn bent(&self) -> bool {
+        self.bent
+    }
+
+    pub(crate) const fn ended(&self) -> Option<TakeEnd> {
+        self.ended
+    }
+
+    /// クリップに入れるもの。まだ押さえている鍵は、最後に閉じたところまで (終わりの印を聞いてから呼ぶ)。
+    pub(crate) fn written(&self, into: Into, grid: Option<QuantizeGrid>) -> Written {
+        let (start, length, splits) = match into {
+            Into::Over { length } => (Beats::ZERO, length, true),
+            Into::New { bar, most } => {
+                let Some(home) = self.home else {
+                    return Written::default();
+                };
+                let end = home.end.or(self.closed).unwrap_or(home.start);
+                let own = end.checked_sub(home.start).unwrap_or(Beats::ZERO);
+                let bar = bar.ticks().max(1);
+                let whole = own.ticks().div_ceil(bar).max(1).saturating_mul(bar);
+                let length = if home.end.is_some() {
+                    own
+                } else {
+                    Beats::from_ticks(whole)
+                };
+                (home.start, length.min(most), home.end.is_some())
+            }
+        };
+        let folds = matches!(into, Into::Over { .. });
+        let mut written = Written {
+            beats: length.to_f64(),
+            ..Written::default()
+        };
+        let mut notes = Vec::new();
+        for own in &self.presses {
+            let Some((at, held)) = own.inside(start, length, folds) else {
+                written.outside += 1;
+                continue;
+            };
+            let mut push = |at: Beats, held: Beats| notes.push((at, own.pitch, held, own.velocity));
+            let at = grid.map_or(at, |grid| nearest(at, grid, length));
+            let rest = length.checked_sub(at).unwrap_or(Beats::ZERO);
+            if held >= length {
+                push(Beats::ZERO, length);
+            } else if held <= rest {
+                push(at, held);
+            } else {
+                push(at, rest);
+                if let Some(over) = held.checked_sub(rest).filter(|_| splits) {
+                    push(Beats::ZERO, over);
+                }
+            }
+        }
+        notes.sort_by_key(|(at, pitch, ..)| (*at, *pitch));
+        let notes = notes.into_iter();
+        written.notes = notes
+            .map(|(at, pitch, held, velocity)| NewNote {
+                pitch,
+                start: at.to_f64(),
+                length: held.to_f64(),
+                velocity,
+            })
+            .collect();
+        written
+    }
+
+    fn enter(&mut self, at: Beats, lap: Option<Beats>) {
+        // 2 度めに入った: 前に閉じたところまでが、1 周。
+        let end = self.closed;
+        self.home = Some(Home { start: at, end });
+        self.lap = lap;
+        self.open = true;
+    }
+
+    /// いまの周を `at` で終える。鍵は、まだ押さえている。
+    fn leave(&mut self, at: Beats) {
+        for index in self.held.values() {
+            if let Some(own) = self.presses.get_mut(*index) {
+                own.let_go(at, self.lap);
+            }
+        }
+        self.closed = Some(at);
+    }
+
+    fn hold_on(&mut self, at: Beats) {
+        for index in self.held.values() {
+            if let Some(own) = self.presses.get_mut(*index) {
+                own.since = Some(at);
+            }
+        }
+    }
+
+    fn close(&mut self, at: Beats) {
+        self.leave(at);
+        self.open = false;
+    }
+}
+
+impl Press {
+    fn let_go(&mut self, end: Beats, lap: Option<Beats>) {
+        if let Some(start) = self.since.take() {
+            let length = end.checked_sub(start).unwrap_or(Beats::ZERO).max(SHORTEST);
+            let lap = lap.map(Beats::ticks).filter(|lap| *lap > 0);
+            let start = lap.map_or(start, |lap| Beats::from_ticks(start.ticks() % lap));
+            let end = start.saturating_add(length);
+            self.pieces.push(Piece { start, end });
+        }
+    }
+
+    /// 範囲 `[start, start + length)` に入るぶん: 頭からの位置と、合わせた長さ。`folds` なら、範囲を越えたぶんは次の周のもの。
+    fn inside(&self, start: Beats, length: Beats, folds: bool) -> Option<(Beats, Beats)> {
+        let end = start.saturating_add(length);
+        let mut found = None;
+        for piece in &self.pieces {
+            let to = if folds { piece.end } else { piece.end.min(end) };
+            let from = piece.start.max(start);
+            if let Some(held) = to.checked_sub(from).filter(|own| *own > Beats::ZERO) {
+                if from < end {
+                    let (_, all) = found.get_or_insert((from, Beats::ZERO));
+                    *all = all.saturating_add(held);
+                }
+            }
+        }
+        let (from, all) = found?;
+        Some((from.checked_sub(start)?, all))
+    }
+}
+
+/// `at` を、いちばん近い線へ。`length` から先なら、頭へ。
+fn nearest(at: Beats, grid: QuantizeGrid, length: Beats) -> Beats {
+    let step = Beats::from_f64(grid.beats()).map_or(1, Beats::ticks).max(1);
+    let line = Beats::from_ticks((at.ticks() + step / 2) / step * step);
+    if line < length {
+        line
+    } else {
+        Beats::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aoto_core::SampleFrame;
+
+    fn beats(at: f64) -> Beats {
+        Beats::from_f64(at).expect("beats")
+    }
+
+    fn heard(jots: &[(f64, Jotted)]) -> Noting {
+        let mut own = Noting::default();
+        for (at, what) in jots {
+            own.hear(&Jot {
+                frame: SampleFrame::ZERO,
+                at: beats(*at),
+                what: *what,
+            });
+        }
+        own
+    }
+
+    const OPEN: Jotted = Jotted::Opened { lap: None };
+    const SHUT: Jotted = Jotted::Closed { whole: false };
+    const DONE: Jotted = Jotted::Ended(TakeEnd::Asked);
+
+    fn on(pitch: u8) -> Jotted {
+        Jotted::Struck {
+            key: pitch.into(),
+            pitch,
+            velocity: 100,
+        }
+    }
+
+    fn off(pitch: u8) -> Jotted {
+        Jotted::Let { key: pitch.into() }
+    }
+
+    fn turn(closed: f64) -> Jotted {
+        Jotted::Turned {
+            closed: beats(closed),
+            lap: None,
+        }
+    }
+
+    /// 4 拍の小節の、新しいクリップ。
+    fn new(own: &Noting, grid: Option<QuantizeGrid>) -> (f64, Vec<(u8, f64, f64)>, usize) {
+        let into = Into::New {
+            bar: beats(4.0),
+            most: beats(1_024.0),
+        };
+        plain(own.written(into, grid))
+    }
+
+    fn plain(own: Written) -> (f64, Vec<(u8, f64, f64)>, usize) {
+        let notes = own.notes.iter();
+        let notes = notes
+            .map(|own| (own.pitch, own.start, own.length))
+            .collect();
+        (own.beats, notes, own.outside)
+    }
+
+    #[test]
+    fn a_new_clip_is_whole_bars_from_where_it_began() {
+        let own = heard(&[
+            (8.0, OPEN),
+            (8.5, on(60)),
+            (9.0, on(64)),
+            (9.25, off(60)),
+            (12.5, SHUT),
+            (12.5, DONE),
+        ]);
+        let notes = vec![(60, 0.5, 0.75), (64, 1.0, 3.5)];
+        assert_eq!(new(&own, None), (8.0, notes, 0));
+        assert_eq!((own.count(), own.ended()), (2, Some(TakeEnd::Asked)));
+        // ちょうど小節なら、増えない。
+        let own = heard(&[(0.0, OPEN), (4.0, SHUT), (4.0, DONE)]);
+        assert_eq!(new(&own, None), (4.0, vec![], 0));
+        assert_eq!(new(&heard(&[(0.0, DONE)]), None), (0.0, vec![], 0));
+    }
+
+    /// どの周で弾いたものも重なり、継ぎ目を越えたものは 2 つに分かれ、範囲より前のものは入らない。
+    #[test]
+    fn laps_are_piled_into_the_range_of_the_loop() {
+        let own = heard(&[
+            (2.0, OPEN),
+            (2.5, on(50)),
+            (3.0, off(50)),
+            (3.5, on(51)),
+            (4.5, off(51)),
+            (7.5, on(60)),
+            (4.0, turn(8.0)),
+            (4.25, off(60)),
+            (5.0, on(60)),
+            (5.5, off(60)),
+            (4.0, turn(8.0)),
+            (6.0, SHUT),
+            (6.0, DONE),
+        ]);
+        let notes = vec![
+            (51, 0.0, 0.5),
+            (60, 0.0, 0.25),
+            (60, 1.0, 0.5),
+            (60, 3.5, 0.5),
+        ];
+        assert_eq!(new(&own, None), (4.0, notes, 1));
+    }
+
+    #[test]
+    fn a_key_held_a_whole_lap_is_one_note_of_the_whole_clip() {
+        for (up, expected) in [
+            (1.0, vec![(60, 0.0, 1.0), (60, 1.5, 2.5)]),
+            (1.5, vec![(60, 0.0, 4.0)]),
+            (2.0, vec![(60, 0.0, 4.0)]),
+        ] {
+            let own = heard(&[
+                (0.0, OPEN),
+                (1.5, on(60)),
+                (0.0, turn(4.0)),
+                (up, off(60)),
+                (4.0, DONE),
+            ]);
+            assert_eq!(new(&own, None), (4.0, expected, 0), "{up}");
+        }
+    }
+
+    /// パンチに 2 度めに入ったら、範囲ちょうどの長さ。押さえたままの鍵は、まるごと 1 つ。
+    #[test]
+    fn passes_of_a_punch_are_piled_too() {
+        let own = heard(&[
+            (1.0, OPEN),
+            (2.0, on(60)),
+            (4.0, Jotted::Closed { whole: true }),
+            (1.0, OPEN),
+            (1.0, on(60)),
+            (4.0, Jotted::Closed { whole: true }),
+            (4.0, DONE),
+        ]);
+        assert_eq!(new(&own, None), (3.0, vec![(60, 0.0, 3.0)], 0));
+        assert_eq!(own.count(), 1);
+    }
+
+    #[test]
+    fn an_overdub_is_folded_into_the_clip() {
+        let own = heard(&[
+            (
+                3.0,
+                Jotted::Opened {
+                    lap: Some(beats(2.0)),
+                },
+            ),
+            (3.5, on(60)),
+            (4.5, off(60)),
+            (5.0, on(61)),
+            (
+                6.0,
+                Jotted::Turned {
+                    closed: beats(6.0),
+                    lap: Some(beats(3.0)),
+                },
+            ),
+            (8.0, off(61)),
+            (8.5, on(62)),
+            (8.75, off(62)),
+            (9.0, SHUT),
+            (9.0, DONE),
+        ]);
+        let into = |length| Into::Over {
+            length: beats(length),
+        };
+        // 61 は、長さが変わったあとも、頭から押さえ続けて、合わせて 3 拍。
+        let (beats_now, found, outside) = plain(own.written(into(3.0), None));
+        // 1.5 からの 1 拍は、いまの長さ (3 拍) の中に収まる。
+        assert_eq!((beats_now, outside), (3.0, 0));
+        assert_eq!(found, vec![(61, 0.0, 3.0), (60, 1.5, 1.0), (62, 2.5, 0.25)]);
+        // 並べる前に縮めたら、後ろになったものは入らない。
+        let (_, found, outside) = plain(own.written(into(2.0), None));
+        assert_eq!(found, vec![(60, 0.0, 0.5), (61, 0.0, 2.0), (60, 1.5, 0.5)]);
+        assert_eq!(outside, 1);
+    }
+
+    /// 始まりだけを、近い線へ。終わりに近いものは頭へ、始まる前に押したものは頭のまま。
+    #[test]
+    fn quantising_moves_the_start_and_the_end_of_the_clip_is_its_head() {
+        let early = Jotted::Early {
+            pitch: 40,
+            velocity: 100,
+            length: beats(0.1),
+        };
+        let own = heard(&[
+            (0.0, OPEN),
+            (0.0, early),
+            (1.1, on(60)),
+            (1.3, off(60)),
+            (3.9, on(61)),
+            (3.95, off(61)),
+            (0.0, turn(4.0)),
+            (4.0, DONE),
+        ]);
+        let notes: Vec<_> = new(&own, Some(QuantizeGrid::Sixteenth)).1;
+        let starts: Vec<_> = notes.iter().map(|own| (own.0, own.1)).collect();
+        assert_eq!(starts, vec![(40, 0.0), (61, 0.0), (60, 1.0)]);
+        assert!((notes[2].2 - 0.2).abs() < 1e-6);
+    }
+
+    /// 押したフレームのうちに離した鍵も、長さのあるノートになる。
+    #[test]
+    fn the_shortest_press_is_still_a_note() {
+        let own = heard(&[
+            (0.0, OPEN),
+            (1.0, on(60)),
+            (1.0, off(60)),
+            (2.0, SHUT),
+            (2.0, DONE),
+        ]);
+        let (_, notes, _) = new(&own, None);
+        assert_eq!(notes, vec![(60, 1.0, SHORTEST.to_f64())]);
+    }
+}

@@ -8,7 +8,7 @@ use crate::recovery::{Journalist, Recovery};
 use crate::samples::{Library, SampleLoader};
 use crate::sound_side::Publish;
 use crate::sounds::{Scanner, Scans};
-use crate::{song_recording, writing, App, Sound};
+use crate::{note_recording, song_recording, writing, App, Sound};
 use aoto_core::Session;
 use aoto_file::{Disk, Files, Held, LibraryHome, SoundHome};
 use aoto_ipc::JobKind;
@@ -140,6 +140,7 @@ impl App {
             waiting_look: None,
             recordings: Recordings::new(),
             performing: song_recording::Performing::default(),
+            notes: note_recording::NoteRecordings::default(),
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
             scans: Scans::default(),

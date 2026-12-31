@@ -99,7 +99,12 @@ impl Project {
         Ok(found)
     }
 
-    pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
+    /// 名指されたトラック。
+    ///
+    /// # Errors
+    ///
+    /// そのトラックがないとき。
+    pub fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
         let index = self.track_index(track)?;
         self.tracks
             .get(index)
@@ -243,6 +248,31 @@ impl Project {
         scene: SceneRef,
     ) -> Result<(TrackId, SceneId), CommandError> {
         self.empty_slot(TrackRole::Track, track, scene)
+    }
+
+    /// スロットにある、ノートのクリップ。
+    ///
+    /// # Errors
+    ///
+    /// トラックかシーンがない・スロットが空・ノートのクリップではないとき。
+    pub fn note_clip(
+        &self,
+        track: TrackRef,
+        scene: SceneRef,
+    ) -> Result<(TrackId, SceneId, ClipId), CommandError> {
+        let (track_index, scene_index) = self.slot_index(track, ClipRef::Scene(scene))?;
+        let clip = self.tracks.get(track_index);
+        let clip = clip.and_then(|own| own.clips.get(scene_index)?.as_ref());
+        let row = self.scenes.get(scene_index);
+        let empty = || CommandError::EmptySlot {
+            track,
+            scene: scene.into(),
+        };
+        let (clip, row) = clip.zip(row).ok_or_else(empty)?;
+        if clip.audio().is_some() {
+            return Err(CommandError::SlotTaken { track, scene });
+        }
+        Ok((self.track(track)?.id, row.id, clip.id))
     }
 
     fn empty_slot(

@@ -146,9 +146,12 @@ pub(crate) fn report(project: &Project, measured: Vec<Measured>, whole: bool) ->
                 devices,
                 racks: _,
                 lines,
+                lfos,
             } = &project.master;
-            // 線は、つまみが 0 dB でも音を変える。
-            *volume_db != 0.0 || !devices.is_empty() || !lines.is_empty()
+            // 線も LFO も、つまみが 0 dB でも音を変える。
+            let mut pulls = lfos.iter().flat_map(|own| &own.targets);
+            let sways = pulls.any(|own| own.depth != 0.0);
+            *volume_db != 0.0 || !devices.is_empty() || !lines.is_empty() || sways
         },
     }
 }

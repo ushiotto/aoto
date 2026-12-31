@@ -65,7 +65,11 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         },
         JobStatus { job } => line("job-status", [s(job)]),
         JobCancel { job } => line("job-cancel", job.map(|job| job.to_string())),
-        RecordStart { slot, expected } with expected => line("record-start", [s(&slot.track), s(&slot.scene)]),
+        RecordStart { slot, quantize, expected } with expected => {
+            let mut own = line("record-start", [s(&slot.track), s(&slot.scene)]);
+            own.extend(quantize.map(|grid| format!("--quantize={grid}")));
+            own
+        },
         RecordStop { take, expected } with expected => line("record-stop", take.clone()),
         SongRecordStart { expected } with expected => words(&["song-record-start"]),
         SongRecordStop { turn, expected } with expected => line("song-record-stop", turn.map(|turn| turn.to_string())),

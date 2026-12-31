@@ -404,6 +404,7 @@ fn record() -> Request {
             track: 1.into(),
             scene: 1.into(),
         },
+        quantize: None,
         expected: ANY,
     }
 }

@@ -364,7 +364,7 @@ mod tests {
     fn dials(own: &Session) -> Dials {
         let track = &own.project().tracks[0];
         let source = Source::of(own.project(), track, &Samples::default(), RATE);
-        let (lanes, mods) = (TrackLanes::default(), TrackMods::of(track, RATE));
+        let (lanes, mods) = (TrackLanes::default(), TrackMods::of(&track.lfos, RATE));
         Dials::of(track, &source, (&lanes, &mods), RATE)
     }
 

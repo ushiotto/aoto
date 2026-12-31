@@ -221,6 +221,73 @@ fn a_recording_whose_end_was_not_heard_is_unknown_and_named() {
     unknown(follow_take(&ask, first, &mut |_| (), Until::Settled));
 }
 
+/// `record-stop` は、名前を書けばその 1 つ、書かなければ、入力の録音と弾いた音の両方が終わるまで待つ。
+#[test]
+fn stopping_waits_for_every_recording_it_was_asked_to_end() {
+    let project = temp("follow-both").holding("song.aoto");
+    let audio = "00000000000000a1.0";
+    let going = |answer: &mut Answer, state: &str| {
+        answer.files.recording = Some(
+            serde_json::from_value(serde_json::json!({
+                "take": audio, "state": state, "document": audio,
+                "track": 1, "scene": 1, "sample_rate": 48_000, "channels": 1, "frames": 9,
+            }))
+            .expect("a recording"),
+        );
+    };
+    let playing = |answer: &mut Answer| {
+        answer.files.note_recording = Some(
+            serde_json::from_value(serde_json::json!({
+                "take": "notes-1", "document": audio, "track": 2, "scene": 1,
+                "over": false, "begun": true, "notes": 3, "stopping": true,
+            }))
+            .expect("notes"),
+        );
+    };
+    let stop = |wanted: Option<&str>, problem: Option<&str>| {
+        let mut first = opened(&project);
+        going(&mut first, "recording");
+        playing(&mut first);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |request: &Request| {
+            let Request::TakeStatus { take } = request else {
+                panic!("{request:?}");
+            };
+            asked.borrow_mut().push(take.clone());
+            let mut answer = opened(&project);
+            if take == "notes-1" {
+                let mut own = serde_json::json!({
+                    "take": "notes-1", "document": audio, "track": 2, "end": "asked", "scene": 1,
+                    "notes": 3, "as_asked": true, "new_scene": false, "left_out": 0, "lost": 0,
+                    "bent": false, "revision": 4,
+                });
+                if let Some(problem) = problem {
+                    own["problem"] = problem.into();
+                }
+                answer.files.note_recorded = Some(serde_json::from_value(own).expect("a result"));
+                going(&mut answer, "finishing");
+            } else {
+                let own = serde_json::json!({
+                    "take": audio, "fate": { "state": "nothing" }, "frames": 9,
+                    "sample_rate": 48_000, "summary": null, "gaps": [],
+                });
+                answer.files.take = Some(serde_json::from_value(own).expect("a result"));
+            }
+            Ok(answer)
+        };
+        let done = follow_stop(&ask, first, wanted, &mut |_| ()).map(|_| ());
+        (asked.into_inner(), done.is_ok())
+    };
+    let both = vec!["notes-1".to_owned(), audio.to_owned()];
+    assert_eq!(stop(None, None), (both.clone(), true));
+    assert_eq!(
+        stop(Some("notes-1"), None),
+        (vec!["notes-1".to_owned()], true)
+    );
+    assert_eq!(stop(Some(audio), None), (vec![audio.to_owned()], true));
+    assert_eq!(stop(None, Some("no room")), (both, false));
+}
+
 #[test]
 fn an_app_that_cannot_be_found_may_be_another_version() {
     let folder = temp("no-app");

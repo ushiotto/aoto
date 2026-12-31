@@ -5,6 +5,7 @@
 // ファイルは、プロジェクトを変えずに直せる (同じ中身のファイルを戻した) ので、そのことが見えたら、結果を忘れる。
 import type { AssetId, AssetStatus, Request, ResultOf, View } from "../types";
 import { stateOf } from "./sampleState";
+import { fileIn } from "./soundIndex";
 
 /** 確かめた結果と、それが言っている文書・保存先・revision。 */
 export interface Checked {
@@ -27,7 +28,8 @@ export function resultIn(view: View): Checked | null {
   return { of: view.result_of ?? placeOf(view), states: new Map(states.map(({ asset, state }) => [asset, state])) };
 }
 
-const seenState = (view: View, id: AssetId) => view.asset_files?.find((file) => file.asset === id)?.state;
+/** ディスクの上のファイルの、いま見える状態。 */
+export const seenState = (view: View, id: AssetId) => fileIn(view.asset_files, id)?.state;
 const isRead = (view: View, id: AssetId) => stateOf(view, id)?.state === "ready";
 
 const without = (checked: Checked, gone: (id: AssetId, state: AssetStatus) => boolean): Checked => ({

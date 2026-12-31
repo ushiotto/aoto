@@ -24,8 +24,8 @@ test("no two reasons read the same", () => {
 
 test.each<[AppReason, string]>([
   [
-    { name: "preset_misfit", of: { name: "Warm", why: "no_lfo_here" } },
-    "「Warm」は、LFO を含むので、マスターには入れられません",
+    { name: "preset_misfit", of: { name: "Warm", why: "not_a_rack" } },
+    "「Warm」は、ラックではないので、ラックとは替えられません。先にラックを消してから入れてください",
   ],
   [
     { name: "unread_sounds", of: { names: "a.wav, b.wav" } },

@@ -3,6 +3,7 @@ import type { Asset, AssetId, AssetSource, Device, ParamId, Project, Track } fro
 import type { ScreenCommand } from "./action";
 import type { KnobParam } from "./chain";
 import type { HostId } from "./slots";
+import { assetIn } from "./soundIndex";
 
 /** 音源のデバイス。サンプラーの設定も、ここに入っている (ほかの音源を選んでいても、残っている)。 */
 export type Source = Extract<Device, { kind: "instrument" }>;
@@ -19,7 +20,7 @@ export const samplerIn = (device: Device): Source | null =>
   isSourceDevice(device) && device.instrument === "sampler" ? device : null;
 
 export const assetOf = (project: Project, id: AssetId | null): Asset | null =>
-  project.assets?.find((asset) => asset.id === id) ?? null;
+  id === null ? null : (assetIn(project.assets, id) ?? null);
 
 /** トラック `id` の、サンプラーとして鳴る音源のデバイス。もう無い・ほかの音源・マスターなら null。 */
 export function samplerOf(project: Project, id: HostId): Source | null {

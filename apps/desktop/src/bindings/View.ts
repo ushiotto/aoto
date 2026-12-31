@@ -19,6 +19,8 @@ import type { MidiListing } from "./MidiListing";
 import type { MidiPlaced } from "./MidiPlaced";
 import type { MidiWritten } from "./MidiWritten";
 import type { NotReopened } from "./NotReopened";
+import type { NoteRecorded } from "./NoteRecorded";
+import type { NoteRecording } from "./NoteRecording";
 import type { PadCount } from "./PadCount";
 import type { Playhead } from "./Playhead";
 import type { PresetReport } from "./PresetReport";
@@ -213,6 +215,14 @@ song_recording?: SongRecording,
  * このアプリで最後に曲に録った演奏の結果。どの答えにも出る。
  */
 song_recorded?: SongRecorded, 
+/**
+ * 弾いた音をノートに録っている。どの答えにも出る。なければ、項目ごと出ない。
+ */
+note_recording?: NoteRecording, 
+/**
+ * このアプリで最後に、弾いた音をノートに録った結果。どの答えにも出る。
+ */
+note_recorded?: NoteRecorded, 
 /**
  * このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
  */
