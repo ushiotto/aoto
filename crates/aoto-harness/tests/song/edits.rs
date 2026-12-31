@@ -203,9 +203,8 @@ fn editing_a_note_of_the_right_part_leaves_the_left_and_the_other_notes_alone() 
             };
             run(&mut edited, &[change]);
         }
-        // はじめから直してあったもの。名前が同じになるように、直す前の計画を 1 度作る。
-        let mut early = Stage::new(&song, Play::Song);
-        early.edit(&edited, true);
+        // はじめから直してあったもの。
+        let mut early = Stage::new(&edited, Play::Song);
         let expected = early.render(frames);
         let mut stage = Stage::new(&song, Play::Song);
         let mut heard = stage.render(frames_of(&song, SR, 1.7));
@@ -224,9 +223,9 @@ fn editing_a_note_of_the_right_part_leaves_the_left_and_the_other_notes_alone() 
     }
 }
 
-/// 覚えているのは、同じ計画の作り手だけ: 左を消してから開き直すと、右は自分の ID で鳴る。開き直すまでは、もとのまま。
+/// 左を消した右の声は、もとの名前で押さえられている。続けて計画を作った作り手でも、開き直したあとのように、はじめて見た作り手でも。
 #[test]
-fn the_names_of_a_split_are_kept_in_the_session_and_not_after_reopening() {
+fn the_names_of_a_split_are_kept_even_by_a_planner_that_never_saw_the_left() {
     let (_, mut song) = rolling().remove(0);
     let track = song
         .project()
@@ -252,14 +251,14 @@ fn the_names_of_a_split_are_kept_in_the_session_and_not_after_reopening() {
         run(&mut song, &commands);
         kept.edit(&song, true);
     }
-    let right = ids(&song, 0);
+    assert!(ids(&song, 0).iter().all(|id| !original.contains(id)));
     kept.render(at);
     let mut reopened = Stage::new(&song, Play::Song);
     reopened.render(at);
     let (kept, reopened) = (heard(&kept), heard(&reopened));
-    assert!(!kept.is_empty() && kept.len() == reopened.len());
+    assert!(!kept.is_empty());
+    assert_eq!(kept, reopened);
     assert!(kept.iter().all(|id| original.contains(id)));
-    assert!(reopened.iter().all(|id| right.contains(id)));
 }
 
 pub(super) fn seek(beats: f64) -> Command {
