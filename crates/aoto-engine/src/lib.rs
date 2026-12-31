@@ -45,7 +45,6 @@ pub mod row;
 pub mod scheduler;
 mod slots;
 mod song;
-pub mod song_time;
 mod span;
 mod stems;
 mod stream;
@@ -884,8 +883,12 @@ impl Engine {
                     lead: before,
                 } => {
                     // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
-                    self.slots.lanes.iter_mut().for_each(|lane| lane.wrap(by));
-                    self.slots.row.wrap(by);
+                    for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
+                        if let Some(lane) = self.slots.lanes.get_mut(*route) {
+                            lane.wrap(track, by, start);
+                        }
+                    }
+                    self.slots.row.wrap(plan.rows(), by, start);
                     // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
                     self.shift_live(-signed(by.ticks()));
                     self.beat = signed(start.ticks());

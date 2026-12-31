@@ -100,7 +100,7 @@ impl std::error::Error for WavetableError {}
 type Complex = [f64; 2];
 
 /// 2 の累乗の長さの FFT。`inverse` のときも 1/N は掛けない。
-fn fft(data: &mut [Complex], inverse: bool) {
+pub(crate) fn fft(data: &mut [Complex], inverse: bool) {
     let n = data.len();
     if n < 2 {
         return;
@@ -298,6 +298,12 @@ impl Wavetable {
         self.data.get(of(level)..of(level + 1)).unwrap_or_default()
     }
 
+    /// `frame` 番めの波形 1 周期の、いちばん細かい段。
+    pub(crate) fn cycle(&self, frame: usize) -> Vec<f64> {
+        let own = self.step(frame, 0).iter().skip(BEFORE).take(length_of(0));
+        own.copied().map(f64::from).collect()
+    }
+
     /// `frame` 番めの波形の `level` 段の、前半の平均。
     #[inline]
     fn half(&self, frame: usize, level: usize) -> f32 {
@@ -403,7 +409,22 @@ fn spectrum_of(wave: &[f64]) -> Vec<Complex> {
     spectrum
 }
 
-/// [`WAVETABLE_SIZE`] より短い 1 周期 `wave` と、同じ倍音を持つ波形の、長さ [`WAVETABLE_SIZE`] のスペクトル。もとの点では、もとの値を通る。
+/// どんな長さの 1 周期 `wave` も、[`WAVETABLE_SIZE`] フレームにする。ちょうどの長さなら、値は変えない。ほかの長さなら、直流は取り除く。
+pub(crate) fn stretched(wave: &[f64]) -> Vec<f32> {
+    if wave.len() == WAVETABLE_SIZE {
+        return wave.iter().map(|value| to_table(*value)).collect();
+    }
+    let mut spectrum = stretched_spectrum_of(wave);
+    fft(&mut spectrum, true);
+    let scale = 1.0 / WAVETABLE_SIZE as f64;
+    spectrum
+        .iter()
+        .map(|[re, _]| to_table(re * scale))
+        .collect()
+}
+
+/// 1 周期 `wave` と、同じ倍音を持つ波形の、長さ [`WAVETABLE_SIZE`] のスペクトル。[`WAVETABLE_SIZE`] より短ければ、もとの点では、もとの値を
+/// 通る。長ければ、表に入らない倍音 ([`TOP_HARMONICS`] より上) は捨てる。
 fn stretched_spectrum_of(wave: &[f64]) -> Vec<Complex> {
     let count = wave.len();
     let turn = |at: usize| (at as f64 / count as f64 * TAU).sin_cos();
@@ -411,7 +432,7 @@ fn stretched_spectrum_of(wave: &[f64]) -> Vec<Complex> {
     // 頭の値を引いておく: 直流だけの波形は、丸めも残さず、無音になる。
     let first = wave.first().copied().unwrap_or_default();
     let mut spectrum: Vec<Complex> = vec![[0.0, 0.0]; WAVETABLE_SIZE];
-    for harmonic in 1..=count / 2 {
+    for harmonic in 1..=(count / 2).min(TOP_HARMONICS) {
         let [mut re, mut im] = [0.0, 0.0];
         for (at, value) in wave.iter().enumerate() {
             let own = turns.get(at * harmonic % count).copied();

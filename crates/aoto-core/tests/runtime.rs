@@ -357,7 +357,7 @@ fn undo_after_reading_a_session_back_does_not_bring_playback_back() {
     let mut opened: Session =
         serde_json::from_str(&serde_json::to_string(&s).expect("save")).expect("open");
     opened.dispatch(&Command::Undo).expect("undo");
-    assert_eq!(opened.project().tempo, 174.0);
+    assert_eq!(opened.project().tempo_at_start(), 174.0);
     assert_eq!(opened.runtime().playing(), []);
     assert_eq!(
         opened.dispatch(&Command::Undo),

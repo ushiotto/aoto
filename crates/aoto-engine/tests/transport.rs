@@ -8,13 +8,13 @@
 
 #![cfg(test)]
 
+use aoto_core::SongTime;
 use aoto_core::{
     BeatPosition, BeatRange, Beats, Bpm, Command, Filter, FollowDeed, FollowUnit, Generation,
     LaunchQuantize, MixParam, ParamId, SampleFrame, SampleRate, Session, SongPosition,
     TimeSignature, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::song_time::SongTime;
 use aoto_engine::timeline::Timeline;
 use aoto_engine::transport::{
     Transport, TransportPlan, Turn, CLICK_ACCENT_HZ, CLICK_BEAT_HZ, CLICK_SECONDS,

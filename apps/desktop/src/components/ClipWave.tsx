@@ -4,7 +4,7 @@ import type { Turning } from "../hooks/useTurn";
 import type { WaveHand } from "../hooks/useWaveWindow";
 import type { SoundClip } from "../logic/clips";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes } from "../logic/clipWave";
-import { beatLines } from "../logic/warp";
+import { slotClipBeats, slotClipTime } from "../logic/slotClipTime";
 import type { Asset, SampleOutline, View, WarpMarker } from "../types";
 import { WavePlot } from "./WavePlot";
 import { WaveSight } from "./WaveSight";
@@ -50,7 +50,7 @@ export function ClipWave({
 }: Props) {
   const { audio } = clip;
   const { source } = asset;
-  const time = { length: clip.length_beats, tempo: view.project.tempo };
+  const time = slotClipTime(view.project, clip);
   const hits = useLoopHits(view, asset, clip, outline);
   const handles = clipHandles(audio, source, time.tempo, hits);
   return (
@@ -63,7 +63,7 @@ export function ClipWave({
       {...clipDrawing(audio, source, time, hits)}
       handles={handles}
       textOf={(handle) => clipHandleText(handle, source)}
-      beats={beatLines(audio, view.project.transport.time_signature, sight.seen)}
+      beats={slotClipBeats(view.project, audio, sight.seen)}
       above={above}
       over={over}
       notes={[...clipNotes(audio, source, time, hits), ...notes]}

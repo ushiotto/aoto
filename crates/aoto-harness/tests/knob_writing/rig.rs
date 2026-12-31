@@ -360,7 +360,7 @@ impl Rig {
                 .moved
                 .unwrap_or_else(|| asked.expect("a launch of ours").1),
             elapsed: own.origin.elapsed(heard.position).to_f64(),
-            pace: project.tempo / 60_000.0,
+            pace: project.tempo_at_start() / 60_000.0,
         })
     }
 

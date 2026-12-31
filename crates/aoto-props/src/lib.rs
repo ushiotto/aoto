@@ -18,6 +18,10 @@
 //! テストだけが使うクレート (`[dev-dependencies]` にだけ書く)。`aoto-file` の `src/` の中の単体テストからは使えない: そこでの
 //! `Files` は、このクレートの知る `Files` とは別のものになる。`aoto-file/tests/` からは使える。
 
+mod told;
+
+pub use told::{Told, Touched};
+
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};

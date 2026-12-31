@@ -4,10 +4,11 @@ import { clipProgress } from "./launch";
 import type { Moment } from "./playhead";
 import { placementIn } from "./clips";
 import { sourceWords } from "./songSource";
+import { meterOf } from "./timed";
 
 /** トラック `track` の曲で、いま鳴りうる配置 `clip`。曲が動いていないか、トラックが曲から離れているか、配置でなければ null。 */
 export function heardIn(view: View, track: Track, clip: ClipId): PlacementSummary | null {
-  const away = sourceWords(view, track.id, view.project.transport.time_signature).away;
+  const away = sourceWords(view, track.id, meterOf(view.project)).away;
   return view.playhead.rolling && !away ? (placementIn(track, clip) ?? null) : null;
 }
 

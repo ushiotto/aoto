@@ -180,7 +180,9 @@ pub fn prepare_made<F: Files, E: From<FileError>>(
         return Err(FileError::from(AssetError::TooLarge { path, bytes }).into());
     }
     let progress = task.progress;
-    progress.expect(bytes.saturating_mul(2));
+    // もとの音を先に読んだのなら、そのぶんは済んでいる。
+    let done = progress.bytes().0;
+    progress.expect(done.saturating_add(bytes.saturating_mul(2)));
     let mut making = Making {
         writer: None,
         held,

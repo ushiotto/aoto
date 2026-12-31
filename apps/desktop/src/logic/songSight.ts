@@ -2,6 +2,7 @@
 import { lacksPlacements, lacksSongs } from "./songContent";
 import type { Project, TimeSignature, Track, View, TrackId } from "../types";
 import { shareAt, type Sight } from "./window";
+import { meterOf, signatureAt, type SongMeter } from "./timed";
 
 /** いちばん拡大したときの、1 拍の幅 (px)。 */
 export const CLOSEST_BEAT = 200;
@@ -34,12 +35,12 @@ export function endOfSong(project: Project): number | null {
   if (lacksPlacements(project)) return null;
   // 配置は始まりの順で、重ならない: トラックの終わりは、最後のもの。
   const last = Math.max(0, ...project.tracks.map(({ song }) => song?.placements?.at(-1)?.end ?? 0));
-  return barAfter(last, project.transport.time_signature);
+  return barAfter(last, meterOf(project));
 }
 
 /** `beat` か、そのうしろの、最初の小節の頭。 */
-function barAfter(beat: number, signature: TimeSignature): number {
-  const bar = barOf(signature);
+function barAfter(beat: number, meter: SongMeter): number {
+  const bar = barOf(signatureAt(meter, beat));
   return Math.ceil(beat / bar) * bar;
 }
 
@@ -47,12 +48,16 @@ function barAfter(beat: number, signature: TimeSignature): number {
 export const barOf = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;
 
 /** 曲の全体 (拍): いちばんうしろの配置か、入っているループの終わりまでを、小節に切り上げたもの。 */
-export function songEnd({ tracks, transport: { loop, time_signature } }: Project): number {
-  const bar = barOf(time_signature);
+export function songEnd(project: Project): number {
+  const {
+    tracks,
+    transport: { loop },
+  } = project;
   let end = loop.enabled ? loop.end : 0;
   // 配置は始まりの順で、重ならない: 終わりは、最後のものだけを見ればよい。
   for (const { song } of tracks) end = Math.max(end, song?.placements?.at(-1)?.end ?? 0);
-  return Math.max(FEWEST_BARS, Math.ceil(end / bar)) * bar;
+  const meter = meterOf(project);
+  return Math.max(FEWEST_BARS * barOf(signatureAt(meter, 0)), barAfter(end, meter));
 }
 
 /** `seen` を、いまの曲の長さ `whole` に合わせる。null (動かしていない) なら、曲の全体。 */
@@ -72,7 +77,8 @@ export interface Mark {
 }
 
 /** 線の間 (拍)。拡大すれば拍ごと、縮めれば 2・4・8… 小節ごと: 幅 `width` に、{@link NARROWEST} より狭くは並べない。 */
-export function markStep(seen: Sight, width: number, signature: TimeSignature): number {
+export function markStep(seen: Sight, width: number, meter: SongMeter): number {
+  const signature = signatureAt(meter, seen.start);
   const bar = barOf(signature);
   const least = ((seen.end - seen.start) / Math.max(1, width)) * NARROWEST;
   const unit = 4 / signature.denominator;
@@ -81,10 +87,10 @@ export function markStep(seen: Sight, width: number, signature: TimeSignature): 
 }
 
 /** 見えている目盛り。 */
-export function marksIn(seen: Sight, width: number, signature: TimeSignature): Mark[] {
+export function marksIn(seen: Sight, width: number, meter: SongMeter): Mark[] {
   if (width <= 0) return [];
-  const bar = barOf(signature);
-  const step = markStep(seen, width, signature);
+  const bar = barOf(signatureAt(meter, seen.start));
+  const step = markStep(seen, width, meter);
   const marks: Mark[] = [];
   for (let at = Math.ceil(seen.start / step); ; at += 1) {
     const beat = at * step;

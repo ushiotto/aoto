@@ -12,8 +12,8 @@ use std::sync::Arc;
 use aoto_core::{
     line_to, Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings,
     Device, Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, Mapping, Master, Pad,
-    Placement, Project, Rack, Revision, Scene, Strip, Track, TrackId, TrackRole, TrackSend,
-    TransportSettings,
+    Placement, Project, ProjectFields, Rack, Revision, Scene, Strip, Track, TrackId, TrackRole,
+    TrackSend, TransportSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -268,8 +268,8 @@ impl ProjectSummary {
         sends: impl Fn(TrackId) -> bool,
     ) -> Self {
         // 項目を並べて分ける: プロジェクトに項目を足したら、画面に渡すかを、ここで決めるまでコンパイルできない。
-        let Project {
-            tempo,
+        let ProjectFields {
+            tempo_at_start: tempo,
             transport,
             launch,
             master,
@@ -277,9 +277,9 @@ impl ProjectSummary {
             scenes,
             assets,
             mappings,
-        } = project;
+        } = project.fields();
         Self {
-            tempo: *tempo,
+            tempo,
             transport: *transport,
             launch: *launch,
             master: MasterSummary::of(master, changes),
@@ -287,9 +287,9 @@ impl ProjectSummary {
                 .iter()
                 .map(|track| TrackSummary::of(track, changes, sends(track.id)))
                 .collect(),
-            scenes: scenes.clone(),
-            assets: assets.clone(),
-            mappings: mappings.clone(),
+            scenes: scenes.to_vec(),
+            assets: assets.to_vec(),
+            mappings: mappings.to_vec(),
             open: open.and_then(|id| clip_of(project, id).cloned()),
             open_line: line.and_then(|at| line_of(project, at)),
         }

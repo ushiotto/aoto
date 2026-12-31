@@ -325,6 +325,7 @@ impl Rig {
                     request,
                     Request::AssetUnused
                         | Request::SampleOutline { .. }
+                        | Request::TableOutline { .. }
                         | Request::JobStatus { .. }
                         | Request::TakeStatus { .. }
                         | Request::TakeList
@@ -422,6 +423,7 @@ impl Rig {
             | Request::MidiImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::TableCut { .. }
             | Request::AssetLocate { .. }
             | Request::AssetCollect { .. }
             | Request::JobStatus { .. }
@@ -429,6 +431,7 @@ impl Rig {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }

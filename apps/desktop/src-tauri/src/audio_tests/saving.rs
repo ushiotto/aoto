@@ -226,7 +226,7 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         handle(&rig.state, &Request::Show)
             .expect("show")
             .project
-            .tempo,
+            .tempo_at_start(),
         133.0
     );
     assert_eq!(rig.status().settings, settings);

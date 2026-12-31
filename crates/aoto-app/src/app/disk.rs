@@ -1,5 +1,6 @@
 //! 保存と、復旧用の記録。
 
+use crate::ahead::{Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
@@ -200,22 +201,26 @@ impl App {
         request: &Request,
         journal: DocumentId,
         force: bool,
+        found: Option<Found>,
     ) -> Result<Begun, Error> {
         let missing = || Error::NoSuchJournal { journal };
         let recovery = self.recovery.as_ref().map_err(|_| missing())?;
-        let file = recovery.pending(journal).ok_or_else(missing)?;
-        let recovered = aoto_file::recovery::read(file).map_err(FileError::from)?;
+        recovery.pending(journal).ok_or_else(missing)?;
+        // 読むのは、錠を取る前 ([`App::ahead`])。
+        let Some(Found::Journal(read)) = found else {
+            return Err(Error::Overtaken);
+        };
+        let Journal { recovered, now } = *read?;
         // 記録が始まったときのファイルの中身が、いまもそこにあるか。まだ保存していなかった文書の記録は、比べる相手がない。
         let matches = match &recovered.origin.path {
             Some(path) => {
-                let found = aoto_file::identity_on(&*self.files, path)?;
-                if found != recovered.origin.base && !force {
+                if now != recovered.origin.base && !force {
                     return Err(Error::JournalMismatch {
                         journal,
                         path: path.clone(),
                     });
                 }
-                found == recovered.origin.base
+                now == recovered.origin.base
             }
             None => true,
         };
@@ -312,9 +317,14 @@ impl App {
     }
 
     /// [`Request::Open`]
-    pub(crate) fn open(&mut self, path: &Path) -> Result<(), Error> {
+    pub(crate) fn open(&mut self, path: &Path, found: Option<Found>) -> Result<(), Error> {
         let replaced = self.document.id();
-        self.document.open(&*self.files, path)?;
+        // 読むのは、錠を取る前 ([`App::ahead`])。
+        let Some(Found::Project(read)) = found else {
+            return Err(Error::Overtaken);
+        };
+        let (session, identity) = *read?;
+        self.document.open(path, session, identity);
         self.writer.drop_passes();
         self.forget_journal(replaced);
         Ok(())

@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aoto_app::App;
+use aoto_app::{App, Error, Order};
 use aoto_core::{Command, Session};
 use aoto_file::{Dir, Disk, Files, Which};
 use aoto_ipc::{Expected, Request};
@@ -110,29 +110,85 @@ fn an_open_that_does_not_return_holds_up_only_its_own_answer() {
     });
 }
 
-/// 片付けを始めても、そのドライブが答えなければ、待つのは片付けだけ。答えれば、片付けは終わる。
+/// 音のフォルダを使う仕事を始めても、そのドライブが答えなければ、待つのは仕事だけ。答えれば、仕事は終わる。
 #[test]
-fn a_purge_on_a_drive_that_does_not_answer_holds_up_only_itself() {
-    let folder = aoto_cases::Folder::new("hung-purge");
+fn a_job_on_a_drive_that_does_not_answer_holds_up_only_itself() {
+    let folder = aoto_cases::Folder::new("hung-job");
+    let another = folder.join("snare.wav");
+    let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[2; 100]);
+    std::fs::write(&another, sound).expect("a sound");
+    let import = Request::AssetImport {
+        path: another,
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
     let door = Door::default();
     let (works, received) = channel();
     let mut app = song(&folder, &door).with_worker(works);
-    let (arrived, free) = door.shut();
+    let verify = Request::AssetVerify;
     let purge = Request::AssetPurge { expected: ANY };
-    drop(app.execute_apart(&purge));
-    assert!(arrived.try_recv().is_err(), "under the lock");
-    let work = received.try_recv().expect("the work");
-    std::thread::scope(|scope| {
-        let working = scope.spawn(|| work.run());
-        arrived.recv_timeout(DEADLINE).expect("the purge opens");
-        for command in [Command::TempoSet { bpm: 99.0 }, Command::TransportStop] {
-            drop(app.execute_apart(&Request::dispatch(command)));
+    for (job, tempo) in [(import, 99.0), (verify, 98.0), (purge, 97.0)] {
+        let (arrived, free) = door.shut();
+        drop(app.execute_apart(&job));
+        assert!(arrived.try_recv().is_err(), "under the lock: {job:?}");
+        let work = received.try_recv().expect("the work");
+        std::thread::scope(|scope| {
+            let working = scope.spawn(|| work.run());
+            arrived.recv_timeout(DEADLINE).expect("the job opens");
+            for command in [Command::TempoSet { bpm: tempo }, Command::TransportStop] {
+                drop(app.execute_apart(&Request::dispatch(command)));
+            }
+            assert!(!working.is_finished(), "{job:?}");
+            drop(free);
+            let finished = working.join().expect("joined");
+            let view = app.execute(finished).expect("done");
+            assert!((view.project.tempo_at_start() - tempo).abs() < f64::EPSILON);
+        });
+    }
+}
+
+/// 答えないドライブのプロジェクトを開いても、アプリはほかの依頼を受ける。そのあいだに編集したら、あとから読めても、替えない。
+/// 鳴らす・止める・見るだけなら、替わる。
+#[test]
+fn an_open_on_a_drive_that_does_not_answer_holds_up_only_itself_and_loses_no_edit() {
+    let folder = aoto_cases::Folder::new("hung-project");
+    let door = Door::default();
+    let mut app = song(&folder, &door);
+    let save = Request::Save {
+        path: None,
+        overwrite: None,
+        expected: ANY,
+    };
+    app.execute(&save).expect("saved");
+    let open = Request::Open {
+        path: folder.join("one.aoto"),
+        expected: ANY,
+    };
+    let edit = Request::dispatch(Command::TempoSet { bpm: 99.0 });
+    let stop = Request::dispatch(Command::TransportStop);
+    for (meanwhile, replaced) in [(edit, false), (stop, true), (Request::Show, true)] {
+        app.execute(&Request::New { expected: ANY }).expect("new");
+        let before = app.document().id();
+        let (arrived, free) = door.shut();
+        let ahead = app.ahead(&open).expect("something to read");
+        assert!(arrived.try_recv().is_err(), "under the lock");
+        let fetched = std::thread::scope(|scope| {
+            let reading = scope.spawn(|| ahead.read());
+            arrived.recv_timeout(DEADLINE).expect("it reads");
+            app.execute(&meanwhile).expect("the app answers");
+            assert!(!reading.is_finished());
+            drop(free);
+            reading.join().expect("joined")
+        });
+        let answer = app.execute_apart(Order::with(&open, Some(fetched))).wait();
+        if replaced {
+            assert_eq!(answer.expect("opened").assets.len(), 1);
+        } else {
+            assert!(matches!(answer, Err(Error::Overtaken)));
+            let tempo = app.document().session().project().tempo_at_start();
+            assert!((tempo - 99.0).abs() < f64::EPSILON);
         }
-        assert!(!working.is_finished());
-        drop(free);
-        let finished = working.join().expect("joined");
-        let view = app.execute(finished).expect("purged");
-        assert!(view.asset_report.is_some());
-        assert!((view.project.tempo - 99.0).abs() < f64::EPSILON);
-    });
+        assert_eq!(app.document().id() != before, replaced, "{meanwhile:?}");
+    }
 }

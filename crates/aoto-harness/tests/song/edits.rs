@@ -311,7 +311,7 @@ pub(super) fn loop_over(start: f64, end: f64) -> [Command; 2] {
 fn a_wrap_enters_again_like_a_launch_at_the_head_of_the_loop() {
     for tempo in [None, Some(133.7), Some(999.0)] {
         for (name, mut song) in materials() {
-            let bpm = tempo.unwrap_or(song.project().tempo);
+            let bpm = tempo.unwrap_or(song.project().tempo_at_start());
             run(&mut song, &[Command::TempoSet { bpm }]);
             place(&mut song, 1.3, 24.0);
             let mut twin = with_slots(&song, &[placed(&song, 0)]);

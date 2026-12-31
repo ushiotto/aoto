@@ -26,7 +26,7 @@ use aoto_file::{Edited, Identity};
 use aoto_ipc::{Request, View};
 
 use crate::document::ProjectFile;
-use crate::jobs::{Disk, Finished, Plan, Prepared, Work};
+use crate::jobs::{AssetsOf, Disk, Finished, Plan, Prepared, Work};
 use crate::{App, Error};
 
 /// 排他せずに準備してみる回数。
@@ -87,6 +87,7 @@ const fn may_take_long(request: &Request) -> bool {
             | Request::PresetLoad { .. }
             | Request::MidiImport { .. }
             | Request::Bounce { .. }
+            | Request::TableCut { .. }
     )
 }
 
@@ -124,11 +125,11 @@ impl Left {
 
 /// 準備が、どこの何を、どこへ写すか。同じなら、写したものも同じ。
 ///
-/// 鳴らして書く (`Bounce`)・プリセットを読む・MIDI ファイルを読む準備には、ない: 新しいプロジェクトで結果が変わるか、写す量が少ない。
+/// 鳴らして書く (`Bounce`)・音から切る (`TableCut`)・プリセットを読む・MIDI ファイルを読む準備には、ない: 新しいプロジェクトで結果が変わるか、写す量が少ない。
 #[derive(Debug, PartialEq)]
 enum Source {
     Files {
-        to: PathBuf,
+        to: AssetsOf,
         files: Vec<Seen>,
         token: Option<Token>,
         hits: bool,
@@ -137,16 +138,16 @@ enum Source {
     },
     Folder {
         from: PathBuf,
-        to: PathBuf,
+        to: AssetsOf,
         contents: BTreeSet<Identity>,
     },
 }
 
 impl Source {
     fn of(plan: &Plan) -> Option<Self> {
-        let files = |to: PathBuf, files: &[PathBuf]| {
+        let files = |to: &AssetsOf, files: &[PathBuf]| {
             let files: Option<Vec<Seen>> = files.iter().map(|path| Seen::at(path)).collect();
-            files.map(|files| (to, files))
+            files.map(|files| (to.clone(), files))
         };
         Some(match plan {
             Plan::Import {
@@ -155,7 +156,7 @@ impl Source {
                 seen,
                 hits,
             } => {
-                let (to, files) = files(folder.path(), std::slice::from_ref(path))?;
+                let (to, files) = files(folder, std::slice::from_ref(path))?;
                 Self::Files {
                     to,
                     files,
@@ -168,7 +169,7 @@ impl Source {
                 folder,
                 files: paths,
             } => {
-                let (to, files) = files(folder.path(), paths)?;
+                let (to, files) = files(folder, paths)?;
                 Self::Files {
                     to,
                     files,
@@ -183,7 +184,7 @@ impl Source {
                 wanted,
                 replace,
             } => {
-                let (to, files) = files(folder.path(), std::slice::from_ref(path))?;
+                let (to, files) = files(folder, std::slice::from_ref(path))?;
                 Self::Files {
                     to,
                     files,
@@ -192,9 +193,9 @@ impl Source {
                     wanted: Some((*wanted, *replace)),
                 }
             }
-            Plan::Bring { from, to, contents } => Self::Folder {
-                from: from.path(),
-                to: to.path(),
+            Plan::Collect { from, to, contents } => Self::Folder {
+                from: from.clone(),
+                to: to.clone(),
                 contents: contents.clone(),
             },
             _ => return None,

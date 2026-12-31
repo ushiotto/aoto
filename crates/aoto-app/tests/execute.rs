@@ -33,7 +33,7 @@ use aoto_ipc::{
     AudioState, AudioStatus, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId,
     EditCount, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind,
     FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
-    Response, SliceBy, SliceOrder,
+    Response, SliceBy, SliceOrder, TableCutOrder,
 };
 use proptest::prelude::*;
 
@@ -488,12 +488,14 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetVerify
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
         | Request::AssetsImport { .. }
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
         | Request::ClipSlice { .. }
+        | Request::TableCut { .. }
         | Request::MidiImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
@@ -796,7 +798,7 @@ fn a_document_tracks_its_file_and_unsaved_changes() {
     let (mut opened, _published) = self::app();
     opened.execute(&open(&path)).expect("open");
     let session = opened.document().session();
-    assert_eq!(session.project().tempo, 99.0);
+    assert_eq!(session.project().tempo_at_start(), 99.0);
     assert!(!opened.document().dirty());
     // 保存したときは鳴っていたが、開いた直後は止まっている。Undo 履歴は残る (起動は履歴に入らない)。
     assert_ne!(app.document().session().runtime().playing(), []);
@@ -923,7 +925,13 @@ fn a_failed_save_as_never_writes_through_a_file_that_has_the_temporary_name() {
 
     let error = app.execute(&save_to(&folder)).expect_err("a folder");
     assert!(matches!(error, Error::File(_)), "{error}");
-    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 120.0);
+    assert_eq!(
+        aoto_file::load(&song)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
+        120.0
+    );
     assert_eq!(app.document(), &before);
     assert_eq!(workspace.files_but_a_new_lock(&files, Some(&folder)), files);
 }
@@ -967,7 +975,13 @@ fn a_file_that_has_the_temporary_name_keeps_its_bytes() {
     ];
     expected.sort();
     assert_eq!(names, expected);
-    assert_eq!(aoto_file::load(&path).expect("load").project().tempo, 99.0);
+    assert_eq!(
+        aoto_file::load(&path)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
+        99.0
+    );
 }
 
 #[test]
@@ -1238,7 +1252,7 @@ fn a_successful_save_ends_the_gesture_so_the_saved_state_stays_reachable_by_undo
         expected: Expected::NOTHING,
         gesture: Some("tempo:0".to_owned()),
     };
-    let bpm = |app: &App| app.document().session().project().tempo;
+    let bpm = |app: &App| app.document().session().project().tempo_at_start();
     app.execute(&tempo(121.0)).expect("121");
 
     // 通らなかった保存は、何も変えない: ジェスチャーは続いている (次の同じ合言葉の編集は、同じ段にまとまる)。
@@ -1734,12 +1748,14 @@ proptest! {
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
                 Request::ClipSlice { order, .. } => !order.dry_run,
+                Request::TableCut { order, .. } => !order.dry_run,
                 Request::Show
                 | Request::JobStatus { .. }
                 | Request::JobCancel { .. }
                 | Request::AssetVerify
                 | Request::AssetUnused
                 | Request::SampleOutline { .. }
+                | Request::TableOutline { .. }
                 | Request::ClipDetail { .. }
                 | Request::LineDetail { .. }
                 | Request::AssetPurge { .. }
@@ -1801,7 +1817,7 @@ proptest! {
             );
             match &request {
                 // このアプリは、音を読み込まない。
-                Request::SampleOutline { .. } => {
+                Request::SampleOutline { .. } | Request::TableOutline { .. } => {
                     prop_assert!(false, "読み込んでいない音の絵が返りました: {:?}", request);
                 }
                 Request::ClipDetail { track, scene } => {
@@ -1871,6 +1887,10 @@ proptest! {
                 }
                 Request::AssetImport { .. } | Request::AssetsImport { .. } | Request::AssetLocate { .. } => {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
+                }
+                // 生成器の音には、ファイルがない (あるときのことは `tests/assets/cuts.rs`)。
+                Request::TableCut { .. } => {
+                    prop_assert!(false, "ない音を切りました: {:?}", request);
                 }
                 // 編集が 1 つ。足すトラックは 1 本で、もとは残るか、消える。
                 Request::Bounce { order, .. } => {
@@ -2125,6 +2145,7 @@ proptest! {
                     | Request::AssetVerify
                     | Request::AssetUnused
                     | Request::SampleOutline { .. }
+                    | Request::TableOutline { .. }
                     | Request::ClipDetail { .. }
                     | Request::LineDetail { .. }
                     | Request::AudioStatus
@@ -2141,6 +2162,7 @@ proptest! {
                     | Request::SoundOutline { .. }
                     | Request::Export { .. }
                     | Request::ClipSlice { order: SliceOrder { dry_run: true, .. }, .. }
+                    | Request::TableCut { order: TableCutOrder { dry_run: true, .. }, .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2490,12 +2512,14 @@ impl Workspace {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::TableCut { .. }
             | Request::AssetsImport { .. }
             | Request::MidiImport { .. }
             | Request::Dispatch { .. }
@@ -2896,7 +2920,7 @@ fn a_project_file_is_read_written_and_named_from_one_place_resolved_once() {
 
     // 読むのは A。名前も A のもの (B の名前ではない)。
     let shown = file.execute(&Request::Show).expect("show");
-    assert_eq!(shown.project.tempo, 101.0);
+    assert_eq!(shown.project.tempo_at_start(), 101.0);
     assert_eq!(file.document(), file_document(&a.join("p.aoto")));
     assert_ne!(file.document(), file_document(&b.join("p.aoto")));
     assert_eq!(
@@ -2910,10 +2934,13 @@ fn a_project_file_is_read_written_and_named_from_one_place_resolved_once() {
         expected: Expected::seen(file.document(), shown.revision),
         gesture: None,
     };
-    assert_eq!(file.execute(&edit).expect("edit").project.tempo, 111.0);
+    assert_eq!(
+        file.execute(&edit).expect("edit").project.tempo_at_start(),
+        111.0
+    );
     assert_eq!(std::fs::read(b.join("p.aoto")).expect("b"), b_before);
     let a_now = execute_on_file(&a.join("p.aoto"), &Request::Show).expect("show");
-    assert_eq!(a_now.project.tempo, 111.0);
+    assert_eq!(a_now.project.tempo_at_start(), 111.0);
     // いまのリンクから決め直した場所は B で、名前も B のもの。A で見た名前を前提にした編集は断られる。
     let relinked = ProjectFile::at(&link.join("p.aoto"));
     assert_eq!(relinked.document(), file_document(&b.join("p.aoto")));

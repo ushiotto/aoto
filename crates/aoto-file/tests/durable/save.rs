@@ -418,7 +418,10 @@ fn saving_through_a_symbolic_link_replaces_the_file_it_points_to() {
     .expect("edit");
     assert!(is_link());
     assert_eq!(
-        aoto_file::load(&target).expect("load").project().tempo,
+        aoto_file::load(&target)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
         120.0
     );
 

@@ -1,5 +1,5 @@
 import { useLayoutEffect } from "react";
-import { isSongEmpty, SONG_ROW, songEnd, songTracks } from "../logic/songSight";
+import { isSongEmpty, SONG_ROW, songTracks } from "../logic/songSight";
 import { lineBands, type LineChange, type LineShown } from "../logic/songLine";
 import type { KeepScroll } from "./useKeptScroll";
 import { useEvenWindow } from "./useRowWindow";
@@ -23,7 +23,7 @@ export function useSongWindow({ view, sight, keep, run, line, showLine, ...choos
   const { box, rows } = useEvenWindow<HTMLDivElement>(songTracks(project).length, SONG_ROW);
   const { ref } = box;
   useLayoutEffect(() => (ref.current === null ? undefined : keep(ref.current)), [keep, ref]);
-  const hand = useSongHand(sight, songEnd(project), box.ref);
+  const hand = useSongHand(sight, project, box.ref);
   const choice = useSongChoice(project, choosing);
   const work = { view, choice, hand, run };
   const { hold, frame, count, moving, rows: shown } = useSongHold(work);
@@ -41,7 +41,7 @@ export function useSongWindow({ view, sight, keep, run, line, showLine, ...choos
     /** フォーカスが動くか、どこかを押したら、待つのをやめる。 */
     leave: { onBlur: edit.drop, onPointerDownCapture: edit.pointed },
     time: edit.time,
-    ruler: useSongRuler(project.transport, hand, run),
+    ruler: useSongRuler(project.transport, hand.scale, run),
     target,
     rows,
     shown: shown(rows, edit.waiting),

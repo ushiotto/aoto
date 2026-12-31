@@ -46,8 +46,9 @@ use aoto_core::{
 };
 
 use crate::launch::Launches;
-use crate::song_time::{Meter, SongTime};
 use crate::timeline::Timeline;
+use aoto_core::{Meter, SongTime};
+use std::borrow::Cow;
 
 /// メトロノームの音の長さ (秒)。
 pub const CLICK_SECONDS: f64 = 0.03;
@@ -495,11 +496,12 @@ impl Transport {
 
     /// [`click_clock`](Self::click_clock) の時計で数える拍子。カウントインは、曲が動き出すところの拍子で、数え始めを小節の頭として数える。
     #[must_use]
-    pub(crate) fn click_meter(&self, meter: &Meter, frame: SampleFrame) -> Meter {
+    pub(crate) fn click_meter<'a>(&self, meter: &'a Meter, frame: SampleFrame) -> Cow<'a, Meter> {
+        // 変わらない拍子は、何も確保しない。曲の拍子は、変化を並べて持つので、写さずに借りる。
         if self.is_counting_in() {
-            Meter::constant(meter.at(self.target(frame)))
+            Cow::Owned(Meter::constant(meter.at(self.target(frame))))
         } else {
-            meter.clone()
+            Cow::Borrowed(meter)
         }
     }
 }

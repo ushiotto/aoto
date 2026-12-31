@@ -17,9 +17,9 @@ import {
   rowFrom,
 } from "./songSight";
 import { songProject } from "../test/songTracks";
+import { steady } from "./timed";
 
-const FOUR = { numerator: 4, denominator: 4 };
-const SEVEN = { numerator: 7, denominator: 8 };
+const FOUR = steady({ numerator: 4, denominator: 4 });
 const EMPTY = project({ tracks: [] });
 const placement = (start: number, end: number): PlacementSummary => ({
   start,
@@ -35,7 +35,7 @@ const until = (end: number): Project => ({
 });
 
 test("the whole song ends at a bar, after the last placement or the loop that is on", () => {
-  expect(barOf(SEVEN)).toBe(3.5);
+  expect(barOf({ numerator: 7, denominator: 8 })).toBe(3.5);
   expect(songEnd(EMPTY)).toBe(32);
   expect(songEnd(until(61))).toBe(64);
   const loop = (enabled: boolean): Project => ({
@@ -71,9 +71,9 @@ test("marks are never closer than their labels need, whatever the zoom and the s
     const [start, length, width] = [roll() * 1000, 0.5 + roll() * 20_000, 300 + roll() * 2000];
     const seen = { start, end: start + length };
     const signature = { numerator: 1 + Math.floor(roll() * 12), denominator: 2 ** Math.floor(roll() * 5) };
-    const step = markStep(seen, width, signature);
+    const step = markStep(seen, width, steady(signature));
     expect((step / length) * width).toBeGreaterThanOrEqual(NARROWEST - 1e-6);
-    const marks = marksIn(seen, width, signature);
+    const marks = marksIn(seen, width, steady(signature));
     expect(marks.length).toBeLessThanOrEqual(width / NARROWEST + 1);
     for (const { beat, fits } of marks) {
       expect(beat).toBeGreaterThanOrEqual(start);

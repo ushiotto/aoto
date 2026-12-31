@@ -2,6 +2,7 @@
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
 use crate::jobs::{Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
+use crate::table_cuts::TableReady;
 use crate::{jobs, App, AssetWork, Error, Withheld};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
 use aoto_file::assets::Located;
@@ -28,7 +29,10 @@ impl App {
         }
         let prepared = finished.outcome?;
         // 仕事の押さえを手放す前に、いまの文書のものとして押さえる: 参照を足すまでのあいだに、片付けられないように。
-        self.hold_assets_anew();
+        // 押さえのない仕事では、ディスクに触らない: テイクやプリセットを並べるだけで、答えないドライブを待つことになる。
+        if prepared.holds_sounds() {
+            self.hold_assets_anew();
+        }
         let mut work = AssetWork::default();
         match (running.commit, prepared) {
             (Commit::Take { take, slot }, Prepared::Take(found)) => {
@@ -116,6 +120,21 @@ impl App {
                 let report = bouncing.report(self.document.session().project(), &heard);
                 work.bounced = report.map(Box::new);
             }
+            (Commit::TableCut(landing), Prepared::TableCut(ready)) => {
+                let TableReady { made, mut report } = *ready;
+                if let Some((landing, (source, ready))) = landing.zip(made) {
+                    // 断るなら、ファイルを置く前に。
+                    let session = self.document.session();
+                    session.check_room_for_edit(landing.new_ids())?;
+                    let commands = landing.clone().commands(session, source, &[])?;
+                    ready.commit(&self.asset_folder()?)?;
+                    self.edit_together(commands)?;
+                    let landed = landing.landed(self.document.session().project());
+                    report.asset = landed.map(|own| own.asset);
+                    report.track = landed.and_then(|own| own.track);
+                }
+                work.table_cut = Some(Box::new(report));
+            }
             (Commit::Locate { asset, wanted }, Prepared::Locate(located, ready)) => {
                 // 準備のあいだの編集で、なくなった・別の中身に替わったアセットには、何もしない。
                 let now = self.document.session().project().asset(asset.into())?;
@@ -132,7 +151,7 @@ impl App {
                     })?;
                 }
             }
-            (Commit::Collect { from }, Prepared::Bring(ready)) => {
+            (Commit::Collect, Prepared::Collect(from, ready)) => {
                 let left = ready.commit(&self.asset_folder()?)?;
                 work.left_behind = left_behind(&from, left);
             }

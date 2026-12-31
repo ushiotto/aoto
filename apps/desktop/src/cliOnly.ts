@@ -16,8 +16,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
-  track_clear_table: "画面の操作 (音源の欄で、表にした音声ファイルを外す) は、あとの PR で入る",
-  track_set_table: "画面の操作 (音源の欄で、表にする音声ファイルを選ぶ) は、あとの PR で入る",
 };
 
 /**
@@ -31,6 +29,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   sound_folders:
     "フォルダと索引の状態は、sound_search の答えにも入っている。画面は、欄を開いたときに 1 度探して、どちらも読む",
+  table_cut: "画面の操作 (音源の欄で、音から切るところを選ぶ) は、あとの PR で入る",
   take_status:
     "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
 };

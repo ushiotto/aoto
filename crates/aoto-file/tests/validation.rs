@@ -137,7 +137,7 @@ fn assert_refused(name: &str, file: &Value, expected: &[&str]) {
 #[test]
 fn the_valid_file_loads_with_its_history() {
     let session = open_text("valid", &valid_file().to_string()).expect("open");
-    assert_eq!(session.project().tempo, 140.0);
+    assert_eq!(session.project().tempo_at_start(), 140.0);
     assert_eq!(session.undo_depth(), 3);
     assert_eq!(session.redo_depth(), 1);
 }
@@ -879,7 +879,7 @@ fn a_history_over_the_budget_loads_and_the_next_edit_trims_it() {
     assert!(session.history_bytes() <= aoto_core::HISTORY_BYTE_BUDGET);
     assert!(session.undo_depth() < depth);
     session.dispatch(&Command::Undo).expect("undo");
-    assert_eq!(session.project().tempo, 140.0);
+    assert_eq!(session.project().tempo_at_start(), 140.0);
 }
 
 #[test]
@@ -1240,23 +1240,16 @@ fn valid_project() -> impl Strategy<Value = Project> {
     )
         .prop_flat_map(|(tempo, master, scenes)| {
             prop::collection::vec(valid_track(scenes), 0..5).prop_map(move |tracks| {
-                numbered(&Project {
-                    tempo,
-                    transport: aoto_core::TransportSettings::default(),
-                    launch: aoto_core::LaunchSettings::default(),
-                    master: master.clone(),
-                    scenes: vec![
-                        Scene {
-                            id: id(),
-                            name: "scene".to_owned(),
-                            follow: None,
-                        };
-                        scenes
-                    ],
-                    tracks,
-                    assets: Vec::new(),
-                    mappings: Vec::new(),
-                })
+                let mut project = Project::at_tempo(tempo);
+                project.master = master.clone();
+                let scene = Scene {
+                    id: id(),
+                    name: "scene".to_owned(),
+                    follow: None,
+                };
+                project.scenes = vec![scene; scenes];
+                project.tracks = tracks;
+                numbered(&project)
             })
         })
 }
@@ -1364,23 +1357,14 @@ fn a_project_at_the_track_limit_renders_finite_audio() {
         track.devices[4].settings,
         DeviceSettings::Gain { gain_db } if gain_db == 24.0
     ));
-    let project = Project {
-        tempo: MAX_BPM,
-        transport: aoto_core::TransportSettings::default(),
-        launch: aoto_core::LaunchSettings::default(),
-        master: Master {
-            volume_db: 6.0,
-            ..Master::default()
-        },
-        scenes: vec![Scene {
-            id: id(),
-            name: "A".to_owned(),
-            follow: None,
-        }],
-        tracks: vec![track; MAX_TRACKS],
-        assets: Vec::new(),
-        mappings: Vec::new(),
-    };
+    let mut project = Project::at_tempo(MAX_BPM);
+    project.master.volume_db = 6.0;
+    project.scenes = vec![Scene {
+        id: id(),
+        name: "A".to_owned(),
+        follow: None,
+    }];
+    project.tracks = vec![track; MAX_TRACKS];
     let project = numbered(&project);
     assert_eq!(project.validate(), Ok(()));
     assert_renders(&session_of(&project));

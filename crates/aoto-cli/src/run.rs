@@ -7,6 +7,7 @@ use crate::Cli;
 use aoto_app::{LibraryHome, SoundHome};
 use aoto_core::{Catalog, Command, ProjectView};
 use aoto_ipc::{ExportOrder, MidiExportOrder, MidiOrder, Request, SeveralOrder, Shown};
+use aoto_ipc::{TableCutOrder, TableSource};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn run(cli: &Cli) -> Result<String, CliError> {
@@ -168,6 +169,19 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
             seen,
             expected,
         },
+        Request::TableCut { order, expected } => Request::TableCut {
+            order: TableCutOrder {
+                source: match order.source {
+                    TableSource::File { path, seen } => TableSource::File {
+                        path: absolute(&path)?,
+                        seen,
+                    },
+                    asset @ TableSource::Asset { .. } => asset,
+                },
+                ..order
+            },
+            expected,
+        },
         Request::Export { order } => Request::Export {
             order: ExportOrder {
                 out: absolute(&order.out)?,
@@ -228,6 +242,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::ClipSlice { .. }
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
         | Request::AssetPurge { .. }

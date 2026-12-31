@@ -19,7 +19,6 @@ export function SongLinePlot({ shown, lane: known, ...desk }: Props) {
   const { view, bands, run } = desk;
   const { seen, width } = desk.hand;
   const { lane, hand, typing, clear } = useLaneDesk(known, run);
-  const { time_signature: signature } = view.project.transport;
   return (
     <figure ref={typing.root}>
       <div className="song-line-body">
@@ -29,7 +28,7 @@ export function SongLinePlot({ shown, lane: known, ...desk }: Props) {
           <LaneStage
             lane={lane}
             hand={hand}
-            back={<SongLineBack seen={seen} width={width} signature={signature} bands={bands} />}
+            back={<SongLineBack seen={seen} width={width} project={view.project} bands={bands} />}
           >
             <SongPlayhead view={view} seen={seen} width={width} />
           </LaneStage>

@@ -284,6 +284,21 @@
   {
     "request": {
       "op": "asset_import",
+      "path": "/tmp/wave.wav",
+      "into": {
+        "type": "table",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-import /tmp/wave.wav --table id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "asset_import",
       "path": "/tmp/break.wav",
       "into": {
         "type": "new_audio_track",
@@ -411,6 +426,15 @@
       "asset": 2
     },
     "line": "aoto --live sample-outline 2"
+  },
+  {
+    "request": {
+      "op": "table_outline",
+      "asset": {
+        "id": 40
+      }
+    },
+    "line": "aoto --live table-outline id:40"
   },
   {
     "request": {
@@ -887,6 +911,72 @@
       "expected_revision": 12
     },
     "line": "aoto --live bounce --turns=4 --settled --replace --sample-rate=44100 id:7 id:3 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "table_cut",
+      "order": {
+        "source": {
+          "type": "asset",
+          "asset": {
+            "id": 4
+          }
+        },
+        "track": {
+          "id": 7
+        },
+        "cycle": {
+          "type": "pitch"
+        },
+        "waves": 64,
+        "fade": 0.125
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live table-cut --waves=64 --fade=0.125 id:7 --asset id:4 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "table_cut",
+      "order": {
+        "source": {
+          "type": "file",
+          "path": "/tmp/my voice.wav",
+          "seen": "a1b2"
+        },
+        "track": 1,
+        "start": 4800,
+        "end": 96000,
+        "cycle": {
+          "type": "note",
+          "note": 45
+        },
+        "waves": 32,
+        "fade": 0,
+        "dry_run": true
+      }
+    },
+    "line": "aoto --live table-cut --note=45 --waves=32 --start=4800 --end=96000 --fade=0 --dry-run 1 --file '/tmp/my voice.wav' --seen a1b2"
+  },
+  {
+    "request": {
+      "op": "table_cut",
+      "order": {
+        "source": {
+          "type": "file",
+          "path": "/tmp/kick.wav"
+        },
+        "track": 1,
+        "cycle": {
+          "type": "frames",
+          "frames": 600
+        },
+        "waves": 1,
+        "fade": 1
+      }
+    },
+    "line": "aoto --live table-cut --cycle=600 --waves=1 --fade=1 1 --file /tmp/kick.wav"
   },
   {
     "request": {

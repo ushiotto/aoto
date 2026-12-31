@@ -26,6 +26,7 @@ use crate::midi_export::MidiExportError;
 use crate::midi_files::MidiFileError;
 use crate::presets::Misfit;
 use crate::slices::SliceError;
+use crate::table_cuts::TableCutError;
 use crate::{Error, Stopped};
 
 fn shown(path: &Path) -> String {
@@ -48,6 +49,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         Error::Sounds(error) => sounds(error),
         Error::Bounce(error) => bounce(error),
         Error::Slice(error) => slice(error),
+        Error::TableCut(error) => table_cut(error),
         Error::MidiFile(error) => midi_file(error),
         Error::MidiExport(error) => midi_export(error),
         Error::Render(error) => render(error),
@@ -55,6 +57,8 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             name: name.clone(),
             why: place(why)?,
         }),
+        Error::Silenced => Some(AppReason::Silenced),
+        Error::Overtaken => Some(AppReason::Overtaken),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),
         Error::EmptyTake { .. } => Some(AppReason::EmptyTake),
         Error::NoSuchLap { lap, laps, .. } => Some(AppReason::NoSuchLap {
@@ -94,6 +98,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::DocumentNeedsApp
         | Error::InvalidIdentity(_)
         | Error::NoOutline(_)
+        | Error::NoTable(_)
         | Error::NoSuchPart { .. }
         | Error::OutlinePoints { .. }
         | Error::OnePart
@@ -291,6 +296,23 @@ fn slice(error: &SliceError) -> Option<AppReason> {
         | SliceError::NoFrames
         | SliceError::Grid { .. }
         | SliceError::Outside { .. } => return None,
+    })
+}
+
+fn table_cut(error: &TableCutError) -> Option<AppReason> {
+    Some(match error {
+        TableCutError::Silent => AppReason::SilentCut,
+        TableCutError::Short { frames, needed } => AppReason::ShortCut {
+            frames: *frames,
+            needed: *needed,
+        },
+        TableCutError::Unready { name } => AppReason::UnreadSounds {
+            names: name.clone(),
+        },
+        TableCutError::NoMemory => AppReason::NoMemory,
+        TableCutError::Waves { .. } | TableCutError::Length { .. } | TableCutError::Fade { .. } => {
+            return None
+        }
     })
 }
 

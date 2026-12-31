@@ -22,7 +22,7 @@ use aoto_ipc::{
 };
 use aoto_pcm::Samples;
 
-use crate::jobs::{Disk, Line, Stopped};
+use crate::jobs::{AssetsOf, Disk, Line, Stopped};
 use crate::lane::Asked;
 use crate::level::{self, Leveling, Measured, Take, TARGETS};
 use crate::samples::{gather, Gathered, SAMPLE_BUDGET_BYTES};
@@ -184,11 +184,13 @@ impl Span {
         let tail = tail_frames(tail, sample_rate)?;
         let frame =
             |beat| usize::try_from(frame_of(project, beat, sample_rate)).unwrap_or(usize::MAX);
-        let signature = project.transport.time_signature;
+        let meter = project.time();
+        let meter = meter.meter();
         match self {
             Self::Launched { bars } => {
-                let beats = bars * signature.bar().to_f64();
-                let seconds = beats * 60.0 / project.tempo;
+                // 起動したクリップの書き出しは、曲の頭から数える。
+                let beats = bars * project.signature_at_start().bar().to_f64();
+                let seconds = beats * 60.0 / project.tempo_of_the_whole_song();
                 if !seconds.is_finite() || seconds <= 0.0 {
                     return Err(RenderError::Length);
                 }
@@ -206,8 +208,7 @@ impl Span {
                 let song = song_frames(project, sample_rate).ok_or(RenderError::EmptySong)?;
                 let song = usize::try_from(song).unwrap_or(usize::MAX);
                 let end = song_end(project).unwrap_or_default();
-                let read =
-                    |at: Option<SongPosition>| at.map(|at| at.resolve(signature)).transpose();
+                let read = |at: Option<SongPosition>| at.map(|at| at.resolve(meter)).transpose();
                 let (first, last) = (read(from)?.unwrap_or_default(), read(to)?);
                 let stop = frame(last.unwrap_or(end));
                 let until = last.map_or(song, |_| stop);
@@ -388,8 +389,8 @@ impl Exporter for Sender<Exporting> {
 pub(crate) enum Sounds {
     /// アプリがもう読んであるもの。
     Lent(Samples, Vec<SampleState>),
-    /// 読んでいないものがある (か、読まないアプリ)。このフォルダから、読み直す。
-    Folder(Option<PathBuf>),
+    /// 読んでいないものがある (か、読まないアプリ)。このフォルダを探して、読み直す。
+    Folder(AssetsOf),
 }
 
 /// 始まった書き出しの、長い部分。頼まれたときの写しだけを持つので、あとの編集では変わらない。
@@ -438,10 +439,15 @@ const fn span(what: &ExportWhat) -> Span {
 
 impl Sounds {
     /// `project` の音をそろえる。返す [`Gathered`] は、鳴らし終わるまで持つもの。
-    pub(crate) fn ready(self, project: &Project) -> (Samples, Vec<SampleState>, Option<Gathered>) {
+    pub(crate) fn ready(
+        self,
+        files: &(impl Files + ?Sized),
+        project: &Project,
+    ) -> (Samples, Vec<SampleState>, Option<Gathered>) {
         match self {
             Self::Lent(samples, states) => (samples, states, None),
-            Self::Folder(folder) => {
+            Self::Folder(place) => {
+                let folder = place.find(files).ok().map(|folder| folder.path());
                 let own = gather(project, folder.as_deref(), SAMPLE_BUDGET_BYTES);
                 (own.samples().clone(), own.states().to_vec(), Some(own))
             }
@@ -468,7 +474,7 @@ impl Exporting {
     }
 
     fn write(self) -> Result<ExportReport, Error> {
-        let (samples, states, _gathered) = self.sounds.ready(&self.project);
+        let (samples, states, _gathered) = self.sounds.ready(&self.files, &self.project);
         let rendering = Rendering {
             out: &self.order.out,
             span: span(&self.order.what),
@@ -580,8 +586,7 @@ impl App {
         if !states.is_empty() && states.iter().all(is_ready) {
             return Sounds::Lent(self.document.samples().clone(), states);
         }
-        let folder = self.asset_folder().ok();
-        Sounds::Folder(folder.map(|folder| folder.path().clone()))
+        Sounds::Folder(self.assets_of())
     }
 
     /// 書き出しを始める。長さと形は、始める前に確かめる。

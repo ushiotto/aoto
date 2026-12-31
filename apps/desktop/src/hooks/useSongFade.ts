@@ -29,8 +29,7 @@ export interface SongFade {
 /** 音の配置の上の角を引いて、フェードを付ける。動かさずに離せば、選ぶ。離したときにだけ、1 つ送る。 */
 export function useSongFade({ view, hand, choice, run }: SongWork): SongFade {
   const { project, document } = view;
-  const { seen, width, stage } = hand;
-  const scale = { seen, width, signature: project.transport.time_signature };
+  const { scale, stage } = hand;
   const way = useOnWay(document, project.tracks, FADED, run);
   const { drag, grab, handlers } = useLineDrag<FadeSpot, FadeHold>({
     way,

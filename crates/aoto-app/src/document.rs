@@ -396,17 +396,17 @@ impl Document {
 
     /// ファイルを開く。再生の状態はファイルに入っていないので、開いた直後は何も鳴っていない
     /// (前のプロジェクトで鳴っていたものも止まる)。世代が進む。
-    ///
-    /// # Errors
-    ///
-    /// [`aoto_file::load`] が失敗したとき。その場合は何も変わらない。
-    pub(crate) fn open(&mut self, files: &dyn Files, path: &Path) -> Result<(), FileError> {
-        let (session, identity) = aoto_file::load_identified(files, path)?;
+    /// `session` と `identity` は、`path` から読んだもの ([`crate::App::ahead`])。
+    pub(crate) fn open(&mut self, path: &Path, session: Session, identity: Identity) {
         *self = Self {
             base: Some(identity),
             ..self.replaced_by(session, Some(path.to_owned()))
         };
-        Ok(())
+    }
+
+    /// 開いているファイルと、読んだか保存したときの中身。
+    pub(crate) fn file(&self) -> (Option<PathBuf>, Option<Identity>) {
+        (self.path.clone(), self.base)
     }
 
     /// `path` に保存するとき、ディスクにあると信じている中身。

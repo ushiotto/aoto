@@ -7,8 +7,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    BarBeatTick, Beats, Bpm, Command, PunchWindow, SampleFrame, SampleRate, Session, SongPosition,
-    TempoClock, TimeSignature, TransportSettings, TICKS_PER_BEAT,
+    BarBeatTick, Beats, Bpm, Command, Meter, PunchWindow, SampleFrame, SampleRate, Session,
+    SongPosition, TempoClock, TimeSignature, TransportSettings, TICKS_PER_BEAT,
 };
 
 fn signature(numerator: u8, denominator: u8) -> TimeSignature {
@@ -61,8 +61,11 @@ fn a_position_is_written_as_beats_or_as_bar_beat_tick() {
 
 #[test]
 fn the_time_signature_decides_what_a_bar_and_a_beat_are() {
-    let resolve =
-        |position: SongPosition, signature| position.resolve(signature).map(Beats::to_f64);
+    let resolve = |position: SongPosition, signature| {
+        position
+            .resolve(&Meter::constant(signature))
+            .map(Beats::to_f64)
+    };
     // 4/4: 1 小節は 4 拍。3 小節めの 2 拍めは、曲の頭から 9 拍。
     assert_eq!(resolve(bar(3, 2, 0), signature(4, 4)), Ok(9.0));
     // 3/4: 1 小節は 3 拍。
@@ -95,7 +98,9 @@ fn the_time_signature_decides_what_a_bar_and_a_beat_are() {
     }
 
     // 表示は、逆向き: 拍を、いまの拍子の小節・拍・tick に。
-    let shown = |value: f64, signature| BarBeatTick::of(beats(value), signature).to_string();
+    let shown = |value: f64, signature| {
+        BarBeatTick::of(beats(value), &Meter::constant(signature)).to_string()
+    };
     assert_eq!(shown(0.0, signature(4, 4)), "1:1:0");
     assert_eq!(shown(9.0, signature(4, 4)), "3:2:0");
     assert_eq!(shown(9.0, signature(3, 4)), "4:1:0");

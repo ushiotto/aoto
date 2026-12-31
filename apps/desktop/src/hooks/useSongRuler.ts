@@ -13,7 +13,7 @@ import {
   type RulerHold,
   type Scale,
 } from "../logic/songRuler";
-import type { TransportSettings } from "../types";
+import type { Project } from "../types";
 import { boxOf, useLineDrag, type LineDrag, type Pointer } from "./useLineDrag";
 import { useOnWay } from "./useOnWay";
 
@@ -28,16 +28,11 @@ export interface RulerHand {
 const LOOP = whole<LoopSpan>(sameRange);
 
 /** 曲の目盛りを押す (頭出し)・引く (ループの範囲)。離したときにだけ、1 つ送る。 */
-export function useSongRuler(
-  { loop, time_signature: signature }: TransportSettings,
-  { seen, width }: Pick<Scale, "seen" | "width">,
-  run: (action: Action) => void,
-): RulerHand {
-  const scale: Scale = { seen, width, signature };
+export function useSongRuler({ loop }: Project["transport"], scale: Scale, run: (action: Action) => void): RulerHand {
   const way = useOnWay("loop", loop, LOOP, run);
   const { drag, grab, handlers } = useLineDrag<LoopSpan, RulerHold>({
     way,
-    live: (hold) => liveRuler(hold, way.line, signature),
+    live: (hold) => liveRuler(hold, way.line, scale.meter),
     to: (hold, e, box) => pullRuler(hold, { x: e.clientX - box.left, fine: e.metaKey }, scale),
     drop: (last) => {
       const range = pulledRange(last, scale);

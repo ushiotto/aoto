@@ -36,7 +36,7 @@
 //!
 //! ```compile_fail,E0594
 //! let app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
-//! app.document().session().project().tempo = 1.0;
+//! app.document().session().project().launch.quantize = aoto_core::LaunchQuantize::None;
 //! ```
 //!
 //! ```compile_fail,E0616
@@ -112,12 +112,13 @@
 //!
 //! let mut app = aoto_app::App::new(aoto_core::Session::demo(), |_| {});
 //! let mut view = app.execute(&Request::Show).expect("show");
-//! view.project.tempo = 1.0;
+//! view.project.launch.quantize = aoto_core::LaunchQuantize::None;
 //! view.dirty = true;
 //! assert_eq!(app.document().session().project(), &aoto_core::Project::demo());
 //! assert!(!app.document().dirty());
 //! ```
 
+mod ahead;
 mod answering;
 mod answers;
 mod app;
@@ -160,18 +161,20 @@ mod sounds;
 mod speaker;
 mod stems;
 pub mod surface;
+mod table_cuts;
 mod withheld;
 mod writing;
 
 use std::path::PathBuf;
 
+pub use ahead::{Ahead, Fetched};
 pub use answering::STUCK_AFTER;
 use aoto_file::recovery::Entry;
 pub use aoto_file::sounds::Listener;
 pub use aoto_file::{Disk, LibraryHome, SoundHome};
 use aoto_ipc::{
     AssetReport, BounceReport, ExportReport, Imported, JobId, LeftBehind, MidiListing, MidiPlaced,
-    MidiWritten, PresetReport, ResultOf, SliceReport, SoundReport, TakeList,
+    MidiWritten, PresetReport, ResultOf, SliceReport, SoundReport, TableCutReport, TakeList,
 };
 
 pub use answers::{answer, refusal, response};
@@ -210,6 +213,7 @@ pub use song_recording::{Drafted, Drafting};
 pub use sound_side::{Acknowledged, AudioAsk, InputEnd, MidiAsk, Sound};
 use sounds::Scans;
 pub use sounds::{Scan, Scanned, Scanner};
+pub use table_cuts::TableCutError;
 pub use withheld::{Shielded, Withheld};
 pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
 
@@ -291,6 +295,8 @@ struct AssetWork {
     bounced: Option<Box<BounceReport>>,
     /// 切ったクリップの結果。
     sliced: Option<Box<SliceReport>>,
+    /// 音から切った表。
+    table_cut: Option<Box<TableCutReport>>,
     /// 読んだ MIDI ファイルと、そこから置いたクリップと、書いたもの。
     midi_listing: Option<Box<MidiListing>>,
     midi_placed: Option<Box<MidiPlaced>>,

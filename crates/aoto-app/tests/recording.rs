@@ -9,6 +9,7 @@
     reason = "デバイスの側と書くスレッドの側を、テストが App の外から進める"
 )]
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ use aoto_ipc::{
 use aoto_recording::{
     record, Format, Husk, InputSide, Microphone, OutputSide, Pick, Reel, Speaker,
 };
+
+use aoto_props::{Told, Touched};
 
 const ANY: Expected = Expected::NOTHING;
 const RATE: u32 = 48_000;
@@ -488,6 +491,63 @@ fn a_recording_becomes_a_clip_in_one_edit_and_undo_keeps_the_sound() {
     let request = desk.recover(&take, 2);
     let again = desk.run(&request);
     assert_eq!(again.project.assets.len(), 1);
+}
+
+/// 保存した曲で録り終えて、結果が届くところまで。返すのは、触ったところを聞く口。
+fn recorded_in_a_saved_song(desk: &mut Desk) -> Touched {
+    let songs = desk.folder.0.join("songs");
+    std::fs::create_dir(&songs).expect("dir");
+    desk.run(&Request::Save {
+        path: Some(songs.join("one.aoto")),
+        overwrite: None,
+        expected: ANY,
+    });
+    let (files, mut told) = Told::new();
+    told.spare(&desk.folder.0.join("recovery"));
+    let empty = App::new(Session::default(), |_| {});
+    desk.app = std::mem::replace(&mut desk.app, empty).with_files(files);
+    desk.begin();
+    desk.stop();
+    assert_eq!(told.since(), [] as [PathBuf; 0], "録っているあいだ");
+    desk.end(TakeEnd::Asked);
+    told
+}
+
+/// 録り終えたテイクは、だれも頼まなくても、ひとりでに曲へ入る。始まりは、曲のあるドライブに触らない: 答えないドライブでも、止まるのは
+/// この仕事だけで、演奏も編集も続く。確定は、ほかの取り込みと同じで、写し終えた音を置くところだけ触る。
+#[test]
+fn a_take_that_goes_in_by_itself_does_not_touch_the_drive_of_the_song_at_its_start() {
+    let mut desk = Desk::new(Jobs::ByHand);
+    let told = recorded_in_a_saved_song(&mut desk);
+    let mut scribing = desk.pen.lock().expect("lock").take().expect("scribing");
+    assert!(scribing.step(Duration::from_millis(desk.block * 10)));
+    let answer = desk.app.execute_apart(scribing.finish());
+    assert_eq!(told.since(), [] as [PathBuf; 0], "始まり");
+    assert_eq!(desk.waiting(), 1);
+    drop(answer);
+    let work = desk.works.lock().expect("lock").remove(0);
+    let finished = told.apart(|| work.run());
+    let answer = desk.app.execute_apart(finished);
+    assert!(!told.since().is_empty(), "確定は、いまは触る");
+    assert!(answer.wait().is_ok());
+    assert!(desk.filled());
+}
+
+/// 曲のフォルダがなくなっていても、録ったものは置き場に残り、理由は、始めるところで断っていたときと同じ言葉。
+#[test]
+fn a_take_whose_song_has_lost_its_folder_is_kept_and_says_why() {
+    let mut desk = Desk::new(Jobs::ByHand);
+    let _told = recorded_in_a_saved_song(&mut desk);
+    let songs = desk.folder.0.join("songs");
+    std::fs::rename(&songs, desk.folder.0.join("away")).expect("gone");
+    let gone = aoto_file::AssetFolder::of_project(&aoto_file::Disk, &songs.join("one.aoto"));
+    desk.deliver();
+    desk.work().expect_err("no folder");
+    let take = desk.name();
+    let view = desk.status(&take).expect("known");
+    assert_eq!(kept(&view), (KeptReason::Failed, "Voice", "A"));
+    assert_eq!(why(&view), gone.expect_err("gone").to_string());
+    assert!(!desk.filled());
 }
 
 /// 録り終えたクリップは、空のスロットに入るだけ: 曲を鳴らしているトラックを、曲から離さず、配置も変えない。

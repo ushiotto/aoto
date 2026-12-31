@@ -39,7 +39,7 @@ impl Project {
                 let clip = Clip {
                     id: ids.allocate()?,
                     name: (name.clone()).unwrap_or_else(|| tidy_name(&source.name, "")),
-                    length_beats: natural_beats(source, self.tempo),
+                    length_beats: natural_beats(source, self.tempo_at_start()),
                     launch: ClipLaunchSettings::default(),
                     content: ClipContent::Audio(AudioClip::whole(*id, source)),
                     envelopes: Vec::new(),

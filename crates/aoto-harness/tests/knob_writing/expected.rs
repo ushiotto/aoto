@@ -135,7 +135,7 @@ fn exact(project: &Project, part: Part) -> String {
             format!("{:?}", clip.envelope(KNOBS[knob].1))
         }
         Part::Name => track.name.clone(),
-        Part::Tempo => project.tempo.to_bits().to_string(),
+        Part::Tempo => project.tempo_at_start().to_bits().to_string(),
         Part::Loop => project.transport.loop_range.enabled.to_string(),
     }
 }

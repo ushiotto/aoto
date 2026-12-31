@@ -3,6 +3,7 @@ import type { Asset, Project } from "../types";
 import type { SoundClip } from "./clips";
 import { formatSignature } from "./transport";
 import { ownBars, ownTempo } from "./warp";
+import { signatureAtStart } from "./timed";
 
 const shown = (value: number | null) => (value === null ? null : String(Number(value.toFixed(3))));
 
@@ -10,7 +11,7 @@ const shown = (value: number | null) => (value === null ? null : String(Number(v
 export function warpFace(project: Pick<Project, "transport">, { id, audio }: SoundClip, { source }: Asset) {
   const [tempo, bars] = [
     shown(ownTempo(audio.warp?.markers ?? [], source)),
-    shown(ownBars(audio, project.transport.time_signature)),
+    shown(ownBars(audio, signatureAtStart(project))),
   ];
   const { start, end } = audio.region;
   /** どのクリップの、どの音か。 */
@@ -22,7 +23,7 @@ export function warpFace(project: Pick<Project, "transport">, { id, audio }: Sou
     /** 欄の文字が、何のことか。「1 小節」は、区間と拍子が替われば、別の長さになる。 */
     about: {
       tempo: `${sound} ${tempo}`,
-      bars: `${sound} ${bars} ${start}-${end} ${formatSignature(project.transport.time_signature)}`,
+      bars: `${sound} ${bars} ${start}-${end} ${formatSignature(signatureAtStart(project))}`,
     },
   };
 }

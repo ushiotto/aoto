@@ -116,7 +116,7 @@ fn click_scene(scene: usize) -> Step {
 /// テンポの ＋ を押す: いまのテンポより 1 速くする。
 fn tempo_up() -> Step {
     Box::new(|project| Command::TempoSet {
-        bpm: project.tempo + 1.0,
+        bpm: project.tempo_at_start() + 1.0,
     })
 }
 

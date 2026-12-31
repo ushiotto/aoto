@@ -69,6 +69,7 @@ const PLAIN: Readonly<Record<Plain["name"], string>> = {
   long_midi: "ノートが多すぎて、1 つの MIDI ファイルに書けません。クリップを 1 つずつ書き出してください",
   long_rest: "休みが長すぎて、MIDI ファイルに書けません。配置の間を詰めるか、クリップを 1 つずつ書き出してください",
   silent_bounce: "そこでは音が鳴らないので、バウンスするものがありません",
+  silent_cut: "切る範囲に音がないので、表にするものがありません。範囲を動かしてください",
   is_key:
     "このトラックは、別のトラックのコンプレッサーの鍵になっています。置き換えずにバウンスしてください (元のトラックは、ミュートして残ります)",
   no_memory: "音に使うメモリに収まりません。短くするか、サンプルレートを下げてください",
@@ -79,6 +80,9 @@ const PLAIN: Readonly<Record<Plain["name"], string>> = {
   not_loaded: "音をまだ読み込んでいないので、打音が分かりません。少し待って、もう 1 度試してください",
   bad_preset_name:
     "その名前は、プリセットに付けられません。空のもの・長すぎるもの・「/」「\\」「:」や見えない文字を含むもの・「.」で始まるもの・前後に空白のあるものは使えません",
+  silenced: "頼んだあとに音を止めたので、鳴らしていません",
+  overtaken:
+    "ファイルを読んでいるあいだに、いまのプロジェクトが変わったので、替えずに残しました。失われたものはありません。もう 1 度、同じ操作をしてください",
   punch_is_over: "録音する範囲を、もう過ぎています。範囲より前から録音してください",
   no_room_for_notes: `クリップ (${LIMITS.clip_notes} 個まで) かプロジェクトに、もうノートが入りません。ノートを減らすか、別のスロットに録ってください`,
   empty_take: "そのテイクには、音が入っていません",
@@ -93,7 +97,9 @@ function measuredText(why: Exclude<WorkReason, Plain>): string {
     case "long_bounce":
       return `${why.of.turns} 周すると ${why.of.beats} 拍になり、クリップの長さの上限を超えます。周の数を減らしてください`;
     case "unread_sounds":
-      return `読めない音があるので、バウンスしていません: ${why.of.names}`;
+      return `読めない音があるので、何も作っていません: ${why.of.names}`;
+    case "short_cut":
+      return `切る範囲は ${why.of.frames} フレームで、1 周期 (${why.of.needed} フレーム) に足りません。範囲を広げるか、1 周期を短くしてください`;
     case "long_line":
       return `曲に沿って書き直すと、エンベロープの点が ${why.of.points} 個になり、上限の ${LIMITS.points} 個を超えます。エンベロープを簡単にするか、スロットのクリップをバウンスしてください`;
     case "fades_in_the_way":

@@ -193,7 +193,13 @@ fn a_save_over_a_file_that_someone_else_saved_in_between_is_refused_and_overwrit
         app.document().dirty(),
         "保存していない変更は、保存していないまま"
     );
-    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 130.0);
+    assert_eq!(
+        aoto_file::load(&song)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
+        130.0
+    );
     // 場所を言っても同じ (開いているファイルへの保存)。
     conflict(&mut app, &save(Some(&song), None), &song);
 
@@ -202,7 +208,13 @@ fn a_save_over_a_file_that_someone_else_saved_in_between_is_refused_and_overwrit
     let (_, newer) = conflict_with(&mut app, &save(None, Some(&found)), &song);
     let newer = newer.expect("the newer version");
     assert_ne!(newer, found);
-    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 135.0);
+    assert_eq!(
+        aoto_file::load(&song)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
+        135.0
+    );
     // 指紋として読めないものは、競合ではなく、書き方の誤り。
     let garbage = FileIdentity {
         bytes: 1,
@@ -213,14 +225,20 @@ fn a_save_over_a_file_that_someone_else_saved_in_between_is_refused_and_overwrit
 
     // 確かめた版の指紋を添えれば、通る。そのあとは、ふつうの保存も通る。
     assert!(!run(&mut app, &save(None, Some(&newer))).dirty);
-    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 140.0);
+    assert_eq!(
+        aoto_file::load(&song)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
+        140.0
+    );
     run(&mut app, &tempo(150.0));
     assert!(!run(&mut app, &save(None, None)).dirty);
 
     // 開き直せば、相手の保存した中身から続けられる。
     execute_on_file(&song, &tempo(160.0)).expect("the other writer");
     run(&mut app, &open(&song));
-    assert_eq!(app.document().session().project().tempo, 160.0);
+    assert_eq!(app.document().session().project().tempo_at_start(), 160.0);
     run(&mut app, &tempo(170.0));
     run(&mut app, &save(None, None));
 }
@@ -259,7 +277,10 @@ fn a_save_to_another_place_never_replaces_a_file_that_is_already_there_unless_to
     let view = run(&mut app, &save(Some(&other), newer.as_ref()));
     assert_eq!((view.path.as_deref(), view.dirty), (other.to_str(), false));
     assert_eq!(
-        aoto_file::load(&other).expect("load").project().tempo,
+        aoto_file::load(&other)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
         140.0
     );
     // まだない場所への保存は、何も言わなくても通る。同じ中身がもうある場所も、誰の変更も消さないので通る。
@@ -316,7 +337,7 @@ fn an_edit_that_changes_nothing_leaves_a_saved_document_saved_and_an_unsaved_one
     let song = workspace.song();
     let mut app = workspace.app();
     run(&mut app, &save(Some(&song), None));
-    let now = app.document().session().project().tempo;
+    let now = app.document().session().project().tempo_at_start();
     let view = run(&mut app, &tempo(now));
     assert!(!view.dirty);
     assert_eq!(workspace.journals(), Vec::<String>::new());
@@ -377,7 +398,10 @@ fn after_a_crash_the_next_run_reports_the_unsaved_work_and_recovers_exactly_the_
         expected: Expected::NOTHING,
         gesture: None,
     };
-    assert_eq!(run(&mut app, &step(Command::Redo)).project.tempo, 120.0);
+    assert_eq!(
+        run(&mut app, &step(Command::Redo)).project.tempo_at_start(),
+        120.0
+    );
     for _ in 0..3 {
         run(&mut app, &step(Command::Undo));
     }
@@ -432,7 +456,13 @@ fn unsaved_work_whose_file_has_changed_is_never_applied_silently() {
     assert!(app.document().dirty());
     // 保存も、黙っては上書きしない。
     let (_, found) = conflict_with(&mut app, &save(None, None), &song);
-    assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 66.0);
+    assert_eq!(
+        aoto_file::load(&song)
+            .expect("load")
+            .project()
+            .tempo_at_start(),
+        66.0
+    );
     run(&mut app, &save(None, found.as_ref()));
     assert_eq!(workspace.journals(), Vec::<String>::new());
 }
@@ -748,7 +778,7 @@ fn every_edit_reaches_the_journal_before_the_answer_and_the_disk_every_few_edits
     let kept = saved_form(app.document().session());
     files.full.store(true, Ordering::Relaxed);
     let view = run(&mut app, &tempo(91.0));
-    assert_eq!(view.project.tempo, 91.0);
+    assert_eq!(view.project.tempo_at_start(), 91.0);
     let Protection::Degraded { reason } = &view.protection else {
         panic!("{:?}", view.protection);
     };
@@ -1167,7 +1197,7 @@ fn a_journal_damaged_in_the_middle_is_refused_and_kept_and_a_torn_last_line_is_r
     let mut app = workspace.app();
     let listed = app.view().recovery;
     let view = run(&mut app, &recover(&listed[0], false));
-    assert_eq!(view.project.tempo, 110.0);
+    assert_eq!(view.project.tempo_at_start(), 110.0);
     let recovered = RecoveredWork {
         journal: listed[0].journal,
         entries: 1,
@@ -1235,7 +1265,10 @@ fn a_save_that_replaced_the_file_but_could_not_flush_the_folder_says_so_and_the_
 
         // ファイルは、もう新しい中身。アプリは、それを開いているファイルとして覚えている。保存済みとは言わない。
         assert_eq!(
-            aoto_file::load(&target).expect("load").project().tempo,
+            aoto_file::load(&target)
+                .expect("load")
+                .project()
+                .tempo_at_start(),
             140.0
         );
         let view = app.view();
@@ -1263,7 +1296,10 @@ fn a_save_that_replaced_the_file_but_could_not_flush_the_folder_says_so_and_the_
         let view = run(&mut app, &save(None, None));
         assert_eq!((view.path.as_deref(), view.dirty), (target.to_str(), false));
         assert_eq!(
-            aoto_file::load(&target).expect("load").project().tempo,
+            aoto_file::load(&target)
+                .expect("load")
+                .project()
+                .tempo_at_start(),
             141.0
         );
         assert_eq!(workspace.journals(), Vec::<String>::new());
@@ -1582,7 +1618,13 @@ fn a_save_that_met_another_writer_says_which_version_is_in_place_and_where_the_o
         assert!(app.view().dirty);
         if stuck {
             assert_eq!(aside, versions[0]);
-            assert_eq!(aoto_file::load(&song).expect("load").project().tempo, 140.0);
+            assert_eq!(
+                aoto_file::load(&song)
+                    .expect("load")
+                    .project()
+                    .tempo_at_start(),
+                140.0
+            );
             // 覚えている中身は、いまディスクにあるもの。次の保存は、自分の書き込みと競合しない。
             assert!(!run(&mut app, &save(None, None)).dirty);
         } else {

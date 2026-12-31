@@ -57,21 +57,10 @@ impl PartialEq for Shared {
     }
 }
 
-/// 画面に描く、`table` の波形 1 周期ずつ ([`FRAMES`] 個。`own` では、空)。1 周期を `columns` 等分した幅ごとの、いちばん低い値と高い値。
+/// 画面に描く、`table` の波形 1 周期ずつ ([`FRAMES`] 個。`own` では、空)。
 #[must_use]
-pub fn wave_outlines(table: WaveTable, columns: usize) -> Vec<Vec<[f64; 2]>> {
-    let width = WAVETABLE_SIZE / columns.clamp(1, WAVETABLE_SIZE);
-    let outline = |wave: Vec<f64>| {
-        let column = |start: usize| {
-            // 次の幅の頭まで見るので、隣どうしはつながる。
-            let own = wave.iter().cycle().skip(start).take(width + 1);
-            own.fold([f64::MAX, f64::MIN], |[low, high], own| {
-                [low.min(*own), high.max(*own)]
-            })
-        };
-        (0..columns).map(|index| column(index * width)).collect()
-    };
-    waves(table).into_iter().flatten().map(outline).collect()
+pub fn drawn_waves(table: WaveTable) -> Vec<Vec<f64>> {
+    waves(table).unwrap_or_default()
 }
 
 /// 長さも値もここで作るので、`own` のほかは、`None` になることはない (テスト `every_table_is_sixteen_different_waves_of_one_loudness`)。

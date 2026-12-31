@@ -77,7 +77,7 @@ impl Live {
             // 重ねていたクリップが、もうない。鳴っていたときの長さの、新しいクリップにする。
             (None, Some(length)) => Into::Over { length },
             (None, None) => Into::New {
-                bar: project.transport.time_signature.bar(),
+                bar: project.signature_at_start().bar(),
                 most: Beats::from_f64(MAX_CLIP_BEATS).unwrap_or(Beats::ZERO),
             },
         };

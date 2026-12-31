@@ -22,7 +22,13 @@ function song(read: () => void): View {
     });
   };
   const assets = Array.from({ length: SOUNDS }, (_, index) => asset(index + 1, `${index}.wav`));
-  const samples = assets.map(({ id }): SampleState => ({ asset: id, state: "ready", bytes: 1, broken_samples: 0 }));
+  const samples = assets.map(({ id }): SampleState => ({
+    asset: id,
+    state: "ready",
+    bytes: 1,
+    form: "sound" as const,
+    broken_samples: 0,
+  }));
   const tracks = Array.from({ length: 64 }, (_, at) => {
     const clips = Array.from({ length: 8 }, (__, scene) =>
       audioClip({ id: 1000 + at * 8 + scene, asset: ((at * 8 + scene) % SOUNDS) + 1 }),

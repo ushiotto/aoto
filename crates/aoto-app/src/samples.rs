@@ -1,4 +1,4 @@
-//! サンプラーとオーディオクリップが鳴らす音の読み込み。依頼ではない: いまの文書が要るものを見て、`App` が自分で始める。
+//! サンプラーとオーディオクリップが鳴らす音と、ウェーブテーブルの音源の表の読み込み。依頼ではない: いまの文書が要るものを見て、`App` が自分で始める。
 //!
 //! ```text
 //! 依頼が通る ─▶ 要るもの (トラックの順。中はシーンの順) のうち、まだないものを 1 つ選ぶ ─▶ Load (長い。App の外)
@@ -24,6 +24,9 @@
 //! そのものの上限は 2 倍。これには、前の音も、**読み込んでいる最中の音**も数える (場所は、読む前に取る: [`Shelf::reserve`])。
 //! 場所がなければ、読まずに待つ (`waiting`)。ファイルのせいではないので、読めなかったことにはせず、前の音が返ってきたら読む:
 //! 次の依頼か、[`crate::App::flush`] で。
+//!
+//! 表を作るあいだは、もとの音も要る ([`SoundKey::reading_bytes`])。それでも、上限に入る表が、いま使っているものだけのせいで
+//! 待ちつづけることはない: ほかに使っているものは「上限 - 表」までなので、置き場には「上限 + 表」が空き、もとの音はいつも表より小さい。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -33,8 +36,9 @@ use std::sync::Arc;
 
 use aoto_core::{AssetId, AssetSource, Identity, Need, Project};
 use aoto_file::{AssetCheck, AssetFolder, Disk, Progress, Unloaded};
-use aoto_ipc::{SampleState, SampleStatus};
-use aoto_pcm::{Pcm, Room, Samples, Shelf, SoundKey};
+use aoto_ipc::{SampleForm, SampleState, SampleStatus};
+use aoto_pcm::table::WavetableError;
+use aoto_pcm::{Cut, Pcm, Refused, Room, Samples, Shelf, SoundKey, Table};
 
 use crate::jobs::{self, AssetsOf};
 
@@ -71,7 +75,8 @@ pub struct Load {
 }
 
 enum Task {
-    Read(AssetSource),
+    /// 音を読んで、`SoundKey` の形にする。
+    Read(AssetSource, SoundKey),
     /// 読めなかった音のファイルを、見るだけ。
     Look(Vec<SoundKey>),
 }
@@ -86,7 +91,7 @@ pub struct Loaded {
 
 enum Outcome {
     /// 読んだ音か、読めなかった理由と、読む前に見えたファイル。
-    Read(Result<Pcm, (Unloaded, AssetCheck)>),
+    Read(Result<Fetched, (Unloaded, AssetCheck)>),
     /// 見えたファイル。途中でやめたら、見たところまで。
     Looked(BTreeMap<SoundKey, AssetCheck>),
 }
@@ -95,7 +100,7 @@ impl Load {
     /// 読む (見る)。長くかかる。`App` には触らない。中で panic しても、読めなかったものとして返る。
     pub fn run(self) -> Loaded {
         let outcome = match &self.task {
-            Task::Read(source) => Outcome::Read(self.read(source)),
+            Task::Read(source, key) => Outcome::Read(self.read(source, key)),
             Task::Look(keys) => Outcome::Looked(self.look(keys)),
         };
         Loaded {
@@ -111,12 +116,17 @@ impl Load {
     }
 
     /// 見え方は、読む前に確かめる: 読んでいるあいだに直ったのなら、次に見たときに、変わったと分かる。
-    fn read(&self, source: &AssetSource) -> Result<Pcm, (Unloaded, AssetCheck)> {
-        let seen = self.look(&[SoundKey::from(source)]);
+    fn read(
+        &self,
+        source: &AssetSource,
+        key: &SoundKey,
+    ) -> Result<Fetched, (Unloaded, AssetCheck)> {
+        let seen = self.look(&[*key]);
         let read = || {
             let folder = self.place.find(&*self.files);
             let folder = folder.map_err(|_| Unloaded::Missing)?;
-            folder.load(&self.files, source, &self.progress)
+            let pcm = folder.load(&self.files, source, &self.progress)?;
+            Fetched::of(key, pcm)
         };
         let read = catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Unloaded::Unreadable));
         read.map_err(|why| {
@@ -197,17 +207,62 @@ pub(crate) struct Library {
     look_again: bool,
 }
 
-/// 音のまま鳴らすもの。ウェーブテーブルの表は、まだ読み込まない (鳴らない)。
-const fn sound_of(need: Need) -> Option<AssetId> {
-    match need {
-        Need::Sound(asset) => Some(asset),
-        Need::Table(_) => None,
+/// 使っているもの 1 つ。同じ音声ファイルでも、音のまま鳴らすのと、表にするのとは、別のもの (大きさも、状態も、べつべつ)。
+#[derive(Clone, Copy)]
+struct Wanted<'a> {
+    asset: AssetId,
+    source: &'a AssetSource,
+    key: SoundKey,
+}
+
+impl<'a> Wanted<'a> {
+    /// 長さが合わない表は、文書にはない ([`Project::validate`]) ので、`None` になるのは、ないアセットだけ。
+    fn of(project: &'a Project, need: Need) -> Option<Self> {
+        let asset = project.assets.iter().find(|own| own.id == need.asset())?;
+        let key = match need {
+            Need::Sound(_) => SoundKey::from(&asset.source),
+            Need::Table(_) => SoundKey::table(&asset.source)?,
+        };
+        Some(Self {
+            asset: asset.id,
+            source: &asset.source,
+            key,
+        })
+    }
+}
+
+/// 読んだもの。
+enum Fetched {
+    Sound(Pcm),
+    Table(Cut),
+}
+
+impl Fetched {
+    /// 読んだ音 `pcm` を、`key` の形にする。表にするのは、長くかかる (いちばん大きい表で、0.2 秒ほど)。
+    fn of(key: &SoundKey, pcm: Pcm) -> Result<Self, Unloaded> {
+        if !key.is_table() {
+            return Ok(Self::Sound(pcm));
+        }
+        Cut::of(*key.content(), &pcm)
+            .map(Self::Table)
+            .map_err(|why| match why {
+                WavetableError::NoMemory => Unloaded::NoMemory,
+                // 長さは、台帳と合うことを確かめてから読む。
+                _ => Unloaded::Unreadable,
+            })
+    }
+
+    fn store(self, sounds: &mut Shelf, room: Room, key: &SoundKey) -> Result<(), Refused> {
+        match self {
+            Self::Sound(pcm) => sounds.insert(room, *key.content(), pcm).map(drop),
+            Self::Table(cut) => sounds.insert_table(room, cut),
+        }
     }
 }
 
 /// サンプラーと、ドラムのパッドと、オーディオクリップが使っている音。同じ音は 1 度だけ。スロットのものが先 (トラックの順) で、曲だけが使うものは後ろ:
 /// 曲に置いたもののために、スロットの音が上限からあふれることはない。
-fn needed(project: &Project) -> Vec<&AssetSource> {
+fn needed(project: &Project) -> Vec<Wanted<'_>> {
     let mut seen = BTreeSet::new();
     let slots = project.tracks.iter().flat_map(|track| {
         let clips = track.clips.iter().flatten();
@@ -215,27 +270,24 @@ fn needed(project: &Project) -> Vec<&AssetSource> {
         track.played().chain(clips)
     });
     let used = slots.chain(project.tracks.iter().flat_map(aoto_core::Track::sounds));
-    let assets = used
-        .filter_map(sound_of)
-        .filter_map(|id| project.assets.iter().find(|asset| asset.id == id));
-    assets
-        .map(|asset| &asset.source)
-        .filter(|source| seen.insert(SoundKey::from(*source)))
+    used.filter_map(|need| Wanted::of(project, need))
+        .filter(|wanted| seen.insert(wanted.key))
         .collect()
 }
 
 /// 中身が `content` の音が、`project` の使う音の上限に入るか。
 pub(crate) fn has_room_for(project: &Project, content: &Identity) -> bool {
     let fits = fitting(project, SAMPLE_BUDGET_BYTES);
-    fits.iter().any(|source| source.content == *content)
+    let mut sounds = fits.iter().filter(|wanted| !wanted.key.is_table());
+    sounds.any(|wanted| wanted.source.content == *content)
 }
 
-/// 使っている音のうち、上限 `budget` に入るもの。
-fn fitting(project: &Project, budget: u64) -> Vec<&AssetSource> {
+/// 使っているもののうち、上限 `budget` に入るもの。
+fn fitting(project: &Project, budget: u64) -> Vec<Wanted<'_>> {
     let mut left = budget;
     let mut fits = needed(project);
-    fits.retain(|source| {
-        let rest = left.checked_sub(SoundKey::from(*source).bytes());
+    fits.retain(|wanted| {
+        let rest = left.checked_sub(wanted.key.bytes());
         left = rest.unwrap_or(left);
         rest.is_some()
     });
@@ -261,32 +313,37 @@ fn states(
 ) -> Vec<SampleState> {
     let fits: BTreeSet<SoundKey> = fitting(project, budget)
         .into_iter()
-        .map(SoundKey::from)
+        .map(|wanted| wanted.key)
         .collect();
-    let used: BTreeSet<_> = project
-        .tracks
-        .iter()
-        .flat_map(aoto_core::Track::sounds)
-        .filter_map(sound_of)
+    let needs = project.tracks.iter().flat_map(aoto_core::Track::sounds);
+    let used = needs.filter_map(|need| Wanted::of(project, need));
+    // アセットの順。1 つを両方に使っていれば、音、表の順に 2 つ。
+    let place = |asset: AssetId| project.assets.iter().position(|own| own.id == asset);
+    let used: BTreeMap<_, _> = used
+        .map(|wanted| ((place(wanted.asset), wanted.key.is_table()), wanted))
         .collect();
-    let assets = project.assets.iter();
-    assets
-        .filter(|asset| used.contains(&asset.id))
-        .map(|asset| {
-            let key = SoundKey::from(&asset.source);
-            let sound = samples.get(&asset.source);
-            SampleState {
-                asset: asset.id,
-                state: match sound {
-                    Some(_) => SampleStatus::Ready,
-                    None if fits.contains(&key) => ask(&key),
-                    None => SampleStatus::OverBudget,
-                },
-                bytes: key.bytes(),
-                broken_samples: sound.map_or(0, |sound| sound.broken_samples()),
-            }
-        })
-        .collect()
+    let state = |wanted: Wanted<'_>| {
+        let Wanted { asset, source, key } = wanted;
+        let (form, broken) = if key.is_table() {
+            let table = samples.table(source);
+            (SampleForm::Table, table.map(Table::broken_samples))
+        } else {
+            let sound = samples.get(source);
+            (SampleForm::Sound, sound.map(|own| own.broken_samples()))
+        };
+        SampleState {
+            asset,
+            form,
+            state: match broken {
+                Some(_) => SampleStatus::Ready,
+                None if fits.contains(&key) => ask(&key),
+                None => SampleStatus::OverBudget,
+            },
+            bytes: key.bytes(),
+            broken_samples: broken.unwrap_or(0),
+        }
+    };
+    used.into_values().map(state).collect()
 }
 
 impl Library {
@@ -315,7 +372,7 @@ impl Library {
     /// `project` が鳴らす音のうち、もう読み込んであるもの。
     pub(crate) fn lend(&mut self, project: &Project) -> Samples {
         let fits = fitting(project, self.budget);
-        let keys = || fits.iter().copied().map(SoundKey::from);
+        let keys = || fits.iter().map(|wanted| wanted.key);
         self.shelf.touch(keys());
         let lent = self.shelf.lend(keys());
         self.shelf.trim(self.budget);
@@ -332,7 +389,7 @@ impl Library {
             match self.failed.get(key) {
                 _ if running.is_some_and(|running| running.reads(key)) => SampleStatus::Loading,
                 Some(failed) => status_of(failed.why),
-                None if self.shelf.has_room(key.bytes()) => SampleStatus::Loading,
+                None if self.shelf.has_room(key.reading_bytes()) => SampleStatus::Loading,
                 None => SampleStatus::Waiting,
             }
         })
@@ -373,7 +430,7 @@ impl Library {
         self.look_again |= asked;
         let fits = fitting(project, self.budget);
         if let Some(running) = &self.running {
-            let mut keys = fits.iter().copied().map(SoundKey::from);
+            let mut keys = fits.iter().map(|wanted| wanted.key);
             let goes_on = match &running.doing {
                 Doing::Reading(..) => keys.any(|key| running.reads(&key)),
                 // 途中でやめさせるのは、依頼だけ: 見残したぶんは、その依頼のぶんとして、読んだあとで見る。
@@ -387,22 +444,21 @@ impl Library {
         self.waiting = false;
         let look = std::mem::take(&mut self.look_again);
         let mut missing = fits;
-        missing.retain(|source| self.shelf.get(&SoundKey::from(*source)).is_none());
+        missing.retain(|wanted| !self.shelf.holds(&wanted.key));
         if missing.is_empty() {
             return;
         }
         let nowhere = *place == AssetsOf::Nowhere;
         let mut chosen = None;
-        for source in &missing {
-            let key = SoundKey::from(*source);
+        for Wanted { source, key, .. } in missing.iter().copied() {
             if !self.may_read(&key, place) {
                 continue;
             }
             if nowhere {
                 let place = place.clone();
                 self.fail(key, Unloaded::Missing, place, AssetCheck::Missing);
-            } else if let Ok(room) = self.shelf.reserve(key.bytes()) {
-                chosen = Some(((*source).clone(), key, room));
+            } else if let Ok(room) = self.shelf.reserve(key.reading_bytes()) {
+                chosen = Some((source.clone(), key, room));
                 break;
             } else {
                 self.waiting = true;
@@ -413,11 +469,11 @@ impl Library {
         }
         let (task, doing) = if let Some((source, key, room)) = chosen {
             // 見るのは、読むものがなくなってから。これから読んで失敗するものは、いま見たばかりなので、数えない。
-            let mut keys = missing.into_iter().map(SoundKey::from);
+            let mut keys = missing.into_iter().map(|wanted| wanted.key);
             self.look_again = look && keys.any(|other| self.failed.contains_key(&other));
-            (Task::Read(source), Doing::Reading(key, room))
+            (Task::Read(source, key), Doing::Reading(key, room))
         } else {
-            let keys = missing.into_iter().map(SoundKey::from);
+            let keys = missing.into_iter().map(|wanted| wanted.key);
             let failed: Vec<_> = keys.filter(|key| self.failed.contains_key(key)).collect();
             if !look || failed.is_empty() {
                 return;
@@ -459,8 +515,8 @@ impl Library {
 
     /// まだ読んでみたことがなく、読む場所もあるか。
     fn is_new(&self, key: &SoundKey) -> bool {
-        let known = self.shelf.get(key).is_some() || self.failed.contains_key(key);
-        !known && self.shelf.has_room(key.bytes())
+        let known = self.shelf.holds(key) || self.failed.contains_key(key);
+        !known && self.shelf.has_room(key.reading_bytes())
     }
 
     /// 前に読めなかったことがあっても、いまなら読めるかもしれないか。
@@ -496,8 +552,8 @@ impl Library {
         match (doing, outcome) {
             (Doing::Reading(key, room), Outcome::Read(read)) => {
                 let failed = match read {
-                    Ok(pcm) => {
-                        let stored = self.shelf.insert(room, *key.content(), pcm);
+                    Ok(own) => {
+                        let stored = own.store(&mut self.shelf, room, &key);
                         stored.err().map(|_| (Unloaded::NoMemory, AssetCheck::Ok))
                     }
                     Err(failed) => {
@@ -559,23 +615,23 @@ pub fn gather(project: &Project, folder: Option<&Path>, budget: u64) -> Gathered
     let mut failed = BTreeMap::new();
     let folder = folder.map(|path| AssetFolder::at(&Disk, path));
     let fits = fitting(project, budget);
-    for source in &fits {
-        let key = SoundKey::from(*source);
+    for Wanted { source, key, .. } in fits.iter().copied() {
         let loaded = match &folder {
             Some(Ok(folder)) => folder.load(&Disk, source, &Progress::default()),
             Some(Err(_)) => Err(Unloaded::Unreadable),
             None => Err(Unloaded::Missing),
         };
-        let stored = loaded.and_then(|pcm| {
+        let loaded = loaded.and_then(|pcm| Fetched::of(&key, pcm));
+        let stored = loaded.and_then(|own| {
             let room = shelf.reserve(key.bytes());
-            let stored = room.and_then(|room| shelf.insert(room, source.content, pcm));
-            stored.map(drop).map_err(|_| Unloaded::NoMemory)
+            let stored = room.and_then(|room| own.store(&mut shelf, room, &key));
+            stored.map_err(|_| Unloaded::NoMemory)
         });
         if let Err(why) = stored {
             failed.insert(key, why);
         }
     }
-    let samples = shelf.lend(fits.iter().copied().map(SoundKey::from));
+    let samples = shelf.lend(fits.iter().map(|wanted| wanted.key));
     let states = states(project, budget, &samples, |key| {
         let why = failed.get(key).copied();
         status_of(why.unwrap_or(Unloaded::Unreadable))
@@ -639,6 +695,7 @@ mod tests {
             loads.try_recv().ok().map(|load| load.progress)
         };
         let end = |progress, read: Result<Pcm, Unloaded>| {
+            let read = read.map(Fetched::Sound);
             let outcome = Outcome::Read(read.map_err(|why| (why, AssetCheck::Ok)));
             library.borrow_mut().take(Loaded { progress, outcome })
         };

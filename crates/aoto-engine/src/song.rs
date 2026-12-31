@@ -32,8 +32,8 @@ use aoto_core::{Beats, Clip, ClipContent, ClipId, ClipOrigin, Fades, Placement, 
 use crate::launch::Entry;
 use crate::names::{name, Names};
 use crate::plan::ClipPlan;
-use crate::song_time::SongTime;
 use crate::timeline::Timeline;
+use aoto_core::SongTime;
 use fade::Slope;
 
 /// 何を鳴らすか。

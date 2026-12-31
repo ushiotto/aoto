@@ -10,7 +10,8 @@ use crate::{
     JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened, NoteRecorded,
     NoteRecording, OnScreen, Playhead, PresetReport, Protection, Recording, Recoverable,
     RecoveredWork, Reduction, Request, ResultOf, SampleOutline, SampleState, SliceReport,
-    SongRecorded, SongRecording, SoundReport, TakeList, TakeResult, Windowed,
+    SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult,
+    Windowed,
 };
 
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
@@ -92,7 +93,7 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_folder: Option<String>,
-    /// サンプラーが使っている音 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
+    /// 使っている音と、ウェーブテーブルの表 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
     /// `asset_files` はファイルが**いま**どう見えるか、こちらは鳴らす側が何を持っているか: 読み込んだあとにファイルがなくなっても、
     /// 鳴りつづける。使っている音がないか、音を読み込まないアプリなら、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -102,6 +103,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sample_outline: Option<Box<SampleOutline>>,
+    /// `table_outline` の答え: 表の、並んだ波形の絵。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub table_outline: Option<Box<TableOutline>>,
     /// `clip_detail` の答え: クリップ 1 つの中身。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -223,6 +228,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sliced: Option<Box<SliceReport>>,
+    /// 終わった `table_cut` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub table_cut: Option<Box<TableCutReport>>,
     /// 終わった `midi_read` の答え。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -244,6 +253,7 @@ pub struct Looked {
     pub asset_folder: Option<String>,
     pub asset_help: Option<String>,
     pub sample_outline: Option<Box<SampleOutline>>,
+    pub table_outline: Option<Box<TableOutline>>,
 }
 
 impl View {
@@ -254,15 +264,17 @@ impl View {
             asset_folder,
             asset_help,
             sample_outline,
+            table_outline,
         } = looked;
         self.assets = assets;
         self.asset_folder = asset_folder;
         self.asset_help = asset_help;
         self.sample_outline = sample_outline;
+        self.table_outline = table_outline;
     }
 }
 
-/// 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
+/// 波形の絵を読む依頼 (`sample_outline`、`table_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
 /// 絵を続けて何十枚も読み、大きい曲では、表示の全体のほうがずっと重い。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -273,6 +285,9 @@ pub struct ReadAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sample_outline: Option<Box<SampleOutline>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub table_outline: Option<Box<TableOutline>>,
 }
 
 impl From<View> for ReadAnswer {
@@ -281,6 +296,7 @@ impl From<View> for ReadAnswer {
             document: view.document,
             revision: view.revision,
             sample_outline: view.sample_outline,
+            table_outline: view.table_outline,
         }
     }
 }

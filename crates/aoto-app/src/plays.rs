@@ -16,7 +16,7 @@ use aoto_file::{Heard, Progress};
 use aoto_ipc::{Refusal, SoundSeen};
 
 use crate::answering::Answering;
-use crate::jobs::Disk;
+use crate::jobs::{AssetsOf, Disk};
 use crate::{refusal, Error};
 
 /// 鳴らすと頼まれた音 1 つの、読む部分。
@@ -25,6 +25,8 @@ pub struct Play {
     files: Disk,
     progress: Arc<Progress>,
     path: PathBuf,
+    /// プロジェクトの音なら、どのフォルダの、どのファイルか。探すのは、読むスレッド: 答えないドライブで、アプリを止めない。
+    stored: Option<(AssetsOf, String)>,
     seen: Option<SoundSeen>,
     only: Option<Range<u64>>,
 }
@@ -48,19 +50,23 @@ impl Play {
             }),
             progress,
             path: path.to_owned(),
+            stored: None,
             seen: seen.cloned(),
             only: None,
         }
     }
 
-    /// 音の、`frames` のところだけ。
-    pub(crate) fn only(self, frames: Range<u64>) -> Self {
+    /// 文書のフォルダ `place` の音 `file` の、`frames` のところだけ。
+    pub(crate) fn stored(files: &Disk, place: AssetsOf, file: String, frames: Range<u64>) -> Self {
+        let shown = place.shown().join(&file);
         Self {
+            stored: Some((place, file)),
             only: Some(frames),
-            ..self
+            ..Self::new(files, &shown, None)
         }
     }
 
+    /// 人に見せるパス。プロジェクトの音では、プロジェクトファイルのリンクをたどっていない。
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -81,10 +87,14 @@ impl Play {
     pub fn run(self, listener: &mut dyn Listener) -> Result<bool, Refusal> {
         let seen = self.seen.map(|seen| seen.0.as_str().into());
         let read = || {
+            let path = match &self.stored {
+                Some((place, file)) => place.find(&*self.files)?.path().join(file),
+                None => self.path.clone(),
+            };
             hear(
                 &*self.files,
                 &self.progress,
-                &self.path,
+                &path,
                 seen.as_ref(),
                 self.only.clone(),
                 listener,

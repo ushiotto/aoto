@@ -42,6 +42,29 @@ pub(crate) fn slice_words(order: &SliceOrder) -> Vec<String> {
     line
 }
 
+/// 音から表を切る行 (`aoto` のあと)。
+pub(crate) fn table_cut_words(order: &TableCutOrder) -> Vec<String> {
+    let mut line = vec!["table-cut".to_owned(), order.track.to_string()];
+    match &order.source {
+        TableSource::Asset { asset } => line.push(format!("--asset={asset}")),
+        TableSource::File { path, seen } => {
+            line.push(format!("--file={}", path.to_string_lossy()));
+            line.extend(seen.as_ref().map(|seen| format!("--seen={}", seen.0)));
+        }
+    }
+    line.extend(match order.cycle {
+        TableCycle::Pitch => None,
+        TableCycle::Frames { frames } => Some(format!("--cycle={frames}")),
+        TableCycle::Note { note } => Some(format!("--note={note}")),
+    });
+    line.push(format!("--waves={}", order.waves));
+    line.extend(order.start.map(|frame| format!("--start={frame}")));
+    line.extend(order.end.map(|frame| format!("--end={frame}")));
+    line.push(format!("--fade={}", order.fade));
+    line.extend(order.dry_run.then(|| "--dry-run".to_owned()));
+    line
+}
+
 pub(crate) fn midi_export_words(order: &MidiExportOrder) -> Vec<String> {
     let mut line = words(&["midi-export", &order.out.to_string_lossy()]);
     match &order.what {
@@ -195,6 +218,7 @@ pub(crate) fn asset_import_words(
             vec![format!("--track={track}"), format!("--scene={scene}")]
         }
         Some(ImportTarget::Sampler { track }) => vec![format!("--sampler={track}")],
+        Some(ImportTarget::Table { track }) => vec![format!("--table={track}")],
         Some(ImportTarget::NewAudioTrack { scene }) => {
             vec!["--new-track".to_owned(), format!("--scene={scene}")]
         }

@@ -114,7 +114,7 @@ pub enum AssetError {
     /// まとめて取り込むファイルのうち、取り込めないもののすべて。
     #[error("{} of {of} files cannot be imported, so nothing was imported: {}", refused.len(), reasons(refused))]
     Several { of: usize, refused: Vec<FileError> },
-    #[error("{}: the file changed while it was being copied. Nothing was imported. Try again", path.display())]
+    #[error("{}: the file changed while it was being read. Nothing was imported. Try again", path.display())]
     SourceChanged { path: PathBuf },
     /// 探しているアセットの中身ではない。
     #[error(
@@ -255,6 +255,15 @@ fn aside(name: &OsStr, attempt: u32) -> OsString {
     aside
 }
 
+/// `<name>.assets`: `name` (プロジェクトファイルか、まだ保存していない文書の名前。パスでもよい) の、アセットのフォルダの名前。
+/// ディスクは見ない: シンボリックリンクもたどらない。
+#[must_use]
+pub fn folder_name(name: &OsStr) -> OsString {
+    let mut folder = name.to_owned();
+    folder.push(".assets");
+    folder
+}
+
 impl AssetFolder {
     /// プロジェクトファイル `project` のアセットのフォルダ: `<ファイル名>.assets`。
     /// `project` がシンボリックリンクなら、リンクの先の隣 (保存が置き換える場所と同じ)。
@@ -283,8 +292,7 @@ impl AssetFolder {
 
     /// `parent` の中の `<name>.assets`。
     pub(crate) fn beside(parent: Dir, name: &OsStr) -> Self {
-        let mut folder = name.to_owned();
-        folder.push(".assets");
+        let folder = folder_name(name);
         Self {
             parent,
             name: folder,

@@ -28,7 +28,7 @@ test("a loaded project is shown without touching the last command", () => {
 
 test("a sample that finished loading updates the view and leaves the last command", () => {
   const ran = sessionReducer(open, { kind: "ran", line: "aoto --live undo", view: later(1), dropped: 0 });
-  const samples: SampleState[] = [{ asset: 1, state: "ready", bytes: 1, broken_samples: 0 }];
+  const samples: SampleState[] = [{ asset: 1, state: "ready", bytes: 1, form: "sound" as const, broken_samples: 0 }];
   const change = { document: view().document, since: "6", sequence: "7", samples, files: [] };
   const next = sessionReducer(ran, { kind: "samples", change });
   expect(next.view).toEqual(later(2, { samples, asset_files: [] }));

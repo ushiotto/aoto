@@ -35,13 +35,12 @@ export function useSongKeys(
   const { view, choice, hand, run } = work;
   const pick = useSongPick(view, choice, hand, box, { run, openClip: door.openClip });
   const edit = useSongEdits(work, pick, box);
-  const { seen, width, end, reveal } = hand;
+  const { scale, end, reveal } = hand;
   const now = usePlaceNow(view);
   /** 頭出しを送って、まだ答えの来ていない、いちばん新しい位置。 */
   const aimed = useRef<{ beat: number } | null>(null);
   const go = (direction: 1 | -1) => () => {
     const { beats, rolling } = now();
-    const scale = { seen, width, signature: view.project.transport.time_signature };
     const waiting = aimed.current;
     const from = waiting === null ? { beats, rolling } : { beats: waiting.beat, rolling: false };
     const beat = lineBeside(from, direction, scale, end);

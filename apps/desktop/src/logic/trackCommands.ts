@@ -5,6 +5,7 @@ import type { Intent, ScreenCommand } from "./action";
 import type { Placed } from "./chain";
 import type { FreeParam } from "./sampler";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
+import { tempoAtStart } from "./timed";
 
 /** トラックを ID で指す (`id:7`)。並びが変わっても、同じトラックを指し続ける。 */
 const byId = (track: Track) => ({ id: track.id });
@@ -26,7 +27,7 @@ const DRIVE_STEP_DB = 6;
 
 export const stepTempo =
   (direction: Direction): Intent =>
-  (project) => ({ type: "tempo_set", bpm: project.tempo + direction });
+  (project) => ({ type: "tempo_set", bpm: tempoAtStart(project) + direction });
 
 export const addTrack: Intent = (project) => ({ type: "track_add", name: `Track ${project.tracks.length + 1}` });
 
@@ -99,6 +100,8 @@ export const stepTrackResonance = (track: Track, device: Placed<"filter">, direc
   step(track, device, "resonance", (now) => stepResonance(now.resonance, direction));
 
 /** テンポの表示 ("120.00")。 */
+/** 曲の頭のテンポ。 */
+export const tempoText = (project: Pick<Project, "tempo">): string => formatTempo(tempoAtStart(project));
 export const formatTempo = (bpm: number): string => bpm.toFixed(2);
 
 /** dB の表示 (小数なし)。 */

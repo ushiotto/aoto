@@ -19,11 +19,11 @@ use crate::names::{name, Names};
 use crate::notes::NoteChain;
 use crate::route;
 use crate::song::Row;
-use crate::song_time::SongTime;
 use crate::strip::StripPlan;
 use crate::timeline::whole_ticks_per_frame;
 use crate::transport::TransportPlan;
 use crate::voices::{Dials, Lender, Patch, Source};
+use aoto_core::SongTime;
 
 /// 1 つのクリップについて控えておく索引の数。テンポを行き来して短い・長いの分かれ方 ([`ClipPlan::fits`]) が
 /// 2 通りを行き来しても、作り直さずに済む数。
@@ -332,6 +332,7 @@ impl Planner {
     ) -> RenderPlan {
         self.lender.sweep();
         let time = SongTime::of(project);
+        let meter = time.shared_meter();
         let bpm = time.tempo().of_the_whole_song();
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
@@ -416,7 +417,7 @@ impl Planner {
                         cells: if runtime.row_follows()
                             || runtime.requests_of(track.id).iter().any(|own| own.follows)
                         {
-                            Cells::of(track, runtime, time.meter(), |clip| {
+                            Cells::of(track, runtime, &meter, |clip| {
                                 self.index(
                                     dubbed.of(clip),
                                     sample_of(clip),
@@ -468,7 +469,7 @@ impl Planner {
             master_mods,
             mixed,
             launches: runtime.launches(),
-            rows: Rows::of(project, runtime, time.meter()),
+            rows: Rows::of(project, runtime, &meter),
             time,
             follow_seed: runtime.follow_seed(),
             index: Index::of(&tracks, &master),

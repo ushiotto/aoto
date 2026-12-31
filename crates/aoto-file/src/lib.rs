@@ -54,7 +54,7 @@ pub use identity::Identify;
 pub use library::{Library, LibraryError, LibraryHome};
 pub use progress::Progress;
 pub use quarantine::Quarantined;
-pub use samples::Unloaded;
+pub use samples::{read_sound, Unloaded};
 pub use save::{Belief, Conflict, Place, Target, LOCK_WAIT};
 pub use sounds::{SoundError, SoundHome};
 pub use takes::Takes;
@@ -621,7 +621,7 @@ mod tests {
         let mut back = load(&path).expect("load");
         assert_eq!(back, session);
         back.dispatch(&Command::Undo).expect("undo");
-        assert_eq!(back.project().tempo, 174.0);
+        assert_eq!(back.project().tempo_at_start(), 174.0);
     }
 
     #[test]
