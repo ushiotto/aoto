@@ -347,12 +347,17 @@ impl Rig {
             | RequestClass::Check
             | RequestClass::Library
             | RequestClass::Command(CommandClass::Edit) => {
+                // 編集の答えは、ほかに起こしたことまで同じでなければならない。
+                let part = match request.class() {
+                    RequestClass::Command(_) => saved_part,
+                    _ => saved_part_of_a_reading,
+                };
                 prop_assert_eq!(
                     from_file
                         .as_deref()
                         .map(|output| self.file_side.neutral(&self.live_side.neutral(output)))
-                        .map(|output| saved_part(&output)),
-                    from_cli.as_deref().map(saved_part),
+                        .map(|output| part(&output)),
+                    from_cli.as_deref().map(part),
                     "aoto {:?}: ファイルに対する結果が、起動中のアプリに対する結果と違います\n{}",
                     turn.arguments,
                     FIX
