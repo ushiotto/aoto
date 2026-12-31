@@ -633,7 +633,7 @@ impl std::fmt::Display for MeasureError {
             } => write!(
                 f,
                 "1 音も鳴らないのに、{block_frames} フレームのブロックの中央値が {median_us} µs で、締め切り {deadline_us} µs を超えました。\
-                 Engine::render が、鳴らないノートに時間を使っています。aoto-engine/src/plan.rs の ClipPlan の走査が、\
+                 Engine::render が、鳴らないノートに時間を使っています。aoto-engine/src/scheduler.rs の ClipPlan の走査が、\
                  鳴らないノートを読んでいないか確かめてください (読むノートの数の上限は、同じファイルの先頭の「仕事の量」。\
                  aoto-engine/tests/plan.rs が、走査ごとに数えて検査しています)"
             ),
@@ -1042,7 +1042,7 @@ pub fn comparison_text(baseline: &Report, current: &Report, source: &str) -> Str
         lines.push(
             "  測り直しても同じでした。ほかの重い処理 (ビルド、テスト) が動いていないなら、いまの変更が原因です。\
              変更の前 (main) でも測って確かめ、Engine::render とそこから呼ぶ関数 (計画を作る時間なら \
-             aoto-engine/src/plan.rs の Planner::plan と ClipPlan::new) を直してください。\n  \
+             aoto-engine/src/plan/planner.rs の Planner::plan と、plan/clip.rs の ClipPlan::new) を直してください。\n  \
              意図した変化 (機能を足して重くなった) なら、scripts/bench.sh --update で docs/perf-baseline.md を\
              作り直し、PR の「検証」に前後の数値と理由を書いてください"
                 .to_owned(),
