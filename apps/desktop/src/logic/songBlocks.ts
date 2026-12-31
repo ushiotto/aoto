@@ -9,6 +9,10 @@ export const NARROW = 3;
 /** 名前を出す、いちばん狭い幅 (px)。 */
 export const NAMED = 24;
 
+/** 配置を描く高さと、行の上の端からの余白 (px)。行の高さ (--song-row-h) から、上下の余白を除いたもの。 */
+export const BLOCK_HEIGHT = 20;
+export const BLOCK_TOP = 4;
+
 /** 描く区間 (px。左の端が 0)。 */
 export interface Stretch {
   x: number;
@@ -16,6 +20,7 @@ export interface Stretch {
 }
 
 export interface NamedBlock extends Stretch {
+  own: PlacementSummary;
   clip: ClipId;
   name: string;
   kind: "notes" | "audio";
@@ -67,6 +72,7 @@ export function drawingOf(song: readonly PlacementSummary[], seen: Sight, width:
     if (block.width >= NAMED)
       drawing.named.push({
         ...block,
+        own,
         clip: clip.id,
         name: clip.name,
         kind: isNoteClip(clip) ? "notes" : "audio",
@@ -99,6 +105,8 @@ export function drawsAlike(
       next !== undefined &&
       own.start === next.start &&
       own.end === next.end &&
+      own.fade_in === next.fade_in &&
+      own.fade_out === next.fade_out &&
       own.clip.id === next.clip.id &&
       own.clip.changed_at === next.clip.changed_at
     );

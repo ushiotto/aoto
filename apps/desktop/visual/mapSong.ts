@@ -72,6 +72,44 @@ async function placementRows(page: Page) {
   ];
 }
 
+/** 音の配置だけにある手つき: 上の角と、下の欄と、キー。 */
+async function fadeRows(page: Page) {
+  const own = page.locator(".song-name.audio").first();
+  const place = { component: await componentOf(own), role: "(配置)", name: "曲に置いた音" };
+  const from = await centerOf(own.locator(".song-grip").first());
+  return [
+    { ...place, gesture: "上の角 (フェードの切れ目) をドラッグ", act: drag(from, 60, 0) },
+    ...["入り", "終わり"].map((side) => {
+      const name = `${side}のフェード (拍)`;
+      return {
+        component: "PlaceFades",
+        role: "textbox",
+        name,
+        gesture: "音の配置を選んで開き、別の拍を打って Enter",
+        act: async () => {
+          await own.click();
+          const field = page.getByRole("textbox", { name });
+          await field.fill("8");
+          await field.press("Enter");
+        },
+      };
+    }),
+  ];
+}
+
+/** ループの範囲の時間を入れる・抜くボタン。動かすもののある曲でだけ、送る。 */
+async function timeRows(page: Page) {
+  const row = async (name: string, gesture: string, clickCount: number) => {
+    const button = page.getByRole("button", { name, exact: true });
+    const act = () => button.click({ clickCount });
+    return { component: await componentOf(button), role: "button", name, gesture, act };
+  };
+  return [
+    await row("ループの範囲の時間を入れる", "後ろに動かすものがあるときにクリック", 1),
+    await row("ループの範囲の時間を抜く", "何かを消すなら、2 度クリック", 2),
+  ];
+}
+
 /** 1 つずつ押して、送るものを書き留める調査。 */
 const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<Acted[]>): Survey => ({
   id,
@@ -87,9 +125,14 @@ const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<A
   },
 });
 
-/** `placed` は、配置のある曲。 */
-export const songSurveys = (state: Script, placed: Script): Survey[] => [
+/** `placed` は、配置のある曲。`faded` は、フェードの付いた音のある曲。 */
+export const songSurveys = (state: Script, placed: Script, faded: Script): Survey[] => [
   panelSurvey("song", state, SONG, ["Song"]),
   actsSurvey("song-others", state, rulerRows),
-  actsSurvey("song-placements", placed, async (page) => [...(await placementRows(page)), ...keyRows("song")]),
+  actsSurvey("song-placements", placed, async (page) => [
+    ...(await placementRows(page)),
+    ...(await timeRows(page)),
+    ...keyRows("song"),
+  ]),
+  actsSurvey("song-fades", faded, fadeRows),
 ];

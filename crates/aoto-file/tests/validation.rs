@@ -1154,9 +1154,9 @@ fn valid_value(param: ParamId) -> BoxedStrategy<ParamValue> {
 }
 
 fn valid_strip() -> impl Strategy<Value = Strip> {
-    let switches = (any::<bool>(), any::<bool>(), any::<bool>());
+    let switches = (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>());
     (edges_f32(-70.0, 6.0), edges_f32(-1.0, 1.0), switches).prop_map(
-        |(volume_db, pan, (muted, soloed, armed))| Strip {
+        |(volume_db, pan, (muted, soloed, armed, off))| Strip {
             volume_db,
             pan,
             muted,
@@ -1164,6 +1164,7 @@ fn valid_strip() -> impl Strategy<Value = Strip> {
             armed,
             // オーディオトラックにだけある。
             monitor: Monitor::Off,
+            off,
         },
     )
 }

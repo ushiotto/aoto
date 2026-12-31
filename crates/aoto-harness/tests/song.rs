@@ -897,3 +897,7 @@ mod table;
 /// 曲へ戻すことと、手で上書きした値。
 #[path = "song/hands.rs"]
 mod hands;
+
+/// 曲の時間を入れる・抜く。
+#[path = "song/time.rs"]
+mod time;

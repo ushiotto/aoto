@@ -10,6 +10,7 @@ const NO_AFTERMATH: Required<Aftermath> = {
   returned_pads: [],
   unchained_pads: [],
   chain_hearing: [],
+  removed_time: [],
 };
 
 /** 台本の 1 手の答えに入れる、その編集があとに残したこと。 */

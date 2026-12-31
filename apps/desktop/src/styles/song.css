@@ -39,7 +39,7 @@
 .song-zoom {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   padding: 0 4px;
   border-right: var(--bw) solid var(--ink);
 }
@@ -47,6 +47,11 @@
 .song-tool {
   height: 22px;
   padding: 0 6px;
+}
+
+/* 目盛りの左に、8 つ並べる。行の頭を広げると、小さい窓で 16 小節の線が 1 小節ごとに引けなくなる。 */
+.song-zoom .song-tool {
+  padding: 0 4px;
 }
 
 .song-tool[aria-pressed="true"] {
@@ -261,6 +266,12 @@
   stroke: var(--ink);
 }
 
+/* フェードの坂。角から、いつもの大きさになるところまで。 */
+.song-slopes {
+  fill: none;
+  stroke: var(--dim);
+}
+
 /* 狭い配置の集まり。塗りつぶして低く描くので、枠のある 1 つの長い配置と見分けが付く。 */
 .song-bands {
   fill: var(--ink);
@@ -281,6 +292,21 @@
   bottom: 0;
   width: 5px;
   cursor: ew-resize;
+}
+
+/* 掴める、フェードの切れ目 (src/logic/songFade.ts の FADE_GRAB と同じところ。名前の箱は、配置の上の辺より 2 px 下から)。端より手前。 */
+.song-grip {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  width: 10px;
+  height: 5px;
+  margin-left: -5px;
+  cursor: col-resize;
+}
+
+.song-cell:hover .song-grip {
+  border-top: 3px solid var(--accent);
 }
 
 .song-name.opens::before {

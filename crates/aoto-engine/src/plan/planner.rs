@@ -401,6 +401,7 @@ impl Planner {
                             pan: track.strip.pan,
                             audible: heard.output,
                         },
+                        off: heard.off,
                         standing: runtime.launch_of(track.id),
                         launches: launches_of(track, runtime, |clip| {
                             self.index(

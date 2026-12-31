@@ -402,7 +402,8 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         ),
         1 => bounce(),
         1 => slice(),
-        1 => midi_file(),
+        // 依頼 3 種類ぶん。軽くすると、種類を増やしただけで、数千回では 1 度も作られないものが出る。
+        3 => midi_file(),
         1 => several(),
         2 => (0_usize..3, path.clone(), any::<bool>(), expected()).prop_map(|(asset, path, replace, expected)| {
             Request::AssetLocate { asset: asset.into(), path, replace, expected }

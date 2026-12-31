@@ -26,7 +26,7 @@ pub enum BounceWhat {
 pub struct BounceOrder {
     pub track: TrackRef,
     pub what: BounceWhat,
-    /// もとのトラックを、同じ編集で消すか。偽なら、ミュートして残す。
+    /// もとのトラックを、同じ編集で消すか。偽なら、オフにして残す (ほかのトラックの鍵なら、ミュートして)。
     pub replace: bool,
     /// 省くと、起動中のアプリの出力のレート (動いていなければ 48,000)。使ったものは [`BounceReport::sample_rate`]。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,6 +66,21 @@ pub struct BounceReport {
     /// もとのクリップのフォローアクションを、新しいクリップに移せなかったか。移せるのは、頭から鳴らし直す・止めるだけのもので、
     /// ほかのクリップへ移るものは、新しいトラックには行き先がない。
     pub follow_left: bool,
+    /// もとのトラックを、どう黙らせて残したか。消したなら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub kept: Option<BounceKept>,
+}
+
+/// バウンスしたもとのトラックの、残し方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum BounceKept {
+    /// オフ。計算もしない。
+    Off,
+    /// ミュート。ほかのトラックのコンプレッサーの鍵なので、計算は続ける。
+    Muted,
 }
 
 #[cfg(test)]

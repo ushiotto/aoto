@@ -52,6 +52,7 @@ test.each<[DroppedMapping["target"], string | null, string | null, string]>([
   [{ type: "track_arm", track: 99 }, "Kick", null, "Kick · R"],
   [{ type: "track_mute", track: 99 }, "Kick", null, "Kick · ミュート"],
   [{ type: "track_solo", track: 99 }, "Kick", null, "Kick · ソロ"],
+  [{ type: "track_off", track: 99 }, "Kick", null, "Kick · オフ"],
 ])("a mapping that went with %o is told with the names of what is gone", (target, on, name, text) => {
   const lost = { source: { input: null, channel: 1, control: { cc: 74 } }, target, track: on, name };
   expect(told({ dropped_mappings: [lost] })).toBe(`MIDI の割り当て 1 個が消えた (⌘Z で戻る): 1/cc/74 (${text})`);
@@ -72,6 +73,17 @@ test("what stayed with a copied chain is not lost, so nothing is promised to com
   expect(told({ stayed_targets: [stayed] })).toBe(
     "もとのチェーンに 3 個を残した: Dirt の写し: エンベロープ 2、MIDI の割り当て 1",
   );
+});
+
+test("what went with a deleted range is counted, and only the kinds that went", () => {
+  expect(told({ removed_time: [{ placements: 3, points: 2 }] })).toBe(
+    "曲から配置 3 個と線の点 2 個が消えた (⌘Z で戻る)",
+  );
+  const several = [
+    { placements: 0, points: 2 },
+    { placements: 0, points: 5 },
+  ];
+  expect(told({ removed_time: several })).toBe("曲から線の点 7 個が消えた (⌘Z で戻る)");
 });
 
 test("everything one edit did comes before any name, and only what was lost comes back", () => {

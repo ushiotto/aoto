@@ -106,7 +106,7 @@ export const SHOTS: Shot[] = [
   ...CARRY_SHOTS,
   {
     name: "mixer",
-    shows: "ミキサー: 音量・パン・ミュート・ソロ・アーム・マスターを動かしてあり、0 dB を超えて鳴っている",
+    shows: "ミキサー: 音量・パン・ミュート・ソロ・アーム・オフ・マスターを動かしてあり、0 dB を超えて鳴っている",
     script: "mixer",
     clicks: ["Drop", "Lead のソロ"],
   },

@@ -57,6 +57,7 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
     case "track_set_mix":
     case "track_set_mute":
     case "track_set_solo":
+    case "track_set_off":
     case "track_stop":
     case "track_stop_now":
       return trackThere(command, between);
@@ -112,8 +113,7 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
       return isMappable(now, command.target);
-    // 何も指さない操作。asset_* と arrange_fade の Command は、画面からは送らない (src/cliOnly.ts)。
-    case "arrange_fade":
+    // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":

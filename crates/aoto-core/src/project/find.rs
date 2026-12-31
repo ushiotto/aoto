@@ -484,7 +484,7 @@ impl Project {
     }
 
     /// 曲の上の位置を、いまの拍子で tick に直す。
-    pub(super) fn beats_of(&self, position: SongPosition) -> Result<Beats, CommandError> {
+    pub(crate) fn beats_of(&self, position: SongPosition) -> Result<Beats, CommandError> {
         position.resolve(self.transport.time_signature)
     }
 

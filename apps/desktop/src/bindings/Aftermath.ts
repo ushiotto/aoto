@@ -4,6 +4,7 @@ import type { DroppedEnvelope } from "./DroppedEnvelope";
 import type { DroppedMacroTarget } from "./DroppedMacroTarget";
 import type { DroppedMapping } from "./DroppedMapping";
 import type { PadCount } from "./PadCount";
+import type { RemovedTime } from "./RemovedTime";
 import type { StayedTargets } from "./StayedTargets";
 
 /**
@@ -41,4 +42,8 @@ unchained_pads?: Array<PadCount>,
 /**
  * 前からあるチェーンのうち、聞くパッドの変わったもの: 名指ししたパッドだけを聞くようになったか、名指しのないパッドをすべて聞くようになった。
  */
-chain_hearing?: Array<ChainHearing>, };
+chain_hearing?: Array<ChainHearing>, 
+/**
+ * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点の数。編集 1 つに 1 つ。
+ */
+removed_time?: Array<RemovedTime>, };

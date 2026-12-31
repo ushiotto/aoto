@@ -33,10 +33,10 @@ export const SONG_SHOTS: Shot[] = [
   },
   {
     name: "song-wait",
-    shows: "選んだ曲の配置を、キーで複製しようとして、もう 1 度押すのを待っているところ: 切られるところは斜線",
+    shows: "ループの範囲を曲から抜こうとして、もう 1 度押すのを待っているところ: どの行も、失うところは斜線",
     script: "song",
     opens: "Song",
-    song: { keys: ["ArrowDown", "Meta+d"] },
+    song: { keys: ["ArrowDown", "Meta+Shift+Backspace"] },
   },
   {
     name: "song-lane-empty",
@@ -68,7 +68,8 @@ export const SONG_SHOTS: Shot[] = [
   },
   {
     name: "song-pull",
-    shows: "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)",
+    shows:
+      "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)。音の配置には、両端のフェードの坂",
     script: "song_long",
     opens: "Song",
     song: { from: 0.7, to: 0.3 },

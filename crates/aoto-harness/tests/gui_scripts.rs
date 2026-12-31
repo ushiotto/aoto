@@ -11,13 +11,14 @@
 use std::path::PathBuf;
 
 use aoto_core::{
-    driven_values, Aftermath, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync,
-    DeviceId, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef,
-    Instrument, LaunchQuantize, LfoRate, LfoShape, LineHome, MacroRef, MapControl, MapSource,
-    MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue, Project, RackChainRef,
-    RackRef, Revision, SampleRate, SatShape, ScaleRoot, ScaleType, SceneDeed, SceneFollowUnit,
-    Session, SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef, TrackSource,
-    MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
+    driven_values, Aftermath, ArpStyle, AssetSource, BandSwitch, ChainPlace, Command, DelayMode,
+    DelaySync, DeviceId, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host,
+    HostRef, Instrument, LaunchQuantize, LfoRate, LfoShape, LineHome, MacroRef, MapControl,
+    MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue, Project,
+    RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot, ScaleType, SceneDeed,
+    SceneFollowUnit, Session, SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef,
+    TrackSource, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS,
+    MAX_TRACKS,
 };
 use aoto_engine::loudness::heard::Loud;
 use aoto_engine::meters::{Board, Level};
@@ -208,6 +209,10 @@ fn mixer() -> Vec<Command> {
         Command::TrackSetArm {
             track: 4.into(),
             armed: true,
+        },
+        Command::TrackSetOff {
+            track: 6.into(),
+            off: true,
         },
         Command::MasterSetVolume { volume_db: 6.0 },
     ]
@@ -464,6 +469,7 @@ fn song_lines_master() -> Vec<Command> {
 }
 
 /// 全体を見せると、短い配置が 1 つずつは見えない曲: 続いている 200 個、すき間のある 100 個、同じ長さの 1 個。
+/// 右の端に足したトラックには、両端にフェードの付いた音が 1 つ。
 fn song_long() -> Vec<Command> {
     let mut commands = vec![
         clip_set(1, 1, "One"),
@@ -474,6 +480,37 @@ fn song_long() -> Vec<Command> {
     ];
     commands.extend((0..200_u32).map(|n| arrange(2, 1, f64::from(n) * 2.0, 2.0)));
     commands.extend((0..100_u32).map(|n| arrange(3, 1, f64::from(n) * 12.0, 2.0)));
+    let source = AssetSource {
+        name: "swell.wav".to_owned(),
+        content: format!("sha256:{:064x}:2000000", 1)
+            .parse()
+            .expect("content"),
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 480_000,
+    };
+    let sounds = Session::demo().project().tracks.len() + 1;
+    commands.extend([
+        Command::AudioTrackAdd {
+            name: "Swell".to_owned(),
+        },
+        Command::AssetAdd {
+            source: Box::new(source),
+        },
+        Command::ClipSetAudio {
+            track: sounds.into(),
+            scene: 1.into(),
+            asset: 1.into(),
+            name: Some("Swell".to_owned()),
+        },
+        arrange(sounds, 1, 400.0, 1200.0),
+        Command::ArrangeFade {
+            track: sounds.into(),
+            placement: 1.into(),
+            fade_in: Some(400.0),
+            fade_out: Some(200.0),
+        },
+    ]);
     commands
 }
 
@@ -1752,6 +1789,7 @@ fn mapped_commands() -> String {
         MapTarget::TrackMute { track },
         MapTarget::TrackMute { track: muted },
         MapTarget::TrackSolo { track },
+        MapTarget::TrackOff { track },
     ];
     // 埋まったスロットと、空のスロット。
     let clips = &session.project().tracks[0].clips;

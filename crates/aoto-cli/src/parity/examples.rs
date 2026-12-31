@@ -40,6 +40,7 @@ pub(crate) fn table() -> Vec<(Request, bool)> {
         racks::moved_racks(),
         places::places(),
         song::song(),
+        song::times(),
         song::playing(),
         documents::premises(),
         library::library(),

@@ -34,10 +34,13 @@ export function useSongWindow({ view, sight, keep, run, line, showLine, ...choos
     hold,
     frame,
     count,
+    /** 選んでいる 1 つの、フェードの読み上げ。 */
+    fades: count === 1 ? edit.fades : null,
     /** 行き先に見せるもの: 引いているものか、もう 1 度押すのを待っているもの。 */
     moving: moving ?? edit.waiting,
     /** フォーカスが動くか、どこかを押したら、待つのをやめる。 */
-    leave: { onBlur: edit.drop, onPointerDownCapture: edit.drop },
+    leave: { onBlur: edit.drop, onPointerDownCapture: edit.pointed },
+    time: edit.time,
     ruler: useSongRuler(project.transport, hand, run),
     target,
     rows,

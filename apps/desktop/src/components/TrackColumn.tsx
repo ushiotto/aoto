@@ -42,8 +42,9 @@ export function TrackColumn(props: Props) {
   const toggle = (which: PanelFace) => {
     showChain(face === which ? null : track.id, which);
   };
+  const off = track.strip.off || flow.offBy !== null;
   return (
-    <section {...column}>
+    <section {...column} className={`${column.className ?? ""}${off ? " off" : ""}`}>
       {head}
       {flow.route && (
         <RouteRow
@@ -70,6 +71,7 @@ export function TrackColumn(props: Props) {
       <TrackStrip
         track={track}
         meters={meters}
+        offBy={flow.offBy}
         folded={folded}
         chained={face === "devices"}
         run={run}

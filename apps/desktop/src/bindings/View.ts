@@ -33,6 +33,7 @@ import type { Reduction } from "./Reduction";
 import type { RefusedAdd } from "./RefusedAdd";
 import type { RefusedKeys } from "./RefusedKeys";
 import type { RefusedRoutes } from "./RefusedRoutes";
+import type { RemovedTime } from "./RemovedTime";
 import type { ResultOf } from "./ResultOf";
 import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
@@ -309,4 +310,8 @@ unchained_pads?: Array<PadCount>,
 /**
  * 前からあるチェーンのうち、聞くパッドの変わったもの: 名指ししたパッドだけを聞くようになったか、名指しのないパッドをすべて聞くようになった。
  */
-chain_hearing?: Array<ChainHearing>, };
+chain_hearing?: Array<ChainHearing>, 
+/**
+ * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点の数。編集 1 つに 1 つ。
+ */
+removed_time?: Array<RemovedTime>, };

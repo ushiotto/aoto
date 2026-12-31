@@ -82,6 +82,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::NotArmed { .. }
         | Error::AlreadyRecording { .. }
         | Error::AlreadyRecordingTheSong
+        | Error::TimeUnderPerformance
         | Error::NotRecording
         | Error::OtherRecording { .. }
         | Error::OtherPerformance { .. }

@@ -12,6 +12,7 @@ pub(crate) fn mixing(command: Mixing<'_>) -> Line {
             value: to,
         } => ("track-set-mix", vec![s(track), s(param), s(to)]),
         Mixing::TrackSetMute { track, muted } => ("track-set-mute", vec![s(track), s(muted)]),
+        Mixing::TrackSetOff { track, off } => ("track-set-off", vec![s(track), s(off)]),
         Mixing::TrackSetSolo { track, soloed } => ("track-set-solo", vec![s(track), s(soloed)]),
         Mixing::TrackSetArm { track, armed } => ("track-set-arm", vec![s(track), s(armed)]),
         Mixing::TrackSetMonitor { track, monitor } => {

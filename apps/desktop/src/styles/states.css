@@ -122,3 +122,11 @@
   color: var(--on-accent);
   background: var(--accent);
 }
+
+/* オフの列 (外側のグループがオフのものも): 名前とつまみの字を薄くする。 */
+.column.off .head,
+.column.off .strip,
+.column.off .slot {
+  color: var(--dim);
+  background: var(--panel2);
+}

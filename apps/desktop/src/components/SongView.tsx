@@ -24,8 +24,24 @@ type Props = SongDesk & Pick<LineDesk, "unread" | "host" | "showChain"> & { perf
 export function SongView({ unread, host, showChain, performed, ...props }: Props) {
   const { view, selected, run, line, showLine } = props;
   const { project } = view;
-  const { box, hand, hold, frame, count, moving, leave, ruler, target, rows, shown, away, isEmpty, ...lower } =
-    useSongWindow(props);
+  const {
+    box,
+    hand,
+    hold,
+    frame,
+    count,
+    fades,
+    moving,
+    leave,
+    ruler,
+    target,
+    rows,
+    shown,
+    away,
+    isEmpty,
+    time,
+    ...lower
+  } = useSongWindow(props);
   const { door, open, bands } = lower;
   const { seen, width } = hand;
   return (
@@ -33,7 +49,15 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
       <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target} {...leave}>
         <div className="song-rows" {...box}>
           <div className="song-top">
-            <SongZoom hand={hand} view={view} away={away} run={run} lined={line.open} toggleLine={door.toggle} />
+            <SongZoom
+              hand={hand}
+              view={view}
+              away={away}
+              run={run}
+              lined={line.open}
+              toggleLine={door.toggle}
+              time={time}
+            />
             <SongRuler lane={hand.lane} hand={ruler} seen={seen} width={width} transport={project.transport} />
           </div>
           {isEmpty && <p className="song-empty">{EMPTY}</p>}
@@ -62,7 +86,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
         </div>
         <div className="song-over">
           <SongPlayhead view={view} seen={seen} width={width} />
-          <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : ""}</output>
+          <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : fades}</output>
         </div>
       </main>
       {line.open && (

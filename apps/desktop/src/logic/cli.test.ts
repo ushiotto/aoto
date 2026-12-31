@@ -5,7 +5,7 @@ import { NOTES_EXAMPLES } from "../test/notesExamples";
 import { PAD_EXAMPLES } from "../test/padExamples";
 import { SCENE_EXAMPLES } from "../test/sceneExamples";
 import { commandVariants } from "../test/sources";
-import { TRACK_EXAMPLES } from "../test/trackExamples";
+import { MIXER_EXAMPLES, TRACK_EXAMPLES } from "../test/trackExamples";
 import type { Command, Request } from "../types";
 import { fileName, requestToCli, toCli } from "./cli";
 
@@ -45,17 +45,7 @@ const COMMANDS: Command[] = [
   { type: "device_set_param", track: 5, device: 4, param: "resonance", value: 0.75 },
   ...DEVICE_CHAIN_EXAMPLES,
   // ミキサー。
-  { type: "track_set_mix", track: 3, param: "volume_db", value: -6.5 },
-  { type: "track_set_mix", track: { id: 7 }, param: "pan", value: -0.3 },
-  { type: "track_set_mute", track: 2, muted: true },
-  { type: "track_set_mute", track: { id: 7 }, muted: false },
-  { type: "track_set_solo", track: 2, soloed: false },
-  { type: "track_set_solo", track: { id: 7 }, soloed: true },
-  { type: "track_set_arm", track: 2, armed: true },
-  { type: "track_set_monitor", track: 2, monitor: "auto" },
-  { type: "track_set_monitor", track: { id: 7 }, monitor: "in" },
-  { type: "track_set_arm", track: { id: 7 }, armed: false },
-  { type: "master_set_volume", volume_db: -2 },
+  ...MIXER_EXAMPLES,
   ...ASSET_COMMANDS,
   ...PAD_EXAMPLES,
   ...MAPPING_EXAMPLES,

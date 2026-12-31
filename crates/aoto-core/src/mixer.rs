@@ -177,6 +177,7 @@ pub(crate) enum Switch {
     Muted,
     Soloed,
     Armed,
+    Off,
 }
 
 /// オーディオトラックで、入力の音を聞くか (モニター)。
@@ -222,6 +223,10 @@ impl std::fmt::Display for Monitor {
 /// トラック 1 本のチャンネルストリップ。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "互いに独立した切り替えで、どの組み合わせもありうる"
+)]
 pub struct Strip {
     /// 音量 (dB)。
     pub volume_db: f32,
@@ -233,6 +238,8 @@ pub struct Strip {
     pub armed: bool,
     /// 入力の音を聞くか。オーディオトラックだけが、`off` でなくなれる。
     pub monitor: Monitor,
+    /// オフか。出ていく音をすべて (前から送るセンドも、鍵も) 止め、計算もしない。グループなら、中身も ([`Project::heard`](crate::Project::heard))。
+    pub off: bool,
 }
 
 impl Default for Strip {
@@ -244,6 +251,7 @@ impl Default for Strip {
             soloed: false,
             armed: false,
             monitor: Monitor::Off,
+            off: false,
         }
     }
 }
@@ -259,10 +267,12 @@ impl PartialEq for Strip {
             soloed,
             armed,
             monitor,
+            off,
         } = self;
         volume_db.same_bits(&other.volume_db)
             && pan.same_bits(&other.pan)
-            && (*muted, *soloed, *armed) == (other.muted, other.soloed, other.armed)
+            && (*muted, *soloed, *armed, *off)
+                == (other.muted, other.soloed, other.armed, other.off)
             && *monitor == other.monitor
     }
 }
@@ -288,6 +298,7 @@ impl Strip {
             Switch::Muted => self.muted,
             Switch::Soloed => self.soloed,
             Switch::Armed => self.armed,
+            Switch::Off => self.off,
         }
     }
 
@@ -296,6 +307,7 @@ impl Strip {
             Switch::Muted => &mut self.muted,
             Switch::Soloed => &mut self.soloed,
             Switch::Armed => &mut self.armed,
+            Switch::Off => &mut self.off,
         }
     }
 

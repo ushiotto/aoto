@@ -1,6 +1,17 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import { ARROWS, cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import {
+  ARROWS,
+  cmd,
+  key,
+  option,
+  pointer,
+  screenOnly,
+  shift,
+  shiftCmd,
+  TAB_THEN_ENTER,
+  type Operation,
+} from "./keyPress";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
@@ -102,6 +113,23 @@ export const SONG_KEYS = [
     },
   },
   {
+    id: "song_time_insert",
+    label: "ループの範囲と同じ長さの時間を、その頭に入れる (すべてのトラックの、後ろの配置と線が動く)",
+    chords: [cmd("i")],
+    areas: ["song"],
+    repeat: false,
+    produces: { kind: "pointer", commands: ["arrange_insert_time"], how: ON_SONG, build: local("time_insert") },
+  },
+  {
+    id: "song_time_remove",
+    label:
+      "ループの範囲を曲から抜いて、すべてのトラックの後ろを詰める (消すものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    chords: [shiftCmd("Backspace"), shiftCmd("Delete")],
+    areas: ["song"],
+    repeat: false,
+    produces: { kind: "pointer", commands: ["arrange_delete_time"], how: ON_SONG, build: local("time_remove") },
+  },
+  {
     id: "return_at_once",
     label: "境界を待たずに、曲に戻す",
     chords: [option("Enter")],
@@ -149,6 +177,12 @@ export const SONGS = [
     "開いている曲の配置で、中身の何拍めから鳴らすかを決める",
     ["arrange_offset"],
     "Tab で欄へ移って打つ",
+  ),
+  pointer(
+    "placement_fade",
+    "曲の音の配置の、両端のフェードの長さを決める (配置の上の角を引く。⌘ で拍に合わせる。下の欄に打ってもよい)",
+    ["arrange_fade"],
+    "配置を選んで、⌥⌘ と ←→ (終わりは、⇧ も)。Tab で欄へ移って打ってもよい",
   ),
   pointer(
     "placement_move",

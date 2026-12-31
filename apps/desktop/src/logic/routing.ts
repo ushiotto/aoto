@@ -94,6 +94,10 @@ export function groupsAround(tracks: readonly Track[], track: Track): Track[] {
   return around;
 }
 
+/** `track` を黙らせている、外側のオフのグループの名前。なければ null。 */
+export const offBy = (tracks: readonly Track[], track: Track): string | null =>
+  groupsAround(tracks, track).find(({ strip }) => strip.off)?.name ?? null;
+
 /** 見出しの下に出す、音の行き先。 */
 export interface Route {
   /** 入っているグループの段の数 (0 なら、直にマスターへ)。 */
@@ -160,12 +164,15 @@ export interface Flow {
   feeds: Feed[];
   /** このトラックを消すと一緒に消える、グループの中身 (入れ子の中も)。グループでなければ空。 */
   inside: Track[];
+  /** 外側のグループがオフなら、その名前。 */
+  offBy: string | null;
 }
 
 export const flowOf = (tracks: readonly Track[], track: Track): Flow => ({
   route: routeOf(tracks, track),
   feeds: feedsOf(tracks, track),
   inside: insideOf(tracks, track.id).map(({ track: one }) => one),
+  offBy: offBy(tracks, track),
 });
 
 /** `to` へのセンドの隣 (うしろ、なければ前) の宛先。消したあと、フォーカスを移す先。 */

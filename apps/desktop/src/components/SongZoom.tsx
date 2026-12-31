@@ -1,4 +1,5 @@
 import type { SongHand } from "../hooks/useSongHand";
+import type { SongEdits } from "../hooks/useSongTime";
 import { usePlayhead } from "../hooks/usePlayhead";
 import { tooltipOf } from "../logic/keyHelp";
 import { roughBeat } from "../logic/songSight";
@@ -16,10 +17,11 @@ interface Props {
   /** 線の欄を開いているか。 */
   lined: boolean;
   toggleLine: () => void;
+  time: SongEdits["time"];
 }
 
-/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、すべてを曲に戻すボタン。 */
-export function SongZoom({ hand, view, away, run, lined, toggleLine }: Props) {
+/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、すべてを曲に戻すボタン。 */
+export function SongZoom({ hand, view, away, run, lined, toggleLine, time }: Props) {
   return (
     <div className="song-zoom">
       <OpButton
@@ -53,6 +55,24 @@ export function SongZoom({ hand, view, away, run, lined, toggleLine }: Props) {
         onClick={toggleLine}
       >
         線
+      </OpButton>
+      <OpButton
+        className="song-tool"
+        operation="song_time_insert"
+        aria-label="ループの範囲の時間を入れる"
+        title={tooltipOf("song_time_insert")}
+        onClick={time.insert}
+      >
+        入
+      </OpButton>
+      <OpButton
+        className="song-tool"
+        operation="song_time_remove"
+        aria-label="ループの範囲の時間を抜く"
+        title={tooltipOf("song_time_remove")}
+        onClick={time.remove}
+      >
+        抜
       </OpButton>
       <ReturnAll away={away} run={run} />
     </div>

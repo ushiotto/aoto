@@ -103,6 +103,8 @@ pub(crate) struct TrackPlan {
     /// `effects` の、並列のところ。
     pub(crate) layout: LayoutPlan,
     pub(crate) strip: StripPlan,
+    /// オフか (入っているグループがオフでも)。出口が閉じきったら、何も計算しない。
+    pub(crate) off: bool,
     /// 音の行き先 (センド、最後に出力)。先は、いつもこのトラックより後ろ ([`crate::route`])。
     pub(crate) edges: Vec<EdgePlan>,
     /// チェーンに入るまでの、音の遅れ。

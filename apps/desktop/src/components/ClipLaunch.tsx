@@ -16,6 +16,7 @@ import { Choice } from "./Choice";
 import { OpButton } from "./OpButton";
 import { WhyButton } from "./WhyButton";
 
+export { PlaceFades } from "./PlaceFades";
 export { PlaceOffset } from "./PlaceOffset";
 
 interface Props {

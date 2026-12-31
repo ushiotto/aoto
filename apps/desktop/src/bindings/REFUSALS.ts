@@ -272,6 +272,8 @@ export const REFUSALS: readonly { readonly why: CommandError; readonly message: 
   { "why": {"name":"invalid_value","of":{"name":"too_many_placements","of":{"found":3}}}, "message": "invalid value: a project holds at most 4096 placements in its song, and this would make 3" },
   { "why": {"name":"invalid_value","of":{"name":"placement","of":{"placement":{"clip":7},"why":{"name":"too_early","of":{"start":"NaN","by":"inf"}}}}}, "message": "invalid value: placement clip:7: it starts at beat NaN, so it cannot go inf beats earlier" },
   { "why": {"name":"invalid_value","of":{"name":"placement","of":{"placement":{"clip":7},"why":{"name":"no_track"}}}}, "message": "invalid value: placement clip:7: there is no track that far to put it on" },
+  { "why": {"name":"invalid_value","of":{"name":"no_time_to_insert"}}, "message": "invalid value: the time to insert must be longer than 0 beats" },
+  { "why": {"name":"invalid_value","of":{"name":"past_the_song","of":{"end":"inf"}}}, "message": "invalid value: something in the song would reach beat inf: the song ends at 1000000 beats" },
   { "why": {"name":"invalid_value","of":{"name":"fades_too_long","of":{"rise":"NaN","fall":"NaN","length":"NaN"}}}, "message": "invalid value: the two fades (NaN and NaN beats) must fit into the NaN beats of the placement" },
   { "why": {"name":"invalid_value","of":{"name":"no_fade_named"}}, "message": "invalid value: give the length of a fade: --fade-in, --fade-out or both" },
   { "why": {"name":"invalid_value","of":{"name":"split","of":{"start":"NaN","end":"NaN"}}}, "message": "invalid value: a split must be inside the placement (NaN to NaN beats)" },

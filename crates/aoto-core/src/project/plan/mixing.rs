@@ -29,6 +29,7 @@ impl Project {
             }
             Mixing::TrackSetMute { track, muted } => self.switch(*track, Switch::Muted, *muted),
             Mixing::TrackSetSolo { track, soloed } => self.switch(*track, Switch::Soloed, *soloed),
+            Mixing::TrackSetOff { track, off } => self.switch(*track, Switch::Off, *off),
             Mixing::TrackSetArm { track, armed } => {
                 self.clip_track(*track)?;
                 self.switch(*track, Switch::Armed, *armed)

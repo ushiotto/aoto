@@ -20,4 +20,8 @@ armed: boolean,
 /**
  * 入力の音を聞くか。オーディオトラックだけが、`off` でなくなれる。
  */
-monitor: Monitor, };
+monitor: Monitor, 
+/**
+ * オフか。出ていく音をすべて (前から送るセンドも、鍵も) 止め、計算もしない。グループなら、中身も ([`Project::heard`](crate::Project::heard))。
+ */
+off: boolean, };
