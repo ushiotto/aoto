@@ -238,7 +238,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "take_status", take: string, } | { "op": "take_list" } | { "op": "take_recover", take: string, slot: SlotRef, 
+expected_revision?: Revision, } | { "op": "take_status", take: string, } | { "op": "take_list" } | { "op": "take_recover", take: string, slot: SlotRef, lap?: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

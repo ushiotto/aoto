@@ -8,15 +8,15 @@ import {
   discardDialog,
   discarding,
   landing,
+  lapsOf,
   stillAsked,
   takeRows,
   type Discarding,
-  type TakeRow,
 } from "../logic/takes";
 import type { TakeList, View } from "../types";
 import { Ask } from "./Ask";
 import { Dialog, type DialogChoice } from "./Dialog";
-import { OpButton } from "./OpButton";
+import { DiscardTake, TakeEntry } from "./TakeEntry";
 
 const BUTTONS: readonly DialogChoice<"close">[] = [
   { choice: "close", operation: "cancel", label: "閉じる (Esc)", primary: true },
@@ -89,7 +89,8 @@ function Rows({ view, list, selected, takes, discard }: RowsProps) {
   const { takes: rows, unreadable, total } = takeRows(list);
   const target = landing(view, chosenSlot(selected));
   const count = rows.length + unreadable.length;
-  const more = useMore<HTMLUListElement>(count);
+  const [opened, openLaps] = useBound<string>((take) => (lapsOf(rows, take).length > 0 ? take : null));
+  const more = useMore<HTMLUListElement>(count + lapsOf(rows, opened).length);
   if (count === 0) return <p>テイクはありません</p>;
   return (
     <>
@@ -101,16 +102,20 @@ function Rows({ view, list, selected, takes, discard }: RowsProps) {
       </p>
       <ul {...more} className="recovery-list" aria-label="テイク">
         {rows.map((row) => (
-          <Take
+          <TakeEntry
             key={row.take}
             row={row}
             recover={
               target &&
-              (() => {
-                takes.perform(view, { op: "take_recover", take: row.take, at: target.at });
+              ((lap) => {
+                takes.perform(view, { op: "take_recover", take: row.take, at: target.at, lap });
               })
             }
             discard={discard}
+            open={row.take === opened}
+            toggle={() => {
+              openLaps(row.take === opened ? null : row.take);
+            }}
           />
         ))}
         {unreadable.map(({ take, problem }) => (
@@ -121,7 +126,7 @@ function Rows({ view, list, selected, takes, discard }: RowsProps) {
               </strong>
               <span className="error">{problem}</span>
             </div>
-            <Discard
+            <DiscardTake
               name={take}
               free
               ask={() => {
@@ -132,50 +137,5 @@ function Rows({ view, list, selected, takes, discard }: RowsProps) {
         ))}
       </ul>
     </>
-  );
-}
-
-interface TakeProps {
-  row: TakeRow;
-  /** 選んである空のスロットに入れる。入れる先が無ければ null。 */
-  recover: (() => void) | null;
-  discard: (take: string) => void;
-}
-
-function Take({ row: { take, name, detail, notes, free }, recover, discard }: TakeProps) {
-  return (
-    <li>
-      <div className="recovery-entry">
-        <strong className="fit" title={`${name} (${take})`}>
-          {name}
-        </strong>
-        <span>{detail}</span>
-        {notes.length > 0 && <span className="error">{notes.join(" · ")}</span>}
-      </div>
-      <OpButton
-        operation="take_recover"
-        aria-label={`${name} をスロットに入れる`}
-        title={recover === null ? "入れる先の、空のスロットが選ばれていません" : "選んである空のスロットに入れる"}
-        disabled={recover === null || !free}
-        onClick={() => recover?.()}
-      >
-        入れる
-      </OpButton>
-      <Discard
-        name={name}
-        free={free}
-        ask={() => {
-          discard(take);
-        }}
-      />
-    </li>
-  );
-}
-
-function Discard({ name, free, ask }: { name: string; free: boolean; ask: () => void }) {
-  return (
-    <OpButton operation="take_discard" aria-label={`${name} を捨てる`} disabled={!free} onClick={ask}>
-      捨てる…
-    </OpButton>
   );
 }

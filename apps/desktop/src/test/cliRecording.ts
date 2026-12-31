@@ -21,6 +21,7 @@ export const RECORDING: Request[] = [
   { op: "take_status", take: TAKE },
   { op: "take_list" },
   { op: "take_recover", take: TAKE, slot: SLOT, ...SEEN },
+  { op: "take_recover", take: TAKE, slot: SLOT, lap: 2, ...SEEN },
   { op: "take_discard", take: TAKE, ...SEEN },
   // 録音に使う入力 (音声の設定)。
   { op: "audio_set", input: { device: { id: "coreaudio:Mic, 2" }, channels: "1/2", offset_frames: -128 } },

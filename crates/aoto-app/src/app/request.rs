@@ -303,7 +303,7 @@ impl App {
             MidiExport(order) begins &NOTHING => self.write_midi(request, &order.out, &order.what)?,
             MidiImport(order, expected) begins expected => self.midi_import(request, order)?,
             TakeList() begins &NOTHING => self.take_list(request)?,
-            TakeRecover(take, slot, expected) begins expected => self.take_recover(take, *slot)?,
+            TakeRecover(take, slot, lap, expected) begins expected => self.take_recover(take, *slot, *lap)?,
             TakeDiscard(take, expected) expects expected => self.discard_take(take).map_err(|error| self.applied_but_not_durable(error))?,
             PresetList() begins &NOTHING => self.shelve(request, |_| Ok(Act::List))?,
             PresetSave(name, track, device, rack, overwrite, expected) begins expected => {

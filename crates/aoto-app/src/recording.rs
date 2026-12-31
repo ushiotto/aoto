@@ -40,6 +40,7 @@ use aoto_ipc::{
 };
 use aoto_recording::{Husk, Line, Outcome, Reel, Sink, Stage, Tape};
 
+use crate::error::Error;
 use crate::jobs::Disk;
 use crate::InputEnd;
 
@@ -456,7 +457,8 @@ impl Recordings {
             frames: take.frames,
             gaps: take.gaps,
             unexplained: take.unexplained,
-            summary: take.finished.map(|finished| finished.summary),
+            summary: take.finished.as_ref().map(|finished| finished.summary),
+            laps: (take.finished).map_or_else(Vec::new, |finished| finished.turns),
             bytes: take.bytes,
         };
         let unreadable = listing.unreadable.into_iter().map(|take| UnreadableTake {
@@ -472,10 +474,24 @@ impl Recordings {
     }
 }
 
-/// テイクの、クリップにする区間。全部なら `None`。
-pub(crate) fn picked(take: &Stored) -> Option<TakeTurn> {
-    let turn = take.finished.as_ref()?.summary.clip?;
-    (turn.frames > 0 && turn.frames < take.frames).then_some(turn)
+/// テイクの、クリップにする区間。全部なら `None`。`lap` は、頼まれた周の番号。なければ、終えたときに選んだ周 ([`TakeTurn::pick`])。
+pub(crate) fn picked(take: &Stored, lap: Option<u32>) -> Result<Option<TakeTurn>, Error> {
+    let finished = take.finished.as_ref();
+    let turn = match lap {
+        None => finished.and_then(|finished| finished.summary.clip),
+        Some(lap) => {
+            let laps = finished.map_or(&[][..], |finished| &finished.turns);
+            let found = laps
+                .iter()
+                .find(|turn| turn.number == lap && turn.frames > 0);
+            Some(*found.ok_or_else(|| Error::NoSuchLap {
+                take: take.name.clone(),
+                lap,
+                laps: u32::try_from(laps.len()).unwrap_or(u32::MAX),
+            })?)
+        }
+    };
+    Ok(turn.filter(|turn| turn.frames > 0 && turn.frames < take.frames))
 }
 
 /// 取り込む音の名前。トラックの名前から作る。
@@ -488,6 +504,8 @@ pub(crate) fn sound_name(track: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use aoto_file::takes::Finished;
+
     use super::*;
 
     struct Breaks;
@@ -496,6 +514,65 @@ mod tests {
         fn drop(&mut self) {
             panic!("broken on purpose");
         }
+    }
+
+    fn lap(number: u32, start: u64, frames: u64) -> TakeTurn {
+        TakeTurn {
+            number,
+            start,
+            frames,
+            beats: 1.0,
+            complete: true,
+        }
+    }
+
+    /// 頼まれた周の代わりに、テイクの全部を渡さない。長さのない周は、録る側 (`Assembler::turns`) も、短くなったテイクを読む側
+    /// (`TakeTurn::cut`) も残さないので、ここに来るのは、よそで書き換えられた記録だけ。
+    #[test]
+    fn a_lap_without_sound_is_refused_and_not_answered_with_the_whole_take() {
+        let turns = vec![lap(1, 0, 100), lap(2, 100, 0), lap(3, 100, 100)];
+        let take = Stored {
+            name: "a.1".to_owned(),
+            state: TakeState::Finished,
+            about: About {
+                version: 1,
+                document: String::new(),
+                path: None,
+                track: 1,
+                track_name: String::new(),
+                scene: 1,
+                scene_name: String::new(),
+                sample_rate: 48_000,
+                channels: 1,
+                started_ms: 0,
+            },
+            frames: 200,
+            gaps: Vec::new(),
+            unexplained: false,
+            finished: Some(Finished {
+                frames: 200,
+                summary: TakeSummary {
+                    end: TakeEnd::Asked,
+                    turns: 3,
+                    clip: turns.last().copied(),
+                    timed: true,
+                    slip_frames: None,
+                    drifted: false,
+                    silent: false,
+                },
+                turns,
+                gaps: Vec::new(),
+            }),
+            published: None,
+            bytes: 0,
+        };
+        let refused = picked(&take, Some(2)).expect_err("no sound");
+        assert!(matches!(refused, Error::NoSuchLap { lap: 2, .. }));
+        let start = |lap| picked(&take, lap).expect("a lap").map(|lap| lap.start);
+        assert_eq!(
+            [start(Some(1)), start(Some(3)), start(None)],
+            [Some(0), Some(100), Some(100)]
+        );
     }
 
     #[test]

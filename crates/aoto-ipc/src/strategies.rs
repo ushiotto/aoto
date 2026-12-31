@@ -455,8 +455,8 @@ pub fn recording() -> impl Strategy<Value = Request> {
             .prop_map(|(turn, expected)| Request::SongRecordStop { turn, expected }),
         1 => (proptest::option::of(any::<u32>()), expected())
             .prop_map(|(turn, expected)| Request::SongRecordCancel { turn, expected }),
-        1 => (take.clone(), some_slot, expected())
-            .prop_map(|(take, slot, expected)| Request::TakeRecover { take, slot, expected }),
+        1 => (take.clone(), some_slot, proptest::option::of(any::<u32>()), expected())
+            .prop_map(|(take, slot, lap, expected)| Request::TakeRecover { take, slot, lap, expected }),
         1 => (take, expected()).prop_map(|(take, expected)| Request::TakeDiscard { take, expected }),
     ]
 }

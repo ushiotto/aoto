@@ -439,7 +439,10 @@ fn a_performance_that_no_longer_fits_says_so_and_changes_nothing() {
     let revision = stage.app.document().session().revision();
     stage.at(50.0);
     let result = result(stage.ask(&STOP).expect("stopped"));
-    assert!(result.problem.is_some_and(|why| why.contains("400000")));
+    // 英語の文と、同じ断りのデータ。
+    let why = result.why.expect("why").to_string();
+    assert_eq!(result.problem.as_ref(), Some(&why));
+    assert!(why.contains("400000"), "{why}");
     assert_eq!((result.placed, result.changed), (0, false));
     assert_eq!(stage.app.document().session().revision(), revision);
     assert_eq!(stage.song(), []);

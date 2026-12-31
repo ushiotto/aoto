@@ -106,7 +106,7 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         LibrarySet { folder, expected } with expected => line("library-set", folder.iter().map(|it| it.to_string_lossy().into_owned())),
         TakeStatus { take } => words(&["take-status", take]),
         TakeList {} => words(&["take-list"]),
-        TakeRecover { take, slot, expected } with expected => line("take-recover", [take.clone(), s(&slot.track), s(&slot.scene)]),
+        TakeRecover { take, slot, lap, expected } with expected => line("take-recover", named([("--lap", lap.as_ref().map(s))]).chain([take.clone(), s(&slot.track), s(&slot.scene)])),
         TakeDiscard { take, expected } with expected => words(&["take-discard", take]),
         AssetVerify {} => words(&["asset-verify"]),
         AssetUnused {} => words(&["asset-unused"]),

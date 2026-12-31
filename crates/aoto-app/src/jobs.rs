@@ -165,6 +165,8 @@ pub(crate) enum Plan {
         folder: AssetFolder,
         takes: Takes,
         take: String,
+        /// クリップにする周の番号。なければ、録り終えたときに選んだ周。
+        lap: Option<u32>,
     },
     /// 利用者のライブラリを読み書きする。プロジェクトには触らないので、書くのも、ここで済ませる。
     Library { home: LibraryHome, act: Act },
@@ -376,6 +378,7 @@ impl Plan {
                 folder,
                 takes,
                 take,
+                lap,
             } => {
                 let hold = takes.hold(&take)?;
                 let stored = hold.take();
@@ -383,7 +386,7 @@ impl Plan {
                     return Err(Error::EmptyTake { take });
                 }
                 let name = recording::sound_name(&stored.about.track_name);
-                let turn = recording::picked(stored);
+                let turn = recording::picked(stored, lap)?;
                 let (source, ready) =
                     assets::prepare_take(task, &folder, Held::default(), hold.sound()?, &name)?;
                 Prepared::Take(Box::new(TakeReady {

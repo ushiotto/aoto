@@ -40,7 +40,11 @@ export function recordingLine(request: RecordingRequest): string {
     case "take_status":
       return liveLine("take-status", [request.take]);
     case "take_recover":
-      return liveLine("take-recover", [request.take, ...placeWords(request.slot)], optionWords(request));
+      return liveLine(
+        "take-recover",
+        [request.take, ...placeWords(request.slot)],
+        [...(request.lap === undefined ? [] : ["--lap", String(request.lap)]), ...optionWords(request)],
+      );
     case "take_discard":
       return liveLine("take-discard", [request.take], optionWords(request));
     default:

@@ -154,7 +154,7 @@ export function recoveryDialog(state: RecoveryState, unprotected: string | null 
         lines: [
           `${state.at.path ?? "保存していなかったプロジェクト"} を開いています。${state.at.dirty ? "まだ保存していません。" : ""}`,
           `記録 ${state.work.journal} から、編集 ${state.work.entries + 1} 件以上を戻しました。`,
-          ...performanceNotes(state.work),
+          ...performanceNotes(state.work, state.at),
           ...noteNotes(state.work, state.at),
           ...(state.work.dropped_last_entry
             ? ["記録の最後の 1 行が書きかけだったので、落ちる直前の編集 1 つは、戻っていないかもしれません。"]

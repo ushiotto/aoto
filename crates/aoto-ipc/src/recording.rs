@@ -2,7 +2,7 @@
 //!
 //! ここにあるのは型だけ。録音 1 回の始まりから終わりまでを持つのは `aoto_app::recording`。
 
-use aoto_core::{ClipId, SceneId, TakeGap, TakeSummary, TrackId};
+use aoto_core::{ClipId, SceneId, TakeGap, TakeSummary, TakeTurn, TrackId};
 use serde::{Deserialize, Serialize};
 
 use crate::{AudioRefusal, DocumentId};
@@ -180,6 +180,9 @@ pub struct StoredTake {
     /// 記録が欠けていて、`gaps` のほかにも無音で埋めたところがあるかもしれない。
     pub unexplained: bool,
     pub summary: Option<TakeSummary>,
+    /// 周 (ループの 1 周か、パンチの 1 回) の全部。どれをクリップにするかは [`crate::Request::TakeRecover`] の `lap` で選ぶ。
+    /// 途中で落ちたテイクでは、分からないので空。
+    pub laps: Vec<TakeTurn>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub bytes: u64,
 }

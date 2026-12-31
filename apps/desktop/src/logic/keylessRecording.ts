@@ -50,7 +50,12 @@ export const RECORDING = [
     "take_recover",
     "テイクを、選んだ空のスロットに入れる",
     ["take_recover"],
-    "aoto --live take-recover <TAKE> <TRACK> <SCENE>",
+    "aoto --live take-recover <TAKE> <TRACK> <SCENE> [--lap N]",
+  ),
+  screenOnly(
+    "laps_open",
+    "テイクの周の一覧を開く・閉じる",
+    "行を開け閉めするだけで、クリップにする周は「入れる」で選ぶ",
   ),
   request("take_discard", "テイクを捨てる (尋ねてから)", ["take_discard"], "aoto --live take-discard <TAKE>"),
   screenOnly(
