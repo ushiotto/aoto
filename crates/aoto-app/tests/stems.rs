@@ -92,7 +92,7 @@ fn render_until(
         dither: false,
     };
     let from = (session.project(), None);
-    let own = (progress, Before::at(out));
+    let own = (progress, Before::at(&aoto_file::Disk, out));
     order.write(Disk, from, session.runtime(), &Samples::NONE, own)
 }
 
