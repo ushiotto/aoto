@@ -325,6 +325,8 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲の線の欄` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を入れる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を抜く` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow | button | `<track> の欄 (デバイスチェーンと行き先)` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
@@ -337,6 +339,8 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ⌘A ですべて選んで Delete | `placements_remove` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | 端をドラッグ | `arrange_trim` |
 | PlaceOffset | textbox | `中身の始まり (拍)` | 配置を選んで開き、別の拍を打って Enter | `arrange_offset` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を入れる` | 後ろに動かすものがあるときにクリック | `arrange_insert_time` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を抜く` | 何かを消すなら、2 度クリック | `arrange_delete_time` |
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
@@ -344,6 +348,8 @@
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `A` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌘I` | 曲の画面にフォーカスを置いて押す | `arrange_insert_time` |
+| (ウィンドウ全体) | (キー) | `⇧⌘⌫ / ⇧⌘⌦` | 何かを消すなら、2 度押す | `arrange_delete_time` |
 | (ウィンドウ全体) | (キー) | `⌥Enter` | すべてを曲に戻すボタンへ Tab で移って押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘A` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 配置を選んで押す | `arrange_remove` |

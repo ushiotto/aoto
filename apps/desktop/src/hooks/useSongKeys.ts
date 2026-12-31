@@ -5,7 +5,7 @@ import type { LineChange, LineShown } from "../logic/songLine";
 import { useKeyTarget } from "./useKeyTarget";
 import { usePlaceNow } from "./usePlayhead";
 import type { SongWork } from "./useSongChoice";
-import { useSongEdit, type SongEdit } from "./useSongEdit";
+import { useSongEdits, type SongEdits } from "./useSongTime";
 import { useLineDoor, type LineDoor } from "./useLineDoor";
 import { useSongPick, type SongPick } from "./useSongPick";
 
@@ -21,8 +21,8 @@ const EDITS = [
   "end_next",
 ] as const;
 const FADES = ["fade_in_back", "fade_in_next", "fade_out_back", "fade_out_next"] as const;
-const fading = (fade: SongEdit["fade"]) => Object.fromEntries(FADES.map((name) => [name, fade(name)]));
-const editing = (edit: SongEdit["edit"]) => Object.fromEntries(EDITS.map((name) => [name, edit(name)]));
+const fading = (fade: SongEdits["fade"]) => Object.fromEntries(FADES.map((name) => [name, fade(name)]));
+const editing = (edit: SongEdits["edit"]) => Object.fromEntries(EDITS.map((name) => [name, edit(name)]));
 
 /** 曲の画面が引き受けるキーの操作: 拡大・縮小・全体と、前・次の線への頭出しと、配置を選ぶこと。頭出しは、続けて押せば、答えを待たずに線 1 つずつ進む。曲の終わりで止まる。 */
 export function useSongKeys(
@@ -30,11 +30,11 @@ export function useSongKeys(
   box: RefObject<HTMLElement | null>,
   line: LineShown,
   showLine: (change: LineChange) => void,
-): { pick: SongPick; edit: SongEdit; door: LineDoor; target: ReturnType<typeof useKeyTarget> } {
+): { pick: SongPick; edit: SongEdits; door: LineDoor; target: ReturnType<typeof useKeyTarget> } {
   const door = useLineDoor(line, showLine);
   const { view, choice, hand, run } = work;
   const pick = useSongPick(view, choice, hand, box, { run, openClip: door.openClip });
-  const edit = useSongEdit(work, pick, box);
+  const edit = useSongEdits(work, pick, box);
   const { seen, width, end, reveal } = hand;
   const now = usePlaceNow(view);
   /** 頭出しを送って、まだ答えの来ていない、いちばん新しい位置。 */
@@ -66,6 +66,8 @@ export function useSongKeys(
     pick_up: pick.step("up"),
     pick_down: pick.step("down"),
     pressed: edit.pressed,
+    time_insert: edit.time.insert,
+    time_remove: edit.time.remove,
     toggle_line: door.toggle,
     select_all: () => {
       const all = everyPlaced(view.project);

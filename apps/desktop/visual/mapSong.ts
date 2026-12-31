@@ -97,6 +97,19 @@ async function fadeRows(page: Page) {
   ];
 }
 
+/** ループの範囲の時間を入れる・抜くボタン。動かすもののある曲でだけ、送る。 */
+async function timeRows(page: Page) {
+  const row = async (name: string, gesture: string, clickCount: number) => {
+    const button = page.getByRole("button", { name, exact: true });
+    const act = () => button.click({ clickCount });
+    return { component: await componentOf(button), role: "button", name, gesture, act };
+  };
+  return [
+    await row("ループの範囲の時間を入れる", "後ろに動かすものがあるときにクリック", 1),
+    await row("ループの範囲の時間を抜く", "何かを消すなら、2 度クリック", 2),
+  ];
+}
+
 /** 1 つずつ押して、送るものを書き留める調査。 */
 const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<Acted[]>): Survey => ({
   id,
@@ -116,6 +129,10 @@ const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<A
 export const songSurveys = (state: Script, placed: Script, faded: Script): Survey[] => [
   panelSurvey("song", state, SONG, ["Song"]),
   actsSurvey("song-others", state, rulerRows),
-  actsSurvey("song-placements", placed, async (page) => [...(await placementRows(page)), ...keyRows("song")]),
+  actsSurvey("song-placements", placed, async (page) => [
+    ...(await placementRows(page)),
+    ...(await timeRows(page)),
+    ...keyRows("song"),
+  ]),
   actsSurvey("song-fades", faded, fadeRows),
 ];

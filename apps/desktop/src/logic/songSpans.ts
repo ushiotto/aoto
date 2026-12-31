@@ -23,3 +23,11 @@ export function sameSongs(one: Pick<Project, "tracks">, other: Pick<Project, "tr
     return (track.song === undefined && own.song === undefined) || sameSpans(track, own);
   });
 }
+
+const linesOf = ({ tracks, master }: Pick<Project, "tracks" | "master">): string =>
+  JSON.stringify([...tracks, master].map((own) => own.lines ?? []));
+/** 曲の時間の線が、どれも同じままか (トラックとマスターの、線ごとの、最後に変わった revision で見る)。 */
+export const sameLines = (
+  one: Pick<Project, "tracks" | "master">,
+  other: Pick<Project, "tracks" | "master">,
+): boolean => one === other || linesOf(one) === linesOf(other);

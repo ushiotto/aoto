@@ -58,7 +58,7 @@ export function ReturnAll({ away, run }: Props & { away: boolean }) {
         run(returnAll(now));
       }}
     >
-      ↩ 曲
+      ↩
     </Return>
   );
 }

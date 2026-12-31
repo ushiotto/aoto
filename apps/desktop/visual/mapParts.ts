@@ -138,7 +138,11 @@ export const FIRST: Readonly<Record<string, { keys: readonly string[]; reply?: r
     placement_step: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
     placement_end: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
     placement_start: { keys: [...PICK, "ArrowRight"], gesture: "配置を選んで押す" },
-    return_at_once: { keys: ["Tab", "Tab", "Tab", "Tab", "Tab"], gesture: "すべてを曲に戻すボタンへ Tab で移って押す" },
+    song_time_remove: { keys: ["Meta+Shift+Backspace"], gesture: "何かを消すなら、2 度押す" },
+    return_at_once: {
+      keys: ["Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab"],
+      gesture: "すべてを曲に戻すボタンへ Tab で移って押す",
+    },
     clip_create: { keys: ["ArrowDown"], gesture: "空のスロットを選んで押す" },
     envelope_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
     envelope_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
