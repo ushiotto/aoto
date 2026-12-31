@@ -42,7 +42,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
@@ -222,14 +222,10 @@ pub(crate) enum AssetsOf {
 impl AssetsOf {
     /// 人に見せるパス。ディスクを見ないので、プロジェクトファイルのリンクをたどらない。
     pub(crate) fn shown(&self) -> PathBuf {
-        let beside = |path: PathBuf| {
-            let mut own = path.into_os_string();
-            own.push(".assets");
-            PathBuf::from(own)
-        };
+        let beside = |path: &Path| PathBuf::from(assets::folder_name(path.as_os_str()));
         match self {
-            Self::Project(path) => beside(path.clone()),
-            Self::Unsaved(folder, document) => beside(folder.join(document.to_string())),
+            Self::Project(path) => beside(path),
+            Self::Unsaved(folder, document) => beside(&folder.join(document.to_string())),
             Self::Nowhere => PathBuf::new(),
         }
     }
