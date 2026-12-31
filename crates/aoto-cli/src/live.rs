@@ -34,8 +34,11 @@ pub(crate) fn run_live(
     let answer = ask(request)?;
     // 録音は、頼んだだけでは始まりも終わりもしない。結果が出るまで待つ。
     match request {
+        Request::RecordStart { slot, .. } if starts_notes(&answer, slot) => return Ok(answer),
         Request::RecordStart { .. } => return follow_take(&ask, answer, progress, Until::Begun),
-        Request::RecordStop { .. } => return follow_take(&ask, answer, progress, Until::Settled),
+        Request::RecordStop { take, .. } => {
+            return follow_stop(&ask, answer, take.as_deref(), progress);
+        }
         Request::SongRecordStop { .. } => return laid(answer),
         _ => {}
     }
@@ -88,6 +91,77 @@ pub(crate) fn still_going(answer: &Answer, job: JobId) -> Option<String> {
         .chain(beside)
         .find(|now| now.id == job && now.state != JobState::Done)
         .map(progress_line)
+}
+
+/// `record-start` の答え `answer` が、弾いた音の録音を始めたものか。入力の録音が、ほかのトラックで進んでいることもある。
+pub(crate) fn starts_notes(answer: &Answer, slot: &aoto_ipc::SlotRef) -> bool {
+    let track = answer.view.project.track(slot.track);
+    let live = answer.files.note_recording.as_ref();
+    live.is_some_and(|own| track.is_ok_and(|track| track.id == own.track))
+}
+
+/// `record-stop` で終えるよう頼んだもの (`wanted` か、書いていなければ、進んでいるすべて) が、クリップになるまで待つ。
+pub(crate) fn follow_stop(
+    ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
+    answer: Answer,
+    wanted: Option<&str>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Answer, CliError> {
+    let asked = |take: &String| wanted.is_none_or(|wanted| wanted == take);
+    let played = answer.files.note_recording.as_ref().map(|own| &own.take);
+    let input = answer.files.recording.as_ref().map(|own| &own.take);
+    let input = input.is_some_and(asked);
+    let Some(take) = played.filter(|take| asked(take)).cloned() else {
+        return follow_take(ask, answer, progress, Until::Settled);
+    };
+    let notes = follow_notes(ask, answer.clone(), &take, progress);
+    if !input {
+        return notes;
+    }
+    // どちらかがしくじっても、両方の終わりを見てから言う。
+    let input = follow_take(ask, answer, progress, Until::Settled);
+    notes.and(input)
+}
+
+/// 弾いた音の録音 `take` が終わって、クリップになるまで待つ。
+pub(crate) fn follow_notes(
+    ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
+    mut answer: Answer,
+    take: &str,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Answer, CliError> {
+    loop {
+        if let Some(result) = answer
+            .files
+            .note_recorded
+            .as_ref()
+            .filter(|it| it.take == take)
+        {
+            progress(Progress::Over);
+            return match result.problem.clone() {
+                Some(problem) => Err(CliError::NotLaid(problem)),
+                None => Ok(answer),
+            };
+        }
+        progress(Progress::Going("record: recording until the next boundary"));
+        std::thread::sleep(POLL);
+        let status = Request::TakeStatus {
+            take: take.to_owned(),
+        };
+        answer = match ask(&status) {
+            Err(CliError::App(Failure::Busy | Failure::Timeout)) => continue,
+            Err(CliError::AppUnreachable { .. } | CliError::App(Failure::NoSuchTake { .. })) => {
+                progress(Progress::Over);
+                return Err(CliError::App(Failure::OutcomeUnknown {
+                    message: format!(
+                        "how recording {take} ended is unknown: the app stopped answering, or has \
+                         recorded again since. Notes that were placed are in the project"
+                    ),
+                }));
+            }
+            other => other?,
+        };
+    }
 }
 
 /// 録音の、どこまで待つか。

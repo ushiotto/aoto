@@ -54,6 +54,15 @@ impl Sound for Fake {
         self.0.lock().expect("lock").published += 1;
     }
 
+    fn start_notes(
+        &mut self,
+        _: &Document,
+        _: aoto_core::TrackId,
+        _: Option<aoto_core::ClipId>,
+    ) -> Result<(), AudioRefusal> {
+        Ok(())
+    }
+
     fn audio(&mut self, _: AudioAsk<'_>, _: &Document) -> Result<AudioReport, AudioRefusal> {
         Err(AudioRefusal::needs_app())
     }
@@ -239,6 +248,7 @@ impl Desk {
         let slot = self.slot();
         self.run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY,
         })
     }
@@ -695,6 +705,7 @@ fn a_second_start_is_refused_and_the_first_goes_on() {
     };
     let second = desk.try_run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(second, Err(Error::AlreadyRecording { .. })));
@@ -853,6 +864,7 @@ fn publishing_waits_for_another_job_and_then_goes_on_by_itself() {
     assert!(matches!(
         desk.try_run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY
         }),
         Err(Error::AlreadyRecording { .. })
@@ -1022,6 +1034,7 @@ fn what_cannot_be_recorded_is_refused_before_the_input_opens() {
             track: track.into(),
             scene: scene.into(),
         },
+        quantize: None,
         expected: ANY,
     };
     let track = desk.track;
@@ -1035,10 +1048,10 @@ fn what_cannot_be_recorded_is_refused_before_the_input_opens() {
         }))
     ));
     desk.device.lock().expect("lock").refuse = None;
-    // 音源のあるトラックには、録れない。
+    // 音源のあるトラックも、アームしていなければ録れない。
     assert!(matches!(
         desk.try_run(&start(1, SCENE)),
-        Err(Error::Command(_))
+        Err(Error::NotArmed { .. })
     ));
     assert!(matches!(
         desk.try_run(&start(track, 99)),
@@ -1091,6 +1104,7 @@ fn a_writer_that_is_gone_closes_the_input_again_and_nothing_is_recorded() {
     let before = desk.show();
     let refused = desk.try_run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(refused, Err(Error::NoWorker(_))));
@@ -1148,26 +1162,43 @@ fn only_the_chosen_turn_of_a_loop_sounds_and_the_whole_take_is_kept_in_the_file(
     assert_eq!(undone.project.assets.len(), 0);
 }
 
+/// 音源のトラックなら、弾いた音を録る。入力は開かず、進んでいる入力の録音とは別に、名前で終えられる。
 #[test]
-fn an_armed_instrument_track_and_a_drum_track_are_not_places_to_record() {
+fn an_armed_instrument_track_records_notes_beside_the_input() {
     let mut desk = Desk::new(Jobs::AtOnce);
     desk.edit(Command::TrackSetArm {
         track: 1.into(),
         armed: true,
     });
-    let refused = desk.try_run(&Request::RecordStart {
+    let notes = |quantize, track: usize| Request::RecordStart {
         slot: SlotRef {
-            track: 1.into(),
+            track: track.into(),
             scene: SCENE.into(),
         },
+        quantize,
+        expected: ANY,
+    };
+    let view = desk.run(&notes(None, 1));
+    assert!(view.recording.is_none());
+    let played = view.note_recording.expect("notes").take;
+    assert!(desk.device.lock().expect("lock").input.is_none());
+
+    let grid = Some(aoto_core::QuantizeGrid::Sixteenth);
+    let refused = desk.try_run(&notes(grid, desk.track));
+    assert!(matches!(refused, Err(Error::NothingToQuantize)));
+
+    let view = desk.start();
+    assert!(view.recording.is_some() && view.note_recording.is_some());
+    let stopped = desk.run(&Request::RecordStop {
+        take: Some(played.clone()),
         expected: ANY,
     });
-    assert!(matches!(
-        refused,
-        Err(Error::Command(
-            aoto_core::CommandError::NeedsAudioTrack { .. }
-        ))
-    ));
+    assert!(stopped.note_recording.expect("notes").stopping);
+    assert_ne!(
+        stopped.recording.expect("the input").state,
+        aoto_ipc::RecordState::Finishing
+    );
+    assert!(desk.status(&played).is_ok());
 }
 
 /// 結果は、録音ごとに 1 つ。次の録音が始まっても終わっても、名前で尋ねれば、その録音の結果が返る。
@@ -1190,6 +1221,7 @@ fn each_take_keeps_its_own_result_whatever_is_recorded_after_it() {
     slot.scene = 2.into();
     let second = desk.run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     let second = second.recording.expect("recording").take;
@@ -1212,6 +1244,7 @@ fn each_take_keeps_its_own_result_whatever_is_recorded_after_it() {
     for _ in 0..15 {
         desk.run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY,
         });
         desk.stop();
@@ -1235,6 +1268,7 @@ fn a_take_goes_into_the_scene_that_was_asked_for() {
     slot.scene = 2.into();
     desk.run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     desk.roll(5, None);
@@ -1277,6 +1311,7 @@ fn nothing_is_started_once_the_app_is_leaving() {
     assert!(matches!(
         desk.try_run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY
         }),
         Err(Error::Quitting)
@@ -1540,6 +1575,7 @@ fn a_project_without_room_for_the_sound_is_refused_before_the_input_opens() {
     let slot = desk.slot();
     let refused = desk.try_run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(refused, Err(Error::Command(_))));

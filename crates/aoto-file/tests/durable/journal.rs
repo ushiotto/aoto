@@ -42,7 +42,8 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
         Entry::Batch { commands, gesture } => live.transact(commands, None, gesture.as_deref()),
         Entry::Draw { lines } => live.draw(lines),
         Entry::Perform { performed, lines } => live.perform(performed, lines).map(|_| ()),
-        Entry::Draft { .. } => Ok(()),
+        Entry::Noted { noted } => live.note(noted).map(|_| ()),
+        Entry::Draft { .. } | Entry::DraftNotes { .. } => Ok(()),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
@@ -151,6 +152,33 @@ fn laid(live: &Session, draft: &Entry, at_draft: &Session) -> Option<Session> {
     own.perform(&performed, lines).is_ok().then_some(own)
 }
 
+/// デモの `track` 本め (0 始まり) のトラックに、弾いたノート。`over` なら、シーン `scene` のクリップに重ねる。
+fn noted(track: usize, scene: usize, over: bool) -> aoto_core::Noted {
+    let demo = Session::demo();
+    let project = demo.project();
+    let track = &project.tracks[track % project.tracks.len()];
+    let row = scene % project.scenes.len();
+    let note = |start| aoto_core::NewNote {
+        pitch: 61,
+        start,
+        length: 0.25,
+        velocity: 90,
+    };
+    aoto_core::Noted {
+        track: track.id,
+        scene: project.scenes[row].id,
+        into: track.clips[row].as_ref().filter(|_| over).map(|own| own.id),
+        name: "played".to_owned(),
+        beats: 4.0,
+        notes: vec![note(0.0), note(1.5)],
+    }
+}
+
+fn any_noted() -> impl Strategy<Value = aoto_core::Noted> {
+    (0_usize..4, 0_usize..4, any::<bool>())
+        .prop_map(|(track, scene, over)| noted(track, scene, over))
+}
+
 fn any_entry() -> impl Strategy<Value = Entry> {
     prop_oneof![
         4 => (any_command(), gesture()).prop_map(|(command, gesture)| Entry::Dispatch { command, gesture }),
@@ -161,6 +189,8 @@ fn any_entry() -> impl Strategy<Value = Entry> {
         3 => (0_u32..16, 1_u32..8, 0_usize..3, prop::option::of(0_u64..12))
             .prop_map(|(start, length, scene, since)| draft_of(performed(start, length, scene, since))),
         1 => Just(EMPTY),
+        2 => any_noted().prop_map(|noted| Entry::Noted { noted }),
+        2 => any_noted().prop_map(|noted| Entry::DraftNotes { noted }),
     ]
 }
 
@@ -179,12 +209,19 @@ proptest! {
         let mut journal = Journal::create(&Disk, &path, &origin(), &live).expect("create");
         let (mut written, mut edits) = (0, 0);
         let mut draft: Option<(Entry, Session)> = None;
+        let mut notes: Option<aoto_core::Noted> = None;
         for entry in &entries {
             let passed = match entry {
                 Entry::Draft { .. } => {
                     draft = (*entry != EMPTY).then(|| (entry.clone(), live.clone()));
+                    notes = None;
                     true
                 }
+                Entry::DraftNotes { noted } => {
+                    (draft, notes) = (None, Some(noted.clone()));
+                    true
+                }
+                Entry::Noted { noted } => live.note(noted).is_ok(),
                 Entry::Dispatch { command, gesture } => {
                     let edit = command.class() == CommandClass::Edit;
                     live.dispatch_with(command, None, gesture.as_deref()).is_ok() && edit
@@ -198,13 +235,28 @@ proptest! {
             if passed {
                 journal.append(&Disk, entry).expect("append");
                 written += 1;
-                edits += u64::from(!matches!(entry, Entry::Draft { .. }));
-                if matches!(entry, Entry::Perform { .. }) {
-                    draft = None;
+                edits += u64::from(!entry.is_draft());
+                if matches!(entry, Entry::Perform { .. } | Entry::Noted { .. }) {
+                    (draft, notes) = (None, None);
                 }
             }
             let mut read = recovery::read(&path).expect("read");
             prop_assert!(read.session.project().validate().is_ok());
+            if let Some(noted) = &notes {
+                // 弾いたノートの下書きが残っている: すべての編集のあとに、1 度だけ置いたもの。
+                let mut whole = live.clone();
+                let placed = whole.note(noted);
+                prop_assert_eq!(saved_form(&read.session), saved_form(&whole));
+                match (placed, read.notes.take()) {
+                    (Err(aoto_core::CommandError::EmptyBatch), found) => prop_assert!(found.is_none()),
+                    (Err(_), found) => prop_assert!(found.is_some_and(|own| own.is_err())),
+                    (Ok(at), found) => prop_assert_eq!(found, Some(Ok(at))),
+                }
+                prop_assert_eq!((read.entries, read.torn), (edits, false));
+                prop_assert_eq!(outline(&path).expect("outline").entries, Some(edits));
+                continue;
+            }
+            prop_assert!(read.notes.is_none());
             let whole = draft.as_ref().and_then(|(own, at)| laid(&live, own, at));
             if let Some(mut whole) = whole {
                 // 下書きが残っている: すべての編集のあとに、最後の下書きだけを並べたもの。

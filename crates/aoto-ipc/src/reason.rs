@@ -240,6 +240,8 @@ pub enum AppReason {
 
     // ---- 録音 ----
     PunchIsOver,
+    /// 弾いた音を録るクリップか文書に、もう 1 つもノートが入らない。
+    NoRoomForNotes,
     EmptyTake,
     TakePlaced,
 

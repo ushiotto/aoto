@@ -43,9 +43,20 @@ impl App {
             Entry::Dispatch { command, gesture } => (std::slice::from_ref(command), gesture),
             Entry::Batch { commands, gesture } => (commands.as_slice(), gesture),
             // 依頼ではないので、手を終わらせない。
-            Entry::Draw { .. } | Entry::Perform { .. } | Entry::Draft { .. } => (&[][..], &None),
+            Entry::Draw { .. }
+            | Entry::Perform { .. }
+            | Entry::Draft { .. }
+            | Entry::Noted { .. }
+            | Entry::DraftNotes { .. } => (&[][..], &None),
         };
         let edits = commands.iter().all(|own| own.class() == CommandClass::Edit);
+        self.expect_edits(expected, commands)?;
+        // 先に置いたら、revision が進む。頼んだ人が見ていたものと同じことは、もう確かめた。
+        let expected = if edits && self.settle_before(commands) {
+            aoto_ipc::Expected::NOTHING
+        } else {
+            expected
+        };
         let held = self.hold_for(commands, gesture.as_deref());
         let since = self.document.session().position();
         let done = self.expect_edits(expected, commands).and_then(|()| {
@@ -62,7 +73,8 @@ impl App {
                 }
                 (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
                 // 編集ではない。
-                (Entry::Draft { .. }, _) => {}
+                (Entry::Draft { .. } | Entry::DraftNotes { .. }, _) => {}
+                (Entry::Noted { noted }, _) => self.document.note(noted, &launches)?,
                 (Entry::Perform { performed, lines }, _) => {
                     self.document.perform(performed, lines, &launches)?;
                 }

@@ -11,7 +11,7 @@ use crate::args::file::FileAction;
 use crate::args::help::command;
 use crate::args::{request, Action};
 use crate::error::CliError;
-use crate::live::{follow_take, laid, Progress, Until};
+use crate::live::{follow_stop, follow_take, laid, Progress, Until};
 use crate::report::{failure_report, EXIT_FAILED, EXIT_OUTCOME_UNKNOWN};
 use crate::run::{absolute_paths, run, run_in, Homes};
 use crate::Cli;

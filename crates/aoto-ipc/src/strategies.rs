@@ -442,8 +442,12 @@ pub fn recording() -> impl Strategy<Value = Request> {
     prop_oneof![
         1 => Just(Request::TakeList),
         1 => take.clone().prop_map(|take| Request::TakeStatus { take }),
-        1 => (some_slot.clone(), expected())
-            .prop_map(|(slot, expected)| Request::RecordStart { slot, expected }),
+        1 => (some_slot.clone(), any::<bool>(), expected())
+            .prop_map(|(slot, grid, expected)| Request::RecordStart {
+                slot,
+                quantize: grid.then_some(aoto_core::QuantizeGrid::Sixteenth),
+                expected,
+            }),
         1 => (proptest::option::of(take.clone()), expected())
             .prop_map(|(take, expected)| Request::RecordStop { take, expected }),
         1 => expected().prop_map(|expected| Request::SongRecordStart { expected }),

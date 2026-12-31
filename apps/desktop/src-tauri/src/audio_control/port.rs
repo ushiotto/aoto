@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use aoto_app::surface::Sight;
 use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Play, Sound};
-use aoto_core::{ClipId, TakeEnd, TrackId};
+use aoto_core::{Beats, ClipId, TakeEnd, TrackId};
 use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
 use aoto_ipc::{AudioRefusal, AudioReport, Heard, Reduction};
@@ -154,6 +154,21 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .noted()
+    }
+
+    fn noting_at(&self) -> Option<Beats> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .noting_at()
+    }
+
+    fn lost_keys(&self) -> u32 {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hub()
+            .lost()
     }
 
     fn playhead(&self, document: &Document) -> Option<Heard> {

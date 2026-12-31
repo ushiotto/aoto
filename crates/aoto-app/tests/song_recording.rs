@@ -361,6 +361,7 @@ fn a_refused_start_begins_nothing() {
             track: 1.into(),
             scene: 1.into(),
         },
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(take, Err(Error::AlreadyRecordingTheSong)));
