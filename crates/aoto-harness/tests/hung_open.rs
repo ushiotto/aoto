@@ -17,7 +17,7 @@ use aoto_props::Over;
 
 const ANY: Expected = Expected::NOTHING;
 /// テストが、来ないものを待っているとみなすまで。
-const DEADLINE: Duration = Duration::from_secs(120);
+const DEADLINE: Duration = Duration::from_secs(60);
 
 /// 着いたと言う口と、放されるまで待つ口。
 type Stop = (Sender<()>, Receiver<()>);
@@ -41,7 +41,8 @@ impl Over for Door {
         let stop = self.0.lock().expect("lock").take();
         if let Some((here, freed)) = stop {
             let _ = here.send(());
-            let _ = freed.recv();
+            // 錠の中で開くように戻っても、いつまでも止まらず、落ちる。
+            let _ = freed.recv_timeout(DEADLINE);
         }
         Disk.open_folder(which)
     }
