@@ -31,11 +31,8 @@ fn fixtures() -> Vec<Fixture> {
     stored().into_iter().map(of).collect()
 }
 
-fn temp(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "aoto-file-format-{name}-{}.aoto",
-        std::process::id()
-    ))
+fn temp(name: &str) -> aoto_cases::Held {
+    aoto_cases::Folder::new(&format!("format-{name}")).holding("song.aoto")
 }
 
 /// Undo で戻れる状態 (古い順) と、Redo で進める状態 (すぐやり直すものが末尾)。履歴は変更の並びなので、
@@ -751,7 +748,7 @@ fn a_file_from_a_newer_aoto_is_refused_and_left_alone() {
 
     let next = CURRENT_VERSION + 1;
     for part in [
-        "aoto-file-format-newer",
+        "aoto-format-newer",
         &format!("format version {next}"),
         &format!("reads up to version {CURRENT_VERSION}"),
         "saved by a newer aoto",

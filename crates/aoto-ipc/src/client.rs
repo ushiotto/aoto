@@ -51,7 +51,12 @@ pub fn default_socket_name(version: u32) -> String {
 /// `AOTO_SOCKET` がないときのソケットの場所 (一時フォルダの [`default_socket_name`])。
 #[must_use]
 pub fn default_socket_path() -> PathBuf {
-    std::env::temp_dir().join(default_socket_name(PROTOCOL_VERSION))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "テストではなく製品の場所: 利用者ごとの一時フォルダに、アプリの待ち受けを置く"
+    )]
+    let folder = std::env::temp_dir();
+    folder.join(default_socket_name(PROTOCOL_VERSION))
 }
 
 /// ソケットの場所。`AOTO_SOCKET` で上書きできる (版は、どの場所でも接続の最初に確かめる)。

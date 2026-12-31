@@ -185,14 +185,10 @@ fn verdicts() -> BTreeMap<String, bool> {
 }
 
 fn open(name: &str, text: &str) -> Result<aoto_core::Session, String> {
-    let path = std::env::temp_dir().join(format!(
-        "aoto-file-differential-{}-{name}.aoto",
-        std::process::id()
-    ));
+    let folder = aoto_cases::Folder::new(&format!("file-differential-{name}"));
+    let path = folder.join("song.aoto");
     std::fs::write(&path, text).expect("write");
-    let result = aoto_file::load(&path).map_err(|error| error.to_string());
-    let _ = std::fs::remove_file(&path);
-    result
+    aoto_file::load(&path).map_err(|error| error.to_string())
 }
 
 #[test]

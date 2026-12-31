@@ -2,7 +2,6 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -35,21 +34,13 @@ impl Over for Counted {
 struct Desk {
     app: App,
     files: Counted,
-    dir: PathBuf,
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: aoto_cases::Folder,
 }
 
 impl Desk {
     /// 音を 3 つ使う、保存したプロジェクト。
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-later-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("later-{name}"));
         let files = Counted::default();
         let recovery = dir.join("recovery");
         let app = App::with_recovery_on(Session::demo(), &recovery, files.clone(), |_| {});
@@ -74,8 +65,7 @@ impl Desk {
 
     fn import(&mut self, seed: u8) {
         let path = self.dir.join(format!("{seed}.wav"));
-        let mut wav = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-        wav.resize(wav.len() + 100, seed);
+        let wav = aoto_cases::wav(aoto_cases::Shape::MONO, &[seed; 100]);
         std::fs::write(&path, wav).expect("a sound");
         let import = Request::AssetImport {
             path,

@@ -124,16 +124,6 @@ impl aoto_app::Sound for Studio {
     }
 }
 
-pub(crate) struct Pen(pub(crate) std::sync::mpsc::Sender<aoto_app::Scribing>);
-
-impl aoto_app::Scribe for Pen {
-    fn start(&mut self, scribing: aoto_app::Scribing) -> Result<(), Box<aoto_app::Scribing>> {
-        self.0
-            .send(scribing)
-            .map_err(|std::sync::mpsc::SendError(scribing)| Box::new(scribing))
-    }
-}
-
 /// `studio` で録音できる、起動中のアプリ。書くスレッドも、本物と同じに回る。
 ///
 /// 一緒に返すものを持っているあいだ、ほかのテストは子プロセスを作らない: 書き終えたテイクを、すぐに押さえ直せる。
@@ -145,10 +135,7 @@ pub(crate) fn recording_app(
     let recovery = workspace.dir.join("recovery");
     let app = App::with_sound_and_recovery(Session::default(), studio, Ok(&recovery));
     let (scribings, received) = std::sync::mpsc::channel::<aoto_app::Scribing>();
-    let live = LiveApp::serving(
-        workspace.dir.join("app.sock"),
-        app.with_scribe(Pen(scribings)),
-    );
+    let live = LiveApp::serving(workspace.dir.join("app.sock"), app.with_scribe(scribings));
     std::thread::spawn({
         let app = Arc::downgrade(&live.app);
         move || {

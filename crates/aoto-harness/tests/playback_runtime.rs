@@ -6,7 +6,7 @@
 
 #![cfg(test)]
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use aoto_app::{App, Document};
 use aoto_core::strategies::any_command;
@@ -17,11 +17,8 @@ use proptest::prelude::*;
 
 const SAMPLE_RATE: u32 = 48_000;
 
-fn temp(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "aoto-harness-runtime-{name}-{}.aoto",
-        std::process::id()
-    ))
+fn temp(name: &str) -> aoto_cases::Held {
+    aoto_cases::Folder::new(&format!("runtime-{name}")).holding("song.aoto")
 }
 
 /// アプリの音声スレッドと同じ入力 (世代・プロジェクト・再生の状態) で、次の 1 ブロックを書いたときのピーク (dBFS)。
@@ -44,9 +41,9 @@ fn dispatch(command: &Command) -> Request {
     }
 }
 
-fn save(path: Option<&PathBuf>) -> Request {
+fn save(path: Option<&Path>) -> Request {
     Request::Save {
-        path: path.cloned(),
+        path: path.map(Path::to_path_buf),
         overwrite: None,
         expected: Expected::NOTHING,
     }
@@ -105,11 +102,10 @@ fn play_edit_save_open_undo_is_silent() {
 
     // 同じアプリで開き直す (エンジンは鳴らしていたときのまま)。
     app.execute(&Request::Open {
-        path: path.clone(),
+        path: path.to_path_buf(),
         expected: Expected::NOTHING,
     })
     .expect("open");
-    let _ = std::fs::remove_file(&path);
     assert_eq!(
         peak_db(&mut engine, app.document()),
         None,
@@ -193,12 +189,11 @@ proptest! {
         }
         } else {
             Request::Open {
-            path: path.clone(),
+            path: path.to_path_buf(),
             expected: Expected::NOTHING,
         }
         };
         app.execute(&replace).expect("replace");
-        let _ = std::fs::remove_file(&path);
         prop_assert_ne!(app.document().generation(), generation);
         prop_assert_eq!(app.document().session().runtime(), &Runtime::default());
         assert_silent_through_the_whole_history(&mut engine, &mut app);

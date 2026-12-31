@@ -7,10 +7,9 @@ mod reads;
 mod searches;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 
-use aoto_app::{App, Error, ProjectFile, Scan, Scanner, SoundHome, Stopped};
+use aoto_app::{App, Error, ProjectFile, SoundHome, Stopped};
 use aoto_core::Session;
 use aoto_file::sounds::SoundError;
 use aoto_file::{AssetError, FileError};
@@ -22,17 +21,13 @@ use aoto_ipc::{
 const ANY: Expected = Expected::NOTHING;
 
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-sounds-{name}-{}-{n}", std::process::id()));
+        let dir = aoto_cases::Folder::new(&format!("sounds-{name}")).real();
         std::fs::create_dir_all(dir.join("Samples")).expect("dir");
-        let dir = std::fs::canonicalize(dir).expect("real");
         let workspace = Self { dir };
         workspace.sound("Kick.wav", 50);
         workspace.sound("Snare.wav", 60);
@@ -45,10 +40,7 @@ impl Workspace {
 
     /// 音 `name` を、`frames` フレームで置く。
     fn sound(&self, name: &str, frames: u8) -> PathBuf {
-        let mut out = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
-        out[4] += frames * 2;
-        out[40] = frames * 2;
-        out.resize(out.len() + usize::from(frames) * 2, 7);
+        let out = aoto_cases::wav(aoto_cases::Shape::MONO, &vec![7; usize::from(frames) * 2]);
         let path = self.samples().join(name);
         std::fs::write(&path, out).expect("wav");
         path
@@ -61,20 +53,6 @@ impl Workspace {
     fn app(&self) -> App {
         App::with_recovery(Session::demo(), &self.dir.join("recovery"), |_| {})
             .with_sounds(Ok(self.home()))
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Scans(Sender<Scan>);
-
-impl Scanner for Scans {
-    fn start(&mut self, scan: Scan) -> Result<(), String> {
-        self.0.send(scan).map_err(|error| error.to_string())
     }
 }
 
@@ -238,7 +216,7 @@ fn a_page_after_a_change_is_refused_as_stale() {
 fn a_scan_that_cannot_be_started_is_not_running() {
     let workspace = Workspace::new("no-thread");
     let (sender, _) = channel();
-    let mut app = workspace.app().with_scanner(Scans(sender));
+    let mut app = workspace.app().with_scanner(sender);
     for _ in 0..2 {
         let error = app.execute(&SCAN).expect_err("no thread");
         assert!(matches!(error, Error::NoWorker(_)));

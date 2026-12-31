@@ -350,8 +350,8 @@ fn the_help_validation_and_show_agree_on_every_clip_parameter() {
 
 #[test]
 fn show_lists_the_devices_of_the_master_and_the_help_says_where_they_are() {
-    let path = std::env::temp_dir().join(format!("aoto-master-{}.aoto", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let folder = aoto_cases::Folder::new("master");
+    let path = folder.join("song.aoto");
     let run_with = |args: &[&str]| {
         run(&Cli {
             project: path.clone(),
@@ -379,7 +379,6 @@ fn show_lists_the_devices_of_the_master_and_the_help_says_where_they_are() {
     assert_eq!(limiter["lim_ceiling_db"], -1.0);
     let error = run_with(&["device-remove", "master", "2"]).expect_err("only one");
     assert!(error.to_string().contains("master"), "{error}");
-    std::fs::remove_file(&path).expect("clean up");
     let help = |name: &str| {
         let mut cli = Cli::command();
         let found = cli.find_subcommand_mut(name).expect("command");

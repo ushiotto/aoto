@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Document, Load, SampleLoader, SAMPLE_BUDGET_BYTES};
+use aoto_app::{App, Document, Load, SAMPLE_BUDGET_BYTES};
 use aoto_core::{AssetId, AssetSource, Command, Identity, Session};
 use aoto_file::Identify;
 use aoto_ipc::{
@@ -14,14 +14,6 @@ use aoto_ipc::{
 use proptest::prelude::*;
 
 use crate::studio::*;
-
-struct Loads(Sender<Load>);
-
-impl SampleLoader for Loads {
-    fn load(&mut self, load: Load) -> Result<(), String> {
-        self.0.send(load).map_err(|error| error.to_string())
-    }
-}
 
 /// 音を読むアプリと、頼まれた読み込み。
 struct Desk {
@@ -49,7 +41,7 @@ impl Desk {
         let files = Dying::healthy();
         let recovery = workspace.at("recovery");
         let app = App::with_recovery_on(Session::default(), &recovery, files.clone(), publish)
-            .with_loader(Loads(loads), budget);
+            .with_loader(loads, budget);
         Self {
             app,
             loads: received,

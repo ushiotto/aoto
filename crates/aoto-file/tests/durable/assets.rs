@@ -20,20 +20,11 @@ use crate::faults::{files_in, Fault, Faulty, Folder};
 
 /// 16 bit モノラルの WAV。`seed` が違えば中身も違う。
 pub fn wav(frames: u16, seed: u8) -> Vec<u8> {
-    let size = u32::from(frames) * 2;
-    let mut out = Vec::new();
-    out.extend(b"RIFF");
-    out.extend((36 + size).to_le_bytes());
-    out.extend(b"WAVEfmt ");
-    out.extend(16_u32.to_le_bytes());
-    out.extend([1, 0, 1, 0]);
-    out.extend(48_000_u32.to_le_bytes());
-    out.extend(96_000_u32.to_le_bytes());
-    out.extend([2, 0, 16, 0]);
-    out.extend(b"data");
-    out.extend(size.to_le_bytes());
-    out.extend((0..size).map(|i| seed.wrapping_add(i.to_le_bytes()[0])));
-    out
+    let bytes = 0..u32::from(frames) * 2;
+    let data: Vec<u8> = bytes
+        .map(|i| seed.wrapping_add(i.to_le_bytes()[0]))
+        .collect();
+    aoto_cases::wav(aoto_cases::Shape::MONO, &data)
 }
 
 /// 準備と確定を、続けて行う (スレッドを持たない呼び手と同じ)。

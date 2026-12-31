@@ -205,13 +205,12 @@ mod tests {
     /// 開いて見ても、開かずに見ても、同じ見た目になる。
     #[test]
     fn the_stamp_is_the_same_through_a_handle_and_through_a_name() {
-        let dir = std::env::temp_dir();
-        let name = format!("aoto-stamp-{}", std::process::id());
-        std::fs::write(dir.join(&name), "seven b").expect("write");
-        let open = std::fs::File::open(dir.join(&name)).expect("open");
+        let dir = aoto_cases::Folder::new("stamp");
+        let name = "seven";
+        std::fs::write(dir.join(name), "seven b").expect("write");
+        let open = std::fs::File::open(dir.join(name)).expect("open");
         let open = Stamp::of(&open.metadata().expect("metadata"));
         let looked = crate::Dir::open(&dir).expect("dir").look(name.as_ref());
-        let _ = std::fs::remove_file(dir.join(&name));
         assert_eq!(looked.expect("look"), crate::dir::Look::File(open));
         assert_eq!(open.bytes(), 7);
     }

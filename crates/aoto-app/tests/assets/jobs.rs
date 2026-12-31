@@ -422,14 +422,7 @@ impl Parked {
 
 /// `bytes` バイトの中身の WAV。`seed` が違えば中身も違う。
 pub fn long_wav(seed: u8, bytes: usize) -> Vec<u8> {
-    let bytes = bytes / 2 * 2;
-    let size = u32::try_from(bytes).expect("a small file");
-    let mut out = b"RIFF".to_vec();
-    out.extend((36 + size).to_le_bytes());
-    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data");
-    out.extend(size.to_le_bytes());
-    out.resize(out.len() + bytes, seed);
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &vec![seed; bytes / 2 * 2])
 }
 
 const SLICED: ImportTarget = ImportTarget::Sliced {

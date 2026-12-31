@@ -14,13 +14,12 @@
 //! 音を書き出す仕事 ([`Exporting`]) も、また別のスレッドで進める: 何分もかかるあいだ、保存も取り込みも待たせない。
 //! 音の索引を探す仕事 ([`Search`]) も、また別のスレッドで進める: 打つたびに頼まれるので、ほかの仕事を断らせない。
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    Exporter, Exporting, LibraryHome, Load, Order, Read, Reader, SampleLoader, Scan, Scanner,
-    Search, Searcher, SoundHome, Work, SAMPLE_BUDGET_BYTES,
+    Exporting, LibraryHome, Load, Order, Read, Scan, Search, SoundHome, Work, SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, View};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
@@ -76,52 +75,12 @@ pub enum Told {
     Nothing,
 }
 
-struct Scans(Sender<Scan>);
-
-impl Scanner for Scans {
-    fn start(&mut self, scan: Scan) -> Result<(), String> {
-        self.0.send(scan).map_err(|error| error.to_string())
-    }
-}
-
-struct Reads(Sender<Read>);
-
-impl Reader for Reads {
-    fn start(&mut self, read: Read) -> Result<(), String> {
-        self.0.send(read).map_err(|error| error.to_string())
-    }
-}
-
-struct Exports(Sender<Exporting>);
-
-impl Exporter for Exports {
-    fn start(&mut self, export: Exporting) -> Result<(), String> {
-        self.0.send(export).map_err(|error| error.to_string())
-    }
-}
-
-struct Searches(Sender<Search>);
-
-impl Searcher for Searches {
-    fn start(&mut self, search: Search) -> Result<(), String> {
-        self.0.send(search).map_err(|error| error.to_string())
-    }
-}
-
-struct Loads(Sender<Load>);
-
-impl SampleLoader for Loads {
-    fn load(&mut self, load: Load) -> Result<(), String> {
-        self.0.send(load).map_err(|error| error.to_string())
-    }
-}
-
 impl AppState {
     /// サンプラーの音を、このあと [`crate::background`] が読むようにする。
     pub fn with_loads(self) -> (Self, Receiver<Load>) {
         let (loads, received) = std::sync::mpsc::channel();
         (
-            self.with(|app| app.with_loader(Loads(loads), SAMPLE_BUDGET_BYTES)),
+            self.with(|app| app.with_loader(loads, SAMPLE_BUDGET_BYTES)),
             received,
         )
     }
@@ -135,7 +94,7 @@ impl AppState {
     pub fn with_sounds(self, home: Result<SoundHome, String>) -> (Self, Receiver<Scan>) {
         let (scans, received) = std::sync::mpsc::channel();
         (
-            self.with(|app| app.with_sounds(home).with_scanner(Scans(scans))),
+            self.with(|app| app.with_sounds(home).with_scanner(scans)),
             received,
         )
     }
@@ -143,25 +102,19 @@ impl AppState {
     /// 見つけた音を、このあと [`crate::background`] が読むようにする。
     pub fn with_reads(self) -> (Self, Receiver<Read>) {
         let (reads, received) = std::sync::mpsc::channel();
-        (self.with(|app| app.with_reader(Reads(reads))), received)
+        (self.with(|app| app.with_reader(reads)), received)
     }
 
     /// 音を、このあと [`crate::background`] が書き出すようにする。
     pub fn with_exports(self) -> (Self, Receiver<Exporting>) {
         let (exports, received) = std::sync::mpsc::channel();
-        (
-            self.with(|app| app.with_exporter(Exports(exports))),
-            received,
-        )
+        (self.with(|app| app.with_exporter(exports)), received)
     }
 
     /// 音の索引を、このあと [`crate::background`] が探すようにする。
     pub fn with_searches(self) -> (Self, Receiver<Search>) {
         let (searches, received) = std::sync::mpsc::channel();
-        (
-            self.with(|app| app.with_searcher(Searches(searches))),
-            received,
-        )
+        (self.with(|app| app.with_searcher(searches)), received)
     }
 
     /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。

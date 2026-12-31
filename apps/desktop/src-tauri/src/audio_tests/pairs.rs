@@ -187,7 +187,6 @@ fn changing_only_the_pair_keeps_the_stream_and_anything_more_reopens_it() {
     assert_eq!(stray(&heard, 8, "7/8".parse().ok()), None);
     assert!(heard.iter().any(|sample| *sample != 0.0));
     rig.assert_consistent();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 開けなかったら、前の組のまま: 動いていれば前の設定で開き直し、止まっていれば何も変えずに断る。
@@ -323,7 +322,6 @@ fn a_pair_survives_a_restart_of_the_app_even_when_the_device_does_not_have_it() 
         assert_eq!(kinds(&status).last(), Some(&last));
         rig.assert_consistent();
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 組が替わるのは、コールバックの頭だけ: 書いている最中に、別のスレッドが組を替え続けても、1 度の呼び出しの音は、

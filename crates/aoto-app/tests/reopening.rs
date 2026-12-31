@@ -32,8 +32,7 @@ fn noted() -> App {
 
 #[test]
 fn only_what_replaces_or_saves_the_document_takes_the_note_away() {
-    let dir = std::env::temp_dir().join(format!("aoto-app-reopening-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = aoto_cases::Folder::new("app-reopening");
     let expected = Expected::NOTHING;
     let path = dir.join("saved.aoto");
     let save = Request::Save {
@@ -57,7 +56,6 @@ fn only_what_replaces_or_saves_the_document_takes_the_note_away() {
         let view = app.execute(&ends).expect("the request");
         assert_eq!(view.not_reopened, None, "{ends:?}");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -72,8 +70,8 @@ fn a_document_that_is_no_longer_the_one_of_the_start_gets_no_note() {
 
 #[test]
 fn taking_back_unsaved_work_takes_the_note_away() {
-    let dir = std::env::temp_dir().join(format!("aoto-app-taken-back-{}", std::process::id()));
-    let start = || App::with_recovery(Session::default(), &dir, |_| {});
+    let dir = aoto_cases::Folder::new("app-taken-back");
+    let start = || App::with_recovery(Session::default(), &dir.join("recovery"), |_| {});
     let mut before = start();
     let edit = Request::dispatch(Command::TempoSet { bpm: 99.0 });
     before.execute(&edit).expect("edit");
@@ -92,5 +90,4 @@ fn taking_back_unsaved_work_takes_the_note_away() {
     });
     let view = view.expect("recover");
     assert_eq!((view.project.tempo, view.not_reopened), (99.0, None));
-    let _ = std::fs::remove_dir_all(dir);
 }

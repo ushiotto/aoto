@@ -16,19 +16,16 @@ const RATE: u32 = 48_000;
 
 /// 32-bit float のステレオの WAV。
 pub(super) fn wav(rate: u32, parts: &[(usize, f32)]) -> Vec<u8> {
-    let frames: usize = parts.iter().map(|(frames, _)| frames).sum();
-    let bytes = u32::try_from(frames * 8).expect("short");
-    let mut out = b"RIFF".to_vec();
-    out.extend((36 + bytes).to_le_bytes());
-    out.extend(b"WAVEfmt \x10\0\0\0\x03\0\x02\0");
-    out.extend(rate.to_le_bytes());
-    out.extend((rate * 8).to_le_bytes());
-    out.extend(b"\x08\0\x20\0data");
-    out.extend(bytes.to_le_bytes());
+    let mut data = Vec::new();
     for (frames, value) in parts {
-        out.extend(value.to_le_bytes().repeat(frames * 2));
+        data.extend(value.to_le_bytes().repeat(frames * 2));
     }
-    out
+    let shape = aoto_cases::Shape {
+        channels: 2,
+        rate,
+        is_float: true,
+    };
+    aoto_cases::wav(shape, &data)
 }
 
 /// デモの曲を鳴らしている、出力のコールバックと、制御側の口。

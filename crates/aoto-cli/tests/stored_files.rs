@@ -15,13 +15,7 @@ use aoto_cases::stored::{folder, stored, Stored};
 /// 同時に動かすスクリプトの数。ほとんどの時間は、保存がディスクに届くのを待っている。
 const AT_ONCE: usize = 4;
 
-struct Folder(PathBuf);
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct Folder(aoto_cases::Folder);
 
 /// 見本のスクリプトの名前。
 fn scripts() -> BTreeSet<String> {
@@ -68,9 +62,7 @@ fn every_stored_file_has_its_script_and_every_script_a_file() {
 
 #[test]
 fn an_upgraded_file_is_what_todays_aoto_makes_with_the_same_script() {
-    let into = std::env::temp_dir().join(format!("aoto-cli-stored-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&into);
-    std::fs::create_dir_all(&into).expect("folder");
+    let into = aoto_cases::Folder::new("cli-stored");
     let into = Folder(into);
     let newest: Vec<Stored> = newest().into_values().collect();
     let next = AtomicUsize::new(0);
