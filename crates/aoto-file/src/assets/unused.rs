@@ -252,7 +252,7 @@ fn needs(
 ) -> Result<(), FileError> {
     // 開けない (開けるファイルの数が尽きたときも) のを、「ない」と言わない。
     folder.exists(files)?;
-    // 片付けを始めるときは、アプリの錠の中で見ている。身代わりのディスクには、まだ見えない (`looks.rs` の「0 回」は、これを数えていない)。
+    // 片付けを始めるときは、アプリの錠の中で、身代わりを通さずに見ている (#496)。
     let states = folder.check(&Disk, needed, Depth::Quick);
     let missing = states
         .iter()
