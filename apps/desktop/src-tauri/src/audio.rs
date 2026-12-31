@@ -50,9 +50,11 @@ use std::sync::Arc;
 
 use aoto_core::{BeatPosition, Beats, Generation, SampleFrame, SampleRate};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
+use aoto_engine::jot::{Jot, JotOrder};
 use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::live::LiveEvent;
 use aoto_engine::loudness::heard::Hop;
+use aoto_engine::marks::PlayedMark;
 use aoto_engine::meters::Board as MeterBoard;
 use aoto_engine::monitor::Ear;
 use aoto_engine::plan::{RenderPlan, Stamp};
@@ -66,7 +68,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::consent::{Consent, Watch};
 use crate::live::{Inbox, Moment, CAPACITY};
-use crate::scroll::Scroll;
+use crate::scroll::{Borrowed, Loan, Scroll};
 
 /// 1 回の render に渡す最大フレーム数 (作業用バッファの大きさ)。
 pub const MAX_BLOCK_FRAMES: usize = 4096;
@@ -87,12 +89,14 @@ pub struct Progress {
     pub count_in_left: Option<Beats>,
     /// 再生を始めてから鳴らした秒 ([`Engine::played_seconds`])。
     pub played_seconds: f64,
+    /// 弾いた鍵を書き取っている最中なら、`resume` の位置の、印の拍 ([`Engine::jotting_at`])。
+    pub jotting: Option<Beats>,
 }
 
 /// [`Progress`] を数にしたもの: 位置などの [`HEAD`] 個と、起動の状態。
 pub(crate) type Words = [u64; HEAD + LAUNCH_WORDS];
 
-const HEAD: usize = 13;
+const HEAD: usize = 14;
 
 impl Progress {
     fn to_words(self) -> Words {
@@ -118,6 +122,7 @@ impl Progress {
             u64::from(applied.playing) | u64::from(self.rolling) << 1,
             self.count_in_left.map_or(NONE, Beats::ticks),
             self.played_seconds.to_bits(),
+            self.jotting.map_or(NONE, Beats::ticks),
         ];
         let mut words = [0; HEAD + LAUNCH_WORDS];
         for (place, word) in words
@@ -130,7 +135,7 @@ impl Progress {
     }
 
     fn from_words(words: &Words) -> Self {
-        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left, played, launches @ ..] =
+        let [adopted, frame, ticks, fraction, counted, counted_fraction, document, starts, seeks, stops, flags, left, played, jotting, launches @ ..] =
             *words;
         let some = |ticks: u64| (ticks != NONE).then(|| Beats::from_ticks(ticks));
         Self {
@@ -151,6 +156,7 @@ impl Progress {
             rolling: flags & 2 != 0,
             count_in_left: some(left),
             played_seconds: f64::from_bits(played),
+            jotting: some(jotting),
         }
     }
 }
@@ -290,58 +296,75 @@ enum Errand {
     /// この番号が通るあいだ、入力の音を聞く。やめる頼みは、ない: 通らなくなったことは、自分で見る ([`Watch`])。
     Listen(Consent, Ear),
     /// 演奏の印を、この列に書く。終わりの印を書いたら、返す。
-    Mark(AskedAt, Scroll),
+    Mark(AskedAt, Scroll<PlayedMark>),
     /// 演奏の印をやめて、列を返す。終わりの印は書かない。
     CancelMarking,
+    /// 弾いた鍵の印を、この列に書く。終わりの印を書いたら、返す。
+    Jot(JotOrder, Scroll<Jot>),
+    /// 弾いた鍵の印を、終えるところで終える。
+    StopJotting,
+    /// 弾いた鍵の印をやめて、列を返す。終わりの印は書かない。
+    CancelJotting,
 }
 
 /// 1 度の録音で送る頼みの数 (始める・終える・返す) と、1 度聞くあいだに送る数 (聞く)。終える・返すを送るのは、始めるを送った
 /// 録音だけで、返ってくるまで、次の録音も、次に聞くのも始まらないので、列はあふれない。演奏の印も同じ: 返ってくるまで次は始めず、
-/// 送るのは、多くて 2 つ (始める・やめる)。
-const ERRANDS: usize = 6;
+/// 送るのは、多くて 2 つ (始める・やめる)。弾いた鍵の印は、多くて 3 つ (始める・終える・やめる)。
+const ERRANDS: usize = 9;
 
 /// 録音とモニターの、制御側の口。流れ 1 つに 1 つ。
 pub struct Desk {
     errands: Producer<Errand>,
     sides: Consumer<OutputSide>,
     ears: Consumer<Ear>,
-    scrolls: Consumer<Scroll>,
-    marking: Marking,
-}
-
-/// 演奏の印の列を渡してから、返ってくるまで。同じ頼みは 1 度しか送らない: 送り直しで、録音の頼みの入るところをなくさない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Marking {
-    No,
-    Asked,
-    Cancelled,
+    marking: Loan<PlayedMark>,
+    jotting: Loan<Jot>,
 }
 
 impl Desk {
     /// 演奏の印を頼む。前の列が返ってきていないか、送れなければ `false` (何も頼んでいない)。
     #[must_use]
-    pub fn mark(&mut self, asked: AskedAt, scroll: Scroll) -> bool {
-        self.reclaim_scroll();
-        if self.marking != Marking::No || self.errands.push(Errand::Mark(asked, scroll)).is_err() {
-            return false;
+    pub fn mark(&mut self, asked: AskedAt, scroll: Scroll<PlayedMark>) -> bool {
+        let sent = self.marking.is_free() && self.errands.push(Errand::Mark(asked, scroll)).is_ok();
+        if sent {
+            self.marking.lend();
         }
-        self.marking = Marking::Asked;
-        true
+        sent
     }
 
     pub fn cancel_marking(&mut self) {
-        if self.marking == Marking::Asked {
-            self.marking = Marking::Cancelled;
+        if self.marking.cancel() {
             let _ = self.errands.push(Errand::CancelMarking);
         }
     }
 
-    /// 返ってきた列を、ここで解放する。
-    pub fn reclaim_scroll(&mut self) {
-        while let Ok(scroll) = self.scrolls.pop() {
-            drop(scroll);
-            self.marking = Marking::No;
+    /// 弾いた鍵の印を頼む。前の列が返ってきていないか、送れなければ `false` (何も頼んでいない)。
+    #[must_use]
+    pub fn jot(&mut self, order: JotOrder, scroll: Scroll<Jot>) -> bool {
+        let sent = self.jotting.is_free() && self.errands.push(Errand::Jot(order, scroll)).is_ok();
+        if sent {
+            self.jotting.lend();
         }
+        sent
+    }
+
+    /// 弾いた鍵の印を、終えるところで終える。終わりの印が届く。
+    pub fn stop_jotting(&mut self) {
+        if self.jotting.stop() {
+            let _ = self.errands.push(Errand::StopJotting);
+        }
+    }
+
+    pub fn cancel_jotting(&mut self) {
+        if self.jotting.cancel() {
+            let _ = self.errands.push(Errand::CancelJotting);
+        }
+    }
+
+    /// 返ってきた印の列を、ここで解放する。
+    pub fn reclaim_scrolls(&mut self) {
+        self.marking.reclaim();
+        self.jotting.reclaim();
     }
 
     /// 録音を頼む。
@@ -400,8 +423,9 @@ struct Tap {
     watch: Watch,
     ears: Producer<Ear>,
     /// 演奏の印を書く列。
-    scroll: Option<Scroll>,
-    scrolls: Producer<Scroll>,
+    marks: Borrowed<PlayedMark>,
+    /// 弾いた鍵の印を書く列。
+    jots: Borrowed<Jot>,
 }
 
 impl Tap {
@@ -412,8 +436,13 @@ impl Tap {
             let held = match errand {
                 Errand::Begin(..) => self.side.is_some(),
                 Errand::Listen(..) => self.ear.is_some(),
-                Errand::Mark(..) => self.scroll.is_some(),
-                Errand::Stop | Errand::Release | Errand::CancelMarking => false,
+                Errand::Mark(..) => self.marks.is_held(),
+                Errand::Jot(..) => self.jots.is_held(),
+                Errand::Stop
+                | Errand::Release
+                | Errand::CancelMarking
+                | Errand::StopJotting
+                | Errand::CancelJotting => false,
             };
             if held {
                 return;
@@ -432,11 +461,20 @@ impl Tap {
                 Ok(Errand::Listen(consent, ear)) => self.ear = Some((consent, ear)),
                 Ok(Errand::Mark(asked, scroll)) => {
                     engine.mark_played(asked);
-                    self.scroll = Some(scroll);
+                    self.marks.take(scroll);
                 }
                 Ok(Errand::CancelMarking) => {
                     engine.cancel_marking();
-                    self.give_scroll_back();
+                    self.marks.give_back();
+                }
+                Ok(Errand::Jot(order, scroll)) => {
+                    engine.jot_down(order);
+                    self.jots.take(scroll);
+                }
+                Ok(Errand::StopJotting) => engine.stop_jotting(),
+                Ok(Errand::CancelJotting) => {
+                    engine.cancel_jotting();
+                    self.jots.give_back();
                 }
                 Err(_) => return,
             }
@@ -470,23 +508,14 @@ impl Tap {
         held
     }
 
-    /// 最後のブロックの演奏の印を、列に書く。終わったら返す。
+    /// 最後のブロックの印を、列に書く。終わったら返す。
     fn write_marks(&mut self, engine: &mut Engine) {
-        let Some(scroll) = &mut self.scroll else {
-            return;
-        };
-        if engine.played_marks().iter().any(|mark| scroll.write(mark)) {
-            // 列が足りなくて終えたときは、エンジンはまだ続けるつもりでいる。
+        // 列が足りなくて終えたときは、エンジンはまだ続けるつもりでいる。
+        if self.marks.write(engine.played_marks()) {
             engine.cancel_marking();
-            self.give_scroll_back();
         }
-    }
-
-    fn give_scroll_back(&mut self) {
-        if let Some(scroll) = self.scroll.take() {
-            if let Err(rtrb::PushError::Full(scroll)) = self.scrolls.push(scroll) {
-                self.scroll = Some(scroll);
-            }
+        if self.jots.write(engine.jots()) {
+            engine.cancel_jotting();
         }
     }
 
@@ -504,7 +533,8 @@ impl Tap {
         let (errands, received) = RingBuffer::new(ERRANDS);
         let (back, sides) = RingBuffer::new(1);
         let (ears, left) = RingBuffer::new(1);
-        let (scrolls, written) = RingBuffer::new(1);
+        let (marks, marking) = Borrowed::pair();
+        let (jots, jotting) = Borrowed::pair();
         let tap = Self {
             errands: received,
             side: None,
@@ -512,15 +542,15 @@ impl Tap {
             ear: None,
             watch,
             ears,
-            scroll: None,
-            scrolls,
+            marks,
+            jots,
         };
         let desk = Desk {
             errands,
             sides,
             ears: left,
-            scrolls: written,
-            marking: Marking::No,
+            marking,
+            jotting,
         };
         (tap, desk)
     }
@@ -802,6 +832,7 @@ impl Renderer {
                     .counted()
                     .map(|counted| whole.checked_sub(counted).unwrap_or(Beats::ZERO)),
                 played_seconds: core.engine.played_seconds(),
+                jotting: core.engine.jotting_at(),
             };
             self.link.progress.write(&progress.to_words());
         }
