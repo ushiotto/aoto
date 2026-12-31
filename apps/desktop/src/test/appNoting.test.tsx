@@ -79,6 +79,8 @@ test("a clip of a track that is not armed offers no recording", async () => {
   await renderApp();
   await open("Bass シーン1 Riff");
   expect(screen.queryByRole("button", { name: "重ねて録る" })).toBeNull();
+  // 対象にするのは、トラックの R。帯は狭いので、ここには出さない。
+  expect(screen.queryByRole("button", { name: "録音の対象にする" })).toBeNull();
 });
 
 test("the bar tells the progress, ends the recording it shows, and lets the result be put away", async () => {
