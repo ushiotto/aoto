@@ -6,6 +6,7 @@ use crate::change::find::broken;
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
 use crate::project::{check_tempo, Project, SameBits};
+use crate::song_time::in_order;
 
 impl Settings<'_> {
     /// [`Change::apply`]
@@ -22,6 +23,17 @@ impl Settings<'_> {
                 }
                 check_tempo(*to)?;
                 project.tempo = *to;
+                Ok(())
+            }
+            (Self::Signatures { before, after }, _) => {
+                let (from, to) = direction.pick(before, after);
+                if project.signatures != *from {
+                    return Err(broken("the changes of signature differ"));
+                }
+                if !in_order(to) {
+                    return Err(broken("the changes of signature are out of order"));
+                }
+                project.signatures.clone_from(to);
                 Ok(())
             }
             (Self::Transport { before, after }, _) => {
@@ -48,6 +60,7 @@ impl Settings<'_> {
     pub(super) fn changes_nothing(self) -> bool {
         match self {
             Self::Tempo { before, after } => before.same_bits(after),
+            Self::Signatures { before, after } => before == after,
             Self::Transport { before, after } => before == after,
             Self::Launch { before, after } => before == after,
         }
@@ -61,6 +74,7 @@ impl Settings<'_> {
     pub(super) fn touched(self) -> Option<u16> {
         match self {
             Self::Tempo { before, after } => Some(bit(!before.same_bits(after), 0)),
+            Self::Signatures { before, after } => Some(bit(before != after, 0)),
             Self::Transport { before, after } => Some(before.differing(after)),
             Self::Launch { before, after } => Some(before.differing(*after)),
         }
@@ -78,6 +92,16 @@ impl Settings<'_> {
             ) if after.same_bits(joint) => Some(Change::Tempo {
                 before: *before,
                 after: *newer,
+            }),
+            (
+                Self::Signatures { before, after },
+                Self::Signatures {
+                    before: joint,
+                    after: newer,
+                },
+            ) if after == joint => Some(Change::Signatures {
+                before: before.clone(),
+                after: newer.clone(),
             }),
             (
                 Self::Transport { before, after },
@@ -106,6 +130,9 @@ impl Settings<'_> {
     /// [`Change::bytes`] のうち、ヒープのぶん。
     pub(super) fn heap_bytes(self) -> usize {
         match self {
+            Self::Signatures { before, after } => {
+                size_of_val(before.as_slice()) + size_of_val(after.as_slice())
+            }
             Self::Tempo { .. } | Self::Transport { .. } | Self::Launch { .. } => 0,
         }
     }

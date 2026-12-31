@@ -189,7 +189,7 @@ impl Span {
         match self {
             Self::Launched { bars } => {
                 // 起動したクリップの書き出しは、曲の頭から数える。
-                let beats = bars * project.signature_at_start().bar().to_f64();
+                let beats = meter.beats_of(bars);
                 let seconds = beats * 60.0 / project.tempo_of_the_whole_song();
                 if !seconds.is_finite() || seconds <= 0.0 {
                     return Err(RenderError::Length);

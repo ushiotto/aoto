@@ -10,9 +10,9 @@
 
 use aoto_core::{
     Beats, ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
-    Generation, Host, HostRef, LineHome, Meter, MidiMessage, ParamId, SceneDeed, SceneFollowUnit,
-    Session, TimeSignature, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
-    TICKS_PER_BEAT,
+    Generation, Host, HostRef, LineHome, MidiMessage, ParamId, SceneDeed, SceneFollowUnit, Session,
+    SignatureChange, TimeSignature, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS,
+    MAX_TRACKS, TICKS_PER_BEAT,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -1387,10 +1387,18 @@ fn a_song_of_many_signatures_costs_the_callback_no_allocation_and_no_free() {
     let signature = |numerator| TimeSignature::new(numerator, 8).expect("signature");
     let changes = (1..=256_u64).map(|at| {
         let numerator = if at.is_multiple_of(2) { 2 } else { 3 };
-        (Beats::from_ticks(at * TICKS_PER_BEAT), signature(numerator))
+        SignatureChange {
+            at: Beats::from_ticks(at * TICKS_PER_BEAT),
+            signature: signature(numerator),
+        }
     });
-    let meter = Meter::changing(signature(4), changes).expect("meter");
     let mut s = Session::demo();
+    s.dispatch(&Command::TimeSignatureSet {
+        numerator: 4,
+        denominator: 8,
+    })
+    .expect("signature");
+    let mut s = s.with_signatures(changes.collect()).expect("in order");
     for scene in 1..=s.project().scenes.len() {
         // 空の行は、進む先にならない。
         let _ = s.dispatch(&Command::SceneSetFollow {
@@ -1419,13 +1427,13 @@ fn a_song_of_many_signatures_costs_the_callback_no_allocation_and_no_free() {
     ] {
         s.dispatch(&c).expect("setup");
     }
-    let mut plans = vec![plan(&s).with_meter(meter.clone())];
+    let mut plans = vec![plan(&s)];
     for c in [
         Command::SceneLaunch { scene: 3.into() },
         Command::LoopSetEnabled { enabled: false },
     ] {
         s.dispatch(&c).expect("step");
-        plans.push(plan(&s).with_meter(meter.clone()));
+        plans.push(plan(&s));
     }
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 256];

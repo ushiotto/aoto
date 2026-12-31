@@ -246,6 +246,7 @@ impl Ids {
         let (mut removed, mut added) = (Vec::new(), Vec::new());
         match change {
             Change::Tempo { .. }
+            | Change::Signatures { .. }
             | Change::Transport { .. }
             | Change::Launch { .. }
             | Change::ClipLaunch { .. }
