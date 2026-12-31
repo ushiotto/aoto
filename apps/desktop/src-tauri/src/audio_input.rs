@@ -275,7 +275,7 @@ fn refused(error: &OpenError) -> AudioRefusal {
 ///
 /// 曲が動いていれば、起動と同じ境界で始める。動いていなければ、動き出した最初のフレームから
 /// (カウントインのあいだも、曲はまだ動いていない)。
-fn order(document: &Document, rolling: bool) -> RecordOrder {
+pub(crate) fn order(document: &Document, rolling: bool) -> RecordOrder {
     let session = document.session();
     let project = session.project();
     let state = session.runtime().transport();

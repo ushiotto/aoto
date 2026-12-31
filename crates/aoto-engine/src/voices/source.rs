@@ -150,6 +150,15 @@ impl Source {
             .find(|patch| patch.pad().is_some_and(|own| own.is(pad)))
     }
 
+    /// ドラムのパッド `pad` を鳴らすノート。
+    pub(crate) fn pad_note(&self, pad: PadId) -> Option<u8> {
+        let Self::Drums(drums) = self else {
+            return None;
+        };
+        let own = |drum: &&Drum| drum.patch.pad().is_some_and(|own| own.is(pad));
+        drums.iter().find(own).map(|drum| drum.note)
+    }
+
     /// 弾くと、前の音を止めるもの: ドラムの、鳴らせるパッドすべて。ドラムでなければ、ない。
     pub(crate) fn chokes(&self) -> Vec<Choke> {
         let Self::Drums(drums) = self else {

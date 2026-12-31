@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use aoto_app::surface::Sight;
 use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Play, Sound};
-use aoto_core::TakeEnd;
+use aoto_core::{ClipId, TakeEnd, TrackId};
+use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
 use aoto_ipc::{AudioRefusal, AudioReport, Heard, Reduction};
 use aoto_recording::{Husk, Reel};
@@ -120,6 +121,39 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .performed()
+    }
+
+    fn start_notes(
+        &mut self,
+        document: &Document,
+        track: TrackId,
+        into: Option<ClipId>,
+    ) -> Result<(), AudioRefusal> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start_notes(document, track, into)
+    }
+
+    fn stop_notes(&mut self) {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stop_notes();
+    }
+
+    fn end_notes(&mut self, why: TakeEnd) -> Vec<Jot> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .end_notes(why)
+    }
+
+    fn noted(&mut self) -> Vec<Jot> {
+        self.audio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .noted()
     }
 
     fn playhead(&self, document: &Document) -> Option<Heard> {

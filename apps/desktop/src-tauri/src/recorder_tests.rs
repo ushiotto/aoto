@@ -27,6 +27,10 @@ use super::{closing, AppState};
 #[path = "performing_tests.rs"]
 mod performing;
 
+/// 弾いた鍵の印が、制御側へ届くまでのテスト。
+#[path = "jotting_tests.rs"]
+mod jotting;
+
 /// 入力を聞くテスト。
 #[path = "listen_tests.rs"]
 mod listen;

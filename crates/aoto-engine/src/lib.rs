@@ -20,6 +20,7 @@ pub mod chain;
 mod envelope;
 pub mod exchange;
 mod export;
+pub mod jot;
 pub mod launch;
 mod lfo;
 pub mod live;
@@ -63,6 +64,7 @@ use envelope::Score;
 pub use export::{
     render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
 };
+use jot::{Down, Jotter};
 use launch::{Entry, Fired, Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
 use lfo::SongClock;
@@ -574,6 +576,8 @@ pub struct Engine {
     recorder: Recorder,
     /// 頼まれているあいだの、演奏の印 ([`marks`])。
     marker: Marker,
+    /// 頼まれているあいだの、弾いた鍵の印 ([`jot`])。
+    jotter: Box<Jotter>,
     /// 次に書くフレームがスピーカーから出る時刻 ([`Engine::hear_at`])。
     output: Option<u64>,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
@@ -673,6 +677,7 @@ impl Engine {
             past: Past::new(),
             recorder: Recorder::new(),
             marker: Marker::new(rate),
+            jotter: Box::new(Jotter::new(rate)),
             output: None,
             adopted: None,
             slots: Slots::new(home),
@@ -1068,6 +1073,7 @@ impl Engine {
         self.work = Work::default();
         self.recorder.forget_edges();
         self.marker.forget_marks();
+        self.jotter.forget_jots();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         let output = self.output;
         self.output = output.map(|output| output.saturating_add(self.nanos(frames)));
@@ -1080,6 +1086,9 @@ impl Engine {
         }
         if self.marker.is_active() {
             self.mark_adopting(plan, changed);
+        }
+        if self.jotter.is_active() {
+            self.jot_adopting(plan, changed);
         }
         if changed && opened && plan.sample_rate() == self.rate {
             self.open_document(plan);
@@ -1124,6 +1133,9 @@ impl Engine {
             }
             if self.marker.is_active() {
                 self.mark(plan, wrapped);
+            }
+            if self.jotter.is_active() {
+                self.jot(plan, wrapped);
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self.transport.run(plan.transport(), self.frame, left);
@@ -1327,6 +1339,7 @@ impl Engine {
             tuning: &self.tuning,
             frame: self.frame,
             now,
+            jotter: &mut self.jotter,
         };
         self.keys.apply(deed, &mut band);
     }
@@ -1338,16 +1351,18 @@ impl Engine {
         let Some(((track, chain), route)) = tracks.find(|((own, _), _)| own.id == track) else {
             return;
         };
-        let (Some(patch), Some(played), Some(strip)) = (
+        let (Some(patch), Some(note), Some(played), Some(strip)) = (
             track.source.pad(pad),
+            track.source.pad_note(pad),
             self.slots.played.get_mut(*route),
             self.slots.strips.get_mut(*route),
         ) else {
             return;
         };
         let until = self.frame.saturating_add(self.tuning.tap_frames());
-        let (tap, before) = self.presses.press(track.id, until);
+        let (tap, before) = self.presses.press(track.id, (note, velocity), until);
         played.tap((tap.index, tap.tag), patch, velocity, &self.tuning);
+        self.jotter.hear(track.id, Down::from(&tap));
         chain.wake(0);
         strip.settle(&track.strip, plan.sample_rate());
         if let Some(before) = before {
@@ -1555,7 +1570,19 @@ impl Engine {
         let Some(timeline) = self.transport.timeline() else {
             return;
         };
-        let at = At {
+        let at = self.record_at(plan, timeline, wrapped);
+        self.recorder
+            .due(&at, plan.generation(), self.transport.applied());
+    }
+
+    /// 次に書くフレームの、録音の境を決めるもの。
+    fn record_at(
+        &self,
+        plan: &RenderPlan,
+        timeline: &Timeline,
+        wrapped: Option<(Beats, Beats)>,
+    ) -> At {
+        At {
             frame: self.frame,
             position: timeline.beats_at(self.frame),
             next: timeline.beats_at(self.frame.saturating_add(1)),
@@ -1564,10 +1591,8 @@ impl Engine {
             }),
             looped: plan.transport().loop_range,
             signature: plan.transport().signature,
-            latency,
-        };
-        self.recorder
-            .due(&at, plan.generation(), self.transport.applied());
+            latency: plan.latency_frames(),
+        }
     }
 
     /// 次に起動・停止・フォローアクション・録音の境が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
@@ -1579,7 +1604,11 @@ impl Engine {
         let edge = self
             .recorder
             .next_frame(timeline, self.frame, plan.transport().signature);
-        let next = waiting.chain(edge).min()?;
+        let jotting = self
+            .jotter
+            .boundaries()
+            .and_then(|own| own.next_frame(timeline, self.frame, plan.transport().signature));
+        let next = waiting.chain(edge).chain(jotting).min()?;
         Some(next.frames_since(self.frame).unwrap_or(0).max(1))
     }
 
@@ -1670,6 +1699,7 @@ struct Band<'a> {
     /// 次に書くフレームと、弾いた音の時計での、その頭の時刻。
     frame: SampleFrame,
     now: i64,
+    jotter: &'a mut Jotter,
 }
 
 impl Player for Band<'_> {
@@ -1690,6 +1720,8 @@ impl Player for Band<'_> {
                 hand.press(struck.index, !plain);
                 if plain {
                     played.strike(struck, bend, (&track.source, self.tuning), 0);
+                    // デバイスのあるトラックでは、押したフレームのうちに離した鍵は鳴らない ([`Hand::release`])。
+                    self.jotter.hear(track.id, Down::from(&struck));
                 }
                 chain.wake(0);
                 strip.settle(&track.strip, self.plan.sample_rate());
