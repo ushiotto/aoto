@@ -50,6 +50,13 @@ pub struct SampleOutline {
     pub onsets: Vec<u32>,
     /// `span` の中の、入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
     pub onsets_left_out: usize,
+    /// `span` の頭より手前の、いちばん近い打音。なければ `null`。
+    ///
+    /// 伸び縮みさせるループの重なりは、ループの頭と終わりの、それぞれすぐ手前の打音で決まる。`span` をループにして頼めば、
+    /// 打音がいくつあっても、これと [`Self::last_hit`] で分かる。
+    pub hit_before: Option<u32>,
+    /// `span` の終わりより手前の、いちばん近い打音 (`span` の中になければ、頭より手前のもの)。なければ `null`。
+    pub last_hit: Option<u32>,
 }
 
 /// 1 つの絵に入れる打音の頭の上限。打音が 1 秒に 20 個ある音の、3 分 24 秒ぶん。
@@ -66,6 +73,8 @@ impl SampleOutline {
     ) -> Self {
         let before = |end: u64| onsets.partition_point(|onset| u64::from(*onset) < end);
         let inside = before(span.start)..before(span.end);
+        let hit_before = |end: u64| onsets.get(before(end).checked_sub(1)?).copied();
+        let (first, last) = (hit_before(span.start), hit_before(span.end));
         let onsets = onsets.get(inside).unwrap_or_default();
         Self {
             asset,
@@ -74,6 +83,8 @@ impl SampleOutline {
             points,
             onsets: onsets.iter().take(MAX_OUTLINE_ONSETS).copied().collect(),
             onsets_left_out: onsets.len().saturating_sub(MAX_OUTLINE_ONSETS),
+            hit_before: first,
+            last_hit: last,
         }
     }
 }

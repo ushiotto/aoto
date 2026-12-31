@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { performanceNotes } from "./recoveredPerformance";
+import { view } from "../test/fixtures";
+import { noteNotes, performanceNotes } from "./recoveredPerformance";
 
 test("work without a performance says nothing about one", () => {
   expect(performanceNotes({})).toEqual([]);
@@ -20,4 +21,15 @@ test("a performance that could not be laid says why, and that the edits are ther
   expect(performanceNotes({ performance })).toEqual([
     "録っている途中だった演奏は、曲に並べられませんでした (the song is full)。ほかの編集は、戻っています。",
   ]);
+});
+
+test("notes that were being played say where they went, or why they could not", () => {
+  expect(noteNotes({}, view())).toEqual([]);
+  expect(noteNotes({ notes: { notes: 4, scene: 2 } }, view())).toEqual([
+    "録っている途中だったノートを、シーン 2 のクリップに置きました (4 個)。落ちる直前の部分は、入っていません。ノートだけを、Undo で取り消せます。",
+  ]);
+  const why = { name: "too_many_parts", of: { found: 400_001 } } as const;
+  const [line] = noteNotes({ notes: { notes: 0, scene: null, problem: "too many", why } }, view());
+  expect(line).toContain("400001 個");
+  expect(line).not.toContain("too many");
 });

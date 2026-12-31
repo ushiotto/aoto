@@ -38,7 +38,7 @@ export type RecoveryState =
   | { phase: "unsaved" | "mismatch" | "force"; entry: Recoverable; seen: View }
   | { phase: "discard"; entry: Recoverable }
   | { phase: "working"; doing: "reading" | "recovering" | "discarding" }
-  | { phase: "recovered"; at: Pick<View, "path" | "dirty">; work: RecoveredWork };
+  | { phase: "recovered"; at: Pick<View, "path" | "dirty" | "project">; work: RecoveredWork };
 
 export const NOT_RECOVERING: RecoveryState = { phase: "idle" };
 
@@ -115,8 +115,8 @@ const stillThere = (asking: { entry: Recoverable; seen?: View }, view: View): bo
 
 /** `view` の文書が、記録 `journal` から取り戻したものなら、その結果を見せる段。違えば null。 */
 function resultIn(view: View, journal: DocumentId): RecoveryState | null {
-  const { path, dirty, recovered } = view;
-  return recovered?.journal === journal ? { phase: "recovered", at: { path, dirty }, work: recovered } : null;
+  const { path, dirty, project, recovered } = view;
+  return recovered?.journal === journal ? { phase: "recovered", at: { path, dirty, project }, work: recovered } : null;
 }
 
 /** `choice` が、何も頼まずに段を替えるだけのもの (閉じる、合わないことを読んで先へ進む) なら、その段。違えば null。 */

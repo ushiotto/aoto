@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { read } from "../api";
 import { createOutlineStore } from "../logic/outlineStore";
-import { createPartStore, finestOf } from "../logic/partStore";
+import { createPartStore, finestOf, type PartStore, type PartWish } from "../logic/partStore";
 import type { OutlineOf } from "../logic/sampleState";
 import { partOf, type WaveWindow } from "../logic/waveWindow";
-import type { SampleOutline } from "../types";
+import type { OutlinePart, SampleOutline } from "../types";
 
 export { outlineOf } from "../logic/sampleState";
 
@@ -14,11 +14,27 @@ const STORE = createOutlineStore(async (asset) => {
   return reading?.sample_outline ?? null;
 });
 
-/** 拡大した波形の、見ている範囲の絵の置き場。 */
-const PARTS = createPartStore(async ({ asset, part }) => {
+/** 音声ファイルの、範囲を決めた絵を尋ねる。 */
+const askPart = async ({ asset, part }: PartWish) => {
   const reading = await read({ op: "sample_outline", asset: { id: asset }, part });
   return reading?.sample_outline ?? null;
-});
+};
+/** 拡大した波形の、見ている範囲の絵の置き場。 */
+const PARTS = createPartStore(askPart);
+/** ループの範囲を頼んだ答えの置き場。使うのは、端のすぐ手前の打音だけ。 */
+const LOOPS = createPartStore(askPart);
+
+/** 置き場 `store` に、音のこの範囲を欲しいと言う。null なら、言わない。 */
+function useWanted(store: PartStore, { asset, sha256, ready }: OutlineOf, part: OutlinePart | null) {
+  const [start, end, points] = [part?.start, part?.end, part?.points];
+  useEffect(
+    () =>
+      ready && start !== undefined && end !== undefined && points !== undefined
+        ? store.want({ sha256, asset, part: { start, end, points } })
+        : undefined,
+    [store, ready, asset, sha256, start, end, points],
+  );
+}
 
 /**
  * 音の波形の絵。まだ無い・読み込みが済んでいないあいだは null: 前の中身の絵を、新しい音のものとして見せない。断られたら
@@ -34,14 +50,15 @@ export function useOutline({ asset, sha256, ready }: OutlineOf): SampleOutline |
 /** 見ている範囲の、細かい絵。全体を見ているか、まだ無ければ null: 届くまでは、全体の絵を伸ばして描く。 */
 export function useOutlinePart({ asset, sha256, ready }: OutlineOf, seen: WaveWindow): SampleOutline | null {
   const part = partOf(seen);
-  const [start, end, points] = [part?.start, part?.end, part?.points];
-  useEffect(
-    () =>
-      ready && start !== undefined && end !== undefined && points !== undefined
-        ? PARTS.want({ sha256, asset, part: { start, end, points } })
-        : undefined,
-    [ready, asset, sha256, start, end, points],
-  );
+  useWanted(PARTS, { asset, sha256, ready }, part);
   const parts = useSyncExternalStore(PARTS.subscribe, () => PARTS.parts(sha256));
   return ready && part !== null ? finestOf(parts, seen) : null;
 }
+
+/** 音の、ループの範囲を頼んだ答えのうち、いま持っているもの。 */
+export const useLoopEnds = ({ sha256 }: OutlineOf): readonly SampleOutline[] =>
+  useSyncExternalStore(LOOPS.subscribe, () => LOOPS.parts(sha256));
+/** 音の、ループの範囲を尋ねる。答えは {@link useLoopEnds} に届く。 */
+export const useLoopWanted = (of: OutlineOf, loop: OutlinePart | null): void => {
+  useWanted(LOOPS, of, loop);
+};

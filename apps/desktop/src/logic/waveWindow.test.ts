@@ -104,7 +104,14 @@ test("a stretch is cut at the edges of the window, and one outside is not drawn"
 });
 
 test("the grain is the frames in one point", () => {
-  const outline = { asset: 1, content: { bytes: 1, sha256: "x" }, onsets: [], onsets_left_out: 0 };
+  const outline = {
+    asset: 1,
+    content: { bytes: 1, sha256: "x" },
+    onsets: [],
+    onsets_left_out: 0,
+    hit_before: null,
+    last_hit: null,
+  };
   const points: [number, number][] = [
     [0, 1],
     [0, 1],

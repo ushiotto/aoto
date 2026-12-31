@@ -6,17 +6,17 @@ import { whyNot, whyNotStarted } from "../logic/refusal";
 import type { AsideRequest, DocumentRequest } from "../logic/request";
 import type { Slot } from "../logic/slots";
 import { recordRequest, TAKE_LIST, takeRequest, type TakeAim } from "../logic/takes";
-import type { Recording, TakeList, View } from "../types";
+import type { QuantizeGrid, Recording, TakeList, View } from "../types";
 import { usePerforming, type Performing } from "./usePerforming";
 
 /** 録音とテイクの操作。どれも依頼 1 つ。`seen` は、押したときに見ていた表示。 */
 export interface TakeActions {
   /** 演奏を曲に録ること。 */
   performing: Performing;
-  /** 空のスロット `at` に録音を始める。 */
-  record: (seen: View, at: Slot) => void;
-  /** 進んでいる録音を、次の境界で終える。 */
-  stop: (recording: Recording) => void;
+  /** スロット `at` に録音を始める。`quantize` は、弾いた音を寄せる格子。 */
+  record: (seen: View, at: Slot, quantize?: QuantizeGrid) => void;
+  /** 進んでいる録音 (入力の音か、弾いた音) を、次の境界で終える。 */
+  stop: (recording: Pick<Recording, "take" | "document">) => void;
   /** テイクを、空のスロットに入れる・捨てる。 */
   perform: (seen: View, aim: TakeAim) => void;
   /** 一覧を開く・閉じる。開くときに読む。 */
@@ -79,10 +79,10 @@ export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring)
   );
 
   const record = useCallback(
-    (seen: View, at: Slot) => {
+    (seen: View, at: Slot, quantize?: QuantizeGrid) => {
       const begin = async () => {
         setRefused(null);
-        const why = await attempt(seen, (now) => recordRequest(now, at), whyNotStarted);
+        const why = await attempt(seen, (now) => recordRequest(now, at, quantize), whyNotStarted);
         if (why !== null) setRefused({ document: seen.document, at, why });
       };
       void begin();
@@ -97,7 +97,7 @@ export function useTakes({ read, sendFile, send, notice, open, latest }: Wiring)
   );
 
   const stop = useCallback(
-    (recording: Recording) => {
+    (recording: Pick<Recording, "take" | "document">) => {
       void send(() => stopRequest(recording));
     },
     [send],

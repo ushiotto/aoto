@@ -1,7 +1,7 @@
 // 窓を閉じる手順 (src/logic/close.ts) のテストが使う、アプリ役・依頼の列・時計。どれも、テストが決める。
 import { vi } from "vitest";
 import { createCloser, type CloseState } from "../logic/close";
-import type { Laid } from "../logic/performing";
+import type { Laid } from "../logic/layFirst";
 import type { Delivery, Pending, Tally } from "../logic/outbox";
 import type { Outcome } from "../logic/refusal";
 import type { DocumentRequest } from "../logic/request";

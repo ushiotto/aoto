@@ -20,7 +20,7 @@ export interface FileActions {
 import type { Dialogs } from "../logic/dialogs";
 import type { Recoveries } from "../logic/recovery";
 import { fileOrder, fileRequestFor, type FileAction } from "../logic/fileRequests";
-import { layFirst } from "../logic/performing";
+import { layFirst } from "../logic/layFirst";
 import type { View } from "../types";
 import { useRecovery } from "./useRecovery";
 
@@ -67,7 +67,7 @@ const SAVE_PROMPTS = {
  */
 export function useFileActions(wiring: Wiring): FileActions {
   const { view, outbox, after, read, send, aside, show, failed } = wiring;
-  /** 文書を離れる前に、録っている演奏を曲に並べる。 */
+  /** 文書を離れる前に、録っている演奏を曲に並べ、弾いたノートをクリップに置く。 */
   const lay = useCallback((seen: View) => layFirst(seen, (request) => aside(() => request), read), [aside, read]);
   // 手順は 1 つずつだけ作る。`read` と `send` は、作り直されない関数であること (useCallback)。
   const [conflicts] = useState(() =>
