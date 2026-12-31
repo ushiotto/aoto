@@ -388,6 +388,20 @@ fn a_key_let_go_in_the_frame_it_was_struck_is_told_too() {
     );
 }
 
+/// 境界がフレームの途中にあるテンポでも、押さえていた鍵は、境界ちょうどの拍から始まる。フレームの頭の拍 (境界の手前) ではない。
+#[test]
+fn a_held_key_begins_on_the_boundary_even_between_two_frames() {
+    let session = band(&[Command::TempoSet { bpm: 133.7 }]);
+    let steps = [(0, START), (10, WAIT), (100, on(60))];
+    // 1 拍は 21,540.76 フレーム。
+    expect(
+        &session,
+        &steps,
+        BEAT,
+        &[(21_540, 1.0, "opened"), (21_540, 1.0, "60 down at 60")],
+    );
+}
+
 #[test]
 fn a_loop_turns_and_a_held_key_goes_on() {
     let steps = [
