@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use aoto_core::{
-    tidy_name, AssetId, AssetSource, Command, CommandError, DeviceId, Instrument, Pad, PadId,
-    Project, SceneId, Session, TrackId, TrackRole,
+    tidy_name, AssetId, AssetSlot, AssetSource, Command, CommandError, DeviceId, Instrument, Pad,
+    PadId, Project, SceneId, Session, TrackId, TrackRole,
 };
 use aoto_ipc::{ImportTarget, Imported, SliceBy};
 
@@ -56,7 +56,7 @@ impl Playing {
         Some(Self {
             device: source.id,
             instrument: track.instrument(),
-            sample: source.settings.sample(),
+            sample: source.settings.asset(AssetSlot::Sample),
         })
     }
 }

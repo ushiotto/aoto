@@ -1,5 +1,6 @@
 //! ミキサーのつまみと、トラックのサンプルの編集。
 
+use crate::assets::AssetSlot;
 use crate::change::Change;
 use crate::choices::Instrument;
 use crate::command::family::{Mixing, TrackSamples};
@@ -72,7 +73,7 @@ impl Project {
                     Change::Sample {
                         track_id,
                         device_id: device.id,
-                        before: device.settings.sample(),
+                        before: device.settings.asset(AssetSlot::Sample),
                         after: sample,
                     },
                 ])
@@ -82,7 +83,7 @@ impl Project {
                 Ok(vec![Change::Sample {
                     track_id: Host::Track(track_id),
                     device_id: device.id,
-                    before: device.settings.sample(),
+                    before: device.settings.asset(AssetSlot::Sample),
                     after: None,
                 }])
             }

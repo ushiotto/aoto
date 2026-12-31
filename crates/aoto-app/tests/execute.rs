@@ -15,11 +15,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{
-    execute_on_file, file_document, App, AudioAsk, Document, Error, MidiAsk, ProjectFile,
+    execute_on_file, file_document, App, AudioAsk, Document, Error, MidiAsk, Misfit, ProjectFile,
     RenderError, Sound,
 };
 use aoto_core::{
     AssetSource, Command, CommandClass, CommandError, ParamId, Project, Runtime, Session,
+    SongPosition, ValueError,
 };
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, ExportError, FileError, Identify, Identity};
@@ -1616,9 +1617,12 @@ proptest! {
                         .map(|found| FileIdentity { bytes: found.bytes(), sha256: found.sha256() }),
                     _ => None,
                 };
-                // コマンドが通らなかった理由は、データでも届く。
+                // コマンドが通らなかった理由は、データでも届く。プリセットや書き出しの断りに包まれていても。
                 let why = match &error {
-                    Error::Command(why) if kind == FailureKind::Rejected => Some(Box::new(why.clone())),
+                    Error::Command(why)
+                    | Error::Render(RenderError::Position(why))
+                    | Error::PresetMisfit { why: Misfit::Refused(why), .. }
+                        if kind == FailureKind::Rejected => Some(Box::new(why.clone())),
                     _ => None,
                 };
                 // アプリ自身の理由は、自分の種類を持たない断りと、理由を運ぶ種類にだけ付く。コマンドの理由とは、重ならない。
@@ -2309,6 +2313,48 @@ fn a_bounced_sound_goes_beside_every_file_the_document_is_saved_to_and_nothing_e
         expected: Expected::NOTHING,
     };
     run(&back, 0);
+}
+
+/// 曲にない位置からの書き出しは、コマンドを断るときと同じ理由を、画面にも CLI にも渡す。
+#[test]
+fn an_export_from_outside_the_song_is_refused_with_the_reason_of_a_command() {
+    let workspace = Workspace::new("export-from-outside");
+    let mut app = App::new(Session::demo(), |_| {});
+    let arrange = Command::ArrangeAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        start: 0.0.into(),
+        length: None,
+    };
+    app.execute(&dispatch(arrange)).expect("arrange");
+    let order = ExportOrder {
+        out: workspace.file("mix.wav"),
+        what: ExportWhat::Song {
+            from: Some(SongPosition::Beats(-1.0)),
+            to: None,
+        },
+        tail: ExportTail::NONE,
+        click: false,
+        seed: None,
+        sample_rate: 8_000,
+        format: ExportFormat::F32,
+        stems: false,
+        normalize: None,
+        lufs: None,
+        true_peak: None,
+        dither: false,
+    };
+    let refused = app.execute(&Request::Export { order });
+    let error = refused.as_ref().expect_err("outside the song");
+    let refusal = aoto_app::refusal(error);
+    let reason = Some(Box::new(CommandError::InvalidValue(ValueError::Position)));
+    assert_eq!(refusal.why, reason);
+    let Response::Error(Failure::Rejected { why, message, .. }) = aoto_app::response(&refused)
+    else {
+        panic!("{error}");
+    };
+    assert_eq!((why, message), (reason, refusal.message));
+    assert!(!workspace.file("mix.wav").exists());
 }
 
 /// ファイルに対しても、ステムを書ける。もうあるフォルダには書かず、どちらのときも、ほかには何も変えない。
