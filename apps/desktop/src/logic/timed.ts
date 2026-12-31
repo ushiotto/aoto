@@ -25,8 +25,7 @@ const FOUR_FOUR: TimeSignature = { numerator: 4, denominator: 4 };
 export const tempoAtStart = ({ tempo }: Timing): number => (typeof tempo === "number" ? tempo : 0);
 
 /**
- * 曲のどこでも同じだと当てにするテンポ。途中で変えられるようになる前に、使うところと一緒に消す (Rust の
- * `Project::tempo_of_the_whole_song` と同じ)。
+ * 曲のどこでも同じだと当てにするテンポ。途中で変えられるようになる前に、使うところと一緒に消す。
  */
 export const tempoOfTheWholeSong = tempoAtStart;
 
