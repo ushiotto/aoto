@@ -57,6 +57,10 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             name: name.clone(),
             why: place(why)?,
         }),
+        Error::ProjectNotRead { path, why, .. } => Some(AppReason::ProjectNotRead {
+            path: shown(path),
+            why: *why,
+        }),
         Error::Silenced => Some(AppReason::Silenced),
         Error::Overtaken => Some(AppReason::Overtaken),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),

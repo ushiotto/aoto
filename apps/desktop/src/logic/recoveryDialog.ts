@@ -4,6 +4,7 @@ import { formatBytes } from "./bytes";
 import { fileName } from "./cli";
 import type { DialogView } from "./closeDialog";
 import { noteNotes, performanceNotes } from "./recoveredPerformance";
+import { diskText } from "./refusals/appFile";
 import { shelfOf, type EntryChoice, type RecoveryChoice, type RecoveryState } from "./recovery";
 
 const two = (part: number): string => String(part).padStart(2, "0");
@@ -95,6 +96,25 @@ const confirming = (title: string, lines: string[], choice: RecoveryChoice, labe
   escape: "back",
 });
 
+/** ファイルが違うか、見られない作業を、それでも取り戻すか。 */
+function mismatching({ entry, seen, unread }: Extract<RecoveryState, { phase: "mismatch" }>): RecoveryDialogView {
+  const file = entry.path ?? entry.journal;
+  const choice = seen.dirty ? "recover_mismatch" : "recover_force";
+  if (unread === null)
+    return confirming(
+      "ファイルの中身が、作業を始めたときと違います",
+      [`${file} は、この作業を始めたあとで書き換えられたか、消えています。`, FORCE_NOTE],
+      choice,
+      seen.dirty ? "ファイルが違っても取り戻す…" : "それでも取り戻す",
+    );
+  return confirming(
+    "作業を始めたファイルを、見られません",
+    [`${file}: ${diskText(unread)}。`, "ファイルを見ずに取り戻せます。取り戻したら、別の場所に保存してください。"],
+    choice,
+    seen.dirty ? "見ずに取り戻す…" : "それでも取り戻す",
+  );
+}
+
 /**
  * いまの段で出すダイアログ。出さなければ null。Escape は、いつも、何も失わないもの。
  * `unprotected` は、保存していない編集がいま書き留められていないなら、その文 (残っている作業を片づければ戻ることがある)。
@@ -123,18 +143,12 @@ export function recoveryDialog(state: RecoveryState, unprotected: string | null 
         "いまの編集を捨てて取り戻す",
       );
     case "mismatch":
-      return confirming(
-        "ファイルの中身が、作業を始めたときと違います",
-        [
-          `${state.entry.path ?? state.entry.journal} は、この作業を始めたあとで書き換えられたか、消えています。`,
-          FORCE_NOTE,
-        ],
-        state.seen.dirty ? "recover_mismatch" : "recover_force",
-        state.seen.dirty ? "ファイルが違っても取り戻す…" : "それでも取り戻す",
-      );
+      return mismatching(state);
     case "force":
       return confirming(
-        "いまの編集を捨てて、ファイルと合わない作業を取り戻しますか?",
+        state.unread === null
+          ? "いまの編集を捨てて、ファイルと合わない作業を取り戻しますか?"
+          : "いまの編集を捨てて、ファイルを見ずに取り戻しますか?",
         [`取り戻す作業: ${aboutEntry(state.entry)}`, LOSES_CURRENT],
         "recover_force",
         "それでも取り戻す",

@@ -73,8 +73,8 @@ test("a choice that loses something is never the default, and Escape always lose
   const states: RecoveryState[] = [
     list(),
     { phase: "unsaved", entry: ENTRY, seen },
-    { phase: "mismatch", entry: ENTRY, seen },
-    { phase: "force", entry: ENTRY, seen },
+    { phase: "mismatch", entry: ENTRY, seen, unread: null },
+    { phase: "force", entry: ENTRY, seen, unread: null },
     { phase: "discard", entry: ENTRY },
     { phase: "recovered", at: { path: SONG, dirty: true, project: view().project }, work: WORK },
   ];
@@ -88,15 +88,28 @@ test("a choice that loses something is never the default, and Escape always lose
 
 test("each question says what would be lost or what does not match", () => {
   expect(text({ phase: "unsaved", entry: ENTRY, seen })).toContain("保存していない編集は失われます");
-  const mismatch = text({ phase: "mismatch", entry: ENTRY, seen });
+  const mismatch = text({ phase: "mismatch", entry: ENTRY, seen, unread: null });
   expect(mismatch).toContain(`${SONG} は、この作業を始めたあとで書き換えられたか、消えています。`);
   // 失う編集があるなら、合わないことを言う段では送らず、失うものは次の段で確かめる。
-  expect(offered({ phase: "mismatch", entry: ENTRY, seen })).toEqual(["back", "recover_mismatch"]);
-  expect(text({ phase: "force", entry: ENTRY, seen })).toContain("保存していない編集は失われます");
+  expect(offered({ phase: "mismatch", entry: ENTRY, seen, unread: null })).toEqual(["back", "recover_mismatch"]);
+  expect(text({ phase: "force", entry: ENTRY, seen, unread: null })).toContain("保存していない編集は失われます");
   const clean = { ...seen, dirty: false };
-  expect(offered({ phase: "mismatch", entry: ENTRY, seen: clean })).toEqual(["back", "recover_force"]);
-  expect(text({ phase: "mismatch", entry: ENTRY, seen: { ...seen, dirty: false } })).not.toContain("失われます");
+  expect(offered({ phase: "mismatch", entry: ENTRY, seen: clean, unread: null })).toEqual(["back", "recover_force"]);
+  expect(text({ phase: "mismatch", entry: ENTRY, seen: { ...seen, dirty: false }, unread: null })).not.toContain(
+    "失われます",
+  );
   expect(text({ phase: "discard", entry: ENTRY })).toContain("元に戻せません");
+});
+
+test("a file that cannot be looked at names the reason and the way on", () => {
+  const silent = { phase: "mismatch", entry: ENTRY, seen, unread: "not_answering" } as const;
+  expect(text(silent)).toContain(`${SONG}: ディスクが答えません`);
+  expect(text(silent)).toContain("別の場所に保存してください");
+  expect(text(silent)).not.toContain("書き換えられた");
+  expect(offered(silent)).toEqual(["back", "recover_mismatch"]);
+  expect(offered({ ...silent, seen: { ...seen, dirty: false } })).toEqual(["back", "recover_force"]);
+  expect(text({ ...silent, phase: "force" })).toContain("保存していない編集は失われます");
+  expect(recoveryDialog({ ...silent, phase: "force" })?.title).toContain("ファイルを見ずに");
 });
 
 test("the result says when the last edit may be missing", () => {

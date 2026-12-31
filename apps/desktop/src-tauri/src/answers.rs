@@ -35,7 +35,8 @@ fn in_turn(
     let from_window = from == jobs::From::Window;
     // 開く・取り戻すファイルは、錠を取る前に読む: 答えないドライブで、止まるのはこの依頼だけ。
     let ahead = state.app().ahead(request);
-    let fetched = ahead.map(aoto_app::Ahead::read);
+    let look = |look| crate::looking::within_limit(&state.looking, look);
+    let fetched = ahead.map(|ahead| ahead.read_by(look));
     let mut view = {
         let mut app = state.app();
         if turn.is_some_and(|turn| state.silence.covers(turn)) {
