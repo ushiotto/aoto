@@ -246,14 +246,14 @@
 | 切り分けの結果の知らせを片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 切り分けたあとで、2 重に聞こえるもとのトラックをミュートする | — | 切り分けた知らせの「もとをミュート」へ Tab で移り、Enter か Space | `aoto --live track-set-mute` |
 | オーディオクリップの波形で、見えていないハンドルかマーカーのところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
-| LFO を足す (1 小節のサイン) | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-add` |
-| LFO を消す | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-remove` |
+| LFO を足す (1 小節のサイン) | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-add` |
+| LFO を消す | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-remove` |
 | LFO の形を選ぶ | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-shape` |
 | LFO の速さを選ぶか、打ち込む | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-rate` |
 | サンプル & ホールドの種を打ち込む | — | LFO の段の「種」の欄へ Tab で移り、書いて Enter | `aoto --live lfo-set-seed` |
 | LFO の量か始まりを、つまみで動かすか打ち込む | — | つまみへ Tab で移り、矢印か、Enter で打ち込む | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |
 | LFO の先を、つまみを押して選ぶ | — | LFO の段の「＋ 先を選ぶ」の一覧へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-depth` |
-| LFO の先を外す | — | トラックのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-clear-target` |
+| LFO の先を外す | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-clear-target` |
 | LFO の先を、つまみで選ぶのを終える | — | Tab でボタンへ移り、Enter か Space | — |
 | LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 取り込む前の音を鳴らす大きさを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --level=<DB>` |

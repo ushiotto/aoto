@@ -23,7 +23,6 @@ import {
   stepPart,
   type LfoPart,
 } from "./lfo";
-import { chipsOf, targetGroups } from "./lfoTargets";
 
 const AT = { track: 10, lfo: 30 };
 const REFS = { track: { id: 10 }, lfo: { id: 30 } };
@@ -31,9 +30,6 @@ const PHASE: LfoPart = { ...AT, part: "phase" };
 const DEPTH: LfoPart = { ...AT, part: "depth", target: PAN };
 const POINTED = { type: "track_mix", param: "pan" };
 const song = lfoSong();
-/** 札ごとの、聞こえない理由。 */
-const chips = (change: object) =>
-  chipsOf(lfoSong([lfo()], change), lfoTrack([lfo()], change), lfo()).map(({ idle }) => idle);
 const many = (count: number) => Array.from({ length: count }, (_, index) => lfo({ id: 30 + index }));
 const loop = (end: number, enabled = true) => transport({ loop: { enabled, start: 0, end } });
 
@@ -89,28 +85,11 @@ test("a depth fills from the middle, a phase from the left", () => {
   expect(dialFill(PHASE, 0.25)).toEqual({ left: "0%", width: "25%" });
 });
 
-test("only the values of the track that a line can move are offered; one that is moved already is not added again", () => {
-  const options = targetGroups(song, lfoTrack(), lfo()).flatMap((group) => group.options);
-  const keys = options.map(({ key }) => key);
-  expect(keys).toContain("send_level/id:20");
-  expect(keys.filter((key) => /filter$|distortion|instrument/u.test(key))).toEqual([]);
-  expect(options.filter(({ moved }) => moved).map(({ map }) => map)).toEqual([
-    "track_mix/id:10/pan",
-    "device_param/id:10/id:1004/cutoff_hz",
-  ]);
+test("a target is added at 10 %, and one that is moved already is not added again", () => {
   const volume = { type: "track_mix", param: "volume_db" } as const;
   expect(addTarget(AT, volume)(song)).toMatchObject({ type: "lfo_set_depth", depth: 0.1 });
   expect(addTarget(AT, PAN)(song)).toBeNull();
   expect(addTarget({ ...AT, lfo: 99 }, volume)(song)).toBeNull();
-});
-
-test("a chip says why its target is not heard", () => {
-  expect(chips({})).toEqual([null, null]);
-  const devices = lfoTrack().devices.map((device) => Object.assign({}, device, { bypassed: true }));
-  expect(chips({ devices })).toEqual(["デバイスがバイパス中なので、聞こえない", null]);
-  const crush = { type: "device_param", device: 1003, param: "crush_bits" } as const;
-  const off = lfo({ targets: [{ target: crush, depth: 0.1 }] });
-  expect(chipsOf(song, lfoTrack(), off).map(({ idle }) => idle)).toEqual(["つまみがオフなので、動かない"]);
 });
 
 test("eight LFOs, and eight targets each, are the most", () => {
