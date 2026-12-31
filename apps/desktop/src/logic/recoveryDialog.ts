@@ -2,7 +2,7 @@
 import type { DocumentId, Recoverable, View } from "../types";
 import { fileName } from "./cli";
 import type { DialogView } from "./closeDialog";
-import { performanceNotes } from "./recoveredPerformance";
+import { noteNotes, performanceNotes } from "./recoveredPerformance";
 import { shelfOf, type EntryChoice, type RecoveryChoice, type RecoveryState } from "./recovery";
 
 const UNITS = ["KiB", "MiB", "GiB"] as const;
@@ -163,6 +163,7 @@ export function recoveryDialog(state: RecoveryState, unprotected: string | null 
           `${state.at.path ?? "保存していなかったプロジェクト"} を開いています。${state.at.dirty ? "まだ保存していません。" : ""}`,
           `記録 ${state.work.journal} から、編集 ${state.work.entries + 1} 件以上を戻しました。`,
           ...performanceNotes(state.work),
+          ...noteNotes(state.work, state.at),
           ...(state.work.dropped_last_entry
             ? ["記録の最後の 1 行が書きかけだったので、落ちる直前の編集 1 つは、戻っていないかもしれません。"]
             : []),

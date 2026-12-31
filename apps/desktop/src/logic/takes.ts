@@ -1,7 +1,7 @@
 // 置いてあるテイク (録った音の元) の一覧: 読む・スロットに入れる・捨てる依頼と、行の言葉。React にも Tauri にも依存しない。
 //
 // aoto は、頼まれるまでテイクを消さない。捨てるときは、どのテイクかを見せて尋ねる: 元に戻せない。
-import type { StoredTake, StoredTakeState, TakeList, View } from "../types";
+import type { QuantizeGrid, StoredTake, StoredTakeState, TakeList, View } from "../types";
 import type { DialogOperations, DialogView } from "./closeDialog";
 import { formatBytes, formatWhen } from "./recoveryDialog";
 import { believedOf, expecting, type DocumentRequest, type OutsideRequest } from "./request";
@@ -10,10 +10,11 @@ import { openEmpty, slotIds, type Slot } from "./slots";
 
 export const TAKE_LIST: OutsideRequest = { op: "take_list" };
 
-/** スロット `at` に録音を始める。 */
-export const recordRequest = (seen: View, at: Slot): DocumentRequest => ({
+/** スロット `at` に録音を始める。何を録るか (入力の音か、弾いた音か) は、トラックが決める。`quantize` は、弾いた音を寄せる格子。 */
+export const recordRequest = (seen: View, at: Slot, quantize?: QuantizeGrid): DocumentRequest => ({
   op: "record_start",
   slot: slotIds(at),
+  ...(quantize && { quantize }),
   ...expecting(believedOf(seen)),
 });
 

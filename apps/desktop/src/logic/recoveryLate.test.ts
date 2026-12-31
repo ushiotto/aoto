@@ -36,7 +36,11 @@ test("a late success is told from the latest view of the recovered document", as
   const arrive = await recovering(scene);
   scene.recoveries.see({ ...RECOVERED, path: "/music/copy.aoto", dirty: false, sequence: "8" });
   await arrive();
-  expect(scene.last()).toEqual({ phase: "recovered", at: { path: "/music/copy.aoto", dirty: false }, work: WORK });
+  expect(scene.last()).toEqual({
+    phase: "recovered",
+    at: expect.objectContaining({ path: "/music/copy.aoto", dirty: false }),
+    work: WORK,
+  });
 });
 
 test("a success that did not come from the chosen work is not reported as its recovery", async () => {

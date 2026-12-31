@@ -6,6 +6,7 @@ import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
 import type { Recording, TakeResult, View } from "../types";
 import { LevelMeter } from "./LevelMeter";
+import { NotingBar } from "./NotingBar";
 import { OpButton } from "./OpButton";
 import { PerformanceBar } from "./PerformanceBar";
 
@@ -17,7 +18,7 @@ interface Props {
   meters: MeterFeed;
 }
 
-/** 録音の帯と、曲に録った演奏の結果の帯。 */
+/** 録音の帯と、ノートの録音の帯と、曲に録った演奏の結果の帯。 */
 export function RecordingBars({
   run,
   performed,
@@ -27,6 +28,7 @@ export function RecordingBars({
   return (
     <>
       <RecordingBar {...bar} />
+      <NotingBar view={view} putAway={putAway} takes={takes} />
       <PerformanceBar view={view} putAway={putAway} performing={takes.performing} performed={performed} run={run} />
     </>
   );

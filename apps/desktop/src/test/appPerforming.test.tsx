@@ -190,7 +190,7 @@ test("closing with a performance that could not be laid says so instead of quitt
   await performing();
   laying("the song is full");
   askToClose();
-  const asked = await screen.findByRole("alertdialog", { name: "演奏は、曲に入っていません" });
+  const asked = await screen.findByRole("alertdialog", { name: "録ったものが、文書に入っていません" });
   expect(asked.textContent).toContain("the song is full");
   expect(requests()).toHaveLength(1);
   within(asked).getByRole("button", { name: "それでも閉じる" }).click();

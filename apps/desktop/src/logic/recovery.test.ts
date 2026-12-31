@@ -69,13 +69,13 @@ test("recovering into a document without unsaved edits sends one request and sho
   recoveries.pick("recover", A.journal);
   await tick();
   expect(sent).toEqual([RECOVER_A]);
-  expect(last()).toEqual({ phase: "recovered", at: { path: SONG, dirty: true }, work });
+  expect(last()).toEqual({ phase: "recovered", at: expect.objectContaining({ path: SONG, dirty: true }), work });
   // 取り戻した文書が描かれても、結果を見せたまま。閉じたあとも、尋ね直さない。
   recoveries.see({ ...recovered, recovery: [{ ...B, current: true }] });
   expect(last()).toMatchObject({ phase: "recovered" });
   // 保存されたら、「まだ保存していません」とは言わない。
   recoveries.see({ ...recovered, dirty: false, sequence: "7" });
-  expect(last()).toEqual({ phase: "recovered", at: { path: SONG, dirty: false }, work });
+  expect(last()).toEqual({ phase: "recovered", at: expect.objectContaining({ path: SONG, dirty: false }), work });
   recoveries.choose("done");
   expect(last()).toEqual(IDLE);
 });

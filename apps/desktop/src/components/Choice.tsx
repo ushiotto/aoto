@@ -6,7 +6,7 @@ interface Props<T extends string> {
   value: T;
   options: readonly T[];
   /** 選択肢の、画面での名前。なければ、値をそのまま出す。 */
-  labels?: Readonly<Record<T, string>>;
+  labels?: Readonly<Partial<Record<T, string>>>;
   /** 割り当ての先としての名前。割り当てられない項目なら、書かない。 */
   map?: ScreenTarget;
   onChange: (value: T) => void;

@@ -19,14 +19,18 @@ const text = (state: RecoveryState) => recoveryDialog(state)?.lines.join("\n");
 const result = (dropped: boolean) =>
   recoveryDialog({
     phase: "recovered",
-    at: { path: null, dirty: true },
+    at: { path: null, dirty: true, project: view().project },
     work: { journal: ENTRY.journal, entries: 1, dropped_last_entry: dropped },
   })?.lines;
 
 test("a performance that was being recorded is told between the edits and the torn line", () => {
   const performance = { placed: 2, knobs: 0, knobs_left_out: 0 };
   const work = { ...WORK, dropped_last_entry: true, performance };
-  const lines = recoveryDialog({ phase: "recovered", at: { path: null, dirty: true }, work })?.lines;
+  const lines = recoveryDialog({
+    phase: "recovered",
+    at: { path: null, dirty: true, project: view().project },
+    work,
+  })?.lines;
   expect(lines).toHaveLength(4);
   expect(lines?.[2]).toContain("演奏を、曲に並べました (2 個)");
 });
@@ -81,7 +85,7 @@ test("a choice that loses something is never the default, and Escape always lose
     { phase: "mismatch", entry: ENTRY, seen },
     { phase: "force", entry: ENTRY, seen },
     { phase: "discard", entry: ENTRY },
-    { phase: "recovered", at: { path: SONG, dirty: true }, work: WORK },
+    { phase: "recovered", at: { path: SONG, dirty: true, project: view().project }, work: WORK },
   ];
   for (const state of states) {
     const dialog = recoveryDialog(state);
@@ -109,7 +113,11 @@ test("the result says when the last edit may be missing", () => {
     "保存していなかったプロジェクト を開いています。まだ保存していません。",
     `記録 ${ENTRY.journal} から、編集 2 件以上を戻しました。`,
   ]);
-  const saved = recoveryDialog({ phase: "recovered", at: { path: SONG, dirty: false }, work: WORK });
+  const saved = recoveryDialog({
+    phase: "recovered",
+    at: { path: SONG, dirty: false, project: view().project },
+    work: WORK,
+  });
   expect(saved?.lines[0]).toBe(`${SONG} を開いています。`);
   expect(result(true)?.[2]).toContain("落ちる直前の編集 1 つ");
 });

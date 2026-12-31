@@ -3,7 +3,7 @@
 // 赤いボタン・⌘W・⌘Q は、どれもここへ来る。終えるのは、終える依頼 (`quit`。CLI の `aoto --live quit [--discard]` と同じもの)
 // が通ったときだけで、保存していない変更を捨てるのは、人が「保存しない」を選んで `discard` を付けた依頼だけ。
 import type { View } from "../types";
-import type { Laid } from "./performing";
+import type { Laid } from "./layFirst";
 import { drained, newOperation, within, type Operation } from "./closeWait";
 import type { Delivery, Pending, Tally } from "./outbox";
 import { READ_WAIT_MS, whyNot } from "./refusal";
@@ -73,7 +73,7 @@ export interface CloseDeps {
   read: () => Promise<View | null>;
   /** 依頼を、ほかの操作と同じ列で送り、結果を下の帯に出す。前提は、`seen` だけ。 */
   send: (seen: View, request: Stated | null) => Promise<Delivery>;
-  /** 録っている演奏があれば、終えて曲に並べる (src/logic/performing.ts の `layFirst`)。 */
+  /** 録っている演奏かノートがあれば、終えて文書に入れる (src/logic/layFirst.ts)。 */
   lay: (view: View) => Promise<Laid>;
   /** 保存の依頼を作る (保存先が無ければ、選んでもらう)。選ぶのをやめたら null。 */
   saveRequest: (seen: View) => Promise<DocumentRequest | null>;

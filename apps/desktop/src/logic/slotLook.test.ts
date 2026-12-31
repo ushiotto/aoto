@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
 import { clip, project, slotState, track, view } from "../test/fixtures";
+import { noteRecording } from "../test/recordingScene";
 import { sameLook, slotLook, type SlotScene } from "./slotLook";
 import { slotsOf } from "./slots";
 
@@ -53,4 +54,13 @@ test("a look is the same when every value is, whatever objects it was made from"
   ]);
   expect(sameLook(lookOf(0, { track: LOOPS }), lookOf(0, { track: cut }))).toBe(false);
   expect(sameLook(lookOf(0, { track: LOOPS }), { ...lookOf(0, { track: LOOPS }), sound: null })).toBe(false);
+});
+
+test("a slot into which notes are played is marked, empty or not", () => {
+  const into = (scene: number) => ({
+    view: view({ project: SONG, note_recording: noteRecording({ track: 10, scene }) }),
+  });
+  expect(lookOf(1, into(2))).toMatchObject({ classes: "clip empty recording", label: "Bass シーン2 録音中" });
+  expect(lookOf(0, into(1))).toMatchObject({ classes: "clip recording", label: "Bass シーン1 Riff 録音中" });
+  expect(lookOf(0, into(2)).recording).toBe(false);
 });
