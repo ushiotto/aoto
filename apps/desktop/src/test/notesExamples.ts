@@ -1,8 +1,10 @@
 // 画面の下に出る行の例のうち、いくつものノートをまとめて直すもの (src/logic/cli.test.ts)。
-import type { Command, QuantizeGrid } from "../types";
+import type { Command, NoteTransform, QuantizeGrid } from "../types";
 
 /** クオンタイズの格子のすべて。 */
 const GRIDS: QuantizeGrid[] = ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/2t", "1/4t", "1/8t", "1/16t", "1/32t"];
+
+const HOW: NoteTransform[] = ["double", "halve", "reverse", "invert"];
 
 /** いくつものノートをまとめて直す。 */
 export const NOTES_EXAMPLES: Command[] = [
@@ -30,5 +32,6 @@ export const NOTES_EXAMPLES: Command[] = [
     amount: 1,
     ends: false,
   })),
+  ...HOW.map((how): Command => ({ type: "notes_transform", track: 1, scene: { clip: 8 }, notes: [{ id: 9 }, 3], how })),
   { type: "notes_quantize", track: 1, scene: 2, notes: [{ id: 9 }], grid: "1/8t", amount: 0.5, ends: true },
 ];

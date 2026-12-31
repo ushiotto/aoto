@@ -7,7 +7,7 @@ pub(crate) fn notes() -> Vec<(Request, bool)> {
     let scene = 1.into();
     let clip: ClipRef = 1.into();
     let note = 1.into();
-    vec![
+    let one = vec![
         ok(Command::SceneAdd {
             name: "Intro".to_owned(),
         }),
@@ -54,7 +54,15 @@ pub(crate) fn notes() -> Vec<(Request, bool)> {
             note,
         }),
         ok(note_add()),
-        // いくつものノートをまとめて。番号と ID を混ぜても、すべてでも。
+    ];
+    one.into_iter().chain(several()).collect()
+}
+
+/// いくつものノートをまとめて (続き)。番号と ID を混ぜても、すべてでも。
+fn several() -> Vec<(Request, bool)> {
+    let track: TrackRef = 1.into();
+    let clip: ClipRef = 1.into();
+    vec![
         ok(note_add()),
         ok(Command::NotesMove {
             track,

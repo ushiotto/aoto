@@ -190,6 +190,7 @@ export type { NoteId } from "./NoteId";
 export type { NoteOf } from "./NoteOf";
 export type { NoteRecorded } from "./NoteRecorded";
 export type { NoteRecording } from "./NoteRecording";
+export type { NoteTransform } from "./NoteTransform";
 export type { NotesRef } from "./NotesRef";
 export type { OutlinePart } from "./OutlinePart";
 export type { Override } from "./Override";
