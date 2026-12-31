@@ -1,4 +1,4 @@
-//! 読み込んだ音 ([`Pcm`]) と、その置き場 ([`Shelf`])。
+//! 読み込んだ音 ([`Pcm`]) と、その置き場 ([`Shelf`])、ウェーブテーブルの表 ([`table`])。
 //!
 //! 音は、作ったあと変わらない。鳴らす側 (計画と、鳴っている発音) は、置き場から借りた手がかり ([`Sample`]) で読む。
 //!
@@ -15,6 +15,7 @@ mod onsets;
 mod outline;
 mod peaks;
 mod shelf;
+pub mod table;
 
 pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
