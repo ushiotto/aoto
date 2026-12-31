@@ -34,8 +34,8 @@ test("choosing a sound asks where it is cut, and the button cuts just that with 
   expect(cuts()).toEqual([
     { op: "table_cut", order: { ...ORDER, dry_run: true, outline: true }, expected_document: seen().expected_document },
   ]);
-  expect(figure().querySelector(".cut-pitched")?.getAttribute("d")).toBe("M0 0V50");
-  expect(figure().querySelector(".cut-unpitched")?.getAttribute("d")).toBe("M500 0V25");
+  expect(figure().querySelector(".cut-pitched")?.getAttribute("d")).toBe("M0 0V24");
+  expect(figure().querySelector(".cut-unpitched")?.getAttribute("d")).toBe("M500 0V12");
   expect(face().getByText(/^波形 2 個 · 1 個は、高さが/u)).toBeDefined();
   await user.click(button());
   await waitFor(() => {

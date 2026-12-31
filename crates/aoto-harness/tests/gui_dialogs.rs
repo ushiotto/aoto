@@ -29,6 +29,8 @@ use serde_json::{json, Value};
 
 #[path = "gui_dialogs/bounces.rs"]
 mod bounces;
+#[path = "gui_dialogs/cuts.rs"]
+mod cuts;
 #[path = "gui_dialogs/exports.rs"]
 mod exports;
 #[path = "gui_dialogs/midi_files.rs"]
@@ -545,6 +547,7 @@ fn sounding_and(
             DENSE => dense(),
             SLOW => beat(gain, 8_000),
             TEETH | "<table>.wav" => teeth(),
+            cuts::GROWL | cuts::ANY_GROWL => cuts::growl(),
             _ => beat(gain, 48_000),
         };
         place.sounds.push(Identity::of(&bytes));
@@ -910,6 +913,7 @@ fn text() -> String {
         .chain(&bounces::scripts())
         .chain(&midi_files::scripts())
         .chain(&slices::scripts())
+        .chain(&cuts::scripts())
         .chain(&performances::scripts())
         .chain(&notes::scripts())
         .chain(&tidying::scripts())

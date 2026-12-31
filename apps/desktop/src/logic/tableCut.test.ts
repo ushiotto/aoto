@@ -118,8 +118,8 @@ test("another job is named while the panel waits for it", () => {
 
 test("the marks are drawn apart: a short one without a pitch, a foot under an open seam", () => {
   const marks = marksOf(REPORT);
-  expect(marksPath(marks, "pitched")).toBe("M0 0V50M900 0V50");
-  expect(marksPath(marks, "unpitched")).toBe("M250 0V25");
+  expect(marksPath(marks, "pitched")).toBe("M0 0V24M900 0V24");
+  expect(marksPath(marks, "unpitched")).toBe("M250 0V12");
   expect(marksPath(marks, "open")).toBe("M900 85V100");
 });
 
@@ -131,9 +131,7 @@ test("the picture of another sound is not shown under the one that is chosen", (
 });
 
 test("a sound is named by its file, and a typed number is whole or nothing", () => {
-  expect(soundName(VIEW, { type: "file", path: "/sounds/saw.wav" })).toBe("saw.wav");
-  expect(soundName(showing(BREAK), { type: "asset", asset: { id: BREAK.id } })).toBe(BREAK.source.name);
-  expect(soundName(VIEW, { type: "asset", asset: { id: 999 } })).toBe("もうない音");
+  expect(soundName("/sounds/saw.wav")).toBe("saw.wav");
   expect([" 64 ", "0", "-1", "1.5", ""].map((typed) => parseCount(typed))).toEqual([64, 0, null, null, null]);
   expect(FADES.slice(0, 3).map((fade) => fadeLabel(fade))).toEqual([
     "つなぎ目は開いたまま",

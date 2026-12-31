@@ -74,11 +74,8 @@ export const parseCount = (typed: string): number | null => (/^\d{1,9}$/u.test(t
 export const chosenAsset = ({ project }: View, source: TableSource | null): Asset | null =>
   source?.type === "asset" && typeof source.asset === "object" ? assetOf(project, source.asset.id) : null;
 
-/** 切る音の、画面での名前。 */
-export const soundName = (view: View, source: TableSource): string =>
-  source.type === "file"
-    ? (source.path.split("/").at(-1) ?? source.path)
-    : (chosenAsset(view, source)?.source.name ?? "もうない音");
+/** ファイルの場所の、名前だけ。 */
+export const soundName = (path: string): string => path.split("/").at(-1) ?? path;
 
 /** 選べない値と、そのわけ。どれも選べるなら null。 */
 export function cutObjection({ source, way, frames, note, waves, start, end }: CutChoices): string | null {
@@ -153,8 +150,8 @@ export const marksOf = ({ waves, frames }: TableCutReport): CutMark[] =>
   waves.map(({ start, unpitched, closed }) => ({ at: start / frames, unpitched, open: !closed }));
 
 const MARKS = {
-  pitched: { top: 0, bottom: 0.5 },
-  unpitched: { top: 0, bottom: 0.25 },
+  pitched: { top: 0, bottom: 0.24 },
+  unpitched: { top: 0, bottom: 0.12 },
   open: { top: 0.85, bottom: 1 },
 } as const;
 

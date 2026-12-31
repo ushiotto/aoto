@@ -46,7 +46,8 @@ export function TableCutter({ id, view, track, assets, prefix, close }: Props) {
       </SoundPicker>
       {source !== null && (
         <>
-          <strong className="fit cut-sound">{soundName(view, source)}</strong>
+          {/* プロジェクトの音は、上の一覧で分かる。 */}
+          {source.type === "file" && <strong className="fit cut-sound">{soundName(source.path)}</strong>}
           <CutFields view={view} choices={choices} range={range} choose={choose} prefix={prefix} />
           {report !== null && (
             <CutWave report={report} stale={stale} choices={choices} choose={choose} prefix={prefix} />
