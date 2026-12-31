@@ -9,6 +9,8 @@ const outline = (start: number, end: number, onsets: number[], left = 0): Sample
   points: [],
   onsets,
   onsets_left_out: left,
+  hit_before: null,
+  last_hit: null,
 });
 const WHOLE = outline(0, 1000, [100, 200, 300]);
 const CUT = outline(0, 1000, [100, 200, 300], 5);
