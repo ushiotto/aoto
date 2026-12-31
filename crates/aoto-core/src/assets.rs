@@ -63,9 +63,27 @@ macro_rules! asset_slots {
 asset_slots! {
     /// サンプラーの音。
     Sample,
+    /// ウェーブテーブルの表にする音。長さが合うものだけ ([`AssetSource::cycles`])。
+    Table,
 }
 
 impl AssetSlot {
+    /// 文の中での呼び方。
+    pub(crate) const fn called(self) -> &'static str {
+        match self {
+            Self::Sample => "sample",
+            Self::Table => "wavetable",
+        }
+    }
+
+    /// `source` を、この場所に置けるか。
+    pub(crate) fn takes(self, source: &AssetSource) -> Result<(), ValueError> {
+        match self {
+            Self::Sample => Ok(()),
+            Self::Table => source.cycles().map(drop),
+        }
+    }
+
     /// デバイス `device_id` のこの場所を、`before` から `after` に書き換える変更。
     pub(crate) const fn change(
         self,
@@ -80,6 +98,30 @@ impl AssetSlot {
                 before,
                 after,
             },
+            Self::Table => Change::Table {
+                track_id,
+                device_id,
+                before,
+                after,
+            },
+        }
+    }
+}
+
+/// 鳴らすのに要るアセットと、その使い方。同じアセットでも、音としてと表としてでは、読み込むものが違う。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// 音のまま (サンプラー、パッド、オーディオクリップ)。
+    Sound(AssetId),
+    /// ウェーブテーブルの表として。
+    Table(AssetId),
+}
+
+impl Need {
+    #[must_use]
+    pub const fn asset(self) -> AssetId {
+        match self {
+            Self::Sound(asset) | Self::Table(asset) => asset,
         }
     }
 }
@@ -149,6 +191,58 @@ impl AssetSource {
     }
 }
 
+/// ウェーブテーブルの 1 周期の長さ (フレーム)。ほかのシンセの書くファイルも、これ。
+pub const TABLE_CYCLE_FRAMES: u64 = 2_048;
+/// 1 つの表に入る周期の数の上限。
+pub const MAX_TABLE_CYCLES: u64 = 256;
+/// ファイル全体で 1 周期とみなす、短いファイルの長さの下限 (フレーム)。
+pub const SHORTEST_TABLE_FRAMES: u64 = 16;
+
+impl AssetSource {
+    /// ウェーブテーブルにしたときの、周期の数。長さだけで決まるので、読まずに分かる: [`TABLE_CYCLE_FRAMES`] の倍数なら、その数。それより
+    /// 短ければ、全体で 1 つ。
+    ///
+    /// # Errors
+    ///
+    /// どちらでもないとき。
+    pub fn cycles(&self) -> Result<u64, ValueError> {
+        let found = self.frames;
+        let whole = found / TABLE_CYCLE_FRAMES;
+        if (SHORTEST_TABLE_FRAMES..TABLE_CYCLE_FRAMES).contains(&found) {
+            return Ok(1);
+        }
+        if found.is_multiple_of(TABLE_CYCLE_FRAMES) && (1..=MAX_TABLE_CYCLES).contains(&whole) {
+            return Ok(whole);
+        }
+        let near = |cycles: u64| cycles * TABLE_CYCLE_FRAMES;
+        let (below, above) = if whole == 0 {
+            (None, Some(SHORTEST_TABLE_FRAMES))
+        } else if whole >= MAX_TABLE_CYCLES {
+            (Some(near(MAX_TABLE_CYCLES)), None)
+        } else {
+            (Some(near(whole)), Some(near(whole + 1)))
+        };
+        Err(ValueError::TableFrames {
+            found,
+            below,
+            above,
+        })
+    }
+}
+
+/// アセット `id` を表にしているデバイスがあれば、`source` が表になるか。アセットの中身を替える前に確かめる。
+pub(crate) fn check_still_a_table(
+    project: &Project,
+    id: AssetId,
+    source: &AssetSource,
+) -> Result<(), ValueError> {
+    let mut devices = project.chains().flat_map(|(_, chain)| chain);
+    if devices.any(|own| own.settings.asset(AssetSlot::Table) == Some(id)) {
+        source.cycles()?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check_asset_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_ASSETS {
         return Err(ValueError::TooManyAssets.into());
@@ -167,7 +261,7 @@ pub(crate) fn asset_uses(project: &Project) -> Vec<(AssetId, Location)> {
         devices.map(move |(device, found)| (found, Location::Device { track, device }))
     });
     let devices =
-        devices.flat_map(|(device, here)| device.settings.assets().map(move |id| (id, here)));
+        devices.flat_map(|(device, here)| device.settings.assets().map(move |(_, id)| (id, here)));
     let pads = (1..).zip(&project.tracks).flat_map(|(track, found)| {
         let pads = (1..).zip(&found.pads);
         pads.filter_map(move |(pad, own)| Some((own.sample?, Location::Pad { track, pad })))
@@ -268,7 +362,7 @@ mod tests {
             *device.settings.asset_mut(slot).expect("the slot") = Some(id);
             assert_ne!(device.settings, before, "{slot:?}");
             assert_eq!(device.settings.asset(slot), Some(id));
-            assert_eq!(device.settings.assets().collect::<Vec<_>>(), [id]);
+            assert_eq!(device.settings.assets().collect::<Vec<_>>(), [(slot, id)]);
             assert!(
                 asset_uses(&project).iter().any(|(used, _)| *used == id),
                 "{slot:?}"

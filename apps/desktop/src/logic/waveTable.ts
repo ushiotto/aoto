@@ -17,6 +17,8 @@ export function bentTo(phase: number, warp: number): number {
 /** 波形の帯: 高いところを左から右へ、低いところを右から左へ結んで閉じる。1 周期の終わりは、頭と同じ高さ。 */
 export function wavePath({ wt_table, wt_position, wt_warp }: Pick<Source, "wt_table" | "wt_position" | "wt_warp">) {
   const waves = WAVE_SHAPES[wt_table];
+  // 音声ファイルから作った表の絵は、ここにはない。
+  if (waves.length === 0) return "";
   const place = wt_position * (waves.length - 1);
   const first = Math.min(Math.floor(place), waves.length - 2);
   const [one = [], other = []] = waves.slice(first, first + 2).map((wave) => heights(wave));

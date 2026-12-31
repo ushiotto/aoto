@@ -3,6 +3,8 @@
 use std::f64::consts::TAU;
 use std::fmt;
 
+use crate::Pcm;
+
 /// 1 フレームで進む位相 (周波数 / サンプルレート) の上限。ナイキスト周波数にあたる。
 pub const MAX_PHASE_INCREMENT: f64 = 0.5;
 /// もとの波形の、1 周期の長さ (サンプル)。
@@ -71,6 +73,8 @@ pub enum WavetableError {
     TooManyFrames { frames: usize },
     /// 有限でない値が入っている。
     NotFinite,
+    /// メモリを確保できない。
+    NoMemory,
 }
 
 impl fmt::Display for WavetableError {
@@ -86,6 +90,7 @@ impl fmt::Display for WavetableError {
                 "a wavetable holds at most {MAX_WAVETABLE_FRAMES} frames, got {frames}"
             ),
             Self::NotFinite => write!(f, "wavetable samples must be finite"),
+            Self::NoMemory => write!(f, "there is no memory for the wavetable"),
         }
     }
 }
@@ -197,7 +202,7 @@ impl Wavetable {
     /// # Errors
     ///
     /// 空のとき、長さが [`WAVETABLE_SIZE`] の倍数でないとき、波形が [`MAX_WAVETABLE_FRAMES`] より多いとき、
-    /// 有限でない値があるとき。
+    /// 有限でない値があるとき、メモリを確保できないとき。
     pub fn from_frames(samples: &[f64]) -> Result<Self, WavetableError> {
         if samples.is_empty() {
             return Err(WavetableError::Empty);
@@ -212,18 +217,69 @@ impl Wavetable {
         if samples.iter().any(|x| !x.is_finite()) {
             return Err(WavetableError::NotFinite);
         }
-        let mut data = Vec::with_capacity(frames * frame_size());
-        let mut halves = Vec::with_capacity(frames * LEVELS);
+        let mut table = Self::with_room(frames).ok_or(WavetableError::NoMemory)?;
         for frame in samples.as_chunks::<WAVETABLE_SIZE>().0 {
-            let mut spectrum: Vec<Complex> = frame.iter().map(|x| [*x, 0.0]).collect();
-            fft(&mut spectrum, false);
-            push_levels((&mut data, &mut halves), &spectrum);
+            table.push(&spectrum_of(frame));
         }
-        Ok(Self {
-            frames,
+        Ok(table)
+    }
+
+    /// 音声ファイルの音を切ったもの: [`WAVETABLE_SIZE`] フレームずつか、それより短ければ、全体で 1 周期。左右は平均する。直流のほかは、何も
+    /// 変えない: 大きさはそろえず、1 を超える値も、段差も、そのまま。
+    ///
+    /// # Errors
+    ///
+    /// 長さが合わないとき ([`aoto_core::AssetSource::cycles`] が通る長さだけが合う)、メモリを確保できないとき。
+    pub fn cut(sound: &Pcm) -> Result<Self, WavetableError> {
+        let len = sound.frames();
+        let short = len < WAVETABLE_SIZE;
+        if !short && !len.is_multiple_of(WAVETABLE_SIZE) {
+            return Err(WavetableError::PartialFrame { len });
+        }
+        let frames = len.div_ceil(WAVETABLE_SIZE);
+        if frames > MAX_WAVETABLE_FRAMES {
+            return Err(WavetableError::TooManyFrames { frames });
+        }
+        let mut table = Self::with_room(frames).ok_or(WavetableError::NoMemory)?;
+        for frame in 0..frames {
+            let from = frame * WAVETABLE_SIZE;
+            let wave: Vec<f64> = (from..len.min(from + WAVETABLE_SIZE))
+                .map(|at| {
+                    let [left, right] = sound.frame(at).map(f64::from);
+                    f64::midpoint(left, right)
+                })
+                .collect();
+            table.push(&if short {
+                stretched_spectrum_of(&wave)
+            } else {
+                spectrum_of(&wave)
+            });
+        }
+        Ok(table)
+    }
+
+    /// 波形 `frames` 個ぶんのメモリを確保した、空の表。
+    fn with_room(frames: usize) -> Option<Self> {
+        let (mut data, mut halves) = (Vec::new(), Vec::new());
+        data.try_reserve_exact(frames * frame_size()).ok()?;
+        halves.try_reserve_exact(frames * LEVELS).ok()?;
+        Some(Self {
+            frames: 0,
             data,
             halves,
         })
+    }
+
+    /// 長さ [`WAVETABLE_SIZE`] のスペクトルの波形を、後ろに足す。
+    fn push(&mut self, spectrum: &[Complex]) {
+        push_levels((&mut self.data, &mut self.halves), spectrum);
+        self.frames += 1;
+    }
+
+    /// 波形 `frames` 個の表が使うメモリ (バイト)。
+    #[must_use]
+    pub const fn bytes_of(frames: u64) -> u64 {
+        frames * ((frame_size() + LEVELS) * size_of::<f32>()) as u64
     }
 
     /// 波形 (フレーム) の数。
@@ -341,6 +397,41 @@ const fn frame_size() -> usize {
     size
 }
 
+fn spectrum_of(wave: &[f64]) -> Vec<Complex> {
+    let mut spectrum: Vec<Complex> = wave.iter().map(|x| [*x, 0.0]).collect();
+    fft(&mut spectrum, false);
+    spectrum
+}
+
+/// [`WAVETABLE_SIZE`] より短い 1 周期 `wave` と、同じ倍音を持つ波形の、長さ [`WAVETABLE_SIZE`] のスペクトル。もとの点では、もとの値を通る。
+fn stretched_spectrum_of(wave: &[f64]) -> Vec<Complex> {
+    let count = wave.len();
+    let turn = |at: usize| (at as f64 / count as f64 * TAU).sin_cos();
+    let turns: Vec<(f64, f64)> = (0..count).map(turn).collect();
+    // 頭の値を引いておく: 直流だけの波形は、丸めも残さず、無音になる。
+    let first = wave.first().copied().unwrap_or_default();
+    let mut spectrum: Vec<Complex> = vec![[0.0, 0.0]; WAVETABLE_SIZE];
+    for harmonic in 1..=count / 2 {
+        let [mut re, mut im] = [0.0, 0.0];
+        for (at, value) in wave.iter().enumerate() {
+            let own = turns.get(at * harmonic % count).copied();
+            let (sin, cos) = own.unwrap_or_default();
+            re += (value - first) * cos;
+            im -= (value - first) * sin;
+        }
+        // いちばん上 (点 2 つで 1 周期) は、正と負の両方の周波数に分ける。
+        let share = if harmonic * 2 == count { 0.5 } else { 1.0 };
+        let scale = share * WAVETABLE_SIZE as f64 / count as f64;
+        let places = [(harmonic, 1.0), (WAVETABLE_SIZE - harmonic, -1.0)];
+        for (place, sign) in places {
+            if let Some(bin) = spectrum.get_mut(place) {
+                *bin = [re * scale, sign * im * scale];
+            }
+        }
+    }
+    spectrum
+}
+
 /// 長さ [`WAVETABLE_SIZE`] のスペクトルから、倍音を半分ずつ減らした [`LEVELS`] 段の表を作って `data` の後ろに、前半の平均を `halves` の後ろに足す。
 fn push_levels((data, halves): (&mut Vec<f32>, &mut Vec<f32>), spectrum: &[Complex]) {
     let scale = 1.0 / WAVETABLE_SIZE as f64;
@@ -450,5 +541,128 @@ mod tests {
         }
         assert!(worst < -65.0, "{worst}");
         assert!(error_db(far, 18.0) < -50.0);
+    }
+
+    fn sound(channels: u16, samples: &[f64]) -> Pcm {
+        let rate = aoto_core::SampleRate::new(44_100).expect("rate");
+        let frames = samples.len() / usize::from(channels);
+        let mut loader = crate::Loader::new(frames as u64, channels, rate).expect("memory");
+        loader.push(samples);
+        loader.finish().expect("complete")
+    }
+
+    /// `frame` 番めの波形の、全部の倍音がある段 (前後の点は除く)。
+    fn whole(table: &Wavetable, frame: usize) -> Vec<f64> {
+        let own = table.step(frame, 0);
+        own[BEFORE..own.len() - AFTER]
+            .iter()
+            .map(|x| f64::from(*x))
+            .collect()
+    }
+
+    /// 切った表は、もとの点で、もとの値から直流を引いた値を通る: 大きさはそろえず、1 を超えても、段差も、そのまま。
+    #[test]
+    fn a_cut_sound_keeps_its_level_its_edges_and_what_is_over_full_scale() {
+        let square = |at: usize| if at < 700 { 3.0 } else { -1.5 };
+        let quiet = |at: usize| (TAU * at as f64 / 2_048.0).sin() * 0.01;
+        let mut both: Vec<f64> = (0..WAVETABLE_SIZE).map(square).collect();
+        both.extend((0..WAVETABLE_SIZE).map(quiet));
+        let table = Wavetable::cut(&sound(1, &both)).expect("two cycles");
+        assert_eq!(table.frames(), 2);
+        for (frame, wave) in both.chunks(WAVETABLE_SIZE).enumerate() {
+            let mean = wave.iter().sum::<f64>() / 2_048.0;
+            // ナイキストの成分だけは、表に入らない。
+            let top = wave.iter().enumerate();
+            let top = top
+                .map(|(at, x)| if at % 2 == 0 { *x } else { -x })
+                .sum::<f64>()
+                / 2_048.0;
+            let steps = length_of(0) / WAVETABLE_SIZE;
+            let read = whole(&table, frame);
+            for (at, x) in wave.iter().enumerate() {
+                let odd = if at % 2 == 0 { top } else { -top };
+                let far = (read[at * steps] - (x - mean - odd)).abs();
+                assert!(far < 1e-5, "{frame} {at}: {far}");
+            }
+        }
+    }
+
+    /// 短い 1 周期は、どの長さでも、同じ倍音のまま伸ばす: もとの点では、もとの値を通る。
+    #[test]
+    fn a_short_cycle_is_stretched_without_new_harmonics() {
+        for count in [16, 17, 100, 600, 1_023, 1_024, 2_047] {
+            let wave: Vec<f64> = (0..count)
+                .map(|at| {
+                    let phase = f64::from(at) / f64::from(count);
+                    0.7 * (TAU * phase).sin() - 1.3 * (TAU * phase * 5.0).cos() + 0.4
+                })
+                .collect();
+            let table = Wavetable::cut(&sound(1, &wave)).expect("one cycle");
+            assert_eq!(table.frames(), 1);
+            let read = whole(&table, 0);
+            for (at, value) in read.iter().enumerate() {
+                let phase = at as f64 / read.len() as f64;
+                let own = 0.7 * (TAU * phase).sin() - 1.3 * (TAU * phase * 5.0).cos();
+                assert!((value - own).abs() < 1e-5, "{count} {at}: {value} {own}");
+            }
+        }
+        // 点 2 つで 1 周期の、いちばん上の倍音も、大きさを保つ。
+        let wave: Vec<f64> = (0..16)
+            .map(|at| if at % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
+        let table = Wavetable::cut(&sound(1, &wave)).expect("one cycle");
+        let peak = whole(&table, 0).into_iter().fold(0.0, f64::max);
+        assert!((peak - 1.0).abs() < 1e-5, "{peak}");
+    }
+
+    /// 左右は平均する。直流だけの周期と、打ち消し合う左右は、ちょうど無音。
+    #[test]
+    fn sides_are_averaged_and_a_level_alone_is_silence() {
+        let sides: Vec<f64> = (0..WAVETABLE_SIZE)
+            .flat_map(|at| {
+                let own = (TAU * at as f64 / 2_048.0).sin();
+                [own, own * 0.5]
+            })
+            .collect();
+        let table = Wavetable::cut(&sound(2, &sides)).expect("one cycle");
+        let peak = whole(&table, 0).into_iter().fold(0.0, f64::max);
+        assert!((peak - 0.75).abs() < 1e-5, "{peak}");
+        for level in [0.1, 0.8] {
+            for count in [16, 33, 600, 2_047, 2_048] {
+                let flat = Wavetable::cut(&sound(1, &vec![level; count])).expect("one cycle");
+                assert!(
+                    flat.data.iter().chain(&flat.halves).all(|x| *x == 0.0),
+                    "{count}"
+                );
+            }
+            let against = [level, -level].repeat(WAVETABLE_SIZE);
+            let flat = Wavetable::cut(&sound(2, &against)).expect("one cycle");
+            assert!(flat.data.iter().all(|x| *x == 0.0));
+        }
+    }
+
+    /// 大きさは、読む前に言うとおり。決まりに合わない長さは、切らない。
+    #[test]
+    fn a_table_takes_the_memory_it_says_and_no_odd_length() {
+        for frames in [1, 3] {
+            let table =
+                Wavetable::cut(&sound(1, &vec![0.0; frames * WAVETABLE_SIZE])).expect("a table");
+            let held = (table.data.capacity() + table.halves.capacity()) * 4;
+            assert_eq!(held as u64, Wavetable::bytes_of(frames as u64));
+        }
+        let cut = |len: usize| Wavetable::cut(&sound(1, &vec![0.0; len])).map(drop);
+        assert_eq!(cut(3_000), Err(WavetableError::PartialFrame { len: 3_000 }));
+        let frames = MAX_WAVETABLE_FRAMES + 1;
+        assert_eq!(
+            cut(frames * WAVETABLE_SIZE),
+            Err(WavetableError::TooManyFrames { frames })
+        );
+    }
+
+    /// 切り方の決まりは `aoto-core` の表 ([`aoto_core::AssetSource::cycles`]) が持つ。長さと上限が、同じ。
+    #[test]
+    fn the_model_and_the_table_agree_on_the_sizes() {
+        assert_eq!(aoto_core::TABLE_CYCLE_FRAMES, WAVETABLE_SIZE as u64);
+        assert_eq!(aoto_core::MAX_TABLE_CYCLES, MAX_WAVETABLE_FRAMES as u64);
     }
 }

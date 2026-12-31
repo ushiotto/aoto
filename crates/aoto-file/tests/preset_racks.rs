@@ -186,6 +186,7 @@ fn the_largest_racks_leave_room_for_the_devices() {
         bypassed: false,
         settings: gain,
         sound: None,
+        table: None,
         key_left_out: false,
         pads: Vec::new(),
     };

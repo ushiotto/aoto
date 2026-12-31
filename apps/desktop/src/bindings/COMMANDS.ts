@@ -1059,6 +1059,12 @@ export const CLI_ORDER = {
       "track"
     ]
   },
+  "track_clear_table": {
+    "flags": [],
+    "words": [
+      "track"
+    ]
+  },
   "track_duplicate": {
     "flags": [],
     "words": [
@@ -1140,6 +1146,13 @@ export const CLI_ORDER = {
     "words": [
       "track",
       "soloed"
+    ]
+  },
+  "track_set_table": {
+    "flags": [],
+    "words": [
+      "track",
+      "asset"
     ]
   },
   "track_stop": {

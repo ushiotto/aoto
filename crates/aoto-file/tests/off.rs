@@ -30,6 +30,8 @@ fn an_older_version_has_no_track_that_is_off() {
     let bare = |file: &Value| {
         let text = file.to_string().replace(",\"off\":false", "");
         let text = text.replace(",\"off\":true", "");
+        // 版 48 の、表にする音を選んでいないこと。
+        let text = text.replace(",\"table\":null", "");
         serde_json::from_str::<Value>(&text).expect("json")
     };
     let sample = sample();

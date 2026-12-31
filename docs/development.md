@@ -427,6 +427,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 音源の部品 (`aoto_engine::synth`) は、処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
 | FM の発音は、途中から鳴らしても、頭から鳴らしたものと合う。ブロックの切り方で変わらない。鳴っているあいだに回したつまみは、跳ねずに効く | `aoto-engine/src/voices/fm.rs` のテスト、`aoto-engine/tests/fm.rs` | 3 |
 | ウェーブテーブルの発音も同じ。表は折り返さず、ワープしても直流が残らない | `aoto-engine/src/voices/wavetable.rs`・`tables.rs` のテスト、`aoto-engine/tests/wavetable.rs` | 3 |
+| 音声ファイルから作った表 (`own`) は、長さの合うものだけを選べる (コマンドでもファイルでも)。aoto の表より折り返さず、同じ波なら 1 ビットも違わない。鳴っているあいだに替えても、借りているあいだは手放さず、音声スレッドで解放しない | `aoto-core/tests/tables.rs`、`aoto-file/tests/own_tables.rs`、`aoto-pcm/src/table.rs`・`shelf.rs` のテスト、`aoto-engine/tests/own_table.rs`・`realtime.rs` | 3 |
 | アナログの発音を横に並べてフィルターに通しても、どの発音と並んだか・ブロックの切り方・組の中で終わったかで、1 ビットも変わらない。途中から鳴らした音は、決めた ms のうちに落ち着く | `aoto-engine/src/synth/group.rs`・`voices/analog.rs` のテスト、`aoto-engine/tests/analog.rs` | 3 |
 | パラメータの表の選択肢は、どれも名前から読み戻せる (CLI で打てる) | `aoto-core/tests/devices.rs` の `every_choice_of_the_table_is_read_back_from_its_name` | 3 |
 | オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |
