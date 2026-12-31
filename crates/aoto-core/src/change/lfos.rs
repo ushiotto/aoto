@@ -1,12 +1,12 @@
 //! LFOの変更。
 
-use crate::change::checks::check_track_targets;
+use crate::change::checks::{check_master_targets, check_track_targets};
 use crate::change::family::Lfos;
 use crate::change::find::{broken, insertion, position, track_by_id};
 use crate::change::sizes::lfo_bytes;
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
-use crate::ids::TrackId;
+use crate::ids::{Host, TrackId};
 use crate::lfo::Lfo;
 use crate::project::Project;
 
@@ -86,30 +86,41 @@ impl Lfos<'_> {
     }
 }
 
-/// トラック `track_id` の `lfo` 番め (1 始まり) の LFO を `from` から `to` にする (`None` なら、ない)。
+/// `host` の `lfo` 番め (1 始まり) の LFO を `from` から `to` にする (`None` なら、ない)。
 fn put_lfo(
     project: &mut Project,
-    (track_id, lfo): (TrackId, usize),
+    (host, lfo): (Host<TrackId>, usize),
     from: Option<&Lfo>,
     to: Option<&Lfo>,
 ) -> Result<(), CommandError> {
-    let track = track_by_id(project, track_id)?;
+    let lfos = lfos_mut(project, host)?;
     let index = match from {
-        Some(_) => position(lfo, track.lfos.len(), "LFO")?,
-        None => insertion(lfo, track.lfos.len(), "LFO")?,
+        Some(_) => position(lfo, lfos.len(), "LFO")?,
+        None => insertion(lfo, lfos.len(), "LFO")?,
     };
     let kept = from.zip(to).is_none_or(|(from, to)| from.id == to.id);
-    if !kept || from.is_some_and(|from| track.lfos.get(index) != Some(from)) {
+    if !kept || from.is_some_and(|from| lfos.get(index) != Some(from)) {
         return Err(broken(format!(
-            "LFO {lfo} of track {track_id} is not the one that was recorded"
+            "LFO {lfo} of {} is not the one that was recorded",
+            host.named()
         )));
     }
-    let before = track.lfos.clone();
+    let before = lfos.clone();
     let taken = index..index + usize::from(from.is_some());
-    track.lfos.splice(taken, to.cloned());
-    let checked = check_track_targets(track);
+    lfos.splice(taken, to.cloned());
+    let checked = match host {
+        Host::Master => check_master_targets(&project.master),
+        Host::Track(id) => check_track_targets(track_by_id(project, id)?),
+    };
     if checked.is_err() {
-        track.lfos = before;
+        *lfos_mut(project, host)? = before;
     }
     checked
+}
+
+fn lfos_mut(project: &mut Project, host: Host<TrackId>) -> Result<&mut Vec<Lfo>, CommandError> {
+    Ok(match host {
+        Host::Master => &mut project.master.lfos,
+        Host::Track(id) => &mut track_by_id(project, id)?.lfos,
+    })
 }

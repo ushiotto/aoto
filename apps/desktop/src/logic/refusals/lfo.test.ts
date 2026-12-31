@@ -14,6 +14,6 @@ test("the controls have the names of the panel, and shares are in percent", () =
 });
 
 test("a target that is gone is only that", () => {
-  expect(missing(104)).toBe("LFO の先の「Bass 4 Filter」の「Cutoff」が、このトラックにありません");
+  expect(missing(104)).toBe("LFO の先の「Bass 4 Filter」の「Cutoff」が、もうありません");
   expect(missing(999)).toBe("そのデバイスは、もうありません");
 });

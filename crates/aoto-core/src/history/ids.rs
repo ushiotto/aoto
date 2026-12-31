@@ -97,6 +97,10 @@ fn rack_ids(racks: &[Rack], track: Option<u64>, out: &mut Vec<(u64, Named)>) {
     }
 }
 
+fn lfo_ids(lfos: &[Lfo], track: Option<u64>, out: &mut Vec<(u64, Named)>) {
+    out.extend(lfos.iter().map(|own| (own.id.raw(), (Kind::Lfo, track))));
+}
+
 fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     out.push((track.id.raw(), (Kind::Track(track.role), None)));
     let devices = track.devices.iter();
@@ -104,8 +108,7 @@ fn track_ids(track: &Track, out: &mut Vec<(u64, Named)>) {
     rack_ids(&track.racks, Some(track.id.raw()), out);
     let pads = track.pads.iter();
     out.extend(pads.map(|pad| (pad.id.raw(), (Kind::Pad, Some(track.id.raw())))));
-    let lfos = track.lfos.iter();
-    out.extend(lfos.map(|lfo| (lfo.id.raw(), (Kind::Lfo, Some(track.id.raw())))));
+    lfo_ids(&track.lfos, Some(track.id.raw()), out);
     for clip in track.clips.iter().flatten() {
         clip_ids(clip, Kind::Clip, track.id.raw(), out);
     }
@@ -133,6 +136,7 @@ impl Ids {
         let master = project.master.devices.iter();
         all.extend(master.map(|device| (device.id.raw(), device_named(device, None))));
         rack_ids(&project.master.racks, None, &mut all);
+        lfo_ids(&project.master.lfos, None, &mut all);
         let mut ids = Self {
             next_id,
             known: BTreeMap::new(),
@@ -269,7 +273,8 @@ impl Ids {
                 after,
                 ..
             } => {
-                let named = |own: &Lfo| (own.id.raw(), (Kind::Lfo, Some(track_id.raw())));
+                let host = track_id.track().map(Raw::raw);
+                let named = |own: &Lfo| (own.id.raw(), (Kind::Lfo, host));
                 match (before, after) {
                     (Some(own), None) => removed.push(named(own)),
                     (None, Some(own)) => added.push(named(own)),

@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::devices::Device;
 use crate::envelope::Envelope;
+use crate::lfo::Lfo;
 use crate::parameters::{Scaling, Smoothing, Unit};
 use crate::project::SameBits;
 use crate::racks::Rack;
@@ -326,6 +327,10 @@ pub struct Master {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Envelope>>", optional))]
     pub lines: Vec<Envelope>,
+    /// マスターの値 (音量と、デバイスのパラメータ) を揺らす LFO。決まりは [`crate::Track::lfos`] と同じ。1 つもなければ、JSON には現れない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
+    pub lfos: Vec<Lfo>,
 }
 
 impl Default for Master {
@@ -335,6 +340,7 @@ impl Default for Master {
             devices: Vec::new(),
             racks: Vec::new(),
             lines: Vec::new(),
+            lfos: Vec::new(),
         }
     }
 }
@@ -347,11 +353,13 @@ impl PartialEq for Master {
             devices,
             racks,
             lines,
+            lfos,
         } = self;
         volume_db.same_bits(&other.volume_db)
             && *devices == other.devices
             && *racks == other.racks
             && *lines == other.lines
+            && *lfos == other.lfos
     }
 }
 

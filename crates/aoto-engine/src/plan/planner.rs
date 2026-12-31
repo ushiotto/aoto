@@ -368,7 +368,7 @@ impl Planner {
                     let lanes = TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
                         self.lanes.of(clip, bpm, self.rate)
                     });
-                    let mods = TrackMods::of(track, self.rate);
+                    let mods = TrackMods::of(&track.lfos, self.rate);
                     TrackPlan {
                         dials: Dials::of(track, &source, (&lanes, &mods), self.rate),
                         edges,
@@ -430,6 +430,7 @@ impl Planner {
         let own = (Host::Master, project.master.lines.as_slice());
         let song = self.lanes.along_the_song(own, bpm, self.rate);
         let master_lanes = TrackLanes::of_master(&project.master, runtime.hands(), song);
+        let master_mods = TrackMods::of(&project.master.lfos, self.rate);
         self.kept = kept;
         self.names = names;
         self.lanes.turn();
@@ -442,12 +443,13 @@ impl Planner {
             racks: racks(
                 &tracks,
                 (&master, &layouts.master),
-                (&master_lanes, mixed),
+                (&master_lanes, &master_mods, mixed),
                 &mut self.tanks,
                 self.rate,
             ),
             master_db: project.master.volume_db,
             master_lanes,
+            master_mods,
             mixed,
             launches: runtime.launches(),
             rows: Rows::of(project, runtime),

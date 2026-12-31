@@ -405,8 +405,9 @@ fn what_does_not_fit_is_refused_and_changes_nothing() {
         assert_eq!(why, Misfit::NotARack, "{name}");
         assert!(why.to_string().contains("rack-remove"), "{why}");
     }
-    let why = misfit(&mut app, &load("swaying", HostRef::Master, to));
-    assert_eq!(why, Misfit::NoLfoHere);
+    // LFO のあるラックも、マスターに入る。
+    run(&mut app, &load("swaying", HostRef::Master, to));
+    assert_eq!(project(&app).master.lfos.len(), 1);
 
     // LFO のないラックは、マスターにも入る。位置 0 は、ない。
     let mut still = work.app({

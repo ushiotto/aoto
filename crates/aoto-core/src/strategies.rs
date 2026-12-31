@@ -664,7 +664,13 @@ pub fn envelopes() -> impl Strategy<Value = Command> {
 
 /// LFO を足す・変える・消す編集。範囲の少し外の値と、動かせない先も出る。
 pub fn lfos() -> impl Strategy<Value = Command> {
-    let on = || prop_oneof![6 => (1usize..4).prop_map(Ref::Position), 1 => track()];
+    let on = || {
+        prop_oneof![
+            6 => (1usize..4).prop_map(HostRef::from),
+            1 => track().prop_map(Host::Track),
+            2 => Just(Host::Master),
+        ]
+    };
     let lfo = || prop_oneof![8 => (0usize..4).prop_map(Ref::Position), 1 => selector::<LfoId>(9)];
     let rate = || {
         prop_oneof![
