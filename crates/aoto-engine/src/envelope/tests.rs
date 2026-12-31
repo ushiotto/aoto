@@ -897,6 +897,17 @@ proptest! {
     }
 }
 
+/// もう過ぎた線が、テンポが替わって急になり、頭での飛びになっても、いま鳴っている線は飛ばない。
+#[test]
+fn a_line_already_passed_that_grows_steep_at_a_new_tempo_is_no_jump_here() {
+    // 1 つめの線は、120 BPM で 420 フレーム、300 BPM で 168 フレーム。つなぎは、短くても 192 フレーム。
+    let points = vec![(0, 0.1, LINE), (700, 0.9, LINE), (12_000, 0.2, None)];
+    for to in 0..TARGETS.len() {
+        let deeds = vec![(3_571, Deed::Tempo(300.0))];
+        compare(Start::Clip, &[(1, to, points.clone())], deeds).expect("no jump");
+    }
+}
+
 /// 名前と、[`compare`] に渡すもの。
 type Corner = (Start, &'static str, Vec<Drawn>, Vec<(usize, Deed)>);
 
