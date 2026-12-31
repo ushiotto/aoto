@@ -43,10 +43,10 @@ test("the sight is the whole song until it is moved, and stays inside when the s
 
 test("marks are beats when there is room, else bars, else every 2, 4, 8 bars", () => {
   expect(marksIn({ start: 2, end: 6 }, 400, FOUR)).toEqual([
-    { beat: 2, bar: null, fits: true },
-    { beat: 3, bar: null, fits: true },
-    { beat: 4, bar: 2, fits: true },
-    { beat: 5, bar: null, fits: true },
+    { beat: 2, bar: null, left: 0, fits: true },
+    { beat: 3, bar: null, left: 100, fits: true },
+    { beat: 4, bar: 2, left: 200, fits: true },
+    { beat: 5, bar: null, left: 300, fits: true },
   ]);
   expect(marksIn({ start: 0, end: 16 }, 400, FOUR).map(({ bar }) => bar)).toEqual([1, 2, 3, 4]);
   expect(marksIn({ start: 0, end: 64 }, 400, FOUR).map(({ bar }) => bar)).toEqual([1, 3, 5, 7, 9, 11, 13, 15]);

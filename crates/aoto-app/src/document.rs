@@ -411,7 +411,8 @@ impl Document {
     }
 
     /// 開いているファイルと、読んだか保存したときの中身。
-    pub(crate) fn file(&self) -> (Option<PathBuf>, Option<Identity>) {
+    #[must_use]
+    pub fn file(&self) -> (Option<PathBuf>, Option<Identity>) {
         (self.path.clone(), self.base)
     }
 

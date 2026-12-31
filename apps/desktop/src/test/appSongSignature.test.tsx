@@ -64,7 +64,8 @@ test("the button puts a change at the bar of the playhead, and opens it to be ch
 test("the bars of the ruler start again at a change", async () => {
   await open(changingSong(change(8, 3)));
   await press("Song");
-  expect(numbers().slice(0, 4)).toEqual(["1", "2", "3", "4"]);
+  // 3 小節めの番号は、旗が言う。重なる番号は、一部だけ見えないように、書かない。
+  expect([numbers().slice(0, 4), flag().textContent]).toEqual([["1", "2", "", "4"], "3 3/4"]);
   // 2 小節めから 3 小節めまで (4/4) と、3 小節めから 4 小節めまで (3/4)。
   const [, second = 0, third = 0, fourth = 0] = Array.from(document.querySelectorAll<HTMLElement>(".song-bar"), (one) =>
     Number(one.style.left.replace("px", "")),

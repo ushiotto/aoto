@@ -218,7 +218,11 @@ impl Rig {
                 (&turn.now, &turn.before.live),
                 (self.direct.document(), &turn.before.direct),
             ] {
-                let ended = saves && now.session() == &settled(before.session());
+                // 終わるのは、ジェスチャーだけ。場所も、保存してある状態も、前のまま。
+                let beside = |own: &Document| (own.id(), own.dirty(), own.file());
+                let ended = saves
+                    && now.session() == &settled(before.session())
+                    && beside(now) == beside(before);
                 prop_assert!(ended || now == before, "aoto --live {:?}", turn.arguments);
             }
             prop_assert_eq!(turn.now.session(), self.direct.document().session());
