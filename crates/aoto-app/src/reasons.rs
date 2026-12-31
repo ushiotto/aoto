@@ -365,7 +365,6 @@ fn place(why: &Misfit) -> Option<PresetPlace> {
         Misfit::OtherPart => PresetPlace::OtherPart,
         Misfit::WholeRack => PresetPlace::WholeRack,
         Misfit::NotARack => PresetPlace::NotARack,
-        Misfit::NoLfoHere => PresetPlace::NoLfoHere,
         // コマンドの理由として届く (`answers.rs`)。
         Misfit::Refused(_)
         // 画面からは起こせない。
