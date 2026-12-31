@@ -31,6 +31,7 @@ use crate::launch::ClipLaunchSettings;
 use crate::project::{check_clip, Clip, Project, Track};
 use crate::time::{Beats, MIN_CLIP_LOOP, TICKS_PER_BEAT};
 use crate::transport::MAX_SONG_BEATS;
+use crate::value_error::ValueError;
 
 /// 配置の数の上限 (文書の全体で)。
 pub const MAX_PLACEMENTS: usize = 4_096;
@@ -132,15 +133,10 @@ const fn between(from: Beats, to: Beats) -> Beats {
 /// 曲に置ける範囲か。
 fn check_range(start: Beats, end: Beats) -> Result<(), CommandError> {
     if end.to_f64() > MAX_SONG_BEATS {
-        return Err(CommandError::InvalidValue(format!(
-            "a placement must lie between 0 and {MAX_SONG_BEATS} beats"
-        )));
+        return Err(ValueError::PlacementRange.into());
     }
     if between(start, end) < MIN_PLACEMENT {
-        return Err(CommandError::InvalidValue(format!(
-            "a placement must be at least {} beats long",
-            MIN_PLACEMENT.to_f64()
-        )));
+        return Err(ValueError::ShortPlacement.into());
     }
     Ok(())
 }
@@ -149,9 +145,7 @@ fn check_range(start: Beats, end: Beats) -> Result<(), CommandError> {
 fn check_times((start, end): Span, offset: Beats) -> Result<(), CommandError> {
     check_range(start, end)?;
     if offset > Beats::whole(MAX_OFFSET_BEATS) {
-        return Err(CommandError::InvalidValue(format!(
-            "a placement can start at most {MAX_OFFSET_BEATS} beats into its clip"
-        )));
+        return Err(ValueError::PlacementOffset.into());
     }
     Ok(())
 }
@@ -261,9 +255,7 @@ pub(crate) fn check_song(track: &Track) -> Result<(), (usize, String)> {
 
 pub(crate) fn check_placement_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_PLACEMENTS {
-        return Err(CommandError::InvalidValue(format!(
-            "a project holds at most {MAX_PLACEMENTS} placements in its song, and this would make {count}"
-        )));
+        return Err(ValueError::TooManyPlacements { found: count }.into());
     }
     Ok(())
 }
@@ -686,9 +678,7 @@ impl Project {
         };
         let longest = row().filter_map(|(_, clip)| clip).map(Clip::period).max();
         if longest.is_none() && !(rests && length.is_some()) {
-            return Err(CommandError::InvalidValue(
-                "the scene has no clips: give both --length and --rests to put it into the song as a rest".to_owned(),
-            ));
+            return Err(ValueError::EmptyScene.into());
         }
         let length = length.unwrap_or_else(|| {
             let bar = self.transport.time_signature.bar().ticks();
@@ -838,11 +828,11 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         let (own, found) = self.placed(track, placement)?;
         if at <= found.start || at >= found.end {
-            return Err(CommandError::InvalidValue(format!(
-                "a split must be inside the placement ({} to {} beats)",
-                found.start.to_f64(),
-                found.end.to_f64()
-            )));
+            return Err(ValueError::Split {
+                start: found.start.to_f64(),
+                end: found.end.to_f64(),
+            }
+            .into());
         }
         let parts = found.parted(&[(found.start, at), (at, found.end)], ids)?;
         parts.iter().try_for_each(Placement::check_times)?;

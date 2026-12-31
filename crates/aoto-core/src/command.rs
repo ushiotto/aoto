@@ -26,6 +26,7 @@ use crate::routing::{RoutingError, TrackRole};
 use crate::scene_follow::{SceneDeed, SceneFollowUnit};
 use crate::song::MAX_PARTS;
 use crate::transport::SongPosition;
+use crate::value_error::ValueError;
 use crate::warp::{WarpError, WarpScale};
 
 /// 組 1 つの行き先。
@@ -1489,7 +1490,7 @@ pub enum CommandError {
     #[error("{0}")]
     Rack(#[from] RackError),
     #[error("invalid value: {0}")]
-    InvalidValue(String),
+    InvalidValue(#[from] ValueError),
     /// コマンドが前提にした revision が、いまの revision と違う。何も変えていない。
     #[error(
         "the project is at revision {actual}, but the command expected revision {expected}: \

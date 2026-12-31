@@ -16,6 +16,7 @@ use crate::command::CommandError;
 use crate::follow::{check_values, FollowDeed};
 use crate::ids::{ClipRef, InvalidSelector, SceneId, SceneRef};
 use crate::time::{Beats, TimeSignature, TICKS_PER_BEAT};
+use crate::value_error::FollowOf;
 
 /// シーンのフォローアクションの間隔の下限 (1 拍)。
 pub const MIN_SCENE_FOLLOW: Beats = Beats::from_ticks(TICKS_PER_BEAT);
@@ -161,11 +162,7 @@ pub struct SceneFollow {
 impl SceneFollow {
     /// 値が、コマンドの範囲に入っているか。
     pub(crate) fn check(&self) -> Result<(), CommandError> {
-        check_values(
-            self.count,
-            (self.chance_a, self.chance_b),
-            ("beats or bars", "scene-clear-follow"),
-        )
+        check_values(self.count, (self.chance_a, self.chance_b), FollowOf::Scene)
     }
 
     /// 名指ししているシーン。

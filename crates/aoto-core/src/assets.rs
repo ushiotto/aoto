@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::CommandError;
 use crate::ids::AssetId;
 use crate::time::{MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
+use crate::value_error::ValueError;
 use crate::{Identity, Location, Project};
 
 /// アセット 1 つの大きさの上限 (バイト)。1 GiB。
@@ -79,33 +80,29 @@ impl AssetSource {
             frames,
         } = self;
         let bytes = content.bytes();
-        let invalid = |problem: String| Err(CommandError::InvalidValue(problem));
+        let invalid = |why: ValueError| Err(why.into());
         if name.is_empty() || name.len() > MAX_ASSET_NAME_BYTES {
-            return invalid(format!(
-                "an asset name must be 1 to {MAX_ASSET_NAME_BYTES} bytes long"
-            ));
+            return invalid(ValueError::AssetName);
         }
         if !(1..=MAX_ASSET_BYTES).contains(&bytes) {
-            return invalid(format!(
-                "an asset must be 1 to {MAX_ASSET_BYTES} bytes, not {bytes}"
-            ));
+            return invalid(ValueError::AssetBytes { found: bytes });
         }
         if !(1..=MAX_ASSET_CHANNELS).contains(channels) {
-            return invalid(format!(
-                "an asset must have 1 to {MAX_ASSET_CHANNELS} channels, not {channels}"
-            ));
+            return invalid(ValueError::AssetChannels { found: *channels });
         }
         if !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(sample_rate) {
-            return invalid(format!(
-                "the sample rate of an asset must be {MIN_SAMPLE_RATE_HZ} to {MAX_SAMPLE_RATE_HZ} Hz, not {sample_rate}"
-            ));
+            return invalid(ValueError::AssetRate {
+                found: *sample_rate,
+            });
         }
         // いちばん小さい形式 (16 bit) でも 1 サンプル 2 バイト。ファイルに入りきらない長さは、嘘。
         let least = frames.saturating_mul(u64::from(*channels) * 2);
         if *frames == 0 || least > bytes {
-            return invalid(format!(
-                "an asset of {bytes} bytes cannot hold {frames} frames of {channels} channels"
-            ));
+            return invalid(ValueError::AssetFrames {
+                bytes,
+                frames: *frames,
+                channels: *channels,
+            });
         }
         Ok(())
     }
@@ -113,9 +110,7 @@ impl AssetSource {
 
 pub(crate) fn check_asset_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_ASSETS {
-        return Err(CommandError::InvalidValue(format!(
-            "a project holds at most {MAX_ASSETS} assets"
-        )));
+        return Err(ValueError::TooManyAssets.into());
     }
     Ok(())
 }

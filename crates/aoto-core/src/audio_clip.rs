@@ -24,6 +24,7 @@ use crate::command::CommandError;
 use crate::ids::{AssetId, ClipId};
 use crate::parameters::{Scaling, Unit};
 use crate::project::{ClipContent, Project, SameBits, Track, MAX_CLIP_BEATS};
+use crate::value_error::ValueError;
 use crate::warp::Warp;
 use crate::AssetSource;
 
@@ -57,10 +58,12 @@ impl FrameSpan {
         if self.start < self.end && self.end <= frames {
             return Ok(());
         }
-        Err(CommandError::InvalidValue(format!(
-            "a range of frames must start before it ends and end at {frames} or earlier, but it is {} to {}",
-            self.start, self.end
-        )))
+        Err(ValueError::FrameRange {
+            start: self.start,
+            end: self.end,
+            frames,
+        }
+        .into())
     }
 }
 
@@ -268,9 +271,7 @@ pub(crate) fn check_start_frame(start: u64, frames: u64) -> Result<(), CommandEr
     if start < frames {
         return Ok(());
     }
-    Err(CommandError::InvalidValue(format!(
-        "the start must be a frame before {frames}, not {start}"
-    )))
+    Err(ValueError::StartFrame { start, frames }.into())
 }
 
 /// `source` を `bpm` で 1 度鳴らしきる長さ (拍)。整数の拍に切り上げる: 拍に合わせて作られたループなら、ちょうどその拍数になる。

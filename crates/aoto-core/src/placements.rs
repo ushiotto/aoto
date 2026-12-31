@@ -18,6 +18,7 @@ use crate::ids::{ClipId, IdAllocator, InvalidSelector, PlacementRef, Ref, TrackI
 use crate::project::{Clip, Project, Track};
 use crate::song::{lay, Laid, Placement, SongPlace};
 use crate::time::Beats;
+use crate::value_error::{Misfit, ValueError};
 
 /// 曲の、いくつもの配置の指し方: 中のクリップの ID の並び、またはすべて。
 ///
@@ -121,32 +122,23 @@ pub(crate) struct Shift {
 impl Shift {
     /// `own` を曲の上でずらした始まりと終わり。曲の頭より前なら断る (終わりの上限は、置くときに見る)。
     fn moved(self, own: &Placement) -> Result<(Beats, Beats), CommandError> {
-        let by = Beats::from_f64(self.beats.abs())
-            .map_err(|error| CommandError::InvalidValue(error.to_string()))?;
+        let by = Beats::from_f64(self.beats.abs()).map_err(ValueError::from)?;
         let start = if self.beats < 0.0 {
             own.start.checked_sub(by)
         } else {
             Some(own.start.saturating_add(by))
         };
         let start = start.ok_or_else(|| {
-            let from = own.start.to_f64();
-            misfit(
-                own,
-                &format!(
-                    "it starts at beat {from}, so it cannot go {} beats earlier",
-                    by.to_f64()
-                ),
-            )
+            let (start, by) = (own.start.to_f64(), by.to_f64());
+            misfit(own, Misfit::TooEarly { start, by })
         })?;
         Ok((start, start.saturating_add(own.length())))
     }
 }
 
-fn misfit(own: &Placement, why: &str) -> CommandError {
-    CommandError::InvalidValue(format!(
-        "placement {}: {why}",
-        PlacementRef::from(own.clip.id)
-    ))
+fn misfit(own: &Placement, why: Misfit) -> CommandError {
+    let placement = PlacementRef::from(own.clip.id);
+    ValueError::Placement { placement, why }.into()
 }
 
 /// クリップを置けるトラックの中での位置と、選んだ配置。
@@ -202,7 +194,7 @@ impl Project {
         let chosen = self.chosen(named)?.into_iter();
         let bound = chosen.map(|(row, own)| {
             let to = row.checked_add_signed(by).and_then(|row| rows.get(row));
-            let to = to.ok_or_else(|| misfit(own, "there is no track that far to put it on"))?;
+            let to = to.ok_or_else(|| misfit(own, Misfit::NoTrack))?;
             self.track_holding(own.clip.content.role(), Ref::Id { id: to.id })?;
             Ok((own, *to))
         });
