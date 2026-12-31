@@ -12,7 +12,7 @@ const RATE: u32 = 48_000;
 /// 5 秒ほど。174 BPM で 14 拍あまり。
 const FRAMES: usize = 240_000;
 
-/// `planner` で作った計画で、曲を頭から鳴らした音。
+/// `planner` で作った計画で、曲を頭から鳴らした音。エンジンは毎回新しいので、計画の写しを渡す (履歴の置き場は、はじめのエンジンだけのもの)。
 fn heard(planner: &mut Planner, session: &Session) -> Vec<f32> {
     let mut playing = session.clone();
     playing
@@ -20,12 +20,15 @@ fn heard(planner: &mut Planner, session: &Session) -> Vec<f32> {
         .expect("play the song");
     let plan = planner.plan(Generation::FIRST, playing.project(), playing.runtime());
     let mut out = vec![0.0; FRAMES * 2];
-    Engine::playing(RATE, Play::Song).render(&plan.expect("room"), &mut out);
+    Engine::playing(RATE, Play::Song).render(&plan.expect("room").clone(), &mut out);
     out
 }
 
-fn bits(sound: &[f32]) -> Vec<u32> {
-    sound.iter().map(|own| own.to_bits()).collect()
+/// 違う最初のサンプル。同じなら、ない。
+fn differs(a: &[f32], b: &[f32]) -> Option<usize> {
+    a.iter()
+        .zip(b)
+        .position(|(a, b)| a.to_bits() != b.to_bits())
 }
 
 #[test]
@@ -73,7 +76,11 @@ fn a_split_hat_sounds_the_same_after_its_left_part_goes_and_the_file_is_opened_a
     let mut planner = Planner::new(RATE);
     let whole = heard(&mut planner, &session);
     run(&mut session, &[place(4.0)]);
-    assert_eq!(bits(&heard(&mut planner, &session)), bits(&whole), "split");
+    assert_eq!(
+        differs(&heard(&mut planner, &session), &whole),
+        None,
+        "split"
+    );
     let remove = Command::ArrangeRemove {
         track,
         placement: 1.into(),
@@ -84,7 +91,7 @@ fn a_split_hat_sounds_the_same_after_its_left_part_goes_and_the_file_is_opened_a
 
     let opened = decode(&encode(&session).expect("save")).expect("open");
     let again = heard(&mut Planner::new(RATE), &opened);
-    assert_eq!(bits(&again), bits(&right));
+    assert_eq!(differs(&again, &right), None);
 
     // 名前のないファイル (分けた段も残っていない、版 44 のもの) では、雑音が違う: 名前が決めている。
     let mut old: Value = serde_json::from_str(&encode(&session).expect("save")).expect("json");
@@ -100,5 +107,5 @@ fn a_split_hat_sounds_the_same_after_its_left_part_goes_and_the_file_is_opened_a
     }
     let nameless = decode(&old.to_string()).expect("open");
     let other = heard(&mut Planner::new(RATE), &nameless);
-    assert_ne!(bits(&other), bits(&right));
+    assert!(differs(&other, &right).is_some());
 }
