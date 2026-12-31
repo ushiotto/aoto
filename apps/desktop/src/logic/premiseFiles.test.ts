@@ -48,6 +48,16 @@ const ON_DOCUMENT: Aim[] = [
   { op: "preset_delete", seen: "a1", name: "Bass" },
   { op: "library_set", folder: null },
   { op: "bounce", order: { track: { id: 7 }, what: { type: "song" }, replace: false } },
+  {
+    op: "table_cut",
+    order: {
+      source: { type: "asset", asset: { id: 70 } },
+      track: { id: 7 },
+      cycle: { type: "pitch" },
+      waves: 64,
+      fade: 0.125,
+    },
+  },
 ];
 
 test.each(ON_DOCUMENT)("$op is about the document that was seen, not about a copy with the same names", (aim) => {

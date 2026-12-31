@@ -26,6 +26,8 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"long_midi"},
   {"name":"long_rest"},
   {"name":"silent_bounce"},
+  {"name":"silent_cut"},
+  {"name":"short_cut","of":{"frames":300,"needed":2048}},
   {"name":"long_bounce","of":{"turns":8,"beats":2048.0}},
   {"name":"unread_sounds","of":{"names":"kick.wav, snare.wav"}},
   {"name":"is_key"},

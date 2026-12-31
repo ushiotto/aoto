@@ -9,7 +9,16 @@ import type {
   ResumeScope,
   SliceOrder,
 } from "../types";
-import { bouncePlaces, bounceWords, importLine, midiFileLine, partLine, severalLine, sliceLine } from "./cliBounce";
+import {
+  bouncePlaces,
+  bounceWords,
+  importLine,
+  midiFileLine,
+  partLine,
+  severalLine,
+  sliceLine,
+  tableLine,
+} from "./cliBounce";
 import { exportWords } from "./cliExport";
 import { isLibraryRequest, libraryLine } from "./cliLibrary";
 import { liveLine, optionWords } from "./cliLine";
@@ -162,6 +171,8 @@ export function requestToCli(request: Request): string {
       );
     case "bounce":
       return liveLine("bounce", bouncePlaces(request.order), optionWords(request), bounceWords(request.order));
+    case "table_cut":
+      return tableLine(request);
     case "export":
       return liveLine("render", [request.order.out], [], exportWords(request.order));
     case "job_cancel":

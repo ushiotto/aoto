@@ -149,6 +149,7 @@ impl State {
             | Request::AssetsImport { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::TableCut { .. }
             | Request::MidiRead { .. }
             | Request::MidiExport { .. }
             | Request::MidiImport { .. }

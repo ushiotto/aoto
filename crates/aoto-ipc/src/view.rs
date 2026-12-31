@@ -10,7 +10,8 @@ use crate::{
     JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened, NoteRecorded,
     NoteRecording, OnScreen, Playhead, PresetReport, Protection, Recording, Recoverable,
     RecoveredWork, Reduction, Request, ResultOf, SampleOutline, SampleState, SliceReport,
-    SongRecorded, SongRecording, SoundReport, TableOutline, TakeList, TakeResult, Windowed,
+    SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult,
+    Windowed,
 };
 
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
@@ -227,6 +228,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sliced: Option<Box<SliceReport>>,
+    /// 終わった `table_cut` の結果。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub table_cut: Option<Box<TableCutReport>>,
     /// 終わった `midi_read` の答え。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

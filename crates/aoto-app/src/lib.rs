@@ -160,6 +160,7 @@ mod sounds;
 mod speaker;
 mod stems;
 pub mod surface;
+mod table_cuts;
 mod withheld;
 mod writing;
 
@@ -171,7 +172,7 @@ pub use aoto_file::sounds::Listener;
 pub use aoto_file::{Disk, LibraryHome, SoundHome};
 use aoto_ipc::{
     AssetReport, BounceReport, ExportReport, Imported, JobId, LeftBehind, MidiListing, MidiPlaced,
-    MidiWritten, PresetReport, ResultOf, SliceReport, SoundReport, TakeList,
+    MidiWritten, PresetReport, ResultOf, SliceReport, SoundReport, TableCutReport, TakeList,
 };
 
 pub use answers::{answer, refusal, response};
@@ -210,6 +211,7 @@ pub use song_recording::{Drafted, Drafting};
 pub use sound_side::{Acknowledged, AudioAsk, InputEnd, MidiAsk, Sound};
 use sounds::Scans;
 pub use sounds::{Scan, Scanned, Scanner};
+pub use table_cuts::TableCutError;
 pub use withheld::{Shielded, Withheld};
 pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
 
@@ -291,6 +293,8 @@ struct AssetWork {
     bounced: Option<Box<BounceReport>>,
     /// 切ったクリップの結果。
     sliced: Option<Box<SliceReport>>,
+    /// 音から切った表。
+    table_cut: Option<Box<TableCutReport>>,
     /// 読んだ MIDI ファイルと、そこから置いたクリップと、書いたもの。
     midi_listing: Option<Box<MidiListing>>,
     midi_placed: Option<Box<MidiPlaced>>,

@@ -37,6 +37,7 @@ import type { SliceOrder } from "./SliceOrder";
 import type { SlotRef } from "./SlotRef";
 import type { SoundCursor } from "./SoundCursor";
 import type { SoundSeen } from "./SoundSeen";
+import type { TableCutOrder } from "./TableCutOrder";
 import type { TrackId } from "./TrackId";
 
 /**
@@ -343,6 +344,14 @@ expected_document?: DocumentId,
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
 expected_revision?: Revision, } | { "op": "clip_slice", order: SliceOrder, 
+/**
+ * この文書のときだけ。JSON では `expected_document`。
+ */
+expected_document?: DocumentId, 
+/**
+ * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
+ */
+expected_revision?: Revision, } | { "op": "table_cut", order: TableCutOrder, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

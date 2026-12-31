@@ -54,6 +54,7 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         Recover { journal, force, expected } with expected => line("recover", force.then(|| "--force".to_owned()).into_iter().chain([s(journal)])),
         Bounce { order, expected } with expected => bounce_words(order),
         ClipSlice { order, expected } with expected => slice_words(order),
+        TableCut { order, expected } with expected => table_cut_words(order),
         MidiRead { path } => words(&["midi-read", &path.to_string_lossy()]),
         MidiExport { order } => midi_export_words(order),
         AssetsImport { order, expected } with expected => several_words(order),
