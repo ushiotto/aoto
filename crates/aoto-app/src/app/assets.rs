@@ -11,8 +11,8 @@ use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
 use aoto_file::sounds::Token;
 use aoto_file::{
-    assets, assets::Kept, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity,
-    LeftFile, Quarantined, References, Unused, UnusedFile,
+    assets::Kept, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile,
+    Quarantined, References, Unused, UnusedFile,
 };
 use aoto_ipc::{
     AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, ImportTarget, LeftAsset,
@@ -88,8 +88,12 @@ impl App {
 
     /// いまの文書の押さえ。片付けは、これを通す。
     pub(crate) fn kept(&self) -> Result<&Kept, Error> {
+        self.keeping().map(Keeping::kept)
+    }
+
+    fn keeping(&self) -> Result<&Keeping, Error> {
         let none = || Error::from(FileError::from(AssetError::NoFolder));
-        self.keeping.as_ref().map(Keeping::kept).ok_or_else(none)
+        self.keeping.as_ref().ok_or_else(none)
     }
 
     /// 音声ファイルの取り込みを始める。参照を足せないと分かっているときは、写さない。
@@ -188,27 +192,27 @@ impl App {
     pub(crate) fn references(&self) -> Result<References, Error> {
         let references = references(&self.document, &self.recovery)?;
         Ok(match self.document.path() {
-            Some(path) => aoto_file::references_of(path, references)?,
+            Some(path) => aoto_file::references_of(&*self.files, path, references)?,
             None => references,
         })
     }
 
     /// 使われていない音声ファイルを確かめる仕事を始める。`purge` なら、確定で隔離する。
+    ///
+    /// ここで読むのは、復旧用のフォルダの記録だけ。プロジェクトの隣は、答えないドライブかもしれないので、見るのは準備の中。
     pub(crate) fn unused(&mut self, request: &Request, purge: bool) -> Result<Begun, Error> {
-        let folder = self.asset_folder()?;
-        let references = self.references()?;
-        let commit = if purge {
+        let references = references(&self.document, &self.recovery)?;
+        let (commit, purging) = if purge {
             self.hold_assets();
-            let kept = self.kept()?;
-            assets::may_purge(&*self.files, &folder, &mut kept.held(), &references)?;
-            Commit::Purge
+            (Commit::Purge, Some(self.keeping()?.shared()))
         } else {
-            Commit::Unused
+            (Commit::Unused, None)
         };
         let plan = Plan::Survey {
-            folder,
-            keep: references.keep,
-            purging: purge,
+            folder: self.assets_of(),
+            project: self.document.path().map(Path::to_owned),
+            references,
+            purging,
         };
         self.begin(request, commit, plan)
     }

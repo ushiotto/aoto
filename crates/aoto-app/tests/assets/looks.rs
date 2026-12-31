@@ -371,3 +371,17 @@ fn a_picture_for_the_window_looks_at_no_file() {
     let answer = app.execute_apart(&picture).wait().expect("drawn");
     assert_eq!((files.looks(), answer.assets.len()), (3, 3));
 }
+
+/// 片付けは、使っている音をすべて見てから始める。見るのは仕事の中で、錠の中ではない。
+#[test]
+fn a_purge_looks_at_what_is_used_in_its_job() {
+    let workspace = Workspace::new("purge-looks");
+    let files = Counted::default();
+    let (works, received) = channel();
+    let mut app = song(&workspace, &files).with_worker(works);
+    drop(app.execute_apart(&PURGE));
+    assert_eq!(files.looks(), 0, "under the lock");
+    let finished = received.try_recv().expect("the work").run();
+    assert_eq!(files.looks(), 3, "in the job");
+    app.execute(finished).expect("purged");
+}

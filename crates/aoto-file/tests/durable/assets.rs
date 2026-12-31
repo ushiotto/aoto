@@ -619,7 +619,7 @@ fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
             Ok::<_, FileError>(keep())
         })
     };
-    let used = aoto_file::references_of(&song, keep())
+    let used = aoto_file::references_of(&Disk, &song, keep())
         .expect("references")
         .keep;
     let progress = Progress::default();

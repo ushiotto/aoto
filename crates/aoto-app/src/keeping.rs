@@ -20,6 +20,10 @@ impl Shared {
         self.kept.look(files, || self.of.find(files))
     }
 
+    pub(crate) fn kept(&self) -> &Kept {
+        &self.kept
+    }
+
     pub(crate) fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.kept, &other.kept)
     }
@@ -41,7 +45,7 @@ impl Keeping {
     }
 
     pub(crate) fn kept(&self) -> &Kept {
-        &self.0.kept
+        self.0.kept()
     }
 
     pub(crate) fn shared(&self) -> Shared {
