@@ -26,6 +26,7 @@ import type { MidiOrder } from "./MidiOrder";
 import type { OutlinePart } from "./OutlinePart";
 import type { PadId } from "./PadId";
 import type { PresetSeen } from "./PresetSeen";
+import type { QuantizeGrid } from "./QuantizeGrid";
 import type { RackId } from "./RackId";
 import type { RateChoice } from "./RateChoice";
 import type { Ref } from "./Ref";
@@ -194,6 +195,10 @@ expected_document?: DocumentId,
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
 expected_revision?: Revision, } | { "op": "record_start", slot: SlotRef, 
+/**
+ * 弾いた音の始まりを寄せる格子。書かなければ、弾いたまま。オーディオトラックに付けたら断る。
+ */
+quantize?: QuantizeGrid, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
