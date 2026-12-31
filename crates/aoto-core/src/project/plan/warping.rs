@@ -33,7 +33,7 @@ impl Project {
                 })
             }
             Warping::ClipSetWarpBars { track, scene, bars } => {
-                let length = (*bars, self.signature_at_start());
+                let length = (*bars, self.signature_of_clip(*track, *scene)?);
                 self.rewarp(*track, *scene, |audio, source| {
                     let before = audio.warp.as_ref();
                     Ok(Warp::of_bars(before, audio.region, length, source)?)

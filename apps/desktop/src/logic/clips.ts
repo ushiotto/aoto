@@ -9,11 +9,12 @@ import type {
   PlacedClipSummary,
   PlacementSummary,
   Project,
+  TimeSignature,
   Track,
 } from "../types";
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
-import { signatureAtStart } from "./timed";
+import { meterOf, signatureAt } from "./timed";
 
 /** ノートのクリップ。 */
 export type NoteClip = Extract<Clip, { notes: Note[] }>;
@@ -62,9 +63,15 @@ export function soundClipIn(project: Project, id: ClipId): { track: Track; clip:
   return asset && { track, clip, asset };
 }
 
-/** 「この区間は 2 小節」が当てにするもの: 区間と、曲の頭の拍子 (スロットのクリップは、曲に置かれていない)。 */
-export function barsRead(project: Project, { region }: Pick<AudioClip, "region">): readonly number[] {
-  const { numerator, denominator } = signatureAtStart(project);
+/** クリップ `id` の小節を数える拍子: 曲に置いたものは、置いたところの拍子。スロットのものは、曲の頭の拍子。 */
+export function signatureOf(project: Project, id: ClipId): TimeSignature {
+  const track = clipIn(project, id)?.track;
+  return signatureAt(meterOf(project), (track && placementIn(track, id)?.start) ?? 0);
+}
+
+/** 「この区間は 2 小節」が当てにするもの: 区間と、クリップの小節の拍子 ({@link signatureOf})。 */
+export function barsRead(project: Project, id: ClipId, { region }: Pick<AudioClip, "region">): readonly number[] {
+  const { numerator, denominator } = signatureOf(project, id);
   return [region.start, region.end, numerator, denominator];
 }
 

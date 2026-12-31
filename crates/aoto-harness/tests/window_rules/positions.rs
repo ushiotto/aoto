@@ -1,7 +1,7 @@
 //! 曲の上の位置を、文字から読むのと、`小節:拍:tick` で書くの。
 
 use aoto_core::{BarBeatTick, Beats, Meter, SongPosition, TimeSignature};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{lined, lines, Row};
 
@@ -41,6 +41,39 @@ const BEATS: &[f64] = &[
     86_399.9,
 ];
 
+/// 途中で拍子の変わる曲: 頭の拍子と、変わる拍と、そこからの拍子。3 つめと 4 つめは、小節の途中で変わる。
+type Song = ((u8, u8), &'static [(f64, (u8, u8))]);
+const SONGS: &[Song] = &[
+    ((4, 4), &[(8.0, (3, 4))]),
+    ((3, 4), &[(6.0, (7, 8)), (13.0, (4, 4)), (125.0, (5, 4))]),
+    ((4, 4), &[(5.0, (6, 8)), (6.5, (4, 4))]),
+    ((6, 8), &[(0.25, (13, 16)), (3.75, (3, 64)), (4.0, (5, 2))]),
+];
+/// 変わるところの、すぐ前とちょうどと後。
+const NEAR: &[f64] = &[
+    0.0, 0.25, 1.025, 3.75, 3.999, 4.0, 4.999, 5.0, 6.0, 6.5, 7.75, 8.0, 10.5, 11.0, 13.0, 40.1,
+    123.25, 125.0, 130.0, 1000.1,
+];
+
+/// 途中で変わる曲の位置。`start` は小節の頭の拍、`here` はそこの拍子。
+fn changing() -> Vec<Value> {
+    let of = |(numerator, denominator)| TimeSignature::new(numerator, denominator).expect("one");
+    let at = |beats| Beats::from_f64(beats).expect("a position");
+    let songs = SONGS.iter().flat_map(|(first, changes)| {
+        let parts = changes.iter().map(|(start, own)| (at(*start), of(*own)));
+        let meter = Meter::changing(of(*first), parts).expect("in order");
+        let told = changes.iter().map(|(start, own)| json!({"start": start, "signature": of(*own)}));
+        let told: Vec<Value> = told.collect();
+        NEAR.iter().map(move |beats| {
+            let BarBeatTick { bar, beat, tick } = BarBeatTick::of(at(*beats), &meter);
+            let (_, start, here) = meter.bar_of(at(*beats));
+            json!({"beats": beats, "signature": of(*first), "changes": told, "shown": [bar, beat, tick],
+                "start": start.to_f64(), "here": here})
+        })
+    });
+    songs.collect()
+}
+
 fn texts() -> Vec<Row> {
     let row = |text: &&str| {
         let read = text.parse::<SongPosition>().ok();
@@ -69,9 +102,14 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
          /** 欄に打った文字を、CLI が読むと。読めなければ null。 */\n\
          export const POSITION_TEXTS: readonly {{ text: string; read: SongPosition | null }}[] = [\n{}];\n\n\
          /** 曲の頭からの拍を、その拍子で書いた、小節・拍・tick。 */\n\
-         export const POSITIONS: readonly {{\n  beats: number;\n  signature: TimeSignature;\n  shown: readonly [number, number, number];\n}}[] = [\n{}];\n",
+         export const POSITIONS: readonly {{\n  beats: number;\n  signature: TimeSignature;\n  shown: readonly [number, number, number];\n}}[] = [\n{}];\n\n\
+         /** 途中で拍子の変わる曲で。`start` は、その小節の頭の拍、`here` は、そこの拍子。 */\n\
+         export const CHANGING_POSITIONS: readonly {{\n  beats: number;\n  signature: TimeSignature;\n  \
+         changes: readonly {{ start: number; signature: TimeSignature }}[];\n  \
+         shown: readonly [number, number, number];\n  start: number;\n  here: TimeSignature;\n}}[] = [\n{}];\n",
         lines(&rows),
         lined(shown.iter()),
+        lined(changing().iter()),
     );
     ("positions.ts", text, rows)
 }

@@ -266,6 +266,7 @@ fn a_launched_row_goes_on_when_moved_and_ends_when_removed() {
         active: Some(ActiveReport {
             launch: own.launch,
             origin: ClipOrigin::SONG_START,
+            counted: aoto_core::Beats::ZERO,
             moved: None,
         }),
         song: None,

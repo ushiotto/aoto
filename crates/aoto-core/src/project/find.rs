@@ -18,7 +18,7 @@ use crate::racks;
 use crate::racks::{Rack, RackChain, Room};
 use crate::routing::TrackRole;
 use crate::song::ClipAt;
-use crate::time::Beats;
+use crate::time::{Beats, TimeSignature};
 use crate::transport::{check_span, SongPosition};
 
 impl Project {
@@ -335,6 +335,21 @@ impl Project {
         }
         let (track, scene, found) = self.slot_position(track, clip)?;
         Ok((track, ClipAt::Scene(scene + 1), found))
+    }
+
+    /// クリップの小節を数える拍子: 曲の上のものは、置いたところの拍子。スロットのものは、曲の頭の拍子。
+    pub(super) fn signature_of_clip(
+        &self,
+        track: TrackRef,
+        clip: ClipRef,
+    ) -> Result<TimeSignature, CommandError> {
+        let placed = self.in_the_song(track, clip)?.and_then(|(index, id)| {
+            let mut song = self.tracks.get(index)?.song.iter();
+            song.find(|own| own.clip.id == id)
+        });
+        Ok(placed.map_or(self.signature_at_start(), |own| {
+            self.time().meter().at(own.start)
+        }))
     }
 
     /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。

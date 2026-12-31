@@ -82,6 +82,7 @@ impl Project {
         }
         Self {
             tempo: 174.0,
+            signatures: Vec::new(),
             transport: TransportSettings::default(),
             launch: LaunchSettings::default(),
             master: Master::default(),

@@ -124,6 +124,7 @@ fn caught_up(s: &Session) -> LaunchReport {
             active: active.map(|own| ActiveReport {
                 launch: own.launch,
                 origin: ClipOrigin::SONG_START,
+                counted: aoto_core::Beats::ZERO,
                 moved: None,
             }),
             song: (last.action == LaunchAction::Return).then_some(last.launch),

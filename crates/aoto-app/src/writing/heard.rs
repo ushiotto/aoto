@@ -300,9 +300,11 @@ impl Stretch {
             .iter()
             .flat_map(|own| own.clips.iter().flatten());
         let clip = clips.find(|own| own.id == self.now.clip);
+        // 間隔は、始まったところの拍子で決まる。途中で拍子が変わっても、折り返しても、変わらない。
+        let counted = lane.and_then(|own| Some(own.active?.counted));
         self.every = clip.and_then(|own| {
             let length = Beats::from_f64(own.length_beats).ok()?;
-            let signature = project.time().meter().at(song);
+            let signature = project.time().meter().at(counted.unwrap_or(song));
             Some(own.launch.follow?.every(length, signature).ticks())
         });
     }

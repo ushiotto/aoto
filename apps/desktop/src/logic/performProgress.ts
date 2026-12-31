@@ -1,14 +1,16 @@
 // 録っている演奏の進みを言う言葉: どこから、どこまで、いくつ。パンチを入れていれば、着く前から、どこが録られるかを言う。
 import type { Project, PunchedRange, SongRecording, Span } from "../types";
 import { knobsText } from "./performedKnobs";
-import { barOf } from "./songSight";
-import { meterOf, signatureAt, type SongMeter } from "./timed";
+import { barHolding, meterOf, type SongMeter } from "./timed";
 
 /** 拍 `beat` のある小節 (1 始まり)。 */
-export const barAt = (beat: number, meter: SongMeter) => Math.floor(beat / barOf(signatureAt(meter, beat))) + 1;
+export const barAt = (beat: number, meter: SongMeter) => barHolding(meter, beat).bar;
 
 /** 範囲の最後の小節。終わりの拍は、範囲に入らない。 */
-const lastBar = ({ end }: PunchedRange, meter: SongMeter) => Math.ceil(end / barOf(signatureAt(meter, end)));
+function lastBar({ end }: PunchedRange, meter: SongMeter): number {
+  const { bar, start } = barHolding(meter, end);
+  return start === end ? bar - 1 : bar;
+}
 
 /** 再生位置が、録る範囲のどこにいるか: 中、手前 (ループで戻るところも)、過ぎたがループで戻る、過ぎて戻らない。 */
 export type Whereabouts = "inside" | "ahead" | "coming_back" | "past";
