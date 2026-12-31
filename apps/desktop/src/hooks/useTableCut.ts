@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createAsker } from "../logic/tableAsking";
-import { cutObjection, FIRST_CUT, questionOf, recut, whyCutWaits, type CutChoices } from "../logic/tableCut";
-import type { Job, TableCutReport, Track, View } from "../types";
+import { cutObjection, FIRST_CUT, questionOf, recut, reportOn, whyCutWaits, type CutChoices } from "../logic/tableCut";
+import type { TableCutReport, Track, View } from "../types";
 import { useAfter } from "./useAfter";
-import type { TableCuts } from "./useTableCuts";
+import type { TableTools } from "./useSoundFiles";
 
 export interface TableCutting {
   choices: CutChoices;
@@ -17,10 +17,13 @@ export interface TableCutting {
   /** 切れなかったわけ。無ければ null。 */
   said: string | null;
   cut: () => void;
+  /** 切る WAV を選んでもらう。 */
+  pickFile: () => void;
 }
 
 /** 音から表を切る欄 1 つ。閉じたら、尋ねている途中のものはやめる。 */
-export function useTableCut(view: View, track: Track, job: Job | null, cuts: TableCuts): TableCutting {
+export function useTableCut(view: View, track: Track, cuts: TableTools): TableCutting {
+  const { job } = cuts;
   const [choices, setChoices] = useState(FIRST_CUT);
   const [isCutting, setCutting] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -44,18 +47,31 @@ export function useTableCut(view: View, track: Track, job: Job | null, cuts: Tab
     setSaid(await cuts.cut(view, track, choices));
     setCutting(false);
   };
+  const choose = (change: Partial<CutChoices>) => {
+    setSaid(null);
+    setChoices((now) => recut(now, change));
+  };
+  const pickFile = async () => {
+    // ファイルを選ぶダイアログが開けないのも、理由として出す。
+    try {
+      const path = await cuts.pick();
+      if (path !== null) choose({ source: { type: "file", path } });
+    } catch (error) {
+      setSaid(String(error));
+    }
+  };
   return {
     choices,
-    choose: (change) => {
-      setSaid(null);
-      setChoices((now) => recut(now, change));
-    },
-    report: answer?.report ?? null,
+    choose,
+    report: reportOn(answer, view, choices),
     stale,
     waits: objection ?? refused?.why ?? (isCutting ? "切っています" : waiting),
     said,
     cut: () => {
       if (!stale && !isCutting) void start();
+    },
+    pickFile: () => {
+      void pickFile();
     },
   };
 }

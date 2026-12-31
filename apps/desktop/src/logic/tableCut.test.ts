@@ -6,13 +6,19 @@ import {
   askTable,
   cutObjection,
   cutTable,
+  fadeLabel,
+  FADES,
   FIRST_CUT,
   marksOf,
+  marksPath,
   marksText,
+  parseCount,
   questionOf,
   recut,
-  whyCutWaits,
+  reportOn,
+  soundName,
   type CutChoices,
+  whyCutWaits,
 } from "./tableCut";
 
 const TRACK = track({ id: 7 });
@@ -51,6 +57,7 @@ test.each<[string, Partial<CutChoices>, string]>([
   ["too many waves", { waves: 257 }, "1〜256"],
   ["a cycle too short", { way: "frames", frames: 1 }, "2〜8192"],
   ["a cycle too long", { way: "frames", frames: 8193 }, "2〜8192"],
+  ["a note that is none", { way: "note", note: 128 }, "0〜127"],
   ["an empty range", { start: 9, end: 9 }, "範囲"],
 ])("%s cannot be asked or cut, and the reason is said", (_, change, why) => {
   const own = { ...CHOSEN, ...change };
@@ -107,4 +114,30 @@ test("another job is named while the panel waits for it", () => {
   const job: Job = { id: "1.1", kind: "bounce", state: "running", done_bytes: 0 };
   expect(whyCutWaits(null)).toBeNull();
   expect(whyCutWaits(job)).toBe("「トラックのバウンス」が終わるのを待っています");
+});
+
+test("the marks are drawn apart: a short one without a pitch, a foot under an open seam", () => {
+  const marks = marksOf(REPORT);
+  expect(marksPath(marks, "pitched")).toBe("M0 0V50M900 0V50");
+  expect(marksPath(marks, "unpitched")).toBe("M250 0V25");
+  expect(marksPath(marks, "open")).toBe("M900 85V100");
+});
+
+test("the picture of another sound is not shown under the one that is chosen", () => {
+  const answer = { question: questionOf(VIEW, CHOSEN), report: REPORT };
+  expect(reportOn(answer, VIEW, { ...CHOSEN, waves: 3 })).toBe(REPORT);
+  expect(reportOn(answer, VIEW, LOOSE)).toBeNull();
+  expect(reportOn(null, VIEW, CHOSEN)).toBeNull();
+});
+
+test("a sound is named by its file, and a typed number is whole or nothing", () => {
+  expect(soundName(VIEW, { type: "file", path: "/sounds/saw.wav" })).toBe("saw.wav");
+  expect(soundName(showing(BREAK), { type: "asset", asset: { id: BREAK.id } })).toBe(BREAK.source.name);
+  expect(soundName(VIEW, { type: "asset", asset: { id: 999 } })).toBe("もうない音");
+  expect([" 64 ", "0", "-1", "1.5", ""].map((typed) => parseCount(typed))).toEqual([64, 0, null, null, null]);
+  expect(FADES.slice(0, 3).map((fade) => fadeLabel(fade))).toEqual([
+    "つなぎ目は開いたまま",
+    "つなぎ目 1/16",
+    "つなぎ目 1/8",
+  ]);
 });

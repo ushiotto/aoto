@@ -1,18 +1,18 @@
 import { useCallback } from "react";
 import type { SessionState } from "../logic/session";
 import { useExport, type ExportActions } from "./useExport";
-import { useAssets, type AssetActions } from "./useAssets";
 import { useFoundImport, type FoundImports } from "./useFoundImport";
 import type { DocumentSession } from "./useDocumentSession";
 import { useMakers, type Makers } from "./useMakers";
 import { usePresets, type PresetActions } from "./usePresets";
+import { useSoundFiles, type SoundFiles } from "./useSoundFiles";
 import { useSounds, type SoundActions } from "./useSounds";
 import { useTakes, type TakeActions } from "./useTakes";
 
 /** ディスクに置いてあるものの操作と、その一覧。 */
 export interface Stores extends Makers {
   /** 音声ファイルの操作と、その一覧。 */
-  assets: AssetActions;
+  assets: SoundFiles;
   /** 録音と、録ったテイクの操作。 */
   takes: TakeActions;
   /** 利用者のライブラリのプリセットの操作。 */
@@ -45,7 +45,15 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
   const closeBehind = useCallback(() => {
     notice({ kind: "behind_closed" });
   }, [notice]);
-  const assets = useAssets({ read, send: sendFile, open: showAssets, closeBehind, failed });
+  const assets = useSoundFiles({
+    read,
+    send,
+    sendFile,
+    open: showAssets,
+    closeBehind,
+    failed,
+    job: session.job,
+  });
   const last = session.view?.take;
   const latest = last === undefined ? null : `${last.take} ${last.fate.state}`;
   const takes = useTakes({ read, sendFile, send, notice, open: session.takeList, latest });

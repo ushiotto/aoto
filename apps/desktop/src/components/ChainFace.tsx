@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type ReactNode, type RefObject } from "react";
-import type { AssetActions } from "../hooks/useAssets";
+import type { SoundFiles } from "../hooks/useSoundFiles";
 import type { MeterFeed } from "../hooks/useMeters";
 import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
@@ -14,7 +14,7 @@ interface Props {
   host: ChainHost;
   audio: AudioStatus | null;
   meters: MeterFeed;
-  assets: AssetActions;
+  assets: SoundFiles;
   hear: ComponentProps<typeof ChainList>["hear"];
   run: (action: Action) => void;
   grasp: Grasp;

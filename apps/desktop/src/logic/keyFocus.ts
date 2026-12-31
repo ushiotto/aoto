@@ -9,10 +9,10 @@
 import { PARAMETERS } from "../parameters";
 import type { NoteId, PadId, RackId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
-import type { Area, Field, Focus } from "./keyPress";
+import type { Field, Focus } from "./keyPress";
 import type { PickedPoints } from "./lanePicked";
 import type { LfoPart } from "./lfo";
-import { LOCAL_OPS, type LocalOp } from "./localOp";
+import { isArea, LOCAL_OPS, type Declarable, type LocalOp } from "./localOp";
 import { padKey, parseOwner, rackKey, type Owner } from "./owner";
 import type { NoteChoice } from "./noteChoice";
 import type { SeenMarker } from "./warpCommands";
@@ -23,8 +23,6 @@ export const OWNER_ATTRIBUTE = "data-key-owner";
 const PLAYS_ATTRIBUTE = "data-key-plays";
 const PARAMS_ATTRIBUTE = "data-key-params";
 const TARGET_ATTRIBUTE = "data-key-target";
-
-type Declarable = Exclude<Area, "global">;
 
 /** その要素の中を、キーの効く場所 `area` として宣言する属性。 */
 export const keyArea = (area: Declarable): { [AREA_ATTRIBUTE]: Declarable } => ({ [AREA_ATTRIBUTE]: area });
@@ -119,24 +117,6 @@ export function fieldOf(path: readonly Seen[]): Field {
   if (seen.tag === "input") return PRESSED_INPUTS.has(seen.type ?? "text") ? "button" : "text";
   return seen.tag === "button" || seen.tag === "a" || seen.tag === "summary" ? "button" : null;
 }
-
-const isArea = (name: string | null): name is Declarable =>
-  name === "grid" ||
-  name === "track" ||
-  name === "scene" ||
-  name === "song" ||
-  name === "roll" ||
-  name === "velocity" ||
-  name === "clip" ||
-  name === "lane" ||
-  name === "line" ||
-  name === "warp" ||
-  name === "slice" ||
-  name === "browser" ||
-  name === "pads" ||
-  name === "lfo" ||
-  name === "chain" ||
-  name === "dialog";
 
 /** つまみになりうる値のすべて。 */
 const KNOB_PARAMS: readonly KnobParam[] = [

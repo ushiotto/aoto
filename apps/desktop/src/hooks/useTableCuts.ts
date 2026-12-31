@@ -3,6 +3,7 @@ import { cancelJobRequest } from "../logic/jobs";
 import { whyNot } from "../logic/refusal";
 import type { Asked } from "../logic/tableAsking";
 import { askTable, cutTable, type CutChoices } from "../logic/tableCut";
+import { pickAudioFile } from "../api";
 import type { JobId, Track, View } from "../types";
 import type { DocumentSession } from "./useDocumentSession";
 
@@ -14,6 +15,8 @@ export interface TableCuts {
   stop: (job: JobId) => void;
   /** 選んだとおりに切って、鳴らす。返すのは、切れなかったわけ。 */
   cut: (seen: View, track: Track, choices: CutChoices) => Promise<string | null>;
+  /** 切る WAV を選んでもらう。やめたら null。 */
+  pick: () => Promise<string | null>;
 }
 
 /** `read`・`send`・`sendFile` は、作り直されないものであること (useCallback)。 */
@@ -47,5 +50,5 @@ export function useTableCuts({ read, send, sendFile }: Pick<DocumentSession, "re
     },
     [read, sendFile],
   );
-  return useMemo(() => ({ ask, stop, cut }), [ask, stop, cut]);
+  return useMemo(() => ({ ask, stop, cut, pick: pickAudioFile }), [ask, stop, cut]);
 }

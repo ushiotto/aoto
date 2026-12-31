@@ -3,11 +3,12 @@
 // どこを切るかは、アプリが答える (`table_cut` の `dry_run`)。画面は計算しない。答えは、尋ねたときに選んでいたものと一緒に持ち、いま選んでいる
 // ものと違えば、古いものとして扱う。
 import { TABLE_CUT_LIMITS, WAVE_MOST } from "../parameters";
-import type { Job, TableCutOrder, TableCutReport, TableCycle, TableSource, Track, View } from "../types";
+import type { Asset, Job, TableCutOrder, TableCutReport, TableCycle, TableSource, Track, View } from "../types";
 import { jobName } from "./jobs";
 import { stated, type Stated } from "./premiseFiles";
 import { believedOf, expecting, type TableAskRequest } from "./request";
 import { assetOf } from "./sampler";
+import { PLOT } from "./waveform";
 
 export interface CutChoices {
   /** 切る音。まだ選んでいなければ null。 */
@@ -55,12 +56,37 @@ function cycleOf({ way, frames, note }: CutChoices): TableCycle {
   }
 }
 
+/** 決め方の、画面での名前。 */
+export const WAYS: Readonly<Record<TableCycle["type"], string>> = {
+  pitch: "高さを見つける",
+  frames: "フレーム数",
+  note: "ノート",
+};
+
+/** つなぎ目を混ぜる長さ (1 周期に対する割合) の選択肢。 */
+export const FADES: readonly number[] = [0, 0.0625, TABLE_CUT_LIMITS.fade, 0.25, 0.5];
+export const fadeLabel = (fade: number): string => (fade === 0 ? "つなぎ目は開いたまま" : `つなぎ目 1/${1 / fade}`);
+
+/** 数の欄に打った、0 以上の整数。読めなければ null。範囲の外は、ここでは断らずに、わけを出す。 */
+export const parseCount = (typed: string): number | null => (/^\d{1,9}$/u.test(typed.trim()) ? Number(typed) : null);
+
+/** 選んでいる、プロジェクトの音。ファイルを選んだか、もう無ければ null。 */
+export const chosenAsset = ({ project }: View, source: TableSource | null): Asset | null =>
+  source?.type === "asset" && typeof source.asset === "object" ? assetOf(project, source.asset.id) : null;
+
+/** 切る音の、画面での名前。 */
+export const soundName = (view: View, source: TableSource): string =>
+  source.type === "file"
+    ? (source.path.split("/").at(-1) ?? source.path)
+    : (chosenAsset(view, source)?.source.name ?? "もうない音");
+
 /** 選べない値と、そのわけ。どれも選べるなら null。 */
-export function cutObjection({ source, way, frames, waves, start, end }: CutChoices): string | null {
+export function cutObjection({ source, way, frames, note, waves, start, end }: CutChoices): string | null {
   if (source === null) return "先に、切る音を選ぶ";
   if (waves < 1 || waves > WAVE_MOST) return `波形の数は 1〜${WAVE_MOST}`;
   const { least, most } = TABLE_CUT_LIMITS;
   if (way === "frames" && (frames < least || frames > most)) return `1 周期は ${least}〜${most} フレーム`;
+  if (way === "note" && note > 127) return "ノートは 0〜127";
   return start !== null && end !== null && start >= end ? "範囲の頭を、終わりより前に" : null;
 }
 
@@ -96,20 +122,14 @@ export function cutTable(track: Track, choices: CutChoices, seen: View, now: Vie
   return order && stated({ op: "table_cut", order, ...expecting(believedOf(now)) }, seen, now);
 }
 
-/** 何を尋ねたか。同じなら、答えも同じ。プロジェクトの音は、中身が替わっても番号が変わらないので、中身も入れる。 */
-export function questionOf({ document, project }: View, choices: CutChoices): string {
-  const { source } = choices;
-  const own = source?.type === "asset" && typeof source.asset === "object" ? assetOf(project, source.asset.id) : null;
-  return JSON.stringify([
-    document,
-    source,
-    own?.source.content.sha256,
-    cycleOf(choices),
-    choices.waves,
-    choices.fade,
-    choices.start,
-    choices.end,
-  ]);
+/** どの音か。プロジェクトの音は、中身が替わっても番号が変わらないので、中身も入れる。 */
+const soundKey = (view: View, { source }: CutChoices): string =>
+  JSON.stringify([view.document, source, chosenAsset(view, source)?.source.content.sha256]);
+
+/** 何を尋ねたか。同じなら、答えも同じ。 */
+export function questionOf(view: View, choices: CutChoices): string {
+  const { waves, fade, start, end } = choices;
+  return `${soundKey(view, choices)}\n${JSON.stringify([cycleOf(choices), waves, fade, start, end])}`;
 }
 
 /** 答えと、その問い。 */
@@ -117,6 +137,10 @@ export interface CutAnswer {
   question: string;
   report: TableCutReport;
 }
+
+/** いま選んでいる音の答え。別の音のものなら null: その絵も長さも、使えない。 */
+export const reportOn = (answer: CutAnswer | null, view: View, choices: CutChoices): TableCutReport | null =>
+  answer?.question.startsWith(`${soundKey(view, choices)}\n`) === true ? answer.report : null;
 
 /** 切るところの印 1 つ。`at` は、音の全体での割合。 */
 export interface CutMark {
@@ -127,6 +151,20 @@ export interface CutMark {
 
 export const marksOf = ({ waves, frames }: TableCutReport): CutMark[] =>
   waves.map(({ start, unpitched, closed }) => ({ at: start / frames, unpitched, open: !closed }));
+
+const MARKS = {
+  pitched: { top: 0, bottom: 0.5 },
+  unpitched: { top: 0, bottom: 0.25 },
+  open: { top: 0.85, bottom: 1 },
+} as const;
+
+/** 印の線。高さのはっきりしないものは短く、つなぎ目の開いたものは、下に足をもう 1 本出す。 */
+export function marksPath(marks: readonly CutMark[], kind: keyof typeof MARKS): string {
+  const { width, height } = PLOT;
+  const own = marks.filter((mark) => (kind === "open" ? mark.open : mark.unpitched === (kind === "unpitched")));
+  const { top, bottom } = MARKS[kind];
+  return own.map(({ at }) => `M${Number((at * width).toFixed(2))} ${top * height}V${bottom * height}`).join("");
+}
 
 /** 印の読み: 数と、高さのはっきりしないもの、つなぎ目の開いたもの。 */
 export function marksText({ waves, mixed }: TableCutReport): string {

@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import type { SoundFiles } from "../hooks/useSoundFiles";
 import type { Turning } from "../hooks/useTurn";
 import { chooseSample, clearSample, samplerIn, type Source } from "../logic/sampler";
 import { OwnTable } from "./OwnTable";
@@ -6,7 +7,8 @@ import { PadKit } from "./PadKit";
 import { SamplerFace } from "./SamplerFace";
 import { WaveTableFace } from "./WaveTableFace";
 
-interface Props extends ComponentProps<typeof PadKit> {
+interface Props extends Omit<ComponentProps<typeof PadKit>, "assets"> {
+  assets: SoundFiles;
   source: Source;
   turning: Turning;
 }
