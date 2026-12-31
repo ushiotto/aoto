@@ -215,6 +215,27 @@ fn a_split_outside_the_fades_changes_no_bit_and_one_inside_ends_the_fade_there()
     assert_eq!(cut[6 * BEAT..], whole[6 * BEAT..]);
 }
 
+/// 分けたままの続きは 1 つの音だが、分けた境にフェードを付ければ、そこで下がり、また上がる。
+#[test]
+fn a_fade_on_the_joint_of_a_split_is_heard() {
+    let mut studio = level(8.0);
+    studio.run(&[add(0.0, 8.0), split(1, 4.0)]);
+    for (left, right) in [(1.0, 0.0), (0.0, 1.0), (1.0, 2.0)] {
+        studio.run(&[fade(1, 0.0, left), fade(2, right, 0.0)]);
+        let heard = play(&studio, 8 * BEAT);
+        for (frame, heard) in heard.iter().enumerate() {
+            let expected = match frame.checked_sub(4 * BEAT) {
+                None => gain(frame, 4.0, (0.0, left)),
+                // 境のあとの 1 ms は、前の音と混ざっている。
+                Some(since) if since <= MIX => continue,
+                Some(since) => gain(since, 4.0, (right, 0.0)),
+            };
+            let apart = (f64::from(*heard) - 0.5 * expected).abs();
+            assert!(apart < 1e-6, "{left} {right} {frame}: {apart}");
+        }
+    }
+}
+
 /// フェードの途中から鳴らしても、立ち上げる 1 ms のあとは、頭から鳴らしたのと同じ大きさ。
 #[test]
 fn starting_inside_a_fade_joins_the_same_line() {

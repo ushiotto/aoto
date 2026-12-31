@@ -112,7 +112,8 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
       return isMappable(now, command.target);
-    // 何も指さない操作。asset_* の Command は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* と arrange_fade の Command は、画面からは送らない (src/cliOnly.ts)。
+    case "arrange_fade":
     case "track_add":
     case "audio_track_add":
     case "return_add":

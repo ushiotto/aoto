@@ -69,29 +69,6 @@ test("an offset needs its placement on its track, starting where it was seen to 
   ).toEqual([[true], [true], [false], [false], [false]]);
 });
 
-test("a fade needs its placement on its track, as long and faded as it was seen", () => {
-  const fade: ScreenCommand = {
-    type: "arrange_fade",
-    track: { id: 10 },
-    placement: { clip: 1 },
-    fade_in: 2,
-    fade_out: null,
-  };
-  const sent = (now: Project) =>
-    [fade].filter((command) => isSong(command)).map((command) => holdsSong(command, { seen: SEEN, now }));
-  const own = placement(1, 0, 4);
-  const songs = [
-    SEEN,
-    songProject([placement(1, 8, 12)]),
-    songProject([placement(1, 0, 3)]),
-    songProject([{ ...own, fade_in: 1 }]),
-    songProject([{ ...own, fade_out: 1 }]),
-    songProject([]),
-    songProject([], [own]),
-  ];
-  expect(songs.map((now) => sent(now))).toEqual([[true], [true], [false], [false], [false], [false], [false]]);
-});
-
 test("several at once need every song as it was seen; a removal by name only what it removes", () => {
   const named = [{ clip: 1 }, { clip: 2 }];
   const several: ScreenCommand[] = [

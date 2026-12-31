@@ -201,7 +201,14 @@ pub(crate) fn audio_clips() -> Vec<(Request, bool)> {
             scene: at,
             enabled: false,
         }),
-        // 曲に置いて、両端にフェードを付ける。
+    ]
+}
+
+/// オーディオクリップを曲に置いて、両端にフェードを付ける。[`audio_clips`] の続きで、使ったトラックを片づける。
+pub(crate) fn audio_fades() -> Vec<(Request, bool)> {
+    let loops = 4.into();
+    let at = ClipRef::from(1);
+    vec![
         ok(Command::ArrangeAdd {
             track: loops,
             scene: at,

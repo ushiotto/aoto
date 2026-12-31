@@ -177,7 +177,6 @@ fn a_song_is_edited_and_wrapped_without_allocating_or_freeing() {
 
 /// フェードのある音の配置を、入り、出て、折り返し、頭出しをし、鳴らしながらフェードを直す。
 #[test]
-#[expect(clippy::expect_used, reason = "テストの材料を作るだけ")]
 fn a_fade_is_played_and_edited_without_allocating_or_freeing() {
     let rate = SampleRate::new(48_000).expect("a rate");
     let mut loader = Loader::new(48_000, 1, rate).expect("memory");

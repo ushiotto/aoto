@@ -44,24 +44,6 @@ const holdsOffset = ({ track, placement }: OffsetCommand, { seen, now }: Between
   return offsetIn(now) === offsetIn(seen);
 };
 
-type FadeCommand = Extract<SentCommand, { type: "arrange_fade" }>;
-const isFade = (command: SentCommand): command is FadeCommand => command.type === "arrange_fade";
-/** 配置がまだそこにあって、長さと両端のフェードが、見ていたまま。 */
-const holdsFade = ({ track, placement }: FadeCommand, { seen, now }: Between): boolean => {
-  const own = (project: Between["now"]) => {
-    const home = trackIn(project, track);
-    return typeof placement === "number" ? undefined : home && placementIn(home, placement.clip);
-  };
-  const [before, after] = [own(seen), own(now)];
-  return (
-    before !== undefined &&
-    after !== undefined &&
-    after.end - after.start === before.end - before.start &&
-    after.fade_in === before.fade_in &&
-    after.fade_out === before.fade_out
-  );
-};
-
 type SeveralCommand = Extract<SentCommand, { placements: unknown }>;
 const isSeveral = (command: SentCommand): command is SeveralCommand => "placements" in command;
 /** どのトラックの曲も、見ていたまま。名指しで消すだけなら、消すものが、まだ曲にあれば足りる。 */
@@ -71,12 +53,11 @@ const holdsSeveral = (command: SeveralCommand, { seen, now }: Between): boolean 
   return placements.every(({ clip }) => now.tracks.some((track) => placementIn(track, clip) !== undefined));
 };
 
-export type SongCommand = PutCommand | MoveCommand | OffsetCommand | FadeCommand | SeveralCommand;
+export type SongCommand = PutCommand | MoveCommand | OffsetCommand | SeveralCommand;
 export const isSong = (command: SentCommand): command is SongCommand =>
-  isPut(command) || isMove(command) || isOffset(command) || isFade(command) || isSeveral(command);
+  isPut(command) || isMove(command) || isOffset(command) || isSeveral(command);
 export function holdsSong(command: SongCommand, between: Between): boolean {
   if (isPut(command)) return holdsPut(command, between);
   if (isSeveral(command)) return holdsSeveral(command, between);
-  if (isFade(command)) return holdsFade(command, between);
   return isOffset(command) ? holdsOffset(command, between) : holdsMove(command, between);
 }
