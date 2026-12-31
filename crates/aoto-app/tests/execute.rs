@@ -275,6 +275,7 @@ impl Workspace {
             path: None,
             base: None,
             saved: Some(Session::demo().position()),
+            also: Vec::new(),
         }
     }
 
@@ -284,6 +285,7 @@ impl Workspace {
             path: Some(path.to_owned()),
             base: Some(Identity::of(saved_form(&Session::demo()).as_bytes())),
             saved: Some(Session::demo().position()),
+            also: Vec::new(),
         }
     }
 }
@@ -704,6 +706,26 @@ impl Saved {
 
 fn saved_form(session: &Session) -> String {
     aoto_file::format::encode(session).expect("encode")
+}
+
+/// 続いているジェスチャーを終えた、保存される形。
+fn settled_form(session: &Session) -> String {
+    let mut own = session.clone();
+    let ended: Result<(), ()> = own.end_gesture_with(|_| Ok(()));
+    ended.expect("ended");
+    saved_form(&own)
+}
+
+/// 記録 `now` が、前の `before` に、保存の始まりを 1 行足しただけのものなら、その行を除く。
+fn without_a_new_saving(now: &mut Vec<u8>, before: Option<&Vec<u8>>) {
+    let Some(before) = before else { return };
+    let added = now.strip_prefix(before.as_slice()).unwrap_or_default();
+    let is_saving = added
+        .get(65..)
+        .is_some_and(|own| own.starts_with(b"{\"saving\":"));
+    if is_saving && added.split_inclusive(|byte| *byte == b'\n').count() == 1 {
+        now.truncate(before.len());
+    }
 }
 
 #[test]
@@ -1255,16 +1277,28 @@ fn a_successful_save_ends_the_gesture_so_the_saved_state_stays_reachable_by_undo
     let bpm = |app: &App| app.document().session().project().tempo_at_start();
     app.execute(&tempo(121.0)).expect("121");
 
-    // 通らなかった保存は、何も変えない: ジェスチャーは続いている (次の同じ合言葉の編集は、同じ段にまとまる)。
+    // 始まる前に断られた保存は、何も変えない: ジェスチャーは続いている (次の同じ合言葉の編集は、同じ段にまとまる)。
+    let before = app.document().clone();
+    let nowhere = Request::Save {
+        path: None,
+        overwrite: None,
+        expected: Expected::NOTHING,
+    };
+    app.execute(&nowhere).expect_err("no file yet");
+    assert_eq!(app.document(), &before);
+    app.execute(&tempo(121.25)).expect("121.25");
+    let depth = before.session().undo_depth();
+    assert_eq!(app.document().session().undo_depth(), depth);
+    // 書き始めてから断られた保存は、ジェスチャーだけを終わらせる (#523): 次の編集は、新しい段になる。
     let before = app.document().clone();
     app.execute(&save_to(&scratch.folder()))
         .expect_err("a folder is not a file");
-    assert_eq!(app.document(), &before);
-    app.execute(&tempo(121.5)).expect("121.5");
     assert_eq!(
-        app.document().session().undo_depth(),
-        before.session().undo_depth()
+        saved_form(app.document().session()),
+        settled_form(before.session())
     );
+    app.execute(&tempo(121.5)).expect("121.5");
+    assert_eq!(app.document().session().undo_depth(), depth + 1);
 
     app.execute(&save_to(&path)).expect("save");
     assert!(!app.view().dirty);
@@ -1285,6 +1319,7 @@ fn a_successful_save_ends_the_gesture_so_the_saved_state_stays_reachable_by_undo
     app.execute(&dispatch(Command::Undo)).expect("undo");
     assert!((bpm(&app) - 121.5).abs() < f64::EPSILON, "{}", bpm(&app));
     assert!(!app.view().dirty);
+    app.execute(&dispatch(Command::Undo)).expect("undo");
     app.execute(&dispatch(Command::Undo)).expect("undo");
     assert_eq!(app.document().session().project(), &Project::demo());
 }
@@ -1691,12 +1726,27 @@ proptest! {
             let Ok(view) = result else {
                 // 表示は、通し番号まで同じ。
                 prop_assert_eq!(&app.view(), &shown, "{:?}", request);
-                prop_assert_eq!(&document, &before, "{:?}", request);
+                // 始まってから断られた保存は、続いているジェスチャーだけを終わらせ、始まったことだけを記録に書く。
+                let saving = matches!(request, Request::Save { .. });
+                if saving && document != before {
+                    let of = |own: &Document| (own.id(), own.path().map(Path::to_owned), own.dirty());
+                    prop_assert_eq!(of(&document), of(&before), "{:?}", request);
+                    let settled = settled_form(before.session());
+                    prop_assert_eq!(saved_form(document.session()), settled, "{:?}", request);
+                } else {
+                    prop_assert_eq!(&document, &before, "{:?}", request);
+                }
                 prop_assert_eq!(
                     workspace.files_but_a_new_lock(&files, locked.as_deref()), files, "{:?}", request
                 );
                 // 復旧用の記録も、1 バイトも変わらない。
-                prop_assert_eq!(workspace.journals(), journals, "{:?}", request);
+                let mut kept = workspace.journals();
+                if saving {
+                    for (name, now) in &mut kept {
+ without_a_new_saving(now, journals.get(name));
+}
+                }
+                prop_assert_eq!(kept, journals, "{:?}", request);
                 prop_assert_eq!(&shown.recovery, &listed(&pending, before.path()));
                 prop_assert_eq!(now, [], "{:?}", request);
                 // 音声の設定も変わらず、流れも開き直さない。

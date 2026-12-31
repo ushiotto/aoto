@@ -31,6 +31,12 @@
 //! ([`aoto_core::Session`] の `dispatch_with` / `transact`) で当て直す。だから、取り戻した文書は、履歴も、
 //! 続いているジェスチャーも、次に配る ID も、落ちる前と同じになる。再生の状態 (何が鳴っていたか) は記録しない。
 //!
+//! # 保存の途中
+//!
+//! 保存は、ファイルを置き換えてから、記録を消す。そのあいだに落ちると、ファイルは、記録が始まったときの中身ではない。だから、置き換える前に、
+//! これから書くもの ([`Entry::Saving`]) を書いて、装置に届かせる。取り戻すときは、ファイルに記録の出どころの中身か、これから書くと言った中身の
+//! どれかがあれば、この文書のものとみなす ([`Origin::settle_on`])。書かれずに終わった保存の行は、害がない: その中身は、ディスクにない。
+//!
 //! # 録っている演奏の下書き
 //!
 //! 演奏は、終えるまで編集にならない。だから、録っているあいだは、いま終えたら曲に並ぶもの ([`Entry::Draft`]) を、ときどき書く。
@@ -47,9 +53,7 @@ use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{
-    Command, CommandError, Drawn, Laying, Noted, NotedAt, Performed, Position, Session,
-};
+use aoto_core::{CommandError, Drawn, Laying, Noted, NotedAt, Performed, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -58,8 +62,11 @@ use crate::identity::Stamp;
 use crate::save::is_temporary_of;
 use crate::{format, removal, validation, Files, Identify, Identity};
 
+mod entry;
 mod placing;
 
+use entry::NOT_EDITS;
+pub use entry::{Entry, Landing, Origin, Ready};
 use placing::write_aside;
 pub use placing::Unplaced;
 
@@ -141,95 +148,6 @@ impl JournalError {
     }
 }
 
-/// 記録が、どの文書の、どの時点から始まったものか。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Origin {
-    /// 文書のファイル。まだどこにも保存していない文書なら `None`。
-    pub path: Option<PathBuf>,
-    /// そのファイルを読んだとき・最後に保存したときの、中身の指紋。記録を当ててよいのは、ファイルがいまもこの中身のとき。
-    pub base: Option<Identity>,
-    /// ファイルの中身と同じ状態の、履歴の中での位置 (未保存の印が比べる相手)。
-    pub saved: Option<Position>,
-}
-
-/// 通った編集 1 つ。記録の 1 行になる。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Entry {
-    /// コマンド 1 つ (編集、Undo、Redo)。
-    Dispatch {
-        command: Command,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        gesture: Option<String>,
-    },
-    /// まとめて実行した編集。
-    Batch {
-        commands: Vec<Command>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        gesture: Option<String>,
-    },
-    /// つまみの動きを書いた線 ([`Session::draw`])。
-    Draw { lines: Vec<Drawn> },
-    /// 曲に並べた演奏 ([`Session::perform`])。
-    Perform {
-        performed: Vec<Performed>,
-        /// そのあいだの、つまみの動きを書いた曲の線。なかったころの記録には、項目がない。
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        lines: Vec<Drawn>,
-    },
-    /// 録っている演奏の下書き: いま終えたら曲に並ぶもの。編集ではない。
-    Draft {
-        performed: Vec<Performed>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        lines: Vec<Drawn>,
-    },
-    /// クリップにした、手で弾いたノート ([`Session::note`])。
-    Noted { noted: Noted },
-    /// 弾いているノートの下書き: いま終えたらクリップになるもの。編集ではない。
-    DraftNotes { noted: Noted },
-}
-
-/// 記録の行の中身にした [`Entry`]。錠なしで作っておける ([`Journal::append_ready`])。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ready(String);
-
-impl Ready {
-    /// 行の、およその長さ。
-    #[must_use]
-    pub fn bytes(&self) -> u64 {
-        self.0.len() as u64
-    }
-}
-
-impl Entry {
-    /// # Errors
-    ///
-    /// JSON にできないとき。
-    pub fn ready(&self) -> Result<Ready, JournalError> {
-        Ok(Ready(serde_json::to_string(self)?))
-    }
-
-    /// 下書きか (編集ではない)。
-    #[must_use]
-    pub const fn is_draft(&self) -> bool {
-        matches!(self, Self::Draft { .. } | Self::DraftNotes { .. })
-    }
-
-    fn apply(&self, session: &mut Session) -> Result<(), aoto_core::CommandError> {
-        match self {
-            Self::Dispatch { command, gesture } => session.replay(command, gesture.as_deref()),
-            Self::Batch { commands, gesture } => session.replay_batch(commands, gesture.as_deref()),
-            Self::Draw { lines } => session.draw(lines),
-            Self::Perform { performed, lines } => session.perform(performed, lines).map(|_| ()),
-            Self::Noted { noted } => session.note(noted).map(|_| ()),
-            Self::Draft { .. } | Self::DraftNotes { .. } => Ok(()),
-        }
-    }
-}
-
-/// 下書きの行の、SHA-256 と空白のうしろの始まり。
-const DRAFTS: [&[u8]; 2] = [br#"{"draft":"#, br#"{"draft_notes":"#];
 /// 行の先頭の、SHA-256 (16 進) と空白。
 const SEALED: usize = 65;
 
@@ -279,7 +197,10 @@ impl Drafts {
                 };
             }
             Entry::Perform { .. } | Entry::Noted { .. } => *self = Self::default(),
-            Entry::Dispatch { .. } | Entry::Batch { .. } | Entry::Draw { .. } => {}
+            Entry::Dispatch { .. }
+            | Entry::Batch { .. }
+            | Entry::Draw { .. }
+            | Entry::Saving { .. } => {}
         }
     }
 
@@ -793,14 +714,14 @@ pub struct Recovered {
     pub origin: Origin,
     /// 記録を始めたときの状態に、読めた編集の行を順に当てたセッション。
     pub session: Session,
-    /// 当てた編集の行の数 (下書きは、数えない)。
+    /// 当てた編集の行の数 (下書きと保存の始まりは、数えない)。
     pub entries: u64,
     /// 録っている途中で落ちた演奏。もう `session` に並べてある。
     pub performance: Option<Relaid>,
     /// 弾いている途中で落ちたノートを、置いたところ。置けなければ、その理由。もう `session` に入れてある。
     pub notes: Option<Result<NotedAt, CommandError>>,
     /// 最後の行が読めなかった (書いている途中で止まった) ので、落としたか。落としたのは、その 1 行だけ:
-    /// 答える前に止まった編集 1 つぶん。その前までは、すべて当ててある。
+    /// 答える前に止まった編集 1 つぶん (保存の始まりのこともある)。その前までは、すべて当ててある。
     pub torn: bool,
 }
 
@@ -808,7 +729,7 @@ pub struct Recovered {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outline {
     pub origin: Origin,
-    /// 書き終わっている編集の行の数 (下書きは、数えない)。行の中身は確かめていない (確かめるのは [`read`])。
+    /// 書き終わっている編集の行の数 (下書きと保存の始まりは、数えない)。行の中身は確かめていない (確かめるのは [`read`])。
     /// 読む量の上限を超えるので数えなかったなら `None`。
     pub entries: Option<u64>,
 }
@@ -850,10 +771,10 @@ pub fn outline(path: &Path, budget: &mut u64) -> Result<Outline, JournalError> {
     let mut entries = 0_u64;
     let mut line = Vec::new();
     while rest.read_until(b'\n', &mut line).map_err(io())? > 0 {
-        let is_draft = line
+        let is_edit = !line
             .get(SEALED..)
-            .is_some_and(|own| DRAFTS.iter().any(|draft| own.starts_with(draft)));
-        if line.ends_with(b"\n") && !is_draft {
+            .is_some_and(|own| NOT_EDITS.iter().any(|start| own.starts_with(start)));
+        if line.ends_with(b"\n") && is_edit {
             entries = entries.saturating_add(1);
         }
         line.clear();
@@ -922,6 +843,7 @@ pub fn read(path: &Path) -> Result<Recovered, JournalError> {
         ));
     };
     let header = header(path, first)?;
+    let mut origin = header.origin;
     if Identity::of(snapshot) != header.snapshot {
         return Err(JournalError::damaged(
             path,
@@ -971,12 +893,13 @@ pub fn read(path: &Path) -> Result<Recovered, JournalError> {
                 problem: error.to_string(),
             })?;
         entries += 1;
-        edits += u64::from(!entry.is_draft());
+        edits += u64::from(entry.is_edit());
+        origin.see(&entry);
         draft.see(entry, &session);
     }
     let Laid { performance, notes } = draft.settle(&mut session);
     Ok(Recovered {
-        origin: header.origin,
+        origin,
         session,
         entries: edits,
         performance,

@@ -105,6 +105,13 @@ ID で指すようになったため (レビューでの指摘)。版 5 の aoto
 (`verdicts.sh` が、版 4 の aoto のバイナリに 1 つずつ開かせて書く)。**記録は書き換えない**: テストの場合を足したときは、
 `10aa0b8` をビルドして `verdicts.sh` を実行し、足した行だけが増えることを確かめる (手順は `tests/differential.rs` の先頭)。
 
+## 前の aoto の、復旧用の記録 (`journals/`)
+
+保存の始まり (`saving` の行) を書かなかった aoto (`4bc0c9c65`) の `Journal::create` と `Journal::append` で書いた記録。どちらもデモから始めて、
+編集は 3 つ (テンポを 2 度変えて 102、トラック Lead を足す)。`song.journal` の文書は `/somewhere/song.aoto`、`untitled.journal` の文書は、
+まだどこにも保存していない。いまの aoto も同じに読めることを、`tests/durable/saving.rs` と `aoto-app` の `recovery/tests/saves.rs` が
+確かめる。**書き換えない。**
+
 ## 版を上げたとき
 
 足す見本は 1 個: その版で新しくなったものを使うスクリプト `<名前>.sh` を書き、新しい版の `aoto` で実行する。

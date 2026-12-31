@@ -47,7 +47,8 @@ impl App {
             | Entry::Perform { .. }
             | Entry::Draft { .. }
             | Entry::Noted { .. }
-            | Entry::DraftNotes { .. } => (&[][..], &None),
+            | Entry::DraftNotes { .. }
+            | Entry::Saving { .. } => (&[][..], &None),
         };
         let retimes = |own: &Command| {
             matches!(
@@ -82,7 +83,7 @@ impl App {
                 }
                 (Entry::Draw { lines }, _) => self.document.draw(lines, &launches)?,
                 // 編集ではない。
-                (Entry::Draft { .. } | Entry::DraftNotes { .. }, _) => {}
+                (Entry::Draft { .. } | Entry::DraftNotes { .. } | Entry::Saving { .. }, _) => {}
                 (Entry::Noted { noted }, _) => self.document.note(noted, &launches)?,
                 (Entry::Perform { performed, lines }, _) => {
                     self.document.perform(performed, lines, &launches)?;

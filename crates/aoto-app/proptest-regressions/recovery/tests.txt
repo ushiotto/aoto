@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 437346ff55889ea3dd3b8ca6348ae2fe0884e49210dc784260fc8e212698a09d # shrinks to steps = [EditAtOnce, Edit, Undo, Edit, EditAtOnce, Edit, Edit, Edit, Hand, Edit, Edit, Edit, Edit, Show, Hand, Hand, Hand, Save, Save], dies = 112, fails = Some(31)
+cc b87a90a0ca928ed9be55a39181f1d514bc56c9386d6fcbe12c72ee68081b3bf1 # shrinks to steps = [Edit, Write, Hand, Save], dies = 13, fails = None
+cc 759e3648bfe646ea343ccdb45e7e46c8cf640729c08f56b0938ba3d5f4acfe52 # shrinks to steps = [Edit, Undo, Show, Show], dies = 1, fails = None
