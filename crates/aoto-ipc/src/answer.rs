@@ -9,9 +9,9 @@ use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Failure,
     Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
-    Playhead, PresetReport, Protection, Recording, Recoverable, RecoveredWork, Reduction,
-    SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport, TakeList,
-    TakeResult, View,
+    NotReopened, Playhead, PresetReport, Protection, Recording, Recoverable, RecoveredWork,
+    Reduction, SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport,
+    TakeList, TakeResult, View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +72,10 @@ pub struct Answer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub recovered: Option<RecoveredWork>,
+    /// 起動のときに開き直せなかった、前回のプロジェクト ([`View::not_reopened`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub not_reopened: Option<Box<NotReopened>>,
     /// 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い。
     /// (箱に入れてあるのは、ほかの応答を大きくしないため。JSON の形には関わらない。)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,6 +313,9 @@ pub struct Shown {
     /// (--live) いまの文書が、前の起動の作業を取り戻したものなら、その結果。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovered: Option<RecoveredWork>,
+    /// (--live) 起動のときに開き直せなかった、前回のプロジェクトと、その理由。別の文書に替わるか、保存するまで出る。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_reopened: Option<Box<NotReopened>>,
     /// (--live) いま進んでいる仕事 (取り込みなど) と、その進み具合。なければ、項目ごと出ない。
     /// `aoto --live job-cancel` でやめる。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -336,6 +343,7 @@ impl From<Answer> for Shown {
             recovery_bytes: answer.recovery_bytes,
             protection: Some(answer.protection),
             recovered: answer.recovered,
+            not_reopened: answer.not_reopened,
             job: answer.job.map(|job| *job),
             files: *answer.files,
         }

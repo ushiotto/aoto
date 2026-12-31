@@ -1,6 +1,6 @@
 //! アプリが終わるまで続く背景の仕事。**起こすのは、ここだけ** (`clippy.toml` がほかの場所での `thread::spawn` を断る)。
 //!
-//! 形は 2 つ: 口に来たものを 1 つずつ片づける [`each`] と、繰り返す [`again`]。足すときは、[`start`] に 1 行書く。
+//! 形は 2 つ: 口に来たものを 1 つずつ片づける [`each`] と、繰り返す [`again`]。起動のときの 1 度だけのことは、1 つしか来ない口。足すときは、[`start`] に 1 行書く。
 //! 仕事の中身は、それぞれのモジュールにある。
 //!
 //! 1 回ぶんが panic したら、**そこだけを捨てて、次へ進む** ([`falls`])。標準エラーに、仕事の名前と「went on」を書く (1・2・4… 回めだけ)。
@@ -23,6 +23,8 @@ use std::time::Duration;
 use aoto_app::{Exporting, Load, Read, Scan, Scribing, Search, Work, Writing};
 use tauri::{AppHandle, Manager};
 
+use crate::answers::tell_window;
+use crate::reopening::Reopening;
 use crate::state::AppState;
 use crate::{deck, feeds, jobs, previews};
 use falls::Falls;
@@ -39,6 +41,8 @@ pub struct Inbox {
     pub exports: Receiver<Exporting>,
     /// 試し聞きの頼みがあることだけが届く (中身は `Controller` が持つ)。
     pub rung: Receiver<()>,
+    /// 前回のプロジェクトを開き直すこと。なければ `None`。
+    pub reopening: Option<Reopening>,
 }
 
 /// 背景の仕事をすべて起こす。[`AppState`] を `handle` に預けたあとで呼ぶ。
@@ -75,6 +79,19 @@ pub fn start(handle: &AppHandle, inbox: Inbox) -> std::io::Result<()> {
     each(on, "recorder", inbox.scribings, |_, state, scribing| {
         state.record_through(scribing);
     })?;
+    // 1 度だけ: 送り手を手放すので、1 つ片づけたら終わる。
+    let (reopen, reopenings) = std::sync::mpsc::channel();
+    if let Some(reopening) = inbox.reopening {
+        let _ = reopen.send(reopening);
+    }
+    drop(reopen);
+    each(on, "reopening", reopenings, |handle, state, reopening| {
+        if let Some((view, request)) = state.reopen(reopening) {
+            tell_window(handle, view, request);
+        }
+    })?;
+    let remember = WaitFirst(feeds::REMEMBER_INTERVAL);
+    again(on, "memory", remember, |_, state| state.remember())?;
     let flush = StepFirst(feeds::JOURNAL_FLUSH_INTERVAL);
     again(on, "journal flush", flush, feeds::flushing())?;
     let meter = WaitFirst(feeds::METER_INTERVAL);
