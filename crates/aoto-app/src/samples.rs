@@ -32,7 +32,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_core::{AssetSource, Identity, Project};
-use aoto_file::{AssetCheck, AssetFolder, Disk, Looking, Progress, Unloaded};
+use aoto_file::{AssetCheck, AssetFolder, Disk, Progress, Unloaded};
 use aoto_ipc::{SampleState, SampleStatus};
 use aoto_pcm::{Pcm, Room, Samples, Shelf, SoundKey};
 
@@ -61,30 +61,77 @@ impl SampleLoader for Sender<Load> {
     }
 }
 
-/// 音 1 つの読み込み。`App` を借りていないので、ほかのスレッドで進められる。
+/// 音 1 つの読み込みか、読めなかった音のファイルが変わったかを見ること。`App` を借りていないので、ほかのスレッドで進められる。
 #[must_use = "run して、返ったものを App::execute に渡すまで、次の読み込みは始まらない"]
 pub struct Load {
     files: jobs::Disk,
     folder: AssetFolder,
-    source: AssetSource,
+    task: Task,
     progress: Arc<Progress>,
+}
+
+enum Task {
+    Read(AssetSource),
+    /// 読めなかった音のファイルを、見るだけ。
+    Look(Vec<SoundKey>),
 }
 
 /// 終わった読み込み。[`crate::App::execute`] に渡す。
 #[must_use = "App::execute に渡すまで、次の読み込みは始まらない"]
 pub struct Loaded {
-    key: SoundKey,
-    outcome: Result<Pcm, Unloaded>,
+    /// どの [`Load`] のものか。
+    progress: Arc<Progress>,
+    outcome: Outcome,
+}
+
+enum Outcome {
+    /// 読んだ音か、読めなかった理由と、読む前に見えたファイル。
+    Read(Result<Pcm, (Unloaded, AssetCheck)>),
+    /// 見えたファイル。途中でやめたら、見たところまで。
+    Looked(BTreeMap<SoundKey, AssetCheck>),
 }
 
 impl Load {
-    /// 読む。長くかかる。`App` には触らない。中で panic しても、読めなかったものとして返る。
+    /// 読む (見る)。長くかかる。`App` には触らない。中で panic しても、読めなかったものとして返る。
     pub fn run(self) -> Loaded {
-        let read = || (self.folder).load(&self.files, &self.source, &self.progress);
+        let outcome = match &self.task {
+            Task::Read(source) => Outcome::Read(self.read(source)),
+            Task::Look(keys) => Outcome::Looked(self.look(keys)),
+        };
         Loaded {
-            key: SoundKey::from(&self.source),
-            outcome: catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Unloaded::Unreadable)),
+            progress: self.progress,
+            outcome,
         }
+    }
+
+    /// 読めなかった音のファイルを見るだけのものか。終わっても、文書から見えるものは変わらない (変わっていれば、続けて読み込みが始まる)。
+    #[must_use]
+    pub const fn only_looks(&self) -> bool {
+        matches!(self.task, Task::Look(_))
+    }
+
+    /// 見え方は、読む前に確かめる: 読んでいるあいだに直ったのなら、次に見たときに、変わったと分かる。
+    fn read(&self, source: &AssetSource) -> Result<Pcm, (Unloaded, AssetCheck)> {
+        let seen = self.look(&[SoundKey::from(source)]);
+        let read = || (self.folder).load(&self.files, source, &self.progress);
+        let read = catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Unloaded::Unreadable));
+        read.map_err(|why| {
+            let seen = seen.into_values().next();
+            (why, seen.unwrap_or(AssetCheck::Unreadable))
+        })
+    }
+
+    fn look(&self, keys: &[SoundKey]) -> BTreeMap<SoundKey, AssetCheck> {
+        let look = || {
+            let inside = self.folder.look_inside();
+            let left = keys.iter().take_while(|_| !self.progress.is_cancelled());
+            left.filter_map(|key| {
+                let seen = inside.check(&*self.files, [key.content()]).pop()?;
+                Some((*key, seen))
+            })
+            .collect()
+        };
+        catch_unwind(AssertUnwindSafe(look)).unwrap_or_default()
     }
 }
 
@@ -97,35 +144,36 @@ struct Failed {
 }
 
 impl Failed {
-    fn may_pass(&self, sounds: &Shelf, place: &Place) -> bool {
-        self.place != *place || self.held.is_some_and(|held| sounds.bytes() < held)
+    /// ディスクを見なくても、いまなら読めるかもしれないと分かるか。
+    fn may_pass(&self, sounds: &Shelf, folder: Option<&Path>) -> bool {
+        self.place.folder.as_deref() != folder
+            || self.held.is_some_and(|held| sounds.bytes() < held)
     }
 }
 
 /// 音のファイルを、どこで探し、どう見えたか。
-#[derive(Clone, PartialEq, Eq)]
 struct Place {
     folder: Option<PathBuf>,
     seen: AssetCheck,
 }
 
-impl Place {
-    fn of(folder: Option<(&AssetFolder, &Looking)>, files: &jobs::Disk, content: Identity) -> Self {
-        let check = folder.and_then(|(_, inside)| inside.check(&**files, [&content]).pop());
-        Self {
-            folder: folder.map(|(folder, _)| folder.path()),
-            seen: check.unwrap_or(AssetCheck::Missing),
-        }
-    }
+struct Running {
+    progress: Arc<Progress>,
+    /// 探しているフォルダ。
+    folder: PathBuf,
+    doing: Doing,
 }
 
-struct Running {
-    key: SoundKey,
-    /// 置き場に空けてある場所。
-    room: Room,
-    progress: Arc<Progress>,
-    /// 読みはじめたときの、ファイルの見え方。
-    place: Place,
+enum Doing {
+    /// 読んでいる音と、そのために置き場に空けてある場所。
+    Reading(SoundKey, Room),
+    Looking,
+}
+
+impl Running {
+    fn reads(&self, key: &SoundKey) -> bool {
+        matches!(&self.doing, Doing::Reading(reading, _) if reading == key)
+    }
 }
 
 /// 読み込んだ音と、読み込みの世話。
@@ -139,6 +187,8 @@ pub(crate) struct Library {
     failed: BTreeMap<SoundKey, Failed>,
     /// 場所が空くのを待っている音がある。
     waiting: bool,
+    /// 依頼があったので、読めなかった音のファイルを、もう 1 度見る。見ているあいだに来た依頼は、いくつでも、1 度にまとめる。
+    look_again: bool,
 }
 
 /// サンプラーと、ドラムのパッドと、オーディオクリップが使っている音。同じ音は 1 度だけ。スロットのものが先 (トラックの順) で、曲だけが使うものは後ろ:
@@ -231,6 +281,7 @@ impl Library {
             running: None,
             failed: BTreeMap::new(),
             waiting: false,
+            look_again: false,
         }
     }
 
@@ -262,7 +313,7 @@ impl Library {
         states(project, self.budget, samples, |key| {
             let running = self.running.as_ref();
             match self.failed.get(key) {
-                _ if running.is_some_and(|running| running.key == *key) => SampleStatus::Loading,
+                _ if running.is_some_and(|running| running.reads(key)) => SampleStatus::Loading,
                 Some(failed) => status_of(failed.why),
                 None if self.shelf.has_room(key.bytes()) => SampleStatus::Loading,
                 None => SampleStatus::Waiting,
@@ -288,121 +339,177 @@ impl Library {
     }
 
     /// `project` に要る音のうち、まだないものを 1 つ、読みはじめる。もう要らないものを読んでいたら、やめさせる。
-    /// `folder` は、音声ファイルのフォルダ (使えなければ `None`)。
+    /// `folder` は、音声ファイルのフォルダ (使えなければ `None`)。`asked` は、依頼があったから呼ぶのか。
+    ///
+    /// 錠の中で呼ばれるので、ファイルは見ない。前に読めなかった音のファイルが変わったかは、依頼があれば、読むものがなくなってから、
+    /// 読み込みと同じ先に見てもらう ([`Task::Look`])。
     pub(crate) fn load_next(
         &mut self,
         files: &jobs::Disk,
         project: &Project,
         folder: impl Fn() -> Option<AssetFolder>,
+        asked: bool,
     ) {
         if self.loader.is_none() {
             return;
         }
+        self.look_again |= asked;
         let fits = fitting(project, self.budget);
         if let Some(running) = &self.running {
-            if !fits
-                .iter()
-                .any(|source| SoundKey::from(*source) == running.key)
-            {
+            let mut keys = fits.iter().copied().map(SoundKey::from);
+            let goes_on = match &running.doing {
+                Doing::Reading(..) => keys.any(|key| running.reads(&key)),
+                // 途中でやめさせるのは、依頼だけ: 見残したぶんは、その依頼のぶんとして、読んだあとで見る。
+                Doing::Looking => !(asked && keys.any(|key| self.is_new(&key))),
+            };
+            if !goes_on {
                 running.progress.cancel();
             }
             return;
         }
         self.waiting = false;
+        let look = std::mem::take(&mut self.look_again);
         let mut missing = fits;
         missing.retain(|source| self.shelf.get(&SoundKey::from(*source)).is_none());
         if missing.is_empty() {
             return;
         }
         let folder = folder();
-        // 開くのは 1 度だけ。フォルダが開けなければ、音の数だけ見に行くことはない。
-        let inside = folder.as_ref().map(AssetFolder::look_inside);
+        let path = folder.as_ref().map(AssetFolder::path);
         let mut chosen = None;
-        for source in missing {
-            let key = SoundKey::from(source);
-            let place = Place::of(folder.as_ref().zip(inside.as_ref()), files, source.content);
-            if !self.may_read(&key, &place) {
+        for source in &missing {
+            let key = SoundKey::from(*source);
+            if !self.may_read(&key, path.as_deref()) {
                 continue;
             }
             if folder.is_none() {
-                self.fail(key, Unloaded::Missing, place);
+                self.fail(key, Unloaded::Missing, None, AssetCheck::Missing);
             } else if let Ok(room) = self.shelf.reserve(key.bytes()) {
-                chosen = Some((source.clone(), key, place, room));
+                chosen = Some(((*source).clone(), key, room));
                 break;
             } else {
                 self.waiting = true;
             }
         }
-        let (Some(folder), Some((source, key, place, room))) = (folder, chosen) else {
+        let Some(folder) = folder else {
             return;
         };
+        let (task, doing) = if let Some((source, key, room)) = chosen {
+            // 見るのは、読むものがなくなってから。これから読んで失敗するものは、いま見たばかりなので、数えない。
+            let mut keys = missing.into_iter().map(SoundKey::from);
+            self.look_again = look && keys.any(|other| self.failed.contains_key(&other));
+            (Task::Read(source), Doing::Reading(key, room))
+        } else {
+            let keys = missing.into_iter().map(SoundKey::from);
+            let failed: Vec<_> = keys.filter(|key| self.failed.contains_key(key)).collect();
+            if !look || failed.is_empty() {
+                return;
+            }
+            (Task::Look(failed), Doing::Looking)
+        };
+        self.start(files, folder, task, doing);
+    }
+
+    /// 進める先に渡す。
+    fn start(&mut self, files: &jobs::Disk, folder: AssetFolder, task: Task, doing: Doing) {
         let progress = Arc::new(Progress::default());
+        let path = folder.path();
         let load = Load {
             files: Arc::clone(files),
             folder,
-            source,
+            task,
             progress: Arc::clone(&progress),
         };
         let given = self.loader.as_mut().map(|loader| loader.load(load));
         if given == Some(Ok(())) {
-            self.failed.remove(&key);
+            if let Doing::Reading(key, _) = &doing {
+                self.failed.remove(key);
+            }
             self.running = Some(Running {
-                key,
-                room,
                 progress,
-                place,
+                folder: path,
+                doing,
             });
-        } else {
+        } else if let Doing::Reading(key, room) = doing {
             self.shelf.give_back(room);
-            self.fail(key, Unloaded::Unreadable, place);
+            self.fail(
+                key,
+                Unloaded::Unreadable,
+                Some(path),
+                AssetCheck::Unreadable,
+            );
         }
+    }
+
+    /// まだ読んでみたことがなく、読む場所もあるか。
+    fn is_new(&self, key: &SoundKey) -> bool {
+        let known = self.shelf.get(key).is_some() || self.failed.contains_key(key);
+        !known && self.shelf.has_room(key.bytes())
     }
 
     /// 前に読めなかったことがあっても、いまなら読めるかもしれないか。
     /// メモリが足りなかったのなら、いま使っていない音を、先にすべて手放す。
-    fn may_read(&mut self, key: &SoundKey, place: &Place) -> bool {
+    fn may_read(&mut self, key: &SoundKey, folder: Option<&Path>) -> bool {
         let failed = self.failed.get(key);
         if failed.is_some_and(|failed| failed.held.is_some()) {
             self.shelf.trim(0);
             self.waiting = true;
         }
-        failed.is_none_or(|failed| failed.may_pass(&self.shelf, place))
+        failed.is_none_or(|failed| failed.may_pass(&self.shelf, folder))
     }
 
-    /// `place` は、読みはじめたときの見え方。そのあとで消えたのなら、覚えるのは「ない」: 戻ってきたときに、変わったと分かる。
-    fn fail(&mut self, key: SoundKey, why: Unloaded, mut place: Place) {
-        if why == Unloaded::Missing {
-            place.seen = AssetCheck::Missing;
-        }
+    /// `seen` は、読む前の見え方。そのあとで消えたのなら、覚えるのは「ない」: 戻ってきたときに、変わったと分かる。
+    fn fail(&mut self, key: SoundKey, why: Unloaded, folder: Option<PathBuf>, seen: AssetCheck) {
+        let seen = match why {
+            Unloaded::Missing => AssetCheck::Missing,
+            _ => seen,
+        };
+        let place = Place { folder, seen };
         let held = (why == Unloaded::NoMemory).then(|| self.shelf.bytes());
         self.failed.insert(key, Failed { why, place, held });
     }
 
     /// 終わった読み込みを受け取る。返すのは、文書から見えるものが変わったか。
     pub(crate) fn take(&mut self, loaded: Loaded) -> bool {
-        let Loaded { key, outcome } = loaded;
-        let running = (self.running).take_if(|running| running.key == key);
-        let Some(Running { room, place, .. }) = running else {
+        let Loaded { progress, outcome } = loaded;
+        let running = (self.running).take_if(|it| Arc::ptr_eq(&it.progress, &progress));
+        let Some(Running { folder, doing, .. }) = running else {
             return false;
         };
-        let stored = match outcome {
-            Ok(pcm) => {
-                let stored = self.shelf.insert(room, *key.content(), pcm);
-                stored.map(drop).map_err(|_| Unloaded::NoMemory)
-            }
-            Err(why) => {
-                self.shelf.give_back(room);
-                Err(why)
-            }
-        };
-        match stored {
-            // やめたのは、ファイルのせいではない。要るなら、次に、はじめから読む。
-            Err(Unloaded::Cancelled) => false,
-            Err(why) => {
-                self.fail(key, why, place);
+        match (doing, outcome) {
+            (Doing::Reading(key, room), Outcome::Read(read)) => {
+                let failed = match read {
+                    Ok(pcm) => {
+                        let stored = self.shelf.insert(room, *key.content(), pcm);
+                        stored.err().map(|_| (Unloaded::NoMemory, AssetCheck::Ok))
+                    }
+                    Err(failed) => {
+                        self.shelf.give_back(room);
+                        Some(failed)
+                    }
+                };
+                match failed {
+                    // やめたのは、ファイルのせいではない。要るなら、次に、はじめから読む。
+                    Some((Unloaded::Cancelled, _)) => return false,
+                    Some((why, seen)) => self.fail(key, why, Some(folder), seen),
+                    None => {}
+                }
                 true
             }
-            Ok(()) => true,
+            (Doing::Looking, Outcome::Looked(seen)) => {
+                let changed = |key: &SoundKey, place: &Place| {
+                    place.folder.as_ref() == Some(&folder)
+                        && seen.get(key).is_some_and(|seen| *seen != place.seen)
+                };
+                (self.failed).retain(|key, failed| !changed(key, &failed.place));
+                false
+            }
+            // 1 つの `Load` は、頼んだことだけを返す。
+            (Doing::Reading(_, room), Outcome::Looked(_)) => {
+                self.shelf.give_back(room);
+                false
+            }
+            (Doing::Looking, Outcome::Read(_)) => false,
         }
     }
 }
@@ -512,13 +619,15 @@ mod tests {
         let nowhere = folder.join("none.assets");
         let next = |project: &Project| {
             let folder = || AssetFolder::at(&nowhere).ok();
-            library.borrow_mut().load_next(&files, project, folder);
-            loads
-                .try_recv()
-                .ok()
-                .map(|load| SoundKey::from(&load.source))
+            library
+                .borrow_mut()
+                .load_next(&files, project, folder, false);
+            loads.try_recv().ok().map(|load| load.progress)
         };
-        let end = |key: SoundKey, outcome| library.borrow_mut().take(Loaded { key, outcome });
+        let end = |progress, read: Result<Pcm, Unloaded>| {
+            let outcome = Outcome::Read(read.map_err(|why| (why, AssetCheck::Ok)));
+            library.borrow_mut().take(Loaded { progress, outcome })
+        };
         let sound = || {
             let rate = aoto_core::SampleRate::new(48_000).expect("rate");
             let mut loader = aoto_pcm::Loader::new(100, 1, rate).expect("memory");
@@ -532,10 +641,10 @@ mod tests {
         assert!(end(key, Err(Unloaded::NoMemory)));
         let state = || library.borrow().states(&second, &Samples::NONE)[0].state;
         assert_eq!(state(), SampleStatus::NoMemory);
-        assert_eq!(next(&second), None, "何も空いていない");
+        assert!(next(&second).is_none(), "何も空いていない");
         assert!(library.borrow().is_waiting());
         drop(lent);
-        assert_eq!(next(&second), Some(key), "前の音が返ってきた");
+        assert!(next(&second).is_some(), "前の音が返ってきた");
         assert_eq!(state(), SampleStatus::Loading);
     }
 }

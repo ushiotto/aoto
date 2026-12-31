@@ -24,7 +24,7 @@ impl App {
             recovery.flush();
         }
         if self.library.is_waiting() {
-            self.load_samples();
+            self.load_samples(false);
         }
     }
 
