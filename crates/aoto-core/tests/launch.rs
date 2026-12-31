@@ -54,6 +54,7 @@ fn playing(launch: u64, origin: ClipOrigin) -> ActiveReport {
     ActiveReport {
         launch,
         origin,
+        counted: aoto_core::Beats::ZERO,
         moved: None,
     }
 }

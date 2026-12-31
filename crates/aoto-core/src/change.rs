@@ -42,6 +42,7 @@ use crate::racks::Rack;
 use crate::routing::TrackSend;
 use crate::scene_follow::SceneFollow;
 use crate::song::{ClipAt, Moved, Placement};
+use crate::song_time::SignatureChange;
 use crate::transport::TransportSettings;
 use serde::{Deserialize, Serialize};
 
@@ -124,6 +125,11 @@ changes! {
         Tempo {
             before: f64,
             after: f64,
+        },
+        /// 途中の拍子の変化の書き換え。並びを丸ごと、前とあとで持つ。
+        Signatures {
+            before: Vec<SignatureChange>,
+            after: Vec<SignatureChange>,
         },
         /// トランスポートの設定 (拍子、ループ、パンチ、メトロノーム) の書き換え。設定を丸ごと、前とあとで持つ。
         Transport {
@@ -467,6 +473,7 @@ impl Change {
             | Self::Song { .. }
             | Self::SongMoved { .. } => true,
             Self::Tempo { .. }
+            | Self::Signatures { .. }
             | Self::Transport { .. }
             | Self::Launch { .. }
             | Self::MasterVolume { .. }
@@ -724,6 +731,7 @@ impl Change {
             | Self::NoteRemoved { .. }
             | Self::Note { .. }
             | Self::Launch { .. }
+            | Self::Signatures { .. }
             | Self::Transport { .. } => [None, None],
         }
     }

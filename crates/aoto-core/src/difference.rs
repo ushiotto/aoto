@@ -40,6 +40,7 @@ use crate::song::{ClipAt, Moved, Placement, SongPlace};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Thing {
     Tempo,
+    Signatures,
     Transport,
     Launch,
     MasterVolume,
@@ -91,6 +92,7 @@ const fn place(track: usize, at: ClipAt) -> Thing {
 fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
     let own = match change {
         Change::Tempo { .. } => Thing::Tempo,
+        Change::Signatures { .. } => Thing::Signatures,
         Change::Transport { .. } => Thing::Transport,
         Change::Launch { .. } => Thing::Launch,
         Change::MasterVolume { .. } => Thing::MasterVolume,
@@ -278,6 +280,7 @@ fn owner(change: &Change) -> Option<Owner> {
         Change::Envelope { .. }
         | Change::SongMoved { .. }
         | Change::Tempo { .. }
+        | Change::Signatures { .. }
         | Change::Transport { .. }
         | Change::Launch { .. }
         | Change::MasterVolume { .. }
@@ -430,6 +433,7 @@ fn near(project: &Project, tracks: &BTreeSet<TrackId>, lines: &BTreeSet<ClipId>)
     });
     Project {
         tempo: project.tempo,
+        signatures: project.signatures.clone(),
         transport: project.transport,
         launch: project.launch,
         master: project.master.clone(),
@@ -1181,6 +1185,7 @@ impl<'a> Walk<'a> {
         // `..` を書かない: 項目を足すと、ここで違いの作り方を決めることになる。
         let Project {
             tempo,
+            signatures,
             transport,
             launch,
             master,
@@ -1202,6 +1207,12 @@ impl<'a> Walk<'a> {
             self.make(Change::Tempo {
                 before: old.tempo,
                 after: *tempo,
+            })?;
+        }
+        if old.signatures != *signatures {
+            self.make(Change::Signatures {
+                before: old.signatures.clone(),
+                after: signatures.clone(),
             })?;
         }
         if old.transport != *transport {

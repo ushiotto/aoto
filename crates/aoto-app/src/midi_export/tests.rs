@@ -1,6 +1,6 @@
 use aoto_core::{
     AssetSource, ClipId, Command, HostRef, Identity, LineHome, NewNote, PlacementRef, Session,
-    SongPosition,
+    SignatureChange, SongPosition,
 };
 use proptest::prelude::*;
 
@@ -250,6 +250,48 @@ fn the_first_track_holds_the_tempo_and_the_meter() {
     );
     let meter = file.time_signature_map()[&0];
     assert_eq!((meter.numerator, meter.denominator_power), (4, 2));
+}
+
+/// 曲のファイルには、途中の拍子の変化が全部入る。クリップのファイルは、曲の頭の拍子だけ。
+#[test]
+fn a_song_file_holds_every_change_of_the_signature() {
+    let mut session = session_of(&[(40, 0.0, 1.0)], 4.0);
+    place(&mut session, 0.0, 16.0);
+    let change = |ticks, numerator, denominator| SignatureChange {
+        at: Beats::from_ticks(ticks),
+        signature: TimeSignature::new(numerator, denominator).expect("signature"),
+    };
+    let beat = TICKS_PER_BEAT;
+    // 3 つめと 4 つめは、ファイルでは同じ tick になる: あとのものが残る。
+    let changes = vec![
+        change(4 * beat, 3, 4),
+        change(10 * beat, 7, 8),
+        change(13 * beat, 5, 16),
+        change(13 * beat + 1, 2, 2),
+    ];
+    let session = session.with_signatures(changes).expect("in order");
+    let (file, _) = song_file(session.project()).expect("a song");
+    let told = |file: &MidiFile| {
+        let map = file.time_signature_map().into_iter();
+        let one =
+            |(tick, own): (u64, smf::TimeSignature)| (tick, own.numerator, own.denominator_power);
+        map.map(one).collect::<Vec<_>>()
+    };
+    let ppq = u64::from(PPQ);
+    let wanted = [
+        (0, 4, 2),
+        (4 * ppq, 3, 2),
+        (10 * ppq, 7, 3),
+        (13 * ppq, 2, 1),
+    ];
+    assert_eq!(told(&file), wanted);
+    let mut bytes = Vec::new();
+    smf::write(&mut bytes, &file, false).expect("written");
+    let again = smf::read(bytes.as_slice()).expect("read");
+    assert_eq!(told(&again), wanted);
+    let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+    let (alone, _) = clip_file(session.project(), clip).expect("a clip");
+    assert_eq!(told(&alone), [(0, 4, 2)]);
 }
 
 #[test]

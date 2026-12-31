@@ -397,6 +397,38 @@ fn a_follow_action_noticed_late_still_ends_at_its_turn() {
     assert!(close(rig.at(PAN, 1.3), 0.0) && close(rig.at(PAN, 1.99), 0.5));
 }
 
+/// 「1 小節で止まる」の長さは、始まったところの小節 (4 拍)。鳴っている途中で 3/4 になっても、書くのは、止まるところまで。
+#[test]
+fn a_pass_ends_at_the_bars_where_its_clip_began() {
+    let three = aoto_core::SignatureChange {
+        at: aoto_core::Beats::from_f64(2.0).expect("beats"),
+        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
+    };
+    let steady = Rig::new(8.0);
+    let song = steady.app.document().session().with_signatures(vec![three]);
+    let mut rig = Rig::of(song.expect("in order"));
+    rig.run(Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: aoto_core::FollowUnit::Bars,
+        a: aoto_core::FollowDeed::Stop,
+        chance_a: 100,
+        b: aoto_core::FollowDeed::Nothing,
+        chance_b: 0,
+    });
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(launch(1));
+    rig.play(1_600);
+    rig.turn_now("a", 0.5);
+    // 120 BPM: 止まるのは 2,000 ms。それを、だれも見ていない。
+    unattended(&mut rig, 600);
+    rig.play(LATE_MS + 100);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    assert!(close(rig.at(PAN, 3.0), 0.0) && close(rig.at(PAN, 3.98), 0.5));
+    assert!(close(rig.at(PAN, 4.1), 0.0), "{:?}", pan_points(&rig, 0));
+}
+
 /// テンポを変えたら、そのあとの動きの場所は、新しいテンポで決まる。
 #[test]
 fn after_a_change_of_tempo_the_moves_follow_the_new_one() {

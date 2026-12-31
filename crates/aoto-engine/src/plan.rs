@@ -706,24 +706,6 @@ impl RenderPlan {
         &self.time
     }
 
-    /// 同じ曲を、途中で変わる拍子 `meter` で。プロジェクトには、まだ拍子の変化を置けないので、使うのはテストだけ。置けるように
-    /// なったら消す (#306)。
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_meter(mut self, meter: Meter) -> Self {
-        self.time = self.time.with_meter(meter);
-        let meter = self.time.shared_meter();
-        let cells = self.tracks.iter_mut().flat_map(|own| &mut own.cells.all);
-        for follow in cells.filter_map(|cell| cell.follow.as_mut()) {
-            follow.meter = Arc::clone(&meter);
-        }
-        let scenes = self.rows.scenes.iter_mut();
-        for follow in scenes.filter_map(|scene| scene.follow.as_mut()) {
-            follow.meter = Arc::clone(&meter);
-        }
-        self
-    }
-
     /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。
     #[must_use]
     pub const fn transport(&self) -> &TransportPlan {

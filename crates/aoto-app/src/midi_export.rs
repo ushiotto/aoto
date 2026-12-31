@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use aoto_core::{Beats, Clip, Placement, Project, Track, TrackRole, TICKS_PER_BEAT};
+use aoto_core::{Beats, Clip, Placement, Project, TimeSignature, Track, TrackRole, TICKS_PER_BEAT};
 use aoto_file::ExportError;
 use aoto_ipc::MidiWritten;
 use aoto_midifile as smf;
@@ -224,10 +224,8 @@ fn track_of(
     Ok((track, nested))
 }
 
-/// テンポと拍子。
-fn conductor(project: &Project) -> Vec<Event> {
-    let meter = project.signature_at_start();
-    let power = meter.denominator().trailing_zeros();
+/// 曲の頭のテンポと拍子。
+fn conductor(project: &Project) -> [Event; 2] {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -236,14 +234,39 @@ fn conductor(project: &Project) -> Vec<Event> {
     let tempo = (60e6 / project.tempo_at_start())
         .round()
         .clamp(1.0, 16_777_215.0) as u32;
-    let meter = smf::TimeSignature {
-        numerator: meter.numerator(),
+    let kind = Kind::Tempo(tempo);
+    [
+        Event { tick: 0, kind },
+        metered(0, project.signature_at_start()),
+    ]
+}
+
+/// `tick` から先の拍子。
+fn metered(tick: u64, signature: TimeSignature) -> Event {
+    let power = signature.denominator().trailing_zeros();
+    let kind = Kind::TimeSignature(smf::TimeSignature {
+        numerator: signature.numerator(),
         denominator_power: u8::try_from(power).unwrap_or(2),
         clocks_per_click: 24,
         thirty_seconds_per_quarter: 8,
-    };
-    let kinds = [Kind::Tempo(tempo), Kind::TimeSignature(meter)];
-    kinds.map(|kind| Event { tick: 0, kind }).into()
+    });
+    Event { tick, kind }
+}
+
+/// 曲のテンポと、途中で変わる拍子。同じ tick に丸まった変化は、あとのものだけ。
+fn conductor_of_the_song(project: &Project) -> Result<smf::Track, MidiExportError> {
+    let mut events = Vec::from(conductor(project));
+    for own in project.fields().signatures {
+        let next = metered(tick(own.at.ticks()), own.signature);
+        let last = events.last().map_or(0, |last| last.tick);
+        if next.tick - last > LONGEST_REST {
+            return Err(MidiExportError::LongRest);
+        }
+        events.pop_if(|_| next.tick == last);
+        events.push(next);
+    }
+    let end_tick = events.last().map_or(0, |last| last.tick);
+    Ok(smf::Track { events, end_tick })
 }
 
 /// クリップの 1 周を、トラック 1 つのファイルに。
@@ -286,10 +309,7 @@ pub(crate) fn clip_file(
 /// 曲を、テンポのトラックと、ノートのあるトラック 1 本ずつのファイルに。
 pub(crate) fn song_file(project: &Project) -> Result<(MidiFile, MidiWritten), MidiExportError> {
     let mut told = MidiWritten::default();
-    let mut tracks = vec![smf::Track {
-        events: conductor(project),
-        end_tick: 0,
-    }];
+    let mut tracks = vec![conductor_of_the_song(project)?];
     for own in &project.tracks {
         if own.role != TrackRole::Track {
             told.sounds += own.song.len();

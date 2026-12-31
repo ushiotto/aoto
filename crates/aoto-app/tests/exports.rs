@@ -36,6 +36,7 @@ impl Engine {
         let active = (launch > 0).then_some(ActiveReport {
             launch,
             origin: ClipOrigin::SONG_START,
+            counted: aoto_core::Beats::ZERO,
             moved: None,
         });
         (launch != CLOSED).then(|| LaunchReport {
@@ -88,10 +89,15 @@ struct Rig {
 impl Rig {
     /// トラック 1 に、音の違うクリップ 3 つ (シーン 1〜3。2 は toggle)。
     fn new(name: &str) -> Self {
+        Self::of(name, Session::default())
+    }
+
+    /// 同じものを、空の `session` に。
+    fn of(name: &str, session: Session) -> Self {
         let dir = aoto_cases::Folder::new(&format!("exports-{name}"));
         let (sender, works) = channel();
         let engine = Engine(Arc::new(AtomicU64::new(CLOSED)));
-        let app = App::with_sound(Session::default(), engine.clone()).with_exporter(sender);
+        let app = App::with_sound(session, engine.clone()).with_exporter(sender);
         let mut rig = Self {
             app,
             works,
@@ -438,6 +444,27 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
     let total = 2 * (20 * 4_000 * 8 + 44);
     assert_eq!(progress.bytes(), (0, Some(total)));
     assert_eq!(rig.files(), [""; 0]);
+}
+
+/// 小節で言った長さは、曲の頭からの、本当の小節で数える: 4/4 が 1 小節、3/4 が 2 小節なら 10 拍で、4/4 の 2.5 小節と同じファイル。
+#[test]
+fn the_bars_of_an_export_are_the_bars_of_the_song() {
+    let three = aoto_core::SignatureChange {
+        at: aoto_core::Beats::from_f64(4.0).expect("beats"),
+        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
+    };
+    let song = Session::default().with_signatures(vec![three]);
+    let mut changing = Rig::of("changing", song.expect("in order"));
+    let mut steady = Rig::new("steady");
+    let launched = |bars| ExportWhat::Launched {
+        scene: Some(SceneRef::from(1)),
+        clips: Vec::new(),
+        bars,
+    };
+    for (own, same) in [(0.5, 0.5), (1.0, 1.0), (3.0, 2.5), (1.5, 1.375)] {
+        let told = changing.export(launched(own));
+        assert!(told == steady.export(launched(same)), "{own} bars");
+    }
 }
 
 /// #282: A を押し、toggle の B、もう一度 B。A が待っていただけなら、何も鳴らない。もう鳴っていたなら、A が鳴り続ける。
