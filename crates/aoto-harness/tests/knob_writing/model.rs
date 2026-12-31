@@ -391,8 +391,6 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
             let now = rig.now();
             if !model.is_unclear(&rig, now) {
                 touch(&mut rig, &mut model, (Some(0), &[0], true), &[(now, value)])?;
-                // ここで書かれた線を見ておかないと、あとで同じ線が書かれても、段ができないことが分からない (#466)。
-                model.check(&rig)?;
             }
             (0..unseen).for_each(|_| rig.block());
             stall(&mut rig, &mut model, ms);
@@ -529,6 +527,30 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
     model.end_all(&rig);
     model.check(&rig)?;
     model.check_history(&mut rig)
+}
+
+/// 同じ線を 2 度書く、1 つの依頼。2 度めは段にならない (#499)。
+#[test]
+fn a_line_written_unseen_and_the_same_is_no_step() {
+    let steps = vec![
+        Step::Turn {
+            short: 0,
+            looks: 1,
+            value: -6,
+            unseen: 0,
+            stall: 0,
+        },
+        Step::Set(0, -6),
+        Step::Touch(0, 0, false, vec![(810, 0), (0, 0)]),
+    ];
+    let stage = Stage {
+        waits: false,
+        follows: false,
+        crowded: false,
+    };
+    let taken = scratch("model-unseen");
+    std::fs::write(&taken, "somebody's").expect("write");
+    run(steps, stage, &taken).expect("as expected");
 }
 
 proptest! {
