@@ -92,7 +92,7 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub asset_folder: Option<String>,
-    /// サンプラーが使っている音 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
+    /// 使っている音と、ウェーブテーブルの表 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
     /// `asset_files` はファイルが**いま**どう見えるか、こちらは鳴らす側が何を持っているか: 読み込んだあとにファイルがなくなっても、
     /// 鳴りつづける。使っている音がないか、音を読み込まないアプリなら、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

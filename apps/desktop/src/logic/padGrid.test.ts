@@ -19,7 +19,7 @@ import {
 
 const seen = (pads: Pad[], state: SampleStatus = "ready") => {
   const track = drumTrack(pads);
-  const samples = [{ asset: 70, state, bytes: 0, broken_samples: 0 }];
+  const samples = [{ asset: 70, state, bytes: 0, form: "sound" as const, broken_samples: 0 }];
   return { track, view: view({ project: project({ tracks: [track], assets: [asset(70, "kick.wav")] }), samples }) };
 };
 const cellOn = (note: number, pads: Pad[], state: SampleStatus = "ready") => {

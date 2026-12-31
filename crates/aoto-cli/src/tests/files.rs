@@ -81,6 +81,17 @@ fn an_import_can_fill_a_new_track_or_a_sampler_in_one_step() {
     assert_eq!(own["sample"], sampled["assets"][0]["id"]);
     assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
 
+    let cut = run(&["asset-import", &*tone, "--table", "1"]).expect("a table");
+    let devices = cut["tracks"][0]["devices"].as_array().expect("devices");
+    let own = devices.iter().find(|own| own["kind"] == "instrument");
+    let own = own.expect("the instrument");
+    assert_eq!(
+        (&own["instrument"], &own["wt_table"]),
+        (&"wavetable".into(), &"own".into())
+    );
+    assert_eq!(own["table"], cut["assets"][0]["id"]);
+    assert_eq!(run(&["undo"]).expect("undo")["tracks"], before["tracks"]);
+
     let hit = run(&["asset-import", &*tone, "--drums", "1", "--note", "38"]).expect("a pad");
     let pad = &hit["tracks"][0]["pads"][0];
     assert_eq!(
@@ -109,6 +120,10 @@ fn an_import_can_fill_a_new_track_or_a_sampler_in_one_step() {
         &["--new-track"],
         &["--new-track", "--track", "1", "--scene", "1"],
         &["--sampler", "1", "--scene", "1"],
+        &["--table", "1", "--scene", "1"],
+        &["--table", "1", "--sampler", "1"],
+        &["--table", "1", "--new-track", "--scene", "1"],
+        &["--drums", "1", "--note", "38", "--table", "1"],
         &["--sampler", "1", "--track", "1", "--scene", "1"],
         &["--sampler", "1", "--new-track", "--scene", "1"],
     ] {

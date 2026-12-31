@@ -7,7 +7,13 @@ import { checkedAfter, checkedFor, resultIn, stillChecked } from "./assetCheck";
 
 const EMPTY: AssetReport = { unused: [], restored: [], removed: [], left: [], quarantine: [] };
 const file = (id: number, state: AssetStatus) => ({ asset: id, file: `${id}.wav`, state, checked: "length" as const });
-const sound = (id: number, state: SampleStatus) => ({ asset: id, state, bytes: 1, broken_samples: 0 });
+const sound = (id: number, state: SampleStatus) => ({
+  asset: id,
+  state,
+  bytes: 1,
+  form: "sound" as const,
+  broken_samples: 0,
+});
 const A = view({
   revision: 4,
   path: "/tmp/a.aoto",
