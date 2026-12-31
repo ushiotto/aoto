@@ -15,6 +15,7 @@ use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
 use crate::lfo::{LfoError, LfoRate, LfoShape};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
+use crate::note_transform::NoteTransform;
 use crate::notes::{NewNote, NotesRef, QuantizeGrid};
 use crate::overrides::{macro_share, ResumeScope};
 use crate::pads::PadError;
@@ -791,6 +792,16 @@ commands! {
             #[serde(default)]
             #[cfg_attr(feature = "cli", arg(long))]
             ends: bool,
+        },
+        /// いくつものノートの形を変える: 時間を 2 倍 (double)・半分 (halve) にする、前後を逆にする (reverse)、上下に返す (invert)。軸は、
+        /// 選んだノートの、いちばん前の始まりと、前後の端と、いちばん高い音と低い音。1 つでもクリップの外へ出るなら、全体を断る。
+        /// 例: `notes-transform 1 2 all reverse`
+        NotesTransform {
+            track: TrackRef,
+            scene: ClipRef,
+            notes: NotesRef,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            how: NoteTransform,
         },
     }
     runtime ClipLaunches {

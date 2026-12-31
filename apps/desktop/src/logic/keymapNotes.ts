@@ -1,8 +1,21 @@
 // ピアノロールのノートのキー (src/logic/keymap.ts の表の一部)。
+import type { NoteTransform } from "../types";
 import { ARROWS, cmd, DELETE, key, pointer, POINTER_ONLY, screenOnly, shift, type Operation } from "./keyPress";
 import { local } from "./localOps";
 import { copyNotes, cutNotes, deleteNotes, duplicateNotes, louderNotes, nudgeNotes, pasteNotes } from "./noteKeys";
 import { quantizeNotes } from "./quantizeNotes";
+import { transformNotes } from "./transformNotes";
+
+/** ノートの形を変えるキー。どれも `notes_transform` 1 つを出す。 */
+const transform = <Id extends string>(id: Id, label: string, name: string, how: NoteTransform) =>
+  ({
+    id,
+    label,
+    chords: [key(name)],
+    areas: ["roll", "velocity"],
+    repeat: false,
+    produces: { kind: "actions", commands: ["notes_transform"], build: transformNotes(how) },
+  }) as const satisfies Operation;
 
 export const NOTE_KEYS = [
   {
@@ -89,6 +102,10 @@ export const NOTE_KEYS = [
     repeat: false,
     produces: { kind: "actions", commands: ["notes_quantize"], build: quantizeNotes },
   },
+  transform("note_double", "選んだノートの時間を 2 倍にする (いちばん前の始まりは動かない)", "]", "double"),
+  transform("note_halve", "選んだノートの時間を半分にする (いちばん前の始まりは動かない)", "[", "halve"),
+  transform("note_reverse", "選んだノートの前後を逆にする (いちばん前から、いちばん後ろまでの中で)", "r", "reverse"),
+  transform("note_invert", "選んだノートを上下に返す (いちばん高い音と低い音のあいだで)", "i", "invert"),
   {
     id: "note_all",
     label: "クリップのノートをすべて選ぶ",

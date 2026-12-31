@@ -22,8 +22,9 @@ use aoto_app::{App, Document};
 use aoto_core::{
     ArpStyle, BandSwitch, ChainPlace, ClipId, ClipParam, ClipRef, CommandClass, DeviceKind,
     Distortion, EmptySlots, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef, Instrument,
-    LaunchMode, LaunchQuantize, LineHome, MixParam, NotesRef, ParamId, PlacementsRef, QuantizeGrid,
-    ResumeScope, SatShape, ScaleRoot, ScaleType, SceneDeed, SceneFollowUnit, Session,
+    LaunchMode, LaunchQuantize, LineHome, MixParam, NoteTransform, NotesRef, ParamId,
+    PlacementsRef, QuantizeGrid, ResumeScope, SatShape, ScaleRoot, ScaleType, SceneDeed,
+    SceneFollowUnit, Session,
 };
 use aoto_file::sounds::Query;
 use aoto_file::Progress;

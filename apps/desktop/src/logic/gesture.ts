@@ -90,6 +90,7 @@ export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">
   notes_move: "steps",
   notes_quantize: "once",
   notes_stretch: "once",
+  notes_transform: "once",
   notes_velocity: "steps",
   pad_rename: "once",
   pad_set_chain: "once",

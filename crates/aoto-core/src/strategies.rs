@@ -14,12 +14,12 @@ use crate::{
     EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef,
     Identity, Instrument, LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, LineHome,
     LineHomeRef, Macro, MacroId, MacroRef, MacroTarget, MapControl, MapSource, MapTarget,
-    MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef, NotesRef,
-    Pad, PadId, ParamHome, ParamId, ParamValue, PlacementRef, PlacementsRef, PointShape,
-    QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Range, Ref,
-    ResumeScope, SceneDeed, SceneFollowUnit, SceneId, SceneRef, Session, SongPosition, TrackId,
-    TrackRef, WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES,
-    MAX_MACRO_TARGETS,
+    MapTargetRef, MappingId, MappingRef, MixParam, Monitor, NewNote, NoteId, NoteRef,
+    NoteTransform, NotesRef, Pad, PadId, ParamHome, ParamId, ParamValue, PlacementRef,
+    PlacementsRef, PointShape, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId,
+    RackRef, Range, Ref, ResumeScope, SceneDeed, SceneFollowUnit, SceneId, SceneRef, Session,
+    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK,
+    MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -391,6 +391,8 @@ pub fn several_notes() -> impl Strategy<Value = Command> {
                 ends,
             }
         ),
+        3 => (which(), any_value::<NoteTransform>())
+            .prop_map(|((track, scene, notes), how)| Command::NotesTransform { track, scene, notes, how }),
     ]
 }
 

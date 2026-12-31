@@ -181,6 +181,10 @@
 | (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあとに押す | `notes_add` |
 | (ウィンドウ全体) | (キー) | `⌘D` | ノートにフォーカスを置いて押す | `notes_copy` |
 | (ウィンドウ全体) | (キー) | `⌘U` | 格子に乗っているノートにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `]` | ノートにフォーカスを置いて押す | `notes_transform` |
+| (ウィンドウ全体) | (キー) | `[` | ノートにフォーカスを置いて押す | `notes_transform` |
+| (ウィンドウ全体) | (キー) | `R` | ⌘A のあとに押す | `notes_transform` |
+| (ウィンドウ全体) | (キー) | `I` | ⌘A のあとに押す | `notes_transform` |
 | (ウィンドウ全体) | (キー) | `⌘A` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘,` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘/` | 押す | — (画面の中だけ) |
@@ -230,6 +234,10 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › Stepper | button | `そろえる量を上げる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `終わりも` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel | button | `そろえる` | クリック | `notes_quantize` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › TransformButtons | button | `ノートの時間を 2 倍にする` | クリック | `notes_transform` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › TransformButtons | button | `ノートの時間を半分にする` | クリック | `notes_transform` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › TransformButtons | button | `ノートの前後を逆にする` | クリック | `notes_transform` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls › QuantizePanel › TransformButtons | button | `ノートを上下に返す` | クリック | `notes_transform` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |

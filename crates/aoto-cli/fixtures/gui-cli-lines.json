@@ -3450,6 +3450,86 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "double"
+      }
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' double"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "halve"
+      }
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' halve"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "reverse"
+      }
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' reverse"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "invert"
+      }
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' invert"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "notes_quantize",
         "track": 1,
         "scene": 2,
@@ -7379,6 +7459,94 @@
       "expected_revision": 12
     },
     "line": "aoto --live notes-quantize --amount=1 1 2 all 1/32t --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "double"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' double --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "halve"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' halve --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "reverse"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' reverse --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "notes_transform",
+        "track": 1,
+        "scene": {
+          "clip": 8
+        },
+        "notes": [
+          {
+            "id": 9
+          },
+          3
+        ],
+        "how": "invert"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live notes-transform 1 clip:8 'id:9,3' invert --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
