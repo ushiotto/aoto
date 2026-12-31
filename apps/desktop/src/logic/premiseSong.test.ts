@@ -1,9 +1,11 @@
 import { expect, test } from "vitest";
 import { placement } from "../test/songRoll";
 import { songProject } from "../test/songTracks";
-import type { Project } from "../types";
+import { change } from "../test/songSignature";
+import type { Project, SignatureChange } from "../types";
 import type { ScreenCommand } from "./action";
 import { holdsSong, isSong } from "./premiseSong";
+import { removeChange } from "./songSignature";
 
 const SEEN = songProject([placement(1, 0, 4)], [placement(2, 0, 4)], [placement(3, 0, 4)]);
 const move = (to: number | null) => {
@@ -128,4 +130,24 @@ test("time needs the loop it was read from, and to delete it the song and its li
     songs.map((now) => [own].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen: SEEN, now }))[0]);
   expect(held(insert)).toEqual([true, false, true, true]);
   expect(held(remove)).toEqual([true, false, false, false]);
+});
+
+const at = (...signatures: SignatureChange[]): Project => ({ ...SEEN, signatures });
+
+test("a change of the signature is touched only while it is as it was seen, and nothing else came to its new place", () => {
+  const seen = at(change(8, 3));
+  const commands: ScreenCommand[] = [removeChange(8), { type: "signature_change_move", from: 8, to: 12 }];
+  const sent = (now: Project) =>
+    commands.filter((command) => isSong(command)).map((command) => holdsSong(command, { seen, now }));
+  expect(sent(at(change(8, 3), change(20, 5)))).toEqual([true, true]);
+  expect(sent(at(change(8, 5)))).toEqual([false, false]);
+  expect(sent(at())).toEqual([false, false]);
+  expect(sent(at(change(8, 3), change(12, 5)))).toEqual([true, false]);
+});
+
+test("a range is not taken out of a song whose changes became others", () => {
+  const command: ScreenCommand = { type: "arrange_delete_time", start: 0, end: 4 };
+  const seen = at(change(8, 3));
+  const sent = (now: Project) => [command].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen, now }));
+  expect([sent(at(change(8, 3))), sent(SEEN), sent(at(change(9, 3)))]).toEqual([[true], [false], [false]]);
 });

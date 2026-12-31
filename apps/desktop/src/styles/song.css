@@ -49,9 +49,9 @@
   padding: 0 6px;
 }
 
-/* 目盛りの左に、8 つ並べる。行の頭を広げると、小さい窓で 16 小節の線が 1 小節ごとに引けなくなる。 */
+/* 目盛りの左に、9 つ並べる。行の頭を広げると、小さい窓で 16 小節の線が 1 小節ごとに引けなくなる。 */
 .song-zoom .song-tool {
-  padding: 0 4px;
+  padding: 0 2px;
 }
 
 .song-tool[aria-pressed="true"] {
@@ -87,6 +87,31 @@
 
 .song-beat {
   top: 60%;
+}
+
+/* 拍子の変わるところの旗。同じ場所の小節の番号に、重ねて描く。 */
+.song-flag {
+  position: absolute;
+  top: 6px;
+  bottom: 0;
+  z-index: 1;
+  height: auto;
+  padding: 0 4px;
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-left-width: 3px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.song-flag.thin {
+  padding: 0;
+}
+
+.song-flag[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .song-loop {

@@ -9,6 +9,7 @@ import { isLow, type Moving, type Scrolled } from "./songMoving";
 import { sameRange, type LoopSpan } from "./songRuler";
 import { songTracks } from "./songSight";
 import { sameLines, sameSongs } from "./songSpans";
+import { hasChangesFrom, lostChanges, sameSignatures } from "./signatureLost";
 
 /** 見せて、もう 1 度押すのを待っている、抜く範囲。 */
 export interface TimeAsked {
@@ -31,7 +32,9 @@ const hasLines = ({ tracks, master }: Project): boolean =>
   [...tracks, master].some((own) => (own.lines ?? []).length > 0);
 /** 範囲の頭から後ろに、動くか消えるものがあるか。線の点の場所は届いていないので、線があれば、あることにする。 */
 const reaches = (project: Project, start: number): boolean =>
-  hasLines(project) || project.tracks.some(({ song }) => (song?.placements ?? []).some(({ end }) => end > start));
+  hasLines(project) ||
+  hasChangesFrom(project, start) ||
+  project.tracks.some(({ song }) => (song?.placements ?? []).some(({ end }) => end > start));
 
 /** ループの範囲と同じ長さの時間を、その頭に入れる。 */
 export function insertTime(project: Project): ScreenCommand | Explained {
@@ -58,7 +61,7 @@ export function askTime({ project, document }: View, box: Scrolled | null): Time
   const range = rangeOf(project);
   if (!reaches(project, range.start)) return null;
   const first = cutRows(project, range).findIndex(({ cuts }) => cuts.length > 0);
-  if (first === -1 && !hasLines(project)) return null;
+  if (first === -1 && !hasLines(project) && lostChanges(project, range) === 0) return null;
   const row = Math.max(first, 0);
   return { range, document, project, row, low: isLow(row, box) };
 }
@@ -68,14 +71,21 @@ export const liveTime = (asked: TimeAsked, { document, project }: Pick<View, "do
   asked.document === document &&
   sameRange(asked.range, rangeOf(project)) &&
   sameSongs(asked.project, project) &&
-  sameLines(asked.project, project)
+  sameLines(asked.project, project) &&
+  sameSignatures(asked.project, project)
     ? asked
     : null;
 
 /** 待っているあいだに見せるもの: 失うところの斜線と、数。 */
 export function shownTime(project: Project, { range, row, low }: TimeAsked): Moving {
   const rows = cutRows(project, range);
-  const words = [cutText(rows.flatMap(({ cuts }) => cuts)), hasLines(project) ? "ここにある線の点も消す" : null, AGAIN];
+  const lost = lostChanges(project, range);
+  const words = [
+    cutText(rows.flatMap(({ cuts }) => cuts)),
+    lost > 0 ? `拍子の変化 ${lost} 個を消す` : null,
+    hasLines(project) ? "ここにある線の点も消す" : null,
+    AGAIN,
+  ];
   return {
     rows,
     refusal: null,

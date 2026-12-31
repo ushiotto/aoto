@@ -2,7 +2,7 @@
 import { SONG_LIMIT } from "../parameters";
 import type { Clip, ClipId, Project, Track } from "../types";
 import { clipIn, contentOf, isNoteClip } from "./clips";
-import type { Points } from "./lanePoints";
+import type { Grid, Points } from "./lanePoints";
 import { groupsOf, laneKey, partIn, valueAt, type LaneGroup, type LaneValue } from "./laneValues";
 import { findLineHost, type LineHost } from "./lineHost";
 import { STEP_BEATS } from "./rollMath";
@@ -45,8 +45,8 @@ export interface Lane extends LaneValue {
   length: number;
   /** 見えている範囲 (拍)。クリップなら、いつも全体。 */
   sight: Sight;
-  /** 点をそろえる格子 (拍)。 */
-  step: number;
+  /** 点をそろえる格子。 */
+  step: Grid;
   /** 波形の上に出ているか (波形の横は音のファイルの中の位置で、線とは並ばない)。 */
   onWave: boolean;
 }

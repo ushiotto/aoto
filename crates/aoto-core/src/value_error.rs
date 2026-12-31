@@ -17,6 +17,7 @@ use crate::mixer::MixParam;
 use crate::names::MAX_NAME_BYTES;
 use crate::parameters::ParamValue;
 use crate::project::{MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM};
+use crate::signatures::MAX_SIGNATURE_CHANGES;
 use crate::song::{MAX_OFFSET_BEATS, MAX_PLACEMENTS, MIN_PLACEMENT};
 use crate::time::{TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use crate::transport::{
@@ -298,6 +299,26 @@ pub enum ValueError {
         #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
         end: f64,
     },
+
+    // ---- 途中の拍子の変化 ----
+    #[error(
+        "the start of the song takes its signature from time-signature-set, not from a change"
+    )]
+    SignatureChangeAtStart,
+    #[error("no signature change at beat {at}")]
+    NoSignatureChange {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        at: f64,
+    },
+    #[error("another signature change is already at beat {at}: remove it first")]
+    SignatureChangeThere {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        at: f64,
+    },
+    #[error("a song holds at most {MAX_SIGNATURE_CHANGES} signature changes")]
+    TooManySignatureChanges,
 
     // ---- 位置と範囲と、メトロノーム ----
     #[error("a position must be between 0 and {MAX_SONG_BEATS} beats")]

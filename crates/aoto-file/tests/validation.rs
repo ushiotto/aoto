@@ -108,6 +108,21 @@ fn valid_file() -> Value {
     serde_json::from_str(&text).expect("json")
 }
 
+/// 途中で拍子の変わる曲の、正しいファイルの中身。変化は、いまの状態にも、Undo と Redo にもある。
+fn changing_file() -> Value {
+    let mut session = Session::demo().without_history();
+    let set = |at: f64, numerator| Command::SignatureChangeSet {
+        at: at.into(),
+        numerator,
+        denominator: 4,
+    };
+    for command in [set(4.0, 3), set(10.0, 5), set(20.0, 7), Command::Undo] {
+        session.dispatch(&command).expect("command");
+    }
+    let text = aoto_file::format::encode(&session).expect("encode");
+    serde_json::from_str(&text).expect("json")
+}
+
 /// ペイロードの `pointer` の場所を `value` に置き換えたファイルの中身。
 fn with(pointer: &str, value: Value) -> Value {
     let mut file = valid_file();
@@ -1281,8 +1296,9 @@ proptest! {
     fn mutated_files_are_refused_or_safe_to_play(
         mutations in prop::collection::vec((any::<prop::sample::Index>(), mutation()), 1..4),
         legacy in any::<bool>(),
+        changing in any::<bool>(),
     ) {
-        let mut file = valid_file();
+        let mut file = if changing { changing_file() } else { valid_file() };
         if legacy {
             // 封筒ができる前の形 (裸の Session)。
             file = file["payload"].take();

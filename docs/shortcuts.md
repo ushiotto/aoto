@@ -138,6 +138,12 @@
 | 曲の画面で、再生位置のところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
 | 再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ) | — | 曲の画面で「,」か「.」(前・次の線) | `aoto --live transport-seek` |
 | ループの範囲を決める (曲の目盛りか、範囲の端をドラッグ。入・切は LOOP) | — | トランスポートの、ループの範囲の欄に打つ | `aoto --live loop-set` |
+| 再生位置の小節から、拍子を変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
+| 目盛りの上の拍子の変化を、下の欄に開く。ドラッグで移す (⌘ で拍に合わせる) | — | Tab でボタンへ移り、Enter か Space。移すのは、欄の「位置」に打つ | `aoto --live signature-change-move` |
+| 途中の拍子の分子を 1 上げる | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
+| 途中の拍子の分子を 1 下げる | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
+| 拍子の変化を消す | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-remove` |
+| 拍子の変化の欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |

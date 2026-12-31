@@ -3,6 +3,8 @@
 import type { EnvelopePoint, ParamValue, PointShape } from "../types";
 import type { Scale } from "./laneScale";
 import { STEP_BEATS } from "./rollMath";
+import { alongLines, type Pull } from "./laneShift";
+import { gapAt, lineNear, type Lines } from "./songLines";
 import type { Direction } from "./trackCommands";
 
 export type Points = readonly EnvelopePoint[];
@@ -15,12 +17,19 @@ export interface PointSpan {
 
 /** 細かく動かすときの、時間の刻み (拍)。ふつうは、ピアノロールと同じ 16 分音符。 */
 const FINE_BEATS = 0.01;
-export const stepOf = (fine: boolean, step = STEP_BEATS): number => (fine ? FINE_BEATS : step);
+/** 点をそろえる格子: いつも同じ間 (拍) か、曲の目盛りの線 (拍子の変わる曲では、間が場所で違う)。 */
+export type Grid = number | Lines;
+/** 格子の間。拍子の変わる曲なら、頭のもの。 */
+export const stepOf = (fine: boolean, grid: Grid = STEP_BEATS): number => {
+  if (fine) return FINE_BEATS;
+  return typeof grid === "number" ? grid : gapAt(grid, 0);
+};
 /** 小数の足し算の誤差を落とす。 */
 const tidy = (beat: number) => Number(beat.toFixed(9));
 
 /** `beat` にいちばん近い格子の拍。クリップの外へは出ない。 */
-export function snapped(beat: number, length: number, fine: boolean, grid?: number): number {
+export function snapped(beat: number, length: number, fine: boolean, grid?: Grid): number {
+  if (!fine && typeof grid === "object") return Math.min(length, tidy(lineNear(grid, beat)));
   const step = stepOf(fine, grid);
   return Math.min(length, Math.max(0, tidy(Math.round(beat / step) * step)));
 }
@@ -81,7 +90,17 @@ const landing = (points: Points, index: number, value: ParamValue, { isOff, besi
   isOff(value) && onLine(points, index) ? (besideOff ?? value) : value;
 
 /** `span` を時間の向きに動かせる量のうち、`beats` にいちばん近いもの。格子からのずれは保ち、隣の点とクリップの端を越えない。 */
-function shiftOf(points: Points, { first, last }: PointSpan, beats: number, length: number, step: number): number {
+function shiftOf(
+  points: Points,
+  { first, last }: PointSpan,
+  pull: Pull,
+  length: number,
+  { fine, grid }: { fine: boolean; grid: Grid | undefined },
+): number {
+  if (!fine && typeof grid === "object" && grid.meter.later.length > 0)
+    return alongLines(points, { first, last }, pull, length, grid);
+  const step = stepOf(fine, grid);
+  const beats = "direction" in pull ? pull.direction * step : pull.beats;
   const [start, end] = [points[first]?.beat ?? 0, points[last]?.beat ?? 0];
   const [before, after] = [points[first - 1]?.beat, points[last + 1]?.beat];
   const least = before === undefined ? Math.ceil(-start / step) : Math.floor(tidy((before - start) / step)) + 1;
@@ -94,8 +113,8 @@ function shiftOf(points: Points, { first, last }: PointSpan, beats: number, leng
 export interface Shift {
   beats: number;
   height: number;
-  /** 時間の格子 (拍)。細かく動かすときは使わない。 */
-  step?: number;
+  /** 時間の格子。細かく動かすときは使わない。 */
+  step?: Grid;
 }
 
 const replaced = (
@@ -109,7 +128,7 @@ const replaced = (
  * 動く。
  */
 export function shifted(points: Points, span: PointSpan, by: Shift, length: number, fine: boolean, scale: Scale) {
-  const beats = shiftOf(points, span, by.beats, length, stepOf(fine, by.step));
+  const beats = shiftOf(points, span, by, length, { fine, grid: by.step });
   const alone = span.first === span.last;
   const still = ({ value }: EnvelopePoint) => !alone && (typeof value !== "number" || scale.isOff(value));
   const heights = points
@@ -135,10 +154,9 @@ export function stepped(
   direction: Direction,
   length: number,
   fine: boolean,
-  grid?: number,
+  grid?: Grid,
 ) {
-  const step = stepOf(fine, grid);
-  const beats = shiftOf(points, span, direction * step, length, step);
+  const beats = shiftOf(points, span, { direction }, length, { fine, grid });
   return beats === 0 ? null : replaced(points, span, ({ beat }) => ({ beat: tidy(beat + beats) }));
 }
 
@@ -210,7 +228,7 @@ export function added(points: Points, beat: number, value: ParamValue, scale: Sc
  * ボタンで足す点の拍: 選んだ点 (なければ、最後の点) と次の点のまん中。次がなければ、1 拍うしろ。クリップの終わりにある点なら、その前。
  * 空なら、頭。入る隙間がなければ null。
  */
-export function freeBeat(points: Points, chosen: number | null, length: number, step?: number): number | null {
+export function freeBeat(points: Points, chosen: number | null, length: number, step?: Grid): number | null {
   const shown = shownCount(points, length);
   if (shown === 0) return 0;
   const at = chosen ?? shown - 1;

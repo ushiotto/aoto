@@ -400,13 +400,12 @@ fn a_follow_action_noticed_late_still_ends_at_its_turn() {
 /// 「1 小節で止まる」の長さは、始まったところの小節 (4 拍)。鳴っている途中で 3/4 になっても、書くのは、止まるところまで。
 #[test]
 fn a_pass_ends_at_the_bars_where_its_clip_began() {
-    let three = aoto_core::SignatureChange {
-        at: aoto_core::Beats::from_f64(2.0).expect("beats"),
-        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
-    };
-    let steady = Rig::new(8.0);
-    let song = steady.app.document().session().with_signatures(vec![three]);
-    let mut rig = Rig::of(song.expect("in order"));
+    let mut rig = Rig::new(8.0);
+    rig.run(Command::SignatureChangeSet {
+        at: 2.0.into(),
+        numerator: 3,
+        denominator: 4,
+    });
     rig.run(Command::ClipSetFollow {
         track: 1.into(),
         scene: 1.into(),
@@ -427,6 +426,43 @@ fn a_pass_ends_at_the_bars_where_its_clip_began() {
     assert_eq!(rig.lines(), [(0, PAN)]);
     assert!(close(rig.at(PAN, 3.0), 0.0) && close(rig.at(PAN, 3.98), 0.5));
     assert!(close(rig.at(PAN, 4.1), 0.0), "{:?}", pan_points(&rig, 0));
+}
+
+/// 拍子が変わったあとで始まったクリップの「1 小節」は、始まったところの 3 拍: 曲の頭の 4 拍でも、いま鳴っているところの 4 拍でもない。
+#[test]
+fn a_pass_that_begins_after_a_change_ends_at_the_bars_there() {
+    let mut rig = Rig::new(8.0);
+    for (at, numerator) in [(2.0, 3), (4.0, 4)] {
+        rig.run(Command::SignatureChangeSet {
+            at: at.into(),
+            numerator,
+            denominator: 4,
+        });
+    }
+    rig.run(Command::ClipSetFollow {
+        track: 1.into(),
+        scene: 1.into(),
+        count: 1,
+        unit: aoto_core::FollowUnit::Bars,
+        a: aoto_core::FollowDeed::Stop,
+        chance_a: 100,
+        b: aoto_core::FollowDeed::Nothing,
+        chance_b: 0,
+    });
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(Command::TransportStart);
+    rig.play(700);
+    // 120 BPM: 次の小節の頭は、2 拍め (1,000 ms)。止まるのは 5 拍め (2,500 ms)。
+    rig.run(launch(1));
+    rig.play(1_400);
+    rig.turn_now("a", 0.5);
+    unattended(&mut rig, 600);
+    rig.play(LATE_MS + 100);
+    assert_eq!(rig.lines(), [(0, PAN)]);
+    let points = pan_points(&rig, 0);
+    assert!(close(rig.at(PAN, 2.0), 0.0), "{points:?}");
+    assert!(close(rig.at(PAN, 2.98), 0.5), "{points:?}");
+    assert!(close(rig.at(PAN, 3.1), 0.0), "{points:?}");
 }
 
 /// テンポを変えたら、そのあとの動きの場所は、新しいテンポで決まる。

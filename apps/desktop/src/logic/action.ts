@@ -1,14 +1,14 @@
 // 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
-import type { Command, Project, View } from "../types";
+import type { Command, Project, SongPosition, View } from "../types";
 import type { Delivery } from "./outbox";
 import { settingAction, type KnobAction } from "./knobAction";
 import type { FreeParam } from "./sampler";
 
 /**
  * 対象の指し方のうち、番号 (並びの中の位置) を除いたもの (`{ id }` / `{ clip }`)。指し方ではない、ただの数 (`mapping_set_range` の
- * `to`、省ける `macro_map` の `to`) は、そのまま。
+ * `to`、省ける `macro_map` の `to`) と、曲の中の位置 (`signature_change_move` の `to`) は、そのまま。
  */
-type ById<R> = [Exclude<R, number | null>] extends [never] ? R : Exclude<R, number>;
+type ById<R> = [Exclude<R, number | null>] extends [never] ? R : [SongPosition] extends [R] ? R : Exclude<R, number>;
 
 /** 対象を指す項目の名前。Command に対象の項目を足したら、ここにも足す (足さないと、番号でも指せてしまう)。 */
 type TargetField =
@@ -78,6 +78,7 @@ export type IntentCommand = Placeless<Exclude<SentCommand, { type: ClipValues }>
 type FromNow =
   | "tempo_set"
   | "time_signature_set"
+  | "signature_change_set"
   | "loop_set"
   | "loop_set_enabled"
   | "punch_set"

@@ -28,7 +28,7 @@ export function whereabouts(punch: PunchedRange | undefined, loop: Span, beats: 
 export function progressText(
   { began, knobs, punch }: SongRecording,
   clips: number,
-  project: Pick<Project, "transport">,
+  project: Project,
   where: Whereabouts,
 ): string {
   const meter = meterOf(project);

@@ -50,6 +50,7 @@ mod routing;
 mod runtime;
 mod scene_follow;
 mod session;
+mod signatures;
 mod song;
 mod song_time;
 #[cfg(feature = "proptest")]
@@ -161,6 +162,7 @@ pub use runtime::{
 };
 pub use scene_follow::{SceneDeed, SceneFollow, SceneFollowUnit, MIN_SCENE_FOLLOW};
 pub use session::{Drawn, ProjectView, Session};
+pub use signatures::{ShortBar, MAX_SIGNATURE_CHANGES};
 pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
 pub use song_time::{Meter, Pulse, SignatureChange, SongTime, Tempo};
 pub use stroke::{along_the_song, merged, Passage, Stroke, Written, STEP};

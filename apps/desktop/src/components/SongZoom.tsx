@@ -5,6 +5,7 @@ import { tooltipOf } from "../logic/keyHelp";
 import { roughBeat } from "../logic/songSight";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
+import { AddSignature } from "./AddSignature";
 import { OpButton } from "./OpButton";
 import { ReturnAll } from "./ReturnButton";
 
@@ -18,10 +19,12 @@ interface Props {
   lined: boolean;
   toggleLine: () => void;
   time: SongEdits["time"];
+  /** 拍子の変化を置いて、欄を開く。 */
+  addSignature: (at: number) => void;
 }
 
-/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、すべてを曲に戻すボタン。 */
-export function SongZoom({ hand, view, away, run, lined, toggleLine, time }: Props) {
+/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、拍子の変化を置くボタンと、すべてを曲に戻すボタン。 */
+export function SongZoom({ hand, view, away, run, lined, toggleLine, time, addSignature }: Props) {
   return (
     <div className="song-zoom">
       <OpButton
@@ -74,6 +77,7 @@ export function SongZoom({ hand, view, away, run, lined, toggleLine, time }: Pro
       >
         抜
       </OpButton>
+      <AddSignature view={view} add={addSignature} />
       <ReturnAll away={away} run={run} />
     </div>
   );

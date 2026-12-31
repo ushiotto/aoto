@@ -39,9 +39,9 @@
 | Workspace › Transport › PlayButtons | button | `再生` | クリック | `transport_start` |
 | Workspace › Transport › PlayButtons | button | `停止` | クリック | `transport_stop` |
 | Workspace › Transport › PlayButtons › PerformControls › WhyButton | button | `曲に録る` | クリック | `song_record_start` `song_record_stop` |
-| Workspace › Transport › Signature | button | `拍子の分子を下げる` | クリック | `time_signature_set` |
-| Workspace › Transport › Signature | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
-| Workspace › Transport › Signature › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
+| Workspace › Transport › StartSignature › Signature | button | `拍子の分子を下げる` | クリック | `time_signature_set` |
+| Workspace › Transport › StartSignature › Signature | button | `拍子の分子を上げる` | クリック | `time_signature_set` |
+| Workspace › Transport › StartSignature › Signature › Choice | combobox | `拍子の分母` | 選択 | `time_signature_set` |
 | Workspace › Transport › LoopControls | button | `ループ` | クリック | `loop_set_enabled` |
 | Workspace › Transport › LoopControls › RangeInputs | textbox | `ループの始まり` | 入力して Enter | `loop_set` |
 | Workspace › Transport › LoopControls › RangeInputs | textbox | `ループの終わり` | 入力して Enter | `loop_set` |
@@ -336,18 +336,19 @@
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_clear_target` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を縮小` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `曲の線の欄` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を入れる` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を抜く` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `曲を縮小` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `全体` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › ToPlayhead | button | `再生位置へ動く` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `曲の線の欄` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `ループの範囲の時間を入れる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `ループの範囲の時間を抜く` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › AddSignature | button | `再生位置の小節から拍子を変える` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow | button | `<track> の欄 (デバイスチェーンと行き先)` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | クリック | `transport_seek` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongRuler | (目盛り) | `曲の目盛り` | ドラッグ | `loop_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler | (目盛り) | `曲の目盛り` | クリック | `transport_seek` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler | (目盛り) | `曲の目盛り` | ドラッグ | `loop_set` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ドラッグ | `arrange_move` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ⌥ を押しながらドラッグ | `placements_copy` |
@@ -355,8 +356,8 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | ⌘A ですべて選んで Delete | `placements_remove` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いたもの` | 端をドラッグ | `arrange_trim` |
 | PlaceOffset | textbox | `中身の始まり (拍)` | 配置を選んで開き、別の拍を打って Enter | `arrange_offset` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を入れる` | 後ろに動かすものがあるときにクリック | `arrange_insert_time` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongZoom | button | `ループの範囲の時間を抜く` | 何かを消すなら、2 度クリック | `arrange_delete_time` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `ループの範囲の時間を入れる` | 後ろに動かすものがあるときにクリック | `arrange_insert_time` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `ループの範囲の時間を抜く` | 何かを消すなら、2 度クリック | `arrange_delete_time` |
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
@@ -379,6 +380,14 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › SongLane | (配置) | `曲に置いた音` | 上の角 (フェードの切れ目) をドラッグ | `arrange_fade` |
 | PlaceFades | textbox | `入りのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
 | PlaceFades | textbox | `終わりのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler › SongFlags | button | `拍子の変化` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler › SongFlags | button | `拍子の変化` | ドラッグ | `signature_change_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › Signature | button | `ここからの拍子の分子を下げる` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › Signature | button | `ここからの拍子の分子を上げる` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › Signature › Choice | combobox | `ここからの拍子の分母` | 選択 | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › ValueInput | textbox | `拍子の変わる位置` | 入力して Enter | `signature_change_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields | button | `消す` | クリック | `signature_change_remove` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields | button | `欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線のトラック` | 選択 | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | button | `線のトラックの欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線の値` | 選択 | — (画面の中だけ) |

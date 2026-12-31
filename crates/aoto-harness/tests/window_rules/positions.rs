@@ -1,6 +1,6 @@
 //! 曲の上の位置を、文字から読むのと、`小節:拍:tick` で書くの。
 
-use aoto_core::{BarBeatTick, Beats, Meter, SongPosition, TimeSignature};
+use aoto_core::{BarBeatTick, Beats, Command, Grid, Meter, Session, SongPosition, TimeSignature};
 use serde_json::{json, Value};
 
 use super::{lined, lines, Row};
@@ -74,6 +74,85 @@ fn changing() -> Vec<Value> {
     songs.collect()
 }
 
+/// 途中で変わる曲の、`bars` 小節ごとの線 (小節の番号は、曲の頭から数える): `beats` か、そのうしろの最初のものと、`beats` か、その手前の最後のもの。
+fn borders() -> Vec<Value> {
+    let of = |(numerator, denominator)| TimeSignature::new(numerator, denominator).expect("one");
+    let at = |beats| Beats::from_f64(beats).expect("a position");
+    let songs = SONGS.iter().flat_map(|(first, changes)| {
+        let parts = changes.iter().map(|(start, own)| (at(*start), of(*own)));
+        let meter = Meter::changing(of(*first), parts).expect("in order");
+        let told = changes
+            .iter()
+            .map(|(start, own)| json!({"start": start, "signature": of(*own)}));
+        let told: Vec<Value> = told.collect();
+        let places = NEAR
+            .iter()
+            .flat_map(|beats| [1, 2, 4].map(|bars| (*beats, bars)));
+        places.map(move |(beats, bars)| {
+            let grid = Grid::Bars(bars);
+            json!({"beats": beats, "bars": bars, "signature": of(*first), "changes": told,
+                "after": meter.at_or_after(grid, at(beats)).to_f64(),
+                "before": meter.at_or_before(grid, at(beats)).to_f64()})
+        })
+    });
+    songs.collect()
+}
+
+/// 抜く範囲。変わるところを含む・端に当たる・含まない。
+const REMOVED: &[(f64, f64)] = &[
+    (0.0, 5.0),
+    (0.0, 8.0),
+    (0.0, 14.0),
+    (2.0, 6.0),
+    (3.0, 6.5),
+    (3.75, 4.0),
+    (4.0, 7.0),
+    (4.0, 8.0),
+    (4.0, 9.0),
+    (5.0, 6.5),
+    (6.0, 13.0),
+    (6.0, 125.0),
+    (6.0, 126.0),
+    (0.25, 4.5),
+    (20.0, 24.0),
+];
+
+/// 途中で変わる曲から範囲を抜くと、消えたと言う変化の数。
+fn removals() -> Vec<Value> {
+    let mut told = Vec::new();
+    for (first, changes) in SONGS {
+        for &(start, end) in REMOVED {
+            let mut session = Session::demo();
+            let mut run = |command| session.dispatch(&command).map(drop).expect("runs");
+            run(Command::TimeSignatureSet {
+                numerator: first.0,
+                denominator: first.1,
+            });
+            for &(at, (numerator, denominator)) in *changes {
+                run(Command::SignatureChangeSet {
+                    at: at.into(),
+                    numerator,
+                    denominator,
+                });
+            }
+            run(Command::ArrangeDeleteTime {
+                start: start.into(),
+                end: end.into(),
+            });
+            let removed = &session.aftermath().removed_time;
+            let lost: usize = removed.iter().map(|own| own.signatures).sum();
+            let of =
+                |(numerator, denominator)| TimeSignature::new(numerator, denominator).expect("one");
+            let changes: Vec<Value> = changes
+                .iter()
+                .map(|(start, own)| json!({"start": start, "signature": of(*own)}))
+                .collect();
+            told.push(json!({"signature": of(*first), "changes": changes, "start": start, "end": end, "lost": lost}));
+        }
+    }
+    told
+}
+
 fn texts() -> Vec<Row> {
     let row = |text: &&str| {
         let read = text.parse::<SongPosition>().ok();
@@ -106,10 +185,18 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
          /** 途中で拍子の変わる曲で。`start` は、その小節の頭の拍、`here` は、そこの拍子。 */\n\
          export const CHANGING_POSITIONS: readonly {{\n  beats: number;\n  signature: TimeSignature;\n  \
          changes: readonly {{ start: number; signature: TimeSignature }}[];\n  \
-         shown: readonly [number, number, number];\n  start: number;\n  here: TimeSignature;\n}}[] = [\n{}];\n",
+         shown: readonly [number, number, number];\n  start: number;\n  here: TimeSignature;\n}}[] = [\n{}];\n\n\
+         /** 途中で拍子の変わる曲の、`bars` 小節ごとの線。`beats` か、そのうしろの最初のもの (`after`) と、手前の最後のもの (`before`)。 */\n\
+         export const CHANGING_BORDERS: readonly {{\n  beats: number;\n  bars: number;\n  signature: TimeSignature;\n  \
+         changes: readonly {{ start: number; signature: TimeSignature }}[];\n  after: number;\n  before: number;\n}}[] = [\n{}];\n\n\
+         /** 途中で拍子の変わる曲から、`start` から `end` を抜くと、消えたと言う変化の数。 */\n\
+         export const REMOVED_CHANGES: readonly {{\n  signature: TimeSignature;\n  \
+         changes: readonly {{ start: number; signature: TimeSignature }}[];\n  start: number;\n  end: number;\n  lost: number;\n}}[] = [\n{}];\n",
         lines(&rows),
         lined(shown.iter()),
         lined(changing().iter()),
+        lined(borders().iter()),
+        lined(removals().iter()),
     );
     ("positions.ts", text, rows)
 }

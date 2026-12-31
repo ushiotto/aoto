@@ -2,7 +2,8 @@
 // (crates/aoto-harness/tests/window_rules.rs)。落ちたら、アプリの決まりが正しい: src/logic/ の側を直す。
 import { expect, it } from "vitest";
 import { formatPosition, parsePosition } from "../logic/transport";
-import { CHANGING_POSITIONS, POSITION_TEXTS, POSITIONS } from "./rules/positions";
+import { CHANGING_BORDERS, CHANGING_POSITIONS, POSITION_TEXTS, POSITIONS } from "./rules/positions";
+import { lineAfter, lineUnder } from "../logic/songLines";
 import { barHolding, changing, signatureAt, steady } from "../logic/timed";
 
 it.each(POSITION_TEXTS)("the text '$text' is read as the CLI reads it", ({ text, read }) => {
@@ -19,4 +20,12 @@ it.each(CHANGING_POSITIONS)("beat $beats of a changing song is where the app cou
   expect(formatPosition(beats, meter).split(":").map(Number)).toEqual(shown);
   expect(barHolding(meter, beats)).toEqual({ bar: shown[0], start });
   expect(signatureAt(meter, beats)).toEqual(here);
+});
+
+it.each(CHANGING_BORDERS)("the lines of $bars bars around beat $beats are where the app has them", (own) => {
+  const { beats, bars, signature, changes, after, before } = own;
+  const lines = { meter: changing(signature, changes), bars };
+  expect(lineUnder(lines, beats)).toBe(before);
+  // 線の上なら、その線 (アプリの「次の境界」は、いまの拍も入れる)。
+  expect([beats, lineAfter(lines, beats)].find((beat) => lineUnder(lines, beat) === beat)).toBe(after);
 });

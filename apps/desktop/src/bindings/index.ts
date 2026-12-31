@@ -294,6 +294,8 @@ export type { SceneFollowUnit } from "./SceneFollowUnit";
 export type { SceneId } from "./SceneId";
 export type { SendTurn } from "./SendTurn";
 export type { SeveralOrder } from "./SeveralOrder";
+export type { ShortBar } from "./ShortBar";
+export type { SignatureChange } from "./SignatureChange";
 export type { SliceBy } from "./SliceBy";
 export type { SliceCut } from "./SliceCut";
 export type { SliceOrder } from "./SliceOrder";

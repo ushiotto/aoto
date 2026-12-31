@@ -6,7 +6,7 @@ import { DRAG_THRESHOLD, wrongTrack } from "./clipMoves";
 import { cutBy, type Cut } from "./songCut";
 import { NAMED } from "./songBlocks";
 import { placementAt } from "./songPick";
-import { beatAt, lineNear, stepOf, type Scale } from "./songRuler";
+import { beatAt, gridOf, type Scale } from "./songRuler";
 import { sameSpans } from "./songSpans";
 import { shareAt, type Sight } from "./window";
 
@@ -119,12 +119,12 @@ export function landingOf(hold: PlaceHold, tracks: readonly Track[], scale: Scal
 
 /** `to` まで引いたときの、始まりと終わり。端を引いても、線 1 つぶんより短くはならない。 */
 export function spanTo({ own, at, edge }: PlaceHold, to: Pointed, scale: Scale): Sight {
-  const step = stepOf(scale, to.fine);
+  const lines = gridOf(scale, to.fine);
   const { start, end } = own;
-  const line = lineNear((edge === "end" ? end : start) + beatAt(to.x, scale) - at.beat, step);
+  const line = lines.near((edge === "end" ? end : start) + beatAt(to.x, scale) - at.beat);
   if (edge === null) return { start: line, end: line + end - start };
-  if (edge === "start") return { start: Math.max(0, Math.min(line, (Math.ceil(end / step) - 1) * step)), end };
-  return { start, end: Math.max(line, (Math.floor(start / step) + 1) * step) };
+  if (edge === "start") return { start: Math.min(line, lines.before(end)), end };
+  return { start, end: Math.max(line, lines.after(start)) };
 }
 
 export const sameLanding = (a: Landing | null, b: Landing | null): boolean =>

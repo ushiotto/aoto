@@ -63,6 +63,10 @@ fn before_devices(value: &mut Value) {
                     "版 6 までの形には、既定の設定しか書けません"
                 );
             }
+            // 途中の拍子の変化は、版 49 から。
+            if let Some(signatures) = fields.remove("signatures") {
+                assert_eq!(signatures, json!([]));
+            }
             // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
             if let Some(strip) = fields.remove("strip") {
                 assert_eq!(strip, json!(aoto_core::Strip::default()));
@@ -123,6 +127,9 @@ fn needs_a_newer_version(command: &Command) -> bool {
                 | Command::SendSetPre { .. }
                 | Command::SendRemove { .. }
                 | Command::TimeSignatureSet { .. }
+                | Command::SignatureChangeSet { .. }
+                | Command::SignatureChangeRemove { .. }
+                | Command::SignatureChangeMove { .. }
                 | Command::LoopSet { .. }
                 | Command::LoopSetEnabled { .. }
                 | Command::PunchSet { .. }

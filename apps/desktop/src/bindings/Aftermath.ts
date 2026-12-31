@@ -5,6 +5,7 @@ import type { DroppedMacroTarget } from "./DroppedMacroTarget";
 import type { DroppedMapping } from "./DroppedMapping";
 import type { PadCount } from "./PadCount";
 import type { RemovedTime } from "./RemovedTime";
+import type { ShortBar } from "./ShortBar";
 import type { StayedTargets } from "./StayedTargets";
 
 /**
@@ -44,6 +45,10 @@ unchained_pads?: Array<PadCount>,
  */
 chain_hearing?: Array<ChainHearing>, 
 /**
- * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点の数。編集 1 つに 1 つ。
+ * 拍子の変化がその途中に来て、短く終わるようになった小節。
+ */
+short_bars?: Array<ShortBar>, 
+/**
+ * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点と拍子の変化の数。編集 1 つに 1 つ。
  */
 removed_time?: Array<RemovedTime>, };
