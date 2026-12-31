@@ -659,6 +659,10 @@ impl Recovery {
     /// これから保存すること ([`Entry::Saving`]) を書いて、ディスクに届かせる。
     ///
     /// 記録の頭を錠の外で書いているだけなら、そこに足すまで取っておく (名前の付いた記録がないので、落ちれば、残るのはファイルだけ)。
+    /// ただし、消せなかった・書けなかった記録が、まだディスクにあるかもしれなければ (`fault`)、待たない: それは、これから書く中身を知らず、
+    /// 落ちたあとの `recover` が、保存したファイルを、人の変更だと断る。いまの状態から、曲より先に書く。名前は同じ (文書 1 つに 1 つ)
+    /// なので、残っていた記録は置き換わり、2 つ並ぶことはない: ディスクにあるのは、いつも、曲を知っている記録か、何もないか。
+    /// それも書けなければ、残っていた記録のまま、保存は進む ([`Recovery::protection`] が弱まったと言う)。
     /// 書けなければ、`origin` と `session` (保存する、いまの状態) から始め直す: ファイルにあるかもしれない中身は、先頭の行に入る。
     pub(crate) fn saving(
         &mut self,
@@ -673,7 +677,7 @@ impl Recovery {
                 attempt.keep(vec![line.clone()]);
             }
             let Some(journal) = &mut self.journal else {
-                return Ok(self.attempt.is_some());
+                return Ok(self.attempt.is_some() && self.fault.is_none());
             };
             self.since_sync = 0;
             journal.append_ready(&*self.files, &line)?;

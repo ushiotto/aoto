@@ -30,8 +30,11 @@ pub struct Ahead {
 
 enum What {
     Open(PathBuf),
-    /// 記録のファイル。
-    Recover(PathBuf),
+    /// 記録のファイル。`force` なら、その相手のプロジェクトは見ない。
+    Recover {
+        journal: PathBuf,
+        force: bool,
+    },
     /// 書き出す先。
     Aim(Aiming),
     /// 別の場所への保存先と、いまの文書の音のフォルダ。
@@ -124,14 +127,55 @@ impl Aiming {
 /// 前の起動が残した作業と、いまのファイル。
 pub(crate) struct Journal {
     pub(crate) recovered: Recovered,
-    /// 記録の相手のファイルに、いまある中身。相手がないか、ファイルがなければ `None`。
-    pub(crate) now: Option<Identity>,
+    pub(crate) target: Beside,
+}
+
+/// 記録の相手のプロジェクトファイル。
+pub(crate) enum Beside {
+    /// 見た。いまある中身。相手がないか、ファイルがなければ `None`。
+    Seen(Result<Option<Identity>, FileError>),
+    /// ディスクが答えない。
+    Silent,
+    /// 見ていない: どうなっていても取り戻すと頼まれた。答えないドライブでも、取り戻せる。
+    Unasked,
+}
+
+/// 記録の相手を見る仕事。答えないドライブでは返らない。
+pub type Look = Box<dyn FnOnce() -> Sight + Send>;
+
+/// [`Look`] で見えたもの。
+pub struct Sight {
+    now: Result<Option<Identity>, FileError>,
+    folder: Option<Keeping>,
+}
+
+/// ないものを見た。
+impl Default for Sight {
+    fn default() -> Self {
+        Self {
+            now: Ok(None),
+            folder: None,
+        }
+    }
+}
+
+/// 遅れて返って、だれも受け取らなかったフォルダは、押さえを外して閉じる。
+impl Drop for Sight {
+    fn drop(&mut self) {
+        drop(self.folder.take().map(Keeping::part));
+    }
 }
 
 impl Ahead {
     /// 読む。長くかかることがあるので、アプリの錠の外で。
     #[must_use]
     pub fn read(self) -> Fetched {
+        self.read_by(|look| Some(look()))
+    }
+
+    /// [`Ahead::read`]。記録の相手のプロジェクトは、`run` が見る。`run` が待ちきれずに `None` を返したら、ディスクが答えないとみなす。
+    #[must_use]
+    pub fn read_by(self, run: impl FnOnce(Look) -> Option<Sight>) -> Fetched {
         let Self { files, seen, what } = self;
         let (found, project) = match what {
             What::Open(path) => {
@@ -139,11 +183,19 @@ impl Ahead {
                 let project = read.is_ok().then_some(path);
                 (Found::Project(read), project)
             }
-            What::Recover(journal) => {
-                let read = Journal::read(&files, &journal).map(Box::new);
-                let project = read.as_ref().ok();
-                let project = project.and_then(|own| own.recovered.origin.path.clone());
-                (Found::Journal(read), project)
+            What::Recover { journal, force } => {
+                let (read, folder) = match aoto_file::recovery::read(&journal) {
+                    Ok(recovered) => {
+                        let (target, folder) = look_at(&files, &recovered, force, run);
+                        (Ok(Box::new(Journal { recovered, target })), folder)
+                    }
+                    Err(error) => (Err(error.into()), None),
+                };
+                return Fetched {
+                    seen,
+                    found: Found::Journal(read),
+                    folder,
+                };
             }
             What::Aim(aiming) => (Found::Aim(Aim::at(&files, &aiming)), None),
             What::SaveAs(aiming, of) => {
@@ -151,11 +203,7 @@ impl Ahead {
                 (Found::SaveAs(Box::new(aim)), None)
             }
         };
-        let folder = project.map(|path| {
-            let folder = Keeping::new(AssetsOf::Project(path));
-            folder.shared().look(&*files);
-            folder
-        });
+        let folder = project.map(|path| opened(&files, path));
         Fetched {
             seen,
             found,
@@ -164,14 +212,40 @@ impl Ahead {
     }
 }
 
-impl Journal {
-    fn read(files: &Disk, journal: &Path) -> Result<Self, FileError> {
-        let recovered = aoto_file::recovery::read(journal).map_err(FileError::from)?;
-        let now = match &recovered.origin.path {
-            Some(path) => aoto_file::identity_on(&**files, path)?,
-            None => None,
-        };
-        Ok(Self { recovered, now })
+/// プロジェクト `path` の音のフォルダを、開いて押さえたもの。
+fn opened(files: &Disk, path: PathBuf) -> Keeping {
+    let folder = Keeping::new(AssetsOf::Project(path));
+    folder.shared().look(&**files);
+    folder
+}
+
+/// 記録の相手のプロジェクトと、その音のフォルダ。見なかったフォルダは、開かずに渡す: 錠の中では開かず、答えを取り出すときに開く。
+fn look_at(
+    files: &Disk,
+    recovered: &Recovered,
+    force: bool,
+    run: impl FnOnce(Look) -> Option<Sight>,
+) -> (Beside, Option<Keeping>) {
+    let Some(path) = recovered.origin.path.clone() else {
+        return (Beside::Seen(Ok(None)), None);
+    };
+    if force {
+        let folder = Keeping::new(AssetsOf::Project(path));
+        return (Beside::Unasked, Some(folder));
+    }
+    let files = files.clone();
+    let look = move || {
+        let now = aoto_file::identity_on(&*files, &path);
+        let folder = now.is_ok().then(|| opened(&files, path));
+        Sight { now, folder }
+    };
+    match run(Box::new(look)) {
+        Some(mut sight) => {
+            let folder = sight.folder.take();
+            let now = std::mem::replace(&mut sight.now, Ok(None));
+            (Beside::Seen(now), folder)
+        }
+        None => (Beside::Silent, None),
     }
 }
 
@@ -185,11 +259,16 @@ impl App {
         let (what, expected) = match request {
             Request::Open { path, expected } => (What::Open(path.clone()), expected),
             Request::Recover {
-                journal, expected, ..
+                journal,
+                force,
+                expected,
             } => {
                 let recovery = self.recovery.as_ref().ok()?;
-                let file = recovery.pending(*journal)?;
-                (What::Recover(file.to_owned()), expected)
+                let what = What::Recover {
+                    journal: recovery.pending(*journal)?.to_owned(),
+                    force: *force,
+                };
+                (what, expected)
             }
             Request::Export { order } => return Some(self.aim_ahead(&order.out)),
             Request::MidiExport { order } => return Some(self.aim_ahead(&order.out)),

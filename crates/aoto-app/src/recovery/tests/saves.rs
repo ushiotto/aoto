@@ -313,6 +313,97 @@ fn the_work_left_by_an_aoto_that_did_not_write_the_line_is_recovered() {
     assert_eq!(view.project.tracks.last().expect("a track").name, "Lead");
 }
 
+/// 頼まれたら、復旧用のフォルダでだけ、作ることも消すこともできないディスク。
+#[derive(Clone, Default)]
+struct BrokenShelf(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl BrokenShelf {
+    fn set(&self, broken: bool) {
+        self.0.store(broken, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn check(&self, dir: &aoto_file::Dir) -> std::io::Result<()> {
+        let broken = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        if broken && dir.path().ends_with("recovery") {
+            return Err(std::io::Error::other("the disk failed"));
+        }
+        Ok(())
+    }
+}
+
+aoto_props::files!(BrokenShelf);
+impl aoto_props::Over for BrokenShelf {
+    fn create(
+        &self,
+        dir: &aoto_file::Dir,
+        name: &std::ffi::OsStr,
+        mode: u32,
+    ) -> std::io::Result<std::fs::File> {
+        self.check(dir)?;
+        aoto_file::Files::create(&aoto_file::Disk, dir, name, mode)
+    }
+
+    fn unlink(
+        &self,
+        dir: &aoto_file::Dir,
+        name: &std::ffi::OsStr,
+        permit: aoto_file::removal::Permit,
+    ) -> std::io::Result<()> {
+        self.check(dir)?;
+        aoto_file::Files::unlink(&aoto_file::Disk, dir, name, permit)
+    }
+}
+
+/// 消せなかった記録は、次の保存が、同じ名前で書き直す。書き直せもしないときだけ、残った記録は、次の起動で断られる: 保存は通り、
+/// ファイルには、答えたものがすべてある。
+#[test]
+fn an_old_journal_is_refused_only_if_it_could_neither_be_removed_nor_replaced() {
+    for heals in [true, false] {
+        let folder = Folder::new();
+        std::fs::create_dir(folder.0.join("projects")).expect("projects");
+        let (song, recovery) = (
+            folder.0.join("projects/song.aoto"),
+            folder.0.join("recovery"),
+        );
+        let disk = BrokenShelf::default();
+        let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
+        let (sender, shelf) = channel();
+        let mut app = app.with_journalist(sender);
+        let edit = |bpm| Request::dispatch(Command::TempoSet { bpm });
+        app.execute(&save_to(Some(song.clone()))).expect("saved");
+        app.execute(&edit(101.0)).expect("an edit");
+        disk.set(true);
+        assert!(!app.execute(&save_to(None)).expect("saved").dirty);
+        // 次の記録は、錠の外で書いている途中。
+        drop(app.execute_apart(&edit(102.0)));
+        assert_eq!(shelf.try_iter().count(), 1);
+        disk.set(!heals);
+        let view = app.execute(&save_to(None)).expect("saved");
+        assert!(!view.dirty);
+        let degraded = matches!(view.protection, Protection::Degraded { .. });
+        assert_eq!(degraded, !heals, "{:?}", view.protection);
+        let last = saved_form(app.document().session());
+        drop(app);
+
+        assert_eq!(file_form(&song), Some(last));
+        let mut app = App::with_recovery(Session::default(), &recovery, |_| {});
+        let listed = app.view().recovery;
+        assert_eq!(listed.len(), usize::from(!heals));
+        if let Some(own) = listed.first() {
+            let recover = Request::Recover {
+                journal: own.journal,
+                force: false,
+                expected: Expected::NOTHING,
+            };
+            let refused = app.execute(&recover).expect_err("the old one");
+            assert!(
+                matches!(refused, Error::JournalMismatch { .. }),
+                "{refused}"
+            );
+        }
+    }
+}
+
 /// 記録にだけ、書けないディスク。
 #[derive(Clone, Default)]
 struct NoJournal(std::sync::Arc<std::sync::atomic::AtomicBool>);

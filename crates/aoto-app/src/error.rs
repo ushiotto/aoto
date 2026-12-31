@@ -16,7 +16,7 @@ use aoto_file::library::LibraryError;
 use aoto_file::sounds::SoundError;
 use aoto_file::takes::TakeError;
 use aoto_file::FileError;
-use aoto_ipc::{AudioRefusal, DocumentId, FileIdentity, JobId};
+use aoto_ipc::{AudioRefusal, DiskRefusal, DocumentId, FileIdentity, JobId};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -51,6 +51,18 @@ pub enum Error {
         path.display()
     )]
     JournalMismatch { journal: DocumentId, path: PathBuf },
+    /// 取り戻そうとした作業のプロジェクトファイルを、見られない (ドライブかフォルダがない、答えない、など)。何も変えていない。
+    #[error(
+        "the unsaved work {journal} was done on {}, and that file cannot be looked at ({why}). Nothing was changed. \
+         Bring the drive back and try again, or recover the work without looking at the file: \
+         `aoto --live recover {journal} --force`, then save it somewhere else",
+        path.display()
+    )]
+    ProjectNotRead {
+        journal: DocumentId,
+        path: PathBuf,
+        why: DiskRefusal,
+    },
     /// 取り戻そうとした作業を、記録として置き直せなかった (空きがない、など)。何も変えていない:
     /// 取り戻した作業が、書き留められないままいまの文書になることはない。
     #[error(

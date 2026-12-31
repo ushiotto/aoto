@@ -1,6 +1,7 @@
 //! アプリの持ちもの ([`AppState`]) と、その錠。
 
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,8 @@ pub struct AppState {
     pub silence: silence::Silence,
     /// 前回のプロジェクトを覚えるところ ([`reopening`])。
     pub last: reopening::Desk,
+    /// 取り戻す作業のプロジェクトを、答えないドライブで見ているスレッドの数 ([`crate::looking`])。
+    pub looking: Arc<AtomicUsize>,
 }
 
 /// `app` の錠の中にあるもの: アプリと、そこから取り出した表示に番号を付ける側。番号は、錠を持っている者だけが、取り出した順に付けられる。
@@ -115,6 +118,7 @@ impl AppState {
             wanted: performing::Wanted::default(),
             silence: silence::Silence::default(),
             last: reopening::Desk::default(),
+            looking: Arc::default(),
         }
     }
 

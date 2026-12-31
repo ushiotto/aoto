@@ -25,7 +25,23 @@ pub enum DiskRefusal {
     Gone,
     /// 書き込めないボリューム。
     ReadOnly,
+    /// 頼んでも、返ってこない。
+    NotAnswering,
     Other,
+}
+
+impl std::fmt::Display for DiskRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Forbidden => "no permission",
+            Self::NotAllowed => "macOS refused it",
+            Self::Full => "no storage space",
+            Self::Gone => "the folder or its drive is not there",
+            Self::ReadOnly => "the drive is read-only",
+            Self::NotAnswering => "the drive does not answer",
+            Self::Other => "the disk failed",
+        })
+    }
 }
 
 impl From<&std::io::Error> for DiskRefusal {
@@ -87,6 +103,11 @@ pub enum StopReason {
 pub enum AppReason {
     // ---- ファイル ----
     Disk {
+        path: String,
+        why: DiskRefusal,
+    },
+    /// 取り戻そうとした作業のプロジェクトファイルを、見られない。見ずに取り戻すなら、`force` を付けて頼み直す。
+    ProjectNotRead {
         path: String,
         why: DiskRefusal,
     },

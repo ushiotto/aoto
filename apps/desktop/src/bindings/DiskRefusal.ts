@@ -3,4 +3,4 @@
 /**
  * ディスクが断った理由。
  */
-export type DiskRefusal = "forbidden" | "not_allowed" | "full" | "gone" | "read_only" | "other";
+export type DiskRefusal = "forbidden" | "not_allowed" | "full" | "gone" | "read_only" | "not_answering" | "other";
