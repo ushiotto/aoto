@@ -200,7 +200,7 @@ test("a note that the CLI deletes in the middle of a drag is not edited: no requ
 
 // 断りは種類 (kind) で見分ける。文面は読まない。
 test.each<{ refusal: Refusal; text: string; read: number }>([
-  { refusal: { kind: "rejected", message: "no such track" }, text: "no such track", read: 1 },
+  { refusal: { kind: "rejected", message: "no such track" }, text: "実行できませんでした", read: 1 },
   { refusal: { kind: "stale", message: "moved on" }, text: "実行せずに読み直しました", read: 2 },
   { refusal: { kind: "outcome_unknown", message: "lost" }, text: "もう 1 度は実行せずに読み直しました", read: 2 },
   { refusal: { kind: "protocol_mismatch", message: "v6" }, text: "aoto を更新してください", read: 1 },

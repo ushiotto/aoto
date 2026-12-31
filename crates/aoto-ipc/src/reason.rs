@@ -1,0 +1,252 @@
+//! アプリが依頼を断った理由のうち、コマンドの理由 ([`aoto_core::CommandError`]) ではないもの: ファイル、書き出し、バウンス、プリセットなど。
+//!
+//! 画面は、このデータから日本語の文を作る (`apps/desktop/src/logic/refusals/app.ts`)。CLI が出す英語の文は、断ったところの
+//! エラーが書いたもの ([`crate::Failure::Rejected`] の `message`) で、ここには無い。
+//!
+//! 載せるのは、画面を使っていて出会うものだけ。どれを載せるかは、`aoto-app/src/reasons.rs` が、すべてのエラーについて選ぶ。
+
+use aoto_core::ClipParam;
+use serde::{Deserialize, Serialize};
+
+use crate::AudioRefusalReason;
+
+/// ディスクが断った理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum DiskRefusal {
+    /// 許可がない。
+    Forbidden,
+    /// 空きがない。
+    Full,
+    /// ファイルか、そのボリュームがない。
+    Gone,
+    /// 書き込めないボリューム。
+    ReadOnly,
+    Other,
+}
+
+impl From<&std::io::Error> for DiskRefusal {
+    fn from(error: &std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        match error.kind() {
+            ErrorKind::PermissionDenied => Self::Forbidden,
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::Full,
+            ErrorKind::NotFound => Self::Gone,
+            ErrorKind::ReadOnlyFilesystem => Self::ReadOnly,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// プリセットを、そこに当てられない理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum PresetPlace {
+    NoInstrumentHere,
+    NeedsInstrument,
+    InstrumentIsFixed,
+    OtherPart,
+    WholeRack,
+    NotARack,
+    NoLfoHere,
+}
+
+/// 頼まれた仕事が、終わる前に要らなくなった理由。どれも、何も変わっていない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    ProjectReplaced,
+    ProjectMoved,
+    ProjectEdited,
+    AssetChanged,
+    SlotLost,
+    TrackLost,
+    SamplerChanged,
+    SourceEdited,
+    SceneLost,
+    PadLost,
+    PadTaken,
+    TracksFull,
+    ChainChanged,
+    Quitting,
+}
+
+/// 断りの理由。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
+pub enum AppReason {
+    // ---- ファイル ----
+    Disk {
+        path: String,
+        why: DiskRefusal,
+    },
+    NotAFile {
+        path: String,
+    },
+    UnsupportedSound {
+        path: String,
+    },
+    BrokenSound {
+        path: String,
+    },
+    /// 長さ・チャンネル数・レートが、範囲の外。
+    SoundOutOfRange {
+        path: String,
+    },
+    LargeFile {
+        path: String,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        most: u64,
+    },
+    /// まとめて取り込むファイルの中に、取り込めないものがある。`first` は、その 1 つめの理由。
+    SeveralRefused {
+        of: usize,
+        refused: usize,
+        first: Option<Box<AppReason>>,
+    },
+    NewerProject {
+        path: String,
+    },
+    NotAProject {
+        path: String,
+    },
+    /// 保存先が、aoto が片付けるフォルダの中。
+    ManagedPlace {
+        path: String,
+    },
+    /// 書く先に、aoto が作っていないものがある。
+    ForeignFile {
+        path: String,
+    },
+
+    // ---- 書き出し ----
+    OverProject,
+    NoRoom {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        needed: u64,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        free: u64,
+    },
+    ChangedMeanwhile {
+        path: String,
+    },
+    FileBusy {
+        path: String,
+    },
+    FolderExists {
+        path: String,
+    },
+    StemsNeedFolder,
+    /// 1 つの WAV に入らない長さ (秒)。
+    LongExport {
+        seconds: f64,
+        most: f64,
+    },
+    EmptyRange,
+
+    // ---- MIDI ファイル ----
+    UnreadableMidi {
+        path: String,
+    },
+    TooManyMidiNotes {
+        found: usize,
+    },
+    NoNoteToWrite,
+    LongMidi,
+    LongRest,
+
+    // ---- バウンス ----
+    SilentBounce,
+    LongBounce {
+        turns: u16,
+        beats: f64,
+    },
+    /// 使っている音が読めない。`names` は、その名前。
+    UnreadSounds {
+        names: String,
+    },
+    /// 置き換えるトラックを、コンプレッサーが鍵にしている。
+    IsKey,
+    LongLine {
+        points: usize,
+    },
+    NoMemory,
+    NoScene,
+
+    // ---- スライス ----
+    NoHits,
+    /// 切ったものに、置き場のない設定がある。
+    FadesInTheWay {
+        param: ClipParam,
+    },
+    ShortLoop,
+    LongSound,
+    NotLoaded,
+
+    // ---- プリセット ----
+    PresetTaken {
+        name: String,
+    },
+    BadPresetName,
+    PresetMisfit {
+        name: String,
+        why: PresetPlace,
+    },
+    NewerPreset {
+        name: String,
+    },
+    BrokenPreset {
+        name: String,
+    },
+    PresetNotAsSeen {
+        name: String,
+    },
+    NoSuchPreset {
+        name: String,
+    },
+    /// キットの音が使えない。`pads` は、その音を使うパッド。
+    PadSound {
+        pads: String,
+    },
+
+    // ---- 音のフォルダ ----
+    FolderListed {
+        path: String,
+    },
+    FolderNested {
+        path: String,
+        other: String,
+    },
+    TooManyFolders {
+        most: usize,
+    },
+    NotAFolder {
+        path: String,
+    },
+    OwnPlace {
+        folder: String,
+    },
+
+    // ---- 録音 ----
+    PunchIsOver,
+    /// 弾いた音を録るクリップか文書に、もう 1 つもノートが入らない。
+    NoRoomForNotes,
+    EmptyTake,
+    TakePlaced,
+
+    // ---- 音声 ----
+    /// 種類は [`crate::Failure::Audio`]。理由はそちらにあるので、画面へ渡すときに、ここへ移す。
+    Audio {
+        why: AudioRefusalReason,
+    },
+
+    // ---- 仕事 ----
+    /// 種類は [`crate::Failure::Cancelled`]。
+    Stopped {
+        why: StopReason,
+    },
+}

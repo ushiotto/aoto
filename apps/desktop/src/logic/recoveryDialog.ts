@@ -1,18 +1,10 @@
 // 前の起動が残した作業 (src/logic/recovery.ts) の、いまの段で出すダイアログの中身。React に依存しない。
 import type { DocumentId, Recoverable, View } from "../types";
+import { formatBytes } from "./bytes";
 import { fileName } from "./cli";
 import type { DialogView } from "./closeDialog";
 import { noteNotes, performanceNotes } from "./recoveredPerformance";
 import { shelfOf, type EntryChoice, type RecoveryChoice, type RecoveryState } from "./recovery";
-
-const UNITS = ["KiB", "MiB", "GiB"] as const;
-
-/** 大きさを、読める単位で (`812 B`、`12.3 KiB`)。 */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const power = Math.min(Math.floor(Math.log2(bytes) / 10), UNITS.length);
-  return `${(bytes / 1024 ** power).toFixed(1)} ${UNITS[power - 1] ?? ""}`;
-}
 
 const two = (part: number): string => String(part).padStart(2, "0");
 

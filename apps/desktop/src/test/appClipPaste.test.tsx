@@ -50,7 +50,7 @@ test("a copied clip can be pasted again, and a refused paste keeps the selection
   await user.keyboard("{ArrowDown}");
   expect(marks("Drums シーン2")).toEqual(["refused"]);
   await user.keyboard("{Meta>}v{/Meta}");
-  expect(await screen.findByText(/already has a clip/u)).toBeDefined();
+  expect(await screen.findByTitle(/already has a clip/u)).toBeDefined();
   expect(slot("Drums シーン2").classList.contains("selected")).toBe(true);
   await user.keyboard("{ArrowLeft}{Meta>}v{/Meta}");
   expect((await commandsSent()).at(-1)).toEqual({ type: "clip_copy", ...FROM, ...BELOW });

@@ -10,10 +10,11 @@ export const DESIGN_MESSAGE = [
   "  色: :root の CSS 変数 (var(--名前)) だけを使う。ブラウザ既定の色が出る要素には、変数で色を書く。",
 ].join("\n");
 
-/** `script` の中の名前 (トラック・シーン・クリップ・ラックのチェーン・マクロなど) のうち、大文字にすると変わるもの。 */
+/** `script` の中の名前 (トラック・シーン・クリップ・ラックのチェーン・マクロなど) のうち、大文字にすると変わるもの。断りの理由の `name` は、種類の名前。 */
 export function namesIn(script: unknown): string[] {
   const names = new Set<string>();
   JSON.stringify(script, (field, value: unknown) => {
+    if (field === "why" || field === "app") return null;
     if (field === "name" && typeof value === "string" && value !== value.toUpperCase()) names.add(value);
     return value;
   });

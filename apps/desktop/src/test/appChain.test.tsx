@@ -208,7 +208,7 @@ test("a refused edit leaves the chain as it was and says why", async () => {
   answering({ kind: "rejected", message: "the track already has 16 devices" });
   await user.selectOptions(panel().getByRole("combobox", { name: "デバイスを足す" }), "eq");
   expect(lastRequest()).toMatchObject({ op: "dispatch", command: { type: "device_insert", kind: "eq" } });
-  await screen.findByText("the track already has 16 devices");
+  await screen.findByTitle("the track already has 16 devices");
   expect(order()).toHaveLength(7);
   expect(api.execute).toHaveBeenCalled();
 });

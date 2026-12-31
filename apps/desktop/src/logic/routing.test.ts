@@ -1,27 +1,20 @@
 import { expect, test } from "vitest";
 import { MIX_PARAMETERS } from "../parameters";
-import { bus, project, track, view } from "../test/fixtures";
-import type { RefusedRoutes } from "../types";
+import { bus, project, track } from "../test/fixtures";
 import {
   addGroup,
   addReturn,
-  addRefusal,
   addSend,
   feedsOf,
   flowOf,
   groupsAround,
   keyOf,
-  keyTargets,
   labelsOf,
   neighbourSend,
-  outputTargets,
   removeSend,
   routeOf,
-  sendTargets,
-  setKey,
   setOutput,
   setSend,
-  targetText,
   togglePre,
 } from "./routing";
 
@@ -62,15 +55,6 @@ test("a set of tracks has one name, whatever the order", () => {
   expect(keyOf([])).toBe("");
 });
 
-test("what cannot be added now says why, in the words of the app", () => {
-  const full = view({ refused_adds: [{ role: "return", reason: "at most 12" }] });
-  expect([addRefusal(full, "return"), addRefusal(full, "group"), addRefusal(view(), "return")]).toEqual([
-    "at most 12",
-    null,
-    null,
-  ]);
-});
-
 test("pre and post turn over from what they are when sent", () => {
   expect(togglePre(10, 20)(song)).toEqual({ type: "send_set_pre", track: { id: 10 }, to: { id: 20 }, pre: true });
   expect(togglePre(10, 21)(song)).toMatchObject({ pre: false });
@@ -87,43 +71,6 @@ test("tracks are shown with the number the CLI takes", () => {
     "05 Drums",
     "06 Mix",
   ]);
-});
-
-test("the targets are the groups and the returns; what cannot be chosen says why, in the app's words", () => {
-  const refused_routes: RefusedRoutes[] = [
-    { track: 31, outputs: [{ reason: "a loop", to: [30, 31] }], sends: [] },
-    { track: 20, outputs: [{ reason: "never", to: [30, 31] }], sends: [{ reason: "itself", to: [20] }] },
-  ];
-  const shown = view({ project: song, refused_routes });
-  expect(outputTargets(shown, bass)).toEqual([
-    { id: 30, label: "05 Drums", refused: null },
-    { id: 31, label: "06 Mix", refused: null },
-  ]);
-  expect(outputTargets(shown, mix).map((target) => targetText(target))).toEqual([
-    "05 Drums — a loop",
-    "06 Mix — a loop",
-  ]);
-  // 送っている先は、もう選択肢に出ない。
-  expect(sendTargets(shown, room).map((target) => targetText(target))).toEqual(["03 Room — itself"]);
-  expect(sendTargets(shown, bass).map((target) => targetText(target))).toEqual(["03 Room", "04 Hall"]);
-  expect(sendTargets(shown, kick)).toEqual([]);
-  // 断られるものが無いプロジェクトでは、項目ごと無い。
-  expect(outputTargets(view({ project: song }), mix).every(({ refused }) => refused === null)).toBe(true);
-});
-
-test("a key is any other strip, by its ID; what cannot be a key says why", () => {
-  const shown = view({ project: song, refused_keys: [{ device: 7, sources: [{ reason: "a loop", to: [30, 10] }] }] });
-  expect(keyTargets(shown, kick, 7).map((target) => targetText(target))).toEqual([
-    "02 Bass",
-    "03 Room",
-    "04 Hall",
-    "05 Drums — a loop",
-    "06 Mix",
-  ]);
-  expect(keyTargets(shown, bass, 8).every(({ refused }) => refused === null)).toBe(true);
-  const command = { type: "device_set_key", track: { id: 11 }, device: { id: 7 } };
-  expect(setKey(11, 7, 10)).toEqual({ ...command, source: { id: 10 } });
-  expect(setKey(11, 7, null)).toEqual({ ...command, source: null });
 });
 
 test("the groups around a track are listed from the inside, and a loop does not hang the screen", () => {

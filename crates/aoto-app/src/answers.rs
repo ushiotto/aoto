@@ -3,6 +3,7 @@
 use crate::exports::RenderError;
 use crate::on_file::project_view;
 use crate::presets::Misfit;
+use crate::reasons;
 use crate::slices::SliceError;
 use crate::Error;
 use aoto_core::CommandError;
@@ -76,7 +77,10 @@ pub(crate) fn failure(error: &Error) -> Failure {
     ) {
         Failure::JobRunning { message }
     } else if matches!(error, Error::Cancelled { .. }) {
-        Failure::Cancelled { message }
+        Failure::Cancelled {
+            message,
+            app: reasons::of(error).map(Box::new),
+        }
     } else if matches!(error, Error::ReadReplaced) {
         Failure::Replaced { message }
     } else if matches!(error, Error::NotAnswering | Error::IndexNotAnswering) {
@@ -119,6 +123,7 @@ pub(crate) fn failure(error: &Error) -> Failure {
         Failure::Rejected {
             message,
             why: reason(error).map(|why| Box::new(why.clone())),
+            app: reasons::of(error).map(Box::new),
         }
     }
 }

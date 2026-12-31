@@ -93,7 +93,8 @@ pub(super) fn follow(
         .map(|layer| (&*layer.slots, layer.layout.tail()))
         .fold(true, |below, row| governor(row, below).is_some());
     let row = (&*old.slots, old.layout.tail());
-    let governed = governor(row, below).is_some();
+    // つなぐ途中でなければ、効き具合 ([`Grip::share`]) は動いていない: 古い値を、収めきっていたことにしない。
+    let governed = old.crossing() && governor(row, below).is_some();
     let old = old.slots.as_slice();
     let last = last_limiter((slots, tail));
     let was_last = last_limiter(row);
@@ -639,6 +640,16 @@ mod tests {
         Ok(())
     }
 
+    /// 挿したばかりの末尾のリミッターのうしろに、持ち上げるゲインを足し、それをバイパスして、消えきらないうちに並べ替える。
+    fn behind_a_boost() -> Script {
+        vec![
+            (vec![Deed::Insert(3, DeviceKind::Limiter, -3.0)], 1),
+            (vec![Deed::Append(DeviceKind::Gain, 0.0)], 195),
+            (vec![Deed::BypassLast], 44),
+            (vec![Deed::Move(2, 0)], 400),
+        ]
+    }
+
     /// ランダムな列では、めったに揃わない間合い。
     #[test]
     fn rare_timings_keep_the_ceiling_without_a_step() {
@@ -683,7 +694,7 @@ mod tests {
                 ),
             ],
         ];
-        for script in scripts {
+        for script in scripts.into_iter().chain([behind_a_boost()]) {
             for racked in [false, true] {
                 keeps_the_ceiling(script.clone(), 0.0, racked).expect("under the ceiling");
             }

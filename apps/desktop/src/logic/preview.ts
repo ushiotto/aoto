@@ -116,7 +116,7 @@ export function hearingOf(preview: Preview, sound: Sound, asked: Asked | null): 
   const heard = heardAt(preview, sound.path);
   if (heard !== null && isGoing(heard)) return { going: true, said: null };
   if (asked !== null && asked.why !== null) return { going: false, said: asked.why };
-  if (heard?.state === "failed") return { going: false, said: refusedWhy(heard.refusal, sound.path) };
+  if (heard?.state === "failed") return { going: false, said: refusedWhy(heard.refusal) };
   if (heard?.state !== "too_loud") return { going: false, said: null };
   // ピークは、名前の横に出ている (`peakText`)。
   const stopped = "0 dB を超えるので止めました";

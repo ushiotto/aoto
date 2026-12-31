@@ -54,6 +54,7 @@ mod opened;
 mod playhead;
 mod presets;
 mod preview;
+mod reason;
 mod recorded;
 mod recording;
 mod recovery;
@@ -118,6 +119,7 @@ pub use presets::{
 pub use preview::{
     Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
 };
+pub use reason::{AppReason, DiskRefusal, PresetPlace, StopReason};
 pub use recording::{
     KeptReason, RecordState, Recording, RecordingChange, StoredTake, StoredTakeState, TakeFate,
     TakeList, TakeResult, UnreadableTake,
