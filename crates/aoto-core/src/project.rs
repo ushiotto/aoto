@@ -1,6 +1,6 @@
-use crate::assets::Asset;
+use crate::assets::{Asset, Need};
 use crate::audio_clip::AudioClip;
-use crate::choices::Instrument;
+use crate::choices::{Instrument, WaveTable};
 use crate::command::CommandError;
 use crate::devices::{ChainPart, Device, DeviceSettings, LEGACY_CHAIN};
 use crate::envelope::Envelope;
@@ -509,20 +509,36 @@ impl Track {
         }
     }
 
-    /// 鳴らすのに要るアセット: 音源の音 ([`Track::played`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
+    /// 鳴らすのに要るもの: 音源の音 ([`Track::played`])、続いてオーディオクリップの音 (シーンの順、続いて曲の順)。
     /// 同じものが、何度も出ることがある。
-    pub fn sounds(&self) -> impl Iterator<Item = AssetId> + '_ {
+    pub fn sounds(&self) -> impl Iterator<Item = Need> + '_ {
         let clips = self.every_clip();
-        let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
+        let clips = clips.filter_map(|clip| Some(Need::Sound(clip.audio()?.asset)));
         self.played().chain(clips)
     }
 
-    /// 音源が鳴らすアセット: サンプラーの音か、ドラムのパッドの音 (パッドの順。ミュートしたものも: 外せば、すぐ鳴る)。
-    pub fn played(&self) -> impl Iterator<Item = AssetId> + '_ {
+    /// 音源が鳴らすもの: サンプラーの音か、ウェーブテーブルの表か、ドラムのパッドの音 (パッドの順。ミュートしたものも: 外せば、すぐ鳴る)。
+    pub fn played(&self) -> impl Iterator<Item = Need> + '_ {
         let drums = self.instrument() == Instrument::Drums;
         let pads = self.pads.iter().filter(move |_| drums);
         let pads = pads.filter_map(|pad| pad.sample);
-        self.sample().into_iter().chain(pads)
+        let table = self.table().map(Need::Table);
+        let sounds = self.sample().into_iter().chain(pads).map(Need::Sound);
+        table.into_iter().chain(sounds)
+    }
+
+    /// ウェーブテーブルが表にするアセット。音源がウェーブテーブルでないか、aoto の表を選んでいれば、選んであっても `None`。
+    #[must_use]
+    pub fn table(&self) -> Option<AssetId> {
+        match self.source().map(|device| device.settings) {
+            Some(DeviceSettings::Instrument {
+                instrument: Instrument::Wavetable,
+                wavetable,
+                table,
+                ..
+            }) if wavetable.wt_table == WaveTable::Own => table,
+            _ => None,
+        }
     }
 
     /// サンプラーが鳴らすアセット。音源がサンプラーでなければ、選んであっても `None`。

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { ASSET_COMMANDS, FILE_EXAMPLES, GROUPED_EXAMPLES, MAPPING_EXAMPLES, SEEN } from "../test/cliExamples";
+import { FILE_EXAMPLES, GROUPED_EXAMPLES, MAPPING_EXAMPLES, SEEN } from "../test/cliExamples";
 import { DEVICE_CHAIN_EXAMPLES } from "../test/deviceExamples";
 import { NOTES_EXAMPLES } from "../test/notesExamples";
 import { PAD_EXAMPLES } from "../test/padExamples";
@@ -46,7 +46,6 @@ const COMMANDS: Command[] = [
   ...DEVICE_CHAIN_EXAMPLES,
   // ミキサー。
   ...MIXER_EXAMPLES,
-  ...ASSET_COMMANDS,
   ...PAD_EXAMPLES,
   ...MAPPING_EXAMPLES,
   { type: "track_stop", track: 6 },

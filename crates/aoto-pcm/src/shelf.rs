@@ -1,4 +1,6 @@
-//! 読み込んだ音の置き場。中身の指紋と、長さ・チャンネル・レートの組 ([`SoundKey`]) で引く。
+//! 読み込んだ音の置き場。中身の指紋と、長さ・チャンネル・レートと、形 (音か、ウェーブテーブルの表か) の組 ([`SoundKey`]) で引く。
+//!
+//! 表は、音から作ったもの ([`Cut`])。同じファイルを、音としても表としても使えば、2 つ置く。大きさも、手放し方も、同じ決まり。
 
 use std::collections::BTreeMap;
 use std::ops::Deref;
@@ -6,6 +8,7 @@ use std::sync::Arc;
 
 use aoto_core::{AssetSource, Identity};
 
+use crate::table::{Wavetable, WavetableError};
 use crate::{resident_bytes, Pcm};
 
 /// どの音か。中身の指紋だけでなく、参照の言う長さ・チャンネル・レートも揃って、はじめて同じ音。
@@ -18,6 +21,8 @@ pub struct SoundKey {
     frames: u64,
     channels: u16,
     rate: u32,
+    /// 表にしたものなら、その周期の数。
+    cycles: Option<u64>,
 }
 
 impl SoundKey {
@@ -27,7 +32,22 @@ impl SoundKey {
             frames: pcm.frames() as u64,
             channels: if pcm.is_stereo() { 2 } else { 1 },
             rate: pcm.rate().hz(),
+            cycles: None,
         }
+    }
+
+    /// `source` を表にしたもの。長さが合わなければ `None`。
+    #[must_use]
+    pub fn table(source: &AssetSource) -> Option<Self> {
+        Some(Self {
+            cycles: Some(source.cycles().ok()?),
+            ..Self::from(source)
+        })
+    }
+
+    #[must_use]
+    pub const fn is_table(&self) -> bool {
+        self.cycles.is_some()
     }
 
     #[must_use]
@@ -38,7 +58,16 @@ impl SoundKey {
     /// 読み込んだときの大きさ (バイト)。
     #[must_use]
     pub fn bytes(&self) -> u64 {
-        resident_bytes(self.frames, self.channels)
+        let sound = resident_bytes(self.frames, self.channels);
+        self.cycles.map_or(sound, Wavetable::bytes_of)
+    }
+
+    /// 読み込んでいるあいだに要る大きさ (バイト)。表は、もとの音も一緒に持つ。
+    #[must_use]
+    pub fn reading_bytes(&self) -> u64 {
+        let sound = resident_bytes(self.frames, self.channels);
+        let table = self.cycles.map_or(0, Wavetable::bytes_of);
+        sound.saturating_add(table)
     }
 }
 
@@ -49,6 +78,7 @@ impl From<&AssetSource> for SoundKey {
             frames: source.frames,
             channels: source.channels,
             rate: source.sample_rate,
+            cycles: None,
         }
     }
 }
@@ -74,9 +104,95 @@ impl PartialEq for Sample {
     }
 }
 
+/// 音から作った表 ([`Wavetable::cut`])。置き場に入れる形 ([`Shelf::insert_table`])。
+#[derive(Debug)]
+pub struct Cut {
+    key: SoundKey,
+    table: Wavetable,
+    broken: u64,
+}
+
+impl Cut {
+    /// 中身が `content` の音 `sound` を切る。長くかかる (いちばん大きい表で 0.2 秒ほど)。
+    ///
+    /// # Errors
+    ///
+    /// 表にならない長さのとき、メモリを確保できないとき。
+    pub fn of(content: Identity, sound: &Pcm) -> Result<Self, WavetableError> {
+        let table = Wavetable::cut(sound)?;
+        Ok(Self {
+            key: SoundKey {
+                cycles: Some(table.frames() as u64),
+                ..SoundKey::of(content, sound)
+            },
+            table,
+            broken: sound.broken_samples(),
+        })
+    }
+}
+
+/// 置き場の表 1 つの手がかり。[`Sample`] と同じく、写しても、捨てても、メモリは動かない。
+#[derive(Debug, Clone)]
+pub struct Table(Arc<Cut>);
+
+impl Table {
+    /// もとの音で 0 に置き換えた、数でない値の数。
+    #[must_use]
+    pub fn broken_samples(&self) -> u64 {
+        self.0.broken
+    }
+}
+
+impl Deref for Table {
+    type Target = Wavetable;
+
+    #[inline]
+    fn deref(&self) -> &Wavetable {
+        &self.0.table
+    }
+}
+
+/// 同じ表か (中身は比べない)。
+impl PartialEq for Table {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// 置いてあるもの 1 つ。
+#[derive(Debug, Clone, PartialEq)]
+enum Stored {
+    Sound(Sample),
+    Table(Table),
+}
+
+impl Stored {
+    /// 手がかりの数。
+    fn holders(&self) -> usize {
+        match self {
+            Self::Sound(own) => Arc::strong_count(&own.0),
+            Self::Table(own) => Arc::strong_count(&own.0),
+        }
+    }
+
+    const fn sound(&self) -> Option<&Sample> {
+        match self {
+            Self::Sound(own) => Some(own),
+            Self::Table(_) => None,
+        }
+    }
+
+    const fn table(&self) -> Option<&Table> {
+        match self {
+            Self::Sound(_) => None,
+            Self::Table(own) => Some(own),
+        }
+    }
+}
+
 /// 置き場から借りた音の組。計画を作る側に渡す。持っているあいだ、置き場は、その音を手放さない。
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Samples(BTreeMap<SoundKey, Sample>);
+pub struct Samples(BTreeMap<SoundKey, Stored>);
 
 impl Samples {
     /// 1 つも借りていない組。
@@ -85,7 +201,13 @@ impl Samples {
     /// 参照 `source` が言うとおりの音。
     #[must_use]
     pub fn get(&self, source: &AssetSource) -> Option<&Sample> {
-        self.0.get(&SoundKey::from(source))
+        self.0.get(&SoundKey::from(source))?.sound()
+    }
+
+    /// 参照 `source` が言うとおりの音から作った表。
+    #[must_use]
+    pub fn table(&self, source: &AssetSource) -> Option<&Table> {
+        self.0.get(&SoundKey::table(source)?)?.table()
     }
 }
 
@@ -107,7 +229,7 @@ pub struct Room(u64);
 
 #[derive(Debug)]
 struct Entry {
-    sample: Sample,
+    stored: Stored,
     /// 最後に使うと言われた順番 (大きいほど新しい)。
     used: u64,
 }
@@ -142,19 +264,24 @@ impl Shelf {
     /// 置いてある音と、読み込んでいる音の大きさの合計 (バイト)。まだ誰かが鳴らしている、前の音も入る。
     #[must_use]
     pub fn bytes(&self) -> u64 {
-        let entries = self.entries.values();
-        self.reserved + entries.map(|entry| entry.sample.bytes()).sum::<u64>()
+        self.reserved + self.entries.keys().map(SoundKey::bytes).sum::<u64>()
     }
 
     #[must_use]
     pub fn get(&self, key: &SoundKey) -> Option<&Sample> {
-        self.entries.get(key).map(|entry| &entry.sample)
+        self.entries.get(key)?.stored.sound()
+    }
+
+    /// 音か表が、置いてあるか。
+    #[must_use]
+    pub fn holds(&self, key: &SoundKey) -> bool {
+        self.entries.contains_key(key)
     }
 
     /// `keys` のうち、置いてあるものを借りる。
     #[must_use]
     pub fn lend(&self, keys: impl IntoIterator<Item = SoundKey>) -> Samples {
-        let found = |key: SoundKey| Some((key, self.get(&key)?.clone()));
+        let found = |key: SoundKey| Some((key, self.entries.get(&key)?.stored.clone()));
         Samples(keys.into_iter().filter_map(found).collect())
     }
 
@@ -185,17 +312,31 @@ impl Shelf {
         if let Some(sample) = self.get(&key).cloned() {
             return Ok(sample);
         }
-        self.make_room(pcm.bytes())?;
-        self.clock += 1;
         let sample = Sample(Arc::new(pcm));
-        self.entries.insert(
-            key,
-            Entry {
-                sample: sample.clone(),
-                used: self.clock,
-            },
-        );
+        self.place(key, Stored::Sound(sample.clone()))?;
         Ok(sample)
+    }
+
+    /// 音から作った表を、空けてあった場所 `room` に置く。もうあれば、あるものを使う (`cut` は捨てる)。
+    ///
+    /// # Errors
+    ///
+    /// [`Shelf::insert`] と同じ。
+    pub fn insert_table(&mut self, room: Room, cut: Cut) -> Result<(), Refused> {
+        self.give_back(room);
+        let key = cut.key;
+        if self.holds(&key) {
+            return Ok(());
+        }
+        self.place(key, Stored::Table(Table(Arc::new(cut))))
+    }
+
+    fn place(&mut self, key: SoundKey, stored: Stored) -> Result<(), Refused> {
+        self.make_room(key.bytes())?;
+        self.clock += 1;
+        let used = self.clock;
+        self.entries.insert(key, Entry { stored, used });
+        Ok(())
     }
 
     /// `keys` を、いま使っているものとして覚える (手放す順で、いちばん後になる)。
@@ -253,8 +394,8 @@ impl Shelf {
         let mut total = self.bytes();
         let mut idle: Vec<(u64, SoundKey, u64)> = (self.entries.iter())
             // 手がかりを写せるのは、手がかりを持っているものだけ。1 つしかなければ、それは置き場のもので、増えようがない。
-            .filter(|(_, entry)| Arc::strong_count(&entry.sample.0) == 1)
-            .map(|(key, entry)| (entry.used, *key, entry.sample.bytes()))
+            .filter(|(_, entry)| entry.stored.holders() == 1)
+            .map(|(key, entry)| (entry.used, *key, key.bytes()))
             .collect();
         idle.sort_unstable();
         let mut leaving = Vec::new();
@@ -273,7 +414,7 @@ impl Drop for Shelf {
     /// まだ借りられている音は、解放せずに置いていく: 借りているのが音声スレッドなら、最後に捨てるのもそこになってしまう。
     fn drop(&mut self) {
         for (_, entry) in std::mem::take(&mut self.entries) {
-            if Arc::strong_count(&entry.sample.0) > 1 {
+            if entry.stored.holders() > 1 {
                 #[expect(
                     clippy::mem_forget,
                     reason = "置き場より長く鳴る音を、音声スレッドに解放させない。起きるのは、アプリの終わりだけ"
@@ -310,6 +451,7 @@ mod tests {
             frames,
             channels: 1,
             rate: 48_000,
+            cycles: None,
         }
     }
 
@@ -420,6 +562,52 @@ mod tests {
         assert!(watch.upgrade().is_some(), "借りていた側が、解放してしまう");
     }
 
+    /// 同じ音を、音としても表としても置ける。表も、借りているあいだは残り、返せば手放せる。大きさは、読む前に分かるとおり。
+    #[test]
+    fn a_sound_and_its_table_are_two_things_under_one_rule() {
+        let source = AssetSource {
+            name: "a.wav".to_owned(),
+            content: name(0),
+            channels: 1,
+            sample_rate: 48_000,
+            frames: 4_096,
+        };
+        let (as_sound, as_table) = (
+            SoundKey::from(&source),
+            SoundKey::table(&source).expect("two cycles"),
+        );
+        assert!(as_table.is_table() && !as_sound.is_table());
+        assert_eq!(
+            as_table.reading_bytes(),
+            as_table.bytes() + as_sound.bytes()
+        );
+        let mut shelf = Shelf::new(1 << 20);
+        put(&mut shelf, 0, 4_096).expect("room");
+        assert!(shelf.holds(&as_sound) && !shelf.holds(&as_table));
+        let cut = || Cut::of(name(0), &sound(4_096)).expect("a table");
+        for _ in 0..2 {
+            let room = shelf.reserve(as_table.reading_bytes()).expect("room");
+            shelf.insert_table(room, cut()).expect("its room");
+            assert_eq!(shelf.bytes(), as_sound.bytes() + as_table.bytes());
+        }
+        let lent = shelf.lend([as_sound, as_table]);
+        assert_eq!(lent.table(&source).expect("a table").frames(), 2);
+        assert!(lent.get(&source).is_some());
+        let other = AssetSource {
+            sample_rate: 44_100,
+            ..source.clone()
+        };
+        assert!(lent.table(&other).is_none());
+
+        let voice = lent.table(&source).cloned();
+        drop(lent);
+        shelf.trim(0);
+        assert!(shelf.holds(&as_table) && !shelf.holds(&as_sound));
+        drop(voice);
+        shelf.trim(0);
+        assert_eq!(shelf.bytes(), 0);
+    }
+
     #[test]
     fn the_same_content_is_kept_once() {
         let mut shelf = Shelf::new(1 << 20);
@@ -446,7 +634,7 @@ mod tests {
                             borrowed.push((key(n, frames), sample));
                         }
                     }
-                    1 => borrowed.extend(shelf.entries.iter().nth(usize::from(n)).map(|(key, entry)| (*key, entry.sample.clone()))),
+                    1 => borrowed.extend(shelf.entries.iter().nth(usize::from(n)).into_iter().filter_map(|(key, entry)| Some((*key, entry.stored.sound()?.clone())))),
                     2 if !borrowed.is_empty() => {
                         borrowed.swap_remove(usize::from(n) % borrowed.len());
                     }

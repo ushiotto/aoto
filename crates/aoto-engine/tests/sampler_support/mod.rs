@@ -130,7 +130,11 @@ impl Studio {
 
     pub fn plan_at(&self, rate: u32) -> RenderPlan {
         let assets = &self.session.project().assets;
-        let sounds = assets.iter().map(|asset| SoundKey::from(&asset.source));
+        let sources = assets.iter().map(|asset| &asset.source);
+        let sounds = sources
+            .clone()
+            .map(SoundKey::from)
+            .chain(sources.filter_map(SoundKey::table));
         RenderPlan::with_samples(
             Generation::FIRST,
             self.session.project(),

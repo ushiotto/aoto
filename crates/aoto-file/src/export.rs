@@ -87,8 +87,8 @@ pub struct Before(Option<Stamp>);
 impl Before {
     /// いま `path` にあるもの。見られないものは、ないとみなす: 書き始めるところで、理由と一緒に断られる。
     #[must_use]
-    pub fn at(path: &Path) -> Self {
-        Self(std::fs::metadata(path).ok().as_ref().map(Stamp::of))
+    pub fn at(files: &(impl Files + ?Sized), path: &Path) -> Self {
+        Self(files.metadata(path).ok().as_ref().map(Stamp::of))
     }
 }
 
@@ -139,9 +139,9 @@ impl Watched {
 }
 
 /// 2 つのパスが同じファイルを指すか。シンボリックリンクとハードリンクもたどる。
-fn is_same_file(a: &Path, b: &Path) -> bool {
+fn is_same_file(files: &impl Files, a: &Path, b: &Path) -> bool {
     let identity = |path: &Path| {
-        let found = std::fs::metadata(path).ok();
+        let found = files.metadata(path).ok();
         found.map(|file| (file.dev(), file.ino()))
     };
     match (identity(a), identity(b)) {
@@ -232,13 +232,13 @@ impl<F: Files> Export<F> {
         project: Option<&Path>,
         most: u64,
     ) -> Result<Self, ExportError> {
-        if project.is_some_and(|project| is_same_file(path, project)) {
+        if project.is_some_and(|project| is_same_file(&files, path, project)) {
             return Err(ExportError::OverProject {
                 path: path.to_owned(),
             });
         }
-        check_destination(path, None)?;
-        let place = resolve(path)?.with_note(NOTE);
+        check_destination(&files, path, None)?;
+        let place = resolve(&files, path)?.with_note(NOTE);
         let io = || FileError::io_at(path);
         // 空きを答えないファイルシステムでは、書いてみるまで分からない。
         if let Some(free) = files.free(place.dir()).ok().filter(|free| *free < most) {

@@ -77,7 +77,14 @@ export function track(overrides: TrackParts = {}): Track {
     ...values,
   };
   const chain: Device[] = [
-    { id: id * 100 + 1, bypassed: false, kind: "instrument", instrument: sound.instrument, ...SAMPLER, ...SYNTHS },
+    {
+      id: id * 100 + 1,
+      bypassed: false,
+      kind: "instrument",
+      instrument: sound.instrument,
+      ...SAMPLER,
+      ...SYNTHS,
+    },
     { id: id * 100 + 2, bypassed: false, kind: "drive", drive_db: sound.drive_db, distortion: sound.distortion },
     {
       id: id * 100 + 3,

@@ -1,6 +1,6 @@
 //! テンポと、音声ファイルの編集。
 
-use crate::assets::{asset_uses, check_unused, Asset};
+use crate::assets::{asset_uses, check_still_a_table, check_unused, Asset};
 use crate::change::Change;
 use crate::command::family::Assets;
 use crate::command::CommandError;
@@ -43,6 +43,7 @@ impl Project {
             Assets::AssetReplace { asset, source } => {
                 let (_, found) = self.asset_position(*asset)?;
                 source.check()?;
+                check_still_a_table(self, found.id, source)?;
                 Ok(vec![Change::AssetReplaced {
                     asset_id: found.id,
                     before: Box::new(found.source.clone()),

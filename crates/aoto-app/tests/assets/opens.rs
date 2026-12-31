@@ -16,6 +16,7 @@ use aoto_props::Over;
 use proptest::prelude::*;
 
 use crate::studio::*;
+use crate::touches::allowed;
 
 /// フォルダを開いた回数を数えるディスク。
 #[derive(Clone, Default)]
@@ -137,18 +138,6 @@ fn an_everyday_request_opens_no_folder_under_the_lock() {
     }
 }
 
-/// 錠の中でフォルダに触ってよい依頼か: 文書を替える・保存する、仕事を始める、クリップの一部を読んで鳴らす。
-fn touches_the_disk(request: &Request) -> bool {
-    let editing = matches!(
-        request,
-        Request::Dispatch { .. } | Request::Batch { .. } | Request::Touch { .. }
-    );
-    let class = request.class();
-    let reading = class == RequestClass::Read;
-    let sound = class == RequestClass::Settings && !matches!(request, Request::ClipHear { .. });
-    !(editing || reading || sound)
-}
-
 proptest! {
     #![proptest_config(aoto_cases::usual(48))]
 
@@ -172,7 +161,9 @@ proptest! {
             let request = aim(&request, app.document().id());
             door.opens();
             let answer = app.execute_apart(&request);
-            if !touches_the_disk(&request) {
+            // 文書を替えると、aoto 自身の復旧用のフォルダも開く。それを分けて数えるのは `touches.rs`。
+            let replaces = request.class() == RequestClass::Document;
+            if allowed(&request).start.is_none() && !replaces {
                 prop_assert_eq!(door.opens(), 0, "under the lock: {:?}", request);
             }
             drop(answer);

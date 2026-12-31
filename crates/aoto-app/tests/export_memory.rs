@@ -98,7 +98,7 @@ fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> 
         dither: false,
     };
     let from = (session.project(), None);
-    let own = (&Arc::default(), Before::at(order.out));
+    let own = (&Arc::default(), Before::at(&aoto_file::Disk, order.out));
     let done = order.write(Nowhere, from, session.runtime(), &Samples::NONE, own);
     let stats = done.expect("render").mix.stats;
     assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");

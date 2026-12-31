@@ -20,9 +20,10 @@ fn json_of(session: &Session) -> Value {
     serde_json::from_str(&encode(session).expect("encode")).expect("json")
 }
 
-/// `file` から、版 47 の、オフでないことの印 (`off`) を外したもの。
+/// `file` から、版 47 の、オフでないことの印 (`off`) と、版 48 の、表にする音を選んでいないこと (`table`) を外したもの。
 fn before_off(file: &Value) -> Value {
     let bare = file.to_string().replace(",\"off\":false", "");
+    let bare = bare.replace(",\"table\":null", "");
     serde_json::from_str(&bare).expect("json")
 }
 

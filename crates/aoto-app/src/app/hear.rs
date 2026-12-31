@@ -6,8 +6,8 @@ use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
-    asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, PadRef, SceneRef,
-    Track, TrackRef,
+    asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, Need, PadRef,
+    SceneRef, Track, TrackRef,
 };
 use aoto_ipc::{AssetDepth, AudioRefusal, OutlinePart, SampleStatus, SamplesChange, View};
 
@@ -154,7 +154,7 @@ impl App {
         let used = project
             .tracks
             .iter()
-            .any(|track| track.sounds().any(|id| id == asset.id));
+            .any(|track| track.sounds().any(|need| need == Need::Sound(asset.id)));
         let sound = self.document.samples().get(&asset.source).filter(|_| used);
         let sound = sound.ok_or(Error::NoOutline(asset.id))?;
         let named = (asset.id, asset.source.content);

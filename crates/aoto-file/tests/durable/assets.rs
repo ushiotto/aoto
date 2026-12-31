@@ -66,7 +66,7 @@ fn save_bringing(
     from: &AssetFolder,
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
-    let writing = aoto_file::check_target(path, session)?;
+    let writing = aoto_file::check_target(files, path, session)?;
     let progress = Progress::default();
     let target = aoto_file::prepare_target(&task(files, &progress), path, belief, writing)?;
     let to = AssetFolder::of_project(&Disk, path)?;
@@ -619,7 +619,7 @@ fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
             Ok::<_, FileError>(keep())
         })
     };
-    let used = aoto_file::references_of(&song, keep())
+    let used = aoto_file::references_of(&Disk, &song, keep())
         .expect("references")
         .keep;
     let progress = Progress::default();

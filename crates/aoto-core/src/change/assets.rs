@@ -1,6 +1,8 @@
 //! 音声ファイルへの参照の変更。
 
-use crate::assets::{asset_uses, check_asset_count, check_unused, Asset, AssetSource};
+use crate::assets::{
+    asset_uses, check_asset_count, check_still_a_table, check_unused, Asset, AssetSource,
+};
 use crate::change::family::Assets;
 use crate::change::find::{broken, insertion, position};
 use crate::change::Direction;
@@ -31,6 +33,7 @@ impl Assets<'_> {
                 _,
             ) => {
                 let (from, to) = direction.pick(before, after);
+                check_still_a_table(project, *asset_id, to)?;
                 let mut assets = project.assets.iter_mut();
                 let target = assets
                     .find(|asset| asset.id == *asset_id && asset.source == **from)

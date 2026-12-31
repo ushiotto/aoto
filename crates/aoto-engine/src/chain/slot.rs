@@ -187,7 +187,7 @@ pub(super) struct DeviceSlot {
 
 /// [`Unit`] と同じ見張り: 並べ替えると、置き場ごと動く。
 const _: () = assert!(
-    size_of::<DeviceSlot>() <= 712,
+    size_of::<DeviceSlot>() <= 744,
     "デバイスの置き場が大きくなりました"
 );
 
