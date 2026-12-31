@@ -98,6 +98,30 @@ fn there_is_a_sample_of_every_reason() {
     );
 }
 
+/// `value` の中の、小数として書かれた数 (整数の型からは出ない)。
+fn fractions(value: &Value) -> usize {
+    match value {
+        Value::Number(number) => usize::from(number.is_f64()),
+        Value::Array(all) => all.iter().map(fractions).sum(),
+        Value::Object(all) => all.values().map(fractions).sum(),
+        Value::Null | Value::Bool(_) | Value::String(_) => 0,
+    }
+}
+
+/// 小数の項目は、見本では、どれも JSON の数にならない値にしておく。有限の値だと、項目に `#[serde(with = "crate::found::...")]` を
+/// 付け忘れても、[`every_reason_arrives_unchanged`] は通ってしまう。
+#[test]
+fn every_sample_holds_the_numbers_json_cannot_write() {
+    for why in samples::all() {
+        let json = serde_json::to_value(&why).expect("write");
+        assert_eq!(
+            fractions(&json),
+            0,
+            "見本の小数を NaN か無限大にしてください: {why:?}"
+        );
+    }
+}
+
 /// 前の形の断り (`why` がない) も読める。`why` のない断りには、項目ごとない。
 #[test]
 fn a_refusal_without_a_reason_reads_as_before() {

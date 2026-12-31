@@ -1,6 +1,7 @@
 //! 断りの見本: [`CommandError`] と、その中の理由の、すべての種類を 1 つずつ。
 //!
-//! 種類が足りなければ、`refusals.rs` の `there_is_a_sample_of_every_reason` が落ちる。数には、JSON の数にならないものも混ぜてある。
+//! 種類が足りなければ、`refusals.rs` の `there_is_a_sample_of_every_reason` が落ちる。小数は、どれも JSON の数にならない
+//! 値にする (`every_sample_holds_the_numbers_json_cannot_write`)。
 
 use aoto_core::{
     ChainError, ClipParam, ClipParamError, CommandError, DeviceKind, EnvelopeError, Host, LfoError,
@@ -27,7 +28,7 @@ pub fn all() -> Vec<CommandError> {
     all.push(CommandError::InvalidMix(MixError {
         param: MixParam::Pan,
         allowed: "-1 to 1".to_owned(),
-        found: 2.5,
+        found: f32::NAN,
     }));
     all.extend(routing_errors().into_iter().map(CommandError::Routing));
     all.push(CommandError::InvalidClipParam(ClipParamError {
@@ -235,8 +236,8 @@ fn lfo_errors() -> Vec<LfoError> {
         LfoError::Rate {
             rate: LfoRate::Hz(f64::NAN),
         },
-        LfoError::Phase { found: 0.1 },
-        LfoError::Depth { found: 0.1 },
+        LfoError::Phase { found: f32::NAN },
+        LfoError::Depth { found: f32::NAN },
         LfoError::NotLinear {
             target: json(json!({"type": "track_mix", "param": "pan"})),
         },
@@ -284,7 +285,7 @@ fn param_errors() -> Vec<ParamError> {
         ParamError::OutOfRange {
             param: ParamId::DriveDb,
             allowed: "what is wrong".to_owned(),
-            found: 0.1,
+            found: f32::NAN,
         },
         ParamError::NotANumber {
             param: ParamId::DriveDb,
@@ -293,7 +294,7 @@ fn param_errors() -> Vec<ParamError> {
         ParamError::NotAnInteger {
             param: ParamId::DriveDb,
             allowed: "what is wrong".to_owned(),
-            found: 0.1,
+            found: f32::NAN,
         },
         ParamError::NotAChoice {
             param: ParamId::DriveDb,
@@ -442,7 +443,7 @@ fn routing_errors() -> Vec<RoutingError> {
     all.push(RoutingError::Level(MixError {
         param: MixParam::Pan,
         allowed: "-1 to 1".to_owned(),
-        found: 2.5,
+        found: f32::NAN,
     }));
     all.extend(rack_errors().into_iter().map(RoutingError::Rack));
     all
