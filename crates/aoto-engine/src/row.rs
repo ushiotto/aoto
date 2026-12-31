@@ -13,10 +13,11 @@
 //!   違うところから引く ([`steps_of`])。
 
 use aoto_core::follow::{draw_row, follow, Followed};
-use aoto_core::{Beats, ClipOrigin, LaunchQuantize, SampleFrame, SceneId, TimeSignature};
+use aoto_core::{Beats, ClipOrigin, LaunchQuantize, SampleFrame, SceneId};
 
 use crate::launch::{Mark, Now};
 use crate::plan::{PlannedRow, Rows};
+use crate::song_time::Meter;
 use crate::timeline::Timeline;
 
 /// 進んでいる行。
@@ -65,7 +66,8 @@ impl RowClock {
 
     fn plan_ahead(&mut self, rows: &Rows, position: Beats) {
         self.next = self.active.and_then(|own| {
-            let every = rows.find(own.scene)?.1.follow?.every.ticks();
+            let follow = rows.find(own.scene)?.1.follow.as_ref()?;
+            let every = follow.every(own.origin).ticks();
             let elapsed = own.origin.elapsed(position).ticks();
             let from = own.done.ticks().saturating_add(1).max(elapsed);
             Some(Beats::from_ticks(
@@ -86,12 +88,12 @@ impl RowClock {
         });
     }
 
-    fn aim(&mut self, rows: &Rows, position: Beats, signature: TimeSignature) {
+    fn aim(&mut self, rows: &Rows, position: Beats, meter: &Meter) {
         if let Some(queued) = &mut self.queued {
             let mut requests = rows.requests.iter();
             let grid = requests.find(|entry| entry.launch == queued.launch);
             let grid = grid.map(|entry| entry.quantize.grid());
-            queued.beat = grid.map_or(position, |grid| grid.at_or_after(position, signature));
+            queued.beat = grid.map_or(position, |grid| meter.at_or_after(grid, position));
         }
     }
 
@@ -133,7 +135,7 @@ impl RowClock {
                 });
             }
         }
-        self.aim(rows, now.position, now.signature);
+        self.aim(rows, now.position, now.meter);
         self.plan_ahead(rows, now.position);
     }
 
@@ -166,7 +168,7 @@ impl RowClock {
         }
         self.next = None;
         let (place, scene) = rows.find(own.scene)?;
-        let planned = scene.follow?;
+        let planned = scene.follow.as_ref()?;
         let draw = draw_row(seed, own.launch, own.step);
         let deed = planned.action.choose(draw).common();
         let to = follow(deed, place, &scene.group, draw, |id| Some(rows.find(id)?.0));
@@ -214,14 +216,14 @@ impl RowClock {
         }
     }
 
-    pub(crate) fn align(&mut self, rows: &Rows, from: Beats, to: Beats, signature: TimeSignature) {
+    pub(crate) fn align(&mut self, rows: &Rows, from: Beats, to: Beats, meter: &Meter) {
         if let Some(own) = &mut self.active {
             if own.origin == ClipOrigin::at(from) {
                 own.origin = ClipOrigin::at(to);
             }
             own.done = own.done.min(own.origin.elapsed(to));
         }
-        self.aim(rows, to, signature);
+        self.aim(rows, to, meter);
         self.plan_ahead(rows, to);
     }
 
@@ -233,8 +235,10 @@ impl RowClock {
         if own.origin < ClipOrigin::at(next) {
             return;
         }
-        let every = rows.find(own.scene).and_then(|(_, scene)| scene.follow);
-        let every = every.map_or(1, |follow| follow.every.ticks().max(1));
+        let every = rows
+            .find(own.scene)
+            .and_then(|(_, scene)| scene.follow.as_ref());
+        let every = every.map_or(1, |follow| follow.every(own.origin).ticks().max(1));
         let ahead = u64::try_from(own.origin.after(Beats::ZERO)).unwrap_or(0);
         let laps = ahead.saturating_sub(position.ticks()).div_ceil(every);
         let by = Beats::from_ticks(laps.saturating_mul(every));

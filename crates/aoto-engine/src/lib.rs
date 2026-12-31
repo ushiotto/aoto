@@ -45,6 +45,7 @@ pub mod row;
 pub mod scheduler;
 mod slots;
 mod song;
+pub mod song_time;
 mod span;
 mod stems;
 mod stream;
@@ -440,6 +441,15 @@ impl Engine {
             .map(BeatPosition::beats)
     }
 
+    /// 数えているカウントインの、次に書くフレームからの残り。数えていなければ `None`。
+    #[must_use]
+    pub fn count_in_left(&self, plan: &RenderPlan) -> Option<Beats> {
+        let counted = self.counted()?;
+        let (transport, meter) = (plan.transport(), plan.time().meter());
+        let whole = self.transport.count_in_beats(transport, meter, self.frame);
+        Some(whole.checked_sub(counted).unwrap_or(Beats::ZERO))
+    }
+
     /// 別のエンジンが、次のブロックから続けるのに要るもの ([`resume`](Self::resume) に渡す)。計画をまだ 1 つも当てて
     /// いなければ `None`: 続けるものがないので、新しいエンジンが、計画をはじめから当てる。確保しない。
     #[must_use]
@@ -716,7 +726,9 @@ impl Engine {
                 self.jot(plan, wrapped);
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
-            let run = self.transport.run(plan.transport(), self.frame, left);
+            let run = self
+                .transport
+                .run(plan.transport(), plan.time(), self.frame, left);
             let run = run.min(self.frames_to_launch(plan).unwrap_or(u64::MAX));
             let run = usize::try_from(run).map_or(rest.len() / 2, |run| run.max(1));
             // 次に弾いた音と、聞くために鳴らしたパッドを離すところの、手前まで。
@@ -776,20 +788,21 @@ impl Engine {
         self.adopted = Some(plan.stamp());
         let transport = plan.transport();
         self.generation = Some(plan.generation());
-        self.tuning.set_tempo(plan.bpm().get());
         let unset = self.transport.position_at(self.frame).is_none();
         let sought = transport.seeks != self.transport.applied().seeks;
         let halted = !self.is_rolling();
         let before = self.transport.timeline().cloned();
         let turn = self
             .transport
-            .adopt(transport, self.rate, plan.bpm(), self.frame);
+            .adopt(transport, self.rate, plan.time(), self.frame);
         let position = self.transport.position_at(self.frame);
         let position = position.map_or(transport.origin, BeatPosition::beats);
+        let bpm = plan.time().tempo().at(position);
+        self.tuning.set_tempo(bpm.get());
         self.slots.seat(plan);
         if halted || sought || turn == Turn::Retriggered {
             self.pass_from(position, false);
-        } else if let Some(before) = before.filter(|before| before.bpm() != plan.bpm()) {
+        } else if let Some(before) = before.filter(|before| before.bpm() != bpm) {
             self.past.push(before);
         }
         let hearing = output.zip(self.transport.timeline());
@@ -807,7 +820,7 @@ impl Engine {
                 true => Beats::ZERO,
                 false => position,
             },
-            signature: transport.signature,
+            meter: plan.time().meter(),
             seeks: transport.seeks,
             sought,
             home: self.slots.home,
@@ -845,7 +858,10 @@ impl Engine {
     fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Beats) {
         let (mut wrapped, mut lead) = (None, Beats::ZERO);
         for _ in 0..2 {
-            let Some(jump) = self.transport.due(plan.transport(), self.frame) else {
+            let Some(jump) = self
+                .transport
+                .due(plan.transport(), plan.time(), self.frame)
+            else {
                 break;
             };
             self.work.jumps += 1;
@@ -853,14 +869,14 @@ impl Engine {
                 Jump::Rolled => self.pass_here(),
                 Jump::Aligned { from, to } => {
                     self.pass_here();
-                    let signature = plan.transport().signature;
+                    let meter = plan.time().meter();
                     for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
                         if let Some(lane) = self.slots.lanes.get_mut(*route) {
-                            lane.align(track, from, to, signature);
+                            lane.align(track, from, to, meter);
                         }
                     }
                     let row = &mut self.slots.row;
-                    row.align(plan.rows(), from, to, signature);
+                    row.align(plan.rows(), from, to, meter);
                 }
                 Jump::Wrapped {
                     start,
@@ -984,19 +1000,22 @@ impl Engine {
             && (self.slots.hands.iter().any(|hand| !hand.is_empty())
                 || self.flows.iter().any(Flow::is_holding));
         let restarts = played && !holding;
+        // 止まっているあいだは、止まっているところのテンポで進む。
+        let held = self.transport.position_at(self.frame).unwrap_or_default();
+        let bpm = plan.time().tempo().at(held.beats());
         let now = if let Some(timeline) = rolling {
             self.free = None;
             timeline.beats_at(self.frame)
         } else if let Some(free) = self.free.as_mut().filter(|_| !restarts) {
-            if free.bpm() != plan.bpm() {
-                free.retempo(self.frame, plan.bpm());
+            if free.bpm() != bpm {
+                free.retempo(self.frame, bpm);
             }
             free.beats_at(self.frame)
         } else if restarts || holding || !self.flows.iter().all(Flow::is_idle) {
             let from = if restarts { 0 } else { self.beat };
             let from = Beats::from_ticks(u64::try_from(from).unwrap_or(0));
             let position = BeatPosition::new(from, 0);
-            let free = Timeline::anchored(self.rate, plan.bpm(), self.frame, position);
+            let free = Timeline::anchored(self.rate, bpm, self.frame, position);
             self.free = Some(free);
             from
         } else {
@@ -1157,12 +1176,12 @@ impl Engine {
     }
 
     /// 次に書くフレームの、録音の境を決めるもの。
-    fn record_at(
+    fn record_at<'a>(
         &self,
-        plan: &RenderPlan,
+        plan: &'a RenderPlan,
         timeline: &Timeline,
         wrapped: Option<(Beats, Beats)>,
-    ) -> At {
+    ) -> At<'a> {
         At {
             frame: self.frame,
             position: timeline.beats_at(self.frame),
@@ -1171,7 +1190,7 @@ impl Engine {
                 BeatRange::new(start, Beats::from_ticks(start.ticks() + by.ticks())).ok()
             }),
             looped: plan.transport().loop_range,
-            signature: plan.transport().signature,
+            meter: plan.time().meter(),
             latency: plan.latency_frames(),
         }
     }
@@ -1184,11 +1203,11 @@ impl Engine {
         let waiting = waiting.chain(self.slots.row.next_frame(timeline));
         let edge = self
             .recorder
-            .next_frame(timeline, self.frame, plan.transport().signature);
+            .next_frame(timeline, self.frame, plan.time().meter());
         let jotting = self
             .jotter
             .boundaries()
-            .and_then(|own| own.next_frame(timeline, self.frame, plan.transport().signature));
+            .and_then(|own| own.next_frame(timeline, self.frame, plan.time().meter()));
         let next = waiting.chain(edge).chain(jotting).min()?;
         Some(next.frames_since(self.frame).unwrap_or(0).max(1))
     }

@@ -4,9 +4,10 @@
 //! メトロノームはチェーンを通らないので、そのままでは音符より早く鳴る。同じ長さの線を通して、そろえる。
 //! 遅れがなければ、線は通らない。線は、エンジンを作るときに、上限 ([`max_compensation_frames`]) まで確保しておく。
 
-use aoto_core::{SampleFrame, SampleRate, TimeSignature};
+use aoto_core::{SampleFrame, SampleRate};
 
 use crate::route::{max_compensation_frames, Line, Tap};
+use crate::song_time::Meter;
 use crate::timeline::Timeline;
 use crate::transport::Click;
 
@@ -22,10 +23,9 @@ pub(crate) struct Metronome {
 }
 
 /// 1 ブロックに鳴らすもの: 時計 (鳴らさないなら `None`)、拍子、音量、ブロックの先頭のフレーム。
-#[derive(Clone, Copy)]
 pub(crate) struct Beat<'a> {
     pub(crate) clock: Option<&'a Timeline>,
-    pub(crate) signature: TimeSignature,
+    pub(crate) meter: Meter,
     pub(crate) gain: f64,
     pub(crate) start: SampleFrame,
 }
@@ -86,7 +86,7 @@ impl Metronome {
         self.running = beat.clock.is_some();
         let hz = f64::from(rate.hz());
         let click = |click: &mut Click, start: SampleFrame, out: &mut [f32]| {
-            click.render(beat.clock, beat.signature, beat.gain, hz, start, out);
+            click.render(beat.clock, &beat.meter, beat.gain, hz, start, out);
         };
         if self.tap.is_direct() {
             click(&mut self.click, beat.start, out);

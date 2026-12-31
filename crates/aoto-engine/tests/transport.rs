@@ -14,6 +14,7 @@ use aoto_core::{
     TimeSignature, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
+use aoto_engine::song_time::SongTime;
 use aoto_engine::timeline::Timeline;
 use aoto_engine::transport::{
     Transport, TransportPlan, Turn, CLICK_ACCENT_HZ, CLICK_BEAT_HZ, CLICK_SECONDS,
@@ -157,6 +158,13 @@ fn onsets(out: &[f32], gap: usize) -> Vec<usize> {
 // 位置: 1 フレームずつ進める実装と比べる。
 // ---------------------------------------------------------------------------------------------
 
+/// カウントインを半拍の刻みで試せるよう、1 小節が半拍の拍子で数える。
+const HALF_BEAT: u64 = TICKS_PER_BEAT / 2;
+
+fn halves(bpm: Bpm) -> SongTime {
+    SongTime::constant(bpm, TimeSignature::new(1, 8).expect("1/8"))
+}
+
 /// 1 フレームずつ進める、トランスポートの単純な実装。
 struct Model {
     /// 動いていれば時計、止まっていれば位置。
@@ -201,7 +209,7 @@ impl Model {
             // 新しい再生: 止めてから始める。
             self.clock = Err(position);
             self.count_in = None;
-            if plan.counted_in && plan.count_in > Beats::ZERO {
+            if plan.counted_in && plan.count_in > 0 {
                 self.count_in = Some(anchored(BeatPosition::START));
                 return;
             }
@@ -228,7 +236,8 @@ impl Model {
             clock.beats_at(frame) <= beat && beat < clock.beats_at(next)
         };
         if let Some(count_in) = &self.count_in {
-            if plan.count_in >= count_in.beats_at(next) {
+            let whole = Beats::from_ticks(HALF_BEAT * u64::from(plan.count_in));
+            if whole >= count_in.beats_at(next) {
                 return;
             }
             let (rate, bpm) = (count_in.sample_rate(), count_in.bpm());
@@ -257,8 +266,8 @@ enum Step {
     Seek(u64),
     Loop(Option<(u64, u64)>),
     Tempo(f64),
-    /// カウントインの長さ (拍) を変える。
-    CountIn(u64),
+    /// カウントインの長さ (1/8 拍子の小節: 半拍) を変える。
+    CountIn(u8),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -272,7 +281,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(move |range| Step::Loop(range.map(|(a, n)| (a * eighth, (a + n) * eighth)))),
         2 => prop_oneof![Just(60.0), Just(97.3), Just(120.0), Just(174.0), Just(300.0)]
             .prop_map(Step::Tempo),
-        1 => (0u64..5).prop_map(Step::CountIn),
+        1 => (0u8..5).prop_map(Step::CountIn),
     ]
 }
 
@@ -306,7 +315,7 @@ fn apply(plan: &mut TransportPlan, bpm: &mut f64, step: &Step) {
             });
         }
         Step::Tempo(next) => *bpm = *next,
-        Step::CountIn(beats) => plan.count_in = Beats::from_ticks(TICKS_PER_BEAT / 2 * beats),
+        Step::CountIn(bars) => plan.count_in = *bars,
     }
 }
 
@@ -318,7 +327,7 @@ proptest! {
     fn the_position_is_what_a_frame_at_a_time_transport_would_reach(
         steps in prop::collection::vec((0usize..6000, step()), 0..14),
         blocks in prop::collection::vec(1u64..900, 1..40),
-        count_in_bars in 0u64..3,
+        count_in_beats in 0u8..3,
         low_rate in any::<bool>(),
     ) {
         const FRAMES: u64 = 30_000;
@@ -328,7 +337,7 @@ proptest! {
         steps.sort_by_key(|(frame, _)| *frame);
         let mut plan = TransportPlan {
             playing: false,
-            count_in: Beats::from_ticks(TICKS_PER_BEAT * count_in_bars),
+            count_in: count_in_beats * 2,
             ..TransportPlan::PLAYING
         };
         let mut bpm = 120.0;
@@ -336,7 +345,7 @@ proptest! {
         let mut transport = Transport::new();
         let mut model = Model::new();
         let tempo = |bpm: f64| Bpm::new(bpm).expect("bpm");
-        transport.adopt(&plan, rate, tempo(bpm), SampleFrame::ZERO);
+        transport.adopt(&plan, rate, &halves(tempo(bpm)), SampleFrame::ZERO);
         model.adopt(&plan, rate, tempo(bpm), SampleFrame::ZERO);
 
         let mut pending = steps.iter().peekable();
@@ -350,16 +359,16 @@ proptest! {
                 block_end = frame + blocks.next().copied().unwrap_or(1);
                 while let Some((_, step)) = pending.next_if(|(at, _)| (*at as u64) <= frame) {
                     apply(&mut plan, &mut bpm, step);
-                    transport.adopt(&plan, rate, tempo(bpm), SampleFrame::new(frame));
+                    transport.adopt(&plan, rate, &halves(tempo(bpm)), SampleFrame::new(frame));
                     model.adopt(&plan, rate, tempo(bpm), SampleFrame::new(frame));
                 }
             }
             for _ in 0..2 {
-                if transport.due(&plan, SampleFrame::new(frame)).is_none() {
+                if transport.due(&plan, &halves(tempo(bpm)), SampleFrame::new(frame)).is_none() {
                     break;
                 }
             }
-            let run = transport.run(&plan, SampleFrame::new(frame), block_end - frame);
+            let run = transport.run(&plan, &halves(tempo(bpm)), SampleFrame::new(frame), block_end - frame);
             prop_assert!(run >= 1 && run <= block_end - frame, "run {run}");
             for offset in 0..run {
                 let at = SampleFrame::new(frame + offset);
@@ -390,25 +399,30 @@ fn a_loop_wraps_in_the_frame_that_holds_its_end_and_lands_exactly_on_its_start()
     };
     let mut transport = Transport::new();
     assert_eq!(
-        transport.adopt(&plan, rate, bpm, SampleFrame::ZERO),
+        transport.adopt(&plan, rate, &halves(bpm), SampleFrame::ZERO),
         Turn::Kept
     );
     // 範囲より前から始めると、範囲に入っていく。3 拍め (72000 フレーム) の手前までは、何も起きない。
-    assert!(transport.due(&plan, SampleFrame::ZERO).is_none());
-    assert_eq!(transport.run(&plan, SampleFrame::ZERO, 1 << 20), 72_000);
+    assert!(transport
+        .due(&plan, &halves(bpm), SampleFrame::ZERO)
+        .is_none());
+    assert_eq!(
+        transport.run(&plan, &halves(bpm), SampleFrame::ZERO, 1 << 20),
+        72_000
+    );
     let last = SampleFrame::new(71_999);
-    assert!(transport.due(&plan, last).is_none());
+    assert!(transport.due(&plan, &halves(bpm), last).is_none());
     assert!(transport.position_at(last).expect("position").beats() < range.end());
     // 3 拍めを含むフレームの頭が、1 拍めちょうど。
     let wrap = SampleFrame::new(72_000);
-    assert!(transport.due(&plan, wrap).is_some());
+    assert!(transport.due(&plan, &halves(bpm), wrap).is_some());
     assert_eq!(
         transport.position_at(wrap),
         Some(BeatPosition::new(range.start(), 0))
     );
-    assert!(transport.due(&plan, wrap).is_none());
+    assert!(transport.due(&plan, &halves(bpm), wrap).is_none());
     // 次は 2 拍 (48000 フレーム) 先。
-    assert_eq!(transport.run(&plan, wrap, 1 << 20), 48_000);
+    assert_eq!(transport.run(&plan, &halves(bpm), wrap, 1 << 20), 48_000);
 }
 
 #[test]
@@ -423,16 +437,24 @@ fn a_playhead_past_the_loop_end_does_not_wrap_and_a_seek_onto_the_end_lands_on_t
         ..TransportPlan::PLAYING
     };
     let mut transport = Transport::new();
-    transport.adopt(&plan, rate, bpm, SampleFrame::ZERO);
-    assert!(transport.due(&plan, SampleFrame::ZERO).is_none());
-    assert_eq!(transport.run(&plan, SampleFrame::ZERO, 1 << 30), 1 << 30);
+    transport.adopt(&plan, rate, &halves(bpm), SampleFrame::ZERO);
+    assert!(transport
+        .due(&plan, &halves(bpm), SampleFrame::ZERO)
+        .is_none());
+    assert_eq!(
+        transport.run(&plan, &halves(bpm), SampleFrame::ZERO, 1 << 30),
+        1 << 30
+    );
 
     // 終わりちょうどへの頭出しは、始まりに着く (終わりは範囲の外)。
     plan.origin = range.end();
     plan.seeks = 2;
     let frame = SampleFrame::new(1000);
-    assert_eq!(transport.adopt(&plan, rate, bpm, frame), Turn::Retriggered);
-    assert!(transport.due(&plan, frame).is_some());
+    assert_eq!(
+        transport.adopt(&plan, rate, &halves(bpm), frame),
+        Turn::Retriggered
+    );
+    assert!(transport.due(&plan, &halves(bpm), frame).is_some());
     assert_eq!(
         transport.position_at(frame),
         Some(BeatPosition::new(range.start(), 0))
@@ -1246,7 +1268,7 @@ fn time_signature_changes_nothing_but_the_click() {
         play(&vec![(0, plan(&session))], frames, 128)
     );
     assert_eq!(
-        plan(&waltz).transport().signature,
+        plan(&waltz).time().meter().at(Beats::ZERO),
         TimeSignature::new(3, 4).expect("3/4")
     );
 }
@@ -1559,7 +1581,7 @@ fn ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline() {
         ..TransportPlan::PLAYING
     };
     let mut transport = Transport::new();
-    transport.adopt(&plan, rate, bpm, SampleFrame::ZERO);
+    transport.adopt(&plan, rate, &halves(bpm), SampleFrame::ZERO);
     let (mut frame, mut wraps) = (0, 0);
     // 1 フレームで進む tick は 137 × TICKS_PER_BEAT / (60 × 48000)。
     let (per, span) = (137 * u128::from(TICKS_PER_BEAT), 60 * u128::from(SR));
@@ -1572,7 +1594,11 @@ fn ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline() {
         )
     };
     while frame < LAST {
-        wraps += u64::from(transport.due(&plan, SampleFrame::new(frame)).is_some());
+        wraps += u64::from(
+            transport
+                .due(&plan, &halves(bpm), SampleFrame::new(frame))
+                .is_some(),
+        );
         // 折り返すフレームは、終わりをまたいでいるので、頭は始まりちょうど。その次のフレームからは、端数まで正確。
         let next = SampleFrame::new(frame + 1);
         assert_eq!(
@@ -1580,7 +1606,7 @@ fn ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline() {
             Some(exact(frame + 1)),
             "{wraps} 周め"
         );
-        frame += transport.run(&plan, SampleFrame::new(frame), LAST - frame);
+        frame += transport.run(&plan, &halves(bpm), SampleFrame::new(frame), LAST - frame);
     }
     assert_eq!(wraps, 9_999);
     let end = transport
