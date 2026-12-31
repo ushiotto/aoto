@@ -39,6 +39,10 @@ mod listen;
 #[path = "consent_tests.rs"]
 mod consent;
 
+/// 試し聞きをしているところから、カウントインつきで録るテスト。
+#[path = "count_in_tests.rs"]
+mod count_in;
+
 const ANY: Expected = Expected::NOTHING;
 const RATE: u64 = 48_000;
 /// 10 ミリ秒のフレーム数。
