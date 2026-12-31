@@ -530,6 +530,8 @@ fn a_file_that_changed_after_the_answer_is_not_cut_with_its_token() {
 #[test]
 fn a_job_that_waits_behind_a_question_that_hangs_can_be_cancelled() {
     let mut scene = Scene::new(Kind::Import, 4_096);
+    let add = Command::TrackAdd { name: "T".into() };
+    run(&mut scene.app, &dispatch(add.clone()));
     let ask = asking(scene.workspace.at("hat.wav"));
     run(&mut scene.app, &ask);
     let question = scene.works.try_recv().expect("the work");
@@ -543,7 +545,6 @@ fn a_job_that_waits_behind_a_question_that_hangs_can_be_cancelled() {
     let job = view.job.expect("a job");
     assert_eq!((job.id, job.state), (id, JobState::Cancelling));
     // 編集は、待たされない。
-    let add = Command::TrackAdd { name: "T".into() };
     run(&mut scene.app, &dispatch(add));
     let tracks = scene.project().tracks.len();
 
