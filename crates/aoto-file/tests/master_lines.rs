@@ -4,38 +4,23 @@
 #![cfg(test)]
 
 mod common;
+#[path = "common/contents.rs"]
+mod contents;
+#[path = "common/opening.rs"]
+mod opening;
 
 use aoto_cases::stored::{files, fixture};
 
-use aoto_core::{Command, Host, Session};
+use aoto_core::{Command, Host};
 use aoto_file::format::{decode, encode};
-use aoto_file::validation::validate;
+use contents::{json_of, without_history};
+use opening::opens;
 use serde_json::{json, Value};
 
 const LINES: &str = "/payload/project/master/lines";
 
-/// 開くときの検査をすべて通るか。だめなら、その文。
-fn opens(file: &Value) -> Result<Session, String> {
-    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
-    validate(&session).map_err(|error| error.to_string())?;
-    Ok(session)
-}
-
-fn json_of(session: &Session) -> Value {
-    serde_json::from_str(&encode(session).expect("encode")).expect("json")
-}
-
 fn sample() -> Value {
     serde_json::from_str(&fixture("v35-moving.aoto")).expect("json")
-}
-
-/// 履歴のない、`file` の写し。
-fn without_history(file: &Value) -> Value {
-    let mut bare = file.clone();
-    for side in ["undo", "redo"] {
-        bare["payload"]["history"][side] = json!([]);
-    }
-    bare
 }
 
 /// 版 34 のどの見本も、番号のほかは変わらずに開く: マスターの線のない文書に、新しい項目は現れない。

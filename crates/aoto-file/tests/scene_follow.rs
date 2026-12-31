@@ -2,18 +2,15 @@
 
 #![cfg(test)]
 
+#[path = "common/opening.rs"]
+mod opening;
+
 use aoto_cases::stored::{files, fixture};
 
-use aoto_core::{Command, Session};
+use aoto_core::Command;
 use aoto_file::format::decode;
-use aoto_file::validation::validate;
+use opening::opens;
 use serde_json::{json, Value};
-
-fn opens(file: &Value) -> Result<Session, String> {
-    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
-    validate(&session).map_err(|error| error.to_string())?;
-    Ok(session)
-}
 
 fn sample() -> Value {
     serde_json::from_str(&fixture("v38-rows.aoto")).expect("json")

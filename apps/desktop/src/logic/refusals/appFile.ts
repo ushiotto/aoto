@@ -59,7 +59,7 @@ function outputText(why: Output): string {
     case "managed_place":
       return `${named(why.of.path)}は、aoto が片づけるフォルダの中です。別の場所を選んでください`;
     case "foreign_file":
-      return `${named(why.of.path)}に、aoto が作っていないものがあります。別の場所を選んでください`;
+      return `${named(why.of.path)}は、aoto が作ったものではないので、触っていません。よけるか消してから、もう 1 度試してください`;
     case "over_project":
       return "開いているプロジェクトのファイルには書き出せません。別の名前にしてください";
     case "no_room":
