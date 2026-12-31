@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useHits } from "../hooks/useOutputRate";
+import { useLoopHits } from "../hooks/useLoopHits";
 import type { Turning } from "../hooks/useTurn";
 import type { WaveHand } from "../hooks/useWaveWindow";
 import type { SoundClip } from "../logic/clips";
@@ -51,7 +51,7 @@ export function ClipWave({
   const { audio } = clip;
   const { source } = asset;
   const time = { length: clip.length_beats, tempo: view.project.tempo };
-  const hits = useHits(outline);
+  const hits = useLoopHits(view, asset, clip, outline);
   const handles = clipHandles(audio, source, time.tempo, hits);
   return (
     <WavePlot

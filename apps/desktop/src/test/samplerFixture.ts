@@ -96,7 +96,11 @@ export function outlineOf(
   if (found === undefined || state !== "ready") return null;
   const { content, frames } = found.source;
   const span = { start: part?.start ?? 0, end: part?.end ?? frames };
+  const all = [...ONSETS, ...LATE];
+  const before = (end: number) => all.findLast((hit) => hit < end) ?? null;
   const sound = {
+    hit_before: before(span.start),
+    last_hit: before(span.end),
     points: part ? CLOSE : [[-500, 1000] satisfies [number, number]],
     onsets: [...ONSETS, ...(part ? LATE : [])].filter((hit) => hit >= span.start && hit < span.end),
     onsets_left_out: content.sha256 === "pad" && !part ? 904 : 0,
