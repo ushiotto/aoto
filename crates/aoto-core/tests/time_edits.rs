@@ -203,6 +203,23 @@ fn a_line_keeps_the_value_it_had_reached_in_the_gap() {
     }
 }
 
+/// 継ぎ目が点のすぐあとだと、そこでの値は、丸めると点の値と同じになる。それでも、線は平らではない。
+#[test]
+fn a_line_that_has_barely_left_its_point_still_stands_still_in_the_gap() {
+    let tick = 1.0 / TICKS_PER_BEAT as f64;
+    for (before, at) in [("0:-20 8:-28", tick), ("0:-20 1000:-20.01", 0.05)] {
+        let mut session = stage();
+        run(&mut session, &[line(1.into(), before), insert(at, 500.0)]);
+        let own = points(&session, 1);
+        let gap: Vec<_> = own.iter().map(|own| (own.beat, own.value)).collect();
+        assert_eq!(own.len(), 4, "{before}: {gap:?}");
+        assert_eq!((own[1].value, own[2].value), (own[0].value, own[0].value));
+        assert_eq!(own[1].shape, aoto_core::PointShape::Hold, "{before}");
+        run(&mut session, &[delete(at, at + 500.0)]);
+        assert_eq!(points(&session, 1), written(before), "{before} and back");
+    }
+}
+
 #[test]
 fn both_sides_of_a_deleted_range_keep_their_values() {
     let edge = 4.0 - 1.0 / TICKS_PER_BEAT as f64;

@@ -196,9 +196,10 @@ impl<'a> Parts<'a> {
     /// `at` に、長さのある時間を入れた並び。空いたところは、手前の値を保つ。
     fn opened(self, at: Beats, seam: Beats) -> Result<Vec<EnvelopePoint>, CommandError> {
         let mut own = self.left.to_vec();
-        let reached = self.reached(at)?.filter(|_| self.rises());
-        let flat = self.left.last().map(|last| last.value);
-        if let Some(reached) = reached.filter(|own| Some(*own) != flat) {
+        // 平らかは、線の両端で決める。継ぎ目での値は、点のすぐあとなら、丸めると点の値と同じになる。
+        let ends = self.left.last().zip(self.next());
+        let climbs = self.rises() && ends.is_some_and(|(last, next)| last.value != next.value);
+        if let Some(reached) = self.reached(at)?.filter(|_| climbs) {
             if self.begins {
                 own.push(point(at, reached, PointShape::Linear));
             } else {
