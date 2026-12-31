@@ -138,13 +138,17 @@ export interface Flag extends SignatureChange {
   /** 描き直しても同じ旗だと言う名前: 引いているあいだは、掴んだときの拍 (替わると、掴んでいる要素が消える)。 */
   key: number;
   left: number;
-  /** 番号と拍子を書く幅が、次の旗までにあるか。無ければ、印だけ。 */
-  fits: boolean;
+  /** 番号と拍子を書く幅が次の旗までに無ければ、印だけの幅 (px)。書けるなら null。 */
+  thin: number | null;
   /** 始まる小節の番号。 */
   bar: number;
 }
 /** 番号と拍子を書く幅 (px)。 */
 const FLAG_WIDTH = 64;
+/** 印だけの旗の幅 (px)。次の旗に重ねない。 */
+const THIN = 8;
+/** これより狭ければ描かない (px)。押せず、次の旗の下になる: 拡大すれば出る。引いているものだけは、いつも描く。 */
+const THINNEST = 3;
 
 /** 見えている旗。`hold` は、引いているもの。 */
 export function flagsIn(
@@ -159,13 +163,14 @@ export function flagsIn(
     changes.map(({ at, signature }) => ({ start: at, signature })),
   );
   const leftOf = (at: number) => shareAt(seen, at) * width;
-  return later
-    .map(({ start: at, bar, signature }, index) => {
-      const left = leftOf(at);
-      const key = at === hold?.to ? hold.from : at;
-      return { key, at, bar, signature, left, fits: leftOf(later[index + 1]?.start ?? Infinity) - left >= FLAG_WIDTH };
-    })
-    .filter(({ at }) => at >= seen.start && at < seen.end);
+  return later.flatMap(({ start: at, bar, signature }, index) => {
+    const left = leftOf(at);
+    const room = leftOf(later[index + 1]?.start ?? Infinity) - left;
+    const key = at === hold?.to ? hold.from : at;
+    if (at < seen.start || at >= seen.end || (room < THINNEST && key === at)) return [];
+    const thin = room < FLAG_WIDTH ? Math.max(THINNEST, Math.min(THIN, room)) : null;
+    return [{ key, at, bar, signature, left, thin }];
+  });
 }
 
 /** 下の欄に出す、変化の場所: 始まる小節の番号、位置、その読み方を決めるもの。 */

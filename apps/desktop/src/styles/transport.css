@@ -219,7 +219,8 @@
 .roll-bar .launch select,
 .scene-follow-panel.launch select,
 .roll-bar .lane-pick,
-.transport .signature select {
+.transport .signature select,
+.song-signature-panel .signature select {
   flex: none;
   height: 26px;
   font: inherit;
@@ -287,6 +288,13 @@
 
   .position {
     min-width: 11ch;
+  }
+
+  /* 2 段にして、帯をあふれさせない。 */
+  .signature-where {
+    width: 2em;
+    font-size: 11px;
+    line-height: 13px;
   }
 
   .wide-only {

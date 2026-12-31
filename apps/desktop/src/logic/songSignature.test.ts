@@ -113,11 +113,14 @@ test("a pull ends when the changes or the signature of the head become others", 
 
 test("the flags in sight have their bar, and only a mark when there is no room", () => {
   const flags = flagsIn(SCALE.seen, 800, METER, ALL);
-  expect(flags.map(({ at, bar, left, fits }) => [at, bar, left, fits])).toEqual([
-    [8, 3, 200, true],
-    [20, 7, 500, true],
+  expect(flags.map(({ at, bar, left, thin }) => [at, bar, left, thin])).toEqual([
+    [8, 3, 200, null],
+    [20, 7, 500, null],
   ]);
-  expect(flagsIn(SCALE.seen, 100, METER, ALL).map(({ fits }) => fits)).toEqual([false, true]);
+  expect(flagsIn(SCALE.seen, 100, METER, ALL).map(({ thin }) => thin)).toEqual([8, null]);
+  // 隣が近ければ、その手前まで。もっと近ければ、描かない。
+  expect(flagsIn(SCALE.seen, 16, METER, ALL).map(({ thin }) => thin)).toEqual([6, null]);
+  expect(flagsIn(SCALE.seen, 6, METER, ALL).map(({ at }) => at)).toEqual([20]);
   expect(flagsIn({ start: 9, end: 20 }, 800, METER, ALL)).toEqual([]);
 });
 

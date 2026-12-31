@@ -31,7 +31,11 @@ async function openLinePanel(page: Page) {
 }
 
 /** 曲の目盛りの `from` を掴み、`to` まで引く (幅の割合)。離さないので、何も送らない。 */
-async function pullLoop(page: Page, { from, to }: { from: number; to: number }) {
+async function pullLoop(page: Page, { from, to, flag }: Extract<SongAct, { from: number }>) {
+  if (flag !== undefined) {
+    await page.getByRole("button", { name: flag, exact: true }).click();
+    await expect(page.locator(".song-signature-panel")).toBeVisible();
+  }
   const box = await page.locator(".song-ruler").boundingBox();
   if (box === null) throw new Error("曲の目盛りがありません");
   await grabAndMove(page, [box.x + box.width * from, box.y + box.height / 2], { x: box.width * (to - from), y: 0 });

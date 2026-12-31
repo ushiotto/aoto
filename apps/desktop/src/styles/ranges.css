@@ -15,7 +15,8 @@
 }
 
 /* 帯の範囲の欄は、いちばん長い位置 (`1016:16:120`、11 文字) に、余白と枠を足した幅。 */
-.loop-range .range {
+.loop-range .range,
+.song-signature-panel .range {
   width: calc(11ch + 10px);
 }
 
