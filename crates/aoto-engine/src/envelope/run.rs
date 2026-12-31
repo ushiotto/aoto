@@ -209,8 +209,7 @@ impl Tick {
 impl Segment {
     /// クリップか曲の頭から `heads` tick のところの値。
     fn follow(&self, heads: &[u64], out: &mut [f64]) {
-        let moves = matches!(self.shape, Shape::Line(_) | Shape::Curve(_));
-        let Some(start) = self.value.number().filter(|_| moves) else {
+        let Some(start) = self.value.number().filter(|_| self.shape != Shape::Hold) else {
             // 途中のない選択肢 ([`ParamValue::level`]) は、追いかけるところがないので、何を書いても使わない。
             out.fill(f64::from(self.value.level().unwrap_or(0.0)));
             return;
@@ -233,6 +232,12 @@ impl Segment {
             Shape::Curve(rate) => {
                 places.for_each(|(out, head)| *out = kept(start * (rate * gone(head)).exp()));
             }
+            Shape::Bent { span, rate } => places.for_each(|(out, head)| {
+                *out = kept(start + span * (rate * gone(head)).exp_m1());
+            }),
+            Shape::BentCurve { span, rate } => places.for_each(|(out, head)| {
+                *out = kept(start * (span * (rate * gone(head)).exp_m1()).exp());
+            }),
         }
     }
 }
