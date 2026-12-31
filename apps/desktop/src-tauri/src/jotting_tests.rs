@@ -1,0 +1,176 @@
+//! 弾いた鍵の印が、アプリ本体のつなぎ方のまま、制御側まで届くこと。コールバックの中身は `Mock::pump_out` が `assert_no_alloc` の中で呼ぶので、
+//! 印を書く道が確保も解放もしないことも、ここで通る。
+
+use aoto_core::{ClipId, MAX_NOTES_PER_CLIP};
+use aoto_engine::jot::{Jot, Jotted, MAX_JOTS};
+
+use super::*;
+
+/// 1 拍 (120 BPM) のブロック数。
+const BEAT: usize = 50;
+
+impl Studio {
+    /// トラック 2 がアームした音源のトラックで、シーン 1 に 4 拍のクリップがある。
+    fn with_keys(name: &str) -> Self {
+        let studio = Self::new(&format!("jotting-{name}"));
+        studio.edit(Command::TrackAdd {
+            name: "Lead".to_owned(),
+        });
+        studio.edit(Command::ClipSet {
+            track: 2.into(),
+            scene: 1.into(),
+            name: "A".to_owned(),
+        });
+        studio.edit(Command::TrackSetArm {
+            track: 2.into(),
+            armed: true,
+        });
+        studio
+    }
+
+    fn key(&self, bytes: [u8; 3]) {
+        self.run(&Request::MidiSend {
+            bytes: bytes.to_vec(),
+            refused: ANY,
+        });
+    }
+
+    fn start_notes(&self, over: bool) -> Result<(), aoto_ipc::AudioRefusal> {
+        let app = self.state.app();
+        let document = app.document();
+        let track = &document.session().project().tracks[1];
+        let clip = track.clips[0].as_ref().map(|own| own.id);
+        let into: Option<ClipId> = clip.filter(|_| over);
+        let mut audio = self.state.audio.lock().expect("no panic");
+        audio.start_notes(document, track.id, into)
+    }
+
+    fn with_audio<T>(&self, act: impl FnOnce(&mut Controller) -> T) -> T {
+        act(&mut self.state.audio.lock().expect("no panic"))
+    }
+
+    fn noted(&self) -> Vec<Jot> {
+        self.with_audio(Controller::noted)
+    }
+}
+
+fn whats(jots: &[Jot]) -> Vec<Jotted> {
+    jots.iter().map(|jot| jot.what).collect()
+}
+
+/// 押してから離すまでが、頼んだ順に、続けて 2 度、届く。
+#[test]
+fn keys_reach_the_control_side_and_the_queue_comes_back() {
+    let mut studio = Studio::with_keys("keys");
+    for round in 0..2 {
+        studio.start_notes(false).expect("a running output");
+        studio.edit(Command::TransportStart);
+        studio.roll(BEAT);
+        studio.key([0x90, 60, 90]);
+        studio.roll(BEAT);
+        studio.key([0x80, 60, 0]);
+        studio.roll(BEAT);
+        let mut found = studio.noted();
+        studio.with_audio(Controller::stop_notes);
+        studio.with_audio(Controller::stop_notes);
+        studio.roll(BEAT * 5);
+        found.extend(studio.noted());
+        let all = whats(&found);
+        let [Jotted::Opened { lap: None }, Jotted::Struck {
+            key,
+            pitch: 60,
+            velocity: 90,
+        }, Jotted::Let { key: left }, Jotted::Closed { whole: false }, Jotted::Ended(TakeEnd::Asked)] =
+            all[..]
+        else {
+            panic!("{round}: {all:?}");
+        };
+        assert_eq!(key, left);
+        assert!((1.0..1.1).contains(&found[1].at.to_f64()), "{found:?}");
+        // 終わりは、小節の頭。
+        assert_eq!(found[4].at.to_f64().to_bits(), 4.0_f64.to_bits());
+        assert_eq!(studio.noted(), []);
+        studio.edit(Command::TransportStop);
+        studio.edit(Command::TransportSeek {
+            position: aoto_core::SongPosition::Beats(0.0),
+        });
+        studio.roll(5);
+    }
+}
+
+/// 終わりの印を書けないまま流れが壊れたら、最後に書いた位置で終わる。重ねているなら、拍は、クリップの頭から。
+#[test]
+fn a_lost_output_ends_at_the_beat_it_had_reached() {
+    for over in [false, true] {
+        let mut studio = Studio::with_keys(if over { "lost-over" } else { "lost" });
+        // 曲の 4 拍めから鳴り始めたクリップに重ねる。
+        studio.edit(Command::TransportStart);
+        studio.roll(BEAT);
+        studio.edit(Command::ClipLaunch {
+            track: 2.into(),
+            scene: 1.into(),
+        });
+        studio.roll(BEAT * 4);
+        studio.start_notes(over).expect("a running output");
+        studio.roll(BEAT * 4);
+        studio.key([0x90, 60, 90]);
+        studio.roll(BEAT);
+        studio.run(&Request::audio_restart());
+        let found = studio.noted();
+        let last = found.last().expect("an end");
+        assert_eq!(last.what, Jotted::Ended(TakeEnd::OutputLost), "{found:?}");
+        assert!(
+            matches!(found[1].what, Jotted::Struck { pitch: 60, .. }),
+            "{found:?}"
+        );
+        let length = last.at.to_f64() - found[1].at.to_f64();
+        assert!((length - 1.0).abs() < 0.05, "{over}: {found:?}");
+        let end = if over { 6.0 } else { 10.0 };
+        assert!((last.at.to_f64() - end).abs() < 0.05, "{over}: {found:?}");
+        assert_eq!(studio.noted(), []);
+        studio.start_notes(false).expect("the next one");
+    }
+}
+
+/// いま終えたら、そこまでが返り、あとからは何も来ず、列が返ってきてから次を頼める。
+#[test]
+fn ending_now_returns_what_was_played() {
+    let mut studio = Studio::with_keys("now");
+    studio.start_notes(false).expect("a running output");
+    assert_eq!(
+        studio.start_notes(false).expect_err("one at a time").reason,
+        AudioRefusalReason::NotPlaying
+    );
+    studio.edit(Command::TransportStart);
+    studio.key([0x90, 60, 90]);
+    studio.roll(BEAT);
+    let found = studio.with_audio(|audio| audio.end_notes(TakeEnd::Quit));
+    let last = found.last().expect("an end");
+    assert_eq!(last.what, Jotted::Ended(TakeEnd::Quit));
+    assert!((last.at.to_f64() - 1.0).abs() < 0.05, "{found:?}");
+    studio.roll(5);
+    assert_eq!(studio.noted(), []);
+    studio.start_notes(false).expect("the next one");
+}
+
+/// 読まれないまま列がいっぱいになったら、最後の 1 つは終わりの印。待たず、黙って落とさない。
+#[test]
+fn a_queue_nobody_reads_ends_loudly() {
+    let mut studio = Studio::with_keys("full");
+    studio.start_notes(false).expect("a running output");
+    studio.edit(Command::TransportStart);
+    studio.roll(1);
+    let most = MAX_NOTES_PER_CLIP * 2 + MAX_JOTS;
+    // 1 ブロックに 100 個ずつ。
+    for _ in 0..=most / 100 {
+        for _ in 0..50 {
+            studio.key([0x90, 60, 90]);
+            studio.key([0x80, 60, 0]);
+        }
+        studio.pump(BLOCK);
+    }
+    let found = studio.noted();
+    assert_eq!(found.len(), most);
+    let last = found.last().expect("an end");
+    assert_eq!(last.what, Jotted::Ended(TakeEnd::Crowded));
+}

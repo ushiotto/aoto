@@ -83,8 +83,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aoto_app::{AudioAsk, Document, Play};
 use aoto_core::{Bpm, Generation};
 use aoto_engine::exchange::{Capacity, Sender};
+use aoto_engine::jot::Jot;
 use aoto_engine::launch::Launches;
 use aoto_engine::loudness::heard::Loud;
+use aoto_engine::marks::PlayedMark;
 use aoto_engine::meters::Follower;
 use aoto_engine::plan::{Crowded, Planner, RenderPlan, Stamp};
 use aoto_engine::preview::Booth;
@@ -240,7 +242,9 @@ pub struct Controller {
     /// 入力 (録音とモニター)。
     inputs: Inputs,
     /// 曲に録っている演奏の、印を読む口。
-    marks: Option<Reader>,
+    marks: Option<Reader<PlayedMark>>,
+    /// 弾いた鍵の、印を読む口。
+    jots: Option<Reader<Jot>>,
     /// 入力の音をスピーカーに出してよいか ([`crate::consent`])。
     consents: Consents,
     /// 試し聞き。
@@ -310,6 +314,7 @@ impl Controller {
             retired: Vec::new(),
             inputs: Inputs::default(),
             marks: None,
+            jots: None,
             consents: Consents::default(),
             previews: Previews::new(loaded.settings.preview),
             loud: Loud::default(),

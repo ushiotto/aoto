@@ -2,7 +2,8 @@
 
 use crate::document::Document;
 use crate::plays::Play;
-use aoto_core::{LaunchReport, MappedTo, MidiMessage, PadId, TakeEnd, TrackId};
+use aoto_core::{ClipId, LaunchReport, MappedTo, MidiMessage, PadId, TakeEnd, TrackId};
+use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
 use aoto_ipc::{
     AudioChange, AudioRefusal, AudioReport, Heard, MidiInputs, PreviewChange, Reduction,
@@ -153,6 +154,36 @@ pub trait Sound: Send {
 
     /// 前に読んでから届いた演奏の印。始めたら、終わりの印が、必ず 1 度、最後に出る (流れがなくなっても)。待たない。
     fn performed(&mut self) -> Vec<PlayedMark> {
+        Vec::new()
+    }
+
+    /// `track` で弾いた鍵の印 ([`aoto_engine::jot`]) を頼む。`into` は、重ねるクリップ。`document` は、いまの文書。待たない。
+    ///
+    /// # Errors
+    ///
+    /// 断るとき (出力の流れがない)。何も頼んでいない。
+    fn start_notes(
+        &mut self,
+        document: &Document,
+        track: TrackId,
+        into: Option<ClipId>,
+    ) -> Result<(), AudioRefusal> {
+        let _ = (document, track, into);
+        Err(AudioRefusal::needs_app())
+    }
+
+    /// 弾いた鍵の印を、終えるところ (新しいクリップなら次の境界、重ねているならすぐ) で終える。終わりの印は、[`noted`](Self::noted) で
+    /// 届く。待たない。
+    fn stop_notes(&mut self) {}
+
+    /// 弾いた鍵の印を、いま終える。返すのは、まだ読んでいなかった印。もう終わっていたのでなければ、最後は `why` の終わりの印。待たない。
+    fn end_notes(&mut self, why: TakeEnd) -> Vec<Jot> {
+        let _ = why;
+        Vec::new()
+    }
+
+    /// 前に読んでから届いた、弾いた鍵の印。始めたら、終わりの印が、必ず 1 度、最後に出る (流れがなくなっても)。待たない。
+    fn noted(&mut self) -> Vec<Jot> {
         Vec::new()
     }
 

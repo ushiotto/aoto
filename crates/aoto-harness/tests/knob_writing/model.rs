@@ -391,6 +391,8 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
             let now = rig.now();
             if !model.is_unclear(&rig, now) {
                 touch(&mut rig, &mut model, (Some(0), &[0], true), &[(now, value)])?;
+                // ここで書かれた線を見ておかないと、あとで同じ線が書かれても、段ができないことが分からない (#466)。
+                model.check(&rig)?;
             }
             (0..unseen).for_each(|_| rig.block());
             stall(&mut rig, &mut model, ms);

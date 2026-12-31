@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_app::{Document, InputEnd};
-use aoto_core::{SampleRate, TakeEnd};
+use aoto_core::{ClipId, SampleRate, TakeEnd, TrackId};
+use aoto_engine::jot::{Jot, JotOrder};
 use aoto_engine::marks::PlayedMark;
 use aoto_engine::monitor::Dial;
 use aoto_engine::record::AskedAt;
@@ -12,8 +13,8 @@ use aoto_ipc::{AudioRefusal, AudioRefusalReason, MonitorState, Monitoring};
 use aoto_recording::{Husk, Reel};
 
 use crate::audio::Desk;
-use crate::audio_input::{self, Wish};
-use crate::scroll::{room, Reader, Scroll};
+use crate::audio_input::{self, order, Wish};
+use crate::scroll::{jot_room, room, Reader, Scroll};
 
 use super::resolve::refusal;
 use super::Controller;
@@ -177,6 +178,62 @@ impl Controller {
         left.unwrap_or_default()
     }
 
+    /// 弾いた鍵の印を頼む ([`Sound::start_notes`])。
+    ///
+    /// # Errors
+    ///
+    /// 出力の流れが動いていないか、前の列が返ってきていない。何も頼んでいない。
+    pub fn start_notes(
+        &mut self,
+        document: &Document,
+        track: TrackId,
+        into: Option<ClipId>,
+    ) -> Result<(), AudioRefusal> {
+        let not_playing =
+            |message: &str| refusal(AudioRefusalReason::NotPlaying, message.to_owned());
+        let live = self.live.as_mut().ok_or_else(|| {
+            not_playing(
+                "the audio output is not running, and notes are recorded as they sound: see \
+                 audio-status, then audio-restart",
+            )
+        })?;
+        let rolling = (live.wire.link.progress()).is_some_and(|progress| progress.rolling);
+        let when = order(document, rolling);
+        let (scroll, jots) = Scroll::new(jot_room());
+        let desk = live.wire.returned.desk();
+        if !desk.is_some_and(|desk| desk.jot(JotOrder { when, track, into }, scroll)) {
+            return Err(not_playing(
+                "the audio output has not finished with the last recording of notes yet: try again",
+            ));
+        }
+        self.jots = Some(Reader::new(jots, Arc::clone(&live.wire.link)));
+        Ok(())
+    }
+
+    /// 弾いた鍵の印を、終えるところで終える ([`Sound::stop_notes`])。
+    pub fn stop_notes(&mut self) {
+        if let Some(desk) = self.marking_desk() {
+            desk.stop_jotting();
+        }
+    }
+
+    /// 弾いた鍵の印を、いま終える ([`Sound::end_notes`])。
+    pub fn end_notes(&mut self, why: TakeEnd) -> Vec<Jot> {
+        let left = self.jots.take().map(|reader| reader.finish(why));
+        if let Some(desk) = self.marking_desk() {
+            desk.cancel_jotting();
+        }
+        left.unwrap_or_default()
+    }
+
+    /// 届いている弾いた鍵の印 ([`Sound::noted`])。
+    pub fn noted(&mut self) -> Vec<Jot> {
+        if let Some(desk) = self.marking_desk() {
+            desk.reclaim_scrolls();
+        }
+        self.jots.as_mut().map_or_else(Vec::new, Reader::read)
+    }
+
     fn marking_desk(&mut self) -> Option<&mut Desk> {
         self.live.as_mut()?.wire.returned.desk()
     }
@@ -184,7 +241,7 @@ impl Controller {
     /// 届いている演奏の印 ([`Sound::performed`])。
     pub fn performed(&mut self) -> Vec<PlayedMark> {
         if let Some(desk) = self.marking_desk() {
-            desk.reclaim_scroll();
+            desk.reclaim_scrolls();
         }
         self.marks.as_mut().map_or_else(Vec::new, Reader::read)
     }

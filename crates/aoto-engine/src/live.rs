@@ -93,6 +93,8 @@ pub(crate) struct Tap {
     /// 弾いた音の置き場での添字 (鍵の表の後ろ) と印。
     pub(crate) index: usize,
     pub(crate) tag: u64,
+    /// 弾いたのと同じことになるノートと、強さ。
+    pub(crate) struck: (u8, u8),
     /// 離すフレーム。
     until: SampleFrame,
 }
@@ -115,8 +117,18 @@ impl Presses {
         self.table = [None; TAPS];
     }
 
-    /// `track` のパッドを鳴らし、`until` で離す。返すのは、その印と、場所を空けるために、いま離すもの。
-    pub(crate) fn press(&mut self, track: TrackId, until: SampleFrame) -> (Tap, Option<Tap>) {
+    /// 離すのを待っているもの。
+    pub(crate) fn held(&self) -> impl Iterator<Item = &Tap> {
+        self.table.iter().flatten()
+    }
+
+    /// `track` のパッドを、ノートと強さ `struck` で鳴らし、`until` で離す。返すのは、その印と、場所を空けるために、いま離すもの。
+    pub(crate) fn press(
+        &mut self,
+        track: TrackId,
+        struck: (u8, u8),
+        until: SampleFrame,
+    ) -> (Tap, Option<Tap>) {
         let free = self.table.iter().position(Option::is_none);
         let oldest = || {
             let taps = self.table.iter().enumerate();
@@ -129,6 +141,7 @@ impl Presses {
             track,
             index: KEYS + place,
             tag: TAP | self.struck,
+            struck,
             until,
         };
         let before = self.table.get_mut(place).and_then(|own| own.replace(tap));
