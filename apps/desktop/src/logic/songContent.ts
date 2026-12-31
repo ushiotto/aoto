@@ -1,5 +1,14 @@
 // トラックの曲の並びが、表示 (`View`) にそろっているか。無い並びは null (src/logic/heldSongs.ts が、届くまで読む)。DOM に依存しない。
-import type { PlacementSummary, ProjectSummary, SentView, SongSummary, TrackSummary } from "../types";
+import type {
+  Asset,
+  AssetState,
+  PlacementSummary,
+  ProjectSummary,
+  SampleState,
+  SentView,
+  SongSummary,
+  TrackSummary,
+} from "../types";
 
 /**
  * 画面が使う形: 曲の並びは、いつも書いてある (まだ持っていなければ null)。アプリから届いたままの形 ({@link SentView}) では、変わって
@@ -7,8 +16,16 @@ import type { PlacementSummary, ProjectSummary, SentView, SongSummary, TrackSumm
  */
 type DrawnSong = Omit<SongSummary, "placements"> & { placements: PlacementSummary[] | null };
 export type DrawnTrack = Omit<TrackSummary, "song"> & { song?: DrawnSong };
-export type DrawnProject = Omit<ProjectSummary, "tracks"> & { tracks: DrawnTrack[] };
-export type DrawnView = Omit<SentView, "project"> & { project: DrawnProject };
+/** 音声ファイルの並びは、書き換えない: 並びごとに 1 度だけ作る索引 (src/logic/soundIndex.ts) で引く。 */
+export type DrawnProject = Omit<ProjectSummary, "tracks" | "assets"> & {
+  tracks: DrawnTrack[];
+  assets?: readonly Asset[];
+};
+export type DrawnView = Omit<SentView, "project" | "samples" | "asset_files"> & {
+  project: DrawnProject;
+  samples?: readonly SampleState[];
+  asset_files?: readonly AssetState[];
+};
 
 /** 並びの無いトラックがあるか。 */
 export const lacksPlacements = ({ tracks }: DrawnProject): boolean =>
