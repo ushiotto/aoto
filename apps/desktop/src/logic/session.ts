@@ -1,6 +1,6 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
 import type { AudioReport, ProtectionChange, Request, View } from "../types";
-import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
+import { apart, changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
 import { NO_FILE_NOTES, noted, notesUnder, type BehindNotice, type FileNotes } from "./sessionFiles";
 import {
   NO_AUDIO,
@@ -235,7 +235,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       // 逆の順に届いた古い知らせで、新しい知らせ (警告) を消さない。
       return isOlderNotice(event.change, state.told) ? state : { ...state, told: event.change };
     case "job":
-      return { ...state, job: event.job, scan: event.scan, exporting: event.exporting };
+      return { ...state, ...apart(event.job), scan: event.scan, exporting: event.exporting };
     case "audio":
       return withAudio(state, seeStatus(state.audio, event.status));
     case "heard":

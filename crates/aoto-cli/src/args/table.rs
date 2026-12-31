@@ -57,6 +57,9 @@ pub(crate) enum TableAction {
         /// 切るところを答えるだけで、何も変えない
         #[arg(long)]
         dry_run: bool,
+        /// 答えに、音の全体の波形の絵 (`outline`) も載せる
+        #[arg(long, requires = "dry_run")]
+        outline: bool,
     },
 }
 
@@ -74,6 +77,7 @@ impl TableAction {
             end,
             fade,
             dry_run,
+            outline,
         } = self;
         let source = match (asset, file) {
             (Some(asset), _) => TableSource::Asset { asset: *asset },
@@ -96,6 +100,7 @@ impl TableAction {
             waves: *waves,
             fade: *fade,
             dry_run: *dry_run,
+            outline: *outline,
         };
         Request::TableCut { order, expected }
     }

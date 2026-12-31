@@ -88,7 +88,7 @@ impl App {
             aim.checked?;
             let contents = self.document.session().asset_contents();
             // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。
-            let long = !contents.is_empty() || (self.jobs.running.is_none() && aim.taken);
+            let long = !contents.is_empty() || (self.jobs.busy().is_none() && aim.taken);
             // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
             if let (true, Some(from)) = (long, aim.from) {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;

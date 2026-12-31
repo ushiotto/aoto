@@ -7,8 +7,8 @@ use aoto_core::AssetSource;
 use aoto_engine::synth::pitch_to_hz;
 use aoto_file::assets::{prepare_made, Held, Ready, Task};
 use aoto_file::sounds::Token;
-use aoto_file::{read_sound, Progress, Unloaded};
-use aoto_ipc::{TableCutOrder, TableCutReport, TableCycle, TableWave};
+use aoto_file::{read_sound, LooseSound, Progress, Unloaded};
+use aoto_ipc::{SoundSeen, TableCutOrder, TableCutReport, TableCycle, TableWave};
 use aoto_pcm::table::WAVETABLE_SIZE;
 use aoto_pcm::{resident_bytes, CutError, Cutter, Cutting, CycleLength, Pcm};
 
@@ -71,8 +71,9 @@ pub(crate) struct TableReady {
 impl TableCutting {
     pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<TableReady, Error> {
         let Self { from, into, order } = self;
-        let (name, sound) = from.read(&task.files, task.progress)?;
-        let (cycles, report) = cut(&sound, name, &order, task.progress)?;
+        let LooseSound { name, sound, seen } = from.read(&task.files, task.progress)?;
+        let (cycles, mut report) = cut(&sound, name, &order, task.progress)?;
+        report.seen = seen.map(|seen| SoundSeen(seen.as_str().to_owned()));
         let Some(into) = into else {
             return Ok(TableReady { made: None, report });
         };
@@ -102,7 +103,7 @@ impl TableCutting {
 }
 
 impl CutFrom {
-    fn read(self, files: &Disk, progress: &Progress) -> Result<(String, Pcm), Error> {
+    fn read(self, files: &Disk, progress: &Progress) -> Result<LooseSound, Error> {
         match self {
             Self::Asset(folder, source) => {
                 if resident_bytes(source.frames, source.channels) > SAMPLE_BUDGET_BYTES {
@@ -111,15 +112,18 @@ impl CutFrom {
                 let folder = folder.find(files)?;
                 let name = source.name.clone();
                 match folder.load(files, &source, progress) {
-                    Ok(sound) => Ok((name, sound)),
+                    Ok(sound) => Ok(LooseSound {
+                        name,
+                        sound,
+                        seen: None,
+                    }),
                     Err(Unloaded::NoMemory) => Err(TableCutError::NoMemory.into()),
                     Err(_) => Err(TableCutError::Unready { name }.into()),
                 }
             }
             Self::File(path, seen) => {
                 let read = read_sound(files, progress, &path, seen.as_ref(), SAMPLE_BUDGET_BYTES)?;
-                let (source, sound) = read.ok_or(TableCutError::NoMemory)?;
-                Ok((source, sound))
+                Ok(read.ok_or(TableCutError::NoMemory)?)
             }
         }
     }
@@ -166,14 +170,17 @@ fn cut(
     let report = TableCutReport {
         asset: None,
         track: None,
+        seen: None,
         name,
         sample_rate: rate,
         mixed: sound.is_stereo(),
+        frames: sound.frames() as u64,
         start: start as u64,
         end: end as u64,
         cycle: order.cycle,
         fade: order.fade,
         waves,
+        outline: (order.dry_run && order.outline).then(|| sound.outline().to_vec()),
     };
     Ok((cycles, report))
 }
@@ -213,6 +220,7 @@ mod tests {
             waves: 4,
             fade: 0.0,
             dry_run: true,
+            outline: false,
         };
         let progress = Progress::default();
         let whole = cut(&sound, String::new(), &order, &progress).expect("cut");

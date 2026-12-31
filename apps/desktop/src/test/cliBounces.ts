@@ -47,6 +47,7 @@ export const BOUNCES: Request[] = [
       waves: 32,
       fade: 0,
       dry_run: true,
+      outline: true,
     },
   },
   {

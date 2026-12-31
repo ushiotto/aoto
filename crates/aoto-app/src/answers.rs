@@ -81,7 +81,7 @@ pub(crate) fn failure(error: &Error) -> Failure {
             message,
             app: reasons::of(error).map(Box::new),
         }
-    } else if matches!(error, Error::ReadReplaced) {
+    } else if matches!(error, Error::ReadReplaced | Error::QuestionGaveWay) {
         Failure::Replaced { message }
     } else if matches!(error, Error::NotAnswering | Error::IndexNotAnswering) {
         Failure::NotAnswering { message }

@@ -446,6 +446,18 @@ pub(crate) fn saved_part(output: &str) -> serde_json::Value {
     json
 }
 
+/// 読むだけの依頼の [`saved_part`]。いちばん新しい編集がほかに起こしたこと ([`Aftermath`]) も除く: 次の編集まで残るのは
+/// 起動中のアプリだけで、ファイルは読み直すたびに忘れる。項目の名前は型から取るので、項目を足しても、ここは変わらない。
+pub(crate) fn saved_part_of_a_reading(output: &str) -> serde_json::Value {
+    let mut json = saved_part(output);
+    let after: Aftermath = serde_json::from_str(output).expect("what the edit did besides");
+    let after = serde_json::to_value(after).expect("json");
+    for item in after.as_object().expect("items").keys() {
+        json.as_object_mut().expect("an answer").remove(item);
+    }
+    json
+}
+
 /// 文書の名前の、出どころの部分 (アプリの起動ごと・ファイルごとに違う)。
 pub(crate) fn origin(document: DocumentId) -> String {
     let name = document.to_string();

@@ -14,7 +14,8 @@ use crate::SoundSeen;
 pub enum TableSource {
     /// プロジェクトの音声ファイル。
     Asset { asset: AssetRef },
-    /// プロジェクトの外の WAV。読むだけで、取り込まない。`seen` は、`sound_search` で見つけたときのしるし: いまもそのファイルのときだけ切る。
+    /// プロジェクトの外の WAV。読むだけで、取り込まない。`seen` は、`sound_search` か、切るところの答え ([`TableCutReport::seen`]) にある
+    /// しるし: いまもそのファイルのときだけ切る。
     File {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +62,10 @@ pub struct TableCutOrder {
     #[serde(default, skip_serializing_if = "crate::omitted::is_false")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub dry_run: bool,
+    /// 真で、[`Self::dry_run`] も真なら、答えに、読んだ音の波形の絵を載せる ([`TableCutReport::outline`])。
+    #[serde(default, skip_serializing_if = "crate::omitted::is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub outline: bool,
 }
 
 /// 切った波形 1 つ。
@@ -92,11 +97,18 @@ pub struct TableCutReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub track: Option<TrackId>,
+    /// 読んだファイルのしるし ([`TableSource::File`] の `seen` にそのまま添えると、同じ中身のときだけ切る)。プロジェクトの音なら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seen: Option<SoundSeen>,
     /// もとの音の名前。
     pub name: String,
     pub sample_rate: u32,
     /// 2 チャンネルの音を、平均して切ったか。
     pub mixed: bool,
+    /// 音の全体の長さ (フレーム)。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub frames: u64,
     /// 切った範囲 (`end` の手前まで)。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub start: u64,
@@ -106,4 +118,9 @@ pub struct TableCutReport {
     pub fade: f64,
     /// 表の順に。
     pub waves: Vec<TableWave>,
+    /// 頼まれたときだけの、音の全体の絵: 長さを等分した区間 (多くても 1024 個) ごとの `[最小, 最大]`。フルスケールが 1000
+    /// ([`crate::SampleOutline::points`] と同じ)。切ったところと、同じ 1 度の読み込みから作る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub outline: Option<Vec<[i16; 2]>>,
 }

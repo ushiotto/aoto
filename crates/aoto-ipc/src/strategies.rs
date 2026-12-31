@@ -788,6 +788,8 @@ fn table_cut() -> impl Strategy<Value = Request> {
                 waves,
                 fade,
                 dry_run,
+                // CLI では、尋ねるときだけ書ける。
+                outline: dry_run && waves % 2 == 0,
             },
             expected,
         },

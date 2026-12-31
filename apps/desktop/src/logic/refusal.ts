@@ -53,7 +53,7 @@ const HANDLING: Readonly<Record<FailureKind, Handling>> = {
   // 仕事 (src/logic/jobs.ts)。どれも、何も変わっていない。
   job_running: { reload: false, notice: "別の仕事が進んでいるので、実行していません" },
   cancelled: { reload: false, notice: "やめました。何も変わっていません" },
-  replaced: { reload: false, notice: "あとから頼んだ音に替わりました" },
+  replaced: { reload: false, notice: "あとから頼んだものに替わりました" },
   not_answering: { reload: false, notice: "ディスクが答えないので、音を読めません" },
   sound_gone: { reload: false, notice: "音のファイルがありません。調べ直してください" },
   sound_changed: { reload: false, notice: "音の中身が変わっています。調べ直してください" },

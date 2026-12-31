@@ -412,6 +412,13 @@ class Workflow(unittest.TestCase):
         every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy types").split()
         self.assertEqual(ran - {'"test:$SHARD"'}, set(every), "手元の `scripts/check.sh` と、CI のジョブが動かす検査は、同じにしてください。")
 
+    def test_the_window_has_one_list_of_lints(self):
+        # `lint` は、`frontend` の前半と同じもの: `lint` だけに足した検査は、CI で動かない。
+        scripts = json.loads((ROOT / "apps/desktop/package.json").read_text(encoding="utf-8"))["scripts"]
+        self.assertTrue(scripts["check"].startswith("npm run check:lint && "), scripts["check"])
+        text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
+        self.assertIn("(cd apps/desktop && npm run check:lint)", text)
+
     def test_no_job_can_succeed_without_running_its_steps(self):
         for name, value in self.jobs.items():
             self.assertNotIn("continue-on-error", value, name)

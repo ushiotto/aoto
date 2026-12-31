@@ -119,7 +119,7 @@ export function useDocumentSession(): DocumentSession {
 
   const { sendFile, aside, line, pressed, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
-  const { performed, overdub } = useViewSync(state.job ?? state.scan ?? state.exporting, {
+  const { performed, overdub } = useViewSync(state.job ?? state.asking ?? state.scan ?? state.exporting, {
     load() {
       void read();
     },

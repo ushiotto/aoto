@@ -22,6 +22,13 @@ const assets: Session["assets"] = {
   refuse: nothing,
   closeBehind: nothing,
   show: nothing,
+  tables: {
+    ask: () => Promise.resolve("stopped"),
+    stop: nothing,
+    cut: () => Promise.resolve(null),
+    pick: () => Promise.resolve(null),
+    job: null,
+  },
   problem: null,
 };
 const takes: Session["takes"] = {

@@ -62,6 +62,7 @@ pub(crate) fn table_cut_words(order: &TableCutOrder) -> Vec<String> {
     line.extend(order.end.map(|frame| format!("--end={frame}")));
     line.push(format!("--fade={}", order.fade));
     line.extend(order.dry_run.then(|| "--dry-run".to_owned()));
+    line.extend(order.outline.then(|| "--outline".to_owned()));
     line
 }
 

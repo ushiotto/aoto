@@ -76,6 +76,31 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
     assert_eq!(passed, every, "サブコマンドにない名前の行があります");
 }
 
+/// 起動中のアプリの答えには、いちばん新しい編集がほかに起こしたことが、次の編集まで残る。ファイルを読み直した答えには、ない (#532)。
+#[test]
+fn what_the_newest_edit_did_besides_stays_in_the_running_app_only() {
+    let mut rig = Rig::start();
+    let add = Command::ArrangeAdd {
+        track: TrackRef::Position(1),
+        scene: aoto_core::SceneRef::Position(1).into(),
+        start: aoto_core::SongPosition::Beats(4.0),
+        length: None,
+    };
+    let delete = Command::ArrangeDeleteTime {
+        start: aoto_core::SongPosition::Beats(0.0),
+        end: aoto_core::SongPosition::Beats(8.0),
+    };
+    let delete = Request::Batch {
+        commands: vec![delete],
+        expected: Expected::NOTHING,
+        gesture: None,
+    };
+    for request in [Request::dispatch(add), delete, Request::Show] {
+        let passed = rig.step(&request);
+        assert!(passed.unwrap_or_else(|error| panic!("{request:?}: {error}")));
+    }
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(64))]
 

@@ -7,6 +7,11 @@ import { isNewer, jobSeen } from "./viewOrder";
 export interface Aside {
   /** いま進んでいる仕事 (アプリの状態。画面が始めたものとは限らない)。無ければ null。 */
   job: Job | null;
+  /**
+   * 進んでいる、尋ねるだけの仕事 (`table_ask`)。ほかの仕事が始まれば譲るので、`job` には入れない: 下の帯にも出さず、ほかの操作も
+   * 待たせない。無ければ null。
+   */
+  asking: Job | null;
   /** 並んで進んでいる、音のフォルダを見る仕事。無ければ null。 */
   scan: Job | null;
   /** 並んで進んでいる、音の書き出し。無ければ null。 */
@@ -17,7 +22,11 @@ export interface Aside {
   sounded: number;
 }
 
-export const NOTHING_ASIDE: Aside = { job: null, scan: null, exporting: null, shelved: 0, sounded: 0 };
+export const NOTHING_ASIDE: Aside = { job: null, asking: null, scan: null, exporting: null, shelved: 0, sounded: 0 };
+
+/** 進んでいる仕事 `job` を、ふつうの仕事と、尋ねるだけのものに分ける。 */
+export const apart = (job: Job | null): Pick<Aside, "job" | "asking"> =>
+  job?.kind === "table_ask" ? { job: null, asking: job } : { job, asking: null };
 
 /**
  * 届いた表示から、進んでいる仕事を採る。進み具合は、通し番号が同じでも変わるので、いま出しているのと同じ番号の表示からも
@@ -25,10 +34,12 @@ export const NOTHING_ASIDE: Aside = { job: null, scan: null, exporting: null, sh
  */
 export function working<S extends Aside & { view: View | null }>(state: S, view: View): S {
   if (state.view !== null && isNewer(state.view, view)) return state;
-  const [job, scan] = [jobSeen(state.job, view), jobSeen(state.scan, { job: view.scan })];
+  const { job, asking } = apart(jobSeen(state.job ?? state.asking, view));
+  const scan = jobSeen(state.scan, { job: view.scan });
   const exporting = jobSeen(state.exporting, { job: view.export });
-  const isSettled = job === state.job && scan === state.scan && exporting === state.exporting;
-  return isSettled ? state : { ...state, job, scan, exporting };
+  const isSettled =
+    job === state.job && asking === state.asking && scan === state.scan && exporting === state.exporting;
+  return isSettled ? state : { ...state, job, asking, scan, exporting };
 }
 
 /** 画面の外から来た依頼 `request` のあとの状態。 */

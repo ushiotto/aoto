@@ -66,6 +66,7 @@ const REQUESTS: Record<Exclude<AsideRequest["op"], "dispatch" | "monitor_listen"
   midi_set: null,
   midi_learn: null,
   clip_slice: null,
+  table_cut: null,
   midi_read: null,
   midi_export: null,
 };
