@@ -39,7 +39,7 @@
 .song-zoom {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   padding: 0 4px;
   border-right: var(--bw) solid var(--ink);
 }
@@ -47,6 +47,11 @@
 .song-tool {
   height: 22px;
   padding: 0 6px;
+}
+
+/* 目盛りの左に、8 つ並べる。行の頭を広げると、小さい窓で 16 小節の線が 1 小節ごとに引けなくなる。 */
+.song-zoom .song-tool {
+  padding: 0 4px;
 }
 
 .song-tool[aria-pressed="true"] {

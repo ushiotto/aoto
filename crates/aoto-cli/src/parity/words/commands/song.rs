@@ -62,6 +62,8 @@ pub(crate) fn song(command: Song<'_>) -> Line {
         Song::ArrangeFade {
             track, placement, ..
         } => ("arrange-fade", vec![s(track), s(placement)]),
+        Song::ArrangeInsertTime { at, length } => ("arrange-insert-time", vec![s(at), s(length)]),
+        Song::ArrangeDeleteTime { start, end } => ("arrange-delete-time", vec![s(start), s(end)]),
         Song::ArrangeScene { scene, start, .. } => ("arrange-scene", vec![s(scene), s(start)]),
     }
 }

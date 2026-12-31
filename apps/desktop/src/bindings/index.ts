@@ -264,6 +264,7 @@ export type { RefusedAdd } from "./RefusedAdd";
 export type { RefusedKeys } from "./RefusedKeys";
 export type { RefusedRoutes } from "./RefusedRoutes";
 export type { RefusedTargets } from "./RefusedTargets";
+export type { RemovedTime } from "./RemovedTime";
 export type { Request } from "./Request";
 export type { RequestId } from "./RequestId";
 export type { ResultOf } from "./ResultOf";

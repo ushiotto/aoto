@@ -367,6 +367,44 @@ fn a_refused_start_begins_nothing() {
     assert!(matches!(take, Err(Error::AlreadyRecordingTheSong)));
 }
 
+/// 録っているあいだは、下の時間を動かせない (1 つでも、まとめてでも)。断っても、録音は続く。
+#[test]
+fn the_time_stays_while_a_performance_is_recorded() {
+    let mut stage = Stage::rolling();
+    stage.at(4.0);
+    let insert = Command::ArrangeInsertTime {
+        at: 0.0.into(),
+        length: 4.0,
+    };
+    let delete = Command::ArrangeDeleteTime {
+        start: 0.0.into(),
+        end: 4.0.into(),
+    };
+    for command in [insert.clone(), delete] {
+        let one = stage.ask(&Request::Dispatch {
+            command: command.clone(),
+            expected: ANY,
+            gesture: None,
+        });
+        assert!(matches!(one, Err(Error::TimeUnderPerformance)), "{one:?}");
+        let several = stage.ask(&Request::Batch {
+            commands: vec![command],
+            expected: ANY,
+            gesture: None,
+        });
+        assert!(matches!(several, Err(Error::TimeUnderPerformance)));
+    }
+    stage.ask(&STOP).expect("the recording went on");
+    assert_eq!(stage.song(), [(0.0, 4.0)]);
+    let after = Request::Dispatch {
+        command: insert,
+        expected: ANY,
+        gesture: None,
+    };
+    stage.ask(&after).expect("nothing is recorded any more");
+    assert_eq!(stage.song(), [(4.0, 8.0)]);
+}
+
 /// 曲の上限に来る手前で終わり、そこまでは並ぶ。印がどう分かれて届いても、同じところで終わる。
 #[test]
 fn a_full_song_ends_the_recording_with_everything_that_fits() {

@@ -1,6 +1,17 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import { ARROWS, cmd, key, option, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import {
+  ARROWS,
+  cmd,
+  key,
+  option,
+  pointer,
+  screenOnly,
+  shift,
+  shiftCmd,
+  TAB_THEN_ENTER,
+  type Operation,
+} from "./keyPress";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
@@ -100,6 +111,23 @@ export const SONG_KEYS = [
       reason: "どの線を見ているかは、画面だけの状態 (CLI は、線を track と先で直に指す)",
       build: local("toggle_line"),
     },
+  },
+  {
+    id: "song_time_insert",
+    label: "ループの範囲と同じ長さの時間を、その頭に入れる (すべてのトラックの、後ろの配置と線が動く)",
+    chords: [cmd("i")],
+    areas: ["song"],
+    repeat: false,
+    produces: { kind: "pointer", commands: ["arrange_insert_time"], how: ON_SONG, build: local("time_insert") },
+  },
+  {
+    id: "song_time_remove",
+    label:
+      "ループの範囲を曲から抜いて、すべてのトラックの後ろを詰める (消すものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    chords: [shiftCmd("Backspace"), shiftCmd("Delete")],
+    areas: ["song"],
+    repeat: false,
+    produces: { kind: "pointer", commands: ["arrange_delete_time"], how: ON_SONG, build: local("time_remove") },
   },
   {
     id: "return_at_once",

@@ -56,6 +56,7 @@ pub mod strategies;
 mod stroke;
 mod take;
 mod time;
+mod time_edit;
 mod track_places;
 mod transport;
 mod value_error;
@@ -167,6 +168,7 @@ pub use time::{
     TempoMap, TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
     MAX_TIME_SIGNATURE_NUMERATOR, MIN_CLIP_LOOP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };
+pub use time_edit::RemovedTime;
 pub use transport::{
     BarBeatTick, InvalidPosition, Metronome, PunchWindow, SongPosition, Span, TransportSettings,
     TransportState, DEFAULT_METRONOME_DB, MAX_COUNT_IN_BARS, MAX_METRONOME_DB, MAX_SONG_BEATS,

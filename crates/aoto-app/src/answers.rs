@@ -101,7 +101,9 @@ pub(crate) fn failure(error: &Error) -> Failure {
         Failure::NotArmed { message }
     } else if matches!(
         error,
-        Error::AlreadyRecording { .. } | Error::AlreadyRecordingTheSong
+        Error::AlreadyRecording { .. }
+            | Error::AlreadyRecordingTheSong
+            | Error::TimeUnderPerformance
     ) {
         Failure::AlreadyRecording { message }
     } else if matches!(

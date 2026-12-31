@@ -112,3 +112,20 @@ test("several at once need every song as it was seen; a removal by name only wha
   expect(sent({ ...SEEN, tracks: SEEN.tracks.slice(0, 2) })).toEqual([false, false, false, true]);
   expect(sent({ ...SEEN, tracks: SEEN.tracks.toReversed() })).toEqual([false, false, false, true]);
 });
+
+test("time needs the loop it was read from, and to delete it the song and its lines as they were", () => {
+  const insert: ScreenCommand = { type: "arrange_insert_time", at: 0, length: 4 };
+  const remove: ScreenCommand = { type: "arrange_delete_time", start: 0, end: 4 };
+  const { loop } = SEEN.transport;
+  const target = { type: "track_mix", param: "volume_db" } as const;
+  const songs: Project[] = [
+    { ...SEEN },
+    { ...SEEN, transport: { ...SEEN.transport, loop: { ...loop, end: loop.end + 4 } } },
+    songProject([placement(1, 0, 3)], [placement(2, 0, 4)], [placement(3, 0, 4)]),
+    { ...SEEN, master: { ...SEEN.master, lines: [{ at: 1, target, points: 1 }] } },
+  ];
+  const held = (own: ScreenCommand) =>
+    songs.map((now) => [own].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen: SEEN, now }))[0]);
+  expect(held(insert)).toEqual([true, false, true, true]);
+  expect(held(remove)).toEqual([true, false, false, false]);
+});
