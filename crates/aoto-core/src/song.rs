@@ -581,7 +581,8 @@ impl Project {
     }
 
     /// クリップの中身の数 ([`MAX_PARTS`])。
-    pub(crate) fn parts(&self) -> usize {
+    #[must_use]
+    pub fn parts(&self) -> usize {
         let clips = self.tracks.iter().flat_map(Track::every_clip);
         let lines = self.song_lines().map(|(_, own)| own.points.len());
         clips.map(Clip::parts).sum::<usize>() + lines.sum::<usize>()

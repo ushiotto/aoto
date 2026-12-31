@@ -145,6 +145,20 @@ impl Noting {
         self.presses.len()
     }
 
+    /// 重ねているクリップの、鳴っていたときの長さ。
+    pub(crate) const fn lap(&self) -> Option<Beats> {
+        self.lap
+    }
+
+    /// 新しいクリップが、長さの上限に届く拍。折り返したら、範囲の長さで決まるので、ない。
+    pub(crate) fn limit(&self) -> Option<Beats> {
+        let home = self
+            .home
+            .filter(|own| self.lap.is_none() && own.end.is_none())?;
+        let most = Beats::from_f64(aoto_core::MAX_CLIP_BEATS).ok()?;
+        self.open.then(|| home.start.saturating_add(most))
+    }
+
     pub(crate) const fn has_begun(&self) -> bool {
         self.home.is_some()
     }

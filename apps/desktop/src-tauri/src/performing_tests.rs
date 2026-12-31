@@ -47,7 +47,7 @@ impl Studio {
         for _ in 0..blocks {
             self.roll(1);
             if self.blocks.is_multiple_of(5) {
-                let Some((_, request)) = self.state.tend_performance().view else {
+                let Some((_, request)) = self.state.tend_performance().views.pop() else {
                     continue;
                 };
                 told.push(request);

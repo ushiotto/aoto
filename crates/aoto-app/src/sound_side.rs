@@ -2,7 +2,7 @@
 
 use crate::document::Document;
 use crate::plays::Play;
-use aoto_core::{ClipId, LaunchReport, MappedTo, MidiMessage, PadId, TakeEnd, TrackId};
+use aoto_core::{Beats, ClipId, LaunchReport, MappedTo, MidiMessage, PadId, TakeEnd, TrackId};
 use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
 use aoto_ipc::{
@@ -185,6 +185,16 @@ pub trait Sound: Send {
     /// 前に読んでから届いた、弾いた鍵の印。始めたら、終わりの印が、必ず 1 度、最後に出る (流れがなくなっても)。待たない。
     fn noted(&mut self) -> Vec<Jot> {
         Vec::new()
+    }
+
+    /// 弾いた鍵を書き取っている最中なら、いまの、印の拍。数を読むだけ (待たない)。
+    fn noting_at(&self) -> Option<Beats> {
+        None
+    }
+
+    /// 多すぎて音にならなかった、鍵の動きの数 (アプリが起きてから)。
+    fn lost_keys(&self) -> u32 {
+        0
     }
 
     /// 音声スレッドが、`document` の起動の依頼をどこまで当てたか。コマンドを実行する前に読み、当て終わった依頼を消す

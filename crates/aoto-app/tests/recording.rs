@@ -239,6 +239,7 @@ impl Desk {
         let slot = self.slot();
         self.run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY,
         })
     }
@@ -695,6 +696,7 @@ fn a_second_start_is_refused_and_the_first_goes_on() {
     };
     let second = desk.try_run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(second, Err(Error::AlreadyRecording { .. })));
@@ -853,6 +855,7 @@ fn publishing_waits_for_another_job_and_then_goes_on_by_itself() {
     assert!(matches!(
         desk.try_run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY
         }),
         Err(Error::AlreadyRecording { .. })
@@ -1022,6 +1025,7 @@ fn what_cannot_be_recorded_is_refused_before_the_input_opens() {
             track: track.into(),
             scene: scene.into(),
         },
+        quantize: None,
         expected: ANY,
     };
     let track = desk.track;
@@ -1091,6 +1095,7 @@ fn a_writer_that_is_gone_closes_the_input_again_and_nothing_is_recorded() {
     let before = desk.show();
     let refused = desk.try_run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(refused, Err(Error::NoWorker(_))));
@@ -1160,6 +1165,7 @@ fn an_armed_instrument_track_and_a_drum_track_are_not_places_to_record() {
             track: 1.into(),
             scene: SCENE.into(),
         },
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(
@@ -1190,6 +1196,7 @@ fn each_take_keeps_its_own_result_whatever_is_recorded_after_it() {
     slot.scene = 2.into();
     let second = desk.run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     let second = second.recording.expect("recording").take;
@@ -1212,6 +1219,7 @@ fn each_take_keeps_its_own_result_whatever_is_recorded_after_it() {
     for _ in 0..15 {
         desk.run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY,
         });
         desk.stop();
@@ -1235,6 +1243,7 @@ fn a_take_goes_into_the_scene_that_was_asked_for() {
     slot.scene = 2.into();
     desk.run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     desk.roll(5, None);
@@ -1277,6 +1286,7 @@ fn nothing_is_started_once_the_app_is_leaving() {
     assert!(matches!(
         desk.try_run(&Request::RecordStart {
             slot,
+            quantize: None,
             expected: ANY
         }),
         Err(Error::Quitting)
@@ -1540,6 +1550,7 @@ fn a_project_without_room_for_the_sound_is_refused_before_the_input_opens() {
     let slot = desk.slot();
     let refused = desk.try_run(&Request::RecordStart {
         slot,
+        quantize: None,
         expected: ANY,
     });
     assert!(matches!(refused, Err(Error::Command(_))));

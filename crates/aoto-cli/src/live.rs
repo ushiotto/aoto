@@ -34,8 +34,24 @@ pub(crate) fn run_live(
     let answer = ask(request)?;
     // 録音は、頼んだだけでは始まりも終わりもしない。結果が出るまで待つ。
     match request {
+        Request::RecordStart { slot, .. } if starts_notes(&answer, slot) => return Ok(answer),
         Request::RecordStart { .. } => return follow_take(&ask, answer, progress, Until::Begun),
-        Request::RecordStop { .. } => return follow_take(&ask, answer, progress, Until::Settled),
+        Request::RecordStop { take, .. } => {
+            let notes = answer.files.note_recording.as_ref();
+            let notes = notes.filter(|own| own.stopping).map(|own| own.take.clone());
+            // 弾いた音だけを名指しで終えたなら、入力の録音は進む。
+            let only = notes.is_some() && *take == notes;
+            let input = answer.files.recording.is_some() && !only;
+            let audio = input.then(|| answer.clone());
+            let noted = match notes {
+                Some(take) => follow_notes(&ask, answer, &take, progress)?,
+                None => answer,
+            };
+            return match audio {
+                Some(answer) => follow_take(&ask, answer, progress, Until::Settled),
+                None => Ok(noted),
+            };
+        }
         Request::SongRecordStop { .. } => return laid(answer),
         _ => {}
     }
@@ -88,6 +104,52 @@ pub(crate) fn still_going(answer: &Answer, job: JobId) -> Option<String> {
         .chain(beside)
         .find(|now| now.id == job && now.state != JobState::Done)
         .map(progress_line)
+}
+
+/// `record-start` の答え `answer` が、弾いた音の録音を始めたか。
+fn starts_notes(answer: &Answer, _: &aoto_ipc::SlotRef) -> bool {
+    answer.files.note_recording.is_some() && answer.files.recording.is_none()
+}
+
+/// 弾いた音の録音 `take` が終わって、クリップになるまで待つ。
+pub(crate) fn follow_notes(
+    ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
+    mut answer: Answer,
+    take: &str,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Answer, CliError> {
+    loop {
+        if let Some(result) = answer
+            .files
+            .note_recorded
+            .as_ref()
+            .filter(|it| it.take == take)
+        {
+            progress(Progress::Over);
+            return match result.problem.clone() {
+                Some(problem) => Err(CliError::NotLaid(problem)),
+                None => Ok(answer),
+            };
+        }
+        progress(Progress::Going("record: recording until the next boundary"));
+        std::thread::sleep(POLL);
+        let status = Request::TakeStatus {
+            take: take.to_owned(),
+        };
+        answer = match ask(&status) {
+            Err(CliError::App(Failure::Busy | Failure::Timeout)) => continue,
+            Err(CliError::AppUnreachable { .. } | CliError::App(Failure::NoSuchTake { .. })) => {
+                progress(Progress::Over);
+                return Err(CliError::App(Failure::OutcomeUnknown {
+                    message: format!(
+                        "how recording {take} ended is unknown: the app stopped answering, or has \
+                         recorded again since. Notes that were placed are in the project"
+                    ),
+                }));
+            }
+            other => other?,
+        };
+    }
 }
 
 /// 録音の、どこまで待つか。

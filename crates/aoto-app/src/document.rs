@@ -11,7 +11,9 @@ use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{
     Belief, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target, LOCK_WAIT,
 };
-use aoto_ipc::{DocumentId, Expected, NotReopened, RecoveredPerformance, RecoveredWork};
+use aoto_ipc::{
+    DocumentId, Expected, NotReopened, RecoveredNotes, RecoveredPerformance, RecoveredWork,
+};
 use aoto_pcm::Samples;
 
 use crate::jobs::{Disk, COMMIT_WAIT};
@@ -211,6 +213,21 @@ impl Document {
             .with_settled_launches(&launches.report, launches.idle, run)
     }
 
+    /// 弾いたノートを置く ([`Session::note`])。
+    ///
+    /// # Errors
+    ///
+    /// [`Session::note`] が失敗したとき。その場合は何も変わらない。
+    pub(crate) fn note(
+        &mut self,
+        noted: &aoto_core::Noted,
+        launches: &Acknowledged,
+    ) -> Result<(), CommandError> {
+        let run = |session: &mut Session| session.note(noted).map(|_| ());
+        self.session
+            .with_settled_launches(&launches.report, launches.idle, run)
+    }
+
     /// 手が `hands` に触った ([`Session::take_over`])。
     pub(crate) fn take_over(&mut self, hands: &[Hand]) {
         self.session.take_over(hands);
@@ -277,6 +294,7 @@ impl Document {
             session,
             entries,
             performance,
+            notes,
             torn,
         } = recovered;
         *self = Self {
@@ -291,6 +309,14 @@ impl Document {
                     knobs: own.lines,
                     knobs_left_out: own.lines_left_out,
                     problem: own.problem,
+                }),
+                notes: notes.map(|own| {
+                    let at = own.as_ref().ok();
+                    RecoveredNotes {
+                        notes: at.map_or(0, |at| at.notes),
+                        scene: at.map(|at| at.scene),
+                        problem: own.err(),
+                    }
                 }),
             }),
             ..self.replaced_by(session, origin.path)
