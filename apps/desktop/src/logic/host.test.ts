@@ -6,7 +6,7 @@ import { findDevice, insertDevice, moveDevice, removeDevice, setParam, shiftDevi
 import { findHost, hostIdOf, hostsOf, masterOf, pointAt } from "./host";
 import { findKnobs, withValues } from "./knobs";
 import { chosenTarget, mappables } from "./mapTargets";
-import { keyTargets } from "./routing";
+import { keyTargets } from "./routeTargets";
 
 const LIMITER = limiterDevice();
 const SECOND = limiterDevice({ id: 1010 });

@@ -1,5 +1,5 @@
 // アプリが依頼を断ったときに、画面がすること。種類 (`Refusal.kind`) だけで決め、文面は読まない。
-import type { CommandError, FailureKind, FileIdentity, Refusal, SentView, View } from "../types";
+import type { AppReason, CommandError, FailureKind, FileIdentity, Refusal, SentView, View } from "../types";
 import type { Delivery, Unmade } from "./outbox";
 import type { Refused } from "./refusals/command";
 
@@ -26,6 +26,7 @@ interface Handling {
  * 画面が同じ通信を使うようになったときの反応を、ここで先に決めてある。
  */
 const HANDLING: Readonly<Record<FailureKind, Handling>> = {
+  // 理由がデータで付かないのは、運が悪いときだけのもの (何も付けない種類は aoto-app/src/reasons.rs が選ぶ)。
   rejected: { reload: false },
   bad_request: { reload: false },
   line_too_long: { reload: false },
@@ -104,9 +105,13 @@ export function refusalTitle(refusal: Refused): string {
   return refusal.said === undefined ? text : `${text}\n${refusal.message}`;
 }
 
+/** 理由がデータで付いていない `rejected` の、短い言い方。 */
+const FAILED = "実行できませんでした";
+
 /** 断られたことの、短い言い方 (種類だけでは言えなければ null) と、アプリの文も入れた、すべて。 */
 export function briefly(refusal: Refused): { short: string | null; full: string } {
-  return { short: refusal.said ?? HANDLING[refusal.kind].notice ?? null, full: refusalTitle(refusal) };
+  const unnamed = refusal.kind === "rejected" ? FAILED : null;
+  return { short: refusal.said ?? HANDLING[refusal.kind].notice ?? unnamed, full: refusalTitle(refusal) };
 }
 
 /** 依頼が通らなかった理由 (ダイアログに出す)。 */
@@ -139,12 +144,14 @@ function asIdentity(value: unknown): FileIdentity | undefined {
   return typeof bytes === "number" && typeof sha256 === "string" ? { bytes, sha256 } : undefined;
 }
 
-/** コマンドが断られた理由 (Rust の `CommandError`)。画面はアプリと一緒に作られるので、名前があれば、その形とみなす。 */
-const isReason = (value: unknown): value is CommandError =>
+const isNamed = (value: unknown): boolean =>
   typeof value === "object" && value !== null && "name" in value && typeof value.name === "string";
+/** 断られた理由。画面はアプリと一緒に作られるので、名前があれば、その形とみなす。 */
+const isReason = (value: unknown): value is CommandError => isNamed(value);
+const isAppReason = (value: unknown): value is AppReason => isNamed(value);
 
 /**
- * Tauri の呼び出しが失敗として返した値を、断りとして読む。アプリの `execute` は `{ kind, message }` を返す (コマンドが断られたときは、その理由 `why` も)。
+ * Tauri の呼び出しが失敗として返した値を、断りとして読む。アプリの `execute` は `{ kind, message }` を返す (コマンドが断られたときは、その理由 `why` も、アプリ自身の断りなら `app` も)。
  * それ以外 (依頼がアプリに読めなかったときに Tauri が返す文字列など) は、読めない依頼 (`bad_request`) として扱う。
  */
 export function asRefusal(error: unknown): Refusal {
@@ -153,7 +160,8 @@ export function asRefusal(error: unknown): Refusal {
     if (isKind(kind) && typeof message === "string") {
       const found = "found" in error ? asIdentity(error.found) : undefined;
       const why = "why" in error && isReason(error.why) ? error.why : undefined;
-      return { kind, message, ...(found && { found }), ...(why && { why }) };
+      const app = "app" in error && isAppReason(error.app) ? error.app : undefined;
+      return { kind, message, ...(found && { found }), ...(why && { why }), ...(app && { app }) };
     }
   }
   return { kind: "bad_request", message: error instanceof Error ? error.message : String(error) };

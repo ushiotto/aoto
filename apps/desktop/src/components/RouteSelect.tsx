@@ -1,4 +1,4 @@
-import { targetText, type Target } from "../logic/routing";
+import { targetText, type Target } from "../logic/routeTargets";
 import type { TrackId } from "../types";
 
 interface Props {

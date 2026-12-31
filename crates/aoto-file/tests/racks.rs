@@ -3,6 +3,10 @@
 #![cfg(test)]
 
 mod common;
+#[path = "common/contents.rs"]
+mod contents;
+#[path = "common/opening.rs"]
+mod opening;
 
 use aoto_cases::stored::{files, fixture};
 use std::time::{Duration, Instant};
@@ -14,6 +18,8 @@ use aoto_core::{
 };
 use aoto_file::format::{decode, encode, CURRENT_VERSION};
 use aoto_file::validation::validate;
+use contents::{json_of, without_history};
+use opening::opens;
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -23,28 +29,8 @@ fn sample() -> Session {
     session
 }
 
-fn json_of(session: &Session) -> Value {
-    serde_json::from_str(&encode(session).expect("encode")).expect("json")
-}
-
-/// 開くときの検査をすべて通るか。だめなら、その文。
-fn opens(file: &Value) -> Result<Session, String> {
-    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
-    validate(&session).map_err(|error| error.to_string())?;
-    Ok(session)
-}
-
 fn count(project: &Project) -> usize {
     project.racks().map(|(_, racks)| racks.len()).sum()
-}
-
-/// 履歴のない、`file` の写し。
-fn without_history(file: &Value) -> Value {
-    let mut bare = file.clone();
-    for side in ["undo", "redo"] {
-        bare["payload"]["history"][side] = json!([]);
-    }
-    bare
 }
 
 /// 履歴で通るすべての状態の、すべての表を見る。

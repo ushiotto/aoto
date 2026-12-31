@@ -3,13 +3,14 @@
 #![cfg(test)]
 
 mod common;
+#[path = "common/opening.rs"]
+mod opening;
 
 use aoto_cases::stored::{files, fixture};
 
-use aoto_core::Session;
 use aoto_file::format::{decode, encode};
-use aoto_file::validation::validate;
 use common::without_synths;
+use opening::opens;
 use serde_json::{json, Value};
 
 /// 名指しが入った版の、1 つ前。
@@ -17,12 +18,6 @@ const BEFORE: u64 = 39;
 
 fn sample() -> Value {
     serde_json::from_str(&fixture(&format!("v{}-exits.aoto", BEFORE + 1))).expect("json")
-}
-
-fn opens(file: &Value) -> Result<Session, String> {
-    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
-    validate(&session).map_err(|error| error.to_string())?;
-    Ok(session)
 }
 
 /// 1 つ前の版のどの見本も、番号のほかは変わらずに開く: 名指しのない文書に、新しい項目は現れない。

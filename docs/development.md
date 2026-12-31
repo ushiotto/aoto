@@ -272,6 +272,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | つまみのドラッグは、まだ送っていない値を最新の 1 つにまとめる。保存・停止・Undo・ほかの操作はまたがない | `src/logic/outboxReplace.test.ts`、`src/test/appTurn.test.tsx` | 3 |
 | ドラッグ 1 回は Undo の 1 段 (2 つの値を動かす `batch` も) | `src/logic/gestureGrip.test.ts`、`aoto-core/tests/history.rs` の `k_batches_on_the_same_parameters_of_one_device_are_one_undo_step` | 3 |
+| アプリ自身の断り (ファイル、書き出し、プリセットなど) は、どの種類も、画面で言うか言わないかを選んである。言うものには、日本語の文と見本がある | clippy (`aoto-app/src/reasons.rs` の `wildcard_enum_match_arm`)、コンパイル、`aoto-ipc/tests/refusals.rs`、`tsc`、`src/logic/refusals/app.test.ts` (見本 `bindings/APP_REASONS.ts` のすべて) | 1 |
 | 画面が「選べない」と見せる行き先と理由は、コマンドが断るものと、どのプロジェクトでも同じ | `aoto-core/tests/routing.rs` の `the_refused_routes_agree_with_the_commands_in_any_project` | 3 |
 | 画面が「足せない」と見せる役割と理由は、コマンドが断るものと同じ | 同じファイルの `the_refused_adds_are_the_ones_the_commands_refuse_with_the_same_words` | 3 |
 | 画面から送る `Command` の種類はすべて、対象について当てにしていることを ID で書き、送る直前に確かめる (崩れていたら送らない) | コンパイル (`src/logic/premise.ts` の `switch`)、`src/logic/premise.test.ts`、`src/test/structure.test.ts` (依頼を作る口が 1 つ) | 1 |
