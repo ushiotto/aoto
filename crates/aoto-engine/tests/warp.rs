@@ -1905,6 +1905,7 @@ impl Scene {
             expected,
             nearly,
             mixed,
+            seeks,
             ..
         } = lists;
         let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
@@ -1930,6 +1931,14 @@ impl Scene {
                 lobe + slack,
                 if speed < 0.0 { HIT * 1.05 } else { 0.2 },
             );
+        }
+        // 頭出しの 1 ms の途中でまた替わったら、立ち上げ終わるまで待つ (docs/architecture.md の「交代」)。それまでに来る打音は、
+        // 待たせている音のもので、立ち上げの重みで聞こえる。
+        for (at, change) in nearly {
+            let rising = seeks.iter().rfind(|(from, _)| from < change);
+            if let Some((from, _)) = rising.filter(|(from, _)| *at < from + 48) {
+                loud(*at, lobe + slack, risen(at - from + slack) * 1.05);
+            }
         }
         for at in mixed {
             loud(*at, near + slack, 2.0);
@@ -2130,6 +2139,35 @@ fn a_sound_that_has_ended_stays_ended_when_the_tempo_drops() {
         blocks: vec![1],
     };
     scene.check().expect("ended");
+}
+
+/// 頭出しの次のフレームで、また頭出しする。はじめの頭出しの立ち上げが終わるまで待つので、そのあいだの打音は、立ち上げの重みで鳴る。
+/// 2 度めが来なかったときの音と、立ち上げ終わるまで、1 ビットも違わない。
+#[test]
+fn a_hit_while_a_second_seek_waits_has_the_weight_of_the_first() {
+    let first = (1, 60.0, Some(Turn::Seek(2.686_214_987_699_085_7)));
+    let again = (300, 170.510_978_866_592_9, Some(Turn::Seek(0.0)));
+    let scene = Scene {
+        gaps: vec![9_674, 4_468, 2_682, 13_464, 9_888, 5_199],
+        source_bpm: 170.510_978_866_592_9,
+        semitones: 0.0,
+        cents: 0.0,
+        region: (0.0, 1.0),
+        looped: None,
+        fade: 0.0,
+        steps: vec![first.clone(), again],
+        snap: vec![],
+        blocks: vec![1],
+    };
+    scene.check().expect("one hit, still rising");
+    let (out, ..) = scene.play();
+    let alone = Scene {
+        steps: vec![(301, first.1, first.2)],
+        ..scene
+    };
+    let (alone, ..) = alone.play();
+    assert!((out[11] - risen(11)).abs() < 1e-6, "{}", out[11]);
+    assert_eq!(out[..48], alone[..48]);
 }
 
 /// 打音が 110 フレームおきに 3 つ鳴る場面: 26 倍に縮めたループ。低く読むと、山の裾は、となりの打音まで届く。
