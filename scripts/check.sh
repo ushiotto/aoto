@@ -20,6 +20,7 @@
 #   frontend  フロントエンドの検査 (apps/desktop)
 #   lint      フロントエンドの、動かさない検査だけ (整形・lint・型)。書いているあいだに。中身は frontend に含まれる
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
+#   map       機能地図だけ (画像は撮らない)。画面の部品を足した・消した・名前や送るものを変えたら、push の前に。中身は visual に含まれる
 #   pictures  画面の画像を撮るだけ (.github/workflows/pictures.yml)。基準の画像とは比べない。中身は visual に含まれる
 #   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
 #   desktop-types  アプリ本体が、テストまで clippy を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
@@ -40,6 +41,11 @@ step() {
 
 need_node_modules() {
   [ -d apps/desktop/node_modules ] || (cd apps/desktop && npm ci)
+}
+
+# 本物の画面をブラウザで動かす。引数は playwright test と同じ。ブラウザは 1 度入れれば、2 度めからは何もしない。
+visual() {
+  (cd apps/desktop && npx playwright install chromium --only-shell && npm run visual -- "$@")
 }
 
 need_nextest() {
@@ -188,8 +194,7 @@ run() {
     visual)
       step "visual"
       need_node_modules
-      # ブラウザは 1 度入れれば、2 度めからは何もしない。
-      (cd apps/desktop && npx playwright install chromium --only-shell && npm run visual)
+      visual
       echo "画像: apps/desktop/visual/out/ (窓の大きさごと)、レポート: apps/desktop/visual/report/index.html"
       if [ "$(uname)" != "Linux" ]; then
         echo "注意: この OS では画像を作っただけで、基準の画像 (apps/desktop/visual/baseline) とは比べていません。"
@@ -197,11 +202,16 @@ run() {
         echo "      機能地図とデザインの決まり (角丸・フォント・色) は、ここでも検査しました。"
       fi
       ;;
+    map)
+      step "map"
+      need_node_modules
+      # 部品の調査 (map-survey) も、先に動く。
+      visual --project=map
+      ;;
     pictures)
       step "pictures"
       need_node_modules
-      (cd apps/desktop && npx playwright install chromium --only-shell &&
-        npm run visual -- --ignore-snapshots --project=laptop --project=small)
+      visual --ignore-snapshots --project=laptop --project=small
       ;;
     desktop)
       step "desktop"
@@ -239,7 +249,7 @@ run() {
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend lint visual pictures desktop desktop-types bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-types bench rust all)" >&2
       exit 2
       ;;
   esac

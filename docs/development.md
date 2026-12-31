@@ -19,6 +19,7 @@
 scripts/check.sh              # 全部。PR を出す前に
 scripts/check.sh fmt clippy   # 名前を並べると、その検査だけ
 scripts/check.sh lint          # 画面を書いているあいだ。整形・lint・型だけ (テストは動かない。frontend に含まれる)
+scripts/check.sh map           # 画面の部品を足した・消した・名前や送るものを変えたとき、push の前に。機能地図だけ (1〜2 分)
 scripts/check.sh fast -p aoto-engine chain::   # 書いているあいだ。最適化つきで速い。引数は cargo nextest run と同じ
 ```
 
@@ -41,6 +42,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `frontend` | `apps/desktop` の検査 (`npm run check` があればそれ、なければビルドとテスト) |
 | `lint` | `frontend` のはじめの部分だけ: Prettier、oxlint、stylelint、`tsc`。テストは動かさないので、書いているあいだに使う |
 | `visual` | 画面のスクリーンショット・機能地図・デザインの決まり (`apps/desktop/visual`)。画像を基準と比べるのは Linux (CI) だけ |
+| `map` | `visual` のうち、機能地図だけ。画面の部品を足した・消した・名前や送るものを変えたら、push の前に (落ちたら `scripts/update-visual.sh`) |
 | `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
 | `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
 
