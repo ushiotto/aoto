@@ -44,17 +44,28 @@ pub struct AssetSource {
     pub frames: u64,
 }
 
-/// デバイスの設定の中の、アセットを指す場所。足したら、使われているものを数えるところ ([`asset_uses`])・履歴・比べるところは、
-/// [`Self::ALL`] を見ているので、そのままでよい。変更の作り方だけは、[`Self::change`] を書くまで、コンパイルが通らない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AssetSlot {
+/// 場所の一覧から、型と [`AssetSlot::ALL`] を作る。
+macro_rules! asset_slots {
+    ($($(#[$doc:meta])* $slot:ident,)*) => {
+        /// デバイスの設定の中の、アセットを指す場所。足したら、使われているものを数えるところ ([`asset_uses`])・履歴・比べるところは、
+        /// [`Self::ALL`] を見ているので、そのままでよい。変更の作り方だけは、[`Self::change`] を書くまで、コンパイルが通らない。
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum AssetSlot {
+            $($(#[$doc])* $slot,)*
+        }
+
+        impl AssetSlot {
+            pub const ALL: [Self; [$(stringify!($slot)),*].len()] = [$(Self::$slot),*];
+        }
+    };
+}
+
+asset_slots! {
     /// サンプラーの音。
     Sample,
 }
 
 impl AssetSlot {
-    pub const ALL: [Self; 1] = [Self::Sample];
-
     /// デバイス `device_id` のこの場所を、`before` から `after` に書き換える変更。
     pub(crate) const fn change(
         self,
