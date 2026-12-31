@@ -1621,7 +1621,13 @@ proptest! {
                     Error::Command(why) if kind == FailureKind::Rejected => Some(Box::new(why.clone())),
                     _ => None,
                 };
-                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string(), found, why });
+                // アプリ自身の理由は、自分の種類を持たない断りと、理由を運ぶ種類にだけ付く。コマンドの理由とは、重ならない。
+                let app = refusal.app.clone();
+                prop_assert!(
+                    app.is_none() || why.is_none() && matches!(kind, FailureKind::Rejected | FailureKind::Audio),
+                    "{:?}: {:?}", error, app
+                );
+                prop_assert_eq!(refusal, Refusal { kind, message: error.to_string(), found, why, app });
                 // 音声の依頼を断った理由は、CLI への応答に種類つきで入る。
                 if let Error::Audio(refusal) = error {
                     prop_assert_eq!(

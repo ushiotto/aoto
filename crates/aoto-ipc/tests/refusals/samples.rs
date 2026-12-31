@@ -9,6 +9,7 @@ use aoto_core::{
     ParamError, ParamId, ParamValue, RackError, RoutingError, Supply, TimeError, TimeSignature,
     TrackRole, ValueError, WarpError,
 };
+use aoto_ipc::{AppReason, AudioRefusalReason, DiskRefusal, PresetPlace, StopReason};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
@@ -634,4 +635,177 @@ fn measured_value_errors() -> Vec<ValueError> {
             found: 300,
         },
     ]
+}
+
+/// 値で枝分かれしない、アプリの断りの理由。
+fn plain_of_the_app() -> Vec<AppReason> {
+    let path = || "/Users/me/Sounds/kick.wav".to_owned();
+    vec![
+        AppReason::NotAFile { path: path() },
+        AppReason::UnsupportedSound { path: path() },
+        AppReason::BrokenSound { path: path() },
+        AppReason::SoundOutOfRange { path: path() },
+        AppReason::LargeFile {
+            path: path(),
+            most: 1024 * 1024 * 1024,
+        },
+        AppReason::NewerProject { path: path() },
+        AppReason::NotAProject { path: path() },
+        AppReason::ManagedPlace { path: path() },
+        AppReason::ForeignFile { path: path() },
+        AppReason::OverProject,
+        AppReason::NoRoom {
+            needed: 2_000_000_000,
+            free: 1_000_000,
+        },
+        AppReason::ChangedMeanwhile { path: path() },
+        AppReason::FileBusy { path: path() },
+        AppReason::FolderExists { path: path() },
+        AppReason::StemsNeedFolder,
+        AppReason::LongExport {
+            seconds: 30_000.0,
+            most: 22_369.6,
+        },
+        AppReason::EmptyRange,
+        AppReason::UnreadableMidi { path: path() },
+        AppReason::TooManyMidiNotes { found: 5_000 },
+        AppReason::NoNoteToWrite,
+        AppReason::LongMidi,
+        AppReason::LongRest,
+        AppReason::SilentBounce,
+        AppReason::LongBounce {
+            turns: 8,
+            beats: 2_048.0,
+        },
+        AppReason::UnreadSounds {
+            names: "kick.wav, snare.wav".to_owned(),
+        },
+        AppReason::IsKey,
+        AppReason::LongLine { points: 9_000 },
+        AppReason::NoMemory,
+        AppReason::NoScene,
+        AppReason::NoHits,
+        AppReason::FadesInTheWay {
+            param: ClipParam::FadeInMs,
+        },
+        AppReason::ShortLoop,
+        AppReason::LongSound,
+        AppReason::NotLoaded,
+        AppReason::PresetTaken {
+            name: "Warm".to_owned(),
+        },
+        AppReason::BadPresetName,
+        AppReason::NewerPreset {
+            name: "Warm".to_owned(),
+        },
+        AppReason::BrokenPreset {
+            name: "Warm".to_owned(),
+        },
+        AppReason::PresetNotAsSeen {
+            name: "Warm".to_owned(),
+        },
+        AppReason::NoSuchPreset {
+            name: "Warm".to_owned(),
+        },
+        AppReason::PadSound {
+            pads: "C1, D1".to_owned(),
+        },
+        AppReason::FolderListed { path: path() },
+        AppReason::FolderNested {
+            path: path(),
+            other: "/Users/me/Sounds/Kits".to_owned(),
+        },
+        AppReason::TooManyFolders { most: 64 },
+        AppReason::NotAFolder { path: path() },
+        AppReason::OwnPlace {
+            folder: "/Users/me/Sounds".to_owned(),
+        },
+        AppReason::PunchIsOver,
+        AppReason::EmptyTake,
+        AppReason::TakePlaced,
+    ]
+}
+
+/// アプリの断りの理由の、すべての種類。
+pub fn of_the_app() -> Vec<AppReason> {
+    let path = || "/Users/me/Sounds/kick.wav".to_owned();
+    let mut all = plain_of_the_app();
+    let disk = [
+        DiskRefusal::Forbidden,
+        DiskRefusal::Full,
+        DiskRefusal::Gone,
+        DiskRefusal::ReadOnly,
+        DiskRefusal::Other,
+    ];
+    all.extend(disk.map(|why| AppReason::Disk { path: path(), why }));
+    let audio = [
+        AudioRefusalReason::NeedsApp,
+        AudioRefusalReason::EmptyChange,
+        AudioRefusalReason::UnknownDevice,
+        AudioRefusalReason::NoDevice,
+        AudioRefusalReason::UnsupportedSampleRate,
+        AudioRefusalReason::UnsupportedBuffer,
+        AudioRefusalReason::UnsupportedPair,
+        AudioRefusalReason::DevicesUnavailable,
+        AudioRefusalReason::MetersBusy,
+        AudioRefusalReason::OpenFailed,
+        AudioRefusalReason::UnknownMidiInput,
+        AudioRefusalReason::MidiUnavailable,
+        AudioRefusalReason::BadMidi,
+        AudioRefusalReason::NotPlaying,
+        AudioRefusalReason::InputBusy,
+        AudioRefusalReason::UnsupportedInput,
+        AudioRefusalReason::BadOffset,
+        AudioRefusalReason::PermissionDenied,
+        AudioRefusalReason::InputLost,
+        AudioRefusalReason::Precondition,
+        AudioRefusalReason::StaleListen,
+        AudioRefusalReason::Recording,
+        AudioRefusalReason::SoundNotAnswering,
+        AudioRefusalReason::BadLevel,
+        AudioRefusalReason::PadSilent,
+    ];
+    all.extend(audio.map(|why| AppReason::Audio { why }));
+    let stops = [
+        StopReason::ProjectReplaced,
+        StopReason::ProjectMoved,
+        StopReason::ProjectEdited,
+        StopReason::AssetChanged,
+        StopReason::SlotLost,
+        StopReason::TrackLost,
+        StopReason::SamplerChanged,
+        StopReason::SourceEdited,
+        StopReason::SceneLost,
+        StopReason::PadLost,
+        StopReason::PadTaken,
+        StopReason::TracksFull,
+        StopReason::ChainChanged,
+        StopReason::Quitting,
+    ];
+    all.extend(stops.map(|why| AppReason::Stopped { why }));
+    let places = [
+        PresetPlace::NoInstrumentHere,
+        PresetPlace::NeedsInstrument,
+        PresetPlace::InstrumentIsFixed,
+        PresetPlace::OtherPart,
+        PresetPlace::WholeRack,
+        PresetPlace::NotARack,
+        PresetPlace::NoLfoHere,
+    ];
+    all.extend(places.map(|why| AppReason::PresetMisfit {
+        name: "Warm".to_owned(),
+        why,
+    }));
+    all.extend(
+        [
+            None,
+            Some(Box::new(AppReason::BrokenSound { path: path() })),
+        ]
+        .map(|first| AppReason::SeveralRefused {
+            of: 3,
+            refused: 2,
+            first,
+        }),
+    );
+    all
 }

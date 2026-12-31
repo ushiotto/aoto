@@ -15,7 +15,12 @@ const silent: Meter = { peak_db: [null, null], rms_db: [null, null], samples_ove
 async function openCompressor(key: number | null) {
   const devices = [...track().devices, compressorDevice({ key })];
   const tracks = [track({ devices }), track({ id: 11, name: "Kick" }), track({ id: 12, name: "Pad" })];
-  const refused_keys = [{ device: 1008, sources: [{ reason: "a loop", to: [10, 12] }] }];
+  const refused_keys = [
+    {
+      device: 1008,
+      sources: [{ why: { name: "routing", of: { name: "loop", of: 10 } } as const, to: [10, 12] }],
+    },
+  ];
   serve(view({ project: project({ tracks }), refused_keys }));
   answering(chainApp);
   const user = await renderApp();
@@ -32,7 +37,7 @@ test("the key is chosen by ID, back to the own input too, and a refused one says
   expect(options.map(({ text, disabled }) => [text, disabled])).toEqual([
     ["自分の入力", false],
     ["02 Kick", false],
-    ["03 Pad — a loop", true],
+    [expect.stringMatching(/^03 Pad — 「Bass」の音が、自分に戻ってきます/u), true],
   ]);
   const command = { type: "device_set_key", track: { id: 10 }, device: { id: 1008 } };
   await user.selectOptions(select, "11");

@@ -3,39 +3,24 @@
 #![cfg(test)]
 
 mod common;
+#[path = "common/contents.rs"]
+mod contents;
+#[path = "common/opening.rs"]
+mod opening;
 
 use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, Instrument, ParamId, Session};
 use aoto_file::format::{decode, encode};
-use aoto_file::validation::validate;
+use contents::{json_of, without_history};
+use opening::opens;
 use serde_json::{json, Value};
 
 /// パッドが入った版の、1 つ前。
 const BEFORE: u64 = 33;
 
-/// 開くときの検査をすべて通るか。だめなら、その文。
-fn opens(file: &Value) -> Result<Session, String> {
-    let session = decode(&file.to_string()).map_err(|error| error.to_string())?;
-    validate(&session).map_err(|error| error.to_string())?;
-    Ok(session)
-}
-
-fn json_of(session: &Session) -> Value {
-    serde_json::from_str(&encode(session).expect("encode")).expect("json")
-}
-
 fn sample() -> Value {
     serde_json::from_str(&fixture(&format!("v{}-pads.aoto", BEFORE + 1))).expect("json")
-}
-
-/// 履歴のない、`file` の写し。
-fn without_history(file: &Value) -> Value {
-    let mut bare = file.clone();
-    for side in ["undo", "redo"] {
-        bare["payload"]["history"][side] = json!([]);
-    }
-    bare
 }
 
 /// 1 つ前の版のどの見本も、番号のほかは変わらずに開く: パッドのない文書に、新しい項目は現れない。

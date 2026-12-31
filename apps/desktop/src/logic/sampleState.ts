@@ -1,6 +1,6 @@
 // サンプラーの音の読み込みの状態を、画面に出す文と、できることにする。DOM に依存しない。
 import type { Asset, AssetId, SampleState, SampleStatus, View } from "../types";
-import { formatBytes } from "./recoveryDialog";
+import { formatBytes } from "./bytes";
 
 /** 状態ごとに、利用者ができること。`choose` は別の音を選ぶ、`list` は足りないファイルの一覧を出す。 */
 export type SampleRemedy = "locate" | "verify" | "choose" | "list";

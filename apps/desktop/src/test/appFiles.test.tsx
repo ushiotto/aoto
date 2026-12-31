@@ -127,7 +127,7 @@ test("a file request that fails does not reload, and the gesture it ended stays 
   await user.click(faster);
   answering({ kind: "rejected", message: "the disk is full" });
   await user.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText("the disk is full");
+  await screen.findByTitle("the disk is full");
   // 保存の前に確かめるための 1 回だけ読む (起動時と合わせて 2 回)。断られたあとには読み直さない。
   expect(reads()).toBe(2);
   answering({});

@@ -113,8 +113,7 @@ test("the strip says what the kind says, and leaves the app's own words to the t
   expect(told?.event).toMatchObject({ error: "録音していません", full: "録音していません: nothing is being recorded" });
   const plain = { kind: "rejected", message: "no" } as const;
   const own = reportOf({ sent: true, request: FASTER, outcome: { ok: false, refusal: plain }, dropped: 0 });
-  expect(own?.event).toMatchObject({ error: "no" });
-  expect(own?.event).not.toHaveProperty("full");
+  expect(own?.event).toMatchObject({ error: "実行できませんでした", full: "no" });
 });
 
 test("a refusal with a text of its own keeps the English for the title, and the count of what was not sent is in both", () => {

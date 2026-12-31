@@ -4,7 +4,7 @@ import type { DialogOperations, DialogView } from "./closeDialog";
 import { isFactory, shownName } from "./presetName";
 import { contentsOf } from "./presetRows";
 import type { SeenPreset } from "./presets";
-import { formatBytes } from "./recoveryDialog";
+import { formatBytes } from "./bytes";
 
 /** 一覧で見た 1 つについて、していること。`what` は、何が入っているか。 */
 type About<Do extends string> = { do: Do; what: string } & SeenPreset;

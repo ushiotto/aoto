@@ -110,7 +110,13 @@ impl State {
         }
         thread::yield_now();
         let mut s = self.session.lock().expect("lock");
-        let rejected = |message: String| Response::Error(Failure::Rejected { message, why: None });
+        let rejected = |message: String| {
+            Response::Error(Failure::Rejected {
+                message,
+                why: None,
+                app: None,
+            })
+        };
         let response = match request {
             Request::Show => Response::ok(self.answer(&s)),
             Request::Dispatch {
@@ -464,6 +470,7 @@ fn rejected(message: &str) -> Response {
     Response::Error(Failure::Rejected {
         message: message.to_owned(),
         why: None,
+        app: None,
     })
 }
 
@@ -665,6 +672,7 @@ fn the_wire_format_is_one_json_object_per_line() {
             Failure::Rejected {
                 message: "m".to_owned(),
                 why: None,
+                app: None,
             },
         ),
         (
@@ -2413,6 +2421,7 @@ fn call_does_not_ask_another_server_and_does_not_read_a_refusal_as_the_first_att
         Failure::Rejected {
             message: "m".to_owned(),
             why: None,
+            app: None,
         },
         Failure::Stale {
             message: "m".to_owned(),
@@ -2788,6 +2797,7 @@ fn start_telling(
         aoto_ipc::Reply::new(Response::Error(Failure::Rejected {
             message: message.clone(),
             why: None,
+            app: None,
         }))
         .then(move |complete| tell.send(complete).expect("tell"))
     })

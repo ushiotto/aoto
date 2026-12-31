@@ -4,7 +4,7 @@ use aoto_core::{CommandError, Revision};
 use serde::{Deserialize, Serialize};
 
 use crate::version;
-use crate::{AudioRefusalReason, DocumentId, FileIdentity};
+use crate::{AppReason, AudioRefusalReason, DocumentId, FileIdentity};
 
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
@@ -31,6 +31,10 @@ pub enum Failure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         why: Option<Box<CommandError>>,
+        /// コマンドの理由ではないもの (ファイル、書き出し、プリセットなど) のうち、画面が言えるもの。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        app: Option<Box<AppReason>>,
     },
     /// 依頼が前提にした文書か revision ([`Expected`]) が、いまと違う。状態は変わっていない。
     #[error("{message}")]
@@ -68,7 +72,13 @@ pub enum Failure {
     /// 仕事をやめた (頼まれた、別のプロジェクトに替わった、別の場所に保存した、アプリを終える)。
     /// 参照も、書きかけも残っていない。
     #[error("{message}")]
-    Cancelled { message: String },
+    Cancelled {
+        message: String,
+        /// 頼んだ人がやめたのでなければ、その理由。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        app: Option<Box<AppReason>>,
+    },
     /// 見つけた音を読む仕事 (`sound_outline`) に、あとから来た頼みが代わった。音に悪いところはない。何も変わっていない。
     #[error("{message}")]
     Replaced { message: String },
@@ -256,6 +266,10 @@ pub struct Refusal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub why: Option<Box<CommandError>>,
+    /// コマンドの理由ではないものなら ([`Failure::Rejected`])、こちら。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub app: Option<Box<AppReason>>,
 }
 
 impl From<&Failure> for Refusal {
@@ -269,6 +283,11 @@ impl From<&Failure> for Refusal {
             },
             why: match failure {
                 Failure::Rejected { why, .. } => why.clone(),
+                _ => None,
+            },
+            app: match failure {
+                Failure::Rejected { app, .. } | Failure::Cancelled { app, .. } => app.clone(),
+                Failure::Audio { reason, .. } => Some(Box::new(AppReason::Audio { why: *reason })),
                 _ => None,
             },
         }
