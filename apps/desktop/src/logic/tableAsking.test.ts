@@ -14,10 +14,12 @@ const REPORT: TableCutReport = {
   waves: [],
 };
 const running = (id: JobId, kind: Job["kind"] = "bounce"): Job => ({ id, kind, state: "running", done_bytes: 0 });
-const settle = () =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, 0);
-  });
+/** 届いた答えの続きが、終わるまで。 */
+const settle = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
 
 /** 尋ねる先を、手で進める。 */
 function scene() {
