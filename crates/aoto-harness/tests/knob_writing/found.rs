@@ -856,3 +856,23 @@ fn a_stop_that_does_not_wait_keeps_what_was_moved_before_it() {
     let end = rig.at(PAN, 1.2);
     assert!(close(end, 0.0), "{end:?}");
 }
+
+/// 別の手が同じ値を同じところで触っても、線は変わらず、段もできない。次に動かした手が、それを書いたときも。
+#[test]
+fn the_same_line_written_by_another_hand_is_no_step_of_its_own() {
+    let mut rig = Rig::armed(4.0);
+    let depth = |rig: &Rig| rig.app.document().session().undo_depth();
+    let (start, untouched) = (depth(&rig), rig.clip(0));
+    rig.turn_now("a", 0.5);
+    rig.run(turn(MixParam::Pan, 0.5));
+    let first = rig.clip(0);
+    assert_ne!(first, untouched, "a の線は、もう書いた");
+    assert_eq!(depth(&rig), start + 1);
+    rig.turn_now("a", 0.0);
+    assert_eq!(rig.clip(0), first, "同じ線");
+    assert_eq!(depth(&rig), start + 2, "増えたのは、0 にした段だけ");
+    rig.run(Command::Undo);
+    assert!(close(Some(rig.project().tracks[0].strip.pan.into()), 0.5));
+    rig.run(Command::Undo);
+    assert_eq!(rig.clip(0), untouched);
+}
