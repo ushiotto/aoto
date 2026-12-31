@@ -174,7 +174,7 @@
 | トラックをバウンスするダイアログを開く (トラックの欄の I/O の面) | — | Tab でボタンへ移り、Enter か Space | — |
 | 選んだとおりに、トラックの音を書いて、新しいオーディオトラックにする | — | Tab でボタンへ移り、Enter か Space | `aoto --live bounce <TRACK> <SCENE> --turns <N>` |
 | 前の周の余韻が重なった、最後の 1 周だけを書く・書かない | — | Tab でボタンへ移り、Enter か Space | — |
-| もとのトラックを、消す・ミュートして残す | — | Tab でボタンへ移り、Enter か Space | — |
+| もとのトラックを、消す・オフにして残す | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスでできたクリップか配置を選んで見せる | — | Tab でボタンへ移り、Enter か Space | — |
 | バウンスの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 空のスロットに置く MIDI ファイルを選んで、読む (音を探す欄か、空のスロットの欄から) | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-read <FILE>` |
