@@ -78,6 +78,17 @@ fn a_save_with_a_hand_on_a_knob_can_be_cut_off_anywhere() {
     drop(rig);
 
     let crashes = std::mem::take(&mut *seen.lock().expect("lock"));
+    // 装置に届かせるのは、保存の始まりを書いたあとの 1 度だけ。電源が切れても線が残るのは、線がその前にあるときだけ。
+    let mut lines = 0;
+    for bytes in crashes.iter().flat_map(BTreeMap::values) {
+        let text = String::from_utf8_lossy(bytes);
+        let Some((until, after)) = text.split_once(r#" {"saving":"#) else {
+            continue;
+        };
+        assert!(until.contains(r#" {"draw":"#) && !after.contains(r#" {"draw":"#));
+        lines += 1;
+    }
+    assert!(lines > 0, "the line was never seen");
     let mut written = 0;
     for (at, left) in crashes.iter().enumerate() {
         for own in [&recovery, &folder.to_path_buf()] {

@@ -547,6 +547,12 @@ impl Model {
         self.gesture = hand;
     }
 
+    /// 書き始めた保存。触っているものを書いて、線がなくても、続いているジェスチャーを終わらせる。
+    pub fn begin_save(&mut self, rig: &Rig) {
+        self.end_all(rig);
+        self.gesture = None;
+    }
+
     /// Undo が通るはずか。
     pub fn undo(&mut self) -> bool {
         self.gesture = None;

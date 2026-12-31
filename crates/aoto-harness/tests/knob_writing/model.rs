@@ -437,7 +437,7 @@ fn run(steps: Vec<Step>, stage: Stage, taken: &std::path::Path) -> Result<(), Te
                 // 保存は、書き始めてから断られたら、触っているものを、そこまでで書いて終わらせる (#523)。
                 let began = matches!(request, Request::Save { path: Some(_), .. });
                 if began {
-                    model.end_all(&rig);
+                    model.begin_save(&rig);
                 }
                 prop_assert!(rig.app.execute(&request).is_err(), "{kind}");
                 if !began {
