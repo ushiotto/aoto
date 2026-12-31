@@ -16,7 +16,7 @@
 //! - 途中から: 頭出し・開始・起動では、前のクリップから来た音を捨て、そこで鳴っているノートを、過ぎた時刻つきで並びに入れる。
 //!   何も鳴らしていないアルペジエーターは、いまのステップの途中から鳴らす。アルペジエーターの並びが変わったら、変わったところから後ろを
 //!   同じように作り直す。
-//!   並びの頭は、鳴っている音のうち、いちばん新しいものから数える。離れて、ホールドもされていない鍵は、数えない。
+//!   並びの頭は、鳴っている音のうち、いちばん新しいものから数える。離れて、ホールドもされていない鍵は、入り直したフレームで離れたものも、数えない。
 //! - 1 フレームの順は、離れる音が先、鳴り始める音が後。同じフレームで押して離した鍵は、なかったことになる。
 //! - 古さは、鳴り始めたフレーム、弾いた鍵 (弾いた順)、クリップのノート (拍、並び順) の順。途中から入っても、同じ順で数える。
 //! - 鳴らし始めるのは、クリップと鍵の合計で、加工したあとの数で 1 フレームに 32 個、128 フレームの区切りごとに 64 個まで。はじめの
@@ -589,6 +589,8 @@ struct Reference {
     returning: Vec<Event>,
     /// 上限を超えて、鳴らさなかったことがあるか。
     crowded: bool,
+    /// クリップに入り直したフレーム。
+    entered: Option<u64>,
     frame: u64,
 }
 
@@ -624,6 +626,7 @@ impl Reference {
             pressed: Vec::new(),
             returning: Vec::new(),
             crowded: false,
+            entered: None,
             frame: 0,
         };
         own.read(session);
@@ -878,12 +881,19 @@ impl Reference {
         self.drop(Origin::is_note);
         self.returning
             .retain(|own| matches!(own, Event::On(Cause::Origin(Origin::Key(_)), ..)));
-        let enters = self.clip().is_some();
-        for stage in &mut self.stages {
-            stage.last[0] = None;
-            // 並びの頭を決めるのは、いまも持っている鍵だけ。
-            if enters {
-                stage.last[1] = stage.held.iter().map(|own| own.on).max();
+        self.stages
+            .iter_mut()
+            .for_each(|stage| stage.last[0] = None);
+        self.entered = self.clip().map(|_| self.frame);
+        self.recount();
+    }
+
+    /// クリップに入り直したフレームなら、並びの頭を決めるのは、いまも持っている鍵だけ。そのフレームで離れた鍵は、もう持っていない。
+    fn recount(&mut self) {
+        if self.entered == Some(self.frame) {
+            for stage in &mut self.stages {
+                let keys = stage.held.iter().filter(|own| !own.tone.origin.is_note());
+                stage.last[1] = keys.map(|own| own.on).max();
             }
         }
     }
@@ -1088,6 +1098,7 @@ impl Reference {
         for deed in deeds {
             self.play(*deed);
         }
+        self.recount();
         if let Some((start, end)) = self.looped.filter(|_| self.rolling) {
             if self.tick(0) <= end && end < self.tick(1) {
                 let by = end - start;
@@ -3938,5 +3949,103 @@ fn turning_a_knob_does_not_move_the_pattern_of_keys_without_a_clip() {
         let still = pattern(rolling, false);
         assert!(still.iter().all(|own| own.len() == 1), "{still:?}");
         assert_eq!(pattern(rolling, true), still, "{rolling}");
+    }
+}
+
+/// 鍵の離し方。
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    Finger,
+    Pedal,
+    Unplugged,
+    /// もう離して、ホールドで続いている鍵の、鍵盤を抜く。
+    UnpluggedHeld,
+}
+
+/// 入り直したフレームで離した鍵は、入り直す前に離したのと同じ: クリップの並びを変えない。起動でも、開始でも、頭出しでも、ペダルや端末ごと
+/// 離しても同じ。
+#[test]
+fn a_key_let_go_on_the_frame_a_clip_is_entered_does_not_move_the_pattern() {
+    let pedal = |value| {
+        let (channel, controller) = (0, 64);
+        from(MidiMessage::Control {
+            channel,
+            controller,
+            value,
+        })
+    };
+    let entries = [
+        Command::ClipLaunch {
+            track: 1.into(),
+            scene: 1.into(),
+        },
+        Command::TransportStart,
+        Command::TransportSeek {
+            position: SongPosition::Beats(0.5),
+        },
+    ];
+    for entry in entries {
+        let pattern = |last: usize, way: Way| {
+            let mut session = arpeggio(&[(ParamId::ArpOctaves, 4.0.into())]);
+            if matches!(way, Way::UnpluggedHeld) {
+                run(&mut session, &set(1, ParamId::ArpHold, BandSwitch::Enabled));
+            }
+            run(&mut session, &arm(true));
+            let at_once = Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::None,
+            };
+            run(&mut session, &at_once);
+            launch(&mut session);
+            let mut engine = Engine::new(RATE);
+            // 押さえたままの鍵と、あとから弾いて、入り直すところで離す鍵。
+            // もう 1 つの鍵盤で弾く: 抜いても、押さえたままの鍵は残る。
+            let other = |message| LiveDeed::Message {
+                source: LiveSource(9),
+                message,
+            };
+            let (channel, key, velocity) = (0, 90, 100);
+            let mut keys = vec![
+                (500, on(40, 100)),
+                (
+                    1_500,
+                    other(MidiMessage::NoteOn {
+                        channel,
+                        key,
+                        velocity,
+                    }),
+                ),
+            ];
+            let up = other(MidiMessage::NoteOff { channel, key });
+            match way {
+                Way::Finger => keys.push((last, up)),
+                Way::Pedal => keys.extend([(1_600, pedal(127)), (1_700, up), (last, pedal(0))]),
+                Way::Unplugged => keys.push((last, LiveDeed::Release(LiveSource(9)))),
+                Way::UnpluggedHeld => {
+                    keys.extend([(1_700, up), (last, LiveDeed::Release(LiveSource(9)))]);
+                }
+            }
+            play(&mut engine, &planned(&session), &keys, 0, 2_300);
+            if entry == Command::TransportStart {
+                run(&mut session, &Command::TransportStop);
+            }
+            play(&mut engine, &planned(&session), &keys, 2_300, 300);
+            run(&mut session, &entry);
+            let plan = planned(&session);
+            play(&mut engine, &plan, &keys, 2_600, 500);
+            // 入り直したところで鳴っていたステップは飛ばし、次から比べる。鳴るのは、1,000 フレームのうちの 500。
+            let quarter = |_| {
+                play(&mut engine, &plan, &[], 0, 250);
+                sounding(&engine)
+            };
+            (0..20).map(quarter).collect::<Vec<_>>()
+        };
+        for way in [Way::Finger, Way::Pedal, Way::Unplugged, Way::UnpluggedHeld] {
+            let before = pattern(2_599, way);
+            assert!(
+                before.iter().any(|own| !own.is_empty()),
+                "{entry:?}, {way:?}: {before:?}"
+            );
+            assert_eq!(pattern(2_600, way), before, "{entry:?}, {way:?}");
+        }
     }
 }

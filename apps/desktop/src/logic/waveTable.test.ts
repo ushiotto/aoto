@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { CHOICES } from "../parameters";
-import { bentTo, wavePath } from "./waveTable";
+import { bentTo, wavePath, wavesOf } from "./waveTable";
 
 const outline = (wt_table: (typeof CHOICES.wt_table)[number], wt_position: number, wt_warp = 0) =>
-  wavePath({ wt_table, wt_position, wt_warp })
+  wavePath(wavesOf({ wt_table }, []), { wt_position, wt_warp })
     .slice(1, -1)
     .split("L")
     .map((point) => {
@@ -37,7 +37,7 @@ test("a wave too fine for the plot is a band, not a flat line", () => {
 });
 
 test("every table has a picture that changes with the position, up to the very end", () => {
-  for (const table of CHOICES.wt_table) {
+  for (const table of CHOICES.wt_table.filter((name) => name !== "own")) {
     const [start, middle, end] = [0, 0.51, 1].map((position) => JSON.stringify(drawn(table, position)));
     expect(new Set([start, middle, end]).size).toBe(3);
     expect(end).not.toContain("null");
@@ -58,4 +58,16 @@ test("the warp squeezes the first half towards the start and keeps both ends", (
   const xs = drawn("shapes", 0.3, 0.8).map(({ x }) => x);
   expect(xs).toEqual(xs.toSorted((a, b) => a - b));
   expect(xs[64]).toBeCloseTo(108, 5);
+});
+
+const at = (waves: readonly string[], wt_position: number) => wavePath(waves, { wt_position, wt_warp: 0 });
+
+test("the table of a file is drawn from the picture of the app, and not before it is there", () => {
+  expect(at(wavesOf({ wt_table: "own" }, []), 0.5)).toBe("");
+  const [low, high] = ["0".repeat(256), "z".repeat(256)];
+  const two = wavesOf({ wt_table: "own" }, [low, high]);
+  expect([0, 0.5, 1].map((position) => at(two, position).split("L")[0])).toEqual(["M0 100", "M0 50", "M0 0"]);
+  // 波形が 1 つなら、どの位置でも同じ絵。
+  expect(new Set([0, 0.4, 1].map((position) => at([high], position)))).toEqual(new Set([at([high], 0)]));
+  expect(at([high], 1)).toMatch(/^M0 0L/u);
 });

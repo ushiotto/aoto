@@ -14,6 +14,8 @@
 )]
 
 mod answers;
+#[cfg(test)]
+mod answers_tests;
 mod audio;
 mod audio_control;
 mod audio_devices;
@@ -57,6 +59,7 @@ mod scroll;
 mod scroll_tests;
 #[cfg(test)]
 mod search_tests;
+mod silence;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -66,7 +69,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use aoto_app::{LibraryHome, SoundHome};
-use aoto_ipc::{AudioStatus, Refusal, Request};
+use aoto_ipc::{AudioStatus, Refusal, Request, SendTurn};
 use tauri::{Emitter, Manager, RunEvent};
 
 use answers::{ends_the_app, give, notify_window, serve_cli, Given};
@@ -76,18 +79,21 @@ use menu::{menu, QUIT_MENU};
 use places::{memory_at, preferences_at, recovery_dir};
 use state::AppState;
 
-/// 画面からの依頼。`request` は CLI が送るものと同じ形。
+/// 画面からの依頼。`request` は CLI が送るものと同じ形。答えを待つのは、画面のスレッドではない ([`answers::apart`])。
 #[tauri::command]
-fn execute(
+async fn execute(
     app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
     request: Request,
+    turn: SendTurn,
 ) -> Result<Given, Refusal> {
-    let result = give(&state, &request);
-    if ends_the_app(&request, &result) {
-        closing::end_the_process(&app);
-    }
-    result
+    answers::apart(move || {
+        let result = give(&app.state::<AppState>(), &request, Some(&turn));
+        if ends_the_app(&request, &result) {
+            closing::end_the_process(&app);
+        }
+        result
+    })
+    .await
 }
 
 /// 画面に出せない不具合を標準エラーに書く (ターミナルから起動したときに見える)。

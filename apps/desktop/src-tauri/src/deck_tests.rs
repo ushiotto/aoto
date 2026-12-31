@@ -550,7 +550,7 @@ fn open_first(rig: &Rig) -> super::answers::Given {
         track: 1.into(),
         scene: 1.into(),
     };
-    super::answers::give(&rig.state, &request).expect("read")
+    super::answers::give(&rig.state, &request, None).expect("read")
 }
 
 /// 割り当てたつまみの知らせの番号も、続けて読む表示と同じ。つまみは、クリップを変えない。

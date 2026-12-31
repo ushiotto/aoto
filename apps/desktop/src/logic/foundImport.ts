@@ -3,12 +3,12 @@ import { lostText, type Choice } from "./soundChoice";
 import type { Imported, ImportTarget, Project, SceneId, SoundEntry } from "../types";
 import type { FoundWave } from "./foundOutline";
 import { plain } from "./plainText";
-import { samplerOf } from "./sampler";
+import { samplerOf, TABLE_FORM, waveTableOf } from "./sampler";
 import { chosenSlot, openEmpty, slotIds, type Chosen, type Slot } from "./slots";
 import { soundRow } from "./sounds";
 
 export interface FoundTarget {
-  what: "slot" | "sampler" | "pad" | "new_track" | "sliced" | "project" | "midi" | "several";
+  what: "slot" | "sampler" | "table" | "pad" | "new_track" | "sliced" | "project" | "midi" | "several";
   /** ボタンの文字: 押す前に、どこへ入るかが分かる。 */
   label: string;
   title: string;
@@ -54,6 +54,12 @@ export function foundTargets(project: Project, selected: Chosen | null): FoundTa
     const place = `${plain(track.name)} › サンプラー`;
     const into = { type: "sampler" as const, track: { id: track.id } };
     targets.push({ what: "sampler", label: place, title: `この音を取り込み、${place} の音にする`, into });
+  }
+  if (track !== undefined && waveTableOf(project, track.id) !== null) {
+    const place = `${plain(track.name)} › ウェーブテーブル`;
+    const into = { type: "table" as const, track: { id: track.id } };
+    const title = `この音を取り込み、${place} の表にする (${TABLE_FORM})`;
+    targets.push({ what: "table", label: place, title, into });
   }
   const picked = project.scenes.findIndex(({ id }) => id === at?.scene);
   const number = Math.max(picked, 0);

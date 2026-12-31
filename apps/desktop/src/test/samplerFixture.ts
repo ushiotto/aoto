@@ -4,6 +4,7 @@ import type { Asset, AssetId, AssetSource, ReadAnswer, Request, View } from "../
 
 /** サンプラーの設定の既定値 (パラメータの表から)。 */
 export const SAMPLER = {
+  table: null,
   sample: null,
   smp_start: 0,
   smp_end: 1,
@@ -107,4 +108,16 @@ export function outlineOf(
   };
   const outline = { asset: found.id, content, span, ...sound };
   return { document: current.document, revision: current.revision, sample_outline: outline };
+}
+
+/** 表の絵を頼まれた答え。読み込んだ表のものだけがある。はじめの波形は下の端、あとの波形は上の端。 */
+export function tableBy(
+  { project, samples, document, revision }: View,
+  { asset: asked }: Extract<Request, { op: "table_outline" }>,
+): ReadAnswer | null {
+  const found = project.assets?.find((one) => typeof asked !== "number" && one.id === asked.id);
+  const state = samples?.find((one) => one.asset === found?.id && one.form === "table")?.state;
+  if (found === undefined || state !== "ready") return null;
+  const waves = ["0".repeat(256), "z".repeat(256)];
+  return { document, revision, table_outline: { asset: found.id, content: found.source.content, waves } };
 }

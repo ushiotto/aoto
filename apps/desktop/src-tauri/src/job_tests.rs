@@ -94,7 +94,7 @@ pub(super) fn wav(frames: u32) -> Vec<u8> {
 #[test]
 fn edits_stops_shows_and_the_tick_go_on_while_a_job_is_being_prepared() {
     let bench = Bench::new("tick");
-    let started = answer(&bench.state, &bench.import()).expect("begin");
+    let started = answer(&bench.state, &bench.import(), None).expect("begin");
     assert!(started.started.is_some());
     // 進めない: 準備は、いつまでも途中。
     let work = bench.work();
@@ -139,10 +139,10 @@ fn the_result_of_a_job_goes_to_the_side_that_started_it() {
 
     let cancel = Request::JobCancel { job: None };
     reply_to_cli(&bench.state, &bench.import(), |_| {});
-    answer(&bench.state, &cancel).expect("cancel");
+    answer(&bench.state, &cancel, None).expect("cancel");
     assert_eq!(bench.state.work_through(bench.work()), Told::Nothing);
 
-    answer(&bench.state, &bench.import()).expect("begin");
+    answer(&bench.state, &bench.import(), None).expect("begin");
     reply_to_cli(&bench.state, &cancel, |_| {});
     match bench.state.work_through(bench.work()) {
         Told::Ended(end) => {
@@ -158,7 +158,7 @@ fn the_result_of_a_job_goes_to_the_side_that_started_it() {
 #[test]
 fn quitting_waits_for_the_job_to_clean_up_but_not_forever() {
     let bench = Bench::new("quit");
-    answer(&bench.state, &bench.import()).expect("begin");
+    answer(&bench.state, &bench.import(), None).expect("begin");
     let work = bench.work();
     let quit = Request::Quit {
         discard: true,
@@ -191,12 +191,12 @@ fn a_scan_goes_on_beside_a_job_and_quitting_does_not_wait_for_it() {
         expected,
     };
     let scan = Request::SoundScan { expected };
-    answer(&bench.state, &add).expect("add");
+    answer(&bench.state, &add, None).expect("add");
     let told = bench.state.scan_through(next());
     assert!(matches!(told, Told::Ended(end) if end.request == add));
 
-    let scanning = answer(&bench.state, &scan).expect("begin").started;
-    let importing = answer(&bench.state, &bench.import()).expect("begin");
+    let scanning = answer(&bench.state, &scan, None).expect("begin").started;
+    let importing = answer(&bench.state, &bench.import(), None).expect("begin");
     assert_ne!(importing.started, scanning);
     assert_eq!(importing.scan.as_ref().map(|it| it.id), scanning);
     let going = next();
@@ -240,7 +240,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         expected,
     };
     for request in [add, Request::SoundScan { expected }] {
-        answer(&bench.state, &request).expect("begin");
+        answer(&bench.state, &request, None).expect("begin");
         bench
             .state
             .scan_through(bench.scans.try_recv().expect("it"));
@@ -250,7 +250,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         limit: None,
         after: None,
     };
-    answer(&bench.state, &search).expect("search");
+    answer(&bench.state, &search, None).expect("search");
     let begun = bench.searches.try_recv().expect("the search");
     let Told::Ended(end) = bench.state.search_through(begun) else {
         panic!("the search was not told");
@@ -276,10 +276,10 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
         told.collect::<Vec<_>>()
     };
 
-    let first = answer(&bench.state, &outline).expect("begin").started;
+    let first = answer(&bench.state, &outline, None).expect("begin").started;
     let hung = bench.reads.try_recv().expect("the read");
     super::answers::handle(&bench.state, &outline, From::Cli).expect("begin");
-    let last = answer(&bench.state, &outline).expect("begin").started;
+    let last = answer(&bench.state, &outline, None).expect("begin").started;
     let first = first.map(|id| (id, FailureKind::Replaced));
     // CLI が始めたものは、待っている CLI が尋ねる。
     assert_eq!(
@@ -305,7 +305,7 @@ fn a_read_that_ends_before_its_thread_is_told_once() {
     assert_eq!(bench.state.tend_lanes(Duration::ZERO), []);
 
     // 終えるとき: 見回りもスレッドも待たずに、やめたことが届く (#207)。
-    let last = answer(&bench.state, &outline).expect("begin").started;
+    let last = answer(&bench.state, &outline, None).expect("begin").started;
     let hung = bench.reads.try_recv().expect("the read");
     let quit = Request::Quit {
         discard: true,
@@ -367,12 +367,12 @@ fn progress_is_told_when_it_changes_and_again_from_time_to_time_until_the_end() 
 fn the_end_of_a_job_reaches_its_starter_even_when_the_next_job_starts_at_once() {
     for _ in 0..200 {
         let bench = Bench::new("next");
-        answer(&bench.state, &bench.import()).expect("begin");
+        answer(&bench.state, &bench.import(), None).expect("begin");
         let work = bench.work();
         std::thread::scope(|scope| {
             let told = scope.spawn(|| bench.state.work_through(work));
             // 前の仕事が確定したとたんに、次を始める。
-            while answer(&bench.state, &Request::AssetVerify).is_err() {
+            while answer(&bench.state, &Request::AssetVerify, None).is_err() {
                 std::hint::spin_loop();
             }
             let told = told.join().expect("join");
@@ -389,7 +389,7 @@ fn the_end_of_a_job_reaches_its_starter_even_when_the_next_job_starts_at_once() 
 #[test]
 fn the_preparation_does_not_need_the_app_lock() {
     let bench = Bench::new("lock");
-    answer(&bench.state, &bench.import()).expect("begin");
+    answer(&bench.state, &bench.import(), None).expect("begin");
     let work = bench.work();
     std::thread::scope(|scope| {
         let app = bench.state.app();

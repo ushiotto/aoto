@@ -710,14 +710,17 @@ impl Performance {
         task: Task<'_, F>,
         folder: &AssetFolder,
     ) -> Result<(AssetSource, Ready<F>, Heard), Error> {
-        let (samples, states, _gathered) = self.sounds.ready(&self.project);
+        let (samples, states, _gathered) = self.sounds.ready(&task.files, &self.project);
         let unready = states.iter().filter(|own| own.state != SampleStatus::Ready);
         let assets = &self.project.assets;
         let names = unready.map(|own| {
             let asset = assets.iter().find(|it| it.id == own.asset);
             asset.map_or_else(|| own.asset.to_string(), |it| it.source.name.clone())
         });
-        let names = names.collect::<Vec<_>>().join(", ");
+        // 音にも表にも使っていれば、続けて 2 つある。名前は 1 度だけ言う。
+        let mut names: Vec<_> = names.collect();
+        names.dedup();
+        let names = names.join(", ");
         if !names.is_empty() {
             return Err(BounceError::Unready { names }.into());
         }

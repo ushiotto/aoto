@@ -180,6 +180,13 @@ export const sameSampler: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
   const sampler = samplerOf(now, track.id);
   return sampler !== null && sampler.id === samplerOf(seen, track.id)?.id;
 };
+const tableIn = (project: Project, track: Id) =>
+  trackIn(project, track)?.devices.find((device) => device.kind === "instrument")?.table;
+
+/** 覚えている表 (音声ファイル) が、見ていたもの。 */
+export const sameTable: Premise<{ track: Id }> = ({ track }, { seen, now }) =>
+  tableIn(now, track) === tableIn(seen, track);
+
 const instrumentIn = (project: Project, track: Id) =>
   trackIn(project, track)?.devices.find((device) => device.kind === "instrument")?.instrument;
 /** トラックの音源の種類が、見ていたまま。 */

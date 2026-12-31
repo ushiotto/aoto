@@ -68,7 +68,7 @@ fn every_setting_reaches_the_sound() {
     let own = |settings: &[(ParamId, ParamValue)]| alone(settings, 30_000);
     let mut heard = vec![plain.clone()];
     // 表どうしは、始まりの近くではどれもサイン波に近いことがあるので、奥で比べる。
-    for table in WaveTable::ALL {
+    for table in WaveTable::BUILT.iter().copied() {
         heard.push(own(&[
             (ParamId::WtTable, table.into()),
             (ParamId::WtPosition, 0.8.into()),

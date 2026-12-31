@@ -144,7 +144,7 @@ pub(crate) use source::Tuning;
 pub(crate) use source::{Bus, Choke, Source};
 pub use source::{RELEASE_SECONDS, SILENCE};
 pub use stretch::WarpJoin;
-pub use tables::wave_outlines;
+pub use tables::drawn_waves;
 pub use wavetable::NARROWEST;
 
 /// 1 トラックで同時に鳴らせる発音の数。これを超えるノートは、横取りで鳴らす。

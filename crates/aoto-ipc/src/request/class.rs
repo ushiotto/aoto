@@ -96,6 +96,7 @@ impl Request {
             Self::Show
             | Self::JobStatus { .. }
             | Self::SampleOutline { .. }
+            | Self::TableOutline { .. }
             | Self::ClipDetail { .. }
             | Self::LineDetail { .. }
             | Self::AudioStatus

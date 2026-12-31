@@ -5,7 +5,7 @@ import { audioReport, view } from "./fixtures";
 import { midiStatus } from "./midiFixtures";
 import type { ClipRequest, LineRequest, ReadRequest } from "../logic/request";
 import { createOpenedLines } from "./linesSent";
-import { outlineOf } from "./samplerFixture";
+import { outlineOf, tableBy } from "./samplerFixture";
 import { clipOf, createOpened, createSentSongs } from "./summary";
 
 export { clipOf } from "./summary";
@@ -75,7 +75,7 @@ export const forWindow = (whole: View, all = false): SentView =>
 
 /** 波形の絵を読む依頼への答え。 */
 export function readBy(request: ReadRequest): ReadAnswer | null {
-  return outlineOf(app.current, request);
+  return request.op === "table_outline" ? tableBy(app.current, request) : outlineOf(app.current, request);
 }
 
 /** クリップを読む依頼への答え。 */

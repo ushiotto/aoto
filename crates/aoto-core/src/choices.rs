@@ -85,7 +85,7 @@ choices! {
 }
 
 choices! {
-    /// ウェーブテーブルの表。どれも、aoto が式で作る、少しずつ変わる 16 の波形。
+    /// ウェーブテーブルの表。`own` のほかは、aoto が式で作る、少しずつ変わる 16 の波形。
     WaveTable;
     /// サイン → 三角 → ノコギリ → 矩形
     Shapes "shapes",
@@ -103,6 +103,16 @@ choices! {
     Clang "clang",
     /// 雑音を 1 周期に切ったもの
     Static "static",
+    /// トラックに選んだ音声ファイル (track-set-table) を、2,048 フレームずつの波形に切ったもの
+    Own "own",
+}
+
+impl WaveTable {
+    /// aoto が式で作るもの (`own` のほか、すべて)。
+    pub const BUILT: &'static [Self] = match &Self::ALL {
+        [built @ .., Self::Own] => built,
+        _ => &[],
+    };
 }
 
 choices! {

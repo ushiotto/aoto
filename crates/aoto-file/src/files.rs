@@ -3,9 +3,9 @@
 //! 名前を付け替えるのは [`crate::moves`]、消すのは [`crate::removal`] だけが呼ぶ (`aoto-harness/tests/layering.rs` が見る)。
 
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -49,6 +49,27 @@ pub trait Files {
     ///
     /// フォルダがない・開けないとき。
     fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir>;
+
+    /// パス `path` のファイルを、読むために開く。リンクはたどる。
+    ///
+    /// # Errors
+    ///
+    /// ファイルがない・開けないとき。
+    fn open_file(&self, path: &Path) -> std::io::Result<File>;
+
+    /// パス `path` にあるもの。リンクはたどる。
+    ///
+    /// # Errors
+    ///
+    /// 何もない・見られないとき。
+    fn metadata(&self, path: &Path) -> std::io::Result<Metadata>;
+
+    /// パス `path` の、リンクをすべてたどった書き方。
+    ///
+    /// # Errors
+    ///
+    /// 何もない・たどれないとき。
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf>;
 
     /// `dir` の `name` に、新しいファイルを権限 `mode` で作る。その名前にもう何かあれば失敗する (`AlreadyExists`)。
     ///
@@ -156,6 +177,18 @@ impl<F: Files> Files for Heard<F> {
         self.answered(self.files.open_folder(which))
     }
 
+    fn open_file(&self, path: &Path) -> std::io::Result<File> {
+        self.answered(self.files.open_file(path))
+    }
+
+    fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+        self.answered(self.files.metadata(path))
+    }
+
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        self.answered(self.files.real_path(path))
+    }
+
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         self.answered(self.files.create(dir, name, mode))
     }
@@ -215,6 +248,18 @@ macro_rules! forward {
         impl<F: Files + ?Sized> Files for $pointer {
             fn open_folder(&self, which: Which<'_>) -> std::io::Result<Dir> {
                 (**self).open_folder(which)
+            }
+
+            fn open_file(&self, path: &Path) -> std::io::Result<File> {
+                (**self).open_file(path)
+            }
+
+            fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+                (**self).metadata(path)
+            }
+
+            fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+                (**self).real_path(path)
             }
 
             fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -305,6 +350,18 @@ impl Files for Disk {
             Which::From(dir, relative) => dir.enter(relative),
             Which::Inside(dir, name) => dir.enter_exactly(name),
         }
+    }
+
+    fn open_file(&self, path: &Path) -> std::io::Result<File> {
+        File::open(path)
+    }
+
+    fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+        std::fs::metadata(path)
+    }
+
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        std::fs::canonicalize(path)
     }
 
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {

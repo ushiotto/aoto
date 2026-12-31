@@ -41,6 +41,8 @@ export interface LastRun {
   /** CLI など画面の外から実行された */
   external?: boolean;
   error?: string;
+  /** `error` は、失敗ではない (止めたので鳴らさなかった)。 */
+  calm?: true;
   /** `error` の、ポインターを重ねると出るすべて (英語の文も)。`error` と同じなら、ない。 */
   full?: string;
   /** この依頼の答えのせいで送らなかった、うしろで待っていた操作の数。 */

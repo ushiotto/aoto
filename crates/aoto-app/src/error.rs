@@ -38,6 +38,9 @@ pub enum Error {
          (the ones that exist are listed as \"recovery\" by `aoto --live show`)"
     )]
     NoSuchJournal { journal: DocumentId },
+    /// 頼んだあとに、画面が音を止めた。何も変えていない。
+    #[error("the sound was stopped after this was asked for, so it was not started. Nothing was changed")]
+    Silenced,
     /// 取り戻そうとした作業は、いまのファイルの中身から続くものではない。何も変えていない。
     #[error(
         "the unsaved work {journal} was done on {}, and that file has changed since (or is gone): \
@@ -94,6 +97,9 @@ pub enum Error {
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
     NoOutline(aoto_core::AssetId),
+    /// 表の絵を頼まれたが、その表を読み込んでいない。
+    #[error("no wavetable made from asset id:{0} is loaded, so there is no picture of it: only a file that a wavetable instrument plays is loaded, and \"samples\" of show says how far that is (with the form \"table\")")]
+    NoTable(aoto_core::AssetId),
     /// 波形の絵を頼まれた範囲が、空か、音の外にある。
     #[error("there is nothing to draw from frame {start} to {end}: the sound has {frames} frames, and the end must be after the start")]
     NoSuchPart { start: u64, end: u64, frames: usize },

@@ -228,6 +228,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::ClipSlice { .. }
         | Request::AssetUnused
         | Request::SampleOutline { .. }
+        | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
         | Request::LineDetail { .. }
         | Request::AssetPurge { .. }

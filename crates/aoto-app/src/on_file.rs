@@ -83,6 +83,7 @@ impl ProjectFile {
             request,
             Request::AssetUnused
                 | Request::SampleOutline { .. }
+                | Request::TableOutline { .. }
                 | Request::JobStatus { .. }
                 | Request::TakeStatus { .. }
                 | Request::TakeList
