@@ -123,7 +123,7 @@ impl Load {
 
     fn look(&self, keys: &[SoundKey]) -> BTreeMap<SoundKey, AssetCheck> {
         let look = || {
-            let inside = self.folder.look_inside();
+            let inside = self.folder.look_inside(&*self.files);
             let left = keys.iter().take_while(|_| !self.progress.is_cancelled());
             left.filter_map(|key| {
                 let seen = inside.check(&*self.files, [key.content()]).pop()?;
@@ -548,7 +548,7 @@ impl Gathered {
 pub fn gather(project: &Project, folder: Option<&Path>, budget: u64) -> Gathered {
     let mut shelf = Shelf::new(budget);
     let mut failed = BTreeMap::new();
-    let folder = folder.map(AssetFolder::at);
+    let folder = folder.map(|path| AssetFolder::at(&Disk, path));
     let fits = fitting(project, budget);
     for source in &fits {
         let key = SoundKey::from(*source);
@@ -624,7 +624,7 @@ mod tests {
         let folder = aoto_cases::Folder::new("samples");
         let nowhere = folder.join("none.assets");
         let next = |project: &Project| {
-            let folder = || AssetFolder::at(&nowhere).ok();
+            let folder = || AssetFolder::at(&Disk, &nowhere).ok();
             library
                 .borrow_mut()
                 .load_next(&files, project, folder, false);

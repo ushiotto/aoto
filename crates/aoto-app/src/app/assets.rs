@@ -10,7 +10,7 @@ use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
 use aoto_file::sounds::Token;
 use aoto_file::{
-    assets, AssetCheck, AssetError, AssetFolder, FileError, Identity, LeftFile, Quarantined,
+    assets, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile, Quarantined,
     References, Unused, UnusedFile,
 };
 use aoto_ipc::{
@@ -29,7 +29,7 @@ impl App {
             return None;
         }
         let folder = self.asset_folder();
-        let folder = folder.map(|own| (own.path(), own.look_inside()));
+        let folder = folder.map(|own| (own.path(), own.look_inside(&*self.files)));
         Some(Arc::new(Look::new(
             Arc::clone(&self.files),
             folder.map_err(|error| without_folder(&error)),
@@ -55,13 +55,13 @@ impl App {
 
     /// いまの文書の音声ファイルのフォルダ: 保存してあれば、その隣。まだなら、復旧用の記録の隣。
     pub(crate) fn asset_folder(&self) -> Result<AssetFolder, Error> {
-        asset_folder(&self.document, &self.recovery)
+        asset_folder(&*self.files, &self.document, &self.recovery)
     }
 
     /// いまの文書の音声ファイルのフォルダを押さえる。もう押さえてあれば、何もしない。
     pub(crate) fn hold_assets(&mut self) {
         match self.asset_folder() {
-            Ok(folder) => self.held.follow(&folder),
+            Ok(folder) => self.held.follow(&*self.files, &folder),
             Err(_) => self.held.release(),
         }
     }
@@ -123,8 +123,8 @@ impl App {
 
     /// 足りない音声ファイルを、見つかったフォルダ `from` から写す仕事を始める。
     pub(crate) fn collect(&mut self, request: &Request, from: &Path) -> Result<Begun, Error> {
-        let from = AssetFolder::at(from)?;
-        if !from.exists()? {
+        let from = AssetFolder::at(&*self.files, from)?;
+        if !from.exists(&*self.files)? {
             let missing = std::io::ErrorKind::NotFound.into();
             return Err(FileError::io_at(&from.path())(missing).into());
         }
@@ -172,7 +172,7 @@ impl App {
         let folder = self.asset_folder()?;
         let references = self.references()?;
         let commit = if purge {
-            assets::may_purge(&folder, &mut self.held, &references)?;
+            assets::may_purge(&*self.files, &folder, &mut self.held, &references)?;
             Commit::Purge
         } else {
             Commit::Unused
@@ -228,10 +228,11 @@ fn without_folder(error: &Error) -> AssetCheck {
 
 /// [`App::asset_folder`]。
 pub(crate) fn asset_folder(
+    files: &(impl Files + ?Sized),
     document: &Document,
     recovery: &Result<Recovery, String>,
 ) -> Result<AssetFolder, Error> {
-    assets_of(document, recovery).find()
+    assets_of(document, recovery).find(files)
 }
 
 /// [`App::assets_of`]。

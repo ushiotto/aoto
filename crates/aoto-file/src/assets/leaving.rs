@@ -30,7 +30,7 @@ pub fn keep_behind(
     folder: &AssetFolder,
     left: &[LeftFile],
 ) -> Result<(), FileError> {
-    let Some(dir) = folder.open()? else {
+    let Some(dir) = folder.open(files)? else {
         return Ok(());
     };
     let io = || FileError::io_at_owned(folder.path());
@@ -63,7 +63,7 @@ pub fn retire(
     limit: u64,
 ) -> Result<(), FileError> {
     let io = || FileError::io_at_owned(folder.path());
-    let Some(dir) = folder.open()? else {
+    let Some(dir) = folder.open(files)? else {
         return Ok(());
     };
     let kept = match dir.find(OsStr::new(KEPT), None).map_err(io())? {

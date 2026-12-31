@@ -70,7 +70,7 @@ impl<F: Files> Ready<F> {
         let Some(writing) = &mut placed.writing else {
             return Ok(placed);
         };
-        belongs(folder, writing.dir())?;
+        belongs(&writing.files, folder, writing.dir())?;
         let acts = pieces.iter().map(|piece| writing.recheck(piece));
         let acts = acts.collect::<Result<Vec<Act>, FileError>>()?;
         for (piece, act) in pieces.iter().zip(acts) {
@@ -110,7 +110,7 @@ impl<F: Files> Placed<F> {
     /// 違うとき ([`AssetError::FolderChanged`])。
     pub fn is_in(&self, folder: &AssetFolder) -> Result<(), FileError> {
         match &self.writing {
-            Some(writing) => belongs(folder, writing.dir()),
+            Some(writing) => belongs(&writing.files, folder, writing.dir()),
             None => Ok(()),
         }
     }
@@ -134,8 +134,12 @@ impl<F: Files> Drop for Placed<F> {
 }
 
 /// `dir` が、いまの `folder` か。
-pub(super) fn belongs(folder: &AssetFolder, dir: &Dir) -> Result<(), FileError> {
-    if folder.is_at(dir) {
+pub(super) fn belongs(
+    files: &(impl Files + ?Sized),
+    folder: &AssetFolder,
+    dir: &Dir,
+) -> Result<(), FileError> {
+    if folder.is_at(files, dir) {
         return Ok(());
     }
     Err(AssetError::FolderChanged {

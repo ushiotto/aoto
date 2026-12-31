@@ -18,8 +18,8 @@ pub struct Looking(Result<Option<Dir>, FileError>);
 impl AssetFolder {
     /// 中を見るために開く。見るのは、[`Looking`] に頼んだとき。
     #[must_use]
-    pub fn look_inside(&self) -> Looking {
-        Looking(self.open())
+    pub fn look_inside(&self, files: &(impl Files + ?Sized)) -> Looking {
+        Looking(self.open(files))
     }
 }
 

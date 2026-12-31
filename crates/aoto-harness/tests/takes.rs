@@ -201,7 +201,7 @@ impl Place {
     /// テイクを取り込んで、ビットのまま読む。
     fn imported(&self, takes: &Takes) -> Vec<u32> {
         let take = takes.read(NAME).expect("take");
-        let folder = AssetFolder::of_project(&self.0.join("song.aoto")).expect("folder");
+        let folder = AssetFolder::of_project(&Disk, &self.0.join("song.aoto")).expect("folder");
         let progress = Progress::default();
         let task = Task {
             files: Disk,

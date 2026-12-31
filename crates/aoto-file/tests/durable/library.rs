@@ -155,7 +155,7 @@ impl Shelf {
 
     /// プロジェクトのアセットのフォルダ。
     fn assets(&self) -> AssetFolder {
-        AssetFolder::of_project(&self.folder.song()).expect("folder")
+        AssetFolder::of_project(&Disk, &self.folder.song()).expect("folder")
     }
 
     /// プロジェクトに取り込んだ音。
@@ -500,7 +500,7 @@ fn the_sound_goes_with_the_preset_and_comes_back_to_a_project() {
     std::fs::remove_dir_all(shelf.folder.dir.join("song.aoto.assets")).expect("remove");
     let sound = preset.sound().expect("sound");
     let progress = Progress::default();
-    let to = AssetFolder::of_project(&shelf.folder.dir.join("other.aoto")).expect("folder");
+    let to = AssetFolder::of_project(&Disk, &shelf.folder.dir.join("other.aoto")).expect("folder");
     let (source, ready) = shelf
         .library
         .lend(task(Disk, &progress), &[sound], &to)
@@ -1010,7 +1010,8 @@ fn placed_or_taken_back(shelf: &Shelf, preset: &Preset, all: usize) -> usize {
     shelf.save("one", preset).expect("save");
     let sounds = preset.sounds();
     let progress = Progress::default();
-    let to = |name: &str| AssetFolder::of_project(&shelf.folder.dir.join(name)).expect("folder");
+    let to =
+        |name: &str| AssetFolder::of_project(&Disk, &shelf.folder.dir.join(name)).expect("folder");
     let place = |fault: Fault, name: &str| {
         let task = task(Faulty::new(fault), &progress);
         let (_, ready) = shelf.library.lend(task, &sounds, &to(name))?;
@@ -1063,7 +1064,7 @@ fn a_kit_shares_its_sounds_and_tells_which_one_is_bad() {
     *bad.last_mut().expect("a byte") ^= 1;
     std::fs::write(shelf.sounds().join(&name), bad).expect("write");
     let progress = Progress::default();
-    let to = AssetFolder::of_project(&shelf.folder.dir.join("to.aoto")).expect("folder");
+    let to = AssetFolder::of_project(&Disk, &shelf.folder.dir.join("to.aoto")).expect("folder");
     let lent = shelf.library.lend(task(Disk, &progress), &sounds, &to);
     let error = lent.map(drop).expect_err("a changed sound");
     assert!(error.to_string().contains(&sounds[1].name), "{error}");

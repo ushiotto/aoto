@@ -64,7 +64,7 @@ impl<F: Files> Writing<F> {
         held: &mut Held,
     ) -> Result<Self, FileError> {
         let dir = folder.open_or_make(&task.files)?;
-        task.patiently(|wait| held.before_writing(folder, wait))?;
+        task.patiently(|wait| held.before_writing(&task.files, folder, wait))?;
         Self::on(task, dir)
     }
 
