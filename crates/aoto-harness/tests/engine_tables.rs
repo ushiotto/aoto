@@ -33,6 +33,8 @@
 
 #![cfg(test)]
 
+#[path = "engine_tables/limits.rs"]
+mod limits;
 #[path = "engine_tables/macro_reaches.rs"]
 mod macro_reaches;
 #[path = "engine_tables/song_cuts.rs"]
@@ -1208,6 +1210,7 @@ fn export_bindings_engine_tables() {
         ("CHAIN_PARTS.ts", chain_parts()),
         ("DEVICES.ts", device_names()),
         ("RACK_LIMITS.ts", rack_limits()),
+        ("LIMITS.ts", limits::limits(header())),
         ("BOUNCE_LIMITS.ts", bounce_limits()),
         ("PAD_LIMITS.ts", pad_limits()),
         ("IMPORT_LIMITS.ts", import_limits()),

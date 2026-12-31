@@ -1,10 +1,11 @@
 // いちばん新しい編集が、頼まれたことのほかに起こしたこと (Rust の `Aftermath`) の、画面の言葉。下の帯に 1 行で出す: 何かがいなくなった場所は、
 // もう画面にないかもしれない。どれも「何がいくつどうなった: だれの何」の形で、次の編集 (Undo を含む) で、答えごと消える。
-import type { Aftermath, ChainHearing, DroppedMapping, MixParam, PadCount, Project, TrackId } from "../types";
+import type { Aftermath, ChainHearing, DroppedMapping, PadCount, Project, TrackId } from "../types";
 import { masterOf } from "./host";
 import type { LaneTarget } from "./laneScale";
 import { captionOf, paramText } from "./macros";
 import { sourceText } from "./mapWords";
+import { MIX_NAMES } from "./laneValues";
 
 /** 1 種類に並べる名前の数。残りは、いくつあるかだけを言う。 */
 const SHOWN = 3;
@@ -30,8 +31,6 @@ function named<T>(items: readonly T[], what: (item: T) => string, who?: (item: T
 const tell = <T>(items: readonly T[], what: string, ...names: [(item: T) => string, ((item: T) => string)?]): Told[] =>
   items.length === 0 ? [] : [{ what, names: named(items, ...names) }];
 
-const MIX: Readonly<Record<MixParam, string>> = { volume_db: "音量", pan: "パン" };
-
 const trackName = ({ tracks }: Project, id: TrackId): string => tracks.find((track) => track.id === id)?.name ?? "";
 
 /** エンベロープの先の、画面での名前 (トラックは言わない)。 */
@@ -40,7 +39,7 @@ export function lineText(project: Project, target: LaneTarget): string {
     case "device_param":
       return paramText(target.param);
     case "track_mix":
-      return MIX[target.param];
+      return MIX_NAMES[target.param];
     case "send_level":
       return `→ ${trackName(project, target.to)}`;
     default:
@@ -55,7 +54,7 @@ function goneText(project: Project, { target, track, name }: DroppedMapping): st
     case "device_param":
       return `${on} · ${paramText(target.param)}`;
     case "track_mix":
-      return `${on} · ${MIX[target.param]}`;
+      return `${on} · ${MIX_NAMES[target.param]}`;
     case "send_level":
       return `${on} → ${name ?? ""}`;
     case "macro":

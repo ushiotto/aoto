@@ -1,6 +1,7 @@
 import type { Action } from "../logic/action";
 import type { LfoMap } from "../hooks/useLfoMap";
 import {
+  LFO_NAMES,
   addTarget,
   addTargetRefusal,
   chipsOf,
@@ -38,7 +39,7 @@ export function LfoTargets({ project, track, lfo, label, map, run, reveal }: Pro
             <li key={key} className="lfo-target" {...partMark(partName(lfo.id, key))}>
               <LfoDial
                 at={{ ...at, part: "depth", target }}
-                label={`${label}が ${name} を動かす量`}
+                label={`${label}が ${name} を動かす${LFO_NAMES.depth}`}
                 caption={name}
                 value={depth}
                 idle={idle}

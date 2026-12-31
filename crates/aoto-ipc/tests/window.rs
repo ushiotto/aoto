@@ -80,6 +80,9 @@ const WINDOW_ONLY: &[&str] = &[
     "QUANTIZE_GRIDS",
     "LFO_SWINGS",
     "MACRO_REACHES",
+    "LIMITS",
+    // コマンドが断られる理由の見本 (tests/refusals.rs)。
+    "REFUSALS",
     "index",
     // 形が、ソケットを渡る型の中にそのまま書き込まれている型 (`Request` の前提、`Device` の設定値)。
     // 変えると、書き込まれた先の型が変わるので、指紋も変わる。

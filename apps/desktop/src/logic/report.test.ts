@@ -4,7 +4,7 @@ import { view } from "../test/fixtures";
 import type { Request, View } from "../types";
 import { UNREAD, type Outcome } from "./refusal";
 import { INITIAL_SESSION, sessionReducer, type SessionState } from "./session";
-import { reportOf, statusLine, statusText } from "./report";
+import { reportOf, statusLine, statusText, statusTitle } from "./report";
 
 const DOC = "00000000000000a1.0";
 const NEXT_DOC = "00000000000000a1.1";
@@ -105,4 +105,23 @@ test("a search that was cancelled leaves the line below, and another cancelled j
   const lineOf = (request: Request) => reportOf({ sent: true, request, outcome, dropped: 0 })?.event;
   expect(lineOf({ op: "sound_search", words: "k" })).toMatchObject({ kind: "failed", line: null });
   expect(lineOf({ op: "sound_scan" })).toMatchObject({ kind: "failed", line: "aoto --live sound-scan" });
+});
+
+test("a refusal with a text of its own keeps the English for the title, and the count of what was not sent is in both", () => {
+  const refusal = { kind: "rejected", message: "nothing to undo", said: "取り消すものがありません" } as const;
+  const told = reportOf({ sent: true, request: FASTER, outcome: { ok: false, refusal }, dropped: 2 });
+  const error = "取り消すものがありません";
+  const event = {
+    kind: "failed",
+    line: "aoto --live tempo-set 121",
+    error,
+    full: `${error}\nnothing to undo`,
+    dropped: 2,
+  } as const;
+  expect(told).toEqual({ event, reload: false });
+  const { last } = sessionReducer(open, event);
+  const tail = " · 待っていた操作 2 件は送っていません";
+  expect(statusText({ last, waiting: null })).toBe(`取り消すものがありません${tail}`);
+  expect(statusTitle({ last, waiting: null })).toBe(`取り消すものがありません\nnothing to undo${tail}`);
+  expect(statusTitle({ last, waiting: "x" })).toBe("応答待ち…");
 });

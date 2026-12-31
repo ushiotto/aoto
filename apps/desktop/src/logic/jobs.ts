@@ -1,5 +1,6 @@
 // 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備)。その結果を待つところと、下の帯に出す文。
 // React にも Tauri にも時計にも依存しない。
+import type { Refused } from "./refusals/command";
 import type { Job, JobEnd, JobId, JobKind, Request, View } from "../types";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
@@ -28,8 +29,8 @@ export interface JobDeps {
   after: After;
 }
 
-/** 仕事の終わり。表示は、画面が描く形にしたもの。 */
-export type HeardEnd = Omit<JobEnd, "view"> & { view?: View };
+/** 仕事の終わり。表示は、画面が描く形にしたもので、断りには、画面の文が付いている (src/logic/arrival.ts)。 */
+export type HeardEnd = Omit<JobEnd, "view" | "refusal"> & { view?: View; refusal?: Refused };
 
 export interface Jobs {
   /**
