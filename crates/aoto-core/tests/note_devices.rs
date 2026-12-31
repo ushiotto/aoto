@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    ChainError, ChainPart, Command, CommandError, DelaySync, Device, DeviceKind, Host, ParamId,
-    Range, ScaleRoot, ScaleType, Session, Track, MAX_EFFECTS_PER_TRACK,
+    AssetSlot, ChainError, ChainPart, Command, CommandError, DelaySync, Device, DeviceKind, Host,
+    ParamId, Range, ScaleRoot, ScaleType, Session, Track, MAX_EFFECTS_PER_TRACK,
 };
 use proptest::prelude::*;
 
@@ -200,7 +200,9 @@ fn the_sample_of_a_track_follows_the_instrument_behind_note_devices() {
     let track = &session.project().tracks[0];
     assert!(track.sample().is_some());
     assert_eq!(
-        track.source().and_then(|device| device.settings.sample()),
+        track
+            .source()
+            .and_then(|device| device.settings.asset(AssetSlot::Sample)),
         track.sample()
     );
 }
