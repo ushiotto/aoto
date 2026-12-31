@@ -153,4 +153,6 @@ export const WAVE_SHAPES: { readonly [table in WaveTable]: readonly string[] } =
     "KhElElEkFfGgJmFkKkGlKfFfGkGlGlFkIiGkHkEkFjElGhJjGhFiHfFgGiGmGiKkFjGlFmGfEmGlElGlHkGlIkFkFfFjNfGdGiFiElElEiFlEiEmGlGmFkFjFkHlEkEiGlGgIfFaFhIkFkGjJkIjFkHkEjEgFkFmEiGdEjEkFlGlGlElElFgFkFkFkIiHjGhEfElHlIgEaFhFjElFiGjHkFeOkIlFiIkEhElEkGkIgFlEkGkFlJlEjFiGlFhFlHl",
     "JmGlIkJlElGkFkFhHmElElEmElEiIlGlElGjElGfEgGmGlGkFgFdFkEmEkEkKlImGmFlEiEeFmImElFkGlEiElFjHlFkHkHkElGjFiGlElEjIkEkGkEjElFhElHhHjDeJeElElHlDlFlGlEkIlFjGmElJiFlJkJkHlElIeGlHlEmEfHkHlHkHhGkGmEmEkGkHlEgFkDkFcFiHgFlFlFgHiFlElGkHlEjElFkFlHlFaEiFlElEjEkGlImFiGlGmFk",
   ],
+  own: [
+  ],
 };

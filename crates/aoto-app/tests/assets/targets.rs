@@ -6,7 +6,8 @@ use std::sync::atomic::Ordering;
 
 use aoto_app::{App, Error, Stopped};
 use aoto_core::{
-    ClipContent, Command, Instrument, ParamId, ParamValue, Project, Ref, TrackRole, MAX_TRACKS,
+    AssetSlot, ClipContent, Command, Instrument, ParamId, ParamValue, Project, Ref, TrackRole,
+    MAX_TRACKS,
 };
 use aoto_ipc::{ImportTarget, JobState, Request, SliceBy};
 
@@ -18,6 +19,9 @@ const SLOT: ImportTarget = ImportTarget::Slot {
     scene: aoto_core::Ref::Position(2),
 };
 const SAMPLER: ImportTarget = ImportTarget::Sampler {
+    track: aoto_core::Ref::Position(2),
+};
+const TABLE: ImportTarget = ImportTarget::Table {
     track: aoto_core::Ref::Position(2),
 };
 const NEW_TRACK: ImportTarget = ImportTarget::NewAudioTrack {
@@ -42,8 +46,8 @@ fn sliced(scene: usize) -> ImportTarget {
     }
 }
 
-fn targets() -> [ImportTarget; 6] {
-    [SLOT, SAMPLER, NEW_TRACK, PAD, NEW_PAD, sliced(2)]
+fn targets() -> [ImportTarget; 7] {
+    [SLOT, SAMPLER, TABLE, NEW_TRACK, PAD, NEW_PAD, sliced(2)]
 }
 
 fn pad_add(track: usize, note: u8) -> Command {
@@ -100,7 +104,7 @@ fn furnish(app: &mut App) {
 }
 
 fn scene(target: &ImportTarget) -> Scene {
-    let mut scene = Scene::new(Kind::Import, 5_000);
+    let mut scene = Scene::new(Kind::Import, 4_096);
     furnish(&mut scene.app);
     let path = scene.workspace.at("snare.wav");
     scene.ask(import_into(path, target.clone()));
@@ -117,9 +121,22 @@ fn landed(target: &ImportTarget, before: &Project, project: &Project) {
             let own = project.tracks[1].source().expect("the instrument");
             let old = before.tracks[1].source().expect("the instrument");
             assert_eq!(own.id, old.id, "同じデバイスのまま");
-            assert_eq!(own.settings.sample(), Some(asset.id));
+            assert_eq!(own.settings.asset(AssetSlot::Sample), Some(asset.id));
             assert_eq!(project.tracks[1].instrument(), Instrument::Sampler);
             assert_eq!(project.tracks.len(), before.tracks.len());
+            return;
+        }
+        ImportTarget::Table { .. } => {
+            let own = project.tracks[1].source().expect("the instrument");
+            let old = before.tracks[1].source().expect("the instrument");
+            assert_eq!(own.id, old.id, "同じデバイスのまま");
+            assert_eq!(own.settings.asset(AssetSlot::Table), Some(asset.id));
+            assert_eq!(project.tracks[1].instrument(), Instrument::Wavetable);
+            assert_eq!(
+                own.settings.asset(AssetSlot::Sample),
+                old.settings.asset(AssetSlot::Sample),
+                "サンプラーの音は、覚えたまま"
+            );
             return;
         }
         ImportTarget::Pad { .. } => {
@@ -190,9 +207,9 @@ fn every_target_is_filled_as_one_edit() {
         let project = &view.project;
         let (track, scene) = match target {
             ImportTarget::Slot { .. } => (&project.tracks[0], Some(project.scenes[1].id)),
-            ImportTarget::Sampler { .. } | ImportTarget::NewPad { .. } => {
-                (&project.tracks[1], None)
-            }
+            ImportTarget::Sampler { .. }
+            | ImportTarget::Table { .. }
+            | ImportTarget::NewPad { .. } => (&project.tracks[1], None),
             ImportTarget::Pad { .. } => (&project.tracks[2], None),
             ImportTarget::NewAudioTrack { .. } | ImportTarget::Sliced { .. } => (
                 project.tracks.last().expect("it"),
@@ -239,7 +256,10 @@ fn a_sampler_keeps_its_values_and_gets_its_former_sound_back() {
     let view = scene.app.execute(work.run()).expect("landed");
     let own = view.project.tracks[1].source().expect("it");
     let old = before.tracks[1].source().expect("it");
-    assert_ne!(own.settings.sample(), old.settings.sample());
+    assert_ne!(
+        own.settings.asset(AssetSlot::Sample),
+        old.settings.asset(AssetSlot::Sample)
+    );
     // 音のほかは、どの値も同じ。
     let back = Command::TrackSetSample {
         track: 2.into(),
@@ -636,7 +656,9 @@ fn a_target_is_found_after_the_numbers_changed() {
         let asset = project.assets.last().expect("an asset").id;
         let holds = |clip: &aoto_core::Clip| matches!(&clip.content, ClipContent::Audio(audio) if audio.asset == asset);
         let sampled = project.tracks.iter().filter(|it| {
-            let sample = it.source().and_then(|own| own.settings.sample());
+            let sample = it
+                .source()
+                .and_then(|own| own.settings.asset(AssetSlot::Sample));
             sample == Some(asset)
         });
         let sampled: Vec<_> = sampled.map(|it| it.id).collect();
@@ -657,10 +679,40 @@ fn a_target_is_found_after_the_numbers_changed() {
     }
 }
 
+/// 表にならない長さなら、音声ファイルを置く前に断り、合う長さを言う。
+#[test]
+fn a_table_of_a_wrong_length_leaves_no_file() {
+    for (frames, near) in [(3_000, "2048 or 4096"), (15, "16")] {
+        let mut scene = Scene::new(Kind::Import, 5_000);
+        furnish(&mut scene.app);
+        let path = scene.workspace.at("long.wav");
+        let file = std::fs::File::create(&path).expect("create");
+        let mut writer =
+            aoto_audiofile::WavWriter::new(file, 1, 48_000, aoto_audiofile::Format::F32)
+                .expect("format");
+        writer.write(&vec![0.5; frames]).expect("write");
+        writer.finish().expect("finish");
+        scene.ask(import_into(path, TABLE));
+        let (files, before) = (scene.workspace.wavs(FOLDER), scene.app.view());
+        let (_, work) = scene.begin();
+        let error = scene.app.execute(work.run()).expect_err("a wrong length");
+        assert!(error.to_string().contains(near), "{error}");
+        assert_eq!(scene.workspace.wavs(FOLDER), files);
+        assert_eq!(scene.app.view().project, before.project);
+        assert_eq!(scene.app.view().revision, before.revision);
+    }
+}
+
 /// 配れる ID が足りなければ、音声ファイルを置く前に断る。ちょうど足りれば、入る。
 #[test]
 fn a_target_without_enough_ids_leaves_no_file() {
-    for (target, needed) in [(SAMPLER, 1), (NEW_TRACK, 3), (PAD, 1), (NEW_PAD, 2)] {
+    for (target, needed) in [
+        (SAMPLER, 1),
+        (TABLE, 1),
+        (NEW_TRACK, 3),
+        (PAD, 1),
+        (NEW_PAD, 2),
+    ] {
         for (room, lands) in [(needed, true), (needed - 1, false)] {
             let mut scene = scene(&target);
             run(&mut scene.app, &save(None));
@@ -747,4 +799,28 @@ fn a_failing_disk_leaves_all_of_it_or_nothing() {
         }
         assert!(refused > 2, "{target:?}: 失敗するところがありません");
     }
+}
+
+/// 写しているあいだに、同じ音源の表を選び直したら、あとから選んだほうが残り、何も取り込まない。
+#[test]
+fn a_table_chosen_meanwhile_wins() {
+    let choose = |asset: usize| {
+        dispatch(Command::TrackSetTable {
+            track: 2.into(),
+            asset: asset.into(),
+        })
+    };
+    let mut scene = Scene::new(Kind::Import, 4_096);
+    furnish(&mut scene.app);
+    run(&mut scene.app, &choose(1));
+    let path = scene.workspace.at("snare.wav");
+    scene.ask(import_into(path, TABLE));
+    let files = scene.workspace.wavs(FOLDER);
+    let (_, work) = scene.begin();
+    run(&mut scene.app, &choose(2));
+    let before = scene.app.view();
+    let finished = scene.app.execute(work.run());
+    assert_eq!(why(finished), Stopped::SamplerChanged);
+    assert_eq!(scene.app.view().project, before.project);
+    assert_eq!(scene.workspace.wavs(FOLDER), files);
 }

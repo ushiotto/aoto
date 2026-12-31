@@ -21,6 +21,16 @@ test("a slot must still be empty", () => {
   expect(why(slot, songOf(70, true))).toContain("もう空ではない");
 });
 
+test("a table goes to the instrument and the table that were seen", () => {
+  const table: ImportTarget = { type: "table", track: { id: 10 } };
+  const holding = (id: number | null, instrument: Instrument = "sampler") =>
+    project({ tracks: [track({ id: 10, devices: [{ ...samplerDevice(70), instrument, table: id }] })], assets });
+  expect(why(table, SEEN)).toBeNull();
+  expect(why(table, holding(71))).toContain("表が替わって");
+  expect(why(table, holding(null, "saw"))).toContain("音源か表");
+  expect(why(table, project({ tracks: [], assets }))).toContain("もう無い");
+});
+
 test("a sampler must still be there, with the sound that was seen", () => {
   const sampler: ImportTarget = { type: "sampler", track: { id: 10 } };
   expect(why(sampler, SEEN)).toBeNull();

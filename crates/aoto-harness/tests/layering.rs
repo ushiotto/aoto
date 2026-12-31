@@ -769,3 +769,65 @@ fn the_folders_of_the_user_are_reached_only_through_a_reader() {
         found.join("\n")
     );
 }
+
+/// `text` の Tauri のコマンドのうち、答えを待ってよいスレッドに渡していないもの。返すのは、行番号とその行。
+fn commands_on_the_main_thread(text: &str) -> Vec<(usize, &str)> {
+    let lines: Vec<(usize, &str)> = shipped_lines(text).collect();
+    let marks = lines.iter().enumerate();
+    let marks = marks.filter(|(_, (_, line))| line.trim_start().starts_with("#[tauri::command"));
+    let alone = marks.filter_map(|(at, (_, mark))| {
+        let after = &lines[at + 1..];
+        let own = after.iter().position(|(_, line)| line.contains("fn "))?;
+        let end = after[own..].iter().position(|(_, line)| *line == "}");
+        let body = &after[own..own + end.unwrap_or(after.len() - own)];
+        let (number, head) = body[0];
+        let away = mark.trim() == "#[tauri::command]"
+            && head.contains("async fn ")
+            && body
+                .get(1)
+                .is_some_and(|(_, line)| line.trim_start().starts_with("answers::apart("));
+        (!away).then_some((number, head))
+    });
+    alone.collect()
+}
+
+/// 画面からの依頼は、メインスレッドで答えを待たない: 答えないドライブで、窓とメニューが止まる。
+#[test]
+fn no_request_of_the_window_waits_on_the_main_thread() {
+    let own =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/src");
+    let mut files = Vec::new();
+    sources(&own, &mut files);
+    let (mut commands, mut found) = (0, Vec::new());
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read");
+        commands += text.matches("\n#[tauri::command").count();
+        for (line, source) in commands_on_the_main_thread(&text) {
+            found.push(format!("{}:{line}: {source}", file.display()));
+        }
+    }
+    assert!(commands > 0, "Tauri のコマンドを読めていません");
+    assert!(
+        found.is_empty(),
+        "Tauri のコマンドが、答えを待ってよいスレッドに渡していません:\n{}\n\
+         #[tauri::command] を付けただけの関数はアプリのメインスレッドで、(async) を付けたものはコアの数しかないスレッドで動きます。\
+         どちらも、ディスクが答えないと止まります。async fn にして、中身をまるごと answers::apart に渡してください。",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn a_command_that_would_wait_on_the_main_thread_is_found() {
+    let good =
+        "#[tauri::command]\nasync fn a(x: u8) -> u8 {\n    answers::apart(move || x).await\n}\n";
+    assert_eq!(commands_on_the_main_thread(good), []);
+    let bad = [
+        "#[tauri::command]\nfn a() {\n    answers::apart(b);\n}\n",
+        "#[tauri::command(async)]\nfn a() {\n    b();\n}\n",
+        "#[tauri::command]\nasync fn a() {\n    b();\n}\n",
+        "#[tauri::command]\nasync fn a() {\n    b();\n    answers::apart(c).await\n}\n",
+    ];
+    for text in bad {
+        assert_eq!(commands_on_the_main_thread(text).len(), 1, "{text}");
+    }
+}

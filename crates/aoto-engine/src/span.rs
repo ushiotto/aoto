@@ -262,7 +262,7 @@ impl Engine {
         let transport = plan.transport();
         let beat = Beat {
             clock: self.transport.click_clock(transport),
-            signature: transport.signature,
+            meter: self.transport.click_meter(plan.time().meter(), self.frame),
             gain: transport.click_gain,
             start: self.frame,
         };

@@ -151,7 +151,7 @@ pub(crate) struct Look<'a> {
     pub(crate) document: Generation,
     pub(crate) applied: Applied,
     /// 曲が動いていれば、時計と、録音の境を決めるもの。
-    pub(crate) rolling: Option<(&'a Timeline, At)>,
+    pub(crate) rolling: Option<(&'a Timeline, At<'a>)>,
     /// 書き取るトラック。
     pub(crate) track: Option<(&'a TrackPlan, &'a Lane)>,
 }

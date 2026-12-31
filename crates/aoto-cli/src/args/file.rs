@@ -55,7 +55,7 @@ pub(crate) enum FileAction {
     /// 音声ファイル (WAV: 16 / 24 / 32 bit 整数、32 bit 浮動小数) を取り込む。確かめて、プロジェクトの隣のフォルダ
     /// (<ファイル名>.assets) に写し終えてから、参照を足す。もとのファイルは変えない。Undo で戻るのは参照だけ (ファイルは残る)
     ///
-    /// --track・--new-track・--sampler・--drums を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
+    /// --track・--new-track・--sampler・--table・--drums を付けると、取り込んだ音をそこに入れる。Undo 1 回で、参照も、入れたものも戻る
     #[command(group(clap::ArgGroup::new("place").args(["track", "new_track"])))]
     #[command(group(clap::ArgGroup::new("hit").args(["pad", "note"])))]
     AssetImport {
@@ -74,8 +74,12 @@ pub(crate) enum FileAction {
         /// (Undo で、音源も前の音も戻る)。写しているあいだに、音か音源を選び直したら、そちらを残して、何も取り込まない
         #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene"])]
         sampler: Option<TrackRef>,
+        /// このトラック (番号か id:<n>) の、ウェーブテーブルの表にする。トラックの音源はウェーブテーブルに替わる (Undo で戻る)。長さは、
+        /// 2,048 フレームの倍数 (256 周期まで) か、全体で 1 周期 (16 から 2,047 フレーム)。ほかは断り、何も取り込まない
+        #[arg(long, value_name = "TRACK", conflicts_with_all = ["place", "scene", "sampler"])]
+        table: Option<TrackRef>,
         /// このトラック (番号か id:<n>) のドラムのパッドの音にする。どのパッドかは、--pad か --note
-        #[arg(long, value_name = "TRACK", requires = "hit", conflicts_with_all = ["place", "scene", "sampler"])]
+        #[arg(long, value_name = "TRACK", requires = "hit", conflicts_with_all = ["place", "scene", "sampler", "table"])]
         drums: Option<TrackRef>,
         /// このパッド (番号か id:<n>) の音にする。前の音は替わる
         #[arg(long, requires = "drums")]
@@ -222,6 +226,7 @@ impl FileAction {
                 scene,
                 new_track,
                 sampler,
+                table,
                 drums,
                 pad,
                 note,
@@ -230,6 +235,7 @@ impl FileAction {
                 path: path.clone(),
                 into: match (*sampler, *track, *scene) {
                     _ if drums.is_some() => pad_target(*drums, *pad, *note),
+                    _ if table.is_some() => table.map(|track| ImportTarget::Table { track }),
                     (Some(track), _, _) => Some(ImportTarget::Sampler { track }),
                     (None, Some(track), Some(scene)) => Some(ImportTarget::Slot { track, scene }),
                     (None, None, Some(scene)) if *new_track => {

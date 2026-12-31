@@ -4,6 +4,7 @@ import type { Asset, AssetId, AssetSource, ReadAnswer, Request, View } from "../
 
 /** サンプラーの設定の既定値 (パラメータの表から)。 */
 export const SAMPLER = {
+  table: null,
   sample: null,
   smp_start: 0,
   smp_end: 1,

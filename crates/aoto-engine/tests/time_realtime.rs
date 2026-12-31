@@ -1,13 +1,11 @@
 //! 時間の変換・分割・反復 (`aoto_core` の `time`) がメモリ確保をしないことを検査する。
 //! 音声スレッドはこれらを `Engine::render` の中から呼ぶ。
-//!
-//! 落ちたら、確保を `TempoMap::clock` (音声スレッドの外で呼ぶ) の側へ移す。
 
 #![cfg(test)]
 
 use aoto_core::{
     BeatRange, Beats, Bpm, FrameRange, Grid, LoopRegion, SampleFrame, SampleRate, Seek,
-    TempoChange, TempoMap, TimeSignature,
+    TempoChange, TempoClock, TempoMap, TimeSignature,
 };
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 
@@ -24,7 +22,7 @@ fn time_conversions_never_allocate() {
         })
         .collect();
     let map = TempoMap::new(bpm(174.0), changes).expect("tempo map");
-    let clock = map.clock(SampleRate::new(48_000).expect("sample rate"));
+    let clock = TempoClock::constant(bpm(174.0), SampleRate::new(48_000).expect("sample rate"));
     let events: Vec<Beats> = (0..4096)
         .map(|step| Beats::from_ticks(Beats::whole(step).ticks() / 4))
         .collect();

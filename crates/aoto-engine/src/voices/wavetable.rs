@@ -4,7 +4,8 @@
 //!
 //! 表は、高さに合う段を読むので、折り返さない。ワープは位相を曲げるので折り返す。抑えていない (音色のうち)。
 
-use aoto_core::{DeviceSettings, SampleRate};
+use aoto_core::{DeviceSettings, SampleRate, WaveTable};
+use aoto_pcm::Table;
 
 use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
@@ -19,7 +20,7 @@ use crate::synth::wavetable::Steps;
 pub const NARROWEST: f64 = 0.01;
 
 /// 音作りの済んだウェーブテーブル。時間はエンジンのフレーム。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Patch {
     pub(super) loudness: Loudness,
     pub(super) table: Shared,
@@ -31,8 +32,13 @@ pub(crate) struct Patch {
 }
 
 impl Patch {
-    /// 音源の設定から、`rate` のエンジンのための 1 組を作る。表がまだなければ、作る。
-    pub(super) fn of(settings: &DeviceSettings, rate: SampleRate) -> Option<Self> {
+    /// 音源の設定から、`rate` のエンジンのための 1 組を作る。aoto の表がまだなければ、作る。`own` は、選んだファイルの表 `own` を読む
+    /// (まだ届いていなければ `None`: 鳴らない)。
+    pub(super) fn of(
+        settings: &DeviceSettings,
+        own: Option<&Table>,
+        rate: SampleRate,
+    ) -> Option<Self> {
         let DeviceSettings::Instrument {
             sampler, wavetable, ..
         } = settings
@@ -41,7 +47,10 @@ impl Patch {
         };
         Some(Self {
             loudness: Loudness::of(sampler, rate),
-            table: Shared::of(wavetable.wt_table)?,
+            table: match wavetable.wt_table {
+                WaveTable::Own => Shared::Own(own?.clone()),
+                built => Shared::of(built)?,
+            },
             position: wavetable.wt_position.into(),
             warp: wavetable.wt_warp.into(),
             amount: wavetable.wt_amount.into(),
@@ -65,7 +74,7 @@ fn bent(phase: f64, half: f64) -> f64 {
 }
 
 /// ウェーブテーブルの発音 1 つ。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Wave {
     /// `position` と `warp` は、最後に聞いた値 ([`Waving`])。
     patch: Patch,
@@ -88,7 +97,7 @@ impl Wave {
         let frames = age as f64;
         let increment = increment.min(MAX_PHASE_INCREMENT);
         Self {
-            patch: *patch,
+            patch: patch.clone(),
             phase: (frames * increment).fract(),
             increment,
             steps: Steps::of(increment),
@@ -160,7 +169,8 @@ impl Wave {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::WaveTable;
+    use aoto_core::{AssetSource, Identity};
+    use aoto_pcm::{Cut, Loader, Shelf, SoundKey};
     use proptest::prelude::*;
 
     use super::super::amp::SYNTH_AMP;
@@ -169,6 +179,32 @@ mod tests {
     const RATE: f64 = 48_000.0;
 
     fn patch(table: WaveTable, position: f64, warp: f64) -> Patch {
+        with(Shared::of(table).expect("a table"), position, warp)
+    }
+
+    /// 音声ファイルにした波形 `waves` (何周期でも) の表。
+    fn own(waves: &[f64]) -> Shared {
+        let rate = SampleRate::new(44_100).expect("rate");
+        let mut loader = Loader::new(waves.len() as u64, 1, rate).expect("memory");
+        loader.push(waves);
+        let sound = loader.finish().expect("a sound");
+        let source = AssetSource {
+            name: "own.wav".to_owned(),
+            content: Identity::from_digest(100, [1; 32]),
+            channels: 1,
+            sample_rate: 44_100,
+            frames: waves.len() as u64,
+        };
+        // 借りているものがあるあいだに捨てた置き場は、それを置いていく。
+        let mut shelf = Shelf::new(1 << 26);
+        let room = shelf.reserve(1).expect("room");
+        let cut = Cut::of(source.content, &sound).expect("a length that fits");
+        shelf.insert_table(room, cut).expect("room");
+        let lent = shelf.lend(SoundKey::table(&source));
+        Shared::Own(lent.table(&source).expect("a table").clone())
+    }
+
+    fn with(table: Shared, position: f64, warp: f64) -> Patch {
         let held = Contour {
             attack: 0,
             decay: 0,
@@ -180,7 +216,7 @@ mod tests {
                 release: 480,
                 gain: 1.0,
             },
-            table: Shared::of(table).expect("a table"),
+            table,
             position,
             warp,
             amount: 0.0,
@@ -295,7 +331,7 @@ mod tests {
     /// ワープしても、真ん中はずれない (直流は、鳴り始めと鳴り終わりのクリックになり、ほかの音の余裕も減らす)。
     #[test]
     fn a_warped_wave_stays_centred() {
-        for table in WaveTable::ALL {
+        for table in WaveTable::BUILT.iter().copied() {
             for (position, warp) in [(0.0, 1.0), (0.37, 0.5), (0.63, 0.9), (1.0, 1.0)] {
                 let own = patch(table, position, warp);
                 // 101 周期。位相はどれも違うので、平均が 1 周期の平均になる。
@@ -342,7 +378,7 @@ mod tests {
     fn only_the_warp_folds_back() {
         // 1 kHz、2.1 kHz、4.2 kHz の近く。
         for note in [1_427, 2_857, 5_717] {
-            for table in WaveTable::ALL {
+            for table in WaveTable::BUILT.iter().copied() {
                 let [still, half, full] =
                     [0.0, 0.5, 1.0].map(|warp| folded_db(&patch(table, 0.6, warp), note));
                 println!(
@@ -355,6 +391,56 @@ mod tests {
         }
     }
 
+    /// 音声ファイルから作った表も、aoto の表と同じだけしか折り返さない: 段差だけの波でも、雑音でも、1 を大きく超える波でも。
+    #[test]
+    fn a_table_from_a_file_folds_no_more_than_the_tables_of_aoto() {
+        let pulse = |at: usize| if at % 2_048 < 300 { 8.0 } else { -8.0 };
+        let saw = |at: usize| 1.0 - (at % 2_048) as f64 / 1_024.0;
+        let mut noise = crate::synth::noise::WhiteNoise::new(7);
+        let hiss: Vec<f64> = (0..4 * 2_048).map(|_| noise.tick()).collect();
+        let sounds = [
+            ("pulse", (0..2_048).map(pulse).collect::<Vec<f64>>()),
+            (
+                "saw to pulse",
+                (0..4_096)
+                    .map(|at| if at < 2_048 { saw(at) } else { pulse(at) })
+                    .collect(),
+            ),
+            ("noise", hiss),
+            (
+                "a short square",
+                (0..100)
+                    .map(|at| if at < 50 { 1.0 } else { -1.0 })
+                    .collect(),
+            ),
+        ];
+        for note in [1_427, 2_857, 5_717] {
+            let built = WaveTable::BUILT.iter().copied();
+            let worst = built.map(|table| folded_db(&patch(table, 0.6, 0.0), note));
+            let worst = worst.fold(f64::MIN, f64::max);
+            for (name, waves) in &sounds {
+                let found = folded_db(&with(own(waves), 0.6, 0.0), note);
+                println!("{note} {name}: {found:.0} dB, the worst of aoto {worst:.0} dB");
+                assert!(
+                    found < -60.0 && found < worst + 3.0,
+                    "{name} {note}: {found} {worst}"
+                );
+            }
+        }
+    }
+
+    /// 同じ波形なら、aoto の表と 1 ビットも違わない音: 作り方も読み方も同じ。
+    #[test]
+    fn the_same_wave_from_a_file_is_the_same_sound() {
+        // 32-bit のファイルに書いても変わらない値の、段々の波。
+        let steps: Vec<f64> = (0..4_096)
+            .map(|at| f64::from((at / 128) % 7) / 8.0 - 0.375)
+            .collect();
+        let built = crate::synth::wavetable::Wavetable::from_frames(&steps).expect("a table");
+        let from_file = own(&steps);
+        assert_eq!(*from_file, built);
+    }
+
     fn contour() -> impl Strategy<Value = Contour> {
         (0..3_000_u32, 0..3_000_u32, 0.0..=1.0_f64).prop_map(|(attack, decay, sustain)| Contour {
             attack,
@@ -364,7 +450,7 @@ mod tests {
     }
 
     fn patches() -> impl Strategy<Value = Patch> {
-        let table = prop::sample::select(WaveTable::ALL.to_vec());
+        let table = prop::sample::select(WaveTable::BUILT.to_vec());
         let sound = (table, 0.0..=1.0_f64, 0.0..=1.0_f64, -1.0..=1.0_f64);
         (contour(), contour(), 1..3_000_u32, sound).prop_map(
             |(contour, sweep, release, (table, position, warp, amount))| Patch {

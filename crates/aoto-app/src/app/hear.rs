@@ -6,10 +6,12 @@ use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
-    asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, PadRef, SceneRef,
-    Track, TrackRef,
+    asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, Need, PadRef,
+    SceneRef, Track, TrackRef,
 };
-use aoto_ipc::{AssetDepth, AudioRefusal, OutlinePart, SampleStatus, SamplesChange, View};
+use aoto_ipc::{
+    AssetDepth, AudioRefusal, OutlinePart, SampleForm, SampleStatus, SamplesChange, View,
+};
 
 use crate::{AssetWork, MidiAsk};
 use aoto_core::{AssetRef, MapTargetRef};
@@ -102,7 +104,8 @@ impl App {
         };
         // 読み込まないアプリ (テスト) では、空。
         let states = self.library.states(project, self.document.samples());
-        let state = states.iter().find(|own| own.asset == sample);
+        let mut sounds = states.iter().filter(|own| own.form == SampleForm::Sound);
+        let state = sounds.find(|own| own.asset == sample);
         if state.is_some_and(|own| own.state != SampleStatus::Ready) {
             let why = "its sound is not loaded (see \"samples\" of show for the reason)";
             return Err(AudioRefusal::silent_pad(why).into());
@@ -154,7 +157,7 @@ impl App {
         let used = project
             .tracks
             .iter()
-            .any(|track| track.sounds().any(|id| id == asset.id));
+            .any(|track| track.sounds().any(|need| need == Need::Sound(asset.id)));
         let sound = self.document.samples().get(&asset.source).filter(|_| used);
         let sound = sound.ok_or(Error::NoOutline(asset.id))?;
         let named = (asset.id, asset.source.content);

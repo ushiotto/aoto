@@ -145,7 +145,8 @@ fn a_file_with_an_impossible_master_is_refused() {
         assert_ne!(refusal(&broken), "", "{place} = {value}");
     }
     // 音源は、マスターに入れない。
-    let now = fixture("v43-master.aoto");
+    let old = decode(&fixture("v43-master.aoto")).expect("the sample");
+    let now = encode(&old).expect("the version of today");
     let own: Value = serde_json::from_str(&now).expect("json");
     let source = own["payload"]["project"]["tracks"][0]["devices"][0].clone();
     let sourced = edited(&now, &at(""), |all| *all = json!([source]));

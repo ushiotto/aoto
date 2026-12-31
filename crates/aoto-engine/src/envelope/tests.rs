@@ -893,7 +893,8 @@ fn compare(
                     }
                 }
             }
-            let ticks = now.bpm().get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
+            let ticks = now.time().tempo().of_the_whole_song().get() / 60.0 * TICKS_PER_BEAT as f64
+                / f64::from(SR);
             for (to, model) in models.iter_mut().enumerate() {
                 let own = hands.iter().filter(|(own, _)| *own == to);
                 let own: Vec<u64> = own.map(|(_, launch)| *launch).collect();

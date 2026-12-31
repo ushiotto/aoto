@@ -65,7 +65,7 @@ test("values above 0 dB are kept by f32 and clipped by the others, and the words
 });
 
 test("a cut end and sounds that were not ready are warned of", () => {
-  const sample = { asset: 1, bytes: 1, broken_samples: 0 };
+  const sample = { asset: 1, bytes: 1, form: "sound" as const, broken_samples: 0 };
   const samples: ExportReport["samples"] = [
     { ...sample, state: "ready" },
     { ...sample, asset: 2, state: "missing" },

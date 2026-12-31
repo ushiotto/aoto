@@ -51,7 +51,7 @@ pub fn wave_shapes(header: &str) -> String {
 /// 絵は、上の端まで使い、ほとんど切れず、隣の波形とは違う。
 #[test]
 fn the_pictures_fill_the_plot_and_differ() {
-    for table in WaveTable::ALL {
+    for table in WaveTable::BUILT.iter().copied() {
         let waves = wave_outlines(table, COLUMNS);
         assert_eq!(waves.len(), 16);
         let points: Vec<f64> = waves.concat().concat();

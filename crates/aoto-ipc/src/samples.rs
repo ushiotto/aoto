@@ -5,11 +5,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::{decimal, AssetState, DocumentId};
 
-/// サンプラーが使っている音 1 つの、読み込みの状態。
+/// 音声ファイルを、何にして鳴らすか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum SampleForm {
+    /// 音のまま (サンプラー、パッド、オーディオクリップ)。
+    Sound,
+    /// ウェーブテーブルの表。
+    Table,
+}
+
+/// 使っている音 1 つの、読み込みの状態。1 つの音声ファイルを両方に使っていれば、`form` ごとに 1 つずつ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct SampleState {
     pub asset: AssetId,
+    pub form: SampleForm,
     pub state: SampleStatus,
     /// 読み込んだときの大きさ (バイト)。読み込んでいなくても、要る大きさ。
     #[cfg_attr(feature = "ts", ts(type = "number"))]
