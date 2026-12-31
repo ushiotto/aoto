@@ -37,6 +37,19 @@ test("every LFO on a value is said together, by its number", () => {
   expect(swingsOf({ project: lfoSong([pan(0)]), playhead: none }).size).toBe(0);
 });
 
+test("an LFO of the master sways its volume and its devices, under the names of their parts", () => {
+  const song = lfoSong([]);
+  const targets: Lfo["targets"] = [
+    { target: { type: "track_mix", param: "volume_db" }, depth: 0.1 },
+    { target: CUTOFF, depth: 0.2 },
+  ];
+  const project = { ...song, master: { ...song.master, lfos: [lfo({ targets })] } };
+  expect(Array.from(swingsOf({ project, playhead: none }).keys())).toEqual([
+    "master_volume",
+    "device_param/master/id:1004/cutoff_hz",
+  ]);
+});
+
 test("the band lies around the knob and is cut at the end; the mark is where the wave is", () => {
   const swing = swingOf([pan(0.5)]);
   // パン 0.5 は高さ 0.75。±0.5 の上は、端で切れる。

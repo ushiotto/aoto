@@ -117,11 +117,12 @@ impl AppState {
         (self.with(|app| app.with_searcher(searches)), received)
     }
 
-    /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。
-    pub fn load_through(&self, load: Load) -> Result<Numbered, aoto_app::Error> {
+    /// 音を 1 つ読んで、アプリに渡す。`app` の錠は、読み終えてから取る。読めなかった音のファイルを見ただけなら、知らせることはない。
+    pub fn load_through(&self, load: Load) -> Option<Result<Numbered, aoto_app::Error>> {
+        let tells = !load.only_looks();
         let loaded = load.run();
         let view = self.app().run(loaded);
-        view.wait()
+        tells.then(|| view.wait())
     }
 
     /// 仕事を、このあと [`crate::background`] が進めるようにする。
@@ -312,13 +313,13 @@ pub fn tell(handle: &tauri::AppHandle, told: Told) {
 
 /// 頼まれた音を 1 つ読み、鳴らせるようになった (読めなかった) ことを画面に知らせる。
 pub fn load_and_tell(handle: &tauri::AppHandle, state: &AppState, load: Load) {
-    let told = state
-        .load_through(load)
-        .map_err(|error| error.to_string())
-        .and_then(|view| {
-            let told = handle.emit(SAMPLES_CHANGED, state.for_window(view));
-            told.map_err(|error| error.to_string())
-        });
+    let Some(loaded) = state.load_through(load) else {
+        return;
+    };
+    let told = loaded.map_err(|error| error.to_string()).and_then(|view| {
+        let told = handle.emit(SAMPLES_CHANGED, state.for_window(view));
+        told.map_err(|error| error.to_string())
+    });
     if let Err(e) = told {
         report(format_args!("could not notify the window: {e}"));
     }

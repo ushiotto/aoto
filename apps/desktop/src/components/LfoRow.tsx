@@ -11,8 +11,9 @@ import {
   SHAPE_NAMES,
   SHAPES,
   type LfoAt,
+  type LfoHost,
 } from "../logic/lfo";
-import type { Lfo, LfoId, Project, Track } from "../types";
+import type { Lfo, LfoId, Project } from "../types";
 import { Choice } from "./Choice";
 import { LfoDial } from "./LfoDial";
 import { LfoRate } from "./LfoRate";
@@ -22,7 +23,7 @@ import { ValueInput } from "./TextFields";
 
 interface Props {
   project: Project;
-  track: Track;
+  track: LfoHost;
   lfo: Lfo;
   number: number;
   map: LfoMap;

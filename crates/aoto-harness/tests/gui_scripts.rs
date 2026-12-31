@@ -12,11 +12,11 @@ use std::path::PathBuf;
 
 use aoto_core::{
     driven_values, Aftermath, ArpStyle, BandSwitch, ChainPlace, Command, DelayMode, DelaySync,
-    DeviceId, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, Instrument,
-    LaunchQuantize, LfoRate, LfoShape, LineHome, MacroRef, MapControl, MapSource, MapTarget,
-    MapTargetRef, MixParam, Override, ParamId, ParamValue, Project, RackChainRef, RackRef,
-    Revision, SampleRate, SatShape, ScaleRoot, ScaleType, SceneDeed, SceneFollowUnit, Session,
-    SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef, TrackSource,
+    DeviceId, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host, HostRef,
+    Instrument, LaunchQuantize, LfoRate, LfoShape, LineHome, MacroRef, MapControl, MapSource,
+    MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue, Project, RackChainRef,
+    RackRef, Revision, SampleRate, SatShape, ScaleRoot, ScaleType, SceneDeed, SceneFollowUnit,
+    Session, SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef, TrackSource,
     MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::loudness::heard::Loud;
@@ -1229,21 +1229,22 @@ fn enveloped() -> Vec<Command> {
     ]
 }
 
-/// `track` 番めのトラックに LFO を足し (そのトラックの `lfo` 番めになる)、`targets` を動かす。書き方は CLI と同じ。
+/// `track` 番めのトラック (かマスター) に LFO を足し (その `lfo` 番めになる)、`targets` を動かす。書き方は CLI と同じ。
 fn lfo(
-    track: usize,
+    track: impl Into<HostRef>,
     lfo: usize,
     shape: LfoShape,
     rate: &str,
     targets: &[(&str, f32)],
 ) -> Vec<Command> {
+    let track = track.into();
     let add = Command::LfoAdd {
-        track: track.into(),
+        track,
         shape,
         rate: rate.parse().expect("a rate"),
     };
     let pull = |(target, depth): &(&str, f32)| Command::LfoSetDepth {
-        track: track.into(),
+        track,
         lfo: lfo.into(),
         target: target.parse().expect("a target"),
         depth: *depth,
@@ -1251,6 +1252,33 @@ fn lfo(
     std::iter::once(add)
         .chain(targets.iter().map(pull))
         .collect()
+}
+
+/// マスターに挿したフィルターとリミッター。音量とカットオフを、1 つの LFO で揺らす。
+fn swinging_master() -> Vec<Command> {
+    let insert = |position, kind| Command::DeviceInsert {
+        track: Host::Master,
+        position,
+        kind,
+        chain: None,
+    };
+    let targets = [
+        ("track_mix/volume_db", 0.05),
+        ("device_param/1/cutoff_hz", -0.2),
+    ];
+    [
+        insert(1, DeviceKind::Filter),
+        insert(2, DeviceKind::Limiter),
+        Command::DeviceSetParam {
+            track: Host::Master,
+            device: 1.into(),
+            param: ParamId::Filter,
+            value: Filter::Lowpass.into(),
+        },
+    ]
+    .into_iter()
+    .chain(lfo(HostRef::Master, 1, LfoShape::Triangle, "4", &targets))
+    .collect()
 }
 
 /// Bass のつまみを、2 つの LFO で揺らす。Cutoff は両方が動かす。1 つの先は、バイパス中のデバイス。
@@ -1446,6 +1474,11 @@ fn scripts() -> Vec<Script> {
                 ))
                 .collect(),
         ),
+        // マスターの音量とフィルターを、1 つの LFO が揺らしている。
+        script("lfo_master", Session::demo())
+            .setup(swinging_master())
+            .steps(vec![click_scene(3)])
+            .heard(TAKEN),
         script("map_lfo", Session::default()).setup({
             let mut commands = map_names();
             commands.extend(lfo(

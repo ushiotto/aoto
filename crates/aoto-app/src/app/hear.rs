@@ -17,15 +17,16 @@ use aoto_ipc::{AudioReport, Expected, Request, SoundSeen};
 use std::path::Path;
 
 impl App {
-    /// いまの文書に要る音のうち、まだないものの読み込みを進める。どの依頼のあとにも呼ぶ。
-    pub(crate) fn load_samples(&mut self) {
+    /// いまの文書に要る音のうち、まだないものの読み込みを進める。どの依頼のあとにも呼ぶ。`asked` は、依頼があったか:
+    /// そのときだけ、読めなかった音のファイルが直ったかも、錠の外で見る。
+    pub(crate) fn load_samples(&mut self, asked: bool) {
         if self.quitting {
             self.library.stop();
             return;
         }
         let (document, recovery) = (&self.document, &self.recovery);
         let folder = || asset_folder(document, recovery).ok();
-        (self.library).load_next(&self.files, document.session().project(), folder);
+        (self.library).load_next(&self.files, document.session().project(), folder, asked);
     }
 
     /// 読み込みが 1 つ終わった。鳴らすものが増えたら、鳴らす側へ渡す。

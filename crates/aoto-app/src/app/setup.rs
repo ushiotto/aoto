@@ -206,7 +206,7 @@ impl App {
     #[must_use]
     pub fn with_loader(mut self, loader: impl SampleLoader + 'static, budget: u64) -> Self {
         self.library.load_with(loader, budget);
-        self.load_samples();
+        self.load_samples(false);
         self
     }
 }

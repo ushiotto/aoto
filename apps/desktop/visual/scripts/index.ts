@@ -29,6 +29,7 @@ import { script as lfo } from "./lfo";
 import { script as lfo_envelope } from "./lfo_envelope";
 import { script as lfo_full } from "./lfo_full";
 import { script as lfo_return } from "./lfo_return";
+import { script as lfo_master } from "./lfo_master";
 import { script as map_lfo } from "./map_lfo";
 import { script as chain_short } from "./chain_short";
 import { script as chain_full } from "./chain_full";
@@ -65,4 +66,4 @@ import { script as map_by_hand } from "./map_by_hand";
 import { script as map_playing } from "./map_playing";
 import { script as map_stopping } from "./map_stopping";
 
-export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, mappings_lost, grid_32x32, empty, song, song_lines, song_lines_master, song_long, mapped, transport, click_settings, envelope, envelope_by_hand, envelope_writing, follow, scene_follow, launching, transport_limit, lfo, lfo_envelope, lfo_full, lfo_return, map_lfo, chain_short, chain_full, chain_racks, chain_racks_refusing, chain_racks_full, chain_rack_macros, chain_rack_macros_full, chain_rack_macros_dropped, chain_rack_copied, chain_racks_master, chain_eq, chain_delay, chain_reverb, chain_chorus, chain_fm, chain_wavetable, chain_analog, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_fm, map_wavetable, map_analog, map_racks, map_envelope, map_song_line, map_by_hand, map_playing, map_stopping };
+export const SCRIPTS = { demo, demo_clip_launch, demo_scene_launch, mixer, demo_tempo_up, tempo_limit, many_tracks, many_scenes, long_names, mappings_lost, grid_32x32, empty, song, song_lines, song_lines_master, song_long, mapped, transport, click_settings, envelope, envelope_by_hand, envelope_writing, follow, scene_follow, launching, transport_limit, lfo, lfo_envelope, lfo_full, lfo_return, lfo_master, map_lfo, chain_short, chain_full, chain_racks, chain_racks_refusing, chain_racks_full, chain_rack_macros, chain_rack_macros_full, chain_rack_macros_dropped, chain_rack_copied, chain_racks_master, chain_eq, chain_delay, chain_reverb, chain_chorus, chain_fm, chain_wavetable, chain_analog, chain_compressor, chain_notes, chain_master, chain_bypassed, routing, routing_full, map_routing, map_stopped, map_fm, map_wavetable, map_analog, map_racks, map_envelope, map_song_line, map_by_hand, map_playing, map_stopping };

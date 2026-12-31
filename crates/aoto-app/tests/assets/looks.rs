@@ -3,13 +3,14 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use aoto_app::App;
-use aoto_file::{Dir, Disk, Files};
+use aoto_app::{App, Load, SAMPLE_BUDGET_BYTES};
+use aoto_core::Command;
+use aoto_file::{Dir, Disk, Files, Identify};
 use aoto_ipc::strategies::{aim, any_request};
-use aoto_ipc::{AssetStatus, Numbers, Opened, Request, View};
+use aoto_ipc::{AssetStatus, Numbers, Opened, Request, SampleStatus, View};
 use aoto_props::Over;
 use proptest::prelude::*;
 
@@ -73,6 +74,11 @@ fn missing(view: &View) -> usize {
         .count()
 }
 
+/// 作られることのない書き先: テストを動かしたフォルダに、何も残さない。
+fn nowhere() -> Vec<std::path::PathBuf> {
+    vec!["/nowhere/one.aoto".into(), "/nowhere/two.aoto".into()]
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(48))]
 
@@ -80,7 +86,7 @@ proptest! {
     /// 1 度だけ見る。見えたものは、錠の中で見たのと同じ。
     #[test]
     fn no_request_looks_at_the_sounds_under_the_lock(
-        requests in prop::collection::vec(any_request(vec!["one.aoto".into(), "two.aoto".into()]), 1..12),
+        requests in prop::collection::vec(any_request(nowhere()), 1..12),
     ) {
         let workspace = Workspace::new("looks");
         let files = Counted::default();
@@ -162,4 +168,176 @@ fn without_the_folder_nothing_is_looked_at() {
     std::fs::rename(stored(&workspace), workspace.at("elsewhere")).expect("moved");
     let view = app.execute_apart(&Request::Show).wait().expect("shown");
     assert_eq!((missing(&view), files.looks()), (3, 0));
+}
+
+/// 3 つの音をサンプラーで使い、どのファイルもなくなっていて、読めなかったと分かったあとのアプリ。
+fn lost(workspace: &Workspace, files: &Counted) -> (App, Receiver<Load>) {
+    let (asked, loads) = channel();
+    let mut app = song(workspace, files);
+    for n in 1..=3_usize {
+        run(
+            &mut app,
+            &dispatch(Command::TrackAdd {
+                name: "T".to_owned(),
+            }),
+        );
+        let (track, asset) = (n.into(), n.into());
+        run(
+            &mut app,
+            &dispatch(Command::TrackSetSample { track, asset }),
+        );
+    }
+    run(&mut app, &save(None));
+    for _ in 0..3 {
+        lose_one(workspace);
+    }
+    let mut app = app.with_loader(asked, SAMPLE_BUDGET_BYTES);
+    each_load(&loads, |load| {
+        app.execute(load.run()).expect("loaded");
+    });
+    assert_eq!(unheard(&app), 3);
+    files.looks();
+    (app, loads)
+}
+
+fn unheard(app: &App) -> usize {
+    let samples = app.view().samples.into_iter();
+    samples
+        .filter(|it| it.state == SampleStatus::Missing)
+        .count()
+}
+
+/// 頼まれているものを、いまあるぶんだけ数える: 見るだけのものと、読むもの。
+fn begun(loads: &Receiver<Load>) -> (usize, usize) {
+    let (looks, reads): (Vec<Load>, Vec<Load>) = loads.try_iter().partition(Load::only_looks);
+    (looks.len(), reads.len())
+}
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(48))]
+
+    /// 読めなかった音があっても、同じ: 依頼も、時間ごとの書き出しも、終わった読み込みの受け取りも、錠の中では 1 つも見ない。
+    #[test]
+    fn a_lost_sound_is_not_looked_for_under_the_lock(
+        steps in prop::collection::vec(
+            (any_request(nowhere()), any::<bool>(), any::<bool>()),
+            1..12,
+        ),
+    ) {
+        let workspace = Workspace::new("lost");
+        let files = Counted::default();
+        let (works, _waiting) = channel();
+        let (app, loads) = lost(&workspace, &files);
+        let mut app = app.with_worker(works);
+        for (request, back, ends) in steps {
+            if back {
+                restore(&workspace);
+            }
+            let request = aim(&request, app.document().id());
+            let _ = app.execute_apart(&request);
+            prop_assert_eq!(files.looks(), 0, "under the lock: {:?}", request);
+            app.flush();
+            prop_assert_eq!(files.looks(), 0, "while flushing");
+            if let Some(load) = loads.try_recv().ok().filter(|_| ends) {
+                let loaded = load.run();
+                files.looks();
+                let _ = app.execute_apart(loaded);
+                prop_assert_eq!(files.looks(), 0, "while taking what was loaded");
+            }
+        }
+    }
+}
+
+/// 3 つの音声ファイルを、もとの名前で戻す。
+fn restore(workspace: &Workspace) {
+    for name in ["kick.wav", "hat.wav", "snare.wav"] {
+        let bytes = std::fs::read(workspace.at(name)).expect("read");
+        let file = aoto_core::asset_file_name(&aoto_core::Identity::of(&bytes));
+        std::fs::write(stored(workspace).join(file), bytes).expect("restored");
+    }
+}
+
+/// 依頼 1 つにつき、まとめて 1 度だけ見る。見ているあいだに来た依頼は、いくつでも、もう 1 度だけ。見終わったことや時間の経過からは、
+/// 何も始まらない: 誰も触っていないアプリは、ディスクを見つづけない。
+#[test]
+fn a_look_for_lost_sounds_is_asked_for_by_requests_only() {
+    let workspace = Workspace::new("asked");
+    let files = Counted::default();
+    let (mut app, loads) = lost(&workspace, &files);
+    app.flush();
+    assert_eq!(begun(&loads), (0, 0), "nobody asked");
+    let sequence = app.view().sequence;
+    run(&mut app, &Request::Show);
+    let first = loads.try_recv().expect("a look");
+    for _ in 0..5 {
+        run(&mut app, &Request::Show);
+    }
+    assert_eq!(begun(&loads), (0, 0), "one at a time");
+    files.looks();
+    let looked = first.run();
+    assert_eq!(files.looks(), 3, "each lost sound once");
+    app.execute(looked).expect("looked");
+    let second = loads.try_recv().expect("the five requests want one more");
+    assert!(second.only_looks());
+    app.execute(second.run()).expect("looked");
+    app.flush();
+    assert_eq!(begun(&loads), (0, 0), "a look that ends starts nothing");
+    assert_eq!(app.view().sequence, sequence, "nothing to tell the window");
+    assert_eq!(unheard(&app), 3);
+}
+
+/// 戻ってきたファイルは、次の依頼のあとに、依頼を重ねなくても鳴るところまで進む。
+#[test]
+fn sounds_that_came_back_are_read_after_one_request() {
+    let workspace = Workspace::new("back");
+    let files = Counted::default();
+    let (mut app, loads) = lost(&workspace, &files);
+    restore(&workspace);
+    run(&mut app, &Request::Show);
+    let mut kinds = Vec::new();
+    each_load(&loads, |load| {
+        kinds.push(load.only_looks());
+        app.execute(load.run()).expect("loaded");
+    });
+    assert_eq!(kinds, [true, false, false, false]);
+    let samples = app.view().samples;
+    assert!(samples.iter().all(|it| it.state == SampleStatus::Ready));
+}
+
+/// 新しく要る音は、読めなかった音を見終わるのを待たない。見残したぶんは、読んだあとで見る。
+#[test]
+fn a_new_sound_goes_before_the_look_for_lost_ones() {
+    let workspace = Workspace::new("before");
+    let files = Counted::default();
+    let (mut app, loads) = lost(&workspace, &files);
+    // 取り込みは、読めなかった音を直したかもしれないので、もう 1 度読んでみる。それが片づいてから。
+    run(&mut app, &import(tone(&workspace)));
+    each_load(&loads, |load| {
+        app.execute(load.run()).expect("loaded");
+    });
+    run(&mut app, &Request::Show);
+    let look = loads.try_recv().expect("a look");
+    let (track, asset) = (1.into(), 4.into());
+    run(
+        &mut app,
+        &dispatch(Command::TrackSetSample { track, asset }),
+    );
+    files.looks();
+    let looked = look.run();
+    assert_eq!(files.looks(), 0, "told to stop");
+    app.execute(looked).expect("stopped");
+    let read = loads.try_recv().expect("the new sound");
+    assert!(!read.only_looks());
+    app.execute(read.run()).expect("loaded");
+    assert_eq!(begun(&loads), (1, 0), "and then the look");
+}
+
+/// ほかの 3 つと違う音のファイル。
+fn tone(workspace: &Workspace) -> std::path::PathBuf {
+    let path = workspace.at("tone.wav");
+    let mut bytes = std::fs::read(workspace.at("kick.wav")).expect("read");
+    let last = bytes.last_mut().expect("a byte");
+    *last ^= 1;
+    std::fs::write(&path, bytes).expect("written");
+    path
 }
