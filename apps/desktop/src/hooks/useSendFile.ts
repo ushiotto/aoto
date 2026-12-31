@@ -73,7 +73,9 @@ export function useSendFile({ execute, after, outbox, editor, show }: Wiring): S
     async (build, quiet = false, begun) => {
       const delivery = await jobs.settled(await outbox.aside(build, quiet), begun);
       // 文書の外の依頼の答えが運んでくる表示には、ほかの誰かの変更も入っている。
-      if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
+      // 追い越して送ったものの表示には、答えを待っている自分の編集も入りうる: ほかの誰かの変更として、掴んでいるつまみを放さない。
+      if (delivery.sent && delivery.hurried) editor.answered(delivery);
+      else if (delivery.sent && delivery.outcome.ok) editor.heard(delivery.outcome.view);
       show(delivery, quiet);
       return delivery;
     },

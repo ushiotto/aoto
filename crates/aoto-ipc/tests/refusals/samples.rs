@@ -738,6 +738,7 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::OwnPlace {
             folder: "/Users/me/Sounds".to_owned(),
         },
+        AppReason::Silenced,
         AppReason::PunchIsOver,
         AppReason::NoRoomForNotes,
         AppReason::EmptyTake,

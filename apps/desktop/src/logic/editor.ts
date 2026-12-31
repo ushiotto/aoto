@@ -24,6 +24,8 @@ import { createTouches, isOwnLine, touchedOnce } from "./touch";
 /** 送ったもの (送らなかったもの) の行く末を、画面に出す。 */
 type Show = (delivery: Delivery) => void;
 
+type Build = (base: View) => Built;
+
 interface Wiring {
   outbox: Pick<Outbox, "send" | "replace">;
   /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
@@ -163,8 +165,8 @@ export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
   };
 
   /** つまみの値ではない操作を送る。 */
-  const operate = async (view: View, build: (base: View) => Built, show: Show, kept = false) => {
-    const delivery = await outbox.send(view, build, kept);
+  const operate = async (view: View, build: Build, show: Show, kept = false, type?: SentCommand["type"]) => {
+    const delivery = await outbox.send(view, build, kept, true, type);
     apply({ kind: "delivered", edit: null, delivery });
     show(delivery);
     return delivery;
@@ -222,7 +224,7 @@ export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
         answered(delivery);
         if (broken && "changed" in action) action.changed();
       };
-      void operate(view, build, settle, kept);
+      void operate(view, build, settle, kept, first.type);
     },
     turn(view, event, show) {
       void post(view, apply(event), show);

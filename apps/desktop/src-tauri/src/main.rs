@@ -59,6 +59,7 @@ mod scroll;
 mod scroll_tests;
 #[cfg(test)]
 mod search_tests;
+mod silence;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -68,7 +69,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use aoto_app::{LibraryHome, SoundHome};
-use aoto_ipc::{AudioStatus, Refusal, Request};
+use aoto_ipc::{AudioStatus, Refusal, Request, SendTurn};
 use tauri::{Emitter, Manager, RunEvent};
 
 use answers::{ends_the_app, give, notify_window, serve_cli, Given};
@@ -80,9 +81,13 @@ use state::AppState;
 
 /// 画面からの依頼。`request` は CLI が送るものと同じ形。答えを待つのは、画面のスレッドではない ([`answers::apart`])。
 #[tauri::command]
-async fn execute(app: tauri::AppHandle, request: Request) -> Result<Given, Refusal> {
+async fn execute(
+    app: tauri::AppHandle,
+    request: Request,
+    turn: SendTurn,
+) -> Result<Given, Refusal> {
     answers::apart(move || {
-        let result = give(&app.state::<AppState>(), &request);
+        let result = give(&app.state::<AppState>(), &request, Some(&turn));
         if ends_the_app(&request, &result) {
             closing::end_the_process(&app);
         }

@@ -145,7 +145,7 @@ fn a_dispatched_command_reaches_the_view_and_the_audio_thread() {
 fn the_window_is_given_the_content_of_the_clip_it_has_open_when_it_changed() {
     let (state, _output) = state();
     let told = |request: &Request| {
-        serde_json::to_value(give(&state, request).expect("told")).expect("json")
+        serde_json::to_value(give(&state, request, None).expect("told")).expect("json")
     };
     let detail = Request::ClipDetail {
         track: 1.into(),
@@ -195,7 +195,7 @@ fn the_window_is_given_a_song_once_and_the_command_line_does_not_count() {
     let (state, _output) = state();
     let sent = |view: serde_json::Value| view["project"]["tracks"][0]["song"].clone();
     let told = |request: &Request| {
-        sent(serde_json::to_value(give(&state, request).expect("told")).expect("json"))
+        sent(serde_json::to_value(give(&state, request, None).expect("told")).expect("json"))
     };
     let tempo = dispatch(Command::TempoSet { bpm: 99.0 });
     let add = dispatch(Command::ArrangeAdd {
@@ -231,7 +231,7 @@ fn a_notice_that_is_late_does_not_turn_the_numbers_back() {
     let number =
         |view: &serde_json::Value| view["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
     let told = |request: &Request| {
-        serde_json::to_value(give(&state, request).expect("told")).expect("json")
+        serde_json::to_value(give(&state, request, None).expect("told")).expect("json")
     };
     let before = number(&told(&Request::Show));
     drop(state.for_window(late));
@@ -774,7 +774,7 @@ fn the_plan_is_made_at_the_rate_of_the_device_that_was_opened() {
 #[test]
 fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing() {
     let (state, mut output) = self::state();
-    let seen = answer(&state, &Request::Show).expect("show");
+    let seen = answer(&state, &Request::Show, None).expect("show");
     let edit = |expected: Expected| Request::Dispatch {
         command: Command::TempoSet { bpm: 99.0 },
         expected,
@@ -787,14 +787,16 @@ fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing(
     let stale_revision = Expected::seen(seen.document, seen.revision);
     let stale_document = Expected::seen(seen.document.next(), after.revision);
     for expected in [stale_revision, stale_document] {
-        let refusal = answer(&state, &edit(expected)).expect_err("stale");
+        let refusal = answer(&state, &edit(expected), None).expect_err("stale");
         assert_eq!(refusal.kind, FailureKind::Stale, "{refusal:?}");
         let json = serde_json::to_value(&refusal).expect("json");
         assert_eq!(json["kind"], "stale");
         assert_eq!(json["message"], refusal.message);
         // 何も変わっていない: 表示は通し番号まで同じで、鳴らすものも同じ。
         assert_eq!(
-            answer(&state, &Request::Show).expect("show").into_view(),
+            answer(&state, &Request::Show, None)
+                .expect("show")
+                .into_view(),
             after
         );
         assert_eq!(live(&mut output), plan);
@@ -809,12 +811,13 @@ fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing(
             expected: current,
             gesture: None,
         },
+        None,
     )
     .expect_err("rejected");
     assert_eq!(refusal.kind, FailureKind::Rejected, "{refusal:?}");
 
     // 見ていたとおりの文書と revision を添えた依頼は通り、通し番号が 1 進む。画面に渡す通し番号は 10 進の文字列。
-    let view = answer(&state, &edit(current)).expect("edit");
+    let view = answer(&state, &edit(current), None).expect("edit");
     assert_eq!(view.sequence, after.sequence + 1);
     let json = serde_json::to_value(state.for_window(view.clone())).expect("json");
     assert_eq!(json["sequence"], view.sequence.to_string());
@@ -823,7 +826,7 @@ fn the_window_is_told_the_kind_of_a_refusal_and_a_stale_request_changes_nothing(
 /// 画面からアプリへの入口は 1 つ。`src/api.ts` が呼ぶ名前と引数は、`main` が登録した `execute` と同じ。
 #[test]
 fn the_frontend_has_one_door_and_it_is_the_registered_command() {
-    const FIX: &str = "画面からの依頼は、apps/desktop/src/api.ts の execute と read (どちらも invoke(\"execute\", { request })) だけを通します。\
+    const FIX: &str = "画面からの依頼は、apps/desktop/src/api.ts の execute と read (どちらも invoke(\"execute\", { request, turn: turn(request) })) だけを通します。\
         Tauri のコマンドを足さずに、aoto_ipc::Request に variant を足してください (docs/development.md「操作を足す」)。";
     let api = include_str!("../../src/api.ts");
     let invoked: Vec<&str> = api
@@ -834,7 +837,9 @@ fn the_frontend_has_one_door_and_it_is_the_registered_command() {
     assert_eq!(invoked, ["execute", "execute"], "{FIX}");
     for answer in ["SentView", "ReadAnswer"] {
         assert!(
-            api.contains(&format!(r#"invoke<{answer}>("execute", {{ request }})"#)),
+            api.contains(&format!(
+                r#"invoke<{answer}>("execute", {{ request, turn: turn(request) }})"#
+            )),
             "{FIX}"
         );
     }
@@ -1026,7 +1031,7 @@ fn quit(discard: bool) -> Request {
 fn the_app_ends_only_after_a_quit_request_that_went_through() {
     let (state, mut output) = state();
     // 終える依頼ではないものは、通っても終えない。
-    let shown = answer(&state, &Request::Show);
+    let shown = answer(&state, &Request::Show, None);
     assert!(!super::answers::ends_the_app(&Request::Show, &shown));
 
     handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("edit");
@@ -1034,7 +1039,7 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
     assert!(dirty.dirty);
 
     // 保存していない変更があれば、捨てると書いていない依頼は断られる。種類つきで、何も変えない。終えない。
-    let refused = answer(&state, &quit(false));
+    let refused = answer(&state, &quit(false), None);
     let refusal = refused.as_ref().expect_err("unsaved");
     assert_eq!(refusal.kind, FailureKind::Unsaved, "{refusal:?}");
     assert!(!super::answers::ends_the_app(&quit(false), &refused));
@@ -1048,6 +1053,7 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
             discard: true,
             expected: Expected::revision(0.into()),
         },
+        None,
     );
     assert_eq!(
         outdated.as_ref().expect_err("stale").kind,
@@ -1056,7 +1062,7 @@ fn the_app_ends_only_after_a_quit_request_that_went_through() {
     assert!(!super::answers::ends_the_app(&quit(true), &outdated));
 
     // 捨てると書けば通る。文書は、そのまま (終えるのは、このあとの `AppHandle::exit`)。
-    let discarded = answer(&state, &quit(true));
+    let discarded = answer(&state, &quit(true), None);
     assert!(super::answers::ends_the_app(&quit(true), &discarded));
     assert_eq!(
         discarded.expect("discard").project,
@@ -1121,7 +1127,7 @@ fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_on
         quit(true),
     ] {
         assert_eq!(refused(ask(late.clone())), FailureKind::Quitting, "CLI");
-        let window = answer(&state, &late);
+        let window = answer(&state, &late, None);
         assert_eq!(
             window.as_ref().expect_err("the window").kind,
             FailureKind::Quitting

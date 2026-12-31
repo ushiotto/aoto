@@ -4,8 +4,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aoto_core::Command;
 use aoto_file::{Dir, Files, Which};
-use aoto_ipc::{Expected, FailureKind, Request};
+use aoto_ipc::{AppReason, Expected, FailureKind, Request, SendTurn, Sounding};
 use aoto_props::Over;
 
 use super::answers::{apart, give};
@@ -52,7 +53,7 @@ fn requests_that_wait_for_the_disk_hold_up_neither_the_caller_nor_the_next_reque
     let state = Arc::new(state.with(|app| app.with_files(files)));
     let run = |request: Request| {
         let state = Arc::clone(&state);
-        tauri::async_runtime::spawn(apart(move || give(&state, &request).map(drop)))
+        tauri::async_runtime::spawn(apart(move || give(&state, &request, None).map(drop)))
     };
     let wait = |request| tauri::async_runtime::block_on(run(request)).expect("joined");
     let sound = folder.join("kick.wav");
@@ -103,4 +104,67 @@ fn a_request_that_breaks_is_answered_as_unknown() {
     let broken = apart(|| -> Result<(), aoto_ipc::Refusal> { panic!("a test") });
     let refusal = tauri::async_runtime::block_on(broken).expect_err("broken");
     assert_eq!(refusal.kind, FailureKind::OutcomeUnknown);
+}
+
+/// 画面が送った `number` 番めの依頼。
+fn turn(page: &str, number: u64, starts: Option<Sounding>, stops: &[Sounding]) -> SendTurn {
+    SendTurn {
+        page: page.to_owned(),
+        number,
+        starts,
+        stops: stops.to_vec(),
+    }
+}
+
+/// 錠が空くのを待っているあいだに停止が送られたら、先に送ってあった起動は、どちらが先に錠を取っても、曲を鳴らさない。
+#[test]
+fn a_start_sent_before_the_stop_does_not_play_after_it_whichever_runs_first() {
+    let (state, _mock) = state();
+    let state = Arc::new(state);
+    let start = Request::dispatch(Command::TransportStart);
+    let stop = Request::dispatch(Command::TransportStop);
+    for round in 0..20 {
+        let page = format!("page {round}");
+        let held = state.app();
+        let spawn = |request: &Request, own: SendTurn| {
+            let (state, request) = (Arc::clone(&state), request.clone());
+            let run = apart(move || give(&state, &request, Some(&own)).map(drop));
+            tauri::async_runtime::spawn(run)
+        };
+        let started = spawn(&start, turn(&page, 1, Some(Sounding::Song), &[]));
+        let stopped = spawn(&stop, turn(&page, 2, None, &[Sounding::Song]));
+        drop(held);
+        let [started, stopped] =
+            [started, stopped].map(|own| tauri::async_runtime::block_on(own).expect("joined"));
+        stopped.expect("the stop always passes");
+        if let Err(refusal) = started {
+            assert_eq!(refusal.kind, FailureKind::Rejected);
+            assert_eq!(refusal.app.as_deref(), Some(&AppReason::Silenced));
+        }
+        assert!(!state.app().view().runtime.transport().playing());
+    }
+}
+
+/// 断るのは、同じ画面が、同じ音を止める前に送ったものだけ。あとで送ったもの、ほかの音、読み込み直した画面のものは通る。
+#[test]
+fn only_an_earlier_start_of_the_same_sound_from_the_same_page_is_refused() {
+    let (state, _mock) = state();
+    let start = Request::dispatch(Command::TransportStart);
+    let stop = Request::dispatch(Command::TransportStop);
+    let song = Some(Sounding::Song);
+    let send = |request, own: &SendTurn| give(&state, request, Some(own)).map(drop);
+    send(&stop, &turn("one", 5, None, &[Sounding::Song])).expect("stopped");
+    assert!(send(&start, &turn("one", 4, song, &[])).is_err());
+    assert!(!state.app().view().runtime.transport().playing());
+    // 遅れて届いた、もっと前の停止は、番号を戻さない。
+    send(&stop, &turn("one", 2, None, &[Sounding::Song])).expect("stopped");
+    assert!(send(&start, &turn("one", 4, song, &[])).is_err());
+    let preview = turn("one", 4, Some(Sounding::Preview), &[]);
+    for passes in [
+        turn("one", 6, song, &[]),
+        turn("two", 1, song, &[]),
+        preview,
+    ] {
+        send(&start, &passes).expect("started");
+    }
 }

@@ -12,7 +12,7 @@ import type { KnobParam } from "./chain";
 import { sharedName } from "./clipKnobs";
 import { stillOn, type Held } from "./held";
 import { findKnobs, isThere, settingValues, withValues, type Values } from "./knobs";
-import { dependents, type Delivery } from "./outbox";
+import { dependents, type Delivery } from "./waiting";
 import { reloadsAfter } from "./refusal";
 import { changed, grab, turned, undone, type Turn } from "./turn";
 import { completed, isNewer } from "./viewOrder";

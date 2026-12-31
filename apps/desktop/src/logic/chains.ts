@@ -44,3 +44,15 @@ export function createChains(): Chains {
     },
   };
 }
+
+/** 最後に通った、文書の外の依頼 (`Outbox.aside`) の答え。 */
+export function createAnswered(): { latest: () => View | null; remember: (view: View) => void } {
+  let latest: View | null = null;
+  return {
+    latest: () => latest,
+    remember(view) {
+      // 追い越した停止の答えは、先に頼んだ依頼の答えより新しいことがある。同じ番号なら、あとに届いたもの (設定は、番号を進めない)。
+      if (latest === null || !isNewer(latest, view)) latest = view;
+    },
+  };
+}
