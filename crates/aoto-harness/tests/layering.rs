@@ -783,8 +783,11 @@ fn commands_on_the_main_thread(text: &str) -> Vec<(usize, &str)> {
         let (number, head) = body[0];
         let away = mark.trim() == "#[tauri::command]"
             && head.contains("async fn ")
+            // 引数が多いと、頭は何行にもなる。中身は `{` で終わる行の次から。
             && body
-                .get(1)
+                .iter()
+                .skip_while(|(_, line)| !line.ends_with('{'))
+                .nth(1)
                 .is_some_and(|(_, line)| line.trim_start().starts_with("answers::apart("));
         (!away).then_some((number, head))
     });
@@ -820,11 +823,15 @@ fn no_request_of_the_window_waits_on_the_main_thread() {
 fn a_command_that_would_wait_on_the_main_thread_is_found() {
     let good =
         "#[tauri::command]\nasync fn a(x: u8) -> u8 {\n    answers::apart(move || x).await\n}\n";
-    assert_eq!(commands_on_the_main_thread(good), []);
+    let long = "#[tauri::command]\nasync fn a(\n    x: u8,\n) -> u8 {\n    answers::apart(move || x).await\n}\n";
+    for text in [good, long] {
+        assert_eq!(commands_on_the_main_thread(text), []);
+    }
     let bad = [
         "#[tauri::command]\nfn a() {\n    answers::apart(b);\n}\n",
         "#[tauri::command(async)]\nfn a() {\n    b();\n}\n",
         "#[tauri::command]\nasync fn a() {\n    b();\n}\n",
+        "#[tauri::command]\nasync fn a(\n    x: u8,\n) {\n    b(x);\n}\n",
         "#[tauri::command]\nasync fn a() {\n    b();\n    answers::apart(c).await\n}\n",
     ];
     for text in bad {

@@ -96,6 +96,9 @@ export const undoPerformance = ({ document, revision }: Believed): UndoPerforman
   ...expecting({ document, revision }),
 });
 
+/** 曲を止める、前提のない依頼。文書の版を添えると、答えを待っている編集が通ったあとで、断られる (src/logic/hurry.ts)。 */
+export const STOP_SONG: Request = { op: "dispatch", command: { type: "transport_stop" } };
+
 /**
  * ドラムのパッドを 1 度鳴らす依頼。何も変えない。文書を必ず書く: 送るまでに別の曲に替わっていたら、アプリが断る (パッドは ID で指すので、
  * 同じ文書の中で別のものを鳴らすことはない)。

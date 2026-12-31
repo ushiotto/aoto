@@ -9,7 +9,7 @@ use aoto_core::Session;
 use aoto_ipc::{Meters, Numbered, Numbers, Opened, PlayheadChange, Request, View, Windowed};
 
 use crate::audio_control::Controller;
-use crate::{audio_control, deck, jobs, midi, performing, reopening};
+use crate::{audio_control, deck, jobs, midi, performing, reopening, silence};
 
 pub struct AppState {
     pub app: Mutex<Held>,
@@ -29,6 +29,8 @@ pub struct AppState {
     pub opened: Mutex<Opened>,
     /// 画面が、録っている演奏の全体を頼んだか。
     pub wanted: performing::Wanted,
+    /// 画面が止めた音 ([`silence`])。中の錠は、`app` を持ったまま取ってよい。
+    pub silence: silence::Silence,
     /// 前回のプロジェクトを覚えるところ ([`reopening`])。
     pub last: reopening::Desk,
 }
@@ -111,6 +113,7 @@ impl AppState {
             started: Mutex::new(Vec::new()),
             opened: Mutex::default(),
             wanted: performing::Wanted::default(),
+            silence: silence::Silence::default(),
             last: reopening::Desk::default(),
         }
     }

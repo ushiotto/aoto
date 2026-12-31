@@ -1,7 +1,8 @@
 //! 画面と CLI からの依頼に答え、CLI から来た変更を画面に知らせる。
 
 use aoto_ipc::{
-    ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, Windowed,
+    ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, SendTurn,
+    Windowed,
 };
 use tauri::{Emitter, Manager};
 
@@ -17,9 +18,25 @@ pub fn handle(
     request: &Request,
     from: jobs::From,
 ) -> Result<Numbered, aoto_app::Error> {
+    in_turn(state, request, from, None)
+}
+
+/// [`handle`]。画面が送った順 `turn` が分かっていれば、もう止めた音を出す依頼を断る ([`crate::silence`])。
+fn in_turn(
+    state: &AppState,
+    request: &Request,
+    from: jobs::From,
+    turn: Option<&SendTurn>,
+) -> Result<Numbered, aoto_app::Error> {
+    if let Some(turn) = turn {
+        state.silence.heard(turn);
+    }
     let from_window = from == jobs::From::Window;
     let mut view = {
         let mut app = state.app();
+        if turn.is_some_and(|turn| state.silence.covers(turn)) {
+            return Err(aoto_app::Error::Silenced);
+        }
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
         let view = app.run(after.as_ref().unwrap_or(request)).map(|view| {
@@ -57,10 +74,14 @@ pub fn ends_the_app<T, E>(request: &Request, result: &Result<T, E>) -> bool {
     matches!(request, Request::Quit { .. }) && result.is_ok()
 }
 
-/// 画面への答え。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
+/// 画面への答え。`turn` は、画面が送った順。通らなかった理由は、CLI への応答と同じ種類つきの断り (`{"kind":"stale","message":"…"}`) にする。
 /// 画面は、種類で反応を選ぶ (前提が違っていたら読み直す。文面は読まない)。
-pub fn answer(state: &AppState, request: &Request) -> Result<Numbered, Refusal> {
-    handle(state, request, jobs::From::Window).map_err(|error| aoto_app::refusal(&error))
+pub fn answer(
+    state: &AppState,
+    request: &Request,
+    turn: Option<&SendTurn>,
+) -> Result<Numbered, Refusal> {
+    in_turn(state, request, jobs::From::Window, turn).map_err(|error| aoto_app::refusal(&error))
 }
 
 /// 画面への答え。波形の絵には、表示の全体を付けない。
@@ -92,8 +113,12 @@ pub async fn apart<T: Send + 'static>(
 
 /// 画面からの依頼を実行する。画面がクリップを読んだら、画面はそれを開いている: 次に読むまで、それが変わったら、答えにも知らせにも
 /// 新しい中身を付ける。
-pub fn give(state: &AppState, request: &Request) -> Result<Given, Refusal> {
-    let view = answer(state, request)?;
+pub fn give(
+    state: &AppState,
+    request: &Request,
+    turn: Option<&SendTurn>,
+) -> Result<Given, Refusal> {
+    let view = answer(state, request, turn)?;
     Ok(match request {
         Request::SampleOutline { .. } | Request::TableOutline { .. } => {
             Given::Read(Box::new(ReadAnswer::from(view.into_view())))
