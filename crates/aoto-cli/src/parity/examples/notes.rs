@@ -147,6 +147,18 @@ pub(crate) fn notes() -> Vec<(Request, bool)> {
             amount: 1.5,
             ends: false,
         }),
+        ok(Command::NotesTransform {
+            track,
+            scene: clip,
+            notes: NotesRef::All,
+            how: NoteTransform::Reverse,
+        }),
+        no(Command::NotesTransform {
+            track,
+            scene: clip,
+            notes: "1,1".parse().expect("notes"),
+            how: NoteTransform::Double,
+        }),
         ok(Command::NotesClear { track, scene: clip }),
         no(Command::NotesRemove {
             track,

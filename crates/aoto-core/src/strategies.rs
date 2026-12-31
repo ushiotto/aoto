@@ -391,6 +391,8 @@ pub fn several_notes() -> impl Strategy<Value = Command> {
                 ends,
             }
         ),
+        3 => (which(), any_value::<NoteTransform>())
+            .prop_map(|((track, scene, notes), how)| Command::NotesTransform { track, scene, notes, how }),
     ]
 }
 

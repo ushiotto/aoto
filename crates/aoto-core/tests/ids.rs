@@ -516,6 +516,7 @@ proptest! {
                     | Command::NotesStretch { .. }
                     | Command::NotesVelocity { .. }
                     | Command::NotesQuantize { .. }
+                    | Command::NotesTransform { .. }
             );
             let mut changed = BTreeSet::new();
             for (id, was) in &before {

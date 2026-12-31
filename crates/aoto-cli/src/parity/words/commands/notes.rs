@@ -117,5 +117,14 @@ pub(crate) fn several_notes(command: SeveralNotes<'_>) -> Line {
             "notes-quantize",
             vec![s(track), s(scene), s(notes), s(grid)],
         ),
+        SeveralNotes::NotesTransform {
+            track,
+            scene,
+            notes,
+            how,
+        } => (
+            "notes-transform",
+            vec![s(track), s(scene), s(notes), s(how)],
+        ),
     }
 }

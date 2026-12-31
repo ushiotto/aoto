@@ -179,6 +179,12 @@ impl Project {
                 };
                 self.notes_quantized((*track, *scene, notes), quantize)
             }
+            SeveralNotes::NotesTransform {
+                track,
+                scene,
+                notes,
+                how,
+            } => self.notes_transformed((*track, *scene, notes), *how),
         }
     }
 
