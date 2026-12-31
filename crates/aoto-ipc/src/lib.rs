@@ -56,6 +56,7 @@ mod preview;
 mod recorded;
 mod recording;
 mod recovery;
+mod reopening;
 mod request;
 mod samples;
 mod server;
@@ -122,6 +123,7 @@ pub use recording::{
 pub use recovery::{
     EditCount, Protection, ProtectionChange, Recoverable, RecoveredPerformance, RecoveredWork,
 };
+pub use reopening::{NotReopened, WhyNotReopened};
 pub use request::{ImportTarget, Request, RequestClass, SlotRef};
 pub use samples::{
     OutlinePart, SampleOutline, SampleState, SampleStatus, MAX_OUTLINE_ONSETS, MAX_OUTLINE_POINTS,

@@ -18,6 +18,7 @@ import type { LineDetail } from "./LineDetail";
 import type { MidiListing } from "./MidiListing";
 import type { MidiPlaced } from "./MidiPlaced";
 import type { MidiWritten } from "./MidiWritten";
+import type { NotReopened } from "./NotReopened";
 import type { PadCount } from "./PadCount";
 import type { Playhead } from "./Playhead";
 import type { PresetReport } from "./PresetReport";
@@ -114,6 +115,10 @@ protection: Protection,
  * 別の文書に替わる (新規・開く) まで出る。
  */
 recovered?: RecoveredWork, 
+/**
+ * 起動のときに開き直せなかった、前回のプロジェクト。別の文書に替わるか、保存するまで出る。なければ、項目ごと出ない。
+ */
+not_reopened?: NotReopened, 
 /**
  * 音声の依頼 (`audio_*`) への答え。ほかの依頼への答えには無い (描くものではなく、頼んだ側が受け取るもの。
  * 通し番号が同じ表示は、これを除いて同じ中身)。
