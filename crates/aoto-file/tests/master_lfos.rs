@@ -102,6 +102,12 @@ fn an_lfo_that_moves_nothing_of_the_master_is_refused() {
         let error = opens(&file).expect_err("refused");
         assert!(error.contains("master: LFO 1"), "{error}");
     }
+    // トラックの LFO と同じ ID は、持てない。
+    let mut file = sample.clone();
+    let taken = file.pointer("/payload/project/tracks/0/lfos/0/id").cloned();
+    file.pointer_mut(LFOS).expect("the LFOs")[0]["id"] = taken.expect("the LFO of the track");
+    let error = opens(&file).expect_err("refused");
+    assert!(error.contains("is used more than once"), "{error}");
     let mut file = sample.clone();
     let lfos = file.pointer_mut(LFOS).expect("the LFOs");
     let own = lfos[0].clone();

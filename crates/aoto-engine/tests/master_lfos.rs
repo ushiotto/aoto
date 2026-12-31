@@ -8,10 +8,13 @@
 
 mod master_support;
 
-use aoto_core::{Command, Host, HostRef, LfoRate, LfoShape, MixParam, ParamId, Session};
+use aoto_core::{
+    Command, Generation, Host, HostRef, LfoRate, LfoShape, MixParam, ParamId, Session,
+};
+use aoto_engine::plan::RenderPlan;
 use master_support::{
     apart, at, band, bits, cut, drawn, first_difference, gain, looped, place, play, run, tracks,
-    turn, Plans, To,
+    turn, Plans, To, SR,
 };
 use proptest::prelude::*;
 
@@ -232,6 +235,54 @@ fn an_lfo_that_moves_nothing_of_the_master_changes_no_bit() {
             assert!(bits(&own) == bits(&plain), "{late} {to:?}");
         }
     }
+}
+
+/// 鳴っているものがないあいだに量を変えると、次の音は、初めのフレームから新しい量で揺れる: 前の値から滑ってこない。中身の違う計画は、
+/// 同じ計画とも言わない。
+#[test]
+fn a_depth_changed_in_silence_is_there_when_the_sound_begins() {
+    let slow = sway(LfoShape::Sine, LfoRate::Beats(4.0));
+    let host = [Host::Master];
+    for late in [false, true] {
+        for to in [To::Volume, To::Gain] {
+            let stage = band(late, 0.0, &[(1.0, 0.5)]);
+            let before = swayed(stage, &host, to, slow);
+            let target = match to {
+                To::Volume => "track_mix/volume_db".to_owned(),
+                To::Gain => gain(&before, Host::Master),
+            };
+            let deeper = Command::LfoSetDepth {
+                track: Host::Master,
+                lfo: 1.into(),
+                target: target.parse().unwrap(),
+                depth: -0.1,
+            };
+            let mut after = before.clone();
+            run(&mut after, std::slice::from_ref(&deeper));
+            let plan = |own: &Session| {
+                RenderPlan::new(Generation::FIRST, own.project(), own.runtime(), SR)
+            };
+            assert!(plan(&before) != plan(&after));
+            let changed = play(before.clone(), &[(6_000, vec![deeper])], 480);
+            let own = play(after, &[], 480);
+            assert_eq!(first_difference(&changed, &own), None, "{late} {to:?}");
+            assert!(apart(&own, &play(before, &[], 480)) > 0.02, "{late} {to:?}");
+        }
+    }
+}
+
+/// 鳴っているクリップの無音のところで、四角の LFO が飛び、そこからノートが鳴る。飛んだフレームに中身が同じ計画が届いても、飛びのつなぎは、
+/// 同じだけかかる。
+#[test]
+fn a_jump_of_an_lfo_in_silence_is_joined_the_same_when_equal_plans_arrive() {
+    let square = sway(LfoShape::Square, LfoRate::Beats(1.0));
+    let stage = band(false, 0.5, &[(0.0, 4.0)]);
+    let stage = swayed(stage, &[Host::Master], To::Volume, square);
+    let once = cut(&stage, 24_000, &[480], Plans::One);
+    assert!(once[..2 * 12_000].iter().all(|own| *own == 0.0));
+    assert!(once[2 * 12_000..].iter().any(|own| *own != 0.0));
+    let again = cut(&stage, 24_000, &[480], Plans::Fresh);
+    assert_eq!(first_difference(&once, &again), None);
 }
 
 proptest! {
