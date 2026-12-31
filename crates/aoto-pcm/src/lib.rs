@@ -1,4 +1,4 @@
-//! 読み込んだ音 ([`Pcm`]) と、その置き場 ([`Shelf`])。
+//! 読み込んだ音 ([`Pcm`]) と、その置き場 ([`Shelf`])、ウェーブテーブルの表 ([`table`])。
 //!
 //! 音は、作ったあと変わらない。鳴らす側 (計画と、鳴っている発音) は、置き場から借りた手がかり ([`Sample`]) で読む。
 //!
@@ -6,7 +6,7 @@
 //!
 //! [`Sample`] を作れるのは [`Shelf::insert`] だけで、置き場は、入れた音の手がかりをいつも 1 つ持っている。置き場が音を手放すのは、
 //! **ほかに誰も持っていないとき**だけ ([`Shelf::make_room`])。だから、発音が手がかりを写しても捨てても、増減するのは数だけで、
-//! 音のメモリの解放は、置き場のあるスレッド (制御側) でしか起きない。計画の取り替え、Undo、トラックの削除、プロジェクトの
+//! 音のメモリの解放は、置き場のあるスレッド (制御側) でしか起きない。音から作った表 ([`Table`]) も、同じ。計画の取り替え、Undo、トラックの削除、プロジェクトの
 //! 取り替え、出力の開き直しの、どの順でも同じ: 決まりは、使う側の手順ではなく、型が持っている。
 //!
 //! 置き場そのものを捨てるとき (アプリの終わり) に、まだ借りられている音は、解放せずに置いていく ([`Shelf`] の `Drop`)。
@@ -15,10 +15,13 @@ mod onsets;
 mod outline;
 mod peaks;
 mod shelf;
+pub mod table;
+mod wave_text;
 
 pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
-pub use shelf::{Refused, Room, Sample, Samples, Shelf, SoundKey};
+pub use shelf::{Cut, Refused, Room, Sample, Samples, Shelf, SoundKey, Table};
+pub use wave_text::{wave_columns, wave_text, WAVE_COLUMNS, WAVE_LETTERS, WAVE_TOP};
 
 use std::ops::Range;
 

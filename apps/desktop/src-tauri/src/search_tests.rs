@@ -34,7 +34,7 @@ fn found(name: &str) -> Bench {
         expected: ANY,
     };
     for request in [add, Request::SoundScan { expected: ANY }] {
-        answer(&bench.state, &request).expect("begin");
+        answer(&bench.state, &request, None).expect("begin");
         let scan = bench.scans.try_recv().expect("the scan");
         bench.state.scan_through(scan);
     }
@@ -79,7 +79,7 @@ fn pages_go_on_beside_an_import(bench: &Bench, state: &AppState, door: Door<'_>)
         let search = bench.searches.try_recv().expect("the search");
         assert_eq!(search.job(), id);
         state.search_through(search);
-        let status = answer(state, &Request::JobStatus { job: id }).expect("found");
+        let status = answer(state, &Request::JobStatus { job: id }, None).expect("found");
         let found = status
             .into_view()
             .sounds
@@ -100,11 +100,11 @@ fn jobs_go_on_beside_a_page(bench: &Bench, state: &AppState, door: Door<'_>) {
     for request in others(bench) {
         let job = door(&request);
         state.work_through(bench.work());
-        let done = answer(state, &Request::JobStatus { job });
+        let done = answer(state, &Request::JobStatus { job }, None);
         done.unwrap_or_else(|error| panic!("{request:?}: {error:?}"));
     }
     state.search_through(held);
-    let status = answer(state, &Request::JobStatus { job: id }).expect("found");
+    let status = answer(state, &Request::JobStatus { job: id }, None).expect("found");
     assert!(status.sounds.is_some());
 }
 
@@ -119,7 +119,7 @@ fn searches_and_other_jobs_go_on_beside_each_other_from_the_window() {
     ] {
         let bench = found(&format!("window-{name}"));
         let door = |request: &Request| {
-            let begun = answer(&bench.state, request).expect("begin");
+            let begun = answer(&bench.state, request, None).expect("begin");
             begun.started.expect("a job")
         };
         check(&bench, &bench.state, &door);
@@ -175,7 +175,9 @@ fn the_window_and_the_live_connection_share_one_queue_of_16() {
 #[test]
 fn the_end_of_a_search_reaches_the_window_that_asked() {
     let bench = found("told");
-    let id = answer(&bench.state, &page(None)).expect("begin").started;
+    let id = answer(&bench.state, &page(None), None)
+        .expect("begin")
+        .started;
     super::answers::handle(&bench.state, &page(None), super::jobs::From::Cli).expect("begin");
     let told = || {
         let search = bench.searches.try_recv().expect("the search");

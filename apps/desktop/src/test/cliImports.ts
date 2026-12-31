@@ -14,6 +14,7 @@ export const IMPORTS: Request[] = [
   { op: "asset_import", path: "/tmp/my kick.wav", ...SEEN },
   { op: "asset_import", path: "/tmp/-loop.wav", into: { type: "slot", track: { id: 90 }, scene: { id: 2 } }, ...SEEN },
   { op: "asset_import", path: "/tmp/kick.wav", into: { type: "sampler", track: { id: 7 } }, ...SEEN },
+  { op: "asset_import", path: "/tmp/wave.wav", into: { type: "table", track: { id: 7 } }, ...SEEN },
   { op: "asset_import", path: "/tmp/break.wav", into: { type: "new_audio_track", scene: 2 } },
   {
     op: "asset_import",

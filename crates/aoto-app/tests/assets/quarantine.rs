@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::channel;
 
 use aoto_app::App;
 use aoto_core::{asset_file_name, Command, Session};
@@ -483,4 +484,98 @@ fn other_journal(workspace: &Workspace) -> PathBuf {
         .join(path.file_name().expect("name"));
     std::fs::copy(path, &to).expect("copy");
     to
+}
+
+/// 片付けられない曲にして、返したものを持っているあいだ、そのままにする。
+type Spoil = fn(&Workspace) -> Option<App>;
+
+const SPOILS: [(&str, Spoil); 3] = [
+    ("missing", |workspace| {
+        let hat = workspace.at("song.aoto.assets").join(name_of(2));
+        std::fs::remove_file(hat).expect("remove");
+        None
+    }),
+    ("elsewhere", |workspace| {
+        let elsewhere = workspace.at("other-recovery");
+        let mut other = App::with_recovery(Session::default(), &elsewhere, |_| {});
+        run(&mut other, &open(workspace.at("song.aoto")));
+        Some(other)
+    }),
+    ("project", |workspace| {
+        std::fs::write(workspace.at("song.aoto"), "garbage").expect("break");
+        None
+    }),
+];
+
+/// 起動中のアプリでは、断るのは準備の中。始めるところで断っていたときと、同じ断りになる: 仕事に分けないアプリの答えと比べる。
+#[test]
+fn a_purge_refused_by_its_job_says_what_a_purge_without_a_job_says() {
+    for (name, spoil) in SPOILS {
+        let workspace = Workspace::new(&format!("same-words-{name}"));
+        let mut app = with_an_unused_kick(&workspace, Dying::healthy());
+        let _held = spoil(&workspace);
+        let folder = workspace.at("song.aoto.assets");
+        let before = tree(&folder);
+        let at_once = app.execute(&PURGE).map(drop).expect_err(name);
+        let (works, received) = channel();
+        let mut app = app.with_worker(works);
+        let started = run(&mut app, &PURGE).started;
+        assert!(started.is_some(), "{name}");
+        let finished = received.try_recv().expect("work").run();
+        let ended = app.execute(finished).map(drop).expect_err(name);
+        assert_eq!(
+            aoto_app::refusal(&ended),
+            aoto_app::refusal(&at_once),
+            "{name}"
+        );
+        assert_eq!(
+            tree(&folder),
+            before,
+            "{name}: 断った片付けは、何も置かない"
+        );
+    }
+}
+
+/// 準備で確かめたことは、最後の守りではない: そのあとで片付けられなくなったら、確定が断り、何も動かさない。
+#[test]
+fn a_purge_that_became_unsafe_after_its_preparation_moves_nothing() {
+    for (name, spoil) in SPOILS {
+        let workspace = Workspace::new(&format!("late-{name}"));
+        let (works, received) = channel();
+        let app = with_an_unused_kick(&workspace, Dying::healthy());
+        let mut app = app.with_worker(works);
+        run(&mut app, &PURGE);
+        let finished = received.try_recv().expect("work").run();
+        let _held = spoil(&workspace);
+        let error = app.execute(finished).map(drop).expect_err(name);
+        let aoto_app::Error::Job(cause) = &error else {
+            panic!("{name}: {error}");
+        };
+        assert!(is_not_purged(cause), "{name}: {error}");
+        let kick = workspace.at("song.aoto.assets").join(name_of(1));
+        assert_eq!(std::fs::read(kick).expect("still there"), wav(1), "{name}");
+    }
+}
+
+/// 準備のあとで、また使われるようになったものは、隔離しない。
+#[test]
+fn a_sound_used_again_after_the_preparation_of_a_purge_stays() {
+    let workspace = Workspace::new("used-again");
+    let app = with_an_unused_kick(&workspace, Dying::healthy());
+    let (works, received) = channel();
+    let mut app = app.with_worker(works);
+    run(&mut app, &PURGE);
+    let finished = received.try_recv().expect("work").run();
+    let source = aoto_core::AssetSource {
+        name: "kick.wav".to_owned(),
+        content: Identity::of(&wav(1)),
+        channels: 1,
+        sample_rate: 48_000,
+        frames: 50,
+    };
+    let source = Box::new(source);
+    run(&mut app, &dispatch(Command::AssetAdd { source }));
+    let view = app.execute(finished).expect("purged");
+    assert_eq!(report(&view).unused, []);
+    assert_eq!(states(&view), [Present; 2]);
 }

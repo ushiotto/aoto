@@ -1,12 +1,13 @@
 // 音の入る先が、押したときに見ていたままか (src/logic/premise.ts の一部)。
 import type { ImportTarget, SlotRef, Spread, View } from "../types";
-import { sameInstrument, samePad, sameSampler, sameSound, trackIn } from "./premiseParts";
+import { sameInstrument, samePad, sameSampler, sameSound, sameTable, trackIn } from "./premiseParts";
 import { freeNotes, freeScenes } from "./freeSpots";
 import { isEmptyFor, openBlank, slotAt } from "./slots";
 
 export const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
 const CLIP_GONE = "重ねるクリップが、もうありません。何もしていません";
 const SAMPLER_CHANGED = "そのサンプラーは、もう無いか、別の音に替わっています。何もしていません";
+const TABLE_CHANGED = "そのトラックは、もう無いか、音源か表が替わっています。何もしていません";
 const PAD_CHANGED = "そのパッドは、もう無いか、別の音に替わっています。何もしていません";
 const NOTE_TAKEN = "そのトラックは、もう無いか、音源が替わったか、そのノートのパッドができています。何もしていません";
 const SPOTS_CHANGED = "落としたところの空きが、見ていたときと変わっています。何もしていません";
@@ -64,6 +65,11 @@ export function intoObjection(into: ImportTarget, seen: View, now: View): string
       const { track } = into;
       const same = typeof track !== "number" && sameSampler({ track }, between) && sameSound({ track }, between);
       return same ? null : SAMPLER_CHANGED;
+    }
+    case "table": {
+      const { track } = into;
+      const same = typeof track !== "number" && sameInstrument({ track }, between) && sameTable({ track }, between);
+      return same ? null : TABLE_CHANGED;
     }
     case "pad": {
       const { track, pad } = into;

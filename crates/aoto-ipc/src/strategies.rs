@@ -353,12 +353,13 @@ fn midi_bytes() -> impl Strategy<Value = Vec<u8>> {
 }
 
 fn into() -> impl Strategy<Value = Option<ImportTarget>> {
-    let at = (0_u8..8, 0_usize..4, 0_usize..4);
+    let at = (0_u8..9, 0_usize..4, 0_usize..4);
     prop::option::of(at.prop_map(|(kind, track, place)| {
         let (track, scene) = (track.into(), place.into());
         match kind {
             0 => ImportTarget::Slot { track, scene },
             1 => ImportTarget::Sampler { track },
+            8 => ImportTarget::Table { track },
             2 => ImportTarget::NewAudioTrack { scene },
             3 => ImportTarget::Pad {
                 track,
@@ -415,6 +416,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => Just(Request::AssetUnused),
         1 => (0_usize..3, proptest::option::of(outline_part()))
             .prop_map(|(asset, part)| Request::SampleOutline { asset: asset.into(), part }),
+        1 => (0_usize..3).prop_map(|asset| Request::TableOutline { asset: asset.into() }),
         1 => (0_usize..4, 0_usize..4)
             .prop_map(|(track, scene)| Request::ClipDetail { track: track.into(), scene: scene.into() }),
         1 => (0_usize..4, line_target()).prop_map(|(track, target)| Request::LineDetail { track: track.into(), target }),

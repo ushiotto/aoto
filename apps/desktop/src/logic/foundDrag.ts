@@ -78,6 +78,9 @@ export function arrivalOf(project: Project, hold: FoundHold | null, busy: boolea
   return arrivalAt(project, name, hold, busy);
 }
 
+/** 運んでいる音の札の頭。ここに無いところ (スロット) には、足す印。 */
+const MARKS: Partial<Record<FoundTarget["what"], string>> = { sampler: "サンプラー ←", table: "ウェーブテーブル ←" };
+
 /** 「`name`」を、下のスロットかパッドへ持ってきたところ。`busy` は、前の取り込みが終わっていないか。 */
 export function arrivalAt(project: Project, name: string, { over: at, pad }: Under, busy: boolean): Arrival {
   const none = { label: "", at, pad, target: null };
@@ -88,14 +91,17 @@ export function arrivalAt(project: Project, name: string, { over: at, pad }: Und
       ? { ...none, words: PADS_FULL }
       : { ...none, words: `「${name}」を ${target.label} に取り込む`, target };
   }
-  const target = foundTargets(project, at).find(({ what }) => what === "slot" || what === "sampler");
+  const target = foundTargets(project, at).find(
+    ({ what }) => what === "slot" || what === "sampler" || what === "table",
+  );
   if (target === undefined) {
     return {
       ...none,
-      words: "ここには置けません: 音は、オーディオトラックの空のスロットか、サンプラーか、ドラムのパッドに入ります",
+      words:
+        "ここには置けません: 音は、オーディオトラックの空のスロットか、サンプラーか、ウェーブテーブルか、ドラムのパッドに入ります",
     };
   }
-  const label = target.what === "sampler" ? `サンプラー ← ${name}` : `＋ ${name}`;
+  const label = `${MARKS[target.what] ?? "＋"} ${name}`;
   return { label, words: `「${name}」を ${target.label} に取り込む`, at, pad, target };
 }
 

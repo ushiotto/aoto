@@ -211,6 +211,13 @@ changes! {
             before: Option<AssetId>,
             after: Option<AssetId>,
         },
+        /// ウェーブテーブルの表にする音の書き換え。宛先は、[`Change::Param`] と同じ。
+        Table {
+            track_id: Host<TrackId>,
+            device_id: DeviceId,
+            before: Option<AssetId>,
+            after: Option<AssetId>,
+        },
         /// コンプレッサーの鍵 (`None` なら、自分に入ってくる音) の書き換え。宛先は、[`Change::Param`] と同じ。
         Key {
             track_id: Host<TrackId>,
@@ -472,6 +479,7 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Table { .. }
             | Self::Pad { .. }
             | Self::PadParam { .. }
             | Self::Key { .. }
@@ -686,6 +694,7 @@ impl Change {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Table { .. }
             | Self::Pad { .. }
             | Self::PadParam { .. }
             | Self::Key { .. }

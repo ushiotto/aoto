@@ -49,6 +49,7 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"too_many_folders","of":{"most":64}},
   {"name":"not_a_folder","of":{"path":"/Users/me/Sounds/kick.wav"}},
   {"name":"own_place","of":{"folder":"/Users/me/Sounds"}},
+  {"name":"silenced"},
   {"name":"punch_is_over"},
   {"name":"no_room_for_notes"},
   {"name":"empty_take"},

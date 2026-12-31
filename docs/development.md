@@ -175,8 +175,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | コマンドで作れる状態は、保存して開き直せて、鳴らせる | `aoto-harness/tests/commands_to_file.rs` | 3 |
 | 音声のファイルを消すかどうかを決めるのは `aoto-file/src/removal.rs` だけ | `Files::unlink` は `removal::Permit` がないと呼べず、作れるのは `removal.rs` だけ (型)。`std::fs::remove_file` などで直に消すと、`layering.rs` の `only_the_removal_module_takes_names_off_the_disk` が落ちる | 1 / 3 |
 | ファイルの名前を付け替えるのは `aoto-file/src/moves.rs` だけ | 正式な名前を付けられるのは、書き出し終えた書きかけ (`temporary::Sealed`) だけ (型)。`std::fs::rename` や `Files::rename` を直に呼ぶと、`layering.rs` の `only_the_moves_module_renames_files` が落ちる | 1 / 3 |
+| アプリの錠の中で利用者のディスクに触る依頼は、理由のあるものだけ (答えないドライブでは、そこでアプリ全体が止まる) | `aoto-app/tests/assets/touches.rs` (依頼を足すと、表がコンパイルできない。理由だけが残った例外も落ちる)。パスを直に開く・見ると、`layering.rs` の `paths_are_looked_at_through_the_disk_that_a_test_can_replace` が落ちる | 1 / 3 |
 | 何をどの順にしても (取り込む・編集・保存・空きがない・落ちる・取り戻す・終える・片付ける。1 つか 2 つのアプリで)、使われている音声は、フォルダか隔離にある | `aoto-app/tests/assets/reachable.rs` | 3 |
 | プリセットを当てるのは編集 1 つで、断れば何も変わらず、当てたチェーンは元と 1 ビットも違わない音を出す。消す・名前を変える・置き換えるのは、並べたときのしるしのものだけ (替わっていれば断る)。読めないプリセットには触らない。テストは利用者の本物のライブラリに触らない (`App::with_library` を呼ばなければ断る) | `aoto-app/tests/presets.rs`、`aoto-harness/tests/presets.rs`、`aoto-file/tests/durable/library.rs` | 3 |
+| 画面からの依頼は、アプリのメインスレッドでも、コアの数しかないスレッドでも、答えを待たない | `aoto-harness/tests/layering.rs` の `no_request_of_the_window_waits_on_the_main_thread`、`apps/desktop/src-tauri/src/answers_tests.rs` | 3 |
 | 利用者の音のフォルダは、読むだけ。頼まれないかぎり調べず、調べる仕事が答えないディスクで止まっても、ほかのことは進む。テストは、利用者の本物の音のフォルダ・設定・索引に触らない (`App::with_sounds` を呼ばなければ断る) | `aoto-harness/tests/layering.rs` の `the_folders_of_the_user_are_reached_only_through_a_reader`、`aoto-file/tests/durable/sounds.rs`・`sounds_safety.rs`・`sounds_outlines.rs`、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs` | 3 |
 | 一覧の言う「当たらない理由」は、本当に当てたときの断りと同じ。画面は、それをそのまま出す | `aoto-app/tests/presets.rs` の `the_list_says_where_a_preset_does_not_fit_with_the_words_of_the_load`、`src/logic/presetRows.test.ts` | 3 |
 | どのクレートもワークスペースの lint を使う | `layering.rs` の `every_crate_inherits_the_workspace_lints` | 3 |
@@ -284,6 +286,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 出来事がどんな順に起きても、すべて答えたあとは、画面・最後に送った値・アプリの値がそろう。断り・ほかの誰かの変更のあとに、前の値を送らない。1 つのジェスチャーは Undo の 1 段 | `src/logic/editor.test.ts` (性質テスト。土台は `src/test/editorWorld.ts`)、`src/test/appHeld.test.tsx` | 3 |
 | 画面の EQ の曲線は、エンジンの答えと同じ (どのサンプルレートでも。描いた線の頂点の高さも) | 生成された `src/bindings/EQ_RESPONSE.ts` と `src/logic/eqCurve.test.ts` | 3 |
 | スクリーンショットの台本に、ファイルの形式の版で変わる値 (保存したファイルの指紋) を残さない | `aoto-harness/tests/gui_dialogs.rs` の `Place::pin_versions` (残っていると止まる) | 3 |
+| 音を止める依頼は、答えの返らない依頼を 100 ms で追い越し、先に頼んだ起動は、あとから鳴らない | 型 (`src/logic/silencing.ts` の表は、再生の Command と、文書の外の依頼のすべてを決める)、`src/logic/outboxStop.test.ts`、`src/test/appStop.test.tsx`、`apps/desktop/src-tauri/src/answers_tests.rs` | 1・3 |
 | 送らなかった操作の数を知らせる。答えが返らない依頼は、待ちを知らせ、10 秒でやめて読み直す (送り直さない) | `src/logic/outboxTimeout.test.ts`、`sessionStatus.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
 | ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |
@@ -427,6 +430,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 音源の部品 (`aoto_engine::synth`) は、処理でメモリ確保をしない | `aoto-engine/tests/synth_realtime.rs` | 3 |
 | FM の発音は、途中から鳴らしても、頭から鳴らしたものと合う。ブロックの切り方で変わらない。鳴っているあいだに回したつまみは、跳ねずに効く | `aoto-engine/src/voices/fm.rs` のテスト、`aoto-engine/tests/fm.rs` | 3 |
 | ウェーブテーブルの発音も同じ。表は折り返さず、ワープしても直流が残らない | `aoto-engine/src/voices/wavetable.rs`・`tables.rs` のテスト、`aoto-engine/tests/wavetable.rs` | 3 |
+| 音声ファイルから作った表 (`own`) は、長さの合うものだけを選べる (コマンドでもファイルでも)。aoto の表より折り返さず、同じ波なら 1 ビットも違わない。鳴っているあいだに替えても、借りているあいだは手放さず、音声スレッドで解放しない | `aoto-core/tests/tables.rs`、`aoto-file/tests/own_tables.rs`、`aoto-pcm/src/table.rs`・`shelf.rs` のテスト、`aoto-engine/tests/own_table.rs`・`realtime.rs` | 3 |
 | アナログの発音を横に並べてフィルターに通しても、どの発音と並んだか・ブロックの切り方・組の中で終わったかで、1 ビットも変わらない。途中から鳴らした音は、決めた ms のうちに落ち着く | `aoto-engine/src/synth/group.rs`・`voices/analog.rs` のテスト、`aoto-engine/tests/analog.rs` | 3 |
 | パラメータの表の選択肢は、どれも名前から読み戻せる (CLI で打てる) | `aoto-core/tests/devices.rs` の `every_choice_of_the_table_is_read_back_from_its_name` | 3 |
 | オシレーターの音程・折り返し雑音・位相のつながり、フィルターの効き方が約束どおり | `aoto-engine/tests/synth_osc.rs` | 3 |

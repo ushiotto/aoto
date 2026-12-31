@@ -1,4 +1,4 @@
-import { CLIP_LIMIT, LIMITS, MIN_PLACEMENT, SONG_LIMIT } from "../../parameters";
+import { CLIP_LIMIT, LIMITS, MIN_PLACEMENT, SONG_LIMIT, WAVE_CYCLE, WAVE_MOST } from "../../parameters";
 import type { FollowOf, Misfit, NoteOf, TimeError, ValueError } from "../../types";
 import { MIX_NAMES } from "../laneValues";
 import { formatSignature } from "../transport";
@@ -94,6 +94,10 @@ function measuredText(why: Measured, names: Names): string {
       return `音のレートは ${LIMITS.asset_rate.join(" から ")} Hz です (これは ${why.of.found} Hz)`;
     case "asset_frames":
       return "音のファイルの大きさと、長さが合いません";
+    case "table_frames": {
+      const near = [why.of.below, why.of.above].filter((frames) => frames !== null).join(" か ");
+      return `ウェーブテーブルにできるのは、${WAVE_CYCLE} フレームの倍数 (${WAVE_MOST} 周期まで) か、16 フレームより長い 1 周期のファイルです (これは ${why.of.found} フレーム)。ほかのソフトで ${near} フレームに切るか、無音を足してください`;
+    }
     case "frame_range":
       return "使う範囲は、始まりが終わりより前で、音の長さに収まるようにしてください";
     case "start_frame":

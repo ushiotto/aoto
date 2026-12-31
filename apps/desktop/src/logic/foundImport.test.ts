@@ -44,6 +44,12 @@ test("a slot with a clip, or of a track for notes, is not", () => {
   ]);
 });
 
+test("a track with a wavetable takes the sound as its table", () => {
+  const synth = track({ id: 10, name: "Teeth", devices: [samplerDevice(null, { instrument: "wavetable" })] });
+  const [first] = foundTargets(project({ tracks: [synth] }), { track: 10, scene: 2 });
+  expect(first).toMatchObject({ label: "Teeth › ウェーブテーブル", into: { type: "table", track: { id: 10 } } });
+});
+
 test("without a chosen slot, or with one that is gone, a new track begins at the first scene", () => {
   expect(told(null)).toEqual([newAt(1), cutAt(1), ONLY]);
   expect(told({ track: 99, scene: 99 })).toEqual([newAt(1), cutAt(1), ONLY]);

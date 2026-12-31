@@ -1671,6 +1671,7 @@ fn played_notes_never_allocate() {
 }
 
 mod sampler_support;
+mod table_support;
 
 /// サンプラーが鳴り、横取りされ、サンプルを替えられ、外され、アセットごと消され、置き場から手放されても、コールバックは
 /// 確保も解放もしない。鳴っている音を最後に手放すのは、いつも置き場 (制御側)。
@@ -1734,6 +1735,62 @@ fn sampler_voices_cost_the_callback_no_allocation_and_no_free() {
     );
     assert_no_alloc(|| engine.render(&plan, &mut out));
     assert_eq!(engine.census().sounding, 0);
+}
+
+/// 音声ファイルから作った表も同じ: 鳴っているあいだに、別のファイルや aoto の表と取り替えられ、外され、置き場から手放されても、
+/// コールバックは確保も解放もしない。
+#[test]
+fn own_tables_cost_the_callback_no_allocation_and_no_free() {
+    use sampler_support::{sound, Studio, LAUNCH, SR};
+
+    let notes: Vec<_> = (0..48_u8)
+        .map(|n| (36 + n, 0.002 * f64::from(n), 0.3, 100))
+        .collect();
+    let mut studio = Studio::new(0.5, &notes);
+    studio.run(&[LAUNCH]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 257 * 2];
+    let mut evicted = 0;
+    for round in 0..40 {
+        match round % 4 {
+            0 => {
+                let edge = |at: usize| {
+                    if at % 2_048 < 100 + round * 9 {
+                        0.5
+                    } else {
+                        -0.5
+                    }
+                };
+                let wave: Vec<f64> = (0..2_048 * (1 + round / 8)).map(edge).collect();
+                let asset = table_support::add_table(&mut studio, &sound(SR, &[wave]));
+                studio.run(&[Command::TrackSetTable {
+                    track: 1.into(),
+                    asset: asset.into(),
+                }]);
+            }
+            1 => studio.set(ParamId::WtPosition, 0.02 * round as f32),
+            2 => studio.set(ParamId::WtTable, aoto_core::WaveTable::Comb),
+            _ => studio.run(&[Command::TrackClearTable { track: 1.into() }]),
+        }
+        sender.send(studio.plan());
+        // 前の計画が返ってきて、置き場を片付けるときにも、前の表を借りている発音は、まだ鳴っている。最後に手放すのが音声スレッドになっては
+        // いけない。
+        for blocks in [2, 28] {
+            assert_no_alloc(|| {
+                for _ in 0..blocks {
+                    callback(&mut receiver, &mut engine, &mut out);
+                }
+            });
+            sender.reclaim();
+            let before = studio.shelf.bytes();
+            studio.shelf.trim(0);
+            evicted += usize::from(studio.shelf.bytes() < before);
+        }
+    }
+    let census = engine.census();
+    assert!(census.stolen > 30 && census.finished > 100, "{census:?}");
+    assert!(evicted > 5, "{evicted}");
 }
 
 /// ドラムのパッドも同じ: 足され、音を替えられ、ミュートされ、消され、横取りされ、止めあっても、確保も解放もしない。

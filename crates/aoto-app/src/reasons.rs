@@ -55,6 +55,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             name: name.clone(),
             why: place(why)?,
         }),
+        Error::Silenced => Some(AppReason::Silenced),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),
         Error::EmptyTake { .. } => Some(AppReason::EmptyTake),
         Error::NoSuchLap { lap, laps, .. } => Some(AppReason::NoSuchLap {
@@ -94,6 +95,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::DocumentNeedsApp
         | Error::InvalidIdentity(_)
         | Error::NoOutline(_)
+        | Error::NoTable(_)
         | Error::NoSuchPart { .. }
         | Error::OutlinePoints { .. }
         | Error::OnePart

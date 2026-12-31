@@ -11,7 +11,7 @@ use crate::{
     Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
     NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection, Recording,
     Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, SliceReport, SongRecorded,
-    SongRecording, SoundReport, TakeList, TakeResult, View,
+    SongRecording, SoundReport, TableOutline, TakeList, TakeResult, View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -116,6 +116,10 @@ pub struct AssetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sample_outline: Option<Box<SampleOutline>>,
+    /// `table-outline` の答え: 表の、並んだ波形の絵 ([`TableOutline`])。ほかの依頼への答えにはない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub table_outline: Option<Box<TableOutline>>,
     /// `clip-detail` の答え: クリップ 1 つの中身。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -256,6 +260,7 @@ impl From<&View> for AssetAnswer {
             asset_folder: view.asset_folder.clone(),
             samples: view.samples.clone(),
             sample_outline: view.sample_outline.clone(),
+            table_outline: view.table_outline.clone(),
             clip_detail: view.clip_detail.clone(),
             line_detail: view.line_detail.clone(),
             asset_help: view.asset_help.clone(),
