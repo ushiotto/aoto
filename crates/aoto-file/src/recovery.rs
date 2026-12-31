@@ -242,7 +242,7 @@ pub struct Relaid {
     /// 先がもうないか、入らないので、やめた線の数。
     pub lines_left_out: usize,
     /// 並べられなかった理由。曲は、編集を当て直したところまで。
-    pub problem: Option<String>,
+    pub problem: Option<CommandError>,
 }
 
 /// 読んでいる途中の、最後の下書き。
@@ -341,7 +341,7 @@ impl Drafts {
                 laying: Laying::default(),
                 lines: 0,
                 lines_left_out: all,
-                problem: Some(error.to_string()),
+                problem: Some(error),
             }),
         }
     }

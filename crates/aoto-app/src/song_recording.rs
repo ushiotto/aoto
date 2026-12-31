@@ -111,6 +111,7 @@ fn result(
         changed: false,
         revision,
         problem: None,
+        why: None,
     }
 }
 
@@ -542,7 +543,12 @@ impl App {
                     result.knobs = lines.drawn.len();
                     result.changed = changed;
                 }
-                Err(error) => result.problem = Some(error.to_string()),
+                Err(error) => {
+                    result.problem = Some(error.to_string());
+                    if let Error::Command(why) = error {
+                        result.why = Some(Box::new(why));
+                    }
+                }
             }
         }
         // 並べたなら、もうない。

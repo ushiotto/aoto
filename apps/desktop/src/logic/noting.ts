@@ -70,7 +70,7 @@ function placedText({ scene, as_asked: asked, new_scene: added }: NoteRecorded, 
   return `頼んだところが埋まったか、なくなったので、${added ? "シーンを足して、" : ""}${place} に置きました`;
 }
 
-/** 置けなかった理由。データがあれば画面の文、なければアプリの文。 */
+/** 録ったもの (ノートか演奏) を、文書に入れられなかった理由。データがあれば画面の文、なければアプリの文。 */
 export const unplacedText = (
   { problem, why }: Pick<NoteRecorded, "problem" | "why">,
   { project }: Pick<View, "project">,
