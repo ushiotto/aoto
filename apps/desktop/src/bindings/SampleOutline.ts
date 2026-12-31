@@ -26,4 +26,15 @@ onsets: Array<number>,
 /**
  * `span` の中の、入りきらなかった打音の数 (`onsets` の最後より後ろにある)。
  */
-onsets_left_out: number, };
+onsets_left_out: number, 
+/**
+ * `span` の頭より手前の、いちばん近い打音。なければ `null`。
+ *
+ * 伸び縮みさせるループの重なりは、ループの頭と終わりの、それぞれすぐ手前の打音で決まる。`span` をループにして頼めば、
+ * 打音がいくつあっても、これと [`Self::last_hit`] で分かる。
+ */
+hit_before: number | null, 
+/**
+ * `span` の終わりより手前の、いちばん近い打音 (`span` の中になければ、頭より手前のもの)。なければ `null`。
+ */
+last_hit: number | null, };

@@ -164,7 +164,8 @@ pub(crate) enum FileAction {
     AssetPurge,
     /// (--live のみ) サンプラーかオーディオクリップが使っている音の、波形の絵を JSON で表示する。`sample_outline` の "points" に、長さを等分した
     /// 区間 (多くても 1024 個) ごとの [最小, 最大]。フルスケールが 1000。"onsets" に、打音の頭のフレーム (ワープが頭をそのまま残すところ。
-    /// 頭のほうから 4096 個まで)、`onsets_left_out` に、入りきらなかった数。--start と --end で、範囲を決めて細かく見られる (打音も、その範囲のもの)。読み込めていない音 (show の "samples" が ready でない)
+    /// 頭のほうから 4096 個まで)、`onsets_left_out` に、入りきらなかった数。--start と --end で、範囲を決めて細かく見られる (打音も、その範囲のもの)。
+    /// `hit_before` と `last_hit` は、範囲の頭と終わりの、それぞれすぐ手前の打音。読み込めていない音 (show の "samples" が ready でない)
     /// なら断る。何も変えない
     SampleOutline {
         /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>

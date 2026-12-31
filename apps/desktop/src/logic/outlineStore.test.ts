@@ -10,6 +10,8 @@ const outline = (sha256: string): SampleOutline => ({
   points: [[-1, 1]],
   onsets: [],
   onsets_left_out: 0,
+  hit_before: null,
+  last_hit: null,
 });
 const wish = (sha256: string, asset = 40): OutlineWish => ({ sha256, asset });
 

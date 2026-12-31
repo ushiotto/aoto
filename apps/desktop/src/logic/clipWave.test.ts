@@ -4,6 +4,7 @@ import { CLIP_REGIONS, halved, hitsIn, pictured, played } from "../test/clipRegi
 import { present } from "../test/present";
 import type { AssetSource, AudioClip } from "../types";
 import { clipDrawing, clipHandles, clipHandleText, clipNotes, clipRegions, clipTime } from "./clipWave";
+import { NO_HITS } from "./warpJoin";
 import { handleReading } from "./waveform";
 
 const sound = (frames: number, rate = 48_000): AssetSource => ({ ...BREAK.source, frames, sample_rate: rate });
@@ -108,7 +109,7 @@ test("a stretched loop shows the overlap that sounds, and its handle stands ther
   ];
   const loop = { looping: true, loop_span: { start: 48_000, end: 96_000 }, loop_fade_ms: 100 };
   const fast = audio({ ...loop, region: { start: 0, end: 96_000 }, warp: { enabled: true, mode: "beats", markers } });
-  const none = { onsets: [], more: false, output: null };
+  const none = NO_HITS;
   const joined = clipDrawing(fast, source, time, none).fades.find(({ what }) => what === "join");
   // 40 ms のあいだに、ファイルの 80 ms を読む。
   expect(present(joined).from).toBeCloseTo(0.96);
@@ -120,7 +121,7 @@ test("a stretched loop shows the overlap that sounds, and its handle stands ther
   expect(lower.pull(0.01)).toBeCloseTo(-0.005, 4);
   expect(clipNotes(fast, source, time, none)).toEqual([expect.stringContaining("実際は 40 ms")]);
   // 頭の 10 ms 手前の打音のあとから。
-  expect(clipNotes(fast, source, time, { onsets: [47_520], more: false, output: null })).toEqual([
+  expect(clipNotes(fast, source, time, { ...NO_HITS, onsets: [47_520] })).toEqual([
     expect.stringContaining("実際は 6"),
   ]);
   // 区間の頭がすぐ手前にあって足りないのは、伸び縮みさせなくても同じ。
