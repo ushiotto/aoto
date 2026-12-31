@@ -228,11 +228,14 @@ pub fn exit_or_resume(state: &AppState, exit: impl FnOnce(), limit: Duration) {
 }
 
 /// プロセスが終わる直前 (`RunEvent::Exit`)。どの道から終わるときも通る: 復旧用の記録を、消さずにディスクへ書き出す。
-/// 終える依頼が通っていれば、記録はもうない。文書の錠を取れなければ、あきらめる (足した行は、もう OS に渡っている)。
+/// 前回のプロジェクトも、ここで覚え終える。終える依頼が通っていれば、記録はもうない。文書の錠を取れなければ、あきらめる (足した行は、もう OS に渡っている)。
 pub fn leave(state: &AppState) {
     if let Some(mut app) = state.app_within(LOCK_LIMIT) {
         app.leave();
+        drop(app);
+        state.remember();
     }
+    state.leave_reopening();
     state.jobs_settle(JOB_LIMIT);
 }
 

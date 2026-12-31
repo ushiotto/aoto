@@ -63,6 +63,7 @@ pub(crate) fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, C
             recovery_bytes: 0,
             protection: None,
             recovered: None,
+            not_reopened: None,
             job: None,
             files,
         }

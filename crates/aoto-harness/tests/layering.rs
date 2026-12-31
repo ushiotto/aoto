@@ -338,8 +338,8 @@ const REMOVALS: [(&str, &str); 4] = [
     ),
     ("crates/aoto-ipc/src/server.rs", "自分のソケット"),
     (
-        "apps/desktop/src-tauri/src/preferences.rs",
-        "自分の設定ファイルの書きかけ",
+        "apps/desktop/src-tauri/src/private_file.rs",
+        "自分の設定ファイルと、前回のプロジェクトの記録の、書きかけ",
     ),
 ];
 
@@ -358,8 +358,8 @@ const RENAMES: [(&str, &str); 4] = [
         "付け替える前とあとに、動かしたものが、思ったとおりのファイルかを確かめる",
     ),
     (
-        "apps/desktop/src-tauri/src/preferences.rs",
-        "自分の設定ファイル",
+        "apps/desktop/src-tauri/src/private_file.rs",
+        "自分の設定ファイルと、前回のプロジェクトの記録",
     ),
 ];
 

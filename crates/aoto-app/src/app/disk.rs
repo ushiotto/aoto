@@ -2,11 +2,11 @@
 
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
-use crate::{jobs, App, AssetWork, Begun, Error, Written};
+use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::{AssetFolder, FileError, Identity, Target};
-use aoto_ipc::{DocumentId, LeftBehind, Request};
+use aoto_ipc::{DocumentId, LeftBehind, NotReopened, Request, View};
 use std::path::{Path, PathBuf};
 
 use aoto_ipc::FileIdentity;
@@ -52,6 +52,23 @@ impl App {
         if std::mem::take(&mut self.quitting) && self.document.dirty() {
             self.restart_journal();
         }
+    }
+
+    /// 前回のプロジェクトを、起動のときに開き直せなかったことを、いまの文書に添える ([`View::not_reopened`])。プロジェクトも
+    /// 履歴も変えない。返すのは、添えたあとの表示。起動のときの文書 `document` が、もう替わっていたら、何もしない。
+    #[must_use]
+    pub fn could_not_reopen(
+        &mut self,
+        document: DocumentId,
+        note: NotReopened,
+    ) -> Option<Withheld<View>> {
+        if self.document.id() != document {
+            return None;
+        }
+        self.document.could_not_reopen(note);
+        self.sequence = self.sequence.saturating_add(1);
+        let view = self.bare_view();
+        Some(self.news(view))
     }
 
     /// 保存する。別の場所への保存で、持っていく音声ファイルがあるか、保存先にもう何かあれば、仕事にする:
