@@ -16,6 +16,7 @@ export interface TableCutting {
   waits: string | null;
   /** 切れなかったわけ。無ければ null。 */
   said: string | null;
+  /** 選んだとおりに切る。`waits` が null のときにだけ呼ぶ (ボタンは、そうでなければ押せない)。 */
   cut: () => void;
   /** 切る WAV を選んでもらう。 */
   pickFile: () => void;
@@ -68,7 +69,7 @@ export function useTableCut(view: View, track: Track, cuts: TableTools): TableCu
     waits: objection ?? refused?.why ?? (isCutting ? "切っています" : waiting),
     said,
     cut: () => {
-      if (!stale && !isCutting) void start();
+      void start();
     },
     pickFile: () => {
       void pickFile();

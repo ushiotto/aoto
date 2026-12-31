@@ -183,3 +183,19 @@ test("a file that is not in the project is cut by its path, and a new content of
     expect(asked()).toHaveLength(3);
   });
 });
+
+test("while it is being cut the button says so, and the same cut cannot be sent twice", async () => {
+  const user = await openGrowl();
+  cutting(() => ({ started: "7.1" }));
+  await user.click(button());
+  await waitFor(() => {
+    expect(said()).toBe("切っています");
+  });
+  await user.click(button());
+  expect(cuts()).toHaveLength(2);
+  endJob("7.1", { op: "table_cut", order: ORDER }, { table_cut: REPORT });
+  await waitFor(() => {
+    expect(button()).toHaveProperty("disabled", false);
+  });
+  expect(asked()).toHaveLength(1);
+});
