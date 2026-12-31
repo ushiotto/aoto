@@ -4,8 +4,9 @@
 
 use aoto_core::{Command, Generation, Instrument, ParamId, Session};
 use aoto_engine::plan::Planner;
-use aoto_engine::Engine;
+use aoto_engine::{Engine, Play};
 use aoto_file::format::{decode, encode};
+use serde_json::{json, Value};
 
 const RATE: u32 = 48_000;
 /// 5 秒ほど。174 BPM で 14 拍あまり。
@@ -19,7 +20,7 @@ fn heard(planner: &mut Planner, session: &Session) -> Vec<f32> {
         .expect("play the song");
     let plan = planner.plan(Generation::FIRST, playing.project(), playing.runtime());
     let mut out = vec![0.0; FRAMES * 2];
-    Engine::new(RATE).render(&plan.expect("room"), &mut out);
+    Engine::playing(RATE, Play::Song).render(&plan.expect("room"), &mut out);
     out
 }
 
@@ -84,4 +85,20 @@ fn a_split_hat_sounds_the_same_after_its_left_part_goes_and_the_file_is_opened_a
     let opened = decode(&encode(&session).expect("save")).expect("open");
     let again = heard(&mut Planner::new(RATE), &opened);
     assert_eq!(bits(&again), bits(&right));
+
+    // 名前のないファイル (分けた段も残っていない、版 44 のもの) では、雑音が違う: 名前が決めている。
+    let mut old: Value = serde_json::from_str(&encode(&session).expect("save")).expect("json");
+    old["payload"]["history"]["undo"] = json!([]);
+    let notes = "/payload/project/tracks/0/song/0/clip/notes";
+    for note in old
+        .pointer_mut(notes)
+        .and_then(Value::as_array_mut)
+        .expect("notes")
+    {
+        let note = note.as_object_mut().expect("a note");
+        note.remove("stem").expect("a name");
+    }
+    let nameless = decode(&old.to_string()).expect("open");
+    let other = heard(&mut Planner::new(RATE), &nameless);
+    assert_ne!(bits(&other), bits(&right));
 }
