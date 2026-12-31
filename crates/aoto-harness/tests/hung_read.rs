@@ -19,11 +19,11 @@ use aoto_app::{
     Vigil, STUCK_AFTER,
 };
 use aoto_core::Session;
-use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
 use aoto_ipc::{
     AudioRefusal, AudioReport, Expected, FailureKind, JobId, Request, SoundQuery, View,
 };
+use aoto_props::Over;
 
 const ANY: Expected = Expected::NOTHING;
 const THREAD: &str = "the read";
@@ -58,7 +58,8 @@ impl Drip {
     }
 }
 
-impl Files for Drip {
+aoto_props::files!(Drip);
+impl Over for Drip {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         let mut head = [0; 4];
         let sound = file.read_at(&mut head, 0).is_ok() && head == *b"RIFF";
@@ -67,29 +68,12 @@ impl Files for Drip {
         }
         Disk.read(file, buffer)
     }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
+
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         if self.at == At::Rename && to.to_string_lossy().starts_with("outlines-") {
             self.stop();
         }
         Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

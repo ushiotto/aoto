@@ -2,7 +2,6 @@
 
 #![cfg(test)]
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,10 +13,10 @@ use aoto_core::{
     LineHome, MixParam, Session,
 };
 use aoto_engine::loudness::{Loudness, LoudnessMeter};
-use aoto_file::removal::Permit;
-use aoto_file::{Before, Dir, ExportError, Files, Progress, Replace};
+use aoto_file::{Before, ExportError, Files, Progress};
 use aoto_ipc::ExportTail;
 use aoto_pcm::Samples;
+use aoto_props::Over;
 
 /// テスト 1 つぶんの、空のフォルダ。
 struct Folder(PathBuf);
@@ -476,30 +475,13 @@ fn silence_stays_silence() {
 /// 音を書き始めたところで、やめると言われるディスク。
 struct Stopping(Arc<Progress>);
 
-impl Files for Stopping {
+aoto_props::files!(Stopping);
+impl Over for Stopping {
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         if bytes.starts_with(b"RIFF") {
             self.0.cancel();
         }
         Disk.write(file, bytes)
-    }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

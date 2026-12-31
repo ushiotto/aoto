@@ -157,7 +157,7 @@ fn an_outline_is_never_shown_when_the_sound_went_away_or_changed_meanwhile() {
                 }
                 let reads = Cell::new(0);
                 let act = Before(|what| {
-                    if what != "read" || reads.replace(reads.get() + 1) != at {
+                    if what.is_some() || reads.replace(reads.get() + 1) != at {
                         return;
                     }
                     if moving {

@@ -20,6 +20,7 @@ use aoto_file::{
     AssetCheck, AssetFolder, Dir, Disk, FileError, Files, Held, Identify, Identity, Progress,
     References, Replace, Unused, LOCK_WAIT,
 };
+use aoto_props::Over;
 use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 
 /// 開けるファイルの数。数百のものを扱うには、とても足りない。
@@ -41,13 +42,12 @@ struct Later {
     cancel_at: Option<(usize, Arc<Progress>)>,
 }
 
-impl Files for Later {
+aoto_props::files!(Later);
+impl Over for Later {
     fn now(&self) -> SystemTime {
         SystemTime::now() + Duration::from_secs(self.days * 86_400)
     }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
+
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         let reads = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some((at, progress)) = &self.cancel_at {
@@ -57,24 +57,22 @@ impl Files for Later {
         }
         Disk.read(file, buffer)
     }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
+
     fn sync(&self, _: &File) -> std::io::Result<()> {
         Ok(())
     }
+
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         if self.dead {
             return Err(std::io::Error::other("the process is gone"));
         }
         Disk.rename(dir, from, to, replace)
     }
+
     fn sync_dir(&self, _: &Dir) -> std::io::Result<()> {
         Ok(())
     }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
+
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
         if self.dead {
             return Err(std::io::Error::other("the process is gone"));

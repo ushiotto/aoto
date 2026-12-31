@@ -7,40 +7,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{Command, Session};
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Replace};
+use aoto_file::{Dir, Disk, Files};
 use aoto_ipc::{AssetStatus, Expected, Request, View};
+use aoto_props::Over;
 
 use crate::{App, Withheld};
 
 #[derive(Clone, Default)]
 struct Counted(Arc<AtomicUsize>);
 
-impl Files for Counted {
+aoto_props::files!(Counted);
+impl Over for Counted {
     fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Disk.length_of(dir, name)
     }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
+
     fn sync(&self, _: &File) -> std::io::Result<()> {
         Ok(())
     }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
+
     fn sync_dir(&self, _: &Dir) -> std::io::Result<()> {
         Ok(())
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
