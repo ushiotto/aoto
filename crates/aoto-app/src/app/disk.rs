@@ -6,7 +6,7 @@ use crate::jobs::{Commit, Plan};
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Recovered};
-use aoto_file::{AssetFolder, FileError, Identity, Target};
+use aoto_file::{FileError, Identity, Target};
 use aoto_ipc::{DocumentId, LeftBehind, NotReopened, Request, View};
 use std::path::{Path, PathBuf};
 
@@ -79,27 +79,25 @@ impl App {
         request: &Request,
         path: Option<&Path>,
         acknowledged: Option<Identity>,
+        found: Option<Found>,
     ) -> Result<Begun, Error> {
-        let elsewhere = path.filter(|path| self.document.path() != Some(path));
+        let elsewhere = path.filter(|path| self.is_elsewhere(path));
         if let Some(target) = elsewhere {
-            aoto_file::save::check_destination(
-                &*self.files,
-                target,
-                self.recovery_area.as_deref(),
-            )?;
+            let aim = self.save_aimed(target, found);
+            aim.checked?;
             let contents = self.document.session().asset_contents();
             // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。
-            let long = !contents.is_empty()
-                || (self.jobs.busy().is_none() && aoto_file::is_taken(&*self.files, target));
+            let long = !contents.is_empty() || (self.jobs.busy().is_none() && aim.taken);
             // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
-            if let (true, Ok(from)) = (long, self.asset_folder()) {
+            if let (true, Some(from)) = (long, aim.from) {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
+                let to = aim.to?;
                 let plan = Plan::SaveAs {
                     path: target.to_owned(),
                     belief: self.document.belief(target, acknowledged),
-                    writing: self.document.check_target(&*self.files, target)?,
+                    writing: self.document.writing(target)?,
                     from,
-                    to: AssetFolder::of_project(&*self.files, target)?,
+                    to,
                     contents,
                 };
                 let path = target.to_owned();
@@ -336,11 +334,12 @@ impl App {
         request: &Request,
         path: Option<&Path>,
         overwrite: Option<&FileIdentity>,
+        found: Option<Found>,
     ) -> Result<Begun, Error> {
         let acknowledged = overwrite
             .map(|identity| Identity::from_parts(identity.bytes, &identity.sha256))
             .transpose()?;
-        self.save(request, path, acknowledged)
+        self.save(request, path, acknowledged, found)
             .map_err(|error| self.applied_but_not_durable(error))
     }
 

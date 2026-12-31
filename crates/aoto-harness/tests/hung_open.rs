@@ -12,7 +12,7 @@ use std::time::Duration;
 use aoto_app::{App, Error, Order};
 use aoto_core::{Command, Session};
 use aoto_file::{Dir, Disk, Files, Which};
-use aoto_ipc::{Expected, Request};
+use aoto_ipc::{Expected, MidiExportOrder, MidiWhat, Request};
 use aoto_props::Over;
 
 const ANY: Expected = Expected::NOTHING;
@@ -191,4 +191,68 @@ fn an_open_on_a_drive_that_does_not_answer_holds_up_only_itself_and_loses_no_edi
         }
         assert_eq!(app.document().id() != before, replaced, "{meanwhile:?}");
     }
+}
+
+/// 書き出す先・保存先のドライブが答えなくても、アプリは待たない: 見るのは、錠を取る前。
+#[test]
+fn a_target_on_a_drive_that_does_not_answer_holds_up_only_its_own_request() {
+    let folder = aoto_cases::Folder::new("hung-target");
+    let door = Door::default();
+    let (works, received) = channel();
+    let mut app = song(&folder, &door).with_worker(works);
+    for command in [
+        Command::TrackAdd { name: "T".into() },
+        Command::SceneAdd { name: "S".into() },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "C".into(),
+        },
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 60,
+            start: 0.0,
+            length: 1.0,
+            velocity: 100,
+        },
+    ] {
+        app.execute(&Request::dispatch(command)).expect("done");
+    }
+    let save = Request::Save {
+        path: Some(folder.join("two.aoto")),
+        overwrite: None,
+        expected: ANY,
+    };
+    let midi = Request::MidiExport {
+        order: MidiExportOrder {
+            out: folder.join("song.mid"),
+            what: MidiWhat::Clip {
+                track: 1.into(),
+                scene: 1.into(),
+            },
+        },
+    };
+    for (request, bpm) in [(midi, 99.0), (save, 98.0)] {
+        let (arrived, free) = door.shut();
+        let ahead = app.ahead(&request).expect("something to look at");
+        assert!(arrived.try_recv().is_err(), "under the lock: {request:?}");
+        let fetched = std::thread::scope(|scope| {
+            let looking = scope.spawn(|| ahead.read());
+            arrived.recv_timeout(DEADLINE).expect("it looks");
+            let edit = Request::dispatch(Command::TempoSet { bpm });
+            app.execute(&edit).expect("the app answers");
+            assert!(!looking.is_finished());
+            drop(free);
+            looking.join().expect("joined")
+        });
+        // 始めるだけなら、もう何も開かない。
+        let (arrived, free) = door.shut();
+        drop(app.execute_apart(Order::with(&request, Some(fetched))));
+        assert!(arrived.try_recv().is_err(), "at the start: {request:?}");
+        drop(free);
+        let finished = received.try_recv().expect("the work").run();
+        app.execute(finished).expect("done");
+    }
+    assert!(folder.join("two.aoto").exists() && folder.join("song.mid").exists());
 }

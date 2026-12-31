@@ -5,7 +5,8 @@ import type { SeenPart } from "./filling";
 export type { Delivery } from "./outbox";
 import type { Built, Delivery, Pending, Replaceable, Tally } from "./outbox";
 import { reloadsAfter, type Outcome } from "./refusal";
-import type { Voice } from "./silencing";
+import { STOP_SONG } from "./request";
+import { stopsOf, unconditional, voiceOf, type Voice } from "./silencing";
 
 /**
  * `touches` の値の上に重ねたもの: 同じ値に触れるものと、さらにその上に重ねたもの。`later` は古い順。
@@ -49,6 +50,18 @@ export interface Entry {
 
 /** 文書の外の依頼の、どれにも同じところ。 */
 export const OUTSIDE = { chain: null, document: null, seen: [], what: null, counted: true } as const;
+
+/**
+ * `entry` の、いま送る依頼。順番どおりに送るときも、追い越すとき (src/logic/hurry.ts) も、ここで作る。必ず音を止めるものは、前提を外す。
+ * 曲を止めるつもりのものは、押したのが逆にする操作 (スペースキー) でも、停止として送る: 前提なしで逆にすると、届くまでにほかの誰かが
+ * 止めていたら、鳴らし始める。文書の外の依頼は、作るのが 1 度で済むように、作ったものから見分ける。
+ */
+export function requestOf(entry: Entry): Built {
+  if (entry.chain !== null && stopsOf(entry.voice()).includes("song")) return STOP_SONG;
+  const request = entry.next();
+  if (!isRequest(request)) return request;
+  return unconditional(request, entry.chain === null ? voiceOf(request) : entry.voice());
+}
 
 /** 答えを待っている依頼と、列で待つ依頼の数。 */
 export const pendingOf = (unanswered: readonly Entry[], queue: readonly Entry[]): Pending => ({
@@ -140,4 +153,14 @@ export function createLedger(queue: Entry[]): Ledger {
     for (const watcher of watchers.splice(0)) watcher.resolve(watcher.tally);
   };
   return { drop, giveUp, finish, idle, emptied };
+}
+
+/**
+ * `entry` の行く末で、列から除くもの (`lost`) と、そのなかで、音を止めるので捨てずにすぐ送るもの (`stops`): 止めるのに、見ていた状態が
+ * 違っていてもよい。
+ */
+export function sweptBy(queue: readonly Entry[], entry: Entry, outcome: Outcome): { stops: Entry[]; lost: Entry[] } {
+  const doomed = doomedBy(queue, entry, outcome);
+  const isStop = ({ voice }: Entry) => stopsOf(voice()).length > 0;
+  return { stops: doomed.filter((one) => isStop(one)), lost: doomed.filter((one) => !isStop(one)) };
 }
