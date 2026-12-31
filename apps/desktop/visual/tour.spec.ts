@@ -63,7 +63,12 @@ for (const shot of SHOTS) {
       if (sent?.op !== "dispatch") throw new Error(`「${name}」を押しても Command が送られませんでした。`);
       expect(toCli(sent.command)).toBe(toCli(step.command));
       await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
-      await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
+      const result = status.locator("span.result");
+      // 断りは、画面の文で出る。アプリの英語の文は、ポインターを重ねると読める。
+      if ("error" in step) {
+        await expect(result.and(status.getByTitle(step.error))).toBeVisible();
+        await expect(result).not.toContainText(step.error);
+      } else await expect(result).toHaveText("ok");
     }
     if (shot.last !== undefined) await pressQuietly(page, shot.last);
     if (shot.chain) await openChain(page, shot.chain);

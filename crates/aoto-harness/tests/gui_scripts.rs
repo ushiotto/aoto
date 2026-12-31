@@ -1677,7 +1677,9 @@ fn to_text(script: &Script) -> String {
                     }
                     done
                 }
-                Err(error) => json!({ "command": command, "error": error.to_string() }),
+                Err(error) => {
+                    json!({ "command": command, "error": error.to_string(), "why": error })
+                }
             };
             format!("    {step},\n")
         })
