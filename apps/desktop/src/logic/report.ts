@@ -1,7 +1,7 @@
 // 送った依頼の結果を、画面の状態に伝える出来事と、下の帯の文にする。React にも Tauri にも依存しない。
 import { requestToCli } from "./cli";
 import type { Delivery } from "./outbox";
-import { notMade, refusalText, reloadsAfter } from "./refusal";
+import { notMade, refusalText, refusalTitle, reloadsAfter } from "./refusal";
 import type { SessionEvent, SessionState } from "./session";
 
 export type { Delivery, SessionState };
@@ -30,8 +30,9 @@ export function reportOf(delivery: Delivery, quiet = false): { event: SessionEve
   const stopped = request.op === "sound_search" && !outcome.ok && outcome.refusal.kind === "cancelled";
   const line = quiet || stopped ? null : requestToCli(request);
   if (!outcome.ok) {
+    const [error, full] = [refusalText(outcome.refusal), refusalTitle(outcome.refusal)];
     return {
-      event: { kind: "failed", line, error: refusalText(outcome.refusal), dropped },
+      event: { kind: "failed", line, error, ...(full === error ? {} : { full }), dropped },
       reload: reloadsAfter(outcome.refusal) && !(quiet && outcome.refusal.kind === "stale"),
     };
   }
@@ -48,9 +49,16 @@ export function statusLine(state: Pick<SessionState, "last" | "waiting">): strin
   return state.waiting ?? state.last.line;
 }
 
-/** 画面下部の右端に出す結果。 */
-export function statusText({ last, waiting }: Pick<SessionState, "last" | "waiting">): string {
+type Status = Pick<SessionState, "last" | "waiting">;
+
+function resultText({ last, waiting }: Status, error: string | undefined): string {
   if (waiting !== null) return "応答待ち…";
-  const result = last.error ?? (last.external === true ? "ok · CLI から" : "ok");
+  const result = error ?? (last.external === true ? "ok · CLI から" : "ok");
   return last.dropped === undefined ? result : `${result} · 待っていた操作 ${last.dropped} 件は送っていません`;
 }
+
+/** 画面下部の右端に出す結果。 */
+export const statusText = (status: Status): string => resultText(status, status.last.error);
+
+/** ポインターを重ねると出る結果。断られた理由の、英語の文も言う。 */
+export const statusTitle = (status: Status): string => resultText(status, status.last.full ?? status.last.error);
