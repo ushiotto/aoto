@@ -21,6 +21,8 @@ test("a sound of a song that has not come yet is not called unused, and the song
     start: 0,
     end: 4,
     offset: 0,
+    fade_in: 0,
+    fade_out: 0,
     clip: { ...sound, audio: { asset: 41, region: { start: 0, end: 9 } } },
   };
   const placedIn = { ...loops([null]), song: { at: 1, placements: [placed] } };

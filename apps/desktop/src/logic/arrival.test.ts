@@ -9,7 +9,7 @@ import type { SentOutcome } from "./refusal";
 
 const RIFF = clip({ id: 50, notes: [note({ id: 101 })] });
 const { song: _, ...LEAD } = track({ clips: [] });
-const PLACED = { start: 0, end: 4, offset: 0, clip: clip({ id: 60 }) };
+const PLACED = { start: 0, end: 4, offset: 0, fade_in: 0, fade_out: 0, clip: clip({ id: 60 }) };
 const at = (sequence: string): View =>
   windowed(
     view({

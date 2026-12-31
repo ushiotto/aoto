@@ -27,9 +27,11 @@ use super::kernel::Kernels;
 use super::map::{Lender, Map};
 use super::regions::{Join, Regions};
 use super::sampler::{Patch, Sampler, LONG_LOOP_SECONDS};
+use super::shade::Shade;
 use super::source::Tuning;
 use super::stretch::Stretcher;
 use crate::chain::Frame;
+use crate::song::fade::Fading;
 
 /// 混ぜるときに、1 度に計算するフレーム数。
 const MIXED_AT_ONCE: usize = 64;
@@ -273,6 +275,8 @@ pub(super) struct Reel {
     /// これから鳴らす音のための値と、いま鳴っている音の、1 フレームに進む拍。
     setting: Option<Setting>,
     pace: f64,
+    /// 曲の配置のフェード。
+    shade: Shade,
 }
 
 impl Reel {
@@ -378,8 +382,8 @@ impl Reel {
         self.released && self.want.is_none() && silent(&self.now) && silent(&self.old)
     }
 
-    /// 待っているものへ移り始める。
-    fn turn(&mut self) {
+    /// 待っているものへ移り始める。`fade` は、これから鳴らす配置のもの。
+    fn turn(&mut self, fade: Option<&Fading<'_>>) {
         let Some(setting) = self.setting else {
             return;
         };
@@ -393,6 +397,8 @@ impl Reel {
                     None => 0,
                 };
                 // 前の音が最後まで受け止めるなら、区間の途中から始まる音も、自分では立ち上げない (2 重に下げない)。
+                self.shade.leave();
+                self.shade.enter(fade);
                 let own_edge = before.is_none() || over < self.fade_frames;
                 self.now = Deck::at(&patch, &setting, (age, spare), own_edge);
                 self.played = Some(patch);
@@ -419,6 +425,7 @@ impl Reel {
                 self.played = Some(patch);
                 let before = Some(before).filter(|voice| !voice.done());
                 if again || before.is_some() {
+                    self.shade.leave();
                     // 伸び縮みする音との交代なら、打音は、これからの音のもの。それが鳴るまでに、混ぜ終わる。
                     let is_warped =
                         |deck: &Option<Deck>| deck.as_ref().is_some_and(Deck::is_warped);
@@ -492,12 +499,13 @@ impl Reel {
         }
     }
 
-    /// 次の `out.len()` フレームを足す。返すのは、音を足したフレーム数。
-    pub(super) fn render(&mut self, mut out: &mut [Frame]) -> usize {
+    /// 次の `out.len()` フレームを足す。返すのは、音を足したフレーム数。`fade` は、曲が動いていれば、その時計と、鳴らしている配置のフェード。
+    pub(super) fn render(&mut self, mut out: &mut [Frame], fade: Option<Fading<'_>>) -> usize {
         let (mut at, mut lived) = (0, 0);
         while !out.is_empty() {
+            let fade = fade.map(|fade| fade.later(at));
             if self.mix.is_none() {
-                self.turn();
+                self.turn(fade.as_ref());
             }
             if self.released && !self.stopped {
                 self.stopped = true;
@@ -510,7 +518,7 @@ impl Reel {
             let (part, rest) = std::mem::take(&mut out)
                 .split_at_mut_checked(run)
                 .unwrap_or_default();
-            let sounded = self.render_part(part);
+            let sounded = self.render_part(part, fade);
             if sounded > 0 {
                 lived = at + sounded;
             }
@@ -527,11 +535,20 @@ impl Reel {
     }
 
     /// 混ぜ終わるところを越えない `out` を足す。
-    fn render_part(&mut self, out: &mut [Frame]) -> usize {
+    fn render_part(&mut self, out: &mut [Frame], fade: Option<Fading<'_>>) -> usize {
+        // 次の音を待っているあいだは、もう別の配置を鳴らしていることがある。
+        let follows = !self.released && !matches!(self.want, Some(Want::Start { .. }));
+        if follows {
+            self.shade.follow(fade.as_ref(), self.fade_frames);
+        }
         let Some(mut mix) = self.mix else {
+            if !self.shade.is_open(fade.as_ref(), follows, out.len()) {
+                return self.render_shaded(out, fade, follows);
+            }
             let now = self.now.as_mut();
             return now.map_or(0, |voice| voice.render(out));
         };
+        let was = self.shade.old();
         let (mut at, mut lived) = (0, 0);
         for part in out.chunks_mut(MIXED_AT_ONCE) {
             let mut heard = [[[0.0; 2]; MIXED_AT_ONCE]; 2];
@@ -543,16 +560,49 @@ impl Reel {
                     lived = lived.max(at + sounded);
                 }
             }
-            for (([l, r], now), old) in part.iter_mut().zip(now).zip(old) {
+            let mut gains = [1.0; MIXED_AT_ONCE];
+            let gains = gains.get_mut(..part.len()).unwrap_or_default();
+            let fade = fade.map(|fade| fade.later(at));
+            self.shade.write(fade.as_ref(), follows, gains);
+            for ((([l, r], now), old), gain) in part.iter_mut().zip(now).zip(old).zip(gains) {
                 let fading = mix.tick();
-                *l += now[0] * (1.0 - fading) + old[0] * fading;
-                *r += now[1] * (1.0 - fading) + old[1] * fading;
+                let (now_part, old_part) = (*gain * (1.0 - fading), was * fading);
+                *l += now[0] * now_part + old[0] * old_part;
+                *r += now[1] * now_part + old[1] * old_part;
             }
             at += part.len();
         }
         self.mix = (mix.left() > 0).then_some(mix);
         if self.mix.is_none() {
             self.old = None;
+        }
+        lived
+    }
+
+    /// 混ぜていないところの `out` を、フェードの大きさを掛けて足す。
+    fn render_shaded(
+        &mut self,
+        out: &mut [Frame],
+        fade: Option<Fading<'_>>,
+        follows: bool,
+    ) -> usize {
+        let (mut at, mut lived) = (0, 0);
+        for part in out.chunks_mut(MIXED_AT_ONCE) {
+            let mut heard = [[0.0; 2]; MIXED_AT_ONCE];
+            let mut gains = [1.0; MIXED_AT_ONCE];
+            let heard = heard.get_mut(..part.len()).unwrap_or_default();
+            let gains = gains.get_mut(..part.len()).unwrap_or_default();
+            let sounded = self.now.as_mut().map_or(0, |voice| voice.render(heard));
+            if sounded > 0 {
+                lived = at + sounded;
+            }
+            let fade = fade.map(|fade| fade.later(at));
+            self.shade.write(fade.as_ref(), follows, gains);
+            for (([l, r], heard), gain) in part.iter_mut().zip(heard).zip(gains) {
+                *l += heard[0] * *gain;
+                *r += heard[1] * *gain;
+            }
+            at += part.len();
         }
         lived
     }

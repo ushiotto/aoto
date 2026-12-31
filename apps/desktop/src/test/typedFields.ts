@@ -12,7 +12,7 @@ import { BARS, TEMPO } from "./warpHarness";
 
 const WARPED = song({ warp: warped() });
 const { launch: _, ...PLACED } = summaryOf(audioClip({ id: 70 }));
-const placements = [{ start: 0, end: 32, offset: 0, clip: PLACED }];
+const placements = [{ start: 0, end: 32, offset: 0, fade_in: 0, fade_out: 0, clip: PLACED }];
 export const SONG = project({
   ...WARPED,
   tracks: [...WARPED.tracks.map((track) => Object.assign({ ...track }, { song: { at: 1, placements } })), KICK_TRACK],

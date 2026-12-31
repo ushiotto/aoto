@@ -272,6 +272,8 @@ export const REFUSALS: readonly { readonly why: CommandError; readonly message: 
   { "why": {"name":"invalid_value","of":{"name":"too_many_placements","of":{"found":3}}}, "message": "invalid value: a project holds at most 4096 placements in its song, and this would make 3" },
   { "why": {"name":"invalid_value","of":{"name":"placement","of":{"placement":{"clip":7},"why":{"name":"too_early","of":{"start":"NaN","by":"inf"}}}}}, "message": "invalid value: placement clip:7: it starts at beat NaN, so it cannot go inf beats earlier" },
   { "why": {"name":"invalid_value","of":{"name":"placement","of":{"placement":{"clip":7},"why":{"name":"no_track"}}}}, "message": "invalid value: placement clip:7: there is no track that far to put it on" },
+  { "why": {"name":"invalid_value","of":{"name":"fades_too_long","of":{"rise":"NaN","fall":"NaN","length":"NaN"}}}, "message": "invalid value: the two fades (NaN and NaN beats) must fit into the NaN beats of the placement" },
+  { "why": {"name":"invalid_value","of":{"name":"no_fade_named"}}, "message": "invalid value: give the length of a fade: --fade-in, --fade-out or both" },
   { "why": {"name":"invalid_value","of":{"name":"split","of":{"start":"NaN","end":"NaN"}}}, "message": "invalid value: a split must be inside the placement (NaN to NaN beats)" },
   { "why": {"name":"invalid_value","of":{"name":"no_such_beat","of":{"signature":{"numerator":4,"denominator":4},"found":9}}}, "message": "invalid value: a bar of 4/4 has beats 1 to 4, not 9" },
   { "why": {"name":"invalid_value","of":{"name":"no_such_tick","of":{"signature":{"numerator":4,"denominator":4},"last":239,"found":300}}}, "message": "invalid value: a beat of 4/4 has ticks 0 to 239, not 300" },

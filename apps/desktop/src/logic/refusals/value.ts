@@ -45,6 +45,7 @@ const PLAIN: Readonly<Record<Plain["name"], string>> = {
   short_placement: `配置が短すぎます。${MIN_PLACEMENT} 拍は要ります`,
   placement_offset: `配置の始まりは、クリップの頭から ${LIMITS.offset_beats} 拍までです`,
   mixed_performance: "録った演奏の、トラックの並びが違います",
+  no_fade_named: "フェードの長さを、始まりか終わりのどちらかに決めてください",
   empty_scene: "シーンにクリップがありません。休みとして置くなら、長さを決めてください",
   position: `位置は 0 から ${SONG_LIMIT} 拍までです`,
   bars_from_one: "小節と拍は 1 から数えます。曲の頭は 1:1:0 です",
@@ -124,6 +125,10 @@ function measuredText(why: Measured, names: Names): string {
       return "もう同じ先に割り当ててあります";
     case "too_many_placements":
       return `曲の配置は ${LIMITS.placements} 個までです (この操作のあとは ${why.of.found} 個)`;
+    case "fades_too_long": {
+      const { rise, fall, length } = why.of;
+      return `始まりと終わりのフェードは、足して配置の長さ (${foundText(length, "拍")}) までです (いまは${midText(rise, "拍")}と${midText(fall, "拍")})`;
+    }
     case "split":
       return `分けるところは、配置の中 (${foundText(why.of.start, "拍")}から${midText(why.of.end, "拍")}) にしてください`;
     case "no_such_beat":

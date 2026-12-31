@@ -14,7 +14,7 @@ const VERSE = { id: 60, changed_at: 1, name: "Verse", length_beats: 4, notes: 0 
 export const SOMETHING: Project = project({
   tracks: [
     {
-      song: { at: 1, placements: [{ start: 0, end: 4, offset: 0, clip: VERSE }] },
+      song: { at: 1, placements: [{ start: 0, end: 4, offset: 0, fade_in: 0, fade_out: 0, clip: VERSE }] },
       ...track({
         id: 1,
         name: "Bass",

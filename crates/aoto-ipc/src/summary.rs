@@ -171,6 +171,9 @@ pub struct PlacementSummary {
     pub end: f64,
     /// 始まりで、クリップの頭からどれだけ進んでいるか。
     pub offset: f64,
+    /// 両端のフェードの長さ。なければ 0。
+    pub fade_in: f64,
+    pub fade_out: f64,
     pub clip: PlacedClipSummary,
 }
 
@@ -393,6 +396,8 @@ impl PlacementSummary {
             start,
             end,
             offset,
+            fade_in,
+            fade_out,
             stem: _,
             clip,
         } = placement;
@@ -400,6 +405,8 @@ impl PlacementSummary {
             start: start.to_f64(),
             end: end.to_f64(),
             offset: offset.to_f64(),
+            fade_in: fade_in.to_f64(),
+            fade_out: fade_out.to_f64(),
             clip: PlacedClipSummary::of(clip, changes.of(clip.id)),
         }
     }

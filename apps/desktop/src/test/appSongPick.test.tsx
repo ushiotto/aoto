@@ -12,7 +12,7 @@ vi.mock(import("../api"));
 /** 曲に置いたクリップ。中身は、本物と同じく、開いたときにだけ届く。 */
 const own = (id: number, name: string, start: number, end: number) => {
   const { launch: _, ...placed } = summaryOf(clip({ id, name, notes: [note({ id: id * 10, pitch: 60 })] }));
-  return { start, end, offset: 0, clip: placed };
+  return { start, end, offset: 0, fade_in: 0, fade_out: 0, clip: placed };
 };
 const withSong = (id: number, name: string, ...placements: ReturnType<typeof own>[]) => {
   const { song: _, ...plain } = track({ id, name, clips: [clip({ id: id * 100, name: `Slot ${name}` }), null] });
