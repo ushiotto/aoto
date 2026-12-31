@@ -31,7 +31,7 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use aoto_core::{AssetSource, Identity, Project};
+use aoto_core::{AssetId, AssetSource, Identity, Need, Project};
 use aoto_file::{AssetCheck, AssetFolder, Disk, Progress, Unloaded};
 use aoto_ipc::{SampleState, SampleStatus};
 use aoto_pcm::{Pcm, Room, Samples, Shelf, SoundKey};
@@ -197,17 +197,27 @@ pub(crate) struct Library {
     look_again: bool,
 }
 
+/// 音のまま鳴らすもの。ウェーブテーブルの表は、まだ読み込まない (鳴らない)。
+const fn sound_of(need: Need) -> Option<AssetId> {
+    match need {
+        Need::Sound(asset) => Some(asset),
+        Need::Table(_) => None,
+    }
+}
+
 /// サンプラーと、ドラムのパッドと、オーディオクリップが使っている音。同じ音は 1 度だけ。スロットのものが先 (トラックの順) で、曲だけが使うものは後ろ:
 /// 曲に置いたもののために、スロットの音が上限からあふれることはない。
 fn needed(project: &Project) -> Vec<&AssetSource> {
     let mut seen = BTreeSet::new();
     let slots = project.tracks.iter().flat_map(|track| {
         let clips = track.clips.iter().flatten();
-        let clips = clips.filter_map(|clip| Some(clip.audio()?.asset));
+        let clips = clips.filter_map(|clip| Some(Need::Sound(clip.audio()?.asset)));
         track.played().chain(clips)
     });
     let used = slots.chain(project.tracks.iter().flat_map(aoto_core::Track::sounds));
-    let assets = used.filter_map(|id| project.assets.iter().find(|asset| asset.id == id));
+    let assets = used
+        .filter_map(sound_of)
+        .filter_map(|id| project.assets.iter().find(|asset| asset.id == id));
     assets
         .map(|asset| &asset.source)
         .filter(|source| seen.insert(SoundKey::from(*source)))
@@ -257,6 +267,7 @@ fn states(
         .tracks
         .iter()
         .flat_map(aoto_core::Track::sounds)
+        .filter_map(sound_of)
         .collect();
     let assets = project.assets.iter();
     assets

@@ -19,6 +19,7 @@ fn plain(settings: DeviceSettings) -> PresetDevice {
         bypassed: false,
         settings,
         sound: None,
+        table: None,
         key_left_out: false,
         pads: Vec::new(),
     }
@@ -73,6 +74,7 @@ proptest! {
         for settings in all {
             let device = PresetDevice {
                 bypassed: bypassed && settings.kind() != DeviceKind::Instrument,
+                table: None,
                 key_left_out: settings.kind() == DeviceKind::Compressor,
                 ..plain(settings)
             };

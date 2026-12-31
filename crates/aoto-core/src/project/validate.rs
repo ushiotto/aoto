@@ -92,6 +92,19 @@ impl Project {
                 problem: format!("it uses asset {id}, which does not exist"),
             });
         }
+        for (track, chain) in self.chains() {
+            for (device, found) in (1..).zip(chain) {
+                for (slot, id) in found.settings.assets() {
+                    let asset = self.assets.iter().find(|own| own.id == id);
+                    let taken = asset.map_or(Ok(()), |own| slot.takes(&own.source));
+                    located(
+                        Location::Device { track, device },
+                        &id,
+                        taken.map_err(CommandError::from),
+                    )?;
+                }
+            }
+        }
         self.check_mappings()
             .map_err(|(mapping, error)| InvalidProject {
                 location: Location::Mapping(mapping),

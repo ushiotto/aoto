@@ -337,6 +337,8 @@ devices! {
         [
             /// サンプラーが鳴らすアセット (なければ鳴らない)。ほかの音源を選んでいるあいだも、覚えている。
             asset sample: Sample,
+            /// ウェーブテーブルの表 `own` にするアセット (なければ鳴らない)。ほかの表や音源を選んでいるあいだも、覚えている。
+            asset table: Table,
         ]
         []
         [
@@ -698,9 +700,11 @@ settings! {
 }
 
 impl DeviceSettings {
-    /// 覚えているアセットすべて。
-    pub fn assets(&self) -> impl Iterator<Item = AssetId> + '_ {
-        AssetSlot::ALL.iter().filter_map(|slot| self.asset(*slot))
+    /// 覚えているアセットすべてと、その場所。
+    pub fn assets(&self) -> impl Iterator<Item = (AssetSlot, AssetId)> + '_ {
+        AssetSlot::ALL
+            .into_iter()
+            .filter_map(|slot| Some((slot, self.asset(slot)?)))
     }
 
     /// `param` を `value` にする。値は、書かれたとおりに入る (0 の符号も)。

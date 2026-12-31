@@ -231,6 +231,7 @@ fn the_largest_macros_stay_well_under_the_limit_of_the_file() {
         bypassed: false,
         settings: filter,
         sound: None,
+        table: None,
         key_left_out: false,
         pads: Vec::new(),
     };

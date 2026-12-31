@@ -1,5 +1,6 @@
 //! 当てたあとの姿が、プロジェクトの決まりに合うか。合わなければ、もとに戻して断る。
 
+use crate::assets::AssetSlot;
 use crate::change::find::broken;
 use crate::command::CommandError;
 use crate::envelope::{check_song_lines, check_targets};
@@ -20,6 +21,18 @@ pub(super) fn check_asset_exists(project: &Project, asset: AssetId) -> Result<()
     known
         .then_some(())
         .ok_or_else(|| broken(format!("there is no asset {asset}")))
+}
+
+/// デバイスの `slot` が指すアセットが、表にあって、そこに置けるか。
+pub(super) fn check_slot_asset(
+    project: &Project,
+    slot: AssetSlot,
+    asset: AssetId,
+) -> Result<(), CommandError> {
+    check_asset_exists(project, asset)?;
+    let found = project.assets.iter().find(|known| known.id == asset);
+    found.map_or(Ok(()), |known| slot.takes(&known.source))?;
+    Ok(())
 }
 
 /// 変更を当てたあとの (か、これから入れる) `track` のエンベロープと LFO の先が、どれもそのトラックにあるか。

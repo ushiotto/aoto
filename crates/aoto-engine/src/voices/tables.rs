@@ -1,4 +1,4 @@
-//! ウェーブテーブルの音源の表。どれも式から作る。
+//! ウェーブテーブルの音源の表。aoto の表はどれも式から作り、`own` は、置き場から借りる ([`Shared`])。
 //!
 //! 使う表だけを、計画を作る側 (音声スレッドの外) が 1 度だけ作り、作ったものは持ち続ける。だから、鳴っているあいだに
 //! 表を替えても、何も解放しない。どの波形も、大きさ (RMS) はノコギリと同じ。
@@ -8,6 +8,7 @@ use std::ops::Deref;
 use std::sync::OnceLock;
 
 use aoto_core::WaveTable;
+use aoto_pcm::Table;
 
 use crate::synth::noise::WhiteNoise;
 use crate::synth::wavetable::{Wavetable, WAVETABLE_SIZE};
@@ -20,41 +21,47 @@ const HARMONICS: usize = WAVETABLE_SIZE / 2 - 1;
 static TABLES: [OnceLock<Option<Wavetable>>; WaveTable::ALL.len()] =
     [const { OnceLock::new() }; WaveTable::ALL.len()];
 
-/// 作ってある表。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Shared(&'static Wavetable);
+/// 作ってある表。写しても、捨てても、メモリは動かない。
+#[derive(Debug, Clone)]
+pub(crate) enum Shared {
+    Built(&'static Wavetable),
+    /// 音声ファイルから作ったもの。持っているあいだ、置き場は手放さない。
+    Own(Table),
+}
 
 impl Shared {
-    /// まだなければ、作る (確保する)。
+    /// aoto の表。まだなければ、作る (確保する)。`own` は、ここにはない。
     pub(super) fn of(table: WaveTable) -> Option<Self> {
         let mut own = WaveTable::ALL.iter().zip(&TABLES);
         let (_, place) = own.find(|(own, _)| **own == table)?;
-        place.get_or_init(|| made(table)).as_ref().map(Self)
+        place.get_or_init(|| made(table)).as_ref().map(Self::Built)
     }
 }
 
 impl Deref for Shared {
     type Target = Wavetable;
 
+    #[inline]
     fn deref(&self) -> &Wavetable {
-        self.0
+        match self {
+            Self::Built(own) => own,
+            Self::Own(own) => own,
+        }
     }
 }
 
-/// 表は種類ごとに 1 つなので、中身は比べない。
+/// 表は、種類かファイルごとに 1 つなので、中身は比べない。
 impl PartialEq for Shared {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.0, other.0)
+        std::ptr::eq::<Wavetable>(&raw const **self, &raw const **other)
     }
 }
 
-/// 画面に描く、`table` の波形 1 周期ずつ ([`FRAMES`] 個)。1 周期を `columns` 等分した幅ごとの、いちばん低い値と高い値。
+/// 画面に描く、`table` の波形 1 周期ずつ ([`FRAMES`] 個。`own` では、空)。1 周期を `columns` 等分した幅ごとの、いちばん低い値と高い値。
 #[must_use]
 pub fn wave_outlines(table: WaveTable, columns: usize) -> Vec<Vec<[f64; 2]>> {
     let width = WAVETABLE_SIZE / columns.clamp(1, WAVETABLE_SIZE);
-    let outline = |frame: usize| {
-        let at = frame as f64 / (FRAMES - 1) as f64;
-        let wave = levelled(&wave(table, at, frame as u64));
+    let outline = |wave: Vec<f64>| {
         let column = |start: usize| {
             // 次の幅の頭まで見るので、隣どうしはつながる。
             let own = wave.iter().cycle().skip(start).take(width + 1);
@@ -64,16 +71,21 @@ pub fn wave_outlines(table: WaveTable, columns: usize) -> Vec<Vec<[f64; 2]>> {
         };
         (0..columns).map(|index| column(index * width)).collect()
     };
-    (0..FRAMES).map(outline).collect()
+    waves(table).into_iter().flatten().map(outline).collect()
 }
 
-/// 長さも値もここで作るので、断られて `None` になることはない (テスト `every_table_is_sixteen_different_waves_of_one_loudness`)。
+/// 長さも値もここで作るので、`own` のほかは、`None` になることはない (テスト `every_table_is_sixteen_different_waves_of_one_loudness`)。
 fn made(table: WaveTable) -> Option<Wavetable> {
-    let frames = (0..FRAMES).flat_map(|frame| {
+    Wavetable::from_frames(&waves(table)?.concat()).ok()
+}
+
+/// `table` の波形すべて、大きさをそろえたもの。`own` は、式で作るものではないので `None`。
+fn waves(table: WaveTable) -> Option<Vec<Vec<f64>>> {
+    let wave = |frame: usize| {
         let at = frame as f64 / (FRAMES - 1) as f64;
-        levelled(&wave(table, at, frame as u64))
-    });
-    Wavetable::from_frames(&frames.collect::<Vec<f64>>()).ok()
+        Some(levelled(&wave(table, at, frame as u64)?))
+    };
+    (0..FRAMES).map(wave).collect()
 }
 
 /// 直流を除いて、大きさをノコギリにそろえる。
@@ -86,8 +98,9 @@ fn levelled(wave: &[f64]) -> Vec<f64> {
 }
 
 /// `table` の、位置 `at` (0 から 1、`frame` 番め) の波形 1 周期。
-fn wave(table: WaveTable, at: f64, frame: u64) -> Vec<f64> {
-    match table {
+fn wave(table: WaveTable, at: f64, frame: u64) -> Option<Vec<f64>> {
+    Some(match table {
+        WaveTable::Own => return None,
         WaveTable::Shapes => sampled(|phase| shapes(at, phase)),
         WaveTable::Hollow => summed(|k| {
             let open = (9.0 * at).exp2();
@@ -126,7 +139,7 @@ fn wave(table: WaveTable, at: f64, frame: u64) -> Vec<f64> {
             });
             own.collect()
         }
-    }
+    })
 }
 
 /// 0 で 1、`width` 離れると約 0.6 の山。
@@ -205,13 +218,9 @@ mod tests {
     /// どの表のどの波形も、有限で、大きさがそろい、隣の波形とは違う。
     #[test]
     fn every_table_is_sixteen_different_waves_of_one_loudness() {
-        for table in WaveTable::ALL {
-            let waves: Vec<Vec<f64>> = (0..FRAMES)
-                .map(|frame| {
-                    let at = frame as f64 / 15.0;
-                    levelled(&wave(table, at, frame as u64))
-                })
-                .collect();
+        for table in WaveTable::BUILT.iter().copied() {
+            let waves = waves(table).expect("a table of aoto");
+            assert_eq!(waves.len(), FRAMES);
             let mut peak = 0.0_f64;
             for own in &waves {
                 assert_eq!(own.len(), WAVETABLE_SIZE);
@@ -231,7 +240,8 @@ mod tests {
     #[test]
     fn the_shapes_share_the_direction_of_their_fundamental() {
         for frame in 0..=30 {
-            let own = levelled(&wave(WaveTable::Shapes, f64::from(frame) / 30.0, 0));
+            let own = wave(WaveTable::Shapes, f64::from(frame) / 30.0, 0);
+            let own = levelled(&own.expect("a table of aoto"));
             let sine = sampled(|phase| (TAU * phase).sin());
             let along: f64 = own.iter().zip(&sine).map(|(a, b)| a * b).sum::<f64>() / 1_024.0;
             assert!(along > 0.6, "{frame}: {along}");

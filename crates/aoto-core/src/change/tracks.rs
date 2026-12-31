@@ -2,8 +2,8 @@
 
 use crate::change::bit;
 use crate::change::checks::{
-    check_asset_exists, check_clip_asset, check_track_follows, check_track_targets, keep_histories,
-    keep_mapped, keep_routed,
+    check_asset_exists, check_clip_asset, check_slot_asset, check_track_follows,
+    check_track_targets, keep_histories, keep_mapped, keep_routed,
 };
 use crate::change::family::Tracks;
 use crate::change::find::{broken, carry, insertion, position, track_at, track_by_id};
@@ -228,9 +228,11 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     check_placement_count(project.placements() + value.song.len())?;
     check_track_follows(value)?;
     check_track_targets(value)?;
-    let devices = value.devices.iter().flat_map(|own| own.settings.assets());
-    let pads = value.pads.iter().filter_map(|own| own.sample);
-    for asset in devices.chain(pads) {
+    let devices = value.devices.iter();
+    for (slot, asset) in devices.flat_map(|own| own.settings.assets()) {
+        check_slot_asset(project, slot, asset)?;
+    }
+    for asset in value.pads.iter().filter_map(|own| own.sample) {
         check_asset_exists(project, asset)?;
     }
     for clip in value.every_clip() {

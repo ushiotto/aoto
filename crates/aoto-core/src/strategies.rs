@@ -952,6 +952,8 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         asset().prop_map(|asset| Command::AssetRemove { asset }),
         (track(), asset()).prop_map(|(track, asset)| Command::TrackSetSample { track, asset }),
         track().prop_map(|track| Command::TrackClearSample { track }),
+        (track(), asset()).prop_map(|(track, asset)| Command::TrackSetTable { track, asset }),
+        track().prop_map(|track| Command::TrackClearTable { track }),
         (asset(), asset_source())
             .prop_map(|(asset, source)| Command::AssetReplace { asset, source }),
         (
@@ -1944,7 +1946,10 @@ pub fn needs_pads(command: &Command) -> bool {
 #[must_use]
 pub fn needs_a_newer_instrument(command: &Command) -> bool {
     match command {
-        Command::TrackSetSample { .. } | Command::TrackClearSample { .. } => true,
+        Command::TrackSetSample { .. }
+        | Command::TrackClearSample { .. }
+        | Command::TrackSetTable { .. }
+        | Command::TrackClearTable { .. } => true,
         Command::DeviceSetParam { param, value, .. } => match value {
             ParamValue::Instrument(Instrument::Saw | Instrument::Kick | Instrument::Hat) => false,
             ParamValue::Instrument(

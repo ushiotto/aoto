@@ -3,7 +3,7 @@
 use crate::assets::AssetSlot;
 use crate::change::bit;
 use crate::change::checks::{
-    check_asset_exists, check_master_targets, check_track_targets, keep_histories, keep_mapped,
+    check_master_targets, check_slot_asset, check_track_targets, keep_histories, keep_mapped,
     keep_routed,
 };
 use crate::change::family::Devices;
@@ -11,7 +11,7 @@ use crate::change::find::{broken, insertion, position, track_at, track_by_id};
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
 use crate::devices::{check_place, check_room, ChainError, Device, DeviceKind};
-use crate::ids::{DeviceId, Host, TrackId};
+use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::parameters::ParamError;
 use crate::project::{Project, SameBits};
 
@@ -118,21 +118,20 @@ impl Devices<'_> {
                 },
                 _,
             ) => {
-                let (from, to) = direction.pick(before, after);
-                if let Some(asset) = to {
-                    check_asset_exists(project, *asset)?;
-                }
-                let target = device_by_id(project, *track_id, *device_id)?;
-                match target.settings.asset_mut(AssetSlot::Sample) {
-                    Some(sample) if sample == from => *sample = *to,
-                    _ => {
-                        return Err(broken(format!(
-                            "the sample of {} is not the one that was recorded",
-                            track_id.named()
-                        )));
-                    }
-                }
-                Ok(())
+                let step = direction.pick(before, after);
+                put_asset(project, (*track_id, *device_id), AssetSlot::Sample, step)
+            }
+            (
+                Self::Table {
+                    track_id,
+                    device_id,
+                    before,
+                    after,
+                },
+                _,
+            ) => {
+                let step = direction.pick(before, after);
+                put_asset(project, (*track_id, *device_id), AssetSlot::Table, step)
             }
             (
                 Self::Key {
@@ -170,7 +169,9 @@ impl Devices<'_> {
             Self::Param { before, after, .. } => before.same_bits(after),
             Self::DeviceMoved { from, to, .. } => from == to,
             Self::DeviceBypass { before, after, .. } => before == after,
-            Self::Sample { before, after, .. } => before == after,
+            Self::Sample { before, after, .. } | Self::Table { before, after, .. } => {
+                before == after
+            }
             Self::Key { before, after, .. } => before == after,
             Self::DeviceAdded { .. } | Self::DeviceRemoved { .. } => false,
         }
@@ -182,7 +183,9 @@ impl Devices<'_> {
             Self::DeviceBypass { before, after, .. } => Some(bit(before != after, 0)),
             Self::Param { before, after, .. } => Some(bit(!before.same_bits(after), 0)),
             Self::Key { before, after, .. } => Some(bit(before != after, 0)),
-            Self::Sample { before, after, .. } => Some(bit(before != after, 0)),
+            Self::Sample { before, after, .. } | Self::Table { before, after, .. } => {
+                Some(bit(before != after, 0))
+            }
             Self::DeviceAdded { .. } | Self::DeviceRemoved { .. } | Self::DeviceMoved { .. } => {
                 None
             }
@@ -252,9 +255,34 @@ impl Devices<'_> {
             | Self::DeviceBypass { .. }
             | Self::Param { .. }
             | Self::Sample { .. }
+            | Self::Table { .. }
             | Self::Key { .. } => 0,
             Self::DeviceAdded { .. } | Self::DeviceRemoved { .. } => size_of::<Device>(),
         }
+    }
+}
+
+/// デバイスの `slot` を `from` から `to` にする。
+fn put_asset(
+    project: &mut Project,
+    (track_id, device_id): (Host<TrackId>, DeviceId),
+    slot: AssetSlot,
+    (from, to): (&Option<AssetId>, &Option<AssetId>),
+) -> Result<(), CommandError> {
+    if let Some(asset) = to {
+        check_slot_asset(project, slot, *asset)?;
+    }
+    let target = device_by_id(project, track_id, device_id)?;
+    match target.settings.asset_mut(slot) {
+        Some(own) if own == from => {
+            *own = *to;
+            Ok(())
+        }
+        _ => Err(broken(format!(
+            "the {} of {} is not the one that was recorded",
+            slot.called(),
+            track_id.named()
+        ))),
     }
 }
 

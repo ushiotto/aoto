@@ -17,6 +17,8 @@
 //!   ラックを読める aoto (版 3 から) は、知らない種類を「新しい aoto のもの」として断る。
 //! - ドラムの音源には、パッドの表も入る (`pads`): 名前・ノート・強さ・鳴らし方の値と、1 枚ずつの音の指紋。決まりは、プロジェクトのパッドと
 //!   同じ 1 つの関数 ([`check_pad_plans`]) が見る。パッドの名前は、付けた (か、取り込んだファイルの) 名前のまま入る。
+//! - ウェーブテーブルが音声ファイルから作った表 (`own`) を選んでいれば、そのファイルの指紋も入る (`table`)。ほかの表を選んでいるあいだに覚えて
+//!   いるだけのファイルは、鳴らないので入らない。
 //! - コンプレッサーの鍵 (ほかのトラック) は、持ち運べないので入らない。入れなかったことは残す (`key_left_out`)。
 //!
 //! # 前とあとの版
@@ -29,105 +31,32 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    check_pad_plans, check_plan, AssetSource, Automation, ChainPart, Device, DeviceKind,
-    DeviceSettings, Identity, Instrument, LfoError, LfoRate, LfoShape, MacroAim, MacroPlan, Pad,
-    PadError, PadPlan, ParamError, ParamId, ParamValue, RackError, RackLane, RackPlan, Range,
-    MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS, MAX_PADS_PER_TRACK,
+    check_pad_plans, check_plan, AssetId, AssetSlot, AssetSource, Automation, ChainPart, Device,
+    DeviceKind, DeviceSettings, Identity, Instrument, LfoError, LfoRate, LfoShape, MacroAim,
+    MacroPlan, Pad, PadError, PadPlan, ParamError, ParamId, ParamValue, RackError, RackLane,
+    RackPlan, Range, WaveTable, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
+    MAX_PADS_PER_TRACK,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::unique::Unique;
 
+mod steps;
+
+use steps::STEPS;
+
 /// 封筒の `format` に書く印。
 pub const FORMAT: &str = "aoto-preset";
-
-/// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-const STEPS: [Step; 6] = [
-    without_lfos,
-    without_racks,
-    without_macros,
-    without_pads,
-    without_exits,
-    without_moving_sources,
-];
-
-type Step = fn(&Value) -> Result<(), PresetError>;
-
-/// 版 1 → 2: チェーンに LFO が入るようになった。書き換えるところはない。版 1 に LFO はないので、あれば壊れている。
-fn without_lfos(payload: &Value) -> Result<(), PresetError> {
-    match payload.get("lfos") {
-        Some(_) => Err(broken("the payload has an unknown field \"lfos\"")),
-        None => Ok(()),
-    }
-}
-
-/// 版 2 → 3: チェーンにラックが入るようになった。書き換えるところはない。版 2 にラックはないので、あれば壊れている。
-fn without_racks(payload: &Value) -> Result<(), PresetError> {
-    match payload.get("racks") {
-        Some(_) => Err(broken("the payload has an unknown field \"racks\"")),
-        None => Ok(()),
-    }
-}
-
-/// 版 3 → 4: ラックにマクロが入るようになった。書き換えるところはない。版 3 にマクロはないので、あれば壊れている。
-fn without_macros(payload: &Value) -> Result<(), PresetError> {
-    let racks = payload.get("racks").and_then(Value::as_array);
-    let mut racks = racks.into_iter().flatten();
-    if racks.any(|own| own.get("macros").is_some()) {
-        return Err(broken("a rack has an unknown field \"macros\""));
-    }
-    Ok(())
-}
-
-/// 版 4 → 5: ドラムの音源にパッドが入るようになった。書き換えるところはない。版 4 にパッドはないので、あれば壊れている。
-fn without_pads(payload: &Value) -> Result<(), PresetError> {
-    let devices = payload.get("devices").and_then(Value::as_array);
-    let mut devices = devices.into_iter().flatten();
-    if devices.any(|own| own.get("pads").is_some()) {
-        return Err(broken("a device has an unknown field \"pads\""));
-    }
-    Ok(())
-}
-
-/// 版 5 → 6: パッドが、出るチェーンを名指しできるようになった。書き換えるところはない。版 5 に名指しはないので、あれば壊れている。
-fn without_exits(payload: &Value) -> Result<(), PresetError> {
-    let devices = payload.get("devices").and_then(Value::as_array);
-    let pads = devices
-        .into_iter()
-        .flatten()
-        .filter_map(|own| own.get("pads"));
-    let mut pads = pads.filter_map(Value::as_array).flatten();
-    if pads.any(|own| own.get("chain").is_some()) {
-        return Err(broken("a pad has an unknown field \"chain\""));
-    }
-    Ok(())
-}
-
-/// 版 6 → 7: LFO が、音源の値 (FM の比・ずれ・深さ) を動かせるようになった。書き換えるところはない。版 6 の LFO は音源を動かせないので、
-/// あれば壊れている。
-fn without_moving_sources(payload: &Value) -> Result<(), PresetError> {
-    let list = |own: &Value, key: &str| own.get(key).and_then(Value::as_array).cloned();
-    let devices = list(payload, "devices").unwrap_or_default();
-    let is_source = |target: &Value| {
-        let device = target.get("device").and_then(Value::as_u64);
-        let index = device.and_then(|own| usize::try_from(own.checked_sub(1)?).ok());
-        let device = index.and_then(|index| devices.get(index));
-        device.is_some_and(|own| own.get("kind").is_some_and(|kind| kind == "instrument"))
-    };
-    let lfos = list(payload, "lfos").unwrap_or_default();
-    let mut targets = lfos.iter().filter_map(|own| list(own, "targets")).flatten();
-    if targets.any(|own| is_source(&own)) {
-        return Err(broken("an LFO moves the instrument"));
-    }
-    Ok(())
-}
 
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。音源を動かす LFO があるものだけ 7、チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+/// `preset` を書く版。音声ファイルから作った表を選んだものだけ 8、音源を動かす LFO があるものだけ 7、チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
 fn needed(preset: &Preset) -> u64 {
+    if preset.devices().iter().any(PresetDevice::plays_own_table) {
+        return 8;
+    }
     let mut pulls = preset.lfos().iter().flat_map(|own| &own.targets);
     if pulls.any(|own| own.param.device() == DeviceKind::Instrument) {
         return 7;
@@ -194,6 +123,8 @@ pub struct PresetDevice {
     pub settings: DeviceSettings,
     /// 音源の、サンプラーの音。
     pub sound: Option<AssetSource>,
+    /// 音源の、ウェーブテーブルの表 `own` にする音。`own` を選んでいなければ `None`。
+    pub table: Option<AssetSource>,
     /// コンプレッサーに、ほかのトラックの鍵が付いていた (持ち運べないので、入っていない)。
     pub key_left_out: bool,
     /// ドラムの音源の、パッドの表。ノートの順、同じノートなら弱いほうから。ドラムでなければ空。
@@ -277,9 +208,9 @@ fn sound_name(content: &Identity) -> String {
 }
 
 impl PresetDevice {
-    /// プロジェクトの `device` の設定。`sound` は、そのサンプラーの音。
+    /// プロジェクトの `device` の設定。`sound` は、アセットの中身を引くもの。
     #[must_use]
-    pub fn of(device: &Device, sound: Option<AssetSource>) -> Self {
+    pub fn of(device: &Device, sound: impl Fn(Option<AssetId>) -> Option<AssetSource>) -> Self {
         let mut settings = DeviceSettings::default_of(device.kind());
         for param in device.kind().params() {
             if let Some(value) = device.settings.get(*param) {
@@ -287,13 +218,24 @@ impl PresetDevice {
                 let _ = settings.set(*param, value);
             }
         }
-        Self {
+        let mut own = Self {
             bypassed: device.bypassed,
             settings,
-            sound,
+            sound: sound(device.settings.asset(AssetSlot::Sample)),
+            table: None,
             key_left_out: device.settings.key().is_some(),
             pads: Vec::new(),
+        };
+        if own.plays_own_table() {
+            own.table = sound(device.settings.asset(AssetSlot::Table));
         }
+        own
+    }
+
+    /// 音声ファイルから作った表を選んでいるか。
+    #[must_use]
+    pub fn plays_own_table(&self) -> bool {
+        self.settings.get(ParamId::WtTable) == Some(WaveTable::Own.into())
     }
 
     /// ドラムの音源か。
@@ -339,6 +281,12 @@ impl Preset {
         self.devices().iter().find_map(|own| own.sound.as_ref())
     }
 
+    /// ウェーブテーブルの表にする音。多くて 1 つ。
+    #[must_use]
+    pub fn table(&self) -> Option<&AssetSource> {
+        self.devices().iter().find_map(|own| own.table.as_ref())
+    }
+
     /// パッドの表。
     #[must_use]
     pub fn pads(&self) -> &[PresetPad] {
@@ -348,12 +296,12 @@ impl Preset {
             .map_or(&[], |own| &own.pads)
     }
 
-    /// 要る音すべて。同じ中身は 1 度だけ: サンプラーの音、パッドの音の順。
+    /// 要る音すべて。同じ中身は 1 度だけ: サンプラーの音、ウェーブテーブルの表にする音、パッドの音の順。
     #[must_use]
     pub fn sounds(&self) -> Vec<&AssetSource> {
         let mut seen = BTreeSet::new();
         let pads = self.pads().iter().filter_map(|pad| pad.sound.as_ref());
-        let all = self.sound().into_iter().chain(pads);
+        let all = self.sound().into_iter().chain(self.table()).chain(pads);
         all.filter(|sound| seen.insert(sound.content)).collect()
     }
 
@@ -534,6 +482,9 @@ fn encode_device(device: &PresetDevice) -> Value {
     fields.insert("params".to_owned(), Value::Object(params.collect()));
     if let Some(sound) = &device.sound {
         fields.insert("sound".to_owned(), encode_sound(sound));
+    }
+    if let Some(table) = &device.table {
+        fields.insert("table".to_owned(), encode_sound(table));
     }
     if !device.pads.is_empty() {
         let pads = device.pads.iter().map(encode_pad);
@@ -842,6 +793,13 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
     if sound.is_some() && kind != DeviceKind::Instrument {
         return Err(broken(format!("a {kind} device has no sound")));
     }
+    let table = fields.maybe("table").map(decode_sound).transpose()?;
+    if let Some(table) = &table {
+        if settings.get(ParamId::WtTable) != Some(WaveTable::Own.into()) {
+            return Err(broken("only a synth that plays its own wavetable has one"));
+        }
+        table.cycles().map_err(|error| broken(error.to_string()))?;
+    }
     let pads = fields.maybe("pads").map(decode_pads).transpose()?;
     let key_left_out = match fields.maybe("key_left_out") {
         None => false,
@@ -853,6 +811,7 @@ fn decode_device(value: Value) -> Result<PresetDevice, PresetError> {
         bypassed,
         settings,
         sound,
+        table,
         key_left_out,
         pads: pads.unwrap_or_default(),
     })

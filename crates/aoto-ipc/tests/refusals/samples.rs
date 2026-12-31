@@ -559,6 +559,16 @@ fn measured_value_errors() -> Vec<ValueError> {
         ValueError::AssetBytes { found: 0 },
         ValueError::AssetChannels { found: 9 },
         ValueError::AssetRate { found: 1 },
+        ValueError::TableFrames {
+            found: 48_000,
+            below: Some(47_104),
+            above: Some(49_152),
+        },
+        ValueError::TableFrames {
+            found: 9,
+            below: None,
+            above: Some(16),
+        },
         ValueError::AssetFrames {
             bytes: 4,
             frames: 100,

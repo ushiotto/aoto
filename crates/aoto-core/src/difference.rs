@@ -50,6 +50,7 @@ enum Thing {
     Bypass(DeviceId),
     Param(DeviceId, ParamName),
     Sample(DeviceId),
+    Table(DeviceId),
     Pad(PadId),
     PadParam(PadId, ParamName),
     Key(DeviceId),
@@ -106,6 +107,7 @@ fn touched(change: &Change) -> (Option<Thing>, Option<Thing>) {
             device_id, param, ..
         } => Thing::Param(*device_id, *param),
         Change::Sample { device_id, .. } => Thing::Sample(*device_id),
+        Change::Table { device_id, .. } => Thing::Table(*device_id),
         Change::Key { device_id, .. } => Thing::Key(*device_id),
         Change::Pad { before, after, .. } => {
             let own = before.as_ref().or(after.as_ref());
@@ -258,6 +260,7 @@ fn owner(change: &Change) -> Option<Owner> {
         Change::DeviceBypass { track_id, .. }
         | Change::Param { track_id, .. }
         | Change::Sample { track_id, .. }
+        | Change::Table { track_id, .. }
         | Change::Key { track_id, .. }
         | Change::Racks { track_id, .. }
         | Change::MacroValue { track_id, .. }
