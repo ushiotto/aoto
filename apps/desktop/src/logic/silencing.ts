@@ -96,6 +96,20 @@ export function startsOf(voice: Voice): Sounding | undefined {
 /** 必ず止める音。 */
 export const stopsOf = (voice: Voice): readonly Sounding[] => (voice !== null && "stops" in voice ? voice.stops : []);
 
+/**
+ * 音がどうなるつもりの依頼 `voice` かで、送る形にする。必ず止めるものは、前提 (文書と revision) を外す: ほかの誰かが編集したすぐあとでも、
+ * 「古い」と断られて鳴りつづけることがない。止めるのに、見ていた中身は要らない。
+ */
+export function unconditional(request: Request, voice: Voice): Request {
+  if (stopsOf(voice).length === 0) return request;
+  const {
+    expected_document: _,
+    expected_revision: __,
+    ...bare
+  } = { expected_document: null, expected_revision: null, ...request };
+  return bare;
+}
+
 /** 送る依頼に、送った順と、音をどうするかを添える口。`page` は、この画面の名前。アプリは、もう止めた音を、あとから出さない。 */
 export function createTurns(page: string): (request: Request) => SendTurn {
   let number = 0;

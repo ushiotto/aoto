@@ -2,10 +2,11 @@
 
 use aoto_app::{Ahead, App, Error, Fetched, Order};
 use aoto_core::Command;
-use aoto_ipc::{Expected, FailureKind, Request, View};
+use aoto_ipc::{AssetStatus, Expected, FailureKind, Request, View};
 use proptest::prelude::*;
 
 use crate::studio::*;
+use crate::touches::{export, midi_export};
 
 /// 読んでおく。
 fn fetch(app: &App, request: &Request) -> Fetched {
@@ -120,6 +121,101 @@ fn an_edit_made_while_previous_work_is_read_is_kept() {
     assert_eq!(run(&mut app, &Request::Show), edited);
     let back = run(&mut app, &request);
     assert!((back.project.tempo_at_start() - 70.0).abs() < f64::EPSILON);
+}
+
+/// 書き出す先と保存先は、依頼を受ける前に見たときのもの。そのあいだに編集しても断らず、書くのは、受けたときの曲。
+#[test]
+fn an_edit_made_while_the_target_is_looked_at_is_written_too() {
+    let workspace = Workspace::new("ahead-target");
+    let mut app = workspace.app();
+    let target = workspace.at("songs/new.aoto");
+    let request = save(Some(target.clone()));
+    let fetched = fetch(&app, &request);
+    run(&mut app, &tempo(99.0));
+    land(&mut app, &request, fetched).expect("saved");
+    let mut reader = App::new(aoto_core::Session::default(), |_| {});
+    let stored = run(&mut reader, &open(target));
+    assert!((stored.project.tempo_at_start() - 99.0).abs() < f64::EPSILON);
+}
+
+/// 保存先に、見たあとで置かれたファイルは、置き換えない。写す音があっても、なくても。
+#[test]
+fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_a_save() {
+    for with_sound in [false, true] {
+        let workspace = Workspace::new("ahead-placed");
+        let mut app = workspace.app();
+        run(&mut app, &save(Some(workspace.at("songs/own.aoto"))));
+        if with_sound {
+            let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+            std::fs::write(workspace.at("kick.wav"), sound).expect("a sound");
+            run(&mut app, &import(workspace.at("kick.wav")));
+        }
+        let target = workspace.at("songs/new.aoto");
+        let request = save(Some(target.clone()));
+        let fetched = fetch(&app, &request);
+        std::fs::write(&target, "somebody's").expect("placed");
+        land(&mut app, &request, fetched).expect_err("taken");
+        assert_eq!(std::fs::read(&target).expect("kept"), b"somebody's");
+    }
+}
+
+/// 見ているあいだに、いまの文書がはじめて保存されて、音のフォルダが移っても、音は新しい場所から写す。
+#[test]
+fn sounds_are_copied_from_where_they_are_when_the_save_begins() {
+    let workspace = Workspace::new("ahead-moved");
+    let mut app = workspace.app();
+    for (name, level) in [("kick.wav", 1), ("snare.wav", 2)] {
+        let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[level; 100]);
+        std::fs::write(workspace.at(name), sound).expect("a sound");
+    }
+    run(&mut app, &import(workspace.at("kick.wav")));
+    let request = save(Some(workspace.at("songs/two.aoto")));
+    let fetched = fetch(&app, &request);
+    run(&mut app, &save(Some(workspace.at("songs/one.aoto"))));
+    // 前のフォルダには、ない音。
+    run(&mut app, &import(workspace.at("snare.wav")));
+    let view = land(&mut app, &request, fetched).expect("saved");
+    assert_eq!(states(&view), [AssetStatus::Ok; 2]);
+    assert!(view.left_behind.is_none());
+}
+
+/// 書き出しも、同じ。見たのは頼んだときで、仕事が書き始めるときではない。
+#[test]
+fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
+    let workspace = Workspace::new("ahead-export");
+    let mut app = workspace.app();
+    for command in [
+        Command::TrackAdd { name: "T".into() },
+        Command::SceneAdd { name: "S".into() },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "C".into(),
+        },
+        Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 60,
+            start: 0.0,
+            length: 1.0,
+            velocity: 100,
+        },
+    ] {
+        run(&mut app, &dispatch(command));
+    }
+    for (name, request) in [
+        ("mix.wav", {
+            let order = export(workspace.at("mix.wav"));
+            Request::Export { order }
+        }),
+        ("song.mid", midi_export(&workspace)),
+    ] {
+        let fetched = fetch(&app, &request);
+        let target = workspace.at(name);
+        std::fs::write(&target, "somebody's").expect("placed");
+        land(&mut app, &request, fetched).expect_err(name);
+        assert_eq!(std::fs::read(&target).expect("kept"), b"somebody's");
+    }
 }
 
 /// 読んでいるものがいくつあって、どの順に届いても、起きること 1 つ。

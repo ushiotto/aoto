@@ -419,14 +419,9 @@ impl Document {
         }
     }
 
-    /// `path` への保存が、読まずに分かる理由で断られるなら断る (何も変えない)。長い準備の前に確かめるもの。
-    /// 返すのは、いま保存したら書く中身の指紋。
-    pub(crate) fn check_target(
-        &self,
-        files: &dyn Files,
-        path: &Path,
-    ) -> Result<Identity, FileError> {
-        aoto_file::check_target(files, path, &self.session)
+    /// いま `path` に保存したら書く中身の指紋。大きすぎるなら断る (ディスクには触らない)。長い準備の前に確かめるもの。
+    pub(crate) fn writing(&self, path: &Path) -> Result<Identity, FileError> {
+        aoto_file::writing(path, &self.session)
     }
 
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。

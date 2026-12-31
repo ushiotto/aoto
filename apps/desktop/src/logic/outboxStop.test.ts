@@ -1,8 +1,8 @@
 // 音を止める依頼は、前の依頼の答えが返らなくても届く (src/logic/hurry.ts)。
 import { expect, test, vi } from "vitest";
 import type { View } from "../types";
-import type { AsideRequest } from "./request";
-import { faster, ok, outboxApp, refused } from "../test/outboxHarness";
+import { believedOf, commandsRequest, type AsideRequest } from "./request";
+import { at, faster, ok, outboxApp, refused } from "../test/outboxHarness";
 import { nameOf, playing, playStops, press, settle } from "../test/stopRandom";
 import type { SentCommand } from "./action";
 import { ANSWER_TIMEOUT_MS } from "./courier";
@@ -15,6 +15,7 @@ const edit = ({ outbox }: App) => outbox.send(playing(1), faster);
 const STOP: SentCommand = { type: "transport_stop" };
 const START: SentCommand = { type: "transport_start" };
 const TOGGLE: SentCommand = { type: "transport_toggle" };
+const SEEDS = Array.from({ length: 300 }, (_, seed) => seed + 1);
 
 const sent = ({ execute }: App) => execute.mock.calls.map(([request]) => nameOf(request));
 /** 答えの返らない編集が 1 つあって、うしろに `later` が並んでいる。 */
@@ -48,7 +49,7 @@ test("stop goes past a request without an answer, without a premise, and the edi
   expect(app.pending()).toBe(0);
 });
 
-test("while the app answers, stop keeps its place and its premise", async () => {
+test("while the app answers, stop keeps its place", async () => {
   const { app } = await stuck();
   const launch = press(app, START);
   const stop = press(app, STOP);
@@ -59,8 +60,51 @@ test("while the app answers, stop keeps its place and its premise", async () => 
   await app.answer(ok(2, { sequence: "4" }));
   expect(await stop).not.toHaveProperty("hurried");
   expect(sent(app)).toEqual(["tempo_set", "transport_start", "transport_stop"]);
-  expect(app.expectations()).toEqual([1, 2, 2]);
+  expect(app.expectations()).toEqual([1, 2, null]);
   expect(app.pending()).toBe(0);
+});
+
+/** 鳴っているか `isPlaying` の画面で `command` を押したとき、送った依頼の前提。 */
+const premiseOf = async (command: SentCommand, isPlaying: boolean) => {
+  const app = outboxApp();
+  const seen = isPlaying ? playing(1) : at(1);
+  void app.outbox.send(seen, (base) => commandsRequest([command], believedOf(base)), false, true, command.type);
+  await settle();
+  return app.expectations();
+};
+
+test.each<[SentCommand, boolean, number | null]>([
+  [STOP, true, null],
+  [STOP, false, null],
+  [TOGGLE, true, null],
+  [TOGGLE, false, 1],
+  [START, true, 1],
+  [{ type: "undo" }, true, 1],
+])("only what surely stops a sound goes without a premise: %o, playing %s", async (command, isPlaying, premise) => {
+  expect(await premiseOf(command, isPlaying)).toEqual([premise]);
+});
+
+test("what was pressed after a stop does not take somebody else's edit for something that was seen", async () => {
+  const app = outboxApp();
+  void press(app, STOP);
+  const later = edit(app);
+  // 停止の答えに、CLI の編集 (2) が入っている。
+  await app.answer(ok(2, { sequence: "2" }));
+  await settle();
+  expect(app.expectations()).toEqual([null, 1]);
+  void app.answer(refused("stale"));
+  expect(await later).toMatchObject({ sent: true, outcome: { ok: false } });
+});
+
+test("what was pressed after a stop goes on from its own last edit", async () => {
+  const app = outboxApp();
+  void edit(app);
+  void press(app, STOP);
+  void edit(app);
+  await app.answer(ok(2));
+  await app.answer(ok(2, { sequence: "3" }));
+  await settle();
+  expect(app.expectations()).toEqual([1, null, 2]);
 });
 
 test("what would start the sound again is dropped and counted; what was asked after the stop is not", async () => {
@@ -143,21 +187,20 @@ test("the older answer of an outside request does not replace the one a stop bro
  * どの順に押して、いつ答えが返っても・返らなくても・断られても: 押した停止は、どれも {@link PATIENCE_MS} のうちに送られる。止める前に
  * 押した起動が、停止のあとに送られることも、止めたあとに押した起動が、停止より先に送られることもない。列は空になり、時計は残らない。
  */
-const played = async (seed: number, rough: boolean) => {
+const checked = async (seed: number, rough: boolean) => {
   const { waits, revived, early, edits, left } = await playStops(seed, rough);
   expect(waits.filter((wait) => wait === null || wait > PATIENCE_MS)).toEqual([]);
   expect({ revived, early, left }).toEqual({ revived: [], early: [], left: { unanswered: 0, queued: 0, timers: 0 } });
   return edits;
 };
-const SEEDS = Array.from({ length: 300 }, (_, seed) => seed + 1);
 
 test.each(SEEDS)("any order of presses and answers loses no edit (%i)", async (seed) => {
-  const edits = await played(seed, false);
+  const edits = await checked(seed, false);
   expect(edits.sent).toEqual(edits.pressed);
 });
 
 test.each(SEEDS)("every stop is sent, also when requests before it are given up or refused (%i)", async (seed) => {
-  const { sent: own } = await played(seed, true);
+  const { sent: own } = await checked(seed, true);
   expect(own).toEqual(own.toSorted((one, other) => one - other));
 });
 

@@ -24,7 +24,7 @@ export const nameOf = (request: Request): string => (request.op === "dispatch" ?
 export const settle = () => vi.waitFor(() => Promise.resolve());
 
 /** 決まった順の乱数。 */
-const dice = (seed: number) => {
+export const dice = (seed: number) => {
   let state = seed * 7919;
   return (sides: number) => {
     state = (state * 48_271) % 2_147_483_647;

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use aoto_app::{App, Load, SAMPLE_BUDGET_BYTES};
+use aoto_app::{Ahead, App, Load, Order, SAMPLE_BUDGET_BYTES};
 use aoto_core::{asset_file_name, AssetSource, Command, Session};
 use aoto_file::{Dir, Disk, Files, Identify, Identity, Which};
 use aoto_ipc::strategies::{aim, any_request};
@@ -151,7 +151,8 @@ proptest! {
         let door = Door::default();
         let (works, _waiting) = channel();
         let (app, loads) = song(&workspace, &door, 2, false);
-        let mut app = app.with_worker(works);
+        let (exporter, _asked) = channel();
+        let mut app = app.with_worker(works).with_exporter(exporter);
         for (request, place) in requests.into_iter().zip(moves) {
             match place {
                 0 => drop(app.execute(&Request::New { expected: ANY })),
@@ -159,8 +160,13 @@ proptest! {
                 _ => {}
             }
             let request = aim(&request, app.document().id());
+            // アプリ本体と同じに、書く先・読むものは、錠の外で先に見る。
             door.opens();
-            let answer = app.execute_apart(&request);
+            let ahead = app.ahead(&request);
+            prop_assert_eq!(door.opens(), 0, "before the lock is let go: {:?}", request);
+            let fetched = ahead.map(Ahead::read);
+            door.opens();
+            let answer = app.execute_apart(Order::with(&request, fetched));
             // 文書を替えると、aoto 自身の復旧用のフォルダも開く。それを分けて数えるのは `touches.rs`。
             let replaces = request.class() == RequestClass::Document;
             if allowed(&request).start.is_none() && !replaces {

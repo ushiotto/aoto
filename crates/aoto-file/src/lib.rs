@@ -391,7 +391,7 @@ pub fn edit_unchanged<T, E: From<FileError>>(
         return Ok(Edited::Changed);
     };
     let (session, value) = change()?;
-    let text = encode_within_limit(&place, &session)?;
+    let text = encode_within_limit(place.path(), &session)?;
     save::replace(files, &lock, &place, text.as_bytes(), target)?;
     Ok(Edited::Done(value))
 }
@@ -431,24 +431,26 @@ pub fn save_with(
     write(files, &lock, &place, session, belief)
 }
 
-/// `path` に保存できないと、保存先を読まずに分かるなら、断る (排他は取らず、何も変えない)。
-/// 返すのは、書く中身の指紋 ([`prepare_target`] に渡す)。
+/// `path` にいまあるもののために保存できないと、中身を読まずに分かるなら、断る (排他は取らず、何も変えない)。
 ///
 /// # Errors
 ///
-/// 保存先のフォルダが、aoto の管理するフォルダの中のとき。書く中身か、保存先にあるものが、プロジェクトファイルの上限より
-/// 大きいとき。
-pub fn check_target(
-    files: &(impl Files + ?Sized),
-    path: &Path,
-    session: &Session,
-) -> Result<Identity, FileError> {
-    save::check_destination(files, path, None)?;
+/// 保存先のフォルダを開けないとき。保存先にあるものが、プロジェクトファイルの上限より大きいとき。
+pub fn check_present(files: &(impl Files + ?Sized), path: &Path) -> Result<(), FileError> {
     let place = save::resolve(files, path)?;
     if let Some((_, found)) = place.open()? {
         validation::check_size(found.len()).map_err(FileError::invalid(place.path()))?;
     }
-    let text = encode_within_limit(&place, session)?;
+    Ok(())
+}
+
+/// いま `session` を `path` に保存したら、書く中身の指紋 ([`prepare_target`] に渡す)。ディスクには触らない。
+///
+/// # Errors
+///
+/// 書く中身が、プロジェクトファイルの上限より大きいとき。
+pub fn writing(path: &Path, session: &Session) -> Result<Identity, FileError> {
+    let text = encode_within_limit(path, session)?;
     Ok(Identity::of(text.as_bytes()))
 }
 
@@ -507,7 +509,7 @@ pub fn save_bringing<F: Files>(
     }
     let place = save::resolve(files, path)?;
     let lock = save::lock(&place, wait)?;
-    let text = encode_within_limit(&place, session)?;
+    let text = encode_within_limit(place.path(), session)?;
     let writing = Identity::of(text.as_bytes());
     let progress = Progress::default();
     let Target { belief, seen } = target;
@@ -579,9 +581,9 @@ pub fn used_now(session: &Session) -> std::collections::BTreeSet<Identity> {
 }
 
 /// 保存する中身。開き直せない大きさのファイルは作らない。
-fn encode_within_limit(place: &Place, session: &Session) -> Result<String, FileError> {
+fn encode_within_limit(path: &Path, session: &Session) -> Result<String, FileError> {
     let text = format::encode(session).map_err(FileError::Encode)?;
-    validation::check_size(text.len() as u64).map_err(FileError::invalid(place.path()))?;
+    validation::check_size(text.len() as u64).map_err(FileError::invalid(path))?;
     Ok(text)
 }
 
@@ -593,7 +595,7 @@ fn write(
     session: &Session,
     belief: Belief,
 ) -> Result<Identity, FileError> {
-    let text = encode_within_limit(place, session)?;
+    let text = encode_within_limit(place.path(), session)?;
     let target = Target { belief, seen: None };
     save::replace(files, lock, place, text.as_bytes(), target)
 }
