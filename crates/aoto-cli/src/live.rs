@@ -37,20 +37,7 @@ pub(crate) fn run_live(
         Request::RecordStart { slot, .. } if starts_notes(&answer, slot) => return Ok(answer),
         Request::RecordStart { .. } => return follow_take(&ask, answer, progress, Until::Begun),
         Request::RecordStop { take, .. } => {
-            let notes = answer.files.note_recording.as_ref();
-            let notes = notes.filter(|own| own.stopping).map(|own| own.take.clone());
-            // 弾いた音だけを名指しで終えたなら、入力の録音は進む。
-            let only = notes.is_some() && *take == notes;
-            let input = answer.files.recording.is_some() && !only;
-            let audio = input.then(|| answer.clone());
-            let noted = match notes {
-                Some(take) => follow_notes(&ask, answer, &take, progress)?,
-                None => answer,
-            };
-            return match audio {
-                Some(answer) => follow_take(&ask, answer, progress, Until::Settled),
-                None => Ok(noted),
-            };
+            return follow_stop(&ask, answer, take.as_deref(), progress);
         }
         Request::SongRecordStop { .. } => return laid(answer),
         _ => {}
@@ -106,9 +93,34 @@ pub(crate) fn still_going(answer: &Answer, job: JobId) -> Option<String> {
         .map(progress_line)
 }
 
-/// `record-start` の答え `answer` が、弾いた音の録音を始めたか。
-fn starts_notes(answer: &Answer, _: &aoto_ipc::SlotRef) -> bool {
-    answer.files.note_recording.is_some() && answer.files.recording.is_none()
+/// `record-start` の答え `answer` が、弾いた音の録音を始めたものか。入力の録音が、ほかのトラックで進んでいることもある。
+pub(crate) fn starts_notes(answer: &Answer, slot: &aoto_ipc::SlotRef) -> bool {
+    let track = answer.view.project.track(slot.track);
+    let live = answer.files.note_recording.as_ref();
+    live.is_some_and(|own| track.is_ok_and(|track| track.id == own.track))
+}
+
+/// `record-stop` で終えるよう頼んだもの (`wanted` か、書いていなければ、進んでいるすべて) が、クリップになるまで待つ。
+pub(crate) fn follow_stop(
+    ask: &dyn Fn(&Request) -> Result<Answer, CliError>,
+    answer: Answer,
+    wanted: Option<&str>,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Answer, CliError> {
+    let asked = |take: &String| wanted.is_none_or(|wanted| wanted == take);
+    let played = answer.files.note_recording.as_ref().map(|own| &own.take);
+    let input = answer.files.recording.as_ref().map(|own| &own.take);
+    let input = input.is_some_and(asked);
+    let Some(take) = played.filter(|take| asked(take)).cloned() else {
+        return follow_take(ask, answer, progress, Until::Settled);
+    };
+    let notes = follow_notes(ask, answer.clone(), &take, progress);
+    if !input {
+        return notes;
+    }
+    // どちらかがしくじっても、両方の終わりを見てから言う。
+    let input = follow_take(ask, answer, progress, Until::Settled);
+    notes.and(input)
 }
 
 /// 弾いた音の録音 `take` が終わって、クリップになるまで待つ。

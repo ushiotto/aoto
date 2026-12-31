@@ -99,7 +99,12 @@ impl Project {
         Ok(found)
     }
 
-    pub(crate) fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
+    /// 名指されたトラック。
+    ///
+    /// # Errors
+    ///
+    /// そのトラックがないとき。
+    pub fn track(&self, track: TrackRef) -> Result<&Track, CommandError> {
         let index = self.track_index(track)?;
         self.tracks
             .get(index)

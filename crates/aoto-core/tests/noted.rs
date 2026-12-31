@@ -90,6 +90,8 @@ fn what_cannot_be_placed_changes_nothing() {
 }
 
 proptest! {
+    #![proptest_config(aoto_cases::usual(64))]
+
     /// どの行が埋まっていても、頼んだ行から数えて最初の空きに置き、もうあるものには触らず、Undo 1 回で戻る。
     #[test]
     fn notes_land_in_the_first_empty_slot_from_the_one_asked_for(

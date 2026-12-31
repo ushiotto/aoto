@@ -26,8 +26,7 @@ const STOP: Request = Request::RecordStop {
 struct Device {
     jots: Vec<Jot>,
     beat: f64,
-    /// 書き取っている先。
-    into: Option<Option<ClipId>>,
+    jotting: bool,
     lost: u32,
 }
 
@@ -49,9 +48,9 @@ impl Sound for Fake {
         &mut self,
         _: &Document,
         _: TrackId,
-        into: Option<ClipId>,
+        _: Option<ClipId>,
     ) -> Result<(), AudioRefusal> {
-        self.0.lock().expect("lock").into = Some(into);
+        self.0.lock().expect("lock").jotting = true;
         Ok(())
     }
 
@@ -60,7 +59,7 @@ impl Sound for Fake {
     fn end_notes(&mut self, why: TakeEnd) -> Vec<Jot> {
         let mut device = self.0.lock().expect("lock");
         let mut left = std::mem::take(&mut device.jots);
-        if device.into.take().is_some() {
+        if std::mem::take(&mut device.jotting) {
             left.push(jot(device.beat, Jotted::Ended(why)));
         }
         left
@@ -72,7 +71,7 @@ impl Sound for Fake {
 
     fn noting_at(&self) -> Option<Beats> {
         let device = self.0.lock().expect("lock");
-        device.into.map(|_| beats(device.beat))
+        device.jotting.then(|| beats(device.beat))
     }
 
     fn lost_keys(&self) -> u32 {
@@ -114,6 +113,9 @@ fn start(scene: usize, quantize: Option<QuantizeGrid>) -> Request {
 fn result(view: View) -> NoteRecorded {
     *view.note_recorded.expect("a result")
 }
+
+/// 置いたノート: 音程、始まり、長さ。
+type Placed = (u8, f64, f64);
 
 struct Stage {
     app: App,
@@ -226,7 +228,7 @@ impl Stage {
     }
 
     /// クリップの長さと、(音程, 始まり, 長さ)。
-    fn clip(&self, scene: usize) -> Option<(f64, Vec<(u8, f64, f64)>)> {
+    fn clip(&self, scene: usize) -> Option<(f64, Vec<Placed>)> {
         let project = self.project();
         let clip = project.tracks.first()?.clips.get(scene - 1)?.as_ref()?;
         let notes = clip.notes().iter();
@@ -419,7 +421,7 @@ fn notes_never_land_in_another_document() {
     let found = result(view);
     assert_eq!((found.end, found.scene), (TakeEnd::DocumentReplaced, None));
     assert_eq!(found.left_out, 1);
-    assert!(stage.project().tracks.is_empty());
+    assert_eq!(stage.project().tracks, [] as [aoto_core::Track; 0]);
 
     let mut stage = Stage::rolling(1, 0.0);
     stage.play(1, 60, 0.5, 1.0);
@@ -438,7 +440,7 @@ fn a_refused_start_begins_nothing() {
     let refused = stage.ask(&start(1, None));
     assert!(matches!(refused, Err(Error::NotArmed { .. })));
     assert!(matches!(stage.ask(&STOP), Err(Error::NotRecording)));
-    assert!(stage.device.0.lock().expect("lock").into.is_none());
+    assert!(!stage.device.0.lock().expect("lock").jotting);
 
     let mut stage = Stage::rolling(1, 0.0);
     let song = Request::SongRecordStart { expected: ANY };
@@ -466,10 +468,10 @@ fn a_refused_start_begins_nothing() {
 fn a_full_clip_ends_the_recording_with_everything_that_fits() {
     let play = |at_once: usize| {
         let mut stage = Stage::rolling(2, 0.0);
-        for key in 1..=MAX_NOTES_PER_CLIP as u32 {
-            let at = f64::from(key % 256) / 64.0;
-            stage.play(key.into(), 60, at, at + 0.01);
-            if (key as usize).is_multiple_of(at_once) {
+        for (key, turn) in (1..=MAX_NOTES_PER_CLIP).zip((0_u8..=255).cycle()) {
+            let at = f64::from(turn) / 64.0;
+            stage.play(key as u64, 60, at, at + 0.01);
+            if key.is_multiple_of(at_once) {
                 if let Some((view, _)) = stage.app.tend_notes() {
                     return (result(view.as_news()), stage.clip(2).expect("a clip"));
                 }

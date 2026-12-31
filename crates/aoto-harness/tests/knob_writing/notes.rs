@@ -82,14 +82,16 @@ proptest! {
     /// 弾いたときの音と、置いたクリップを頭から鳴らした音は、クリップの終わりまで、1 フレームも違わない。
     #[test]
     fn a_settled_clip_sounds_exactly_as_it_was_played(
-        tempo in 80.0_f64..180.0,
+        // 1,000 分の 1 BPM
+        tempo in 80_000_u64..180_000,
         // (前の鍵からのフレーム、押さえるフレーム、高さ、強さ)
         presses in prop::collection::vec((1_u64..12_000, 1_u64..30_000, 36_u8..84, 1_u8..=127), 1..10),
     ) {
         let mut keys = Vec::new();
         let mut now = 0;
         let mut free = [0_u64; 128];
-        let bar = (240.0 / tempo * f64::from(RATE)) as u64;
+        let bar = 240 * 1_000 * u64::from(RATE) / tempo;
+        let tempo = u32::try_from(tempo).map(f64::from).expect("small") / 1_000.0;
         for (gap, held, pitch, velocity) in presses {
             now += gap;
             // 同じ鍵は、離してからでないと押せない。終わりの境のすぐ手前で押した鍵は、置いた長さが 1 フレームに満たない。

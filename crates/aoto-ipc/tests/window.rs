@@ -291,6 +291,8 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         audio: None,
         song_recording: None,
         song_recorded: None,
+        note_recording: None,
+        note_recorded: None,
         recording: None,
         take: None,
         takes: None,
