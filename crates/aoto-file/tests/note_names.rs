@@ -133,6 +133,28 @@ fn a_file_of_version_44_gets_the_names_that_can_be_known() {
     assert_eq!(named(&alone), 0);
 }
 
+/// 分けたあとで両方に足した同じノートは、もとが同じではない: 中身がそろっていても、名前は付かない。
+#[test]
+fn equal_notes_added_after_the_split_stay_apart() {
+    let mut session = stage();
+    run(&mut session, &[split(1, 8.0)]);
+    let song = &session.project().tracks[0].song;
+    let notes: Vec<Command> = song
+        .iter()
+        .map(|own| Command::NoteAdd {
+            track: 1.into(),
+            scene: own.clip.id.into(),
+            pitch: 72,
+            start: 3.0,
+            length: 0.5,
+            velocity: 100,
+        })
+        .collect();
+    run(&mut session, &notes);
+    assert_eq!(named(&session), 2);
+    assert_eq!(opens(&as_version_44(&session)).expect("open"), session);
+}
+
 /// 名前が、いまの状態・Undo・Redo のどれか 1 つにだけあっても、版 44 とは名乗れない。
 #[test]
 fn a_named_note_needs_version_45() {
