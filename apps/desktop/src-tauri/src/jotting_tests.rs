@@ -228,7 +228,7 @@ fn a_recording_asked_for_becomes_a_clip_and_the_window_is_told() {
     assert!(clip(&studio.run(&Request::Show)).is_none());
 }
 
-/// 重ねて弾いた音は、録り終える前に、次の周のデバイスの出力から聞こえる。流れを開き直しても残る。文書は変わらない。
+/// 重ねて弾いた音は、録り終える前に、次の周のデバイスの出力から聞こえる。文書は変わらない。
 #[test]
 fn an_overdub_reaches_the_output_in_the_next_lap() {
     let mut studio = Studio::with_keys("dub");
@@ -266,8 +266,11 @@ fn an_overdub_reaches_the_output_in_the_next_lap() {
     // 次の周の、同じ拍の手前まで。
     assert!(!go(&mut studio, BEAT * 2), "まだ");
     assert!(go(&mut studio, BEAT), "次の周");
-    studio.run(&Request::AudioRestart);
-    go(&mut studio, BEAT);
     assert_eq!(studio.run(&Request::Show).project, before);
-    assert!(go(&mut studio, BEAT * 4), "開き直したあと");
+    // 流れを開き直すと、録音は終わって、置かれる。
+    studio.run(&Request::AudioRestart { refused: ANY });
+    go(&mut studio, BEAT);
+    let view = studio.run(&Request::Show);
+    assert_eq!(view.note_recorded.expect("a result").notes, 1);
+    assert!(go(&mut studio, BEAT * 4), "置いたあと");
 }
