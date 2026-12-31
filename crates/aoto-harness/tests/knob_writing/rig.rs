@@ -74,6 +74,7 @@ impl Sound for Deck {
             position: at.position.beats(),
             rolling: own && stage.engine.is_rolling(),
             count_in_left: None,
+            played_seconds: None,
             at_ms: stage.now() - EPOCH,
             unix_ms: stage.now().saturating_add_signed(stage.skew),
             grain_ms: BLOCK_MS,

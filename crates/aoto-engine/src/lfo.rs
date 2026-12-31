@@ -116,6 +116,11 @@ impl SongClock {
         }
     }
 
+    /// 再生を始めてから鳴らしたフレーム数。止まっているあいだは、止めたところのまま。
+    pub(crate) const fn played(&self) -> u64 {
+        self.played
+    }
+
     /// いま書いている音の `at` フレームめから、`late` フレーム前。書き始める前なら、いちばん古いところ。
     pub(crate) fn at(&self, at: usize, late: u32) -> Option<Instant> {
         let late = usize::try_from(late).unwrap_or(usize::MAX);
@@ -395,21 +400,21 @@ impl TrackMods {
     }
 }
 
-/// もとの値が `base` のつまみ `target` を、`lfos` が揺らした、曲の `at` での値。飛びをつなぐ前のもの。動かさなければ `None`。秒の速さの
-/// LFO は、再生を始めたところとして数える。画面の式を突き合わせる表 (`aoto-harness/tests/engine_tables.rs`) が使う。確保する。
+/// もとの値が `base` のつまみ `target` を、`lfos` が揺らした、曲の `at` での値。飛びをつなぐ前のもの。動かさなければ `None`。`played` は、
+/// 再生を始めてから鳴らしたフレーム数 (秒の速さの LFO は、これで回る)。画面の式を突き合わせる表 (`aoto-harness/tests/engine_tables.rs`) が使う。確保する。
 #[must_use]
 pub fn swung(
     lfos: &[Lfo],
     target: Automated,
     base: f32,
-    at: Beats,
+    (at, played): (Beats, u64),
     rate: SampleRate,
 ) -> Option<f32> {
     let mods = TrackMods::from(lfos, rate);
     let knob = mods.knob(mods.find(target)?)?;
     let now = Instant {
         beat: at.ticks(),
-        played: 0,
+        played,
         step: 0,
     };
     Some(knob.swing(base, now))
