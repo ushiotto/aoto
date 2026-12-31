@@ -69,10 +69,10 @@ test("only edits of a value are gestures: the app refuses a key on anything else
     .filter(([, kind]) => kind === "steps")
     .map(([variant]) => variant);
   expect(stepped.length).toBeGreaterThan(0);
-  // エンベロープの点とワープのマーカーとノートを動かすのも、選んだノートの強さを同じだけ変えるのも、曲の配置を動かす・端を引くのも、値の書き換え。
+  // エンベロープの点とワープのマーカーとノートを動かすのも、選んだノートの強さを同じだけ変えるのも、曲の配置を動かす・端を引く・フェードを決めるのも、値の書き換え。
   for (const variant of stepped)
     expect(variant).toMatch(
-      /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^notes_velocity$|^arrange_(move|trim)$|^placements_move$/u,
+      /_set(_|$)|^envelope_move_point$|^warp_marker_move$|^notes?_move$|^notes_velocity$|^arrange_(move|trim|fade)$|^placements_move$/u,
     );
 });
 

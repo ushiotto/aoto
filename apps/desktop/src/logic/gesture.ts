@@ -3,7 +3,7 @@
 import { PLAYBACK, type MERGES } from "../parameters";
 import type { DocumentId } from "../types";
 import type { SentCommand } from "./action";
-import { clipName, lfoName, lineName, noteName, placeName } from "./gestureNames";
+import { clipName, fadeOf, lfoName, lineName, noteName, placeName } from "./gestureNames";
 import { macroKey, padKey } from "./owner";
 import type { Believed } from "./request";
 
@@ -47,7 +47,7 @@ export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">
   // 曲の配置 (arrange_move・arrange_trim・placements_move) も、ノートも、同じもの (いくつもなら、同じ選択) のあいだだけ ({@link gestureTarget})。
   // ドラッグ 1 回は、離したときの 1 つだけ (src/logic/action.ts の `Alone`)。
   arrange_delete_time: "once",
-  arrange_fade: "once",
+  arrange_fade: "steps",
   arrange_insert_time: "once",
   arrange_move: "steps",
   arrange_offset: "once",
@@ -154,6 +154,7 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "note_move" || command.type === "notes_move") return noteName(command);
   if (command.type === "note_set_velocity" || command.type === "notes_velocity") return noteName(command);
   if (command.type === "arrange_move" || command.type === "arrange_trim") return placeName(command);
+  if (command.type === "arrange_fade") return fadeOf(command);
   if (command.type === "placements_move") return "placements";
   if (command.type !== "device_set_param") return "tempo";
   const { device, param, value } = command;

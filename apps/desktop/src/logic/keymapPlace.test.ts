@@ -24,6 +24,14 @@ test("the keys of a chosen placement, in the song only", () => {
   expect([pressed("d", { metaKey: true }, "roll"), pressed("e", { metaKey: true }, "roll")]).toEqual([null, null]);
 });
 
+test("Option and Command step the end of the fade in, with Shift the start of the fade out", () => {
+  const keys = ARROWS.slice(0, 2);
+  const held = { altKey: true, metaKey: true, repeat: true };
+  expect(keys.map((key) => pressed(key, held))).toEqual(["fade_in_back", "fade_in_next"]);
+  expect(keys.map((key) => pressed(key, { ...held, shiftKey: true }))).toEqual(["fade_out_back", "fade_out_next"]);
+  expect(keys.map((key) => pressed(key, held, "roll"))).toEqual([null, null]);
+});
+
 test("Option steps, with Shift the end; Shift and Command the start; Command-D and E do not repeat", () => {
   expect(ARROWS.map((key) => pressed(key, { altKey: true }))).toEqual([
     "move_back",

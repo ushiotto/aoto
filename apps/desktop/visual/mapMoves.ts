@@ -14,6 +14,6 @@ export const moveSurveys = (): Survey[] => [
   ...sliceSurveys(SCRIPTS.map_stopped),
   ...lfoSurveys(SCRIPTS.map_lfo),
   // 起動したクリップが鳴っている: トラックを曲に戻すボタンが出る。
-  ...songSurveys(SCRIPTS.map_playing, SCRIPTS.song),
+  ...songSurveys(SCRIPTS.map_playing, SCRIPTS.song, SCRIPTS.song_long),
   songLineSurvey(SCRIPTS.map_song_line),
 ];

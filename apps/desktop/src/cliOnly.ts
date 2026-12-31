@@ -11,7 +11,6 @@ const TIME = "画面の操作 (曲の物差しの、ループの範囲から) �
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   arrange_delete_time: TIME,
-  arrange_fade: "画面の操作 (配置の角を引く、下の欄) は、次の PR で入る",
   arrange_insert_time: TIME,
   asset_add: BY_FILE,
   asset_replace: BY_FILE,

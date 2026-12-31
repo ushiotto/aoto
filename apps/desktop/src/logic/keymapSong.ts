@@ -151,6 +151,12 @@ export const SONGS = [
     "Tab で欄へ移って打つ",
   ),
   pointer(
+    "placement_fade",
+    "曲の音の配置の、両端のフェードの長さを決める (配置の上の角を引く。⌘ で拍に合わせる。下の欄に打ってもよい)",
+    ["arrange_fade"],
+    "配置を選んで、⌥⌘ と ←→ (終わりは、⇧ も)。Tab で欄へ移って打ってもよい",
+  ),
+  pointer(
     "placement_move",
     "曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
     ["arrange_move", "arrange_trim", "placements_move", "placements_copy"],

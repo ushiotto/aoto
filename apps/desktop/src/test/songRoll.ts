@@ -13,6 +13,14 @@ export const placement = (id: number, start: number, end: number, changed_at = 1
   clip: { id, changed_at, name: `C${id}`, length_beats: 4, notes: 1 },
 });
 
+/** 音の配置。両端のフェード (拍) つき。 */
+export const sound = (id: number, start: number, end: number, [fade_in, fade_out] = [0, 0]): PlacementSummary => ({
+  ...placement(id, start, end),
+  fade_in,
+  fade_out,
+  clip: { id, changed_at: 1, name: `S${id}`, length_beats: 4, audio: { asset: 1, region: { start: 0, end: 9 } } },
+});
+
 interface Rolled {
   song: PlacementSummary[];
   seen: Sight;

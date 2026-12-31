@@ -41,7 +41,7 @@ export const chosen = () =>
     own.closest(".song-row")?.querySelector(".song-head .fit")?.textContent,
     [own.style.left, own.style.width],
   ]);
-export const live = () => document.querySelector("main.song .spoken")?.textContent;
+export const live = () => document.querySelector("main.song output.spoken")?.textContent;
 export const focusSong = () => {
   act(() => {
     screen.getByRole("main", { name: "曲" }).focus();

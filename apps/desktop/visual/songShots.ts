@@ -68,7 +68,8 @@ export const SONG_SHOTS: Shot[] = [
   },
   {
     name: "song-pull",
-    shows: "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)",
+    shows:
+      "曲の目盛りで、ループの範囲を引いているところ (ループは切れているので、薄い)。音の配置には、両端のフェードの坂",
     script: "song_long",
     opens: "Song",
     song: { from: 0.7, to: 0.3 },

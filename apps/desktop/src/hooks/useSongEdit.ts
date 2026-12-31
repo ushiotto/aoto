@@ -11,6 +11,9 @@ import {
   type Asked,
   type KeyEdit,
 } from "../logic/songKeyEdit";
+import { isNoteClip } from "../logic/clips";
+import { fadesText } from "../logic/songFade";
+import { NOTES_DO_NOT_FADE, stepFade, type FadeEdit } from "../logic/songFadeEdit";
 import { ONE_ONLY } from "../logic/songGroupEdit";
 import type { SongWork } from "./useSongChoice";
 import type { SongPick } from "./useSongPick";
@@ -24,6 +27,10 @@ export interface SongEdit {
   edit: (edit: KeyEdit) => () => void;
   /** 選んでいるものを消す。 */
   remove: () => void;
+  /** 選んだ配置の、フェードの読み上げ。無ければ null。 */
+  fades: string | null;
+  /** フェードの切れ目を、前・次の線へ。 */
+  fade: (edit: FadeEdit) => () => void;
   /** 拍で分ける。 */
   split: (beat: number) => void;
   /** キーが押された。待っているものは、同じキーがもう 1 度来なければ、ここで消える。 */
@@ -83,6 +90,13 @@ export function useSongEdit(
       (choice.many ? several.edit : editOne)(name);
     },
     remove: choice.many ? several.remove : pick.remove,
+    fades: own && fadesText(own),
+    fade: (name) => () => {
+      if (own === null || clip === null) return;
+      if (choice.many) run(ONE_ONLY);
+      else if (isNoteClip(own.clip)) run(NOTES_DO_NOT_FADE);
+      else if (choice.selected !== null) run({ steps: stepFade(clip, name, scale), within: choice.selected });
+    },
     split: (beat) => {
       if (clip !== null) run(choice.many ? ONE_ONLY : splitAt(clip, beat));
     },
