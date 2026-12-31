@@ -1154,13 +1154,13 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<track> の行き先: 04 <group> → Master、センド 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<return> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › RouteRow | button | `<group> の行き先: Master、センド 0` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › RouteSelect | combobox | `<track> の出力` | 選択 | `track_set_output` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › RouteOutput › RouteSelect | combobox | `<track> の出力` | 選択 | `track_set_output` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow › ParamDial › Knob | slider | `<track> から 02 <return> へのセンド` | 左右にドラッグ | `send_set` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow › ParamDial › Knob | slider | `<track> から 02 <return> へのセンド` | ダブルクリックか Enter で入力、Enter | `send_set` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow › ParamDial › Knob | slider | `<track> から 02 <return> へのセンド` | ⌥ クリック | `send_set` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow | button | `<track> から 02 <return> へのセンドを、ストリップの前から送る` | クリック | `send_set_pre` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › SendRow | button | `<track> から 02 <return> へのセンドを消す` | クリック | `send_remove` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › RouteSelect | combobox | `センドを足す` | 選択 | `send_set` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › RoutingFace › AddSend › RouteSelect | combobox | `センドを足す` | 選択 | `send_set` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › BounceButton | button | `<track> をバウンスする` | クリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `→` | トラックの名前にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `←` | トラックの名前にフォーカスを置いて押す | — (画面の中だけ) |
