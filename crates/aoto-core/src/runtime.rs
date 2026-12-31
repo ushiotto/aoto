@@ -1228,7 +1228,11 @@ impl Runtime {
         let moved: Vec<Option<(ClipId, bool)>> = self.requests.iter().map(moved).collect();
         for (entry, moved) in self.requests.iter_mut().zip(moved) {
             match moved {
-                Some((clip, true)) => entry.moved = Some(clip),
+                // 行が移したものも、移りうる: 行が先に終わっても、移った先のクリップを、エンジンに渡し続ける。
+                Some((clip, true)) => {
+                    entry.moved = Some(clip);
+                    entry.follows = true;
+                }
                 // 移った先が、報告のあとで消えている: エンジンが受け取れば止まる ([`reconcile`](Self::reconcile) と同じ)。
                 Some((_, false)) => {
                     entry.moved = None;

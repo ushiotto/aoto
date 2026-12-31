@@ -753,6 +753,43 @@ fn a_stop_of_a_stopped_track_is_never_shown_as_waiting() {
         .all(|own| own.queued.is_none()));
 }
 
+/// 空のスロットで鳴らし続けるなら、行の移ったシーンを消しても、前のシーンから鳴っているトラックは、次の編集のあとも鳴り続ける。
+#[test]
+fn a_track_left_by_the_row_plays_on_when_the_scene_is_removed() {
+    let mut s = busy(
+        240.0,
+        &[
+            empty(EmptySlots::Leave),
+            after(1, 1, to(3)),
+            after(3, 1, to(2)),
+        ],
+    );
+    let mut engine = new_engine();
+    // 1 拍で 3 へ、もう 1 拍で 2 へ。トラック 2 は、2 が空なので、3 のまま。
+    bits(&mut engine, &plan(&s), 2 * BEAT + BEAT / 4);
+    let track = s.project().tracks[1].id;
+    let third = s.project().tracks[1].clips[2].as_ref().map(|own| own.id);
+    let sounding = |s: &Session, engine: &Engine| {
+        let report = engine.launches().report();
+        assert_eq!(s.runtime_as_of(&report).clip_of(track), third);
+        let lane = report.lanes.iter().find(|own| own.track == track);
+        let active = lane.and_then(|own| own.active);
+        assert_eq!(active.and_then(|own| own.moved), third);
+    };
+    sounding(&s, &engine);
+    for command in [
+        remove(2),
+        quantize(LaunchQuantize::Bar),
+        empty(EmptySlots::Stop),
+    ] {
+        s.settle_launches(&engine.launches().report(), false);
+        run(&mut s, &[command]);
+        bits(&mut engine, &plan(&s), BEAT / 4);
+        sounding(&s, &engine);
+        assert_eq!(engine.launches().row.active, None);
+    }
+}
+
 /// 押すと入り切りするクリップは、行が移った報告が届く前に押しても、押したときに見えていたことの逆にはならない。2 度押せば、もとに戻る。
 #[test]
 fn a_toggle_pressed_while_the_row_moves_does_what_was_shown() {
