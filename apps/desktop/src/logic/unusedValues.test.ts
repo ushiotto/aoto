@@ -6,7 +6,7 @@ import { lfo, lfoSong, lfoTrack } from "../test/lfoFixtures";
 import { present } from "../test/present";
 import type { Instrument } from "../types";
 import { groupsOf, laneKey } from "./laneValues";
-import { chipsOf, targetGroups } from "./lfo";
+import { chipsOf, targetGroups } from "./lfoTargets";
 
 const INDEX = { type: "device_param", device: 1001, param: "fm_index" } as const;
 const WHY = "いまの音源は使わない値なので、動かない";

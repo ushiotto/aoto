@@ -1,23 +1,15 @@
 import type { Action } from "../logic/action";
 import type { LfoMap } from "../hooks/useLfoMap";
-import {
-  LFO_NAMES,
-  addTarget,
-  addTargetRefusal,
-  chipsOf,
-  clearTarget,
-  partMark,
-  partName,
-  targetGroups,
-  type LfoAt,
-} from "../logic/lfo";
-import type { Lfo, Project, Track } from "../types";
+import { LFO_NAMES, addTarget, addTargetRefusal, clearTarget, partMark, partName, type LfoAt } from "../logic/lfo";
+import { chipsOf, targetGroups } from "../logic/lfoTargets";
+import type { LineHost } from "../logic/lineHost";
+import type { Lfo, Project } from "../types";
 import { LfoDial } from "./LfoDial";
 import { OpButton } from "./OpButton";
 
 interface Props {
   project: Project;
-  track: Track;
+  track: LineHost;
   lfo: Lfo;
   label: string;
   map: LfoMap;
@@ -64,7 +56,7 @@ export function LfoTargets({ project, track, lfo, label, map, run, reveal }: Pro
           operation="lfo_map"
           aria-label={`${label}の先を、つまみを押して選ぶ`}
           disabled={full !== null}
-          title={full ?? "押してから、このトラックのつまみを押す"}
+          title={full ?? `押してから、${track.id === "master" ? "マスター" : "このトラック"}のつまみを押す`}
           onClick={() => {
             map.start(lfo.id);
           }}

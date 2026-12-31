@@ -5,7 +5,7 @@ import type { Device, Meter, Track } from "../types";
 import { answering, renderApp, requests, sent, serve, tellMeters } from "./appHarness";
 import { chainApp, order, panel } from "./chainHarness";
 import { compressorDevice, limiterDevice } from "./deviceFixtures";
-import { clip, playhead, project, track, view } from "./fixtures";
+import { clip, project, track, view } from "./fixtures";
 import { summariesOf } from "./summary";
 
 vi.mock(import("../api"));
@@ -55,33 +55,6 @@ test("the limiter on the master shows its reduction, and a compressor there take
   expect(reduction.textContent).toBe("-6.0 dB");
   await user.selectOptions(panel().getByRole("combobox", { name: "Master 1 Compressor の鍵" }), "11");
   expect(sent()).toEqual({ type: "device_set_key", track: "master", device: { id: 1008 }, source: { id: 11 } });
-});
-
-// マスターの LFO を描く欄はまだない。つまみは決めた値のままで、動かして送るのも、その値から。
-test("a master that LFOs sway shows and steps the values that were set", async () => {
-  const targets = [
-    { target: { type: "track_mix", param: "volume_db" }, depth: 0.5 },
-    { target: { type: "device_param", device: 1009, param: "lim_ceiling_db" }, depth: -0.5 },
-  ] as const;
-  const lfo = { id: 40, shape: "sine", rate: { beats: 1 }, phase: 0.25, seed: 1, targets: [...targets] } as const;
-  const master = {
-    volume_db: -6,
-    devices: [limiterDevice({ lim_ceiling_db: -3 })],
-    lfos: [{ ...lfo, targets: [...targets] }],
-  };
-  serve(view({ project: project({ tracks: [track()], master }), playhead: playhead({ beats: 1.5 }) }));
-  answering(chainApp);
-  const user = await renderApp();
-  await user.click(screen.getByRole("button", { name: OPEN }));
-  expect(
-    panel()
-      .getByRole("slider", { name: /Ceiling/u })
-      .getAttribute("aria-valuenow"),
-  ).toBe("-3");
-  const before = requests().length;
-  await user.click(screen.getByRole("button", { name: "マスターの音量を上げる" }));
-  expect(requests()).toHaveLength(before + 1);
-  expect(sent()).toEqual({ type: "master_set_volume", volume_db: -5 });
 });
 
 test("choosing a clip leaves the panel of the master open", async () => {

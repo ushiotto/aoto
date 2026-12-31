@@ -9,29 +9,31 @@ import {
   addLfoRefusal,
   lfosOf,
   mapParts,
+  ownerOf,
   PART_ATTRIBUTE,
   partMark,
   partName,
   partsOf,
 } from "../logic/lfo";
-import type { LfoId, Track, View } from "../types";
+import type { LineHost } from "../logic/lineHost";
+import type { LfoId, View } from "../types";
 import { LfoRow } from "./LfoRow";
 import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
-  track: Track;
+  track: LineHost;
   run: (action: Action) => void;
 }
 
 /** いま出ている部品の名前 (フォーカスを継ぐ先)。 */
-function partsShown(track: Track, mapping: LfoId | null, folded: boolean): readonly string[] {
+function partsShown(track: LineHost, mapping: LfoId | null, folded: boolean): readonly string[] {
   if (mapping !== null) return mapParts(mapping);
   return folded ? [] : partsOf(track);
 }
 
 /**
- * トラックの LFO の段。デバイスではないので、チェーンの並びの外、その下に置く。先をつまみで選んでいるあいだは、押すつまみに場所を譲って、
+ * トラックかマスターの LFO の段。デバイスではないので、チェーンの並びの外、その下に置く。先をつまみで選んでいるあいだは、押すつまみに場所を譲って、
  * 頭の 1 行 (することと、終えるボタン) だけにする。
  */
 export function LfoStrip({ view, track, run }: Props) {
@@ -86,7 +88,7 @@ export function LfoStrip({ view, track, run }: Props) {
             ＋ LFO
           </OpButton>
         </span>
-        {full !== null && <span className="dim">1 トラックに 8 個まで</span>}
+        {full !== null && <span className="dim">{ownerOf(track)} 8 個まで</span>}
       </div>
       {!folded && lfos.length > 0 && (
         <ul ref={landing.root} className="lfo-list" aria-label={`${track.name} の LFO の一覧`}>
