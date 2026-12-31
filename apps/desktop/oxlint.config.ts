@@ -209,8 +209,8 @@ export default defineConfig({
       },
     },
     {
-      // エンジンの答えの表 (画面の式の答え合わせ) の、唯一の入口。アプリには入れないので、src/test/ に置く。
-      files: ["src/test/{eqResponse,sampleRegions,clipRegions,warpRooms,lfoSwings,macroReaches,songCuts}.ts"],
+      // エンジンの答えの表 (画面の式の答え合わせ) と、断られる理由の見本の、唯一の入口。アプリには入れないので、src/test/ に置く。
+      files: ["src/test/{eqResponse,sampleRegions,clipRegions,warpRooms,lfoSwings,macroReaches,songCuts,refusals}.ts"],
       rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
     },
     {

@@ -1,12 +1,13 @@
 // アプリが依頼を断ったときに、画面がすること。種類 (`Refusal.kind`) だけで決め、文面は読まない。
-import type { FailureKind, FileIdentity, Refusal, SentView, View } from "../types";
+import type { CommandError, FailureKind, FileIdentity, Refusal, SentView, View } from "../types";
 import type { Delivery, Unmade } from "./outbox";
+import type { Refused } from "./refusals/command";
 
 /** アプリのいまの状態を読むのを待つ、いちばん長い時間 (ミリ秒)。 */
 export const READ_WAIT_MS = 5000;
 
-/** 依頼の結果。通れば、そのあとの表示。断られたら、その種類と文。 */
-export type Outcome = { ok: true; view: View } | { ok: false; refusal: Refusal };
+/** 依頼の結果。通れば、そのあとの表示。断られたら、その種類と文。理由の、画面の文は、届いたところ (src/logic/arrival.ts) で付く。 */
+export type Outcome = { ok: true; view: View } | { ok: false; refusal: Refused };
 /** アプリから届いたままの {@link Outcome}: 変わっていない曲の並びが、まだ入っていない (src/logic/heldSongs.ts)。 */
 export type SentOutcome = { ok: true; view: SentView } | Extract<Outcome, { ok: false }>;
 
@@ -90,15 +91,22 @@ export function notMade(why: Unmade): string {
   return why === "unread" ? UNREAD : GONE;
 }
 
-/** 画面の下の帯に出す文。 */
-export function refusalText(refusal: Refusal): string {
+/** 画面の下の帯に出す文。理由がデータで付いていれば、画面の文 (src/logic/refusals/)。 */
+export function refusalText(refusal: Refused): string {
+  if (refusal.said !== undefined) return refusal.said;
   const { notice } = HANDLING[refusal.kind];
   return notice === undefined ? refusal.message : `${notice}: ${refusal.message}`;
 }
 
+/** {@link refusalText} に、CLI が出すのと同じ英語の文も入れた、すべて。ポインターを重ねると出る。 */
+export function refusalTitle(refusal: Refused): string {
+  const text = refusalText(refusal);
+  return refusal.said === undefined ? text : `${text}\n${refusal.message}`;
+}
+
 /** 断られたことの、短い言い方 (種類だけでは言えなければ null) と、アプリの文も入れた、すべて。 */
-export function briefly(refusal: Refusal): { short: string | null; full: string } {
-  return { short: HANDLING[refusal.kind].notice ?? null, full: refusalText(refusal) };
+export function briefly(refusal: Refused): { short: string | null; full: string } {
+  return { short: refusal.said ?? HANDLING[refusal.kind].notice ?? null, full: refusalTitle(refusal) };
 }
 
 /** 依頼が通らなかった理由 (ダイアログに出す)。 */
@@ -131,8 +139,12 @@ function asIdentity(value: unknown): FileIdentity | undefined {
   return typeof bytes === "number" && typeof sha256 === "string" ? { bytes, sha256 } : undefined;
 }
 
+/** コマンドが断られた理由 (Rust の `CommandError`)。画面はアプリと一緒に作られるので、名前があれば、その形とみなす。 */
+const isReason = (value: unknown): value is CommandError =>
+  typeof value === "object" && value !== null && "name" in value && typeof value.name === "string";
+
 /**
- * Tauri の呼び出しが失敗として返した値を、断りとして読む。アプリの `execute` は `{ kind, message }` を返す。
+ * Tauri の呼び出しが失敗として返した値を、断りとして読む。アプリの `execute` は `{ kind, message }` を返す (コマンドが断られたときは、その理由 `why` も)。
  * それ以外 (依頼がアプリに読めなかったときに Tauri が返す文字列など) は、読めない依頼 (`bad_request`) として扱う。
  */
 export function asRefusal(error: unknown): Refusal {
@@ -140,7 +152,8 @@ export function asRefusal(error: unknown): Refusal {
     const { kind, message } = error;
     if (isKind(kind) && typeof message === "string") {
       const found = "found" in error ? asIdentity(error.found) : undefined;
-      return found === undefined ? { kind, message } : { kind, message, found };
+      const why = "why" in error && isReason(error.why) ? error.why : undefined;
+      return { kind, message, ...(found && { found }), ...(why && { why }) };
     }
   }
   return { kind: "bad_request", message: error instanceof Error ? error.message : String(error) };

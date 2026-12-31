@@ -115,3 +115,31 @@ test("an open clip and an open line are both whole, whichever of them was read a
   expect(drawn.at(-1)?.sequence).toBe("11");
   expect(drawn.map((own) => wholeIn(own)).at(-1)).toEqual([50, 1, 1]);
 });
+
+test("a refusal, also that of a job, gets the names of the newest view", async () => {
+  const refusal = { kind: "rejected", message: "m", why: { name: "no_such_track", of: { id: LEAD.id } } } as const;
+  const arrival = createArrival({
+    execute: () => Promise.resolve<SentOutcome>({ ok: false, refusal }),
+    readClip: () => Promise.reject(new Error("no clip is open")),
+    readLine: () => Promise.reject(new Error("no line is open")),
+    after: () => () => {},
+    opened: () => {},
+    unread: () => {},
+    unreadLine: () => {},
+  });
+  const ask = () => arrival.execute({ op: "audio_restart" });
+  // まだ何も届いていなければ、名前も分からない。英語の文のまま。
+  await expect(ask()).resolves.toEqual({ ok: false, refusal });
+  const named = (name: string, sequence: string) => {
+    const now = at(sequence);
+    const songs = createSentSongs();
+    const tracks = now.project.tracks.map((own) => Object.assign(own, { name }));
+    arrival.seen(songs.send({ ...now, project: { ...now.project, tracks } }));
+  };
+  named("New", "3");
+  // 遅れて届いた、古い表示の名前は使わない。
+  named("Old", "2");
+  await expect(ask()).resolves.toEqual({ ok: false, refusal: { ...refusal, said: "「New」は、もうありません" } });
+  const request = { op: "audio_restart" } as const;
+  expect(arrival.ended({ id: "1", request, refusal }).refusal?.said).toBe("「New」は、もうありません");
+});

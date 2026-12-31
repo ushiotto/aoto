@@ -1,6 +1,7 @@
 import type { LfoMap } from "../hooks/useLfoMap";
 import type { Action } from "../logic/action";
 import {
+  LFO_NAMES,
   loopNote,
   partMark,
   partName,
@@ -62,8 +63,8 @@ export function LfoRow({ project, track, lfo, number, map, run, reveal }: Props)
       <div className="lfo-line">
         <LfoDial
           at={{ ...at, part: "phase" }}
-          label={`${label}の始まり`}
-          caption="始まり"
+          label={`${label}の${LFO_NAMES.phase}`}
+          caption={LFO_NAMES.phase}
           value={lfo.phase}
           run={run}
         />
