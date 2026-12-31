@@ -488,9 +488,15 @@ requests! {
     TakeList,
     /// テイクを、空いているオーディオトラックのスロットにクリップとして入れる。仕事になる。録音が終わったときと同じ道で、
     /// 途中で落ちたテイク・スロットが埋まっていたテイク・取り消したテイクも入れられる。
+    ///
+    /// `lap` は、クリップが鳴らす周の番号 ([`crate::StoredTake::laps`]。1 から)。なければ、終わりまで録れた最後の周。どの周でも、入るのは
+    /// テイクの全部の音で、変わるのはクリップの区間と長さだけ。その番号の周がなければ断る。
     TakeRecover {
         take: String,
         slot: SlotRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        lap: Option<u32>,
         #[serde(flatten)]
         expected: Expected,
     },

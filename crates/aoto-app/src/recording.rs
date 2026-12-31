@@ -40,6 +40,7 @@ use aoto_ipc::{
 };
 use aoto_recording::{Husk, Line, Outcome, Reel, Sink, Stage, Tape};
 
+use crate::error::Error;
 use crate::jobs::Disk;
 use crate::InputEnd;
 
@@ -456,7 +457,8 @@ impl Recordings {
             frames: take.frames,
             gaps: take.gaps,
             unexplained: take.unexplained,
-            summary: take.finished.map(|finished| finished.summary),
+            summary: take.finished.as_ref().map(|finished| finished.summary),
+            laps: (take.finished).map_or_else(Vec::new, |finished| finished.turns),
             bytes: take.bytes,
         };
         let unreadable = listing.unreadable.into_iter().map(|take| UnreadableTake {
@@ -472,10 +474,22 @@ impl Recordings {
     }
 }
 
-/// テイクの、クリップにする区間。全部なら `None`。
-pub(crate) fn picked(take: &Stored) -> Option<TakeTurn> {
-    let turn = take.finished.as_ref()?.summary.clip?;
-    (turn.frames > 0 && turn.frames < take.frames).then_some(turn)
+/// テイクの、クリップにする区間。全部なら `None`。`lap` は、頼まれた周の番号。なければ、終えたときに選んだ周 ([`TakeTurn::pick`])。
+pub(crate) fn picked(take: &Stored, lap: Option<u32>) -> Result<Option<TakeTurn>, Error> {
+    let finished = take.finished.as_ref();
+    let turn = match lap {
+        None => finished.and_then(|finished| finished.summary.clip),
+        Some(lap) => {
+            let laps = finished.map_or(&[][..], |finished| &finished.turns);
+            let found = laps.iter().find(|turn| turn.number == lap);
+            Some(*found.ok_or_else(|| Error::NoSuchLap {
+                take: take.name.clone(),
+                lap,
+                laps: u32::try_from(laps.len()).unwrap_or(u32::MAX),
+            })?)
+        }
+    };
+    Ok(turn.filter(|turn| turn.frames > 0 && turn.frames < take.frames))
 }
 
 /// 取り込む音の名前。トラックの名前から作る。

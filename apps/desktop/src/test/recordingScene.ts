@@ -108,9 +108,23 @@ export const storedTake = (change: Partial<StoredTake> = {}): StoredTake => ({
   gaps: [],
   unexplained: false,
   summary: summary(),
+  laps: [],
   bytes: 384_000,
   ...change,
 });
+
+/** 1 秒ずつ、3 周録ったテイク。3 周めは途中まで。 */
+export const lappedTake = (change: Partial<StoredTake> = {}): StoredTake => {
+  const lap = (number: number, complete: boolean) => ({
+    number,
+    start: (number - 1) * 48_000,
+    frames: complete ? 48_000 : 24_000,
+    beats: complete ? 2 : 1,
+    complete,
+  });
+  const laps = [lap(1, true), lap(2, true), lap(3, false)];
+  return storedTake({ frames: 120_000, laps, summary: summary({ turns: 3, clip: lap(2, true) }), ...change });
+};
 
 export const takeList = (...takes: StoredTake[]): TakeList => ({
   takes,

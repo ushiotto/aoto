@@ -1,7 +1,7 @@
 // 置いてあるテイク (録った音の元) の一覧: 読む・スロットに入れる・捨てる依頼と、行の言葉。React にも Tauri にも依存しない。
 //
 // aoto は、頼まれるまでテイクを消さない。捨てるときは、どのテイクかを見せて尋ねる: 元に戻せない。
-import type { QuantizeGrid, StoredTake, StoredTakeState, TakeList, View } from "../types";
+import type { QuantizeGrid, StoredTake, StoredTakeState, TakeList, TakeTurn, View } from "../types";
 import type { DialogOperations, DialogView } from "./closeDialog";
 import { formatBytes } from "./bytes";
 import { formatWhen } from "./recoveryDialog";
@@ -19,13 +19,20 @@ export const recordRequest = (seen: View, at: Slot, quantize?: QuantizeGrid): Do
   ...expecting(believedOf(seen)),
 });
 
-/** テイクについての操作。`take` は、押したときに見ていた名前 (使い回されない)。 */
-export type TakeAim = { op: "take_recover"; take: string; at: Slot } | { op: "take_discard"; take: string };
+/** テイクについての操作。`take` は、押したときに見ていた名前 (使い回されない)。`lap` は、クリップにする周の番号。 */
+export type TakeAim =
+  { op: "take_recover"; take: string; at: Slot; lap?: number | undefined } | { op: "take_discard"; take: string };
 
 export const takeRequest = (aim: TakeAim, seen: View): DocumentRequest => {
   const expected = expecting(believedOf(seen));
   return aim.op === "take_recover"
-    ? { op: aim.op, take: aim.take, slot: slotIds(aim.at), ...expected }
+    ? {
+        op: aim.op,
+        take: aim.take,
+        slot: slotIds(aim.at),
+        ...(aim.lap !== undefined && { lap: aim.lap }),
+        ...expected,
+      }
     : { op: aim.op, take: aim.take, ...expected };
 };
 
@@ -37,6 +44,13 @@ const STATES: Readonly<Record<StoredTakeState, string>> = {
   abandoned: "途中でやめた",
 };
 
+/** テイクの中の 1 周。 */
+export interface LapRow {
+  number: number;
+  /** 何周めか・どれだけ・知っておくこと。 */
+  detail: string;
+}
+
 /** 一覧の 1 行。 */
 export interface TakeRow {
   take: string;
@@ -47,6 +61,8 @@ export interface TakeRow {
   notes: string[];
   /** 触ってよいか (録っている途中のものは、入れることも捨てることもできない)。 */
   free: boolean;
+  /** 選べる周。1 周しかないか、分からなければ、選ぶものがないので空。 */
+  laps: LapRow[];
 }
 
 /** 読めなかったテイクの行。中身は分からないが、捨てることはできる。 */
@@ -78,8 +94,22 @@ function nameOf(stored: StoredTake, all: readonly StoredTake[]): string {
   return `${when}${alone ? "" : ` (${stored.take})`} · ${stored.track_name} › ${stored.scene_name}`;
 }
 
+const lapRow = ({ number, frames, complete }: TakeTurn, usual: number | undefined, rate: number): LapRow => ({
+  number,
+  detail: [
+    `${number} 周め`,
+    lengthText(frames, rate),
+    ...(complete ? [] : ["途中まで"]),
+    ...(number === usual ? ["選ばなければ、これが入ります"] : []),
+  ].join(" · "),
+});
+
+/** 開いているテイク `take` の周。無ければ空。 */
+export const lapsOf = (rows: readonly TakeRow[], take: string | null): readonly LapRow[] =>
+  rows.find((row) => row.take === take)?.laps ?? [];
+
 function rowOf(stored: StoredTake, all: readonly StoredTake[]): TakeRow {
-  const { take, state, frames, sample_rate: rate, channels, gaps, summary, unexplained } = stored;
+  const { take, state, frames, sample_rate: rate, channels, gaps, summary, unexplained, laps } = stored;
   const facts = [lengthText(frames, rate), channelsText(channels), STATES[state]];
   return {
     take,
@@ -90,6 +120,7 @@ function rowOf(stored: StoredTake, all: readonly StoredTake[]): TakeRow {
       ...(unexplained ? ["記録が欠けているので、ほかにも無音のところがあるかもしれません"] : []),
     ],
     free: state !== "recording",
+    laps: laps.length > 1 ? laps.map((lap) => lapRow(lap, summary?.clip?.number, rate)) : [],
   };
 }
 

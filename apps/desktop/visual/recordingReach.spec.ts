@@ -54,6 +54,19 @@ test("the longest warning, the takes and the question stay in reach with every d
   expect((await takeReceived(page)).map(({ op }) => op)).toEqual(["take_list"]);
 });
 
+test("every lap of a take stays in reach in the smallest window", async ({ page }) => {
+  await open(page, SCRIPTS.demo, { path: null, dialogs: "takes_laps" });
+  await page.getByRole("button", { name: "録ったテイクの一覧", exact: true }).click();
+  const list = page.getByRole("alertdialog", { name: "録ったテイク", exact: true });
+  await list.getByRole("button", { name: "2026-12-24 21:30:00 · Voice › Verse の周", exact: true }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(5);
+  for (const row of await list.getByRole("listitem").all()) {
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport(whole);
+  }
+  expect.soft(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
+});
+
 /** 帯の右に残っていてほしい幅 (px)。文字の幅は OS で違うので、ぎりぎりにはしない。 */
 const SPARE = 24;
 

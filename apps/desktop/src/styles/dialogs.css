@@ -363,6 +363,11 @@
   border-top: 1px solid var(--grid-row);
 }
 
+/* テイクの中の 1 周: 上のテイクのものだと分かるように、下げる。 */
+.recovery-list li.lap {
+  padding: 4px 8px 4px 24px;
+}
+
 .recovery-entry {
   flex: 1;
   min-width: 0;

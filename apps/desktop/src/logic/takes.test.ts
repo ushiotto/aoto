@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { filled, SLOT, storedTake, studio, takeList, TAKE } from "../test/recordingScene";
+import { filled, lappedTake, SLOT, storedTake, studio, takeList, TAKE } from "../test/recordingScene";
 import { present } from "../test/present";
-import type { StoredTakeState } from "../types";
+import type { StoredTake, StoredTakeState } from "../types";
 import { requestToCli } from "./cli";
-import { discardDialog, discarding, landing, recordRequest, stillAsked, takeRequest, takeRows } from "./takes";
+import { discardDialog, discarding, landing, lapsOf, recordRequest, stillAsked, takeRequest, takeRows } from "./takes";
 
 const seen = view({ project: studio(), revision: 3 });
 const SEEN = { expected_document: "00000000000000a1.0", expected_revision: 3 };
@@ -90,4 +90,27 @@ test("a take that cannot be read can be discarded, one that is being written or 
   expect(discarding(list, "x.0")?.what).toBe("x.0 — 読めません (2 B): bad");
   expect(discarding(list, TAKE)).toBeNull();
   expect(discarding(list, "nobody.0")).toBeNull();
+});
+
+test("the laps of a take are rows of their own, telling the one that is used unless another is chosen", () => {
+  const laps = (stored: StoredTake) => takeRows(takeList(stored)).takes[0]?.laps;
+  expect(laps(lappedTake())).toEqual([
+    { number: 1, detail: "1 周め · 1.0 秒" },
+    { number: 2, detail: "2 周め · 1.0 秒 · 選ばなければ、これが入ります" },
+    { number: 3, detail: "3 周め · 0.5 秒 · 途中まで" },
+  ]);
+  // 1 周だけなら、選ぶものがない。途中で落ちた録音の周は、分からない。
+  expect(laps(lappedTake({ laps: lappedTake().laps.slice(0, 1) }))).toEqual([]);
+  expect(laps(storedTake({ summary: null, state: "interrupted" }))).toEqual([]);
+  const { takes } = takeRows(takeList(lappedTake()));
+  expect(lapsOf(takes, TAKE)).toHaveLength(3);
+  expect([lapsOf(takes, null), lapsOf(takes, "b.1")]).toEqual([[], []]);
+});
+
+test("a chosen lap goes into the request and the CLI line, and none does not", () => {
+  const aim = { op: "take_recover", take: TAKE, at: SLOT } as const;
+  const chosen = takeRequest({ ...aim, lap: 1 }, seen);
+  expect(chosen).toMatchObject({ lap: 1 });
+  expect(requestToCli(chosen)).toContain("--lap 1");
+  expect(takeRequest({ ...aim, lap: undefined }, seen)).not.toHaveProperty("lap");
 });

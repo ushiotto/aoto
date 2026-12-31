@@ -52,6 +52,7 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"punch_is_over"},
   {"name":"no_room_for_notes"},
   {"name":"empty_take"},
+  {"name":"no_such_lap","of":{"lap":9,"laps":4}},
   {"name":"take_placed"},
   {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"forbidden"}},
   {"name":"disk","of":{"path":"/Users/me/Sounds/kick.wav","why":"not_allowed"}},

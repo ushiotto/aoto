@@ -57,6 +57,10 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         }),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),
         Error::EmptyTake { .. } => Some(AppReason::EmptyTake),
+        Error::NoSuchLap { lap, laps, .. } => Some(AppReason::NoSuchLap {
+            lap: *lap,
+            laps: *laps,
+        }),
         Error::NoRoomForNotes => Some(AppReason::NoRoomForNotes),
         Error::Cancelled { why } => stopped(*why),
         Error::Job(error) => of(error),

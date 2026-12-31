@@ -7,7 +7,7 @@ import { answering, endJob, external, NEXT_DOC, renderApp, requests, seen, serve
 import { settled } from "./chainHarness";
 import { view } from "./fixtures";
 import { listTakesSlowly, recordingBecomes, takesBecome } from "./recordingHarness";
-import { kept, filled, openTakes, storedTake, studio, TAKE, takeList, takeResult } from "./recordingScene";
+import { kept, filled, lappedTake, openTakes, storedTake, studio, TAKE, takeList, takeResult } from "./recordingScene";
 import { present } from "./present";
 
 vi.mock(import("../api"));
@@ -141,6 +141,29 @@ test("a discard that is refused says why and keeps the list", async () => {
   await press("捨てる");
   expect(dialog().getByRole("alert").textContent).toContain("録音しているか");
   expect(rows()).toHaveLength(1);
+});
+
+test("a take opens into its laps, any of which goes into the slot, and one that lost its laps closes", async () => {
+  await renderApp();
+  await openTakes(takeList(lappedTake(), storedTake({ take: "b.1", scene_name: "Chorus" })));
+  expect(rows()).toHaveLength(2);
+  const opener = () => dialog().getByRole("button", { name: /の周$/u });
+  expect(opener().getAttribute("aria-expanded")).toBe("false");
+  opener().focus();
+  await press(/の周$/u);
+  expect(opener().getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(opener());
+  expect(rows()).toHaveLength(5);
+  await press(/の 1 周め をスロットに入れる$/u);
+  expect(requests()).toEqual([{ ...RECOVER, lap: 1, ...seen(0) }]);
+  // 読み直しても、開いたまま。
+  expect(rows()).toHaveLength(5);
+  await press(/の周$/u);
+  expect(rows()).toHaveLength(2);
+  await press(/の周$/u);
+  takesBecome(takeList());
+  await press(/の 3 周め をスロットに入れる$/u);
+  expect(dialog().queryAllByRole("listitem")).toEqual([]);
 });
 
 test("a take that is being recorded can be neither used nor discarded", async () => {

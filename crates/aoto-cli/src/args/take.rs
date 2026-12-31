@@ -82,6 +82,10 @@ pub(crate) enum TakeAction {
         track: TrackRef,
         /// シーン (番号か id:<n>)
         scene: SceneRef,
+        /// クリップが鳴らす周の番号 (take-list の "laps" の "number")。書かなければ、終わりまで録れた最後の周。
+        /// どの周でも、入るのはテイクの全部の音で、変わるのはクリップの区間と長さだけ (clip-set-region であとからも変えられる)
+        #[arg(long, value_name = "NUMBER")]
+        lap: Option<u32>,
     },
     /// (--live のみ) テイクを捨てる。**音がディスクから消え、戻せない** (もうクリップになった音は、別に写してあるので残る)
     TakeDiscard {
@@ -120,12 +124,18 @@ impl TakeAction {
             },
             TakeAction::TakeStatus { take } => Request::TakeStatus { take: take.clone() },
             TakeAction::TakeList => Request::TakeList,
-            TakeAction::TakeRecover { take, track, scene } => Request::TakeRecover {
+            TakeAction::TakeRecover {
+                take,
+                track,
+                scene,
+                lap,
+            } => Request::TakeRecover {
                 take: take.clone(),
                 slot: SlotRef {
                     track: *track,
                     scene: *scene,
                 },
+                lap: *lap,
                 expected,
             },
             TakeAction::TakeDiscard { take } => Request::TakeDiscard {

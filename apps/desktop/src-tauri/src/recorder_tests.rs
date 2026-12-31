@@ -825,6 +825,7 @@ fn recovered_in_the_middle_of_a_search(name: &str, ask: fn(&mut Studio, &Request
             track: 1.into(),
             scene: 1.into(),
         },
+        lap: None,
         expected: ANY,
     };
     ask(&mut studio, &recover);

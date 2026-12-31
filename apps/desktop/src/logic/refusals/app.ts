@@ -111,6 +111,10 @@ function measuredText(why: Exclude<WorkReason, Plain>): string {
       return `${quoted(why.of.name)}は、一覧を読んだあとに変わっています。読み直した一覧で確かめて、もう 1 度実行してください`;
     case "no_such_preset":
       return `${quoted(why.of.name)}というプリセットはありません`;
+    case "no_such_lap":
+      return why.of.laps === 0
+        ? "途中で切れた録音なので、周が分かりません。周を選ばずに入れてください"
+        : `そのテイクに、${why.of.lap} 周めはありません (あるのは ${why.of.laps} 周まで)。一覧を読み直してください`;
     case "pad_sound":
       return `${spaced(why.of.pads)}のパッドの音を使えないので、保存していません`;
     case "audio":
