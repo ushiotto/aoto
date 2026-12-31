@@ -8,6 +8,6 @@ export const script: Script = {
   playhead: {"beats":0.0,"position":{"bar":1,"beat":1,"tick":0},"rolling":false},
   meters: {"master":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0},"reductions":[],"tracks":[{"id":7,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}},{"id":33,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}},{"id":70,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}},{"id":122,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}},{"id":143,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}},{"id":164,"meter":{"peak_db":[null,null],"rms_db":[null,null],"samples_not_finite":0,"samples_over_0db":0}}]},
   steps: [
-    {"command":{"bpm":1000.0,"type":"tempo_set"},"error":"invalid value: tempo must be between 20 and 999 BPM"},
+    {"command":{"bpm":1000.0,"type":"tempo_set"},"error":"invalid value: tempo must be between 20 and 999 BPM","why":{"name":"invalid_value","of":{"name":"tempo"}}},
   ],
 };

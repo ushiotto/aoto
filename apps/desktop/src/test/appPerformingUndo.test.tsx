@@ -39,7 +39,7 @@ test("an edit from the CLI that the window has not heard of yet is not undone", 
   external({ revision: 6 }, { op: "dispatch", command: { type: "scene_add", name: "CLI" } }, false);
   await user.click(button("取り消す"));
   expect(requests()).toEqual([UNDO]);
-  await screen.findByText("revision is 6", { exact: false });
+  await screen.findByTitle("revision is 6", { exact: false });
   expect(app.current.revision).toBe(6);
   // 断られたので、結果は残る。取り消すボタンは、もう出ない: いま Undo で戻るのは、CLI の編集。
   expect(bar()).not.toBeNull();

@@ -1,8 +1,11 @@
 //! 結果を、CLI と画面に返す形にする。
 
+use crate::exports::RenderError;
 use crate::on_file::project_view;
+use crate::presets::Misfit;
 use crate::slices::SliceError;
 use crate::Error;
+use aoto_core::CommandError;
 use aoto_file::takes::TakeError;
 use aoto_file::{AssetError, FileError};
 use aoto_ipc::{Answer, AssetAnswer, Failure, Refusal, Response, View};
@@ -115,11 +118,21 @@ pub(crate) fn failure(error: &Error) -> Failure {
     } else {
         Failure::Rejected {
             message,
-            why: match error {
-                Error::Command(why) => Some(Box::new(why.clone())),
-                _ => None,
-            },
+            why: reason(error).map(|why| Box::new(why.clone())),
         }
+    }
+}
+
+/// 断ったのがコマンドなら、その理由。プリセットや書き出しの断りに包まれていても、理由は同じもの。
+fn reason(error: &Error) -> Option<&CommandError> {
+    match error {
+        Error::Command(why)
+        | Error::PresetMisfit {
+            why: Misfit::Refused(why),
+            ..
+        }
+        | Error::Render(RenderError::Position(why)) => Some(why),
+        _ => None,
     }
 }
 
@@ -127,4 +140,32 @@ pub(crate) fn failure(error: &Error) -> Failure {
 #[must_use]
 pub fn refusal(error: &Error) -> Refusal {
     Refusal::from(&failure(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aoto_core::ChainError;
+    use std::sync::Arc;
+
+    /// 画面が日本語で言えるように、包まれた理由も届く。英語の文は、包んだほうのもの。
+    #[test]
+    fn the_reason_of_a_command_arrives_from_inside_another_refusal() {
+        let why = CommandError::from(ChainError::Full);
+        let preset = Error::PresetMisfit {
+            name: "Warm".to_owned(),
+            why: Misfit::Refused(why.clone()),
+        };
+        let render = Error::Job(Arc::new(RenderError::Position(why.clone()).into()));
+        for error in [Error::Command(why.clone()), preset, render] {
+            let refusal = refusal(&error);
+            assert_eq!(refusal.message, error.to_string());
+            assert_eq!(refusal.why.as_deref(), Some(&why), "{error}");
+        }
+        let other = Error::PresetMisfit {
+            name: "Warm".to_owned(),
+            why: Misfit::TwoPlaces,
+        };
+        assert_eq!(refusal(&other).why, None);
+    }
 }

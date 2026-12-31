@@ -42,8 +42,18 @@ impl Deck {
         let session = Session::demo();
         let launch = [aoto_core::Launch::Scene(3.into())];
         let playing = Runtime::launching(session.project(), &launch).expect("launch");
+        Self::of(&session, &playing, channels, pair)
+    }
+
+    /// 何も鳴っていない、新しい曲。
+    fn silent(channels: usize) -> Self {
+        let session = Session::default();
+        Self::of(&session, &Runtime::default(), channels, ChannelPair::FIRST)
+    }
+
+    fn of(session: &Session, playing: &Runtime, channels: usize, pair: ChannelPair) -> Self {
         let (mut sender, receiver) = exchange(Capacity::MIN);
-        let plan = RenderPlan::new(Generation::FIRST, session.project(), &playing, RATE);
+        let plan = RenderPlan::new(Generation::FIRST, session.project(), playing, RATE);
         sender.send(plan);
         let link = Arc::new(Link::from(None, pair));
         let (renderer, returned) = Renderer::new(
@@ -71,10 +81,15 @@ impl Deck {
 
     /// 左が 0.5、右が -0.25 の音を、0 dB で鳴らす。
     fn play(&mut self, frames: usize) -> Dial {
+        self.play_of([0.5, -0.25], frames)
+    }
+
+    /// 左右が `frame` のままの音を、0 dB で鳴らす。
+    fn play_of(&mut self, frame: [f32; 2], frames: usize) -> Dial {
         let booth = self.returned.booth().expect("a booth");
         let level = Level::new(0.0).expect("a level");
         let (mut feeder, reel, dial) = booth.reel(level, false);
-        feeder.pour(&vec![[0.5, -0.25]; frames]);
+        feeder.pour(&vec![frame; frames]);
         feeder.finish();
         booth.play(Generation::FIRST, reel).expect("played");
         dial
@@ -113,6 +128,39 @@ fn a_preview_is_added_to_the_song_and_leaves_no_trace() {
     assert_eq!(dial.look().phase, Phase::Over);
     assert_eq!(mixed.meters(), plain.meters(), "曲のメーターに入らない");
     assert_eq!(bits(&mixed.call(1_000)), bits(&plain.call(1_000)));
+}
+
+/// 1 チャンネルのデバイスでは、試し聞きも、曲と同じく左右の平均になる。左右のそれぞれが 0 dBFS に収まる音は、平均しても超えない。
+#[test]
+fn a_mono_output_hears_the_average_of_a_preview() {
+    // 上げきる 1 ms のあと。
+    const RISEN: usize = 48;
+    for (frame, average) in [
+        ([0.5, -0.25], 0.125),
+        ([1.0, 1.0], 1.0),
+        ([-1.0, -1.0], -1.0),
+        ([1.0, -1.0], 0.0),
+        ([1.0, 0.0], 0.5),
+    ] {
+        let mut deck = Deck::silent(1);
+        deck.play_of(frame, 2_000);
+        let heard = deck.call(3_000);
+        assert_eq!(heard.len(), 3_000);
+        let loud = heard.iter().position(|value| value.abs() > 1.0);
+        assert_eq!(loud, None, "{frame:?}");
+        for (at, value) in heard.iter().enumerate().skip(RISEN) {
+            let wanted = if at < 2_000 { average } else { 0.0 };
+            assert_eq!(*value, wanted, "{frame:?}: {at}");
+        }
+    }
+    // 曲が鳴っていれば、曲の平均に足される。
+    let [mut plain, mut mixed] = [(); 2].map(|()| Deck::new(1, ChannelPair::FIRST));
+    mixed.play(4_000);
+    let (dry, wet) = (plain.call(4_000), mixed.call(4_000));
+    assert!(dry.iter().any(|value| value.abs() > 0.01), "曲が鳴っている");
+    for (at, (dry, wet)) in dry.iter().zip(&wet).enumerate().skip(RISEN) {
+        assert!((wet - dry - 0.125).abs() < 1e-6, "{at}: {dry} {wet}");
+    }
 }
 
 /// 流れが止まれば、鳴っている途中の音も、待っている音も、制御側へ戻る。

@@ -10,39 +10,32 @@ use crate::project::{
     MIN_BPM,
 };
 use crate::racks::check_racks;
+use crate::value_error::ValueError;
 
 pub(crate) fn check_track_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_TRACKS {
-        return Err(CommandError::InvalidValue(format!(
-            "a project holds at most {MAX_TRACKS} tracks"
-        )));
+        return Err(ValueError::TooManyTracks.into());
     }
     Ok(())
 }
 
 pub(crate) fn check_tempo(bpm: f64) -> Result<(), CommandError> {
     if !bpm.is_finite() || !(MIN_BPM..=MAX_BPM).contains(&bpm) {
-        return Err(CommandError::InvalidValue(format!(
-            "tempo must be between {MIN_BPM} and {MAX_BPM} BPM"
-        )));
+        return Err(ValueError::Tempo.into());
     }
     Ok(())
 }
 
 pub(crate) fn check_clip_length(beats: f64) -> Result<(), CommandError> {
     if !beats.is_finite() || beats <= 0.0 || beats > MAX_CLIP_BEATS {
-        return Err(CommandError::InvalidValue(format!(
-            "clip length must be above 0 and at most {MAX_CLIP_BEATS} beats"
-        )));
+        return Err(ValueError::ClipLength.into());
     }
     Ok(())
 }
 
 pub(crate) fn check_note_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_NOTES_PER_CLIP {
-        return Err(CommandError::InvalidValue(format!(
-            "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
-        )));
+        return Err(ValueError::TooManyNotes.into());
     }
     Ok(())
 }
@@ -67,7 +60,7 @@ pub(crate) fn check_follows(track: &Track) -> Result<(), (usize, String)> {
 
 pub(super) fn check_pitch(pitch: u8) -> Result<(), CommandError> {
     if pitch > 127 {
-        return Err(CommandError::InvalidValue("pitch must be 0-127".to_owned()));
+        return Err(ValueError::Pitch.into());
     }
     Ok(())
 }
@@ -79,27 +72,21 @@ pub(super) fn check_pitch(pitch: u8) -> Result<(), CommandError> {
 /// 1 から 127 でないとき。
 pub fn check_velocity(velocity: u8) -> Result<(), CommandError> {
     if !(1..=127).contains(&velocity) {
-        return Err(CommandError::InvalidValue(
-            "velocity must be 1-127".to_owned(),
-        ));
+        return Err(ValueError::Velocity.into());
     }
     Ok(())
 }
 
 pub(super) fn check_start(start: f64, length_beats: f64) -> Result<(), CommandError> {
     if !start.is_finite() || start < 0.0 || start >= length_beats {
-        return Err(CommandError::InvalidValue(
-            "note start must be inside the clip".to_owned(),
-        ));
+        return Err(ValueError::NoteStart.into());
     }
     Ok(())
 }
 
 pub(super) fn check_length(length: f64) -> Result<(), CommandError> {
     if !length.is_finite() || length <= 0.0 || length > MAX_CLIP_BEATS {
-        return Err(CommandError::InvalidValue(format!(
-            "note length must be above 0 and at most {MAX_CLIP_BEATS} beats"
-        )));
+        return Err(ValueError::NoteLength.into());
     }
     Ok(())
 }

@@ -18,6 +18,7 @@ use crate::command::CommandError;
 use crate::launch::LaunchQuantize;
 use crate::project::SameBits;
 use crate::time::{BeatRange, Beats, SampleFrame, TempoClock, TimeSignature, TICKS_PER_BEAT};
+use crate::value_error::ValueError;
 
 /// 位置の書き方 (`3:2:0`) の tick。1 拍 (4 分音符) の 480 分の 1。
 pub const POSITION_TICKS_PER_BEAT: u32 = 480;
@@ -86,37 +87,34 @@ impl SongPosition {
     ///
     /// 数でない・負・[`MAX_SONG_BEATS`] を超える位置、0 の小節や拍、小節に入らない拍、拍に入らない tick。
     pub fn resolve(self, signature: TimeSignature) -> Result<Beats, CommandError> {
-        let invalid = |problem: String| CommandError::InvalidValue(problem);
         let ticks = match self {
             Self::Beats(beats) => {
                 if !beats.is_finite() || !(0.0..=MAX_SONG_BEATS).contains(&beats) {
-                    return Err(invalid(format!(
-                        "a position must be between 0 and {MAX_SONG_BEATS} beats"
-                    )));
+                    return Err(ValueError::Position.into());
                 }
-                Beats::from_f64(beats)
-                    .map_err(|error| invalid(error.to_string()))?
-                    .ticks()
+                Beats::from_f64(beats).map_err(ValueError::from)?.ticks()
             }
             Self::Bar { bar, beat, tick } => {
                 let unit = signature.beat_unit().ticks();
                 let numerator = u32::from(signature.numerator());
                 if bar == 0 || beat == 0 {
-                    return Err(invalid(
-                        "bars and beats count from 1 (the start is 1:1:0)".to_owned(),
-                    ));
+                    return Err(ValueError::BarsFromOne.into());
                 }
                 if beat > numerator {
-                    return Err(invalid(format!(
-                        "a bar of {signature} has beats 1 to {numerator}, not {beat}"
-                    )));
+                    return Err(ValueError::NoSuchBeat {
+                        signature,
+                        found: beat,
+                    }
+                    .into());
                 }
                 let offset = u64::from(tick) * TICK;
                 if offset >= unit {
-                    return Err(invalid(format!(
-                        "a beat of {signature} has ticks 0 to {}, not {tick}",
-                        unit / TICK - 1
-                    )));
+                    return Err(ValueError::NoSuchTick {
+                        signature,
+                        last: unit / TICK - 1,
+                        found: tick,
+                    }
+                    .into());
                 }
                 u64::from(bar - 1)
                     .saturating_mul(signature.bar().ticks())
@@ -126,9 +124,7 @@ impl SongPosition {
         };
         let position = Beats::from_ticks(ticks);
         if position.to_f64() > MAX_SONG_BEATS {
-            return Err(invalid(format!(
-                "a position must be between 0 and {MAX_SONG_BEATS} beats"
-            )));
+            return Err(ValueError::Position.into());
         }
         Ok(position)
     }
@@ -261,26 +257,21 @@ impl Span {
 ///
 /// 数でない・負・[`MAX_SONG_BEATS`] を超える位置、終わりが始まり以下の範囲、[`MIN_LOOP_BEATS`] より短い範囲。
 pub(crate) fn check_span(start: f64, end: f64) -> Result<BeatRange, CommandError> {
-    let invalid = |problem: String| Err(CommandError::InvalidValue(problem));
+    let invalid = |why: ValueError| Err(why.into());
     let on_the_song = |beats: f64| {
         beats.is_finite() && beats.is_sign_positive() && (0.0..=MAX_SONG_BEATS).contains(&beats)
     };
     if !on_the_song(start) || !on_the_song(end) {
-        return invalid(format!(
-            "a range must lie between 0 and {MAX_SONG_BEATS} beats"
-        ));
+        return invalid(ValueError::Range);
     }
-    let ticks =
-        |beats: f64| Beats::from_f64(beats).map_err(|e| CommandError::InvalidValue(e.to_string()));
+    let ticks = |beats: f64| Beats::from_f64(beats).map_err(ValueError::from);
     let (start, end) = (ticks(start)?, ticks(end)?);
     let range = match BeatRange::new(start, end) {
         Ok(range) if !range.is_empty() => range,
-        _ => return invalid("a range must end after it starts".to_owned()),
+        _ => return invalid(ValueError::BackwardsRange),
     };
     if end.ticks() - start.ticks() < MIN_LOOP_TICKS {
-        return invalid(format!(
-            "a range must be at least {MIN_LOOP_BEATS} beats long"
-        ));
+        return invalid(ValueError::ShortRange);
     }
     Ok(range)
 }
@@ -323,18 +314,14 @@ impl Default for Metronome {
 
 pub(crate) fn check_metronome_level(db: f64) -> Result<(), CommandError> {
     if !db.is_finite() || !(MIN_METRONOME_DB..=MAX_METRONOME_DB).contains(&db) {
-        return Err(CommandError::InvalidValue(format!(
-            "the metronome level must be between {MIN_METRONOME_DB} and {MAX_METRONOME_DB} dB"
-        )));
+        return Err(ValueError::MetronomeLevel.into());
     }
     Ok(())
 }
 
 pub(crate) fn check_count_in(bars: u8) -> Result<(), CommandError> {
     if bars > MAX_COUNT_IN_BARS {
-        return Err(CommandError::InvalidValue(format!(
-            "the count-in is at most {MAX_COUNT_IN_BARS} bars (0 turns it off)"
-        )));
+        return Err(ValueError::CountIn.into());
     }
     Ok(())
 }

@@ -107,6 +107,16 @@ test("a search that was cancelled leaves the line below, and another cancelled j
   expect(lineOf({ op: "sound_scan" })).toMatchObject({ kind: "failed", line: "aoto --live sound-scan" });
 });
 
+test("the strip says what the kind says, and leaves the app's own words to the title", () => {
+  const refusal = { kind: "not_recording", message: "nothing is being recorded" } as const;
+  const told = reportOf({ sent: true, request: FASTER, outcome: { ok: false, refusal }, dropped: 0 });
+  expect(told?.event).toMatchObject({ error: "録音していません", full: "録音していません: nothing is being recorded" });
+  const plain = { kind: "rejected", message: "no" } as const;
+  const own = reportOf({ sent: true, request: FASTER, outcome: { ok: false, refusal: plain }, dropped: 0 });
+  expect(own?.event).toMatchObject({ error: "no" });
+  expect(own?.event).not.toHaveProperty("full");
+});
+
 test("a refusal with a text of its own keeps the English for the title, and the count of what was not sent is in both", () => {
   const refusal = { kind: "rejected", message: "nothing to undo", said: "取り消すものがありません" } as const;
   const told = reportOf({ sent: true, request: FASTER, outcome: { ok: false, refusal }, dropped: 2 });

@@ -36,6 +36,7 @@ use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_CLIP_BEATS};
 use crate::time::Beats;
 use crate::transport::MAX_SONG_BEATS;
+use crate::value_error::ValueError;
 
 /// エンベロープ 1 つの点の数の上限。
 pub const MAX_ENVELOPE_POINTS: usize = 4_096;
@@ -365,8 +366,9 @@ impl Automated {
 ///
 /// 数ではないか、範囲の外のとき。
 pub(crate) fn mix_value(param: MixParam, value: ParamValue) -> Result<f32, CommandError> {
-    let number = value.number().ok_or_else(|| {
-        CommandError::InvalidValue(format!("{param} must be a number, found {value}"))
+    let number = value.number().ok_or(ValueError::MixNotANumber {
+        param,
+        found: value,
     })?;
     Ok(param.accept(number)?)
 }

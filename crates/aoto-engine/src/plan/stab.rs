@@ -2,7 +2,7 @@
 
 use std::ops::ControlFlow;
 
-use super::{Id, Span, Table, NONE};
+use super::clip::{Id, Span, Table, NONE};
 
 /// 区間の木の節。`center` をまたぐノート (`start < center <= end`) を持つ。
 /// 左の子は `center` より前で終わるもの、右の子は `center` 以降に始まるもの。
