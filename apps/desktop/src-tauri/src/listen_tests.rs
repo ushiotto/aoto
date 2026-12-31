@@ -303,7 +303,7 @@ fn what_is_recorded_is_the_same_whether_it_is_heard_or_not() {
         }
         studio.stop();
         let result = studio.finish();
-        assert!(matches!(result.fate, TakeFate::Placed { .. }));
+        assert!(matches!(result.fate, TakeFate::Placed { .. }), "{result:?}");
         assert_eq!(result.gaps.is_empty(), !missed, "{:?}", result.gaps);
         (result.frames, result.gaps, studio.sound())
     };
@@ -376,7 +376,7 @@ fn a_take_begins_and_ends_inside_what_is_heard() {
         studio.edit(Command::TransportStop);
         assert!(is_the_microphone(&studio.heard(20)));
         let result = studio.finish();
-        assert!(matches!(result.fate, TakeFate::Placed { .. }));
+        assert!(matches!(result.fate, TakeFate::Placed { .. }), "{result:?}");
         studio.edit(Command::ClipClear {
             track: 1.into(),
             scene: 1.into(),

@@ -7,7 +7,6 @@
     reason = "並んで動く、ほかの aoto の代わり"
 )]
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -17,9 +16,9 @@ use std::time::{Duration, Instant};
 
 use aoto_app::{execute_on_file, ProjectFile};
 use aoto_core::{asset_file_name, Command};
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Identify, Identity, Replace, LOCK_WAIT};
+use aoto_file::{Disk, Files, Identify, Identity, LOCK_WAIT};
 use aoto_ipc::{AssetStatus, Expected, Request};
+use aoto_props::Over;
 
 use crate::jobs::long_wav;
 use crate::studio::*;
@@ -85,10 +84,8 @@ impl Meddling {
     }
 }
 
-impl Files for Meddling {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
+aoto_props::files!(Meddling);
+impl Over for Meddling {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         if self.copied.swap(false, Ordering::SeqCst) {
             self.act(When::Examined);
@@ -97,28 +94,18 @@ impl Files for Meddling {
         self.moved(read);
         Ok(read)
     }
+
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         self.moved(bytes.len());
         Disk.write(file, bytes)
     }
+
     fn sync(&self, file: &File) -> std::io::Result<()> {
         if file.metadata()?.len() == wav(0).len() as u64 {
             self.copied.store(true, Ordering::SeqCst);
             self.act(When::Copied);
         }
         Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

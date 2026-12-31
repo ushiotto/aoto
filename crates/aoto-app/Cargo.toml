@@ -25,6 +25,7 @@ thiserror.workspace = true
 aoto-cases.workspace = true
 aoto-ipc = { workspace = true, features = ["proptest"] }
 cap = { version = "0.1.2", features = ["stats"] }
+aoto-props.workspace = true
 proptest = "1"
 serde_json.workspace = true
 

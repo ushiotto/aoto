@@ -5,9 +5,9 @@
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
+use aoto_app::{gather, App, BounceError, Error, Stopped, Work, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
     AssetSource, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget,
     EnvelopeTargetRef, FollowDeed, FollowUnit, Host, Identity, Instrument, Launch, LaunchMode,
@@ -865,18 +865,10 @@ proptest! {
     }
 }
 
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
-
 /// 仕事を手で進めるアプリ。
 fn by_hand(folder: &Folder, session: Session) -> (App, Receiver<Work>) {
     let (queue, works) = channel();
-    (folder.app(session).with_worker(Queue(queue)), works)
+    (folder.app(session).with_worker(queue), works)
 }
 
 /// 足したトラックは、ストリップ・行き先・センドと、それを動かすものを受け継ぐ。もとはミュートになり、Undo 1 回で、全部もとに戻る。ファイルは残る。

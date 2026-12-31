@@ -3,9 +3,9 @@
 #![cfg(test)]
 
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Error, LibraryHome, Misfit, Work, Worker};
+use aoto_app::{App, Error, LibraryHome, Misfit, Work};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
     ChainPlace, Command, Device, DeviceKind, DeviceSettings, HostRef, ParamId, ParamValue, Project,
@@ -31,21 +31,13 @@ impl Workspace {
     /// 仕事を、手で進めるアプリ。
     fn working(&self, session: Session) -> (App, Receiver<Work>) {
         let (sender, works) = channel();
-        (self.app(session).with_worker(Queue(sender)), works)
+        (self.app(session).with_worker(sender), works)
     }
 }
 
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
     }
 }
 

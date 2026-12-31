@@ -117,7 +117,7 @@ impl Seat {
         self.works = received;
         let files = self.files.clone();
         let app = App::with_recovery_on(Session::default(), &self.recovery, files, |_| {});
-        self.app = Some(app.with_worker(Queue(works)));
+        self.app = Some(app.with_worker(works));
     }
 
     /// 止めてある仕事を、`Prepare` なら準備まで、`Commit` なら終わりまで進める。

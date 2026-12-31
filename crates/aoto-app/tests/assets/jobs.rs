@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use aoto_app::{App, Error, Finished, Stopped, Work};
 use aoto_core::{asset_file_name, AssetSource, ClipContent, Command, Project};
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Identify, Identity, Replace};
+use aoto_file::{Dir, Disk, Files, Identify, Identity};
 use aoto_ipc::{FailureKind, FileIdentity, ImportTarget, JobId, JobState, Request, SliceBy, View};
+use aoto_props::{Op, Over};
 
 use crate::studio::*;
 
@@ -98,11 +98,13 @@ impl Watched {
     }
 }
 
-impl Files for Watched {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+aoto_props::files!(Watched);
+impl Over for Watched {
+    fn around<T>(&self, _: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         self.step();
-        Disk.create(dir, name, mode)
+        act()
     }
+
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         self.step();
         assert_eq!(
@@ -114,6 +116,7 @@ impl Files for Watched {
         self.moved(read);
         Ok(read)
     }
+
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         self.step();
         self.moved(bytes.len());
@@ -125,6 +128,7 @@ impl Files for Watched {
         }
         Disk.write(file, bytes)
     }
+
     fn sync(&self, file: &File) -> std::io::Result<()> {
         self.step();
         if !PREPARING.get() {
@@ -134,10 +138,7 @@ impl Files for Watched {
         let _ = file;
         Ok(())
     }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.step();
-        Disk.rename(dir, from, to, replace)
-    }
+
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         self.step();
         if !PREPARING.get() {
@@ -145,14 +146,6 @@ impl Files for Watched {
         }
         let _ = dir;
         Ok(())
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        self.step();
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.step();
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -231,7 +224,7 @@ impl Scene {
         let (works, received) = channel();
         files.spent();
         Self {
-            app: app.with_worker(Queue(works)),
+            app: app.with_worker(works),
             works: received,
             files,
             request,
@@ -649,7 +642,7 @@ fn an_import_is_dropped_when_the_project_is_saved_elsewhere_even_if_it_comes_bac
         for saved_before in [false, true] {
             let workspace = Workspace::new("jobs-moved");
             let (works, received) = channel();
-            let mut app = workspace.app().with_worker(Queue(works));
+            let mut app = workspace.app().with_worker(works);
             if saved_before {
                 run(&mut app, &save(Some(workspace.at("one.aoto"))));
             }
@@ -847,7 +840,7 @@ fn a_crash_during_the_preparation_adds_no_reference_and_the_next_import_cleans_u
         let workspace = Workspace::new("jobs-crash");
         let files = Dying::healthy();
         let (works, received) = channel();
-        let mut app = workspace.app_on(files.clone()).with_worker(Queue(works));
+        let mut app = workspace.app_on(files.clone()).with_worker(works);
         run(&mut app, &save(Some(workspace.at("one.aoto"))));
         let saved = std::fs::read(workspace.at("one.aoto")).expect("read");
         run(&mut app, &import(workspace.at("kick.wav")));
@@ -1116,7 +1109,7 @@ fn a_purge_by_another_aoto_in_the_middle_of_a_commit_is_refused() {
     let workspace = Workspace::new("jobs-between");
     let files = Watched::default();
     let (works, received) = channel();
-    let mut app = workspace.app_on(files.clone()).with_worker(Queue(works));
+    let mut app = workspace.app_on(files.clone()).with_worker(works);
     let song = workspace.at("one.aoto");
     run(&mut app, &save(Some(song.clone())));
     let mut other = App::with_recovery(aoto_core::Session::default(), &workspace.at("r2"), |_| {});
