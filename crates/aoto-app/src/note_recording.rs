@@ -1,8 +1,8 @@
 //! 手で弾いた音をノートに録る 1 回の、始まりから終わりまで (アームした音源のトラックへの `RecordStart`)。
 //!
 //! - 何を弾いたかは、エンジンの印だけから知る ([`aoto_engine::jot`])。ノートにするのは [`crate::noting`]、置くのは [`aoto_core::Noted`]。
-//! - 終わったら、Undo 1 段の編集で置く。録っているあいだは、文書にも、Undo にも、revision にも触らない。だから、重ねて弾いた音が
-//!   クリップから聞こえるのは、終えたあと。
+//! - 終わったら、Undo 1 段の編集で置く。録っているあいだは、文書にも、Undo にも、revision にも触らない。重ねて弾いた音は、次の周から
+//!   クリップから聞こえる ([`crate::overdub`])。
 //! - 何も弾かなければ、何も置かず、保存していない変更にもならない。1 つでも弾いたら、置くまで、保存していない変更がある。
 //! - 録っている先を消す編集 (トラック・シーン・クリップ) の前には、先に置く: 消したのを Undo で戻せば、弾いたノートも戻る。
 //! - 途中でアプリが落ちても、およそ [`crate::DRAFT_EVERY`] 前までに弾いたものは取り戻せる。
@@ -17,18 +17,21 @@ use aoto_core::{
 use aoto_engine::jot::{Jot, Jotted};
 use aoto_ipc::{DocumentId, Expected, NoteRecorded, NoteRecording, Request, SlotRef, View};
 
-use crate::noting::{Into, Noting, Written};
+use crate::noting::{From, Into, Noting, Written};
+use crate::overdub::Overdub;
 use crate::{App, Entry, Error, Withheld};
 
 /// 録っている 1 回。
-struct Live {
-    document: DocumentId,
+pub(crate) struct Live {
+    /// 何度めの録音か (仮の ID に入れる)。
+    pub(crate) number: u32,
+    pub(crate) document: DocumentId,
     take: String,
     track: TrackId,
     scene: SceneId,
-    into: Option<ClipId>,
+    pub(crate) into: Option<ClipId>,
     quantize: Option<QuantizeGrid>,
-    own: Noting,
+    pub(crate) own: Noting,
     stopping: bool,
     /// 始まったことを、画面に知らせたか。
     told: bool,
@@ -41,14 +44,27 @@ struct Live {
 /// 録っているノートと、最後の結果。
 #[derive(Default)]
 pub(crate) struct NoteRecordings {
-    live: Option<Live>,
+    pub(crate) live: Option<Live>,
+    /// 重ねて聞かせているもの。
+    pub(crate) over: Overdub,
     count: u32,
     last: Option<NoteRecorded>,
 }
 
+/// いまの文書に置くなら、こうなる。
+pub(crate) struct Placing {
+    /// 入れられるだけにしてある。
+    pub(crate) noted: Noted,
+    /// `noted.notes` の 1 つずつが、どの鍵のものか (入りきらないぶん、こちらが長いことがある)。
+    pub(crate) of: Vec<From>,
+    /// 範囲の外の数と、入りきらない数。
+    outside: usize,
+    cut: usize,
+}
+
 impl Live {
-    /// いままでに弾いたものを、いまの `project` に置くなら。入れられるだけにしてある。範囲の外の数と、入りきらない数も返す。
-    fn noted(&self, project: &Project) -> (Noted, usize, usize) {
+    /// いままでに弾いたものを、いまの `project` に置くなら。
+    pub(crate) fn noted(&self, project: &Project) -> Placing {
         let track = project.tracks.iter().find(|own| own.id == self.track);
         let over = self.into.and_then(|clip| project.clip_wherever(clip));
         let into = match (over, self.own.lap()) {
@@ -66,6 +82,7 @@ impl Live {
             beats,
             mut notes,
             outside,
+            of,
         } = self.own.written(into, self.quantize);
         let found = notes.len();
         notes.truncate(self.room(project).0);
@@ -78,7 +95,12 @@ impl Live {
             beats,
             notes,
         };
-        (noted, outside, cut)
+        Placing {
+            noted,
+            of,
+            outside,
+            cut,
+        }
     }
 
     /// あといくつ入るかと、それより弾いたときの理由。
@@ -113,7 +135,7 @@ impl Live {
             let near = struck && (self.own.count() + 1) * 2 > room;
             let before = near.then(|| self.own.clone());
             self.own.hear(jot);
-            if let Some(before) = before.filter(|_| self.now(jot.at).noted(project).2 > 0) {
+            if let Some(before) = before.filter(|_| self.now(jot.at).noted(project).cut > 0) {
                 self.own = before;
                 self.beyond += 1;
                 self.end(full, jot.at);
@@ -123,7 +145,7 @@ impl Live {
     }
 
     /// いま `at` で終えたとしたら。
-    fn now(&self, at: Beats) -> Self {
+    pub(crate) fn now(&self, at: Beats) -> Self {
         let mut own = Self {
             own: self.own.clone(),
             take: String::new(),
@@ -212,6 +234,7 @@ impl App {
             return Err(Error::NotArmed { track });
         }
         let live = Live {
+            number: self.notes.count.saturating_add(1),
             document: self.document.id(),
             take: String::new(),
             track: slot.0,
@@ -228,7 +251,7 @@ impl App {
             return Err(Error::NoRoomForNotes);
         }
         self.sound.start_notes(&self.document, slot.0, into)?;
-        self.notes.count = self.notes.count.saturating_add(1);
+        self.notes.count = live.number;
         let take = format!("notes-{}", self.notes.count);
         self.notes.live = Some(Live { take, ..live });
         Ok(())
@@ -310,6 +333,7 @@ impl App {
 
     /// 届いた印を読む。アプリ本体が、短い間隔で呼ぶ。返すのは、始まった・終わって置いたときの、画面に知らせるもの。待たない。
     pub fn tend_notes(&mut self) -> Option<(Withheld<View>, Request)> {
+        self.let_the_dub_go();
         let project = self.document.session().project();
         let own = self.notes.live.as_mut()?;
         let jots = self.sound.noted();
@@ -324,6 +348,10 @@ impl App {
                 own.end(TakeEnd::ClipLeft, now.unwrap_or(Beats::ZERO));
             }
         }
+        if own.own.ended().is_none() && self.notes.is_due(project, self.sound.noting_at()) {
+            self.sound.publish(&mut self.document, &mut self.notes);
+        }
+        let own = self.notes.live.as_mut()?;
         let expected = Expected::NOTHING;
         let told = if let Some(end) = own.own.ended() {
             let take = Some(own.take.clone());
@@ -362,7 +390,7 @@ impl App {
             return;
         };
         let session = self.document.session();
-        let (noted, ..) = live.now(at).noted(session.project());
+        let Placing { noted, .. } = live.now(at).noted(session.project());
         if let Ok(ready) = (Entry::DraftNotes { noted }).ready() {
             let origin = self.document.origin();
             recovery.draft((live.document, now), &origin, session, ready);
@@ -377,7 +405,14 @@ impl App {
         // 音声の側にも、終わったと伝える (上限で終えたときは、まだ終わっていない)。
         let _ = self.sound.end_notes(why);
         let project = self.document.session().project();
-        let (mut noted, outside, cut) = own.noted(project);
+        let Placing {
+            mut noted,
+            of,
+            outside,
+            cut,
+        } = own.noted(project);
+        let length = own.into.and_then(|clip| project.clip_wherever(clip));
+        let length = length.map(|clip| clip.length_beats);
         let mut left_out = outside + cut + own.beyond;
         let placed = loop {
             let (_, at) = match noted.commands(self.document.session().project()) {
@@ -404,10 +439,13 @@ impl App {
             Err(Some(_)) => left_out += noted.notes.len(),
             Err(None) => {}
         }
+        if let (Ok(at), Some(length)) = (&placed, length) {
+            self.settle_the_dub(&own, (&noted, &of), (at.notes, length));
+        }
         if placed.is_ok() {
             self.hold_assets();
             self.lend_samples();
-            self.sound.publish(&self.document);
+            self.sound.publish(&mut self.document, &mut self.notes);
         } else if let Ok(recovery) = &mut self.recovery {
             let own = &self.document;
             recovery.drop_draft(own.id(), &own.origin(), own.session(), own.dirty());

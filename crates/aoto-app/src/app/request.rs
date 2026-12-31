@@ -346,7 +346,7 @@ impl App {
         }
         self.lend_samples();
         if reaches_the_sound(request) {
-            self.sound.publish(&self.document);
+            self.sound.publish(&mut self.document, &mut self.notes);
         }
         View {
             audio,

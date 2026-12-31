@@ -34,7 +34,7 @@ impl App {
         if self.library.take(loaded) {
             self.sequence = self.sequence.saturating_add(1);
             if self.lend_samples() {
-                self.sound.publish(&self.document);
+                self.sound.publish(&mut self.document, &mut self.notes);
             }
         }
         self.bare_view()

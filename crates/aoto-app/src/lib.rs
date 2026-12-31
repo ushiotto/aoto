@@ -138,6 +138,7 @@ mod note_recording;
 mod noting;
 mod on_file;
 mod order;
+mod overdub;
 pub mod performance;
 mod plays;
 mod preset_racks;
@@ -154,6 +155,7 @@ mod slices;
 mod song_recording;
 mod sound_side;
 mod sounds;
+mod speaker;
 mod stems;
 pub mod surface;
 mod withheld;
@@ -216,7 +218,7 @@ pub struct App {
     /// 状態の通し番号 ([`View::sequence`])。何かを変えうる依頼が通るたびに 1 増える。
     sequence: u64,
     /// 音を鳴らす側。鳴らすものが変わりうる依頼が通るたびに、変わったあとの文書を受け取る。音声の依頼も、ここへ渡す。
-    sound: Box<dyn Sound>,
+    sound: speaker::Speaker,
     /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは、使わない理由。
     recovery: Result<Recovery, String>,
     /// プロジェクトファイルの保存が頼むファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。

@@ -121,7 +121,9 @@ impl NewNote {
         }
     }
 
-    const fn with_id(self, id: NoteId) -> Note {
+    /// ID が `id` のノート。
+    #[must_use]
+    pub const fn with_id(self, id: NoteId) -> Note {
         Note {
             id,
             pitch: self.pitch,
