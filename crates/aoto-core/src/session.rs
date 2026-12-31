@@ -20,7 +20,6 @@ use crate::performed::{Laying, Performed};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
-use crate::song_time::{in_order, SignatureChange};
 use crate::value_error::ValueError;
 #[cfg(feature = "proptest")]
 use crate::{
@@ -151,16 +150,6 @@ impl Session {
             hands: LastHands::default(),
             unjoined: 0,
         }
-    }
-
-    /// 途中で拍子の変わる、同じ曲 (履歴はない)。並びが正しくなければ `None`。置くコマンドはまだないので、使うのはテストだけ。
-    /// コマンドができたら消す (#306)。
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_signatures(&self, signatures: Vec<SignatureChange>) -> Option<Self> {
-        let mut own = in_order(&signatures).then(|| self.without_history())?;
-        own.project.signatures = signatures;
-        Some(own)
     }
 
     /// 履歴のない写し。編集が通るかを、当ててみて確かめるためのもの: 同じ編集は、同じ ID の、同じプロジェクトになる。

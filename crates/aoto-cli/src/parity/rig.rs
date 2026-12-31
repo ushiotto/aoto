@@ -29,6 +29,7 @@ pub(crate) fn left_by_a_crash(file: &Path) {
         path: None,
         base: None,
         saved: Some(session.position()),
+        also: Vec::new(),
     };
     let mut journal = Journal::create(&aoto_file::Disk, file, &origin, &session).expect("journal");
     for bpm in [101.0, 102.0] {

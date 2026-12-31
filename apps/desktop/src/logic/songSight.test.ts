@@ -2,20 +2,8 @@ import { expect, test } from "vitest";
 import { dice } from "../test/dice";
 import { project, track } from "../test/fixtures";
 import type { PlacementSummary, Project } from "../types";
-import {
-  barOf,
-  headLeft,
-  marksIn,
-  markStep,
-  NARROWEST,
-  roughBeat,
-  sightIn,
-  songEnd,
-  songTracks,
-  spanIn,
-  wordsAt,
-  rowFrom,
-} from "./songSight";
+import { headLeft, marksIn, roughBeat, sightIn, songEnd, songTracks, spanIn, wordsAt, rowFrom } from "./songSight";
+import { barOf, gapAt, linesIn, NARROWEST } from "./songLines";
 import { songProject } from "../test/songTracks";
 import { steady } from "./timed";
 
@@ -71,7 +59,7 @@ test("marks are never closer than their labels need, whatever the zoom and the s
     const [start, length, width] = [roll() * 1000, 0.5 + roll() * 20_000, 300 + roll() * 2000];
     const seen = { start, end: start + length };
     const signature = { numerator: 1 + Math.floor(roll() * 12), denominator: 2 ** Math.floor(roll() * 5) };
-    const step = markStep(seen, width, steady(signature));
+    const step = gapAt(linesIn(seen, width, steady(signature)), start);
     expect((step / length) * width).toBeGreaterThanOrEqual(NARROWEST - 1e-6);
     const marks = marksIn(seen, width, steady(signature));
     expect(marks.length).toBeLessThanOrEqual(width / NARROWEST + 1);

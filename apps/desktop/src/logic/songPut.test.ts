@@ -6,7 +6,8 @@ import { summariesOf } from "../test/summary";
 import type { PlacementSummary, Project } from "../types";
 import { checkedRequest } from "./premise";
 import { clipToSong, sceneToSong, whyNotPut } from "./songPut";
-import { barOf, endOfSong } from "./songSight";
+import { barOf } from "./songLines";
+import { endOfSong } from "./songSight";
 
 const { song: _, ...PLAIN } = track();
 const made = (songs: (PlacementSummary[] | null)[], numerator = 4, denominator = 4): Project =>

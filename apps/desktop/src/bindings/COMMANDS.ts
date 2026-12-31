@@ -1034,6 +1034,27 @@ export const CLI_ORDER = {
       "pre"
     ]
   },
+  "signature_change_move": {
+    "flags": [],
+    "words": [
+      "from",
+      "to"
+    ]
+  },
+  "signature_change_remove": {
+    "flags": [],
+    "words": [
+      "at"
+    ]
+  },
+  "signature_change_set": {
+    "flags": [],
+    "words": [
+      "at",
+      "numerator",
+      "denominator"
+    ]
+  },
   "tempo_set": {
     "flags": [],
     "words": [
@@ -1295,6 +1316,7 @@ export const MERGES = [
   "scene_set_follow",
   "send_set",
   "send_set_pre",
+  "signature_change_set",
   "tempo_set",
   "time_signature_set",
   "track_rename",

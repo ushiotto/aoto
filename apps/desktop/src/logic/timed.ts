@@ -64,13 +64,20 @@ export function changing(
   return { atStart, later };
 }
 
-/** 同じ拍子からは、いつも同じものを返す: 描き直しても、effect は動き直さない。 */
-const meters = new WeakMap<TimeSignature, SongMeter>();
-export function meterOf(project: Barred): SongMeter {
+const meters = new WeakMap<TimeSignature, { changes: Project["signatures"]; meter: SongMeter }>();
+/**
+ * `project` の拍子。プロジェクトを丸ごと受け取る: 途中の変化は、ないときは届かないので、一部だけを渡すと、黙って落とす。
+ * 同じ拍子からは、いつも同じものを返す: 描き直しても、effect は動き直さない。
+ */
+export function meterOf(project: Project): SongMeter {
   const own = signatureAtStart(project);
-  const made = meters.get(own) ?? steady(own);
-  meters.set(own, made);
-  return made;
+  const { signatures: changes } = project;
+  const known = meters.get(own);
+  if (known !== undefined && known.changes === changes) return known.meter;
+  const later = (changes ?? []).map(({ at, signature }) => ({ start: at, signature }));
+  const meter = later.length === 0 ? steady(own) : changing(own, later);
+  meters.set(own, { changes, meter });
+  return meter;
 }
 
 const same = (a: TimeSignature, b: TimeSignature) => a.numerator === b.numerator && a.denominator === b.denominator;

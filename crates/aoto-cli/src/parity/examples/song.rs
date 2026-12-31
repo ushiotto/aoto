@@ -243,6 +243,30 @@ pub(crate) fn playing() -> Vec<(Request, bool)> {
             numerator: 4,
             denominator: 3,
         }),
+        ok(Command::SignatureChangeSet {
+            at: 30.0.into(),
+            numerator: 5,
+            denominator: 4,
+        }),
+        no(Command::SignatureChangeSet {
+            at: 0.0.into(),
+            numerator: 5,
+            denominator: 4,
+        }),
+        ok(Command::SignatureChangeMove {
+            from: 30.0.into(),
+            to: 32.5.into(),
+        }),
+        ok(Command::SignatureChangeMove {
+            from: 32.5.into(),
+            to: 34.0.into(),
+        }),
+        no(Command::SignatureChangeMove {
+            from: 30.0.into(),
+            to: 33.0.into(),
+        }),
+        ok(Command::SignatureChangeRemove { at: 34.0.into() }),
+        no(Command::SignatureChangeRemove { at: 34.0.into() }),
         ok(Command::LoopSet {
             start: aoto_core::SongPosition::Bar {
                 bar: 2,

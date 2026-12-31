@@ -9,7 +9,7 @@ import { meterOf } from "../logic/timed";
 interface Props {
   seen: Sight;
   width: number;
-  project: Pick<Project, "transport">;
+  project: Project;
   /** 配置のあるところ。 */
   bands: readonly Sight[];
 }

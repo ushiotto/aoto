@@ -3,7 +3,7 @@
 //! ファイルは本物のフォルダに書くが、装置に届くのを待つところ (fsync) は、届いたと覚えるだけ。決めた回数めの操作の途中で、そのとき
 //! あったものを写しておく: プロセスだけが落ちたときに残るもの (書いたものすべて) と、電源が切れたときに残るもの (届いたものだけ)。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt as _;
@@ -58,6 +58,11 @@ impl Reached {
         file
     }
 
+    /// いまあるのは、`inodes` のファイルだけ。ほかは消えた: その番号は、次に見るときには、別のファイルのもの。
+    fn only(&mut self, inodes: &HashSet<u64>) {
+        self.files.retain(|inode, _| inodes.contains(inode));
+    }
+
     fn file(&mut self, inode: u64) -> usize {
         let known = self.files.get(&inode).copied();
         known.unwrap_or_else(|| self.created(inode))
@@ -105,8 +110,19 @@ fn name_of(dir: &Path) -> OsString {
 }
 
 impl Inside {
+    /// 消えたファイルを、番号から外す。番号は、すぐに次のファイルのものになりうるので、消えたすぐあとに。
+    fn forget_the_gone(&mut self) {
+        let inodes = self
+            .folders
+            .iter()
+            .flat_map(|dir| listed(dir).into_values());
+        let inodes = inodes.collect();
+        self.reached.only(&inodes);
+    }
+
     /// 操作を 1 つ始める。返すのは、この途中で落ちるかと、失敗するか。
     fn operation(&mut self) -> (bool, bool) {
+        self.forget_the_gone();
         self.operations += 1;
         let now = Some(self.operations);
         (self.dies_at == now, self.fails_at == now)
@@ -203,7 +219,9 @@ impl Over for Mortal {
         if fails {
             return Err(std::io::Error::other("the disk failed"));
         }
-        act()
+        let done = act();
+        inside.forget_the_gone();
+        done
     }
 
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
@@ -282,4 +300,18 @@ fn a_file_that_gets_the_inode_of_one_that_is_gone_is_another_file() {
         left(&reached),
         [journal, ("song.aoto".into(), "the new song".to_owned())]
     );
+}
+
+/// 消えたファイルの番号が、作ったと知らされないファイル (保存の `.lock`) のものになっても、前の中身は、そのファイルのものにならない。
+#[test]
+fn a_file_nobody_announced_does_not_get_the_content_of_one_that_is_gone() {
+    let names = |own: &[(&str, u64)]| own.iter().map(|(name, at)| (name.into(), *at)).collect();
+    let mut reached = Reached::default();
+    reached.created(7);
+    reached.contents(7, b"a journal".to_vec());
+    // 書けなかった記録が消えて、空いた 7 番に、保存の lock ができる。
+    reached.only(&[].into());
+    reached.names("songs".into(), names(&[(".song.aoto.lock", 7)]));
+    let left: Vec<Vec<u8>> = reached.left().into_values().collect();
+    assert_eq!(left, [b""]);
 }

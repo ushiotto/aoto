@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 import { songLaneOf, type Lane } from "../logic/lane";
 import { lineView, type LineChange, type LineShown, type LineView } from "../logic/songLine";
 import type { HostId } from "../logic/slots";
-import { stepOf } from "../logic/songRuler";
+import { linesOf } from "../logic/songRuler";
 import type { Sight } from "../logic/window";
 import { useKeyTarget } from "./useKeyTarget";
 import { focusLine, focusSong } from "./useLineDoor";
@@ -36,7 +36,7 @@ interface SongLine {
 export function useSongLine({ view: { project }, line, selected, hand, close }: LineDesk): SongLine {
   const { seen, scale } = hand;
   const shown = lineView(project, line, selected);
-  const step = stepOf(scale, false);
+  const step = linesOf(scale, false);
   const lane = (shown && songLaneOf(project, shown.track, shown.value.key, { sight: seen, step })) ?? "unread";
   const root = useRef<HTMLElement>(null);
   const isHere = lane !== "unread";

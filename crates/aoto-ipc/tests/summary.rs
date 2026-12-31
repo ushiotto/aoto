@@ -39,6 +39,14 @@ fn everything_but_the_clips_is_the_project_itself() {
     let mut session = sample();
     let rack = aoto_core::strategies::RackSeed::of(0, 0, &[1, 1]).turned(&[2]);
     rack.place(&mut session).expect("a rack");
+    // 途中の拍子の変化は、無ければ項目ごと届かない。
+    assert_eq!(shown(session.project(), None).get("signatures"), None);
+    let change = Command::SignatureChangeSet {
+        at: 8.5.into(),
+        numerator: 7,
+        denominator: 8,
+    };
+    session.dispatch(&change).expect("a change");
     let project = session.project();
     let strip = |mut json: Value| {
         for track in json["tracks"].as_array_mut().expect("tracks") {

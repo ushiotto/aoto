@@ -118,28 +118,31 @@ fn a_loose_hand_that_paused_is_two_passes_even_while_another_holds() {
     assert!(close(rig.at(VOLUME, 3.5), -9.0));
 }
 
-/// 指摘 6: 断られた保存は、手も、履歴も、revision も変えない。
+/// 指摘 6 は「断られた保存は、手も、履歴も変えない」だった。いまは、始まってから断られた保存は、触っているつまみを、そこまでで書いて
+/// 終わらせる: これから書くものを、先に記録に書き留めるので (#523)。動かし続ければ、次の 1 度になる。
 #[test]
-fn a_refused_save_keeps_the_hand_and_the_history() {
+fn a_save_refused_after_it_began_writes_the_hand_and_the_line_can_be_undone() {
     let path = scratch("taken");
     std::fs::write(&path, "somebody's").expect("write");
     let mut rig = Rig::armed(4.0);
     rig.play(480);
+    let before = rig.project();
     rig.turn_now("a", 0.5);
     rig.play(100);
-    let before = rig.app.document().session().clone();
     let save = Request::Save {
         path: Some(path.to_path_buf()),
         overwrite: None,
         expected: Expected::NOTHING,
     };
     assert!(rig.app.execute(&save).is_err());
-    assert_eq!(rig.app.document().session(), &before);
-    assert_eq!(rig.hands(), 1);
-    assert_eq!(rig.app.tend_writing().len(), 0);
-    rig.play(300);
-    rig.release("a");
-    assert!(close(rig.at(PAN, 1.5), 0.5), "1 つの線のまま");
+    assert_eq!(rig.hands(), 0);
+    assert!(rig.app.document().dirty());
+    assert!(close(rig.at(PAN, 1.1), 0.5), "保存を頼むまでの線");
+    // 書いた線は、画面に知らせる。
+    assert_eq!(rig.app.tend_writing().len(), 1);
+    rig.run(Command::Undo);
+    assert_eq!(rig.project(), before);
+    rig.run(Command::Redo);
     std::fs::remove_file(&path).expect("out of the way");
     rig.turn_now("a", 0.7);
     rig.play(50);

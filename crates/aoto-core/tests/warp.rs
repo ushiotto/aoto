@@ -464,12 +464,12 @@ fn the_bars_of_a_placed_clip_are_those_of_its_place() {
         length: Some(2.0),
     };
     run(&mut session, &[place(0.0), place(4.0), place(9.0)]);
-    let change = |at, numerator| aoto_core::SignatureChange {
-        at: aoto_core::Beats::from_f64(at).expect("beats"),
-        signature: aoto_core::TimeSignature::new(numerator, 4).expect("signature"),
+    let change = |at, numerator| Command::SignatureChangeSet {
+        at: aoto_core::SongPosition::Beats(at),
+        numerator,
+        denominator: 4,
     };
-    let changes = vec![change(4.0, 3), change(7.0, 5)];
-    let mut session = session.with_signatures(changes).expect("in order");
+    run(&mut session, &[change(4.0, 3), change(7.0, 5)]);
     let song = session.project().tracks[6].song.iter();
     let placed: Vec<ClipRef> = song.map(|own| ClipRef::from(own.clip.id)).collect();
     for (scene, beats) in [slot()]

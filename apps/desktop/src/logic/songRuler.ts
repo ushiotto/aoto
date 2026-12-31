@@ -2,9 +2,9 @@
 import type { Project } from "../types";
 import type { Alone, ScreenCommand } from "./action";
 import { DRAG_THRESHOLD } from "./clipMoves";
-import { markStep } from "./songSight";
+import { alongLines, linesIn, type Lines } from "./songLines";
 import { placeAt, shareAt, type Sight } from "./window";
-import { sameMeter, signatureAt, type SongMeter } from "./timed";
+import { sameMeter, type SongMeter } from "./timed";
 
 /** ループの端を掴める、端からの近さ (px)。 */
 const GRAB = 5;
@@ -37,10 +37,12 @@ export interface RulerHold {
 /** `x` (px) の拍。端より外は、端。 */
 export const beatAt = (x: number, { seen, width }: Scale): number =>
   placeAt(seen, Math.max(0, Math.min(1, x / Math.max(1, width))));
-export const lineNear = (beat: number, step: number): number => Math.max(0, Math.round(beat / step) * step);
-/** 線の間。`fine` なら、いつも 1 拍。 */
-export const stepOf = ({ seen, width, meter }: Scale, fine: boolean): number =>
-  fine ? 4 / signatureAt(meter, seen.start).denominator : markStep(seen, width, meter);
+/** 合わせる線。`fine` なら、いつも拍ごと。 */
+export const linesOf = ({ seen, width, meter }: Scale, fine: boolean): Lines =>
+  fine ? { meter, bars: null } : linesIn(seen, width, meter);
+
+/** 合わせる線の、近い線・次の線・手前の線。 */
+export const gridOf = (scale: Scale, fine: boolean) => alongLines(linesOf(scale, fine));
 
 /** `x` (px) を押した。 */
 export function pressRuler(x: number, scale: Scale, loop: LoopSpan): RulerHold {
@@ -73,20 +75,20 @@ export const pullRuler = (hold: RulerHold, { x, fine }: { x: number; fine: boole
 /** いま離したら決まる範囲。動かしていなければ null。線 1 つぶんより短くはならない。 */
 export function pulledRange({ from, to, end, loop, fine }: RulerHold, scale: Scale): LoopSpan | null {
   if (to === null) return null;
-  const step = stepOf(scale, fine);
-  const line = lineNear(to, step);
-  if (end === "end") return { start: loop.start, end: Math.max(line, (Math.floor(loop.start / step) + 1) * step) };
-  if (end === "start") return { start: Math.min(line, (Math.ceil(loop.end / step) - 1) * step), end: loop.end };
-  const start = lineNear(from, step);
+  const lines = gridOf(scale, fine);
+  const line = lines.near(to);
+  if (end === "end") return { start: loop.start, end: Math.max(line, lines.after(loop.start)) };
+  if (end === "start") return { start: Math.min(line, lines.before(loop.end)), end: loop.end };
+  const start = lines.near(from);
   if (line !== start) return { start: Math.min(start, line), end: Math.max(start, line) };
-  return to < from && start > 0 ? { start: start - step, end: start } : { start, end: start + step };
+  return to < from && start > 0 ? { start: lines.before(start), end: start } : { start, end: lines.after(start) };
 }
 
 /** 再生位置を、拍 `position` へ移す。 */
 export const seekTo = (position: number): ScreenCommand => ({ type: "transport_seek", position });
 
 /** 押したところに、いちばん近い線。 */
-export const pressedLine = ({ from, fine }: RulerHold, scale: Scale): number => lineNear(from, stepOf(scale, fine));
+export const pressedLine = ({ from, fine }: RulerHold, scale: Scale): number => gridOf(scale, fine).near(from);
 
 /** 引いた範囲をループにする。端を掴んでいたら、もう片方は、送るときのまま。ループを入れはしない。 */
 export const setLoop = ({ start, end }: LoopSpan, moved: RulerHold["end"]): Alone => ({
@@ -106,9 +108,7 @@ export function lineBeside(
   scale: Scale,
   whole: number,
 ): number | null {
-  const step = stepOf(scale, false);
-  const place = beats / step;
-  // 2 進の小数の誤差で、いまいる線を「次」と数えない。
-  if (direction === 1) return beats < whole ? Math.min(whole, (Math.floor(place + 1e-6) + 1) * step) : null;
-  return Math.max(0, Math.min(whole, (Math.ceil(place - (rolling ? 0.25 : 1e-6)) - 1) * step));
+  const lines = gridOf(scale, false);
+  if (direction === 1) return beats < whole ? Math.min(whole, lines.after(beats)) : null;
+  return Math.min(whole, rolling ? lines.before(beats, 0.25) : lines.before(beats));
 }

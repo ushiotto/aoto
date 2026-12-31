@@ -53,6 +53,8 @@ const PLAIN: Readonly<Record<Plain["name"], string>> = {
   range: `範囲は 0 から ${SONG_LIMIT} 拍までです`,
   backwards_range: TIMES.reversed_range,
   short_range: `範囲が短すぎます。${LIMITS.loop_beats} 拍は要ります`,
+  signature_change_at_start: "曲の頭の拍子は、変化ではなく、上の帯の拍子で決めます",
+  too_many_signature_changes: `拍子の変化は ${LIMITS.signature_changes} 個までです`,
   metronome_level: `メトロノームの音量は ${LIMITS.metronome_db.join(" から ")} dB です`,
   count_in: `カウントインは ${LIMITS.count_in_bars} 小節までです`,
 };
@@ -136,6 +138,10 @@ function measuredText(why: Measured, names: Names): string {
     }
     case "past_the_song":
       return `曲にあるものが ${foundText(why.of.end, "拍")}まで動き、曲の終わり (${SONG_LIMIT} 拍) を越えます`;
+    case "no_signature_change":
+      return `${foundText(why.of.at, "拍")}のところに、拍子の変化はありません`;
+    case "signature_change_there":
+      return `${foundText(why.of.at, "拍")}のところには、もう拍子の変化があります`;
     case "split":
       return `分けるところは、配置の中 (${foundText(why.of.start, "拍")}から${midText(why.of.end, "拍")}) にしてください`;
     case "no_such_beat":

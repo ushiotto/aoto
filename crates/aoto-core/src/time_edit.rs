@@ -37,6 +37,8 @@ pub struct RemovedTime {
     pub placements: usize,
     /// 曲の時間の線の点。
     pub points: usize,
+    /// 途中の拍子の変化。
+    pub signatures: usize,
 }
 
 /// 曲の時間の、入れ方・抜き方。
@@ -64,7 +66,7 @@ impl TimeEdit {
     }
 
     /// 消える範囲。入れるなら、継ぎ目に長さ 0。
-    const fn hole(self) -> (Beats, Beats) {
+    pub(crate) const fn hole(self) -> (Beats, Beats) {
         match self {
             Self::Insert { at, .. } => (at, at),
             Self::Delete { from, to } => (from, to),
@@ -72,7 +74,7 @@ impl TimeEdit {
     }
 
     /// 位置 `beat` の行き先。消える範囲の中なら、継ぎ目。
-    fn place(self, beat: Beats) -> Beats {
+    pub(crate) fn place(self, beat: Beats) -> Beats {
         let (from, to) = self.hole();
         let Some(past) = beat.checked_sub(to) else {
             return beat.min(from);
@@ -352,7 +354,7 @@ impl Project {
         let mut changes = Laid::changes(cut);
         changes.extend((!moved.is_empty()).then_some(Change::SongMoved { moved }));
         changes.extend(self.lines_retimed(edit)?);
-        changes.extend(self.ranges_retimed(edit)?);
+        changes.extend(self.ranges_and_signatures_retimed(edit)?);
         Ok(changes)
     }
 
@@ -411,16 +413,45 @@ impl Project {
         Ok(changes)
     }
 
-    /// ループとパンチ。使っていなくても動かす: あとで入れたときに、同じところを指しているように。
-    fn ranges_retimed(&self, edit: TimeEdit) -> Result<Option<Change>, CommandError> {
+    /// ループとパンチと、拍子。範囲は、使っていなくても動かす: あとで入れたときに、同じところを指しているように。
+    fn ranges_and_signatures_retimed(&self, edit: TimeEdit) -> Result<Vec<Change>, CommandError> {
+        let signatures = self.every_signature().retimed(edit).after;
+        if let Some(last) = signatures.changes.last() {
+            if last.at.to_f64() > MAX_SONG_BEATS {
+                return Err(past_the_song(last.at.to_f64()));
+            }
+        }
         let mut after = self.transport;
         for own in [&mut after.loop_range, &mut after.punch] {
             if let Some((start, end)) = edit.ranged(own)? {
                 (own.start, own.end) = (start, end);
             }
         }
+        after.time_signature = signatures.first;
         let before = self.transport;
-        Ok((before != after).then_some(Change::Transport { before, after }))
+        let mut changes = Vec::new();
+        changes.extend((before != after).then_some(Change::Transport { before, after }));
+        changes.extend(
+            (self.signatures != signatures.changes).then(|| Change::Signatures {
+                before: self.signatures.clone(),
+                after: signatures.changes,
+            }),
+        );
+        Ok(changes)
+    }
+
+    /// 曲の時間を入れる・抜く `command` の、入れ方・抜き方。ほかのコマンドなら `None`。
+    pub(crate) fn time_edit_of(&self, command: &Command) -> Option<TimeEdit> {
+        match command {
+            Command::ArrangeInsertTime { at, length } => {
+                let by = Beats::from_f64(*length).ok()?;
+                TimeEdit::insert(self.beats_of(*at).ok()?, by).ok()
+            }
+            Command::ArrangeDeleteTime { start, end } => {
+                TimeEdit::delete(self.beats_of(*start).ok()?, self.beats_of(*end).ok()?).ok()
+            }
+            _ => None,
+        }
     }
 
     /// 曲の時間を入れる・抜く `command` の変更 `planned` で、曲から消えるもの。ほかの編集と、何も消えないものは `None`。
@@ -429,13 +460,8 @@ impl Project {
         command: &Command,
         planned: &[Change],
     ) -> Option<RemovedTime> {
-        let (from, to) = match command {
-            Command::ArrangeInsertTime { .. } => (Beats::ZERO, Beats::ZERO),
-            Command::ArrangeDeleteTime { start, end } => {
-                (self.beats_of(*start).ok()?, self.beats_of(*end).ok()?)
-            }
-            _ => return None,
-        };
+        let edit = self.time_edit_of(command)?;
+        let (from, to) = edit.hole();
         let placements = planned.iter().map(|change| match change {
             Change::Song { removed, added, .. } => {
                 let stays = |own: &&Placement| added.iter().all(|new| new.clip.id != own.clip.id);
@@ -448,7 +474,8 @@ impl Project {
         let lost = RemovedTime {
             placements: placements.sum(),
             points: points.filter(inside).count(),
+            signatures: self.every_signature().retimed(edit).lost,
         };
-        (lost.placements + lost.points > 0).then_some(lost)
+        (lost.placements + lost.points + lost.signatures > 0).then_some(lost)
     }
 }

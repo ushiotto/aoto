@@ -426,9 +426,51 @@ pub fn save_with(
     session: &Session,
     belief: Belief,
 ) -> Result<Identity, FileError> {
+    save_contents(files, wait, path, &contents(path, session)?, belief)
+}
+
+/// [`save_with`] を、先に作っておいた中身で。
+///
+/// # Errors
+///
+/// [`save`] と同じ。
+pub fn save_contents(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    path: &Path,
+    contents: &Contents,
+    belief: Belief,
+) -> Result<Identity, FileError> {
     let place = save::resolve(files, path)?;
     let lock = save::lock(&place, wait)?;
-    write(files, &lock, &place, session, belief)
+    let target = Target { belief, seen: None };
+    save::replace(files, &lock, &place, contents.text.as_bytes(), target)
+}
+
+/// プロジェクトファイルに書く中身と、その指紋。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contents {
+    text: String,
+    identity: Identity,
+}
+
+impl Contents {
+    /// 中身の指紋。
+    #[must_use]
+    pub const fn identity(&self) -> Identity {
+        self.identity
+    }
+}
+
+/// いま `session` を `path` に保存したら、書く中身。ディスクには触らない。
+///
+/// # Errors
+///
+/// プロジェクトファイルの上限より大きいとき。
+pub fn contents(path: &Path, session: &Session) -> Result<Contents, FileError> {
+    let text = encode_within_limit(path, session)?;
+    let identity = Identity::of(text.as_bytes());
+    Ok(Contents { text, identity })
 }
 
 /// `path` にいまあるもののために保存できないと、中身を読まずに分かるなら、断る (排他は取らず、何も変えない)。
@@ -450,8 +492,7 @@ pub fn check_present(files: &(impl Files + ?Sized), path: &Path) -> Result<(), F
 ///
 /// 書く中身が、プロジェクトファイルの上限より大きいとき。
 pub fn writing(path: &Path, session: &Session) -> Result<Identity, FileError> {
-    let text = encode_within_limit(path, session)?;
-    Ok(Identity::of(text.as_bytes()))
+    Ok(contents(path, session)?.identity)
 }
 
 /// `path` に、いまファイルがあるか。中身は読まない。分からなければ、あることにする。
@@ -487,7 +528,7 @@ pub fn prepare_target<F: Files>(
 /// ([`assets::prepare_bring`]) に名前を付ける: 新しい場所のプロジェクトファイルが、まだ届いていないアセットを
 /// 指すことはない。返すのは、持っていけなかったもの。
 ///
-/// 書くのは、いまの `session`。写しているあいだに編集されていてもよいが、写していないアセットを使うようになっていたら断る。
+/// 書くのは、いまの `session` (`contents` は、その中身)。写しているあいだに編集されていてもよいが、写していないアセットを使うようになっていたら断る。
 /// `target` は、準備で保存先を比べた結果 ([`prepare_target`]): そのときのままなら、保存先は読み直さない。
 ///
 /// # Errors
@@ -498,7 +539,7 @@ pub fn save_bringing<F: Files>(
     files: &(impl Files + ?Sized),
     wait: Duration,
     path: &Path,
-    session: &Session,
+    (session, contents): (&Session, &Contents),
     target: Target,
     ready: assets::Ready<F>,
     left: &mut Vec<LeftFile>,
@@ -509,14 +550,13 @@ pub fn save_bringing<F: Files>(
     }
     let place = save::resolve(files, path)?;
     let lock = save::lock(&place, wait)?;
-    let text = encode_within_limit(place.path(), session)?;
-    let writing = Identity::of(text.as_bytes());
+    let writing = contents.identity;
     let progress = Progress::default();
     let Target { belief, seen } = target;
     let part = progress.part(0);
     let (target, _) = Target::compare(files, &place, belief, seen, writing, &part)?;
     left.extend(ready.commit(&place.assets(files)?)?);
-    save::replace(files, &lock, &place, text.as_bytes(), target)
+    save::replace(files, &lock, &place, contents.text.as_bytes(), target)
 }
 
 /// ファイル `path` のプロジェクトと履歴、`references` のどれからも使われていないアセットを隔離し、

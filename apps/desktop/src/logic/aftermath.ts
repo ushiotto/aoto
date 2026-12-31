@@ -6,6 +6,8 @@ import type { LaneTarget } from "./laneScale";
 import { captionOf, paramText } from "./macros";
 import { sourceText } from "./mapWords";
 import { MIX_NAMES } from "./laneValues";
+import { beatsText } from "./songFade";
+import { formatSignature } from "./transport";
 
 /** 1 種類に並べる名前の数。残りは、いくつあるかだけを言う。 */
 const SHOWN = 3;
@@ -90,7 +92,7 @@ const racksOf = (project: Project) => [...project.tracks, masterOf(project)].fla
 
 type Seen = Aftermath & { project: Project };
 type Kind = keyof Aftermath;
-type KeptKind = "stayed_targets" | "returned_pads" | "chain_hearing";
+type KeptKind = "short_bars" | "stayed_targets" | "returned_pads" | "chain_hearing";
 
 /** なくしたもの (Undo で戻る)。種類を足したら、ここか {@link KEPT} に書くまで型が通らない。 */
 const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly Told[]>> = {
@@ -126,6 +128,7 @@ const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly To
     const parts = [
       [sum("placements"), "配置"],
       [sum("points"), "線の点"],
+      [sum("signatures"), "拍子の変化"],
     ] as const;
     const gone = parts.filter(([count]) => count > 0).map(([count, what]) => `${what} ${count} 個`);
     return gone.length === 0 ? [] : [{ what: `曲から${gone.join("と")}が消えた`, names: [] }];
@@ -138,6 +141,12 @@ const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly To
 
 /** もとに残したものと、戻ったもの (なくしてはいない)。 */
 const KEPT: Readonly<Record<KeptKind, (seen: Seen) => readonly Told[]>> = {
+  short_bars: ({ short_bars: short = [] }) =>
+    tell(
+      short,
+      `途中で終わる小節が ${short.length} つできた`,
+      ({ bar, beats, signature }) => `小節 ${bar} (${formatSignature(signature)}) は ${beatsText(beats)} 拍まで`,
+    ),
   stayed_targets: ({ project, stayed_targets: stayed = [] }) => {
     const chains = racksOf(project).flatMap((rack) => rack.chains);
     const names = new Map(chains.map(({ id, name }) => [id, name] as const));

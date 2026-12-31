@@ -1,13 +1,12 @@
 // 曲の画面の、見ている範囲 (拍) と、上の目盛り。範囲は画面だけのもの: プロジェクトにも Undo にも CLI にも入らない。DOM に依存しない。
 import { lacksPlacements, lacksSongs } from "./songContent";
-import type { Project, TimeSignature, Track, View, TrackId } from "../types";
+import type { Project, Track, View, TrackId } from "../types";
+import { barOf, lineAfter, linesFrom, linesIn, lineUnder, NARROWEST, type Line } from "./songLines";
 import { shareAt, type Sight } from "./window";
 import { meterOf, signatureAt, type SongMeter } from "./timed";
 
 /** いちばん拡大したときの、1 拍の幅 (px)。 */
 export const CLOSEST_BEAT = 200;
-/** 目盛りの線どうしの、いちばん狭い間 (px)。小節の番号が重ならない幅。 */
-export const NARROWEST = 48;
 /** 短い曲でも、これだけの小節は見せる。 */
 const FEWEST_BARS = 8;
 
@@ -40,12 +39,10 @@ export function endOfSong(project: Project): number | null {
 
 /** `beat` か、そのうしろの、最初の小節の頭。 */
 function barAfter(beat: number, meter: SongMeter): number {
-  const bar = barOf(signatureAt(meter, beat));
-  return Math.ceil(beat / bar) * bar;
+  const bars = { meter, bars: 1 };
+  const under = lineUnder(bars, beat);
+  return under === beat ? beat : lineAfter(bars, beat);
 }
-
-/** 1 小節の長さ (拍)。 */
-export const barOf = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;
 
 /** 曲の全体 (拍): いちばんうしろの配置か、入っているループの終わりまでを、小節に切り上げたもの。 */
 export function songEnd(project: Project): number {
@@ -68,37 +65,24 @@ export function sightIn(seen: Sight | null, whole: number): Sight {
   return start === seen.start && width === seen.end - seen.start ? seen : { start, end: start + width };
 }
 
-/** 目盛りの線 1 本。小節の頭なら、その番号 (1 始まり)。 */
-export interface Mark {
-  beat: number;
-  bar: number | null;
-  /** 番号を書く幅が、右の端までにあるか。 */
+/** 目盛りの線 1 本。 */
+export interface Mark extends Line {
+  /** 番号を書く幅が、次の線か右の端までにあるか。 */
   fits: boolean;
-}
-
-/** 線の間 (拍)。拡大すれば拍ごと、縮めれば 2・4・8… 小節ごと: 幅 `width` に、{@link NARROWEST} より狭くは並べない。 */
-export function markStep(seen: Sight, width: number, meter: SongMeter): number {
-  const signature = signatureAt(meter, seen.start);
-  const bar = barOf(signature);
-  const least = ((seen.end - seen.start) / Math.max(1, width)) * NARROWEST;
-  const unit = 4 / signature.denominator;
-  if (unit >= least) return unit;
-  return bar * 2 ** Math.max(0, Math.ceil(Math.log2(least / bar)));
 }
 
 /** 見えている目盛り。 */
 export function marksIn(seen: Sight, width: number, meter: SongMeter): Mark[] {
   if (width <= 0) return [];
-  const bar = barOf(signatureAt(meter, seen.start));
-  const step = markStep(seen, width, meter);
-  const marks: Mark[] = [];
-  for (let at = Math.ceil(seen.start / step); ; at += 1) {
-    const beat = at * step;
-    const room = (1 - shareAt(seen, beat)) * width;
+  const placed = linesFrom(linesIn(seen, width, meter), seen.start, seen.end)
+    .map(({ beat, bar }) => ({ beat, bar, left: shareAt(seen, beat) * width }))
     // 右の端の線は、枠と重なる。
-    if (room < 1) return marks;
-    marks.push({ beat, bar: Number.isInteger(beat / bar) ? beat / bar + 1 : null, fits: room >= NARROWEST });
-  }
+    .filter(({ left }) => width - left >= 1);
+  return placed.map(({ beat, bar, left }, at) => {
+    const room = (placed[at + 1]?.left ?? width) - left;
+    // 線の間は、ちょうど NARROWEST のこともある。
+    return { beat, bar, fits: room > NARROWEST - 1e-3 };
+  });
 }
 
 /** 区間 `from` から `to` の、見えているところ (px)。まったく見えなければ null。 */

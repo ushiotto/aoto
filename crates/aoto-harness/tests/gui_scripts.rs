@@ -511,6 +511,14 @@ fn song_long() -> Vec<Command> {
             fade_out: Some(200.0),
         },
     ]);
+    // 拍子の変化。あとの 2 つは近くて、前のほうの旗には、字が入らない。
+    commands.extend([(400.0, 7, 8), (1200.0, 3, 4), (1212.0, 4, 4)].map(
+        |(at, numerator, denominator)| Command::SignatureChangeSet {
+            at: at.into(),
+            numerator,
+            denominator,
+        },
+    ));
     commands
 }
 

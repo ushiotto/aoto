@@ -1,13 +1,14 @@
 //! 記録の頭を錠の外で書いても、答えた編集を失わないこと。待っている答えが、必ず放されること。
 
 mod disk;
+mod saves;
 
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_core::{Command, Session};
-use aoto_file::{Belief, Identify as _};
+use aoto_file::Identify as _;
 use aoto_ipc::{Expected, JobId, Protection, Request, View};
 use proptest::prelude::*;
 
@@ -56,7 +57,7 @@ impl Rig {
         let (projects, recovery) = (dir.0.join("projects"), dir.0.join("recovery"));
         std::fs::create_dir_all(&projects).expect("dir");
         let song = projects.join("song.aoto");
-        aoto_file::save(&song, &Session::demo(), Belief::Unchecked).expect("save");
+        std::fs::write(&song, saved_form(&Session::demo())).expect("save");
 
         let disk = Mortal::new(vec![projects, recovery.clone()]);
         let (sender, shelf) = channel();
@@ -298,6 +299,13 @@ fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
             "left behind: {:?}",
             rig.journals()
         );
+    }
+    // アプリに頼んでも戻る: 記録は読めても、曲が変わっていると断られることがある。
+    let ends = rig.disk.crash().into_iter().chain([rig.disk.dies_now()]);
+    let ends: Vec<_> = ends.collect();
+    let wreck = rig.wreck(fails.is_some());
+    for crash in ends {
+        assert_eq!(wreck.check(&crash), Ok(()));
     }
 }
 

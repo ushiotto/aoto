@@ -249,13 +249,15 @@ impl Stage {
 /// 新しいクリップの長さは、録り始めたところの小節で切り上げる。途中で拍子が変わっても、その小節のまま。
 #[test]
 fn a_new_clip_is_as_long_as_the_bars_where_the_recording_began() {
-    let three = aoto_core::SignatureChange {
-        at: beats(4.0),
-        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
-    };
+    let mut song = Session::default();
+    song.dispatch(&Command::SignatureChangeSet {
+        at: 4.0.into(),
+        numerator: 3,
+        denominator: 4,
+    })
+    .expect("a change");
     for (from, to, length) in [(4.0, 9.5, 6.0), (0.0, 5.5, 8.0), (3.0, 6.5, 4.0)] {
-        let song = Session::default().with_signatures(vec![three]);
-        let mut stage = Stage::of(song.expect("in order")).begun(1, from);
+        let mut stage = Stage::of(song.clone()).begun(1, from);
         stage.play(1, 60, from, from + 1.0);
         stage.stop(to);
         let told = stage.clip(1).expect("a clip");

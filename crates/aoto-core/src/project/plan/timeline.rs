@@ -19,6 +19,17 @@ impl Project {
                     TimeSignature::new(*numerator, *denominator).map_err(ValueError::from)?;
                 Ok(self.retransport(|transport| transport.time_signature = time_signature))
             }
+            Timeline::SignatureChangeSet {
+                at,
+                numerator,
+                denominator,
+            } => {
+                let signature =
+                    TimeSignature::new(*numerator, *denominator).map_err(ValueError::from)?;
+                self.signature_set(*at, signature)
+            }
+            Timeline::SignatureChangeRemove { at } => self.signature_remove(*at),
+            Timeline::SignatureChangeMove { from, to } => self.signature_move(*from, *to),
             Timeline::LoopSet { start, end } => {
                 let (start, end) = self.span(*start, *end)?;
                 Ok(self.retransport(|transport| {

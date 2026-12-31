@@ -6,7 +6,7 @@ use crate::change::find::broken;
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
 use crate::project::{check_tempo, Project, SameBits};
-use crate::song_time::in_order;
+use crate::signatures::check_list;
 
 impl Settings<'_> {
     /// [`Change::apply`]
@@ -30,9 +30,7 @@ impl Settings<'_> {
                 if project.signatures != *from {
                     return Err(broken("the changes of signature differ"));
                 }
-                if !in_order(to) {
-                    return Err(broken("the changes of signature are out of order"));
-                }
+                check_list(to).map_err(broken)?;
                 project.signatures.clone_from(to);
                 Ok(())
             }

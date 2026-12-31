@@ -43,6 +43,8 @@ import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
 import type { Scene } from "./Scene";
+import type { ShortBar } from "./ShortBar";
+import type { SignatureChange } from "./SignatureChange";
 import type { SliceReport } from "./SliceReport";
 import type { SongRecorded } from "./SongRecorded";
 import type { SongRecording } from "./SongRecording";
@@ -134,6 +136,10 @@ mix_parameters: Array<MixDescriptor>,
  */
 clip_parameters: Array<ClipParamDescriptor>, tempo: number, 
 /**
+ * 途中の拍子の変化。始まる順で、曲の頭には置けない。
+ */
+signatures: Array<SignatureChange>, 
+/**
  * 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
  */
 transport: TransportSettings, 
@@ -186,7 +192,11 @@ unchained_pads?: Array<PadCount>,
  */
 chain_hearing?: Array<ChainHearing>, 
 /**
- * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点の数。編集 1 つに 1 つ。
+ * 拍子の変化がその途中に来て、短く終わるようになった小節。
+ */
+short_bars?: Array<ShortBar>, 
+/**
+ * 曲の時間を抜いた (入れた) 編集で、曲から消えた配置と線の点と拍子の変化の数。編集 1 つに 1 つ。
  */
 removed_time?: Array<RemovedTime>, 
 /**

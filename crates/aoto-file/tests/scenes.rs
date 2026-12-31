@@ -86,6 +86,9 @@ fn a_step_that_renames_or_moves_a_scene_needs_version_36() {
     }
     let mut file: Value = serde_json::from_str(&encode(&session).expect("save")).expect("json");
     file["version"] = json!(35);
+    let project = file["payload"]["project"].as_object_mut();
+    let changes = project.expect("a project").remove("signatures");
+    assert_eq!(changes, Some(json!([])));
     assert_eq!(opens(&file).expect("open").project(), session.project());
 }
 
