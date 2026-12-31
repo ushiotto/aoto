@@ -66,11 +66,12 @@ test("folders that cannot be read, however many, leave room for the list", async
     const step = window.aotoStage?.documentSteps[0];
     const sounds = step !== undefined && "view" in step ? step.view.sounds : undefined;
     if (sounds === undefined) throw new Error("台本が違います");
-    const problems = ["Operation not permitted (os error 1)", "No such file or directory (os error 2)", "it is a link"];
+    const reasons = ["not_allowed", "gone", "other"] as const;
     sounds.folders = Array.from({ length: 12 }, (_, at) => ({
       path: `/Volumes/Sound ${String(at)}/A folder with quite a long name ${String(at)}`,
       state: "missing",
-      problem: problems[at % 3] ?? "",
+      problem: "it is a link",
+      why: reasons[at % 3] ?? "other",
     }));
   });
   await page.getByRole("button", { name: "音を探す", exact: true }).click();

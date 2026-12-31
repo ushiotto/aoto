@@ -15,8 +15,10 @@ use crate::AudioRefusalReason;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum DiskRefusal {
-    /// 許可がない。
+    /// アクセス権がない。
     Forbidden,
+    /// macOS が断った: プライバシーの設定か、ロックされたファイル。
+    NotAllowed,
     /// 空きがない。
     Full,
     /// ファイルか、そのボリュームがない。
@@ -29,6 +31,11 @@ pub enum DiskRefusal {
 impl From<&std::io::Error> for DiskRefusal {
     fn from(error: &std::io::Error) -> Self {
         use std::io::ErrorKind;
+        /// `EPERM`。`ErrorKind` は、`EACCES` と分けない。
+        const NOT_PERMITTED: i32 = 1;
+        if error.raw_os_error() == Some(NOT_PERMITTED) {
+            return Self::NotAllowed;
+        }
         match error.kind() {
             ErrorKind::PermissionDenied => Self::Forbidden,
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::Full,
