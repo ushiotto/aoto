@@ -383,7 +383,16 @@ impl Rig {
         Ok(())
     }
 
-    /// 通った文書の操作のあと、ファイルモードも同じところから続ける。
+    /// 保存は、続いていたジェスチャーを終える (保存した状態の上に、あとの編集をまとめない)。ファイルモードには保存が無いので、
+    /// 比べる相手のファイルでも、同じに終えておく。
+    fn end_the_gesture_of_the_file(&self) {
+        if let Ok(session) = aoto_file::load(&self.file) {
+            aoto_file::save(&self.file, &settled(&session), aoto_file::Belief::Unchecked)
+                .expect("save");
+        }
+    }
+
+    /// 文書の操作のあと、ファイルモードも同じところから続ける。
     fn keep_the_file_beside_the_app(
         &mut self,
         turn: &Turn<'_>,
@@ -398,16 +407,12 @@ impl Rig {
                 self.follow(None);
                 std::fs::write(&self.file, saved_form(turn.now.session())).expect("write");
             }
+            // 書き始めてから断られた。
+            Request::Save { .. } if !passed && turn.now.session() != turn.before.live.session() => {
+                self.end_the_gesture_of_the_file();
+            }
             Request::Save { .. } if passed => {
-                // 保存は、続いていたジェスチャーを終える (保存した状態の上に、あとの編集をまとめない)。
-                // ファイルモードには保存が無いので、比べる相手のファイルでも、同じに終えておく。
-                if let Ok(mut session) = aoto_file::load(&self.file) {
-                    session
-                        .end_gesture_with(|sealed| {
-                            aoto_file::save(&self.file, sealed, aoto_file::Belief::Unchecked)
-                        })
-                        .expect("save");
-                }
+                self.end_the_gesture_of_the_file();
                 // 起動中のアプリが実際に書いたファイルも、ファイルモードのファイルと同じ中身。
                 let saved = turn.now.path().expect("saved somewhere");
                 prop_assert_eq!(
