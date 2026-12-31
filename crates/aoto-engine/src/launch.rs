@@ -56,8 +56,8 @@ use aoto_core::{
 use crate::plan::{Cell, ClipPlan, Deed, PlannedLaunch, TrackPlan};
 use crate::row::{steps_of, RowClock, RowMove, ROW_WORDS};
 use crate::song::{Placed, Spot};
-use crate::song_time::Meter;
 use crate::timeline::Timeline;
+use aoto_core::Meter;
 
 /// 境界を過ぎて押したパッドを、その境界に数える幅 (ナノ秒)。50 ms: 拍に合わせて叩いたときのずれは、ふつうこれより小さい。
 pub const LATE_TOLERANCE_NS: u64 = 50_000_000;

@@ -12,12 +12,13 @@ import {
   setLoop,
   type Scale,
 } from "./songRuler";
+import { steady } from "./timed";
 
-const FOUR = { numerator: 4, denominator: 4 };
+const FOUR = steady({ numerator: 4, denominator: 4 });
 /** 1 小節 = 100 px (線は小節ごと)。 */
-const BARS: Scale = { seen: { start: 0, end: 32 }, width: 800, signature: FOUR };
+const BARS: Scale = { seen: { start: 0, end: 32 }, width: 800, meter: FOUR };
 /** 1 拍 = 100 px (線は拍ごと)。 */
-const BEATS: Scale = { seen: { start: 8, end: 16 }, width: 800, signature: FOUR };
+const BEATS: Scale = { seen: { start: 8, end: 16 }, width: 800, meter: FOUR };
 const LOOP = { start: 8, end: 16 };
 const pulled = (from: number, to: number, scale = BARS, fine = false) =>
   pulledRange(pullRuler(pressRuler(from, scale, LOOP), { x: to, fine }, scale), scale);
@@ -65,7 +66,7 @@ test("a hold ends when the loop or the signature becomes another", () => {
   const hold = pressRuler(500, BARS, LOOP);
   expect(liveRuler(hold, { ...LOOP }, { ...FOUR })).toBe(hold);
   expect(liveRuler(hold, { start: 8, end: 20 }, FOUR)).toBeNull();
-  expect(liveRuler(hold, LOOP, { numerator: 3, denominator: 4 })).toBeNull();
+  expect(liveRuler(hold, LOOP, steady({ numerator: 3, denominator: 4 }))).toBeNull();
 });
 
 /** 18 拍の曲の、前と次の線。 */
@@ -98,7 +99,11 @@ function strayRange(seed: number): string | null {
   const roll = dice(seed);
   const start = roll() * 500;
   const signature = { numerator: 1 + Math.floor(roll() * 12), denominator: 2 ** Math.floor(roll() * 5) };
-  const scale = { seen: { start, end: start + 1 + roll() * 2000 }, width: 300 + roll() * 1500, signature };
+  const scale = {
+    seen: { start, end: start + 1 + roll() * 2000 },
+    width: 300 + roll() * 1500,
+    meter: steady(signature),
+  };
   const loop = { start: roll() * 400, end: 500 + roll() * 400 };
   const pressed = pressRuler(roll() * scale.width, scale, loop);
   const hold = pullRuler(pressed, { x: (roll() * 1.4 - 0.2) * scale.width, fine: roll() < 0.5 }, scale);

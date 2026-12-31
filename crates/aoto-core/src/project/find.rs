@@ -485,7 +485,7 @@ impl Project {
 
     /// 曲の上の位置を、いまの拍子で tick に直す。
     pub(crate) fn beats_of(&self, position: SongPosition) -> Result<Beats, CommandError> {
-        position.resolve(self.transport.time_signature)
+        position.resolve(self.time().meter())
     }
 
     /// 2 つの位置を、いまの拍子で拍に直し、範囲として通るかを確かめる。

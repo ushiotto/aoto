@@ -1,7 +1,8 @@
 // 曲から離れているトラックの、音の出所の言葉。出所は、アプリが言う (`playhead.sources`): 画面では決めない。
 import type { ScreenCommand } from "./action";
-import type { SourceKind, TimeSignature, TrackId, View } from "../types";
+import type { SourceKind, TrackId, View } from "../types";
 import { formatPosition } from "./transport";
+import type { SongMeter } from "./timed";
 
 const WORDS: Record<SourceKind, string> = { song: "SONG", session: "SESSION", stopped: "STOPPED" };
 
@@ -19,14 +20,10 @@ export interface SourceWords {
 const IN_SONG: SourceWords = { away: false, now: null, next: null, title: null };
 
 /** トラックの出所。 */
-export function sourceWords(
-  { playhead }: Pick<View, "playhead">,
-  track: TrackId,
-  signature: TimeSignature,
-): SourceWords {
+export function sourceWords({ playhead }: Pick<View, "playhead">, track: TrackId, meter: SongMeter): SourceWords {
   const own = playhead.sources?.find((one) => one.track === track);
   if (own === undefined) return IN_SONG;
-  const at = own.target === null ? "" : ` ${formatPosition(own.target, signature)}`;
+  const at = own.target === null ? "" : ` ${formatPosition(own.target, meter)}`;
   const away = own.source !== "song";
   return {
     away,

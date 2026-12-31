@@ -1,7 +1,7 @@
-// サンプラーの音の読み込みの状態を、画面に出す文と、できることにする。DOM に依存しない。
-import type { Asset, AssetId, SampleState, SampleStatus, View } from "../types";
+// サンプラーの音と、ウェーブテーブルの表の、読み込みの状態を、画面に出す文と、できることにする。DOM に依存しない。
+import type { Asset, AssetId, SampleForm, SampleState, SampleStatus, View } from "../types";
 import { formatBytes } from "./bytes";
-import { sampleIn } from "./soundIndex";
+import { sampleIn, tableIn } from "./soundIndex";
 
 /** 状態ごとに、利用者ができること。`choose` は別の音を選ぶ、`list` は足りないファイルの一覧を出す。 */
 export type SampleRemedy = "locate" | "verify" | "choose" | "list";
@@ -31,14 +31,16 @@ const NOTES: Readonly<Record<SampleStatus, (state: SampleState) => SampleNote | 
     ),
   unreadable: () =>
     stuck("ファイルを読めないので、鳴りません。アクセス権などを直したあとで、確かめ直してください", "verify", "locate"),
-  over_budget: ({ bytes }) =>
+  over_budget: ({ bytes, form }) =>
     stuck(
-      `使っている音の合計が上限を超えるので、鳴りません (この音は ${formatBytes(bytes)})。ほかのサンプラーやクリップの音を外すか、短い音を選んでください`,
+      form === "table"
+        ? `使っている音と表の合計が上限を超えるので、鳴りません (この表は ${formatBytes(bytes)})。ほかの音か表を外すか、波形の少ない表を選んでください`
+        : `使っている音の合計が上限を超えるので、鳴りません (この音は ${formatBytes(bytes)})。ほかのサンプラーやクリップの音を外すか、短い音を選んでください`,
       "choose",
     ),
-  no_memory: ({ bytes }) =>
+  no_memory: ({ bytes, form }) =>
     stuck(
-      `メモリが足りないので、鳴りません (この音は ${formatBytes(bytes)})。空けたあとで、確かめ直してください`,
+      `メモリが足りないので、鳴りません (この${form === "table" ? "表" : "音"}は ${formatBytes(bytes)})。空けたあとで、確かめ直してください`,
       "verify",
       "choose",
     ),
@@ -47,9 +49,9 @@ const NOTES: Readonly<Record<SampleStatus, (state: SampleState) => SampleNote | 
 export const stateOf = (view: Pick<View, "samples">, asset: AssetId): SampleState | undefined =>
   sampleIn(view.samples, asset);
 
-/** 音 `asset` の状態の説明。鳴らせて、言うことが無ければ null。 */
-export function sampleNote(view: Pick<View, "samples">, asset: AssetId): SampleNote | null {
-  const state = stateOf(view, asset);
+/** 音声ファイル `asset` を、`form` として鳴らす状態の説明。鳴らせて、言うことが無ければ null。 */
+export function sampleNote(view: Pick<View, "samples">, asset: AssetId, form: SampleForm = "sound"): SampleNote | null {
+  const state = form === "table" ? tableIn(view.samples, asset) : stateOf(view, asset);
   return state === undefined ? null : NOTES[state.state](state);
 }
 
@@ -66,4 +68,10 @@ export const outlineOf = (view: View, asset: Asset): OutlineOf => ({
   asset: asset.id,
   sha256: asset.source.content.sha256,
   ready: stateOf(view, asset.id)?.state === "ready",
+});
+
+/** 絵を描く表。 */
+export const tableOutlineOf = (view: View, asset: Asset): OutlineOf => ({
+  ...outlineOf(view, asset),
+  ready: tableIn(view.samples, asset.id)?.state === "ready",
 });

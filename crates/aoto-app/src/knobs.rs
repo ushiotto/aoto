@@ -187,10 +187,11 @@ impl Knobs {
     }
 
     /// 報告 `heard` を読む。印を聞いたすぐあとで呼ぶ。
-    pub(crate) fn hear(&mut self, heard: &Heard, performance: &Performance, tempo: f64) {
+    pub(crate) fn hear(&mut self, heard: &Heard, performance: &Performance, project: &Project) {
         let Some(began) = performance.began().filter(|_| heard.rolling) else {
             return;
         };
+        let tempo = project.time().tempo().at(heard.position).get();
         let laps = performance.laps();
         let elapsed = performance.elapsed(heard.position);
         if let (Some(count), Some((_, position, before))) = (&mut self.count, self.seen) {
@@ -462,8 +463,8 @@ fn taken_back(now: Now<'_>, host: Host<TrackId>, (from, to): (u64, u64)) -> u64 
     }
     let lap = now.performance.elapsed(Beats::ZERO);
     let grid = now.project.launch.quantize.grid();
-    let signature = now.project.transport.time_signature;
-    let next = grid.at_or_after(Beats::from_ticks(from.saturating_sub(lap)), signature);
+    let from = Beats::from_ticks(from.saturating_sub(lap));
+    let next = now.project.time().meter().at_or_after(grid, from);
     now.performance.elapsed(next).min(to)
 }
 

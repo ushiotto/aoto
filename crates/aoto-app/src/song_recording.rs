@@ -323,7 +323,7 @@ impl App {
             return;
         };
         if let Some(heard) = &heard {
-            knobs.hear(heard, own, session.project().tempo);
+            knobs.hear(heard, own, session.project());
         }
         let report = heard.map(|heard| heard.launches);
         let overrides = session
@@ -377,7 +377,7 @@ impl App {
                     overrides: &overrides,
                     performance: own,
                 };
-                knobs.hear(&heard, own, session.project().tempo);
+                knobs.hear(&heard, own, session.project());
                 knobs.turned(turns, (since, armed), &heard, now);
             }
         }

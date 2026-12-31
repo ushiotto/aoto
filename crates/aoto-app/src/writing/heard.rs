@@ -120,7 +120,7 @@ impl Record {
                     if (next.launch, next.clip) == (own.now.launch, own.now.clip) =>
                 {
                     let jumped = self.last.is_some_and(|last| last.jumped);
-                    going.push(own.followed(heard, next, project.tempo, jumped));
+                    going.push(own.followed(heard, next, project, jumped));
                 }
                 _ => {
                     let end = own.end(heard, next);
@@ -146,7 +146,7 @@ impl Record {
                         heard,
                         now,
                         self.last.map(|last| last.at),
-                        project.tempo,
+                        project,
                     ));
                 }
             }
@@ -254,7 +254,8 @@ impl Past {
 
 impl Stretch {
     /// 報告 `heard` で、`now` が鳴っていると分かった。始まったのは、`last` の報告よりあと。
-    fn begun(heard: &Heard, now: Sounding, last: Option<u64>, tempo: f64) -> Self {
+    fn begun(heard: &Heard, now: Sounding, last: Option<u64>, project: &Project) -> Self {
+        let tempo = project.time().tempo().at(heard.position).get();
         let elapsed = now.origin.elapsed(heard.position).ticks();
         Self {
             now,
@@ -266,7 +267,8 @@ impl Stretch {
     }
 
     /// 同じ起動が、報告 `heard` でも鳴っている。`jumped` は、前の報告のすぐあとに、位置を動かしたか。
-    fn followed(mut self, heard: &Heard, now: Sounding, tempo: f64, jumped: bool) -> Self {
+    fn followed(mut self, heard: &Heard, now: Sounding, project: &Project, jumped: bool) -> Self {
+        let tempo = project.time().tempo().at(heard.position).get();
         // 曲のループを折り返すと、クリップの頭も動く。長さは続く。
         self.now = now;
         let elapsed = now.origin.elapsed(heard.position).ticks();
@@ -300,7 +302,7 @@ impl Stretch {
         let clip = clips.find(|own| own.id == self.now.clip);
         self.every = clip.and_then(|own| {
             let length = Beats::from_f64(own.length_beats).ok()?;
-            let signature = project.transport.time_signature;
+            let signature = project.time().meter().at(song);
             Some(own.launch.follow?.every(length, signature).ticks())
         });
     }
@@ -362,13 +364,15 @@ fn length_at(origin: ClipOrigin, beat: Beats, song: Beats) -> Option<u64> {
 fn asked(runtime: &Runtime, own: &Sounding, last: &Last, project: &Project) -> Option<u64> {
     let mut requests = runtime.requests_of(own.track).iter();
     let entry = requests.rfind(|entry| entry.launch > own.launch.max(last.applied))?;
-    let signature = project.transport.time_signature;
     let quantize = match entry.action {
         LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => entry.quantize,
         // 取り下げは、待っている依頼を消すだけのこともある。エンジンの報告を待つ。
         LaunchAction::Withdraw { .. } | LaunchAction::Cancelled => return None,
         LaunchAction::Cut => LaunchQuantize::None,
     };
-    let beat = quantize.grid().at_or_after(last.song, signature);
+    let beat = project
+        .time()
+        .meter()
+        .at_or_after(quantize.grid(), last.song);
     length_at(own.origin, beat, last.song)
 }

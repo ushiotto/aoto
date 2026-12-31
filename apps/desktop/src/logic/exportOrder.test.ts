@@ -16,6 +16,7 @@ import {
   suggestedName,
   unready,
 } from "./exportOrder";
+import { steady } from "./timed";
 
 const ON = { scene: 2, rate: "48000" } as const;
 const OUT = "/music/a.wav";
@@ -108,10 +109,10 @@ test("numbers are read as they are typed, and nothing else is", () => {
 });
 
 test("a position is shown as bar, beat and tick, and an open end as nothing", () => {
-  const signature = { numerator: 4, denominator: 4 };
-  expect(positionText(null, signature)).toBe("");
-  expect(positionText(5.5, signature)).toBe("2:2:240");
-  expect(positionText({ bar: 9, beat: 1, tick: 0 }, signature)).toBe("9:1:000");
+  const meter = steady({ numerator: 4, denominator: 4 });
+  expect(positionText(null, meter)).toBe("");
+  expect(positionText(5.5, meter)).toBe("2:2:240");
+  expect(positionText({ bar: 9, beat: 1, tick: 0 }, meter)).toBe("9:1:000");
   expect(fromLoop({ enabled: false, start: 4, end: 8 })).toEqual({ from: 4, to: 8 });
 });
 

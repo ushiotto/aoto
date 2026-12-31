@@ -321,6 +321,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         asset_folder: None,
         samples: Vec::new(),
         sample_outline: None,
+        table_outline: None,
         clip_detail: None,
         line_detail: None,
         asset_help: None,

@@ -8,6 +8,7 @@ import type { Outcome } from "../logic/refusal";
 import type { DeviceId, Project, Request, View } from "../types";
 import { eqDevice, saturatorDevice } from "./deviceFixtures";
 import { bus, project, track, view } from "./fixtures";
+import { tempoAtStart } from "../logic/timed";
 
 /** 値 1 つの名前 (持ち主とパラメータの組)。 */
 export const nameOf = (owner: Owner, param: KnobParam) => `${owner}:${param}`;
@@ -169,7 +170,7 @@ export function editorApp(problems: string[], tell: (changed: View) => void) {
     /** CLI が、つまみとは関係のないものを変えた。 */
     unrelated() {
       const { project: song } = now.view;
-      outside({ ...song, tempo: song.tempo + 1 }, []);
+      outside({ ...song, tempo: tempoAtStart(song) + 1 }, []);
     },
     /** CLI が、デバイスを抜いた。 */
     pull(device: DeviceId) {

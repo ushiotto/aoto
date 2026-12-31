@@ -7,6 +7,12 @@ export const WAVE_LEVELS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 /** ワープ 1 で、周期の前半が縮む先 (周期に対する割合)。 */
 export const WAVE_NARROWEST = 0.01;
 
+/** 表にする音声ファイルの、波形 1 周期のフレーム数。 */
+export const WAVE_CYCLE = 2048;
+
+/** 1 つの表に並べられる、波形の数の上限。 */
+export const WAVE_MOST = 256;
+
 /** ウェーブテーブルの表ごとの、並んだ波形の 1 周期。同じ幅ごとの、いちばん低いところと高いところが 1 文字ずつ。 */
 export const WAVE_SHAPES: { readonly [table in WaveTable]: readonly string[] } = {
   shapes: [

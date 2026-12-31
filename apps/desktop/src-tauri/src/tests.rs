@@ -600,7 +600,7 @@ fn the_device_callback_body_never_allocates_or_frees_for_any_channel_layout() {
             assert!(buffer.iter().any(|sample| *sample != 0.0));
             if round == 19 {
                 // 最後の計画 (テンポ 119) で鳴っている。
-                assert_eq!(view.project.tempo, 119.0);
+                assert_eq!(view.project.tempo_at_start(), 119.0);
             }
         }
     }

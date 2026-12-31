@@ -298,6 +298,12 @@ impl Wavetable {
         self.data.get(of(level)..of(level + 1)).unwrap_or_default()
     }
 
+    /// `frame` 番めの波形 1 周期の、いちばん細かい段。
+    pub(crate) fn cycle(&self, frame: usize) -> Vec<f64> {
+        let own = self.step(frame, 0).iter().skip(BEFORE).take(length_of(0));
+        own.copied().map(f64::from).collect()
+    }
+
     /// `frame` 番めの波形の `level` 段の、前半の平均。
     #[inline]
     fn half(&self, frame: usize, level: usize) -> f32 {

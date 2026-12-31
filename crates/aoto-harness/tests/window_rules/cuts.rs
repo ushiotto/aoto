@@ -35,7 +35,7 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
             let ClipContent::Audio(audio) = &clip.content else {
                 panic!("not audio");
             };
-            let sound = audio.beats(&project.assets[0].source, project.tempo);
+            let sound = audio.beats(&project.assets[0].source, project.tempo_at_start());
             run(
                 &mut session,
                 Command::ClipSetLength {

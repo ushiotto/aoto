@@ -93,14 +93,17 @@ fn the_first_start_is_the_demo_and_after_that_the_project_of_last_time_comes_bac
     let desk = Desk::new("comes-back");
     let night = desk.project("night.aoto", 91.0);
     let state = desk.started();
-    assert_eq!(state.app().view().project.tempo, Project::demo().tempo);
+    assert_eq!(
+        state.app().view().project.tempo_at_start(),
+        Project::demo().tempo_at_start()
+    );
     state.remember();
     assert_eq!(desk.remembered(), "", "見ただけでは、何も覚えない");
     run(&state, &open(&night));
 
     let state = desk.started();
     let view = state.app().view();
-    assert_eq!((view.project.tempo, view.dirty), (91.0, false));
+    assert_eq!((view.project.tempo_at_start(), view.dirty), (91.0, false));
     assert_eq!(view.path.as_deref(), night.to_str());
     // 開いただけ: 鳴らさず、Undo の段にもならない (1 段戻ると、ファイルの中の、いちばん新しい編集が戻る)。
     assert_eq!(view.runtime, aoto_core::Runtime::default());
@@ -128,7 +131,7 @@ fn a_project_changed_just_before_the_end_is_remembered_on_leaving() {
     let state = desk.started();
     handle(&state, &open(&night), jobs::From::Cli).expect("open");
     closing::leave(&state);
-    assert_eq!(desk.started().app().view().project.tempo, 91.0);
+    assert_eq!(desk.started().app().view().project.tempo_at_start(), 91.0);
 }
 
 #[test]
@@ -173,7 +176,10 @@ fn a_file_that_does_not_open_is_named_and_stays_remembered() {
     std::fs::rename(&away, &night).expect("rename back");
     let state = desk.started();
     let view = state.app().view();
-    assert_eq!((view.project.tempo, view.not_reopened), (91.0, None));
+    assert_eq!(
+        (view.project.tempo_at_start(), view.not_reopened),
+        (91.0, None)
+    );
 
     // 読めないものは、そのわけも。触らない。
     std::fs::write(&night, "not a project").expect("write");
@@ -219,7 +225,7 @@ fn a_start_that_ended_while_opening_is_not_repeated_until_somebody_opens_the_fil
         closing::leave(&state);
     }
     run(&desk.started(), &open(&night));
-    assert_eq!(desk.started().app().view().project.tempo, 91.0);
+    assert_eq!(desk.started().app().view().project.tempo_at_start(), 91.0);
 }
 
 /// 答えないディスク: `night` の代わりに、名前つきパイプを置く。開く側は、書く側が来るまで待つ。
@@ -300,7 +306,7 @@ fn an_ordinary_end_while_the_disk_does_not_answer_is_no_crash() {
     closing::leave(&state);
     assert_eq!(state.reopen(reopening.expect("to reopen")), None);
     assert!(!desk.remembered().contains("opening"));
-    assert_eq!(desk.started().app().view().project.tempo, 91.0);
+    assert_eq!(desk.started().app().view().project.tempo_at_start(), 91.0);
 }
 
 #[test]
@@ -321,7 +327,7 @@ fn while_the_disk_does_not_answer_the_mark_is_written_and_the_app_goes_on() {
         let _writer = stuck.answer();
         assert!(opening.join().expect("join").is_some());
     });
-    assert_eq!(state.app().view().project.tempo, 91.0);
+    assert_eq!(state.app().view().project.tempo_at_start(), 91.0);
     assert!(!desk.remembered().contains("opening"));
 
     // 印を書けなければ、開かない。
@@ -348,7 +354,7 @@ fn work_that_began_before_the_file_opened_is_kept() {
     let (state, reopening) = desk.start();
     run(&state, &Request::dispatch(Command::TempoSet { bpm: 99.0 }));
     assert!(state.reopen(reopening.expect("to reopen")).is_some());
-    assert_eq!(state.app().view().project.tempo, 99.0);
+    assert_eq!(state.app().view().project.tempo_at_start(), 99.0);
     assert_eq!(why(&state), Some(WhyNotReopened::Edited));
 
     // もう別の文書: 何も言わず、覚えたものも、そちらのまま。

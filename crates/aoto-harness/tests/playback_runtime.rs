@@ -112,7 +112,7 @@ fn play_edit_save_open_undo_is_silent() {
         "開いた直後は鳴らない"
     );
     app.execute(&dispatch(&Command::Undo)).expect("undo");
-    assert_eq!(app.document().session().project().tempo, 174.0);
+    assert_eq!(app.document().session().project().tempo_at_start(), 174.0);
     assert_eq!(app.document().session().runtime(), &Runtime::default());
     assert_eq!(
         peak_db(&mut engine, app.document()),

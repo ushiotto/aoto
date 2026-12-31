@@ -45,7 +45,6 @@ pub mod row;
 pub mod scheduler;
 mod slots;
 mod song;
-pub mod song_time;
 mod span;
 mod stems;
 mod stream;

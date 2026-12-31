@@ -37,6 +37,8 @@ pub enum ImportTarget {
     Slot { track: TrackRef, scene: SceneRef },
     /// サンプラーの音にする (`track_set_sample`)。トラックの音源はサンプラーに替わり、前の音もこれに替わる。
     Sampler { track: TrackRef },
+    /// ウェーブテーブルの表にする (`track_set_table`)。トラックの音源はウェーブテーブルに替わり、前の表もこれに替わる。長さが合わなければ断る。
+    Table { track: TrackRef },
     /// オーディオトラックを、いちばん後ろに足して、そのシーンに鳴らすクリップを置く。名前は、拡張子を除いたファイルの名前。
     NewAudioTrack { scene: SceneRef },
     /// ドラムのパッドの音にする (`pad_set_sample`)。前の音はこれに替わる。
@@ -327,6 +329,9 @@ requests! {
         #[cfg_attr(feature = "ts", ts(optional))]
         part: Option<OutlinePart>,
     },
+    /// ウェーブテーブルの表にしている音声ファイルの、並んだ波形の絵を返す ([`View::table_outline`])。何も変えない。
+    /// まだ読み込めていない・どのトラックの表でもないファイルなら、断る ([`View::samples`] に、`form` が `table` で `ready` のものだけにある)。
+    TableOutline { asset: AssetRef },
     /// クリップ 1 つの中身の全部 (ノートか音、エンベロープ、起動の設定) を返す ([`View::clip_detail`])。何も変えない。
     /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
     ClipDetail { track: TrackRef, scene: ClipRef },
@@ -686,7 +691,8 @@ requests! {
     /// 止めるのも ([`Request::SoundStop`]) 同じ。鳴るのは、いつも最後の頼みだけ。
     ///
     /// 聞こえるのは、音声ファイルのままの音: もとの高さと速さで、クリップの音量・高さ・ワープも、トラックの加工も通らない。
-    /// 音を読み込んでいなくても鳴る (ファイルから、そこだけを読む)。
+    /// 音を読み込んでいなくても鳴る (ファイルから、そこだけを読む)。読むのは、答えたあと: 音のファイルやフォルダがなければ、試し聞きの状態
+    /// ([`crate::PreviewSound::state`]) に出る。
     ClipHear {
         track: TrackRef,
         scene: SceneRef,

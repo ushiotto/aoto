@@ -32,8 +32,7 @@ const NOTHING_SENT = {
 
 /** 曲の空いたところからの囲み。離すと、触れた配置を選ぶ (⇧ か ⌘ なら足す)。動かさずに離すと、いくつも選んでいれば、開いている 1 つに戻る (1 つだけなら、そのまま)。 */
 export function useSongFrame({ view: { project }, hand, choice }: SongWork): SongFrameHand {
-  const { seen, width } = hand;
-  const scale = { seen, width, signature: project.transport.time_signature };
+  const { scale } = hand;
   const all = songTracks(project).map(({ track }) => track);
   const { drag, grab, handlers } = useLineDrag<never, SongFrame & { row: number }>({
     way: NOTHING_SENT,

@@ -6,7 +6,8 @@
 //! 例外は [`Tempo::of_the_whole_song`] だけ。テンポが途中で変わると正しくなくなる計算が使うもので、変えられるようになる前に、
 //! 使うところと一緒に消す。
 
-use aoto_core::{Beats, Bpm, Grid, Project, TimeSignature, TICKS_PER_BEAT};
+use crate::project::Project;
+use crate::time::{Beats, Bpm, Grid, TimeSignature, TICKS_PER_BEAT};
 
 /// 曲のテンポと拍子。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +26,8 @@ impl SongTime {
         }
     }
 
-    /// `project` の曲。エンジンがプロジェクトのテンポと拍子を読むのは、ここだけ。
+    /// `project` の曲。コアの外でプロジェクトのテンポと拍子を読む口は、ここと、
+    /// 名前で「曲の頭の」と言うもの ([`Project::tempo_at_start`]、[`Project::signature_at_start`]) だけ。
     #[must_use]
     pub fn of(project: &Project) -> Self {
         Self::constant(
@@ -45,6 +47,34 @@ impl SongTime {
     }
 }
 
+impl Project {
+    /// 曲のテンポと拍子。
+    #[must_use]
+    pub fn time(&self) -> SongTime {
+        SongTime::of(self)
+    }
+
+    /// 曲の頭のテンポ。曲のどこかを鳴らすのに使ってはいけない: 位置を言って [`Project::time`] に聞く。
+    /// 使ってよいのは、曲の頭そのもの (曲の頭に書くテンポ) と、曲に置かれていないもの (スロットのクリップの長さなど) だけ。
+    #[must_use]
+    pub const fn tempo_at_start(&self) -> f64 {
+        self.tempo
+    }
+
+    /// 曲のどこでも同じテンポ。[`Tempo::of_the_whole_song`] と同じ例外で、同じときに消す。[`Bpm`] に丸める前の値なので、書き出す長さが
+    /// 1 フレームもずれない。
+    #[must_use]
+    pub const fn tempo_of_the_whole_song(&self) -> f64 {
+        self.tempo
+    }
+
+    /// 曲の頭の拍子。使ってよいところは、[`Project::tempo_at_start`] と同じ。
+    #[must_use]
+    pub const fn signature_at_start(&self) -> TimeSignature {
+        self.transport.time_signature
+    }
+}
+
 /// 曲のテンポ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tempo {
@@ -59,8 +89,9 @@ impl Tempo {
     }
 
     /// 曲のどこでも同じテンポ。曲の途中で変えられるようになる前に、消す (#306): 使っているのは、拍の長さを計画を作るときに
-    /// 決めているもの (クリップの索引、線の急なところ、拍に合わせたディレイ) と、曲の長さ。
-    pub(crate) const fn of_the_whole_song(&self) -> Bpm {
+    /// 決めているもの (クリップの索引、線の急なところ、拍に合わせたディレイ) と、曲の長さ、書き出し、バウンス、切れるクリップの警告。
+    #[must_use]
+    pub const fn of_the_whole_song(&self) -> Bpm {
         self.bpm
     }
 }
@@ -90,6 +121,23 @@ impl Meter {
     #[must_use]
     pub const fn at(&self, _position: Beats) -> TimeSignature {
         self.signature
+    }
+
+    /// `bar` 番め (0 から) の小節の頭と、その拍子。
+    #[must_use]
+    pub const fn bar(&self, bar: u64) -> (Beats, TimeSignature) {
+        let signature = self.signature;
+        let start = bar.saturating_mul(signature.bar().ticks());
+        (Beats::from_ticks(start), signature)
+    }
+
+    /// `position` を含む小節の番号 (0 から) と、その頭と、拍子。
+    #[must_use]
+    pub const fn bar_of(&self, position: Beats) -> (u64, Beats, TimeSignature) {
+        let signature = self.at(position);
+        let bar = position.ticks() / signature.bar().ticks();
+        let start = bar * signature.bar().ticks();
+        (bar, Beats::from_ticks(start), signature)
     }
 
     /// `position` と同じか、その後で最初の、`grid` の境界。

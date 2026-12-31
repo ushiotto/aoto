@@ -4,14 +4,20 @@ import { createOutlineStore } from "../logic/outlineStore";
 import { createPartStore, finestOf, type PartStore, type PartWish } from "../logic/partStore";
 import type { OutlineOf } from "../logic/sampleState";
 import { partOf, type WaveWindow } from "../logic/waveWindow";
-import type { OutlinePart, SampleOutline } from "../types";
+import type { OutlinePart, SampleOutline, TableOutline } from "../types";
 
-export { outlineOf } from "../logic/sampleState";
+export { outlineOf, tableOutlineOf } from "../logic/sampleState";
 
 /** 画面全体で 1 つの、波形の絵の置き場。どのスロットも、どの波形の欄も、ここから受け取る。 */
 const STORE = createOutlineStore(async (asset) => {
   const reading = await read({ op: "sample_outline", asset: { id: asset } });
   return reading?.sample_outline ?? null;
+});
+
+/** ウェーブテーブルの表にした音声ファイルの、並んだ波形の絵の置き場。 */
+const TABLES = createOutlineStore(async (asset) => {
+  const reading = await read({ op: "table_outline", asset: { id: asset } });
+  return reading?.table_outline ?? null;
 });
 
 /** 音声ファイルの、範囲を決めた絵を尋ねる。 */
@@ -44,6 +50,15 @@ export function useOutline({ asset, sha256, ready }: OutlineOf): SampleOutline |
   useEffect(() => (ready ? STORE.want({ sha256, asset }) : undefined), [ready, asset, sha256]);
   const subscribe = useCallback((changed: () => void) => STORE.subscribe(sha256, changed), [sha256]);
   const outline = useSyncExternalStore(subscribe, () => STORE.outline(sha256));
+  return ready ? outline : null;
+}
+
+/** 表の、並んだ波形の絵。まだ無い・表を選んでいないあいだは null。決まりは {@link useOutline} と同じ。 */
+export function useTableOutline(of: OutlineOf | null): TableOutline | null {
+  const [asset, sha256, ready] = [of?.asset, of?.sha256 ?? "", of?.ready === true];
+  useEffect(() => (ready && asset !== undefined ? TABLES.want({ sha256, asset }) : undefined), [ready, asset, sha256]);
+  const subscribe = useCallback((changed: () => void) => TABLES.subscribe(sha256, changed), [sha256]);
+  const outline = useSyncExternalStore(subscribe, () => TABLES.outline(sha256));
   return ready ? outline : null;
 }
 

@@ -173,6 +173,8 @@ export function requestToCli(request: Request): string {
       return liveLine("line-detail", [argument(request.track), envelopeText(request.target)]);
     case "sample_outline":
       return liveLine("sample-outline", [argument(request.asset)], partWords(request.part));
+    case "table_outline":
+      return liveLine("table-outline", [argument(request.asset)]);
     case "asset_restore":
       return liveLine("asset-restore", request.folder === undefined ? [] : [request.folder], optionWords(request));
     case "asset_collect":

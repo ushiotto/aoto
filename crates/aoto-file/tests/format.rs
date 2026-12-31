@@ -539,7 +539,7 @@ fn v2_file(undo: Value, project: Value, redo: Value, revision: u64) -> String {
 
 /// (テンポ, トラック名)。
 fn state(project: &aoto_core::Project) -> (f64, String) {
-    (project.tempo, project.tracks[0].name.clone())
+    (project.tempo_at_start(), project.tracks[0].name.clone())
 }
 
 // 独立レビュー (#77): それまでの例は `playing` がすべて null で、起動・停止の記録が実際に消えるところを見ていなかった。
@@ -575,7 +575,7 @@ fn launches_on_both_sides_of_the_cursor_leave_the_history_and_only_edits_remain(
     for command in [Command::Undo, Command::Redo, Command::Redo] {
         session.dispatch(&command).expect("history");
         assert_eq!(session.runtime().playing(), [], "{command:?}");
-        walked.push((session.project().tempo, session.revision().get()));
+        walked.push((session.project().tempo_at_start(), session.revision().get()));
     }
     assert_eq!(walked, [(111.0, 38), (174.5, 39), (144.0, 40)]);
     assert_eq!((session.undo_depth(), session.redo_depth()), (2, 0));
@@ -670,7 +670,7 @@ fn dropping_playing_keeps_the_current_project_and_merges_only_equal_neighbours()
     // いまの版のファイルは、同じ中身が隣り合っていても、そのまま (前の aoto は、何も変えない編集も履歴に残していた)。
     let value = |text: &str| serde_json::from_str::<Value>(text).expect("json");
     let mut session = Session::demo();
-    let start = session.project().tempo;
+    let start = session.project().tempo_at_start();
     for bpm in [start + 1.0, start] {
         let tempo = Command::TempoSet { bpm };
         session.dispatch(&tempo).expect("tempo");

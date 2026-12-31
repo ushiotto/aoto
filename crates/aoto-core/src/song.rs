@@ -728,7 +728,7 @@ impl Project {
             return Err(ValueError::EmptyScene.into());
         }
         let length = length.unwrap_or_else(|| {
-            let bar = self.transport.time_signature.bar().ticks();
+            let bar = self.time().meter().at(start).bar().ticks();
             let bars = longest.unwrap_or(Beats::ZERO).ticks().div_ceil(bar);
             Beats::from_ticks(bars.saturating_mul(bar))
         });

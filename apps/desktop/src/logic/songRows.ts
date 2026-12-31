@@ -4,6 +4,7 @@ import type { GroupRow } from "./songGroup";
 import type { Moving } from "./songMoving";
 import { songTracks } from "./songSight";
 import { sourceWords, type SourceWords } from "./songSource";
+import { meterOf } from "./timed";
 
 export interface SongRowShown {
   track: Track;
@@ -41,7 +42,7 @@ export function songRows(
       const landing = moving?.rows.find((row) => row.track.id === track.id);
       return {
         track,
-        words: sourceWords(view, track.id, project.transport.time_signature),
+        words: sourceWords(view, track.id, meterOf(project)),
         chosen: those(track, chosen),
         lifted: those(track, lifted),
         moving: moving && landing ? { ...landing, refusal: moving.refusal } : null,

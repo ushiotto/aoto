@@ -177,7 +177,7 @@ fn assert_same(name: &str, song: &[f32], expected: &[f32]) {
 
 /// 1 拍のフレーム数。
 fn beat_of(session: &Session, rate: u32) -> f64 {
-    60.0 * f64::from(rate) / session.project().tempo
+    60.0 * f64::from(rate) / session.project().tempo_at_start()
 }
 
 #[expect(
@@ -546,7 +546,7 @@ fn a_part_with_another_line_keeps_its_voices_and_one_with_other_notes_does_not()
     }
     let clock = aoto_engine::timeline::Timeline::new(
         aoto_core::SampleRate::new(SR).expect("a rate"),
-        aoto_core::Bpm::new(song.project().tempo).expect("a tempo"),
+        aoto_core::Bpm::new(song.project().tempo_at_start()).expect("a tempo"),
     );
     let at = clock.frame_at(Beats::from_f64(2.6).expect("beats")).get();
     let at = usize::try_from(at).expect("a frame");

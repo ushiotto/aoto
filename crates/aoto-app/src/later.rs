@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock};
 
 use aoto_core::{AssetId, FrameSpan, Identity, Project};
 use aoto_file::{assets::Seen, AssetCheck};
-use aoto_ipc::{AssetDepth, AssetState, AssetStatus, Looked, SampleOutline};
-use aoto_pcm::Sample;
+use aoto_ipc::{AssetDepth, AssetState, AssetStatus, Looked, SampleOutline, TableOutline};
+use aoto_pcm::{Sample, Table};
 
 use crate::app::asset_state;
 use crate::jobs::Disk;
@@ -27,12 +27,21 @@ pub(crate) struct Later {
 impl Later {
     /// する。`project` は、答えに載っているプロジェクト。
     pub(crate) fn done(self, project: &Project) -> Looked {
-        let outline = self.picture.map(|picture| Box::new(picture.draw()));
         let look = self.look.map(|look| look.at(project));
-        Looked {
-            sample_outline: outline,
-            ..look.unwrap_or_default()
+        let mut looked = look.unwrap_or_default();
+        match self.picture {
+            Some(Picture::Sound(drawing)) => looked.sample_outline = Some(Box::new(drawing.draw())),
+            Some(Picture::Table((asset, content), table)) => {
+                let waves = table.texts();
+                looked.table_outline = Some(Box::new(TableOutline {
+                    asset,
+                    content,
+                    waves,
+                }));
+            }
+            None => {}
         }
+        looked
     }
 }
 
@@ -96,6 +105,7 @@ impl Look {
             asset_folder: folder.map(|path| path.to_string_lossy().into_owned()),
             assets: states,
             sample_outline: None,
+            table_outline: None,
         }
     }
 
@@ -129,9 +139,17 @@ impl Look {
     }
 }
 
-/// 描く波形。描けることは、もう確かめてある。
+/// 描くもの。描けることは、もう確かめてある。
 #[derive(Clone)]
-pub(crate) struct Picture {
+pub(crate) enum Picture {
+    Sound(Drawing),
+    /// 表の、並んだ波形のすべて。
+    Table((AssetId, Identity), Table),
+}
+
+/// 描く波形。
+#[derive(Clone)]
+pub(crate) struct Drawing {
     pub(crate) named: (AssetId, Identity),
     pub(crate) sound: Sample,
     pub(crate) span: FrameSpan,
@@ -139,7 +157,7 @@ pub(crate) struct Picture {
     pub(crate) points: Option<u16>,
 }
 
-impl Picture {
+impl Drawing {
     fn draw(self) -> SampleOutline {
         let Self {
             named,

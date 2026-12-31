@@ -24,8 +24,7 @@ export interface SongMove {
 /** 曲の配置を、掴んで動かす (いくつも選んでいれば、その全部。⌥ なら写す)。動かさずに離せば、選ぶ。`marked` は、印を付けるもの。離したときにだけ、見せていた行き先へ、1 つ送る。 */
 export function useSongMove({ view, hand, choice, run }: SongWork, marked: SongWork["choice"]["chosen"]): SongMove {
   const { project, document } = view;
-  const { seen, width, stage } = hand;
-  const scale = { seen, width, signature: project.transport.time_signature };
+  const { scale, stage } = hand;
   const way = useOnWay(document, project.tracks, MOVED, run);
   const tracks = way.line;
   /** 描いている曲。 */

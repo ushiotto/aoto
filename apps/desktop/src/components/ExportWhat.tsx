@@ -6,6 +6,7 @@ import { NumberField, settling } from "./NumberField";
 import { OpButton } from "./OpButton";
 import { Pick } from "./Pick";
 import { ValueInput } from "./TextFields";
+import { meterOf, signatureAtStart } from "../logic/timed";
 
 interface Props {
   view: View;
@@ -16,13 +17,13 @@ interface Props {
 const WHAT_NAMES = { song: "曲", scene: "シーン", playing: "いま鳴っているもの" } as const;
 /** 曲の範囲の、片方の端。空なら、曲の頭・終わり。 */
 function EndField({ side, label, view, choices, choose }: Props & { side: "from" | "to"; label: string }) {
-  const signature = view.project.transport.time_signature;
-  const text = positionText(choices[side], signature);
+  const meter = meterOf(view.project);
+  const text = positionText(choices[side], meter);
   return (
     <ValueInput
       label={label}
       value={text}
-      on={`${JSON.stringify(choices[side])} ${formatSignature(signature)}`}
+      on={`${JSON.stringify(choices[side])} ${formatSignature(signatureAtStart(view.project))}`}
       read={(typed) => {
         const at = typed.trim() === "" ? null : parsePosition(typed);
         if (at === null && typed.trim() !== "") return null;

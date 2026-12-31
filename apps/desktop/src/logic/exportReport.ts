@@ -1,12 +1,15 @@
 // 書き出した結果を、書き出しの帯の知らせの文にする。
-import type { ExportFormat, ExportReport, StemReport, StemsReport } from "../types";
+import type { Asset, ExportFormat, ExportReport, StemReport, StemsReport } from "../types";
 import { fileName } from "./cli";
+import { assetIn } from "./soundIndex";
 
 /** 終わった書き出し。 */
 export interface Exported {
   out: string;
   format: ExportFormat;
   report: ExportReport;
+  /** 使えず、無音で書き出した音と表の、名前。 */
+  left?: readonly string[];
 }
 
 /** 途中で通らなくなった書き出し。 */
@@ -51,7 +54,7 @@ const loud = (over: number, format: ExportFormat): string =>
     ? `0 dB を超えた値が ${over} 個 (f32 なので、ファイルにはそのまま入っています)`
     : `0 dB を超えた値が ${over} 個 (${format} では、0 dB で切れて、音が割れています)`;
 
-/** 名前を挙げるステムの数。残りは、数だけ言う (トラックは 64 本まである)。 */
+/** 名前を挙げるステムと、使えなかった音の数。残りは、数だけ言う (トラックは 64 本まである)。 */
 const NAMED = 3;
 
 /** `01 Kick、02 Bass、03 Lead ほか 2 本`。 */
@@ -96,9 +99,24 @@ function stemNotes({ files, mastered }: StemsReport): string[] {
   ];
 }
 
+/** 書き出しの答え `report` で使えなかった音と表の名前 (同じファイルは 1 度だけ)。`assets` は、書き出した文書のもの。 */
+export function leftOut({ samples = [] }: ExportReport, assets: readonly Asset[] = []): string[] {
+  const names = samples
+    .filter(({ state }) => state !== "ready")
+    .flatMap(({ asset }) => assetIn(assets, asset)?.source.name ?? []);
+  return Array.from(new Set(names));
+}
+
+/** 使えなかった音を言う。`names` は、分かっている名前。 */
+function silentText(count: number, names: readonly string[]): string {
+  const shown = names.slice(0, NAMED).join("、");
+  const told = names.length > NAMED ? `${shown} など` : shown;
+  return `使えない音が ${count} 個 (無音で書き出しました)${told === "" ? "" : `: ${told}`}`;
+}
+
 export function exportNews(end: Exported | Unexported): ExportNews {
   if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, notes: [], warnings: [end.why] };
-  const { out, format, report } = end;
+  const { out, format, report, left = [] } = end;
   const { stems } = report;
   const mix = stems === undefined ? "" : "ミックス: ";
   const { samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
@@ -116,7 +134,7 @@ export function exportNews(end: Exported | Unexported): ExportNews {
       ...(over > 0 ? [`${mix}${loud(over, format)}`] : []),
       ...(cut === undefined ? [] : [`${mix}終わりで音が切れています (${db(cut)})`]),
       ...(stems === undefined ? [] : stemWarnings(stems, format)),
-      ...(silent > 0 ? [`使えない音が ${silent} 個 (無音で書き出しました)`] : []),
+      ...(silent > 0 ? [silentText(silent, left)] : []),
     ],
   };
 }

@@ -1,5 +1,6 @@
 // LFO の速さの名前。アプリが持つのは、1 周の拍数 (4 分音符が 1) か、1 秒に回る数だけ: 小節や付点は、いまの拍子での読み方。
-import type { LfoRate, TimeSignature } from "../types";
+import type { LfoRate, Project, TimeSignature } from "../types";
+import { signatureAtStart } from "./timed";
 
 export interface NamedRate {
   /** `1/8T` (三連)、`1/8D` (付点)、`2 小節`。 */
@@ -15,6 +16,9 @@ const SAME = 1e-9;
 const same = (a: number, b: number) => Math.abs(a - b) <= SAME * Math.max(1, Math.abs(b));
 
 export const barOf = ({ numerator, denominator }: TimeSignature): number => (numerator * 4) / denominator;
+
+/** 曲の頭の 1 小節 (拍)。LFO は曲に置かれていないので、曲の頭の拍子で読む。 */
+export const barAtStart = (project: Pick<Project, "transport">): number => barOf(signatureAtStart(project));
 
 /** 名前で選べる速さ。短い順。同じ長さに名前が 2 つあれば (3/4 拍子の付点 2 分音符と 1 小節)、小節で呼ぶ。 */
 export function rateChoices(signature: TimeSignature): readonly NamedRate[] {

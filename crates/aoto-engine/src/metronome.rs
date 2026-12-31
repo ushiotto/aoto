@@ -7,9 +7,9 @@
 use aoto_core::{SampleFrame, SampleRate};
 
 use crate::route::{max_compensation_frames, Line, Tap};
-use crate::song_time::Meter;
 use crate::timeline::Timeline;
 use crate::transport::Click;
+use aoto_core::Meter;
 
 /// 1 度に作るフレーム数。
 const CHUNK: usize = 256;

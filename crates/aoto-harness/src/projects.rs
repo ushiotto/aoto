@@ -1163,7 +1163,7 @@ pub fn all_tracks_warped_audio(semitones: f32) -> Result<Session, BuildError> {
     let warp = |track: usize| Command::ClipSetWarpTempo {
         track: track.into(),
         scene: ClipRef::from(1),
-        bpm: session.project().tempo * 2.0,
+        bpm: session.project().tempo_at_start() * 2.0,
     };
     let mut commands: Vec<Command> = (1..=MAX_TRACKS).map(warp).collect();
     commands.push(Command::SceneLaunch { scene: 1.into() });

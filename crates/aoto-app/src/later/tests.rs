@@ -114,7 +114,7 @@ fn many_turns_waiting_to_be_told_share_one_open_folder_and_one_look() {
     assert_eq!((open_folders(&waiting), desk.looks()), (1, 0));
     for (turn, news) in (0..200).zip(waiting) {
         let view = news.as_news();
-        assert!((view.project.tempo - (60.0 + f64::from(turn) / 2.0)).abs() < 1e-9);
+        assert!((view.project.tempo_at_start() - (60.0 + f64::from(turn) / 2.0)).abs() < 1e-9);
         assert_eq!((view.assets.len(), missing(&view)), (3, 0));
     }
     assert_eq!(desk.looks(), 3, "one look at each sound, for all of them");

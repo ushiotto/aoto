@@ -119,7 +119,7 @@ fn edits_stops_shows_and_the_tick_go_on_while_a_job_is_being_prepared() {
     assert_eq!(end.request, bench.import());
     let view = end.view.expect("the view after the import");
     assert_eq!(view.project.assets.len(), 1);
-    assert!((view.project.tempo - 99.0).abs() < 1e-9);
+    assert!((view.project.tempo_at_start() - 99.0).abs() < 1e-9);
 }
 
 /// 結果を誰に知らせるかは、始めた側で決まる: 画面が始めたら、待っている画面に。CLI が始めたら、外からの変更として

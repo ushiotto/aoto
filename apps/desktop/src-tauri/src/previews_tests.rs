@@ -304,6 +304,51 @@ fn a_part_of_a_clip_is_heard_alone_and_changes_nothing() {
     );
 }
 
+/// 曲のフォルダがなくなっていたら、読むところで断る。言葉は、頼んだところで断っていたときと同じで、音は出ない。
+#[test]
+fn a_part_of_a_clip_whose_folder_is_gone_fails_where_it_is_read() {
+    let rig = Rig::new();
+    let path = rig.sound("steps.wav", RATE, &[(4_800, 0.1)]);
+    let songs = rig.dir.join("songs");
+    std::fs::create_dir(&songs).expect("dir");
+    let song = songs.join("one.aoto");
+    rig.run(&Request::Save {
+        path: Some(song.clone()),
+        overwrite: None,
+        expected: ANY,
+    });
+    rig.run(&Request::dispatch(Command::SceneAdd {
+        name: "S".to_owned(),
+    }));
+    rig.run(&Request::AssetImport {
+        path,
+        into: Some(aoto_ipc::ImportTarget::NewAudioTrack { scene: 1.into() }),
+        seen: None,
+        expected: ANY,
+    });
+    std::fs::rename(&songs, rig.dir.join("away")).expect("gone");
+    rig.run(&Request::ClipHear {
+        track: 1.into(),
+        scene: 1.into(),
+        start: 0,
+        end: 4_800,
+        over: false,
+        expected: ANY,
+    });
+    rig.read();
+    assert!(rig.pump(BLOCK).iter().all(|value| *value == 0.0));
+    rig.tick(10);
+    let PreviewState::Failed { refusal } = rig.sound_now().state else {
+        panic!("{:?}", rig.sound_now());
+    };
+    let gone = aoto_file::AssetFolder::of_project(&aoto_file::Disk, &song);
+    assert_eq!(refusal.message, gone.expect_err("gone").to_string());
+    assert!(rig
+        .sound_now()
+        .path
+        .starts_with(songs.join("one.aoto.assets")));
+}
+
 #[test]
 fn a_file_of_another_rate_keeps_its_length() {
     let rig = Rig::new();

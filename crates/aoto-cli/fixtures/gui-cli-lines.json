@@ -284,6 +284,21 @@
   {
     "request": {
       "op": "asset_import",
+      "path": "/tmp/wave.wav",
+      "into": {
+        "type": "table",
+        "track": {
+          "id": 7
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live asset-import /tmp/wave.wav --table id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "asset_import",
       "path": "/tmp/break.wav",
       "into": {
         "type": "new_audio_track",
@@ -411,6 +426,15 @@
       "asset": 2
     },
     "line": "aoto --live sample-outline 2"
+  },
+  {
+    "request": {
+      "op": "table_outline",
+      "asset": {
+        "id": 40
+      }
+    },
+    "line": "aoto --live table-outline id:40"
   },
   {
     "request": {

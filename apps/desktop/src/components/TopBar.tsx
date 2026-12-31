@@ -2,7 +2,7 @@ import { fileName } from "../logic/cli";
 import { tooltipOf } from "../logic/keyHelp";
 import type { OperationId } from "../logic/keymap";
 import type { FileAction } from "../logic/fileRequests";
-import { addAudioTrack, addScene, addTrack, formatTempo, REDO, stepTempo, UNDO } from "../logic/trackCommands";
+import { addAudioTrack, addScene, addTrack, tempoText, REDO, stepTempo, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
 import { AddButton } from "./AddButton";
@@ -39,7 +39,7 @@ export function TopBar({ view, run, runFile, song, showSong }: Props) {
         >
           −
         </OpButton>
-        <strong>{formatTempo(project.tempo)}</strong>
+        <strong>{tempoText(project)}</strong>
         <span className="dim">BPM</span>
         <OpButton
           operation="tempo_up"

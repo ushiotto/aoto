@@ -5,6 +5,7 @@ import { LFO_NAMES, setRate, type LfoAt } from "../logic/lfo";
 import { namedRate, rateChoices, rateIn, rateText, sameRate, typedRate, type RateUnit } from "../logic/lfoRate";
 import type { LfoRate as Rate, Project } from "../types";
 import { EditInput } from "./TextFields";
+import { signatureAtStart, tempoAtStart } from "../logic/timed";
 
 interface Props {
   at: LfoAt;
@@ -18,8 +19,8 @@ const UNITS = { beats: "拍", hz: "Hz" } as const;
 
 /** 1 周の長さ。名前のある長さを選ぶか、拍か Hz で打ち込む。名前のない長さは、いまの値として一覧の頭に出る。 */
 export function LfoRate({ at, label, rate, project, run }: Props) {
-  const { tempo, transport } = project;
-  const signature = transport.time_signature;
+  const tempo = tempoAtStart(project);
+  const signature = signatureAtStart(project);
   const { root, land } = useLanding<HTMLSelectElement, null>((select) => select);
   // 打ち込みは、はじめたときの速さに対してだけのもの。
   const [typing, setTyping] = useBound<{ unit: RateUnit; from: Rate }>((held) =>
