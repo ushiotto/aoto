@@ -433,10 +433,11 @@ mod tests {
                 "{kind:?}"
             );
         }
-        // macOS は、許可がないことを 2 つの番号で言う (アクセス権の 13 と、プライバシーの設定の 1)。
-        for code in [1, 13] {
+        // `ErrorKind` は同じでも、することが違う: アクセス権 (13) と、プライバシーの設定やロック (1)。
+        let codes = [(13, DiskRefusal::Forbidden), (1, DiskRefusal::NotAllowed)];
+        for (code, why) in codes {
             let source = io::Error::from_raw_os_error(code);
-            assert_eq!(DiskRefusal::from(&source), DiskRefusal::Forbidden, "{code}");
+            assert_eq!(DiskRefusal::from(&source), why, "{code}");
         }
     }
 

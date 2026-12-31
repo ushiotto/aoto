@@ -458,7 +458,7 @@ fn the_sounds_of_a_folder_that_is_gone_stay_and_say_so() {
         assert_eq!(missing, [false, true]);
         let folders = shelf.home.overview().expect("overview").folders;
         assert!(
-            matches!(&folders[1].state, FolderState::Missing(why, tally) if !why.is_empty() && tally.files == 1)
+            matches!(&folders[1].state, FolderState::Missing(why, tally) if !why.text.is_empty() && why.code == Some(2) && tally.files == 1)
         );
     }
     // リンクに替えられたフォルダは、たどらない。

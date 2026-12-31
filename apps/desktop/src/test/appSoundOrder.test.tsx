@@ -52,10 +52,9 @@ test("the sounds of the words before are not shown under new words while asking"
 });
 
 test("a folder that cannot be read is not called empty", async () => {
-  const problem = "No such file or directory (os error 2)";
   answering(
     searchFinds({
-      folders: [{ path: DRUMS, state: "missing", problem }],
+      folders: [{ path: DRUMS, state: "missing", problem: "in English", why: "gone" }],
       index: { state: "ready", sounds: 0 },
       page: { sounds: [], matched: 0 },
     }),

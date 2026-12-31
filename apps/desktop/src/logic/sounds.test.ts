@@ -66,21 +66,27 @@ test("a folder says how far it was looked at", () => {
   expect(folderText(folder({ state: "missing", problem: "gone" }))).toBe("読めない (前に調べた 1,234 個)");
 });
 
-test.each([
-  ["No such file or directory (os error 2)", "Drums が見つかりません。つないでから"],
-  ["Operation not permitted (os error 1)", "Drums を読む許可がありません。システム設定の"],
-  ["Permission denied (os error 13)", "Drums を読む許可がありません。フォルダのアクセス権"],
-  ["Input/output error (os error 5)", "Drums を読めません: Input/output error (os error 5)"],
-  ["it is a link", "Drums を読めません: it is a link"],
-])("a folder that failed with %s says what to do", (problem, says) => {
-  expect(missingTexts([folder(), folder({ state: "missing", problem })])).toEqual([expect.stringContaining(says)]);
+test.each<[SoundFolder["why"], string]>([
+  ["gone", "Drums が見つかりません。つないでから"],
+  ["not_allowed", "Drums を読む許可がありません。システム設定の"],
+  ["forbidden", "Drums を読む許可がありません。フォルダのアクセス権"],
+  ["other", "Drums を読めません: it is odd"],
+  [undefined, "Drums を読めません: it is odd"],
+])("a folder that failed for the reason %s says what to do", (why, says) => {
+  const missing = folder({ state: "missing", problem: "it is odd", ...(why && { why }) });
+  expect(missingTexts([folder(), missing])).toEqual([expect.stringContaining(says)]);
 });
 
-const away = (name: string, problem: string) => folder({ path: `/Volumes/${name}`, state: "missing", problem });
+const away = (name: string, problem: string, why?: SoundFolder["why"]) =>
+  folder({ path: `/Volumes/${name}`, state: "missing", problem, ...(why && { why }) });
 
 test("folders that failed for the same reason are told together", () => {
-  const gone = "No such file or directory (os error 2)";
-  const texts = missingTexts([away("A", gone), away("B", "it is a link"), away("C", gone), away("D", "it is odd")]);
+  const texts = missingTexts([
+    away("A", "x", "gone"),
+    away("B", "it is a link"),
+    away("C", "y", "gone"),
+    away("D", "it is odd", "other"),
+  ]);
   expect(texts).toHaveLength(2);
   expect(texts[0]).toContain("A ほか 1 個のフォルダが見つかりません");
   expect(texts[1]).toBe("B ほか 1 個のフォルダを読めません: it is a link");

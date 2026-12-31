@@ -1,5 +1,5 @@
 // 音のフォルダと、見つけた音: 依頼と、画面に出す言葉。探す手順は soundSearch.ts。
-import type { Request, SoundCursor, SoundEntry, SoundFolder, SoundProblem, SoundReport } from "../types";
+import type { DiskRefusal, Request, SoundCursor, SoundEntry, SoundFolder, SoundProblem, SoundReport } from "../types";
 import { fileName } from "./cli";
 import { plain } from "./plainText";
 import type { OutsideRequest } from "./request";
@@ -38,14 +38,14 @@ export function folderText({ state, found }: SoundFolder): string {
   return state === "missing" ? `読めない (前に調べた ${sounds})` : sounds;
 }
 
-/** OS の断りの番号 (macOS と Linux で同じ) のうち、することが分かっているもの。 */
-const REFUSED: Readonly<Record<string, string>> = {
-  1: "を読む許可がありません。システム設定の「プライバシーとセキュリティ」で許してから、調べ直してください",
-  2: "が見つかりません。つないでから、調べ直してください",
-  13: "を読む許可がありません。フォルダのアクセス権を変えてから、調べ直してください",
+/** 読めなかった理由のうち、することが分かっているもの。 */
+const REFUSED: Readonly<Partial<Record<DiskRefusal, string>>> = {
+  not_allowed: "を読む許可がありません。システム設定の「プライバシーとセキュリティ」で許してから、調べ直してください",
+  gone: "が見つかりません。つないでから、調べ直してください",
+  forbidden: "を読む許可がありません。フォルダのアクセス権を変えてから、調べ直してください",
 };
 
-const reasonOf = ({ problem = "" }: SoundFolder) => REFUSED[/\(os error (\d+)\)$/u.exec(problem)?.[1] ?? ""];
+const reasonOf = ({ why }: SoundFolder) => (why === undefined ? undefined : REFUSED[why]);
 
 /**
  * 最後に調べたとき読めなかったフォルダと、すること。同じ理由のものは 1 つにまとめる: 何個あっても、音の一覧を押し出さない
