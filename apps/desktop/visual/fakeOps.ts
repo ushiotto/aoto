@@ -86,7 +86,8 @@ export const isAudio = (request: DocumentRequest | AudioRequest): request is Aud
 
 /** 尋ねるか、聞くだけの依頼。何も変えないので、見ていた文書だけを添える。 */
 const asksOnly = (request: DocumentRequest) =>
-  request.op === "clip_hear" || (request.op === "clip_slice" && request.order.dry_run === true);
+  request.op === "clip_hear" ||
+  ((request.op === "clip_slice" || request.op === "table_cut") && request.order.dry_run === true);
 
 /** 依頼の前提 (見ていた文書と revision) が、いまと同じか。変える依頼には、必ず両方が付いている。 */
 export function expectsCurrent(request: DocumentRequest, view: WholeView): boolean {

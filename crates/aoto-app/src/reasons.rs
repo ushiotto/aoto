@@ -80,6 +80,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::ExportRunning { .. }
         | Error::ManySearches
         | Error::ReadReplaced
+        | Error::QuestionGaveWay
         | Error::NotAnswering
         | Error::IndexNotAnswering
         | Error::NoSuchJob

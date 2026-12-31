@@ -122,6 +122,14 @@ fn decode(file: impl Read, source: &AssetSource) -> Result<Pcm, Unloaded> {
     loader.finish().ok_or(Unloaded::Damaged)
 }
 
+/// プロジェクトの外の、読んだ音。
+pub struct LooseSound {
+    pub name: String,
+    pub sound: Pcm,
+    /// 読んだファイルのしるし。次に `seen` として渡すと、同じ中身のときだけ読む。
+    pub seen: Option<Token>,
+}
+
 /// プロジェクトの外の WAV `path` を、名前と一緒に読む。長くかかる。`seen` があれば、索引で見つけた音のしるし。`most` バイトのメモリに
 /// 入らないか、確保できなければ、`None`。
 ///
@@ -134,7 +142,7 @@ pub fn read_sound(
     path: &Path,
     seen: Option<&Token>,
     most: u64,
-) -> Result<Option<(String, Pcm)>, FileError> {
+) -> Result<Option<LooseSound>, FileError> {
     let original = match seen {
         Some(seen) => Original::listed(progress, path, seen)?,
         None => Original::open(progress, path)?,
@@ -171,7 +179,11 @@ pub fn read_sound(
     }
     let name = path.file_name().unwrap_or(path.as_os_str());
     let sound = loader.finish().ok_or_else(broken)?;
-    Ok(Some((name.to_string_lossy().into_owned(), sound)))
+    Ok(Some(LooseSound {
+        name: name.to_string_lossy().into_owned(),
+        sound,
+        seen: original.token(),
+    }))
 }
 
 /// `wav` を終わりまで読み、チャンネル交互のサンプルを、ひとかたまりずつ `each` に渡す。返すのは、読み終えた入力。

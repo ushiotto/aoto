@@ -166,7 +166,7 @@ test("src/types.ts only re-exports the generated types", () => {
 test("src/parameters.ts only re-exports the generated parameter table", () => {
   expect(
     parametersEntry,
-    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・デバイスの名前 (DEVICES.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts)・パッドの数の上限 (PAD_LIMITS.ts)・まとめて取り込むファイルの数の上限 (IMPORT_LIMITS.ts)・バウンスの上限 (BOUNCE_LIMITS.ts)・曲の配置のいちばん短い長さ (MIN_PLACEMENT.ts)・曲の限り (SONG_LIMIT.ts)・クリップの長さの上限 (CLIP_LIMIT.ts)・断られた理由の文に入れる上限 (LIMITS.ts)・ウェーブテーブルの絵 (WAVE_SHAPES.ts)・Command の表 (COMMANDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
+    "src/parameters.ts は、生成されたパラメータの表 (src/bindings/PARAMETERS.ts) と、エンジンの遅れの表 (LATENCY_FRAMES.ts)・ループのつなぎ方の長さ (SAMPLE_JOIN.ts)・チェーンの部分 (CHAIN_PARTS.ts)・デバイスの名前 (DEVICES.ts)・スケールの音 (SCALES.ts)・ワープのもとのテンポの範囲 (WARP_TEMPOS.ts)・伸び縮みさせるループの重ね方 (WARP_JOIN.ts)・波形の絵の点の数の上限 (OUTLINE_LIMIT.ts)・ノートをそろえる格子 (QUANTIZE_GRIDS.ts)・ラックとチェーンの数の上限 (RACK_LIMITS.ts)・パッドの数の上限 (PAD_LIMITS.ts)・まとめて取り込むファイルの数の上限 (IMPORT_LIMITS.ts)・バウンスの上限 (BOUNCE_LIMITS.ts)・音から切る表の 1 周期の範囲 (TABLE_CUT_LIMITS.ts)・曲の配置のいちばん短い長さ (MIN_PLACEMENT.ts)・曲の限り (SONG_LIMIT.ts)・クリップの長さの上限 (CLIP_LIMIT.ts)・断られた理由の文に入れる上限 (LIMITS.ts)・ウェーブテーブルの絵 (WAVE_SHAPES.ts)・Command の表 (COMMANDS.ts) をそのまま再 export するだけのファイルです。範囲・単位・既定値・選べる値を手で書かない: Rust の表 (crates/aoto-core/src/parameters.rs、ミキサーは mixer.rs) を変えて scripts/gen-types.sh を実行してください。",
   ).toEqual([
     'export { CHAIN_PARTS } from "./bindings/CHAIN_PARTS";',
     'export { CLIP_LIMIT } from "./bindings/CLIP_LIMIT";',
@@ -179,6 +179,7 @@ test("src/parameters.ts only re-exports the generated parameter table", () => {
     'export { PAD_LIMITS } from "./bindings/PAD_LIMITS";',
     'export { QUANTIZE_GRIDS } from "./bindings/QUANTIZE_GRIDS";',
     'export { BOUNCE_LIMITS } from "./bindings/BOUNCE_LIMITS";',
+    'export { TABLE_CUT_LIMITS } from "./bindings/TABLE_CUT_LIMITS";',
     'export { RACK_LIMITS } from "./bindings/RACK_LIMITS";',
     'export { SAMPLE_JOIN } from "./bindings/SAMPLE_JOIN";',
     'export { SCALES } from "./bindings/SCALES";',

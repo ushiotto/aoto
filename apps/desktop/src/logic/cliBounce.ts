@@ -71,7 +71,7 @@ function cycleWords(cycle: TableCycle): string[] {
 
 /** 音から表を切る行。 */
 export function tableLine(request: Extract<Request, { order: TableCutOrder }>): string {
-  const { source, track, start, end, cycle, waves, fade, dry_run } = request.order;
+  const { source, track, start, end, cycle, waves, fade, dry_run, outline } = request.order;
   const words = [
     ...cycleWords(cycle),
     `--waves=${waves}`,
@@ -79,6 +79,7 @@ export function tableLine(request: Extract<Request, { order: TableCutOrder }>): 
     ...(end === undefined ? [] : [`--end=${end}`]),
     `--fade=${fade}`,
     ...(dry_run === true ? ["--dry-run"] : []),
+    ...(outline === true ? ["--outline"] : []),
   ];
   return liveLine("table-cut", [argument(track)], [...sourceWords(source), ...optionWords(request)], words);
 }

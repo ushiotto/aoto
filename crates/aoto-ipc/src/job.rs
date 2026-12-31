@@ -106,6 +106,8 @@ pub enum JobKind {
     Bounce,
     /// 音から波形を切って、ウェーブテーブルの表にする。
     TableCut,
+    /// 切るところを答えるだけで、何も変えない。ほかの仕事が始まると、場所を譲ってやめる。
+    TableAsk,
     /// MIDI ファイルを読む・クリップにする・書く。
     Midi,
 }
@@ -135,6 +137,7 @@ impl JobKind {
             Self::Export => "export",
             Self::Bounce => "bounce",
             Self::TableCut => "table_cut",
+            Self::TableAsk => "table_ask",
         }
     }
 }

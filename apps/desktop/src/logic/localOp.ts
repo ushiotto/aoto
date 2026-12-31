@@ -14,11 +14,35 @@ export type Area =
   | "line"
   | "warp"
   | "slice"
+  | "table"
   | "lfo"
   | "browser"
   | "pads"
   | "chain"
   | "dialog";
+
+/** 部品が名乗れる場所。 */
+export type Declarable = Exclude<Area, "global">;
+
+/** 属性に書かれた文字が、場所の名前か。 */
+export const isArea = (name: string | null): name is Declarable =>
+  name === "grid" ||
+  name === "track" ||
+  name === "scene" ||
+  name === "song" ||
+  name === "roll" ||
+  name === "velocity" ||
+  name === "clip" ||
+  name === "lane" ||
+  name === "line" ||
+  name === "warp" ||
+  name === "slice" ||
+  name === "table" ||
+  name === "browser" ||
+  name === "pads" ||
+  name === "lfo" ||
+  name === "chain" ||
+  name === "dialog";
 
 /** 開いているクリップの欄の中か。 */
 export const inRoll = (area: Area): boolean =>

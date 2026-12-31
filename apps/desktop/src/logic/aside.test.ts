@@ -28,6 +28,15 @@ test("an export is followed next to the others, and is over when its own end is 
   expect(working(running, done)).toMatchObject({ job: { id: "a.1" }, exporting: null });
 });
 
+test("a question is not a job that others wait for, and a job that takes its place is", () => {
+  const question = job("a.1", { kind: "table_ask" });
+  const asking = working(START, view({ sequence: "5", job: question }));
+  expect(asking).toMatchObject({ job: null, asking: { id: "a.1" } });
+  const started = job("a.2", { kind: "import" });
+  expect(working(asking, view({ sequence: "6", job: started }))).toMatchObject({ job: { id: "a.2" }, asking: null });
+  expect(working(asking, view({ sequence: "6" }))).toMatchObject({ job: null, asking: null });
+});
+
 const after = (request: Request) => {
   const { shelved, sounded } = changedBy(NOTHING_ASIDE, request);
   return [shelved, sounded];

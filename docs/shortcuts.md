@@ -99,6 +99,8 @@
 | 次の切れ目を選ぶ | ⌘→ | 切れ目の帯 | — |
 | 前の切れ目を選ぶ | ⌘← | 切れ目の帯 | — |
 | 選んだ切れ目を消す | ⌫ / ⌦ | 切れ目の帯 | — |
+| 音から切る範囲の端を動かす (←→ 音の長さの 1/100) | ← / → | 音から切る範囲の端 | — |
+| 音から切る範囲の端を細かく動かす (←→ 1/1000) | ⇧← / ⇧→ | 音から切る範囲の端 | — |
 | LFO の量か始まりを 5 % 動かす | ← / → / ↑ / ↓ | LFO のつまみ | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |
 | LFO の量か始まりを 1 % 動かす | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | LFO のつまみ | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |
 | フォーカスのある LFO の先を外す | ⌫ / ⌦ | LFO のつまみ | `aoto --live lfo-clear-target` |
@@ -264,6 +266,10 @@
 | 選んだ切れ目を、ボタンで消す | — | Tab でボタンへ移り、Enter か Space | — |
 | 切り分けの結果の知らせを片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 切り分けたあとで、2 重に聞こえるもとのトラックをミュートする | — | 切り分けた知らせの「もとをミュート」へ Tab で移り、Enter か Space | `aoto --live track-set-mute` |
+| 音から表を切る欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| 切る音を、プロジェクトの音声ファイルから選ぶ (まだ切らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live table-cut <TRACK> (--asset=<ASSET> \| --file=<PATH>) [--dry-run]` |
+| 切る音を、WAV のファイルから選ぶ (まだ切らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live table-cut <TRACK> (--asset=<ASSET> \| --file=<PATH>) [--dry-run]` |
+| 選んだとおりに音から表を切り、このトラックで鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live table-cut <TRACK> (--asset=<ASSET> \| --file=<PATH>) [--dry-run]` |
 | オーディオクリップの波形で、見えていないハンドルかマーカーのところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
 | LFO を足す (1 小節のサイン) | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-add` |
 | LFO を消す | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-remove` |
