@@ -55,6 +55,6 @@ export const CARRY_SHOTS: Shot[] = [
     script: "demo",
     dialogs: { script: "clips", presses: [], slot: { right: 6, down: 3 }, shows: null },
     files: { names: Array.from({ length: 12 }, (_, at) => `Break ${String(at + 1)}.wav`), to: "Loops シーン4 空" },
-    seen: { ".clip.refused": 1, ".drop-note": 1 },
+    seen: { ".clip.refused": 1, ".drop-note": 1, ".sample-search": 1, "[data-operation=asset_import]": 1 },
   },
 ];

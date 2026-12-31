@@ -8,12 +8,12 @@ use aoto_ipc::{RecoveredNotes, SlotRef};
 
 use super::rig::*;
 
-const STOP: Request = Request::RecordStop {
+pub const STOP: Request = Request::RecordStop {
     take: None,
     expected: Expected::NOTHING,
 };
 
-fn start(scene: usize) -> Request {
+pub fn start(scene: usize) -> Request {
     Request::RecordStart {
         slot: SlotRef {
             track: 1.into(),
@@ -25,7 +25,7 @@ fn start(scene: usize) -> Request {
 }
 
 /// アームしたトラックが 1 本、空のシーンが 1 つ。
-fn session(tempo: f64) -> Session {
+pub fn session(tempo: f64) -> Session {
     let mut session = Session::default();
     let quantize = LaunchQuantize::Bar;
     for command in [
@@ -43,7 +43,7 @@ fn session(tempo: f64) -> Session {
     session
 }
 
-fn key(frame: u64, key: u8, velocity: Option<u8>) -> (u64, LiveDeed) {
+pub fn key(frame: u64, key: u8, velocity: Option<u8>) -> (u64, LiveDeed) {
     let message = match velocity {
         Some(velocity) => MidiMessage::NoteOn {
             channel: 0,
@@ -57,7 +57,7 @@ fn key(frame: u64, key: u8, velocity: Option<u8>) -> (u64, LiveDeed) {
 }
 
 /// 弾くものを、いつ届くか (頭からのフレーム) の順に渡す。
-fn hand_over(rig: &Rig, mut keys: Vec<(u64, LiveDeed)>) {
+pub fn hand_over(rig: &Rig, mut keys: Vec<(u64, LiveDeed)>) {
     keys.sort_by_key(|(frame, _)| *frame);
     rig.deck.0.lock().expect("stage").keys = keys.into();
 }

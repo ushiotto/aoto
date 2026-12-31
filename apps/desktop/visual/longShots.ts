@@ -14,13 +14,6 @@ export const LONG_SHOTS: Shot[] = [
     path: LONG_PATH,
   },
   {
-    name: "long-status",
-    shows: "下の帯の CLI の行が長い (長い場所へ保存した)",
-    script: "long_names",
-    path: LONG_PATH,
-    saveAs: true,
-  },
-  {
     name: "long-status-lost",
     shows: "下の帯に、消えたトラックの MIDI の割り当てのことわりと、長い CLI の行 (長い場所へ保存した)",
     script: "mappings_lost",

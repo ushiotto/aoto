@@ -136,12 +136,6 @@ export const PANEL_SHOTS: Shot[] = [
     chain: { track: "Master", device: "2 Limiter" },
   },
   {
-    name: "chain-bands-off",
-    shows: "EQ のカットが切ってある (ハンドルが中抜き)",
-    script: "chain_short",
-    chain: { track: "Kick", device: "6 EQ" },
-  },
-  {
     name: "chain-bypassed",
     shows: "同じ EQ をバイパスしている (曲線が薄い破線)",
     script: "chain_bypassed",

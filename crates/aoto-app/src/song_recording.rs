@@ -580,7 +580,7 @@ impl App {
         self.begin_passes_anew(&lines.targets);
         self.hold_assets();
         self.lend_samples();
-        self.sound.publish(&self.document);
+        self.sound.publish(&mut self.document, &mut self.notes);
         Ok((laying, true))
     }
 }
