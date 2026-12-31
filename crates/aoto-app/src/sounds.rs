@@ -27,9 +27,9 @@ use aoto_file::sounds::{
 };
 use aoto_file::{Progress, LOCK_WAIT};
 use aoto_ipc::{
-    Job, JobId, JobKind, JobState, Request, SoundCount, SoundCursor, SoundEntry, SoundFolder,
-    SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem, SoundQuery,
-    SoundReport, SoundSeen, SoundShape, SoundSkip,
+    DiskRefusal, Job, JobId, JobKind, JobState, Request, SoundCount, SoundCursor, SoundEntry,
+    SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
+    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip,
 };
 
 use crate::jobs::{Disk, Stopped};
@@ -269,15 +269,22 @@ fn report(overview: Overview) -> SoundReport {
 }
 
 fn folder(folder: Folder) -> SoundFolder {
+    let mut why = None;
     let (state, problem, tally) = match folder.state {
         FolderState::Unscanned => (SoundFolderState::Unscanned, None, None),
         FolderState::Scanned(tally) => (SoundFolderState::Scanned, None, Some(tally)),
-        FolderState::Missing(why, tally) => (SoundFolderState::Missing, Some(why), Some(tally)),
+        FolderState::Missing(unread, tally) => {
+            why = unread
+                .code
+                .map(|code| DiskRefusal::from(&std::io::Error::from_raw_os_error(code)));
+            (SoundFolderState::Missing, Some(unread.text), Some(tally))
+        }
     };
     SoundFolder {
         path: folder.path.to_string_lossy().into_owned(),
         state,
         problem,
+        why,
         found: tally.map(count),
     }
 }

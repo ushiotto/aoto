@@ -199,6 +199,23 @@ pub struct Folder {
     pub state: FolderState,
 }
 
+/// フォルダを読めなかった理由。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub text: String,
+    /// OS が断ったなら、その番号。
+    pub code: Option<i32>,
+}
+
+impl Unread {
+    fn of(error: &std::io::Error) -> Self {
+        Self {
+            text: error.to_string(),
+            code: error.raw_os_error(),
+        }
+    }
+}
+
 /// 見るフォルダの、いまの索引での状態。いまのディスクは見ていない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderState {
@@ -207,7 +224,7 @@ pub enum FolderState {
     /// 調べてある。
     Scanned(Tally),
     /// 最後に調べたとき、読めなかった (理由つき)。音は、その前に調べたときのもの。
-    Missing(String, Tally),
+    Missing(Unread, Tally),
 }
 
 /// 見るフォルダと、索引の状態。
@@ -590,7 +607,13 @@ fn overview_of(folders: &[PathBuf], roots: &[Root], index: IndexState) -> Overvi
     let state = |path: &PathBuf| {
         let found = roots.iter().find(|root| root.path == *path);
         found.map_or(FolderState::Unscanned, |found| match &found.missing {
-            Some(why) => FolderState::Missing(why.clone(), found.tally.clone()),
+            Some(why) => {
+                let why = Unread {
+                    text: why.clone(),
+                    code: found.code,
+                };
+                FolderState::Missing(why, found.tally.clone())
+            }
             None => FolderState::Scanned(found.tally.clone()),
         })
     };
