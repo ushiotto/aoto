@@ -22,7 +22,7 @@ beforeEach(() => {
   serve(view({ project: studio() }));
 });
 
-test("a take opens into its laps, any of which goes into the slot, and one that lost its laps closes", async () => {
+test("a take opens into its laps, any of which goes into the slot, and a take that is gone leaves no rows", async () => {
   await renderApp();
   await openTakes(takeList(lappedTake(), storedTake({ take: "b.1", scene_name: "Chorus" })));
   expect(rows()).toHaveLength(2);
