@@ -366,12 +366,15 @@ pub struct ClipParamDescriptor {
 }
 
 /// オーディオクリップの値が通らなかった理由。
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[error("{param} must be {allowed}, found {found}")]
 pub struct ClipParamError {
     pub param: ClipParam,
     /// 取れる値の説明 ([`ClipParamDescriptor::allowed`])。
     pub allowed: String,
+    #[serde(with = "crate::found::single")]
+    #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
     pub found: f32,
 }
 

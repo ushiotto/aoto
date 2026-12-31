@@ -765,7 +765,9 @@ impl Device {
 }
 
 /// チェーンの決まりに反する操作。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", content = "of", rename_all = "snake_case")]
 pub enum ChainError {
     /// 音源を、挿す・消す・動かす・バイパスする操作。
     #[error(

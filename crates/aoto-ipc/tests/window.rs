@@ -198,7 +198,10 @@ fn failures() -> Vec<Failure> {
         Failure::BadRequest { message: message() },
         Failure::Timeout,
         Failure::Busy,
-        Failure::Rejected { message: message() },
+        Failure::Rejected {
+            message: message(),
+            why: None,
+        },
         Failure::Stale { message: message() },
         Failure::Conflict {
             message: message(),
