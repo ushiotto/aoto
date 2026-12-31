@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::CommandError;
 use crate::ids::{ClipId, ClipRef, InvalidSelector, TrackId};
 use crate::time::{Beats, TimeSignature, TICKS_PER_BEAT};
+use crate::value_error::{FollowOf, ValueError};
 
 /// 間隔の数 ([`FollowAction::count`]) の上限。
 pub const MAX_FOLLOW_COUNT: u16 = 1_024;
@@ -193,11 +194,7 @@ pub struct FollowAction {
 impl FollowAction {
     /// 値が、コマンドの範囲に入っているか。
     pub(crate) fn check(&self) -> Result<(), CommandError> {
-        check_values(
-            self.count,
-            (self.chance_a, self.chance_b),
-            ("loops, beats or bars", "clip-clear-follow"),
-        )
+        check_values(self.count, (self.chance_a, self.chance_b), FollowOf::Clip)
     }
 
     /// 名指ししているクリップ。
@@ -252,27 +249,21 @@ impl FollowAction {
     }
 }
 
-/// 間隔の数 `count` と、2 つの重みが、範囲に入っているか。`units` は使える単位、`clears` は設定をなくすコマンド。
+/// 間隔の数 `count` と、2 つの重みが、範囲に入っているか。`of` は、設定の持ち主。
 pub(crate) fn check_values(
     count: u16,
     chances: (u8, u8),
-    (units, clears): (&str, &str),
+    of: FollowOf,
 ) -> Result<(), CommandError> {
-    let refuse = |problem: String| Err(CommandError::InvalidValue(problem));
+    let refuse = |why: ValueError| Err(why.into());
     if !(1..=MAX_FOLLOW_COUNT).contains(&count) {
-        return refuse(format!(
-            "a follow action happens after 1 to {MAX_FOLLOW_COUNT} {units}"
-        ));
+        return refuse(ValueError::FollowCount { of });
     }
     if chances.0.max(chances.1) > MAX_FOLLOW_CHANCE {
-        return refuse(format!(
-            "the chance of a follow action must be 0 to {MAX_FOLLOW_CHANCE}"
-        ));
+        return refuse(ValueError::FollowChance);
     }
     if chances == (0, 0) {
-        return refuse(format!(
-            "one of the two follow actions needs a chance above 0 ({clears} removes both)"
-        ));
+        return refuse(ValueError::NoFollowChance { of });
     }
     Ok(())
 }

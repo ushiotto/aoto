@@ -133,7 +133,8 @@ fn export_bindings_refusals() {
         }
         let json = serde_json::to_value(&why).expect("write");
         let inside = json.get("of").map_or_else(Vec::new, by_id);
-        let pointing = inside.into_iter().filter_map(|of| {
+        let pointed = inside.into_iter().filter(|of| json.get("of") != Some(of));
+        let pointing = pointed.filter_map(|of| {
             let own = json!({ "name": json.get("name"), "of": of });
             serde_json::from_value::<CommandError>(own).ok()
         });

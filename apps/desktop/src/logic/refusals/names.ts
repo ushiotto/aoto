@@ -9,6 +9,7 @@ import type {
   Location,
   MacroId,
   PadId,
+  PlacementRef,
   Project,
   RackChainId,
   RackId,
@@ -42,7 +43,7 @@ export type Names = ReturnType<typeof namesIn>;
 
 /** `project` にあるものの呼び方。 */
 export function namesIn(project: Project) {
-  const { trackNamed, deviceNamed, rackNamed, chainNamed, macroNamed, padNamed } = finderIn(project);
+  const { trackNamed, deviceNamed, rackNamed, chainNamed, macroNamed, padNamed, placementNamed } = finderIn(project);
   const track = (ref: Host<Ref<TrackId>>): string => (ref === "master" ? "マスター" : callOf(trackNamed(ref)));
   /** ID だけの指し方。 */
   const trackId = (id: TrackId): string => track({ id });
@@ -82,6 +83,7 @@ export function namesIn(project: Project) {
     chain: (id: RackChainId) => callOf(chainNamed(id)),
     macro: (id: MacroId) => callOf(macroNamed(id)),
     pad: (id: PadId) => callOf(padNamed(id)),
+    placement: (ref: PlacementRef) => callOf(placementNamed(ref)),
     target,
 
     /** トラックが無いこと。 */

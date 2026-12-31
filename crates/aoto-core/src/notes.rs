@@ -14,6 +14,7 @@ use crate::command::{default_velocity, CommandError};
 use crate::ids::{ClipRef, IdAllocator, InvalidSelector, NoteId, NoteRef, Ref, TrackRef};
 use crate::project::{check_note, check_note_count, Clip, Note, Project, MAX_CLIP_BEATS};
 use crate::time::{Beats, TICKS_PER_BEAT};
+use crate::value_error::{NoteOf, ValueError};
 
 /// 1 つのクリップの中の、ノートの指し方: 番号か ID の並び、またはすべて。
 ///
@@ -246,15 +247,13 @@ impl Quantize {
         if (0.0..=1.0).contains(&self.amount) {
             return Ok(());
         }
-        Err(CommandError::InvalidValue(
-            "the amount must be between 0 and 1".to_owned(),
-        ))
+        Err(ValueError::QuantizeAmount.into())
     }
 
     /// `beats` にいちばん近い線 (tick)。ちょうど真ん中なら、うしろの線。
     fn line(self, beats: f64) -> Result<u64, CommandError> {
         let step = self.grid.step();
-        let ticks = Beats::from_f64(beats).map_err(|error| invalid(&error))?;
+        let ticks = Beats::from_f64(beats).map_err(ValueError::from)?;
         Ok((ticks.ticks() + step / 2) / step * step)
     }
 
@@ -293,10 +292,6 @@ impl Quantize {
     }
 }
 
-fn invalid(problem: &impl ToString) -> CommandError {
-    CommandError::InvalidValue(problem.to_string())
-}
-
 /// `value` に `by` を足したもの。`u8` を出る値は、どの範囲の検査も通らない 255 にする。
 fn offset(value: u8, by: i16) -> u8 {
     u8::try_from(i32::from(value) + i32::from(by)).unwrap_or(u8::MAX)
@@ -320,11 +315,14 @@ pub(crate) fn louder(note: &Note, by: i16) -> Note {
 }
 
 /// `note` が置けるか。断るときは、どのノートかも言う。
-fn check(note: &Note, clip: &Clip, named: impl FnOnce() -> String) -> Result<(), CommandError> {
+fn check(note: &Note, clip: &Clip, (of, number): (NoteOf, usize)) -> Result<(), CommandError> {
     check_note(note, clip.length_beats).map_err(|error| match error {
-        CommandError::InvalidValue(problem) => {
-            CommandError::InvalidValue(format!("{}: {problem}", named()))
+        CommandError::InvalidValue(why) => ValueError::Note {
+            note: of,
+            number,
+            why: Box::new(why),
         }
+        .into(),
         other => other,
     })
 }
@@ -403,7 +401,7 @@ impl Project {
         chosen
             .map(|(number, before)| {
                 let after = edit(before, clip)?;
-                check(&after, clip, || format!("note {number}"))?;
+                check(&after, clip, (NoteOf::Clip, number))?;
                 Ok(Change::Note {
                     track: track_index + 1,
                     at,
@@ -446,7 +444,7 @@ impl Project {
             let copy = shifted(own.get(index)?, beats, pitch);
             Some((index + 1, NewNote::like(&copy)))
         });
-        self.notes_appended((track, scene), "the copy of note", copies.collect(), ids)
+        self.notes_appended((track, scene), NoteOf::Copy, copies.collect(), ids)
     }
 
     /// `notes` を、書いた順に末尾に足す変更。
@@ -460,14 +458,14 @@ impl Project {
             return Err(CommandError::NoNotesNamed);
         }
         let new = (1..).zip(notes.iter().copied());
-        self.notes_appended(at, "new note", new.collect(), ids)
+        self.notes_appended(at, NoteOf::New, new.collect(), ids)
     }
 
     /// `new` (断るときに言う番号と、中身) を、新しい ID で末尾に足す変更。
     fn notes_appended(
         &self,
         (track, scene): (TrackRef, ClipRef),
-        what: &str,
+        of: NoteOf,
         new: Vec<(usize, NewNote)>,
         ids: &mut IdAllocator,
     ) -> Result<Vec<Change>, CommandError> {
@@ -476,7 +474,7 @@ impl Project {
         let new = new.into_iter().zip(own.len() + 1..);
         new.map(|((number, value), note)| {
             let value = value.with_id(ids.allocate()?);
-            check(&value, clip, || format!("{what} {number}"))?;
+            check(&value, clip, (of, number))?;
             Ok(Change::NoteAdded {
                 track: track_index + 1,
                 at,

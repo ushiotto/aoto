@@ -35,6 +35,7 @@ use crate::mixer::MixParam;
 use crate::parameters::ParamValue;
 use crate::project::{Clip, Project};
 use crate::runtime::LaunchReport;
+use crate::value_error::ValueError;
 
 /// 手で上書きした値 1 つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,9 +159,7 @@ impl Hand {
 pub(crate) fn macro_share(value: ParamValue) -> Result<f32, CommandError> {
     match value {
         ParamValue::Number(share) if (0.0..=1.0).contains(&share) => Ok(share),
-        _ => Err(CommandError::InvalidValue(format!(
-            "a macro goes from 0 to 1, found {value}"
-        ))),
+        _ => Err(ValueError::MacroShare { found: value }.into()),
     }
 }
 

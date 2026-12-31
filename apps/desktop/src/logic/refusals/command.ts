@@ -5,6 +5,7 @@ import { MIX_NAMES } from "../laneValues";
 import { innerText, isInner, type InnerReason } from "./inner";
 import { missingText, type MissingReason } from "./missing";
 import { namesIn, type Names } from "./names";
+import { valueText } from "./value";
 import { clipParamText, mixText } from "./values";
 
 const SUPPLIES: Readonly<Record<Supply, string>> = {
@@ -104,7 +105,7 @@ function ownText(why: OwnReason, names: Names): string {
     case "invalid_clip_param":
       return clipParamText(why.of.param, why.of.found);
     case "invalid_value":
-      return `値が正しくありません: ${why.of}`;
+      return valueText(why.of, names);
     case "stale_revision":
       return "画面の外で変更されていたので、実行していません";
     case "exhausted":

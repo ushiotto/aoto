@@ -81,7 +81,7 @@ test("an edit from the CLI while the open dialog is up is not discarded: the app
 
   // 確かめたときの文書と revision を添えて送り、断られたら読み直すだけ。開き直しは送らない。
   expect(
-    await screen.findByText("画面の外で変更されていたので、実行せずに読み直しました: revision is 5"),
+    await screen.findByTitle("画面の外で変更されていたので、実行せずに読み直しました: revision is 5"),
   ).toBeDefined();
   expect(await screen.findByText("140.00")).toBeDefined();
   expect(requests()).toEqual([{ op: "open", path: "/Users/me/other.aoto", ...seen(4) }]);

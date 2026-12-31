@@ -8,6 +8,7 @@
 //! 写すときも、そのまま通す。aoto がほかの名前 (ファイル、トラック) から作る名前は、断らずに直す ([`tidy_name`])。
 
 use crate::command::{Command, CommandError};
+use crate::value_error::ValueError;
 
 /// トラック・シーン・クリップの名前の長さの上限 (バイト)。履歴の 1 段には、クリップの名前が何千個も写る。
 pub const MAX_NAME_BYTES: usize = 255;
@@ -52,18 +53,15 @@ pub(crate) fn check(command: &Command) -> Result<(), CommandError> {
         return Ok(());
     };
     let problem = if measured && name.len() > MAX_NAME_BYTES {
-        let found = name.len();
-        format!("a name can be at most {MAX_NAME_BYTES} bytes long, not {found}")
+        ValueError::LongName { found: name.len() }
     } else if let Some(letter) = name.chars().find(|letter| unfit(*letter)) {
-        let code = u32::from(letter);
-        format!(
-            "a name cannot contain control characters, line breaks or characters that turn the \
-             direction of the text (found U+{code:04X})"
-        )
+        ValueError::UnfitName {
+            letter: u32::from(letter),
+        }
     } else {
         return Ok(());
     };
-    Err(CommandError::InvalidValue(problem))
+    Err(problem.into())
 }
 
 /// ほかの名前から作る名前を、決まりに合わせる: 使えない字は空白にし、前後の空白を落とし、うしろに `tail` を付けても

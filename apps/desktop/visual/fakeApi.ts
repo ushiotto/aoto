@@ -138,7 +138,9 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     );
   }
   current.steps.shift();
-  if ("error" in next) return refuse("rejected", next.error);
+  // アプリ本体と同じく、理由はデータでも返す: 画面は、それから日本語の文を作る。
+  if ("error" in next)
+    return Promise.resolve({ ok: false, refusal: { kind: "rejected", message: next.error, why: next.why } });
   // 再生 (起動・停止) は project の revision を進めず、未保存にもしない。
   const edited = next.revision !== current.view.revision;
   return accept(current, {
