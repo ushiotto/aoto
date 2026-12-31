@@ -41,3 +41,41 @@ fn what_moved_with_the_time_sounds_as_it_did() {
     }
     assert!(compared > 3, "{compared}");
 }
+
+/// 継ぎ目に掛かる声は、入れたところでは切れ、入れた時間をそのまま抜けば、分ける前と同じに続く。
+///
+/// つなぐかどうかを決めるのはエンジン (`aoto-engine/src/song.rs` の `goes_on`: すき間がなく、位相が続く) で、時間の編集は、それを頼りに、
+/// 分けた 2 つを合わせ直さない。
+#[test]
+fn a_voice_goes_on_over_the_seam_only_when_no_time_is_there() {
+    let (at, by) = (2.3, 4.0);
+    let insert = Command::ArrangeInsertTime {
+        at: at.into(),
+        length: by,
+    };
+    let delete = |end: f64| Command::ArrangeDeleteTime {
+        start: at.into(),
+        end: end.into(),
+    };
+    let held = |song: &Session, beats: f64| {
+        let mut stage = Stage::new(song, Play::Song);
+        stage.render(frames_of(song, SR, beats));
+        stage.engine.held().count()
+    };
+    let mut over = 0;
+    for (name, mut song) in materials() {
+        place(&mut song, 0.0, 12.0);
+        song = only_the_song(&song);
+        let endless = Command::LoopSetEnabled { enabled: false };
+        run(&mut song, &[endless, Command::TransportStart]);
+        let frames = frames_of(&song, SR, 8.0);
+        let whole = Stage::new(&song, Play::Song).render(frames);
+        over += held(&song, at - 0.05).min(held(&song, at + 0.05));
+        run(&mut song, &[insert.clone()]);
+        assert_eq!(held(&song, at + 1.0), 0, "{name}");
+        run(&mut song, &[delete(at + by)]);
+        assert!(song.project().placements() > 1, "{name}");
+        assert_same(name, &Stage::new(&song, Play::Song).render(frames), &whole);
+    }
+    assert!(over > 0, "継ぎ目に掛かる声が、どの素材にもない");
+}
