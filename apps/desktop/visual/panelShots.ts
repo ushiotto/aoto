@@ -47,6 +47,15 @@ const LFO_SHOTS: Shot[] = [
     chain: { track: "Room", device: "1 Reverb" },
     seen: { ".device.open .swing-band": 1 },
   },
+  {
+    name: "lfo-master",
+    shows:
+      "鳴っている曲の、マスターの LFO: フィルターの Cutoff に帯といまの値の印。右の列の音量も揺れているが、− と ＋ の値には帯がない (わけは、値の説明文)",
+    script: "lfo_master",
+    clicks: ["Drop"],
+    chain: { track: "Master", device: "1 Filter" },
+    seen: { ".device.open .swing-band": 1, ".strip.master .swung": 1, ".lfo-target": 2 },
+  },
 ];
 
 export const PANEL_SHOTS: Shot[] = [

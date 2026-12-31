@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { usePresetAim } from "../hooks/usePresetAim";
 import type { PresetActions } from "../hooks/usePresets";
+import { findLineHost } from "../logic/lineHost";
 import type { DeviceId, RackChainId } from "../types";
 import { ChainFace } from "./ChainFace";
 import { LfoStrip } from "./LfoStrip";
@@ -21,8 +22,7 @@ export function DevicesFace({ presets, ...chain }: Props) {
   const [start, setStart] = useState<DeviceId | null>(null);
   /** 同じく、開いておくラックのチェーン (足す先だったもの)。 */
   const [lane, setLane] = useState<RackChainId | null>(null);
-  // マスターには、LFO はない。
-  const track = view.project.tracks.find(({ id }) => id === host.id);
+  const owner = findLineHost(view.project, host.id);
   if (browsing === null)
     return (
       <ChainFace
@@ -47,7 +47,7 @@ export function DevicesFace({ presets, ...chain }: Props) {
           browse({ device: null, into: "end" });
         }}
       >
-        {track && <LfoStrip view={view} track={track} run={chain.run} />}
+        {owner && <LfoStrip view={view} track={owner} run={chain.run} />}
       </ChainFace>
     );
   return (

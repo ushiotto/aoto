@@ -192,7 +192,7 @@ test("at the limits the buttons are off, and say why", async () => {
   serve(view({ project: lfoSong(Array.from({ length: 8 }, (_, index) => lfo({ id: 30 + index }))) }));
   await opened();
   expect(button("＋ LFO").disabled).toBe(true);
-  expect(button("＋ LFO").title).toBe("LFO は、トラック 1 つに 8 個まで");
+  expect(button("＋ LFO").title).toBe("LFO は、1 トラックに 8 個まで");
 });
 
 test("the keyboard goes from Map to its end button and back, and to the row when no more fit", async () => {

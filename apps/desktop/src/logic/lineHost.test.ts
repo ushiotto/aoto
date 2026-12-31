@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { lined, linedMaster } from "../test/songLineRole";
 import { VOLUME } from "../test/laneFixtures";
+import { lfo } from "../test/lfoFixtures";
 import { findLineHost, hostIdFrom, lineHostsOf } from "./lineHost";
 
 test("every track, return and group can have lines, and the master is the last", () => {
@@ -15,6 +16,13 @@ test("the master has a volume, devices and lines, and nothing else a line could 
   expect(master?.devices).toBe(song.master.devices);
   expect(findLineHost(song, 99)).toBeUndefined();
   expect(findLineHost(song, null)).toBeUndefined();
+});
+
+test("the LFOs of the master are its own, and none when the project names none", () => {
+  const song = lined();
+  expect(findLineHost(song, "master")?.lfos).toEqual([]);
+  const swaying = { ...song, master: { ...song.master, lfos: [lfo()] } };
+  expect(findLineHost(swaying, "master")?.lfos).toEqual([lfo()]);
 });
 
 test("a host goes through the value of a list and back", () => {

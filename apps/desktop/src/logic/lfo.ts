@@ -1,23 +1,12 @@
-// トラックの LFO の欄: 何が並び、何を送るか。DOM に依存しない。
-import type {
-  Device,
-  DeviceId,
-  Lfo,
-  LfoId,
-  LfoRate,
-  LfoShape,
-  Project,
-  Track,
-  TrackId,
-  TransportSettings,
-} from "../types";
+// トラックかマスターの LFO の欄: 何が並び、何を送るか (選べる先と、その札は lfoTargets.ts)。DOM に依存しない。
+import type { Lfo, LfoId, LfoRate, LfoShape, Project, TransportSettings } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { applies } from "./devices";
-import { valuesOf, laneKey, partIn, pointingAt, storedIn, UNUSED } from "./laneValues";
-import { plain, scaleOf, type LaneTarget } from "./laneScale";
+import { pointAt } from "./host";
+import { laneKey, pointingAt } from "./laneValues";
+import { plain, type LaneTarget } from "./laneScale";
 import { barOf } from "./lfoRate";
+import { findLineHost, type LineHost } from "./lineHost";
 import { percentEdit, typedPercent } from "./percent";
-import { targetText } from "./mapWords";
 import type { Direction } from "./trackCommands";
 import { LIMITS } from "../parameters";
 
@@ -37,25 +26,27 @@ export const SHAPE_NAMES: Readonly<Record<LfoShape, string>> = {
 const isShape = (name: string): name is LfoShape => Object.hasOwn(SHAPE_NAMES, name);
 export const SHAPES: readonly LfoShape[] = Object.keys(SHAPE_NAMES).filter((name) => isShape(name));
 
+/** LFO の持ち主。 */
+export type LfoHost = LineHost;
 /** LFO 1 つの指し方。 */
 export interface LfoAt {
-  track: TrackId;
+  track: LineHost["id"];
   lfo: LfoId;
 }
 /** LFO の、矢印とドラッグで動かす値 1 つ: 始まりか、先 1 つの量。 */
 export type LfoPart = LfoAt & ({ part: "phase" } | { part: "depth"; target: LaneTarget });
 
-const refs = ({ track, lfo }: LfoAt) => ({ track: { id: track }, lfo: { id: lfo } });
-export const lfosOf = ({ lfos = [] }: Pick<Track, "lfos">): readonly Lfo[] => lfos;
+const refs = ({ track, lfo }: LfoAt) => ({ track: pointAt(track), lfo: { id: lfo } });
+export const lfosOf = ({ lfos = [] }: Pick<LineHost, "lfos">): readonly Lfo[] => lfos;
 const lfoIn = (project: Project, { track, lfo }: LfoAt) =>
-  project.tracks.find(({ id }) => id === track)?.lfos?.find(({ id }) => id === lfo);
+  findLineHost(project, track)?.lfos?.find(({ id }) => id === lfo);
 
 /** 1 小節のサインを足す。 */
 export const addLfo =
-  (track: TrackId): Intent =>
+  (track: LineHost["id"]): Intent =>
   ({ transport }) => ({
     type: "lfo_add",
-    track: { id: track },
+    track: pointAt(track),
     shape: "sine",
     rate: { beats: barOf(transport.time_signature) },
   });
@@ -70,7 +61,7 @@ export function setSeed(at: LfoAt, typed: string): ScreenCommand | null {
   return seed <= MAX_SEED ? { type: "lfo_set_seed", ...refs(at), seed } : null;
 }
 
-const depthOf = (lfo: Lfo | undefined, key: string) =>
+export const depthOf = (lfo: Lfo | undefined, key: string) =>
   lfo?.targets.find(({ target }) => laneKey(target) === key)?.depth;
 /** いまの、動かす値。もう無ければ null。 */
 export function partValue(project: Project, at: LfoPart): number | null {
@@ -134,57 +125,11 @@ export const clearTarget = (at: LfoAt, target: LaneTarget): ScreenCommand => ({
   target: pointingAt(target),
 });
 
-/** 選べる先 1 つ。`map` は、画面の部品の名前 (`data-map`)。 */
-export interface LfoOption {
-  key: string;
-  target: LaneTarget;
-  label: string;
-  map: string;
-  moved: boolean;
-}
-/** `lfo` が動かせる、同じトラックの値のすべて。線の引ける値 (`linear`) だけ。いまの音源が使わない値は、もう動かしているものだけ。 */
-export const targetGroups = (project: Project, track: Track, lfo: Lfo) =>
-  valuesOf(project, track, (automation) => automation === "linear")
-    .map(({ label, options }) => ({
-      label,
-      options: options.flatMap(({ key, target, label: name, used }): LfoOption[] => {
-        const moved = depthOf(lfo, key) !== undefined;
-        return used || moved ? [{ key, target, label: name, map: targetText(partIn(track.id, target)), moved }] : [];
-      }),
-    }))
-    .filter(({ options }) => options.length > 0);
-
-/** 先 1 つの札。`idle` は、いま動かしても聞こえない理由。 */
-export interface Chip {
-  key: string;
-  target: LaneTarget;
-  name: string;
-  depth: number;
-  idle: string | null;
-}
-function idleOf(track: Track, target: LaneTarget): string | null {
-  const stored = storedIn(track, target);
-  if (stored !== undefined && scaleOf(target).isOff(stored)) return "つまみがオフなので、動かない";
-  const isUnused = (own: Device) =>
-    target.type === "device_param" && own.id === target.device && !applies(own, target.param);
-  if (track.devices.some(isUnused)) return UNUSED;
-  const passed = (id: DeviceId) => track.devices.some((device) => device.id === id && device.bypassed);
-  return target.type === "device_param" && passed(target.device) ? "デバイスがバイパス中なので、聞こえない" : null;
-}
-export function chipsOf(project: Project, track: Track, lfo: Lfo): readonly Chip[] {
-  const groups = targetGroups(project, track, lfo);
-  return lfo.targets.map(({ target, depth }) => {
-    const key = laneKey(target);
-    const group = groups.find(({ options }) => options.some((option) => option.key === key));
-    const label = group?.options.find((option) => option.key === key)?.label ?? key;
-    const name = target.type === "device_param" ? `${group?.label ?? ""} ${label}` : label;
-    return { key, target, name, depth, idle: idleOf(track, target) };
-  });
-}
-
+/** LFO の持ち主の言い方。 */
+export const ownerOf = ({ id }: Pick<LineHost, "id">): string => (id === "master" ? "マスターに" : "1 トラックに");
 /** LFO を、もう足せない理由。 */
-export const addLfoRefusal = (track: Track): string | null =>
-  lfosOf(track).length >= LIMITS.lfos ? `LFO は、トラック 1 つに ${LIMITS.lfos} 個まで` : null;
+export const addLfoRefusal = (track: LineHost): string | null =>
+  lfosOf(track).length >= LIMITS.lfos ? `LFO は、${ownerOf(track)} ${LIMITS.lfos} 個まで` : null;
 /** 先を、もう足せない理由。 */
 export const addTargetRefusal = (lfo: Lfo): string | null =>
   lfo.targets.length >= LIMITS.lfo_targets ? `先は、LFO 1 つに ${LIMITS.lfo_targets} 個まで` : null;
@@ -214,7 +159,7 @@ export const partMark = (name: string): { [PART_ATTRIBUTE]: string } => ({ [PART
 /** 先を選んでいるあいだの、部品の名前: 終えるボタンが、`lfo` の先を足すところに代わる。 */
 export const mapParts = (lfo: LfoId): readonly string[] => [partName(lfo, ""), partName(lfo), ADD_PART];
 /** 上から順の、部品の名前。札のうしろは、先を足すところ (最後の札が消えたら、そこへ)、その行。もう足せない LFO には、足すところがない。最後は、足すボタン。 */
-export const partsOf = (track: Track): readonly string[] => [
+export const partsOf = (track: LineHost): readonly string[] => [
   ...lfosOf(track).flatMap((lfo) =>
     lfo.targets
       .map(({ target }) => partName(lfo.id, laneKey(target)))

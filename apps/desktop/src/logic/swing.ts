@@ -5,6 +5,7 @@ import { drives, heardAt, nameOf, soundingIn } from "./driven";
 import { lineAt, type Points } from "./lanePoints";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { clipProgress } from "./launch";
+import { lineHostsOf } from "./lineHost";
 import { percentEdit } from "./percent";
 import { reachOf, swungAt, travelOf, type Pull, type Travel } from "./lfoWave";
 import type { Moment } from "./playhead";
@@ -45,7 +46,7 @@ function lineOn({ project, playhead }: Seen, name: string): Line {
 export function swingsOf(view: Seen, heard = heardAt(view, view.playhead.beats)): ReadonlyMap<string, Swing> {
   const found = new Map<string, Swing>();
   const driven = drives(view, heard);
-  for (const { id, lfos = [] } of view.project.tracks)
+  for (const { id, lfos = [] } of lineHostsOf(view.project))
     for (const [index, lfo] of lfos.entries())
       for (const { target, depth } of lfo.targets) {
         const name = nameOf(id, target);
