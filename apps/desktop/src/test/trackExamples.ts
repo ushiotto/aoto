@@ -10,7 +10,7 @@ export const TRACK_EXAMPLES: Command[] = [
 ];
 
 /** ミキサー。 */
-export const MIXER_EXAMPLES: Request[] = [
+export const MIXER_EXAMPLES: Command[] = [
   { type: "track_set_mix", track: 3, param: "volume_db", value: -6.5 },
   { type: "track_set_mix", track: { id: 7 }, param: "pan", value: -0.3 },
   { type: "track_set_mute", track: 2, muted: true },
