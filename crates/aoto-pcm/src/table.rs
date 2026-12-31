@@ -100,7 +100,7 @@ impl std::error::Error for WavetableError {}
 type Complex = [f64; 2];
 
 /// 2 の累乗の長さの FFT。`inverse` のときも 1/N は掛けない。
-fn fft(data: &mut [Complex], inverse: bool) {
+pub(crate) fn fft(data: &mut [Complex], inverse: bool) {
     let n = data.len();
     if n < 2 {
         return;
@@ -409,7 +409,22 @@ fn spectrum_of(wave: &[f64]) -> Vec<Complex> {
     spectrum
 }
 
-/// [`WAVETABLE_SIZE`] より短い 1 周期 `wave` と、同じ倍音を持つ波形の、長さ [`WAVETABLE_SIZE`] のスペクトル。もとの点では、もとの値を通る。
+/// どんな長さの 1 周期 `wave` も、[`WAVETABLE_SIZE`] フレームにする。ちょうどの長さなら、値は変えない。ほかの長さなら、直流は取り除く。
+pub(crate) fn stretched(wave: &[f64]) -> Vec<f32> {
+    if wave.len() == WAVETABLE_SIZE {
+        return wave.iter().map(|value| to_table(*value)).collect();
+    }
+    let mut spectrum = stretched_spectrum_of(wave);
+    fft(&mut spectrum, true);
+    let scale = 1.0 / WAVETABLE_SIZE as f64;
+    spectrum
+        .iter()
+        .map(|[re, _]| to_table(re * scale))
+        .collect()
+}
+
+/// 1 周期 `wave` と、同じ倍音を持つ波形の、長さ [`WAVETABLE_SIZE`] のスペクトル。[`WAVETABLE_SIZE`] より短ければ、もとの点では、もとの値を
+/// 通る。長ければ、表に入らない倍音 ([`TOP_HARMONICS`] より上) は捨てる。
 fn stretched_spectrum_of(wave: &[f64]) -> Vec<Complex> {
     let count = wave.len();
     let turn = |at: usize| (at as f64 / count as f64 * TAU).sin_cos();
@@ -417,7 +432,7 @@ fn stretched_spectrum_of(wave: &[f64]) -> Vec<Complex> {
     // 頭の値を引いておく: 直流だけの波形は、丸めも残さず、無音になる。
     let first = wave.first().copied().unwrap_or_default();
     let mut spectrum: Vec<Complex> = vec![[0.0, 0.0]; WAVETABLE_SIZE];
-    for harmonic in 1..=count / 2 {
+    for harmonic in 1..=(count / 2).min(TOP_HARMONICS) {
         let [mut re, mut im] = [0.0, 0.0];
         for (at, value) in wave.iter().enumerate() {
             let own = turns.get(at * harmonic % count).copied();

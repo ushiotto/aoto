@@ -1,12 +1,18 @@
 //! 仕事を始めることと、進んでいる仕事の世話。
 
 use crate::bounces::Bouncing;
+use crate::imports::Landing;
 use crate::jobs::{Commit, Line, Plan, Running, Stopped, Work};
 use crate::midi_files::MidiWant;
 use crate::slices::Slicing;
+use crate::table_cuts::{CutFrom, TableCutting};
 use crate::{bounces, App, AssetWork, AudioAsk, Begun, Error};
+use aoto_file::sounds::Token;
 use aoto_file::Progress;
-use aoto_ipc::{BounceOrder, JobId, JobKind, Request, SliceOrder, SliceReport, View};
+use aoto_ipc::ImportTarget;
+use aoto_ipc::{
+    BounceOrder, JobId, JobKind, Request, SliceOrder, SliceReport, TableCutOrder, TableSource, View,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -96,6 +102,43 @@ impl App {
         self.begin(request, Commit::Bounce(Box::new(bouncing)), plan)
     }
 
+    /// 音から波形を切って、トラックの表にする仕事を始める (`dry_run` なら、切るところを答えるだけ)。
+    pub(crate) fn cut_table(
+        &mut self,
+        request: &Request,
+        order: &TableCutOrder,
+    ) -> Result<Begun, Error> {
+        let project = self.document.session().project();
+        let into = ImportTarget::Table { track: order.track };
+        let landing = Landing::of(project, Some(&into), Path::new(""))?;
+        let from = match &order.source {
+            TableSource::Asset { asset } => {
+                let source = project.asset(*asset)?.source.clone();
+                CutFrom::Asset(self.asset_place()?, Box::new(source))
+            }
+            TableSource::File { path, seen } => {
+                let seen = seen.as_ref().map(|seen| Token::from(seen.0.as_str()));
+                CutFrom::File(path.clone(), seen)
+            }
+        };
+        let (landing, into) = if order.dry_run {
+            (None, None)
+        } else {
+            project.check_room_for_asset()?;
+            (Some(landing), Some(self.asset_place()?))
+        };
+        let cutting = TableCutting {
+            from,
+            into,
+            order: order.clone(),
+        };
+        self.begin(
+            request,
+            Commit::TableCut(landing),
+            Plan::TableCut(Box::new(cutting)),
+        )
+    }
+
     /// オーディオクリップを切って、ドラムのトラックを足す (`dry_run` なら、切れ目を答えるだけ)。
     pub(crate) fn slice(&mut self, order: &SliceOrder) -> Result<SliceReport, Error> {
         let samples = self.document.samples();
@@ -176,7 +219,9 @@ impl App {
             Commit::Recover { replacing, .. } => {
                 (document.session().revision() != *replacing).then_some(Stopped::Edited)
             }
-            Commit::Import { landing } => landing.overtaken(project),
+            Commit::Import { landing } | Commit::TableCut(Some(landing)) => {
+                landing.overtaken(project)
+            }
             Commit::Several(landings) => landings.overtaken(project),
             Commit::Bounce(bouncing) => bouncing.overtaken(project),
             Commit::Take {

@@ -18,7 +18,7 @@ use crate::{
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
     ImportTarget, InputChange, JobId, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat,
     OutlinePart, PreviewChange, RateChoice, Request, SeveralOrder, SliceBy, SliceOrder, SlotRef,
-    SoundQuery, Spread,
+    SoundQuery, Spread, TableCutOrder, TableCycle, TableSource,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -403,6 +403,7 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         ),
         1 => bounce(),
         1 => slice(),
+        1 => table_cut(),
         // 依頼 3 種類ぶん。軽くすると、種類を増やしただけで、数千回では 1 度も作られないものが出る。
         3 => midi_file(),
         1 => several(),
@@ -755,6 +756,42 @@ fn midi_file() -> impl Strategy<Value = Request> {
         export.prop_map(|order| Request::MidiExport { order }),
         (order, expected()).prop_map(|(order, expected)| Request::MidiImport { order, expected }),
     ]
+}
+
+/// 音から表を切る依頼。音がないので、どれも、何も変えずに断られる (通るものは `aoto-app/tests/assets/cuts.rs`)。
+fn table_cut() -> impl Strategy<Value = Request> {
+    let source = prop_oneof![
+        (0_usize..3).prop_map(|asset| TableSource::Asset {
+            asset: asset.into()
+        }),
+        Just(TableSource::File {
+            path: PathBuf::from("/nowhere/at-all.wav"),
+            seen: None,
+        }),
+    ];
+    let cycle = prop_oneof![
+        Just(TableCycle::Pitch),
+        Just(TableCycle::Frames { frames: 600 }),
+        (0_u8..128).prop_map(|note| TableCycle::Note { note }),
+    ];
+    let place = || prop::option::of(0_u64..100_000);
+    let fade = prop::sample::select(vec![0.0, 0.125, 2.0]);
+    let how = (place(), place(), cycle, 0_u16..300, fade, any::<bool>());
+    (source, 0_usize..4, how, expected()).prop_map(
+        |(source, track, (start, end, cycle, waves, fade, dry_run), expected)| Request::TableCut {
+            order: TableCutOrder {
+                source,
+                track: track.into(),
+                start,
+                end,
+                cycle,
+                waves,
+                fade,
+                dry_run,
+            },
+            expected,
+        },
+    )
 }
 
 /// オーディオクリップを切る依頼。

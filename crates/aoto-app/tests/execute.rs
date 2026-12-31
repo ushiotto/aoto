@@ -33,7 +33,7 @@ use aoto_ipc::{
     AudioState, AudioStatus, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId,
     EditCount, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind,
     FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
-    Response, SliceBy, SliceOrder,
+    Response, SliceBy, SliceOrder, TableCutOrder,
 };
 use proptest::prelude::*;
 
@@ -495,6 +495,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::AssetImport { .. }
         | Request::Bounce { .. }
         | Request::ClipSlice { .. }
+        | Request::TableCut { .. }
         | Request::MidiImport { .. }
         | Request::AssetLocate { .. }
         | Request::AssetRestore { .. }
@@ -1747,6 +1748,7 @@ proptest! {
             // バッチは、コマンドがいくつ入っていても 1 度。
             let reaches_the_sound = match &request {
                 Request::ClipSlice { order, .. } => !order.dry_run,
+                Request::TableCut { order, .. } => !order.dry_run,
                 Request::Show
                 | Request::JobStatus { .. }
                 | Request::JobCancel { .. }
@@ -1885,6 +1887,10 @@ proptest! {
                 }
                 Request::AssetImport { .. } | Request::AssetsImport { .. } | Request::AssetLocate { .. } => {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
+                }
+                // 生成器の音には、ファイルがない (あるときのことは `tests/assets/cuts.rs`)。
+                Request::TableCut { .. } => {
+                    prop_assert!(false, "ない音を切りました: {:?}", request);
                 }
                 // 編集が 1 つ。足すトラックは 1 本で、もとは残るか、消える。
                 Request::Bounce { order, .. } => {
@@ -2156,6 +2162,7 @@ proptest! {
                     | Request::SoundOutline { .. }
                     | Request::Export { .. }
                     | Request::ClipSlice { order: SliceOrder { dry_run: true, .. }, .. }
+                    | Request::TableCut { order: TableCutOrder { dry_run: true, .. }, .. }
             );
             prop_assert_eq!(
                 matches!(request.class(), RequestClass::Read | RequestClass::Check),
@@ -2512,6 +2519,7 @@ impl Workspace {
             | Request::AssetRestore { .. }
             | Request::Bounce { .. }
             | Request::ClipSlice { .. }
+            | Request::TableCut { .. }
             | Request::AssetsImport { .. }
             | Request::MidiImport { .. }
             | Request::Dispatch { .. }

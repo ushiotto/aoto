@@ -87,6 +87,7 @@ const fn may_take_long(request: &Request) -> bool {
             | Request::PresetLoad { .. }
             | Request::MidiImport { .. }
             | Request::Bounce { .. }
+            | Request::TableCut { .. }
     )
 }
 
@@ -124,7 +125,7 @@ impl Left {
 
 /// 準備が、どこの何を、どこへ写すか。同じなら、写したものも同じ。
 ///
-/// 鳴らして書く (`Bounce`)・プリセットを読む・MIDI ファイルを読む準備には、ない: 新しいプロジェクトで結果が変わるか、写す量が少ない。
+/// 鳴らして書く (`Bounce`)・音から切る (`TableCut`)・プリセットを読む・MIDI ファイルを読む準備には、ない: 新しいプロジェクトで結果が変わるか、写す量が少ない。
 #[derive(Debug, PartialEq)]
 enum Source {
     Files {

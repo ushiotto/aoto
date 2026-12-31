@@ -914,6 +914,72 @@
   },
   {
     "request": {
+      "op": "table_cut",
+      "order": {
+        "source": {
+          "type": "asset",
+          "asset": {
+            "id": 4
+          }
+        },
+        "track": {
+          "id": 7
+        },
+        "cycle": {
+          "type": "pitch"
+        },
+        "waves": 64,
+        "fade": 0.125
+      },
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live table-cut --waves=64 --fade=0.125 id:7 --asset id:4 --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "table_cut",
+      "order": {
+        "source": {
+          "type": "file",
+          "path": "/tmp/my voice.wav",
+          "seen": "a1b2"
+        },
+        "track": 1,
+        "start": 4800,
+        "end": 96000,
+        "cycle": {
+          "type": "note",
+          "note": 45
+        },
+        "waves": 32,
+        "fade": 0,
+        "dry_run": true
+      }
+    },
+    "line": "aoto --live table-cut --note=45 --waves=32 --start=4800 --end=96000 --fade=0 --dry-run 1 --file '/tmp/my voice.wav' --seen a1b2"
+  },
+  {
+    "request": {
+      "op": "table_cut",
+      "order": {
+        "source": {
+          "type": "file",
+          "path": "/tmp/kick.wav"
+        },
+        "track": 1,
+        "cycle": {
+          "type": "frames",
+          "frames": 600
+        },
+        "waves": 1,
+        "fade": 1
+      }
+    },
+    "line": "aoto --live table-cut --cycle=600 --waves=1 --fade=1 1 --file /tmp/kick.wav"
+  },
+  {
+    "request": {
       "op": "clip_slice",
       "order": {
         "track": {

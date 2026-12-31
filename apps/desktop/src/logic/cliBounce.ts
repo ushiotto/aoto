@@ -1,7 +1,18 @@
 // 音をトラックにする依頼を、CLI の行にする: トラックやクリップの音から (`aoto --live bounce`、`aoto --live clip-slice`。切る前に一部を聞く
 // `clip-hear` も)、音声ファイルから (`asset-import`、取り込みながら切り分ける `sound-slice`)。MIDI ファイルの
 // `midi-read`・`midi-import`・`midi-export` も。
-import type { BounceOrder, BounceWhat, ImportTarget, Request, SliceBy, SliceOrder, Spread } from "../types";
+import type {
+  BounceOrder,
+  BounceWhat,
+  ImportTarget,
+  Request,
+  SliceBy,
+  SliceOrder,
+  Spread,
+  TableCutOrder,
+  TableCycle,
+  TableSource,
+} from "../types";
 import { liveLine, optionWords } from "./cliLine";
 import { argument, quote } from "./cliWords";
 
@@ -38,6 +49,38 @@ export function sliceLine(request: Extract<Request, { order: SliceOrder }>): str
   const { track, scene, by, dry_run } = request.order;
   const words = [...cutWords(by), ...(dry_run === true ? ["--dry-run"] : [])];
   return liveLine("clip-slice", [argument(track), argument(scene)], optionWords(request), words);
+}
+
+const sourceWords = (source: TableSource): string[] =>
+  source.type === "asset"
+    ? ["--asset", argument(source.asset)]
+    : ["--file", quote(source.path), ...(source.seen === undefined ? [] : ["--seen", quote(source.seen)])];
+
+function cycleWords(cycle: TableCycle): string[] {
+  switch (cycle.type) {
+    case "pitch":
+      return [];
+    case "frames":
+      return [`--cycle=${cycle.frames}`];
+    case "note":
+      return [`--note=${cycle.note}`];
+    default:
+      return cycle satisfies never;
+  }
+}
+
+/** 音から表を切る行。 */
+export function tableLine(request: Extract<Request, { order: TableCutOrder }>): string {
+  const { source, track, start, end, cycle, waves, fade, dry_run } = request.order;
+  const words = [
+    ...cycleWords(cycle),
+    `--waves=${waves}`,
+    ...(start === undefined ? [] : [`--start=${start}`]),
+    ...(end === undefined ? [] : [`--end=${end}`]),
+    `--fade=${fade}`,
+    ...(dry_run === true ? ["--dry-run"] : []),
+  ];
+  return liveLine("table-cut", [argument(track)], [...sourceWords(source), ...optionWords(request)], words);
 }
 
 /** クリップの音の一部を聞く行。 */

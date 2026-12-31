@@ -11,7 +11,7 @@ use crate::{
     Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
     NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection, Recording,
     Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, SliceReport, SongRecorded,
-    SongRecording, SoundReport, TableOutline, TakeList, TakeResult, View,
+    SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult, View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -212,6 +212,10 @@ pub struct AssetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sliced: Option<Box<SliceReport>>,
+    /// 切ってできた表 ([`View::table_cut`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub table_cut: Option<Box<TableCutReport>>,
     /// 読んだ MIDI ファイル ([`View::midi_listing`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -284,6 +288,7 @@ impl From<&View> for AssetAnswer {
             exported: view.exported.clone(),
             bounced: view.bounced.clone(),
             sliced: view.sliced.clone(),
+            table_cut: view.table_cut.clone(),
             midi_listing: view.midi_listing.clone(),
             midi_placed: view.midi_placed.clone(),
             midi_written: view.midi_written.clone(),

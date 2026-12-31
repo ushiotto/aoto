@@ -87,7 +87,7 @@ fn the_length_alone_says_how_many_cycles_there_are() {
     let said = cycles(48_000).expect_err("a loop").to_string();
     assert!(
         said.ends_with(
-            "has 48000 frames. Cut or pad it to 47104 or 49152 frames in another program"
+            "has 48000 frames. Cut or pad it to 47104 or 49152 frames in another program, or cut waves out of it with `aoto table-cut`"
         ),
         "{said}"
     );

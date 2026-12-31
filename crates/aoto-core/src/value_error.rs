@@ -81,7 +81,7 @@ fn nearest(below: Option<u64>, above: Option<u64>) -> String {
         .map(|own| own.to_string())
         .collect();
     let lengths = lengths.join(" or ");
-    format!("Cut or pad it to {lengths} frames in another program")
+    format!("Cut or pad it to {lengths} frames in another program, or cut waves out of it with `aoto table-cut`")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]

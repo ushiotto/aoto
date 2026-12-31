@@ -193,6 +193,14 @@ pub enum AppReason {
     LongSound,
     NotLoaded,
 
+    // ---- 音から切った表 ----
+    SilentCut,
+    /// 範囲が、1 周期より短い (フレーム)。
+    ShortCut {
+        frames: usize,
+        needed: usize,
+    },
+
     // ---- プリセット ----
     PresetTaken {
         name: String,
