@@ -5,6 +5,7 @@ use std::sync::Arc;
 use aoto_core::Project;
 use aoto_ipc::{Looked, Numbered, Protection, View};
 
+use crate::keeping::Parting;
 use crate::later::Later;
 use crate::recovery::Gate;
 
@@ -19,6 +20,8 @@ pub struct Withheld<T> {
     gate: Option<Arc<Gate>>,
     /// 錠を放してからする仕上げ。
     later: Option<Later>,
+    /// 前の行き先のフォルダ。閉じるのも、錠を放してから。
+    parting: Vec<Parting>,
 }
 
 /// 錠を放してから決まるものが載っている答え: 守りの状態と、音声ファイルの状態など ([`Looked`])。
@@ -80,8 +83,18 @@ impl<T: Shielded, E> Shielded for Result<T, E> {
 }
 
 impl<T: Shielded> Withheld<T> {
-    pub(crate) const fn new(value: T, gate: Option<Arc<Gate>>, later: Option<Later>) -> Self {
-        Self { value, gate, later }
+    pub(crate) const fn new(
+        value: T,
+        gate: Option<Arc<Gate>>,
+        later: Option<Later>,
+        parting: Vec<Parting>,
+    ) -> Self {
+        Self {
+            value,
+            gate,
+            later,
+            parting,
+        }
     }
 
     /// 言ってよくなるまで待って、取り出す。守りの状態は、待ったあとのもの。
@@ -139,6 +152,7 @@ impl<T: Shielded> Withheld<T> {
             value: change(self.value),
             gate: self.gate,
             later: self.later,
+            parting: self.parting,
         }
     }
 }

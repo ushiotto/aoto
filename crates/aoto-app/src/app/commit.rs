@@ -28,7 +28,7 @@ impl App {
         }
         let prepared = finished.outcome?;
         // 仕事の押さえを手放す前に、いまの文書のものとして押さえる: 参照を足すまでのあいだに、片付けられないように。
-        self.hold_assets();
+        self.hold_assets_anew();
         let mut work = AssetWork::default();
         match (running.commit, prepared) {
             (Commit::Take { take, slot }, Prepared::Take(found)) => {
@@ -146,7 +146,7 @@ impl App {
                 let folder = self.asset_folder()?;
                 let (document, recovery) = (&self.document, &self.recovery);
                 let references = || references(document, recovery);
-                let held = &mut self.held;
+                let held = &mut *self.kept()?.held();
                 let done = match document.path() {
                     Some(path) => {
                         aoto_file::purge_assets(survey, COMMIT_WAIT, path, held, references)?
