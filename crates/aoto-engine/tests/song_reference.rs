@@ -9,7 +9,8 @@
 //!   ファイルのフレームか、発音の年齢になる。ワープもエフェクトもないので、立ち上がったあとは、ビットまで同じ
 //! - 曲の長さと、拍を含むフレーム
 //!
-//! 読み手はテンポの変化を数えられるが、曲にはまだ置けない: 置けるようになったら、[`Case`] に足す。
+//! [`Case`] はテンポの変化を持てる。エンジンはまだ数えられないので、変化のある [`Case`] では、読み手だけを確かめる: 1 フレームずつ
+//! 歩いたもの ([`walked`]) と、どのフレームでも同じところにいる。
 
 #![cfg(test)]
 
@@ -34,22 +35,30 @@ struct Exact {
     under: i128,
 }
 
+/// 最大公約数。
+const fn common(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 impl Exact {
     fn new(over: i128, under: i128) -> Self {
-        let (mut a, mut b) = (over.abs(), under);
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
+        let own = common(over.abs(), under).max(1);
         Self {
-            over: over / a.max(1),
-            under: under / a.max(1),
+            over: over / own,
+            under: under / own,
         }
     }
 
     fn plus(self, other: Self) -> Self {
-        let left = self.over.checked_mul(other.under).expect("room");
-        let right = other.over.checked_mul(self.under).expect("room");
-        let under = self.under.checked_mul(other.under).expect("room");
+        // 分母は、最小公倍数にそろえる: 何周しても、分母は大きくならない。
+        let shared = common(self.under, other.under);
+        let (own, others) = (self.under / shared, other.under / shared);
+        let left = self.over.checked_mul(others).expect("room");
+        let right = other.over.checked_mul(own).expect("room");
+        let under = self.under.checked_mul(others).expect("room");
         Self::new(left.checked_add(right).expect("room"), under)
     }
 
@@ -109,9 +118,15 @@ impl Leg {
         self.from.plus(since)
     }
 
-    /// `tick` を含むフレーム: 頭が、その tick の終わりより前にある、最後のフレーム。
+    /// `tick` を含むフレーム: 頭が、その tick の終わりより前にある、最後のフレーム。着いたところから後ろのものは、着いたフレームより
+    /// 前には来ない: 折り返した先が速いと、折り返すフレームの頭までに、`beat` の tick は終わっていることがある。
     fn holds(&self, reader: &Reader, tick: u64) -> i128 {
-        self.time(reader, tick + 1).ceil() - 1
+        let own = self.time(reader, tick + 1).ceil() - 1;
+        if tick < self.beat {
+            own
+        } else {
+            own.max(self.frame)
+        }
     }
 
     /// `end` を含むフレームから、`start` へ折り返した先。1 周は、ちょうど `end - start` の時間。
@@ -148,12 +163,53 @@ fn the_reader_adds_up_the_time_of_each_tempo() {
     );
 }
 
+/// 1 フレームの中の変化と、テンポの違うところへの折り返しを、手で解いたもの。
+#[test]
+fn the_reader_crosses_a_change_and_turns_inside_a_frame() {
+    // 48 kHz の 120 BPM (403.2 tick) から 60 BPM (201.6 tick) へ、tick 504 で:
+    // フレーム 1 の頭は 403.2。変化までは 1/4 フレーム、残りの 3/4 で 151.2 tick 進み、フレーム 2 の頭は 655.2。
+    let reader = Reader {
+        rate: 48_000,
+        tempos: vec![(0, 12_000), (504, 6_000)],
+    };
+    let leg = Leg::at(0, 0);
+    for (tick, frame) in [(402, 0), (403, 1), (654, 1), (655, 2), (855, 2), (856, 3)] {
+        assert_eq!(leg.holds(&reader, tick), frame, "{tick}");
+    }
+    // tick 756 (フレーム 2.5) から頭へ折り返す: 残りの半フレームは 120 BPM で 201.6 tick。次の 3/4 フレームで、また変化に着く。
+    let turns = (0, 756);
+    let lap = leg.turned(&reader, turns);
+    assert_eq!((lap.frame, lap.from), (2, Exact::new(5, 2)));
+    for (tick, frame) in [(0, 2), (200, 2), (201, 3), (553, 3), (554, 4)] {
+        assert_eq!(lap.holds(&reader, tick), frame, "{tick}");
+    }
+    // 1 周は、いつも 2.5 フレーム: 何周しても、ずれない。
+    let mut lap = lap;
+    for _ in 1..10_000 {
+        lap = lap.turned(&reader, turns);
+    }
+    assert_eq!(lap.from, Exact::new(25_000, 1));
+    // 20 BPM の終わりから 999 BPM の頭へ: 着いた tick が、折り返すフレームの頭までに終わっていても、そのフレームで起きる。
+    let reader = Reader {
+        rate: 48_000,
+        tempos: vec![(0, 99_900), (10_000, 2_000)],
+    };
+    let slow = Leg {
+        frame: 7,
+        from: Exact::new(699, 100),
+        beat: 0,
+    };
+    assert_eq!(slow.holds(&reader, 0), 7);
+}
+
 /// 曲 1 つと、その鳴らし方。
 #[derive(Debug, Clone)]
 struct Case {
     rate: u32,
-    /// 100 分の 1 BPM。
+    /// 曲の頭のテンポ (100 分の 1 BPM)。
     tempo: u32,
+    /// 途中の変化: (1 つ前の変化からの tick, そこからのテンポ)。
+    changes: Vec<(u64, u32)>,
     /// 音の始まる tick と、終わる tick。重ならない。
     sounds: Vec<(u64, u64)>,
     /// ループの範囲 (tick)。
@@ -196,11 +252,80 @@ fn case() -> impl Strategy<Value = Case> {
         .prop_map(|(rate, tempo, sounds, turns, seeks, blocks)| Case {
             rate,
             tempo,
+            changes: Vec::new(),
             sounds,
             turns,
             seeks,
             blocks,
         })
+}
+
+/// 途中でテンポの変わる曲。変化どうしは、1 フレームより近いことも、ループの端や頭出しの行き先に重なることもある。
+fn changing() -> impl Strategy<Value = Case> {
+    let tempo = prop_oneof![
+        prop::sample::select(vec![6_000u32, 9_000, 12_000, 18_000]),
+        // 分数が i128 に収まるよう、BPM は整数。
+        (20u32..=999).prop_map(|bpm| bpm * 100),
+    ];
+    let gap = prop_oneof![3 => place(3), 1 => 1..2_000u64];
+    let changes = prop::collection::vec((gap, tempo), 1..6);
+    (case(), changes, 0..3u8).prop_map(|(case, changes, onto)| {
+        let mut changes: Vec<_> = changes
+            .into_iter()
+            .map(|(gap, to)| (gap.max(1), to))
+            .collect();
+        let spot = match (onto, case.turns) {
+            (1, Some((start, _))) => start,
+            (2, Some((_, end))) => end,
+            _ => 0,
+        };
+        if spot > 0 {
+            changes[0].0 = spot;
+        }
+        Case { changes, ..case }
+    })
+}
+
+/// 曲を、定義のとおり 1 フレームずつ歩く: 残りの時間を、いまのテンポで進み、変化か範囲の終わりに着いたら、残った時間だけ、その先の
+/// テンポで進む。返すのは、フレーム `n` の頭の位置 (tick)。丸めるのは浮動小数だけで、[`Leg`] とは何も分け合わない。
+fn walked(case: &Case, frames: usize) -> Vec<f64> {
+    let tempos = case.reader().tempos;
+    let mut seeks = case.seeks.iter();
+    let mut seek = seeks.next().copied();
+    let mut own = Vec::with_capacity(frames);
+    let mut at = 0.0f64;
+    let mut turning = true;
+    for frame in 0..frames {
+        while let Some((_, to)) = seek.filter(|(due, _)| *due == frame) {
+            at = to as f64;
+            turning = case.turns.is_some_and(|(_, end)| to <= end);
+            seek = seeks.next().map(|(after, to)| (frame + after, *to));
+        }
+        own.push(at);
+        let mut left = 1.0;
+        loop {
+            let (index, (_, tempo)) = tempos
+                .iter()
+                .enumerate()
+                .rfind(|(_, (from, _))| *from as f64 <= at)
+                .expect("a tempo");
+            let pace = f64::from(*tempo) * TICKS_PER_BEAT as f64 / 6_000.0 / f64::from(case.rate);
+            let change = tempos.get(index + 1).map(|(from, _)| *from as f64);
+            let turn = case.turns.filter(|_| turning);
+            let end = turn.map(|(_, end)| end as f64);
+            let next = change.into_iter().chain(end).fold(f64::MAX, f64::min);
+            if at + pace * left < next {
+                at += pace * left;
+                break;
+            }
+            left -= (next - at) / pace;
+            at = match turn {
+                Some((start, _)) if end == Some(next) => start as f64,
+                _ => next,
+            };
+        }
+    }
+    own
 }
 
 fn beats(ticks: u64) -> f64 {
@@ -229,13 +354,19 @@ impl Case {
     }
 
     fn reader(&self) -> Reader {
+        let mut start = 0;
+        let later = self.changes.iter().map(|(gap, tempo)| {
+            start += gap;
+            (start, *tempo)
+        });
         Reader {
             rate: self.rate,
-            tempos: vec![(0, self.tempo)],
+            tempos: [(0, self.tempo)].into_iter().chain(later).collect(),
         }
     }
 
     fn studio(&self, voice: Voice) -> Studio {
+        assert!(self.changes.is_empty(), "the engine cannot count them yet");
         let file = sound(self.rate, &[(0..LONG).map(|n| n as f64).collect()]);
         let mut studio = Studio::new(64.0, &[]);
         let asset = studio.add(file);
@@ -409,6 +540,32 @@ proptest! {
         case.check(Voice::Audio)?;
     }
 
+    /// 読み手は、テンポが途中で変わる曲でも、1 フレームずつ歩いたものと、どのフレームでも同じところにいる。
+    #[test]
+    fn the_reader_is_where_a_walk_of_single_frames_is(case in changing()) {
+        let reader = case.reader();
+        let until = 40_000;
+        let legs = case.legs(&reader, 40_000);
+        for (frame, at) in walked(&case, until).into_iter().enumerate() {
+            let frame = i128::try_from(frame).expect("frames");
+            // 折り返すフレームの頭は、終わりを 1 tick 足らず過ぎていることがある: どちらの道とも言える。
+            if frame > 0 && legs.iter().any(|leg| leg.frame == frame) {
+                continue;
+            }
+            let on = legs.iter().rfind(|leg| leg.frame <= frame).expect("a leg");
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "曲の中の tick")]
+            let tick = at as u64;
+            let since = |tick| {
+                let time = on.time(&reader, tick);
+                (time.over - frame * time.under) as f64 / time.under as f64
+            };
+            prop_assert!(
+                since(tick) <= 1e-4 && since(tick + 1) > -1e-4,
+                "frame {}: walked to {}, on {:?}", frame, at, on
+            );
+        }
+    }
+
     #[test]
     fn notes_in_the_song_are_as_old_as_the_reader_says(case in case()) {
         case.check(Voice::Notes)?;
@@ -435,6 +592,7 @@ fn the_comparison_hears_something_on_every_kind_of_way() {
     let case = Case {
         rate: SR,
         tempo: 13_700,
+        changes: Vec::new(),
         sounds: vec![(beat / 2, 3 * beat), (3 * beat, 5 * beat)],
         turns: Some((beat, 4 * beat)),
         seeks: vec![(90_000, 2 * beat)],
