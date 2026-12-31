@@ -3,6 +3,8 @@
 //! 正解は、小節の頭を曲の頭から 1 つずつ書き出した表 ([`Bars`]) を、端から探す。製品の [`Meter`] は、区間を探して割り算をする。
 //! どちらも同じ境界を答えるはず。
 
+#![cfg(test)]
+
 use aoto_core::{Beats, Grid, Meter, TimeSignature, TICKS_PER_BEAT};
 use proptest::prelude::*;
 
