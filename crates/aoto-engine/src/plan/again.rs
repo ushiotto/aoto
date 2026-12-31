@@ -8,7 +8,8 @@ use aoto_core::strategies::any_command;
 use aoto_core::{Command, Generation, LineHome, NoteId, Session};
 use proptest::prelude::*;
 
-use super::{Kept, KeptLane, KeptLanes, Planner, RenderPlan};
+use super::planner::{Kept, KeptLane, KeptLanes};
+use super::{Planner, RenderPlan};
 use crate::chain::Tanks;
 use crate::voices::Lender;
 use crate::Engine;
