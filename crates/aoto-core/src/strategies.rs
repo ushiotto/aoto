@@ -460,7 +460,7 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
     };
     prop_oneof![
         6 => add.boxed(),
-        1 => (on(), which())
+        2 => (on(), which())
             .prop_map(|(track, placement)| Command::ArrangeRemove { track, placement }),
         4 => (on(), which(), beat(), to).prop_map(|(track, placement, start, to_track)| {
             Command::ArrangeMove { track, placement, start, to_track }
