@@ -60,15 +60,16 @@ const recovery = (dialog: string, how: string, ...then: string[]): Overlay => ({
 });
 
 /** 録ったテイクの一覧を、入れる先の空のスロット (右下の端) を選んでから開く。 */
-const takes = (dialog: string, how: string, ...then: string[]): Overlay => ({
+const takesIn = (dialogs: "map_takes" | "map_takes_laps", dialog: string, how: string, ...then: string[]): Overlay => ({
   open: async (page) => {
     await page.locator(".column:has(.clip)").last().locator(".clip").last().dblclick();
     await clicking("録ったテイクの一覧", ...then)(page);
   },
-  stage: { dialogs: "map_takes" },
+  stage: { dialogs },
   dialog,
   how,
 });
+const takes = (dialog: string, how: string, ...then: string[]): Overlay => takesIn("map_takes", dialog, how, ...then);
 
 /** 音声ファイルの一覧で、使われていないファイルを調べてから。 */
 const tidying = (when: string, ...then: string[]): Overlay => ({
@@ -123,6 +124,12 @@ const OVERLAYS: Overlay[] = [
   tidying("調べて"),
   tidying("調べ、期限の来た隔離があるのに隔離しようとして", "隔離する"),
   takes("録ったテイク", "録ったテイクの一覧で"),
+  takesIn(
+    "map_takes_laps",
+    "録ったテイク",
+    "ループしながら録ったテイクの周を開いて",
+    "2026-12-24 21:30:00 · <track> › <scene> の周",
+  ),
   takes("このテイクを捨てますか?", "テイクを捨てるとき", "2026-12-24 22:30:00 · <track> › <scene> を捨てる"),
   recovery("作業を取り戻しました", "残った作業を取り戻したあと", `${SONG} の作業を取り戻す`, "それでも取り戻す"),
 ];

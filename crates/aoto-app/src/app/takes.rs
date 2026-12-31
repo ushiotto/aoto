@@ -214,7 +214,7 @@ impl App {
                 track: aim.track.into(),
                 scene: aim.scene.into(),
             };
-            match self.put(&take, slot) {
+            match self.put(&take, slot, None) {
                 Ok(Begun::Started(id)) => {
                     if let Life::Publishing(publishing) = &mut self.recordings.life {
                         publishing.job = Some(id);
@@ -238,7 +238,13 @@ impl App {
     }
 
     /// テイク `take` を、`slot` のクリップにする仕事を始める。録り終えたものも、あとから取り戻すものも、ここを通る。
-    pub(crate) fn put(&mut self, take: &str, slot: SlotRef) -> Result<Begun, Error> {
+    /// `lap` は、クリップにする周の番号。
+    pub(crate) fn put(
+        &mut self,
+        take: &str,
+        slot: SlotRef,
+        lap: Option<u32>,
+    ) -> Result<Begun, Error> {
         let project = self.document.session().project();
         let aim = project.empty_audio_slot(slot.track, slot.scene)?;
         project.check_room_for_asset()?;
@@ -248,6 +254,7 @@ impl App {
         let request = Request::TakeRecover {
             take: take.clone(),
             slot,
+            lap,
             expected: aoto_ipc::Expected::NOTHING,
         };
         let commit = Commit::Take {
@@ -258,6 +265,7 @@ impl App {
             folder,
             takes,
             take,
+            lap,
         };
         self.begin(&request, commit, plan)
     }
@@ -361,13 +369,18 @@ impl App {
     }
 
     /// [`Request::TakeRecover`]
-    pub(crate) fn take_recover(&mut self, take: &str, slot: SlotRef) -> Result<Begun, Error> {
+    pub(crate) fn take_recover(
+        &mut self,
+        take: &str,
+        slot: SlotRef,
+        lap: Option<u32>,
+    ) -> Result<Begun, Error> {
         if self.recordings.is_live(take) {
             return Err(Error::TakeInUse {
                 take: take.to_owned(),
             });
         }
-        self.put(take, slot)
+        self.put(take, slot, lap)
     }
 }
 

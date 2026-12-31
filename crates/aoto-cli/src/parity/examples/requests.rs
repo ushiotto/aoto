@@ -229,6 +229,7 @@ pub(crate) fn take_recover(take: &str, track: usize, scene: usize) -> Request {
     Request::TakeRecover {
         take: take.to_owned(),
         slot: slot(track, scene),
+        lap: Some(2),
         expected: Expected::NOTHING,
     }
 }

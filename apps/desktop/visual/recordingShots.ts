@@ -96,6 +96,17 @@ export const RECORDING_SHOTS: Shot[] = [
     dialogs: { script: "takes", presses: [`${LIST}の一覧`], slot: SLOT, shows: LIST },
   },
   {
+    name: "takes-laps",
+    shows: "ループしながら録ったテイクを開いて、どの周をクリップにするかを選ぶ",
+    script: "demo",
+    dialogs: {
+      script: "takes_laps",
+      presses: [`${LIST}の一覧`, "2026-12-24 21:30:00 · Voice › Verse の周"],
+      slot: SLOT,
+      shows: LIST,
+    },
+  },
+  {
     name: "takes-discard",
     shows: "テイクを捨てる前に、名前・時刻・長さを見せて尋ねる",
     script: "demo",

@@ -391,6 +391,7 @@ impl Desk {
                 track: self.track.into(),
                 scene: scene.into(),
             },
+            lap: None,
             expected: ANY,
         }
     }
@@ -1160,6 +1161,81 @@ fn only_the_chosen_turn_of_a_loop_sounds_and_the_whole_take_is_kept_in_the_file(
     // 区間も長さも、同じ 1 つの編集。
     let undone = desk.edit(Command::Undo);
     assert_eq!(undone.project.assets.len(), 0);
+}
+
+/// どの周も、頼めばクリップになる。音は 1 つのまま、変わるのは区間と長さだけ。頼まなければ、終わりまで録れた最後の周。
+#[test]
+fn any_lap_of_a_take_can_be_the_clip_and_a_lap_that_is_not_there_changes_nothing() {
+    let mut desk = Desk::new(Jobs::AtOnce);
+    desk.begin();
+    // 1 周めと 2 周めは終わりまで、3 周めは途中まで。
+    for _ in 0..2 {
+        let turn = RecordEdge {
+            closed: Some(Beats::ZERO),
+            complete: true,
+            opened: Some(Beats::ZERO),
+            ..desk.edge(None)
+        };
+        desk.roll(60, Some(turn));
+    }
+    desk.end(TakeEnd::Asked);
+    desk.deliver();
+    let take = desk.name();
+    let listed = desk.run(&Request::TakeList).takes.expect("takes");
+    let laps = listed.takes[0].laps.clone();
+    let shape: Vec<_> = laps
+        .iter()
+        .map(|lap| (lap.number, lap.start, lap.frames, lap.complete))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (1, 0, 48_000, true),
+            (2, 48_000, 28_800, true),
+            (3, 76_800, 28_800, false)
+        ]
+    );
+    for (lap, number) in [(Some(1), 1), (Some(2), 2), (Some(3), 3), (None, 2)] {
+        desk.edit(Command::Undo);
+        assert!(!desk.filled());
+        let mut request = desk.recover(&take, SCENE);
+        if let Request::TakeRecover { lap: asked, .. } = &mut request {
+            *asked = lap;
+        }
+        let view = desk.run(&request);
+        assert_eq!(view.project.assets.len(), 1);
+        assert_eq!(view.project.assets[0].source.frames, 220 * 480);
+        let clip = view.project.tracks[desk.track - 1].clips[SCENE - 1].as_ref();
+        let aoto_core::ClipContent::Audio(audio) = &clip.expect("clip").content else {
+            panic!("ノートのクリップです");
+        };
+        let own = laps.iter().find(|lap| lap.number == number).expect("lap");
+        assert_eq!(
+            (audio.region.start, audio.region.end),
+            (own.start, own.start + own.frames),
+            "{lap:?}"
+        );
+    }
+    desk.edit(Command::Undo);
+    let before = desk.run(&Request::Show);
+    for lap in [0, 4, u32::MAX] {
+        let mut request = desk.recover(&take, SCENE);
+        if let Request::TakeRecover { lap: asked, .. } = &mut request {
+            *asked = Some(lap);
+        }
+        let refused = desk.try_run(&request).expect_err("no such lap");
+        assert!(
+            matches!(&refused, Error::NoSuchLap { laps: 3, .. }),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("numbered 1 to 3"), "{refused}");
+        let after = desk.run(&Request::Show);
+        assert_eq!(
+            (after.revision, after.dirty),
+            (before.revision, before.dirty)
+        );
+        assert!(!desk.filled());
+    }
 }
 
 /// 音源のトラックなら、弾いた音を録る。入力は開かず、進んでいる入力の録音とは別に、名前で終えられる。

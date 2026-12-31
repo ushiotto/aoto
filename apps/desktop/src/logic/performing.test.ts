@@ -87,6 +87,10 @@ test("a performance that is not in the song says so, with the reason", () => {
     look: "troubled",
   });
   expect(told({ changed: false, placed: 0, problem: "too many" })?.detail).toContain("理由: too many");
+  const why = { name: "too_many_parts", of: { found: 400_001 } } as const;
+  const known = told({ changed: false, placed: 0, problem: "too many", why })?.detail;
+  expect(known).toContain("400001 個");
+  expect(known).not.toContain("too many");
   expect(told({ changed: false, placed: 0 })?.title).toBe("曲は変わっていません");
   expect(told({ placed: 0 })?.title).toBe("曲の、止めていたところを空けました");
   expect(told({ from: null, to: null, changed: false, end: "output_lost" })?.title).toBe("演奏を録りませんでした");

@@ -308,7 +308,8 @@ impl Document {
                     placed: own.laying.placed,
                     knobs: own.lines,
                     knobs_left_out: own.lines_left_out,
-                    problem: own.problem,
+                    problem: own.problem.as_ref().map(ToString::to_string),
+                    why: own.problem.map(Box::new),
                 }),
                 notes: notes.map(|own| {
                     let at = own.as_ref().ok();

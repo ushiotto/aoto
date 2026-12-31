@@ -1,5 +1,6 @@
 // 演奏を曲に録る: 送る依頼と、進み・結果を言う言葉。React にも Tauri にも依存しない。
 import type { SongRecorded, SongRecording, View } from "../types";
+import { unplacedText } from "./noting";
 import { isTroubling, knobsText, leftOutNotes } from "./performedKnobs";
 import { barAt } from "./performProgress";
 import type { BarText } from "./recordingText";
@@ -69,11 +70,12 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
   if (result === undefined || live !== undefined || putAway.includes(resultName(result))) return null;
   if (result.from === null && result.end === "asked") return null;
   if (result.document !== document && result.end !== "document_replaced") return null;
-  const { from, to, from_copies: copies, left_out: left, problem, end, changed } = result;
+  const { from, to, from_copies: copies, left_out: left, end, changed } = result;
+  const unlaid = unplacedText(result, view);
   const { time_signature: signature } = project.transport;
   const leftOut = leftOutNotes(project, result);
   const notes = [
-    problem === undefined ? null : `理由: ${problem}`,
+    unlaid === null ? null : `理由: ${unlaid}`,
     endOf(result),
     from === null || to === null
       ? null
