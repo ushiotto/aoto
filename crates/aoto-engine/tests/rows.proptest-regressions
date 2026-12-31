@@ -2,3 +2,4 @@
 # automatically read and these particular cases re-run before any
 # novel cases are generated.
 cc 13e4235f1045830df01832481f081f6d9ac9b2fa5b3e2d0305124f549f589b28 # a scene is removed while the rows follow with Previous
+cc a170edb04b41ed9e8b6156107333751358f74c5a45497ee8e2678a9c035dd930 # the same, found by the second nightly run
