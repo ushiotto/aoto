@@ -180,6 +180,9 @@ pub enum Error {
         "a newer request for a sound took the place of this one. Nothing is wrong with the sound"
     )]
     ReadReplaced,
+    /// 切るところを尋ねていたが、ほかの仕事が始まったので、場所を譲った。何も変えていない。
+    #[error("another job was started, and a question about where to cut a sound gives way to it. Ask again when that job has ended")]
+    QuestionGaveWay,
     /// 見つけた音の読み込みが、止まったまま進まない。何も変えていない。
     #[error(
         "the disk does not answer: aoto has been waiting for it to read a sound, and nothing arrives. \

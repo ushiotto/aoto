@@ -279,6 +279,12 @@ impl Original {
     }
 
     /// 開いてから、書き換えられていないか (大きさ・更新時刻・状態の変更時刻)。
+    /// 読んだこのファイルのしるし。あとで [`Original::listed`] に渡すと、同じ場所の、同じ中身のときだけ開く。場所をたどれなければ、`None`。
+    pub(crate) fn token(&self) -> Option<Token> {
+        let real = std::fs::canonicalize(&self.path).ok()?;
+        Some(Token::of(&real, &Stamp::of(&self.found)))
+    }
+
     pub(crate) fn is_untouched(&self) -> std::io::Result<bool> {
         Ok(Stamp::of(&self.file.metadata()?) == Stamp::of(&self.found))
     }

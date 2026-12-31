@@ -27,6 +27,8 @@ const VIEW = showing(BREAK);
 const CHOSEN = recut(FIRST_CUT, { source: { type: "asset", asset: { id: BREAK.id } } });
 const LOOSE = recut(FIRST_CUT, { source: { type: "file", path: "/tmp/a.wav" } });
 
+const UNSEEN = {};
+
 test("asking changes nothing and brings the picture; cutting is the same order without the question", () => {
   const order = { source: CHOSEN.source, track: { id: 7 }, cycle: { type: "pitch" }, waves: 64, fade: 0.125 };
   expect(askTable(VIEW, TRACK, CHOSEN)).toEqual({
@@ -34,7 +36,7 @@ test("asking changes nothing and brings the picture; cutting is the same order w
     order: { ...order, dry_run: true, outline: true },
     expected_document: VIEW.document,
   });
-  expect(cutTable(TRACK, CHOSEN, VIEW, VIEW)).toEqual({
+  expect(cutTable(TRACK, CHOSEN, UNSEEN, VIEW, VIEW)).toEqual({
     op: "table_cut",
     order,
     expected_document: VIEW.document,
@@ -63,7 +65,7 @@ test.each<[string, Partial<CutChoices>, string]>([
   const own = { ...CHOSEN, ...change };
   expect(cutObjection(own)).toContain(why);
   expect(askTable(VIEW, TRACK, own)).toBeNull();
-  expect(cutTable(TRACK, own, VIEW, VIEW)).toBeNull();
+  expect(cutTable(TRACK, own, UNSEEN, VIEW, VIEW)).toBeNull();
 });
 
 test("a number of another way is not in the way", () => {
@@ -138,4 +140,13 @@ test("a sound is named by its file, and a typed number is whole or nothing", () 
     "つなぎ目 1/16",
     "つなぎ目 1/8",
   ]);
+});
+
+test("a file is cut only as it was read for the answer, and a sound of the project needs no token", () => {
+  const read = { seen: "token" };
+  expect(cutTable(TRACK, LOOSE, read, VIEW, VIEW)).toMatchObject({
+    order: { source: { type: "file", seen: "token" } },
+  });
+  expect(cutTable(TRACK, CHOSEN, read, VIEW, VIEW)).toMatchObject({ order: { source: CHOSEN.source } });
+  expect(askTable(VIEW, TRACK, LOOSE)?.order.source).toEqual(LOOSE.source);
 });

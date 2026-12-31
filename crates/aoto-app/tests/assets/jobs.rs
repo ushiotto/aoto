@@ -175,7 +175,7 @@ pub enum Kind {
     Recover,
 }
 
-const KINDS: [Kind; 14] = [
+pub const KINDS: [Kind; 14] = [
     Kind::Import,
     Kind::Several,
     Kind::Slice,

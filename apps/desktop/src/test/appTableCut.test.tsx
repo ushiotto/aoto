@@ -120,7 +120,7 @@ test("while another job runs the button says why it waits, and it is asked once 
 test("a newer choice stops the older question, whose marks stay pale until the new answer", async () => {
   const user = await openGrowl();
   let turn = 0;
-  const running = (): Job => ({ id: `5.${turn}`, kind: "table_cut", state: "running", done_bytes: 0 });
+  const running = (): Job => ({ id: `5.${turn}`, kind: "table_ask", state: "running", done_bytes: 0 });
   cutting(() => {
     turn += 1;
     return { started: running().id, job: running() };

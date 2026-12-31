@@ -113,10 +113,22 @@ export function askTable(view: View, track: Track, choices: CutChoices): TableAs
   );
 }
 
-/** 選んだとおりに切って、鳴らす。 */
-export function cutTable(track: Track, choices: CutChoices, seen: View, now: View): Stated | null {
+/**
+ * 選んだとおりに切って、鳴らす。`report` は、見せている答え: 取り込んでいないファイルは、それを読んだときの中身のままのときだけ切る
+ * (プロジェクトの音は、見ていた revision で分かる)。
+ */
+export function cutTable(
+  track: Track,
+  choices: CutChoices,
+  { seen: read }: Pick<TableCutReport, "seen">,
+  seen: View,
+  now: View,
+): Stated | null {
   const order = orderOf(track, choices);
-  return order && stated({ op: "table_cut", order, ...expecting(believedOf(now)) }, seen, now);
+  if (order === null) return null;
+  const { source } = order;
+  const exact = source.type === "file" && read !== undefined ? { ...source, seen: read } : source;
+  return stated({ op: "table_cut", order: { ...order, source: exact }, ...expecting(believedOf(now)) }, seen, now);
 }
 
 /** どの音か。プロジェクトの音は、中身が替わっても番号が変わらないので、中身も入れる。 */

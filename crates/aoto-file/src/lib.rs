@@ -54,7 +54,7 @@ pub use identity::Identify;
 pub use library::{Library, LibraryError, LibraryHome};
 pub use progress::Progress;
 pub use quarantine::Quarantined;
-pub use samples::{read_sound, Unloaded};
+pub use samples::{read_sound, LooseSound, Unloaded};
 pub use save::{Belief, Conflict, Place, Target, LOCK_WAIT};
 pub use sounds::{SoundError, SoundHome};
 pub use takes::Takes;

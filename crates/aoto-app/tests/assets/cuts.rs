@@ -10,10 +10,11 @@ use aoto_audiofile::WavReader;
 use aoto_cases::Shape;
 use aoto_core::{AssetSlot, Command, CommandClass, Instrument};
 use aoto_ipc::{
-    Request, RequestClass, TableCutOrder, TableCutReport, TableCycle, TableSource, View,
+    FailureKind, JobKind, Request, RequestClass, TableCutOrder, TableCutReport, TableCycle,
+    TableSource, View,
 };
 
-use crate::jobs::{cause, tree, why, Kind, Scene, FOLDER};
+use crate::jobs::{cause, tree, why, Kind, Scene, FOLDER, KINDS};
 use crate::studio::*;
 
 /// 1 周期 2,048 フレームの、中身の違う波形を 4 つ、続けて並べた音 (16 bit)。
@@ -411,4 +412,116 @@ fn a_table_chosen_while_it_is_cut_wins() {
     assert_eq!(why(finished), Stopped::SamplerChanged);
     assert_eq!(scene.project(), before);
     assert_eq!(scene.workspace.wavs(FOLDER), files);
+}
+
+/// 切るところを尋ねる依頼。
+fn asking(path: PathBuf) -> Request {
+    let order = TableCutOrder {
+        dry_run: true,
+        ..order(path)
+    };
+    Request::TableCut {
+        order,
+        expected: ANY,
+    }
+}
+
+/// 尋ねているものは、仕事が始まれば譲る: どの仕事も断られず、尋ねたほうには、譲ったと分かる答えが残り、あとから返っても何も変えない。
+#[test]
+fn a_question_gives_way_to_every_kind_of_job_that_starts() {
+    for kind in KINDS {
+        let mut scene = Scene::new(kind, 4_096);
+        // 開いた曲を編集すると、取り戻す仕事は頼めない。
+        if kind == Kind::Recover {
+            continue;
+        }
+        if scene.project().tracks.is_empty() {
+            let add = Command::TrackAdd { name: "T".into() };
+            run(&mut scene.app, &dispatch(add));
+        }
+        let asked = run(&mut scene.app, &asking(scene.workspace.at("hat.wav")));
+        let question = asked.started.expect("a job");
+        assert_eq!(asked.job.expect("a job").kind, JobKind::TableAsk);
+        let late = scene.works.try_recv().expect("the work");
+
+        let (id, work) = scene.begin();
+        assert_eq!(scene.app.job().expect("a job").id, id, "{kind:?}");
+        let status = Request::JobStatus { job: question };
+        let error = scene.app.execute(&status).map(drop).expect_err("gave way");
+        assert!(matches!(cause(&error), Error::QuestionGaveWay), "{error:?}");
+        assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Replaced);
+
+        // 尋ねていたほうが先に返る。進んでいる仕事には触らない。
+        let before = scene.project();
+        let error = scene.app.execute(late.run()).map(drop);
+        let error = error.expect_err("gave way");
+        assert!(matches!(cause(&error), Error::QuestionGaveWay), "{error:?}");
+        assert_eq!(scene.project(), before);
+        assert_eq!(scene.app.job().expect("a job").id, id);
+        scene.app.execute(work.run()).expect("the job");
+        assert!(scene.app.job().is_none());
+    }
+}
+
+/// 断られた依頼は、尋ねているものをやめさせない。切る仕事は、尋ねるだけのものと違って、譲らない。
+#[test]
+fn a_refused_request_leaves_the_question_and_a_cut_gives_way_to_nothing() {
+    let (workspace, app, path) = stage();
+    let (works, received) = std::sync::mpsc::channel();
+    let mut app = app.with_worker(works);
+    let asked = run(&mut app, &asking(path.clone()));
+    let question = received.try_recv().expect("the work");
+    let mut nowhere = order(path.clone());
+    nowhere.track = 9.into();
+    let refused = Request::TableCut {
+        order: nowhere,
+        expected: ANY,
+    };
+    app.execute(&refused).map(drop).expect_err("no such track");
+    assert_eq!(app.job().map(|job| job.id), asked.started);
+    let view = app.execute(question.run()).expect("the answer");
+    assert_eq!(cuts(&view).waves.len(), 4);
+
+    let cut = Request::TableCut {
+        order: order(path.clone()),
+        expected: ANY,
+    };
+    let id = run(&mut app, &cut).started.expect("a job");
+    for request in [asking(path), import(workspace.at("voice.wav"))] {
+        let error = app.execute(&request).map(drop).expect_err("busy");
+        assert!(matches!(error, Error::JobRunning { job } if job == id));
+    }
+}
+
+/// 答えのしるしを添えて頼めば、答えたときと同じ中身のときだけ切る。
+#[test]
+fn a_file_that_changed_after_the_answer_is_not_cut_with_its_token() {
+    let (workspace, mut app, path) = stage();
+    let answer = cuts(&run(&mut app, &asking(path.clone())));
+    assert!(answer.seen.is_some());
+    let with_token = Request::TableCut {
+        order: TableCutOrder {
+            source: TableSource::File {
+                path: path.clone(),
+                seen: answer.seen.clone(),
+            },
+            ..order(path.clone())
+        },
+        expected: ANY,
+    };
+    let made = cuts(&run(&mut app, &with_token));
+    assert_eq!((made.waves, made.seen), (answer.waves, answer.seen.clone()));
+
+    let mut samples = four_waves();
+    samples.truncate(3 * 2_048);
+    write(&workspace, "voice.wav", Shape::MONO, &samples);
+    let (before, files) = (app.view().project, workspace.wavs(FOLDER));
+    let error = app.execute(&with_token).map(drop).expect_err("changed");
+    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::SoundChanged);
+    assert_eq!(
+        (app.view().project, workspace.wavs(FOLDER)),
+        (before, files)
+    );
+    let again = cuts(&run(&mut app, &asking(path)));
+    assert_ne!(again.seen, answer.seen);
 }

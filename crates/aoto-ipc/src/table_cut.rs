@@ -14,7 +14,8 @@ use crate::SoundSeen;
 pub enum TableSource {
     /// プロジェクトの音声ファイル。
     Asset { asset: AssetRef },
-    /// プロジェクトの外の WAV。読むだけで、取り込まない。`seen` は、`sound_search` で見つけたときのしるし: いまもそのファイルのときだけ切る。
+    /// プロジェクトの外の WAV。読むだけで、取り込まない。`seen` は、`sound_search` か、切るところの答え ([`TableCutReport::seen`]) にある
+    /// しるし: いまもそのファイルのときだけ切る。
     File {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +97,10 @@ pub struct TableCutReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub track: Option<TrackId>,
+    /// 読んだファイルのしるし ([`TableSource::File`] の `seen` にそのまま添えると、同じ中身のときだけ切る)。プロジェクトの音なら、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seen: Option<SoundSeen>,
     /// もとの音の名前。
     pub name: String,
     pub sample_rate: u32,

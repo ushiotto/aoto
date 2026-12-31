@@ -6,7 +6,7 @@ import type { CutAnswer } from "./tableCut";
 /** 空いていると見えたのに先を越されたとき、もう 1 度尋ねるまでの時間 (ミリ秒)。 */
 export const AGAIN_MS = 500;
 
-/** 尋ねた結果。`busy` は、ほかの仕事に先を越された。`stopped` は、途中でやめた。 */
+/** 尋ねた結果。`busy` は、ほかの仕事に先を越されたか、場所を譲った。`stopped` は、途中でやめた。 */
 export type Asked = { report: TableCutReport } | { why: string } | "busy" | "stopped";
 
 /** いま知りたいこと。 */
@@ -41,7 +41,7 @@ interface Flying {
 
 /** 自分の問いか。名前が届くまでは、表を切る仕事としてだけ分かる。 */
 const isOwn = (job: Job, flying: Flying): boolean =>
-  flying.job === null ? job.kind === "table_cut" : job.id === flying.job;
+  flying.job === null ? job.kind === "table_ask" : job.id === flying.job;
 
 interface AskerDeps {
   stop: (job: JobId) => void;

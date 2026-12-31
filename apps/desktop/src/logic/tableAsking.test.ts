@@ -60,7 +60,7 @@ test("a question is asked once, and its answer is kept", async () => {
   want("a");
   flight(0).begun("1.1");
   // 自分の仕事は、ほかの仕事ではない。
-  want("a", running("1.1", "table_cut"));
+  want("a", running("1.1", "table_ask"));
   expect(asker.state().other).toBeNull();
   flight(0).end({ report: REPORT });
   await settle();
@@ -77,7 +77,7 @@ test("a newer question stops the older one, and only the newest is asked", async
   // 名前が届くまでは、やめられない。
   expect(stop).not.toHaveBeenCalled();
   flight(0).begun("1.1");
-  want("c", running("1.1", "table_cut"));
+  want("c", running("1.1", "table_ask"));
   expect(stop.mock.calls).toEqual([["1.1"]]);
   expect(asked()).toEqual(["a"]);
   want("c");

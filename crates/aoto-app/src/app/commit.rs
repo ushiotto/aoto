@@ -212,8 +212,11 @@ impl App {
             .jobs
             .running
             .take_if(|running| running.id == finished.id);
-        // 知らない仕事の準備は、手放す (書きかけが消える)。
-        let running = running.ok_or(Error::NoSuchJob)?;
+        // 知らない仕事の準備は、手放す (書きかけが消える)。場所を譲った仕事には、もう答えがある。
+        let Some(running) = running else {
+            let known = self.jobs.result(finished.id).and_then(Result::err);
+            return Err(known.unwrap_or(Error::NoSuchJob));
+        };
         let (request, name) = (running.request.clone(), running.name());
         match self.commit(running, finished) {
             Ok(work) => {

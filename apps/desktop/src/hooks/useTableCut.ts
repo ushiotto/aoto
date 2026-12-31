@@ -26,13 +26,15 @@ export interface TableCutting {
 export function useTableCut(view: View, track: Track, cuts: TableTools): TableCutting {
   const { job } = cuts;
   const [choices, setChoices] = useState(FIRST_CUT);
+  /** 読み直した回数。ファイルは、選び方が同じでも、中身が替わっていることがある。 */
+  const [turn, setTurn] = useState(0);
   const [isCutting, setCutting] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const after = useAfter();
   const [asker] = useState(() => createAsker({ stop: cuts.stop, after }));
   const { answer, refused, other } = useSyncExternalStore(asker.subscribe, asker.state);
   const objection = cutObjection(choices);
-  const question = objection === null ? questionOf(view, choices) : null;
+  const question = objection === null ? `${questionOf(view, choices)}\n${turn}` : null;
 
   // 描くたびに伝える。同じことなら、何も起きない。切っているあいだは、その仕事が場所を取っていて、答えはもうある。
   useEffect(() => {
@@ -42,10 +44,13 @@ export function useTableCut(view: View, track: Track, cuts: TableTools): TableCu
 
   const stale = answer === null || answer.question !== question;
   const waiting = whyCutWaits(other) ?? (stale ? "切るところを調べています" : null);
-  const start = async () => {
+  const report = reportOn(answer, view, choices);
+  const start = async (shown: TableCutReport) => {
     setSaid(null);
     setCutting(true);
-    setSaid(await cuts.cut(view, track, choices));
+    const uncut = await cuts.cut(view, track, choices, shown);
+    setSaid(uncut?.why ?? null);
+    if (uncut?.reread === true) setTurn((now) => now + 1);
     setCutting(false);
   };
   const choose = (change: Partial<CutChoices>) => {
@@ -56,7 +61,10 @@ export function useTableCut(view: View, track: Track, cuts: TableTools): TableCu
     // ファイルを選ぶダイアログが開けないのも、理由として出す。
     try {
       const path = await cuts.pick();
-      if (path !== null) choose({ source: { type: "file", path } });
+      if (path === null) return;
+      // 同じファイルを選び直したら、書き換えたものかもしれない。
+      setTurn((now) => now + 1);
+      choose({ source: { type: "file", path } });
     } catch (error) {
       setSaid(String(error));
     }
@@ -64,12 +72,12 @@ export function useTableCut(view: View, track: Track, cuts: TableTools): TableCu
   return {
     choices,
     choose,
-    report: reportOn(answer, view, choices),
+    report,
     stale,
     waits: objection ?? refused?.why ?? (isCutting ? "切っています" : waiting),
     said,
     cut: () => {
-      void start();
+      if (report !== null) void start(report);
     },
     pickFile: () => {
       void pickFile();

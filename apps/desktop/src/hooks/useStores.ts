@@ -30,7 +30,7 @@ interface Wiring extends Pick<DocumentSession, Sent> {
   session: Pick<DocumentSession, "select" | "showSong"> &
     Pick<
       SessionState,
-      "selected" | "view" | "audio" | "song" | "takeList" | "shelved" | "sounded" | "job" | "exporting"
+      "selected" | "view" | "audio" | "song" | "takeList" | "shelved" | "sounded" | "job" | "asking" | "exporting"
     >;
 }
 
@@ -52,7 +52,7 @@ export function useStores({ read, sendFile, send, line, after, notice, failed, s
     open: showAssets,
     closeBehind,
     failed,
-    job: session.job,
+    job: session.job ?? session.asking,
   });
   const last = session.view?.take;
   const latest = last === undefined ? null : `${last.take} ${last.fate.state}`;
