@@ -53,7 +53,9 @@ use aoto_core::{
     MAX_TRACKS,
 };
 
-use crate::plan::{Cell, ClipPlan, Deed, PlannedLaunch, TrackPlan};
+use crate::plan::{
+    counted_after_turn, counted_from, Cell, ClipPlan, Deed, PlannedLaunch, TrackPlan,
+};
 use crate::row::{steps_of, RowClock, RowMove, ROW_WORDS};
 use crate::song::{Placed, Spot};
 use crate::timeline::Timeline;
@@ -201,6 +203,9 @@ pub struct Mark {
 pub struct Active {
     pub launch: u64,
     pub origin: ClipOrigin,
+    /// 小節を数える拍子のある、曲の拍: 始まったところ。曲を折り返すと `origin` は前へ動くが、ここは動かない。動くと、鳴っている途中で、
+    /// フォローアクションの間隔が変わってしまう。
+    pub counted: Beats,
     /// フォローアクションが移した先のクリップ。1 度も移って (頭からやり直して) いなければ `None` で、依頼のクリップが鳴っている。
     pub moved: Option<ClipId>,
     /// この起動で起きたフォローアクションの数 (何もしなかったものも数える)。
@@ -324,7 +329,7 @@ impl Lane {
     fn plan_ahead(&mut self, track: &TrackPlan, position: Beats) {
         self.next = self.source.active().and_then(|active| {
             let follow = self.cell(track)?.1.follow.as_ref()?;
-            let every = follow.every(active.origin).ticks();
+            let every = follow.every(active.counted).ticks();
             let elapsed = active.origin.elapsed(position).ticks();
             let from = active.done.ticks().saturating_add(1).max(elapsed);
             Some(Beats::from_ticks(
@@ -379,9 +384,11 @@ impl Lane {
                 Fired::Moved
             }
             Followed::Start(place) => {
+                let origin = ClipOrigin::from_ticks(active.origin.after(next));
                 let to = track.cells.get(place).map(|cell| Active {
                     launch: active.launch,
-                    origin: ClipOrigin::from_ticks(active.origin.after(next)),
+                    origin,
+                    counted: counted_from(origin, position),
                     moved: Some(cell.clip.id()),
                     step,
                     done: Beats::ZERO,
@@ -466,10 +473,14 @@ impl Lane {
         }
     }
 
-    /// 曲がループの長さ `by` だけ戻った。
-    pub(crate) fn wrap(&mut self, by: Beats) {
+    /// 曲がループの長さ `by` だけ戻って、`start` にいる。
+    pub(crate) fn wrap(&mut self, track: &TrackPlan, by: Beats, start: Beats) {
         if let Some(active) = self.source.active_mut() {
             active.origin = active.origin.moved_back(by);
+            if let Some(counted) = counted_after_turn(active.origin, start) {
+                active.counted = counted;
+                self.plan_ahead(track, start);
+            }
         }
     }
 
@@ -478,6 +489,7 @@ impl Lane {
         if let Some(active) = self.source.active_mut() {
             if active.origin == ClipOrigin::at(from) {
                 active.origin = ClipOrigin::at(to);
+                active.counted = to;
             }
         }
         self.aim(track, to, meter);
@@ -525,6 +537,7 @@ impl Lane {
             Deed::Start(_) => Source::Session(Active {
                 launch: entry.launch,
                 origin,
+                counted: beat,
                 moved: None,
                 step: 0,
                 done: origin.elapsed(position),
@@ -566,6 +579,7 @@ impl Lane {
         if now.sought {
             if let Some(active) = self.source.active_mut() {
                 active.origin = ClipOrigin::SONG_START;
+                active.counted = Beats::ZERO;
                 active.done = active.origin.elapsed(now.position);
             }
         }
@@ -684,6 +698,7 @@ impl Lane {
             Some(cell) => Source::Session(Active {
                 launch: to.launch,
                 origin: to.origin,
+                counted: counted_from(to.origin, position),
                 moved: Some(cell.clip.id()),
                 step: steps_of(to.step),
                 done: Beats::ZERO,
@@ -777,9 +792,9 @@ impl Default for Launches {
     }
 }
 
-/// [`Launches`] を数にしたものの長さ: 当てた世代と、行と、トラックごとに 9 つ。
+/// [`Launches`] を数にしたものの長さ: 当てた世代と、行と、トラックごとに [`LANE_WORDS`]。
 pub const LAUNCH_WORDS: usize = 1 + ROW_WORDS + MAX_TRACKS * LANE_WORDS;
-const LANE_WORDS: usize = 9;
+const LANE_WORDS: usize = 10;
 
 impl Launches {
     /// 音声スレッドから制御側へ、原子的な数の並びで渡すための形。確保しない。
@@ -791,14 +806,15 @@ impl Launches {
         let mut words = [0; LAUNCH_WORDS];
         let lanes = self.lanes.iter().map(|held| {
             held.map_or([0; LANE_WORDS], |TrackLane { track, lane }| {
-                let (kind, [playing, origin, moved, step, done]) = match lane.source {
-                    Source::Song { launch } => (0, [launch, 0, 0, 0, 0]),
-                    Source::Stopped => (1, [0; 5]),
+                let (kind, [playing, origin, counted, moved, step, done]) = match lane.source {
+                    Source::Song { launch } => (0, [launch, 0, 0, 0, 0, 0]),
+                    Source::Stopped => (1, [0; 6]),
                     Source::Session(active) => (
                         2,
                         [
                             active.launch,
                             active.origin.ticks().cast_unsigned(),
+                            active.counted.ticks(),
                             active.moved.map_or(0, |clip| clip.get().saturating_add(1)),
                             active.step,
                             active.done.ticks(),
@@ -812,6 +828,7 @@ impl Launches {
                     track.get().saturating_add(1),
                     playing,
                     origin,
+                    counted,
                     moved,
                     step,
                     done,
@@ -832,11 +849,12 @@ impl Launches {
     /// [`to_words`](Self::to_words) の逆。
     #[must_use]
     pub fn from_words(words: &[u64; LAUNCH_WORDS]) -> Self {
-        let [applied, r0, r1, r2, r3, r4, r5, r6, r7, rest @ ..] = words;
-        let row = RowClock::from_words([*r0, *r1, *r2, *r3, *r4, *r5, *r6, *r7]);
+        let [applied, r0, r1, r2, r3, r4, r5, r6, r7, r8, rest @ ..] = words;
+        let row = RowClock::from_words([*r0, *r1, *r2, *r3, *r4, *r5, *r6, *r7, *r8]);
         let mut lanes = [None; MAX_TRACKS];
         for (place, words) in lanes.iter_mut().zip(rest.as_chunks::<LANE_WORDS>().0) {
-            let [track, playing, origin, moved, step, done, waiting, target, kind] = *words;
+            let [track, playing, origin, counted, moved, step, done, waiting, target, kind] =
+                *words;
             *place = track.checked_sub(1).map(|track| TrackLane {
                 track: TrackId::from_number(track),
                 lane: Lane {
@@ -850,6 +868,7 @@ impl Launches {
                         _ => Source::Session(Active {
                             launch: playing,
                             origin: ClipOrigin::from_ticks(origin.cast_signed()),
+                            counted: Beats::from_ticks(counted),
                             moved: moved.checked_sub(1).map(ClipId::from_number),
                             step,
                             done: Beats::from_ticks(done),
