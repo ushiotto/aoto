@@ -16,6 +16,15 @@ pub struct Held {
     problem: Option<String>,
 }
 
+/// 手放したら、すぐに、ほかの誰かの片付けが進める ([`crate::dir::Locked`] と同じわけ)。
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.dir {
+            dir.unlock();
+        }
+    }
+}
+
 impl Held {
     /// `folder` を押さえる。もう押さえてあるなら、何もしない。まだないフォルダなら、何も押さえない。
     /// 待たない。押さえられなければ、次に呼ばれたときにまた試す。
@@ -126,5 +135,23 @@ mod tests {
         let unsupported = why_not_alone(Err(std::io::ErrorKind::Unsupported.into()));
         let unsupported = unsupported.expect("a reason");
         assert!(unsupported.contains("cannot lock"), "{unsupported}");
+    }
+
+    /// 子プロセスが写しをまだ持っていても、文書を閉じたら、すぐに片付けられる (#462)。
+    #[test]
+    fn a_folder_let_go_is_free_even_while_a_child_still_holds_a_copy() {
+        let dir = aoto_cases::Folder::new("held-child");
+        std::fs::create_dir_all(dir.join("song.aoto.assets")).expect("dir");
+        let folder = AssetFolder::of_project(&dir.join("song.aoto")).expect("folder");
+        let (mut open, mut other) = (Held::default(), Held::default());
+        open.follow(&folder);
+        let copy = open.dir.as_ref().expect("held").copy_of_a_child();
+        assert!(
+            other.exclusively(&folder).is_err(),
+            "開いているあいだは、だめ"
+        );
+        open.release();
+        assert!(other.exclusively(&folder).is_ok(), "手放したら、すぐ");
+        drop(copy);
     }
 }

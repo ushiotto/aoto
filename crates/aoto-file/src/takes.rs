@@ -857,7 +857,7 @@ mod tests {
     /// 子プロセスが、開いているものの写しをまだ持っていても、手放したテイクは、すぐに次の持ち主が取れる (#462)。
     #[test]
     fn a_take_let_go_is_free_even_while_a_child_still_holds_a_copy() {
-        let dir = std::env::temp_dir().join(format!("aoto-take-child-{}", std::process::id()));
+        let dir = aoto_cases::Folder::new("take-child");
         std::fs::create_dir_all(dir.join("take")).expect("dir");
         let folder = Dir::open(&dir).expect("open");
         let enter = || folder.enter_exactly(OsStr::new("take")).expect("enter");
@@ -871,6 +871,5 @@ mod tests {
         drop(writer);
         Owned::claim("take", enter()).expect("free as soon as the writer lets go");
         drop((written, refused));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
