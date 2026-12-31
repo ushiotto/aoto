@@ -102,11 +102,23 @@ test("a file that does not match needs a second answer before force is sent", as
   recoveries.pick("recover", A.journal);
   await tick();
   expect(sent).toEqual([RECOVER_A]);
-  expect(last()).toEqual({ phase: "mismatch", entry: A, seen: CLEAN });
+  expect(last()).toEqual({ phase: "mismatch", entry: A, seen: CLEAN, unread: null });
   // 「それでも」でない選択では、送らない。
   recoveries.choose("recover_anyway");
   await tick();
   expect(sent).toHaveLength(1);
+  recoveries.choose("recover_force");
+  await tick();
+  expect(sent.at(-1)).toEqual({ ...RECOVER_A, force: true });
+});
+
+test("a file that cannot be looked at offers the same way on, with the reason", async () => {
+  const { recoveries, sent, answers, last } = started();
+  const why = { name: "project_not_read", of: { path: SONG, why: "gone" } } as const;
+  answers.push({ ok: false, refusal: { kind: "rejected", message: "why", app: why } });
+  recoveries.pick("recover", A.journal);
+  await tick();
+  expect(last()).toEqual({ phase: "mismatch", entry: A, seen: CLEAN, unread: "gone" });
   recoveries.choose("recover_force");
   await tick();
   expect(sent.at(-1)).toEqual({ ...RECOVER_A, force: true });
