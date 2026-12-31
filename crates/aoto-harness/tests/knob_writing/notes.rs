@@ -206,6 +206,7 @@ fn the_notes_played_before_a_crash_come_back() {
         notes: 2,
         scene: Some(1),
         problem: None,
+        why: None,
     };
     assert_eq!((own.entries, own.notes), (0, Some(expected)));
     assert!(view.dirty);

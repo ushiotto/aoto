@@ -82,7 +82,7 @@ test("while saving or closing there is nothing to choose, and Escape does nothin
 
 test("a performance that could not be laid is told even when nothing else is unsaved, and closing is not the default", () => {
   const dialog = closeDialog({ phase: "confirm", path: "/a.aoto", dirty: false, error: "並べられませんでした" });
-  expect(dialog?.title).toBe("演奏は、曲に入っていません");
+  expect(dialog?.title).toBe("録ったものが、文書に入っていません");
   expect(dialog?.error).toBe("並べられませんでした");
   expect(dialog?.buttons.map(({ choice, primary }) => [choice, primary])).toEqual([
     ["cancel", true],

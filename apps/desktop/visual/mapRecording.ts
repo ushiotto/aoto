@@ -9,6 +9,23 @@ import type { Script } from "./stage";
 
 const BAR = ".recording-bar button";
 
+const NOTES_HERE = ".roll-bar [data-operation=record_start], .roll-bar [data-operation=record_start] + select";
+
+/** 右の端のトラックの、いちばん下のスロットか、いちばん上のスロットを、矢印で選ぶ。 */
+const chosen = (state: Script, dialogs: "map_notes_ready", last: boolean) => async (page: Page) => {
+  await open(page, state, { lenient: true, dialogs });
+  await page.locator("main.session").focus();
+  const slots = page.locator(".column:has(.clip)").last().locator(".clip");
+  const columns = await page.locator(".column:has(.clip)").count();
+  const rows = await slots.count();
+  // はじめの 1 度で、左上のスロット。
+  const down = last ? rows - 1 : 0;
+  for (let step = 0; step < columns + down; step += 1)
+    // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
+    await page.keyboard.press(step < columns ? "ArrowRight" : "ArrowDown");
+  await page.locator(NOTES_HERE).first().waitFor({ state: "attached" });
+};
+
 export const recordingSurveys = (state: Script): Survey[] => [
   controlSurvey("record-ready", openClip(state, "map_record_ready", true), ".roll-bar button", 1),
   controlSurvey(
@@ -39,6 +56,20 @@ export const recordingSurveys = (state: Script): Survey[] => [
   controlSurvey(
     "perform-result",
     (page: Page) => open(page, state, { lenient: true, dialogs: "perform_laid" }),
+    BAR,
+    1,
+  ),
+  // 音源のトラックの、いちばん下の空のスロットと、いちばん上のクリップ。押すと作ってしまうので、矢印で選ぶ。
+  controlSurvey("notes-ready", chosen(state, "map_notes_ready", true), NOTES_HERE, 1),
+  controlSurvey("notes-over", chosen(state, "map_notes_ready", false), NOTES_HERE, 1),
+  controlSurvey(
+    "notes-live",
+    (page: Page) => open(page, state, { lenient: true, dialogs: "map_notes_live" }),
+    `${BAR}, .clip.recording`,
+  ),
+  controlSurvey(
+    "notes-result",
+    (page: Page) => open(page, state, { lenient: true, dialogs: "map_notes_laid" }),
     BAR,
     1,
   ),

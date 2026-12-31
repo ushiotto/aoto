@@ -506,6 +506,23 @@
   },
   {
     "request": {
+      "op": "record_start",
+      "slot": {
+        "track": {
+          "id": 90
+        },
+        "scene": {
+          "id": 2
+        }
+      },
+      "quantize": "1/16t",
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live record-start id:90 id:2 --quantize 1/16t --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
       "op": "monitor_listen",
       "listening": true,
       "turn": 3,
