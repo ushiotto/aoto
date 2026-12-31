@@ -6,6 +6,7 @@ use aoto_core::{
     Automated, ClipId, Command, CommandError, Drawn, Generation, Hand, Performed, Position,
     Revision, Session,
 };
+use aoto_engine::plan::Dub;
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Origin, Recovered};
 use aoto_file::{
@@ -47,6 +48,8 @@ pub struct Document {
     /// サンプラーが鳴らす音のうち、読み込んであるもの。プロジェクトの一部ではない (ファイルにも Undo にも入らない):
     /// 鳴らす側が、文書と一緒に受け取るためのもの。
     samples: Samples,
+    /// 録っている途中の、まだ置いていないノート。[`samples`](Self::samples) と同じく、鳴らす側に渡すためだけのもの。
+    dub: Option<Dub>,
     /// アプリが自分で書いた線 (`writing.rs`) だけが変えた revision の範囲。前のものを前提にした依頼も、通す。
     overtaken: Option<Overtaken>,
 }
@@ -83,6 +86,7 @@ impl Document {
             recovered: None,
             not_reopened: None,
             samples: Samples::NONE,
+            dub: None,
             overtaken: None,
         }
     }
@@ -109,6 +113,16 @@ impl Document {
 
     pub(crate) fn lend(&mut self, samples: Samples) {
         self.samples = samples;
+    }
+
+    /// クリップに重ねて鳴らす、まだ置いていないノート。プロジェクトにも、Undo にも、ファイルにも入っていない。
+    #[must_use]
+    pub fn dub(&self) -> Option<&Dub> {
+        self.dub.as_ref()
+    }
+
+    pub(crate) fn dub_over(&mut self, dub: Option<Dub>) {
+        self.dub = dub;
     }
 
     pub(crate) fn into_session(self) -> Session {

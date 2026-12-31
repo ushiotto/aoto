@@ -996,7 +996,7 @@ impl Pool {
                 // たいていは、同じ添字にいる。いなければ、ID で引く。
                 let index = match clip.note(slot.index) {
                     Some(note) if note.id == id => slot.index,
-                    Some(_) | None => clip.find(id)?,
+                    Some(_) | None => clip.follow(id)?,
                 };
                 let note = clip.note(index)?;
                 clip.is_sounding(note, position).then_some((index, *note))
@@ -1009,6 +1009,7 @@ impl Pool {
                 (Some((index, note)), _) if slot.cause == Cause::Made => {
                     self.made.set(index, true);
                     slot.index = index;
+                    slot.note = Some(note.id);
                     slot.on = base.saturating_add(note.start);
                 }
                 (Some((index, note)), Some(holder))
@@ -1016,6 +1017,8 @@ impl Pool {
                 {
                     *holder = this;
                     slot.index = index;
+                    // 置いたノートなら、ここから文書の ID (音は、鳴り始めたときのまま)。
+                    slot.note = Some(note.id);
                     // ノートが動いていれば、消音も動いた先の拍から数える。
                     slot.on = base.saturating_add(note.start);
                     slot.pitch = note.pitch;

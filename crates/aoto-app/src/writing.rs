@@ -511,7 +511,7 @@ impl App {
         if !entries.is_empty() {
             self.journal(entries);
             self.sequence = self.sequence.saturating_add(1);
-            self.sound.publish(&self.document);
+            self.sound.publish(&mut self.document, &mut self.notes);
         }
     }
 
@@ -567,7 +567,7 @@ impl App {
         let entries = held.0.map_or_default(|before| before.entries);
         if !entries.is_empty() {
             self.sequence = self.sequence.saturating_add(1);
-            self.sound.publish(&self.document);
+            self.sound.publish(&mut self.document, &mut self.notes);
         }
         entries
     }

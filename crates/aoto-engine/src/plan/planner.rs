@@ -11,6 +11,7 @@ use aoto_core::{
 use aoto_pcm::{Sample, Samples};
 
 use super::clip::Ear;
+use super::dub::{Dub, Dubbed, Passed};
 use super::{racks, Cells, ClipPlan, Index, PlannedLaunch, RenderPlan, Rows, Stamp, TrackPlan};
 use crate::chain::{effects_of, DevicePlan, Layouts, Tanks, MAX_ALIVE};
 use crate::envelope::{Lanes, TrackLanes};
@@ -59,12 +60,15 @@ impl Kept {
     /// `frame_ticks` の時計で引ける索引。控えになければ作り、先頭に置く。
     fn index(
         &mut self,
-        (clip, named): (&Clip, ClipId),
+        (clip, named, passed): (&Clip, ClipId, &Passed),
         (frame_ticks, ear): (u64, &Ear),
         (rate, lender): (SampleRate, &mut Lender),
     ) -> Arc<ClipPlan> {
         let usable = |plan: &Arc<ClipPlan>| {
-            plan.fits(frame_ticks) && plan.heard == ear.pitches && plan.chokes == ear.chokes
+            plan.fits(frame_ticks)
+                && plan.heard == ear.pitches
+                && plan.chokes == ear.chokes
+                && plan.passed == *passed
         };
         let found = self.indexes.iter().position(usable);
         let plan = if let Some(position) = found {
@@ -77,7 +81,9 @@ impl Kept {
                 patch.prepare(lender);
                 Some(patch)
             });
-            Arc::new(ClipPlan::indexed(clip, named, frame_ticks, (patch, ear)))
+            let mut plan = ClipPlan::indexed(clip, named, frame_ticks, (patch, ear));
+            plan.passed = Arc::clone(passed);
+            Arc::new(plan)
         };
         self.indexes.insert(0, Arc::clone(&plan));
         self.indexes.truncate(KEPT_INDEXES);
@@ -263,16 +269,31 @@ impl Planner {
         runtime: &Runtime,
         samples: &Samples,
     ) -> Result<RenderPlan, Crowded> {
-        let layouts = Layouts::of(project);
-        self.plan_laid_out(generation, project, (runtime, samples), &layouts)
+        self.plan_dubbed(generation, project, runtime, (samples, None))
     }
 
-    /// [`plan_with`](Self::plan_with) の、並列のところが `layouts` のもの。
+    /// [`plan_with`](Self::plan_with) に、まだ文書に置いていないノート `dub` を重ねる。
+    ///
+    /// # Errors
+    ///
+    /// [`plan`](Self::plan) と同じ。
+    pub fn plan_dubbed(
+        &mut self,
+        generation: Generation,
+        project: &Project,
+        runtime: &Runtime,
+        (samples, dub): (&Samples, Option<&Dub>),
+    ) -> Result<RenderPlan, Crowded> {
+        let layouts = Layouts::of(project);
+        self.plan_laid_out(generation, project, (runtime, samples, dub), &layouts)
+    }
+
+    /// [`plan_dubbed`](Self::plan_dubbed) の、並列のところが `layouts` のもの。
     pub(crate) fn plan_laid_out(
         &mut self,
         generation: Generation,
         project: &Project,
-        (runtime, samples): (&Runtime, &Samples),
+        (runtime, samples, dub): (&Runtime, &Samples, Option<&Dub>),
         layouts: &Layouts,
     ) -> Result<RenderPlan, Crowded> {
         self.tanks.begin(generation);
@@ -282,7 +303,7 @@ impl Planner {
         if !self.tanks.has_room(keeping) {
             return Err(Crowded);
         }
-        Ok(self.compile(generation, project, (runtime, samples), layouts))
+        Ok(self.compile(generation, project, (runtime, samples, dub), layouts))
     }
 
     /// 新しいエンジンのための、制御側と、最初の計画。まだ 1 つも計画がないので、断ることはない。1 つの制御側の計画は、1 つの
@@ -293,12 +314,12 @@ impl Planner {
         generation: Generation,
         project: &Project,
         runtime: &Runtime,
-        samples: &Samples,
+        (samples, dub): (&Samples, Option<&Dub>),
     ) -> (Self, RenderPlan) {
         let mut planner = Self::new(sample_rate);
         planner.tanks.begin(generation);
         let layouts = Layouts::of(project);
-        let plan = planner.compile(generation, project, (runtime, samples), &layouts);
+        let plan = planner.compile(generation, project, (runtime, samples, dub), &layouts);
         (planner, plan)
     }
 
@@ -306,7 +327,7 @@ impl Planner {
         &mut self,
         generation: Generation,
         project: &Project,
-        (runtime, samples): (&Runtime, &Samples),
+        (runtime, samples, dub): (&Runtime, &Samples, Option<&Dub>),
         layouts: &Layouts,
     ) -> RenderPlan {
         self.lender.sweep();
@@ -314,6 +335,7 @@ impl Planner {
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
+        let dubbed = Dubbed::new(dub, project);
         let names = self.names.next(project, |id| {
             self.lanes
                 .before
@@ -382,7 +404,7 @@ impl Planner {
                         standing: runtime.launch_of(track.id),
                         launches: launches_of(track, runtime, |clip| {
                             self.index(
-                                (clip, clip.id),
+                                dubbed.of(clip),
                                 sample_of(clip),
                                 (frame_ticks, &ear),
                                 &mut kept,
@@ -395,7 +417,7 @@ impl Planner {
                             let signature = project.transport.time_signature;
                             Cells::of(track, runtime, signature, |clip| {
                                 self.index(
-                                    (clip, clip.id),
+                                    dubbed.of(clip),
                                     sample_of(clip),
                                     (frame_ticks, &ear),
                                     &mut kept,
@@ -408,7 +430,12 @@ impl Planner {
                             let clip = &own.clip;
                             let label = name(own);
                             let index = (frame_ticks, &ear);
-                            self.index((clip, label), sample_of(clip), index, &mut kept)
+                            self.index(
+                                (clip, label, &dubbed.none),
+                                sample_of(clip),
+                                index,
+                                &mut kept,
+                            )
                         }),
                         lanes,
                         mods,
@@ -456,7 +483,7 @@ impl Planner {
     /// 2 つ以上ある) `used` から、そうでなければ前の計画のものから取り、`used` に移す。なければ作る。
     fn index(
         &mut self,
-        (clip, named): (&Clip, ClipId),
+        (clip, named, passed): (&Clip, ClipId, &Passed),
         sample: Option<&Sample>,
         (frame_ticks, ear): (u64, &Ear),
         used: &mut BTreeMap<ClipId, Kept>,
@@ -472,7 +499,7 @@ impl Planner {
             indexes: Vec::new(),
         });
         let index = kept.index(
-            (clip, named),
+            (clip, named, passed),
             (frame_ticks, ear),
             (self.rate, &mut self.lender),
         );

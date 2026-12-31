@@ -248,6 +248,15 @@ impl SceneId {
 impl NoteId {
     /// どのクリップにもないノート (鍵盤で弾いた音) の印。ID は 1 から配るので、プロジェクトのノートとは重ならない。
     pub const PLAYED: Self = Self(0);
+
+    /// まだ文書に置いていないノートの、仮の ID: 録っている `take` 度めの、`press` 番めに押した鍵の、クリップの終わりで分けた前
+    /// (`second` なら後ろ)。配る ID ([`MAX_COUNTER`] まで) とは重ならない。鳴らすためだけのもので、文書には入れない。
+    #[must_use]
+    pub const fn passing(take: u32, press: u32, second: bool) -> Self {
+        // 上から: 2^63、take が 30 bit、press が 32 bit、半分が 1 bit。
+        let take = (take & 0x3fff_ffff) as u64;
+        Self(1 << 63 | take << 33 | (press as u64) << 1 | second as u64)
+    }
 }
 
 /// 対象の指し方: 1 始まりの番号 (いまの並び順) か、ID。
