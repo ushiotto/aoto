@@ -81,7 +81,11 @@ pub(crate) fn copy_all_and_judge<F: Files>(
     let (mut sources, mut pieces) = (Vec::new(), Vec::new());
     for wanted in wanted {
         let lost = |reason: &str| lost(wanted, from, reason);
-        let (original, stamp) = open_wanted(progress, from, wanted, judged)?;
+        let files = match (&writing, &task) {
+            (Some(Writing { files, .. }), _) | (None, Some(Task { files, .. })) => files,
+            (None, None) => return Err(lost("it was not read").into()),
+        };
+        let (original, stamp) = open_wanted(files, progress, from, wanted, judged)?;
         // 1 つめを確かめるまで、フォルダも作らない。
         let writing = match (&mut writing, task.take()) {
             (Some(writing), _) => writing,
@@ -128,6 +132,7 @@ fn lost(wanted: &AssetSource, from: &AssetFolder, reason: &str) -> AssetError {
 
 /// `from` にある `wanted` のファイル。ヘッダーまで読む。
 fn open_wanted(
+    files: &(impl Files + ?Sized),
     progress: &Progress,
     from: &AssetFolder,
     wanted: &AssetSource,
@@ -135,7 +140,7 @@ fn open_wanted(
 ) -> Result<(Original, Stamp), FileError> {
     let name = OsString::from(asset_file_name(&wanted.content));
     let shown = from.path().join(&name);
-    let found = match from.open()? {
+    let found = match from.open(files)? {
         Some(dir) => dir.find(&name, None).map_err(FileError::io(&shown))?,
         None => Found::Missing,
     };

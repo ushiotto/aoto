@@ -47,7 +47,7 @@ impl Folder {
     }
 
     fn load_with(&self, files: &impl Files, source: &AssetSource) -> Result<Pcm, Unloaded> {
-        let folder = AssetFolder::of_project(&self.root.join("song.aoto")).expect("folder");
+        let folder = AssetFolder::of_project(&Disk, &self.root.join("song.aoto")).expect("folder");
         folder.load(files, source, &Progress::default())
     }
 
@@ -228,7 +228,7 @@ fn a_failing_disk_is_not_called_damage_and_a_cancel_is_not_a_failure() {
     }
     let progress = Progress::default();
     progress.cancel();
-    let of = AssetFolder::of_project(&folder.root.join("song.aoto")).expect("folder");
+    let of = AssetFolder::of_project(&Disk, &folder.root.join("song.aoto")).expect("folder");
     refused(of.load(&Disk, &source, &progress), Unloaded::Cancelled);
     // 進み具合は、終わりに合計へ届く。
     let progress = Progress::default();

@@ -68,7 +68,7 @@ impl Listed {
 
     /// プロジェクトに取り込んだときの絵。
     fn expected(&self) -> Vec<[i16; 2]> {
-        let folder = AssetFolder::at(&self.shelf.root("project").join("song.aoto.assets"));
+        let folder = AssetFolder::at(&Disk, &self.shelf.root("project").join("song.aoto.assets"));
         let folder = folder.expect("folder");
         let source = with(Disk, |task| {
             let held = Held::default();

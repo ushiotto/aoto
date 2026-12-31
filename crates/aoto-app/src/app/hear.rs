@@ -31,8 +31,8 @@ impl App {
             self.library.stop();
             return;
         }
-        let (document, recovery) = (&self.document, &self.recovery);
-        let folder = || asset_folder(document, recovery).ok();
+        let (files, document, recovery) = (&*self.files, &self.document, &self.recovery);
+        let folder = || asset_folder(files, document, recovery).ok();
         (self.library).load_next(&self.files, document.session().project(), folder, asked);
     }
 

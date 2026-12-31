@@ -380,6 +380,61 @@ const RENAMES: [(&str, &str); 5] = [
 /// ファイルの名前を付け替える、std・rustix・`Files` の呼び方。
 const RENAMING_CALLS: [&str; 4] = ["fs::rename", "renameat", ".rename(", ".relocate("];
 
+/// フォルダを直に開いてよいコードと、その理由。ほかは、ディスクの口 (`Files::open_folder`) を通す: 通さないと、テストの身代わりに見えず、
+/// アプリの錠の中で開いていても、数えられない。
+const OPENS: [(&str, &str); 14] = [
+    ("crates/aoto-file/src/dir.rs", "いちばん下の操作"),
+    (
+        "crates/aoto-file/src/files.rs",
+        "操作の口 (Files) の、本物のディスク",
+    ),
+    (
+        "crates/aoto-file/src/assets/bringing.rs",
+        "開いてあるフォルダの中の、隔離のフォルダ。準備の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/assets/original.rs",
+        "取り込むもとのファイルのフォルダ。準備の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/quarantine.rs",
+        "開いてあるフォルダの中の、隔離のフォルダ。片付けと戻すときだけ",
+    ),
+    (
+        "crates/aoto-file/src/bundle.rs",
+        "書き出しの行き先。準備の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/library.rs",
+        "利用者のライブラリ。仕事の中 (錠の外)",
+    ),
+    (
+        "crates/aoto-file/src/moves.rs",
+        "動かしたものが、思ったとおりのフォルダか",
+    ),
+    ("crates/aoto-file/src/removal.rs", "消してよいフォルダか"),
+    ("crates/aoto-file/src/own.rs", "aoto の設定の場所"),
+    ("crates/aoto-file/src/recovery.rs", "復旧用の記録の場所"),
+    ("crates/aoto-file/src/takes.rs", "録ったものの置き場"),
+    (
+        "crates/aoto-file/src/sounds/source.rs",
+        "利用者の音のフォルダを読む口",
+    ),
+    (
+        "crates/aoto-file/src/sounds/walk.rs",
+        "利用者の音のフォルダをたどる。仕事の中 (錠の外)",
+    ),
+];
+
+/// フォルダを開く、`Dir` の呼び方。
+const OPENING_CALLS: [&str; 5] = [
+    "Dir::open",
+    "rustix::fs::open(",
+    ".enter_exactly(",
+    ".enter(Path",
+    ".source.enter(",
+];
+
 /// テストのモジュールの宣言 `line` の名前と、中身がこのファイルにあるか (`mod … {`)。
 fn module(line: &str) -> Option<(&str, bool)> {
     let rest = line.strip_prefix("mod ")?;
@@ -549,6 +604,24 @@ fn only_the_moves_module_renames_files() {
     assert_eq!(
         seen, expected,
         "RENAMES に、もう付け替えていないファイルがあります"
+    );
+}
+
+/// 音声ファイルのフォルダを開くことは、テストの身代わりのディスクに、いつも見える。
+#[test]
+fn folders_are_opened_through_the_disk_that_a_test_can_replace() {
+    let (seen, elsewhere) = callers(&OPENING_CALLS, &OPENS);
+    assert!(
+        elsewhere.is_empty(),
+        "フォルダを直に開いています:\n{}\n\
+         答えないドライブでは、開くだけでも返りません。アプリの錠の中で開いていないかを数えられるように、\
+         aoto_file::Files::open_folder を呼んでください。",
+        elsewhere.join("\n")
+    );
+    let expected: BTreeSet<String> = OPENS.iter().map(|(file, _)| (*file).to_owned()).collect();
+    assert_eq!(
+        seen, expected,
+        "OPENS に、もうフォルダを直に開いていないファイルがあります"
     );
 }
 

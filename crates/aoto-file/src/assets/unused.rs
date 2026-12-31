@@ -17,7 +17,7 @@ use crate::progress::Progress;
 use crate::quarantine::Verified;
 use crate::removal::Expired;
 use crate::save::is_temporary_of;
-use crate::{quarantine, Disk, FileError, Files};
+use crate::{quarantine, FileError, Files};
 
 /// アセットのフォルダに aoto が置く、音声ではないもの。
 fn is_furniture(name: &OsStr) -> bool {
@@ -79,6 +79,7 @@ fn names_of(contents: &BTreeSet<Identity>) -> BTreeSet<String> {
 /// そのとき使われているものを数え直して除く。
 #[must_use]
 pub struct Survey<F: Files> {
+    files: F,
     found: Option<Surveyed<F>>,
 }
 
@@ -101,11 +102,11 @@ pub fn prepare_survey<F: Files + Clone>(
     keep: &BTreeSet<Identity>,
     purging: bool,
 ) -> Result<Survey<F>, FileError> {
-    let Some(dir) = folder.open()? else {
-        return Ok(Survey { found: None });
+    let (files, progress) = (task.files.clone(), task.progress);
+    let Some(dir) = folder.open(&files)? else {
+        return Ok(Survey { files, found: None });
     };
     let io = || FileError::io_at_owned(folder.path());
-    let (files, progress) = (task.files.clone(), task.progress);
     let writing = if purging {
         Some(Writing::on(task, folder.open_or_make(&files)?)?)
     } else {
@@ -125,6 +126,7 @@ pub fn prepare_survey<F: Files + Clone>(
         Expired::default()
     };
     Ok(Survey {
+        files,
         found: Some(Surveyed {
             dir,
             unused,
@@ -141,17 +143,23 @@ pub fn prepare_survey<F: Files + Clone>(
 ///
 /// [`AssetError::NotPurged`]。
 pub fn may_purge(
+    files: &(impl Files + ?Sized),
     folder: &AssetFolder,
     held: &mut Held,
     references: &References,
 ) -> Result<(), FileError> {
-    if folder.exists()? {
-        drop(held.exclusively(folder)?);
+    if folder.exists(files)? {
+        drop(held.exclusively(files, folder)?);
     }
-    needs(folder, &references.needed)
+    needs(files, folder, &references.needed)
 }
 
 impl<F: Files> Survey<F> {
+    /// 確かめたファイルシステム。
+    pub(crate) const fn files(&self) -> &F {
+        &self.files
+    }
+
     /// `keep` に入っていないファイルの一覧。何も変えない。中身は読まない。
     ///
     /// # Errors
@@ -165,7 +173,7 @@ impl<F: Files> Survey<F> {
         let Some(found) = self.found else {
             return Ok(Unused::default());
         };
-        belongs(folder, &found.dir)?;
+        belongs(&self.files, folder, &found.dir)?;
         let unused = found.unused.iter().map(|found| &found.entry);
         let unused = unused.filter(|entry| !keep.contains(&entry.content));
         Ok(Unused {
@@ -196,13 +204,15 @@ impl<F: Files> Survey<F> {
     ) -> Result<Unused, E> {
         let Some(found) = self.found else {
             // 片付けるものはなくても、断る理由があれば言う。
-            needs(folder, &references()?.needed)?;
+            needs(&self.files, folder, &references()?.needed)?;
             return Ok(Unused::default());
         };
-        belongs(folder, &found.dir)?;
-        let _exclusive = held.exclusively(folder).map_err(FileError::from)?;
+        belongs(&self.files, folder, &found.dir)?;
+        let _exclusive = held
+            .exclusively(&self.files, folder)
+            .map_err(FileError::from)?;
         let References { keep, needed } = references()?;
-        needs(folder, &needed)?;
+        needs(&self.files, folder, &needed)?;
         let Some((writing, expired)) = found.purging else {
             return Err(FileError::from(AssetError::not_purged("it was only listed")).into());
         };
@@ -235,10 +245,14 @@ impl<F: Files> Survey<F> {
 }
 
 /// プロジェクトの使うものが、すべてあるか。
-fn needs(folder: &AssetFolder, needed: &BTreeSet<Identity>) -> Result<(), FileError> {
+fn needs(
+    files: &(impl Files + ?Sized),
+    folder: &AssetFolder,
+    needed: &BTreeSet<Identity>,
+) -> Result<(), FileError> {
     // 開けない (開けるファイルの数が尽きたときも) のを、「ない」と言わない。
-    folder.exists()?;
-    let states = folder.check(&Disk, needed, Depth::Quick);
+    folder.exists(files)?;
+    let states = folder.check(files, needed, Depth::Quick);
     let missing = states
         .iter()
         .filter(|state| **state != AssetCheck::Ok)
@@ -277,7 +291,7 @@ pub fn prepare_restore<F: Files>(
     let missing = || AssetError::NoQuarantine {
         folder: only.unwrap_or_default().to_owned(),
     };
-    if !folder.exists()? {
+    if !folder.exists(&task.files)? {
         return match only {
             None => Ok(Restorable {
                 writing: None,
@@ -310,7 +324,7 @@ impl<F: Files> Restorable<F> {
         let Some((writing, found)) = self.writing else {
             return Ok(Default::default());
         };
-        belongs(folder, writing.dir())?;
+        belongs(&writing.files, folder, writing.dir())?;
         quarantine::put_back(&writing.files, writing.dir(), found)
             .map_err(FileError::io_at_owned(folder.path()))
     }
