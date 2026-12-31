@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::change::Change;
 use crate::devices::{Device, DeviceKind};
-use crate::ids::{ClipId, Host, Raw};
+use crate::ids::{ClipId, Host, NoteId, Raw};
 use crate::lfo::Lfo;
 use crate::pads::Pad;
 use crate::project::{Clip, Project, Track};
@@ -196,14 +196,23 @@ impl Ids {
     /// 株が、曲の上のクリップに配ったことのある ID か。もう消えていてもよい。一度も現れなかったもの (履歴から落ちた配置のもの) は、番号の範囲だけを
     /// 見る。履歴をたどり終えてから呼ぶ。
     pub(super) fn check_stem(&self, stem: ClipId) -> Result<(), String> {
-        if !(1..self.next_id).contains(&stem.raw()) {
+        self.check_origin("placement", stem.raw(), Kind::Placed)
+    }
+
+    /// ノートの株が、ノートに配ったことのある ID か。見方は [`Self::check_stem`] と同じ。
+    pub(super) fn check_note_stem(&self, stem: NoteId) -> Result<(), String> {
+        self.check_origin("note", stem.raw(), Kind::Note)
+    }
+
+    fn check_origin(&self, what: &str, stem: u64, own: Kind) -> Result<(), String> {
+        if !(1..self.next_id).contains(&stem) {
             return Err(format!(
-                "a placement was split from {stem}, which is not in use yet"
+                "a {what} was split from {stem}, which is not in use yet"
             ));
         }
-        match self.known.get(&stem.raw()) {
-            Some((kind, _)) if *kind != Kind::Placed => Err(format!(
-                "a placement was split from {stem}, but that is a {kind}"
+        match self.known.get(&stem) {
+            Some((kind, _)) if *kind != own => Err(format!(
+                "a {what} was split from {stem}, but that is a {kind}"
             )),
             _ => Ok(()),
         }

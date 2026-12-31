@@ -2,6 +2,8 @@
 
 #![cfg(test)]
 
+mod common;
+
 use aoto_cases::stored::{files, fixture};
 
 use aoto_core::{Command, Host, Session};
@@ -47,6 +49,7 @@ fn files_of_version_43_only_change_their_number() {
         let saved = encode(&decode(&old).expect("an old file")).expect("save");
         let now = format!("\"version\":{}", aoto_file::CURRENT_VERSION);
         let old = old.replacen("\"version\":43", &now, 1);
+        let [saved, old] = [saved, old].map(|own| common::without_synths(&own));
         assert_eq!(saved.trim_end(), old.trim_end(), "{name}");
         seen += 1;
     }

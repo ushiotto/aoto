@@ -67,6 +67,8 @@ impl Twins {
         if let Some(notes) = clip.notes_mut() {
             for note in notes {
                 note.id = self.of(note.id);
+                let stem = note.stem.map(|stem| self.of(stem));
+                note.stem = stem.filter(|stem| *stem != note.id);
             }
         }
     }
@@ -112,6 +114,13 @@ impl Twins {
             self.born(clip.id, ids)?;
             for note in clip.notes() {
                 self.born(note.id, ids)?;
+            }
+        }
+        // もとのノートがもう消えていれば、残りのいちばん前のものが、写しでのもと。もとの名前のままでは、写しのハットが、もとと同じ雑音で鳴る。
+        for note in track.every_clip().flat_map(Clip::notes) {
+            if let Some(stem) = note.stem {
+                let own = self.of(note.id).raw();
+                self.0.entry(stem.raw()).or_insert(own);
             }
         }
         Ok(())

@@ -42,6 +42,7 @@ impl Project {
                         start: *start,
                         length: *length,
                         velocity: *velocity,
+                        stem: None,
                     },
                 }])
             }

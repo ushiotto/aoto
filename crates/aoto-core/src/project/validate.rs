@@ -97,6 +97,7 @@ impl Project {
                 location: Location::Mapping(mapping),
                 problem: error.to_string(),
             })?;
+        self.check_note_names()?;
         let mut seen = BTreeSet::new();
         self.for_each_id(|raw, location| {
             if seen.insert(raw) {
@@ -109,6 +110,30 @@ impl Project {
                 ),
             })
         })
+    }
+
+    /// クリップの中で、2 つのノートが同じ名前 ([`crate::Note::name`]) で鳴らないか: 声を見分けられなくなる。
+    fn check_note_names(&self) -> Result<(), InvalidProject> {
+        for (number, track) in (1..).zip(&self.tracks) {
+            for (spot, clip) in track.spots() {
+                if clip.notes().iter().all(|note| note.stem.is_none()) {
+                    continue;
+                }
+                let mut seen = BTreeSet::new();
+                for (note, own) in (1..).zip(clip.notes()) {
+                    if !seen.insert(own.name()) {
+                        return Err(InvalidProject {
+                            location: spot.note(number, note),
+                            problem: format!(
+                                "two notes of the clip are split from note {}",
+                                own.name()
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// 長い履歴を持つデバイスが、多すぎないか ([`check_histories`])。

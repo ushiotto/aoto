@@ -17,4 +17,8 @@ length: number,
 /**
  * 1..=127
  */
-velocity: number, };
+velocity: number, 
+/**
+ * 配置を分けた右のノートが受け継ぐ、もとのノートの ID ([`Note::name`])。なければ、項目ごと現れない。
+ */
+stem?: NoteId, };

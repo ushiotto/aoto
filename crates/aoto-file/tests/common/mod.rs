@@ -34,7 +34,22 @@ const ANALOG: &str = concat!(
 );
 
 /// 保存した文 `saved` から、シンセ (FM、ウェーブテーブル、アナログ) の既定の設定を外したもの: 版 38 の形。既定と違う値は、外さずに残る。
+/// 分けたノートの名前 (版 45 の `stem`。`tests/note_names.rs` が見る) も外す。
 pub fn without_synths(saved: &str) -> String {
     let saved = saved.replace(ANALOG, "");
-    saved.replace(WAVETABLE, "").replace(FM, "")
+    without_note_names(&saved.replace(WAVETABLE, "").replace(FM, ""))
+}
+
+fn without_note_names(saved: &str) -> String {
+    let mark = ",\"stem\":";
+    let mut parts = saved.split("\"velocity\":");
+    let mut bare = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        bare.push_str("\"velocity\":");
+        let end = part.find('}').expect("a note ends");
+        let (note, rest) = part.split_at(end);
+        bare.push_str(note.split(mark).next().expect("a velocity"));
+        bare.push_str(rest);
+    }
+    bare
 }

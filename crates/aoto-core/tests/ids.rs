@@ -84,6 +84,27 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
             },
         );
     }
+    let masters = project.master.lfos.iter().map(|lfo| (None, lfo));
+    let on_tracks = project.tracks.iter().flat_map(|track| {
+        let own = Some(track.id.get());
+        track.lfos.iter().map(move |lfo| (own, lfo))
+    });
+    for (track, lfo) in masters.chain(on_tracks) {
+        // 先は、先のもの (デバイス、センド) と一緒に消える: LFO 自身の中身には数えない。
+        let mut own = serde_json::to_value(lfo).expect("lfo");
+        for child in ["id", "targets"] {
+            own.as_object_mut().expect("object").remove(child);
+        }
+        add(
+            lfo.id.get(),
+            Entity {
+                kind: "lfo",
+                own,
+                track,
+                clip: None,
+            },
+        );
+    }
     for (host, racks) in project.racks() {
         let track = host
             .track()
@@ -138,22 +159,6 @@ fn entities(project: &Project) -> BTreeMap<u64, Entity> {
                 clip: None,
             },
         );
-        for lfo in &track.lfos {
-            // 先は、先のもの (デバイス、センド) と一緒に消える: LFO 自身の中身には数えない。
-            let mut own = serde_json::to_value(lfo).expect("lfo");
-            for child in ["id", "targets"] {
-                own.as_object_mut().expect("object").remove(child);
-            }
-            add(
-                lfo.id.get(),
-                Entity {
-                    kind: "lfo",
-                    own,
-                    track: Some(track.id.get()),
-                    clip: None,
-                },
-            );
-        }
         for clip in track.every_clip() {
             let own = json!({ "name": clip.name, "length_beats": clip.length_beats });
             add(
@@ -220,6 +225,8 @@ fn busy_session() -> Session {
         json!({"type": "note_add", "track": 7, "scene": 7, "pitch": 64, "start": 2.0, "length": 1.0}),
         json!({"type": "lfo_add", "track": 1, "shape": "sine", "rate": {"beats": 4.0}}),
         json!({"type": "lfo_add", "track": 2, "shape": "square", "rate": {"hz": 2.0}}),
+        json!({"type": "device_insert", "track": "master", "position": 1, "kind": "filter"}),
+        json!({"type": "lfo_add", "track": "master", "shape": "triangle", "rate": {"beats": 8.0}}),
         json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 0.0, "length": 6.0}),
         json!({"type": "arrange_add", "track": 1, "scene": 1, "start": 7.0, "length": 3.0}),
         json!({"type": "arrange_add", "track": 2, "scene": 3, "start": 1.0, "length": 9.0}),
@@ -401,9 +408,14 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
             }
         }
     }
+    let lfos = if json["track"] == "master" {
+        Some(&project.master.lfos)
+    } else {
+        track.map(|track| &track.lfos)
+    };
     let lfo = number(&json["lfo"])
         .and_then(|n| n.checked_sub(1))
-        .and_then(|i| track?.lfos.get(i));
+        .and_then(|i| lfos?.get(i));
     if let Some(lfo) = lfo {
         json["lfo"] = by_id(lfo.id.get());
         replaced += 1;
@@ -420,6 +432,42 @@ fn with_ids(original: &Command, project: &Project, clip_ids: bool) -> (Command, 
         replaced += 1;
     }
     (command(json), replaced)
+}
+
+/// `value` の中の `id` という欄の数すべて。ほかのものを指すところ (`stem`、`output`、割り当ての `target` の中など) は、持ち主ではない。
+fn written_ids(value: &Value, all: &mut Vec<u64>) {
+    match value {
+        Value::Object(fields) => {
+            all.extend(fields.get("id").and_then(Value::as_u64));
+            let own = fields.iter().filter(|(key, _)| *key != "target");
+            own.for_each(|(_, own)| written_ids(own, all));
+        }
+        Value::Array(items) => items.iter().for_each(|own| written_ids(own, all)),
+        _ => {}
+    }
+}
+
+/// [`entities`] が、プロジェクトに書かれる ID の持ち主を、1 つも落とさない。新しい持ち主を足して忘れれば、運によらず、ここで落ちる。
+#[test]
+fn every_id_in_the_project_has_an_entity_here() {
+    let s = busy_session();
+    let mut written = Vec::new();
+    written_ids(&json!(s.project()), &mut written);
+    written.sort_unstable();
+    let known: Vec<u64> = ids(s.project()).into_iter().collect();
+    assert_eq!(written, known);
+    // どの種類も、見本に 1 つはある。マスターのものも。
+    let all = entities(s.project());
+    let kinds: BTreeSet<&str> = all.values().map(|own| own.kind).collect();
+    let expected = [
+        "chain", "clip", "device", "lfo", "macro", "mapping", "note", "pad", "rack", "scene",
+        "track",
+    ];
+    assert_eq!(kinds, BTreeSet::from(expected));
+    for kind in ["device", "lfo"] {
+        let of_master = |own: &Entity| own.kind == kind && own.track.is_none();
+        assert!(all.values().any(of_master), "{kind}");
+    }
 }
 
 proptest! {
@@ -791,7 +839,7 @@ proptest! {
                     let seed = now.map_or(1, |e| e.own["seed"].as_u64().expect("seed"));
                     json!({
                         "type": "lfo_set_seed",
-                        "track": by_id(track.expect("track")),
+                        "track": track.map_or(json!("master"), by_id),
                         "lfo": by_id(target),
                         "seed": seed ^ 1,
                     })

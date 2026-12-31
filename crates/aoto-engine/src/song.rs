@@ -27,7 +27,7 @@ use std::sync::Arc;
 use aoto_core::{Beats, Bpm, Clip, ClipContent, ClipId, ClipOrigin, Placement, Project, Track};
 
 use crate::launch::Entry;
-use crate::names::{name, Names, Sound};
+use crate::names::{name, Names};
 use crate::plan::ClipPlan;
 use crate::timeline::Timeline;
 
@@ -144,8 +144,11 @@ const fn sound(clip: &Clip) -> Sound<'_> {
     (&clip.content, clip.length_beats.to_bits())
 }
 
+/// クリップの中身と、長さのビット。
+type Sound<'a> = (&'a ClipContent, u64);
+
 /// ノートの ID のほかは同じ中身か (エンベロープは見ない)。
-pub(crate) fn sounds_the_same(a: Sound<'_>, b: Sound<'_>) -> bool {
+fn sounds_the_same(a: Sound<'_>, b: Sound<'_>) -> bool {
     a.1 == b.1
         && match (a.0, b.0) {
             (ClipContent::Notes(a), ClipContent::Notes(b)) => {
