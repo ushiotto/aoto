@@ -591,6 +591,30 @@ fn clamped_values_land_on_the_nearest_end_of_the_range() {
     }
 }
 
+/// 時計を付け替えても、その前に起きたイベントの年齢は、1 フレームも変わらない。違いが出るのは、付け替えたフレームの頭に tick に
+/// 満たない端数があって、イベントがフレームの境の 1 tick 手前か、ちょうどのときなので、そこをすべて見る。
+#[test]
+fn an_event_on_the_edge_of_a_frame_keeps_its_age_when_the_clock_is_replaced() {
+    for tempo in [120.0, 133.7, 97.3] {
+        let clock = TempoClock::constant(bpm(tempo), rate(48_000));
+        for now in (1..400).map(SampleFrame::new) {
+            let mut same = clock.clone();
+            same.retempo(now, bpm(tempo));
+            for frame in (1..=now.get()).map(SampleFrame::new) {
+                let edge = clock.beats_at(frame).ticks();
+                for since in [edge - 1, edge].map(Beats::from_ticks) {
+                    let age = now.get() - clock.frame_at(since).get();
+                    assert_eq!(
+                        same.frames_since(since, now),
+                        age,
+                        "{tempo} {now:?} {since:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn micro_bpm() -> impl Strategy<Value = u32> {
     prop_oneof![
         Just(120_000_000u32),
