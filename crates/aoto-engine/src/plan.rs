@@ -73,11 +73,13 @@ use crate::transport::TransportPlan;
 use crate::voices::{Dials, Lender, Source};
 
 mod clip;
+mod dub;
 mod planner;
 mod stab;
 
 pub(crate) use clip::{between, Id, Order, Span, Table};
 pub use clip::{ClipPlan, PlannedNote};
+pub use dub::Dub;
 pub use planner::{Crowded, Planner};
 
 /// トラック 1 つのチェーンの 3 つの部分 (ノートの加工、音源、音の加工) と、起動の依頼。
@@ -492,7 +494,7 @@ impl RenderPlan {
         sample_rate: u32,
     ) -> Self {
         let mut planner = Planner::new(sample_rate);
-        let playing = (runtime, &Samples::NONE);
+        let playing = (runtime, &Samples::NONE, None);
         planner.tanks.begin(Generation::FIRST);
         planner.compile(Generation::FIRST, project, playing, layouts)
     }
@@ -640,7 +642,8 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        let (planner, plan) = Planner::starting(sample_rate, generation, project, runtime, samples);
+        let (planner, plan) =
+            Planner::starting(sample_rate, generation, project, runtime, (samples, None));
         Self {
             lender: Some(Arc::new(planner.lender)),
             ..plan

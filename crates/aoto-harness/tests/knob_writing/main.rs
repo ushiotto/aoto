@@ -14,6 +14,7 @@ mod found;
 mod macros;
 mod model;
 mod notes;
+mod overdub;
 mod punch;
 mod rig;
 mod song;

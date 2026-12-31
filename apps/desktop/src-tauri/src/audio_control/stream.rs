@@ -109,11 +109,11 @@ impl Controller {
         }
         if let Some(live) = &mut self.live {
             let session = document.session();
-            let plan = self.planner.plan_with(
+            let plan = self.planner.plan_dubbed(
                 document.generation(),
                 session.project(),
                 session.runtime(),
-                document.samples(),
+                (document.samples(), document.dub()),
             );
             // 前の計画が長い履歴をまだ持っていて、もう作れない。間の状態は飛ばし、解放できたあとの刻みで、そのときの文書の計画を作る。
             let plan = match plan {
@@ -353,7 +353,7 @@ impl Controller {
             document.generation(),
             session.project(),
             session.runtime(),
-            document.samples(),
+            (document.samples(), document.dub()),
         );
         self.planner = planner;
         self.unsent = None;
