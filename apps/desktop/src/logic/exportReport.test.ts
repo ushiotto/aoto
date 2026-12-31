@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { ExportReport, StemReport } from "../types";
-import { exportNews, formatLength } from "./exportReport";
+import { asset } from "../test/samplerFixture";
+import { exportNews, formatLength, leftOut } from "./exportReport";
 
 const report = (change: Partial<ExportReport> = {}): ExportReport => ({
   frames: 48000,
@@ -72,6 +73,22 @@ test("a cut end and sounds that were not ready are warned of", () => {
   ];
   const { warnings } = exportNews({ out: "/a.wav", format: "i24", report: report({ cut_off_db: -16.08, samples }) });
   expect(warnings).toEqual(["終わりで音が切れています (-16.1 dB)", "使えない音が 1 個 (無音で書き出しました)"]);
+});
+
+const unready = (id: number, form: "sound" | "table") =>
+  ({ asset: id, bytes: 1, form, broken_samples: 0, state: "over_budget" }) as const;
+
+test("the sounds and tables that were left out are named, a few of them and each file once", () => {
+  const assets = ["a.wav", "b.wav", "c.wav", "d.wav"].map((name, at) => asset(at + 1, name));
+  const of = (samples: NonNullable<ExportReport["samples"]>) => {
+    const answer = report({ samples });
+    return exportNews({ out: "/a.wav", format: "i24", report: answer, left: leftOut(answer, assets) }).warnings;
+  };
+  expect(of([unready(2, "sound"), unready(2, "table"), { ...unready(1, "table"), state: "ready" }])).toEqual([
+    "使えない音が 2 個 (無音で書き出しました): b.wav",
+  ]);
+  const [many] = of([1, 2, 3, 4].map((id) => unready(id, "table")));
+  expect(many).toContain("4 個 (無音で書き出しました): a.wav、b.wav、c.wav など");
 });
 
 const stem = (file: string, change: Partial<StemReport> = {}): StemReport => ({

@@ -17,7 +17,7 @@ export const expecting = (believed: Believed): Required<Expected> => ({
 });
 
 /** 波形の絵を読む依頼。答えに、表示の全体は付かない (`ReadAnswer`)。列に並べず、src/api.ts の `read` で送る。 */
-export type ReadRequest = Extract<Request, { op: "sample_outline" }>;
+export type ReadRequest = Extract<Request, { op: "sample_outline" | "table_outline" }>;
 /** 開くクリップを読む依頼。答えは、中身の付いた表示。列に並べず、src/api.ts の `readClip` で送る。 */
 export type ClipRequest = Extract<Request, { op: "clip_detail" }>;
 /** 開く曲の時間の線を読む依頼。答えは、その点の付いた表示。列に並べず、src/api.ts の `readLine` で送る。 */

@@ -156,6 +156,7 @@ impl State {
             | Request::AssetVerify
             | Request::AssetUnused
             | Request::SampleOutline { .. }
+            | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }

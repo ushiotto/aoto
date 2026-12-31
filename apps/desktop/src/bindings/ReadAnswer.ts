@@ -2,13 +2,14 @@
 import type { DocumentId } from "./DocumentId";
 import type { Revision } from "./Revision";
 import type { SampleOutline } from "./SampleOutline";
+import type { TableOutline } from "./TableOutline";
 
 /**
- * 波形の絵を読む依頼 (`sample_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
+ * 波形の絵を読む依頼 (`sample_outline`、`table_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
  * 絵を続けて何十枚も読み、大きい曲では、表示の全体のほうがずっと重い。
  */
 export type ReadAnswer = { 
 /**
  * どの文書の、どの revision から読んだか。画面は、いま出しているものと違う答えを使わない。
  */
-document: DocumentId, revision: Revision, sample_outline?: SampleOutline, };
+document: DocumentId, revision: Revision, sample_outline?: SampleOutline, table_outline?: TableOutline, };

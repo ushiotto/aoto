@@ -29,7 +29,11 @@ pub fn handle(
         drop(app);
         applied.map(deck::Applied::told);
         // 画面は、絵だけを受け取る ([`Given::Read`])。音が多いと、絵のたびに、すべてのファイルを見ることになる。
-        let picture = from_window && matches!(request, Request::SampleOutline { .. });
+        let picture = from_window
+            && matches!(
+                request,
+                Request::SampleOutline { .. } | Request::TableOutline { .. }
+            );
         let view = if picture { view.without_look() } else { view };
         view.wait()?
     };
@@ -70,7 +74,9 @@ pub enum Given {
 pub fn give(state: &AppState, request: &Request) -> Result<Given, Refusal> {
     let view = answer(state, request)?;
     Ok(match request {
-        Request::SampleOutline { .. } => Given::Read(Box::new(ReadAnswer::from(view.into_view()))),
+        Request::SampleOutline { .. } | Request::TableOutline { .. } => {
+            Given::Read(Box::new(ReadAnswer::from(view.into_view())))
+        }
         Request::ClipDetail { .. } | Request::LineDetail { .. } => {
             Given::View(Box::new(state.opened().read(view)))
         }

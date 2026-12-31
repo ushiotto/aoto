@@ -184,6 +184,13 @@ pub(crate) enum FileAction {
         #[arg(long, requires = "start")]
         points: Option<u16>,
     },
+    /// (--live のみ) ウェーブテーブルの表にしている音声ファイルの、並んだ波形の絵を JSON で表示する。`table_outline` の "waves" に、1 周期
+    /// ずつ: 128 等分した幅ごとの、いちばん低いところと高いところが 1 文字ずつ (0-9A-Za-z の順に高く、0 が -1.8、z が 1.8)。読み込めていない
+    /// 表 (show の "samples" で、form が table のものが ready でない) なら断る。何も変えない
+    TableOutline {
+        /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
+        asset: AssetRef,
+    },
     /// クリップ 1 つの中身 (ノートか音、エンベロープ、起動の設定) を、`clip_detail` に表示する。何も変えない
     ClipDetail {
         /// トラックの番号 (1 始まり) か id:<n>
@@ -303,6 +310,7 @@ impl FileAction {
                     points: points.unwrap_or(1024),
                 }),
             },
+            Self::TableOutline { asset } => Request::TableOutline { asset: *asset },
             Self::ClipDetail { track, scene } => Request::ClipDetail {
                 track: *track,
                 scene: *scene,

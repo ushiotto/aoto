@@ -68,6 +68,15 @@ test("the place is an empty slot of an audio track, or a sampler", () => {
   expect(busy?.words).toContain("前の取り込み");
 });
 
+test("a sound carried to a wavetable becomes its table", () => {
+  const synth = { ...SAMPLER, devices: [samplerDevice(null, { instrument: "wavetable" })] };
+  const arrival = arrivalOf(project({ tracks: [synth] }), carried({ track: 10, scene: 1 }), false);
+  expect(arrival).toMatchObject({
+    label: "ウェーブテーブル ← kick.wav",
+    target: { what: "table", into: { type: "table", track: { id: 10 } } },
+  });
+});
+
 test("only what was shown is done, and only the slot below is marked", () => {
   const slot = arrivalOf(SONG, carried(EMPTY), false);
   expect(droppedAt(slot, at(0, EMPTY))?.what).toBe("slot");

@@ -16,6 +16,7 @@ import type {
   Request,
   Runtime,
   SampleOutline,
+  TableOutline,
   View,
   WholeProject,
 } from "../src/types";
@@ -84,6 +85,8 @@ export interface DocumentScript {
   steps: DocumentStep[];
   /** 読み込んである音の、波形の絵。書かなければ、1 つも無い。 */
   outlines?: SampleOutline[];
+  /** 表にした音声ファイルの、並んだ波形の絵。 */
+  tables?: TableOutline[];
   /** 録音の入力に届いている音のメーター。書かなければ、入力は開いていない。 */
   input?: Meter;
   /** 録っている演奏の、曲に並ぶことになるもの。書かなければ、まだ何も鳴っていない。 */
@@ -111,6 +114,7 @@ export interface Stage {
   documentSteps: DocumentStep[];
   /** 読み込んである音の、波形の絵。 */
   outlines: SampleOutline[];
+  tables: TableOutline[];
   /** 台本に無い依頼にも、状態を変えずに「成功」と答える (機能地図で、どの操作が何を送るかだけを見るとき)。 */
   lenient: boolean;
   /** 画面から届いた依頼 (古い順)。画面が自分で読む表示と波形の絵は、数えない。 */

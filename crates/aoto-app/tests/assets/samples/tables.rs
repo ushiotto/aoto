@@ -279,3 +279,51 @@ fn the_last_table_of_a_full_budget_never_waits_for_ever() {
         agrees_offline(&view, budget);
     }
 }
+
+/// 読み込んだ表の、並んだ波形の絵。頼んだ答えにだけ付き、表にしていないファイルの絵は返さない。
+#[test]
+fn the_picture_of_a_table_is_given_when_it_is_loaded() {
+    let mut desk = Desk::with_song("picture", 1);
+    let outline = |asset: usize| Request::TableOutline {
+        asset: asset.into(),
+    };
+    let refused = |desk: &mut Desk, asset| {
+        let error = desk.app.execute(&outline(asset)).expect_err("no table");
+        assert!(matches!(error, aoto_app::Error::NoTable(_)), "{error}");
+    };
+    refused(&mut desk, 1);
+    desk.edit(choose_table(1, 1));
+    refused(&mut desk, 1);
+    let view = desk.settle();
+    assert!(view.table_outline.is_none(), "頼んだ答えにだけ付く");
+    let answered = desk.run(&outline(1)).table_outline.expect("a picture");
+    let source = &view.project.assets[0];
+    assert_eq!(
+        (answered.asset, answered.content),
+        (source.id, source.source.content)
+    );
+    let samples = desk.app.document().samples();
+    let table = samples.table(&source.source).expect("the table");
+    assert_eq!(answered.waves, table.texts());
+    assert_eq!(answered.waves.len(), 1);
+    // 音としてだけ使うファイルには、表がない。
+    desk.choose(1, 2);
+    desk.settle();
+    refused(&mut desk, 2);
+}
+
+/// 同じ中身の別のファイルが表になっていても、どのトラックの表でもないファイルの絵は返さない。
+#[test]
+fn an_unused_file_has_no_picture_even_if_its_table_is_loaded() {
+    let mut desk = Desk::with_song("table-twins", 1);
+    desk.run(&import(desk.workspace.at("kick.wav")));
+    desk.edit(choose_table(1, 1));
+    desk.settle();
+    let mut outline = |asset: usize| {
+        let asset = asset.into();
+        desk.app.execute(&Request::TableOutline { asset })
+    };
+    assert!(outline(1).expect("used").table_outline.is_some());
+    let error = outline(4).map(|view| view.sequence).expect_err("unused");
+    assert!(matches!(error, aoto_app::Error::NoTable(_)), "{error}");
+}

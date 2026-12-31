@@ -16,10 +16,12 @@ mod outline;
 mod peaks;
 mod shelf;
 pub mod table;
+mod wave_text;
 
 pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
 pub use shelf::{Cut, Refused, Room, Sample, Samples, Shelf, SoundKey, Table};
+pub use wave_text::{wave_columns, wave_text, WAVE_COLUMNS, WAVE_LETTERS, WAVE_TOP};
 
 use std::ops::Range;
 

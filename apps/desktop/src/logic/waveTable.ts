@@ -14,13 +14,19 @@ export function bentTo(phase: number, warp: number): number {
   return phase < 0.5 ? phase * 2 * half : half + (phase - 0.5) * 2 * (1 - half);
 }
 
-/** 波形の帯: 高いところを左から右へ、低いところを右から左へ結んで閉じる。1 周期の終わりは、頭と同じ高さ。 */
-export function wavePath({ wt_table, wt_position, wt_warp }: Pick<Source, "wt_table" | "wt_position" | "wt_warp">) {
-  const waves = WAVE_SHAPES[wt_table];
-  // 音声ファイルから作った表の絵は、ここにはない。
+/** `source` の表の、並んだ波形の絵。音声ファイルから作った表のものは、アプリからもらった `own` (まだなければ空)。 */
+export const wavesOf = ({ wt_table: table }: Pick<Source, "wt_table">, own: readonly string[]): readonly string[] =>
+  table === "own" ? own : WAVE_SHAPES[table];
+
+/** 並んだ波形 `waves` の、いまの位置の帯。波形がなければ、何も描かない。高いところを左から右へ、低いところを右から左へ結んで閉じる。1 周期の終わりは、頭と同じ高さ。 */
+export function wavePath(
+  waves: readonly string[],
+  { wt_position, wt_warp }: Pick<Source, "wt_position" | "wt_warp">,
+): string {
   if (waves.length === 0) return "";
   const place = wt_position * (waves.length - 1);
-  const first = Math.min(Math.floor(place), waves.length - 2);
+  // 波形が 1 つなら、位置を動かしても、それだけ。
+  const first = Math.max(Math.min(Math.floor(place), waves.length - 2), 0);
   const [one = [], other = []] = waves.slice(first, first + 2).map((wave) => heights(wave));
   const mixed = one.map((height, index) => height + ((other[index] ?? height) - height) * (place - first));
   const columns = mixed.length / 2;

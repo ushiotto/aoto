@@ -97,6 +97,18 @@ pub struct SampleOutline {
     pub last_hit: Option<u32>,
 }
 
+/// 音声ファイルから作った表 1 つの、並んだ波形の絵。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TableOutline {
+    pub asset: AssetId,
+    /// どの中身の絵か (同じ `asset` でも、中身が替わる)。
+    pub content: Identity,
+    /// 波形 1 周期ずつ、並びの順 (多くても 256 個)。1 周期を 128 等分した幅ごとの、いちばん低いところと高いところが 1 文字ずつ。
+    /// 文字は `0`〜`9`、`A`〜`Z`、`a`〜`z` の順に高く、`0` が -1.8、`z` が 1.8 (フルスケールが 1。超えたぶんは端に寄せる)。
+    pub waves: Vec<String>,
+}
+
 /// 1 つの絵に入れる打音の頭の上限。打音が 1 秒に 20 個ある音の、3 分 24 秒ぶん。
 pub const MAX_OUTLINE_ONSETS: usize = 4_096;
 
