@@ -125,7 +125,7 @@ test("a level refused at the bottom of the range leaves the next step starting f
   const user = await openPanel();
   await user.click(button("メトロノームの音量を下げる"));
   expect(sent()).toEqual({ type: "metronome_set_level", db: -61 });
-  expect(await screen.findByText("the metronome level must be between -60 and 6 dB")).toBeDefined();
+  expect(await screen.findByTitle("the metronome level must be between -60 and 6 dB")).toBeDefined();
   await user.click(button("メトロノームの音量を上げる"));
   expect(sent()).toEqual({ type: "metronome_set_level", db: -59 });
   await settled();
@@ -187,7 +187,7 @@ test("a value outside the range is sent, and what the app says about it is shown
   answering({ kind: "rejected", message: refusal });
   await user.click(button("カウントインの小節数を上げる"));
   expect(sent()).toEqual({ type: "count_in_set", bars: 5 });
-  expect(await within(screen.getByRole("contentinfo")).findByText(refusal)).toBeDefined();
+  expect(await within(screen.getByRole("contentinfo")).findByTitle(refusal)).toBeDefined();
   await user.click(button("メトロノームの音量を上げる"));
   expect(sent()).toEqual({ type: "metronome_set_level", db: 7 });
   // 断られたので、値は元のまま。

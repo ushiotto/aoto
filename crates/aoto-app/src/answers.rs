@@ -77,7 +77,10 @@ pub(crate) fn failure(error: &Error) -> Failure {
     ) {
         Failure::JobRunning { message }
     } else if matches!(error, Error::Cancelled { .. }) {
-        Failure::Cancelled { message }
+        Failure::Cancelled {
+            message,
+            app: reasons::of(error).map(Box::new),
+        }
     } else if matches!(error, Error::ReadReplaced) {
         Failure::Replaced { message }
     } else if matches!(error, Error::NotAnswering | Error::IndexNotAnswering) {

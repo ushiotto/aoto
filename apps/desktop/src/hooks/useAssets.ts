@@ -157,7 +157,7 @@ export function useAssets({ read, send, open, closeBehind, failed }: Wiring): As
         return { at: slotOf(imported), ...(imported?.slices !== undefined && { slices: imported.slices }) };
       }
       const { why, delivery } = result;
-      return { why: delivery ? foundWhy(delivery, sound.path) : { text: why, full: why, lost: false } };
+      return { why: delivery ? foundWhy(delivery) : { text: why, full: why, lost: false } };
     },
     [prepare, deliver],
   );

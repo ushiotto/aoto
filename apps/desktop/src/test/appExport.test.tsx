@@ -21,7 +21,12 @@ const REPORT: ExportReport = {
   loudness_range: null,
   true_peak_db: -5.8,
 };
-const FULL: Refusal = { kind: "rejected", message: "not enough space" };
+const FULL: Refusal = {
+  kind: "rejected",
+  message: "not enough space",
+  app: { name: "no_room", of: { needed: 2048, free: 1024 } },
+};
+const FULL_TEXT = "ディスクの空きが足りません。2.0 KiB 要りますが、空きは 1.0 KiB です";
 
 beforeEach(() => {
   serve(view({ path: "/music/night.aoto" }));
@@ -51,7 +56,7 @@ test("a refusal stays in the dialog, and the second try does not ask for the fil
   await open();
   answering(FULL);
   await press("書き出す…");
-  expect(dialog().getByRole("alert").textContent).toContain("not enough space");
+  expect(dialog().getByRole("alert").textContent).toContain(FULL_TEXT);
   answering({ exported: REPORT });
   choose("形式", "i16");
   expect(dialog().queryByRole("alert")).toBeNull();
@@ -99,7 +104,7 @@ test("a failure on the way is told after the dialog has closed, but one that was
   endJob(JOB.id, REQUEST, FULL);
   await settled();
   expect(news()?.textContent).toContain("night.wav を書き出せませんでした");
-  expect(news()?.textContent).toContain("not enough space");
+  expect(news()?.textContent).toContain(FULL_TEXT);
   fireEvent.click(screen.getByRole("button", { name: "音を書き出す" }));
   await press("書き出す…");
   expect(news()).toBeNull();
@@ -164,7 +169,7 @@ test("a refusal that comes after Escape is told in the bottom bar", async () => 
   expect(screen.queryByRole("alertdialog")).toBeNull();
   refused();
   await settled();
-  expect(screen.getByRole("contentinfo").textContent).toContain("not enough space");
+  expect(screen.getByRole("contentinfo").textContent).toContain(FULL_TEXT);
 });
 
 test("a range of the song is not carried over to another document", async () => {

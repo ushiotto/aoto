@@ -118,10 +118,10 @@ test("a refused import says why, until another sound is chosen", async () => {
   await renderApp();
   await openSounds();
   await key("ArrowDown");
-  answering(foundBut("asset_import", { kind: "rejected", message: "the file changed" }));
+  answering(foundBut("asset_import", { kind: "sound_changed", message: "the file changed" }));
   await press("取り込むだけ");
   await settled();
-  expect(screen.getByRole("alert").textContent).toContain("the file changed");
+  expect(screen.getByRole("alert").textContent).toContain("音の中身が変わっています");
   expect(document.activeElement).toBe(list());
   await key("ArrowDown");
   expect(screen.queryByRole("alert")).toBeNull();

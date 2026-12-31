@@ -1,11 +1,14 @@
 //! 断ったエラーから、画面が日本語で言うためのデータ ([`AppReason`]) を選ぶ。
 //!
-//! エラーの enum は、どれも `_` を使わずに並べる: 種類を足すと、画面で言うものか、そうでないかを選ぶまで、コンパイルが通らない。
+//! エラーの enum は、どれも `_` を使わずに並べる (clippy が見る): 種類を足すと、画面で言うものか、そうでないかを選ぶまで、コンパイルが通らない。
 //! 言わない (`None`) のは、
 //!
 //! - ほかの形で届くもの (コマンドの理由、`FailureKind` に自分の種類があるもの)、
 //! - 画面からは起こせないもの (画面が先に止めるか、その選び方がない)、
 //! - 運が悪いときだけのもの (ディスクが壊れた、同時に別の aoto が触った、aoto の誤り)。英語の文が、そのまま出る。
+
+// 種類を「それ以外」にまとめると、足した種類が、選ばれないまま英語の文になる。
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use std::path::Path;
 
@@ -15,7 +18,7 @@ use aoto_file::sounds::SoundError;
 use aoto_file::takes::TakeError;
 use aoto_file::ExportError;
 use aoto_file::{AssetError, FileError, FormatError, LibraryError};
-use aoto_ipc::{AppReason, DiskRefusal, PresetPlace};
+use aoto_ipc::{AppReason, DiskRefusal, PresetPlace, StopReason};
 
 use crate::bounces::BounceError;
 use crate::exports::RenderError;
@@ -23,7 +26,7 @@ use crate::midi_export::MidiExportError;
 use crate::midi_files::MidiFileError;
 use crate::presets::Misfit;
 use crate::slices::SliceError;
-use crate::Error;
+use crate::{Error, Stopped};
 
 fn shown(path: &Path) -> String {
     path.display().to_string()
@@ -54,6 +57,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         }),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),
         Error::EmptyTake { .. } => Some(AppReason::EmptyTake),
+        Error::Cancelled { why } => stopped(*why),
         Error::Job(error) => of(error),
         // ほかの形で届く。
         Error::Command(_)
@@ -66,7 +70,6 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::ScanRunning { .. }
         | Error::ExportRunning { .. }
         | Error::ManySearches
-        | Error::Cancelled { .. }
         | Error::ReadReplaced
         | Error::NotAnswering
         | Error::IndexNotAnswering
@@ -224,7 +227,9 @@ fn sounds(error: &SoundError) -> Option<AppReason> {
             path: shown(path),
             other: shown(other),
         },
-        SoundError::TooMany => AppReason::TooManyFolders,
+        SoundError::TooMany => AppReason::TooManyFolders {
+            most: aoto_file::sounds::MAX_FOLDERS,
+        },
         SoundError::OwnPlace { folder, .. } => AppReason::OwnPlace {
             folder: shown(folder),
         },
@@ -242,7 +247,8 @@ fn sounds(error: &SoundError) -> Option<AppReason> {
 fn bounce(error: &BounceError) -> Option<AppReason> {
     Some(match error {
         BounceError::NoScene => AppReason::NoScene,
-        BounceError::TooLong { turns, beats } => AppReason::LongBounce {
+        // 数でないものは、JSON で行って戻れない。
+        BounceError::TooLong { turns, beats } if beats.is_finite() => AppReason::LongBounce {
             turns: *turns,
             beats: *beats,
         },
@@ -253,7 +259,8 @@ fn bounce(error: &BounceError) -> Option<AppReason> {
         },
         BounceError::Silent => AppReason::SilentBounce,
         BounceError::NoMemory => AppReason::NoMemory,
-        BounceError::NoClips { .. }
+        BounceError::TooLong { .. }
+        | BounceError::NoClips { .. }
         | BounceError::EmptySong
         | BounceError::Turns { .. }
         | BounceError::SampleRate => return None,
@@ -311,13 +318,16 @@ fn midi_export(error: &MidiExportError) -> Option<AppReason> {
 fn render(error: &RenderError) -> Option<AppReason> {
     match error {
         RenderError::EmptyRange { .. } => Some(AppReason::EmptyRange),
-        RenderError::TooLong { seconds, most } => Some(AppReason::LongExport {
-            seconds: *seconds,
-            most: *most,
-        }),
+        RenderError::TooLong { seconds, most } if seconds.is_finite() => {
+            Some(AppReason::LongExport {
+                seconds: *seconds,
+                most: *most,
+            })
+        }
         RenderError::StemsNeedFolder { .. } => Some(AppReason::StemsNeedFolder),
         RenderError::File(error) => export(error),
-        RenderError::Position(_)
+        RenderError::TooLong { .. }
+        | RenderError::Position(_)
         | RenderError::Length
         | RenderError::Tail
         | RenderError::EmptySong
@@ -361,4 +371,97 @@ fn place(why: &Misfit) -> Option<PresetPlace> {
         | Misfit::WholeChain
         | Misfit::TwoPlaces => return None,
     })
+}
+
+fn stopped(why: Stopped) -> Option<AppReason> {
+    let why = match why {
+        Stopped::Asked => return None,
+        Stopped::Replaced => StopReason::ProjectReplaced,
+        Stopped::Moved => StopReason::ProjectMoved,
+        Stopped::Edited => StopReason::ProjectEdited,
+        Stopped::Retargeted => StopReason::AssetChanged,
+        Stopped::SlotLost => StopReason::SlotLost,
+        Stopped::TrackLost => StopReason::TrackLost,
+        Stopped::SamplerChanged => StopReason::SamplerChanged,
+        Stopped::SourceEdited => StopReason::SourceEdited,
+        Stopped::SceneLost => StopReason::SceneLost,
+        Stopped::PadLost => StopReason::PadLost,
+        Stopped::PadTaken => StopReason::PadTaken,
+        Stopped::TracksFull => StopReason::TracksFull,
+        Stopped::ChainChanged => StopReason::ChainChanged,
+        Stopped::Quitting => StopReason::Quitting,
+    };
+    Some(AppReason::Stopped { why })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn refused(kind: io::ErrorKind) -> FileError {
+        FileError::Io {
+            path: PathBuf::from("/s/a.wav"),
+            source: io::Error::from(kind),
+        }
+    }
+
+    fn on_disk(why: DiskRefusal) -> Option<AppReason> {
+        Some(AppReason::Disk {
+            path: "/s/a.wav".to_owned(),
+            why,
+        })
+    }
+
+    #[test]
+    fn what_the_disk_refused_is_told_apart_without_reading_a_sentence() {
+        let kinds = [
+            (io::ErrorKind::PermissionDenied, DiskRefusal::Forbidden),
+            (io::ErrorKind::StorageFull, DiskRefusal::Full),
+            (io::ErrorKind::NotFound, DiskRefusal::Gone),
+            (io::ErrorKind::ReadOnlyFilesystem, DiskRefusal::ReadOnly),
+            (io::ErrorKind::Interrupted, DiskRefusal::Other),
+        ];
+        for (kind, why) in kinds {
+            assert_eq!(of(&Error::File(refused(kind))), on_disk(why), "{kind:?}");
+        }
+        // macOS は、許可がないことを 2 つの番号で言う (アクセス権の 13 と、プライバシーの設定の 1)。
+        for code in [1, 13] {
+            let source = io::Error::from_raw_os_error(code);
+            assert_eq!(DiskRefusal::from(&source), DiskRefusal::Forbidden, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_reason_arrives_from_inside_the_errors_around_it() {
+        let gone = || refused(io::ErrorKind::NotFound);
+        let export = RenderError::File(ExportError::File(gone()));
+        for error in [
+            Error::Job(Arc::new(Error::File(gone()))),
+            Error::Render(export),
+            Error::Library(LibraryError::File(gone())),
+            Error::MidiFile(MidiFileError::Unreadable {
+                path: PathBuf::from("/s/a.wav"),
+                source: io::Error::from(io::ErrorKind::NotFound).into(),
+            }),
+        ] {
+            assert_eq!(of(&error), on_disk(DiskRefusal::Gone), "{error}");
+        }
+        let several = FileError::Asset(AssetError::Several {
+            of: 3,
+            refused: vec![gone()],
+        });
+        let first = on_disk(DiskRefusal::Gone).map(Box::new);
+        assert_eq!(
+            of(&Error::File(several)),
+            Some(AppReason::SeveralRefused {
+                of: 3,
+                refused: 1,
+                first
+            })
+        );
+    }
 }

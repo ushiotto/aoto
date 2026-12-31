@@ -76,8 +76,9 @@ test("the marks move on when a slot is taken while the files hang there", async 
 
 test("files the app cannot take select nothing, and the bar says why", async () => {
   const drop = carryTo("Voice シーン1", FILES);
-  answering({ kind: "rejected", message: "1 of 2 files cannot be imported" });
+  const app = { name: "several_refused", of: { of: 2, refused: 1, first: null } } as const;
+  answering({ kind: "rejected", message: "1 of 2 files cannot be imported", app });
   await sent(drop);
-  expect(said()).toContain("1 of 2 files cannot be imported");
+  expect(said()).toContain("2 個のうち 1 個を取り込めないので、どれも取り込んでいません");
   expect(slot("Voice シーン1").className).not.toContain("selected");
 });

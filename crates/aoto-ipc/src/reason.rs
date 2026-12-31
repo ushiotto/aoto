@@ -8,6 +8,8 @@
 use aoto_core::ClipParam;
 use serde::{Deserialize, Serialize};
 
+use crate::AudioRefusalReason;
+
 /// ディスクが断った理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -51,6 +53,28 @@ pub enum PresetPlace {
     NoLfoHere,
 }
 
+/// 頼まれた仕事が、終わる前に要らなくなった理由。どれも、何も変わっていない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    ProjectReplaced,
+    ProjectMoved,
+    ProjectEdited,
+    AssetChanged,
+    SlotLost,
+    TrackLost,
+    SamplerChanged,
+    SourceEdited,
+    SceneLost,
+    PadLost,
+    PadTaken,
+    TracksFull,
+    ChainChanged,
+    Quitting,
+}
+
+/// 断りの理由。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "name", content = "of", rename_all = "snake_case")]
@@ -197,7 +221,9 @@ pub enum AppReason {
         path: String,
         other: String,
     },
-    TooManyFolders,
+    TooManyFolders {
+        most: usize,
+    },
     NotAFolder {
         path: String,
     },
@@ -209,4 +235,16 @@ pub enum AppReason {
     PunchIsOver,
     EmptyTake,
     TakePlaced,
+
+    // ---- 音声 ----
+    /// 種類は [`crate::Failure::Audio`]。理由はそちらにあるので、画面へ渡すときに、ここへ移す。
+    Audio {
+        why: AudioRefusalReason,
+    },
+
+    // ---- 仕事 ----
+    /// 種類は [`crate::Failure::Cancelled`]。
+    Stopped {
+        why: StopReason,
+    },
 }

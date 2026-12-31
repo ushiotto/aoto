@@ -33,7 +33,7 @@ test("shows loading until the project arrives, then the grid of tracks, clips an
 test("shows the error when the project cannot be read", async () => {
   vi.mocked(api.execute).mockResolvedValue({ ok: false, refusal: { kind: "rejected", message: "no socket" } });
   render(<App />);
-  expect(await screen.findByText("no socket")).toBeDefined();
+  expect(await screen.findByTitle("no socket")).toBeDefined();
 });
 
 test("marks the playing clip and shows the file name with its unsaved mark", async () => {
@@ -199,7 +199,7 @@ test("a rejected command leaves the project as it was and shows the error", asyn
   answering({ kind: "rejected", message: "tempo must be between 20 and 999" });
   await user.click(screen.getByRole("button", { name: "テンポを上げる" }));
 
-  const error = await screen.findByText("tempo must be between 20 and 999");
+  const error = await screen.findByTitle("tempo must be between 20 and 999");
   expect(error.classList.contains("error")).toBe(true);
   expect(screen.getByText(live("tempo-set 121", 0, own("tempo:0")))).toBeDefined();
   expect(screen.getByText("120.00")).toBeDefined();

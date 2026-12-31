@@ -72,7 +72,13 @@ pub enum Failure {
     /// 仕事をやめた (頼まれた、別のプロジェクトに替わった、別の場所に保存した、アプリを終える)。
     /// 参照も、書きかけも残っていない。
     #[error("{message}")]
-    Cancelled { message: String },
+    Cancelled {
+        message: String,
+        /// 頼んだ人がやめたのでなければ、その理由。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        app: Option<Box<AppReason>>,
+    },
     /// 見つけた音を読む仕事 (`sound_outline`) に、あとから来た頼みが代わった。音に悪いところはない。何も変わっていない。
     #[error("{message}")]
     Replaced { message: String },
@@ -280,7 +286,8 @@ impl From<&Failure> for Refusal {
                 _ => None,
             },
             app: match failure {
-                Failure::Rejected { app, .. } => app.clone(),
+                Failure::Rejected { app, .. } | Failure::Cancelled { app, .. } => app.clone(),
+                Failure::Audio { reason, .. } => Some(Box::new(AppReason::Audio { why: *reason })),
                 _ => None,
             },
         }

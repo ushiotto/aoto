@@ -74,7 +74,7 @@ export function usePreview(
     setAsked(begun);
     const delivery = await send(() => playRequest(sound, begun.over), quiet);
     if (delivery.sent && delivery.outcome.ok) return;
-    setAsked((now) => (now === begun ? { ...begun, why: foundWhy(delivery, sound.path) } : now));
+    setAsked((now) => (now === begun ? { ...begun, why: foundWhy(delivery) } : now));
   };
 
   const onChoosing = preview?.settings.on_choosing === true;
