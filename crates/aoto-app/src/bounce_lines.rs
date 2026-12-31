@@ -107,6 +107,8 @@ impl Rests {
             }
             own.extend(std::iter::from_fn(|| rest.next_if(|it| it.beat < early)));
             while rest.next_if(|it| it.beat <= start).is_some() {}
+            // 手前の配置も鳴らなければ、その頭の点も、同じ無音の中にある。
+            while own.pop_if(|it| it.beat >= early).is_some() {}
             let last = own.last().map(|it| it.beat);
             let until = tick_before(early).filter(|beat| last.is_some_and(|last| last < *beat));
             if let Some(beat) = until {
@@ -502,6 +504,27 @@ mod tests {
                 prop_assert!((own - there).abs() <= 60.0 * 4.0 / 16_777_216.0, "{beat}: {own} is not {there}\n{piece:?}\n{line:?}");
             }
         }
+    }
+
+    /// 鳴らない短い配置のすぐあとにも配置があれば、2 つの飛びは同じ無音に入る。点は、拍の順のまま。
+    #[test]
+    fn a_silent_placement_right_before_another_leaves_the_points_in_order() {
+        let hold = |beat, value| held(point(beat, value));
+        // 960 BPM では、いちばん短い配置 (1/16 拍) は、値が追いつく時間 (0.1 拍) より短い。1 拍が 1,000 フレーム。
+        let mut rests = Rests::new(16_000, 960.0);
+        for (frames, value) in [(500, 0.5), (570, 0.0), (500, 0.5)] {
+            rests.add(&vec![value; frames * 2]);
+        }
+        let song = [placed(0.0, 0.5), placed(1.0, 1.0625), placed(1.07, 2.0)];
+        let line = [hold(0.0, 4.0), hold(1.0, 0.0), hold(1.07, 5.0)];
+        let own = rests.hurried(line.to_vec(), &song);
+        assert!(
+            own.windows(2).all(|pair| pair[0].beat < pair[1].beat),
+            "{own:?}"
+        );
+        let value = |beat| at(&own, beat).map(|own| own.value);
+        assert_eq!(value(0.4), Some(ParamValue::Number(4.0)));
+        assert_eq!(value(1.07), Some(ParamValue::Number(5.0)));
     }
 
     /// 線の定義そのもの。
