@@ -93,7 +93,7 @@ impl PartialEq for MapRange {
 ///
 /// `/` で区切って書く (CLI): `device_param/1/3/cutoff_hz`、`device_param/master/1/lim_ceiling_db`、`track_mix/1/pan`、`send_level/1/7`、`master_volume`、
 /// `clip_launch/1/2` (トラック / シーン)、`scene_launch/2`、`track_stop/1`、`play_stop`、`transport_start`、`transport_stop`、
-/// `track_arm/1`、`track_mute/1`、`track_solo/1`、`macro/1/1.2` (ラック 1 のマクロ 2)、`macro/master/id:30`。
+/// `track_arm/1`、`track_mute/1`、`track_off/1`、`track_solo/1`、`macro/1/1.2` (ラック 1 のマクロ 2)、`macro/master/id:30`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -145,6 +145,10 @@ pub enum MapTarget<T, D, S, M> {
     },
     /// 押すたびに、ミュートを切り替える。
     TrackMute {
+        track: T,
+    },
+    /// 押すたびに、オフを切り替える。
+    TrackOff {
         track: T,
     },
     /// 押すたびに、ソロを切り替える。
@@ -405,6 +409,7 @@ impl<T, D, S, M> MapTarget<T, D, S, M> {
             | Self::TransportStop
             | Self::TrackArm { .. }
             | Self::TrackMute { .. }
+            | Self::TrackOff { .. }
             | Self::TrackSolo { .. } => None,
         }
     }
@@ -419,7 +424,10 @@ impl<T, D, S, M> MapTarget<T, D, S, M> {
     #[must_use]
     pub const fn is_edit(&self) -> bool {
         match self {
-            Self::TrackArm { .. } | Self::TrackMute { .. } | Self::TrackSolo { .. } => true,
+            Self::TrackArm { .. }
+            | Self::TrackMute { .. }
+            | Self::TrackOff { .. }
+            | Self::TrackSolo { .. } => true,
             Self::DeviceParam { .. }
             | Self::TrackMix { .. }
             | Self::SendLevel { .. }
@@ -491,6 +499,7 @@ impl<T, D, S, M> MapTarget<T, D, S, M> {
             Self::TransportStop => MapTarget::TransportStop,
             Self::TrackArm { track: on } => MapTarget::TrackArm { track: track(on)? },
             Self::TrackMute { track: on } => MapTarget::TrackMute { track: track(on)? },
+            Self::TrackOff { track: on } => MapTarget::TrackOff { track: track(on)? },
             Self::TrackSolo { track: on } => MapTarget::TrackSolo { track: track(on)? },
         })
     }
@@ -663,6 +672,10 @@ impl Mapping {
                 track: track.into(),
                 muted: !strip(track)?.muted,
             },
+            MapTarget::TrackOff { track } => Command::TrackSetOff {
+                track: track.into(),
+                off: !strip(track)?.off,
+            },
             MapTarget::TrackSolo { track } => Command::TrackSetSolo {
                 track: track.into(),
                 soloed: !strip(track)?.soloed,
@@ -822,6 +835,7 @@ impl Project {
             | MapTarget::TrackStop { track }
             | MapTarget::TrackArm { track }
             | MapTarget::TrackMute { track }
+            | MapTarget::TrackOff { track }
             | MapTarget::TrackSolo { track } => (called(track), None),
             MapTarget::MasterVolume
             | MapTarget::SceneLaunch { .. }
@@ -894,6 +908,7 @@ impl fmt::Display for MapTargetRef {
             Self::TransportStop => f.write_str("transport_stop"),
             Self::TrackArm { track } => write!(f, "track_arm/{track}"),
             Self::TrackMute { track } => write!(f, "track_mute/{track}"),
+            Self::TrackOff { track } => write!(f, "track_off/{track}"),
             Self::TrackSolo { track } => write!(f, "track_solo/{track}"),
         }
     }
@@ -947,6 +962,9 @@ impl FromStr for MapTargetRef {
                 track: track.parse()?,
             },
             ["track_mute", track] => Self::TrackMute {
+                track: track.parse()?,
+            },
+            ["track_off", track] => Self::TrackOff {
                 track: track.parse()?,
             },
             ["track_solo", track] => Self::TrackSolo {

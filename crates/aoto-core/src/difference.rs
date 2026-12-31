@@ -1486,6 +1486,7 @@ impl<'a> Walk<'a> {
             soloed,
             armed,
             monitor,
+            off,
         } = new;
         let values = [
             (MixParam::VolumeDb, old.volume_db, volume_db),
@@ -1505,6 +1506,7 @@ impl<'a> Walk<'a> {
             (Switch::Muted, old.muted, muted),
             (Switch::Soloed, old.soloed, soloed),
             (Switch::Armed, old.armed, armed),
+            (Switch::Off, old.off, off),
         ];
         for (switch, before, after) in switches {
             if before != after {

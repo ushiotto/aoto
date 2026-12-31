@@ -1210,6 +1210,11 @@ impl Hand {
         self.entering = self.held;
     }
 
+    /// まだ流れに入っていない鍵を、入れないことにする (押さえているのは変わらない)。
+    pub(crate) const fn skip_entering(&mut self) {
+        (self.entering, self.again) = (0, 0);
+    }
+
     /// まだ流れに入っていない鍵を取り出す。`midway` なら、途中から入れ直すものだけ。
     fn enter(
         &mut self,

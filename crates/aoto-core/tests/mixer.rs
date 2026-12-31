@@ -95,6 +95,7 @@ fn mixer_edits_undo_and_redo_one_by_one() {
             soloed: true,
             armed: true,
             monitor: Monitor::Off,
+            off: false,
         }
     );
     assert_eq!(last.master.volume_db, -3.0);

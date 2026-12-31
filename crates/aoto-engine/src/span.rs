@@ -356,13 +356,24 @@ impl Seat<'_> {
             flow,
             score,
         } = self;
+        let inlet = desk.inlets.get_mut(position);
+        let inlet = inlet.filter(|inlet| inlet.fed > 0);
+        if track.off && chain.route.is_shut() {
+            // オフで、出口が閉じきっている。弾いた音で起きていても、何も出ないので捨てる。押さえている鍵は残す: 書き取りが見ている。
+            if let Some(inlet) = inlet {
+                inlet.forget();
+            }
+            hand.skip_entering();
+            *gate = Gate::SHUT;
+            let voices = (pool, played, moving, flow);
+            drop_sound(voices, (chain, score, strip));
+            return;
+        }
         let len = span.len;
         let ramp = desk.rate.hz() / GATE_PER_SECOND;
         // 曲が止まっているあいだは、どのトラックも、クリップを鳴らしていない (余韻だけが鳴る)。
         let sounding = desk.song.timeline.and(lane.sounding(track));
         let clip = sounding.map(|(clip, _)| clip);
-        let inlet = desk.inlets.get_mut(position);
-        let inlet = inlet.filter(|inlet| inlet.fed > 0);
         let voiceless = inlet.is_some();
         let idle = clip.is_none() && pool.is_idle() && played.is_idle();
         let idle = idle && flow.is_idle() && !hand.is_entering();
@@ -417,11 +428,11 @@ impl Seat<'_> {
             let voices = Voices {
                 track,
                 lane,
-                pool,
-                played,
-                moving,
+                pool: &mut *pool,
+                played: &mut *played,
+                moving: &mut *moving,
                 hand,
-                flow,
+                flow: &mut *flow,
             };
             let Some((mut fed, mut steady, mut lived)) =
                 voices.render(desk, span, sounding, drive.as_ref())
@@ -478,16 +489,16 @@ impl Seat<'_> {
             lived += chain.ring(around.later(fed), desk.tail, silent);
         }
         // チェーンが鳴り終わったあとも、遅らせている音が出きるまでは流す。
-        let (flow, draining) = chain.route.extent(lived, len);
+        let (flowing, draining) = chain.route.extent(lived, len);
         let active = steady || chain.is_live() || draining;
         for edge in chain.route.edges() {
-            let reach = edge.reach(flow, len, active);
+            let reach = edge.reach(flowing, len, active);
             expect(desk.inlets, &mut desk.mixed, &edge.plan, (reach, since));
         }
         let route = Way {
             position,
             offset: span.offset,
-            flow,
+            flow: flowing,
         };
         route.send(
             (&mut *chain, &mut *strip, window),
@@ -495,15 +506,34 @@ impl Seat<'_> {
             desk,
             chunk,
         );
-        desk.work.mixed_frames += flow as u64;
+        desk.work.mixed_frames += flowing as u64;
         if !active {
             // 鳴り終わったフレームで捨てる (次のブロックの先頭まで持ち越さない): 止めているあいだを
             // どこで切っても、次に鳴らすときの状態は同じ。
             chain.clear();
             score.clear();
             strip.clear();
+        } else if track.off && chain.route.is_shut() {
+            // このブロックで閉じきった。次のブロックまで持ち越さない: すぐに戻しても、前の音が残っているかは、切り方によらない。
+            *gate = Gate::SHUT;
+            let voices = (pool, played, moving, flow);
+            drop_sound(voices, (chain, score, strip));
         }
     }
+}
+
+/// トラックの、鳴っているものと余韻を、その場で捨てる。何が起動しているかと、押さえている鍵は残る。
+fn drop_sound(
+    (pool, played, moving, flow): (&mut Pool, &mut Pool, &mut Moving, &mut Flow),
+    (chain, score, strip): (&mut Chain, &mut Score, &mut Strip),
+) {
+    pool.clear();
+    played.clear();
+    moving.clear();
+    flow.clear();
+    chain.clear();
+    score.clear();
+    strip.clear();
 }
 
 /// トラック 1 つの、発音のまわり。
@@ -947,6 +977,14 @@ impl Inlet {
             sum[0] += frame[0];
             sum[1] += frame[1];
         }
+    }
+
+    /// 入ってきた音を、読まずに捨てる。
+    fn forget(&mut self) {
+        if self.heard {
+            self.sum.fill([0.0; 2]);
+        }
+        (self.fed, self.steady, self.heard, self.since) = (0, false, false, 0);
     }
 
     /// 入ってきた音を `out` に写し、空に戻す。返すのは、[`Engine::render_span`] の `(fed, steady, heard)`。

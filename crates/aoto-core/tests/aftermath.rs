@@ -103,6 +103,7 @@ fn names(before: &Project, own: &Mapping) -> (Option<String>, Option<String>) {
         | MapTarget::TrackStop { track }
         | MapTarget::TrackArm { track }
         | MapTarget::TrackMute { track }
+        | MapTarget::TrackOff { track }
         | MapTarget::TrackSolo { track } => (called(track), None),
         MapTarget::MasterVolume
         | MapTarget::SceneLaunch { .. }

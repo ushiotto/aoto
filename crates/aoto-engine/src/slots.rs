@@ -331,6 +331,11 @@ impl Slots {
                     Whose::Changed => {}
                 }
             }
+            if track.off && chain.route.is_shut() {
+                // オフで、もう何も出ない。拍だけは進めておき、戻したときに、いまの位置から入る。
+                *sounded = Entry::Silent;
+                continue;
+            }
             let sounding = lane.sounding(track);
             let launch = lane.entry();
             // 起動し直した (か、フォローアクションで移った) トラック: 押さえている発音を離して、クリップに入り直したものとして扱う。
