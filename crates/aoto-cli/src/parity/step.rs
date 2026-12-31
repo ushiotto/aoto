@@ -211,19 +211,17 @@ impl Rig {
             prop_assert_eq!(&json["document"], &serde_json::json!(document));
             prop_assert_eq!(&json["sequence"], &serde_json::json!(turn.view.sequence));
         } else {
-            // 失敗した依頼は、文書もディスクも、通し番号も変えない。
-            prop_assert_eq!(
-                &turn.now,
-                &turn.before.live,
-                "aoto --live {:?}",
-                turn.arguments
-            );
-            prop_assert_eq!(
-                self.direct.document(),
-                &turn.before.direct,
-                "{:?}",
-                turn.arguments
-            );
+            // 失敗した依頼は、文書もディスクも、通し番号も変えない。書き始めてから断られた保存だけは、続いているジェスチャーを
+            // 終わらせる (#523)。どちらの側も、同じに。
+            let saves = matches!(turn.on_live, Request::Save { .. });
+            for (now, before) in [
+                (&turn.now, &turn.before.live),
+                (self.direct.document(), &turn.before.direct),
+            ] {
+                let ended = saves && now.session() == &settled(before.session());
+                prop_assert!(ended || now == before, "aoto --live {:?}", turn.arguments);
+            }
+            prop_assert_eq!(turn.now.session(), self.direct.document().session());
             // 増えてよいのは、保存しようとした場所の、排他のためのファイルだけ (競合で断られた保存も、排他は取る)。
             let unchanged = match (&turn.on_live, turn.before.live.path()) {
                 (Request::AssetPurge { .. }, Some(open)) => self
@@ -491,4 +489,12 @@ impl Rig {
         }
         Ok(())
     }
+}
+
+/// 続いているジェスチャーを終えたもの。
+fn settled(session: &Session) -> Session {
+    let mut own = session.clone();
+    let ended: Result<(), ()> = own.end_gesture_with(|_| Ok(()));
+    ended.expect("ended");
+    own
 }
