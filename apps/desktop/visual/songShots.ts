@@ -11,12 +11,6 @@ export const SONG_SHOTS: Shot[] = [
   },
   { name: "song-empty", shows: "曲の画面: まだ何も置いていない", script: "demo", opens: "Song" },
   {
-    name: "song-long",
-    shows: "曲の画面の全体: 1 つの長い配置 (枠)、続いている 200 個とすき間のある 100 個の短い配置 (低い帯)",
-    script: "song_long",
-    opens: "Song",
-  },
-  {
     name: "song-open",
     shows: "曲の配置を選び、下に中身が開いたところ (起動の設定は無い)",
     script: "song",
@@ -45,13 +39,6 @@ export const SONG_SHOTS: Shot[] = [
     song: { keys: ["ArrowDown", "Meta+d"] },
   },
   {
-    name: "song-lane",
-    shows: "曲の時間の線: 選んだ配置のトラックの音量。上の行と同じ拍が真下に来て、配置のあるところは薄い帯",
-    script: "song_lines",
-    opens: "Song",
-    song: { keys: ["ArrowDown", "ArrowDown", "a"] },
-  },
-  {
     name: "song-lane-empty",
     shows: "曲の時間の線: まだ線の無い値",
     script: "song",
@@ -64,13 +51,6 @@ export const SONG_SHOTS: Shot[] = [
     script: "song_lines",
     opens: "Song",
     song: { keys: ["ArrowDown", "a"] },
-  },
-  {
-    name: "song-lane-master",
-    shows: "曲の時間の線: マスターの音量。行が無いので、線の欄の一覧で選ぶ。うしろに配置の帯は無い",
-    script: "song_lines_master",
-    opens: "Song",
-    song: { keys: ["ArrowDown", "a"], track: "Master" },
   },
   {
     name: "song-lane-panel",

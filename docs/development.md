@@ -669,6 +669,8 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
   `visual/mapSession.ts` の `gesturesOf` / `otherRows` (トラックの欄は `visual/mapChain.ts`) に足す (足さないと、その `Command` が地図に無いと言って落ちる)。
 - **機能地図の調査**は、画面で数えた部品 10 個ごとに 1 つのテスト (`map-survey`) に分かれる (`visual/mapPlan.ts` が、テストを読み込む前に数える)。
   部品が増えるとテストの数が増える。すべて終わってから `map` が 1 つの表にして比べる。地図だけを確かめるなら `npx playwright test --project=map`。
+- **画像が上限 (`src/test/pictures.test.ts`) に届いたら**、`npm run visual:shown` (`apps/desktop`) が、ほかの画像にもあるものしか写していない状態を並べる。
+  `-- <名前> ...` を付けると、その状態をまとめて消したときに、どの画像からも消えるものを言う (`visual/shown.ts`)。
 - 待つときは画面の状態を待つ (`expect(...).toHaveText` など)。時間で待たない。
 
 ## 性能を確かめる
