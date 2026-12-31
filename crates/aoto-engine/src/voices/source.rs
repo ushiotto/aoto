@@ -20,6 +20,7 @@ use super::wavetable::{self, Wave};
 use crate::chain::{exit_of, Frame, Sides};
 use crate::live::TAP_SECONDS;
 use crate::plan::PlannedNote;
+use crate::song::fade::Fading;
 use crate::synth::noise::WhiteNoise;
 use crate::synth::osc::{Oscillator, Waveform};
 use crate::synth::pitch_to_hz;
@@ -568,6 +569,8 @@ pub(crate) struct Bus<'a> {
     sides: (&'a mut Sides, usize),
     /// トラックの音源の値が動いていれば、そのフレームごとの値 (`mono` と同じ長さ)。
     pub(super) moves: Option<Moves<'a>>,
+    /// 鳴らしている曲の配置のフェード。
+    pub(crate) fade: Option<Fading<'a>>,
 }
 
 impl<'a> Bus<'a> {
@@ -583,6 +586,7 @@ impl<'a> Bus<'a> {
             sampled: false,
             sides,
             moves,
+            fade: None,
         }
     }
 
@@ -1002,7 +1006,7 @@ impl Voice {
             }
             Self::Reel(reel) => {
                 out.sampled = true;
-                reel.render(out.stereo)
+                reel.render(out.stereo, out.fade)
             }
         }
     }

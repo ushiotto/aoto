@@ -621,6 +621,12 @@ fn measured_value_errors() -> Vec<ValueError> {
             placement: json(json!({ "clip": 7 })),
             why: Misfit::NoTrack,
         },
+        ValueError::FadesTooLong {
+            rise: f64::NAN,
+            fall: f64::NAN,
+            length: f64::NAN,
+        },
+        ValueError::NoFadeNamed,
         ValueError::Split {
             start: f64::NAN,
             end: f64::NAN,

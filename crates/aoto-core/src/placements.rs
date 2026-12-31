@@ -258,10 +258,7 @@ impl Project {
     ) -> Result<Vec<Change>, CommandError> {
         let mut new: BTreeMap<TrackId, Vec<Placement>> = BTreeMap::new();
         for (own, to) in self.bound(named, shift.tracks)? {
-            let copy = Placement {
-                offset: own.offset,
-                ..Placement::of(&own.clip, shift.moved(own)?, ids)?
-            };
+            let copy = own.copied(shift.moved(own)?, ids)?;
             new.entry(to.id).or_default().push(fitted(copy, to));
         }
         self.relaid(&HashSet::new(), new, ids)

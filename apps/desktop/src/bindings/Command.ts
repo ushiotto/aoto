@@ -182,7 +182,15 @@ to_track: Ref<TrackId> | null, } | { "type": "arrange_trim", track: Ref<TrackId>
 /**
  * 置くところ。省くと、もとのすぐ後ろ
  */
-at: SongPosition | null, } | { "type": "arrange_offset", track: Ref<TrackId>, placement: PlacementRef, beats: number, } | { "type": "arrange_scene", scene: Ref<SceneId>, start: SongPosition, 
+at: SongPosition | null, } | { "type": "arrange_offset", track: Ref<TrackId>, placement: PlacementRef, beats: number, } | { "type": "arrange_fade", track: Ref<TrackId>, placement: PlacementRef, 
+/**
+ * 始まりのフェード (拍)。省くと、いまのまま
+ */
+fade_in: number | null, 
+/**
+ * 終わりのフェード (拍)。省くと、いまのまま
+ */
+fade_out: number | null, } | { "type": "arrange_scene", scene: Ref<SceneId>, start: SongPosition, 
 /**
  * 長さ (拍)。省くと、行でいちばん長いクリップ 1 周ぶんを、小節に切り上げた長さ
  */

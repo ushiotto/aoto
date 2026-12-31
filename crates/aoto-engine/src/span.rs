@@ -17,6 +17,8 @@ use crate::notes::NoteChain;
 use crate::plan::{ClipPlan, RenderPlan, TrackPlan};
 use crate::route::{self, Cue, Port};
 use crate::scheduler::{Offs, Sink};
+use crate::song::fade::{Fading, Slope};
+use crate::song::Placed;
 use crate::stems::Taps;
 use crate::stream::{self, signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use crate::strip::{self, Mix, Paces, Strip};
@@ -564,6 +566,7 @@ impl Voices<'_> {
             lived: 0,
             clip,
             clock: timeline.map(|timeline| (timeline, origin)),
+            slope: lane.placed(track).and_then(Placed::slope),
             notes: &track.notes,
             flow,
             hands: (desk.fingers, hand),
@@ -739,6 +742,8 @@ struct Stage<'a> {
     clip: Option<&'a ClipPlan>,
     /// クリップの時計と、その頭。
     clock: Option<(&'a Timeline, ClipOrigin)>,
+    /// 鳴らしている曲の配置のフェード。
+    slope: Option<Slope>,
     /// 音源の前の、ノートの加工。
     notes: &'a NoteChain,
     flow: &'a mut Flow,
@@ -802,6 +807,11 @@ impl<'a> Stage<'a> {
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
             let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done), moves);
+            bus.fade = self.clock.map(|(clock, _)| Fading {
+                clock,
+                frame: self.block.start().saturating_add(self.done as u64),
+                slope: self.slope,
+            });
             let Outlet {
                 pool,
                 played,

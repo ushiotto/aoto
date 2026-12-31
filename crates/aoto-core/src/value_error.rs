@@ -246,6 +246,24 @@ pub enum ValueError {
         end: f64,
     },
 
+    /// 両端のフェードが、配置に入りきらない。
+    #[error(
+        "the two fades ({rise} and {fall} beats) must fit into the {length} beats of the placement"
+    )]
+    FadesTooLong {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        rise: f64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        fall: f64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        length: f64,
+    },
+    #[error("give the length of a fade: --fade-in, --fade-out or both")]
+    NoFadeNamed,
+
     // ---- 位置と範囲と、メトロノーム ----
     #[error("a position must be between 0 and {MAX_SONG_BEATS} beats")]
     Position,

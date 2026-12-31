@@ -46,6 +46,7 @@ export interface Gesture {
 export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">> = {
   // 曲の配置 (arrange_move・arrange_trim・placements_move) も、ノートも、同じもの (いくつもなら、同じ選択) のあいだだけ ({@link gestureTarget})。
   // ドラッグ 1 回は、離したときの 1 つだけ (src/logic/action.ts の `Alone`)。
+  arrange_fade: "once",
   arrange_move: "steps",
   arrange_offset: "once",
   arrange_trim: "steps",

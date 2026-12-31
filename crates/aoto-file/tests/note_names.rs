@@ -206,7 +206,7 @@ fn a_name_that_cannot_be_is_refused() {
 #[test]
 fn the_sample_holds_names_in_the_state_and_on_both_sides_of_the_history() {
     let sample: Value = serde_json::from_str(&fixture("v45-split.aoto")).expect("json");
-    assert_eq!(sample["version"], json!(CURRENT_VERSION));
+    assert_eq!(sample["version"], json!(45));
     for at in ["project", "history/undo", "history/redo"] {
         let mut part = sample.pointer(&format!("/payload/{at}")).cloned();
         let mut count = 0;

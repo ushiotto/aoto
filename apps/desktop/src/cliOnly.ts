@@ -8,6 +8,7 @@ const BY_FILE = "画面からは、ファイルを選んで asset_import / asset
 /** MIDI ファイルの読み書き。 */
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
+  arrange_fade: "画面の操作 (配置の角を引く、下の欄) は、#305 の次の PR で入る",
   asset_add: BY_FILE,
   asset_replace: BY_FILE,
   follow_set_seed:

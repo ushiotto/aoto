@@ -18,6 +18,7 @@ mod dynamics;
 mod echo;
 mod envelope;
 mod exits;
+mod fades;
 mod families;
 pub mod follow;
 mod found;
@@ -89,6 +90,7 @@ pub use envelope::{
     MAX_ENVELOPE_POINTS,
 };
 pub use exits::ChainHearing;
+pub use fades::Fades;
 pub use follow::{
     FollowAction, FollowDeed, FollowUnit, MAX_FOLLOW_CHANCE, MAX_FOLLOW_COUNT, MIN_FOLLOW,
 };

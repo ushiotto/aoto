@@ -88,6 +88,16 @@ impl Project {
                 placement,
                 beats,
             } => self.arrange_offset(*track, *placement, beats_in_the_song(*beats)?, ids),
+            Song::ArrangeFade {
+                track,
+                placement,
+                fade_in,
+                fade_out,
+            } => {
+                let rise = fade_in.map(beats_in_the_song).transpose()?;
+                let fall = fade_out.map(beats_in_the_song).transpose()?;
+                self.arrange_fade((*track, *placement), (rise, fall), ids)
+            }
             Song::ArrangeScene {
                 scene,
                 start,

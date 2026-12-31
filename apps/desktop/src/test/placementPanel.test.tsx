@@ -28,7 +28,7 @@ function songWith(own: Clip, where: Where): Project {
     clips: [where === "slot" ? own : null, null],
   });
   const { launch: __, ...placed } = summaryOf(own);
-  const placements = where === "slot" ? [] : [{ start: 0, end: 32, offset: 0, clip: placed }];
+  const placements = where === "slot" ? [] : [{ start: 0, end: 32, offset: 0, fade_in: 0, fade_out: 0, clip: placed }];
   return project({ tracks: [{ ...plain, song: { at: 1, placements } }], assets: [BREAK] });
 }
 

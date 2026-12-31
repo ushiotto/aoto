@@ -452,6 +452,10 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
         }
     });
     let to = prop::option::weighted(0.4, on());
+    let fade = || {
+        let beats = prop_oneof![6 => 0.0f64..2.0, 1 => prop::sample::select(vec![0.0, -1.0, 1e8])];
+        prop::option::weighted(0.7, beats)
+    };
     prop_oneof![
         6 => add.boxed(),
         1 => (on(), which())
@@ -468,6 +472,9 @@ pub fn arrangement() -> impl Strategy<Value = Command> {
             .prop_map(|(track, placement, at)| Command::ArrangeDuplicate { track, placement, at }),
         1 => (on(), which(), prop_oneof![6 => 0.0f64..20.0, 1 => prop::sample::select(vec![-1.0, 1e8, 2e8])])
             .prop_map(|(track, placement, beats)| Command::ArrangeOffset { track, placement, beats }),
+        3 => (on(), which(), fade(), fade()).prop_map(|(track, placement, fade_in, fade_out)| {
+            Command::ArrangeFade { track, placement, fade_in, fade_out }
+        }),
         3 => whole.boxed(),
         4 => several_placements().boxed(),
     ]
@@ -1261,6 +1268,7 @@ pub const fn needs_the_song(command: &Command) -> bool {
             | Command::ArrangeSplit { .. }
             | Command::ArrangeDuplicate { .. }
             | Command::ArrangeOffset { .. }
+            | Command::ArrangeFade { .. }
             | Command::ArrangeScene { .. }
             | Command::PlacementsMove { .. }
             | Command::PlacementsCopy { .. }

@@ -8,6 +8,8 @@ export const placement = (id: number, start: number, end: number, changed_at = 1
   start,
   end,
   offset: 0,
+  fade_in: 0,
+  fade_out: 0,
   clip: { id, changed_at, name: `C${id}`, length_beats: 4, notes: 1 },
 });
 
