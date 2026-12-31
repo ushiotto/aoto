@@ -5,21 +5,13 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{Read, Reader, STUCK_AFTER};
+use aoto_app::{Read, STUCK_AFTER};
 use aoto_core::Command;
 use aoto_ipc::{Answer, JobId, JobKind, JobState, Response};
 
 use super::*;
 
 const TICK: Duration = Duration::from_millis(50);
-
-struct Reads(Sender<Read>);
-
-impl Reader for Reads {
-    fn start(&mut self, read: Read) -> Result<(), String> {
-        self.0.send(read).map_err(|error| error.to_string())
-    }
-}
 
 /// 音が 2 つ見つかっていて、読むのを手で進めるアプリ。
 struct Bench {
@@ -35,7 +27,7 @@ impl Bench {
     fn new(name: &str) -> Self {
         let workspace = Workspace::new(name);
         let (sender, reads) = channel();
-        let mut app = workspace.app().with_reader(Reads(sender));
+        let mut app = workspace.app().with_reader(sender);
         run(&mut app, &add(&workspace.samples()));
         run(&mut app, &SCAN);
         let mut found = |words| {
@@ -111,7 +103,7 @@ fn frames(view: &View) -> u64 {
 fn an_outline_goes_beside_a_scan_and_outlives_the_document() {
     let mut bench = Bench::new("beside");
     let (sender, scans) = channel();
-    bench.app = bench.app.with_scanner(Scans(sender));
+    bench.app = bench.app.with_scanner(sender);
     let scan = run(&mut bench.app, &SCAN).started;
     let begun = run(&mut bench.app, &bench.kick);
     assert_eq!(begun.scan.map(|it| it.id), scan);
@@ -318,7 +310,7 @@ fn a_read_that_cannot_be_started_is_not_waited_for() {
     }
     // 始まらなかったものは、番号を使わない。
     let (sender, reads) = channel();
-    bench.app = bench.app.with_reader(Reads(sender));
+    bench.app = bench.app.with_reader(sender);
     bench.reads = reads;
     assert_eq!(bench.ask(&kick), waiting.next());
 }
@@ -355,7 +347,7 @@ fn an_import_stays_in_the_answer_of_a_read_that_ended() {
 fn many_reads_do_not_push_out_the_result_of_another_job() {
     let mut bench = Bench::new("many");
     let (sender, scans) = channel();
-    bench.app = bench.app.with_scanner(Scans(sender));
+    bench.app = bench.app.with_scanner(sender);
     let (worker, works) = channel();
     bench.app = bench.app.with_worker(worker);
     let import = Request::AssetImport {

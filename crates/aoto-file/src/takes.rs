@@ -832,8 +832,7 @@ mod tests {
 
     #[test]
     fn a_take_longer_than_an_asset_is_refused_before_anything_is_copied() {
-        let dir = std::env::temp_dir().join(format!("aoto-take-long-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("take-long");
         let audio = dir.join("audio.pcm");
         std::fs::write(&audio, [0; 64]).expect("write");
         let sound = Sound {
@@ -853,13 +852,12 @@ mod tests {
         let error = error.map(drop).expect_err("too long");
         assert!(error.to_string().contains("more than the limit"), "{error}");
         assert!(!folder.path().exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 子プロセスが、開いているものの写しをまだ持っていても、手放したテイクは、すぐに次の持ち主が取れる (#462)。
     #[test]
     fn a_take_let_go_is_free_even_while_a_child_still_holds_a_copy() {
-        let dir = std::env::temp_dir().join(format!("aoto-take-child-{}", std::process::id()));
+        let dir = aoto_cases::Folder::new("take-child");
         std::fs::create_dir_all(dir.join("take")).expect("dir");
         let folder = Dir::open(&dir).expect("open");
         let enter = || folder.enter_exactly(OsStr::new("take")).expect("enter");
@@ -873,6 +871,5 @@ mod tests {
         drop(writer);
         Owned::claim("take", enter()).expect("free as soon as the writer lets go");
         drop((written, refused));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,8 +3,7 @@
 #![cfg(test)]
 
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, SAMPLE_BUDGET_BYTES};
@@ -24,15 +23,11 @@ const SOURCE: usize = 2;
 const RETURN: usize = 3;
 const GROUP: usize = 4;
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-bounces-{}-{own}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("bounces");
         Self(dir)
     }
 
@@ -49,12 +44,6 @@ impl Folder {
         inside
             .filter(|own| own.file_name().to_string_lossy().contains(".wav"))
             .count()
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

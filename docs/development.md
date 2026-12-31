@@ -70,6 +70,13 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
 - Rust のキャッシュを保存するのは `main` だけ。PR のものは、その PR でしか使えないのに、上限 (10 GB) を使って
   `main` のキャッシュを追い出す。
 
+### テストのフォルダと音声ファイル
+
+- フォルダは `aoto_cases::Folder` で作る (ファイル 1 つだけなら `Folder::new(名前).holding("song.aoto")`)。名前は毎回違い、テストが
+  途中で落ちても消える。`std::env::temp_dir` は clippy が止める。
+- 落ちたテストが何を書いたかを見るときは `AOTO_KEEP_FOLDERS=1` を付ける。一時フォルダの `aoto-<名前>-…` に残るので、見たら消す。
+- 音声ファイルの中身は `aoto_cases::wav`、ディスクの身代わりは `aoto_props::Over` で作る。
+
 ### ランダムなテストの数
 
 ランダムなテスト (`proptest`) を何通り回すかは、`aoto_cases::usual(普段の数)` だけが決める。`with_cases(96)` や `cases: 96` と

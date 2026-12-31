@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -82,13 +82,7 @@ impl Over for Later {
 }
 
 /// 作業フォルダ。
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct Scratch(aoto_cases::Folder);
 
 /// 番号ごとに違う中身 (音声としては読まない)。
 fn bytes(number: u32) -> Vec<u8> {
@@ -134,7 +128,6 @@ fn wavs(dir: &Path) -> usize {
 
 #[test]
 fn few_descriptors_are_enough_for_any_number_of_files_and_running_out_is_an_error() {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let limit = getrlimit(Resource::Nofile);
     setrlimit(
         Resource::Nofile,
@@ -144,12 +137,7 @@ fn few_descriptors_are_enough_for_any_number_of_files_and_running_out_is_an_erro
         },
     )
     .expect("a low limit");
-    let root = std::env::temp_dir().join(format!(
-        "aoto-descriptors-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let scratch = Scratch(root);
+    let scratch = Scratch(aoto_cases::Folder::new("descriptors"));
     let now = Later::default();
     let progress = Progress::default;
 

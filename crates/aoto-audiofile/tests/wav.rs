@@ -148,7 +148,8 @@ proptest! {
 
 #[test]
 fn no_allocations_while_writing() {
-    let path = std::env::temp_dir().join(format!("aoto-memory-{}.wav", std::process::id()));
+    let folder = aoto_cases::Folder::new("memory");
+    let path = folder.join("song.wav");
     let file = std::fs::File::create_new(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     let mut w = WavWriter::new(file, 1, 48000, Format::I24)

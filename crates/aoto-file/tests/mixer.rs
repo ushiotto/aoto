@@ -76,11 +76,9 @@ fn a_version_5_file_that_already_holds_mixer_state_is_refused_and_not_overwritte
 
 /// `text` をファイルとして開く (中身の検査まで通す)。断られた理由。
 fn refused_file(name: &str, text: &str) -> String {
-    let file = format!("aoto-file-mixer-{name}-{}.aoto", std::process::id());
-    let path = std::env::temp_dir().join(file);
+    let path = aoto_cases::Folder::new(&format!("mixer-{name}")).holding("song.aoto");
     std::fs::write(&path, text).expect("write");
     let result = aoto_file::load(&path);
-    let _ = std::fs::remove_file(&path);
     result.expect_err("must be refused").to_string()
 }
 

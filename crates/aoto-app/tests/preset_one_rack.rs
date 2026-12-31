@@ -2,7 +2,6 @@
 
 #![cfg(test)]
 
-use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{App, Error, LibraryHome, Misfit, Work};
@@ -14,12 +13,11 @@ use aoto_core::{
 };
 use aoto_ipc::{Expected, FailureKind, PresetDone, PresetKind, Request, View};
 
-struct Workspace(PathBuf);
+struct Workspace(aoto_cases::Folder);
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-one-rack-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("one-rack-{name}"));
         Self(dir)
     }
 
@@ -32,12 +30,6 @@ impl Workspace {
     fn working(&self, session: Session) -> (App, Receiver<Work>) {
         let (sender, works) = channel();
         (self.app(session).with_worker(sender), works)
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

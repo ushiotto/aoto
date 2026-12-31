@@ -9,8 +9,6 @@
     reason = "デバイスの側と書くスレッドの側を、テストが App の外から進める"
 )]
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -130,22 +128,12 @@ impl Worker for Queue {
     }
 }
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-recording-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("recording");
         Self(dir)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -580,9 +568,7 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
 
 /// 16 bit モノラル 48 kHz の、短い WAV。
 fn kick() -> Vec<u8> {
-    let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    out.resize(out.len() + 100, 1);
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100])
 }
 
 #[test]

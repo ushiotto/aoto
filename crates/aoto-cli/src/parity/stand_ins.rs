@@ -167,15 +167,6 @@ pub(crate) fn recovering_app(recovery: &Path) -> App {
     app
 }
 
-/// 書き出しを、進めるスレッドに渡す。
-pub(crate) struct Exports(pub(crate) std::sync::mpsc::Sender<aoto_app::Exporting>);
-
-impl aoto_app::Exporter for Exports {
-    fn start(&mut self, export: aoto_app::Exporting) -> Result<(), String> {
-        self.0.send(export).map_err(|error| error.to_string())
-    }
-}
-
 impl LiveApp {
     pub(crate) fn start(socket: PathBuf) -> Self {
         let app = App::with_sound(Session::default(), FakeAudio::default());
@@ -187,7 +178,7 @@ impl LiveApp {
         // 書き出すものもディスクも同じなら、仕事にしたことは、CLI からは見えない。
         let (jobs, works) = std::sync::mpsc::channel();
         let (exports, orders) = std::sync::mpsc::channel();
-        let app = app.with_worker(jobs).with_exporter(Exports(exports));
+        let app = app.with_worker(jobs).with_exporter(exports);
         let live = Self::with_works(socket, app);
         std::thread::spawn({
             let app = Arc::downgrade(&live.app);

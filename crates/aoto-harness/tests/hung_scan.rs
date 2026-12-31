@@ -8,13 +8,12 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_app::{App, Error, Scan, Scanned, Scanner, SoundHome, Work};
+use aoto_app::{App, Error, Scan, Scanned, SoundHome, Work};
 use aoto_core::{Command, Session};
 use aoto_file::{Dir, Disk, Files, Replace};
 use aoto_ipc::{
@@ -26,17 +25,13 @@ use aoto_props::Over;
 const ANY: Expected = Expected::NOTHING;
 
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-sounds-{name}-{}-{n}", std::process::id()));
+        let dir = aoto_cases::Folder::new(&format!("sounds-{name}")).real();
         std::fs::create_dir_all(dir.join("Samples")).expect("dir");
-        let dir = std::fs::canonicalize(dir).expect("real");
         let workspace = Self { dir };
         workspace.sound("Kick.wav", 50);
         workspace.sound("Snare.wav", 60);
@@ -49,10 +44,7 @@ impl Workspace {
 
     /// 音 `name` を、`frames` フレームで置く。
     fn sound(&self, name: &str, frames: u8) -> PathBuf {
-        let mut out = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
-        out[4] += frames * 2;
-        out[40] = frames * 2;
-        out.resize(out.len() + usize::from(frames) * 2, 7);
+        let out = aoto_cases::wav(aoto_cases::Shape::MONO, &vec![7; usize::from(frames) * 2]);
         let path = self.samples().join(name);
         std::fs::write(&path, out).expect("wav");
         path
@@ -65,20 +57,6 @@ impl Workspace {
     fn app(&self) -> App {
         App::with_recovery(Session::demo(), &self.dir.join("recovery"), |_| {})
             .with_sounds(Ok(self.home()))
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Scans(Sender<Scan>);
-
-impl Scanner for Scans {
-    fn start(&mut self, scan: Scan) -> Result<(), String> {
-        self.0.send(scan).map_err(|error| error.to_string())
     }
 }
 
@@ -223,7 +201,7 @@ impl Stuck {
         let mut app = App::with_recovery_on(Session::demo(), &recovery, files, |_| {})
             .with_sounds(Ok(workspace.home()))
             .with_worker(work_to)
-            .with_scanner(Scans(scan_to));
+            .with_scanner(scan_to);
         let started = run(&mut app, &SCAN);
         let scan = started.started.expect("a job");
         let work: Scan = scans.try_recv().expect("the scan");

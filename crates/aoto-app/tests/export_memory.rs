@@ -81,7 +81,8 @@ fn ringing(tracks: usize) -> Session {
 
 /// 書き出した秒数と、このプロセスがここまでに持った量のいちばん大きい値。120 BPM の 1 小節は 2 秒。
 fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> (f64, usize) {
-    let out = std::env::temp_dir().join(format!("aoto-export-long-{}", std::process::id()));
+    let folder = aoto_cases::Folder::new("export-long");
+    let out = folder.join("out");
     let order = Rendering {
         out: &out,
         span: Span::Launched { bars },
@@ -103,7 +104,6 @@ fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> 
     assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");
     let most = HEAP.max_allocated();
     if stems {
-        std::fs::remove_dir_all(&out).expect("the folder");
     } else {
         std::fs::remove_file(&out).expect("the file");
     }

@@ -27,16 +27,12 @@ use aoto_props::Over;
 const ANY: Expected = Expected::NOTHING;
 
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-presets-{name}-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("presets-{name}"));
         Self { dir }
     }
 
@@ -57,8 +53,7 @@ impl Workspace {
 
     /// 取り込める音声ファイル。
     fn wav(&self) -> PathBuf {
-        let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-        out.resize(out.len() + 100, 7);
+        let out = aoto_cases::wav(aoto_cases::Shape::MONO, &[7; 100]);
         let path = self.dir.join("tone.wav");
         std::fs::write(&path, out).expect("wav");
         path
@@ -79,12 +74,6 @@ impl Workspace {
             }
         }
         found
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

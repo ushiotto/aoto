@@ -349,23 +349,15 @@ mod tests {
     /// 取り込みが最後に見比べるのは、しるしと比べたときの見た目。比べたすぐあとに書き換えられても、気づく。
     #[test]
     fn what_was_compared_is_what_the_copy_is_checked_against() {
-        let dir = std::env::temp_dir().join(format!("aoto-seen-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("seen");
         let path = dir.join("a.wav");
-        let wav = |frames: u8| {
-            let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
-            wav[4] += frames * 2;
-            wav[40] = frames * 2;
-            wav.resize(wav.len() + usize::from(frames) * 2, 7);
-            wav
-        };
+        let wav = |frames: usize| aoto_cases::wav(aoto_cases::Shape::MONO, &vec![7; frames * 2]);
         std::fs::write(&path, wav(48)).expect("write");
         let file = File::open(&path).expect("open");
         let compared = file.metadata().expect("look");
         std::fs::write(&path, wav(96)).expect("rewrite");
         let untouched = Original::of_file(&Progress::default(), file, compared, &path)
             .is_ok_and(|it| it.is_untouched().expect("look"));
-        std::fs::remove_dir_all(&dir).expect("remove");
         assert!(!untouched, "書き換えられたあとの見た目を、もとにした");
     }
 }

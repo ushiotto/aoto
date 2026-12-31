@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aoto_core::{Command, Session};
 use aoto_file::{Disk, Files};
@@ -105,19 +104,12 @@ pub fn files_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 
 /// テスト 1 つぶんの、空のフォルダ。
 pub struct Folder {
-    pub dir: PathBuf,
+    pub dir: aoto_cases::Folder,
 }
 
 impl Folder {
     pub fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "aoto-durable-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("durable-{name}"));
         Self { dir }
     }
 
@@ -132,12 +124,6 @@ impl Folder {
 
     pub fn names(&self) -> Vec<String> {
         self.files().into_keys().collect()
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

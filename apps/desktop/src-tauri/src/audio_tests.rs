@@ -4,7 +4,6 @@
 //! (待たない。開き直しの間隔は、時計を進めて確かめる)。コールバックの中身は `Mock::pump` が `assert_no_alloc` の中で呼ぶ。
 //! 本物の既定のデバイスを開くのは、最後の `#[ignore]` のテスト 1 つだけ (無音の文書で、2 秒未満)。
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -287,10 +286,8 @@ const FAILED_LOST: AudioState = AudioState::Failed {
     reason: AudioFailure::DeviceLost,
 };
 
-fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("aoto-audio-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
+fn temp(name: &str) -> aoto_cases::Folder {
+    let dir = aoto_cases::Folder::new(&format!("audio-{name}"));
     dir
 }
 

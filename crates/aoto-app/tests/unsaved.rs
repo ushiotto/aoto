@@ -27,18 +27,12 @@ use serde_json::{json, Value};
 
 /// テスト 1 つぶんのフォルダ: プロジェクトを置く場所と、復旧用の記録を置く場所。
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "aoto-unsaved-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("unsaved-{name}"));
         std::fs::create_dir_all(dir.join("projects")).expect("dir");
         Self { dir }
     }
@@ -76,12 +70,6 @@ impl Workspace {
         let app = App::with_recovery(Session::demo(), &self.recovery(), |_| {});
         assert_eq!(app.protection(), Protection::Protected);
         app
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

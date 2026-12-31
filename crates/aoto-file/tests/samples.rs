@@ -14,13 +14,12 @@ use aoto_pcm::Pcm;
 use aoto_props::{Op, Over};
 
 struct Folder {
-    root: PathBuf,
+    root: aoto_cases::Folder,
 }
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("aoto-load-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = aoto_cases::Folder::new(&format!("load-{name}"));
         std::fs::create_dir_all(root.join("song.aoto.assets")).expect("dir");
         Self { root }
     }
@@ -54,12 +53,6 @@ impl Folder {
 
     fn load(&self, source: &AssetSource) -> Result<Pcm, Unloaded> {
         self.load_with(&Disk, source)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

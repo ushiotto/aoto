@@ -77,15 +77,11 @@ mod tests {
     use super::*;
     use crate::{Greeting, Hello, PROTOCOL_MADE};
 
-    struct Folder(PathBuf);
+    struct Folder(aoto_cases::Folder);
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let own = format!("aoto-{name}-{}", std::process::id());
-            let path = std::env::temp_dir().join(own);
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir(&path).expect("folder");
-            Self(path)
+            Self(aoto_cases::Folder::new(name))
         }
 
         /// このビルドの場所。
@@ -95,12 +91,6 @@ mod tests {
 
         fn listen(&self, name: &str) -> UnixListener {
             UnixListener::bind(self.0.join(name)).expect("bind")
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

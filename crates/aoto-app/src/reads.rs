@@ -20,6 +20,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,6 +48,13 @@ pub trait Reader: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、その理由。仕事は始まらなかったことになる。
     fn start(&mut self, read: Read) -> Result<(), String>;
+}
+
+/// 進める側 (もう片方の口) に渡すだけ ([`crate::Worker`] と同じ)。
+impl Reader for Sender<Read> {
+    fn start(&mut self, read: Read) -> Result<(), String> {
+        self.send(read).map_err(|error| error.to_string())
+    }
 }
 
 /// 始まった、音を読む仕事の、長い部分。
