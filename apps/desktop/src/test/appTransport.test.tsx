@@ -24,7 +24,7 @@ test("play and stop send the runtime commands and show their CLI lines", async (
 
   await user.click(screen.getByRole("button", { name: "停止" }));
   expect(sent()).toEqual({ type: "transport_stop" });
-  expect(await screen.findByText(live("transport-stop"))).toBeDefined();
+  expect(await screen.findByText("$ aoto --live transport-stop")).toBeDefined();
 });
 
 test("the bar shows what the project and the runtime hold", async () => {
@@ -161,7 +161,7 @@ test("after play the position waits for the correction, then moves; a correction
   move({ document, sequence: "2", playhead: playhead({ beats: 6, at_ms: 40 }) });
   answering({ runtime: runtime(), playhead: playhead({ beats: 2, rolling: true, at_ms: 30, pending: true }) });
   await user.click(screen.getByRole("button", { name: "停止" }));
-  await screen.findByText(live("transport-stop"));
+  await screen.findByText("$ aoto --live transport-stop");
   expect(screen.getByLabelText("再生位置").textContent).toBe("2:3:000");
   frames.mockRestore();
 });

@@ -82,9 +82,9 @@ test("a dialog that opens in the middle of a drag ends the drag: nothing is sent
 
 // レビュー (#93): 画面が送り分けていたので、最初の答えの前に 2 回押すと、2 回とも「鳴らす」になっていた。
 test.each([
-  ["stopped", {}],
-  ["playing", playing(10, 50)],
-])("Space pressed twice before the first answer while %s sends the same toggle twice", async (_name, change) => {
+  ["stopped", {}, ["transport_toggle", "transport_stop"]],
+  ["playing", playing(10, 50), ["transport_stop", "transport_toggle"]],
+])("Space pressed twice before the first answer while %s goes there and back", async (_name, change, types) => {
   serve({ ...DIRTY, ...change });
   const user = await renderApp();
   screen.getByRole("main").focus();
@@ -96,10 +96,7 @@ test.each([
   await vi.waitFor(() => {
     expect(requests()).toHaveLength(2);
   });
-  expect(requests()).toMatchObject([
-    { op: "dispatch", command: { type: "transport_toggle" } },
-    { op: "dispatch", command: { type: "transport_toggle" } },
-  ]);
+  expect(requests()).toMatchObject(types.map((type) => ({ op: "dispatch", command: { type } })));
 });
 
 test("a key still held down when a dialog appears does not press its button", async () => {
