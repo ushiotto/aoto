@@ -8,9 +8,10 @@ use aoto_core::{
 };
 use aoto_engine::plan::Dub;
 use aoto_file::assets::Ready;
-use aoto_file::recovery::{Origin, Recovered};
+use aoto_file::recovery::{Entry, Landing, Origin, Recovered};
 use aoto_file::{
-    Belief, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target, LOCK_WAIT,
+    Belief, Contents, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target,
+    LOCK_WAIT,
 };
 use aoto_ipc::{
     DocumentId, Expected, NotReopened, RecoveredNotes, RecoveredPerformance, RecoveredWork,
@@ -41,6 +42,8 @@ pub struct Document {
     /// いまの位置がこれと違えば、保存していない変更がある ([`Document::dirty`])。
     /// `None` は、ファイルと同じ状態がどこにもない (いまのファイルのものではない記録から取り戻した): 保存するまで「変更あり」。
     saved: Option<Position>,
+    /// `base` のほかに、ファイルにあるかもしれない中身 ([`Origin::also`])。最後まで通った保存で、なくなる。
+    also: Vec<Landing>,
     /// 前の起動の作業を取り戻した文書なら、その結果 (どの記録の、どこまでか)。
     recovered: Option<RecoveredWork>,
     /// 起動のときに開き直せなかった、前回のプロジェクト。文書の中身ではない: 編集しても、取り消しても変わらない。
@@ -83,6 +86,7 @@ impl Document {
             generation: Generation::FIRST,
             path,
             base: None,
+            also: Vec::new(),
             recovered: None,
             not_reopened: None,
             samples: Samples::NONE,
@@ -276,6 +280,7 @@ impl Document {
             path: self.path.clone(),
             base: self.base,
             saved: self.saved,
+            also: self.also.clone(),
         }
     }
 
@@ -314,6 +319,7 @@ impl Document {
         *self = Self {
             base: origin.base,
             saved: origin.saved.filter(|_| matches),
+            also: origin.also,
             recovered: Some(RecoveredWork {
                 journal,
                 entries,
@@ -424,24 +430,42 @@ impl Document {
         aoto_file::writing(path, &self.session)
     }
 
-    /// 保存する。`path` がなければ、いま開いているファイルに上書きする。
+    /// `path` への保存を始める: これから書く中身と、それを記録に書き留めるもの。
+    ///
+    /// 続いているジェスチャーは、ここで終わる (ファイルにも残らない): 保存した状態は、いつも履歴の段の境目にあり、
+    /// 保存のあとの編集が、同じ合言葉でも、保存の前の段にまとまらない (Undo で、保存した状態に戻れる)。このあとで保存が断られても、
+    /// 終わったまま: 記録には、もう始まったと書いてある。
+    ///
+    /// # Errors
+    ///
+    /// 大きすぎるとき。その場合は何も変わらない (ジェスチャーも続いたまま)。
+    pub(crate) fn begin_save(&mut self, path: &Path) -> Result<(Contents, Entry), FileError> {
+        let contents = self
+            .session
+            .end_gesture_with(|session| aoto_file::contents(path, session))?;
+        let saving = Entry::Saving {
+            path: path.to_owned(),
+            writing: contents.identity(),
+            saved: self.session.position(),
+        };
+        Ok((contents, saving))
+    }
+
+    /// 始めた保存 ([`Document::begin_save`]) の `contents` を、`path` に書く。
     ///
     /// 保存は、ディスクにあると信じている中身を添えて頼む ([`Belief`]): いま開いているファイルなら、読んだ・前に保存した
     /// ときの指紋。別の場所なら「そこにファイルはない」。違っていたら、何も書かずに断られる。
     /// `overwrite` は、確かめたうえで置き換える版の指紋: ファイルがいまもその中身のときだけ、置き換える
     /// (この文書のファイルでも、別の場所でも)。「何があっても置き換える」はない。
     ///
-    /// 続いているジェスチャーは、ここで終わる (ファイルにも残らない): 保存した状態は、いつも履歴の段の境目にあり、
-    /// 保存のあとの編集が、同じ合言葉でも、保存の前の段にまとまらない (Undo で、保存した状態に戻れる)。
-    ///
     /// # Errors
     ///
-    /// 保存先がまだ決まっていないとき、[`aoto_file::save`] が失敗したとき。その場合は何も変わらない
-    /// (ジェスチャーも続いたまま)。
+    /// [`aoto_file::save`] が失敗したとき。その場合は何も変わらない。
     ///
     /// 例外は [`FileError::NotDurable`] (置き換えは済んだが、書き出しを確かめられなかった): ファイルは、もう新しい中身。
     /// だから、開いているファイルと、その中身の指紋は、ディスクにいまあるものに合わせる (次の保存が、自分の書き込みと
-    /// 競合しない)。「保存済み」にはしない: もう 1 度保存するまで、保存していない変更がある扱いのまま。
+    /// 競合しない)。「保存済み」にはしない: もう 1 度保存するまで、保存していない変更がある扱いのまま。電源が切れれば、前の中身が
+    /// 戻るかもしれないので、それも覚えておく。
     ///
     /// `ready` は、準備で済ませたこと: 保存先を比べた結果 (そのときのままなら、読み直さない) と、保存先に写し終えた
     /// 音声ファイル。音声ファイルには、プロジェクトファイルより先に名前を付ける。
@@ -450,30 +474,47 @@ impl Document {
     pub(crate) fn save(
         &mut self,
         files: &dyn Files,
-        path: Option<&Path>,
+        (path, contents): (&Path, &Contents),
         overwrite: Option<Identity>,
         ready: Option<(Target, Ready<Disk>)>,
         left: &mut Vec<LeftFile>,
     ) -> Result<(), FileError> {
-        let path = path.or(self.path.as_deref()).ok_or(FileError::NoFileYet)?;
-        let (path, belief) = (path.to_owned(), self.belief(path, overwrite));
-        let saved = self.session.end_gesture_with(|session| match ready {
+        let belief = ready
+            .as_ref()
+            .map_or_else(|| self.belief(path, overwrite), |own| own.0.belief());
+        let saved = match ready {
             Some((target, ready)) => {
-                aoto_file::save_bringing(files, COMMIT_WAIT, &path, session, target, ready, left)
+                let own = (&self.session, contents);
+                aoto_file::save_bringing(files, COMMIT_WAIT, path, own, target, ready, left)
             }
-            None => aoto_file::save_with(files, LOCK_WAIT, &path, session, belief),
-        });
+            None => aoto_file::save_contents(files, LOCK_WAIT, path, contents, belief),
+        };
         match saved {
             Ok(written) => {
-                self.path = Some(path);
+                self.path = Some(path.to_owned());
                 self.base = Some(written);
+                self.also.clear();
                 self.saved = Some(self.session.position());
                 self.not_reopened = None;
                 Ok(())
             }
             Err(error) => {
                 if let Some(written) = error.written() {
-                    self.path = Some(path);
+                    let mut origin = self.origin();
+                    if self.path.as_deref() != Some(path) {
+                        origin.also.clear();
+                    }
+                    let before = match belief {
+                        Belief::Holds(before) => Some(before),
+                        Belief::Absent | Belief::Unchecked => None,
+                    };
+                    let own = self.path.as_deref() == Some(path) && self.base == before;
+                    origin.may_hold(Landing {
+                        content: before,
+                        saved: self.saved.filter(|_| own),
+                    });
+                    self.also = origin.also;
+                    self.path = Some(path.to_owned());
                     self.base = Some(written);
                     self.saved = None;
                     self.not_reopened = None;

@@ -656,6 +656,37 @@ impl Recovery {
         self.failed_if(appended);
     }
 
+    /// これから保存すること ([`Entry::Saving`]) を書いて、ディスクに届かせる。
+    ///
+    /// 記録の頭を錠の外で書いているだけなら、そこに足すまで取っておく (名前の付いた記録がないので、落ちれば、残るのはファイルだけ)。
+    /// 書けなければ、`origin` と `session` (保存する、いまの状態) から始め直す: ファイルにあるかもしれない中身は、先頭の行に入る。
+    pub(crate) fn saving(
+        &mut self,
+        saving: &Entry,
+        document: DocumentId,
+        origin: &Origin,
+        session: &Session,
+    ) {
+        self.tidy();
+        let written = saving.ready().and_then(|line| {
+            if let Some(attempt) = &mut self.attempt {
+                attempt.keep(vec![line.clone()]);
+            }
+            let Some(journal) = &mut self.journal else {
+                return Ok(self.attempt.is_some());
+            };
+            self.since_sync = 0;
+            journal.append_ready(&*self.files, &line)?;
+            journal.sync(&*self.files)?;
+            Ok(true)
+        });
+        if !matches!(written, Ok(true)) {
+            let mut origin = origin.clone();
+            origin.see(saving);
+            self.restart(document, &origin, session);
+        }
+    }
+
     /// いまの文書の記録を始めておらず、守りが弱まってもいないか。
     pub(crate) const fn is_idle(&self) -> bool {
         self.journal.is_none() && self.attempt.is_none() && self.fault.is_none()

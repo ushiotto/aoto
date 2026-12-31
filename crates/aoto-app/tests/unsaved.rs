@@ -836,7 +836,7 @@ fn every_answer_says_whether_unsaved_edits_are_journalled_and_a_fault_stays_unti
         "{degraded:?}"
     );
     // 空きが戻っても、ほかの依頼がいくつ通っても、記録を書き直せるまでは「守られている」と言わない:
-    // 読むだけの依頼、再生、時間での書き出し、通らなかった依頼、保存 (記録の片付けは通る)。
+    // 読むだけの依頼、再生、時間での書き出し、通らなかった依頼。
     files.full.store(false, Ordering::Relaxed);
     run(&mut app, &Request::Show);
     app.flush();
@@ -848,8 +848,13 @@ fn every_answer_says_whether_unsaved_edits_are_journalled_and_a_fault_stays_unti
     run(&mut app, &launch);
     assert!(app.execute(&open(&workspace.file("missing.aoto"))).is_err());
     assert_eq!(state(&app), degraded);
-    assert_eq!(run(&mut app, &save(None, None)).protection, degraded);
-    // 次の編集で、いまの状態を記録として書き直せた。
+    // 保存は、始める前に、いまの状態を記録として書き直す (そのあと、記録は消える)。
+    let saved = run(&mut app, &save(None, None));
+    assert_eq!(
+        (saved.protection, saved.dirty),
+        (Protection::Protected, false)
+    );
+    assert_eq!(workspace.journals(), Vec::<String>::new());
     assert_eq!(
         run(&mut app, &tempo(102.0)).protection,
         Protection::Protected
@@ -1224,9 +1229,10 @@ fn a_journal_damaged_in_the_middle_is_refused_and_kept_and_a_torn_last_line_is_r
 // (次の保存が、自分の書き込みと競合しない)。
 #[test]
 fn a_save_that_replaced_the_file_but_could_not_flush_the_folder_says_so_and_the_next_save_passes() {
-    // 最後の操作 (フォルダを書き出す) の番号。何もない場所には、作る・書き留めを作る・書き留める・書く・書き出す・置く、の次。
+    // 最後の操作 (フォルダを書き出す) の番号。はじめの 2 つは、保存の始まりを記録に書いて、書き出すところ。
+    // 何もない場所には、作る・書き留めを作る・書き留める・書く・書き出す・置く、の次。
     // もとのファイルがあれば、書き足す・入れ替える・もとの版を消す、の次。
-    for (save_as, sync_dir) in [(false, 8), (true, 6)] {
+    for (save_as, sync_dir) in [(false, 10), (true, 8)] {
         let workspace = Workspace::new("not-durable");
         let song = workspace.song();
         let target = if save_as {

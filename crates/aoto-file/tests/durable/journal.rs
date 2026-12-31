@@ -23,6 +23,7 @@ fn origin() -> Origin {
         path: Some("/somewhere/song.aoto".into()),
         base: Some(Identity::of(b"the file")),
         saved: Some(Session::demo().position()),
+        also: Vec::new(),
     }
 }
 
@@ -44,6 +45,7 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
         Entry::Perform { performed, lines } => live.perform(performed, lines).map(|_| ()),
         Entry::Noted { noted } => live.note(noted).map(|_| ()),
         Entry::Draft { .. } | Entry::DraftNotes { .. } => Ok(()),
+        Entry::Saving { .. } => live.end_gesture_with(|_| Ok(())),
     }
     .expect("edit");
     journal.append(&Disk, entry).expect("append");
@@ -191,6 +193,11 @@ fn any_entry() -> impl Strategy<Value = Entry> {
         1 => Just(EMPTY),
         2 => any_noted().prop_map(|noted| Entry::Noted { noted }),
         2 => any_noted().prop_map(|noted| Entry::DraftNotes { noted }),
+        2 => Just(Entry::Saving {
+            path: "/somewhere/else.aoto".into(),
+            writing: Identity::of(b"elsewhere"),
+            saved: Session::demo().position(),
+        }),
     ]
 }
 
@@ -231,11 +238,12 @@ proptest! {
                 }
                 Entry::Draw { lines } => live.draw(lines).is_ok(),
                 Entry::Perform { performed, lines } => live.perform(performed, lines).is_ok(),
+                Entry::Saving { .. } => live.end_gesture_with(|_| Ok::<_, ()>(())).is_ok(),
             };
             if passed {
                 journal.append(&Disk, entry).expect("append");
                 written += 1;
-                edits += u64::from(!entry.is_draft());
+                edits += u64::from(!entry.is_draft() && !matches!(entry, Entry::Saving { .. }));
                 if matches!(entry, Entry::Perform { .. } | Entry::Noted { .. }) {
                     (draft, notes) = (None, None);
                 }
