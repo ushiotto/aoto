@@ -1,5 +1,12 @@
 //! 前回のプロジェクトを覚え、開き直す。
 
+use std::fs::File;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aoto_file::{Disk, Files};
+use aoto_props::Over;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{Command, Project, Session};
@@ -367,6 +374,52 @@ fn work_that_began_before_the_file_opened_is_kept() {
         "{}",
         desk.remembered()
     );
+}
+
+/// 着いたと言う口と、放されるまで待つ口。
+type Stop = (Sender<()>, Receiver<()>);
+
+/// 頼まれたら、次にファイルを開くところで止まるディスク。
+#[derive(Clone, Default)]
+struct Door(Arc<Mutex<Option<Stop>>>);
+
+aoto_props::files!(Door);
+impl Over for Door {
+    fn open_file(&self, path: &Path) -> std::io::Result<File> {
+        let stop = self.0.lock().expect("lock").take();
+        if let Some((here, freed)) = stop {
+            let _ = here.send(());
+            let _ = freed.recv_timeout(DEADLINE);
+        }
+        Disk.open_file(path)
+    }
+}
+
+/// テストが、来ないものを待っているとみなすまで。
+const DEADLINE: Duration = Duration::from_secs(60);
+
+/// 前回のプロジェクトを読んでいるディスクが答えなくても、アプリはほかの依頼に答える。そのあいだの編集は残り、開き直さなかったと言う。
+#[test]
+fn work_that_began_while_the_file_was_being_read_is_kept() {
+    let desk = Desk::new("hung");
+    let night = desk.project("night.aoto", 91.0);
+    run(&desk.started(), &open(&night));
+    let (state, reopening) = desk.start();
+    let door = Door::default();
+    let files = door.clone();
+    let state = state.with(|app| app.with_files(files));
+    let ((here, arrived), (free, freed)) = (channel(), channel());
+    *door.0.lock().expect("lock") = Some((here, freed));
+    std::thread::scope(|scope| {
+        let opening = scope.spawn(|| state.reopen(reopening.expect("to reopen")));
+        arrived.recv_timeout(DEADLINE).expect("it reads the file");
+        run(&state, &Request::dispatch(Command::TempoSet { bpm: 99.0 }));
+        assert!(!opening.is_finished());
+        drop(free);
+        assert!(opening.join().expect("joined").is_some());
+    });
+    assert_eq!(state.app().view().project.tempo_at_start(), 99.0);
+    assert_eq!(why(&state), Some(WhyNotReopened::Edited));
 }
 
 #[test]

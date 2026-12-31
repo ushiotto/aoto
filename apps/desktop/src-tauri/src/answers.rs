@@ -1,5 +1,6 @@
 //! 画面と CLI からの依頼に答え、CLI から来た変更を画面に知らせる。
 
+use aoto_app::Order;
 use aoto_ipc::{
     ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, SendTurn,
     Windowed,
@@ -32,6 +33,9 @@ fn in_turn(
         state.silence.heard(turn);
     }
     let from_window = from == jobs::From::Window;
+    // 開く・取り戻すファイルは、錠を取る前に読む: 答えないドライブで、止まるのはこの依頼だけ。
+    let ahead = state.app().ahead(request);
+    let fetched = ahead.map(aoto_app::Ahead::read);
     let mut view = {
         let mut app = state.app();
         if turn.is_some_and(|turn| state.silence.covers(turn)) {
@@ -39,7 +43,8 @@ fn in_turn(
         }
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
-        let view = app.run(after.as_ref().unwrap_or(request)).map(|view| {
+        let order = Order::with(after.as_ref().unwrap_or(request), fetched);
+        let view = app.run(order).map(|view| {
             if let Ok(view) = &view {
                 state.job_started(view, request, from);
             }

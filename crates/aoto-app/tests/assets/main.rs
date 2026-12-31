@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+mod ahead;
 mod bound;
 mod file_mode;
 mod jobs;
