@@ -7,6 +7,8 @@ const PLACED: PlacementSummary = {
   start: 0,
   end: 4,
   offset: 0,
+  fade_in: 0,
+  fade_out: 0,
   clip: { id: 60, changed_at: 1, name: "A", length_beats: 4, notes: 2 },
 };
 const SONG = project({ tracks: [] });

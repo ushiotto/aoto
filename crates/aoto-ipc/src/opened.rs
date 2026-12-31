@@ -162,10 +162,13 @@ fn is_same_song(one: &[Placement], other: &[Placement], changed: &BTreeSet<ClipI
             start,
             end,
             offset,
+            fade_in,
+            fade_out,
             stem: _,
             clip,
         } = one;
         (*start, *end, *offset, clip.id) == (other.start, other.end, other.offset, other.clip.id)
+            && (*fade_in, *fade_out) == (other.fade_in, other.fade_out)
             && !changed.contains(&clip.id)
     };
     one.len() == other.len() && one.iter().zip(other).all(is_same)

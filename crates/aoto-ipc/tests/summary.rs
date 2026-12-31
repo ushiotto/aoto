@@ -120,7 +120,9 @@ fn a_clip_in_the_song_is_summed_up_like_one_in_a_slot() {
     fields.insert("silent".to_owned(), json!([mix("pan")]));
     assert_eq!(
         song[1],
-        json!({ "start": 7.0, "end": 13.0, "offset": 3.0, "clip": expected })
+        json!({
+            "start": 7.0, "end": 13.0, "offset": 3.0, "fade_in": 0.0, "fade_out": 0.0, "clip": expected,
+        })
     );
     let open = shown(project, Some(own.id));
     assert_eq!(open["open"], serde_json::to_value(own).expect("json"));

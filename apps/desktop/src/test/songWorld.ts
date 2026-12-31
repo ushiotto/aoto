@@ -16,7 +16,14 @@ interface Role {
   songs: Songs;
 }
 
-const placed = (start: number) => ({ start, end: start + 1, offset: 0, clip: clip({ id: 1000 + start }) });
+const placed = (start: number) => ({
+  start,
+  end: start + 1,
+  offset: 0,
+  fade_in: 0,
+  fade_out: 0,
+  clip: clip({ id: 1000 + start }),
+});
 
 /** アプリ役の状態の、並びのそろった表示。 */
 function whole({ document, sequence, songs }: Role): View {

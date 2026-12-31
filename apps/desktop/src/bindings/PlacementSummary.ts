@@ -8,4 +8,8 @@ export type PlacementSummary = { start: number, end: number,
 /**
  * 始まりで、クリップの頭からどれだけ進んでいるか。
  */
-offset: number, clip: PlacedClipSummary, };
+offset: number, 
+/**
+ * 両端のフェードの長さ。なければ 0。
+ */
+fade_in: number, fade_out: number, clip: PlacedClipSummary, };
