@@ -10,8 +10,8 @@ use aoto_audiofile::WavReader;
 use aoto_cases::Shape;
 use aoto_core::{AssetSlot, Command, CommandClass, Instrument};
 use aoto_ipc::{
-    FailureKind, JobKind, Request, RequestClass, TableCutOrder, TableCutReport, TableCycle,
-    TableSource, View,
+    FailureKind, JobKind, JobState, Request, RequestClass, TableCutOrder, TableCutReport,
+    TableCycle, TableSource, View,
 };
 
 use crate::jobs::{cause, tree, why, Kind, Scene, FOLDER, KINDS};
@@ -524,4 +524,37 @@ fn a_file_that_changed_after_the_answer_is_not_cut_with_its_token() {
     );
     let again = cuts(&run(&mut app, &asking(path)));
     assert_ne!(again.seen, answer.seen);
+}
+
+/// 尋ねているスレッドが、読むところで止まっていても、代わった仕事をやめられる: すぐ「やめている」と見え、スレッドが返れば、何も変えずに終わる。
+#[test]
+fn a_job_that_waits_behind_a_question_that_hangs_can_be_cancelled() {
+    let mut scene = Scene::new(Kind::Import, 4_096);
+    let ask = asking(scene.workspace.at("hat.wav"));
+    run(&mut scene.app, &ask);
+    let question = scene.works.try_recv().expect("the work");
+    let parked = scene.park(question, 1);
+    let Ok(parked) = parked else {
+        panic!("the question reads the sound");
+    };
+    let (id, waiting) = scene.begin();
+    let (before, files) = (scene.project(), scene.workspace.wavs(FOLDER));
+    let view = run(&mut scene.app, &Request::JobCancel { job: Some(id) });
+    let job = view.job.expect("a job");
+    assert_eq!((job.id, job.state), (id, JobState::Cancelling));
+    // 編集は、待たされない。
+    let add = Command::TrackAdd { name: "T".into() };
+    run(&mut scene.app, &dispatch(add));
+    let tracks = scene.project().tracks.len();
+
+    scene
+        .app
+        .execute(parked.finish())
+        .map(drop)
+        .expect_err("gave way");
+    assert_eq!(why(scene.app.execute(waiting.run())), Stopped::Asked);
+    assert!(scene.app.job().is_none());
+    assert_eq!(scene.project().assets, before.assets);
+    assert_eq!(scene.project().tracks.len(), tracks);
+    assert_eq!(scene.workspace.wavs(FOLDER), files);
 }
