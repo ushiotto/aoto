@@ -1,19 +1,9 @@
 // 演奏を曲に録る依頼と、進み・結果の言葉、文書を離れる前に並べること。
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { transport, project, view } from "../test/fixtures";
 import { recording } from "../test/recordingScene";
 import type { SongRecorded, View } from "../types";
-import type { Delivery } from "./outbox";
-import {
-  dropRequest,
-  layRequest,
-  isUndoable,
-  layFirst,
-  performedText,
-  performRequest,
-  resultName,
-  whyNotPerforming,
-} from "./performing";
+import { dropRequest, isUndoable, performedText, performRequest, resultName, whyNotPerforming } from "./performing";
 
 const { document } = view();
 const LIVE = { turn: 3, began: 0, clips: 0, knobs: 0 };
@@ -126,41 +116,4 @@ test("undo is offered only while it would undo this performance", () => {
     undoableAt(5, { document: "00000000000000a1.9" }),
   ]).toEqual([true, false, false, false]);
   expect(isUndoable(view())).toBe(false);
-});
-
-const answered = (change: Partial<View>): Delivery => ({
-  sent: true,
-  request: performRequest({ document }),
-  outcome: { ok: true, view: view(change) },
-  dropped: 0,
-});
-const refused: Delivery = {
-  sent: true,
-  request: performRequest({ document }),
-  outcome: { ok: false, refusal: { kind: "not_recording", message: "nothing is being recorded" } },
-  dropped: 0,
-};
-const leaving = (current: Partial<View>, delivery: Delivery, later: View | null = null) => {
-  const send = vi.fn<Parameters<typeof layFirst>[1]>().mockResolvedValue(delivery);
-  return { send, laid: layFirst(view(current), send, () => Promise.resolve(later)) };
-};
-
-test("leaving a document lays a performance that began, and sends nothing otherwise", async () => {
-  const none = leaving({ song_recording: { turn: 3, clips: 0, knobs: 0 } }, refused);
-  await expect(none.laid).resolves.toMatchObject({ problem: null });
-  expect(none.send).not.toHaveBeenCalled();
-  const one = leaving({ song_recording: LIVE }, answered({ revision: 5, dirty: true, song_recorded: recorded() }));
-  await expect(one.laid).resolves.toMatchObject({ view: { revision: 5, dirty: true }, problem: null });
-  expect(one.send).toHaveBeenCalledExactlyOnceWith(layRequest({ document }, LIVE));
-});
-
-test("a performance that could not be laid or ended is a problem; one that ended by itself just before is not", async () => {
-  const failed = recorded({ changed: false, problem: "too many" });
-  const { laid } = leaving({ song_recording: LIVE }, answered({ song_recorded: failed }));
-  await expect(laid).resolves.toMatchObject({ problem: "演奏を曲に並べられませんでした: too many" });
-  const ended = leaving({ song_recording: LIVE }, refused, view({ song_recorded: recorded() }));
-  await expect(ended.laid).resolves.toMatchObject({ problem: null });
-  const stuck = leaving({ song_recording: LIVE }, refused, view({ song_recording: LIVE }));
-  const { problem } = await stuck.laid;
-  expect(problem).toContain("終えられませんでした");
 });

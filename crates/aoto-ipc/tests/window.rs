@@ -395,3 +395,24 @@ fn an_outline_says_how_many_onsets_it_leaves_out() {
         assert_eq!((outline.onsets_left_out, outline.span), (left, part));
     }
 }
+
+/// 端のすぐ手前の打音は、入りきらなかったものでも、範囲の外のものでも言う。端ちょうどの打音は、手前ではない。
+#[test]
+fn an_outline_names_the_last_hit_before_each_of_its_ends() {
+    let content = aoto_core::Identity::from_digest(1, [1; 32]);
+    let asset = serde_json::from_value(serde_json::json!(1)).expect("an id");
+    let onsets: Vec<u32> = (1..=5_000).map(|hit| hit * 10).collect();
+    for (start, end, before, last) in [
+        (0, 60_000, None, Some(50_000)),
+        (0, 10, None, None),
+        (10, 11, None, Some(10)),
+        (45_000, 49_995, Some(44_990), Some(49_990)),
+        (45_001, 45_005, Some(45_000), Some(45_000)),
+        (55_000, 60_000, Some(50_000), Some(50_000)),
+    ] {
+        let part = FrameSpan { start, end };
+        let outline = SampleOutline::new((asset, content), part, Vec::new(), &onsets);
+        let found = (outline.hit_before, outline.last_hit);
+        assert_eq!(found, (before, last), "{part:?}");
+    }
+}

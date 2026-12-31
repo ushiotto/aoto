@@ -7,6 +7,8 @@ import { button, dialog, press, shown } from "./screenSteps";
 import type {
   KeptReason,
   Monitor,
+  NoteRecorded,
+  NoteRecording,
   Project,
   Recording,
   StoredTake,
@@ -51,6 +53,35 @@ export const takeResult = (change: Partial<TakeResult> = {}): TakeResult => ({
   sample_rate: 48_000,
   summary: summary(),
   gaps: [],
+  ...change,
+});
+
+/** Bass の、空のシーン 2 に、弾いた音を録っている。 */
+export const noteRecording = (change: Partial<NoteRecording> = {}): NoteRecording => ({
+  take: "notes-1",
+  document: "00000000000000a1.0",
+  track: track().id,
+  scene: 2,
+  over: false,
+  begun: true,
+  notes: 3,
+  stopping: false,
+  ...change,
+});
+
+export const noteRecorded = (change: Partial<NoteRecorded> = {}): NoteRecorded => ({
+  take: "notes-1",
+  document: "00000000000000a1.0",
+  track: track().id,
+  end: "asked",
+  scene: 2,
+  notes: 3,
+  as_asked: true,
+  new_scene: false,
+  left_out: 0,
+  lost: 0,
+  bent: false,
+  revision: 5,
   ...change,
 });
 

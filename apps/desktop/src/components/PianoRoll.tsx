@@ -29,7 +29,7 @@ const HINTS = {
 
 /** 選択中のクリップの中身の欄 (ノートなら編集し、オーディオなら音声ファイルを見せる)。クリップを開いていなければ案内を出す。 */
 export function PianoRoll({
-  memory: { lanes, quantize },
+  memory: { lanes, quantize, noteGrid },
   view,
   busy,
   unopened,
@@ -49,7 +49,10 @@ export function PianoRoll({
 
   const at = chosenSlot(selected);
   const empty = openEmpty(view.project, at) ?? openBlank(view.project, at);
-  if (empty) return <SlotToFill view={view} {...empty} assets={assets} takes={takes} midi={midi} run={run} />;
+  if (empty)
+    return (
+      <SlotToFill view={view} {...empty} assets={assets} takes={takes} midi={midi} noteGrid={noteGrid} run={run} />
+    );
 
   const coming = open ? null : openClip(view.project, selected);
   if (coming) return <ComingClip clip={coming.clip} unopened={unopened} />;
@@ -93,6 +96,8 @@ export function PianoRoll({
       lanes={lanes}
       lowest={lowest}
       quantize={quantize}
+      noteGrid={noteGrid}
+      takes={takes}
       onShiftOctave={shiftOctaves}
       run={run}
     />

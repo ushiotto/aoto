@@ -6,6 +6,7 @@ import { soundPart } from "./clips";
 import { isEven } from "./even";
 import { clipTitle, emptyTitle, phaseOf, slotClasses } from "./launch";
 import { outlineOf, type OutlineOf } from "./sampleState";
+import { isNotedInto } from "./noting";
 import { isRecordedInto, isSelected, type Slot, type SlotView } from "./slots";
 
 /** 状態の印と、説明に足す言葉。 */
@@ -73,7 +74,8 @@ export function slotLook({ view, track, active, moving, selected, carrying }: Sl
   const { scene, clip, number } = slot;
   const phase = phaseOf(active, clip);
   const isChosen = isSelected(selected, track, scene);
-  const recording = isRecordedInto(view, { track: track.id, scene: scene.id });
+  const at = { track: track.id, scene: scene.id };
+  const recording = isRecordedInto(view, at) || isNotedInto(view, at);
   const mark = carrying.markAt(track, scene);
   const { carry } = carrying;
   const classes = [
@@ -90,7 +92,7 @@ export function slotLook({ view, track, active, moving, selected, carrying }: Sl
     track: track.id,
     scene: scene.id,
     classes: classes.filter(Boolean).join(" "),
-    label: `${track.name} シーン${number} ${clip?.name ?? (recording ? "録音中" : "空")}`,
+    label: `${track.name} シーン${number} ${[clip?.name, recording && "録音中"].filter(Boolean).join(" ") || "空"}`,
     title: clip ? clipTitle(track, clip, phase === null ? "" : PHASES[phase].words) : emptyTitle(track, active),
     selected: isChosen,
     recording,

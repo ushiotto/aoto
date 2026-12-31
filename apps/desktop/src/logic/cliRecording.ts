@@ -11,13 +11,17 @@ export const isRecordingRequest = (request: Request): request is RecordingReques
 
 const placeWords = (slot: SlotRef): string[] => [argument(slot.track), argument(slot.scene)];
 
+/** 弾いた音を寄せる格子。 */
+const gridWords = ({ quantize }: Extract<Request, { op: "record_start" }>): string[] =>
+  quantize === undefined ? [] : ["--quantize", quantize];
+
 /** 見ていた番号。聞き始める・やめる依頼が、追い越されていないかを確かめる。 */
 const turnWords = (turn: number | undefined): string[] => (turn === undefined ? [] : [`--turn ${turn}`]);
 
 export function recordingLine(request: RecordingRequest): string {
   switch (request.op) {
     case "record_start":
-      return liveLine("record-start", placeWords(request.slot), optionWords(request));
+      return liveLine("record-start", placeWords(request.slot), [...gridWords(request), ...optionWords(request)]);
     case "record_stop":
       return liveLine("record-stop", request.take === undefined ? [] : [request.take], optionWords(request));
     case "song_record_start":

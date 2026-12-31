@@ -3,7 +3,7 @@
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Request, View } from "../types";
 import { sameAsset } from "./premiseParts";
-import { blankThere, emptyThere, intoObjection, SLOT_TAKEN, spreadObjection } from "./premiseInto";
+import { blankThere, emptyThere, intoObjection, recordObjection, SLOT_TAKEN, spreadObjection } from "./premiseInto";
 import type { DocumentRequest } from "./request";
 
 /** ファイルを扱う依頼のうち、押したときに決まっているところ (選ぶファイルと、添える前提を除いたもの)。 */
@@ -37,6 +37,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
       return into === undefined ? null : spreadObjection(into, files.length, seen, now);
     }
     case "record_start":
+      return recordObjection(aim.slot, seen, now);
     case "take_recover":
       return emptyThere(aim.slot, now) ? null : SLOT_TAKEN;
     case "recover":

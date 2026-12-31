@@ -234,11 +234,16 @@ impl App {
         Ok(())
     }
 
-    /// 終えるよう頼む。新しいクリップなら次の境界、重ねているならすぐ。
+    /// 終えるよう頼む。新しいクリップなら次の境界、重ねているならすぐ。もう頼んであって、まだ終わっていなければ、境界を待たずに、
+    /// いま終えて置く (文書を離れる前に、画面が使う)。
     pub(crate) fn stop_notes(&mut self) {
-        if let Some(own) = &mut self.notes.live {
-            own.stopping = true;
-            self.sound.stop_notes();
+        match &mut self.notes.live {
+            Some(own) if own.stopping => self.end_notes(TakeEnd::Asked),
+            Some(own) => {
+                own.stopping = true;
+                self.sound.stop_notes();
+            }
+            None => {}
         }
     }
 
@@ -378,7 +383,7 @@ impl App {
             let (_, at) = match noted.commands(self.document.session().project()) {
                 Ok(found) => found,
                 Err(CommandError::EmptyBatch) => break Err(None),
-                Err(error) => break Err(Some(error.to_string())),
+                Err(error) => break Err(Some(Error::Command(error))),
             };
             let entry = Entry::Noted {
                 noted: noted.clone(),
@@ -390,7 +395,7 @@ impl App {
                 {
                     left_out += 1;
                 }
-                Err(error) => break Err(Some(error.to_string())),
+                Err(error) => break Err(Some(error)),
             }
         };
         match &placed {
@@ -415,10 +420,11 @@ impl App {
         &mut self,
         own: &Live,
         end: TakeEnd,
-        placed: Result<NotedAt, Option<String>>,
+        placed: Result<NotedAt, Option<Error>>,
         left_out: usize,
     ) {
         let at = placed.as_ref().ok();
+        let unplaced = placed.as_ref().err().and_then(Option::as_ref);
         self.notes.last = Some(NoteRecorded {
             take: own.take.clone(),
             document: own.document,
@@ -432,7 +438,11 @@ impl App {
             lost: self.sound.lost_keys().wrapping_sub(own.lost),
             bent: own.own.bent(),
             revision: self.document.session().revision(),
-            problem: placed.err().flatten(),
+            problem: unplaced.map(ToString::to_string),
+            why: match unplaced {
+                Some(Error::Command(why)) => Some(Box::new(why.clone())),
+                _ => None,
+            },
         });
     }
 }

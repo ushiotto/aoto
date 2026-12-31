@@ -1,11 +1,9 @@
 // 演奏を曲に録る: 送る依頼と、進み・結果を言う言葉。React にも Tauri にも依存しない。
 import type { SongRecorded, SongRecording, View } from "../types";
-import type { Delivery } from "./outbox";
 import { isTroubling, knobsText, leftOutNotes } from "./performedKnobs";
 import { barAt } from "./performProgress";
 import type { BarText } from "./recordingText";
 import { ENDS } from "./recordingText";
-import { whyNot } from "./refusal";
 import type { PerformRequest } from "./request";
 
 /** 録り始める依頼。前提は文書だけ: 続けて編集していても、録り始められる。 */
@@ -29,8 +27,13 @@ export const dropRequest = ({ document }: Pick<View, "document">, { turn }: Song
 });
 
 /** 録り始められない理由。録り始めてよければ null。 */
-export const whyNotPerforming = ({ recording }: Pick<View, "recording">): string | null =>
-  recording === undefined ? null : "入力を録音しているあいだは、曲に録れません。先に録音を終えてください";
+export function whyNotPerforming({
+  recording,
+  note_recording: noting,
+}: Pick<View, "recording" | "note_recording">): string | null {
+  if (recording !== undefined) return "入力を録音しているあいだは、曲に録れません。先に録音を終えてください";
+  return noting === undefined ? null : "ノートを録っているあいだは、曲に録れません。先に録音を終えてください";
+}
 
 function titleOf({ from, placed, knobs, changed, problem, end }: SongRecorded): string {
   if (problem !== undefined) return "演奏を曲に並べられませんでした";
@@ -91,34 +94,3 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
 /** いま Undo すると、この演奏が戻るか (あとで何か編集していたら、戻るのはその編集)。 */
 export const isUndoable = ({ song_recorded: result, revision, document }: View): boolean =>
   result?.changed === true && result.document === document && result.revision === revision;
-
-/** 演奏を終えたあとの表示。`problem` は、並べられなかった・終えられなかった理由。 */
-export interface Laid {
-  view: View;
-  problem: string | null;
-}
-
-const problemOf = ({ song_recorded: result }: View, turn: number): string | null =>
-  result?.turn === turn && result.problem !== undefined ? `演奏を曲に並べられませんでした: ${result.problem}` : null;
-
-/**
- * 文書を離れる (新規・開く・閉じる) 前に、録っている演奏を終えて、曲に並べる: 演奏したものは、押し間違いでは消えず、そのあとの保存に入る。
- * まだ録り始まっていなければ (再生を待っているだけなら)、何も送らない。
- */
-export async function layFirst(
-  view: View,
-  send: (request: PerformRequest) => Promise<Delivery>,
-  read: () => Promise<View | null>,
-): Promise<Laid> {
-  const { song_recording: live } = view;
-  if (live?.began === undefined) return { view, problem: null };
-  const delivery = await send(layRequest(view, live));
-  if (delivery.sent && delivery.outcome.ok) {
-    const { view: laid } = delivery.outcome;
-    return { view: laid, problem: problemOf(laid, live.turn) };
-  }
-  // 頼むより先に、ひとりでに終わっていたかもしれない (曲が止まった、など)。
-  const now = (await read()) ?? view;
-  const goesOn = now.song_recording?.turn === live.turn;
-  return { view: now, problem: goesOn ? `演奏を終えられませんでした: ${whyNot(delivery)}` : problemOf(now, live.turn) };
-}
