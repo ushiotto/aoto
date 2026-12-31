@@ -13,7 +13,7 @@ interface Props {
 
 /** 一覧の、テイク 1 つ。周が 2 つ以上あれば、開いて選べる。 */
 export function TakeEntry({ row, recover, discard, open, toggle }: Props) {
-  const { take, name, detail, notes, free, laps } = row;
+  const { take, name, detail, notes, free, laps, lapCount, unlisted } = row;
   return (
     <>
       <li>
@@ -32,7 +32,7 @@ export function TakeEntry({ row, recover, discard, open, toggle }: Props) {
             title="どの周をクリップにするかを選ぶ"
             onClick={toggle}
           >
-            {laps.length} 周{open ? "" : "…"}
+            {lapCount} 周{open ? "" : "…"}
           </OpButton>
         )}
         <Recover name={name} free={free} recover={recover} />
@@ -44,6 +44,11 @@ export function TakeEntry({ row, recover, discard, open, toggle }: Props) {
           }}
         />
       </li>
+      {open && unlisted !== null && (
+        <li className="lap">
+          <div className="recovery-entry dim">{unlisted}</div>
+        </li>
+      )}
       {open && laps.map((lap) => <Lap key={lap.number} lap={lap} name={name} recover={recover} />)}
     </>
   );

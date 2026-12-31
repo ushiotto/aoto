@@ -61,8 +61,12 @@ export interface TakeRow {
   notes: string[];
   /** 触ってよいか (録っている途中のものは、入れることも捨てることもできない)。 */
   free: boolean;
-  /** 選べる周。1 周しかないか、分からなければ、選ぶものがないので空。 */
+  /** 選べる周。1 周しかないか、分からなければ、選ぶものがないので空。多ければ、新しいものだけ。 */
   laps: LapRow[];
+  /** 周の数 (並べていないものも)。 */
+  lapCount: number;
+  /** 並べていない周があれば、その数と、選び方。 */
+  unlisted: string | null;
 }
 
 /** 読めなかったテイクの行。中身は分からないが、捨てることはできる。 */
@@ -94,6 +98,14 @@ function nameOf(stored: StoredTake, all: readonly StoredTake[]): string {
   return `${when}${alone ? "" : ` (${stored.take})`} · ${stored.track_name} › ${stored.scene_name}`;
 }
 
+/** 並べる周の数。一度に描く行は、これくらいまでなら、開くのを待たせない (2,000 行で 60 ms、29,000 行では 0.9 秒だった)。 */
+const MOST_LAPS = 1000;
+
+const unlistedText = (take: string, count: number): string | null =>
+  count > MOST_LAPS
+    ? `1〜${count - MOST_LAPS} 周めは、並べていません。aoto --live take-recover ${take} <TRACK> <SCENE> --lap <番号> で入れられます`
+    : null;
+
 const lapRow = ({ number, frames, complete }: TakeTurn, usual: number | undefined, rate: number): LapRow => ({
   number,
   detail: [
@@ -120,7 +132,9 @@ function rowOf(stored: StoredTake, all: readonly StoredTake[]): TakeRow {
       ...(unexplained ? ["記録が欠けているので、ほかにも無音のところがあるかもしれません"] : []),
     ],
     free: state !== "recording",
-    laps: laps.length > 1 ? laps.map((lap) => lapRow(lap, summary?.clip?.number, rate)) : [],
+    lapCount: laps.length,
+    unlisted: unlistedText(take, laps.length),
+    laps: laps.length > 1 ? laps.slice(-MOST_LAPS).map((lap) => lapRow(lap, summary?.clip?.number, rate)) : [],
   };
 }
 

@@ -115,3 +115,15 @@ test("a chosen lap goes into the request and the CLI line, and none does not", (
   expect(requestToCli(chosen)).toContain("--lap 1");
   expect(takeRequest({ ...aim, lap: undefined }, seen)).not.toHaveProperty("lap");
 });
+
+test("of very many laps the newest are listed, and the others are counted, with the way to them", () => {
+  const [first] = lappedTake().laps;
+  const many = (count: number) =>
+    storedTake({ laps: Array.from({ length: count }, (_, at) => ({ ...present(first), number: at + 1 })) });
+  const [row] = takeRows(takeList(many(1500))).takes;
+  expect(row).toMatchObject({ lapCount: 1500 });
+  expect([row?.laps.length, row?.laps[0]?.number, row?.laps.at(-1)?.number]).toEqual([1000, 501, 1500]);
+  expect(row?.unlisted).toContain("1〜500 周め");
+  expect(row?.unlisted).toContain(`take-recover ${TAKE} <TRACK> <SCENE> --lap`);
+  expect(takeRows(takeList(many(1000))).takes[0]).toMatchObject({ unlisted: null });
+});

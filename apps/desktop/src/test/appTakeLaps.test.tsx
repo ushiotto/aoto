@@ -22,6 +22,22 @@ beforeEach(() => {
   serve(view({ project: studio() }));
 });
 
+test("the laps that are not listed are told in the open row", async () => {
+  await renderApp();
+  const laps = Array.from({ length: 1001 }, (_, at) => ({
+    number: at + 1,
+    start: at,
+    frames: 1,
+    beats: 1,
+    complete: true,
+  }));
+  await openTakes(takeList(lappedTake({ laps })));
+  expect(opener().textContent).toContain("1001 周");
+  expect(dialog().queryByText(/並べていません/u)).toBeNull();
+  await press(/の周$/u);
+  expect(dialog().getByText(/^1〜1 周めは、並べていません/u)).toBeDefined();
+});
+
 test("a take opens into its laps, any of which goes into the slot, and a take that is gone leaves no rows", async () => {
   await renderApp();
   await openTakes(takeList(lappedTake(), storedTake({ take: "b.1", scene_name: "Chorus" })));
