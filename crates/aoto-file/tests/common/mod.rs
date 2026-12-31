@@ -34,9 +34,9 @@ const ANALOG: &str = concat!(
 );
 
 /// 保存した文 `saved` から、シンセ (FM、ウェーブテーブル、アナログ) の既定の設定を外したもの: 版 38 の形。既定と違う値は、外さずに残る。
-/// 分けたノートの名前 (版 45 の `stem`。`tests/note_names.rs` が見る) も外す。
+/// 分けたノートの名前 (版 45 の `stem`。`tests/note_names.rs` が見る) と、オフでないこと (版 46 の `off`) も外す。
 pub fn without_synths(saved: &str) -> String {
-    let saved = saved.replace(ANALOG, "");
+    let saved = saved.replace(ANALOG, "").replace(",\"off\":false", "");
     without_note_names(&saved.replace(WAVETABLE, "").replace(FM, ""))
 }
 

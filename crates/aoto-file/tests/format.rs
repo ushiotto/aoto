@@ -1685,6 +1685,7 @@ proptest::proptest! {
                 | Command::TrackSetSolo { .. }
                 | Command::TrackSetArm { .. }
                 | Command::TrackSetMonitor { .. }
+                | Command::TrackSetOff { .. }
                 | Command::MasterSetVolume { .. }
                 | Command::AssetAdd { .. }
                 | Command::AssetRemove { .. }

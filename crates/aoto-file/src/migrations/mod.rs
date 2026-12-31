@@ -61,6 +61,7 @@ mod v41_to_v42;
 mod v42_to_v43;
 mod v43_to_v44;
 mod v44_to_v45;
+mod v45_to_v46;
 mod v4_to_v5;
 mod v5_to_v6;
 mod v6_to_v7;
@@ -146,6 +147,7 @@ pub const STEPS: &[Step] = &[
     v42_to_v43::STEP,
     v43_to_v44::STEP,
     v44_to_v45::STEP,
+    v45_to_v46::STEP,
 ];
 
 /// 版 `version` のペイロードを、いまの版まで上げる。
