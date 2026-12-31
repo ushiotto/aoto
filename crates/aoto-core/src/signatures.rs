@@ -14,7 +14,11 @@ use crate::time_edit::TimeEdit;
 use crate::transport::{SongPosition, MAX_SONG_BEATS};
 use crate::value_error::ValueError;
 
-/// 1 つの曲に置ける変化の数。
+/// 1 つの曲に置ける変化の数。毎小節変えても、4/4・120 BPM で 33 分ぶん。
+///
+/// 測って決めた。鳴らす 1 ブロックの手間は、16,000 個でも変わらない (小節は二分探索で引く)。効くのは音の外: 曲の時間を 1 度聞くのに
+/// 2.5 マイクロ秒 (`SongTime::of` が並びから作る)、編集 1 つに 0.1 ミリ秒と、履歴の 31 KB (並びを丸ごと、前とあとで持つ)。16,000 個だと、
+/// 編集 1 つが 10 ミリ秒と 500 KB になる。
 pub const MAX_SIGNATURE_CHANGES: usize = 1_000;
 
 /// 変化がその途中に来て、短く終わるようになった小節。
