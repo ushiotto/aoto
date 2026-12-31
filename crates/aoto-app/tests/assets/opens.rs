@@ -143,10 +143,12 @@ fn touches_the_disk(request: &Request) -> bool {
         request,
         Request::Dispatch { .. } | Request::Batch { .. } | Request::Touch { .. }
     );
+    // 始まりでは、何も開かない。確定は、ここでは試さない。
+    let surveying = matches!(request, Request::AssetUnused | Request::AssetPurge { .. });
     let class = request.class();
     let reading = class == RequestClass::Read;
     let sound = class == RequestClass::Settings && !matches!(request, Request::ClipHear { .. });
-    !(editing || reading || sound)
+    !(editing || reading || sound || surveying)
 }
 
 proptest! {

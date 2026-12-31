@@ -109,3 +109,30 @@ fn an_open_that_does_not_return_holds_up_only_its_own_answer() {
         assert_eq!(waiting.join().expect("joined"), 1);
     });
 }
+
+/// 片付けを始めても、そのドライブが答えなければ、待つのは片付けだけ。答えれば、片付けは終わる。
+#[test]
+fn a_purge_on_a_drive_that_does_not_answer_holds_up_only_itself() {
+    let folder = aoto_cases::Folder::new("hung-purge");
+    let door = Door::default();
+    let (works, received) = channel();
+    let mut app = song(&folder, &door).with_worker(works);
+    let (arrived, free) = door.shut();
+    let purge = Request::AssetPurge { expected: ANY };
+    drop(app.execute_apart(&purge));
+    assert!(arrived.try_recv().is_err(), "under the lock");
+    let work = received.try_recv().expect("the work");
+    std::thread::scope(|scope| {
+        let working = scope.spawn(|| work.run());
+        arrived.recv_timeout(DEADLINE).expect("the purge opens");
+        for command in [Command::TempoSet { bpm: 99.0 }, Command::TransportStop] {
+            drop(app.execute_apart(&Request::dispatch(command)));
+        }
+        assert!(!working.is_finished());
+        drop(free);
+        let finished = working.join().expect("joined");
+        let view = app.execute(finished).expect("purged");
+        assert!(view.asset_report.is_some());
+        assert!((view.project.tempo - 99.0).abs() < f64::EPSILON);
+    });
+}

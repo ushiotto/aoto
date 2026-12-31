@@ -54,7 +54,7 @@ use aoto_file::sounds::Token;
 use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
     AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LibraryHome,
-    Progress, SoundHome, Target, LOCK_WAIT,
+    Progress, References, SoundHome, Target, LOCK_WAIT,
 };
 use aoto_ipc::{
     DocumentId, Job, JobId, JobKind, JobState, MidiListing, MidiWritten, PresetReport, Request,
@@ -63,6 +63,7 @@ use aoto_ipc::{
 
 use crate::bounces::{Bouncing, Heard, Performance};
 use crate::imports::Landing;
+use crate::keeping::Shared;
 use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
 use crate::presets::{fetch, Act, PresetReady, Spot};
@@ -152,9 +153,13 @@ pub(crate) enum Plan {
         contents: BTreeSet<Identity>,
     },
     Survey {
-        folder: AssetFolder,
-        keep: BTreeSet<Identity>,
-        purging: bool,
+        folder: AssetsOf,
+        /// 保存してあるプロジェクト。そのファイルが指すものも、使われている。
+        project: Option<PathBuf>,
+        /// アプリと、復旧用の記録が使っているもの。
+        references: References,
+        /// 片付けるなら、いまの文書の押さえ。
+        purging: Option<Shared>,
     },
     Restore {
         folder: AssetFolder,
@@ -369,10 +374,21 @@ impl Plan {
             }
             Self::Survey {
                 folder,
-                keep,
+                project,
+                references,
                 purging,
             } => {
-                let survey = assets::prepare_survey(task, &folder, &keep, purging)?;
+                let folder = folder.find(&task.files)?;
+                let references = match project {
+                    Some(path) => aoto_file::references_of(&task.files, &path, references)?,
+                    None => references,
+                };
+                let is_purge = purging.is_some();
+                if let Some(own) = purging {
+                    let mut held = own.kept().held();
+                    assets::may_purge(&task.files, &folder, &mut held, &references)?;
+                }
+                let survey = assets::prepare_survey(task, &folder, &references.keep, is_purge)?;
                 Prepared::Survey(survey)
             }
             Self::Take {
