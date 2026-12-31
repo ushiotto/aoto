@@ -80,7 +80,7 @@ test("an outline is let go when nothing shows it any more, but not between two p
   const { store, ask, answer } = open();
   const changed = vi.fn<() => void>();
   const drop = store.want(wish("x"));
-  store.subscribe(changed);
+  store.subscribe("x", changed);
   await answer("x");
   expect(changed).toHaveBeenCalledTimes(1);
   drop();
@@ -139,4 +139,32 @@ test("a refusal under one id is not the end while another id has the same conten
   store.want(wish("x", 1))();
   await tick();
   expect(store.outline("x")).not.toBeNull();
+});
+
+test("a picture is told only to the parts that show its content", async () => {
+  const { store, answer } = open();
+  const told: string[] = [];
+  // 512 個のスロットに、64 種類の音。
+  const slots = Array.from({ length: 512 }, (_, slot) => `${slot % 64}`);
+  const stops = slots.map((sha256) => {
+    store.want(wish(sha256, Number(sha256) + 1));
+    return store.subscribe(sha256, () => {
+      told.push(sha256);
+    });
+  });
+  for (let sound = 0; sound < 64; sound += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- 答えは 1 つずつ
+    await answer(`${sound}`);
+    expect(told.splice(0)).toEqual(Array.from({ length: 8 }, () => `${sound}`));
+  }
+  // 1 つがやめても、同じ音のほかの部品には届く。
+  store.want(wish("late", 90));
+  const heard = vi.fn<() => void>();
+  const stop = store.subscribe("late", heard);
+  store.subscribe("late", heard.bind(null));
+  stop();
+  stop();
+  await answer("late");
+  expect(heard).toHaveBeenCalledTimes(1);
+  for (const one of stops) one();
 });

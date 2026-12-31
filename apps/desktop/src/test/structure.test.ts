@@ -201,3 +201,21 @@ test("no test asks for a DOM of its own", () => {
     "src/logic/ のテストは画面 (jsdom) なしで動きます。DOM から読んだ値は引数で渡し、画面の要るテストは src/test/ に置いてください。",
   ).toEqual([]);
 });
+
+/** 音の並びを、ID で探しているところ。索引 (src/logic/soundIndex.ts) を通らないと、スロットの数だけ、頭から探すことになる。 */
+const SEARCH = /\b(?:assets|samples|asset_files)\s*(?:\?\?\s*\[\]\s*\))?\s*\??\.\s*(?:find|findIndex|findLast)\(/u;
+const searching = files.filter((path) => isCode(path) && !isTest(path) && SEARCH.test(read(path)));
+
+test("sounds and their states are looked up by id through the index", () => {
+  expect(
+    searching,
+    "assets・samples・asset_files を頭から探さないでください: スロットの数だけくり返されます。src/logic/soundIndex.ts の assetIn・sampleIn・fileIn で引きます。",
+  ).toEqual([]);
+  // 見つけられる書き方。
+  for (const line of [
+    "project.assets?.find((a) => a)",
+    "(view.samples ?? []).find(f)",
+    "view.asset_files\n  ?.find(f)",
+  ])
+    expect(SEARCH.test(line), line).toBe(true);
+});
