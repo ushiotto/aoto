@@ -54,6 +54,7 @@ const ARPEGGIATED_FULL: &str = "all_notes_arpeggiated";
 const ARPEGGIATED_WIDE: &str = "all_pitches_arpeggiated";
 const MASTERED: &str = "all_tracks_mastered";
 const MASTER_MOVING: &str = "all_tracks_mastered_along_the_song";
+const MASTER_SWAYING: &str = "all_tracks_mastered_swaying";
 const SAMPLED: &str = "all_voices_sampled";
 const SAMPLED_HIGH: &str = "all_voices_sampled_two_octaves_up";
 const SAMPLED_FAST: &str = "all_voices_sampled_sixteen_times_fast";
@@ -201,6 +202,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             ARPEGGIATED_WIDE,
             MASTERED,
             MASTER_MOVING,
+            MASTER_SWAYING,
             SAMPLED,
             SAMPLED_HIGH,
             SAMPLED_FAST,
@@ -269,6 +271,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         ARPEGGIATED_WIDE => Some(projects::all_pitches_arpeggiated()?),
         MASTERED => Some(projects::all_tracks_mastered()?),
         MASTER_MOVING => Some(projects::all_tracks_mastered_along_the_song()?),
+        MASTER_SWAYING => Some(projects::all_tracks_mastered_swaying()?),
         SAMPLED => Some(projects::all_voices_sampled(60, 1.0)?),
         SAMPLED_HIGH => Some(projects::all_voices_sampled(84, 1.0)?),
         SAMPLED_FAST => Some(projects::all_voices_sampled(108, 1.0)?),
@@ -331,8 +334,8 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (
             BUSY | DEVICES | RACKED | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING
             | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
-            | KEYED_MOVING | REVERB_MOVING | MASTERED | MASTER_MOVING | ECHOING | CLIPS
-            | CLIPS_HIGH | CLIPS_RESTARTING,
+            | KEYED_MOVING | REVERB_MOVING | MASTERED | MASTER_MOVING | MASTER_SWAYING | ECHOING
+            | CLIPS | CLIPS_HIGH | CLIPS_RESTARTING,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -1158,6 +1161,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          残響時間を動かし続けるもの (いつも値が向かう途中)、\n  \
          `all_tracks_mastered` は、`all_tracks_busy` のマスターに、リバーブ、コンプレッサー、リミッターを挿したもの、\n  \
          `all_tracks_mastered_along_the_song` は、その音量とデバイスの 7 つの値を、曲の時間の線 8 本で動かし続けるもの、\n  \
+         `all_tracks_mastered_swaying` は、その 8 つの値を、マスターの LFO 8 つ (上限) が、どれも揺らすもの、\n  \
          `all_voices_sampled` は、上限の数のトラックすべてで、上限の数の発音がステレオのサンプルを元の高さで読み続けるもの、\n  \
          `all_voices_sampled_two_octaves_up` は、それを 2 オクターブ上で読むもの、\n  \
          `all_voices_sampled_sixteen_times_fast` は、1 フレームに 16 フレーム読むもの (補間の窓がいちばん広い読み方。192 kHz の\n  \

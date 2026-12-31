@@ -13,7 +13,7 @@ use aoto_app::{
 };
 use aoto_core::{
     ActiveReport, Beats, ClipOrigin, Command, HostRef, Identity, LaneReport, LaunchMode,
-    LaunchReport, LineHome, MixParam, Runtime, SceneRef, Session, SongPosition,
+    LaunchReport, LfoRate, LfoShape, LineHome, MixParam, Runtime, SceneRef, Session, SongPosition,
 };
 use aoto_file::{Before, ExportError, Identify as _, Progress};
 use aoto_ipc::{
@@ -618,6 +618,34 @@ fn the_report_of_the_stems_says_what_became_of_each_track() {
         track: HostRef::Master,
         scene: LineHome::Song,
         target: "track_mix/volume_db".parse().expect("a target"),
+    });
+
+    // LFO が動かしていても、ミックスだけが違う。量が 0 の先と、先のない LFO は、何も変えない。
+    rig.run(Command::LfoAdd {
+        track: HostRef::Master,
+        shape: LfoShape::Square,
+        rate: LfoRate::Beats(256.0),
+    });
+    let depth = |depth| Command::LfoSetDepth {
+        track: HostRef::Master,
+        lfo: 1.into(),
+        target: "track_mix/volume_db".parse().expect("a target"),
+        depth,
+    };
+    let (_, still) = export(&mut rig, cut);
+    assert!(!still.mastered);
+    rig.run(depth(0.0));
+    let (level, still) = export(&mut rig, cut);
+    assert!(!still.mastered);
+    assert!(level.samples_over_0db > 0);
+    // 四角の頭の半分は上。逆の向きに、いっぱいに引く。
+    rig.run(depth(-1.0));
+    let (mix, swayed) = export(&mut rig, cut);
+    assert_eq!(mix.samples_over_0db, 0);
+    assert!(swayed.mastered && swayed.files == still.files, "{swayed:?}");
+    rig.run(Command::LfoRemove {
+        track: HostRef::Master,
+        lfo: 1.into(),
     });
 
     rig.run(Command::TrackSetMute {
