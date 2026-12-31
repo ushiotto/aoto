@@ -362,7 +362,8 @@ proptest! {
         order.splice(position - 1..position - 1, block);
         let order: Vec<TrackId> = order.into_iter().map(|at| old.tracks[at].id).collect();
         prop_assert_eq!(new.tracks.iter().map(|own| own.id).collect::<Vec<_>>(), order);
-        let rest = Project { tracks: old.tracks.clone(), ..new.clone() };
+        let mut rest = new.clone();
+        rest.tracks.clone_from(&old.tracks);
         prop_assert_eq!(rest, old);
     }
 

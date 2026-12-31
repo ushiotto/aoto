@@ -71,7 +71,7 @@ impl App {
     ) -> Result<Begun, Error> {
         let (path, meter) = (
             path.to_owned(),
-            self.document.session().project().transport.time_signature,
+            self.document.session().project().signature_at_start(),
         );
         self.begin(request, commit, Plan::Midi { path, want, meter })
     }

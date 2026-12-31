@@ -1,6 +1,6 @@
 //! 曲の上の位置を、文字から読むのと、`小節:拍:tick` で書くの。
 
-use aoto_core::{BarBeatTick, Beats, SongPosition, TimeSignature};
+use aoto_core::{BarBeatTick, Beats, Meter, SongPosition, TimeSignature};
 use serde_json::json;
 
 use super::{lined, lines, Row};
@@ -60,7 +60,7 @@ pub fn table() -> (&'static str, String, Vec<Row>) {
         let signature = TimeSignature::new(numerator, denominator).expect("a signature");
         for &beats in BEATS {
             let at = Beats::from_f64(beats).expect("a position");
-            let BarBeatTick { bar, beat, tick } = BarBeatTick::of(at, signature);
+            let BarBeatTick { bar, beat, tick } = BarBeatTick::of(at, &Meter::constant(signature));
             shown.push(json!({"beats": beats, "signature": signature, "shown": [bar, beat, tick]}));
         }
     }

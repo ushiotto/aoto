@@ -17,8 +17,8 @@ use aoto_core::{Beats, ClipOrigin, LaunchQuantize, SampleFrame, SceneId};
 
 use crate::launch::{Mark, Now};
 use crate::plan::{PlannedRow, Rows};
-use crate::song_time::Meter;
 use crate::timeline::Timeline;
+use aoto_core::Meter;
 
 /// 進んでいる行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

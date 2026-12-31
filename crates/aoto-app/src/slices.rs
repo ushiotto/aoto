@@ -497,7 +497,9 @@ impl FileSlices<'_> {
         let project = session.project();
         let mut desk = Session::default();
         let bench = [
-            Command::TempoSet { bpm: project.tempo },
+            Command::TempoSet {
+                bpm: project.tempo_at_start(),
+            },
             Command::SceneAdd {
                 name: String::new(),
             },
@@ -529,7 +531,7 @@ impl FileSlices<'_> {
             audio,
             source: &self.source,
             asset: there.map_or_else(|| (project.assets.len() + 1).into(), AssetRef::from),
-            tempo: project.tempo,
+            tempo: project.tempo_at_start(),
         };
         let drums = (project.tracks.len() + 1).into();
         let cutting = subject.cut(self.by, Some(self.hits), false, drums);
@@ -593,7 +595,7 @@ impl Slicing {
             audio,
             source,
             asset: audio.asset.into(),
-            tempo: project.tempo,
+            tempo: project.tempo_at_start(),
         };
         let drums = (project.tracks.len() + 1).into();
         let cutting = subject.cut(by, hits, order.dry_run, drums)?;

@@ -75,7 +75,7 @@ fn the_history_of_transport_edits_survives_a_save_and_walks_the_same_states() {
     assert_eq!(validate(&session), Ok(()));
     let transport = session.project().transport;
     assert_eq!(
-        transport.time_signature,
+        session.project().signature_at_start(),
         TimeSignature::new(7, 8).expect("7/8")
     );
     assert!(transport.loop_range.enabled && transport.punch.enabled);
@@ -89,7 +89,7 @@ fn the_history_of_transport_edits_survives_a_save_and_walks_the_same_states() {
     session.dispatch(&Command::Redo).expect("redo");
     session.dispatch(&Command::Redo).expect("redo");
     assert_eq!(
-        session.project().transport.time_signature,
+        session.project().signature_at_start(),
         TimeSignature::new(3, 4).expect("3/4")
     );
     assert!(!session.project().transport.loop_range.enabled);

@@ -736,7 +736,7 @@ fn a_save_elsewhere_writes_what_is_there_at_the_end_but_never_without_its_audio(
     assert!(!view.dirty);
     let saved = aoto_file::load(&scene.workspace.at("songs/two.aoto")).expect("load");
     assert_eq!(saved.project(), &*view.project);
-    assert!((view.project.tempo - 77.0).abs() < 1e-9);
+    assert!((view.project.tempo_at_start() - 77.0).abs() < 1e-9);
 
     let mut scene = Scene::new(Kind::SaveAs, 5_000);
     let (_, work) = scene.begin();

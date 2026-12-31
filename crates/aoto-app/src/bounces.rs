@@ -166,7 +166,7 @@ impl Bouncing {
         }
         let own = Self {
             source: source.clone(),
-            tempo: project.tempo,
+            tempo: project.tempo_of_the_whole_song(),
             what,
             replace: order.replace,
             sample_rate,
@@ -448,10 +448,7 @@ impl Bouncing {
         (track, asset): (TrackRef, usize),
         made: &AssetSource,
     ) -> Vec<Command> {
-        let at_tempo = Project {
-            tempo: self.tempo,
-            ..Project::default()
-        };
+        let at_tempo = Project::at_tempo(self.tempo);
         let frame = |beat| frame_of(&at_tempo, beat, made.sample_rate);
         let whole = made.frames as f64 / f64::from(made.sample_rate) * self.tempo / 60.0;
         let end = if made.frames > frame(end) {
@@ -753,7 +750,7 @@ impl Performance {
                     left: most,
                     levels: Levels::default(),
                     ending: Ending::of(most, self.sample_rate),
-                    rests: Rests::new(self.sample_rate, self.project.tempo),
+                    rests: Rests::new(self.sample_rate, self.project.tempo_of_the_whole_song()),
                 };
                 render_extent(
                     &self.project,

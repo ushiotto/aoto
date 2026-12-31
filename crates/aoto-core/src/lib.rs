@@ -51,6 +51,7 @@ mod runtime;
 mod scene_follow;
 mod session;
 mod song;
+mod song_time;
 #[cfg(feature = "proptest")]
 pub mod strategies;
 mod stroke;
@@ -140,8 +141,8 @@ pub use parameters::{
 pub use performed::{Laying, Performed, PerformedClip, PerformedStretch};
 pub use placements::PlacementsRef;
 pub use project::{
-    check_velocity, Clip, ClipContent, InvalidProject, Location, Note, Project, Scene, Track,
-    MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
+    check_velocity, Clip, ClipContent, InvalidProject, Location, Note, Project, ProjectFields,
+    Scene, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM,
 };
 pub use rack_plan::{check_plan, MacroAim, MacroPlan, RackLane, RackPlan};
 pub use racks::{
@@ -160,6 +161,7 @@ pub use runtime::{
 pub use scene_follow::{SceneDeed, SceneFollow, SceneFollowUnit, MIN_SCENE_FOLLOW};
 pub use session::{Drawn, ProjectView, Session};
 pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
+pub use song_time::{Meter, Pulse, SongTime, Tempo};
 pub use stroke::{along_the_song, merged, Passage, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{

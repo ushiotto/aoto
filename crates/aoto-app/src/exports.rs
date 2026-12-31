@@ -184,11 +184,13 @@ impl Span {
         let tail = tail_frames(tail, sample_rate)?;
         let frame =
             |beat| usize::try_from(frame_of(project, beat, sample_rate)).unwrap_or(usize::MAX);
-        let signature = project.transport.time_signature;
+        let meter = project.time();
+        let meter = meter.meter();
         match self {
             Self::Launched { bars } => {
-                let beats = bars * signature.bar().to_f64();
-                let seconds = beats * 60.0 / project.tempo;
+                // 起動したクリップの書き出しは、曲の頭から数える。
+                let beats = bars * project.signature_at_start().bar().to_f64();
+                let seconds = beats * 60.0 / project.tempo_of_the_whole_song();
                 if !seconds.is_finite() || seconds <= 0.0 {
                     return Err(RenderError::Length);
                 }
@@ -206,8 +208,7 @@ impl Span {
                 let song = song_frames(project, sample_rate).ok_or(RenderError::EmptySong)?;
                 let song = usize::try_from(song).unwrap_or(usize::MAX);
                 let end = song_end(project).unwrap_or_default();
-                let read =
-                    |at: Option<SongPosition>| at.map(|at| at.resolve(signature)).transpose();
+                let read = |at: Option<SongPosition>| at.map(|at| at.resolve(meter)).transpose();
                 let (first, last) = (read(from)?.unwrap_or_default(), read(to)?);
                 let stop = frame(last.unwrap_or(end));
                 let until = last.map_or(song, |_| stop);

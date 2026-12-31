@@ -259,6 +259,9 @@ fn survives(left: usize, again: usize) -> bool {
     let request = recover_first(&app);
     let view = run(&mut app, &request);
     assert_eq!(states(&view), [Present], "{name}");
-    assert!((view.project.tempo - 99.0).abs() < 1e-9, "{name}");
+    assert!(
+        (view.project.tempo_at_start() - 99.0).abs() < 1e-9,
+        "{name}"
+    );
     moved
 }

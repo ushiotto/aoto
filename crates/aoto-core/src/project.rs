@@ -317,7 +317,7 @@ impl Scene {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Project {
-    pub tempo: f64,
+    pub(crate) tempo: f64,
     /// 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
     pub transport: TransportSettings,
     /// 起動のクオンタイズと、シーンの空きスロットの扱い。
@@ -334,6 +334,56 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Mapping>>", optional))]
     pub mappings: Vec<Mapping>,
+}
+
+/// プロジェクトの項目を、すべて並べたもの ([`Project::fields`])。分けて受け取る側は、項目が増えると、どう扱うかを決めるまでコンパイルできない。
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectFields<'a> {
+    /// 曲の頭のテンポ。
+    pub tempo_at_start: f64,
+    pub transport: &'a TransportSettings,
+    pub launch: &'a LaunchSettings,
+    pub master: &'a Master,
+    pub tracks: &'a [Track],
+    pub scenes: &'a [Scene],
+    pub assets: &'a [Asset],
+    pub mappings: &'a [Mapping],
+}
+
+impl Project {
+    /// すべての項目。
+    #[must_use]
+    pub fn fields(&self) -> ProjectFields<'_> {
+        let Self {
+            tempo,
+            transport,
+            launch,
+            master,
+            tracks,
+            scenes,
+            assets,
+            mappings,
+        } = self;
+        ProjectFields {
+            tempo_at_start: *tempo,
+            transport,
+            launch,
+            master,
+            tracks,
+            scenes,
+            assets,
+            mappings,
+        }
+    }
+
+    /// テンポ `tempo` の、空のプロジェクト。
+    #[must_use]
+    pub fn at_tempo(tempo: f64) -> Self {
+        Self {
+            tempo,
+            ..Self::default()
+        }
+    }
 }
 
 impl PartialEq for Track {

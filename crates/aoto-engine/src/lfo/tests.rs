@@ -495,7 +495,7 @@ fn compare((line, deeds): &Start, swaps: usize, reach: &mut Reach) -> Result<(),
             at.beat = start;
         }
         history.push(at);
-        let bpm = project.tempo;
+        let bpm = project.tempo_at_start();
         let mut wrapped = false;
         if rolling {
             let step = bpm / 60.0 / f64::from(SR);

@@ -577,7 +577,7 @@ fn a_request_can_expect_a_revision_and_need_not_send_one() {
     );
     assert!(matches!(
         call(path, &Request::Show),
-        Ok(Response::Ok(view)) if view.view.revision.get() == 1 && view.view.project.tempo == 140.0
+        Ok(Response::Ok(view)) if view.view.revision.get() == 1 && view.view.project.tempo_at_start() == 140.0
     ));
     fixture.stop();
 }
@@ -1520,7 +1520,7 @@ fn the_same_id_again_gets_the_recorded_response_and_runs_nothing() {
     let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
         panic!("expected ok");
     };
-    assert_eq!(shown.view.project.tempo, 120.0);
+    assert_eq!(shown.view.project.tempo_at_start(), 120.0);
     fixture.stop();
 }
 
@@ -1681,7 +1681,7 @@ fn a_request_marked_as_a_retry_is_never_run() {
     let Response::Ok(shown) = call(&fixture.path, &Request::Show).expect("show") else {
         panic!("expected ok");
     };
-    assert_eq!(shown.view.project.tempo, 103.0);
+    assert_eq!(shown.view.project.tempo_at_start(), 103.0);
 
     // id のない送り直しは、何を尋ねているのか分からない。読むだけの依頼でも実行しない。
     let calls = fixture.calls();
@@ -2632,7 +2632,7 @@ fn a_retry_never_runs_on_another_app_that_took_the_same_place() {
     let Response::Ok(shown) = call(&b.path, &Request::Show).expect("show") else {
         panic!("expected ok");
     };
-    assert_eq!(shown.view.project.tempo, 77.0);
+    assert_eq!(shown.view.project.tempo_at_start(), 77.0);
     assert_eq!(shown.document, nth_document(0));
     drop(relay);
     a.stop();

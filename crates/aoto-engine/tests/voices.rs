@@ -1393,7 +1393,7 @@ proptest! {
         let session = session(Instrument::Saw, tempo, length, &notes);
         let timeline = Timeline::new(
             SampleRate::new(rate).expect("rate"),
-            Bpm::clamped(session.project().tempo),
+            Bpm::clamped(session.project().tempo_at_start()),
         );
         let position = timeline.beats_at(SampleFrame::new(frame)).ticks();
         let next = timeline.beats_at(SampleFrame::new(frame + 1)).ticks();

@@ -19,11 +19,11 @@ use crate::names::{name, Names};
 use crate::notes::NoteChain;
 use crate::route;
 use crate::song::Row;
-use crate::song_time::SongTime;
 use crate::strip::StripPlan;
 use crate::timeline::whole_ticks_per_frame;
 use crate::transport::TransportPlan;
 use crate::voices::{Dials, Lender, Patch, Source};
+use aoto_core::SongTime;
 
 /// 1 つのクリップについて控えておく索引の数。テンポを行き来して短い・長いの分かれ方 ([`ClipPlan::fits`]) が
 /// 2 通りを行き来しても、作り直さずに済む数。
