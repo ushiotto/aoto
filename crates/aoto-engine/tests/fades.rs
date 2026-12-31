@@ -252,6 +252,57 @@ fn starting_inside_a_fade_joins_the_same_line() {
     }
 }
 
+/// ループの終わりがフェードの途中にあっても、折り返す直前のフレームまで、式どおりの大きさ (折り返した先の拍を、先に見ない)。
+#[test]
+fn a_loop_that_turns_inside_a_fade_keeps_the_line_to_its_last_frame() {
+    for (fades, from, until) in [
+        // 終わりのフェードの途中で、フェードのないところへ戻る。
+        ((0.0, 4.0), 1.0, 6.3),
+        ((0.0, 4.0), 1.0, 6.300_01),
+        // 始まりのフェードの途中で、その前か、もっと前へ戻る。
+        ((6.0, 0.0), 1.0, 3.3),
+        ((6.0, 0.0), 0.0, 3.300_01),
+        // 折り返す先も、別のフェードの途中。
+        ((3.0, 4.0), 2.0, 5.7),
+    ] {
+        let mut studio = level(8.0);
+        studio.run(&[add(0.0, 8.0), fade(1, fades.0, fades.1)]);
+        studio.run(&loop_over(from, until));
+        let (turn, lap) = (until * BEAT as f64, (until - from) * BEAT as f64);
+        for size in [1, 63, 64, 65, 512, 4 * BEAT] {
+            let (plan, mut engine) = (studio.plan(), engine());
+            let mut heard = Vec::new();
+            while heard.len() < 7 * BEAT {
+                heard.extend(render(&mut engine, &plan, size));
+            }
+            let (mut laps, mut since) = (0.0, MIX + 1);
+            for (frame, heard) in heard.iter().enumerate() {
+                // 折り返すのは、ループの終わりの拍を含むフレーム。
+                let turns = ((frame as f64 + 1.0 - 1e-6 - turn) / lap).ceil().max(0.0);
+                since = if turns > laps { 0 } else { since + 1 };
+                laps = turns;
+                // 折り返してからの 1 ms は、前の音と混ざっている。
+                if since <= MIX {
+                    continue;
+                }
+                let own = frame as f64 - turns * lap;
+                let beat = own / BEAT as f64;
+                let rise = if beat < fades.0 { beat / fades.0 } else { 1.0 };
+                let fall = if 8.0 - beat < fades.1 {
+                    (8.0 - beat) / fades.1
+                } else {
+                    1.0
+                };
+                let apart = (f64::from(*heard) - 0.5 * rise * fall).abs();
+                assert!(
+                    apart < 1e-5,
+                    "{fades:?} {from}..{until} {size} {frame}: {apart}"
+                );
+            }
+        }
+    }
+}
+
 /// 途中でテンポが変わっても、曲の同じ拍で同じ大きさ。
 #[test]
 fn a_fade_stays_on_its_beats_when_the_tempo_changes() {
