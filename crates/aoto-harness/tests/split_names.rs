@@ -1,0 +1,87 @@
+//! 分けた曲を開き直しても、ハットの雑音が変わらないこと (#408)。ハットの雑音は、ノートの名前を種にする。
+
+#![cfg(test)]
+
+use aoto_core::{Command, Generation, Instrument, ParamId, Session};
+use aoto_engine::plan::Planner;
+use aoto_engine::Engine;
+use aoto_file::format::{decode, encode};
+
+const RATE: u32 = 48_000;
+/// 5 秒ほど。174 BPM で 14 拍あまり。
+const FRAMES: usize = 240_000;
+
+/// `planner` で作った計画で、曲を頭から鳴らした音。
+fn heard(planner: &mut Planner, session: &Session) -> Vec<f32> {
+    let mut playing = session.clone();
+    playing
+        .dispatch(&Command::TransportStart)
+        .expect("play the song");
+    let plan = planner.plan(Generation::FIRST, playing.project(), playing.runtime());
+    let mut out = vec![0.0; FRAMES * 2];
+    Engine::new(RATE).render(&plan.expect("room"), &mut out);
+    out
+}
+
+fn bits(sound: &[f32]) -> Vec<u32> {
+    sound.iter().map(|own| own.to_bits()).collect()
+}
+
+#[test]
+fn a_split_hat_sounds_the_same_after_its_left_part_goes_and_the_file_is_opened_again() {
+    let (track, scene) = (1.into(), 1.into());
+    let note = |start| Command::NoteAdd {
+        track,
+        scene: 1.into(),
+        pitch: 60,
+        start,
+        length: 0.25,
+        velocity: 110,
+    };
+    let mut session = Session::default();
+    let run = |session: &mut Session, commands: &[Command]| {
+        for command in commands {
+            session.dispatch(command).expect("edit");
+        }
+    };
+    let place = |start: f64| Command::ArrangeSplit {
+        track,
+        placement: 1.into(),
+        at: start.into(),
+    };
+    let commands = [
+        Command::TrackAdd { name: "h".into() },
+        Command::tune(1, ParamId::Instrument, Instrument::Hat),
+        Command::SceneAdd { name: "s".into() },
+        Command::ClipSet {
+            track,
+            scene,
+            name: "c".into(),
+        },
+        note(0.0),
+        note(1.5),
+        Command::ArrangeAdd {
+            track,
+            scene: 1.into(),
+            start: 0.0.into(),
+            length: Some(12.0),
+        },
+    ];
+    run(&mut session, &commands);
+
+    let mut planner = Planner::new(RATE);
+    let whole = heard(&mut planner, &session);
+    run(&mut session, &[place(4.0)]);
+    assert_eq!(bits(&heard(&mut planner, &session)), bits(&whole), "split");
+    let remove = Command::ArrangeRemove {
+        track,
+        placement: 1.into(),
+    };
+    run(&mut session, &[remove]);
+    let right = heard(&mut planner, &session);
+    assert!(right.iter().any(|own| own.abs() > 0.1), "鳴っている");
+
+    let opened = decode(&encode(&session).expect("save")).expect("open");
+    let again = heard(&mut Planner::new(RATE), &opened);
+    assert_eq!(bits(&again), bits(&right));
+}

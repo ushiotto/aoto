@@ -4,11 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use aoto_core::{Beats, ClipId, Command, NoteId, PlacementRef, Session};
-
-fn at(beats: f64) -> Beats {
-    beats.to_string().parse().expect("a position")
-}
+use aoto_core::{ClipId, Command, NoteId, PlacementRef, Session};
 
 fn run(session: &mut Session, commands: &[Command]) {
     for command in commands {
@@ -20,7 +16,7 @@ fn split(placement: PlacementRef, beats: f64) -> Command {
     Command::ArrangeSplit {
         track: 1.into(),
         placement,
-        at: at(beats),
+        at: beats.into(),
     }
 }
 
@@ -56,8 +52,8 @@ fn stage() -> Session {
         Command::ArrangeAdd {
             track,
             scene: 1.into(),
-            start: at(0.0),
-            length: Some(at(16.0)),
+            start: 0.0.into(),
+            length: Some(16.0),
         },
     ];
     run(&mut session, &commands);

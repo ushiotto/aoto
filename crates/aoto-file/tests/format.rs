@@ -415,7 +415,7 @@ fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
         }
         groups.push(versions);
     }
-    assert_eq!(names, ["sampler", "song"]);
+    assert_eq!(names, ["sampler", "song", "split"]);
     for versions in &groups {
         // ID まで比べる相手: デバイスより前の版どうし、あとの版どうし。
         let last_like = |version: u64| {
