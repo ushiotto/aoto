@@ -74,6 +74,18 @@ pub struct Note {
     pub length: f64,
     /// 1..=127
     pub velocity: u8,
+    /// 配置を分けた右のノートが受け継ぐ、もとのノートの ID ([`Note::name`])。なければ、項目ごと現れない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub stem: Option<NoteId>,
+}
+
+impl Note {
+    /// 鳴らすときの名前。配置を分けても、直しても変わらない: 鳴っている声は、これで続き、ハットの雑音は、これを種にする。
+    #[must_use]
+    pub fn name(&self) -> NoteId {
+        self.stem.unwrap_or(self.id)
+    }
 }
 
 impl PartialEq for Note {
@@ -85,12 +97,14 @@ impl PartialEq for Note {
             start,
             length,
             velocity,
+            stem,
         } = self;
         *id == other.id
             && *pitch == other.pitch
             && start.same_bits(&other.start)
             && length.same_bits(&other.length)
             && *velocity == other.velocity
+            && *stem == other.stem
     }
 }
 
@@ -187,8 +201,21 @@ impl Clip {
         }
     }
 
-    /// 同じクリップの写し。クリップとノートに、新しい ID を振る。ほかは同じ。
+    /// 同じクリップの写し。クリップとノートに、新しい ID を振る。ほかは同じ。ノートの名前は、写しのもの。
     pub(crate) fn replica(&self, ids: &mut IdAllocator) -> Result<Self, CommandError> {
+        self.renewed(ids, |_| None)
+    }
+
+    /// 配置を分けた右のクリップ: 写しと同じだが、ノートは、もとの名前で鳴る ([`Note::name`])。
+    pub(crate) fn offshoot(&self, ids: &mut IdAllocator) -> Result<Self, CommandError> {
+        self.renewed(ids, |note| Some(note.name()))
+    }
+
+    fn renewed(
+        &self,
+        ids: &mut IdAllocator,
+        stem: impl Fn(&Note) -> Option<NoteId>,
+    ) -> Result<Self, CommandError> {
         let id = ids.allocate()?;
         let content = match &self.content {
             ClipContent::Notes(notes) => {
@@ -197,6 +224,7 @@ impl Clip {
                 for note in notes.iter() {
                     own.push(Note {
                         id: ids.allocate()?,
+                        stem: stem(note),
                         ..note.clone()
                     });
                 }
@@ -561,6 +589,9 @@ impl Project {
         // 株は、もう消えたクリップの ID のことがある。それも、配り済みの ID。
         let song = self.tracks.iter().flat_map(|track| &track.song);
         let mut max = song.filter_map(|own| Some(own.stem?.raw())).max();
+        let clips = self.tracks.iter().flat_map(Track::every_clip);
+        let notes = clips.flat_map(Clip::notes);
+        max = max.max(notes.filter_map(|note| Some(note.stem?.raw())).max());
         self.for_each_id(|raw, _| {
             max = max.max(Some(raw));
             Ok(())

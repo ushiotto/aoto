@@ -116,6 +116,7 @@ fn demo_clip(track: &str, name: &str, last_id: &mut u64) -> Clip {
     };
     let mut clip = Clip::empty(demo_id(last_id), name);
     let notes = shapes.into_iter().map(|(pitch, start, length)| Note {
+        stem: None,
         id: demo_id(last_id),
         pitch,
         start,

@@ -128,6 +128,7 @@ impl NewNote {
             start: self.start,
             length: self.length,
             velocity: self.velocity,
+            stem: None,
         }
     }
 }
