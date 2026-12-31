@@ -71,7 +71,7 @@ fn an_lfo_of_the_master_moves_its_volume_and_its_own_devices() {
     };
     // 並びは、いつも先の順。
     assert_eq!(targets(&session), [gain, VOLUME]);
-    assert!(project.tracks[0].lfos.is_empty());
+    assert_eq!(project.tracks[0].lfos, []);
 
     let before = session.clone();
     for target in [

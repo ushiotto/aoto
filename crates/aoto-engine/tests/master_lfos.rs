@@ -253,7 +253,7 @@ fn a_depth_changed_in_silence_is_there_when_the_sound_begins() {
                 To::Volume => "track_mix/volume_db".to_owned(),
                 To::Gain => gain(&before, Host::Master),
             };
-            let changes = match to {
+            let edited_at = match to {
                 To::Volume => 11_900,
                 To::Gain => 11_000,
             };
@@ -268,8 +268,8 @@ fn a_depth_changed_in_silence_is_there_when_the_sound_begins() {
             let plan = |own: &Session| {
                 RenderPlan::new(Generation::FIRST, own.project(), own.runtime(), SR)
             };
-            assert!(plan(&before) != plan(&after));
-            let changed = play(before.clone(), &[(changes, vec![deeper])], 480);
+            assert_ne!(plan(&before), plan(&after));
+            let changed = play(before.clone(), &[(edited_at, vec![deeper])], 480);
             let own = play(after, &[], 480);
             assert_eq!(first_difference(&changed, &own), None, "{late} {to:?}");
             assert!(apart(&own, &play(before, &[], 480)) > 0.02, "{late} {to:?}");
