@@ -51,7 +51,7 @@ export const LFO_KEYS = [
 ] as const satisfies readonly Operation[];
 
 /** LFO の段への行き方。 */
-const IN_LFO = `トラックのデバイスの面の、いちばん下の LFO の段で、${TAB_THEN_ENTER}`;
+const IN_LFO = `トラックかマスターのデバイスの面の、いちばん下の LFO の段で、${TAB_THEN_ENTER}`;
 export const LFOS = [
   pointer("lfo_add", "LFO を足す (1 小節のサイン)", ["lfo_add"], IN_LFO),
   pointer("lfo_remove", "LFO を消す", ["lfo_remove"], IN_LFO),
