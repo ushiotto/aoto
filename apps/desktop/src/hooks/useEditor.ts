@@ -18,6 +18,7 @@ interface Desk {
   openLine: Arrival["openLine"];
   /** アプリから届いた表示に、曲の並びと、開いているクリップの中身を入れる。届いたものは、どれもここを通る。 */
   arrived: Arrival["seen"];
+  endOf: Arrival["ended"];
   outbox: Outbox;
   editor: Editor;
   hand: Hand;
@@ -47,7 +48,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
         emit({ kind: "unread", why });
       },
     });
-    const { execute: ask, seen: arrived, openClip, openLine } = arrival;
+    const { execute: ask, seen: arrived, ended: endOf, openClip, openLine } = arrival;
     const waiting = (request: Request) => {
       emit({ kind: "waiting", request });
     };
@@ -59,7 +60,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       waiting,
     });
     const editor = createEditor({ outbox, after, now: Date.now, changed: setHand });
-    return { execute: ask, openClip, openLine, arrived, outbox, editor };
+    return { execute: ask, openClip, openLine, arrived, endOf, outbox, editor };
   });
   return { ...desk, after, hand };
 }

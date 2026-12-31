@@ -1,7 +1,7 @@
 import { useBound } from "../hooks/useBound";
 import { useLanding } from "../hooks/useLanding";
 import type { Action } from "../logic/action";
-import { setRate, type LfoAt } from "../logic/lfo";
+import { LFO_NAMES, setRate, type LfoAt } from "../logic/lfo";
 import { namedRate, rateChoices, rateIn, rateText, sameRate, typedRate, type RateUnit } from "../logic/lfoRate";
 import type { LfoRate as Rate, Project } from "../types";
 import { EditInput } from "./TextFields";
@@ -38,7 +38,7 @@ export function LfoRate({ at, label, rate, project, run }: Props) {
       <span className="lfo-typing">
         <EditInput
           className="lfo-rate-input"
-          label={`${label}の速さ (${UNITS[unit]})`}
+          label={`${label}の${LFO_NAMES.rate} (${UNITS[unit]})`}
           text={rateIn(unit, rate, tempo)}
           proposed={!(unit in rate)}
           onCancel={end}
@@ -59,7 +59,7 @@ export function LfoRate({ at, label, rate, project, run }: Props) {
     <select
       ref={root}
       className="route-target lfo-rate"
-      aria-label={`${label}の速さ`}
+      aria-label={`${label}の${LFO_NAMES.rate}`}
       title="1 周の長さ。T は三連、D は付点"
       value={named?.name ?? ""}
       onChange={({ target: { value } }) => {

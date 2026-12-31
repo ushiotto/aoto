@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { FailureKind } from "../types";
-import { asRefusal, refusalText, reloadsAfter } from "./refusal";
+import { asRefusal, briefly, refusalText, refusalTitle, reloadsAfter } from "./refusal";
 
 const refusal = (kind: FailureKind) => ({ kind, message: "why" });
 
@@ -66,4 +66,19 @@ test("the version found on disk comes with a save conflict, and anything of anot
       message: "changed",
     });
   }
+});
+
+test("the reason comes along as data, and its text is what is shown, with the English behind it", () => {
+  const why = { name: "nothing_to_undo" } as const;
+  const read = asRefusal({ kind: "rejected", message: "nothing to undo", why });
+  expect(read).toEqual({ kind: "rejected", message: "nothing to undo", why });
+  expect(asRefusal({ kind: "rejected", message: "m", why: "nothing_to_undo" })).toEqual({
+    kind: "rejected",
+    message: "m",
+  });
+  const said = { ...read, said: "取り消すものがありません" };
+  expect(refusalText(said)).toBe("取り消すものがありません");
+  expect(refusalTitle(said)).toBe("取り消すものがありません\nnothing to undo");
+  expect(briefly(said)).toEqual({ short: "取り消すものがありません", full: refusalTitle(said) });
+  expect(refusalTitle(refusal("rejected"))).toBe("why");
 });

@@ -1,5 +1,5 @@
 // 線で動かせる値: 持ち主 (トラックかマスター) に何があり、いま、いくつか。DOM に依存しない。
-import type { Automation, ParamValue, Project } from "../types";
+import type { Automation, MixParam, ParamValue, Project } from "../types";
 import { applies, KIND_NAMES, paramsOf, valueOf } from "./devices";
 import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
 import type { LineHost } from "./lineHost";
@@ -7,6 +7,9 @@ import type { ScreenTarget } from "./mapTargets";
 import { envelopeText } from "./mapWords";
 import { labelsOf } from "./routing";
 import type { HostId } from "./slots";
+
+/** ストリップの値の、文と一覧での名前 (つまみの札は、生成された表の `label`)。 */
+export const MIX_NAMES: Readonly<Record<MixParam, string>> = { volume_db: "音量", pan: "パン" };
 
 /** 選べる先 1 つ。`key` は、文書の中で 1 つに決まる名前 (CLI の書き方)。 */
 export interface LaneOption {
@@ -59,8 +62,8 @@ export function valuesOf(
     {
       label: track.name,
       options: [
-        option({ type: "track_mix", param: "volume_db" }, "音量"),
-        ...(track.strip.pan === undefined ? [] : [option({ type: "track_mix", param: "pan" }, "パン")]),
+        option({ type: "track_mix", param: "volume_db" }, MIX_NAMES.volume_db),
+        ...(track.strip.pan === undefined ? [] : [option({ type: "track_mix", param: "pan" }, MIX_NAMES.pan)]),
         ...track.sends.map(({ to }) => option({ type: "send_level", to }, `センド ${names.get(to) ?? ""}`)),
       ],
     },

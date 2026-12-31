@@ -19,10 +19,10 @@ import { barOf } from "./lfoRate";
 import { percentEdit, typedPercent } from "./percent";
 import { targetText } from "./mapWords";
 import type { Direction } from "./trackCommands";
+import { LIMITS } from "../parameters";
 
-/** トラック 1 つの LFO の数と、LFO 1 つの先の数の上限 (Rust の `MAX_LFOS_PER_TRACK` と `MAX_LFO_TARGETS`)。 */
-const MOST_LFOS = 8;
-const MOST_TARGETS = 8;
+/** 値の、画面での名前。 */
+export const LFO_NAMES = { rate: "速さ", phase: "始まり", depth: "量" } as const;
 /** つまみを押して足した先の、はじめの量。 */
 const FIRST_DEPTH = 0.1;
 
@@ -184,10 +184,10 @@ export function chipsOf(project: Project, track: Track, lfo: Lfo): readonly Chip
 
 /** LFO を、もう足せない理由。 */
 export const addLfoRefusal = (track: Track): string | null =>
-  lfosOf(track).length >= MOST_LFOS ? `LFO は、トラック 1 つに ${MOST_LFOS} 個まで` : null;
+  lfosOf(track).length >= LIMITS.lfos ? `LFO は、トラック 1 つに ${LIMITS.lfos} 個まで` : null;
 /** 先を、もう足せない理由。 */
 export const addTargetRefusal = (lfo: Lfo): string | null =>
-  lfo.targets.length >= MOST_TARGETS ? `先は、LFO 1 つに ${MOST_TARGETS} 個まで` : null;
+  lfo.targets.length >= LIMITS.lfo_targets ? `先は、LFO 1 つに ${LIMITS.lfo_targets} 個まで` : null;
 
 /** 曲のループが 1 周より短いとき、そのこと。形が途中で頭に戻る。 */
 export function loopNote({ rate }: Lfo, { loop }: Pick<TransportSettings, "loop">): string | null {
