@@ -16,6 +16,7 @@
 //! - 途中から: 頭出し・開始・起動では、前のクリップから来た音を捨て、そこで鳴っているノートを、過ぎた時刻つきで並びに入れる。
 //!   何も鳴らしていないアルペジエーターは、いまのステップの途中から鳴らす。アルペジエーターの並びが変わったら、変わったところから後ろを
 //!   同じように作り直す。
+//!   並びの頭は、鳴っている音のうち、いちばん新しいものから数える。離れて、ホールドもされていない鍵は、数えない。
 //! - 1 フレームの順は、離れる音が先、鳴り始める音が後。同じフレームで押して離した鍵は、なかったことになる。
 //! - 古さは、鳴り始めたフレーム、弾いた鍵 (弾いた順)、クリップのノート (拍、並び順) の順。途中から入っても、同じ順で数える。
 //! - 鳴らし始めるのは、クリップと鍵の合計で、加工したあとの数で 1 フレームに 32 個、128 フレームの区切りごとに 64 個まで。はじめの
@@ -356,6 +357,10 @@ impl Stage {
             old.retain(|own| !own.read);
             for own in &mut old {
                 own.latched = false;
+            }
+            self.last = [None; 2];
+            for own in &old {
+                renew(&mut self.last, own);
             }
         }
         old.retain(|own| !(own.latched && new.iter().any(|new| new.tone.pitch == own.tone.pitch)));
@@ -873,8 +878,13 @@ impl Reference {
         self.drop(Origin::is_note);
         self.returning
             .retain(|own| matches!(own, Event::On(Cause::Origin(Origin::Key(_)), ..)));
+        let enters = self.clip().is_some();
         for stage in &mut self.stages {
             stage.last[0] = None;
+            // 並びの頭を決めるのは、いまも持っている鍵だけ。
+            if enters {
+                stage.last[1] = stage.held.iter().map(|own| own.on).max();
+            }
         }
     }
 
@@ -3812,4 +3822,121 @@ fn notes_keep_the_order_they_started_in_when_the_clip_is_edited() {
         play(&mut engine, &planned(&session), &[], 0, frames);
     }
     assert_eq!(sounding(&engine), [(41, 100)]);
+}
+
+/// 鍵を弾いてから、曲を 2.5 拍で止め、`pause` フレームあとに動かして、そこからの 5 つのステップの高さ。1 拍は 4,000 フレーム、
+/// ステップは 1,000 フレームで、並びは 4 つ (4 オクターブ)。
+fn resumed(key: &[(usize, LiveDeed)], hold: bool, pause: usize, seek: bool) -> Vec<Option<u8>> {
+    let mut session = arpeggio(&[
+        (ParamId::ArpRate, DelaySync::Sixteenth.into()),
+        (ParamId::ArpOctaves, 4.0.into()),
+        (
+            ParamId::ArpHold,
+            if hold {
+                BandSwitch::Enabled
+            } else {
+                BandSwitch::Disabled
+            }
+            .into(),
+        ),
+    ]);
+    run(&mut session, &arm(true));
+    run(&mut session, &note(40, 0.0625, 3.9, 100));
+    let at_once = Command::LaunchSetQuantize {
+        quantize: LaunchQuantize::None,
+    };
+    run(&mut session, &at_once);
+    launch(&mut session);
+    let mut engine = Engine::new(RATE);
+    play(&mut engine, &planned(&session), key, 0, 10_000);
+    run(&mut session, &Command::TransportStop);
+    play(&mut engine, &planned(&session), key, 10_000, pause);
+    if seek {
+        let position = SongPosition::Beats(2.5);
+        run(&mut session, &Command::TransportSeek { position });
+    }
+    run(&mut session, &Command::TransportStart);
+    let plan = planned(&session);
+    let step = |_| {
+        play(&mut engine, &plan, &[], 0, 100);
+        let heard = sounding(&engine).first().map(|own| own.0);
+        play(&mut engine, &plan, &[], 0, 900);
+        heard
+    };
+    (0..5).map(step).collect()
+}
+
+const PAUSES: [usize; 5] = [500, 1_500, 2_500, 3_500, 4_500];
+
+/// もう離した鍵は、曲を止めて動かしたあとの、クリップの並びを変えない。どれだけ止めていても、鍵を弾かなかったときと同じ (#501)。
+#[test]
+fn a_key_let_go_long_ago_does_not_move_the_pattern_after_a_pause() {
+    let plain = [52, 64, 76, 40, 52].map(Some);
+    let before = [(5_500, on(90, 100)), (6_000, off(90))];
+    let across = [(5_500, on(90, 100)), (10_100, off(90))];
+    for (pause, seek) in PAUSES
+        .into_iter()
+        .flat_map(|own| [(own, false), (own, true)])
+    {
+        for key in [&[][..], &before, &across] {
+            let heard = resumed(key, false, pause, seek);
+            assert_eq!(heard, plain, "{key:?}, {pause}, {seek}");
+        }
+        // ホールドされていた鍵は、クリップの音が来たところで終わる。並びの頭も、一緒に忘れる。
+        let heard = resumed(&before, true, pause, seek);
+        assert_eq!(heard, plain, "hold, {pause}, {seek}");
+    }
+}
+
+/// 押さえたままの鍵は、止めているあいだも、いちばん新しい音: 並びは、弾いてからの長さで決まる。
+#[test]
+fn a_key_held_over_a_pause_still_leads_the_pattern() {
+    let key = [(5_500, on(90, 100))];
+    // あとから弾いて、もう離した鍵は、入り直したところで忘れる: 押さえている鍵だけを弾いたのと同じ。
+    let tapped = [(5_500, on(90, 100)), (7_100, on(95, 100)), (8_300, off(95))];
+    let expected = [
+        [114, 76, 126, 40, 90],
+        [76, 126, 40, 90, 52],
+        [126, 40, 90, 52, 102],
+        [40, 90, 52, 102, 64],
+        [90, 52, 102, 64, 114],
+    ];
+    for (pause, expected) in PAUSES.into_iter().zip(expected) {
+        for keys in [&key[..], &tapped] {
+            let heard = resumed(keys, false, pause, false);
+            assert_eq!(heard, expected.map(Some), "{keys:?}, {pause}");
+        }
+    }
+}
+
+/// クリップのないトラックで弾いているあいだは、つまみを回しても、並びの頭は変わらない: 入り直してはいない。
+#[test]
+fn turning_a_knob_does_not_move_the_pattern_of_keys_without_a_clip() {
+    let pattern = |rolling: bool, turns: bool| {
+        let mut session = arpeggio(&[(ParamId::ArpOctaves, 4.0.into())]);
+        run(&mut session, &arm(true));
+        if rolling {
+            run(&mut session, &Command::TransportStart);
+        }
+        let mut engine = Engine::new(RATE);
+        // 押さえたままの鍵と、あとから弾いて離した鍵。
+        let keys = [(0, on(40, 100)), (1_500, on(90, 100)), (2_500, off(90))];
+        let mut plan = planned(&session);
+        play(&mut engine, &plan, &keys, 0, 3_100);
+        // 回さないほうは、同じ計画のまま: 新しい計画を渡すだけでも、入り直したことになりうる。
+        if turns {
+            run(&mut session, &set(2, ParamId::FmIndex, 3.0));
+            plan = planned(&session);
+        }
+        let step = |_| {
+            play(&mut engine, &plan, &[], 0, 1_000);
+            sounding(&engine)
+        };
+        (0..5).map(step).collect::<Vec<_>>()
+    };
+    for rolling in [false, true] {
+        let still = pattern(rolling, false);
+        assert!(still.iter().all(|own| own.len() == 1), "{still:?}");
+        assert_eq!(pattern(rolling, true), still, "{rolling}");
+    }
 }
