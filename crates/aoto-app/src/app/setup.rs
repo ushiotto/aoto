@@ -8,6 +8,7 @@ use crate::recovery::{Journalist, Recovery};
 use crate::samples::{Library, SampleLoader};
 use crate::sound_side::Publish;
 use crate::sounds::{Scanner, Scans};
+use crate::speaker::Speaker;
 use crate::{note_recording, song_recording, writing, App, Sound};
 use aoto_core::Session;
 use aoto_file::{Disk, Files, Held, LibraryHome, SoundHome};
@@ -129,7 +130,7 @@ impl App {
             document,
             sequence: 0,
             loads: None,
-            sound: Box::new(sound),
+            sound: Speaker::new(sound),
             recovery: Err(unprotected.to_owned()),
             files: Arc::new(Disk),
             jobs: Jobs::new(),
@@ -151,7 +152,7 @@ impl App {
             writer: writing::Writer::default(),
         };
         app.hold_assets();
-        app.sound.publish(&app.document);
+        app.sound.publish(&mut app.document, &mut app.notes);
         app
     }
 

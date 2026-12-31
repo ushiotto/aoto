@@ -49,7 +49,7 @@ impl App {
                 end: self.sequence,
             });
             if self.lend_samples() {
-                self.sound.publish(&self.document);
+                self.sound.publish(&mut self.document, &mut self.notes);
             }
             (start, content, check)
         });

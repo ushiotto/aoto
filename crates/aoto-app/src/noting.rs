@@ -31,6 +31,10 @@ struct Press {
     pieces: Vec<Piece>,
     /// まだ押さえているなら、いまの周での始まり。
     since: Option<Beats>,
+    /// 押した拍 (折り返す前の、印の拍のまま)。そのあと周が替わったら、0。
+    from: Beats,
+    /// 離した拍 (折り返す前の、印の拍のまま)。そのあと周が替わったら、もう過ぎている。
+    until: Option<Beats>,
 }
 
 /// 新しいクリップの範囲。
@@ -67,6 +71,19 @@ pub(crate) struct Written {
     pub(crate) notes: Vec<NewNote>,
     /// 範囲の外で弾いたので、入れなかった数。
     pub(crate) outside: usize,
+    /// `notes` の 1 つずつが、どの鍵のものか。
+    pub(crate) of: Vec<From>,
+}
+
+/// ノートのもとの鍵。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct From {
+    /// 何番めに押したか (0 始まり)。
+    pub(crate) press: usize,
+    /// クリップの終わりで 2 つに分けた、頭からのほうか。
+    pub(crate) second: bool,
+    /// 格子に寄せて、うしろへ動いたぶん。
+    later: Beats,
 }
 
 /// どこに入れるか。
@@ -86,6 +103,9 @@ impl Noting {
             Jotted::Turned { closed, lap } => {
                 self.leave(closed);
                 self.enter(at, lap);
+                for own in &mut self.presses {
+                    (own.from, own.until) = (Beats::ZERO, None);
+                }
                 self.hold_on(at);
             }
             Jotted::Closed { .. } => self.close(at),
@@ -106,6 +126,8 @@ impl Noting {
                         velocity,
                         pieces: Vec::new(),
                         since,
+                        from: at,
+                        until: None,
                     });
                 }
             }
@@ -125,6 +147,8 @@ impl Noting {
                     velocity,
                     pieces: Vec::new(),
                     since: Some(at),
+                    from: at,
+                    until: None,
                 };
                 own.let_go(at.saturating_add(length), self.lap);
                 self.presses.push(own);
@@ -143,6 +167,38 @@ impl Noting {
     /// 押した数。
     pub(crate) fn count(&self) -> usize {
         self.presses.len()
+    }
+
+    /// もう離した鍵の数。
+    pub(crate) fn released(&self) -> usize {
+        self.presses.len() - self.held.len()
+    }
+
+    /// 手で弾いた音が、置くところでも、もう終わっているか。終わっていれば、クリップから鳴らしても、同じ 1 度を 2 度は鳴らさない:
+    /// 格子に寄せて、うしろへ動いたものも、弾いた周では鳴らない。`now` は、いまの印の拍。
+    pub(crate) fn is_over(&self, of: From, now: Beats) -> bool {
+        let press = self.presses.get(of.press);
+        press.is_some_and(|own| {
+            let until = own.until.map(|until| until.saturating_add(of.later));
+            own.since.is_none() && until.is_none_or(|until| until <= now)
+        })
+    }
+
+    /// 離した鍵のうち `added` でないものが、`by` までに、また鳴る番になりうるか。番は、押してから 1 周より前には来ない (格子が
+    /// 前へ寄せるのは、間隔の半分まで)。置くところを決めずに、鍵を見るだけで分かる。
+    pub(crate) fn may_come_round(
+        &self,
+        by: Beats,
+        grid: Option<QuantizeGrid>,
+        added: impl Fn(usize) -> bool,
+    ) -> bool {
+        let early = grid.and_then(|grid| Beats::from_f64(grid.beats() / 2.0).ok());
+        let by = by.saturating_add(early.unwrap_or(Beats::ZERO));
+        let lap = self.lap.unwrap_or(Beats::ZERO);
+        let mut waiting = self.presses.iter().enumerate();
+        waiting.any(|(press, own)| {
+            own.since.is_none() && own.from.saturating_add(lap) <= by && !added(press)
+        })
     }
 
     /// 重ねているクリップの、鳴っていたときの長さ。
@@ -197,29 +253,40 @@ impl Noting {
             ..Written::default()
         };
         let mut notes = Vec::new();
-        for own in &self.presses {
+        for (press, own) in self.presses.iter().enumerate() {
             let Some((at, held)) = own.inside(start, length, folds) else {
                 written.outside += 1;
                 continue;
             };
-            let mut push = |at: Beats, held: Beats| notes.push((at, own.pitch, held, own.velocity));
-            let at = grid.map_or(at, |grid| nearest(at, grid, length));
+            let line = grid.map_or(at, |grid| nearest(at, grid));
+            let later = line.checked_sub(at).unwrap_or(Beats::ZERO);
+            let mut push = |at: Beats, held: Beats, second: bool| {
+                let of = From {
+                    press,
+                    second,
+                    later,
+                };
+                notes.push((at, own.pitch, held, own.velocity, of));
+            };
+            // クリップの終わりから先の線は、頭。
+            let at = if line < length { line } else { Beats::ZERO };
             let rest = length.checked_sub(at).unwrap_or(Beats::ZERO);
             if held >= length {
-                push(Beats::ZERO, length);
+                push(Beats::ZERO, length, false);
             } else if held <= rest {
-                push(at, held);
+                push(at, held, false);
             } else {
-                push(at, rest);
+                push(at, rest, false);
                 if let Some(over) = held.checked_sub(rest).filter(|_| splits) {
-                    push(Beats::ZERO, over);
+                    push(Beats::ZERO, over, true);
                 }
             }
         }
         notes.sort_by_key(|(at, pitch, ..)| (*at, *pitch));
+        written.of = notes.iter().map(|own| own.4).collect();
         let notes = notes.into_iter();
         written.notes = notes
-            .map(|(at, pitch, held, velocity)| NewNote {
+            .map(|(at, pitch, held, velocity, _)| NewNote {
                 pitch,
                 start: at.to_f64(),
                 length: held.to_f64(),
@@ -264,6 +331,7 @@ impl Noting {
 impl Press {
     fn let_go(&mut self, end: Beats, lap: Option<Beats>) {
         if let Some(start) = self.since.take() {
+            self.until = Some(end);
             let length = end.checked_sub(start).unwrap_or(Beats::ZERO).max(SHORTEST);
             let lap = lap.map(Beats::ticks).filter(|lap| *lap > 0);
             let start = lap.map_or(start, |lap| Beats::from_ticks(start.ticks() % lap));
@@ -291,15 +359,10 @@ impl Press {
     }
 }
 
-/// `at` を、いちばん近い線へ。`length` から先なら、頭へ。
-fn nearest(at: Beats, grid: QuantizeGrid, length: Beats) -> Beats {
+/// `at` に、いちばん近い線。
+fn nearest(at: Beats, grid: QuantizeGrid) -> Beats {
     let step = Beats::from_f64(grid.beats()).map_or(1, Beats::ticks).max(1);
-    let line = Beats::from_ticks((at.ticks() + step / 2) / step * step);
-    if line < length {
-        line
-    } else {
-        Beats::ZERO
-    }
+    Beats::from_ticks((at.ticks() + step / 2) / step * step)
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ pub use aoto_core::{
 pub use aoto_engine::jot::{Jot, JotOrder, Jotted};
 use aoto_engine::live::{LiveDeed, LiveEvent};
 pub use aoto_engine::marks::{Marked, PlayedMark};
-use aoto_engine::plan::RenderPlan;
+use aoto_engine::plan::{Dub, Planner};
 pub use aoto_engine::record::AskedAt;
 use aoto_engine::record::RecordOrder;
 pub use aoto_engine::{Engine, Play};
@@ -32,7 +32,10 @@ pub const EPOCH: u64 = 1_800_000_000_000;
 
 pub struct Stage {
     pub engine: Engine,
-    pub playing: (Generation, Project, Runtime),
+    pub playing: (Generation, Project, Runtime, Option<Dub>),
+    pub planner: Planner,
+    /// 文書を渡された回数。
+    pub published: usize,
     pub frames: u64,
     /// 最後のブロックを書いてから過ぎた時間。
     pub late: u64,
@@ -63,10 +66,13 @@ pub struct Deck(pub Arc<Mutex<Stage>>);
 impl Sound for Deck {
     fn publish(&mut self, document: &Document) {
         let session = document.session();
-        self.0.lock().expect("stage").playing = (
+        let mut stage = self.0.lock().expect("stage");
+        stage.published += 1;
+        stage.playing = (
             document.generation(),
             session.project().clone(),
             session.runtime().clone(),
+            document.dub().cloned(),
         );
     }
 
@@ -271,10 +277,13 @@ impl Rig {
             Generation::FIRST,
             session.project().clone(),
             session.runtime().clone(),
+            None,
         );
         let deck = Deck(Arc::new(Mutex::new(Stage {
             engine: Engine::playing(RATE, Play::Song),
             playing,
+            planner: Planner::new(RATE),
+            published: 0,
             frames: 0,
             late: 0,
             out: Vec::new(),
@@ -310,8 +319,12 @@ impl Rig {
         let from = stage.out.len();
         let frames = usize::try_from(BLOCK).expect("small");
         stage.out.resize(from + frames * 2, 0.0);
-        let (generation, project, runtime) = &stage.playing;
-        let plan = RenderPlan::new(*generation, project, runtime, RATE);
+        let (generation, project, runtime, dub) = &stage.playing;
+        let lent = (&aoto_pcm::Samples::NONE, dub.as_ref());
+        let plan = stage
+            .planner
+            .plan_dubbed(*generation, project, runtime, lent)
+            .expect("room");
         let mut events = Vec::new();
         while let Some((at, deed)) = stage
             .keys

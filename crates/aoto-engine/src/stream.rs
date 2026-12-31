@@ -957,12 +957,13 @@ impl Flow {
                 continue;
             };
             let found = clip
-                .find(id)
+                .follow(id)
                 .and_then(|index| Some((index, clip.note(index)?)));
             match found.filter(|(_, note)| clip.is_sounding(note, position)) {
                 // 添字は計画ごとに変わる。動いていれば、消音も動いた先の拍から。
                 Some((index, note)) => {
                     let on = base.saturating_add(note.start);
+                    let id = note.id;
                     let origin = Origin::Clip { id, index, on };
                     self.marks.set(index, true);
                     (own.cause, own.note.origin) = (Cause::Origin(origin), origin);

@@ -4,6 +4,7 @@ use std::ops::ControlFlow;
 
 use aoto_core::{Beats, Clip, ClipContent, ClipId, Note, NoteId, MAX_NOTES_PER_CLIP};
 
+use super::dub::Passed;
 use super::stab::StabTree;
 use crate::notes::NoteChain;
 use crate::scheduler::Offs;
@@ -272,6 +273,8 @@ pub struct ClipPlan {
     shortest_long: u64,
     /// オーディオクリップの音。ノートのクリップは `None` (トラックの音源で鳴る)。
     own: Option<Source>,
+    /// 仮の ID で鳴っている発音が、もらう ID ([`super::Dub`])。
+    pub(super) passed: Passed,
 }
 
 impl ClipPlan {
@@ -345,6 +348,7 @@ impl ClipPlan {
             chokes: ear.chokes.clone(),
             table: Table::new(entries),
             own: clip.audio().map(|_| Source::Reel(patch)),
+            passed: Passed::default(),
         }
     }
 
@@ -393,6 +397,15 @@ impl ClipPlan {
         let first = self.by_id.partition_point(|index| key(index) < Some(id));
         let index = self.by_id.get(first)?;
         (key(index) == Some(id)).then_some(usize::from(*index))
+    }
+
+    /// 鳴っている発音のノート `id` の、いまの添字。置く前の仮の ID ([`NoteId::passing`]) なら、置いたノートのもの。計画を取り替えた
+    /// ときにだけ使う。
+    pub(crate) fn follow(&self, id: NoteId) -> Option<usize> {
+        self.find(id).or_else(|| {
+            let at = self.passed.binary_search_by_key(&id, |own| own.0).ok()?;
+            self.find(self.passed.get(at)?.1)
+        })
     }
 
     /// 実際に回すループの長さ。
