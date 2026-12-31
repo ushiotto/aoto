@@ -4,7 +4,7 @@ import type { Intent, ScreenCommand } from "./action";
 import { pointAt } from "./host";
 import { laneKey, pointingAt } from "./laneValues";
 import { plain, type LaneTarget } from "./laneScale";
-import { barOf } from "./lfoRate";
+import { barAtStart } from "./lfoRate";
 import { findLineHost, type LineHost } from "./lineHost";
 import { percentEdit, typedPercent } from "./percent";
 import type { Direction } from "./trackCommands";
@@ -44,11 +44,11 @@ const lfoIn = (project: Project, { track, lfo }: LfoAt) =>
 /** 1 小節のサインを足す。 */
 export const addLfo =
   (track: LineHost["id"]): Intent =>
-  ({ transport }) => ({
+  (project) => ({
     type: "lfo_add",
     track: pointAt(track),
     shape: "sine",
-    rate: { beats: barOf(transport.time_signature) },
+    rate: { beats: barAtStart(project) },
   });
 export const removeLfo = (at: LfoAt): ScreenCommand => ({ type: "lfo_remove", ...refs(at) });
 export const setShape = (at: LfoAt, shape: LfoShape): ScreenCommand => ({ type: "lfo_set_shape", ...refs(at), shape });

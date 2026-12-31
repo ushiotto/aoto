@@ -2,18 +2,19 @@ import type { RefObject } from "react";
 import type { RulerHand } from "../hooks/useSongRuler";
 import { marksIn, spanIn } from "../logic/songSight";
 import { shareAt, type Sight } from "../logic/window";
-import type { TransportSettings } from "../types";
+import type { Project } from "../types";
+import { meterOf } from "../logic/timed";
 
 interface Props {
   lane: RefObject<HTMLDivElement | null>;
   hand: RulerHand;
   seen: Sight;
   width: number;
-  transport: TransportSettings;
+  transport: Project["transport"];
 }
 
 /** 上の目盛り: 小節の番号と、ループの範囲。押せば頭出し、引けばループの範囲。幅は、行の配置を描くところと同じ。 */
-export function SongRuler({ lane, hand, seen, width, transport: { loop, time_signature } }: Props) {
+export function SongRuler({ lane, hand, seen, width, transport }: Props) {
   const looped = spanIn(seen, width, hand.loop.start, hand.loop.end);
   return (
     <div
@@ -23,8 +24,10 @@ export function SongRuler({ lane, hand, seen, width, transport: { loop, time_sig
       onPointerDown={hand.press}
       {...hand.handlers}
     >
-      {looped && <span className={`song-loop${loop.enabled ? " on" : ""}`} aria-hidden="true" style={looped} />}
-      {marksIn(seen, width, time_signature).map(({ beat, bar, fits }) => (
+      {looped && (
+        <span className={`song-loop${transport.loop.enabled ? " on" : ""}`} aria-hidden="true" style={looped} />
+      )}
+      {marksIn(seen, width, meterOf({ transport })).map(({ beat, bar, fits }) => (
         <span
           key={beat}
           className={bar === null ? "song-beat" : "song-bar"}

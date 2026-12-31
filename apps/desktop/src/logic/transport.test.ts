@@ -20,6 +20,7 @@ import {
   toggleClick,
   toggleLoop,
 } from "./transport";
+import { steady } from "./timed";
 
 const FOUR_FOUR = { numerator: 4, denominator: 4 };
 const SEVEN_EIGHT = { numerator: 7, denominator: 8 };
@@ -96,17 +97,17 @@ test("a position is read as bar:beat:tick or as beats, like the CLI reads it", (
 });
 
 test("beats are shown as bar:beat:tick in the signature of the project", () => {
-  expect(formatPosition(0, FOUR_FOUR)).toBe("1:1:000");
-  expect(formatPosition(9, FOUR_FOUR)).toBe("3:2:000");
-  expect(formatPosition(9, { numerator: 3, denominator: 4 })).toBe("4:1:000");
+  expect(formatPosition(0, steady(FOUR_FOUR))).toBe("1:1:000");
+  expect(formatPosition(9, steady(FOUR_FOUR))).toBe("3:2:000");
+  expect(formatPosition(9, steady({ numerator: 3, denominator: 4 }))).toBe("4:1:000");
   // 6/8 と 7/8 の「拍」は 8 分音符 (半拍 = 240 tick)。
-  expect(formatPosition(6.5, SIX_EIGHT)).toBe("3:2:000");
-  expect(formatPosition(3.75, SEVEN_EIGHT)).toBe("2:1:120");
+  expect(formatPosition(6.5, steady(SIX_EIGHT))).toBe("3:2:000");
+  expect(formatPosition(3.75, steady(SEVEN_EIGHT))).toBe("2:1:120");
   // tick に満たない端数は切り捨てる。2 進の小数の誤差では、下に落ちない。
-  expect(formatPosition(3.999_999, FOUR_FOUR)).toBe("1:4:479");
-  expect(formatPosition(0.1, FOUR_FOUR)).toBe("1:1:048");
-  expect(formatPosition(0.3, FOUR_FOUR)).toBe("1:1:144");
-  expect(formatPosition(-1, FOUR_FOUR)).toBe("1:1:000");
+  expect(formatPosition(3.999_999, steady(FOUR_FOUR))).toBe("1:4:479");
+  expect(formatPosition(0.1, steady(FOUR_FOUR))).toBe("1:1:048");
+  expect(formatPosition(0.3, steady(FOUR_FOUR))).toBe("1:1:144");
+  expect(formatPosition(-1, steady(FOUR_FOUR))).toBe("1:1:000");
 });
 
 /** 位置を、拍に直す (アプリがすることを、ここで)。 */
@@ -119,7 +120,7 @@ function beatsOf(position: SongPosition | null, signature: TimeSignature): numbe
 test("what is shown reads back as the same position", () => {
   for (const signature of [FOUR_FOUR, SEVEN_EIGHT, SIX_EIGHT, { numerator: 5, denominator: 2 }]) {
     for (const beats of [0, 3.5, 8.75, 123.25, 1000]) {
-      const shown = formatPosition(beats, signature);
+      const shown = formatPosition(beats, steady(signature));
       expect(beatsOf(parsePosition(shown), signature), `${shown} in ${formatSignature(signature)}`).toBe(beats);
     }
   }

@@ -49,9 +49,8 @@ export function useSongEdit(
 ): SongEdit {
   const { view, choice, hand, run } = work;
   const { project, document } = view;
-  const { seen, width } = hand;
+  const { scale } = hand;
   const { own, show } = pick;
-  const scale = { seen, width, signature: project.transport.time_signature };
   const clip = own?.clip.id ?? null;
   const { asked, ask, before, pressed } = useTwice<Asked>((one) => liveAsked(one, document, project.tracks, clip));
   const several = useSongSeveral(work, pick, box);

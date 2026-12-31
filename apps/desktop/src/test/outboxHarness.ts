@@ -6,6 +6,7 @@ import type { Outcome } from "../logic/refusal";
 import { believedOf, commandsRequest } from "../logic/request";
 import type { Request, View } from "../types";
 import { view } from "./fixtures";
+import { tempoAtStart } from "../logic/timed";
 
 export const DOC = "00000000000000a1.0";
 export const NEXT_DOC = "00000000000000a1.1";
@@ -20,7 +21,7 @@ export const refused = (kind: "stale" | "rejected"): Outcome => ({ ok: false, re
 export const undo = (base: View) => commandsRequest([{ type: "undo" }], believedOf(base));
 /** いまのテンポから 1 上げる (相対的な操作)。 */
 export const faster = (base: View) =>
-  commandsRequest([{ type: "tempo_set", bpm: base.project.tempo + 1 }], believedOf(base));
+  commandsRequest([{ type: "tempo_set", bpm: tempoAtStart(base.project) + 1 }], believedOf(base));
 export const tempo = (bpm: number) => ({ project: { ...view().project, tempo: bpm } });
 
 /** 答えを、テストが決めた時に 1 つずつ返すアプリと、テストが進める時計。 */

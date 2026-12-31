@@ -25,7 +25,7 @@ export function PerformanceBar(props: Props) {
 }
 
 function Progress({ live, view, performing, performed }: Props & { live: SongRecording }) {
-  const { time_signature: signature, loop } = view.project.transport;
+  const { loop } = view.project.transport;
   // 数は、届いたらすぐに出す: 描くたびに読むのは、範囲のどこにいるかだけ。
   const where = usePlayhead(view, ({ beats }) => whereabouts(live.punch, loop, beats));
   const clips = useClipsSoFar(performed, view, where !== "ahead");
@@ -33,7 +33,7 @@ function Progress({ live, view, performing, performed }: Props & { live: SongRec
     <section className="recording-bar live" aria-label="演奏の録音">
       <output className="recording-said">
         <span className="recording-title">曲に録る</span>
-        <span className="recording-notes">{progressText(live, clips, signature, where)}</span>
+        <span className="recording-notes">{progressText(live, clips, view.project, where)}</span>
       </output>
       {live.began !== undefined && (
         <OpButton

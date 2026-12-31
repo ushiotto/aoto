@@ -7,6 +7,7 @@ import { RATES } from "./exportOrder";
 import { stated, type Stated } from "./premiseFiles";
 import { believedOf, expecting } from "./request";
 import { chosenSlot, slotsOf, type Chosen } from "./slots";
+import { tempoAtStart, tempoOfTheWholeSong } from "./timed";
 
 /** `output` は、起動中のアプリの出力と同じ (依頼には書かず、アプリが決める)。 */
 export const BOUNCE_RATES = ["output", ...RATES] as const;
@@ -77,10 +78,11 @@ export function parseTurns(typed: string): number | null {
 
 /** 書くものの長さ (`8 拍 · 0:04.0`)。曲の終わりの余韻の長さは、鳴らすまで分からない。書くものがなければ null。 */
 export function bounceLength(choices: BounceChoices, track: Track, view: View): string | null {
-  const said = (beats: number) => `${Number(beats.toFixed(3))} 拍 · ${formatLength((beats * 60) / view.project.tempo)}`;
+  const said = (beats: number, tempo = tempoAtStart(view.project)) =>
+    `${Number(beats.toFixed(3))} 拍 · ${formatLength((beats * 60) / tempo)}`;
   if (choices.what === "song") {
     const end = Math.max(0, ...songOf(track).map((own) => own.end));
-    return end === 0 ? null : `曲の頭から ${said(end)} + 余韻`;
+    return end === 0 ? null : `曲の頭から ${said(end, tempoOfTheWholeSong(view.project))} + 余韻`;
   }
   const own = bounceable(track, view).find(({ scene }) => scene === choices.scene);
   if (own === undefined) return null;

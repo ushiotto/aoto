@@ -1,14 +1,14 @@
 import { expect, test } from "vitest";
 import type { SongRecording } from "../types";
 import { drawnUntil, progressText, whereabouts } from "./performProgress";
+import { project } from "../test/fixtures";
 
-const FOUR = { numerator: 4, denominator: 4 };
 const LIVE = { turn: 3, began: 0, clips: 0, knobs: 0 };
 const punch = { start: 16, end: 32 };
 const NO_LOOP = { enabled: false, start: 0, end: 64 };
 const LOOP = { ...NO_LOOP, enabled: true };
 const said = (live: SongRecording, clips: number, beats: number, loop = NO_LOOP) =>
-  progressText(live, clips, FOUR, whereabouts(live.punch, loop, beats));
+  progressText(live, clips, project(), whereabouts(live.punch, loop, beats));
 
 test("without punch the bar says where recording began and how much there is", () => {
   expect(said({ turn: 1, clips: 0, knobs: 0 }, 0, 0)).toBe("再生すると録りはじめます");

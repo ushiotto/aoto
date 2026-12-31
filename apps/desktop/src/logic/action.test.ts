@@ -10,8 +10,9 @@ import {
   type ScreenCommand,
   type SentCommand,
 } from "./action";
+import { tempoAtStart } from "./timed";
 
-const faster: Intent = (now) => ({ type: "tempo_set", bpm: now.tempo + 1 });
+const faster: Intent = (now) => ({ type: "tempo_set", bpm: tempoAtStart(now) + 1 });
 const gone: Intent = () => null;
 interface Setting<P> {
   type: "device_set_param";

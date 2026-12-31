@@ -23,6 +23,7 @@ import type {
   View,
 } from "../types";
 import { lineOf } from "./linesSent";
+import { sentTime } from "./sentTime";
 
 const CONTENT: unique symbol = Symbol("content");
 type Kept<Summary> = Summary & { [CONTENT]: Clip };
@@ -222,7 +223,7 @@ export function createSentSongs() {
       ...rest,
       ...(samples && { samples: [...samples] }),
       ...(files && { asset_files: [...files] }),
-      project: { ...parts, tracks, ...(assets && { assets: [...assets] }) },
+      project: { ...parts, ...sentTime(project), tracks, ...(assets && { assets: [...assets] }) },
     };
   };
   return {

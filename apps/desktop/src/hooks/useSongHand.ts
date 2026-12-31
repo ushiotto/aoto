@@ -1,7 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { CLOSEST_BEAT, sightIn } from "../logic/songSight";
+import { CLOSEST_BEAT, sightIn, songEnd } from "../logic/songSight";
 import { isSeen, placed, slid, wheelTurn, widthOf, zoomed, type Sight } from "../logic/window";
 import { useZoomGestures } from "./useZoomGestures";
+import type { Scale } from "../logic/songRuler";
+import { meterOf } from "../logic/timed";
+import type { Project } from "../types";
 
 /** まだ測れていないあいだの、幅 (px)。 */
 const ROOM = 800;
@@ -12,6 +15,8 @@ export interface SongHand {
   end: number;
   /** 見えている範囲の幅 (px)。 */
   width: number;
+  /** 目盛りの描き方。手とキーが、拍と線を求めるのに使う。 */
+  scale: Scale;
   /** 行の並ぶ、スクロールする要素と、範囲と同じ幅の要素 (目盛り)。 */
   stage: RefObject<HTMLDivElement | null>;
   lane: RefObject<HTMLDivElement | null>;
@@ -46,8 +51,13 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
   return width;
 }
 
-/** 曲の見ている範囲を、ホイール・ピンチ・ボタン・キーで動かす。`end` は、曲の長さ (拍)。`stage` は、行の並ぶ要素。 */
-export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObject<HTMLDivElement | null>): SongHand {
+/** 曲の見ている範囲を、ホイール・ピンチ・ボタン・キーで動かす。`stage` は、行の並ぶ要素。 */
+export function useSongHand(
+  [held, hold]: HeldSight,
+  project: Project,
+  stage: RefObject<HTMLDivElement | null>,
+): SongHand {
+  const end = songEnd(project);
   const lane = useRef<HTMLDivElement>(null);
   const width = useWidth(lane);
   const change = (next: (seen: Sight) => Sight) => {
@@ -79,10 +89,12 @@ export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObje
   const whole = () => {
     hold(() => null);
   };
+  const seen = sightIn(held, end);
   return {
-    seen: sightIn(held, end),
+    seen,
     end,
     width,
+    scale: { seen, width, meter: meterOf(project) },
     stage,
     lane,
     zoomIn,
@@ -90,7 +102,7 @@ export function useSongHand([held, hold]: HeldSight, end: number, stage: RefObje
     whole,
     show: change,
     reveal: (beat) => {
-      change((seen) => (isSeen(seen, beat) ? seen : placed(beat - widthOf(seen) / 2, widthOf(seen), end)));
+      change((now) => (isSeen(now, beat) ? now : placed(beat - widthOf(now) / 2, widthOf(now), end)));
     },
   };
 }
