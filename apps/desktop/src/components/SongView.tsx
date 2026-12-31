@@ -24,7 +24,7 @@ type Props = SongDesk & Pick<LineDesk, "unread" | "host" | "showChain"> & { perf
 export function SongView({ unread, host, showChain, performed, ...props }: Props) {
   const { view, selected, run, line, showLine } = props;
   const { project } = view;
-  const { box, hand, hold, frame, count, moving, leave, ruler, target, rows, shown, away, isEmpty, ...lower } =
+  const { box, hand, hold, frame, count, fades, moving, leave, ruler, target, rows, shown, away, isEmpty, ...lower } =
     useSongWindow(props);
   const { door, open, bands } = lower;
   const { seen, width } = hand;
@@ -62,7 +62,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
         </div>
         <div className="song-over">
           <SongPlayhead view={view} seen={seen} width={width} />
-          <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : ""}</output>
+          <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : fades}</output>
         </div>
       </main>
       {line.open && (

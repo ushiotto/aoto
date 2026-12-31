@@ -16,7 +16,7 @@ export const isGroupEdit = (edit: KeyEdit): edit is GroupEdit => edit === "dupli
 /** 1 つにだけ効くキーを、いくつも選んで押したとき: 送らずに、わけを言う。 */
 export const ONE_ONLY: Explained = {
   explained: () => null,
-  refusal: () => "端を引く・分けるのは、1 つずつです。配置を 1 つだけ選んでください",
+  refusal: () => "端を引く・分ける・フェードを付けるのは、1 つずつです。配置を 1 つだけ選んでください",
 };
 
 /** 直すもの: 選んだ配置か、まだ ID の分からない写しなら、置いたところ。 */

@@ -18,9 +18,9 @@ test("wide placements are blocks with a name; notes and sounds are told apart", 
     ],
     bands: [],
     named: [
-      { x: 0, width: 40, clip: 1, name: "C1", kind: "notes", opens: true, closes: true },
-      { x: 40, width: 40, clip: 2, name: "C2", kind: "notes", opens: true, closes: true },
-      { x: 160, width: 40, clip: 3, name: "Loop", kind: "audio", opens: true, closes: true },
+      { own: song[0], x: 0, width: 40, clip: 1, name: "C1", kind: "notes", opens: true, closes: true },
+      { own: song[1], x: 40, width: 40, clip: 2, name: "C2", kind: "notes", opens: true, closes: true },
+      { own: SOUND, x: 160, width: 40, clip: 3, name: "Loop", kind: "audio", opens: true, closes: true },
     ],
   });
 });
@@ -77,6 +77,8 @@ test("songs are compared by value, and a missing one is not an empty one", () =>
   const song = [placement(1, 0, 4), placement(2, 4, 8)];
   expect(drawsAlike(song, structuredClone(song))).toBe(true);
   expect(drawsAlike(song, [placement(1, 0, 4), placement(2, 4, 9)])).toBe(false);
+  expect(drawsAlike([SOUND], [{ ...SOUND, fade_in: 1 }])).toBe(false);
+  expect(drawsAlike([SOUND], [{ ...SOUND, fade_out: 1 }])).toBe(false);
   expect(drawsAlike(song, song.slice(1))).toBe(false);
   const renamed = [placement(1, 0, 4), placement(2, 4, 8, 2)];
   expect(drawsAlike(song, renamed)).toBe(false);

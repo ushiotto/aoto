@@ -59,6 +59,8 @@ export const FIELDS = [
   { file: "WarpBar", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },
   { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
   { file: "PlaceOffset", open: openPlaced, name: "中身の始まり (拍)", typed: "200000000", shown: "0" },
+  { file: "PlaceFades", open: openPlaced, name: "入りのフェード (拍)", typed: "33", shown: "0" },
+  { file: "PlaceFades", open: openPlaced, name: "終わりのフェード (拍)", typed: "34", shown: "0" },
   { file: "LfoRow", open: openLfos, name: "LFO 2 の種", typed: "4294967295", shown: "7" },
   { file: "PadKeys", open: openPads, name: /C1 Kick のノート$/u, typed: "100", shown: "36" },
   { file: "PadKeys", open: openPads, name: /C1 Kick の強さの下限$/u, typed: "100", shown: "1" },
