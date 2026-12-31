@@ -17,7 +17,7 @@ use crate::progress::Progress;
 use crate::quarantine::Verified;
 use crate::removal::Expired;
 use crate::save::is_temporary_of;
-use crate::{quarantine, FileError, Files};
+use crate::{quarantine, Disk, FileError, Files};
 
 /// アセットのフォルダに aoto が置く、音声ではないもの。
 fn is_furniture(name: &OsStr) -> bool {
@@ -252,7 +252,8 @@ fn needs(
 ) -> Result<(), FileError> {
     // 開けない (開けるファイルの数が尽きたときも) のを、「ない」と言わない。
     folder.exists(files)?;
-    let states = folder.check(files, needed, Depth::Quick);
+    // 片付けを始めるときは、アプリの錠の中で見ている。身代わりのディスクには、まだ見えない (`looks.rs` の「0 回」は、これを数えていない)。
+    let states = folder.check(&Disk, needed, Depth::Quick);
     let missing = states
         .iter()
         .filter(|state| **state != AssetCheck::Ok)
