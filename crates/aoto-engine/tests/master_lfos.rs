@@ -245,11 +245,17 @@ fn a_depth_changed_in_silence_is_there_when_the_sound_begins() {
     let host = [Host::Master];
     for late in [false, true] {
         for to in [To::Volume, To::Gain] {
-            let stage = band(late, 0.0, &[(1.0, 0.5)]);
+            // ノートは、鳴っているクリップの途中 (12,000 フレーム) から。音量は、そのすぐ前で変えてもよい。
+            // デバイスは、クリップが鳴っていれば、トラックのものと同じく 5 ms で動く。
+            let stage = band(late, 0.5, &[(0.0, 4.0)]);
             let before = swayed(stage, &host, to, slow);
             let target = match to {
                 To::Volume => "track_mix/volume_db".to_owned(),
                 To::Gain => gain(&before, Host::Master),
+            };
+            let changes = match to {
+                To::Volume => 11_900,
+                To::Gain => 11_000,
             };
             let deeper = Command::LfoSetDepth {
                 track: Host::Master,
@@ -263,7 +269,7 @@ fn a_depth_changed_in_silence_is_there_when_the_sound_begins() {
                 RenderPlan::new(Generation::FIRST, own.project(), own.runtime(), SR)
             };
             assert!(plan(&before) != plan(&after));
-            let changed = play(before.clone(), &[(6_000, vec![deeper])], 480);
+            let changed = play(before.clone(), &[(changes, vec![deeper])], 480);
             let own = play(after, &[], 480);
             assert_eq!(first_difference(&changed, &own), None, "{late} {to:?}");
             assert!(apart(&own, &play(before, &[], 480)) > 0.02, "{late} {to:?}");
