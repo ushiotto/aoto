@@ -5,7 +5,7 @@
 use aoto_cases::stored::fixture;
 
 use aoto_core::{Command, Session};
-use aoto_file::format::{decode, encode, CURRENT_VERSION};
+use aoto_file::format::{decode, encode};
 use aoto_file::validation::validate;
 use proptest::prelude::*;
 use serde_json::{json, Value};
