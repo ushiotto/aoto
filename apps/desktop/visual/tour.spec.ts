@@ -18,6 +18,7 @@ import {
   pressAll,
   pressQuietly,
 } from "./app";
+import { expectAnswer } from "./answers";
 import { listControls } from "./controls";
 import { DESIGN_MESSAGE, designProblems, hiddenParts, namesIn, ROOM_MESSAGE } from "./designGuard";
 import { unmapped } from "./featureMap";
@@ -63,7 +64,7 @@ for (const shot of SHOTS) {
       if (sent?.op !== "dispatch") throw new Error(`「${name}」を押しても Command が送られませんでした。`);
       expect(toCli(sent.command)).toBe(toCli(step.command));
       await expect(status.getByText(`$ ${requestToCli(sent)}`, { exact: true })).toBeVisible();
-      await expect(status.locator("span.result")).toHaveText("error" in step ? step.error : "ok");
+      await expectAnswer(status, step);
     }
     if (shot.last !== undefined) await pressQuietly(page, shot.last);
     if (shot.chain) await openChain(page, shot.chain);

@@ -34,6 +34,7 @@ use crate::mixer::MixParam;
 use crate::parameters::{ParamError, ParamId, ParamValue, Range, Scaling};
 use crate::project::{Project, SameBits};
 use crate::routing::RoutingError;
+use crate::value_error::ValueError;
 
 /// プロジェクト 1 つの割り当ての数の上限。
 pub const MAX_MAPPINGS: usize = 512;
@@ -169,10 +170,6 @@ pub struct Mapping {
     pub range: Option<MapRange>,
 }
 
-fn invalid(problem: impl Into<String>) -> CommandError {
-    CommandError::InvalidValue(problem.into())
-}
-
 // ---- 出どころ ----
 
 impl MapSource {
@@ -188,24 +185,20 @@ impl MapSource {
             control,
         } = self;
         if !(1..=16).contains(channel) {
-            return Err(invalid(format!(
-                "a MIDI channel must be 1 to 16, not {channel}"
-            )));
+            return Err(ValueError::MidiChannel { found: *channel }.into());
         }
         if input
             .as_ref()
             .is_some_and(|id| id.is_empty() || id.len() > MAX_INPUT_BYTES)
         {
-            return Err(invalid(format!(
-                "the id of a MIDI input must be 1 to {MAX_INPUT_BYTES} bytes long"
-            )));
+            return Err(ValueError::MidiInput.into());
         }
         match control {
-            MapControl::Cc(number) if *number > MAX_MAPPED_CC => Err(invalid(format!(
-                "only CC 0 to {MAX_MAPPED_CC} can be mapped, not {number}: the rest are channel mode messages"
-            ))),
+            MapControl::Cc(number) if *number > MAX_MAPPED_CC => {
+                Err(ValueError::MidiCc { found: *number }.into())
+            }
             MapControl::Note(number) if *number > 127 => {
-                Err(invalid(format!("a MIDI note must be 0 to 127, not {number}")))
+                Err(ValueError::MidiNote { found: *number }.into())
             }
             MapControl::Cc(_) | MapControl::Note(_) => Ok(()),
         }
@@ -344,11 +337,13 @@ impl Dial {
         let (_, full, whole) = self.scale();
         for value in [range.from, range.to] {
             if !(full.from..=full.to).contains(&value) || (whole && value.fract() != 0.0) {
-                let kind = if whole { "a whole number " } else { "" };
-                return Err(invalid(format!(
-                    "the range of this mapping must stay {kind}between {} and {}, found {value}",
-                    full.from, full.to
-                )));
+                return Err(ValueError::MapRange {
+                    whole,
+                    from: full.from,
+                    to: full.to,
+                    found: value,
+                }
+                .into());
             }
         }
         Ok(())
@@ -446,9 +441,7 @@ impl<T, D, S, M> MapTarget<T, D, S, M> {
     /// 値の先に、ノートを割り当てようとしたとき。
     pub fn accepts(&self, control: MapControl) -> Result<(), CommandError> {
         if self.dial().is_some() && matches!(control, MapControl::Note(_)) {
-            return Err(invalid(
-                "a note cannot set a value: map a CC to it, or map the note to an operation",
-            ));
+            return Err(ValueError::NoteSetsNoValue.into());
         }
         Ok(())
     }
@@ -690,8 +683,8 @@ impl Mapping {
         match (self.target.dial(), self.range) {
             (Some(dial), Some(range)) => dial.check(range),
             (None, None) => Ok(()),
-            (Some(_), None) => Err(invalid("the mapping of a value needs a range")),
-            (None, Some(_)) => Err(invalid("the mapping of an operation has no range")),
+            (Some(_), None) => Err(ValueError::MappingWithoutRange.into()),
+            (None, Some(_)) => Err(ValueError::MappingWithRange.into()),
         }
     }
 
@@ -734,11 +727,11 @@ impl Project {
             } else {
                 self.track(track)?
             };
-            Ok(found.id)
+            Ok::<_, CommandError>(found.id)
         };
         let device = |device: DeviceRef| {
             let MapTarget::DeviceParam { track, param, .. } = target else {
-                return Err(invalid("this target has no device"));
+                return Err(ValueError::TargetWithoutDevice.into());
             };
             let (_, _, found) = self.device_position(track, device)?;
             let missing = ParamError::NoSuchParam {
@@ -755,7 +748,7 @@ impl Project {
         };
         let knob = |own: MacroRef| {
             let MapTarget::Macro { track, .. } = target else {
-                return Err(invalid("this target has no macro"));
+                return Err(ValueError::TargetWithoutMacro.into());
             };
             Ok(self.find_macro(track, own)?.id)
         };
@@ -860,14 +853,12 @@ impl Project {
 }
 
 fn twice(source: &MapSource) -> CommandError {
-    invalid(format!("{source} is already mapped to this target"))
+    ValueError::AlreadyMapped(source.clone()).into()
 }
 
 pub(crate) fn check_mapping_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_MAPPINGS {
-        return Err(invalid(format!(
-            "a project holds at most {MAX_MAPPINGS} MIDI mappings"
-        )));
+        return Err(ValueError::TooManyMappings.into());
     }
     Ok(())
 }

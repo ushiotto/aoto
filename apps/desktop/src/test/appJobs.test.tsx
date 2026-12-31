@@ -78,7 +78,7 @@ test("a cancelled save says that nothing was changed", async () => {
     expect(lastRequest()).toEqual(SAVE);
   });
   endJob(JOB, SAVE, { kind: "cancelled", message: "asked" });
-  expect(await screen.findByText("やめました。何も変わっていません: asked")).toBeDefined();
+  expect(await screen.findByTitle("やめました。何も変わっていません: asked")).toBeDefined();
 });
 
 test("closing after a save waits for the job, can cancel it from the dialog, and then does not quit", async () => {

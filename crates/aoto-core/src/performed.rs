@@ -15,6 +15,7 @@ use crate::ids::IdAllocator;
 use crate::project::{Clip, Project, Track};
 use crate::song::{clear, in_beats, Laid, Placement, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACEMENT};
 use crate::time::Beats;
+use crate::value_error::ValueError;
 use crate::{ClipId, TrackId};
 
 /// トラック 1 本に並べるもの。始まりの順で、重ならない。
@@ -116,9 +117,7 @@ impl Project {
         for Performed { track, stretches } in performed {
             let all = stretches.iter();
             if each.iter().any(|(own, _)| own == track) || !in_order(stretches) {
-                return Err(CommandError::InvalidValue(
-                    "a performance names each track once, in the order of the song".to_owned(),
-                ));
+                return Err(ValueError::MixedPerformance.into());
             }
             let Some(own) = self.tracks.iter().find(|own| own.id == *track) else {
                 laying.left_out += all.filter(|own| own.clip.is_some()).count();

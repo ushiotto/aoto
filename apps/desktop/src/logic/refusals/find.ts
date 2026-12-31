@@ -1,5 +1,5 @@
 // 断られた理由が指しているものを、いま画面にあるプロジェクトから探す。
-import type { DeviceId, MacroId, PadId, Project, RackChainId, RackId, Ref, TrackId } from "../../types";
+import type { DeviceId, MacroId, PadId, PlacementRef, Project, RackChainId, RackId, Ref, TrackId } from "../../types";
 import { nameOf } from "../devices";
 import { hostsOf, type ChainHost } from "../host";
 import { macroViews } from "../macros";
@@ -76,5 +76,11 @@ export function finderIn(project: Project) {
     const own = tracks.flatMap(({ pads = [] }) => pads).find((pad) => pad.id === id);
     return byId("パッド", id, own && padLabel(project, own));
   };
-  return { trackNamed, deviceNamed, rackNamed, chainNamed, macroNamed, padNamed };
+  /** 曲の配置。名前は、中のクリップのもの。 */
+  const placementNamed = (ref: PlacementRef): Named => {
+    const all = tracks.flatMap(({ song }) => song?.placements ?? []);
+    const own = typeof ref === "number" ? undefined : all.find(({ clip }) => clip.id === ref.clip);
+    return { noun: "配置", ref, known: own && quoted(own.clip.name) };
+  };
+  return { placementNamed, trackNamed, deviceNamed, rackNamed, chainNamed, macroNamed, padNamed };
 }

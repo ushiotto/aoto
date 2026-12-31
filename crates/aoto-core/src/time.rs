@@ -46,7 +46,9 @@ const _: () = assert!(
      TICKS_PER_BEAT を増やすか、MAX_SAMPLE_RATE_HZ を下げるか、MIN_BPM を上げてください"
 );
 
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "name", rename_all = "snake_case")]
 pub enum TimeError {
     #[error("tempo must be between {MIN_BPM} and {MAX_BPM} BPM")]
     BpmOutOfRange,

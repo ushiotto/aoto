@@ -59,7 +59,8 @@ mod heard;
 use aoto_core::{
     merged, Automated, Automation, Beats, Clip, ClipId, Command, CommandClass, CommandError, Drawn,
     EnvelopeTarget, EnvelopeTargetRef, Hand, Host, HostRef, LineHomeRef, ParamValue, Position,
-    Project, Ref, ResumeScope, Session, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP,
+    Project, Ref, ResumeScope, Session, Stroke, TrackId, ValueError, Written,
+    MAX_ENVELOPES_PER_CLIP,
 };
 use aoto_ipc::{
     DocumentId, Expected, HandGrip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
@@ -635,10 +636,10 @@ impl App {
                 .and_then(|index| commands.get(index));
             let command = command.ok_or_else(|| {
                 let count = commands.len();
-                CommandError::InvalidValue(format!(
-                    "a move names command {}, but there are {count}",
-                    own.command
-                ))
+                CommandError::from(ValueError::MoveOfNoCommand {
+                    command: own.command,
+                    count,
+                })
             })?;
             command.check_move(own.value)?;
         }
