@@ -1,5 +1,5 @@
 // 画面全体の状態と、その移り変わり。React にも Tauri にも依存しない。
-import type { AudioReport, PlayheadChange, ProtectionChange, Request, View } from "../types";
+import type { AudioReport, ProtectionChange, Request, View } from "../types";
 import { changedBy, NOTHING_ASIDE, working, type Aside, type LastRun } from "./aside";
 import { NO_FILE_NOTES, noted, notesUnder, type BehindNotice, type FileNotes } from "./sessionFiles";
 import {
@@ -23,7 +23,6 @@ import {
   type Lists,
   type MidiNotice,
 } from "./dialogs";
-import { corrected } from "./playhead";
 import { drawnIn, landedAt, NOTHING_PICKED, pick, pickedIn, repicked, type PickEvent, type Picked } from "./picked";
 
 export type { AudioNotice } from "./audio";
@@ -33,9 +32,10 @@ export type { RecordingNotice } from "./recording";
 export type { LastRun } from "./aside";
 export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
+import { NO_NEWS, toldNews, withNews, type News, type NewsEvent } from "./news";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
 
-export interface SessionState extends Dialogs, Lists, Picked, Aside, FileNotes {
+export interface SessionState extends Dialogs, Lists, Picked, Aside, FileNotes, News {
   view: View | null;
   /**
    * クリップの欄に出す表示。開いているクリップの中身がそろっていれば `view` そのもの。同じクリップの新しい中身を待つあいだは、前の
@@ -46,8 +46,6 @@ export interface SessionState extends Dialogs, Lists, Picked, Aside, FileNotes {
   unopened: string | null;
   /** 開いている、曲の時間の線の点を読めない理由。 */
   unread: string | null;
-  /** 最後に届いた、再生位置の訂正。答えより先に届くことがあるので、その答えが来るまで取っておく。 */
-  moved: PlayheadChange | null;
   last: LastRun;
   /** 答えがなかなか返らない依頼の行。待っていなければ null。 */
   waiting: string | null;
@@ -72,7 +70,7 @@ export const INITIAL_SESSION: SessionState = {
   drawn: null,
   unopened: null,
   unread: null,
-  moved: null,
+  ...NO_NEWS,
   last: { line: requestToCli({ op: "show" }) },
   waiting: null,
   ...NOTHING_PICKED,
@@ -96,11 +94,10 @@ export type SessionEvent =
   | { kind: "failed"; line: string | null; error: string; full?: string; dropped: number }
   | { kind: "waiting"; request: Request }
   | { kind: "external"; view: View; request: Request }
-  | { kind: "samples"; view: View }
   /** 開いたクリップを読んだ答えと、読めない理由 (src/logic/openClip.ts)。`unread` は、開いている線のもの (src/logic/openLine.ts)。 */
   | { kind: "opened"; view: View }
   | { kind: "unopened" | "unread"; why: string | null }
-  | { kind: "moved"; change: PlayheadChange }
+  | NewsEvent
   | PickEvent
   | ListNotice
   | BehindNotice
@@ -125,7 +122,14 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   const sameDocument = state.view?.document === view.document;
   const picked = pickedIn(state, view.project, sameDocument ? (state.view?.project ?? null) : null);
   const open = stillOpen(state, view.project, sameDocument);
-  return { ...state, view: corrected(view, state.moved), last, ...picked, ...open, ...notesUnder(state, view) };
+  return {
+    ...state,
+    view: withNews(view, state),
+    last,
+    ...picked,
+    ...open,
+    ...notesUnder(state, view),
+  };
 }
 
 /**
@@ -192,9 +196,6 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       const known = working(changedBy(state, event.request), event.view);
       return noted(show(known, event.view, last), event.request, event.view);
     }
-    case "samples":
-      // 誰かの操作ではないので、下の帯の行は変えない。
-      return show(state, event.view, state.last);
     case "opened":
       return isNewer(event.view, state.view)
         ? show(working(state, event.view), event.view, state.last)
@@ -202,8 +203,10 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     case "unopened":
     case "unread":
       return { ...state, [event.kind]: event.why };
+    // 誰かの操作ではないので、下の帯の行は変えない。
+    case "samples":
     case "moved":
-      return { ...state, moved: event.change, view: state.view && corrected(state.view, event.change) };
+      return { ...state, ...toldNews(state, event) };
     case "selected":
     case "lifted":
     case "song":

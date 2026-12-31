@@ -3,8 +3,9 @@ import { act, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { gripLeft } from "../logic/waveform";
 import * as api from "../api";
-import { external, lastRequest, live, requests, seen, sent, tellSamples } from "./appHarness";
+import { external, lastRequest, live, requests, seen, sent } from "./appHarness";
 import { down, hold, move, settled, turnsSent, up } from "./chainHarness";
+import { tellSamples } from "./sampleNews";
 import {
   drawn,
   face,
@@ -69,7 +70,7 @@ test("the outline is asked for once when the sound is ready, and again only for 
   expect(outlinesAsked()).toBe(0);
   expect(shape()).toBe("");
   expect(face().getByText(/読み込んでいます/u)).toBeDefined();
-  tellSamples({ samples: [loaded(40)] });
+  tellSamples([loaded(40)]);
   await drawn();
   expect(outlinesAsked()).toBe(1);
   // 値を動かしても、ほかの変更が届いても、尋ね直さない。
@@ -84,7 +85,7 @@ test("the outline is asked for once when the sound is ready, and again only for 
     external({ revision: 2, project: swapped, samples: [loaded(40, "loading")] }, { op: "show" });
   });
   expect(shape()).toBe("");
-  tellSamples({ samples: [loaded(40)] });
+  tellSamples([loaded(40)]);
   await drawn();
   expect(outlinesAsked()).toBe(2);
 });
@@ -199,7 +200,7 @@ test("a sample over the budget offers another choice, and the missing one leads 
       .getByRole("button", { name: /kick\.wav/u })
       .getAttribute("aria-pressed"),
   ).toBe("true");
-  tellSamples({ samples: [loaded(40, "missing")] });
+  tellSamples([loaded(40, "missing")]);
   await user.click(face().getByRole("button", { name: "足りないファイル…" }));
   expect(screen.getByRole("alertdialog", { name: "音声ファイル" })).toBeDefined();
   expect(requests()).toEqual([]);

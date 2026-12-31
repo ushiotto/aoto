@@ -1273,11 +1273,7 @@ fn recorded_saved_and_rendered(with: bool) -> (Vec<u32>, String, Vec<u32>) {
     studio.edit(Command::TransportStop);
     let sound = studio.sound();
     let load = loads.try_recv().expect("the take is read");
-    studio
-        .state
-        .load_through(load)
-        .expect("a read")
-        .expect("loaded");
+    studio.state.load_through(load).expect("loaded");
     hear(&mut studio);
     let path = studio.dir.join("song.aoto");
     let view = studio.run(&Request::Save {

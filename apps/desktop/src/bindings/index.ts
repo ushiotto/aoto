@@ -275,6 +275,7 @@ export type { SampleOutline } from "./SampleOutline";
 export type { SampleState } from "./SampleState";
 export type { SampleStatus } from "./SampleStatus";
 export type { SamplerSettings } from "./SamplerSettings";
+export type { SamplesChange } from "./SamplesChange";
 export type { SatShape } from "./SatShape";
 export type { ScaleOutside } from "./ScaleOutside";
 export type { ScaleRoot } from "./ScaleRoot";

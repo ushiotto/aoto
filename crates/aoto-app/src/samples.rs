@@ -3,7 +3,7 @@
 //! ```text
 //! 依頼が通る ─▶ 要るもの (トラックの順。中はシーンの順) のうち、まだないものを 1 つ選ぶ ─▶ Load (長い。App の外)
 //!     ▲                                                                              │
-//!     └──────────── App::execute(Loaded): 置き場に入れ、鳴らす側へ渡す (短い) ◀───────┘
+//!     └──────────── App::loaded(Loaded): 置き場に入れ、鳴らす側へ渡す (短い) ◀────────┘
 //! ```
 //!
 //! - 要るものは、そのつど文書から決める ([`fitting`])。始めた・終わったを別に覚えて合わせるものがないので、Undo でも、
@@ -43,8 +43,8 @@ pub const SAMPLE_BUDGET_BYTES: u64 = 512 << 20;
 
 /// 音の読み込みを進める先。アプリ本体が、スレッドを 1 つ持ってつなぐ ([`crate::App::with_loader`])。
 ///
-/// 受け取ったものを [`Load::run`] し、返ったものを、同じ `App` の [`crate::App::execute`] に渡す。
-/// `execute` の中から呼ばれるので、待たず、`App` に戻らない。
+/// 受け取ったものを [`Load::run`] し、返ったものを、同じ `App` の [`crate::App::loaded`] に渡す。
+/// `App` の中から呼ばれるので、待たず、`App` に戻らない。
 pub trait SampleLoader: Send {
     /// 読み込みを渡す。前に渡したものの [`Loaded`] を受け取るまで、次は渡さない。
     ///
@@ -62,7 +62,7 @@ impl SampleLoader for Sender<Load> {
 }
 
 /// 音 1 つの読み込みか、読めなかった音のファイルが変わったかを見ること。`App` を借りていないので、ほかのスレッドで進められる。
-#[must_use = "run して、返ったものを App::execute に渡すまで、次の読み込みは始まらない"]
+#[must_use = "run して、返ったものを App::loaded に渡すまで、次の読み込みは始まらない"]
 pub struct Load {
     files: jobs::Disk,
     folder: AssetFolder,
@@ -76,8 +76,8 @@ enum Task {
     Look(Vec<SoundKey>),
 }
 
-/// 終わった読み込み。[`crate::App::execute`] に渡す。
-#[must_use = "App::execute に渡すまで、次の読み込みは始まらない"]
+/// 終わった読み込み。[`crate::App::loaded`] に渡す。
+#[must_use = "App::loaded に渡すまで、次の読み込みは始まらない"]
 pub struct Loaded {
     /// どの [`Load`] のものか。
     progress: Arc<Progress>,
@@ -458,8 +458,14 @@ impl Library {
         failed.is_none_or(|failed| failed.may_pass(&self.shelf, folder))
     }
 
-    /// `seen` は、読む前の見え方。そのあとで消えたのなら、覚えるのは「ない」: 戻ってきたときに、変わったと分かる。
-    fn fail(&mut self, key: SoundKey, why: Unloaded, folder: Option<PathBuf>, seen: AssetCheck) {
+    /// `seen` は、読む前の見え方。そのあとで消えたのなら、覚えるのは「ない」: 戻ってきたときに、変わったと分かる。返すのは、覚えた見え方。
+    fn fail(
+        &mut self,
+        key: SoundKey,
+        why: Unloaded,
+        folder: Option<PathBuf>,
+        seen: AssetCheck,
+    ) -> AssetCheck {
         let seen = match why {
             Unloaded::Missing => AssetCheck::Missing,
             _ => seen,
@@ -467,15 +473,14 @@ impl Library {
         let place = Place { folder, seen };
         let held = (why == Unloaded::NoMemory).then(|| self.shelf.bytes());
         self.failed.insert(key, Failed { why, place, held });
+        seen
     }
 
-    /// 終わった読み込みを受け取る。返すのは、文書から見えるものが変わったか。
-    pub(crate) fn take(&mut self, loaded: Loaded) -> bool {
+    /// 終わった読み込みを受け取る。文書から見えるものが変わったら、読んだ音の中身と、そのファイルの見え方を返す。
+    pub(crate) fn take(&mut self, loaded: Loaded) -> Option<(Identity, AssetCheck)> {
         let Loaded { progress, outcome } = loaded;
         let running = (self.running).take_if(|it| Arc::ptr_eq(&it.progress, &progress));
-        let Some(Running { folder, doing, .. }) = running else {
-            return false;
-        };
+        let Running { folder, doing, .. } = running?;
         match (doing, outcome) {
             (Doing::Reading(key, room), Outcome::Read(read)) => {
                 let failed = match read {
@@ -490,11 +495,12 @@ impl Library {
                 };
                 match failed {
                     // やめたのは、ファイルのせいではない。要るなら、次に、はじめから読む。
-                    Some((Unloaded::Cancelled, _)) => return false,
-                    Some((why, seen)) => self.fail(key, why, Some(folder), seen),
-                    None => {}
+                    Some((Unloaded::Cancelled, _)) => None,
+                    Some((why, seen)) => {
+                        Some((*key.content(), self.fail(key, why, Some(folder), seen)))
+                    }
+                    None => Some((*key.content(), AssetCheck::Ok)),
                 }
-                true
             }
             (Doing::Looking, Outcome::Looked(seen)) => {
                 let changed = |key: &SoundKey, place: &Place| {
@@ -502,14 +508,14 @@ impl Library {
                         && seen.get(key).is_some_and(|seen| *seen != place.seen)
                 };
                 (self.failed).retain(|key, failed| !changed(key, &failed.place));
-                false
+                None
             }
             // 1 つの `Load` は、頼んだことだけを返す。
             (Doing::Reading(_, room), Outcome::Looked(_)) => {
                 self.shelf.give_back(room);
-                false
+                None
             }
-            (Doing::Looking, Outcome::Read(_)) => false,
+            (Doing::Looking, Outcome::Read(_)) => None,
         }
     }
 }
@@ -635,10 +641,10 @@ mod tests {
             loader.finish().expect("sound")
         };
         let held = next(&first).expect("the first");
-        assert!(end(held, Ok(sound())));
+        assert!(end(held, Ok(sound())).is_some());
         let lent = library.borrow_mut().lend(&first);
         let key = next(&second).expect("the second");
-        assert!(end(key, Err(Unloaded::NoMemory)));
+        assert!(end(key, Err(Unloaded::NoMemory)).is_some());
         let state = || library.borrow().states(&second, &Samples::NONE)[0].state;
         assert_eq!(state(), SampleStatus::NoMemory);
         assert!(next(&second).is_none(), "何も空いていない");
