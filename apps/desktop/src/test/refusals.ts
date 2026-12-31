@@ -8,20 +8,24 @@ export { REFUSALS } from "../bindings/REFUSALS";
 /** 見本の指すものが、1 つもない。 */
 export const NOTHING: Project = { ...project({ tracks: [] }), scenes: [] };
 const FILTER = 104;
-/** トラック「Bass」(ID 1) と、そのフィルター (104) の入ったラック (7。チェーン 8 とマクロ 9)、リターン「Room」(ID 2)。 */
+const VERSE = { id: 60, changed_at: 1, name: "Verse", length_beats: 4, notes: 0 };
+/** トラック「Bass」(ID 1) と、そのフィルター (104) の入ったラック (7。チェーン 8 とマクロ 9)、曲に置いた「Verse」(60)、リターン「Room」(ID 2)。 */
 export const SOMETHING: Project = project({
   tracks: [
-    track({
-      id: 1,
-      name: "Bass",
-      racks: [
-        {
-          id: 7,
-          chains: [{ id: 8, name: "Dry", gain_db: 0, muted: false, devices: [FILTER] }],
-          macros: [{ id: 9, name: "Bite", value: 0, targets: [] }],
-        },
-      ],
-    }),
+    {
+      song: { at: 1, placements: [{ start: 0, end: 4, offset: 0, clip: VERSE }] },
+      ...track({
+        id: 1,
+        name: "Bass",
+        racks: [
+          {
+            id: 7,
+            chains: [{ id: 8, name: "Dry", gain_db: 0, muted: false, devices: [FILTER] }],
+            macros: [{ id: 9, name: "Bite", value: 0, targets: [] }],
+          },
+        ],
+      }),
+    },
     track({ id: 2, name: "Room", role: "return", clips: [] }),
   ],
 });

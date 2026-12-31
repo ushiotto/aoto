@@ -55,6 +55,7 @@ const ENDS: Exclude<TakeEnd, "asked" | "punched_out">[] = [
   "too_long",
   "crowded",
   "song_full",
+  "clip_left",
   "quit",
 ];
 test("every end that was not asked for has its own words", () => {

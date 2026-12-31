@@ -451,16 +451,11 @@ fn a_copy_fills_every_limit_and_never_passes_it() {
         json!({"type": "arrange_add", "track": 1, "scene": 1, "start": f64::from(at), "length": 1.0})
     }));
     let cases = [
-        ("at most 64 tracks", "track_add", vec![], 64 - 1),
+        ("TooManyTracks", "track_add", vec![], 64 - 1),
         ("TooManyReturns", "return_add", vec![], 12 - 1),
         ("TooManyHistories", "track_add", eight("delay"), 96 / 8 - 1),
         ("TooManyKeys", "track_add", keyed, 128 / 8 - 1),
-        (
-            "at most 4096 placements",
-            "track_add",
-            laid,
-            4_096 / 128 - 1,
-        ),
+        ("TooManyPlacements", "track_add", laid, 4_096 / 128 - 1),
     ];
     // `name` は、断るわけの中の言葉。
     for (name, add, more, copies) in cases {
@@ -496,7 +491,7 @@ fn a_group_that_does_not_fit_whole_leaves_nothing() {
     }
     let (before, depth) = (session.project().clone(), session.undo_depth());
     let refused = format!("{:?}", session.dispatch(&duplicate(3)));
-    assert!(refused.contains("at most 64 tracks"), "{refused}");
+    assert!(refused.contains("TooManyTracks"), "{refused}");
     assert_eq!(session.project(), &before);
     assert_eq!(session.undo_depth(), depth);
     // 断ったあとも、ID の続きは変わらない。

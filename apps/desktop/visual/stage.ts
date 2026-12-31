@@ -3,6 +3,7 @@ import type { FileDrag } from "../src/api";
 import type {
   AudioReport,
   Command,
+  CommandError,
   Aftermath,
   Meter,
   Meters,
@@ -35,7 +36,7 @@ export type Step =
       refused_keys?: RefusedKeys[];
       aftermath?: Aftermath;
     }
-  | { command: Command; error: string };
+  | { command: Command; error: string; why: CommandError };
 
 /** 台本 (visual/scripts/<名前>.ts)。 */
 export interface Script {

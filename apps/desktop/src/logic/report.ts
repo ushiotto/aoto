@@ -1,7 +1,7 @@
 // 送った依頼の結果を、画面の状態に伝える出来事と、下の帯の文にする。React にも Tauri にも依存しない。
 import { requestToCli } from "./cli";
 import type { Delivery } from "./outbox";
-import { notMade, refusalText, refusalTitle, reloadsAfter } from "./refusal";
+import { briefly, notMade, reloadsAfter } from "./refusal";
 import type { SessionEvent, SessionState } from "./session";
 
 export type { Delivery, SessionState };
@@ -30,7 +30,9 @@ export function reportOf(delivery: Delivery, quiet = false): { event: SessionEve
   const stopped = request.op === "sound_search" && !outcome.ok && outcome.refusal.kind === "cancelled";
   const line = quiet || stopped ? null : requestToCli(request);
   if (!outcome.ok) {
-    const [error, full] = [refusalText(outcome.refusal), refusalTitle(outcome.refusal)];
+    // 帯には、種類で言える文だけ。アプリの英語の文は、ポインターを重ねると出る。
+    const { short, full } = briefly(outcome.refusal);
+    const error = short ?? full;
     return {
       event: { kind: "failed", line, error, ...(full === error ? {} : { full }), dropped },
       reload: reloadsAfter(outcome.refusal) && !(quiet && outcome.refusal.kind === "stale"),

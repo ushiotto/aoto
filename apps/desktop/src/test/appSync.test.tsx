@@ -99,7 +99,7 @@ test("a stale answer reloads exactly once, tells the user, and nothing is sent a
   await user.click(faster());
 
   expect(
-    await screen.findByText("画面の外で変更されていたので、実行せずに読み直しました: revision is 1"),
+    await screen.findByTitle("画面の外で変更されていたので、実行せずに読み直しました: revision is 1"),
   ).toBeDefined();
   expect(await screen.findByText("140.00")).toBeDefined();
   // 送ったのは最初の 1 つだけ (見ていた revision 0 を前提に)。読み直しは 1 回 (起動時と合わせて 2 回)。
@@ -201,11 +201,11 @@ test("a note that the CLI deletes in the middle of a drag is not edited: no requ
 // 断りは種類 (kind) で見分ける。文面は読まない。
 test.each<{ refusal: Refusal; text: string; read: number }>([
   { refusal: { kind: "rejected", message: "no such track" }, text: "no such track", read: 1 },
-  { refusal: { kind: "stale", message: "moved on" }, text: "実行せずに読み直しました: moved on", read: 2 },
-  { refusal: { kind: "outcome_unknown", message: "lost" }, text: "もう 1 度は実行せずに読み直しました: lost", read: 2 },
-  { refusal: { kind: "protocol_mismatch", message: "v6" }, text: "aoto を更新してください: v6", read: 1 },
+  { refusal: { kind: "stale", message: "moved on" }, text: "実行せずに読み直しました", read: 2 },
+  { refusal: { kind: "outcome_unknown", message: "lost" }, text: "もう 1 度は実行せずに読み直しました", read: 2 },
+  { refusal: { kind: "protocol_mismatch", message: "v6" }, text: "aoto を更新してください", read: 1 },
   // 実行されたが、書き出しを確かめられなかった: 状態は変わっているので、読み直す。同じ依頼は送り直さない。
-  { refusal: { kind: "not_durable", message: "replaced" }, text: "もう 1 度保存してください: replaced", read: 2 },
+  { refusal: { kind: "not_durable", message: "replaced" }, text: "もう 1 度保存してください", read: 2 },
 ])("a refusal of kind $refusal.kind is shown and reloads only when the state is in doubt", async (row) => {
   const user = await renderApp();
   answering(row.refusal);
@@ -213,6 +213,8 @@ test.each<{ refusal: Refusal; text: string; read: number }>([
   await vi.waitFor(() => {
     expect(status()).toContain(row.text);
   });
+  // アプリの英語の文は、ポインターを重ねると出る。
+  expect(screen.getByTitle(new RegExp(`${row.refusal.message}$`, "u")).textContent).toContain(row.text);
   expect(requests()).toHaveLength(1);
   await vi.waitFor(() => {
     expect(reads()).toBe(row.read);

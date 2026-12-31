@@ -20,6 +20,7 @@ use crate::performed::{Laying, Performed};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
+use crate::value_error::ValueError;
 #[cfg(feature = "proptest")]
 use crate::{
     ids::{Host, TrackId},
@@ -198,20 +199,17 @@ impl Session {
         let mut known: Vec<Hand> = Vec::with_capacity(commands.len());
         for (index, command) in commands.iter().enumerate() {
             if !command.turns_a_knob() {
-                return Err(CommandError::InvalidValue(format!(
-                    "command {} does not turn a knob, so a hand cannot do it",
-                    index + 1
-                )));
+                return Err(ValueError::NotAKnob { command: index + 1 }.into());
             }
             // 通らないコマンドは、実行のときに断られる。
             for hand in hands_of(&self.project, index, command) {
                 let same = |own: &&Hand| (own.track, own.target) == (hand.track, hand.target);
                 if let Some(first) = known.iter().find(same) {
-                    return Err(CommandError::InvalidValue(format!(
-                        "commands {} and {} turn the same knob; put all its moves on one command",
-                        first.command + 1,
-                        index + 1
-                    )));
+                    return Err(ValueError::SameKnob {
+                        first: first.command + 1,
+                        second: index + 1,
+                    }
+                    .into());
                 }
                 known.push(hand);
             }
@@ -714,9 +712,7 @@ impl Session {
             Grouping::Since(_) => None,
         };
         if gesture.is_some_and(|key| key.is_empty() || key.len() > MAX_GESTURE_BYTES) {
-            return Err(CommandError::InvalidValue(format!(
-                "a gesture key must be 1 to {MAX_GESTURE_BYTES} bytes long"
-            )));
+            return Err(ValueError::GestureKey.into());
         }
         let revision = self.revision.next()?;
         let position = self.history.fresh_position()?;

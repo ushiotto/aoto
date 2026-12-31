@@ -6,6 +6,7 @@ use crate::command::CommandError;
 use crate::project::Project;
 use crate::time::TimeSignature;
 use crate::transport::{check_count_in, check_metronome_level, TransportSettings};
+use crate::value_error::ValueError;
 
 impl Project {
     pub(super) fn plan_timeline(&self, command: Timeline<'_>) -> Result<Vec<Change>, CommandError> {
@@ -14,8 +15,8 @@ impl Project {
                 numerator,
                 denominator,
             } => {
-                let time_signature = TimeSignature::new(*numerator, *denominator)
-                    .map_err(|error| CommandError::InvalidValue(error.to_string()))?;
+                let time_signature =
+                    TimeSignature::new(*numerator, *denominator).map_err(ValueError::from)?;
                 Ok(self.retransport(|transport| transport.time_signature = time_signature))
             }
             Timeline::LoopSet { start, end } => {
