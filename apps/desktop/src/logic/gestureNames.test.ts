@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clipName, lfoName, lineName, placeName } from "./gestureNames";
+import { clipName, lfoName, lineName, placeName, fadeOf } from "./gestureNames";
 
 const track = { id: 10 };
 
@@ -36,4 +36,13 @@ test("a placement is named by its clip, or by its track and number; moving it an
   expect(placeName({ ...move, placement: { clip: 30 } })).toBe("place:30");
   expect(placeName({ ...move, placement: 2 })).toBe("place:10-2");
   expect(placeName({ type: "arrange_trim", track, placement: { clip: 30 }, start: 0, end: 4 })).toBe("span:30");
+});
+
+const fade = (fade_in: number | null, fade_out: number | null, clip = 7) =>
+  fadeOf({ type: "arrange_fade", track: { id: 1 }, placement: { clip }, fade_in, fade_out });
+
+test("each side of a fade is a gesture of its own, and both at once are none", () => {
+  expect(fade(1, null)).toBe(fade(2, null));
+  expect(new Set([fade(1, null), fade(null, 1), fade(1, null, 8), fade(1, 1)]).size).toBe(4);
+  expect(fade(1, 1)).toBeNull();
 });

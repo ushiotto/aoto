@@ -354,7 +354,7 @@ impl Slots {
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
             if !same {
-                flow.drop_clip(frame);
+                flow.drop_clip(frame, clip.is_some());
             }
             let changed = flow.take_changed();
             if changed.is_some() {

@@ -110,7 +110,7 @@ fn task<F>(files: F, progress: &Progress) -> Task<'_, F> {
 }
 
 fn purge(files: &Later, folder: &Path, progress: &Progress) -> Result<Unused, FileError> {
-    let folder = AssetFolder::at(folder)?;
+    let folder = AssetFolder::at(&Disk, folder)?;
     let none = BTreeSet::new();
     let survey = assets::prepare_survey(task(files.clone(), progress), &folder, &none, true)?;
     survey.purge(&folder, &mut Held::default(), || {
@@ -152,7 +152,7 @@ fn few_descriptors_are_enough_for_any_number_of_files_and_running_out_is_an_erro
     assert_eq!(wavs(&folder), 0);
 
     // 戻す。
-    let assets_folder = AssetFolder::at(&folder).expect("folder");
+    let assets_folder = AssetFolder::at(&Disk, &folder).expect("folder");
     let restored = assets::prepare_restore(
         task(now.clone(), &progress()),
         &assets_folder,
@@ -179,7 +179,7 @@ fn few_descriptors_are_enough_for_any_number_of_files_and_running_out_is_an_erro
     let contents: BTreeSet<Identity> = (0..BATCHES + MANY)
         .map(|number| Identity::of(&bytes(number)))
         .collect();
-    let to = AssetFolder::at(&scratch.0.join("b.assets")).expect("folder");
+    let to = AssetFolder::at(&Disk, &scratch.0.join("b.assets")).expect("folder");
     let bring = |files: Later| {
         let progress = progress();
         assets::prepare_bring(
@@ -217,7 +217,7 @@ fn few_descriptors_are_enough_for_any_number_of_files_and_running_out_is_an_erro
             let ok = states.values().all(|state| *state == AssetCheck::Ok);
             assert!(ok, "{spare}: {states:?}");
         }
-        let elsewhere = AssetFolder::at(&scratch.0.join(format!("c{spare}.assets")));
+        let elsewhere = AssetFolder::at(&Disk, &scratch.0.join(format!("c{spare}.assets")));
         if let Ok(elsewhere) = elsewhere {
             let progress = progress();
             let ready = assets::prepare_bring(

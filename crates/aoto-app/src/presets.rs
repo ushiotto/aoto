@@ -116,7 +116,7 @@ impl Act {
                 overwrite,
                 from,
             } => {
-                let from = from.map(AssetsOf::find).transpose()?;
+                let from = from.map(|of| of.find(&task.files)).transpose()?;
                 library.save(task, &name, &preset, overwrite.as_ref(), from.as_ref())?;
                 PresetDone::Saved {
                     name: name.as_str().to_owned(),
@@ -175,7 +175,7 @@ pub(crate) fn fetch(
     let sounds = if wanted.is_empty() {
         None
     } else {
-        let folder = folder.find()?;
+        let folder = folder.find(&task.files)?;
         let (sources, ready) = library.lend(task, &wanted, &folder)?;
         Some((sources, ready.place(&folder)?))
     };

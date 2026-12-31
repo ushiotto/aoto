@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4ded2087149aabd7fef037770a0500893e6205a2143e0e5d5df7c8fd9437f684 # shrinks to steps = [(AssetPurge { expected: Expected { document: None, revision: None } }, false, false)]

@@ -94,7 +94,7 @@ impl App {
                     belief: self.document.belief(target, acknowledged),
                     writing: self.document.check_target(target)?,
                     from,
-                    to: AssetFolder::of_project(target)?,
+                    to: AssetFolder::of_project(&*self.files, target)?,
                     contents,
                 };
                 let path = target.to_owned();

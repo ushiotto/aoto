@@ -2,6 +2,7 @@
 
 use crate::document::Document;
 use crate::jobs::Running;
+use crate::keeping::Keeping;
 use crate::later::Later;
 use crate::recovery::Recovery;
 use crate::sounds::Going;
@@ -109,10 +110,11 @@ impl App {
     /// 1 つを分け合う: たまった数が、開いているファイルの数や、見る回数にならない。
     pub(crate) fn news(&mut self, view: View) -> Withheld<View> {
         let assets = &view.project.assets;
+        let place = self.keeping.as_ref().map(Keeping::shared);
         let waiting = self.waiting_look.take();
         let waiting = waiting.and_then(|(look, of)| Some((look.upgrade()?, of)));
         let waiting =
-            waiting.filter(|(look, of)| look.serves(&self.document) && of.assets == *assets);
+            waiting.filter(|(look, of)| look.serves(place.as_ref()) && of.assets == *assets);
         let look = waiting.map(|(look, _)| look);
         let look = look.or_else(|| self.assets_to_look_at());
         self.waiting_look =
@@ -121,7 +123,7 @@ impl App {
             look,
             picture: None,
         };
-        Withheld::new(view, None, Some(later))
+        Withheld::new(view, None, Some(later), std::mem::take(&mut self.parting))
     }
 
     /// [`App::view`] から、錠を放してから分かるもの ([`aoto_ipc::Looked`]) を除いたもの。アプリの中では、こちらを使う:
