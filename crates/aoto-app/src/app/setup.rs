@@ -11,7 +11,7 @@ use crate::sounds::{Scanner, Scans};
 use crate::speaker::Speaker;
 use crate::{jobs, note_recording, song_recording, writing, App, Sound};
 use aoto_core::Session;
-use aoto_file::{Disk, Files, Held, LibraryHome, SoundHome};
+use aoto_file::{Disk, Files, LibraryHome, SoundHome};
 use aoto_ipc::JobKind;
 use std::path::Path;
 use std::sync::Arc;
@@ -63,6 +63,7 @@ impl App {
                 let mut app = Self::with_sound(session, sound);
                 app.recovery = Recovery::open(recovery, Arc::new(Disk));
                 app.recovery_area = Some(recovery.to_owned());
+                app.hold_assets();
                 app
             }
             Err(reason) => Self::opening(Arc::new(Disk), Document::unsaved(session), reason, sound),
@@ -121,7 +122,9 @@ impl App {
         let mut app = Self::new(session, publish);
         app.recovery = Recovery::open(recovery, Arc::new(files.clone()));
         app.recovery_area = Some(recovery.to_owned());
-        app.with_files(files)
+        let mut app = app.with_files(files);
+        app.hold_assets();
+        app
     }
 
     /// ファイルの中身を、`files` を通して読み書きする (復旧用の記録は、作ったときのまま)。テストが、止まるディスクを渡すために使う。
@@ -147,7 +150,8 @@ impl App {
             files,
             jobs: Jobs::new(),
             quitting: false,
-            held: Held::default(),
+            keeping: None,
+            parting: Vec::new(),
             recovery_area: None,
             library: Library::new(),
             picture: None,

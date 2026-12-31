@@ -42,6 +42,7 @@ mod bringing;
 mod copying;
 mod held;
 mod importing;
+mod kept;
 mod leaving;
 mod looking;
 mod making;
@@ -57,6 +58,7 @@ pub use held::Held;
 pub use importing::{
     prepare_import, prepare_import_several, prepare_import_with_hits, prepare_take,
 };
+pub use kept::{Kept, Seen};
 pub use leaving::{keep_behind, retire};
 pub use looking::Looking;
 pub use making::{prepare_made, Making};

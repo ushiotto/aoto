@@ -70,26 +70,41 @@ fn song(dir: &Path, door: &Door) -> App {
     app
 }
 
-/// 開くところで止まるディスクでは、ふだんの依頼 (編集・停止・見るだけ) も、開けるまで返らない。
-///
-/// **そうではなくする** (#482)。
+/// 開くところで止まるディスクでも、ふだんの依頼 (編集・停止・見るだけ) は、待たずに返る。待つのは、答えを取り出す者だけで、そのあいだも
+/// アプリはほかの依頼を受ける。別のプロジェクトにも移れる。
 #[test]
-fn an_open_that_does_not_return_holds_up_every_request() {
+fn an_open_that_does_not_return_holds_up_only_its_own_answer() {
     let folder = aoto_cases::Folder::new("hung-open");
     let door = Door::default();
     let mut app = song(&folder, &door);
-    for request in [
+    let everyday = [
         Request::dispatch(Command::TempoSet { bpm: 99.0 }),
         Request::dispatch(Command::TransportStop),
         Request::Show,
-    ] {
+    ];
+    for request in &everyday {
         let (arrived, free) = door.shut();
+        let answer = app.execute_apart(request);
+        assert!(arrived.try_recv().is_err(), "under the lock: {request:?}");
         std::thread::scope(|scope| {
-            let app = &mut app;
-            let asking = scope.spawn(|| drop(app.execute_apart(&request)));
-            let held = arrived.recv_timeout(DEADLINE);
-            assert!(held.is_ok() && !asking.is_finished(), "{request:?}");
+            let waiting = scope.spawn(|| answer.wait().expect("done").assets.len());
+            arrived.recv_timeout(DEADLINE).expect("the look opens");
+            for request in &everyday {
+                drop(app.execute_apart(request));
+            }
+            assert!(!waiting.is_finished(), "{request:?}");
             drop(free);
+            assert_eq!(waiting.join().expect("joined"), 1);
         });
     }
+    let (arrived, free) = door.shut();
+    let answer = app.execute_apart(&Request::Show);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| answer.wait().expect("shown").assets.len());
+        arrived.recv_timeout(DEADLINE).expect("the look opens");
+        let new = app.execute_apart(&Request::New { expected: ANY });
+        assert!(new.wait().expect("a new project").assets.is_empty());
+        drop(free);
+        assert_eq!(waiting.join().expect("joined"), 1);
+    });
 }
