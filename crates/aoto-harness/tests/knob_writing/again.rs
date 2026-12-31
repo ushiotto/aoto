@@ -713,9 +713,7 @@ fn a_clip_that_fills_up_under_the_hand_still_takes_what_fits() {
 /// ほかの編集が、触っているつまみを終わらせて線を書いても、復旧用の記録から戻るのは、いまの状態そのもの。
 #[test]
 fn a_line_written_by_another_edit_is_in_the_recovery_record() {
-    let dir = std::env::temp_dir().join(format!("aoto-knob-writing-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = aoto_cases::Folder::new("knob-writing");
     let mut rig = Rig::new(4.0);
     let session = rig.app.document().session().clone();
     rig.app = App::with_sound_and_recovery(session, rig.deck.clone(), Ok(&dir.join("recovery")));
@@ -732,7 +730,6 @@ fn a_line_written_by_another_edit_is_in_the_recovery_record() {
     let own = files.find(|own| own.path().extension().is_some_and(|own| own == "journal"));
     let kept = aoto_file::recovery::read(&own.expect("journal").path()).expect("read");
     assert_eq!(*kept.session.project(), rig.project());
-    std::fs::remove_dir_all(&dir).expect("dir");
 }
 
 /// 同じ手の、前の動きより前の動きは、場所が前の動きと同じところに丸められても、書かずに、そう言う。テンポを変えたすぐあとは、

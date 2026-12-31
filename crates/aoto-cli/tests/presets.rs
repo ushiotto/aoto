@@ -7,13 +7,11 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-cli-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("cli-{name}"));
         Self(dir)
     }
 
@@ -32,12 +30,6 @@ impl Folder {
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "{args:?}: {text}");
         serde_json::from_slice(&output.stdout).expect("json")
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -85,19 +77,7 @@ fn of_many_processes_saving_one_name_exactly_one_wins_and_the_rest_are_told() {
 
 /// 16 bit モノラル 48 kHz、`level` の続く 100 フレーム。
 fn wav(level: i16) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend(b"RIFF");
-    out.extend(236_u32.to_le_bytes());
-    out.extend(b"WAVEfmt ");
-    out.extend(16_u32.to_le_bytes());
-    out.extend([1, 0, 1, 0]);
-    out.extend(48_000_u32.to_le_bytes());
-    out.extend(96_000_u32.to_le_bytes());
-    out.extend([2, 0, 16, 0]);
-    out.extend(b"data");
-    out.extend(200_u32.to_le_bytes());
-    out.extend((0..100).flat_map(|_| level.to_le_bytes()));
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &level.to_le_bytes().repeat(100))
 }
 
 /// 同じ音を使うキットを、別々のプロセスが同時に保存しても、音は中身ごとに 1 つで、どのキットも別のプロジェクトで使える。

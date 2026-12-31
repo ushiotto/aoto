@@ -74,6 +74,7 @@ impl Sound for Deck {
             position: at.position.beats(),
             rolling: own && stage.engine.is_rolling(),
             count_in_left: None,
+            played_seconds: None,
             at_ms: stage.now() - EPOCH,
             unix_ms: stage.now().saturating_add_signed(stage.skew),
             grain_ms: BLOCK_MS,
@@ -526,8 +527,8 @@ pub fn close(found: Option<f64>, wanted: f64) -> bool {
 }
 
 /// このプロセスだけのファイル。
-pub fn scratch(name: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("aoto-knob-{name}-{}.aoto", std::process::id()))
+pub fn scratch(name: &str) -> aoto_cases::Held {
+    aoto_cases::Folder::new(&format!("knob-{name}")).holding("song.aoto")
 }
 
 /// MIDI のつまみ `1/cc/20`。

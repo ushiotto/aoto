@@ -29,6 +29,7 @@ aoto-core = { workspace = true, features = ["proptest"] }
 aoto-engine.workspace = true
 # 索引を開く・調べるときの、メモリの量。
 cap = { version = "0.1.2", features = ["stats"] }
+aoto-props.workspace = true
 proptest = "1"
 
 [lints]

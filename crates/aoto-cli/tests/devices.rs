@@ -22,9 +22,7 @@ fn aoto(project: &PathBuf, args: &[&str]) -> Output {
 
 #[test]
 fn a_track_takes_devices_up_to_the_limit_and_the_refusal_says_how_many() {
-    let directory = std::env::temp_dir().join(format!("aoto-cli-devices-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("directory");
+    let directory = aoto_cases::Folder::new("cli-devices");
     let project = directory.join("song.aoto");
     let ok = |args: &[&str]| {
         let output = aoto(&project, args);
@@ -56,5 +54,4 @@ fn a_track_takes_devices_up_to_the_limit_and_the_refusal_says_how_many() {
         before,
         "断ったのに、ファイルが変わっています"
     );
-    let _ = std::fs::remove_dir_all(&directory);
 }

@@ -4,12 +4,11 @@
 #![cfg(test)]
 
 use std::ffi::OsStr;
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work, Worker};
+use aoto_app::{App, Error, LibraryHome, Misfit, ProjectFile, Stopped, Work};
 use aoto_core::strategies::RackSeed;
 use aoto_core::{
     AssetSource, Automated, Automation, ChainError, ChainPart, Command, CommandError, Device,
@@ -18,26 +17,22 @@ use aoto_core::{
     RackError, Range, Session, MAX_ASSETS, MAX_LFOS_PER_TRACK,
 };
 use aoto_file::library::LibraryError;
-use aoto_file::removal::Permit;
 use aoto_file::{AssetError, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
     Expected, FailureKind, JobKind, PresetDone, PresetEntry, PresetHost, PresetKind, PresetSeen,
     PresetState, Request, View,
 };
+use aoto_props::Over;
 
 const ANY: Expected = Expected::NOTHING;
 
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-presets-{name}-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("presets-{name}"));
         Self { dir }
     }
 
@@ -53,13 +48,12 @@ impl Workspace {
     /// 仕事を、手で進めるアプリ。
     fn working(&self) -> (App, Receiver<Work>) {
         let (sender, works) = channel();
-        (self.app().with_worker(Queue(sender)), works)
+        (self.app().with_worker(sender), works)
     }
 
     /// 取り込める音声ファイル。
     fn wav(&self) -> PathBuf {
-        let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-        out.resize(out.len() + 100, 7);
+        let out = aoto_cases::wav(aoto_cases::Shape::MONO, &[7; 100]);
         let path = self.dir.join("tone.wav");
         std::fs::write(&path, out).expect("wav");
         path
@@ -80,20 +74,6 @@ impl Workspace {
             }
         }
         found
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
     }
 }
 
@@ -1274,27 +1254,10 @@ fn choosing_the_folder_moves_nothing_and_later_requests_use_it() {
 #[derive(Clone)]
 struct Unflushed;
 
-impl Files for Unflushed {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
+aoto_props::files!(Unflushed);
+impl Over for Unflushed {
     fn sync_dir(&self, _dir: &Dir) -> std::io::Result<()> {
         Err(std::io::Error::other("no flush"))
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -1326,16 +1289,8 @@ struct FailsAfterPlacing {
     swapped: bool,
 }
 
-impl Files for FailsAfterPlacing {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
+aoto_props::files!(FailsAfterPlacing);
+impl Over for FailsAfterPlacing {
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         Disk.rename(dir, from, to, replace)?;
         if std::path::Path::new(to).extension() == Some(OsStr::new("wav")) {
@@ -1343,6 +1298,7 @@ impl Files for FailsAfterPlacing {
         }
         Ok(())
     }
+
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
         // 1 度めに置いたあとだけ。
         let (first, order) = (&self.placed, Ordering::Relaxed);
@@ -1359,12 +1315,6 @@ impl Files for FailsAfterPlacing {
             return Err(std::io::Error::other("no flush"));
         }
         Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -1410,7 +1360,7 @@ fn a_load_that_is_overtaken_after_its_sound_is_ready_leaves_nothing() {
         let (sender, works) = channel();
         let mut app = App::with_recovery(Session::demo(), &work.dir.join(&recovery), |_| {})
             .with_library(Ok(work.home()))
-            .with_worker(Queue(sender));
+            .with_worker(sender);
         run(&mut app, &load("sampled", 1));
         let finished = works.recv().expect("work").run();
         run(&mut app, &request);

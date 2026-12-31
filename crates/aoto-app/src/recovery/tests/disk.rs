@@ -8,11 +8,10 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Replace};
+use aoto_file::{Dir, Disk, Files};
+use aoto_props::{Op, Over};
 
 /// フォルダの名前とファイルの名前ごとの、中身。
 pub type Contents = BTreeMap<(OsString, OsString), Vec<u8>>;
@@ -131,23 +130,12 @@ impl Inside {
 }
 
 /// テスト 1 つぶんのフォルダ。捨てると消える。
-pub struct Folder(pub PathBuf);
+pub struct Folder(pub aoto_cases::Folder);
 
 impl Folder {
     pub fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("aoto-apart-{}-{own}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("apart");
         Self(dir)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -202,8 +190,11 @@ impl Mortal {
     pub fn crash(&self) -> Option<Crash> {
         self.inside().crash.clone()
     }
+}
 
-    fn act<T>(&self, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+aoto_props::files!(Mortal);
+impl Over for Mortal {
+    fn around<T>(&self, _: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         let mut inside = self.inside();
         let (dies, fails) = inside.operation();
         if dies {
@@ -214,11 +205,9 @@ impl Mortal {
         }
         act()
     }
-}
 
-impl Files for Mortal {
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        let file = self.act(|| Disk.create(dir, name, mode))?;
+        let file = self.around(Op::Create, || Disk.create(dir, name, mode))?;
         self.inside().reached.created(file.metadata()?.ino());
         Ok(file)
     }
@@ -238,7 +227,7 @@ impl Files for Mortal {
     }
 
     fn sync(&self, file: &File) -> std::io::Result<()> {
-        self.act(|| Ok(()))?;
+        self.around(Op::Sync, || Ok(()))?;
         let inode = file.metadata()?.ino();
         let mut inside = self.inside();
         let places = inside.folders.iter().flat_map(|dir| {
@@ -253,23 +242,11 @@ impl Files for Mortal {
         Ok(())
     }
 
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.act(|| Disk.rename(dir, from, to, replace))
-    }
-
     fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        self.act(|| Ok(()))?;
+        self.around(Op::SyncDir, || Ok(()))?;
         let names = listed(dir.path());
         self.inside().reached.names(name_of(dir.path()), names);
         Ok(())
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        self.act(|| Disk.relocate(from, name, to, new))
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.act(|| Disk.unlink(dir, name, permit))
     }
 }
 

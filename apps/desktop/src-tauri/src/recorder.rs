@@ -3,34 +3,21 @@
 //! 書いているあいだ、`app` の錠は取らない: 取るのは、終わったものを渡すときだけ。録音は 1 度に 1 つ (決めるのは `App`) なので、
 //! スレッドは 1 本で足りる。仕事 ([`crate::jobs`]) とは別のスレッドなので、長い取り込みも、録音を待たせない。
 
-use std::sync::mpsc::{Receiver, SendError, Sender};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use aoto_app::{Scribe, Scribing};
+use aoto_app::Scribing;
 
 use super::AppState;
 
 /// 書く間隔。入力の列は 4 秒ぶんあるので、書き込みが多少止まっても、あふれない。
 const STEP: Duration = Duration::from_millis(10);
 
-struct Channel(Sender<Scribing>);
-
-impl Scribe for Channel {
-    fn start(&mut self, scribing: Scribing) -> Result<(), Box<Scribing>> {
-        self.0
-            .send(scribing)
-            .map_err(|SendError(scribing)| Box::new(scribing))
-    }
-}
-
 impl AppState {
     /// 録音を、このあと [`crate::background`] が書くようにする。
     pub fn with_recorder(self) -> (Self, Receiver<Scribing>) {
         let (scribings, received) = std::sync::mpsc::channel();
-        (
-            self.with(|app| app.with_scribe(Channel(scribings))),
-            received,
-        )
+        (self.with(|app| app.with_scribe(scribings)), received)
     }
 
     /// 録音 1 つを、終わりまで書いて渡す。クリップにする仕事があれば、ここから始まる。

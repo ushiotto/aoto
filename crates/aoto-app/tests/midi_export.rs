@@ -5,10 +5,9 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Error, MidiExportError, Work, Worker};
+use aoto_app::{App, Error, MidiExportError, Work};
 use aoto_core::{ClipRef, Command, NewNote, Session, SongPosition, MAX_NOTES_PER_CLIP};
 use aoto_file::ExportError;
 use aoto_ipc::{Expected, MidiExportOrder, MidiOrder, MidiWhat, MidiWritten, Request};
@@ -17,24 +16,10 @@ use proptest::prelude::*;
 /// 音程・始まり・長さ (960 分の 1 拍)。
 type Written = (u8, u32, u32);
 
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
-
 /// シーン 2 つと、ノートのトラック (1)、オーディオトラック (2)。
 struct Desk {
     app: App,
-    dir: PathBuf,
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: aoto_cases::Folder,
 }
 
 /// ノートごとに違う、1 から 127 のベロシティ。
@@ -59,11 +44,7 @@ fn add(track: usize, notes: &[Written]) -> Command {
 impl Desk {
     /// `notes` があれば、トラック 1 に置く ([`Self::fill`])。
     fn new(notes: &[Written], beats: f64) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("aoto-midi-out-{}-{own}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("midi-out");
         let app = App::new(Session::default(), |_| {});
         let mut desk = Self { app, dir };
         let name = || "Bass".to_owned();
@@ -100,7 +81,7 @@ impl Desk {
     fn waiting(&mut self) -> Receiver<Work> {
         let (sender, works) = channel();
         let app = std::mem::replace(&mut self.app, App::new(Session::default(), |_| {}));
-        self.app = app.with_worker(Queue(sender));
+        self.app = app.with_worker(sender);
         works
     }
 
@@ -197,7 +178,7 @@ fn what_cannot_be_written_leaves_the_file_alone_and_says_why() {
         (desk.out(), clip(9, 1), "track 9"),
         (desk.out(), MidiWhat::Song, "no note to write"),
         (nowhere, clip(1, 1), "No such file"),
-        (desk.dir.clone(), clip(1, 1), "is a folder"),
+        (desk.dir.to_path_buf(), clip(1, 1), "is a folder"),
     ] {
         let error = desk.app.execute(&export(out, what)).expect_err("refused");
         let error = error.to_string();

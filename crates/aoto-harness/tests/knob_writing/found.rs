@@ -129,7 +129,7 @@ fn a_refused_save_keeps_the_hand_and_the_history() {
     rig.play(100);
     let before = rig.app.document().session().clone();
     let save = Request::Save {
-        path: Some(path.clone()),
+        path: Some(path.to_path_buf()),
         overwrite: None,
         expected: Expected::NOTHING,
     };
@@ -140,14 +140,13 @@ fn a_refused_save_keeps_the_hand_and_the_history() {
     rig.play(300);
     rig.release("a");
     assert!(close(rig.at(PAN, 1.5), 0.5), "1 つの線のまま");
-    drop(std::fs::remove_file(&path));
+    std::fs::remove_file(&path).expect("out of the way");
     rig.turn_now("a", 0.7);
     rig.play(50);
     rig.app.execute(&save).expect("save");
     let saved = aoto_file::load(&path).expect("load");
     assert_eq!(saved.project(), &rig.project());
     assert_eq!(rig.hands(), 0);
-    drop(std::fs::remove_file(&path));
 }
 
 /// 指摘 7: 書いた線を変えるコマンドは、まとめた依頼の中でも、その線を見ていなければ断る。
@@ -807,17 +806,15 @@ fn a_full_document_says_so_and_writes_nothing() {
 #[test]
 fn a_touch_that_changes_no_value_is_still_unsaved_work() {
     let path = scratch("dirty");
-    drop(std::fs::remove_file(&path));
     let mut rig = Rig::armed(4.0);
     rig.turn_now("a", 0.5);
     rig.release("a");
     let save = Request::Save {
-        path: Some(path.clone()),
+        path: Some(path.to_path_buf()),
         overwrite: None,
         expected: Expected::NOTHING,
     };
     rig.app.execute(&save).expect("save");
-    drop(std::fs::remove_file(&path));
     assert!(!rig.app.dirty());
     // 値の変わらない動きだけを、まとめた依頼で。
     let now = rig.now();

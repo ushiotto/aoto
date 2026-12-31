@@ -581,8 +581,8 @@ mod tests {
     /// テストの `edit` が返すエラー (ファイルの失敗も、コマンドの失敗も入る)。
     type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
-    fn temp(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("aoto-file-{name}-{}.aoto", std::process::id()))
+    fn temp(name: &str) -> aoto_cases::Held {
+        aoto_cases::Folder::new(&format!("file-{name}")).holding("song.aoto")
     }
 
     #[test]
@@ -594,7 +594,6 @@ mod tests {
             .expect("tempo");
         save(&path, &session, Belief::Unchecked).expect("save");
         let mut back = load(&path).expect("load");
-        let _ = std::fs::remove_file(&path);
         assert_eq!(back, session);
         back.dispatch(&Command::Undo).expect("undo");
         assert_eq!(back.project().tempo, 174.0);
@@ -602,8 +601,7 @@ mod tests {
 
     #[test]
     fn saving_replaces_the_file_and_leaves_no_temp_file() {
-        let dir = std::env::temp_dir().join(format!("aoto-file-dir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("file-dir");
         let path = dir.join("song.aoto");
         save(&path, &Session::default(), Belief::Unchecked).expect("first");
         save(&path, &Session::demo(), Belief::Unchecked).expect("second");
@@ -615,7 +613,6 @@ mod tests {
             .collect();
         let names: Vec<_> = names.into_iter().collect();
         let loaded = load(&path).expect("load");
-        let _ = std::fs::remove_dir_all(&dir);
         // 残るのは、プロジェクトファイルと、排他のための lock ファイルだけ (書きかけのファイルは残らない)。
         assert_eq!(names, [".song.aoto.lock", "song.aoto"]);
         assert_eq!(loaded.project(), &Project::demo());
@@ -640,8 +637,7 @@ mod tests {
     // その名前が保存済みの曲へのハードリンクだと、失敗した別名保存が曲を書き換えた。
     #[test]
     fn writing_never_touches_a_file_that_already_has_the_temporary_name() {
-        let dir = std::env::temp_dir().join(format!("aoto-file-collide-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new("file-collide");
         std::fs::create_dir_all(dir.join("folder.aoto")).expect("dir");
         let song = dir.join("song.aoto");
         let first = format!(".song.aoto.aoto-tmp-{}-0", std::process::id());
@@ -683,14 +679,12 @@ mod tests {
         // 増えてよいのは、排他のためのファイルだけ。
         files.insert(".folder.aoto.lock".to_owned(), Vec::new());
         assert_eq!(listing(&dir), files);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn of_edits_racing_from_the_same_revision_exactly_one_is_saved() {
         const WRITERS: usize = 16;
-        let dir = std::env::temp_dir().join(format!("aoto-file-race-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("file-race");
         let path = dir.join("song.aoto");
         save(&path, &Session::demo(), Belief::Unchecked).expect("save");
 
@@ -729,7 +723,6 @@ mod tests {
                 .all(|error| error.contains("expected revision")));
             assert_eq!(&load(&path).expect("load").view(), won[0]);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -742,14 +735,14 @@ mod tests {
             Err("changed my mind".into())
         });
         let after = std::fs::read(&path).expect("read");
-        let _ = std::fs::remove_file(&path);
         assert_eq!(result.expect_err("refused").to_string(), "changed my mind");
         assert_eq!(after, before);
     }
 
     #[test]
     fn a_failed_save_keeps_the_error_readable_and_the_old_file_intact() {
-        let missing = std::env::temp_dir().join("aoto-no-such-dir/song.aoto");
+        let folder = aoto_cases::Folder::new("no-dir");
+        let missing = folder.join("none/song.aoto");
         let error = save(&missing, &Session::default(), Belief::Unchecked)
             .expect_err("no directory")
             .to_string();
@@ -761,7 +754,6 @@ mod tests {
         let path = temp("garbage");
         std::fs::write(&path, "not json").expect("write");
         let error = load(&path).expect_err("garbage").to_string();
-        let _ = std::fs::remove_file(&path);
         assert!(error.contains("not an aoto project"), "{error}");
         assert!(load(&temp("missing")).is_err());
         assert_eq!(

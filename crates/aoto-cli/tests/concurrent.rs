@@ -24,7 +24,7 @@ fn json(bytes: &[u8]) -> Value {
 }
 
 /// フォルダに残っているファイルの名前。
-fn names(directory: &PathBuf) -> Vec<String> {
+fn names(directory: &std::path::Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(directory)
         .expect("list")
         .map(|entry| {
@@ -43,9 +43,7 @@ fn names(directory: &PathBuf) -> Vec<String> {
 /// 待ちきれなかった書き込みがあれば、終了コード 6 でそう言われ、ファイルには入っていない (黙って消える書き込みはない)。
 #[test]
 fn writers_that_expect_nothing_all_land_one_after_another_and_none_is_lost_or_left_untold() {
-    let directory = std::env::temp_dir().join(format!("aoto-cli-queue-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("directory");
+    let directory = aoto_cases::Folder::new("cli-queue");
     let project = directory.join("song.aoto");
     aoto_file::save(&project, &Session::default(), aoto_file::Belief::Unchecked).expect("save");
 
@@ -98,16 +96,13 @@ fn writers_that_expect_nothing_all_land_one_after_another_and_none_is_lost_or_le
     assert_eq!(after.revision().get(), count);
     assert!(count > 0, "1 つも通りませんでした");
     let left = names(&directory);
-    let _ = std::fs::remove_dir_all(&directory);
     assert_eq!(left, [".song.aoto.lock", "song.aoto"]);
 }
 
 /// ほかの aoto がファイルを握ったままなら、決まった時間だけ待って、終了コード 6 で断る。何も変えない。
 #[test]
 fn a_writer_that_cannot_get_the_file_gives_up_with_the_locked_code_and_changes_nothing() {
-    let directory = std::env::temp_dir().join(format!("aoto-cli-held-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("directory");
+    let directory = aoto_cases::Folder::new("cli-held");
     let project = directory.join("song.aoto");
     aoto_file::save(&project, &Session::default(), aoto_file::Belief::Unchecked).expect("save");
     let before = std::fs::read(&project).expect("read");
@@ -139,15 +134,12 @@ fn a_writer_that_cannot_get_the_file_gives_up_with_the_locked_code_and_changes_n
         .output()
         .expect("run");
     assert!(output.status.success(), "{}", json(&output.stderr));
-    let _ = std::fs::remove_dir_all(&directory);
 }
 
 // 独立レビュー (#68): 同じ revision を前提にした 4 つの track-add がすべて成功し、3 つが黙って消えた。
 #[test]
 fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its_answer() {
-    let directory = std::env::temp_dir().join(format!("aoto-cli-race-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("directory");
+    let directory = aoto_cases::Folder::new("cli-race");
     let project = directory.join("song.aoto");
     // 読んで保存するのに時間がかかる大きさにする (ノート 1000 個の状態が、履歴に 100 個ある)。
     // 小さなファイルでは、後から起きたプロセスが読む前に、先のプロセスが保存し終えてしまう。
@@ -228,7 +220,6 @@ fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its
         assert_eq!(json(&after.stdout)["revision"], revision + 1);
     }
     let names = names(&directory);
-    let _ = std::fs::remove_dir_all(&directory);
     assert_eq!(
         names,
         [".song.aoto.lock", "song.aoto"],
@@ -239,9 +230,7 @@ fn of_writers_racing_from_the_same_revision_exactly_one_wins_and_the_file_is_its
 /// 別々のプロセスが同時に取り込んでも、参照は 1 つも消えず、どのファイルもそろう。同じ中身は 1 つのファイルになる。
 #[test]
 fn processes_that_import_at_the_same_time_keep_every_reference_and_every_file() {
-    let directory = std::env::temp_dir().join(format!("aoto-cli-import-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).expect("directory");
+    let directory = aoto_cases::Folder::new("cli-import");
     let project = directory.join("song.aoto");
     let importers: Vec<_> = (0_u8..8)
         .map(|n| {
@@ -276,5 +265,4 @@ fn processes_that_import_at_the_same_time_keep_every_reference_and_every_file() 
     );
     let kept = names(&directory.join("song.aoto.assets"));
     assert_eq!(kept.len(), 5, "4 つの中身と .import.lock: {kept:?}");
-    let _ = std::fs::remove_dir_all(&directory);
 }

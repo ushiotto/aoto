@@ -46,10 +46,10 @@ use std::path::PathBuf;
 
 use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
-    DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, ParamId, ParamValue, QuantizeGrid,
-    SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker, MAX_CHAINS_PER_RACK,
-    MAX_CLIP_BEATS, MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS,
-    MAX_PADS_PER_TRACK, MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
+    DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, LfoRate, ParamId, ParamValue,
+    QuantizeGrid, SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker,
+    MAX_CHAINS_PER_RACK, MAX_CLIP_BEATS, MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK,
+    MAX_MACRO_TARGETS, MAX_PADS_PER_TRACK, MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -1070,6 +1070,18 @@ fn at(frames: u64, place: f64) -> u64 {
 
 /// 曲の拍。値の飛ぶところ (周の頭と半分) は選ばない: 画面は、tick に丸めずに数える。
 const LFO_BEATS: [f64; 9] = [0.0, 0.21, 0.9, 1.37, 2.2, 3.1, 5.3, 97.77, 4_001.23];
+/// 同じ点で、再生を始めてから鳴らしたフレーム数 (48 kHz)。
+const LFO_FRAMES: [u64; 9] = [
+    0,
+    172_801_234,
+    4_321,
+    1,
+    96_000,
+    777,
+    23_456,
+    48_000_000,
+    60_000,
+];
 
 /// 先: `pan`、`volume_db`、`send`、デバイス 3 のパラメータの名前。
 fn automated(name: &str) -> Automated {
@@ -1119,6 +1131,13 @@ fn swings() -> Vec<(String, &'static str, f32, Vec<Lfo>)> {
                 vec![lfo(1, shape, beats, (phase, seed), &[(PAN, 0.4)])],
             ));
         }
+        // 秒の速さ。
+        for (hz, phase, seed) in [(0.3, 0.0, 0), (7.3, 0.3, 7), (0.01, 1.0, u32::MAX)] {
+            let mut own = lfo(1, shape, 4.0, (phase, seed), &[(PAN, 0.4)]);
+            own.rate = LfoRate::Hz(hz);
+            let name = format!("{shape} of {hz} Hz from {phase}");
+            rows.push((name, PAN, 0.1, vec![own]));
+        }
     }
     let two = |target, one, other| {
         vec![
@@ -1165,13 +1184,17 @@ fn lfo_swings() -> String {
         .map(|(name, target, base, lfos)| {
             let target = automated(target);
             let rate = SampleRate::new(48_000).expect("a rate");
-            let points: Vec<(f64, f32)> = LFO_BEATS
+            // 鳴らした長さは、拍とは別に進む (頭出しと折り返しがある)。
+            let played = LFO_FRAMES.iter();
+            let points: Vec<(f64, f64, f32)> = LFO_BEATS
                 .iter()
-                .map(|beat| {
+                .zip(played)
+                .map(|(beat, played)| {
                     let at = Beats::from_f64(*beat).expect("a beat");
                     (
                         *beat,
-                        swung(&lfos, target, base, at, rate).expect("a moved value"),
+                        *played as f64 / f64::from(rate.hz()),
+                        swung(&lfos, target, base, (at, *played), rate).expect("a moved value"),
                     )
                 })
                 .collect();
@@ -1183,9 +1206,9 @@ fn lfo_swings() -> String {
         .collect();
     format!(
         "{}import type {{ Lfo }} from \"./Lfo\";\n\n\
-         /**\n * もとの値が `base` のつまみ `target` を、`lfos` が揺らした値: `points` は `[曲の拍, 値]`。エンジンの `lfo::swung` の答え。\n */\n\
+         /**\n * もとの値が `base` のつまみ `target` を、`lfos` が揺らした値: `points` は `[曲の拍, 鳴らした秒, 値]`。エンジンの `lfo::swung` の答え。\n */\n\
          export const LFO_SWINGS: readonly {{ readonly name: string; readonly target: Lfo[\"targets\"][number][\"target\"]; \
-         readonly base: number; readonly lfos: readonly Lfo[]; readonly points: readonly (readonly [number, number])[] }}[] = [\n{}];\n",
+         readonly base: number; readonly lfos: readonly Lfo[]; readonly points: readonly (readonly [number, number, number])[] }}[] = [\n{}];\n",
         header(),
         rows.concat()
     )

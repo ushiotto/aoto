@@ -131,6 +131,7 @@ dependencies = [
  "aoto-ipc",
  "aoto-midifile",
  "aoto-pcm",
+ "aoto-props",
  "aoto-recording",
  "cap",
  "proptest",
@@ -236,6 +237,7 @@ dependencies = [
  "aoto-core",
  "aoto-engine",
  "aoto-pcm",
+ "aoto-props",
  "cap",
  "icu_normalizer",
  "proptest",
@@ -258,6 +260,7 @@ dependencies = [
  "aoto-file",
  "aoto-ipc",
  "aoto-pcm",
+ "aoto-props",
  "aoto-recording",
  "assert_no_alloc",
  "proptest",
@@ -298,6 +301,13 @@ dependencies = [
  "aoto-core",
  "cap",
  "proptest",
+]
+
+[[package]]
+name = "aoto-props"
+version = "0.1.0"
+dependencies = [
+ "aoto-file",
 ]
 
 [[package]]

@@ -99,7 +99,6 @@ fn an_unsupported_setting_is_refused_with_its_kind_and_the_running_stream_is_unt
         .iter()
         .any(|sample| *sample != 0.0));
     rig.assert_consistent();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 検査を通ったのに、デバイスが開かなかった (ほかのアプリが占有している、など): 動いていた流れは、もう止めてある。

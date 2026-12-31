@@ -1,10 +1,16 @@
 //! ランダムなテストを、何通り回すか。数を決めるのは、ここだけ。古い版のファイルの見本を読む道具は [`stored`]。
+//! テスト 1 つだけのフォルダは [`Folder`]、音声ファイルの中身は [`wav()`]。
 //!
 //! どのテストも、普段の数を [`usual`] に渡す。普段はそのまま、夜の実行ではその何十倍かになる。ほかの決め方
 //! (`with_cases`、`cases:`、設定のない `proptest!`) は、夜に増えないので `scripts/tests/ci_test.py` が止める。
 //! テストだけが使うクレート (`[dev-dependencies]` にだけ書く)。
 
+mod folder;
 pub mod stored;
+mod wav;
+
+pub use folder::{Folder, Held, KEEP};
+pub use wav::{wav, Shape};
 
 use proptest::test_runner::Config;
 

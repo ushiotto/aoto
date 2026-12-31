@@ -49,26 +49,13 @@ pub(crate) fn left_by_a_crash(file: &Path) {
 
 /// テスト 1 回ぶんの作業フォルダ。
 pub(crate) struct Workspace {
-    pub(crate) dir: PathBuf,
+    pub(crate) dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     pub(crate) fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "aoto-cli-parity-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("cli-parity");
         Self { dir }
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

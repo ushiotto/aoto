@@ -17,28 +17,22 @@ use std::sync::Arc;
 use aoto_app::{execute_on_file, App, Error, ProtectionWatch, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use aoto_core::{Command, Session};
 use aoto_file::recovery::{COUNTED_BYTES_EACH, COUNTED_BYTES_TOTAL};
-use aoto_file::removal::Permit;
 use aoto_file::{Belief, Dir, Disk, FileError, Files, Replace};
 use aoto_ipc::{
     Expected, Failure, FileIdentity, Protection, Recoverable, RecoveredWork, Request, Response,
     View,
 };
+use aoto_props::{Op, Over};
 use serde_json::{json, Value};
 
 /// テスト 1 つぶんのフォルダ: プロジェクトを置く場所と、復旧用の記録を置く場所。
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "aoto-unsaved-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("unsaved-{name}"));
         std::fs::create_dir_all(dir.join("projects")).expect("dir");
         Self { dir }
     }
@@ -76,12 +70,6 @@ impl Workspace {
         let app = App::with_recovery(Session::demo(), &self.recovery(), |_| {});
         assert_eq!(app.protection(), Protection::Protected);
         app
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -690,11 +678,8 @@ struct Counting {
     fail_sync: Arc<AtomicBool>,
 }
 
-impl Files for Counting {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-
+aoto_props::files!(Counting);
+impl Over for Counting {
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
         if self.full.load(Ordering::Relaxed) {
             return Err(std::io::ErrorKind::StorageFull.into());
@@ -709,22 +694,6 @@ impl Files for Counting {
         }
         self.syncs.fetch_add(1, Ordering::Relaxed);
         Disk.sync(file)
-    }
-
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -911,8 +880,11 @@ impl FailingAt {
         self.at.store(0, Ordering::Relaxed);
         self.seen.load(Ordering::Relaxed)
     }
+}
 
-    fn run<T>(&self, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+aoto_props::files!(FailingAt);
+impl Over for FailingAt {
+    fn around<T>(&self, _: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         let index = self.seen.fetch_add(1, Ordering::Relaxed);
         if self.at.load(Ordering::Relaxed) != index + 1 {
             return act();
@@ -921,36 +893,6 @@ impl FailingAt {
             act()?;
         }
         Err(std::io::ErrorKind::StorageFull.into())
-    }
-}
-
-impl Files for FailingAt {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        self.run(|| Disk.create(dir, name, mode))
-    }
-
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        self.run(|| Disk.write(file, bytes))
-    }
-
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        self.run(|| Disk.sync(file))
-    }
-
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.run(|| Disk.rename(dir, from, to, replace))
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        self.run(|| Disk.sync_dir(dir))
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        self.run(|| Disk.relocate(from, name, to, new))
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.run(|| Disk.unlink(dir, name, permit))
     }
 }
 
@@ -1591,19 +1533,8 @@ struct Contested {
     stuck: bool,
 }
 
-impl Files for Contested {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-
+aoto_props::files!(Contested);
+impl Over for Contested {
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         if replace == Replace::Swap {
             let swap = self.swaps.fetch_add(1, Ordering::Relaxed);
@@ -1617,18 +1548,6 @@ impl Files for Contested {
             }
         }
         Disk.rename(dir, from, to, replace)
-    }
-
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

@@ -14,6 +14,7 @@ too-many-lines-threshold = 150
 # aoto-app はファイルの読み書きまで。スレッドとロックは持たない
 # (App を誰と分け合うか、どのスレッドで呼ぶかは、上の層 aoto-desktop / aoto-cli が決める)。
 disallowed-methods = [
+    { path = "std::env::temp_dir", reason = "テストのフォルダは aoto_cases::Folder で作る (名前が毎回違い、落ちても消える)" },
     { path = "std::thread::spawn", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
     { path = "std::thread::scope", reason = "aoto-app はスレッドとロックを持たない。App を Mutex に入れる・スレッドを起こすのは aoto-desktop に置く" },
     { path = "std::sync::OnceLock::wait", reason = "aoto-app は待たない。答えを止める門 (recovery/apart.rs の Gate::wait) だけが、アプリの錠の外で待たせる" },

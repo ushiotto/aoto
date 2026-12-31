@@ -3,7 +3,7 @@
 
 #![cfg(test)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aoto_core::{
     ChainPart, Clip, ClipContent, ClipLaunchSettings, Command, Device, DeviceKind, DeviceSettings,
@@ -17,11 +17,8 @@ use proptest::prelude::*;
 use serde_json::{json, Value};
 
 /// テストごとの一時ファイル。
-fn temp(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "aoto-file-validation-{name}-{}.aoto",
-        std::process::id()
-    ))
+fn temp(name: &str) -> aoto_cases::Held {
+    aoto_cases::Folder::new(&format!("validation-{name}")).holding("song.aoto")
 }
 
 /// `text` を中身とするファイルを読む。

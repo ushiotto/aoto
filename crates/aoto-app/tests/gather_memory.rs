@@ -19,22 +19,12 @@ const FRAMES: u32 = 500_000;
 
 /// 16 bit・モノラル・48 kHz の、値が一定の WAV。
 fn wav() -> Vec<u8> {
-    let size = FRAMES * 2;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + size).to_le_bytes());
-    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    wav.extend(48_000_u32.to_le_bytes());
-    wav.extend(96_000_u32.to_le_bytes());
-    wav.extend(b"\x02\0\x10\0data");
-    wav.extend(size.to_le_bytes());
-    wav.resize(44 + size as usize, 1);
-    wav
+    aoto_cases::wav(aoto_cases::Shape::MONO, &vec![1; FRAMES as usize * 2])
 }
 
 #[test]
 fn gathering_again_and_again_gives_the_memory_back() {
-    let folder = std::env::temp_dir().join(format!("aoto-gather-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("folder");
+    let folder = aoto_cases::Folder::new("gather");
     let bytes = wav();
     let source = AssetSource {
         name: "a.wav".to_owned(),
@@ -79,5 +69,4 @@ fn gathering_again_and_again_gives_the_memory_back() {
         assert!(after < before.unwrap_or(after) + sound / 100 + 1);
         before = before.or(Some(after));
     }
-    let _ = std::fs::remove_dir_all(&folder);
 }

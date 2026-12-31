@@ -4,6 +4,7 @@ import { MIX_PARAMETERS } from "../parameters";
 import type { Lfo } from "../types";
 import { descriptor, numberRange } from "./chain";
 import { gaugedOf, type LaneTarget } from "./laneScale";
+import type { Moment } from "./playhead";
 
 /** つまみの端から端までと、対数か。 */
 export interface Travel {
@@ -52,10 +53,14 @@ function drawn(seed: number, cycle: number): number {
   return (Number(x >> 32n) / 0xffffffff) * 2 - 1;
 }
 
-/** 曲の拍 `beats` での、形の値 (-1 から 1)。秒の速さなら null: 再生を始めてからの長さを、アプリはまだ画面に言わない (issue 210)。 */
-export function levelAt({ shape, rate, phase: offset, seed }: Lfo, beats: number): number | null {
-  if (!("beats" in rate)) return null;
-  const turns = beats / rate.beats + (offset % 1);
+/** LFO の居どころを決めるもの: 曲の拍と、再生を始めてから鳴らした秒。 */
+type Now = Pick<Moment, "beats" | "played">;
+
+/** `now` での、形の値 (-1 から 1)。秒の速さで、鳴らした長さが分からなければ null。 */
+export function levelAt({ shape, rate, phase: offset, seed }: Lfo, now: Now): number | null {
+  if ("hz" in rate && now.played === null) return null;
+  const gone = "beats" in rate ? now.beats / rate.beats : (now.played ?? 0) * rate.hz;
+  const turns = gone + (offset % 1);
   const cycle = Math.floor(turns);
   const phase = turns - cycle;
   switch (shape) {
@@ -76,12 +81,12 @@ export function levelAt({ shape, rate, phase: offset, seed }: Lfo, beats: number
   }
 }
 
-/** もとの値 `base` を、曲の拍 `beats` のぶん揺らした値。どこにいるか分からない LFO (秒の速さ) が混じっていれば null。 */
-export function swungAt(pulls: readonly Pull[], travel: Travel, base: number, beats: number): number | null {
+/** もとの値 `base` を、`now` のぶん揺らした値。どこにいるか分からない LFO が混じっていれば null。 */
+export function swungAt(pulls: readonly Pull[], travel: Travel, base: number, now: Now): number | null {
   let sum = 0;
   for (const { lfo, depth } of pulls) {
     if (depth === 0) continue;
-    const level = levelAt(lfo, beats);
+    const level = levelAt(lfo, now);
     if (level === null) return null;
     sum += depth * level;
   }

@@ -2,66 +2,45 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{Command, Session};
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Replace};
+use aoto_file::{Dir, Disk, Files};
 use aoto_ipc::{AssetStatus, Expected, Request, View};
+use aoto_props::Over;
 
 use crate::{App, Withheld};
 
 #[derive(Clone, Default)]
 struct Counted(Arc<AtomicUsize>);
 
-impl Files for Counted {
+aoto_props::files!(Counted);
+impl Over for Counted {
     fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Disk.length_of(dir, name)
     }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
+
     fn sync(&self, _: &File) -> std::io::Result<()> {
         Ok(())
     }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
+
     fn sync_dir(&self, _: &Dir) -> std::io::Result<()> {
         Ok(())
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
 struct Desk {
     app: App,
     files: Counted,
-    dir: PathBuf,
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: aoto_cases::Folder,
 }
 
 impl Desk {
     /// 音を 3 つ使う、保存したプロジェクト。
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-later-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("later-{name}"));
         let files = Counted::default();
         let recovery = dir.join("recovery");
         let app = App::with_recovery_on(Session::demo(), &recovery, files.clone(), |_| {});
@@ -86,8 +65,7 @@ impl Desk {
 
     fn import(&mut self, seed: u8) {
         let path = self.dir.join(format!("{seed}.wav"));
-        let mut wav = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-        wav.resize(wav.len() + 100, seed);
+        let wav = aoto_cases::wav(aoto_cases::Shape::MONO, &[seed; 100]);
         std::fs::write(&path, wav).expect("a sound");
         let import = Request::AssetImport {
             path,

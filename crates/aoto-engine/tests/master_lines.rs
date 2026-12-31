@@ -434,6 +434,60 @@ fn equal_plans_in_silence_keep_the_clock_that_a_late_master_reads() {
     }
 }
 
+/// 無音のあと、マスターの線が飛ぶちょうどの拍から鳴る音は、着くのが遅れても、初めのフレームから新しい値で通る: 誰も聞いていない
+/// 前の値から、滑ってこない。
+#[test]
+fn a_jump_of_the_master_where_sound_begins_is_not_heard_when_it_arrives_late() {
+    for late in [false, true] {
+        for to in [To::Volume, To::Gain] {
+            let stage = || band(late, 0.0, &[(1.0, 0.5), (3.0, 0.5)]);
+            let jumping = "0:-6:hold 1:0:hold 2:-9:hold 3:0";
+            let jumping = drawn(stage(), &[Host::Master], to, jumping);
+            let level = drawn(stage(), &[Host::Master], to, "0:0 3:0");
+            for size in [60, 480, 1_733] {
+                let level = cut(&level, 96_000, &[size], Plans::One);
+                assert!(level.iter().any(|own| *own != 0.0));
+                for plans in [Plans::One, Plans::Fresh] {
+                    let own = cut(&jumping, 96_000, &[size], plans);
+                    let differs = first_difference(&own, &level);
+                    assert_eq!(differs, None, "{late} {to:?} {size} {plans:?}");
+                }
+            }
+        }
+    }
+}
+
+/// 止めて、鳴り終わってから、線が飛ぶちょうどの拍から鳴らし直しても同じ: 止めたところの値から、滑ってこない。
+#[test]
+fn a_song_started_again_where_the_line_of_the_master_jumps_sounds_with_the_new_value() {
+    let script = [
+        (12_000, vec![Command::TransportStop]),
+        (
+            48_000,
+            vec![
+                Command::TransportSeek { position: at(1.0) },
+                Command::TransportStart,
+            ],
+        ),
+    ];
+    for late in [false, true] {
+        for to in [To::Volume, To::Gain] {
+            let stage = || band(late, 0.0, &[(0.0, 2.0)]);
+            let jumping = drawn(stage(), &[Host::Master], to, "0:-6:hold 1:0");
+            let level = drawn(stage(), &[Host::Master], to, "0:0 1:0");
+            for block in [60, 480, 1_733] {
+                let own = play(jumping.clone(), &script, block);
+                let level = play(level.clone(), &script, block);
+                let again = 2 * 48_000;
+                assert!(level[again - 200..again].iter().all(|own| *own == 0.0));
+                assert!(level[again..].iter().any(|own| *own != 0.0));
+                let differs = first_difference(&own[again..], &level[again..]);
+                assert_eq!(differs, None, "{late} {to:?} {block}");
+            }
+        }
+    }
+}
+
 /// 半拍を単位にした、すき間と長さの並びから、配置 (拍: 始まり、長さ)。
 fn spread(places: &[(u32, u32)]) -> Vec<(f64, f64)> {
     let mut from = 0;

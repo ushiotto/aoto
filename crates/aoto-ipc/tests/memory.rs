@@ -141,7 +141,7 @@ fn slow_clients_sending_maximal_lines_stay_within_the_stated_memory_and_others_a
             > limits.max_request_bytes
     );
 
-    let path = std::env::temp_dir().join(format!("aoto-memory-{}.sock", std::process::id()));
+    let path = aoto_cases::Folder::new("memory").holding("app.sock");
     let calls = AtomicUsize::new(0);
     let calls = &*Box::leak(Box::new(calls));
     let view = Session::default().view();

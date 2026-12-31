@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use aoto_app::{Disk, Leveling, Rendering, Span, WavFormat};
 use aoto_core::{Command, Session, MAX_TRACKS};
-use aoto_file::removal::Permit;
-use aoto_file::{Before, Dir, Files, Replace};
+use aoto_file::{Before, Dir, Files};
 use aoto_ipc::ExportTail;
 use aoto_pcm::Samples;
+use aoto_props::Over;
 use cap::Cap;
 
 #[global_allocator]
@@ -24,29 +24,16 @@ static HEAP: Cap<System> = Cap::new(System, usize::MAX);
 /// 書かれた音を捨てるディスク: 何十分ぶんを、テストのたびに書かない。
 struct Nowhere;
 
-impl Files for Nowhere {
+aoto_props::files!(Nowhere);
+impl Over for Nowhere {
     fn write(&self, _: &mut File, _: &[u8]) -> std::io::Result<()> {
         Ok(())
     }
+
     fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
         let file = Disk.create(dir, name, mode);
         OPEN.fetch_max(open_files(), Ordering::Relaxed);
         file
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -94,7 +81,8 @@ fn ringing(tracks: usize) -> Session {
 
 /// 書き出した秒数と、このプロセスがここまでに持った量のいちばん大きい値。120 BPM の 1 小節は 2 秒。
 fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> (f64, usize) {
-    let out = std::env::temp_dir().join(format!("aoto-export-long-{}", std::process::id()));
+    let folder = aoto_cases::Folder::new("export-long");
+    let out = folder.join("out");
     let order = Rendering {
         out: &out,
         span: Span::Launched { bars },
@@ -116,7 +104,6 @@ fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> 
     assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");
     let most = HEAP.max_allocated();
     if stems {
-        std::fs::remove_dir_all(&out).expect("the folder");
     } else {
         std::fs::remove_file(&out).expect("the file");
     }

@@ -3,25 +3,23 @@
 #![cfg(test)]
 
 use std::cell::RefCell;
-use std::ffi::OsStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{asset_file_name, AssetSource};
-use aoto_file::removal::Permit;
-use aoto_file::{AssetFolder, Dir, Disk, Files, Identify, Identity, Progress, Replace, Unloaded};
+use aoto_file::{AssetFolder, Disk, Files, Identify, Identity, Progress, Unloaded};
 use aoto_pcm::Pcm;
+use aoto_props::{Op, Over};
 
 struct Folder {
-    root: PathBuf,
+    root: aoto_cases::Folder,
 }
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("aoto-load-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = aoto_cases::Folder::new(&format!("load-{name}"));
         std::fs::create_dir_all(root.join("song.aoto.assets")).expect("dir");
         Self { root }
     }
@@ -55,12 +53,6 @@ impl Folder {
 
     fn load(&self, source: &AssetSource) -> Result<Pcm, Unloaded> {
         self.load_with(&Disk, source)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -175,7 +167,12 @@ fn a_file_that_is_not_what_the_project_says_is_never_played() {
 /// 決めた回数めの読み取りの前に、1 度だけ何かをするファイルシステム。
 struct Meddling<'a>(RefCell<(usize, &'a dyn Fn() -> std::io::Result<()>)>);
 
-impl Files for Meddling<'_> {
+aoto_props::files!(Meddling<'_>);
+impl Over for Meddling<'_> {
+    fn around<T>(&self, _: Op, _act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+        panic!("読み込みは、何も書かない")
+    }
+
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         let mut state = self.0.borrow_mut();
         state.0 = state.0.wrapping_sub(1);
@@ -183,30 +180,6 @@ impl Files for Meddling<'_> {
             (state.1)()?;
         }
         Disk.read(file, buffer)
-    }
-    fn create(&self, _: &Dir, _: &OsStr, _: u32) -> std::io::Result<File> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn write(&self, _: &mut File, _: &[u8]) -> std::io::Result<()> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn sync(&self, _: &File) -> std::io::Result<()> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn rename(&self, _: &Dir, _: &OsStr, _: &OsStr, _: Replace) -> std::io::Result<()> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn sync_dir(&self, _: &Dir) -> std::io::Result<()> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn relocate(&self, _: &Dir, _: &OsStr, _: &Dir, _: &OsStr) -> std::io::Result<()> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn unlink(&self, _: &Dir, _: &OsStr, _: Permit) -> std::io::Result<()> {
-        panic!("読み込みは、何も書かない")
-    }
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
     }
 }
 

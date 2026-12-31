@@ -5,11 +5,12 @@
 
 use std::path::Path;
 
-use crate::faults::{session, Fault, Faulty, Folder, Op};
+use crate::faults::{session, Fault, Faulty, Folder};
 use aoto_core::strategies::{any_command, batch, gesture};
 use aoto_core::{Beats, Command, CommandClass, Session};
 use aoto_file::recovery::{self, Entry, Journal, JournalError, Origin, Outline};
 use aoto_file::{Disk, Identify, Identity};
+use aoto_props::Op;
 use proptest::prelude::*;
 
 /// 保存される形 (プロジェクト・履歴・revision・次に配る ID・続いているジェスチャー)。

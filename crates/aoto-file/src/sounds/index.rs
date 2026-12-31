@@ -454,7 +454,7 @@ mod tests {
     use super::*;
 
     fn entry(folder: usize, path: &str) -> Entry {
-        let stamp = Stamp::of(&std::fs::metadata(std::env::temp_dir()).expect("temp"));
+        let stamp = Stamp::of(&std::fs::metadata(env!("CARGO_MANIFEST_DIR")).expect("a folder"));
         Entry {
             folder,
             path: path.into(),

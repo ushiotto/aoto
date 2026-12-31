@@ -3,7 +3,6 @@
 //! 「落ちる」は、後始末なしで App を捨てること。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use aoto_core::{LaunchQuantize, SceneDeed, SceneFollowUnit, SongPosition};
@@ -25,18 +24,11 @@ const CANCEL: Request = Request::SongRecordCancel {
 };
 
 /// 試すあいだだけの、復旧用のフォルダ。
-struct Shelf(PathBuf);
+struct Shelf(aoto_cases::Folder);
 
 impl Shelf {
     fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!(
-            "aoto-crash-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let own = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&own).expect("a folder");
+        let own = aoto_cases::Folder::new("crash");
         Self(own)
     }
 
@@ -56,12 +48,6 @@ impl Shelf {
         let journals = self.journals();
         assert_eq!(journals.len(), 1);
         recovery::read(&journals[0]).expect("read")
-    }
-}
-
-impl Drop for Shelf {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

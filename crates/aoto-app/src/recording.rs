@@ -29,6 +29,7 @@
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::mpsc::{SendError, Sender};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aoto_core::{tidy_name, ClipId, SceneId, TakeEnd, TakeGap, TakeSummary, TakeTurn, TrackId};
@@ -60,6 +61,14 @@ pub trait Scribe: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、そのまま返す。録音は始まらなかったことになる。
     fn start(&mut self, scribing: Scribing) -> Result<(), Box<Scribing>>;
+}
+
+/// 書く側 (もう片方の口) に渡すだけ ([`crate::Worker`] と同じ)。口が閉じていたら、書きかけを返す。
+impl Scribe for Sender<Scribing> {
+    fn start(&mut self, scribing: Scribing) -> Result<(), Box<Scribing>> {
+        self.send(scribing)
+            .map_err(|SendError(scribing)| Box::new(scribing))
+    }
 }
 
 /// テイクの書く先。最初の音が来てから作る: 始まらなかった録音は、何も残さない。

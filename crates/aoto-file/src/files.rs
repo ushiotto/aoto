@@ -26,7 +26,8 @@ pub enum Replace {
 
 /// 保存がファイルシステムに頼む操作。どれも、開いてあるフォルダ ([`Dir`]) の中の名前に対して行う。
 ///
-/// ふだんの実装は [`Disk`]。テストは、これを包んで、決めた操作で失敗する・止まる実装を作る。
+/// ふだんの実装は [`Disk`]。テストは、これを包んで、決めた操作で失敗する・止まる実装を作る (`aoto-props` の `Over`)。
+/// どの操作にも、もとの実装はない: 包むものが 1 つ頼み忘れると、包んだ先を黙って素通りするので、コンパイルで止める。
 pub trait Files {
     /// `dir` の `name` に、新しいファイルを権限 `mode` で作る。その名前にもう何かあれば失敗する (`AlreadyExists`)。
     ///
@@ -40,18 +41,14 @@ pub trait Files {
     /// # Errors
     ///
     /// 読めないとき。
-    fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
-        file.read(buffer)
-    }
+    fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize>;
 
     /// `dir` の `name` の長さを、開かずに見る。なければ `None`。ふつうのファイルか (リンクは違う) と、長さ。
     ///
     /// # Errors
     ///
     /// 見られないとき。
-    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
-        dir.length_of(name)
-    }
+    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>>;
 
     /// `bytes` をすべて書く。
     ///
@@ -100,32 +97,24 @@ pub trait Files {
     /// # Errors
     ///
     /// 作れないとき。
-    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
-        dir.make(name)
-    }
+    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()>;
 
     /// `dir` の `name` の空のフォルダを消す。`permit` を作れるのは [`crate::removal`] だけ。
     ///
     /// # Errors
     ///
     /// 消せないとき。空でないとき (`DirectoryNotEmpty`)。
-    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        dir.unlink_folder(name, permit)
-    }
+    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()>;
 
     /// `dir` のあるボリュームで、この利用者があと何バイト書けるか。
     ///
     /// # Errors
     ///
     /// 分からないとき。
-    fn free(&self, dir: &Dir) -> std::io::Result<u64> {
-        dir.free()
-    }
+    fn free(&self, dir: &Dir) -> std::io::Result<u64>;
 
     /// いまの時刻。隔離した日付と、その期限を数えるのに使う。
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
+    fn now(&self) -> SystemTime;
 }
 
 /// `files` に頼み、読み書きが 1 つ終わるたびに、`progress` に伝える ([`Progress::answers`])。
@@ -306,5 +295,29 @@ impl Files for Disk {
 
     fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
         dir.unlink(name, permit)
+    }
+
+    fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+        file.read(buffer)
+    }
+
+    fn length_of(&self, dir: &Dir, name: &OsStr) -> std::io::Result<Option<(bool, u64)>> {
+        dir.length_of(name)
+    }
+
+    fn make(&self, dir: &Dir, name: &OsStr) -> std::io::Result<()> {
+        dir.make(name)
+    }
+
+    fn unlink_folder(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
+        dir.unlink_folder(name, permit)
+    }
+
+    fn free(&self, dir: &Dir) -> std::io::Result<u64> {
+        dir.free()
+    }
+
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
     }
 }

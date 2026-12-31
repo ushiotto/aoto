@@ -9,8 +9,6 @@
     reason = "デバイスの側と書くスレッドの側を、テストが App の外から進める"
 )]
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -130,22 +128,12 @@ impl Worker for Queue {
     }
 }
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-recording-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("recording");
         Self(dir)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -564,7 +552,11 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
     assert_eq!(desk.take(), (take.clone(), StoredTakeState::Finished));
     let request = desk.recover(&take, 2);
     let view = desk.run(&request);
-    assert!(matches!(fate(&view), TakeFate::Placed { .. }));
+    assert!(
+        matches!(fate(&view), TakeFate::Placed { .. }),
+        "{:?}",
+        view.take
+    );
     // 入れたあとで捨てても、クリップの音は残る。
     let view = desk.run(&discard(&take));
     assert!(view.take.is_none());
@@ -576,9 +568,7 @@ fn a_slot_that_was_filled_meanwhile_is_left_alone_and_the_take_is_kept() {
 
 /// 16 bit モノラル 48 kHz の、短い WAV。
 fn kick() -> Vec<u8> {
-    let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    out.resize(out.len() + 100, 1);
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100])
 }
 
 #[test]
@@ -710,7 +700,12 @@ fn a_second_start_is_refused_and_the_first_goes_on() {
     assert!(matches!(second, Err(Error::AlreadyRecording { .. })));
     assert_eq!(desk.show().recording, before.recording);
     desk.end(TakeEnd::Asked);
-    assert!(matches!(fate(&desk.deliver()), TakeFate::Placed { .. }));
+    let settled = desk.deliver();
+    assert!(
+        matches!(fate(&settled), TakeFate::Placed { .. }),
+        "{:?}",
+        settled.take
+    );
     // 終われば、また始められる。
     desk.edit(Command::Undo);
     desk.start();
@@ -872,7 +867,11 @@ fn publishing_waits_for_another_job_and_then_goes_on_by_itself() {
     assert!(matches!(request, Request::TakeRecover { .. }));
     assert_eq!(desk.app.job().expect("job").id, id);
     let view = desk.work().expect("take");
-    assert!(matches!(fate(&view), TakeFate::Placed { .. }));
+    assert!(
+        matches!(fate(&view), TakeFate::Placed { .. }),
+        "{:?}",
+        view.take
+    );
     assert!(view.recording.is_none() && desk.filled());
 }
 
@@ -1006,7 +1005,11 @@ fn saving_elsewhere_while_the_take_is_put_in_only_starts_it_again() {
     assert!(desk.work().is_err());
     assert_eq!(desk.waiting(), 1, "新しい場所に向けて、やり直す");
     let view = desk.work().expect("take");
-    assert!(matches!(fate(&view), TakeFate::Placed { .. }));
+    assert!(
+        matches!(fate(&view), TakeFate::Placed { .. }),
+        "{:?}",
+        view.take
+    );
     let folder = view.asset_folder.expect("folder");
     assert!(folder.contains("song"), "{folder}");
 }
@@ -1181,7 +1184,7 @@ fn each_take_keeps_its_own_result_whatever_is_recorded_after_it() {
     desk.end(TakeEnd::Asked);
     desk.deliver();
     let placed = desk.show().take.expect("a result");
-    assert!(matches!(placed.fate, TakeFate::Placed { .. }));
+    assert!(matches!(placed.fate, TakeFate::Placed { .. }), "{placed:?}");
 
     let mut slot = desk.slot();
     slot.scene = 2.into();
@@ -1356,7 +1359,11 @@ fn a_take_being_put_in_by_hand_cannot_be_thrown_away() {
     desk.work().expect("take");
     // 残した録音が、あとからクリップになった。その録音の結果も、そう変わる。
     let known = desk.status(&take).expect("known");
-    assert!(matches!(fate(&known), TakeFate::Placed { .. }));
+    assert!(
+        matches!(fate(&known), TakeFate::Placed { .. }),
+        "{:?}",
+        known.take
+    );
     desk.run(&discard(&take));
 }
 

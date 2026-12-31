@@ -3,8 +3,7 @@
 
 #![cfg(test)]
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 use aoto_app::{gather, App, LibraryHome, SAMPLE_BUDGET_BYTES};
 use aoto_core::strategies::{param_value, rack, RackSeed};
@@ -23,14 +22,11 @@ const SCENE: usize = 3;
 /// 音程のあるクリップが並ぶトラック。
 const TRACK: usize = 2;
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-preset-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("preset");
         Self(dir)
     }
 
@@ -38,12 +34,6 @@ impl Folder {
     fn app(&self, recovery: &str) -> App {
         App::with_recovery(Session::demo(), &self.0.join(recovery), |_| {})
             .with_library(Ok(LibraryHome::at(self.0.join("library"))))
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -409,21 +399,14 @@ proptest! {
 
 /// 16 bit モノラル 48 kHz、0.25 秒ののこぎり波。
 fn wav() -> Vec<u8> {
-    let frames = 12_000_u16;
-    let size = u32::from(frames) * 2;
-    let mut out = Vec::new();
-    out.extend(b"RIFF");
-    out.extend((36 + size).to_le_bytes());
-    out.extend(b"WAVEfmt ");
-    out.extend(16_u32.to_le_bytes());
-    out.extend([1, 0, 1, 0]);
-    out.extend(SAMPLE_RATE.to_le_bytes());
-    out.extend((SAMPLE_RATE * 2).to_le_bytes());
-    out.extend([2, 0, 16, 0]);
-    out.extend(b"data");
-    out.extend(size.to_le_bytes());
-    out.extend((0..frames).flat_map(|i| (i % 200 * 100).to_le_bytes()));
-    out
+    let data: Vec<u8> = (0..12_000_u16)
+        .flat_map(|i| (i % 200 * 100).to_le_bytes())
+        .collect();
+    let shape = aoto_cases::Shape {
+        rate: SAMPLE_RATE,
+        ..aoto_cases::Shape::MONO
+    };
+    aoto_cases::wav(shape, &data)
 }
 
 /// サンプラーの音は、もとの音声ファイルがなくなっても、別のプロジェクトで同じに鳴る。

@@ -4,10 +4,9 @@ use super::*;
 
 #[test]
 fn render_writes_a_float_wav_and_reports_levels() {
-    let dir = std::env::temp_dir();
-    let project = dir.join(format!("aoto-render-{}.aoto", std::process::id()));
-    let wav = dir.join(format!("aoto-render-{}.wav", std::process::id()));
-    let _ = std::fs::remove_file(&project);
+    let dir = temp("render");
+    let project = dir.join("song.aoto");
+    let wav = dir.join("song.wav");
     let cli = |args: &[&str]| Cli {
         project: project.clone(),
         live: false,
@@ -90,8 +89,6 @@ fn render_writes_a_float_wav_and_reports_levels() {
 #[test]
 fn a_render_plays_the_chosen_sample_and_names_the_ones_it_could_not_read() {
     let dir = temp("render-sample");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("dir");
     let project = dir.join("song.aoto");
     let tone: Vec<f32> = (0..24_000).map(|n| (n as f32 * 0.05).sin() * 0.5).collect();
     let file = std::fs::File::create(dir.join("tone.wav")).expect("create");
@@ -137,7 +134,6 @@ fn a_render_plays_the_chosen_sample_and_names_the_ones_it_could_not_read() {
     let silent = json(run(&cli(false, &render)).expect("render"));
     assert_eq!(silent["samples"][0]["state"], "missing");
     assert!(silent["peak_db"].is_null());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // 独立レビュー (#77): `aoto --project x.aoto render x.aoto --scene 3` が成功し、
@@ -147,7 +143,6 @@ fn render_never_writes_over_the_project_it_renders() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../aoto-file/tests/fixtures/v3-history.aoto");
     let dir = temp("render-over");
-    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sub")).expect("dir");
     let project = dir.join("song.aoto");
     std::fs::copy(&fixture, &project).expect("copy");
@@ -202,14 +197,12 @@ fn render_never_writes_over_the_project_it_renders() {
         assert_eq!(&std::fs::read(&elsewhere).expect("wav")[..4], b"RIFF");
         assert_eq!(std::fs::read(&project).expect("read"), saved);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 種が同じなら同じ演奏で、省けば 0。違う種は、別の演奏になる。
 #[test]
 fn render_takes_the_seed_of_the_follow_actions() {
-    let dir = std::env::temp_dir().join(format!("aoto-render-seed-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = aoto_cases::Folder::new("render-seed");
     let project = dir.join("seed.aoto");
     let wav = dir.join("seed.wav").to_string_lossy().into_owned();
     let cli = |args: &[&str]| Cli {
@@ -263,7 +256,6 @@ fn render_takes_the_seed_of_the_follow_actions() {
     assert_eq!(live_render(&[]), other);
     assert_eq!(live_render(&["--seed", "0"]), plain);
     assert_eq!(live_render(&["--scene", "1"]), plain);
-    std::fs::remove_dir_all(&dir).expect("clean up");
 }
 
 #[test]
@@ -281,8 +273,9 @@ fn render_launches_the_scene_first_and_then_each_clip_in_the_order_given() {
         &["clip-set", "2", "1", "c"],
         &["note-add", "2", "1", "60", "0", "2"],
     ];
-    let project = temp("render-order").with_extension("aoto");
-    let wav = temp("render-order").with_extension("wav");
+    let dir = temp("render-order");
+    let project = dir.join("song.aoto");
+    let wav = dir.join("song.wav");
     let _ = std::fs::remove_file(&project);
     let file = |args: &[&str]| Cli {
         project: project.clone(),
@@ -302,7 +295,7 @@ fn render_launches_the_scene_first_and_then_each_clip_in_the_order_given() {
         run_with(&cli(&args), socket).unwrap_or_else(|error| panic!("{selection:?}: {error}"));
         std::fs::read(&wav).expect("wav")
     };
-    let nowhere = temp("render-order-nowhere").with_extension("sock");
+    let nowhere = dir.join("none.sock");
     let of = |selection: &[&str]| rendered(&file, &nowhere, selection);
 
     let scene_1 = of(&["--scene", "1"]);
