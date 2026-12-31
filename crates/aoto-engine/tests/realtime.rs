@@ -1451,6 +1451,67 @@ fn a_song_of_many_signatures_costs_the_callback_no_allocation_and_no_free() {
     );
 }
 
+/// テンポが上限 (1,000) まで変わる曲で、カウントインを数え、1 フレームに何百もある変化と、1 フレームおきの変化を越え、折り返し、
+/// 遅れて届いた起動を数え戻しても、確保も解放もしない。計画は、音声スレッドの外で捨てる。
+#[test]
+fn a_song_of_many_tempos_costs_the_callback_no_allocation_and_no_free() {
+    use aoto_core::{Beats, Bpm, Tempo, TempoChange, TempoMap, TICKS_PER_BEAT};
+    let bpm = |step: u32| Bpm::new(100.0 + f64::from(step * 7 % 800)).expect("a tempo");
+    let changes = (0..1_000u32).map(|step| {
+        // はじめの 300 は 1 tick ごと、次の 300 は 1 フレームほどごと、残りは 1/64 拍ごと。
+        let ticks = match u64::from(step) {
+            near @ 0..300 => near,
+            near @ 300..600 => 300 + (near - 300) * 2_000,
+            far => 600_300 + (far - 600) * TICKS_PER_BEAT / 64,
+        };
+        TempoChange {
+            at: Beats::from_ticks(3 * TICKS_PER_BEAT + ticks),
+            bpm: bpm(step),
+        }
+    });
+    let map = TempoMap::new(bpm(1), changes.collect()).expect("in order");
+    let mut s = Session::demo();
+    for c in [
+        Command::LoopSet {
+            start: 2.5.into(),
+            end: 9.0.into(),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::MetronomeSetEnabled { enabled: true },
+        Command::CountInSet { bars: 1 },
+        Command::TransportSeek {
+            position: 2.5.into(),
+        },
+        Command::TransportStart,
+    ] {
+        s.dispatch(&c).expect("setup");
+    }
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 256];
+    let (mut jumps, mut counted, mut now) = (0, false, 1_000_000_000);
+    for round in 0..12u8 {
+        let scene = usize::from(round % 2) + 2;
+        s.press(
+            &Command::SceneLaunch {
+                scene: scene.into(),
+            },
+            now - 40_000_000,
+        )
+        .expect("a press");
+        let plan = plan(&s).with_tempo(Tempo::changing(map.clone()));
+        for _ in 0..200 {
+            assert_no_alloc(|| {
+                engine.hear_at(Some(now));
+                engine.render(&plan, &mut out);
+            });
+            now += 128 * 1_000_000_000 / 48_000;
+            jumps += engine.work().jumps;
+            counted |= engine.is_counting_in();
+        }
+    }
+    assert!(jumps > 3 && counted, "{jumps} {counted}");
+}
+
 /// ミキサーを動かし続けても (どの値も傾斜の途中)、メーターを書いても、確保しない。上限のトラック数で。
 #[test]
 fn the_mixer_and_the_meters_never_allocate() {

@@ -26,8 +26,11 @@
 //! - **ループ** ([`Transport::due`]、[`Transport::run`])。範囲 `[start, end)` が入っていて、動いているとき、`end` の拍を含む
 //!   フレームで折り返す: そのフレームの頭が `start` になる。そのフレームが受け持っていた `end` より前の
 //!   拍のイベントは、クリップのものなら、そのフレームで起きる (クリップの時計は、折り返しても続く: [`crate::launch`])。次のフレームからは、折り返さずに進んだ位置から範囲の長さを
-//!   引いた値ちょうど ([`Timeline::wrap`]): 1 周は、いつも範囲の長さちょうどで、何周しても早くならない。フレームの頭が `end` より後ろなら、折り返さない
+//!   引いた値ちょうど ([`Timeline::turn`]。範囲の頭と終わりでテンポが違えば、そのフレームの残りは、頭のテンポで進む): 1 周は、いつも範囲の長さちょうどで、何周しても早くならない。フレームの頭が `end` より後ろなら、折り返さない
 //!   (範囲の外から始めた・再生中に範囲を変えた)。ブロックをどう切っても、同じフレームで折り返す。
+//! - **途中のテンポの変化** ([`Transport::cross`])。変化を含むフレームは、1 つだけで書く。行き先・折り返した先・動き出すところの
+//!   テンポは、その拍のもの (ちょうどそこにある変化は、もう効いている)。カウントインと、止まっているあいだに鳴る音は、曲が
+//!   動き出すところのテンポのまま進み、変化を越えない。
 //! - **直前の境界へ戻っての開始。** 止まっているときの起動で始まった再生 ([`TransportPlan::align`]) は、最初のフレームを書くときに、
 //!   止まっていた位置と同じか前の、最後の境界へ戻って動き出す ([`Jump::Aligned`])。1 フレームも書かないうちに頭出しか停止が
 //!   通ったら、戻らない。
@@ -42,7 +45,8 @@
 //! 期待値は `tests/transport.rs`: 1 フレームずつ進める単純な実装 (時計だけを分け合う) と、どのフレームでも位置が同じ。
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Generation, Grid, SampleFrame, SampleRate, TransportState,
+    BeatPosition, BeatRange, Beats, Generation, Grid, SampleFrame, SampleRate, Tempo, TempoClock,
+    TransportState,
 };
 
 use crate::launch::Launches;
@@ -331,10 +335,7 @@ impl Transport {
             self.align = None;
             let target = BeatPosition::new(plan.origin, 0);
             self.clock = match &self.clock {
-                Clock::Running(_) => {
-                    let bpm = time.tempo().at(plan.origin);
-                    Clock::Running(Timeline::anchored(rate, bpm, frame, target))
-                }
+                Clock::Running(_) => Clock::Running(started(time.tempo(), rate, frame, target)),
                 Clock::Unset | Clock::Held(_) => Clock::Held(target),
             };
         }
@@ -401,25 +402,37 @@ impl Transport {
     ) {
         let tempo = time.tempo();
         match &mut self.clock {
-            Clock::Running(timeline) => {
-                let bpm = tempo.at(timeline.beats_at(frame));
-                if timeline.bpm() != bpm {
-                    timeline.retempo(frame, bpm);
-                }
-            }
+            Clock::Running(timeline) => timeline.adopt(tempo, frame),
             Clock::Held(position) => {
-                let bpm = tempo.at(position.beats());
-                self.clock = Clock::Running(Timeline::anchored(rate, bpm, frame, *position));
+                self.clock = Clock::Running(started(tempo, rate, frame, *position));
             }
             Clock::Unset => {
-                let timeline = if frame == SampleFrame::ZERO {
-                    let origin = BeatPosition::new(plan.origin, 0);
-                    Timeline::anchored(rate, tempo.at(plan.origin), frame, origin)
+                let from = if frame == SampleFrame::ZERO {
+                    plan.origin
                 } else {
-                    Timeline::new(rate, tempo.at(Beats::ZERO))
+                    Beats::ZERO
                 };
+                let from = BeatPosition::new(from, 0);
+                let mut timeline = started(tempo, rate, SampleFrame::ZERO, from);
+                let mut now = SampleFrame::ZERO;
+                while let Some(run) = timeline.until_change(tempo, now) {
+                    now = now.saturating_add(run);
+                    if now > frame {
+                        break;
+                    }
+                    timeline.cross(tempo, now);
+                }
                 self.clock = Clock::Running(timeline);
             }
+        }
+    }
+
+    /// 曲の時計を、フレーム `frame` を書けるようにする ([`Timeline::cross`])。[`due`](Self::due) より先に、書くひと続きごとに 1 度呼ぶ。
+    /// 返すのは、テンポが変わって終わった時計。
+    pub(crate) fn cross(&mut self, time: &SongTime, frame: SampleFrame) -> Option<TempoClock> {
+        match &mut self.clock {
+            Clock::Running(timeline) => timeline.cross(time.tempo(), frame),
+            Clock::Unset | Clock::Held(_) => None,
         }
     }
 
@@ -457,7 +470,7 @@ impl Transport {
             return None;
         }
         let lead = range.end().ticks() - timeline.beats_at(frame).ticks();
-        timeline.wrap(frame, range.end(), range.start());
+        timeline.turn(frame, range.end(), range.start(), time.tempo());
         Some(Jump::Wrapped {
             start: range.start(),
             by: Beats::from_ticks(range.end().ticks() - range.start().ticks()),
@@ -474,6 +487,11 @@ impl Transport {
         frame: SampleFrame,
         limit: u64,
     ) -> u64 {
+        let change = match (self.counting(), &self.clock) {
+            (None, Clock::Running(timeline)) => timeline.until_change(time.tempo(), frame),
+            _ => None,
+        };
+        let limit = change.map_or(limit, |change| limit.min(change));
         let (clock, boundary) = match (self.counting(), &self.clock, plan.loop_range) {
             (Some(count_in), _, _) => (count_in, self.count_in_beats(plan, time.meter(), frame)),
             (None, Clock::Running(timeline), Some(range)) => (timeline, range.end()),
@@ -504,6 +522,19 @@ impl Transport {
             Cow::Borrowed(meter)
         }
     }
+}
+
+/// フレーム `frame` の頭が `position` で、曲のテンポ `tempo` に従って動き出す時計。
+fn started(
+    tempo: &Tempo,
+    rate: SampleRate,
+    frame: SampleFrame,
+    position: BeatPosition,
+) -> Timeline {
+    let bpm = tempo.at(position.beats());
+    let mut timeline = Timeline::anchored(rate, bpm, frame, position);
+    timeline.cross(tempo, frame);
+    timeline
 }
 
 /// フレーム `frame` が、拍 `beat` を含むか。

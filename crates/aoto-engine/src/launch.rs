@@ -49,8 +49,8 @@
 
 use aoto_core::{
     follow::{draw, follow, Followed},
-    Beats, ClipId, ClipOrigin, Grid, LaunchAction, LaunchQuantize, SampleFrame, TrackId,
-    MAX_TRACKS,
+    Beats, ClipId, ClipOrigin, Grid, LaunchAction, LaunchQuantize, SampleFrame, TempoClock,
+    TrackId, MAX_TRACKS,
 };
 
 use crate::plan::{
@@ -96,13 +96,14 @@ impl Passage {
     };
 }
 
-/// 覚えておく、前のテンポの時計の数。遅れを数えるのは [`LATE_LIMIT_NS`] までなので、そのあいだに計画が届く回数で足りる。
-const PAST_TIMELINES: usize = 64;
+/// 覚えておく、前のテンポの時計の数。遅れを数えるのは [`LATE_LIMIT_NS`] まで。そのあいだに、計画が届くか、曲のテンポの変化を越える
+/// フレームが、これより多ければ、押したところは分からない: 起動は、当て推量をせずに、次の境界を待つ。
+const PAST_CLOCKS: usize = 256;
 
 /// いまより前のテンポの時計。置き場は最初に用意し、いっぱいなら古いものから上書きする。
 #[derive(Debug)]
 pub(crate) struct Past {
-    timelines: Vec<Option<Timeline>>,
+    clocks: Vec<Option<TempoClock>>,
     /// 終わった時計の数。
     ended: usize,
 }
@@ -110,34 +111,41 @@ pub(crate) struct Past {
 impl Past {
     pub(crate) fn new() -> Self {
         Self {
-            timelines: vec![None; PAST_TIMELINES],
+            clocks: vec![None; PAST_CLOCKS],
             ended: 0,
         }
     }
 
-    /// テンポが変わって、時計 `timeline` が終わった。
-    pub(crate) fn push(&mut self, timeline: Timeline) {
-        if let Some(slot) = self.timelines.get_mut(self.ended % PAST_TIMELINES) {
-            *slot = Some(timeline);
+    /// テンポが変わって、時計 `clock` が終わった。
+    pub(crate) fn push(&mut self, clock: TempoClock) {
+        if let Some(slot) = self.clocks.get_mut(self.ended % PAST_CLOCKS) {
+            *slot = Some(clock);
         }
         self.ended += 1;
     }
 
-    /// いまの時計 `now` と前の時計のうち、`fits` に合う、いちばん新しいもの。なければ、いちばん古いもの。
-    fn timeline<'a>(&'a self, now: &'a Timeline, fits: impl Fn(&Timeline) -> bool) -> &'a Timeline {
-        let kept = self.ended.saturating_sub(PAST_TIMELINES)..self.ended;
+    /// いまの時計 `now` と前の時計のうち、`fits` に合う、いちばん新しいものと、その次の時計が始まったフレーム。なければ、いちばん
+    /// 古いもの。ただし、忘れた時計があれば、合うのはそれかもしれないので `None`。
+    fn clock<'a>(
+        &'a self,
+        now: &'a Timeline,
+        fits: impl Fn(&TempoClock) -> bool,
+    ) -> Option<(&'a TempoClock, Option<SampleFrame>)> {
+        let kept = self.ended.saturating_sub(PAST_CLOCKS)..self.ended;
         let past = kept.rev().filter_map(|index| {
-            let slot = self.timelines.get(index % PAST_TIMELINES)?;
+            let slot = self.clocks.get(index % PAST_CLOCKS)?;
             slot.as_ref()
         });
-        let mut oldest = now;
-        for timeline in std::iter::once(now).chain(past) {
-            oldest = timeline;
-            if fits(timeline) {
-                break;
+        // テンポの変わるフレームでは、その 1 フレームだけの時計と、そこまでの時計。
+        let plain = now.is_blended().then(|| now.plain());
+        let (mut own, mut next) = (now.clock(), None);
+        for clock in plain.into_iter().chain(past) {
+            if fits(own) {
+                return Some((own, next));
             }
+            (own, next) = (clock, Some(own.origin()));
         }
-        oldest
+        (fits(own) || self.ended <= PAST_CLOCKS).then_some((own, next))
     }
 }
 
@@ -150,17 +158,22 @@ impl Hearing<'_> {
         u64::try_from(frames).unwrap_or(u64::MAX)
     }
 
-    /// フレーム `frame` の頭の拍を、そのときの時計で。いまの区間より前は、区間の頭。
-    fn beats_at(&self, frame: SampleFrame) -> Beats {
+    /// フレーム `frame` の頭の拍を、そのときの時計で。いまの区間より前は、区間の頭。その時計をもう忘れていれば `None`。
+    fn beats_at(&self, frame: SampleFrame) -> Option<Beats> {
         let frame = frame.max(self.passage.at);
-        let playing = |timeline: &Timeline| timeline.origin() <= frame;
-        self.past.timeline(self.timeline, playing).beats_at(frame)
+        let playing = |clock: &TempoClock| clock.origin() <= frame;
+        let (clock, _) = self.past.clock(self.timeline, playing)?;
+        Some(clock.beats_at(frame))
     }
 
     /// 拍 `beats` を含むフレームを、そのときの時計で。
-    fn frame_at(&self, beats: Beats) -> SampleFrame {
-        let playing = |timeline: &Timeline| timeline.beats_at(timeline.origin()) <= beats;
-        self.past.timeline(self.timeline, playing).frame_at(beats)
+    fn frame_at(&self, beats: Beats) -> Option<SampleFrame> {
+        let playing = |clock: &TempoClock| clock.beats_at(clock.origin()) <= beats;
+        let (clock, next) = self.past.clock(self.timeline, playing)?;
+        // 途中でテンポの変わったフレームは、前の時計が数えるより長く受け持つことがある。
+        let last = next.map(|next| SampleFrame::new(next.get().saturating_sub(1)));
+        let frame = clock.frame_at(beats);
+        Some(last.map_or(frame, |last| frame.min(last)))
     }
 
     /// `pressed` に押した、格子 `grid` の依頼が起きるはずだった拍。もう過ぎているときだけ返す: まだなら、待てばよい。
@@ -171,11 +184,12 @@ impl Hearing<'_> {
         let back_to = |back: u64| SampleFrame::new(self.frame.get().saturating_sub(back));
         // 折り返し・頭出しの前に押していたら、`from` より前。
         let before = back_to(back) < at;
-        let heard = self.beats_at(back_to(back));
+        let heard = self.beats_at(back_to(back))?;
         let next = meter.at_or_after(grid, heard);
         let after = meter.at_or_after(grid, Beats::from_ticks(next.ticks().saturating_add(1)));
         let quarter = after.ticks().saturating_sub(next.ticks()) / 4;
-        let tolerated = self.beats_at(back_to(back.saturating_add(self.frames(LATE_TOLERANCE_NS))));
+        let tolerated = back.saturating_add(self.frames(LATE_TOLERANCE_NS));
+        let tolerated = self.beats_at(back_to(tolerated))?;
         let earliest = tolerated.max(Beats::from_ticks(heard.ticks().saturating_sub(quarter)));
         let target = if wrapped && (before || earliest <= from) {
             from
@@ -185,7 +199,10 @@ impl Hearing<'_> {
         if target > position {
             return None;
         }
-        let late = self.frame.get().saturating_sub(self.frame_at(target).get());
+        let late = self
+            .frame
+            .get()
+            .saturating_sub(self.frame_at(target)?.get());
         (late <= self.frames(LATE_LIMIT_NS)).then_some(target)
     }
 }
