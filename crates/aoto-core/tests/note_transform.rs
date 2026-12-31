@@ -3,8 +3,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ClipRef, Command, CommandError, NewNote, Note, NoteTransform, NotesRef, Ref, Session, TrackRef,
-    ValueError, MAX_CLIP_BEATS, TICKS_PER_BEAT,
+    Beats, ClipRef, Command, CommandError, NewNote, Note, NoteTransform, NotesRef, Ref, Session,
+    TrackRef, ValueError, MAX_CLIP_BEATS, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -18,7 +18,7 @@ fn beats(ticks: u64) -> f64 {
 }
 
 fn ticks(beats: f64) -> u64 {
-    (beats * TICKS_PER_BEAT as f64).round() as u64
+    Beats::from_f64(beats).expect("beats").ticks()
 }
 
 const fn new(pitch: u8, start: f64, length: f64) -> NewNote {
@@ -208,7 +208,7 @@ proptest! {
 
 #[test]
 fn the_axis_is_the_first_start_the_whole_span_and_the_outer_pitches() {
-    let own = || vec![new(60, 1.0, 0.5), new(64, 1.5, 1.0), new(67, 3.0, 1.0)];
+    let own = || vec![new(60, 1.0, 0.5), new(64, 1.5, 1.0), new(69, 3.0, 1.0)];
     let after = |how| {
         let (mut session, scene) = stage(8.0, own());
         session
@@ -217,10 +217,10 @@ fn the_axis_is_the_first_start_the_whole_span_and_the_outer_pitches() {
         let one = |own: &Note| (own.pitch, own.start, own.length);
         notes(&session).iter().map(one).collect::<Vec<_>>()
     };
-    let double = [(60, 1.0, 1.0), (64, 2.0, 2.0), (67, 5.0, 2.0)];
-    let halve = [(60, 1.0, 0.25), (64, 1.25, 0.5), (67, 2.0, 0.5)];
-    let reverse = [(60, 3.5, 0.5), (64, 2.5, 1.0), (67, 1.0, 1.0)];
-    let invert = [(67, 1.0, 0.5), (63, 1.5, 1.0), (60, 3.0, 1.0)];
+    let double = [(60, 1.0, 1.0), (64, 2.0, 2.0), (69, 5.0, 2.0)];
+    let halve = [(60, 1.0, 0.25), (64, 1.25, 0.5), (69, 2.0, 0.5)];
+    let reverse = [(60, 3.5, 0.5), (64, 2.5, 1.0), (69, 1.0, 1.0)];
+    let invert = [(69, 1.0, 0.5), (65, 1.5, 1.0), (60, 3.0, 1.0)];
     assert_eq!(after(NoteTransform::Double), double);
     assert_eq!(after(NoteTransform::Halve), halve);
     assert_eq!(after(NoteTransform::Reverse), reverse);
@@ -236,4 +236,27 @@ fn a_refusal_names_the_note_that_would_leave() {
         panic!("{error}");
     };
     assert_eq!((number, *why), (2, ValueError::NoteStart));
+}
+
+/// tick に乗らない値も、動かないところ (2 倍の軸、逆順の長さ、反転の時間) では、ビットまでそのまま。
+#[test]
+fn a_value_that_does_not_move_keeps_its_bits() {
+    let (start, length) = (0.123_456_789_123, 0.765_432_198_765);
+    let grid = |beats: f64| self::beats(ticks(beats)).to_bits();
+    assert!(grid(start) != start.to_bits() && grid(length) != length.to_bits());
+    for (how, moves) in [
+        (NoteTransform::Double, [false, true]),
+        (NoteTransform::Halve, [false, true]),
+        (NoteTransform::Reverse, [true, false]),
+        (NoteTransform::Invert, [false, false]),
+    ] {
+        let own = vec![new(60, start, length), new(64, 2.0, 1.0)];
+        let (mut session, scene) = stage(8.0, own);
+        let all = change(scene, NotesRef::All, how);
+        session.dispatch(&all).expect("transform");
+        let now = &notes(&session)[0];
+        let moved = [(now.start, start), (now.length, length)];
+        let moved = moved.map(|(now, was)| now.to_bits() != was.to_bits());
+        assert_eq!(moved, moves, "{how}");
+    }
 }
