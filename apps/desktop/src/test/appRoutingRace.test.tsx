@@ -148,12 +148,18 @@ const hall = () =>
 test("a send another client made the wrong way round is refused in the open panel, with the reason", async () => {
   await openRouting("Room");
   expect(hall().disabled).toBe(false);
-  const refused_routes = [{ track: 20, outputs: [], sends: [{ reason: "it would loop", to: [21] }] }];
+  const refused_routes = [
+    {
+      track: 20,
+      outputs: [],
+      sends: [{ reason: "it would loop", why: { name: "routing", of: { name: "loop", of: 20 } } as const, to: [21] }],
+    },
+  ];
   act(() => {
     external({ project: changing(ROUTED, 21, { sends: [send(20)] }), refused_routes, revision: 1 }, { op: "show" });
   });
   expect(hall().disabled).toBe(true);
-  expect(hall().text).toBe("04 Hall — it would loop");
+  expect(hall().text).toMatch(/^04 Hall — 「Room」の音が、自分に戻ってきます/u);
 });
 
 const MIXED = project({
@@ -182,10 +188,16 @@ test("with returns and groups between the tracks, a scene starts by its id", asy
 });
 
 test("at the limit, nothing invites to add another return: the buttons are off and give the reason", async () => {
-  const reason = "a project holds at most 12 returns";
+  const reason = "リターンは 12 本までです";
   const user = await openRouting("Lead", {
     project: changing(ROUTED, 11, { sends: [send(20), send(21)] }),
-    refused_adds: [{ role: "return", reason }],
+    refused_adds: [
+      {
+        role: "return",
+        reason: "a project holds at most 12 returns",
+        why: { name: "routing", of: { name: "too_many_returns" } },
+      },
+    ],
   });
   const add = screen.getByRole<HTMLButtonElement>("button", { name: "+ Return" });
   expect([add.disabled, add.title]).toEqual([true, reason]);

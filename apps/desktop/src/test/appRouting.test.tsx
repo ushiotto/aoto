@@ -69,12 +69,22 @@ test("the row opens the routing, FX the devices, in the same place; pressing aga
   expect(screen.queryByRole("region", { name: "行き先" })).toBeNull();
 });
 
-test("an output is chosen; what is refused is there, disabled, with the app's reason", async () => {
+test("an output is chosen; what is refused is there, disabled, with the reason", async () => {
   const user = await openRouting("Drums", {
-    refused_routes: [{ track: 30, outputs: [{ reason: "it would loop", to: [30] }], sends: [] }],
+    refused_routes: [
+      {
+        track: 30,
+        outputs: [{ reason: "it would loop", why: { name: "routing", of: { name: "loop", of: 30 } }, to: [30] }],
+        sends: [],
+      },
+    ],
   });
   const output = face().getByRole("combobox", { name: "Drums の出力" });
-  expect(options(output)).toEqual(["Master", "[05 Drums — it would loop]", "06 Mix"]);
+  expect(options(output)).toEqual([
+    "Master",
+    expect.stringMatching(/^\[05 Drums — 「Drums」の音が、自分に戻ってきます/u),
+    "06 Mix",
+  ]);
   await user.selectOptions(output, "Master");
   expect(sent()).toEqual({ type: "track_set_output", track: { id: 30 }, group: null });
   await user.selectOptions(face().getByRole("combobox", { name: "Drums の出力" }), "06 Mix");
@@ -84,11 +94,17 @@ test("an output is chosen; what is refused is there, disabled, with the app's re
 
 test("a send is added to a return that has none yet; a loop is there, disabled, with the reason", async () => {
   const user = await openRouting("Bass", {
-    refused_routes: [{ track: 10, outputs: [], sends: [{ reason: "it would loop", to: [21] }] }],
+    refused_routes: [
+      {
+        track: 10,
+        outputs: [],
+        sends: [{ reason: "it would loop", why: { name: "routing", of: { name: "loop", of: 10 } }, to: [21] }],
+      },
+    ],
   });
   expect(options(face().getByRole("combobox", { name: "センドを足す" }))).toEqual([
     "＋ センドを足す",
-    "[04 Hall — it would loop]",
+    expect.stringMatching(/^\[04 Hall — 「Bass」の音が、自分に戻ってきます/u),
   ]);
   await user.click(route("Lead"));
   await user.selectOptions(face().getByRole("combobox", { name: "センドを足す" }), "04 Hall");

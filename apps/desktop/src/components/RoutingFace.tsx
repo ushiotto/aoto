@@ -4,18 +4,10 @@ import type { Grasp } from "../hooks/useTurn";
 import type { Action } from "../logic/action";
 import { OWNER_ATTRIBUTE } from "../logic/keyFocus";
 import { sendKey } from "../logic/owner";
-import {
-  addRefusal,
-  addSend,
-  groupsAround,
-  labelsOf,
-  neighbourSend,
-  outputTargets,
-  removeSend,
-  sendTargets,
-  setOutput,
-} from "../logic/routing";
+import { outputTargets } from "../logic/routeTargets";
+import { groupsAround, labelsOf, neighbourSend, removeSend, setOutput } from "../logic/routing";
 import type { Track, TrackId, View } from "../types";
+import { AddSend } from "./AddSend";
 import { RouteSelect } from "./RouteSelect";
 import { SendRow } from "./SendRow";
 
@@ -31,9 +23,6 @@ export function RoutingFace({ view, track, run, grasp }: Props) {
   const { tracks } = view.project;
   const labels = labelsOf(tracks);
   const around = groupsAround(tracks, track).map(({ id, name }) => labels.get(id) ?? name);
-  const targets = sendTargets(view, track);
-  /** リターンを、もう作れない理由。 */
-  const full = addRefusal(view, "return");
   const landing = useLanding<HTMLDivElement, TrackId>((face, to) =>
     face.querySelector<HTMLElement>(
       to === null ? ".chain-add" : `li[${OWNER_ATTRIBUTE}="${sendKey(track.id, to)}"] .send-remove`,
@@ -72,19 +61,7 @@ export function RoutingFace({ view, track, run, grasp }: Props) {
           />
         ))}
       </ol>
-      <RouteSelect
-        add
-        label="センドを足す"
-        value={null}
-        first={
-          targets.length > 0 ? "＋ センドを足す" : `足せるリターンがない${full === null ? " (+ Return で作る)" : ""}`
-        }
-        targets={targets}
-        onChoose={(to) => {
-          if (to !== null) run(addSend(track.id, to));
-        }}
-      />
-      {targets.length === 0 && full !== null && <p className="device-note">{full}</p>}
+      <AddSend view={view} track={track} run={run} />
     </div>
   );
 }

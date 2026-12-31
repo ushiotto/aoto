@@ -1,10 +1,10 @@
 // 音の行き先 (リターン・グループ・センド) を、画面に見せて、つなぐ。DOM に依存しない。
-// つなげるかどうかの決まりは、ここに書かない: 選べない行き先と理由は、アプリの表示 (`View.refused_routes` と `View.refused_adds`) から読むだけ。
-import type { DeviceId, Project, RefusedTargets, Track, TrackId, TrackRole, View } from "../types";
+// つなげるかどうかの決まりは、ここに書かない: 選べる行き先と、選べない理由は、src/logic/routeTargets.ts。
+import type { DeviceId, Project, Track, TrackId, TrackRole } from "../types";
 import { MIX_PARAMETERS } from "../parameters";
 import type { Intent, ScreenCommand } from "./action";
 import { hasClips } from "./clips";
-import { pointAt, type ChainHost } from "./host";
+import { pointAt } from "./host";
 import type { HostId } from "./slots";
 import { exact } from "./paramValue";
 import { formatTrackNumber } from "./trackCommands";
@@ -65,44 +65,6 @@ export function labelsOf(tracks: readonly Track[]): ReadonlyMap<TrackId, string>
   return new Map(tracks.map((track, at) => [track.id, `${formatTrackNumber(at + 1)} ${track.name}`]));
 }
 
-/** 選ぶ行き先 1 つ。 */
-export interface Target {
-  id: TrackId;
-  label: string;
-  /** 選べないなら、アプリが断る理由。 */
-  refused: string | null;
-}
-
-/** 選択肢に出す文字。選べないなら、理由も。 */
-export const targetText = ({ label, refused }: Target): string => (refused === null ? label : `${label} — ${refused}`);
-
-/** 役割が `role` のもの (null なら、すべて)。 */
-const targetsOf = (view: View, role: TrackRole | null, refused: readonly RefusedTargets[]): Target[] => {
-  const labels = labelsOf(view.project.tracks);
-  return view.project.tracks
-    .filter((track) => role === null || track.role === role)
-    .map(({ id, name }) => ({
-      id,
-      label: labels.get(id) ?? name,
-      refused: refused.find(({ to }) => to.includes(id))?.reason ?? null,
-    }));
-};
-/** 役割が `role` のものを、いまは足せない理由 (アプリが断る文)。足せるなら null。 */
-export const addRefusal = (view: View, role: TrackRole): string | null =>
-  view.refused_adds?.find((refused) => refused.role === role)?.reason ?? null;
-
-const refusedFor = (view: View, track: Track) => view.refused_routes?.find((routes) => routes.track === track.id);
-
-/** 出力の先に選べるグループ (選べないものも、理由と一緒に)。 */
-export const outputTargets = (view: View, track: Track): Target[] =>
-  targetsOf(view, "group", refusedFor(view, track)?.outputs ?? []);
-
-/** これから送れるリターン (選べないものも、理由と一緒に)。もう送っているものは除く。 */
-export const sendTargets = (view: View, track: Track): Target[] =>
-  targetsOf(view, "return", refusedFor(view, track)?.sends ?? []).filter(
-    ({ id }) => !track.sends.some(({ to }) => to === id),
-  );
-
 /** コンプレッサーの鍵を `source` にする (null なら、自分の入力)。 */
 export const setKey = (host: HostId, device: DeviceId, source: TrackId | null): ScreenCommand => ({
   type: "device_set_key",
@@ -110,12 +72,6 @@ export const setKey = (host: HostId, device: DeviceId, source: TrackId | null): 
   device: { id: device },
   source: source === null ? null : { id: source },
 });
-
-/** コンプレッサー `device` の鍵に選べるトラック・リターン・グループ (選べないものも、理由と一緒に)。いる場所は、先頭の「自分の入力」。マスターは、鍵にできない。 */
-export const keyTargets = (view: View, host: ChainHost, device: DeviceId): Target[] =>
-  targetsOf(view, null, view.refused_keys?.find((keys) => keys.device === device)?.sources ?? []).filter(
-    ({ id }) => id !== host.id,
-  );
 
 /** `track` が入っているグループ。いちばん内側が先。 */
 export function groupsAround(tracks: readonly Track[], track: Track): Track[] {

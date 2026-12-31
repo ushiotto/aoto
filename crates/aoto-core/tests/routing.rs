@@ -347,8 +347,9 @@ fn assert_refused_adds_agree(s: &Session) -> Vec<TrackRole> {
         (TrackRole::Group, Command::GroupAdd { name: name() }),
     ];
     let tried = adds.into_iter().filter_map(|(role, add)| {
-        let reason = s.clone().dispatch(&add).err()?.to_string();
-        Some(RefusedAdd { role, reason })
+        let why = s.clone().dispatch(&add).err()?;
+        let reason = why.to_string();
+        Some(RefusedAdd { role, reason, why })
     });
     let listed = s.project().refused_adds();
     assert_eq!(listed, tried.collect::<Vec<_>>());
@@ -397,9 +398,9 @@ fn assert_refusals_agree(s: &Session) {
             tried.collect::<Vec<_>>()
         };
         let flat = |refused: Option<&Vec<RefusedTargets>>| {
+            let refused = refused.into_iter().flatten();
             let mut all: Vec<_> = refused
-                .into_iter()
-                .flatten()
+                .inspect(|one| assert_eq!(one.reason, one.why.to_string()))
                 .flat_map(|one| one.to.iter().map(|to| (*to, one.reason.clone())))
                 .collect();
             all.sort();
@@ -431,6 +432,7 @@ fn assert_refusals_agree(s: &Session) {
             let mut flat: Vec<_> = listed
                 .sources
                 .iter()
+                .inspect(|one| assert_eq!(one.reason, one.why.to_string()))
                 .flat_map(|one| one.to.iter().map(|to| (*to, one.reason.clone())))
                 .collect();
             flat.sort();
@@ -466,11 +468,12 @@ fn the_refused_routes_are_the_ones_the_commands_refuse_with_the_same_words() {
     };
     // トラックは、どこへでもつなげるので、載らない。
     assert_eq!(routes.len(), 4);
-    let itself = RoutingError::Loop(outer).to_string();
+    let itself = CommandError::from(RoutingError::Loop(outer));
     assert_eq!(
         of(outer).outputs,
         [RefusedTargets {
-            reason: itself,
+            reason: itself.to_string(),
+            why: itself,
             to: vec![inner, outer]
         }]
     );

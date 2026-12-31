@@ -1,6 +1,6 @@
 import type { Action } from "../logic/action";
 import { tooltipOf } from "../logic/keyHelp";
-import { addRefusal } from "../logic/routing";
+import { addRefusal } from "../logic/routeTargets";
 import type { TrackRole, View } from "../types";
 import { OpButton } from "./OpButton";
 

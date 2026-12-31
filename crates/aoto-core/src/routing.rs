@@ -154,16 +154,18 @@ pub enum RoutingError {
 }
 
 /// 同じ理由で断られる行き先。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedTargets {
     /// 選んだときに、コマンドが断る文 ([`RoutingError`])。
     pub reason: String,
+    /// 同じ理由を、データで。画面は、これから日本語の文を作る。
+    pub why: CommandError,
     pub to: Vec<TrackId>,
 }
 
 /// トラック 1 本の、つなげない行き先 ([`Project::refused_routes`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedRoutes {
     pub track: TrackId,
@@ -174,7 +176,7 @@ pub struct RefusedRoutes {
 }
 
 /// コンプレッサー 1 つの、鍵にできないトラック ([`Project::refused_keys`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedKeys {
     pub device: DeviceId,
@@ -182,12 +184,14 @@ pub struct RefusedKeys {
 }
 
 /// いまは足せない役割 ([`Project::refused_adds`])。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct RefusedAdd {
     pub role: TrackRole,
     /// 足したときに、コマンドが断る文。
     pub reason: String,
+    /// 同じ理由を、データで。画面は、これから日本語の文を作る。
+    pub why: CommandError,
 }
 
 /// `targets` を 1 つずつ `check` し、断られるものを、理由ごとにまとめる。
@@ -203,6 +207,7 @@ fn refused(
             Some(same) => same.to.push(to),
             None => all.push(RefusedTargets {
                 reason,
+                why: error.into(),
                 to: vec![to],
             }),
         }
@@ -568,8 +573,9 @@ impl Project {
             TrackRole::Group,
         ];
         let refused = roles.into_iter().filter_map(|role| {
-            let reason = self.check_room(role).err()?.to_string();
-            Some(RefusedAdd { role, reason })
+            let why = self.check_room(role).err()?;
+            let reason = why.to_string();
+            Some(RefusedAdd { role, reason, why })
         });
         refused.collect()
     }
