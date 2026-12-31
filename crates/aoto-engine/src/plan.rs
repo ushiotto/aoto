@@ -53,8 +53,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, Clip, ClipId, DeviceId, EmptySlots, FollowAction, Generation, Host, LaunchQuantize,
-    Monitor, Project, Runtime, SampleRate, SceneFollow, SceneId, TimeSignature, Track, TrackId,
+    Beats, Clip, ClipId, ClipOrigin, DeviceId, EmptySlots, FollowAction, Generation, Host,
+    LaunchQuantize, Monitor, Project, Runtime, SampleRate, SceneFollow, SceneId, Track, TrackId,
 };
 use aoto_pcm::Samples;
 
@@ -64,6 +64,7 @@ use crate::lfo::{SongClock, TrackMods};
 use crate::notes::NoteChain;
 use crate::route::{Cue, EdgePlan, Port};
 use crate::song::Row;
+use crate::song_time::{Meter, SongTime};
 use crate::stream::Flow;
 use crate::strip::StripPlan;
 
@@ -139,11 +140,26 @@ pub(crate) struct Cell {
     pub(crate) returned: u64,
 }
 
-/// フォローアクションと、その間隔 (クリップの長さと拍子から、作るときに決める)。
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// フォローアクションと、その間隔を決めるもの。
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlannedFollow {
-    pub(crate) every: Beats,
+    /// クリップの (実際に回す) 長さ。
+    length: Beats,
+    meter: Meter,
     pub(crate) action: FollowAction,
+}
+
+impl PlannedFollow {
+    /// 頭が `origin` にあるクリップの、間隔。小節は、頭のところの拍子で数える。
+    pub(crate) fn every(&self, origin: ClipOrigin) -> Beats {
+        self.action
+            .every(self.length, self.meter.at(on_song(origin)))
+    }
+}
+
+/// クリップか行の頭のある、曲の拍。曲の頭より前なら、曲の頭。
+fn on_song(origin: ClipOrigin) -> Beats {
+    Beats::from_ticks(u64::try_from(origin.after(Beats::ZERO)).unwrap_or(0))
 }
 
 /// トラックのクリップ (シーンの順。空きスロットは入らない)。
@@ -159,7 +175,7 @@ impl Cells {
     fn of(
         track: &Track,
         runtime: &Runtime,
-        signature: TimeSignature,
+        meter: &Meter,
         mut index: impl FnMut(&Clip) -> Arc<ClipPlan>,
     ) -> Self {
         let mut all = Vec::new();
@@ -172,7 +188,8 @@ impl Cells {
             all.extend(clips.map(|(scene, clip)| {
                 let plan = index(clip);
                 let follow = clip.launch.follow.map(|action| PlannedFollow {
-                    every: action.every(plan.loop_length(), signature),
+                    length: plan.loop_length(),
+                    meter: meter.clone(),
                     action,
                 });
                 Cell {
@@ -233,10 +250,17 @@ pub(crate) struct PlannedScene {
     pub(crate) returned: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlannedRowFollow {
-    pub(crate) every: Beats,
+    meter: Meter,
     pub(crate) action: SceneFollow,
+}
+
+impl PlannedRowFollow {
+    /// 頭が `origin` にある行の、間隔。小節は、頭のところの拍子で数える。
+    pub(crate) fn every(&self, origin: ClipOrigin) -> Beats {
+        self.action.every(self.meter.at(on_song(origin)))
+    }
 }
 
 /// 起動した行のためのもの ([`crate::row`])。行が進んでも待ってもいなければ、空: シーンを並べ替えても、計画は変わらない。
@@ -251,7 +275,7 @@ pub(crate) struct Rows {
 }
 
 impl Rows {
-    fn of(project: &Project, runtime: &Runtime) -> Self {
+    fn of(project: &Project, runtime: &Runtime, meter: &Meter) -> Self {
         if !runtime.has_row() {
             return Self::default();
         }
@@ -273,7 +297,6 @@ impl Rows {
             let range = groups.len()..groups.len() + run.len();
             groups.extend(run.iter().map(|_| range.clone()));
         }
-        let signature = project.transport.time_signature;
         let scenes = project.scenes.iter().zip(groups);
         let ids = project.scenes.iter().map(|own| own.id);
         let mut by_id: Vec<(SceneId, usize)> = ids.zip(0..).collect();
@@ -284,7 +307,7 @@ impl Rows {
                 .map(|(own, group)| PlannedScene {
                     id: own.id,
                     follow: own.follow.map(|action| PlannedRowFollow {
-                        every: action.every(signature),
+                        meter: meter.clone(),
                         action,
                     }),
                     group,
@@ -360,7 +383,7 @@ pub struct RenderPlan {
     stamp: Stamp,
     generation: Generation,
     rate: SampleRate,
-    bpm: Bpm,
+    time: SongTime,
     transport: TransportPlan,
     /// マスターの音量 (dB)。
     master_db: f32,
@@ -509,7 +532,7 @@ impl Clone for RenderPlan {
             stamp: self.stamp,
             generation: self.generation,
             rate: self.rate,
-            bpm: self.bpm,
+            time: self.time.clone(),
             transport: self.transport,
             master_db: self.master_db,
             master_lanes: self.master_lanes.clone(),
@@ -572,7 +595,7 @@ impl PartialEq for RenderPlan {
             stamp: _,
             generation,
             rate,
-            bpm,
+            time,
             transport,
             master_db,
             master_lanes,
@@ -593,7 +616,7 @@ impl PartialEq for RenderPlan {
         (
             generation,
             rate,
-            bpm,
+            time,
             transport,
             (master, master_layout, master_lanes, master_mods, mixed),
             (launches, rows, follow_seed),
@@ -602,7 +625,7 @@ impl PartialEq for RenderPlan {
         ) == (
             &other.generation,
             &other.rate,
-            &other.bpm,
+            &other.time,
             &other.transport,
             (
                 &other.master,
@@ -670,9 +693,10 @@ impl RenderPlan {
         self.rate
     }
 
+    /// 曲のテンポと拍子。
     #[must_use]
-    pub const fn bpm(&self) -> Bpm {
-        self.bpm
+    pub const fn time(&self) -> &SongTime {
+        &self.time
     }
 
     /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。
@@ -695,7 +719,6 @@ impl RenderPlan {
         self.stamp = Stamp::next();
         self.transport = TransportPlan {
             loop_range: self.transport.loop_range,
-            signature: self.transport.signature,
             click,
             click_gain: self.transport.click_gain,
             ..TransportPlan::PLAYING

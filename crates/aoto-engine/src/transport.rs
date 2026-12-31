@@ -42,11 +42,11 @@
 //! 期待値は `tests/transport.rs`: 1 フレームずつ進める単純な実装 (時計だけを分け合う) と、どのフレームでも位置が同じ。
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, Bpm, Generation, Grid, SampleFrame, SampleRate, TimeSignature,
-    TransportState,
+    BeatPosition, BeatRange, Beats, Generation, Grid, SampleFrame, SampleRate, TransportState,
 };
 
 use crate::launch::Launches;
+use crate::song_time::{Meter, SongTime};
 use crate::timeline::Timeline;
 
 /// メトロノームの音の長さ (秒)。
@@ -74,13 +74,12 @@ pub struct TransportPlan {
     pub align: Grid,
     /// 入っているループの範囲。切ってあれば `None`。
     pub loop_range: Option<BeatRange>,
-    pub signature: TimeSignature,
     /// 再生中にメトロノームを鳴らすか。
     pub click: bool,
     /// メトロノームの音量 (倍率)。
     pub click_gain: f64,
-    /// カウントインの長さ (拍)。0 なら、数えない。
-    pub count_in: Beats,
+    /// カウントインの小節の数。0 なら、数えない。長さは、曲が動き出す位置の拍子で決まる ([`Meter::count_in`])。
+    pub count_in: u8,
 }
 
 impl TransportPlan {
@@ -94,10 +93,9 @@ impl TransportPlan {
         counted_in: false,
         align: Grid::None,
         loop_range: None,
-        signature: TimeSignature::FOUR_FOUR,
         click: false,
         click_gain: 0.0,
-        count_in: Beats::ZERO,
+        count_in: 0,
     };
 }
 
@@ -207,8 +205,8 @@ pub struct Transport {
     /// 数えている途中のカウントインの時計 (数え始めたフレームが拍 0)。別のエンジンから続けるときは、次の計画のテンポが
     /// 決まるまで、数えた拍だけ ([`Clock::Held`])。
     count_in: Option<Clock>,
-    /// 次のフレームを書くときに、直前の境界へ戻って動き出すなら、その境界と、動かす時計のレートとテンポ。
-    align: Option<(Grid, SampleRate, Bpm)>,
+    /// 次のフレームを書くときに、直前の境界へ戻って動き出すなら、その境界と、動かす時計のレート。
+    align: Option<(Grid, SampleRate)>,
 }
 
 impl Default for Transport {
@@ -302,12 +300,27 @@ impl Transport {
         self.clock.position_at(frame)
     }
 
+    /// 曲が動き出す (か、動いている) 拍。位置が決まっていなければ、曲の頭。
+    fn target(&self, frame: SampleFrame) -> Beats {
+        self.position_at(frame).unwrap_or_default().beats()
+    }
+
+    /// カウントインで数える長さ。
+    pub(crate) fn count_in_beats(
+        &self,
+        plan: &TransportPlan,
+        meter: &Meter,
+        frame: SampleFrame,
+    ) -> Beats {
+        meter.count_in(plan.count_in, self.target(frame))
+    }
+
     /// 計画 `plan` を、フレーム `frame` で受け取る (モジュール先頭の「計画を受け取ったフレームで効く」)。
     pub fn adopt(
         &mut self,
         plan: &TransportPlan,
         rate: SampleRate,
-        bpm: Bpm,
+        time: &SongTime,
         frame: SampleFrame,
     ) -> Turn {
         let before = std::mem::replace(&mut self.applied, Applied::of(plan));
@@ -317,7 +330,10 @@ impl Transport {
             self.align = None;
             let target = BeatPosition::new(plan.origin, 0);
             self.clock = match &self.clock {
-                Clock::Running(_) => Clock::Running(Timeline::anchored(rate, bpm, frame, target)),
+                Clock::Running(_) => {
+                    let bpm = time.tempo().at(plan.origin);
+                    Clock::Running(Timeline::anchored(rate, bpm, frame, target))
+                }
                 Clock::Unset | Clock::Held(_) => Clock::Held(target),
             };
         }
@@ -329,7 +345,7 @@ impl Transport {
             if let Clock::Running(timeline) = &self.clock {
                 self.clock = Clock::Held(timeline.position_at(frame));
             }
-            let counts = plan.playing && plan.counted_in && plan.count_in > Beats::ZERO;
+            let counts = plan.playing && plan.counted_in && plan.count_in > 0;
             if (counts || !plan.playing) && self.clock == Clock::Unset {
                 self.clock = Clock::Held(BeatPosition::new(plan.origin, 0));
             }
@@ -342,14 +358,16 @@ impl Transport {
                     self.clock = Clock::Held(BeatPosition::new(plan.origin, 0));
                 }
                 if matches!(self.clock, Clock::Held(_)) {
-                    self.align = Some((plan.align, rate, bpm));
+                    self.align = Some((plan.align, rate));
                 }
             }
         }
-        if let Some((_, held_rate, held_bpm)) = &mut self.align {
-            (*held_rate, *held_bpm) = (rate, bpm);
+        if let Some((_, held_rate)) = &mut self.align {
+            *held_rate = rate;
             return Turn::Kept;
         }
+        // 数えるのは、曲が動き出すところのテンポで。
+        let bpm = time.tempo().at(self.target(frame));
         match &mut self.count_in {
             Some(Clock::Running(count_in)) => {
                 if count_in.bpm() != bpm {
@@ -364,7 +382,7 @@ impl Transport {
             }
             None => {}
         }
-        self.roll(plan, rate, bpm, frame);
+        self.roll(plan, rate, time, frame);
         if was_rolling && (sought || !same_run || plan.starts != before.starts) {
             Turn::Retriggered
         } else {
@@ -373,22 +391,31 @@ impl Transport {
     }
 
     /// 動かす: 止まっていれば、その位置から。動いていれば、テンポだけを合わせる。
-    fn roll(&mut self, plan: &TransportPlan, rate: SampleRate, bpm: Bpm, frame: SampleFrame) {
+    fn roll(
+        &mut self,
+        plan: &TransportPlan,
+        rate: SampleRate,
+        time: &SongTime,
+        frame: SampleFrame,
+    ) {
+        let tempo = time.tempo();
         match &mut self.clock {
             Clock::Running(timeline) => {
+                let bpm = tempo.at(timeline.beats_at(frame));
                 if timeline.bpm() != bpm {
                     timeline.retempo(frame, bpm);
                 }
             }
             Clock::Held(position) => {
+                let bpm = tempo.at(position.beats());
                 self.clock = Clock::Running(Timeline::anchored(rate, bpm, frame, *position));
             }
             Clock::Unset => {
                 let timeline = if frame == SampleFrame::ZERO {
                     let origin = BeatPosition::new(plan.origin, 0);
-                    Timeline::anchored(rate, bpm, frame, origin)
+                    Timeline::anchored(rate, tempo.at(plan.origin), frame, origin)
                 } else {
-                    Timeline::new(rate, bpm)
+                    Timeline::new(rate, tempo.at(Beats::ZERO))
                 };
                 self.clock = Clock::Running(timeline);
             }
@@ -397,22 +424,29 @@ impl Transport {
 
     /// フレーム `frame` を書く前に、そこで起きることを済ませる: カウントインが終わる、ループを折り返す。
     /// 何か起きたら、それが何か (呼んだ側は、押さえている発音を離して、計画に合わせ直す)。起きなくなるまで、続けて呼ぶ。
-    pub fn due(&mut self, plan: &TransportPlan, frame: SampleFrame) -> Option<Jump> {
-        if let Some((align, rate, bpm)) = self.align.take() {
+    pub fn due(
+        &mut self,
+        plan: &TransportPlan,
+        time: &SongTime,
+        frame: SampleFrame,
+    ) -> Option<Jump> {
+        if let Some((align, rate)) = self.align.take() {
             let from = self.clock.position_at(frame).unwrap_or_default().beats();
-            let to = align.at_or_before(from, plan.signature);
+            let to = time.meter().at_or_before(align, from);
             self.clock = Clock::Held(BeatPosition::new(to, 0));
-            self.roll(plan, rate, bpm, frame);
+            self.roll(plan, rate, time, frame);
             return Some(Jump::Aligned { from, to });
         }
         if let Some(count_in) = self.counting() {
             // 数える長さを、数えている途中で短くしたら (0 にしたら)、もう過ぎている: その場で終わる。
-            if plan.count_in >= count_in.beats_at(frame.saturating_add(1)) {
+            if self.count_in_beats(plan, time.meter(), frame)
+                >= count_in.beats_at(frame.saturating_add(1))
+            {
                 return None;
             }
-            let (rate, bpm) = (count_in.sample_rate(), count_in.bpm());
+            let rate = count_in.sample_rate();
             self.count_in = None;
-            self.roll(plan, rate, bpm, frame);
+            self.roll(plan, rate, time, frame);
             return Some(Jump::Rolled);
         }
         let (Clock::Running(timeline), Some(range)) = (&mut self.clock, plan.loop_range) else {
@@ -432,9 +466,15 @@ impl Transport {
 
     /// `frame` から、何も起きずに書けるフレーム数 (`limit` まで)。[`due`](Self::due) が `None` を返したあとなら、1 以上。
     #[must_use]
-    pub fn run(&self, plan: &TransportPlan, frame: SampleFrame, limit: u64) -> u64 {
+    pub fn run(
+        &self,
+        plan: &TransportPlan,
+        time: &SongTime,
+        frame: SampleFrame,
+        limit: u64,
+    ) -> u64 {
         let (clock, boundary) = match (self.counting(), &self.clock, plan.loop_range) {
-            (Some(count_in), _, _) => (count_in, plan.count_in),
+            (Some(count_in), _, _) => (count_in, self.count_in_beats(plan, time.meter(), frame)),
             (None, Clock::Running(timeline), Some(range)) => (timeline, range.end()),
             (None, _, _) => return limit,
         };
@@ -451,6 +491,16 @@ impl Transport {
     pub(crate) fn click_clock(&self, plan: &TransportPlan) -> Option<&Timeline> {
         self.counting()
             .or_else(|| self.timeline().filter(|_| plan.click))
+    }
+
+    /// [`click_clock`](Self::click_clock) の時計で数える拍子。カウントインは、曲が動き出すところの拍子で、数え始めを小節の頭として数える。
+    #[must_use]
+    pub(crate) fn click_meter(&self, meter: &Meter, frame: SampleFrame) -> Meter {
+        if self.is_counting_in() {
+            Meter::constant(meter.at(self.target(frame)))
+        } else {
+            meter.clone()
+        }
     }
 }
 
@@ -495,12 +545,12 @@ impl Click {
 
     /// フレーム `start` からの `out` (ステレオ interleaved) に、メトロノームを足す。
     ///
-    /// `clock` があれば、その時計の、拍子 `signature` の分母の音符ごとに鳴らす (小節の頭は高い音)。なければ、
+    /// `clock` があれば、その時計の、拍子 `meter` の分母の音符ごとに鳴らす (小節の頭は高い音)。なければ、
     /// 鳴っている音を [`CLICK_FADE_SECONDS`] で消す。鳴っている音がなく、鳴らす拍もなければ、`out` に触らない。
     pub fn render(
         &mut self,
         clock: Option<&Timeline>,
-        signature: TimeSignature,
+        meter: &Meter,
         gain: f64,
         sample_rate: f64,
         start: SampleFrame,
@@ -509,23 +559,22 @@ impl Click {
         let frames = out.len() / 2;
         let mut done = 0;
         if let Some(clock) = clock {
-            let unit = signature.beat_unit().ticks();
-            let bar = signature.bar().ticks();
             let end = start.saturating_add(u64::try_from(frames).unwrap_or(u64::MAX));
-            let until = clock.beats_at(end).ticks();
-            let mut tick = clock.beats_at(start).ticks().div_ceil(unit) * unit;
-            while tick < until {
-                let at = clock.frame_at(Beats::from_ticks(tick));
+            let until = clock.beats_at(end);
+            let mut pulse = meter.pulse_at_or_after(clock.beats_at(start));
+            while pulse.at < until {
+                let at = clock.frame_at(pulse.at);
                 let offset = at.frames_since(start).unwrap_or(0);
                 let offset = usize::try_from(offset).map_or(frames, |offset| offset.min(frames));
                 self.advance(gain, sample_rate, out.get_mut(done * 2..offset * 2));
                 done = done.max(offset);
                 self.sounding = Some(Beep {
                     age: 0,
-                    accent: tick.is_multiple_of(bar),
+                    accent: pulse.accent,
                     fading: None,
                 });
-                tick = tick.saturating_add(unit);
+                let after = pulse.at.saturating_add(Beats::from_ticks(1));
+                pulse = meter.pulse_at_or_after(after);
             }
         } else if let Some(beep) = &mut self.sounding {
             beep.fading.get_or_insert(0);

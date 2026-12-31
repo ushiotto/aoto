@@ -242,7 +242,15 @@ fn a_setting_made_while_failed_starts_the_stream_with_it() {
     assert_eq!(report.status.state, AudioState::Running);
     assert_eq!(report.status.retry, None);
     assert_eq!(rig.mock.running().expect("a stream").device, "mock:a");
-    assert_eq!(rig.mock.latest().expect("a plan").bpm(), Bpm::clamped(88.0));
+    assert_eq!(
+        rig.mock
+            .latest()
+            .expect("a plan")
+            .time()
+            .tempo()
+            .at(aoto_core::Beats::ZERO),
+        Bpm::clamped(88.0)
+    );
     rig.assert_consistent();
     // 予定していた開き直しは、もう起きない。
     let opened = rig.mock.opened();

@@ -79,11 +79,8 @@ fn any_tempo_map() -> impl Strategy<Value = TempoMap> {
     })
 }
 
-fn any_clock() -> impl Strategy<Value = (TempoMap, TempoClock)> {
-    (any_tempo_map(), any_rate()).prop_map(|(map, rate)| {
-        let clock = map.clock(rate);
-        (map, clock)
-    })
+fn any_clock() -> impl Strategy<Value = TempoClock> {
+    (any_bpm(), any_rate()).prop_map(|(bpm, rate)| TempoClock::constant(bpm, rate))
 }
 
 /// 0 から 30 時間までのフレーム。半分は 10 時間より後ろから選ぶ。
@@ -138,26 +135,10 @@ fn is_on_grid(position: Beats, grid: Grid, signature: TimeSignature) -> bool {
     }
 }
 
-/// 理想の (丸めのない) 時刻。拍 `beats` までの秒数。
-fn ideal_seconds(map: &TempoMap, beats: Beats) -> f64 {
-    let mut seconds = 0.0;
-    let mut from = Beats::ZERO;
-    let mut tempo = map.initial();
-    for change in map.changes() {
-        if change.at >= beats {
-            break;
-        }
-        seconds += (change.at.to_f64() - from.to_f64()) * 60.0 / tempo.get();
-        from = change.at;
-        tempo = change.bpm;
-    }
-    seconds + (beats.to_f64() - from.to_f64()) * 60.0 / tempo.get()
-}
-
 #[test]
 fn ten_hours_at_120_bpm_is_exactly_72000_beats_at_every_sample_rate() {
     for hz in RATES {
-        let clock = TempoMap::constant(bpm(120.0)).clock(rate(hz));
+        let clock = TempoClock::constant(bpm(120.0), rate(hz));
         let frame = SampleFrame::new(u64::from(hz) * HOUR_SECONDS * 10);
         assert_eq!(clock.beats_at(frame), Beats::whole(72_000), "{hz} Hz");
         assert_eq!(clock.frame_at(Beats::whole(72_000)), frame, "{hz} Hz");
@@ -166,7 +147,6 @@ fn ten_hours_at_120_bpm_is_exactly_72000_beats_at_every_sample_rate() {
 
 #[test]
 fn a_tempo_change_takes_effect_from_its_beat() {
-    // 4 拍めまで 120 BPM (0.5 秒/拍)、そこから 60 BPM (1 秒/拍)。
     let map = TempoMap::new(
         bpm(120.0),
         vec![TempoChange {
@@ -175,10 +155,6 @@ fn a_tempo_change_takes_effect_from_its_beat() {
         }],
     )
     .expect("tempo map");
-    let clock = map.clock(rate(48_000));
-    assert_eq!(clock.frame_at(Beats::whole(4)), SampleFrame::new(96_000));
-    assert_eq!(clock.frame_at(Beats::whole(5)), SampleFrame::new(144_000));
-    assert_eq!(clock.beats_at(SampleFrame::new(192_000)), Beats::whole(6));
     assert_eq!(
         map.bpm_at(Beats::from_ticks(Beats::whole(4).ticks() - 1)),
         bpm(120.0)
@@ -308,7 +284,7 @@ proptest! {
 
     #[test]
     fn frames_to_beats_to_frames_is_exact(
-        (clock, frame) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, frame) in any_clock().prop_flat_map(|clock| {
             let frame = any_frame(&clock);
             (Just(clock), frame)
         })
@@ -318,7 +294,7 @@ proptest! {
 
     #[test]
     fn beats_to_frames_to_beats_is_off_by_less_than_one_frame(
-        (clock, frame, ticks) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, frame, ticks) in any_clock().prop_flat_map(|clock| {
             let frame = any_frame(&clock);
             (Just(clock), frame, 0u64..TICKS_PER_BEAT)
         })
@@ -332,7 +308,7 @@ proptest! {
 
     #[test]
     fn conversions_are_monotonic_and_mutually_inverse(
-        (clock, a, b, ticks) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, a, b, ticks) in any_clock().prop_flat_map(|clock| {
             let (a, b) = (any_frame(&clock), any_frame(&clock));
             (Just(clock), a, b, 0u64..TICKS_PER_BEAT)
         })
@@ -356,7 +332,7 @@ proptest! {
         hours in 0u64..40,
         extra in 0u64..1_000_000_000,
     ) {
-        let clock = TempoMap::constant(bpm(f64::from(whole_bpm))).clock(rate(hz));
+        let clock = TempoClock::constant(bpm(f64::from(whole_bpm)), rate(hz));
         let frame = u64::from(hz) * HOUR_SECONDS * hours + extra;
         // 拍 = フレーム × BPM ÷ (60 × サンプルレート) を、ここでは別の式で正確に計算する。
         let exact = u128::from(frame) * u128::from(TICKS_PER_BEAT) * u128::from(whole_bpm)
@@ -366,35 +342,8 @@ proptest! {
     }
 
     #[test]
-    fn real_time_error_is_bounded_by_the_number_of_tempo_changes(
-        (map, clock, frame) in any_clock().prop_flat_map(|(map, clock)| {
-            let frame = any_frame(&clock);
-            (Just(map), Just(clock), frame)
-        })
-    ) {
-        let beats = clock.beats_at(frame);
-        let ideal = ideal_seconds(&map, beats) * f64::from(clock.sample_rate().hz());
-        let late = frame.get() as f64 - ideal;
-        // 拍を tick に切り捨てるぶん (1 フレーム未満) と、変更 1 つにつき 1 フレーム未満だけ遅れる。
-        // 時間がたっても増えない (0.01 は f64 の丸めの余裕)。
-        prop_assert!(late > -0.01, "{late} frames early");
-        prop_assert!(late < map.changes().len() as f64 + 1.01, "{late} frames late");
-    }
-
-    #[test]
-    fn a_tempo_change_lands_exactly_on_a_frame((map, clock) in any_clock()) {
-        let mut previous = SampleFrame::ZERO;
-        for change in map.changes() {
-            let frame = clock.frame_at(change.at);
-            prop_assert_eq!(clock.beats_at(frame), change.at);
-            prop_assert!(frame > previous);
-            previous = frame;
-        }
-    }
-
-    #[test]
     fn block_partitions_yield_the_same_events_at_the_same_frames(
-        (clock, start, frames, mut events, blocks) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, start, frames, mut events, blocks) in any_clock().prop_flat_map(|clock| {
             let start = any_frame(&clock);
             (Just(clock), start, 0usize..200_000).prop_flat_map(|(clock, start, frames)| {
                 let first = clock.beats_at(start).ticks();
@@ -570,7 +519,7 @@ proptest! {
 
     #[test]
     fn the_next_grid_frame_is_the_first_boundary_frame_at_or_after(
-        (clock, frame) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, frame) in any_clock().prop_flat_map(|clock| {
             let frame = any_frame(&clock);
             (Just(clock), frame)
         }),
@@ -591,7 +540,7 @@ proptest! {
 
     #[test]
     fn a_loop_given_in_beats_starts_and_ends_on_the_frames_of_those_beats(
-        (clock, frame) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, frame) in any_clock().prop_flat_map(|clock| {
             let frame = any_frame(&clock);
             (Just(clock), frame)
         }),
@@ -642,15 +591,26 @@ fn clamped_values_land_on_the_nearest_end_of_the_range() {
     }
 }
 
+/// 時計を付け替えても、その前に起きたイベントの年齢は、1 フレームも変わらない。違いが出るのは、付け替えたフレームの頭に tick に
+/// 満たない端数があって、イベントがフレームの境の 1 tick 手前か、ちょうどのときなので、そこをすべて見る。
 #[test]
-fn a_constant_clock_is_the_clock_of_a_map_without_changes() {
-    for hz in [8_000, 44_100, 48_000, 96_000] {
-        let rate = SampleRate::new(hz).expect("rate");
-        for tempo in [20.0, 120.0, 133.333_333, 999.0] {
-            assert_eq!(
-                TempoClock::constant(bpm(tempo), rate),
-                TempoMap::constant(bpm(tempo)).clock(rate)
-            );
+fn an_event_on_the_edge_of_a_frame_keeps_its_age_when_the_clock_is_replaced() {
+    for tempo in [120.0, 133.7, 97.3] {
+        let clock = TempoClock::constant(bpm(tempo), rate(48_000));
+        for now in (1..400).map(SampleFrame::new) {
+            let mut same = clock.clone();
+            same.retempo(now, bpm(tempo));
+            for frame in (1..=now.get()).map(SampleFrame::new) {
+                let edge = clock.beats_at(frame).ticks();
+                for since in [edge - 1, edge].map(Beats::from_ticks) {
+                    let age = now.get() - clock.frame_at(since).get();
+                    assert_eq!(
+                        same.frames_since(since, now),
+                        age,
+                        "{tempo} {now:?} {since:?}"
+                    );
+                }
+            }
         }
     }
 }
@@ -724,7 +684,7 @@ proptest! {
     /// 続いたフレームの拍 (`beats_from`) は、テンポの変更をまたいでも `beats_at` と同じ値。
     #[test]
     fn stepping_through_frames_matches_the_direct_conversion(
-        (clock, frame) in any_clock().prop_flat_map(|(_, clock)| {
+        (clock, frame) in any_clock().prop_flat_map(|clock| {
             let frame = any_frame(&clock);
             (Just(clock), frame)
         }),

@@ -13,10 +13,9 @@
 //!
 //! 確保しない。頼まれていなければ、エンジンは分岐 1 つのほかに何もしない。
 
-use aoto_core::{
-    BeatRange, Beats, Generation, Grid, RecordEdge, SampleFrame, TakeEnd, TimeSignature,
-};
+use aoto_core::{BeatRange, Beats, Generation, Grid, RecordEdge, SampleFrame, TakeEnd};
 
+use crate::song_time::Meter;
 use crate::timeline::Timeline;
 use crate::transport::Applied;
 
@@ -44,7 +43,7 @@ pub struct RecordOrder {
 
 /// 曲の、いまのフレーム。
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct At {
+pub(crate) struct At<'a> {
     pub(crate) frame: SampleFrame,
     /// フレームの頭の拍と、次のフレームの頭の拍。
     pub(crate) position: Beats,
@@ -53,7 +52,7 @@ pub(crate) struct At {
     pub(crate) wrapped: Option<BeatRange>,
     /// 入っているループの範囲。
     pub(crate) looped: Option<BeatRange>,
-    pub(crate) signature: TimeSignature,
+    pub(crate) meter: &'a Meter,
     pub(crate) latency: u32,
 }
 
@@ -271,7 +270,7 @@ impl Recorder {
             end: None,
         };
         if self.opened.is_some() {
-            let boundary = order.stop.at_or_after(position, at.signature);
+            let boundary = at.meter.at_or_after(order.stop, position);
             let turned = match (at.wrapped, order.punch) {
                 (Some(range), _) => Some(range.end()),
                 (None, Some(window)) if window.end() < at.next => Some(window.end()),
@@ -291,7 +290,7 @@ impl Recorder {
                     .then(|| window.start().max(position)),
                 None if at.wrapped.is_some() => Some(position),
                 None => {
-                    let boundary = order.start.at_or_after(position, at.signature);
+                    let boundary = at.meter.at_or_after(order.start, position);
                     (boundary < at.next).then_some(boundary)
                 }
             };
@@ -318,15 +317,15 @@ impl Recorder {
         &self,
         timeline: &Timeline,
         frame: SampleFrame,
-        signature: TimeSignature,
+        meter: &Meter,
     ) -> Option<SampleFrame> {
         let order = self.order?;
         let from = timeline.beats_at(frame.saturating_add(1));
         let beat = match (self.opened, order.punch) {
             (None, Some(window)) => Some(window.start()),
-            (None, None) => Some(order.start.at_or_after(from, signature)),
+            (None, None) => Some(meter.at_or_after(order.start, from)),
             (Some(_), window) => {
-                let boundary = order.stop.at_or_after(from, signature);
+                let boundary = meter.at_or_after(order.stop, from);
                 let boundary = self.stopping.then_some(boundary);
                 let end = window.map(BeatRange::end);
                 boundary.into_iter().chain(end).min()
