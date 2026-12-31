@@ -120,7 +120,7 @@ test("after a stale answer the status line says how many queued actions were not
     expect(reads()).toBe(2);
   });
   deliver();
-  expect(await screen.findByText(/実行せずに読み直しました: revision is 1/u)).toBeDefined();
+  expect(await screen.findByTitle(/実行せずに読み直しました: revision is 1/u)).toBeDefined();
   // 断られた 1 つのあとに待っていた ＋ と保存は、送らない。読み直しは 1 回。
   expect(status()).toContain("待っていた操作 2 件は送っていません");
   expect(await screen.findByText("140.00")).toBeDefined();
