@@ -3668,9 +3668,18 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 | 曲の頭の値。曲の頭そのものと、曲に置かれていないもの (スロットのクリップ) だけ | `tempo_at_start`、`signature_at_start` | `tempoAtStart`、`signatureAtStart` |
 | 曲のどこでも同じだと当てにする。テンポを途中で変えられるようになる前に消す | `Tempo::of_the_whole_song`、`Project::tempo_of_the_whole_song` | `tempoOfTheWholeSong` |
 
-- 画面の `Project` の型では、テンポと拍子は `Timed` で、数や拍子としてはそのまま使えない。アプリから届く形は変わらない。
-- **拍子の変化 (`Meter::changing`)。** プロジェクトは、曲の頭の拍子と、途中の変化の並び (`Project` の `signatures`。拍と拍子) を持つ。ただし、
-  置くコマンドはまだなく、ファイルにも、復旧用の記録にも、CLI の答えにも、画面にも出さない (`aoto-app/tests/unsaved.rs` が確かめる)。決まりは次のとおり。正解は、小節を 1 つずつ書き出した表 (`aoto-core/tests/meter.rs`、`aoto-engine/tests/song_meter.rs`)。
+- 画面の `Project` の型では、テンポと拍子は `Timed` で、数や拍子としてはそのまま使えない。アプリから届く形は変わらない。拍子は `meterOf`
+  に、プロジェクトを丸ごと渡して聞く (一部だけを渡すと、途中の変化を黙って落とすので、型で断る)。
+- **拍子の変化 (`Project` の `signatures`、`Meter::changing`)。** プロジェクトは、曲の頭の拍子と、途中の変化の並び (拍と拍子) を持つ。変化に
+  ID はなく、拍で指す: 同じ拍に 2 つはない。どれも Undo の 1 段で、並びがまるごと戻る。決まりは次のとおり。正解は、小節を 1 つずつ書き出した表 (`aoto-core/tests/meter.rs`、`aoto-engine/tests/song_meter.rs`)。
+  - 置く・移す・消すのは `signature-change-set` / `-move` / `-remove` (`aoto-core/src/signatures.rs`)。頭には置けない (`time-signature-set`)。
+    移す先にもう変化があれば断る。数の上限は、並びを写す時間と履歴の大きさから決めた (`MAX_SIGNATURE_CHANGES`)。
+  - 小節の途中にも置ける。前の小節が短くなったら、答えの `short_bars` が、その番号と残った長さを言う。
+  - 時間を入れる・抜くと、うしろの変化も動く。抜いた範囲の変化は消え (`removed_time` の `signatures` に数)、うしろの拍子は変わらない。
+    曲の頭まで詰まったものは、頭の拍子になる。写す操作 (`arrange-duplicate`、`placements-copy`、`arrange-scene`) は、変化に触らない。
+  - ファイルと復旧用の記録から読むときも、並び (順、範囲、数、頭にないこと) を確かめる (`aoto-file/tests/validation.rs`)。
+  - 画面には、ある曲でだけ届く (`ProjectSummary`)。目盛りの線は、拍子の変わらないひと続きごとに引く (`src/logic/songLines.ts`。
+    線の場所を聞くのは、ここだけ)。変わるところには旗が立ち、押せば下の欄に開き、引けば移る (`src/logic/songSignature.ts`)。
   - 変わるところは、いつも小節の頭。前の小節は、途中でも、そこで終わる。
   - 2 小節・4 小節ごとの境界は、曲の頭からの小節の番号で数える。小節より細かい境界は、小節の頭ごとに数え直す。
   - カウントインは、曲が動き出すところの拍子で数える。

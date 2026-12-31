@@ -894,8 +894,22 @@ commands! {
         },
     }
     edit Timeline {
-        /// 拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す
+        /// 曲の頭の拍子を設定する (分子は 1〜64、分母は 64 までの 2 のべき)。小節は曲の頭から数え直す。途中の変化は動かない
         TimeSignatureSet { numerator: u8, denominator: u8 },
+        /// 曲の途中で拍子を変える: at から先の拍子を決める (そこに変化があれば、置き換える)。at からは、新しい小節。小節の途中に置くと、
+        /// 前の小節はそこで短く終わり、結果の `short_bars` がその小節の番号と長さを言う。曲の頭は time-signature-set
+        SignatureChangeSet {
+            at: SongPosition,
+            numerator: u8,
+            denominator: u8,
+        },
+        /// 途中の拍子の変化を消す。そこからは、前の拍子が続く
+        SignatureChangeRemove { at: SongPosition },
+        /// 途中の拍子の変化を、別の位置へ動かす (ほかの変化の上には動かせない)
+        SignatureChangeMove {
+            from: SongPosition,
+            to: SongPosition,
+        },
         /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
         LoopSet {
             start: SongPosition,
@@ -1013,7 +1027,7 @@ commands! {
             at: SongPosition,
         },
         /// 曲の配置の写しを at に置く (省くと、もとのすぐ後ろ)。クリップとノートの ID は新しくなり、長さと offset は同じ。
-        /// 下にある配置は切られる (at がもとの中なら、もとも)。曲の時間の線 (envelope-set の scene が `song` のもの) は写さない
+        /// 下にある配置は切られる (at がもとの中なら、もとも)。曲の時間の線 (envelope-set の scene が `song` のもの) と、途中の拍子の変化は写さない
         ArrangeDuplicate {
             track: TrackRef,
             placement: PlacementRef,
@@ -1042,10 +1056,12 @@ commands! {
         },
         /// 曲の at に、length 拍の時間を入れる。すべてのトラックで、そこから後ろの配置と、曲の時間の線 (リターン・グループ・マスターも) が、
         /// いっぺんに後ろへ動く。掛かる配置は、そこで分かれる。空いたところの線は、手前の値を保つ。ループとパンチも動く (入れた時間と同じ範囲なら、
-        /// その上に残る)。1 つでも曲の終わりを越えるなら、全体を断る
+        /// その上に残る)。拍子の変化も動き、入れた時間は手前の拍子で続く。1 つでも曲の終わりを越えるなら、全体を断る
         ArrangeInsertTime { at: SongPosition, length: f64 },
         /// 曲の start から end の手前までの時間を抜く。すべてのトラックで、そのあいだの配置と線の点が消え、後ろのものが前へ詰まる。掛かる配置は、
-        /// 外のところだけが残る。線は、左右の値のまま、継ぎ目で段になる。ループとパンチも動く (1/4 拍より短くなるなら、そのまま)
+        /// 外のところだけが残る。線は、左右の値のまま、継ぎ目で段になる。ループとパンチも動く (1/4 拍より短くなるなら、そのまま)。
+        /// そのあいだの拍子の変化も消えるが、後ろのものの拍子は変わらない。
+        /// そのために継ぎ目に変化が残ったときは、小節は、継ぎ目から数え直す
         ArrangeDeleteTime {
             start: SongPosition,
             end: SongPosition,

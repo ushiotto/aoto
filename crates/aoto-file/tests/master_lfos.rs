@@ -83,11 +83,12 @@ fn an_lfo_on_the_master_needs_version_44() {
     }
     let file = json_of(&cleared);
     refused(file.clone(), "/history/undo/");
-    // 版 47 で足した項目は、外す。
+    // 版 47 から 49 で足した項目は、外す。
     let bare = without_history(&file)
         .to_string()
         .replace(",\"off\":false", "")
-        .replace(",\"table\":null", "");
+        .replace(",\"table\":null", "")
+        .replace(",\"signatures\":[]", "");
     let mut bare: Value = serde_json::from_str(&bare).expect("json");
     assert!(bare.pointer("/payload/project/tracks/0/lfos").is_some());
     bare["version"] = json!(43);

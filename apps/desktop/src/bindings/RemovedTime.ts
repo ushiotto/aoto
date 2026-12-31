@@ -11,4 +11,8 @@ placements: number,
 /**
  * 曲の時間の線の点。
  */
-points: number, };
+points: number, 
+/**
+ * 途中の拍子の変化。
+ */
+signatures: number, };

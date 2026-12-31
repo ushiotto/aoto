@@ -24,6 +24,7 @@ fn json_of(session: &Session) -> Value {
 fn before_off(file: &Value) -> Value {
     let bare = file.to_string().replace(",\"off\":false", "");
     let bare = bare.replace(",\"table\":null", "");
+    let bare = bare.replace(",\"signatures\":[]", "");
     serde_json::from_str(&bare).expect("json")
 }
 

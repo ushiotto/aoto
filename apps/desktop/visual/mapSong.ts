@@ -10,6 +10,8 @@ import { SLICE, type Survey } from "./mapParts";
 import { SONG } from "./mapSession";
 import type { Script } from "./stage";
 
+/** 音のある長い曲の、はじめの拍子の変化。 */
+const FLAG = "小節 101 から 7/8";
 /** 開いた配置の、中身の始まりの欄。 */
 const OFFSET = "中身の始まり (拍)";
 type Acted = ReturnType<typeof keyRows>[number];
@@ -97,6 +99,17 @@ async function fadeRows(page: Page) {
   ];
 }
 
+/** 目盛りの上の、拍子の変化の旗。 */
+async function flagRows(page: Page) {
+  const own = page.getByRole("button", { name: FLAG, exact: true });
+  const place = { component: await componentOf(own), role: "button", name: "拍子の変化" };
+  const from = await centerOf(own);
+  return [
+    { ...place, gesture: "クリック", act: () => own.click() },
+    { ...place, gesture: "ドラッグ", act: drag(from, 100, 0) },
+  ];
+}
+
 /** ループの範囲の時間を入れる・抜くボタン。動かすもののある曲でだけ、送る。 */
 async function timeRows(page: Page) {
   const row = async (name: string, gesture: string, clickCount: number) => {
@@ -135,4 +148,6 @@ export const songSurveys = (state: Script, placed: Script, faded: Script): Surve
     ...keyRows("song"),
   ]),
   actsSurvey("song-fades", faded, fadeRows),
+  actsSurvey("song-flags", faded, flagRows),
+  panelSurvey("song-signature", faded, ".song-signature-panel", ["Song", FLAG]),
 ];

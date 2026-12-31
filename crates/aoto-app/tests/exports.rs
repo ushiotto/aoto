@@ -449,12 +449,14 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
 /// 小節で言った長さは、曲の頭からの、本当の小節で数える: 4/4 が 1 小節、3/4 が 2 小節なら 10 拍で、4/4 の 2.5 小節と同じファイル。
 #[test]
 fn the_bars_of_an_export_are_the_bars_of_the_song() {
-    let three = aoto_core::SignatureChange {
-        at: aoto_core::Beats::from_f64(4.0).expect("beats"),
-        signature: aoto_core::TimeSignature::new(3, 4).expect("signature"),
-    };
-    let song = Session::default().with_signatures(vec![three]);
-    let mut changing = Rig::of("changing", song.expect("in order"));
+    let mut song = Session::default();
+    song.dispatch(&Command::SignatureChangeSet {
+        at: 4.0.into(),
+        numerator: 3,
+        denominator: 4,
+    })
+    .expect("a change");
+    let mut changing = Rig::of("changing", song);
     let mut steady = Rig::new("steady");
     let launched = |bars| ExportWhat::Launched {
         scene: Some(SceneRef::from(1)),

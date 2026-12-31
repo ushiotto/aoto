@@ -7,7 +7,7 @@ import { useSongChoice, type Choosing, type SongWork } from "./useSongChoice";
 import { useSongHand, type HeldSight } from "./useSongHand";
 import { useSongHold } from "./useSongHold";
 import { useSongKeys } from "./useSongKeys";
-import { useSongRuler } from "./useSongRuler";
+import { useSongTop } from "./useSongTop";
 
 /** 曲の画面が受け取るもの。 */
 export interface SongDesk extends Choosing, Pick<SongWork, "view" | "run"> {
@@ -41,7 +41,7 @@ export function useSongWindow({ view, sight, keep, run, line, showLine, ...choos
     /** フォーカスが動くか、どこかを押したら、待つのをやめる。 */
     leave: { onBlur: edit.drop, onPointerDownCapture: edit.pointed },
     time: edit.time,
-    ruler: useSongRuler(project.transport, hand.scale, run),
+    top: useSongTop(project, hand.scale, run),
     target,
     rows,
     shown: shown(rows, edit.waiting),

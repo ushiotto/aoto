@@ -3,7 +3,7 @@ import type { ClipId, PlacementSummary, Project, Track, TrackId } from "../types
 import { placementIn } from "./clips";
 import { wrongTrack } from "./clipMoves";
 import type { Edge } from "./songMove";
-import { lineBeside, stepOf, type Scale } from "./songRuler";
+import { lineBeside, gridOf, type Scale } from "./songRuler";
 import { songTracks } from "./songSight";
 import type { Sight } from "./window";
 
@@ -38,13 +38,13 @@ export function sourceIn(project: Project, source: Source): { track: Track; own:
 
 /** 端を、前・次の線へ。線 1 つぶんより短くはならない。もう短ければ、それ以上は縮めない。 */
 function pulledTo({ start, end }: Sight, edge: Edge, direction: 1 | -1, scale: Scale): Sight {
-  const step = stepOf(scale, false);
+  const lines = gridOf(scale, false);
   const line = lineBeside({ beats: edge === "start" ? start : end, rolling: false }, direction, scale, Infinity) ?? 0;
   if (edge === "end") {
-    const shortest = Math.max(line, (Math.floor(start / step) + 1) * step);
+    const shortest = Math.max(line, lines.after(start));
     return { start, end: direction === 1 ? line : Math.min(end, shortest) };
   }
-  const latest = Math.min(line, (Math.ceil(end / step) - 1) * step);
+  const latest = Math.min(line, lines.before(end));
   return { start: direction === 1 ? Math.max(start, latest) : line, end };
 }
 

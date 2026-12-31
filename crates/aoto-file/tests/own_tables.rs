@@ -93,8 +93,12 @@ fn an_older_version_has_no_table_of_its_own() {
     };
     plain.dispatch(&track).expect("a track");
     let written = encode(&plain).expect("save");
-    let mut old: Value =
-        serde_json::from_str(&written.replace(",\"table\":null", "")).expect("json");
+    let mut old: Value = serde_json::from_str(
+        &written
+            .replace(",\"table\":null", "")
+            .replace(",\"signatures\":[]", ""),
+    )
+    .expect("json");
     old["version"] = json!(47);
     assert_eq!(
         decode(&old.to_string())

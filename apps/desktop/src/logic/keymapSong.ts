@@ -12,6 +12,7 @@ import {
   TAB_THEN_ENTER,
   type Operation,
 } from "./keyPress";
+import { SIGNATURES } from "./keymapSignature";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
@@ -159,6 +160,7 @@ export const SONGS = [
     ["loop_set"],
     "トランスポートの、ループの範囲の欄に打つ",
   ),
+  ...SIGNATURES,
   pointer(
     "track_return",
     "トラックを曲に戻す (⌥ を押しながらなら、境界を待たない)",

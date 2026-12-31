@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import { clip, note, project, track } from "../test/fixtures";
+import { change } from "../test/songSignature";
+import { placement } from "../test/songRoll";
+import { songProject } from "../test/songTracks";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
-import { clipSoundOf, clipSoundText, hasClips, isNoteClip, notesOf, takesNotes } from "./clips";
+import { clipSoundOf, barsRead, clipSoundText, hasClips, isNoteClip, notesOf, signatureOf, takesNotes } from "./clips";
 import { routeOf } from "./routing";
 import { createClip, openClip, slotsOf } from "./slots";
 
@@ -42,4 +45,23 @@ test("the sound of a clip is named by its asset and content", () => {
   expect(clipSoundOf(song, null)).toBeNull();
   expect(clipSoundOf(project({ assets: [] }), SOUND)).toBeNull();
   expect(clipSoundText(song, SOUND)).toBe("4 拍 · break.wav · 1 s · 48 kHz · ステレオ");
+});
+
+test("the bars of a clip in the song are the ones where it was placed, and of a clip in a slot the ones of the head", () => {
+  const placed = [placement(60, 4, 12), placement(61, 8, 16), placement(62, 20, 24)];
+  const slots = track({ id: 9, clips: [RIFF, null] });
+  const song = {
+    ...project({ tracks: [slots, ...songProject(placed).tracks] }),
+    signatures: [change(8, 3), change(20, 7, 8)],
+  };
+  const written = [50, 60, 61, 62].map((id) => signatureOf(song, id));
+  // 60 は、鳴っている途中で 3/4 になっても、置いたところの 4/4 のまま。
+  expect(written.map(({ numerator, denominator }) => `${numerator}/${denominator}`)).toEqual([
+    "4/4",
+    "4/4",
+    "3/4",
+    "7/8",
+  ]);
+  const { region } = SOUND.audio;
+  expect(barsRead(song, 61, { region })).toEqual([region.start, region.end, 3, 4]);
 });

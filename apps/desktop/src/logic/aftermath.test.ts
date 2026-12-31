@@ -76,14 +76,14 @@ test("what stayed with a copied chain is not lost, so nothing is promised to com
 });
 
 test("what went with a deleted range is counted, and only the kinds that went", () => {
-  expect(told({ removed_time: [{ placements: 3, points: 2 }] })).toBe(
+  expect(told({ removed_time: [{ placements: 3, points: 2, signatures: 0 }] })).toBe(
     "曲から配置 3 個と線の点 2 個が消えた (⌘Z で戻る)",
   );
   const several = [
-    { placements: 0, points: 2 },
-    { placements: 0, points: 5 },
+    { placements: 0, points: 2, signatures: 1 },
+    { placements: 0, points: 5, signatures: 1 },
   ];
-  expect(told({ removed_time: several })).toBe("曲から線の点 7 個が消えた (⌘Z で戻る)");
+  expect(told({ removed_time: several })).toBe("曲から線の点 7 個と拍子の変化 2 個が消えた (⌘Z で戻る)");
 });
 
 test("everything one edit did comes before any name, and only what was lost comes back", () => {
@@ -104,5 +104,12 @@ test("a chain that hears other pads now is told, by its name or its place", () =
   );
   expect(told({ chain_hearing: [{ ...heard, pads: 0 }] })).toBe(
     "名指しのないパッドがすべて入るようになったチェーンがある: Dirt",
+  );
+});
+
+test("a bar that a change cuts short is named with what is left of it, and nothing is lost", () => {
+  const signature = { numerator: 4, denominator: 4 };
+  expect(told({ short_bars: [{ bar: 5, beats: 2.5, signature }] })).toBe(
+    "途中で終わる小節が 1 つできた: 小節 5 (4/4) は 2.5 拍まで",
   );
 });

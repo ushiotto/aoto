@@ -4864,6 +4864,59 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "signature_change_set",
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        },
+        "numerator": 3,
+        "denominator": 4
+      }
+    },
+    "line": "aoto --live signature-change-set 9:1:0 3 4"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_set",
+        "at": 40.5,
+        "numerator": 5,
+        "denominator": 16
+      }
+    },
+    "line": "aoto --live signature-change-set 40.5 5 16"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_move",
+        "from": 40.5,
+        "to": {
+          "bar": 12,
+          "beat": 1,
+          "tick": 0
+        }
+      }
+    },
+    "line": "aoto --live signature-change-move 40.5 12:1:0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_remove",
+        "at": 32
+      }
+    },
+    "line": "aoto --live signature-change-remove 32"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "loop_set",
         "start": {
           "bar": 2,
@@ -9158,6 +9211,67 @@
       "expected_revision": 12
     },
     "line": "aoto --live time-signature-set 7 8 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_set",
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        },
+        "numerator": 3,
+        "denominator": 4
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live signature-change-set 9:1:0 3 4 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_set",
+        "at": 40.5,
+        "numerator": 5,
+        "denominator": 16
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live signature-change-set 40.5 5 16 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_move",
+        "from": 40.5,
+        "to": {
+          "bar": 12,
+          "beat": 1,
+          "tick": 0
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live signature-change-move 40.5 12:1:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "signature_change_remove",
+        "at": 32
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live signature-change-remove 32 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

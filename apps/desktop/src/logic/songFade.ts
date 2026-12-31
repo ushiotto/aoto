@@ -7,7 +7,7 @@ import type { Parts } from "./onWay";
 import { NAMED, type NamedBlock } from "./songBlocks";
 import { rowOf, type Moving } from "./songMoving";
 import { placementAt } from "./songPick";
-import { beatAt, lineNear, stepOf, type Scale } from "./songRuler";
+import { beatAt, gridOf, type Scale } from "./songRuler";
 import { shareAt } from "./window";
 
 /** 始まり (入り) か、終わり。 */
@@ -80,7 +80,7 @@ export function pullFade(
   const { own, side, at } = hold;
   if (hold.to === null && Math.abs(x - at.x) < DRAG_THRESHOLD) return hold;
   const beat = turnOf(own, side) + beatAt(x, scale) - at.beat;
-  return { ...hold, low, to: faded(own, side, lineNear(beat, stepOf(scale, fine))) };
+  return { ...hold, low, to: faded(own, side, gridOf(scale, fine).near(beat)) };
 }
 
 /** 掴んだときのままか。配置の範囲かフェードが、ほかから変わったら null。 */

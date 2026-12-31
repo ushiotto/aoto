@@ -12,8 +12,7 @@
 
 use aoto_core::{
     Beats, Command, FollowDeed, FollowUnit, Generation, Grid, LaunchQuantize, SceneDeed,
-    SceneFollowUnit, Session, SignatureChange, SongPosition, TimeSignature, MIN_FOLLOW,
-    MIN_SCENE_FOLLOW, TICKS_PER_BEAT,
+    SceneFollowUnit, Session, SongPosition, MIN_FOLLOW, MIN_SCENE_FOLLOW, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
@@ -77,15 +76,16 @@ impl Case {
 
     /// `s` の曲を、この拍子で。
     fn song(&self, s: &Session) -> Session {
-        let of = |(numerator, denominator)| {
-            TimeSignature::new(numerator, denominator).expect("signature")
-        };
-        let later = self.parts().into_iter().skip(1);
-        let changes = later.map(|(at, own)| SignatureChange {
-            at: beats(at),
-            signature: of(own),
-        });
-        s.with_signatures(changes.collect()).expect("in order")
+        let mut song = s.clone();
+        for (at, (numerator, denominator)) in self.parts().into_iter().skip(1) {
+            let change = Command::SignatureChangeSet {
+                at: beats(at).to_f64().into(),
+                numerator,
+                denominator,
+            };
+            song.dispatch(&change).expect("a change");
+        }
+        song
     }
 
     fn bars(&self) -> Vec<Bar> {
