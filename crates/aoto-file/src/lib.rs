@@ -511,7 +511,7 @@ pub fn purge_assets<F: Files, E: From<FileError>>(
     held: &mut Held,
     references: impl FnOnce() -> Result<References, E>,
 ) -> Result<Unused, E> {
-    let place = save::resolve(path)?;
+    let place = save::resolve_on(survey.files(), path)?;
     let _lock = save::lock(&place, wait)?;
     let folder = place.assets(survey.files())?;
     survey.purge(&folder, held, || Ok(with_file(&place, references()?)?))
@@ -522,8 +522,12 @@ pub fn purge_assets<F: Files, E: From<FileError>>(
 /// # Errors
 ///
 /// プロジェクトファイルがない・読めないとき。
-pub fn references_of(path: &Path, references: References) -> Result<References, FileError> {
-    with_file(&save::resolve(path)?, references)
+pub fn references_of(
+    files: &(impl Files + ?Sized),
+    path: &Path,
+    references: References,
+) -> Result<References, FileError> {
+    with_file(&save::resolve_on(files, path)?, references)
 }
 
 /// `references` に、`place` にいまあるプロジェクトファイルが指すものを足す。

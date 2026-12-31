@@ -17,7 +17,7 @@ use crate::progress::Progress;
 use crate::quarantine::Verified;
 use crate::removal::Expired;
 use crate::save::is_temporary_of;
-use crate::{quarantine, Disk, FileError, Files};
+use crate::{quarantine, FileError, Files};
 
 /// アセットのフォルダに aoto が置く、音声ではないもの。
 fn is_furniture(name: &OsStr) -> bool {
@@ -136,8 +136,9 @@ pub fn prepare_survey<F: Files + Clone>(
     })
 }
 
-/// 片付けてよいかを、短く確かめる: ほかの誰も `folder` を押さえておらず、プロジェクトの使うものがそろっているか。
-/// 確定 ([`Survey::purge`]) も、同じことを確かめる。ここで断るのは、長い準備のあとで断らないため。
+/// 片付けてよいかを確かめる: ほかの誰も `folder` を押さえておらず、プロジェクトの使うものがそろっているか。
+/// 使うものを 1 つずつ見るので、準備の中 (アプリの錠の外) で。守りは、これではない: 確定 ([`Survey::purge`]) が、独り占めしたまま、
+/// 同じことをもう 1 度確かめる。ここで断るのは、長い準備のあとで断らないため。
 ///
 /// # Errors
 ///
@@ -252,8 +253,7 @@ fn needs(
 ) -> Result<(), FileError> {
     // 開けない (開けるファイルの数が尽きたときも) のを、「ない」と言わない。
     folder.exists(files)?;
-    // 片付けを始めるときは、アプリの錠の中で、身代わりを通さずに見ている (#496)。
-    let states = folder.check(&Disk, needed, Depth::Quick);
+    let states = folder.check(files, needed, Depth::Quick);
     let missing = states
         .iter()
         .filter(|state| **state != AssetCheck::Ok)
