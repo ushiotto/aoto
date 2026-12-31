@@ -105,7 +105,7 @@ pub fn ticking() -> impl FnMut(&AppHandle, &AppState) + Send {
         {
             report(format_args!("could not notify the window: {e}"));
         }
-        if let Some((view, request)) = told.view {
+        for (view, request) in told.views {
             notify_window(handle, view, request);
         }
         let (written, refused) = state.tend_writing();

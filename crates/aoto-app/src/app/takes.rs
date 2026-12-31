@@ -3,7 +3,7 @@
 use crate::jobs::{Commit, Plan, Stopped};
 use crate::recording::{Aim, Life, Recorded, Taping};
 use crate::{App, Begun, Error};
-use aoto_core::{ClipId, CommandError, SceneId, TakeEnd, TrackId};
+use aoto_core::{ClipId, CommandError, QuantizeGrid, SceneId, TakeEnd, TrackId};
 use aoto_file::takes::{About, Hold, Takes, TAKE_VERSION};
 use aoto_ipc::{AudioRefusal, JobId, KeptReason, Request, SlotRef, View};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -17,6 +17,7 @@ impl App {
     pub fn leave(&mut self) {
         self.end_writing();
         let _ = self.stop_performance(TakeEnd::Quit);
+        self.end_notes(TakeEnd::Quit);
         self.settle_journal();
         self.flush();
         self.quitting = true;
@@ -54,8 +55,27 @@ impl App {
         Ok(self.recordings.takes.insert(takes).clone())
     }
 
-    /// 録音を始める。
-    pub(crate) fn record(&mut self, SlotRef { track, scene }: SlotRef) -> Result<(), Error> {
+    /// 録音を始める。オーディオトラックなら入力の音を、音源のトラックなら弾いた音を。
+    pub(crate) fn record(
+        &mut self,
+        slot: SlotRef,
+        quantize: Option<QuantizeGrid>,
+    ) -> Result<(), Error> {
+        let project = self.document.session().project();
+        if project.empty_note_slot(slot.track, slot.scene).is_ok()
+            || project.note_clip(slot.track, slot.scene).is_ok()
+        {
+            return self.start_notes(slot, quantize);
+        }
+        if quantize.is_some() {
+            // オーディオトラックか、ノートを録れないところ。
+            project.empty_audio_slot(slot.track, slot.scene)?;
+            return Err(Error::NothingToQuantize);
+        }
+        self.record_input(slot)
+    }
+
+    fn record_input(&mut self, SlotRef { track, scene }: SlotRef) -> Result<(), Error> {
         if let Some(live) = self.recordings.live() {
             let take = live.take.clone();
             return Err(Error::AlreadyRecording { take });
@@ -114,8 +134,22 @@ impl App {
 
     /// 録音を終えるよう頼む。もう頼んであっても、同じ。`wanted` があれば、そのテイクの録音のときだけ。
     pub(crate) fn stop_recording(&mut self, wanted: Option<&str>) -> Result<(), Error> {
+        let notes = self.notes.take();
+        if notes.is_some() && wanted.is_none_or(|wanted| notes == Some(wanted)) {
+            self.stop_notes();
+            // 名指しされていなければ、入力の録音も。
+            if wanted.is_some() || !matches!(self.recordings.life, Life::Taping(_)) {
+                return Ok(());
+            }
+        }
         let Life::Taping(taping) = &self.recordings.life else {
-            return Err(Error::NotRecording);
+            return Err(match (wanted, self.notes.take()) {
+                (Some(take), Some(now)) => Error::OtherRecording {
+                    take: take.to_owned(),
+                    now: now.to_owned(),
+                },
+                _ => Error::NotRecording,
+            });
         };
         if let Some(wanted) = wanted.filter(|wanted| *wanted != taping.take) {
             return Err(Error::OtherRecording {
@@ -309,6 +343,9 @@ impl App {
 
     /// [`Request::TakeStatus`]
     pub(crate) fn take_status(&self, take: &str) -> Result<(), Error> {
+        if self.notes.knows(take) {
+            return Ok(());
+        }
         if !self.recordings.is_live(take) && self.recordings.result(take).is_none() {
             return Err(Error::UnknownTake {
                 take: take.to_owned(),

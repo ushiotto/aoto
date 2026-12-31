@@ -38,13 +38,16 @@
 //! (録っている途中で落ちた)、**すべての編集を当て直したあとの文書に**、最後の下書きを Undo の 1 段として並べる ([`Relaid`])。
 //! 下書きのあとで消えたクリップは、下書きを書いたときの中身で並べる。先のなくなったつまみの線と、入らない線は、やめる。
 //! 並べられなくても、編集は取り戻す。
+//!
+//! 弾いているノートも同じ: いま終えたらクリップになるもの ([`Entry::DraftNotes`]) を書き、置いたら [`Entry::Noted`]。どちらの下書きも、
+//! 同時には 1 つしかない。置くところは、当て直したあとの文書で決まる ([`aoto_core::Noted`])。
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use aoto_core::{Command, Drawn, Laying, Performed, Position, Session};
+use aoto_core::{Command, Drawn, Laying, Noted, NotedAt, Performed, Position, Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -179,6 +182,10 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         lines: Vec<Drawn>,
     },
+    /// クリップにした、手で弾いたノート ([`Session::note`])。
+    Noted { noted: Noted },
+    /// 弾いているノートの下書き: いま終えたらクリップになるもの。編集ではない。
+    DraftNotes { noted: Noted },
 }
 
 /// 記録の行の中身にした [`Entry`]。錠なしで作っておける ([`Journal::append_ready`])。
@@ -201,19 +208,26 @@ impl Entry {
         Ok(Ready(serde_json::to_string(self)?))
     }
 
+    /// 下書きか (編集ではない)。
+    #[must_use]
+    pub const fn is_draft(&self) -> bool {
+        matches!(self, Self::Draft { .. } | Self::DraftNotes { .. })
+    }
+
     fn apply(&self, session: &mut Session) -> Result<(), aoto_core::CommandError> {
         match self {
             Self::Dispatch { command, gesture } => session.replay(command, gesture.as_deref()),
             Self::Batch { commands, gesture } => session.replay_batch(commands, gesture.as_deref()),
             Self::Draw { lines } => session.draw(lines),
             Self::Perform { performed, lines } => session.perform(performed, lines).map(|_| ()),
-            Self::Draft { .. } => Ok(()),
+            Self::Noted { noted } => session.note(noted).map(|_| ()),
+            Self::Draft { .. } | Self::DraftNotes { .. } => Ok(()),
         }
     }
 }
 
 /// 下書きの行の、SHA-256 と空白のうしろの始まり。
-const DRAFT: &[u8] = br#"{"draft":"#;
+const DRAFTS: [&[u8]; 2] = [br#"{"draft":"#, br#"{"draft_notes":"#];
 /// 行の先頭の、SHA-256 (16 進) と空白。
 const SEALED: usize = 65;
 
@@ -234,6 +248,14 @@ pub struct Relaid {
 struct Drafts {
     performed: Vec<Performed>,
     lines: Vec<Drawn>,
+    noted: Option<Noted>,
+}
+
+/// 取り戻した、録っている途中のもの。
+#[derive(Default)]
+struct Laid {
+    performance: Option<Relaid>,
+    notes: Option<Result<NotedAt, String>>,
 }
 
 impl Drafts {
@@ -241,10 +263,20 @@ impl Drafts {
     fn see(&mut self, entry: Entry, session: &Session) {
         match entry {
             Entry::Draft { performed, lines } => {
-                *self = Self { performed, lines };
+                *self = Self {
+                    performed,
+                    lines,
+                    noted: None,
+                };
                 self.keep_copies(session);
             }
-            Entry::Perform { .. } => *self = Self::default(),
+            Entry::DraftNotes { noted } => {
+                *self = Self {
+                    noted: Some(noted),
+                    ..Self::default()
+                };
+            }
+            Entry::Perform { .. } | Entry::Noted { .. } => *self = Self::default(),
             Entry::Dispatch { .. } | Entry::Batch { .. } | Entry::Draw { .. } => {}
         }
     }
@@ -259,12 +291,25 @@ impl Drafts {
         }
     }
 
-    /// 最後の下書きを、`session` に並べる。なければ (並べても何も変わらなければ) `None`。
+    /// 最後の下書きを、`session` に入れる。
+    fn settle(mut self, session: &mut Session) -> Laid {
+        use aoto_core::CommandError::EmptyBatch;
+        let noted = self.noted.take().map(|noted| session.note(&noted));
+        Laid {
+            notes: noted
+                .filter(|own| !matches!(own, Err(EmptyBatch)))
+                .map(|own| own.map_err(|error| error.to_string())),
+            performance: self.lay(session),
+        }
+    }
+
+    /// 最後の下書きの演奏を、`session` に並べる。なければ (並べても何も変わらなければ) `None`。
     fn lay(self, session: &mut Session) -> Option<Relaid> {
         use aoto_core::CommandError::{EmptyBatch, TooManyParts};
         let Self {
             performed,
             mut lines,
+            ..
         } = self;
         if performed.is_empty() && lines.is_empty() {
             return None;
@@ -752,6 +797,8 @@ pub struct Recovered {
     pub entries: u64,
     /// 録っている途中で落ちた演奏。もう `session` に並べてある。
     pub performance: Option<Relaid>,
+    /// 弾いている途中で落ちたノートを、置いたところ。置けなければ、その理由。もう `session` に入れてある。
+    pub notes: Option<Result<NotedAt, String>>,
     /// 最後の行が読めなかった (書いている途中で止まった) ので、落としたか。落としたのは、その 1 行だけ:
     /// 答える前に止まった編集 1 つぶん。その前までは、すべて当ててある。
     pub torn: bool,
@@ -803,7 +850,9 @@ pub fn outline(path: &Path, budget: &mut u64) -> Result<Outline, JournalError> {
     let mut entries = 0_u64;
     let mut line = Vec::new();
     while rest.read_until(b'\n', &mut line).map_err(io())? > 0 {
-        let is_draft = line.get(SEALED..).is_some_and(|own| own.starts_with(DRAFT));
+        let is_draft = line
+            .get(SEALED..)
+            .is_some_and(|own| DRAFTS.iter().any(|draft| own.starts_with(draft)));
         if line.ends_with(b"\n") && !is_draft {
             entries = entries.saturating_add(1);
         }
@@ -922,15 +971,16 @@ pub fn read(path: &Path) -> Result<Recovered, JournalError> {
                 problem: error.to_string(),
             })?;
         entries += 1;
-        edits += u64::from(!matches!(entry, Entry::Draft { .. }));
+        edits += u64::from(!entry.is_draft());
         draft.see(entry, &session);
     }
-    let performance = draft.lay(&mut session);
+    let Laid { performance, notes } = draft.settle(&mut session);
     Ok(Recovered {
         origin: header.origin,
         session,
         entries: edits,
         performance,
+        notes,
         torn,
     })
 }

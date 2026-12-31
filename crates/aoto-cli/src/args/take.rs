@@ -1,6 +1,6 @@
 //! 録音とテイク。
 
-use aoto_core::{SceneRef, TrackRef};
+use aoto_core::{QuantizeGrid, SceneRef, TrackRef};
 use aoto_ipc::{Expected, Request, SlotRef};
 use clap::Subcommand;
 
@@ -11,15 +11,24 @@ pub(crate) enum TakeAction {
     /// 録る先は、録音の対象にした (track-set-arm) オーディオトラックの、空のスロット。使う入力は audio-set --input。
     /// 曲は動かさない: 止まっていれば、動き出したところから録る (`aoto --live transport-start` など)。動いていれば、
     /// 次の起動の境界から。パンチを入れていれば、その窓だけ。入力が届き始めたら終わる (show の "recording" に、いまの状態)。届かずに終わったら、理由を言って失敗する
+    ///
+    /// 録音の対象にした音源のトラックなら、マイクは開かず、**弾いた音 (鍵盤・パッド・midi-send) をノートに録る**。空のスロットなら新しいクリップ。
+    /// ノートのクリップがあるスロットなら、それが鳴っているあいだ (clip-launch) 重ねる。待たずに終わる (show の `"note_recording"` に、弾いた数)。
+    /// 入れるのは、終えたとき: 重ねて弾いた音がクリップから聞こえるのも、それから
     RecordStart {
-        /// 録音するオーディオトラック (番号か id:<n>)
+        /// 録音するトラック (番号か id:<n>)
         track: TrackRef,
         /// クリップを置くシーン (番号か id:<n>)
         scene: SceneRef,
+        /// 弾いた音の始まりを、いちばん近い線に寄せる (音源のトラックだけ)。書かなければ、弾いたまま
+        #[arg(long, value_enum)]
+        quantize: Option<QuantizeGrid>,
     },
     /// (--live のみ) 録音を終える。動いている曲では、次の起動の境界まで録る。クリップになる (か、ならずにテイクとして残る)
     /// まで待って、結果を書き出す: "take" の "fate" が placed (クリップになった)・kept (テイクだけが残った。"why" に理由)・
-    /// nothing (何も録らなかった)。テイクの名前を書けば、終えるのはその録音だけ (もう終わって、別の録音が進んでいたら断る)
+    /// nothing (何も録らなかった)。弾いた音の録音なら `"note_recorded"`:
+    /// クリップの行 (scene)、入ったノートの数 (notes)、入れなかった数 (`left_out`)、多すぎて音にならなかった鍵の動き (lost)、終わった理由 (end)。
+    /// 何も弾かなければ、何も置かない (scene が null)。どちらも録っていれば、両方を終える。テイクの名前を書けば、終えるのはその録音だけ (もう終わって、別の録音が進んでいたら断る)
     RecordStop {
         /// 終える録音のテイクの名前 (record-start が返す "recording" の "take")。書かなければ、いま進んでいる録音
         take: Option<String>,
@@ -84,11 +93,16 @@ pub(crate) enum TakeAction {
 impl TakeAction {
     pub(crate) fn request(&self, expected: Expected) -> Request {
         match self {
-            TakeAction::RecordStart { track, scene } => Request::RecordStart {
+            TakeAction::RecordStart {
+                track,
+                scene,
+                quantize,
+            } => Request::RecordStart {
                 slot: SlotRef {
                     track: *track,
                     scene: *scene,
                 },
+                quantize: *quantize,
                 expected,
             },
             TakeAction::RecordStop { take } => Request::RecordStop {

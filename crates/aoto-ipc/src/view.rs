@@ -7,10 +7,10 @@ use crate::decimal;
 use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Imported, Job,
-    JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened, OnScreen,
-    Playhead, PresetReport, Protection, Recording, Recoverable, RecoveredWork, Reduction, Request,
-    ResultOf, SampleOutline, SampleState, SliceReport, SongRecorded, SongRecording, SoundReport,
-    TakeList, TakeResult, Windowed,
+    JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened, NoteRecorded,
+    NoteRecording, OnScreen, Playhead, PresetReport, Protection, Recording, Recoverable,
+    RecoveredWork, Reduction, Request, ResultOf, SampleOutline, SampleState, SliceReport,
+    SongRecorded, SongRecording, SoundReport, TakeList, TakeResult, Windowed,
 };
 
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
@@ -172,6 +172,14 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub song_recorded: Option<Box<SongRecorded>>,
+    /// 弾いた音をノートに録っている。どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note_recording: Option<NoteRecording>,
+    /// このアプリで最後に、弾いた音をノートに録った結果。どの答えにも出る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub note_recorded: Option<Box<NoteRecorded>>,
     /// このアプリで最後に終わった録音の結果。どの答えにも出る。`take_status` の答えでは、尋ねられた録音の結果。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

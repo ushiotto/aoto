@@ -1173,6 +1173,7 @@ fn a_journal_damaged_in_the_middle_is_refused_and_kept_and_a_torn_last_line_is_r
         entries: 1,
         dropped_last_entry: true,
         performance: None,
+        notes: None,
     };
     assert_eq!(view.recovered, Some(recovered.clone()));
     // 取り戻した文書であるあいだ、どの答えにも出る。CLI への応答にも。別の文書に替われば、出ない。

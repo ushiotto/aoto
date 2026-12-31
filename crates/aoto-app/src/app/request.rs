@@ -171,7 +171,7 @@ impl App {
             Asked::Loaded(loaded) => Ok(self.loaded(loaded)),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
-        let dropped = self.drop_lost_performance();
+        let dropped = self.drop_lost_performance() | self.drop_lost_notes();
         self.stop_if_overtaken();
         let settled = self.follow_recording();
         self.load_samples();
@@ -185,6 +185,8 @@ impl App {
             // 録り終えたものの行き先が決まったら、この答えにも出す。
             song_recording: self.performing.shown(),
             song_recorded: self.performing.last().cloned().map(Box::new),
+            note_recording: self.notes.shown(),
+            note_recorded: self.notes.last().cloned().map(Box::new),
             recording: self.recordings.shown(),
             take: take.map(Box::new),
             ..if settled || dropped {
@@ -217,6 +219,7 @@ impl App {
         }
         if request.class() != RequestClass::Read {
             self.listen_to_performance();
+            self.listen_to_notes();
         }
         let heard = self.before_request(request);
         let done = self.carry_out(request, pressed, heard.as_ref())?;
@@ -285,7 +288,7 @@ impl App {
             Save(path, overwrite, expected) expects expected => self.save_as(request, path.as_deref(), overwrite.as_ref())?,
             Recover(journal, force, expected) expects expected => self.recover(request, *journal, *force)?,
             RecoveryDiscard(journal, expected) expects expected => self.discard(*journal).map_err(|error| self.applied_but_not_durable(error))?,
-            RecordStart(slot, expected) expects expected => self.record(*slot)?,
+            RecordStart(slot, quantize, expected) expects expected => self.record(*slot, *quantize)?,
             RecordStop(take, expected) expects expected => self.stop_recording(take.as_deref())?,
             SongRecordStart(expected) expects expected => self.start_performance()?,
             SongRecordStop(turn, expected) expects expected => {

@@ -642,7 +642,9 @@ impl Recovery {
         session: &Session,
         entries: &[Entry],
     ) {
-        let ends = |own: &Entry| matches!(own, Entry::Perform { .. } | Entry::Draft { .. });
+        let ends = |own: &Entry| {
+            matches!(own, Entry::Perform { .. } | Entry::Noted { .. }) || own.is_draft()
+        };
         if entries.iter().any(ends) {
             self.lose_draft();
         }

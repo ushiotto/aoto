@@ -20,7 +20,7 @@ pub struct Wanted(AtomicBool);
 #[derive(Default)]
 pub struct Told {
     pub change: Option<PerformanceChange>,
-    pub view: Option<(Numbered, Request)>,
+    pub views: Vec<(Numbered, Request)>,
 }
 
 impl AppState {
@@ -35,17 +35,21 @@ impl AppState {
         // 録っていないあいだに頼まれたものは、答えるものがない (録り始めれば、はじめの知らせは全体)。
         let whole = self.wanted.0.swap(false, Ordering::AcqRel);
         let change = app.performance_change(whole);
-        let view = app.number(told.into_iter().collect()).pop();
+        let noted = app.tend_notes();
+        let views = app.number(told.into_iter().chain(noted).collect());
         drop(app);
         Told {
             change,
-            view: view.map(|(view, request)| (view.as_news(), request)),
+            views: (views.into_iter())
+                .map(|(view, request)| (view.as_news(), request))
+                .collect(),
         }
     }
 
     /// 録っている演奏の下書きを、復旧用の記録に書く時なら、書く ([`aoto_app::App::draft`])。作るあいだは、錠を放す。
     /// `now` は、アプリの時計。
     pub fn draft_the_performance(&self, now: Duration) {
+        self.app().draft_notes(now);
         let drafting = self.app().draft(now);
         if let Some(drafting) = drafting {
             let drafted = drafting.build();

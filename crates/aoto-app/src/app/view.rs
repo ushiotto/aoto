@@ -189,6 +189,8 @@ impl App {
             result_of: None,
             song_recording: self.performing.shown(),
             song_recorded: self.performing.last().cloned().map(Box::new),
+            note_recording: self.notes.shown(),
+            note_recorded: self.notes.last().cloned().map(Box::new),
             recording: self.recordings.shown(),
             take: self.recordings.newest().cloned().map(Box::new),
             takes: None,

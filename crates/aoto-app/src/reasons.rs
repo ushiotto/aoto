@@ -57,6 +57,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         }),
         Error::PunchIsOver => Some(AppReason::PunchIsOver),
         Error::EmptyTake { .. } => Some(AppReason::EmptyTake),
+        Error::NoRoomForNotes => Some(AppReason::NoRoomForNotes),
         Error::Cancelled { why } => stopped(*why),
         Error::Job(error) => of(error),
         // ほかの形で届く。
@@ -84,6 +85,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::UnknownTake { .. }
         // 画面からは起こせない。
         | Error::PlaybackNeedsApp
+        | Error::NothingToQuantize
         | Error::DocumentNeedsApp
         | Error::InvalidIdentity(_)
         | Error::NoOutline(_)
