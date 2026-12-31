@@ -9,9 +9,10 @@
 #![cfg(test)]
 
 use aoto_core::{
-    ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
-    Generation, Host, HostRef, LineHome, MidiMessage, ParamId, SceneDeed, SceneFollowUnit, Session,
-    MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    Beats, ChainPart, Command, DeviceKind, DeviceRef, Distortion, Filter, FollowDeed, FollowUnit,
+    Generation, Host, HostRef, LineHome, Meter, MidiMessage, ParamId, SceneDeed, SceneFollowUnit,
+    Session, TimeSignature, MAX_EFFECTS_PER_TRACK, MAX_GROUP_DEPTH, MAX_RETURNS, MAX_TRACKS,
+    TICKS_PER_BEAT,
 };
 use aoto_engine::exchange::{exchange, Capacity};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -1377,6 +1378,71 @@ fn render_never_allocates_through_seeks_loop_wraps_count_ins_and_clicks() {
     }
     assert!(jumps > 10 && counted && sounded, "{jumps} {counted}");
     assert!(!engine.is_rolling());
+}
+
+/// 拍子がたくさん変わる曲で、カウントインを数え、変わるところを越えて拍を鳴らし、起動をそろえ、小節で移り、折り返しても、
+/// 拍子の並びを写しも解放もしない。計画は、音声スレッドの外で捨てる。
+#[test]
+fn a_song_of_many_signatures_costs_the_callback_no_allocation_and_no_free() {
+    let signature = |numerator| TimeSignature::new(numerator, 8).expect("signature");
+    let changes = (1..=256_u64).map(|at| {
+        let numerator = if at.is_multiple_of(2) { 2 } else { 3 };
+        (Beats::from_ticks(at * TICKS_PER_BEAT), signature(numerator))
+    });
+    let meter = Meter::changing(signature(4), changes).expect("meter");
+    let mut s = Session::demo();
+    for scene in 1..=s.project().scenes.len() {
+        // 空の行は、進む先にならない。
+        let _ = s.dispatch(&Command::SceneSetFollow {
+            scene: scene.into(),
+            count: 1,
+            unit: SceneFollowUnit::Bars,
+            a: SceneDeed::Any,
+            chance_a: 1,
+            b: SceneDeed::Nothing,
+            chance_b: 0,
+        });
+    }
+    for c in [
+        Command::TempoSet { bpm: 999.0 },
+        Command::LoopSet {
+            start: 2.0.into(),
+            end: 9.0.into(),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        Command::MetronomeSetEnabled { enabled: true },
+        Command::CountInSet { bars: 2 },
+        Command::TransportSeek {
+            position: 3.0.into(),
+        },
+        Command::TransportStart,
+    ] {
+        s.dispatch(&c).expect("setup");
+    }
+    let mut plans = vec![plan(&s).with_meter(meter.clone())];
+    for c in [
+        Command::SceneLaunch { scene: 3.into() },
+        Command::LoopSetEnabled { enabled: false },
+    ] {
+        s.dispatch(&c).expect("step");
+        plans.push(plan(&s).with_meter(meter.clone()));
+    }
+    let mut engine = Engine::new(48_000);
+    let mut out = vec![0.0f32; 256];
+    let (mut jumps, mut counted, mut steps) = (0, false, 0);
+    for plan in &plans {
+        for _ in 0..600 {
+            assert_no_alloc(|| engine.render(plan, &mut out));
+            jumps += engine.work().jumps;
+            counted |= engine.is_counting_in();
+            let row = engine.launches().row.active;
+            steps = steps.max(row.map_or(0, |own| own.step));
+        }
+    }
+    assert!(
+        jumps > 3 && counted && steps > 3,
+        "{jumps} {counted} {steps}"
+    );
 }
 
 /// ミキサーを動かし続けても (どの値も傾斜の途中)、メーターを書いても、確保しない。上限のトラック数で。

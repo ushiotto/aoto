@@ -145,21 +145,28 @@ pub(crate) struct Cell {
 pub(crate) struct PlannedFollow {
     /// クリップの (実際に回す) 長さ。
     length: Beats,
-    meter: Meter,
+    meter: Arc<Meter>,
     pub(crate) action: FollowAction,
 }
 
 impl PlannedFollow {
-    /// 頭が `origin` にあるクリップの、間隔。小節は、頭のところの拍子で数える。
-    pub(crate) fn every(&self, origin: ClipOrigin) -> Beats {
-        self.action
-            .every(self.length, self.meter.at(on_song(origin)))
+    /// 曲の拍 `counted` で始まったクリップの、間隔。小節は、そこの拍子で数える。鳴っているあいだは、変わらない。
+    pub(crate) fn every(&self, counted: Beats) -> Beats {
+        self.action.every(self.length, self.meter.at(counted))
     }
 }
 
-/// クリップか行の頭のある、曲の拍。曲の頭より前なら、曲の頭。
-fn on_song(origin: ClipOrigin) -> Beats {
-    Beats::from_ticks(u64::try_from(origin.after(Beats::ZERO)).unwrap_or(0))
+/// フォローアクションで `origin` に始まったクリップか行の、小節を数えるところ。`position` は、そのフレームの頭の拍: 曲を
+/// 折り返したフレームでは、頭が折り返した先より少し前になることがあるので、折り返した先で数える。
+pub(crate) fn counted_from(origin: ClipOrigin, position: Beats) -> Beats {
+    let head = u64::try_from(origin.after(Beats::ZERO)).unwrap_or(0);
+    Beats::from_ticks(head).max(position)
+}
+
+/// 曲が `start` へ折り返して、頭が `origin` に動いたクリップか行の、小節を数えるところ。ループの終わりちょうどで始まったものは、
+/// まだ 1 フレームも鳴っていない: 聞こえるのは折り返した先からなので、そこで数える。もう鳴っていたものは、変わらないので `None`。
+pub(crate) fn counted_after_turn(origin: ClipOrigin, start: Beats) -> Option<Beats> {
+    (origin >= ClipOrigin::at(start)).then(|| counted_from(origin, start))
 }
 
 /// トラックのクリップ (シーンの順。空きスロットは入らない)。
@@ -175,7 +182,7 @@ impl Cells {
     fn of(
         track: &Track,
         runtime: &Runtime,
-        meter: &Meter,
+        meter: &Arc<Meter>,
         mut index: impl FnMut(&Clip) -> Arc<ClipPlan>,
     ) -> Self {
         let mut all = Vec::new();
@@ -189,7 +196,7 @@ impl Cells {
                 let plan = index(clip);
                 let follow = clip.launch.follow.map(|action| PlannedFollow {
                     length: plan.loop_length(),
-                    meter: meter.clone(),
+                    meter: Arc::clone(meter),
                     action,
                 });
                 Cell {
@@ -252,14 +259,14 @@ pub(crate) struct PlannedScene {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlannedRowFollow {
-    meter: Meter,
+    meter: Arc<Meter>,
     pub(crate) action: SceneFollow,
 }
 
 impl PlannedRowFollow {
-    /// 頭が `origin` にある行の、間隔。小節は、頭のところの拍子で数える。
-    pub(crate) fn every(&self, origin: ClipOrigin) -> Beats {
-        self.action.every(self.meter.at(on_song(origin)))
+    /// 曲の拍 `counted` で始まった行の、間隔 ([`PlannedFollow::every`] と同じ)。
+    pub(crate) fn every(&self, counted: Beats) -> Beats {
+        self.action.every(self.meter.at(counted))
     }
 }
 
@@ -275,7 +282,7 @@ pub(crate) struct Rows {
 }
 
 impl Rows {
-    fn of(project: &Project, runtime: &Runtime, meter: &Meter) -> Self {
+    fn of(project: &Project, runtime: &Runtime, meter: &Arc<Meter>) -> Self {
         if !runtime.has_row() {
             return Self::default();
         }
@@ -307,7 +314,7 @@ impl Rows {
                 .map(|(own, group)| PlannedScene {
                     id: own.id,
                     follow: own.follow.map(|action| PlannedRowFollow {
-                        meter: meter.clone(),
+                        meter: Arc::clone(meter),
                         action,
                     }),
                     group,
@@ -697,6 +704,24 @@ impl RenderPlan {
     #[must_use]
     pub const fn time(&self) -> &SongTime {
         &self.time
+    }
+
+    /// 同じ曲を、途中で変わる拍子 `meter` で。プロジェクトには、まだ拍子の変化を置けないので、使うのはテストだけ。置けるように
+    /// なったら消す (#306)。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_meter(mut self, meter: Meter) -> Self {
+        self.time = self.time.with_meter(meter);
+        let meter = self.time.shared_meter();
+        let cells = self.tracks.iter_mut().flat_map(|own| &mut own.cells.all);
+        for follow in cells.filter_map(|cell| cell.follow.as_mut()) {
+            follow.meter = Arc::clone(&meter);
+        }
+        let scenes = self.rows.scenes.iter_mut();
+        for follow in scenes.filter_map(|scene| scene.follow.as_mut()) {
+            follow.meter = Arc::clone(&meter);
+        }
+        self
     }
 
     /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。

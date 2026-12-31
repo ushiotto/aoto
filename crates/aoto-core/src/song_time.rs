@@ -6,6 +6,8 @@
 //! 例外は [`Tempo::of_the_whole_song`] だけ。テンポが途中で変わると正しくなくなる計算が使うもので、変えられるようになる前に、
 //! 使うところと一緒に消す。
 
+use std::sync::Arc;
+
 use crate::project::Project;
 use crate::time::{Beats, Bpm, Grid, TimeSignature, TICKS_PER_BEAT};
 
@@ -13,16 +15,17 @@ use crate::time::{Beats, Bpm, Grid, TimeSignature, TICKS_PER_BEAT};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SongTime {
     tempo: Tempo,
-    meter: Meter,
+    /// 計画の中で分け合う: 音声スレッドは借りるだけで、最後に手放すのは、計画を解放する制御側。
+    meter: Arc<Meter>,
 }
 
 impl SongTime {
     /// 途中で変わらない曲。
     #[must_use]
-    pub const fn constant(bpm: Bpm, signature: TimeSignature) -> Self {
+    pub fn constant(bpm: Bpm, signature: TimeSignature) -> Self {
         Self {
             tempo: Tempo { bpm },
-            meter: Meter::constant(signature),
+            meter: Arc::new(Meter::constant(signature)),
         }
     }
 
@@ -42,8 +45,23 @@ impl SongTime {
     }
 
     #[must_use]
-    pub const fn meter(&self) -> &Meter {
+    pub fn meter(&self) -> &Meter {
         &self.meter
+    }
+
+    /// 分け合う拍子 (制御側で使う)。
+    #[must_use]
+    pub fn shared_meter(&self) -> Arc<Meter> {
+        Arc::clone(&self.meter)
+    }
+
+    /// 拍子だけを替えたもの。
+    #[must_use]
+    pub fn with_meter(self, meter: Meter) -> Self {
+        Self {
+            meter: Arc::new(meter),
+            ..self
+        }
     }
 }
 
