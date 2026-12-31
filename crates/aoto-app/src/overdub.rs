@@ -99,9 +99,15 @@ impl NoteRecordings {
         if lap == 0 || self.over.seen == Some(released) {
             return false;
         }
+        let margin = Beats::from_f64(MARGIN_MS / 60_000.0 * project.tempo).unwrap_or(Beats::ZERO);
+        // 置くところを決めるのは、弾いた数だけ重い。見回りのたびには、しない。
+        let id = |press| NoteId::passing(live.number, press, false);
+        let added = |press| u32::try_from(press).is_ok_and(|press| self.over.has(id(press)));
+        let by = now.saturating_add(margin);
+        if !live.own.may_come_round(by, live.quantize, added) {
+            return false;
+        }
         let (ripe, _) = self.ripe(live, project, Some(now));
-        let margin = Beats::from_f64(MARGIN_MS / 60_000.0 * project.tempo);
-        let margin = margin.map_or(0, Beats::ticks);
         let at = now.ticks() % lap;
         let mut new = ripe.iter().filter(|note| !self.over.has(note.id));
         new.any(|note| {
@@ -111,7 +117,7 @@ impl NoteRecordings {
             } else {
                 (start + lap).saturating_sub(at)
             };
-            wait <= margin
+            wait <= margin.ticks()
         })
     }
 

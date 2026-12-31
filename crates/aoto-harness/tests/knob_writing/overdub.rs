@@ -242,14 +242,11 @@ fn made_notes_go_on_as_the_documents_too() {
 /// 格子がうしろへ寄せても、弾いた周では、手の 1 度だけ。
 #[test]
 fn a_strike_moved_later_by_the_grid_is_not_heard_twice() {
-    // 0.45 拍で押し、0.47 拍で離す。置くのは 0.5 拍。もう 1 つは、次の頭へ寄る。
-    let keys = vec![
-        key(48_000 + 10_800, 72, Some(90)),
-        key(48_000 + 11_280, 72, None),
-        key(48_000 + 47_000, 74, Some(90)),
-        key(48_000 + 47_300, 74, None),
-    ];
-    let mut rig = dubbing(Instrument::Saw, keys, Some(QuantizeGrid::Quarter));
+    // 0.6 拍で押し、0.65 拍で離す。置くのは 1 拍で、離してから線までに、足す見回りが入る。もう 1 つは、次の頭へ寄る。
+    let from = [(48_000 + 14_400, 72), (48_000 + 42_000, 74)];
+    let keys = from.map(|(at, pitch)| [key(at, pitch, Some(90)), key(at + 1_200, pitch, None)]);
+    let grid = Some(QuantizeGrid::Quarter);
+    let mut rig = dubbing(Instrument::Saw, keys.concat(), grid);
     let mut laps = Vec::new();
     let mut last = 0;
     for _ in 0..5 {
@@ -258,23 +255,14 @@ fn a_strike_moved_later_by_the_grid_is_not_heard_twice() {
         laps.push(now - last);
         last = now;
     }
-    // 0.45 拍は、4 分の格子では頭へ寄る。どちらも、次の次の頭より前には鳴らない。
-    assert_eq!(laps[..2], [1, 3]);
-    assert_eq!(laps[3..], [3, 3], "{laps:?}");
-    let grid = Some(QuantizeGrid::Eighth);
-    let keys = vec![
-        key(48_000 + 10_800, 72, Some(90)),
-        key(48_000 + 11_280, 72, None),
-    ];
-    let mut rig = dubbing(Instrument::Saw, keys, grid);
-    rig.play(2 * LAP_MS);
-    assert_eq!(started(&rig), 3, "手の 1 度と、もとのノート 2 度");
-    rig.play(LAP_MS);
-    assert_eq!(started(&rig), 5);
-    assert_eq!(
-        heard(&rig),
-        [(72, 0.5_f64.to_bits(), 0.02_f64.to_bits(), 90)]
-    );
+    // もとのノートと、手の 2 度。3 周めの頭は、いま弾いたばかりのものなので鳴らず、4 周めから。
+    assert_eq!(laps, [1, 3, 2, 3, 3]);
+    let own = heard(&rig);
+    let own: Vec<_> = own
+        .iter()
+        .map(|own| (own.0, f64::from_bits(own.1)))
+        .collect();
+    assert_eq!(own, [(74, 0.0), (72, 1.0)]);
 }
 
 /// 頭を越えて押さえている鍵は、離すまで足さない。離したあとは、置くときと同じ 2 つになる。

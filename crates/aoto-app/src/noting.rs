@@ -31,6 +31,8 @@ struct Press {
     pieces: Vec<Piece>,
     /// まだ押さえているなら、いまの周での始まり。
     since: Option<Beats>,
+    /// 押した拍 (折り返す前の、印の拍のまま)。そのあと周が替わったら、0。
+    from: Beats,
     /// 離した拍 (折り返す前の、印の拍のまま)。そのあと周が替わったら、もう過ぎている。
     until: Option<Beats>,
 }
@@ -102,7 +104,7 @@ impl Noting {
                 self.leave(closed);
                 self.enter(at, lap);
                 for own in &mut self.presses {
-                    own.until = None;
+                    (own.from, own.until) = (Beats::ZERO, None);
                 }
                 self.hold_on(at);
             }
@@ -124,6 +126,7 @@ impl Noting {
                         velocity,
                         pieces: Vec::new(),
                         since,
+                        from: at,
                         until: None,
                     });
                 }
@@ -144,6 +147,7 @@ impl Noting {
                     velocity,
                     pieces: Vec::new(),
                     since: Some(at),
+                    from: at,
                     until: None,
                 };
                 own.let_go(at.saturating_add(length), self.lap);
@@ -177,6 +181,23 @@ impl Noting {
         press.is_some_and(|own| {
             let until = own.until.map(|until| until.saturating_add(of.later));
             own.since.is_none() && until.is_none_or(|until| until <= now)
+        })
+    }
+
+    /// 離した鍵のうち `added` でないものが、`by` までに、また鳴る番になりうるか。番は、押してから 1 周より前には来ない (格子が
+    /// 前へ寄せるのは、間隔の半分まで)。置くところを決めずに、鍵を見るだけで分かる。
+    pub(crate) fn may_come_round(
+        &self,
+        by: Beats,
+        grid: Option<QuantizeGrid>,
+        added: impl Fn(usize) -> bool,
+    ) -> bool {
+        let early = grid.and_then(|grid| Beats::from_f64(grid.beats() / 2.0).ok());
+        let by = by.saturating_add(early.unwrap_or(Beats::ZERO));
+        let lap = self.lap.unwrap_or(Beats::ZERO);
+        let mut waiting = self.presses.iter().enumerate();
+        waiting.any(|(press, own)| {
+            own.since.is_none() && own.from.saturating_add(lap) <= by && !added(press)
         })
     }
 

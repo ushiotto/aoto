@@ -30,7 +30,7 @@ pub(crate) struct Live {
     track: TrackId,
     scene: SceneId,
     pub(crate) into: Option<ClipId>,
-    quantize: Option<QuantizeGrid>,
+    pub(crate) quantize: Option<QuantizeGrid>,
     pub(crate) own: Noting,
     stopping: bool,
     /// 始まったことを、画面に知らせたか。
