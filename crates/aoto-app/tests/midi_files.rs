@@ -4,41 +4,23 @@
 #![cfg(test)]
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 
-use aoto_app::{App, Error, Stopped, Work, Worker};
+use aoto_app::{App, Error, Stopped};
 use aoto_core::{Command, Note, Session};
 use aoto_ipc::{Expected, MidiExtra, MidiFit, MidiOrder, Request, View};
 use aoto_midifile::{Event, Format, Kind, MidiFile, Track, MAX_BYTES};
 use proptest::prelude::*;
 
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
-
 /// 空のシーン 2 つと、ノートのトラック (1)、オーディオトラック (2)。
 struct Desk {
     app: App,
-    dir: PathBuf,
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    dir: aoto_cases::Folder,
 }
 
 impl Desk {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-midi-{}-{own}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("midi");
         let app = App::new(Session::default(), |_| {});
         let mut desk = Self { app, dir };
         let name = || "T".to_owned();
@@ -224,7 +206,7 @@ fn what_cannot_be_placed_changes_nothing_and_says_why() {
     let file = std::fs::File::create(&huge).expect("made");
     file.set_len(1 << 40).expect("sparse");
     let gone = desk.dir.join("gone.mid");
-    let folder = desk.dir.clone();
+    let folder = desk.dir.to_path_buf();
     for (path, from, track, why) in [
         (many, 1, 1, "that is 4097 notes"),
         (text, 1, 1, "invalid MIDI data"),
@@ -250,7 +232,7 @@ fn a_slot_that_is_filled_while_the_file_is_read_is_left_alone() {
     let (sender, works) = channel();
     let mut desk = Desk::new();
     let app = std::mem::replace(&mut desk.app, App::new(Session::default(), |_| {}));
-    desk.app = app.with_worker(Queue(sender));
+    desk.app = app.with_worker(sender);
     let path = desk.put("a.mid", &midi(96, &[(40, 0, 96)]));
     let started = desk.app.execute(&import(path, 1, 1)).expect("begun");
     assert!(started.started.is_some());

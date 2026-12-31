@@ -101,15 +101,11 @@ fn every_parameter_survives_set_undo_redo_save_and_open_byte_for_byte() {
         );
 
         // 保存して開く (ファイルを通す)。
-        let path = std::env::temp_dir().join(format!(
-            "aoto-param-{}-{}.aoto",
-            param.name(),
-            std::process::id()
-        ));
+        let folder = aoto_cases::Folder::new(&format!("param-{}", param.name()));
+        let path = folder.join("song.aoto");
         aoto_file::save(&path, &session, aoto_file::Belief::Unchecked).expect("save");
         let text = std::fs::read_to_string(&path).expect("read");
         let opened = aoto_file::load(&path);
-        let _ = std::fs::remove_file(&path);
         let mut opened = opened.unwrap_or_else(|error| panic!("{param}: {error}"));
         assert_eq!(text, saved, "{param}: 保存したバイト");
         assert_eq!(opened, session, "{param}");

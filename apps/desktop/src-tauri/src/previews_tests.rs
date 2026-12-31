@@ -1,7 +1,7 @@
 //! 試し聞きを、依頼から出力のコールバックまで通して確かめる。デバイスは開かない。音のファイルは、一時フォルダのもの。
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aoto_core::{Command, Session};
@@ -24,7 +24,7 @@ const BLOCK: usize = 480;
 
 /// 何も鳴っていない曲を開いているアプリ。読むスレッドの番は、テストが回す。
 struct Rig {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
     state: AppState,
     mock: Mock,
     clock: Arc<AtomicU64>,
@@ -37,17 +37,12 @@ impl Drop for Rig {
         if self.mock.input().is_some() {
             self.mock.drop_the_listener();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl Rig {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-previews-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("previews");
         let mock = Mock::with(vec![device("mock:out")]);
         mock.plug_input("mock:mic", 2, RATE);
         let clock = Arc::new(AtomicU64::new(0));

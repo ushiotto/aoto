@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use aoto_file::assets::Task;
-use aoto_file::removal::Permit;
 use aoto_file::sounds::{FolderState, IndexState, Query, MAX_INDEX_BYTES, MAX_PAGE};
-use aoto_file::{Dir, Disk, FileError, Files, Progress, Replace, SoundError, SoundHome, LOCK_WAIT};
+use aoto_file::{Disk, FileError, Files, Progress, SoundError, SoundHome, LOCK_WAIT};
+use aoto_props::{Op, Over};
 
 use crate::assets::wav;
 use crate::sounds::{names, put, with, Midway, Shelf};
@@ -55,39 +55,19 @@ fn all(shelf: &Shelf) -> Vec<String> {
     names(&shelf.search(&query).expect("search"))
 }
 
-/// 決めた操作の前に、何かをするディスク。`now` に渡るのは、操作の名前。
-pub struct Before<A: Fn(&str)>(pub A);
+/// 読む・変える操作の前に、何かをするディスク。渡るのは、変える操作。読むときは `None`。
+pub struct Before<A: Fn(Option<Op>)>(pub A);
 
-impl<A: Fn(&str)> Files for Before<A> {
+aoto_props::files!([A: Fn(Option<Op>)] Before<A>);
+impl<A: Fn(Option<Op>)> Over for Before<A> {
+    fn around<T>(&self, op: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+        (self.0)(Some(op));
+        act()
+    }
+
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
-        (self.0)("read");
+        (self.0)(None);
         Disk.read(file, buffer)
-    }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        (self.0)("create");
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        (self.0)("write");
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        (self.0)("sync");
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        (self.0)("rename");
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        (self.0)("sync_dir");
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -449,7 +429,7 @@ fn an_index_that_is_too_long_is_made_again() {
         let state = shelf.home.overview().expect("overview").index;
         assert!(matches!(state, IndexState::Damaged(_)), "{state:?}");
         let reads = Cell::new(0);
-        let files = Before(|what| reads.set(reads.get() + u32::from(what == "read")));
+        let files = Before(|what| reads.set(reads.get() + u32::from(what.is_none())));
         assert_eq!(scan_through(&shelf.home, &files).expect("scan"), 1);
         assert!(
             reads.get() < 1000,
@@ -617,7 +597,7 @@ fn the_answer_of_a_change_is_the_state_of_that_moment() {
     let setting = shelf.app().join("sounds.json");
     // 名前を付け替えたすぐあとで、設定が読めなくなる。
     let files = Before(|what| {
-        if what == "sync_dir" && setting.exists() {
+        if what == Some(Op::SyncDir) && setting.exists() {
             std::fs::write(&setting, "{").expect("spoil");
         }
     });

@@ -3,11 +3,10 @@
 #![cfg(test)]
 
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::path::Path;
+use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{gather, App, BounceError, Error, Stopped, Work, Worker, SAMPLE_BUDGET_BYTES};
+use aoto_app::{gather, App, BounceError, Error, Stopped, Work, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
     AssetSource, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget,
     EnvelopeTargetRef, FollowDeed, FollowUnit, Host, Identity, Instrument, Launch, LaunchMode,
@@ -24,15 +23,11 @@ const SOURCE: usize = 2;
 const RETURN: usize = 3;
 const GROUP: usize = 4;
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-bounces-{}-{own}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("bounces");
         Self(dir)
     }
 
@@ -49,12 +44,6 @@ impl Folder {
         inside
             .filter(|own| own.file_name().to_string_lossy().contains(".wav"))
             .count()
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -865,18 +854,10 @@ proptest! {
     }
 }
 
-struct Queue(Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
-
 /// 仕事を手で進めるアプリ。
 fn by_hand(folder: &Folder, session: Session) -> (App, Receiver<Work>) {
     let (queue, works) = channel();
-    (folder.app(session).with_worker(Queue(queue)), works)
+    (folder.app(session).with_worker(queue), works)
 }
 
 /// 足したトラックは、ストリップ・行き先・センドと、それを動かすものを受け継ぐ。もとはミュートになり、Undo 1 回で、全部もとに戻る。ファイルは残る。

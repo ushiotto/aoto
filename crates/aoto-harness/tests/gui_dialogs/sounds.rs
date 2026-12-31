@@ -82,7 +82,7 @@ impl Shelf {
     fn new(name: &str) -> Self {
         let mut place = Place::new(name);
         // アプリは、フォルダの本当の場所を答える。台本に出す場所に置き換えられるよう、はじめから本当の場所で作る。
-        place.root = std::fs::canonicalize(&place.root).expect("a real folder");
+        place.root = place.root.real();
         let music = place.root.join("music");
         for (path, frames) in [
             ("shared/808/Kick.wav", 24_000),

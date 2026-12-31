@@ -86,8 +86,8 @@ pub(crate) fn request_from_line(line: &str) -> Request {
     absolute_paths(request(&cli, std::io::empty()).expect("request")).expect("request")
 }
 
-pub(crate) fn temp(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("aoto-{name}-{}", std::process::id()))
+pub(crate) fn temp(name: &str) -> aoto_cases::Folder {
+    aoto_cases::Folder::new(name)
 }
 
 pub(crate) fn live(args: &[&str]) -> Cli {

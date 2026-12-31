@@ -43,6 +43,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +90,13 @@ pub trait Worker: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、その理由。仕事は始まらなかったことになる。
     fn start(&mut self, work: Work) -> Result<(), String>;
+}
+
+/// 仕事を、進める側 (もう片方の口) に渡すだけ。口が閉じていたら、始まらない。
+impl Worker for Sender<Work> {
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.send(work).map_err(|error| error.to_string())
+    }
 }
 
 /// 始まった仕事 1 つの、長い部分。`App` を借りていないので、ほかのスレッドで進められる。

@@ -13,8 +13,9 @@ use aoto_file::recovery;
 use aoto_file::removal::Permit;
 use aoto_file::takes::{About, TakeError, TakeState, Takes, Writing, TAKE_VERSION};
 use aoto_file::{Dir, Disk, Files, Progress, Replace, LOCK_WAIT};
+use aoto_props::{Op, Over};
 
-use crate::faults::{Fault, Faulty, Folder, Op};
+use crate::faults::{Fault, Faulty, Folder};
 
 pub(crate) const NAME: &str = "0123456789abcdef.1";
 
@@ -312,15 +313,11 @@ impl Volatile {
     }
 }
 
-impl Files for Volatile {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
+aoto_props::files!(Volatile);
+impl Over for Volatile {
+    fn around<T>(&self, _: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
         self.step()?;
-        Disk.create(dir, name, mode)
-    }
-
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        self.step()?;
-        Disk.write(file, bytes)
+        act()
     }
 
     fn sync(&self, file: &File) -> std::io::Result<()> {

@@ -20,6 +20,8 @@ export interface Moment {
    * (受け取ったときの頭の拍 `SlotState.origin` は、そのあとの折り返しを知らない)。
    */
   unwrapped: number;
+  /** 再生を始めてから鳴らした秒。秒の速さの LFO は、これで回る (頭出しにも、折り返しにもよらない)。分からなければ null。 */
+  played: number | null;
   /** カウントインを数えているか。 */
   countingIn: boolean;
 }
@@ -40,13 +42,18 @@ export function moves(playhead: Playhead): boolean {
 }
 
 /** 受け取った位置のまま。 */
-export const still = ({ beats }: Playhead, countingIn: boolean): Moment => ({ beats, unwrapped: beats, countingIn });
+export const still = ({ beats, played_seconds }: Playhead, countingIn: boolean): Moment => ({
+  beats,
+  unwrapped: beats,
+  played: played_seconds ?? null,
+  countingIn,
+});
 
 /**
  * 時刻 `nowMs` での再生位置。
  *
  * - 動かない位置 ({@link moves} でない) は、そのまま。
- * - カウントインを数えているあいだは、位置は動かない。残りを数え終わったところから、曲が動く。
+ * - カウントインを数えているあいだは、位置は動かない。残りを数え終わったところから、曲が動く。鳴らした秒も、そこから数え直す。
  * - ループが入っていて、受け取った位置が終わりより手前なら、終わりで始まりへ折り返す (終わりは範囲の外)。
  *   終わりより後ろにいる位置は、折り返さない (エンジンと同じ。エンジンの側を確かめるのは crates/aoto-engine/tests/transport.rs)。
  */
@@ -56,10 +63,13 @@ export function positionAt(anchor: Anchor, nowMs: number): Moment {
   const elapsed = (Math.max(0, nowMs - anchor.receivedMs) / 60_000) * anchor.tempo;
   const waiting = playhead.count_in_left ?? 0;
   if (elapsed < waiting) return still(playhead, true);
-  const beats = playhead.beats + (elapsed - waiting);
+  const gone = elapsed - waiting;
+  const beats = playhead.beats + gone;
+  const before = playhead.count_in_left === undefined ? playhead.played_seconds : 0;
+  const played = before === undefined ? null : before + (gone / anchor.tempo) * 60;
   const length = loop.end - loop.start;
   if (!loop.enabled || length <= 0 || playhead.beats >= loop.end || beats < loop.end) {
-    return { beats, unwrapped: beats, countingIn: false };
+    return { beats, unwrapped: beats, played, countingIn: false };
   }
-  return { beats: loop.start + ((beats - loop.end) % length), unwrapped: beats, countingIn: false };
+  return { beats: loop.start + ((beats - loop.end) % length), unwrapped: beats, played, countingIn: false };
 }

@@ -2,7 +2,6 @@
 //! どちらかがまるごと残り、頼まれていないファイルを変えも消しもしないこと。
 
 use std::ffi::OsStr;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 
@@ -14,14 +13,14 @@ use aoto_file::library::{
     Deleted, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse,
 };
 use aoto_file::presets::{decode, encode, Preset, PresetDevice, PresetError, PresetPad};
-use aoto_file::removal::Permit;
 use aoto_file::{
     AssetError, AssetFolder, Dir, Disk, FileError, Files, Held, Progress, Replace, Verdict,
     LOCK_WAIT,
 };
+use aoto_props::{Op, Over};
 
 use crate::assets::wav;
-use crate::faults::{files_in, Fault, Faulty, Folder, Op};
+use crate::faults::{files_in, Fault, Faulty, Folder};
 
 struct Shelf {
     folder: Folder,
@@ -366,28 +365,11 @@ struct Intruding {
     file: PathBuf,
 }
 
-impl Files for Intruding {
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
+aoto_props::files!(Intruding);
+impl Over for Intruding {
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         std::fs::write(&self.file, "theirs")?;
         Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 

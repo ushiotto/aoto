@@ -23,18 +23,23 @@ test("only a position the audio thread wrote, rolling or counting in, moves with
 });
 
 test("a rolling playhead advances by the tempo from the moment it was received", () => {
-  expect(positionAt(anchor(), 1000)).toEqual({ beats: 2, unwrapped: 2, countingIn: false });
-  expect(positionAt(anchor(), 1500)).toEqual({ beats: 3, unwrapped: 3, countingIn: false });
-  expect(positionAt(anchor({ tempo: 60 }), 1500)).toEqual({ beats: 2.5, unwrapped: 2.5, countingIn: false });
+  expect(positionAt(anchor(), 1000)).toEqual({ beats: 2, unwrapped: 2, played: null, countingIn: false });
+  expect(positionAt(anchor(), 1500)).toEqual({ beats: 3, unwrapped: 3, played: null, countingIn: false });
+  expect(positionAt(anchor({ tempo: 60 }), 1500)).toEqual({
+    beats: 2.5,
+    unwrapped: 2.5,
+    played: null,
+    countingIn: false,
+  });
   // 時計が戻っても、受け取った位置より前には戻らない。
-  expect(positionAt(anchor(), 900)).toEqual({ beats: 2, unwrapped: 2, countingIn: false });
+  expect(positionAt(anchor(), 900)).toEqual({ beats: 2, unwrapped: 2, played: null, countingIn: false });
 });
 
 test("a held playhead stays where it is", () => {
   const held = anchor({ playhead: playhead({ beats: 6, rolling: false, at_ms: 77 }) });
-  expect(positionAt(held, 99_999)).toEqual({ beats: 6, unwrapped: 6, countingIn: false });
+  expect(positionAt(held, 99_999)).toEqual({ beats: 6, unwrapped: 6, played: null, countingIn: false });
   const commanded = anchor({ playhead: playhead({ beats: 6, rolling: true }) });
-  expect(positionAt(commanded, 99_999)).toEqual({ beats: 6, unwrapped: 6, countingIn: false });
+  expect(positionAt(commanded, 99_999)).toEqual({ beats: 6, unwrapped: 6, played: null, countingIn: false });
 });
 
 test("the loop wraps at its end, which is outside, onto its start", () => {
@@ -50,7 +55,7 @@ test("the loop wraps at its end, which is outside, onto its start", () => {
 
 test("the beat a clip counts from goes on across the wrap", () => {
   const looped = anchor({ loop: { enabled: true, start: 1, end: 3 } });
-  expect(positionAt(looped, 1750)).toEqual({ beats: 1.5, unwrapped: 3.5, countingIn: false });
+  expect(positionAt(looped, 1750)).toEqual({ beats: 1.5, unwrapped: 3.5, played: null, countingIn: false });
   // 8 拍のクリップ (頭は 0 拍め) は、4 拍のループの 2 周めに、後半を鳴らす。
   const bars = anchor({
     playhead: playhead({ beats: 0, rolling: true, at_ms: 0 }),
@@ -76,10 +81,10 @@ test("a playhead before the loop plays into it, and one past its end does not wr
 
 test("during a count-in the song does not move, and it starts when the count is over", () => {
   const counting = anchor({ playhead: playhead({ beats: 4, rolling: false, count_in_left: 3, at_ms: 0 }) });
-  expect(positionAt(counting, 1000)).toEqual({ beats: 4, unwrapped: 4, countingIn: true });
-  expect(positionAt(counting, 2499)).toEqual({ beats: 4, unwrapped: 4, countingIn: true });
-  expect(positionAt(counting, 2500)).toEqual({ beats: 4, unwrapped: 4, countingIn: false });
-  expect(positionAt(counting, 3000)).toEqual({ beats: 5, unwrapped: 5, countingIn: false });
+  expect(positionAt(counting, 1000)).toEqual({ beats: 4, unwrapped: 4, played: null, countingIn: true });
+  expect(positionAt(counting, 2499)).toEqual({ beats: 4, unwrapped: 4, played: null, countingIn: true });
+  expect(positionAt(counting, 2500)).toEqual({ beats: 4, unwrapped: 4, played: 0, countingIn: false });
+  expect(positionAt(counting, 3000)).toEqual({ beats: 5, unwrapped: 5, played: 0.5, countingIn: false });
 });
 
 // エンジンの `ten_thousand_passes_of_a_loop_stay_on_the_exact_timeline` (crates/aoto-engine/tests/transport.rs) と同じ数:
@@ -106,4 +111,23 @@ test("a correction applies to the same state of the same document, unless it was
   expect(corrected(before, { ...change, sequence: "8" })).toBe(before);
   expect(corrected(before, { ...change, document: "00000000000000a1.9" })).toBe(before);
   expect(corrected(before, { ...change, playhead: { ...after, at_ms: 49 } })).toBe(before);
+});
+
+test("the seconds played go on from the received ones, through a loop, whatever the tempo", () => {
+  const playing = playhead({ beats: 2, rolling: true, played_seconds: 10, at_ms: 0 });
+  expect(positionAt(anchor({ playhead: playing }), 1500).played).toBeCloseTo(10.5);
+  expect(positionAt(anchor({ playhead: playing, tempo: 60 }), 1500).played).toBeCloseTo(10.5);
+  const loop = { enabled: true, start: 0, end: 4 };
+  const wrapped = positionAt(anchor({ playhead: playing, loop }), 3000);
+  expect(wrapped.beats).toBeLessThan(wrapped.unwrapped);
+  expect(wrapped.played).toBeCloseTo(12);
+});
+
+test("the seconds played stand still with the song, and start again from nothing after a count-in", () => {
+  const stopped = playhead({ rolling: false, played_seconds: 7, at_ms: 0 });
+  expect(positionAt(anchor({ playhead: stopped }), 9000).played).toBe(7);
+  // 120 BPM の 3 拍は 1.5 秒。
+  const counting = anchor({ playhead: { ...stopped, count_in_left: 3 } });
+  expect(positionAt(counting, 2499).played).toBe(7);
+  expect(positionAt(counting, 3000).played).toBeCloseTo(0.5);
 });

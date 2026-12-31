@@ -8,35 +8,30 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use aoto_app::{App, Error, Scan, Scanned, Scanner, SoundHome, Work, Worker};
+use aoto_app::{App, Error, Scan, Scanned, SoundHome, Work};
 use aoto_core::{Command, Session};
-use aoto_file::removal::Permit;
 use aoto_file::{Dir, Disk, Files, Replace};
 use aoto_ipc::{
     Expected, FailureKind, JobId, JobKind, JobState, Request, SoundIndex, SoundQuery, SoundReport,
     View,
 };
+use aoto_props::Over;
 
 const ANY: Expected = Expected::NOTHING;
 
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-sounds-{name}-{}-{n}", std::process::id()));
+        let dir = aoto_cases::Folder::new(&format!("sounds-{name}")).real();
         std::fs::create_dir_all(dir.join("Samples")).expect("dir");
-        let dir = std::fs::canonicalize(dir).expect("real");
         let workspace = Self { dir };
         workspace.sound("Kick.wav", 50);
         workspace.sound("Snare.wav", 60);
@@ -49,10 +44,7 @@ impl Workspace {
 
     /// 音 `name` を、`frames` フレームで置く。
     fn sound(&self, name: &str, frames: u8) -> PathBuf {
-        let mut out = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
-        out[4] += frames * 2;
-        out[40] = frames * 2;
-        out.resize(out.len() + usize::from(frames) * 2, 7);
+        let out = aoto_cases::wav(aoto_cases::Shape::MONO, &vec![7; usize::from(frames) * 2]);
         let path = self.samples().join(name);
         std::fs::write(&path, out).expect("wav");
         path
@@ -65,28 +57,6 @@ impl Workspace {
     fn app(&self) -> App {
         App::with_recovery(Session::demo(), &self.dir.join("recovery"), |_| {})
             .with_sounds(Ok(self.home()))
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-struct Works(Sender<Work>);
-
-impl Worker for Works {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
-    }
-}
-
-struct Scans(Sender<Scan>);
-
-impl Scanner for Scans {
-    fn start(&mut self, scan: Scan) -> Result<(), String> {
-        self.0.send(scan).map_err(|error| error.to_string())
     }
 }
 
@@ -185,33 +155,17 @@ impl Gate {
 #[derive(Clone)]
 struct Slow(Arc<Gate>);
 
-impl Files for Slow {
+aoto_props::files!(Slow);
+impl Over for Slow {
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
         self.0.pass(what(file));
         Disk.read(file, buffer)
     }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        Disk.sync(file)
-    }
+
     fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
         let done = Disk.rename(dir, from, to, replace);
         self.0.pass(At::Placed);
         done
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        Disk.relocate(from, name, to, new)
-    }
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        Disk.unlink(dir, name, permit)
     }
 }
 
@@ -246,8 +200,8 @@ impl Stuck {
         let (scan_to, scans) = channel();
         let mut app = App::with_recovery_on(Session::demo(), &recovery, files, |_| {})
             .with_sounds(Ok(workspace.home()))
-            .with_worker(Works(work_to))
-            .with_scanner(Scans(scan_to));
+            .with_worker(work_to)
+            .with_scanner(scan_to);
         let started = run(&mut app, &SCAN);
         let scan = started.started.expect("a job");
         let work: Scan = scans.try_recv().expect("the scan");

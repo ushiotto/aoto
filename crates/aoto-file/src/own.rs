@@ -384,9 +384,8 @@ mod tests {
     /// 先に見ておいたもので確かめるときは、フォルダを開かない: 開けば答えの違う 2 つの場所で、見ておいたほうの答えになる。
     #[test]
     fn what_was_looked_at_before_is_not_looked_at_again() {
-        let dir = std::env::temp_dir().join(format!("aoto-own-{}", std::process::id()));
+        let dir = aoto_cases::Folder::new("own").real();
         std::fs::create_dir_all(dir.join("app")).expect("dir");
-        let dir = std::fs::canonicalize(dir).expect("real");
         let own = Own::new(&dir, Path::new("app"), "sounds.index", |_| true, 1);
         let progress = Progress::default();
         let task = Task {
@@ -399,7 +398,7 @@ mod tests {
             matches!(claimed, Err(OwnError::OwnPlace { .. }))
         };
         let gone = dir.join("gone");
-        let ids = ids_of(&[dir.clone(), gone.clone()]);
+        let ids = ids_of(&[dir.to_path_buf(), gone.clone()]);
         assert!(ids[0].is_some() && ids[1].is_none());
         let answers = [
             refused(&gone, Check::Every),
@@ -407,7 +406,6 @@ mod tests {
             refused(&dir, Check::Every),
             refused(&dir, Check::Known(&ids[1..])),
         ];
-        std::fs::remove_dir_all(&dir).expect("remove");
         assert_eq!(answers, [false, true, true, false]);
     }
 }

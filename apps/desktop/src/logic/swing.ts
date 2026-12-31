@@ -6,7 +6,7 @@ import { lineAt, type Points } from "./lanePoints";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { clipProgress } from "./launch";
 import { percentEdit } from "./percent";
-import { levelAt, reachOf, swungAt, travelOf, type Pull, type Travel } from "./lfoWave";
+import { reachOf, swungAt, travelOf, type Pull, type Travel } from "./lfoWave";
 import type { Moment } from "./playhead";
 
 /** 鳴っているクリップの線。 */
@@ -64,9 +64,8 @@ export function swingText({ pulls }: Swing): string {
   return `LFO ${pulls.map(({ number }) => number).join("、")} が ±${percentEdit(sum)} % 揺らしています`;
 }
 
-/** 曲が進むと、描くものが動くか: 線の上にいるか、曲の拍で揺れているか。値の分からない線の上では、何も描かないので、動かない。 */
-export const swingMoves = ({ pulls, line }: Swing): boolean =>
-  line === null ? pulls.every(({ lfo }) => levelAt(lfo, 0) !== null) : line.points !== null;
+/** 曲が進むと、描くものが動くか。値の分からない線の上では、何も描かないので、動かない。 */
+export const swingMoves = ({ line }: Swing): boolean => line?.points !== null;
 
 /** つまみの上に描くもの: 帯の下と上、いまの値の印 (分からなければ null)。端から端までに対する割合。 */
 export interface Band {
@@ -81,7 +80,7 @@ export function bandAt({ target, travel, pulls, line }: Swing, value: number, mo
   const base = line === null ? value : baseOn(line, target, moment);
   if (base === null) return null;
   const { low, high } = reachOf(pulls, travel, base);
-  const now = swungAt(pulls, travel, base, moment.beats);
+  const now = swungAt(pulls, travel, base, moment);
   return { low: scale.heightOf(low), high: scale.heightOf(high), mark: now === null ? null : scale.heightOf(now) };
 }
 function baseOn({ points, length, origin }: Line, target: LaneTarget, { unwrapped }: Moment): number | null {

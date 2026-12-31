@@ -214,15 +214,11 @@ fn the_default_socket_name_changes_with_the_version() {
     assert!(name.len() <= "aoto-vffffffff.sock".len(), "{name}");
 }
 
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let own = format!("aoto-ipc-{name}-{}", std::process::id());
-        let path = std::env::temp_dir().join(own);
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).expect("folder");
-        Self(path)
+        Self(aoto_cases::Folder::new(name))
     }
 
     /// 決まった日時に、このフォルダで git を実行する。
@@ -254,12 +250,6 @@ impl Folder {
 
     fn write(&self, name: &str, text: &str) {
         std::fs::write(self.0.join(name), text).expect("write");
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

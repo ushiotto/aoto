@@ -767,8 +767,7 @@ fn a_forgotten_input_leaves_nothing_behind() {
 /// 3. 同じファイルを開き直しても、別の文書: 割り当ての ID も中身も値も同じでも、つかみ直し、待っていたものは当たらない。
 #[test]
 fn reopening_the_same_file_starts_over() {
-    let folder = std::env::temp_dir().join(format!("aoto-surface-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
+    let folder = aoto_cases::Folder::new("surface");
     let path = folder.join("song.aoto");
     let mut stage = Stage::new(&[PAN]);
     stage.catch(10);
@@ -784,7 +783,6 @@ fn reopening_the_same_file_starts_over() {
         .app
         .execute(&Request::Open { path, expected })
         .expect("open");
-    std::fs::remove_dir_all(&folder).expect("clean up");
     stage.follow();
     assert_eq!(stage.after(0), []);
     stage.cc(10, 1);

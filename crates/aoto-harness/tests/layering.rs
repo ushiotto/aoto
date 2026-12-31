@@ -27,6 +27,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     // テストだけが使う (`[dev-dependencies]` にだけ書く)。どの層の表にも足さない。
     ("aoto-cases", &["proptest"]),
+    // これも、テストだけが使う: ディスクの身代わり。`Files` を知るので、aoto-file の上。
+    ("aoto-props", &["aoto-file"]),
     ("aoto-audiofile", &["thiserror"]),
     ("aoto-midifile", &["thiserror"]),
     // 読み込んだ音 (デコード済みのサンプル) と、その置き場。置く側 (aoto-file、aoto-app) と鳴らす側 (aoto-engine) の
@@ -132,6 +134,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// 下の層の `tests/` からも使ってよい、テストだけのクレート。下の層のすぐ上にあり、もっと上の層は持ち込まない ([`ALLOWED`])。
+/// 製品には入らない: どの層の表にもないので、通常の依存にはできない。
+const PROPS: &str = "aoto-props";
+
 /// `aoto-core` の依存のうち、feature を有効にしたときだけ入るもの (CLI、型生成、テスト用のコマンド生成器)。
 const CORE_OPTIONAL: &[&str] = &["clap", "proptest", "ts-rs"];
 
@@ -231,7 +237,7 @@ fn tests_do_not_reach_up_the_layers() {
             .filter(|dependency| dependency["kind"] == "dev")
             .map(|dependency| text(dependency, "name"));
         for dependency in dev_dependencies {
-            if may_depend_on(dependency, name) {
+            if dependency != PROPS && may_depend_on(dependency, name) {
                 problems.push(format!(
                     "{name} -> {dependency} (dev-dependency): {dependency} は {name} より上の層です。\
                      下の層のテストから上の層を使わないでください。\
@@ -327,7 +333,11 @@ fn generated_types_live_in_one_place_only() {
 }
 
 /// ディスクから名前を外してよいコードと、その理由。音声を消してよいかを決めるのは、`removal.rs` だけ。
-const REMOVALS: [(&str, &str); 4] = [
+const REMOVALS: [(&str, &str); 5] = [
+    (
+        "crates/aoto-cases/src/folder.rs",
+        "テストが自分で作ったフォルダ (製品には入らない)",
+    ),
     (
         "crates/aoto-file/src/dir.rs",
         "許し (removal::Permit) を受け取る、いちばん下の操作",
@@ -347,11 +357,15 @@ const REMOVALS: [(&str, &str); 4] = [
 const REMOVING_CALLS: [&str; 4] = ["remove_file", "remove_dir", "unlinkat", "fs::unlink"];
 
 /// ファイルの名前を付け替えてよいコードと、その理由。何を・どこへ付け替えてよいかを決めるのは、`moves.rs` だけ。
-const RENAMES: [(&str, &str); 4] = [
+const RENAMES: [(&str, &str); 5] = [
     ("crates/aoto-file/src/dir.rs", "いちばん下の操作"),
     (
         "crates/aoto-file/src/files.rs",
         "操作の口 (Files) と、本物のディスク",
+    ),
+    (
+        "crates/aoto-props/src/lib.rs",
+        "テストの、ディスクの身代わり。頼まれたものを、下に渡すだけ",
     ),
     (
         "crates/aoto-file/src/moves.rs",

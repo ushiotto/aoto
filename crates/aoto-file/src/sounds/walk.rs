@@ -509,7 +509,7 @@ mod tests {
     /// ほかのボリュームも、手元にないものも、テストの一時フォルダには作れないので、見たものから決めるところを確かめる。
     #[test]
     fn what_is_done_with_a_name_follows_from_what_was_seen() {
-        let folder = std::fs::metadata(std::env::temp_dir()).expect("temp");
+        let folder = std::fs::metadata(env!("CARGO_MANIFEST_DIR")).expect("a folder");
         let stamp = Stamp::of(&folder);
         let here = stamp.file().0;
         let seen = |kind, hidden, not_downloaded| Seen {

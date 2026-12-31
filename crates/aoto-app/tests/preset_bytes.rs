@@ -69,8 +69,7 @@ fn scene() -> Vec<Command> {
 /// 見本は、あとから作り直さない。デバイスにパラメータを足したときだけは、その項目を見本に書き足す (版は上げない)。
 #[test]
 fn a_preset_without_racks_is_written_byte_for_byte_as_before_racks() {
-    let dir = std::env::temp_dir().join(format!("aoto-preset-bytes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = aoto_cases::Folder::new("preset-bytes");
     let home = LibraryHome::chosen_in(&dir.join("library.json"), dir.join("library"));
     let mut app =
         App::with_recovery(Session::demo(), &dir.join("recovery"), |_| {}).with_library(Ok(home));
@@ -104,5 +103,4 @@ fn a_preset_without_racks_is_written_byte_for_byte_as_before_racks() {
             String::from_utf8_lossy(&written)
         );
     }
-    std::fs::remove_dir_all(&dir).expect("clean");
 }

@@ -1,41 +1,33 @@
 //! テストの道具: 作業フォルダ、依頼の書き方、途中で失敗するファイルシステム。
 
 use std::ffi::OsStr;
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use aoto_app::{App, Work, Worker};
+use aoto_app::App;
 use aoto_core::{Command, Session};
-use aoto_file::removal::Permit;
-use aoto_file::{Dir, Disk, Files, Replace};
+use aoto_file::Files;
 use aoto_ipc::{
     AssetReport, AssetStatus, Expected, ImportTarget, Request, SeveralOrder, Spread, View,
 };
+use aoto_props::{Op, Over};
 
 pub const ANY: Expected = Expected::NOTHING;
 
 /// 16 bit モノラル 48 kHz の WAV。`seed` が違えば中身も違い、長さは同じ。
 pub fn wav(seed: u8) -> Vec<u8> {
-    let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    out.resize(out.len() + 100, seed);
-    out
+    aoto_cases::wav(aoto_cases::Shape::MONO, &[seed; 100])
 }
 
 pub struct Workspace {
-    pub dir: PathBuf,
+    pub dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     pub fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("aoto-assets-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("assets-{name}"));
         std::fs::create_dir_all(dir.join("songs")).expect("dir");
         for (name, seed) in [("kick.wav", 1), ("hat.wav", 2), ("snare.wav", 3)] {
             std::fs::write(dir.join(name), wav(seed)).expect("wav");
@@ -85,21 +77,6 @@ impl Workspace {
         entries
             .filter(|entry| entry.path().extension() == Some(OsStr::new("assets")))
             .count()
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// 仕事を、手で進めるために取っておく。
-pub struct Queue(pub Sender<Work>);
-
-impl Worker for Queue {
-    fn start(&mut self, work: Work) -> Result<(), String> {
-        self.0.send(work).map_err(|error| error.to_string())
     }
 }
 
@@ -237,38 +214,15 @@ impl Dying {
     }
 }
 
-impl Files for Dying {
+aoto_props::files!(Dying);
+impl Over for Dying {
+    fn around<T>(&self, _: Op, act: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+        self.step()?;
+        act()
+    }
+
     fn now(&self) -> SystemTime {
         let days = u64::try_from(self.days.load(Ordering::SeqCst)).expect("days");
         SystemTime::now() + Duration::from_secs(days * 86_400)
-    }
-    fn create(&self, dir: &Dir, name: &OsStr, mode: u32) -> std::io::Result<File> {
-        self.step()?;
-        Disk.create(dir, name, mode)
-    }
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        self.step()?;
-        Disk.write(file, bytes)
-    }
-    fn sync(&self, file: &File) -> std::io::Result<()> {
-        self.step()?;
-        Disk.sync(file)
-    }
-    fn rename(&self, dir: &Dir, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
-        self.step()?;
-        Disk.rename(dir, from, to, replace)
-    }
-    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
-        self.step()?;
-        Disk.sync_dir(dir)
-    }
-    fn relocate(&self, from: &Dir, name: &OsStr, to: &Dir, new: &OsStr) -> std::io::Result<()> {
-        self.step()?;
-        Disk.relocate(from, name, to, new)
-    }
-
-    fn unlink(&self, dir: &Dir, name: &OsStr, permit: Permit) -> std::io::Result<()> {
-        self.step()?;
-        Disk.unlink(dir, name, permit)
     }
 }

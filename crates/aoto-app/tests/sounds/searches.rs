@@ -6,20 +6,12 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{Search, Searcher, STUCK_AFTER};
+use aoto_app::{Search, STUCK_AFTER};
 use aoto_ipc::{JobId, JobKind, JobState};
 
 use super::*;
 
 const TICK: Duration = Duration::from_millis(50);
-
-struct Searches(Sender<Search>);
-
-impl Searcher for Searches {
-    fn start(&mut self, search: Search) -> Result<(), String> {
-        self.0.send(search).map_err(|error| error.to_string())
-    }
-}
 
 /// 音が 2 つ見つかっていて、探すのを手で進めるアプリ。
 struct Bench {
@@ -37,7 +29,7 @@ impl Bench {
         run(&mut app, &SCAN);
         let (sender, searches) = channel();
         Self {
-            app: app.with_searcher(Searches(sender)),
+            app: app.with_searcher(sender),
             workspace,
             searches,
             now: Duration::ZERO,
@@ -236,7 +228,7 @@ fn searches_end_when_nobody_can_run_them() {
     assert!(matches!(error, Error::NoWorker(_)));
 
     let (sender, searches) = channel();
-    bench.app = bench.app.with_searcher(Searches(sender));
+    bench.app = bench.app.with_searcher(sender);
     bench.searches = searches;
     let last = bench.ask(&search(""));
     assert_eq!(last, ids[1].next(), "始まらなかったものは、番号を使わない");
@@ -254,18 +246,10 @@ fn searches_end_when_nobody_can_run_them() {
 /// 忘れると、CLI は、済んだのに「済んだか分からない」と言う。
 #[test]
 fn many_searches_do_not_push_out_the_result_of_another_job() {
-    struct Works(Sender<aoto_app::Work>);
-    impl aoto_app::Worker for Works {
-        fn start(&mut self, work: aoto_app::Work) -> Result<(), String> {
-            self.0.send(work).map_err(|error| error.to_string())
-        }
-    }
     let mut bench = Bench::new("many");
     let (sender, scans) = channel();
     let (worker, works) = channel();
-    bench.app = (bench.app)
-        .with_scanner(Scans(sender))
-        .with_worker(Works(worker));
+    bench.app = (bench.app).with_scanner(sender).with_worker(worker);
     let scan = run(&mut bench.app, &SCAN).started.expect("a job");
     let scanned = scans.try_recv().expect("the scan").run();
     bench.app.execute(scanned).expect("scanned");

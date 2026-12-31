@@ -2,8 +2,7 @@
 
 #![cfg(test)]
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 use std::sync::Arc;
 
 use aoto_app::{Disk, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
@@ -13,15 +12,11 @@ use aoto_ipc::ExportTail;
 use aoto_pcm::Samples;
 
 /// テスト 1 つぶんの、空のフォルダ。
-struct Folder(PathBuf);
+struct Folder(aoto_cases::Folder);
 
 impl Folder {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let own = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-stems-{}-{own}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new("stems");
         Self(dir)
     }
 
@@ -32,12 +27,6 @@ impl Folder {
             .collect();
         names.sort();
         names
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

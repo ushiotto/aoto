@@ -11,7 +11,7 @@ fn a_job_can_be_seen_and_cancelled_from_another_command() {
     std::fs::write(&sound, wav(100)).expect("wav");
     let (jobs, works) = std::sync::mpsc::channel();
     let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
-    let app = app.with_worker(Channel(jobs));
+    let app = app.with_worker(jobs);
     let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
     let socket = live.socket.clone();
     let run = move |arguments: &[&str]| {
@@ -103,15 +103,6 @@ fn the_line_a_started_job_leaves_on_the_terminal_reads_its_result_later() {
     );
 }
 
-/// 読む仕事を、受け取ったまま進めない。
-pub(crate) struct Held(pub(crate) std::sync::mpsc::Sender<aoto_app::Read>);
-
-impl aoto_app::Reader for Held {
-    fn start(&mut self, read: aoto_app::Read) -> Result<(), String> {
-        self.0.send(read).map_err(|error| error.to_string())
-    }
-}
-
 /// 次に尋ねるまでに続いた頼みが 16 個までなら「代わられた」、それより多ければ「分からない」。ヘルプの言うとおり (#206)。
 #[test]
 fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
@@ -123,7 +114,7 @@ fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
     let (reads, _held) = std::sync::mpsc::channel();
     let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {})
         .with_sounds(Ok(SoundHome::at(&workspace.dir.join("index"))))
-        .with_reader(Held(reads));
+        .with_reader(reads);
     let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
     let expected = Expected::NOTHING;
     let add = Request::SoundFolderAdd {
@@ -171,15 +162,6 @@ fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
     }
 }
 
-/// 読み込みを、進める側に渡す。
-pub(crate) struct Loads(pub(crate) std::sync::mpsc::Sender<aoto_app::Load>);
-
-impl aoto_app::SampleLoader for Loads {
-    fn load(&mut self, load: aoto_app::Load) -> Result<(), String> {
-        self.0.send(load).map_err(|error| error.to_string())
-    }
-}
-
 #[test]
 fn the_outline_of_a_loaded_sound_is_printed() {
     let workspace = Workspace::new();
@@ -187,7 +169,7 @@ fn the_outline_of_a_loaded_sound_is_printed() {
     std::fs::write(&sound, wav(3)).expect("wav");
     let (asked, loads) = std::sync::mpsc::channel();
     let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
-    let app = app.with_loader(Loads(asked), aoto_app::SAMPLE_BUDGET_BYTES);
+    let app = app.with_loader(asked, aoto_app::SAMPLE_BUDGET_BYTES);
     let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
     let run = |arguments: &[&str]| {
         run_with(&cli(&["--live"], &words(arguments)), &live.socket)

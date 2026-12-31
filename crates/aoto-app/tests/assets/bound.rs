@@ -261,7 +261,7 @@ fn a_verification_without_a_worker_answers_with_what_it_read() {
     assert_eq!(view.result_of, None, "いまの文書のことなので、書かない");
     assert_eq!(report(&view).verified.as_ref().map(Vec::len), Some(1));
     // 音声ファイルのない文書では、読むものがないので、仕事にならずに答える。
-    let mut app = app.with_worker(Queue(works));
+    let mut app = app.with_worker(works);
     run(&mut app, &Request::New { expected: ANY });
     let view = run(&mut app, &Request::AssetVerify);
     assert_eq!(view.started, None);
