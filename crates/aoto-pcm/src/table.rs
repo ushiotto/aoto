@@ -3,8 +3,8 @@
 use std::f64::consts::TAU;
 use std::fmt;
 
-use super::osc::MAX_PHASE_INCREMENT;
-
+/// 1 フレームで進む位相 (周波数 / サンプルレート) の上限。ナイキスト周波数にあたる。
+pub const MAX_PHASE_INCREMENT: f64 = 0.5;
 /// もとの波形の、1 周期の長さ (サンプル)。
 pub const WAVETABLE_SIZE: usize = 2048;
 /// 1 つのウェーブテーブルが持てる波形 (フレーム) の数の上限。
@@ -175,6 +175,7 @@ fn four(row: &[f32], index: usize) -> [f32; 4] {
     clippy::cast_sign_loss,
     reason = "呼ぶ側が 0 以上で段やフレームの数より小さい値に寄せてから渡す"
 )]
+#[inline]
 fn split(x: f64) -> (usize, f64) {
     let whole = x as usize;
     (whole, x - whole as f64)
@@ -232,6 +233,7 @@ impl Wavetable {
     }
 
     /// `frame` 番めの波形の `level` 段 (前後の点も入る)。
+    #[inline]
     fn step(&self, frame: usize, level: usize) -> &[f32] {
         let of = |level: usize| {
             let place = PLACES.get(level).copied().unwrap_or(usize::MAX);
@@ -241,12 +243,14 @@ impl Wavetable {
     }
 
     /// `frame` 番めの波形の `level` 段の、前半の平均。
+    #[inline]
     fn half(&self, frame: usize, level: usize) -> f32 {
         let own = self.halves.get(frame * LEVELS + level.min(LEVELS - 1));
         own.copied().unwrap_or_default()
     }
 
     /// `steps` の段で読むもの。
+    #[inline]
     #[must_use]
     pub fn reader(&self, steps: Steps) -> Reader<'_> {
         let mut reader = Reader {
@@ -280,6 +284,7 @@ pub struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    #[inline]
     fn turn_to(&mut self, frame: usize) {
         // 最後の波形の次は、読まない (混ぜる割合は 0)。最後の段の次も。
         let next = (frame + 1).min(self.table.frames.saturating_sub(1));
@@ -373,6 +378,7 @@ pub struct Steps {
 
 impl Steps {
     /// 1 フレームに `increment` (周波数 / サンプルレート) 周期進むときの段。
+    #[inline]
     #[must_use]
     pub fn of(increment: f64) -> Self {
         let dt = increment.clamp(0.0, MAX_PHASE_INCREMENT);

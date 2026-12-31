@@ -228,10 +228,10 @@ fn insert_track(project: &mut Project, track: usize, value: &Track) -> Result<()
     check_placement_count(project.placements() + value.song.len())?;
     check_track_follows(value)?;
     check_track_targets(value)?;
-    let samples = value.devices.iter().filter_map(|own| own.settings.sample());
+    let devices = value.devices.iter().flat_map(|own| own.settings.assets());
     let pads = value.pads.iter().filter_map(|own| own.sample);
-    for sample in samples.chain(pads) {
-        check_asset_exists(project, sample)?;
+    for asset in devices.chain(pads) {
+        check_asset_exists(project, asset)?;
     }
     for clip in value.every_clip() {
         check_clip_asset(project, clip)?;

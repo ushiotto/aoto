@@ -9,8 +9,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::change::Change;
 use crate::command::CommandError;
-use crate::ids::AssetId;
+use crate::ids::{AssetId, DeviceId, Host, TrackId};
 use crate::time::{MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use crate::value_error::ValueError;
 use crate::{Identity, Location, Project};
@@ -41,6 +42,46 @@ pub struct AssetSource {
     /// 長さ (フレーム)
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frames: u64,
+}
+
+/// 場所の一覧から、型と [`AssetSlot::ALL`] を作る。
+macro_rules! asset_slots {
+    ($($(#[$doc:meta])* $slot:ident,)*) => {
+        /// デバイスの設定の中の、アセットを指す場所。足したら、使われているものを数えるところ ([`asset_uses`])・履歴・比べるところは、
+        /// [`Self::ALL`] を見ているので、そのままでよい。変更の作り方だけは、[`Self::change`] を書くまで、コンパイルが通らない。
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum AssetSlot {
+            $($(#[$doc])* $slot,)*
+        }
+
+        impl AssetSlot {
+            pub const ALL: [Self; [$(stringify!($slot)),*].len()] = [$(Self::$slot),*];
+        }
+    };
+}
+
+asset_slots! {
+    /// サンプラーの音。
+    Sample,
+}
+
+impl AssetSlot {
+    /// デバイス `device_id` のこの場所を、`before` から `after` に書き換える変更。
+    pub(crate) const fn change(
+        self,
+        (track_id, device_id): (Host<TrackId>, DeviceId),
+        before: Option<AssetId>,
+        after: Option<AssetId>,
+    ) -> Change {
+        match self {
+            Self::Sample => Change::Sample {
+                track_id,
+                device_id,
+                before,
+                after,
+            },
+        }
+    }
 }
 
 /// プロジェクトのアセット 1 つ。
@@ -117,7 +158,7 @@ pub(crate) fn check_asset_count(count: usize) -> Result<(), CommandError> {
 
 /// プロジェクトの中で、アセットを使っている場所すべて。
 ///
-/// **アセットを参照する項目を足したら、ここに足す。** 消してよいか ([`check_unused`]) も、
+/// **アセットを参照する項目を足したら、ここに足す** (デバイスの設定の中なら [`AssetSlot`] に足すだけ)。消してよいか ([`check_unused`]) も、
 /// ないアセットを指していないか ([`Project::validate`]) も、これだけを見る。いまは、サンプラーのサンプル
 /// とドラムのパッド (ほかの音源を選んでいて、覚えているだけのものも、使っていると数える: 音源を戻したら、また鳴る) と、スロットと曲のオーディオクリップ。
 pub(crate) fn asset_uses(project: &Project) -> Vec<(AssetId, Location)> {
@@ -125,7 +166,8 @@ pub(crate) fn asset_uses(project: &Project) -> Vec<(AssetId, Location)> {
         let devices = (1..).zip(chain);
         devices.map(move |(device, found)| (found, Location::Device { track, device }))
     });
-    let samples = devices.filter_map(|(device, here)| Some((device.settings.sample()?, here)));
+    let devices =
+        devices.flat_map(|(device, here)| device.settings.assets().map(move |id| (id, here)));
     let pads = (1..).zip(&project.tracks).flat_map(|(track, found)| {
         let pads = (1..).zip(&found.pads);
         pads.filter_map(move |(pad, own)| Some((own.sample?, Location::Pad { track, pad })))
@@ -142,7 +184,7 @@ pub(crate) fn asset_uses(project: &Project) -> Vec<(AssetId, Location)> {
         )
     });
     let clips = clips.filter_map(|(clip, here)| Some((clip.audio()?.asset, here)));
-    samples.chain(pads).chain(clips).collect()
+    devices.chain(pads).chain(clips).collect()
 }
 
 /// `asset` がどこからも使われていないか。
@@ -168,6 +210,8 @@ pub(crate) fn dangling(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::change::{Direction, Places};
+    use crate::devices::{DeviceKind, DeviceSettings};
     use crate::ids::Raw;
 
     fn source() -> AssetSource {
@@ -198,6 +242,58 @@ mod tests {
         };
         assert_eq!(dangling(&[asset(busy)], &uses), None);
         assert_eq!(dangling(&[asset(free)], &uses), Some(uses[0]));
+    }
+
+    /// どの場所も、ちょうど 1 種類のデバイスが持ち、入れたアセットは、使われていると数えられ、比べても違う。
+    #[test]
+    fn an_asset_in_any_slot_of_a_device_is_in_use() {
+        let id = AssetId::from_raw(900);
+        for slot in AssetSlot::ALL {
+            let holds =
+                |kind: &DeviceKind| DeviceSettings::default_of(*kind).asset_mut(slot).is_some();
+            assert_eq!(
+                DeviceKind::ALL.iter().filter(|kind| holds(kind)).count(),
+                1,
+                "{slot:?}"
+            );
+            let mut project = Project::demo();
+            let mut devices = project
+                .tracks
+                .iter_mut()
+                .flat_map(|track| &mut track.devices);
+            let device = devices
+                .find(|own| holds(&own.settings.kind()))
+                .expect("a device");
+            let before = device.settings;
+            *device.settings.asset_mut(slot).expect("the slot") = Some(id);
+            assert_ne!(device.settings, before, "{slot:?}");
+            assert_eq!(device.settings.asset(slot), Some(id));
+            assert_eq!(device.settings.assets().collect::<Vec<_>>(), [id]);
+            assert!(
+                asset_uses(&project).iter().any(|(used, _)| *used == id),
+                "{slot:?}"
+            );
+        }
+    }
+
+    /// 戻すトラックが、もうないアセットを指していれば、断って、何も変えない (壊れた履歴のファイルだけで起きる)。
+    #[test]
+    fn a_track_does_not_come_back_with_an_asset_that_is_gone() {
+        for slot in AssetSlot::ALL {
+            let mut project = Project::demo();
+            let mut value = project.tracks.remove(0);
+            let before = project.clone();
+            let mut slots = value.devices.iter_mut();
+            let place = slots.find_map(|own| own.settings.asset_mut(slot));
+            *place.expect("the slot") = Some(AssetId::from_raw(900));
+            let back = Change::TrackAdded {
+                track: 1,
+                value: Box::new(value),
+            };
+            let done = back.apply(&mut project, &mut Places::default(), Direction::Forward);
+            assert!(done.is_err(), "{slot:?}");
+            assert_eq!(project, before, "{slot:?}");
+        }
     }
 
     #[test]
