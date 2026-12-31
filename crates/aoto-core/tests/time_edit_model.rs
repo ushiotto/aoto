@@ -1,12 +1,13 @@
 //! 曲の時間を入れる・抜く (#306) の模型: 1/4 拍ずつ、曲のその拍で、どのクリップのどこが鳴り、線がどの値かを読み、編集の前と後で比べる。
 //!
 //! 曲には、くり返すノート、くり返す音、ワープした音を、途中から鳴るもの・分けたものも混ぜて置く。線はトラックとマスターに。
+//! 拍子の変化も、ばらばらのところと、半分は、切るところにちょうど置く。
 
 #![cfg(test)]
 
 use aoto_core::{
     AssetSource, Bend, Command, EnvelopePoint, HostRef, Identity, LineHome, LineHomeRef,
-    ParamValue, Placement, PointShape, Session, Track,
+    ParamValue, Placement, PointShape, Session, TimeSignature, Track,
 };
 use proptest::prelude::*;
 
@@ -231,6 +232,8 @@ fn levels(session: &Session, quarter: u32) -> [f64; 2] {
 fn alike(before: (&Session, u32), after: (&Session, u32)) -> Result<(), TestCaseError> {
     let (own, now) = (cell(before.0, before.1), cell(after.0, after.1));
     prop_assert_eq!(own, now, "quarter {} against {}", before.1, after.1);
+    let (own, now) = (governs(before.0, before.1), governs(after.0, after.1));
+    prop_assert_eq!(own, now, "quarter {} against {}", before.1, after.1);
     let (own, now) = (levels(before.0, before.1), levels(after.0, after.1));
     for (own, now) in own.into_iter().zip(now) {
         prop_assert!(
@@ -260,6 +263,40 @@ fn ranges() -> impl Strategy<Value = [(u32, u32); 2]> {
     [(0..LAST, 1u32..40), (0..LAST, 1u32..40)]
 }
 
+/// 拍子の変化: 位置と、拍子。
+type Mark = (u32, (u8, u8));
+
+fn signature() -> impl Strategy<Value = (u8, u8)> {
+    prop::sample::select(vec![(4, 4), (3, 4), (7, 8), (5, 16), (1, 4)])
+}
+
+fn marks() -> impl Strategy<Value = Vec<Mark>> {
+    prop::collection::btree_map(1..LAST, signature(), 0..5)
+        .prop_map(|own| own.into_iter().collect())
+}
+
+/// `marks` と、`cut` に `here` の、拍子の変化を置いた曲。
+fn signed(mut session: Session, marks: &[Mark], cut: u32, here: Option<(u8, u8)>) -> Session {
+    let here = here.filter(|_| cut > 0).map(|own| (cut, own));
+    for (at, (numerator, denominator)) in marks.iter().copied().chain(here) {
+        let set = Command::SignatureChangeSet {
+            at: beats(at).into(),
+            numerator,
+            denominator,
+        };
+        run(&mut session, &[set]);
+    }
+    session
+}
+
+/// その 1/4 拍の拍子。
+fn governs(session: &Session, quarter: u32) -> TimeSignature {
+    let project = session.project();
+    let mut changes = project.fields().signatures.iter().rev();
+    let own = changes.find(|own| own.at.to_f64() <= beats(quarter));
+    own.map_or(project.signature_at_start(), |own| own.signature)
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(256))]
 
@@ -268,8 +305,9 @@ proptest! {
     fn inserted_time_is_empty_and_everything_after_it_is_the_same(
         (laid, a, b, ranges) in (laid(), points(), points(), ranges()),
         (at, by) in (0..LAST, 1u32..40),
+        (marks, here) in (marks(), prop::option::of(signature())),
     ) {
-        let before = song(&laid, [&a, &b], ranges);
+        let before = signed(song(&laid, [&a, &b], ranges), &marks, at, here);
         let mut after = before.clone();
         run(&mut after, &[insert(at, by)]);
         for quarter in 0..at {
@@ -290,8 +328,10 @@ proptest! {
     fn both_sides_of_deleted_time_are_what_they_were(
         (laid, a, b, ranges) in (laid(), points(), points(), ranges()),
         (from, by) in (0..LAST, 1u32..40),
+        (marks, here, there) in (marks(), prop::option::of(signature()), prop::option::of(signature())),
     ) {
-        let before = song(&laid, [&a, &b], ranges);
+        let before = signed(song(&laid, [&a, &b], ranges), &marks, from, here);
+        let before = signed(before, &[], from + by, there);
         let mut after = before.clone();
         run(&mut after, &[delete(from, from + by)]);
         for quarter in 0..from {
@@ -308,8 +348,9 @@ proptest! {
     fn inserting_and_deleting_again_leaves_the_song_as_it_was(
         (laid, a, b, ranges) in (laid(), points(), points(), ranges()),
         pairs in prop::collection::vec((0..LAST, 1u32..40), 1..11),
+        (marks, here) in (marks(), prop::option::of(signature())),
     ) {
-        let before = song(&laid, [&a, &b], ranges);
+        let before = signed(song(&laid, [&a, &b], ranges), &marks, pairs[0].0, here);
         let mut after = before.clone();
         for (at, by) in pairs {
             run(&mut after, &[insert(at, by), delete(at, at + by)]);
@@ -318,6 +359,7 @@ proptest! {
         prop_assert_eq!(&own.tracks[0].lines, &now.tracks[0].lines);
         prop_assert_eq!(&own.master.lines, &now.master.lines);
         prop_assert_eq!(own.transport, now.transport);
+        prop_assert_eq!(own.fields().signatures, now.fields().signatures);
         for quarter in 0..LAST + 40 {
             prop_assert_eq!(cell(&before, quarter), cell(&after, quarter));
         }
