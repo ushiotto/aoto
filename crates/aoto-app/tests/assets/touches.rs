@@ -45,17 +45,11 @@ const PLACES: &str =
     "写し終えた音を正式な名前にするのは、参照を足す文書が、頼まれたときのままと言えるところ";
 /// 片付ける・戻す・どれを片付けられるかを答える。
 const MOVES: &str = "使われていない音かは、参照がもう増えないところでしか決まらない";
-/// #482 の続きで、錠の前へ移す。
-const AIMS: &str = "まだ: 書き出す先を、錠の中で確かめている。先に見ておける";
 
 /// 決まり。依頼を足すと、ここがコンパイルできなくなる: まず [`NEVER`] に入れ、触るなら理由を書く。
 ///
 /// 始まりと確定は、別に数える。例外は、場面 ([`SETTINGS`]) で本当に触るものだけ: 触らなくなったら、ここから消すまで落ちる。
 pub fn allowed(request: &Request) -> Allowed {
-    let start = |why| Allowed {
-        start: Some(why),
-        ..NEVER
-    };
     let commit = |why| Allowed {
         commit: Some(why),
         ..NEVER
@@ -79,8 +73,9 @@ pub fn allowed(request: &Request) -> Allowed {
         Request::AssetPurge { .. } | Request::AssetRestore { .. } | Request::AssetUnused => {
             commit(MOVES)
         }
-        Request::MidiExport { .. } | Request::Export { .. } => start(AIMS),
-        Request::Show
+        Request::MidiExport { .. }
+        | Request::Export { .. }
+        | Request::Show
         | Request::Dispatch { .. }
         | Request::Batch { .. }
         | Request::Touch { .. }
@@ -381,7 +376,7 @@ fn tempo() -> Request {
     dispatch(Command::TempoSet { bpm: 90.0 })
 }
 
-fn midi_export(workspace: &Workspace) -> Request {
+pub fn midi_export(workspace: &Workspace) -> Request {
     Request::MidiExport {
         order: MidiExportOrder {
             out: workspace.at("song.mid"),
@@ -404,7 +399,7 @@ fn preset_save() -> Request {
     }
 }
 
-fn export(out: PathBuf) -> ExportOrder {
+pub fn export(out: PathBuf) -> ExportOrder {
     ExportOrder {
         out,
         what: ExportWhat::Launched {
@@ -643,6 +638,14 @@ fn what_touches_the_disk_under_the_lock_is_exactly_what_has_a_reason() {
         idle.is_empty(),
         "もう触らない例外が `allowed` に残っています: {idle:?}"
     );
+}
+
+/// 別の場所への保存は、写す音があるなら、始まりでは触らない: 保存先は、錠の前に見てある。表は依頼の種類ごとなので、ここで確かめる。
+#[test]
+fn a_save_that_copies_sounds_elsewhere_starts_without_touching_the_disk() {
+    let seen = see(("Save", Kind::SaveAs, |scene| scene.asked()));
+    assert_eq!(seen.start, Vec::<PathBuf>::new());
+    assert_ne!(seen.commit, Vec::<PathBuf>::new());
 }
 
 proptest! {

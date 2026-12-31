@@ -66,7 +66,8 @@ fn save_bringing(
     from: &AssetFolder,
     left: &mut Vec<LeftFile>,
 ) -> Result<Identity, FileError> {
-    let writing = aoto_file::check_target(files, path, session)?;
+    aoto_file::check_present(files, path)?;
+    let writing = aoto_file::writing(path, session)?;
     let progress = Progress::default();
     let target = aoto_file::prepare_target(&task(files, &progress), path, belief, writing)?;
     let to = AssetFolder::of_project(&Disk, path)?;

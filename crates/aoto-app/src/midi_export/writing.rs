@@ -9,6 +9,7 @@ use aoto_ipc::{MidiWhat, MidiWritten, Request};
 use aoto_midifile::MidiFile;
 
 use super::{clip_file, song_file, MidiExportError};
+use crate::ahead::Found;
 use crate::jobs::{Commit, Plan};
 use crate::{App, Begun, Error};
 
@@ -66,6 +67,7 @@ impl App {
         request: &Request,
         out: &Path,
         what: &MidiWhat,
+        found: Option<Found>,
     ) -> Result<Begun, Error> {
         let project = self.document.session().project();
         let score = match what {
@@ -75,11 +77,12 @@ impl App {
             }
             MidiWhat::Song => Score::Song(Box::new(project.clone())),
         };
-        aoto_file::save::check_destination(&*self.files, out, self.recovery_area.as_deref())?;
+        let aim = self.aimed(out, found);
+        aim.checked?;
         let writing = MidiWriting {
             out: out.to_owned(),
             project: self.document.path().map(Path::to_owned),
-            before: Before::at(&*self.files, out),
+            before: aim.before,
             score,
         };
         self.begin(request, Commit::MidiExport, Plan::MidiExport(writing))

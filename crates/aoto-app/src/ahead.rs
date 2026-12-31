@@ -1,4 +1,4 @@
-//! 開く・取り戻すファイルを、アプリの錠を取る前に読む。
+//! 開く・取り戻すファイルを、アプリの錠を取る前に読む。書き出す先と、別の場所への保存先も、錠を取る前に見る。
 //!
 //! 答えないドライブでは、読むだけでも返らない。だから、錠の中では「何を読むか」と、そのときの文書だけを書き留め ([`App::ahead`])、
 //! 錠を放してから読み ([`Ahead::read`])、読めたものを依頼に添える ([`crate::Order::with`])。文書を替えるところは、もうディスクに
@@ -6,12 +6,13 @@
 //!
 //! 読んでいるあいだに、いまの文書が編集されたか、保存されたか、別のものに替わっていたら、断る ([`Error::Overtaken`]): 替えると、その編集が失われる。
 //! 続けて 2 つ開いたときに、先のものがあとから読めても、同じ。鳴らす・止める・見るのは、編集ではない。
+//! 書く先を見ただけなら、断らない: 書くのは、錠を取ってからの文書。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use aoto_core::{Revision, Session};
 use aoto_file::recovery::Recovered;
-use aoto_file::{FileError, Identity};
+use aoto_file::{AssetFolder, Before, FileError, Files, Identity};
 use aoto_ipc::{DocumentId, Request};
 
 use crate::jobs::{AssetsOf, Disk};
@@ -22,7 +23,8 @@ use crate::{App, Error};
 #[must_use = "読まなければ、依頼が錠の中で読む"]
 pub struct Ahead {
     files: Disk,
-    seen: Seen,
+    /// 文書を替える依頼なら、いまの文書。
+    seen: Option<Seen>,
     what: What,
 }
 
@@ -30,6 +32,17 @@ enum What {
     Open(PathBuf),
     /// 記録のファイル。
     Recover(PathBuf),
+    /// 書き出す先。
+    Aim(Aiming),
+    /// 別の場所への保存先と、いまの文書の音のフォルダ。
+    SaveAs(Aiming, AssetsOf),
+}
+
+/// これから書く先。
+struct Aiming {
+    path: PathBuf,
+    /// aoto が片付けるフォルダ (復旧用)。その中には書かない。
+    managed: Option<PathBuf>,
 }
 
 /// 読みはじめたときの文書。
@@ -43,7 +56,7 @@ struct Seen {
 
 /// 読めたもの。
 pub struct Fetched {
-    seen: Seen,
+    seen: Option<Seen>,
     pub(crate) found: Found,
     /// 読んだプロジェクトの、音のフォルダ。
     pub(crate) folder: Option<Keeping>,
@@ -52,6 +65,60 @@ pub struct Fetched {
 pub(crate) enum Found {
     Project(Result<Box<(Session, Identity)>, FileError>),
     Journal(Result<Box<Journal>, FileError>),
+    Aim(Aim),
+    SaveAs(Box<SaveAim>),
+}
+
+/// 書き出す先を見た結果。断る理由は、依頼を受けるところで、ほかの断りと同じ順に言う。
+pub(crate) struct Aim {
+    pub(crate) checked: Result<(), FileError>,
+    /// 書き出す先に、いまあるもの。書き出しは、これが替わっていたら置き換えない。
+    ///
+    /// 見るのは、頼まれてすぐ、錠を取る前。仕事の準備 (`run`) へ移してはいけない: 順番を待つあいだに置かれたファイル (保存した
+    /// プロジェクトなど) を「はじめからあったもの」とみなして、黙って置き換える。見るのが早いほど、守りは強い。
+    pub(crate) before: Before,
+}
+
+impl Aim {
+    fn at(files: &Disk, aiming: &Aiming) -> Self {
+        Self {
+            checked: aiming.check(files),
+            before: Before::at(&**files, &aiming.path),
+        }
+    }
+}
+
+/// 別の場所への保存先を見た結果。
+pub(crate) struct SaveAim {
+    pub(crate) checked: Result<(), FileError>,
+    /// 保存先に、もう何かあるか。
+    pub(crate) taken: bool,
+    /// 保存先の、音のフォルダ。保存先が、読まずに分かる理由で断られるなら、その理由。
+    pub(crate) to: Result<AssetFolder, FileError>,
+    /// 音を写すもとのフォルダと、それが誰のものか。開けなければ `None`。
+    of: AssetsOf,
+    pub(crate) from: Option<AssetFolder>,
+}
+
+impl SaveAim {
+    fn at(files: &Disk, aiming: &Aiming, of: AssetsOf) -> Self {
+        let path = &aiming.path;
+        let to = aoto_file::check_present(&**files, path)
+            .and_then(|()| AssetFolder::of_project(&**files, path));
+        Self {
+            checked: aiming.check(files),
+            taken: aoto_file::is_taken(&**files, path),
+            to,
+            from: of.find(&**files).ok(),
+            of,
+        }
+    }
+}
+
+impl Aiming {
+    fn check(&self, files: &(impl Files + ?Sized)) -> Result<(), FileError> {
+        aoto_file::save::check_destination(files, &self.path, self.managed.as_deref())
+    }
 }
 
 /// 前の起動が残した作業と、いまのファイル。
@@ -78,6 +145,11 @@ impl Ahead {
                 let project = project.and_then(|own| own.recovered.origin.path.clone());
                 (Found::Journal(read), project)
             }
+            What::Aim(aiming) => (Found::Aim(Aim::at(&files, &aiming)), None),
+            What::SaveAs(aiming, of) => {
+                let aim = SaveAim::at(&files, &aiming, of);
+                (Found::SaveAs(Box::new(aim)), None)
+            }
         };
         let folder = project.map(|path| {
             let folder = Keeping::new(AssetsOf::Project(path));
@@ -93,7 +165,7 @@ impl Ahead {
 }
 
 impl Journal {
-    fn read(files: &Disk, journal: &std::path::Path) -> Result<Self, FileError> {
+    fn read(files: &Disk, journal: &Path) -> Result<Self, FileError> {
         let recovered = aoto_file::recovery::read(journal).map_err(FileError::from)?;
         let now = match &recovered.origin.path {
             Some(path) => aoto_file::identity_on(&**files, path)?,
@@ -119,14 +191,65 @@ impl App {
                 let file = recovery.pending(*journal)?;
                 (What::Recover(file.to_owned()), expected)
             }
+            Request::Export { order } => return Some(self.aim_ahead(&order.out)),
+            Request::MidiExport { order } => return Some(self.aim_ahead(&order.out)),
+            Request::Save {
+                path: Some(path),
+                expected,
+                ..
+            } if self.is_elsewhere(path) => {
+                self.document.expect(*expected).ok()?;
+                let what = What::SaveAs(self.aiming(path), self.assets_of());
+                return Some(self.look_ahead(what));
+            }
             _ => return None,
         };
         self.document.expect(*expected).ok()?;
         Some(Ahead {
-            files: self.files.clone(),
-            seen: self.seen(),
-            what,
+            seen: Some(self.seen()),
+            ..self.look_ahead(what)
         })
+    }
+
+    /// 書く先を見るだけ。そのあいだに文書が替わっても、断らない。
+    fn look_ahead(&self, what: What) -> Ahead {
+        Ahead {
+            files: self.files.clone(),
+            seen: None,
+            what,
+        }
+    }
+
+    fn aim_ahead(&self, out: &Path) -> Ahead {
+        self.look_ahead(What::Aim(self.aiming(out)))
+    }
+
+    fn aiming(&self, path: &Path) -> Aiming {
+        Aiming {
+            path: path.to_owned(),
+            managed: self.recovery_area.clone(),
+        }
+    }
+
+    /// `path` が、いま開いているファイルでないか。
+    pub(crate) fn is_elsewhere(&self, path: &Path) -> bool {
+        self.document.path() != Some(path)
+    }
+
+    /// 書き出す先 `out` を見た結果。見ておいたものがなければ、ここで見る。
+    pub(crate) fn aimed(&self, out: &Path, found: Option<Found>) -> Aim {
+        match found {
+            Some(Found::Aim(aim)) => aim,
+            _ => Aim::at(&self.files, &self.aiming(out)),
+        }
+    }
+
+    /// 別の場所への保存先 `path` を見た結果。見ておいたものがないか、いまの文書の音のフォルダが、そのあと替わっていたら、ここで見る。
+    pub(crate) fn save_aimed(&self, path: &Path, found: Option<Found>) -> SaveAim {
+        match found {
+            Some(Found::SaveAs(aim)) if aim.of == self.assets_of() => *aim,
+            _ => SaveAim::at(&self.files, &self.aiming(path), self.assets_of()),
+        }
     }
 
     fn seen(&self) -> Seen {
@@ -139,7 +262,11 @@ impl App {
 
     /// 読んでいるあいだに、文書が編集も保存も取り替えもされていないか。
     pub(crate) fn not_overtaken(&self, fetched: &Fetched) -> Result<(), Error> {
-        if fetched.seen == self.seen() {
+        if fetched
+            .seen
+            .as_ref()
+            .is_none_or(|seen| *seen == self.seen())
+        {
             Ok(())
         } else {
             Err(Error::Overtaken)
