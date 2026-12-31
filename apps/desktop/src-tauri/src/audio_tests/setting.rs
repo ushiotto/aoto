@@ -248,7 +248,7 @@ fn a_setting_made_while_failed_starts_the_stream_with_it() {
             .expect("a plan")
             .time()
             .tempo()
-            .at(Beats::ZERO),
+            .at(aoto_core::Beats::ZERO),
         Bpm::clamped(88.0)
     );
     rig.assert_consistent();

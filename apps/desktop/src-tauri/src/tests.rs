@@ -331,7 +331,7 @@ fn undo_goes_through_the_same_door_and_restores_the_sound() {
     let (state, mut output) = state();
     handle(&state, &dispatch(Command::TempoSet { bpm: 99.0 })).expect("tempo");
     assert_eq!(
-        live(&mut output).time().tempo().at(Beats::ZERO),
+        live(&mut output).time().tempo().at(aoto_core::Beats::ZERO),
         Bpm::clamped(99.0)
     );
     let view = handle(&state, &dispatch(Command::Undo)).expect("undo");
