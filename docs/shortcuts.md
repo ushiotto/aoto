@@ -67,6 +67,10 @@
 | コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍) | ⌘V | ピアノロール・強さの欄 | `aoto --live notes-add` |
 | 選んだノートを、すぐ後ろに複製する | ⌘D | ピアノロール・強さの欄 | `aoto --live notes-copy` |
 | 選んだノートを格子にそろえる (格子と量は、ピアノロールの Quant… で選んだもの) | ⌘U | ピアノロール・強さの欄 | `aoto --live notes-quantize` |
+| 選んだノートの時間を 2 倍にする (いちばん前の始まりは動かない) | ] | ピアノロール・強さの欄 | `aoto --live notes-transform` |
+| 選んだノートの時間を半分にする (いちばん前の始まりは動かない) | [ | ピアノロール・強さの欄 | `aoto --live notes-transform` |
+| 選んだノートの前後を逆にする (いちばん前から、いちばん後ろまでの中で) | R | ピアノロール・強さの欄 | `aoto --live notes-transform` |
+| 選んだノートを上下に返す (いちばん高い音と低い音のあいだで) | I | ピアノロール・強さの欄 | `aoto --live notes-transform` |
 | クリップのノートをすべて選ぶ | ⌘A | ピアノロール・強さの欄 | — |
 | 選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み) | ← / → / ↑ / ↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を細かく動かす (←→ 1/100 拍) | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |

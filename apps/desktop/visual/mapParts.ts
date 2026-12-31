@@ -148,6 +148,8 @@ export const FIRST: Readonly<Record<string, { keys: readonly string[]; reply?: r
     warp_marker_hop: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
     warp_marker_remove: { keys: ["Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
     note_quantize: { keys: [], gesture: "格子に乗っているノートにフォーカスを置いて押す" },
+    note_reverse: { keys: ["Meta+a"], gesture: "⌘A のあとに押す" },
+    note_invert: { keys: ["Meta+a"], gesture: "⌘A のあとに押す" },
     note_paste: { keys: ["Meta+c"], gesture: "⌘C のあとに押す" },
     clip_paste: { keys: ["Meta+c", "ArrowDown"], gesture: "⌘C のあと、空のスロットを選んで押す" },
   };

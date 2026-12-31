@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useKeyTarget } from "../hooks/useKeyTarget";
 import { GRIDS, steppedPercent, type QuantizeHand } from "../logic/quantize";
 import { Choice } from "./Choice";
@@ -10,14 +11,16 @@ interface Props {
   /** 選んでいるノートをそろえる。選んでいなければ null。 */
   apply: (() => void) | null;
   close: () => void;
+  /** そろえるボタンのうしろに並ぶもの。 */
+  children: ReactNode;
 }
 
 /** 選んだノートを格子にそろえる欄。値はこの窓が覚えていて、⌘U も同じ値を使う。 */
-export function QuantizePanel({ id, quantize: { values, change }, apply, close }: Props) {
+export function QuantizePanel({ id, quantize: { values, change }, apply, close, children }: Props) {
   // 「やめる」(Escape) で、欄を閉じる。
   const keys = useKeyTarget({ cancel: close });
   return (
-    <section id={id} className="quantize-panel launch" aria-label="ノートを格子にそろえる" {...keys}>
+    <section id={id} className="quantize-panel launch" aria-label="ノートをそろえる・形を変える" {...keys}>
       <Choice
         label="そろえる格子 (t は 3 連符)"
         value={values.grid}
@@ -49,6 +52,7 @@ export function QuantizePanel({ id, quantize: { values, change }, apply, close }
       <OpButton operation="note_quantize" disabled={apply === null} onClick={() => apply?.()}>
         そろえる
       </OpButton>
+      {children}
     </section>
   );
 }
