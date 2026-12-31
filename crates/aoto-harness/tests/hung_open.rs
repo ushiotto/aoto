@@ -104,7 +104,7 @@ fn an_open_that_does_not_return_holds_up_only_its_own_answer() {
         let waiting = scope.spawn(|| answer.wait().expect("shown").assets.len());
         arrived.recv_timeout(DEADLINE).expect("the look opens");
         let new = app.execute_apart(&Request::New { expected: ANY });
-        assert!(new.wait().expect("a new project").assets.is_empty());
+        assert_eq!(new.wait().expect("a new project").assets, []);
         drop(free);
         assert_eq!(waiting.join().expect("joined"), 1);
     });

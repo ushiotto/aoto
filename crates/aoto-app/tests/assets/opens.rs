@@ -232,7 +232,14 @@ fn a_folder_that_only_the_history_needs_is_held_again_when_it_is_back() {
     let (here, away) = (workspace.at("songs/one.aoto.assets"), workspace.at("away"));
     std::fs::rename(&here, &away).expect("away");
     run(&mut app, &Request::Show);
-    std::fs::rename(&away, &here).expect("back");
+    // 戻ってくるのは、写しから作り直した、別のフォルダ。同じフォルダなら、前の押さえが効いたままで、何も確かめられない。
+    std::fs::create_dir(&here).expect("a new one");
+    for entry in std::fs::read_dir(&away).expect("away") {
+        let from = entry.expect("entry").path();
+        if from.is_file() {
+            std::fs::copy(&from, here.join(from.file_name().expect("name"))).expect("copied");
+        }
+    }
     run(&mut app, &Request::Show);
     let elsewhere = workspace.at("other-recovery");
     let mut other = App::with_recovery(Session::default(), &elsewhere, |_| {});
