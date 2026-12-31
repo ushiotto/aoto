@@ -1,0 +1,61 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { createAsker } from "../logic/tableAsking";
+import { cutObjection, FIRST_CUT, questionOf, recut, whyCutWaits, type CutChoices } from "../logic/tableCut";
+import type { Job, TableCutReport, Track, View } from "../types";
+import { useAfter } from "./useAfter";
+import type { TableCuts } from "./useTableCuts";
+
+export interface TableCutting {
+  choices: CutChoices;
+  /** 選び直す。値が決まったときだけ (ドラッグの途中では呼ばない)。 */
+  choose: (change: Partial<CutChoices>) => void;
+  /** 最後の答え。`stale` なら、いま選んでいるものの答えではない。 */
+  report: TableCutReport | null;
+  stale: boolean;
+  /** いま切れないわけ。切れるなら null。 */
+  waits: string | null;
+  /** 切れなかったわけ。無ければ null。 */
+  said: string | null;
+  cut: () => void;
+}
+
+/** 音から表を切る欄 1 つ。閉じたら、尋ねている途中のものはやめる。 */
+export function useTableCut(view: View, track: Track, job: Job | null, cuts: TableCuts): TableCutting {
+  const [choices, setChoices] = useState(FIRST_CUT);
+  const [isCutting, setCutting] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const after = useAfter();
+  const [asker] = useState(() => createAsker({ stop: cuts.stop, after }));
+  const { answer, refused, other } = useSyncExternalStore(asker.subscribe, asker.state);
+  const objection = cutObjection(choices);
+  const question = objection === null ? questionOf(view, choices) : null;
+
+  // 描くたびに伝える。同じことなら、何も起きない。切っているあいだは、その仕事が場所を取っていて、答えはもうある。
+  useEffect(() => {
+    if (!isCutting) asker.want({ question, job, ask: (begun) => cuts.ask(view, track, choices, begun) });
+  });
+  useEffect(() => asker.leave, [asker]);
+
+  const stale = answer === null || answer.question !== question;
+  const waiting = whyCutWaits(other) ?? (stale ? "切るところを調べています" : null);
+  const start = async () => {
+    setSaid(null);
+    setCutting(true);
+    setSaid(await cuts.cut(view, track, choices));
+    setCutting(false);
+  };
+  return {
+    choices,
+    choose: (change) => {
+      setSaid(null);
+      setChoices((now) => recut(now, change));
+    },
+    report: answer?.report ?? null,
+    stale,
+    waits: objection ?? refused?.why ?? (isCutting ? "切っています" : waiting),
+    said,
+    cut: () => {
+      if (!stale && !isCutting) void start();
+    },
+  };
+}
