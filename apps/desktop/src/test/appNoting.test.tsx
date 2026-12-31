@@ -14,6 +14,7 @@ import {
   sent,
   serve,
 } from "./appHarness";
+import { app } from "./appRole";
 import { settled } from "./chainHarness";
 import { clip, project, track, view } from "./fixtures";
 import { noteRecorded, noteRecording } from "./recordingScene";
@@ -36,11 +37,10 @@ const open = async (name: string) => {
   fireEvent.doubleClick(cell, { detail: 2 });
   await settled();
 };
-/** 空のスロットを、作らずに選ぶ。 */
-const choose = async (name: string) => {
-  const cell = screen.getByRole("button", { name });
-  cell.focus();
-  fireEvent.keyDown(cell, { key: "Enter" });
+/** 開いたスロットの下の、空のスロットを、作らずに選ぶ。 */
+const below = async (name: string) => {
+  await open(name);
+  fireEvent.keyDown(screen.getByRole("button", { name }), { key: "ArrowDown" });
   await settled();
 };
 
@@ -83,11 +83,13 @@ test("the bar tells the progress, ends the recording it shows, and lets the resu
     external({ note_recording: noteRecording({ track: 10, stopping: true }) }, { op: "show" });
   });
   expect(await button("ノートの録音を終える")).toHaveProperty("disabled", true);
+  delete app.current.note_recording;
   act(() => {
     external({ note_recorded: noteRecorded({ track: 10 }) }, { op: "show" });
   });
+  expect(bar()?.textContent).toContain("ノートを録りました (3 個)");
   await press("ノートの録音の結果を片づける");
-  expect(bar()?.textContent ?? "").not.toContain("ノートを録りました");
+  expect(bar()).toBeNull();
 });
 
 test("closing places the notes at once and then asks about the document with them", async () => {
@@ -114,7 +116,7 @@ test("closing places the notes at once and then asks about the document with the
 test("an empty slot arms its track with the same button that then records, and says why it could not", async () => {
   serve(view({ project: stage(false) }));
   await renderApp();
-  await choose("Bass シーン2 空");
+  await below("Bass シーン1 Riff");
   const arm = screen.getByRole("button", { name: "録音の対象にする" });
   arm.focus();
   answering(() => ({ project: stage(), revision: 1 }));
