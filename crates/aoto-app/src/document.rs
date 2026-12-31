@@ -400,8 +400,8 @@ impl Document {
     /// # Errors
     ///
     /// [`aoto_file::load`] が失敗したとき。その場合は何も変わらない。
-    pub(crate) fn open(&mut self, path: &Path) -> Result<(), FileError> {
-        let (session, identity) = aoto_file::load_identified(path)?;
+    pub(crate) fn open(&mut self, files: &dyn Files, path: &Path) -> Result<(), FileError> {
+        let (session, identity) = aoto_file::load_identified(files, path)?;
         *self = Self {
             base: Some(identity),
             ..self.replaced_by(session, Some(path.to_owned()))
@@ -421,8 +421,12 @@ impl Document {
 
     /// `path` への保存が、読まずに分かる理由で断られるなら断る (何も変えない)。長い準備の前に確かめるもの。
     /// 返すのは、いま保存したら書く中身の指紋。
-    pub(crate) fn check_target(&self, path: &Path) -> Result<Identity, FileError> {
-        aoto_file::check_target(path, &self.session)
+    pub(crate) fn check_target(
+        &self,
+        files: &dyn Files,
+        path: &Path,
+    ) -> Result<Identity, FileError> {
+        aoto_file::check_target(files, path, &self.session)
     }
 
     /// 保存する。`path` がなければ、いま開いているファイルに上書きする。

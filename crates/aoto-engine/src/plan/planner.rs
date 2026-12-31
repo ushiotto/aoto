@@ -4,9 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, Bpm, ChainPart, Clip, ClipContent, ClipId, Device, Envelope, Generation, Host,
-    LaunchAction, Monitor, Project, Runtime, SampleRate, Track, TrackId, MAX_TRACKS,
-    TICKS_PER_BEAT,
+    Bpm, ChainPart, Clip, ClipContent, ClipId, Device, Envelope, Generation, Host, LaunchAction,
+    Monitor, Project, Runtime, SampleRate, Track, TrackId, MAX_TRACKS, TICKS_PER_BEAT,
 };
 use aoto_pcm::{Sample, Samples};
 
@@ -20,6 +19,7 @@ use crate::names::{name, Names};
 use crate::notes::NoteChain;
 use crate::route;
 use crate::song::Row;
+use crate::song_time::SongTime;
 use crate::strip::StripPlan;
 use crate::timeline::whole_ticks_per_frame;
 use crate::transport::TransportPlan;
@@ -331,7 +331,8 @@ impl Planner {
         layouts: &Layouts,
     ) -> RenderPlan {
         self.lender.sweep();
-        let bpm = Bpm::clamped(project.tempo);
+        let time = SongTime::of(project);
+        let bpm = time.tempo().of_the_whole_song();
         let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
@@ -415,8 +416,7 @@ impl Planner {
                         cells: if runtime.row_follows()
                             || runtime.requests_of(track.id).iter().any(|own| own.follows)
                         {
-                            let signature = project.transport.time_signature;
-                            Cells::of(track, runtime, signature, |clip| {
+                            Cells::of(track, runtime, time.meter(), |clip| {
                                 self.index(
                                     dubbed.of(clip),
                                     sample_of(clip),
@@ -455,7 +455,6 @@ impl Planner {
             stamp: Stamp::next(),
             generation,
             rate: self.rate,
-            bpm,
             transport: transport_of(project, runtime),
             racks: racks(
                 &tracks,
@@ -469,7 +468,8 @@ impl Planner {
             master_mods,
             mixed,
             launches: runtime.launches(),
-            rows: Rows::of(project, runtime),
+            rows: Rows::of(project, runtime, time.meter()),
+            time,
             follow_seed: runtime.follow_seed(),
             index: Index::of(&tracks, &master),
             master,
@@ -509,11 +509,10 @@ impl Planner {
     }
 }
 
-/// 計画の時計: 鳴っているか、どこからか、ループ、拍子、メトロノーム。
+/// 計画の時計: 鳴っているか、どこからか、ループ、メトロノーム。
 fn transport_of(project: &Project, runtime: &Runtime) -> TransportPlan {
     let settings = &project.transport;
     let state = runtime.transport();
-    let bars = u64::from(settings.metronome.count_in_bars);
     TransportPlan {
         playing: state.playing(),
         origin: state.position(),
@@ -523,10 +522,9 @@ fn transport_of(project: &Project, runtime: &Runtime) -> TransportPlan {
         counted_in: state.counted_in(),
         align: state.align().grid(),
         loop_range: settings.loop_range.active(),
-        signature: settings.time_signature,
         click: settings.metronome.enabled,
         click_gain: 10f64.powf(settings.metronome.level_db / 20.0),
-        count_in: Beats::from_ticks(settings.time_signature.bar().ticks().saturating_mul(bars)),
+        count_in: settings.metronome.count_in_bars,
     }
 }
 

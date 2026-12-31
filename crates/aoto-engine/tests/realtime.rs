@@ -1082,7 +1082,9 @@ fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free(
         assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
         assert_eq!(sender.acknowledged(), Some(newest));
         assert_eq!(
-            receiver.latest().map(RenderPlan::bpm),
+            receiver
+                .latest()
+                .map(|plan| plan.time().tempo().at(aoto_core::Beats::ZERO)),
             Some(aoto_core::Bpm::clamped(s.project().tempo))
         );
     }

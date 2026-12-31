@@ -6,7 +6,6 @@ import type { TempoChange } from "./TempoChange";
  * 曲のテンポ。最初のテンポと、拍の位置で並んだ変更の列。サンプルレートには依らない。
  *
  * いまの変更は段差だけ。線形ランプを足すときは [`TempoChange`] に曲線の種類を足し、
- * `Segment` の変換 (`ticks_at` / `frame_at` / `first_frame_reaching`) を曲線ごとに分ける。
- * 区間の頭をフレームにそろえる仕組みと [`TempoClock`] の探索は、そのまま使える。
+ * `Segment` の変換 (`ticks_at` / `frame_at`) を曲線ごとに分ける。
  */
 export type TempoMap = { initial: Bpm, changes: Array<TempoChange>, };
