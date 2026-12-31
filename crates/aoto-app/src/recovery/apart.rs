@@ -13,6 +13,7 @@
 //! 待つ者は、必ず放される: 書けた・書けなかった・要らなくなった (保存した) のほか、書く側が落ちたときも ([`Ticket`])。
 
 use std::path::PathBuf;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
 
 use aoto_core::Session;
@@ -36,6 +37,13 @@ pub trait Journalist: Send {
     ///
     /// 渡せないとき (スレッドがもうない) は、その理由。そのときは、錠の中で書く。
     fn start(&mut self, writing: Writing) -> Result<(), String>;
+}
+
+/// 進める側 (もう片方の口) に渡すだけ ([`crate::Worker`] と同じ)。
+impl Journalist for Sender<Writing> {
+    fn start(&mut self, writing: Writing) -> Result<(), String> {
+        self.send(writing).map_err(|error| error.to_string())
+    }
 }
 
 /// 編集の答えを止めておく門。1 度だけ開き、開いたら閉じない。中身は、開いたときの守りの状態。

@@ -13,14 +13,11 @@ use super::reopening::{Memory, Reopening, Start};
 use super::{closing, jobs, AppState, Controller};
 
 /// 覚えるファイルとプロジェクトを置くフォルダ。
-struct Desk(PathBuf);
+struct Desk(aoto_cases::Folder);
 
 impl Desk {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-reopen-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
-        Self(dir)
+        Self(aoto_cases::Folder::new(&format!("reopen-{name}")))
     }
 
     fn memory(&self) -> Memory {
@@ -58,12 +55,6 @@ impl Desk {
             let _ = state.reopen(reopening);
         }
         state
-    }
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

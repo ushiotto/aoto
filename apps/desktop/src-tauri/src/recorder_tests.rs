@@ -45,7 +45,7 @@ const OUT: u64 = 23 * MS;
 const IN: u64 = 9 * MS;
 
 struct Studio {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
     state: AppState,
     mock: Mock,
     works: Receiver<Work>,
@@ -60,7 +60,6 @@ struct Studio {
 impl Drop for Studio {
     fn drop(&mut self) {
         self.leave_the_input();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -73,9 +72,7 @@ fn sound_at(at: u64) -> f32 {
 impl Studio {
     /// トラック 1 が録音待ちのオーディオトラック、シーンが 2 つの、保存してある曲。120 BPM。
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-studio-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("studio-{name}"));
         let mock = Mock::with(vec![device("mock:out")]);
         mock.plug_input("mock:mic", 2, 48_000);
         let audio = Controller::new(mock.clone(), Preferences::nowhere(), || 0);

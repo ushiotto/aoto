@@ -6,8 +6,7 @@ use crate::args::render::RenderArgs;
 /// 曲の書き出しは、同じクリップを場面で起動した書き出しと、同じファイルになる。長さは最後の配置の終わりまでと `--tail`。
 #[test]
 fn render_song_plays_the_placements_to_their_end_and_the_tail() {
-    let dir = std::env::temp_dir().join(format!("aoto-render-song-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
+    let dir = aoto_cases::Folder::new("render-song");
     let project = dir.join("song.aoto");
     let wav = dir.join("song.wav").to_string_lossy().into_owned();
     let cli = |args: &[&str]| Cli {
@@ -150,7 +149,6 @@ fn render_song_plays_the_placements_to_their_end_and_the_tail() {
         let args = [&["aoto", "render", "out.wav"][..], more].concat();
         assert!(Cli::try_parse_from(args).is_err(), "{more:?}");
     }
-    std::fs::remove_dir_all(&dir).expect("clean up");
 }
 
 /// 書かれるバイト列は、エンジンの出す音をそのまま符号化したものと、どの形式でも同じ。0 dB を超える値も残る。
@@ -158,7 +156,6 @@ fn render_song_plays_the_placements_to_their_end_and_the_tail() {
 fn a_rendered_file_holds_exactly_what_the_engine_plays() {
     use aoto_engine::{render_blocks, Export};
     let dir = temp("render-bytes");
-    std::fs::create_dir_all(&dir).expect("dir");
     let project = dir.join("loud.aoto");
     let cli = |args: &[&str]| Cli {
         project: project.clone(),
@@ -219,7 +216,6 @@ fn a_rendered_file_holds_exactly_what_the_engine_plays() {
         .collect();
     names.sort();
     assert_eq!(names, [".loud.aoto.lock", "loud.aoto", "out.wav"]);
-    std::fs::remove_dir_all(&dir).expect("clean up");
 }
 
 /// 行に書かれた `aoto ... render ...` の例。`` `...` `` で囲んだものと、コードの行そのもの。

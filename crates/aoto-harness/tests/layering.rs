@@ -333,7 +333,11 @@ fn generated_types_live_in_one_place_only() {
 }
 
 /// ディスクから名前を外してよいコードと、その理由。音声を消してよいかを決めるのは、`removal.rs` だけ。
-const REMOVALS: [(&str, &str); 4] = [
+const REMOVALS: [(&str, &str); 5] = [
+    (
+        "crates/aoto-cases/src/folder.rs",
+        "テストが自分で作ったフォルダ (製品には入らない)",
+    ),
     (
         "crates/aoto-file/src/dir.rs",
         "許し (removal::Permit) を受け取る、いちばん下の操作",

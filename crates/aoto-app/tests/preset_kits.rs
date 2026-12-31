@@ -4,7 +4,6 @@
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{App, Error, LibraryHome, Work};
@@ -19,15 +18,12 @@ use proptest::prelude::*;
 const ANY: Expected = Expected::NOTHING;
 
 struct Workspace {
-    dir: PathBuf,
+    dir: aoto_cases::Folder,
 }
 
 impl Workspace {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("aoto-kits-{name}-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("kits-{name}"));
         Self { dir }
     }
 
@@ -39,8 +35,7 @@ impl Workspace {
 
     /// `seed` ごとに中身の違う、短い音声ファイル。
     fn wav(&self, seed: u8) -> PathBuf {
-        let mut out = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-        out.resize(out.len() + 100, seed);
+        let out = aoto_cases::wav(aoto_cases::Shape::MONO, &[seed; 100]);
         let path = self.dir.join(format!("tone {seed}.wav"));
         std::fs::write(&path, out).expect("wav");
         path
@@ -62,12 +57,6 @@ impl Workspace {
             }
         }
         found
-    }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

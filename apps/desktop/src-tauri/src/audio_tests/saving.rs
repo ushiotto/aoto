@@ -36,7 +36,6 @@ fn a_setting_survives_a_restart_of_the_app() {
         }
     );
     rig.assert_consistent();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 読めない設定ファイル (壊れている、知らない版) でも、起動は止まらない: 既定の設定で始めて、そう知らせる。
@@ -94,7 +93,6 @@ fn a_corrupt_or_unwritable_preferences_file_is_reported_and_does_not_stop_the_ap
             AudioWarning::PreferencesNotSaved
         ]
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 設定ファイルについての注意 (読めなかった・書けなかった) は、あとから何が起きても、設定ファイルに書けるまで出し続ける。
@@ -153,7 +151,6 @@ fn a_preferences_warning_stays_until_a_save_succeeds() {
         Preferences::at(path).load().settings.audio.sample_rate,
         RateChoice::Hz(44_100)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 音声の設定は、プロジェクトにも Undo の履歴にも入らない: revision も、未保存の印も、履歴の段も、保存したファイルも変わらない。
@@ -233,5 +230,4 @@ fn no_audio_setting_ever_enters_the_project_file_or_the_undo_history() {
         133.0
     );
     assert_eq!(rig.status().settings, settings);
-    let _ = std::fs::remove_dir_all(&dir);
 }

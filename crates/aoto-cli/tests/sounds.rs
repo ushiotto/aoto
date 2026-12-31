@@ -2,23 +2,22 @@
 
 #![cfg(test)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
 
-struct Home(PathBuf);
+struct Home(aoto_cases::Folder);
 
 impl Home {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-cli-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = aoto_cases::Folder::new(&format!("cli-{name}"));
         std::fs::create_dir_all(dir.join("Samples/Drums")).expect("dir");
         // どの Mac にもあるフォルダ。
         for name in ["Application Support", "Caches"] {
             std::fs::create_dir_all(dir.join("Library").join(name)).expect("dir");
         }
-        let home = Self(std::fs::canonicalize(&dir).expect("real"));
+        let home = Self(dir.real());
         for name in ["Drums/Kick.wav", "Drums/Snare.wav", "Pad.wav"] {
             std::fs::write(home.0.join("Samples").join(name), wav()).expect("wav");
         }
@@ -47,16 +46,8 @@ impl Home {
     }
 }
 
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn wav() -> Vec<u8> {
-    let mut wav = b"RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x08\0\0\0".to_vec();
-    wav.extend([7; 8]);
-    wav
+    aoto_cases::wav(aoto_cases::Shape::MONO, &[7; 8])
 }
 
 fn names(answer: &Value) -> Vec<&str> {

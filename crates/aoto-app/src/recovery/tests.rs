@@ -4,7 +4,7 @@ mod disk;
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver};
 
 use aoto_core::{Command, Session};
 use aoto_file::{Belief, Identify as _};
@@ -14,15 +14,6 @@ use proptest::prelude::*;
 use super::*;
 use crate::{App, Error, Withheld};
 use disk::{Contents, Crash, Folder, Mortal};
-
-/// 渡されたものを、置いておくだけの書く側。取り出すのはテスト。
-struct Shelf(Sender<Writing>);
-
-impl Journalist for Shelf {
-    fn start(&mut self, writing: Writing) -> Result<(), String> {
-        self.0.send(writing).map_err(|error| error.to_string())
-    }
-}
 
 /// もう受け取らない書く側。
 struct Gone;
@@ -70,7 +61,7 @@ impl Rig {
         let disk = Mortal::new(vec![projects, recovery.clone()]);
         let (sender, shelf) = channel();
         let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
-        let mut app = app.with_journalist(Shelf(sender));
+        let mut app = app.with_journalist(sender);
         let open = Request::Open {
             path: song,
             expected: Expected::NOTHING,
@@ -472,8 +463,7 @@ fn an_app_that_ends_writes_the_journal_itself() {
 fn the_sounds_are_looked_at_after_the_wait_for_the_journal() {
     let mut rig = Rig::new();
     let sound = rig.dir.0.join("kick.wav");
-    let mut wav = b"RIFF\x88\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x64\0\0\0".to_vec();
-    wav.resize(wav.len() + 100, 1);
+    let wav = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
     std::fs::write(&sound, &wav).expect("a sound");
     let song = rig.app.document().path().expect("saved").to_owned();
     // 取り込みと保存を、待たせずに済ませる。

@@ -171,13 +171,11 @@ impl Desk {
     }
 }
 
-struct Place(PathBuf);
+struct Place(aoto_cases::Folder);
 
 impl Place {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("aoto-takes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = aoto_cases::Folder::new(&format!("takes-{name}"));
         Self(dir)
     }
 
@@ -226,12 +224,6 @@ impl Place {
             .iter()
             .map(|four| u32::from_le_bytes(*four))
             .collect()
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

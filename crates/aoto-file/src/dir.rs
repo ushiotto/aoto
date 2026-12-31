@@ -549,7 +549,7 @@ mod tests {
     /// 子プロセスが写しをまだ持っていても、手放した排他は、すぐに次の人が取れる (#462)。
     #[test]
     fn a_lock_let_go_is_free_even_while_a_child_still_holds_a_copy() {
-        let path = std::env::temp_dir().join(format!("aoto-dir-child-{}", std::process::id()));
+        let path = aoto_cases::Folder::new("dir-child").holding("lock");
         let open = || {
             let file = File::create(&path).expect("open");
             file.try_lock().map(|()| Locked::holding(file))
@@ -560,6 +560,5 @@ mod tests {
         drop(held);
         open().expect("free as soon as it is let go");
         drop(copy);
-        let _ = std::fs::remove_file(&path);
     }
 }
