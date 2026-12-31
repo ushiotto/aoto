@@ -1,8 +1,9 @@
 import type { RefObject } from "react";
 import type { RulerHand } from "../hooks/useSongRuler";
 import type { SignatureHand } from "../hooks/useSongSignature";
+import { isCovered } from "../logic/rulerNumbers";
 import { marksIn, spanIn } from "../logic/songSight";
-import { shareAt, type Sight } from "../logic/window";
+import type { Sight } from "../logic/window";
 import type { Project } from "../types";
 import { meterOf } from "../logic/timed";
 import { SongFlags } from "./SongFlags";
@@ -30,13 +31,9 @@ export function SongRuler({ lane, hand, seen, width, project, signature }: Props
       {looped && (
         <span className={`song-loop${project.transport.loop.enabled ? " on" : ""}`} aria-hidden="true" style={looped} />
       )}
-      {marksIn(seen, width, meterOf(project)).map(({ beat, bar, fits }) => (
-        <span
-          key={beat}
-          className={bar === null ? "song-beat" : "song-bar"}
-          style={{ left: shareAt(seen, beat) * width }}
-        >
-          {fits && bar}
+      {marksIn(seen, width, meterOf(project)).map(({ beat, bar, fits, left }) => (
+        <span key={beat} className={bar === null ? "song-beat" : "song-bar"} style={{ left }}>
+          {fits && bar !== null && !isCovered(left, bar, signature.flags) && bar}
         </span>
       ))}
       <SongFlags hand={signature} />
