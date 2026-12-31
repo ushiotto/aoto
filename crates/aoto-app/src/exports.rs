@@ -606,7 +606,11 @@ impl App {
             dither: order.dither,
         };
         rendering.size(project)?;
-        aoto_file::save::check_destination(&order.out, self.recovery_area.as_deref())?;
+        aoto_file::save::check_destination(
+            &*self.files,
+            &order.out,
+            self.recovery_area.as_deref(),
+        )?;
         let sounds = self.sounds_of(project);
         let id = self.jobs.name();
         let progress = Arc::new(Progress::default());
@@ -619,7 +623,7 @@ impl App {
             source: self.document.path().map(Path::to_owned),
             runtime: self.heard_by(order)?,
             sounds,
-            before: Before::at(&order.out),
+            before: Before::at(&*self.files, &order.out),
         };
         if !self.exports.has_thread() {
             self.jobs.named(id);

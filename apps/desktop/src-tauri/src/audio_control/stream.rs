@@ -125,8 +125,9 @@ impl Controller {
             };
             self.unsent = None;
             self.ahead = plan.latency_frames();
-            let course = Course::of(&plan);
-            if self.course.replace(course) != Some(course) {
+            let course = Some(Course::of(&plan));
+            if self.course != course {
+                self.course = course;
                 self.correction = Correction::After(plan.stamp());
             }
             live.wire.sender.send(plan);

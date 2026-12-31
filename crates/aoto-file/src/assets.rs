@@ -263,7 +263,7 @@ impl AssetFolder {
     ///
     /// プロジェクトファイルのフォルダを開けないとき。
     pub fn of_project(files: &(impl Files + ?Sized), project: &Path) -> Result<Self, FileError> {
-        crate::save::resolve_on(files, project)?.assets(files)
+        crate::save::resolve(files, project)?.assets(files)
     }
 
     /// まだ保存していない文書 `document` のアセットのフォルダ: `parent` (復旧用のフォルダ) の `<document>.assets`。

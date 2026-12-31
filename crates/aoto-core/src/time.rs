@@ -16,8 +16,7 @@
 //!   192 kHz で 300 万年、拍は 999 BPM で 3000 年以上先なので、上の性質はその手前で成り立つ。
 //!
 //! 変換・分割・反復はメモリを確保しないので、音声スレッドから呼べる。
-//! 確保するのは [`TempoMap`] を作るときと [`TempoMap::clock`] だけ
-//! (テンポが 1 つの [`TempoClock::constant`] は確保しない)。
+//! 確保するのは [`TempoMap`] を作るときだけ。
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -575,8 +574,7 @@ pub struct TempoChange {
 /// 曲のテンポ。最初のテンポと、拍の位置で並んだ変更の列。サンプルレートには依らない。
 ///
 /// いまの変更は段差だけ。線形ランプを足すときは [`TempoChange`] に曲線の種類を足し、
-/// `Segment` の変換 (`ticks_at` / `frame_at` / `first_frame_reaching`) を曲線ごとに分ける。
-/// 区間の頭をフレームにそろえる仕組みと [`TempoClock`] の探索は、そのまま使える。
+/// `Segment` の変換 (`ticks_at` / `frame_at`) を曲線ごとに分ける。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct TempoMap {
@@ -641,35 +639,6 @@ impl TempoMap {
             .and_then(|last| self.changes.get(last))
             .map_or(self.initial, |change| change.bpm)
     }
-
-    /// このサンプルレートでの変換表を作る (変更があればメモリを確保する。音声スレッドの外で呼ぶ)。
-    #[must_use]
-    pub fn clock(&self, sample_rate: SampleRate) -> TempoClock {
-        let TempoClock {
-            frames_per_span,
-            head,
-            ..
-        } = TempoClock::constant(self.initial, sample_rate);
-        let mut tail = Vec::with_capacity(self.changes.len());
-        let mut previous = head;
-        for change in &self.changes {
-            let segment = Segment {
-                tick: change.at.0,
-                frame: previous.first_frame_reaching(change.at.0, frames_per_span),
-                ticks_per_span: change.bpm.ticks_per_span(),
-                remainder: 0,
-                behind: 0,
-            };
-            tail.push(segment);
-            previous = segment;
-        }
-        TempoClock {
-            sample_rate,
-            frames_per_span,
-            head,
-            tail,
-        }
-    }
 }
 
 /// テンポが一定の区間。`frame` の頭で拍が `tick + remainder / frames_per_span` になり、そこから
@@ -683,7 +652,7 @@ struct Segment {
     frame: u64,
     ticks_per_span: u64,
     /// `frame` の頭での、tick に満たない端数 (`frames_per_span` 分のいくつか)。`frames_per_span` より小さい。
-    /// [`TempoMap`] の区間は拍がフレームにそろうので 0。[`TempoClock::retempo`] は、ここに端数を持ち越す。
+    /// [`TempoClock::retempo`] は、ここに端数を持ち越す。
     remainder: u64,
     /// `frame` の頭で、`tick` に足りないぶん (`frames_per_span` 分のいくつか)。
     behind: u64,
@@ -723,18 +692,6 @@ impl Segment {
         self.frame.saturating_add(saturate(frames))
     }
 
-    /// `ticks_at(f) >= tick` を満たす最初のフレーム `f`。次の区間はここから始まる。
-    fn first_frame_reaching(&self, tick: u64, frames_per_span: u64) -> u64 {
-        let ticks = u128::from(tick.saturating_sub(self.tick));
-        if ticks == 0 {
-            return self.frame;
-        }
-        let frames = (ticks * u128::from(frames_per_span) + u128::from(self.behind))
-            .saturating_sub(u128::from(self.remainder))
-            .div_ceil(u128::from(self.ticks_per_span));
-        self.frame.saturating_add(saturate(frames))
-    }
-
     /// この区間の頭より `ticks` 前の拍を含むフレームが、区間の頭の何フレーム前か。
     /// この区間のテンポが、頭より前にも続いていたものとして数える。
     fn frames_before(&self, ticks: u64, frames_per_span: u64) -> u64 {
@@ -750,7 +707,7 @@ impl Segment {
     }
 }
 
-/// [`TempoMap`] を 1 つのサンプルレートに当てはめた変換表。
+/// 1 つのサンプルレートでの、フレームと拍の変換。テンポは 1 つで、変わったら [`retempo`](Self::retempo) で付け替える。
 ///
 /// - [`beats_at`](Self::beats_at) はフレームについて狭義単調増加で、
 ///   `frame_at(beats_at(f)) == f` が正確に成り立つ。
@@ -758,14 +715,11 @@ impl Segment {
 ///   `frame_at(b) >= f` と `b >= beats_at(f)` は同じ意味になる (互いに逆)。
 ///   拍 → フレーム → 拍は `beats_at(frame_at(b)) <= b < beats_at(frame_at(b) + 1)` で、
 ///   ずれは 1 フレームぶんの拍より小さい。
-/// - テンポの変更は、その拍に届いた最初のフレームちょうどで起きる (拍がそのフレームにそろう)。
-///   実時間とのずれは変更 1 つにつき 1 フレーム未満で、時間がたっても増えない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TempoClock {
     sample_rate: SampleRate,
     frames_per_span: u64,
     head: Segment,
-    tail: Vec<Segment>,
 }
 
 impl TempoClock {
@@ -782,7 +736,6 @@ impl TempoClock {
                 remainder: 0,
                 behind: 0,
             },
-            tail: Vec::new(),
         }
     }
 
@@ -813,10 +766,7 @@ impl TempoClock {
     /// メモリを確保しない。
     #[must_use]
     pub fn position_at(&self, frame: SampleFrame) -> BeatPosition {
-        let count = self
-            .tail
-            .partition_point(|segment| segment.frame <= frame.0);
-        let segment = self.segment(count);
+        let segment = &self.head;
         let progress = segment.progress(frame.0.saturating_sub(segment.frame));
         let span = u128::from(self.frames_per_span);
         BeatPosition {
@@ -832,8 +782,7 @@ impl TempoClock {
     /// いまと同じテンポへの変更は、`at` から先の変換を何も変えない。
     /// `at` が時計の頭より前なら、頭で変える。メモリを確保しないので、音声スレッドから呼べる。
     pub fn retempo(&mut self, at: SampleFrame, bpm: Bpm) {
-        let count = self.tail.partition_point(|segment| segment.frame <= at.0);
-        let current = *self.segment(count);
+        let current = self.head;
         let frame = at.0.max(current.frame);
         let progress = current.progress(frame - current.frame);
         let span = u128::from(self.frames_per_span);
@@ -846,7 +795,6 @@ impl TempoClock {
                 u128::from(current.behind).saturating_sub(current.unbounded(frame - current.frame)),
             ),
         };
-        self.tail.clear();
     }
 
     /// 拍 `from` を含むフレーム `at` ([`frame_at`](Self::frame_at)`(from)`) で、拍 `to` へ折り返す。
@@ -856,8 +804,7 @@ impl TempoClock {
     /// だから、何度折り返しても、1 周はちょうど `from - to` で、端数を捨てて早くなることがない。
     /// メモリを確保しないので、音声スレッドから呼べる。
     pub fn wrap(&mut self, at: SampleFrame, from: Beats, to: Beats) {
-        let count = self.tail.partition_point(|segment| segment.frame <= at.0);
-        let current = *self.segment(count);
+        let current = self.head;
         let span = u128::from(self.frames_per_span);
         let here =
             u128::from(current.tick) * span + current.unbounded(at.0.saturating_sub(current.frame));
@@ -870,13 +817,12 @@ impl TempoClock {
             remainder: saturate(here.saturating_sub(edge)),
             behind: saturate(edge.saturating_sub(here)),
         };
-        self.tail.clear();
     }
 
     /// 拍 `since` のイベントから `now` までに進んだフレーム数 (`now` のほうが前なら 0)。
     ///
     /// `since` が時計の頭より前 ([`retempo`](Self::retempo) の前に起きたイベント) なら、
-    /// いまの最初のテンポが、頭より前にも続いていたものとして数える。
+    /// いまのテンポが、頭より前にも続いていたものとして数える。
     /// 同じテンポへ `retempo` しても、答えは変わらない。
     #[must_use]
     pub fn frames_since(&self, since: Beats, now: SampleFrame) -> u64 {
@@ -907,7 +853,7 @@ impl TempoClock {
 
     /// `frame`、`frame + 1`、… の頭での拍を順に返す ([`beats_at`](Self::beats_at) と同じ値。時計の頭より前から始めても)。
     ///
-    /// 割り算をするのは最初と、テンポの区間が変わるところだけで、あとは足し算で進む。
+    /// 割り算をするのは最初と、時計の頭に着いたところだけで、あとは足し算で進む。
     /// 続いたフレームの拍をまとめて求めるときに使う。メモリを確保しない。
     #[must_use]
     pub fn beats_from(&self, frame: SampleFrame) -> BeatsFrom<'_> {
@@ -936,28 +882,16 @@ impl TempoClock {
         SampleFrame(self.head.frame)
     }
 
-    /// `count` 個めまでの区間のうち最後のもの (`count` が 0 なら最初の区間)。
-    fn segment(&self, count: usize) -> &Segment {
-        count
-            .checked_sub(1)
-            .and_then(|last| self.tail.get(last))
-            .unwrap_or(&self.head)
-    }
-
     /// フレームの頭での拍 (tick 未満は切り捨て)。
     #[must_use]
     pub fn beats_at(&self, frame: SampleFrame) -> Beats {
-        let count = self
-            .tail
-            .partition_point(|segment| segment.frame <= frame.0);
-        Beats(self.segment(count).ticks_at(frame.0, self.frames_per_span))
+        Beats(self.head.ticks_at(frame.0, self.frames_per_span))
     }
 
     /// その拍を含むフレーム。拍 `beats` のイベントはこのフレームで起きる。
     #[must_use]
     pub fn frame_at(&self, beats: Beats) -> SampleFrame {
-        let count = self.tail.partition_point(|segment| segment.tick <= beats.0);
-        SampleFrame(self.segment(count).frame_at(beats.0, self.frames_per_span))
+        SampleFrame(self.head.frame_at(beats.0, self.frames_per_span))
     }
 
     /// ブロックが受け持つ拍の範囲。この範囲にあるイベントが、このブロックの中で起きる。
@@ -1028,10 +962,7 @@ impl BeatsFrom<'_> {
     /// `frame` を含む区間に合わせて、拍と 1 フレームぶんの進みを求め直す。
     fn seek(&mut self) {
         let clock = self.clock;
-        let count = clock
-            .tail
-            .partition_point(|segment| segment.frame <= self.frame);
-        let segment = clock.segment(count);
+        let segment = &clock.head;
         if self.frame < segment.frame {
             // 時計の頭より前 (最初の区間でだけ起きる): 頭に着くまで、頭の拍のまま進まない ([`TempoClock::beats_at`] と同じ)。
             self.tick = segment.tick;
@@ -1048,10 +979,7 @@ impl BeatsFrom<'_> {
             self.remainder = 0;
             self.step_ticks = 0;
             self.step_remainder = 0;
-            self.segment_end = clock
-                .tail
-                .get(count)
-                .map_or(caught_up, |next| next.frame.min(caught_up));
+            self.segment_end = caught_up;
             return;
         }
         let span = u128::from(clock.frames_per_span);
@@ -1060,7 +988,7 @@ impl BeatsFrom<'_> {
         self.remainder = saturate(progress % span);
         self.step_ticks = segment.ticks_per_span / clock.frames_per_span;
         self.step_remainder = segment.ticks_per_span % clock.frames_per_span;
-        self.segment_end = clock.tail.get(count).map_or(u64::MAX, |next| next.frame);
+        self.segment_end = u64::MAX;
     }
 }
 

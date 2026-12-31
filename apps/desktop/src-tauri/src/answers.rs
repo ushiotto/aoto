@@ -1,6 +1,8 @@
 //! 画面と CLI からの依頼に答え、CLI から来た変更を画面に知らせる。
 
-use aoto_ipc::{ExternalChange, Numbered, ReadAnswer, Refusal, Request, RequestClass, Windowed};
+use aoto_ipc::{
+    ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, Windowed,
+};
 use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
@@ -67,6 +69,25 @@ pub fn answer(state: &AppState, request: &Request) -> Result<Numbered, Refusal> 
 pub enum Given {
     View(Box<Windowed>),
     Read(Box<ReadAnswer>),
+}
+
+/// 画面からの依頼 `run` を、待ってよいスレッドで進める。
+///
+/// `async` でない Tauri のコマンドは、アプリのメインスレッドで動く。答えは、使っている音をディスクで見てから返す (`Withheld::wait`)
+/// ので、答えないドライブでは、`App` の錠が空いていても、窓もメニューも止まる。`async` にするだけでも足りない: コアの数しかない
+/// スレッドで待つので、それだけの依頼が止まれば、次の依頼は始まらない。ここの待ってよいスレッドは、512 まで増える。
+///
+/// CLI の依頼も、メインスレッドの外 (接続ごとのスレッド) で、同じ [`handle`] を通る。
+pub async fn apart<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
+) -> Result<T, Refusal> {
+    let done = tauri::async_runtime::spawn_blocking(run).await;
+    done.unwrap_or_else(|error| {
+        // 途中で落ちた。どこまで進んだかは、分からない。
+        Err(Refusal::from(&Failure::OutcomeUnknown {
+            message: error.to_string(),
+        }))
+    })
 }
 
 /// 画面からの依頼を実行する。画面がクリップを読んだら、画面はそれを開いている: 次に読むまで、それが変わったら、答えにも知らせにも

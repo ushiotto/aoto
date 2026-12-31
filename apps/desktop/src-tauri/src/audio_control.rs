@@ -81,7 +81,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aoto_app::{AudioAsk, Document, Play};
-use aoto_core::{Bpm, Generation};
+use aoto_core::Generation;
 use aoto_engine::exchange::{Capacity, Sender};
 use aoto_engine::jot::Jot;
 use aoto_engine::launch::Launches;
@@ -90,6 +90,7 @@ use aoto_engine::marks::PlayedMark;
 use aoto_engine::meters::Follower;
 use aoto_engine::plan::{Crowded, Planner, RenderPlan, Stamp};
 use aoto_engine::preview::Booth;
+use aoto_engine::song_time::SongTime;
 use aoto_engine::transport::{Resume, TransportPlan};
 use aoto_ipc::{
     AudioEvent, AudioEventKind, AudioRefusal, AudioReport, AudioRetry, AudioSettings, AudioState,
@@ -143,10 +144,10 @@ enum Correction {
 }
 
 /// 計画のうち、再生位置の進み方を決めるもの。これが前に送った計画と違えば、当たったあとで位置を知らせる。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Course {
     document: Generation,
-    bpm: Bpm,
+    time: SongTime,
     transport: TransportPlan,
 }
 
@@ -154,7 +155,7 @@ impl Course {
     fn of(plan: &RenderPlan) -> Self {
         Self {
             document: plan.generation(),
-            bpm: plan.bpm(),
+            time: plan.time().clone(),
             // メトロノームの音は、位置を変えない。
             transport: TransportPlan {
                 click: false,

@@ -49,13 +49,14 @@
 
 use aoto_core::{
     follow::{draw, follow, Followed},
-    Beats, ClipId, ClipOrigin, Grid, LaunchAction, LaunchQuantize, SampleFrame, TimeSignature,
-    TrackId, MAX_TRACKS,
+    Beats, ClipId, ClipOrigin, Grid, LaunchAction, LaunchQuantize, SampleFrame, TrackId,
+    MAX_TRACKS,
 };
 
 use crate::plan::{Cell, ClipPlan, Deed, PlannedLaunch, TrackPlan};
 use crate::row::{steps_of, RowClock, RowMove, ROW_WORDS};
 use crate::song::{Placed, Spot};
+use crate::song_time::Meter;
 use crate::timeline::Timeline;
 
 /// 境界を過ぎて押したパッドを、その境界に数える幅 (ナノ秒)。50 ms: 拍に合わせて叩いたときのずれは、ふつうこれより小さい。
@@ -162,28 +163,22 @@ impl Hearing<'_> {
 
     /// `pressed` に押した、格子 `grid` の依頼が起きるはずだった拍。もう過ぎているときだけ返す: まだなら、待てばよい。
     /// `position` は、次に書くフレームの頭の拍。どれだけ前かは、いまのテンポではなく、そのとき動いていた時計で数える。
-    fn missed(
-        &self,
-        pressed: u64,
-        grid: Grid,
-        position: Beats,
-        signature: TimeSignature,
-    ) -> Option<Beats> {
+    fn missed(&self, pressed: u64, grid: Grid, position: Beats, meter: &Meter) -> Option<Beats> {
         let Passage { at, from, wrapped } = self.passage;
         let back = self.frames(self.output.saturating_sub(pressed));
         let back_to = |back: u64| SampleFrame::new(self.frame.get().saturating_sub(back));
         // 折り返し・頭出しの前に押していたら、`from` より前。
         let before = back_to(back) < at;
         let heard = self.beats_at(back_to(back));
-        let next = grid.at_or_after(heard, signature);
-        let after = grid.at_or_after(Beats::from_ticks(next.ticks().saturating_add(1)), signature);
+        let next = meter.at_or_after(grid, heard);
+        let after = meter.at_or_after(grid, Beats::from_ticks(next.ticks().saturating_add(1)));
         let quarter = after.ticks().saturating_sub(next.ticks()) / 4;
         let tolerated = self.beats_at(back_to(back.saturating_add(self.frames(LATE_TOLERANCE_NS))));
         let earliest = tolerated.max(Beats::from_ticks(heard.ticks().saturating_sub(quarter)));
         let target = if wrapped && (before || earliest <= from) {
             from
         } else {
-            grid.at_or_after(earliest, signature)
+            meter.at_or_after(grid, earliest)
         };
         if target > position {
             return None;
@@ -328,7 +323,8 @@ impl Lane {
     /// 次のフォローアクションを、曲の拍 `position` から決める: もう済んだところより後ろで、いまの位置と同じか後ろの、最初の倍数。
     fn plan_ahead(&mut self, track: &TrackPlan, position: Beats) {
         self.next = self.source.active().and_then(|active| {
-            let every = self.cell(track)?.1.follow?.every.ticks();
+            let follow = self.cell(track)?.1.follow.as_ref()?;
+            let every = follow.every(active.origin).ticks();
             let elapsed = active.origin.elapsed(position).ticks();
             let from = active.done.ticks().saturating_add(1).max(elapsed);
             Some(Beats::from_ticks(
@@ -360,7 +356,7 @@ impl Lane {
         let Some((own, cell)) = self.cell(track) else {
             return Fired::Nothing;
         };
-        let Some(planned) = cell.follow else {
+        let Some(planned) = &cell.follow else {
             return Fired::Nothing;
         };
         let draw = draw(seed, track.id, active.launch, active.step);
@@ -478,27 +474,21 @@ impl Lane {
     }
 
     /// 曲が、止まっていた拍 `from` から、直前の境界 `to` へ戻って動き出す。
-    pub(crate) fn align(
-        &mut self,
-        track: &TrackPlan,
-        from: Beats,
-        to: Beats,
-        signature: TimeSignature,
-    ) {
+    pub(crate) fn align(&mut self, track: &TrackPlan, from: Beats, to: Beats, meter: &Meter) {
         if let Some(active) = self.source.active_mut() {
             if active.origin == ClipOrigin::at(from) {
                 active.origin = ClipOrigin::at(to);
             }
         }
-        self.aim(track, to, signature);
+        self.aim(track, to, meter);
         self.moved_back(track, to);
     }
 
     /// 待っている依頼の境界を、曲の拍 `position` から決める。
-    fn aim(&mut self, track: &TrackPlan, position: Beats, signature: TimeSignature) {
+    fn aim(&mut self, track: &TrackPlan, position: Beats, meter: &Meter) {
         if let Some(queued) = &mut self.queued {
             let grid = track.find(queued.launch).map(|entry| entry.quantize.grid());
-            queued.beat = grid.map_or(position, |grid| grid.at_or_after(position, signature));
+            queued.beat = grid.map_or(position, |grid| meter.at_or_after(grid, position));
         }
     }
 
@@ -610,7 +600,7 @@ impl Lane {
                     });
             }
         }
-        self.aim(track, now.position, now.signature);
+        self.aim(track, now.position, now.meter);
         self.plan_ahead(track, now.position);
         cut
     }
@@ -737,7 +727,7 @@ pub(crate) struct Now<'a> {
     /// 待たない起動の、クリップの頭になる拍。たいていは `position`。位置がまだ決まっていないエンジンが、途中のフレームで
     /// はじめて計画を受け取ったときは、曲が始まった拍 (遅れて届いた計画は、その途中から鳴らす)。
     pub(crate) launch_beat: Beats,
-    pub(crate) signature: TimeSignature,
+    pub(crate) meter: &'a Meter,
     pub(crate) seeks: u64,
     /// この計画で、頭出しをしたか。
     pub(crate) sought: bool,
@@ -755,7 +745,7 @@ impl Now<'_> {
     ) -> Option<Beats> {
         let waits = quantize != LaunchQuantize::None;
         let (hearing, pressed) = (self.hearing.as_ref()?, pressed.filter(|_| waits)?);
-        hearing.missed(pressed, quantize.grid(), self.position, self.signature)
+        hearing.missed(pressed, quantize.grid(), self.position, self.meter)
     }
 }
 

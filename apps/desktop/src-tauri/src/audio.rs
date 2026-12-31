@@ -822,15 +822,11 @@ impl Renderer {
         if let (Some(plan), Some(adopted), Some(resume)) =
             (plan, core.engine.adopted(), core.engine.resume_point())
         {
-            let whole = plan.transport().count_in;
             let progress = Progress {
                 adopted,
                 resume,
                 rolling: core.engine.is_rolling(),
-                count_in_left: core
-                    .engine
-                    .counted()
-                    .map(|counted| whole.checked_sub(counted).unwrap_or(Beats::ZERO)),
+                count_in_left: core.engine.count_in_left(plan),
                 played_seconds: core.engine.played_seconds(),
                 jotting: core.engine.jotting_at(),
             };
