@@ -81,9 +81,10 @@ pub(crate) fn copy_all_and_judge<F: Files>(
     let (mut sources, mut pieces) = (Vec::new(), Vec::new());
     for wanted in wanted {
         let lost = |reason: &str| lost(wanted, from, reason);
-        let files = match (&writing, &task) {
-            (Some(Writing { files, .. }), _) | (None, Some(Task { files, .. })) => files,
-            (None, None) => return Err(lost("it was not read").into()),
+        let ((Some(Writing { files, .. }), _) | (None, Some(Task { files, .. }))) =
+            (&writing, &task)
+        else {
+            return Err(lost("it was not read").into());
         };
         let (original, stamp) = open_wanted(files, progress, from, wanted, judged)?;
         // 1 つめを確かめるまで、フォルダも作らない。
