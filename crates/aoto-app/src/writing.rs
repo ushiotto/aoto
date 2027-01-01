@@ -388,13 +388,16 @@ impl App {
             }
         }
         let here = self.writer.of == Some(self.document.id());
+        let (refused, macros) = if here {
+            (self.writer.refused.clone(), self.writer.macros.clone())
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let writing = Writing {
             armed: self.is_armed(),
             hands,
-            refused: here
-                .then(|| self.writer.refused.clone())
-                .unwrap_or_default(),
-            macros: here.then(|| self.writer.macros.clone()).unwrap_or_default(),
+            refused,
+            macros,
         };
         (writing != Writing::default()).then(|| Box::new(writing))
     }

@@ -190,7 +190,7 @@ fn a_clip_with_a_line_of_the_macro_keeps_it() {
         let result = finish(&mut rig);
         assert_eq!(result.knobs, 0, "{result:?}");
         let left = &result.knobs_left_out;
-        assert!(!left.is_empty());
+        assert_ne!(left[..], []);
         for own in left {
             assert_eq!(own.reason, KnobLeftOutReason::ClipLine);
         }
