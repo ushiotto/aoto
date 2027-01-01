@@ -136,7 +136,7 @@ impl Keeper {
     }
 
     /// 返るはずのものを、やはり置いておく。貸してあるかを返す。入れ違いに返ってくることもある: そうなれば、もう 1 度貸す。
-    pub(crate) fn keep(&mut self, place: &Place) -> bool {
+    pub fn keep(&mut self, place: &Place) -> bool {
         self.ask(place, Lent::Kept, Order::Keep)
     }
 
@@ -166,6 +166,12 @@ impl Keeper {
     #[must_use]
     pub fn has_lent(&self, place: &Place) -> bool {
         self.lent.contains_key(place)
+    }
+
+    /// もう 1 つも貸せないか。戻ってくれば、また貸せる。
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.lent.len() >= self.room
     }
 
     /// 貸してある数。

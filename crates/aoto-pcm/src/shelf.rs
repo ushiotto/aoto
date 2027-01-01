@@ -214,6 +214,12 @@ impl PartialEq for Table {
 pub struct Streamed(Arc<(SoundKey, Survey)>);
 
 impl Streamed {
+    /// この手がかりと置き場のほかに、計画か発音が持っているか。
+    #[must_use]
+    pub fn is_held_by_others(&self) -> bool {
+        Arc::strong_count(&self.0) > 2
+    }
+
     /// どの音か。塊を引く名前になる: 同じファイルなら、どのクリップでも同じ。
     #[must_use]
     pub fn key(&self) -> &SoundKey {
