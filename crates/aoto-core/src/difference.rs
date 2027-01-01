@@ -22,7 +22,7 @@ use crate::assets::AssetSlot;
 use crate::change::{apply_all, broken, line_change, Change, Direction, Places};
 use crate::command::CommandError;
 use crate::devices::{Device, DeviceSettings};
-use crate::envelope::{line_to, Automated, Envelope};
+use crate::envelope::{line_to, Envelope};
 use crate::ids::{
     AssetId, ClipId, DeviceId, Host, LfoId, MacroId, MappingId, NoteId, PadId, SceneId, TrackId,
 };
@@ -34,6 +34,7 @@ use crate::pads::Pad;
 use crate::project::{Clip, ClipContent, Note, Project, SameBits, Scene, Track};
 use crate::racks::Rack;
 use crate::song::{ClipAt, Moved, Placement, SongPlace};
+use crate::target::LineTarget;
 
 /// 変更が触るもの 1 つ。位置で指すものは、段の中で同じものを指し続ける: トラックは末尾にしか足されず、触ったスロットより前に
 /// シーンの入る段と、シーンの消える段・動く段は、いつも作り直す ([`tangled`])。
@@ -74,8 +75,8 @@ enum Thing {
     Length(usize, ClipAt),
     Audio(usize, ClipAt),
     ClipLaunch(usize, usize),
-    Line(ClipId, Automated),
-    SongLine(Host<TrackId>, Automated),
+    Line(ClipId, LineTarget),
+    SongLine(Host<TrackId>, LineTarget),
     Note(NoteId),
 }
 
@@ -564,8 +565,9 @@ fn moved(before: &Project, after: &Project) -> Vec<Moved> {
         let (from, was) = old.get(&id)?;
         let (leaves, _) = (after.track_of(*from)?, before.track_of(to)?);
         let mut lines = own.clip.envelopes.iter().map(|own| own.target);
-        let holds = lines
-            .all(|target| was.clip.envelope(target).is_none() || leaves.stored(target).is_some());
+        let holds = lines.all(|target| {
+            was.clip.envelope(target).is_none() || leaves.line_value(target).is_some()
+        });
         let moved = Moved {
             clip_id: id,
             before: was.place(*from),

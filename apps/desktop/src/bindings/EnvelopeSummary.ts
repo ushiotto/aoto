@@ -2,12 +2,13 @@
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopePoint } from "./EnvelopePoint";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
+import type { MacroId } from "./MacroId";
 import type { TrackId } from "./TrackId";
 
 /**
  * エンベロープ 1 本の先と、それが何かを動かすか。
  */
-export type EnvelopeSummary = { target: EnvelopeTarget<DeviceId, TrackId>, 
+export type EnvelopeSummary = { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, 
 /**
  * 鳴る範囲に点があるか ([`Envelope::sounds_in`])。
  */

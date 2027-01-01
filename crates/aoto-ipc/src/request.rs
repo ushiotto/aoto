@@ -5,7 +5,7 @@ mod class;
 use std::path::PathBuf;
 
 use aoto_core::{
-    AssetRef, ChainPlace, ClipRef, Command, DeviceRef, EnvelopeTargetRef, HostRef, MapTargetRef,
+    AssetRef, ChainPlace, ClipRef, Command, DeviceRef, HostRef, LineTargetRef, MapTargetRef,
     PadRef, RackRef, SceneRef, TrackRef,
 };
 use serde::{Deserialize, Serialize};
@@ -342,7 +342,7 @@ requests! {
     /// 先と点の数だけが並ぶので、画面は、開いた線の点を、これで読む。
     LineDetail {
         track: HostRef,
-        target: EnvelopeTargetRef,
+        target: LineTargetRef,
     },
     /// 仕事 `job` ([`View::started`]) の結果を返す。何も変えない。進んでいるあいだは、進み具合 ([`View::job`])。
     /// 終わっていれば、仕事を始めた依頼への答えと同じもの: 通ったなら、いまの状態に、その依頼の結果

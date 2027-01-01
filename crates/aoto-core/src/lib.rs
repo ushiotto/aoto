@@ -38,6 +38,7 @@ mod note_devices;
 mod note_transform;
 mod noted;
 mod notes;
+mod opened;
 mod overrides;
 mod pad_plan;
 mod pads;
@@ -59,6 +60,7 @@ mod song_time;
 pub mod strategies;
 mod stroke;
 mod take;
+mod target;
 mod tempos;
 mod time;
 mod time_edit;
@@ -94,9 +96,8 @@ pub use devices::{
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
 pub use envelope::{
-    driven_values, line_to, Automated, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError,
-    EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, PointShape, MAX_ENVELOPES_PER_CLIP,
-    MAX_ENVELOPE_POINTS,
+    driven_values, line_to, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError, EnvelopePoint,
+    PointShape, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
 };
 pub use exits::ChainHearing;
 pub use fades::Fades;
@@ -133,6 +134,7 @@ pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use note_transform::NoteTransform;
 pub use noted::{Noted, NotedAt};
 pub use notes::{NewNote, NotesRef, QuantizeGrid};
+pub use opened::{aims, mover, opened, turned_by_lines, OpenLine};
 pub use overrides::{Hand, Override, ResumeScope, Sounding};
 pub use pad_plan::{check_pad_plans, PadPlan};
 pub use pads::{
@@ -171,6 +173,9 @@ pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACE
 pub use song_time::{Meter, Pulse, SignatureChange, SongTime, Tempo};
 pub use stroke::{along_the_song, merged, Passage, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
+pub use target::{
+    Automated, EnvelopeTarget, EnvelopeTargetRef, LineTarget, LineTargetRef, NoMacro,
+};
 pub use tempos::{MAX_TEMPO_CHANGES, MIN_TEMPO_STRETCH};
 pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,

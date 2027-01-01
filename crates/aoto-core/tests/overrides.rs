@@ -59,7 +59,7 @@ fn draw(track: usize, scene: usize, to: &str) -> Command {
     Command::EnvelopeSet {
         track: track.into(),
         scene: scene.into(),
-        target: target(to),
+        target: target(to).into(),
         points: match to {
             CUTOFF => vec!["0:100".parse().expect("point")],
             _ => vec!["0:0.5".parse().expect("point")],
@@ -105,7 +105,7 @@ fn resume(of: Option<(usize, Option<&str>)>) -> Command {
         },
         Some((track, Some(to))) => ResumeScope::Value {
             track: track.into(),
-            target: target(to),
+            target: target(to).into(),
         },
     };
     Command::EnvelopeResume { scope }
@@ -211,7 +211,7 @@ fn a_value_that_no_envelope_drives_is_not_overridden() {
         &Command::EnvelopeSet {
             track: 1.into(),
             scene: 1.into(),
-            target: target(PAN),
+            target: target(PAN).into(),
             points,
         },
     );
@@ -376,7 +376,7 @@ fn an_override_goes_with_the_thing_it_overrides() {
     let clear = |to: &str| Command::EnvelopeClear {
         track: 1.into(),
         scene: 1.into(),
-        target: target(to),
+        target: target(to).into(),
     };
     let gone: [(&str, Command); 4] = [
         (PAN, clear(PAN)),
@@ -554,7 +554,7 @@ fn resume_master(to: Option<&str>) -> Command {
         None => ResumeScope::Track { track },
         Some(to) => ResumeScope::Value {
             track,
-            target: target(to),
+            target: target(to).into(),
         },
     };
     Command::EnvelopeResume { scope }
@@ -781,7 +781,7 @@ fn command(deed: &Deed) -> Option<Command> {
             let clear = Command::EnvelopeClear {
                 track: track.into(),
                 scene: LineHome::Song,
-                target: target(TARGETS[to]),
+                target: target(TARGETS[to]).into(),
             };
             there(track, clear)
         }
@@ -799,7 +799,7 @@ fn command(deed: &Deed) -> Option<Command> {
         Deed::Clear(track, scene, to) => Command::EnvelopeClear {
             track: track.into(),
             scene: scene.into(),
-            target: target(TARGETS[to]),
+            target: target(TARGETS[to]).into(),
         },
         Deed::Turn(track, to, value) => there(track, turn(track, TARGETS[to], value)),
         Deed::Launch(track, scene) => launch(track, scene),
@@ -842,7 +842,7 @@ proptest! {
             // クリップの線、置いたクリップの線、曲の線。リターンにない先は、どれでもない。
             let lines = |s: &Session, track: usize, to: usize| {
                 if track == MASTER {
-                    let to = s.project().line_target(Host::Master, target(TARGETS[to]));
+                    let to = s.project().line_target(Host::Master, target(TARGETS[to])).map(Into::into);
                     let mut own = s.project().master.lines.iter();
                     return ([false; 2], false, own.any(|line| Ok(line.target) == to));
                 }
@@ -852,10 +852,10 @@ proptest! {
                 };
                 let scenes = [0, 1].map(|scene| {
                     let clip = own.clips.get(scene).and_then(Option::as_ref);
-                    clip.is_some_and(|clip| clip.envelope(to).is_some())
+                    clip.is_some_and(|clip| clip.envelope(to.into()).is_some())
                 });
-                let placed = own.song.iter().any(|own| own.clip.envelope(to).is_some());
-                (scenes, placed, own.lines.iter().any(|line| line.target == to))
+                let placed = own.song.iter().any(|own| own.clip.envelope(to.into()).is_some());
+                (scenes, placed, own.lines.iter().any(|line| line.target == to.into()))
             };
             let done = if let Some(command) = command(deed) {
                 s.dispatch(&command).is_ok()

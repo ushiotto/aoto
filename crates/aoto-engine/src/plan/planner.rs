@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, Envelope, Generation, Host,
-    LaunchAction, Monitor, Project, Rack, Runtime, SampleRate, Track, TrackId, MAX_TRACKS,
+    turned_by_lines, Beats, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, Envelope,
+    Generation, Host, LaunchAction, MacroId, MacroTarget, Monitor, Project, Rack, Runtime,
+    SampleRate, Track, TrackId, MAX_TRACKS,
 };
 use aoto_pcm::Samples;
 
@@ -106,6 +107,8 @@ pub(super) struct KeptLanes {
 #[derive(Debug)]
 pub(super) struct KeptLane {
     pub(super) envelopes: Vec<Envelope>,
+    /// マクロの線があれば、そのマクロの先と範囲。替われば、線も作り直す。
+    pub(super) turned: Vec<(MacroId, Vec<MacroTarget>)>,
     /// クリップの長さ。曲の線では、0 のまま。
     pub(super) length_bits: u64,
     pub(super) lanes: Arc<Lanes>,
@@ -115,29 +118,35 @@ impl KeptLane {
     /// `lines` の線を作る。`before` が同じものから作ってあれば、それを使い回す。
     fn of(
         before: Option<Self>,
-        lines: &[Envelope],
+        (lines, racks): (&[Envelope], &[Rack]),
         length_bits: u64,
         build: impl FnOnce() -> Lanes,
     ) -> Self {
+        let turned = turned_by_lines(lines, racks);
         let same = |kept: &Self| {
             let mut pairs = kept.envelopes.iter().zip(lines);
             kept.envelopes.len() == lines.len()
                 && pairs.all(|(a, b)| a.target == b.target && Arc::ptr_eq(&a.points, &b.points))
                 && kept.length_bits == length_bits
+                && kept.turned == turned
         };
-        before.filter(same).unwrap_or_else(|| Self {
+        if let Some(before) = before.filter(same) {
+            return before;
+        }
+        Self {
             envelopes: lines.to_vec(),
+            turned,
             length_bits,
             lanes: Arc::new(build()),
-        })
+        }
     }
 }
 
 impl KeptLanes {
-    fn of(&mut self, clip: &Clip, rate: SampleRate) -> Arc<Lanes> {
+    fn of(&mut self, clip: &Clip, racks: &[Rack], rate: SampleRate) -> Arc<Lanes> {
         let (before, length) = (self.before.remove(&clip.id), clip.length_beats.to_bits());
-        let build = || Lanes::new(clip, rate);
-        let kept = KeptLane::of(before, &clip.envelopes, length, build);
+        let build = || Lanes::new(clip, racks, rate);
+        let kept = KeptLane::of(before, (&clip.envelopes, racks), length, build);
         let lanes = Arc::clone(&kept.lanes);
         self.now.insert(clip.id, kept);
         lanes
@@ -146,14 +155,16 @@ impl KeptLanes {
     /// `host` の、曲の時間の線 `lines`。なければ `None`。
     fn along_the_song(
         &mut self,
-        (host, own): (Host<TrackId>, &[Envelope]),
+        (host, own, racks): (Host<TrackId>, &[Envelope], &[Rack]),
         rate: SampleRate,
     ) -> Option<Arc<Lanes>> {
         if own.is_empty() {
             return None;
         }
         let before = self.song_before.remove(&host);
-        let kept = KeptLane::of(before, own, 0, || Lanes::along_the_song(own, rate));
+        let kept = KeptLane::of(before, (own, racks), 0, || {
+            Lanes::along_the_song(own, racks, rate)
+        });
         let lanes = Arc::clone(&kept.lanes);
         self.song_now.insert(host, kept);
         Some(lanes)
@@ -394,10 +405,10 @@ impl Planner {
             .map(
                 |(ear, mut source, notes, (track, heard, (edges, arrived), (delays, layout)))| {
                     source.prepare(&mut self.lender);
-                    let own = (Host::Track(track.id), track.lines.as_slice());
+                    let own = (Host::Track(track.id), &track.lines[..], &track.racks[..]);
                     let song = self.lanes.along_the_song(own, self.rate);
                     let lanes = TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
-                        self.lanes.of(clip, self.rate)
+                        self.lanes.of(clip, &track.racks, self.rate)
                     });
                     let mods = TrackMods::of(&track.lfos, self.rate);
                     TrackPlan {
@@ -463,7 +474,8 @@ impl Planner {
                 },
             )
             .collect();
-        let own = (Host::Master, project.master.lines.as_slice());
+        let master_song = &project.master;
+        let own = (Host::Master, &master_song.lines[..], &master_song.racks[..]);
         let song = self.lanes.along_the_song(own, self.rate);
         let master_lanes = TrackLanes::of_master(&project.master, runtime.hands(), song);
         let master_mods = TrackMods::of(&project.master.lfos, self.rate);

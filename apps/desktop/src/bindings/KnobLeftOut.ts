@@ -3,12 +3,13 @@ import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
 import type { Host } from "./Host";
 import type { KnobLeftOutReason } from "./KnobLeftOutReason";
+import type { NoMacro } from "./NoMacro";
 import type { TrackId } from "./TrackId";
 
 /**
  * 演奏のあいだに手が動かしたのに、曲の線にならなかった (か、途中までになった) 値。つまみの値は、どれも、手が置いたところ。
  */
-export type KnobLeftOut = { track: Host<TrackId>, target: EnvelopeTarget<DeviceId, TrackId>, reason: KnobLeftOutReason, 
+export type KnobLeftOut = { track: Host<TrackId>, target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, reason: KnobLeftOutReason, 
 /**
  * どの値が、なぜ、どうすればよいか (英語)。
  */

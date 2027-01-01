@@ -214,7 +214,7 @@ fn lines_and_lfos_move_the_filter_and_the_width() {
             Command::LfoSetDepth {
                 track: 1.into(),
                 lfo: 1.into(),
-                target: target(),
+                target: target().straight().expect("not a macro"),
                 depth: 0.4,
             },
         ] {

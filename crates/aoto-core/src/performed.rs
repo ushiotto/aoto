@@ -139,7 +139,7 @@ impl Project {
                 new.offset = clip.offset;
                 // 鳴らしたあとで抜いたデバイスの線は、先がない。
                 let lines = &mut new.clip.envelopes;
-                lines.retain(|line| own.stored(line.target).is_some());
+                lines.retain(|line| own.line_value(line.target).is_some());
                 laying.placed += 1;
                 laying.from_copies += usize::from(copied);
                 laid.added.push(new);

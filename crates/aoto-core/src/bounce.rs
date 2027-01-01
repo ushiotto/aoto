@@ -3,11 +3,11 @@
 //! エンジンに、新しい取り出し口は要らない: ストリップが何もしなければ、ストリップのあとの音 (ステム) が、チェーンを出た音。
 
 use crate::command::CommandError;
-use crate::envelope::{Automated, EnvelopeTarget};
 use crate::ids::{TrackId, TrackRef};
 use crate::mixer::{Master, Strip};
 use crate::project::{Project, Track};
 use crate::routing::feeding;
+use crate::target::{EnvelopeTarget, LineTarget};
 
 impl Project {
     /// 音を取り出せるトラック: クリップを持つもの。
@@ -46,7 +46,7 @@ impl Project {
                 it.strip = Strip::default();
             }
             it.keep_moving(|target| match target {
-                EnvelopeTarget::DeviceParam { .. } => true,
+                EnvelopeTarget::DeviceParam { .. } | EnvelopeTarget::Macro { .. } => true,
                 EnvelopeTarget::TrackMix { .. } => !is_source,
                 EnvelopeTarget::SendLevel { to } => kept.contains(to),
             });
@@ -57,7 +57,7 @@ impl Project {
 
 impl Track {
     /// `keeps` の選ぶ先のほかを動かす、線 (クリップのものも、曲のものも) と LFO の量を外す。
-    fn keep_moving(&mut self, keeps: impl Fn(&Automated) -> bool) {
+    fn keep_moving(&mut self, keeps: impl Fn(&LineTarget) -> bool) {
         let slots = self.clips.iter_mut().flatten();
         let song = self.song.iter_mut().map(|it| &mut it.clip);
         for clip in slots.chain(song) {
@@ -65,7 +65,7 @@ impl Track {
         }
         self.lines.retain(|own| keeps(&own.target));
         for lfo in &mut self.lfos {
-            lfo.targets.retain(|own| keeps(&own.target));
+            lfo.targets.retain(|own| keeps(&own.target.into()));
         }
     }
 }

@@ -3,9 +3,10 @@ import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
 import type { FoundNumber } from "./FoundNumber";
 import type { FoundRate } from "./FoundRate";
+import type { NoMacro } from "./NoMacro";
 import type { TrackId } from "./TrackId";
 
 /**
  * LFO が通らなかった理由。どれも、何も変えていない。
  */
-export type LfoError = { "name": "rate", "of": { rate: FoundRate, } } | { "name": "phase", "of": { found: FoundNumber, } } | { "name": "depth", "of": { found: FoundNumber, } } | { "name": "not_linear", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "too_many", "of": { found: number, } } | { "name": "too_many_targets", "of": { found: number, } } | { "name": "no_target", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "no_such_target", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "unsorted", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } };
+export type LfoError = { "name": "rate", "of": { rate: FoundRate, } } | { "name": "phase", "of": { found: FoundNumber, } } | { "name": "depth", "of": { found: FoundNumber, } } | { "name": "not_linear", "of": { target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, } } | { "name": "too_many", "of": { found: number, } } | { "name": "too_many_targets", "of": { found: number, } } | { "name": "no_target", "of": { target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, } } | { "name": "no_such_target", "of": { target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, } } | { "name": "unsorted", "of": { target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, } };

@@ -54,7 +54,7 @@ export function targetText(target: AnyTarget): string {
 }
 
 /** `device_param/id:12/cutoff_hz` のような、エンベロープの先の書き方 (トラックは、いつもクリップのあるトラックなので、書かない)。 */
-export function envelopeText(target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>): string {
+export function envelopeText(target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>, MacroRef>): string {
   switch (target.type) {
     case "device_param":
       return [target.type, refText(target.device), target.param].join("/");
@@ -62,6 +62,8 @@ export function envelopeText(target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>
       return [target.type, target.param].join("/");
     case "send_level":
       return [target.type, refText(target.to)].join("/");
+    case "macro":
+      return [target.type, macroText(target.macro)].join("/");
     default:
       return target satisfies never;
   }

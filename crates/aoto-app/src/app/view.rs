@@ -13,7 +13,7 @@ use aoto_ipc::{
 
 use crate::Error;
 use crate::{AssetWork, Withheld};
-use aoto_core::{ClipRef, EnvelopeTargetRef, HostRef, TrackRef};
+use aoto_core::{ClipRef, HostRef, LineTargetRef, TrackRef};
 use std::sync::Arc;
 
 impl App {
@@ -269,7 +269,7 @@ impl App {
         &mut self,
         request: &Request,
         track: HostRef,
-        target: EnvelopeTargetRef,
+        target: LineTargetRef,
     ) -> Result<View, Error> {
         let project = self.document.session().project();
         let (track, line) = project.song_line(track, target)?;

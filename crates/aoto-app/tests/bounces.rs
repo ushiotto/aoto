@@ -235,7 +235,7 @@ fn song_line(target: EnvelopeTargetRef, line: &[(f64, f32)]) -> Command {
     Command::EnvelopeSet {
         track: SOURCE.into(),
         scene: LineHomeRef::Song,
-        target,
+        target: target.into(),
         points: points(line),
     }
 }
@@ -428,7 +428,7 @@ fn placed_line(placed: ClipId, target: EnvelopeTargetRef, line: &[(f64, f32)]) -
     Command::EnvelopeSet {
         track: SOURCE.into(),
         scene: ClipRef::from(placed).into(),
-        target,
+        target: target.into(),
         points: points(line),
     }
 }
@@ -512,7 +512,7 @@ fn a_sound_after_a_silence_begins_at_its_own_value() {
             Command::EnvelopeSet {
                 track: SOURCE.into(),
                 scene: 1.into(),
-                target: volume,
+                target: volume.into(),
                 points: points(&line),
             },
             // LFO は、起動した時刻から回る。周を比べるのに、要らない。
@@ -833,7 +833,7 @@ fn song_of(own: &Drawn) -> Session {
         (!line.is_empty()).then(|| Command::EnvelopeSet {
             track: SOURCE.into(),
             scene,
-            target,
+            target: target.into(),
             points: points.collect(),
         })
     };

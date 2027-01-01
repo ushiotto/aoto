@@ -1,6 +1,18 @@
 // いま、エンベロープ (クリップのものと、曲の時間の線) が動かしている値と、手で上書きした値。つまみに出すのは、しまってある値のまま: 動かしているあいだは聞こえないので、
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
-import type { ClipId, EnvelopeTarget, Host, LineSummary, Playhead, Project, Ref, Track, TrackId, View } from "../types";
+import type {
+  ClipId,
+  EnvelopeTarget,
+  Host,
+  LineSummary,
+  MacroRef,
+  Playhead,
+  Project,
+  Ref,
+  Track,
+  TrackId,
+  View,
+} from "../types";
 import { pointAt } from "./host";
 import { pointingAt } from "./laneValues";
 import type { LaneTarget } from "./laneScale";
@@ -8,14 +20,14 @@ import { targetText } from "./mapWords";
 import { placementAt, soundingLines } from "./placed";
 import type { HostId } from "./slots";
 
-type LineTarget = EnvelopeTarget<Ref<number>, Ref<number>>;
+type LineTarget = EnvelopeTarget<Ref<number>, Ref<number>, MacroRef>;
 
 /** 部品の名前 (`data-map` と同じ書き方) での、先。 */
 export const nameOf = (host: HostId, target: LaneTarget): string => nameAt(pointAt(host), pointingAt(target));
 
 /** Command の指し方からの {@link nameOf}。マスターの音量だけは、部品の名前が違う。 */
 export function nameAt(track: Host<Ref<TrackId>>, target: LineTarget): string {
-  if (target.type === "device_param") return targetText({ ...target, track });
+  if (target.type === "device_param" || target.type === "macro") return targetText({ ...target, track });
   return track === "master" ? "master_volume" : targetText({ ...target, track });
 }
 

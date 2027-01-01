@@ -555,7 +555,7 @@ fn a_plan_equals_itself_whatever_an_lfo_or_a_line_moves() {
         let line = Command::EnvelopeSet {
             track: 1.into(),
             scene: 1.into(),
-            target,
+            target: target.into(),
             points: points.to_vec(),
         };
         let mut lined = own.clone();

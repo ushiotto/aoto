@@ -3,7 +3,7 @@ import type { Lfo, LfoId, LfoRate, LfoShape, Project, TransportSettings } from "
 import type { Intent, ScreenCommand } from "./action";
 import { pointAt } from "./host";
 import { laneKey, pointingAt } from "./laneValues";
-import { plain, type LaneTarget } from "./laneScale";
+import { plain, type KnobTarget } from "./laneScale";
 import { barAtStart } from "./lfoRate";
 import { findLineHost, type LineHost } from "./lineHost";
 import { percentEdit, typedPercent } from "./percent";
@@ -34,7 +34,7 @@ export interface LfoAt {
   lfo: LfoId;
 }
 /** LFO の、矢印とドラッグで動かす値 1 つ: 始まりか、先 1 つの量。 */
-export type LfoPart = LfoAt & ({ part: "phase" } | { part: "depth"; target: LaneTarget });
+export type LfoPart = LfoAt & ({ part: "phase" } | { part: "depth"; target: KnobTarget });
 
 const refs = ({ track, lfo }: LfoAt) => ({ track: pointAt(track), lfo: { id: lfo } });
 export const lfosOf = ({ lfos = [] }: Pick<LineHost, "lfos">): readonly Lfo[] => lfos;
@@ -112,14 +112,14 @@ export const typedPart = typedPercent;
 
 /** 先を足す。もう動かしていれば、何も変えない。 */
 export const addTarget =
-  (at: LfoAt, target: LaneTarget): Intent =>
+  (at: LfoAt, target: KnobTarget): Intent =>
   (project) => {
     const lfo = lfoIn(project, at);
     return lfo === undefined || depthOf(lfo, laneKey(target)) !== undefined
       ? null
       : setting({ ...at, part: "depth", target }, FIRST_DEPTH);
   };
-export const clearTarget = (at: LfoAt, target: LaneTarget): ScreenCommand => ({
+export const clearTarget = (at: LfoAt, target: KnobTarget): ScreenCommand => ({
   type: "lfo_clear_target",
   ...refs(at),
   target: pointingAt(target),
