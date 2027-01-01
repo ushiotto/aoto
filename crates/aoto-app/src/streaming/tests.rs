@@ -265,6 +265,7 @@ fn a_piece_on_its_way_back_stays_when_a_clip_may_start_there() {
     desk.follow(&mut reading, desk.here());
     let first = *reading.kept.first().expect("a start");
     reading.kept.clear();
+    reading.wanted.clear();
     reading.wanted.insert(first, 0);
     assert_eq!(work(&mut reading, at(0)), 1);
     shelf.settle();
@@ -273,6 +274,21 @@ fn a_piece_on_its_way_back_stays_when_a_clip_may_start_there() {
         shelf.settle();
     }
     assert!(shelf.get(&first).is_some());
+}
+
+/// 跳んだ先の塊は、先に貸しておくほかの塊 (スロットの頭など) より先に読む。
+#[test]
+fn the_piece_under_the_playhead_is_read_before_any_other() {
+    let desk = desk("streaming-underfoot");
+    let mut reading = Reading::default();
+    let _shelf = reading.stream();
+    let rate = SampleRate::new(SR).expect("rate");
+    let heard = (desk.session.project(), desk.sounds[1].samples());
+    // 5 拍は 2.5 秒 = 120,000 フレーム: 塊 3 の中。
+    let playhead = Beats::whole(5);
+    reading.follow(desk.here(), heard, (rate, playhead));
+    assert!(reading.kept.iter().any(|own| own.piece < 3));
+    assert_eq!(reading.next(at(0)).expect("an errand").place.piece, 3);
 }
 
 /// 流れが閉じたら、読まない。次の流れには、はじめから貸す。

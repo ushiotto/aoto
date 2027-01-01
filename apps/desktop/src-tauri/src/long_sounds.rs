@@ -2,7 +2,7 @@
 //!
 //! この錠は、`app` と `audio` の錠の内側で取ることがある。だから、**持ったまま読まない**: 答えないドライブで止まるのは、読むスレッドだけ。
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::Reading;
@@ -18,6 +18,9 @@ pub const WATCH_INTERVAL: Duration = Duration::from_millis(250);
 
 pub struct LongSounds {
     reading: Mutex<Reading>,
+    /// 急ぐものができたか。休んでいるスレッドを起こす。
+    rung: Mutex<bool>,
+    bell: Condvar,
     began: Instant,
 }
 
@@ -25,6 +28,8 @@ impl Default for LongSounds {
     fn default() -> Self {
         Self {
             reading: Mutex::default(),
+            rung: Mutex::default(),
+            bell: Condvar::new(),
             began: Instant::now(),
         }
     }
@@ -54,9 +59,22 @@ impl LongSounds {
     pub fn read(&self) {
         while let Some(pause) = self.step() {
             if !pause.is_zero() {
-                std::thread::sleep(pause);
+                self.rest(pause);
             }
         }
+    }
+
+    /// `pause` だけ休む。呼ばれたら ([`LongSounds::wake`])、そこまで。見終わってから休むまでのあいだに呼ばれていたら、休まない。
+    pub(super) fn rest(&self, pause: Duration) {
+        let rung = self.rung.lock().unwrap_or_else(PoisonError::into_inner);
+        let woken = self.bell.wait_timeout_while(rung, pause, |rung| !*rung);
+        *woken.unwrap_or_else(PoisonError::into_inner).0 = false;
+    }
+
+    /// 休んでいるなら、すぐ見させる。待たない。
+    pub fn wake(&self) {
+        *self.rung.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.bell.notify_all();
     }
 
     /// 見回る。返すのは、代わりのスレッドを起こすか。

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_core::{AssetSource, Beats, Project, SampleRate};
-use aoto_engine::larder::{larder, starts, Keeper, Larder, News, Place, Stay};
+use aoto_engine::larder::{larder, starts, underfoot, Keeper, Larder, News, Place, Stay};
 use aoto_file::{Heard, Progress, Unloaded};
 use aoto_pcm::{Piece, Samples, SoundKey, Streamed};
 
@@ -177,6 +177,9 @@ impl Reading {
             }
         }
         self.kept = next;
+        // 跳んだ先か、再生位置に置かれたもの: 鳴らす側が着いて頼むのを待たずに、ほかより先に読む。
+        let here = underfoot(project, samples, rate, playhead);
+        self.wanted.extend(here.into_iter().map(|place| (place, 0)));
     }
 
     /// 次に読む塊。読んでいる最中か、読むものがなければ `None`。戻ってきた塊は、ここで解放する。

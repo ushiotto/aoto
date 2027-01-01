@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aoto_app::{Document, SoundFiles};
-use aoto_core::{SampleFrame, SampleRate};
+use aoto_core::{Generation, SampleFrame, SampleRate};
 use aoto_engine::exchange::exchange;
 use aoto_engine::meters::Follower;
 use aoto_engine::plan::Planner;
@@ -107,7 +107,9 @@ impl Controller {
     /// (開けたときに、そのときの文書の計画を作る)。古い計画は、音声スレッドが手放したあと、ここで解放する。
     pub fn publish(&mut self, document: &Document) {
         self.tend_input(document);
+        // 計画を送る前に: 頭出しや編集で、再生位置の音が替わるなら、鳴らす側が着くより先に、読み始める。
         self.look_ahead_at = 0;
+        self.look_ahead(document);
         let (previews, booth) = self.previews();
         if previews.keep_to(booth, document.generation()) {
             self.touch();
@@ -229,11 +231,21 @@ impl Controller {
         Arc::clone(&self.long)
     }
 
-    /// 少しずつ読む音の、これから要るところを、読む側に伝える。文書か流れが替わったあとの刻みと、曲が進むあいだは
-    /// [`LOOK_AHEAD_MS`] ごと。`files` は、いま音声ファイルのあるところ。
-    pub fn look_ahead(&mut self, files: SoundFiles, document: &Document) {
+    /// 刻みごとに、いまの文書の音声ファイルのあるところを受け取り、要るところを見直す ([`Controller::look_ahead`])。
+    pub fn keep_reading(&mut self, files: SoundFiles, document: &Document) {
+        self.sound_files = Some((document.generation(), files));
+        self.look_ahead(document);
+    }
+
+    /// 少しずつ読む音の、これから要るところを、読む側に伝える。文書か流れが替わったらすぐ、曲が進むあいだは [`LOOK_AHEAD_MS`] ごと。
+    /// 開いたばかりの文書のファイルのあるところは、次の刻みで分かる。
+    fn look_ahead(&mut self, document: &Document) {
         let now = (self.clock)();
         let Some(live) = self.live.as_ref().filter(|_| now >= self.look_ahead_at) else {
+            return;
+        };
+        let own = |(of, _): &&(Generation, SoundFiles)| *of == document.generation();
+        let Some((_, files)) = self.sound_files.as_ref().filter(own) else {
             return;
         };
         let Ok(rate) = SampleRate::new(live.wire.sample_rate) else {
@@ -247,7 +259,9 @@ impl Controller {
             own.position_under(document.generation(), state).beats()
         });
         let heard = (document.session().project(), document.samples());
+        let files = files.clone();
         self.long.reading().follow(files, heard, (rate, at));
+        self.long.wake();
         self.look_ahead_at = now.saturating_add(LOOK_AHEAD_MS);
     }
 

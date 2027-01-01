@@ -186,3 +186,120 @@ fn a_file_that_goes_away_while_it_plays_is_named() {
     assert_eq!(found[0].0.name, "long.wav");
     assert_eq!(found[0].1.why, Some(aoto_file::Unloaded::Missing));
 }
+
+/// 曲の 12 秒めの配置 (24 拍から) の途中へ跳ぶか、それを再生位置の真下へ動かす。どちらも、先に貸してあるところではない。
+fn jumps() -> [Command; 2] {
+    let at = SongPosition::Beats;
+    [
+        Command::TransportSeek { position: at(24.5) },
+        Command::ArrangeMove {
+            track: 1.into(),
+            placement: 2.into(),
+            start: at(5.0),
+            to_track: None,
+        },
+    ]
+}
+
+/// 曲の頭の配置が鳴り終わって、どこにも音のない 6 拍めの手前 (5.6 拍) まで進める。
+fn both(name: &str) -> [Rig; 2] {
+    let rigs = [
+        (format!("{name}-whole"), SAMPLE_BUDGET_BYTES),
+        (name.to_owned(), 0),
+    ];
+    rigs.map(|(name, budget)| {
+        let rig = Rig::new(&name, budget);
+        rig.run(&Request::dispatch(Command::TransportStart));
+        rig.play(280);
+        rig
+    })
+}
+
+fn late(rig: &Rig) -> u64 {
+    let sounds = rig.state.audio().long_sounds();
+    let reading = sounds.reading();
+    reading.troubles().map(|own| own.1.late).sum()
+}
+
+/// 遠くへ跳んでも、頼んだときに読み始めている。次のコールバックより先に読めれば、まるごとの音と 1 ビットも違わず、遅れも数えない。
+/// 刻みは待たない。
+#[test]
+fn a_jump_asks_for_its_pieces_before_the_engine_gets_there() {
+    for (n, jump) in jumps().into_iter().enumerate() {
+        let [whole, long] = both(&format!("long-jump-{n}"));
+        for rig in [&whole, &long] {
+            rig.run(&Request::dispatch(jump.clone()));
+        }
+        let sounds = long.state.audio().long_sounds();
+        // 1 つめと 2 つめに読むのが、跳んだ先のもの。
+        for _ in 0..2 {
+            assert!(sounds.step().expect("goes on").is_zero(), "{n}");
+        }
+        let pump = |rig: &Rig| rig.mock.pump(BLOCK).expect("a stream");
+        for block in 0..4 {
+            let (expected, found) = (pump(&whole), pump(&long));
+            assert!(expected.iter().any(|own| *own != 0.0), "{n}: {block}");
+            assert!(expected == found, "{n}: {block}");
+        }
+        assert_eq!(late(&long), 0, "{n}");
+    }
+}
+
+/// 読むのが遅ければ、そのあいだだけ無音で、そのぶんを数える。届いたら、先に見て消してあった 5 ms のあとで、5 ms かけて立ち上がり、曲と合った
+/// 位置から、まるごとの音と同じになる。
+#[test]
+fn a_jump_with_a_slow_reader_is_silent_until_the_piece_is_there() {
+    const SLOW: usize = 3;
+    for (n, jump) in jumps().into_iter().enumerate() {
+        let [whole, long] = both(&format!("long-slow-{n}"));
+        for rig in [&whole, &long] {
+            rig.run(&Request::dispatch(jump.clone()));
+        }
+        let pump = |rig: &Rig| rig.mock.pump(BLOCK).expect("a stream");
+        for block in 0..SLOW {
+            pump(&whole);
+            assert!(pump(&long).iter().all(|own| *own == 0.0), "{n}: {block}");
+        }
+        let sounds = long.state.audio().long_sounds();
+        while sounds.step().expect("goes on").is_zero() {}
+        let (expected, found) = (pump(&whole), pump(&long));
+        let (quiet, whole_from) = (239 * 2, 480 * 2);
+        assert!(found[..quiet].iter().all(|own| *own == 0.0), "{n}");
+        for (found, expected) in found.iter().zip(&expected) {
+            assert!(found.abs() <= expected.abs(), "{n}");
+        }
+        assert!(expected[whole_from..] == found[whole_from..], "{n}");
+        let (expected, found) = (pump(&whole), pump(&long));
+        assert!(expected == found, "{n}");
+        while sounds.step().expect("goes on").is_zero() {}
+        assert_eq!(late(&long), (SLOW * BLOCK) as u64, "{n}");
+    }
+}
+
+/// 跳んだら、休んでいるスレッドも、いま休もうとしているスレッドも、すぐ読み始める。1 度呼べば、1 度だけ。
+#[test]
+fn a_jump_wakes_the_reader() {
+    let rig = Rig::new("long-wakes", 0);
+    rig.run(&Request::dispatch(Command::TransportStart));
+    rig.play(5);
+    let sounds = rig.state.audio().long_sounds();
+    let rest = |pause| {
+        let began = std::time::Instant::now();
+        sounds.rest(pause);
+        began.elapsed() < pause
+    };
+    let long = std::time::Duration::from_secs(20);
+    let short = std::time::Duration::from_millis(1);
+    // 刻みのぶん。
+    rest(short);
+    assert!(!rest(short));
+    let [jump, _] = jumps();
+    rig.run(&Request::dispatch(jump.clone()));
+    assert!(rest(long));
+    assert!(!rest(short));
+    std::thread::scope(|scope| {
+        let resting = scope.spawn(|| rest(long));
+        rig.run(&Request::dispatch(jump));
+        assert!(resting.join().expect("rests"));
+    });
+}

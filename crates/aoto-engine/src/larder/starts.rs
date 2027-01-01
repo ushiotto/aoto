@@ -98,6 +98,26 @@ pub fn starts(
     places
 }
 
+/// 曲が `playhead` から鳴るとき、その場で要る塊 ([`starts`] のうち、いちばん急ぐもの): そこにある配置の、途中。
+#[must_use]
+pub fn underfoot(
+    project: &Project,
+    samples: &Samples,
+    rate: SampleRate,
+    playhead: Beats,
+) -> BTreeSet<Place> {
+    let mut places = BTreeSet::new();
+    let time = SongTime::of(project);
+    let song = project.tracks.iter().flat_map(|track| &track.song);
+    for own in song.filter(|own| (own.start..own.end).contains(&playhead)) {
+        if let Some((_, patch)) = streamed(&own.clip, project, samples, rate) {
+            let here = std::iter::once(playhead);
+            turns(own, &patch, (rate, &time), here, &mut places);
+        }
+    }
+    places
+}
+
 /// 配置 `own` を、`from` のそれぞれの拍から鳴らすときに要る塊と、くり返すときに戻るクリップの頭。
 fn turns(
     own: &Placement,

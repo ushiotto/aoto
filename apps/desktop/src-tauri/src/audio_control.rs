@@ -80,7 +80,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aoto_app::{AudioAsk, Document, Play};
+use aoto_app::{AudioAsk, Document, Play, SoundFiles};
 use aoto_core::Generation;
 use aoto_core::SongTime;
 use aoto_engine::exchange::{Capacity, Sender};
@@ -262,6 +262,8 @@ pub struct Controller {
     planner: Planner,
     /// 少しずつ読む音。流れを開くたびに、新しい口をつなぐ。
     long: Arc<LongSounds>,
+    /// どの文書の音声ファイルが、どこにあるか。刻みごとに確かめ直す。
+    sound_files: Option<(Generation, SoundFiles)>,
     /// 少しずつ読む音を、次に見直す時刻 (ミリ秒)。文書か流れが替わったら、すぐ。
     look_ahead_at: u64,
     /// いまの文書をまだ送っていないなら、その理由 (計画を作れなかった)。
@@ -329,6 +331,7 @@ impl Controller {
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
             long: Arc::default(),
+            sound_files: None,
             look_ahead_at: 0,
             unsent: None,
             resume: None,
