@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { shortcutMarkdown } from "../logic/keyHelp";
+import { OPERATIONS } from "../logic/keymap";
 import { SRC } from "./sources";
 
 const DOC = [
@@ -18,7 +19,7 @@ const DOC = [
   "- 曲の画面の下の欄は、クリップか、曲の時間の線の、どちらか 1 つのもの。A で線が開き、もう 1 度 A か、配置で Enter かダブルクリックで、クリップに戻る。",
   "- ダイアログが出ているあいだは、ダイアログのキー (Tab、Esc、Enter) だけが効く。",
   "",
-  shortcutMarkdown(),
+  shortcutMarkdown(OPERATIONS),
   "",
 ].join("\n");
 

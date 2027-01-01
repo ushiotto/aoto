@@ -203,7 +203,7 @@ export function aftermathText(seen: Seen): string | null {
   const kept = Object.values(KEPT).flatMap((of) => of(seen));
   const all = [...lost, ...kept];
   if (all.length === 0) return null;
-  const heads = [lost.length > 0 ? `${said(lost)} (⌘Z で戻る)` : "", said(kept)].filter((head) => head !== "");
+  const heads = [lost.length > 0 ? `${said(lost)} (Undo で戻る)` : "", said(kept)].filter((head) => head !== "");
   // 数だけで足りるもの (抜いた時間) には、名前がない。
   const names = all.flatMap((told) => told.names);
   return [heads.join("、"), ...(names.length > 0 ? [names.join("、")] : [])].join(": ");

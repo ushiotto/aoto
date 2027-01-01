@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import { addRefusal } from "../logic/routeTargets";
 import type { TrackRole, View } from "../types";
 import { OpButton } from "./OpButton";
@@ -15,6 +15,7 @@ interface Props {
 
 /** トラック・リターン・グループを足すボタン。上限で足せないあいだは押せず、アプリが断る理由をツールチップに出す。 */
 export function AddButton({ view, operation, kind, label, add, run }: Props) {
+  const { tooltipOf } = useKeyNames();
   const refused = addRefusal(view, kind);
   return (
     <OpButton

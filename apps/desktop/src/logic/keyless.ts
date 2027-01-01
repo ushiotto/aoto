@@ -55,7 +55,7 @@ export const KEYLESS = [
     TAB_THEN_ENTER,
   ),
   pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),
-  pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か F2"),
+  pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か {rename}"),
   pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
   pointer(
     "device_move",
@@ -127,7 +127,7 @@ export const KEYLESS = [
     "clip_drag",
     "クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す)",
     ["clip_move", "clip_copy"],
-    "クリップを矢印で選んで ⌘X か ⌘C、行き先を矢印で選んで ⌘V",
+    "クリップを矢印で選んで {clip_cut} か {clip_lift}、行き先を矢印で選んで {clip_paste}",
   ),
   ...NOTE_POINTERS,
   // ---- Command ではない依頼を送るボタン ----

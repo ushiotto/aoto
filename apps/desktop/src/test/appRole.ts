@@ -1,5 +1,15 @@
 // 画面全体のテストの、アプリ役の状態と、依頼への答え方 (使うのは src/test/appHarness.tsx)。
-import type { AudioReport, PresetReport, ReadAnswer, Refusal, Request, SentView, TakeList, View } from "../types";
+import type {
+  AudioReport,
+  PresetReport,
+  KeyReport,
+  ReadAnswer,
+  Refusal,
+  Request,
+  SentView,
+  TakeList,
+  View,
+} from "../types";
 import type { Outcome, SentOutcome } from "../logic/refusal";
 import { audioReport, view } from "./fixtures";
 import { midiStatus } from "./midiFixtures";
@@ -30,6 +40,8 @@ export const app: {
   takes: TakeList | Refusal;
   /** ライブラリの一覧の答え。 */
   library: PresetReport | Refusal;
+  /** 人が選んだキー。null なら、答えに付けない。 */
+  keys: KeyReport | null;
 } = {
   opened: createOpened(),
   lines: createOpenedLines(),
@@ -40,6 +52,7 @@ export const app: {
   unlisted: null,
   takes: { takes: [], unreadable: [], bytes: 0 },
   library: NO_PRESETS,
+  keys: null,
 };
 
 /** 画面に何を渡したかを、忘れる。 */
@@ -57,6 +70,7 @@ export const isRead = (request: Request) =>
   request.op === "audio_devices" ||
   request.op === "take_list" ||
   request.op === "preset_list" ||
+  request.op === "keys" ||
   request.op === "sound_search" ||
   request.op === "sound_outline" ||
   request.op === "sound_tempo";
@@ -111,6 +125,7 @@ export function answerTo(request: Request): Outcome {
     return "kind" in app.library
       ? { ok: false, refusal: app.library }
       : { ok: true, view: { ...app.current, presets: app.library } };
+  if (request.op === "keys") return { ok: true, view: { ...app.current, ...(app.keys && { keys: app.keys }) } };
   const answer = app.answering(request, app.current);
   if (isRefusal(answer)) return { ok: false, refusal: answer };
   // 調べるだけの依頼は、通し番号を進めない。

@@ -9,11 +9,6 @@ import { SongRow } from "./SongRow";
 import { SongTold } from "./SongTold";
 import { SongTop } from "./SongTop";
 
-/** 1 つの文字列で書く: JSX の行の折り返しは、空白になって見える。 */
-const EMPTY =
-  "曲はまだ空です。Session の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。" +
-  "置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。Delete で消す)。";
-
 type Props = SongDesk & Pick<LineDesk, "unread" | "host" | "showChain"> & { performed: PerformedFeed };
 
 /**
@@ -57,8 +52,8 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
             lined={line.open}
             toggleLine={door.toggle}
             time={time}
+            isEmpty={isEmpty}
           />
-          {isEmpty && <p className="song-empty">{EMPTY}</p>}
           <div style={{ height: rows.before }} />
           {shown.map((row) => (
             <SongRow

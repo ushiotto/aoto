@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { ReactNode } from "react";
 import type { ExportNews } from "../logic/exportReport";
-import { tooltipOf } from "../logic/keyHelp";
 import type { OperationId } from "../logic/keymap";
 import { OpButton } from "./OpButton";
 
@@ -16,6 +16,7 @@ interface Props extends ExportNews {
 
 /** 終わった仕事 (書き出し、バウンス) の知らせ: 何ができたか、知っておくこと、気をつけることと、片づけるボタン。 */
 export function JobNews({ text, notes, warnings, title, close, putAway, children }: Props) {
+  const { tooltipOf } = useKeyNames();
   return (
     <>
       <output className="export-told">

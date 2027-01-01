@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { SendAside } from "../hooks/useMidi";
-import { tooltipOf } from "../logic/keyHelp";
 import { listenRequest, monitorText, qualityText } from "../logic/monitor";
 import type { AudioStatus, View } from "../types";
 import { OpButton } from "./OpButton";
@@ -15,6 +15,7 @@ interface Props {
  * マイクをスピーカーに出すことはないので、聞くには、いつもここを押す。
  */
 export function MonitorBar({ view, status, send }: Props) {
+  const { tooltipOf } = useKeyNames();
   const text = monitorText(view.project, status);
   if (text === null || status === null) return null;
   const { monitoring } = status;

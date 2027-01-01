@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import { lfoSong, PAN } from "../test/lfoFixtures";
 import { commandsOf } from "./action";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import type { LfoPart } from "./lfo";
 
 const project = lfoSong();

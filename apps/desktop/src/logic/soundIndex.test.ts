@@ -45,7 +45,14 @@ function song(read: () => void): View {
 const sounds = (shown: View) =>
   shown.project.tracks.flatMap((own) =>
     shown.project.scenes.map((scene, index) => {
-      const scenery = { view: shown, track: own, active: [], moving: false, selected: null, carrying: NOTHING_CARRIED };
+      const scenery = {
+        view: shown,
+        track: own,
+        active: [],
+        moving: false,
+        selected: null,
+        carrying: NOTHING_CARRIED,
+      };
       return slotLook(scenery, { scene, clip: own.clips[index] ?? null, number: index + 1 }).sound;
     }),
   );

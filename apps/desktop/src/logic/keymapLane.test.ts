@@ -4,7 +4,7 @@ import { view } from "../test/fixtures";
 import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
 import { commandsOf, type SentCommand } from "./action";
 import { focusOf, type Seen } from "./keyFocus";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import { choose, pickedBy } from "./laneChoice";
 import type { PickedPoints } from "./lanePicked";
 import { scaleOf } from "./laneScale";

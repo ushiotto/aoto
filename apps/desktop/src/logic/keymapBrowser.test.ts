@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import { registryProblems } from "./keyGuard";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import { BROWSER, BROWSER_KEYS } from "./keymapBrowser";
 import type { Area, Field } from "./keyPress";
 import type { LocalOp } from "./localOp";

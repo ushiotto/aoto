@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { useId, useMemo } from "react";
 import type { MarkerHand } from "../hooks/useMarkers";
-import { shortcutOf } from "../logic/keyHelp";
 import { keyArea } from "../logic/keyFocus";
 import { flagsPath, hitsPath, markerMarks, type MarkerRow } from "../logic/warpMarkers";
 
@@ -9,10 +9,10 @@ interface Props {
   hand: MarkerHand;
 }
 
-const KEYS = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、${shortcutOf("warp_marker_step")} で動かし (${shortcutOf("warp_marker_hop")} で打音の頭へ)、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
-
 /** 波形の上の、ワープのマーカーの帯。押すと足し、マーカーを押すと選んで、掴む。フォーカスは帯に 1 つだけ置く。 */
 export function MarkerStrip({ row, hand }: Props) {
+  const { shortcutOf } = useKeyNames();
+  const keys = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、${shortcutOf("warp_marker_step")} で動かし (${shortcutOf("warp_marker_hop")} で打音の頭へ)、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
   const id = useId();
   const path = useMemo(() => flagsPath(row), [row]);
   const { seen, hits } = row;
@@ -28,7 +28,7 @@ export function MarkerStrip({ row, hand }: Props) {
       aria-label="ワープのマーカー"
       aria-activedescendant={index !== null && marks.some(({ chosen }) => chosen) ? `${id}${index + 1}` : undefined}
       tabIndex={0}
-      title={`押すと、そこにマーカーを足す (足しただけでは、音は変わらない)。マーカーは左右にドラッグ (打音の頭に合う。⌘ で合わせない) — ${KEYS}`}
+      title={`押すと、そこにマーカーを足す (足しただけでは、音は変わらない)。マーカーは左右にドラッグ (打音の頭に合う。⌘ で合わせない) — ${keys}`}
       onPointerDown={hand.press}
       {...hand.handlers}
       {...hand.target}

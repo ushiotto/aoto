@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import { LOCAL_OPS } from "./localOp";
 import type { Area, KeyState } from "./keyPress";
 import { PAD_KEYS, PADS } from "./keymapPads";

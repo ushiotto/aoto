@@ -11,23 +11,9 @@ import { crossBorder, KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } fro
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { NOTE_KEYS } from "./keymapNotes";
-import { PART_KEYS, PLACE_KEYS, SCENE_KEYS, SCENES, SONG_KEYS, SONGS, TRACK_KEYS } from "./keymapParts";
+import { KEY_CHANGES, PART_KEYS, PLACE_KEYS, SCENE_KEYS, SCENES, SONG_KEYS, SONGS, TRACK_KEYS } from "./keymapParts";
 import { local } from "./localOps";
-import {
-  ARROWS,
-  cmd,
-  DELETE,
-  FINE_ARROWS,
-  file,
-  key,
-  resolveIn,
-  shiftCmd,
-  type Focus,
-  type KeyState,
-  type Operation,
-  type Press,
-  type Resolved,
-} from "./keyPress";
+import { ARROWS, cmd, DELETE, FINE_ARROWS, file, key, shiftCmd, type Operation } from "./keyPress";
 import { REDO, UNDO } from "./trackCommands";
 import { TOGGLE } from "./transport";
 
@@ -208,13 +194,10 @@ const TABLE = [
   ...SCENES,
   ...SONGS,
   ...KEYLESS,
+  ...KEY_CHANGES,
 ] as const satisfies readonly Operation[];
 
 /** 表にある操作の名前。ボタン (src/components/OpButton.tsx) は、このどれかを名乗る。 */
 export type OperationId = (typeof TABLE)[number]["id"];
 
 export const OPERATIONS: readonly Operation[] = TABLE;
-
-/** 押したキーに当たる操作 (src/logic/keyPress.ts の決まりで、この表に当てる)。当たらなければ null。 */
-export const resolve = (press: Press, focus: Focus, state: KeyState): Resolved | null =>
-  resolveIn(OPERATIONS, press, focus, state);

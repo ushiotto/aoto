@@ -142,6 +142,6 @@ export const NOTE_POINTERS = [
       "notes_velocity",
       "note_remove",
     ],
-    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI",
+    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、{note_duplicate} で写す、{note_delete} で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI",
   ),
 ] as const satisfies readonly Operation[];

@@ -9,6 +9,7 @@ import { TABLE_KEYS, TABLES } from "./keymapTable";
 import { WARP, WARP_KEYS } from "./keymapWarp";
 import { WAVES } from "./keymapWave";
 
+export { KEY_CHANGES } from "./keylessKeys";
 export { PLACE_KEYS } from "./keymapPlace";
 export { SCENE_KEYS, SCENES } from "./keymapScenes";
 export { SONG_KEYS, SONGS } from "./keymapSong";

@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { usePlayhead } from "../hooks/usePlayhead";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import { tempoNow } from "../logic/songPace";
 import { tempoChangesOf } from "../logic/songTempo";
 import { stepTempo, tempoText } from "../logic/trackCommands";
@@ -14,6 +14,7 @@ interface Props {
 
 /** 曲の頭のテンポ。途中で変わる曲では、どこのテンポかを言い、いま鳴るテンポが違えば、横に出す。 */
 export function Tempo({ view, run }: Props) {
+  const { tooltipOf } = useKeyNames();
   const { project } = view;
   const isChanging = tempoChangesOf(project).length > 0;
   return (

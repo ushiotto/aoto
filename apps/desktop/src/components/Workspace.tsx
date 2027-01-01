@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { Session } from "../hooks/useSession";
+import { Keys, type Session } from "../hooks/useSession";
 import { useMeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
 import { Desk } from "./Desk";
@@ -23,7 +23,7 @@ export function Workspace({ view, session }: Props) {
   const meters = useMeterFeed(session.sound.send);
   const opener = useRef<HTMLButtonElement>(null);
   return (
-    <>
+    <Keys value={session.keys.operations}>
       <div className="app" inert={session.modal}>
         <TopBar view={view} run={run} runFile={runFile} song={session.song} showSong={session.showSong} />
         <Transport view={view} run={run} performing={session.takes.performing} />
@@ -43,6 +43,6 @@ export function Workspace({ view, session }: Props) {
         <Footer view={view} session={session} meters={meters} browserOpener={opener} />
       </div>
       <Overlays session={session} />
-    </>
+    </Keys>
   );
 }

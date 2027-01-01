@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { commandOf, clip, note, project, track, view } from "../test/fixtures";
 import type { Area, Field, Focus, KeyState, Press } from "./keyPress";
 import type { LocalOp } from "./localOp";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 
 const press = (name: string, overrides: Partial<Press> = {}): Press => ({
   key: name,

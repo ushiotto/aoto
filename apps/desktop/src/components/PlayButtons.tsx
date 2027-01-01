@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { ComponentProps } from "react";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import { MAP_START, MAP_STOP } from "../logic/mapTargets";
 import { START, STOP } from "../logic/transport";
 import { PerformControls } from "./PerformControls";
@@ -12,6 +12,7 @@ export interface PlayProps extends ComponentProps<typeof PerformControls> {
 
 /** 再生と停止と、演奏を曲に録るボタン。 */
 export function PlayButtons({ run, ...performance }: PlayProps) {
+  const { tooltipOf } = useKeyNames();
   const { playing } = performance.view.runtime.transport;
   return (
     <>

@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { TopHand } from "../hooks/useSongTop";
 import { usePlayhead } from "../hooks/usePlayhead";
-import { tooltipOf } from "../logic/keyHelp";
 import { placeToAdd } from "../logic/songSignature";
 import { meterOf } from "../logic/timed";
 import type { View } from "../types";
@@ -8,6 +8,7 @@ import { OpButton } from "./OpButton";
 
 /** 再生位置の小節から、拍子を変えるボタンと、テンポを変えるボタン。 */
 export function AddFlags({ view, top }: { view: View; top: Pick<TopHand, "signature" | "tempo"> }) {
+  const { tooltipOf } = useKeyNames();
   const meter = meterOf(view.project);
   const at = Number(usePlayhead(view, ({ beats }) => String(placeToAdd(meter, beats))));
   return (

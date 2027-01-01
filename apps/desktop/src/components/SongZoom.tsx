@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
+import { useKeyNames } from "../hooks/useKeys";
 import type { SongHand } from "../hooks/useSongHand";
 import type { SongEdits } from "../hooks/useSongTime";
-import { tooltipOf } from "../logic/keyHelp";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
 import { AddFlags } from "./AddFlags";
@@ -25,6 +25,7 @@ interface Props {
 
 /** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、拍子とテンポの変化を置くボタンと、すべてを曲に戻すボタン。 */
 export function SongZoom({ hand, view, away, run, lined, toggleLine, time, top }: Props) {
+  const { tooltipOf } = useKeyNames();
   return (
     <div className="song-zoom">
       <OpButton

@@ -1,7 +1,7 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { NoteHand } from "../hooks/useNoteChoice";
 import type { NoteDrag } from "../hooks/useNoteDrag";
 import { keyNote, keyPlays } from "../logic/keyFocus";
-import { shortcutOf } from "../logic/keyHelp";
 import { noteBox, noteName } from "../logic/rollMath";
 import type { Note } from "../types";
 import { OpButton } from "./OpButton";
@@ -17,11 +17,10 @@ interface Props {
   hand: Pick<NoteHand, "only" | "toggle">;
 }
 
-/** ノートに効くキー (登録簿から)。 */
-const NOTE_KEYS = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
-
 /** ピアノロールのノート 1 つ。 */
 export function NoteButton({ note, clipBeats, lowest, chosen, moving, noteDrag, hand }: Props) {
+  const { shortcutOf } = useKeyNames();
+  const keys = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
   const { begin, handlers, remove } = noteDrag;
   return (
     <OpButton
@@ -29,7 +28,7 @@ export function NoteButton({ note, clipBeats, lowest, chosen, moving, noteDrag, 
       className={`note${chosen ? " chosen" : ""}${moving ? " dragging" : ""}`}
       aria-pressed={chosen}
       aria-label={`${noteName(note.pitch)} ${note.start} 拍目のノート。ダブルクリックで削除、ドラッグで移動`}
-      title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity} — ${NOTE_KEYS}`}
+      title={`${noteName(note.pitch)} · ${note.start} 拍目 · 長さ ${note.length} · 強さ ${note.velocity} — ${keys}`}
       {...keyNote(note.id)}
       {...keyPlays}
       style={noteBox(note, clipBeats, lowest)}

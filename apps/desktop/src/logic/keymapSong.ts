@@ -192,6 +192,6 @@ export const SONGS = [
     "placement_move",
     "曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
     ["arrange_move", "arrange_trim", "placements_move", "placements_copy"],
-    "配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは ⌘D",
+    "配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは {placement_duplicate}",
   ),
 ] as const satisfies readonly Operation[];

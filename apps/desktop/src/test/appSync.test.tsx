@@ -36,7 +36,7 @@ const faster = () => screen.getByRole("button", { name: "テンポを上げる" 
 const status = () => screen.getByRole("contentinfo").textContent;
 /** これまでに送った依頼の、答えの届き方。まだ届いていないものは `incomplete` (`settledResults` は、それも数える)。 */
 const answers = () => vi.mocked(api.execute).mock.settledResults.map((one) => one.type);
-const ANSWERED = ["fulfilled", "fulfilled", "fulfilled", "fulfilled"];
+const ANSWERED = ["fulfilled", "fulfilled", "fulfilled", "fulfilled", "fulfilled"];
 
 // レビュー (#77、#84): 届いた順に表示を置き換えていたので、応答と external_change が逆の順で届くと、古い表示が残っていた。
 test("an answer that arrives after a newer change from the CLI does not put the older state back", async () => {
@@ -55,7 +55,7 @@ test("an answer that arrives after a newer change from the CLI does not put the 
   deliver();
   // 画面が、遅れた答えを採り終えるまで。長く止めたときに下の帯に出る「応答待ち…」も、ここで消えている。
   await settled();
-  // 起動時の show と audio_status と midi_status、それに、この依頼。音声を余分に読んでいれば、ここで数が合わない。
+  // 起動時の show と audio_status と midi_status と keys、それに、この依頼。音声を余分に読んでいれば、ここで数が合わない。
   expect(answers()).toEqual(ANSWERED);
   expect(audioAsked()).toEqual(["audio_status"]);
   // 古い応答 (121) で上書きしない。下の帯も、いちばん新しい操作のまま。
@@ -80,7 +80,7 @@ test("a late answer about the previous document is not drawn over the new one", 
   expect(answers()).toContain("incomplete");
   deliver();
   await settled();
-  // 文書が替わっても、音声は読み直さない (起動時の show と audio_status と midi_status、それに、この依頼)。
+  // 文書が替わっても、音声は読み直さない (起動時の show と audio_status と midi_status と keys、それに、この依頼)。
   expect(answers()).toEqual(ANSWERED);
   expect(audioAsked()).toEqual(["audio_status"]);
   expect(screen.getByText("90.00")).toBeDefined();
@@ -129,8 +129,8 @@ test("clicks made before the first answer wait their turn and expect what the an
   fireEvent.click(faster());
   fireEvent.click(faster());
   await vi.waitFor(() => {
-    // 起動時の show と audio_status と midi_status、それに、最初の 1 つ。
-    expect(vi.mocked(api.execute).mock.calls).toHaveLength(4);
+    // 起動時の show と audio_status と midi_status と keys、それに、最初の 1 つ。
+    expect(vi.mocked(api.execute).mock.calls).toHaveLength(5);
   });
   expect(requests()).toHaveLength(1);
   expect(audioAsked()).toEqual(["audio_status"]);

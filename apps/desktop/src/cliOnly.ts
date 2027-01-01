@@ -17,16 +17,11 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
 };
 
-const KEYS_SOON = "キーを替える欄は、次の変更で、ショートカットの一覧に入れる (#95)";
-
 /**
  * 画面にまだ操作がなく、CLI からしか送れない依頼 (Request の op: 新規・開く・保存など、Command ではない操作)。
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
-  keys: KEYS_SOON,
-  keys_reset: KEYS_SOON,
-  keys_set: KEYS_SOON,
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   midi_send:

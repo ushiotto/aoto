@@ -1,17 +1,31 @@
 import type { ComponentProps } from "react";
+import { useKeyNames } from "../hooks/useKeys";
 import type { TopHand } from "../hooks/useSongTop";
 import { SongRuler } from "./SongRuler";
 import { SongZoom } from "./SongZoom";
 
-type Props = ComponentProps<typeof SongZoom> & { top: TopHand };
+type Props = ComponentProps<typeof SongZoom> & {
+  top: TopHand;
+  /** 曲に、まだ何も置いていない。 */
+  isEmpty: boolean;
+};
 
-/** 曲の画面の上の行: 道具のボタンと、目盛り。 */
-export function SongTop(props: Props) {
-  const { top, hand, view } = props;
+/** 1 つの文字列で書く: JSX の行の折り返しは、空白になって見える。 */
+const emptyText = (remove: string): string =>
+  "曲はまだ空です。Session の画面で、シーンの横か、開いたクリップの上の「+曲」を押すと、ここに並びます。" +
+  `置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。${remove} で消す)。`;
+
+/** 曲の画面の上の行: 道具のボタンと、目盛り。曲が空なら、その下に、はじめ方。 */
+export function SongTop({ isEmpty, ...zoom }: Props) {
+  const { shortcutOf } = useKeyNames();
+  const { top, hand, view } = zoom;
   return (
-    <div className="song-top">
-      <SongZoom {...props} />
-      <SongRuler lane={hand.lane} top={top} seen={hand.seen} width={hand.width} project={view.project} />
-    </div>
+    <>
+      <div className="song-top">
+        <SongZoom {...zoom} />
+        <SongRuler lane={hand.lane} top={top} seen={hand.seen} width={hand.width} project={view.project} />
+      </div>
+      {isEmpty && <p className="song-empty">{emptyText(shortcutOf("placement_remove"))}</p>}
+    </>
   );
 }
