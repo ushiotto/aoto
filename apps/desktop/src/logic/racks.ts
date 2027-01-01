@@ -5,12 +5,12 @@
 import type { Device, DeviceId, Rack, RackChain, RackChainId, RackId } from "../types";
 import type { ChainHost } from "./host";
 
-export const racksOf = (host: ChainHost): readonly Rack[] => host.racks ?? [];
+export const racksOf = (host: Pick<ChainHost, "racks">): readonly Rack[] => host.racks ?? [];
 
 export const membersOf = (rack: Rack): readonly DeviceId[] => rack.chains.flatMap(({ devices }) => devices);
 
 /** デバイスの入っているラックとチェーン。ラックの外なら null。 */
-export function homeOf(host: ChainHost, device: DeviceId): { rack: Rack; chain: RackChain } | null {
+export function homeOf(host: Pick<ChainHost, "racks">, device: DeviceId): { rack: Rack; chain: RackChain } | null {
   for (const rack of racksOf(host)) {
     const chain = rack.chains.find(({ devices }) => devices.includes(device));
     if (chain !== undefined) return { rack, chain };
@@ -131,8 +131,12 @@ export const chainRows = (host: ChainHost, number: number, rack: Rack): ChainRow
   });
 
 /** 空のチェーンが、何をするか。 */
-export const emptyText = ({ muted }: RackChain): string =>
-  muted ? "デバイスなし。ミュートを外すと、入った音がそのまま出る" : "デバイスなし。入った音がそのまま出ている";
+export function emptyText({ bypassed = false }: Rack, { muted }: RackChain): string {
+  if (muted) return "デバイスなし。ミュートを外すと、入った音がそのまま出る";
+  return bypassed
+    ? "デバイスなし。ラックのバイパスを外すと、入った音がそのまま出る"
+    : "デバイスなし。入った音がそのまま出ている";
+}
 
 /** ラックの、読み上げの名前。もうなければ、番号は出ない。 */
 export function rackName(host: ChainHost, rack: RackId): string {

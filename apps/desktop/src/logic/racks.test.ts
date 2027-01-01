@@ -70,6 +70,8 @@ test("a row says name, gain, mute and how many devices, on the screen and aloud"
   ]);
   expect(texts.map(({ count }) => count)).toEqual(["1", "2", "空"]);
   expect([-70, -0.04, 0, 5.96].map((db) => gainText(db))).toEqual(["-70 dB", "0 dB", "0 dB", "6 dB"]);
-  expect(emptyText(chainOfRack(1, []))).toContain("出ている");
-  expect(emptyText(chainOfRack(1, [], { muted: true }))).toContain("ミュートを外すと");
+  const [empty, muted] = [chainOfRack(1, []), chainOfRack(1, [], { muted: true })];
+  expect(emptyText(RACK, empty)).toContain("出ている");
+  expect(emptyText({ ...RACK, bypassed: true }, empty)).toContain("バイパスを外すと");
+  expect(emptyText(RACK, muted)).toContain("ミュートを外すと");
 });

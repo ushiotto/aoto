@@ -920,6 +920,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 にマクロを足す` | クリック | `macro_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 にチェーンを足す` | クリック | `rack_chain_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 をほどく` | クリック | `rack_ungroup` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 をバイパスする` | クリック | `rack_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 を消す` | クリックして Yes | `rack_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 1 マクロ 1` | 左右にドラッグ | `macro_set` |
@@ -940,6 +941,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 にマクロを足す` | クリック | `macro_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 にチェーンを足す` | クリック | `rack_chain_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 をほどく` | クリック (いまは押せない) | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 をバイパスする` | クリック | `rack_set_bypass` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を消す` | クリックして Yes | `rack_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackMacros › MacroKnob › ParamDial › Knob | slider | `<track> ラック 2 マクロ 1 <macro>` | 左右にドラッグ | `macro_set` |

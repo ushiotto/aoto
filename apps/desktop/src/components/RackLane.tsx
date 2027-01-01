@@ -50,7 +50,7 @@ export function RackLane({ dropLast, card, grasp, onAdded, onPresets, ...head }:
           />
         </ChainTools>
       )}
-      {open && chain.devices.length === 0 && <p className="device-note">{emptyText(chain)}</p>}
+      {open && chain.devices.length === 0 && <p className="device-note">{emptyText(rack, chain)}</p>}
       {open && chain.devices.length > 0 && (
         <ol className="rack-devices">{chain.devices.map((device) => card(device))}</ol>
       )}
