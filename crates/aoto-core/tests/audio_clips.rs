@@ -494,5 +494,5 @@ fn the_random_edits_reach_long_clips() {
             Command::EnvelopeSet { points, .. } if points.iter().any(|own| own.beat > 1_024.0)
         ));
     }
-    assert!(long > 20 && far > 5, "{long} {far}");
+    assert!(long > 10 && far > 10, "{long} {far}");
 }

@@ -228,8 +228,8 @@ fn clip_value(param: ClipParam) -> impl Strategy<Value = f32> {
 /// クリップの長さ。短いものと、通らないものと、中身ごとの上限 (`ClipContent::most_beats`) の両側。
 fn clip_beats() -> impl Strategy<Value = f64> {
     prop_oneof![
-        4 => -1.0f64..12.0,
-        1 => prop::sample::select(vec![1_024.0, 1_024.5, 9_000.0, 16_384.0, 16_385.0]),
+        3 => -1.0f64..12.0,
+        2 => prop::sample::select(vec![1_024.0, 1_024.5, 9_000.0, 16_384.0, 16_385.0]),
     ]
 }
 
@@ -265,7 +265,7 @@ pub fn audio_clips() -> impl Strategy<Value = Command> {
             Command::ClipSetSound { track, scene, param, value }
         }),
         1 => (on(), at()).prop_map(|(track, scene)| Command::ClipClear { track, scene }),
-        2 => (on(), at(), clip_beats())
+        4 => (on(), at(), clip_beats())
             .prop_map(|(track, scene, beats)| Command::ClipSetLength { track, scene, beats }),
         1 => (on(), at(), note(), 0u8..140).prop_map(|(track, scene, note, velocity)| {
             Command::NoteSetVelocity { track, scene, note, velocity }

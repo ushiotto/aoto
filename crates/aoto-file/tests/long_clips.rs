@@ -8,7 +8,7 @@ mod contents;
 mod opening;
 
 use aoto_cases::stored::fixture;
-use aoto_core::{Command, Project};
+use aoto_core::{Command, Project, Track};
 use contents::{json_of, without_history};
 use opening::opens;
 use serde_json::{json, Value};
@@ -19,7 +19,7 @@ fn sample() -> Value {
 
 /// クリップの長さと、線の点の、いちばん遠いもの。
 fn furthest(project: &Project) -> (f64, f64) {
-    let clips = || project.tracks.iter().flat_map(|own| own.every_clip());
+    let clips = || project.tracks.iter().flat_map(Track::every_clip);
     let lines = clips().flat_map(|own| &own.envelopes);
     let beats = lines.flat_map(|own| own.points.iter().map(|point| point.beat));
     (
