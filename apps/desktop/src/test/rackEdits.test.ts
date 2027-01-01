@@ -34,7 +34,7 @@ function rackWords(edit: Edit): string | null {
     return canGroup(host, device) ? groupRefusal(host, device) : none;
   }
   const rack = oneOf(racksOf(host), edit.rack);
-  if (edit.rule === "ungroup") return ungroupRefusal(rack);
+  if (edit.rule === "ungroup") return ungroupRefusal(host, rack);
   if (edit.rule === "add") return addRefusal(rack);
   const chain = oneOf(rack.chains, edit.chain);
   return edit.rule === "remove" ? chainRemoveRefusal(rack, chain) : duplicateRefusal(host, rack, chain);
@@ -48,6 +48,7 @@ const RACK_WORDS: Readonly<Record<string, string>> = {
   "Rack.NotAtUnity": "先に、0 dB に",
   "Rack.Silenced": "先に、ミュートを外して",
   "Rack.Bypassed": "先に、ラックのバイパスを外して",
+  "Rack.TooManyLines": "の線が 33 本になります (32 本まで)",
   "Rack.TooManyChains": "チェーンは 4 本まで",
   "Rack.OnlyChain": "最後の 1 本は消せません",
   "Rack.LastDevices": "デバイスのある最後のチェーン",
