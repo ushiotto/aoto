@@ -146,6 +146,9 @@ export function useDocumentSession(): DocumentSession {
     onSamples: (change) => {
       emit({ kind: "samples", change });
     },
+    onSeen: (change) => {
+      emit({ kind: "seen", change });
+    },
   });
 
   const failed = useCallback((error: string) => {

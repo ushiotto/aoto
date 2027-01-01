@@ -2,11 +2,10 @@
 
 use std::sync::Arc;
 
-use aoto_core::Project;
-use aoto_ipc::{Looked, Numbered, Protection, View};
+use aoto_ipc::{Looked, Numbered, OnScreen, Protection, View};
 
 use crate::keeping::Parting;
-use crate::later::Later;
+use crate::later::{Later, Looking, Sight};
 use crate::recovery::Gate;
 
 /// [`crate::App::execute_apart`] の答え。通った編集が、落ちても戻ると決まるまで、取り出せない ([`Withheld::wait`])。
@@ -30,10 +29,13 @@ pub trait Shielded {
     fn shield(&mut self, protection: Protection);
 
     /// 載っているプロジェクト。答えが断りなら `None`。
-    fn project(&self) -> Option<&Project>;
+    fn project(&self) -> Option<&OnScreen>;
 
     /// 錠を放してから分かったものを入れる。
     fn fill(&mut self, looked: Looked);
+
+    /// 音声ファイルを見終わるのを待たずに渡す ([`Sight::after`])。画面に渡さない表示では、何も言うところがない。
+    fn still_looking(&mut self, _after: u64) {}
 }
 
 impl Shielded for View {
@@ -41,7 +43,7 @@ impl Shielded for View {
         self.protection = protection;
     }
 
-    fn project(&self) -> Option<&Project> {
+    fn project(&self) -> Option<&OnScreen> {
         Some(&self.project)
     }
 
@@ -55,12 +57,16 @@ impl Shielded for Numbered {
         *self.protection_mut() = protection;
     }
 
-    fn project(&self) -> Option<&Project> {
+    fn project(&self) -> Option<&OnScreen> {
         Some(&self.project)
     }
 
     fn fill(&mut self, looked: Looked) {
         Self::fill(self, looked);
+    }
+
+    fn still_looking(&mut self, after: u64) {
+        Self::still_looking(self, after);
     }
 }
 
@@ -71,13 +77,19 @@ impl<T: Shielded, E> Shielded for Result<T, E> {
         }
     }
 
-    fn project(&self) -> Option<&Project> {
+    fn project(&self) -> Option<&OnScreen> {
         self.as_ref().ok()?.project()
     }
 
     fn fill(&mut self, looked: Looked) {
         if let Ok(value) = self {
             value.fill(looked);
+        }
+    }
+
+    fn still_looking(&mut self, after: u64) {
+        if let Ok(value) = self {
+            value.still_looking(after);
         }
     }
 }
@@ -107,6 +119,25 @@ impl<T: Shielded> Withheld<T> {
             self.value.shield(gate.wait());
         }
         self.finished()
+    }
+
+    /// [`Withheld::wait`] と同じだけ待って取り出す。ただし、音声ファイルは見ず、見ることを切り離して返す: 答えないドライブに、答えを
+    /// 待たせない。見えたものは [`Shielded::fill`] で入れる。アプリの錠を放してから呼ぶのも、同じ。
+    pub fn apart(mut self) -> (T, Looking) {
+        if let Some(gate) = self.gate.take() {
+            self.value.shield(gate.wait());
+        }
+        let look = self.later.as_mut().and_then(|later| later.look.take());
+        let look = look.zip(self.value.project().map(OnScreen::shared));
+        let parting = std::mem::take(&mut self.parting);
+        // 残るのは、絵を描くことだけ。頼んだのが絵でなければ、何もない。
+        let later = self.later.take_if(|later| later.picture.is_some());
+        let mut value = self.value;
+        let drawn = later.zip(value.project());
+        if let Some(drawn) = drawn.map(|(later, project)| later.done(project)) {
+            value.fill(drawn);
+        }
+        (value, Looking { look, parting })
     }
 
     /// 音声ファイルを見ずに取り出すようにする: 答えを受け取る者が、ファイルの状態を読まないとき (画面の、波形の絵)。

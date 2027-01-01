@@ -5,7 +5,7 @@ use std::time::Duration;
 use aoto_app::Order;
 use aoto_ipc::{
     ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, SendTurn,
-    Windowed,
+    SoundsSeen, Windowed,
 };
 use tauri::{Emitter, Manager};
 
@@ -43,7 +43,7 @@ fn in_turn(
     let look = |look| crate::looking::within_limit(&state.looking, look);
     let fetched = ahead.map(|ahead| ahead.read_by(look));
     let saving;
-    let view = {
+    let (view, shown) = {
         let mut app = state.app();
         if turn.is_some_and(|turn| state.silence.covers(turn)) {
             return Err(aoto_app::Error::Silenced);
@@ -69,9 +69,9 @@ fn in_turn(
                 Request::SampleOutline { .. } | Request::TableOutline { .. }
             );
         if picture {
-            view.without_look()
+            (view.without_look(), false)
         } else {
-            view
+            (view, from_window)
         }
     };
     if let Some(asked) = saving {
@@ -81,7 +81,12 @@ fn in_turn(
             return saved;
         }
     }
-    let mut view = view.wait()?;
+    // 画面には、ドライブの答えを待たせない。CLI には、いつも見終えたものを返す。
+    let mut view = if shown {
+        state.seeing.finish(view)
+    } else {
+        view.wait()
+    }?;
     if matches!(request, Request::MidiSend { .. }) {
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
         state.play_deck();
@@ -201,6 +206,13 @@ pub fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
             report(format_args!("cli connection disabled: {e}"));
             None
         }
+    }
+}
+
+/// 「まだ見ている途中」と答えた音声ファイルの状態が見えたことを、画面に知らせる ([`crate::seeing`])。
+pub fn tell_sounds_seen(handle: &tauri::AppHandle, seen: &SoundsSeen) {
+    if let Err(e) = handle.emit("sounds_seen", seen) {
+        report(format_args!("could not notify the window: {e}"));
     }
 }
 

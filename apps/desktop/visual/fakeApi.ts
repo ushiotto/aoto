@@ -183,6 +183,7 @@ const fake: typeof Api = {
   ...performances,
   onJobEnded: () => Promise.resolve(() => {}),
   onSamplesChanged: () => Promise.resolve(() => {}),
+  onSoundsSeen: () => Promise.resolve(() => {}),
   onMeters(handler) {
     hearMeters = handler;
     handler(metersNow(stage()));
@@ -218,6 +219,7 @@ export const {
   onPerformanceChanged,
   wantPerformance,
   onSamplesChanged,
+  onSoundsSeen,
   onMeters,
   onFileDrag,
   onCloseRequested,

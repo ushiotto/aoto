@@ -21,6 +21,7 @@ import type {
   RecordingChange,
   Request,
   SentView,
+  SoundsSeen,
 } from "./types";
 
 /**
@@ -112,6 +113,14 @@ export const wantPerformance = (): Promise<void> => emit("performance_wanted");
  */
 export const onJobEnded = (handler: (end: JobEnd) => void): Promise<() => void> =>
   listen<JobEnd>("job_ended", (e) => {
+    handler(e.payload);
+  });
+
+/**
+ * 「まだ見ている途中」と答えた音声ファイルの状態が見えた (src/logic/onDisk.ts)。購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onSoundsSeen = (handler: (change: SoundsSeen) => void): Promise<() => void> =>
+  listen<SoundsSeen>("sounds_seen", (e) => {
     handler(e.payload);
   });
 

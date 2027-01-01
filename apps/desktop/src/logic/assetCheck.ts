@@ -44,7 +44,10 @@ const without = (checked: Checked, gone: (id: AssetId, state: AssetStatus) => bo
 export function stillChecked(checked: Checked | null, before: View | null, after: View): Checked | null {
   const now = checkedFor(checked, after);
   if (now === null || before === null) return now;
-  const moved = (id: AssetId) => seenState(before, id) !== seenState(after, id);
+  const moved = (id: AssetId) => {
+    const was = seenState(before, id);
+    return was !== undefined && was !== seenState(after, id);
+  };
   const mended = (id: AssetId) => !isRead(before, id) && isRead(after, id);
   return without(now, (id, state) => moved(id) || (state !== "ok" && mended(id)));
 }

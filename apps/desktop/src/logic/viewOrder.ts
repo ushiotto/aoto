@@ -2,12 +2,13 @@
 import type { DocumentId, Job, ProtectionChange, View } from "../types";
 import { lineIn, withLine } from "./lineContent";
 import { contentIn, withContent } from "./clipContent";
+import { keepingSeen, withDiskOf } from "./onDisk";
 import { withSongs } from "./songContent";
 
 /**
  * 文書の名前 (`<出どころ>.<世代>`) の出どころ。アプリの起動 1 回ごとに変わる。
  */
-function originOf(document: DocumentId): string {
+export function originOf(document: DocumentId): string {
   return document.slice(0, document.lastIndexOf("."));
 }
 
@@ -57,15 +58,9 @@ export function isSame(incoming: View, shown: View): boolean {
  * 採ったもの。
  */
 export function refreshed(shown: View, incoming: View): View {
-  const { asset_files: _files, asset_folder: _folder, asset_help: _help, samples: _samples, ...rest } = shown;
-  const { asset_files: files, asset_folder: folder, asset_help: help, samples } = incoming;
-  return {
-    ...rest,
-    ...(files && { asset_files: files }),
-    ...(folder !== undefined && { asset_folder: folder }),
-    ...(help !== undefined && { asset_help: help }),
-    ...(samples && { samples }),
-  };
+  const { samples: _samples, ...rest } = withDiskOf(shown, keepingSeen(incoming, shown));
+  const { samples } = incoming;
+  return { ...rest, ...(samples && { samples }) };
 }
 
 /** アプリが書く通し番号の形: 10 進の数字だけで、余分な 0 を前に付けない (`aoto_ipc::View` の `sequence`)。 */

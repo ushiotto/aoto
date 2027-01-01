@@ -76,8 +76,8 @@ mod view;
 
 pub use answer::{Answer, AssetAnswer, Open, Response, ResultOf, Shown};
 pub use assets::{
-    AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, Imported, LeftAsset, LeftBehind,
-    QuarantinedAssets,
+    AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, FilesSeen, Imported, LeftAsset,
+    LeftBehind, OnDisk, QuarantinedAssets, SoundsSeen,
 };
 pub use audio::{
     AudioChange, AudioDevice, AudioEvent, AudioEventKind, AudioFailure, AudioOutcome, AudioRefusal,

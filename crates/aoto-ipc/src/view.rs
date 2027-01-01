@@ -84,14 +84,20 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub audio: Option<AudioReport>,
-    /// 使っている音声ファイルの状態 (`project.assets` と同じ順)。1 つもなければ、項目ごと出ない。
+    /// 使っている音声ファイルの状態 (`project.assets` と同じ順)。
     /// 答えるたびにディスクを見るので、通し番号が同じでも、外でファイルが動かされれば変わる。
-    #[serde(default, rename = "asset_files", skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<AssetState>>", optional))]
+    ///
+    /// JSON では、`asset_folder`・`asset_help` と一緒に `on_disk` ([`crate::OnDisk`]) になる。書くのは [`Windowed`]: ここからは書かない。
+    /// 音声ファイルを使っていなければ、項目ごと出ない。
+    #[serde(skip_serializing)]
+    #[cfg_attr(
+        feature = "ts",
+        ts(rename = "on_disk", as = "Option<crate::OnDisk>", optional)
+    )]
     pub assets: Vec<AssetState>,
     /// 音声ファイルを使っているとき: そのフォルダ。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(skip_serializing)]
+    #[cfg_attr(feature = "ts", ts(skip))]
     pub asset_folder: Option<String>,
     /// 使っている音と、ウェーブテーブルの表 (`project.assets` と同じ順) の、読み込みの状態。`ready` のほかは、そのトラックは鳴らない。
     /// `asset_files` はファイルが**いま**どう見えるか、こちらは鳴らす側が何を持っているか: 読み込んだあとにファイルがなくなっても、
@@ -115,9 +121,9 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub line_detail: Option<Box<LineDetail>>,
-    /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    /// 足りない音声ファイルがあるとき: 探したフォルダと、戻し方。JSON では `on_disk` の中。
+    #[serde(skip_serializing)]
+    #[cfg_attr(feature = "ts", ts(skip))]
     pub asset_help: Option<String>,
     /// この依頼が、行き先に写せなかった音声ファイル。もとのフォルダに、そのまま残っている。ほかの答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +255,8 @@ pub struct View {
 /// 答えのうち、アプリの錠を放してから分かるもの。[`View`] の同じ名前の項目に入る。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Looked {
+    /// アプリが始まってから何回めに見たものか ([`FilesSeen::look`])。見ていなければ `None`。
+    pub look: Option<u64>,
     pub assets: Vec<AssetState>,
     pub asset_folder: Option<String>,
     pub asset_help: Option<String>,
@@ -260,6 +268,7 @@ impl View {
     /// 錠を放してから分かったものを入れる。
     pub fn fill(&mut self, looked: Looked) {
         let Looked {
+            look: _,
             assets,
             asset_folder,
             asset_help,
