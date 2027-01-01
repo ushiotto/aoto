@@ -11,7 +11,7 @@ use aoto_core::{
 use proptest::prelude::*;
 
 /// 先のいまの値の、範囲の中の位置。
-fn place_now(mapping: Mapping, project: &Project) -> Option<f64> {
+fn place_now(mapping: &Mapping, project: &Project) -> Option<f64> {
     mapping.place(mapping.current(project)?)
 }
 
@@ -133,7 +133,7 @@ proptest! {
             let found = mapping.value_at(value).expect("value");
             session.dispatch(&mapping.set(found).expect("command")).expect("accepted");
             prop_assert_eq!(mapping.current(session.project()), Some(found));
-            let place = place_now(mapping, session.project()).expect("place");
+            let place = place_now(&mapping, session.project()).expect("place");
             prop_assert!((0.0..=1.0).contains(&place));
             if let ParamValue::Number(number) = found {
                 prop_assert!(number >= range.from.min(range.to) && number <= range.from.max(range.to));
@@ -691,11 +691,11 @@ fn a_control_on_a_macro_is_macro_set_at_every_position() {
             hand.dispatch(&set).expect("set");
             assert_eq!(knob.project(), hand.project(), "{host} {value}");
             assert_eq!(mapping.current(knob.project()), Some(found));
-            let place = place_now(mapping, knob.project()).expect("place");
+            let place = place_now(&mapping, knob.project()).expect("place");
             assert!((place - share_of(value)).abs() < 1e-6, "{value}: {place}");
         }
         // 先が 1 つずれても、位置は変わらない。
-        let place = place_now(mapping, knob.project());
+        let place = place_now(&mapping, knob.project());
         let device = if host == "1" { 2 } else { 1 };
         let param = if host == "1" {
             ParamId::DriveDb
@@ -709,7 +709,7 @@ fn a_control_on_a_macro_is_macro_set_at_every_position() {
             value: 1.0.into(),
         };
         knob.dispatch(&drift).expect("drift");
-        assert_eq!(place_now(mapping, knob.project()), place);
+        assert_eq!(place_now(&mapping, knob.project()), place);
     }
 }
 
