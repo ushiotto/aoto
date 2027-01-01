@@ -26,8 +26,6 @@ pub(super) struct Gate {
     scout: Option<Scout>,
     /// 先の塊を最後に頼んだブロック。
     asked: u64,
-    /// 鳴らせなかったフレームの、まだ知らせていない数。
-    late: u64,
 }
 
 impl Gate {
@@ -40,7 +38,6 @@ impl Gate {
             hold: 0,
             scout: None,
             asked: 0,
-            late: 0,
         }
     }
 
@@ -49,18 +46,6 @@ impl Gate {
         if self.asked != tape.block() {
             self.asked = tape.block();
             voice.scout().ask(voice, tape);
-            if self.late > 0 && tape.tell_late(self.late) {
-                self.late = 0;
-            }
-        }
-    }
-
-    /// 次の `frames` フレームのうち、塊がなくて鳴らせないものを数える。
-    pub(super) fn count_late(&mut self, voice: &Sampler, tape: &Pieces<'_>, frames: usize) {
-        let mut scout = voice.scout();
-        for _ in 0..frames {
-            self.late += u64::from(!scout.is_there(voice, tape));
-            scout.advance(voice);
         }
     }
 

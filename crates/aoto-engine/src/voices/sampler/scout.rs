@@ -92,6 +92,21 @@ impl Scout {
         }
     }
 
+    /// ここから `frames` フレームのうち、塊がなくて鳴らせない数。
+    pub(in crate::voices) fn missing(
+        mut self,
+        voice: &Sampler,
+        tape: &Pieces<'_>,
+        frames: usize,
+    ) -> u64 {
+        let mut missing = 0;
+        for _ in 0..frames {
+            missing += u64::from(!self.is_there(voice, tape));
+            self.advance(voice);
+        }
+        missing
+    }
+
     pub(in crate::voices) fn advance(&mut self, voice: &Sampler) {
         if !self.0.ended {
             self.0.advance(&voice.patch, voice.kernel);

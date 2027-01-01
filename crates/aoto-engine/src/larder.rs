@@ -23,6 +23,7 @@ pub(crate) mod starts;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+use aoto_core::MAX_TRACKS;
 use aoto_pcm::{Piece, SoundKey};
 use rtrb::{Consumer, Producer, RingBuffer};
 pub use starts::starts;
@@ -48,12 +49,16 @@ pub enum Stay {
 pub enum News {
     /// この塊が、あと `due` フレームで要る (0 なら、もう鳴らすところに来ている)。届くまで、ブロックごとに、また頼む。
     Wanted { place: Place, due: u64 },
-    /// 塊が間に合わず、鳴らせなかったフレームの数。
+    /// 塊が間に合わず、鳴らせなかったフレームの数。次のブロックの頭で、音ごとに 1 つ知らせる (鳴らしていた発音が、もうなくても)。発音ごとに
+    /// 数えるので、交代の途中 (1 ms) は 2 つぶん。読む側が長く受け取らず、そのあいだに [`MISSED`] より多くの音が遅れたら、数えきれない。
     Late { sound: SoundKey, frames: u64 },
 }
 
 /// 1 ブロックに頼める数の目安: 64 トラックの、交代の途中の 2 つずつが、先の塊を 4 つずつ。あふれたぶんは、次のブロックで頼み直す。
 const NEWS: usize = 1_024;
+
+/// 遅れを数えておける音の数: 1 ブロックに鳴らせる音 (トラックごとに、交代の途中の 2 つ) の数。
+const MISSED: usize = 2 * MAX_TRACKS;
 
 #[derive(Debug)]
 enum Order {
@@ -168,6 +173,8 @@ pub struct Larder {
     /// `place` の順。場所は、先に `room` 個ぶん確保してある。
     held: Vec<Shelved>,
     news: RefCell<Producer<News>>,
+    /// まだ知らせていない遅れ。場所は、先に [`MISSED`] 個ぶん確保してある。
+    missed: RefCell<Vec<(SoundKey, u64)>>,
     /// いまのブロックの番号。1 から。
     block: u64,
 }
@@ -176,6 +183,7 @@ impl Larder {
     /// ブロックの頭で呼ぶ: 届いた塊を並べ、返してよい塊のうち、前のブロックで誰も要らなかったものを返す。
     pub fn settle(&mut self) {
         self.block += 1;
+        self.own_up();
         while let Ok(order) = self.orders.pop() {
             match order {
                 Order::Lend(place, piece, stay) => {
@@ -228,8 +236,30 @@ impl Larder {
         }
     }
 
+    /// `sound` を、塊がなくて `frames` フレーム鳴らせなかった。
+    pub(crate) fn miss(&self, sound: SoundKey, frames: u64) {
+        let Ok(mut missed) = self.missed.try_borrow_mut() else {
+            return;
+        };
+        if let Some((_, so_far)) = missed.iter_mut().find(|(own, _)| *own == sound) {
+            *so_far += frames;
+        } else if missed.len() < MISSED {
+            missed.push((sound, frames));
+        }
+    }
+
+    /// 数えた遅れを知らせる。列がいっぱいなら、次のブロックで。
+    fn own_up(&self) {
+        if let Ok(mut missed) = self.missed.try_borrow_mut() {
+            missed.retain(|(sound, frames)| {
+                let (sound, frames) = (*sound, *frames);
+                !self.tell(News::Late { sound, frames })
+            });
+        }
+    }
+
     /// 読む側に知らせる。入れたかを返す。
-    pub(crate) fn tell(&self, news: News) -> bool {
+    fn tell(&self, news: News) -> bool {
         let queue = self.news.try_borrow_mut();
         queue.is_ok_and(|mut queue| queue.push(news).is_ok())
     }
@@ -246,6 +276,7 @@ impl Larder {
 
 impl Drop for Larder {
     fn drop(&mut self) {
+        self.own_up();
         while let Ok(order) = self.orders.pop() {
             if let Order::Lend(place, piece, _) = order {
                 let _ = self.back.push((place, piece));
@@ -284,6 +315,7 @@ pub fn larder(room: usize) -> (Keeper, Larder) {
         back: returning,
         held: Vec::with_capacity(room),
         news: RefCell::new(telling),
+        missed: RefCell::new(Vec::with_capacity(MISSED)),
         block: 1,
     };
     (keeper, larder)

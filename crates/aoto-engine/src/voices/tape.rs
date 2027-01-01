@@ -11,7 +11,7 @@ use std::cell::Cell;
 use aoto_core::SampleRate;
 use aoto_pcm::{Piece, Sample, Streamed, PAD_FRAMES, PIECE_FRAMES};
 
-use crate::larder::{Larder, News, Place};
+use crate::larder::{Larder, Place};
 
 /// 発音が鳴らす音。
 #[derive(Debug, Clone, PartialEq)]
@@ -158,11 +158,11 @@ impl<'a> Pieces<'a> {
         }
     }
 
-    /// 塊がなくて `frames` フレーム鳴らせなかったと知らせる。知らせられたかを返す。
-    pub(super) fn tell_late(&self, frames: u64) -> bool {
-        let sound = *self.sound.key();
-        self.larder
-            .is_some_and(|larder| larder.tell(News::Late { sound, frames }))
+    /// 塊がなくて `frames` フレーム鳴らせなかったと、数えておく。
+    pub(super) fn miss(&self, frames: u64) {
+        if let Some(larder) = self.larder.filter(|_| frames > 0) {
+            larder.miss(*self.sound.key(), frames);
+        }
     }
 
     /// いまのブロックの番号。借りる口がなければ 0。

@@ -289,10 +289,12 @@ fn render_pieces(
             + if gate.write(voice, &tape, gains) {
                 voice.render_from(&tape, None, part)
             } else {
-                gate.count_late(voice, &tape, part.len());
                 let mut heard = [[0.0; 2]; MIXED_AT_ONCE];
                 let heard = heard.get_mut(..part.len()).unwrap_or_default();
+                let scout = voice.scout();
                 let sounded = voice.render_from(&tape, None, heard);
+                // 途中で鳴り終わったら、そこまで。
+                tape.miss(scout.missing(voice, &tape, sounded));
                 for (([l, r], [left, right]), gain) in part.iter_mut().zip(heard).zip(gains) {
                     *l += *left * *gain;
                     *r += *right * *gain;

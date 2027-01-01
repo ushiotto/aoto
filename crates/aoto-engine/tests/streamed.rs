@@ -11,7 +11,9 @@
 )]
 mod sampler_support;
 
-use aoto_core::{AssetSource, ClipParam, Command, Generation, SampleRate, SongPosition};
+use aoto_core::{
+    AssetSource, ClipParam, Command, Generation, LaunchQuantize, SampleRate, SongPosition,
+};
 use aoto_engine::larder::{larder, starts, Keeper, News, Place, Stay};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
@@ -21,6 +23,8 @@ use sampler_support::*;
 
 /// 立ち上げと消すのにかける長さ。
 const FADE: usize = 240;
+/// 離した音が消えるまでのフレーム数。
+const RELEASE: u64 = 240;
 
 /// 同じ 1 つのクリップを、まるごと鳴らす計画と、少しずつ鳴らす計画。
 struct Pair {
@@ -732,4 +736,78 @@ fn a_loop_that_turns_at_once_has_its_start_ready() {
         reader.work(&mut pair, 256);
     }
     assert_eq!(reader.late, 0);
+}
+
+/// 塊のないところで鳴り終わっても、止めても、消しても、鳴らし直しても、鳴らし方を変えても、最後のブロックで欠けたぶんまで、
+/// 1 度ずつ数える。
+#[test]
+fn what_was_missed_just_before_the_end_is_counted_too() {
+    let track = 2.into();
+    let border = PIECE_FRAMES as u64;
+    // 交代の 1 ms は、前の音と次の音の両方が鳴る。
+    const TURN: u64 = 48;
+    // 止めてから (`at` フレームめ)、あと何フレーム欠けるか。
+    let ways: [(Option<Command>, fn(u64) -> u64); 5] = [
+        (None, |at| 6_000 - at),
+        (Some(Command::TrackRemove { track }), |_| 0),
+        // 離してから消えるまで。
+        (Some(Command::TrackStopNow { track }), |_| RELEASE),
+        // 鳴らし直すと、はじめの 1,000 フレームは塊がある。
+        (Some(launch()), |_| TURN + 5_000),
+        (Some(set(ClipParam::GainDb, -6.0)), |at| TURN + 6_000 - at),
+    ];
+    for (command, after) in ways {
+        for block in [64, 300, 441] {
+            let mut pair = Pair::new(&[vec![0.5; 2 * PIECE_FRAMES]], SR);
+            pair.run(Command::LaunchSetQuantize {
+                quantize: LaunchQuantize::None,
+            });
+            pair.run(Command::ClipSetRegion {
+                track,
+                scene: 1.into(),
+                start: border - 1_000,
+                end: border + 5_000,
+            });
+            pair.run(launch());
+            let (mut keeper, kept) = larder(4);
+            pair.lend(&mut keeper, 0);
+            let mut engine = Engine::new(SR);
+            engine.stock(kept);
+            let mut reader = Reader::new(keeper, usize::MAX / 2);
+            let (mut done, mut told) = (0, None);
+            while done < 12_000 {
+                if done >= 3_000 && told.is_none() {
+                    told = Some(done as u64);
+                    command
+                        .iter()
+                        .cloned()
+                        .for_each(|command| pair.run(command));
+                }
+                let [_, other] = pair.plans();
+                render(&mut engine, &other, block);
+                reader.work(&mut pair, block);
+                done += block;
+            }
+            let at = told.expect("止めた");
+            assert_eq!(reader.late, at - 1_000 + after(at), "{command:?} {block}");
+        }
+    }
+}
+
+/// 最後のブロックで欠けたぶんは、エンジンがなくなるときに知らせる。
+#[test]
+fn what_was_missed_in_the_last_block_of_all_is_told() {
+    let mut pair = Pair::new(&[vec![0.5; 2 * PIECE_FRAMES]], SR);
+    pair.run(launch());
+    let (keeper, kept) = larder(4);
+    let mut engine = Engine::new(SR);
+    engine.stock(kept);
+    let [_, other] = pair.plans();
+    render(&mut engine, &other, 700);
+    let mut reader = Reader::new(keeper, usize::MAX / 2);
+    reader.work(&mut pair, 700);
+    assert_eq!(reader.late, 0);
+    drop(engine);
+    reader.work(&mut pair, 0);
+    assert_eq!(reader.late, 700);
 }
