@@ -40,3 +40,17 @@ test("a sound that is not loaded is not asked about, and one with no tempo says 
   expect(face().getByText("テンポは分からない: 短すぎて、比べられない")).toBeDefined();
   expect(face().queryByRole("button", { name: /を使う/u })).toBeNull();
 });
+
+test("the tempo of the clip before is not said of the clip as it is now", async () => {
+  await openClip({ samples: states() });
+  await settled();
+  expect(face().queryByText(/聞こえたテンポ/u)).not.toBeNull();
+  // 次の答えは、届かない。
+  const late = vi.fn<typeof api.read>().mockReturnValue(new Promise(() => {}));
+  vi.mocked(api.read).mockImplementation(late);
+  changed(1, { project: song({}, audioClip({ id: 51, asset: PAD.id })), samples: states() });
+  await settled();
+  expect(late).toHaveBeenCalled();
+  expect(face().queryByText(/聞こえたテンポ/u)).toBeNull();
+  expect(face().queryByRole("button", { name: /を使う/u })).toBeNull();
+});
