@@ -25,6 +25,8 @@ pub const BEAT_TEMPOS: (f64, f64) = (60.0, 220.0);
 /// 大きいほう: うなりの周期を、拍と取り違えない。
 const LEAD: f64 = 0.3;
 const SOFT_LEAD: f64 = 2.5;
+/// 打音の裏づけがなく、増え方が拍のこれより広い幅に散らばる音は、拍の場所を言えない ([`bar::spread`])。
+const SOFT: f64 = 0.23;
 
 /// 推定した、テンポと 1 拍め。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +46,8 @@ pub enum NoBeat {
     TooShort,
     /// くり返しが、偶然と見分けられない。
     NoPulse,
+    /// 打音がなく、ゆっくりふくらむだけなので、拍がどこにあるか (あるかどうかも) 言えない。
+    Soft,
     /// 半分でも倍でもない 2 つのテンポが、同じくらい合う。
     Torn { one: f64, other: f64 },
     /// テンポが動きすぎて、1 つの数では言えない。
@@ -98,6 +102,10 @@ impl BeatFinder {
         let reading = readings.first().ok_or(NoBeat::NoPulse)?;
         let hits = hits.finish();
         let (beat, confirmed) = grid::fit(&curve, (span.start, reading), &hits, (frames, rate))?;
+        let heard = curve.whole.get(span).unwrap_or_default();
+        if !confirmed && bar::spread(heard, reading.beat) > SOFT {
+            return Err(NoBeat::Soft);
+        }
         // 半分と倍と、ゆれの中の隣のテンポは、別の答えに数えない。
         let rival = readings.iter().find(|it| {
             let times = it.beat / reading.beat;

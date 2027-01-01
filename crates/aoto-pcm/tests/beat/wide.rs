@@ -186,7 +186,7 @@ fn hard(rng: &mut Rng) -> (Canvas, Truth) {
     on.clip(rng.ratio(1.5, 30.0));
     if rng.chance(0.6) {
         // 16 分の、1 小節でくり返すうるさい音。
-        let level = rng.between(0.15, 0.9);
+        let level = rng.ratio(0.15, 2.0);
         let steps: Vec<(f64, f64)> = (0..16)
             .map(|_| {
                 (
@@ -239,27 +239,32 @@ fn bass(rng: &mut Rng) -> (Canvas, Truth) {
     (on, truth(&clock, true))
 }
 
-/// 伸びる和音。立ち上がりは 5〜250 ms。
+/// 伸びる和音。立ち上がりは 5〜400 ms で、まっすぐにも、あとから急にも。余韻は、次の和音に重なることもある。
 fn pads(rng: &mut Rng) -> (Canvas, Truth) {
     let bpm = rng.ratio(65.0, 160.0);
     let beat = 60.0 / bpm;
-    let bars = (1 + whole(18.0 / beat / 4.0)).max(4);
+    let bars = whole(18.0 / beat / 4.0).max(3) + 1;
     let clock = Clock::steady(0.0, bpm, bars * 4);
     let mut on = Canvas::new(44_100, bars as f64 * 4.0 * beat);
-    let (swell, fall) = (rng.ratio(0.005, 0.25), rng.between(0.02, 0.3));
+    let (swell, fall) = (rng.ratio(0.005, 0.4), rng.ratio(0.02, 1.2));
+    let curved = rng.chance(0.5);
     let every = rng.pick(&[1_usize, 2, 2, 4]);
     for start in (0..bars * 4).step_by(every) {
         let root = rng.ratio(90.0, 330.0);
         let tones =
             [1.0, 1.25, 1.5, 2.0].map(|n| (root * n * rng.between(0.998, 1.002), rng.unit()));
-        let length = every as f64 * beat;
-        on.add(start as f64 * beat, length, |t| {
-            let size = (t / swell).min((length - t) / fall).clamp(0.0, 1.0);
+        let held = every as f64 * beat;
+        on.add(start as f64 * beat, held + fall, |t| {
+            let up = (t / swell).min(1.0);
+            let up = if curved {
+                up * up * (3.0 - 2.0 * up)
+            } else {
+                up
+            };
+            let size = up * ((held + fall - t) / fall).clamp(0.0, 1.0);
             let tone = tones.map(|(hz, from)| {
-                [1.0, 2.0, 3.0]
-                    .map(|n| (TAU * (hz * n * t + from)).sin() / n)
-                    .iter()
-                    .sum::<f64>()
+                let parts = [1.0, 2.0, 3.0].map(|n| (TAU * (hz * n * t + from)).sin() / n);
+                parts.iter().sum::<f64>()
             });
             size * tone.iter().sum::<f64>()
         });
@@ -267,17 +272,22 @@ fn pads(rng: &mut Rng) -> (Canvas, Truth) {
     (on, truth(&clock, true))
 }
 
-/// 拍のない、伸び続ける音。近い高さどうしがうなり、ゆっくり明るさが変わる。
+/// 拍のない、伸び続ける音。近い高さどうしがうなる (少ないほど、うなりは規則正しい) か、音量がゆっくり揺れる。
 fn drone(rng: &mut Rng) -> Canvas {
     let mut on = Canvas::new(48_000, 15.0);
     let root = rng.ratio(40.0, 200.0);
-    for _ in 0..whole(rng.between(2.0, 9.0)) {
-        let hz = root * f64::from(rng.pick(&[1_i32, 1, 2, 3, 4, 6])) * rng.between(0.985, 1.015);
-        let (size, from) = (rng.between(0.2, 1.0), rng.unit());
-        let (slow, deep) = (rng.ratio(0.05, 0.4), rng.between(0.0, 0.5));
-        on.add(0.0, 15.0, |t| {
-            size * (1.0 - deep * (TAU * (slow * t + from)).sin()) * (TAU * (hz * t + from)).sin()
-        });
+    let apart = rng.ratio(0.002, 0.03);
+    for _ in 0..rng.pick(&[2, 2, 3, 3, 4, 6, 8]) {
+        let wide = rng.between(1.0 - apart, 1.0 + apart);
+        let hz = root * f64::from(rng.pick(&[1_i32, 1, 1, 2, 2, 3])) * wide;
+        let (size, from) = (rng.between(0.4, 1.0), rng.unit());
+        on.add(0.0, 15.0, |t| size * (TAU * (hz * t + from)).sin());
+    }
+    if rng.chance(0.4) {
+        let (rate, deep) = (rng.ratio(0.3, 5.0), rng.between(0.1, 0.6));
+        for (n, x) in on.out.iter_mut().enumerate() {
+            *x *= 1.0 - deep * (0.5 + 0.5 * (TAU * rate * n as f64 / 48_000.0).sin());
+        }
     }
     on
 }

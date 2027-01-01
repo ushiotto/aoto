@@ -77,6 +77,22 @@ fn what_cannot_be_told_has_its_reason() {
     assert_eq!(ask(&vec![0.0; 480_000], 2, 48_000), Err(NoBeat::NoPulse));
 }
 
+/// 1 秒に 2 度、規則正しくうなる音。周期ははっきりしていても、拍ではない。
+#[test]
+fn a_regular_swell_is_not_called_a_beat() {
+    let tau = std::f64::consts::TAU;
+    for other in [0.1, 0.2, 0.28] {
+        let swell = (0..480_000).map(|n| {
+            let t = f64::from(n) / 48_000.0;
+            0.4 * (tau * 220.0 * t).sin() + other * (tau * 222.0 * t).sin()
+        });
+        let swell: Vec<f64> = swell.collect();
+        let said = ask(&swell, 1, 48_000);
+        let unknown = matches!(said, Err(NoBeat::Soft | NoBeat::NoPulse));
+        assert!(unknown, "{other}: {said:?}");
+    }
+}
+
 /// 読み込んだ音の範囲に尋ねても、その範囲だけの音に尋ねたのと同じ。
 #[test]
 fn a_part_of_a_loaded_sound_answers_like_the_part_alone() {

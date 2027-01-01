@@ -40,6 +40,22 @@ fn sharpness(bins: &[f64]) -> f64 {
     ring.map(|(a, b)| (a + b) * (a + b)).sum()
 }
 
+/// 増え方の 6 割が、拍・2 拍・小節のどれかに重ねたとき、そのどれだけの幅に収まるか。打音なら狭く、ゆっくりふくらむ音や、うなりなら広い。
+pub(super) fn spread(curve: &[f32], beat: f64) -> f64 {
+    let wide = [1.0, 2.0, 4.0].map(|beats| {
+        let mut bins = fold(curve, beat * beats);
+        bins.sort_by(|a, b| b.total_cmp(a));
+        let most = bins.iter().sum::<f64>() * 0.6;
+        let mut sum = 0.0;
+        let narrow = bins.iter().take_while(|bin| {
+            sum += **bin;
+            sum < most
+        });
+        narrow.count() as f64 / bins.len() as f64
+    });
+    wide.into_iter().fold(1.0, f64::min)
+}
+
 /// `beat` の近くで、`curve` がいちばんそろう長さ。
 fn tighten(curve: &[f32], beat: f64) -> f64 {
     let beats = (curve.len() as f64 / beat).max(1.0);
