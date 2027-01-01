@@ -14,11 +14,12 @@ export const MIDI_SHOTS: Shot[] = [
   },
   {
     name: "midi-tracks",
-    shows: "MIDI ファイルのトラックを選ぶダイアログ: 数と音域、チャンネル、入らないもの、ファイルのテンポ",
+    shows:
+      "MIDI ファイルのトラックを選ぶダイアログ: 数と音域、チャンネル、入らないもの、ファイルのテンポと、途中の変化を曲に置くと変わること",
     script: "demo",
     dialogs: {
       script: "midi_placed",
-      presses: ["MIDI ファイル…"],
+      presses: ["MIDI ファイル…", { list: "途中のテンポの変化", option: "曲の頭から" }],
       slot: LEAD,
       shows: "MIDI ファイルのトラックを置く",
     },

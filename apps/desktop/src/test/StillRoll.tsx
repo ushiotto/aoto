@@ -53,7 +53,7 @@ const slices: Session["slices"] = {
 };
 const midi: ComponentProps<typeof PianoRoll>["midi"] = {
   source: null,
-  choice: { from: null, channel: null },
+  choice: { from: null, channel: null, tempos: null },
   choose: nothing,
   ask: nothing,
   open: nothing,

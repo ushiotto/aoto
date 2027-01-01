@@ -48,7 +48,7 @@ export function useMidiImport({ read, sendFile, send, failed, place, select, tel
       setProblem("アプリの状態を読めませんでした。もう 1 度実行してください");
       return;
     }
-    const placing = midiPlacing(path, { from, channel: choice.channel }, at, { seen, now });
+    const placing = midiPlacing(path, { from, channel: choice.channel, tempos: choice.tempos }, at, { seen, now });
     if ("why" in placing) {
       setProblem(placing.why);
       return;

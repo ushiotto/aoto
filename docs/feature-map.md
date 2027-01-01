@@ -1230,6 +1230,7 @@
 | Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks | button | `2 Break 4 ノート · 4 拍 · C1–F#1 · ch 1, 10` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks | button | `3 Reese 2 ノート · 4 拍 · A0–C1 · ch 1` | クリック | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks › Pick | combobox | `チャンネル` | 選択 | — (画面の中だけ) |
+| Workspace › Overlays › Lists › MidiDialog › Dialog › MidiTracks › MidiTempos › Pick | combobox | `途中のテンポの変化` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog › MidiAim › Pick | combobox | `置くトラック` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog › MidiAim › Pick | combobox | `シーン` | 選択 | — (画面の中だけ) |
 | Workspace › Overlays › Lists › MidiDialog › Dialog | button | `閉じる (Esc)` | クリック | — (画面の中だけ) |

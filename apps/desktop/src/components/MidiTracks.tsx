@@ -1,19 +1,21 @@
 import type { MidiSourceActions } from "../hooks/useMidiSource";
 import { midiRow, midiTiming } from "../logic/midiFile";
-import type { MidiListing } from "../types";
+import type { MidiListing, View } from "../types";
+import { MidiTempos } from "./MidiTempos";
 import { OpButton } from "./OpButton";
 import { Pick } from "./Pick";
 
 interface Props {
+  view: View;
   listing: MidiListing;
   midi: MidiSourceActions;
 }
 
 const ALL = "all";
 
-/** 読んだファイルのトラック (1 行に 1 つで、押すと選ぶ) と、チャンネル、ファイルのテンポと拍子。 */
-export function MidiTracks({ listing, midi: { choice, choose } }: Props) {
-  const timing = midiTiming(listing);
+/** 読んだファイルのトラック (1 行に 1 つで、押すと選ぶ) と、チャンネル、ファイルのテンポと拍子、テンポを曲に置くか。 */
+export function MidiTracks({ view, listing, midi: { choice, choose } }: Props) {
+  const timing = midiTiming(listing, choice.tempos !== null);
   const channels = listing.tracks.find(({ number }) => number === choice.from)?.channels ?? [];
   return (
     <>
@@ -63,6 +65,7 @@ export function MidiTracks({ listing, midi: { choice, choose } }: Props) {
         </div>
       )}
       {timing !== null && <p className="dim">{timing}</p>}
+      {listing.changes && <MidiTempos view={view} changes={listing.changes} midi={{ choice, choose }} />}
     </>
   );
 }
