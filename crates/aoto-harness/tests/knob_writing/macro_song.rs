@@ -217,6 +217,51 @@ fn a_target_given_back_alone_gets_its_own_line() {
     );
 }
 
+/// 曲が動き出す前に回して、先の 1 つだけを線に戻したあと、もう 1 度も回さなければ、その先には、前の線が鳴りつづける。
+#[test]
+fn a_target_given_back_before_the_song_moves_keeps_the_old_line() {
+    let target = LineTargetRef::Macro { r#macro: MACRO };
+    let old = line(LineHome::Song, target, [0.5, 0.75, 0.25]);
+    let mut rig = performing(racked().into_iter().chain([old]));
+    rig.run(set(0.0));
+    rig.run(Command::EnvelopeResume {
+        scope: ResumeScope::Value {
+            track: TRACK,
+            target: aim(0),
+        },
+    });
+    let before = aoto_core::opened(&lines(&rig), &rig.project().tracks[0].racks);
+    rig.play(2 * BEAT_MS);
+    let result = finish(&mut rig);
+    assert_eq!(told(&result), [(true, vec![place(&rig, 0)])]);
+    let after = aoto_core::opened(&lines(&rig), &rig.project().tracks[0].racks);
+    let own = |lines: &[aoto_core::OpenLine]| {
+        let found = lines.iter().find(|own| own.target == place(&rig, 0));
+        found.expect("a line").points.clone()
+    };
+    assert_eq!(own(&after), own(&before));
+}
+
+/// ずれていた先の値が、回したあとの値とたまたま同じなら、取り消しても先は動かない。マクロだけが戻るので、もうマクロの置くところにはない。
+#[test]
+fn a_target_that_stays_when_the_macro_goes_back_gets_its_own_line() {
+    let target = LineTargetRef::Macro { r#macro: MACRO };
+    let old = line(LineHome::Song, target, [0.0, 0.75, 0.25]);
+    let mut rig = performing(racked().into_iter().chain([alone(1, 0.125), old]));
+    rig.play(30);
+    rig.run(set(0.125));
+    rig.run(Command::Undo);
+    rig.play(200);
+    let heard = rig.project();
+    let value = heard.stored(Host::Track(heard.tracks[0].id), place(&rig, 1));
+    let result = finish(&mut rig);
+    assert!(told(&result)[0].1.contains(&place(&rig, 1)), "{result:?}");
+    let all = lines(&rig);
+    let own = all.iter().find(|own| own.target == place(&rig, 1).into());
+    let points = &own.expect("a line").points;
+    assert!(points.iter().any(|own| Some(own.value) == value));
+}
+
 /// 鳴ったクリップのマクロの線は、曲の線より勝つ。そのところの動きは書かず、先の名前を言う。
 #[test]
 fn a_clip_with_a_line_of_the_macro_keeps_it() {
@@ -487,7 +532,7 @@ proptest! {
         let mut rig = performing(racked().into_iter().chain(before.into_iter().flatten()));
         let mut depth = rig.app.document().session().undo_depth();
         let mut moving = false;
-        let mut turned = Vec::new();
+        let (mut turned, mut back) = (Vec::new(), Vec::new());
         for step in &steps {
             // 曲が動き出す前に触った、線のない値は、動き出してから Undo しても、書かれない (つまみでも同じ)。
             if matches!(step, Step::Play(_)) && !std::mem::replace(&mut moving, true) {
@@ -499,7 +544,8 @@ proptest! {
             }
             // 次の拍で、線がつまみを取り返す。
             if matches!(step, Step::Return) {
-                turned.extend([at, at.next_multiple_of(BEAT)]);
+                turned.push(at);
+                back.push(at.next_multiple_of(BEAT));
             }
         }
         rig.play(100);
@@ -515,11 +561,13 @@ proptest! {
         let pairs = played.chunks(2).zip(song.chunks(2)).zip(0_u64..);
         for ((played, song), frame) in pairs {
             let near = |at: &u64| (at.saturating_sub(2 * BLOCK)..at + 10 * BLOCK).contains(&frame);
+            // 起動の印のない取り返しは、次に見たとき (50 ms ごと) に分かる。線に書くのは、そこまで (つまみでも同じ)。
+            let late = |at: &u64| (*at..at + 15 * BLOCK).contains(&frame);
             // 動いた瞬間が 1 ブロックずれるので、フィルターの中身は、しばらく違う。自分の線は、端から端までの 1/400 (音量なら 0.25 dB) より小さな
             // 動きを省く。
             let same = played.iter().zip(song).all(|(a, b)| (a - b).abs() < 1e-4 + a.abs() * 0.03);
             prop_assert!(
-                same || turned.iter().any(near),
+                same || turned.iter().any(near) || back.iter().any(late),
                 "frame {frame}: {played:?} is not {song:?}, turned at {turned:?}, {:?} {:?}",
                 result.macros, rig.project().tracks[0].lines
             );

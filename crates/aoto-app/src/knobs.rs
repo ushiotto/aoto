@@ -18,8 +18,9 @@
 
 use aoto_core::{
     along_the_song, line_to, opened_to, Automated, Automation, Beats, Command, Drawn, Envelope,
-    Hand, Host, LineHome, LineTarget, MacroTarget, Override, ParamValue, Passage, Position,
-    Project, Rack, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
+    EnvelopePoint, Hand, Host, LineHome, LineTarget, MacroTarget, Override, ParamValue, Passage,
+    PointShape, Position, Project, Rack, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP,
+    MAX_ENVELOPE_POINTS,
 };
 use aoto_ipc::{Heard, KnobLeftOut, KnobLeftOutReason, MacroWritten};
 
@@ -201,10 +202,7 @@ impl Now<'_> {
         drawn: &[(Host<TrackId>, LineTarget)],
     ) -> Option<MacroWritten> {
         let r#macro = whole.target.straight().err()?;
-        let mut macros = self.racks(whole.host).iter().flat_map(|own| &own.macros);
-        let turned = macros.find(|own| own.id == r#macro)?.targets.iter();
-        let beside: Vec<Automated> = turned
-            .map(MacroTarget::place)
+        let beside: Vec<Automated> = turned_by(self.racks(whole.host), whole.target)
             .filter(|own| drawn.contains(&(whole.host, (*own).into())))
             .collect();
         (line || !beside.is_empty()).then_some(MacroWritten {
@@ -427,11 +425,11 @@ impl Knobs {
             let Some(value) = now.project.line_value(host, target) else {
                 continue;
             };
+            // マクロと一緒に戻ったのでなければ、先だけが動いた。先の値が同じでも、マクロだけが戻ったのかもしれない。
+            own.by = now.still_put(host, own.by, value);
             // 溜めるのをやめていたら、値が同じでも、空いたかを見る。
             if own.full.is_some() || own.stroke.value() != Some(value) {
                 own.push(at, value, false, || now.performance.road(at));
-                // マクロと一緒に戻ったのでなければ、先だけが動いた。
-                own.by = now.still_put(host, own.by, value);
             }
             let Some(from) = own.open.filter(|_| now.line(host, target).is_some()) else {
                 continue;
@@ -487,6 +485,10 @@ impl Knobs {
         for whole in wholes {
             let covered = knobs.iter().filter(|own| own.is_covered(whole, now, &road));
             let covered: Vec<&Held> = covered.copied().collect();
+            if !covered.is_empty() {
+                let known: Vec<LineTarget> = covered.iter().map(|own| own.target).collect();
+                done.keep_others(whole, &known, now);
+            }
             let line = !covered.is_empty() && done.draw(whole, ground);
             if line && now.source(whole.host, self.now) == Source::Song {
                 let free = |own: &&&Held| now.line(own.host, own.target).is_none();
@@ -538,10 +540,7 @@ impl Lines {
                 return false;
             }
         };
-        let lines = now.lines(own.host);
-        let is_new = line_to(lines, own.target).is_none();
-        if is_new && lines.len() + self.new_lines(now, own.host) >= MAX_ENVELOPES_PER_CLIP {
-            self.leave_out(now.project, at, KnobLeftOutReason::TooManyLines);
+        if !self.add(at, points, own.since, now) {
             return false;
         }
         if full {
@@ -553,15 +552,56 @@ impl Lines {
         if punched && line.is_none() && value != own.before {
             self.leave_out(now.project, at, KnobLeftOutReason::OutsidePunch);
         }
+        true
+    }
+
+    /// マクロ `whole` の線を足すと、回していない先も、それが動かすようになる。線のない先 (`covered` のほか) には、いままでと同じに鳴る線を足す: 手の
+    /// ものになってすぐ線に戻したか、曲が動き出す前に戻した先と、演奏のあいだに足した先。
+    fn keep_others(&mut self, whole: &Held, covered: &[LineTarget], now: Now<'_>) {
+        let host = whole.host;
+        for target in turned_by(now.racks(host), whole.target) {
+            let at = (host, target.into());
+            let has = line_to(now.lines(host), at.1).is_some() || self.targets.contains(&at);
+            if has || covered.contains(&at.1) {
+                continue;
+            }
+            let still = now.project.stored(host, target).map(|value| EnvelopePoint {
+                beat: 0.0,
+                value,
+                shape: PointShape::Hold,
+            });
+            let points = now.opened(host, at.1).map_or_else(
+                || still.into_iter().collect(),
+                |own| own.points.as_ref().clone(),
+            );
+            self.add(at, points, whole.since, now);
+        }
+    }
+
+    /// 線を 1 本足す。返すのは、足したか。入らなければ、そのわけも。
+    fn add(
+        &mut self,
+        at: (Host<TrackId>, LineTarget),
+        points: Vec<EnvelopePoint>,
+        since: Position,
+        now: Now<'_>,
+    ) -> bool {
+        let (host, target) = at;
+        let lines = now.lines(host);
+        let is_new = line_to(lines, target).is_none();
+        if is_new && lines.len() + self.new_lines(now, host) >= MAX_ENVELOPES_PER_CLIP {
+            self.leave_out(now.project, at, KnobLeftOutReason::TooManyLines);
+            return false;
+        }
         self.targets.push(at);
         self.drawn.push(Drawn {
             command: Command::EnvelopeSet {
-                track: host_ref(own.host),
+                track: host_ref(host),
                 scene: LineHome::Song,
-                target: own.target.into(),
+                target: target.into(),
                 points,
             },
-            since: own.since,
+            since,
         });
         true
     }
@@ -684,13 +724,18 @@ fn racks_of(project: &Project, host: Host<TrackId>) -> &[Rack] {
     }
 }
 
-/// マクロ `target` の線が `lines` にあるとき、それが動かす先。マクロでなければ、空。
-fn aims_of(lines: &[Envelope], racks: &[Rack], target: LineTarget) -> Vec<Automated> {
+/// マクロ `target` の先。マクロでなければ、空。
+fn turned_by(racks: &[Rack], target: LineTarget) -> impl Iterator<Item = Automated> + '_ {
     let mut macros = racks.iter().flat_map(|own| &own.macros);
     let own = macros.find(|own| target.straight() == Err(own.id));
-    let turned = own.map_or_default(|own| own.targets.as_slice()).iter();
+    let turned = own.map_or_default(|own| own.targets.as_slice());
+    turned.iter().map(MacroTarget::place)
+}
+
+/// マクロ `target` の線が `lines` にあるとき、それが動かす先。
+fn aims_of(lines: &[Envelope], racks: &[Rack], target: LineTarget) -> Vec<Automated> {
     let free = |own: &Automated| line_to(lines, (*own).into()).is_none();
-    turned.map(MacroTarget::place).filter(free).collect()
+    turned_by(racks, target).filter(free).collect()
 }
 
 fn host_ref(host: Host<TrackId>) -> aoto_core::HostRef {

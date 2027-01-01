@@ -213,6 +213,8 @@ pub struct Rig {
     pub log: Vec<Block>,
     /// トラック 1 の、起動の世代と、頼んだクリップ。
     launched: Vec<(u64, ClipId)>,
+    /// 鳴らしたブロックの数。
+    blocks: u64,
 }
 
 pub const PAN: Automated = EnvelopeTarget::TrackMix {
@@ -303,6 +305,7 @@ impl Rig {
             deck,
             log: Vec::new(),
             launched: Vec::new(),
+            blocks: 0,
         }
     }
 
@@ -374,9 +377,11 @@ impl Rig {
     /// `ms` ミリ秒鳴らし、50 ms ごとに、アプリ本体と同じ見回りをする。
     pub fn play(&mut self, ms: u64) -> Vec<(View, Request)> {
         let mut told = Vec::new();
-        for turn in 0..ms / BLOCK_MS {
+        for _ in 0..ms / BLOCK_MS {
             self.block();
-            if turn % 5 == 4 {
+            self.blocks += 1;
+            // アプリと同じ、50 ms ごと (`feeds::TICK_INTERVAL`)。短く何度も呼ばれても、間は空かない。
+            if self.blocks.is_multiple_of(5) {
                 told.extend(self.app.tend_performance());
                 told.extend(self.app.tend_notes());
                 told.extend(self.app.tend_writing());
