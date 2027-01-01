@@ -6,7 +6,7 @@ use aoto_core::{
 
 use crate::broken::Broken;
 use crate::chain::{Around, Chain, Frame, Sides, Tables, TailBound};
-use crate::course::{remainder, Course};
+use crate::course::{remainder, ticks_per_frame, Course};
 use crate::envelope::{Drive, Score};
 use crate::inlet::{expect, Inlet};
 use crate::launch::{Entry, Lane};
@@ -101,6 +101,7 @@ impl Engine {
                 live: course.or(self.free.as_ref().map(Course::free)),
                 held,
                 stamp: plan.stamp().to_raw(),
+                speed: ticks_per_frame(plan, held),
             },
             clock: &self.clock,
             tables: &self.tables,
@@ -197,6 +198,7 @@ impl Engine {
                 clock: &self.clock,
                 mods: plan.master_mods(),
                 stamp: plan.stamp().to_raw(),
+                speed: ticks_per_frame(plan, held),
             }
         });
         let mix = Mix {
@@ -296,6 +298,8 @@ struct Song<'a> {
     held: Beats,
     /// 計画の印。
     stamp: u64,
+    /// [`Drive::speed`]。
+    speed: f64,
 }
 
 /// どのトラックも、順に使うもの。
@@ -688,6 +692,7 @@ fn drive_of<'a>(
         timeline,
         held,
         stamp,
+        speed,
         ..
     } = song;
     let (block, len) = (span.block, span.len);
@@ -710,6 +715,7 @@ fn drive_of<'a>(
             clock,
             mods: &track.mods,
             stamp,
+            speed,
         }
     });
     drive

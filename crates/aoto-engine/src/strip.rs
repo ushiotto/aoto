@@ -206,10 +206,13 @@ impl Strip {
     }
 
     /// マスターの音量の読み方が、いままでと同じか: 線と LFO から前のフレームで読んだ値も、読むところも。
-    fn keeps(&self, plan: &RenderPlan) -> bool {
+    fn keeps(&self, plan: &RenderPlan, speed: f64) -> bool {
         let [volume, _] = &self.faders;
-        volume.keeps(plan.master_lanes(), plan.master_mods(), plan.master_db())
-            && (self.fresh || self.reading.aims_at(plan.mixed_after()))
+        volume.keeps(
+            (plan.master_lanes(), speed),
+            plan.master_mods(),
+            plan.master_db(),
+        ) && (self.fresh || self.reading.aims_at(plan.mixed_after()))
     }
 
     /// ブロックの先頭で、値を `plan` へ向かわせる。同じ目標を何度言っても、1 度と同じ。
@@ -480,14 +483,20 @@ impl Master {
 
     /// 計画が替わったブロックの先頭で、値を `plan` のものへ向かわせる。鳴っているものがなければ ([`Quiet`])、
     /// 新しい値は、向かう途中なしで効く。同じ目標を何度言っても、1 度と同じ。線が動かしている値は、つまみでは動かない。
-    pub(crate) fn settle(&mut self, plan: &RenderPlan, rate: SampleRate, quiet: Quiet) {
+    /// `speed` は [`crate::envelope::Drive::speed`]。
+    pub(crate) fn settle(
+        &mut self,
+        (plan, speed): (&RenderPlan, f64),
+        rate: SampleRate,
+        quiet: Quiet,
+    ) {
         let volume_db = plan.master_db();
         let begins = !self.fader.live;
         match quiet {
             Quiet::Sounding => {}
             // 線の値がいままでと同じなら、線の飛んだところをつないでいる途中も、そのまま続ける: 中身が同じ計画がもう 1 度
             // 届いただけで、つなぎを飛ばさない。
-            Quiet::Replaced if self.fader.keeps(plan) => {
+            Quiet::Replaced if self.fader.keeps(plan, speed) => {
                 if !self.fader.is_driven() {
                     self.fader.volume_db.aim(volume_db, 0);
                 }

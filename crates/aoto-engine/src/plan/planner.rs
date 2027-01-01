@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aoto_core::{
-    Bpm, ChainPart, Clip, ClipContent, ClipId, Device, Envelope, Generation, Host, LaunchAction,
-    Monitor, Project, Runtime, SampleRate, Track, TrackId, MAX_TRACKS, TICKS_PER_BEAT,
+    Beats, ChainPart, Clip, ClipContent, ClipId, Device, Envelope, Generation, Host, LaunchAction,
+    Monitor, Project, Runtime, SampleRate, Track, TrackId, MAX_TRACKS,
 };
 use aoto_pcm::{Sample, Samples};
 
@@ -108,7 +108,6 @@ pub(super) struct KeptLane {
     pub(super) envelopes: Vec<Envelope>,
     /// クリップの長さ。曲の線では、0 のまま。
     pub(super) length_bits: u64,
-    pub(super) bpm: Bpm,
     pub(super) lanes: Arc<Lanes>,
 }
 
@@ -117,33 +116,28 @@ impl KeptLane {
     fn of(
         before: Option<Self>,
         lines: &[Envelope],
-        (length_bits, bpm): (u64, Bpm),
-        rate: SampleRate,
-        build: impl FnOnce(f64) -> Lanes,
+        length_bits: u64,
+        build: impl FnOnce() -> Lanes,
     ) -> Self {
         let same = |kept: &Self| {
             let mut pairs = kept.envelopes.iter().zip(lines);
             kept.envelopes.len() == lines.len()
                 && pairs.all(|(a, b)| a.target == b.target && Arc::ptr_eq(&a.points, &b.points))
-                && (kept.length_bits, kept.bpm) == (length_bits, bpm)
+                && kept.length_bits == length_bits
         };
         before.filter(same).unwrap_or_else(|| Self {
             envelopes: lines.to_vec(),
             length_bits,
-            bpm,
-            lanes: Arc::new(build(
-                bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(rate.hz()),
-            )),
+            lanes: Arc::new(build()),
         })
     }
 }
 
 impl KeptLanes {
-    fn of(&mut self, clip: &Clip, bpm: Bpm, rate: SampleRate) -> Arc<Lanes> {
+    fn of(&mut self, clip: &Clip, rate: SampleRate) -> Arc<Lanes> {
         let (before, length) = (self.before.remove(&clip.id), clip.length_beats.to_bits());
-        let kept = KeptLane::of(before, &clip.envelopes, (length, bpm), rate, |ticks| {
-            Lanes::new(clip, ticks, rate)
-        });
+        let build = || Lanes::new(clip, rate);
+        let kept = KeptLane::of(before, &clip.envelopes, length, build);
         let lanes = Arc::clone(&kept.lanes);
         self.now.insert(clip.id, kept);
         lanes
@@ -153,16 +147,13 @@ impl KeptLanes {
     fn along_the_song(
         &mut self,
         (host, own): (Host<TrackId>, &[Envelope]),
-        bpm: Bpm,
         rate: SampleRate,
     ) -> Option<Arc<Lanes>> {
         if own.is_empty() {
             return None;
         }
         let before = self.song_before.remove(&host);
-        let kept = KeptLane::of(before, own, (0, bpm), rate, |ticks| {
-            Lanes::along_the_song(own, ticks, rate)
-        });
+        let kept = KeptLane::of(before, own, 0, || Lanes::along_the_song(own, rate));
         let lanes = Arc::clone(&kept.lanes);
         self.song_now.insert(host, kept);
         Some(lanes)
@@ -369,8 +360,7 @@ impl Planner {
         self.lender.sweep();
         let time = self.time_of(project);
         let meter = time.shared_meter();
-        let bpm = time.tempo().of_the_whole_song();
-        let beat = frames_per_beat(self.rate, bpm);
+        let beat = frames_per_beat(self.rate, time.tempo().at(Beats::ZERO));
         let frame_ticks = index_ticks(self.rate, time.tempo());
         let mut kept = BTreeMap::new();
         let dubbed = Dubbed::new(dub, project);
@@ -413,9 +403,9 @@ impl Planner {
                 |(ear, mut source, notes, (track, heard, (edges, arrived), (delays, layout)))| {
                     source.prepare(&mut self.lender);
                     let own = (Host::Track(track.id), track.lines.as_slice());
-                    let song = self.lanes.along_the_song(own, bpm, self.rate);
+                    let song = self.lanes.along_the_song(own, self.rate);
                     let lanes = TrackLanes::of(track, &names, runtime.hands(), song, |clip| {
-                        self.lanes.of(clip, bpm, self.rate)
+                        self.lanes.of(clip, self.rate)
                     });
                     let mods = TrackMods::of(&track.lfos, self.rate);
                     TrackPlan {
@@ -482,7 +472,7 @@ impl Planner {
             )
             .collect();
         let own = (Host::Master, project.master.lines.as_slice());
-        let song = self.lanes.along_the_song(own, bpm, self.rate);
+        let song = self.lanes.along_the_song(own, self.rate);
         let master_lanes = TrackLanes::of_master(&project.master, runtime.hands(), song);
         let master_mods = TrackMods::of(&project.master.lfos, self.rate);
         self.kept = kept;

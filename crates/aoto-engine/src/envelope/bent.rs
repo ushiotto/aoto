@@ -1,9 +1,9 @@
-//! 曲がった線の区間を作る (制御側)。式は [`aoto_core::Bend`]。音声スレッドは、ここで求めた定数で、いまの tick だけから値を計算する
-//! ([`super::Segment::at`]): 途中へ飛んでも、頭から鳴らしたのと同じ値。
+//! 曲がった線の区間を求める。式は [`aoto_core::Bend`]。音声スレッドは、ここで求めた定数で、いまの tick だけから値を計算する
+//! ([`super::line::Segment::at`]): 途中へ飛んでも、頭から鳴らしたのと同じ値。
 //!
 //! # 急すぎるところ
 //!
-//! まっすぐな線は、つまみより急なら、全体が頭での飛びになる ([`super::is_steep`])。曲がった線は、場所ごとに決める。傾きは増えるだけか減るだけ
+//! まっすぐな線は、つまみより急なら、全体が頭での飛びになる ([`super::line`])。曲がった線は、場所ごとに決める。傾きは増えるだけか減るだけ
 //! なので、つまみより急なところは、頭からか、終わりまでの 1 続き。そこだけを、その頭での飛びにする。
 //!
 //! 境の tick は閉じた式で出る。まっすぐなときの傾きの、つまみの速さに対する比を `s` (`share * ramp / frames`)、区間の長さを `T` として
@@ -12,17 +12,19 @@
 //! s k e^(k t / T) / (e^k - 1) = 1     から     t = T / k * ln((e^k - 1) / (k s))
 //! ```
 //!
-//! `frames` は区間の長さをフレームで数えたものなので、**境はテンポで動く**: 1 フレームの tick が変われば、作り直す。
+//! `frames` は区間の長さをフレームで数えたものなので、**境はテンポで動く**: 線に入ったときと、
+//! テンポが変わったときに、読むところが求める。
 //!
 //! 急なところのうしろも、**線の頭から** 計算する。そこから切り直すと、頭の値を `f32` に丸めるぶんだけ別の線になる: テンポが替わって境が動いただけ
 //! で、鳴っているところの値の最後の桁が変わり、編集があったものとして、つなぎが始まる。
 
 use aoto_core::{Bend, ParamValue};
 
-use super::{Scale, Shape};
+use super::line::Shape;
+use super::Scale;
 
 /// `from` から `to` への、長さ `ticks` の、曲がった線。
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Bent {
     pub(super) from: f64,
     pub(super) to: f64,
@@ -46,7 +48,7 @@ impl Bent {
         )
     }
 
-    fn shape(&self, scale: &Scale) -> Shape {
+    pub(super) fn shape(&self, scale: &Scale) -> Shape {
         let (whole, rate) = (self.rate.exp_m1(), self.rate / self.ticks as f64);
         if scale.log.is_some() {
             let span = (self.to / self.from).ln() / whole;
@@ -77,7 +79,13 @@ impl Bent {
     }
 
     /// 線の区間: ふつうは 1 つ、急なところがあれば 2 つ。`heard` tick より後ろは鳴らない。
-    pub(super) fn pieces(&self, scale: &Scale, frame_ticks: f64, heard: u64) -> [Option<Piece>; 2] {
+    /// `shape` は [`Self::shape`]。
+    pub(super) fn pieces(
+        &self,
+        (scale, shape): (&Scale, Shape),
+        frame_ticks: f64,
+        heard: u64,
+    ) -> [Option<Piece>; 2] {
         #[expect(clippy::cast_possible_truncation, reason = "f32 から広げた値")]
         let (from, to) = (self.from as f32, self.to as f32);
         let heard = heard.min(self.ticks);
@@ -85,7 +93,7 @@ impl Bent {
         let hold = |at: u64, value: f32| Some((at, value.into(), value, Shape::Hold));
         if self.rate > 0.0 {
             // はじめがゆっくりで、終わりが急。
-            let line = Some((0, from.into(), to, self.shape(scale)));
+            let line = Some((0, from.into(), to, shape));
             let jump = (border < heard)
                 .then(|| hold(border, self.at(scale, heard)))
                 .flatten();
@@ -96,10 +104,10 @@ impl Bent {
             };
         }
         if border == 0 {
-            return [Some((0, from.into(), to, self.shape(scale))), None];
+            return [Some((0, from.into(), to, shape)), None];
         }
         let value = self.at(scale, border.min(heard));
-        let rest = (border < heard).then(|| (border, from.into(), to, self.shape(scale)));
+        let rest = (border < heard).then(|| (border, from.into(), to, shape));
         [hold(0, value), rest]
     }
 }
@@ -109,7 +117,7 @@ mod tests {
     use aoto_core::{Automated, Envelope, EnvelopePoint, MixParam, PointShape, SampleRate};
     use proptest::prelude::*;
 
-    use super::super::{Lane, Shape};
+    use super::super::line::{Lane, Shape};
     use super::*;
 
     proptest! {
@@ -135,16 +143,17 @@ mod tests {
                 points: vec![point(start, from, shape), point(start + ticks, to, PointShape::Hold)].into(),
             };
             let rate = SampleRate::new(48_000).expect("a rate");
-            let lane = |frame_ticks| Lane::new(&envelope, u64::MAX, frame_ticks, rate);
-            let (one, other) = (lane(tempos.0), lane(tempos.1));
+            let lane = Lane::new(&envelope, u64::MAX, rate);
             for place in places {
                 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "長さより小さい")]
                 let tick = start + (place * ticks as f64) as u64;
-                let read = |lane: &Lane| {
-                    let own = lane.segments[lane.seek(0, tick)];
+                let read = |speed: f64| {
+                    let [own, second] = lane.parts(lane.seek(0, tick), speed);
+                    let second = second.filter(|second| second.from <= tick);
+                    let own = second.or(own).expect("a segment");
                     (own.shape != Shape::Hold).then(|| own.at(tick))
                 };
-                if let (Some(one), Some(other)) = (read(&one), read(&other)) {
+                if let (Some(one), Some(other)) = (read(tempos.0), read(tempos.1)) {
                     prop_assert_eq!(one, other);
                 }
             }

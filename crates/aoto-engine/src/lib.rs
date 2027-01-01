@@ -934,7 +934,9 @@ impl Engine {
         self.work.events += 1;
         let now = self.clock_in(plan, true);
         // 鳴っているものがないときに片づけたマスターの音量は、鳴り始めるときの値から。
-        self.master.settle(plan, self.rate, Quiet::Sounding);
+        let speed = self.speed(plan);
+        self.master
+            .settle((plan, speed), self.rate, Quiet::Sounding);
         if let LiveDeed::Pad {
             track,
             pad,
@@ -1264,7 +1266,8 @@ impl Engine {
             (&mut self.chains, &mut self.flows),
             &mut self.work.index_reads,
         );
-        self.master.settle(plan, self.rate, quiet);
+        let speed = self.speed(plan);
+        self.master.settle((plan, speed), self.rate, quiet);
     }
 
     /// これから書くマスターの大きさを、鳴らしながら測る ([`loudness::heard`])。確保するので、鳴らし始める前に呼ぶ。
