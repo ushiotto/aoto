@@ -445,7 +445,8 @@ fn song_lines() -> Vec<Command> {
     commands
 }
 
-/// [`song_lines`] に、マスターの線: 上がって始まり、消えて終わる音量と、開いていくフィルター。
+/// [`song_lines`] に、マスターの線: 上がって始まり、消えて終わる音量と、開いていくフィルター。フィルターを回すマクロの線もあり、先の 1 つは、自分の
+/// 線のほうが先。
 fn song_lines_master() -> Vec<Command> {
     let on_master = |target: &str, points: &str| {
         let mut line = song_line(1, target, points);
@@ -465,6 +466,17 @@ fn song_lines_master() -> Vec<Command> {
         on_master("track_mix/volume_db", "0:-60 8:0 48:0 64:-60"),
         on_master("device_param/1/cutoff_hz", "0:200 32:9000"),
     ]);
+    commands.extend(racked(Host::Master, 1, (1, 1), 1));
+    commands.extend(macro_of(
+        Host::Master,
+        1,
+        (1, "Open", 0.5),
+        &[
+            (1, ParamId::CutoffHz, 200.0, 9_000.0),
+            (1, ParamId::Resonance, 0.0, 0.8),
+        ],
+    ));
+    commands.push(on_master("macro/1.1", "0:0.1 24:0.9:0.5 40:0.4 64:0.1"));
     commands
 }
 

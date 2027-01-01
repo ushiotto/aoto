@@ -9,7 +9,6 @@ import { beatens, markOf } from "./driven";
 import { songLaneOf } from "./lane";
 import { laneKey } from "./laneValues";
 import { aimsOf, overfull, rivalText, taken } from "./macroLines";
-import { lineView, LINE_CLOSED } from "./songLine";
 
 /** 曲に線 `lines` があるとき、マクロの位置が言うこと。 */
 const said = (...lines: LaneTarget[]) => beatens(view({ project: song(...lines) }), []).get(MACRO_NAME);
@@ -35,12 +34,6 @@ test("a macro whose line is beaten says by what, at the macro and in both lanes"
   expect(lane).toMatchObject({ name: "ラック 1 Push", stored: 0.5, rival: said(MACRO, CUTOFF) });
   expect(rivalText(RACKS, named(MACRO), RESONANCE)).toMatch(/マクロの線が動かしています。ここに線を描くと/u);
   expect(rivalText(RACKS, named(MACRO), PAN)).toBeNull();
-});
-
-test("macros come right after the strip in the list of values, with the mark of a line", () => {
-  const shown = lineView(song(MACRO), { ...LINE_CLOSED, open: true }, null);
-  expect(shown?.groups.slice(0, 2).map(({ label }) => label)).toEqual(["Bass", "ラック 1"]);
-  expect(shown?.groups[1]?.options).toMatchObject([{ label: "Push", drawn: true, target: MACRO }]);
 });
 
 test("a placement takes all of a macro, a part of it, or nothing", () => {

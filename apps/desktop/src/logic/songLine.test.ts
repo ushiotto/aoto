@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { playhead, project, track, view } from "../test/fixtures";
 import { CUTOFF, PAN, VOLUME } from "../test/laneFixtures";
+import { MACRO, song } from "../test/macroLineFixtures";
 import { present } from "../test/present";
 import { lined } from "../test/songLineRole";
 import { laneKey } from "./laneValues";
@@ -87,4 +88,10 @@ test("a line rests while its track is away from the song, and under a placement 
   // 線の無い値には、言うことがない。
   expect(whyResting(away("session"), present(lineView(SONG, OPEN, null)), 4)).toBeNull();
   expect(track().lines).toBeUndefined();
+});
+
+test("macros come right after the strip in the list of values, with the mark of a line", () => {
+  const shown = lineView(song(MACRO), OPEN, null);
+  expect(shown?.groups.slice(0, 2).map(({ label }) => label)).toEqual(["Bass", "ラック 1"]);
+  expect(shown?.groups[1]?.options).toMatchObject([{ label: "Push", drawn: true, target: MACRO }]);
 });
