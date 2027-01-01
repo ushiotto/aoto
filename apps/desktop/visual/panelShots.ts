@@ -176,7 +176,7 @@ export const PANEL_SHOTS: Shot[] = [
   {
     name: "preferences-map",
     shows:
-      "音声の設定の、MIDI の割り当ての面: 範囲と、同じつまみが動かすもののしるしが出る。長い一覧は、中でスクロールする",
+      "音声の設定の、MIDI の割り当ての面: つまみの送り方と範囲、同じつまみが動かすもののしるしが出る。長い一覧は、中でスクロールする",
     script: "mapped",
     preferences: { audio: "running", face: "Map", acts: [] },
   },

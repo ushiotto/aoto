@@ -9,7 +9,7 @@ import type { Script } from "./stage";
 
 export const LEARN = "割り当てる";
 /** 割り当て 1 つの部品の名前の頭 (`ch1 CC10 · KEYS → 01 Bass · パン `)。 */
-const MAPPING_NAME = /^ch\d+ .* → .* (?=の(?:左端|右端|向き|割り当て))/u;
+const MAPPING_NAME = /^ch\d+ .* → .* (?=の(?:左端|右端|向き|送り方|割り当て))/u;
 
 /** `buttons` を順に押して出る欄 `panel` の、中の部品を 1 つずつ。 */
 export const panelSurvey = (
