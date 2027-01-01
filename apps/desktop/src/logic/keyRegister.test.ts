@@ -38,6 +38,6 @@ test("an operation whose keys can be changed never asks which key was pressed", 
   expect(asking.length).toBeGreaterThan(10);
 });
 
-test("82 operations can have other keys, and the others say why not", () => {
-  expect([counted(null), counted("direction"), counted("menu"), counted("dialog")]).toEqual([82, 31, 1, 5]);
+test("84 operations can have other keys, and the others say why not", () => {
+  expect([counted(null), counted("direction"), counted("menu"), counted("dialog")]).toEqual([84, 31, 1, 5]);
 });

@@ -337,6 +337,28 @@
     ]
   },
   {
+    "id": "song_half_back",
+    "label": "曲の見ているところを、見えている幅の半分だけ前へ動かす",
+    "keys": [
+      "pageup"
+    ],
+    "areas": [
+      "song",
+      "line"
+    ]
+  },
+  {
+    "id": "song_half_next",
+    "label": "曲の見ているところを、見えている幅の半分だけ先へ動かす",
+    "keys": [
+      "pagedown"
+    ],
+    "areas": [
+      "song",
+      "line"
+    ]
+  },
+  {
     "id": "song_pick",
     "label": "選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる)",
     "keys": [

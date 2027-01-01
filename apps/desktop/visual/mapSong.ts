@@ -29,6 +29,18 @@ async function rulerRows(page: Page) {
   ];
 }
 
+/** 曲の全体の帯の手つき。どれも、見ているところが替わるだけ。 */
+async function overviewRows(page: Page) {
+  const strip = page.locator(".overview-strip");
+  const place = { component: await componentOf(strip), role: "(帯)", name: "曲の全体" };
+  const from = await centerOf(strip);
+  return [
+    { ...place, gesture: "枠の外をクリック", act: () => strip.click() },
+    { ...place, gesture: "枠を下か上へドラッグ (拡大・縮小)", act: drag(from, 0, 90) },
+    { ...place, gesture: "枠か、その端を左右にドラッグ", act: drag(from, 100, 0) },
+  ];
+}
+
 /** `key` を押しながらの手つき。 */
 const held = (page: Page, key: string, act: (page: Page) => Promise<unknown>) => async () => {
   await page.keyboard.down(key);
@@ -143,7 +155,7 @@ const actsSurvey = (id: string, state: Script, rowsOf: (page: Page) => Promise<A
 /** `placed` は、配置のある曲。`faded` は、フェードの付いた音のある曲。 */
 export const songSurveys = (state: Script, placed: Script, faded: Script): Survey[] => [
   panelSurvey("song", state, SONG, ["Song"]),
-  actsSurvey("song-others", state, rulerRows),
+  actsSurvey("song-others", state, async (page) => [...(await rulerRows(page)), ...(await overviewRows(page))]),
   actsSurvey("song-placements", placed, async (page) => [
     ...(await placementRows(page)),
     ...(await timeRows(page)),
