@@ -73,6 +73,7 @@ export function serve(initial = view(), audio = audioReport()) {
   vi.mocked(api.wantPerformance).mockResolvedValue();
   vi.mocked(api.onJobEnded).mockImplementation(subscribed("onJobEnded"));
   vi.mocked(api.onSamplesChanged).mockImplementation(subscribed("onSamplesChanged"));
+  vi.mocked(api.onSoundsSeen).mockImplementation(subscribed("onSoundsSeen"));
 }
 
 /** アプリが、依頼なしで守りの状態が変わったと知らせてきた (いまの状態のあとのこととして)。 */

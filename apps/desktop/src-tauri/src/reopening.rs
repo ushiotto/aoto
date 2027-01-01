@@ -286,7 +286,7 @@ impl AppState {
         let view = app.could_not_reopen(document, note)?;
         let numbered = app.number(vec![(view, Request::Show)]).pop();
         drop(app);
-        numbered.map(|(view, request)| (view.as_news(), request))
+        numbered.map(|(view, request)| (self.seeing.finish(view), request))
     }
 
     /// これから開く、と書き留める。文書がもう替わっていると覚えたか、アプリが終わるところなら `None`: 覚えたものを、上書きしない。

@@ -43,7 +43,7 @@ impl Over for Door {
     }
 }
 
-/// コアの数より多い依頼が、どれもディスクで止まっていても、頼んだスレッドも、次の依頼も待たない。放せば、どれも答える。
+/// コアの数より多い依頼が、どれもディスクで止まっていても、頼んだスレッドも、次の依頼も待たない。放せば、どれも終わる。
 #[test]
 fn requests_that_wait_for_the_disk_hold_up_neither_the_caller_nor_the_next_request() {
     let folder = aoto_cases::Folder::new("answers");
@@ -58,8 +58,9 @@ fn requests_that_wait_for_the_disk_hold_up_neither_the_caller_nor_the_next_reque
     let wait = |request| tauri::async_runtime::block_on(run(request)).expect("joined");
     let sound = folder.join("kick.wav");
     std::fs::write(&sound, aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100])).expect("a sound");
+    let song = folder.join("one.aoto");
     let save = Request::Save {
-        path: Some(folder.join("one.aoto")),
+        path: Some(song.clone()),
         overwrite: None,
         expected: Expected::NOTHING,
     };
@@ -73,9 +74,14 @@ fn requests_that_wait_for_the_disk_hold_up_neither_the_caller_nor_the_next_reque
         wait(request).expect("done");
     }
 
+    // 開くファイルは、答えが来るまで待つ。音声ファイルの状態は、もう待たない ([`super::seeing`])。
+    let open = Request::Open {
+        path: song,
+        expected: Expected::NOTHING,
+    };
     let (arrived, free) = door.shut();
     let cores = std::thread::available_parallelism().map_or(8, usize::from);
-    let stuck: Vec<_> = (0..=cores * 2).map(|_| run(Request::Show)).collect();
+    let stuck: Vec<_> = (0..=cores * 2).map(|_| run(open.clone())).collect();
     for _ in &stuck {
         arrived
             .recv_timeout(DEADLINE)
@@ -93,7 +99,8 @@ fn requests_that_wait_for_the_disk_hold_up_neither_the_caller_nor_the_next_reque
     tauri::async_runtime::block_on(async {
         next.await.expect("joined").expect("done");
         for own in stuck {
-            own.await.expect("joined").expect("shown");
+            // 先に開いたものに追い越されたら、断られる。
+            let _ = own.await.expect("joined");
         }
     });
 }

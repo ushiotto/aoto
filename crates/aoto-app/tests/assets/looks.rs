@@ -122,7 +122,7 @@ fn a_sound_that_vanishes_between_two_shows_is_told_to_the_window() {
         let answer = app.execute_apart(&Request::Show);
         let answer = answer.map(|view| view.map(|view| numbers.number(view)));
         let view = answer.wait().expect("shown");
-        serde_json::to_value(opened.show(view)).expect("json")["asset_files"].clone()
+        serde_json::to_value(opened.show(view)).expect("json")["on_disk"]["seen"]["files"].clone()
     };
     let before = shown();
     lose_one(&workspace);

@@ -124,7 +124,7 @@ function show(state: SessionState, view: View, last: LastRun): SessionState {
   const open = stillOpen(state, view.project, sameDocument);
   return {
     ...state,
-    view: withNews(view, state),
+    view: withNews(view, state, state.view),
     last,
     ...picked,
     ...open,
@@ -205,6 +205,7 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
       return { ...state, [event.kind]: event.why };
     // 誰かの操作ではないので、下の帯の行は変えない。
     case "samples":
+    case "seen":
     case "moved":
       return { ...state, ...toldNews(state, event) };
     case "selected":

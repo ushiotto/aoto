@@ -193,6 +193,7 @@ pub use exports::{
 use jobs::Jobs;
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;
+pub use later::{Looking, Sight};
 pub use level::Leveling;
 pub use midi_export::MidiExportError;
 pub use midi_files::MidiFileError;
@@ -254,6 +255,8 @@ pub struct App {
         std::sync::Weak<later::Look>,
         std::sync::Arc<aoto_core::Project>,
     )>,
+    /// 音声ファイルを、何回見たか ([`aoto_ipc::FilesSeen::look`])。
+    looks: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// 進んでいる録音と、終わった録音の結果。
     recordings: Recordings,
     /// 演奏を曲に録っていること。

@@ -208,7 +208,7 @@ fn learning_from_the_command_line_adds_a_mapping_before_it_answers() {
     assert_eq!(rig.status().learning, None);
     let last = rig.project(|project| project.mappings.last().map(|own| own.source.to_string()));
     assert_eq!(last.as_deref(), Some("1/cc/74"));
-    let done = rig.state.deck.take_done();
+    let done = rig.state.deck.take_done(&rig.state.seeing);
     assert!(matches!(
         done.as_slice(),
         [(
@@ -281,7 +281,7 @@ fn one_press_on_many_switches_is_one_request_and_one_undo_step() {
     let before = rig.state.app().document().session().undo_depth();
     rig.midi.play("pads", 1, &[0x90, 50, 100]);
     rig.state.play_deck();
-    assert_eq!(rig.state.deck.take_done().len(), 1);
+    assert_eq!(rig.state.deck.take_done(&rig.state.seeing).len(), 1);
     assert!(rig.project(|project| project.tracks.iter().all(|track| track.strip.muted)));
     assert_eq!(
         rig.state.app().document().session().undo_depth(),
@@ -370,13 +370,13 @@ fn a_double_hit_within_one_buffer_acts_twice_even_when_stopped_or_unquantized() 
         rig.midi.play("pads", 1, PAD);
         rig.midi.play("pads", 2, &[0x90, 51, 100]);
         rig.state.play_deck();
-        assert_eq!(rig.state.deck.take_done().len(), 2);
+        assert_eq!(rig.state.deck.take_done(&rig.state.seeing).len(), 2);
         assert!(!rig.sounds() && !rig.sounds());
         // 起動を 2 度: すぐに鳴る。
         rig.midi.play("pads", 3, PAD);
         rig.midi.play("pads", 4, PAD);
         rig.state.play_deck();
-        assert_eq!(rig.state.deck.take_done().len(), 2);
+        assert_eq!(rig.state.deck.take_done(&rig.state.seeing).len(), 2);
         // 曲は動いている: そろえるなら、次の 4 分音符 (24,000 フレーム) まで待つ。
         assert!((0..50).any(|_| rig.sounds()), "{quantize:?}");
     }
@@ -586,7 +586,7 @@ fn the_notice_of_a_written_line_carries_the_new_content() {
         pump(5);
     }
     rig.edit(Command::TransportStop);
-    drop(rig.state.deck.take_done());
+    drop(rig.state.deck.take_done(&rig.state.seeing));
     let (written, _) = rig.state.tend_writing();
     let (view, _) = written.into_iter().last().expect("a written line");
     let told = serde_json::to_value(rig.state.for_window(view)).expect("json");
@@ -608,7 +608,7 @@ fn writing() -> Rig {
         rig.state.play_deck();
         pump(&rig, 5);
     }
-    drop(rig.state.deck.take_done());
+    drop(rig.state.deck.take_done(&rig.state.seeing));
     rig
 }
 
@@ -670,7 +670,7 @@ fn a_move_that_waits_when_the_song_stops_is_written() {
         assert_eq!(written_up_to(&rig), Some(120.0), "{bound}");
         let writing = answer.playhead.writing;
         assert!(writing.is_none_or(|own| own.refused.is_empty()), "{bound}");
-        let done = rig.state.deck.take_done();
+        let done = rig.state.deck.take_done(&rig.state.seeing);
         let [(moved, Request::Touch { .. })] = &done[..] else {
             panic!("one move is told, not {}", done.len());
         };
@@ -696,7 +696,7 @@ fn a_stale_stop_is_refused_and_leaves_the_moves_waiting() {
     assert_eq!(waiting(&rig), 1);
     rig.state.play_deck();
     assert_eq!(waiting(&rig), 0);
-    assert_eq!(rig.state.deck.take_done().len(), 1);
+    assert_eq!(rig.state.deck.take_done(&rig.state.seeing).len(), 1);
 }
 
 /// 押したことは、止める依頼に追い越されるだけで、あとの動きに追い越されない。
@@ -712,9 +712,9 @@ fn a_stop_applies_only_the_moves_before_the_first_press() {
     super::answers::handle(&rig.state, &stop(expected), jobs::From::Window).expect("stop");
     assert_eq!(waiting(&rig), 2);
     assert_eq!(written_up_to(&rig), Some(100.0));
-    assert_eq!(rig.state.deck.take_done().len(), 1);
+    assert_eq!(rig.state.deck.take_done(&rig.state.seeing).len(), 1);
     rig.state.play_deck();
-    let done = rig.state.deck.take_done();
+    let done = rig.state.deck.take_done(&rig.state.seeing);
     let launched = |request: &Request| {
         matches!(
             request,

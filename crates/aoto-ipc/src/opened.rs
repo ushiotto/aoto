@@ -18,7 +18,7 @@ use aoto_core::{
 use serde::{Serialize, Serializer};
 
 use crate::summary::LineAt;
-use crate::{AudioReport, DocumentId, Looked, ProjectSummary, Protection, View};
+use crate::{AudioReport, DocumentId, FilesSeen, Looked, OnDisk, ProjectSummary, Protection, View};
 
 /// クリップが最後に変わった revision。同じ文書の同じクリップで、番号が同じなら、中身も同じ。
 ///
@@ -251,7 +251,11 @@ impl Numbers {
             project,
             changes: changes.clone(),
         });
-        Numbered { view, changes }
+        Numbered {
+            view,
+            changes,
+            files: Files::Unseen(0),
+        }
     }
 }
 
@@ -260,6 +264,16 @@ impl Numbers {
 pub struct Numbered {
     view: View,
     changes: Changes,
+    files: Files,
+}
+
+/// 表示に、音声ファイルの状態が入っているか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Files {
+    /// まだ見ていない。そのときまでに、何回見はじめていたか ([`OnDisk::Looking`])。
+    Unseen(u64),
+    /// 何回めに見たものか ([`FilesSeen::look`])。
+    Seen(u64),
 }
 
 impl Numbered {
@@ -282,7 +296,15 @@ impl Numbered {
 
     /// 音声ファイルの状態と波形の絵は、番号を付けたあとに分かる。番号は、プロジェクトだけから付くので、変わらない。
     pub fn fill(&mut self, looked: Looked) {
+        if let Some(look) = looked.look {
+            self.files = Files::Seen(look);
+        }
         self.view.fill(looked);
+    }
+
+    /// 音声ファイルを見終わるのを待たずに渡す。`after` は、この答えを作るまでに見はじめた回数。
+    pub const fn still_looking(&mut self, after: u64) {
+        self.files = Files::Unseen(after);
     }
 
     /// 音声の状態だけは、番号を付けたあとに新しくなることがある (設定ファイルに書いたあと)。
@@ -291,10 +313,15 @@ impl Numbered {
     }
 
     fn opening(self, open: (Option<ClipId>, Option<LineAt>), songs: BTreeSet<TrackId>) -> Windowed {
-        let Self { view, changes } = self;
+        let Self {
+            view,
+            changes,
+            files,
+        } = self;
         Windowed {
             view,
             changes,
+            files,
             open,
             songs,
         }
@@ -314,6 +341,7 @@ impl Deref for Numbered {
 pub struct Windowed {
     view: View,
     changes: Changes,
+    files: Files,
     /// 中身を付けるクリップと、曲の時間の線。
     open: (Option<ClipId>, Option<LineAt>),
     /// 曲の並びを付けるトラック。
@@ -324,6 +352,8 @@ pub struct Windowed {
 #[derive(Serialize)]
 struct WindowedView<'a> {
     project: ProjectSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_disk: Option<OnDisk>,
     #[serde(flatten, serialize_with = "but_the_project")]
     view: &'a View,
 }
@@ -336,6 +366,22 @@ fn but_the_project<S: Serializer>(view: &&View, serializer: S) -> Result<S::Ok, 
     View::serialize(view, serializer)
 }
 
+/// 音声ファイルの状態を、画面に言うとおりに。使っていなければ `None`。
+fn on_disk(view: &View, files: Files) -> Option<OnDisk> {
+    if view.project.assets.is_empty() {
+        return None;
+    }
+    Some(match files {
+        Files::Unseen(after) => OnDisk::Looking { after },
+        Files::Seen(look) => OnDisk::Seen(FilesSeen {
+            look,
+            files: view.assets.clone(),
+            folder: view.asset_folder.clone(),
+            help: view.asset_help.clone(),
+        }),
+    })
+}
+
 impl Serialize for Windowed {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let project =
@@ -344,6 +390,7 @@ impl Serialize for Windowed {
             });
         WindowedView {
             project,
+            on_disk: on_disk(&self.view, self.files),
             view: &self.view,
         }
         .serialize(serializer)

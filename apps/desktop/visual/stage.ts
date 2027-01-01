@@ -1,5 +1,6 @@
 // 偽の API (visual/fakeApi.ts) が演じる舞台。Playwright 側が作ってページに渡し、ブラウザの中の偽物が読む。
 import type { FileDrag } from "../src/api";
+import type { DrawnDisk } from "../src/logic/onDisk";
 import type {
   AudioReport,
   Command,
@@ -7,6 +8,7 @@ import type {
   Aftermath,
   Meter,
   Meters,
+  OnDisk,
   PerformanceChange,
   Playhead,
   Refusal,
@@ -22,7 +24,7 @@ import type {
 } from "../src/types";
 
 /** アプリの答えのもと: 中身の全部を持つ。画面に渡す形にするのは、偽の API ({@link Stage.open} を見る)。 */
-export type WholeView = Omit<View, "project"> & { project: WholeProject };
+export type WholeView = Omit<View, "project" | keyof DrawnDisk> & { project: WholeProject; on_disk?: OnDisk };
 
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =

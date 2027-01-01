@@ -48,7 +48,7 @@ impl AppState {
             change,
             overdub,
             views: (views.into_iter())
-                .map(|(view, request)| (view.as_news(), request))
+                .map(|(view, request)| (self.seeing.finish(view), request))
                 .collect(),
         }
     }
