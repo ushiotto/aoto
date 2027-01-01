@@ -14,6 +14,7 @@ import {
   highestOf,
   initialLowest,
   isVisible,
+  laneSteps,
   noteBox,
   noteLeft,
   noteName,
@@ -160,4 +161,10 @@ test("the bars of a chord stand side by side, the lowest at the place of its not
       [5, "calc(50% + 1 * min(9px, 25%))"],
     ]),
   );
+});
+
+test("レーンの格子は、長いクリップでも塗りつぶされない数まで、4 つずつまとめる", () => {
+  expect([4, 128].map(laneSteps)).toEqual([16, 512]);
+  // 1,024 拍は 4 拍ごと、いちばん長い音のクリップ (16,384 拍) は 64 拍ごと。
+  expect([1024, 16_384].map(laneSteps)).toEqual([256, 256]);
 });
