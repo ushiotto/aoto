@@ -148,6 +148,17 @@ pub(crate) fn absolute(path: &Path) -> Result<PathBuf, CliError> {
     std::path::absolute(path).map_err(CliError::io(path))
 }
 
+/// 表に切る音の場所を、起動中のアプリに送る形にする。
+fn absolute_source(source: TableSource) -> Result<TableSource, CliError> {
+    Ok(match source {
+        TableSource::File { path, seen } => TableSource::File {
+            path: absolute(&path)?,
+            seen,
+        },
+        asset @ TableSource::Asset { .. } => asset,
+    })
+}
+
 /// 起動中のアプリに送る形にする。
 pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
     Ok(match request {
@@ -177,13 +188,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         },
         Request::TableCut { order, expected } => Request::TableCut {
             order: TableCutOrder {
-                source: match order.source {
-                    TableSource::File { path, seen } => TableSource::File {
-                        path: absolute(&path)?,
-                        seen,
-                    },
-                    asset @ TableSource::Asset { .. } => asset,
-                },
+                source: absolute_source(order.source)?,
                 ..order
             },
             expected,
