@@ -25,6 +25,8 @@ interface Overlay {
   dialog: string | null;
   /** 表に出す、開き方。 */
   how: string;
+  /** 調べるボタン。書かなければ、ダイアログのすべて。同じ部品がいくつも並ぶ一覧では、1 つだけを調べる。 */
+  buttons?: string;
 }
 
 /** セッションにフォーカスを置いて、キーを押す。 */
@@ -40,6 +42,15 @@ const clicking =
   (...names: string[]): Act =>
   async (page) => {
     for (const name of names) await page.getByRole("button", { name, exact: true }).click();
+  };
+
+const CLEAN = { dirty: false, path: null };
+/** ショートカットの一覧で、操作 `operation` のキーに `key` を押す。 */
+const choosing =
+  (operation: string, key: string): Act =>
+  async (page) => {
+    await page.locator(`[data-key-row="${operation}"]`).click();
+    await page.keyboard.press(key);
   };
 
 const SAVED = "/Users/demo/Music/song.aoto";
@@ -80,7 +91,38 @@ const tidying = (when: string, ...then: string[]): Overlay => ({
 });
 
 const OVERLAYS: Overlay[] = [
-  { open: pressing("Meta+/"), key: "⌘/", stage: { dirty: false, path: null }, dialog: SHORTCUTS, how: "⌘/ で開いて" },
+  {
+    open: pressing("Meta+/"),
+    key: "⌘/",
+    stage: CLEAN,
+    dialog: SHORTCUTS,
+    how: "⌘/ で開いて",
+    buttons: `tr:first-child [data-key-row], .dialog-buttons button`,
+  },
+  {
+    open: async (page) => {
+      await pressing("Meta+/")(page);
+      // 替えてあれば、「既定に戻す」も押せる。
+      await choosing("save", "F5")(page);
+      await choosing("save", "Meta+o")(page);
+      await page.getByRole("alert").waitFor();
+    },
+    stage: CLEAN,
+    dialog: SHORTCUTS,
+    how: "ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押して",
+    buttons: ".key-panel button",
+  },
+  {
+    open: async (page) => {
+      await pressing("Meta+/")(page);
+      await choosing("save", "F5")(page);
+      await clicking("すべてのキーを既定に戻す…")(page);
+    },
+    stage: CLEAN,
+    dialog: SHORTCUTS,
+    how: "ショートカットの一覧で、すべてを既定に戻すとき",
+    buttons: ".key-panel button",
+  },
   ...closeChords.flatMap((chord): Overlay[] => [
     {
       open: pressing(pressOf(chord)),
@@ -163,7 +205,8 @@ async function overlayRows(page: Page, state: Script, overlay: Overlay): Promise
     return [{ component: WINDOW, role: KEY, name: overlay.key ?? "", gesture, sends: await sent() }];
   }
   const rows: Row[] = [];
-  const buttons = page.getByRole("alertdialog", { name: overlay.dialog }).getByRole("button");
+  const dialog = page.getByRole("alertdialog", { name: overlay.dialog });
+  const buttons = overlay.buttons === undefined ? dialog.getByRole("button") : dialog.locator(overlay.buttons);
   await expect(buttons.first()).toBeVisible();
   for (let count = await buttons.count(), index = 0; index < count; index += 1) {
     if (index > 0) await show();

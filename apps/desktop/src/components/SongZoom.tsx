@@ -1,7 +1,7 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { SongHand } from "../hooks/useSongHand";
 import type { SongEdits } from "../hooks/useSongTime";
 import { usePlayhead } from "../hooks/usePlayhead";
-import { tooltipOf } from "../logic/keyHelp";
 import { roughBeat } from "../logic/songSight";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
@@ -25,6 +25,7 @@ interface Props {
 
 /** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、拍子の変化を置くボタンと、すべてを曲に戻すボタン。 */
 export function SongZoom({ hand, view, away, run, lined, toggleLine, time, addSignature }: Props) {
+  const { tooltipOf } = useKeyNames();
   return (
     <div className="song-zoom">
       <OpButton
@@ -85,6 +86,7 @@ export function SongZoom({ hand, view, away, run, lined, toggleLine, time, addSi
 
 /** 再生位置へ動くボタン。動いているあいだの位置は、1 拍ごとに新しくする。 */
 function ToPlayhead({ view, reveal }: { view: View; reveal: SongHand["reveal"] }) {
+  const { tooltipOf } = useKeyNames();
   const beat = Number(usePlayhead(view, ({ beats }) => roughBeat(beats)));
   return (
     <OpButton

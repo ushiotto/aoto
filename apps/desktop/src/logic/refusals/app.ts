@@ -1,6 +1,7 @@
 // アプリ自身の断り (Rust の `AppReason`。ファイル、書き出し、バウンス、プリセットなど) の、画面での文。何が悪いかと、直し方。
 // Rust に理由が増えると、ここに文を足すまで型が通らない。
 import { CLIP_PARAMETERS, LIMITS } from "../../parameters";
+import { keyName } from "../keyHelp";
 import type { AppReason, AudioRefusalReason, KeyFault, KeyFixed, PresetPlace, StopReason } from "../../types";
 import { fileText, isOfFile, quoted } from "./appFile";
 import { spaced } from "./values";
@@ -138,11 +139,11 @@ function measuredText(why: Exclude<WorkReason, Plain>): string {
     case "key_taken": {
       const holders = why.of.holders.map(({ label }) => quoted(label)).join("と");
       return why.of.holders.some(({ fixed }) => fixed !== undefined)
-        ? `${why.of.key} は、キーを替えられない操作${holders}が使っています。別のキーにしてください`
-        : `${why.of.key} は、${holders}が使っています。別のキーにするか、そこから外して付けてください`;
+        ? `${keyName(why.of.key)} は、キーを替えられない操作${holders}が使っています。別のキーにしてください`
+        : `${keyName(why.of.key)} は、${holders}が使っています。別のキーにするか、そこから外して付けてください`;
     }
     case "key_reserved":
-      return `${why.of.key} は、メニューか macOS、ボタンやダイアログが使うので、付けられません。別のキーにしてください`;
+      return `${keyName(why.of.key)} は、メニューか macOS、ボタンやダイアログが使うので、付けられません。別のキーにしてください`;
     case "key_is_fixed":
       return `この操作のキーは替えられません。${FIXED[why.of.why]}`;
     case "bad_key":

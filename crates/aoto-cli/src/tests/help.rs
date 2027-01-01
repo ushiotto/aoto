@@ -388,3 +388,15 @@ fn show_lists_the_devices_of_the_master_and_the_help_says_where_they_are() {
     assert!(help("master-set-volume").contains("device-insert master"));
     assert!(help("metronome-set-enabled").contains("リミッター"));
 }
+
+/// キーの割り当ては、画面にも効く。効かなかったころの断りが、ヘルプに残っていない。
+#[test]
+fn the_help_of_keys_set_says_how_to_reach_the_open_window() {
+    let mut sub = command();
+    let help = sub.find_subcommand_mut("keys-set").expect("command");
+    let help = help.render_long_help().to_string();
+    assert!(help.contains("--live"), "{help}");
+    for gone in ["まだ", "既定のキーで動く"] {
+        assert!(!help.contains(gone), "{gone}: {help}");
+    }
+}

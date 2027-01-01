@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { TakeActions } from "../hooks/useTakes";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import { whyNotRecording } from "../logic/recording";
 import type { Slot } from "../logic/slots";
 import type { Track, View } from "../types";
@@ -18,6 +18,7 @@ interface Props {
 
 /** 空のスロットに録音を始めるボタンと、テイクの一覧を開くボタン。 */
 export function RecordHere({ view, track, at, takes, run }: Props) {
+  const { tooltipOf } = useKeyNames();
   const record = () => {
     takes.record(view, at);
   };

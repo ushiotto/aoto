@@ -1,7 +1,7 @@
 // クリップを運ぶキーは、マス目の中だけで効き、押しっぱなしでは繰り返さず、Command を送るのは置くときだけ。
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import { CLIP_KEYS } from "./keymapClips";
 
 const state = { view: view(), selected: { track: 10, scene: 1 }, lifted: null };

@@ -1,7 +1,8 @@
 // 文字を打つ欄・選択欄の中で効く操作は、ここに並べたものだけ (src/logic/keymap.ts の `typing`)。
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
-import { OPERATIONS, resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
+import { OPERATIONS } from "./keymap";
 import type { Chord, Area, Field } from "./keyPress";
 
 const STATE = { view: view(), selected: { track: 10, scene: 1 }, lifted: null };

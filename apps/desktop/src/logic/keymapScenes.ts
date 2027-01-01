@@ -65,7 +65,7 @@ export const SCENE_KEYS = [
 const IN_FOLLOW = `シーンの行の「»」を開き、${TAB_THEN_ENTER}`;
 
 export const SCENES = [
-  pointer("scene_rename", "シーンの名前を変える", ["scene_rename"], "シーンの番号へ Tab で移り、Enter か F2"),
+  pointer("scene_rename", "シーンの名前を変える", ["scene_rename"], "シーンの番号へ Tab で移り、Enter か {rename}"),
   screenOnly("scene_follow_open", "行のフォローアクションの欄を開く・閉じる", "欄を開け閉めするだけで、中身は変えない"),
   pointer(
     "scene_follow_settings",

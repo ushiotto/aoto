@@ -9,7 +9,7 @@
 import { PARAMETERS } from "../parameters";
 import type { NoteId, PadId, RackId } from "../types";
 import { CLIP_KNOBS, type KnobParam } from "./chain";
-import type { Field, Focus } from "./keyPress";
+import type { Field, Focus, Press } from "./keyPress";
 import type { PickedPoints } from "./lanePicked";
 import type { LfoPart } from "./lfo";
 import { isArea, LOCAL_OPS, type Declarable, type LocalOp } from "./localOp";
@@ -138,6 +138,8 @@ export interface LocalHandlers extends Partial<Record<LocalOp | "interrupted", (
   option?: (held: boolean) => void;
   /** この部品の中で、キーが押された (変換中のものも)。`held` は、押しっぱなしの繰り返し。操作ではないので、表には載らない。 */
   pressed?: (key: string, held: boolean) => void;
+  /** 押したキーそのものを受け取る (キーを替える欄)。true を返せば、どの操作にも届かない。フォーカスが、その要素の中にあるあいだだけ来る。 */
+  typed?: (press: Press) => boolean;
   /** 選んでいるエンベロープの点。点を動かすキーは、これを動かす。 */
   picked?: () => PickedPoints | null;
   /** 選んでいるワープのマーカー。消すキーは、これを消す。 */
@@ -185,6 +187,8 @@ export interface KeyTargets {
   option: (held: boolean) => void;
   /** `path` の上の部品に、押されたキーを知らせる。 */
   pressed: (key: string, path: readonly string[], held?: boolean) => void;
+  /** 押したキーそのものを、`path` の上の部品が引き受けたか。 */
+  typed: (press: Press, path: readonly string[]) => boolean;
 }
 
 export function createKeyTargets(): KeyTargets {
@@ -231,6 +235,7 @@ export function createKeyTargets(): KeyTargets {
     pressed(key, path, held = false) {
       for (const id of path) declaredAs(id)?.pressed?.(key, held);
     },
+    typed: (press, path) => path.some((id) => declaredAs(id)?.typed?.(press) === true),
   };
 }
 

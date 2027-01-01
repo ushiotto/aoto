@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { ComponentProps } from "react";
 import { assetMark } from "../logic/assets";
-import { tooltipOf } from "../logic/keyHelp";
 import { recoveryMark } from "../logic/recoveryDialog";
 import { isCalm, statusLine, statusText, statusTitle, type SessionState } from "../logic/report";
 import type { JobId } from "../types";
@@ -30,6 +30,7 @@ interface Props extends Omit<ComponentProps<typeof StatusButtons>, "browser"> {
  * 右の端は、使えない音声ファイルのしるし (あるときだけ。押すと、一覧が出る)、前の起動が残した作業のしるし (あるときだけ。押すと、一覧が出る)、音を書き出すボタン、音を探す欄を開くボタン、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
  */
 export function StatusBar({ status, bounced, showRecovery, showAssets, cancelJob, ...buttons }: Props) {
+  const { tooltipOf } = useKeyNames();
   const line = statusLine(status);
   const result = statusText(status);
   const broken = assetMark(status.view, status.checked);

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import type { LocalOp } from "./localOp";
 
 const LOCAL: LocalOp[] = ["next", "previous", "move_back", "move_next", "duplicate", "remove"];

@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { useKeyNames } from "../hooks/useKeys";
 import type { HoldHandlers } from "../hooks/usePointerHold";
 import { useRevealed } from "../hooks/useRevealed";
 import type { SlotHand } from "../hooks/useSlotHand";
@@ -19,6 +20,7 @@ interface Props {
 export const SlotButton = memo(
   function SlotButton({ look, hand, hold }: Props) {
     const { track, scene, name, mark, landing, sound } = look;
+    const { tooltipOf } = useKeyNames();
     return (
       <OpButton
         ref={useRevealed<HTMLButtonElement>(look.selected)}
@@ -27,7 +29,7 @@ export const SlotButton = memo(
         {...slotAttribute({ track, scene })}
         className={look.classes}
         aria-label={look.label}
-        title={look.title}
+        title={look.title ?? tooltipOf("clip_create")}
         {...hold}
         onPointerDown={(e) => {
           hand.begin(e, scene);

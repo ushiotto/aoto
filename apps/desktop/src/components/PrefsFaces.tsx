@@ -1,4 +1,4 @@
-import { shortcutOf } from "../logic/keyHelp";
+import { useKeyNames } from "../hooks/useKeys";
 import { OpButton } from "./OpButton";
 
 const FACES = [
@@ -41,6 +41,7 @@ export function PrefsFaces({ face, show }: { face: PrefsFace; show: (face: Prefs
 
 /** 欄を閉じるボタン。 */
 export function PrefsClose({ close }: { close: () => void }) {
+  const { shortcutOf } = useKeyNames();
   return (
     <OpButton
       operation="preferences"

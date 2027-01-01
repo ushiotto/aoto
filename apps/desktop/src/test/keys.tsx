@@ -2,11 +2,13 @@
 // 部品はキーのリスナーを持たないので、これが無いと、どのキーも効かない。
 import type { ReactNode } from "react";
 import { useKeyboard } from "../hooks/useKeyboard";
+import { OPERATIONS } from "../logic/keymap";
 
 const nothing = () => {};
 
 export function Keys({ children }: { children: ReactNode }) {
   useKeyboard({
+    operations: OPERATIONS,
     view: null,
     selected: null,
     lifted: null,

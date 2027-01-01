@@ -1,9 +1,10 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { WaveHand } from "../hooks/useWaveWindow";
-import { shortcutOf } from "../logic/keyHelp";
 import { OpButton } from "./OpButton";
 
 /** 波形の拡大・縮小・全体のボタン。 */
 export function WaveZoom({ hand }: { hand: WaveHand }) {
+  const { shortcutOf } = useKeyNames();
   return (
     <span className="wave-zoom" {...hand.target}>
       <OpButton

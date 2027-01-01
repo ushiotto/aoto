@@ -345,7 +345,7 @@
 | ノートをそろえる欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | そろえる量と、終わりもそろえるかを選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | ノートを置く (空いたところをダブルクリック) | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
-| ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、Delete で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
+| ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、⌘D で写す、⌫ / ⌦ で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
 | マスターの全体の大きさとピークを測り直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live meter-reset` |
@@ -376,3 +376,6 @@
 | デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |
+| 操作のキーを替える・足す・なくす (ショートカットの一覧で、キーを押す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-set <操作> <キー> / aoto --live keys-clear <操作>` |
+| ほかの操作が使っているキーを、そこから外して付ける | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-set <操作> <キー> --take / aoto --live keys-reset <操作> --take` |
+| 操作のキーを既定に戻す・すべてを戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-reset [<操作>]` |

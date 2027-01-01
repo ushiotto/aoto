@@ -1,3 +1,4 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { Ends } from "../logic/action";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
 import {
@@ -10,7 +11,6 @@ import {
   offsetOn,
   parseOffset,
 } from "../logic/audioInput";
-import { tooltipOf } from "../logic/keyHelp";
 import { OpButton } from "./OpButton";
 import { Pick } from "./Pick";
 import { ValueInput } from "./TextFields";
@@ -25,6 +25,7 @@ interface Props {
 
 /** 録音に使う入力の設定: デバイス、チャンネル、ずらし。選んでも入力は開かない (開くのは、録音しているか、聞いているあいだだけ)。 */
 export function AudioInput({ audio, setAudio, showTakes }: Props) {
+  const { tooltipOf } = useKeyNames();
   const chosen = chosenInputValues(audio);
   return (
     <>

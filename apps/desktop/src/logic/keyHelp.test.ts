@@ -15,7 +15,7 @@ test("a chord is written the macOS way", () => {
 });
 
 test("the list has one row per operation, in the table's order, with keys, place and CLI", () => {
-  const rows = shortcutRows();
+  const rows = shortcutRows(OPERATIONS);
   expect(rows.map((row) => row.id)).toEqual(OPERATIONS.map((operation) => operation.id));
   const row = (id: string) => rows.find((candidate) => candidate.id === id);
   expect(row("save")).toEqual({
@@ -41,13 +41,13 @@ test("the list has one row per operation, in the table's order, with keys, place
 });
 
 test("a button's tooltip is the operation's name and its keys, both from the table", () => {
-  expect(tooltipOf("save_as")).toBe("別名で保存 (⇧⌘S)");
-  expect(tooltipOf("undo")).toBe("取り消す (⌘Z)");
-  expect(tooltipOf("track_add")).toBe("トラックを足す");
-  expect(tooltipOf("no_such_operation")).toBe("");
-  expect(shortcutOf("redo")).toBe("⇧⌘Z");
-  expect(shortcutOf("scene_add")).toBe("");
-  expect(shortcutOf("no_such_operation")).toBe("");
+  expect(tooltipOf("save_as", OPERATIONS)).toBe("別名で保存 (⇧⌘S)");
+  expect(tooltipOf("undo", OPERATIONS)).toBe("取り消す (⌘Z)");
+  expect(tooltipOf("track_add", OPERATIONS)).toBe("トラックを足す");
+  expect(tooltipOf("no_such_operation", OPERATIONS)).toBe("");
+  expect(shortcutOf("redo", OPERATIONS)).toBe("⇧⌘Z");
+  expect(shortcutOf("scene_add", OPERATIONS)).toBe("(キーなし)");
+  expect(shortcutOf("no_such_operation", OPERATIONS)).toBe("(キーなし)");
 });
 
 test("a tooltip is made from its own operation: every empty slot asks for one at every answer", () => {
@@ -67,7 +67,7 @@ test("a tooltip is made from its own operation: every empty slot asks for one at
 });
 
 test("the Markdown table has a row per operation and marks what is missing with a dash", () => {
-  const lines = shortcutMarkdown().split("\n");
+  const lines = shortcutMarkdown(OPERATIONS).split("\n");
   expect(lines).toHaveLength(OPERATIONS.length + 2);
   expect(lines[0]).toBe("| 操作 | キー | 効く場所 / キーボードでの行き方 | 同じ操作の CLI |");
   expect(lines).toContain("| 保存 | ⌘S | どこでも | `aoto --live save` |");
@@ -81,9 +81,9 @@ test("the Markdown table has a row per operation and marks what is missing with 
 const cellsOf = (line: string) => line.split(/(?<!\\)\|/u).length;
 
 test("every row has the cells of the head, also where a command has a bar in it", () => {
-  const [head = "", ...rows] = shortcutMarkdown().split("\n");
+  const [head = "", ...rows] = shortcutMarkdown(OPERATIONS).split("\n");
   expect(rows.filter((row) => cellsOf(row) !== cellsOf(head))).toEqual([]);
-  expect(shortcutMarkdown()).toContain(
+  expect(shortcutMarkdown(OPERATIONS)).toContain(
     "[--replaces <DEVICE> \\| --replaces-rack <RACK> \\| --chain <none \\| RACK.CHAIN>]",
   );
 });

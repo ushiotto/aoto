@@ -112,7 +112,7 @@ for (const shot of SHOTS) {
       for (const key of shot.keys.press) await page.keyboard.press(key);
       await expect(page.getByRole("alertdialog", { name: shot.keys.dialog, exact: true })).toBeVisible();
       // ダイアログを開くだけでは、何も送らない (終える依頼は、選んだあと)。
-      expect(await takeReceived(page)).toEqual([]);
+      expect((await takeReceived(page)).map((request) => requestToCli(request))).toEqual(shot.keys.sends ?? []);
     }
     if (shot.dialogs) {
       const { presses, slot, types, sound } = shot.dialogs;

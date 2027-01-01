@@ -1,3 +1,4 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { Action } from "../logic/action";
 import {
   CLIP_QUANTIZE_LABELS,
@@ -8,7 +9,6 @@ import {
   setClipMode,
   setClipQuantize,
 } from "../logic/launch";
-import { tooltipOf } from "../logic/keyHelp";
 import { clearClip, type ClipTarget } from "../logic/rollDrag";
 import { clipToSong, whyNotPut } from "../logic/songPut";
 import type { Clip, Project } from "../types";
@@ -55,6 +55,7 @@ export function ClipLaunch({ clip, target, run }: Props) {
 
 /** スロットのクリップを、曲の終わりに置くボタンと、消すボタン。 */
 export function ClipPlace({ project, target, run }: Pick<Props, "target" | "run"> & { project: Project }) {
+  const { tooltipOf } = useKeyNames();
   return (
     <>
       <WhyButton
