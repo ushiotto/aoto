@@ -52,7 +52,7 @@ impl Held {
             target: hand.target,
             since,
             before: hand.before,
-            stroke: Stroke::new(hand.target),
+            stroke: Stroke::new(hand.target.into()),
             last,
             ours: Vec::new(),
             open: None,
@@ -481,7 +481,7 @@ fn masked(
     let clips: Vec<(u64, u64)> = song
         .iter()
         .filter(|own| {
-            let line = own.clip.envelope(target);
+            let line = own.clip.envelope(target.into());
             line.is_some_and(|line| line.sounds_in(own.clip.length_beats))
         })
         .map(|own| (own.start.ticks(), own.end.ticks()))
@@ -514,7 +514,7 @@ fn masked(
 
 fn line_of(project: &Project, host: Host<TrackId>, target: Automated) -> Option<&Envelope> {
     let mut lines = project.lines_of(host)?.iter();
-    lines.find(|own| own.target == target)
+    lines.find(|own| own.target == target.into())
 }
 
 fn host_ref(host: Host<TrackId>) -> aoto_core::HostRef {

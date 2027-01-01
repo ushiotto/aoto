@@ -21,6 +21,7 @@ fn namesake(planner: &Planner) -> Planner {
     let before = planner.lanes.before.iter().map(|(id, own)| {
         let own = KeptLane {
             envelopes: own.envelopes.clone(),
+            turned: own.turned.clone(),
             // どの長さとも違うので、使い回されない。
             length_bits: u64::MAX,
             lanes: own.lanes.clone(),

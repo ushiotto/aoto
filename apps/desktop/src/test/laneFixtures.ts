@@ -1,19 +1,19 @@
 // エンベロープの欄のテスト用のクリップとレーン。先は、新しいトラック (ID 10) のフィルターの Cutoff。
 import { laneOf, type Lane } from "../logic/lane";
 import { laneKey } from "../logic/laneValues";
-import type { EnvelopePoint, Envelope, ParamValue, PointShape, Track } from "../types";
+import type { EnvelopePoint, Envelope, ParamValue, PointShape, Track, Override } from "../types";
 import { bus, clip, project, track } from "./fixtures";
 
 export { laneKey } from "../logic/laneValues";
 export { wholeOf, withClips } from "./summary";
 
-export const CUTOFF: Envelope["target"] = { type: "device_param", device: 1004, param: "cutoff_hz" };
-export const FILTER: Envelope["target"] = { type: "device_param", device: 1004, param: "filter" };
+export const CUTOFF: Override["target"] = { type: "device_param", device: 1004, param: "cutoff_hz" };
+export const FILTER: Override["target"] = { type: "device_param", device: 1004, param: "filter" };
 /** 「オフ」のある、線の引ける先。 */
-export const RATE: Envelope["target"] = { type: "device_param", device: 1003, param: "crush_rate_hz" };
-export const VOLUME: Envelope["target"] = { type: "track_mix", param: "volume_db" };
-export const PAN: Envelope["target"] = { type: "track_mix", param: "pan" };
-export const SEND: Envelope["target"] = { type: "send_level", to: 20 };
+export const RATE: Override["target"] = { type: "device_param", device: 1003, param: "crush_rate_hz" };
+export const VOLUME: Override["target"] = { type: "track_mix", param: "volume_db" };
+export const PAN: Override["target"] = { type: "track_mix", param: "pan" };
+export const SEND: Override["target"] = { type: "send_level", to: 20 };
 export const CUTOFF_KEY = "device_param/id:1004/cutoff_hz";
 
 export const at = (beat: number, value: ParamValue, shape: PointShape = "linear"): EnvelopePoint => ({

@@ -1,14 +1,16 @@
 // エンベロープの先の、値の目盛り: 値と高さ (0 から 1)、1 刻み、画面の文字。数の目盛りは、つまみと同じもの (src/logic/paramValue.ts):
 // 線は、つまみの目盛りの上でまっすぐなので (周波数は対数)、ここの高さの上でも、まっすぐに描ける。
-import type { Envelope, ParamValue } from "../types";
+import type { Envelope, Override, ParamValue } from "../types";
 import { descriptor, numberRange, type Gauged } from "./chain";
 import { choicesOf } from "./devices";
 import { formatPan, stepped } from "./mixer";
 import { exact, nudged, parseParam, positionOf, showParam, valueAt, type Shown } from "./paramValue";
 import type { Direction } from "./trackCommands";
 
-/** エンベロープの先。トラックは、いつもクリップのあるトラック。 */
+/** エンベロープの先。トラックは、いつもクリップのあるトラック。ラックのマクロの線もある (CLI から書く。レーンでは、まだ開けない: #241)。 */
 export type LaneTarget = Envelope["target"];
+/** つまみ 1 つの先: 手と LFO が動かすもの。マクロは、ない。 */
+export type KnobTarget = Override["target"];
 
 export interface Scale {
   /** 値の高さ (0 が下)。 */
@@ -35,9 +37,10 @@ export interface Scale {
   choices: readonly Exclude<ParamValue, number>[];
 }
 
-/** 数の先の、目盛りの名前。センドの量は、ストリップの音量と同じ目盛り。 */
+/** 数の先の、目盛りの名前。マクロは位置 (0 から 1)。センドの量は、ストリップの音量と同じ目盛り。 */
 export function gaugedOf(target: LaneTarget): Gauged {
   if (target.type === "device_param") return target.param;
+  if (target.type === "macro") return "share";
   return target.type === "track_mix" && target.param === "pan" ? "pan" : "level_db";
 }
 

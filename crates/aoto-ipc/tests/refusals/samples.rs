@@ -383,6 +383,10 @@ fn rack_errors() -> Vec<RackError> {
             chain: number(11),
         },
         RackError::Bypassed { rack: number(11) },
+        RackError::TooManyLines {
+            rack: number(11),
+            found: 40,
+        },
         RackError::LastDevices {
             rack: number(11),
             chain: number(11),

@@ -30,6 +30,11 @@ test("the lines a moved clip left are told by the track it came from", () => {
   );
 });
 
+test("a line of a macro is told by the name or the number of the macro", () => {
+  const lost = [90, 91, 92].map((macro) => line({ type: "macro", macro }));
+  expect(told({ dropped_envelopes: lost })).toMatch(/Push、M2、マクロ$/u);
+});
+
 test("the targets of each macro stand together, and only three are named", () => {
   const lost = { track: 10, rack: 70, macro: 90, device: 3, param: "cutoff_hz" } as const;
   const more = [lost, { ...lost, macro: 91, param: "drive_db" }, { ...lost, param: "resonance" }] as const;

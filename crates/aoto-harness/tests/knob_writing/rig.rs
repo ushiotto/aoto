@@ -471,7 +471,8 @@ impl Rig {
         let clips = project.tracks[0].clips.iter().enumerate();
         clips
             .flat_map(|(scene, own)| own.iter().map(move |own| (scene, own)))
-            .flat_map(|(scene, own)| own.envelopes.iter().map(move |own| (scene, own.target)))
+            .flat_map(|(scene, own)| own.envelopes.iter().map(move |own| (scene, own)))
+            .map(|(scene, own)| (scene, own.target.straight().expect("not a macro")))
             .collect()
     }
 
@@ -591,7 +592,7 @@ pub fn turn(param: MixParam, value: f32) -> Command {
 
 /// エンベロープの、`beat` での値 (この試験で動かす値は、どれも目盛りどおりの線)。
 pub fn value_at(clip: &aoto_core::Clip, target: Automated, beat: f64) -> Option<f64> {
-    let points = &clip.envelope(target)?.points;
+    let points = &clip.envelope(target.into())?.points;
     let number = |at: usize| f64::from(points[at].value.number().expect("number"));
     let after = points.partition_point(|own| own.beat <= beat);
     if after == 0 {

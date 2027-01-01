@@ -306,7 +306,7 @@ fn a_removed_rack_takes_what_pointed_into_it_along_in_one_step() {
         let line = Command::EnvelopeSet {
             track: 1.into(),
             scene: 1.into(),
-            target,
+            target: target.into(),
             points: vec![point],
         };
         run(&mut session, &line);

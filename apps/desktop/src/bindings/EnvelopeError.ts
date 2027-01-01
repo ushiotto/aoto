@@ -2,10 +2,11 @@
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
 import type { FoundNumber } from "./FoundNumber";
+import type { MacroId } from "./MacroId";
 import type { ParamId } from "./ParamId";
 import type { TrackId } from "./TrackId";
 
 /**
  * エンベロープが通らなかった理由。どれも、何も変えていない。
  */
-export type EnvelopeError = { "name": "not_automatable", "of": { param: ParamId, } } | { "name": "only_holds", "of": { param: ParamId, } } | { "name": "line_to_off", "of": { param: ParamId, } } | { "name": "no_points" } | { "name": "too_many_points", "of": { found: number, } } | { "name": "too_many_envelopes", "of": { found: number, } } | { "name": "out_of_time", "of": { found: FoundNumber, last: FoundNumber, } } | { "name": "out_of_order", "of": { found: FoundNumber, after: FoundNumber, } } | { "name": "bend_out_of_range", "of": { found: FoundNumber, } } | { "name": "no_envelope", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "on_master" } | { "name": "not_on_master", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "no_such_point", "of": { point: number, count: number, } } | { "name": "no_such_target", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "twice", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } } | { "name": "unsorted", "of": { target: EnvelopeTarget<DeviceId, TrackId>, } };
+export type EnvelopeError = { "name": "not_automatable", "of": { param: ParamId, } } | { "name": "only_holds", "of": { param: ParamId, } } | { "name": "line_to_off", "of": { param: ParamId, } } | { "name": "no_points" } | { "name": "too_many_points", "of": { found: number, } } | { "name": "too_many_envelopes", "of": { found: number, } } | { "name": "out_of_time", "of": { found: FoundNumber, last: FoundNumber, } } | { "name": "out_of_order", "of": { found: FoundNumber, after: FoundNumber, } } | { "name": "bend_out_of_range", "of": { found: FoundNumber, } } | { "name": "no_envelope", "of": { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, } } | { "name": "on_master" } | { "name": "not_on_master", "of": { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, } } | { "name": "no_such_point", "of": { point: number, count: number, } } | { "name": "no_such_target", "of": { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, } } | { "name": "twice", "of": { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, } } | { "name": "unsorted", "of": { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, } };

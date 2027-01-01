@@ -14,7 +14,7 @@
 //! 対数で決まる。
 
 use aoto_core::{
-    Automated, Beats, Bpm, Envelope, ParamValue, PointShape, SampleRate, MAX_BPM, MIN_BPM,
+    Automated, Beats, Bpm, OpenLine, ParamValue, PointShape, SampleRate, MAX_BPM, MIN_BPM,
 };
 
 use super::bent::Bent;
@@ -351,7 +351,7 @@ pub(super) struct Lane {
 
 impl Lane {
     /// 長さ `length` tick のクリップの線。確保する (制御側で呼ぶ)。
-    pub(super) fn new(envelope: &Envelope, length: u64, rate: SampleRate) -> Self {
+    pub(super) fn new(envelope: &OpenLine, length: u64, rate: SampleRate) -> Self {
         let target = envelope.target;
         let scale = Scale::of(target, rate);
         let mut points: Vec<Point> = Vec::new();
@@ -532,9 +532,10 @@ mod tests {
                     }),
                 }
             });
-            let envelope = Envelope {
+            let envelope = OpenLine {
                 target: Automated::TrackMix { param },
                 points: points.collect::<Vec<_>>().into(),
+                r#macro: None,
             };
             let rate = SampleRate::new(RATE).expect("rate");
             let lane = Lane::new(&envelope, u64::MAX, rate);

@@ -53,6 +53,8 @@ export function rackText(why: RackError, names: Names): string {
       return "チェーンがミュート中なので、ほどくと音が変わります。先に、ミュートを外してください";
     case "bypassed":
       return "ラックがバイパス中なので、ほどくと中のデバイスが効き始めます。先に、ラックのバイパスを外すか、ラックごと消してください";
+    case "too_many_lines":
+      return `ほどくと、マクロの線が先ごとの線に分かれて、クリップ 1 つか曲の線が ${why.of.found} 本になります (${LIMITS.envelopes} 本まで)。先に、線を減らしてください`;
     case "only_chain":
       return "最後のチェーンは消せません。代わりに、ラックを消してください";
     case "last_devices":

@@ -724,11 +724,9 @@ impl Runtime {
                     self.give_back(|own| own.track == of);
                 }
                 ResumeScope::Value { track, target } => {
-                    let one = (
-                        project.chain(track)?.id,
-                        project.line_target(track, target)?,
-                    );
-                    self.give_back(|own| (own.track, own.target) == one);
+                    let host = project.chain(track)?.id;
+                    let values = overrides::held_by(project, track, target)?;
+                    self.give_back(|own| own.track == host && values.contains(&own.target));
                 }
             },
         }

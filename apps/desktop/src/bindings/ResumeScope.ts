@@ -2,10 +2,11 @@
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
 import type { Host } from "./Host";
+import type { MacroRef } from "./MacroRef";
 import type { Ref } from "./Ref";
 import type { TrackId } from "./TrackId";
 
 /**
  * エンベロープに戻すもの。先は、トラックがなければ決まらない。マスターにも、曲の線がある ([`crate::Master::lines`])。
  */
-export type ResumeScope = { "type": "all" } | { "type": "track", track: Host<Ref<TrackId>>, } | { "type": "value", track: Host<Ref<TrackId>>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, };
+export type ResumeScope = { "type": "all" } | { "type": "track", track: Host<Ref<TrackId>>, } | { "type": "value", track: Host<Ref<TrackId>>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>, MacroRef>, };

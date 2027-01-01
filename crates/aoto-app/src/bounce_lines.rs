@@ -275,19 +275,23 @@ pub(crate) fn along_the_song(
     let mut targets: Vec<Automated> = Vec::new();
     let of_clips = placed.iter().flat_map(|own| sounding(&own.clip));
     for own in now.lines.iter().chain(of_clips) {
-        if !targets.contains(&own.target) {
-            targets.push(own.target);
+        // マクロが回すのはデバイスの値だけで、ストリップの線にはならない。
+        let Ok(target) = own.target.straight() else {
+            continue;
+        };
+        if !targets.contains(&target) {
+            targets.push(target);
         }
     }
     let lines = targets.into_iter().filter_map(|target| {
-        let knob = knob(now, &target)?;
+        let knob = knob(now, target)?;
         Some((target, one_line(placed, now, target, knob)))
     });
     lines.collect()
 }
 
 /// `target` のつまみの値。ストリップのものでないか、もうなければ `None`。
-fn knob(own: &Track, target: &Automated) -> Option<f32> {
+fn knob(own: &Track, target: Automated) -> Option<f32> {
     match target {
         Automated::DeviceParam { .. } => None,
         Automated::TrackMix {
@@ -297,14 +301,14 @@ fn knob(own: &Track, target: &Automated) -> Option<f32> {
             param: MixParam::Pan,
         } => Some(own.strip.pan),
         Automated::SendLevel { to } => {
-            let send = own.sends.iter().find(|send| send.to == *to);
+            let send = own.sends.iter().find(|send| send.to == to);
             send.map(|send| send.level_db)
         }
     }
 }
 
 fn one_line(placed: &[Placement], now: &Track, target: Automated, knob: f32) -> Vec<EnvelopePoint> {
-    let under = now.lines.iter().find(|own| own.target == target);
+    let under = now.lines.iter().find(|own| own.target == target.into());
     let resting = |from: Beats| EnvelopePoint {
         beat: from.to_f64(),
         value: ParamValue::Number(knob),
@@ -313,7 +317,7 @@ fn one_line(placed: &[Placement], now: &Track, target: Automated, knob: f32) -> 
     let mut all = Vec::new();
     let mut from = Beats::default();
     for placed in placed {
-        let line = sounding(&placed.clip).find(|own| own.target == target);
+        let line = sounding(&placed.clip).find(|own| own.target == target.into());
         let Some(line) = line else {
             continue;
         };

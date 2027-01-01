@@ -2,12 +2,13 @@
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopePoint } from "./EnvelopePoint";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
+import type { MacroId } from "./MacroId";
 import type { TrackId } from "./TrackId";
 
 /**
  * エンベロープ 1 つ。点は、拍の小さい順で、同じ拍に 2 つはない。空にはならない。
  */
-export type Envelope = { target: EnvelopeTarget<DeviceId, TrackId>, 
+export type Envelope = { target: EnvelopeTarget<DeviceId, TrackId, MacroId>, 
 /**
  * `Arc` で持つ理由は、[`crate::ClipContent::Notes`] と同じ。
  */

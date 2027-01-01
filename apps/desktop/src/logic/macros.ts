@@ -1,6 +1,6 @@
 // ラックのマクロ (1 つのつまみで、中のパラメータをいくつも回す) の見せ方と、直す操作。DOM に依存しない。
 import { RACK_LIMITS } from "../parameters";
-import type { DeviceId, Macro, MacroId, MacroTarget, ParamId, Rack } from "../types";
+import type { DeviceId, Macro, MacroId, MacroTarget, ParamId, Project, Rack } from "../types";
 import type { IntentCommand, ScreenCommand } from "./action";
 import { descriptor, gaugeOf } from "./chain";
 import { KIND_NAMES } from "./devices";
@@ -60,6 +60,15 @@ export interface MacroView {
 
 export const captionOf = ({ name }: Pick<Macro, "name">, index: number): string =>
   name === "" ? `M${index + 1}` : name;
+
+/** プロジェクトのどこかにあるマクロの、つまみに出す名前。もう無ければ「マクロ」。 */
+export function macroText({ tracks, master }: Project, id: MacroId): string {
+  const racks = [...tracks, master].flatMap((host) => host.racks ?? []);
+  const names = racks.flatMap((rack) =>
+    macrosOf(rack).map((macro, index) => [macro.id, captionOf(macro, index)] as const),
+  );
+  return new Map(names).get(id) ?? "マクロ";
+}
 
 /** `number` 番めのラックの、マクロの並び。 */
 export const macroViews = (host: ChainHost, number: number, rack: Rack): MacroView[] =>
