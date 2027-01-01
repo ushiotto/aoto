@@ -253,7 +253,7 @@ fn the_judge_set() {
 /// 合否を決める、2 つめの組 (`beat/second.rs`)。線は同じ。動かすのは 2 回までで、どちらの結果も PR に書く。
 /// `cargo test --profile fast -p aoto-pcm --test beat -- --ignored --nocapture the_second_judge`
 #[test]
-#[ignore = "まだ動かしていない"]
+#[ignore = "届いていない線がある。いまより悪くならないことは judged_second が見る"]
 fn the_second_judge() {
     let short = shortfalls("Second", second::case);
     assert!(short.is_empty(), "{short:#?}");
@@ -261,13 +261,12 @@ fn the_second_judge() {
 
 /// 合否を決める組で、いまより悪くならない。合格の線 (`beat/score.rs`) ではなく、いまの値。
 mod judged {
-    use super::{measure, Group, Side};
+    use super::{measure, Group, Side, Tally};
 
     /// OS の三角関数の違いで素材がわずかに変わるぶん。
-    const SLACK: usize = 2;
+    pub const SLACK: usize = 2;
 
-    fn hold(group: Group, [exact, near, wrong]: [usize; 3]) {
-        let tally = measure(Side::Judge, group);
+    pub fn hold(tally: Tally, [exact, near, wrong]: [usize; 3]) {
         assert!(tally.exact + SLACK >= exact, "{tally:?}");
         assert!(tally.exact + tally.octave + SLACK >= near, "{tally:?}");
         assert!(tally.wrong <= wrong + SLACK, "{tally:?}");
@@ -277,7 +276,8 @@ mod judged {
         ($($name:ident $group:ident $exact:literal $near:literal $wrong:literal)*) => {$(
             #[test]
             fn $name() {
-                hold(Group::$group, [$exact, $near, $wrong]);
+                let tally = measure(Side::Judge, Group::$group);
+                hold(tally, [$exact, $near, $wrong]);
             }
         )*};
     }
@@ -306,5 +306,40 @@ mod judged {
         drone Drone 0 0 0
         speech Speech 0 0 0
         scatter Scatter 0 0 2
+    }
+}
+
+/// 2 つめの組でも、いまより悪くならない。
+mod judged_second {
+    use super::judged::hold;
+    use super::{measure_all, second, Group};
+
+    macro_rules! judged {
+        ($($name:ident $group:ident $exact:literal $near:literal $wrong:literal)*) => {$(
+            #[test]
+            fn $name() {
+                let make = |number| second::case(Group::$group, number);
+                let name = concat!("Second ", stringify!($group));
+                hold(measure_all(name, Group::$group, make), [$exact, $near, $wrong]);
+            }
+        )*};
+    }
+
+    judged! {
+        straight Straight 27 40 0
+        half_time HalfTime 16 40 0
+        breakbeat Breakbeat 33 40 1
+        hard Hard 34 36 4
+        swung Swung 35 40 0
+        bass Bass 26 40 13
+        pads Pads 0 0 0
+        drift Drift 30 40 5
+        loops Loops 34 39 0
+        tailed_loops TailedLoops 28 38 1
+        front Front 34 40 0
+        noise Noise 0 0 0
+        drone Drone 0 0 0
+        speech Speech 0 0 0
+        scatter Scatter 0 0 1
     }
 }
