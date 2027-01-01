@@ -437,6 +437,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | サンプラーが、元の高さではファイルどおりに鳴り、移調の雑音・つなぎめ・途中から鳴らす・計画の取り替えが、決めたとおり | `aoto-engine/tests/sampler.rs` | 3 |
 | 鳴っている音のメモリを、音声スレッドで解放しない・借りているあいだ手放さない | `aoto-pcm` (`Shelf` の性質テスト)、`aoto-engine/tests/realtime.rs` | 1・3 |
 | サンプルは、台帳と合うものだけが鳴る。ない・壊れた・大きすぎるものは、無音と状態になる | `aoto-file/tests/samples.rs`、`aoto-app/tests/assets/samples.rs` | 3 |
+| 長い音の塊は、どう切って読んでも、まるごと読んだ音の同じところと 1 ビットも違わない。確かめたあとで替わった中身は、どこが替わっても渡さない。聞くあいだに持つのは塊 1 つぶん | `aoto-pcm/src/pieces/tests.rs`、`aoto-file/tests/samples.rs`、`aoto-pcm/tests/survey_memory.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
 | 鳴らしながら編集したチェーンの音 (バイパス、並べ替え、挿す・抜く、余韻、動く値、つなぎの途中の編集、鳴らし直し) を、エフェクトの種類ごとに、1 ビットも変えない | `aoto-harness/tests/migrated_audio.rs` (`migrated/edited.rs`) | 3 |

@@ -129,18 +129,21 @@ impl HitFinder {
     /// チャンネル交互の、次の `samples`。1 フレームの途中では切らない。
     pub fn push(&mut self, samples: &[f64]) {
         // 数でない値は、鳴らすときと同じに 0 にする。数えるのは、読み込むとき。
-        crate::in_batches(samples, &mut 0, |samples| {
-            let step = if self.right.is_some() { 2 } else { 1 };
-            for frame in samples.chunks(step) {
-                self.left.extend(frame.first());
-                if let Some(right) = &mut self.right {
-                    right.extend(frame.get(1));
-                }
-                if self.left.len() > self.hop {
-                    self.look();
-                }
+        crate::in_batches(samples, &mut 0, |samples| self.push_clean(samples));
+    }
+
+    /// 0 にするものはもう 0 にしてある `samples` を足す。
+    pub(crate) fn push_clean(&mut self, samples: &[f32]) {
+        let step = if self.right.is_some() { 2 } else { 1 };
+        for frame in samples.chunks(step) {
+            self.left.extend(frame.first());
+            if let Some(right) = &mut self.right {
+                right.extend(frame.get(1));
             }
-        });
+            if self.left.len() > self.hop {
+                self.look();
+            }
+        }
     }
 
     /// たまっているぶんを見て、最後のフレームだけを残す。
