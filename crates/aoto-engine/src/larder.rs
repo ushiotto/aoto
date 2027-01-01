@@ -18,6 +18,7 @@
 //!   読む側。
 //! - **終わるとき。** [`Larder`] を捨てると、持っている塊をすべて返す。先に [`Keeper`] を捨てたときだけは、`Larder` を捨てるスレッドが解放する。
 
+pub(crate) mod feed;
 pub(crate) mod starts;
 
 use std::cell::{Cell, RefCell};
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 
 use aoto_core::MAX_TRACKS;
 use aoto_pcm::{Piece, SoundKey};
+pub use feed::Late;
 use rtrb::{Consumer, Producer, RingBuffer};
 pub use starts::starts;
 

@@ -16,9 +16,11 @@
 
 use std::iter::once;
 
-use aoto_core::{Generation, Project, Runtime};
-use aoto_pcm::Samples;
+use aoto_core::{Beats, Generation, Project, Runtime, SampleRate};
+use aoto_pcm::{Piece as SoundPiece, Samples};
 
+use crate::larder::feed::{Feeder, FED_BLOCK};
+use crate::larder::{starts, Late, Place};
 use crate::plan::RenderPlan;
 use crate::stems::Stems;
 use crate::{Engine, Levels, Play, Stats};
@@ -98,6 +100,11 @@ impl Extent {
         }
     }
 
+    /// すべてのトラックを止めるフレーム。余韻を付けなければ、止めない。
+    fn stopping(self) -> Option<u64> {
+        (self.tail.most() > 0).then(|| u64::try_from(self.stop).unwrap_or(u64::MAX))
+    }
+
     /// 書き出すフレーム数。いちばん長くて。
     #[must_use]
     pub const fn most(self) -> usize {
@@ -147,6 +154,25 @@ impl Offline {
         export: Export<'_>,
         stop: Option<u64>,
     ) -> Self {
+        let mut own = Self::before_the_head(project, runtime, sample_rate, export, stop);
+        let mut early = own.early();
+        let mut block = [0.; BLOCK * 2];
+        while early > 0 {
+            let n = early.min(BLOCK);
+            own.fill(block.split_at_mut(n * 2).0);
+            early -= n;
+        }
+        own
+    }
+
+    /// 音の遅れをそろえたぶんを、まだ鳴らしていないもの。
+    fn before_the_head(
+        project: &Project,
+        runtime: &Runtime,
+        sample_rate: u32,
+        export: Export<'_>,
+        stop: Option<u64>,
+    ) -> Self {
         let nothing = Runtime::default();
         let runtime = match export.play {
             Play::Launched => runtime,
@@ -164,20 +190,17 @@ impl Offline {
         if export.stems {
             (stems, engine.taps) = Stems::of(project, &plan);
         }
-        let mut own = Self {
+        Self {
             engine,
             stems,
             stopped: stop.map(|stop| (stop, plan.stopping())),
             plan,
-        };
-        let mut early = usize::try_from(own.plan.latency_frames()).unwrap_or(0);
-        let mut block = [0.; BLOCK * 2];
-        while early > 0 {
-            let n = early.min(BLOCK);
-            own.fill(block.split_at_mut(n * 2).0);
-            early -= n;
         }
-        own
+    }
+
+    /// 頭から落とすフレーム数。
+    fn early(&self) -> usize {
+        usize::try_from(self.plan.latency_frames()).unwrap_or(0)
     }
 
     /// 続きを `out` (ステレオ interleaved) に書く。どう切って呼んでも、同じ音。ステムを頼んでいなければ、確保しない。
@@ -236,16 +259,59 @@ pub fn render_extent<E>(
     sample_rate: u32,
     extent: Extent,
     export: Export<'_>,
+    emit: impl FnMut(Piece<'_>) -> Result<(), E>,
+) -> Result<Stats, E> {
+    let mut own = Offline::stopping(project, runtime, sample_rate, export, extent.stopping());
+    render_from(&mut own, BLOCK, (sample_rate, extent), || Ok(()), emit)
+}
+
+/// [`render_extent`] と同じだが、まるごと置いていない音 ([`Samples::streamed`]) も鳴らす。`read` が、塊を 1 つずつ読む: ブロックの合間に
+/// 呼ぶので、長くかかってもよい。まるごと置いた音と、1 ビットも違わない。
+/// # Errors
+/// 受け取り側と `read` のエラーで即座に中断する。塊が足りずに欠けた音があれば、[`Late`]。
+pub fn render_fed<E: From<Late>>(
+    project: &Project,
+    runtime: &Runtime,
+    (sample_rate, extent): (SampleRate, Extent),
+    export: Export<'_>,
+    read: impl FnMut(Place) -> Result<SoundPiece, E>,
+    emit: impl FnMut(Piece<'_>) -> Result<(), E>,
+) -> Result<Stats, E> {
+    let hz = sample_rate.hz();
+    let places = starts(project, export.samples, sample_rate, Beats::ZERO);
+    let (mut feeder, kept) = Feeder::new(&places, read)?;
+    let mut own = Offline::before_the_head(project, runtime, hz, export, extent.stopping());
+    own.engine.stock(kept);
+    let mut early = own.early();
+    let mut block = [0.; FED_BLOCK * 2];
+    while early > 0 {
+        let n = early.min(FED_BLOCK);
+        feeder.feed()?;
+        own.fill(block.split_at_mut(n * 2).0);
+        early -= n;
+    }
+    let done = render_from(&mut own, FED_BLOCK, (hz, extent), || feeder.feed(), emit)?;
+    // 最後のブロックで欠けたぶんは、エンジンがなくなるときに分かる。
+    drop(own);
+    feeder.feed()?;
+    Ok(done)
+}
+
+/// 曲の頭まで来ている `own` から、`extent` のところを `most` フレームずつ渡す。`feed` は、ブロックごとに、鳴らす前に呼ぶ。
+fn render_from<E>(
+    own: &mut Offline,
+    most: usize,
+    (sample_rate, extent): (u32, Extent),
+    mut feed: impl FnMut() -> Result<(), E>,
     mut emit: impl FnMut(Piece<'_>) -> Result<(), E>,
 ) -> Result<Stats, E> {
-    let stop = (extent.tail.most() > 0).then(|| u64::try_from(extent.stop).unwrap_or(u64::MAX));
-    let mut own = Offline::stopping(project, runtime, sample_rate, export, stop);
     let mut levels = Levels::default();
     let mut block = [0.; BLOCK * 2];
     let mut run = |own: &mut Offline, mut left: usize, heard: bool| {
         while left > 0 {
-            let n = left.min(BLOCK);
+            let n = left.min(most);
             let (samples, _) = block.split_at_mut(n * 2);
+            feed()?;
             own.fill(samples);
             if heard {
                 levels.add(samples);
@@ -260,14 +326,14 @@ pub fn render_extent<E>(
         }
         Ok(())
     };
-    run(&mut own, extent.from, false)?;
-    run(&mut own, extent.until.saturating_sub(extent.from), true)?;
+    run(own, extent.from, false)?;
+    run(own, extent.until.saturating_sub(extent.from), true)?;
     match extent.tail {
-        Tail::Frames(frames) => run(&mut own, frames, true)?,
+        Tail::Frames(frames) => run(own, frames, true)?,
         Tail::Silent { mut limit } => {
             while limit > 0 && !own.is_finished() {
                 let n = limit.min(REST_CHECK_FRAMES);
-                run(&mut own, n, true)?;
+                run(own, n, true)?;
                 limit -= n;
             }
         }
