@@ -22,8 +22,8 @@ use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{AssetId, AssetSource, BandSwitch, ClipParam, Command, Identity, ParamId, Session};
 use aoto_file::{Belief, Identify};
 use aoto_ipc::{
-    Expected, FileIdentity, OutlinePart, Request, SampleForm, SampleStatus, View,
-    MAX_OUTLINE_POINTS,
+    Expected, FileIdentity, FilesSeen, OnDisk, OutlinePart, Request, SampleForm, SampleStatus,
+    View, MAX_OUTLINE_POINTS,
 };
 use serde_json::{json, Value};
 
@@ -248,10 +248,22 @@ impl Place {
     }
 }
 
+/// 何回めに見たか。アプリ本体では進む数だが、台本は、いつ作っても同じ。同じ番号なら、画面は、あとから届いたほうを使う。
+const LOOK: u64 = 1;
+
 /// 台本に書く表示は、クリップの中身の全部を持つ。画面に渡す形 (中身は、開いているクリップだけ) にするのは、撮影用の偽の API。
+/// 音声ファイルの状態は、アプリ本体が画面に言うのと同じに、`on_disk` に入れる。
 fn whole(view: &View) -> Value {
     let mut whole = View::serialize(view, serde_json::value::Serializer).expect("json");
     whole["project"] = json!(&*view.project);
+    if !view.project.assets.is_empty() {
+        whole["on_disk"] = json!(OnDisk::Seen(FilesSeen {
+            look: LOOK,
+            files: view.assets.clone(),
+            folder: view.asset_folder.clone(),
+            help: view.asset_help.clone(),
+        }));
+    }
     whole
 }
 

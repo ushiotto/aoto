@@ -1,5 +1,6 @@
 // 偽の API が画面に渡す表示の形: アプリ本体と同じく、クリップと線は要約で、中身は、開いているものが変わったときと、読まれたときだけ。
 import type * as Api from "../src/api";
+import { drawnDisk } from "../src/logic/onDisk";
 import type { ClipRequest, LineRequest } from "../src/logic/request";
 import type { SentOutcome } from "../src/logic/refusal";
 import { createOpenedLines } from "../src/test/linesSent";
@@ -11,7 +12,11 @@ import type { WholeView } from "./stage";
 const opened = createOpened();
 const lines = createOpenedLines();
 export const songs = createSentSongs();
-const summarized = (view: WholeView): View => ({ ...view, project: summarize(view.project, null) });
+const summarized = ({ on_disk: disk, ...view }: WholeView): View => ({
+  ...view,
+  ...drawnDisk(disk),
+  project: summarize(view.project, null),
+});
 
 /** 画面に渡す表示。 */
 export const given = (view: WholeView): View => lines.show(opened.show(summarized(view)));
