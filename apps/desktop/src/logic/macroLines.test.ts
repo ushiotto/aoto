@@ -24,15 +24,15 @@ test("the line of a macro moves the targets that have no line of their own", () 
 test("a macro whose line is beaten says by what, at the macro and in both lanes", () => {
   expect(said(MACRO)).toBeUndefined();
   expect(said(CUTOFF)).toBeUndefined();
-  expect(said(MACRO, CUTOFF)).toMatch(/^「Filter Cutoff」は、自分の線のほうが先/u);
-  expect(said(MACRO, CUTOFF, RESONANCE)).toMatch(/^マクロの線は、いま何も動かしません.*「Filter Resonance」/u);
-  expect(markOf("driven", undefined, said(MACRO, CUTOFF)).say("50 %")).toContain("自分の線のほうが先");
+  expect(said(MACRO, CUTOFF)).toMatch(/^マクロの線では動かない先: 「Filter Cutoff」/u);
+  expect(said(MACRO, CUTOFF, RESONANCE)).toMatch(/^マクロの線は何も動かしません.*「Filter Resonance」/u);
+  expect(markOf("driven", undefined, said(MACRO, CUTOFF)).say("50 %")).toContain("自分の線が先");
   const both = song(MACRO, CUTOFF);
   const sight = { sight: { start: 0, end: 8 }, step: 1 };
   const own = { ...both, open_line: { track: 10, line: { target: MACRO, points: [] } } };
   const lane = songLaneOf(own, present(own.tracks[0]), laneKey(MACRO), sight);
   expect(lane).toMatchObject({ name: "ラック 1 Push", stored: 0.5, rival: said(MACRO, CUTOFF) });
-  expect(rivalText(RACKS, named(MACRO), RESONANCE)).toMatch(/マクロの線が動かしています。ここに線を描くと/u);
+  expect(rivalText(RACKS, named(MACRO), RESONANCE)).toMatch(/^マクロの線の先です。ここに線を描くと/u);
   expect(rivalText(RACKS, named(MACRO), PAN)).toBeNull();
 });
 

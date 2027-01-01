@@ -46,14 +46,14 @@ export function beatenIn(racks: Racks, lines: Lines, id: MacroId): readonly Macr
     : [];
 }
 
-/** {@link beatenIn} の文。なければ null。 */
+/** {@link beatenIn} の文。なければ null。狭い窓では後ろから欠けるので、何が起きるかを先に言う。 */
 export function beatenText(racks: Racks, lines: Lines, id: MacroId): string | null {
   const beaten = beatenIn(racks, lines, id);
   if (beaten.length === 0) return null;
   const names = beaten.map(({ param }) => `「${paramText(param)}」`).join("");
   return beaten.length === targetsOf(racks, id).length
-    ? `マクロの線は、いま何も動かしません: ${names}は、自分の線のほうが先です`
-    : `${names}は、自分の線のほうが先なので、マクロの線では動きません`;
+    ? `マクロの線は何も動かしません: ${names}(どれも自分の線が先)`
+    : `マクロの線では動かない先: ${names}(自分の線が先)`;
 }
 
 /** 同じところ (クリップか曲) にある、マクロとその先の線の、どちらが勝つか。`target` の線を見せるときに言う。言うことがなければ null。 */
@@ -61,7 +61,7 @@ export function rivalText(racks: Racks, lines: Lines, target: LaneTarget): strin
   if (target.type === "macro") return beatenText(racks, lines, target.macro);
   const own = laneKey(target);
   const over = aimsOf(racks, lines).find((aim) => aim.macro !== null && laneKey(aim.target) === own);
-  return over === undefined ? null : "いまは、マクロの線が動かしています。ここに線を描くと、こちらが先になります";
+  return over === undefined ? null : "マクロの線の先です。ここに線を描くと、こちらが先になります";
 }
 
 /** 鳴っている `lines` が、曲 (`song`) の線 `target` の動かすものを、どれだけ先に動かすか。マクロの線なら、その先のうち。動かさなければ null。 */
