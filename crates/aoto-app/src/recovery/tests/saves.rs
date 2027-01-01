@@ -18,6 +18,10 @@ enum Act {
     Undo,
     Save,
     SaveElsewhere,
+    /// 始めた保存を書く (錠の外)。
+    Write,
+    /// 書いた保存を、アプリに渡す。
+    Settle,
     Flush,
     /// ほかのソフトが、曲のファイルを書き換える。
     Foreign,
@@ -84,6 +88,13 @@ impl Rig {
             Act::Save => save_to(None),
             Act::SaveElsewhere => save_to(Some(projects.join("other.aoto"))),
             Act::Flush => return self.app.flush(),
+            Act::Write => return self.write_the_save(),
+            Act::Settle => {
+                while let Some(stored) = self.stored.pop_front() {
+                    let _ = self.app.execute(stored);
+                }
+                return;
+            }
             Act::Foreign => {
                 let mut other = Session::demo();
                 let edit = Command::TempoSet { bpm: 33.0 };
@@ -215,11 +226,27 @@ const MOST: usize = 200;
 
 /// `before` をしたあと、`acts` のあいだの、すべての操作の途中で落ちる。`fails` なら、その前のどれか 1 つの操作も失敗する。
 fn at_every_operation(limit: Option<u64>, before: &[Act], acts: &[Act], fails: bool) {
+    at_every_operation_of(Rig::new, limit, before, acts, fails);
+}
+
+/// [`at_every_operation`]。保存は、錠の外で書く: `Save` は始めるだけで、`Write` と `Settle` で済む。
+fn at_every_operation_apart(before: &[Act], acts: &[Act], fails: bool) {
+    let rig = || Rig::new().apart();
+    at_every_operation_of(rig, None, before, acts, fails);
+}
+
+fn at_every_operation_of(
+    rig: fn() -> Rig,
+    limit: Option<u64>,
+    before: &[Act],
+    acts: &[Act],
+    fails: bool,
+) {
     let mut wrong = Vec::new();
     let mut tried = 0;
     // 返すのは、操作の数。落ちるのは、`from` 回めからのすべてと、終わったあと。
     let mut run = |from: usize, fails: Option<usize>| {
-        let mut rig = Rig::new();
+        let mut rig = rig();
         if let Some(limit) = limit {
             rig.recovery().limit = limit;
         }
@@ -256,7 +283,7 @@ fn at_every_operation(limit: Option<u64>, before: &[Act], acts: &[Act], fails: b
     );
 }
 
-use Act::{Drag, Edit, Flush, Foreign, New, Save, SaveElsewhere, Undo};
+use Act::{Drag, Edit, Flush, Foreign, New, Save, SaveElsewhere, Settle, Undo, Write};
 
 #[test]
 fn a_save_in_its_own_place_can_be_cut_off_anywhere() {
@@ -295,6 +322,36 @@ fn a_journal_begun_anew_still_knows_what_the_file_may_hold() {
     // 編集 2 つで、始め直す長さ。
     let acts = [Save, Edit, Edit, Edit, Save];
     at_every_operation(Some(150), &[Edit], &acts, true);
+}
+
+/// 書いているあいだも、済んだと分かるまでのあいだも、編集は通る。どこで落ちても、答えた編集は戻り、断られない。
+#[test]
+fn edits_during_a_save_come_back_wherever_the_app_dies() {
+    let acts = [Save, Edit, Write, Edit, Settle, Edit];
+    at_every_operation_apart(&[Edit], &acts, true);
+}
+
+/// 保存してある文書では、記録は、書いているあいだの編集で始まる。
+#[test]
+fn a_journal_begun_during_a_save_knows_what_is_being_written() {
+    let acts = [Save, Edit, Write, Edit, Settle, Edit];
+    at_every_operation_apart(&[], &acts, true);
+}
+
+#[test]
+fn edits_during_a_save_elsewhere_come_back_wherever_the_app_dies() {
+    let acts = [SaveElsewhere, Edit, Write, Edit, Settle, Edit];
+    at_every_operation_apart(&[Edit], &acts, true);
+    at_every_operation_apart(&[New, Edit], &acts, true);
+}
+
+/// 済んだ保存のあとの、次の保存も。
+#[test]
+fn a_save_after_a_save_with_edits_in_between_can_be_cut_off_anywhere() {
+    let first = [Edit, Save, Edit, Write, Settle];
+    at_every_operation_apart(&first, &[Save, Drag, Write, Drag, Settle], false);
+    let first = [Edit, SaveElsewhere, Edit, Write, Settle];
+    at_every_operation_apart(&first, &[Save, Drag, Write, Undo, Settle], false);
 }
 
 /// 保存の始まりを書かなかった aoto (4bc0c9c65) の残した作業も、いままでどおり並び、取り戻せる。

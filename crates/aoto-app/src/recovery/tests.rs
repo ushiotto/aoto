@@ -14,7 +14,7 @@ use aoto_ipc::{Expected, JobId, Protection, Request, View};
 use proptest::prelude::*;
 
 use super::*;
-use crate::{App, Error, Withheld};
+use crate::{App, Error, Store, Stored, Withheld};
 use disk::{Contents, Crash, Folder, Mortal};
 
 /// もう受け取らない書く側。
@@ -33,6 +33,9 @@ struct Rig {
     dir: Folder,
     disk: Mortal,
     shelf: Receiver<Writing>,
+    /// 錠の外で書く保存。書く側をつないだときだけ ([`Rig::apart`])。
+    stores: Option<Receiver<Store>>,
+    stored: VecDeque<Stored>,
     app: App,
     /// 編集を通した順の、保存される形。
     states: Vec<String>,
@@ -75,11 +78,28 @@ impl Rig {
             dir,
             disk,
             shelf,
+            stores: None,
+            stored: VecDeque::new(),
             app,
             states,
             waiting: Vec::new(),
             edits: 0,
         }
+    }
+
+    /// 保存を、錠の外で書くようにする。
+    fn apart(mut self) -> Self {
+        let (sender, stores) = channel();
+        self.app = self.app.with_storer(sender);
+        self.stores = Some(stores);
+        self
+    }
+
+    /// 渡された保存を、書く。
+    fn write_the_save(&mut self) {
+        let stores = self.stores.as_ref().map(|own| own.try_iter().collect());
+        let stores: Vec<Store> = stores.unwrap_or_default();
+        self.stored.extend(stores.into_iter().map(Store::run));
     }
 
     fn recovery(&mut self) -> &mut Recovery {

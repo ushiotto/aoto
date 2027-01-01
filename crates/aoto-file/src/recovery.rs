@@ -65,8 +65,8 @@ use crate::{format, removal, validation, Files, Identify, Identity};
 mod entry;
 mod placing;
 
-use entry::NOT_EDITS;
 pub use entry::{Entry, Landing, Origin, Ready};
+use entry::{NOT_EDITS, SAVED};
 use placing::write_aside;
 pub use placing::Unplaced;
 
@@ -200,7 +200,8 @@ impl Drafts {
             Entry::Dispatch { .. }
             | Entry::Batch { .. }
             | Entry::Draw { .. }
-            | Entry::Saving { .. } => {}
+            | Entry::Saving { .. }
+            | Entry::Saved { .. } => {}
         }
     }
 
@@ -768,19 +769,25 @@ pub fn outline(path: &Path, budget: &mut u64) -> Result<Outline, JournalError> {
     *budget = budget.saturating_sub(length);
     file.seek(SeekFrom::Start(log)).map_err(io())?;
     let mut rest = BufReader::new(file.take(length));
+    let mut origin = header.origin;
     let mut entries = 0_u64;
     let mut line = Vec::new();
     while rest.read_until(b'\n', &mut line).map_err(io())? > 0 {
-        let is_edit = !line
-            .get(SEALED..)
-            .is_some_and(|own| NOT_EDITS.iter().any(|start| own.starts_with(start)));
+        let own = line.get(SEALED..).unwrap_or_default();
+        let is_edit = !NOT_EDITS.iter().any(|start| own.starts_with(start));
+        if own.starts_with(SAVED) {
+            // 文書のファイルは、別の場所に移ったかもしれない。壊れた行は、取り戻すときに断る。
+            if let Ok(saved) = serde_json::from_slice(own) {
+                origin.see(&saved);
+            }
+        }
         if line.ends_with(b"\n") && is_edit {
             entries = entries.saturating_add(1);
         }
         line.clear();
     }
     Ok(Outline {
-        origin: header.origin,
+        origin,
         entries: Some(entries),
     })
 }

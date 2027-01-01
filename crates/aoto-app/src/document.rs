@@ -44,6 +44,8 @@ pub struct Document {
     saved: Option<Position>,
     /// `base` のほかに、ファイルにあるかもしれない中身 ([`Origin::also`])。最後まで通った保存で、なくなる。
     also: Vec<Landing>,
+    /// いま錠の外で `path` に書いている保存の、始めたときの位置。済むまでは、ファイルが前のままか、これになったか、分からない。
+    writing: Vec<Position>,
     /// 前の起動の作業を取り戻した文書なら、その結果 (どの記録の、どこまでか)。
     recovered: Option<RecoveredWork>,
     /// 起動のときに開き直せなかった、前回のプロジェクト。文書の中身ではない: 編集しても、取り消しても変わらない。
@@ -87,6 +89,7 @@ impl Document {
             path,
             base: None,
             also: Vec::new(),
+            writing: Vec::new(),
             recovered: None,
             not_reopened: None,
             samples: Samples::NONE,
@@ -269,9 +272,13 @@ impl Document {
     /// 保存したときの位置に戻れなくなったら (そこから Undo して別の編集をした、古い履歴として捨てられた)、
     /// 次に保存するまで「変更あり」のまま。再生 (起動・停止) は位置を変えないので、変わらない。
     /// revision からは決めない (revision は Undo / Redo でも増える)。
+    ///
+    /// 錠の外で保存を書いているあいだは、いまの状態が、前に保存したものとも、書いているものとも同じときだけ「変更なし」:
+    /// 前に保存したところまで取り消しても、ファイルは、もう書いているほうになっているかもしれない。
     #[must_use]
     pub fn dirty(&self) -> bool {
-        Some(self.session.position()) != self.saved
+        let now = self.session.position();
+        Some(now) != self.saved || self.writing.iter().any(|own| *own != now)
     }
 
     /// この文書の、復旧用の記録の出どころ: どのファイルの、どの中身から続く作業か。
@@ -452,6 +459,18 @@ impl Document {
         Ok((contents, saving))
     }
 
+    /// いま `path` に書いている保存は、`writing` の位置のものだけ。
+    pub(crate) fn is_written_by(&mut self, writing: Vec<Position>) {
+        self.writing = writing;
+    }
+
+    /// 始めた保存 `saving` が、いまのファイルに書くかもしれないと、覚える。
+    pub(crate) fn may_hold(&mut self, saving: &Entry) {
+        let mut origin = self.origin();
+        origin.see(saving);
+        self.also = origin.also;
+    }
+
     /// 始めた保存 ([`Document::begin_save`]) の `contents` を、`path` に書く。
     ///
     /// 保存は、ディスクにあると信じている中身を添えて頼む ([`Belief`]): いま開いているファイルなら、読んだ・前に保存した
@@ -490,40 +509,65 @@ impl Document {
             }
             None => aoto_file::save_contents(files, LOCK_WAIT, path, contents, belief),
         };
-        match saved {
-            Ok(written) => {
-                self.path = Some(path.to_owned());
-                self.base = Some(written);
-                self.also.clear();
-                self.saved = Some(self.session.position());
-                self.not_reopened = None;
-                Ok(())
-            }
-            Err(error) => {
-                if let Some(written) = error.written() {
-                    let mut origin = self.origin();
-                    if self.path.as_deref() != Some(path) {
-                        origin.also.clear();
-                    }
-                    let before = match belief {
-                        Belief::Holds(before) => Some(before),
-                        Belief::Absent | Belief::Unchecked => None,
-                    };
-                    let own = self.path.as_deref() == Some(path) && self.base == before;
-                    origin.may_hold(Landing {
-                        content: before,
-                        saved: self.saved.filter(|_| own),
-                    });
-                    self.also = origin.also;
-                    self.path = Some(path.to_owned());
-                    self.base = Some(written);
-                    self.saved = None;
-                    self.not_reopened = None;
-                }
-                Err(error)
-            }
+        let position = self.session.position();
+        let (written, saved_at, outcome) = match saved {
+            Ok(written) => (Some(written), Some(position), Ok(())),
+            Err(error) => (error.written(), None, Err(error)),
+        };
+        if let Some(written) = written {
+            self.took(&Tried {
+                path,
+                belief,
+                written,
+                saved: saved_at,
+            });
         }
+        outcome
     }
+
+    /// 保存 `tried` が、ファイルを置き換えた。文書のファイルを、ディスクにいまあるものにする。書き出しを確かめられなかったなら
+    /// ([`Tried::saved`] がない)、「保存済み」にはせず、前の中身が戻るかもしれないことも覚える ([`Document::save`])。
+    pub(crate) fn took(&mut self, tried: &Tried<'_>) {
+        let Tried {
+            path,
+            belief,
+            written,
+            saved,
+        } = *tried;
+        let own = self.path.as_deref() == Some(path);
+        if saved.is_some() {
+            self.also.clear();
+        } else {
+            let mut origin = self.origin();
+            if !own {
+                origin.also.clear();
+            }
+            let before = match belief {
+                Belief::Holds(before) => Some(before),
+                Belief::Absent | Belief::Unchecked => None,
+            };
+            let same = own && self.base == before;
+            origin.may_hold(Landing {
+                content: before,
+                saved: self.saved.filter(|_| same),
+            });
+            self.also = origin.also;
+        }
+        self.path = Some(path.to_owned());
+        self.base = Some(written);
+        self.saved = saved;
+        self.not_reopened = None;
+    }
+}
+
+/// ファイルを置き換えた保存。
+pub(crate) struct Tried<'a> {
+    pub(crate) path: &'a Path,
+    /// 置き換える前に、ディスクにあると信じていた中身。
+    pub(crate) belief: Belief,
+    pub(crate) written: Identity,
+    /// 書いた状態の、履歴の中での位置。ディスクに届いたと確かめられなかったら `None`。
+    pub(crate) saved: Option<Position>,
 }
 
 /// アプリなしで読み書きするプロジェクトファイル (CLI のファイルモード) の、場所。
