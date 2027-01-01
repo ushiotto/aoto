@@ -30,6 +30,8 @@ test("the two hits before the ends of a loop give the engine's overlap, however 
     const [hits, source] = [asked(row), sourceOf(row)];
     expect(wanted(row, hits)).toBeNull();
     const drawing = clipDrawing(row.audio, source, halved(row));
-    expect(pictured(row, regions(row, hits), clipTime(row.audio, source, row.tempo), drawing)).toEqual(played(row));
+    expect(
+      pictured(row, regions(row, hits), clipTime(row.audio, source, { length: 1, tempo: row.tempo }), drawing),
+    ).toEqual(played(row));
   }
 });

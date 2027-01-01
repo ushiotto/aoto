@@ -5,6 +5,7 @@
 import { CLIP_LIMIT, SAMPLE_JOIN } from "../parameters";
 import type { AssetSource, AudioClip, FrameSpan } from "../types";
 import type { ClipKnob } from "./chain";
+import { passOf, type ClipTime, type Pass } from "./clipPass";
 import { showParam } from "./paramValue";
 import { secondsOf, secondsText } from "./sampler";
 import { beatMap, ownMap, speedOf, type BeatMap } from "./warp";
@@ -85,19 +86,15 @@ function clipMap(audio: AudioClip, source: AssetSource, tempo: number, loop: Fra
   return (isTone(loop, source) ? ownMap : beatMap)(audio, source, tempo);
 }
 
-/** 頭から 1 度鳴らしきるのに要る拍。くり返すか、何も鳴らなければ null (Rust の `AudioClip::beats`)。 */
-export function clipTime(audio: AudioClip, source: AssetSource, tempo: number): number | null {
-  const regions = clipRegions(audio, source, tempo);
-  if (regions?.loop !== null) return null;
-  const { beatAt } = beatMap(audio, source, tempo);
-  return beatAt(regions.played[1]) - beatAt(regions.start);
+/** 頭から 1 度鳴らしたとき。くり返すか、何も鳴らなければ null。 */
+function onceOf(audio: AudioClip, source: AssetSource, time: ClipTime): Pass | null {
+  const regions = clipRegions(audio, source, time.tempo);
+  return regions?.loop === null ? passOf(audio, source, time, [regions.start, regions.played[1]]) : null;
 }
 
-/** クリップの長さ (拍) と、いまのテンポ。 */
-export interface ClipTime {
-  length: number;
-  tempo: number;
-}
+/** 頭から 1 度鳴らしきるのに要る拍 (Rust の `AudioClip::lasting`)。くり返すか、何も鳴らなければ null。 */
+export const clipTime = (audio: AudioClip, source: AssetSource, time: ClipTime): number | null =>
+  onceOf(audio, source, time)?.needed ?? null;
 
 /** 音量が変わるところ: 立ち上がり・消える部分・ループの重なり。入りと出は、同じところに重なることがある。 */
 export interface Fade extends Stretch {
@@ -114,21 +111,16 @@ export interface ClipDrawing {
 }
 
 /** 波形に重ねて描くもの (ファイルの長さを 1 とする)。 */
-export function clipDrawing(
-  audio: AudioClip,
-  source: AssetSource,
-  { length, tempo }: ClipTime,
-  hits?: Hits,
-): ClipDrawing {
+export function clipDrawing(audio: AudioClip, source: AssetSource, time: ClipTime, hits?: Hits): ClipDrawing {
+  const { length, tempo } = time;
   const regions = clipRegions(audio, source, tempo, hits);
   if (regions === null) return { played: null, loop: null, fades: [], cut: null };
   const { played, start, loop, rise, fall } = regions;
   const span = (from: number, to: number): Stretch => ({ from: from / source.frames, to: to / source.frames });
   const last = (loop ?? played)[1];
   const overlap = crossed(regions);
-  const needed = clipTime(audio, source, tempo);
-  const { beatAt, frameAt } = beatMap(audio, source, tempo);
-  const cut = needed !== null && needed > length + BEAT_SLACK ? frameAt(beatAt(start) + length) / source.frames : null;
+  const pass = onceOf(audio, source, time);
+  const cut = pass && pass.needed > length + BEAT_SLACK ? pass.frameAfter(length) / source.frames : null;
   return {
     played: span(...played),
     loop: loop && span(...loop),
@@ -148,13 +140,14 @@ const wayToTheEnd = (needed: number): string =>
     : `終わりまでは ${needed} 拍で、クリップの上限 (${CLIP_LIMIT} 拍) を超えます。鳴らす区間を縮めるか、いくつかのクリップに分けて置いてください`;
 
 /** 設定のとおりには鳴らないところと、直し方。 */
-export function clipNotes(audio: AudioClip, source: AssetSource, { length, tempo }: ClipTime, hits?: Hits): string[] {
+export function clipNotes(audio: AudioClip, source: AssetSource, time: ClipTime, hits?: Hits): string[] {
+  const { length, tempo } = time;
   const regions = clipRegions(audio, source, tempo, hits);
   if (regions === null)
     return [
       "鳴らす区間が、いまのファイルの終わりより後ろにあるので、鳴りません。区間の終点と始点を、置き直してください",
     ];
-  const needed = clipTime(audio, source, tempo);
+  const needed = clipTime(audio, source, time);
   const { join, lap } = regions;
   // ループの手前の音が足りないのは、伸び縮みさせなくても同じ。
   const plain = join && joinNote(join, audio.loop_fade_ms, source.sample_rate);

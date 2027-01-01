@@ -55,15 +55,23 @@ export function msTo(song: SongTempo, beat: number): number {
   return ms + ((beat - start) * MINUTE_MS) / bpm;
 }
 
+/** 拍 `at` で鳴るテンポ (BPM)。 */
+export const bpmAt = (song: SongTempo, at: number): number => (song.findLast((own) => own.start <= at) ?? song[0]).bpm;
+
 /** 拍 `at` のテンポのままで、`beats` 拍の時間 (ミリ秒)。 */
-export const msFor = (song: SongTempo, at: number, beats: number): number =>
-  (beats * MINUTE_MS) / (song.findLast((own) => own.start <= at) ?? song[0]).bpm;
+export const msFor = (song: SongTempo, at: number, beats: number): number => (beats * MINUTE_MS) / bpmAt(song, at);
 
 /** 曲の頭から `time` ミリ秒たったところの拍。 */
 function beatAt(song: SongTempo, time: number): number {
   const { start, ms, bpm } = song.findLast((own) => own.ms <= time) ?? song[0];
   return start + ((time - ms) / MINUTE_MS) * bpm;
 }
+
+/** 拍 `from` から鳴らし続けたときの、進む拍と時間 (ミリ秒) の対応。 */
+export const timeFrom = (song: SongTempo, from: number) => ({
+  beatsIn: (ms: number): number => beatAt(song, msTo(song, from) + ms) - from,
+  msOf: (beats: number): number => msTo(song, from + beats) - msTo(song, from),
+});
 
 /** 拍 `from` から `ms` ミリ秒鳴らしたところの拍。折り返さない。 */
 const straight = (song: SongTempo, from: number, ms: number): number =>
