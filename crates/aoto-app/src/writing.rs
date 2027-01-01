@@ -55,6 +55,7 @@
 
 pub(crate) mod count;
 mod heard;
+pub(crate) mod pace;
 
 use aoto_core::{
     merged, Automated, Automation, Beats, Clip, ClipId, Command, CommandClass, CommandError, Drawn,

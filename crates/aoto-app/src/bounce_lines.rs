@@ -18,6 +18,8 @@ use aoto_core::{
     Track, MAX_ENVELOPE_POINTS,
 };
 
+use crate::song_pace::SongPace;
+
 /// 値が飛んでから追いつくまでより、少し長い時間 (秒の逆数)。ストリップの値の追い方は 5 ミリ秒。
 const AHEAD_PER_SECOND: u64 = 160;
 
@@ -25,7 +27,8 @@ const AHEAD_PER_SECOND: u64 = 160;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Rests {
     rate: u32,
-    tempo: f64,
+    /// 鳴らした曲の進み方。
+    pace: Option<SongPace>,
     /// 始まりと、終わりの次。1 ミリ秒より長いものだけ。
     spans: Vec<(u64, u64)>,
     /// 読んだフレーム数と、いま続いている 0 の数。
@@ -34,10 +37,10 @@ pub(crate) struct Rests {
 }
 
 impl Rests {
-    pub(crate) fn new(rate: u32, tempo: f64) -> Self {
+    pub(crate) fn new(rate: u32, pace: SongPace) -> Self {
         Self {
             rate,
-            tempo,
+            pace: Some(pace),
             ..Self::default()
         }
     }
@@ -74,12 +77,17 @@ impl Rests {
         reason = "負にはならない。大きすぎれば飽和して、どの無音の中でもない"
     )]
     fn earlier(&self, beat: f64) -> Option<f64> {
-        let per_beat = 60.0 / self.tempo * f64::from(self.rate);
-        let at = (beat * per_beat) as u64;
+        let pace = self.pace.as_ref()?;
+        let steady = pace.steady().map(|bpm| 60.0 / bpm * f64::from(self.rate));
+        let at = match steady {
+            Some(per_beat) => (beat * per_beat) as u64,
+            None => pace.frame(Beats::from_f64(beat).ok()?, self.rate),
+        };
         let next = self.spans.partition_point(|(start, _)| *start < at);
         let (start, end) = self.spans.get(next.checked_sub(1)?)?;
         let before = at.saturating_sub(self.ahead()).max(*start);
-        (at <= *end).then_some(before as f64 / per_beat)
+        let beats = |per_beat: f64| before as f64 / per_beat;
+        (at <= *end).then(|| steady.map_or_else(|| pace.beats(before, self.rate), beats))
     }
 
     /// 曲の線 `points` の、すき間のあとの配置の頭での飛びを、手前の無音の中へ早めたもの。点の数の上限を超えるなら、早めない (もととの違いが残る)。
@@ -344,7 +352,7 @@ fn one_line(placed: &[Placement], now: &Track, target: Automated, knob: f32) -> 
 mod tests {
     use std::collections::BTreeMap;
 
-    use aoto_core::{Bend, Command, Session};
+    use aoto_core::{Bend, Bpm, Command, Session, Tempo, TempoChange, TempoMap};
     use proptest::prelude::*;
 
     use super::*;
@@ -355,6 +363,37 @@ mod tests {
             value: ParamValue::Number(value),
             shape: PointShape::LINEAR,
         }
+    }
+
+    fn steady(bpm: f64) -> SongPace {
+        SongPace::off_the_song(&aoto_core::Project::at_tempo(bpm))
+    }
+
+    /// 途中でテンポが変わっても、無音のフレームは、その拍に来る。
+    #[test]
+    fn a_jump_comes_earlier_by_frames_over_a_change_of_tempo() {
+        // 120 BPM、8 kHz で 1 拍は 4,000 フレーム。2 拍めから 60 BPM で 8,000。3〜4 拍めが無音。
+        let bpm = |own| Bpm::new(own).expect("a tempo");
+        let change = TempoChange {
+            at: beats(2.0),
+            bpm: bpm(60.0),
+        };
+        let map = TempoMap::new(bpm(120.0), vec![change]).expect("in order");
+        let pace = SongPace::new(Tempo::changing(map), 120.0);
+        let mut rests = Rests::new(8_000, pace);
+        for (frames, value) in [(16_000, 0.5), (8_000, 0.0), (4_000, 0.5)] {
+            rests.add(&vec![value; frames * 2]);
+        }
+        rests.close();
+        let hold = |beat, value| held(point(beat, value));
+        let line = vec![hold(0.0, 0.0), hold(4.0, -10.0)];
+        let own = rests.hurried(line, &[placed(0.0, 3.0), placed(4.0, 5.0)]);
+        let early = own
+            .iter()
+            .find(|own| own.value == ParamValue::Number(-10.0));
+        // 追う時間は 51 フレーム: 60 BPM で、その 8,000 分の 1 拍。
+        let early = early.expect("a jump").beat;
+        assert!((early - (4.0 - 51.0 / 8_000.0)).abs() < 1e-6, "{early}");
     }
 
     fn beats(beats: f64) -> Beats {
@@ -398,7 +437,7 @@ mod tests {
     #[test]
     fn a_jump_at_the_start_of_a_placement_comes_a_little_earlier() {
         // 1 拍が 1 秒、1,000 フレーム。1.5〜2 拍めと、5.5〜6 拍めが無音。
-        let mut rests = Rests::new(1_000, 60.0);
+        let mut rests = Rests::new(1_000, steady(60.0));
         for (frames, value) in [(1_500, 0.5), (500, 0.0), (3_500, 0.5), (500, 0.0)] {
             rests.add(&vec![value; frames * 2]);
         }
@@ -441,7 +480,7 @@ mod tests {
         };
         let hold = |beat, value| held(point(beat, value));
         // 無音は 1.997〜2 拍めだけ。
-        let mut rests = Rests::new(1_000, 60.0);
+        let mut rests = Rests::new(1_000, steady(60.0));
         for (frames, value) in [(1_997, 0.5), (3, 0.0), (500, 0.5)] {
             rests.add(&vec![value; frames * 2]);
         }
@@ -460,7 +499,7 @@ mod tests {
         assert_eq!((value(&own, 1.998), value(&own, 2.0)), (5.0, 5.0));
 
         // 1.2 拍めの飛び (前の配置の終わり) と 2 拍めの飛びは、同じ無音の中。
-        let mut rests = Rests::new(1_000, 60.0);
+        let mut rests = Rests::new(1_000, steady(60.0));
         for (frames, value) in [(1_100, 0.5), (900, 0.0), (500, 0.5)] {
             rests.add(&vec![value; frames * 2]);
         }
@@ -513,7 +552,7 @@ mod tests {
     fn a_silent_placement_right_before_another_leaves_the_points_in_order() {
         let hold = |beat, value| held(point(beat, value));
         // 960 BPM では、いちばん短い配置 (1/16 拍) は、値が追いつく時間 (0.1 拍) より短い。1 拍が 1,000 フレーム。
-        let mut rests = Rests::new(16_000, 960.0);
+        let mut rests = Rests::new(16_000, steady(960.0));
         for (frames, value) in [(500, 0.5), (570, 0.0), (500, 0.5)] {
             rests.add(&vec![value; frames * 2]);
         }
@@ -552,7 +591,7 @@ mod tests {
                 frame += gap;
             }
             // 鳴らない配置もある。飛びは、配置の頭にある ([`one_line`] が書く線のように)。
-            let mut rests = Rests::new(15_360, 960.0);
+            let mut rests = Rests::new(15_360, steady(960.0));
             let one = placed(0.0, 1.0);
             let (mut now, mut song, mut heard) = (0, Vec::new(), Vec::new());
             for (gap, long, sounds, jump) in placements {

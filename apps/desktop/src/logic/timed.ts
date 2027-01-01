@@ -32,14 +32,6 @@ interface Barred {
 /** 曲の頭のテンポ。曲の頭そのものと、曲に置かれていないもの (スロットのクリップ) にだけ使う。 */
 export const tempoAtStart = ({ tempo }: Timing): number => (typeof tempo === "number" ? tempo : tempo[hidden]);
 
-/**
- * 曲のどこでも同じだと当てにするテンポ。途中で変えられるようになる前に、使うところと一緒に消す。
- */
-export const tempoOfTheWholeSong = tempoAtStart;
-
-/** `beat` 拍めのテンポ。 */
-export const tempoAt = (project: Timing, _beat: number): number => tempoAtStart(project);
-
 /** 曲の頭の拍子。使ってよいところは {@link tempoAtStart} と同じ。 */
 export const signatureAtStart = ({ transport: { time_signature: own } }: Barred): TimeSignature =>
   hidden in own ? own[hidden] : own;

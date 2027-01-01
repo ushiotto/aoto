@@ -1,13 +1,14 @@
 // 再生位置の進め方。アプリは、答えるたびに位置を 1 つ添えるだけ (View.playhead)。そのあいだは、画面が、
 // 受け取った位置と時刻から、テンポとループの範囲で先を求める。DOM にも時計にも依存しない。
 import type { Playhead, PlayheadChange, Project, View } from "../types";
+import { msFor, placeAfter, type SongTempo } from "./songTempo";
 
 /** ある時点で受け取った再生位置と、そこから先を求めるのに要るもの。 */
 export interface Anchor {
   playhead: Playhead;
   /** 受け取った時刻 (画面の時計。ミリ秒)。 */
   receivedMs: number;
-  tempo: number;
+  tempo: SongTempo;
   loop: Project["transport"]["loop"];
 }
 
@@ -53,23 +54,21 @@ export const still = ({ beats, played_seconds }: Playhead, countingIn: boolean):
  * 時刻 `nowMs` での再生位置。
  *
  * - 動かない位置 ({@link moves} でない) は、そのまま。
+ * - 進む拍は、いるところのテンポによる。途中で変わる曲では、変化を越えるたびに速さが変わる。
  * - カウントインを数えているあいだは、位置は動かない。残りを数え終わったところから、曲が動く。鳴らした秒も、そこから数え直す。
+ *   数えるのは、曲が動き出すところのテンポで。
  * - ループが入っていて、受け取った位置が終わりより手前なら、終わりで始まりへ折り返す (終わりは範囲の外)。
  *   終わりより後ろにいる位置は、折り返さない (エンジンと同じ。エンジンの側を確かめるのは crates/aoto-engine/tests/transport.rs)。
  */
 export function positionAt(anchor: Anchor, nowMs: number): Moment {
-  const { playhead, loop } = anchor;
+  const { playhead, tempo, loop } = anchor;
   if (!moves(playhead)) return still(playhead, false);
-  const elapsed = (Math.max(0, nowMs - anchor.receivedMs) / 60_000) * anchor.tempo;
-  const waiting = playhead.count_in_left ?? 0;
-  if (elapsed < waiting) return still(playhead, true);
-  const gone = elapsed - waiting;
-  const beats = playhead.beats + gone;
+  const { beats: from, count_in_left: waiting = 0 } = playhead;
+  const elapsed = Math.max(0, nowMs - anchor.receivedMs);
+  const waitingMs = msFor(tempo, from, waiting);
+  if (elapsed < waitingMs) return still(playhead, true);
+  const gone = elapsed - waitingMs;
   const before = playhead.count_in_left === undefined ? playhead.played_seconds : 0;
-  const played = before === undefined ? null : before + (gone / anchor.tempo) * 60;
-  const length = loop.end - loop.start;
-  if (!loop.enabled || length <= 0 || playhead.beats >= loop.end || beats < loop.end) {
-    return { beats, unwrapped: beats, played, countingIn: false };
-  }
-  return { beats: loop.start + ((beats - loop.end) % length), unwrapped: beats, played, countingIn: false };
+  const played = before === undefined ? null : before + gone / 1000;
+  return { ...placeAfter(tempo, from, gone, loop.enabled ? loop : null), played, countingIn: false };
 }

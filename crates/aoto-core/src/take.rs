@@ -144,6 +144,9 @@ pub struct TakeTurn {
 impl TakeTurn {
     /// テイクが `frames` フレームしか残らなかったときの周: 途中で切れた周は短くして、終わりまで録れたとは言わない。
     /// 1 フレームも残らない周は、消える。
+    ///
+    /// 拍は、フレームの割合で短くする。途中でテンポの変わった周では、正しくない: 周が曲のどこで録られたかも、そのときのテンポも、テイクは
+    /// 持っていない。違うのは、その周から作るクリップの長さだけで、音は、録れたまま残る。
     pub fn cut(turns: &mut Vec<Self>, frames: u64) {
         turns.retain_mut(|turn| {
             let kept = turn.frames.min(frames.saturating_sub(turn.start));
