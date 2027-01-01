@@ -76,6 +76,7 @@ export type IntentCommand = Placeless<Exclude<SentCommand, { type: ClipValues }>
  * 作ると、答えを待つあいだの Undo や CLI の変更を打ち消すので、部品は作れない: 送る直前の中身を受け取る {@link Intent} だけが作る。
  */
 type FromNow =
+  | "mapping_set_source"
   | "tempo_set"
   | "time_signature_set"
   | "signature_change_set"

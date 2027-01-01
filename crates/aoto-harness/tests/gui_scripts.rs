@@ -1214,12 +1214,12 @@ fn map(control: MapControl, target: MapTargetRef) -> Command {
     Command::MappingAdd { source, target }
 }
 
-/// つまみとパッドの割り当て。CC 74 は 2 つを動かし、パンは逆向き。
+/// つまみとパッドの割り当て。CC 74 は、回した量で送るつまみで、2 つを動かす。パンは逆向き。
 fn mapped() -> Vec<Command> {
     let (track, scene) = (2.into(), 3.into());
     vec![
         map(
-            MapControl::Cc(74),
+            MapControl::CcTwos(74),
             MapTarget::DeviceParam {
                 track: Host::Track(track),
                 device: 4.into(),
@@ -1227,7 +1227,7 @@ fn mapped() -> Vec<Command> {
             },
         ),
         map(
-            MapControl::Cc(74),
+            MapControl::CcTwos(74),
             MapTarget::DeviceParam {
                 track: Host::Track(track),
                 device: 2.into(),

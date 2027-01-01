@@ -128,7 +128,8 @@
   gap: 6px;
 }
 
-.mapping-range {
+.mapping-range,
+.mapping-way {
   flex: none;
 }
 

@@ -1,11 +1,12 @@
 import { useMapping } from "../hooks/useMapping";
 import { useMidiStatus, type Midi } from "../hooks/useMidi";
 import type { Action } from "../logic/action";
-import { learningLabel, learningNote, mappingRows, removeMapping, type MappingRow } from "../logic/mapping";
+import { learningLabel, learningNote, mappingRows, removeMapping, WAY_NOTE, type MappingRow } from "../logic/mapping";
 import { unseenTargets } from "../logic/mapTargets";
 import { midiNotice } from "../logic/midi";
 import type { View } from "../types";
 import { MappingRange } from "./MappingRange";
+import { MappingWay } from "./MappingWay";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -63,6 +64,7 @@ export function Mappings({ view, midi, run }: Props) {
       )}
       {notice !== null && <span className={notice.error ? "error" : "dim"}>{notice.text}</span>}
       {rows.length === 0 && !active && <span className="dim">割り当てはまだありません</span>}
+      {!active && rows.some(({ way }) => way !== null) && <span className="dim">{WAY_NOTE}</span>}
       {rows.length > 0 && (
         <ul className="mapping-list" aria-label="割り当ての一覧">
           {rows.map((row) => (
@@ -76,13 +78,14 @@ export function Mappings({ view, midi, run }: Props) {
 
 /** 割り当て 1 つ。 */
 function Row({ row, run }: { row: MappingRow; run: Props["run"] }) {
-  const { id, source, target, note, range, shared, waiting } = row;
+  const { id, source, target, note, way, range, shared, waiting } = row;
   const label = `${source} → ${target}`;
   return (
     <li className="mapping-row">
       <span className="fit" title={note === null ? label : `${label} — ${note}`}>
         {label}
       </span>
+      {way && <MappingWay id={id} shown={way} label={label} run={run} />}
       {range && <MappingRange id={id} range={range} label={label} run={run} />}
       {shared.length > 0 && (
         <span className="mapping-mark" title={`同じつまみが、ほかも動かす: ${shared.join("、")}`}>

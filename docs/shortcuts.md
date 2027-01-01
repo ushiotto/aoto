@@ -366,6 +366,7 @@
 | MIDI の割り当ての一覧を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status / aoto show` |
 | MIDI の割り当てを始める・終える (部品を選び、つまみかパッドを動かす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-learn <TARGET> / aoto --live midi-learn off` |
 | MIDI の割り当ての、値の範囲と向きを変える | — | 音声の設定の「Map」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live mapping-set-range` |
+| MIDI の割り当ての、つまみの送り方を選ぶ | — | 音声の設定の「Map」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live mapping-set-source` |
 | MIDI の割り当てを消す | — | 音声の設定の「Map」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live mapping-remove` |
 | 保存してから、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live save / aoto --live quit` |
 | 保存しないで、窓を閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live quit --discard` |
