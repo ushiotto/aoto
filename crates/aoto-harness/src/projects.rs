@@ -53,7 +53,7 @@ impl std::fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-fn session(mut session: Session, commands: &[Command]) -> Result<Session, BuildError> {
+pub(crate) fn session(mut session: Session, commands: &[Command]) -> Result<Session, BuildError> {
     for command in commands {
         session
             .dispatch(command)

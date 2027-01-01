@@ -18,6 +18,7 @@ use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
 use super::wavetable::{self, Wave};
 use crate::chain::{exit_of, Frame, Sides};
+use crate::larder::Larder;
 use crate::live::TAP_SECONDS;
 use crate::plan::PlannedNote;
 use crate::song::fade::Fading;
@@ -609,6 +610,8 @@ pub(crate) struct Bus<'a> {
     pub(super) moves: Option<Moves<'a>>,
     /// 鳴らしている曲の配置のフェード。
     pub(crate) fade: Option<Fading<'a>>,
+    /// 少しずつ読む音の、借りている塊。
+    pub(crate) larder: Option<&'a Larder>,
 }
 
 impl<'a> Bus<'a> {
@@ -625,6 +628,7 @@ impl<'a> Bus<'a> {
             sides,
             moves,
             fade: None,
+            larder: None,
         }
     }
 
@@ -1051,7 +1055,7 @@ impl Voice {
             }
             Self::Reel(reel) => {
                 out.sampled = true;
-                reel.render(out.stereo, out.fade)
+                reel.render(out.stereo, out.fade, out.larder)
             }
         }
     }

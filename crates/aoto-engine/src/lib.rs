@@ -23,6 +23,7 @@ pub mod exchange;
 mod export;
 mod inlet;
 pub mod jot;
+pub mod larder;
 pub mod launch;
 mod lfo;
 pub mod live;
@@ -70,6 +71,7 @@ pub use export::{
 };
 use inlet::Inlet;
 use jot::{Down, Jotter};
+use larder::Larder;
 use launch::{Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
 use lfo::SongClock;
@@ -230,6 +232,8 @@ pub struct Engine {
     work: Work,
     broken: Broken,
     resident: Resident,
+    /// 少しずつ読む音の、借りている塊 ([`Engine::stock`])。
+    larder: Option<Larder>,
 }
 
 impl Engine {
@@ -295,6 +299,7 @@ impl Engine {
             work: Work::default(),
             broken: Broken::default(),
             resident: Resident::next(),
+            larder: None,
         }
     }
 
@@ -662,6 +667,7 @@ impl Engine {
         out: &mut [f32],
     ) {
         out.fill(0.0);
+        self.larder.iter_mut().for_each(Larder::settle);
         self.work = Work::default();
         self.recorder.forget_edges();
         self.marker.forget_marks();

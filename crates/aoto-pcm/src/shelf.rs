@@ -9,7 +9,7 @@ use std::sync::Arc;
 use aoto_core::{AssetSource, Identity};
 
 use crate::table::{Wavetable, WavetableError};
-use crate::{resident_bytes, Pcm};
+use crate::{resident_bytes, Pcm, Survey};
 
 /// どの音か。中身の指紋だけでなく、参照の言う長さ・チャンネル・レートも揃って、はじめて同じ音。
 ///
@@ -23,6 +23,8 @@ pub struct SoundKey {
     rate: u32,
     /// 表にしたものなら、その周期の数。
     cycles: Option<u64>,
+    /// 音そのものは置かずに、少しずつ読んで鳴らすものか。
+    streamed: bool,
 }
 
 impl SoundKey {
@@ -33,7 +35,22 @@ impl SoundKey {
             channels: if pcm.is_stereo() { 2 } else { 1 },
             rate: pcm.rate().hz(),
             cycles: None,
+            streamed: false,
         }
+    }
+
+    /// `source` を、少しずつ読んで鳴らすもの。
+    #[must_use]
+    pub fn streamed(source: &AssetSource) -> Self {
+        Self {
+            streamed: true,
+            ..Self::from(source)
+        }
+    }
+
+    #[must_use]
+    pub const fn is_streamed(&self) -> bool {
+        self.streamed
     }
 
     /// `source` を表にしたもの。長さが合わなければ `None`。
@@ -55,9 +72,12 @@ impl SoundKey {
         &self.content
     }
 
-    /// 読み込んだときの大きさ (バイト)。
+    /// 読み込んだときの大きさ (バイト)。少しずつ読むものは、記録の大きさ (打音の数だけは、ありうる上限で数える)。塊は入らない。
     #[must_use]
     pub fn bytes(&self) -> u64 {
+        if self.streamed {
+            return Survey::bytes_of(self.frames, self.rate);
+        }
         let sound = resident_bytes(self.frames, self.channels);
         self.cycles.map_or(sound, Wavetable::bytes_of)
     }
@@ -65,6 +85,9 @@ impl SoundKey {
     /// 読み込んでいるあいだに要る大きさ (バイト)。表は、もとの音も一緒に持つ。
     #[must_use]
     pub fn reading_bytes(&self) -> u64 {
+        if self.streamed {
+            return self.bytes();
+        }
         let sound = resident_bytes(self.frames, self.channels);
         let table = self.cycles.map_or(0, Wavetable::bytes_of);
         sound.saturating_add(table)
@@ -79,6 +102,7 @@ impl From<&AssetSource> for SoundKey {
             channels: source.channels,
             rate: source.sample_rate,
             cycles: None,
+            streamed: false,
         }
     }
 }
@@ -159,11 +183,40 @@ impl PartialEq for Table {
     }
 }
 
+/// 少しずつ読んで鳴らす音 1 つの手がかり: 記録 ([`Survey`]) と、どの音か。音そのものは持たない。[`Sample`] と同じく、写しても、捨てても、
+/// メモリは動かない。
+#[derive(Debug, Clone)]
+pub struct Streamed(Arc<(SoundKey, Survey)>);
+
+impl Streamed {
+    /// どの音か。塊を引く名前になる: 同じファイルなら、どのクリップでも同じ。
+    #[must_use]
+    pub fn key(&self) -> &SoundKey {
+        &self.0 .0
+    }
+}
+
+impl Deref for Streamed {
+    type Target = Survey;
+
+    fn deref(&self) -> &Survey {
+        &self.0 .1
+    }
+}
+
+/// 同じ音か (記録は比べない)。
+impl PartialEq for Streamed {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// 置いてあるもの 1 つ。
 #[derive(Debug, Clone, PartialEq)]
 enum Stored {
     Sound(Sample),
     Table(Table),
+    Streamed(Streamed),
 }
 
 impl Stored {
@@ -172,20 +225,28 @@ impl Stored {
         match self {
             Self::Sound(own) => Arc::strong_count(&own.0),
             Self::Table(own) => Arc::strong_count(&own.0),
+            Self::Streamed(own) => Arc::strong_count(&own.0),
         }
     }
 
     const fn sound(&self) -> Option<&Sample> {
         match self {
             Self::Sound(own) => Some(own),
-            Self::Table(_) => None,
+            Self::Table(_) | Self::Streamed(_) => None,
         }
     }
 
     const fn table(&self) -> Option<&Table> {
         match self {
-            Self::Sound(_) => None,
+            Self::Sound(_) | Self::Streamed(_) => None,
             Self::Table(own) => Some(own),
+        }
+    }
+
+    const fn streamed(&self) -> Option<&Streamed> {
+        match self {
+            Self::Sound(_) | Self::Table(_) => None,
+            Self::Streamed(own) => Some(own),
         }
     }
 }
@@ -208,6 +269,12 @@ impl Samples {
     #[must_use]
     pub fn table(&self, source: &AssetSource) -> Option<&Table> {
         self.0.get(&SoundKey::table(source)?)?.table()
+    }
+
+    /// 参照 `source` が言うとおりの、少しずつ読む音。
+    #[must_use]
+    pub fn streamed(&self, source: &AssetSource) -> Option<&Streamed> {
+        self.0.get(&SoundKey::streamed(source))?.streamed()
     }
 }
 
@@ -331,6 +398,32 @@ impl Shelf {
         self.place(key, Stored::Table(Table(Arc::new(cut))))
     }
 
+    /// 中身が `content` の音を聞いた記録を、空けてあった場所 `room` に置く。もうあれば、あるものを使う (`survey` は捨てる)。
+    ///
+    /// # Errors
+    ///
+    /// [`Shelf::insert`] と同じ。
+    pub fn insert_survey(
+        &mut self,
+        room: Room,
+        content: Identity,
+        survey: Survey,
+    ) -> Result<(), Refused> {
+        self.give_back(room);
+        let key = SoundKey {
+            content,
+            frames: survey.frames() as u64,
+            channels: if survey.is_stereo() { 2 } else { 1 },
+            rate: survey.rate().hz(),
+            cycles: None,
+            streamed: true,
+        };
+        if self.holds(&key) {
+            return Ok(());
+        }
+        self.place(key, Stored::Streamed(Streamed(Arc::new((key, survey)))))
+    }
+
     fn place(&mut self, key: SoundKey, stored: Stored) -> Result<(), Refused> {
         self.make_room(key.bytes())?;
         self.clock += 1;
@@ -452,6 +545,7 @@ mod tests {
             channels: 1,
             rate: 48_000,
             cycles: None,
+            streamed: false,
         }
     }
 
@@ -503,6 +597,47 @@ mod tests {
         ];
         assert!(lies.iter().all(|lie| shelf.get(lie).is_none()));
         assert_eq!(shelf.get(&right), Some(&real));
+    }
+
+    /// 少しずつ読む音は、まるごとの音とも表とも別に置かれ、大きさは記録のぶんだけ。借りられているあいだは、手放さない。
+    #[test]
+    fn a_streamed_sound_is_kept_apart_from_the_whole_one_and_by_the_same_rules() {
+        let rate = SampleRate::new(48_000).expect("rate");
+        // 打音が、いちばん詰まっている音。
+        let clicks = |frame: u32| f64::from(u8::from(frame.is_multiple_of(2_400)));
+        let samples: Vec<f64> = (0..480_000).map(clicks).collect();
+        let survey = || {
+            let mut surveyor = crate::Surveyor::new(480_000, 1, rate).expect("room");
+            surveyor.push(&samples, |_| crate::Seal([0; 32]));
+            surveyor.finish(|_| crate::Seal([0; 32])).expect("whole")
+        };
+        assert!(survey().onsets().len() > 150);
+        let whole = key(0, 480_000);
+        let source = AssetSource {
+            name: "long.wav".into(),
+            content: name(0),
+            channels: 1,
+            sample_rate: 48_000,
+            frames: 480_000,
+        };
+        let long = SoundKey::streamed(&source);
+        assert!(long.is_streamed() && !whole.is_streamed() && long != whole);
+        assert!(long.bytes() >= survey().bytes() && long.bytes() < whole.bytes() / 100);
+        let mut shelf = Shelf::new(1 << 20);
+        for _ in 0..2 {
+            let room = shelf.reserve(long.reading_bytes()).expect("room");
+            shelf.insert_survey(room, name(0), survey()).expect("room");
+            assert_eq!(shelf.bytes(), long.bytes());
+        }
+        assert!(shelf.holds(&long) && !shelf.holds(&whole) && shelf.get(&long).is_none());
+        let lent = shelf.lend([long, whole]);
+        assert!(lent.get(&source).is_none() && lent.table(&source).is_none());
+        assert_eq!(lent.streamed(&source).map(Streamed::key), Some(&long));
+        shelf.trim(0);
+        assert!(shelf.holds(&long));
+        drop(lent);
+        shelf.trim(0);
+        assert!(!shelf.holds(&long));
     }
 
     #[test]

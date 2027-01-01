@@ -87,8 +87,8 @@ impl Slot {
         match &self.voice {
             Some(Voice::Reel(reel)) => {
                 let patch = clip.patch();
-                let own = reel.patch().map(Patch::sample);
-                patch.is_some_and(|patch| Some(patch.sample()) == own)
+                let own = reel.patch().map(Patch::sound);
+                patch.is_some_and(|patch| Some(patch.sound()) == own)
             }
             Some(_) | None => true,
         }

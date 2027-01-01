@@ -18,6 +18,11 @@ const FLOOR: f64 = 1e-7;
 /// 比べる、直前の区間の数。
 const PAST: usize = 20;
 
+/// 長さ `frames` の音に見つかる頭の数の上限。
+pub(crate) fn most_hits(frames: u64, rate: u32) -> u64 {
+    frames.div_ceil(u64::from(rate / GAPS_PER_SECOND).max(1))
+}
+
 /// 1 ms のフレーム数。
 const fn hop(rate: SampleRate) -> usize {
     (rate.hz() / 1_000) as usize

@@ -117,6 +117,7 @@ mod amp;
 mod analog;
 mod envelope;
 mod fm;
+mod gate;
 mod guide;
 pub(crate) mod kernel;
 mod map;
@@ -130,6 +131,7 @@ mod shade;
 mod source;
 mod stretch;
 mod tables;
+mod tape;
 mod wavetable;
 
 pub(crate) use map::Lender;
@@ -145,6 +147,7 @@ pub(crate) use source::{Onset, Paced, Tuning};
 pub use source::{RELEASE_SECONDS, SILENCE};
 pub use stretch::WarpJoin;
 pub use tables::drawn_waves;
+pub(crate) use tape::Sound;
 pub use wavetable::NARROWEST;
 
 /// 1 トラックで同時に鳴らせる発音の数。これを超えるノートは、横取りで鳴らす。

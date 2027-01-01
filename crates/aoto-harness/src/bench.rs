@@ -13,7 +13,7 @@ use aoto_engine::{Engine, Export, Offline, Play};
 use serde::{Deserialize, Serialize};
 
 use crate::projects::{self, BuildError, Synth};
-use crate::sounds;
+use crate::{sounds, streamed};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 /// 計測するブロックの大きさ (フレーム)。小さいほど締め切りが近い。
@@ -68,6 +68,7 @@ const STRIKING_APART: &str = "all_tracks_striking_pads_apart";
 const CLIPS: &str = "all_tracks_audio_clips";
 const CLIPS_HIGH: &str = "all_tracks_audio_clips_two_octaves_up";
 const CLIPS_RESTARTING: &str = "all_tracks_audio_clips_restarting";
+const STREAMED: &str = "all_tracks_streamed_clips";
 const WARPED: &str = "all_tracks_warped_clips";
 const WARPED_HIGH: &str = "all_tracks_warped_clips_two_octaves_up";
 const WARPED_RESUMED: &str = "all_tracks_warped_clips_resumed";
@@ -216,6 +217,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             CLIPS,
             CLIPS_HIGH,
             CLIPS_RESTARTING,
+            STREAMED,
             WARPED,
             WARPED_HIGH,
             WARPED_RESUMED,
@@ -289,6 +291,7 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         CLIPS => Some(projects::all_tracks_looping_audio(0.0)?),
         CLIPS_HIGH => Some(projects::all_tracks_looping_audio(24.0)?),
         CLIPS_RESTARTING => Some(projects::all_tracks_restarting_audio()?),
+        STREAMED => Some(streamed::all_tracks_streaming()?),
         WARPED | WARPED_RESUMED => Some(projects::all_tracks_warped_audio(0.0)?),
         WARPED_HIGH => Some(projects::all_tracks_warped_audio(24.0)?),
         RINGING => Some(projects::all_tracks_full_of_resonance()?),
@@ -342,7 +345,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
             BUSY | DEVICES | RACKED | MOVING | ENVELOPED | CURVED | JUMPING | MOST_LINES | SWAYING
             | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
             | KEYED_MOVING | REVERB_MOVING | MASTERED | MASTER_MOVING | MASTER_SWAYING | ECHOING
-            | CLIPS | CLIPS_HIGH | CLIPS_RESTARTING,
+            | CLIPS | CLIPS_HIGH | CLIPS_RESTARTING | STREAMED,
             Mode::Full,
         ) => (98_304, 5),
         // 鍵の数珠つなぎの遅れ (64 本 × 2 つ × 72 = 9,216 フレーム) のあいだは無音なので、そのあとまで。
@@ -742,6 +745,7 @@ fn measure_block(
     let mut lead = vec![0.0f32; plan.ringing.unwrap_or(0) * 2];
     let (mut peak, mut died) = (0.0f32, false);
     let mut engine = Engine::new(SAMPLE_RATE);
+    streamed::stock(&mut engine, session.project());
     let warm_up = Instant::now();
     while warm_up.elapsed() < plan.warm_up {
         engine.render(&prepared, &mut out);
@@ -1180,6 +1184,7 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          `all_tracks_audio_clips` は、上限の数のトラックすべてで、ステレオのオーディオクリップをループで鳴らし続けるもの、\n  \
          `all_tracks_audio_clips_two_octaves_up` は、それを 2 オクターブ上げたもの (1 フレームに 4 フレーム読む)、\n  \
          `all_tracks_audio_clips_restarting` は、4 オクターブ上げて、6 フレームごとに頭へ戻し続けるもの (いつも、前の音と混ぜている途中)、\n  \
+         `all_tracks_streamed_clips` は、`all_tracks_audio_clips` と同じ数の長いクリップを、少しずつ読んだ塊から鳴らすもの、\n  \
          `all_tracks_warped_clips` は、`all_tracks_audio_clips` のクリップを、ワープで 2 倍に伸ばしたもの、\n  \
          `all_tracks_warped_clips_two_octaves_up` は、それを 2 オクターブ上げたもの、\n  \
          `all_tracks_warped_clips_resumed` は、伸ばしたクリップを途中から鳴らし始めるもの (はじめのブロックで、つなぎをたどり直す)、\n  \

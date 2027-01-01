@@ -452,7 +452,7 @@ impl Stretcher {
             }
         }
         let ideal = self.ideal(age);
-        let onsets = self.patch.sample().onsets();
+        let onsets = self.patch.sound().onsets();
         let heard = onsets.partition_point(|onset| self.patch.place(*onset) <= ideal);
         for index in (heard.saturating_sub(2)..=heard + 1).rev() {
             let to = onsets
@@ -502,7 +502,7 @@ impl Stretcher {
 
     /// `from` フレームめを頭とする切れ端が、読んでよい範囲。`low` より手前は読まない。
     fn reach(&self, from: i64, low: i64) -> Reach {
-        let onsets = self.patch.sample().onsets();
+        let onsets = self.patch.sound().onsets();
         let next = onsets.partition_point(|onset| self.patch.place(*onset) >> 32 <= from);
         let next = onsets.get(next).map(|onset| self.patch.place(*onset) >> 32);
         Reach {
@@ -564,7 +564,7 @@ impl Stretcher {
 
     /// `before` フレームめより手前の、いちばん近い打音。
     fn onset_before(&self, before: i64) -> Option<i64> {
-        let onsets = self.patch.sample().onsets();
+        let onsets = self.patch.sound().onsets();
         let next = onsets.partition_point(|onset| self.patch.place(*onset) >> 32 < before);
         let last = onsets.get(next.checked_sub(1)?)?;
         Some(self.patch.place(*last) >> 32).filter(|last| *last >= 0)
@@ -600,7 +600,7 @@ impl Stretcher {
     /// 次の頭か折り返しを求める。どちらも、いまのフレームより後。
     fn look_ahead(&mut self) {
         let now = self.clock.now;
-        let onsets = self.patch.sample().onsets();
+        let onsets = self.patch.sound().onsets();
         // いまのフレームに丸まる頭にも、移る: 飛ばすと、そこから先を読めなくなる。
         let from = self.ideal(now).max(self.behind << 32);
         let first = onsets.partition_point(|onset| self.patch.place(*onset) <= from);
@@ -796,7 +796,7 @@ impl Stretcher {
         let crossed = matches!(anchor.turn, Turn::Lap { dip: false, .. }) && left > 0;
         let like = crossed.then(|| {
             let over = left.min(self.lengths.compared) * self.step;
-            let guide = Guide::new(self.patch.sample(), self.patch.origin());
+            let guide = Guide::new(self.patch.sound().whole(), self.patch.origin());
             let like = guide.likeness(self.grain.at, at, over, self.patch.speed);
             like.max(UNLIKE)
         });
@@ -849,7 +849,7 @@ impl Stretcher {
             over: over.min(self.lengths.compared) * self.step,
             then,
         };
-        let guide = Guide::new(self.patch.sample(), self.patch.origin());
+        let guide = Guide::new(self.patch.sound().whole(), self.patch.origin());
         let Match { at, like } = guide.nearest(&aim, self.patch.speed, self.rate);
         self.searched += 1;
         self.leaving = Some(Leaving {
@@ -1028,7 +1028,7 @@ impl Stretcher {
 
     /// フレーム `to` に打音があるか。
     fn is_hit(&self, to: i64) -> bool {
-        let onsets = self.patch.sample().onsets();
+        let onsets = self.patch.sound().onsets();
         let found = onsets.binary_search_by_key(&to, |onset| self.patch.place(*onset) >> 32);
         found.is_ok()
     }
@@ -1089,7 +1089,9 @@ impl Stretcher {
     #[inline]
     fn read(&self, grain: &Grain, at: i64, calm: bool) -> Frame {
         if calm {
-            return self.patch.read(self.kernel, at);
+            return self
+                .patch
+                .read(&self.patch.sound().whole(), self.kernel, at);
         }
         let Reach { low, high } = grain.reach;
         self.patch.read_between(self.kernel, at, (low, high))
@@ -1194,6 +1196,7 @@ mod tests {
     use super::*;
     use crate::voices::guide::tests::sample;
     use crate::voices::map::Lender;
+    use crate::voices::Sound;
 
     /// 高く読んで、次の頭までの音が短くても、探す回数は、決まった割合より増えない (仕事の量は、鳴らす音の中身によらない)。
     #[test]
@@ -1230,7 +1233,7 @@ mod tests {
             };
             let mut lender = Lender::default();
             let mut map = None;
-            let patch = Patch::of_clip(&audio, &sample, rate, |warp| {
+            let patch = Patch::of_clip(&audio, &Sound::Whole(sample.clone()), rate, |warp| {
                 map = Some(lender.lend(warp));
                 map.clone()
             });

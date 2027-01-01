@@ -9,6 +9,7 @@ use crate::chain::{Around, Chain, Frame, Sides, Tables, TailBound};
 use crate::course::{remainder, ticks_per_frame, Course};
 use crate::envelope::{Drive, Score};
 use crate::inlet::{expect, Inlet};
+use crate::larder::Larder;
 use crate::launch::{Entry, Lane};
 use crate::lfo::SongClock;
 use crate::loudness::heard::Start;
@@ -110,6 +111,7 @@ impl Engine {
             tuning: &self.tuning,
             meter_clock: &self.meter_clock,
             fingers,
+            larder: self.larder.as_ref(),
             tail: self.tail,
             rate: self.rate,
             burst: self.burst,
@@ -312,6 +314,7 @@ struct Desk<'a> {
     tuning: &'a Tuning,
     meter_clock: &'a meters::Clock,
     fingers: &'a Fingers,
+    larder: Option<&'a Larder>,
     tail: TailBound,
     rate: SampleRate,
     burst: usize,
@@ -625,6 +628,7 @@ impl Voices<'_> {
             broad,
             moves,
             sides: &mut *desk.sides,
+            larder: desk.larder,
             sampled: false,
             block,
             done: 0,
@@ -801,6 +805,8 @@ struct Stage<'a> {
     /// 音源の、動いている値。
     moves: Option<Moves<'a>>,
     sides: &'a mut Sides,
+    /// 少しずつ読む音の、借りている塊。
+    larder: Option<&'a Larder>,
     sampled: bool,
     block: FrameRange,
     /// `dry` の、ここまで書いた。
@@ -876,6 +882,7 @@ impl<'a> Stage<'a> {
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
             let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done), moves);
+            bus.larder = self.larder;
             bus.fade = self.clock.map(|(clock, _)| Fading {
                 clock,
                 frame: self.block.start().saturating_add(self.done as u64),
