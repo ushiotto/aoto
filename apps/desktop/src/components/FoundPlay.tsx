@@ -52,7 +52,7 @@ export function FoundSettings({ hear: { preview, why, said, step, toggle, follow
           operation="sound_follow_tempo"
           className={preview.settings.follow_tempo === true ? "fit on" : "fit"}
           aria-pressed={preview.settings.follow_tempo === true}
-          title="次に鳴らす音から、曲のテンポに合わせて伸び縮みさせる。高さは変わらない"
+          title="次に鳴らす音から、曲のテンポに合わせて伸び縮みさせる (高さは変わらない)。テンポの分からない音は、もとの速さで鳴る"
           onClick={follow}
         >
           曲に合わせる
