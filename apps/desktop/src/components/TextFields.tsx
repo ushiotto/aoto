@@ -92,12 +92,15 @@ interface ValueProps {
   on: string;
   /** 打った文字を読んで、送るものを作る。読めなければ null (元に戻す)。 */
   read: (typed: string) => Submit | null;
+  /** 現れたときに、フォーカスを取るか。 */
+  focused?: boolean;
 }
 
 /** いつも出ている、値 1 つの欄 ({@link useDrafts})。 */
-export function ValueInput({ label, value, on, read }: ValueProps) {
+export function ValueInput({ label, value, on, read, focused = false }: ValueProps) {
+  const ref = useFocusOnMount<HTMLInputElement>(focused);
   const draft = useDrafts({ value: { text: value, on } }, (texts) => read(texts.value ?? value));
-  return <input className="range" aria-label={label} {...draft("value")} />;
+  return <input ref={ref} className="range" aria-label={label} {...draft("value")} />;
 }
 
 interface SearchProps {

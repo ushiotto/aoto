@@ -64,6 +64,7 @@ export async function gesturesOf(element: Locator, role: string): Promise<Gestur
     // いつも出ている入力欄 (ループの範囲、割り当ての範囲、録音のずらし): 位置か値を書いて、Enter で確定する。
     const text = await element.evaluate((node) => {
       if (node.closest(".mapping-row") !== null) return "0.5";
+      if (node.ariaLabel === "ここからのテンポ") return "64";
       return node.closest(".prefs-value") === null ? "3:1" : "64";
     });
     const act: Act = async () => {

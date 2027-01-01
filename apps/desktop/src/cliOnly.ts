@@ -5,9 +5,6 @@ import type { Command, Request } from "./types";
 
 /** 指紋を書いて参照だけを足す・替える。画面では、同じことを、ファイルを選んで頼む。 */
 const BY_FILE = "画面からは、ファイルを選んで asset_import / asset_locate で足す・替える (指紋を書く場面がない)";
-/** 曲の途中のテンポ。 */
-const TEMPO_CHANGES =
-  "画面で置く・動かす口は、次に足す (issue 306)。いまは、置いたものを鳴らし、再生位置を合わせるだけ";
 
 export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_add: BY_FILE,
@@ -18,9 +15,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
   mapping_set_source:
     "画面では、同じ部品にもう 1 度覚えさせて、前のものを消す。番号で替えるのは、つまみが手元にないとき",
-  tempo_change_move: TEMPO_CHANGES,
-  tempo_change_remove: TEMPO_CHANGES,
-  tempo_change_set: TEMPO_CHANGES,
 };
 
 /**

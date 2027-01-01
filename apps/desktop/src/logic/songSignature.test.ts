@@ -1,20 +1,17 @@
 import { expect, test } from "vitest";
 import { change, changingSong } from "../test/songSignature";
 import { project } from "../test/fixtures";
+import { followed, grabFlag, liveFlag, pulledFlags } from "./rulerFlags";
 import type { Scale } from "./songRuler";
 import {
   addChange,
   changeAt,
   changesOf,
-  dropFlag,
+  dropSignature,
   flagsIn,
-  followed,
-  grabFlag,
-  liveFlag,
   moveChange,
   placeOf,
   placeToAdd,
-  pulledFlags,
   pullFlag,
   removeChange,
   sameChangeAt,
@@ -73,7 +70,7 @@ test("a change is removed by its beat, and moved to what is typed", () => {
 });
 
 test("the panel follows its change when that one alone moved, and closes when it is gone", () => {
-  const open = { at: 8, all: ALL };
+  const open = { at: 8, all: ALL, added: true };
   expect(followed(open, ALL)).toBe(open);
   expect(followed(open, [change(8, 5), change(20, 7, 8)])?.at).toBe(8);
   expect(followed(open, [change(20, 7, 8), change(24, 3)])?.at).toBe(24);
@@ -94,21 +91,22 @@ test("a flag is pulled to the lines of the song without it, and never to the hea
 test("a flag let go on another beat moves its change once, and not onto another change", () => {
   const pulled = pullFlag(grabFlag(200, 8, ALL, SCALE), { x: 700, fine: true }, SCALE);
   expect(pulledFlags(pulled)).toEqual([change(20, 7, 8), change(28, 3)]);
-  expect(dropFlag(pulled)).toEqual({
+  expect(dropSignature(pulled)).toEqual({
     to: [change(20, 7, 8), change(28, 3)],
     action: { alone: { type: "signature_change_move", from: 8, to: 28 } },
   });
-  expect(dropFlag({ ...pulled, to: 20 })).toBeNull();
+  expect(dropSignature({ ...pulled, to: 20 })).toBeNull();
   expect(pulledFlags({ ...pulled, to: 20 })).toEqual([change(20, 3)]);
-  expect(dropFlag({ ...pulled, to: null })).toBeNull();
+  expect(dropSignature({ ...pulled, to: null })).toBeNull();
   expect(pulledFlags({ ...pulled, to: null })).toBe(ALL);
 });
 
 test("a pull ends when the changes or the signature of the head become others", () => {
   const hold = grabFlag(200, 8, ALL, SCALE);
-  expect(liveFlag(hold, [...ALL], SCALE)).toBe(hold);
-  expect(liveFlag(hold, [change(8, 3)], SCALE)).toBeNull();
-  expect(liveFlag(hold, ALL, { ...SCALE, meter: meterOf(changingSong(change(8, 5))) })).toBeNull();
+  const live = (all: typeof ALL, scale = SCALE) => liveFlag(hold, sameChanges(hold.all, all), scale);
+  expect(live([...ALL])).toBe(hold);
+  expect(live([change(8, 3)])).toBeNull();
+  expect(live(ALL, { ...SCALE, meter: meterOf(changingSong(change(8, 5))) })).toBeNull();
 });
 
 test("the flags in sight have their bar, and only a mark when there is no room", () => {

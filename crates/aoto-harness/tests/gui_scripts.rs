@@ -519,6 +519,11 @@ fn song_long() -> Vec<Command> {
             denominator,
         },
     ));
+    // テンポの変化も、あとの 2 つは近い。
+    commands.extend(
+        [(200.0, 92.5), (1200.0, 174.0), (1216.0, 120.0)]
+            .map(|(at, bpm)| Command::TempoChangeSet { at: at.into(), bpm }),
+    );
     commands
 }
 
