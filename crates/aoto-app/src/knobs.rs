@@ -6,7 +6,9 @@
 //!   ないが、もう触った値を戻したら、戻った値が聞こえたので、それも書く。
 //! - **どこまで。** もう曲の線があれば、線がつまみを取り返すまで: 線に戻した、トラックを曲に戻した、演奏が終わった。線がなければ、つまみは、だれも
 //!   取り返さない。触る前のところは、触る前の値。終わったあとは、最後の値。
-//! - 録り始めたあと、曲が動き出す前に触った値は、線がつまみを待っていれば、動き出したところから書く。線がなければ、ずっと同じ値なので、線は要らない。
+//! - 録り始めたあと、曲が動き出す前に触った値は、線がつまみを待っていれば、動き出したところから書く。線がなければ、ずっと同じ値なら、線は要らない。
+//!   あとで変わったら (Undo で戻した)、動き出したところから書く。
+//! - **線がいつ取り返したかは、印が言う** ([`crate::performance::Turned`])。印のない取り返しは、線に戻す依頼だけで、依頼のときに、すぐ読む。
 //! - **同じ拍を 2 度通ったら、あとが残る。** 動かさずに持っていただけの周も、聞こえていた ([`Performance::road`])。
 //! - **クリップと曲の、どちらか一方。** 書くことにしてあって (`envelope-arm`)、起動したクリップが鳴っていれば、クリップに。ほかは曲に。
 //! - **クリップが自分の線を持つところには書かない。** 曲の線より勝つので、書いても鳴らない。名前を言う ([`KnobLeftOutReason::ClipLine`])。
@@ -135,6 +137,26 @@ impl Held {
     fn close(&mut self, at: u64) {
         if let Some(from) = self.open.take().filter(|from| *from < at) {
             self.ours.push((from, at));
+        }
+    }
+
+    /// 進んだ長さ `until` までの印のとおりに、線がつまみを取り返す。線があるときに呼ぶ。
+    fn give_back(&mut self, performance: &Performance, until: u64) {
+        let Some(track) = self.host.track() else {
+            return;
+        };
+        let turned = performance.turned(track).iter();
+        let backs = turned.filter(|own| own.now == Source::Song && own.at <= until);
+        for back in backs {
+            if self.open.is_some_and(|from| from < back.at) {
+                self.close(back.at);
+            }
+            // 取り返したと、報告のほうが先に言っていた。
+            if let Some((from, to)) = self.ours.last_mut() {
+                if (*from..*to).contains(&back.at) {
+                    *to = back.at.max(*from);
+                }
+            }
         }
     }
 
@@ -268,6 +290,8 @@ pub(crate) struct Knobs {
     held: Vec<Held>,
     /// 曲が動き出す前に触った値と、触る前の、履歴の位置。
     waiting: Vec<(Grip, Position)>,
+    /// 曲が動き出す前に触った、線のない値のうち、動き出してから変わっていないもの。
+    still: Vec<Held>,
     /// 時間で動かせない値。
     never: Vec<(Host<TrackId>, LineTarget)>,
 }
@@ -349,20 +373,39 @@ impl Knobs {
         }
     }
 
-    /// 曲が動き出した。まだ手のものになっている、線のある値は、そこから持っている。
+    /// 曲が動き出した。まだ手のものになっている値は、そこから持っている。線のない値は、変わるまで待つ ([`Self::changed`])。
     fn begin(&mut self, now: Now<'_>) {
         let Some(began) = now.performance.began() else {
             return;
         };
         for (hand, since) in std::mem::take(&mut self.waiting) {
             let (host, target) = hand.at();
-            let held = now.line(host, target).is_some() && now.is_ours(host, target);
-            let value = now.project.line_value(host, target).filter(|_| held);
+            let ours = now.is_ours(host, target);
+            let value = now.project.line_value(host, target).filter(|_| ours);
             if let Some(value) = value {
                 let mut own = Held::new(&hand, since, 0);
                 own.by = now.still_put(host, own.by, value);
                 own.stroke.push(began, value, false);
                 own.open = Some(began.ticks());
+                if now.line(host, target).is_some() {
+                    self.held.push(own);
+                } else {
+                    self.still.push(own);
+                }
+            }
+        }
+    }
+
+    /// 動き出す前に触ってあった値が、手を触れずに変わった (Undo)。動き出したところから、持っていたことになる。
+    fn changed(&mut self, now: Now<'_>) {
+        let value = |own: &Held| now.project.line_value(own.host, own.target);
+        let changed = self
+            .still
+            .extract_if(.., |own| value(own) != own.stroke.value());
+        for own in changed {
+            if own.target.automation() == Automation::Never {
+                self.never.push(own.at());
+            } else {
                 self.held.push(own);
             }
         }
@@ -378,6 +421,8 @@ impl Knobs {
     ) {
         for Turn { hand, moves } in turns {
             let (host, target) = hand.at();
+            // 変わるまでは、線のなかった値: いま触り始めたのと同じ。
+            self.still.retain(|own| !own.is_at(host, target));
             if target.automation() == Automation::Never {
                 if !self.never.contains(&(host, target)) {
                     self.never.push((host, target));
@@ -405,6 +450,9 @@ impl Knobs {
                     by == Some(own.through.target)
                 };
                 held.by = held.by.filter(same);
+                if now.line(host, target).is_some() {
+                    held.give_back(now.performance, at);
+                }
                 let near = clock.saturating_sub(held.last) <= JOINED_MS;
                 held.push(at, value, near, || now.performance.road(at));
                 held.last = clock;
@@ -418,7 +466,8 @@ impl Knobs {
     /// いまの値と、つまみの値で鳴っているかを、いまの文書と再生の状態に合わせる。
     pub(crate) fn follow(&mut self, now: Now<'_>) {
         self.begin(now);
-        let (before, at) = (self.now, self.reached());
+        self.changed(now);
+        let at = self.reached();
         self.now = at;
         for own in &mut self.held {
             let (host, target) = (own.host, own.target);
@@ -431,16 +480,12 @@ impl Knobs {
             if own.full.is_some() || own.stroke.value() != Some(value) {
                 own.push(at, value, false, || now.performance.road(at));
             }
-            let Some(from) = own.open.filter(|_| now.line(host, target).is_some()) else {
+            if now.line(host, target).is_none() {
                 continue;
-            };
-            let turned = host.track().map(|own| now.performance.turned(own));
-            let mut turned = turned.unwrap_or_default().iter();
-            let back = turned.find(|own| own.at > from && own.now == Source::Song);
-            if let Some(back) = back {
-                own.close(back.at);
-            } else if now.source(host, at) == Source::Song && !now.is_ours(host, target) {
-                own.close(taken_back(now, host, (before.max(from), at)));
+            }
+            own.give_back(now.performance, u64::MAX);
+            if now.source(host, at) == Source::Song && !now.is_ours(host, target) {
+                own.close(at);
             }
         }
     }
@@ -657,18 +702,6 @@ impl Lines {
         own.filter(|own| line_to(now.lines(own.0), own.1).is_none())
             .count()
     }
-}
-
-/// 曲を鳴らしているトラックが、線を取り返したところ: 見ていなかった `(from, to]` のあいだの、起動の境界。なければ、いま。
-fn taken_back(now: Now<'_>, host: Host<TrackId>, (from, to): (u64, u64)) -> u64 {
-    if host.track().is_none() {
-        return to;
-    }
-    let lap = now.performance.elapsed(Beats::ZERO);
-    let grid = now.project.launch.quantize.grid();
-    let from = Beats::from_ticks(from.saturating_sub(lap));
-    let next = now.project.meter().at_or_after(grid, from);
-    now.performance.elapsed(next).min(to)
 }
 
 /// `heard` を、曲の線で鳴らせるところと、置いてあるクリップの、自分の線が勝つところに分ける。

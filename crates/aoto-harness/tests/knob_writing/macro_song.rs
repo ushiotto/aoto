@@ -530,22 +530,16 @@ proptest! {
             }),
         ];
         let mut rig = performing(racked().into_iter().chain(before.into_iter().flatten()));
-        let mut depth = rig.app.document().session().undo_depth();
-        let mut moving = false;
-        let (mut turned, mut back) = (Vec::new(), Vec::new());
+        let depth = rig.app.document().session().undo_depth();
+        let mut turned = Vec::new();
         for step in &steps {
-            // 曲が動き出す前に触った、線のない値は、動き出してから Undo しても、書かれない (つまみでも同じ)。
-            if matches!(step, Step::Play(_)) && !std::mem::replace(&mut moving, true) {
-                depth = rig.app.document().session().undo_depth();
-            }
             let at = rig.deck.0.lock().expect("stage").frames;
             if take(&mut rig, step, was, depth) {
                 turned.push(at);
             }
             // 次の拍で、線がつまみを取り返す。
             if matches!(step, Step::Return) {
-                turned.push(at);
-                back.push(at.next_multiple_of(BEAT));
+                turned.push(at.next_multiple_of(BEAT));
             }
         }
         rig.play(100);
@@ -561,13 +555,11 @@ proptest! {
         let pairs = played.chunks(2).zip(song.chunks(2)).zip(0_u64..);
         for ((played, song), frame) in pairs {
             let near = |at: &u64| (at.saturating_sub(2 * BLOCK)..at + 10 * BLOCK).contains(&frame);
-            // 起動の印のない取り返しは、次に見たとき (50 ms ごと) に分かる。線に書くのは、そこまで (つまみでも同じ)。
-            let late = |at: &u64| (*at..at + 15 * BLOCK).contains(&frame);
             // 動いた瞬間が 1 ブロックずれるので、フィルターの中身は、しばらく違う。自分の線は、端から端までの 1/400 (音量なら 0.25 dB) より小さな
             // 動きを省く。
             let same = played.iter().zip(song).all(|(a, b)| (a - b).abs() < 1e-4 + a.abs() * 0.03);
             prop_assert!(
-                same || turned.iter().any(near) || back.iter().any(late),
+                same || turned.iter().any(near),
                 "frame {frame}: {played:?} is not {song:?}, turned at {turned:?}, {:?} {:?}",
                 result.macros, rig.project().tracks[0].lines
             );

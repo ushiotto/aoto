@@ -445,6 +445,82 @@ fn in_a_full_document_the_placements_are_laid_and_the_line_is_named() {
     assert_eq!(left_out(&result), [KnobLeftOutReason::DocumentFull]);
 }
 
+/// 曲が動き出す前に触って、線のなかった値も、あとで変わったら、動き出したところから書く。変わらなければ、線は要らない。
+#[test]
+fn a_value_touched_before_the_song_moves_is_written_once_it_changes() {
+    let early = || {
+        let mut rig = Rig::new(4.0);
+        rig.app.execute(&START).expect("recording");
+        rig.run(mix(1, MixParam::Pan, 0.5));
+        rig.run(Command::TransportStart);
+        rig.play(2 * BEAT_MS);
+        rig
+    };
+    let mut rig = early();
+    assert_eq!(finish(&mut rig).knobs, 0);
+    assert_eq!(rig.project().tracks[0].lines, []);
+
+    let mut rig = early();
+    rig.run(Command::Undo);
+    rig.play(2 * BEAT_MS);
+    let result = finish(&mut rig);
+    assert_eq!((result.knobs, left_out(&result)), (1, vec![]));
+    let found = [0.1, 1.9, 2.1, 9.0].map(|beat| pan(&rig, beat));
+    assert_eq!(found, [0.5, 0.5, 0.0, 0.0].map(Some));
+
+    // もう 1 度触ったら、はじめの値は、線の始まりになる。
+    let mut rig = early();
+    rig.run(mix(1, MixParam::Pan, -0.5));
+    rig.play(2 * BEAT_MS);
+    assert_eq!(finish(&mut rig).knobs, 1);
+    let found = [0.1, 1.9, 2.1, 9.0].map(|beat| pan(&rig, beat));
+    assert_eq!(found, [0.5, 0.5, -0.5, -0.5].map(Some));
+}
+
+/// 起動していないトラックを曲に戻したとき、線が取り返すのは、起動の境界の拍ちょうど。アプリがいつ見ても、印が報告より遅れて届いても。
+#[test]
+fn a_track_given_back_while_on_the_song_returns_on_its_very_beat() {
+    for (first, slow) in (0..10).flat_map(|first| [(first, false), (first, true)]) {
+        let line = song_line(1.into(), MixParam::Pan, &["0:0", "3.1:1", "6.1:-1"]);
+        let mut rig = performing([line]);
+        rig.deck.0.lock().expect("stage").behind = slow.then(Vec::new);
+        rig.play((280 + first) * BLOCK_MS);
+        rig.run(Command::ArrangeReturn {
+            track: Some(1.into()),
+            now: false,
+        });
+        rig.run(mix(1, MixParam::Pan, 0.5));
+        rig.play(40 * BLOCK_MS);
+        let _ = finish(&mut rig);
+        let found = [5.95, 5.999, 6.0, 6.05, 6.1].map(|beat| pan(&rig, beat));
+        assert_eq!(
+            found,
+            [0.5, 0.5, 1.0, 1.0, -1.0].map(Some),
+            "{first} {slow}"
+        );
+    }
+}
+
+/// 曲に戻してから、次に見るまでのあいだに、また触ったら、そこからまた手のもの。
+#[test]
+fn a_value_touched_again_right_after_the_return_is_held_again() {
+    let line = song_line(1.into(), MixParam::Pan, &["0:0", "3.1:1"]);
+    let mut rig = performing([line]);
+    rig.play(5 * BEAT_MS);
+    rig.run(mix(1, MixParam::Pan, 0.5));
+    rig.play(BEAT_MS / 2);
+    rig.run(Command::ArrangeReturn {
+        track: Some(1.into()),
+        now: false,
+    });
+    rig.play(BEAT_MS / 2 + 3 * BLOCK_MS);
+    rig.run(mix(1, MixParam::Pan, -0.5));
+    rig.play(BEAT_MS);
+    let _ = finish(&mut rig);
+    let found = [5.1, 5.99, 6.0, 6.03, 6.1, 7.0].map(|beat| pan(&rig, beat));
+    assert_eq!(found, [0.5, 0.5, 1.0, 1.0, -0.5, -0.5].map(Some));
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Launch(usize, usize),

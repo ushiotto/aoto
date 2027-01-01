@@ -44,7 +44,7 @@ struct Sounding {
     now: Played,
 }
 
-/// トラックの音の出所が、進んだ長さ `at` で替わった。
+/// トラックの音の出所が、進んだ長さ `at` で替わった。曲を鳴らしているトラックを、曲に戻したときも ([`Marked::Returned`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Turned {
     pub(crate) at: u64,
@@ -181,6 +181,13 @@ impl Performance {
                 }
                 let since = mark.beat;
                 self.now.insert(track, Sounding { since, now });
+            }
+            Marked::Returned { track } => {
+                let turned = Turned {
+                    at: self.elapsed(mark.beat),
+                    now: Source::Song,
+                };
+                self.sources.entry(track).or_default().push(turned);
             }
             Marked::Wrapped { end } => {
                 self.close_all(end);
