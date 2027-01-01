@@ -61,6 +61,11 @@ test("the news names the new track, its length and peak, and what to look out fo
       one.slice(0, 10),
     ),
   );
+  // 画面では鳴らない音が入っていることは、あとで何を編集しても言う。
+  const long = { ...REPORT, streamed: ["a.wav", "b.wav"] };
+  expect(bounceNews({ ...end, report: long }, false).notes).toEqual([
+    "画面では上限を超えて鳴らない音 2 個も、少しずつ読んで入れました: a.wav、b.wav",
+  ]);
   expect(bouncedIn(viewOf(PLACED))).toBeNull();
   const failed: BounceEnd = { from: "Bass", why: "silent", document: "x" };
   expect(bounceNews(failed, false)).toEqual({

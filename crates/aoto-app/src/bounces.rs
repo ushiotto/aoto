@@ -732,7 +732,7 @@ impl Performance {
             |own: &&SampleState| matches!(own.state, SampleStatus::Ready | SampleStatus::Streamed);
         let assets = &self.project.assets;
         // 音にも表にも使っていれば、続けて 2 つある。名前は 1 度だけ言う。
-        let named = |wanted: &dyn Fn(&&SampleState) -> bool| {
+        let sources = |wanted: &dyn Fn(&&SampleState) -> bool| {
             let own = sounds.states().iter().filter(wanted);
             let names = own.map(|own| {
                 let asset = assets.iter().find(|it| it.id == own.asset);
@@ -742,7 +742,7 @@ impl Performance {
             names.dedup();
             names
         };
-        let names = named(&|own| !plays(own)).join(", ");
+        let names = sources(&|own| !plays(own)).join(", ");
         if !names.is_empty() {
             return Err(BounceError::Unready { names }.into());
         }
@@ -792,7 +792,7 @@ impl Performance {
                     rests: kept.rests,
                     cut_off_db: kept.ending.cut_off_db().filter(|_| kept.trims),
                     stats: kept.levels.stats(self.sample_rate),
-                    streamed: named(&|own| own.state == SampleStatus::Streamed),
+                    streamed: sources(&|own| own.state == SampleStatus::Streamed),
                 };
                 if done.stats.peak_db.is_none() {
                     return Err(Error::from(BounceError::Silent));

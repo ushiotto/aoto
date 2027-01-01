@@ -93,15 +93,17 @@ export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
       formatLength(report.frames / report.sample_rate),
       peak === null ? "無音" : `ピーク ${db(peak)}`,
     ].join(" · "),
-    notes: latest
-      ? [
-          ...(changing ? pacedAs(report) : []),
-          ...keptAs(report),
-          ...(lost === null ? [] : [lost]),
-          "Undo 1 回で戻る (音声ファイルは残る)",
-          ...(streamed.length === 0 ? [] : [streamedText(streamed.length, streamed)]),
-        ]
-      : [],
+    notes: [
+      ...(latest
+        ? [
+            ...(changing ? pacedAs(report) : []),
+            ...keptAs(report),
+            ...(lost === null ? [] : [lost]),
+            "Undo 1 回で戻る (音声ファイルは残る)",
+          ]
+        : []),
+      ...(streamed.length === 0 ? [] : [streamedText(streamed.length, streamed)]),
+    ],
     warnings: [
       ...(over > 0 ? [`0 dB を超えた値が ${over} 個 (音声ファイルには、そのまま入っています)`] : []),
       ...(cut === undefined

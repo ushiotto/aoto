@@ -183,6 +183,7 @@ pub(crate) fn gather_until(
 #[cfg(test)]
 mod tests {
     use aoto_core::{asset_file_name, Command, Identity, Session};
+    use aoto_file::Identify;
     use aoto_ipc::SampleStatus;
 
     use super::*;

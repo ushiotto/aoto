@@ -114,7 +114,9 @@ export function namedIn(
   assets: readonly Asset[] = [],
 ): Required<Pick<Exported, "left" | "streamed">> {
   const names = (wanted: (state: SampleState) => boolean) =>
-    Array.from(new Set(samples.filter(wanted).flatMap(({ asset }) => assetIn(assets, asset)?.source.name ?? [])));
+    Array.from(
+      new Set(samples.filter((own) => wanted(own)).flatMap(({ asset }) => assetIn(assets, asset)?.source.name ?? [])),
+    );
   return { left: names(isSilent), streamed: names(isStreamed) };
 }
 
@@ -139,8 +141,8 @@ export function exportNews(end: Exported | Unexported): ExportNews {
   const { stems } = report;
   const mix = stems === undefined ? "" : "ミックス: ";
   const { samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
-  const silent = samples.filter(isSilent).length;
-  const long = samples.filter(isStreamed).length;
+  const silent = samples.filter((own) => isSilent(own)).length;
+  const long = samples.filter((own) => isStreamed(own)).length;
   return {
     text: [
       `${fileName(out)} を書き出しました`,
