@@ -27,6 +27,7 @@ use crate::jobs::{AssetsOf, Disk, Line, Stopped};
 use crate::lane::Asked;
 use crate::level::{self, Leveling, Measured, Take, TARGETS};
 use crate::samples::{gather, Gathered, SAMPLE_BUDGET_BYTES};
+use crate::song_pace::SongPace;
 use crate::stems;
 use crate::{App, AssetWork, Begun, Error};
 
@@ -191,11 +192,8 @@ impl Span {
             Self::Launched { bars } => {
                 // 起動したクリップの書き出しは、曲の頭から数える。
                 let beats = meter.beats_of(bars);
-                let seconds = beats * 60.0 / project.tempo_of_the_whole_song();
-                if !seconds.is_finite() || seconds <= 0.0 {
-                    return Err(RenderError::Length);
-                }
-                let until = frame_count(seconds, sample_rate);
+                let until = SongPace::of(project).length(beats, sample_rate);
+                let until = until.ok_or(RenderError::Length)?;
                 // 折り返したクリップの頭は、終わりの拍を含むフレームで鳴る。数えきれない長さは、このあと断られる。
                 let end = Beats::from_f64(beats).map_or(until, frame);
                 Ok(Extent {

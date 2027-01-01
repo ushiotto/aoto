@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use aoto_core::{
-    Command, Generation, Grid, LaunchQuantize, MidiMessage, PunchWindow, Session, SongPosition,
-    TakeEnd,
+    Beats, Bpm, Command, Generation, Grid, LaunchQuantize, MidiMessage, PunchWindow, Session,
+    SongPosition, TakeEnd, Tempo, TempoChange, TempoMap,
 };
 use aoto_engine::jot::{Jot, JotOrder, Jotted, MAX_JOTS};
 use aoto_engine::live::{LiveDeed, LiveEvent, LiveSource};
@@ -157,11 +157,30 @@ fn play(
     sizes: &[usize],
     jots: bool,
 ) -> (Vec<Jot>, Vec<u32>) {
+    play_over(None, session, steps, frames, sizes, jots)
+}
+
+/// [`play`] と同じだが、`tempo` があれば、曲は途中でテンポの変わるそれで進む。
+fn play_over(
+    tempo: Option<&Tempo>,
+    session: &Session,
+    steps: &[(usize, Step)],
+    frames: usize,
+    sizes: &[usize],
+    jots: bool,
+) -> (Vec<Jot>, Vec<u32>) {
     let mut session = session.clone();
     let mut generation = Generation::FIRST;
     let mut engine = Engine::new(SR);
     let plan_of = |session: &Session, generation| {
-        RenderPlan::new(generation, session.project(), session.runtime(), SR)
+        let (project, runtime) = (session.project(), session.runtime());
+        tempo.map_or_else(
+            || RenderPlan::new(generation, project, runtime, SR),
+            |tempo| {
+                let heard = (runtime, &aoto_pcm::Samples::NONE);
+                RenderPlan::with_tempo(tempo.clone(), generation, project, heard, SR)
+            },
+        )
     };
     let mut plan = plan_of(&session, generation);
     let is_key = |step: &Step| matches!(step, Step::Play(_));
@@ -348,6 +367,46 @@ fn keys_of_the_count_in_begin_at_the_first_beat() {
             (first + HALF, 0.5, "ended: transport_stopped"),
         ],
     );
+}
+
+/// 始まりのすぐあとでテンポが変わるなら、すぐ前に押して離した鍵の長さは、鳴っていた時間を、変化をまたいで数えたもの。
+#[test]
+fn a_key_before_the_start_is_as_long_as_it_sounded_over_a_change() {
+    let first = 4 * BEAT;
+    // 0.025 拍 (600 フレーム) で 120 から 240 BPM、0.05 拍 (900 フレーム) で 60 BPM。
+    let bpm = |own| Bpm::new(own).expect("a tempo");
+    let change = |beat, own| TempoChange {
+        at: Beats::from_f64(beat).expect("a beat"),
+        bpm: bpm(own),
+    };
+    let map = TempoMap::new(bpm(120.0), vec![change(0.025, 240.0), change(0.05, 60.0)]);
+    let tempo = Tempo::changing(map.expect("in order"));
+    let session = band(&[Command::CountInSet { bars: 1 }]);
+    let mut steps = vec![(0, START), (0, NEW)];
+    // 240 フレームは 120 の中、840 は 240 まで、2,340 は 60 まで。
+    for (key, frames) in [(50, 240), (51, 840), (52, 2_340)] {
+        steps.extend([(first - 2_400, on(key)), (first - 2_400 + frames, off(key))]);
+    }
+    steps.sort_by_key(|(frame, _)| *frame);
+    let want = [
+        (50, 240.0 / 24_000.0),
+        (51, 0.025 + 240.0 / 12_000.0),
+        (52, 0.05 + 1_440.0 / 48_000.0),
+    ];
+    for sizes in [&[512][..], &[4_096, 3, 77]] {
+        let (jots, _) = play_over(Some(&tempo), &session, &steps, first + BEAT, sizes, true);
+        let early = jots.iter().filter_map(|jot| match jot.what {
+            Jotted::Early { pitch, length, .. } => Some((pitch, length.to_f64())),
+            _ => None,
+        });
+        let early: Vec<_> = early.collect();
+        assert_eq!(early.len(), want.len(), "{early:?}");
+        for (own, want) in early.iter().zip(want) {
+            assert_eq!(own.0, want.0);
+            // 1 tick は 1000 万分の 1 拍ほど。
+            assert!((own.1 - want.1).abs() < 3e-7, "{own:?} {want:?}");
+        }
+    }
 }
 
 /// 押したフレームのうちに離した鍵も、弾き直した鍵も、鳴ったぶんは残らず出る。

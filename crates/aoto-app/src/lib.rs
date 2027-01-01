@@ -156,6 +156,7 @@ mod saves;
 mod searches;
 mod several;
 mod slices;
+mod song_pace;
 mod song_recording;
 mod sound_side;
 mod sounds;

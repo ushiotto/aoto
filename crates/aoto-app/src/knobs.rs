@@ -22,6 +22,7 @@ use aoto_ipc::{Heard, KnobLeftOut, KnobLeftOutReason};
 
 use crate::performance::{Performance, Source};
 use crate::writing::count::Count;
+use crate::writing::pace::Pace;
 use crate::writing::{told, JOINED_MS, REMEMBERED_MS};
 
 /// 手が触った値 1 つ。時刻は、どれも、進んだ長さ ([`Performance::elapsed`])。
@@ -191,7 +192,7 @@ impl Knobs {
         let Some(began) = performance.began().filter(|_| heard.rolling) else {
             return;
         };
-        let tempo = project.time().tempo().at(heard.position).get();
+        let pace = Pace::of(project);
         let laps = performance.laps();
         let elapsed = performance.elapsed(heard.position);
         if let (Some(count), Some((_, position, before))) = (&mut self.count, self.seen) {
@@ -204,9 +205,9 @@ impl Knobs {
             if laps != before && elapsed > count.reached(heard.at_ms).saturating_add(turn / 2) {
                 return;
             }
-            count.follow(heard, elapsed, tempo, false);
+            count.follow(heard, elapsed, &pace, false);
         } else {
-            self.count = Some(Count::begun(heard, elapsed, Some(0), tempo));
+            self.count = Some(Count::begun(heard, elapsed, Some(0), pace));
         }
         self.seen = Some((heard.at_ms, heard.position, laps));
         self.now = self.now.max(elapsed).max(began.ticks());

@@ -678,8 +678,8 @@ fn only_the_removal_module_takes_names_off_the_disk() {
 /// 途中でテンポの変わる曲を作るもの。
 const CHANGING_TEMPOS: [&str; 3] = ["with_tempo(", "Tempo::changing(", "TempoMap::new("];
 
-/// 途中のテンポの変化は、録音・再生位置・書き出しが正しくなるまで (#306 の T3c)、だれの手にも届かない: 出荷するコードに、それを作るところはない。
-/// 音はもう変化を越えられるが、録音・バウンス・書き出しは、まだ正しくない。
+/// 途中のテンポの変化は、書く口ができるまで (#306 の T3c)、だれの手にも届かない: 出荷するコードに、それを作るところはない。
+/// 音・録音・バウンス・書き出し・画面の再生位置は、もう変化を越えられる。変化を書く口と、ファイルの版が、まだない。
 #[test]
 fn nobody_can_reach_a_change_of_tempo_yet() {
     let (seen, elsewhere) = callers(

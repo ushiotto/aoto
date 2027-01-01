@@ -23,7 +23,10 @@ use crate::assets::MAX_ASSET_BYTES;
 use crate::command::CommandError;
 use crate::ids::{AssetId, ClipId};
 use crate::parameters::{Scaling, Unit};
-use crate::project::{ClipContent, Project, SameBits, Track, MAX_CLIP_BEATS};
+use crate::project::{Clip, ClipContent, Project, SameBits, MAX_CLIP_BEATS};
+use crate::song::Placement;
+use crate::song_time::Tempo;
+use crate::time::Beats;
 use crate::value_error::ValueError;
 use crate::warp::Warp;
 use crate::AssetSource;
@@ -168,9 +171,14 @@ impl AudioClip {
         self.warp.as_ref().filter(|warp| warp.enabled)
     }
 
-    /// 頭から 1 度鳴らしきるのにかかる長さ (拍)。くり返すか、何も鳴らなければ `None`。
+    /// テンポ `bpm` で、頭から 1 度鳴らしきるのにかかる長さ (拍)。くり返すか、何も鳴らなければ `None`。
     #[must_use]
     pub fn beats(&self, source: &AssetSource, bpm: f64) -> Option<f64> {
+        self.lasting(source, |seconds| seconds * bpm / 60.0)
+    }
+
+    /// [`Self::beats`] を、`seconds` 秒のあいだに `pass(seconds)` 拍進む曲で。ワープを入れた音は、曲のテンポによらない。
+    fn lasting(&self, source: &AssetSource, pass: impl FnOnce(f64) -> f64) -> Option<f64> {
         let spans = self.spans(source.frames)?;
         if spans.repeated.is_some() {
             return None;
@@ -186,7 +194,7 @@ impl AudioClip {
         let frames = end - start;
         let semitones = f64::from(self.transpose) + f64::from(self.fine) / 100.0;
         let seconds = frames / f64::from(source.sample_rate) / (semitones / 12.0).exp2();
-        Some(seconds * bpm / 60.0)
+        Some(pass(seconds))
     }
 
     #[must_use]
@@ -310,22 +318,69 @@ pub struct CutClip {
 /// `project` のオーディオクリップのうち、いまのテンポと設定では、音が鳴りきる前に頭へ戻るもの (トラックの順、その中はシーンの順、続いて曲の順)。
 #[must_use]
 pub fn cut_clips(project: &Project) -> Vec<CutClip> {
-    let tempo = project.tempo_of_the_whole_song();
-    let clips = project.tracks.iter().flat_map(Track::every_clip);
-    let cut = clips.filter_map(|clip| {
+    cut_at(project, project.time().tempo())
+}
+
+/// [`cut_clips`] を、`tempo` のとおりに進む曲で。スロットのクリップは曲に置かれていないので、曲の頭のテンポで数える。配置は、いるところのテンポで:
+/// 切れる周が 1 つでもあれば入れ、長さは、[`heads`] の周のうち、いちばん長く要るもの。
+fn cut_at(project: &Project, tempo: &Tempo) -> Vec<CutClip> {
+    let steady = |seconds: f64| seconds * project.tempo_at_start() / 60.0;
+    let cut = |clip: &Clip, pass: &dyn Fn(f64) -> f64| {
         let ClipContent::Audio(audio) = &clip.content else {
             return None;
         };
         let asset = project.assets.iter().find(|it| it.id == audio.asset)?;
-        let sound_beats = audio.beats(&asset.source, tempo)?;
+        let sound_beats = audio.lasting(&asset.source, pass)?;
         // 計算の丸めより長く残っているときだけ。
         (sound_beats > clip.length_beats + 1e-6).then_some(CutClip {
             clip: clip.id,
             length_beats: clip.length_beats,
             sound_beats,
         })
-    });
-    cut.collect()
+    };
+    let mut all = Vec::new();
+    for track in &project.tracks {
+        all.extend(
+            track
+                .clips
+                .iter()
+                .flatten()
+                .filter_map(|own| cut(own, &steady)),
+        );
+        for placed in &track.song {
+            let heads = heads(placed, tempo).into_iter();
+            let laps = heads.filter_map(|head| {
+                let pass = |seconds| {
+                    let own = tempo.beats_in(head, seconds);
+                    own.unwrap_or_else(|| steady(seconds))
+                };
+                cut(&placed.clip, &pass)
+            });
+            all.extend(laps.max_by(|a, b| a.sound_beats.total_cmp(&b.sound_beats)));
+        }
+    }
+    all
+}
+
+/// 配置 `placed` の周のうち、ほかとテンポの進み方が違いうるものの、頭の tick (曲の頭より前なら負): はじめの周と、中で変わる周と、そのすぐ次の
+/// 周。残りの周は、終わりまで、そのうちの 1 つと同じに進むので、切れるかどうかも同じ。はじめの周のほかは、配置の終わりまでに頭へ戻るものだけ:
+/// 配置の終わりで止まる音は、頭へ戻って切れるのではない。
+fn heads(placed: &Placement, tempo: &Tempo) -> Vec<i64> {
+    let signed = |beats: Beats| i64::try_from(beats.ticks()).unwrap_or(i64::MAX);
+    let (start, end) = (signed(placed.start), signed(placed.end));
+    let lap = signed(placed.clip.period()).max(1);
+    let origin = start - signed(placed.offset);
+    let head = |at: i64| origin + (at - origin).div_euclid(lap) * lap;
+    let first = head(start);
+    // はじめの周は、配置より前に頭があるかもしれない。変化も、そこから見る。
+    let since = Beats::from_ticks(u64::try_from(first).unwrap_or(0));
+    let changes = tempo.after(since).iter().map(|own| signed(own.at));
+    let changes = changes.take_while(|at| *at < end);
+    let around = changes.flat_map(|at| [head(at), head(at) + lap]);
+    let around = around.filter(|at| *at > first && at.saturating_add(lap) <= end);
+    let mut all: Vec<i64> = [first].into_iter().chain(around).collect();
+    all.dedup();
+    all
 }
 
 /// オーディオクリップの、数の値の名前。
@@ -483,6 +538,8 @@ impl<'de> Deserialize<'de> for ClipCatalog {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::ids::Raw;
     use crate::Identity;
@@ -604,5 +661,117 @@ mod tests {
             seen |= bit;
         }
         assert_eq!(clip.differing(&clip), 0);
+    }
+
+    /// 音 `frames` フレームのクリップ (`length` 拍) を、スロットに 1 つと、曲に 1 つ。配置は `start` から `end` 拍まで、頭から `offset` 拍進んで始まる。
+    fn placed(frames: u64, length: f64, (start, end, offset): (f64, f64, f64)) -> Project {
+        let mut session = crate::Session::default();
+        let (track, scene) = (1.into(), 1.into());
+        let all = [
+            crate::Command::SceneAdd { name: "s".into() },
+            crate::Command::AudioTrackAdd { name: "a".into() },
+            crate::Command::AssetAdd {
+                source: Box::new(source(frames)),
+            },
+            crate::Command::ClipSetAudio {
+                track,
+                scene,
+                asset: 1.into(),
+                name: None,
+            },
+            crate::Command::ClipSetLength {
+                track: 1.into(),
+                scene: 1.into(),
+                beats: length,
+            },
+            crate::Command::ArrangeAdd {
+                track: 1.into(),
+                scene: 1.into(),
+                start: start.into(),
+                length: Some(end - start),
+            },
+        ];
+        for command in all {
+            session.dispatch(&command).expect("setup");
+        }
+        let mut project = session.project().clone();
+        project.tracks[0].song[0].offset = Beats::from_f64(offset).expect("beats");
+        project
+    }
+
+    fn song(changes: &[(f64, f64)]) -> Tempo {
+        let bpm = |own| crate::Bpm::new(own).expect("a tempo");
+        let changes = changes.iter().map(|(at, own)| crate::TempoChange {
+            at: Beats::from_f64(*at).expect("beats"),
+            bpm: bpm(*own),
+        });
+        let map = crate::TempoMap::new(bpm(120.0), changes.collect());
+        Tempo::changing(map.expect("in order"))
+    }
+
+    /// 2 秒の音の 4 拍のクリップは、120 BPM でちょうど鳴りきる。8 拍めから 240 BPM なら、そこから先の周だけが切れる。
+    #[test]
+    fn a_placement_is_cut_where_the_song_is_faster() {
+        let faster = song(&[(8.0, 240.0)]);
+        let cut = |place, tempo: &Tempo| cut_at(&placed(96_000, 4.0, place), tempo);
+        assert_eq!(cut((0.0, 12.0, 0.0), &song(&[])), []);
+        assert_eq!(cut((0.0, 8.0, 0.0), &faster), []);
+        let found = cut((0.0, 12.0, 0.0), &faster);
+        assert_eq!(found.len(), 1, "スロットのクリップは、頭のテンポで数える");
+        assert!((found[0].sound_beats - 8.0).abs() < 1e-6, "{found:?}");
+        // 6 拍めから始まる周は、1 秒ずつ: 2 拍と 4 拍。
+        let found = cut((6.0, 10.0, 0.0), &faster);
+        assert!((found[0].sound_beats - 6.0).abs() < 1e-6, "{found:?}");
+        // 配置の前に頭がある周は、頭からの時間で数える。
+        let found = cut((8.0, 10.0, 2.0), &faster);
+        assert!((found[0].sound_beats - 6.0).abs() < 1e-6, "{found:?}");
+        let slower = song(&[(8.0, 60.0)]);
+        assert_eq!(cut((0.0, 16.0, 0.0), &slower), []);
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
+        /// 切れるかどうかは、すべての周を 1 つずつ、区間ごとに足して数えたのと同じ。
+        #[test]
+        fn a_placement_is_cut_when_any_of_its_laps_is(
+            frames in 4_800u64..480_000,
+            length in 1u32..32,
+            (start, lasts, offset) in (0u32..40, 1u32..60, 0u32..20),
+            changes in prop::collection::btree_map(1u32..400, 20.0..999.0f64, 0..8),
+        ) {
+            let quarter = |own: u32| f64::from(own) / 4.0;
+            let (length, start, offset) = (quarter(length), quarter(start), quarter(offset));
+            let end = start + quarter(lasts);
+            let changes: Vec<(f64, f64)> =
+                changes.iter().map(|(at, bpm)| (quarter(*at) / 2.0, *bpm)).collect();
+            let tempo = song(&changes);
+            let pass = |from: f64, mut seconds: f64| {
+                let mut at = from;
+                let mut bpm = 120.0;
+                for (next, own) in changes.iter().copied().chain([(f64::INFINITY, 0.0)]) {
+                    let whole = (next - at).max(0.0) * 60.0 / bpm;
+                    if seconds <= whole {
+                        return at + seconds * bpm / 60.0 - from;
+                    }
+                    (seconds, at, bpm) = (seconds - whole, at.max(next), own);
+                }
+                f64::INFINITY
+            };
+            let head = start - offset;
+            let laps = (0..).map(|lap| head + f64::from(lap) * length);
+            let laps = laps.filter(|own| own + length > start);
+            // はじめの周と、配置の中で頭へ戻る周。
+            let laps = laps.enumerate().take_while(|(at, own)| *at == 0 || own + length <= end);
+            let laps = laps.map(|(_, own)| own);
+            let most = laps.map(|own| pass(own, frames as f64 / 48_000.0) - length);
+            let most = most.fold(f64::MIN, f64::max);
+            // ちょうどのところは、丸めで決まる。
+            prop_assume!((most - 1e-6).abs() > 1e-5);
+            let project = placed(frames, length, (start, end, offset));
+            let id = project.tracks[0].song[0].clip.id;
+            let found = cut_at(&project, &tempo);
+            prop_assert_eq!(found.iter().any(|own| own.clip == id), most > 1e-6, "{}", most);
+        }
     }
 }

@@ -17,6 +17,7 @@ use aoto_engine::plan::Dub;
 
 use crate::note_recording::{Live, NoteRecordings};
 use crate::noting::From;
+use crate::writing::pace::Pace;
 use crate::{App, Document};
 
 /// 次に鳴る番の、どれだけ前に計画を渡すか。見回り (50 ms ごと) と音のバッファより、ずっと長い。
@@ -99,8 +100,7 @@ impl NoteRecordings {
         if lap == 0 || self.over.seen == Some(released) {
             return false;
         }
-        let tempo = project.time().tempo().at(now).get();
-        let margin = Beats::from_f64(MARGIN_MS / 60_000.0 * tempo).unwrap_or(Beats::ZERO);
+        let margin = Beats::from_ticks(Pace::of(project).after(now, MARGIN_MS));
         // 置くところを決めるのは、弾いた数だけ重い。見回りのたびには、しない。
         let id = |press| NoteId::passing(live.number, press, false);
         let added = |press| u32::try_from(press).is_ok_and(|press| self.over.has(id(press)));
@@ -198,13 +198,13 @@ impl App {
             .map(|((_, of), note)| (id_of(live.number, *of), note.name()))
             .filter(|(id, _)| self.notes.over.has(*id))
             .collect();
-        let tempo = project.time().tempo().at(heard.position).get();
+        let lap = Beats::from_f64(length).map_or(0, Beats::ticks);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "クリップの長さは 1,024 拍まで、テンポは正: u64 に入る"
         )]
-        let lap_ms = (length * 60_000.0 / tempo).ceil() as u64;
+        let lap_ms = Pace::of(project).ms(heard.position, lap).ceil() as u64;
         self.notes.over.settled = (!passed.is_empty()).then(|| Settled {
             clip: clip.id,
             passed,
