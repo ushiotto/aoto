@@ -344,7 +344,6 @@ fn what_cannot_be_placed_is_refused_and_told_before() {
     for (at, why) in [
         (1_000_000.0, "a position must be between"),
         (-1.0, "a position must be between"),
-        (0.01, "less than 0.0625 beats"),
     ] {
         let error = desk.refused(&own, SongPosition::Beats(at));
         assert!(error.contains(why), "{at}: {error}");
@@ -363,6 +362,25 @@ fn what_cannot_be_placed_is_refused_and_told_before() {
         inner,
         Error::MidiFile(MidiFileError::TempoOutside { .. })
     ));
+}
+
+/// 置く位置のすぐ手前に曲の変化があるか、曲の頭から近すぎれば、ノートも置かず、どことどこが近いかを言う。
+#[test]
+fn a_place_just_after_a_change_of_the_song_is_refused_with_both_places() {
+    let own = file(PPQ, &[(0, SLOW), (480, FAST)], 960);
+    let mut desk = Desk::new();
+    desk.change(9.95, 90.0);
+    for (at, before) in [(10.0, "at beat 9.95"), (0.05, "at beat 0 ")] {
+        let error = desk.refused(&own, SongPosition::Beats(at));
+        let place = format!("the tempo change at beat {at} is less than 0.0625 beats after");
+        assert!(
+            error.contains(&place) && error.contains(before),
+            "{at}: {error}"
+        );
+    }
+    // ちょうど 1/16 拍なら、置ける。
+    let at = SongPosition::Beats(9.95 + 0.0625);
+    desk.import(&own, Some(at)).expect("placed");
 }
 
 /// 変化の並びと、分解能。なめらかな変化のような、詰まったところも出る。

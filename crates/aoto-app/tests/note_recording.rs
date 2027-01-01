@@ -579,3 +579,48 @@ fn a_second_stop_places_the_notes_without_waiting_for_the_boundary() {
     assert_eq!(stage.clip(1), Some((4.0, placed)));
     assert!(matches!(stage.ask(&STOP), Err(Error::NotRecording)));
 }
+
+/// 途中で 2 度テンポの変わる、ノート 1 つの MIDI ファイル (96 tick): 1 拍めから 60 BPM、2 拍めから 240 BPM。
+const PACED: &[u8] = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x1a\0\x90\x3c\x64\
+    \x60\xff\x51\x03\x0f\x42\x40\x60\xff\x51\x03\x03\xd0\x90\x60\x80\x3c\0\0\xff\x2f\0";
+
+/// 録っているあいだに MIDI ファイルのテンポを置いても、`tempo-change-set` を 1 つずつしたのと同じ: 断らず、録り続ける。
+#[test]
+fn the_tempos_of_a_file_arrive_during_a_take_like_tempo_changes_by_hand() {
+    let folder = aoto_cases::Folder::new("paced-notes");
+    let path = folder.join("a.mid");
+    std::fs::write(&path, PACED).expect("written");
+    let import = Request::MidiImport {
+        order: aoto_ipc::MidiOrder {
+            path,
+            from: 1,
+            channel: None,
+            track: 1.into(),
+            scene: 3.into(),
+            tempos_at: Some(0.0.into()),
+        },
+        expected: ANY,
+    };
+    let mut ends = Vec::new();
+    for by_hand in [false, true] {
+        let mut stage = Stage::rolling(1, 0.0);
+        stage.play(1, 60, 0.5, 1.5);
+        stage.edit(Command::SceneAdd { name: "C".into() });
+        if by_hand {
+            for (at, bpm) in [(1.0, 60.0), (2.0, 240.0)] {
+                let at = at.into();
+                stage.edit(Command::TempoChangeSet { at, bpm });
+            }
+        } else {
+            let placed = stage.ask(&import).expect("placed").midi_placed;
+            assert_eq!(placed.expect("placed").tempos.expect("tempos").placed, 2);
+        }
+        stage.play(2, 64, 2.5, 3.5);
+        let result = stage.stop(5.0);
+        assert_eq!((result.notes, result.problem), (2, None));
+        let tempo = stage.project().song_tempo();
+        assert!(!tempo.is_constant());
+        ends.push((stage.clip(1).expect("a clip"), tempo));
+    }
+    assert_eq!(ends[0], ends[1]);
+}
