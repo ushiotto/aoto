@@ -7,7 +7,7 @@ use aoto_core::{
     Beats, ChainPart, Clip, ClipContent, ClipId, Device, Envelope, Generation, Host, LaunchAction,
     Monitor, Project, Runtime, SampleRate, Track, TrackId, MAX_TRACKS,
 };
-use aoto_pcm::{Sample, Samples};
+use aoto_pcm::Samples;
 
 use super::clip::Ear;
 use super::dub::{Dub, Dubbed, Passed};
@@ -23,7 +23,7 @@ use crate::song::Row;
 use crate::strip::StripPlan;
 use crate::timeline::whole_ticks_per_frame;
 use crate::transport::TransportPlan;
-use crate::voices::{Dials, Lender, Patch, Source};
+use crate::voices::{Dials, Lender, Patch, Sound, Source};
 use aoto_core::{SongTime, Tempo};
 
 /// 1 つのクリップについて控えておく索引の数。テンポを行き来して短い・長いの分かれ方 ([`ClipPlan::fits`]) が
@@ -38,7 +38,7 @@ pub(super) struct Kept {
     /// 中身を比べないので、Undo の枝をまたいでも取り違えない (同じ中身に戻っても、別の `Arc` なら作り直すだけ)。
     pub(super) content: ClipContent,
     /// 索引を作ったときの、オーディオクリップの音。
-    pub(super) sample: Option<Sample>,
+    pub(super) sound: Option<Sound>,
     /// ループの長さ (拍) のビット。
     pub(super) length_bits: u64,
     /// 索引 (最後に使ったものが先頭。[`KEPT_INDEXES`] 個まで)。分かれ方か、音になる高さが違うものを、1 つずつ。
@@ -46,11 +46,11 @@ pub(super) struct Kept {
 }
 
 impl Kept {
-    fn is_of(&self, clip: &Clip, sample: Option<&Sample>) -> bool {
+    fn is_of(&self, clip: &Clip, sound: Option<&Sound>) -> bool {
         let same = match (&self.content, &clip.content) {
             (ClipContent::Notes(own), ClipContent::Notes(notes)) => Arc::ptr_eq(own, notes),
             (ClipContent::Audio(own), ClipContent::Audio(audio)) => {
-                own == audio && self.sample.as_ref() == sample
+                own == audio && self.sound.as_ref() == sound
             }
             (ClipContent::Notes(_), ClipContent::Audio(_))
             | (ClipContent::Audio(_), ClipContent::Notes(_)) => false,
@@ -75,10 +75,9 @@ impl Kept {
         let plan = if let Some(position) = found {
             self.indexes.remove(position)
         } else {
-            let sound = clip.audio().zip(self.sample.as_ref());
-            let patch = sound.and_then(|(audio, sample)| {
-                let mut patch =
-                    Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))?;
+            let sound = clip.audio().zip(self.sound.as_ref());
+            let patch = sound.and_then(|(audio, sound)| {
+                let mut patch = Patch::of_clip(audio, sound, rate, |warp| Some(lender.lend(warp)))?;
                 patch.prepare(lender);
                 Some(patch)
             });
@@ -371,8 +370,15 @@ impl Planner {
                 .map(|own| own.envelopes.as_slice())
         });
         let sample_of = |clip: &Clip| {
-            let asset = project.asset(clip.audio()?.asset.into()).ok()?;
-            samples.get(&asset.source)
+            let audio = clip.audio()?;
+            let asset = project.asset(audio.asset.into()).ok()?;
+            let whole = samples.get(&asset.source).cloned().map(Sound::Whole);
+            // 伸び縮みさせるには、音がまるごと要る。
+            let pieces = || {
+                let own = samples.streamed(&asset.source);
+                own.filter(|_| audio.warped().is_none()).cloned()
+            };
+            whole.or_else(|| pieces().map(Sound::Pieces))
         };
         let rate = self.rate;
         let heard = project.heard();
@@ -512,17 +518,17 @@ impl Planner {
     fn index(
         &mut self,
         (clip, named, passed): (&Clip, ClipId, &Passed),
-        sample: Option<&Sample>,
+        sound: Option<Sound>,
         (frame_ticks, ear): (u64, &Ear),
         used: &mut BTreeMap<ClipId, Kept>,
     ) -> Arc<ClipPlan> {
         let found = used
             .remove(&clip.id)
             .or_else(|| self.kept.remove(&clip.id))
-            .filter(|kept| kept.is_of(clip, sample));
+            .filter(|kept| kept.is_of(clip, sound.as_ref()));
         let mut kept = found.unwrap_or_else(|| Kept {
             content: clip.content.clone(),
-            sample: sample.cloned(),
+            sound,
             length_bits: clip.length_beats.to_bits(),
             indexes: Vec::new(),
         });

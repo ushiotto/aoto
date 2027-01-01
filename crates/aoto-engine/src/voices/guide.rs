@@ -13,7 +13,9 @@
 //!   だから、周期のある音では、同じくらい似た山のうちいちばん近いもの、無音では、狙った場所そのものになる。
 
 use aoto_core::SampleRate;
-use aoto_pcm::{Sample, PAD_FRAMES};
+use aoto_pcm::PAD_FRAMES;
+
+use super::tape::Whole;
 
 /// 位置の 1 フレーム。
 const ONE: f64 = 4_294_967_296.0;
@@ -126,8 +128,7 @@ impl Best {
 
 impl<'a> Guide<'a> {
     /// `origin` は、位置 0 のファイルのフレーム。
-    pub(super) fn new(sample: &'a Sample, origin: i64) -> Self {
-        let (left, right) = sample.padded();
+    pub(super) fn new(Whole { left, right }: Whole<'a>, origin: i64) -> Self {
         let origin = origin + PAD_FRAMES.cast_signed() as i64;
         Self {
             left,
@@ -400,8 +401,9 @@ impl Dense {
 #[cfg(test)]
 pub(super) mod tests {
     use aoto_core::{AssetSource, Identity};
-    use aoto_pcm::{Loader, Shelf, SoundKey};
+    use aoto_pcm::{Loader, Sample, Shelf, SoundKey};
 
+    use super::super::tape::Sound;
     use super::*;
 
     const LONG: usize = 20_000;
@@ -437,6 +439,7 @@ pub(super) mod tests {
 
     /// 位置 `from` の続きに似たところを、`to` のまわり `reach` フレームで探す。
     fn find(sample: &Sample, from: i64, to: i64, reach: i64) -> (f64, f64) {
+        let sound = Sound::Whole(sample.clone());
         let aim = Aim {
             from: from << 32,
             to: to << 32,
@@ -444,7 +447,7 @@ pub(super) mod tests {
             over: 720 << 32,
             then: None,
         };
-        let Match { at, like } = Guide::new(sample, 0).nearest(&aim, 1.0, rate());
+        let Match { at, like } = Guide::new(sound.whole(), 0).nearest(&aim, 1.0, rate());
         (at as f64 / ONE, like)
     }
 

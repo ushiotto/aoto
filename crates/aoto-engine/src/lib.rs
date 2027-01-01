@@ -71,6 +71,7 @@ pub use export::{
 };
 use inlet::Inlet;
 use jot::{Down, Jotter};
+use larder::Larder;
 use launch::{Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
 pub use lfo::swung;
 use lfo::SongClock;
@@ -231,6 +232,8 @@ pub struct Engine {
     work: Work,
     broken: Broken,
     resident: Resident,
+    /// 少しずつ読む音の、借りている塊 ([`Engine::stock`])。
+    larder: Option<Larder>,
 }
 
 impl Engine {
@@ -296,7 +299,14 @@ impl Engine {
             work: Work::default(),
             broken: Broken::default(),
             resident: Resident::next(),
+            larder: None,
         }
+    }
+
+    /// 少しずつ読む音を鳴らせるように、塊を借りる口を持たせる。なければ、そういう音は無音。鳴らし始める前に呼ぶ: 前の口があれば、
+    /// ここで捨てる。
+    pub fn stock(&mut self, larder: Larder) {
+        self.larder = Some(larder);
     }
 
     /// 余韻を待つ長さを `tail` にしたエンジン。長さを変えても同じ決まりが成り立つことを、短い時間で確かめるためのもの:
@@ -663,6 +673,9 @@ impl Engine {
         out: &mut [f32],
     ) {
         out.fill(0.0);
+        if let Some(larder) = &mut self.larder {
+            larder.settle();
+        }
         self.work = Work::default();
         self.recorder.forget_edges();
         self.marker.forget_marks();
