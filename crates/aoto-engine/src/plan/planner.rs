@@ -91,6 +91,18 @@ impl Kept {
     }
 }
 
+/// オーディオクリップ `clip` が鳴らす音。まるごと置いてあれば、それ。なければ、少しずつ読むもの (伸び縮みさせるには、まるごと要る)。
+fn sound_of(clip: &Clip, project: &Project, samples: &Samples) -> Option<Sound> {
+    let audio = clip.audio()?;
+    let source = &project.asset(audio.asset.into()).ok()?.source;
+    if let Some(whole) = samples.get(source) {
+        return Some(Sound::Whole(whole.clone()));
+    }
+    let pieces = samples.streamed(source)?;
+    let plain = audio.warped().is_none();
+    plain.then(|| Sound::Pieces(pieces.clone()))
+}
+
 /// 前の計画と、いま作っている計画の、線の控え。
 #[derive(Debug, Default)]
 pub(super) struct KeptLanes {
@@ -369,17 +381,7 @@ impl Planner {
                 .get(&id)
                 .map(|own| own.envelopes.as_slice())
         });
-        let sample_of = |clip: &Clip| {
-            let audio = clip.audio()?;
-            let asset = project.asset(audio.asset.into()).ok()?;
-            let whole = samples.get(&asset.source).cloned().map(Sound::Whole);
-            // 伸び縮みさせるには、音がまるごと要る。
-            let pieces = || {
-                let own = samples.streamed(&asset.source);
-                own.filter(|_| audio.warped().is_none()).cloned()
-            };
-            whole.or_else(|| pieces().map(Sound::Pieces))
-        };
+        let sample_of = |clip: &Clip| sound_of(clip, project, samples);
         let rate = self.rate;
         let heard = project.heard();
         let compiled = route::compile(project, &heard, layouts, self.rate);

@@ -200,6 +200,14 @@ impl Drop for Larder {
     }
 }
 
+impl crate::Engine {
+    /// 少しずつ読む音を鳴らせるように、塊を借りる口を持たせる。なければ、そういう音は無音。鳴らし始める前に呼ぶ: 前の口があれば、
+    /// ここで捨てる。
+    pub fn stock(&mut self, larder: Larder) {
+        self.larder = Some(larder);
+    }
+}
+
 /// 貸し借りの口を作る。同時に貸せるのは `room` 個まで。
 #[must_use]
 pub fn larder(room: usize) -> (Keeper, Larder) {

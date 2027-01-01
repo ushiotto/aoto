@@ -147,17 +147,15 @@ impl Deck {
             rate,
             pace,
         } = *setting;
-        match Self::map(patch, pace) {
-            Some(map) => Stretcher::at(patch, map, kernels, (rate, pace), (age, spare, edge))
-                .map(Self::Warped),
-            None => {
-                let voice = Sampler::reel(patch, kernels, age, edge)?;
-                Some(match patch.sound() {
-                    Sound::Whole(_) => Self::Plain(voice, spare),
-                    Sound::Pieces(_) => Self::Streamed(voice, Gate::new(rate)),
-                })
-            }
+        if let Some(map) = Self::map(patch, pace) {
+            let clock = (rate, pace);
+            return Stretcher::at(patch, map, kernels, clock, (age, spare, edge)).map(Self::Warped);
         }
+        let voice = Sampler::reel(patch, kernels, age, edge)?;
+        Some(match patch.sound() {
+            Sound::Whole(_) => Self::Plain(voice, spare),
+            Sound::Pieces(_) => Self::Streamed(voice, Gate::new(rate)),
+        })
     }
 
     /// 同じ音を、`patch` の鳴らし方で続ける。もとの速さの音は、ファイルの同じところから。伸び縮みさせる音は、曲と合っている

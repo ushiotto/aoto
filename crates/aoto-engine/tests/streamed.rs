@@ -201,7 +201,7 @@ proptest! {
     ) {
         let mut channels = vec![noise(seed, frames)];
         if stereo {
-            channels.push(noise(seed ^ 77, frames));
+            channels.push(noise(seed.wrapping_add(77), frames));
         }
         let mut pair = Pair::new(&channels, rate);
         let (mut keeper, kept) = larder(8);
@@ -224,7 +224,9 @@ proptest! {
             for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
                 prop_assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits), "{}", at);
             }
-            commands.into_iter().for_each(|command| pair.run(command));
+            for command in commands {
+                pair.run(command);
+            }
         }
         prop_assume!(heard);
     }

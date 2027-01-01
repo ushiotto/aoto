@@ -49,20 +49,18 @@ impl Gate {
 
     /// 次の `gains` フレームの音量を書く。返すのは、どれも 1 か。
     pub(super) fn write(&mut self, voice: &Sampler, tape: &Pieces<'_>, gains: &mut [f64]) -> bool {
-        let scout = match &mut self.scout {
-            Some(scout) => scout,
-            None => {
-                let mut scout = voice.scout();
-                for ahead in 0..self.over {
-                    if !scout.is_there(voice, tape) {
-                        self.open = self.open.min(ahead);
-                        self.hold = ahead + 1;
-                    }
-                    scout.advance(voice);
+        let (open, hold) = (&mut self.open, &mut self.hold);
+        let scout = self.scout.get_or_insert_with(|| {
+            let mut scout = voice.scout();
+            for ahead in 0..self.over {
+                if !scout.is_there(voice, tape) {
+                    *open = (*open).min(ahead);
+                    *hold = ahead + 1;
                 }
-                self.scout.insert(scout)
+                scout.advance(voice);
             }
-        };
+            scout
+        });
         let mut whole = true;
         for gain in gains {
             if !scout.is_there(voice, tape) {

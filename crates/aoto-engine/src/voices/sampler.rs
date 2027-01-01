@@ -29,9 +29,12 @@ use super::map::{Lender, Map};
 use super::regions::{Regions, Repeated};
 use super::ring::{Ring, Turn};
 use super::source::{Fade, RELEASE_SECONDS};
-use super::tape::{Pieces, Side, Sound, Tape, Whole};
+use super::tape::{Side, Sound, Tape, Whole};
+
+mod scout;
 use crate::chain::Frame;
 use crate::strip::balance;
+pub(super) use scout::Scout;
 
 /// どのパッドの音か。同じパッドか、同じチョークの組のパッドが鳴ると、止まる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -487,8 +490,8 @@ impl Patch {
         let half = kernel.half();
         let first = (at >> 32) + 1 - signed(half);
         both(tape, |side| {
-            let taps = tape.run(side, first, 2 * half);
-            taps.map_or(0.0, |taps| kernel.read(fraction, taps))
+            let window = tape.run(side, first, 2 * half);
+            window.map_or(0.0, |window| kernel.read(fraction, window))
         })
     }
 
@@ -505,11 +508,11 @@ impl Patch {
         let place = |frame: i64| usize::try_from(frame - first).unwrap_or(0).min(count);
         let tape = self.sound.whole();
         both(&tape, |side| {
-            let mut taps = [0.0; 2 * PAD_FRAMES];
-            if let Some(inside) = taps.get_mut(place(low)..place(high)) {
+            let mut window = [0.0; 2 * PAD_FRAMES];
+            if let Some(inside) = window.get_mut(place(low)..place(high)) {
                 self.copy(&tape, side, low.max(first), inside);
             }
-            kernel.read(fraction, taps.get(..count).unwrap_or_default())
+            kernel.read(fraction, window.get(..count).unwrap_or_default())
         })
     }
 
@@ -537,10 +540,10 @@ impl Patch {
         let half = kernel.half();
         let first = (at >> 32) + 1 - signed(half);
         both(tape, |side| {
-            let mut taps = [0.0; 2 * PAD_FRAMES];
-            let taps = taps.get_mut(..2 * half).unwrap_or_default();
-            self.line_up((tape, side), first, cycle, taps);
-            kernel.read(fraction, taps)
+            let mut window = [0.0; 2 * PAD_FRAMES];
+            let window = window.get_mut(..2 * half).unwrap_or_default();
+            self.line_up((tape, side), first, cycle, window);
+            kernel.read(fraction, window)
         })
     }
 
@@ -592,53 +595,6 @@ fn both(tape: &impl Tape, read: impl Fn(Side) -> f64) -> Frame {
         [left, read(Side::Right)]
     } else {
         [left; 2]
-    }
-}
-
-/// 発音より先のところの、読む位置 ([`super::gate`])。
-#[derive(Debug, Clone)]
-pub(super) struct Scout(Head);
-
-impl Scout {
-    /// ここを読むのに要る塊が、すべてあるか。鳴り終わっていれば、何も要らない。
-    pub(super) fn is_there(&self, voice: &Sampler, tape: &Pieces<'_>) -> bool {
-        let Head {
-            at, wrapped, ended, ..
-        } = self.0;
-        if ended {
-            return true;
-        }
-        let patch = &voice.patch;
-        let has = |at: u64| tape.has(patch.in_file(at.cast_signed()) >> 32);
-        has(at)
-            && match patch.cycle {
-                None
-                | Some(Cycle {
-                    seam: Seam::Dip, ..
-                }) => true,
-                Some(Cycle {
-                    start,
-                    end,
-                    seam: Seam::Cross(fade),
-                }) => end.saturating_sub(at) >= fade || has((at + start).saturating_sub(end)),
-                // 折り返しの近くでは、補間が、ループの両端を読む。
-                Some(Cycle {
-                    start,
-                    end,
-                    seam: Seam::Exact,
-                }) => {
-                    let reach = voice.kernel.half() as u64 * ONE;
-                    let near = end.saturating_sub(at) <= reach
-                        || (wrapped && at.saturating_sub(start) <= reach);
-                    !near || (has(start) && has(end - ONE))
-                }
-            }
-    }
-
-    pub(super) fn advance(&mut self, voice: &Sampler) {
-        if !self.0.ended {
-            self.0.advance(&voice.patch, voice.kernel);
-        }
     }
 }
 
