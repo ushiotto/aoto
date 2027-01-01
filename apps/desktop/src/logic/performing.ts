@@ -1,6 +1,7 @@
 // 演奏を曲に録る: 送る依頼と、進み・結果を言う言葉。React にも Tauri にも依存しない。
 import type { SongRecorded, SongRecording, View } from "../types";
 import { unplacedText } from "./noting";
+import { besideNotes } from "./macrosWritten";
 import { isTroubling, knobsText, leftOutNotes } from "./performedKnobs";
 import { barAt } from "./performProgress";
 import type { BarText } from "./recordingText";
@@ -83,6 +84,7 @@ export function performedText(view: View, putAway: readonly string[]): BarText |
       : `小節 ${barAt(from, meter)} で録りはじめ、小節 ${barAt(to, meter)} で終わりました`,
     copies > 0 ? `${copies} 個は、録っているあいだに消えたので、鳴ったときの写しから置きました` : null,
     left > 0 ? `${left} 個は、短すぎるか、トラックか音がもう無いので、置いていません` : null,
+    ...besideNotes(project, result.macros),
     ...leftOut,
   ].filter((note) => note !== null);
   const troubled = !changed || left > 0 || isTroubling(result) || !WANTED.has(end);

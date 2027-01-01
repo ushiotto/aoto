@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d5e39a5d159b9eb17e3579a7067e180248fd7b50c2b41f4138ce414687cc0f05 # shrinks to steps = [Play(3), Turn(1), Undo, Play(3)], (whole, target, off) = (true, false, true)
+cc 032cddcd0e841c5ce43903e8bb8a45dd1a797fc5ae8d47008f14f43177cef1ea # shrinks to steps = [Turn(1), Turn(1), Resume(Some(0)), Play(3)], (whole, target, off) = (true, false, false)
+cc b9030dfbdaeb5e4e5f322cfa1e6a9f3ba466f35427436a9579d977589d8867d5 # shrinks to steps = [Play(38), Play(4), Play(64), Play(78), Play(47), Play(57), Return, Turn(3), Play(13), Play(4), Range(0)], (whole, target, off) = (true, false, false)
