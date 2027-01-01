@@ -237,16 +237,27 @@ mod judged {
     /// OS の三角関数の違いで素材がわずかに変わるぶん。
     const SLACK: usize = 2;
 
+    fn hold(group: Group, [exact, near, wrong]: [usize; 3]) {
+        let tally = measure(Side::Judge, group);
+        assert!(tally.exact + SLACK >= exact, "{tally:?}");
+        assert!(tally.exact + tally.octave + SLACK >= near, "{tally:?}");
+        assert!(tally.wrong <= wrong + SLACK, "{tally:?}");
+    }
+
     macro_rules! judged {
         ($($name:ident $group:ident $exact:literal $near:literal $wrong:literal)*) => {$(
             #[test]
             fn $name() {
-                let tally = measure(Side::Judge, Group::$group);
-                assert!(tally.exact + SLACK >= $exact, "{tally:?}");
-                assert!(tally.exact + tally.octave + SLACK >= $near, "{tally:?}");
-                assert!(tally.wrong <= $wrong + SLACK, "{tally:?}");
+                hold(Group::$group, [$exact, $near, $wrong]);
             }
         )*};
+    }
+
+    /// 規則正しくうなる音には、2 番めの候補との差が小さければ答えない。この組のうなりが、いちばん拍に似ている。
+    #[test]
+    fn a_beating_drone_is_rarely_answered() {
+        let tally = measure(Side::Tune, Group::Drone);
+        assert!(tally.answered <= 2 + SLACK, "{tally:?}");
     }
 
     // ちょうど、半分か倍まで入れて、間違い (拍のない音では、答えてしまったもの)。どれも 40 のうち。

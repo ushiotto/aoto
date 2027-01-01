@@ -60,6 +60,21 @@ fn a_plain_beat_is_found_from_its_first_frame() {
     assert!(beat.first < 480 && beat.steady, "{beat:?}");
 }
 
+/// 場所は、5 ms の曲線ではなく、打音の頭から決まる: 半端な間隔と始まりでも、0.5 ms まで合う。
+#[test]
+fn the_place_comes_from_the_hits_not_from_the_curve() {
+    for (apart, from) in [(20_123.4, 7_777), (17_456.7, 31_001), (27_999.9, 123)] {
+        let mut sound = vec![0.0; from];
+        sound.extend(clicks(700_000, apart, 400));
+        let beat = ask(&sound, 1, 48_000).expect("a beat");
+        // 半分や倍に読んでも、拍の場所は同じ。
+        let bpm = 60.0 * 48_000.0 / apart;
+        let times = [0.5, 1.0, 2.0].map(|times| (beat.bpm / bpm / times - 1.0).abs());
+        assert!(times.iter().any(|off| *off < 1e-4), "{apart}: {beat:?}");
+        assert!(beat.first.abs_diff(from as u64) <= 24, "{from}: {beat:?}");
+    }
+}
+
 /// 範囲の外のテンポは、半分として読む。
 #[test]
 fn above_the_range_the_half_is_said() {
@@ -124,7 +139,7 @@ fn sample() -> impl Strategy<Value = f64> {
 }
 
 proptest! {
-    #![proptest_config(aoto_cases::usual(48))]
+    #![proptest_config(aoto_cases::usual(256))]
 
     /// どこで区切っても同じ。答えは、いつも約束の範囲の中。
     #[test]

@@ -292,10 +292,13 @@ pub(super) fn fit(
     let bar = beat * 4.0;
     let ahead = ((begins - first) / bar).ceil();
     let mut first = first + ahead * bar;
-    // 頭から始まる音で、計算の端数だけ手前になったもの。
-    if first < 0.0 {
-        first = 0.0;
+    // とても短い音で、終わりの先に出たら、前の小節へ戻す。
+    let over = first + 1.0 - frames as f64;
+    if over > 0.0 {
+        first -= (over / bar).ceil() * bar;
     }
+    // 頭から始まる音で、計算の端数だけ手前になったもの。
+    first = first.max(0.0);
     let beat = Beat {
         bpm: 60.0 * f64::from(rate.hz()) / beat,
         first: whole(first + 0.5) as u64,
