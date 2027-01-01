@@ -123,8 +123,9 @@ pub use macros::{
     MAX_MACRO_TARGETS,
 };
 pub use mapping::{
-    control_of, share_of, DroppedMapping, MapControl, MapRange, MapSource, MapTarget, MapTargetRef,
-    MappedTo, Mapping, MAX_INPUT_BYTES, MAX_MAPPED_CC, MAX_MAPPINGS, PRESSED_FROM,
+    control_of, share_of, share_of_pair, DroppedMapping, MapControl, MapRange, MapSource,
+    MapTarget, MapTargetRef, MappedTo, Mapping, MAX_INPUT_BYTES, MAX_MAPPED_CC, MAX_MAPPINGS,
+    PRESSED_FROM,
 };
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};

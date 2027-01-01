@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 
-use aoto_core::{share_of, Command, MappedTo, Mapping, MappingId, ParamValue, Revision};
+use aoto_core::{Command, MappedTo, Mapping, MappingId, ParamValue, Revision};
 use aoto_ipc::{Expected, HandMove, Request, View};
 
 use super::bindings::{Aim, Key};
+use super::travel::Travel;
 use super::{Move, Portion, Step, NEAR, TOGETHER_NS, TURN_ENDS_NS};
 use crate::{App, Error, Order, Withheld};
 
@@ -40,6 +41,25 @@ struct Turn {
 }
 
 impl Move {
+    /// 途中で通った値と、その時刻。`base` は、動き始める前の値。まだつかんでいなければ (`held` が偽)、つかむ前の値は、つまみの値にならなかった。
+    fn passed(&self, mapping: &Mapping, base: ParamValue, held: bool) -> Vec<(u64, ParamValue)> {
+        match &self.travel {
+            Travel::To { trail, .. } => {
+                let skip = if held {
+                    0
+                } else {
+                    trail.len().saturating_sub(1)
+                };
+                let value = |(at, share): &(u64, f64)| Some((*at, mapping.value_at_share(*share)?));
+                trail.iter().skip(skip).filter_map(value).collect()
+            }
+            Travel::By { trail, .. } => {
+                let value = |(at, steps): &(u64, i32)| Some((*at, mapping.stepped(base, *steps)?));
+                trail.iter().filter_map(value).collect()
+            }
+        }
+    }
+
     fn hold(&self) -> Hold {
         (self.key.clone(), self.aim.mapping().id)
     }
@@ -276,12 +296,13 @@ impl Operator {
 
     /// `own` が、いまの値をつかんでいるか、通り過ぎたか。
     fn catches(&self, own: &Move, app: &App, current: ParamValue) -> bool {
+        // 回した量で動かすつまみには、位置がない: いつでも、いまの値から。
+        let Travel::To { low, high, .. } = own.travel else {
+            return true;
+        };
         let held = self.holds(own, current);
         let place = own.aim.mapping().place(app.document().session().project());
-        held || place.is_some_and(|place| {
-            let (low, high) = (share_of(own.low), share_of(own.high));
-            (low - NEAR..=high + NEAR).contains(&place)
-        })
+        held || place.is_some_and(|place| (low - NEAR..=high + NEAR).contains(&place))
     }
 
     fn turn(&mut self, app: &mut App, mut moves: Vec<Move>, now: u64, ran: &mut Ran) {
@@ -291,10 +312,18 @@ impl Operator {
         let mut fresh: Vec<(Sent, bool)> = Vec::new();
         let mut caught: Vec<(&Move, ParamValue)> = Vec::new();
         let mut trails: Vec<Trail> = Vec::new();
+        let mut reached: Vec<(MappedTo, ParamValue)> = Vec::new();
         for own in &moves {
             let mapping = own.aim.mapping();
             let current = mapping.current(app.document().session().project());
-            let (Some(value), Some(current)) = (mapping.value_at(own.last), current) else {
+            // 回した量は、この依頼の中で先に動いたところから数える: 同じ先を 2 つのつまみで回したら、どちらも効く。
+            let sooner = reached.iter().find(|(target, _)| *target == mapping.target);
+            let base = sooner.map(|(_, value)| *value).or(current);
+            let value = match &own.travel {
+                Travel::To { last, .. } => mapping.value_at_share(*last),
+                Travel::By { steps, .. } => base.and_then(|base| mapping.stepped(base, *steps)),
+            };
+            let (Some(value), Some(current), Some(base)) = (value, current, base) else {
                 continue;
             };
             self.waiting.retain(|id| *id != mapping.id);
@@ -304,15 +333,9 @@ impl Operator {
                 continue;
             }
             if let Some(command) = mapping.set(value) {
-                // つかむ前の値は、つまみの値にならなかった。
-                let skip = if self.holds(own, current) {
-                    0
-                } else {
-                    own.trail.len().saturating_sub(1)
-                };
-                let trail = own.trail.iter().skip(skip);
-                let trail = trail.filter_map(|(at, value)| Some((*at, mapping.value_at(*value)?)));
-                let trail: Vec<(u64, ParamValue)> = trail.collect();
+                let trail = own.passed(mapping, base, self.holds(own, current));
+                reached.retain(|(target, _)| *target != mapping.target);
+                reached.push((mapping.target, value));
                 // 動いて戻ったことも、書くことになっていれば、動き。
                 let went = writes && trail.iter().any(|(_, passed)| *passed != current);
                 trails.push((mapping.target, trail));

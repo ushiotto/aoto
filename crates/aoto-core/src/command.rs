@@ -1284,6 +1284,8 @@ commands! {
     }
     edit Mappings {
         /// MIDI のつまみ・パッド source を target に割り当てる。source は `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>` (うしろに `/<入力の id>` で、その入力だけ)。
+        /// 値の先なら、機器の送り方に合わせて、`cc` の代わりに `cc14` (2 つの CC で送る 14 bit の位置。番号は上の 7 bit の 0 から 31)、
+        /// `cc-twos`・`cc-sign`・`cc-offset` (回した量で送るつまみ。1 つ戻すと、127・65・63 を送るもの) も書ける。midi-learn が作るのは、いつも `cc`。
         /// target は `device_param/<track>/<device>/<param>`、`track_mix/<track>/<volume_db か pan>`、`send_level/<track>/<to>`、`master_volume`、`clip_launch/<track>/<scene>`、`scene_launch/<scene>`、`track_stop/<track>`、`play_stop`、`transport_start`、`transport_stop`、`track_arm/<track>`、`track_mute/<track>`、`track_solo/<track>`、`track_off/<track>`、`macro/<track>/<rack>.<macro>` (ラックのマクロ。回すと macro-set と同じ)。
         /// `clip_launch` はスロットの割り当て: クリップを差し替えれば新しいクリップを鳴らし、空ならトラックを止める。
         /// 値は、動かせる範囲のすべてになる (狭めるのは mapping-set-range)。ノートは操作にだけ割り当てられる
