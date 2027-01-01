@@ -48,6 +48,13 @@ impl SoundKey {
         }
     }
 
+    /// 同じ音か。まるごと置くか、少しずつ読むかは、見ない。
+    #[must_use]
+    pub fn is_same_sound(&self, other: &Self) -> bool {
+        let streamed = self.streamed;
+        *self == Self { streamed, ..*other }
+    }
+
     #[must_use]
     pub const fn is_streamed(&self) -> bool {
         self.streamed
@@ -111,13 +118,21 @@ impl From<&AssetSource> for SoundKey {
 ///
 /// 作れるのは [`Shelf::insert`] だけ。
 #[derive(Debug, Clone)]
-pub struct Sample(Arc<Pcm>);
+pub struct Sample(Arc<(SoundKey, Pcm)>);
+
+impl Sample {
+    /// どの音か。
+    #[must_use]
+    pub fn key(&self) -> &SoundKey {
+        &self.0 .0
+    }
+}
 
 impl Deref for Sample {
     type Target = Pcm;
 
     fn deref(&self) -> &Pcm {
-        &self.0
+        &self.0 .1
     }
 }
 
@@ -379,7 +394,7 @@ impl Shelf {
         if let Some(sample) = self.get(&key).cloned() {
             return Ok(sample);
         }
-        let sample = Sample(Arc::new(pcm));
+        let sample = Sample(Arc::new((key, pcm)));
         self.place(key, Stored::Sound(sample.clone()))?;
         Ok(sample)
     }

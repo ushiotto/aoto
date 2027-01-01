@@ -422,6 +422,75 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(aoto_cases::usual(64))]
+
+    /// 鳴らしているあいだに、まるごと置くか少しずつ読むかが、何度替わっても、替わらなかったのと 1 ビットも違わない。
+    #[test]
+    fn a_sound_that_changes_its_way_while_it_plays_is_not_heard_to(
+        seed: u32,
+        frames in 60_000_usize..100_000,
+        before in prop::collection::vec(change(), 0..6),
+        script in prop::collection::vec((change(), any::<bool>(), 1_usize..9_000), 1..10),
+    ) {
+        let mut pair = Pair::new(&[noise(seed, frames)], SR);
+        let (mut keeper, kept) = larder(8);
+        for piece in 0..pair.pieces.len() {
+            pair.lend(&mut keeper, piece);
+        }
+        for command in before.into_iter().flatten() {
+            pair.run(command);
+        }
+        pair.run(launch());
+        let (mut still, mut turning) = (Engine::new(SR), Engine::new(SR));
+        turning.stock(kept);
+        let mut compare = |pair: &Pair, long: bool, frames| {
+            // 1 つの計画を鳴らせるのは、1 つのエンジンだけ。
+            let [whole, _] = pair.plans();
+            let expected = render(&mut still, &whole, frames);
+            let plan = pair.plans().into_iter().nth(usize::from(long)).expect("two");
+            let found = render(&mut turning, &plan, frames);
+            for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+                prop_assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits), "{}", at);
+            }
+            Ok(())
+        };
+        for (commands, long, frames) in script {
+            // 読み方だけが替わるときと、ほかの変更と一緒に替わるとき。
+            compare(&pair, long, frames)?;
+            for command in commands {
+                pair.run(command);
+            }
+            compare(&pair, !long, frames)?;
+        }
+    }
+}
+
+/// 鳴っている音は、鳴り始めたときの読み方のまま。替わるのは、次に鳴り始めるとき。
+#[test]
+fn a_sounding_clip_keeps_its_way_until_it_starts_again() {
+    let silent = |out: &[[f32; 2]]| out.iter().all(|frame| *frame == [0.0; 2]);
+    for starts_long in [false, true] {
+        let mut pair = Pair::new(&[noise(5, 90_000)], SR);
+        pair.run(Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        });
+        pair.run(launch());
+        // 塊は 1 つも貸さない: 少しずつ読む音は、鳴らない。
+        let (_keeper, kept) = larder(8);
+        let mut engine = Engine::new(SR);
+        engine.stock(kept);
+        let pick = |[whole, streamed]: [RenderPlan; 2], long| if long { streamed } else { whole };
+        render(&mut engine, &pick(pair.plans(), starts_long), 4_800);
+        let after = render(&mut engine, &pick(pair.plans(), !starts_long), 9_600);
+        assert_eq!(silent(&after[480..]), starts_long, "the sounding one");
+        pair.run(launch());
+        render(&mut engine, &pick(pair.plans(), !starts_long), 4_800);
+        let next = render(&mut engine, &pick(pair.plans(), !starts_long), 4_800);
+        assert_eq!(silent(&next), !starts_long, "the next start");
+    }
+}
+
 /// 再生中の曲を 5 秒鳴らす: 先に貸すのは [`starts`] だけで、あとは頼まれてから `delay` フレームで貸す。まるごとの音と 1 ビットも違わず、
 /// 1 フレームも欠けない。
 fn song_is_whole(pair: &mut Pair, block: usize, delay: usize) {
@@ -877,4 +946,26 @@ fn what_was_missed_in_the_last_block_of_all_is_told() {
     drop(engine);
     reader.work(&mut pair, 0);
     assert_eq!(reader.late, 700);
+}
+
+/// 伸び縮みさせるには、まるごと要る。鳴っている音にワープを入れたら、次を待たずに、まるごとの音に替わる。
+#[test]
+fn a_streamed_clip_that_is_warped_while_it_plays_goes_on_from_the_whole_sound() {
+    let mut pair = Pair::new(&[noise(5, 90_000)], SR);
+    pair.run(launch());
+    // 塊は 1 つも貸さない: 聞こえるなら、まるごとの音。
+    let (_keeper, kept) = larder(8);
+    let mut engine = Engine::new(SR);
+    engine.stock(kept);
+    let [_, streamed] = pair.plans();
+    let before = render(&mut engine, &streamed, 4_800);
+    assert!(before.iter().all(|frame| *frame == [0.0; 2]));
+    pair.run(Command::ClipSetWarpTempo {
+        track: 2.into(),
+        scene: 1.into(),
+        bpm: 100.0,
+    });
+    let [whole, _] = pair.plans();
+    let after = render(&mut engine, &whole, 9_600);
+    assert!(after[4_800..].iter().any(|frame| *frame != [0.0; 2]));
 }
