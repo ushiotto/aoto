@@ -1,7 +1,7 @@
 // 曲の全体の帯: 枠が、見ている範囲を表し、引けば替わる。画面だけのことなので、何も送らない。再生しているあいだは、線だけが動く。
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { outlineOf } from "../logic/songOverview";
 import { external } from "./appHarness";
 import { down, move, up } from "./chainHarness";
@@ -17,6 +17,10 @@ const WHOLE = ["0px", "800px"];
 
 beforeEach(() => {
   vi.mocked(outlineOf).mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 /** 真ん中の 32 拍 (200 px から 400 px の幅) を見ているところ。 */
@@ -151,6 +155,8 @@ test("a low window leaves the room to the rows, and the keys still move", async 
 });
 
 test("while the song plays only the line moves: the drawing is not made again, and no key is told", async () => {
+  // 描画の時刻と performance.now() を、同じ時計にする (jsdom では、始まりが違う)。
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
   const user = await zoomed();
   act(() => {
     external(
@@ -160,9 +166,11 @@ test("while the song plays only the line moves: the drawing is not made again, a
   });
   const made = vi.mocked(outlineOf).mock.calls.length;
   const before = headLeft();
-  await waitFor(() => {
-    expect(headLeft()).not.toBe(before);
+  act(() => {
+    vi.advanceTimersByTime(1000);
   });
+  // 120 BPM の 1 秒は 2 拍。
+  expect([before, headLeft()]).toEqual(["50px", "75px"]);
   focusSong();
   await user.keyboard("{PageDown}");
   expect([frame(), sightSaid()]).toEqual([["400px", "400px"], ""]);
