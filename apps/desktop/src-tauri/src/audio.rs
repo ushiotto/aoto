@@ -803,7 +803,12 @@ impl Renderer {
                 }
                 _ => None,
             };
+            // 試し聞きが待つ境界は、エンジンが知っている。来たら、そのフレームから足す。
+            core.engine.listen_for(core.stage.awaits(plan.generation()));
             (core.engine).render_heard(plan, events, heard.unwrap_or_default(), buf);
+            if let Some(reached) = core.engine.reached() {
+                core.stage.reach(reached.offset);
+            }
             for hop in core.engine.loudness_hops() {
                 // 捨てても、解放するものはない。
                 let _ = core.hops.push(*hop);
