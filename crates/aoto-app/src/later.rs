@@ -20,7 +20,7 @@ use aoto_pcm::{Sample, Table};
 use crate::app::asset_state;
 use crate::jobs::Disk;
 use crate::keeping::{Parting, Shared};
-use crate::tempos;
+use crate::tempos::{self, Hand};
 
 /// 答えの、まだしていない仕上げ。
 #[derive(Clone)]
@@ -287,6 +287,7 @@ pub(crate) struct Listening {
     pub(crate) sound: Sample,
     /// 音の中にある。
     pub(crate) span: FrameSpan,
+    pub(crate) hand: Hand,
 }
 
 impl Listening {
@@ -296,6 +297,7 @@ impl Listening {
             named_bpm,
             sound,
             span,
+            hand,
         } = self;
         let frames = sound.frames();
         let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
@@ -305,14 +307,17 @@ impl Listening {
             beat.first = beat.first.map(|first| first.saturating_add(span.start));
         }
         let estimate = tempos::estimate(beat);
+        let beside_name = TempoMatch::beside(named_bpm, &estimate);
+        let rate = sound.rate().hz();
         ClipTempo {
             asset,
             content,
             span,
-            sample_rate: sound.rate().hz(),
+            sample_rate: rate,
             named_bpm,
             estimate,
-            beside_name: TempoMatch::beside(named_bpm, &estimate),
+            beside_name,
+            offers: hand.offers((named_bpm, beside_name), &estimate, (span, rate)),
         }
     }
 }

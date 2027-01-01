@@ -166,6 +166,12 @@ export const openClip = (state: Script, dialogs: ClipScript, empty: boolean) => 
 };
 type ClipScript = Extract<keyof typeof DIALOG_SCRIPTS, `map_clips${string}` | "map_slices" | "map_record_ready">;
 
+/** 音のテンポが聞こえたクリップを開いたところ。答えは、絵とは別に届く。 */
+const openHeard = (state: Script) => async (page: Page) => {
+  await openClip(state, "map_clips", false)(page);
+  await page.locator("[data-operation=warp_heard]").first().waitFor();
+};
+
 /** オーディオクリップの調査: 起動の設定、波形のハンドルとつまみ、空のスロットに置く音、鳴らせないときにできること。 */
 export function clipSurveys(state: Script): Survey[] {
   const STUCK = ["map_clips_missing", "map_clips_damaged"] as const;
@@ -173,6 +179,7 @@ export function clipSurveys(state: Script): Survey[] {
     // ワープの段は、もとのテンポを決めたクリップで調べる (visual/mapWarp.ts)。ここでは、押せないボタンが並ぶ。
     controlSurvey("clip-sound", openClip(state, "map_clips", false), `.clip-sound :is(${CONTROLS}):not(.warp-bar *)`),
     controlSurvey("clip-loop", openClip(state, "map_clips", false), "[data-operation=clip_loop]", 1),
+    controlSurvey("clip-tempo", openHeard(state), "[data-operation=warp_heard]", 1),
     controlSurvey("clip-empty", openClip(state, "map_clips", true), `.sample-picker :is(${CONTROLS})`, 1),
     controlSurvey("clip-record", openClip(state, "map_clips", true), ".roll-bar button", 1),
     ...STUCK.map((script) => controlSurvey(script, openClip(state, script, false), ".sample-state button", 1)),

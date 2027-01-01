@@ -204,7 +204,7 @@ impl Shelf {
     }
 }
 
-/// 一覧のはじめの音を選んで、波形を読み、`into` へ取り込む (無ければ、読むところまで)。`gone` なら、選ぶ前にファイルがなくなっている。
+/// 一覧のはじめの音を選んで、波形とテンポを読み、`into` へ取り込む (無ければ、読むところまで)。`gone` なら、選ぶ前にファイルがなくなっている。
 fn chosen(name: &str, gone: bool, into: Option<ImportTarget>) -> Value {
     chosen_in(Shelf::new(name).scanned(&["shared"]), gone, into)
 }
@@ -221,6 +221,11 @@ fn chosen_in(mut shelf: Shelf, gone: bool, into: Option<ImportTarget>) -> Value 
         path: path.clone(),
         seen: sound.seen.clone(),
     };
+    // 画面は、波形を読めたら、続けてテンポを尋ねる。
+    let tempo = (!gone).then(|| Request::SoundTempo {
+        path: path.clone(),
+        seen: sound.seen.clone(),
+    });
     let import = into.map(|into| Request::AssetImport {
         path: path.clone(),
         into: Some(into),
@@ -232,11 +237,18 @@ fn chosen_in(mut shelf: Shelf, gone: bool, into: Option<ImportTarget>) -> Value 
         let bytes = std::fs::read(&path).expect("the sound");
         shelf.place.sounds.push(Identity::of(&bytes));
     }
-    let requests: Vec<_> = std::iter::once(outline).chain(import).collect();
+    let requests: Vec<_> = std::iter::once(outline)
+        .chain(tempo)
+        .chain(import)
+        .collect();
     let mut script = shelf.script(&requests);
     // 一覧のはじめの音のしるしは、`settle_seen` が 0 にしている。
     for step in script["steps"].as_array_mut().into_iter().flatten().skip(1) {
-        for at in ["/request/seen", "/view/sounds/outline/seen"] {
+        for at in [
+            "/request/seen",
+            "/view/sounds/outline/seen",
+            "/view/sounds/tempo/seen",
+        ] {
             if let Some(seen) = step.pointer_mut(at) {
                 *seen = json!(format!("{:032x}", 0));
             }
