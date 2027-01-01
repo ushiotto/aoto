@@ -89,16 +89,22 @@ impl Chain {
         quiet
     }
 
-    /// 休ませてよいデバイスを休ませる。どれも休んで、前の並びもつなぎ終えていたら真。
+    /// 休ませてよいデバイスを休ませる。どれも休んでいたら真。
+    ///
+    /// 前の並びからつなぎ終えるまでは、どれも休ませない: いまの並びが何も出さなくても、覚えるデバイスは、前の並びをまだ通っている音を
+    /// 受け取り続けていて、休ませると、そのやまびこや残響が返ってこない。
     ///
     /// 前のデバイスが休むと、その残りが見積もりから消えて、次のデバイスも休ませてよくなることがある。だから、増えなくなるまで
     /// 繰り返す: 同じフレームで 2 度呼んでも結果は変わらず、余韻の終わりはブロックの切り方によらない。
     pub(super) fn settle(&mut self) -> bool {
+        if self.crossing() {
+            return false;
+        }
         let mut rested = 0;
         loop {
             let count = self.at_rest();
             if count <= rested {
-                return rested == self.slots.len() && !self.crossing();
+                return rested == self.slots.len();
             }
             for slot in self.slots.iter_mut().take(count) {
                 if !slot.resting {

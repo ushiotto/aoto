@@ -598,7 +598,7 @@ pub fn value_at(clip: &aoto_core::Clip, target: Automated, beat: f64) -> Option<
         return Some(number(0));
     }
     let from = &points[after - 1];
-    if after == points.len() || from.shape == PointShape::Hold {
+    if after == points.len() || matches!(from.shape, PointShape::Hold) {
         return Some(number(after - 1));
     }
     let along = (beat - from.beat) / (points[after].beat - from.beat);

@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_core::{Command, Generation, ParamId, PointShape, SampleFrame, Session, MAX_TRACKS};
+use aoto_core::{Bend, Command, Generation, ParamId, PointShape, SampleFrame, Session, MAX_TRACKS};
 use aoto_engine::plan::{Planner, RenderPlan};
 use aoto_engine::{Engine, Export, Offline, Play};
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ const DEVICES: &str = "all_tracks_eq_saturator";
 const RACKED: &str = "all_tracks_racked";
 const MOVING: &str = "all_tracks_eq_moving";
 const ENVELOPED: &str = "all_tracks_eq_enveloped";
+const CURVED: &str = "all_tracks_eq_curved";
 const JUMPING: &str = "all_tracks_eq_jumping";
 const MOST_LINES: &str = "all_tracks_five_eqs_enveloped";
 const SWAYING: &str = "all_tracks_filter_eq_lfo";
@@ -186,6 +187,7 @@ pub fn case_names() -> Result<Vec<String>, BuildError> {
             RACKED,
             MOVING,
             ENVELOPED,
+            CURVED,
             JUMPING,
             MOST_LINES,
             SWAYING,
@@ -254,7 +256,11 @@ pub fn session(name: &str) -> Result<Option<Session>, BuildError> {
         BUSY => Some(projects::all_tracks_busy()?),
         DEVICES | MOVING => Some(projects::all_tracks_equalized_and_saturated()?),
         RACKED => Some(projects::all_tracks_racked()?),
-        ENVELOPED => Some(projects::all_tracks_enveloped(64, PointShape::Linear, 4.0)?),
+        ENVELOPED => Some(projects::all_tracks_enveloped(64, PointShape::LINEAR, 4.0)?),
+        CURVED => {
+            let bend = Bend::new(0.5).map_or(PointShape::LINEAR, PointShape::Line);
+            Some(projects::all_tracks_enveloped(64, bend, 4.0)?)
+        }
         // 16 フレームに 1 点: 上限の数の点を、4 拍のクリップに置いたのと同じ詰まり方。
         JUMPING => Some(projects::all_tracks_enveloped(256, PointShape::Hold, 0.25)?),
         MOST_LINES => Some(projects::all_tracks_with_the_most_eq_lines()?),
@@ -333,7 +339,7 @@ pub fn plan(name: &str, mode: Mode) -> Plan {
         (SAMPLED_FAST | SAMPLED_TINY, Mode::Full) => (4_096, 3),
         (WARPED_RESUMED, _) => (1_024, 10),
         (
-            BUSY | DEVICES | RACKED | MOVING | ENVELOPED | JUMPING | MOST_LINES | SWAYING
+            BUSY | DEVICES | RACKED | MOVING | ENVELOPED | CURVED | JUMPING | MOST_LINES | SWAYING
             | SWAYING_CUTOFF | SWAYING_CUTOFF_FEW | SWAYING_VOLUME | ROUTED | KEYED | KEYED_TWICE
             | KEYED_MOVING | REVERB_MOVING | MASTERED | MASTER_MOVING | MASTER_SWAYING | ECHOING
             | CLIPS | CLIPS_HIGH | CLIPS_RESTARTING,
@@ -1144,7 +1150,8 @@ pub fn baseline_markdown(report: &Report) -> Result<String, serde_json::Error> {
          サチュレーターを足したもの、`all_tracks_racked` はそのエフェクトを、上限の数のラックとチェーンに分けたもの (差が並列の値段)、\n  \
          `all_tracks_eq_moving` は `all_tracks_eq_saturator` に加えて、ブロックごとに EQ の全バンドの周波数・Q・ゲインを\n  \
          動かし続けるもの (いつも値が向かう途中)、`all_tracks_eq_enveloped` は、同じ値を、計画を取り替えずに、クリップの\n  \
-         エンベロープ (1 本に 64 点) で動かすもの、`all_tracks_eq_jumping` は、16 フレームごとに飛ぶ段で動かすもの、\n  \
+         エンベロープ (1 本に 64 点) で動かすもの、`all_tracks_eq_curved` は、その線を曲げたもの、\n  \
+         `all_tracks_eq_jumping` は、16 フレームごとに飛ぶ段で動かすもの、\n  \
          `all_tracks_five_eqs_enveloped` は、`all_tracks_busy` の全トラックに EQ を 5 つずつ挿し、周波数と Q を、クリップの\n  \
          上限の数 (32 本) のエンベロープで動かすもの、`all_tracks_filter_eq_lfo` は、`all_tracks_eq_saturator` の全トラックで、\n  \
          フィルターのカットオフと EQ の 8 つの値を LFO 2 つで揺らすもの、`all_tracks_cutoff_lfo` と `sixteen_tracks_cutoff_lfo` は、`all_tracks_busy` の\n  \

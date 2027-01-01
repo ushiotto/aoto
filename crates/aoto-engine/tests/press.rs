@@ -7,8 +7,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session, SongPosition,
-    TrackId,
+    Beats, Bpm, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize, Session, SongPosition,
+    Tempo, TempoChange, TempoMap, TrackId, TICKS_PER_BEAT,
 };
 use aoto_engine::launch::{Lane, LATE_LIMIT_NS, LATE_TOLERANCE_NS};
 use aoto_engine::plan::RenderPlan;
@@ -89,6 +89,8 @@ struct Stage {
     frame: usize,
     block: usize,
     out: Vec<f32>,
+    /// 曲の途中のテンポの変化。
+    changes: Vec<TempoChange>,
 }
 
 impl Stage {
@@ -102,6 +104,7 @@ impl Stage {
             frame: 0,
             block,
             out: Vec::new(),
+            changes: Vec::new(),
         }
     }
 
@@ -112,6 +115,13 @@ impl Stage {
             self.session.runtime(),
             SR,
         );
+        let plan = if self.changes.is_empty() {
+            plan
+        } else {
+            let first = Bpm::new(120.0).expect("a tempo");
+            let map = TempoMap::new(first, self.changes.clone()).expect("in order");
+            plan.with_tempo(Tempo::changing(map))
+        };
         while self.frame < frame {
             let frames = self.block.min(frame - self.frame);
             let mut out = vec![0.0; frames * 2];
@@ -260,6 +270,87 @@ fn the_limit_is_measured_in_the_time_that_really_passed() {
             stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + arrives);
             assert_eq!(stage.origin(), origin, "{bpm}");
         }
+    }
+}
+
+fn change(at: f64, bpm: f64) -> TempoChange {
+    TempoChange {
+        at: beats(at),
+        bpm: Bpm::new(bpm).expect("a tempo"),
+    }
+}
+
+/// 曲の途中でテンポが変わっても、押したのが境界の何秒あとかと、届くまでに何秒たったかは、そのとき動いていた時計で数える。
+#[test]
+fn a_late_press_is_counted_back_over_the_changes_of_the_song() {
+    // 境界 (4 拍) の少し前、ちょうどそこ、少しあと (24 フレーム、48 ms) で変わる曲。変化の手前は 120 BPM なので、境界はいつも同じフレーム。
+    for at in [4.0, 4.001, 4.096] {
+        for bpm in [20.0, 60.0, 240.0, 999.0] {
+            for (pressed, arrives, late) in [
+                (4 * BEAT - MS, 250 * MS, true),
+                (4 * BEAT - MS, 250 * MS + 1, false),
+                (4 * BEAT, 60 * MS, true),
+            ] {
+                let mut stage = Stage::rolling(LaunchQuantize::Bar, 480);
+                stage.changes = vec![change(at, bpm)];
+                stage.press(&launch(), pressed, 4 * BEAT + arrives);
+                let origin = late.then_some(4.0);
+                assert_eq!(stage.origin(), origin, "{at} {bpm} {pressed} {arrives}");
+            }
+        }
+        // 許す遅れ (50 ms) も。拍では、テンポしだいで何倍も違う。
+        for (after, late) in [(50 * MS, true), (50 * MS + 1, false)] {
+            let mut stage = Stage::rolling(LaunchQuantize::Bar, 77);
+            stage.changes = vec![change(at, 60.0)];
+            stage.press(&launch(), 4 * BEAT + after, 4 * BEAT + after + 3 * MS);
+            assert_eq!(stage.origin(), late.then_some(4.0), "{at} {after}");
+        }
+    }
+}
+
+/// 押してから届くまでに、テンポの変わるフレームが、覚えておける数より多ければ、当て推量をせずに次の境界を待つ。
+#[test]
+fn a_press_from_before_more_changes_than_are_kept_waits_for_the_next_boundary() {
+    // 境界のすぐあとから、20 フレームほどごとに変わる。
+    for (count, origin) in [(250u32, Some(4.0)), (300, None)] {
+        let mut stage = Stage::rolling(LaunchQuantize::Bar, 480);
+        stage.changes = (1..=count)
+            .map(|step| TempoChange {
+                at: Beats::from_ticks(4 * TICKS_PER_BEAT + u64::from(step) * 8_064),
+                ..change(4.0, 120.0 + f64::from(step % 2))
+            })
+            .collect();
+        stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + 200 * MS);
+        assert_eq!(stage.origin(), origin, "{count}");
+        assert_eq!(stage.queued(), origin.is_none().then(|| beats(8.0)));
+    }
+}
+
+/// 覚えていないところを、覚えているいちばん古いところで代えない: 代えると、押したあとに来た別の境界 (5 拍) から始まる。
+#[test]
+fn a_forgotten_press_does_not_count_for_a_boundary_that_came_after_it() {
+    // 4 拍から 480 BPM ほど (1 拍が 125 ms) で、5 拍までに 300 回変わる。
+    let mut stage = Stage::rolling(LaunchQuantize::Quarter, 480);
+    stage.changes = (0..300u32)
+        .map(|step| change(4.0 + f64::from(step) / 400.0, 480.0 + f64::from(step % 2)))
+        .collect();
+    stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + 200 * MS);
+    assert_eq!(stage.origin(), None);
+    assert_eq!(stage.queued(), Some(beats(6.0)));
+}
+
+/// 境界が、変化を越えるフレームの中にあれば、そのフレームから数える。前のテンポのまま数えると、1 フレーム遅い。
+#[test]
+fn a_boundary_inside_the_frame_of_a_change_is_counted_from_that_frame() {
+    // 境界の 100 tick 手前で 999 BPM になるので、境界は 1 フレーム早い。
+    for (arrives, origin) in [(250 * MS - 1, Some(4.0)), (250 * MS, None)] {
+        let mut stage = Stage::rolling(LaunchQuantize::Bar, 480);
+        stage.changes = vec![TempoChange {
+            at: Beats::from_ticks(4 * TICKS_PER_BEAT - 100),
+            ..change(4.0, 999.0)
+        }];
+        stage.press(&launch(), 4 * BEAT - MS, 4 * BEAT + arrives);
+        assert_eq!(stage.origin(), origin, "{arrives}");
     }
 }
 

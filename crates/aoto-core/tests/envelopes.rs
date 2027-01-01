@@ -58,7 +58,7 @@ fn envelopes(session: &Session) -> &[Envelope] {
 /// 最初のエンベロープの点。
 fn written(session: &Session) -> String {
     let words = envelopes(session)[0].points.iter().map(|own| {
-        let shape = if own.shape == PointShape::Hold {
+        let shape = if matches!(own.shape, PointShape::Hold) {
             ":hold"
         } else {
             ""
@@ -306,7 +306,7 @@ fn the_numbers_of_points_and_envelopes_are_limited() {
         let at = (0..count).map(|step| EnvelopePoint {
             beat: step as f64 / 8.0,
             value: ParamValue::Number(0.0),
-            shape: PointShape::Linear,
+            shape: PointShape::LINEAR,
         });
         let points = at.collect();
         Command::EnvelopeSet {

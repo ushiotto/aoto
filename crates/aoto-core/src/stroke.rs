@@ -18,6 +18,7 @@
 //! 曲の時間の線には、鳴らした順が曲の順とは限らない (ループで戻る) ので、動きのどこを曲のどこに置くか ([`Passage`]) を、呼ぶ側が決める
 //! ([`along_the_song`])。決まりは同じ。
 
+use crate::curve::Bend;
 use crate::envelope::{Automated, Envelope, EnvelopePoint, PointShape, MAX_ENVELOPE_POINTS};
 use crate::mixer::MixParam;
 use crate::parameters::{Automation, ParamValue, Range, Scaling};
@@ -86,12 +87,13 @@ impl Scale {
         }
     }
 
-    /// `from` から `to` への線の、`part` (0 から 1) のところ。
+    /// `from` から `to` へ `bend` だけ曲がった線の、`part` (0 から 1) のところ。
     #[expect(
         clippy::cast_possible_truncation,
         reason = "f32 の 2 つの値のあいだにあるので、あふれない"
     )]
-    fn between(self, from: f64, to: f64, part: f64) -> f32 {
+    fn between(self, from: f64, to: f64, bend: Bend, part: f64) -> f32 {
+        let part = bend.height(to > from, part);
         let value = if self.log {
             from * (to / from).powf(part)
         } else {
@@ -106,18 +108,25 @@ pub(crate) fn between(target: Automated, from: Knot, to: Option<Knot>, tick: u64
     let line = || {
         let (scale, to) = (Scale::of(target)?, to?);
         let (a, b) = (from.1.number()?, to.1.number()?);
-        let part = tick.saturating_sub(from.0) as f64 / to.0.saturating_sub(from.0) as f64;
-        (from.2 == PointShape::Linear)
-            .then(|| scale.between(a.into(), b.into(), part.min(1.0)).into())
+        let PointShape::Line(bend) = from.2 else {
+            return None;
+        };
+        let part = part_of(from.0, to.0, tick).min(1.0);
+        Some(scale.between(a.into(), b.into(), bend, part).into())
     };
     line().unwrap_or(from.1)
+}
+
+/// `tick` が、`from` から `to` までのどこか (0 から 1)。
+pub(crate) fn part_of(from: u64, to: u64, tick: u64) -> f64 {
+    tick.saturating_sub(from) as f64 / to.saturating_sub(from) as f64
 }
 
 /// 傾きの範囲の、まだ何も決めていないとき。
 const ANY: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 
 /// 1 つのつまみに触ってからの動き。時刻は、クリップが鳴り始めてから進んだ長さ (ループを折り返しても戻らない)。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Stroke {
     target: Automated,
     scale: Option<Scale>,
@@ -155,7 +164,7 @@ impl Stroke {
                 let lines = self.target.automation() == Automation::Linear;
                 let line = joined && lines && !self.is_off(from) && !self.is_off(value);
                 let shape = if line {
-                    PointShape::Linear
+                    PointShape::LINEAR
                 } else {
                     PointShape::Hold
                 };
@@ -266,7 +275,8 @@ impl Stroke {
             }
         }
         let last = self.knots.last().copied();
-        let line = last.filter(|own| own.2 == PointShape::Linear && knot.2 == PointShape::Linear);
+        let line = last
+            .filter(|own| matches!((own.2, knot.2), (PointShape::Line(_), PointShape::Line(_))));
         let range = line.and_then(|last| {
             Some((
                 self.slope(last, knot, -STEP)?,
@@ -286,8 +296,7 @@ impl Stroke {
                 let (a, b) = (self.place(own.1)?, self.place(knot.1)?);
                 Some(lines && !off && (a - b).abs() <= STEP)
             };
-            own.2 == PointShape::Hold
-                && knot.2 == PointShape::Hold
+            matches!((own.2, knot.2), (PointShape::Hold, PointShape::Hold))
                 && (own.1 == knot.1 || near().unwrap_or(false))
         });
         if !stays {
@@ -343,13 +352,16 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// `tick` での値と、そこからの動き方。
+    /// `tick` での値と、そこからの動き方 (線の途中なら、残りのぶんの曲がり)。
     fn at(&self, tick: u64) -> (ParamValue, PointShape) {
         let after = self.heard.partition_point(|own| own.0 <= tick);
         let next = self.heard.get(after).copied();
         let from = after.checked_sub(1).and_then(|own| self.heard.get(own));
         match (from, next) {
-            (Some(from), Some(_)) => (between(self.target, *from, next, tick), from.2),
+            (Some(from), Some(next)) => {
+                let (_, rest) = from.2.split(part_of(from.0, next.0, tick));
+                (between(self.target, *from, Some(next), tick), rest)
+            }
             (Some(from), None) => (from.1, PointShape::Hold),
             // 最初の点より前は、最初の点の値。
             (None, next) => (next.map_or(self.stored, |own| own.1), PointShape::Hold),
@@ -376,26 +388,32 @@ impl<'a> Line<'a> {
         let last = inside.last().map(|own| (own.0, own.1.value, own.1.shape));
         let (value, shape) = self.at(to - 1);
         let next = (to - 1, value, shape);
+        let until = self.heard.partition_point(|own| own.0 < to);
+        let until = self.heard.get(until).map_or(to, |own| own.0);
         Piece {
             head,
             points: inside,
             end: last
                 .or(head)
                 .filter(|_| cut)
-                .and_then(|own| ending(own, next)),
+                .and_then(|own| ending(own, next, until)),
             ..Piece::default()
         }
     }
 }
 
-/// 線の途中 `own` で切って、`next` (切る手前の tick) から先を別のものにするとき、そこまでの値を変えない終わり方。段なら、何も要らない。
-fn ending(own: Knot, next: Knot) -> Option<Ending> {
-    (own.2 == PointShape::Linear).then(|| {
+/// `until` への線の途中 `own` で切って、`next` (切る手前の tick) から先を別のものにするとき、そこまでの値を変えない終わり方。段なら、何も要らない。
+fn ending(own: Knot, next: Knot, until: u64) -> Option<Ending> {
+    matches!(own.2, PointShape::Line(_)).then(|| {
         // 最後の点だけか、線になっていなかった (同じ値か、あとの点に覆われている)。
-        if own.0 == next.0 || next.2 == PointShape::Hold || own.1 == next.1 {
+        if own.0 == next.0 || matches!(next.2, PointShape::Hold) || own.1 == next.1 {
             Ending::Held
         } else {
-            Ending::At((next.0, next.1, PointShape::Hold))
+            let (shape, _) = own.2.split(part_of(own.0, until, next.0));
+            Ending::At {
+                shape,
+                end: (next.0, next.1, PointShape::Hold),
+            }
         }
     })
 }
@@ -405,8 +423,8 @@ fn ending(own: Knot, next: Knot) -> Option<Ending> {
 enum Ending {
     /// 最後の点を、段にする。
     Held,
-    /// 線を、この点で終える。
-    At(Knot),
+    /// 線を、点 `end` で終える。最後の点は、そこまでのぶんの `shape` で動く。
+    At { shape: PointShape, end: Knot },
 }
 
 /// できあがる線の、1 続きのところ。作る前に、点の数が分かる。
@@ -422,7 +440,7 @@ struct Piece<'a> {
 
 impl Piece<'_> {
     fn len(&self) -> usize {
-        let end = matches!(self.end, Some(Ending::At(_)));
+        let end = matches!(self.end, Some(Ending::At { .. }));
         usize::from(self.head.is_some()) + self.points.len() + self.knots.len() + usize::from(end)
     }
 
@@ -437,7 +455,12 @@ impl Piece<'_> {
                     last.shape = PointShape::Hold;
                 }
             }
-            Some(Ending::At(end)) => own.push(moved(end)),
+            Some(Ending::At { shape, end }) => {
+                if let Some(last) = own.last_mut() {
+                    last.shape = shape;
+                }
+                own.push(moved(end));
+            }
             None => {}
         }
     }
@@ -609,7 +632,7 @@ impl Along<'_> {
 /// `piece` を足す。頭に足す点が、いまの値のままなら、要らない。
 fn add(mut piece: Piece<'_>, own: &mut Vec<EnvelopePoint>) {
     let stays = own.last().zip(piece.head).is_some_and(|(last, head)| {
-        (last.shape, last.value, head.2) == (PointShape::Hold, head.1, PointShape::Hold)
+        matches!((last.shape, head.2), (PointShape::Hold, PointShape::Hold)) && last.value == head.1
     });
     if stays {
         piece.head = None;
@@ -695,7 +718,7 @@ fn heard(target: Automated, knots: &[Knot], lap: u64, (from, to): (u64, u64)) ->
     let last = inside.last().copied().or(head);
     let end = last.zip(next).and_then(|(own, next)| {
         let value = between(target, own, Some(next), to - 1);
-        ending(own, (to - 1, value, PointShape::Linear))
+        ending(own, (to - 1, value, PointShape::LINEAR), next.0)
     });
     Piece {
         head,

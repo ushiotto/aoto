@@ -140,6 +140,12 @@ fn value(
     Ok(stroke::between(target, knot(from)?, to, at.ticks()))
 }
 
+/// `at` が、`from` から `to` までのどこか (0 から 1)。
+fn share(from: &EnvelopePoint, to: &EnvelopePoint, at: Beats) -> Result<f64, CommandError> {
+    let (from, to) = (tick(from)?.ticks(), tick(to)?.ticks());
+    Ok(stroke::part_of(from, to, at.ticks()))
+}
+
 /// 線の点を、継ぎ目の左、消えるところ、右に分けたもの。
 struct Parts<'a> {
     target: Automated,
@@ -184,7 +190,25 @@ impl<'a> Parts<'a> {
     /// 左の最後の点が、次の点へ線で動いているか。
     fn rises(&self) -> bool {
         let last = self.left.last();
-        last.is_some_and(|own| own.shape == PointShape::Linear) && self.next().is_some()
+        last.is_some_and(|own| matches!(own.shape, PointShape::Line(_))) && self.next().is_some()
+    }
+
+    /// 左の最後の点から伸びる線が、値を変えるか。平らかは、線の両端で決める: 途中の値は、点のすぐそばなら、丸めると点の値と同じになる。
+    fn climbs(&self) -> bool {
+        let ends = self.left.last().zip(self.next());
+        self.rises() && ends.is_some_and(|(last, next)| last.value != next.value)
+    }
+
+    /// 左の点と、最後の点から伸びる線を `at` で切ったときの、後ろの動き方。最後の点は、`at` までのぶんだけ曲がる。平らな線は、切らない。
+    fn cut(&self, at: Beats) -> Result<(Vec<EnvelopePoint>, PointShape), CommandError> {
+        let mut own = self.left.to_vec();
+        let ends = own.last_mut().zip(self.next());
+        let Some((last, next)) = ends.filter(|_| self.climbs()) else {
+            return Ok((own, PointShape::LINEAR));
+        };
+        let (head, tail) = last.shape.split(share(last, next, at)?);
+        last.shape = head;
+        Ok((own, tail))
     }
 
     /// 左の最後の点から伸びる線の、`at` での値。1 つめの点より手前なら、その値。
@@ -197,15 +221,13 @@ impl<'a> Parts<'a> {
 
     /// `at` に、長さのある時間を入れた並び。空いたところは、手前の値を保つ。
     fn opened(self, at: Beats, seam: Beats) -> Result<Vec<EnvelopePoint>, CommandError> {
-        let mut own = self.left.to_vec();
-        let reached = self.reached(at)?.filter(|_| self.rises());
-        let flat = self.left.last().map(|last| last.value);
-        if let Some(reached) = reached.filter(|own| Some(*own) != flat) {
+        let (mut own, rest) = self.cut(at)?;
+        if let Some(reached) = self.reached(at)?.filter(|_| self.climbs()) {
             if self.begins {
-                own.push(point(at, reached, PointShape::Linear));
+                own.push(point(at, reached, PointShape::LINEAR));
             } else {
                 own.push(point(at, reached, PointShape::Hold));
-                own.push(point(seam, reached, PointShape::Linear));
+                own.push(point(seam, reached, rest));
             }
         }
         own.extend(self.moved);
@@ -225,10 +247,30 @@ impl<'a> Parts<'a> {
         let (Some(before), Some(after)) = (self.reached(from)?, after) else {
             return Ok(self.moved);
         };
-        let mut own = self.left.to_vec();
+        if let Some(shape) = self.over_a_gap(from)? {
+            let mut own = self.left.to_vec();
+            if let Some(last) = own.last_mut() {
+                last.shape = shape;
+            }
+            own.extend(self.moved.into_iter().skip(1));
+            return Ok(own);
+        }
+        // 抜いたのが線の平らなところだけなら、同じ線が続く。曲がった線は、どこも少しずつ違うので、値が同じでも切る。
+        let straight = governs.is_some_and(|own| match own.shape {
+            PointShape::Hold => true,
+            PointShape::Line(bend) => bend.is_none(),
+        });
+        let goes_on = self.inside.is_empty() && before == after && (straight || !self.climbs());
+        if goes_on && governs.is_some() {
+            let mut own = self.left.to_vec();
+            own.extend(self.moved);
+            return Ok(own);
+        }
+        let (mut own, _) = self.cut(from)?;
         if before != after && (self.rises() || self.left.is_empty()) {
             // 手前の線を、継ぎ目の 1 tick 前で止める。
             if let Some(edge) = from.checked_sub(Beats::from_ticks(1)) {
+                (own, _) = self.cut(edge)?;
                 let held = self.reached(edge)?.unwrap_or(before);
                 if let Some(last) = own.last() {
                     if tick(last)? == edge {
@@ -238,35 +280,46 @@ impl<'a> Parts<'a> {
                 own.push(point(edge, held, PointShape::Hold));
             }
         }
-        // 抜いたのが線の平らなところだけなら、同じ線が続く。
-        let goes_on = self.inside.is_empty() && before == after;
-        if let Some(governs) = governs.filter(|_| !goes_on) {
+        if let Some(governs) = governs {
             let last = own.last();
-            let steps = last.is_some_and(|own| own.shape == PointShape::Hold && own.value == after);
-            let stays = governs.shape == PointShape::Hold || first.is_none();
+            let steps =
+                last.is_some_and(|own| matches!(own.shape, PointShape::Hold) && own.value == after);
+            let stays = matches!(governs.shape, PointShape::Hold) || first.is_none();
             if !(steps && stays) {
-                own.push(point(from, after, governs.shape));
+                let rest = match first {
+                    Some(first) => governs.shape.split(share(governs, first, to)?).1,
+                    None => governs.shape,
+                };
+                own.push(point(from, after, rest));
             }
         }
-        let made = usize::from(self.is_a_gap(from)?);
-        own.extend(self.moved.into_iter().skip(made));
+        own.extend(self.moved);
         Ok(own)
     }
 
-    /// 抜くところと右の 1 つめの点が、[`opened`](Self::opened) が線の途中に足した 2 つか。除いても、線は同じところを通る。
-    fn is_a_gap(&self, seam: Beats) -> Result<bool, CommandError> {
+    /// 抜くところと右の 1 つめの点が、[`opened`](Self::opened) が線の途中に足した 2 つなら、2 つを除いてつないだ線の動き方。除いても、
+    /// 線は同じところを通る。
+    fn over_a_gap(&self, seam: Beats) -> Result<Option<PointShape>, CommandError> {
         let (Some(last), [held], [joint, next, ..]) =
             (self.left.last(), self.inside, self.moved.as_slice())
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let made = self.rises()
-            && self.begins
-            && tick(held)? == seam
-            && held.shape == PointShape::Hold
-            && joint.shape == PointShape::Linear
-            && held.value == joint.value;
-        Ok(made && value(self.target, last, Some(next), seam)? == joint.value)
+        let (PointShape::Line(first), PointShape::Hold, PointShape::Line(second)) =
+            (last.shape, held.shape, joint.shape)
+        else {
+            return Ok(None);
+        };
+        if !self.begins || tick(held)? != seam || held.value != joint.value {
+            return Ok(None);
+        }
+        let bend = first.joined(second);
+        let shape = PointShape::Line(bend);
+        let whole = EnvelopePoint { shape, ..*last };
+        let there = value(self.target, &whole, Some(next), seam)?;
+        // つないだ曲がりを同じところで切って、同じ 2 つに戻るなら、同じ線。まっすぐな線は、値だけで分かる。
+        let same = bend.split(share(last, next, seam)?) == (first, second);
+        Ok((there == joint.value && same).then_some(shape))
     }
 }
 

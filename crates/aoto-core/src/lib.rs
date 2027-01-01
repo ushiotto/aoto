@@ -12,6 +12,7 @@ mod chain_copy;
 mod change;
 mod choices;
 mod command;
+mod curve;
 mod devices;
 mod difference;
 mod dynamics;
@@ -80,6 +81,7 @@ pub use choices::{
     SatShape, WaveTable,
 };
 pub use command::{family, Command, CommandClass, CommandError, Family, Supply};
+pub use curve::Bend;
 pub use devices::{
     AnalogSettings, ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings,
     CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, FmSettings,
@@ -170,7 +172,7 @@ pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
 pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,
     Bpm, FrameRange, Grid, LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock,
-    TempoMap, TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
+    TempoMap, TimeError, TimeSignature, Turned, MAX_SAMPLE_RATE_HZ, MAX_TIME_SIGNATURE_DENOMINATOR,
     MAX_TIME_SIGNATURE_NUMERATOR, MIN_CLIP_LOOP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };
 pub use time_edit::RemovedTime;

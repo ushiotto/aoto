@@ -226,7 +226,7 @@ fn points(points: &[(f64, f32)]) -> Vec<EnvelopePoint> {
     let points = points.iter().map(|&(beat, value)| EnvelopePoint {
         beat,
         value: ParamValue::Number(value),
-        shape: PointShape::Linear,
+        shape: PointShape::LINEAR,
     });
     points.collect()
 }
@@ -772,7 +772,7 @@ fn song_of(own: &Drawn) -> Session {
             shape: if holds {
                 PointShape::Hold
             } else {
-                PointShape::Linear
+                PointShape::LINEAR
             },
         });
         (!line.is_empty()).then(|| Command::EnvelopeSet {
@@ -870,7 +870,7 @@ fn the_new_track_takes_over_the_strip_in_one_step() {
     let point = |beat, value| EnvelopePoint {
         beat,
         value: ParamValue::Number(value),
-        shape: PointShape::Linear,
+        shape: PointShape::LINEAR,
     };
     run(
         &mut session,

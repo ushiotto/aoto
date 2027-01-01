@@ -283,7 +283,7 @@ proptest! {
 #[test]
 fn a_change_of_the_delay_is_never_read_over() {
     let zigzag = |target: usize| {
-        let points = (0..9).map(|at| (at * 1_500, if at % 2 == 0 { 0.2 } else { 0.7 }, false));
+        let points = (0..9).map(|at| (at * 1_500, if at % 2 == 0 { 0.2 } else { 0.7 }, Some(0.0)));
         (1, target, points.collect())
     };
     let lanes: Vec<Drawn> = (0..TARGETS.len()).map(zigzag).collect();
@@ -329,7 +329,7 @@ fn a_seek_under_an_lfo_is_never_read_over() {
 /// バイパスした EQ の値を、線が動かす。EQ は値の動くフレームもまとめて通すが、バイパスしているあいだは、音に触らない。
 #[test]
 fn a_line_on_a_bypassed_equalizer_leaves_the_sound_alone() {
-    let lanes = [(1, 7, vec![(0, 0.0, false)])];
+    let lanes = [(1, 7, vec![(0, 0.0, Some(0.0))])];
     let acts = vec![
         (0, Act::Bypass(8, true)),
         (0, Act::Queue(2, 0.0005)),
@@ -344,7 +344,11 @@ fn a_line_on_a_bypassed_equalizer_leaves_the_sound_alone() {
 fn a_corner_inside_the_first_frame_is_read_from_its_head() {
     let corner = |target: usize| {
         // 1 フレームは、1/40000 拍より長い。
-        let points = vec![(0, 0.5, false), (1, 0.502, false), (9_000, 0.9, false)];
+        let points = vec![
+            (0, 0.5, Some(0.0)),
+            (1, 0.502, Some(0.0)),
+            (9_000, 0.9, Some(0.0)),
+        ];
         (1, target, points)
     };
     let lanes: Vec<Drawn> = (0..TARGETS.len()).map(corner).collect();

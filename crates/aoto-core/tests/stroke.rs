@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use aoto_core::{
-    along_the_song, merged, Automated, Beats, Command, DeviceKind, Envelope, EnvelopePoint,
+    along_the_song, merged, Automated, Beats, Bend, Command, DeviceKind, Envelope, EnvelopePoint,
     MixParam, ParamId, ParamValue, Passage, PointShape, Session, Stroke, Written,
     MAX_ENVELOPE_POINTS, STEP, TICKS_PER_BEAT,
 };
@@ -116,9 +116,17 @@ impl Knob {
         let next = points[from + 1..].first().map(|own| own.0);
         let next = next.and_then(|at| points.iter().rfind(|own| own.0 == at));
         match next {
-            Some((next, to, _)) if shape == PointShape::Linear => {
+            Some((next, to, _)) => {
+                let PointShape::Line(bend) = shape else {
+                    return number(value);
+                };
                 let part = (tick - at) as f64 / (next - at) as f64;
                 let (from, to) = (f64::from(number(value)), f64::from(number(*to)));
+                let part = if bend.is_none() {
+                    part
+                } else {
+                    aoto_cases::bent(bend.get(), to > from, part)
+                };
                 #[expect(clippy::cast_possible_truncation, reason = "2 つの値のあいだ")]
                 if self.log {
                     (from * (to / from).powf(part)) as f32
@@ -126,7 +134,7 @@ impl Knob {
                     (from + (to - from) * part) as f32
                 }
             }
-            _ => number(value),
+            None => number(value),
         }
     }
 
@@ -137,7 +145,7 @@ impl Knob {
         let next = points.get(from + 1)?.0;
         // 同じ tick の点は、最後のものだけが鳴る。
         let to = *points.iter().rfind(|point| point.0 == next)?;
-        (own.2 == PointShape::Linear && own.0 < tick).then_some((own, to))
+        (matches!(own.2, PointShape::Line(_)) && own.0 < tick).then_some((own, to))
     }
 }
 
@@ -170,8 +178,25 @@ fn touched(knob: &Knob, moves: &[(Beats, ParamValue)], elapsed: u64) -> f64 {
     }
 }
 
-/// 前の点の並び: 刻み ([`UNIT`]) と、そこから何 tick ずらすかと、位置と、線か。
-type Old = Vec<(u64, u64, f64, bool)>;
+/// 前の点の並び: 刻み ([`UNIT`]) と、そこから何 tick ずらすかと、位置と、線ならその曲がり。
+type Old = Vec<(u64, u64, f64, Option<f64>)>;
+
+/// 線の引けない値なら、いつも段。
+fn shape(knob: &Knob, bend: Option<f64>) -> PointShape {
+    let bend = bend.filter(|_| knob.line);
+    bend.map_or(PointShape::Hold, |own| {
+        PointShape::Line(Bend::new(own).expect("a bend"))
+    })
+}
+
+fn bend() -> impl Strategy<Value = Option<f64>> {
+    prop_oneof![
+        3 => Just(None),
+        2 => Just(Some(0.0)),
+        4 => (-1.0..=1.0f64).prop_map(Some),
+        1 => prop::sample::select(vec![Some(-1.0), Some(1.0)]),
+    ]
+}
 
 fn stroke(target: Automated, moves: &[(Beats, ParamValue)], joined: u64) -> Stroke {
     let mut own = Stroke::new(target);
@@ -193,15 +218,11 @@ fn check(
 ) -> Result<(), TestCaseError> {
     let mut points: Vec<EnvelopePoint> = old
         .iter()
-        .map(|(at, off, share, line)| EnvelopePoint {
+        .map(|(at, off, share, bend)| EnvelopePoint {
             // 1 tick に満たない違いの点も、書ける。
             beat: Beats::from_ticks(at * UNIT).to_f64() + *off as f64 * 1e-8,
             value: knob.value(*share),
-            shape: if *line && knob.line {
-                PointShape::Linear
-            } else {
-                PointShape::Hold
-            },
+            shape: shape(knob, *bend),
         })
         .collect();
     points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
@@ -294,10 +315,16 @@ fn check(
 
 fn old() -> impl Strategy<Value = Old> {
     let off = prop_oneof![3 => Just(0), 2 => 0u64..40];
-    let point = (0u64..3_000, off, 0.0..=1.0f64, any::<bool>());
+    let point = (0u64..3_000, off, 0.0..=1.0f64, bend());
     let near = (0u64..3_000, 1u64..6, 0.0..=1.0f64).prop_map(|(at, count, share)| {
-        let own = (0..count)
-            .map(move |own| (at, own * 3, (share + own as f64 * 0.17) % 1.0, own % 2 == 0));
+        let own = (0..count).map(move |own| {
+            (
+                at,
+                own * 3,
+                (share + own as f64 * 0.17) % 1.0,
+                (own % 2 == 0).then_some(share * 2.0 - 1.0),
+            )
+        });
         own.collect::<Vec<_>>()
     });
     (
@@ -397,7 +424,7 @@ fn a_straight_move_leaves_its_ends() {
         .iter()
         .map(|own| format!("{}:{}:{:?}", own.beat, own.value, own.shape))
         .collect();
-    assert_eq!(own, ["0:0:Linear", "1:1:Hold", "1.5:0:Hold"]);
+    assert_eq!(own, ["0:0:Line(Bend(0.0))", "1:1:Hold", "1.5:0:Hold"]);
 }
 
 /// ゆっくり曲がる動きの、どの隣どうしもほぼまっすぐでも、まとめた線は、どの動きからも 1 刻みより離れない: 捨てた動きを、忘れない。
@@ -450,7 +477,9 @@ fn a_knob_holds_its_value_between_two_moves_far_apart() {
         .collect();
     let own = stroke(PAN, &moves, beats(0.04).ticks());
     let points = whole(merged(None, 0.0.into(), Beats::whole(4), &own, beats(1.0)));
-    assert!(points.iter().all(|own| own.shape == PointShape::Hold));
+    assert!(points
+        .iter()
+        .all(|own| matches!(own.shape, PointShape::Hold)));
 }
 
 #[test]
@@ -664,10 +693,10 @@ proptest! {
     ) {
         let knob = &knobs()[knob];
         let turn = (from.max(began), from.max(began) + long);
-        let mut points: Vec<EnvelopePoint> = old.iter().map(|(at, _, share, line)| EnvelopePoint {
+        let mut points: Vec<EnvelopePoint> = old.iter().map(|(at, _, share, bend)| EnvelopePoint {
             beat: Beats::from_ticks(at * UNIT).to_f64(),
             value: knob.value(*share),
-            shape: if *line && knob.line { PointShape::Linear } else { PointShape::Hold },
+            shape: shape(knob, *bend),
         }).collect();
         points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         points.dedup_by(|a, b| a.beat.to_bits() == b.beat.to_bits());

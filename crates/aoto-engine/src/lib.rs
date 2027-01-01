@@ -801,8 +801,10 @@ impl Engine {
         self.slots.seat(plan);
         if halted || sought || turn == Turn::Retriggered {
             self.pass_from(position, false);
-        } else if let Some(before) = before.filter(|before| before.bpm() != bpm) {
-            self.past.push(before);
+        } else if let Some((before, now)) = before.as_ref().zip(self.transport.timeline()) {
+            if before.plain() != now.plain() {
+                self.past.push(before.plain().clone());
+            }
         }
         let hearing = output.zip(self.transport.timeline());
         let now = Now {
@@ -852,9 +854,20 @@ impl Engine {
         self.enter(plan, whose, Beats::ZERO, quiet);
     }
 
+    /// 曲の時計のテンポを、発音の側にも伝える。同じ中身の計画を、いま受け取ったときと同じになる。
+    fn follow_tempo(&mut self) {
+        if let Some(timeline) = self.transport.timeline() {
+            self.tuning.set_tempo(timeline.bpm().get());
+        }
+    }
+
     /// このフレームで起きることを済ませる (多くても 2 つ)。返すのは、ループを折り返したなら、その始まりと戻した長さと、
     /// クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
     fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Beats) {
+        if let Some(ended) = self.transport.cross(plan.time(), self.frame) {
+            self.past.push(ended);
+            self.follow_tempo();
+        }
         let (mut wrapped, mut lead) = (None, Beats::ZERO);
         for _ in 0..2 {
             let Some(jump) = self
@@ -864,6 +877,7 @@ impl Engine {
                 break;
             };
             self.work.jumps += 1;
+            self.follow_tempo();
             match jump {
                 Jump::Rolled => self.pass_here(),
                 Jump::Aligned { from, to } => {

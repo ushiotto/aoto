@@ -608,7 +608,7 @@ fn envelope_point(value: BoxedStrategy<ParamValue>) -> impl Strategy<Value = Env
         4 => 0.0f64..5.0,
         1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5, 1_000_001.0]),
     ];
-    let shape = prop_oneof![Just(PointShape::Hold), Just(PointShape::Linear)];
+    let shape = prop_oneof![Just(PointShape::Hold), Just(PointShape::LINEAR)];
     (beat, value, shape).prop_map(|(beat, value, shape)| EnvelopePoint { beat, value, shape })
 }
 

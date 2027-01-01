@@ -675,6 +675,33 @@ fn only_the_removal_module_takes_names_off_the_disk() {
     assert!(seen.contains("crates/aoto-file/src/dir.rs"), "{seen:?}");
 }
 
+/// 途中でテンポの変わる曲を作るもの。
+const CHANGING_TEMPOS: [&str; 3] = ["with_tempo(", "Tempo::changing(", "TempoMap::new("];
+
+/// 途中のテンポの変化は、録音・再生位置・書き出しが正しくなるまで (#306 の T3c)、だれの手にも届かない: 出荷するコードに、それを作るところはない。
+/// 音声スレッドの時計はもう越えられるが、途中から鳴る音も、ワープも、曲の長さも、まだ正しくない。
+#[test]
+fn nobody_can_reach_a_change_of_tempo_yet() {
+    let (seen, elsewhere) = callers(
+        &CHANGING_TEMPOS,
+        &[
+            ("crates/aoto-core/src/song_time.rs", "テストから入れる口"),
+            ("crates/aoto-core/src/time.rs", "並びの型"),
+            ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
+        ],
+    );
+    assert!(
+        elsewhere.is_empty(),
+        "途中でテンポの変わる曲を作っています:\n{}\n\
+         まだ正しく鳴らないところがあります (#306)。残りを直してから、コマンドとファイルの版と一緒に入れて、この検査を消してください。",
+        elsewhere.join("\n")
+    );
+    // 検査が何も見なくなっていないこと。
+    assert!(seen.contains("crates/aoto-engine/src/plan.rs"), "{seen:?}");
+    let song = aoto_core::Session::demo();
+    assert!(song.project().time().tempo().is_constant());
+}
+
 /// 名前を付け替えるときに、動かしたものが思ったとおりのファイルかを確かめる場所は、1 つだけ。
 #[test]
 fn only_the_moves_module_renames_files() {
