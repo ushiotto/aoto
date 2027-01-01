@@ -290,7 +290,7 @@ pub(crate) fn midi_import(from: usize, channel: Option<u8>) -> Request {
 }
 
 /// 途中のテンポの変化も、曲の `at` から置く。
-pub(crate) fn midi_import_paced(at: SongPosition) -> Request {
+pub(crate) fn midi_import_paced(at: aoto_core::SongPosition) -> Request {
     let Request::MidiImport { order, expected } = midi_import(1, None) else {
         panic!("midi_import は、midi_import を作る");
     };

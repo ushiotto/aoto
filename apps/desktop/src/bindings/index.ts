@@ -181,6 +181,8 @@ export type { MidiPlaced } from "./MidiPlaced";
 export type { MidiPort } from "./MidiPort";
 export type { MidiPortState } from "./MidiPortState";
 export type { MidiStatus } from "./MidiStatus";
+export type { MidiTempos } from "./MidiTempos";
+export type { MidiTemposPlaced } from "./MidiTemposPlaced";
 export type { MidiTrack } from "./MidiTrack";
 export type { MidiWhat } from "./MidiWhat";
 export type { MidiWritten } from "./MidiWritten";
