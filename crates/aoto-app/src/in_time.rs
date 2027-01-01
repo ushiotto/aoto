@@ -1,0 +1,232 @@
+//! 取り込む前の音を、曲のテンポで鳴らす: 音を全部読み、オーディオクリップ 1 つの曲を作って、エンジンで鳴らしたものを渡す。
+//!
+//! 高さは変わらない。伸び縮みは、取り込んでワープしたクリップと同じもの: ここに、別の伸ばし方はない。
+//! テンポは、ファイルの名前に書いてあるものが先で、なければ推定。分からない音と、長すぎる音は、もとの速さのまま渡し、そう言う。
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+
+use aoto_core::{
+    AssetSource, Bpm, Command, Identity, Launch, Runtime, SampleRate, Session, MAX_CLIP_BEATS,
+};
+use aoto_engine::{render_blocks, Export};
+use aoto_file::sounds::Listener;
+use aoto_ipc::{OwnSpeed, PreviewTempo, Refusal, TempoEstimate, TempoSource};
+use aoto_pcm::{resident_bytes, Loader, Pcm, Samples, Shelf, SoundKey};
+
+use crate::plays::{Play, Pulse};
+use crate::{refusal, tempos, Error};
+
+/// 曲のテンポで鳴らすために読む音の、大きさの上限。
+pub const IN_TIME_BYTES: u64 = 64 << 20;
+
+/// 音を渡すときの、ひとかたまり (フレーム)。
+const BLOCK: usize = 1_024;
+
+/// どの音も、左右の 2 つで受け取る ([`Listener::hear`])。
+const CHANNELS: u16 = 2;
+
+/// 全部読むまで、渡さずに持っておく。大きすぎると分かったら、もとの速さで渡し始める。
+struct Gather<'a> {
+    to: &'a mut dyn Listener,
+    told: &'a mut dyn FnMut(PreviewTempo),
+    rate: u32,
+    frames: Vec<[f32; 2]>,
+    passing: bool,
+}
+
+impl Gather<'_> {
+    fn at_own_speed(&mut self, why: OwnSpeed) -> bool {
+        (self.told)(PreviewTempo::Own { why });
+        self.pass()
+    }
+
+    /// 持っているものを、そのまま渡す。
+    fn pass(&mut self) -> bool {
+        self.passing = true;
+        let frames = std::mem::take(&mut self.frames);
+        self.to.start(self.rate) && frames.chunks(BLOCK).all(|block| self.to.hear(block))
+    }
+}
+
+impl Listener for Gather<'_> {
+    fn start(&mut self, rate: u32) -> bool {
+        self.rate = rate;
+        true
+    }
+
+    fn hear(&mut self, frames: &[[f32; 2]]) -> bool {
+        if self.passing {
+            return self.to.hear(frames);
+        }
+        self.frames.extend_from_slice(frames);
+        let bytes = resident_bytes(self.frames.len() as u64, CHANNELS);
+        bytes <= IN_TIME_BYTES || self.at_own_speed(OwnSpeed::TooLong)
+    }
+}
+
+impl Play {
+    /// [`Play::run`] と同じだが、曲のテンポ `song` で鳴らしたものを、レート `rate` で渡す。`told` には、渡し始める前に 1 度、
+    /// どの速さで鳴らすかを言う。テンポが曲と同じ音は、ファイルの値のまま渡す。
+    ///
+    /// # Errors
+    ///
+    /// [`Play::run`] と同じ。
+    pub fn run_in_time(
+        self,
+        (song, rate): (Bpm, SampleRate),
+        told: &mut dyn FnMut(PreviewTempo),
+        listener: &mut dyn Listener,
+    ) -> Result<bool, Refusal> {
+        let (path, pulse) = (self.path().to_owned(), self.pulse());
+        let mut gather = Gather {
+            to: listener,
+            told,
+            rate: 0,
+            frames: Vec::new(),
+            passing: false,
+        };
+        let whole = self.run(&mut gather)?;
+        if !whole || gather.passing {
+            return Ok(whole);
+        }
+        let render = || in_time(gather, &path, &pulse, song, rate);
+        let ended = catch_unwind(AssertUnwindSafe(render)).unwrap_or(Err(Error::JobBroke));
+        ended.map_err(|error| refusal(&error))
+    }
+}
+
+/// 読み終わった音を、曲のテンポで渡す。
+fn in_time(
+    mut gather: Gather<'_>,
+    path: &Path,
+    pulse: &Pulse,
+    song: Bpm,
+    rate: SampleRate,
+) -> Result<bool, Error> {
+    let Some(pcm) = loaded(&gather) else {
+        return Ok(gather.at_own_speed(OwnSpeed::TooLong));
+    };
+    let named = path.file_name().map(|name| name.to_string_lossy());
+    let named = named.and_then(|name| Bpm::in_file_name(&name));
+    let (from, by) = match named {
+        Some(named) => (named, TempoSource::Name),
+        None => match tempos::estimate(pcm.beat(&(0..pcm.frames()))) {
+            TempoEstimate::Known { bpm, .. } => (bpm, TempoSource::Estimate),
+            TempoEstimate::Unknown { why } => {
+                return Ok(gather.at_own_speed(OwnSpeed::NoTempo { why }));
+            }
+        },
+    };
+    let followed = PreviewTempo::Followed { from, by, song };
+    if from == song {
+        (gather.told)(followed);
+        return Ok(gather.pass());
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "上限があるので、2^53 よりずっと短い"
+    )]
+    let beats = pcm.frames() as f64 / f64::from(gather.rate) * from.get() / 60.0;
+    // 終わりで頭へ戻って、また鳴り始めないように、音より必ず長くする。
+    let length = beats.floor() + 1.0;
+    if length > MAX_CLIP_BEATS {
+        return Ok(gather.at_own_speed(OwnSpeed::TooLong));
+    }
+    gather.frames = Vec::new();
+    let (session, samples) = one_clip(pcm, (from, song), length)?;
+    let project = session.project();
+    let launch = Launch::Clip {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let runtime = Runtime::launching(project, &[launch])?;
+    let export = Export {
+        samples: &samples,
+        ..Export::PLAIN
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "正で、上限のある長さ"
+    )]
+    let frames = (beats * 60.0 / song.get() * f64::from(rate.hz())).ceil() as usize;
+    (gather.told)(followed);
+    if !gather.to.start(rate.hz()) {
+        return Ok(false);
+    }
+    let listener = gather.to;
+    let heard = |block: &[f32]| {
+        // 計算しているあいだも、答えないディスクとは見なさせない。
+        pulse.rest();
+        if !pulse.is_cancelled() && listener.hear(block.as_chunks::<2>().0) {
+            Ok(())
+        } else {
+            Err(())
+        }
+    };
+    Ok(render_blocks(project, &runtime, rate.hz(), frames, export, heard).is_ok())
+}
+
+/// 鳴らせる形にした音。メモリが足りなければ `None`。
+fn loaded(gather: &Gather<'_>) -> Option<Pcm> {
+    let rate = SampleRate::new(gather.rate).ok()?;
+    let mut loader = Loader::new(gather.frames.len() as u64, CHANNELS, rate)?;
+    let mut block = Vec::with_capacity(BLOCK * 2);
+    for frames in gather.frames.chunks(BLOCK) {
+        block.clear();
+        block.extend(frames.iter().flatten().map(|value| f64::from(*value)));
+        loader.push(&block);
+    }
+    loader.finish()
+}
+
+/// 音 `pcm` をもとのテンポ `from` でワープした、長さ `length` 拍のクリップ 1 つだけの、テンポ `song` の曲。
+fn one_clip(pcm: Pcm, (from, song): (Bpm, Bpm), length: f64) -> Result<(Session, Samples), Error> {
+    let frames = pcm.frames() as u64;
+    let source = AssetSource {
+        name: "preview.wav".to_owned(),
+        // 外へは出ない、仮の名前。大きさは、この長さの音が入るだけ。
+        content: Identity::from_digest(resident_bytes(frames, CHANNELS), [0; 32]),
+        channels: CHANNELS,
+        sample_rate: pcm.rate().hz(),
+        frames,
+    };
+    let (track, name) = (|| 1.into(), || "preview".to_owned());
+    let mut session = Session::default();
+    for command in [
+        Command::TempoSet { bpm: song.get() },
+        Command::AudioTrackAdd { name: name() },
+        Command::SceneAdd { name: name() },
+        Command::AssetAdd {
+            source: Box::new(source.clone()),
+        },
+        Command::ClipSetAudio {
+            track: track(),
+            scene: 1.into(),
+            asset: 1.into(),
+            name: None,
+        },
+        Command::ClipSetWarpTempo {
+            track: track(),
+            scene: 1.into(),
+            bpm: from.get(),
+        },
+        Command::ClipSetLength {
+            track: track(),
+            scene: 1.into(),
+            beats: length,
+        },
+    ] {
+        session.dispatch(&command)?;
+    }
+    let bytes = resident_bytes(source.frames, CHANNELS);
+    let mut shelf = Shelf::new(bytes);
+    let room = shelf.reserve(bytes).map_err(|_| Error::JobBroke)?;
+    (shelf.insert(room, source.content, pcm)).map_err(|_| Error::JobBroke)?;
+    Ok((session, shelf.lend([SoundKey::from(&source)])))
+}
+
+#[cfg(test)]
+#[path = "in_time_tests.rs"]
+mod tests;

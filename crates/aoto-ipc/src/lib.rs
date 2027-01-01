@@ -121,7 +121,8 @@ pub use presets::{
     PresetSeen, PresetState, SoundDepth, SoundUse,
 };
 pub use preview::{
-    Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
+    OwnSpeed, Preview, PreviewChange, PreviewMeter, PreviewSettings, PreviewSound, PreviewState,
+    PreviewTempo,
 };
 pub use reason::{AppReason, DiskRefusal, PresetPlace, StopReason};
 pub use recording::{

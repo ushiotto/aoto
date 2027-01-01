@@ -178,6 +178,7 @@ fn level_of(level_db: i32) -> Request {
         change: PreviewChange {
             level_db: Some(level_db),
             on_choosing: None,
+            follow_tempo: None,
         },
     }
 }
@@ -905,36 +906,6 @@ fn waiting_at_a_full_queue_loses_no_frame() {
     }
 }
 
-/// 設定は、アプリの設定ファイルに残る。範囲の外と、変えるもののない依頼は、何も変えない。
-#[test]
-fn the_settings_are_kept_and_bad_ones_are_refused() {
-    let rig = Rig::new();
-    let wanted = PreviewSettings {
-        level_db: -20,
-        on_choosing: true,
-    };
-    let change = PreviewChange {
-        level_db: Some(-20),
-        on_choosing: Some(true),
-    };
-    let report = rig.run(&Request::SoundPlaySet { change }).audio;
-    assert_eq!(report.expect("audio").status.preview.settings, wanted);
-    let kept = || Preferences::at(rig.dir.join("preferences.json")).load();
-    assert_eq!(kept().settings.preview, wanted);
-    for level in [1, -71] {
-        assert_eq!(rig.refused(&level_of(level)), AudioRefusalReason::BadLevel);
-    }
-    let nothing = Request::SoundPlaySet {
-        change: PreviewChange::default(),
-    };
-    assert_eq!(rig.refused(&nothing), AudioRefusalReason::EmptyChange);
-    assert_eq!(rig.preview().settings, wanted);
-    assert_eq!(kept().settings.preview, wanted);
-    // 次の音は、その大きさで鳴る。
-    rig.play_and_read(&rig.sound("a.wav", RATE, &[(4_800, 0.5)]));
-    assert!(near(rig.pump(BLOCK)[400], at_level(0.5, -20.0)));
-}
-
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Play(usize),
@@ -1095,3 +1066,9 @@ fn the_rate_of_the_stream_is_the_rate_of_the_preview() {
     assert!(near(out[4_300], at_level(0.5, -12.0)));
     assert!(out[4_410..].iter().all(|value| *value == 0.0));
 }
+
+#[path = "previews_in_time_tests.rs"]
+mod in_time;
+
+#[path = "previews_settings_tests.rs"]
+mod settings;

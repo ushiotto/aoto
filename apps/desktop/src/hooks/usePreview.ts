@@ -3,6 +3,7 @@ import { seeStatus, NO_AUDIO } from "../logic/audio";
 import { foundWhy } from "../logic/foundWhy";
 import {
   choosingToggle,
+  followToggle,
   askedFor,
   hearingOf,
   isSame,
@@ -36,6 +37,8 @@ export interface Previewing extends Hearing {
   step: (direction: Direction) => void;
   /** 「選んだら鳴らす」を切り替える。 */
   toggle: () => void;
+  /** 「曲に合わせる」を切り替える。 */
+  follow: () => void;
   /** `sound` を選んだ。「選んだら鳴らす」が入なら、鳴らす。`resting` なら、選び替えるのが止まってから。 */
   picked: (sound: Sound, resting: boolean) => void;
 }
@@ -123,6 +126,9 @@ export function usePreview(
     },
     toggle: () => {
       ask(choosingToggle);
+    },
+    follow: () => {
+      ask(followToggle);
     },
     picked: (sound, resting) => {
       if (!onChoosing) return;

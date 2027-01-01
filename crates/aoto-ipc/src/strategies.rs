@@ -328,10 +328,16 @@ fn play() -> impl Strategy<Value = Request> {
 
 fn preview_change() -> impl Strategy<Value = PreviewChange> {
     let level = prop::option::of(-72_i32..=2);
-    (level, prop::option::of(any::<bool>())).prop_map(|(level_db, on_choosing)| PreviewChange {
-        level_db,
-        on_choosing,
-    })
+    (
+        level,
+        prop::option::of(any::<bool>()),
+        prop::option::of(any::<bool>()),
+    )
+        .prop_map(|(level_db, on_choosing, follow_tempo)| PreviewChange {
+            level_db,
+            on_choosing,
+            follow_tempo,
+        })
 }
 
 /// MIDI の入力の `id`。実行する側の代わりは、前の 2 つだけがつながっていることにする。

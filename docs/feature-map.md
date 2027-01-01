@@ -433,6 +433,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundWave | button | `もう 1 度` | クリック | `sound_outline` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings › Stepper | button | `取り込む前の音を鳴らす大きさを下げる` | クリック | `sound_play_set` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings › Stepper | button | `取り込む前の音を鳴らす大きさを上げる` | クリック | `sound_play_set` |
+| Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings | button | `曲に合わせる` | クリック | `sound_play_set` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundSettings | button | `選んだら鳴らす` | クリック | `sound_play_set` |
 | Workspace › Desk › DrivenBy › SidePanel › BrowserPanel › FoundSound › FoundPlay | button | `Amen.wav を止める` | クリック | `sound_stop` |
 | (ウィンドウ全体) | (キー) | `↓` | 見つけた音の一覧で押す | — (画面の中だけ) |
