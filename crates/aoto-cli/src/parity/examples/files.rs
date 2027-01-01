@@ -36,6 +36,18 @@ pub(crate) fn files() -> Vec<(Request, bool)> {
         ok(Command::Undo),
         (midi_import(1, None), true),
         ok(Command::Undo),
+        (midi_import_paced(SongPosition::START), true),
+        ok(Command::Undo),
+        (
+            midi_import_paced(SongPosition::Bar {
+                bar: 3,
+                beat: 1,
+                tick: 0,
+            }),
+            true,
+        ),
+        ok(Command::Undo),
+        (midi_import_paced(SongPosition::Beats(-1.0)), false),
         ok(Command::Undo),
         // オーディオクリップ。足したトラックごと消して、はじめに戻す。
         ok(Command::AssetAdd {

@@ -283,8 +283,21 @@ pub(crate) fn midi_import(from: usize, channel: Option<u8>) -> Request {
             channel,
             track: 4.into(),
             scene: 1.into(),
+            tempos_at: None,
         },
         expected: Expected::NOTHING,
+    }
+}
+
+/// 途中のテンポの変化も、曲の `at` から置く。
+pub(crate) fn midi_import_paced(at: SongPosition) -> Request {
+    let Request::MidiImport { order, expected } = midi_import(1, None) else {
+        panic!("midi_import は、midi_import を作る");
+    };
+    let tempos_at = Some(at);
+    Request::MidiImport {
+        order: MidiOrder { tempos_at, ..order },
+        expected,
     }
 }
 

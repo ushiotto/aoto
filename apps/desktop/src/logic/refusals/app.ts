@@ -82,6 +82,7 @@ const PLAIN: Readonly<Record<Plain["name"], string>> = {
   no_note_to_write: "書き出すノートがありません",
   long_midi: "ノートが多すぎて、1 つの MIDI ファイルに書けません。クリップを 1 つずつ書き出してください",
   long_rest: "休みが長すぎて、MIDI ファイルに書けません。配置の間を詰めるか、クリップを 1 つずつ書き出してください",
+  long_midi_tempos: "MIDI ファイルが長すぎて、テンポの変化を曲に置けません。テンポを入れなければ、ノートは置けます",
   silent_bounce: "そこでは音が鳴らないので、バウンスするものがありません",
   silent_cut: "切る範囲に音がないので、表にするものがありません。範囲を動かしてください",
   is_key:
@@ -108,6 +109,10 @@ function measuredText(why: Exclude<WorkReason, Plain>): string {
   switch (why.name) {
     case "too_many_midi_notes":
       return `ノートが ${why.of.found} 個あります。1 つのクリップに入るのは ${LIMITS.clip_notes} 個までなので、取り込んでいません。書き出したソフトで分けるか、チャンネルを 1 つだけ選んでください`;
+    case "midi_tempo_outside":
+      return `ファイルのテンポが、${why.of.count} か所で、曲に使える範囲の外になります (はじめは ${why.of.beat.toFixed(1)} 拍めの ${why.of.bpm.toFixed(1)} BPM)。取り込んでいません。テンポを入れなければ、ノートは置けます`;
+    case "too_many_midi_tempos":
+      return `ファイルのテンポの変化 ${why.of.found} 個と、曲に残る ${why.of.others} 個を合わせると、上限の ${LIMITS.tempo_changes} 個を超えるので、取り込んでいません。テンポを入れなければ、ノートは置けます`;
     case "long_bounce":
       return `${why.of.turns} 周すると ${why.of.beats} 拍になり、クリップの長さの上限を超えます。周の数を減らしてください`;
     case "unread_sounds":

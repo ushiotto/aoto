@@ -233,7 +233,10 @@ impl App {
                 let empty = project.empty_audio_slot((*track).into(), (*scene).into());
                 empty.is_err().then_some(Stopped::SlotLost)
             }
-            Commit::MidiImport(track, scene) => {
+            Commit::MidiImport {
+                slot: (track, scene),
+                ..
+            } => {
                 let empty = project.empty_note_slot((*track).into(), (*scene).into());
                 empty.is_err().then_some(Stopped::SlotLost)
             }
@@ -337,9 +340,12 @@ impl App {
         order: &MidiOrder,
     ) -> Result<Begun, Error> {
         let project = self.document.session().project();
-        let (track, scene) = project.empty_note_slot(order.track, order.scene)?;
-        let commit = Commit::MidiImport(track, scene);
-        let want = MidiWant::Clip(order.from, order.channel);
+        let slot = project.empty_note_slot(order.track, order.scene)?;
+        // 小節で言われた位置は、頼まれたときの拍子で決める: 読んでいるあいだの編集では、動かない。
+        let at = order.tempos_at.map(|at| at.resolve(&project.meter()));
+        let tempos_at = at.transpose()?;
+        let want = MidiWant::Clip(order.from, order.channel, tempos_at.is_some());
+        let commit = Commit::MidiImport { slot, tempos_at };
         self.read_midi(request, &order.path, commit, want)
     }
 }

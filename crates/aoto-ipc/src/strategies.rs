@@ -616,13 +616,22 @@ fn several() -> impl Strategy<Value = Request> {
 fn midi_file() -> impl Strategy<Value = Request> {
     let path = Just(PathBuf::from("/nowhere/at-all.mid"));
     let channel = proptest::option::of(0_u8..18);
-    let order = (path.clone(), 0_usize..4, channel, 0_usize..4, 0_usize..3);
-    let order = order.prop_map(|(path, from, channel, track, scene)| MidiOrder {
+    let at = proptest::option::of((0.0..40.0).prop_map(SongPosition::Beats));
+    let order = (
+        path.clone(),
+        0_usize..4,
+        channel,
+        0_usize..4,
+        0_usize..3,
+        at,
+    );
+    let order = order.prop_map(|(path, from, channel, track, scene, tempos_at)| MidiOrder {
         path,
         from,
         channel,
         track: track.into(),
         scene: scene.into(),
+        tempos_at,
     });
     let what = prop_oneof![
         Just(MidiWhat::Song),

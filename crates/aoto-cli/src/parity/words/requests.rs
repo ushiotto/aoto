@@ -100,6 +100,7 @@ pub(crate) fn midi_words(order: &MidiOrder) -> Vec<String> {
         format!("--from={}", order.from),
     ];
     line.extend(order.channel.map(|own| format!("--channel={own}")));
+    line.extend(order.tempos_at.map(|own| format!("--tempos-at={own}")));
     line
 }
 

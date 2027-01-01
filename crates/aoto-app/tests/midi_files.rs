@@ -72,6 +72,7 @@ fn import(path: PathBuf, from: usize, track: usize) -> Request {
             channel: None,
             track: track.into(),
             scene: 1.into(),
+            tempos_at: None,
         },
         expected: Expected::NOTHING,
     }
