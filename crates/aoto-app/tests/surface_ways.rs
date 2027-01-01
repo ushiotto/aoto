@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use aoto_app::surface::{Input, Operator, Sight, Surface};
 use aoto_app::App;
-use aoto_core::{share_of, share_of_pair, Command, MidiMessage, Session};
+use aoto_core::{
+    share_of, share_of_pair, Command, Host, LineHome, MidiMessage, ParamId, ParamValue, Session,
+};
 use aoto_ipc::Request;
 use proptest::prelude::*;
 
@@ -225,6 +227,79 @@ fn two_encoders_on_one_target_add_up_in_one_step_of_undo() {
     assert_eq!(stage.pan(), 0.5);
 }
 
+/// 線が動かしている先は、線のいまの値からではなく、しまってある値 (画面のつまみが出しているもの) から数える。触ったところから、手の上書き。
+#[test]
+fn an_encoder_on_a_line_counts_from_the_stored_value() {
+    let mut stage = Stage::new(&[("1/cc-twos/16", PAN)]);
+    // 曲の線は、止まっていても動かしている。
+    stage.edit(Command::EnvelopeSet {
+        track: 1.into(),
+        scene: LineHome::Song,
+        target: "track_mix/pan".parse().expect("target"),
+        points: vec!["0:0.5".parse().expect("point")],
+    });
+    let taken = |stage: &Stage| stage.app.document().session().runtime().overrides().len();
+    assert_eq!((stage.pan(), taken(&stage)), (0.5, 0));
+    stage.cc(16, 1);
+    stage.run();
+    assert!(near(stage.pan(), 0.5 + 1.0 / 128.0), "{}", stage.pan());
+    assert_eq!(taken(&stage), 1);
+}
+
+/// マクロとその先を 2 つのつまみで回す: どちらも自分の値から数え、先のつまみはマクロの位置を動かさない。先は、マクロが回したところから
+/// 続く。どこで区切って当てても同じ。
+#[test]
+fn encoders_on_a_macro_and_its_target_do_not_pull_each_other() {
+    let track = Host::Track(1.into());
+    let (rack, device, param) = (1.into(), 2.into(), ParamId::DriveDb);
+    let knobs = [
+        ("1/cc-twos/16", "macro/1/1.1"),
+        ("1/cc-twos/17", "device_param/1/2/drive_db"),
+    ];
+    for (split, macro_first) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut stage = Stage::new(&[]);
+        let (first, last, name) = (2.into(), 4.into(), None);
+        stage.edit(Command::RackGroup { track, first, last });
+        stage.edit(Command::MacroAdd { track, rack, name });
+        stage.edit(Command::MacroMap {
+            track,
+            r#macro: "1.1".parse().expect("macro"),
+            device,
+            param,
+            from: None,
+            to: None,
+        });
+        for (source, target) in knobs {
+            let source = source.parse().expect("source");
+            let target = target.parse().expect("target");
+            stage.edit(Command::MappingAdd { source, target });
+        }
+        let order = if macro_first {
+            [(16, 32), (17, 3)]
+        } else {
+            [(17, 3), (16, 32)]
+        };
+        for (controller, steps) in order {
+            stage.cc(controller, steps);
+            if split {
+                stage.run();
+            }
+        }
+        stage.run();
+        let project = stage.app.document().session().project();
+        let own = &project.tracks[0].racks[0].macros[0];
+        assert_eq!(own.value, 0.25, "{split} {macro_first}");
+        let led = ParamValue::Number(own.targets[0].at(0.25));
+        let expected = if macro_first {
+            project.mappings[1].stepped(led, 3)
+        } else {
+            Some(led)
+        };
+        let found = project.tracks[0].devices[1].settings.get(param);
+        assert_eq!(found, expected, "{split} {macro_first}");
+    }
+}
+
 /// 覚えるあいだに動かしたものは、いつも、ふつうの CC になる。もう動かせるつまみなら、足さない。
 #[test]
 fn learning_makes_a_plain_cc_and_no_second_mapping_of_the_same_knob() {
@@ -258,8 +333,10 @@ proptest! {
         }
         stage.run();
         prop_assert!(near(stage.pan(), 1.0));
+        // フェーダーが、前にいたところ。まだ当てていないこともある。
+        let mut before = 1.0f64;
         for (upper, lower, halfway, whole) in places {
-            let (before, aim) = (stage.pan(), share_of_pair(upper, lower));
+            let aim = share_of_pair(upper, lower);
             stage.cc(7, upper);
             if halfway {
                 stage.run();
@@ -272,6 +349,7 @@ proptest! {
                 stage.run();
                 prop_assert!(near(stage.pan(), aim));
             }
+            before = aim;
         }
     }
 

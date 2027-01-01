@@ -533,6 +533,29 @@ impl Mapping {
         }
     }
 
+    /// `moved` を `value` にすると、この割り当ての先が取る値: 同じ先なら `value`、`moved` がこの先を動かすマクロなら、マクロが回す値。
+    /// 関わりがなければ `None`。
+    #[must_use]
+    pub fn led_by(
+        &self,
+        project: &Project,
+        moved: MappedTo,
+        value: ParamValue,
+    ) -> Option<ParamValue> {
+        if moved == self.target {
+            return Some(value);
+        }
+        let (MapTarget::Macro { track, r#macro: id }, MapTarget::DeviceParam { device, param, .. }) =
+            (moved, self.target)
+        else {
+            return None;
+        };
+        let own = project.find_macro(track.into(), MacroRef::Id { id }).ok()?;
+        let mut targets = own.targets.iter();
+        let led = targets.find(|led| led.device == device && led.param == param)?;
+        Some(ParamValue::Number(led.at(value.number()?)))
+    }
+
     /// 先の、いまの値。操作の割り当てか、先がなければ `None`。
     #[must_use]
     pub fn current(&self, project: &Project) -> Option<ParamValue> {

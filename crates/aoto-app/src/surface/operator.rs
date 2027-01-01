@@ -315,10 +315,13 @@ impl Operator {
         let mut reached: Vec<(MappedTo, ParamValue)> = Vec::new();
         for own in &moves {
             let mapping = own.aim.mapping();
-            let current = mapping.current(app.document().session().project());
-            // 回した量は、この依頼の中で先に動いたところから数える: 同じ先を 2 つのつまみで回したら、どちらも効く。
-            let sooner = reached.iter().find(|(target, _)| *target == mapping.target);
-            let base = sooner.map(|(_, value)| *value).or(current);
+            let project = app.document().session().project();
+            let current = mapping.current(project);
+            // 回した量は、この依頼の中で先に動いたところから数える: 同じ先を 2 つのつまみで回したら、どちらも効く。先にマクロが動かしたなら、
+            // マクロが回した値から: どこで区切って当てても、同じ。
+            let mut sooner = reached.iter().rev();
+            let base = sooner.find_map(|(moved, value)| mapping.led_by(project, *moved, *value));
+            let base = base.or(current);
             let value = match &own.travel {
                 Travel::To { last, .. } => mapping.value_at_share(*last),
                 Travel::By { steps, .. } => base.and_then(|base| mapping.stepped(base, *steps)),
