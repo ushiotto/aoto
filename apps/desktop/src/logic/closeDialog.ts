@@ -39,6 +39,18 @@ export const CLOSE_OPERATIONS: DialogOperations<CloseChoice> = {
 
 const CANCEL: DialogButton<CloseChoice> = { choice: "cancel", label: "閉じない", primary: false };
 
+/** 保存が長びいているとき。 */
+const LATE: DialogView<CloseChoice> = {
+  title: "まだ保存しています…",
+  lines: [
+    "保存先のディスクが、答えないのかもしれません。保存できたら閉じます。",
+    "閉じるのをやめても、保存は続きます。「Save As」で、別の場所に保存できます。",
+  ],
+  error: null,
+  buttons: [{ ...CANCEL, primary: true }],
+  escape: "cancel",
+};
+
 /** 通らなかった操作の数。断られたものと、答えが無いものを分ける (答えが無いものは、実行されたかもしれない)。 */
 function lostText({ unsent, refused, unknown }: Pick<Tally, "unsent" | "refused" | "unknown">): string {
   return [
@@ -128,6 +140,7 @@ export function closeDialog(state: CloseState): DialogView<CloseChoice> | null {
         escape: "cancel",
       };
     case "working":
+      if (state.late === true) return LATE;
       return {
         title: state.doing === "saving" ? "保存しています…" : "閉じています…",
         lines: [],

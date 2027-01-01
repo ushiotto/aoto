@@ -74,6 +74,7 @@ fn in_turn(
             (view, from_window)
         }
     };
+    let waited = saving.is_some();
     if let Some(asked) = saving {
         // ふつうの保存は、すぐに済む: 答えは、済んだもの。済まなければ、始まったとだけ答える (画面も CLI も、仕事として待つ)。
         // 始めたときの文書の音は、そのあとで見る: 答えないドライブから逃げる保存の答えを、そのドライブに待たせない。
@@ -87,6 +88,9 @@ fn in_turn(
     } else {
         view.wait()
     }?;
+    if waited {
+        view = view.with_saving(state.app().app.saving());
+    }
     if matches!(request, Request::MidiSend { .. }) {
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
         state.play_deck();

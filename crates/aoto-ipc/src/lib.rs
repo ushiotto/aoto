@@ -100,7 +100,7 @@ pub use file_identity::{FileIdentity, InvalidFileIdentity};
 pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
-pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState};
+pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState, Saving};
 pub use limits::{Limits, ServeError, ServerPanicked};
 pub use meters::{LiveLoudness, Meter, Meters, Reduction, TrackMeter};
 pub use midi::{

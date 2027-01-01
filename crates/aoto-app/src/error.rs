@@ -255,9 +255,9 @@ pub enum Error {
          Bring the drive back, or disconnect it, and save again"
     )]
     SavesStuck { count: usize },
-    /// 別の場所への保存先のディスクが答えない。始めていない。
+    /// 書く先か、開くファイルのディスクが答えない。始めていない。
     #[error(
-        "the disk with {} does not answer, so nothing was saved there. Connect it again, or save somewhere else",
+        "the disk with {} does not answer, so nothing was done. Connect it again, or choose another place",
         path.display()
     )]
     PlaceNotAnswering { path: PathBuf },

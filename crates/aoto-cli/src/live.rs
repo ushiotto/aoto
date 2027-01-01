@@ -84,8 +84,15 @@ pub(crate) fn run_live(
 /// 仕事 `job` がまだ進んでいれば、その進み具合の行。音のフォルダを調べる仕事と、見つけた音を読む仕事は、ほかの仕事と並んで進む。
 pub(crate) fn still_going(answer: &Answer, job: JobId) -> Option<String> {
     let AssetAnswer {
-        scan, read, export, ..
+        scan,
+        read,
+        export,
+        saving,
+        ..
     } = &*answer.files;
+    if let Some(own) = saving.as_ref().filter(|own| own.job == job) {
+        return Some(format!("save: still writing to {}", own.path));
+    }
     let beside = [scan, read, export].into_iter().flatten();
     (answer.job.as_deref().into_iter())
         .chain(beside)

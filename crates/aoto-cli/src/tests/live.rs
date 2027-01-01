@@ -346,19 +346,25 @@ fn a_conflict_at_the_late_end_of_a_save_is_reported_like_one_at_once() {
                     total_bytes: None,
                     found: None,
                 }));
+                answer.files.saving = Some(aoto_ipc::Saving {
+                    job,
+                    path: "/drive/song.aoto".to_owned(),
+                });
             }
             other => panic!("{other:?}"),
         }
         aoto_ipc::Response::Ok(Box::new(answer))
     })
     .expect("a server");
-    let mut going = 0;
+    let mut lines = Vec::new();
     let late = crate::live::run_live(&socket, &save, &mut |progress| {
-        going += usize::from(matches!(progress, Progress::Going(_)));
+        if let Progress::Going(line) = progress {
+            lines.push(line.to_owned());
+        }
     });
     drop(server);
     let late = failure_report(&late.expect_err("a conflict"));
-    assert_eq!(going, 1);
+    assert_eq!(lines, ["save: still writing to /drive/song.aoto"]);
     assert_eq!(late, failure_report(&CliError::App(conflict())));
     assert!(late.0.contains(&"ab".repeat(32)), "{}", late.0);
 }

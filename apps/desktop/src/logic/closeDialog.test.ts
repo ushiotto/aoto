@@ -80,6 +80,13 @@ test("while saving or closing there is nothing to choose, and Escape does nothin
   expect(closeDialog({ phase: "working", doing: "saving" })?.title).toBe("保存しています…");
 });
 
+test("a save that takes long can be left running: the only choice is not to close", () => {
+  const dialog = closeDialog({ phase: "working", doing: "saving", late: true });
+  expect(dialog?.buttons.map(({ choice }) => choice)).toEqual(["cancel"]);
+  expect(dialog?.escape).toBe("cancel");
+  expect(dialog?.lines.join("")).toContain("保存は続きます");
+});
+
 test("a performance that could not be laid is told even when nothing else is unsaved, and closing is not the default", () => {
   const dialog = closeDialog({ phase: "confirm", path: "/a.aoto", dirty: false, error: "並べられませんでした" });
   expect(dialog?.title).toBe("録ったものが、文書に入っていません");

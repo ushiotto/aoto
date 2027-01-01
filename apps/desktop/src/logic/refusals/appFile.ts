@@ -85,11 +85,11 @@ function outputText(why: Output): string {
     case "empty_range":
       return "書き出す範囲が空です。終わりを、始まりより後にしてください";
     case "save_running":
-      return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、別の場所に保存してください`;
+      return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、下の帯でやめるか、別の場所に保存してください`;
     case "saves_stuck":
       return `答えないディスクへの保存が ${why.of.count} 個残っているので、始めていません。ディスクをつなぎ直すか、外してください`;
     case "place_not_answering":
-      return `${named(why.of.path)}のディスクが答えないので、保存していません。つなぎ直すか、別の場所に保存してください`;
+      return `${named(why.of.path)}のディスクが答えないので、何もしていません。つなぎ直すか、別の場所を選んでください`;
     case "saved_without_new_sounds":
       return `${named(why.of.path)}に書きましたが、そのあいだに足した音は、そこに入っていません。もう 1 度、同じ場所に保存してください`;
     default:

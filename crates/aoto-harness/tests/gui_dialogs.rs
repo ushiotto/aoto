@@ -45,6 +45,8 @@ mod performances;
 mod presets;
 #[path = "gui_dialogs/recording.rs"]
 mod recording;
+#[path = "gui_dialogs/saving.rs"]
+mod saving;
 #[path = "gui_dialogs/slices.rs"]
 mod slices;
 #[path = "gui_dialogs/sounds.rs"]
@@ -913,6 +915,7 @@ fn text() -> String {
         ("recovery", recovery()),
         ("degraded", degraded()),
         ("job", job()),
+        ("saving", saving::script()),
     ];
     let rows: Vec<String> = scripts
         .iter()

@@ -1,6 +1,6 @@
 //! 保存と、復旧用の記録。
 
-use crate::ahead::{Beside, Found, Journal};
+use crate::ahead::{silent, Beside, Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
 use crate::recovery::Recovery;
@@ -413,11 +413,13 @@ impl App {
     pub(crate) fn open(&mut self, path: &Path, found: Option<Found>) -> Result<(), Error> {
         let replaced = self.document.id();
         // 読むのは、錠を取る前 ([`App::ahead`])。
-        let Some(Found::Project(read)) = found else {
-            return Err(Error::Overtaken);
+        let (read, place) = match found {
+            Some(Found::Project(read, place)) => (read, place),
+            Some(Found::Silent) => return Err(silent(path)),
+            _ => return Err(Error::Overtaken),
         };
         let (session, identity) = *read?;
-        self.saves.may_open(path)?;
+        self.saves.may_open(path, place.as_deref())?;
         self.document.open(path, session, identity);
         self.writer.drop_passes();
         self.forget_journal(replaced);
