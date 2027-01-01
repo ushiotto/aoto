@@ -5,6 +5,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { renderApp } from "./appHarness";
 import { settled } from "./chainHarness";
 import { openStrip } from "./lfoScreens";
+import { lowWindow } from "./lowWindow";
 import { button, cliLearns, key, kinds, LOUDER, MAP, pressOn, serveLfos } from "./pressHarness";
 import { press as open } from "./screenSteps";
 import { openSounds, searchBox, typeWords } from "./soundScene";
@@ -39,6 +40,24 @@ test("the Map ends when the sounds take the place of the track, and the next pre
   // 欄を戻しても、Map は続いていない。
   await openStrip();
   expect(pickable()).toBe(0);
+});
+
+test("beside the track the sounds do not end the Map: they are searched as ever, and Escape ends the Map first", async () => {
+  lowWindow.widen("wide");
+  await renderApp();
+  await openStrip();
+  await openSounds();
+  const usual = typing();
+  await open(MAP);
+  expect(pickable()).toBeGreaterThan(0);
+  expect(typing()).toEqual(usual);
+  await typeWords("kick");
+  expect(words()).toBe("kick");
+  expect(pickable()).toBeGreaterThan(0);
+  await escape();
+  expect(pickable()).toBe(0);
+  expect(words()).toBe("kick");
+  expect(sounds()).not.toBeNull();
 });
 
 test("while MIDI waits, the search is typed as ever; Escape ends the wait first, then clears the words, then closes", async () => {

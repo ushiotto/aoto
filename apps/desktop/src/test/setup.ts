@@ -42,9 +42,8 @@ afterEach(async () => {
   await new Promise((resolve) => {
     soon(resolve);
   });
-  const left = leftovers();
+  const left = [...leftovers(), ...lowWindow.reset()];
   forgetLeaks();
-  lowWindow.set(false);
   setPointerCapture.mockClear();
   releasePointerCapture.mockClear();
   expect(

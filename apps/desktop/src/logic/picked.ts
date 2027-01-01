@@ -3,6 +3,7 @@ import type { Project, Track, View } from "../types";
 import { lacks } from "./clipContent";
 import { placementIn } from "./clips";
 import { stillLifted, type Lifted } from "./clipMoves";
+import { chainShown, NO_SIDES, sided, type SideNotice, type Sides } from "./sides";
 import {
   isPlaced,
   openClip,
@@ -26,11 +27,12 @@ import { LINE_CLOSED, lineChanged, type LineChange, type LineShown } from "./son
 export type { LineChange } from "./songLine";
 export { landedAt, type Lifted } from "./clipMoves";
 export type { Chosen, HostId, Slot } from "./slots";
+export type { SideNotice } from "./sides";
 
 /** トラックの欄 (画面の右) の、見せている面: デバイスチェーンか、音の行き先 (出力とセンド)。 */
 export type PanelFace = "devices" | "routing";
 
-export interface Picked {
+export interface Picked extends Sides {
   /** ピアノロールで開いているスロット (トラックとシーンの ID) か、曲の配置 (クリップの ID)。どちらか 1 つ。画面だけの状態。 */
   selected: Chosen | null;
   /** ⌘X か ⌘C で持っているクリップ。無くなるか、貼って動いたら null。画面だけの状態。 */
@@ -52,6 +54,7 @@ export const NOTHING_PICKED: Picked = {
   face: "devices",
   song: false,
   songLine: LINE_CLOSED,
+  ...NO_SIDES,
 };
 
 export type PickEvent =
@@ -59,7 +62,8 @@ export type PickEvent =
   | { kind: "lifted"; lifted: Lifted | null }
   | { kind: "chain"; host: HostId | null; face?: PanelFace }
   | { kind: "song"; open: boolean }
-  | { kind: "line"; change: LineChange };
+  | { kind: "line"; change: LineChange }
+  | SideNotice;
 
 /** 選んでいる配置が、別のトラックへ移っていれば、そこ。もとのトラックにあるか、どこにも無ければ null。 */
 function placedElsewhere({ track, clip }: Placed, { tracks }: Project): Placed | null {
@@ -80,13 +84,15 @@ function movedTo(selected: Chosen | null, before: Project, project: Project): Ch
 
 /**
  * 新しい表示 `project` が届いた。`before` は、いままで見ていた同じ文書の中身 (別の文書か、初めてなら null: 何も選んでいない
- * ところから始める。面だけは、そのまま)。選んでいるクリップが移ったら (移す・その Undo と Redo・画面の外から)、選択はついていく。
+ * ところから始める。面と、音を探す欄は、そのまま)。選んでいるクリップが移ったら (移す・その Undo と Redo・画面の外から)、選択はついていく。
  */
 export function pickedIn(picked: Picked, project: Project, before: Project | null): Picked {
-  if (before === null) return { ...NOTHING_PICKED, face: picked.face };
+  const { browser, wide, front } = picked;
+  const sides = { browser, wide, front };
+  if (before === null) return { ...NOTHING_PICKED, ...sides, face: picked.face };
   const at = movedTo(picked.selected, before, project);
   const { selected, chain, face, songLine } = at === null ? picked : pick(picked, { kind: "selected", at });
-  return { selected, lifted: stillLifted(picked.lifted, project), chain, face, song: picked.song, songLine };
+  return { selected, lifted: stillLifted(picked.lifted, project), chain, face, song: picked.song, songLine, ...sides };
 }
 
 /**
@@ -116,7 +122,10 @@ export function pick(picked: Picked, event: PickEvent): Picked {
     case "lifted":
       return { ...picked, lifted: event.lifted };
     case "chain":
-      return { ...picked, chain: event.host, face: event.face ?? face };
+      return chainShown({ ...picked, chain: event.host, face: event.face ?? face });
+    case "browser":
+    case "wide":
+      return sided(picked, event);
     case "song":
       return event.open === picked.song ? picked : { ...picked, song: event.open };
     case "line": {

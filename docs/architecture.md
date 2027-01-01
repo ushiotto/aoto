@@ -4554,7 +4554,13 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 写しているあいだに行き先がなくなれば、理由を言ってやめる。サンプラーは、頼まれたときと音か音源が違えば、やめる (`SamplerChanged`): あとから選んだほうが
 残る。つまみの値は、入れても変わらないので、見ない。
 
-**画面。** 下の帯の「Sounds」が、右のトラックの欄と同じところに、音を探す欄を開く (出るのは、どちらか 1 つ)。
+**画面。** 下の帯の「Sounds」が、右のトラックの欄と同じところに、音を探す欄を開く。
+
+- **広い窓では、トラックの欄と並ぶ** (`src/logic/sides.ts`)。並びはじめる幅は、そこの `WIDE_FROM` だけに書く (CSS には書かない。画面は
+  `src/hooks/useWide.ts` が `matchMedia` で尋ねる)。その幅でも、マス目には 4 本のトラックが欠けずに残る (`visual/wideReach.spec.ts`)。左から、
+  マス目・音を探す欄・トラックの欄で、Tab の順も同じ。狭ければ、片方を開くと、もう片方は閉じる。
+- **狭くなったら、片方をほんとうに閉じる。** 残すのは、フォーカスのあるほう。どちらにもなければ、あとから開いたほう。広げても、ひとりでには戻らない。
+  残る欄は作り直さないので、フォーカスも、運んでいる音も続く。窓の幅だけでなく、画面の拡大 (⌘ +) でも同じ。
 
 - **操作 1 つに、依頼 1 つ。** フォルダを足しても、調べない。足したら、フォーカスを「いま調べる」へ移す。足す・調べる・外すが終わったら、画面が自分で
   探し直す。画面の外 (CLI) がフォルダか索引を変えたときも、同じ。画面がひとりでに読むものは、通っても断られても、下の帯の、利用者の操作の行を変えない
@@ -4591,10 +4597,11 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 - **キー** (`src/logic/keymapBrowser.ts`)。探す欄の ↓ と Enter で、はじめの音へ移る。一覧の ↑↓ と PageUp・PageDown は音を移り、読み終えた行の端で止まる。
   Enter は、選んでいるのが空のオーディオのスロットのときだけ、そこへ置く。フォーカスは一覧に残る。Space は、ここでも曲の再生と停止。
 - 選んだ音を**聞くこと**は「試し聞き」の節。
-- **運ぶ** (`src/hooks/useFoundDrag.ts`、計算は `src/logic/foundDrag.ts`)。一覧の音を掴んで、スロットか、ドラムのパッドのマスへ運べる (パッドのあるマスなら、その音を替え、空のマスなら、パッドを足す。どちらも依頼は 1 つ)。手つきと印はクリップと同じ
+- **運ぶ** (`src/hooks/useFoundDrag.ts`、計算は `src/logic/foundDrag.ts`)。一覧の音を掴んで、スロットか、ドラムのパッドのマスか、トラックの欄に開いている音源の中身 (サンプラーかウェーブテーブル。欄が並んでいるとき) へ運べる (パッドのあるマスなら、その音を替え、空のマスなら、パッドを足す。どちらも依頼は 1 つ)。手つきと印はクリップと同じ
   (`src/hooks/useSlotDrag.ts`): 5 px 動くまではクリックのまま、行き先は離す前にスロットと `role="status"` の言葉で見せ、Escape・スロットの外・
   見せていないところでは何も送らない。入るのは、オーディオトラックの空のスロットか、サンプラー (そのトラックのどのスロットでも同じ)。置けるところは
-  ボタンと同じ `foundTargets` (ドラムのパッドのマスなら `logic/foundPads.ts` の `padTarget`) で決め、離すと、その音を選んで、同じ `start` を 1 度だけ通る。使えない音は掴めず、前の取り込みが終わるまでは置けない。
+  ボタンと同じ `foundTargets` (ドラムのパッドのマスなら `logic/foundPads.ts` の `padTarget`) で決め、離すと、その音を選んで、同じ `start` を 1 度だけ通る。音源の中身は、入る音の名前を、離す前にその上に出す (`src/components/SourcePlace.tsx`)。音がもう入っていれば、ボタンと同じく替わり、Undo 1 回で戻る。
+  使えない音は掴めず、前の取り込みが終わるまでは置けない。
   運んでも、音は鳴らさない。掴んだ音が一覧からいなくなるか、文書が替わったら、そこで終わる。キーボードでは、スロットを選んでから Enter かボタン。
 
 守りは `aoto-file/tests/durable/sounds.rs` (何を入れるか、読むだけのこと、壊れた索引)、`sounds_paging.rs` (音が出入りするあいだのページを、
@@ -4602,7 +4609,7 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 `tests/sounds_size.rs` (100,000 個の大きさとメモリ、長い音の絵のメモリ)、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs`
 (ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`・`search_tests.rs` (取り込み・プリセットと、検索が、断り合わない。CLI の接続からも)、画面は `src/logic/soundPages.test.ts` (出来事をでたらめな順に起こす)・`soundSearch.test.ts`、
 `soundChoice.test.ts`・`foundOutline.test.ts`・`foundTempo.test.ts`・`foundImport.test.ts`、
-`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)・`appFoundKept.test.tsx` (欄を閉じる・別のものと取り違えない)・`appFoundDrag.test.tsx` (運ぶ)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
+`src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)・`appFoundKept.test.tsx` (欄を閉じる・別のものと取り違えない)・`appFoundDrag.test.tsx` (運ぶ)・`appWide.test.tsx` (欄が並ぶ・狭くなる)・`appWideDrop.test.tsx` (並んだ音源へ運ぶ)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
 
 ### 保存していない作業の記録
 

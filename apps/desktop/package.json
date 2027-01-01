@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "visual": "vite build --config visual/vite.config.ts --logLevel warn && playwright test",
-    "visual:shown": "vite build --config visual/vite.config.ts --logLevel warn && rm -rf visual/out && AOTO_SHOWN=1 playwright test --ignore-snapshots --reporter=line --project=laptop --project=small tour.spec.ts && node visual/shown.ts",
+    "visual:shown": "vite build --config visual/vite.config.ts --logLevel warn && rm -rf visual/out && AOTO_SHOWN=1 playwright test --ignore-snapshots --reporter=line --project=laptop --project=small --project=wide tour.spec.ts && node visual/shown.ts",
     "visual:update": "npm run visual -- --update-snapshots",
     "tauri": "tauri"
   },
