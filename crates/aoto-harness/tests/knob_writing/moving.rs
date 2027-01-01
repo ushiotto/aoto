@@ -141,6 +141,54 @@ fn the_list_comes_once_and_then_only_values_while_the_song_moves() {
     assert_eq!((again.targets, again.list), (first.targets, first.list));
 }
 
+/// 並びは、文書が変わらなくても、鳴るものが替われば作り直す: 替わるのは、どれも、並びを決めるものの 1 つだけ。
+#[test]
+fn the_list_follows_what_sounds_without_an_edit() {
+    let launch = |scene: u8| json!({ "type": "clip_launch", "track": 1, "scene": scene });
+    let start = || json!({ "type": "transport_start" });
+    let stop = || json!({ "type": "transport_stop" });
+    let place = json!({ "type": "arrange_add", "track": 1, "scene": 1, "start": 2, "length": 4.0 });
+    // 用意、並びを 1 度読むまでにすること、そのあとにすること。どれも、あとで 1 つ以上の値が加わる。
+    let scenes = [
+        ("配置の下に来た", vec![place], vec![start()], vec![]),
+        ("別のクリップ", vec![], vec![launch(1)], vec![launch(2)]),
+        (
+            "曲に戻した",
+            vec![],
+            vec![json!({ "type": "track_stop", "track": 1 })],
+            vec![json!({ "type": "arrange_return", "track": 1, "now": false })],
+        ),
+        ("また動いた", vec![], vec![launch(1), stop()], vec![start()]),
+    ];
+    for (name, ready, before, after) in scenes {
+        let (mut rig, mut feed, mut window) = (racked(), MovingFeed::default(), Window::default());
+        rig.run(told(
+            json!({ "type": "launch_set_quantize", "quantize": "none" }),
+        ));
+        rig.run(draw("1", PAN_LINE, "0:0 3:1"));
+        rig.run(draw("2", DRIVE, "0:0 3:20"));
+        rig.run(draw("song", "track_mix/volume_db", "0:-6"));
+        ready
+            .into_iter()
+            .chain(before)
+            .for_each(|own| drop(rig.run(told(own))));
+        rig.play(50);
+        window.hear(feed.next(&rig.app).expect("the whole"));
+        same(&rig, &window);
+        let old: Vec<LineTarget> = window.shown().iter().map(|own| own.1).collect();
+        let made = rig.app.document().session().revision();
+        after.into_iter().for_each(|own| drop(rig.run(told(own))));
+        rig.play(1_500);
+        window.hear(feed.next(&rig.app).expect("a new list"));
+        same(&rig, &window);
+        assert!(
+            window.shown().iter().any(|own| !old.contains(&own.1)),
+            "{name}"
+        );
+        assert_eq!(rig.app.document().session().revision(), made, "{name}");
+    }
+}
+
 /// 音声の流れがなくなれば、並びは空になる: つまみは、しまってある値を見せる。
 #[test]
 fn nothing_moves_without_a_stream() {

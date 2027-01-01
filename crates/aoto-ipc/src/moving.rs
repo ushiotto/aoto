@@ -1,8 +1,6 @@
 //! 線が動かしている値の、いま鳴っているところ。画面のつまみは、しまってある値ではなく、これを見せる (#590)。
 
-use aoto_core::{
-    BeatRange, Beats, ClipOrigin, Host, LineTarget, Movers, ParamValue, SlotPhase, SourceKind,
-};
+use aoto_core::{BeatRange, Beats, ClipOrigin, Host, LineTarget, Movers, ParamValue, SourceKind};
 use aoto_core::{Moment, Project, TrackId};
 use serde::{Deserialize, Serialize};
 
@@ -60,16 +58,13 @@ impl Playhead {
     ) -> Option<impl Fn(Host<TrackId>, LineTarget) -> Option<ParamValue> + 'a> {
         self.at_ms.filter(|_| !self.pending)?;
         let song = Beats::from_f64(self.beats).ok()?;
-        let sounding = self
-            .slots
-            .iter()
-            .filter(|own| own.phase != SlotPhase::Queued);
         let away = self
             .sources
             .iter()
             .filter(|own| own.source != SourceKind::Song);
         let movers = Movers {
-            clips: sounding
+            // 待っているだけのクリップには、まだ頭がない。
+            clips: (self.slots.iter())
                 .filter_map(|own| Some((own.track, own.clip, ClipOrigin::from_f64(own.origin?)?)))
                 .collect(),
             away: away.map(|own| own.track).collect(),

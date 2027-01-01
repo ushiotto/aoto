@@ -10,6 +10,8 @@
 //! 音声の設定と立て直しの検査は `audio_tests.rs`。
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use aoto_core::{
     Bpm, Command, DeviceKind, Generation, Instrument, ParamId, Project, Runtime, Session,
@@ -1032,10 +1034,15 @@ fn values_that_lines_move_are_read_only_while_the_window_is_visible() {
     let silent = state.moving(&mut feed, true).expect("the empty list");
     assert_eq!(silent.values, [], "まだ 1 度も鳴っていない");
     mock.pump(700).expect("a running stream");
+    let state = Arc::new(state);
     {
-        // 錠を取れば、ここで止まる。
+        // 錠を取れば、答えは来ない。
         let _held = state.app();
-        assert_eq!(state.moving(&mut feed, false), None);
+        let (tell, told) = std::sync::mpsc::channel();
+        let (state, mut feed) = (Arc::clone(&state), aoto_app::MovingFeed::default());
+        std::thread::spawn(move || tell.send(state.moving(&mut feed, false)));
+        let told = told.recv_timeout(Duration::from_secs(10));
+        assert_eq!(told.expect("錠を待っている"), None);
     }
     let whole = state.moving(&mut feed, true).expect("the whole");
     assert_eq!(whole.values, [Some(0.25.into())]);
