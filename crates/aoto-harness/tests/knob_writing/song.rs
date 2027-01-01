@@ -356,7 +356,7 @@ fn values_that_can_have_no_line_are_named() {
 }
 
 /// サチュレーター 11 個と、その値の曲の線を `count` 本 (32 本まで)。どれも `points` 個の点。
-fn filled(track: usize, count: usize, points: usize) -> Vec<Command> {
+pub fn filled(track: usize, count: usize, points: usize) -> Vec<Command> {
     let saturator = |_| Command::DeviceInsert {
         track: track.into(),
         position: 2,

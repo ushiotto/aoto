@@ -1,14 +1,14 @@
 //! 演奏を曲に録っているあいだにマクロを回すと、曲のマクロの線 1 本になり、曲は、演奏と同じに鳴る。
 
 use aoto_core::{
-    line_to, Envelope, EnvelopePoint, LineHome, LineTargetRef, MacroTarget, ParamId, ResumeScope,
-    SongPosition,
+    line_to, Envelope, EnvelopePoint, Host, LineHome, LineTargetRef, MacroTarget, ParamId,
+    ResumeScope, SongPosition,
 };
 use aoto_ipc::{KnobLeftOutReason, SongRecorded};
 
 use super::macros::{own, turned, TRACK};
 use super::rig::*;
-use super::song::{finish, launch, performing, resume, song, BEAT_MS};
+use super::song::{filled, finish, launch, performing, resume, song, BEAT_MS};
 
 /// マクロの先: 歪みの量と、出口の音量。どちらも、値が違えば、音が違う。
 const AIMS: [(usize, ParamId, f32, f32); 2] = [
@@ -252,6 +252,92 @@ fn a_macro_line_counts_as_one_line_of_the_song() {
             .all(|own| *own == KnobLeftOutReason::TooManyLines));
         assert_eq!(left.is_empty(), fits);
     }
+}
+
+/// 文書に入りきらなければ、やめるのはマクロの線から: 自分の線の要る先を、マクロの線だけが動かすことはない。
+#[test]
+fn in_a_full_document_the_macro_line_goes_before_the_own_lines() {
+    let track = |at: usize| Host::Track(Ref::Position(at));
+    let level = ParamId::SatOutputDb;
+    let turn = |value: f32| Command::MacroSet {
+        track: track(5),
+        r#macro: MACRO,
+        value,
+    };
+    let mut session = Session::default();
+    for at in 1..=5 {
+        let name = format!("T{at}");
+        session.dispatch(&Command::TrackAdd { name }).expect("room");
+        let count = [32, 32, 32, 1, 0][at - 1];
+        for command in filled(at, count, aoto_core::MAX_ENVELOPE_POINTS) {
+            session.dispatch(&command).expect("room");
+        }
+    }
+    let mut rack = vec![
+        Command::RackGroup {
+            track: track(5),
+            first: 2.into(),
+            last: 3.into(),
+        },
+        Command::MacroAdd {
+            track: track(5),
+            rack: 1.into(),
+            name: None,
+        },
+    ];
+    rack.extend([2, 3].map(|device| Command::MacroMap {
+        track: track(5),
+        r#macro: MACRO,
+        device: device.into(),
+        param: level,
+        from: Some(-12.0),
+        to: Some(0.0),
+    }));
+    rack.push(turn(0.5));
+    // 片方は、ずれている。
+    rack.push(Command::DeviceSetParam {
+        track: track(5),
+        device: 2.into(),
+        param: level,
+        value: (-1.0).into(),
+    });
+    for command in rack {
+        session.dispatch(&command).expect("a macro");
+    }
+    // どちらの線も点が 2 つ要るところに、3 つぶんだけ空ける。
+    let last = |points: usize| filled(4, 2, points).pop().expect("a line");
+    let mut most = (1..aoto_core::MAX_ENVELOPE_POINTS).rev();
+    let full = most.find(|points| session.dispatch(&last(*points)).is_ok());
+    let less = last(full.expect("room") - 3);
+    session.dispatch(&less).expect("less");
+
+    let mut rig = Rig::of(session);
+    let start = Request::SongRecordStart {
+        expected: Expected::NOTHING,
+    };
+    rig.app.execute(&start).expect("recording");
+    rig.run(Command::TransportStart);
+    rig.play(100);
+    rig.run(turn(0.25));
+    rig.play(100);
+    let result = finish(&mut rig);
+    let project = rig.project();
+    let own = Automated::DeviceParam {
+        device: project.tracks[4].devices[1].id,
+        param: level,
+    };
+    let written: Vec<_> = project.tracks[4]
+        .lines
+        .iter()
+        .map(|own| own.target)
+        .collect();
+    assert_eq!(written, [LineTarget::from(own)], "{result:?}");
+    assert_eq!(told(&result), [(false, vec![own])]);
+    let [left] = &result.knobs_left_out[..] else {
+        panic!("{result:?}");
+    };
+    assert_eq!(left.reason, KnobLeftOutReason::DocumentFull);
+    assert!(left.target.straight().is_err());
 }
 
 /// 1 拍のフレーム数。
