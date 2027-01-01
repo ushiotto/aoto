@@ -2,7 +2,7 @@
 //! と同じ。並びは、替わったときにだけ届く。
 
 use aoto_app::MovingFeed;
-use aoto_core::{Host, LineTarget, MAX_ENVELOPE_POINTS};
+use aoto_core::{Host, LineTarget};
 use aoto_ipc::{DocumentId, MovingChange, MovingTarget, Playhead};
 use serde_json::json;
 
@@ -168,16 +168,17 @@ fn the_list_follows_what_sounds_without_an_edit() {
         rig.run(draw("1", PAN_LINE, "0:0 3:1"));
         rig.run(draw("2", DRIVE, "0:0 3:20"));
         rig.run(draw("song", "track_mix/volume_db", "0:-6"));
-        ready
-            .into_iter()
-            .chain(before)
-            .for_each(|own| drop(rig.run(told(own))));
+        for command in ready.into_iter().chain(before) {
+            rig.run(told(command));
+        }
         rig.play(50);
         window.hear(feed.next(&rig.app).expect("the whole"));
         same(&rig, &window);
         let old: Vec<LineTarget> = window.shown().iter().map(|own| own.1).collect();
         let made = rig.app.document().session().revision();
-        after.into_iter().for_each(|own| drop(rig.run(told(own))));
+        for command in after {
+            rig.run(told(command));
+        }
         rig.play(1_500);
         window.hear(feed.next(&rig.app).expect("a new list"));
         same(&rig, &window);
@@ -308,81 +309,4 @@ proptest! {
             same(&rig, &window);
         }
     }
-}
-
-/// いちばん重いところの時間。数えるのは、錠を持ったまま: 結果は、手で読む (`--ignored --nocapture`)。
-#[test]
-#[ignore = "計測"]
-fn how_long_the_lock_is_held() {
-    for (tracks, lines) in [(1usize, 8usize), (8, 24), (24, 24), (64, 32)] {
-        let mut rig = crowded(tracks, lines);
-        rig.run(told(json!({ "type": "transport_start" })));
-        rig.play(50);
-        let mut feed = MovingFeed::default();
-        let count = feed.next(&rig.app).expect("the whole").values.len();
-        let mut still = Vec::new();
-        let mut edited = Vec::new();
-        for turn in 0..40u8 {
-            rig.play(50);
-            let began = std::time::Instant::now();
-            let change = feed.next(&rig.app).expect("moved");
-            still.push(began.elapsed());
-            assert_eq!(change.targets, None);
-            let value = f32::from(turn) / 100.0;
-            rig.run(Command::MasterSetVolume { volume_db: -value });
-            rig.play(50);
-            let began = std::time::Instant::now();
-            feed.next(&rig.app).expect("moved");
-            edited.push(began.elapsed());
-        }
-        still.sort();
-        edited.sort();
-        println!(
-            "{count} 個: 値だけ {:?} (最大 {:?})、並びの作り直し {:?} (最大 {:?})",
-            still[20], still[39], edited[20], edited[39]
-        );
-    }
-}
-
-/// トラックごとに、`lines` 本の曲の線 (どれも、点は 64)。
-fn crowded(tracks: usize, lines: usize) -> Rig {
-    let mut session = Session::default();
-    let points: Vec<String> = (0..64.min(MAX_ENVELOPE_POINTS))
-        .map(|at| format!("{at}:{}", f64::from(u8::try_from(at % 2).expect("small"))))
-        .collect();
-    let points = points.join(" ");
-    for track in 1..=tracks {
-        let mut add = |command: Command| session.dispatch(&command).expect("setup");
-        add(Command::TrackAdd {
-            name: format!("T{track}"),
-        });
-        for at in 0..lines {
-            if at % 4 == 0 {
-                add(told(
-                    json!({ "type": "device_insert", "track": track, "position": 2, "kind": "eq" }),
-                ));
-            }
-        }
-        for at in 0..lines {
-            let param = [
-                "eq_low_shelf_db",
-                "eq_bell1_db",
-                "eq_bell2_db",
-                "eq_high_shelf_db",
-            ][at % 4];
-            let device = 2 + at / 4;
-            add(Command::EnvelopeSet {
-                track: track.into(),
-                scene: "song".parse().expect("song"),
-                target: format!("device_param/{device}/{param}")
-                    .parse()
-                    .expect("a target"),
-                points: points
-                    .split(' ')
-                    .map(|own| own.parse().expect("a point"))
-                    .collect(),
-            });
-        }
-    }
-    Rig::of(session)
 }
