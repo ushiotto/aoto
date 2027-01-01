@@ -50,6 +50,7 @@ export default defineConfig({
         "soundReach.spec.ts",
         "laneReach.spec.ts",
         "songReach.spec.ts",
+        "songOverview.spec.ts",
         "songHand.spec.ts",
         "scenePut.spec.ts",
         "trackReach.spec.ts",

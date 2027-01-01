@@ -269,6 +269,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 書き出しとほかの仕事と断りが同時に出ても、最小の窓で、どのボタンにも手が届き、進み具合が読める | `visual/exportReach.spec.ts` | 4 |
 | いちばん長い名前でも、シーンの 2 つのボタンは欠けず、開いたクリップの帯のボタンは窓に収まる | `visual/scenePut.spec.ts` | 4 |
 | 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |
+| 曲の全体の帯は、配置を 1 つも落とさず、左右が行とそろう。枠は、どう引いても曲の中に収まり、何も送らない。再生中と、配置の替わらない答えでは、絵を作り直さない | `src/logic/songOverview.test.ts` (ランダムな曲と手、64 本 × 4,096 個)、`src/test/appSongOverview.test.tsx`、`visual/songOverview.spec.ts` | 3 |
 | 行をスクロールしても、曲の目盛りと再生位置の線は、端から端まで残る。マス目と曲を行き来しても、どちらもスクロールの位置を失わない | `visual/songReach.spec.ts` | 3 |
 | いまの値から決まる Command (刻み、裏返し、範囲の両端) は、送る直前の中身から作る。描いたときの値で作って、Undo や CLI の変更を打ち消さない | 型 `ScreenCommand` (入っていないので、`Intent` からしか返せない。`src/logic/action.test.ts`) | 1 |
 | 途中のもの (ドラッグ、打ちかけ、確認) は、付いていたものが消えたら終わり、同じ ID で戻っても続きにならない。始めたあとに、まわり (拍子・区間) が変わって意味の変わったものは、送らない | `src/hooks/useBound.ts`、`src/hooks/useDrafts.ts`、`src/test/unfinished.test.tsx` (持つものを足すと、表に足すまで落ちる。まわりの変化は `src/test/outsideChanges.ts`) | 3 |

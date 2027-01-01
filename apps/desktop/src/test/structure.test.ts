@@ -102,6 +102,8 @@ const CARRIED = ["hooks/useChainDrag.ts", "hooks/useSlotDrag.ts"];
 const JOBS = ["hooks/useFoundDrag.ts"];
 /** ふつうのつまみ。離したあとの、未確定の値は、src/logic/hand.ts が描く。 */
 const KNOBS = ["hooks/useTurn.ts"];
+/** 曲の見ているところを動かすだけで、何も送らない: 待つ答えが無い。 */
+const SIGHT = ["hooks/useOverview.ts"];
 const holding = files
   .filter((path) => isCode(path) && !isTest(path) && /\busePointerHold\(/u.test(read(path)))
   .filter((path) => path !== "hooks/usePointerHold.ts")
@@ -117,7 +119,7 @@ test("a new drag goes through a hook that keeps what was let go on the screen un
   expect(
     holding,
     "新しいドラッグは、src/hooks/useLineDrag.ts を通してください (離した姿を、答えが来るまで描きます)。",
-  ).toEqual(["hooks/useLineDrag.ts", ...CARRIED, ...KNOBS].toSorted());
+  ).toEqual(["hooks/useLineDrag.ts", ...CARRIED, ...KNOBS, ...SIGHT].toSorted());
   expect(
     forgetful,
     "運んで離したものの行き先は、src/hooks/useLetGo.ts で、答えが来るまで見せておいてください。",

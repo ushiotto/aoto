@@ -55,9 +55,7 @@ export function useSongKeys(
     reveal(beat);
   };
   const target = useKeyTarget({
-    zoom_in: hand.zoomIn,
-    zoom_out: hand.zoomOut,
-    zoom_whole: hand.whole,
+    ...hand.keys,
     line_back: go(-1),
     line_next: go(1),
     pick_back: pick.step("back"),

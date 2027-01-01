@@ -1,24 +1,13 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import {
-  ARROWS,
-  cmd,
-  key,
-  option,
-  pointer,
-  screenOnly,
-  shift,
-  shiftCmd,
-  TAB_THEN_ENTER,
-  type Operation,
-} from "./keyPress";
+import { ARROWS, cmd, key, option, pointer, shiftCmd, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { SIGHT_KEYS, SIGHTS } from "./keymapSight";
 import { SIGNATURES } from "./keymapSignature";
 import { TEMPOS } from "./keymapTempo";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
 const PAGE = "どの画面を開いているかは、画面だけの状態";
-const SIGHT = "曲のどこを見ているかは、画面だけの状態 (スクロールと同じ)";
 
 const PICKS: Readonly<Record<string, LocalOp>> = {
   ArrowLeft: "pick_back",
@@ -46,30 +35,7 @@ export const SONG_KEYS = [
     repeat: false,
     produces: { kind: "ui", reason: PAGE, build: () => ({ type: "page", song: true }) },
   },
-  {
-    id: "song_zoom_in",
-    label: "曲を拡大する (曲の上でピンチか、⌘ を押してホイール)",
-    chords: [shift("+"), key("+"), key("=")],
-    areas: ["song", "line"],
-    repeat: true,
-    produces: { kind: "ui", reason: SIGHT, build: local("zoom_in") },
-  },
-  {
-    id: "song_zoom_out",
-    label: "曲を縮小する",
-    chords: [key("-")],
-    areas: ["song", "line"],
-    repeat: true,
-    produces: { kind: "ui", reason: SIGHT, build: local("zoom_out") },
-  },
-  {
-    id: "song_whole",
-    label: "曲の全体を見せる",
-    chords: [key("0")],
-    areas: ["song", "line"],
-    repeat: false,
-    produces: { kind: "ui", reason: SIGHT, build: local("zoom_whole") },
-  },
+  ...SIGHT_KEYS,
   {
     id: "song_pick",
     label: "選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる)",
@@ -148,7 +114,7 @@ export const SONG_KEYS = [
 
 /** キーのない行。 */
 export const SONGS = [
-  screenOnly("song_playhead", "曲の画面で、再生位置のところへ動く", SIGHT),
+  ...SIGHTS,
   pointer(
     "song_seek",
     "再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ)",

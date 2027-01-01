@@ -6,7 +6,16 @@
   min-height: 160px;
   margin: var(--session-pad);
   display: flex;
+  flex-direction: column;
   border: var(--bw) solid var(--ink);
+}
+
+/* 行と、その上に重ねるもの。全体の帯の下。 */
+.song-body {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
 }
 
 .song:focus-visible {
