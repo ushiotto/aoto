@@ -4,17 +4,19 @@ use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::Result as Io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aoto_core::{Command, Session};
 use aoto_file::{Dir, Disk, Files, Which};
 use aoto_ipc::{AppReason, DiskRefusal, Expected, FailureKind, JobState, Request, View};
 use aoto_props::Over;
 
-use super::answers::answer;
+use super::answers::{answer, handle};
 use super::audio_control::Controller;
 use super::audio_devices::mock::{device, Mock};
+use super::jobs::{From, Told};
 use super::preferences::Preferences;
 use super::tests::dispatch;
 use super::AppState;
@@ -78,6 +80,8 @@ struct Bench {
     folder: aoto_cases::Folder,
     drive: Silent,
     state: Arc<AppState>,
+    /// 終わった保存について、画面に知らせること。
+    told: Receiver<Told>,
 }
 
 impl Bench {
@@ -103,21 +107,35 @@ impl Bench {
         let state = Arc::new(state);
         // 本体の `jobs::save_apart` と同じ: 届いたら、それだけのスレッドで書く。
         let own = Arc::downgrade(&state);
+        let (tell, told) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for store in stores {
-                let own = own.clone();
-                std::thread::spawn(move || own.upgrade().map(|state| state.store_through(store)));
+                let (own, tell) = (own.clone(), tell.clone());
+                std::thread::spawn(move || {
+                    let told = own.upgrade().map(|state| state.store_through(store));
+                    told.is_some_and(|told| tell.send(told).is_ok())
+                });
             }
         });
         Self {
             folder,
             drive,
             state,
+            told,
         }
     }
 
     fn ask(&self, request: &Request) -> Result<View, aoto_ipc::Refusal> {
         answer(&self.state, request, None).map(aoto_ipc::Numbered::into_view)
+    }
+
+    /// `drive/mine.aoto` を、いま開いているファイルにして、保存していない編集を 1 つ足す。
+    fn on_the_drive(&self) -> PathBuf {
+        let song = self.folder.join("drive/mine.aoto");
+        self.ask(&save(Some(song.clone()))).expect("saved");
+        assert_eq!(self.told.recv_timeout(DEADLINE), Ok(Told::Nothing));
+        self.ask(&tempo(79.0)).expect("an edit");
+        song
     }
 
     fn here(&self) -> PathBuf {
@@ -222,4 +240,73 @@ fn work_is_taken_back_from_a_silent_drive_and_saved_elsewhere() {
             .all(|own| own == "song.aoto" || own == ".song.aoto.lock"),
         "{left:?}"
     );
+}
+
+/// 書きはじめてから見つかった競合も、すぐに見つかったものと同じ断りになる: 見つけた版が付き、画面はそれを置き換えるかを尋ねられる。
+/// 画面が頼んだ保存なら、終わりの知らせで。CLI が頼んだ保存なら、仕事を尋ねた答えで。
+#[test]
+fn a_conflict_found_after_the_answer_names_the_version_that_was_found() {
+    for from in [From::Window, From::Cli] {
+        let bench = Bench::new("saving-late-conflict");
+        let song = bench.on_the_drive();
+        std::fs::write(&song, "somebody's").expect("the other writer");
+        let there = aoto_file::identity_at(&song)
+            .expect("read")
+            .expect("a file");
+
+        bench.drive.hush(true);
+        let asked = handle(&bench.state, &save(None), from).expect("begun");
+        let job = asked.into_view().started.expect("it goes on by itself");
+        bench.drive.hush(false);
+        let refusal = match (from, bench.told.recv_timeout(DEADLINE).expect("an end")) {
+            (From::Window, Told::Ended(ended)) => {
+                assert_eq!(ended.id, job);
+                ended.refusal.expect("refused")
+            }
+            (From::Cli, Told::Nothing) => {
+                let status = handle(&bench.state, &Request::JobStatus { job }, from);
+                aoto_app::refusal(&status.expect_err("refused"))
+            }
+            (_, told) => panic!("{from:?}: {told:?}"),
+        };
+        assert_eq!(refusal.kind, FailureKind::Conflict, "{refusal:?}");
+        let found = refusal.found.expect("the version on the disk");
+        assert_eq!((found.bytes, found.sha256), (there.bytes(), there.sha256()));
+    }
+}
+
+/// 保存の答えを待っているあいだも、ほかのスレッドで来た停止と編集には、すぐ答える: 待つのは、錠の外。
+#[test]
+fn a_stop_is_answered_while_a_save_waits_for_its_answer() {
+    let bench = Bench::new("saving-stop");
+    bench.on_the_drive();
+    // 混んだ計算機では、遅れることがある。保存の答えの 1 秒を一緒に待つ作りなら、何度やっても、半分では答えられない。
+    let at_once = (0..10).any(|_| {
+        bench.drive.hush(true);
+        let took = std::thread::scope(|scope| {
+            let (state, request) = (&bench.state, save(None));
+            let saving = scope.spawn(move || answer(state, &request, None).map(|_| ()));
+            while bench.state.jobs_settle(Duration::ZERO) && !saving.is_finished() {
+                std::thread::yield_now();
+            }
+            // 1 つだけでは、待ちはじめる直前に、すり抜けることがある。待っているあいだ、頼み続ける。
+            let slowest = (0..20).map(|turn| {
+                std::thread::sleep(Duration::from_millis(10));
+                let asked = Instant::now();
+                let stop = bench.ask(&dispatch(Command::TransportStop));
+                stop.expect("a stop");
+                let edit = bench.ask(&tempo(81.0 + f64::from(turn)));
+                edit.expect("an edit");
+                asked.elapsed()
+            });
+            let took = slowest.max().expect("some");
+            let saved = saving.join().expect("no panic");
+            saved.expect("begun");
+            took
+        });
+        bench.drive.hush(false);
+        assert!(bench.state.jobs_settle(DEADLINE));
+        took < Duration::from_millis(500)
+    });
+    assert!(at_once);
 }

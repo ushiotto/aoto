@@ -380,6 +380,8 @@ impl App {
             None => Err("nothing writes saves".to_owned()),
         };
         if let Err(problem) = started {
+            // アプリが生きているあいだは、起きない: 受け手を起こせなければアプリは起動せず、受け手は panic しても次を受け取り、
+            // 自分からは口を閉じない。だから、ここまでに変えたもの (代わられた保存、書き留めた行) を、戻す道は作らない。
             return Err(Error::NoWorker(problem));
         }
         self.jobs.named(id);
