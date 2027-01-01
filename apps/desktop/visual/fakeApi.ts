@@ -152,7 +152,8 @@ function performed(request: Request): Promise<Outcome> {
     request.op === "clip_detail" ||
     request.op === "line_detail" ||
     request.op === "sample_outline" ||
-    request.op === "table_outline"
+    request.op === "table_outline" ||
+    request.op === "clip_tempo"
   )
     return refuse("rejected", `${request.op} は、read で送ってください。`);
   current.received.push(request);

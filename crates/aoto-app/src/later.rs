@@ -1,6 +1,6 @@
-//! アプリの錠を放してからする、答えの仕上げ: 使っている音声ファイルを見ることと、波形の一部を描くこと。
+//! アプリの錠を放してからする、答えの仕上げ: 使っている音声ファイルを見ること、波形の一部を描くこと、テンポを聞くこと。
 //!
-//! どちらも、かかる時間が、音の数や長さや、ディスクの速さで決まる。錠を持ったまますると、そのあいだ、ほかの依頼がすべて待つ。
+//! どれも、かかる時間が、音の数や長さや、ディスクの速さで決まる。錠を持ったまますると、そのあいだ、ほかの依頼がすべて待つ。
 //! だから、錠の中では「何を見るか」だけを決めて ([`Later`])、見るのは [`crate::Withheld`] を取り出すとき。見えたものは、いつも
 //! 答えを取り出すときのもの: 依頼を実行したときより、古いことはない。
 
@@ -8,17 +8,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
-use aoto_core::{AssetId, FrameSpan, Identity, Project};
+use aoto_core::{AssetId, Bpm, FrameSpan, Identity, Project};
 use aoto_file::assets::{Kept, Seen};
 use aoto_file::AssetCheck;
 use aoto_ipc::{
-    AssetDepth, AssetState, AssetStatus, DocumentId, Looked, SampleOutline, TableOutline,
+    AssetDepth, AssetState, AssetStatus, ClipTempo, DocumentId, Looked, SampleOutline,
+    TableOutline, TempoMatch,
 };
 use aoto_pcm::{Sample, Table};
 
 use crate::app::asset_state;
 use crate::jobs::Disk;
 use crate::keeping::{Parting, Shared};
+use crate::tempos;
 
 /// 答えの、まだしていない仕上げ。
 #[derive(Clone)]
@@ -41,6 +43,9 @@ impl Later {
                     content,
                     waves,
                 }));
+            }
+            Some(Picture::Tempo(listening)) => {
+                looked.clip_tempo = Some(Box::new(listening.listen()));
             }
             None => {}
         }
@@ -129,6 +134,7 @@ impl Look {
             assets: states,
             sample_outline: None,
             table_outline: None,
+            clip_tempo: None,
         }
     }
 
@@ -241,6 +247,8 @@ pub(crate) enum Picture {
     Sound(Drawing),
     /// 表の、並んだ波形のすべて。
     Table((AssetId, Identity), Table),
+    /// 絵ではないが、同じように、読み込んだ音から作る。
+    Tempo(Listening),
 }
 
 /// 描く波形。
@@ -268,6 +276,44 @@ impl Drawing {
             None => sound.outline().to_vec(),
         };
         SampleOutline::new(named, span, points, sound.onsets())
+    }
+}
+
+/// テンポを聞く範囲。音があることは、もう確かめてある。
+#[derive(Clone)]
+pub(crate) struct Listening {
+    pub(crate) named: (AssetId, Identity),
+    pub(crate) named_bpm: Option<Bpm>,
+    pub(crate) sound: Sample,
+    /// 音の中にある。
+    pub(crate) span: FrameSpan,
+}
+
+impl Listening {
+    fn listen(self) -> ClipTempo {
+        let Self {
+            named: (asset, content),
+            named_bpm,
+            sound,
+            span,
+        } = self;
+        let frames = sound.frames();
+        let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
+        let mut beat = sound.beat(&(at(span.start)..at(span.end)));
+        if let Ok(beat) = &mut beat {
+            // 範囲の頭からではなく、ファイルの頭から。
+            beat.first = beat.first.map(|first| first.saturating_add(span.start));
+        }
+        let estimate = tempos::estimate(beat);
+        ClipTempo {
+            asset,
+            content,
+            span,
+            sample_rate: sound.rate().hz(),
+            named_bpm,
+            estimate,
+            beside_name: TempoMatch::beside(named_bpm, &estimate),
+        }
     }
 }
 

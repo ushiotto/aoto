@@ -497,6 +497,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SampleOutline { .. }
         | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::ClipTempo { .. }
         | Request::LineDetail { .. }
         | Request::AssetsImport { .. }
         | Request::AssetImport { .. }
@@ -1812,7 +1813,7 @@ proptest! {
                 | Request::AssetUnused
                 | Request::SampleOutline { .. }
                 | Request::TableOutline { .. }
-                | Request::ClipDetail { .. }
+                | Request::ClipDetail { .. } | Request::ClipTempo { .. }
                 | Request::LineDetail { .. }
                 | Request::AssetPurge { .. }
                 | Request::AssetRestore { .. }
@@ -1873,7 +1874,7 @@ proptest! {
             );
             match &request {
                 // このアプリは、音を読み込まない。
-                Request::SampleOutline { .. } | Request::TableOutline { .. } => {
+                Request::SampleOutline { .. } | Request::TableOutline { .. } | Request::ClipTempo { .. } => {
                     prop_assert!(false, "読み込んでいない音の絵が返りました: {:?}", request);
                 }
                 Request::ClipDetail { track, scene } => {
@@ -2229,7 +2230,7 @@ proptest! {
                     | Request::AssetUnused
                     | Request::SampleOutline { .. }
                     | Request::TableOutline { .. }
-                    | Request::ClipDetail { .. }
+                    | Request::ClipDetail { .. } | Request::ClipTempo { .. }
                     | Request::LineDetail { .. }
                     | Request::AudioStatus
                     | Request::AudioDevices
@@ -2597,6 +2598,7 @@ impl Workspace {
             | Request::SampleOutline { .. }
             | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::ClipTempo { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }

@@ -116,11 +116,14 @@ pub enum Error {
     /// 波形の絵を頼まれたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so there is no outline of it: only a sound that a sampler or an audio clip uses is loaded (`aoto --live show` prints its state under \"samples\")")]
     NoOutline(aoto_core::AssetId),
+    /// クリップのテンポを尋ねられたが、その音を読み込んでいない。
+    #[error("the sound of asset id:{0} is not loaded, so its tempo cannot be found (`aoto --live show` prints its state under \"samples\")")]
+    NoSoundToHear(aoto_core::AssetId),
     /// 表の絵を頼まれたが、その表を読み込んでいない。
     #[error("no wavetable made from asset id:{0} is loaded, so there is no picture of it: only a file that a wavetable instrument plays is loaded, and \"samples\" of show says how far that is (with the form \"table\")")]
     NoTable(aoto_core::AssetId),
     /// 波形の絵を頼まれた範囲が、空か、音の外にある。
-    #[error("there is nothing to draw from frame {start} to {end}: the sound has {frames} frames, and the end must be after the start")]
+    #[error("there is nothing to draw or listen to from frame {start} to {end}: the sound has {frames} frames, and the end must be after the start")]
     NoSuchPart { start: u64, end: u64, frames: usize },
     #[error("an outline has 1 to {most} points, not {points}", most = aoto_ipc::MAX_OUTLINE_POINTS)]
     OutlinePoints { points: u16 },

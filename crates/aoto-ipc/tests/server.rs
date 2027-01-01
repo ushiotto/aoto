@@ -159,6 +159,7 @@ impl State {
             | Request::SampleOutline { .. }
             | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::ClipTempo { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }

@@ -33,12 +33,8 @@ fn clicks(lead: u32) -> Vec<u8> {
             }
         })
         .collect();
-    let mut bytes = wav(0, 0)[..44].to_vec();
-    let data = u32::try_from(samples.len() * 2).expect("short");
-    bytes[4..8].copy_from_slice(&(36 + data).to_le_bytes());
-    bytes[40..44].copy_from_slice(&data.to_le_bytes());
-    bytes.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
-    bytes
+    let data: Vec<u8> = samples.iter().flat_map(|it| it.to_le_bytes()).collect();
+    aoto_cases::wav(aoto_cases::Shape::MONO, &data)
 }
 
 fn tempo(listed: &Listed, files: impl Files) -> Result<Tempo, SoundError> {

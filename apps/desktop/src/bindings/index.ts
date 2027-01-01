@@ -57,6 +57,7 @@ export type { ClipParamDescriptor } from "./ClipParamDescriptor";
 export type { ClipParamError } from "./ClipParamError";
 export type { ClipRef } from "./ClipRef";
 export type { ClipSummary } from "./ClipSummary";
+export type { ClipTempo } from "./ClipTempo";
 export type { Command } from "./Command";
 export type { CommandError } from "./CommandError";
 export type { CompressorSettings } from "./CompressorSettings";

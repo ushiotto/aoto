@@ -99,6 +99,7 @@ impl Request {
             | Self::SampleOutline { .. }
             | Self::TableOutline { .. }
             | Self::ClipDetail { .. }
+            | Self::ClipTempo { .. }
             | Self::LineDetail { .. }
             | Self::AudioStatus
             | Self::AudioDevices

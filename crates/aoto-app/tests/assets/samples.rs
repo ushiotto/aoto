@@ -17,6 +17,7 @@ use proptest::prelude::*;
 use crate::studio::*;
 
 mod tables;
+mod tempos;
 
 /// 音を読むアプリと、頼まれた読み込み。
 struct Desk {

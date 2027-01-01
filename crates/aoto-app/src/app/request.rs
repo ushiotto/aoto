@@ -284,6 +284,7 @@ impl App {
             AssetVerify() begins &NOTHING => self.verify(request)?,
             SampleOutline(asset, part) => self.sample_outline(request, *asset, *part)?,
             TableOutline(asset) => self.table_outline(request, *asset)?,
+            ClipTempo(track, scene) => self.clip_tempo(request, *track, *scene)?,
             ClipDetail(track, scene) => self.clip_detail(request, *track, *scene)?,
             LineDetail(track, target) => self.line_detail(request, *track, *target)?,
             AssetUnused() begins &NOTHING => self.unused(request, false)?,
@@ -429,7 +430,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::AssetUnused
         | Request::SampleOutline { .. }
         | Request::TableOutline { .. }
-        | Request::ClipDetail { .. }
+        | Request::ClipDetail { .. } | Request::ClipTempo { .. }
         | Request::LineDetail { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }

@@ -180,6 +180,8 @@ export function requestToCli(request: Request): string {
       return liveLine(request.op.replaceAll("_", "-"), request.job === undefined ? [] : [request.job]);
     case "clip_detail":
       return liveLine("clip-detail", [argument(request.track), argument(request.scene)]);
+    case "clip_tempo":
+      return liveLine("clip-tempo", [argument(request.track), argument(request.scene)]);
     case "line_detail":
       return liveLine("line-detail", [argument(request.track), envelopeText(request.target)]);
     case "sample_outline":

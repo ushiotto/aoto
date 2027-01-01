@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::omitted::is_zero;
 use crate::{
-    AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Failure,
-    Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
-    NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection, Recording,
-    Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, SliceReport, SongRecorded,
-    SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult, View,
+    AssetReport, AssetState, AudioReport, BounceReport, ClipTempo, DocumentId, ExportReport,
+    Failure, Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced,
+    MidiWritten, NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection,
+    Recording, Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, SliceReport,
+    SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult,
+    View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +121,10 @@ pub struct AssetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub table_outline: Option<Box<TableOutline>>,
+    /// `clip-tempo` の答え: クリップの音の、推定したテンポ。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub clip_tempo: Option<Box<ClipTempo>>,
     /// `clip-detail` の答え: クリップ 1 つの中身。ほかの依頼への答えにはない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -265,6 +270,7 @@ impl From<&View> for AssetAnswer {
             samples: view.samples.clone(),
             sample_outline: view.sample_outline.clone(),
             table_outline: view.table_outline.clone(),
+            clip_tempo: view.clip_tempo.clone(),
             clip_detail: view.clip_detail.clone(),
             line_detail: view.line_detail.clone(),
             asset_help: view.asset_help.clone(),

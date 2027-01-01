@@ -131,13 +131,11 @@ fn the_tempo_of_a_listed_sound_is_told_beside_the_one_in_its_name() {
         })
         .collect();
     let bytes: Vec<u8> = clicks.iter().flat_map(|it| it.to_le_bytes()).collect();
-    let mut wav = aoto_cases::wav(aoto_cases::Shape::MONO, &[0; 8])[..44].to_vec();
-    wav[24..28].copy_from_slice(&44_100_u32.to_le_bytes());
-    wav[28..32].copy_from_slice(&88_200_u32.to_le_bytes());
-    let length = u32::try_from(bytes.len()).expect("short");
-    wav[4..8].copy_from_slice(&(36 + length).to_le_bytes());
-    wav[40..44].copy_from_slice(&length.to_le_bytes());
-    wav.extend(bytes);
+    let shape = aoto_cases::Shape {
+        rate: 44_100,
+        ..aoto_cases::Shape::MONO
+    };
+    let wav = aoto_cases::wav(shape, &bytes);
     for name in ["Loop 150bpm.wav", "Loop bpm_75.wav", "Loop 120 BPM.wav"] {
         std::fs::write(home.0.join("Samples").join(name), &wav).expect("wav");
     }

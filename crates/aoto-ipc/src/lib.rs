@@ -155,7 +155,7 @@ pub use summary::{
     SWUNG_POINTS,
 };
 pub use table_cut::{TableCutOrder, TableCutReport, TableCycle, TableSource, TableWave};
-pub use tempo::{NoTempo, SoundTempo, TempoEstimate, TempoMatch};
+pub use tempo::{ClipTempo, NoTempo, SoundTempo, TempoEstimate, TempoMatch};
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };

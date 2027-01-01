@@ -2,7 +2,7 @@
 //!
 //! ここにあるのは型だけ。推定するのは `aoto_pcm::BeatFinder`。
 
-use aoto_core::Bpm;
+use aoto_core::{AssetId, Bpm, FrameSpan, Identity};
 use serde::{Deserialize, Serialize};
 
 use crate::{SoundSeen, SoundShape};
@@ -30,6 +30,28 @@ pub struct SoundTempo {
     pub not_kept: Option<String>,
 }
 
+/// オーディオクリップの音の、テンポ (`clip_tempo` の答え)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ClipTempo {
+    pub asset: AssetId,
+    /// どの中身のものか (同じ `asset` でも、中身が替わる)。
+    pub content: Identity,
+    /// 聞いた範囲: クリップの鳴らす区間 (ファイルのフレーム)。
+    pub span: FrameSpan,
+    /// `1 秒 = sample_rate フレーム`。
+    pub sample_rate: u32,
+    /// もとのファイルの名前に書いてあるテンポ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub named_bpm: Option<Bpm>,
+    /// 推定。`first_frame` は、区間の頭からではなく、ファイルの頭から数える: そのまま `clip_set_start` に書ける。
+    pub estimate: TempoEstimate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub beside_name: Option<TempoMatch>,
+}
+
 /// 推定したテンポと 1 拍め。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -40,7 +62,7 @@ pub enum TempoEstimate {
         /// 半分と倍。推定は、ここを取り違えやすいので、いつも添える。
         half: Bpm,
         double: Bpm,
-        /// 小節の頭とみなした、はじめの拍のフレーム (音のはじめが 0)。ゆっくりふくらむ音では、テンポは分かっても、場所は
+        /// 小節の頭とみなした、はじめの拍のフレーム (ファイルのはじめが 0)。ゆっくりふくらむ音では、テンポは分かっても、場所は
         /// 分からない: 項目ごと出ない。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(type = "number", optional))]
@@ -85,6 +107,15 @@ pub enum TempoMatch {
 }
 
 impl TempoMatch {
+    /// 名前のテンポ `named` から見た、推定 `found`。どちらかがなければ `None`。
+    #[must_use]
+    pub fn beside(named: Option<Bpm>, found: &TempoEstimate) -> Option<Self> {
+        match (named, found) {
+            (Some(named), TempoEstimate::Known { bpm, .. }) => Some(Self::of(named, *bpm)),
+            _ => None,
+        }
+    }
+
     /// `named` から見た `found`。
     #[must_use]
     pub fn of(named: Bpm, found: Bpm) -> Self {

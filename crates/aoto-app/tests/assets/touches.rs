@@ -81,6 +81,7 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::SampleOutline { .. }
         | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::ClipTempo { .. }
         | Request::LineDetail { .. }
         | Request::JobStatus { .. }
         | Request::JobCancel { .. }

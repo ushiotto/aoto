@@ -9,7 +9,8 @@ import { changed, commandsSent, face, grip, openClip, PAD, picker, slot, song, s
 vi.mock(import("../api"));
 
 const AT = { track: { id: 90 }, scene: { clip: 51 } };
-const outlines = () => vi.mocked(api.read).mock.calls.map(([request]) => request.asset);
+const outlines = () =>
+  vi.mocked(api.read).mock.calls.map(([request]) => (request.op === "clip_tempo" ? null : request.asset));
 
 test.each([
   ["missing", "見つからない", ["探す…", "足りないファイル…"]],

@@ -30,8 +30,7 @@ use aoto_file::{Progress, LOCK_WAIT};
 use aoto_ipc::{
     DiskRefusal, Job, JobId, JobKind, JobState, Request, SoundCount, SoundCursor, SoundEntry,
     SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
-    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundTempo, TempoEstimate,
-    TempoMatch,
+    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundTempo, TempoMatch,
 };
 
 use crate::jobs::{Disk, Stopped};
@@ -216,10 +215,6 @@ pub(crate) fn tempo(
     let (channels, sample_rate, frames) = found.shape;
     let estimate = tempos::estimate(found.beat);
     let named_bpm = named_bpm(path);
-    let beside_name = match (named_bpm, estimate) {
-        (Some(named), TempoEstimate::Known { bpm, .. }) => Some(TempoMatch::of(named, bpm)),
-        _ => None,
-    };
     let tempo = SoundTempo {
         path: path.to_string_lossy().into_owned(),
         seen,
@@ -230,7 +225,7 @@ pub(crate) fn tempo(
         },
         named_bpm,
         estimate,
-        beside_name,
+        beside_name: TempoMatch::beside(named_bpm, &estimate),
         not_kept: found.not_kept,
     };
     Ok(SoundReport {

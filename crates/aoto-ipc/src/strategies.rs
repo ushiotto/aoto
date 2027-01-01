@@ -418,8 +418,11 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => (0_usize..3, proptest::option::of(outline_part()))
             .prop_map(|(asset, part)| Request::SampleOutline { asset: asset.into(), part }),
         1 => (0_usize..3).prop_map(|asset| Request::TableOutline { asset: asset.into() }),
-        1 => (0_usize..4, 0_usize..4)
-            .prop_map(|(track, scene)| Request::ClipDetail { track: track.into(), scene: scene.into() }),
+        1 => (0_usize..4, 0_usize..4, any::<bool>())
+            .prop_map(|(track, scene, tempo)| {
+                let (track, scene) = (track.into(), scene.into());
+                if tempo { Request::ClipTempo { track, scene } } else { Request::ClipDetail { track, scene } }
+            }),
         1 => (0_usize..4, line_target()).prop_map(|(track, target)| Request::LineDetail { track: track.into(), target }),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
     ]
