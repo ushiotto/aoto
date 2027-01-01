@@ -166,7 +166,8 @@ pub(crate) struct DevicePlan {
     pub(crate) arrived: u64,
     pub(crate) bypassed: bool,
     pub(crate) settings: DeviceSettings,
-    /// 1 拍のフレーム数 (拍に合わせるディレイの間隔)。
+    /// 1 拍のフレーム数 (拍に合わせるディレイの間隔)。計画にあるのは曲の頭のもので、途中で変わる曲では、エンジンがいまのものにする
+    /// ([`Chain::keep_time`])。
     pub(crate) beat: f64,
     /// 遅れ ([`latency`] に、鍵を待つぶんを足したもの)。
     pub(crate) delay: u32,
@@ -411,6 +412,14 @@ impl Chain {
         }
         if !steady && !self.live {
             self.clear();
+        }
+    }
+
+    /// 曲のテンポが途中で変わり、1 拍が `beat` フレームになった。拍に合わせるディレイは、テンポのつまみを動かしたときと同じに、新しい
+    /// 間隔へつなぐ。並べ替える前の並び ([`Layer`]) は、消えるまで、いままでの間隔のまま。
+    pub(crate) fn keep_time(&mut self, beat: f64) {
+        for slot in &mut self.slots {
+            slot.keep_time(beat, self.rate);
         }
     }
 

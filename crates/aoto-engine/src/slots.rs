@@ -3,6 +3,7 @@
 use aoto_core::{Beats, ClipOrigin, SampleFrame, TrackId, MAX_TRACKS};
 
 use crate::chain::Chain;
+use crate::course::{remainder, Course};
 use crate::envelope::Score;
 use crate::launch::{self, Entry, Fired, Lane, Now};
 use crate::live::Group;
@@ -13,8 +14,9 @@ use crate::row::RowClock;
 use crate::stream::{self, Entrant, Fingers, Flow, Hand, Origin, Outlet};
 use crate::strip::Strip;
 use crate::timeline::Timeline;
-use crate::voices::{self, Moving, Pool, Tuning};
-use crate::{remainder, Work};
+use crate::transport::Lead;
+use crate::voices::{self, Moving, Paced, Pool, Tuning};
+use crate::Work;
 
 /// 計画のトラックに、置き場がないときの印。
 const NO_SLOT: usize = usize::MAX;
@@ -63,7 +65,7 @@ pub(super) struct Clock<'a> {
     /// 次に書くフレーム。
     pub(super) frame: SampleFrame,
     /// ループを折り返したフレームで、そのフレームの頭の拍より前に受け持つ長さ (ふだんは 0)。
-    pub(super) lead: Beats,
+    pub(super) lead: Lead,
 }
 
 /// どの置き場を、計画といまの位置に合わせるか ([`Slots::adopt`])。
@@ -277,7 +279,7 @@ impl Slots {
     ///
     /// クリップに入ったトラック (起動した・起動し直した、別のクリップに替えた、再生位置を移した、鳴らせる計画がはじめて届いた)
     /// では、そのフレームで鳴っている途中のノートを、途中から鳴らし始める ([`voices`] の「途中から鳴らす」)。
-    /// 読んだノートの数を `index_reads` に足す。
+    /// 読んだノートの数を `index_reads` に足す。`retimed` は、曲のテンポの並びが、前に合わせた計画と違うか。
     ///
     /// 同じ中身の計画で 2 度呼んでも、1 度と同じ。だから、計画も位置もそのままで起動だけが起きたとき (`whose` が
     /// [`Whose::Changed`]) は、鳴っている起動が変わったトラックだけを合わせれば足りる: 仕事は、トラックの数ではなく、
@@ -286,13 +288,13 @@ impl Slots {
         &mut self,
         plan: &RenderPlan,
         whose: Whose,
-        (clock, live, frame): (Option<Clock<'_>>, Option<&Timeline>, SampleFrame),
-        tuning: &Tuning,
+        (clock, live, frame): (Option<Clock<'_>>, Option<Course<'_>>, SampleFrame),
+        (tuning, retimed): (&Tuning, bool),
         (chains, flows): (&mut [Chain], &mut [Flow]),
         index_reads: &mut u64,
     ) {
         let song = clock.map_or(Beats::ZERO, |at| at.timeline.beats_at(at.frame));
-        let lead = clock.map_or(Beats::ZERO, |at| at.lead);
+        let lead = clock.map_or(Lead::default(), |at| at.lead);
         if let Some(at) = clock.filter(|_| whose != Whose::Changed) {
             let next = at.timeline.beats_at(at.frame.saturating_add(1));
             self.row.rewind(plan.rows(), song, next);
@@ -347,9 +349,11 @@ impl Slots {
             let origin = sounding.map_or(ClipOrigin::SONG_START, |(_, origin)| origin);
             // ループを折り返したフレームは、折り返す前の拍から始まっている。続けて書く範囲 (`ClipPlan::schedule_from`) と同じところから
             // 数えないと、そのあいだに始まるノートが、途中から鳴るものと、これから始まるものの、2 つになる。
+            let on_song = lane.placed(track);
+            let lead = lead.of(on_song.is_some());
             let position = origin.elapsed(song).ticks().saturating_sub(lead.ticks());
             // 配置の始まりを含むフレームは、始まりより手前から始まっている。
-            let position = position.max(lane.placed(track).map_or(0, |own| own.floor));
+            let position = position.max(on_song.map_or(0, |own| own.floor));
             let clip = clock.and(sounding).map(|(clip, _)| clip);
             // 同じクリップを、続けて鳴らしているか。そうでなければ、前のクリップから来た音は、どれも残さない。
             let same = clip.is_some_and(|clip| pool.clip() == Some(clip.id()));
@@ -364,7 +368,11 @@ impl Slots {
             }
             let again = flow.forget_waiting();
             let begins = clip.is_some() && pool.clip().is_none();
-            let entered = pool.reconcile(clip, position, tuning) || again;
+            let paced = |on| {
+                let since = origin.after(Beats::from_ticks(on));
+                retimed.then(|| live.map_or(Paced::NOW, |course| course.paced(since)))
+            };
+            let entered = pool.reconcile(clip, position, tuning, paced) || again;
             moving.settle(&track.dials, pool.is_idle() && played.is_idle());
             if flow.is_stepped() && live.is_some() {
                 let clip = clip.filter(|_| same).map(|clip| (clip, position));
@@ -391,17 +399,18 @@ impl Slots {
             // 途中から: クリップのノートと弾いた鍵を集めてから、前のデバイスから順に行き渡らせる。
             let from_top = !same || changed == Some(0);
             let enters = if flow.is_stepped() { from_top } else { entered };
-            if let (Some(clip), Some(at), true) = (clip, clock, enters) {
+            if let (Some(clip), Some((at, course)), true) = (clip, clock.zip(live), enters) {
                 let timeline = at.timeline;
-                if clip.fits(timeline.whole_ticks_per_frame()) {
+                if clip.reads(timeline.whole_ticks_per_frame()) {
                     let next = origin.elapsed(timeline.beats_at(at.frame.saturating_add(1)));
                     let mut enter = |index: usize, note: &plan::PlannedNote, on: u64| {
                         let since = origin.after(Beats::from_ticks(on));
-                        let age = timeline.frames_since_tick(since, at.frame);
+                        let onset = course.onset(since, at.frame);
                         if track.notes.is_empty() {
                             let source = outlet.source;
+                            let age = onset.age.unwrap_or(0);
                             let counted = age as f64 * tuning.pace();
-                            let age = (age, remainder(since, song, counted));
+                            let age = (age, remainder(since, song, counted), onset.paced);
                             outlet.pool.resume(index, note, on, source, tuning, age);
                             return;
                         }
@@ -414,7 +423,7 @@ impl Slots {
                             planned: *note,
                             bend: 1.0,
                             on: stream::floored(timeline, since),
-                            age: Some(age),
+                            onset,
                         };
                         flow.wait(&track.notes, own, &mut outlet);
                     };

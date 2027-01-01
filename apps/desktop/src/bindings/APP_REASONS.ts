@@ -74,6 +74,7 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"project_not_read","of":{"path":"/Users/me/Sounds/kick.wav","why":"other"}},
   {"name":"save_running","of":{"path":"/Users/me/Sounds/kick.wav"}},
   {"name":"saves_stuck","of":{"count":4}},
+  {"name":"place_not_answering","of":{"path":"/Users/me/Sounds/kick.wav"}},
   {"name":"saved_without_new_sounds","of":{"path":"/Users/me/Sounds/kick.wav"}},
   {"name":"audio","of":{"why":"needs_app"}},
   {"name":"audio","of":{"why":"empty_change"}},

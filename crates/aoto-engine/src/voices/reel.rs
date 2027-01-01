@@ -20,7 +20,7 @@
 //!   待たずに始まっていたら読んでいるはずのところから鳴る。だから、いくら短い周でも、いくら続けて編集しても、計算するのは
 //!   2 つまでで、重みの和は 1 のまま。
 
-use aoto_core::{AudioClip, SampleRate, Warp};
+use aoto_core::{AudioClip, Beats, SampleRate, Warp};
 use aoto_pcm::Sample;
 
 use super::kernel::Kernels;
@@ -343,6 +343,24 @@ impl Reel {
             }),
             None => Some(self.recut_now(patch, since)),
         };
+    }
+
+    /// 曲のテンポが、途中で `tuning` のものに変わった。曲に合わせる音は、クリップの頭から `since` 拍のところから、新しいテンポで続く。
+    ///
+    /// 変化を含むフレームも、前のテンポのまま進んでいる。その 1 フレームに満たないずれを、ここで直す (残すと、変化のたびに溜まる)。
+    /// 変化がフレームの頭にあれば、ずれはないので、そこで人がテンポを変えたのと、1 ビットも違わない。
+    pub(super) fn keep_time(&mut self, since: f64, tuning: &Tuning) {
+        let Some(patch) = self.patch().filter(|patch| patch.map.is_some()).cloned() else {
+            return;
+        };
+        if let Some(deck) = self.now.as_mut().filter(|_| self.want.is_none()) {
+            let own = deck.elapsed(self.pace).unwrap_or(since);
+            // 1 tick より小さいずれは、位置ではなく、数え方の丸め。
+            if (since - own).abs() > Beats::from_ticks(1).to_f64() {
+                deck.move_clock(since - own);
+            }
+        }
+        self.recut(&patch, since, tuning);
     }
 
     /// いまの音の続きを、`patch` で。自分の時計があれば、クリップの頭からの拍は、それで。

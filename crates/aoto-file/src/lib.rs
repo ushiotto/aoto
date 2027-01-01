@@ -33,6 +33,7 @@ mod unique;
 mod v4;
 pub mod validation;
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -472,22 +473,82 @@ pub fn save_unless_cancelled(
     (belief, late): (Belief, &[Identity]),
     progress: &Progress,
 ) -> Result<Identity, Unsaved> {
-    let going = |done: bool| done.then_some(()).ok_or(Unsaved::Cancelled);
     let place = save::resolve(files, path)?;
+    let target = Target { belief, seen: None };
+    save_at(
+        files,
+        wait,
+        (&place, contents),
+        (target, late),
+        progress,
+        || Ok(()),
+    )
+}
+
+/// [`save_bringing`]。ただし、[`save_unless_cancelled`] と同じに、名前を付け替える直前までやめられる。写せなかったものは、先に
+/// [`assets::Ready::left`] で分かる。
+///
+/// 順は、音に名前を付ける → プロジェクトファイルを置き換える → 付けた名前を残すと決める。置き換えられなければ、付けた名前を取り下げる。
+/// 置き換える前に落ちたら、どこからも使われていない、完全なファイルが残る (`asset-unused` に出て、次の保存はそれを使う)。
+///
+/// # Errors
+///
+/// [`save_unless_cancelled`] と [`assets::Ready::commit`] の失敗、[`AssetError::MoreAssets`] (`sounds` は、`contents` が使う音)。
+pub fn save_bringing_unless_cancelled<F: Files>(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    (path, contents, sounds): (&Path, &Contents, &BTreeSet<Identity>),
+    accepted: (Target, &[Identity]),
+    ready: assets::Ready<F>,
+    progress: &Progress,
+) -> Result<Identity, Unsaved> {
+    save::check_destination(files, path, None)?;
+    if !ready.covers(sounds) {
+        return Err(FileError::from(AssetError::MoreAssets).into());
+    }
+    let place = save::resolve(files, path)?;
+    let mut placed = None;
+    let saved = save_at(files, wait, (&place, contents), accepted, progress, || {
+        placed = Some(ready.place(&place.assets(files)?)?);
+        Ok(())
+    });
+    let landed = match &saved {
+        Ok(_) => true,
+        Err(Unsaved::File(error)) => error.written().is_some(),
+        Err(Unsaved::Cancelled) => false,
+    };
+    if let Some(placed) = placed.filter(|_| landed) {
+        placed.keep();
+    }
+    saved
+}
+
+/// `place` を比べて、`before` をしてから、置き換える。
+fn save_at(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    (place, contents): (&Place, &Contents),
+    (Target { belief, seen }, late): (Target, &[Identity]),
+    progress: &Progress,
+    before: impl FnOnce() -> Result<(), FileError>,
+) -> Result<Identity, Unsaved> {
+    let going = |done: bool| done.then_some(()).ok_or(Unsaved::Cancelled);
     going(!progress.is_cancelled())?;
-    let lock = save::lock(&place, wait)?;
+    let lock = save::lock(place, wait)?;
     going(!progress.is_cancelled())?;
     let part = progress.part(0);
-    let compare = |belief| Target::compare(files, &place, belief, None, contents.identity, &part);
-    let target = match compare(belief) {
+    let compare =
+        |belief, seen| Target::compare(files, place, belief, seen, contents.identity, &part);
+    let target = match compare(belief, seen) {
         Err(FileError::Conflict {
             found: Some(own), ..
-        }) if late.contains(&own) => compare(Belief::Holds(own)),
+        }) if late.contains(&own) => compare(Belief::Holds(own), None),
         compared => compared,
     };
     let (target, _) = target?;
+    before()?;
     let text = contents.text.as_bytes();
-    save::replace_when(files, &lock, &place, text, target, || {
+    save::replace_when(files, &lock, place, text, target, || {
         going(progress.commit())
     })
 }
@@ -600,8 +661,17 @@ pub fn save_bringing<F: Files>(
     let Target { belief, seen } = target;
     let part = progress.part(0);
     let (target, _) = Target::compare(files, &place, belief, seen, writing, &part)?;
-    left.extend(ready.commit(&place.assets(files)?)?);
-    save::replace(files, &lock, &place, contents.text.as_bytes(), target)
+    left.extend_from_slice(ready.left());
+    let placed = ready.place(&place.assets(files)?)?;
+    let saved = save::replace(files, &lock, &place, contents.text.as_bytes(), target);
+    // 置き換えられなかったら、付けた名前は、手放すときに取り下げる。
+    if saved
+        .as_ref()
+        .map_or_else(|error| error.written().is_some(), |_| true)
+    {
+        placed.keep();
+    }
+    saved
 }
 
 /// ファイル `path` のプロジェクトと履歴、`references` のどれからも使われていないアセットを隔離し、

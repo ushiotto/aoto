@@ -250,6 +250,39 @@ proptest! {
         }
         prop_assert_eq!(pieces, together, "切って走査した列");
     }
+
+    /// 途中でテンポの変わる曲の索引は、いちばん速いところで分けてある。それより遅い時計で引いても、渡すのは、全ノートをなめて見つかるものと
+    /// 同じで、切り方にもよらない: 短いノートが、いくつの境をまたいでも。
+    #[test]
+    fn an_index_split_at_a_faster_tempo_answers_the_same(
+        (length, notes) in clip(),
+        tempo in tempo(),
+        faster in prop_oneof![1u64..4, 1u64..60],
+        more in 0u64..3,
+        start in prop_oneof![0u64..300_000, 0u64..40],
+        sizes in prop_oneof![blocks(), prop::collection::vec(1usize..=12, 1..12)],
+    ) {
+        let session = session(length, &notes, tempo);
+        let clip = clip_of(&session);
+        let timeline = Timeline::new(SampleRate::clamped(48_000), Bpm::new(tempo).expect("tempo"));
+        let plan = ClipPlan::new(clip, timeline.whole_ticks_per_frame() * faster + more);
+        let scan = |from, to| {
+            let mut listener = Listener::default();
+            assert!(plan.schedule(&timeline, range(from, to), &mut 0, &mut listener));
+            listener.heard
+        };
+        let end = start + sizes.iter().map(|frames| *frames as u64).sum::<u64>();
+        let together = scan(start, end);
+        prop_assert!(together.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        prop_assert_eq!(sorted(together.clone()), scanned(&timeline, clip, range(start, end)));
+        let mut pieces = Vec::new();
+        let mut at = start;
+        for frames in sizes {
+            pieces.extend(scan(at, at + frames as u64));
+            at += frames as u64;
+        }
+        prop_assert_eq!(pieces, together);
+    }
 }
 
 /// レビューで見つかった例: 時計の起点 (テンポを付け替えたフレーム 1000) より前から始まる範囲。
@@ -426,7 +459,54 @@ fn unheard_notes_are_never_read_and_sounding_notes_are_not_read_again() {
     assert!(visited <= budget(MAX_NOTES_PER_CLIP, 1, 0, 0));
 }
 
-/// 索引は、作ったときと分かれ方が違う時計では引かない (短いノートを長いものとして扱うと、鳴らないイベントが出る)。
+/// 32 個ずつまとめて受け取り、受け取った数だけを覚える。
+#[derive(Default)]
+struct Bundled(usize);
+
+impl Sink for Bundled {
+    fn burst(&self) -> usize {
+        32
+    }
+
+    fn skips_short(&self) -> bool {
+        true
+    }
+
+    fn note_offs(&mut self, _: SampleFrame, _: u64, _: aoto_engine::scheduler::Offs) {
+        self.0 += 1;
+    }
+
+    fn note_ons_skipped(&mut self, _: SampleFrame, _: usize) {
+        self.0 += 1;
+    }
+
+    fn note_off(&mut self, _: SampleFrame, _: usize, _: u64) {
+        self.0 += 1;
+    }
+
+    fn note_on(&mut self, _: SampleFrame, _: usize, _: u64) {
+        self.0 += 1;
+    }
+}
+
+/// 遅いところで、上限の数の短いノートが、何十ものフレームをまたいで重なっていても、フレームごとに読み直さない。
+#[test]
+fn a_crowd_of_short_notes_is_read_once_however_many_frames_it_crosses() {
+    // 20 BPM の 1 フレームは 67 tick、999 BPM なら 3,356 tick。3,000 tick のノートは、45 フレームにまたがる。
+    let length = Beats::from_ticks(3_000).to_f64();
+    let session = crowded(MAX_NOTES_PER_CLIP, 0.25, length, 4.0, 20.0);
+    let timeline = Timeline::new(SampleRate::clamped(48_000), Bpm::clamped(20.0));
+    let plan = ClipPlan::new(clip_of(&session), 3_358);
+    // 0.25 拍は 36,000 フレーム。
+    let (mut visited, mut sink) = (0, Bundled::default());
+    let asked = range(35_990, 35_990 + 128);
+    assert!(plan.schedule(&timeline, asked, &mut visited, &mut sink));
+    assert!(sink.0 > 64, "発音と消音がある: {}", sink.0);
+    let most = 2 * MAX_NOTES_PER_CLIP as u64 + 47 * 33 + budget(MAX_NOTES_PER_CLIP, 2, 256, 200);
+    assert!(visited <= most, "{visited} > {most}");
+}
+
+/// 索引は、長いノートが境をまたがないかもしれない時計では引かない (短いノートを長いものとして扱うと、鳴らないイベントが出る)。
 #[test]
 fn an_index_built_for_another_tempo_refuses_to_answer() {
     // 48 kHz・120 BPM では 1 フレーム 403 tick。500 tick のノートは長く、999 BPM (3,356 tick) では短い。

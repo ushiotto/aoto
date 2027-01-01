@@ -109,18 +109,14 @@ impl Stage {
     }
 
     fn until(&mut self, frame: usize) {
-        let plan = RenderPlan::new(
-            Generation::FIRST,
-            self.session.project(),
-            self.session.runtime(),
-            SR,
-        );
+        let (project, runtime) = (self.session.project(), self.session.runtime());
         let plan = if self.changes.is_empty() {
-            plan
+            RenderPlan::new(Generation::FIRST, project, runtime, SR)
         } else {
             let first = Bpm::new(120.0).expect("a tempo");
             let map = TempoMap::new(first, self.changes.clone()).expect("in order");
-            plan.with_tempo(Tempo::changing(map))
+            let heard = (runtime, &aoto_pcm::Samples::NONE);
+            RenderPlan::with_tempo(Tempo::changing(map), Generation::FIRST, project, heard, SR)
         };
         while self.frame < frame {
             let frames = self.block.min(frame - self.frame);

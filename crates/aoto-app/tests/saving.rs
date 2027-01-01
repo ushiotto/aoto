@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use aoto_app::{App, Error, Store, Stored};
+use aoto_app::{App, Error, Store, Stored, Work};
 use aoto_core::{Command, Project, Session};
 use aoto_file::Dir;
 use aoto_ipc::{AppReason, Expected, JobId, Request};
@@ -48,6 +48,10 @@ enum Step {
     Edit,
     Undo,
     Redo,
+    /// 音を取り込む。
+    Sound,
+    /// 使われていない音を片付ける。
+    Purge,
     /// 保存を始める。`Some` なら、その番号の場所へ。
     Save(Option<usize>),
     /// 始めた保存のうち、この番号のものを書く。`fails` 回めの操作が失敗する。
@@ -73,9 +77,11 @@ fn step() -> impl Strategy<Value = Step> {
         6 => Just(Step::Edit),
         3 => Just(Step::Undo),
         2 => Just(Step::Redo),
+        3 => Just(Step::Sound),
+        2 => Just(Step::Purge),
         5 => Just(Step::Save(None)),
         3 => place.clone().prop_map(|own| Step::Save(Some(own))),
-        6 => (0_usize..4, prop_oneof![3 => Just(0), 1 => 1_usize..14])
+        6 => (0_usize..4, prop_oneof![3 => Just(0), 1 => 1_usize..20])
             .prop_map(|(which, fails)| Step::Write { which, fails }),
         6 => (0_usize..4).prop_map(Step::Tell),
         2 => (0_usize..4).prop_map(Step::Cancel),
@@ -90,7 +96,10 @@ struct Scene {
     disk: Failing,
     app: App,
     given: Receiver<Store>,
+    works: Receiver<Work>,
     begun: Vec<(JobId, Store)>,
+    /// 始めた保存の、行き先。
+    bound: Vec<(JobId, PathBuf)>,
     written: Vec<Stored>,
     /// ほかのソフトが書いて、まだ開いていない場所。
     foreign: [bool; PLACES.len()],
@@ -103,6 +112,22 @@ fn project_in(path: &Path) -> Option<Project> {
     Some(session.project().clone())
 }
 
+fn sounds_are_beside(path: &Path) {
+    let Some(project) = project_in(path) else {
+        return;
+    };
+    let folder = PathBuf::from(format!("{}.assets", path.display()));
+    for own in &project.assets {
+        let sound = folder.join(aoto_core::asset_file_name(&own.source.content));
+        assert!(
+            sound.exists(),
+            "{} has no {}",
+            path.display(),
+            sound.display()
+        );
+    }
+}
+
 impl Scene {
     fn new() -> Self {
         let folder = aoto_cases::Folder::new("saving");
@@ -111,12 +136,15 @@ impl Scene {
         let recovery = folder.join("recovery");
         let app = App::with_recovery_on(Session::default(), &recovery, disk.clone(), |_| {});
         let (storer, given) = channel();
+        let (worker, works) = channel();
         Self {
             folder,
             disk,
-            app: app.with_storer(storer),
+            app: app.with_storer(storer).with_worker(worker),
             given,
+            works,
             begun: Vec::new(),
+            bound: Vec::new(),
             written: Vec::new(),
             foreign: [false; PLACES.len()],
             bpm: 60.0,
@@ -127,15 +155,57 @@ impl Scene {
         self.folder.join("songs").join(PLACES[which])
     }
 
+    /// 依頼する。仕事 (音を読む、写す) なら、そこまでは、すぐに済ませる。
+    fn ask(&mut self, request: &Request) -> bool {
+        let done = self.app.execute(request).is_ok();
+        match self.works.try_recv() {
+            Ok(work) => self.app.execute(work.run()).is_ok(),
+            Err(_) => done,
+        }
+    }
+
+    fn sound(&mut self) {
+        self.bpm += 1.0;
+        let path = self.folder.join(format!("{}.wav", self.bpm));
+        let shape = aoto_cases::Shape::MONO;
+        let bytes = aoto_cases::wav(shape, &self.bpm.to_le_bytes().map(|own| own | 1));
+        std::fs::write(&path, bytes).expect("a sound");
+        let import = Request::AssetImport {
+            path,
+            into: None,
+            seen: None,
+            expected: ANY,
+        };
+        self.ask(&import);
+    }
+
+    /// まだ書いていない保存のうち、`path` へのもの。
+    fn bound_for(&self, path: &Path) -> Option<usize> {
+        let bound = |job: JobId| self.bound.iter().any(|own| own.0 == job && own.1 == path);
+        self.begun.iter().position(|own| bound(own.0))
+    }
+
     fn save(&mut self, path: Option<PathBuf>) -> bool {
+        // 音を写す仕事は、同じ場所へ音を持っていく前の保存が書き終えるのを待つ (錠の外で、10 秒まで): そのあいだに、前のものは進む。
+        let sounds = self.app.document().session().asset_contents();
+        if let Some(path) = path.as_ref().filter(|_| !sounds.is_empty()) {
+            while let Some(which) = self.bound_for(path) {
+                self.write(which, 0);
+            }
+        }
+        let aim = path
+            .clone()
+            .or(self.app.document().path().map(Path::to_owned));
         let request = Request::Save {
             path,
             overwrite: None,
             expected: ANY,
         };
-        let begun = self.app.execute(&request).is_ok();
-        let given = self.given.try_iter().map(|own| (own.job(), own));
-        self.begun.extend(given);
+        let begun = self.ask(&request);
+        for own in self.given.try_iter() {
+            self.bound.extend(aim.clone().map(|aim| (own.job(), aim)));
+            self.begun.push((own.job(), own));
+        }
         begun
     }
 
@@ -177,6 +247,8 @@ impl Scene {
             }
             Step::Undo => Request::dispatch(Command::Undo),
             Step::Redo => Request::dispatch(Command::Redo),
+            Step::Sound => return self.sound(),
+            Step::Purge => Request::AssetPurge { expected: ANY },
             Step::Save(path) => {
                 let path = path.map(|own| self.place(own));
                 self.save(path);
@@ -219,11 +291,14 @@ impl Scene {
                 return;
             }
         };
-        let _ = self.app.execute(&request);
+        self.ask(&request);
     }
 
-    /// 「保存してある」と言うなら、ファイルは、ちょうどいまの状態。
+    /// アプリの書いたファイルの指す音は、いつも、その隣にある。「保存してある」と言うなら、ファイルは、ちょうどいまの状態。
     fn check(&self) {
+        for own in (0..PLACES.len()).filter(|own| !self.foreign[*own]) {
+            sounds_are_beside(&self.place(own));
+        }
         let document = self.app.document();
         let Some(path) = document.path() else {
             return;
@@ -240,6 +315,8 @@ impl Scene {
 proptest! {
     #![proptest_config(aoto_cases::usual(300))]
 
+    /// 書いている途中の保存の音を片付けないことは、ここではめったに試されない: 見るのは `tests/assets/ahead.rs` の
+    /// `a_purge_during_a_save_keeps_the_sounds_that_the_save_will_point_to`。
     #[test]
     fn saved_is_said_only_of_what_is_in_the_file(
         steps in proptest::collection::vec(step(), 1..40),
@@ -266,6 +343,7 @@ proptest! {
         prop_assert!(!scene.app.document().dirty());
         let holds = project_in(&fresh).expect("a file");
         prop_assert_eq!(&holds, scene.app.document().session().project());
+        sounds_are_beside(&fresh);
         scene.check();
     }
 }
@@ -430,7 +508,7 @@ fn a_sound_added_during_a_save_elsewhere_keeps_the_project_where_it_was() {
         seen: None,
         expected: ANY,
     };
-    scene.app.execute(&import).expect("imported");
+    assert!(scene.ask(&import), "imported");
     scene.write(0, 0);
     let stored = scene.written.remove(0);
     let refused = scene

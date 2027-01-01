@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use aoto_core::Identity;
 
-use crate::assets::{IMPORT, LOCK_FILE};
+use crate::assets::{IMPORT, KEPT, LOCK_FILE};
 use crate::dir::{is_exhausted, ours_alone, Dir, Found, Look};
 use crate::identity::{exactly, Stamp};
 use crate::progress::{Metered, Part};
@@ -149,6 +149,15 @@ pub(crate) fn note(dir: &Dir, name: &OsStr, seen: &Stamp) -> std::io::Result<()>
     } else {
         Err(refused("not the note of this writer"))
     }
+}
+
+/// 写せなかった音を残すという書き付けを取り下げる。読んで確かめたもの (`seen`) のときだけ。音は消さない。
+pub(crate) fn kept_note(
+    files: &(impl Files + ?Sized),
+    dir: &Dir,
+    seen: &Stamp,
+) -> std::io::Result<()> {
+    unchanged(files, dir, OsStr::new(KEPT), seen)
 }
 
 /// 復旧用の記録を消す。

@@ -43,7 +43,7 @@ fn in_turn(
     let look = |look| crate::looking::within_limit(&state.looking, look);
     let fetched = ahead.map(|ahead| ahead.read_by(look));
     let saving;
-    let mut view = {
+    let view = {
         let mut app = state.app();
         if turn.is_some_and(|turn| state.silence.covers(turn)) {
             return Err(aoto_app::Error::Silenced);
@@ -68,15 +68,20 @@ fn in_turn(
                 request,
                 Request::SampleOutline { .. } | Request::TableOutline { .. }
             );
-        let view = if picture { view.without_look() } else { view };
-        view.wait()?
+        if picture {
+            view.without_look()
+        } else {
+            view
+        }
     };
     if let Some(asked) = saving {
         // ふつうの保存は、すぐに済む: 答えは、済んだもの。済まなければ、始まったとだけ答える (画面も CLI も、仕事として待つ)。
+        // 始めたときの文書の音は、そのあとで見る: 答えないドライブから逃げる保存の答えを、そのドライブに待たせない。
         if let Some(saved) = state.wait_for_save(&asked, SAVE_PATIENCE) {
             return saved;
         }
     }
+    let mut view = view.wait()?;
     if matches!(request, Request::MidiSend { .. }) {
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
         state.play_deck();
