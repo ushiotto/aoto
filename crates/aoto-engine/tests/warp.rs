@@ -16,8 +16,8 @@ mod sampler_support;
 use std::f64::consts::TAU;
 
 use aoto_core::{
-    ClipParam, ClipRef, Command, DeviceKind, Filter, LfoRate, LfoShape, ParamId, SongPosition,
-    WarpScale,
+    Beats, Bpm, ClipParam, ClipRef, Command, DeviceKind, Filter, LfoRate, LfoShape, ParamId,
+    SongPosition, Tempo, TempoChange, TempoMap, WarpScale,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
@@ -542,6 +542,109 @@ fn hits_follow_a_change_of_tempo() {
     for at in grid {
         assert!(loudest(&out, at, 2_000).abs_diff(at) <= 1, "{at}");
     }
+}
+
+/// 途中でテンポの変わる曲の計画。`changes` は (拍, BPM)。
+fn over(studio: &Studio, initial: f64, changes: &[(f64, f64)]) -> RenderPlan {
+    let bpm = |value| Bpm::new(value).expect("a tempo");
+    let changes = changes.iter().map(|(at, own)| TempoChange {
+        at: Beats::from_f64(*at).expect("a beat"),
+        bpm: bpm(*own),
+    });
+    let map = TempoMap::new(bpm(initial), changes.collect()).expect("in order");
+    studio.plan().with_tempo(Tempo::changing(map))
+}
+
+/// 曲に書いたテンポの変化は、フレームの頭にあれば、そこで人がテンポを変えたのと、1 ビットも違わない。音のもとのテンポ (120 BPM) の
+/// ところでは、もとの速さで読むので、鳴らし方も替わる: 混ぜて移るところまで同じ。
+#[test]
+fn a_change_in_the_song_sounds_like_a_person_making_it_there() {
+    let gap = 24_000;
+    let mut studio = with_clip(mono(clicks(gap, 20)), 32.0);
+    studio.run(&[source_tempo(120.0), launch(1)]);
+    let written = over(&studio, 120.0, &[(2.5, 90.0), (4.0, 150.0), (6.0, 120.0)]);
+    let song = render(&mut Engine::new(SR), &written, 200_000);
+
+    let mut engine = Engine::new(SR);
+    let mut person = render(&mut engine, &studio.plan(), 60_000);
+    for (bpm, frames) in [(90.0, 48_000), (150.0, 38_400), (120.0, 53_600)] {
+        studio.run(&[tempo(bpm)]);
+        person.extend(render(&mut engine, &studio.plan(), frames));
+    }
+    let differs = song.iter().zip(&person).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
+}
+
+/// フレームの途中の変化を何百も越えても、打音は曲の拍から離れない。取り替えても、切り方を変えても、同じ。
+#[test]
+fn hits_stay_on_the_beat_over_hundreds_of_changes_inside_a_frame() {
+    let gap = 24_000;
+    let mut studio = with_clip(mono(clicks(gap, 20)), 32.0);
+    studio.run(&[source_tempo(120.0), launch(1)]);
+    // 1 拍の 1/40 ごとに、遅くなったり速くなったり。
+    let mut changes = Vec::new();
+    let (mut time, mut beats) = (0.0, vec![0.0]);
+    for step in 0..480_u32 {
+        let bpm = if step % 2 == 0 { 71.3 } else { 263.7 };
+        changes.push((f64::from(step) / 40.0, bpm));
+        time += 60.0 / bpm / 40.0 * f64::from(SR);
+        if step % 40 == 39 {
+            beats.push(time);
+        }
+    }
+    let plan = || over(&studio, changes[0].1, &changes[1..]);
+    let frames = whole(time);
+    let out = render(&mut Engine::new(SR), &plan(), frames);
+    let heard = left(&out);
+    for at in &beats[1..beats.len() - 1] {
+        let at = whole(*at);
+        assert!(loudest(&heard, at, 2_000).abs_diff(at) <= 1, "{at}");
+    }
+    let mut engine = Engine::new(SR);
+    let mut cut = Vec::new();
+    for length in [1, 77, 300, 512].into_iter().cycle() {
+        let left = frames - cut.len();
+        if left == 0 {
+            break;
+        }
+        cut.extend(render(&mut engine, &plan(), length.min(left)));
+    }
+    let differs = out.iter().zip(&cut).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
+}
+
+/// 起動したクリップは、テンポの違うところへ折り返しても、自分の拍で続く。折り返しはいつもフレームの途中なので、ずれは溜まりうる。
+#[test]
+fn hits_stay_on_the_beat_through_turns_between_tempos() {
+    let mut studio = with_clip(mono(clicks(24_000, 40)), 64.0);
+    studio.run(&[
+        source_tempo(120.0),
+        Command::LoopSet {
+            start: SongPosition::from(0.0),
+            end: SongPosition::from(2.0),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        launch(1),
+    ]);
+    let plan = || over(&studio, 91.7, &[(1.0, 251.3)]);
+    let long = |bpm: f64| 60.0 / bpm * f64::from(SR);
+    let lap = long(91.7) + long(251.3);
+    let out = render(&mut Engine::new(SR), &plan(), whole(lap * 15.0));
+    let heard = left(&out);
+    for turn in 0..14_u32 {
+        let head = lap * f64::from(turn);
+        for at in [head + long(91.7), head + lap] {
+            let at = whole(at);
+            assert!(loudest(&heard, at, 2_000).abs_diff(at) <= 1, "{turn}: {at}");
+        }
+    }
+    let mut engine = Engine::new(SR);
+    let mut cut = Vec::new();
+    while cut.len() < out.len() {
+        cut.extend(render(&mut engine, &plan(), 333.min(out.len() - cut.len())));
+    }
+    let differs = out.iter().zip(&cut).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
 }
 
 /// 同じテンポから離れて、戻っても、位置は曲についていく。

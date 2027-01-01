@@ -809,6 +809,9 @@ impl Engine {
         } else if let Some((before, now)) = before.as_ref().zip(self.transport.timeline()) {
             if before.plain() != now.plain() {
                 self.past.push(before.plain().clone());
+                if !plan.time().tempo().is_constant() {
+                    self.keep_time(plan, None);
+                }
             }
         }
         let hearing = output.zip(self.transport.timeline());
@@ -865,6 +868,7 @@ impl Engine {
         if let Some(ended) = self.transport.cross(plan.time(), self.frame) {
             self.past.push(ended);
             self.follow_tempo();
+            self.keep_time(plan, None);
         }
         let (mut wrapped, mut lead) = (None, Lead::default());
         for _ in 0..2 {
@@ -901,6 +905,9 @@ impl Engine {
                         }
                     }
                     self.slots.row.wrap(plan.rows(), by, start);
+                    if !plan.time().tempo().is_constant() {
+                        self.keep_time(plan, Some(before));
+                    }
                     // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
                     self.shift_live(-signed(by.ticks()));
                     self.beat = signed(start.ticks());

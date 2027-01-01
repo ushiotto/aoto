@@ -262,7 +262,7 @@ fn a_hat_that_rings_over_a_turn_keeps_the_tempo_it_started_in() {
     };
     let (kept, swapped) = (heard(false), heard(true));
     assert!(kept[100_000 * 2..].iter().any(|x| x.abs() > 0.01));
-    assert!(kept == swapped);
+    assert_eq!(kept, swapped);
 }
 
 /// 鳴らし方 1 つ。

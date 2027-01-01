@@ -5,7 +5,9 @@
 
 use aoto_core::{Beats, SampleFrame, Tempo, TICKS_PER_BEAT};
 
+use crate::plan::RenderPlan;
 use crate::timeline::Timeline;
+use crate::transport::Lead;
 use crate::voices::{Onset, Paced};
 use crate::Engine;
 
@@ -93,6 +95,32 @@ impl Engine {
     pub(super) fn follow_tempo(&mut self) {
         if let Some(timeline) = self.transport.timeline() {
             self.tuning.set_tempo(timeline.bpm().get());
+        }
+    }
+
+    /// 曲が途中のテンポの変化を越えたか、`lead` があれば、テンポの違うところへ折り返した。曲に合わせて鳴っている音も、そこから新しい
+    /// テンポで続ける。折り返したときは、自分の時計で続くクリップだけ: 曲に置いたものは、このあと入り直す。
+    pub(super) fn keep_time(&mut self, plan: &RenderPlan, lead: Option<Lead>) {
+        let Some(position) = self.transport.position_at(self.frame) else {
+            return;
+        };
+        let song = position.beats();
+        #[expect(clippy::cast_precision_loss, reason = "端数は、上の 53 桁で足りる")]
+        let part = position.fraction() as f64 / 2.0_f64.powi(64) * Beats::from_ticks(1).to_f64();
+        for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
+            let lane = self.slots.lanes.get(*route);
+            let pool = self.slots.pools.get_mut(*route);
+            let (Some(lane), Some(pool)) = (lane, pool) else {
+                continue;
+            };
+            if lead.is_some() && lane.placed(track).is_some() {
+                continue;
+            }
+            if let Some((_, origin)) = lane.sounding(track) {
+                let back = lead.unwrap_or_default().clip;
+                let since = origin.elapsed(song).ticks().saturating_sub(back.ticks());
+                pool.keep_time(Beats::from_ticks(since).to_f64() + part, &self.tuning);
+            }
         }
     }
 }

@@ -823,6 +823,17 @@ impl Pool {
         }
     }
 
+    /// 曲のテンポが途中で変わった。押さえているオーディオクリップの音を、新しいテンポで続ける。`position` は、クリップの頭からの拍。
+    pub(crate) fn keep_time(&mut self, position: f64, tuning: &Tuning) {
+        let mut at = self.held.head;
+        while let Some(slot) = self.slots.get_mut(usize::from(at)) {
+            at = slot.next;
+            if let Some(Voice::Reel(reel)) = slot.voice.as_mut() {
+                reel.keep_time(position - Beats::from_ticks(slot.on).to_f64(), tuning);
+            }
+        }
+    }
+
     /// 弾いた音のうち、`whose` のものの高さを変える (離したあとの余韻も)。
     pub(crate) fn bend(&mut self, whose: Group, bend: f64, tuning: &Tuning) {
         for slot in &mut self.slots {
