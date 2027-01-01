@@ -549,6 +549,10 @@ mod tests {
             let calm = lane.lines[near % lane.lines.len()].calm(scale, edge.into());
             let close = [calm.above, calm.until].map(|own| f64::from(own) * (1.0 + off));
             speeds.extend(close.iter().filter(|own| (edge[0]..=edge[1]).contains(own)));
+            // その線だけを越えるところも、いつも見る。
+            let near = near % lane.lines.len();
+            let mut spans = spans;
+            spans.push((near.saturating_sub(1), near, 1, 1));
             for speed in speeds {
                 for (from, to, first, second) in &spans {
                     let places = [(*from, *first), (*to, *second)];
