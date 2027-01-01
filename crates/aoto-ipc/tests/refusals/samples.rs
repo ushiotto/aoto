@@ -382,6 +382,7 @@ fn rack_errors() -> Vec<RackError> {
             rack: number(11),
             chain: number(11),
         },
+        RackError::Bypassed { rack: number(11) },
         RackError::LastDevices {
             rack: number(11),
             chain: number(11),
