@@ -13,12 +13,31 @@ export async function grabAndMove(page: Page, [x, y]: readonly [number, number],
   await page.mouse.move(x + by.x, y + by.y, { steps: 2 });
 }
 
-/** 運べるもの (スロットのクリップか、一覧の見つけた音) と、行き先 (スロットか、ドラムのマス)。 */
-export const grippable = (page: Page, from: string | { sound: string } | { pad: string }) => {
+/** 運べるもの (スロットのクリップか、一覧の見つけた音) と、行き先 (スロットか、ドラムのマスか、トラックの音源の中身)。 */
+export const grippable = (page: Page, from: string | { sound: string } | { pad: string } | { source: string }) => {
   if (typeof from === "string") return page.getByRole("button", { name: from, exact: true });
   if ("pad" in from) return page.getByRole("option", { name: from.pad, exact: true });
+  if ("source" in from)
+    return page
+      .getByRole("region", { name: "デバイスチェーン" })
+      .getByRole("region", { name: `${from.source} 1 Source の音` });
   return page.getByRole("option", { name: from.sound });
 };
+
+type Grippable = Parameters<typeof grippable>[1];
+
+/** `from` を掴み、`to` の上まで運ぶ。離さないので、何も送らない。 */
+export async function carry(page: Page, { from, to }: { from: Grippable; to: Grippable }) {
+  await takeReceived(page);
+  await grippable(page, from).hover();
+  await page.mouse.down();
+  await grippable(page, to).hover({ force: true });
+  await expect(page.locator(".clip.lifted, .sound-row.carrying, .scene-row.dragging, .column.dragging")).toHaveCount(1);
+  const place =
+    ":is(.clip, .pad-cell, .source-place):is(.landing, .refused), .scene-row.drop-before, .column.drop-before";
+  await expect(page.locator(place)).toHaveCount(1);
+  expect(await takeReceived(page)).toEqual([]);
+}
 
 /** Finder から `names` のファイルを、`to` (スロットか、ドラムのマス) の上まで運ぶ。落とさないので、何も送らない。 */
 export async function bringFiles(page: Page, { names, to }: { names: string[]; to: string | { pad: string } }) {

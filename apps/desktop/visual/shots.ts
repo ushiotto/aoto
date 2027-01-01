@@ -16,6 +16,8 @@ export interface Shot {
   name: string;
   /** 何を見るための状態か。 */
   shows: string;
+  /** 右の欄が 2 つ並ぶ、広い窓 (visual/windows.ts の `WIDE_WINDOW`) でだけ撮る。書かなければ、既定と最小の大きさで撮る。 */
+  wide?: true;
   /** 台本の名前 (visual/scripts/<名前>.ts)。 */
   script: keyof typeof SCRIPTS;
   /** 開いているファイル。無ければ、まだ保存していないプロジェクト。 */
@@ -50,8 +52,8 @@ export interface Shot {
   hears?: keyof typeof AUDIO_SCRIPTS;
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
   saveAs?: true;
-  /** 最後に、このスロットのクリップか、一覧の見つけた音を掴み、このスロットか、ドラムのマスの上まで運んだところを撮る (離さない)。何も送らない。 */
-  carries?: { from: string | { sound: string }; to: string | { pad: string } };
+  /** 最後に、このスロットのクリップか、一覧の見つけた音を掴み、このスロットか、ドラムのマスか、このトラックの音源の中身の上まで運んだところを撮る (離さない)。何も送らない。 */
+  carries?: { from: string | { sound: string }; to: string | { pad: string } | { source: string } };
   /** 最後に、Finder からこの名前のファイルを、このスロットの上まで運んだところを撮る (落とさない)。何も送らない。 */
   files?: { names: string[]; to: string | { pad: string } };
   /** 最小の窓でも、スクロールしないで全体が見えているはずのもの (セレクターと、いくつあるか)。 */
@@ -84,6 +86,7 @@ export interface Shot {
   };
 }
 
+export { tagOf } from "./windows";
 /** その状態の台本と、音声の台本の手。 */
 export const scriptOf = (shot: Shot): Script => SCRIPTS[shot.script];
 export const audioStepsOf = (shot: Shot): AudioStep[] => AUDIO_SCRIPTS[shot.preferences?.audio ?? "running"].steps;

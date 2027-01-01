@@ -15,16 +15,16 @@ interface Props extends Pick<ComponentProps<typeof Board>, "view" | "meters"> {
   closeBrowser: () => void;
 }
 
-/** 上の帯と下の帯のあいだ: トラックとシーンのマス目か曲の画面、その下にピアノロール、右に (開いていれば) 音を探す欄か、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
+/** 上の帯と下の帯のあいだ: トラックとシーンのマス目か曲の画面、その下にピアノロール、右に (開いていれば) 音を探す欄と、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。 */
 export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
-  const { arrival, landing, note, grip } = useArrivals(session, view);
+  const { arrival, landing, sourced, note, grip } = useArrivals(session, view);
   const fold = useStripFold(opensBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
-    <DrivenBy view={view} audio={session.audio.status} landing={landing}>
+    <DrivenBy view={view} audio={session.audio.status} landing={landing} sourced={sourced}>
       <div className={`desk${fold.folded ? " folded" : ""}`}>
         <div className="stage">
           <Board

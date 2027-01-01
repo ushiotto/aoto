@@ -9,7 +9,7 @@ import { DIALOG_SCRIPTS } from "./scripts/dialogs";
 import { readable } from "./readable";
 import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Script, Stage } from "./stage";
 
-export { bringFiles, grippable, takeReceived } from "./pointer";
+export { bringFiles, carry, takeReceived } from "./pointer";
 export { actOnSong } from "./songActs";
 export { takePicture } from "./picture";
 

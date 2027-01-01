@@ -1,5 +1,6 @@
-import { padLanding, type Arrival } from "../logic/foundDrag";
+import { padLanding, sourceLanding, type Arrival } from "../logic/foundDrag";
 import type { PadLanding } from "../logic/foundPads";
+import type { SourceLanding } from "../logic/foundSource";
 import type { View } from "../types";
 import { useFileDrop } from "./useFileDrop";
 import { useFoundDrag, type FoundGrip } from "./useFoundDrag";
@@ -10,6 +11,8 @@ interface Arrivals {
   arrival: Arrival | null;
   /** その下の、ドラムのパッドのマス。 */
   landing: PadLanding | null;
+  /** その下の、デバイスの欄に開いている音源の中身。 */
+  sourced: SourceLanding | null;
   /** Finder から来ているファイルをどうするか。来ていなければ null。 */
   note: string | null;
   grip: FoundGrip;
@@ -20,5 +23,5 @@ export function useArrivals(session: Session, view: View): Arrivals {
   const { arrival: found, grip } = useFoundDrag(session, view);
   const dropping = useFileDrop(session, view);
   const arrival = found ?? dropping;
-  return { arrival, landing: padLanding(arrival), note: dropping?.words ?? null, grip };
+  return { arrival, landing: padLanding(arrival), sourced: sourceLanding(found), note: dropping?.words ?? null, grip };
 }

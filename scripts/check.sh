@@ -211,7 +211,7 @@ run() {
     pictures)
       step "pictures"
       need_node_modules
-      visual --ignore-snapshots --project=laptop --project=small
+      visual --ignore-snapshots --project=laptop --project=small --project=wide
       ;;
     desktop)
       step "desktop"

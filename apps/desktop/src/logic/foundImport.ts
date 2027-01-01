@@ -1,6 +1,6 @@
 // 見つけた音の、取り込む行き先。どれも依頼 1 つ (`asset_import`) で、参照と行き先が Undo 1 回で戻る。DOM に依存しない。
 import { lostText, type Choice } from "./soundChoice";
-import type { Imported, ImportTarget, Project, SceneId, SoundEntry } from "../types";
+import type { Imported, ImportTarget, Project, SceneId, SoundEntry, TrackId } from "../types";
 import type { FoundWave } from "./foundOutline";
 import { plain } from "./plainText";
 import { samplerOf, TABLE_FORM, waveTableOf } from "./sampler";
@@ -35,6 +35,22 @@ function newTracks(id: SceneId, number: number): FoundTarget[] {
   ];
 }
 
+/** トラック `id` の音源のうち、音の入るところ: サンプラーか、ウェーブテーブル。ほかの音源か、もう無ければ null。 */
+export function sourceTarget(project: Project, id: TrackId): FoundTarget | null {
+  const track = project.tracks.find((one) => one.id === id);
+  if (track === undefined) return null;
+  const at = { id };
+  if (samplerOf(project, id) !== null) {
+    const place = `${plain(track.name)} › サンプラー`;
+    const into = { type: "sampler" as const, track: at };
+    return { what: "sampler", label: place, title: `この音を取り込み、${place} の音にする`, into };
+  }
+  if (waveTableOf(project, id) === null) return null;
+  const place = `${plain(track.name)} › ウェーブテーブル`;
+  const into = { type: "table" as const, track: at };
+  return { what: "table", label: place, title: `この音を取り込み、${place} の表にする (${TABLE_FORM})`, into };
+}
+
 /**
  * いま入れられるところ。スロットとサンプラーは、選んでいるスロットのもの。シーンが 1 つもなければ、トラックは作れない。
  * どのスロットも選んでいなければ、新しいトラックは、はじめのシーンに置く。
@@ -49,18 +65,8 @@ export function foundTargets(project: Project, selected: Chosen | null): FoundTa
     const into = { type: "slot" as const, ...slotIds({ track: track.id, scene: slot.scene.id }) };
     targets.push({ what: "slot", label: place, title: `この音を取り込み、${place} に置く (Enter)`, into });
   }
-  const track = project.tracks.find(({ id }) => id === selected?.track);
-  if (track !== undefined && samplerOf(project, track.id) !== null) {
-    const place = `${plain(track.name)} › サンプラー`;
-    const into = { type: "sampler" as const, track: { id: track.id } };
-    targets.push({ what: "sampler", label: place, title: `この音を取り込み、${place} の音にする`, into });
-  }
-  if (track !== undefined && waveTableOf(project, track.id) !== null) {
-    const place = `${plain(track.name)} › ウェーブテーブル`;
-    const into = { type: "table" as const, track: { id: track.id } };
-    const title = `この音を取り込み、${place} の表にする (${TABLE_FORM})`;
-    targets.push({ what: "table", label: place, title, into });
-  }
+  const source = selected && sourceTarget(project, selected.track);
+  if (source) targets.push(source);
   const picked = project.scenes.findIndex(({ id }) => id === at?.scene);
   const number = Math.max(picked, 0);
   const scene = project.scenes[number];
