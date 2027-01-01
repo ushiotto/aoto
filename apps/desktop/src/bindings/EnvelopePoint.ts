@@ -5,7 +5,7 @@ import type { PointShape } from "./PointShape";
 /**
  * エンベロープの点 1 つ。
  *
- * CLI では `<拍>:<値>` か `<拍>:<値>:hold` (`0:200`、`2.5:8000:hold`、`0:lowpass:hold`)。
+ * CLI では `<拍>:<値>` か `<拍>:<値>:hold` (`0:200`、`2.5:8000:hold`、`0:lowpass:hold`) か、曲がりを書いた `<拍>:<値>:<曲がり>` (`0:200:0.5`)。
  */
 export type EnvelopePoint = { 
 /**

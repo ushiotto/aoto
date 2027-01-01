@@ -3,4 +3,4 @@
 /**
  * [`PointShape`] の、ファイルと通信での書き方。
  */
-export type PointShape = "hold" | "linear";
+export type PointShape = "hold" | "linear" | { "curve": number };

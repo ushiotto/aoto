@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { curve, cutAt, heightOn } from "../test/bends";
 import { at, CUTOFF, FILTER, RATE } from "../test/laneFixtures";
 import {
   added,
@@ -155,4 +156,25 @@ test("the button finds a free beat after the chosen point", () => {
   expect(freeBeat([at(1, 1), at(1.2, 1)], 0, 4)).toBeCloseTo(1.1);
   // 隠れた点は、数えない。
   expect(freeBeat([at(0, 1), at(9, 1)], 0, 4)).toBe(1);
+});
+
+test("a point put on a curve leaves the picture as it was, and the bend is shared out", () => {
+  const points = [at(0, 200, curve(0.8)), at(4, 8000, curve(-0.5)), at(6, 300)];
+  for (const beat of [0.25, 1, 3.5, 4.5, 5.9]) {
+    const cut = cutAt(points, beat, HZ);
+    expect(cut.points[cut.index]?.shape).toEqual(cut.rest);
+    expect(cut.bends.reduce((all, bend) => all + bend, 0)).toBeCloseTo(0.3, 12);
+    for (let place = 0; place < 6; place += 0.1)
+      expect(heightOn(cut.points, place, HZ), `${beat} ${place}`).toBeCloseTo(heightOn(points, place, HZ), 3);
+  }
+  // 最後の点のうしろには、線がない: 曲がりは、分けない。
+  const last = added([at(0, 200, curve(0.8))], 2, 400, HZ);
+  expect(last?.points.map(({ shape }) => shape)).toEqual([curve(0.8), curve(0.8)]);
+});
+
+test("a curve is a line: it cannot reach off, and two bends are two shapes", () => {
+  const curved = [at(0, 1, { curve: 0.5 }), at(1, 2), at(2, OFF)];
+  expect(without(curved, one(1), RATES).map(({ shape }) => shape)).toEqual(["hold", "linear"]);
+  expect(samePoints([at(0, 1, { curve: 0.5 })], [at(0, 1, { curve: 0.5 })])).toBe(true);
+  expect(samePoints([at(0, 1, { curve: 0.5 })], [at(0, 1, { curve: 0.4 })])).toBe(false);
 });
