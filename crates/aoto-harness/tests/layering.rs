@@ -778,7 +778,9 @@ fn the_folders_of_the_user_are_reached_only_through_a_reader() {
         ("source.rs", &writing[..]),
         ("walk.rs", &around[..]),
         ("search.rs", &around[..]),
+        ("kept.rs", &around[..]),
         ("outlines.rs", &around[..]),
+        ("tempos.rs", &around[..]),
         (
             "index.rs",
             &["OpenOptions", "rustix", "dir::Dir", "replace", "lock"][..],

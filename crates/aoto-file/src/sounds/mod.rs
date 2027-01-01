@@ -4,6 +4,7 @@
 //! ~/Library/Application Support/dev.aoto.app/sounds.json   見るフォルダ (設定)
 //! ~/Library/Caches/dev.aoto.app/sounds.index               最後に調べ終えたときの索引 (消えてもよい)
 //! ~/Library/Caches/dev.aoto.app/outlines-<0〜f>.index      作った波形の絵の控え (消えてもよい)
+//! ~/Library/Caches/dev.aoto.app/tempos-<0〜f>.index        推定したテンポの控え (消えてもよい)
 //! ```
 //!
 //! # 決まり
@@ -25,9 +26,11 @@
 
 mod hear;
 mod index;
+mod kept;
 mod outlines;
 mod search;
 mod source;
+mod tempos;
 mod walk;
 
 use std::ffi::OsString;
@@ -51,6 +54,7 @@ pub use index::{IndexState, Problem};
 pub use outlines::Outline;
 pub(crate) use search::folded;
 pub use search::{Page, Query, Sound, DEFAULT_PAGE, MAX_PAGE};
+pub use tempos::Tempo;
 
 /// 見るフォルダの数の上限。
 pub const MAX_FOLDERS: usize = 64;
@@ -533,7 +537,7 @@ impl SoundHome {
     }
 
     /// 見つけた音 `path` の、波形の絵。`seen` は、並べたときのしるし: いまもそのファイルのときだけ、見せる。
-    /// 初めてなら、音を終わりまで読むので、長くかかりうる。作ったものは控える ([`outlines`])。
+    /// 初めてなら、音を終わりまで読むので、長くかかりうる。作ったものは控える ([`kept`])。
     ///
     /// # Errors
     ///
@@ -544,6 +548,31 @@ impl SoundHome {
         path: &Path,
         seen: &Token,
     ) -> Result<(Outline, Overview), SoundError> {
+        self.listed_sound(task, path, seen, outlines::outline)
+    }
+
+    /// 見つけた音 `path` の、推定したテンポ。ほかは [`Self::outline`] と同じ。
+    ///
+    /// # Errors
+    ///
+    /// [`Self::outline`] と同じ。テンポが分からないことは、誤りではない ([`Tempo::beat`])。
+    pub fn tempo<F: Files>(
+        &self,
+        task: &Task<'_, F>,
+        path: &Path,
+        seen: &Token,
+    ) -> Result<(Tempo, Overview), SoundError> {
+        self.listed_sound(task, path, seen, tempos::tempo)
+    }
+
+    /// 見つけた音 `path` を開き、`look` の答えを、いまもそのファイルのときだけ返す。
+    fn listed_sound<F: Files, T>(
+        &self,
+        task: &Task<'_, F>,
+        path: &Path,
+        seen: &Token,
+        look: impl FnOnce(&Task<'_, F>, &Original, &Token, &Own, &[PathBuf]) -> Result<T, OwnError>,
+    ) -> Result<(T, Overview), SoundError> {
         let folders = self.listed(&task.files)?;
         let sound = Original::listed(task.progress, path, seen).map_err(|error| {
             if task.progress.is_cancelled() {
@@ -551,14 +580,14 @@ impl SoundHome {
             }
             error.into()
         })?;
-        let outline = outlines::outline(task, &sound, seen, &self.index, &folders)?;
+        let made = look(task, &sound, seen, &self.index, &folders)?;
         // 控えから出したときも、控えているあいだに変わったときも: 見せるのは、いまもそのファイルのときだけ。
         still_listed(path, seen)?;
         if !task.progress.commit() {
             return Err(SoundError::Cancelled);
         }
         let (_, opened) = self.open_index(&task.files);
-        Ok((outline, overview(&folders, &opened)))
+        Ok((made, overview(&folders, &opened)))
     }
 
     /// 索引を開く。使えなければ、その状態。いまあるファイルの見た目も返す。
