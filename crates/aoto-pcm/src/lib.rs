@@ -11,6 +11,7 @@
 //!
 //! 置き場そのものを捨てるとき (アプリの終わり) に、まだ借りられている音は、解放せずに置いていく ([`Shelf`] の `Drop`)。
 
+mod beat;
 mod cutter;
 mod onsets;
 mod outline;
@@ -19,6 +20,7 @@ mod shelf;
 pub mod table;
 mod wave_text;
 
+pub use beat::{Beat, BeatFinder, NoBeat, BEAT_TEMPOS};
 pub use cutter::{CutError, Cutter, Cutting, CycleLength, OwnCycle};
 pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
@@ -263,6 +265,35 @@ impl Pcm {
     #[must_use]
     pub fn onsets(&self) -> &[u32] {
         &self.onsets
+    }
+
+    /// 範囲 `span` (フレーム。音の外は捨てる) の、テンポと 1 拍め ([`BeatFinder`])。1 拍めは、範囲の頭から数える。
+    ///
+    /// 尋ねるたびに、範囲を読み直す。音声スレッドでも、錠の中でも呼ばない。
+    ///
+    /// # Errors
+    ///
+    /// はっきりしないとき。わけは [`NoBeat`]。
+    pub fn beat(&self, span: &Range<usize>) -> Result<Beat, NoBeat> {
+        let channels = if self.is_stereo() { 2 } else { 1 };
+        let mut finder = BeatFinder::new(channels, self.rate).ok_or(NoBeat::TooShort)?;
+        let end = span.end.min(self.frames);
+        let mut block = Vec::with_capacity(BATCH);
+        let mut from = span.start;
+        while from < end {
+            let to = end.min(from + BATCH / 2);
+            block.clear();
+            for frame in from..to {
+                let [left, right] = self.frame(frame).map(f64::from);
+                block.push(left);
+                if channels == 2 {
+                    block.push(right);
+                }
+            }
+            finder.push(&block);
+            from = to;
+        }
+        finder.finish()
     }
 
     /// 波形の絵: 長さを等分した区間 (多くても [`OUTLINE_POINTS`] 個) ごとの、最小と最大 (左右を合わせて)。

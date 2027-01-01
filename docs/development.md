@@ -421,6 +421,8 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | MIDI ファイルの書き出し: 契約のとおりに 1 つずつ見たものと同じ並び、分けても同じ、読み込むと同じノート、断る・やめると前のファイルのまま | `aoto-app/src/midi_export/tests.rs`、`aoto-app/tests/midi_export.rs` | 2、3 |
 | MIDI ファイルの画面: 選ぶ・落とす・置く・書く。どれも依頼 1 つで、置けないわけを押す前に言い、スロットが埋まったり文書が替わったりしたら何も送らない | `apps/desktop/src/test/appMidiFiles.test.tsx`、`src/logic/midi{File,Place}.test.ts` | 3 |
 | レート変換の通過域・阻止域と往復誤差 | `aoto-audiofile/tests/resample.rs` | 3 |
+| テンポと 1 拍めの推定は、どこで区切って渡しても同じ答えで、約束の範囲を出ず、分からないときはわけを返す。20 分のステレオで 8 MB まで | `aoto-pcm/tests/beat_finder.rs`、`beat_memory.rs` | 3 |
+| 推定が当たる割合は、種類ごとに、いまより悪くならない。作るときに見る組 (`tune`・`wide_set`) と、合否を決める組 (`judged`) を分け、合否の組で外した素材を見て直さない。合格の線は結果を見る前に決めたもので、届かなくても下げない | `aoto-pcm/tests/beat.rs` | 3 |
 | オーディオクリップのどのフレームも、定義から書いた式の位置を読む: 44.1 から 192 kHz、別のレートのファイル、±24 半音、区間の終わり、ループ、周の終わり。元の高さなら 1 ビットも変わらない | `aoto-engine/tests/audio_clips.rs` の `every_frame_reads_the_place_the_definition_says` / `an_unchanged_clip_plays_the_file_bit_for_bit_from_the_exact_frame` | 3 |
 | オーディオクリップの起動・頭出し・取り替え・停止・鳴らしながらの変更に段差がなく、テンポを変えても音は変わらず、ブロックの切り方と中身の同じ計画で変わらない | `aoto-engine/tests/audio_clips.rs` | 3 |
 | クリップは空のスロットにだけ移り・写り・複製でき、どれも Undo 1 回で戻る。移しても同じ ID、写しは新しい ID。名指しのフォローアクションは、いないクリップを指さない | `aoto-core/tests/clip_moves.rs`、性質テスト (`strategies::relocation`)、`aoto-file/tests/clip_moves.rs` | 3 |
