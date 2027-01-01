@@ -44,8 +44,8 @@ export interface Shot {
   pad?: string;
   /** そのあと、このトラックの行き先の欄を開く。何も送らない。 */
   routing?: string;
-  /** そのあと、順に押すキー (`Meta+w`)。依頼を送らないものだけ。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
-  keys?: { press: string[]; dialog: string };
+  /** そのあと、順に押すキー (`Meta+w`)。`sends` は、送るはずの依頼の CLI の行 (書かなければ、何も送らない)。`dialog` は、そのあとに出ているはずのダイアログの名前。 */
+  keys?: { press: string[]; dialog: string; sends?: string[] };
   /** 音声の台本の名前 (visual/scripts/audio.ts): 欄を開かずに、いまの状態だけを使う。 */
   hears?: keyof typeof AUDIO_SCRIPTS;
   /** 最後に「Save As」を押し、いまのファイルに保存する (下の帯に、ファイルの場所が入った CLI の行が出る)。 */
@@ -176,7 +176,11 @@ export const SHOTS: Shot[] = [
     shows:
       "ショートカットの一覧で「新規プロジェクト」のキーに ⌘O を押した: 持っている操作を言い、そこから外して付けるボタンが出る",
     script: "demo",
-    keys: { press: ["Meta+/", "Tab", "Tab", "Enter", "Meta+o"], dialog: "ショートカット" },
+    keys: {
+      press: ["Meta+/", "Tab", "Tab", "Enter", "Meta+o"],
+      dialog: "ショートカット",
+      sends: ["aoto --live keys-set new cmd+o"],
+    },
   },
   {
     name: "preferences-lost",
