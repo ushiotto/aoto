@@ -1,5 +1,6 @@
 // 曲の全体の帯: 枠が、見ている範囲を表し、引けば替わる。画面だけのことなので、何も送らない。再生しているあいだは、線だけが動く。
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { outlineOf } from "../logic/songOverview";
 import { external } from "./appHarness";
@@ -110,6 +111,27 @@ test("the keys move by half a view and say the bars; the wheel and the hand say 
   await user.keyboard("0");
   expect([isWhole(), sightSaid()]).toEqual([true, "小節 1〜16 / 全 16 小節"]);
   expect(sent()).toEqual([]);
+});
+
+/** 曲が、`loopEnd` 拍まで伸びた。 */
+const grow = (revision: number, loopEnd: number) => {
+  const loop = { enabled: true, start: 0, end: loopEnd };
+  act(() => {
+    external({ revision, project: { ...SONG, transport: { ...SONG.transport, loop } } }, { op: "show" });
+  });
+};
+
+test.each([
+  ["the key", (user: UserEvent) => user.keyboard("0")],
+  ["the button", (user: UserEvent) => user.click(screen.getByRole("button", { name: /^全体/u }))],
+])("after the whole by %s, a song that grows is still seen whole; a part stays the part", async (_, toWhole) => {
+  const user = await zoomed();
+  grow(1, 128);
+  expect([isWhole(), frame()]).toEqual([false, ["100px", "200px"]]);
+  focusSong();
+  await toWhole(user);
+  grow(2, 256);
+  expect([isWhole(), frame()]).toEqual([true, WHOLE]);
 });
 
 test("the strip is for the eye and the hand only: no stop for Tab, nothing to be read", async () => {
