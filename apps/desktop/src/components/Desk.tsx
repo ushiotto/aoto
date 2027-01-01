@@ -48,7 +48,6 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
           />
           <LowerPanel session={session} view={view} selected={selected} />
         </div>
-
         <SidePanel
           session={session}
           view={view}
