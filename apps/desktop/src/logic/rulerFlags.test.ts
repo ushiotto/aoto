@@ -51,8 +51,10 @@ test("a flag without room for its text is a mark, and the pulled one is always t
     ],
     [[20, null]],
   ]);
+  // 次の旗まで 4.1 px: 枠が収まる。それより狭ければ、次の旗の下になるので、描かない。
+  expect([thin(11), thin(10)].map((spots) => spots.length)).toEqual([2, 1]);
   expect(thin(6, { ...HOLD, from: 4, to: 8 })).toEqual([
-    [8, 3],
+    [8, 4],
     [20, null],
   ]);
 });
