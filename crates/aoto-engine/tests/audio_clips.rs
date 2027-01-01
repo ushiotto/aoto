@@ -1743,7 +1743,7 @@ fn launching_a_clip_under_a_monitored_input_does_not_make_it_jump() {
 #[test]
 fn a_long_clip_goes_on_past_the_length_of_a_clip_of_notes() {
     let file = noise(21, 3_100_000);
-    let mut studio = with_clip(sound(48_000, &[file.clone()]), 1_032.0);
+    let mut studio = with_clip(sound(48_000, std::slice::from_ref(&file)), 1_032.0);
     // 1 拍は 3,000 フレーム。
     studio.run(&[Command::TempoSet { bpm: 960.0 }, launch(1)]);
     let mut engine = Engine::new(SR);
