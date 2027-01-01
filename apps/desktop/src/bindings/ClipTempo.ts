@@ -5,6 +5,7 @@ import type { FrameSpan } from "./FrameSpan";
 import type { Identity } from "./Identity";
 import type { TempoEstimate } from "./TempoEstimate";
 import type { TempoMatch } from "./TempoMatch";
+import type { TempoOffer } from "./TempoOffer";
 
 /**
  * オーディオクリップの音の、テンポ (`clip_tempo` の答え)。
@@ -29,4 +30,9 @@ named_bpm?: Bpm,
 /**
  * 推定。`first_frame` は、区間の頭からではなく、ファイルの頭から数える: そのまま `clip_set_start` に書ける。
  */
-estimate: TempoEstimate, beside_name?: TempoMatch, };
+estimate: TempoEstimate, beside_name?: TempoMatch, 
+/**
+ * 使うなら、どれか 1 つを、そのまま 1 つの `batch` にする。名前のテンポが先。拍を 3 つ以上のマーカーで決めてあるクリップには、
+ * ない: 人が合わせたものを動かさない。
+ */
+offers: Array<TempoOffer>, };

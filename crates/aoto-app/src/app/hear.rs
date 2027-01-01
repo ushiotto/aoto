@@ -4,6 +4,7 @@ use crate::app::asset_state;
 use crate::later::{Drawing, Listening, Picture};
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
+use crate::tempos::Hand;
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
     asset_file_name, BandSwitch, Bpm, ClipContent, ClipRef, CommandError, FrameSpan, Instrument,
@@ -211,6 +212,7 @@ impl App {
             named_bpm: Bpm::in_file_name(&asset.source.name),
             sound: sound.clone(),
             span,
+            hand: Hand::of(project, clip, audio),
         }));
         Ok(self.passed(request, None, &AssetWork::default()))
     }

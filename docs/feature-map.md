@@ -264,9 +264,9 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneResume | button | `線に戻す` | クリック | `envelope_resume` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar | button | `ワープ` | クリック | `clip_set_warp` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › ValueInput | textbox | `鳴らす区間の小節の数` | 入力して Enter | `clip_set_warp_bars` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WarpTempo › ValueInput | textbox | `音のもとのテンポ (BPM)` | 入力して Enter | `clip_set_warp_tempo` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WarpTempo | button | `もとのテンポを半分にする` | クリック | `clip_scale_warp` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WarpTempo | button | `もとのテンポを 2 倍にする` | クリック | `clip_scale_warp` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › MarkerTools | button | `選んだマーカーの拍を打ち込む` | クリックして入力、Enter | `warp_marker_move` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › MarkerTools | button | `＋ マーカー` | クリック | `warp_marker_add` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › MarkerTools | button | `× マーカー` | クリック | `warp_marker_remove` |
@@ -1141,6 +1141,7 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ダブルクリックか Enter で入力、Enter | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WarpTempo › HeardTempo | button | `137.1 BPM を使う` | クリック | `batch` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |

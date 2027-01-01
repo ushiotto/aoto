@@ -70,7 +70,10 @@ test("a sound is found, chosen and read with the keys alone", async () => {
   await key("PageUp");
   await key("ArrowUp");
   expect(chosen()).toEqual([`${DRUMS}/Kick.wav`]);
-  expect(soundRequests().at(-1)).toEqual({ op: "sound_outline", path: `${DRUMS}/Kick.wav`, seen: "seen Kick.wav" });
+  const kick = { path: `${DRUMS}/Kick.wav`, seen: "seen Kick.wav" };
+  expect(soundRequests().at(-2)).toEqual({ op: "sound_outline", ...kick });
+  expect(soundRequests().at(-1)).toEqual({ op: "sound_tempo", ...kick });
+  expect(screen.getByText("名前 174、聞こえた 87 BPM (半分)")).toBeTruthy();
   expect(document.querySelector(".found-wave .wave-shape")?.getAttribute("d")).toContain("V25");
 });
 

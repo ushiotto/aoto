@@ -10,7 +10,7 @@ vi.mock(import("../api"));
 
 const AT = { track: { id: 90 }, scene: { clip: 51 } };
 const outlines = () =>
-  vi.mocked(api.read).mock.calls.map(([request]) => (request.op === "clip_tempo" ? null : request.asset));
+  vi.mocked(api.read).mock.calls.flatMap(([request]) => (request.op === "clip_tempo" ? [] : [request.asset]));
 
 test.each([
   ["missing", "見つからない", ["探す…", "足りないファイル…"]],

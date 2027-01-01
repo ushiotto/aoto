@@ -93,6 +93,12 @@ export const WARP = [
     ["clip_set_warp_tempo", "clip_set_warp_bars"],
     "オーディオクリップの「ワープ」の段の欄へ Tab で移り、書いて Enter",
   ),
+  pointer(
+    "warp_heard",
+    "オーディオクリップの音から聞こえたテンポ (か、ファイルの名前のテンポ) を使う",
+    ["clip_set_warp_tempo", "clip_set_start", "clip_set_length"],
+    IN_WARP,
+  ),
   pointer("warp_halve", "オーディオクリップの、もとのテンポを半分にする", ["clip_scale_warp"], IN_WARP),
   pointer("warp_double", "オーディオクリップの、もとのテンポを 2 倍にする", ["clip_scale_warp"], IN_WARP),
   pointer("warp_marker_add", "ワープのマーカーを足す", ["warp_marker_add"], IN_WARP),

@@ -631,13 +631,31 @@ fn sounding_and(
             json!(run(&mut app, &Request::TableOutline { asset }).table_outline)
         })
         .collect();
+    let tempos = tempos_heard(&mut app, &start);
     let steps = then(&mut place, &mut app);
     let mut script =
         json!({ "start": place.settle(&whole(&start)), "steps": steps, "outlines": outlines });
     if !tables.is_empty() {
         script["tables"] = json!(tables);
     }
+    if !tempos.is_empty() {
+        script["tempos"] = json!(tempos);
+    }
     script
+}
+
+/// 音の読めているオーディオクリップの、聞こえたテンポ。
+fn tempos_heard(app: &mut App, view: &View) -> Vec<Value> {
+    let mut heard = Vec::new();
+    for track in &view.project.tracks {
+        for clip in track.clips.iter().flatten() {
+            let (track, scene) = (track.id.into(), clip.id.into());
+            let told = app.execute(&Request::ClipTempo { track, scene });
+            let told = told.ok().and_then(|view| view.clip_tempo);
+            heard.extend(told.map(|tempo| json!({ "clip": clip.id, "tempo": tempo })));
+        }
+    }
+    heard
 }
 
 fn bytes_of(path: &Path) -> usize {
