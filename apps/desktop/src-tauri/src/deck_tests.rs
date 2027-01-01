@@ -448,7 +448,8 @@ fn requests_are_answered_during_a_flood_of_control_changes() {
     assert_eq!(rig.status().missed, 0);
 }
 
-/// 線が無音にしている音量を、割り当てたつまみで動かすと、すぐにつまみの値で鳴る。線に戻せば、また線のとおり。上書きは、答えの
+/// 線が無音にしている音量を、割り当てたつまみで取る。つかむのは、しまってある値ではなく、線の値 (鳴っている値) のところ: 取るところで音は
+/// 跳ばず、そこから上げれば、つまみの値で鳴る。線に戻せば、また線のとおりで、つまみは、線の値をもう 1 度通るまで離れている。上書きは、答えの
 /// `playhead` に出て、文書には残らず、別の文書には持ち越さない。
 #[test]
 fn a_mapped_knob_overrides_the_envelope_that_drives_it() {
@@ -472,13 +473,21 @@ fn a_mapped_knob_overrides_the_envelope_that_drives_it() {
     assert!(peak(4) < 1e-3);
     assert_eq!(show().playhead.overrides, []);
 
-    // つまみは、いまの値を越えたところから効く。
-    for (at, value) in [(1, 127), (2, 100)] {
+    let turn = |at: u64, value: u8| {
         rig.midi.play("pads", at, &cc(7, value));
         rig.state.play_deck();
-    }
+        show().playhead.overrides.len()
+    };
+    // しまってある値を通っても、線の値まで下りていなければ、取らない。
+    assert_eq!([turn(1, 127), turn(2, 100), turn(3, 40)], [0, 0, 0]);
+    peak(4);
+    assert!(peak(4) < 1e-3);
+    // 線の値 (つまみの端) に届いたら、取る。音は、まだ変わらない。
+    assert_eq!(turn(4, 0), 1);
+    peak(4);
+    assert!(peak(4) < 1e-3);
+    assert_eq!(turn(5, 100), 1);
     let overridden = show();
-    assert_eq!(overridden.playhead.overrides.len(), 1);
     peak(4);
     assert!(peak(4) > 0.01);
 
@@ -491,9 +500,7 @@ fn a_mapped_knob_overrides_the_envelope_that_drives_it() {
     peak(4);
     assert!(peak(4) < 1e-3);
 
-    rig.midi.play("pads", 3, &cc(7, 90));
-    rig.state.play_deck();
-    assert_eq!(show().playhead.overrides.len(), 1);
+    assert_eq!([turn(6, 90), turn(7, 0)], [0, 1]);
     let expected = aoto_ipc::Expected::NOTHING;
     let fresh = rig.ask(&Request::New { expected });
     assert_eq!(fresh.playhead.overrides, []);
