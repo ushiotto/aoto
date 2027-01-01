@@ -21,8 +21,10 @@ use curve::{Bands, Curve, PER_SECOND};
 /// 推定するテンポの範囲 (BPM)。外のテンポの音は、半分か倍として読む。
 pub const BEAT_TEMPOS: (f64, f64) = (60.0, 220.0);
 
-/// 半分でも倍でもない次の候補より、もっともらしさがこれだけ上なら、はっきりしている。
-const LEAD: f64 = 2.0;
+/// 半分でも倍でもない次の候補より、もっともらしさがこれだけ上なら、はっきりしている。小節の頭に打音のない音 (伸びる音) には、
+/// 大きいほう: うなりの周期を、拍と取り違えない。
+const LEAD: f64 = 0.3;
+const SOFT_LEAD: f64 = 2.5;
 
 /// 推定した、テンポと 1 拍め。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,23 +96,22 @@ impl BeatFinder {
         }
         let readings = bar::readings(&curve, span.clone(), &pulses);
         let reading = readings.first().ok_or(NoBeat::NoPulse)?;
+        let hits = hits.finish();
+        let (beat, confirmed) = grid::fit(&curve, (span.start, reading), &hits, (frames, rate))?;
+        // 半分と倍と、ゆれの中の隣のテンポは、別の答えに数えない。
         let rival = readings.iter().find(|it| {
             let times = it.beat / reading.beat;
             [0.25, 0.5, 1.0, 2.0, 4.0]
                 .iter()
-                .all(|octave| (times / octave - 1.0).abs() > 0.02)
+                .all(|octave| (times / octave - 1.0).abs() > 0.05)
         });
-        if let Some(rival) = rival.filter(|it| reading.score - it.score < LEAD) {
-            return Err(NoBeat::Torn {
+        let least = if confirmed { LEAD } else { SOFT_LEAD };
+        match rival.filter(|it| reading.score - it.score < least) {
+            Some(rival) => Err(NoBeat::Torn {
                 one: period::tempo(reading.beat),
                 other: period::tempo(rival.beat),
-            });
+            }),
+            None => Ok(beat),
         }
-        grid::fit(
-            &curve,
-            (span.start, reading),
-            &hits.finish(),
-            (frames, rate),
-        )
     }
 }

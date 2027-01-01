@@ -11,6 +11,8 @@ mod material;
 mod score;
 #[path = "beat/sounds.rs"]
 mod sounds;
+#[path = "beat/wide.rs"]
+mod wide;
 
 use aoto_core::SampleRate;
 use aoto_pcm::BeatFinder;
@@ -47,9 +49,15 @@ fn answer(case: &Case) -> Answer {
 
 /// 種類 1 つを測り、1 行で出す。`AOTO_BEAT_CASES` があれば、外した素材も並べる。
 fn measure(side: Side, group: Group) -> Tally {
+    measure_all(&format!("{side:?} {group:?}"), group, |number| {
+        case(side, group, number)
+    })
+}
+
+fn measure_all(name: &str, group: Group, make: impl Fn(u64) -> Case) -> Tally {
     let verbose = option_env!("AOTO_BEAT_CASES").is_some();
     let mark = |number| {
-        let case = case(side, group, number);
+        let case = make(number);
         let said = answer(&case);
         let mark = Mark::of(case.truth.as_ref(), said);
         let fine = mark.exact && mark.on_bar && (mark.grid || group == Group::Drift);
@@ -60,7 +68,7 @@ fn measure(side: Side, group: Group) -> Tally {
     };
     let marks: Vec<Mark> = (0..EACH).map(mark).collect();
     let tally = Tally::of(&marks);
-    println!("{side:?} {group:?}: {tally:?}");
+    println!("{name}: {tally:?}");
     tally
 }
 
@@ -175,6 +183,39 @@ mod tune {
         noise Noise
         drone Drone
         speech Speech
+        scatter Scatter
+    }
+}
+
+/// 音色もパターンもでたらめな組。これも、作るあいだに見る。
+/// `cargo test --profile fast -p aoto-pcm --test beat -- --ignored --nocapture wide_set`
+mod wide_set {
+    use super::{measure_all, wide, Group};
+
+    macro_rules! wide {
+        ($($name:ident $group:ident)*) => {$(
+            #[test]
+            #[ignore = "推定を作るときに見る組。合否は the_judge_set で決める"]
+            fn $name() {
+                let make = |number| wide::case(Group::$group, number);
+                measure_all(concat!("Wide ", stringify!($group)), Group::$group, make);
+            }
+        )*};
+    }
+
+    wide! {
+        straight Straight
+        half_time HalfTime
+        breakbeat Breakbeat
+        hard Hard
+        swung Swung
+        bass Bass
+        pads Pads
+        drift Drift
+        loops Loops
+        tailed_loops TailedLoops
+        front Front
+        drone Drone
         scatter Scatter
     }
 }

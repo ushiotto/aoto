@@ -169,12 +169,49 @@ fn on_hits(hits: &[u32], beat: f64, first: f64, near: f64) -> Option<(f64, f64)>
     Some((beat + slope, first + start))
 }
 
+/// 小節の頭の半分より多くに、打音の頭がある。曲線とは別に見つけたものなので、読みの裏づけになる。
+fn confirmed(hits: &[u32], bars: &[Bar], per_point: f64, near: f64) -> bool {
+    let sure = bars.iter().filter(|bar| bar.sure);
+    let heard = sure.clone().filter(|bar| {
+        let at = bar.at * per_point;
+        let next = hits.partition_point(|hit| f64::from(*hit) < at - near);
+        hits.get(next)
+            .is_some_and(|hit| f64::from(*hit) <= at + near)
+    });
+    heard.count() * 2 > sure.count()
+}
+
+/// やわらかく立ち上がる音の拍: 拍のまわりを重ねた形の、増え始めるところまでの、点の数 (負なら手前)。
+fn rise(curve: &[f32], start: f64, beat: f64) -> f64 {
+    let reach = whole(beat * 0.3);
+    let mut sums = vec![0.0; reach + reach / 2 + 1];
+    let mut at = start - reach as f64;
+    while at < curve.len() as f64 {
+        for (off, sum) in sums.iter_mut().enumerate() {
+            let place = at + off as f64 + 0.5;
+            if place >= 0.0 {
+                *sum += curve.get(whole(place)).copied().map_or(0.0, f64::from);
+            }
+        }
+        at += beat;
+    }
+    let peak = sums.iter().enumerate().skip(reach / 2);
+    let Some((peak, most)) = peak.max_by(|a, b| a.1.total_cmp(b.1)) else {
+        return 0.0;
+    };
+    let least = sums.iter().copied().fold(f64::INFINITY, f64::min);
+    let edge = least + (most - least) * 0.25;
+    let before = sums.iter().take(peak).rposition(|sum| *sum < edge);
+    before.map_or(0.0, |before| before as f64 + 1.0 - reach as f64)
+}
+
+/// 読みを音の全体に合わせる。2 つめは、打音の頭の裏づけ ([`confirmed`]) があるか。
 pub(super) fn fit(
     curve: &Curve,
     (from, reading): (usize, &Reading),
     hits: &[u32],
     (frames, rate): (u64, SampleRate),
-) -> Result<Beat, NoBeat> {
+) -> Result<(Beat, bool), NoBeat> {
     let straight = |bars: &[Bar]| {
         let sure = bars.iter().filter(|bar| bar.sure);
         let sure = sure.map(|bar| (bar.number, bar.at));
@@ -205,6 +242,8 @@ pub(super) fn fit(
     let ends = sure.clone().next().zip(sure.clone().next_back());
     let (start, slope) = found.unwrap_or_default();
     let per_point = f64::from(rate.hz()) / PER_SECOND as f64;
+    let near = NEAR * f64::from(rate.hz());
+    let confirmed = confirmed(hits, &bars, per_point, near);
     if !steady {
         // 確かめられた小節が 1 つだけなら、長さは求まらない。
         let ends = ends.filter(|(a, b)| b.0 > a.0);
@@ -221,19 +260,23 @@ pub(super) fn fit(
         let first = first.map_or(a.1, |bar| bar.at) * per_point;
         // すぐ近くに打音の頭があれば、そこ。
         let away = |hit: &f64| (hit - first).abs();
-        let near = hits.iter().map(|hit| f64::from(*hit));
-        let near = near.min_by(|a, b| away(a).total_cmp(&away(b)));
-        let near = near.filter(|hit| away(hit) <= 2.0 * NEAR * f64::from(rate.hz()));
-        let first = near.unwrap_or(first);
-        return Ok(Beat {
+        let closest = hits.iter().map(|hit| f64::from(*hit));
+        let closest = closest.min_by(|a, b| away(a).total_cmp(&away(b)));
+        let closest = closest.filter(|hit| away(hit) <= 2.0 * near);
+        let first = closest.unwrap_or(first);
+        let beat = Beat {
             bpm: 240.0 * PER_SECOND as f64 / mean,
             first: whole(first.max(0.0)) as u64,
             steady,
-        });
+        };
+        return Ok((beat, confirmed));
     }
     let (mut beat, mut first) = (slope / 4.0 * per_point, start * per_point);
+    if on_hits(hits, beat, first, near).is_none() {
+        first += rise(&curve.whole, start, slope / 4.0) * per_point;
+    }
     for _ in 0..2 {
-        if let Some(better) = on_hits(hits, beat, first, NEAR * f64::from(rate.hz())) {
+        if let Some(better) = on_hits(hits, beat, first, near) {
             (beat, first) = better;
         }
     }
@@ -253,9 +296,10 @@ pub(super) fn fit(
     if first < 0.0 {
         first = 0.0;
     }
-    Ok(Beat {
+    let beat = Beat {
         bpm: 60.0 * f64::from(rate.hz()) / beat,
         first: whole(first + 0.5) as u64,
         steady,
-    })
+    };
+    Ok((beat, confirmed))
 }
