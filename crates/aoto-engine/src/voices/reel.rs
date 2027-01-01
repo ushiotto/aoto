@@ -23,6 +23,7 @@
 use aoto_core::{AudioClip, Beats, SampleRate, Warp};
 use aoto_pcm::Sample;
 
+use super::gate::Gate;
 use super::kernel::Kernels;
 use super::map::{Lender, Map};
 use super::regions::{Join, Regions};
@@ -30,7 +31,9 @@ use super::sampler::{Patch, Sampler, LONG_LOOP_SECONDS};
 use super::shade::Shade;
 use super::source::Tuning;
 use super::stretch::Stretcher;
+use super::tape::{Pieces, Sound};
 use crate::chain::Frame;
+use crate::larder::Larder;
 use crate::song::fade::Fading;
 
 /// 混ぜるときに、1 度に計算するフレーム数。
@@ -106,6 +109,8 @@ impl Setting {
 enum Deck {
     /// と、いまのフレームに丸めた残り (拍。[`Deck::at`])。
     Plain(Sampler, f64),
+    /// 塊を借りて読むもの。ワープはないので、残りは要らない。
+    Streamed(Sampler, Gate),
     Warped(Stretcher),
 }
 
@@ -123,7 +128,8 @@ impl Deck {
         rate: SampleRate,
         (bpm, lender): (f64, &mut Lender),
     ) -> Option<(Self, Setting)> {
-        let patch = Patch::of_clip(audio, sample, rate, |warp| Some(lender.lend(warp)))?;
+        let sound = Sound::Whole(sample.clone());
+        let patch = Patch::of_clip(audio, &sound, rate, |warp| Some(lender.lend(warp)))?;
         let setting = Setting {
             kernels: Kernels::shared(),
             rate,
@@ -141,11 +147,15 @@ impl Deck {
             rate,
             pace,
         } = *setting;
-        match Self::map(patch, pace) {
-            Some(map) => Stretcher::at(patch, map, kernels, (rate, pace), (age, spare, edge))
-                .map(Self::Warped),
-            None => Sampler::reel(patch, kernels, age, edge).map(|voice| Self::Plain(voice, spare)),
+        if let Some(map) = Self::map(patch, pace) {
+            let clock = (rate, pace);
+            return Stretcher::at(patch, map, kernels, clock, (age, spare, edge)).map(Self::Warped);
         }
+        let voice = Sampler::reel(patch, kernels, age, edge)?;
+        Some(match patch.sound() {
+            Sound::Whole(_) => Self::Plain(voice, spare),
+            Sound::Pieces(_) => Self::Streamed(voice, Gate::new(rate)),
+        })
     }
 
     /// 同じ音を、`patch` の鳴らし方で続ける。もとの速さの音は、ファイルの同じところから。伸び縮みさせる音は、曲と合っている
@@ -158,6 +168,9 @@ impl Deck {
         }
         match self {
             Self::Plain(voice, spare) => voice.recut(patch).map(|voice| Self::Plain(voice, *spare)),
+            Self::Streamed(voice, gate) => voice
+                .recut(patch)
+                .map(|voice| Self::Streamed(voice, gate.again())),
             Self::Warped(voice) => {
                 let age = patch.age_at(voice.position_in(patch));
                 Sampler::reel(patch, setting.kernels, age, false)
@@ -170,6 +183,7 @@ impl Deck {
     fn move_clock(&mut self, beats: f64) {
         match self {
             Self::Plain(_, spare) => *spare += beats,
+            Self::Streamed(..) => {}
             Self::Warped(voice) => voice.move_clock(beats),
         }
     }
@@ -181,19 +195,20 @@ impl Deck {
             Self::Plain(voice, spare) => voice
                 .is_mapped()
                 .then(|| frames(voice.age()) * pace + spare),
+            Self::Streamed(..) => None,
         }
     }
 
     fn done(&self) -> bool {
         match self {
-            Self::Plain(voice, _) => voice.done(),
+            Self::Plain(voice, _) | Self::Streamed(voice, _) => voice.done(),
             Self::Warped(voice) => voice.done(),
         }
     }
 
     fn frames_left(&self) -> u32 {
         match self {
-            Self::Plain(voice, _) => voice.frames_left(),
+            Self::Plain(voice, _) | Self::Streamed(voice, _) => voice.frames_left(),
             Self::Warped(voice) => voice.frames_left(),
         }
     }
@@ -203,15 +218,19 @@ impl Deck {
         match self {
             Self::Warped(voice) => voice.coast(),
             // ワープを入れていなければ、いままでの混ぜ方のまま。
-            Self::Plain(voice, _) if same && voice.until_hit() < i64::from(over) => voice.give_up(),
-            Self::Plain(..) => {}
+            Self::Plain(voice, _) | Self::Streamed(voice, _)
+                if same && voice.until_hit() < i64::from(over) =>
+            {
+                voice.give_up();
+            }
+            Self::Plain(..) | Self::Streamed(..) => {}
         }
     }
 
     /// 次の打音が鳴るまでのフレーム数 (いま鳴るなら 0)。
     fn until_hit(&self) -> i64 {
         match self {
-            Self::Plain(voice, _) => voice.until_hit(),
+            Self::Plain(voice, _) | Self::Streamed(voice, _) => voice.until_hit(),
             Self::Warped(voice) => voice.until_hit(),
         }
     }
@@ -222,14 +241,15 @@ impl Deck {
 
     fn stop(&mut self) {
         match self {
-            Self::Plain(voice, _) => voice.stop(),
+            Self::Plain(voice, _) | Self::Streamed(voice, _) => voice.stop(),
             Self::Warped(voice) => voice.stop(),
         }
     }
 
-    fn render(&mut self, out: &mut [Frame]) -> usize {
+    fn render(&mut self, out: &mut [Frame], larder: Option<&Larder>) -> usize {
         match self {
             Self::Plain(voice, _) => voice.render(None, out),
+            Self::Streamed(voice, gate) => render_pieces(voice, gate, larder, out),
             Self::Warped(voice) => voice.render(out),
         }
     }
@@ -237,10 +257,52 @@ impl Deck {
     /// 自分のほかに読んでいる音の数。
     fn joining(&self) -> u64 {
         match self {
-            Self::Plain(..) => 0,
+            Self::Plain(..) | Self::Streamed(..) => 0,
             Self::Warped(voice) => voice.joining(),
         }
     }
+}
+
+/// 塊を借りて読む発音の、次の `out.len()` フレームを足す。塊のないところは、消えている ([`Gate`])。
+fn render_pieces(
+    voice: &mut Sampler,
+    gate: &mut Gate,
+    larder: Option<&Larder>,
+    out: &mut [Frame],
+) -> usize {
+    let Sound::Pieces(sound) = voice.sound().clone() else {
+        return 0;
+    };
+    let tape = Pieces::new(larder, &sound);
+    gate.ask(voice, &tape);
+    let mut lived = 0;
+    for (part, done) in out
+        .chunks_mut(MIXED_AT_ONCE)
+        .zip((0..).step_by(MIXED_AT_ONCE))
+    {
+        if voice.done() {
+            break;
+        }
+        let mut gains = [1.0; MIXED_AT_ONCE];
+        let gains = gains.get_mut(..part.len()).unwrap_or_default();
+        lived = done
+            + if gate.write(voice, &tape, gains) {
+                voice.render_from(&tape, None, part)
+            } else {
+                let mut heard = [[0.0; 2]; MIXED_AT_ONCE];
+                let heard = heard.get_mut(..part.len()).unwrap_or_default();
+                let scout = voice.scout();
+                let sounded = voice.render_from(&tape, None, heard);
+                // 途中で鳴り終わったら、そこまで。
+                tape.miss(scout.missing(voice, &tape, sounded));
+                for (([l, r], [left, right]), gain) in part.iter_mut().zip(heard).zip(gains) {
+                    *l += *left * *gain;
+                    *r += *right * *gain;
+                }
+                sounded
+            };
+    }
+    lived
 }
 
 const fn frames(count: u64) -> f64 {
@@ -518,7 +580,13 @@ impl Reel {
     }
 
     /// 次の `out.len()` フレームを足す。返すのは、音を足したフレーム数。`fade` は、曲が動いていれば、その時計と、鳴らしている配置のフェード。
-    pub(super) fn render(&mut self, mut out: &mut [Frame], fade: Option<Fading<'_>>) -> usize {
+    /// `larder` は、借りている塊。
+    pub(super) fn render(
+        &mut self,
+        mut out: &mut [Frame],
+        fade: Option<Fading<'_>>,
+        larder: Option<&Larder>,
+    ) -> usize {
         let (mut at, mut lived) = (0, 0);
         while !out.is_empty() {
             let fade = fade.map(|fade| fade.later(at));
@@ -536,7 +604,7 @@ impl Reel {
             let (part, rest) = std::mem::take(&mut out)
                 .split_at_mut_checked(run)
                 .unwrap_or_default();
-            let sounded = self.render_part(part, fade);
+            let sounded = self.render_part(part, fade, larder);
             if sounded > 0 {
                 lived = at + sounded;
             }
@@ -553,7 +621,12 @@ impl Reel {
     }
 
     /// 混ぜ終わるところを越えない `out` を足す。
-    fn render_part(&mut self, out: &mut [Frame], fade: Option<Fading<'_>>) -> usize {
+    fn render_part(
+        &mut self,
+        out: &mut [Frame],
+        fade: Option<Fading<'_>>,
+        larder: Option<&Larder>,
+    ) -> usize {
         // 次の音を待っているあいだは、もう別の配置を鳴らしていることがある。
         let follows = !self.released && !matches!(self.want, Some(Want::Start { .. }));
         if follows {
@@ -561,10 +634,10 @@ impl Reel {
         }
         let Some(mut mix) = self.mix else {
             if !self.shade.is_open(fade.as_ref(), follows, out.len()) {
-                return self.render_shaded(out, fade, follows);
+                return self.render_shaded(out, (fade, follows), larder);
             }
             let now = self.now.as_mut();
-            return now.map_or(0, |voice| voice.render(out));
+            return now.map_or(0, |voice| voice.render(out, larder));
         };
         let was = self.shade.old();
         let (mut at, mut lived) = (0, 0);
@@ -573,7 +646,7 @@ impl Reel {
             let [now, old] = &mut heard;
             for (voice, own) in [(&mut self.now, &mut *now), (&mut self.old, &mut *old)] {
                 let own = own.get_mut(..part.len()).unwrap_or_default();
-                let sounded = voice.as_mut().map_or(0, |voice| voice.render(own));
+                let sounded = voice.as_mut().map_or(0, |voice| voice.render(own, larder));
                 if sounded > 0 {
                     lived = lived.max(at + sounded);
                 }
@@ -601,8 +674,8 @@ impl Reel {
     fn render_shaded(
         &mut self,
         out: &mut [Frame],
-        fade: Option<Fading<'_>>,
-        follows: bool,
+        (fade, follows): (Option<Fading<'_>>, bool),
+        larder: Option<&Larder>,
     ) -> usize {
         let (mut at, mut lived) = (0, 0);
         for part in out.chunks_mut(MIXED_AT_ONCE) {
@@ -610,7 +683,8 @@ impl Reel {
             let mut gains = [1.0; MIXED_AT_ONCE];
             let heard = heard.get_mut(..part.len()).unwrap_or_default();
             let gains = gains.get_mut(..part.len()).unwrap_or_default();
-            let sounded = self.now.as_mut().map_or(0, |voice| voice.render(heard));
+            let sounded = self.now.as_mut();
+            let sounded = sounded.map_or(0, |voice| voice.render(heard, larder));
             if sounded > 0 {
                 lived = at + sounded;
             }
@@ -638,7 +712,7 @@ pub fn clip_slopes(
     let mut lender = Lender::default();
     let (deck, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
     match deck {
-        Deck::Plain(voice, _) => Some(voice.slopes()),
+        Deck::Plain(voice, _) | Deck::Streamed(voice, _) => Some(voice.slopes()),
         Deck::Warped(voice) => {
             // 出力のフレームで数えた長さを、そのあいだに読むファイルの長さに直す。
             let warp = audio.warped()?;
@@ -693,18 +767,18 @@ impl Patch {
     /// 折り返す間隔が音の高さなので、テンポに合わせると、高さが変わってしまう。
     pub(crate) fn of_clip(
         audio: &AudioClip,
-        sample: &Sample,
+        sound: &Sound,
         rate: SampleRate,
         lend: impl FnOnce(&Warp) -> Option<Map>,
     ) -> Option<Self> {
-        let (start, regions) = Regions::of_clip(audio, sample.frames() as u64, sample.rate())?;
-        let mut patch = Self::tape(sample, (regions.start, regions.end), rate)?;
+        let (start, regions) = Regions::of_clip(audio, sound.frames() as u64, sound.rate())?;
+        let mut patch = Self::tape(sound, (regions.start, regions.end), rate)?;
         patch.begin(start);
         patch.fade(audio.fade_in_ms, audio.fade_out_ms, rate);
         let mut tone = false;
         if let Some(repeated) = regions.repeated {
             let around = frames(repeated.to - repeated.from);
-            tone = around < LONG_LOOP_SECONDS * f64::from(sample.rate().hz());
+            tone = around < LONG_LOOP_SECONDS * f64::from(sound.rate().hz());
             patch.repeat(repeated);
         }
         patch.map = audio.warped().filter(|_| !tone).and_then(lend);

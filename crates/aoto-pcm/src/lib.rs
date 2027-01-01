@@ -26,7 +26,7 @@ pub use cutter::{CutError, Cutter, Cutting, CycleLength, OwnCycle};
 pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
 pub use pieces::{Piece, PieceLoader, Seal, Survey, Surveyor, PIECE_FRAMES};
-pub use shelf::{Cut, Refused, Room, Sample, Samples, Shelf, SoundKey, Table};
+pub use shelf::{Cut, Refused, Room, Sample, Samples, Shelf, SoundKey, Streamed, Table};
 pub use wave_text::{wave_columns, wave_text, WAVE_COLUMNS, WAVE_LETTERS, WAVE_TOP};
 
 use std::ops::Range;

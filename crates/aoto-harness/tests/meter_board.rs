@@ -60,16 +60,18 @@ fn a_reading_taken_while_the_audio_side_writes_is_never_torn() {
     let board = Board::default();
     let done = AtomicBool::new(false);
     let reads = std::thread::scope(|scope| {
-        scope.spawn(|| {
+        let (board, done) = (&board, &done);
+        // エンジンは、アプリと同じように、書く側のスレッドへ渡す。
+        scope.spawn(move || {
             for round in 0..WRITES {
                 let engine = if round % 2 == 0 { &quiet } else { &loud };
-                engine.publish_meters(&board);
+                engine.publish_meters(board);
             }
             done.store(true, Ordering::Release);
         });
         let mut reads = 0usize;
         while !done.load(Ordering::Acquire) {
-            if let Some(now) = levels(&board) {
+            if let Some(now) = levels(board) {
                 assert!(now == a || now == b, "前の値と、次の値が混ざっています");
                 reads += 1;
             }
@@ -91,16 +93,17 @@ fn a_follower_never_sees_silence_or_a_smaller_count_while_the_audio_side_keeps_w
     assert!(expected.master().over > 0, "0 dB を超えている");
     let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        let (board, done) = (&board, &done);
+        scope.spawn(move || {
             for _ in 0..WRITES {
-                loud.publish_meters(&board);
+                loud.publish_meters(board);
             }
             done.store(true, Ordering::Release);
         });
         let mut follower = Follower::default();
         let mut started = false;
         while !done.load(Ordering::Acquire) {
-            match follower.read(&board, Generation::FIRST) {
+            match follower.read(board, Generation::FIRST) {
                 Ok(now) => {
                     let now = now.expect("書かれているのに、無音に見えました");
                     assert_eq!(now.master(), expected.master());

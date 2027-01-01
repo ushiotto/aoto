@@ -29,8 +29,12 @@ use super::map::{Lender, Map};
 use super::regions::{Regions, Repeated};
 use super::ring::{Ring, Turn};
 use super::source::{Fade, RELEASE_SECONDS};
+use super::tape::{Side, Sound, Tape, Whole};
+
+mod scout;
 use crate::chain::Frame;
 use crate::strip::balance;
+pub(super) use scout::Scout;
 
 /// どのパッドの音か。同じパッドか、同じチョークの組のパッドが鳴ると、止まる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +119,7 @@ pub(super) struct Cycle {
 /// (鳴っている途中で設定を変えても、鳴っている音は変わらない。次のノートから効く)。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Patch {
-    sample: Sample,
+    sound: Sound,
     /// 鳴らす区間の頭 (逆再生なら、最後) のファイルのフレームと、長さ (位置の単位)。
     origin: i64,
     pub(super) length: u64,
@@ -224,9 +228,16 @@ impl Patch {
         } else {
             self.origin + start
         };
-        let turn = Turn::of(&self.sample, first, around, self.reverse);
-        let copy = |samples: &[f32], out: &mut [f32]| self.copy(samples, start, out);
-        self.ring = lender.rings.lend(&self.sample, turn, copy);
+        // 少しずつ読む音には、作らない: 並べ直して読んでも、同じ音。
+        let Sound::Whole(sample) = &self.sound else {
+            return;
+        };
+        let turn = Turn::of(sample, first, around, self.reverse);
+        let copy = |left: &[f32], out: &mut [f32]| {
+            let tape = Whole { left, right: None };
+            self.copy(&tape, Side::Left, start, out);
+        };
+        self.ring = lender.rings.lend(sample, turn, copy);
     }
 
     /// 終わりのフレームのすぐ次から、`next` が、同じ音を同じ鳴らし方で始めるか (スライスの隣どうし)。どの音量も 1 のままで、
@@ -240,7 +251,7 @@ impl Patch {
         let group = |patch: &Self| patch.strike.map(|strike| strike.group);
         steady
             && self.origin + (self.length >> 32).cast_signed() == next.origin
-            && self.sample == next.sample
+            && self.sound == next.sound
             && group(self) == group(next)
             && self.exit == next.exit
             && [self.one_shot, self.reverse] == [next.one_shot, next.reverse]
@@ -307,7 +318,7 @@ impl Patch {
         let semitones = f64::from(settings.smp_fine) / 100.0 - f64::from(settings.smp_root);
         let edge = EDGE_SECONDS * f64::from(rate.hz());
         Some(Self {
-            sample: sample.clone(),
+            sound: Sound::Whole(sample.clone()),
             origin,
             length: (end - start) * ONE,
             skip: 0,
@@ -338,14 +349,10 @@ impl Patch {
     }
 
     /// `sample` の区間 `start..end` を、もとの速さで 1 度鳴らす。離すと [`RELEASE_SECONDS`] で消える。
-    pub(super) fn tape(
-        sample: &Sample,
-        (start, end): (u64, u64),
-        rate: SampleRate,
-    ) -> Option<Self> {
+    pub(super) fn tape(sound: &Sound, (start, end): (u64, u64), rate: SampleRate) -> Option<Self> {
         let edge = EDGE_SECONDS * f64::from(rate.hz());
         Some(Self {
-            sample: sample.clone(),
+            sound: sound.clone(),
             origin: i64::try_from(start).ok()?,
             length: end.checked_sub(start)? * ONE,
             skip: 0,
@@ -353,7 +360,7 @@ impl Patch {
             one_shot: false,
             long_rise: true,
             cycle: None,
-            speed: f64::from(sample.rate().hz()) / f64::from(rate.hz()),
+            speed: f64::from(sound.rate().hz()) / f64::from(rate.hz()),
             head: if start == 0 { 0.0 } else { edge },
             tail: edge,
             fade_in: 0.0,
@@ -412,8 +419,8 @@ impl Patch {
         self.strike
     }
 
-    pub(super) const fn sample(&self) -> &Sample {
-        &self.sample
+    pub(super) const fn sound(&self) -> &Sound {
+        &self.sound
     }
 
     /// 位置 `at` の、ファイルの中の位置。
@@ -426,18 +433,15 @@ impl Patch {
         }
     }
 
-    /// 鳴らす区間の頭から数えて `frame` 番めのフレームからの、`samples` (前後に無音のついた列) の値を、`out` に写す。
-    fn copy(&self, samples: &[f32], frame: i64, out: &mut [f32]) {
-        let origin = self.origin + signed(PAD_FRAMES);
-        let place = |index: i64| usize::try_from(index).ok();
-        let run = if self.reverse {
+    /// 鳴らす区間の頭から数えて `frame` 番めのフレームからの値を、`out` に写す。
+    fn copy(&self, tape: &impl Tape, side: Side, frame: i64, out: &mut [f32]) {
+        let first = if self.reverse {
             // 逆再生では、いちばん先のフレームが、ファイルでは手前にある。
-            place(origin - frame - signed(out.len()) + 1)
+            self.origin - frame - signed(out.len()) + 1
         } else {
-            place(origin + frame)
+            self.origin + frame
         };
-        let run = run.and_then(|first| samples.get(first..first + out.len()));
-        match run {
+        match tape.run(side, first, out.len()) {
             None => out.fill(0.0),
             Some(run) if self.reverse => {
                 for (out, sample) in out.iter_mut().zip(run.iter().rev()) {
@@ -475,7 +479,7 @@ impl Patch {
 
     /// 位置 `at` を補間して読む。
     #[inline]
-    pub(super) fn read(&self, kernel: &Kernel, at: i64) -> Frame {
+    pub(super) fn read(&self, tape: &impl Tape, kernel: &Kernel, at: i64) -> Frame {
         let at = self.in_file(at);
         #[expect(
             clippy::cast_possible_truncation,
@@ -484,16 +488,11 @@ impl Patch {
         )]
         let fraction = at as u32;
         let half = kernel.half();
-        let Ok(first) = usize::try_from((at >> 32) + 1 + signed(PAD_FRAMES) - signed(half)) else {
-            return [0.0; 2];
-        };
-        let taps = |samples: &[f32]| {
-            let taps = samples.get(first..first + 2 * half);
-            taps.map_or(0.0, |taps| kernel.read(fraction, taps))
-        };
-        let (left, right) = self.sample.padded();
-        let left = taps(left);
-        [left, right.map_or(left, taps)]
+        let first = (at >> 32) + 1 - signed(half);
+        both(tape, |side| {
+            let window = tape.run(side, first, 2 * half);
+            window.map_or(0.0, |window| kernel.read(fraction, window))
+        })
     }
 
     /// 位置 `at` を、区間の `low` 番めから `high` 番めの手前までのほかは無音だとして、補間して読む (逆再生のないクリップだけ)。
@@ -507,26 +506,30 @@ impl Patch {
         let count = 2 * kernel.half();
         let first = (at >> 32) + 1 - signed(kernel.half());
         let place = |frame: i64| usize::try_from(frame - first).unwrap_or(0).min(count);
-        let read = |samples: &[f32]| {
-            let mut taps = [0.0; 2 * PAD_FRAMES];
-            if let Some(inside) = taps.get_mut(place(low)..place(high)) {
-                self.copy(samples, low.max(first), inside);
+        let tape = self.sound.whole();
+        both(&tape, |side| {
+            let mut window = [0.0; 2 * PAD_FRAMES];
+            if let Some(inside) = window.get_mut(place(low)..place(high)) {
+                self.copy(&tape, side, low.max(first), inside);
             }
-            kernel.read(fraction, taps.get(..count).unwrap_or_default())
-        };
-        let (left, right) = self.sample.padded();
-        let left = read(left);
-        [left, right.map_or(left, read)]
+            kernel.read(fraction, window.get(..count).unwrap_or_default())
+        })
     }
 
     /// 位置 `at` を、鳴らす区間の外は無音だとして、補間して読む。
-    pub(super) fn read_inside(&self, kernel: &Kernel, at: i64) -> Frame {
-        self.read_through(kernel, at, None)
+    fn read_inside(&self, tape: &impl Tape, kernel: &Kernel, at: i64) -> Frame {
+        self.read_through(tape, kernel, at, None)
     }
 
     /// タップを、いちど並べ直してから読む ([`Patch::read`] と同じ値になる。違うのは、端の先に何があるか)。
     /// `cycle` は、折り返すループの頭と終わりのフレームと、もう折り返したか。
-    fn read_through(&self, kernel: &Kernel, at: i64, cycle: Option<(i64, i64, bool)>) -> Frame {
+    fn read_through(
+        &self,
+        tape: &impl Tape,
+        kernel: &Kernel,
+        at: i64,
+        cycle: Option<(i64, i64, bool)>,
+    ) -> Frame {
         // 位置の下の 32 bit は、1 フレームの中の位置。逆再生では、ファイルの中の向きに直さず、タップのほうを逆に並べる。
         #[expect(
             clippy::cast_possible_truncation,
@@ -536,22 +539,19 @@ impl Patch {
         let fraction = at as u32;
         let half = kernel.half();
         let first = (at >> 32) + 1 - signed(half);
-        let read = |samples: &[f32]| {
-            let mut taps = [0.0; 2 * PAD_FRAMES];
-            let taps = taps.get_mut(..2 * half).unwrap_or_default();
-            self.line_up(samples, first, cycle, taps);
-            kernel.read(fraction, taps)
-        };
-        let (left, right) = self.sample.padded();
-        let left = read(left);
-        [left, right.map_or(left, read)]
+        both(tape, |side| {
+            let mut window = [0.0; 2 * PAD_FRAMES];
+            let window = window.get_mut(..2 * half).unwrap_or_default();
+            self.line_up((tape, side), first, cycle, window);
+            kernel.read(fraction, window)
+        })
     }
 
     /// 鳴らす区間の `tap` 番めのフレームから先を、`out` に並べる。区間の外は 0 (ファイルに音があっても、選んでいない)。
     /// 続いているところは、まとめて写す: 短いループを速く読むとタップが何周もするので、1 つずつ折り返すと重い。
     fn line_up(
         &self,
-        samples: &[f32],
+        (tape, side): (&impl Tape, Side),
         mut tap: i64,
         cycle: Option<(i64, i64, bool)>,
         mut out: &mut [f32],
@@ -574,7 +574,7 @@ impl Patch {
                 .split_at_mut_checked(run)
                 .unwrap_or_default();
             if inside {
-                self.copy(samples, tap, now);
+                self.copy(tape, side, tap, now);
             } else {
                 now.fill(0.0);
             }
@@ -584,6 +584,17 @@ impl Patch {
                 tap = start;
             }
         }
+    }
+}
+
+/// 左右を 1 つずつ読む。モノラルなら、同じ値。
+#[inline]
+fn both(tape: &impl Tape, read: impl Fn(Side) -> f64) -> Frame {
+    let left = read(Side::Left);
+    if tape.is_stereo() {
+        [left, read(Side::Right)]
+    } else {
+        [left; 2]
     }
 }
 
@@ -796,7 +807,7 @@ impl Sampler {
 
     /// 次の打音が鳴るまでのフレーム数 (いま鳴るなら 0)。逆再生は見ない。
     pub(super) fn until_hit(&self) -> i64 {
-        let onsets = self.patch.sample.onsets();
+        let onsets = self.patch.sound.onsets();
         let at = self.head.at.cast_signed();
         let after = |at: i64| {
             let next = onsets.partition_point(|onset| self.patch.place(*onset) < at);
@@ -974,9 +985,30 @@ impl Sampler {
         self.head.ended || self.envelope.stage == Stage::Done
     }
 
+    pub(super) const fn sound(&self) -> &Sound {
+        &self.patch.sound
+    }
+
+    /// いま読んでいるところから、先を見るもの。
+    pub(super) const fn scout(&self) -> Scout {
+        Scout(self.head)
+    }
+
     /// 次の `out.len()` フレームを `out` に足す。`fade` があれば、その倍率で消しながら。鳴り終わったら、そこでやめる。
-    /// 足したフレーム数を返す。
-    pub(super) fn render(&mut self, mut fade: Option<&mut Fade>, out: &mut [Frame]) -> usize {
+    /// 足したフレーム数を返す。音は、まるごと置いてあるもの。
+    pub(super) fn render(&mut self, fade: Option<&mut Fade>, out: &mut [Frame]) -> usize {
+        // 手がかりの写し: 読むあいだ、位置を進められるように。
+        let sound = self.patch.sound.clone();
+        self.render_from(&sound.whole(), fade, out)
+    }
+
+    /// [`render`](Self::render) と同じだが、音を `tape` から読む。
+    pub(super) fn render_from(
+        &mut self,
+        tape: &impl Tape,
+        mut fade: Option<&mut Fade>,
+        out: &mut [Frame],
+    ) -> usize {
         // 1 フレームごとの掛け算を増やさない: パンは、ここで音量に掛けておく。
         let sides = self.patch.sides.map(|side| self.amp * side);
         for (count, frame) in out.iter_mut().enumerate() {
@@ -994,7 +1026,7 @@ impl Sampler {
                 to_left *= scale;
                 to_right *= scale;
             }
-            let [left, right] = self.tick();
+            let [left, right] = self.tick(tape);
             let [l, r] = frame;
             *l += left * to_left;
             *r += right * to_right;
@@ -1003,14 +1035,14 @@ impl Sampler {
     }
 
     #[inline]
-    fn tick(&mut self) -> Frame {
+    fn tick(&mut self, tape: &impl Tape) -> Frame {
         let level = self.envelope.tick(&self.patch.contour);
         let at = self.head.at;
         let (from, until) = self.head.calm;
         let [left, right] = if (from..until).contains(&at) {
-            self.patch.read(self.kernel, at.cast_signed())
+            self.patch.read(tape, self.kernel, at.cast_signed())
         } else {
-            self.near_an_edge(at)
+            self.near_an_edge(tape, at)
         };
         self.head.advance(&self.patch, self.kernel);
         [left * level, right * level]
@@ -1018,7 +1050,7 @@ impl Sampler {
 
     /// 始まり・終わり・ループの折り返しの近くを読む。
     #[inline(never)]
-    fn near_an_edge(&self, at: u64) -> Frame {
+    fn near_an_edge(&self, tape: &impl Tape, at: u64) -> Frame {
         let Head {
             wrapped,
             gone,
@@ -1046,9 +1078,9 @@ impl Sampler {
                 // 隣と続いているほうの端では、区間の外の音も読む。
                 let further = at >= self.patch.length / 2;
                 if (self.patch.is_onward() && further) || (self.head.joined && !further) {
-                    self.patch.read(self.kernel, signed)
+                    self.patch.read(tape, self.kernel, signed)
                 } else {
-                    self.patch.read_inside(self.kernel, signed)
+                    self.patch.read_inside(tape, self.kernel, signed)
                 }
             }
             Some(Cycle {
@@ -1061,19 +1093,21 @@ impl Sampler {
                 if wrapped {
                     gain *= ramp(at.saturating_sub(start), dip);
                 }
-                self.patch.read_inside(self.kernel, signed)
+                self.patch.read_inside(tape, self.kernel, signed)
             }
             Some(Cycle {
                 start,
                 end,
                 seam: Seam::Cross(fade),
             }) => {
-                let here = self.patch.read_inside(self.kernel, signed);
+                let here = self.patch.read_inside(tape, self.kernel, signed);
                 let left = end.saturating_sub(at);
                 if left < fade {
-                    let there = self
-                        .patch
-                        .read_inside(self.kernel, signed - (end - start).cast_signed());
+                    let there = self.patch.read_inside(
+                        tape,
+                        self.kernel,
+                        signed - (end - start).cast_signed(),
+                    );
                     let keep = left as f64 / fade as f64;
                     let mix = |a: f64, b: f64| b + (a - b) * keep;
                     let ([a, b], [c, d]) = (here, there);
@@ -1086,13 +1120,13 @@ impl Sampler {
                 cycle @ Cycle {
                     seam: Seam::Exact, ..
                 },
-            ) => self.read_around(at, cycle),
+            ) => self.read_around(tape, at, cycle),
         };
         [left * gain, right * gain]
     }
 
     /// 位置 `at` を、ループの終わりの次が頭のフレームだとして、補間して読む。
-    fn read_around(&self, at: u64, cycle: Cycle) -> Frame {
+    fn read_around(&self, tape: &impl Tape, at: u64, cycle: Cycle) -> Frame {
         let frame = |at: u64| (at >> 32).cast_signed();
         let (start, wrapped) = (frame(cycle.start), self.head.wrapped);
         // 1 周めに、ループの頭より手前のタップを読むときは、写しにはない、手前の音がいる。
@@ -1109,6 +1143,6 @@ impl Sampler {
         }
         let around = (start, frame(cycle.end), wrapped);
         self.patch
-            .read_through(self.kernel, at.cast_signed(), Some(around))
+            .read_through(tape, self.kernel, at.cast_signed(), Some(around))
     }
 }

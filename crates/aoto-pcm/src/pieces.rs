@@ -14,7 +14,8 @@ use std::ops::Range;
 
 use aoto_core::SampleRate;
 
-use crate::outline::rounded;
+use crate::onsets::most_hits;
+use crate::outline::{rounded, OUTLINE_POINTS};
 use crate::{in_batches, HitFinder, Outliner, PAD_FRAMES};
 
 /// 塊 1 つのフレーム数 (前後のぶんを除く)。48 kHz で約 0.7 秒、ステレオで 256 KiB。
@@ -167,6 +168,25 @@ pub struct Survey {
 }
 
 impl Survey {
+    /// 長さ `frames`、レート `rate` の音の記録の大きさ (バイト) の上限。
+    #[must_use]
+    pub fn bytes_of(frames: u64, rate: u32) -> u64 {
+        let grains = frames.div_ceil(GRAIN as u64) + OUTLINE_POINTS as u64;
+        grains * size_of::<[i16; 2]>() as u64
+            + frames.div_ceil(PIECE_FRAMES as u64) * size_of::<Seal>() as u64
+            + most_hits(frames, rate) * size_of::<u32>() as u64
+    }
+
+    /// 持っている値の大きさ (バイト)。
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        let bytes = size_of_val(self.outline())
+            + size_of_val(self.grains.as_slice())
+            + size_of_val(self.onsets())
+            + size_of_val(self.seals.as_slice());
+        bytes as u64
+    }
+
     /// 長さ (フレーム)。1 以上。
     #[must_use]
     pub const fn frames(&self) -> usize {
