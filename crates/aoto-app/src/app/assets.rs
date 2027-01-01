@@ -169,6 +169,15 @@ impl App {
         assets_of(&self.document, &self.recovery)
     }
 
+    /// 鳴らしながら読む音のファイルの、いまある場所。保存し直せば替わるので、覚えておかずに、そのつど聞く。ディスクは見ない。
+    #[must_use]
+    pub fn sound_files(&self) -> crate::SoundFiles {
+        crate::SoundFiles {
+            files: std::sync::Arc::clone(&self.files),
+            place: self.assets_of(),
+        }
+    }
+
     /// [`App::assets_of`]。ただし、復旧用のフォルダも使えないなら、ディスクを見なくても分かるので、ここで断る。
     pub(crate) fn asset_place(&self) -> Result<AssetsOf, Error> {
         match self.assets_of() {

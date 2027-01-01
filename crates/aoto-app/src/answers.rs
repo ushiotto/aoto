@@ -29,6 +29,7 @@ pub fn answer(result: Result<&View, &Error>) -> Response {
             sequence: view.sequence,
             playhead: view.playhead.clone(),
             reductions: view.reductions.clone(),
+            long_sounds: view.long_sounds.clone(),
             aftermath: view.aftermath.clone(),
             recovery: view.recovery.clone(),
             recovery_bytes: view.recovery_bytes,

@@ -1,7 +1,7 @@
 import { useKeyNames } from "../hooks/useKeys";
 import type { RefObject } from "react";
 import type { AudioSeen } from "../logic/audio";
-import { indicatorText, isSilent, stateText } from "../logic/audioText";
+import { indicatorText, longSoundTexts, needsNotice, stateText } from "../logic/audioText";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -69,10 +69,10 @@ export function StatusButtons({
       </OpButton>
       <OpButton
         operation="preferences"
-        className={`audio-state ${isSilent(audio.status) ? "silent" : ""}`}
+        className={`audio-state ${needsNotice(audio.status) ? "silent" : ""}`}
         aria-label="音声の設定"
         aria-expanded={preferences}
-        title={stateText(audio.status, audio.statusError)}
+        title={[stateText(audio.status, audio.statusError), ...longSoundTexts(audio.status)].join("\n")}
         onClick={() => {
           showPreferences(!preferences);
         }}

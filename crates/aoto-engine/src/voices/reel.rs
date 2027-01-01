@@ -348,6 +348,15 @@ impl Reel {
         want.or(self.played.as_ref())
     }
 
+    /// 鳴らし方が `patch` になっても、いまの音を鳴らし続けられるか。同じ音なら、できる: まるごと置くか少しずつ読むかが替わっても、鳴っている
+    /// 音は、鳴り始めたときの読み方のまま ([`Reel::recut`])。ただし、伸び縮みさせるなら、まるごと要る。
+    pub(super) fn follows(&self, patch: &Patch) -> bool {
+        let own = self.patch().map(Patch::sound);
+        own.is_some_and(|own| {
+            own.is_same(patch.sound()) && (patch.map.is_none() || matches!(own, Sound::Whole(_)))
+        })
+    }
+
     /// 次に書くフレームから、`patch` の、周の頭から `age` フレームめのところに替わる。何も鳴っていなくて、途中からなら、立ち上げる。
     /// `spare` は、`age` に丸めた残り (拍): 捨てると、あとでテンポが遅くなったとき、その比だけ、ずれが大きくなる。
     pub(super) fn turn_to(&mut self, patch: &Patch, (age, spare): (u64, f64), tuning: &Tuning) {
@@ -362,8 +371,12 @@ impl Reel {
     }
 
     /// 鳴らし方を `patch` に、テンポを `tuning` のものに変える ([`Deck::recut`])。`since` は、クリップの頭からの拍。
-    /// どちらも変わっていなければ (テンポは、伸び縮みさせる音だけ)、何もしない。
+    /// どちらも変わっていなければ (テンポは、伸び縮みさせる音だけ)、何もしない。音の読み方は、いまのまま。
     pub(super) fn recut(&mut self, patch: &Patch, since: f64, tuning: &Tuning) {
+        let sound = self.patch().map(Patch::sound);
+        let kept = sound.filter(|own| *own != patch.sound());
+        let kept = kept.map(|own| patch.reading(own));
+        let patch = kept.as_ref().unwrap_or(patch);
         let setting = Setting::of(tuning);
         let before = self.setting.map_or(setting.pace, |setting| setting.pace);
         let moved = patch.map.is_some() && before.to_bits() != setting.pace.to_bits();

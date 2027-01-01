@@ -340,6 +340,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         refused_routes: Vec::new(),
         refused_keys: Vec::new(),
         reductions: Vec::new(),
+        long_sounds: aoto_ipc::LongSounds::default(),
         aftermath: aoto_core::Aftermath::default(),
         refused_adds: Vec::new(),
         job: None,

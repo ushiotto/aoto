@@ -304,6 +304,7 @@ fn slice(error: &SliceError) -> Option<AppReason> {
         SliceError::TooManyNotes => AppReason::ShortLoop,
         SliceError::Inexact { .. } => AppReason::LongSound,
         SliceError::NotLoaded => AppReason::NotLoaded,
+        SliceError::Streamed => AppReason::StreamedSound,
         SliceError::NoSound
         | SliceError::Silent
         | SliceError::TooMany { .. }

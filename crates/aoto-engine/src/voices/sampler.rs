@@ -423,6 +423,14 @@ impl Patch {
         &self.sound
     }
 
+    /// 同じ鳴らし方で、音だけを `sound` から読むもの。写しても、捨てても、音のメモリは動かない。
+    pub(super) fn reading(&self, sound: &Sound) -> Self {
+        Self {
+            sound: sound.clone(),
+            ..self.clone()
+        }
+    }
+
     /// 位置 `at` の、ファイルの中の位置。
     fn in_file(&self, at: i64) -> i64 {
         let origin = self.origin << 32;

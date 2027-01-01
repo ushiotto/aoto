@@ -131,9 +131,9 @@ function listed(names: readonly string[]): string {
 const silentText = (count: number, names: readonly string[]): string =>
   `使えない音が ${count} 個 (無音で書き出しました)${listed(names)}`;
 
-/** 画面では「上限を超えた」ので鳴らない音が、書き出しには入っていることを言う。 */
+/** 上限に入らない長い音も、書き出しに入っていることを言う。 */
 export const streamedText = (count: number, names: readonly string[]): string =>
-  `画面では上限を超えて鳴らない音 ${count} 個も、少しずつ読んで入れました${listed(names)}`;
+  `上限に入らない長い音 ${count} 個も、少しずつ読んで入れました${listed(names)}`;
 
 export function exportNews(end: Exported | Unexported): ExportNews {
   if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, notes: [], warnings: [end.why] };

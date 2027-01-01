@@ -6,7 +6,7 @@ use aoto_core::{Beats, ClipId, LaunchReport, MappedTo, MidiMessage, PadId, TakeE
 use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
 use aoto_ipc::{
-    AudioChange, AudioRefusal, AudioReport, Heard, MidiInputs, PreviewChange, Reduction,
+    AudioChange, AudioRefusal, AudioReport, Heard, LongSounds, MidiInputs, PreviewChange, Reduction,
 };
 use aoto_recording::{Husk, Reel};
 
@@ -114,6 +114,11 @@ pub trait Sound: Send {
     fn reductions(&self, document: &Document) -> Vec<Reduction> {
         let _ = document;
         Vec::new()
+    }
+
+    /// 鳴らしながら少しずつ読む音の、うまくいっていないこと。音声の流れを持たなければ、何もない。読むだけ (待たない)。
+    fn long_sounds(&self) -> LongSounds {
+        LongSounds::default()
     }
 
     /// 入力を開いて、録音を始める。`document` は、頼まれた文書。入力が届き始めたら、エンジンに、いつ始めるかを頼む。

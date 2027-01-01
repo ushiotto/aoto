@@ -85,11 +85,7 @@ impl Slot {
     /// `clip` の鳴らし方で、鳴り続けられるか: オーディオクリップの発音は、同じ音のあるあいだだけ。
     fn follows(&self, clip: &ClipPlan) -> bool {
         match &self.voice {
-            Some(Voice::Reel(reel)) => {
-                let patch = clip.patch();
-                let own = reel.patch().map(Patch::sound);
-                patch.is_some_and(|patch| Some(patch.sound()) == own)
-            }
+            Some(Voice::Reel(reel)) => clip.patch().is_some_and(|patch| reel.follows(patch)),
             Some(_) | None => true,
         }
     }

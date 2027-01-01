@@ -11,8 +11,10 @@
 )]
 mod sampler_support;
 
+use std::collections::BTreeSet;
+
 use aoto_core::{
-    AssetSource, ClipParam, Command, Generation, LaunchQuantize, SampleRate, SongPosition,
+    AssetSource, Beats, ClipParam, Command, Generation, LaunchQuantize, SampleRate, SongPosition,
 };
 use aoto_engine::larder::{larder, starts, Keeper, News, Place, Stay};
 use aoto_engine::plan::RenderPlan;
@@ -419,6 +421,75 @@ proptest! {
             done += block;
         }
         prop_assert_eq!(reader.late, 0);
+    }
+}
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(64))]
+
+    /// 鳴らしているあいだに、まるごと置くか少しずつ読むかが、何度替わっても、替わらなかったのと 1 ビットも違わない。
+    #[test]
+    fn a_sound_that_changes_its_way_while_it_plays_is_not_heard_to(
+        seed: u32,
+        frames in 60_000_usize..100_000,
+        before in prop::collection::vec(change(), 0..6),
+        script in prop::collection::vec((change(), any::<bool>(), 1_usize..9_000), 1..10),
+    ) {
+        let mut pair = Pair::new(&[noise(seed, frames)], SR);
+        let (mut keeper, kept) = larder(8);
+        for piece in 0..pair.pieces.len() {
+            pair.lend(&mut keeper, piece);
+        }
+        for command in before.into_iter().flatten() {
+            pair.run(command);
+        }
+        pair.run(launch());
+        let (mut still, mut turning) = (Engine::new(SR), Engine::new(SR));
+        turning.stock(kept);
+        let mut compare = |pair: &Pair, long: bool, frames| {
+            // 1 つの計画を鳴らせるのは、1 つのエンジンだけ。
+            let [whole, _] = pair.plans();
+            let expected = render(&mut still, &whole, frames);
+            let plan = pair.plans().into_iter().nth(usize::from(long)).expect("two");
+            let found = render(&mut turning, &plan, frames);
+            for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+                prop_assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits), "{}", at);
+            }
+            Ok(())
+        };
+        for (commands, long, frames) in script {
+            // 読み方だけが替わるときと、ほかの変更と一緒に替わるとき。
+            compare(&pair, long, frames)?;
+            for command in commands {
+                pair.run(command);
+            }
+            compare(&pair, !long, frames)?;
+        }
+    }
+}
+
+/// 鳴っている音は、鳴り始めたときの読み方のまま。替わるのは、次に鳴り始めるとき。
+#[test]
+fn a_sounding_clip_keeps_its_way_until_it_starts_again() {
+    let silent = |out: &[[f32; 2]]| out.iter().all(|frame| *frame == [0.0; 2]);
+    for starts_long in [false, true] {
+        let mut pair = Pair::new(&[noise(5, 90_000)], SR);
+        pair.run(Command::LaunchSetQuantize {
+            quantize: LaunchQuantize::None,
+        });
+        pair.run(launch());
+        // 塊は 1 つも貸さない: 少しずつ読む音は、鳴らない。
+        let (_keeper, kept) = larder(8);
+        let mut engine = Engine::new(SR);
+        engine.stock(kept);
+        let pick = |[whole, streamed]: [RenderPlan; 2], long| if long { streamed } else { whole };
+        render(&mut engine, &pick(pair.plans(), starts_long), 4_800);
+        let after = render(&mut engine, &pick(pair.plans(), !starts_long), 9_600);
+        assert_eq!(silent(&after[480..]), starts_long, "the sounding one");
+        pair.run(launch());
+        render(&mut engine, &pick(pair.plans(), !starts_long), 4_800);
+        let next = render(&mut engine, &pick(pair.plans(), !starts_long), 4_800);
+        assert_eq!(silent(&next), !starts_long, "the next start");
     }
 }
 
@@ -877,4 +948,114 @@ fn what_was_missed_in_the_last_block_of_all_is_told() {
     drop(engine);
     reader.work(&mut pair, 0);
     assert_eq!(reader.late, 700);
+}
+
+/// 伸び縮みさせるには、まるごと要る。鳴っている音にワープを入れたら、次を待たずに、まるごとの音に替わる。
+#[test]
+fn a_streamed_clip_that_is_warped_while_it_plays_goes_on_from_the_whole_sound() {
+    let mut pair = Pair::new(&[noise(5, 90_000)], SR);
+    pair.run(launch());
+    // 塊は 1 つも貸さない: 聞こえるなら、まるごとの音。
+    let (_keeper, kept) = larder(8);
+    let mut engine = Engine::new(SR);
+    engine.stock(kept);
+    let [_, streamed] = pair.plans();
+    let before = render(&mut engine, &streamed, 4_800);
+    assert!(before.iter().all(|frame| *frame == [0.0; 2]));
+    pair.run(Command::ClipSetWarpTempo {
+        track: 2.into(),
+        scene: 1.into(),
+        bpm: 100.0,
+    });
+    let [whole, _] = pair.plans();
+    let after = render(&mut engine, &whole, 9_600);
+    assert!(after[4_800..].iter().any(|frame| *frame != [0.0; 2]));
+}
+
+/// 1 つの長い録音を、たくさんに切って並べた曲: 先に貸すのは、もうすぐ始まるものだけ。曲が進むのに合わせて聞き直せば、どの切れ目でも、
+/// 1 フレームも欠けない。
+#[test]
+fn a_long_take_in_many_cuts_keeps_only_what_starts_soon() {
+    const CUTS: usize = 48;
+    /// 120 BPM の 1 拍。
+    const BEAT: usize = 24_000;
+    let (track, scene) = (2.into(), 1.into());
+    let beats = |beat: usize| SongPosition::Beats(f64::from(u8::try_from(beat).expect("small")));
+    let mut pair = Pair::new(&[noise(3, 2 * CUTS * PIECE_FRAMES)], SR);
+    for cut in 0..CUTS {
+        // 遠くから順に: どの 2 つも、同じ塊を使わない。
+        let frame = ((CUTS - 1 - cut) * 2 * PIECE_FRAMES + 20_000) as u64;
+        let scene = 1.into();
+        pair.run(Command::ClipSetStart {
+            track,
+            scene,
+            frame,
+        });
+        pair.run(Command::ArrangeAdd {
+            track,
+            scene: 1.into(),
+            start: beats(cut),
+            length: Some(1.0),
+        });
+    }
+    pair.run(Command::ClipClear { track, scene });
+    assert_eq!(pair.studio.session.project().tracks[1].song.len(), CUTS);
+    pair.run(Command::TransportStart);
+    let (keeper, kept) = larder(64);
+    let mut reader = Reader::new(keeper, 4_800);
+    let mut now = BTreeSet::new();
+    let mut most = 0;
+    let [mut whole, mut long] = [(); 2].map(|()| Engine::playing(SR, Play::Song));
+    long.stock(kept);
+    let [one, other] = pair.plans();
+    for beat in 0..CUTS {
+        let rate = SampleRate::new(SR).expect("rate");
+        let at = Beats::from_f64(f64::from(u8::try_from(beat).expect("small"))).expect("beats");
+        let next = starts(pair.studio.session.project(), &pair.long, rate, at);
+        most = most.max(next.len());
+        now.difference(&next)
+            .for_each(|place| reader.keeper.recall(place));
+        for place in &next {
+            pair.lend(&mut reader.keeper, place.piece);
+        }
+        now = next;
+        for _ in 0..BEAT / 500 {
+            assert_eq!(
+                render(&mut long, &other, 500),
+                render(&mut whole, &one, 500)
+            );
+            reader.work(&mut pair, 500);
+        }
+        assert_eq!(reader.late, 0, "{beat}");
+    }
+    // 8 秒は 16 拍: いまのものと合わせて 17 の配置が、2 つずつ。
+    assert!((30..=36).contains(&most), "{most}");
+}
+
+/// 曲のループで戻った、すぐあとに始まる配置も、先に貸してある: 戻ってから聞き直すのでは、間に合わない。
+#[test]
+fn what_starts_just_after_the_loop_turns_is_ready() {
+    let (track, scene) = (2.into(), 1.into());
+    let beats = SongPosition::Beats;
+    let mut pair = Pair::new(&[noise(11, 4 * PIECE_FRAMES)], SR);
+    pair.run(Command::ArrangeAdd {
+        track,
+        scene,
+        start: beats(1.0),
+        length: Some(2.0),
+    });
+    pair.run(Command::ClipClear {
+        track,
+        scene: 1.into(),
+    });
+    pair.run(Command::LoopSet {
+        start: beats(0.0),
+        end: beats(32.0),
+    });
+    pair.run(Command::LoopSetEnabled { enabled: true });
+    pair.run(Command::TransportSeek {
+        position: beats(31.0),
+    });
+    pair.run(Command::TransportStart);
+    song_is_whole(&mut pair, 512, 4_800);
 }

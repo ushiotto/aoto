@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, ClipTempo, DocumentId, ExportReport,
-    Failure, Imported, Job, JobId, JobState, KeyReport, LeftBehind, LineDetail, MidiListing,
-    MidiPlaced, MidiWritten, NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport,
-    Protection, Recording, Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState,
-    Saving, SliceReport, SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline,
-    TakeList, TakeResult, View,
+    Failure, Imported, Job, JobId, JobState, KeyReport, LeftBehind, LineDetail, LongSounds,
+    MidiListing, MidiPlaced, MidiWritten, NotReopened, NoteRecorded, NoteRecording, Playhead,
+    PresetReport, Protection, Recording, Recoverable, RecoveredWork, Reduction, SampleOutline,
+    SampleState, Saving, SliceReport, SongRecorded, SongRecording, SoundReport, TableCutReport,
+    TableOutline, TakeList, TakeResult, View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +56,10 @@ pub struct Answer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Reduction>>", optional))]
     pub reductions: Vec<Reduction>,
+    /// 鳴らしながら少しずつ読む音の、うまくいっていないこと ([`View::long_sounds`])。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "LongSounds::is_calm")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<LongSounds>", optional))]
+    pub long_sounds: LongSounds,
     /// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと (外れたもの、置いてきたもの、もとに残ったもの)。次の編集で消える。
     #[serde(flatten)]
     pub aftermath: Aftermath,
@@ -331,6 +335,10 @@ pub struct Shown {
     /// (--live) コンプレッサーとリミッターが、いま下げている量 (`meters` の `reductions` と同じ)。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reductions: Vec<Reduction>,
+    /// (--live) 鳴らしながら少しずつ読む音の、うまくいっていないこと: ドライブが答えるか (`drive`) と、音ごとの、鳴らなかった長さ (`late_ms`) と
+    /// 読めない理由 (`unread`)。なければ、項目ごと出ない。
+    #[serde(skip_serializing_if = "LongSounds::is_calm")]
+    pub long_sounds: LongSounds,
     /// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと (外れたもの、置いてきたもの、もとに残ったもの)。次の編集で消える。
     #[serde(flatten)]
     pub aftermath: Aftermath,
@@ -374,6 +382,7 @@ impl From<Answer> for Shown {
             sequence: Some(answer.sequence),
             playhead: answer.playhead,
             reductions: answer.reductions,
+            long_sounds: answer.long_sounds,
             aftermath: answer.aftermath,
             recovery: answer.recovery,
             recovery_bytes: answer.recovery_bytes,
