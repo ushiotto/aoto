@@ -4,7 +4,7 @@ import type { TopHand } from "../hooks/useSongTop";
 import { SongRuler } from "./SongRuler";
 import { SongZoom } from "./SongZoom";
 
-type Props = Omit<ComponentProps<typeof SongZoom>, "addSignature"> & {
+type Props = ComponentProps<typeof SongZoom> & {
   top: TopHand;
   /** 曲に、まだ何も置いていない。 */
   isEmpty: boolean;
@@ -16,21 +16,14 @@ const emptyText = (remove: string): string =>
   `置いたものは、ドラッグで動かせます (端なら、縮める・延ばす。${remove} で消す)。`;
 
 /** 曲の画面の上の行: 道具のボタンと、目盛り。曲が空なら、その下に、はじめ方。 */
-export function SongTop({ top: { ruler, signature }, isEmpty, ...zoom }: Props) {
+export function SongTop({ isEmpty, ...zoom }: Props) {
   const { shortcutOf } = useKeyNames();
-  const { hand, view } = zoom;
+  const { top, hand, view } = zoom;
   return (
     <>
       <div className="song-top">
-        <SongZoom {...zoom} addSignature={signature.add} />
-        <SongRuler
-          lane={hand.lane}
-          hand={ruler}
-          seen={hand.seen}
-          width={hand.width}
-          project={view.project}
-          signature={signature}
-        />
+        <SongZoom {...zoom} />
+        <SongRuler lane={hand.lane} top={top} seen={hand.seen} width={hand.width} project={view.project} />
       </div>
       {isEmpty && <p className="song-empty">{emptyText(shortcutOf("placement_remove"))}</p>}
     </>

@@ -43,11 +43,12 @@ export function tempoOf(project: Project): SongTempo {
   return known;
 }
 
+/** 2 つの並びが同じか。 */
+export const sameTempoChanges = (a: readonly TempoChange[], b: readonly TempoChange[]): boolean =>
+  a.length === b.length && a.every(({ at, bpm }, index) => b[index]?.at === at && b[index].bpm === bpm);
 /** テンポの変化が、どちらの中身でも同じか。 */
-export function sameTempos(seen: Project, now: Project): boolean {
-  const [a, b] = [tempoChangesOf(seen), tempoChangesOf(now)];
-  return a.length === b.length && a.every(({ at, bpm }, index) => b[index]?.at === at && b[index].bpm === bpm);
-}
+export const sameTempos = (seen: Project, now: Project): boolean =>
+  sameTempoChanges(tempoChangesOf(seen), tempoChangesOf(now));
 
 /** 曲の頭から `beat` 拍までの時間 (ミリ秒)。 */
 export function msTo(song: SongTempo, beat: number): number {

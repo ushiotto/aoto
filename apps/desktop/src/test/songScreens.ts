@@ -6,7 +6,17 @@ import { down, move, settled, up } from "./chainHarness";
 import { project, track, transport, view } from "./fixtures";
 import { press } from "./screenSteps";
 import { placement } from "./songRoll";
-import { change, changingSong, flag, openFlag, showChanging } from "./songSignature";
+import {
+  change,
+  changingSong,
+  flag,
+  openFlag,
+  openTempo,
+  paced,
+  showChanging,
+  showPaced,
+  tempoFlag,
+} from "./songSignature";
 import { songProject } from "./songTracks";
 import type { Unfinished } from "./unfinishedCases";
 
@@ -20,6 +30,7 @@ export const SONG_SCREENS: Record<string, () => Promise<unknown>> = {
     await screen.findByRole("main", { name: "曲" });
   },
   "a change of the signature in the song, opened": showChanging,
+  "a change of the tempo in the song, opened": showPaced,
 };
 
 /** 曲の目盛り。全体 (8 小節 = 32 拍) が 800 px: 線は小節ごとで、100 px。 */
@@ -63,7 +74,7 @@ export const SONG_CASES: Unfinished[] = [
   },
   {
     what: "a change of the signature opened in its panel",
-    owner: "hooks/useSongSignature.ts",
+    owner: "hooks/useFlagHand.ts",
     begin: async () => {
       await openFlag();
       const remove = screen.getByRole("button", { name: "消す" });
@@ -74,6 +85,39 @@ export const SONG_CASES: Unfinished[] = [
     trace: ".song-signature-panel",
     from: changingSong(change(8, 3)),
     gone: changingSong(),
+  },
+  {
+    what: "a change of the tempo being pulled",
+    owner: "hooks/useLineDrag.ts",
+    begin: async () => {
+      await press("Song");
+      await settled();
+      ruler();
+      const own = tempoFlag();
+      down(own, 200);
+      move(own, 300);
+      return () => {
+        move(own, 300);
+        up(own, 300);
+      };
+    },
+    trace: ".song-ruler.pulling",
+    from: paced([8, 90]),
+    gone: paced(),
+  },
+  {
+    what: "a change of the tempo opened in its panel",
+    owner: "hooks/useFlagHand.ts",
+    begin: async () => {
+      await openTempo();
+      const remove = screen.getByRole("button", { name: "消す" });
+      return () => {
+        fireEvent.click(remove);
+      };
+    },
+    trace: ".song-signature-panel",
+    from: paced([8, 90]),
+    gone: paced(),
   },
   {
     what: "the loop of the song being pulled",

@@ -146,6 +146,12 @@
 | 途中の拍子の分子を 1 下げる | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
 | 拍子の変化を消す | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-remove` |
 | 拍子の変化の欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| 再生位置の小節から、テンポを変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-set` |
+| 目盛りの上のテンポの変化を、下の欄に開く。ドラッグで移す (⌘ で拍に合わせる) | — | Tab でボタンへ移り、Enter か Space。移すのは、欄の「位置」に打つ | `aoto --live tempo-change-move` |
+| 途中のテンポを 1 BPM 上げる | — | 目盛りの上のテンポの変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-set` |
+| 途中のテンポを 1 BPM 下げる | — | 目盛りの上のテンポの変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-set` |
+| テンポの変化を消す | — | 目盛りの上のテンポの変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-remove` |
+| テンポの変化の欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
 | シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |

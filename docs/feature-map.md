@@ -25,8 +25,8 @@
 | --- | --- | --- | --- | --- |
 | Workspace › TopBar › PageButtons | button | `Session` | クリック | — (画面の中だけ) |
 | Workspace › TopBar › PageButtons | button | `Song` | クリック | — (画面の中だけ) |
-| Workspace › TopBar | button | `テンポを下げる` | クリック | `tempo_set` |
-| Workspace › TopBar | button | `テンポを上げる` | クリック | `tempo_set` |
+| Workspace › TopBar › Tempo | button | `テンポを下げる` | クリック | `tempo_set` |
+| Workspace › TopBar › Tempo | button | `テンポを上げる` | クリック | `tempo_set` |
 | Workspace › TopBar › BarButton | button | `New` | クリック | `new` |
 | Workspace › TopBar › BarButton | button | `Open` | クリック | `open` |
 | Workspace › TopBar › BarButton | button | `Save` | クリック | `save` |
@@ -347,7 +347,8 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `曲の線の欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `ループの範囲の時間を入れる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom | button | `ループの範囲の時間を抜く` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › AddSignature | button | `再生位置の小節から拍子を変える` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › AddFlags | button | `再生位置の小節から拍子を変える` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › AddFlags | button | `再生位置の小節からテンポを変える` | クリック | `tempo_change_set` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongZoom › ReturnAll › Return | button | `すべてのトラックを曲に戻す` | クリック | `arrange_return` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow | button | `<track> の欄 (デバイスチェーンと行き先)` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongRow › ReturnButton › Return | button | `<track> を曲に戻す` | クリック | `arrange_return` |
@@ -386,12 +387,20 @@
 | PlaceFades | textbox | `終わりのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler › SongFlags | button | `拍子の変化` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler › SongFlags | button | `拍子の変化` | ドラッグ | `signature_change_move` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › Signature | button | `ここからの拍子の分子を下げる` | クリック | `signature_change_set` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › Signature | button | `ここからの拍子の分子を上げる` | クリック | `signature_change_set` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › Signature › Choice | combobox | `ここからの拍子の分母` | 選択 | `signature_change_set` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields › ValueInput | textbox | `拍子の変わる位置` | 入力して Enter | `signature_change_move` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields | button | `消す` | クリック | `signature_change_remove` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongSignaturePanel › Fields | button | `欄を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler › SongTempoFlags | button | `テンポの変化` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongTop › SongRuler › SongTempoFlags | button | `テンポの変化` | ドラッグ | `tempo_change_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongSignaturePanel › Fields › Signature | button | `ここからの拍子の分子を下げる` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongSignaturePanel › Fields › Signature | button | `ここからの拍子の分子を上げる` | クリック | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongSignaturePanel › Fields › Signature › Choice | combobox | `ここからの拍子の分母` | 選択 | `signature_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongSignaturePanel › Fields › ValueInput | textbox | `拍子の変わる位置` | 入力して Enter | `signature_change_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongSignaturePanel › Fields | button | `消す` | クリック | `signature_change_remove` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongSignaturePanel › Fields | button | `欄を閉じる` | クリック | — (画面の中だけ) |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongTempoPanel › TempoFields | button | `ここからのテンポを下げる` | クリック | `tempo_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongTempoPanel › TempoFields › ValueInput | textbox | `ここからのテンポ` | 入力して Enter | `tempo_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongTempoPanel › TempoFields | button | `ここからのテンポを上げる` | クリック | `tempo_change_set` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongTempoPanel › TempoFields › ValueInput | textbox | `テンポの変わる位置` | 入力して Enter | `tempo_change_move` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongTempoPanel › TempoFields | button | `消す` | クリック | `tempo_change_remove` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongFlagPanels › SongTempoPanel › TempoFields | button | `欄を閉じる` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線のトラック` | 選択 | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | button | `線のトラックの欄` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › SongLineHead | combobox | `線の値` | 選択 | — (画面の中だけ) |

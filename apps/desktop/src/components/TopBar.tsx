@@ -1,13 +1,12 @@
-import { useKeyNames } from "../hooks/useKeys";
-import { fileName } from "../logic/cli";
-import type { OperationId } from "../logic/keymap";
 import type { FileAction } from "../logic/fileRequests";
-import { addAudioTrack, addScene, addTrack, tempoText, REDO, stepTempo, UNDO } from "../logic/trackCommands";
+import { addAudioTrack, addScene, addTrack, REDO, UNDO } from "../logic/trackCommands";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
 import { AddButton } from "./AddButton";
-import { OpButton } from "./OpButton";
+import { BarButton } from "./BarButton";
+import { OpenFile } from "./OpenFile";
 import { PageButtons } from "./PageButtons";
+import { Tempo } from "./Tempo";
 
 interface Props {
   view: View;
@@ -23,44 +22,12 @@ interface Props {
  * ツールチップ (操作の名前とキー) は、キーの登録簿 (src/logic/keymap.ts) から作る。
  */
 export function TopBar({ view, run, runFile, song, showSong }: Props) {
-  const { tooltipOf } = useKeyNames();
-  const { project } = view;
   return (
     <header className="bar">
       <h1>aoto</h1>
       <PageButtons song={song} show={showSong} />
-      <div className="tempo">
-        <OpButton
-          operation="tempo_down"
-          aria-label="テンポを下げる"
-          title={tooltipOf("tempo_down")}
-          onClick={() => {
-            run(stepTempo(-1));
-          }}
-        >
-          −
-        </OpButton>
-        <strong>{tempoText(project)}</strong>
-        <span className="dim">BPM</span>
-        <OpButton
-          operation="tempo_up"
-          aria-label="テンポを上げる"
-          title={tooltipOf("tempo_up")}
-          onClick={() => {
-            run(stepTempo(1));
-          }}
-        >
-          ＋
-        </OpButton>
-      </div>
-      <div className="file" title={view.path ?? "まだ保存していないプロジェクト"}>
-        <strong className="fit">{view.path === null ? "未保存" : fileName(view.path)}</strong>
-        {view.dirty && (
-          <span className="unsaved" aria-label="保存していない変更があります">
-            ●
-          </span>
-        )}
-      </div>
+      <Tempo view={view} run={run} />
+      <OpenFile view={view} />
       <BarButton
         id="new"
         label="New"
@@ -114,21 +81,5 @@ export function TopBar({ view, run, runFile, song, showSong }: Props) {
         }}
       />
     </header>
-  );
-}
-
-interface BarButtonProps {
-  /** 操作の名前 (src/logic/keymap.ts の id)。ツールチップ (操作の名前とキー) は、そこから作る。 */
-  id: OperationId;
-  label: string;
-  onPress: () => void;
-}
-
-function BarButton({ id, label, onPress }: BarButtonProps) {
-  const { tooltipOf } = useKeyNames();
-  return (
-    <OpButton operation={id} title={tooltipOf(id)} onClick={onPress}>
-      {label}
-    </OpButton>
   );
 }
