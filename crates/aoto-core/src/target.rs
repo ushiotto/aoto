@@ -163,16 +163,25 @@ impl From<Automated> for EnvelopeTargetRef {
     }
 }
 
-impl<M: FromStr<Err = InvalidSelector>> FromStr for EnvelopeTarget<DeviceRef, TrackRef, M> {
+/// マクロの指し方 (か、指せないこと) と、先を書き間違えたときに言う、書き方のすべて。
+pub trait Spelled: FromStr<Err = InvalidSelector> {
+    const TARGETS: &'static str;
+}
+
+impl Spelled for MacroRef {
+    const TARGETS: &'static str = "a target as device_param/<device>/<param>, track_mix/<param>, send_level/<return track> or macro/<rack>.<macro>";
+}
+
+impl Spelled for NoMacro {
+    const TARGETS: &'static str =
+        "a target as device_param/<device>/<param>, track_mix/<param> or send_level/<return track>";
+}
+
+impl<M: Spelled> FromStr for EnvelopeTarget<DeviceRef, TrackRef, M> {
     type Err = InvalidSelector;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let wrong = || {
-            InvalidSelector::expected(
-                "a target as device_param/<device>/<param>, track_mix/<param> or send_level/<return track>",
-                text,
-            )
-        };
+        let wrong = || InvalidSelector::expected(M::TARGETS, text);
         let words: Vec<&str> = text.split('/').collect();
         Ok(match words.as_slice() {
             ["device_param", device, param] => Self::DeviceParam {

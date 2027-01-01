@@ -6,8 +6,9 @@
 
 use aoto_core::{
     driven_values, opened, Automated, Command, CommandError, DeviceKind, EnvelopeError,
-    EnvelopePoint, LineHomeRef, LineTarget, LineTargetRef, MacroId, OpenLine, ParamId, ParamValue,
-    PointShape, Project, RackError, ResumeScope, Session, MAX_ENVELOPES_PER_CLIP,
+    EnvelopePoint, EnvelopeTargetRef, LineHomeRef, LineTarget, LineTargetRef, MacroId, OpenLine,
+    ParamId, ParamValue, PointShape, Project, RackError, ResumeScope, Session,
+    MAX_ENVELOPES_PER_CLIP,
 };
 
 const DRIVE: &str = "device_param/2/sat_drive_db";
@@ -405,6 +406,32 @@ fn a_clip_leaves_the_line_of_a_macro_behind() {
     assert_eq!(other.envelopes, []);
     let left = &s.aftermath().dropped_envelopes;
     assert!(matches!(left[..], [ref own] if matches!(own.target, LineTarget::Macro { .. })));
+}
+
+/// 書き間違えたら、線の先なら、マクロの書き方もあると言う。LFO の先では言わない。マクロそのものを書けば、なぜかを言う。
+#[test]
+fn a_mistyped_target_is_told_what_can_be_written_there() {
+    let line = |text: &str| text.parse::<LineTargetRef>().expect_err(text).to_string();
+    let knob = |text: &str| {
+        text.parse::<EnvelopeTargetRef>()
+            .expect_err(text)
+            .to_string()
+    };
+    for text in ["macros/1.2", "pan", "track_mix/loud"] {
+        assert!(
+            line(text).contains("macro/<rack>.<macro>"),
+            "{}",
+            line(text)
+        );
+        assert!(
+            knob(text).contains("send_level/<return track>"),
+            "{}",
+            knob(text)
+        );
+        assert!(!knob(text).contains("macro/<"), "{}", knob(text));
+    }
+    assert!(line("macro/1").contains("macro"), "{}", line("macro/1"));
+    assert!(knob("macro/1.2").contains("only a line moves a macro"));
 }
 
 /// 位置は 0 から 1。ないマクロの線も、マスターにないマクロの線も、引けない。断ったら何も変わらない。
