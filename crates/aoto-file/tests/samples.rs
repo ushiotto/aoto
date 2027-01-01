@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{asset_file_name, AssetSource};
 use aoto_file::{AssetFolder, Disk, Files, Identify, Identity, Progress, Unloaded};
-use aoto_pcm::Pcm;
+use aoto_pcm::{Pcm, Piece, Survey, PAD_FRAMES, PIECE_FRAMES};
 use aoto_props::{Op, Over};
 
 struct Folder {
@@ -51,8 +51,35 @@ impl Folder {
         folder.load(files, source, &Progress::default())
     }
 
+    /// まるごと読む。音を持たずに聞いた答え ([`AssetFolder::survey`]) も、断る理由まで同じ。
     fn load(&self, source: &AssetSource) -> Result<Pcm, Unloaded> {
-        self.load_with(&Disk, source)
+        let loaded = self.load_with(&Disk, source);
+        let whole = loaded.as_ref().map(|pcm| {
+            let hits = pcm.onsets().to_vec();
+            (pcm.frames(), pcm.broken_samples(), hits)
+        });
+        let survey = self.survey_with(&Disk, source);
+        let survey = survey.as_ref().map(|own| {
+            let hits = own.onsets().to_vec();
+            (own.frames(), own.broken_samples(), hits)
+        });
+        assert_eq!(survey, whole);
+        loaded
+    }
+
+    fn survey_with(&self, files: &impl Files, source: &AssetSource) -> Result<Survey, Unloaded> {
+        let folder = AssetFolder::of_project(&Disk, &self.root.join("song.aoto")).expect("folder");
+        folder.survey(files, source, &Progress::default())
+    }
+
+    fn piece_with(
+        &self,
+        files: &impl Files,
+        source: &AssetSource,
+        piece: (&Survey, usize),
+    ) -> Result<Piece, Unloaded> {
+        let folder = AssetFolder::of_project(&Disk, &self.root.join("song.aoto")).expect("folder");
+        folder.piece(files, source, piece, &Progress::default())
     }
 }
 
@@ -236,4 +263,147 @@ fn a_failing_disk_is_not_called_damage_and_a_cancel_is_not_a_failure() {
     let (done, total) = progress.bytes();
     assert_eq!(Some(done), total);
     assert_eq!(done, source.content.bytes());
+}
+
+/// 塊 2 つと半端の長さの、場所ごとに違う音。
+fn long(channels: u16) -> Vec<f32> {
+    let frames = 2 * PIECE_FRAMES + 100;
+    (0..frames * usize::from(channels))
+        .map(|n| ((n * 7_919) % 4_001) as f32 / 4_096.0 - 0.5)
+        .collect()
+}
+
+#[test]
+fn every_piece_read_from_the_file_is_that_part_of_the_whole_sound() {
+    let folder = Folder::new("pieces");
+    for (format, channels) in [(Format::F32, 2), (Format::I24, 2), (Format::I16, 1)] {
+        let source = folder.put(&long(channels), channels, 44_100, format);
+        let pcm = folder.load(&source).expect("load");
+        let survey = folder.survey_with(&Disk, &source).expect("survey");
+        assert_eq!(survey.outline(), pcm.outline());
+        assert_eq!(survey.pieces(), 3);
+        let (left, right) = pcm.padded();
+        // 逆の順でも、2 度めでも、同じ。
+        for index in [2, 0, 1, 1] {
+            let piece = folder.piece_with(&Disk, &source, (&survey, index));
+            let piece = piece.expect("piece");
+            let from = index * PIECE_FRAMES;
+            let to = pcm.frames().min(from + PIECE_FRAMES) + 2 * PAD_FRAMES;
+            assert_eq!(piece.index(), index);
+            assert_eq!(
+                piece.padded(),
+                (&left[from..to], right.map(|own| &own[from..to]))
+            );
+        }
+        let none = folder.piece_with(&Disk, &source, (&survey, 3));
+        assert_eq!(none, Err(Unloaded::Damaged));
+    }
+}
+
+/// 確かめたあとで、ファイルの中身が替わっても、鳴るのは確かめたものだけ。戻せば、また読める。
+#[test]
+fn a_piece_that_is_no_longer_what_was_checked_is_never_returned() {
+    let folder = Folder::new("replaced");
+    let source = folder.put(&long(2), 2, 48_000, Format::F32);
+    let survey = folder.survey_with(&Disk, &source).expect("survey");
+    let path = folder.at(&source);
+    let good = std::fs::read(&path).expect("read");
+    let piece = |index| folder.piece_with(&Disk, &source, (&survey, index));
+    let states = || [0, 1, 2].map(|index| piece(index).map(|own| own.index()));
+    let (fine, damaged) = ([Ok(0), Ok(1), Ok(2)], Err(Unloaded::Damaged));
+    assert_eq!(states(), fine);
+    // その場で、音の頭から `frame` フレームめの左か右を、1 ビットだけ替える。読めなくなるのは、そのフレームを読む塊だけ。
+    let header = good.len() - long(2).len() * 4;
+    for (frame, hurt) in [
+        (0, [true, false, false]),
+        (PIECE_FRAMES / 2, [true, false, false]),
+        (PIECE_FRAMES - 1, [true, true, false]),
+        (PIECE_FRAMES + PAD_FRAMES, [false, true, false]),
+        (2 * PIECE_FRAMES + 50, [false, true, true]),
+    ] {
+        for side in [0, 4] {
+            let mut other = good.clone();
+            other[header + frame * 8 + side] ^= 1;
+            std::fs::write(&path, other).expect("write");
+            for (index, hurt) in hurt.into_iter().enumerate() {
+                let wanted = if hurt { damaged } else { Ok(index) };
+                let found = piece(index).map(|own| own.index());
+                assert_eq!(found, wanted, "{frame} {side}");
+            }
+        }
+    }
+    // 長さの同じ別の音、短いもの、形式だけが違うもの、WAV でないもの。
+    let mut silent = good.clone();
+    silent[header..].fill(0);
+    let mut faster = good.clone();
+    faster[24..28].copy_from_slice(&96_000_u32.to_le_bytes());
+    faster[28..32].copy_from_slice(&768_000_u32.to_le_bytes());
+    for other in [
+        &silent,
+        &good[..good.len() - 8],
+        &faster,
+        &vec![7; good.len()],
+    ] {
+        std::fs::write(&path, other).expect("write");
+        assert_eq!(states(), [damaged; 3]);
+    }
+    std::fs::remove_file(&path).expect("remove");
+    assert_eq!(states(), [Err(Unloaded::Missing); 3]);
+    std::fs::write(&path, &good).expect("write");
+    assert_eq!(states(), fine);
+}
+
+/// 聞いている途中、塊を読んでいる途中のどこで書き換わっても、失敗しても、渡るのは確かめたものだけ。
+#[test]
+fn a_change_or_a_failure_in_the_middle_gives_no_wrong_piece() {
+    let folder = Folder::new("meddled");
+    let source = folder.put(&long(1), 1, 48_000, Format::F32);
+    let path = folder.at(&source);
+    let good = std::fs::read(&path).expect("read");
+    let mut other = good.clone();
+    other[44..].fill(0);
+    let rewrite = || std::fs::write(&path, &other);
+    let fail = || Err(std::io::Error::other("the disk failed"));
+    let survey = folder.survey_with(&Disk, &source).expect("survey");
+    let whole = folder.piece_with(&Disk, &source, (&survey, 1));
+    let whole = whole.expect("piece");
+    let mut refusals = [0; 2];
+    for at in 1..8 {
+        std::fs::write(&path, &good).expect("write");
+        let files = Meddling(RefCell::new((at, &rewrite)));
+        match folder.survey_with(&files, &source) {
+            Ok(own) => assert_eq!(own, survey, "{at}"),
+            Err(why) => {
+                assert_eq!(why, Unloaded::Damaged, "{at}");
+                refusals[0] += 1;
+            }
+        }
+        std::fs::write(&path, &good).expect("write");
+        let files = Meddling(RefCell::new((at, &rewrite)));
+        match folder.piece_with(&files, &source, (&survey, 1)) {
+            Ok(own) => assert_eq!(own, whole, "{at}"),
+            Err(why) => {
+                assert_eq!(why, Unloaded::Damaged, "{at}");
+                refusals[1] += 1;
+            }
+        }
+    }
+    assert!(refusals.iter().all(|count| *count > 1), "{refusals:?}");
+    std::fs::write(&path, &good).expect("write");
+    for at in [1, 2, 3] {
+        let files = Meddling(RefCell::new((at, &fail)));
+        let failed = folder.piece_with(&files, &source, (&survey, 1));
+        assert_eq!(failed, Err(Unloaded::Unreadable), "{at}");
+    }
+    let cancelled = Progress::default();
+    cancelled.cancel();
+    let of = AssetFolder::of_project(&Disk, &folder.root.join("song.aoto")).expect("folder");
+    let survey = of.survey(&Disk, &source, &cancelled);
+    assert_eq!(survey, Err(Unloaded::Cancelled));
+    let progress = Progress::default();
+    of.survey(&Disk, &source, &progress).expect("survey");
+    assert_eq!(
+        progress.bytes(),
+        (source.content.bytes(), Some(source.content.bytes()))
+    );
 }

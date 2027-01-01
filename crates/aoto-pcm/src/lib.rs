@@ -16,6 +16,7 @@ mod cutter;
 mod onsets;
 mod outline;
 mod peaks;
+mod pieces;
 mod shelf;
 pub mod table;
 mod wave_text;
@@ -24,6 +25,7 @@ pub use beat::{Beat, BeatFinder, NoBeat, BEAT_TEMPOS};
 pub use cutter::{CutError, Cutter, Cutting, CycleLength, OwnCycle};
 pub use onsets::HitFinder;
 pub use outline::{Outliner, OUTLINE_POINTS, OUTLINE_UNIT};
+pub use pieces::{Piece, PieceLoader, Seal, Survey, Surveyor, PIECE_FRAMES};
 pub use shelf::{Cut, Refused, Room, Sample, Samples, Shelf, SoundKey, Table};
 pub use wave_text::{wave_columns, wave_text, WAVE_COLUMNS, WAVE_LETTERS, WAVE_TOP};
 
@@ -202,6 +204,22 @@ impl Loader {
     }
 }
 
+/// `frames` フレームの音の範囲 `span` を、多くても `points` 個に等分する。1 つは、1 フレームより短くしない。
+pub(crate) fn even_parts(
+    span: &Range<usize>,
+    frames: usize,
+    points: usize,
+) -> impl Iterator<Item = Range<usize>> {
+    let start = span.start;
+    let length = span.end.min(frames).saturating_sub(start);
+    let points = points.min(length);
+    let edge = move |point: usize| {
+        let whole = length as u128 * point as u128 / points.max(1) as u128;
+        start + usize::try_from(whole).unwrap_or(length)
+    };
+    (0..points).map(move |point| edge(point)..edge(point + 1))
+}
+
 /// 前後の無音を除いた、左右の列。
 fn sounding<'a>(left: &'a [f32], right: Option<&'a [f32]>, frames: usize) -> peaks::Sides<'a> {
     let inner = |padded: &'a [f32]| {
@@ -310,16 +328,9 @@ impl Pcm {
     /// 全体を [`OUTLINE_POINTS`] 個にしたものは、[`Pcm::outline`] と同じ。手間は、点の数だけで決まる ([`peaks`])。
     #[must_use]
     pub fn outline_of(&self, span: &Range<usize>, points: usize) -> Vec<[i16; 2]> {
-        let end = span.end.min(self.frames);
-        let length = end.saturating_sub(span.start);
-        let points = points.min(length);
-        let edge = |point: usize| {
-            let whole = length as u128 * point as u128 / points.max(1) as u128;
-            span.start + usize::try_from(whole).unwrap_or(length)
-        };
         let sides = sounding(&self.left, self.right.as_deref(), self.frames);
-        (0..points)
-            .map(|point| self.peaks.over(sides, &(edge(point)..edge(point + 1))))
+        even_parts(span, self.frames, points)
+            .map(|part| self.peaks.over(sides, &part))
             .collect()
     }
 }
