@@ -313,3 +313,49 @@ proptest! {
         }
     }
 }
+
+/// 保存を書いているあいだに片付けても、その保存がこれから指す音は、隔離されない: 取り消して、やり直せなくして、もう誰も使っていないように見えても。
+/// その文書を捨てて、同じファイルをリンクから開き直しても (音のフォルダは、リンクの先のもの)。
+#[test]
+fn a_purge_during_a_save_keeps_the_sounds_that_the_save_will_point_to() {
+    for (elsewhere, reopened) in [(false, false), (true, false), (false, true)] {
+        let workspace = Workspace::new("ahead-purge");
+        let (sender, stores) = std::sync::mpsc::channel();
+        let mut app = workspace.app().with_storer(sender);
+        let own = workspace.at("songs/own.aoto");
+        let store = |app: &mut App, path: Option<std::path::PathBuf>| {
+            run(app, &save(path));
+            stores.recv().expect("a save")
+        };
+        let first = store(&mut app, Some(own.clone())).run();
+        app.execute(first).expect("saved");
+        let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+        std::fs::write(workspace.at("kick.wav"), sound).expect("a sound");
+        run(&mut app, &import(workspace.at("kick.wav")));
+
+        let waiting = store(&mut app, None);
+        run(&mut app, &dispatch(Command::Undo));
+        run(&mut app, &tempo(99.0));
+        if elsewhere {
+            // 代わられた保存も、書くかもしれない。
+            let other = store(&mut app, Some(workspace.at("songs/other.aoto"))).run();
+            app.execute(other).expect("saved");
+        }
+        if reopened {
+            let link = workspace.at("link.aoto");
+            std::os::unix::fs::symlink(&own, &link).expect("a link");
+            run(&mut app, &open(link));
+        }
+        let purge = Request::AssetPurge {
+            expected: Expected::NOTHING,
+        };
+        let purged = app.execute(&purge);
+        let written = waiting.run();
+        let landed = app.execute(written).is_ok();
+        assert_ne!(landed, elsewhere);
+        let mut reader = App::new(aoto_core::Session::default(), |_| {});
+        let states = states(&run(&mut reader, &open(own)));
+        let wanted: &[AssetStatus] = if landed { &[AssetStatus::Ok] } else { &[] };
+        assert_eq!(states, wanted, "{elsewhere} {reopened} {purged:?}");
+    }
+}

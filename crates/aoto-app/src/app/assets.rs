@@ -6,6 +6,7 @@ use crate::jobs::{AssetsOf, Commit, Plan};
 use crate::keeping::Keeping;
 use crate::later::Look;
 use crate::recovery::Recovery;
+use crate::saves::Saves;
 use crate::several::Landings;
 use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
@@ -187,7 +188,7 @@ impl App {
 
     /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの (保存してあるファイルが指すものも)。
     pub(crate) fn references(&self) -> Result<References, Error> {
-        let references = references(&self.document, &self.recovery)?;
+        let references = references(&self.document, &self.recovery, &self.saves)?;
         Ok(match self.document.path() {
             Some(path) => aoto_file::references_of(&*self.files, path, references)?,
             None => references,
@@ -198,7 +199,7 @@ impl App {
     ///
     /// ここで読むのは、復旧用のフォルダの記録だけ。プロジェクトの隣は、答えないドライブかもしれないので、見るのは準備の中。
     pub(crate) fn unused(&mut self, request: &Request, purge: bool) -> Result<Begun, Error> {
-        let references = references(&self.document, &self.recovery)?;
+        let references = references(&self.document, &self.recovery, &self.saves)?;
         let (commit, purging) = if purge {
             self.hold_assets();
             (Commit::Purge, Some(self.keeping()?.shared()))
@@ -276,10 +277,11 @@ pub(crate) fn assets_of(document: &Document, recovery: &Result<Recovery, String>
 /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの。プロジェクトファイルの中身は、`aoto-file` が足す。
 ///
 /// 記録は、ディスクにあるもの (いまの起動のものも) を、そのつど読み直す: メモリにあるものより、多くを指していることがある
-/// (書けなかった編集のあとの、古い記録)。どれか 1 つでも読めなければ、何が使われているか分からないので断る。
+/// (書けなかった編集のあとの、古い記録)。書いている途中の保存が指すものも: 取り消して、やり直せなくしたものでも、これからファイルに入る。どれか 1 つでも読めなければ、何が使われているか分からないので断る。
 pub(crate) fn references(
     document: &Document,
     recovery: &Result<Recovery, String>,
+    saves: &Saves,
 ) -> Result<References, Error> {
     let refuse = |reason: String| Error::from(FileError::from(AssetError::not_purged(reason)));
     let recovery = recovery.as_ref().map_err(|problem| {
@@ -295,6 +297,7 @@ pub(crate) fn references(
     }
     let mut keep = recovery.assets_on_disk().map_err(refuse)?;
     keep.extend(document.session().asset_contents());
+    keep.extend(saves.sounds());
     Ok(References {
         keep,
         needed: aoto_file::used_now(document.session()),
