@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{broken, PresetError};
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-pub(super) const STEPS: [Step; 7] = [
+pub(super) const STEPS: [Step; 8] = [
     without_lfos,
     without_racks,
     without_macros,
@@ -13,6 +13,7 @@ pub(super) const STEPS: [Step; 7] = [
     without_exits,
     without_moving_sources,
     without_own_tables,
+    without_bypassed_racks,
 ];
 
 pub(super) type Step = fn(&Value) -> Result<(), PresetError>;
@@ -95,6 +96,16 @@ fn without_own_tables(payload: &Value) -> Result<(), PresetError> {
     };
     if devices.into_iter().flatten().any(own) {
         return Err(broken("a synth plays a wavetable made from a file"));
+    }
+    Ok(())
+}
+
+/// 版 8 → 9: ラックを、まるごとバイパスできるようになった。書き換えるところはない。版 8 にはないので、あれば壊れている。
+fn without_bypassed_racks(payload: &Value) -> Result<(), PresetError> {
+    let racks = payload.get("racks").and_then(Value::as_array);
+    let mut racks = racks.into_iter().flatten();
+    if racks.any(|own| own.get("bypassed").is_some()) {
+        return Err(broken("a rack has an unknown field \"bypassed\""));
     }
     Ok(())
 }

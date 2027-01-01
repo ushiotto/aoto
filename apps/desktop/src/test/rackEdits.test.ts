@@ -47,6 +47,7 @@ const RACK_WORDS: Readonly<Record<string, string>> = {
   "Rack.Parallel": "本あり、ほどくと",
   "Rack.NotAtUnity": "先に、0 dB に",
   "Rack.Silenced": "先に、ミュートを外して",
+  "Rack.Bypassed": "先に、ラックのバイパスを外して",
   "Rack.TooManyChains": "チェーンは 4 本まで",
   "Rack.OnlyChain": "最後の 1 本は消せません",
   "Rack.LastDevices": "デバイスのある最後のチェーン",

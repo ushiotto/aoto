@@ -24,7 +24,7 @@ macro_rules! rack_errors {
     };
 }
 rack_errors! {
-    asked: TooManyRacks Grouped NotGrouped KeyedAlready Parallel NotAtUnity Silenced
+    asked: TooManyRacks Grouped NotGrouped KeyedAlready Parallel NotAtUnity Silenced Bypassed
         TooManyChains OnlyChain LastDevices TooManyMacroTargets;
     // 壊れたプロジェクトの表 (コマンドでは作れない)、値と名前の範囲 (欄が確かめる)、マクロの操作、動かす・挿すところ (`rack_places.ts` の表)。
     elsewhere: Keyed NotAnEffect NoSuchDevice Twice Apart Empty Disordered
@@ -169,6 +169,13 @@ fn stage() -> Session {
         rack: 1.into(),
         chain: 1.into(),
         muted: true,
+    });
+    let off = stage.track("Bypassed");
+    stage.rack(off, 1);
+    stage.run(Command::RackSetBypass {
+        track: off,
+        rack: 1.into(),
+        bypassed: true,
     });
     // チェーンの数: 3 本と 4 本。デバイスは 1 本めだけにある。
     for chains in [3, 4] {

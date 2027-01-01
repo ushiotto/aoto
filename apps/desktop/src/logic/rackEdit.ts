@@ -35,14 +35,15 @@ export const groupDevice = (host: On, { id }: Device): ScreenCommand => ({
 });
 
 /** ほどくと音が変わるので、ほどけないわけと、先にすること。ほどけるなら null。 */
-export function ungroupRefusal({ chains }: Rack): string | null {
+export function ungroupRefusal({ chains, bypassed = false }: Rack): string | null {
   if (chains.length > 1)
     return `チェーンが ${chains.length} 本あり、ほどくと音が変わります。先に、1 本だけ残して消してください`;
   const [only] = chains;
   if (only !== undefined && only.gain_db !== 0)
     return "チェーンの音量が 0 dB でないので、ほどくと音が変わります。先に、0 dB にしてください";
-  return only?.muted === true
-    ? "チェーンがミュート中なので、ほどくと音が変わります。先に、ミュートを外してください"
+  if (only?.muted === true) return "チェーンがミュート中なので、ほどくと音が変わります。先に、ミュートを外してください";
+  return bypassed
+    ? "ラックがバイパス中なので、ほどくと中のデバイスが効き始めます。先に、ラックのバイパスを外してください"
     : null;
 }
 

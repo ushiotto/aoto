@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use aoto_core::{
-    Beats, ChainPart, Clip, ClipContent, ClipId, Device, Envelope, Generation, Host, LaunchAction,
-    Monitor, Project, Runtime, SampleRate, Track, TrackId, MAX_TRACKS,
+    Beats, ChainPart, Clip, ClipContent, ClipId, Device, DeviceId, Envelope, Generation, Host,
+    LaunchAction, Monitor, Project, Rack, Runtime, SampleRate, Track, TrackId, MAX_TRACKS,
 };
 use aoto_pcm::{Sample, Samples};
 
@@ -378,13 +378,8 @@ impl Planner {
         let heard = project.heard();
         let compiled = route::compile(project, &heard, layouts, self.rate);
         let (keyed, latency, mixed) = (compiled.keyed, compiled.latency, compiled.mixed);
-        let effect = |(device, delay): (&Device, u32)| {
-            let cue = keyed.iter().position(|id| *id == device.id);
-            let arrived = runtime.arrived_at(device.id);
-            DevicePlan::of(device, arrived, beat, delay, cue)
-        };
-        let master = effects_of(&project.master.devices).zip(compiled.master);
-        let master: Vec<DevicePlan> = master.map(effect).collect();
+        let (own, known) = (&project.master, (runtime, keyed.as_slice(), beat));
+        let master = effects((&own.devices, &own.racks), compiled.master, known);
         let order = compiled.order.iter().zip(compiled.edges);
         let order = order.zip(compiled.delays).zip(compiled.arrivals);
         let tracks: Vec<TrackPlan> = order
@@ -422,7 +417,7 @@ impl Planner {
                             Monitor::Off
                         },
                         disarmed: runtime.disarmed_at(track.id),
-                        effects: effects_of(&track.devices).zip(delays).map(effect).collect(),
+                        effects: effects((&track.devices, &track.racks), delays, known),
                         layout: layout.clone(),
                         strip: StripPlan {
                             volume_db: track.strip.volume_db,
@@ -534,6 +529,20 @@ impl Planner {
         used.insert(clip.id, kept);
         index
     }
+}
+
+/// チェーン 1 本 (デバイスとラック) の音の加工の計画。`delays` は、音の加工ごとの遅れ。`keyed` は、鍵の置き場の順。
+fn effects(
+    (devices, racks): (&[Device], &[Rack]),
+    delays: Vec<u32>,
+    (runtime, keyed, beat): (&Runtime, &[DeviceId], f64),
+) -> Vec<DevicePlan> {
+    let own = effects_of(devices).zip(delays).map(|(device, delay)| {
+        let cue = keyed.iter().position(|id| *id == device.id);
+        let arrived = runtime.arrived_at(device.id);
+        DevicePlan::of((device, racks), arrived, beat, delay, cue)
+    });
+    own.collect()
 }
 
 /// 計画の時計: 鳴っているか、どこからか、ループ、メトロノーム。

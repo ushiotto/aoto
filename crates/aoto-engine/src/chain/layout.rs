@@ -32,7 +32,7 @@ use std::ops::Range;
 
 use aoto_core::{RackChainId, SampleRate};
 
-pub(crate) use input::{effects_of, exit_of, Layouts};
+pub(crate) use input::{effects_of, exit_of, is_passed, Layouts};
 #[cfg(test)]
 pub(crate) use input::{LaneInput, RackInput};
 

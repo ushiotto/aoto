@@ -12,6 +12,8 @@ use crate::racks::{check_racks, Rack, RackChain, RackError};
 /// ラック 1 つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RackPlan {
+    /// ラックごと素通しか ([`Rack::bypassed`])。
+    pub bypassed: bool,
     pub chains: Vec<RackLane>,
     pub macros: Vec<MacroPlan>,
 }
@@ -83,6 +85,7 @@ impl RackPlan {
         let racks = racks.iter();
         racks
             .map(|own| Self {
+                bypassed: own.bypassed,
                 chains: own.chains.iter().map(lane).collect(),
                 macros: own.macros.iter().map(knob).collect(),
             })
@@ -115,6 +118,7 @@ pub fn check_plan(devices: &[DeviceSettings], plans: &[RackPlan]) -> Result<(), 
     let (mut chains, mut macros) = (1.., 1..);
     let racks = (1..).zip(plans).map(|(rack, plan)| Rack {
         id: numbered::<RackId>(rack),
+        bypassed: plan.bypassed,
         macros: (plan.macros.iter().zip(macros.by_ref()))
             .map(|(own, place)| Macro {
                 id: numbered::<MacroId>(place),

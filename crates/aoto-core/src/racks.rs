@@ -57,6 +57,11 @@ pub struct Rack {
     pub id: RackId,
     /// 並列のチェーン。デバイスは、この順に、持ち主のチェーンの中で隣り合う。
     pub chains: Vec<RackChain>,
+    /// ラックごと素通しにしているか。中のデバイスのバイパスも、チェーンの音量・ミュートも、書いてあるまま残る。素通しにしていなければ、JSON には
+    /// 現れない。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub bypassed: bool,
     /// マクロ ([`Macro`])。1 つもなければ、JSON には現れない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Macro>>", optional))]
@@ -186,6 +191,8 @@ pub enum RackError {
     NotAtUnity { rack: RackId },
     #[error("ungrouping rack {rack} would change the sound: its chain is muted. Unmute it first (rack-chain-set-mute)")]
     Silenced { rack: RackId },
+    #[error("ungrouping rack {rack} would change the sound: it is bypassed, and its devices would be heard. Turn it on first (rack-set-bypass with false), or remove it with its devices (rack-remove)")]
+    Bypassed { rack: RackId },
     #[error(
         "chain {chain} is the only one of rack {rack}: remove the whole rack instead (rack-remove)"
     )]
@@ -574,6 +581,7 @@ pub(crate) fn grouped(
             muted: false,
             devices: members.iter().map(|own| own.id).collect(),
         }],
+        bypassed: false,
         macros: Vec::new(),
     };
     let before = devices.get(..first).unwrap_or_default();
@@ -601,6 +609,9 @@ pub(crate) fn check_loose(own: &Rack) -> Result<(), RackError> {
     if chain.muted {
         return Err(RackError::Silenced { rack });
     }
+    if own.bypassed {
+        return Err(RackError::Bypassed { rack });
+    }
     Ok(())
 }
 
@@ -625,7 +636,8 @@ pub(crate) fn check_spare(own: &Rack, chain: &RackChain) -> Result<(), RackError
 /// `before` から `after` で、チェーン 1 本の音量だけが変わったなら、そのチェーン。
 pub(crate) fn gain_moved<'a>(before: &'a [Rack], after: &'a [Rack]) -> Option<RackChainId> {
     let same = |(own, new): (&Rack, &Rack)| {
-        (own.id, own.chains.len()) == (new.id, new.chains.len()) && own.macros == new.macros
+        (own.id, own.chains.len(), own.bypassed) == (new.id, new.chains.len(), new.bypassed)
+            && own.macros == new.macros
     };
     if before.len() != after.len() || !before.iter().zip(after).all(same) {
         return None;
@@ -687,6 +699,7 @@ mod tests {
                     devices: devices.iter().map(|id| DeviceId::from_raw(*id)).collect(),
                 })
                 .collect(),
+            bypassed: false,
             macros: Vec::new(),
         }
     }

@@ -42,6 +42,14 @@ impl Project {
                 let (chain, index) = self.rack_position(*track, *rack)?;
                 self.move_rack(&chain, index, *position)
             }
+            Racks::RackSetBypass {
+                track,
+                rack,
+                bypassed,
+            } => self.rechain(*track, *rack, |own| {
+                own.bypassed = *bypassed;
+                Ok(())
+            }),
             Racks::RackChainAdd { track, rack, name } => {
                 self.rechain(*track, *rack, |own| {
                     own.chains.push(RackChain {
