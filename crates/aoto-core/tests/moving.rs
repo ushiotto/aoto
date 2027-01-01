@@ -183,6 +183,30 @@ fn a_placed_clip_wins_over_the_line_of_the_song_while_it_lasts() {
     assert_eq!(heard(&s, PAN, 6.0, false), Some(-0.25));
 }
 
+/// 置いたクリップは、置いたところから数える。左を削れば、そのぶん進んだところから。
+#[test]
+fn a_placed_clip_is_read_from_where_it_was_placed() {
+    let mut s = stage();
+    draw(&mut s, "1", PAN, "0:0 4:0.8");
+    place(&mut s, "2:2", 7.0);
+    let of = |s: &Session, beat| heard(s, PAN, beat, true);
+    assert_eq!(
+        [5.0, 7.0, 10.0].map(|beat| of(&s, beat)),
+        [Some(0.0), Some(0.4), Some(0.2)]
+    );
+    let (track, placement) = (1.into(), 1.into());
+    let beats = 1.0;
+    run(
+        &mut s,
+        &Command::ArrangeOffset {
+            track,
+            placement,
+            beats,
+        },
+    );
+    assert_eq!([5.0, 7.0].map(|beat| of(&s, beat)), [Some(0.2), Some(0.6)]);
+}
+
 /// マクロの線は、先には範囲に写した値、マクロには位置。先に自分の線があれば、先はそれ。
 #[test]
 fn a_line_of_a_macro_moves_the_macro_and_what_it_turns() {

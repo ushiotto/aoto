@@ -702,15 +702,15 @@ pub fn value_on(target: LineTarget, points: &[EnvelopePoint], at: Beats) -> Opti
     let tick = |own: &EnvelopePoint| Beats::from_f64(own.beat).map_or(u64::MAX, Beats::ticks);
     let after = points.partition_point(|own| tick(own) <= at.ticks());
     let (passed, ahead) = points.split_at(after);
-    let Some(own) = passed.last() else {
-        return Some(points.first()?.value);
-    };
     // 1 tick より近い点は、あとのものだけが残る。
     let next = ahead.first().map(tick);
     let next = ahead
         .iter()
         .take_while(|own| Some(tick(own)) == next)
         .last();
+    let Some(own) = passed.last() else {
+        return Some(next?.value);
+    };
     let knot = |own: &EnvelopePoint| (tick(own), own.value, own.shape);
     Some(stroke::between(
         target,

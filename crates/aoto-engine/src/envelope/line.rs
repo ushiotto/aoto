@@ -594,15 +594,16 @@ mod tests {
                 |log| (value / scale.min).ln() / log,
             );
             let mut at = 0;
-            let points = drawn.iter().map(|(gap, value, bend)| {
-                at += gap;
+            let points = drawn.iter().enumerate().map(|(nth, (gap, value, bend))| {
+                // ときどき、前の点から 1 tick より近い点。
+                at += if gap % 4 == 0 { 0 } else { *gap };
                 let share = f64::midpoint(f64::from(*value), 1.0);
                 let value = scale.log.map_or_else(
                     || scale.min + (scale.max - scale.min) * share,
                     |log| scale.min * (log * share).exp(),
                 );
                 EnvelopePoint {
-                    beat: at as f64 / TICKS_PER_BEAT as f64,
+                    beat: at as f64 / TICKS_PER_BEAT as f64 + nth as f64 * 1e-9,
                     value: ParamValue::Number((value as f32).clamp(scale.min as f32, scale.max as f32)),
                     shape: bend.map_or(PointShape::Hold, |own| {
                         PointShape::Line(Bend::new(own).expect("a bend"))
