@@ -3,4 +3,8 @@
 /**
  * [`PreviewSettings`] のうち、変えるものだけ。
  */
-export type PreviewChange = { level_db?: number, on_choosing?: boolean, };
+export type PreviewChange = { level_db?: number, on_choosing?: boolean, 
+/**
+ * 次に鳴らす音から効く。
+ */
+follow_tempo?: boolean, };

@@ -178,6 +178,7 @@ fn level_of(level_db: i32) -> Request {
         change: PreviewChange {
             level_db: Some(level_db),
             on_choosing: None,
+            follow_tempo: None,
         },
     }
 }
@@ -912,10 +913,12 @@ fn the_settings_are_kept_and_bad_ones_are_refused() {
     let wanted = PreviewSettings {
         level_db: -20,
         on_choosing: true,
+        follow_tempo: false,
     };
     let change = PreviewChange {
         level_db: Some(-20),
         on_choosing: Some(true),
+        follow_tempo: None,
     };
     let report = rig.run(&Request::SoundPlaySet { change }).audio;
     assert_eq!(report.expect("audio").status.preview.settings, wanted);
@@ -1095,3 +1098,6 @@ fn the_rate_of_the_stream_is_the_rate_of_the_preview() {
     assert!(near(out[4_300], at_level(0.5, -12.0)));
     assert!(out[4_410..].iter().all(|value| *value == 0.0));
 }
+
+#[path = "previews_in_time_tests.rs"]
+mod in_time;

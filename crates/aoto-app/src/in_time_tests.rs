@@ -105,6 +105,7 @@ fn clicks() -> impl Iterator<Item = i16> {
 }
 
 /// 途切れない 440 Hz。
+#[expect(clippy::cast_possible_truncation, reason = "12,000 を超えない値")]
 fn tone(frames: usize) -> impl Iterator<Item = i16> {
     (0..frames).map(|at| {
         let turn = at as f64 * 440.0 / f64::from(RATE);
@@ -208,7 +209,10 @@ fn a_sound_without_a_tempo_plays_as_it_is_and_says_why() {
 fn a_sound_too_long_to_hold_plays_as_it_is_without_a_gap() {
     let shelf = Shelfful::new("long");
     let frames = usize::try_from(IN_TIME_BYTES / 8).expect("small") + 50_000;
-    let path = shelf.sound("Set 120bpm.wav", (0..frames).map(|at| (at % 997) as i16));
+    let path = shelf.sound(
+        "Set 120bpm.wav",
+        (0..frames).map(|at| i16::try_from(at % 997).expect("small")),
+    );
     let (ears, told, whole) = heard(&path, 128.0);
     assert!(whole);
     let why = OwnSpeed::TooLong;

@@ -84,6 +84,12 @@ export const BROWSER = [
     "aoto --live sound-play-set --on-choosing=<true|false>",
   ),
   request(
+    "sound_follow_tempo",
+    "取り込む前の音を、曲のテンポに合わせて鳴らすかを切り替える",
+    ["sound_play_set"],
+    "aoto --live sound-play-set --follow-tempo=<true|false>",
+  ),
+  request(
     "sound_choose",
     "見つけた音を選んで、波形を見る (「選んだら鳴らす」が入なら、鳴らす)",
     ["sound_outline", "sound_play", "sound_stop"],

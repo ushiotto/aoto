@@ -96,8 +96,7 @@ impl Now {
 /// [`Previews::begin`] の答え。
 enum Begin {
     /// 読み始めてよい。
-    /// 曲のテンポに合わせるかと、渡す口。
-    Go(bool, Box<Pourer>),
+    Go(Box<Pourer>),
     /// 声に渡せる場所が、まだ空いていない。
     Wait,
     /// もう、鳴らす音ではない。
@@ -343,16 +342,14 @@ impl Previews {
         }
         now.dial = Some((dial, rate));
         self.reading = Some(Vigil::over(now.pulse.clone()));
-        Begin::Go(
-            self.settings.follow_tempo,
-            Box::new(Pourer {
-                feeder,
-                rate,
-                shift: None,
-                out: Vec::new(),
-                pulse: now.pulse.clone(),
-            }),
-        )
+        Begin::Go(Box::new(Pourer {
+            feeder,
+            rate,
+            shift: None,
+            out: Vec::new(),
+            pulse: now.pulse.clone(),
+            follow: self.settings.follow_tempo,
+        }))
     }
 
     /// 読むスレッドが、`turn` をどの速さで鳴らすかを決めた。まだ 1 つも鳴っていない。
@@ -379,6 +376,8 @@ struct Pourer {
     /// 出力のレートにした、これから入れる音。
     out: Vec<[f32; 2]>,
     pulse: Pulse,
+    /// 曲のテンポに合わせる。
+    follow: bool,
 }
 
 impl Listener for Pourer {
@@ -461,15 +460,15 @@ fn locked(audio: &Mutex<Controller>) -> MutexGuard<'_, Controller> {
 /// 頼まれた音 1 つを、終わりまで読む。もう最後の頼みでなければ、開きもしない。`audio` の錠は、読んでいるあいだは持たない。
 pub fn preview_through(audio: &Mutex<Controller>, errand: Errand) {
     let Errand { turn, play } = errand;
-    let (follow, mut pourer) = loop {
+    let mut pourer = loop {
         let begun = locked(audio).begin_preview(turn);
         match begun {
-            Begin::Go(follow, pourer) => break (follow, pourer),
+            Begin::Go(pourer) => break pourer,
             Begin::Wait => std::thread::sleep(PAUSE),
             Begin::Gone => return,
         }
     };
-    let song = play.song().filter(|_| follow);
+    let song = play.song().filter(|_| pourer.follow);
     let read = match song {
         Some(song) => {
             let rate = pourer.rate;

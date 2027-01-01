@@ -2,7 +2,7 @@ import type { Found } from "../hooks/useFound";
 import type { MeterFeed } from "../hooks/useMeters";
 import { unusable } from "../logic/foundImport";
 import type { Choice } from "../logic/soundChoice";
-import { foundTempoText } from "../logic/foundTempo";
+import { paceText } from "../logic/foundTempo";
 import { soundRow } from "../logic/sounds";
 import { CutText } from "./CutText";
 import { FoundPlay, FoundPeak, FoundSettings } from "./FoundPlay";
@@ -14,7 +14,7 @@ export function FoundSound({ choice, found, meters }: { choice: Choice; found: F
   const { name, title } = soundRow(choice.sound);
   const why = unusable(choice);
   const { hear } = found;
-  const tempo = foundTempoText(found.tempo);
+  const tempo = paceText(found.tempo, hear.preview, choice.sound.path);
   return (
     <section className="found-sound" aria-label="選んだ音" title={title}>
       <div className="found-head">
