@@ -13,9 +13,14 @@ use crate::identity::Identify as _;
 
 const RATE: u32 = 16_000;
 const KICK: f64 = 110.0;
+/// [`mixed`] の番号。3,000 個から、推定の境目の値や重みを 8 % 動かすと答えの変わるものを選んだ: はっきりした音だけでは、値を少し変えても、
+/// 答えが変わらない。それでも、気づかない値は残る (`LEAD`、`STRONG`、`BUSY`、`RISE`、`SOFT`、`WANDER` など)。
+const CROWD: [u32; 14] = [
+    5, 15, 141, 239, 352, 356, 400, 519, 562, 766, 879, 1_034, 1_524, 2_891,
+];
 
 /// 控えの頭と、その版の答え。答えの種類ごとに 1 つと、控えに書くバイトの指紋。
-const TEMPOS: (&[u8], [(&str, &str); 9]) = (
+const TEMPOS: (&[u8], [(&str, &str); 10]) = (
     b"aoto-sound-tempos 1\n",
     [
         (
@@ -41,6 +46,10 @@ const TEMPOS: (&[u8], [(&str, &str); 9]) = (
         (
             "bytes",
             "8bc98378f2d921417eff0ed37060fe149dae1674b73edd516ae0f845e1cfb25b",
+        ),
+        (
+            "crowd",
+            "411f9aca31bf53e266bc1688dc6f7cee0e8c24c1eac17f528e9f0d2c14af7fe7",
         ),
     ],
 );
@@ -71,8 +80,7 @@ fn check(shelf: &str, head: &[u8], table: (&[u8], &[(&str, &str)]), saw: &[(&str
         .iter()
         .map(|(name, said)| (*name, (*said).to_owned()));
     if !same.eq(saw.iter().cloned()) {
-        assert_ne!(
-            head, table.0,
+        assert!(head != table.0,
             "{shelf} の答えが変わりました。控えの頭の版を上げてください (sounds/{shelf}.rs の `head`)。上げないと、利用者の控えから \
              前の答えが出つづけます。上げたら、この表を書き直してください:\n{saw:#?}"
         );
@@ -115,6 +123,30 @@ fn beats(seconds: u32, gap: impl Fn(f64) -> f64) -> Vec<f64> {
         let left = (1.0 - (at - from) * 20.0).max(0.0);
         size * left * left * wave(KICK, at - from)
     })
+}
+
+/// `seed` から決まる、打音・うなり・ざわめきの混ざった音。
+fn mixed(seed: u32) -> Vec<f64> {
+    // 隣の番号どうしが、似た音にならないように散らす。
+    let mut state = seed.wrapping_mul(2_654_435_769);
+    let mut any = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f64::from(state >> 16) / 65_536.0
+    };
+    let gap = 0.28 + 0.6 * any();
+    let (depth, turns) = (0.08 * any() * any(), 4.0 + 16.0 * any());
+    let (every, swell) = (gap * (1.0 + (any() * 3.0).floor()), any());
+    let hit = any() * any();
+    let noise = 0.1 * any() * any();
+    let hits = beats(16, |at| gap * (1.0 + depth * wave(1.0 / turns, at)));
+    let tone = sound(16, |at| {
+        let size = 1.0 + swell * wave(1.0 / every, at);
+        0.2 * size * wave(220.0, at) + noise * (any() - 0.5)
+    });
+    hits.iter()
+        .zip(tone)
+        .map(|(own, tone)| hit * own + tone)
+        .collect()
 }
 
 fn tempo(samples: &[f64]) -> Result<Beat, NoBeat> {
@@ -162,6 +194,11 @@ fn a_changed_estimate_raises_the_version_of_the_kept_tempos() {
         .map(|own| (own.0, format!("{:?}", own.1)))
         .collect();
     saw.push(("bytes", Identity::of(&bytes).sha256().clone()));
+    let many = CROWD
+        .into_iter()
+        .flat_map(|seed| tempos::encode(&tempo(&mixed(seed))));
+    let many: Vec<u8> = many.collect();
+    saw.push(("crowd", Identity::of(&many).sha256().clone()));
     check("tempos", tempos::TEMPOS.head, (TEMPOS.0, &TEMPOS.1), &saw);
 }
 
