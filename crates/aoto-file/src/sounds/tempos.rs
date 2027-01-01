@@ -14,7 +14,7 @@ use crate::assets::{Original, Task};
 use crate::own::{Own, OwnError};
 use crate::Files;
 
-/// テンポの控え。**推定のしかたを変えたら、頭の版を上げる**: 前の答えが、出つづけないように。
+/// テンポの控え。推定のしかたを変えたら、頭の版を上げる (忘れれば `versions.rs` が落ちる)。
 pub(super) const TEMPOS: Shelf = Shelf {
     name: "tempos",
     head: b"aoto-sound-tempos 1\n",
@@ -78,7 +78,7 @@ pub(super) fn tempo<F: Files>(
     })
 }
 
-fn encode(beat: &Result<Beat, NoBeat>) -> Vec<u8> {
+pub(super) fn encode(beat: &Result<Beat, NoBeat>) -> Vec<u8> {
     let (kind, one, other, first) = match *beat {
         Ok(Beat { bpm, first, steady }) => (u8::from(!steady), bpm, 0.0, first.unwrap_or(NOWHERE)),
         Err(NoBeat::TooShort) => (2, 0.0, 0.0, 0),

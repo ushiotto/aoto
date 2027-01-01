@@ -31,6 +31,8 @@ mod outlines;
 mod search;
 mod source;
 mod tempos;
+#[cfg(test)]
+mod versions;
 mod walk;
 
 use std::ffi::OsString;

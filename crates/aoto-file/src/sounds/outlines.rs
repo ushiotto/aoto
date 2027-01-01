@@ -14,7 +14,7 @@ use crate::own::{Own, OwnError};
 use crate::samples::each_block;
 use crate::{AssetError, FileError, Files};
 
-/// 絵の控え。中身は、点ごとに、最小と最大。
+/// 絵の控え。中身は、点ごとに、最小と最大。絵の作り方を変えたら、頭の版を上げる (忘れれば `versions.rs` が落ちる)。
 pub(super) const OUTLINES: Shelf = Shelf {
     name: "outlines",
     head: b"aoto-sound-outlines 1\n",
@@ -66,14 +66,17 @@ pub(super) fn outline<F: Files>(
     })?;
     let points = outliner.and_then(Outliner::finish);
     let points = points.ok_or_else(|| FileError::from(broken(sound)))?;
-    let values = points.as_flattened().iter();
-    let content = values.flat_map(|value| value.to_le_bytes()).collect();
-    let not_kept = OUTLINES.keep(task, index, folders, seen, content)?;
+    let not_kept = OUTLINES.keep(task, index, folders, seen, encode(&points))?;
     Ok(Outline {
         shape,
         points,
         not_kept,
     })
+}
+
+pub(super) fn encode(points: &[[i16; 2]]) -> Vec<u8> {
+    let values = points.as_flattened().iter();
+    values.flat_map(|value| value.to_le_bytes()).collect()
 }
 
 fn broken(sound: &Original) -> AssetError {
