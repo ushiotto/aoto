@@ -21,6 +21,8 @@ const allowed = [
   /^test\/\w+(\.test)?\.tsx?$/u,
   // Rust が作る、画面の決まりの答え合わせの表 (crates/aoto-harness/tests/window_rules.rs)。
   /^test\/rules\/[a-z]\w*\.ts$/u,
+  // どのキーが何をするかの表 (src/test/keyTable.test.ts)。大きいので、コードではなく文字で置く。
+  /^test\/keys\.default\.txt$/u,
   /^assets\/fonts\/(\w+-\w+\.woff2|OFL\.txt)$/u,
 ];
 const stray = files.filter((path) => !allowed.some((pattern) => pattern.test(path)));

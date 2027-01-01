@@ -72,6 +72,31 @@ pub(crate) fn library() -> Vec<(Request, bool)> {
         (library_set(Some("a")), true),
         (library_set(Some("no/where")), false),
         (library_set(None), true),
+        // キーの割り当て。
+        (Request::Keys, true),
+        (
+            keys_set("save", &["cmd+b", "f5"], false, Expected::NOTHING),
+            true,
+        ),
+        (
+            keys_set("open", &["cmd+b"], false, Expected::NOTHING),
+            false,
+        ),
+        (keys_set("open", &["cmd+b"], true, here), true),
+        (keys_set("open", &["cmd+j"], false, elsewhere), false),
+        (
+            keys_set("open", &["ctrl+j"], false, Expected::NOTHING),
+            false,
+        ),
+        (keys_set("undo", &[], false, Expected::NOTHING), true),
+        (
+            keys_set("no_such", &["cmd+j"], false, Expected::NOTHING),
+            false,
+        ),
+        (Request::Keys, true),
+        (keys_reset(Some("save"), false), true),
+        (keys_reset(Some("open"), true), true),
+        (keys_reset(None, false), true),
         // 音のフォルダ。はじめは何もなく、足しただけでは調べない。
         (Request::SoundFolders, true),
         (sound_search("", None), true),

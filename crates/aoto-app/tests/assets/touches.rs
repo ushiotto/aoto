@@ -115,6 +115,9 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
         | Request::LibrarySet { .. }
+        | Request::Keys
+        | Request::KeysSet { .. }
+        | Request::KeysReset { .. }
         | Request::SoundFolderRemove { .. }
         | Request::PadPlay { .. }
         | Request::SoundPlay { .. }

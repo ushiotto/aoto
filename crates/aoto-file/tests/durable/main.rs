@@ -10,6 +10,7 @@ mod contested;
 mod export;
 mod faults;
 mod journal;
+mod keys;
 mod library;
 mod made;
 mod save;

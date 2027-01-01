@@ -8,7 +8,7 @@
 use aoto_core::ClipParam;
 use serde::{Deserialize, Serialize};
 
-use crate::AudioRefusalReason;
+use crate::{AudioRefusalReason, KeyFault, KeyFixed, KeyHolder};
 
 /// ディスクが断った理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +280,29 @@ pub enum AppReason {
     },
     OwnPlace {
         folder: String,
+    },
+
+    // ---- キーの割り当て ----
+    /// 同じ場所で、ほかの操作が持っている。`fixed` のものがなければ、`take` を付けて頼み直せる。
+    KeyTaken {
+        key: String,
+        holders: Vec<KeyHolder>,
+    },
+    /// メニュー・macOS・ダイアログ・ボタン・欄のもので、はじめから付いている操作だけが持てる。
+    KeyReserved {
+        key: String,
+    },
+    KeyIsFixed {
+        operation: String,
+        why: KeyFixed,
+    },
+    BadKey {
+        text: String,
+        why: KeyFault,
+    },
+    /// 割り当てのファイルが読めないので、替えられない。すべてを既定に戻すのは通る。
+    KeysUnreadable {
+        path: String,
     },
 
     /// 開く・取り戻すファイルを読んでいるあいだに、いまの文書が編集されたか、保存されたか、替わった。

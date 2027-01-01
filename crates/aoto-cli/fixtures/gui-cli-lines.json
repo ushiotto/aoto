@@ -1234,6 +1234,64 @@
   },
   {
     "request": {
+      "op": "keys"
+    },
+    "line": "aoto --live keys"
+  },
+  {
+    "request": {
+      "op": "keys_set",
+      "operation": "save",
+      "keys": [
+        "cmd+shift+b",
+        "+"
+      ],
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live keys-set save cmd+shift+b + --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "keys_set",
+      "operation": "save",
+      "keys": [
+        "-",
+        "cmd+?"
+      ],
+      "take": true
+    },
+    "line": "aoto --live keys-set --take save -- - 'cmd+?'"
+  },
+  {
+    "request": {
+      "op": "keys_set",
+      "operation": "save",
+      "keys": [],
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live keys-clear save --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "keys_reset",
+      "operation": "save",
+      "take": true,
+      "expected_document": "9f3c2a1b00e4d571.0",
+      "expected_revision": 12
+    },
+    "line": "aoto --live keys-reset --take save --expected-document 9f3c2a1b00e4d571.0 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "keys_reset",
+      "operation": null
+    },
+    "line": "aoto --live keys-reset"
+  },
+  {
+    "request": {
       "op": "sound_folders"
     },
     "line": "aoto --live sound-folders"

@@ -130,6 +130,7 @@ mod exports;
 mod imports;
 mod jobs;
 mod keeping;
+mod keys;
 mod knobs;
 mod lane;
 mod later;
@@ -174,10 +175,11 @@ pub use ahead::{Ahead, Fetched, Look};
 pub use answering::STUCK_AFTER;
 use aoto_file::recovery::Entry;
 pub use aoto_file::sounds::Listener;
-pub use aoto_file::{Disk, LibraryHome, SoundHome};
+pub use aoto_file::{Disk, KeyHome, LibraryHome, SoundHome};
 use aoto_ipc::{
-    AssetReport, BounceReport, ExportReport, Imported, JobId, LeftBehind, MidiListing, MidiPlaced,
-    MidiWritten, PresetReport, ResultOf, SliceReport, SoundReport, TableCutReport, TakeList,
+    AssetReport, BounceReport, ExportReport, Imported, JobId, KeyReport, LeftBehind, MidiListing,
+    MidiPlaced, MidiWritten, PresetReport, ResultOf, SliceReport, SoundReport, TableCutReport,
+    TakeList,
 };
 
 pub use answers::{answer, refusal, response};
@@ -268,6 +270,8 @@ pub struct App {
     home: Result<LibraryHome, String>,
     /// 音のフォルダの設定と索引がどこにあるか。渡されていなければ、使わない理由。
     sounds: Result<SoundHome, String>,
+    /// キーの割り当てがどこにあるか。渡されていなければ、使わない理由。
+    keys: Result<KeyHome, String>,
     /// 音のフォルダを見る仕事。
     scans: Scans,
     /// 見つけた音を読む仕事。
@@ -298,6 +302,8 @@ struct AssetWork {
     presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え。
     sounds: Option<Box<SoundReport>>,
+    /// キーの依頼の答え。
+    keys: Option<Box<KeyReport>>,
     /// 書き出しの結果。
     exported: Option<Box<ExportReport>>,
     /// バウンスの結果。

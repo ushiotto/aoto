@@ -1,4 +1,4 @@
-// 文書の外にあるもの (利用者のライブラリと、音のフォルダ) の依頼の、CLI の行。
+// 文書の外にあるもの (利用者のライブラリ、音のフォルダ、キーの割り当て) の依頼の、CLI の行。
 import type { Request, SoundCursor, SoundQuery } from "../types";
 import { liveLine, optionWords } from "./cliLine";
 import { chainWords } from "./cliOrder";
@@ -17,10 +17,15 @@ const searchWords = (search: SoundQuery & { limit?: number; after?: SoundCursor 
   return Object.entries(words).flatMap(([name, value]) => (value === undefined ? [] : [`--${name}=${value}`]));
 };
 
-export type LibraryRequest = Extract<Request, { op: `preset_${string}` | `sound_${string}` | `library_${string}` }>;
+const takeWords = ({ take }: { take?: boolean }): string[] => (take === true ? ["--take"] : []);
+
+export type LibraryRequest = Extract<
+  Request,
+  { op: `preset_${string}` | `sound_${string}` | `library_${string}` | "keys" | `keys_${string}` }
+>;
 
 export const isLibraryRequest = (request: Request): request is LibraryRequest =>
-  /^(preset|sound|library)_/u.test(request.op);
+  /^((preset|sound|library)_|keys(_|$))/u.test(request.op);
 
 export function libraryLine(request: LibraryRequest): string {
   switch (request.op) {
@@ -45,6 +50,19 @@ export function libraryLine(request: LibraryRequest): string {
       return liveLine("preset-delete", [request.name], optionWords(request), ["--seen", request.seen]);
     case "library_set":
       return liveLine("library-set", request.folder === null ? [] : [request.folder], optionWords(request));
+    case "keys":
+      return liveLine("keys", []);
+    case "keys_set":
+      return request.keys.length === 0
+        ? liveLine("keys-clear", [request.operation], optionWords(request))
+        : liveLine("keys-set", [request.operation, ...request.keys], optionWords(request), takeWords(request));
+    case "keys_reset":
+      return liveLine(
+        "keys-reset",
+        request.operation === null ? [] : [request.operation],
+        optionWords(request),
+        takeWords(request),
+      );
     case "sound_folders":
       return liveLine("sound-folders", []);
     case "sound_folder_add":

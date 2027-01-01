@@ -24,6 +24,7 @@ struct Turn<'r> {
     view: aoto_ipc::View,
     is_audio: bool,
     is_export: bool,
+    is_keys: bool,
 }
 
 fn neutral(side: &Side, text: &str, document: DocumentId) -> String {
@@ -94,6 +95,11 @@ impl Rig {
                 let output = serde_json::to_string_pretty(&answer.audio).expect("json");
                 Ok(neutral(&self.direct_side, &output, direct_document))
             }
+            // キーの依頼には、キーの答えだけを書き出す。
+            Response::Ok(answer) if answer.files.keys.is_some() => {
+                let output = serde_json::to_string_pretty(&answer.files.keys).expect("json");
+                Ok(neutral(&self.direct_side, &output, direct_document))
+            }
             // 書き出しには、その結果だけを書き出す。
             Response::Ok(answer) if answer.files.exported.is_some() => {
                 let output = serde_json::to_string_pretty(&answer.files.exported).expect("json");
@@ -129,6 +135,10 @@ impl Rig {
         );
         let view = self.live.app().view();
         let is_export = matches!(request, Request::Export { .. });
+        let is_keys = matches!(
+            request,
+            Request::Keys | Request::KeysSet { .. } | Request::KeysReset { .. }
+        );
         let is_audio = matches!(
             request,
             Request::AudioStatus
@@ -160,6 +170,7 @@ impl Rig {
             view,
             is_audio,
             is_export,
+            is_keys,
         })
     }
 
@@ -201,6 +212,20 @@ impl Rig {
             prop_assert_eq!(
                 &turn.view,
                 &turn.before.view,
+                "aoto --live {:?}",
+                turn.arguments
+            );
+        } else if turn.is_keys && turn.from_cli.is_ok() {
+            // キーの割り当ては、文書も、プロジェクトのあるフォルダも変えない。
+            prop_assert_eq!(
+                &turn.now,
+                &turn.before.live,
+                "aoto --live {:?}",
+                turn.arguments
+            );
+            prop_assert_eq!(
+                &turn.files,
+                &turn.before.files,
                 "aoto --live {:?}",
                 turn.arguments
             );
@@ -306,7 +331,7 @@ impl Rig {
                 prop_assert!(!from_file.is_empty(), "{:?}", turn.arguments);
                 prop_assert!(from_file == written(&turn.files), "{:?}", turn.arguments);
             }
-        } else if let Ok(output) = &from_file {
+        } else if let (Ok(output), false) = (&from_file, turn.is_keys) {
             let json: serde_json::Value = serde_json::from_str(output).expect("json");
             prop_assert_eq!(
                 &json["document"],
@@ -494,6 +519,9 @@ impl Rig {
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
             | Request::LibrarySet { .. }
+            | Request::Keys
+            | Request::KeysSet { .. }
+            | Request::KeysReset { .. }
             | Request::SoundFolderAdd { .. }
             | Request::SoundFolderRemove { .. }
             | Request::SoundScan { .. } => {}

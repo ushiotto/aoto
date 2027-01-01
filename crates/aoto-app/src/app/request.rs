@@ -362,6 +362,9 @@ impl App {
             SoundFolderRemove(path, expected) begins expected => self.sound_folder_remove(request, path)?,
             SoundFolderAdd(path, expected) => self.look(request, *expected, Look::Add(path.clone()))?,
             SoundScan(expected) => self.look(request, *expected, Look::Scan)?,
+            Keys() => self.keys_shown()?,
+            KeysSet(operation, keys, take, expected) expects expected => self.keys_set(operation, keys, *take)?,
+            KeysReset(operation, take, expected) expects expected => self.keys_reset(operation.as_deref(), *take)?,
             Quit(discard, expected) expects expected => self.quit(*discard)?,
         })
     }
@@ -394,6 +397,7 @@ impl App {
             takes: work.takes.clone(),
             presets: work.presets.clone(),
             sounds: work.sounds.clone(),
+            keys: work.keys.clone(),
             exported: work.exported.clone(),
             bounced: work.bounced.clone(),
             sliced: work.sliced.clone(),
@@ -475,7 +479,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. } | Request::SoundTempo { .. }
+        | Request::SoundOutline { .. } | Request::SoundTempo { .. } | Request::Keys | Request::KeysSet { .. } | Request::KeysReset { .. }
         | Request::Export { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。

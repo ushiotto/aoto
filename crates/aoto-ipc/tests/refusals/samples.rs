@@ -9,7 +9,10 @@ use aoto_core::{
     ParamError, ParamId, ParamValue, RackError, RoutingError, Supply, TimeError, TimeSignature,
     TrackRole, ValueError, WarpError,
 };
-use aoto_ipc::{AppReason, AudioRefusalReason, DiskRefusal, PresetPlace, StopReason};
+use aoto_ipc::{
+    AppReason, AudioRefusalReason, DiskRefusal, KeyFault, KeyFixed, KeyHolder, PresetPlace,
+    StopReason,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
@@ -764,7 +767,51 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::EmptyTake,
         AppReason::NoSuchLap { lap: 9, laps: 4 },
         AppReason::TakePlaced,
+        taken(vec![held("複製", None)]),
+        taken(vec![held("保存", None), held("全部選ぶ", None)]),
+        taken(vec![held("選択を動かす", Some(KeyFixed::Direction))]),
+        AppReason::KeyReserved {
+            key: "cmd+z".to_owned(),
+        },
+        fixed(KeyFixed::Direction),
+        fixed(KeyFixed::Menu),
+        fixed(KeyFixed::Dialog),
+        bad_key("hyper", KeyFault::Unknown),
+        bad_key("ctrl+s", KeyFault::Control),
+        bad_key("alt+s", KeyFault::OptionWithCharacter),
+        bad_key("shift+1", KeyFault::ShiftWithSign),
+        AppReason::KeysUnreadable { path: path() },
     ]
+}
+
+fn taken(holders: Vec<KeyHolder>) -> AppReason {
+    AppReason::KeyTaken {
+        key: "cmd+d".to_owned(),
+        holders,
+    }
+}
+
+fn held(label: &str, fixed: Option<KeyFixed>) -> KeyHolder {
+    KeyHolder {
+        operation: "an_operation".to_owned(),
+        label: label.to_owned(),
+        area: "grid".to_owned(),
+        fixed,
+    }
+}
+
+fn fixed(why: KeyFixed) -> AppReason {
+    AppReason::KeyIsFixed {
+        operation: "cancel".to_owned(),
+        why,
+    }
+}
+
+fn bad_key(text: &str, why: KeyFault) -> AppReason {
+    AppReason::BadKey {
+        text: text.to_owned(),
+        why,
+    }
 }
 
 /// アプリの断りの理由の、すべての種類。

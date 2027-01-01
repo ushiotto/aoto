@@ -78,6 +78,7 @@ fn every_line_the_gui_shows_reproduces_its_request() {
         let name = match &entry["request"]["command"]["type"] {
             serde_json::Value::String(kind) => kind.replace('_', "-"),
             _ if entry["request"]["op"] == "export" => "render".to_owned(),
+            _ if entry["request"]["keys"] == serde_json::json!([]) => "keys-clear".to_owned(),
             _ if entry["request"]["into"]["type"] == "sliced" => "sound-slice".to_owned(),
             _ => entry["request"]["op"]
                 .as_str()
