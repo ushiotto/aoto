@@ -34,7 +34,7 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use aoto_core::{AssetId, AssetSource, Identity, Need, Project};
+use aoto_core::{AssetId, AssetSource, Clip, Identity, Need, Project};
 use aoto_file::{AssetCheck, AssetFolder, Disk, Progress, Unloaded};
 use aoto_ipc::{SampleForm, SampleState, SampleStatus};
 use aoto_pcm::table::WavetableError;
@@ -275,23 +275,76 @@ fn needed(project: &Project) -> Vec<Wanted<'_>> {
         .collect()
 }
 
-/// 中身が `content` の音が、`project` の使う音の上限に入るか。
+/// 中身が `content` の音が、`project` を鳴らしながら使う音の上限に入るか。
 pub(crate) fn has_room_for(project: &Project, content: &Identity) -> bool {
     let fits = fitting(project, SAMPLE_BUDGET_BYTES);
     let mut sounds = fits.iter().filter(|wanted| !wanted.key.is_table());
     sounds.any(|wanted| wanted.source.content == *content)
 }
 
-/// 使っているもののうち、上限 `budget` に入るもの。
-fn fitting(project: &Project, budget: u64) -> Vec<Wanted<'_>> {
-    let mut left = budget;
-    let mut fits = needed(project);
-    fits.retain(|wanted| {
-        let rest = left.checked_sub(wanted.key.bytes());
-        left = rest.unwrap_or(left);
-        rest.is_some()
+/// 何のために分けるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum For {
+    /// 鳴らしながら。少しずつ読む相手がまだいないので (#143 の途中)、入らない音は鳴らない。
+    Playing,
+    /// 書き出すため。入らないクリップは、少しずつ読む。
+    Export,
+}
+
+/// 使っているもののうち、鳴らせるもの。どちらにもなければ、上限に入らない。
+#[derive(Default)]
+struct Share<'a> {
+    /// まるごと置くもの。
+    whole: Vec<Wanted<'a>>,
+    /// 少しずつ読んで鳴らすもの。
+    streamed: Vec<Wanted<'a>>,
+}
+
+/// まるごと置かなければ鳴らせない音: サンプラー、パッド、表、伸び縮みさせるクリップが使うもの。
+fn whole_only(project: &Project) -> BTreeSet<SoundKey> {
+    let clips = project.tracks.iter().flat_map(|track| {
+        let slots = track.clips.iter().flatten();
+        slots.chain(track.song.iter().map(|own| &own.clip))
     });
-    fits
+    let warped = clips
+        .filter_map(Clip::audio)
+        .filter(|own| own.warped().is_some());
+    let warped = warped.map(|own| Need::Sound(own.asset));
+    let played = project.tracks.iter().flat_map(aoto_core::Track::played);
+    let needs = played.chain(warped);
+    needs
+        .filter_map(|need| Some(Wanted::of(project, need)?.key))
+        .collect()
+}
+
+/// 上限 `budget` を、使っているもので分ける。文書だけから決まり、読めた順にはよらない。
+///
+/// すべて入るなら、すべてまるごと置く。入らなければ、書き出しでは、まるごと要るものが先 (トラックの順)、残りに、そうでないクリップの音を短い順に置き、
+/// あふれたクリップは少しずつ読む: まるごと要るものだけで上限を超えないかぎり、どの音も鳴る。
+fn share(project: &Project, budget: u64, why: For) -> Share<'_> {
+    let mut wanted = needed(project);
+    let whole_only = whole_only(project);
+    let streams = |wanted: &Wanted<'_>| !whole_only.contains(&wanted.key);
+    if why == For::Export {
+        // まるごと要るもののあいだの順は変わらない。
+        wanted.sort_by_key(|own| streams(own).then(|| own.key.bytes()));
+    }
+    let mut left = budget;
+    let mut share = Share::default();
+    for own in wanted {
+        if let Some(rest) = left.checked_sub(own.key.bytes()) {
+            left = rest;
+            share.whole.push(own);
+        } else if why == For::Export && streams(&own) {
+            share.streamed.push(own);
+        }
+    }
+    share
+}
+
+/// 鳴らしながら使うもののうち、上限 `budget` に入るもの。
+fn fitting(project: &Project, budget: u64) -> Vec<Wanted<'_>> {
+    share(project, budget, For::Playing).whole
 }
 
 const fn status_of(why: Unloaded) -> SampleStatus {
@@ -649,8 +702,126 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use aoto_core::{Command, Session};
+    use proptest::prelude::*;
 
     use super::*;
+
+    /// 使い方 1 つ: 長さ (フレーム) と、サンプラーか、ワープのあるクリップか、ないクリップか、同じ音のサンプラーとクリップか。
+    fn project_of(uses: &[(u64, u8)]) -> Project {
+        let mut session = Session::default();
+        let run = |session: &mut Session, command: Command| {
+            session.dispatch(&command).expect("command");
+            session.project().tracks.len()
+        };
+        let own = &mut session;
+        let scene = Command::SceneAdd {
+            name: "A".to_owned(),
+        };
+        run(own, scene);
+        for (index, (frames, how)) in uses.iter().enumerate() {
+            let mark = u8::try_from(index + 1).expect("small");
+            let source = Box::new(AssetSource {
+                name: format!("{mark}.wav"),
+                content: Identity::from_digest(1_000_000, [mark; 32]),
+                channels: 1,
+                sample_rate: 48_000,
+                frames: *frames,
+            });
+            run(own, Command::AssetAdd { source });
+            let asset = index + 1;
+            let name = "T".to_owned();
+            if matches!(how, 0 | 3) {
+                let track = run(own, Command::TrackAdd { name: name.clone() }).into();
+                let asset = asset.into();
+                run(own, Command::TrackSetSample { track, asset });
+            }
+            if matches!(how, 1..=3) {
+                let track = run(own, Command::AudioTrackAdd { name });
+                let clip = Command::ClipSetAudio {
+                    track: track.into(),
+                    scene: 1.into(),
+                    asset: asset.into(),
+                    name: None,
+                };
+                run(own, clip);
+                if *how == 1 {
+                    let warp = Command::ClipSetWarpTempo {
+                        track: track.into(),
+                        scene: 1.into(),
+                        bpm: 100.0,
+                    };
+                    run(own, warp);
+                }
+            }
+        }
+        session.project().clone()
+    }
+
+    fn keys(own: &[Wanted<'_>]) -> BTreeSet<SoundKey> {
+        own.iter().map(|own| own.key).collect()
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
+        /// いま鳴る音は、書き出しでも鳴る。鳴らなくなりうるのは、まるごと要るものだけで上限を超えるときの、まるごと要るものだけ。
+        /// すべて入るなら、何も変わらない。まるごと置くものは、いつも上限まで。
+        #[test]
+        fn nothing_heard_today_falls_silent_in_an_export(
+            uses in prop::collection::vec((1_u64..40_000, 0_u8..4), 1..9),
+            budget in 1_000_u64..400_000,
+        ) {
+            let project = project_of(&uses);
+            let live = share(&project, budget, For::Playing);
+            prop_assert!(live.streamed.is_empty());
+            let today = keys(&live.whole);
+            let Share { whole, streamed } = share(&project, budget, For::Export);
+            // 何番めの音かは、中身に書いてある。
+            let only = needed(&project).into_iter().filter(|own| {
+                let index = own.source.name.trim_end_matches(".wav").parse::<usize>();
+                uses[index.expect("number") - 1].1 != 2
+            });
+            let only: BTreeSet<_> = only.map(|own| own.key).collect();
+            let bytes = |keys: &BTreeSet<SoundKey>| keys.iter().map(SoundKey::bytes).sum::<u64>();
+            let (whole, streamed) = (keys(&whole), keys(&streamed));
+            let all = keys(&needed(&project));
+            prop_assert!(bytes(&whole) <= budget);
+            prop_assert!(whole.is_disjoint(&streamed) && streamed.is_disjoint(&only));
+            if bytes(&all) <= budget {
+                prop_assert_eq!(&whole, &all);
+                prop_assert_eq!(&today, &all);
+            }
+            let heard: BTreeSet<_> = whole.union(&streamed).copied().collect();
+            let silent: BTreeSet<_> = all.difference(&heard).copied().collect();
+            prop_assert!(silent.is_subset(&only));
+            if bytes(&only) <= budget {
+                prop_assert!(silent.is_empty());
+            }
+            // そうでないクリップは、短いものから、まるごと置く。
+            let plain = whole.difference(&only).map(SoundKey::bytes).max();
+            prop_assert!(streamed.iter().all(|own| plain.is_none_or(|most| own.bytes() >= most)));
+        }
+    }
+
+    /// 1 本めのトラックの長いクリップが、いまは 2 本めのサンプラーを黙らせている。書き出しでは、両方が鳴る。
+    #[test]
+    fn a_long_clip_makes_room_for_a_sampler_behind_it() {
+        let project = project_of(&[(30_000, 2), (20_000, 0)]);
+        let bytes: Vec<_> = needed(&project).iter().map(|own| own.key.bytes()).collect();
+        let budget = bytes[0].max(bytes[1]) + 100;
+        let marks = |own: &[Wanted<'_>]| -> Vec<String> {
+            own.iter().map(|own| own.source.name.clone()).collect()
+        };
+        assert_eq!(
+            marks(&share(&project, budget, For::Playing).whole),
+            ["1.wav"]
+        );
+        let Share { whole, streamed } = share(&project, budget, For::Export);
+        assert_eq!(
+            (marks(&whole), marks(&streamed)),
+            (vec!["2.wav".to_owned()], vec!["1.wav".to_owned()])
+        );
+    }
 
     /// メモリを確保できなかった音は、ファイルが変わらなくても、置き場が空いたら読み直す。空くまでは、読み直しを繰り返さない。
     #[test]
