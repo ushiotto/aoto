@@ -1,8 +1,9 @@
 // テスト用の、トランスポートの設定・再生の状態・再生位置。必要なところだけ上書きして使う (src/test/fixtures.ts から使う)。
 import type {
+  AudioStatus,
   FollowAction,
-  Monitoring,
   MonitorState,
+  Monitoring,
   Playhead,
   Runtime,
   SlotPhase,
@@ -96,8 +97,9 @@ export const monitoring = (state: MonitorState, numbers: Partial<Omit<Monitoring
 });
 
 /** 音声の状態のうち、いつもは何も言わないところ: 注意は無く、入力の音も試し聞きも、頼まれていない。 */
-export const CALM = {
+export const CALM: Pick<AudioStatus, "warnings" | "long_sounds" | "monitoring" | "preview"> = {
   warnings: [],
+  long_sounds: { drive: "answers", troubles: [] },
   monitoring: monitoring({ state: "off" }),
   preview: { settings: { level_db: -12, on_choosing: false }, sound: null },
 };

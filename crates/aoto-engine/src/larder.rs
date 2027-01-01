@@ -28,7 +28,7 @@ use aoto_core::MAX_TRACKS;
 use aoto_pcm::{Piece, SoundKey};
 pub use feed::Late;
 use rtrb::{Consumer, Producer, RingBuffer};
-pub use starts::starts;
+pub use starts::{openings, starts, underfoot, AHEAD_SECONDS};
 
 /// どの音の、何番めの塊か。同じファイルなら、いくつのクリップが鳴らしていても同じ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,7 +136,7 @@ impl Keeper {
     }
 
     /// 返るはずのものを、やはり置いておく。貸してあるかを返す。入れ違いに返ってくることもある: そうなれば、もう 1 度貸す。
-    pub(crate) fn keep(&mut self, place: &Place) -> bool {
+    pub fn keep(&mut self, place: &Place) -> bool {
         self.ask(place, Lent::Kept, Order::Keep)
     }
 
@@ -166,6 +166,18 @@ impl Keeper {
     #[must_use]
     pub fn has_lent(&self, place: &Place) -> bool {
         self.lent.contains_key(place)
+    }
+
+    /// 借りる側 ([`Larder`]) が、もうないか。
+    #[must_use]
+    pub fn is_abandoned(&self) -> bool {
+        self.orders.is_abandoned()
+    }
+
+    /// もう 1 つも貸せないか。戻ってくれば、また貸せる。
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.lent.len() >= self.room
     }
 
     /// 貸してある数。

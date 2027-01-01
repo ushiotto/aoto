@@ -213,7 +213,7 @@ fn place(track: usize, scene: usize, asset: usize) -> Command {
 }
 
 /// 曲に置いたクリップの音も読む。ただし、上限は、スロットの音が先に使う: 前のトラックの曲が使う音でも、後ろのトラックのスロットの音を
-/// 押し出さない。同じ音なら、1 度だけ。
+/// 押し出さず、少しずつ読まれる。同じ音なら、1 度だけ。
 #[test]
 fn the_song_never_pushes_the_sound_of_a_slot_out_of_the_budget() {
     let budget = 2 * aoto_pcm::resident_bytes(50, 1);
@@ -232,7 +232,7 @@ fn the_song_never_pushes_the_sound_of_a_slot_out_of_the_budget() {
         track: 1.into(),
         scene: 1.into(),
     });
-    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    let (ready, long) = (SampleStatus::Ready, SampleStatus::Streamed);
     assert_eq!(status(&desk.settle()), [ready], "曲だけが使う音も読む");
     desk.edit(place(1, 2, 2));
     desk.edit(Command::TrackAdd {
@@ -244,12 +244,12 @@ fn the_song_never_pushes_the_sound_of_a_slot_out_of_the_budget() {
     let of = |index: usize| view.project.assets[index].id;
     let mut found: Vec<_> = states.collect();
     found.sort_by_key(|(id, _)| *id);
-    assert_eq!(found, [(of(0), over), (of(1), ready), (of(2), ready)]);
+    assert_eq!(found, [(of(0), long), (of(1), ready), (of(2), ready)]);
     let folder = view.asset_folder.as_deref().map(std::path::Path::new);
     let offline = aoto_app::gather(&view.project, folder, budget);
-    // 書き出しでは、どれも鳴る。まるごと置くのは、やはりスロットの音が先で、曲だけが使う音は、少しずつ読む。
+    // 書き出しも、同じ分け方。
     let states: Vec<_> = offline.states().iter().map(|own| own.state).collect();
-    assert_eq!(states, [SampleStatus::Streamed, ready, ready]);
+    assert_eq!(states, [long, ready, ready]);
 }
 
 /// オーディオクリップの音も、置いたときに読む (起動するまで待たない)。1 つの音は、いくつのクリップが使っても 1 度だけ読み、
@@ -272,21 +272,21 @@ fn a_clip_loads_its_sound_as_a_sampler_does() {
     });
     assert_eq!(status(&cleared), [SampleStatus::Ready], "もう 1 つが使う");
 
-    // 上限は 2 つ。3 つめは、はっきり断る。
+    // 上限は 2 つ。まるごと要るサンプラーの音が先で、入らないクリップの音は、少しずつ読む。
     desk.edit(place(1, 2, 2));
     desk.edit(Command::TrackAdd {
         name: "T".to_owned(),
     });
     desk.choose(2, 3);
     let states = status(&desk.settle());
-    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
-    assert_eq!(states, [ready, ready, over]);
-    // 書き出しでは、まるごと要るサンプラーの音が先で、入らないクリップの音は、少しずつ読む。
+    let (ready, long) = (SampleStatus::Ready, SampleStatus::Streamed);
+    assert_eq!(states, [ready, long, ready]);
+    // 書き出しも、同じ分け方。
     let view = desk.app.view();
     let folder = view.asset_folder.as_deref().map(std::path::Path::new);
     let offline = aoto_app::gather(&view.project, folder, budget);
     let states: Vec<_> = offline.states().iter().map(|own| own.state).collect();
-    assert_eq!(states, [ready, SampleStatus::Streamed, ready]);
+    assert_eq!(states, [ready, long, ready]);
 
     desk.edit(Command::ClipClear {
         track: 1.into(),
@@ -816,7 +816,10 @@ proptest! {
             let asset = view.project.assets.iter().find(|asset| asset.id == sample.asset);
             let first = asset.expect("asset").source.content == desk.content(NAMES[0]);
             let lost = first && !there && sample.state == SampleStatus::Missing;
-            let settled = matches!(sample.state, SampleStatus::Ready | SampleStatus::OverBudget);
+            let settled = matches!(
+                sample.state,
+                SampleStatus::Ready | SampleStatus::Streamed | SampleStatus::OverBudget
+            );
             prop_assert!(settled || lost, "{:?}", sample.state);
         }
         let ready = view.samples.iter().filter(|it| it.state == SampleStatus::Ready);
@@ -974,7 +977,7 @@ fn an_undo_after_a_clear_and_a_purge_loads_the_sound_again() {
     assert_eq!(desk.first("kick.wav"), Some(value(1)));
 }
 
-/// 上限を超えて鳴らないままの、起動していないクリップの音も: ファイルをなくし、直し、消して、隔離の期限が過ぎても、取り消せば読める。
+/// 上限を超えて少しずつ読む、起動していないクリップの音も: ファイルをなくし、直し、消して、隔離の期限が過ぎても、取り消せば読める。
 #[test]
 fn an_idle_clip_over_the_budget_recovers_and_survives_a_removal() {
     let budget = aoto_pcm::resident_bytes(50, 1);
@@ -982,16 +985,16 @@ fn an_idle_clip_over_the_budget_recovers_and_survives_a_removal() {
     for command in loops() {
         desk.edit(command);
     }
-    let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
+    let (ready, long) = (SampleStatus::Ready, SampleStatus::Streamed);
     desk.edit(place(1, 1, 1));
     desk.edit(place(1, 2, 2));
-    assert_eq!(status(&desk.settle()), [ready, over]);
+    assert_eq!(status(&desk.settle()), [ready, long]);
 
-    // 入らない音のファイルがなくなっても、上限のことだけを言う。場所が空いたら、ないと言う。
+    // 少しずつ読む音のファイルがなくなっても、記録があるあいだは、そう言う。場所が空いて、まるごと読もうとしたら、ないと言う。
     let hat = desk.stored("hat.wav");
     let bytes = std::fs::read(&hat).expect("read");
     std::fs::remove_file(&hat).expect("remove");
-    assert_eq!(status(&desk.settle()), [ready, over]);
+    assert_eq!(status(&desk.settle()), [ready, long]);
     let clear = |scene: usize| Command::ClipClear {
         track: 1.into(),
         scene: scene.into(),
@@ -1172,4 +1175,41 @@ fn news_of_loads_say_from_which_view_on_they_fit() {
     let load = desk.next().expect("read again");
     let change = desk.app.loaded(load.run()).expect("told");
     assert_eq!((change.since, change.sequence), (edited, edited + 1));
+}
+
+/// まるごと置くか、少しずつ読むかが、編集で替わっても、新しいほうを読み終わるまでは、いまあるほうを鳴らす側に渡しておく。どの時点でも、
+/// 両方なくなることはない。
+#[test]
+fn a_sound_that_changes_its_way_is_never_away_while_it_loads() {
+    let budget = aoto_pcm::resident_bytes(50, 1);
+    let mut desk = Desk::with_song_within("turns", 0, budget);
+    for command in loops() {
+        desk.edit(command);
+    }
+    desk.edit(Command::TrackAdd {
+        name: "T".to_owned(),
+    });
+    let (ready, long) = (SampleStatus::Ready, SampleStatus::Streamed);
+    desk.edit(place(1, 1, 1));
+    assert_eq!(status(&desk.settle()), [ready]);
+    desk.heard();
+    // サンプラーが、場所を取る。クリップは、記録を読み終わるまで、まるごとのまま。
+    assert_eq!(status(&desk.choose(2, 2))[0], ready);
+    let mut loads = 0;
+    while let Some(load) = desk.next() {
+        desk.app.loaded(load.run());
+        loads += 1;
+        let now = status(&desk.app.view())[0];
+        assert!([ready, long].contains(&now), "{loads}: {now:?}");
+        desk.heard();
+    }
+    assert!(loads >= 2, "サンプラーの音と、クリップの記録");
+    assert_eq!(status(&desk.settle()), [long, ready]);
+    // 場所が空けば、まるごとに戻る。読み終わるまでは、少しずつのまま。
+    desk.heard();
+    // 鳴らす側が手放したまるごとの音は、次の依頼で、置き場からも消える。
+    desk.run(&Request::Show);
+    let cleared = desk.edit(Command::TrackClearSample { track: 2.into() });
+    assert_eq!(status(&cleared), [long]);
+    assert_eq!(status(&desk.settle()), [ready]);
 }

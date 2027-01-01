@@ -80,6 +80,7 @@ impl State {
         Answer {
             playhead: aoto_ipc::Playhead::AT_START,
             reductions: Vec::new(),
+            long_sounds: aoto_ipc::LongSounds::default(),
             aftermath: aoto_core::Aftermath::default(),
             view: session.view(),
             path: None,
@@ -255,6 +256,7 @@ mod oracle {
             let sent = Response::ok(Answer {
                 playhead: aoto_ipc::Playhead::AT_START,
                 reductions: Vec::new(),
+                long_sounds: aoto_ipc::LongSounds::default(),
                 aftermath: aoto_core::Aftermath::default(),
                 view: self.0.view(),
                 path: None,

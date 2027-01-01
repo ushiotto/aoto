@@ -10,6 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::long_sounds::LongSounds;
 use crate::meters::Meters;
 use crate::midi::MidiStatus;
 use crate::preview::Preview;
@@ -596,6 +597,9 @@ pub struct AudioStatus {
     pub events: Vec<AudioEvent>,
     /// 解決していない注意 (決まった順。無ければ空)。
     pub warnings: Vec<AudioWarning>,
+    /// 鳴らしながら少しずつ読む音の、うまくいっていないこと。
+    #[serde(default)]
+    pub long_sounds: LongSounds,
     /// 入力の音を聞いているか。
     pub monitoring: Monitoring,
     /// 試し聞き。

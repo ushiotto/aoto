@@ -80,7 +80,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use aoto_app::{AudioAsk, Document, Play};
+use aoto_app::{AudioAsk, Document, Play, SoundFiles};
 use aoto_core::Generation;
 use aoto_core::SongTime;
 use aoto_engine::exchange::{Capacity, Sender};
@@ -102,6 +102,7 @@ use crate::audio_devices::{Backend, Stream};
 use crate::audio_input::Inputs;
 use crate::consent::Consents;
 use crate::live::Hub;
+use crate::long_sounds::LongSounds;
 use crate::preferences::{Preferences, Settings};
 use crate::previews::Previews;
 use crate::scroll::Reader;
@@ -259,6 +260,14 @@ pub struct Controller {
     /// 止まったという答えを待つ時間の上限 ([`CLOSE_WAIT`])。
     close_wait: Duration,
     planner: Planner,
+    /// 少しずつ読む音。流れを開くたびに、新しい口をつなぐ。
+    long: Arc<LongSounds>,
+    /// どの文書の音声ファイルが、どこにあるか。刻みごとに確かめ直す。
+    sound_files: Option<(Generation, SoundFiles)>,
+    /// 少しずつ読む音の、うまくいっていないこと。刻みごとに確かめ、変わったら知らせる。
+    long_now: aoto_ipc::LongSounds,
+    /// 少しずつ読む音を、次に見直す時刻 (ミリ秒)。文書か流れが替わったら、すぐ。
+    look_ahead_at: u64,
     /// いまの文書をまだ送っていないなら、その理由 (計画を作れなかった)。
     unsent: Option<Crowded>,
     /// 最後に止まった流れが残したものと、そのレート。どの流れも計画を当てていなければ `None`。
@@ -323,6 +332,10 @@ impl Controller {
             ahead: 0,
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
+            long: Arc::default(),
+            sound_files: None,
+            long_now: aoto_ipc::LongSounds::default(),
+            look_ahead_at: 0,
             unsent: None,
             resume: None,
             told: Launches::default(),
@@ -390,6 +403,7 @@ impl Controller {
                 .into_iter()
                 .filter_map(|(raised, warning)| raised.then_some(warning))
                 .collect(),
+            long_sounds: self.long_now.clone(),
             monitoring: self.monitoring(),
             preview: self.previews.status(),
         }

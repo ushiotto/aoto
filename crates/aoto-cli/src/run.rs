@@ -51,6 +51,7 @@ pub(crate) fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, C
         Shown {
             playhead: aoto_ipc::Playhead::of(&answer.project, &answer.runtime, None),
             reductions: Vec::new(),
+            long_sounds: aoto_ipc::LongSounds::default(),
             aftermath: answer.aftermath,
             view: ProjectView {
                 revision: answer.revision,

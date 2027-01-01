@@ -9,7 +9,7 @@
 use std::cell::Cell;
 
 use aoto_core::SampleRate;
-use aoto_pcm::{Piece, Sample, Streamed, PAD_FRAMES, PIECE_FRAMES};
+use aoto_pcm::{Piece, Sample, SoundKey, Streamed, PAD_FRAMES, PIECE_FRAMES};
 
 use crate::larder::{Larder, Place};
 
@@ -22,6 +22,18 @@ pub(crate) enum Sound {
 }
 
 impl Sound {
+    /// 同じ音か。まるごと置くか、少しずつ読むかは、見ない。
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        self.key().is_same_sound(other.key())
+    }
+
+    fn key(&self) -> &SoundKey {
+        match self {
+            Self::Whole(own) => own.key(),
+            Self::Pieces(own) => own.key(),
+        }
+    }
+
     pub(super) fn frames(&self) -> usize {
         match self {
             Self::Whole(own) => own.frames(),

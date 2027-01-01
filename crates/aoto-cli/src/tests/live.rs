@@ -34,6 +34,7 @@ fn opened(project: &Path) -> Answer {
     Answer {
         playhead: aoto_ipc::Playhead::AT_START,
         reductions: Vec::new(),
+        long_sounds: aoto_ipc::LongSounds::default(),
         aftermath: aoto_core::Aftermath::default(),
         view: aoto_app::execute_on_file(project, &Request::Show).expect("load"),
         path: Some(project.to_owned()),

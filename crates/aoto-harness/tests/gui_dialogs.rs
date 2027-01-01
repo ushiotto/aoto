@@ -613,7 +613,7 @@ fn sounding_and(
     let ready = start
         .samples
         .iter()
-        .filter(|sample| sample.state == SampleStatus::Ready);
+        .filter(|sample| matches!(sample.state, SampleStatus::Ready | SampleStatus::Streamed));
     let (as_tables, as_sounds): (Vec<_>, Vec<_>) =
         ready.partition(|sample| sample.form == SampleForm::Table);
     assert_eq!(outlines.len(), as_sounds.len());

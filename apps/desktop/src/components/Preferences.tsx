@@ -3,7 +3,7 @@ import { useKeyTarget } from "../hooks/useKeyTarget";
 import type { Midi } from "../hooks/useMidi";
 import type { Ends } from "../logic/action";
 import type { AudioChoice, AudioSeen } from "../logic/audio";
-import { isSilent, lastEventText, listErrorText, stateText, warningTexts } from "../logic/audioText";
+import { isSilent, lastEventText, listErrorText, longSoundTexts, stateText, warningTexts } from "../logic/audioText";
 import { AudioInput } from "./AudioInput";
 import { AudioOutput } from "./AudioOutput";
 import { MidiInputs } from "./MidiInputs";
@@ -56,7 +56,7 @@ export function Preferences({ mappings, library, audio, setAudio, restartAudio, 
             {unlisted}
           </span>
         )}
-        {warningTexts(status).map((warning) => (
+        {[...warningTexts(status), ...longSoundTexts(status)].map((warning) => (
           <span key={warning} className="error fit" title={warning}>
             {warning}
           </span>
