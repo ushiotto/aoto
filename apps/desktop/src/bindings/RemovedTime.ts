@@ -15,4 +15,8 @@ points: number,
 /**
  * 途中の拍子の変化。
  */
-signatures: number, };
+signatures: number, 
+/**
+ * 途中のテンポの変化。近づきすぎて消えたものも。
+ */
+tempos: number, };

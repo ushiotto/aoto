@@ -76,14 +76,16 @@ test("what stayed with a copied chain is not lost, so nothing is promised to com
 });
 
 test("what went with a deleted range is counted, and only the kinds that went", () => {
-  expect(told({ removed_time: [{ placements: 3, points: 2, signatures: 0 }] })).toBe(
+  expect(told({ removed_time: [{ placements: 3, points: 2, tempos: 0, signatures: 0 }] })).toBe(
     "曲から配置 3 個と線の点 2 個が消えた (Undo で戻る)",
   );
   const several = [
-    { placements: 0, points: 2, signatures: 1 },
-    { placements: 0, points: 5, signatures: 1 },
+    { placements: 0, points: 2, tempos: 0, signatures: 1 },
+    { placements: 0, points: 5, tempos: 3, signatures: 1 },
   ];
-  expect(told({ removed_time: several })).toBe("曲から線の点 7 個と拍子の変化 2 個が消えた (Undo で戻る)");
+  expect(told({ removed_time: several })).toBe(
+    "曲から線の点 7 個とテンポの変化 3 個と拍子の変化 2 個が消えた (Undo で戻る)",
+  );
 });
 
 test("everything one edit did comes before any name, and only what was lost comes back", () => {

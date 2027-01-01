@@ -30,6 +30,9 @@ impl Project {
             }
             Timeline::SignatureChangeRemove { at } => self.signature_remove(*at),
             Timeline::SignatureChangeMove { from, to } => self.signature_move(*from, *to),
+            Timeline::TempoChangeSet { at, bpm } => self.tempo_change_set(*at, *bpm),
+            Timeline::TempoChangeRemove { at } => self.tempo_change_remove(*at),
+            Timeline::TempoChangeMove { from, to } => self.tempo_change_move(*from, *to),
             Timeline::LoopSet { start, end } => {
                 let (start, end) = self.span(*start, *end)?;
                 Ok(self.retransport(|transport| {

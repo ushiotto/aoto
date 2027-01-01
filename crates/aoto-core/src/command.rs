@@ -879,7 +879,7 @@ commands! {
         FollowSetSeed { seed: u32 },
     }
     edit Assets {
-        /// テンポを BPM で設定する
+        /// 曲の頭のテンポを BPM で設定する。途中の変化は動かない (tempo-change-set)
         TempoSet { bpm: f64 },
         /// 音声ファイルへの参照を足す。足すのは参照だけ (ファイルを調べて写し、参照を足すまでをするのは asset-import)
         AssetAdd {
@@ -909,6 +909,16 @@ commands! {
         SignatureChangeRemove { at: SongPosition },
         /// 途中の拍子の変化を、別の位置へ動かす (ほかの変化の上には動かせない)
         SignatureChangeMove {
+            from: SongPosition,
+            to: SongPosition,
+        },
+        /// 曲の途中でテンポを変える: at から先のテンポを決める (そこに変化があれば、置き換える)。その場で変わり、なめらかには移らない。となりの変化と
+        /// 曲の頭からは、1/16 拍より離す。スロットのクリップは、曲の頭のテンポのまま。曲の頭は tempo-set
+        TempoChangeSet { at: SongPosition, bpm: f64 },
+        /// 途中のテンポの変化を消す。そこからは、前のテンポが続く
+        TempoChangeRemove { at: SongPosition },
+        /// 途中のテンポの変化を、別の位置へ動かす (ほかの変化から 1/16 拍より近くには動かせない)
+        TempoChangeMove {
             from: SongPosition,
             to: SongPosition,
         },

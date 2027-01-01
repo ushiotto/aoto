@@ -30,6 +30,7 @@ function KeyCell({ report, id, keys, edit }: KeyCellProps) {
       <OpButton
         operation="key_change"
         {...keyRow(id)}
+        className="key-pick"
         aria-label={`「${own.label}」のキーを替える (いま ${keysText(own.keys)})`}
         title="キーを替える"
         onClick={() => {

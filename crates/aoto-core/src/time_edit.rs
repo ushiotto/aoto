@@ -39,9 +39,7 @@ pub struct RemovedTime {
     pub points: usize,
     /// 途中の拍子の変化。
     pub signatures: usize,
-    /// 途中のテンポの変化。置くコマンドができるまで (#306)、答えには出さない。
-    #[serde(skip)]
-    #[cfg_attr(feature = "ts", ts(skip))]
+    /// 途中のテンポの変化。近づきすぎて消えたものも。
     pub tempos: usize,
 }
 

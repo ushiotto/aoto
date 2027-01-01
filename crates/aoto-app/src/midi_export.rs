@@ -226,19 +226,22 @@ fn track_of(
 
 /// 曲の頭のテンポと拍子。
 fn conductor(project: &Project) -> [Event; 2] {
+    [
+        paced(0, project.tempo_at_start()),
+        metered(0, project.signature_at_start()),
+    ]
+}
+
+/// `tick` から先のテンポ。
+fn paced(tick: u64, bpm: f64) -> Event {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "テンポには上下の限りがあり、値は 24 ビットに収まる"
     )]
-    let tempo = (60e6 / project.tempo_at_start())
-        .round()
-        .clamp(1.0, 16_777_215.0) as u32;
+    let tempo = (60e6 / bpm).round().clamp(1.0, 16_777_215.0) as u32;
     let kind = Kind::Tempo(tempo);
-    [
-        Event { tick: 0, kind },
-        metered(0, project.signature_at_start()),
-    ]
+    Event { tick, kind }
 }
 
 /// `tick` から先の拍子。
@@ -253,17 +256,22 @@ fn metered(tick: u64, signature: TimeSignature) -> Event {
     Event { tick, kind }
 }
 
-/// 曲のテンポと、途中で変わる拍子。同じ tick に丸まった変化は、あとのものだけ。
+/// 曲のテンポと拍子と、途中の変化。同じ tick に丸まった拍子の変化は、あとのものだけ (テンポの変化どうしは、1 tick より離れている)。
 fn conductor_of_the_song(project: &Project) -> Result<smf::Track, MidiExportError> {
+    let fields = project.fields();
     let mut events = Vec::from(conductor(project));
-    for own in project.fields().signatures {
+    for own in fields.signatures {
         let next = metered(tick(own.at.ticks()), own.signature);
         let last = events.last().map_or(0, |last| last.tick);
-        if next.tick - last > LONGEST_REST {
-            return Err(MidiExportError::LongRest);
-        }
         events.pop_if(|_| next.tick == last);
         events.push(next);
+    }
+    let tempos = fields.tempos.iter();
+    events.extend(tempos.map(|own| paced(tick(own.at.ticks()), own.bpm.get())));
+    events.sort_by_key(|own| own.tick);
+    let mut pairs = events.windows(2);
+    if pairs.any(|pair| !pair.is_sorted_by(|a, b| b.tick - a.tick <= LONGEST_REST)) {
+        return Err(MidiExportError::LongRest);
     }
     let end_tick = events.last().map_or(0, |last| last.tick);
     Ok(smf::Track { events, end_tick })

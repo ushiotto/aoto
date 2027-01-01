@@ -128,6 +128,7 @@ const LOST: Readonly<Record<Exclude<Kind, KeptKind>, (seen: Seen) => readonly To
     const parts = [
       [sum("placements"), "配置"],
       [sum("points"), "線の点"],
+      [sum("tempos"), "テンポの変化"],
       [sum("signatures"), "拍子の変化"],
     ] as const;
     const gone = parts.filter(([count]) => count > 0).map(([count, what]) => `${what} ${count} 個`);

@@ -329,12 +329,8 @@ fn a_placement_is_cut_only_where_the_song_is_faster() {
     };
     run(&mut s, &[place(0.0), place(16.0), place(32.0)]);
     assert_eq!(cut_clips(s.project()), []);
-    let change = |at, bpm| aoto_core::TempoChange {
-        at: aoto_core::Beats::from_f64(at).expect("beats"),
-        bpm: aoto_core::Bpm::new(bpm).expect("a tempo"),
-    };
-    let s = s.with_tempos(vec![change(16.0, 180.0), change(32.0, 60.0)]);
-    let s = s.expect("in order");
+    let change = |at: f64, bpm| Command::TempoChangeSet { at: at.into(), bpm };
+    run(&mut s, &[change(16.0, 180.0), change(32.0, 60.0)]);
     let fast = s.project().tracks[6].song[1].clip.id;
     let cut = cut_clips(s.project());
     let cut: Vec<_> = cut.iter().map(|own| (own.clip, own.sound_beats)).collect();

@@ -103,3 +103,11 @@ test("the choices become the same request as the command line", () => {
     expected_revision: VIEW.revision,
   });
 });
+
+test("over a change of tempo the length of the song adds up its stretches, and a clip keeps the tempo of the start", () => {
+  const changing = { ...VIEW, project: { ...VIEW.project, tempos: [{ at: 4, bpm: 60 }] } };
+  const length = (what: "song" | "clip") => bounceLength({ ...CHOICES, what }, BOTH, changing);
+  // 120 BPM の 4 拍 (2 秒) と、60 BPM の 8 拍 (8 秒)。
+  expect(length("song")).toBe("曲の頭から 12 拍 · 0:10.0 + 余韻");
+  expect(length("clip")).toBe("12 拍 · 0:06.0");
+});

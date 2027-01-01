@@ -38,7 +38,7 @@
   color: var(--accent);
 }
 
-.shortcuts td.keys button {
+.key-pick {
   height: 20px;
   padding: 0 6px;
   font-size: 11px;

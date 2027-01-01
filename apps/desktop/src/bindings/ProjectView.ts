@@ -10,6 +10,7 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { Scene } from "./Scene";
 import type { SignatureChange } from "./SignatureChange";
+import type { TempoChange } from "./TempoChange";
 import type { Track } from "./Track";
 import type { TransportSettings } from "./TransportSettings";
 
@@ -37,6 +38,10 @@ mix_parameters: Array<MixDescriptor>,
  * オーディオクリップの値の決まりの一覧。プロジェクトによらず同じ。
  */
 clip_parameters: Array<ClipParamDescriptor>, tempo: number, 
+/**
+ * 途中のテンポの変化。始まる順で、曲の頭には置けない。
+ */
+tempos: Array<TempoChange>, 
 /**
  * 途中の拍子の変化。始まる順で、曲の頭には置けない。
  */

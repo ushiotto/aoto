@@ -577,7 +577,11 @@ impl BeatRange {
 /// テンポの変更 1 つ。`at` から先のテンポが `bpm` になる (段差)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
 pub struct TempoChange {
+    /// 曲の頭からの拍。
+    #[serde(with = "crate::song::in_beats")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub at: Beats,
     pub bpm: Bpm,
 }

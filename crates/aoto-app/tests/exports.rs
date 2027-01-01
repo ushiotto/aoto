@@ -449,12 +449,13 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
 /// 起動したものの長さは、変化をたどって決める: 120 BPM の 1 小節 (2 秒) のあとの 60 BPM の 1 小節は 4 秒で、合わせて、120 BPM の 3 小節ぶん。
 #[test]
 fn the_length_of_an_export_goes_over_a_change_of_tempo() {
-    let slower = aoto_core::TempoChange {
-        at: aoto_core::Beats::from_f64(4.0).expect("beats"),
-        bpm: aoto_core::Bpm::new(60.0).expect("a tempo"),
-    };
-    let song = Session::default().with_tempos(vec![slower]);
-    let mut changing = Rig::of("slower", song.expect("in order"));
+    let mut song = Session::default();
+    song.dispatch(&Command::TempoChangeSet {
+        at: 4.0.into(),
+        bpm: 60.0,
+    })
+    .expect("a change");
+    let mut changing = Rig::of("slower", song);
     let mut steady = Rig::new("as fast");
     let launched = |bars| ExportWhat::Launched {
         scene: Some(SceneRef::from(1)),

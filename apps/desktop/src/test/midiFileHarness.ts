@@ -24,7 +24,13 @@ export const LISTING: MidiListing = {
   tracks: [
     midiTrack({ number: 1, name: "Late", fit: { ...FIT, notes: 0, late: 3 } }),
     midiTrack(),
-    midiTrack({ number: 3, name: "Drums", channels: [1, 10], extras: ["pitch_bend"], fit: { ...FIT, cut: 1 } }),
+    midiTrack({
+      number: 3,
+      name: "Drums",
+      channels: [1, 10],
+      extras: ["pitch_bend"],
+      fit: { ...FIT, cut: 1 },
+    }),
   ],
   more: 0,
   tempo: 174,
@@ -32,7 +38,13 @@ export const LISTING: MidiListing = {
   meter: [4, 4],
   meters: 1,
 };
-export const PLACED = { track: 11, scene: 1, fit: { ...FIT, cut: 1 }, extras: ["pitch_bend" as const] };
+export const PLACED = {
+  track: 11,
+  scene: 1,
+  fit: { ...FIT, cut: 1 },
+  extras: ["pitch_bend" as const],
+  tempo_changes: 0,
+};
 export const WRITTEN = { tracks: 1, notes: 12, nested: 0, sounds: 2, envelopes: 0 };
 
 export const PATH = "/tmp/break.mid";

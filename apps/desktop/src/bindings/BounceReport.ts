@@ -15,7 +15,12 @@ track: TrackId,
 /**
  * クリップを置いたシーン。曲なら、項目ごと出ない。
  */
-scene?: SceneId, sample_rate: number, frames: number, 
+scene?: SceneId, 
+/**
+ * 音を作ったテンポ (BPM)。できたクリップには、このテンポのワープが入り、あとのテンポの編集についていく。スロットのクリップは、いつも曲の頭のもの。
+ * 鳴らした曲の途中でテンポが変わるなら、項目ごと出ない: ワープは入らず、あとでテンポを変えても、ついていかない。
+ */
+tempo?: number, sample_rate: number, frames: number, 
 /**
  * 無音なら `null`。
  */
