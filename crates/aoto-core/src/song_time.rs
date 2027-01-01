@@ -40,8 +40,8 @@ impl SongTime {
     #[must_use]
     pub fn of(project: &Project) -> Self {
         Self {
-            tempo: Tempo::constant(Bpm::clamped(project.tempo)),
-            meter: Arc::new(Meter::of(project)),
+            tempo: project.song_tempo(),
+            meter: Arc::new(project.meter()),
         }
     }
 
@@ -74,6 +74,24 @@ impl Project {
     #[must_use]
     pub fn time(&self) -> SongTime {
         SongTime::of(self)
+    }
+
+    /// 曲のテンポだけ。拍子が要らないなら、[`Self::time`] より安い。
+    #[must_use]
+    pub fn song_tempo(&self) -> Tempo {
+        let first = Bpm::clamped(self.tempo);
+        if self.tempos.is_empty() {
+            return Tempo::constant(first);
+        }
+        let map = TempoMap::new(first, self.tempos.clone());
+        // 並びはいつも正しい ([`Project::validate`])。
+        map.map_or(Tempo::constant(first), Tempo::changing)
+    }
+
+    /// 曲の拍子だけ。テンポが要らないなら、[`Self::time`] より安い。
+    #[must_use]
+    pub fn meter(&self) -> Meter {
+        Meter::of(self)
     }
 
     /// 曲の頭のテンポ。曲のどこかを鳴らすのに使ってはいけない: 位置を言って [`Project::time`] に聞く。

@@ -8,10 +8,10 @@ use std::sync::mpsc::{channel, Receiver};
 
 use aoto_app::{gather, App, BounceError, Error, Stopped, Work, SAMPLE_BUDGET_BYTES};
 use aoto_core::{
-    AssetSource, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint, EnvelopeTarget,
-    EnvelopeTargetRef, FollowDeed, FollowUnit, Host, Identity, Instrument, Launch, LaunchMode,
-    LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue, PointShape,
-    Project, Runtime, Session, MAX_TRACKS,
+    AssetSource, Beats, Bpm, ClipContent, ClipId, ClipRef, Command, DeviceKind, EnvelopePoint,
+    EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, Identity, Instrument, Launch,
+    LaunchMode, LaunchQuantize, LfoRate, LfoShape, LineHomeRef, MixParam, ParamId, ParamValue,
+    PointShape, Project, Runtime, Session, TempoChange, MAX_TRACKS,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece, Play};
 use aoto_ipc::{BounceKept, BounceOrder, BounceReport, BounceWhat, Expected, Request, View};
@@ -545,6 +545,56 @@ fn a_sound_after_a_silence_begins_at_its_own_value() {
 }
 
 /// スロットのクリップ。1 周めは、無音から鳴らした 1 周め。`settled` は、余韻の重なった周。
+#[test]
+fn a_song_over_a_change_of_tempo_sounds_the_same_after_its_bounce() {
+    let change = |at, bpm| TempoChange {
+        at: Beats::from_f64(at).expect("beats"),
+        bpm: Bpm::new(bpm).expect("a tempo"),
+    };
+    let warped = |view: &View| {
+        let placed = &view.project.tracks.last().expect("a track").song;
+        let all = placed.iter().map(|own| match &own.clip.content {
+            ClipContent::Audio(audio) => audio.warp.is_some(),
+            ClipContent::Notes(_) => panic!("a sound"),
+        });
+        all.collect::<Vec<_>>()
+    };
+    // 曲の中で 3 度変わる。2 つめは、フレームの途中。
+    let changes = vec![change(2.0, 90.0), change(5.3, 200.0), change(7.5, 61.7)];
+    let song = band().with_tempos(changes.clone()).expect("in order");
+    let folder = Folder::new();
+    let mut app = folder.app(song);
+    let length = SR as usize * 12;
+    let before = heard(&app, SOURCE, None, length);
+    let (view, _) = bounce(&mut app, order(BounceWhat::Song));
+    assert_eq!(warped(&view), [false]);
+    let after = heard(&app, view.project.tracks.len(), None, length);
+    let (gap, at) = worst(&before.chain, &after.chain);
+    // 余韻の終わりのほかは、1 ビットも違わない。
+    assert!(gap < 1e-8, "{gap} at {at}");
+    assert!(before.chain.iter().any(|x| x.abs() > 0.05));
+    let (gap, at) = worst(&before.mix, &after.mix);
+    assert!(gap < 2e-6, "{gap} at {at}");
+
+    // 鳴らしたところより後ろで変わるだけなら、いままでどおりワープが入る。
+    let later = band().with_tempos(vec![change(400.0, 90.0)]);
+    let folder = Folder::new();
+    let mut app = folder.app(later.expect("in order"));
+    let (view, _) = bounce(&mut app, order(BounceWhat::Song));
+    assert_eq!(warped(&view), [true]);
+
+    // クリップは曲に置かれていない: 途中の変化によらず、曲の頭のテンポの音。
+    let bounced = |song: Session| {
+        let folder = Folder::new();
+        let mut app = folder.app(song);
+        let (view, report) = bounce(&mut app, order(turns(3, false)));
+        let sound = view.project.assets.last().expect("a sound").source.clone();
+        (sound, report.frames)
+    };
+    let changing = band().with_tempos(changes).expect("in order");
+    assert_eq!(bounced(changing), bounced(band()));
+}
+
 #[test]
 fn a_bounced_clip_sounds_like_its_turns() {
     // 線は、終わりをまたいで下がる。センドの線は、途中から始まる。

@@ -177,7 +177,7 @@ impl Playhead {
             overrides: runtime.overrides_as_of(launches),
             writing: None,
             beats: position.to_f64(),
-            position: BarBeatTick::of(position, project.time().meter()),
+            position: BarBeatTick::of(position, &project.meter()),
             rolling,
             count_in_left: heard
                 .as_ref()

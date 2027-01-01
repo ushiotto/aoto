@@ -277,7 +277,8 @@ impl Bouncing {
                 turns,
                 settled,
             } => {
-                // 曲に置かれていないので、曲の頭のテンポで鳴らす。途中の変化を持つようになったら、写しからは消す (#306)。
+                // 曲に置かれていないので、曲の頭のテンポで鳴らす。
+                own.hold_the_first_tempo();
                 // 回るのは、このシーンだけ: フォローアクションで、ほかへ移らない。拍で回る LFO が戻らないように、曲のループも切る。
                 own.transport.loop_range.enabled = false;
                 for clip in own.tracks.iter_mut().flat_map(|it| &mut it.clips).flatten() {

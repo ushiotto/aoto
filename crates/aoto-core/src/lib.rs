@@ -58,6 +58,7 @@ mod song_time;
 pub mod strategies;
 mod stroke;
 mod take;
+mod tempos;
 mod time;
 mod time_edit;
 mod track_places;
@@ -169,6 +170,7 @@ pub use song::{Placement, MAX_OFFSET_BEATS, MAX_PARTS, MAX_PLACEMENTS, MIN_PLACE
 pub use song_time::{Meter, Pulse, SignatureChange, SongTime, Tempo};
 pub use stroke::{along_the_song, merged, Passage, Stroke, Written, STEP};
 pub use take::{GapReason, RecordEdge, TakeEnd, TakeGap, TakeSummary, TakeTurn};
+pub use tempos::{MAX_TEMPO_CHANGES, MIN_TEMPO_STRETCH};
 pub use time::{
     BeatPosition, BeatRange, Beats, BeatsFrom, BlockEvent, BlockEvents, BlockSegment, BlockSplit,
     Bpm, FrameRange, Grid, LoopRegion, SampleFrame, SampleRate, Seek, TempoChange, TempoClock,

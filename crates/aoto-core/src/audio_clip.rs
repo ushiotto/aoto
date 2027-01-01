@@ -318,7 +318,7 @@ pub struct CutClip {
 /// `project` のオーディオクリップのうち、いまのテンポと設定では、音が鳴りきる前に頭へ戻るもの (トラックの順、その中はシーンの順、続いて曲の順)。
 #[must_use]
 pub fn cut_clips(project: &Project) -> Vec<CutClip> {
-    cut_at(project, project.time().tempo())
+    cut_at(project, &project.song_tempo())
 }
 
 /// [`cut_clips`] を、`tempo` のとおりに進む曲で。スロットのクリップは曲に置かれていないので、曲の頭のテンポで数える。配置は、いるところのテンポで:

@@ -274,6 +274,8 @@ impl ProjectSummary {
         // 項目を並べて分ける: プロジェクトに項目を足したら、画面に渡すかを、ここで決めるまでコンパイルできない。
         let ProjectFields {
             tempo_at_start: tempo,
+            // 置くコマンドができるまで (#306)、画面に出さない。
+            tempos: _,
             signatures,
             transport,
             launch,

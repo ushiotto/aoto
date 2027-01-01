@@ -465,7 +465,7 @@ fn taken_back(now: Now<'_>, host: Host<TrackId>, (from, to): (u64, u64)) -> u64 
     let lap = now.performance.elapsed(Beats::ZERO);
     let grid = now.project.launch.quantize.grid();
     let from = Beats::from_ticks(from.saturating_sub(lap));
-    let next = now.project.time().meter().at_or_after(grid, from);
+    let next = now.project.meter().at_or_after(grid, from);
     now.performance.elapsed(next).min(to)
 }
 
