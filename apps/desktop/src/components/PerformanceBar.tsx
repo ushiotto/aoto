@@ -1,8 +1,8 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { useClipsSoFar, type PerformedFeed } from "../hooks/usePerformed";
 import { usePlayhead } from "../hooks/usePlayhead";
 import type { Performing } from "../hooks/usePerforming";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import { isUndoable, performedText } from "../logic/performing";
 import { progressText, whereabouts } from "../logic/performProgress";
 import { returnAll } from "../logic/songSource";
@@ -25,6 +25,7 @@ export function PerformanceBar(props: Props) {
 }
 
 function Progress({ live, view, performing, performed }: Props & { live: SongRecording }) {
+  const { tooltipOf } = useKeyNames();
   const { loop } = view.project.transport;
   // 数は、届いたらすぐに出す: 描くたびに読むのは、範囲のどこにいるかだけ。
   const where = usePlayhead(view, ({ beats }) => whereabouts(live.punch, loop, beats));
@@ -51,6 +52,7 @@ function Progress({ live, view, performing, performed }: Props & { live: SongRec
 }
 
 function Ended({ view, putAway, performing, run }: Props) {
+  const { tooltipOf } = useKeyNames();
   const { song_recorded: result, playhead } = view;
   const text = performedText(view, putAway);
   if (text === null || result === undefined) return null;

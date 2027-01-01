@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { savingHelp, savingText } from "../logic/jobs";
-import { tooltipOf } from "../logic/keyHelp";
 import type { JobId, Saving } from "../types";
 import { OpButton } from "./OpButton";
 
@@ -11,6 +11,7 @@ interface Props {
 
 /** 長びいている保存が書いている先と、やめるボタン。別の場所への保存は、上の帯の「Save As」。 */
 export function SavingMark({ saving, cancel }: Props) {
+  const { tooltipOf } = useKeyNames();
   if (saving === null) return null;
   return (
     <fieldset className="job" aria-label="長びいている保存">

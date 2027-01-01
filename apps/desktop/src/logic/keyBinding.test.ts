@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { KeyReport, KeyRow } from "../types";
 import type { Press } from "./chord";
 import { bound } from "./keyBinding";
+import { shortcutOf, tooltipOf } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
 import { resolveIn, type Focus } from "./keyPress";
 import { keyRegister } from "./keyRegister";
@@ -52,6 +53,13 @@ test("a letter tells shift apart, and a sign does not", () => {
   expect(hit({ save: ["cmd+shift+b"] }, press("B", { metaKey: true, shiftKey: true }))).toBe("save");
   for (const shiftKey of [false, true])
     expect(hit({ save: ["cmd+*"] }, press("*", { metaKey: true, shiftKey }))).toBe("save");
+});
+
+test("a sign is shown once, and an operation without keys says so", () => {
+  const own = bound(OPERATIONS, report({ save: ["cmd+*"], undo: [] }));
+  expect(tooltipOf("save", own)).toBe("保存 (⌘*)");
+  expect(tooltipOf("undo", own)).toBe("取り消す");
+  expect(shortcutOf("undo", own)).toBe("(キーなし)");
 });
 
 test("every form that the app writes can be pressed", () => {

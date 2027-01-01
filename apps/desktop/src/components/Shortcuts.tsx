@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { Keys } from "../hooks/useKeys";
 import { shortcutRows } from "../logic/keyHelp";
 import { Dialog, type DialogChoice } from "./Dialog";
 
@@ -10,6 +12,7 @@ const CLOSE: readonly DialogChoice<"close">[] = [
  * キーのある操作も、キーの無い操作 (ボタンへの行き方つき) も、同じ操作の CLI も出す。
  */
 export function Shortcuts({ close }: { close: () => void }) {
+  const operations = useContext(Keys);
   return (
     <Dialog title="ショートカット" buttons={CLOSE} escape="close" onChoose={close}>
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 長い表は、ここがスクロールする。Tab でここへ来て、矢印・Space で送れるようにする */}
@@ -24,7 +27,7 @@ export function Shortcuts({ close }: { close: () => void }) {
             </tr>
           </thead>
           <tbody>
-            {shortcutRows().map((row) => (
+            {shortcutRows(operations).map((row) => (
               <tr key={row.id}>
                 <td>{row.label}</td>
                 <td className="keys">{row.keys}</td>

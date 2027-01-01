@@ -1,7 +1,7 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { useId, useMemo } from "react";
 import type { SliceHand } from "../hooks/useSliceHand";
 import { keyArea } from "../logic/keyFocus";
-import { shortcutOf } from "../logic/keyHelp";
 import { lineMarks, linesPath, type SliceRow } from "../logic/sliceStrip";
 import { hitsPath } from "../logic/warpMarkers";
 import { PLOT } from "../logic/waveform";
@@ -12,10 +12,10 @@ interface Props {
   hand: SliceHand;
 }
 
-const KEYS = `${shortcutOf("slice_previous")} / ${shortcutOf("slice_next")} で選び、${shortcutOf("slice_step")} で動かし (${shortcutOf("slice_hop")} で打音の頭へ)、Enter で聞き、${shortcutOf("slice_remove")} で消す`;
-
 /** 波形の上の、切れ目の線の帯。押すと足し、線を押すと選んで、掴む。フォーカスは帯に 1 つだけ置く。 */
 export function SliceStrip({ row, hand }: Props) {
+  const { shortcutOf } = useKeyNames();
+  const keys = `${shortcutOf("slice_previous")} / ${shortcutOf("slice_next")} で選び、${shortcutOf("slice_step")} で動かし (${shortcutOf("slice_hop")} で打音の頭へ)、Enter で聞き、${shortcutOf("slice_remove")} で消す`;
   const id = useId();
   const { chosen } = hand;
   const marks = row === null ? [] : lineMarks(row, chosen);
@@ -29,7 +29,7 @@ export function SliceStrip({ row, hand }: Props) {
       aria-label="切れ目"
       aria-activedescendant={chosen !== null && isMarked ? `${id}${chosen + 1}` : undefined}
       tabIndex={0}
-      title={`押すと、そこに切れ目を足す。切れ目は左右にドラッグ (打音の頭に合う。⌘ で合わせない)。濃い線は、いつも切れるところ — ${KEYS}`}
+      title={`押すと、そこに切れ目を足す。切れ目は左右にドラッグ (打音の頭に合う。⌘ で合わせない)。濃い線は、いつも切れるところ — ${keys}`}
       onPointerDown={hand.press}
       {...hand.handlers}
       {...hand.target}

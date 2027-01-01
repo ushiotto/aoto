@@ -1,6 +1,6 @@
 // どのキーが、どこで、何をするか。押せるものをすべて押して、文字の表にする (src/test/keyTable.test.ts が、置いてある表と比べる)。
 import { LOCAL_OPS, type Area, type LocalOp } from "../logic/localOp";
-import { resolve } from "../logic/keymap";
+import { resolve } from "./defaultKeys";
 import type { Field, Press } from "../logic/keyPress";
 import { view } from "./fixtures";
 

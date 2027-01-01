@@ -5,8 +5,9 @@ import { BREAK } from "../test/clipFixtures";
 import { AT, MARKERS, REFS, warpSong } from "../test/warpFixtures";
 import { commandsOf } from "./action";
 import { focusOf, type Seen } from "./keyFocus";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import { shortcutOf } from "./keyHelp";
+import { OPERATIONS } from "./keymap";
 import { createTrail } from "./markerTrail";
 
 const project = warpSong();
@@ -63,7 +64,7 @@ test("⌘ and the arrows choose the neighbours, only in the strip", () => {
   expect(next).toEqual({ kind: "ui", op: { type: "local", op: "next" } });
   expect(previous).toEqual({ kind: "ui", op: { type: "local", op: "previous" } });
   expect(pressed("ArrowRight", { metaKey: true }, marker, "clip")?.id).not.toBe("warp_marker_next");
-  expect(shortcutOf("warp_marker_next")).toBe("⌘→");
+  expect(shortcutOf("warp_marker_next", OPERATIONS)).toBe("⌘→");
 });
 
 /** そのキーで、続けて動かすもの。 */
@@ -80,7 +81,7 @@ test("the arrows move the chosen marker, and the steps of one choice belong toge
   expect(stepped("ArrowLeft", { shiftKey: true })).toEqual(to(23_952));
   expect(stepped("ArrowRight", { altKey: true })).toEqual(to(30_000));
   expect(stepped("ArrowRight", {}, null)).toEqual([]);
-  expect(shortcutOf("warp_marker_hop")).toBe("⌥← / ⌥→");
+  expect(shortcutOf("warp_marker_hop", OPERATIONS)).toBe("⌥← / ⌥→");
 });
 
 /** 帯 1 つだけが、選んだマーカーを言う画面。 */

@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { fileName } from "../logic/cli";
-import { tooltipOf } from "../logic/keyHelp";
 import type { OperationId } from "../logic/keymap";
 import type { FileAction } from "../logic/fileRequests";
 import { addAudioTrack, addScene, addTrack, tempoText, REDO, stepTempo, UNDO } from "../logic/trackCommands";
@@ -23,6 +23,7 @@ interface Props {
  * ツールチップ (操作の名前とキー) は、キーの登録簿 (src/logic/keymap.ts) から作る。
  */
 export function TopBar({ view, run, runFile, song, showSong }: Props) {
+  const { tooltipOf } = useKeyNames();
   const { project } = view;
   return (
     <header className="bar">
@@ -124,6 +125,7 @@ interface BarButtonProps {
 }
 
 function BarButton({ id, label, onPress }: BarButtonProps) {
+  const { tooltipOf } = useKeyNames();
   return (
     <OpButton operation={id} title={tooltipOf(id)} onClick={onPress}>
       {label}

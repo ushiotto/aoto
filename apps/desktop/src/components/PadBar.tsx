@@ -1,3 +1,4 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { Pads } from "../hooks/usePads";
 import type { Action } from "../logic/action";
 import { layersOn, padName, strengthText } from "../logic/padGrid";
@@ -15,6 +16,7 @@ interface Props {
 
 /** 選んだマスの名前と、聞く・消すボタン。強さで分けたパッドが重なっていれば、どれを直すかも選ぶ。 */
 export function PadBar({ view, track, pads, run }: Props) {
+  const { shortcutOf } = useKeyNames();
   const { choice, pad, pick } = pads;
   const key = noteName(choice.note);
   const layers = layersOn(track, choice.note);
@@ -33,7 +35,7 @@ export function PadBar({ view, track, pads, run }: Props) {
         <OpButton
           operation="pad_remove"
           disabled={pad === null}
-          title="選んだパッドを消す (Delete)"
+          title={`選んだパッドを消す (${shortcutOf("pad_remove")})`}
           onClick={pads.remove}
         >
           消す

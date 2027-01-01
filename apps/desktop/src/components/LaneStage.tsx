@@ -1,6 +1,6 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { useId, useMemo, type CSSProperties, type ReactNode } from "react";
 import type { LaneHand } from "../hooks/useLane";
-import { shortcutOf } from "../logic/keyHelp";
 import type { Lane } from "../logic/lane";
 import { dotsPath, lanePath, marksOf, PLOT, restLine } from "../logic/laneDrawing";
 import { shownCount } from "../logic/lanePoints";
@@ -17,10 +17,10 @@ interface Props {
   children?: ReactNode;
 }
 
-const KEYS = `${shortcutOf("envelope_previous")} / ${shortcutOf("envelope_next")} で点を選び、矢印で動かす (⇧ で細かく)、${shortcutOf("envelope_remove")} で消す`;
-
 /** 線と点の絵。押すと点を足し、点を掴むと動く。 */
 export function LaneStage({ lane, hand, grid, back, children }: Props) {
+  const { shortcutOf } = useKeyNames();
+  const keys = `${shortcutOf("envelope_previous")} / ${shortcutOf("envelope_next")} で点を選び、矢印で動かす (⇧ で細かく)、${shortcutOf("envelope_remove")} で消す`;
   const id = useId();
   const { points, span, head } = hand;
   const { length, scale, target } = lane;
@@ -40,7 +40,7 @@ export function LaneStage({ lane, hand, grid, back, children }: Props) {
       aria-activedescendant={head === null ? undefined : `${id}${head + 1}`}
       tabIndex={0}
       data-target={target.type}
-      title={`押すと点を足す、点をドラッグで動かす (⇧ で細かく)、⌥ を押しながら線を上・下へ引くと曲がる (2 度押すと、まっすぐ) — ${KEYS}`}
+      title={`押すと点を足す、点をドラッグで動かす (⇧ で細かく)、⌥ を押しながら線を上・下へ引くと曲がる (2 度押すと、まっすぐ) — ${keys}`}
       onPointerDown={hand.press}
       {...hand.handlers}
       {...hand.target}

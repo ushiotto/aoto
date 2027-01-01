@@ -1,13 +1,8 @@
-import { useRef } from "react";
+import { Keys } from "../hooks/useKeys";
 import type { Session } from "../hooks/useSession";
-import { useMeterFeed } from "../hooks/useMeters";
 import type { View } from "../types";
-import { Desk } from "./Desk";
-import { Footer } from "./Footer";
+import { Front } from "./Front";
 import { Overlays } from "./Overlays";
-import { PrefsPane } from "./PrefsPane";
-import { TopBar } from "./TopBar";
-import { Transport } from "./Transport";
 
 interface Props {
   view: View;
@@ -19,30 +14,10 @@ interface Props {
  * (窓を閉じる確認、保存の競合、前の起動が残した作業、ショートカットの一覧、音声ファイルの一覧、テイクの一覧、音の書き出し)。ダイアログが出ているあいだ、うしろの画面は操作できない (`inert`)。
  */
 export function Workspace({ view, session }: Props) {
-  const { run, runFile } = session;
-  const meters = useMeterFeed(session.sound.send);
-  const opener = useRef<HTMLButtonElement>(null);
   return (
-    <>
-      <div className="app" inert={session.modal}>
-        <TopBar view={view} run={run} runFile={runFile} song={session.song} showSong={session.showSong} />
-        <Transport view={view} run={run} performing={session.takes.performing} />
-
-        <Desk
-          view={view}
-          session={session}
-          meters={meters}
-          closeBrowser={() => {
-            opener.current?.focus();
-            session.showBrowser(false);
-          }}
-        />
-
-        {session.preferences && <PrefsPane view={view} session={session} />}
-
-        <Footer view={view} session={session} meters={meters} browserOpener={opener} />
-      </div>
+    <Keys value={session.keys.operations}>
+      <Front view={view} session={session} />
       <Overlays session={session} />
-    </>
+    </Keys>
   );
 }

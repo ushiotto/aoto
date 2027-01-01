@@ -106,7 +106,7 @@ export const WARP = [
     "warp_marker_beat",
     "選んだワープのマーカーの拍を打ち込む",
     ["warp_marker_move"],
-    "マーカーの帯で選び、Enter か F2",
+    "マーカーの帯で選び、Enter か {rename}",
   ),
   pointer("warp_marker_delete", "選んだワープのマーカーを、ボタンで消す", ["warp_marker_remove"], IN_WARP),
 ] as const satisfies readonly Operation[];
