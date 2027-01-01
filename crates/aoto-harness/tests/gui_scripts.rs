@@ -1866,6 +1866,43 @@ fn mapped_commands() -> String {
     )
 }
 
+/// 足すと `turning` 番めになるトラックの、マクロの線。先の 1 つは自分の線のほうが勝ち、もう 1 つの自分の線は、クリップの終わりに隠れていて、何も
+/// 動かさない。
+fn turned_by_lines(turning: usize) -> Vec<Command> {
+    let mut setup = vec![Command::TrackAdd {
+        name: "Macro".into(),
+    }];
+    setup.extend([2, 3].map(|position| insert(turning, position, DeviceKind::Saturator)));
+    setup.extend(racked(Host::Track(turning.into()), 1, (2, 3), 1));
+    let (drive, mix) = (ParamId::SatDriveDb, ParamId::SatMix);
+    setup.extend(macro_of(
+        Host::Track(turning.into()),
+        1,
+        (1, "Push", 0.5),
+        &[
+            (2, drive, 0.0, 12.0),
+            (2, mix, 1.0, 0.0),
+            (3, drive, 0.0, 6.0),
+        ],
+    ));
+    setup.push(clip_set(turning, 1, "Turning"));
+    setup.extend([
+        envelope(turning, 1, "macro/1.1", "0:0.5"),
+        envelope(turning, 1, "device_param/2/sat_drive_db", "1:3"),
+        envelope(turning, 1, "device_param/2/sat_mix", "4:0.5"),
+        arrange(turning, 1, 4.0, 4.0),
+    ]);
+    for (target, points) in [("macro/1.1", "0:0"), ("device_param/3/sat_drive_db", "0:1")] {
+        setup.push(Command::EnvelopeSet {
+            track: turning.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("target"),
+            points: vec![points.parse().expect("a point")],
+        });
+    }
+    setup
+}
+
 /// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
 fn driven_cases() -> String {
     let mut session = Session::demo();
@@ -1907,39 +1944,8 @@ fn driven_cases() -> String {
         arrange(2, 3, 8.0, 4.0),
         arrange(3, 3, 6.0, 4.0),
     ]);
-    // マクロの線。先の 1 つは自分の線のほうが勝ち、もう 1 つの自分の線は、クリップの終わりに隠れていて、何も動かさない。
     let turning = last + 1;
-    setup.push(Command::TrackAdd {
-        name: "Macro".into(),
-    });
-    setup.extend([2, 3].map(|position| insert(turning, position, DeviceKind::Saturator)));
-    setup.extend(racked(Host::Track(turning.into()), 1, (2, 3), 1));
-    let (drive, mix) = (ParamId::SatDriveDb, ParamId::SatMix);
-    setup.extend(macro_of(
-        Host::Track(turning.into()),
-        1,
-        (1, "Push", 0.5),
-        &[
-            (2, drive, 0.0, 12.0),
-            (2, mix, 1.0, 0.0),
-            (3, drive, 0.0, 6.0),
-        ],
-    ));
-    setup.push(clip_set(turning, 1, "Turning"));
-    setup.extend([
-        envelope(turning, 1, "macro/1.1", "0:0.5"),
-        envelope(turning, 1, "device_param/2/sat_drive_db", "1:3"),
-        envelope(turning, 1, "device_param/2/sat_mix", "4:0.5"),
-        arrange(turning, 1, 4.0, 4.0),
-    ]);
-    for (target, points) in [("macro/1.1", "0:0"), ("device_param/3/sat_drive_db", "0:1")] {
-        setup.push(Command::EnvelopeSet {
-            track: turning.into(),
-            scene: LineHome::Song,
-            target: target.parse().expect("target"),
-            points: vec![points.parse().expect("a point")],
-        });
-    }
+    setup.extend(turned_by_lines(turning));
     for command in &setup {
         session.dispatch(command).expect("command");
     }
