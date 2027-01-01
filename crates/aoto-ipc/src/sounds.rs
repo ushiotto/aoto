@@ -2,9 +2,10 @@
 //!
 //! ここにあるのは型だけ。フォルダを読むのも、探すのも、`aoto_file::sounds`。
 
+use aoto_core::Bpm;
 use serde::{Deserialize, Serialize};
 
-use crate::DiskRefusal;
+use crate::{DiskRefusal, SoundTempo};
 
 /// 音のフォルダの依頼 (`sound_*`) への答え。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +26,10 @@ pub struct SoundReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub outline: Option<SoundOutline>,
+    /// `sound_tempo` の答え。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tempo: Option<SoundTempo>,
 }
 
 /// 見つけた音 1 つの、波形の絵。
@@ -239,6 +244,10 @@ pub struct SoundEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub shape: Option<SoundShape>,
+    /// 名前に書いてあるテンポ ([`Bpm::in_file_name`])。音は聞いていない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub named_bpm: Option<Bpm>,
     /// 取り込めないなら、その理由。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

@@ -99,6 +99,7 @@ impl Request {
             | Self::SampleOutline { .. }
             | Self::TableOutline { .. }
             | Self::ClipDetail { .. }
+            | Self::ClipTempo { .. }
             | Self::LineDetail { .. }
             | Self::AudioStatus
             | Self::AudioDevices
@@ -114,6 +115,7 @@ impl Request {
             | Self::SoundFolders
             | Self::SoundSearch { .. }
             | Self::SoundOutline { .. }
+            | Self::SoundTempo { .. }
             | Self::Export { .. } => RequestClass::Check,
             Self::PresetSave { .. }
             | Self::PresetRename { .. }

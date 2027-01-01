@@ -179,7 +179,7 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "sample_outline", asset: Ref<AssetId>, part?: OutlinePart, } | { "op": "table_outline", asset: Ref<AssetId>, } | { "op": "clip_detail", track: Ref<TrackId>, scene: ClipRef, } | { "op": "line_detail", track: Host<Ref<TrackId>>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "meter_reset" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, input?: InputChange, } | { "op": "audio_restart", } | { "op": "midi_status" } | { "op": "midi_set", inputs: MidiInputs, } | { "op": "midi_send", bytes: Array<number>, } | { "op": "midi_learn", target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>, MacroRef> | null, only?: number, 
+expected_revision?: Revision, } | { "op": "sample_outline", asset: Ref<AssetId>, part?: OutlinePart, } | { "op": "table_outline", asset: Ref<AssetId>, } | { "op": "clip_detail", track: Ref<TrackId>, scene: ClipRef, } | { "op": "clip_tempo", track: Ref<TrackId>, scene: ClipRef, } | { "op": "line_detail", track: Host<Ref<TrackId>>, target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>, } | { "op": "job_status", job: JobId, } | { "op": "job_cancel", job?: JobId, } | { "op": "audio_status" } | { "op": "audio_devices" } | { "op": "meters" } | { "op": "meter_reset" } | { "op": "audio_set", device?: DeviceChoice, sample_rate?: RateChoice, buffer?: BufferChoice, pair?: ChannelPair, input?: InputChange, } | { "op": "audio_restart", } | { "op": "midi_status" } | { "op": "midi_set", inputs: MidiInputs, } | { "op": "midi_send", bytes: Array<number>, } | { "op": "midi_learn", target: MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>, MacroRef> | null, only?: number, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
@@ -335,7 +335,7 @@ min_seconds?: number, max_seconds?: number,
 /**
  * サンプリングレート (Hz)。
  */
-sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "bounce", order: BounceOrder, 
+sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "sound_tempo", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "bounce", order: BounceOrder, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

@@ -28,8 +28,8 @@ use aoto_core::{
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, ExportError, FileError, Identify, Identity};
 use aoto_ipc::strategies::{
-    aim, any_request, bounced_and_saved, sliced_and_saved, ANOTHER_DOCUMENT, AUDIO_DEVICES,
-    JOURNALS, MIDI_PORTS,
+    aim, any_request, bounced_and_cut, bounced_and_saved, sliced_and_saved, ANOTHER_DOCUMENT,
+    AUDIO_DEVICES, JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
@@ -497,6 +497,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SampleOutline { .. }
         | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::ClipTempo { .. }
         | Request::LineDetail { .. }
         | Request::AssetsImport { .. }
         | Request::AssetImport { .. }
@@ -547,6 +548,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundTempo { .. }
         | Request::Export { .. }
         | Request::PresetLoad { .. }
         | Request::PresetRename { .. }
@@ -1512,6 +1514,7 @@ proptest! {
         requests in prop::collection::vec(prop_oneof![
             15 => any_request(Workspace::placeholders()).prop_map(|request| vec![request]),
             1 => bounced_and_saved(Workspace::placeholders()),
+            1 => bounced_and_cut(Workspace::placeholders()),
             1 => sliced_and_saved(Workspace::placeholders()),
         ], 0..40).prop_map(|steps| steps.concat()),
         // 書きかけを置く名前に、もとから別のファイルがある場所。
@@ -1811,7 +1814,7 @@ proptest! {
                 | Request::AssetUnused
                 | Request::SampleOutline { .. }
                 | Request::TableOutline { .. }
-                | Request::ClipDetail { .. }
+                | Request::ClipDetail { .. } | Request::ClipTempo { .. }
                 | Request::LineDetail { .. }
                 | Request::AssetPurge { .. }
                 | Request::AssetRestore { .. }
@@ -1827,7 +1830,7 @@ proptest! {
  | Request::ClipHear { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::MidiRead { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::MeterReset | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
-                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
+                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::SoundTempo { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetsImport { .. }
@@ -1872,7 +1875,7 @@ proptest! {
             );
             match &request {
                 // このアプリは、音を読み込まない。
-                Request::SampleOutline { .. } | Request::TableOutline { .. } => {
+                Request::SampleOutline { .. } | Request::TableOutline { .. } | Request::ClipTempo { .. } => {
                     prop_assert!(false, "読み込んでいない音の絵が返りました: {:?}", request);
                 }
                 Request::ClipDetail { track, scene } => {
@@ -1903,7 +1906,7 @@ proptest! {
                 // このアプリは、音のフォルダを持たない (あるときのことは `tests/sounds.rs`)。
                 Request::SoundFolders
                 | Request::SoundSearch { .. }
-                | Request::SoundOutline { .. } => {
+                | Request::SoundOutline { .. } | Request::SoundTempo { .. } => {
                     prop_assert!(false, "音のフォルダのないアプリで通りました: {:?}", request);
                 }
                 // 書き出しは、文書もほかのファイルも変えない。
@@ -1944,14 +1947,14 @@ proptest! {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
                 }
                 // ファイルのある音は、バウンスしたものと、それを切ったものだけ。尋ねただけなら、何も変わらない。切ったなら、編集が 1 つで、
-                // トラックが 1 本増え、切った音が置かれる (波形の中身は `tests/assets/cuts.rs`)。
+                // 頼んだトラックの音源が替わり (トラックは増えない)、切った音が置かれる (波形の中身は `tests/assets/cuts.rs`)。
                 Request::TableCut { order, .. } => {
                     let TableSource::Asset { asset } = &order.source else {
                         panic!("音声でないファイルを切りました: {request:?}");
                     };
                     let cut = was.project().asset(*asset).expect("the sound").source.content;
                     prop_assert!(made.contains(&cut), "ない音を切りました: {:?}", request);
-                    let own = session.project().tracks.last().map(|own| own.id);
+                    let own = was.project().track(order.track).map(|own| own.id).ok();
                     let told = table_cut.map(|own| own.track);
                     let now = workspace.files();
                     let mut expected = files;
@@ -1962,7 +1965,8 @@ proptest! {
                         prop_assert_eq!(document.generation(), before.generation());
                         prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
                         prop_assert_eq!(session.undo_depth(), was.undo_depth() + 1);
-                        prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len() + 1);
+                        prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len());
+                        prop_assert!(own.is_some());
                         prop_assert_eq!(told, Some(own));
                         made.extend(session.asset_contents().difference(&was.asset_contents()));
                         if let Some(path) = document.path() {
@@ -2227,7 +2231,7 @@ proptest! {
                     | Request::AssetUnused
                     | Request::SampleOutline { .. }
                     | Request::TableOutline { .. }
-                    | Request::ClipDetail { .. }
+                    | Request::ClipDetail { .. } | Request::ClipTempo { .. }
                     | Request::LineDetail { .. }
                     | Request::AudioStatus
                     | Request::AudioDevices
@@ -2240,7 +2244,7 @@ proptest! {
                     | Request::PresetList
                     | Request::SoundFolders
                     | Request::SoundSearch { .. }
-                    | Request::SoundOutline { .. }
+                    | Request::SoundOutline { .. } | Request::SoundTempo { .. }
                     | Request::Export { .. }
                     | Request::ClipSlice { order: SliceOrder { dry_run: true, .. }, .. }
                     | Request::TableCut { order: TableCutOrder { dry_run: true, .. }, .. }
@@ -2595,6 +2599,7 @@ impl Workspace {
             | Request::SampleOutline { .. }
             | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::ClipTempo { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
@@ -2642,6 +2647,7 @@ impl Workspace {
             | Request::SoundFolders
             | Request::SoundSearch { .. }
             | Request::SoundOutline { .. }
+            | Request::SoundTempo { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }

@@ -116,6 +116,13 @@ pub(crate) fn sound_outline(seen: &str) -> Request {
     }
 }
 
+pub(crate) fn sound_tempo(seen: &str) -> Request {
+    Request::SoundTempo {
+        path: Path::new(SOUNDS).join(SOUND),
+        seen: SoundSeen(seen.to_owned()),
+    }
+}
+
 pub(crate) fn sound_import(seen: &str) -> Request {
     Request::AssetImport {
         path: Path::new(SOUNDS).join(SOUND),

@@ -244,6 +244,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::SampleOutline { .. }
         | Request::TableOutline { .. }
         | Request::ClipDetail { .. }
+        | Request::ClipTempo { .. }
         | Request::LineDetail { .. }
         | Request::AssetPurge { .. }
         | Request::AssetRestore { .. }
@@ -287,6 +288,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundTempo { .. }
         | Request::SoundStop
         | Request::MeterReset
         | Request::SoundPlaySet { .. } => request,

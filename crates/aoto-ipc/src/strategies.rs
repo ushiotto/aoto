@@ -418,8 +418,11 @@ pub fn assets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => (0_usize..3, proptest::option::of(outline_part()))
             .prop_map(|(asset, part)| Request::SampleOutline { asset: asset.into(), part }),
         1 => (0_usize..3).prop_map(|asset| Request::TableOutline { asset: asset.into() }),
-        1 => (0_usize..4, 0_usize..4)
-            .prop_map(|(track, scene)| Request::ClipDetail { track: track.into(), scene: scene.into() }),
+        1 => (0_usize..4, 0_usize..4, any::<bool>())
+            .prop_map(|(track, scene, tempo)| {
+                let (track, scene) = (track.into(), scene.into());
+                if tempo { Request::ClipTempo { track, scene } } else { Request::ClipDetail { track, scene } }
+            }),
         1 => (0_usize..4, line_target()).prop_map(|(track, target)| Request::LineDetail { track: track.into(), target }),
         1 => expected().prop_map(|expected| Request::AssetPurge { expected }),
     ]
@@ -590,12 +593,21 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             path: path.into(),
             seen: seen.into(),
         });
+    let tempo = (
+        prop::sample::select(vec!["a.wav", "/x/é.wav"]),
+        "[0-9a-f]{0,4}",
+    )
+        .prop_map(|(path, seen)| Request::SoundTempo {
+            path: path.into(),
+            seen: seen.into(),
+        });
     prop_oneof![
         1 => Just(Request::SoundFolders),
         1 => add.boxed(),
         1 => remove.boxed(),
         1 => expected().prop_map(|expected| Request::SoundScan { expected }).boxed(),
         1 => outline.boxed(),
+        1 => tempo.boxed(),
         2 => search.boxed(),
     ]
 }
@@ -914,6 +926,35 @@ pub fn bounced_and_saved(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Reque
         let saves = std::iter::once(first).chain(again);
         std::iter::once(bounce).chain(saves).collect()
     })
+}
+
+/// [`bounced_and_saved`] のあとで、その音から表を切る。ばらばらに作った依頼では、ほんとうにある音を切ることが、めったにない。
+///
+/// # Panics
+///
+/// `paths` が空のとき。
+pub fn bounced_and_cut(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Request>> {
+    let cut = (1_usize..4, 1_usize..4, any::<bool>()).prop_map(|(asset, track, dry_run)| {
+        let order = TableCutOrder {
+            source: TableSource::Asset {
+                asset: asset.into(),
+            },
+            track: track.into(),
+            start: None,
+            end: None,
+            cycle: TableCycle::Pitch,
+            waves: 1,
+            fade: 0.0,
+            dry_run,
+            outline: false,
+        };
+        let expected = Expected::NOTHING;
+        Request::TableCut { order, expected }
+    });
+    // 同じ音を 2 度切ることもある。
+    let cuts = prop::collection::vec(cut, 1..4);
+    (bounced_and_saved(paths), cuts)
+        .prop_map(|(before, cuts)| before.into_iter().chain(cuts).collect())
 }
 
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す

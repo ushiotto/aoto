@@ -7,6 +7,7 @@ import type { BounceReport } from "./BounceReport";
 import type { ChainHearing } from "./ChainHearing";
 import type { Clip } from "./Clip";
 import type { ClipParamDescriptor } from "./ClipParamDescriptor";
+import type { ClipTempo } from "./ClipTempo";
 import type { DocumentId } from "./DocumentId";
 import type { DroppedEnvelope } from "./DroppedEnvelope";
 import type { DroppedMacroTarget } from "./DroppedMacroTarget";
@@ -227,6 +228,10 @@ sample_outline?: SampleOutline,
  * `table-outline` の答え: 表の、並んだ波形の絵 ([`TableOutline`])。ほかの依頼への答えにはない。
  */
 table_outline?: TableOutline, 
+/**
+ * `clip-tempo` の答え: クリップの音の、推定したテンポ。ほかの依頼への答えには無い。
+ */
+clip_tempo?: ClipTempo, 
 /**
  * `clip-detail` の答え: クリップ 1 つの中身。ほかの依頼への答えにはない。
  */

@@ -29,10 +29,17 @@ type Start<W> = Box<dyn FnMut(W) -> Result<(), String> + Send>;
 /// 答えを待っている頼み。
 pub(crate) struct Asked<W> {
     pub(crate) id: JobId,
+    pub(crate) kind: JobKind,
     pub(crate) request: Request,
     pub(crate) progress: Arc<Progress>,
     /// まだスレッドに渡していないなら、渡すもの。
     pub(crate) held: Option<W>,
+}
+
+impl<W> Asked<W> {
+    fn job(&self) -> Job {
+        shown(self.id, self.kind, JobState::Running, &self.progress)
+    }
 }
 
 /// スレッドが、いま進めているもの。
@@ -47,7 +54,6 @@ struct Going {
 
 pub(crate) struct Lane<W> {
     line: Line,
-    kind: JobKind,
     /// 進める先。なければ、依頼の中で続けて行う。
     start: Option<Start<W>>,
     asked: VecDeque<Asked<W>>,
@@ -57,10 +63,9 @@ pub(crate) struct Lane<W> {
 }
 
 impl<W> Lane<W> {
-    pub(crate) const fn new(line: Line, kind: JobKind) -> Self {
+    pub(crate) const fn new(line: Line) -> Self {
         Self {
             line,
-            kind,
             start: None,
             asked: VecDeque::new(),
             going: None,
@@ -96,17 +101,13 @@ impl<W> Lane<W> {
 
     /// 答えを待っている頼みのうち、いちばん新しいもの。
     pub(crate) fn newest(&self) -> Option<Job> {
-        self.asked.back().map(|asked| self.job(asked))
+        self.asked.back().map(Asked::job)
     }
 
     /// 答えを待っている頼み `id`。
     pub(crate) fn find(&self, id: JobId) -> Option<Job> {
         let asked = self.asked.iter().find(|asked| asked.id == id)?;
-        Some(self.job(asked))
-    }
-
-    fn job(&self, asked: &Asked<W>) -> Job {
-        shown(asked.id, self.kind, JobState::Running, &asked.progress)
+        Some(asked.job())
     }
 
     /// 頼みを、列のうしろに足す。
@@ -159,7 +160,7 @@ impl<W> Lane<W> {
         }
         jobs.remember(
             self.line,
-            (asked.id, self.kind, asked.progress),
+            (asked.id, asked.kind, asked.progress),
             Err(Arc::clone(error)),
         );
         self.ended.push((asked.id, Arc::clone(error)));
