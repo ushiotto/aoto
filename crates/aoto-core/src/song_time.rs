@@ -3,8 +3,8 @@
 //! 拍子は途中で変わり、テンポも変わるようになる (#306)。位置を言わずに 1 つの値を使うところは、そのとき黙って
 //! 間違える: 頭から鳴らしたときと、途中から鳴らしたときで、音が違う。だから、計画は [`SongTime`] だけを持ち、値を直に持たない。
 //!
-//! 例外は [`Tempo::of_the_whole_song`] だけ。テンポが途中で変わると正しくなくなる計算が使うもので、変えられるようになる前に、
-//! 使うところと一緒に消す。
+//! 曲の 1 つのテンポを聞く口はない。曲の頭のもの ([`Project::tempo_at_start`]) を使ってよいのは、曲の頭そのものと、曲に置かれていない
+//! ものだけ。
 
 use std::sync::Arc;
 
@@ -80,13 +80,6 @@ impl Project {
     /// 使ってよいのは、曲の頭そのもの (曲の頭に書くテンポ) と、曲に置かれていないもの (スロットのクリップの長さなど) だけ。
     #[must_use]
     pub const fn tempo_at_start(&self) -> f64 {
-        self.tempo
-    }
-
-    /// 曲のどこでも同じテンポ。[`Tempo::of_the_whole_song`] と同じ例外で、同じときに消す。[`Bpm`] に丸める前の値なので、書き出す長さが
-    /// 1 フレームもずれない。
-    #[must_use]
-    pub const fn tempo_of_the_whole_song(&self) -> f64 {
         self.tempo
     }
 
@@ -204,13 +197,6 @@ impl Tempo {
             .iter()
             .map(|change| change.bpm)
             .fold(self.bpm, Bpm::max)
-    }
-
-    /// 曲のどこでも同じテンポ。曲の途中で変えられるようになる前に、消す (#306): 使っているのは、拍の長さを計画を作るときに
-    /// 決めているもの (線の急なところ) と、書き出し、バウンス、切れるクリップの警告。
-    #[must_use]
-    pub const fn of_the_whole_song(&self) -> Bpm {
-        self.bpm
     }
 }
 

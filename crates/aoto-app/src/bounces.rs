@@ -277,6 +277,7 @@ impl Bouncing {
                 turns,
                 settled,
             } => {
+                // 曲に置かれていないので、曲の頭のテンポで鳴らす。途中の変化を持つようになったら、写しからは消す (#306)。
                 // 回るのは、このシーンだけ: フォローアクションで、ほかへ移らない。拍で回る LFO が戻らないように、曲のループも切る。
                 own.transport.loop_range.enabled = false;
                 for clip in own.tracks.iter_mut().flat_map(|it| &mut it.clips).flatten() {
@@ -354,7 +355,8 @@ impl Bouncing {
             } => {
                 let turns = if *settled { 1 } else { *turns };
                 let scene = SceneRef::from(*scene);
-                all.extend(self.sounding((track, scene), asset, laps(clip, turns).to_f64()));
+                let length = laps(clip, turns).to_f64();
+                all.extend(self.sounding((track, scene), asset, (length, self.pace.steady())));
                 all.push(Command::ClipSetLaunchMode {
                     track,
                     scene: scene.into(),
@@ -418,14 +420,14 @@ impl Bouncing {
 
     /// 空のスロットに、`asset` を頭から `beats` 拍鳴らすクリップを置く編集。
     ///
-    /// 鳴らした曲のテンポがどこでも同じなら、それを音のテンポにしてワープを入れる: 曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴り、
-    /// あとでテンポを変えれば、ついていく。途中で変わったなら、音のテンポは 1 つではないので、入れない: 書いた音がそのまま鳴るが、あとでテンポを
-    /// 変えても、ついていかない。
+    /// 鳴らしたテンポ `steady` が 1 つなら、それを音のテンポにしてワープを入れる: 曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴り、
+    /// あとでテンポを変えれば、ついていく。途中で変わったなら (`None`)、入れない: 書いた音がそのまま鳴るが、あとでテンポを変えても、
+    /// ついていかない。
     fn sounding(
         &self,
         (track, scene): (TrackRef, SceneRef),
         asset: usize,
-        beats: f64,
+        (beats, steady): (f64, Option<f64>),
     ) -> Vec<Command> {
         let mut all = vec![Command::ClipSetAudio {
             track,
@@ -433,7 +435,7 @@ impl Bouncing {
             asset: asset.into(),
             name: Some(tidy_name(&self.source.name, "")),
         }];
-        all.extend(self.pace.steady().map(|bpm| Command::ClipSetWarpTempo {
+        all.extend(steady.map(|bpm| Command::ClipSetWarpTempo {
             track,
             scene: scene.into(),
             bpm,
@@ -460,6 +462,8 @@ impl Bouncing {
         } else {
             end.to_f64()
         };
+        let steady = Beats::from_f64(end).ok();
+        let steady = steady.and_then(|end| self.pace.steady_until(end));
         // 曲の配置は、スロットのクリップの写し。置いたら、スロットは空ける。
         let scene = SceneRef::from(1);
         let mut all = Vec::new();
@@ -470,7 +474,7 @@ impl Bouncing {
                 break;
             }
             let length = (end - start).clamp(MIN_PLACEMENT.to_f64(), MAX_CLIP_BEATS);
-            all.extend(self.sounding((track, scene), asset, length));
+            all.extend(self.sounding((track, scene), asset, (length, steady)));
             all.push(Command::ClipSetStart {
                 track,
                 scene: scene.into(),
@@ -849,7 +853,49 @@ impl<F: Files> Kept<'_, '_, F> {
 
 #[cfg(test)]
 mod tests {
+    use aoto_core::{Bpm, Tempo, TempoChange, TempoMap};
+
     use super::*;
+
+    /// 曲のバウンスは、鳴らしたところでテンポが変わるときだけ、ワープを入れない。続きの配置は、どちらでも、書いた音の、その拍のフレームから鳴る。
+    #[test]
+    fn a_bounce_over_a_change_of_tempo_is_not_warped() {
+        let source = Session::demo().project().tracks[0].clone();
+        let bpm = |own| Bpm::new(own).expect("a tempo");
+        let rate = 1_000;
+        let bounced = |change: f64, end: f64| {
+            let end = Beats::from_f64(end).expect("beats");
+            let change = TempoChange {
+                at: Beats::from_f64(change).expect("beats"),
+                bpm: bpm(60.0),
+            };
+            let map = TempoMap::new(bpm(120.0), vec![change]).expect("in order");
+            let own = Bouncing {
+                source: source.clone(),
+                pace: SongPace::new(Tempo::changing(map), 120.0),
+                what: What::Song { end },
+                replace: false,
+                sample_rate: rate,
+            };
+            let made = own.stand_in(own.pace.frame(end, rate));
+            let all = own.placed(end, (1.into(), 1), &made);
+            let warps = all.iter().filter_map(|own| match own {
+                Command::ClipSetWarpTempo { bpm, .. } => Some(*bpm),
+                _ => None,
+            });
+            let starts = all.iter().filter_map(|own| match own {
+                Command::ClipSetStart { frame, .. } => Some(*frame),
+                _ => None,
+            });
+            (warps.collect::<Vec<_>>(), starts.collect::<Vec<_>>())
+        };
+        // 1 拍は、変化の前が 500 フレーム、あとが 1,000。配置は 1,024 拍ごと。
+        let second = 24 * 500 + 1_000 * 1_000;
+        assert_eq!(bounced(24.0, 1_030.0), (vec![], vec![0, second]));
+        let straight = (vec![120.0; 2], vec![0, 512_000]);
+        assert_eq!(bounced(1_030.0, 1_030.0), straight);
+        assert_eq!(bounced(1_029.0, 1_030.0), (vec![], vec![0, 512_000]));
+    }
 
     /// 「N 周したら」は、書いた周の数で割る。割り切れないものと、ほかのクリップへ移るものは、移さない。
     #[test]

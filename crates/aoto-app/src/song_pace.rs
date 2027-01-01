@@ -38,6 +38,14 @@ impl SongPace {
         }
     }
 
+    /// 曲の頭から、拍 `until` より前までのあいだ、どこでも同じなら、そのテンポ。
+    pub(crate) fn steady_until(&self, until: Beats) -> Option<f64> {
+        let first = self.tempo.after(Beats::ZERO).first();
+        first
+            .is_none_or(|own| own.at >= until)
+            .then_some(self.start)
+    }
+
     /// 曲の頭から鳴らした音で、`beat` を含むフレーム。
     pub(crate) fn frame(&self, beat: Beats, rate: u32) -> u64 {
         frame_in(&self.tempo, beat, rate)
@@ -94,6 +102,9 @@ mod tests {
     fn frames_and_beats_follow_every_change() {
         let own = song(&[(2.0, 60.0), (4.0, 240.0)]);
         assert_eq!(own.steady(), None);
+        let until = |beat| own.steady_until(Beats::from_f64(beat).expect("beats"));
+        assert_eq!(until(2.0), Some(120.0), "変化の手前まで");
+        assert_eq!(until(2.01), None);
         for (beat, frame) in [
             (0.0, 0),
             (1.0, 24_000),
