@@ -27,7 +27,7 @@ use aoto_core::{
     TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::{frame_of, song_frames, Engine, Play};
+use aoto_engine::{frame_in, frame_of, frames_to, song_frames, Engine, Play};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use sampler_support::*;
@@ -492,8 +492,7 @@ impl Case {
         }
     }
 
-    /// この曲の計画。
-    fn plan(&self, studio: &Studio) -> RenderPlan {
+    fn song_tempo(&self) -> Tempo {
         let bpm = |tempo| Bpm::new(f64::from(tempo) / 100.0).expect("a tempo");
         let changes = self.reader().tempos.into_iter().skip(1);
         let changes = changes.map(|(from, tempo)| TempoChange {
@@ -501,7 +500,12 @@ impl Case {
             bpm: bpm(tempo),
         });
         let map = TempoMap::new(bpm(self.tempo), changes.collect()).expect("in order");
-        let tempo = Tempo::changing(map);
+        Tempo::changing(map)
+    }
+
+    /// この曲の計画。
+    fn plan(&self, studio: &Studio) -> RenderPlan {
+        let tempo = self.song_tempo();
         RenderPlan::with_tempo(
             tempo,
             aoto_core::Generation::FIRST,
@@ -633,6 +637,23 @@ proptest! {
         prop_assert_eq!(long, Some(reader.time(end).ceil()));
         let frame = frame_of(project, Beats::from_ticks(spot), case.rate);
         prop_assert_eq!(i128::from(frame), Leg::at(0, 0).holds(&reader, spot));
+    }
+
+    /// 途中でテンポの変わる曲でも。変化のある拍そのものと、その隣の tick も見る。
+    #[test]
+    fn a_song_of_changing_tempo_is_as_long_as_the_reader_says(
+        case in changing(),
+        spots in prop::collection::vec(place(40), 1..6),
+    ) {
+        let (reader, tempo) = (case.reader(), case.song_tempo());
+        let changes = reader.tempos.iter().skip(1).flat_map(|(at, _)| [at - 1, *at, at + 1]);
+        for spot in changes.chain(spots) {
+            let beat = Beats::from_ticks(spot);
+            let long = i128::from(frames_to(&tempo, beat, case.rate));
+            prop_assert_eq!(long, reader.time(spot).ceil(), "{}", spot);
+            let frame = i128::from(frame_in(&tempo, beat, case.rate));
+            prop_assert_eq!(frame, Leg::at(0, 0).holds(&reader, spot), "{}", spot);
+        }
     }
 }
 

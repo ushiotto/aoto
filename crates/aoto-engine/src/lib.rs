@@ -84,7 +84,7 @@ use route::Cue;
 use row::RowClock;
 use serde::Serialize;
 use slots::{Clock, Slots, Whose};
-pub use song::{frame_of, song_end, song_frames, Play};
+pub use song::{frame_in, frame_of, frames_to, song_end, song_frames, Play};
 use stems::Taps;
 use stream::{signed, Flow};
 use strip::{Master, Paces, Quiet};
