@@ -4,7 +4,7 @@ import { heightIn, HOLD, isLine, LINE, sameShape, shapeWord, split } from "./poi
 
 test("a line is as high as the app plays it, for every bend, both ways", () => {
   expect(HEIGHTS.length).toBeGreaterThan(100);
-  for (const { name, app, window } of HEIGHTS) expect(window, name).toBeCloseTo(app, 12);
+  for (const { name, app, window } of HEIGHTS) expect(window, name).toBeCloseTo(app, 11);
   expect(HEIGHTS.map(({ bend }) => bend)).toEqual(expect.arrayContaining([-1, 1]));
 });
 

@@ -37,6 +37,8 @@
 
 #[path = "engine_tables/bends.rs"]
 mod bends;
+#[path = "engine_tables/digits.rs"]
+mod digits;
 #[path = "engine_tables/limits.rs"]
 mod limits;
 #[path = "engine_tables/macro_reaches.rs"]
@@ -1320,6 +1322,10 @@ fn export_bindings_engine_tables() {
         ("CLIP_LIMIT.ts", clip_limit()),
         ("WAVE_SHAPES.ts", wave_shapes::wave_shapes(header())),
     ];
+    for (name, text) in &tables {
+        digits::check(name, text);
+    }
+    digits::check_the_list(&tables);
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;
     };
