@@ -26,6 +26,7 @@
 //! 回した量で送るつまみ (端のないエンコーダー) は、**いまの値から** 動かす ([`Mapping::stepped`]): 位置がないので、跳ばない。
 
 mod source;
+mod target_now;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -43,7 +44,6 @@ use crate::mixer::MixParam;
 use crate::parameters::{ParamError, ParamId, ParamValue, Range, Scaling};
 use crate::project::{Project, SameBits};
 use crate::routing::RoutingError;
-use crate::target::LineTarget;
 use crate::value_error::ValueError;
 
 pub use source::{control_of, share_of, share_of_pair, MapControl, MapSource};
@@ -520,30 +520,6 @@ impl Mapping {
         Some(dial.share(range, Self::number_of(dial, value)?))
     }
 
-    /// 先を、線の先として。操作の割り当てなら `None`。
-    #[must_use]
-    pub fn line_target(&self) -> Option<(Host<TrackId>, LineTarget)> {
-        Some(match self.target {
-            MapTarget::DeviceParam {
-                track,
-                device,
-                param,
-            } => (track, LineTarget::DeviceParam { device, param }),
-            MapTarget::TrackMix { track, param } => {
-                (Host::Track(track), LineTarget::TrackMix { param })
-            }
-            MapTarget::SendLevel { track, to } => {
-                (Host::Track(track), LineTarget::SendLevel { to })
-            }
-            MapTarget::MasterVolume => {
-                let param = MixParam::VolumeDb;
-                (Host::Master, LineTarget::TrackMix { param })
-            }
-            MapTarget::Macro { track, r#macro } => (track, LineTarget::Macro { r#macro }),
-            _ => return None,
-        })
-    }
-
     /// 値の数。選択肢なら、番号 (1 始まり)。
     fn number_of(dial: Dial, value: ParamValue) -> Option<f32> {
         match (value, dial) {
@@ -580,41 +556,6 @@ impl Mapping {
         let mut targets = own.targets.iter();
         let led = targets.find(|led| led.device == device && led.param == param)?;
         Some(ParamValue::Number(led.at(value.number()?)))
-    }
-
-    /// 先の、いまの値。操作の割り当てか、先がなければ `None`。
-    #[must_use]
-    pub fn current(&self, project: &Project) -> Option<ParamValue> {
-        let track = |id: TrackId| project.tracks.iter().find(|track| track.id == id);
-        match self.target {
-            MapTarget::DeviceParam {
-                track: on,
-                device,
-                param,
-            } => {
-                let chain = match on {
-                    Host::Master => &project.master.devices,
-                    Host::Track(on) => &track(on)?.devices,
-                };
-                let found = chain.iter().find(|own| own.id == device)?;
-                found.settings.get(param)
-            }
-            MapTarget::TrackMix { track: on, param } => {
-                Some(ParamValue::Number(track(on)?.strip.get(param)))
-            }
-            MapTarget::SendLevel { track: on, to } => {
-                Some(ParamValue::Number(track(on)?.send_to(to)?.level_db))
-            }
-            MapTarget::MasterVolume => Some(ParamValue::Number(project.master.volume_db)),
-            MapTarget::Macro {
-                track: on,
-                r#macro: id,
-            } => {
-                let found = project.find_macro(on.into(), MacroRef::Id { id }).ok()?;
-                Some(ParamValue::Number(found.value))
-            }
-            _ => None,
-        }
     }
 
     /// 先を `value` にするコマンド。画面のつまみが送るものと同じ。操作の割り当てなら `None`。

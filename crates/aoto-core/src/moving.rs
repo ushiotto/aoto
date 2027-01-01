@@ -6,11 +6,11 @@
 //! - 起動したクリップが鳴っているトラックでは、そのクリップの線だけ。
 //! - 曲を鳴らしているトラックでは、その位置の配置の線が先で、なければ曲の線。リターン・グループ・マスターは、いつも曲。
 //! - 止まっているあいだは、曲の線だけ。クリップと配置の線は、何も動かしていない。
-//! - 同じところ (クリップ 1 つか、曲) では、先の線があればそれが、なければ、先を回すマクロの線を開いたもの ([`opened`])。
+//! - 同じところ (クリップ 1 つか、曲) では、先の線があればそれが、なければ、先を回すマクロの線を開いたもの ([`opened_to`])。
 
 use crate::envelope::{line_to, value_on};
 use crate::ids::{Host, TrackId};
-use crate::opened::{mover, opened};
+use crate::opened::{mover, opened_to};
 use crate::parameters::ParamValue;
 use crate::project::{Clip, Project};
 use crate::runtime::{LaunchReport, Runtime};
@@ -102,12 +102,10 @@ impl Moment<'_> {
         target: LineTarget,
         at: Beats,
     ) -> Option<ParamValue> {
-        let Ok(own) = target.straight() else {
-            return value_on(target, &line_to(lines, target)?.points, at);
+        let own = match target.straight() {
+            Ok(own) => opened_to(lines, self.project.racks_of(track), own)?,
+            Err(_) => line_to(lines, target)?.clone(),
         };
-        mover(lines, self.project.racks_of(track), own)?;
-        let all = opened(lines, self.project.racks_of(track));
-        let line = all.iter().find(|line| line.target == own)?;
-        value_on(target, &line.points, at)
+        value_on(target, &own.points, at)
     }
 }
