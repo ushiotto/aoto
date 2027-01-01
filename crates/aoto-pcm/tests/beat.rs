@@ -9,6 +9,8 @@
 mod material;
 #[path = "beat/score.rs"]
 mod score;
+#[path = "beat/second.rs"]
+mod second;
 #[path = "beat/sounds.rs"]
 mod sounds;
 #[path = "beat/wide.rs"]
@@ -44,7 +46,7 @@ fn answer(case: &Case) -> Answer {
     let mut finder = BeatFinder::new(1, rate).expect("mono");
     finder.push(&case.samples);
     let beat = finder.finish().ok()?;
-    Some((beat.bpm, beat.first as f64 / f64::from(case.rate)))
+    Some((beat.bpm, Some(beat.first as f64 / f64::from(case.rate))))
 }
 
 /// 種類 1 つを測り、1 行で出す。`AOTO_BEAT_CASES` があれば、外した素材も並べる。
@@ -73,21 +75,31 @@ fn measure_all(name: &str, group: Group, make: impl Fn(u64) -> Case) -> Tally {
 }
 
 /// 組の全部を測り、届かなかった線を並べる。
-fn shortfalls(side: Side) -> Vec<String> {
+fn shortfalls(name: &str, make: impl Fn(Group, u64) -> Case) -> Vec<String> {
+    let measure = |group| {
+        measure_all(&format!("{name} {group:?}"), group, |number| {
+            make(group, number)
+        })
+    };
     let mut short = Vec::new();
     let (mut wrong, mut heard) = (0, 0);
+    let (mut placed, mut told) = (0, 0);
     for group in WITH_BEAT {
-        let tally = measure(side, group);
+        let tally = measure(group);
         wrong += tally.wrong;
         heard += tally.count;
+        placed += tally.placed;
+        told += tally.answered;
         let limits = limits(group).expect("limits");
         let misses = tally.misses(&limits);
         short.extend(misses.iter().map(|miss| format!("{group:?}: {miss}")));
     }
-    let answers = WITHOUT.map(|group| measure(side, group));
+    let answers = WITHOUT.map(measure);
     let answered: usize = answers.iter().map(|tally| tally.answered).sum();
     let beatless: usize = answers.iter().map(|tally| tally.count).sum();
-    println!("{side:?}: wrong {wrong}/{heard}, answers without a beat {answered}/{beatless}");
+    println!("{name}: wrong {wrong}/{heard}, answers without a beat {answered}/{beatless}");
+    // 1 拍めの場所を言わずに済ませたものも、見えるようにする。
+    println!("{name}: {placed} of {told} answers have a place");
     for (what, part, whole) in [
         ("wrong", wrong, heard),
         ("without a beat", answered, beatless),
@@ -102,7 +114,7 @@ fn shortfalls(side: Side) -> Vec<String> {
 /// 素材そのものの検査: 太鼓の小節の頭では、音が本当に始まる。推定は使わない。
 #[test]
 fn the_material_has_its_beats_where_it_says() {
-    for side in [Side::Tune, Side::Judge] {
+    for side in [Some(Side::Tune), Some(Side::Judge), None] {
         for group in [
             Group::HalfTime,
             Group::Breakbeat,
@@ -110,7 +122,10 @@ fn the_material_has_its_beats_where_it_says() {
             Group::Loops,
         ] {
             for number in 0..6 {
-                let case = case(side, group, number);
+                let case = side.map_or_else(
+                    || second::case(group, number),
+                    |side| case(side, group, number),
+                );
                 let truth = case.truth.as_ref().expect("a beat");
                 let rate = f64::from(case.rate);
                 let size = |from: f64| {
@@ -139,7 +154,7 @@ fn the_score_tells_right_from_half_and_from_wrong() {
         beats: (0..32).map(|n| 0.25 + f64::from(n) * 0.5).collect(),
         steady: true,
     };
-    let mark = |bpm, first| Mark::of(Some(&truth), Some((bpm, first)));
+    let mark = |bpm, first| Mark::of(Some(&truth), Some((bpm, Some(first))));
     assert!(mark(120.0, 0.25).grid && mark(120.0, 0.25).on_bar);
     assert!(mark(120.0, 0.75).on_beat && !mark(120.0, 0.75).on_bar);
     // 2 つ前の拍でも、拍の上。
@@ -149,8 +164,12 @@ fn the_score_tells_right_from_half_and_from_wrong() {
     assert!(mark(120.0, 0.5).is_wrong());
     // 1 % の中でも、15 秒の終わりでは拍から外れる。
     assert!(mark(121.0, 0.25).exact && !mark(121.0, 0.25).grid);
+    // 場所を言わなければ、場所では間違えないが、合ったことにもならない。
+    let tempo = |bpm| Mark::of(Some(&truth), Some((bpm, None)));
+    assert!(tempo(120.0).exact && !tempo(120.0).is_wrong() && !tempo(120.0).on_beat);
+    assert!(tempo(80.0).is_wrong());
     assert!(!Mark::of(Some(&truth), None).is_wrong());
-    assert!(Mark::of(None, Some((120.0, 0.0))).answered);
+    assert!(Mark::of(None, Some((120.0, None))).answered);
 }
 
 /// 作るあいだに見る組。種類ごとに 1 つのテストなので、並んで進む。合否は決めない。
@@ -226,7 +245,16 @@ mod wide_set {
 #[test]
 #[ignore = "届いていない線がある。いまより悪くならないことは judged が見る"]
 fn the_judge_set() {
-    let short = shortfalls(Side::Judge);
+    let short = shortfalls("Judge", |group, number| case(Side::Judge, group, number));
+    assert!(short.is_empty(), "{short:#?}");
+}
+
+/// 合否を決める、2 つめの組 (`beat/second.rs`)。線は同じ。動かすのは 2 回までで、どちらの結果も PR に書く。
+/// `cargo test --profile fast -p aoto-pcm --test beat -- --ignored --nocapture the_second_judge`
+#[test]
+#[ignore = "まだ動かしていない"]
+fn the_second_judge() {
+    let short = shortfalls("Second", second::case);
     assert!(short.is_empty(), "{short:#?}");
 }
 
