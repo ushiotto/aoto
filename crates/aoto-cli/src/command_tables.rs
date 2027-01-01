@@ -218,6 +218,8 @@ const UNREACHED: &[&str] = &[
     "send_remove",
     "signature_change_move",
     "signature_change_remove",
+    "tempo_change_move",
+    "tempo_change_remove",
     "track_clear_sample",
     "track_clear_table",
     "warp_marker_remove",

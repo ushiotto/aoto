@@ -643,7 +643,7 @@ fn measured_value_errors() -> Vec<ValueError> {
         ValueError::TempoChangeAtStart,
         ValueError::NoTempoChange { at: f64::NAN },
         ValueError::TempoChangesTooClose {
-            before: 0.0,
+            before: f64::NAN,
             at: f64::INFINITY,
         },
         ValueError::TooManyTempoChanges,

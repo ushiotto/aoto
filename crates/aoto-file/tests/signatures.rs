@@ -60,8 +60,11 @@ fn an_older_version_has_no_changes() {
     let plain = written(&[]);
     let mut old = plain.clone();
     let project = old["payload"]["project"].as_object_mut();
-    let own = project.expect("a project").remove("signatures");
-    assert_eq!(own, Some(json!([])));
+    let project = project.expect("a project");
+    // 途中のテンポの変化は、版 51 から。
+    for own in ["signatures", "tempos"] {
+        assert_eq!(project.remove(own), Some(json!([])));
+    }
     old["version"] = json!(48);
     let read = opened(&old).expect("a file of version 48");
     assert_eq!(read.project(), opened(&plain).expect("open").project());

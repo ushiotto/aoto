@@ -675,45 +675,42 @@ fn only_the_removal_module_takes_names_off_the_disk() {
     assert!(seen.contains("crates/aoto-file/src/dir.rs"), "{seen:?}");
 }
 
-/// 途中でテンポの変わる曲を作るもの。
-const CHANGING_TEMPOS: [&str; 4] = [
-    "with_tempo(",
-    "with_tempos(",
-    "Tempo::changing(",
-    "TempoMap::new(",
+/// 途中でテンポの変わる進み方を作るもの。
+const CHANGING_TEMPOS: [&str; 3] = ["with_tempo(", "Tempo::changing(", "TempoMap::new("];
+
+/// それを作ってよいところと、わけ。
+const TEMPO_MAKERS: [(&str, &str); 4] = [
+    (
+        "crates/aoto-core/src/song_time.rs",
+        "プロジェクトの並びから作る、ただ 1 つのところ",
+    ),
+    ("crates/aoto-core/src/time.rs", "並びの型"),
+    ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
+    (
+        "crates/aoto-engine/src/plan/planner.rs",
+        "テストから入れる口",
+    ),
 ];
 
-/// 途中のテンポの変化は、書く口ができるまで (#306 の T3c)、だれの手にも届かない: 出荷するコードに、それを作るところはない。
-/// 音・録音・バウンス・書き出し・画面の再生位置は、もう変化を越えられる。変化を書く口と、ファイルの版が、まだない。
+/// 途中でテンポの変わる進み方は、プロジェクトの並び ([`aoto_core::Project::song_tempo`]) からだけ作る。ほかで作ると、並びの決まり (近さと数の
+/// 上限) を通らず、画面・録音・書き出しと食い違う。
 #[test]
-fn nobody_can_reach_a_change_of_tempo_yet() {
-    let (seen, elsewhere) = callers(
-        &CHANGING_TEMPOS,
-        &[
-            ("crates/aoto-core/src/session.rs", "テストから入れる口"),
-            (
-                "crates/aoto-core/src/song_time.rs",
-                "プロジェクトの並びから作る",
-            ),
-            ("crates/aoto-core/src/time.rs", "並びの型"),
-            ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
-            (
-                "crates/aoto-engine/src/plan/planner.rs",
-                "テストから入れる口",
-            ),
-        ],
-    );
+fn a_changing_tempo_comes_only_from_the_project() {
+    let (seen, elsewhere) = callers(&CHANGING_TEMPOS, &TEMPO_MAKERS);
     assert!(
         elsewhere.is_empty(),
-        "途中でテンポの変わる曲を作っています:\n{}\n\
-         まだ正しく鳴らないところがあります (#306)。残りを直してから、コマンドとファイルの版と一緒に入れて、この検査を消してください。",
+        "途中でテンポの変わる進み方を、プロジェクトの並びを通さずに作っています:\n{}\n\
+         Project::song_tempo() か Project::time() を使ってください。",
         elsewhere.join("\n")
     );
-    // 検査が何も見なくなっていないこと。
-    assert!(seen.contains("crates/aoto-engine/src/plan.rs"), "{seen:?}");
-    let song = aoto_core::Session::demo();
-    assert!(song.project().time().tempo().is_constant());
-    assert_eq!(song.project().fields().tempos, []);
+    let expected: BTreeSet<String> = TEMPO_MAKERS
+        .iter()
+        .map(|(file, _)| (*file).to_owned())
+        .collect();
+    assert_eq!(
+        seen, expected,
+        "TEMPO_MAKERS に、もう作っていないファイルがあります"
+    );
 }
 
 /// 名前を付け替えるときに、動かしたものが思ったとおりのファイルかを確かめる場所は、1 つだけ。

@@ -498,9 +498,14 @@ impl Bouncing {
 
     /// 確定した `project` での結果。確定したすぐあとの曲で呼ぶ。
     pub(crate) fn report(&self, project: &Project, heard: &Heard) -> Option<BounceReport> {
+        let track = project.tracks.last()?;
+        let mut made = track.every_clip().filter_map(Clip::audio);
+        let warped = made.any(|own| own.warp.is_some());
         Some(BounceReport {
             asset: project.assets.last()?.id,
-            track: project.tracks.last()?.id,
+            track: track.id,
+            // ワープが入るのは、鳴らしたところが、ずっと曲の頭のテンポのときだけ ([`Self::sounding`])。
+            tempo: warped.then(|| project.tempo_at_start()),
             scene: match &self.what {
                 What::Song { .. } => None,
                 What::Clip { scene, .. } => Some(*scene),

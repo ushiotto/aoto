@@ -88,7 +88,8 @@ fn an_lfo_on_the_master_needs_version_44() {
         .to_string()
         .replace(",\"off\":false", "")
         .replace(",\"table\":null", "")
-        .replace(",\"signatures\":[]", "");
+        .replace(",\"signatures\":[]", "")
+        .replace(",\"tempos\":[]", "");
     let mut bare: Value = serde_json::from_str(&bare).expect("json");
     assert!(bare.pointer("/payload/project/tracks/0/lfos").is_some());
     bare["version"] = json!(43);
