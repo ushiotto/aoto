@@ -1504,7 +1504,9 @@ fn a_song_of_many_tempos_costs_the_callback_no_allocation_and_no_free() {
             now - 40_000_000,
         )
         .expect("a press");
-        let plan = plan(&s).with_tempo(Tempo::changing(map.clone()));
+        let heard = (s.runtime(), &aoto_pcm::Samples::NONE);
+        let tempo = Tempo::changing(map.clone());
+        let plan = RenderPlan::with_tempo(tempo, Generation::FIRST, s.project(), heard, 48_000);
         for _ in 0..200 {
             assert_no_alloc(|| {
                 engine.hear_at(Some(now));
@@ -2318,17 +2320,22 @@ fn warped_clips_cost_the_callback_no_allocation_and_no_free() {
         let samples = studio.shelf.lend(sounds);
         let runtime = studio.session.runtime();
         // 半分は、いつもの制御側から。半分は、作ってすぐに捨てられる制御側から。
+        // 8 回ごとに、途中でテンポの変わる曲と、変わらない曲。
+        let tempo = (round / 8 % 2 == 1).then(|| Tempo::changing(map.clone()));
         let plan = if round % 2 == 0 {
+            planner.with_tempo(tempo);
             let plan = planner.plan_with(Generation::FIRST, project, runtime, &samples);
             plan.expect("room")
+        } else if let Some(tempo) = tempo {
+            RenderPlan::with_tempo(
+                tempo,
+                Generation::FIRST,
+                studio.session.project(),
+                (studio.session.runtime(), &studio.samples()),
+                SR,
+            )
         } else {
             studio.plan()
-        };
-        // 8 回ごとに、途中でテンポの変わる曲と、変わらない曲。
-        let plan = if round / 8 % 2 == 0 {
-            plan
-        } else {
-            plan.with_tempo(Tempo::changing(map.clone()))
         };
         sender.send(plan);
         assert_no_alloc(|| {

@@ -24,7 +24,7 @@ use crate::strip::StripPlan;
 use crate::timeline::whole_ticks_per_frame;
 use crate::transport::TransportPlan;
 use crate::voices::{Dials, Lender, Patch, Source};
-use aoto_core::SongTime;
+use aoto_core::{SongTime, Tempo};
 
 /// 1 つのクリップについて控えておく索引の数。テンポを行き来して短い・長いの分かれ方 ([`ClipPlan::fits`]) が
 /// 2 通りを行き来しても、作り直さずに済む数。
@@ -196,6 +196,8 @@ pub struct Planner {
     pub(super) tanks: Tanks,
     /// ワープの写し。貸したものは、発音が持っているあいだ、ここにも残る ([`Lender`])。
     pub(super) lender: Lender,
+    /// [`Self::with_tempo`]。
+    pub(super) tempo: Option<Tempo>,
 }
 
 /// 長い履歴を持つデバイスが、まだ解放されていない計画のものと合わせて、多くなりすぎる: いま作れば、メモリに上限がなくなる。
@@ -215,6 +217,13 @@ impl std::fmt::Display for Crowded {
 
 impl std::error::Error for Crowded {}
 
+/// クリップの索引を分ける tick 数。途中でテンポの変わる曲では、いちばん速いところの 1 フレームが受け持つ tick 数 (端数で増える 1 を入れて)
+/// より長くする: どのフレームでも (変化を途中に持つフレームや、ループを折り返すフレームでも)、長いノートは必ず境をまたぐ。
+fn index_ticks(rate: SampleRate, tempo: &Tempo) -> u64 {
+    let widest = whole_ticks_per_frame(rate, tempo.fastest());
+    widest + if tempo.is_constant() { 0 } else { 2 }
+}
+
 impl Planner {
     /// `sample_rate` が対応する範囲の外なら、近いほうの端として扱う。
     #[must_use]
@@ -226,7 +235,15 @@ impl Planner {
             names: Names::default(),
             tanks: Tanks::default(),
             lender: Lender::default(),
+            tempo: None,
         }
+    }
+
+    /// これから作る計画の曲を、途中で変わるテンポ `tempo` にする (`None` なら、プロジェクトのテンポ)。プロジェクトには、まだテンポの変化を
+    /// 置けないので、使うのはテストだけ。置けるようになったら消す (#306)。
+    #[doc(hidden)]
+    pub fn with_tempo(&mut self, tempo: Option<Tempo>) {
+        self.tempo = tempo;
     }
 
     /// 作った計画のうち、まだ解放されていないものが持つ、長い履歴 (ディレイ・リバーブ・コーラス) の大きさの合計 (バイト)。
@@ -317,11 +334,28 @@ impl Planner {
         runtime: &Runtime,
         (samples, dub): (&Samples, Option<&Dub>),
     ) -> (Self, RenderPlan) {
-        let mut planner = Self::new(sample_rate);
-        planner.tanks.begin(generation);
-        let layouts = Layouts::of(project);
-        let plan = planner.compile(generation, project, (runtime, samples, dub), &layouts);
-        (planner, plan)
+        Self::new(sample_rate).begin(generation, project, (runtime, samples, dub))
+    }
+
+    /// `project` の曲の時間 ([`Self::with_tempo`])。
+    fn time_of(&self, project: &Project) -> SongTime {
+        let time = SongTime::of(project);
+        match &self.tempo {
+            Some(tempo) => time.with_tempo(tempo.clone()),
+            None => time,
+        }
+    }
+
+    /// まっさらな自分で、はじめの計画を作る。
+    pub(super) fn begin(
+        mut self,
+        generation: Generation,
+        project: &Project,
+        heard: (&Runtime, &Samples, Option<&Dub>),
+    ) -> (Self, RenderPlan) {
+        self.tanks.begin(generation);
+        let plan = self.compile(generation, project, heard, &Layouts::of(project));
+        (self, plan)
     }
 
     pub(super) fn compile(
@@ -332,11 +366,11 @@ impl Planner {
         layouts: &Layouts,
     ) -> RenderPlan {
         self.lender.sweep();
-        let time = SongTime::of(project);
+        let time = self.time_of(project);
         let meter = time.shared_meter();
         let bpm = time.tempo().of_the_whole_song();
         let beat = frames_per_beat(self.rate, bpm);
-        let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
+        let frame_ticks = index_ticks(self.rate, time.tempo());
         let mut kept = BTreeMap::new();
         let dubbed = Dubbed::new(dub, project);
         let names = self.names.next(project, |id| {

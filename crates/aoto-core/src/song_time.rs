@@ -173,8 +173,18 @@ impl Tempo {
         own.map_or(u64::from(self.bpm.micro()), |own| own.1.mark)
     }
 
+    /// いちばん速いところのテンポ。変化をすべて読むので、制御側で呼ぶ。
+    #[must_use]
+    pub fn fastest(&self) -> Bpm {
+        let changes = self.map.as_ref().map_or(&[][..], |own| own.0.changes());
+        changes
+            .iter()
+            .map(|change| change.bpm)
+            .fold(self.bpm, Bpm::max)
+    }
+
     /// 曲のどこでも同じテンポ。曲の途中で変えられるようになる前に、消す (#306): 使っているのは、拍の長さを計画を作るときに
-    /// 決めているもの (クリップの索引、線の急なところ、拍に合わせたディレイ) と、曲の長さ、書き出し、バウンス、切れるクリップの警告。
+    /// 決めているもの (線の急なところ) と、書き出し、バウンス、切れるクリップの警告。
     #[must_use]
     pub const fn of_the_whole_song(&self) -> Bpm {
         self.bpm

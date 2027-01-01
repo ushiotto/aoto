@@ -552,7 +552,14 @@ fn over(studio: &Studio, initial: f64, changes: &[(f64, f64)]) -> RenderPlan {
         bpm: bpm(*own),
     });
     let map = TempoMap::new(bpm(initial), changes.collect()).expect("in order");
-    studio.plan().with_tempo(Tempo::changing(map))
+    let tempo = Tempo::changing(map);
+    RenderPlan::with_tempo(
+        tempo,
+        aoto_core::Generation::FIRST,
+        studio.session.project(),
+        (studio.session.runtime(), &studio.samples()),
+        SR,
+    )
 }
 
 /// 曲に書いたテンポの変化は、フレームの頭にあれば、そこで人がテンポを変えたのと、1 ビットも違わない。音のもとのテンポ (120 BPM) の
@@ -632,8 +639,8 @@ fn hits_stay_on_the_beat_through_turns_between_tempos() {
     let out = render(&mut Engine::new(SR), &plan(), whole(lap * 15.0));
     let heard = left(&out);
     for turn in 0..14_u32 {
-        let head = lap * f64::from(turn);
-        for at in [head + long(91.7), head + lap] {
+        let began = lap * f64::from(turn);
+        for at in [began + long(91.7), began + lap] {
             let at = whole(at);
             assert!(loudest(&heard, at, 2_000).abs_diff(at) <= 1, "{turn}: {at}");
         }

@@ -688,6 +688,10 @@ fn nobody_can_reach_a_change_of_tempo_yet() {
             ("crates/aoto-core/src/song_time.rs", "テストから入れる口"),
             ("crates/aoto-core/src/time.rs", "並びの型"),
             ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
+            (
+                "crates/aoto-engine/src/plan/planner.rs",
+                "テストから入れる口",
+            ),
         ],
     );
     assert!(

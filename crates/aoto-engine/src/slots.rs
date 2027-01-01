@@ -401,7 +401,7 @@ impl Slots {
             let enters = if flow.is_stepped() { from_top } else { entered };
             if let (Some(clip), Some((at, course)), true) = (clip, clock.zip(live), enters) {
                 let timeline = at.timeline;
-                if clip.fits(timeline.whole_ticks_per_frame()) {
+                if clip.reads(timeline.whole_ticks_per_frame()) {
                     let next = origin.elapsed(timeline.beats_at(at.frame.saturating_add(1)));
                     let mut enter = |index: usize, note: &plan::PlannedNote, on: u64| {
                         let since = origin.after(Beats::from_ticks(on));

@@ -501,8 +501,14 @@ impl Case {
             bpm: bpm(tempo),
         });
         let map = TempoMap::new(bpm(self.tempo), changes.collect()).expect("in order");
-        let plan = studio.plan_at(self.rate);
-        plan.with_tempo(Tempo::changing(map))
+        let tempo = Tempo::changing(map);
+        RenderPlan::with_tempo(
+            tempo,
+            aoto_core::Generation::FIRST,
+            studio.session.project(),
+            (studio.session.runtime(), &studio.samples()),
+            self.rate,
+        )
     }
 
     fn check(&self, voice: Voice) -> Result<Checked, TestCaseError> {

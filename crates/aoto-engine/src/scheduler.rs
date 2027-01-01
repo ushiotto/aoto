@@ -53,6 +53,16 @@
 //! 同じフレームのイベントは、回ごと、長いノートと短いノートのそれぞれで、消音が `burst` 個、発音が `3 × burst` 個まで。
 //! 短いノートのまとまりは、木を引き直すぶん (`3 × (log2(n) + 3)`) と、節ごとの二分探索 2 回ぶん (`2 × (log2(n) + 2)²`) も足す。
 
+//!
+//! # テンポの変わる曲
+//!
+//! 索引は 1 つで、曲のいちばん速いところで分けてある。遅いところのフレームは短いので、短いノートも、いくつもの境をまたぐ。そこでは、
+//! 消音は「頭の境をまたいでいて、次の境より前で終わるもの」、発音は「このフレームで始まって、次の境をまたぐもの」だけを渡す。
+//! 発音の順は、木を引いた順ではなく、tick の順。
+//!
+//! 仕事には、フレームごとに、またいでいる短いノートが `burst` 個までと、そのフレームで始まる短いノート (鳴らないものも。まとめるときは
+//! 2 回まで) が足される。速いところと、テンポの変わらない曲では、何も足されない。
+
 use std::ops::ControlFlow;
 
 use aoto_core::{Beats, ClipOrigin, FrameRange, SampleFrame};
@@ -87,8 +97,8 @@ pub enum Offs {
         first: (u64, usize),
         last: (u64, usize),
     },
-    /// 短いノートのうち、tick `point` をまたぐもの。
-    Short { point: u64 },
+    /// 短いノートのうち、tick `point` をまたいで、`before` より前で終わるもの。
+    Short { point: u64, before: u64 },
 }
 
 /// tick の順に並んだノートの列を、前から 1 つずつ読む。
@@ -163,6 +173,8 @@ struct Pass<'a> {
     base: u64,
     ons: Stream<'a>,
     offs: Stream<'a>,
+    /// フレームが、いちばん長い短いノートより短いか (モジュール先頭の「テンポの変わる曲」)。
+    slow: bool,
 }
 
 impl Pass<'_> {
@@ -258,7 +270,7 @@ impl ClipPlan {
     /// `range` は、時計の起点 ([`Timeline::origin`]) より前から始まってもよい: 起点より前のフレームでは拍が進まないので、
     /// イベントはすべて起点のフレーム以降に来る。
     ///
-    /// `timeline` でこの索引を引けなければ ([`fits`](Self::fits))、何も渡さずに `false`。
+    /// `timeline` でこの索引を引けなければ ([`reads`](Self::reads))、何も渡さずに `false`。
     pub fn schedule(
         &self,
         timeline: &Timeline,
@@ -290,7 +302,7 @@ impl ClipPlan {
         visited: &mut u64,
         sink: &mut impl Sink,
     ) -> bool {
-        if !self.fits(timeline.whole_ticks_per_frame()) {
+        if !self.reads(timeline.whole_ticks_per_frame()) {
             return false;
         }
         let head = range.start().max(timeline.origin());
@@ -326,6 +338,7 @@ impl ClipPlan {
                 base,
                 ons: Stream::new(ons, &self.table, visited),
                 offs: Stream::new(offs, &self.table, visited),
+                slow: timeline.whole_ticks_per_frame() < self.longest_short,
             };
             let loop_end = base.saturating_add(self.length);
             match frames.as_mut() {
@@ -363,13 +376,21 @@ impl ClipPlan {
                 return true;
             }
             pass.offs_before(next, frame, visited, sink);
-            // このフレームの頭の境をまたいでいる短いノートは、前のフレームで発音していて、ここで消音する。
+            // このフレームの頭の境をまたいでいる短いノートは、前のフレームまでに発音していて、次の境もまたぐのでなければ、ここで消音する。
             if base < at {
-                self.short_offs(base, at - base, frame, visited, sink);
+                self.short_offs(base, (at - base, next - base), frame, visited, sink);
             }
             pass.ons_before(next, frame, visited, sink);
             // 次のフレームの頭の境をまたいでいる短いノートは、ここで発音する。
-            if base < next && next <= loop_end {
+            if base < next && next <= loop_end && pass.slow {
+                self.short_ons_by_start(
+                    base,
+                    (at.saturating_sub(base), next - base),
+                    frame,
+                    visited,
+                    sink,
+                );
+            } else if base < next && next <= loop_end {
                 self.short_ons((base, at), next - base, frame, visited, sink);
             }
             if next > loop_end {
@@ -381,11 +402,11 @@ impl ClipPlan {
 }
 
 impl ClipPlan {
-    /// `point` (ループの頭からの tick) をまたぐ短いノートの消音を、`frame` のものとして渡す。
+    /// `point` (ループの頭からの tick) をまたぎ、`before` より前で終わる短いノートの消音を、`frame` のものとして渡す。
     fn short_offs(
         &self,
         base: u64,
-        point: u64,
+        (point, before): (u64, u64),
         frame: SampleFrame,
         visited: &mut u64,
         sink: &mut impl Sink,
@@ -396,12 +417,64 @@ impl ClipPlan {
                 return ControlFlow::Break(());
             }
             left -= 1;
-            sink.note_off(frame, usize::from(span.note), base + span.start);
+            if span.end < before {
+                sink.note_off(frame, usize::from(span.note), base + span.start);
+            }
             ControlFlow::Continue(())
         });
         if rest.is_break() {
             // もう離したものは、押さえている発音の中にない。
-            sink.note_offs(frame, base, Offs::Short { point });
+            sink.note_offs(frame, base, Offs::Short { point, before });
+        }
+    }
+
+    /// 遅いところのフレーム: `at` 以降、`next` より前 (ループの頭からの tick) に始まって、`next` をまたぐ短いノートの発音を、tick の順に、
+    /// `frame` のものとして渡す。ノートを読むのは、始まるフレームだけ: 何フレームまたいでいても、読み直さない。
+    fn short_ons_by_start(
+        &self,
+        base: u64,
+        (at, next): (u64, u64),
+        frame: SampleFrame,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) {
+        let any = |_| ControlFlow::Break(());
+        let crossed = self.short.stab(&self.table, (next, 0), visited, any);
+        if crossed.is_continue() {
+            return;
+        }
+        let by_start = |span: &Span| span.start;
+        let ids = between(
+            &self.short_by_start,
+            &self.table,
+            by_start,
+            at,
+            next,
+            visited,
+        );
+        let heard = |id: &Id, visited: &mut u64| {
+            let span = self.table.span(*id, visited);
+            span.filter(|span| span.end >= next)
+        };
+        let burst = sink.burst();
+        let (mut given, mut rest) = (0, ids.iter());
+        while given < burst {
+            let Some(id) = rest.next() else {
+                return;
+            };
+            if let Some(span) = heard(id, visited) {
+                sink.note_on(frame, usize::from(span.note), base + span.start);
+                given += 1;
+            }
+        }
+        // 長いノート ([`Pass::ons_before`]) と同じに、残りの頭から burst の倍数だけ飛ばす。
+        let left = rest.clone().filter_map(|id| heard(id, visited)).count();
+        let skipped = (left / burst).saturating_sub(1).saturating_mul(burst);
+        if skipped > 0 {
+            sink.note_ons_skipped(frame, skipped);
+        }
+        for span in rest.filter_map(|id| heard(id, visited)).skip(skipped) {
+            sink.note_on(frame, usize::from(span.note), base + span.start);
         }
     }
 

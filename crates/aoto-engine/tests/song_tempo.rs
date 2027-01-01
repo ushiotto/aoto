@@ -34,8 +34,8 @@ fn tempo(tempos: &Tempos) -> Tempo {
 }
 
 fn plan(s: &Session, tempos: &Tempos) -> RenderPlan {
-    let plan = RenderPlan::new(Generation::FIRST, s.project(), s.runtime(), SR);
-    plan.with_tempo(tempo(tempos))
+    let heard = (s.runtime(), &aoto_pcm::Samples::NONE);
+    RenderPlan::with_tempo(tempo(tempos), Generation::FIRST, s.project(), heard, SR)
 }
 
 fn run(s: &mut Session, commands: &[Command]) {

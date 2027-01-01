@@ -23,7 +23,8 @@
 //!
 //! # 索引
 //!
-//! ノートを、長さで 2 つに分ける。境は、1 フレームに必ず入る tick 数 ([`Timeline::whole_ticks_per_frame`])。
+//! ノートを、長さで 2 つに分ける。境は、1 フレームに必ず入る tick 数 ([`Timeline::whole_ticks_per_frame`])。途中でテンポの変わる曲では、
+//! いちばん速いところのもので分け、遅いところの短いノートは [`crate::scheduler`] が見分ける。
 //!
 //! - **長いノート** (境より長い) は、必ずフレームの境をまたぐので、発音も消音も必ず音になる。
 //!   発音の tick で並べた列と、消音の tick で並べた列を持ち、範囲に入るものを二分探索で取り出す。
@@ -674,8 +675,37 @@ impl RenderPlan {
         samples: &Samples,
         sample_rate: u32,
     ) -> Self {
-        let (planner, plan) =
-            Planner::starting(sample_rate, generation, project, runtime, (samples, None));
+        Self::alone(
+            Planner::new(sample_rate),
+            generation,
+            project,
+            (runtime, samples),
+        )
+    }
+
+    /// [`with_samples`](Self::with_samples) を、途中で変わるテンポ `tempo` で ([`Planner::with_tempo`]。使うのはテストだけ)。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_tempo(
+        tempo: Tempo,
+        generation: Generation,
+        project: &Project,
+        (runtime, samples): (&Runtime, &Samples),
+        sample_rate: u32,
+    ) -> Self {
+        let mut planner = Planner::new(sample_rate);
+        planner.with_tempo(Some(tempo));
+        Self::alone(planner, generation, project, (runtime, samples))
+    }
+
+    /// `planner` に 1 つだけ作らせて、写しごと持つ。
+    fn alone(
+        planner: Planner,
+        generation: Generation,
+        project: &Project,
+        (runtime, samples): (&Runtime, &Samples),
+    ) -> Self {
+        let (planner, plan) = planner.begin(generation, project, (runtime, samples, None));
         Self {
             lender: Some(Arc::new(planner.lender)),
             ..plan
@@ -704,15 +734,6 @@ impl RenderPlan {
     #[must_use]
     pub const fn time(&self) -> &SongTime {
         &self.time
-    }
-
-    /// 同じ曲を、途中で変わるテンポ `tempo` で。プロジェクトには、まだテンポの変化を置けないので、使うのはテストだけ。置けるように
-    /// なったら消す (#306)。
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_tempo(mut self, tempo: Tempo) -> Self {
-        self.time = self.time.with_tempo(tempo);
-        self
     }
 
     /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。

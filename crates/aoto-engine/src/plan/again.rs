@@ -38,6 +38,7 @@ fn namesake(planner: &Planner) -> Planner {
         names: planner.names.clone(),
         tanks: Tanks::default(),
         lender: Lender::default(),
+        tempo: planner.tempo.clone(),
     }
 }
 
