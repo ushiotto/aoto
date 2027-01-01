@@ -487,7 +487,7 @@ fn meets(scale: Option<&Scale>, before: ParamValue, after: ParamValue) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Bend, EnvelopePoint, MixParam, TICKS_PER_BEAT};
+    use aoto_core::{value_on, Bend, EnvelopePoint, MixParam, ParamId, TICKS_PER_BEAT};
     use proptest::prelude::*;
 
     use super::*;
@@ -570,6 +570,82 @@ mod tests {
                         own.leaps(scale, speed, (passed((line, 0)), passed((line, 1))))
                     });
                     prop_assert_eq!(lane.leaps(from, to, speed), want, "{:?} {:?} {}", from, to, speed);
+            }
+        }
+
+        /// 文書の側で数えた線の値 (`aoto_core::value_on`) は、エンジンが鳴らす値と同じ。線に急なところがあれば、エンジンはつなぎの長さだけ
+        /// 動かすので、そのあいだに線が通る値のどれか。
+        #[test]
+        fn the_value_the_document_counts_is_the_one_that_is_played(
+            drawn in prop::collection::vec(point(), 1..12),
+            kind in 0usize..3,
+            asked in prop::collection::vec((0usize..14, 0u64..=1_000), 1..40),
+            bpm in MIN_BPM..=MAX_BPM,
+        ) {
+            let volume = Automated::TrackMix { param: MixParam::VolumeDb };
+            let pan = Automated::TrackMix { param: MixParam::Pan };
+            let device = serde_json::from_str("7").expect("a device");
+            let cutoff = Automated::DeviceParam { device, param: ParamId::CutoffHz };
+            let target = [volume, pan, cutoff][kind];
+            let rate = SampleRate::new(RATE).expect("rate");
+            let scale = Scale::of(target, rate).expect("a scale");
+            let place = |value: f64| match scale.log {
+                None => (value - scale.min) / (scale.max - scale.min),
+                Some(log) => (value / scale.min).ln() / log,
+            };
+            let mut at = 0;
+            let points = drawn.iter().enumerate().map(|(nth, (gap, value, bend))| {
+                // ときどき、前の点から 1 tick より近い点。
+                at += if gap % 4 == 0 { 0 } else { *gap };
+                let share = f64::midpoint(f64::from(*value), 1.0);
+                EnvelopePoint {
+                    beat: at as f64 / TICKS_PER_BEAT as f64 + nth as f64 * 1e-9,
+                    value: ParamValue::Number(scale.between(scale.min, scale.max, share)),
+                    shape: bend.map_or(PointShape::Hold, |own| {
+                        PointShape::Line(Bend::new(own).expect("a bend"))
+                    }),
+                }
+            });
+            let points: Vec<EnvelopePoint> = points.collect();
+            let ticks: Vec<u64> = points
+                .iter()
+                .map(|own| Beats::from_f64(own.beat).expect("a beat").ticks())
+                .collect();
+            let count = |tick: u64| {
+                let value = value_on(target.into(), &points, Beats::from_ticks(tick));
+                place(f64::from(value.and_then(ParamValue::number).expect("a number")))
+            };
+            let line = OpenLine { target, points: points.clone().into(), r#macro: None };
+            let lane = Lane::new(&line, u64::MAX, rate);
+            let played = |tick: u64, speed: f64| {
+                let [first, second] = lane.parts(lane.seek(0, tick), speed);
+                let own = second.filter(|own| own.from <= tick).or(first).expect("a part");
+                place(f64::from(own.at(tick).number().expect("a number")))
+            };
+            let speed = ticks_at(Bpm::clamped(bpm), rate);
+            let wide = f64::from(scale.ramp) * speed / TICKS_PER_BEAT as f64;
+            let wide = Beats::from_f64(wide).expect("a length").ticks() + 1;
+            for (near, share) in asked {
+                // 点の上、点のすぐ前、点のあいだ、はじめの点より前、終わりの点よりうしろ。
+                let from = near.checked_sub(1).map_or(0, |own| ticks[own.min(ticks.len() - 1)]);
+                let to = ticks.iter().copied().find(|own| *own > from).unwrap_or(from + 1_000);
+                let inside = from + (to - from) * share / 1_000;
+                for tick in [from, to - 1, inside] {
+                    // 止まりそうに遅ければ、急な線はない。
+                    let (want, found) = (count(tick), played(tick, 1e-9));
+                    prop_assert!((want - found).abs() < 1e-5, "{target:?} {tick}: {want} {found}");
+                    let (low, high) = (tick.saturating_sub(wide), tick + wide);
+                    let passed = ticks.iter().filter(|own| (low..=high).contains(*own));
+                    let passed = passed.flat_map(|own| [own.saturating_sub(1).max(low), *own]);
+                    let all: Vec<f64> = passed.chain([low, high]).map(count).collect();
+                    let least = all.iter().copied().fold(f64::INFINITY, f64::min);
+                    let most = all.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let found = played(tick, speed);
+                    prop_assert!(
+                        (least - 1e-5..=most + 1e-5).contains(&found),
+                        "{target:?} {tick} {bpm}: {least} {most} {found}"
+                    );
+                }
             }
         }
     }

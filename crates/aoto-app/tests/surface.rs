@@ -739,8 +739,10 @@ fn a_catch_belongs_to_one_input_one_connection_and_one_mapping() {
         stage.catch(10);
         stage.edit(change);
         let was = stage.project().tracks[0].strip.pan;
-        let place = stage.project().mappings[0]
-            .place(stage.project())
+        let mapping = &stage.project().mappings[0];
+        let place = mapping
+            .current(stage.project())
+            .and_then(|value| mapping.place(value))
             .expect("a place");
         let far = if place > 0.5 { 1 } else { 126 };
         assert_eq!(from(&mut stage, "101", far), []);

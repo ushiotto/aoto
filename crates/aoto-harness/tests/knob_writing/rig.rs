@@ -49,6 +49,8 @@ pub struct Stage {
     pub open: bool,
     /// まだ読まれていない、演奏の印。
     pub marks: Vec<PlayedMark>,
+    /// 演奏の印が、報告より 1 回ぶん遅れて届くなら、次に届くもの。
+    pub behind: Option<Vec<PlayedMark>>,
     /// これから弾くもの: 届くフレームと、起きること。
     pub keys: std::collections::VecDeque<(u64, LiveDeed)>,
     /// まだ読まれていない、弾いた鍵の印。
@@ -118,7 +120,8 @@ impl Sound for Deck {
     /// 終わりの印は、流れが最後に書いた位置に付く。
     fn end_performance(&mut self, why: TakeEnd) -> Vec<PlayedMark> {
         let mut stage = self.0.lock().expect("stage");
-        let mut left = std::mem::take(&mut stage.marks);
+        let mut left = stage.behind.take().unwrap_or_default();
+        left.append(&mut stage.marks);
         let ended = |own: &PlayedMark| matches!(own.what, Marked::Ended(_));
         let at = stage.engine.resume_point();
         if let Some(at) = at.filter(|_| !left.iter().any(ended)) {
@@ -132,7 +135,12 @@ impl Sound for Deck {
     }
 
     fn performed(&mut self) -> Vec<PlayedMark> {
-        std::mem::take(&mut self.0.lock().expect("stage").marks)
+        let mut stage = self.0.lock().expect("stage");
+        let marks = std::mem::take(&mut stage.marks);
+        match &mut stage.behind {
+            Some(behind) => std::mem::replace(behind, marks),
+            None => marks,
+        }
     }
 
     fn start_notes(
@@ -294,6 +302,7 @@ impl Rig {
             stalled: 0,
             open: true,
             marks: Vec::new(),
+            behind: None,
             keys: std::collections::VecDeque::new(),
             jots: Vec::new(),
         })));
