@@ -1,6 +1,7 @@
 // MIDI の割り当ての一覧に出す言葉と、削除の操作。React にも Tauri にも依存しない。
 import type { Mapping, MappingId, MapSource, MidiStatus, Project } from "../types";
 import type { ScreenCommand } from "./action";
+import { sameKnob, sentBy, WAY_WORDS } from "./mapControl";
 import { mappables, pointing } from "./mapTargets";
 import { targetText } from "./mapWords";
 import { rangeOf, type RangeShown } from "./mappingRange";
@@ -8,7 +9,8 @@ import { noteName } from "./rollMath";
 
 /** 出どころ (`ch1 CC74`、`ch10 C1`)。決まった入力だけなら、入力の名前 (分からなければ ID) も。 */
 export function sourceLabel({ input, channel, control }: MapSource, status: MidiStatus | null): string {
-  const what = "cc" in control ? `CC${control.cc}` : noteName(control.note);
+  const { word, number } = sentBy(control);
+  const what = word === "note" ? noteName(number) : `CC${number}${WAY_WORDS[word]}`;
   const own = `ch${channel} ${what}`;
   if (input === null) return own;
   return `${own} · ${status?.ports.find(({ id }) => id === input)?.name ?? input}`;
@@ -18,8 +20,7 @@ export function sourceLabel({ input, channel, control }: MapSource, status: Midi
 function overlaps(a: MapSource, b: MapSource): boolean {
   if (a.channel !== b.channel) return false;
   if (a.input !== null && b.input !== null && a.input !== b.input) return false;
-  if ("cc" in a.control) return "cc" in b.control && a.control.cc === b.control.cc;
-  return "note" in b.control && a.control.note === b.control.note;
+  return sameKnob(a.control, b.control);
 }
 
 /** 一覧の 1 行。 */

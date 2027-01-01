@@ -3013,6 +3013,82 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": null,
+          "channel": 1,
+          "control": {
+            "cc14": 7
+          }
+        }
+      }
+    },
+    "line": "aoto --live mapping-set-source id:90 1/cc14/7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": null,
+          "channel": 1,
+          "control": {
+            "cc_twos": 16
+          }
+        }
+      }
+    },
+    "line": "aoto --live mapping-set-source id:90 1/cc-twos/16"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": "92",
+          "channel": 1,
+          "control": {
+            "cc_sign": 16
+          }
+        }
+      }
+    },
+    "line": "aoto --live mapping-set-source id:90 1/cc-sign/16/92"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": null,
+          "channel": 2,
+          "control": {
+            "cc_offset": 16
+          }
+        }
+      }
+    },
+    "line": "aoto --live mapping-set-source id:90 2/cc-offset/16"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "mapping_set_range",
         "mapping": {
           "id": 90
@@ -7206,6 +7282,90 @@
       "expected_revision": 12
     },
     "line": "aoto --live mapping-set-source id:90 16/cc/1/92 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": null,
+          "channel": 1,
+          "control": {
+            "cc14": 7
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-source id:90 1/cc14/7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": null,
+          "channel": 1,
+          "control": {
+            "cc_twos": 16
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-source id:90 1/cc-twos/16 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": "92",
+          "channel": 1,
+          "control": {
+            "cc_sign": 16
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-source id:90 1/cc-sign/16/92 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "mapping_set_source",
+        "mapping": {
+          "id": 90
+        },
+        "source": {
+          "input": null,
+          "channel": 2,
+          "control": {
+            "cc_offset": 16
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live mapping-set-source id:90 2/cc-offset/16 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {
