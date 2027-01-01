@@ -4,7 +4,7 @@ import { useSongWindow, type SongDesk } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
 import { SongFlagPanels } from "./SongFlagPanels";
 import { SongLinePanel } from "./SongLinePanel";
-import { SongPlayhead } from "./SongPlayhead";
+import { SongStage } from "./SongStage";
 import { SongRow } from "./SongRow";
 import { SongTold } from "./SongTold";
 import { SongTop } from "./SongTop";
@@ -42,7 +42,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
   return (
     <>
       <main className="song" tabIndex={-1} aria-label="曲" {...keyArea("song")} {...target} {...leave}>
-        <div className="song-rows" {...box}>
+        <SongStage view={view} hand={hand} box={box} words={count > 1 ? `${count} 個を選択` : fades} counts={count > 1}>
           <SongTop
             top={top}
             hand={hand}
@@ -76,11 +76,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
           <div style={{ height: rows.after }} />
           {frame && <div className="note-frame" style={frame} />}
           <SongTold moving={moving} seen={seen} width={width} />
-        </div>
-        <div className="song-over">
-          <SongPlayhead view={view} seen={seen} width={width} />
-          <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : fades}</output>
-        </div>
+        </SongStage>
       </main>
       <SongFlagPanels project={project} top={top} run={run} />
       {line.open && (

@@ -7,7 +7,7 @@ import type { LinePull, SongAct } from "./stage";
 export async function actOnSong(page: Page, act: SongAct) {
   await page.locator("main.song").focus();
   // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
-  for (const key of "keys" in act ? act.keys : []) await page.keyboard.press(key);
+  for (const key of ("keys" in act ? act.keys : undefined) ?? []) await page.keyboard.press(key);
   if ("track" in act) await page.getByLabel("線のトラック", { exact: true }).selectOption(act.track);
   if ("panel" in act) await openLinePanel(page);
   if ("from" in act) await pullLoop(page, act);

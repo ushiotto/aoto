@@ -774,20 +774,28 @@ cmd+shift+Delete | - | song | song_time_remove
 cmd+shift+Delete | - (all offered) | song | song_time_remove = {"type":"local","op":"time_remove"}
 cmd+shift+Delete | button | song | song_time_remove
 cmd+shift+Delete | button (all offered) | song | song_time_remove = {"type":"local","op":"time_remove"}
+PageUp | - | song line | song_half_back
 PageUp | - | browser | sound_previous_page
 PageUp | - | pads | pads_higher
+PageUp | - (all offered) | song line | song_half_back = {"type":"local","op":"half_back"}
 PageUp | - (all offered) | browser | sound_previous_page = {"type":"local","op":"previous_page"}
 PageUp | - (all offered) | pads | pads_higher = {"type":"local","op":"next_page"}
+PageUp | button | song line | song_half_back
 PageUp | button | browser | sound_previous_page
 PageUp | button | pads | pads_higher
+PageUp | button (all offered) | song line | song_half_back = {"type":"local","op":"half_back"}
 PageUp | button (all offered) | browser | sound_previous_page = {"type":"local","op":"previous_page"}
 PageUp | button (all offered) | pads | pads_higher = {"type":"local","op":"next_page"}
+PageDown | - | song line | song_half_next
 PageDown | - | browser | sound_next_page
 PageDown | - | pads | pads_lower
+PageDown | - (all offered) | song line | song_half_next = {"type":"local","op":"half_next"}
 PageDown | - (all offered) | browser | sound_next_page = {"type":"local","op":"next_page"}
 PageDown | - (all offered) | pads | pads_lower = {"type":"local","op":"previous_page"}
+PageDown | button | song line | song_half_next
 PageDown | button | browser | sound_next_page
 PageDown | button | pads | pads_lower
+PageDown | button (all offered) | song line | song_half_next = {"type":"local","op":"half_next"}
 PageDown | button (all offered) | browser | sound_next_page = {"type":"local","op":"next_page"}
 PageDown | button (all offered) | pads | pads_lower = {"type":"local","op":"previous_page"}
 F2 | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | rename

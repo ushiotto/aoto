@@ -46,9 +46,7 @@ export function useSongLine({ view: { project }, line, selected, hand, close }: 
   const target = useKeyTarget({
     toggle_line: close,
     cancel: focusSong,
-    zoom_in: hand.zoomIn,
-    zoom_out: hand.zoomOut,
-    zoom_whole: hand.whole,
+    ...hand.keys,
   });
   return { root, target, shown, lane, key: shown === null ? "" : `${shown.track.id} ${shown.value.key}` };
 }

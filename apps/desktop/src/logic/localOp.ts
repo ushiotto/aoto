@@ -64,6 +64,8 @@ export const LOCAL_OPS = [
   "zoom_in",
   "zoom_out",
   "zoom_whole",
+  "half_back",
+  "half_next",
   "line_back",
   "line_next",
   "at_once",
