@@ -96,8 +96,8 @@ pub use devices::{
 pub use dynamics::{Detector, MAX_KEYED_DEVICES, MAX_LOOKAHEAD_MS};
 pub use echo::{DelayMode, DelaySync};
 pub use envelope::{
-    driven_values, line_to, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError, EnvelopePoint,
-    PointShape, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
+    driven_values, line_to, value_on, DrivenValue, DroppedEnvelope, Envelope, EnvelopeError,
+    EnvelopePoint, PointShape, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
 };
 pub use exits::ChainHearing;
 pub use fades::Fades;
