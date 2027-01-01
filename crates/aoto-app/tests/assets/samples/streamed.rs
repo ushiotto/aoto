@@ -125,7 +125,7 @@ fn an_export_of_a_sound_past_the_budget_is_the_same_file_and_says_so() {
     let [whole, long] = &told[..] else { panic!() };
     assert_eq!(
         (whole.0, long.0),
-        (SampleStatus::Ready, SampleStatus::OverBudget)
+        (SampleStatus::Ready, SampleStatus::Streamed)
     );
     assert_eq!(whole.1, [SampleStatus::Ready; 4]);
     assert_eq!(long.1, [SampleStatus::Streamed; 4]);

@@ -89,11 +89,21 @@ impl SoundKey {
         self.cycles.map_or(sound, Wavetable::bytes_of)
     }
 
-    /// 読み込んでいるあいだに要る大きさ (バイト)。表は、もとの音も一緒に持つ。
+    /// 置き場の上限に数える大きさ。少しずつ読む音の記録は、数えない: 小さく (1 時間のステレオで 2 MB に届かない)、使わなくなれば、次の
+    /// [`Shelf::trim`] で必ず手放す。数えると、上限いっぱいの置き場で、記録を読めないことになる。
+    fn counted(&self) -> u64 {
+        if self.streamed {
+            0
+        } else {
+            self.bytes()
+        }
+    }
+
+    /// 読み込むために空けてもらう大きさ (バイト)。表は、もとの音も一緒に持つ。少しずつ読む音の記録は、上限に数えないので 0。
     #[must_use]
     pub fn reading_bytes(&self) -> u64 {
         if self.streamed {
-            return self.bytes();
+            return 0;
         }
         let sound = resident_bytes(self.frames, self.channels);
         let table = self.cycles.map_or(0, Wavetable::bytes_of);
@@ -343,10 +353,10 @@ impl Shelf {
         self.limit
     }
 
-    /// 置いてある音と、読み込んでいる音の大きさの合計 (バイト)。まだ誰かが鳴らしている、前の音も入る。
+    /// 置いてある音と、読み込んでいる音の大きさの合計 (バイト)。まだ誰かが鳴らしている、前の音も入る。少しずつ読む音の記録は入らない。
     #[must_use]
     pub fn bytes(&self) -> u64 {
-        self.reserved + self.entries.keys().map(SoundKey::bytes).sum::<u64>()
+        self.reserved + self.entries.keys().map(SoundKey::counted).sum::<u64>()
     }
 
     #[must_use]
@@ -440,7 +450,7 @@ impl Shelf {
     }
 
     fn place(&mut self, key: SoundKey, stored: Stored) -> Result<(), Refused> {
-        self.make_room(key.bytes())?;
+        self.make_room(key.counted())?;
         self.clock += 1;
         let used = self.clock;
         self.entries.insert(key, Entry { stored, used });
@@ -490,8 +500,13 @@ impl Shelf {
     }
 
     /// 置いてある音の合計が `target` バイトになるまで、誰も持っていない音を、長く使っていないものから手放す。
-    /// 持たれている音だけで超えていれば、それは残る。
+    /// 持たれている音だけで超えていれば、それは残る。少しずつ読む音の記録は、`target` によらず、最後の [`Shelf::touch`] で使うと言われず、
+    /// 誰も持っていなければ、手放す。
     pub fn trim(&mut self, target: u64) {
+        let clock = self.clock;
+        self.entries.retain(|key, entry| {
+            !key.is_streamed() || entry.used >= clock || entry.stored.holders() > 1
+        });
         for key in self.leaving(target).0 {
             self.entries.remove(&key);
         }
@@ -503,7 +518,7 @@ impl Shelf {
         let mut idle: Vec<(u64, SoundKey, u64)> = (self.entries.iter())
             // 手がかりを写せるのは、手がかりを持っているものだけ。1 つしかなければ、それは置き場のもので、増えようがない。
             .filter(|(_, entry)| entry.stored.holders() == 1)
-            .map(|(key, entry)| (entry.used, *key, key.bytes()))
+            .map(|(key, entry)| (entry.used, *key, key.counted()))
             .collect();
         idle.sort_unstable();
         let mut leaving = Vec::new();
@@ -614,9 +629,10 @@ mod tests {
         assert_eq!(shelf.get(&right), Some(&real));
     }
 
-    /// 少しずつ読む音は、まるごとの音とも表とも別に置かれ、大きさは記録のぶんだけ。借りられているあいだは、手放さない。
+    /// 少しずつ読む音は、まるごとの音とも表とも別に置かれ、記録は上限に数えない: いっぱいの置き場にも入る。使うと言われているか、借りられて
+    /// いるあいだだけ、残る。
     #[test]
-    fn a_streamed_sound_is_kept_apart_from_the_whole_one_and_by_the_same_rules() {
+    fn a_record_of_a_long_sound_is_kept_apart_while_it_is_used_and_takes_no_room() {
         let rate = SampleRate::new(48_000).expect("rate");
         // 打音が、いちばん詰まっている音。
         let clicks = |frame: u32| f64::from(u8::from(frame.is_multiple_of(2_400)));
@@ -638,20 +654,27 @@ mod tests {
         let long = SoundKey::streamed(&source);
         assert!(long.is_streamed() && !whole.is_streamed() && long != whole);
         assert!(long.bytes() >= survey().bytes() && long.bytes() < whole.bytes() / 100);
-        let mut shelf = Shelf::new(1 << 20);
+        let mut shelf = Shelf::new(resident_bytes(100, 1));
+        let full = put(&mut shelf, 9, 100).expect("room");
         for _ in 0..2 {
             let room = shelf.reserve(long.reading_bytes()).expect("room");
             shelf.insert_survey(room, name(0), survey()).expect("room");
-            assert_eq!(shelf.bytes(), long.bytes());
+            assert_eq!(shelf.bytes(), shelf.limit());
         }
         assert!(shelf.holds(&long) && !shelf.holds(&whole) && shelf.get(&long).is_none());
         let lent = shelf.lend([long, whole]);
         assert!(lent.get(&source).is_none() && lent.table(&source).is_none());
         assert_eq!(lent.streamed(&source).map(Streamed::key), Some(&long));
+        // もう使わなくても、借りられているあいだは残る: 手放すと、最後に捨てるのが音声スレッドになる。
+        shelf.touch([]);
         shelf.trim(0);
         assert!(shelf.holds(&long));
-        drop(lent);
+        drop((lent, full));
+        shelf.touch([long]);
         shelf.trim(0);
+        assert!(shelf.holds(&long) && shelf.bytes() == 0);
+        shelf.touch([]);
+        shelf.trim(u64::MAX);
         assert!(!shelf.holds(&long));
     }
 
