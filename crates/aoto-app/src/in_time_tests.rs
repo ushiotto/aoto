@@ -251,6 +251,23 @@ fn a_sound_too_long_to_hold_plays_as_it_is_without_a_gap() {
     assert!(bits(&ears) == bits(&plain(&path)), "途切れも、重なりもない");
 }
 
+/// 合わせて鳴らすのは 1,024 拍まで。置けるクリップの上限 (16,384 拍) より短い。
+#[test]
+fn a_sound_of_more_beats_than_it_renders_at_once_plays_as_it_is() {
+    let shelf = Shelfful::new("beats");
+    let told = |beats: u32| {
+        let frames = beats * 60 * RATE / 400;
+        let path = shelf.sound(
+            &format!("Set {beats} 400bpm.wav"),
+            (0..frames).map(|at| i16::try_from(at % 997).expect("small")),
+        );
+        heard(&path, 410.0).1
+    };
+    let why = OwnSpeed::TooLong;
+    assert_eq!(told(1_030), [PreviewTempo::Own { why }]);
+    assert!(matches!(told(1_000)[..], [PreviewTempo::Followed { .. }]));
+}
+
 #[test]
 fn a_listener_that_has_enough_ends_it() {
     let shelf = Shelfful::new("enough");
