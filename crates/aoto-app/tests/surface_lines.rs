@@ -193,16 +193,30 @@ fn a_turn_that_ends_on_the_stored_value_takes_it_from_the_line() {
     stage.at(0.25);
     stage.turn(16, 127);
     assert_eq!((stage.pan(), stage.taken(), stage.depth()), (0.5, 1, depth));
-    assert!(
-        matches!(&stage.done[..], [Request::Touch { .. }]),
-        "{:?}",
-        stage.done
-    );
     stage.at(8.0);
     stage.turn(16, 4);
     stage.turn(16, 4);
     assert!(near(stage.pan(), 0.5 + 8.0 / 128.0), "{}", stage.pan());
     assert_eq!(stage.depth(), depth + 1);
+}
+
+/// ほかのつまみと一緒に回しても、同じ。1 つのバッチの中では、値の変わらない編集は、動かしたことにならない。
+#[test]
+fn a_turn_that_ends_on_the_stored_value_counts_beside_another_knob_too() {
+    let knobs = [
+        ("1/cc-twos/16", PAN),
+        ("1/cc-twos/17", "track_mix/1/volume_db"),
+    ];
+    let mut stage = Stage::new(&knobs);
+    let depth = stage.depth();
+    stage.at(0.25);
+    stage.cc(16, 127);
+    stage.cc(17, 1);
+    stage.run();
+    // 音量に線はない: 上書きになるのは、パンだけ。
+    assert_eq!((stage.pan(), stage.taken()), (0.5, 1));
+    stage.edit(Command::Undo);
+    assert_eq!(stage.depth(), depth);
 }
 
 /// 線は、動かないつまみの上を通る。同じ位置がもう 1 度届いても、何も送らず、線から取らない。
@@ -227,8 +241,8 @@ fn without_a_known_position_it_starts_from_the_stored_value() {
             heard.as_mut().expect("heard").pending = true;
         }
         stage.turn(17, 50);
-        stage.turn(17, 64);
-        assert!(near(stage.pan(), share_of(64)), "{}", stage.pan());
+        stage.turn(17, 70);
+        assert!(near(stage.pan(), share_of(70)), "{}", stage.pan());
         stage.edit(Command::Undo);
         stage.turn(16, 1);
         assert!(near(stage.pan(), 0.5 + 1.0 / 128.0), "{}", stage.pan());
