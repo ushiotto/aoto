@@ -3513,7 +3513,9 @@ sound_play ─▶ Previews (番号) ─▶ 読むスレッド: Play::run ─▶ 
     テンポを変えても、ついていかない。変わるところがなければ、いままでどおり入れる。
   - **直さないもの:** ループの録音を途中で止めたときの、切れた周の拍 (`TakeTurn`)。フレームの割合で短くするので、その周の中でテンポが
     変わっていると、クリップの長さがずれる。テイクは、録った場所のテンポを持っていない。音は、録れたまま残る。
-  - **まだ正しくないもの:** 画面の再生位置。
+  - **画面の再生位置** も、変化と曲のループを越えて進む (`apps/desktop/src/logic/songTempo.ts`)。エンジンがいた拍の表 (`SONG_PLACES.ts`) と
+    突き合わせる。カウントインは、曲が動き出すところのテンポで数える。
+  - **まだ正しくないもの:** 曲に置いた、ワープしないクリップの波形の絵 (画面は、曲の頭のテンポで描く)。
 - **`SongTime`** — 曲のテンポと拍子。計画が持つのはこれだけ (下の「曲のテンポと拍子」)。位置・音の始まり・発音の年齢・曲の長さは、
   定義から書いた別の読み手と比べる (`tests/song_reference.rs`)。
 - **`Playback`** — クリップ 1 つの鳴らし方 (ループの頭の拍、鳴らし始める拍、止める拍)。
@@ -3717,9 +3719,8 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 
 | 聞き方 | Rust (`crates/aoto-core/src/song_time.rs`) | 画面 (`apps/desktop/src/logic/timed.ts`) |
 | --- | --- | --- |
-| 位置を言って聞く | `Project::time()` の `SongTime` (`Tempo`・`Meter`) | `tempoAt`、`signatureAt`。小節をまたぐ計算は `SongMeter` を受け取る |
+| 位置を言って聞く | `Project::time()` の `SongTime` (`Tempo`・`Meter`) | `tempoOf` の `SongTempo` (`songTempo.ts`)、`signatureAt`。小節をまたぐ計算は `SongMeter` を受け取る |
 | 曲の頭の値。曲の頭そのものと、曲に置かれていないもの (スロットのクリップ) だけ | `tempo_at_start`、`signature_at_start` | `tempoAtStart`、`signatureAtStart` |
-| 曲のどこでも同じだと当てにする。テンポを途中で変えられるようになる前に消す | (もうない) | `tempoOfTheWholeSong` (バウンスの長さの文) |
 
 - 画面の `Project` の型では、テンポと拍子は `Timed` で、数や拍子としてはそのまま使えない。アプリから届く形は変わらない。拍子は `meterOf`
   に、プロジェクトを丸ごと渡して聞く (一部だけを渡すと、途中の変化を黙って落とすので、型で断る)。
