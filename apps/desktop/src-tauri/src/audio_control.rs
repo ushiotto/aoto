@@ -102,6 +102,7 @@ use crate::audio_devices::{Backend, Stream};
 use crate::audio_input::Inputs;
 use crate::consent::Consents;
 use crate::live::Hub;
+use crate::long_sounds::LongSounds;
 use crate::preferences::{Preferences, Settings};
 use crate::previews::Previews;
 use crate::scroll::Reader;
@@ -259,6 +260,10 @@ pub struct Controller {
     /// 止まったという答えを待つ時間の上限 ([`CLOSE_WAIT`])。
     close_wait: Duration,
     planner: Planner,
+    /// 少しずつ読む音。流れを開くたびに、新しい口をつなぐ。
+    long: Arc<LongSounds>,
+    /// 少しずつ読む音を、次に見直す時刻 (ミリ秒)。文書か流れが替わったら、すぐ。
+    look_ahead_at: u64,
     /// いまの文書をまだ送っていないなら、その理由 (計画を作れなかった)。
     unsent: Option<Crowded>,
     /// 最後に止まった流れが残したものと、そのレート。どの流れも計画を当てていなければ `None`。
@@ -323,6 +328,8 @@ impl Controller {
             ahead: 0,
             close_wait: CLOSE_WAIT,
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
+            long: Arc::default(),
+            look_ahead_at: 0,
             unsent: None,
             resume: None,
             told: Launches::default(),

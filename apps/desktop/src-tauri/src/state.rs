@@ -207,6 +207,7 @@ impl AppState {
         let moved = {
             let mut audio = self.audio();
             audio.tick(app.document());
+            audio.look_ahead(app.sound_files(), app.document());
             audio.take_correction()
         };
         moved.then(|| app.playhead())

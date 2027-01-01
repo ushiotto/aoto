@@ -36,6 +36,9 @@ mod journalist;
 #[cfg(test)]
 mod journalist_tests;
 mod live;
+mod long_sounds;
+#[cfg(test)]
+mod long_sounds_tests;
 mod looking;
 mod menu;
 mod midi;

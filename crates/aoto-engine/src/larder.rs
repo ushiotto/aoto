@@ -168,6 +168,12 @@ impl Keeper {
         self.lent.contains_key(place)
     }
 
+    /// 借りる側 ([`Larder`]) が、もうないか。
+    #[must_use]
+    pub fn is_abandoned(&self) -> bool {
+        self.orders.is_abandoned()
+    }
+
     /// もう 1 つも貸せないか。戻ってくれば、また貸せる。
     #[must_use]
     pub fn is_full(&self) -> bool {

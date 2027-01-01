@@ -275,6 +275,21 @@ fn a_piece_on_its_way_back_stays_when_a_clip_may_start_there() {
     assert!(shelf.get(&first).is_some());
 }
 
+/// 流れが閉じたら、読まない。次の流れには、はじめから貸す。
+#[test]
+fn nothing_is_read_for_a_stream_that_closed() {
+    let desk = desk("streaming-closed");
+    let mut reading = Reading::default();
+    let shelf = reading.stream();
+    desk.follow(&mut reading, desk.here());
+    let all = reading.kept.len();
+    assert_eq!(work(&mut reading, at(0)), all);
+    drop(shelf);
+    assert_eq!(work(&mut reading, at(0)), 0);
+    let _shelf = reading.stream();
+    assert_eq!(work(&mut reading, at(0)), all);
+}
+
 /// いっぱいなら、読まずに待つ: 貸せない塊を、読んでは捨て続けない。
 #[test]
 fn nothing_is_read_while_nothing_can_be_lent() {

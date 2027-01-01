@@ -195,8 +195,8 @@ impl Reading {
         let sounds = &self.sounds;
         self.wanted
             .retain(|place, _| !keeper.has_lent(place) && sounds.contains_key(&place.sound));
-        // いっぱいなら、読んでも貸せない。戻ってくるのを待つ。
-        if self.running.is_some() || keeper.is_full() {
+        // 流れが閉じたか、いっぱいなら、読んでも貸せない。次の流れか、戻ってくるのを待つ。
+        if self.running.is_some() || keeper.is_abandoned() || keeper.is_full() {
             return None;
         }
         let from = self.from.clone()?;
@@ -296,6 +296,12 @@ impl Reading {
     pub fn is_not_answering(&self) -> bool {
         let here = self.from.as_ref().map(|own| &own.place);
         self.stuck.len() >= MOST_STUCK || self.stuck.values().any(|own| Some(own) == here)
+    }
+
+    /// 少しずつ読む音が、1 つもないか。
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.sounds.is_empty()
     }
 
     /// 少しずつ読む音の、うまくいっていないこと。

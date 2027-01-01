@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aoto_app::Document;
-use aoto_core::SampleFrame;
+use aoto_app::{Document, SoundFiles};
+use aoto_core::{SampleFrame, SampleRate};
 use aoto_engine::exchange::exchange;
 use aoto_engine::meters::Follower;
 use aoto_engine::plan::Planner;
@@ -14,12 +14,16 @@ use aoto_ipc::{AudioEventKind, AudioFailure, AudioSettings, AudioState, DeviceCh
 
 use crate::audio::{Fault, Link, Renderer};
 use crate::audio_devices::OpenError;
+use crate::long_sounds::LongSounds;
 
 use super::resolve::{failure_of, resolve, Fit, Resolved};
 use super::{
     Controller, Correction, Course, Live, Recovery, Retired, Watch, Wire, MAX_ATTEMPTS,
     PLAN_CAPACITY, STABLE_MS,
 };
+
+/// 曲が進むあいだ、これから鳴り始めるところを見直す間 (ミリ秒)。読む側が先に貸す 8 秒 ([`aoto_engine::larder::AHEAD_SECONDS`]) より、ずっと短い。
+const LOOK_AHEAD_MS: u64 = 500;
 
 /// `attempt` 度めの開き直しの前に待つ時間 (ミリ秒)。1 度めはすぐ、2 度めから 250 ms、倍々に、4 秒まで。
 /// [`MAX_ATTEMPTS`] を超えたら、もうやらない (`None`)。
@@ -103,6 +107,7 @@ impl Controller {
     /// (開けたときに、そのときの文書の計画を作る)。古い計画は、音声スレッドが手放したあと、ここで解放する。
     pub fn publish(&mut self, document: &Document) {
         self.tend_input(document);
+        self.look_ahead_at = 0;
         let (previews, booth) = self.previews();
         if previews.keep_to(booth, document.generation()) {
             self.touch();
@@ -217,6 +222,33 @@ impl Controller {
         } else {
             self.schedule();
         }
+    }
+
+    /// 少しずつ読む音を読むところ。
+    pub fn long_sounds(&self) -> Arc<LongSounds> {
+        Arc::clone(&self.long)
+    }
+
+    /// 少しずつ読む音の、これから要るところを、読む側に伝える。文書か流れが替わったあとの刻みと、曲が進むあいだは
+    /// [`LOOK_AHEAD_MS`] ごと。`files` は、いま音声ファイルのあるところ。
+    pub fn look_ahead(&mut self, files: SoundFiles, document: &Document) {
+        let now = (self.clock)();
+        let Some(live) = self.live.as_ref().filter(|_| now >= self.look_ahead_at) else {
+            return;
+        };
+        let Ok(rate) = SampleRate::new(live.wire.sample_rate) else {
+            return;
+        };
+        let state = document.session().runtime().transport();
+        // 開き直したばかりの流れは、前の流れが止まったところから続く。
+        let carried = || self.resume.map(|(resume, _)| resume);
+        let resume = live.wire.link.progress().map(|own| own.resume);
+        let at = resume.or_else(carried).map_or(state.position(), |own| {
+            own.position_under(document.generation(), state).beats()
+        });
+        let heard = (document.session().project(), document.samples());
+        self.long.reading().follow(files, heard, (rate, at));
+        self.look_ahead_at = now.saturating_add(LOOK_AHEAD_MS);
     }
 
     /// 開き直しを使い切ったあと、設定が「既定についていく」なら、既定の出力が替わったかを見る。替わっていたら、
@@ -374,6 +406,8 @@ impl Controller {
             Arc::clone(&link),
             self.consents.watch(),
         );
+        let renderer = renderer.stocked(self.long.reading().stream());
+        self.look_ahead_at = 0;
         let (course, stamp) = (Course::of(&plan), plan.stamp());
         // 最初のコールバックから鳴るよう、開く前に渡しておく。
         sender.send(plan);
