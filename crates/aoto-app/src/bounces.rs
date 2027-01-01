@@ -14,8 +14,7 @@ use aoto_core::{
     MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
 use aoto_engine::{
-    frame_of, render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats,
-    Tail,
+    render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats, Tail,
 };
 use aoto_file::assets::{prepare_made, AssetFolder, Held, Making, Ready, Task};
 use aoto_file::{FileError, Files};
@@ -26,6 +25,7 @@ use crate::exports::{Ending, Sounds, EXPORT_RATES};
 use crate::jobs::Stopped;
 use crate::recording::sound_name;
 use crate::samples::has_room_for;
+use crate::song_pace::SongPace;
 use crate::Error;
 
 /// 周の数の上限。
@@ -81,9 +81,9 @@ pub enum BounceError {
 /// 頼まれたことを、いまの文書のもの (ID) に決めたもの。
 #[derive(Debug, Clone)]
 pub(crate) struct Bouncing {
-    /// 頼まれたときの、もとのトラックとテンポ。
+    /// 頼まれたときの、もとのトラックと、鳴らす曲の進み方。クリップは曲に置かれていないので、曲の頭のテンポで鳴らす。
     source: Track,
-    tempo: f64,
+    pace: SongPace,
     what: What,
     replace: bool,
     sample_rate: u32,
@@ -166,7 +166,10 @@ impl Bouncing {
         }
         let own = Self {
             source: source.clone(),
-            tempo: project.tempo_of_the_whole_song(),
+            pace: match what {
+                What::Song { .. } => SongPace::of(project),
+                What::Clip { .. } => SongPace::off_the_song(project),
+            },
             what,
             replace: order.replace,
             sample_rate,
@@ -178,7 +181,7 @@ impl Bouncing {
             }
         }
         // 余韻は、まだ分からない。確定のときに、書けた長さで確かめ直す。
-        let frames = frame_of(project, own.length(), sample_rate).max(1);
+        let frames = own.pace.frame(own.length(), sample_rate).max(1);
         own.rehearse(session, &own.stand_in(frames), &Rests::default())?;
         Ok(own)
     }
@@ -253,7 +256,7 @@ impl Bouncing {
     ) -> Result<Performance, Error> {
         let rate = self.sample_rate;
         let mut own = project.up_to_chain(self.source.id);
-        let frame = |beat| usize::try_from(frame_of(project, beat, rate)).unwrap_or(usize::MAX);
+        let frame = |beat| usize::try_from(self.pace.frame(beat, rate)).unwrap_or(usize::MAX);
         let (runtime, play, extent) = match &self.what {
             What::Song { .. } => {
                 let until = song_frames(&own, rate).ok_or(BounceError::EmptySong)?;
@@ -414,31 +417,33 @@ impl Bouncing {
     }
 
     /// 空のスロットに、`asset` を頭から `beats` 拍鳴らすクリップを置く編集。
+    ///
+    /// 鳴らした曲のテンポがどこでも同じなら、それを音のテンポにしてワープを入れる: 曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴り、
+    /// あとでテンポを変えれば、ついていく。途中で変わったなら、音のテンポは 1 つではないので、入れない: 書いた音がそのまま鳴るが、あとでテンポを
+    /// 変えても、ついていかない。
     fn sounding(
         &self,
         (track, scene): (TrackRef, SceneRef),
         asset: usize,
         beats: f64,
-    ) -> [Command; 3] {
-        [
-            Command::ClipSetAudio {
-                track,
-                scene,
-                asset: asset.into(),
-                name: Some(tidy_name(&self.source.name, "")),
-            },
-            // 自分のテンポが曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴る。
-            Command::ClipSetWarpTempo {
-                track,
-                scene: scene.into(),
-                bpm: self.tempo,
-            },
-            Command::ClipSetLength {
-                track,
-                scene: scene.into(),
-                beats,
-            },
-        ]
+    ) -> Vec<Command> {
+        let mut all = vec![Command::ClipSetAudio {
+            track,
+            scene,
+            asset: asset.into(),
+            name: Some(tidy_name(&self.source.name, "")),
+        }];
+        all.extend(self.pace.steady().map(|bpm| Command::ClipSetWarpTempo {
+            track,
+            scene: scene.into(),
+            bpm,
+        }));
+        all.push(Command::ClipSetLength {
+            track,
+            scene: scene.into(),
+            beats,
+        });
+        all
     }
 
     /// 曲の頭から、もとの終わり `end` か、余韻の終わり (を含む拍) まで置く編集。クリップの長さの上限ごとに分け、どれも同じ音の続きを鳴らす。
@@ -448,9 +453,8 @@ impl Bouncing {
         (track, asset): (TrackRef, usize),
         made: &AssetSource,
     ) -> Vec<Command> {
-        let at_tempo = Project::at_tempo(self.tempo);
-        let frame = |beat| frame_of(&at_tempo, beat, made.sample_rate);
-        let whole = made.frames as f64 / f64::from(made.sample_rate) * self.tempo / 60.0;
+        let frame = |beat| self.pace.frame(beat, made.sample_rate);
+        let whole = self.pace.beats(made.frames, made.sample_rate);
         let end = if made.frames > frame(end) {
             whole.ceil()
         } else {
@@ -753,7 +757,7 @@ impl Performance {
                     left: most,
                     levels: Levels::default(),
                     ending: Ending::of(most, self.sample_rate),
-                    rests: Rests::new(self.sample_rate, self.project.tempo_of_the_whole_song()),
+                    rests: Rests::new(self.sample_rate, SongPace::of(&self.project)),
                 };
                 render_extent(
                     &self.project,
