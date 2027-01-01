@@ -485,7 +485,12 @@ fn unsaved_work_is_recovered_without_the_drive_of_its_project() {
         let before = (saved_form(app.document().session()), workspace.journals());
         let request = recover(&found, false);
         let ahead = app.ahead(&request).expect("something to read");
-        let fetched = ahead.read_by(|look| if silent { None } else { Some(look()) });
+        let fetched = ahead.read_by(|look| {
+            if !silent {
+                look();
+            }
+            !silent
+        });
         let order = Order::with(&request, Some(fetched));
         let refused = app.execute_apart(order).wait().expect_err("no drive");
         let expected = if silent {

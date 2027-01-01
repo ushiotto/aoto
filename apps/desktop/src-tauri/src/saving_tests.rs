@@ -310,3 +310,24 @@ fn a_stop_is_answered_while_a_save_waits_for_its_answer() {
     });
     assert!(at_once);
 }
+
+/// 答えないドライブの新しい場所への保存は、決めた時間で断る。返らないままだと、画面は、あとの依頼をその後ろに並べて待つ。
+#[test]
+fn a_save_to_a_new_place_on_a_silent_drive_is_refused_in_time() {
+    let bench = Bench::new("saving-new-place");
+    bench.ask(&save(Some(bench.here()))).expect("saved");
+    bench.ask(&tempo(79.0)).expect("an edit");
+    bench.drive.hush(true);
+    let asked = Instant::now();
+    let new = bench.folder.join("drive/new.aoto");
+    let refused = bench.ask(&save(Some(new.clone()))).expect_err("silent");
+    // 画面が待つのは、10 秒 (`ANSWER_TIMEOUT_MS`)。
+    assert!(asked.elapsed() < Duration::from_secs(9));
+    let silent = Some(AppReason::PlaceNotAnswering {
+        path: new.to_string_lossy().into_owned(),
+    });
+    assert_eq!(refused.app.map(|why| *why), silent);
+    let view = bench.ask(&save(None)).expect("where it was");
+    assert!(!view.dirty);
+    bench.drive.hush(false);
+}

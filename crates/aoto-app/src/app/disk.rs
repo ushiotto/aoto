@@ -92,7 +92,7 @@ impl App {
                 self.saves.may_begin(self.document.id(), target)?;
                 return self.store(request, target, acknowledged);
             }
-            let aim = self.save_aimed(target, found);
+            let aim = self.save_aimed(target, found)?;
             aim.checked?;
             let contents = self.document.session().asset_contents();
             // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。

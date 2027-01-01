@@ -179,6 +179,56 @@ fn sounds_are_copied_from_where_they_are_when_the_save_begins() {
     assert!(view.left_behind.is_none());
 }
 
+/// 保存先が答えなければ、始めずに断り、何も変えない。いまのフォルダだけが答えないなら、そこは見えないものとして、保存先に書く:
+/// 答えないドライブから逃げる保存は、そのドライブを待たない。
+#[test]
+fn a_silent_place_is_refused_and_a_silent_folder_of_sounds_does_not_hold_up_a_save() {
+    for with_sound in [false, true] {
+        let workspace = Workspace::new("ahead-silent");
+        let mut app = workspace.app();
+        run(&mut app, &save(Some(workspace.at("songs/own.aoto"))));
+        if with_sound {
+            let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+            std::fs::write(workspace.at("kick.wav"), sound).expect("a sound");
+            run(&mut app, &import(workspace.at("kick.wav")));
+        }
+        let before = run(&mut app, &tempo(99.0));
+        let target = workspace.at("songs/new.aoto");
+        let request = save(Some(target.clone()));
+        // `answers` 回めまでは答えるディスク。返すのは、見られた回数も。
+        let look = |app: &App, answers: usize| {
+            let looks = std::cell::Cell::new(0);
+            let ahead = app.ahead(&request).expect("something to look at");
+            let fetched = ahead.read_by(|look| {
+                looks.set(looks.get() + 1);
+                let answered = looks.get() <= answers;
+                if answered {
+                    look();
+                }
+                answered
+            });
+            (fetched, looks.get())
+        };
+
+        let (fetched, looks) = look(&app, 0);
+        assert_eq!(looks, 1, "保存先が答えなければ、ほかは待たない");
+        let refused = land(&mut app, &request, fetched).expect_err("silent");
+        assert!(
+            matches!(&refused, Error::PlaceNotAnswering { path } if *path == target),
+            "{refused}"
+        );
+        assert_eq!(aoto_app::refusal(&refused).kind, FailureKind::Rejected);
+        assert_eq!(run(&mut app, &Request::Show), before);
+        assert!(!target.exists());
+
+        let (fetched, _) = look(&app, 1);
+        let view = land(&mut app, &request, fetched).expect("saved");
+        assert!(!view.dirty && view.path.as_ref() == Some(&target.to_string_lossy().into_owned()));
+        let missing = vec![AssetStatus::Missing; usize::from(with_sound)];
+        assert_eq!(states(&view), missing);
+    }
+}
+
 /// 書き出しも、同じ。見たのは頼んだときで、仕事が書き始めるときではない。
 #[test]
 fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {

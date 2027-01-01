@@ -255,6 +255,12 @@ pub enum Error {
          Bring the drive back, or disconnect it, and save again"
     )]
     SavesStuck { count: usize },
+    /// 別の場所への保存先のディスクが答えない。始めていない。
+    #[error(
+        "the disk with {} does not answer, so nothing was saved there. Connect it again, or save somewhere else",
+        path.display()
+    )]
+    PlaceNotAnswering { path: PathBuf },
     /// 別の場所への保存は書けたが、そのあいだに音が足されていて、それは写していない。文書は、前の場所のまま。
     #[error(
         "{} was written, but a sound was added to the project meanwhile, and it is not beside that file. \
