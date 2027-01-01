@@ -28,8 +28,8 @@ use aoto_core::{
 use aoto_file::recovery::{Entry, Journal, Origin};
 use aoto_file::{Disk, ExportError, FileError, Identify, Identity};
 use aoto_ipc::strategies::{
-    aim, any_request, bounced_and_saved, sliced_and_saved, ANOTHER_DOCUMENT, AUDIO_DEVICES,
-    JOURNALS, MIDI_PORTS,
+    aim, any_request, bounced_and_cut, bounced_and_saved, sliced_and_saved, ANOTHER_DOCUMENT,
+    AUDIO_DEVICES, JOURNALS, MIDI_PORTS,
 };
 use aoto_ipc::{
     AssetDepth, AssetStatus, AudioRefusal, AudioRefusalReason, AudioReport, AudioSettings,
@@ -1514,6 +1514,7 @@ proptest! {
         requests in prop::collection::vec(prop_oneof![
             15 => any_request(Workspace::placeholders()).prop_map(|request| vec![request]),
             1 => bounced_and_saved(Workspace::placeholders()),
+            1 => bounced_and_cut(Workspace::placeholders()),
             1 => sliced_and_saved(Workspace::placeholders()),
         ], 0..40).prop_map(|steps| steps.concat()),
         // 書きかけを置く名前に、もとから別のファイルがある場所。

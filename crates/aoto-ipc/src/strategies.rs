@@ -928,6 +928,35 @@ pub fn bounced_and_saved(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Reque
     })
 }
 
+/// [`bounced_and_saved`] のあとで、その音から表を切る。ばらばらに作った依頼では、ほんとうにある音を切ることが、めったにない。
+///
+/// # Panics
+///
+/// `paths` が空のとき。
+pub fn bounced_and_cut(paths: Vec<PathBuf>) -> impl Strategy<Value = Vec<Request>> {
+    let cut = (1_usize..4, 1_usize..4, any::<bool>()).prop_map(|(asset, track, dry_run)| {
+        let order = TableCutOrder {
+            source: TableSource::Asset {
+                asset: asset.into(),
+            },
+            track: track.into(),
+            start: None,
+            end: None,
+            cycle: TableCycle::Pitch,
+            waves: 1,
+            fade: 0.0,
+            dry_run,
+            outline: false,
+        };
+        let expected = Expected::NOTHING;
+        Request::TableCut { order, expected }
+    });
+    // 同じ音を 2 度切ることもある。
+    let cuts = prop::collection::vec(cut, 1..4);
+    (bounced_and_saved(paths), cuts)
+        .prop_map(|(before, cuts)| before.into_iter().chain(cuts).collect())
+}
+
 /// すべての依頼。[`Request`] に variant を足したら、ここにも足す
 /// (足し忘れは `aoto-ipc/tests/strategies.rs` が失敗して教えてくれる)。
 ///
