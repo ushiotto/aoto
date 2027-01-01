@@ -3,4 +3,4 @@
 /**
  * つまみかパッドか。番号は、機器が送る数のまま (0 から)。
  */
-export type MapControl = { "cc": number } | { "note": number };
+export type MapControl = { "cc": number } | { "note": number } | { "cc14": number } | { "cc_twos": number } | { "cc_sign": number } | { "cc_offset": number };

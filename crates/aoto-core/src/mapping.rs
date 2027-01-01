@@ -16,8 +16,18 @@
 //! 出どころは、同じものをいくつの先に割り当ててもよい (1 つのつまみで 2 つを動かせる)。同じ組をもう 1 度は、断る。
 //!
 //! 7 bit の値の読み方は 1 つ ([`share_of`]): 0 が始まり、127 が終わり、**64 がちょうど真ん中** (パンの中央に止まれる)。
+//! 14 bit の値 ([`share_of_pair`]) も同じで、8192 が真ん中。
+//!
+//! # 値だけを動かす、CC の別の送り方
+//!
+//! 機器の設定で決まるもので、届いたバイトからは見分けられない (`65` は、位置かもしれず、1 つ戻ることかもしれず、1 つ進むことかもしれない)。
+//! だから当てずっぽうはせず、人が選ぶ ([`MapControl`])。覚えさせたものは、いつも、ふつうの CC になる。
+//!
+//! 回した量で送るつまみ (端のないエンコーダー) は、**いまの値から** 動かす ([`Mapping::stepped`]): 位置がないので、跳ばない。
 
-use std::collections::HashSet;
+mod source;
+
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -29,12 +39,13 @@ use crate::ids::{
     driven_device, DeviceId, DeviceRef, Host, InvalidSelector, MacroId, MacroRef, MappingId,
     SceneId, SceneRef, TrackId, TrackRef,
 };
-use crate::midi::MidiMessage;
 use crate::mixer::MixParam;
 use crate::parameters::{ParamError, ParamId, ParamValue, Range, Scaling};
 use crate::project::{Project, SameBits};
 use crate::routing::RoutingError;
 use crate::value_error::ValueError;
+
+pub use source::{control_of, share_of, share_of_pair, MapControl, MapSource};
 
 /// プロジェクト 1 つの割り当ての数の上限。
 pub const MAX_MAPPINGS: usize = 512;
@@ -44,32 +55,8 @@ pub const MAX_INPUT_BYTES: usize = 128;
 pub const MAX_MAPPED_CC: u8 = 119;
 /// CC で操作を割り当てたとき、押したと数える値 (これ以上)。サステインペダルの決まりと同じ。
 pub const PRESSED_FROM: u8 = 64;
-
-/// つまみかパッドか。番号は、機器が送る数のまま (0 から)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(rename_all = "snake_case")]
-pub enum MapControl {
-    /// コントロールチェンジ (つまみ、フェーダー、ボタン)。
-    Cc(u8),
-    /// ノート (パッド、鍵盤)。
-    Note(u8),
-}
-
-/// 割り当ての出どころ。
-///
-/// CLI では `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>`。決まった入力だけにするなら、うしろに `/<入力の id>`
-/// (`1/cc/74/101`)。
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(deny_unknown_fields)]
-pub struct MapSource {
-    /// 入力の `id` (`midi-status` の。つなぎ直しても変わらない)。null なら、どの入力でも。
-    pub input: Option<String>,
-    /// チャンネル (1 から 16)。
-    pub channel: u8,
-    pub control: MapControl,
-}
+/// 回した 1 目盛りが、範囲のどれだけか (この数で割った 1 つぶん)。
+pub const STEPS_ACROSS: u8 = 128;
 
 /// 値の範囲。`from` が 0、`to` が 127 のときの値。`from` のほうが大きければ、逆向き。
 /// 単位は先のもの (dB、Hz)。選択肢のパラメータでは、選択肢の番号 (1 始まり)。
@@ -174,128 +161,16 @@ pub struct Mapping {
     pub range: Option<MapRange>,
 }
 
-// ---- 出どころ ----
-
-impl MapSource {
-    /// 番号が、範囲の中にあるか。
-    ///
-    /// # Errors
-    ///
-    /// チャンネル・番号・入力の名前の長さが、範囲の外のとき。
-    pub fn check(&self) -> Result<(), CommandError> {
-        let Self {
-            input,
-            channel,
-            control,
-        } = self;
-        if !(1..=16).contains(channel) {
-            return Err(ValueError::MidiChannel { found: *channel }.into());
-        }
-        if input
-            .as_ref()
-            .is_some_and(|id| id.is_empty() || id.len() > MAX_INPUT_BYTES)
-        {
-            return Err(ValueError::MidiInput.into());
-        }
-        match control {
-            MapControl::Cc(number) if *number > MAX_MAPPED_CC => {
-                Err(ValueError::MidiCc { found: *number }.into())
-            }
-            MapControl::Note(number) if *number > 127 => {
-                Err(ValueError::MidiNote { found: *number }.into())
-            }
-            MapControl::Cc(_) | MapControl::Note(_) => Ok(()),
-        }
-    }
-
-    /// 入力 `input` から届いた、チャンネル `channel` (1 始まり) の `control` が、この出どころか。
-    #[must_use]
-    pub fn matches(&self, input: Option<&str>, channel: u8, control: MapControl) -> bool {
-        self.channel == channel
-            && self.control == control
-            && self.input.as_deref().is_none_or(|own| Some(own) == input)
-    }
-
-    /// 1 つのつまみが、2 つの出どころの両方に当たりうるか (同じ番号で、入力が同じか、片方が「どの入力でも」)。
-    #[must_use]
-    pub fn overlaps(&self, other: &Self) -> bool {
-        let inputs = self.input.is_none() || other.input.is_none() || self.input == other.input;
-        inputs && (self.channel, self.control) == (other.channel, other.control)
-    }
-}
-
-/// MIDI のメッセージが動かすつまみかパッドと、その値 (ノートは強さ。離したら 0)。割り当てられないものは `None`。
-#[must_use]
-pub fn control_of(message: MidiMessage) -> Option<(u8, MapControl, u8)> {
-    match message {
-        MidiMessage::NoteOn {
-            channel,
-            key,
-            velocity,
-        } => Some((channel + 1, MapControl::Note(key), velocity)),
-        MidiMessage::NoteOff { channel, key } => Some((channel + 1, MapControl::Note(key), 0)),
-        MidiMessage::Control {
-            channel,
-            controller,
-            value,
-        } if controller <= MAX_MAPPED_CC => Some((channel + 1, MapControl::Cc(controller), value)),
-        MidiMessage::Control { .. } | MidiMessage::Bend { .. } => None,
-    }
-}
-
-impl fmt::Display for MapSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (kind, number) = match self.control {
-            MapControl::Cc(number) => ("cc", number),
-            MapControl::Note(number) => ("note", number),
-        };
-        write!(f, "{}/{kind}/{number}", self.channel)?;
-        match &self.input {
-            Some(input) => write!(f, "/{input}"),
-            None => Ok(()),
-        }
-    }
-}
-
-impl FromStr for MapSource {
-    type Err = InvalidSelector;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let wrong = || {
-            InvalidSelector::expected(
-                "a control as <channel>/cc/<number> or <channel>/note/<number>, optionally followed by /<input id>",
-                text,
-            )
-        };
-        let mut words = text.splitn(4, '/');
-        let mut word = || words.next();
-        let (channel, kind, number) = (word(), word(), word());
-        let input = word().map(str::to_owned);
-        let read = |word: Option<&str>| word.and_then(|word| word.parse::<u8>().ok());
-        let number = read(number).ok_or_else(wrong)?;
-        Ok(Self {
-            input,
-            channel: read(channel).ok_or_else(wrong)?,
-            control: match kind {
-                Some("cc") => MapControl::Cc(number),
-                Some("note") => MapControl::Note(number),
-                _ => return Err(wrong()),
-            },
-        })
-    }
-}
-
 // ---- 値 ----
 
-/// 7 bit の値の、範囲の中の位置 (0 から 1)。0 が 0、64 がちょうど 1/2、127 が 1。
-#[must_use]
-pub fn share_of(value: u8) -> f64 {
-    let value = f64::from(value.min(127));
-    if value <= 64.0 {
-        value / 128.0
-    } else {
-        0.5 + (value - 64.0) / 126.0
+/// `value` を、`size` くらいの数として、小数を 7 桁で丸める: 進んで同じだけ戻ったら、`f32` の端数なしで、もとの値に戻る。
+/// これより粗いと、1 目盛り (1/128) そのものが丸められて、回すたびに少しずつずれていく。
+fn tidy(value: f64, size: f64) -> f64 {
+    if size <= 0.0 || !size.is_finite() {
+        return value;
     }
+    let fine = 10f64.powf(7.0 - size.log10().floor());
+    (value * fine).round() / fine
 }
 
 /// 値の先の、値の決まり。デバイスのパラメータか、ストリップ (センドとマスターも、ストリップの音量と同じ) か、マクロの位置。
@@ -377,8 +252,81 @@ impl Dial {
         value.clamp(range.from.min(range.to), range.from.max(range.to))
     }
 
+    /// `range` の中を、いまの値 `current` から `steps` 目盛り動いた値。1 目盛りは [`STEPS_ACROSS`] 分の 1 で、整数の値では少なくとも 1。
+    /// 端で止まる。範囲の外にある値は、跳ばずに、目盛りずつ範囲へ近づき、離れるほうへは動かない。
+    fn stepped(self, range: MapRange, current: f32, steps: i32) -> f32 {
+        let (scaling, full, whole) = self.scale();
+        let place = self.place(range, current);
+        if steps == 0 || range.from.same_bits(&range.to) {
+            return current;
+        }
+        let aim = place + f64::from(steps) / f64::from(STEPS_ACROSS);
+        // 外へ離れる向きには動かない。中から出ることも、外から入って通り抜けることもない。
+        let aim = if steps > 0 {
+            aim.min(place.max(1.0))
+        } else {
+            aim.max(place.min(0.0))
+        };
+        if aim.same_bits(&place) {
+            return current;
+        }
+        let (from, to) = (f64::from(range.from), f64::from(range.to));
+        let now = f64::from(current);
+        let value = match scaling {
+            _ if aim.same_bits(&0.0) => from,
+            _ if aim.same_bits(&1.0) => to,
+            Scaling::Logarithmic => {
+                // 切ってある値 (0) は、対数では限りなく遠い。そのまま丸めると、数でなくなる。
+                let value = from * (to / from).powf(aim);
+                let value = value.clamp(f64::from(full.from), f64::from(full.to));
+                tidy(value, value)
+            }
+            Scaling::Linear | Scaling::Discrete => {
+                tidy(from + (to - from) * aim, (to - from).abs())
+            }
+        };
+        let value = if whole {
+            // 範囲が狭ければ、1 目盛りでは次の数に届かない。
+            let least = f64::from(steps.abs());
+            let toward = if (steps > 0) == (to > from) {
+                least
+            } else {
+                -least
+            };
+            let (value, nearest) = (value.round(), now + toward);
+            let further = (value - now).abs() >= least;
+            let end = if steps > 0 { to } else { from };
+            let value = if further { value } else { nearest };
+            // 端を越えない。端より外から離れるほうへは、上で止まっている。
+            if toward > 0.0 {
+                value.min(end.max(now))
+            } else {
+                value.max(end.min(now))
+            }
+        } else {
+            value
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "範囲の中の値を f32 に丸めるだけ"
+        )]
+        let value = value as f32;
+        // 丸めた端数で、範囲の端を越えない。
+        let held = if (0.0..=1.0).contains(&aim) {
+            range
+        } else {
+            full
+        };
+        value.clamp(held.from.min(held.to), held.from.max(held.to))
+    }
+
     /// `value` の、`range` の中の位置 (0 から 1。外の値は、近いほうの端)。
     pub(crate) fn share(self, range: MapRange, value: f32) -> f64 {
+        self.place(range, value).clamp(0.0, 1.0)
+    }
+
+    /// `value` の、`range` を 0 から 1 とした位置。外の値は、0 より小さいか、1 より大きい。
+    fn place(self, range: MapRange, value: f32) -> f64 {
         let (scaling, ..) = self.scale();
         let of = |value: f32| match scaling {
             Scaling::Logarithmic => f64::from(value).max(f64::MIN_POSITIVE).ln(),
@@ -388,7 +336,7 @@ impl Dial {
         if from.same_bits(&to) {
             return 0.0;
         }
-        ((of(value) - from) / (to - from)).clamp(0.0, 1.0)
+        (of(value) - from) / (to - from)
     }
 }
 
@@ -442,16 +390,17 @@ impl<T, D, S, M> MapTarget<T, D, S, M> {
         }
     }
 
-    /// `control` を割り当てられるか。ノートは、操作にだけ。
+    /// `control` を割り当てられるか。ノートは、操作にだけ。CC の別の送り方 (14 bit と、回した量) は、値にだけ。
     ///
     /// # Errors
     ///
-    /// 値の先に、ノートを割り当てようとしたとき。
+    /// 値の先にノートを、操作に CC の別の送り方を、割り当てようとしたとき。
     pub fn accepts(&self, control: MapControl) -> Result<(), CommandError> {
-        if self.dial().is_some() && matches!(control, MapControl::Note(_)) {
-            return Err(ValueError::NoteSetsNoValue.into());
+        match (self.dial(), control) {
+            (Some(_), MapControl::Note(_)) => Err(ValueError::NoteSetsNoValue.into()),
+            (None, MapControl::Cc(_) | MapControl::Note(_)) | (Some(_), _) => Ok(()),
+            (None, _) => Err(ValueError::KnobPressesNothing.into()),
         }
-        Ok(())
     }
 
     /// 指し方を読み替える。
@@ -525,8 +474,31 @@ impl Mapping {
     /// 7 bit の値 `value` のときに、先が取る値。操作の割り当てなら `None`。
     #[must_use]
     pub fn value_at(&self, value: u8) -> Option<ParamValue> {
+        self.value_at_share(share_of(value))
+    }
+
+    /// 範囲の中の位置 `share` (0 から 1) のときに、先が取る値。操作の割り当てなら `None`。
+    #[must_use]
+    pub fn value_at_share(&self, share: f64) -> Option<ParamValue> {
         let (dial, range) = (self.target.dial()?, self.range?);
-        let number = dial.at(range, share_of(value));
+        Self::value_of(dial, dial.at(range, share))
+    }
+
+    /// いまの値 `current` から、`steps` 目盛り動いた値。操作の割り当てなら `None`。
+    ///
+    /// 1 目盛りは、範囲の [`STEPS_ACROSS`] 分の 1 (選択肢と整数は、少なくとも 1 つ)。端で止まる。値が範囲の外にあれば、跳ばずに
+    /// 目盛りずつ範囲へ近づき、離れるほうへは動かない。速く回すほど大きく進むことは、しない: 機器が、もう数を増やして送っている。
+    #[must_use]
+    pub fn stepped(&self, current: ParamValue, steps: i32) -> Option<ParamValue> {
+        let (dial, range) = (self.target.dial()?, self.range?);
+        Self::value_of(
+            dial,
+            dial.stepped(range, Self::number_of(dial, current)?, steps),
+        )
+    }
+
+    /// 数 `number` の値 (選択肢なら、その番号のもの)。
+    fn value_of(dial: Dial, number: f32) -> Option<ParamValue> {
         let Dial::Param(param) = dial else {
             return Some(ParamValue::Number(number));
         };
@@ -545,18 +517,45 @@ impl Mapping {
     pub fn place(&self, project: &Project) -> Option<f64> {
         let (dial, range) = (self.target.dial()?, self.range?);
         let current = self.current(project)?;
-        let number = match (current, dial) {
-            (ParamValue::Number(number), _) => number,
+        Some(dial.share(range, Self::number_of(dial, current)?))
+    }
+
+    /// 値の数。選択肢なら、番号 (1 始まり)。
+    fn number_of(dial: Dial, value: ParamValue) -> Option<f32> {
+        match (value, dial) {
+            (ParamValue::Number(number), _) => Some(number),
             (choice, Dial::Param(param)) => match param.descriptor().range {
                 Range::Choice { choices } => {
                     let mut numbered = (1u8..).zip(choices);
-                    f32::from(numbered.find(|(_, known)| **known == choice)?.0)
+                    Some(f32::from(numbered.find(|(_, known)| **known == choice)?.0))
                 }
-                Range::Number { .. } => return None,
+                Range::Number { .. } => None,
             },
-            (_, Dial::Mix(_) | Dial::Macro) => return None,
+            (_, Dial::Mix(_) | Dial::Macro) => None,
+        }
+    }
+
+    /// `moved` を `value` にすると、この割り当ての先が取る値: 同じ先なら `value`、`moved` がこの先を動かすマクロなら、マクロが回す値。
+    /// 関わりがなければ `None`。
+    #[must_use]
+    pub fn led_by(
+        &self,
+        project: &Project,
+        moved: MappedTo,
+        value: ParamValue,
+    ) -> Option<ParamValue> {
+        if moved == self.target {
+            return Some(value);
+        }
+        let (MapTarget::Macro { track, r#macro: id }, MapTarget::DeviceParam { device, param, .. }) =
+            (moved, self.target)
+        else {
+            return None;
         };
-        Some(dial.share(range, number))
+        let own = project.find_macro(track.into(), MacroRef::Id { id }).ok()?;
+        let mut targets = own.targets.iter();
+        let led = targets.find(|led| led.device == device && led.param == param)?;
+        Some(ParamValue::Number(led.at(value.number()?)))
     }
 
     /// 先の、いまの値。操作の割り当てか、先がなければ `None`。
@@ -776,12 +775,14 @@ impl Project {
     /// 割り当てが、どれも決まりどおりか。最初に見つけた 1 つを、番号 (1 始まり) つきで返す。
     pub(crate) fn check_mappings(&self) -> Result<(), (usize, CommandError)> {
         check_mapping_count(self.mappings.len()).map_err(|error| (MAX_MAPPINGS + 1, error))?;
-        let mut seen = HashSet::new();
+        let mut seen = HashMap::new();
         for (number, mapping) in (1..).zip(&self.mappings) {
             mapping.check(self).map_err(|error| (number, error))?;
-            if !seen.insert((&mapping.source, mapping.target)) {
-                return Err((number, twice(&mapping.source)));
+            let others: &mut Vec<&MapSource> = seen.entry(mapping.target).or_default();
+            if let Some(own) = others.iter().find(|own| own.doubles(&mapping.source)) {
+                return Err((number, twice(own)));
             }
+            others.push(&mapping.source);
         }
         Ok(())
     }
@@ -789,13 +790,15 @@ impl Project {
     /// `mapping` を足せるか・`mapping` に替えられるか (自分と同じ ID のものとは比べない)。
     pub(crate) fn check_mapping(&self, mapping: &Mapping) -> Result<(), CommandError> {
         mapping.check(self)?;
-        let same = |own: &Mapping| {
-            own.id != mapping.id && own.target == mapping.target && own.source == mapping.source
+        let same = |own: &&Mapping| {
+            own.id != mapping.id
+                && own.target == mapping.target
+                && own.source.doubles(&mapping.source)
         };
-        if self.mappings.iter().any(same) {
-            return Err(twice(&mapping.source));
+        match self.mappings.iter().find(same) {
+            Some(own) => Err(twice(&own.source)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// `command` の変更 `planned` が、先と一緒に消す割り当て。自分から消すもの (`mapping-remove`) は、入らない。いまの姿は、当てる前のもの。

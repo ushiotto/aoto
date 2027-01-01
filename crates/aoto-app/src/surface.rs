@@ -29,6 +29,10 @@
 //!   音が跳ぶ (音量・共振では、耳に痛い) ため。通り過ぎた (か、[`NEAR`] まで近づいた) ところから、ついていく。画面・CLI・Undo が
 //!   値を変えたら、また拾い上げから。つかんでいるかは、入力・つながり・割り当ての組ごと。2 つのつまみが同じ先をつかんで
 //!   回しているあいだは、あとに届いたほうが残る。拾い上げを待っている割り当ては [`Surface::waiting`] に出る。
+//! - **14 bit の位置** (`MapControl::Cc14`) は、上と下の 7 bit が別のメッセージで届く。上だけが届いたあいだは、動いた向きの手前の端にいる
+//!   ことにする ([`Halves`]): 前の位置と次の位置のあいだなので、行き過ぎて戻ることがない。待たないし、時計も見ない。
+//! - **回した量で送るつまみ** (`MapControl::CcTwos` など) は、いまの値から動かすので、拾い上げはない。届いた量は足し合わせる。同じ先を 2 つで
+//!   回せば、どちらの量も効く。
 //! - **1 度回すのが、Undo 1 回。** 止まってから [`TURN_ENDS_NS`] たつか、ほかの誰かが編集するまでを、1 つのジェスチャーにまとめる。
 //!   名前はつまみを回すたびに新しいので、画面のドラッグとも、ほかのつまみともまとまらない。同時に回しているつまみ
 //!   ([`TOGETHER_NS`]) は、1 つの組にする (交互に送ると、履歴が 1 目盛りずつに割れる)。休んだかどうかはつまみごとで、組の中の
@@ -46,16 +50,18 @@
 
 mod bindings;
 mod operator;
+mod travel;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use aoto_core::{control_of, MapControl, MappedTo, MappingId, MidiMessage, PRESSED_FROM};
+use aoto_core::{control_of, share_of, MapControl, MappedTo, MappingId, MidiMessage, PRESSED_FROM};
 
 pub use bindings::{Input, Sight};
 pub use operator::{Operator, Ran};
 
 use crate::App;
 use bindings::{Aim, Bindings, Key};
+use travel::{Halves, Pull, Travel};
 
 /// 当てるのを待てる、押した回数。
 pub const MAX_PRESSES: usize = 256;
@@ -65,8 +71,6 @@ pub const TURN_ENDS_NS: u64 = 800_000_000;
 pub const TOGETHER_NS: u64 = 100_000_000;
 /// いまの値にここまで近づいたら、拾い上げる (範囲の割合。つまみの 1 目盛り半)。
 pub const NEAR: f64 = 1.5 / 127.0;
-/// 当てるまでに覚えておく、途中の値の数。
-const TRAIL: usize = 256;
 
 /// サステインペダルの番号。値の割り当てでも、上げたことは弾いた音に渡す。
 const SUSTAIN: u8 = 64;
@@ -76,17 +80,12 @@ const SUSTAIN: u8 = 64;
 struct Move {
     key: Key,
     aim: Aim,
-    /// 通った範囲 (動き始める前の位置から)。
-    low: u8,
-    high: u8,
-    last: u8,
+    travel: Travel,
     /// 最後の値が、何番目に届いたか。
     arrived: u64,
     /// 最初と最後に動いたとき。
     first: u64,
     moved: u64,
-    /// 途中で通った値と、その時刻。いちばんうしろは `last`。[`TRAIL`] を超えたら、1 つおきに間引く。
-    trail: Vec<(u64, u8)>,
 }
 
 /// 当てるのを待っているもの 1 つ。多くても、依頼 1 つになる。
@@ -144,7 +143,10 @@ pub enum Due {
 #[derive(Debug, Clone, Copy)]
 struct Place {
     made: u64,
-    value: u8,
+    /// 範囲の中の位置。
+    share: f64,
+    /// 14 bit で送るつまみの、上と下。
+    halves: Option<Halves>,
 }
 
 /// 届いたものの列。
@@ -273,6 +275,8 @@ impl Surface {
                 (false, number == SUSTAIN)
             }
             MapControl::Cc(_) => (self.down.insert(key.clone()), false),
+            // 送り方は、割り当てのほうにある。届くのは、ただの CC。
+            _ => (false, false),
         };
         let aims = self.bindings.aims(&key);
         let mapped = !aims.is_empty();
@@ -282,11 +286,10 @@ impl Surface {
         // 覚えるあいだも、つまみの位置は覚えておく。
         let mut turns = Vec::with_capacity(values.len());
         for aim in values {
-            let made = aim.made();
-            let place = Place { made, value };
-            // 前の中身の割り当てで動いた位置は、`follow` が捨てている。
-            let before = self.places.insert((key.clone(), aim.mapping().id), place);
-            turns.push((aim, before.map_or(value, |before| before.value)));
+            let knob = key.knob(&aim.mapping().source);
+            if let Some(pull) = self.pull(&key, &knob, &aim, value) {
+                turns.push((knob, aim, pull));
+            }
         }
         if let Some(learning) = &mut self.learning {
             let target = learning.target;
@@ -300,10 +303,39 @@ impl Surface {
         if down && !operations.is_empty() {
             self.press(operations, at);
         }
-        for (aim, before) in turns {
-            self.turn(&key, aim, before, value, now);
+        for (knob, aim, pull) in turns {
+            self.turn(knob, aim, pull, now);
         }
         mapped && !released
+    }
+
+    /// `key` に届いた `value` が、つまみ `knob` の割り当て `aim` をどう動かすか。位置なら、覚えておく。動かさないなら `None`。
+    fn pull(&mut self, key: &Key, knob: &Key, aim: &Aim, value: u8) -> Option<Pull> {
+        let control = aim.mapping().source.control;
+        if let Some(steps) = control.steps(value) {
+            return (steps != 0).then_some(Pull::By(steps));
+        }
+        let held = (knob.clone(), aim.mapping().id);
+        // 前の中身の割り当てで動いた位置は、`follow` が捨てている。
+        let before = self.places.get(&held).copied();
+        let halves = before.and_then(|own| own.halves);
+        let halves = match control {
+            MapControl::Cc14(_) if key.control == knob.control => {
+                Some(Halves::upper(halves, value))
+            }
+            MapControl::Cc14(_) => Some(Halves::lower(halves, value)?),
+            _ => None,
+        };
+        let share = halves.map_or_else(|| share_of(value), Halves::share);
+        let made = aim.made();
+        let place = Place {
+            made,
+            share,
+            halves,
+        };
+        self.places.insert(held, place);
+        let from = before.map_or(share, |before| before.share);
+        Some(Pull::To { from, to: share })
     }
 
     fn press(&mut self, aims: Vec<Aim>, at: Option<u64>) {
@@ -324,7 +356,7 @@ impl Surface {
         }
     }
 
-    fn turn(&mut self, key: &Key, aim: Aim, before: u8, value: u8, now: u64) {
+    fn turn(&mut self, key: Key, aim: Aim, pull: Pull, now: u64) {
         if !matches!(self.steps.back(), Some(Step::Turn(_))) {
             self.steps.push_back(Step::Turn(Vec::new()));
         }
@@ -332,29 +364,18 @@ impl Surface {
             return;
         };
         let id = aim.mapping().id;
-        let same = |own: &&mut Move| own.key == *key && own.aim.mapping().id == id;
+        let same = |own: &&mut Move| own.key == key && own.aim.mapping().id == id;
         if let Some(own) = moves.iter_mut().find(same) {
-            (own.low, own.high) = (own.low.min(value), own.high.max(value));
-            (own.last, own.arrived, own.moved) = (value, self.arrived, now);
-            if own.trail.len() >= TRAIL {
-                let mut odd = false;
-                own.trail.retain(|_| {
-                    odd = !odd;
-                    odd
-                });
-            }
-            own.trail.push((now, value));
+            own.travel.join(pull, now);
+            (own.arrived, own.moved) = (self.arrived, now);
         } else {
             moves.push(Move {
-                key: key.clone(),
+                key,
                 aim,
-                low: value.min(before),
-                high: value.max(before),
-                last: value,
+                travel: Travel::new(pull, now),
                 arrived: self.arrived,
                 first: now,
                 moved: now,
-                trail: vec![(now, value)],
             });
         }
     }

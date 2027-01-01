@@ -542,6 +542,7 @@ fn plain_value_errors() -> Vec<ValueError> {
         ValueError::FollowChance,
         ValueError::MidiInput,
         ValueError::NoteSetsNoValue,
+        ValueError::KnobPressesNothing,
         ValueError::MappingWithoutRange,
         ValueError::MappingWithRange,
         ValueError::TargetWithoutDevice,
@@ -620,6 +621,7 @@ fn measured_value_errors() -> Vec<ValueError> {
         },
         ValueError::MidiChannel { found: 17 },
         ValueError::MidiCc { found: 121 },
+        ValueError::MidiPairedCc { found: 32 },
         ValueError::MidiNote { found: 200 },
         ValueError::MapRange {
             whole: true,
