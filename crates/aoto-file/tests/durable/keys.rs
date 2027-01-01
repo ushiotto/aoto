@@ -28,10 +28,10 @@ impl Desk {
         self.folder.dir.join("app/keys.json")
     }
 
-    fn with<T>(&self, files: impl Files, act: impl Fn(&KeyHome, &Task<'_, &dyn Files>) -> T) -> T {
+    fn with<F: Files, T>(&self, files: F, act: impl Fn(&KeyHome, &Task<'_, F>) -> T) -> T {
         let progress = Progress::default();
         let task = Task {
-            files: &files as &dyn Files,
+            files,
             wait: LOCK_WAIT,
             progress: &progress,
         };
@@ -44,7 +44,7 @@ impl Desk {
     }
 
     fn reset_all(&self) -> Result<Overview, KeyError> {
-        self.with(Disk, |home, task| home.reset_all(task))
+        self.with(Disk, KeyHome::reset_all)
     }
 
     fn keys_of(&self, operation: &str) -> Vec<String> {
@@ -54,7 +54,9 @@ impl Desk {
     /// 排他のファイルのほかの、フォルダの中。
     fn files(&self) -> Vec<String> {
         let names = files_in(&self.folder.dir.join("app")).into_keys();
-        names.filter(|name| !name.ends_with(".lock")).collect()
+        names
+            .filter(|name| name.strip_suffix(".lock").is_none())
+            .collect()
     }
 }
 
@@ -71,7 +73,7 @@ fn shown(overview: &Overview, operation: &str) -> Vec<String> {
 fn only_what_differs_is_written_and_reading_makes_nothing() {
     let desk = Desk::new("keys-written");
     assert_eq!(desk.keys_of("save"), ["cmd+s"]);
-    assert!(desk.files().is_empty());
+    assert_eq!(desk.files(), [""; 0]);
     let now = desk.set("save", &["Shift+Cmd+B"]).expect("set");
     assert_eq!(shown(&now, "save"), ["cmd+shift+b"]);
     assert_eq!(desk.keys_of("save"), ["cmd+shift+b"]);
@@ -181,7 +183,7 @@ fn a_file_that_cannot_be_read_gives_the_defaults_and_is_only_replaced_by_a_full_
 fn a_full_reset_writes_nothing_when_nothing_was_changed() {
     let desk = Desk::new("keys-reset");
     assert_eq!(desk.reset_all().expect("reset").kept, None);
-    assert!(desk.files().is_empty());
+    assert_eq!(desk.files(), [""; 0]);
     desk.set("save", &["cmd+b"]).expect("set");
     assert_eq!(desk.reset_all().expect("reset").kept, None);
     assert_eq!(desk.keys_of("save"), ["cmd+s"]);

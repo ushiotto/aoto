@@ -1,5 +1,7 @@
 //! キーの割り当ての依頼: プロジェクトを変えず、断る理由を値で言い、プロジェクトが壊れていても通ること。
 
+#![cfg(test)]
+
 use aoto_app::{refusal, App, Error, KeyHome, ProjectFile};
 use aoto_core::Session;
 use aoto_ipc::{AppReason, Expected, KeyReport, Request, View};

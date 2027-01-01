@@ -329,10 +329,11 @@ impl Error {
             Self::File(FileError::Recovery(error)) => {
                 matches!(error, aoto_file::recovery::JournalError::NotDurable { .. })
             }
-            Self::File(error) => error.written().is_some(),
+            Self::File(error) | Self::Keys(aoto_file::KeyError::File(error)) => {
+                error.written().is_some()
+            }
             Self::Take(TakeError::Unfinished { .. }) => true,
             Self::Library(error) => error.is_done(),
-            Self::Keys(aoto_file::KeyError::File(error)) => error.written().is_some(),
             Self::MidiExport(error) => error.is_written(),
             _ => false,
         }
