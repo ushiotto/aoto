@@ -1902,7 +1902,7 @@ pub fn equalizers_moved(session: &Session) -> Result<Session, BuildError> {
 }
 
 /// [`all_tracks_equalized_and_saturated`] の、すべてのトラックの EQ の全バンドの周波数・Q・ゲインを、`beats` 拍のクリップの
-/// エンベロープ (`points` 個の点。上下に往復する) で動かしたもの。どのバンドの値も、線 (`Linear`) なら毎フレーム変わり、段
+/// エンベロープ (`points` 個の点。上下に往復する) で動かしたもの。どのバンドの値も、線なら毎フレーム変わり、段
 /// (`Hold`) なら点のたびに飛ぶ。
 ///
 /// # Errors
@@ -1986,7 +1986,7 @@ pub fn all_tracks_with_the_most_eq_lines() -> Result<Session, BuildError> {
                 let eqs = track.devices.iter();
                 let eqs = eqs.filter(|own| own.kind() == DeviceKind::Eq);
                 eqs.filter_map(|eq| {
-                    let line = (2, PointShape::Linear);
+                    let line = (2, PointShape::LINEAR);
                     to_and_fro((index + 1, eq.id, *param), line, STRESS_CLIP_BEATS)
                 })
             });

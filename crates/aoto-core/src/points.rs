@@ -140,7 +140,7 @@ mod tests {
             let points = points.into_iter().map(|(beat, value)| EnvelopePoint {
                 beat: f64::from(beat),
                 value: ParamValue::Number(f32::from(value)),
-                shape: PointShape::Linear,
+                shape: PointShape::LINEAR,
             });
             points.collect()
         })

@@ -29,7 +29,7 @@ fn draw(track: usize, to: &str, count: u32, shift: f32) -> Command {
     let point = |at: u32| EnvelopePoint {
         beat: f64::from(at) * 0.25,
         value: aoto_core::ParamValue::Number(shift * (at % 2) as f32),
-        shape: PointShape::Linear,
+        shape: PointShape::LINEAR,
     };
     Command::EnvelopeSet {
         track: host(track),

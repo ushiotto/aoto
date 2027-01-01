@@ -204,6 +204,26 @@ fn a_line_keeps_the_value_it_had_reached_in_the_gap() {
     }
 }
 
+/// 継ぎ目が点のすぐあとだと、そこでの値は、丸めると点の値と同じになる。それでも、線は平らではない。
+#[test]
+fn a_line_that_has_barely_left_its_point_still_stands_still_in_the_gap() {
+    let tick = 1.0 / TICKS_PER_BEAT as f64;
+    for (before, at) in [("0:-20 8:-28", tick), ("0:-20 1000:-20.01", 0.05)] {
+        let mut session = stage();
+        run(&mut session, &[line(1.into(), before), insert(at, 500.0)]);
+        let own = points(&session, 1);
+        let gap: Vec<_> = own.iter().map(|own| (own.beat, own.value)).collect();
+        assert_eq!(own.len(), 4, "{before}: {gap:?}");
+        assert_eq!((own[1].value, own[2].value), (own[0].value, own[0].value));
+        assert!(
+            matches!(own[1].shape, aoto_core::PointShape::Hold),
+            "{before}"
+        );
+        run(&mut session, &[delete(at, at + 500.0)]);
+        assert_eq!(points(&session, 1), written(before), "{before} and back");
+    }
+}
+
 #[test]
 fn both_sides_of_a_deleted_range_keep_their_values() {
     let edge = 4.0 - 1.0 / TICKS_PER_BEAT as f64;
@@ -214,7 +234,7 @@ fn both_sides_of_a_deleted_range_keep_their_values() {
     let beats: Vec<f64> = own.iter().map(|own| own.beat).collect();
     assert_eq!(beats, [0.0, edge, 4.0, 8.0]);
     assert_eq!(points(&session, 1)[2..], written("4:-8 8:-12"));
-    assert_eq!(own[1].shape, aoto_core::PointShape::Hold);
+    assert!(matches!(own[1].shape, aoto_core::PointShape::Hold));
     // もう段になっているところから抜いても、点は増えない。
     run(&mut session, &[delete(4.0, 6.0)]);
     assert_eq!(session.project().tracks[0].lines[0].points.len(), 4);
@@ -346,4 +366,54 @@ fn a_full_song_moves_with_the_time() {
     };
     assert_eq!(session.aftermath().removed_time, [lost]);
     assert_eq!(points(&session, 1), written("0:-1"));
+}
+
+/// 曲がった線の、ほとんど動かないところ: 端の値は丸めると同じでも、曲がりは割合どおりに分かれ、抜けばビットまで戻る。
+#[test]
+fn a_curve_is_cut_where_it_hardly_moves() {
+    let curved = |beat: f64, value: f32, bend: f64| EnvelopePoint {
+        beat,
+        value: aoto_core::ParamValue::Number(value),
+        shape: aoto_core::PointShape::Line(aoto_core::Bend::new(bend).unwrap()),
+    };
+    // 下がる線を上へ曲げると、はじめはほとんど動かない。
+    let line = vec![curved(0.0, -20.0, 1.0), curved(1_000.0, -20.5, 0.0)];
+    let set = Command::EnvelopeSet {
+        track: 1.into(),
+        scene: SONG,
+        target: VOLUME.parse().unwrap(),
+        points: line.clone(),
+    };
+    let mut session = stage();
+    run(&mut session, &[set, insert(0.5, 100.0)]);
+    let bend = |own: &EnvelopePoint| match own.shape {
+        aoto_core::PointShape::Hold => None,
+        aoto_core::PointShape::Line(own) => Some(own.get()),
+    };
+    let own = points(&session, 1);
+    assert_eq!(
+        own.iter().map(|own| own.beat).collect::<Vec<_>>(),
+        [0.0, 0.5, 100.5, 1_100.0]
+    );
+    assert!(own[..3].iter().all(|own| own.value == line[0].value));
+    assert_eq!(bend(&own[1]), None);
+    let parts = bend(&own[0]).zip(bend(&own[2])).unwrap();
+    assert!(
+        (parts.0 - 0.000_5).abs() < 1e-15 && parts.0 + parts.1 == 1.0,
+        "{parts:?}"
+    );
+    run(&mut session, &[delete(0.5, 100.5)]);
+    assert_eq!(points(&session, 1), line);
+    // 抜いても、残りは、残りのぶんだけ曲がる。値が動かないからといって、1 本につながない。
+    run(&mut session, &[delete(0.25, 0.5)]);
+    let own = points(&session, 1);
+    assert_eq!(
+        own.iter().map(|own| own.beat).collect::<Vec<_>>(),
+        [0.0, 0.25, 999.75]
+    );
+    let parts = bend(&own[0]).zip(bend(&own[1])).unwrap();
+    assert!(
+        (parts.0 - 0.000_25).abs() < 1e-15 && (parts.1 - 0.999_5).abs() < 1e-15,
+        "{parts:?}"
+    );
 }

@@ -209,6 +209,17 @@ fn samples<T>(strategy: impl Strategy<Value = T>, count: usize) -> Vec<T> {
         .collect()
 }
 
+/// 違うのは、もうある曲の時間の線の点だけか (線の先も、トラックのほかの項目も同じ)。
+fn only_its_lines_moved(was: &Entity, now: &Entity) -> bool {
+    let split = |entity: &Entity| {
+        let mut own = entity.own.clone();
+        let lines = own.as_object_mut()?.remove("lines")?;
+        let targets = lines.as_array()?.iter().map(|line| line["target"].clone());
+        Some((own, targets.collect::<Vec<_>>()))
+    };
+    was.kind == "track" && split(was).is_some() && split(was) == split(now)
+}
+
 /// デモに、コマンドで作ったもの (デモの続きの ID を持つ) を足したセッション。
 fn busy_session() -> Session {
     let mut s = Session::demo();
@@ -611,6 +622,10 @@ proptest! {
             } else if matches!(c, Command::SceneRemove { .. }) {
                 // 消えたクリップを名指していたクリップだけ。どのトラックにもありうる。
                 prop_assert!(changed.iter().flatten().all(|id| before[id].kind == "clip"), "{:?}: {:?}", c, changed);
+            } else if matches!(c, Command::ArrangeInsertTime { .. } | Command::ArrangeDeleteTime { .. }) {
+                // 曲の時間は、どのトラックにも共通: 線のあるトラックは、いくつでも変わる。変わるのは、線の点だけ。
+                let lines = |id: &u64| only_its_lines_moved(&before[id], &after[id]);
+                prop_assert!(changed.iter().flatten().all(lines), "{:?}: {:?}", c, changed);
             } else if !matches!(c, Command::TrackRemove { .. }) {
                 prop_assert!(changed.len() <= 1, "{c:?} が {changed:?} の中身を変えました");
             }
@@ -1113,6 +1128,49 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
         ),
         "{kinds:?}"
     );
+}
+
+/// 曲の時間を入れる・抜くと、線のあるトラックのどれもで、線の点だけが動く。
+#[test]
+fn song_time_moves_the_lines_of_several_tracks_and_nothing_else() {
+    for edit in [
+        json!({"type": "arrange_delete_time", "start": 1.0 / 3.0, "end": 0.5}),
+        json!({"type": "arrange_insert_time", "at": 1.0 / 3.0, "length": 2.0}),
+    ] {
+        let mut s = busy_session();
+        for c in [
+            json!({"type": "envelope_set_point", "track": 4, "scene": "song",
+                   "target": {"type": "device_param", "device": 1, "param": "fm_ratio"},
+                   "point": {"beat": 0.5, "value": 3.8, "shape": "hold"}}),
+            json!({"type": "track_duplicate", "track": 4}),
+        ] {
+            s.dispatch(&command(c)).expect("build");
+        }
+        let before = entities(s.project());
+        s.dispatch(&command(edit.clone())).expect("the time moves");
+        let after = entities(s.project());
+        let kept = before
+            .iter()
+            .filter_map(|(id, was)| Some((was, after.get(id)?)));
+        let changed: Vec<_> = kept.filter(|(was, now)| was.own != now.own).collect();
+        assert_eq!(changed.len(), 2, "{edit}");
+        assert!(
+            changed
+                .iter()
+                .all(|(was, now)| only_its_lines_moved(was, now)),
+            "{edit}"
+        );
+        // ほかの項目や、線の先まで変わっていれば、見逃さない。
+        let (was, now) = changed[0];
+        for (place, other) in [
+            ("/name", json!("other")),
+            ("/lines/0/target/param", json!("gain")),
+        ] {
+            let mut wrong = now.clone();
+            *wrong.own.pointer_mut(place).expect(place) = other;
+            assert!(!only_its_lines_moved(was, &wrong), "{place}");
+        }
+    }
 }
 
 /// 監査 (#15) の「競合で別 note を編集」: 番号を持ったまま、先に別のノートが消されると、別のノートを動かしていた。

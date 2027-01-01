@@ -1,6 +1,6 @@
 //! 保存と、復旧用の記録。
 
-use crate::ahead::{Found, Journal};
+use crate::ahead::{Beside, Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
 use crate::recovery::Recovery;
@@ -8,7 +8,7 @@ use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::{FileError, Identity, Target};
-use aoto_ipc::{DocumentId, LeftBehind, NotReopened, Request, View};
+use aoto_ipc::{DiskRefusal, DocumentId, LeftBehind, NotReopened, Request, View};
 use std::path::{Path, PathBuf};
 
 use aoto_ipc::FileIdentity;
@@ -246,20 +246,26 @@ impl App {
         let Some(Found::Journal(read)) = found else {
             return Err(Error::Overtaken);
         };
-        let Journal { mut recovered, now } = *read?;
+        let Journal {
+            mut recovered,
+            target,
+        } = *read?;
         // 記録が始まったときのファイルの中身か、そのあとの保存が書いたものが、いまもそこにあるか。まだ保存していなかった文書の記録は、
         // 比べる相手がない。
-        let matches = recovered.origin.settle_on(now);
-        if let Some(path) = recovered
-            .origin
-            .path
-            .as_ref()
-            .filter(|_| !matches && !force)
-        {
-            return Err(Error::JournalMismatch {
-                journal,
-                path: path.clone(),
-            });
+        // どうなっていても取り戻すと頼まれたら、見ていない: 合わないものとして扱い、保存するまで「変更あり」。
+        let path = recovered.origin.path.clone().unwrap_or_default();
+        let unread = |path, why| Error::ProjectNotRead { journal, path, why };
+        let matches = match target {
+            Beside::Seen(Ok(now)) => recovered.origin.settle_on(now),
+            Beside::Seen(Err(FileError::Io { source, .. })) => {
+                return Err(unread(path, DiskRefusal::from(&source)));
+            }
+            Beside::Seen(Err(error)) => return Err(error.into()),
+            Beside::Silent => return Err(unread(path, DiskRefusal::NotAnswering)),
+            Beside::Unasked => false,
+        };
+        if !matches && !force {
+            return Err(Error::JournalMismatch { journal, path });
         }
         // まだ保存していなかった文書の音声ファイルは、記録の隣にある。新しい名前のほうへ写す
         // (ないものは写らず、取り戻したあとの `View::assets` に出る)。

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 77c6dae78c0610c03f9de66bd3c82ee929a50be901aae07e19af7261cd171d98 # shrinks to effects = [three compressors, a lowpass, a delay], cuts = [1, 1, 1, 7, 6, 4], gains = [0.0, 1.0175449, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], frames = 1, rung = 0, size = 1, seed = 0

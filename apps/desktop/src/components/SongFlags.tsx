@@ -1,4 +1,5 @@
 import { FLAG_ATTRIBUTE, type SignatureHand } from "../hooks/useSongSignature";
+import { flagText } from "../logic/rulerNumbers";
 import { formatSignature } from "../logic/transport";
 import { OpButton } from "./OpButton";
 
@@ -25,7 +26,7 @@ export function SongFlags({ hand }: { hand: SignatureHand }) {
         if (e.detail === 0) hand.toggle(at);
       }}
     >
-      {thin === null && `${bar} ${formatSignature(signature)}`}
+      {thin === null && flagText({ bar, signature })}
     </OpButton>
   ));
 }

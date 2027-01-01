@@ -51,12 +51,19 @@ pub(super) struct Wreck {
     states: Vec<String>,
     /// 書き出しを確かめられなかった保存が、あったかもしれないか。
     shaky: bool,
+    /// もう起動してみた、残りもの。違う操作の途中で落ちても、残るものは同じことが多い。
+    known: Vec<(Contents, Result<usize, String>)>,
 }
 
 impl Rig {
     pub(super) fn wreck(self, shaky: bool) -> Wreck {
         let Self { dir, states, .. } = self;
-        Wreck { dir, states, shaky }
+        Wreck {
+            dir,
+            states,
+            shaky,
+            known: Vec::new(),
+        }
     }
 
     fn act(&mut self, act: Act) {
@@ -180,15 +187,20 @@ impl Wreck {
     }
 
     /// 落ちたあとに、答えたものが戻るか。
-    pub(super) fn check(&self, crash: &Crash) -> Result<(), String> {
+    pub(super) fn check(&mut self, crash: &Crash) -> Result<(), String> {
         let unsynced = usize::try_from(SYNC_EVERY).unwrap() - 1;
         for (how, left, lost) in [
             ("process", &crash.process, 0),
             ("power", &crash.power, unsynced),
         ] {
-            let kept = self
-                .come_back(left)
-                .map_err(|problem| format!("{how}: {problem}"))?;
+            let known = self.known.iter().find(|own| own.0 == *left);
+            let known = known.map(|own| own.1.clone());
+            let kept = known.unwrap_or_else(|| {
+                let kept = self.come_back(left);
+                self.known.push((left.clone(), kept.clone()));
+                kept
+            });
+            let kept = kept.map_err(|problem| format!("{how}: {problem}"))?;
             if kept + lost < crash.answered {
                 let answered = crash.answered;
                 return Err(format!("{how}: {answered} was answered, {kept} came back"));
@@ -205,7 +217,8 @@ const MOST: usize = 200;
 fn at_every_operation(limit: Option<u64>, before: &[Act], acts: &[Act], fails: bool) {
     let mut wrong = Vec::new();
     let mut tried = 0;
-    let mut run = |dies: usize, fails: Option<usize>| {
+    // 返すのは、操作の数。落ちるのは、`from` 回めからのすべてと、終わったあと。
+    let mut run = |from: usize, fails: Option<usize>| {
         let mut rig = Rig::new();
         if let Some(limit) = limit {
             rig.recovery().limit = limit;
@@ -213,26 +226,28 @@ fn at_every_operation(limit: Option<u64>, before: &[Act], acts: &[Act], fails: b
         for act in before {
             rig.act(*act);
         }
-        rig.disk.arm(Some(dies), fails);
+        rig.disk.arm(from..MOST, fails);
         for act in acts {
             rig.act(*act);
         }
-        rig.disk.arm(None, None);
-        let crash = rig.disk.crash();
-        let over = crash.is_none();
-        let crash = crash.unwrap_or_else(|| rig.disk.dies_now());
-        if let Err(problem) = rig.wreck(fails.is_some()).check(&crash) {
-            wrong.push(format!("dies at {dies}, fails at {fails:?}: {problem}"));
+        let (operations, mut crashes) = rig.disk.disarm();
+        assert!(operations < MOST, "it never ends");
+        crashes.push(rig.disk.dies_now());
+        let mut wreck = rig.wreck(fails.is_some());
+        for crash in crashes {
+            if let Err(problem) = wreck.check(&crash) {
+                let dies = crash.at;
+                wrong.push(format!("dies at {dies}, fails at {fails:?}: {problem}"));
+            }
+            tried += 1;
         }
-        tried += 1;
-        over
+        operations
     };
-    let last = (1..MOST).find(|dies| run(*dies, None)).expect("an end");
-    for failing in (1..last).filter(|_| fails) {
-        let end = (failing + 1..MOST).find(|dies| run(*dies, Some(failing)));
-        assert!(end.is_some(), "it never ends");
+    let last = run(1, None);
+    for failing in (1..=last).filter(|_| fails) {
+        run(failing + 1, Some(failing));
     }
-    assert!(last > 5, "a save has more operations than {last}");
+    assert!(last > 4, "a save has more operations than {last}");
     assert!(
         wrong.is_empty(),
         "{} of {tried} went wrong:\n{}",
@@ -311,6 +326,97 @@ fn the_work_left_by_an_aoto_that_did_not_write_the_line_is_recovered() {
     assert!(view.dirty);
     assert!((view.project.tempo_at_start() - 102.0).abs() < f64::EPSILON);
     assert_eq!(view.project.tracks.last().expect("a track").name, "Lead");
+}
+
+/// 頼まれたら、復旧用のフォルダでだけ、作ることも消すこともできないディスク。
+#[derive(Clone, Default)]
+struct BrokenShelf(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl BrokenShelf {
+    fn set(&self, broken: bool) {
+        self.0.store(broken, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn check(&self, dir: &aoto_file::Dir) -> std::io::Result<()> {
+        let broken = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        if broken && dir.path().ends_with("recovery") {
+            return Err(std::io::Error::other("the disk failed"));
+        }
+        Ok(())
+    }
+}
+
+aoto_props::files!(BrokenShelf);
+impl aoto_props::Over for BrokenShelf {
+    fn create(
+        &self,
+        dir: &aoto_file::Dir,
+        name: &std::ffi::OsStr,
+        mode: u32,
+    ) -> std::io::Result<std::fs::File> {
+        self.check(dir)?;
+        aoto_file::Files::create(&aoto_file::Disk, dir, name, mode)
+    }
+
+    fn unlink(
+        &self,
+        dir: &aoto_file::Dir,
+        name: &std::ffi::OsStr,
+        permit: aoto_file::removal::Permit,
+    ) -> std::io::Result<()> {
+        self.check(dir)?;
+        aoto_file::Files::unlink(&aoto_file::Disk, dir, name, permit)
+    }
+}
+
+/// 消せなかった記録は、次の保存が、同じ名前で書き直す。書き直せもしないときだけ、残った記録は、次の起動で断られる: 保存は通り、
+/// ファイルには、答えたものがすべてある。
+#[test]
+fn an_old_journal_is_refused_only_if_it_could_neither_be_removed_nor_replaced() {
+    for heals in [true, false] {
+        let folder = Folder::new();
+        std::fs::create_dir(folder.0.join("projects")).expect("projects");
+        let (song, recovery) = (
+            folder.0.join("projects/song.aoto"),
+            folder.0.join("recovery"),
+        );
+        let disk = BrokenShelf::default();
+        let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
+        let (sender, shelf) = channel();
+        let mut app = app.with_journalist(sender);
+        let edit = |bpm| Request::dispatch(Command::TempoSet { bpm });
+        app.execute(&save_to(Some(song.clone()))).expect("saved");
+        app.execute(&edit(101.0)).expect("an edit");
+        disk.set(true);
+        assert!(!app.execute(&save_to(None)).expect("saved").dirty);
+        // 次の記録は、錠の外で書いている途中。
+        drop(app.execute_apart(&edit(102.0)));
+        assert_eq!(shelf.try_iter().count(), 1);
+        disk.set(!heals);
+        let view = app.execute(&save_to(None)).expect("saved");
+        assert!(!view.dirty);
+        let degraded = matches!(view.protection, Protection::Degraded { .. });
+        assert_eq!(degraded, !heals, "{:?}", view.protection);
+        let last = saved_form(app.document().session());
+        drop(app);
+
+        assert_eq!(file_form(&song), Some(last));
+        let mut app = App::with_recovery(Session::default(), &recovery, |_| {});
+        let listed = app.view().recovery;
+        assert_eq!(listed.len(), usize::from(!heals));
+        if let Some(own) = listed.first() {
+            let recover = Request::Recover {
+                journal: own.journal,
+                force: false,
+                expected: Expected::NOTHING,
+            };
+            let refused = app.execute(&recover).expect_err("the old one");
+            assert!(
+                matches!(refused, Error::JournalMismatch { .. }),
+                "{refused}"
+            );
+        }
+    }
 }
 
 /// 記録にだけ、書けないディスク。

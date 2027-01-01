@@ -767,9 +767,11 @@ pub fn of_the_app() -> Vec<AppReason> {
         DiskRefusal::Full,
         DiskRefusal::Gone,
         DiskRefusal::ReadOnly,
+        DiskRefusal::NotAnswering,
         DiskRefusal::Other,
     ];
     all.extend(disk.map(|why| AppReason::Disk { path: path(), why }));
+    all.extend(disk.map(|why| AppReason::ProjectNotRead { path: path(), why }));
     let audio = [
         AudioRefusalReason::NeedsApp,
         AudioRefusalReason::EmptyChange,

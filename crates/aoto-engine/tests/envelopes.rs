@@ -336,7 +336,7 @@ fn deed() -> impl Strategy<Value = Command> {
             track: track.into(),
             scene: LineHome::Song,
             target: "track_mix/volume_db".parse().unwrap(),
-            point: EnvelopePoint { beat, value: ParamValue::Number(value), shape: PointShape::Linear },
+            point: EnvelopePoint { beat, value: ParamValue::Number(value), shape: PointShape::LINEAR },
         }),
         1 => (0u32..16).prop_map(|own| Command::TransportSeek { position: at(f64::from(own) / 8.0) }),
         1 => prop_oneof![Just(90.0), Just(251.3)].prop_map(|bpm| Command::TempoSet { bpm }),
@@ -388,7 +388,7 @@ fn deed() -> impl Strategy<Value = Command> {
             point: EnvelopePoint {
                 beat,
                 value: ParamValue::Number(value),
-                shape: PointShape::Linear,
+                shape: PointShape::LINEAR,
             },
         }),
         1 => Just(Command::EnvelopeClear {
@@ -862,7 +862,7 @@ fn every_parameter_swung_between_its_limits_stays_finite_and_bounded() {
                 Range::Number { min, max, .. } => vec![min.into(), max.into()],
                 Range::Choice { choices } => choices.to_vec(),
             };
-            let shapes = [PointShape::Hold, PointShape::Linear];
+            let shapes = [PointShape::Hold, PointShape::LINEAR];
             let line = descriptor.automation == Automation::Linear
                 && !ends.iter().any(|own| param.is_off(*own));
             for shape in shapes.into_iter().take(if line { 2 } else { 1 }) {

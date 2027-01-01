@@ -4,6 +4,7 @@ mod disk;
 mod saves;
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 
@@ -57,11 +58,12 @@ impl Rig {
         let (projects, recovery) = (dir.0.join("projects"), dir.0.join("recovery"));
         std::fs::create_dir_all(&projects).expect("dir");
         let song = projects.join("song.aoto");
-        std::fs::write(&song, saved_form(&Session::demo())).expect("save");
+        // 中身は小さく: 読み書きは、1 つの例で何十回もする。
+        std::fs::write(&song, saved_form(&Session::default())).expect("save");
 
         let disk = Mortal::new(vec![projects, recovery.clone()]);
         let (sender, shelf) = channel();
-        let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
+        let app = App::with_recovery_on(Session::default(), &recovery, disk.clone(), |_| {});
         let mut app = app.with_journalist(sender);
         let open = Request::Open {
             path: song,
@@ -214,6 +216,18 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// 保存の多い並びの段。
+fn saving_step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        3 => Just(Step::Edit),
+        2 => Just(Step::EditAtOnce),
+        4 => Just(Step::Save),
+        1 => Just(Step::Undo),
+        1 => Just(Step::Write),
+        1 => Just(Step::Hand),
+    ]
+}
+
 impl Rig {
     fn take(&mut self, step: Step, done: &mut VecDeque<Written>) {
         match step {
@@ -267,15 +281,21 @@ impl Rig {
 
 /// `steps` をして、`dies` 回めの操作の途中で落ちる (`fails` 回めの操作は失敗する)。どこで落ちても、答えたものは戻る。
 fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
+    die_anywhere(steps, dies..dies + 1, fails);
+}
+
+/// [`die_on_the_way`]。`dies` のどの操作の途中で落ちたのも、1 度動かして調べる。
+fn die_anywhere(steps: &[Step], dies: Range<usize>, fails: Option<usize>) {
     let mut rig = Rig::new();
     // 行がすぐに増えすぎて、始め直しと、取っておくもののたまりすぎが起こる長さ。
     rig.recovery().limit = 400;
-    rig.disk.arm(Some(dies), fails);
+    let between = dies.clone().any(|own| own.is_multiple_of(8));
+    rig.disk.arm(dies, fails);
     let mut done = VecDeque::new();
     for own in steps {
         rig.take(*own, &mut done);
         // 段と段のあいだでも落ちる。
-        if dies.is_multiple_of(8) {
+        if between {
             rig.check(&rig.disk.dies_now());
         }
     }
@@ -284,9 +304,9 @@ fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
     }
     rig.write_all();
     assert!(rig.waiting.is_empty(), "someone waits for ever");
-    rig.disk.arm(None, None);
-    if let Some(crash) = rig.disk.crash() {
-        rig.check(&crash);
+    let (_, crashes) = rig.disk.disarm();
+    for crash in &crashes {
+        rig.check(crash);
     }
     let last = rig.now();
     if rig.app.protection() == Protection::Protected {
@@ -301,11 +321,10 @@ fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
         );
     }
     // アプリに頼んでも戻る: 記録は読めても、曲が変わっていると断られることがある。
-    let ends = rig.disk.crash().into_iter().chain([rig.disk.dies_now()]);
-    let ends: Vec<_> = ends.collect();
-    let wreck = rig.wreck(fails.is_some());
-    for crash in ends {
-        assert_eq!(wreck.check(&crash), Ok(()));
+    let end = rig.disk.dies_now();
+    let mut wreck = rig.wreck(fails.is_some());
+    for crash in crashes.iter().chain([&end]) {
+        assert_eq!(wreck.check(crash), Ok(()), "dies at {}", crash.at);
     }
 }
 
@@ -320,6 +339,53 @@ proptest! {
     ) {
         die_on_the_way(&steps, dies, fails);
     }
+
+    /// 保存が続き、そのあいだの操作が 1 つ失敗して、すぐに落ちる。上の並びでは、めったに出ない。
+    #[test]
+    fn saves_close_together_with_a_failure_between_leave_nothing_that_is_refused(
+        steps in proptest::collection::vec(saving_step(), 3..14),
+        fails in 1usize..50,
+        later in 1usize..25,
+    ) {
+        die_on_the_way(&steps, fails + later, Some(fails));
+    }
+}
+
+/// 保存のあとで、記録を消せなかった。前の記録が残っているあいだに、次の記録を錠の外で書きはじめ、もう 1 度保存した: 前の記録も、
+/// 新しい中身を知っている。どの操作が失敗して、どこで落ちても。
+#[test]
+fn a_journal_that_could_not_be_removed_knows_the_next_save() {
+    use Step::{Edit, EditAtOnce, Save};
+    let steps = [EditAtOnce, Save, Edit, Save, Edit];
+    for fails in 1..40 {
+        die_anywhere(&steps, fails + 1..45, Some(fails));
+    }
+}
+
+/// 電源でなく、アプリだけが落ちても同じ: 記録を消せず (17)、次の保存が曲を置き換えたすぐあとに落ちる (25)。
+#[test]
+fn the_song_of_a_second_save_is_not_refused_after_the_app_stops() {
+    use Step::{Edit, EditAtOnce, Save};
+    die_on_the_way(&[EditAtOnce, Save, Edit, Save], 25, Some(17));
+}
+
+/// CI で見つかった並び (#538)。
+#[test]
+fn the_song_of_a_second_save_is_not_refused_after_a_power_loss() {
+    use Step::{Edit, EditAtOnce, Flush, Hand, Redo, Save, Undo, Write};
+    let steps = [
+        EditAtOnce, Undo, Redo, Edit, Edit, Edit, Flush, Edit, Flush, Write, Save, Edit, Write,
+        Hand, Edit, Hand, Edit, Edit, Save, Edit, Save, Edit, Edit,
+    ];
+    die_on_the_way(&steps, 63, Some(52));
+}
+
+/// 同じく CI で見つかった並び。残っていたのは、消せなかった記録ではなく、行を足せなくなった記録。
+#[test]
+fn a_journal_that_took_no_more_lines_knows_the_next_save() {
+    use Step::{Edit, Hand, Save, Write};
+    let steps = [Edit, Write, Hand, Edit, Edit, Edit, Edit, Edit, Save];
+    die_on_the_way(&steps, 17, Some(6));
 }
 
 /// Linux の CI で見つかった並び。消えたファイルの i ノードの番号は、すぐに次のファイルのものになる: 置き換えた曲の番号を、次の記録が

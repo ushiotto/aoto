@@ -36,6 +36,7 @@ mod journalist;
 #[cfg(test)]
 mod journalist_tests;
 mod live;
+mod looking;
 mod menu;
 mod midi;
 mod midi_devices;

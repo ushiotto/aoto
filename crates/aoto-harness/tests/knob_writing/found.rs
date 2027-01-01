@@ -733,7 +733,7 @@ fn a_full_document_says_so_and_writes_nothing() {
                 .map(|index| aoto_core::EnvelopePoint {
                     beat: f64::from(u32::try_from(index).expect("small")) / 1_024.0,
                     value: aoto_core::ParamValue::Number(0.0),
-                    shape: aoto_core::PointShape::Linear,
+                    shape: aoto_core::PointShape::LINEAR,
                 })
                 .collect(),
         };

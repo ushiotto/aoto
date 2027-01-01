@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc bf12a4c09e1d6cf96606e452879bdf91b7630f289b7cac2eda8f37cdab82644a # shrinks to setup = [], c = LoopSet { start: Beats(NaN), end: Beats(0.0) }, clip_ids = false
 cc ff3b10b55787970d9297dd7f14eeced26f1d077673b150ba95dab2ab26009411 # shrinks to cmds = [RackChainDuplicate { track: Track(Position(1)), rack: Position(1), chain: Position(1) }]
+cc 6d13a691de6583de4a0186ea41e182dd96b165029b9f5603f2b6f7b6bd434ac5 # shrinks to cmds = [EnvelopeSetPoint { track: 4, scene: Song, fm_ratio, 0.5 = 3.8489966, Hold }, TrackDuplicate { track: 4 }, ArrangeDeleteTime { start: 1/3, end: 0.5 }]
