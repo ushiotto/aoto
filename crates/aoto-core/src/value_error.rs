@@ -211,6 +211,8 @@ pub enum ValueError {
     MidiInput,
     #[error("only CC 0 to {MAX_MAPPED_CC} can be mapped, not {found}: the rest are channel mode messages")]
     MidiCc { found: u8 },
+    #[error("a 14-bit control starts at CC 0 to 31, not {found}: the lower half arrives at the number 32 higher")]
+    MidiPairedCc { found: u8 },
     #[error("a MIDI note must be 0 to 127, not {found}")]
     MidiNote { found: u8 },
     #[error("the range of this mapping must stay {}between {from} and {to}, found {found}", if *whole { "a whole number " } else { "" })]
@@ -228,6 +230,8 @@ pub enum ValueError {
     },
     #[error("a note cannot set a value: map a CC to it, or map the note to an operation")]
     NoteSetsNoValue,
+    #[error("a 14-bit control or a relative encoder only moves a value: map a plain CC or a note to the operation")]
+    KnobPressesNothing,
     #[error("the mapping of a value needs a range")]
     MappingWithoutRange,
     #[error("the mapping of an operation has no range")]

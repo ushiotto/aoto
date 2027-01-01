@@ -5,7 +5,7 @@ import type { MapControl } from "./MapControl";
  * 割り当ての出どころ。
  *
  * CLI では `<チャンネル>/cc/<番号>` か `<チャンネル>/note/<番号>`。決まった入力だけにするなら、うしろに `/<入力の id>`
- * (`1/cc/74/101`)。
+ * (`1/cc/74/101`)。`cc` のところを `cc14`・`cc-twos`・`cc-sign`・`cc-offset` にすれば、値の別の送り方 ([`MapControl`])。
  */
 export type MapSource = { 
 /**
