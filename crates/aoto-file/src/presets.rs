@@ -52,8 +52,11 @@ pub const FORMAT: &str = "aoto-preset";
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。音声ファイルから作った表を選んだものだけ 8、音源を動かす LFO があるものだけ 7、チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+/// `preset` を書く版。バイパスしたラックがあるものだけ 9、音声ファイルから作った表を選んだものだけ 8、音源を動かす LFO があるものだけ 7、チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
 fn needed(preset: &Preset) -> u64 {
+    if preset.racks().iter().any(|own| own.bypassed) {
+        return 9;
+    }
     if preset.devices().iter().any(PresetDevice::plays_own_table) {
         return 8;
     }
@@ -409,7 +412,11 @@ pub fn encode(preset: &Preset) -> String {
 }
 
 fn encode_rack(rack: &RackPlan) -> Value {
-    let RackPlan { chains, macros } = rack;
+    let RackPlan {
+        bypassed,
+        chains,
+        macros,
+    } = rack;
     let chains = chains.iter().map(|own| {
         let RackLane {
             name,
@@ -421,6 +428,9 @@ fn encode_rack(rack: &RackPlan) -> Value {
     });
     let mut fields = Map::new();
     fields.insert("chains".to_owned(), chains.collect());
+    if *bypassed {
+        fields.insert("bypassed".to_owned(), true.into());
+    }
     if !macros.is_empty() {
         fields.insert(
             "macros".to_owned(),
@@ -612,11 +622,16 @@ fn decode_racks(value: Value, devices: &[PresetDevice]) -> Result<Vec<RackPlan>,
     let racks = racks.into_iter().map(|own| {
         let mut fields = Fields::of(own, "a rack")?;
         let chains = list(fields.take("chains")?, "the chains of a rack")?;
+        let bypassed = fields.maybe("bypassed").map_or(Ok(false), |own| {
+            bool::deserialize(own)
+                .map_err(|error| broken(format!("the bypassed of a rack: {error}")))
+        });
         let macros = fields.maybe("macros");
         let macros = macros.map_or_else(|| Ok(Vec::new()), |own| list(own, "the macros of a rack"));
         fields.end()?;
         let chains = chains.into_iter().map(decode_lane);
         Ok(RackPlan {
+            bypassed: bypassed?,
             chains: chains.collect::<Result<_, PresetError>>()?,
             macros: (macros?.into_iter())
                 .map(|own| decode_macro(own, devices))

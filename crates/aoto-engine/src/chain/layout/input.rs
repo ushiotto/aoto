@@ -30,17 +30,28 @@ pub(crate) struct RackInput {
 }
 
 impl From<&Rack> for RackInput {
+    /// バイパスしたラックは、1 本めだけが、入った音をそのまま出す (中のデバイスは、どれも素通し: [`is_passed`])。遅れは、デバイスの種類だけで
+    /// 決まるので、変わらない。
+    ///
+    /// 道の ID は書かない: パッドが名指ししたチェーンへ向かう音は、鳴っている途中のものも、いつもの入口に入って、そのまま出る。発音は名指しを
+    /// 覚えたままなので、戻せば、自分のチェーンに戻る。
     fn from(rack: &Rack) -> Self {
-        let lanes = rack.chains.iter().map(|own| LaneInput {
+        let lanes = (0..).zip(&rack.chains).map(|(at, own)| LaneInput {
             devices: own.devices.clone(),
-            gain_db: own.gain_db,
-            muted: own.muted,
-            chain: Some(own.id),
+            gain_db: if rack.bypassed { 0.0 } else { own.gain_db },
+            muted: if rack.bypassed { at > 0 } else { own.muted },
+            chain: (!rack.bypassed).then_some(own.id),
         });
         Self {
             lanes: lanes.collect(),
         }
     }
+}
+
+/// `device` が、自分のバイパスか、いるラックのバイパスで、素通しになっているか。
+pub(crate) fn is_passed(racks: &[Rack], device: &Device) -> bool {
+    let mut off = racks.iter().filter(|own| own.bypassed);
+    device.bypassed || off.any(|own| own.devices().any(|id| id == device.id))
 }
 
 /// チェーン `devices` のうち、エンジンの置き場に入るもの: 音の加工。

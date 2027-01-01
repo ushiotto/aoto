@@ -105,6 +105,11 @@ export function applyRack<T extends Chained>(own: T, command: RackCommand): T {
       return { ...own, devices: without, racks: racks.filter(({ id }) => id !== aimed) };
     case "rack_move":
       return { ...own, ...movedTo(devices, racks, rack, command.position) };
+    case "rack_set_bypass":
+      return {
+        ...own,
+        racks: racks.map((one) => (one.id === aimed ? { ...one, bypassed: command.bypassed } : one)),
+      };
     case "rack_chain_remove":
       return { ...own, devices: without, racks: becomes(rack.chains.filter(({ id }) => id !== chain)) };
     case "rack_chain_add":

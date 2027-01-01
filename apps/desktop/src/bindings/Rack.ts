@@ -12,6 +12,11 @@ export type Rack = { id: RackId,
  */
 chains: Array<RackChain>, 
 /**
+ * ラックごと素通しにしているか。中のデバイスのバイパスも、チェーンの音量・ミュートも、書いてあるまま残る。素通しにしていなければ、JSON には
+ * 現れない。
+ */
+bypassed?: boolean, 
+/**
  * マクロ ([`Macro`])。1 つもなければ、JSON には現れない。
  */
 macros?: Array<Macro>, };

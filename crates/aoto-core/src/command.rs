@@ -1159,6 +1159,15 @@ commands! {
             #[cfg_attr(feature = "cli", arg(allow_negative_numbers = true))]
             gain_db: f32,
         },
+        /// ラックをまるごとバイパスする (true) / 戻す (false)。入った音が、そのまま出る。中のデバイスのバイパスと、チェーンの音量・ミュートは、
+        /// 書いてあるまま残り、戻せば、もとどおり効く。音は、5 ms かけてつなぐ (ラックの遅れは、バイパスしても変わらない)。中の余韻は消え、
+        /// 戻しても鳴らない
+        RackSetBypass {
+            track: HostRef,
+            rack: RackRef,
+            #[cfg_attr(feature = "cli", arg(action = clap::ArgAction::Set))]
+            bypassed: bool,
+        },
         /// ラックのチェーンをミュートする (true) / 戻す (false)。ミュートしても、チェーンの中の先読みの遅れは、ラックに残る (戻したとき、
         /// 曲の時刻が動かないように)
         RackChainSetMute {

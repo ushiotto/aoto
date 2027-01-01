@@ -44,6 +44,17 @@ pub(crate) fn racks() -> Vec<(Request, bool)> {
             chain: 2.into(),
             muted: false,
         }),
+        // ラックごとのバイパス: 切って、戻す。
+        ok(Command::RackSetBypass {
+            track: Host::Master,
+            rack: 1.into(),
+            bypassed: true,
+        }),
+        ok(Command::RackSetBypass {
+            track: Host::Master,
+            rack: 1.into(),
+            bypassed: false,
+        }),
         // マクロ: 足し、名前を変え、先を足し、範囲を替え、外し、消す。
         ok(Command::MacroAdd {
             track: Host::Master,

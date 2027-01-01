@@ -94,8 +94,8 @@ export interface Spot {
 const FLAG_WIDTH = 64;
 /** 印だけの旗の幅 (px)。次の旗に重ねない。 */
 const THIN = 8;
-/** これより狭ければ描かない (px)。押せず、次の旗の下になる: 拡大すれば出る。引いているものだけは、いつも描く。 */
-const THINNEST = 3;
+/** これより狭ければ描かない (px)。`.song-flag` の左右の枠 (3 + 1) より細くはならず、次の旗の下になる: 拡大すれば出る。引いているものだけは、いつも描く。 */
+const THINNEST = 4;
 
 /** 見えている旗の場所。`hold` は、引いているもの。 */
 export function spotsIn<Own extends Change>(
