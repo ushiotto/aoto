@@ -32,6 +32,37 @@
   font-size: 17px;
 }
 
+/* 途中でテンポの変わる曲の、どこのテンポか。狭い窓では 2 段にして、帯をあふれさせない。 */
+.tempo-where,
+.tempo-now {
+  white-space: nowrap;
+}
+
+@media (width < 1280px) {
+  .tempo.changing {
+    gap: 4px;
+  }
+
+  .changing .tempo-unit {
+    display: none;
+  }
+
+  .tempo-where,
+  .tempo-now {
+    font-size: 11px;
+    line-height: 13px;
+    white-space: normal;
+  }
+
+  .tempo-where {
+    width: 2em;
+  }
+
+  .tempo-now {
+    width: 6ch;
+  }
+}
+
 /* 開いているファイルの名前。● は保存していない変更があるしるし。 */
 .file {
   flex: 0 1 auto;

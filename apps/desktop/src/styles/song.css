@@ -126,6 +126,29 @@
   border-color: var(--accent);
 }
 
+/* テンポの変わる曲: 行の高さはそのままで、上の半分に番号と拍子、下の半分にテンポの旗。 */
+.halved .song-bar {
+  padding-top: 2px;
+  font-size: 11px;
+  line-height: 12px;
+}
+
+.halved .song-flag {
+  top: 0;
+  bottom: 50%;
+  font-size: 11px;
+  line-height: 12px;
+}
+
+.halved .tempo-flag {
+  top: 50%;
+  bottom: 0;
+}
+
+.halved .song-loop {
+  height: 3px;
+}
+
 .song-row {
   border-bottom: 1px solid var(--grid-step);
 }

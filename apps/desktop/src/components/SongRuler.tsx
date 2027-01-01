@@ -1,29 +1,32 @@
 import type { RefObject } from "react";
-import type { RulerHand } from "../hooks/useSongRuler";
-import type { SignatureHand } from "../hooks/useSongSignature";
+import type { TopHand } from "../hooks/useSongTop";
 import { isCovered } from "../logic/rulerNumbers";
 import { marksIn, spanIn } from "../logic/songSight";
+import { tempoChangesOf } from "../logic/songTempo";
 import type { Sight } from "../logic/window";
 import type { Project } from "../types";
 import { meterOf } from "../logic/timed";
 import { SongFlags } from "./SongFlags";
+import { SongTempoFlags } from "./SongTempoFlags";
 
 interface Props {
   lane: RefObject<HTMLDivElement | null>;
-  hand: RulerHand;
+  top: TopHand;
   seen: Sight;
   width: number;
   project: Project;
-  signature: SignatureHand;
 }
 
 /** 上の目盛り: 小節の番号と、ループの範囲。押せば頭出し、引けばループの範囲。幅は、行の配置を描くところと同じ。 */
-export function SongRuler({ lane, hand, seen, width, project, signature }: Props) {
+export function SongRuler({ lane, top, seen, width, project }: Props) {
+  const { ruler: hand, signature, tempo } = top;
+  // テンポの変わる曲でだけ、下の半分をテンポの旗に使う。
+  const hasTempos = tempoChangesOf(project).length > 0;
   const looped = spanIn(seen, width, hand.loop.start, hand.loop.end);
   return (
     <div
       ref={lane}
-      className={`song-ruler${hand.pulling || signature.pulling ? " pulling" : ""}`}
+      className={`song-ruler${hand.pulling || signature.pulling || tempo.pulling ? " pulling" : ""}${hasTempos ? " halved" : ""}`}
       title="押すと、再生位置を移す。ドラッグで、ループの範囲"
       onPointerDown={hand.press}
       {...hand.handlers}
@@ -37,6 +40,7 @@ export function SongRuler({ lane, hand, seen, width, project, signature }: Props
         </span>
       ))}
       <SongFlags hand={signature} />
+      <SongTempoFlags hand={tempo} />
     </div>
   );
 }

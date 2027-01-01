@@ -5,6 +5,7 @@ import type { Preview, PreviewSound, PreviewState } from "../types";
 import {
   askedFor,
   choosingToggle,
+  followToggle,
   hearingOf,
   leaving,
   levelStep,
@@ -45,6 +46,7 @@ test("the level moves by 3 dB and stops at its ends", () => {
   expect(levelStep(at(-69), -1)).toEqual({ op: "sound_play_set", level_db: -70 });
   expect(levelStep(at(-70), -1)).toBeNull();
   expect(levelText(ENDED)).toBe("-12 dB");
+  expect(followToggle(at(0))).toEqual({ op: "sound_play_set", follow_tempo: true });
   expect(choosingToggle(at(0))).toEqual({ op: "sound_play_set", on_choosing: true });
 });
 

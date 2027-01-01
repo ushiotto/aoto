@@ -7,8 +7,8 @@ use crate::samples::Loaded;
 use crate::tempos::Hand;
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
-    asset_file_name, BandSwitch, Bpm, ClipContent, ClipRef, CommandError, FrameSpan, Instrument,
-    Need, PadRef, SceneRef, Track, TrackRef,
+    asset_file_name, BandSwitch, Beats, Bpm, ClipContent, ClipRef, CommandError, FrameSpan,
+    Instrument, Need, PadRef, SceneRef, Track, TrackRef,
 };
 use aoto_ipc::{
     AssetDepth, AudioRefusal, OutlinePart, SampleForm, SampleStatus, SamplesChange, View,
@@ -254,7 +254,9 @@ impl App {
         if self.is_recording() {
             return Err(AudioRefusal::recording().into());
         }
-        let play = Play::new(&self.files, path, seen);
+        let position = Beats::from_f64(self.playhead().playhead.beats).unwrap_or(Beats::ZERO);
+        let song = self.document.session().project().song_tempo().at(position);
+        let play = Play::new(&self.files, path, seen).beside(song);
         Ok(self.sound.play(play, over, &self.document)?)
     }
 

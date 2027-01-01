@@ -99,6 +99,7 @@ export function libraryLine(request: LibraryRequest): string {
         [
           ...(request.level_db === undefined ? [] : [`--level=${request.level_db}`]),
           ...(request.on_choosing === undefined ? [] : [`--on-choosing=${request.on_choosing}`]),
+          ...(request.follow_tempo === undefined ? [] : [`--follow-tempo=${request.follow_tempo}`]),
         ],
       );
     default:

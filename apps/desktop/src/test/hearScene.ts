@@ -1,6 +1,6 @@
 // 見つけた音を聞くテストの土台: 鳴らす・止める・大きさに、本物と同じ状態で答えるアプリ役。
 import { act, fireEvent, screen } from "@testing-library/react";
-import type { AudioStatus, Meter, Preview, PreviewMeter, PreviewState, Refusal, Request } from "../types";
+import type { AudioStatus, Meter, Preview, PreviewMeter, PreviewState, PreviewTempo, Refusal, Request } from "../types";
 import { answering, audioBecomes, requests, tellMeters } from "./appHarness";
 import type { Answer, Answering } from "./appRole";
 import { settled } from "./chainHarness";
@@ -21,11 +21,11 @@ const next = (change: Partial<Preview>): AudioStatus => {
 };
 
 /** 最後に頼まれた音が、`state` になったと、アプリが知らせてきた。 */
-export async function soundBecomes(state: PreviewState, peak: number | null = null) {
+export async function soundBecomes(state: PreviewState, peak: number | null = null, tempo?: PreviewTempo) {
   const { sound: last } = status.preview;
   if (last === null) throw new Error("まだ何も頼まれていません");
   const { turn, path } = last;
-  const heard = { turn, path, samples_over_0db: 0, gaps: 0, peak_db: peak, ...state };
+  const heard = { turn, path, samples_over_0db: 0, gaps: 0, peak_db: peak, ...(tempo && { tempo }), ...state };
   act(() => {
     audioBecomes(audioReport(next({ sound: heard })));
   });
@@ -54,7 +54,8 @@ function changed(request: Request): Partial<Preview> | null {
   if (request.op !== "sound_play_set") return null;
   const { settings } = status.preview;
   const { level_db: level = settings.level_db, on_choosing: choosing = settings.on_choosing } = request;
-  return { settings: { level_db: level, on_choosing: choosing } };
+  const { follow_tempo: follows = settings.follow_tempo === true } = request;
+  return { settings: { level_db: level, on_choosing: choosing, ...(follows && { follow_tempo: true }) } };
 }
 
 const answer = (request: Request): Answer | null => {

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use aoto_core::Bpm;
 use aoto_file::sounds::{hear, Listener};
 use aoto_file::{Heard, Progress};
 use aoto_ipc::{Refusal, SoundSeen};
@@ -29,6 +30,8 @@ pub struct Play {
     stored: Option<(AssetsOf, String)>,
     seen: Option<SoundSeen>,
     only: Option<Range<u64>>,
+    /// 頼まれたときの、再生位置での曲のテンポ。曲に合わせて鳴らせないもの (クリップの音の一部) なら `None`。
+    song: Option<Bpm>,
 }
 
 /// 切る前のスライスを聞けない理由。何も鳴らしていない。
@@ -53,6 +56,7 @@ impl Play {
             stored: None,
             seen: seen.cloned(),
             only: None,
+            song: None,
         }
     }
 
@@ -64,6 +68,18 @@ impl Play {
             only: Some(frames),
             ..Self::new(files, &shown, None)
         }
+    }
+
+    /// 曲のテンポ `song` に合わせて鳴らせるもの ([`Play::run_in_time`])。合わせるかは、設定しだい。
+    pub(crate) const fn beside(mut self, song: Bpm) -> Self {
+        self.song = Some(song);
+        self
+    }
+
+    /// 曲に合わせるなら、どのテンポか。
+    #[must_use]
+    pub const fn song(&self) -> Option<Bpm> {
+        self.song
     }
 
     /// 人に見せるパス。プロジェクトの音では、プロジェクトファイルのリンクをたどっていない。

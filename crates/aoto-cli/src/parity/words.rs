@@ -91,7 +91,9 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         MeterReset {} => words(&["meter-reset"]),
         SoundPlaySet { change } => {
             let level = change.level_db.map(|level| format!("--level={level}"));
-            line("sound-play-set", level.into_iter().chain(change.on_choosing.map(|on| format!("--on-choosing={on}"))))
+            let choosing = change.on_choosing.map(|on| format!("--on-choosing={on}"));
+            let follow = change.follow_tempo.map(|on| format!("--follow-tempo={on}"));
+            line("sound-play-set", level.into_iter().chain(choosing).chain(follow))
         },
         SoundSearch { query, limit, after } => sound_search_words(query, *limit, after.as_ref()),
         PresetSave { name, track, device, rack, overwrite, expected } with expected => {

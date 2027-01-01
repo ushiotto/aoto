@@ -128,6 +128,7 @@ mod document;
 mod error;
 mod exports;
 mod imports;
+mod in_time;
 mod jobs;
 mod keeping;
 mod keys;
@@ -193,6 +194,7 @@ pub use error::Error;
 pub use exports::{
     Exported, Exporter, Exporting, RenderError, Rendered, Rendering, Span, EXPORT_RATES,
 };
+pub use in_time::IN_TIME_BYTES;
 use jobs::Jobs;
 pub use jobs::{Finished, Stopped, Work, Worker, COMMIT_WAIT};
 use lane::Lane;

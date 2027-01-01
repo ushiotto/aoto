@@ -13,6 +13,7 @@ import {
   type Operation,
 } from "./keyPress";
 import { SIGNATURES } from "./keymapSignature";
+import { TEMPOS } from "./keymapTempo";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
@@ -161,6 +162,7 @@ export const SONGS = [
     "トランスポートの、ループの範囲の欄に打つ",
   ),
   ...SIGNATURES,
+  ...TEMPOS,
   pointer(
     "track_return",
     "トラックを曲に戻す (⌥ を押しながらなら、境界を待たない)",

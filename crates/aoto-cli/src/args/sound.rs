@@ -113,6 +113,10 @@ pub(crate) enum SoundAction {
         /// 画面で音を選んだら鳴らす (true)・鳴らさない (false。はじめはこちら)
         #[arg(long, value_name = "BOOL")]
         on_choosing: Option<bool>,
+        /// 曲のテンポに合わせて伸び縮みさせる (true)・もとの速さで鳴らす (false。はじめはこちら)。高さは変わらない。次に鳴らす音から効く。
+        /// 音のテンポは、名前に書いてあるものが先で、なければ推定。分からない音と長い音は、もとの速さで鳴らし、わけが状態の `tempo` に出る
+        #[arg(long, value_name = "BOOL")]
+        follow_tempo: Option<bool>,
     },
 }
 
@@ -163,10 +167,15 @@ impl SoundAction {
                 over: *over,
             },
             Self::Stop => Request::SoundStop,
-            Self::PlaySet { level, on_choosing } => Request::SoundPlaySet {
+            Self::PlaySet {
+                level,
+                on_choosing,
+                follow_tempo,
+            } => Request::SoundPlaySet {
                 change: PreviewChange {
                     level_db: *level,
                     on_choosing: *on_choosing,
+                    follow_tempo: *follow_tempo,
                 },
             },
         })

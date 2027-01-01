@@ -379,7 +379,11 @@ expected_document?: DocumentId,
 /**
  * プロジェクトがこの revision のときだけ。JSON では `expected_revision`。
  */
-expected_revision?: Revision, } | { "op": "sound_play", path: string, seen?: SoundSeen, over: boolean, } | { "op": "sound_stop" } | { "op": "sound_play_set", level_db?: number, on_choosing?: boolean, } | { "op": "keys" } | { "op": "keys_set", operation: string, keys: Array<string>, take?: boolean, 
+expected_revision?: Revision, } | { "op": "sound_play", path: string, seen?: SoundSeen, over: boolean, } | { "op": "sound_stop" } | { "op": "sound_play_set", level_db?: number, on_choosing?: boolean, 
+/**
+ * 次に鳴らす音から効く。
+ */
+follow_tempo?: boolean, } | { "op": "keys" } | { "op": "keys_set", operation: string, keys: Array<string>, take?: boolean, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */
