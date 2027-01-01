@@ -135,27 +135,3 @@ fn a_stop_ends_the_rendering_too() {
     });
     assert_eq!(rig.sound_now().tempo, Some(from_name(150.0, 120.0)));
 }
-
-/// 設定は残る。入れていなければ、ファイルに書かない: 前の aoto が、設定を読めなくならない。
-#[test]
-fn the_setting_is_kept_and_an_older_app_can_read_the_file_without_it() {
-    let rig = Rig::new();
-    let file = rig.dir.join("preferences.json");
-    let text = || std::fs::read_to_string(&file).expect("preferences");
-    rig.run(&follow(true));
-    assert!(text().contains("\"follow_tempo\":true"), "{}", text());
-    assert!(
-        Preferences::at(file.clone())
-            .load()
-            .settings
-            .preview
-            .follow_tempo
-    );
-    rig.run(&level_of(-20));
-    rig.run(&follow(false));
-    assert!(
-        text().contains("-20") && !text().contains("follow_tempo"),
-        "{}",
-        text()
-    );
-}

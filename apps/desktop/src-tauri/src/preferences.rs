@@ -239,6 +239,13 @@ mod tests {
              \"sample_rate\":{\"hz\":96000},\"buffer\":{\"frames\":256},\"pair\":\"3/4\"},\"midi\":{\"only\":[\"-7\"]},\
              \"preview\":{\"level_db\":-20,\"on_choosing\":true}}\n"
         );
+        // 曲に合わせるかは、入れたときだけ書く (上の形には無い)。
+        let mut following = chosen();
+        following.preview.follow_tempo = true;
+        preferences.save(&following).expect("save");
+        assert_eq!(preferences.load().settings, following);
+        let text = fs::read_to_string(dir.join("nested/preferences.json")).expect("read");
+        assert!(text.contains("\"follow_tempo\":true"), "{text}");
         // 選んでいなければ、書かない (前の aoto も読める)。
         preferences.save(&Settings::default()).expect("save");
         let text = fs::read_to_string(dir.join("nested/preferences.json")).expect("read");
