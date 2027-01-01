@@ -66,6 +66,28 @@ struct State {
     closed: bool,
 }
 
+/// スレッドが、いるあいだ持つもの。見ることが途中で落ちても、次に頼まれたものは、別のスレッドが見る。
+struct Leaves<'a> {
+    inside: &'a Arc<Inside>,
+    shift: u64,
+}
+
+impl Drop for Leaves<'_> {
+    fn drop(&mut self) {
+        let mut state = self.inside.state();
+        state.threads = state.threads.saturating_sub(1);
+        if state.shift != self.shift {
+            return;
+        }
+        state.manned = false;
+        state.busy = None;
+        if state.waiting.is_some() && !state.closed {
+            // 落ちたものの後ろで、待っている。待っているものは取り出してから見るので、落ち続けても、いつか終わる。
+            self.inside.call(&mut state);
+        }
+    }
+}
+
 impl Default for Seeing {
     fn default() -> Self {
         Self::with_patience(PATIENCE)
@@ -215,7 +237,12 @@ impl Inside {
         thread.spawn(move || own.work(shift)).is_ok()
     }
 
-    fn work(&self, shift: u64) {
+    fn work(self: &Arc<Self>, shift: u64) {
+        // どう終わっても、いなくなったことにする。錠より先に作るので、錠を放してから動く。
+        let _leaves = Leaves {
+            inside: self,
+            shift,
+        };
         let mut state = self.state();
         while !state.closed && state.shift == shift {
             if let Some(waiting) = state.waiting.take() {
@@ -241,10 +268,6 @@ impl Inside {
             if state.shift == shift {
                 state.busy = None;
             }
-        }
-        state.threads = state.threads.saturating_sub(1);
-        if state.shift == shift {
-            state.manned = false;
         }
     }
 

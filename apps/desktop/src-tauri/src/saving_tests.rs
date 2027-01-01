@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::Result as Io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -27,7 +28,7 @@ pub(super) const ANY: Expected = Expected::NOTHING;
 
 /// `drive` というフォルダだけが、頼まれているあいだ、触ったスレッドを返さないディスク。
 #[derive(Clone, Default)]
-pub(super) struct Silent(Arc<(Mutex<bool>, Condvar)>);
+pub(super) struct Silent(Arc<(Mutex<bool>, Condvar)>, Arc<AtomicBool>);
 
 impl Silent {
     pub(super) fn hush(&self, silent: bool) {
@@ -35,8 +36,14 @@ impl Silent {
         self.0 .1.notify_all();
     }
 
+    /// 次に触ったスレッドを、落とす。
+    pub(super) fn break_once(&self) {
+        self.1.store(true, Ordering::SeqCst);
+    }
+
     fn touch(&self, path: &Path) {
         if path.components().any(|own| own.as_os_str() == "drive") {
+            assert!(!self.1.swap(false, Ordering::SeqCst), "a broken look");
             let silent = self.0 .0.lock().expect("lock");
             let woken = self.0 .1.wait_timeout_while(silent, DEADLINE, |own| *own);
             drop(woken.expect("lock"));

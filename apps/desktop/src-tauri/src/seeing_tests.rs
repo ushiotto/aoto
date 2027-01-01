@@ -148,6 +148,17 @@ fn another_project_is_seen_while_the_old_drive_still_hangs() {
     bench.drive.hush(false);
 }
 
+/// 見ることが途中で落ちても、その答えは「途中」で返り、次の答えには、また状態が入る。
+#[test]
+fn a_look_that_breaks_does_not_stop_the_next_one() {
+    let (bench, _told) = song("seeing-breaks");
+    bench.drive.break_once();
+    assert_eq!(states(&shown(&bench, &tempo(91.0))), None);
+    // 混んだ計算機では、0.2 秒に間に合わないことがある。落ちたままなら、何度尋ねても入らない。
+    let seen = (0..50).find_map(|_| states(&shown(&bench, &Request::Show)));
+    assert_eq!(seen, Some(vec![AssetStatus::Ok]));
+}
+
 /// CLI には、いままでどおり、見終えたものを返す。
 #[test]
 fn the_command_line_waits_for_the_files() {
