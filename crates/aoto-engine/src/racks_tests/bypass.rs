@@ -16,7 +16,7 @@ fn bypass(host: Host<usize>, bypassed: bool) -> Command {
     }
 }
 
-/// `host` のゲインのうしろに、[サチュレーター・リバーブ・リミッター] のラック。写しも鳴っている。
+/// `host` のゲインのうしろに、[サチュレーター・リバーブ・リミッター] のラック。-4 dB で、写しも鳴っている。
 fn loud(host: Host<usize>) -> Vec<Command> {
     vec![
         insert(host, 1, DeviceKind::Saturator),
@@ -28,7 +28,17 @@ fn loud(host: Host<usize>) -> Vec<Command> {
         whole(host, 1, 3),
         twin(host),
         mute(host, 2, false),
+        gain(host, 1, -4.0),
     ]
+}
+
+fn gain(host: Host<usize>, chain: usize, gain_db: f32) -> Command {
+    Command::RackChainSetGain {
+        track: number(host),
+        rack: 1.into(),
+        chain: chain.into(),
+        gain_db,
+    }
 }
 
 fn mute(host: Host<usize>, chain: usize, muted: bool) -> Command {
@@ -67,12 +77,8 @@ fn a_bypassed_rack_is_the_sound_without_it_late_by_its_delay() {
             &off,
             &[
                 mute(host, 1, true),
-                Command::RackChainSetGain {
-                    track: number(host),
-                    rack: 1.into(),
-                    chain: 2.into(),
-                    gain_db: 6.0,
-                },
+                gain(host, 1, 3.0),
+                gain(host, 2, 6.0),
                 Command::DeviceSetBypass {
                     track: number(host),
                     device: position(host, 2).into(),

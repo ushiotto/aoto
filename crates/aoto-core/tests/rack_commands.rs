@@ -413,6 +413,10 @@ fn a_drag_of_one_chain_gain_is_one_step_and_nothing_else_joins_it() {
         turn(&mut session, std::slice::from_ref(&command), "again");
         assert_eq!(session.undo_depth(), depth + 1 + steps, "{command:?}");
     }
+    // 音量と一緒にバイパスも替えたものは、音量だけを動かした段に混ざらない。
+    let steps = session.undo_depth();
+    turn(&mut session, &[gain(1, 2, 5.0), bypass(1, false)], "again");
+    assert_eq!(session.undo_depth(), steps + 1);
 }
 
 /// 2 本の音量を一緒に動かすと、どちらを動かしているのかを言えない: まとめて実行した 1 回ごとに 1 段。どの段も、Undo で戻る。
