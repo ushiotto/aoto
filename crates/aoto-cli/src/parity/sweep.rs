@@ -15,6 +15,7 @@ pub(crate) fn variant(request: &Request) -> String {
         Request::AssetLocate { replace: true, .. } => "asset-locate --replace",
         Request::Quit { discard: true, .. } => "quit --discard",
         Request::Export { .. } => "render",
+        Request::KeysSet { keys, .. } if keys.is_empty() => "keys-clear",
         named => return kebab(named.name()),
     };
     own.to_owned()

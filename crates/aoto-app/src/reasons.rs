@@ -47,6 +47,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         Error::Take(error) => take(error),
         Error::Library(error) => library(error),
         Error::Sounds(error) => sounds(error),
+        Error::Keys(error) => crate::keys::reason(error, file),
         Error::Bounce(error) => bounce(error),
         Error::Slice(error) => slice(error),
         Error::TableCut(error) => table_cut(error),
@@ -125,6 +126,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::NoTakes(_)
         | Error::NoLibrary(_)
         | Error::NoSounds(_)
+        | Error::NoKeys(_)
         | Error::TooLateToCancel { .. } => None,
     }
 }

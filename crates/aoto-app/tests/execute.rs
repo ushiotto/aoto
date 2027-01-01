@@ -552,6 +552,9 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
         | Request::LibrarySet { .. }
+        | Request::Keys
+        | Request::KeysSet { .. }
+        | Request::KeysReset { .. }
         | Request::SoundFolderAdd { .. }
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. } => None,
@@ -1826,7 +1829,7 @@ proptest! {
                 | Request::AudioRestart { .. } | Request::MidiExport { .. } | Request::MidiStatus | Request::MidiSet { .. } | Request::MidiSend { .. } | Request::MidiLearn { .. } | Request::PadPlay { .. }
  | Request::ClipHear { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::MidiRead { .. } | Request::TakeList | Request::TakeDiscard { .. }
-                | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::MeterReset | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
+                | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::MeterReset | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. } | Request::Keys | Request::KeysSet { .. } | Request::KeysReset { .. }
                 | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
@@ -1894,7 +1897,7 @@ proptest! {
                 | Request::PresetLoad { .. }
                 | Request::PresetRename { .. }
                 | Request::PresetDelete { .. }
-                | Request::LibrarySet { .. }
+                | Request::LibrarySet { .. } | Request::Keys | Request::KeysSet { .. } | Request::KeysReset { .. }
                 | Request::SoundFolderAdd { .. }
                 | Request::SoundFolderRemove { .. }
                 | Request::SoundScan { .. } => {
@@ -2646,6 +2649,9 @@ impl Workspace {
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
             | Request::LibrarySet { .. }
+            | Request::Keys
+            | Request::KeysSet { .. }
+            | Request::KeysReset { .. }
             | Request::SoundFolderAdd { .. }
             | Request::SoundFolderRemove { .. }
             | Request::SoundScan { .. } => request.clone(),

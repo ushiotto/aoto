@@ -9,7 +9,7 @@ use crate::sound_side::Publish;
 use crate::{App, Error};
 use aoto_core::{CommandClass, ProjectView, Session};
 use aoto_file::{Files, LOCK_WAIT};
-use aoto_ipc::{AudioRefusal, Request, RequestClass, View};
+use aoto_ipc::{AudioRefusal, Expected, Request, RequestClass, View};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -90,6 +90,20 @@ impl ProjectFile {
         ) {
             return Err(Error::DocumentNeedsApp);
         }
+        // キーの割り当ては、プロジェクトのことではない: プロジェクトファイルが壊れていても、替えられて、既定に戻せる。
+        // プロジェクトを前提に名指したときだけ、それを確かめるために読む。
+        if let Request::Keys
+        | Request::KeysSet {
+            expected: Expected::NOTHING,
+            ..
+        }
+        | Request::KeysReset {
+            expected: Expected::NOTHING,
+            ..
+        } = request
+        {
+            return Ok(run(Session::default())?.1);
+        }
         match request.class() {
             // ライブラリの依頼は、プロジェクトを読むだけ。
             RequestClass::Read | RequestClass::Check | RequestClass::Library => {
@@ -122,7 +136,9 @@ impl ProjectFile {
             NO_RECOVERY_FOLDER,
             Publish(|_: &Document| {}),
         );
-        app.with_library(self.library()).with_sounds(self.sounds())
+        app.with_library(self.library())
+            .with_sounds(self.sounds())
+            .with_keys(self.keys())
     }
 }
 

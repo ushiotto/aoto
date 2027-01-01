@@ -12,6 +12,7 @@ import type { ExportReport } from "./ExportReport";
 import type { Imported } from "./Imported";
 import type { Job } from "./Job";
 import type { JobId } from "./JobId";
+import type { KeyReport } from "./KeyReport";
 import type { LeftBehind } from "./LeftBehind";
 import type { LineDetail } from "./LineDetail";
 import type { MidiListing } from "./MidiListing";
@@ -243,6 +244,10 @@ presets?: PresetReport,
  * 音のフォルダの依頼 (`sound_*`) の答え。ほかの依頼への答えには無い。
  */
 sounds?: SoundReport, 
+/**
+ * キーの依頼 (`keys_*`) の答え。ほかの依頼への答えには無い。
+ */
+keys?: KeyReport, 
 /**
  * 進んでいる、音のフォルダを見る仕事 (`sound_scan`・`sound_folder_add`)。`job` とは別に、並んで進む: これが進んでいても、
  * ほかの仕事は断られない。`job_cancel` には、いつもこの `id` を書く。どの答えにも出る。なければ、項目ごと出ない。

@@ -314,6 +314,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         takes: None,
         presets: None,
         sounds: None,
+        keys: None,
         scan: None,
         read: None,
         export: None,

@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Failure,
-    Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
-    NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection, Recording,
-    Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, Saving, SliceReport,
-    SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult,
-    View,
+    Imported, Job, JobId, JobState, KeyReport, LeftBehind, LineDetail, MidiListing, MidiPlaced,
+    MidiWritten, NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection,
+    Recording, Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, Saving,
+    SliceReport, SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList,
+    TakeResult, View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +189,10 @@ pub struct AssetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sounds: Option<Box<SoundReport>>,
+    /// キーの依頼 (`keys_*`) の答え ([`View::keys`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub keys: Option<Box<KeyReport>>,
     /// 進んでいる、音のフォルダの仕事 ([`View::scan`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -287,6 +291,7 @@ impl From<&View> for AssetAnswer {
             takes: view.takes.clone(),
             presets: view.presets.clone(),
             sounds: view.sounds.clone(),
+            keys: view.keys.clone(),
             scan: view.scan.clone(),
             read: view.read.clone(),
             export: view.export.clone(),

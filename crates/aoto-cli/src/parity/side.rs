@@ -99,10 +99,16 @@ impl Side {
         SoundHome::at(&self.dir.with_extension("settings").join("sounds"))
     }
 
+    /// この側の、キーの割り当て。
+    pub(crate) fn keys(&self) -> KeyHome {
+        KeyHome::at(&self.dir.with_extension("settings").join("keys.json"))
+    }
+
     pub(crate) fn homes(&self) -> Homes {
         Homes {
             library: Ok(self.library()),
             sounds: Ok(self.sounds()),
+            keys: Ok(self.keys()),
         }
     }
 
@@ -289,6 +295,9 @@ impl Side {
             | Request::TakeRecover { .. }
             | Request::TakeDiscard { .. }
             | Request::PresetList
+            | Request::Keys
+            | Request::KeysSet { .. }
+            | Request::KeysReset { .. }
             | Request::SoundFolders
             | Request::SoundScan { .. }
             | Request::PresetLoad { .. } => request.clone(),

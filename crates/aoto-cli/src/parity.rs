@@ -39,7 +39,7 @@ use crate::error::CliError;
 use crate::report::failure_report;
 use crate::run::{absolute_paths, run_in, Answered, Homes};
 use crate::Cli;
-use aoto_app::{LibraryHome, SoundHome};
+use aoto_app::{KeyHome, LibraryHome, SoundHome};
 use aoto_core::{Command, MapTargetRef, Revision, TrackRef};
 use aoto_ipc::{
     AudioChange, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId, Expected,

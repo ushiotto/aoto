@@ -43,6 +43,7 @@ mod failure;
 mod file_identity;
 mod identity;
 mod job;
+mod keys;
 mod limits;
 mod meters;
 mod midi;
@@ -101,6 +102,7 @@ pub use identity::{
     DocumentId, InstanceId, InvalidDocumentId, InvalidInstanceId, InvalidRequestId, RequestId,
 };
 pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState, Saving};
+pub use keys::{KeyFault, KeyFixed, KeyHolder, KeyLost, KeyReport, KeyRow, KeySkipped};
 pub use limits::{Limits, ServeError, ServerPanicked};
 pub use meters::{LiveLoudness, Meter, Meters, Reduction, TrackMeter};
 pub use midi::{

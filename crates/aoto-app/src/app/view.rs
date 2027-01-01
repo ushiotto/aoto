@@ -201,6 +201,7 @@ impl App {
             takes: None,
             presets: None,
             sounds: None,
+            keys: None,
         }
     }
 
@@ -232,6 +233,7 @@ impl App {
             takes: view.takes,
             presets: view.presets,
             sounds: view.sounds,
+            keys: view.keys,
             scan: view.scan,
             read: view.read,
             export: view.export,

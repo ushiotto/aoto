@@ -23,7 +23,7 @@ export type ClipRequest = Extract<Request, { op: "clip_detail" }>;
 /** 開く曲の時間の線を読む依頼。答えは、その点の付いた表示。列に並べず、src/api.ts の `readLine` で送る。 */
 export type LineRequest = Extract<Request, { op: "line_detail" }>;
 
-/** 文書の外の依頼 (アプリの設定、音のフォルダ、進んでいる仕事) と、読むだけの依頼。文書についての前提を持たない。 */
+/** 文書の外の依頼 (アプリの設定、キーの割り当て、音のフォルダ、進んでいる仕事) と、読むだけの依頼。文書についての前提を持たない。 */
 export type OutsideRequest = Extract<
   Request,
   {
@@ -35,6 +35,9 @@ export type OutsideRequest = Extract<
       | "take_list"
       | "preset_list"
       | "sound_folders"
+      | "keys"
+      | "keys_set"
+      | "keys_reset"
       | "sound_folder_add"
       | "sound_folder_remove"
       | "sound_scan"

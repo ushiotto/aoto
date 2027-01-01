@@ -5,11 +5,9 @@ import type { Field, Press } from "../logic/keyPress";
 import { view } from "./fixtures";
 
 const LETTERS = Array.from("abcdefghijklmnopqrstuvwxyz0123456789 ,./-=+;:'\"[]{}\\|`~!@#$%^&*()_?<>す");
-const NAMED = [
-  ...["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Escape", "Tab", "Backspace", "Delete"],
-  ...["PageUp", "PageDown", "Home", "End", "Insert", "Dead", "Process"],
-  ...Array.from({ length: 12 }, (_, at) => `F${at + 1}`),
-];
+const WORDS =
+  "ArrowLeft ArrowRight ArrowUp ArrowDown Enter Escape Tab Backspace Delete PageUp PageDown Home End Insert Dead Process";
+const NAMED = [...WORDS.split(" "), ...Array.from({ length: 12 }, (_, at) => `F${at + 1}`)];
 const AREAS: readonly Area[] = [
   ...(["global", "grid", "track", "scene", "song", "roll", "velocity", "clip", "lane", "line"] as const),
   ...(["warp", "slice", "table", "lfo", "browser", "pads", "chain", "dialog"] as const),
@@ -52,24 +50,26 @@ function outcome(press: Press, area: Area, field: Field, local: readonly LocalOp
   return effect?.kind === "ui" ? `${id} = ${JSON.stringify(effect.op)}` : id;
 }
 
-/** 表の行: `キー | 欄 | 場所 | 操作`。載っていない組は、何もしない。 */
-export function keyTable(): string[] {
-  const rows: string[] = [];
-  for (const name of [...LETTERS, ...NAMED]) {
-    for (let bits = 0; bits < 16; bits += 1) {
-      const press = pressOf(name, bits);
-      for (const field of FIELDS) {
-        for (const [offer, local] of OFFERS) {
-          const places = new Map<string, Area[]>();
-          for (const area of AREAS) {
-            const what = outcome(press, area, field, local);
-            if (what !== null) places.set(what, [...(places.get(what) ?? []), area]);
-          }
-          for (const [what, areas] of places)
-            rows.push(`${named(name, bits)} | ${field ?? "-"}${offer} | ${areas.join(" ")} | ${what}`);
-        }
-      }
+/** 欄 `field` で押したときの行。同じことをする場所は、1 行にまとめる。 */
+function rowsOf(name: string, bits: number, field: Field): string[] {
+  const press = pressOf(name, bits);
+  return OFFERS.flatMap(([offer, local]) => {
+    const places = new Map<string, Area[]>();
+    for (const area of AREAS) {
+      const what = outcome(press, area, field, local);
+      if (what !== null) places.set(what, [...(places.get(what) ?? []), area]);
     }
-  }
-  return rows;
+    return Array.from(
+      places,
+      ([what, areas]) => `${named(name, bits)} | ${field ?? "-"}${offer} | ${areas.join(" ")} | ${what}`,
+    );
+  });
 }
+
+/** 表の行: `キー | 欄 | 場所 | 操作`。載っていない組は、何もしない。 */
+export const keyTable = (): string[] =>
+  [...LETTERS, ...NAMED].flatMap((name) =>
+    Array.from({ length: 16 }, (_, bits) => bits).flatMap((bits) =>
+      FIELDS.flatMap((field) => rowsOf(name, bits, field)),
+    ),
+  );

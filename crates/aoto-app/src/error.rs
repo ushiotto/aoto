@@ -181,6 +181,11 @@ pub enum Error {
     NoSounds(String),
     #[error(transparent)]
     Sounds(SoundError),
+    /// 割り当ての場所を決められないので、キーを扱えない。
+    #[error("the keys cannot be changed: {0}")]
+    NoKeys(String),
+    #[error(transparent)]
+    Keys(aoto_file::KeyError),
     /// 音のフォルダを見る仕事が、もう進んでいる。何も変えていない。
     #[error(
         "aoto is already going through the sound folders (job {job}), and does that once at a time. Nothing was started. \
@@ -327,6 +332,7 @@ impl Error {
             Self::File(error) => error.written().is_some(),
             Self::Take(TakeError::Unfinished { .. }) => true,
             Self::Library(error) => error.is_done(),
+            Self::Keys(aoto_file::KeyError::File(error)) => error.written().is_some(),
             Self::MidiExport(error) => error.is_written(),
             _ => false,
         }
@@ -357,7 +363,11 @@ impl Error {
     /// ほかの aoto がファイルを書き換えている最中で、待つ時間を過ぎたのか。
     #[must_use]
     pub fn is_locked(&self) -> bool {
-        matches!(self.cause(), Self::File(FileError::Locked { .. }))
+        matches!(
+            self.cause(),
+            Self::File(FileError::Locked { .. })
+                | Self::Keys(aoto_file::KeyError::File(FileError::Locked { .. }))
+        )
     }
 }
 

@@ -600,6 +600,31 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
     ]
 }
 
+/// キーの割り当ての依頼。割り当てのファイルのない実行先では、どれも断られる。
+pub fn keys() -> impl Strategy<Value = Request> {
+    let operation = || prop::sample::select(vec!["save", "undo", "slot_select", "gone"]);
+    let operation = move || operation().prop_map(ToOwned::to_owned);
+    let key = prop::sample::select(vec!["cmd+s", "cmd+b", "cmd+d", "ctrl+x", "-"]);
+    let keys = prop::collection::vec(key.prop_map(ToOwned::to_owned), 0..3);
+    let set = (operation(), keys, any::<bool>(), expected()).prop_map(
+        |(operation, keys, take, expected)| Request::KeysSet {
+            operation,
+            // CLI は、キーなしにするときは `take` を書けない。
+            take: take && !keys.is_empty(),
+            keys,
+            expected,
+        },
+    );
+    let reset = (prop::option::of(operation()), any::<bool>(), expected()).prop_map(
+        |(operation, take, expected)| Request::KeysReset {
+            take: take && operation.is_some(),
+            operation,
+            expected,
+        },
+    );
+    prop_oneof![1 => Just(Request::Keys), 3 => set, 1 => reset]
+}
+
 /// 書き出し先の名前。プロジェクトの場所 (`paths`) とは別にする: 書き出しは、保存とは違って、そこにあるものを確かめずに置き換える。
 pub const EXPORT_OUT: &str = "mix.wav";
 
@@ -940,5 +965,6 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => recording().boxed(),
         1 => presets(paths.clone()).boxed(),
         1 => sounds(paths).boxed(),
+        1 => keys().boxed(),
     ]
 }

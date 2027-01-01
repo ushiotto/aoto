@@ -105,6 +105,12 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         PresetRename { from, seen, to, expected } with expected => words(&["preset-rename", "--seen", &seen.0, "--", from, to]),
         PresetDelete { name, seen, expected } with expected => words(&["preset-delete", "--seen", &seen.0, "--", name]),
         LibrarySet { folder, expected } with expected => line("library-set", folder.iter().map(|it| it.to_string_lossy().into_owned())),
+        Keys {} => words(&["keys"]),
+        KeysSet { operation, keys, take, expected } with expected => match keys.as_slice() {
+            [] => words(&["keys-clear", operation]),
+            keys => line("keys-set", take.then(|| "--take".to_owned()).into_iter().chain([operation.clone()]).chain(keys.iter().cloned())),
+        },
+        KeysReset { operation, take, expected } with expected => line("keys-reset", take.then(|| "--take".to_owned()).into_iter().chain(operation.clone())),
         TakeStatus { take } => words(&["take-status", take]),
         TakeList {} => words(&["take-list"]),
         TakeRecover { take, slot, lap, expected } with expected => line("take-recover", named([("--lap", lap.as_ref().map(s))]).chain([take.clone(), s(&slot.track), s(&slot.scene)])),
