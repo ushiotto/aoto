@@ -63,7 +63,7 @@ export const applyTempo = ({ at, key }: TempoWish, offer: TempoOffer): Composed 
   },
 });
 
-const short = (value: number, digits: number) => String(Number(value.toFixed(digits)));
+export const short = (value: number, digits: number) => String(Number(value.toFixed(digits)));
 
 const WHY: Readonly<Record<NoTempo["reason"], string>> = {
   too_short: "短すぎて、比べられない",
@@ -73,13 +73,15 @@ const WHY: Readonly<Record<NoTempo["reason"], string>> = {
   wandering: "テンポが動きすぎる",
 };
 
+/** テンポが分からないわけの文。 */
+export const unknownText = (why: NoTempo): string => {
+  const both = why.reason === "torn" ? ` (${short(why.one, 1)} と ${short(why.other, 1)})` : "";
+  return `テンポは分からない: ${WHY[why.reason]}${both}`;
+};
+
 /** 聞こえたテンポの文。 */
 export function tempoText({ estimate, sample_rate: rate }: ClipTempo): string {
-  if (estimate.state === "unknown") {
-    const { why } = estimate;
-    const both = why.reason === "torn" ? ` (${short(why.one, 1)} と ${short(why.other, 1)})` : "";
-    return `テンポは分からない: ${WHY[why.reason]}${both}`;
-  }
+  if (estimate.state === "unknown") return unknownText(estimate.why);
   const first =
     estimate.first_frame === undefined ? "1 拍めは分からない" : `1 拍め ${short(estimate.first_frame / rate, 3)} 秒`;
   return `聞こえたテンポ ${short(estimate.bpm, 1)} BPM${estimate.steady ? "" : " (ゆれる。平均)"}、${first}`;

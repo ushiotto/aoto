@@ -4517,6 +4517,8 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
   読む。取り込みの列には入れない。欄を閉じるか、選ぶのをやめたら、名指しでやめる。読めなければ、その場所で理由を言い、「もう 1 度」で読み直す。
   理由は種類 (`sound_gone`・`sound_changed`・`sound_not_downloaded`・`not_answering`) で見分け、短い言葉ですることを言う (`src/logic/foundWhy.ts`)。
   もうない・変わった・手元にないと分かった音は、アプリも取り込みを断るので、取り込めなくする。
+- **テンポは、選んだ音の絵が出てから読む** (`sound_tempo`、同じ `src/logic/foundOutline.ts`)。絵と同じ 1 つの順番の続きなので、次の音を選べば、読みかけのテンポの答えを
+  待たずに、次の音の絵を頼む。一覧のほかの行のものは読まない。名前の横に、名前に書いてあるテンポを先に、推定は違うときだけ並べて言う (`src/logic/foundTempo.ts`)。
 - **取り込めるかを決めるのは 1 か所** (`src/logic/foundImport.ts` の `whyNotImport`)。ボタンも Enter も、同じ `start` (`src/hooks/useFound.ts`) を通る。
 - **進んでいる取り込みと結果は、欄ではなく文書のもの** (`src/hooks/useFoundImport.ts`、`useStores` が 1 つ持つ)。欄を閉じて開いても忘れず、2 つめは
   始めない。結果は、場所としるしの両方が同じ音にだけ出す。
@@ -4536,7 +4538,7 @@ RIFF の長さは `finish` で確定する。長さの上限は、1 つの WAV �
 素朴な一覧と比べる)、`sounds_safety.rs` (リンクと入れ替えのなかで、外を読まず、中に書かず、確定が 1 度であること)、`sounds_outlines.rs` (波形の絵と控え)、
 `tests/sounds_size.rs` (100,000 個の大きさとメモリ、長い音の絵のメモリ)、`aoto-app/tests/sounds/`、`aoto-harness/tests/hung_scan.rs`・`hung_read.rs`
 (ほんとうに止まったスレッドのそばで、ほかのことをする)、`aoto-cli/tests/sounds.rs`、`apps/desktop/src-tauri/src/job_tests.rs`・`search_tests.rs` (取り込み・プリセットと、検索が、断り合わない。CLI の接続からも)、画面は `src/logic/soundPages.test.ts` (出来事をでたらめな順に起こす)・`soundSearch.test.ts`、
-`soundChoice.test.ts`・`foundOutline.test.ts`・`foundImport.test.ts`、
+`soundChoice.test.ts`・`foundOutline.test.ts`・`foundTempo.test.ts`・`foundImport.test.ts`、
 `src/test/appSounds.test.tsx`・`appSoundPages.test.tsx`・`appSoundOrder.test.tsx`・`appFound.test.tsx`・`appFoundTargets.test.tsx` (行き先が途中で変わるとき)・`appFoundKept.test.tsx` (欄を閉じる・別のものと取り違えない)・`appFoundDrag.test.tsx` (運ぶ)、`visual/soundReach.spec.ts` (最小の窓の、100,000 行)。
 
 ### 保存していない作業の記録
