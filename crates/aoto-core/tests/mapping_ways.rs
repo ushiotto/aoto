@@ -15,11 +15,12 @@ const WAYS: [(&str, MapControl); 4] = [
     ("cc-offset", MapControl::CcOffset(7)),
 ];
 /// 値の先: 直線、対数、整数、選択肢、マスター。
-const DIALS: [&str; 5] = [
+const DIALS: [&str; 6] = [
     "track_mix/1/volume_db",
     "track_mix/1/pan",
     "device_param/1/4/cutoff_hz",
     "device_param/1/4/filter",
+    "device_param/1/3/crush_rate_hz",
     "master_volume",
 ];
 
@@ -248,6 +249,17 @@ fn a_whole_number_moves_by_one() {
     );
 }
 
+/// 切ってある対数の値 (0) からは、いちばん小さい値から入る。下へ回しても、切れたまま。逆向きの範囲でも同じ。
+#[test]
+fn a_logarithmic_value_that_is_off_can_be_turned_on() {
+    for (range, way) in [((50.0, 48_000.0), 1), ((48_000.0, 50.0), -1)] {
+        let (_, rate) = mapped("device_param/1/3/crush_rate_hz", Some(range));
+        let step = |now: f32, steps: i32| number(rate.stepped(now.into(), steps * way));
+        assert_eq!([step(0.0, 1), step(0.0, -1)], [50.0, 0.0]);
+        assert!(step(50.0, 1) > 50.0);
+    }
+}
+
 /// 範囲の外にある値は、跳ばずに近づき、離れるほうへは動かない。逆向きの範囲でも同じ。
 #[test]
 fn a_value_outside_the_range_walks_in() {
@@ -288,6 +300,14 @@ proptest! {
         let to = mapping.stepped(at, steps).expect("a value");
         let command = mapping.set(to).expect("a command");
         prop_assert!(Session::demo().dispatch(&command).is_ok(), "{:?}", command);
+        // 0 になれる先なら、範囲の外 (切ってある 0) からでも、通る値になる。
+        let takes = |value: ParamValue| {
+            mapping.set(value).is_some_and(|set| Session::demo().dispatch(&set).is_ok())
+        };
+        if takes(0.0.into()) {
+            let on = mapping.stepped(0.0.into(), steps).expect("a value");
+            prop_assert!(takes(on), "{:?}", on);
+        }
         let Some((from, end)) = range else {
             return Ok(());
         };

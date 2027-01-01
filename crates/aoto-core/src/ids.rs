@@ -88,6 +88,11 @@ impl InvalidSelector {
     pub(crate) fn expected(forms: &str, found: &str) -> Self {
         Self(format!("expected {forms}, found \"{found}\""))
     }
+
+    /// 書き方は読めたが、そこには書けないもの。
+    pub(crate) const fn because(why: String) -> Self {
+        Self(why)
+    }
 }
 
 /// 動かす先 (線・LFO・MIDI の割り当て) のデバイスを読む。パッドは、まだ動かす先にならない: デバイスの書き方の間違いではないので、そう言う。

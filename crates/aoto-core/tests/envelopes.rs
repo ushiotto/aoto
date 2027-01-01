@@ -5,8 +5,9 @@
 use aoto_core::strategies;
 use aoto_core::{
     driven_values, Automated, Automation, Command, CommandError, DeviceKind, Envelope,
-    EnvelopeError, EnvelopePoint, EnvelopeTargetRef, Host, MixParam, ParamId, ParamValue,
-    PointShape, Ref, Session, MAX_CLIP_BEATS, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
+    EnvelopeError, EnvelopePoint, EnvelopeTargetRef, Host, LineTarget, MixParam, ParamId,
+    ParamValue, PointShape, Ref, Session, MAX_CLIP_BEATS, MAX_ENVELOPES_PER_CLIP,
+    MAX_ENVELOPE_POINTS,
 };
 use proptest::prelude::*;
 
@@ -43,7 +44,7 @@ fn set(to: &str, at: &str) -> Command {
     Command::EnvelopeSet {
         track: 1.into(),
         scene: 1.into(),
-        target: target(to),
+        target: target(to).into(),
         points: points(at),
     }
 }
@@ -123,7 +124,7 @@ fn points_are_set_moved_and_removed_one_undo_step_each() {
     s.dispatch(&Command::EnvelopeSetPoint {
         track,
         scene,
-        target: to,
+        target: to.into(),
         point,
     })
     .unwrap();
@@ -132,7 +133,7 @@ fn points_are_set_moved_and_removed_one_undo_step_each() {
     s.dispatch(&Command::EnvelopeSetPoint {
         track,
         scene,
-        target: to,
+        target: to.into(),
         point,
     })
     .unwrap();
@@ -141,7 +142,7 @@ fn points_are_set_moved_and_removed_one_undo_step_each() {
     let moved = |point, beat, value: f32| Command::EnvelopeMovePoint {
         track,
         scene,
-        target: to,
+        target: to.into(),
         point,
         beat,
         value: ParamValue::Number(value),
@@ -168,7 +169,7 @@ fn points_are_set_moved_and_removed_one_undo_step_each() {
     let remove = |point| Command::EnvelopeRemovePoint {
         track,
         scene,
-        target: to,
+        target: to.into(),
         point,
     };
     s.dispatch(&remove(2)).unwrap();
@@ -181,14 +182,14 @@ fn points_are_set_moved_and_removed_one_undo_step_each() {
     s.dispatch(&Command::EnvelopeClear {
         track,
         scene,
-        target: to,
+        target: to.into(),
     })
     .unwrap();
     assert_eq!(envelopes(&s), []);
     let clear = Command::EnvelopeClear {
         track,
         scene,
-        target: to,
+        target: to.into(),
     };
     assert!(matches!(
         refused(&mut s, &clear),
@@ -251,7 +252,7 @@ fn refused_nan(s: &mut Session) -> bool {
     s.dispatch(&Command::EnvelopeSet {
         track,
         scene,
-        target,
+        target: target.into(),
         points: at,
     })
     .is_err()
@@ -312,7 +313,7 @@ fn the_numbers_of_points_and_envelopes_are_limited() {
         Command::EnvelopeSet {
             track,
             scene,
-            target: target("track_mix/pan"),
+            target: target("track_mix/pan").into(),
             points,
         }
     };
@@ -352,7 +353,7 @@ fn the_numbers_of_points_and_envelopes_are_limited() {
             let command = Command::EnvelopeSet {
                 track,
                 scene,
-                target: to,
+                target: to.into(),
                 points,
             };
             if envelopes(&s).len() == MAX_ENVELOPES_PER_CLIP {
@@ -467,18 +468,18 @@ fn a_clip_moved_to_another_track_leaves_what_has_no_target_there() {
     ] {
         s.dispatch(&command).unwrap();
         let arrived = s.project().tracks[other - 1].clips[0].clone().unwrap();
-        let kept: Vec<Automated> = arrived.envelopes.iter().map(|own| own.target).collect();
+        let kept: Vec<LineTarget> = arrived.envelopes.iter().map(|own| own.target).collect();
         assert_eq!(kept.len(), 2);
         assert!(kept
             .iter()
-            .all(|own| !matches!(own, Automated::DeviceParam { .. })));
+            .all(|own| !matches!(own, LineTarget::DeviceParam { .. })));
         let dropped = &s.aftermath().dropped_envelopes;
         assert_eq!(dropped.len(), 1);
         assert_eq!(
             (dropped[0].clip, dropped[0].track),
             (source.id, before.tracks[0].id)
         );
-        assert!(matches!(dropped[0].target, Automated::DeviceParam { .. }));
+        assert!(matches!(dropped[0].target, LineTarget::DeviceParam { .. }));
         s.dispatch(&Command::Undo).unwrap();
         assert_eq!(s.aftermath().dropped_envelopes, []);
         assert_eq!(*s.project(), before);
@@ -516,7 +517,7 @@ fn turning_one_envelope_in_one_gesture_is_one_undo_step() {
     let turn = |value| Command::EnvelopeMovePoint {
         track: 1.into(),
         scene: 1.into(),
-        target: target("track_mix/pan"),
+        target: target("track_mix/pan").into(),
         point: 1,
         beat: 0.0,
         value: ParamValue::Number(value),
@@ -594,7 +595,7 @@ proptest! {
             for track in &session.project().tracks {
                 for clip in track.clips.iter().flatten() {
                     for envelope in &clip.envelopes {
-                        prop_assert!(track.stored(envelope.target).is_some());
+                        prop_assert!(track.line_value(envelope.target).is_some());
                         prop_assert!(envelope.points.windows(2).all(|two| two[0].beat < two[1].beat));
                     }
                 }

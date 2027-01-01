@@ -20,6 +20,7 @@ const REASONS: Readonly<Record<WriteRefusal["reason"], string>> = {
 
 /** 先の名前の、パラメータのところ。 */
 function paramOf(target: NonNullable<WriteRefusal["target"]>): string {
+  if (target.type === "macro") return target.macro;
   return target.type === "send_level" ? "Send" : target.param;
 }
 

@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::CommandError;
 use crate::devices::{ChainPart, Device};
+use crate::envelope::MAX_ENVELOPES_PER_CLIP;
 use crate::ids::{DeviceId, Host, IdAllocator, MacroId, RackChainId, RackId};
 use crate::macros::{self, Macro, MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS};
 use crate::mixer::MixParam;
@@ -193,6 +194,9 @@ pub enum RackError {
     Silenced { rack: RackId },
     #[error("ungrouping rack {rack} would change the sound: it is bypassed, and its devices would be heard. Turn it on first (rack-set-bypass with false), or remove it with its devices (rack-remove)")]
     Bypassed { rack: RackId },
+    /// マクロの線を先ごとの線に書き出すと、クリップか曲の 1 つで、線の数の上限を超える。
+    #[error("ungrouping rack {rack} writes the lines of its macros out as one line for each parameter, and a clip or the song would then have {found} of at most {MAX_ENVELOPES_PER_CLIP}. Take some lines away first (envelope-clear)")]
+    TooManyLines { rack: RackId, found: usize },
     #[error(
         "chain {chain} is the only one of rack {rack}: remove the whole rack instead (rack-remove)"
     )]

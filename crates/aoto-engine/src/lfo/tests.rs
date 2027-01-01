@@ -148,7 +148,7 @@ fn stage(line: Option<(f64, f64)>) -> Session {
         steps.push(Command::EnvelopeSet {
             track: track.into(),
             scene: 1.into(),
-            target: target(own.to),
+            target: target(own.to).into(),
             points: vec![
                 format!("0:{}", own.value(from)).parse().expect("point"),
                 format!("1:{}", own.value(to)).parse().expect("point"),
@@ -827,14 +827,14 @@ fn takes_its_time(group: &[(Option<DeviceKind>, Aim)]) {
         Command::EnvelopeSet {
             track,
             scene: 1.into(),
-            target: target(own.to),
+            target: target(own.to).into(),
             points: [(0.0, 0.2), (0.04, 0.9), (0.08, 0.2)].map(point).into(),
         }
     };
     let clear = |own: &Aim| Command::EnvelopeClear {
         track,
         scene: 1.into(),
-        target: target(own.to),
+        target: target(own.to).into(),
     };
     let remove = || Command::LfoRemove { track, lfo };
     let mut session = stage(None);

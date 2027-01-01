@@ -1,5 +1,5 @@
 // 書き出した結果を、書き出しの帯の知らせの文にする。
-import type { Asset, ExportFormat, ExportReport, StemReport, StemsReport } from "../types";
+import type { Asset, ExportFormat, ExportReport, SampleState, StemReport, StemsReport } from "../types";
 import { fileName } from "./cli";
 import { assetIn } from "./soundIndex";
 
@@ -10,6 +10,8 @@ export interface Exported {
   report: ExportReport;
   /** 使えず、無音で書き出した音と表の、名前。 */
   left?: readonly string[];
+  /** 上限に入らず、少しずつ読んで書き出した音の、名前。 */
+  streamed?: readonly string[];
 }
 
 /** 途中で通らなくなった書き出し。 */
@@ -99,28 +101,48 @@ function stemNotes({ files, mastered }: StemsReport): string[] {
   ];
 }
 
-/** 書き出しの答え `report` で使えなかった音と表の名前 (同じファイルは 1 度だけ)。`assets` は、書き出した文書のもの。 */
-export function leftOut({ samples = [] }: ExportReport, assets: readonly Asset[] = []): string[] {
-  const names = samples
-    .filter(({ state }) => state !== "ready")
-    .flatMap(({ asset }) => assetIn(assets, asset)?.source.name ?? []);
-  return Array.from(new Set(names));
+/** 無音で書き出したか。 */
+const isSilent = ({ state }: SampleState): boolean => state !== "ready" && state !== "streamed";
+const isStreamed = ({ state }: SampleState): boolean => state === "streamed";
+
+/**
+ * 書き出しの答え `report` で、使えなかった音と表 (`left`) と、少しずつ読んだ音 (`streamed`) の名前 (同じファイルは 1 度だけ)。
+ * `assets` は、書き出した文書のもの。
+ */
+export function namedIn(
+  { samples = [] }: ExportReport,
+  assets: readonly Asset[] = [],
+): Required<Pick<Exported, "left" | "streamed">> {
+  const names = (wanted: (state: SampleState) => boolean) =>
+    Array.from(
+      new Set(samples.filter((own) => wanted(own)).flatMap(({ asset }) => assetIn(assets, asset)?.source.name ?? [])),
+    );
+  return { left: names(isSilent), streamed: names(isStreamed) };
+}
+
+/** `: a.wav、b.wav など`。名前が分からなければ、空。 */
+function listed(names: readonly string[]): string {
+  const shown = names.slice(0, NAMED).join("、");
+  const told = names.length > NAMED ? `${shown} など` : shown;
+  return told === "" ? "" : `: ${told}`;
 }
 
 /** 使えなかった音を言う。`names` は、分かっている名前。 */
-function silentText(count: number, names: readonly string[]): string {
-  const shown = names.slice(0, NAMED).join("、");
-  const told = names.length > NAMED ? `${shown} など` : shown;
-  return `使えない音が ${count} 個 (無音で書き出しました)${told === "" ? "" : `: ${told}`}`;
-}
+const silentText = (count: number, names: readonly string[]): string =>
+  `使えない音が ${count} 個 (無音で書き出しました)${listed(names)}`;
+
+/** 画面では「上限を超えた」ので鳴らない音が、書き出しには入っていることを言う。 */
+export const streamedText = (count: number, names: readonly string[]): string =>
+  `画面では上限を超えて鳴らない音 ${count} 個も、少しずつ読んで入れました${listed(names)}`;
 
 export function exportNews(end: Exported | Unexported): ExportNews {
   if ("why" in end) return { text: `${fileName(end.out)} を書き出せませんでした`, notes: [], warnings: [end.why] };
-  const { out, format, report, left = [] } = end;
+  const { out, format, report, left = [], streamed = [] } = end;
   const { stems } = report;
   const mix = stems === undefined ? "" : "ミックス: ";
   const { samples_over_0db: over, cut_off_db: cut, samples = [] } = report;
-  const silent = samples.filter(({ state }) => state !== "ready").length;
+  const silent = samples.filter((own) => isSilent(own)).length;
+  const long = samples.filter((own) => isStreamed(own)).length;
   return {
     text: [
       `${fileName(out)} を書き出しました`,
@@ -129,7 +151,11 @@ export function exportNews(end: Exported | Unexported): ExportNews {
       ...sizes(report),
       ...(report.gain_db === undefined ? [] : [gained(report.gain_db)]),
     ].join(" · "),
-    notes: [...limitNotes(report), ...(stems === undefined ? [] : stemNotes(stems))],
+    notes: [
+      ...limitNotes(report),
+      ...(long > 0 ? [streamedText(long, streamed)] : []),
+      ...(stems === undefined ? [] : stemNotes(stems)),
+    ],
     warnings: [
       ...(over > 0 ? [`${mix}${loud(over, format)}`] : []),
       ...(cut === undefined ? [] : [`${mix}終わりで音が切れています (${db(cut)})`]),

@@ -2,12 +2,15 @@
 
 use crate::change::{line_change, Change};
 use crate::command::CommandError;
-use crate::envelope::Automated;
+use crate::envelope::{Envelope, MAX_ENVELOPES_PER_CLIP};
 use crate::ids::{DeviceId, DeviceRef, Host, HostRef, MacroId, RackRef, TrackId};
 use crate::mapping::MapTarget;
+use crate::opened::opened;
 use crate::parameters::{ParamError, ParamId, ParamValue};
 use crate::project::{Chain, Project, Track};
+use crate::racks::RackError;
 use crate::racks::{check_racks, Rack};
+use crate::target::LineTarget;
 use std::collections::HashSet;
 
 impl Project {
@@ -73,6 +76,9 @@ impl Project {
             MapTarget::Macro { r#macro, .. } => before.contains(r#macro) && !left.contains(r#macro),
             _ => false,
         });
+        // マクロのなくなる線は、表を替えるより前に消す: Undo で、マクロが先に戻る。
+        let lost = |target| matches!(target, LineTarget::Macro { r#macro } if before.contains(&r#macro) && !left.contains(&r#macro));
+        changes.extend(self.unautomated(chain.id, lost));
         changes.extend(self.pads_unchained(chain.id, chain.racks, after));
         changes
     }
@@ -93,10 +99,9 @@ impl Project {
         after: Vec<Rack>,
     ) -> Vec<Change> {
         let mut changes = self.unmapped_with(chain, gone, &after);
-        changes.extend(self.unautomated(
-            chain.id,
-            |target| matches!(target, Automated::DeviceParam { device, .. } if gone.contains(&device)),
-        ));
+        changes.extend(self.unautomated(chain.id, |target| {
+            target.device().is_some_and(|own| gone.contains(&own))
+        }));
         let found = (1..).zip(chain.devices);
         let found = found.filter(|(_, own)| gone.contains(&own.id));
         // 1 つ抜くたびに、うしろの番号は 1 つ減る。
@@ -117,7 +122,7 @@ impl Project {
     pub(super) fn unautomated(
         &self,
         host: Host<TrackId>,
-        gone: impl Fn(Automated) -> bool,
+        gone: impl Fn(LineTarget) -> bool,
     ) -> Vec<Change> {
         let mut tracks = self.tracks.iter();
         let track = tracks.find(|track| Host::Track(track.id) == host);
@@ -125,7 +130,7 @@ impl Project {
         let lfos = (1..).zip(self.lfos_of(host).unwrap_or_default());
         let lfos = lfos.filter_map(|(number, lfo)| {
             let mut after = lfo.clone();
-            let own = lfo.targets.iter().filter(|own| gone(own.target));
+            let own = lfo.targets.iter().filter(|own| gone(own.target.into()));
             own.for_each(|own| after.aim(own.target, None));
             (after != *lfo).then(|| Change::Lfo {
                 track_id: host,
@@ -150,5 +155,64 @@ impl Project {
             .chain(song)
             .chain(lfos)
             .collect()
+    }
+
+    /// ほどくラック `rack` のマクロの線を、先ごとの線に書き出す変更。マクロの線を消すのは、ラックの表を替える変更
+    /// ([`Self::rerack`])。先にそちらを当てるので、線の数の上限は、途中でも超えない。
+    ///
+    /// # Errors
+    ///
+    /// クリップか曲の 1 つが、線の数の上限を超えるとき。
+    pub(super) fn written_out(
+        &self,
+        host: Host<TrackId>,
+        rack: &Rack,
+    ) -> Result<Vec<Change>, CommandError> {
+        let racks = std::slice::from_ref(rack);
+        let new = |lines: &[Envelope]| -> Result<Vec<Envelope>, CommandError> {
+            let is_gone = |own: &&Envelope| {
+                let id = own.target.straight().err();
+                id.is_some_and(|id| rack.macros.iter().any(|own| own.id == id))
+            };
+            let gone = lines.iter().filter(is_gone).count();
+            let all = opened(lines, racks).into_iter();
+            let all = all.filter(|own| own.r#macro.is_some());
+            let new: Vec<Envelope> = all
+                .map(|own| Envelope {
+                    target: own.target.into(),
+                    points: own.points,
+                })
+                .collect();
+            let found = lines.len() - gone + new.len();
+            if found > MAX_ENVELOPES_PER_CLIP {
+                return Err(RackError::TooManyLines {
+                    rack: rack.id,
+                    found,
+                }
+                .into());
+            }
+            Ok(new)
+        };
+        let mut changes = Vec::new();
+        let mut tracks = self.tracks.iter();
+        let track = tracks.find(|track| Host::Track(track.id) == host);
+        for clip in track.into_iter().flat_map(Track::every_clip) {
+            changes.extend(
+                new(&clip.envelopes)?
+                    .into_iter()
+                    .map(|own| Change::Envelope {
+                        clip_id: clip.id,
+                        target: own.target,
+                        before: None,
+                        after: Some(own),
+                    }),
+            );
+        }
+        let song = new(self.lines_of(host).unwrap_or_default())?;
+        changes.extend(
+            song.iter()
+                .map(|own| line_change(host, own.target, None, Some(own))),
+        );
+        Ok(changes)
     }
 }

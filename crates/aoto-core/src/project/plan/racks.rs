@@ -25,8 +25,12 @@ impl Project {
             Racks::RackUngroup { track, rack } => {
                 let (chain, index) = self.rack_position(*track, *rack)?;
                 let mut after = chain.racks.to_vec();
-                racks::check_loose(&after.remove(index))?;
-                Ok(self.rerack(&chain, after))
+                let gone = after.remove(index);
+                racks::check_loose(&gone)?;
+                let opened = self.written_out(chain.id, &gone)?;
+                let mut changes = self.rerack(&chain, after);
+                changes.extend(opened);
+                Ok(changes)
             }
             Racks::RackRemove { track, rack } => {
                 let (chain, index) = self.rack_position(*track, *rack)?;

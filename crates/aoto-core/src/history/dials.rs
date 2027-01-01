@@ -3,11 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::change::Change;
-use crate::envelope::Automated;
 use crate::history::Position;
 use crate::ids::{ClipId, DeviceId, Host, MacroId, PadId, TrackId};
 use crate::mixer::MixParam;
 use crate::parameters::ParamId;
+use crate::target::{Automated, LineTarget};
 
 /// 続けて動かすつまみ 1 つ。違うつまみの書き換えは、どちらを先にしても同じ結果になる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,8 +16,8 @@ pub(crate) enum Dial {
     Pad(PadId, ParamId),
     Strip(TrackId, MixParam),
     Send(TrackId, TrackId),
-    Envelope(ClipId, Automated),
-    Line(Host<TrackId>, Automated),
+    Envelope(ClipId, LineTarget),
+    Line(Host<TrackId>, LineTarget),
     Macro(MacroId),
     Master,
 }

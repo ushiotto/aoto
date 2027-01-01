@@ -66,6 +66,7 @@ export const padLabel = (project: Project, pad: Pad): string => `${noteName(pad.
 /** 音の読み込みの状態を、マスに出す短い言葉。鳴らせるなら null。詳しいことは、選ぶと下に出る (src/logic/sampleState.ts)。 */
 const STATES: Readonly<Record<SampleStatus, string | null>> = {
   ready: null,
+  streamed: null,
   loading: "読み込み中",
   waiting: "読み込み中",
   missing: "見つからない",

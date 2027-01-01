@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use crate::change::Change;
 use crate::command::{Command, CommandError};
 use crate::devices::Device;
-use crate::envelope::Automated;
 use crate::ids::{
     DeviceId, Host, HostRef, IdAllocator, RackChainId, RackChainRef, RackId, RackRef, TrackId,
 };
@@ -20,6 +19,7 @@ use crate::macros::{Macro, MacroTarget, MAX_MACRO_TARGETS};
 use crate::mapping::MapTarget;
 use crate::project::{Project, Track};
 use crate::racks::{Rack, RackChain, RackError, MAX_CHAINS_PER_RACK};
+use crate::target::LineTarget;
 
 /// 複製したチェーン 1 本について、もとのチェーンのデバイスを動かしていて、そちらに残ったものの数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +48,7 @@ impl Project {
         let rack = own.racks.get(index)?;
         let (original, copy) = (rack.chains.get(at)?, rack.chains.get(at + 1)?);
         let devices = &original.devices;
-        let inside = |target: Automated| matches!(target, Automated::DeviceParam { device, .. } if devices.contains(&device));
+        let inside = |target: LineTarget| target.device().is_some_and(|own| devices.contains(&own));
         let host = self
             .tracks
             .iter()
@@ -66,7 +66,7 @@ impl Project {
             rack: rack.id,
             chain: copy.id,
             envelopes: envelopes.filter(|own| inside(own.target)).count(),
-            lfo_targets: targets.filter(|own| inside(own.target)).count(),
+            lfo_targets: targets.filter(|own| inside(own.target.into())).count(),
             mappings: mapped.count(),
         };
         (stayed.envelopes + stayed.lfo_targets + stayed.mappings > 0).then_some(stayed)

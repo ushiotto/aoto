@@ -276,7 +276,9 @@ impl Dial {
             _ if aim.same_bits(&0.0) => from,
             _ if aim.same_bits(&1.0) => to,
             Scaling::Logarithmic => {
+                // 切ってある値 (0) は、対数では限りなく遠い。そのまま丸めると、数でなくなる。
                 let value = from * (to / from).powf(aim);
+                let value = value.clamp(f64::from(full.from), f64::from(full.to));
                 tidy(value, value)
             }
             Scaling::Linear | Scaling::Discrete => {

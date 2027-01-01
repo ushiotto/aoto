@@ -810,7 +810,7 @@ fn chain_rack_copied() -> Vec<Command> {
         Command::LfoSetDepth {
             track: own,
             lfo: 1.into(),
-            target: drive(),
+            target: drive().straight().expect("not a macro"),
             depth: 0.25,
         },
         Command::RackChainDuplicate {

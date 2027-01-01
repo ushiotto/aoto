@@ -132,7 +132,7 @@ fn exact(project: &Project, part: Part) -> String {
         Part::Value(knob) => track.strip.get(KNOBS[knob].0).to_bits().to_string(),
         Part::Line(scene, knob) => {
             let clip = track.clips[scene].as_ref().expect("clip");
-            format!("{:?}", clip.envelope(KNOBS[knob].1))
+            format!("{:?}", clip.envelope(KNOBS[knob].1.into()))
         }
         Part::Name => track.name.clone(),
         Part::Tempo => project.tempo_at_start().to_bits().to_string(),

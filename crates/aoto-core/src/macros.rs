@@ -21,12 +21,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::Change;
 use crate::devices::Device;
-use crate::envelope::Automated;
 use crate::ids::{DeviceId, Host, MacroId, RackId, TrackId};
 use crate::mapping::{Dial, MapRange};
 use crate::parameters::{Automation, ParamId, ParamValue, Range};
 use crate::project::SameBits;
 use crate::racks::{Rack, RackError};
+use crate::target::Automated;
 
 /// ラック 1 つに置けるマクロの数の上限。
 pub const MAX_MACROS_PER_RACK: usize = 8;
@@ -262,6 +262,15 @@ impl MacroTarget {
     #[must_use]
     pub fn at(&self, value: f32) -> f32 {
         Dial::Param(self.param).at(self.range(), f64::from(value))
+    }
+
+    /// 回すパラメータ。
+    #[must_use]
+    pub const fn place(&self) -> Automated {
+        Automated::DeviceParam {
+            device: self.device,
+            param: self.param,
+        }
     }
 
     const fn range(&self) -> MapRange {

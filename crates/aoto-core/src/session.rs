@@ -5,13 +5,14 @@ use crate::audio_clip::ClipCatalog;
 use crate::change::{apply_all, Change, Direction};
 use crate::command::{Command, CommandError, Route};
 use crate::difference::Pending;
-use crate::envelope::{EnvelopeError, EnvelopeTargetRef};
+use crate::envelope::EnvelopeError;
 use crate::exits::Exits;
 use crate::history::{
     Dial, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
 };
 use crate::ids::{AssetId, HostRef, IdAllocator, LineHome, Revision, MAX_COUNTER};
 use crate::macros;
+use crate::macros::MacroTarget;
 use crate::mixer::MixCatalog;
 use crate::names;
 use crate::overrides::{hands_of, Hand};
@@ -20,6 +21,7 @@ use crate::performed::{Laying, Performed};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
+use crate::target::LineTargetRef;
 use crate::value_error::ValueError;
 #[cfg(feature = "proptest")]
 use crate::{
@@ -601,11 +603,21 @@ impl Session {
     fn turned(
         &self,
         track: HostRef,
-        target: EnvelopeTargetRef,
+        target: LineTargetRef,
         since: Position,
     ) -> Result<Vec<(Dial, Position)>, CommandError> {
-        let target = self.project.line_target(track, target)?;
         let own = self.project.chain(track)?;
+        let target = match target.straight() {
+            Ok(target) => self.project.line_target(track, target)?,
+            // マクロを回した段は、位置と、先の値のすべてを書いている。
+            Err(target) => {
+                let turned = self.project.find_macro(track, target)?;
+                let values = turned.targets.iter().map(MacroTarget::place);
+                let dials = values.map(|target| Dial::value_of(own.id, target));
+                let dials = dials.chain([Dial::Macro(turned.id)]);
+                return Ok(dials.map(|own| (own, since)).collect());
+            }
+        };
         // 集める段は、ラックの表を変えていない。だから、いま先を回すマクロが、そのときに回したもの。
         let turning = macros::turning(own.racks, target).map(|own| Dial::Macro(own.id));
         let dials = [Some(Dial::value_of(own.id, target)), turning];

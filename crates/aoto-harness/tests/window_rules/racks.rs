@@ -26,10 +26,12 @@ macro_rules! rack_errors {
 rack_errors! {
     asked: TooManyRacks Grouped NotGrouped KeyedAlready Parallel NotAtUnity Silenced Bypassed
         TooManyChains OnlyChain LastDevices TooManyMacroTargets;
+    // `TooManyLines` は、画面がまだ先に答えない: 頼んでから、断りの文で分かる (#241 の画面の段で、先に答える)。
     // 壊れたプロジェクトの表 (コマンドでは作れない)、値と名前の範囲 (欄が確かめる)、マクロの操作、動かす・挿すところ (`rack_places.ts` の表)。
     elsewhere: Keyed NotAnEffect NoSuchDevice Twice Apart Empty Disordered
         Gain LongName LongMacroName MacroValue TooManyMacros MacroOutside MacroParam MacroNotLinear MacroRange
         MacroNotMapped MacroUnsorted MacroContested
+        TooManyLines
         RackInRack Inside Leaves Beyond LastOut Backwards;
 }
 

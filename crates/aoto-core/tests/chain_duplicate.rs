@@ -6,8 +6,8 @@ use std::cell::Cell;
 
 use aoto_core::strategies::{rack_turn, RackSeed, RackTurn};
 use aoto_core::{
-    Automated, Command, CommandError, Device, DeviceId, DeviceKind, EnvelopePoint, EnvelopeTarget,
-    Host, HostRef, LfoRate, LfoShape, MapControl, MapSource, MapTarget, ParamId, ParamValue,
+    Command, CommandError, Device, DeviceId, DeviceKind, EnvelopePoint, EnvelopeTarget, Host,
+    HostRef, LfoRate, LfoShape, LineTarget, MapControl, MapSource, MapTarget, ParamId, ParamValue,
     PointShape, Project, Rack, RackChain, RackChainId, RackChainRef, RackId, RackRef, Session,
     StayedTargets, TrackRef, MAX_CHAINS_PER_RACK, MAX_DEVICES_PER_TRACK, MAX_EFFECTS_PER_TRACK,
     MAX_HISTORY_DEVICES, MAX_MACRO_TARGETS,
@@ -160,7 +160,7 @@ impl Start {
                 1 => Command::LfoSetDepth {
                     track: Host::Track(track),
                     lfo: 1.into(),
-                    target,
+                    target: target.straight().expect("not a macro"),
                     depth: 0.5,
                 },
                 4 => Command::DeviceSetParam {
@@ -211,8 +211,8 @@ fn effects(devices: &[Device]) -> usize {
     devices.iter().filter(fixed).count()
 }
 
-fn within(chain: &RackChain, target: Automated) -> bool {
-    matches!(target, Automated::DeviceParam { device, .. } if chain.devices.contains(&device))
+fn within(chain: &RackChain, target: LineTarget) -> bool {
+    matches!(target, LineTarget::DeviceParam { device, .. } if chain.devices.contains(&device))
 }
 
 /// 手で数えた、もとのチェーンに残るもの。
@@ -229,7 +229,9 @@ fn staying(project: &Project, chain: &RackChain) -> [usize; 3] {
     );
     [
         envelopes.filter(|own| within(chain, own.target)).count(),
-        targets.filter(|own| within(chain, own.target)).count(),
+        targets
+            .filter(|own| within(chain, own.target.into()))
+            .count(),
         mapped.count(),
     ]
 }

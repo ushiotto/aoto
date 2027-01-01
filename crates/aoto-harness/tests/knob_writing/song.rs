@@ -272,7 +272,10 @@ fn writing_decides_where_a_movement_goes() {
     assert_eq!((result.knobs, result.knobs_left_out.len()), (2, 0));
     let project = rig.project();
     assert_eq!(project.tracks[0].lines, []);
-    assert!(project.tracks[0].song[0].clip.envelope(PAN).is_some());
+    assert!(project.tracks[0].song[0]
+        .clip
+        .envelope(PAN.into())
+        .is_some());
     assert_eq!(project.tracks[1].lines.len(), 1);
     assert_eq!(project.master.lines.len(), 1);
 }
