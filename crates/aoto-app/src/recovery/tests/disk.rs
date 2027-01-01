@@ -1,11 +1,13 @@
 //! 途中で「落ちる」ディスク。
 //!
-//! ファイルは本物のフォルダに書くが、装置に届くのを待つところ (fsync) は、届いたと覚えるだけ。決めた回数めの操作の途中で、そのとき
+//! ファイルは本物のフォルダに書くが、装置に届くのを待つところ (fsync) は、届いたと覚えるだけ。決めた操作の途中で、そのとき
 //! あったものを写しておく: プロセスだけが落ちたときに残るもの (書いたものすべて) と、電源が切れたときに残るもの (届いたものだけ)。
+//! 写しても、操作は最後まで続くので、1 度動かすだけで、どの操作の途中で落ちた写しも取れる。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
+use std::ops::Range;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -19,6 +21,8 @@ pub type Contents = BTreeMap<(OsString, OsString), Vec<u8>>;
 /// 落ちた瞬間。
 #[derive(Debug, Clone)]
 pub struct Crash {
+    /// 何回めの操作の途中か ([`Mortal::arm`] から数える)。
+    pub at: usize,
     /// そのときまでに答えていた、いちばん新しい状態。
     pub answered: usize,
     pub process: Contents,
@@ -29,10 +33,11 @@ pub struct Crash {
 struct Inside {
     folders: Vec<PathBuf>,
     operations: usize,
-    dies_at: Option<usize>,
+    armed: usize,
+    dies_at: Range<usize>,
     fails_at: Option<usize>,
     answered: usize,
-    crash: Option<Crash>,
+    crashes: Vec<Crash>,
     reached: Reached,
 }
 
@@ -124,11 +129,16 @@ impl Inside {
     fn operation(&mut self) -> (bool, bool) {
         self.forget_the_gone();
         self.operations += 1;
-        let now = Some(self.operations);
-        (self.dies_at == now, self.fails_at == now)
+        let now = self.operations;
+        (self.dies_at.contains(&now), self.fails_at == Some(now))
     }
 
     fn die(&mut self) {
+        let crash = self.crash();
+        self.crashes.push(crash);
+    }
+
+    fn crash(&self) -> Crash {
         let mut process = Contents::new();
         for dir in &self.folders {
             let folder = name_of(dir);
@@ -137,11 +147,12 @@ impl Inside {
                 process.insert((folder.clone(), name), bytes);
             }
         }
-        self.crash = Some(Crash {
+        Crash {
+            at: self.operations - self.armed,
             answered: self.answered,
             process,
             power: self.reached.left(),
-        });
+        }
     }
 }
 
@@ -181,12 +192,21 @@ impl Mortal {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// これから `dies` 回めの操作の途中で落ち、`fails` 回めの操作が失敗する。
-    pub fn arm(&self, dies: Option<usize>, fails: Option<usize>) {
+    /// これから `dies` 回めのどれかの操作の途中で落ち、`fails` 回めの操作が失敗する。
+    pub fn arm(&self, dies: Range<usize>, fails: Option<usize>) {
         let mut inside = self.inside();
         let from = inside.operations;
-        inside.dies_at = dies.map(|own| from + own);
+        inside.armed = from;
+        inside.dies_at = from + dies.start..from + dies.end;
         inside.fails_at = fails.map(|own| from + own);
+    }
+
+    /// もう落ちず、失敗もしない。返すのは、`arm` のあとの操作の数と、落ちたところすべて。
+    pub fn disarm(&self) -> (usize, Vec<Crash>) {
+        let mut inside = self.inside();
+        (inside.dies_at, inside.fails_at) = (0..0, None);
+        let crashes = std::mem::take(&mut inside.crashes);
+        (inside.operations - inside.armed, crashes)
     }
 
     /// 状態 `answered` までを答えた。
@@ -197,14 +217,7 @@ impl Mortal {
 
     /// いま落ちたとしたら。
     pub fn dies_now(&self) -> Crash {
-        let mut inside = self.inside();
-        let before = inside.crash.take();
-        inside.die();
-        std::mem::replace(&mut inside.crash, before).expect("just died")
-    }
-
-    pub fn crash(&self) -> Option<Crash> {
-        self.inside().crash.clone()
+        self.inside().crash()
     }
 }
 

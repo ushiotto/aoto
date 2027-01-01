@@ -4,6 +4,7 @@ mod disk;
 mod saves;
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 
@@ -57,11 +58,12 @@ impl Rig {
         let (projects, recovery) = (dir.0.join("projects"), dir.0.join("recovery"));
         std::fs::create_dir_all(&projects).expect("dir");
         let song = projects.join("song.aoto");
-        std::fs::write(&song, saved_form(&Session::demo())).expect("save");
+        // 中身は小さく: 読み書きは、1 つの例で何十回もする。
+        std::fs::write(&song, saved_form(&Session::default())).expect("save");
 
         let disk = Mortal::new(vec![projects, recovery.clone()]);
         let (sender, shelf) = channel();
-        let app = App::with_recovery_on(Session::demo(), &recovery, disk.clone(), |_| {});
+        let app = App::with_recovery_on(Session::default(), &recovery, disk.clone(), |_| {});
         let mut app = app.with_journalist(sender);
         let open = Request::Open {
             path: song,
@@ -279,15 +281,21 @@ impl Rig {
 
 /// `steps` をして、`dies` 回めの操作の途中で落ちる (`fails` 回めの操作は失敗する)。どこで落ちても、答えたものは戻る。
 fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
+    die_anywhere(steps, dies..dies + 1, fails);
+}
+
+/// [`die_on_the_way`]。`dies` のどの操作の途中で落ちたのも、1 度動かして調べる。
+fn die_anywhere(steps: &[Step], dies: Range<usize>, fails: Option<usize>) {
     let mut rig = Rig::new();
     // 行がすぐに増えすぎて、始め直しと、取っておくもののたまりすぎが起こる長さ。
     rig.recovery().limit = 400;
-    rig.disk.arm(Some(dies), fails);
+    let between = dies.clone().any(|own| own.is_multiple_of(8));
+    rig.disk.arm(dies, fails);
     let mut done = VecDeque::new();
     for own in steps {
         rig.take(*own, &mut done);
         // 段と段のあいだでも落ちる。
-        if dies.is_multiple_of(8) {
+        if between {
             rig.check(&rig.disk.dies_now());
         }
     }
@@ -296,9 +304,9 @@ fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
     }
     rig.write_all();
     assert!(rig.waiting.is_empty(), "someone waits for ever");
-    rig.disk.arm(None, None);
-    if let Some(crash) = rig.disk.crash() {
-        rig.check(&crash);
+    let (_, crashes) = rig.disk.disarm();
+    for crash in &crashes {
+        rig.check(crash);
     }
     let last = rig.now();
     if rig.app.protection() == Protection::Protected {
@@ -313,11 +321,10 @@ fn die_on_the_way(steps: &[Step], dies: usize, fails: Option<usize>) {
         );
     }
     // アプリに頼んでも戻る: 記録は読めても、曲が変わっていると断られることがある。
-    let ends = rig.disk.crash().into_iter().chain([rig.disk.dies_now()]);
-    let ends: Vec<_> = ends.collect();
-    let wreck = rig.wreck(fails.is_some());
-    for crash in ends {
-        assert_eq!(wreck.check(&crash), Ok(()));
+    let end = rig.disk.dies_now();
+    let mut wreck = rig.wreck(fails.is_some());
+    for crash in crashes.iter().chain([&end]) {
+        assert_eq!(wreck.check(crash), Ok(()), "dies at {}", crash.at);
     }
 }
 
@@ -351,9 +358,7 @@ fn a_journal_that_could_not_be_removed_knows_the_next_save() {
     use Step::{Edit, EditAtOnce, Save};
     let steps = [EditAtOnce, Save, Edit, Save, Edit];
     for fails in 1..40 {
-        for dies in fails + 1..45 {
-            die_on_the_way(&steps, dies, Some(fails));
-        }
+        die_anywhere(&steps, fails + 1..45, Some(fails));
     }
 }
 
