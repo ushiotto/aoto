@@ -220,10 +220,51 @@ mod wide_set {
     }
 }
 
-/// 合否を決める組。動かした回数と結果は、すべて PR に書く。
+/// 合否を決める組を、決めておいた線で測る。**まだ届いていない線がある** (#188): 線は下げず、届かないものは、ここで落ちて見える。
+/// 動かした回数と結果は、すべて PR に書く。
+/// `cargo test --profile fast -p aoto-pcm --test beat -- --ignored --nocapture the_judge_set`
 #[test]
-#[ignore = "推定がまだない"]
+#[ignore = "届いていない線がある。いまより悪くならないことは judged が見る"]
 fn the_judge_set() {
     let short = shortfalls(Side::Judge);
     assert!(short.is_empty(), "{short:#?}");
+}
+
+/// 合否を決める組で、いまより悪くならない。合格の線 (`beat/score.rs`) ではなく、いまの値。
+mod judged {
+    use super::{measure, Group, Side};
+
+    /// OS の三角関数の違いで素材がわずかに変わるぶん。
+    const SLACK: usize = 2;
+
+    macro_rules! judged {
+        ($($name:ident $group:ident $exact:literal $near:literal $wrong:literal)*) => {$(
+            #[test]
+            fn $name() {
+                let tally = measure(Side::Judge, Group::$group);
+                assert!(tally.exact + SLACK >= $exact, "{tally:?}");
+                assert!(tally.exact + tally.octave + SLACK >= $near, "{tally:?}");
+                assert!(tally.wrong <= $wrong + SLACK, "{tally:?}");
+            }
+        )*};
+    }
+
+    // ちょうど、半分か倍まで入れて、間違い (拍のない音では、答えてしまったもの)。どれも 40 のうち。
+    judged! {
+        straight Straight 37 40 0
+        half_time HalfTime 22 40 0
+        breakbeat Breakbeat 21 40 0
+        hard Hard 25 27 0
+        swung Swung 34 40 0
+        bass Bass 15 39 0
+        pads Pads 16 20 16
+        drift Drift 30 40 4
+        loops Loops 26 40 2
+        tailed_loops TailedLoops 21 36 4
+        front Front 33 40 0
+        noise Noise 0 0 0
+        drone Drone 0 0 12
+        speech Speech 0 0 0
+        scatter Scatter 0 0 2
+    }
 }
