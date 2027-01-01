@@ -23,7 +23,7 @@ export function useSongWindow({ view, sight, keep, run, line, showLine, ...choos
   const { box, rows } = useEvenWindow<HTMLDivElement>(songTracks(project).length, SONG_ROW);
   const { ref } = box;
   useLayoutEffect(() => (ref.current === null ? undefined : keep(ref.current)), [keep, ref]);
-  const hand = useSongHand(sight, project, box.ref);
+  const hand = useSongHand(sight, view, box.ref);
   const choice = useSongChoice(project, choosing);
   const work = { view, choice, hand, run };
   const { hold, frame, count, moving, rows: shown } = useSongHold(work);

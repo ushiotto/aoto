@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { halfOn, sightWords } from "../logic/songOverview";
 import { CLOSEST_BEAT, sightIn, songEnd } from "../logic/songSight";
 import { isSeen, placed, slid, wheelTurn, widthOf, zoomed, type Sight } from "../logic/window";
 import { useZoomGestures } from "./useZoomGestures";
 import type { Scale } from "../logic/songRuler";
 import { meterOf } from "../logic/timed";
-import type { Project } from "../types";
+import type { View } from "../types";
 
 /** まだ測れていないあいだの、幅 (px)。 */
 const ROOM = 800;
@@ -23,6 +24,12 @@ export interface SongHand {
   zoomIn: () => void;
   zoomOut: () => void;
   whole: () => void;
+  /** 見ている範囲を動かすキー。曲の画面と、その線の欄が、同じものを引き受ける。 */
+  keys: Readonly<Record<"zoom_in" | "zoom_out" | "zoom_whole" | "half_back" | "half_next", () => void>>;
+  /** キーで動かしたあとの、見ている小節の読み上げ。再生しているあいだと、ほかの動かし方のあとは、空。 */
+  told: string;
+  /** いちばん拡大したときに見える拍数。 */
+  closest: number;
   /** 拍 `beat` が見えるように動かす。もう見えていれば、そのまま。 */
   reveal: (beat: number) => void;
   /** 見ている範囲を替える。 */
@@ -54,21 +61,23 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
 /** 曲の見ている範囲を、ホイール・ピンチ・ボタン・キーで動かす。`stage` は、行の並ぶ要素。 */
 export function useSongHand(
   [held, hold]: HeldSight,
-  project: Project,
+  { project, runtime }: View,
   stage: RefObject<HTMLDivElement | null>,
 ): SongHand {
   const end = songEnd(project);
   const lane = useRef<HTMLDivElement>(null);
   const width = useWidth(lane);
+  const [byKey, setByKey] = useState(false);
+  const closest = width / CLOSEST_BEAT;
   const change = (next: (seen: Sight) => Sight) => {
+    setByKey(false);
     hold((was) => {
       const moved = next(sightIn(was, end));
       // 全体まで戻したら、曲が伸びても全体を見せる。
       return moved.start <= 0 && moved.end >= end ? null : moved;
     });
   };
-  const zoom = (factor: number, share: number) => (seen: Sight) =>
-    zoomed(seen, factor, share, { closest: width / CLOSEST_BEAT, whole: end });
+  const zoom = (factor: number, share: number) => (seen: Sight) => zoomed(seen, factor, share, { closest, whole: end });
   useZoomGestures<Sight>({
     stage,
     inside: () => lane.current && { left: lane.current.getBoundingClientRect().left, width },
@@ -87,19 +96,36 @@ export function useSongHand(
     change(zoom(2, 0.5));
   };
   const whole = () => {
-    hold(() => null);
+    change(() => ({ start: 0, end }));
+  };
+  const half = (direction: 1 | -1) => () => {
+    change((seen) => halfOn(seen, direction, end));
+  };
+  const keyed = (move: () => void) => () => {
+    move();
+    setByKey(!runtime.transport.playing);
   };
   const seen = sightIn(held, end);
+  const meter = meterOf(project);
   return {
     seen,
     end,
     width,
-    scale: { seen, width, meter: meterOf(project) },
+    scale: { seen, width, meter },
     stage,
     lane,
     zoomIn,
     zoomOut,
     whole,
+    keys: {
+      zoom_in: keyed(zoomIn),
+      zoom_out: keyed(zoomOut),
+      zoom_whole: keyed(whole),
+      half_back: keyed(half(-1)),
+      half_next: keyed(half(1)),
+    },
+    told: byKey ? sightWords(seen, end, meter) : "",
+    closest,
     show: change,
     reveal: (beat) => {
       change((now) => (isSeen(now, beat) ? now : placed(beat - widthOf(now) / 2, widthOf(now), end)));
