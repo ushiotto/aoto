@@ -20,7 +20,7 @@ interface Props {
   close: () => void;
 }
 
-/** 音を探す欄: 見るフォルダ、探す言葉、見つけた音、選んだ音。画面の右の、トラックの欄と同じところに出る。 */
+/** 音を探す欄: 見るフォルダ、探す言葉、見つけた音、選んだ音。画面の右の、トラックの欄の左に並ぶか、狭い窓なら、代わりに出る。 */
 export function BrowserPanel({ session, view, meters, grip, close }: Props) {
   const { sounds, scan, cancelJob } = session;
   const { root, target, add } = useBrowsing(sounds, close);

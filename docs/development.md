@@ -472,6 +472,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 描かれた要素に角丸が無い・フォントは UI のフォントだけ・色は `:root` の変数だけ | `apps/desktop/visual/designGuard.ts` (computed style) | 3 |
 | どの状態・どの窓の大きさでも配置が崩れない: ページがスクロールしない、中身が箱からあふれない (あふれる文字は … で省略し全文を title に。名前は 1 文字も読めないほどには縮まない)、操作できる部品が重ならず、スクロールすれば全体が見える | `apps/desktop/visual/layoutGuard.ts` (要素の位置と computed style。画像の比較ではない) | 3 |
 | 欄の主な部品 (波形、つまみ、取り込みのボタンなど) は、最小の窓でも、スクロールなしで全体が見える | `apps/desktop/visual/designGuard.ts` の `hiddenParts` (何が見えるはずかは、状態ごとに `visual/shots.ts` の `seen`) | 3 |
+| 右の欄が 2 つ並ぶのは、マス目に 4 本のトラックが欠けずに残る幅から。狭くなると、フォーカスのある欄が、作り直されずに残る。幅を書くのは 1 か所 | `src/logic/sides.test.ts` (ランダムな手)、`src/test/appWide.test.tsx`、`src/test/visual.test.ts`、`visual/wideReach.spec.ts` | 3 |
 | 帯のつまみがたたまれても、マス目の行・スクロールの位置・フォーカスは動かず、たたんだつまみは何も送らない | `apps/desktop/visual/fold.spec.ts`、`src/test/appFold.test.tsx` | 3 |
 | スクリーンショットを撮る窓の大きさが、アプリの窓の既定・最小の大きさ (`tauri.conf.json`) と同じ | `apps/desktop/src/test/visual.test.ts` | 3 |
 | 画面の部品と、それが送る `Command` の一覧 (`docs/feature-map.md`) が画面と一致 | `apps/desktop/visual/featureMap.spec.ts` (調べるのは `mapSurvey.spec.ts`)、`tour.spec.ts` | 3 |
@@ -666,7 +667,7 @@ Tauri との境界 (`src/api.ts`) だけを偽物 (`visual/fakeApi.ts`) に差�
 | 見るもの | 場所 |
 | --- | --- |
 | 撮る状態の一覧 (デモ、ピアノロール、再生中、未保存、エラー、あふれ、長い名前、長い CLI の行、32 トラック × 32 シーン、空) | `apps/desktop/visual/shots.ts` (ダイアログは `dialogShots.ts`) |
-| 窓の大きさ (既定 1440×900、対応する最小 1000×640)。どの状態も両方で撮り、検査する | `apps/desktop/visual/windows.ts` |
+| 窓の大きさ (既定 1440×900、対応する最小 1000×640)。どの状態も両方で撮り、検査する。右の欄が 2 つ並ぶ広い窓 (1728×1117) では、`shots.ts` の `wide` の状態だけを撮る | `apps/desktop/visual/windows.ts` |
 | 手元で撮った画像 | `apps/desktop/visual/out/` |
 | 基準の画像 (CI の環境で撮ったもの) | `apps/desktop/visual/baseline/` |
 | CI が撮った画像と、基準との差 (expected / actual / diff) | CI の visual ジョブの artifact `visual` (`out/`、`report/index.html`) |

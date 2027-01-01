@@ -2,8 +2,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { DEFAULT_WINDOW, MIN_WINDOW } from "../../visual/windows";
-import { SRC } from "./sources";
+import { DEFAULT_WINDOW, MIN_WINDOW, WIDE_WINDOW } from "../../visual/windows";
+import { WIDE_FROM } from "../logic/sides";
+import { listSources, SRC } from "./sources";
 
 const read = (path: string) => readFileSync(join(SRC, "..", path), "utf8");
 
@@ -40,6 +41,18 @@ test("the screenshots are taken at the app window's default and minimum size", (
       ],
     },
   });
+});
+
+test("only the wide window shows both panes, and the width is written in one place", () => {
+  expect(WIDE_WINDOW.width).toBeGreaterThanOrEqual(WIDE_FROM);
+  expect(DEFAULT_WINDOW.width).toBeLessThan(WIDE_FROM);
+  const number = new RegExp(String.raw`\b${String(WIDE_FROM)}(?:px)?\b`, "u");
+  const written = listSources()
+    .filter((path) => /\.(?:tsx?|css)$/u.test(path))
+    .filter((path) => number.test(read(`src/${path}`)));
+  expect(written, "右の欄を並べる幅は、src/logic/sides.ts の WIDE_FROM だけに書いてください。").toEqual([
+    "logic/sides.ts",
+  ]);
 });
 
 test("every picture of the tour is taken only after the guards have spoken, and none of them stops at the picture", () => {

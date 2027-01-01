@@ -85,4 +85,33 @@ export const SOUND_SHOTS: Shot[] = [
     ...at("sounds_two_jobs", []),
   },
   { name: "sounds-unread", shows: "フォルダの一覧を読めない: 理由を言い、空には見せない", ...at("sounds_unread") },
+  {
+    name: "wide-sampler",
+    shows:
+      "広い窓: 音を探す欄とデバイスチェーンが並ぶ。見つけた音を、音の入ったサンプラーの上まで運んでいる (離すと、音が替わる)",
+    wide: true,
+    script: "demo",
+    dialogs: {
+      script: "sounds_sampler",
+      slot: { right: 0, down: 0 },
+      presses: [...OPEN, "Break のデバイスチェーン", "Break 1 Source"],
+      sound: { name: "Amen", presses: ["Break › サンプラー"] },
+      shows: null,
+    },
+    carries: { from: { sound: "Snare" }, to: { source: "Break" } },
+  },
+  {
+    name: "wide-pads",
+    shows: "広い窓: 選んだドラムのキットが、音を探す欄にも、並んだデバイスチェーンにも出る",
+    wide: true,
+    script: "demo",
+    dialogs: {
+      script: "sounds_pads",
+      slot: { right: 0, down: 0 },
+      presses: [...OPEN, "Kit のデバイスチェーン", "Kit 1 Source"],
+      sound: { name: "Amen", presses: [] },
+      shows: null,
+    },
+    seen: { ".pad-cell": 32, ".sound-row": 4 },
+  },
 ];

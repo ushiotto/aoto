@@ -22,7 +22,7 @@ export interface FoundGrip extends Pick<SlotDrag<FoundHold>, "handlers" | "wasDr
 }
 
 /**
- * 見つけた音を、一覧からスロットかドラムのパッドへ運ぶドラッグ (src/hooks/useSlotDrag.ts)。離すと、その音を選び、取り込む依頼を 1 つだけ送る:
+ * 見つけた音を、一覧からスロットか、ドラムのパッドか、開いている音源の中身へ運ぶドラッグ (src/hooks/useSlotDrag.ts)。離すと、その音を選び、取り込む依頼を 1 つだけ送る:
  * ボタンと同じ `imports.start` を通る。運んでいるあいだは、何も送らず、何も鳴らさない。
  */
 export function useFoundDrag(

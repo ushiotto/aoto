@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useKeyTarget } from "./useKeyTarget";
 import { useLanding } from "./useLanding";
 import type { SoundActions } from "./useSounds";
+import { BROWSER_SIDE } from "./useWide";
 
 /**
  * 音を探す欄が出ているあいだの、フォーカスと「やめる」。出たときに探す。Escape は、探す言葉があれば消し、なければ欄を閉じる。
@@ -32,7 +33,7 @@ export function useBrowsing(
   };
   return {
     root,
-    target,
+    target: { ...target, ...BROWSER_SIDE },
     add: () => {
       void addAndLand();
     },

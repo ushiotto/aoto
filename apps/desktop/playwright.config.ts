@@ -2,7 +2,7 @@
 import { defineConfig } from "@playwright/test";
 import { SAME_PICTURE } from "./visual/pictureRule";
 import { SHOWS } from "./visual/shown";
-import { DEFAULT_WINDOW, MIN_WINDOW } from "./visual/windows";
+import { DEFAULT_WINDOW, MIN_WINDOW, WIDE, WIDE_WINDOW } from "./visual/windows";
 
 /**
  * 画像を基準 (visual/baseline) と比べるのは Linux (CI の Playwright コンテナ) だけ。
@@ -10,7 +10,7 @@ import { DEFAULT_WINDOW, MIN_WINDOW } from "./visual/windows";
  */
 export const COMPARES_IMAGES = process.platform === "linux";
 
-const tour = { testMatch: "tour.spec.ts" };
+const ONLY_WIDE = new RegExp(WIDE, "u");
 
 export default defineConfig({
   testDir: "visual",
@@ -35,9 +35,10 @@ export default defineConfig({
   use: { browserName: "chromium", deviceScaleFactor: 1, colorScheme: "light", locale: "ja-JP", timezoneId: "UTC" },
   projects: [
     // アプリの窓の既定の大きさと最小の大きさ (visual/windows.ts)。
-    { name: "laptop", ...tour, use: { viewport: DEFAULT_WINDOW } },
+    { name: "laptop", testMatch: "tour.spec.ts", grepInvert: ONLY_WIDE, use: { viewport: DEFAULT_WINDOW } },
     {
       name: "small",
+      grepInvert: ONLY_WIDE,
       testMatch: [
         "tour.spec.ts",
         "fold.spec.ts",
@@ -55,6 +56,13 @@ export default defineConfig({
         "trackReach.spec.ts",
       ],
       use: { viewport: MIN_WINDOW },
+    },
+    // 右の欄が 2 つ並ぶ広さ。少しの状態だけ。
+    {
+      name: "wide",
+      testMatch: ["tour.spec.ts", "wideReach.spec.ts"],
+      grep: ONLY_WIDE,
+      use: { viewport: WIDE_WINDOW },
     },
     // 機能地図: 部品の調査 (組ごとに独立) がすべて終わってから、結果を 1 つの表にして比べる。
     { name: "map-survey", testMatch: "mapSurvey.spec.ts", use: { viewport: DEFAULT_WINDOW } },
