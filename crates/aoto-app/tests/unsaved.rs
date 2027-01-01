@@ -1702,3 +1702,56 @@ fn a_save_that_met_another_writer_says_which_version_is_in_place_and_where_the_o
         }
     }
 }
+
+/// 途中のテンポの変化は、ファイルの版が上がるまで (#306)、アプリの外に出ない: 保存するファイルにも、復旧用の記録にも、画面に届くものにも。
+/// ファイルに手で書いても、読まれない。これが落ちたら、欄を出す前に、版を上げて、移行を書く。
+#[test]
+fn a_change_of_tempo_leaves_the_app_only_with_a_new_file_version() {
+    let change = aoto_core::TempoChange {
+        at: aoto_core::Beats::from_f64(4.0).expect("beats"),
+        bpm: aoto_core::Bpm::new(61.0625).expect("a tempo"),
+    };
+    let song = Session::demo().without_history();
+    let changing = song.with_tempos(vec![change]).expect("in order");
+    assert_ne!(changing.project(), song.project());
+    let file = |session: &Session| aoto_file::format::encode(session).expect("encode");
+    assert_eq!(file(&changing), file(&song));
+
+    // 手で書いたファイル。断るか、欄を読まないか。
+    let mut written: Value = serde_json::from_str(&file(&song)).expect("json");
+    let own = json!([{"at": change.at, "bpm": change.bpm}]);
+    let found = written.pointer_mut("/payload/project").expect("a project");
+    let own = found
+        .as_object_mut()
+        .expect("fields")
+        .insert("tempos".to_owned(), own);
+    assert!(own.is_none());
+    if let Ok(read) = aoto_file::format::decode(&written.to_string()) {
+        assert!(
+            *read.project() == *song.project(),
+            "手で書いた変化が読まれた"
+        );
+    }
+
+    // 編集したまま落ちたときの記録と、画面に届くもの。時間を抜いて変化が消えても、答えはそれを言わない。
+    let workspace = Workspace::new("tempos");
+    let mut app = App::with_recovery(changing, &workspace.recovery(), |_| {});
+    let view = app
+        .execute(&Request::dispatch(Command::TempoSet { bpm: 99.0 }))
+        .expect("an edit");
+    let answer = serde_json::to_string(&aoto_app::response(&Ok(view.clone()))).expect("json");
+    let summary = aoto_ipc::ProjectSummary::of(
+        &view.project,
+        None,
+        &aoto_ipc::Changes::since(view.revision),
+    );
+    let summary = serde_json::to_string(&summary).expect("json");
+    let names = workspace.journals();
+    assert_eq!(names.len(), 1);
+    let kept = std::fs::read(workspace.recovery().join(&names[0])).expect("the journal");
+    let kept = String::from_utf8_lossy(&kept).into_owned();
+    for told in [&answer, &summary, &kept] {
+        assert!(told.contains("tempo"));
+        assert!(!told.contains("tempos") && !told.contains("61.0625"));
+    }
+}

@@ -16,6 +16,7 @@ use crate::routing::{TrackRole, TrackSend};
 use crate::scene_follow::SceneFollow;
 use crate::song::Placement;
 use crate::song_time::SignatureChange;
+use crate::time::TempoChange;
 use crate::transport::TransportSettings;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -319,6 +320,10 @@ impl Scene {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Project {
     pub(crate) tempo: f64,
+    /// 途中のテンポの変化。始まる順で、曲の頭には置けない。置くコマンドができるまで (#306)、ファイルにも画面にも出さない。
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub(crate) tempos: Vec<TempoChange>,
     /// 途中の拍子の変化。始まる順で、曲の頭には置けない。
     pub(crate) signatures: Vec<SignatureChange>,
     /// 拍子、ループ、パンチ、メトロノーム (`docs/architecture.md` の「トランスポート」)。
@@ -344,6 +349,7 @@ pub struct Project {
 pub struct ProjectFields<'a> {
     /// 曲の頭のテンポ。
     pub tempo_at_start: f64,
+    pub tempos: &'a [TempoChange],
     pub signatures: &'a [SignatureChange],
     pub transport: &'a TransportSettings,
     pub launch: &'a LaunchSettings,
@@ -360,6 +366,7 @@ impl Project {
     pub fn fields(&self) -> ProjectFields<'_> {
         let Self {
             tempo,
+            tempos,
             signatures,
             transport,
             launch,
@@ -371,6 +378,7 @@ impl Project {
         } = self;
         ProjectFields {
             tempo_at_start: *tempo,
+            tempos,
             signatures,
             transport,
             launch,
@@ -429,6 +437,7 @@ impl PartialEq for Project {
     fn eq(&self, other: &Self) -> bool {
         let Self {
             tempo,
+            tempos,
             signatures,
             transport,
             launch,
@@ -439,6 +448,7 @@ impl PartialEq for Project {
             mappings,
         } = self;
         tempo.same_bits(&other.tempo)
+            && *tempos == other.tempos
             && *signatures == other.signatures
             && *transport == other.transport
             && *launch == other.launch
@@ -637,6 +647,7 @@ impl Default for Project {
     fn default() -> Self {
         Self {
             tempo: 120.0,
+            tempos: Vec::new(),
             signatures: Vec::new(),
             transport: TransportSettings::default(),
             launch: LaunchSettings::default(),

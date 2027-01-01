@@ -39,6 +39,10 @@ pub struct RemovedTime {
     pub points: usize,
     /// 途中の拍子の変化。
     pub signatures: usize,
+    /// 途中のテンポの変化。置くコマンドができるまで (#306)、答えには出さない。
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub tempos: usize,
 }
 
 /// 曲の時間の、入れ方・抜き方。
@@ -354,6 +358,7 @@ impl Project {
         let mut changes = Laid::changes(cut);
         changes.extend((!moved.is_empty()).then_some(Change::SongMoved { moved }));
         changes.extend(self.lines_retimed(edit)?);
+        changes.extend(self.tempos_retimed(edit).map_err(past_the_song)?);
         changes.extend(self.ranges_and_signatures_retimed(edit)?);
         Ok(changes)
     }
@@ -475,7 +480,8 @@ impl Project {
             placements: placements.sum(),
             points: points.filter(inside).count(),
             signatures: self.every_signature().retimed(edit).lost,
+            tempos: self.every_tempo().retimed(edit).lost,
         };
-        (lost.placements + lost.points + lost.signatures > 0).then_some(lost)
+        (lost.placements + lost.points + lost.signatures + lost.tempos > 0).then_some(lost)
     }
 }

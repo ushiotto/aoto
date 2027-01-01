@@ -991,3 +991,32 @@ fn a_move_that_arrives_after_the_stop_that_ended_its_pass_is_told() {
         }
     }
 }
+
+/// 途中でテンポの変わる曲で鳴るクリップ。だれも見ていないあいだに変化を越えても、動きは、その時刻に鳴っていた拍に書く。
+#[test]
+fn a_move_goes_to_the_beat_that_sounded_over_a_change_of_tempo() {
+    let slower = aoto_core::TempoChange {
+        at: aoto_core::Beats::from_f64(2.0).expect("beats"),
+        bpm: aoto_core::Bpm::new(60.0).expect("a tempo"),
+    };
+    let steady = Rig::new(8.0);
+    let song = steady.app.document().session().with_tempos(vec![slower]);
+    let mut rig = Rig::of(song.expect("in order"));
+    rig.run(Command::EnvelopeArm { armed: true });
+    rig.run(launch(1));
+    let start = rig.now();
+    rig.play(800);
+    unattended(&mut rig, 700);
+    // 120 BPM で 2 拍 (1,000 ms)、そこから 60 BPM: 900 ms は 1.8 拍め、1,400 ms は 2.4 拍め。
+    let moves = [(start + 900, 0.25), (start + 1_400, 0.75)];
+    rig.hand("a", HandGrip::Held, MixParam::Pan, &moves);
+    rig.release("a");
+    rig.play(LATE_MS + 100);
+    let told = pan_points(&rig, 0);
+    for (beat, value) in [(1.8, 0.25), (2.4, 0.75)] {
+        let there = told
+            .iter()
+            .any(|(at, own)| (at - beat).abs() < 0.001 && *own == ParamValue::Number(value));
+        assert!(there, "{beat}: {told:?}");
+    }
+}

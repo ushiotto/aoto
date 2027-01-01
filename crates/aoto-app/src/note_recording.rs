@@ -80,7 +80,7 @@ impl Live {
                 // スロットのクリップに拍子はないので、録り始めたところの 1 小節で切り上げる。
                 bar: {
                     let began = self.own.began().unwrap_or_default();
-                    project.time().meter().at(began).bar()
+                    project.meter().at(began).bar()
                 },
                 most: Beats::from_f64(MAX_CLIP_BEATS).unwrap_or(Beats::ZERO),
             },

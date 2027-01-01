@@ -446,6 +446,27 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
     assert_eq!(rig.files(), [""; 0]);
 }
 
+/// 起動したものの長さは、変化をたどって決める: 120 BPM の 1 小節 (2 秒) のあとの 60 BPM の 1 小節は 4 秒で、合わせて、120 BPM の 3 小節ぶん。
+#[test]
+fn the_length_of_an_export_goes_over_a_change_of_tempo() {
+    let slower = aoto_core::TempoChange {
+        at: aoto_core::Beats::from_f64(4.0).expect("beats"),
+        bpm: aoto_core::Bpm::new(60.0).expect("a tempo"),
+    };
+    let song = Session::default().with_tempos(vec![slower]);
+    let mut changing = Rig::of("slower", song.expect("in order"));
+    let mut steady = Rig::new("as fast");
+    let launched = |bars| ExportWhat::Launched {
+        scene: Some(SceneRef::from(1)),
+        clips: Vec::new(),
+        bars,
+    };
+    for (own, same) in [(0.5, 0.5), (1.0, 1.0), (2.0, 3.0), (1.25, 1.5)] {
+        let told = changing.export(launched(own)).len();
+        assert_eq!(told, steady.export(launched(same)).len(), "{own} bars");
+    }
+}
+
 /// 小節で言った長さは、曲の頭からの、本当の小節で数える: 4/4 が 1 小節、3/4 が 2 小節なら 10 拍で、4/4 の 2.5 小節と同じファイル。
 #[test]
 fn the_bars_of_an_export_are_the_bars_of_the_song() {

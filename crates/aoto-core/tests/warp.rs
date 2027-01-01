@@ -316,6 +316,31 @@ fn a_warped_sound_lasts_as_many_beats_as_its_map_says() {
     assert_eq!(cut_clips(s.project()), [], "切れば、2 倍の速さで 4 拍");
 }
 
+/// 切れると言うのは、置いてあるところのテンポで数えた長さ。スロットのクリップは、曲の頭のテンポのまま。
+#[test]
+fn a_placement_is_cut_only_where_the_song_is_faster() {
+    let mut s = session();
+    // 4 秒の音。120 BPM なら 8 拍で、クリップも 8 拍。
+    let place = |start: f64| Command::ArrangeAdd {
+        track: track(),
+        scene: 1.into(),
+        start: start.into(),
+        length: Some(16.0),
+    };
+    run(&mut s, &[place(0.0), place(16.0), place(32.0)]);
+    assert_eq!(cut_clips(s.project()), []);
+    let change = |at, bpm| aoto_core::TempoChange {
+        at: aoto_core::Beats::from_f64(at).expect("beats"),
+        bpm: aoto_core::Bpm::new(bpm).expect("a tempo"),
+    };
+    let s = s.with_tempos(vec![change(16.0, 180.0), change(32.0, 60.0)]);
+    let s = s.expect("in order");
+    let fast = s.project().tracks[6].song[1].clip.id;
+    let cut = cut_clips(s.project());
+    let cut: Vec<_> = cut.iter().map(|own| (own.clip, own.sound_beats)).collect();
+    assert_eq!(cut, [(fast, 12.0)]);
+}
+
 #[test]
 fn dragging_a_marker_is_one_undo_step_and_another_edit_is_another() {
     let mut s = session();
