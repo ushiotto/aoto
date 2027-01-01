@@ -128,8 +128,13 @@
   gap: 6px;
 }
 
-.mapping-range {
+.mapping-range,
+.mapping-way {
   flex: none;
+}
+
+.mapping-note {
+  flex: 1 1 100%;
 }
 
 .mapping-mark {
