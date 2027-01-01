@@ -21,6 +21,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "scene_move",
     "song_zoom_in",
     "song_zoom_out",
+    "song_half_back",
+    "song_half_next",
     "song_pick",
     "song_line_back",
     "song_line_next",

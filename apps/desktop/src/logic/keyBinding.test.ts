@@ -85,8 +85,8 @@ const pressOf = ({ key, meta, shift, alt }: Chord) =>
   press(key, { metaKey: meta === true, shiftKey: shift === true, altKey: alt === true });
 const THERE = { ...STATE, view: view(), selected: { track: 10, scene: 1 } };
 
-test("82 operations can change their key", () => {
-  expect(CHANGEABLE).toHaveLength(82);
+test("84 operations can change their key", () => {
+  expect(CHANGEABLE).toHaveLength(84);
 });
 
 test.each(CHANGEABLE.map(({ id, areas, chords }) => ({ id, areas, chords })))(

@@ -1,7 +1,8 @@
-// シーンの行の、途中のもの (src/test/unfinishedCases.ts の一部)。
+// シーンの行と、曲の全体の帯の、途中のもの (src/test/unfinishedCases.ts の一部)。
 import { fireEvent, screen } from "@testing-library/react";
 import { down, move, settled, up } from "./chainHarness";
 import { clip, project, track } from "./fixtures";
+import { OVERVIEW_CASES } from "./overviewScreen";
 import type { Unfinished } from "./unfinishedCases";
 
 const [INTRO, DROP] = [
@@ -17,6 +18,7 @@ const enter = () => {
 };
 
 export const SCENE_CASES: Unfinished[] = [
+  ...OVERVIEW_CASES,
   {
     what: "a scene being carried",
     owner: "hooks/useLineDrag.ts",

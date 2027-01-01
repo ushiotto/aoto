@@ -88,8 +88,8 @@ export type Produces =
       /** キーがあるなら、キーを押したときに、ボタンと同じことをする部品への操作。 */
       build?: (context: Context) => UiOp | null;
     }
-  /** 画面だけの操作。`reason` は、CLI に同じ操作が無い理由。 */
-  | { kind: "ui"; reason: string; build: (context: Context) => UiOp | null }
+  /** 画面だけの操作。`reason` は、CLI に同じ操作が無い理由。`how` は、ボタンでないときの、キーボードでの行き方。 */
+  | { kind: "ui"; reason: string; how?: string; build: (context: Context) => UiOp | null }
   /** 画面にはあるが、表が値を決められない操作 (対象や値を、ポインターか、押したときの部品が決める)。`how` は、キーボードでの行き方。
    *  キーがあるなら、`build` が、値を決める部品への操作。 */
   | { kind: "pointer"; commands: readonly CommandType[]; how: string; build?: (context: Context) => UiOp | null };
@@ -170,11 +170,16 @@ export const pointer = <Id extends string>(
 });
 
 /** キーの無い、画面だけのボタン。`reason` は、CLI に同じ操作が無い理由。 */
-export const screenOnly = <Id extends string>(id: Id, label: string, reason: string): Row<Id> => ({
+export const screenOnly = <Id extends string>(
+  id: Id,
+  label: string,
+  reason: string,
+  how = TAB_THEN_ENTER,
+): Row<Id> => ({
   id,
   label,
   ...NO_KEY,
-  produces: { kind: "ui", reason, build: () => null },
+  produces: { kind: "ui", reason, how, build: () => null },
 });
 
 export const request = <Id extends string>(
