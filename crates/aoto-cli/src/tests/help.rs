@@ -400,3 +400,32 @@ fn the_help_of_keys_set_says_how_to_reach_the_open_window() {
         assert!(!help.contains(gone), "{gone}: {help}");
     }
 }
+
+/// 割り当てられる先の種類は、どれも `mapping-add` のヘルプに、CLI で書くとおりの形で出ている。
+#[test]
+fn the_help_of_a_mapping_names_every_kind_of_target() {
+    use proptest::strategy::{Strategy, ValueTree};
+
+    let mut sub = command();
+    let help = sub.find_subcommand_mut("mapping-add").expect("command");
+    let help = help.render_long_help().to_string();
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let targets = aoto_core::strategies::map_target();
+    let kinds: std::collections::BTreeSet<String> = (0..600)
+        .map(|_| {
+            let target = targets.new_tree(&mut runner).expect("a target").current();
+            let text = target.to_string();
+            match text.split_once('/') {
+                Some((kind, _)) => format!("`{kind}/<"),
+                None => format!("`{text}`"),
+            }
+        })
+        .collect();
+    assert!(kinds.len() >= 15, "{kinds:?}");
+    for kind in kinds {
+        assert!(
+            help.contains(&kind),
+            "{kind} がヘルプにありません。MappingAdd の説明 (aoto-core/src/command.rs) に足してください:\n{help}"
+        );
+    }
+}
