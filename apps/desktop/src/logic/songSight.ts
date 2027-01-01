@@ -69,6 +69,8 @@ export function sightIn(seen: Sight | null, whole: number): Sight {
 export interface Mark extends Line {
   /** 番号を書く幅が、次の線か右の端までにあるか。 */
   fits: boolean;
+  /** 左の端からの場所 (px)。 */
+  left: number;
 }
 
 /** 見えている目盛り。 */
@@ -81,7 +83,7 @@ export function marksIn(seen: Sight, width: number, meter: SongMeter): Mark[] {
   return placed.map(({ beat, bar, left }, at) => {
     const room = (placed[at + 1]?.left ?? width) - left;
     // 線の間は、ちょうど NARROWEST のこともある。
-    return { beat, bar, fits: room > NARROWEST - 1e-3 };
+    return { beat, bar, left, fits: room > NARROWEST - 1e-3 };
   });
 }
 
