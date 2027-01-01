@@ -579,7 +579,7 @@ mod tests {
         fn the_value_the_document_counts_is_the_one_that_is_played(
             drawn in prop::collection::vec(point(), 1..12),
             kind in 0usize..3,
-            asked in prop::collection::vec((0usize..14, 0.0..=1.0f64), 1..40),
+            asked in prop::collection::vec((0usize..14, 0u64..=1_000), 1..40),
             bpm in MIN_BPM..=MAX_BPM,
         ) {
             let volume = Automated::TrackMix { param: MixParam::VolumeDb };
@@ -589,22 +589,18 @@ mod tests {
             let target = [volume, pan, cutoff][kind];
             let rate = SampleRate::new(RATE).expect("rate");
             let scale = Scale::of(target, rate).expect("a scale");
-            let place = |value: f64| scale.log.map_or_else(
-                || (value - scale.min) / (scale.max - scale.min),
-                |log| (value / scale.min).ln() / log,
-            );
+            let place = |value: f64| match scale.log {
+                None => (value - scale.min) / (scale.max - scale.min),
+                Some(log) => (value / scale.min).ln() / log,
+            };
             let mut at = 0;
             let points = drawn.iter().enumerate().map(|(nth, (gap, value, bend))| {
                 // ときどき、前の点から 1 tick より近い点。
                 at += if gap % 4 == 0 { 0 } else { *gap };
                 let share = f64::midpoint(f64::from(*value), 1.0);
-                let value = scale.log.map_or_else(
-                    || scale.min + (scale.max - scale.min) * share,
-                    |log| scale.min * (log * share).exp(),
-                );
                 EnvelopePoint {
                     beat: at as f64 / TICKS_PER_BEAT as f64 + nth as f64 * 1e-9,
-                    value: ParamValue::Number((value as f32).clamp(scale.min as f32, scale.max as f32)),
+                    value: ParamValue::Number(scale.between(scale.min, scale.max, share)),
                     shape: bend.map_or(PointShape::Hold, |own| {
                         PointShape::Line(Bend::new(own).expect("a bend"))
                     }),
@@ -627,12 +623,13 @@ mod tests {
                 place(f64::from(own.at(tick).number().expect("a number")))
             };
             let speed = ticks_at(Bpm::clamped(bpm), rate);
-            let wide = (f64::from(scale.ramp) * speed).ceil() as u64 + 1;
+            let wide = f64::from(scale.ramp) * speed / TICKS_PER_BEAT as f64;
+            let wide = Beats::from_f64(wide).expect("a length").ticks() + 1;
             for (near, share) in asked {
                 // 点の上、点のすぐ前、点のあいだ、はじめの点より前、終わりの点よりうしろ。
                 let from = near.checked_sub(1).map_or(0, |own| ticks[own.min(ticks.len() - 1)]);
                 let to = ticks.iter().copied().find(|own| *own > from).unwrap_or(from + 1_000);
-                let inside = from + ((to - from) as f64 * share) as u64;
+                let inside = from + (to - from) * share / 1_000;
                 for tick in [from, to - 1, inside] {
                     // 止まりそうに遅ければ、急な線はない。
                     let (want, found) = (count(tick), played(tick, 1e-9));
