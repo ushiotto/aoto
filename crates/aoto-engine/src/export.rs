@@ -16,11 +16,12 @@
 
 use std::iter::once;
 
-use aoto_core::{Beats, Generation, Project, Runtime, SampleRate};
+use aoto_core::{Generation, Project, Runtime, SampleRate};
 use aoto_pcm::{Piece as SoundPiece, Samples};
 
 use crate::larder::feed::{Feeder, FED_BLOCK};
-use crate::larder::{starts, Late, Place};
+use crate::larder::starts::stretches;
+use crate::larder::{Late, Place};
 use crate::plan::RenderPlan;
 use crate::stems::Stems;
 use crate::{Engine, Levels, Play, Stats};
@@ -262,7 +263,7 @@ pub fn render_extent<E>(
     emit: impl FnMut(Piece<'_>) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut own = Offline::stopping(project, runtime, sample_rate, export, extent.stopping());
-    render_from(&mut own, BLOCK, (sample_rate, extent), || Ok(()), emit)
+    render_from(&mut own, BLOCK, (sample_rate, extent), |_| Ok(()), emit)
 }
 
 /// [`render_extent`] と同じだが、まるごと置いていない音 ([`Samples::streamed`]) も鳴らす。`read` が、塊を 1 つずつ読む: ブロックの合間に
@@ -278,22 +279,29 @@ pub fn render_fed<E: From<Late>>(
     emit: impl FnMut(Piece<'_>) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let hz = sample_rate.hz();
-    let places = starts(project, export.samples, sample_rate, Beats::ZERO);
-    let (mut feeder, kept) = Feeder::new(&places, read)?;
+    let how = (sample_rate, export.play);
+    let places = stretches(project, runtime, export.samples, how);
+    let (mut feeder, kept) = Feeder::new(places, read);
     let mut own = Offline::before_the_head(project, runtime, hz, export, extent.stopping());
     own.engine.stock(kept);
     let mut early = own.early();
     let mut block = [0.; FED_BLOCK * 2];
     while early > 0 {
         let n = early.min(FED_BLOCK);
-        feeder.feed()?;
+        feeder.feed(own.engine.position().get())?;
         own.fill(block.split_at_mut(n * 2).0);
         early -= n;
     }
-    let done = render_from(&mut own, FED_BLOCK, (hz, extent), || feeder.feed(), emit)?;
+    let done = render_from(
+        &mut own,
+        FED_BLOCK,
+        (hz, extent),
+        |frame| feeder.feed(frame),
+        emit,
+    )?;
     // 最後のブロックで欠けたぶんは、エンジンがなくなるときに分かる。
     drop(own);
-    feeder.feed()?;
+    feeder.feed(u64::MAX)?;
     Ok(done)
 }
 
@@ -302,7 +310,7 @@ fn render_from<E>(
     own: &mut Offline,
     most: usize,
     (sample_rate, extent): (u32, Extent),
-    mut feed: impl FnMut() -> Result<(), E>,
+    mut feed: impl FnMut(u64) -> Result<(), E>,
     mut emit: impl FnMut(Piece<'_>) -> Result<(), E>,
 ) -> Result<Stats, E> {
     let mut levels = Levels::default();
@@ -311,7 +319,7 @@ fn render_from<E>(
         while left > 0 {
             let n = left.min(most);
             let (samples, _) = block.split_at_mut(n * 2);
-            feed()?;
+            feed(own.engine.position().get())?;
             own.fill(samples);
             if heard {
                 levels.add(samples);

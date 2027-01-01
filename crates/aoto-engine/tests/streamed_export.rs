@@ -10,7 +10,10 @@ mod sampler_support;
 
 use std::collections::BTreeMap;
 
-use aoto_core::{AssetSource, ClipParam, Command, DeviceKind, HostRef, SampleRate, SongPosition};
+use aoto_core::{
+    AssetSource, ClipParam, Command, DeviceKind, FollowDeed, FollowUnit, HostRef, SampleRate,
+    SongPosition,
+};
 use aoto_engine::larder::{Late, Place};
 use aoto_engine::{render_extent, render_fed, Export, Extent, Piece as Part, Play, Tail};
 use aoto_pcm::{Piece, Samples, Seal, Shelf, SoundKey, Surveyor, PIECE_FRAMES};
@@ -172,7 +175,7 @@ proptest! {
         begin in 0_u64..300_000,
         looped in prop::option::of((0_u64..200_000, 500_u64..150_000, 0_f32..40.0)),
         limited: bool,
-        song in prop::option::of((0_u8..6, 1_u8..20, 0_u8..12)),
+        song in prop::option::of((prop::collection::vec((0_u8..12, 1_u8..20, 0_u8..12), 1..4), 1_u8..14, any::<bool>())),
         from in 0_usize..60_000,
         frames in 1_usize..150_000,
         tail in prop_oneof![Just(Tail::Frames(0)), Just(Tail::Silent { limit: 20_000 })],
@@ -199,20 +202,30 @@ proptest! {
                 chain: None,
             }]);
         }
-        let play = if let Some((start, length, offset)) = song {
-            long.studio.run(&[
-                Command::ArrangeAdd {
-                    track,
-                    scene,
-                    start: SongPosition::Beats(f64::from(start) / 2.0),
-                    length: Some(f64::from(length) / 2.0),
-                },
-                Command::ArrangeOffset {
-                    track,
-                    placement: 1.into(),
-                    beats: f64::from(offset) / 2.0,
-                },
-            ]);
+        let play = if let Some((places, lap, emptied)) = song {
+            long.studio.run(&[Command::ClipSetLength {
+                track,
+                scene: 1.into(),
+                beats: f64::from(lap) / 2.0,
+            }]);
+            for (start, length, offset) in places {
+                long.studio.run(&[
+                    Command::ArrangeAdd {
+                        track,
+                        scene,
+                        start: SongPosition::Beats(f64::from(start) / 2.0),
+                        length: Some(f64::from(length) / 2.0),
+                    },
+                    Command::ArrangeOffset {
+                        track,
+                        placement: 1.into(),
+                        beats: f64::from(offset) / 2.0,
+                    },
+                ]);
+            }
+            if emptied {
+                long.studio.run(&[Command::ClipClear { track, scene }]);
+            }
             Play::Song
         } else {
             long.studio.run(&[Command::ClipLaunch { track, scene }]);
@@ -281,4 +294,121 @@ fn what_is_played_before_the_head_is_fed_too() {
     let whole = long.whole(extent, Play::Launched);
     let (fed, _) = long.fed(extent, Play::Launched, None).expect("in time");
     assert!(whole == fed && whole.iter().any(|sample| *sample != 0.0));
+}
+
+/// 曲に配置がいくつあっても、塊は、鳴る少し前に読む。ためこまない。
+#[test]
+fn a_song_of_many_placements_reads_each_piece_just_before_it_sounds() {
+    let mut long = Long::new(11);
+    let (track, scene) = (2.into(), 1.into());
+    let beat = 24_000;
+    long.studio.run(&[Command::ClipSetLength {
+        track,
+        scene: 1.into(),
+        beats: 32.0,
+    }]);
+    // 1 拍ごとに、3 塊ずつ離れたところを鳴らす。
+    let placements = 7;
+    for index in 0..placements {
+        let at = SongPosition::Beats(f64::from(index));
+        long.studio.run(&[
+            Command::ArrangeAdd {
+                track,
+                scene,
+                start: at,
+                length: Some(1.0),
+            },
+            Command::ArrangeOffset {
+                track,
+                placement: (usize::try_from(index).expect("small") + 1).into(),
+                beats: f64::from(index) * 3.0 * PIECE_FRAMES as f64 / f64::from(beat),
+            },
+        ]);
+    }
+    long.studio.run(&[Command::ClipClear { track, scene }]);
+    let session = &long.studio.session;
+    let export = Export {
+        samples: &long.samples,
+        play: Play::Song,
+        ..Export::PLAIN
+    };
+    let extent = Extent::whole(usize::try_from(placements * beat).expect("small"));
+    let (out, reads) = (
+        std::cell::RefCell::new(Vec::new()),
+        std::cell::RefCell::new(Vec::new()),
+    );
+    render_fed::<Broke>(
+        session.project(),
+        session.runtime(),
+        (SampleRate::new(SR).expect("rate"), extent),
+        export,
+        |place| {
+            reads
+                .borrow_mut()
+                .push((out.borrow().len() / 2, place.piece));
+            Ok(long.read(place))
+        },
+        |part| {
+            if let Part::Heard(samples) = part {
+                out.borrow_mut().extend_from_slice(samples);
+            }
+            Ok(())
+        },
+    )
+    .expect("in time");
+    let same = out.into_inner() == long.whole(extent, Play::Song);
+    assert!(same, "まるごとの音と違う");
+    for (at, piece) in reads.into_inner() {
+        // この塊を鳴らす配置の始まり。丸めで、1 つ手前の塊から始まることもある。
+        let start = (piece + 1) / 3 * 24_000;
+        assert!(at + 3_000 >= start, "塊 {piece} を {at} で読んだ");
+    }
+}
+
+/// フォローアクションで移った先のクリップの頭も、前もって読む。移りようのないクリップの塊は読まない。
+#[test]
+fn a_clip_that_a_follow_action_moves_to_is_ready() {
+    for follows in [true, false] {
+        let mut long = Long::new(13);
+        let track = 2.into();
+        long.studio.run(&[
+            Command::SceneAdd {
+                name: "B".to_owned(),
+            },
+            Command::ClipSetAudio {
+                track,
+                scene: 2.into(),
+                asset: 1.into(),
+                name: None,
+            },
+            Command::ClipSetStart {
+                track,
+                scene: 2.into(),
+                frame: 12 * PIECE_FRAMES as u64,
+            },
+        ]);
+        if follows {
+            long.studio.run(&[Command::ClipSetFollow {
+                track,
+                scene: 1.into(),
+                count: 1,
+                unit: FollowUnit::Beats,
+                a: FollowDeed::Next,
+                chance_a: 100,
+                b: FollowDeed::Nothing,
+                chance_b: 0,
+            }]);
+        }
+        long.studio.run(&[Command::ClipLaunch {
+            track,
+            scene: 1.into(),
+        }]);
+        let extent = Extent::whole(40_000);
+        let (fed, reads) = long.fed(extent, Play::Launched, None).expect("in time");
+        assert!(
+            fed == long.whole(extent, Play::Launched),
+            "まるごとの音と違う"
+        );
+        assert_eq!(reads.contains_key(&12), follows, "{reads:?}");
+    }
 }
