@@ -1945,14 +1945,14 @@ proptest! {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
                 }
                 // ファイルのある音は、バウンスしたものと、それを切ったものだけ。尋ねただけなら、何も変わらない。切ったなら、編集が 1 つで、
-                // トラックが 1 本増え、切った音が置かれる (波形の中身は `tests/assets/cuts.rs`)。
+                // 頼んだトラックの音源が替わり (トラックは増えない)、切った音が置かれる (波形の中身は `tests/assets/cuts.rs`)。
                 Request::TableCut { order, .. } => {
                     let TableSource::Asset { asset } = &order.source else {
                         panic!("音声でないファイルを切りました: {request:?}");
                     };
                     let cut = was.project().asset(*asset).expect("the sound").source.content;
                     prop_assert!(made.contains(&cut), "ない音を切りました: {:?}", request);
-                    let own = session.project().tracks.last().map(|own| own.id);
+                    let own = was.project().track(order.track).map(|own| own.id).ok();
                     let told = table_cut.map(|own| own.track);
                     let now = workspace.files();
                     let mut expected = files;
@@ -1963,7 +1963,8 @@ proptest! {
                         prop_assert_eq!(document.generation(), before.generation());
                         prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
                         prop_assert_eq!(session.undo_depth(), was.undo_depth() + 1);
-                        prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len() + 1);
+                        prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len());
+                        prop_assert!(own.is_some());
                         prop_assert_eq!(told, Some(own));
                         made.extend(session.asset_contents().difference(&was.asset_contents()));
                         if let Some(path) = document.path() {
