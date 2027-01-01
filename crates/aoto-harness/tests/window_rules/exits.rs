@@ -148,6 +148,13 @@ fn stage() -> Session {
         device: 2.into(),
         bypassed: true,
     });
+    // ラックまるごとなら、名指しは残り、どのチェーンをミュートしても、どのパッドも鳴る。
+    let passed = kits.kit("Passed", 2, &[(1, 1), (2, 2)]);
+    kits.run(Command::RackSetBypass {
+        track: host(passed),
+        rack: 1.into(),
+        bypassed: true,
+    });
     kits.0
 }
 

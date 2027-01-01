@@ -1,6 +1,6 @@
 // ドラムのパッドの出口: どのチェーンを名指しできて、いま効いているか、チェーンにどのパッドが入るか。DOM に依存しない。
 //
-// 決まりは aoto-core の exits.rs と同じ (答え合わせ: src/test/padChains.test.ts)。効くのは、音源のすぐうしろのラックだけで、見るのは位置だけ (バイパスでは変わらない)。ほかの音源の
+// 決まりは aoto-core の exits.rs と同じ (答え合わせ: src/test/padChains.test.ts)。効くのは、音源のすぐうしろのラックだけで、見るのは位置だけ (バイパスでは変わらない。ラックまるごとのバイパスでは、名指しは残り、音だけが素通しになる)。ほかの音源の
 // うしろに隠れているパッドは何も名指ししないので、そのあいだは、画面も出口の話をしない。
 import type { Pad, Rack, RackChainId, Track } from "../types";
 import type { ScreenCommand } from "./action";
@@ -60,12 +60,13 @@ export function exitPick(host: ChainHost, pad: Pad): ExitPick | null {
   const chosen = exitOf(host, pad);
   const choices = exitsOf(host).filter((exit) => !exit.resting || exit.chain === chosen?.chain);
   if (choices.length === 0) return null;
-  return { chosen, choices, told: toldOf(chosen) };
+  return { chosen, choices, told: toldOf(chosen, rackBehind(host)?.bypassed === true) };
 }
 
-function toldOf(chosen: Exit | null): string {
-  if (chosen === null) return "1 本めと、名指しされていないチェーンに出る";
-  return chosen.resting ? "休み: ラックが音源のすぐうしろにないので、名指しなしと同じに鳴る" : "このチェーンだけに出る";
+function toldOf(chosen: Exit | null, passing: boolean): string {
+  if (chosen?.resting === true) return "休み: ラックが音源のすぐうしろにないので、名指しなしと同じに鳴る";
+  if (passing) return "ラックがバイパス中なので、どのチェーンも通らずに出る";
+  return chosen === null ? "1 本めと、名指しされていないチェーンに出る" : "このチェーンだけに出る";
 }
 
 /** チェーンに、どのパッドが入るか。パッドの話をしなくてよいチェーンなら null。 */
@@ -74,6 +75,8 @@ export function chainHears(host: ChainHost, rack: Rack, chain: RackChainId): str
   if (!isDrums(host) || pads.length === 0) return null;
   const named = pads.filter((pad) => pad.chain === chain).length;
   if (rackBehind(host) !== rack) return named === 0 ? null : `休み: ${named} 枚の名指しは効かず、すべてのパッドが入る`;
+  if (rack.bypassed === true)
+    return named === 0 ? null : `ラックがバイパス中: ${named} 枚の名指しは休み、どのパッドも素通しで出る`;
   if (rack.chains.length === 1 && named === 0) return null;
   const isFirst = rack.chains[0]?.id === chain;
   if (named === 0) return "名指しのないパッドが入る";

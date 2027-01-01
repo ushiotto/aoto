@@ -34,7 +34,7 @@ export function RackCard({ host, line, opened, dragging, guest, lane: first, lan
   return (
     <li
       ref={work.root}
-      className={`rack${carries(drag, rack) ? " dragging" : ""}${landsAt(drag, null, lead) ? " drop-before" : ""}`}
+      className={`rack${rack.bypassed === true ? " bypassed" : ""}${carries(drag, rack) ? " dragging" : ""}${landsAt(drag, null, lead) ? " drop-before" : ""}`}
       data-lead={lead}
       data-rack={rack.id}
     >

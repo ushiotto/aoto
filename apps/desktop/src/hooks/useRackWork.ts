@@ -8,6 +8,7 @@ import {
   removeChain,
   removeRack,
   renameChain,
+  toggleRackBypass,
   ungroupRack,
 } from "../logic/rackEdit";
 import { membersOf, racksOf, spotByLine, type RackLine, type Spot } from "../logic/racks";
@@ -56,6 +57,8 @@ export interface RackWork {
   /** チェーンを複製する。できたものを開き、フォーカスを置く。 */
   duplicate: (chain: RackChain) => void;
   ungroup: () => void;
+  /** ラックまるごとのバイパスを、切り替える。 */
+  bypass: () => void;
   macros: MacroWork;
 }
 
@@ -131,6 +134,9 @@ export function useRackWork(
     },
     duplicate: (chain) => {
       grow(duplicateChain(host, rack, chain));
+    },
+    bypass: () => {
+      run(toggleRackBypass(host, rack));
     },
     ungroup: () => {
       // ほどくと、中のデバイスの行は作り直されるので、通ってから置く。
