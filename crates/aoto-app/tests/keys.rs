@@ -141,20 +141,24 @@ fn a_broken_project_and_a_broken_file_of_keys_do_not_stop_a_full_reset() {
 #[test]
 fn a_named_document_is_checked_before_a_key_changes() {
     let here = Workspace::new("expected");
-    let other = Expected {
-        document: Some(aoto_ipc::DocumentId::named(b"another")),
-        revision: None,
-    };
-    let request = Request::KeysSet {
+    let naming = |document| Request::KeysSet {
         operation: "save".to_owned(),
         keys: vec!["cmd+b".to_owned()],
         take: false,
-        expected: other,
+        expected: Expected {
+            document: Some(document),
+            revision: None,
+        },
     };
-    here.app().execute(&request).expect_err("another document");
-    let file = ProjectFile::at(&here.dir.join("none.aoto")).with_keys(Ok(here.home()));
-    file.answer(&request).expect_err("another document");
+    let another = naming(aoto_ipc::DocumentId::named(b"another"));
+    here.app().execute(&another).expect_err("another document");
+    let path = here.dir.join("song.aoto");
+    aoto_file::save(&path, &Session::demo(), aoto_file::Belief::Unchecked).expect("save");
+    let file = ProjectFile::at(&path).with_keys(Ok(here.home()));
+    file.answer(&another).expect_err("another document");
     assert!(!here.dir.join("keys.json").exists());
+    let done = file.answer(&naming(aoto_app::file_document(&path)));
+    assert_eq!(keys_of(&report(done.expect("this one")), "save"), ["cmd+b"]);
 }
 
 #[test]
