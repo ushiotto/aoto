@@ -108,3 +108,17 @@ test("a knob says whose line moves it, and a macro whether the hand has all of i
   expect(marks([CUTOFF], MACRO, CUTOFF)).toMatchObject({ [MACRO_NAME]: "driven", [CUTOFF_NAME]: "by_hand" });
   expect([markOf("partly"), markOf("by_macro")].map(({ byHand }) => byHand)).toEqual([true, false]);
 });
+
+test("where a clip and the song both move a knob, the mark is that of the clip", () => {
+  const now = playhead({ rolling: true, slots: [slotState(10, 50, "playing")] });
+  const both = (inClip: LaneTarget, inSong: LaneTarget) => {
+    const along = song(inSong);
+    const tracks = along.tracks.map((own) => ({
+      ...own,
+      clips: own.clips.map((clip) => clip && { ...clip, envelopes: [{ target: inClip, sounds: true }] }),
+    }));
+    return drives({ project: { ...along, tracks }, playhead: now }).get(RESONANCE_NAME);
+  };
+  expect(both(RESONANCE, MACRO)).toBe("driven");
+  expect(both(MACRO, RESONANCE)).toBe("by_macro");
+});
