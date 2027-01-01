@@ -210,7 +210,7 @@ export default defineConfig({
     },
     {
       // エンジンの答えの表 (画面の式の答え合わせ) と、断られる理由の見本の、唯一の入口。アプリには入れないので、src/test/ に置く。
-      files: ["src/test/{eqResponse,*Regions,warpRooms,lfoSwings,macroReaches,songCuts,bends,refusals}.ts"],
+      files: ["src/test/{eqResponse,*Regions,warpRooms,lfoSwings,macroReaches,songCuts,songPlaces,bends,refusals}.ts"],
       rules: { "no-restricted-imports": ["error", { patterns: [TAURI] }] },
     },
     {

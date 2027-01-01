@@ -88,4 +88,32 @@ proptest! {
         let own = song(bpm, &changes).frames_between(since, &clock, now);
         prop_assert_eq!(own, Some(clock.frames_since_tick(since, now)));
     }
+
+    /// 進んだところは、そこまでの時間を逆に数えると、もとのフレーム数になる: 前にも後ろにも、1 フレームずれない。
+    #[test]
+    fn a_place_ahead_is_as_many_frames_away(
+        initial in MIN_BPM..=MAX_BPM,
+        changes in prop::collection::btree_map(1..20 * TICKS_PER_BEAT, MIN_BPM..=MAX_BPM, 1..40),
+        hz in prop::sample::select(vec![44_100u32, 48_000, 192_000]),
+        from in 0..20 * TICKS_PER_BEAT,
+        (now, frames) in (0u64..4_000_000, 0u64..400_000),
+    ) {
+        let changes: Vec<(u64, f64)> = changes.into_iter().collect();
+        let tempo = song(initial, &changes);
+        let now = SampleFrame::new(now);
+        let clock = |ticks: u64, at| {
+            let bpm = tempo.at(Beats::from_ticks(ticks));
+            TempoClock::anchored(bpm, rate(hz), at, BeatPosition::new(Beats::from_ticks(ticks), 0))
+        };
+        let ahead = tempo.beats_ahead(&clock(from, now), now, frames).expect("a changing song");
+        let since = i64::try_from(from).expect("small");
+        // そこにいる時計から見た、`from` の次の tick からのフレーム数。
+        let back = tempo.frames_between(since, &clock(ahead.ticks(), now), now);
+        let back = back.expect("a changing song");
+        // 切り捨てた 1 tick のぶんだけ、手前に見えてよい。
+        prop_assert!((frames.saturating_sub(1)..=frames + 1).contains(&back), "{} {}", back, frames);
+        let clock = clock(from, now);
+        let further = tempo.beats_ahead(&clock, now, frames + 1).expect("a changing song");
+        prop_assert!(further >= ahead);
+    }
 }

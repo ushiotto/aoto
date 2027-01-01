@@ -28,6 +28,7 @@
 //! - `WAVE_SHAPES.ts` — ウェーブテーブルの表の絵。
 //! - `CLIP_LIMIT.ts` — クリップの長さの上限。
 //! - `BENDS.ts` — 曲がった線の高さ (`aoto_core::Bend::height`)。画面の式は `apps/desktop/src/logic/pointShape.ts`。
+//! - `SONG_PLACES.ts` — 途中でテンポの変わる曲を鳴らしたとき、エンジンがいる拍。画面の数え方は `apps/desktop/src/logic/songTempo.ts`。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -45,6 +46,8 @@ mod limits;
 mod macro_reaches;
 #[path = "engine_tables/song_cuts.rs"]
 mod song_cuts;
+#[path = "engine_tables/song_places.rs"]
+mod song_places;
 #[path = "engine_tables/wave_shapes.rs"]
 mod wave_shapes;
 
@@ -1325,6 +1328,7 @@ fn export_bindings_engine_tables() {
         ("SONG_CUTS.ts", song_cuts::song_cuts(header())),
         ("MIN_PLACEMENT.ts", song_cuts::min_placement(header())),
         ("BENDS.ts", bends::bends(header())),
+        ("SONG_PLACES.ts", song_places::song_places(header())),
         ("SONG_LIMIT.ts", song_limit()),
         ("CLIP_LIMIT.ts", clip_limit()),
         ("WAVE_SHAPES.ts", wave_shapes::wave_shapes(header())),

@@ -3,8 +3,8 @@
 //! 拍子は途中で変わり、テンポも変わるようになる (#306)。位置を言わずに 1 つの値を使うところは、そのとき黙って
 //! 間違える: 頭から鳴らしたときと、途中から鳴らしたときで、音が違う。だから、計画は [`SongTime`] だけを持ち、値を直に持たない。
 //!
-//! 例外は [`Tempo::of_the_whole_song`] だけ。テンポが途中で変わると正しくなくなる計算が使うもので、変えられるようになる前に、
-//! 使うところと一緒に消す。
+//! 曲の 1 つのテンポを聞く口はない。曲の頭のもの ([`Project::tempo_at_start`]) を使ってよいのは、曲の頭そのものと、曲に置かれていない
+//! ものだけ。
 
 use std::sync::Arc;
 
@@ -80,13 +80,6 @@ impl Project {
     /// 使ってよいのは、曲の頭そのもの (曲の頭に書くテンポ) と、曲に置かれていないもの (スロットのクリップの長さなど) だけ。
     #[must_use]
     pub const fn tempo_at_start(&self) -> f64 {
-        self.tempo
-    }
-
-    /// 曲のどこでも同じテンポ。[`Tempo::of_the_whole_song`] と同じ例外で、同じときに消す。[`Bpm`] に丸める前の値なので、書き出す長さが
-    /// 1 フレームもずれない。
-    #[must_use]
-    pub const fn tempo_of_the_whole_song(&self) -> f64 {
         self.tempo
     }
 
@@ -166,6 +159,29 @@ impl Tempo {
         Some(elapsed.frames((self.bpm, map.changes()), since, (clock, now)))
     }
 
+    /// 途中で変わる曲で、時計 `clock` のフレーム `now` の頭から、止まらずに `frames` フレーム進んだところの拍。手間は、変化の数によらない。
+    /// 途中で変わらない曲なら `None`: 時計が、ちょうどの答えを持っている。
+    #[must_use]
+    pub fn beats_ahead(&self, clock: &TempoClock, now: SampleFrame, frames: u64) -> Option<Beats> {
+        let (map, elapsed) = &**self.map.as_ref()?;
+        Some(elapsed.ahead((self.bpm, map.changes()), (clock, now), frames))
+    }
+
+    /// 途中で変わる曲で、tick `from` (曲の頭より前なら負) から `seconds` 秒のあいだに進む (負なら、さかのぼる) 拍。途中で変わらない曲なら `None`。
+    #[must_use]
+    pub fn beats_in(&self, from: i64, seconds: f64) -> Option<f64> {
+        let (map, elapsed) = &**self.map.as_ref()?;
+        let until = elapsed.after((self.bpm, map.changes()), from, seconds);
+        Some((until - i128::from(from)) as f64 / TICKS_PER_BEAT as f64)
+    }
+
+    /// 途中で変わる曲で、tick `from` (曲の頭より前なら負) から `ticks` 進むのにかかる秒。途中で変わらない曲なら `None`。
+    #[must_use]
+    pub fn seconds_in(&self, from: i64, ticks: i64) -> Option<f64> {
+        let (map, elapsed) = &**self.map.as_ref()?;
+        Some(elapsed.seconds((self.bpm, map.changes()), from, ticks))
+    }
+
     /// テンポの並びの印。並びが同じなら同じ、違えば違う。並びを読まずに、前の計画と比べるために使う。
     #[must_use]
     pub fn mark(&self) -> u64 {
@@ -181,13 +197,6 @@ impl Tempo {
             .iter()
             .map(|change| change.bpm)
             .fold(self.bpm, Bpm::max)
-    }
-
-    /// 曲のどこでも同じテンポ。曲の途中で変えられるようになる前に、消す (#306): 使っているのは、拍の長さを計画を作るときに
-    /// 決めているもの (線の急なところ) と、書き出し、バウンス、切れるクリップの警告。
-    #[must_use]
-    pub const fn of_the_whole_song(&self) -> Bpm {
-        self.bpm
     }
 }
 

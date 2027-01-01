@@ -10,12 +10,18 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::{Bpm, SampleFrame, TempoChange, TempoClock, MICRO_SECONDS_PER_MINUTE};
+use super::{Beats, Bpm, SampleFrame, TempoChange, TempoClock, MICRO_SECONDS_PER_MINUTE};
 
 /// 1 秒の細かさ。
 const SECOND: i128 = 1 << 50;
 /// ちょうどとみなす幅: 1 フレームの、これだけ分の 1。
 const SLACK: i128 = 1 << 20;
+
+/// 進む長さを求めるときに、時間から落とす桁 (2 進)。残りは 2^-34 秒まで細かく、いちばん速いテンポでも 1 tick の 100 分の 1。
+const DROPPED: u32 = 16;
+
+/// 進む長さを求めるときの、秒の上限: 10 年より長い。
+const LONGEST_SECONDS: f64 = 4e8;
 
 /// 数える長さの上限 (tick)。
 const LONGEST: i128 = 1 << 50;
@@ -82,6 +88,51 @@ impl Elapsed {
         // 折り返したフレームの頭は、折り返した先の、まだ手前にいる。
         let parts = parts - clock.short_of(now, SECOND);
         u64::try_from(parts.div_euclid(SECOND) + 1).unwrap_or(0)
+    }
+
+    /// 時計 `clock` のフレーム `now` の頭から、止まらずに `frames` フレーム進んだところ (切り捨て)。ループでは折り返さない。
+    pub(crate) fn ahead(
+        &self,
+        map: (Bpm, &[TempoChange]),
+        (clock, now): (&TempoClock, SampleFrame),
+        frames: u64,
+    ) -> Beats {
+        let position = clock.position_at(now);
+        let tick = i64::try_from(position.beats().ticks()).unwrap_or(i64::MAX);
+        let gone = i128::from(frames) * SECOND / i128::from(clock.sample_rate().hz());
+        let tick = self.reach(map, self.at(map, tick, position.fraction()) + gone);
+        Beats::from_ticks(u64::try_from(tick).unwrap_or(0))
+    }
+
+    /// tick `from` (曲の頭より前なら負) から `seconds` 秒たった (負なら、さかのぼった) ところの tick (切り捨て)。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "大きすぎる値は、端に止まる"
+    )]
+    pub(crate) fn after(&self, map: (Bpm, &[TempoChange]), from: i64, seconds: f64) -> i128 {
+        let gone = (seconds.clamp(-LONGEST_SECONDS, LONGEST_SECONDS) * SECOND as f64) as i128;
+        self.reach(map, self.at(map, from, 0) + gone)
+    }
+
+    /// tick `from` (曲の頭より前なら負) から `ticks` 進むのにかかる秒。
+    pub(crate) fn seconds(&self, map: (Bpm, &[TempoChange]), from: i64, ticks: i64) -> f64 {
+        let until = self.at(map, from.saturating_add(ticks), 0);
+        (until - self.at(map, from, 0)) as f64 / SECOND as f64
+    }
+
+    /// 曲の頭から `time` たったところの tick (切り捨て)。
+    fn reach(&self, (initial, changes): (Bpm, &[TempoChange]), time: i128) -> i128 {
+        let passed = self.reached.partition_point(|own| *own <= time);
+        let last = passed.checked_sub(1);
+        let last = last.and_then(|last| changes.get(last).zip(self.reached.get(last)));
+        let (from, bpm, since) = last.map_or((0, initial, 0), |(own, since)| {
+            (i128::from(own.at.ticks()), own.bpm, *since)
+        });
+        let (minute, pace) = (
+            i128::from(MICRO_SECONDS_PER_MINUTE),
+            i128::from(bpm.ticks_per_span()),
+        );
+        from + (((time - since) >> DROPPED) * pace).div_euclid(minute * (SECOND >> DROPPED))
     }
 }
 

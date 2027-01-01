@@ -66,6 +66,7 @@ const WINDOW_ONLY: &[&str] = &[
     // エンジンの答えの表 (型ではなく値。crates/aoto-harness/tests/engine_tables.rs)。
     "EQ_RESPONSE",
     "BENDS",
+    "SONG_PLACES",
     "LATENCY_FRAMES",
     "SAMPLE_REGIONS",
     "CLIP_REGIONS",

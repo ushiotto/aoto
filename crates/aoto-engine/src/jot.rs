@@ -24,11 +24,11 @@ use aoto_core::{
     BeatPosition, Beats, ClipId, ClipOrigin, Generation, SampleFrame, SampleRate, TakeEnd, TrackId,
 };
 
+use crate::course::Course;
 use crate::launch::Lane;
 use crate::live::{Strike, Tap, KEYS, TAPS};
 use crate::plan::{RenderPlan, TrackPlan};
 use crate::record::{AskedAt, At, RecordOrder, Recorder, Standing};
-use crate::timeline::Timeline;
 use crate::transport::Applied;
 use crate::Engine;
 
@@ -151,7 +151,7 @@ pub(crate) struct Look<'a> {
     pub(crate) document: Generation,
     pub(crate) applied: Applied,
     /// 曲が動いていれば、時計と、録音の境を決めるもの。
-    pub(crate) rolling: Option<(&'a Timeline, At<'a>)>,
+    pub(crate) rolling: Option<(Course<'a>, At<'a>)>,
     /// 書き取るトラック。
     pub(crate) track: Option<(&'a TrackPlan, &'a Lane)>,
 }
@@ -487,12 +487,11 @@ impl Jotter {
         self.fresh.clear();
     }
 
-    /// 始まる少し前に押して、もう離した鍵。
+    /// 始まる少し前に押して、もう離した鍵。鳴っていた時間のぶんを、始まりから数える: すぐあとでテンポが変わるなら、そこからは新しいテンポで。
     fn tell_early(&mut self, look: &Look<'_>, at: Beats) {
-        let Some((timeline, _)) = look.rolling else {
+        let Some((course, _)) = look.rolling else {
             return;
         };
-        let from = timeline.beats_at(look.frame);
         for step in 0..KEYS {
             // 古いものから。
             let place = self.past.get_mut((self.turn + step) % KEYS);
@@ -503,11 +502,10 @@ impl Jotter {
             if ago > self.early {
                 continue;
             }
-            let until = timeline.beats_at(look.frame.saturating_add(frames));
             let early = Jotted::Early {
                 pitch: key.pitch,
                 velocity: key.velocity,
-                length: until.checked_sub(from).unwrap_or(Beats::ZERO),
+                length: course.ahead(look.frame, frames),
             };
             self.push(look.frame, at, early);
         }
@@ -633,8 +631,10 @@ impl Engine {
             frame: self.frame,
             document: plan.generation(),
             applied: self.transport.applied(),
-            rolling: (self.transport.timeline())
-                .map(|timeline| (timeline, self.record_at(plan, timeline, wrapped))),
+            rolling: (self.transport.timeline()).map(|timeline| {
+                let course = Course::of(timeline, plan.time().tempo());
+                (course, self.record_at(plan, timeline, wrapped))
+            }),
             track: found.and_then(|(track, slot)| Some((track, slots.lanes.get(*slot)?))),
         };
         let keys = slots.fingers.held_by(hand.unwrap_or_default());
