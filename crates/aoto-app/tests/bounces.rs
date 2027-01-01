@@ -1094,10 +1094,10 @@ fn what_cannot_be_bounced_is_refused_before_a_sound_is_made() {
     let stretch = Command::ClipSetLength {
         track: SOURCE.into(),
         scene: 1.into(),
-        beats: 600.0,
+        beats: 1_024.0,
     };
     run(&mut long, [stretch]);
-    let error = refused(long, order(turns(2, false)));
+    let error = refused(long, order(turns(17, false)));
     assert!(
         matches!(error, Error::Bounce(BounceError::TooLong { .. })),
         "{error}"
@@ -1343,15 +1343,15 @@ fn a_bounce_that_ends_early_leaves_nothing() {
     assert_eq!((app.view().project.tracks.len(), folder.sounds()), (4, 0));
 }
 
-/// クリップの長さの上限 (1,024 拍) をまたぐ音。2 つめの配置は、同じアセットの続きを、つなぎめなく鳴らす。レートを省けば、48,000。
+/// ノートのクリップの上限 (1,024 拍) より長い音も、配置 1 つになる。分けても、右は同じアセットの続きを、つなぎめなく鳴らす。レートを省けば、48,000。
 #[test]
-fn a_long_song_becomes_placements_of_one_sound() {
+fn a_long_song_becomes_one_placement_that_can_be_split_anywhere() {
     let mut session = band();
     run(
         &mut session,
         [
             Command::TempoSet { bpm: 960.0 },
-            // 2 つめの配置の頭 (1,024 拍) を、ノートの真ん中がまたぐ。
+            // 分けるところ (1,024 拍) を、ノートの真ん中がまたぐ。
             arrange(SOURCE, 1_021.0, 9.0),
         ],
     );
@@ -1368,7 +1368,16 @@ fn a_long_song_becomes_placements_of_one_sound() {
     let own = view.project.tracks.len();
     let song = &view.project.tracks[own - 1].song;
     let starts: Vec<f64> = song.iter().map(|own| own.start.to_f64()).collect();
-    assert_eq!((starts, view.project.assets.len()), (vec![0.0, 1_024.0], 1));
+    assert_eq!((starts, view.project.assets.len()), (vec![0.0], 1));
+    let after = heard(&app, own, None, length);
+    let (gap, at) = worst(&before.chain, &after.chain);
+    assert!(gap < 1e-6, "{gap} at {at}");
+    app.execute(&Request::dispatch(Command::ArrangeSplit {
+        track: own.into(),
+        placement: 1.into(),
+        at: aoto_core::SongPosition::Beats(1_024.0),
+    }))
+    .expect("split");
     let after = heard(&app, own, None, length);
     let (gap, at) = worst(&before.chain, &after.chain);
     assert!(gap < 1e-6, "{gap} at {at}");

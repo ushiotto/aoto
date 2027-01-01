@@ -23,12 +23,11 @@ const TIMES: Readonly<Record<TimeError["name"], string>> = {
 const PLAIN: Readonly<Record<Plain["name"], string>> = {
   too_many_tracks: `トラックは ${LIMITS.tracks} 本までです`,
   tempo: TIMES.bpm_out_of_range,
-  clip_length: `クリップの長さは、0 より大きく ${CLIP_LIMIT} 拍までです`,
   too_many_notes: `ノートは、クリップ 1 つに ${LIMITS.clip_notes} 個までです`,
   pitch: "音の高さは 0 から 127 です",
   velocity: "ベロシティは 1 から 127 です",
   note_start: "ノートの始まりは、クリップの中にしてください",
-  note_length: `ノートの長さは、0 より大きく ${CLIP_LIMIT} 拍までです`,
+  note_length: `ノートの長さは、0 より大きく ${CLIP_LIMIT.notes} 拍までです`,
   quantize_amount: "クオンタイズの強さは 0 から 100 % です",
   asset_name: `音の名前は 1 から ${LIMITS.asset_name_bytes} バイトです`,
   too_many_assets: `プロジェクトの音は ${LIMITS.assets} 個までです`,
@@ -82,6 +81,8 @@ const codeOf = (letter: number): string => `U+${letter.toString(16).toUpperCase(
 
 function measuredText(why: Measured, names: Names): string {
   switch (why.name) {
+    case "clip_length":
+      return `このクリップの長さは、0 より大きく ${why.of.most} 拍までです`;
     case "time":
       return TIMES[why.of.name];
     case "note":

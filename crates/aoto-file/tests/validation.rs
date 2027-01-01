@@ -274,17 +274,17 @@ const BROKEN: &[(&str, &str, &str)] = &[
     (
         "C/length_beats",
         "0",
-        "track 2 / scene 3: invalid value: clip length must be",
+        "track 2 / scene 3: invalid value: the length of this clip must be",
     ),
     (
         "C/length_beats",
         "-4",
-        "track 2 / scene 3: invalid value: clip length must be",
+        "track 2 / scene 3: invalid value: the length of this clip must be",
     ),
     (
         "C/length_beats",
         "2000",
-        "track 2 / scene 3: invalid value: clip length must be",
+        "track 2 / scene 3: invalid value: the length of this clip must be",
     ),
     // クリップを縮めると、後ろのノートがクリップの外に残る。
     (

@@ -433,3 +433,44 @@ fn an_audio_track_can_be_armed_and_never_becomes_a_target_of_played_notes() {
     run(&mut session, &[Command::Undo]);
     assert!(session.project().tracks[TRACK - 1].strip.armed);
 }
+
+/// 上限は中身で決まる: 音のクリップは 16,384 拍、ノートのクリップは 1,024 拍。長さも、線の点も、Undo も同じ。断れば、何も変わらない。
+#[test]
+fn how_long_a_clip_can_be_depends_on_what_it_holds() {
+    let mut session = with_clip();
+    let line = |track: TrackRef, scene: ClipRef, beat: f64| Command::EnvelopeSet {
+        track: track.into(),
+        scene: aoto_core::LineHome::Clip(scene),
+        target: aoto_core::LineTarget::TrackMix {
+            param: aoto_core::MixParam::Pan,
+        }
+        .into(),
+        points: vec![aoto_core::EnvelopePoint {
+            beat,
+            value: aoto_core::ParamValue::Number(0.5),
+            shape: aoto_core::PointShape::Hold,
+        }],
+    };
+    for (track, scene, most) in [(1.into(), slot(), 1_024.0), (track(), slot(), 16_384.0)] {
+        let length = |beats: f64| Command::ClipSetLength {
+            track,
+            scene,
+            beats,
+        };
+        assert_eq!(
+            refused(&mut session, &length(most + 0.5)),
+            CommandError::from(aoto_core::ValueError::ClipLength { most })
+        );
+        assert!(matches!(
+            refused(&mut session, &line(track, scene, most + 0.5)),
+            CommandError::Envelope(aoto_core::EnvelopeError::OutOfTime { last, .. }) if last == most
+        ));
+        let before = session.project().clone();
+        run(&mut session, &[length(most), line(track, scene, most)]);
+        let after = session.project().clone();
+        run(&mut session, &[Command::Undo, Command::Undo]);
+        assert_eq!(*session.project(), before);
+        run(&mut session, &[Command::Redo, Command::Redo]);
+        assert_eq!(*session.project(), after);
+    }
+}

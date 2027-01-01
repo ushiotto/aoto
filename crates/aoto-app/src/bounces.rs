@@ -903,12 +903,12 @@ mod tests {
             });
             (warps.collect::<Vec<_>>(), starts.collect::<Vec<_>>())
         };
-        // 1 拍は、変化の前が 4,000 フレーム、あとが 8,000。配置は 1,024 拍ごと。
-        let second = 24 * 4_000 + 1_000 * 8_000;
-        assert_eq!(bounced(24.0, 1_030.0), (vec![], vec![0, second]));
-        let straight = (vec![120.0; 2], vec![0, 4_096_000]);
-        assert_eq!(bounced(1_030.0, 1_030.0), straight);
-        assert_eq!(bounced(1_029.0, 1_030.0), (vec![], vec![0, 4_096_000]));
+        // 1 拍は、変化の前が 4,000 フレーム、あとが 8,000。配置は 16,384 拍ごと。
+        let second = 24 * 4_000 + 16_360 * 8_000;
+        assert_eq!(bounced(24.0, 16_390.0), (vec![], vec![0, second]));
+        let straight = (vec![120.0; 2], vec![0, 65_536_000]);
+        assert_eq!(bounced(16_390.0, 16_390.0), straight);
+        assert_eq!(bounced(16_389.0, 16_390.0), (vec![], vec![0, 65_536_000]));
     }
 
     /// 「N 周したら」は、書いた周の数で割る。割り切れないものと、ほかのクリップへ移るものは、移さない。

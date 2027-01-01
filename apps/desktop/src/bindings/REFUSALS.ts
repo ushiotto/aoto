@@ -222,7 +222,7 @@ export const REFUSALS: readonly { readonly why: CommandError; readonly message: 
   { "why": {"name":"rack","of":{"name":"macro_contested","of":{"device":11,"param":"drive_db"}}}, "message": "drive_db of device id:11 is turned by two macros: one parameter has one macro at most" },
   { "why": {"name":"invalid_value","of":{"name":"too_many_tracks"}}, "message": "invalid value: a project holds at most 64 tracks" },
   { "why": {"name":"invalid_value","of":{"name":"tempo"}}, "message": "invalid value: tempo must be between 20 and 999 BPM" },
-  { "why": {"name":"invalid_value","of":{"name":"clip_length"}}, "message": "invalid value: clip length must be above 0 and at most 1024 beats" },
+  { "why": {"name":"invalid_value","of":{"name":"clip_length","of":{"most":16384.0}}}, "message": "invalid value: the length of this clip must be above 0 and at most 16384 beats" },
   { "why": {"name":"invalid_value","of":{"name":"too_many_notes"}}, "message": "invalid value: a clip holds at most 4096 notes" },
   { "why": {"name":"invalid_value","of":{"name":"pitch"}}, "message": "invalid value: pitch must be 0-127" },
   { "why": {"name":"invalid_value","of":{"name":"velocity"}}, "message": "invalid value: velocity must be 1-127" },
