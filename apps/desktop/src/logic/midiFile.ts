@@ -1,6 +1,7 @@
 // MIDI ファイルのトラックを選んで、空のスロットに置くこと。並べ方と、落とすものの言葉。DOM に依存しない。
 import { fileName } from "./cli";
 import type { ExportNews } from "./exportReport";
+import { placedTempos, type TempoPlace } from "./midiTempos";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
 import { slotIds, type Slot } from "./slots";
@@ -50,13 +51,15 @@ export function midiRow({ number, name, fit, beats, low, high, channels, extras 
   };
 }
 
-/** ファイルのテンポと拍子。プロジェクトのものは変えないので、そう言う。なければ null。 */
-export function midiTiming({ tempo, tempos, meter, meters }: MidiListing): string | null {
+/** ファイルのテンポと拍子。プロジェクトのもので変えないもの (`paced` なら、拍子だけ) も言う。なければ null。 */
+export function midiTiming({ tempo, tempos, meter, meters }: MidiListing, paced: boolean): string | null {
   const parts = [
     ...(tempo === null ? [] : [`${tempo.toFixed(2)} BPM${tempos > 1 ? " (途中で変わる)" : ""}`]),
     ...(meter === null ? [] : [`${meter.join("/")}${meters > 1 ? " (途中で変わる)" : ""}`]),
   ];
-  return parts.length === 0 ? null : `ファイルは ${parts.join("、")}。プロジェクトのテンポと拍子は変えません`;
+  return parts.length === 0
+    ? null
+    : `ファイルは ${parts.join("、")}。プロジェクトの${paced ? "" : "テンポと"}拍子は変えません`;
 }
 
 /** 置けるノートのある、はじめのトラック。 */
@@ -78,10 +81,13 @@ export function midiUnready({ tracks }: MidiListing, chosen: number | null, chan
 /** クリップ 1 つのノートの上限。超えたものは、アプリも断る。 */
 const MOST_NOTES = 4_096;
 
+const leftOut = (changes: number): string[] =>
+  changes === 0 ? [] : [`途中のテンポの変化 ${String(changes)} 個は入れていない`];
+
 /** 置いたあとの知らせ。 */
-export const placedNews = ({ fit, extras, tempo_changes: tempos }: MidiPlaced): MidiNews => ({
+export const placedNews = ({ fit, extras, tempo_changes: changes, tempos }: MidiPlaced): MidiNews => ({
   text: `${String(fit.notes)} ノートを置きました`,
-  notes: [...extraNotes(extras), ...(tempos === 0 ? [] : [`途中のテンポの変化 ${String(tempos)} 個は入れていない`])],
+  notes: [...extraNotes(extras), ...(tempos === undefined ? leftOut(changes) : placedTempos(tempos))],
   warnings: fitNotes(fit),
 });
 
@@ -95,16 +101,20 @@ export const writtenNews = (out: string, { tracks, notes, nested, sounds, envelo
   warnings: nested === 0 ? [] : [`同じ高さの長いノートと重なる ${String(nested)} 個は、読む側で長さが入れ替わる`],
 });
 
+/** ダイアログで選んだもの。 */
+export interface MidiChosen {
+  from: number;
+  channel: number | null;
+  tempos: TempoPlace | null;
+}
+
 /** 置く依頼の中身。画面は、いつも ID で指す。 */
-export const midiOrder = (
-  path: string,
-  { from, channel }: { from: number; channel: number | null },
-  at: Slot,
-): MidiOrder => ({
+export const midiOrder = (path: string, { from, channel, tempos }: MidiChosen, at: Slot): MidiOrder => ({
   path,
   from,
   ...(channel !== null && { channel }),
   ...slotIds(at),
+  ...(tempos !== null && { tempos_at: tempos.at }),
 });
 
 /** 書き出すときに、はじめに見せる名前。`name` は、クリップか曲の名前。 */
