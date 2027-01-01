@@ -1,35 +1,15 @@
 // レーンをポインターで動かす: どの点を掴んだか、どこへ動かしたか、離したら何を送るか。動かしているあいだは画面だけを変え、離したときに
 // Command を 1 つだけ送る (はじめの 1 点でエンベロープができるときも、Undo の 1 段)。
-import type { ParamValue } from "../types";
 import type { Alone } from "./action";
 import { sameLane, type Lane } from "./lane";
+import { beatAt, hit, inside, under, type At, type Box } from "./laneBox";
 import { choose, pickedBy, type Choice } from "./laneChoice";
+import { bentBy, lineThrough } from "./laneBend";
 import { movePoints } from "./laneCommands";
-import { PLOT, yOf } from "./laneDrawing";
+import { PLOT } from "./laneDrawing";
 import type { PickedPoints } from "./lanePicked";
-import {
-  added,
-  lineAt,
-  samePoints,
-  shifted,
-  shownCount,
-  snapped,
-  type Added,
-  type Points,
-  type PointSpan,
-} from "./lanePoints";
+import { added, samePoints, shifted, type Added, type Points, type PointSpan } from "./lanePoints";
 import { DRAG_THRESHOLD } from "./rollMath";
-import { placeAt, shareAt } from "./window";
-
-interface At {
-  x: number;
-  y: number;
-}
-/** 描いた欄の、画面での位置と大きさ。 */
-export interface Box extends At {
-  width: number;
-  height: number;
-}
 
 export interface LaneDrag extends PointSpan {
   /** 掴んだときのレーン。点か長さが変わったら、ドラッグは終わる。 */
@@ -46,43 +26,9 @@ export interface LaneDrag extends PointSpan {
   /** 押したところの拍。動かすあいだに拡大しても、掴んだ点はポインターの下にある。 */
   beat: number;
   moved: boolean;
+  /** 点を動かすのではなく、掴んだ点から先の線を曲げる。 */
+  bends?: true;
   to: Points;
-}
-
-/** 点を掴める近さ (px)。 */
-const REACH = 7;
-
-/** 絵の高さ ({@link PLOT}) の中の縦の長さは、画面で何 px か。低い窓では、欄が低い (src/styles/lane.css)。 */
-const inPixels = (height: number, box: Box) => (height * box.height) / PLOT.height;
-
-/** 欄の中の位置。`y` は、絵の高さ ({@link PLOT}) の中で。 */
-const inside = (at: At, box: Box): At => ({
-  x: at.x - box.x,
-  y: box.height > 0 ? ((at.y - box.y) * PLOT.height) / box.height : 0,
-});
-const beatAt = (x: number, box: Box, { sight }: Pick<Lane, "sight">) =>
-  box.width > 0 ? placeAt(sight, x / box.width) : sight.start;
-const heightAt = (y: number) => 1 - (y - PLOT.pad) / (PLOT.height - 2 * PLOT.pad);
-
-/** 位置 `at` でいちばん近い、掴める点。なければ null。 */
-function hit({ points, length, scale, sight }: Lane, at: At, box: Box): number | null {
-  let best: { index: number; away: number } | null = null;
-  for (const [index, point] of points.slice(0, shownCount(points, length)).entries()) {
-    const dx = shareAt(sight, point.beat) * box.width - at.x;
-    const dy = inPixels(yOf(scale.heightOf(point.value)) - at.y, box);
-    const away = Math.hypot(dx, dy);
-    if (Math.abs(dx) <= REACH && Math.abs(dy) <= REACH && away < (best?.away ?? Infinity)) best = { index, away };
-  }
-  return best?.index ?? null;
-}
-
-/** 位置の下の、拍と値。線のすぐ上なら、線の値 (そこに足しても、音は変わらない)。 */
-export function under(lane: Lane, pointer: At, box: Box, fine: boolean): { beat: number; value: ParamValue } {
-  const at = inside(pointer, box);
-  const beat = snapped(beatAt(at.x, box, lane), lane.length, fine, lane.step);
-  const line = lineAt(lane.points, beat, lane.scale, lane.length)?.value ?? lane.stored;
-  const near = Math.abs(inPixels(yOf(lane.scale.heightOf(line)) - at.y, box)) <= REACH;
-  return { beat, value: near ? line : lane.scale.valueAt(heightAt(at.y), fine) };
 }
 
 /**
@@ -122,6 +68,27 @@ export function pressLane(lane: Lane, choice: Choice | null, pointer: At, box: B
   );
 }
 
+/** 位置の下の、曲げられる線の、はじめの点の番号。高さは見ない。なければ null。 */
+export function bendableUnder(lane: Lane, pointer: At, box: Box): number | null {
+  const beat = beatAt(inside(pointer, box).x, box, lane);
+  return beat <= lane.length ? lineThrough(lane.points, beat) : null;
+}
+
+/** ⌥ を押しながら、線のあるところを押した: その線を掴む (選んである線の 1 つなら、まとめて)。線がなければ null。 */
+export function pressBend(lane: Lane, choice: Choice | null, pointer: At, box: Box): LaneDrag | null {
+  const { points } = lane;
+  const grip = bendableUnder(lane, pointer, box);
+  if (grip === null) return null;
+  const chosen = pickedBy(choice, lane);
+  const within = chosen !== null && grip >= chosen.first && grip <= chosen.last;
+  const next = within ? choice : choose(lane, grip, { from: choice });
+  const picked = pickedBy(next, lane);
+  if (picked === null) return null;
+  const beat = beatAt(inside(pointer, box).x, box, lane);
+  const at = { seen: lane, at: pointer, beat, moved: false, bends: true } as const;
+  return { ...at, first: picked.first, last: picked.last, grip, picked, choice: next, from: points, to: points };
+}
+
 /** 続けられるか: 同じクリップの同じレーンが開いていて、点もクリップの長さも、掴んだときのまま。 */
 export const liveLaneDrag = (drag: LaneDrag, lane: Lane): LaneDrag | null =>
   sameLane(drag.seen, lane) && drag.seen.length === lane.length && samePoints(drag.seen.points, lane.points)
@@ -141,6 +108,8 @@ export function dragLane(
   const moved = drag.moved || Math.hypot(dx, dy) >= DRAG_THRESHOLD;
   if (!moved) return drag;
   const scaled = box.height > 0 ? (dy * PLOT.height) / box.height : 0;
+  // 絵の上から下まで引いて、曲がりの端から真ん中まで。
+  if (drag.bends) return { ...drag, moved, to: bentBy(drag.from, drag, -scaled / (PLOT.height - 2 * PLOT.pad)) };
   const by = {
     beats: beatAt(inside(pointer, box).x, box, now) - drag.beat,
     step: now.step,

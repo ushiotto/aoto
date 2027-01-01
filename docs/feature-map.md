@@ -242,14 +242,18 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `次の点まで段にする` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LanePlot › LaneStage | listbox | `エンベロープの点` | ⌥ を押して、線を上・下へドラッグ | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LanePoint › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LanePoint | button | `次の点まで段にする` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LanePoint › LaneBend | button | `次の点までの曲がりを打ち込む` | クリックして入力、Enter | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
-| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LaneValue › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LanePoint › LaneValue › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 点を選んで押す | `envelope_move_point` |
 | (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `⌥↑ / ⌥↓` | 線のはじめの点を選んで押す | `envelope_set_point` |
+| (ウィンドウ全体) | (キー) | `⌥⇧↑ / ⌥⇧↓` | 線のはじめの点を選んで押す | `envelope_set_point` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 点を選んで押す | `envelope_remove_point` |
 | (ウィンドウ全体) | (キー) | `⌘→` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | エンベロープの点を選んで押す | — (画面の中だけ) |
@@ -394,8 +398,10 @@
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | 点のないところを押す | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | 点をドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | ⇧ を押して点を選び、まとめてドラッグ | `envelope_set` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
-| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `次の点まで段にする` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneStage | listbox | `エンベロープの点` | ⌥ を押して、線を上・下へドラッグ | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools › LanePoint › LaneValue | button | `選んだ点の値を打ち込む` | クリックして入力、Enter | `envelope_move_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools › LanePoint | button | `次の点まで段にする` | クリック | `envelope_set_point` |
+| Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools › LanePoint › LaneBend | button | `次の点までの曲がりを打ち込む` | クリックして入力、Enter | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `＋ 点` | クリック | `envelope_set_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongLinePanel › SongLinePlot › LaneTools | button | `線を消す` | クリック | `envelope_clear` |

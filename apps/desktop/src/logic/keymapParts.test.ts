@@ -35,6 +35,8 @@ test("every operation that repeats is relative or local, never a file action", (
     "note_louder_ten",
     "envelope_step",
     "envelope_step_fine",
+    "envelope_bend",
+    "envelope_bend_fine",
     "envelope_next",
     "envelope_previous",
     "envelope_extend",
