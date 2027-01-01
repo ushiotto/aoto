@@ -347,9 +347,7 @@ impl Project {
             let mut song = self.tracks.get(index)?.song.iter();
             song.find(|own| own.clip.id == id)
         });
-        Ok(placed.map_or(self.signature_at_start(), |own| {
-            self.time().meter().at(own.start)
-        }))
+        Ok(placed.map_or(self.signature_at_start(), |own| self.meter().at(own.start)))
     }
 
     /// スロットのクリップと、その位置 (0 始まりのトラック位置・シーン位置)。
@@ -500,7 +498,7 @@ impl Project {
 
     /// 曲の上の位置を、いまの拍子で tick に直す。
     pub(crate) fn beats_of(&self, position: SongPosition) -> Result<Beats, CommandError> {
-        position.resolve(self.time().meter())
+        position.resolve(&self.meter())
     }
 
     /// 2 つの位置を、いまの拍子で拍に直し、範囲として通るかを確かめる。

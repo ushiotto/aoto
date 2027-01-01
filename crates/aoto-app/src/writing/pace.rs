@@ -43,7 +43,7 @@ impl Pace {
     pub(crate) fn of(project: &Project) -> Self {
         let turns = project.transport.loop_range.active();
         let turns = turns.map(|own| (own.start(), own.end()));
-        Self::new(project.time().tempo(), turns)
+        Self::new(&project.song_tempo(), turns)
     }
 
     pub(crate) fn new(tempo: &Tempo, turns: Option<(Beats, Beats)>) -> Self {

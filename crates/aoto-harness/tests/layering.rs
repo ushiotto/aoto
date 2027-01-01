@@ -676,7 +676,12 @@ fn only_the_removal_module_takes_names_off_the_disk() {
 }
 
 /// 途中でテンポの変わる曲を作るもの。
-const CHANGING_TEMPOS: [&str; 3] = ["with_tempo(", "Tempo::changing(", "TempoMap::new("];
+const CHANGING_TEMPOS: [&str; 4] = [
+    "with_tempo(",
+    "with_tempos(",
+    "Tempo::changing(",
+    "TempoMap::new(",
+];
 
 /// 途中のテンポの変化は、書く口ができるまで (#306 の T3c)、だれの手にも届かない: 出荷するコードに、それを作るところはない。
 /// 音・録音・バウンス・書き出し・画面の再生位置は、もう変化を越えられる。変化を書く口と、ファイルの版が、まだない。
@@ -685,7 +690,11 @@ fn nobody_can_reach_a_change_of_tempo_yet() {
     let (seen, elsewhere) = callers(
         &CHANGING_TEMPOS,
         &[
-            ("crates/aoto-core/src/song_time.rs", "テストから入れる口"),
+            ("crates/aoto-core/src/session.rs", "テストから入れる口"),
+            (
+                "crates/aoto-core/src/song_time.rs",
+                "プロジェクトの並びから作る",
+            ),
             ("crates/aoto-core/src/time.rs", "並びの型"),
             ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
             (
@@ -704,6 +713,7 @@ fn nobody_can_reach_a_change_of_tempo_yet() {
     assert!(seen.contains("crates/aoto-engine/src/plan.rs"), "{seen:?}");
     let song = aoto_core::Session::demo();
     assert!(song.project().time().tempo().is_constant());
+    assert_eq!(song.project().fields().tempos, []);
 }
 
 /// 名前を付け替えるときに、動かしたものが思ったとおりのファイルかを確かめる場所は、1 つだけ。

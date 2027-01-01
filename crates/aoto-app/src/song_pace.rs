@@ -16,7 +16,7 @@ pub(crate) struct SongPace {
 impl SongPace {
     /// `project` の曲。
     pub(crate) fn of(project: &Project) -> Self {
-        Self::new(project.time().tempo().clone(), project.tempo_at_start())
+        Self::new(project.song_tempo(), project.tempo_at_start())
     }
 
     /// `project` の曲に置かれていないもの (スロットのクリップ): 曲の頭のテンポのまま進む。

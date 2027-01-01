@@ -18,6 +18,7 @@ use crate::project::{
 use crate::racks::check_racks;
 use crate::signatures::check_list;
 use crate::song::{check_placement_count, check_song};
+use crate::tempos;
 use std::collections::BTreeSet;
 
 impl Project {
@@ -33,6 +34,10 @@ impl Project {
         let whole = Location::Project;
         located(whole, &self.tempo, check_tempo(self.tempo))?;
         located(whole, &"transport", self.transport.check())?;
+        tempos::check_list(&self.tempos).map_err(|problem| InvalidProject {
+            location: whole,
+            problem,
+        })?;
         check_list(&self.signatures).map_err(|problem| InvalidProject {
             location: whole,
             problem,
