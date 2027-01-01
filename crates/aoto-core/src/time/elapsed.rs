@@ -104,14 +104,20 @@ impl Elapsed {
         Beats::from_ticks(u64::try_from(tick).unwrap_or(0))
     }
 
-    /// tick `from` (曲の頭より前なら負) から `seconds` 秒たったところの tick (切り捨て)。
+    /// tick `from` (曲の頭より前なら負) から `seconds` 秒たった (負なら、さかのぼった) ところの tick (切り捨て)。
     #[expect(
         clippy::cast_possible_truncation,
         reason = "大きすぎる値は、端に止まる"
     )]
     pub(crate) fn after(&self, map: (Bpm, &[TempoChange]), from: i64, seconds: f64) -> i128 {
-        let gone = (seconds.clamp(0.0, LONGEST_SECONDS) * SECOND as f64) as i128;
+        let gone = (seconds.clamp(-LONGEST_SECONDS, LONGEST_SECONDS) * SECOND as f64) as i128;
         self.reach(map, self.at(map, from, 0) + gone)
+    }
+
+    /// tick `from` (曲の頭より前なら負) から `ticks` 進むのにかかる秒。
+    pub(crate) fn seconds(&self, map: (Bpm, &[TempoChange]), from: i64, ticks: i64) -> f64 {
+        let until = self.at(map, from.saturating_add(ticks), 0);
+        (until - self.at(map, from, 0)) as f64 / SECOND as f64
     }
 
     /// 曲の頭から `time` たったところの tick (切り捨て)。

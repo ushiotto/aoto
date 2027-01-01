@@ -21,6 +21,7 @@ use aoto_core::{
 use aoto_ipc::Heard;
 
 use super::count::Count;
+use super::pace::Pace;
 
 /// 覚えておく、終わった起動の数。
 const PASTS: usize = 64;
@@ -255,11 +256,10 @@ impl Past {
 impl Stretch {
     /// 報告 `heard` で、`now` が鳴っていると分かった。始まったのは、`last` の報告よりあと。
     fn begun(heard: &Heard, now: Sounding, last: Option<u64>, project: &Project) -> Self {
-        let tempo = project.time().tempo().at(heard.position).get();
         let elapsed = now.origin.elapsed(heard.position).ticks();
         Self {
             now,
-            count: Count::begun(heard, elapsed, last, tempo),
+            count: Count::begun(heard, elapsed, last, Pace::of(project)),
             until: None,
             every: None,
             row: None,
@@ -268,11 +268,11 @@ impl Stretch {
 
     /// 同じ起動が、報告 `heard` でも鳴っている。`jumped` は、前の報告のすぐあとに、位置を動かしたか。
     fn followed(mut self, heard: &Heard, now: Sounding, project: &Project, jumped: bool) -> Self {
-        let tempo = project.time().tempo().at(heard.position).get();
         // 曲のループを折り返すと、クリップの頭も動く。長さは続く。
         self.now = now;
         let elapsed = now.origin.elapsed(heard.position).ticks();
-        self.count.follow(heard, elapsed, tempo, jumped);
+        self.count
+            .follow(heard, elapsed, &Pace::of(project), jumped);
         self
     }
 
