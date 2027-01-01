@@ -49,8 +49,7 @@ export const learningNote = (status: MidiStatus | null): string | null =>
   status?.learning ? noteOf(status.learning) : null;
 
 /** 送り方を選び間違えたときに、何が見えるか。選べる行が 1 つもなければ、出さない。 */
-export const WAY_NOTE =
-  "つまみを少し回しただけで値が大きく跳ぶか、逆に動くなら、送り方が違います。つまみの番号の横で選んでください";
+export const WAY_NOTE = "少し回しただけで値が大きく跳ぶか逆に動くつまみは、送り方の選び違いです";
 
 /** 割り当ての一覧。 */
 export function mappingRows(project: Project, status: MidiStatus | null): MappingRow[] {

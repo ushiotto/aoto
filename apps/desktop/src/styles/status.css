@@ -133,10 +133,6 @@
   flex: none;
 }
 
-.mapping-note {
-  flex: 1 1 100%;
-}
-
 .mapping-mark {
   flex: none;
   color: var(--on-warn);

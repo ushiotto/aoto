@@ -24,7 +24,7 @@ export type Way = Exclude<Sent["word"], "note">;
 /** 一覧での名前。相対の 2 つの数は、1 つ進めたときと、1 つ戻したときに届くもの。 */
 const WAY_NAMES = {
   cc: "位置",
-  cc14: "位置 14 ビット",
+  cc14: "14 ビット",
   "cc-twos": "相対 1 / 127",
   "cc-sign": "相対 1 / 65",
   "cc-offset": "相対 65 / 63",

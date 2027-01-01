@@ -213,7 +213,7 @@ function show(mappings: Mapping[], revision: number) {
 
 test("the way a knob sends is chosen in its row, and only a value has one", async () => {
   const { user, panel } = await openMap();
-  const note = /送り方が違います/u;
+  const note = /送り方の選び違い/u;
   show([PAD], 3);
   expect([panel.queryByRole("combobox"), panel.queryByText(note)]).toEqual([null, null]);
   show([PAN, PAD], 4);

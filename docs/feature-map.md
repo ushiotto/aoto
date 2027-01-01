@@ -202,6 +202,7 @@
 | Workspace › PrefsPane › Preferences › MidiInputs | button | `KEYS` | クリック | `midi_set` |
 | Workspace › PrefsPane › Preferences › MidiInputs | button | `PADS` | クリック | `midi_set` |
 | Workspace › PrefsPane › Preferences › Mappings | button | `割り当てる` | クリック | — (画面の中だけ) |
+| Workspace › PrefsPane › Preferences › Mappings › Row › MappingWay | combobox | `<mapping> の送り方` | 選択 | `mapping_set_source` |
 | Workspace › PrefsPane › Preferences › Mappings › Row › MappingRange › RangeInputs | textbox | `<mapping> の左端の値` | 入力して Enter | `mapping_set_range` |
 | Workspace › PrefsPane › Preferences › Mappings › Row › MappingRange › RangeInputs | textbox | `<mapping> の右端の値` | 入力して Enter | `mapping_set_range` |
 | Workspace › PrefsPane › Preferences › Mappings › Row › MappingRange › RangeInputs | button | `<mapping> の向きを逆にする` | クリック | `mapping_set_range` |

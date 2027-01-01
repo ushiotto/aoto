@@ -64,7 +64,7 @@ export function Mappings({ view, midi, run }: Props) {
       )}
       {notice !== null && <span className={notice.error ? "error" : "dim"}>{notice.text}</span>}
       {rows.length === 0 && !active && <span className="dim">割り当てはまだありません</span>}
-      {rows.some(({ way }) => way !== null) && <span className="mapping-note dim">{WAY_NOTE}</span>}
+      {!active && rows.some(({ way }) => way !== null) && <span className="dim">{WAY_NOTE}</span>}
       {rows.length > 0 && (
         <ul className="mapping-list" aria-label="割り当ての一覧">
           {rows.map((row) => (
