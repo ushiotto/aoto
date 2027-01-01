@@ -57,7 +57,10 @@ fn clicks(frames: usize, apart: f64, period: usize) -> Vec<f64> {
 fn a_plain_beat_is_found_from_its_first_frame() {
     let beat = ask(&clicks(480_000, 24_000.0, 400), 1, 48_000).expect("a beat");
     assert!((beat.bpm - 120.0).abs() < 0.05, "{beat:?}");
-    assert!(beat.first < 480 && beat.steady, "{beat:?}");
+    assert!(
+        beat.first.is_some_and(|first| first < 480) && beat.steady,
+        "{beat:?}"
+    );
 }
 
 /// 場所は、5 ms の曲線ではなく、打音の頭から決まる: 半端な間隔と始まりでも、0.5 ms まで合う。
@@ -71,7 +74,8 @@ fn the_place_comes_from_the_hits_not_from_the_curve() {
         let bpm = 60.0 * 48_000.0 / apart;
         let times = [0.5, 1.0, 2.0].map(|times| (beat.bpm / bpm / times - 1.0).abs());
         assert!(times.iter().any(|off| *off < 1e-4), "{apart}: {beat:?}");
-        assert!(beat.first.abs_diff(from as u64) <= 24, "{from}: {beat:?}");
+        let first = beat.first.expect("a place");
+        assert!(first.abs_diff(from as u64) <= 24, "{from}: {beat:?}");
     }
 }
 
@@ -106,6 +110,28 @@ fn a_regular_swell_is_not_called_a_beat() {
         let unknown = matches!(said, Err(NoBeat::Soft | NoBeat::NoPulse));
         assert!(unknown, "{other}: {said:?}");
     }
+}
+
+/// ゆっくりふくらむ和音は、テンポは分かっても、場所は分からない。違う場所を言うより、言わない。
+#[test]
+fn a_slow_chord_has_a_tempo_but_no_place() {
+    let tau = std::f64::consts::TAU;
+    let chords = (0..960_000).map(|n| {
+        let t = f64::from(n) / 48_000.0;
+        // 1 秒ごとに、0.2 秒かけて、あとから急に立ち上がる。
+        let (number, part) = ((t / 1.0).floor(), t % 1.0);
+        let up = (part / 0.2).min(1.0);
+        let size = 0.02 + up * up * (1.0 - part).min(0.3) / 0.3;
+        let hz = 220.0 + 30.0 * (number % 4.0);
+        0.4 * size * ((tau * hz * t).sin() + (tau * hz * 1.5 * t).sin())
+    });
+    let chords: Vec<f64> = chords.collect();
+    let beat = ask(&chords, 1, 48_000).expect("a tempo");
+    assert!(
+        (beat.bpm - 120.0).abs() < 0.5 || (beat.bpm - 60.0).abs() < 0.25,
+        "{beat:?}"
+    );
+    assert_eq!(beat.first, None);
 }
 
 /// 読み込んだ音の範囲に尋ねても、その範囲だけの音に尋ねたのと同じ。
@@ -179,7 +205,8 @@ proptest! {
         if let Ok(beat) = whole {
             let range = BEAT_TEMPOS.0 * 0.9..=BEAT_TEMPOS.1 * 1.1;
             prop_assert!(range.contains(&beat.bpm), "{beat:?}");
-            prop_assert!(beat.first < frames as u64, "{beat:?} of {frames}");
+            let inside = beat.first.is_none_or(|first| first < frames as u64);
+            prop_assert!(inside, "{beat:?} of {frames}");
         }
     }
 }

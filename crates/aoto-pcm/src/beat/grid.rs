@@ -181,10 +181,10 @@ fn confirmed(hits: &[u32], bars: &[Bar], per_point: f64, near: f64) -> bool {
     heard.count() * 2 > sure.count()
 }
 
-/// やわらかく立ち上がる音の拍: 拍のまわりを重ねた形の、増え始めるところまでの、点の数 (負なら手前)。
-fn rise(curve: &[f32], start: f64, beat: f64) -> f64 {
+/// 拍のまわりを重ねた形の、増え始めるところまでの点の数 (負なら手前) と、そこから増え終わるまでの点の数。
+fn rise(curve: &[f32], start: f64, beat: f64) -> (f64, usize) {
     let reach = whole(beat * 0.3);
-    let mut sums = vec![0.0; reach + reach / 2 + 1];
+    let mut sums = vec![0.0; reach * 2 + 1];
     let mut at = start - reach as f64;
     while at < curve.len() as f64 {
         for (off, sum) in sums.iter_mut().enumerate() {
@@ -195,23 +195,42 @@ fn rise(curve: &[f32], start: f64, beat: f64) -> f64 {
         }
         at += beat;
     }
-    let peak = sums.iter().enumerate().skip(reach / 2);
-    let Some((peak, most)) = peak.max_by(|a, b| a.1.total_cmp(b.1)) else {
-        return 0.0;
+    // 低い音のさざ波で切れ切れにならないように、25 ms にならす。
+    let sums: Vec<f64> = (0..sums.len())
+        .map(|at| {
+            let near = sums.iter().skip(at.saturating_sub(2)).take(5);
+            near.sum()
+        })
+        .collect();
+    let near = sums.iter().enumerate().skip(reach / 2).take(reach + 1);
+    let Some((peak, most)) = near.max_by(|a, b| a.1.total_cmp(b.1)) else {
+        return (0.0, 0);
     };
     let least = sums.iter().copied().fold(f64::INFINITY, f64::min);
     let edge = least + (most - least) * 0.25;
     let before = sums.iter().take(peak).rposition(|sum| *sum < edge);
-    before.map_or(0.0, |before| before as f64 + 1.0 - reach as f64)
+    let begins = before.map_or(0, |before| before + 1);
+    let after = sums.iter().skip(peak).position(|sum| *sum < edge);
+    let ends = after.map_or(sums.len(), |after| peak + after);
+    (begins as f64 - reach as f64, ends - begins)
 }
 
-/// 読みを音の全体に合わせる。2 つめは、打音の頭の裏づけ ([`confirmed`]) があるか。
+/// 音の全体に合わせた読み。
+pub(super) struct Fit {
+    pub(super) beat: Beat,
+    /// 打音の頭の裏づけ ([`confirmed`]) があるか。
+    pub(super) confirmed: bool,
+    /// 拍のところで増え終わるまでの、点の数 ([`rise`])。テンポのゆれる音では測らない (0)。
+    pub(super) width: usize,
+}
+
+/// 読みを音の全体に合わせる。
 pub(super) fn fit(
     curve: &Curve,
     (from, reading): (usize, &Reading),
     hits: &[u32],
     (frames, rate): (u64, SampleRate),
-) -> Result<(Beat, bool), NoBeat> {
+) -> Result<Fit, NoBeat> {
     let straight = |bars: &[Bar]| {
         let sure = bars.iter().filter(|bar| bar.sure);
         let sure = sure.map(|bar| (bar.number, bar.at));
@@ -266,14 +285,18 @@ pub(super) fn fit(
         let first = closest.unwrap_or(first);
         let beat = Beat {
             bpm: 240.0 * PER_SECOND as f64 / mean,
-            first: whole(first.max(0.0)) as u64,
+            first: Some(whole(first.max(0.0)) as u64),
             steady,
         };
-        return Ok((beat, confirmed));
+        return Ok(Fit {
+            beat,
+            confirmed,
+            width: 0,
+        });
     }
     let (mut beat, mut first) = (slope / 4.0 * per_point, start * per_point);
     if on_hits(hits, beat, first, near).is_none() {
-        first += rise(&curve.whole, start, slope / 4.0) * per_point;
+        first += rise(&curve.whole, start, slope / 4.0).0 * per_point;
     }
     for _ in 0..2 {
         if let Some(better) = on_hits(hits, beat, first, near) {
@@ -301,8 +324,13 @@ pub(super) fn fit(
     first = first.max(0.0);
     let beat = Beat {
         bpm: 60.0 * f64::from(rate.hz()) / beat,
-        first: whole(first + 0.5) as u64,
+        first: Some(whole(first + 0.5) as u64),
         steady,
     };
-    Ok((beat, confirmed))
+    let (_, width) = rise(&curve.whole, first / per_point, slope / 4.0);
+    Ok(Fit {
+        beat,
+        confirmed,
+        width,
+    })
 }

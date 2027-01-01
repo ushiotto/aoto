@@ -46,7 +46,8 @@ fn answer(case: &Case) -> Answer {
     let mut finder = BeatFinder::new(1, rate).expect("mono");
     finder.push(&case.samples);
     let beat = finder.finish().ok()?;
-    Some((beat.bpm, Some(beat.first as f64 / f64::from(case.rate))))
+    let first = beat.first.map(|first| first as f64 / f64::from(case.rate));
+    Some((beat.bpm, first))
 }
 
 /// 種類 1 つを測り、1 行で出す。`AOTO_BEAT_CASES` があれば、外した素材も並べる。
@@ -285,7 +286,7 @@ mod judged {
     #[test]
     fn a_beating_drone_is_rarely_answered() {
         let tally = measure(Side::Tune, Group::Drone);
-        assert!(tally.answered <= 2 + SLACK, "{tally:?}");
+        assert!(tally.answered <= SLACK, "{tally:?}");
     }
 
     // ちょうど、半分か倍まで入れて、間違い (拍のない音では、答えてしまったもの)。どれも 40 のうち。
@@ -293,16 +294,16 @@ mod judged {
         straight Straight 37 40 0
         half_time HalfTime 22 40 0
         breakbeat Breakbeat 21 40 0
-        hard Hard 25 27 0
+        hard Hard 37 40 0
         swung Swung 34 40 0
-        bass Bass 15 39 0
-        pads Pads 16 20 16
+        bass Bass 15 40 0
+        pads Pads 21 30 2
         drift Drift 30 40 4
         loops Loops 26 40 2
         tailed_loops TailedLoops 21 36 4
         front Front 33 40 0
         noise Noise 0 0 0
-        drone Drone 0 0 12
+        drone Drone 0 0 0
         speech Speech 0 0 0
         scatter Scatter 0 0 2
     }
