@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use aoto_app::{Scan, Scanner, SoundHome};
 use aoto_audiofile::{Format, WavWriter};
+use aoto_core::{Instrument, ParamId, Ref};
 use aoto_file::Identify as _;
 use aoto_ipc::{Expected, ImportTarget, SliceBy, SoundQuery};
 
@@ -143,8 +144,18 @@ impl Shelf {
         self
     }
 
+    /// 1 番めのトラックが、音をまだ選んでいないサンプラーの曲。
+    fn with_sampler(self, name: &str) -> Self {
+        let rename = Command::TrackRename {
+            track: 1.into(),
+            name: name.to_owned(),
+        };
+        let sampler = Command::tune(1, ParamId::Instrument, Instrument::Sampler);
+        self.with_first(name, [rename, sampler])
+    }
+
     /// 1 番めのトラックが、パッドを 1 枚持つドラムの曲。
-    fn with_drums(mut self, name: &str, pad: &str) -> Self {
+    fn with_drums(self, name: &str, pad: &str) -> Self {
         let kick = Command::PadAdd {
             track: 1.into(),
             note: 36,
@@ -153,12 +164,17 @@ impl Shelf {
             high: None,
             name: Some(pad.to_owned()),
         };
+        self.with_first(name, pads::drums(name).into_iter().chain([kick]))
+    }
+
+    /// 1 番めのトラック (無ければ、足す) に、`commands` を当てた曲。
+    fn with_first(mut self, name: &str, commands: impl IntoIterator<Item = Command>) -> Self {
         let add = Command::TrackAdd {
             name: name.to_owned(),
         };
         let none = self.app.view().project.tracks.is_empty();
         let first = none.then_some(add);
-        for command in first.into_iter().chain(pads::drums(name)).chain([kick]) {
+        for command in first.into_iter().chain(commands) {
             let request = Request::Dispatch {
                 command,
                 expected: expecting(&self.app.view()),
@@ -207,6 +223,13 @@ impl Shelf {
 /// 一覧のはじめの音を選んで、波形とテンポを読み、`into` へ取り込む (無ければ、読むところまで)。`gone` なら、選ぶ前にファイルがなくなっている。
 fn chosen(name: &str, gone: bool, into: Option<ImportTarget>) -> Value {
     chosen_in(Shelf::new(name).scanned(&["shared"]), gone, into)
+}
+
+/// 音を選び、1 番めのトラックのサンプラーに入れる。画面は、トラックを ID で指す。
+fn into_sampler(shelf: Shelf) -> Value {
+    let id = shelf.app.view().project.tracks[0].id;
+    let track = Ref::Id { id };
+    chosen_in(shelf, false, Some(ImportTarget::Sampler { track }))
 }
 
 /// `shelf` で、[`chosen`] と同じことをする。
@@ -377,6 +400,21 @@ pub(super) fn scripts() -> Vec<(&'static str, Value)> {
             Shelf::new("sounds-map-pads")
                 .scanned(&["shared"])
                 .with_drums("<track>", "<pad>")
+                .script(&[]),
+        ),
+        (
+            "sounds_sampler",
+            into_sampler(
+                Shelf::new("sounds-sampler")
+                    .scanned(&["shared"])
+                    .with_sampler("Break"),
+            ),
+        ),
+        (
+            "map_sounds_sampler",
+            Shelf::new("sounds-map-sampler")
+                .scanned(&["shared"])
+                .with_sampler("<track>")
                 .script(&[]),
         ),
         (

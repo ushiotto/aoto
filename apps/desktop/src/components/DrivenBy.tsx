@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Driven, Swung, Turned } from "../hooks/useDriven";
 import { useHeard } from "../hooks/useHeard";
-import { PadUnder } from "../hooks/usePadUnder";
+import { PadUnder, SourceUnder } from "../hooks/usePadUnder";
 import { OutputRate } from "../hooks/useLoopHits";
 import { drives } from "../logic/driven";
 import { turnedBy } from "../logic/macroMarks";
@@ -15,6 +15,8 @@ interface Props {
   audio: AudioStatus | null;
   /** 運んでいる音の下の、パッドのマス。 */
   landing: PadLanding | null;
+  /** その下の、音源の中身。 */
+  sourced: ComponentProps<typeof SourceUnder>["value"];
   children: ReactNode;
 }
 
@@ -22,14 +24,16 @@ interface Props {
  * この中の部品に、いま鳴っている音のことを知らせる: つまみは、エンベロープが動かしているか、手が上書きしているか、LFO が揺らしているか、
  * マクロが回していれば、そのことを見せ (曲の配置が替わるところでも、描き直す)、波形は、開いている出力のレートで鳴るとおりに描く。
  */
-export function DrivenBy({ view, audio, landing, children }: Props) {
+export function DrivenBy({ view, audio, landing, sourced, children }: Props) {
   const heard = useHeard(view);
   return (
     <Driven value={drives(view, heard)}>
       <Swung value={{ view, swings: swingsOf(view, heard) }}>
         <Turned value={turnedBy(view.project)}>
           <OutputRate value={audio?.stream?.sample_rate ?? null}>
-            <PadUnder value={landing}>{children}</PadUnder>
+            <PadUnder value={landing}>
+              <SourceUnder value={sourced}>{children}</SourceUnder>
+            </PadUnder>
           </OutputRate>
         </Turned>
       </Swung>

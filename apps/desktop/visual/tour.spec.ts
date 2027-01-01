@@ -12,7 +12,7 @@ import {
   showMarker,
   takePicture,
   takeReceived,
-  grippable,
+  carry,
   openChain,
   openRouting,
   pressAll,
@@ -24,7 +24,7 @@ import { DESIGN_MESSAGE, designProblems, hiddenParts, namesIn, ROOM_MESSAGE } fr
 import { unmapped } from "./featureMap";
 import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
-import { audioStepsOf, scriptOf, SHOTS } from "./shots";
+import { audioStepsOf, scriptOf, SHOTS, tagOf } from "./shots";
 
 /** ダイアログが出ているあいだ、うしろの帯のボタンを押しても、フォーカスを外して Space を押しても、何も送らない。 */
 async function expectTransportBehind(page: Page) {
@@ -38,7 +38,7 @@ async function expectTransportBehind(page: Page) {
 }
 
 for (const shot of SHOTS) {
-  test(`${shot.name}: ${shot.shows}`, async ({ page }, testInfo) => {
+  test(`${shot.name}: ${shot.shows}`, tagOf(shot), async ({ page }, testInfo) => {
     const script = scriptOf(shot);
     await open(page, script, {
       path: shot.path ?? null,
@@ -164,16 +164,7 @@ for (const shot of SHOTS) {
     }
     if (shot.files) await bringFiles(page, shot.files);
     if (shot.carries) {
-      await takeReceived(page);
-      await grippable(page, shot.carries.from).hover();
-      await page.mouse.down();
-      await grippable(page, shot.carries.to).hover({ force: true });
-      await expect(
-        page.locator(".clip.lifted, .sound-row.carrying, .scene-row.dragging, .column.dragging"),
-      ).toHaveCount(1);
-      const place = ":is(.clip, .pad-cell):is(.landing, .refused), .scene-row.drop-before, .column.drop-before";
-      await expect(page.locator(place)).toHaveCount(1);
-      expect(await takeReceived(page)).toEqual([]);
+      await carry(page, shot.carries);
     } else if (shot.notes) await actOnNotes(page, shot.notes);
     else if (shot.song) await actOnSong(page, shot.song);
     else await holdStill(page, shot.drags, shot.chain?.holds);

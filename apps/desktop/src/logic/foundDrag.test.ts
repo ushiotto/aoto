@@ -12,6 +12,7 @@ import {
   isCarried,
   liveFound,
   padLanding,
+  sourceLanding,
   type FoundHold,
 } from "./foundDrag";
 
@@ -26,6 +27,7 @@ const carried = (over: FoundHold["over"], pad: FoundHold["pad"] = null): FoundHo
   sound: KICK,
   document: "d",
   from: null,
+  source: null,
   over,
   pad,
 });
@@ -108,4 +110,32 @@ test("a sound carried over a pad lands on what is shown there, and only there", 
   const now = { document: "d", project: project({ tracks: [{ ...drumTrack([]), id: 13 }] }) };
   expect(liveFound(held, now, [KICK])).toBeNull();
   expect(liveFound(carried(null, free), now, [KICK])).not.toBeNull();
+});
+
+test("a sound carried over the open face of a source replaces its sound, and only while it takes one", () => {
+  const over = (source: number | null): Pointing => ({ ...at(0), source });
+  const held = foundOver(carried(null), over(10));
+  expect(held).toEqual({ ...carried(null), source: 10 });
+  expect(foundOver(held, over(10)), "同じところなら、同じもの").toBe(held);
+  expect(foundOver(held, over(null))).toEqual(carried(null));
+  const arrival = arrivalOf(SONG, held, false);
+  expect(arrival?.target?.into).toEqual({ type: "sampler", track: { id: 10 } });
+  expect(sourceLanding(arrival)).toEqual({ track: 10, label: "サンプラー ← kick.wav", isRefused: false });
+  expect(droppedAt(arrival, over(10))).toBe(arrival?.target);
+  expect([droppedAt(arrival, over(11)), droppedAt(arrival, over(null)), sourceLanding(null)]).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  // スロットの上なら、音源の印は付かない。逆も同じ。
+  expect(sourceLanding(arrivalOf(SONG, carried(EMPTY), false))).toBeNull();
+  expect(droppedAt(arrivalOf(SONG, carried(EMPTY), false), { ...at(0, EMPTY), source: 10 })).toBeNull();
+  // 前の取り込みが終わるまでは、置けないわけを、その場所に書く。
+  const waiting = sourceLanding(arrivalOf(SONG, held, true));
+  expect(waiting?.isRefused).toBe(true);
+  expect(waiting?.label).toContain("前の取り込み");
+  // 音源が、音の入らないものに替わったら、終わる。
+  const saw = { ...SAMPLER, devices: [samplerDevice(null, { instrument: "saw" })] };
+  expect(liveFound(held, { document: "d", project: SONG }, [KICK])).toBe(held);
+  expect(liveFound(held, { document: "d", project: project({ tracks: [saw, VOICE] }) }, [KICK])).toBeNull();
 });

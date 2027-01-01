@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { windowed } from "../test/summary";
 import { drawnIn, NOTHING_PICKED, pick, pickedIn, type Picked } from "./picked";
+import { NO_SIDES } from "./sides";
 import { LINE_CLOSED } from "./songLine";
 
 const at = { track: 11, scene: 2 };
@@ -14,6 +15,7 @@ const some: Picked = {
   face: "routing",
   song: false,
   songLine: LINE_CLOSED,
+  ...NO_SIDES,
 };
 
 test("the panel follows the selected track, but the panel of the master and a closed one stay", () => {
@@ -46,6 +48,9 @@ test("a clip is held until it is let go, gone, or in another document", () => {
   expect(pickedIn(some, project({ tracks: [track()] }), here)).toEqual({ ...some, lifted: null });
   // 別の文書では、ID が同じでも、何も選んでいない。
   expect(pickedIn(some, here, null)).toEqual({ ...NOTHING_PICKED, face: "routing" });
+  // 音を探す欄は、文書のものではない。
+  const sides = { browser: true, wide: true, front: "browser" } as const;
+  expect(pickedIn({ ...some, ...sides }, here, null)).toEqual({ ...NOTHING_PICKED, ...sides, face: "routing" });
 });
 
 test("the selection follows the selected clip wherever it went, forward and back, and stays otherwise", () => {

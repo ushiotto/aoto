@@ -8,6 +8,7 @@ import { PAD_CASES } from "./padUnfinished";
 import { click, ENTRIES, libraryBecomes, openChainPresets, openFilterPresets, SONG, WARM } from "./presetScene";
 import { RACK_CASES } from "./rackUnfinished";
 import type { Unfinished } from "./unfinishedCases";
+import { WIDE_CASES } from "./wideUnfinished";
 
 const [bass] = SONG.tracks;
 const without = project({ tracks: [{ ...track(), ...bass, devices: (bass?.devices ?? []).slice(0, 3) }] });
@@ -29,6 +30,7 @@ const pressIfThere = (name: string) => () => {
 
 export const PRESET_CASES: Unfinished[] = [
   ...FOUND_CASES,
+  ...WIDE_CASES,
   ...PAD_CASES,
   ...ASSET_CASES,
   ...RACK_CASES,
