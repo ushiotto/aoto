@@ -37,7 +37,7 @@ export const SongLane = memo(
             <li
               key={block.clip}
               className={`song-name fit ${block.kind}${block.opens ? " opens" : ""}${block.closes ? " closes" : ""}`}
-              title={block.name}
+              title={[block.name, fadesText(block.own)].filter((part) => part !== null).join("、")}
               style={{ left: block.x, width: block.width - 1 }}
             >
               {block.kind === "audio" ? `~ ${block.name}` : block.name}
