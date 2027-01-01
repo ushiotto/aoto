@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use aoto_core::{
-    ChainPlace, Command, CommandError, DeviceKind, Host, HostRef, MacroRef, ParamId, RackError,
-    Session, TrackRef,
+    Automation, ChainPlace, Command, CommandError, DeviceKind, EnvelopePoint, Host, HostRef,
+    LineHome, MacroRef, ParamId, ParamValue, PointShape, RackError, Session, TrackRef,
 };
 use serde_json::{json, Value};
 
@@ -25,13 +25,11 @@ macro_rules! rack_errors {
 }
 rack_errors! {
     asked: TooManyRacks Grouped NotGrouped KeyedAlready Parallel NotAtUnity Silenced Bypassed
-        TooManyChains OnlyChain LastDevices TooManyMacroTargets;
-    // `TooManyLines` は、画面がまだ先に答えない: 頼んでから、断りの文で分かる (#241 の画面の段で、先に答える)。
+        TooManyChains OnlyChain LastDevices TooManyMacroTargets TooManyLines;
     // 壊れたプロジェクトの表 (コマンドでは作れない)、値と名前の範囲 (欄が確かめる)、マクロの操作、動かす・挿すところ (`rack_places.ts` の表)。
     elsewhere: Keyed NotAnEffect NoSuchDevice Twice Apart Empty Disordered
         Gain LongName LongMacroName MacroValue TooManyMacros MacroOutside MacroParam MacroNotLinear MacroRange
         MacroNotMapped MacroUnsorted MacroContested
-        TooManyLines
         RackInRack Inside Leaves Beyond LastOut Backwards;
 }
 
@@ -95,6 +93,52 @@ impl Stage {
             rack: 1.into(),
             name: None,
         });
+    }
+
+    /// 1 番めのラックのマクロの線と、ラックの外のデバイスの線を `others` 本、`scene` のクリップか、曲に置く。
+    fn lines(&mut self, track: HostRef, scene: Option<usize>, others: usize) {
+        if let Some(scene) = scene {
+            if self.0.project().scenes.len() < scene {
+                self.run(Command::SceneAdd { name: "A".into() });
+            }
+            let Host::Track(own) = track else {
+                panic!("the master has no clips");
+            };
+            self.run(Command::ClipSet {
+                track: own,
+                scene: scene.into(),
+                name: "Lines".into(),
+            });
+        }
+        let mut targets = vec!["macro/1.1".to_owned()];
+        for device in 3.. {
+            let left = (others + 1).saturating_sub(targets.len());
+            if left == 0 {
+                break;
+            }
+            self.insert(track, device, DeviceKind::Eq);
+            let params = DeviceKind::Eq.params().iter();
+            let moving = params.filter(|own| own.descriptor().automation == Automation::Linear);
+            let named = moving.map(|own| format!("device_param/{device}/{}", own.name()));
+            targets.extend(named.take(left));
+        }
+        for target in targets {
+            let value = match target.as_str() {
+                "macro/1.1" => 0.5,
+                _ if target.ends_with("_hz") => 1_000.0,
+                _ => 1.0,
+            };
+            self.run(Command::EnvelopeSet {
+                track,
+                scene: scene.map_or(LineHome::Song, LineHome::from),
+                target: target.parse().expect("a target"),
+                points: vec![EnvelopePoint {
+                    beat: 0.0,
+                    value: ParamValue::Number(value),
+                    shape: PointShape::Hold,
+                }],
+            });
+        }
     }
 
     /// 1 番めのラックの 1 番めのデバイスの、`count` 個のつまみを回すマクロ。
@@ -213,6 +257,13 @@ fn stage() -> Session {
         let own = stage.track(&format!("{targets} targets"));
         stage.rack(own, 1);
         stage.aim(own, targets);
+    }
+    // ほどくと、マクロの線が先ごとの 2 本に分かれて、ちょうど 32 本になるものと、33 本になるもの: クリップと、曲。
+    for (scene, others) in [(Some(1), 30), (Some(1), 31), (None, 30), (None, 31)] {
+        let own = stage.track(&format!("{others} lines"));
+        stage.rack(own, 1);
+        stage.aim(own, 2);
+        stage.lines(own, scene, others);
     }
     // マスターにも、同じ決まりが当たる。
     stage.insert(Host::Master, 1, DeviceKind::Eq);

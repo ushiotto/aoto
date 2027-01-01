@@ -1,7 +1,7 @@
 // いま、LFO が揺らしているつまみ。帯は、鳴っているもとの値のまわりに、揺れの届くところを描く: もとの値は、手で上書きしていればつまみの値、
 // エンベロープが動かしていれば線の値、どちらでもなければつまみの値 (Rust の crates/aoto-core/src/lfo.rs と同じ順。どの線が動かしているかの答え合わせ: src/logic/driven.test.ts)。
 import type { View } from "../types";
-import { drives, heardAt, nameOf, soundingIn } from "./driven";
+import { drives, heardAt, nameOf, soundingIn, type Drive } from "./driven";
 import { lineAt, type Points } from "./lanePoints";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { clipProgress } from "./launch";
@@ -12,7 +12,7 @@ import type { Moment } from "./playhead";
 
 /** 鳴っているクリップの線。 */
 interface Line {
-  /** 要約に付いていなければ null: 値が分からない。長すぎる線 (Rust の `SWUNG_POINTS`) と、曲の配置の中の線と、曲の時間の線。 */
+  /** 要約に付いていなければ null: 値が分からない。長すぎる線 (Rust の `SWUNG_POINTS`) と、曲の配置の中の線と、曲の時間の線と、マクロの線。 */
   points: Points | null;
   length: number;
   /** クリップの頭がある拍。音声スレッドがまだ受け取っていなければ null。 */
@@ -42,6 +42,12 @@ function lineOn({ project, playhead }: Seen, name: string): Line {
   return UNREAD;
 }
 
+/** `name` のもとの値を決めている線。つまみの値なら null。 */
+function baseLine(view: Seen, name: string, drive: Drive | undefined): Line | null {
+  if (drive === "by_macro") return UNREAD;
+  return drive === "driven" ? lineOn(view, name) : null;
+}
+
 /** LFO が揺らしている先の、部品の名前 (`data-map`) のすべて。量が 0 のものは、数えない。`heard` は、鳴っている配置 ({@link heardAt})。 */
 export function swingsOf(view: Seen, heard = heardAt(view, view.playhead.beats)): ReadonlyMap<string, Swing> {
   const found = new Map<string, Swing>();
@@ -52,7 +58,7 @@ export function swingsOf(view: Seen, heard = heardAt(view, view.playhead.beats))
         const name = nameOf(id, target);
         const travel = travelOf(target);
         if (depth === 0 || travel === null) continue;
-        const line = driven.get(name) === "driven" ? lineOn(view, name) : null;
+        const line = baseLine(view, name, driven.get(name));
         const { pulls } = found.get(name) ?? { pulls: [] };
         found.set(name, { target, travel, line, pulls: [...pulls, { number: index + 1, lfo, depth }] });
       }

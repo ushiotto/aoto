@@ -187,8 +187,8 @@ export interface LinePull {
   by: Place;
 }
 
-/** 曲の画面ですること: 目盛りを引く (幅の割合。`flag` なら、その名前の拍子の変化を開いてから)、キーを順に押す (そのあとで、線のトラックを `track` に替え、`panel` ならその欄も開いて、配置か、線の点を引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
+/** 曲の画面ですること: 目盛りを引く (幅の割合。`flag` なら、その名前の拍子の変化を開いてから)、キーを順に押す (そのあとで、線のトラックを `track` に、値を `value` に替え、`panel` ならその欄も開いて、配置か、線の点を引いてもよい)、名前 `move` のはじめの配置を、幅の `by` の割合と `rows` 行だけ引く。 */
 export type SongAct =
   | { keys?: readonly string[]; from: number; to: number; flag?: string }
-  | { keys: string[]; track?: string; panel?: true; line?: LinePull }
+  | { keys: string[]; track?: string; value?: string; panel?: true; line?: LinePull }
   | { move: string; by: number; rows: number };

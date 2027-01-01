@@ -5465,6 +5465,26 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "envelope_move_point",
+        "track": "master",
+        "scene": "song",
+        "target": {
+          "type": "macro",
+          "macro": {
+            "id": 32
+          }
+        },
+        "point": 1,
+        "beat": 8,
+        "value": 0.25
+      }
+    },
+    "line": "aoto --live envelope-move-point master song macro/id:32 1 8 0.25"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "envelope_arm",
         "armed": true
       }
@@ -5628,6 +5648,27 @@
       }
     },
     "line": "aoto --live envelope-resume id:7"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "value",
+          "track": {
+            "id": 7
+          },
+          "target": {
+            "type": "macro",
+            "macro": {
+              "id": 32
+            }
+          }
+        }
+      }
+    },
+    "line": "aoto --live envelope-resume id:7 macro/id:32"
   },
   {
     "request": {
@@ -10038,6 +10079,28 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "envelope_move_point",
+        "track": "master",
+        "scene": "song",
+        "target": {
+          "type": "macro",
+          "macro": {
+            "id": 32
+          }
+        },
+        "point": 1,
+        "beat": 8,
+        "value": 0.25
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-move-point master song macro/id:32 1 8 0.25 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "envelope_arm",
         "armed": true
       },
@@ -10223,6 +10286,29 @@
       "expected_revision": 12
     },
     "line": "aoto --live envelope-resume id:7 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "envelope_resume",
+        "scope": {
+          "type": "value",
+          "track": {
+            "id": 7
+          },
+          "target": {
+            "type": "macro",
+            "macro": {
+              "id": 32
+            }
+          }
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live envelope-resume id:7 macro/id:32 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

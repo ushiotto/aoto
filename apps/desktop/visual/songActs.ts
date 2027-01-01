@@ -9,6 +9,7 @@ export async function actOnSong(page: Page, act: SongAct) {
   // oxlint-disable-next-line no-await-in-loop -- キーは 1 つずつ順に押す
   for (const key of ("keys" in act ? act.keys : undefined) ?? []) await page.keyboard.press(key);
   if ("track" in act) await page.getByLabel("線のトラック", { exact: true }).selectOption(act.track);
+  if ("value" in act) await page.getByLabel("線の値", { exact: true }).selectOption({ label: act.value });
   if ("panel" in act) await openLinePanel(page);
   if ("from" in act) await pullLoop(page, act);
   else if ("move" in act) await carryPlacement(page, act);

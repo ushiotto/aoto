@@ -8,6 +8,7 @@ import type {
   MacroRef,
   Playhead,
   Project,
+  Rack,
   Ref,
   Track,
   TrackId,
@@ -17,7 +18,8 @@ import { pointAt } from "./host";
 import { pointingAt } from "./laneValues";
 import type { LaneTarget } from "./laneScale";
 import { targetText } from "./mapWords";
-import { placementAt, soundingLines } from "./placed";
+import { aimsOf, beatenText } from "./macroLines";
+import { placedLines, placementAt } from "./placed";
 import type { HostId } from "./slots";
 
 type LineTarget = EnvelopeTarget<Ref<number>, Ref<number>, MacroRef>;
@@ -43,22 +45,60 @@ export function heardAt({ project, playhead }: Pick<View, "project" | "playhead"
   });
 }
 
-/** つまみの値と、鳴っている値の関係: エンベロープが動かしているか、手が上書きしているか。 */
-export type Drive = "driven" | "by_hand";
+/**
+ * つまみの値と、鳴っている値の関係: 自分の線が動かしているか、回しているマクロの線が動かしているか、手が上書きしているか。マクロの位置には、
+ * 自分の線があれば `driven`、その先のすべてか一部を手が上書きしていれば `by_hand` か `partly`。
+ */
+export type Drive = "driven" | "by_macro" | "by_hand" | "partly";
+
+/** いま値を動かしている線の並び 1 つ: クリップ 1 つか、曲のもの。鳴る範囲に点のない線は、`sounds` が偽。 */
+interface Moving {
+  host: HostId;
+  racks: readonly Rack[] | undefined;
+  lines: readonly { target: LaneTarget; sounds: boolean }[];
+}
+type Seen = Pick<View, "project" | "playhead">;
+
+/** いま値を動かしている線のすべて。どちらも動かす先は、うしろ (クリップのもの) が勝つ。 */
+const movingIn = (view: Seen, heard: readonly ClipId[]): readonly Moving[] => [
+  ...songLinesOf(view),
+  ...placedLinesOf(view.project, heard),
+  ...clipLinesOf(view),
+];
 
 /** エンベロープが動かしている先と、手で上書きした先の、名前のすべて。`heard` は、鳴っている配置 ({@link heardAt})。省けば、受け取った位置でのもの。 */
-export function drives(
-  view: Pick<View, "project" | "playhead">,
-  heard = heardAt(view, view.playhead.beats),
-): ReadonlyMap<string, Drive> {
+export function drives(view: Seen, heard = heardAt(view, view.playhead.beats)): ReadonlyMap<string, Drive> {
   const { overrides = [] } = view.playhead;
-  return new Map<string, Drive>([
-    ...[...clipLinesOf(view), ...placedLinesOf(view.project, heard), ...songLinesOf(view)].map(
-      (name) => [name, "driven"] as const,
-    ),
-    ...overrides.map(({ track, target }) => [nameOf(track, target), "by_hand"] as const),
-  ]);
+  const all = new Map<string, Drive>();
+  const turned = new Map<string, string[]>();
+  for (const { host, racks, lines } of movingIn(view, heard))
+    for (const { target, line, macro } of aimsOf(racks, lines)) {
+      if (!line.sounds) continue;
+      const name = nameOf(host, target);
+      all.set(name, macro === null ? "driven" : "by_macro");
+      if (macro === null) continue;
+      const own = nameOf(host, { type: "macro", macro });
+      turned.set(own, [...(turned.get(own) ?? []), name]);
+    }
+  for (const { track, target } of overrides) all.set(nameOf(track, target), "by_hand");
+  for (const [macro, names] of turned) {
+    const held = names.filter((name) => all.get(name) === "by_hand").length;
+    const part = held === 0 ? "driven" : "partly";
+    all.set(macro, held === names.length ? "by_hand" : part);
+  }
+  return all;
 }
+
+/** いま鳴っているマクロの線より、先の自分の線のほうが勝っているマクロの名前と、そのことの文 ({@link beatenText})。 */
+export const beatens = (view: Seen, heard: readonly ClipId[]): ReadonlyMap<string, string> =>
+  new Map(
+    movingIn(view, heard).flatMap(({ host, racks, lines }) =>
+      lines.flatMap(({ target }) => {
+        const text = target.type === "macro" ? beatenText(racks, lines, target.macro) : null;
+        return text === null ? [] : [[nameOf(host, target), text] as const];
+      }),
+    ),
+  );
 
 /** 曲から離れていないトラック。 */
 function onTheSong({ tracks }: Project, { sources = [] }: Playhead): readonly Track[] {
@@ -66,50 +106,59 @@ function onTheSong({ tracks }: Project, { sources = [] }: Playhead): readonly Tr
   return tracks.filter(({ id }) => !away.has(id));
 }
 
-/** 鳴っている配置 `heard` の、何かを動かす線の先。 */
-function placedLinesOf({ tracks }: Project, heard: readonly ClipId[]): readonly string[] {
+/** 鳴っている配置 `heard` の線。 */
+function placedLinesOf({ tracks }: Project, heard: readonly ClipId[]): readonly Moving[] {
   if (heard.length === 0) return [];
   const own = new Set(heard);
-  return tracks.flatMap(({ id, song }) =>
+  return tracks.flatMap(({ id, racks, song }) =>
     (song?.placements ?? [])
       .filter(({ clip }) => own.has(clip.id))
-      .flatMap(({ clip }) => soundingLines(clip).map((target) => nameOf(id, target))),
+      .map(({ clip }) => ({ host: id, racks, lines: placedLines(clip) })),
   );
 }
 
-/** 曲を鳴らしているトラックと、いつも曲の上にいるマスターの、曲の時間の線の先。曲が止まっていても、線は値を動かしている (Rust の `Playhead::is_on_the_song`)。 */
-function songLinesOf({ project, playhead }: Pick<View, "project" | "playhead">): readonly string[] {
-  const hosts: readonly { id: HostId; lines?: readonly LineSummary[] }[] = [
+/** 曲を鳴らしているトラックと、いつも曲の上にいるマスターの、曲の時間の線。曲が止まっていても、線は値を動かしている (Rust の `Playhead::is_on_the_song`)。 */
+function songLinesOf({ project, playhead }: Seen): readonly Moving[] {
+  const hosts: readonly { id: HostId; racks?: readonly Rack[]; lines?: readonly LineSummary[] }[] = [
     ...onTheSong(project, playhead),
     { ...project.master, id: "master" },
   ];
-  return hosts.flatMap(({ id, lines = [] }) => lines.map(({ target }) => nameOf(id, target)));
+  return hosts.map(({ id, racks, lines = [] }) => ({
+    host: id,
+    racks,
+    lines: lines.map(({ target }) => ({ target, sounds: true })),
+  }));
 }
 
-/** 鳴っているクリップの、何かを動かす線の先。 */
-function clipLinesOf({ project, playhead }: Pick<View, "project" | "playhead">): readonly string[] {
+/** 鳴っているクリップの線。 */
+function clipLinesOf({ project, playhead }: Seen): readonly Moving[] {
   return soundingIn(playhead).flatMap(({ track: id, clip }) => {
     const track = project.tracks.find((one) => one.id === id);
     const playing = track?.clips.find((one) => one?.id === clip);
-    if (!playing) return [];
-    const { envelopes = [] } = playing;
-    return envelopes.filter(({ sounds }) => sounds).map(({ target }) => nameOf(id, target));
+    return track && playing ? [{ host: id, racks: track.racks, lines: playing.envelopes ?? [] }] : [];
   });
 }
 
 const NOTES: Readonly<Record<Drive, string>> = {
   driven: "いまはエンベロープが動かしています。手で動かすと、線に戻すまで、その値が鳴ります",
+  by_macro: "いまは、回しているマクロの線が動かしています。手で動かすと、線に戻すまで、その値が鳴ります",
   by_hand: "エンベロープを手で上書きしています。線に戻すか、次に起動するまで、この値が鳴ります",
+  partly: "マクロの線が動かしている先の一部を、手で上書きしています。線に戻すと、どの先も線のとおりに鳴ります",
 };
-const CLASSES: Readonly<Record<Drive, string>> = { driven: "driven", by_hand: "by-hand" };
+const CLASSES: Readonly<Record<Drive, string>> = {
+  driven: "driven",
+  by_macro: "driven",
+  by_hand: "by-hand",
+  partly: "by-hand",
+};
 
-/** 部品の印。どちらでもなければ (`drive` がなければ)、class も文も、もとのまま。`swing` は、LFO が揺らしていれば、そのこと。 */
-export function markOf(drive: Drive | undefined, swing?: string) {
-  const notes = [drive && NOTES[drive], swing].filter((text) => text !== undefined);
+/** 部品の印。どちらでもなければ (`drive` がなければ)、class も文も、もとのまま。`swing` は、LFO が揺らしていれば、そのこと。`beaten` は、マクロの線が負けていれば、そのこと。 */
+export function markOf(drive: Drive | undefined, swing?: string, beaten?: string) {
+  const notes = [drive && NOTES[drive], beaten, swing].filter((text) => text !== undefined);
   const note = notes.length === 0 ? undefined : notes.join("。");
   return {
-    /** 手で上書きしているか。 */
-    byHand: drive === "by_hand",
+    /** 手で、すべてか一部を上書きしているか。 */
+    byHand: drive === "by_hand" || drive === "partly",
     /** 足す文だけ。なければ undefined。 */
     note,
     /** 文に、わけを足したもの。 */
