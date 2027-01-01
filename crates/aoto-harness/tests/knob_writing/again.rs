@@ -995,13 +995,11 @@ fn a_move_that_arrives_after_the_stop_that_ended_its_pass_is_told() {
 /// 途中でテンポの変わる曲で鳴るクリップ。だれも見ていないあいだに変化を越えても、動きは、その時刻に鳴っていた拍に書く。
 #[test]
 fn a_move_goes_to_the_beat_that_sounded_over_a_change_of_tempo() {
-    let slower = aoto_core::TempoChange {
-        at: aoto_core::Beats::from_f64(2.0).expect("beats"),
-        bpm: aoto_core::Bpm::new(60.0).expect("a tempo"),
-    };
-    let steady = Rig::new(8.0);
-    let song = steady.app.document().session().with_tempos(vec![slower]);
-    let mut rig = Rig::of(song.expect("in order"));
+    let mut rig = Rig::new(8.0);
+    rig.run(Command::TempoChangeSet {
+        at: 2.0.into(),
+        bpm: 60.0,
+    });
     rig.run(Command::EnvelopeArm { armed: true });
     rig.run(launch(1));
     let start = rig.now();

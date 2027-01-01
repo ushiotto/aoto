@@ -267,6 +267,28 @@ pub(crate) fn playing() -> Vec<(Request, bool)> {
         }),
         ok(Command::SignatureChangeRemove { at: 34.0.into() }),
         no(Command::SignatureChangeRemove { at: 34.0.into() }),
+        ok(Command::TempoChangeSet {
+            at: 30.0.into(),
+            bpm: 90.5,
+        }),
+        no(Command::TempoChangeSet {
+            at: 0.0.into(),
+            bpm: 90.0,
+        }),
+        no(Command::TempoChangeSet {
+            at: 30.03.into(),
+            bpm: 90.0,
+        }),
+        ok(Command::TempoChangeMove {
+            from: 30.0.into(),
+            to: 32.5.into(),
+        }),
+        no(Command::TempoChangeMove {
+            from: 30.0.into(),
+            to: 33.0.into(),
+        }),
+        ok(Command::TempoChangeRemove { at: 32.5.into() }),
+        no(Command::TempoChangeRemove { at: 32.5.into() }),
         ok(Command::LoopSet {
             start: aoto_core::SongPosition::Bar {
                 bar: 2,

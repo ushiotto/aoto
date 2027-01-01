@@ -5,10 +5,15 @@ import type { Mapping } from "./Mapping";
 import type { Master } from "./Master";
 import type { Scene } from "./Scene";
 import type { SignatureChange } from "./SignatureChange";
+import type { TempoChange } from "./TempoChange";
 import type { Track } from "./Track";
 import type { TransportSettings } from "./TransportSettings";
 
 export type Project = { tempo: number, 
+/**
+ * 途中のテンポの変化。始まる順で、曲の頭には置けない。
+ */
+tempos: Array<TempoChange>, 
 /**
  * 途中の拍子の変化。始まる順で、曲の頭には置けない。
  */

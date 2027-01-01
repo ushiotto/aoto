@@ -79,9 +79,9 @@ export function midiUnready({ tracks }: MidiListing, chosen: number | null, chan
 const MOST_NOTES = 4_096;
 
 /** 置いたあとの知らせ。 */
-export const placedNews = ({ fit, extras }: MidiPlaced): MidiNews => ({
+export const placedNews = ({ fit, extras, tempo_changes: tempos }: MidiPlaced): MidiNews => ({
   text: `${String(fit.notes)} ノートを置きました`,
-  notes: extraNotes(extras),
+  notes: [...extraNotes(extras), ...(tempos === 0 ? [] : [`途中のテンポの変化 ${String(tempos)} 個は入れていない`])],
   warnings: fitNotes(fit),
 });
 

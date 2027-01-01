@@ -6,5 +6,8 @@ export const sentTime = (project: Pick<Project, "tempo" | "transport">) => ({
   tempo: tempoAtStart(project),
   transport: { ...project.transport, time_signature: signatureAtStart(project) },
 });
-/** 拍子の変化は、ある曲でだけ届く。 */
-export const sentChanges = (signatures: Project["signatures"] = []) => (signatures.length > 0 ? { signatures } : {});
+/** 拍子とテンポの変化は、ある曲でだけ届く。 */
+export const sentChanges = (signatures: Project["signatures"] = [], tempos: Project["tempos"] = []) => ({
+  ...(tempos.length > 0 && { tempos }),
+  ...(signatures.length > 0 && { signatures }),
+});

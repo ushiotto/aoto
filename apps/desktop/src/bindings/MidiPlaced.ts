@@ -7,4 +7,8 @@ import type { TrackId } from "./TrackId";
 /**
  * `midi_import` で置いたもの。
  */
-export type MidiPlaced = { track: TrackId, scene: SceneId, fit: MidiFit, extras: Array<MidiExtra>, };
+export type MidiPlaced = { track: TrackId, scene: SceneId, fit: MidiFit, extras: Array<MidiExtra>, 
+/**
+ * ファイルの途中でテンポの変わる数。プロジェクトには入れていない: 曲のテンポは、`tempo-change-set` で変える。
+ */
+tempo_changes: number, };
