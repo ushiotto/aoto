@@ -549,13 +549,14 @@ mod tests {
             let calm = lane.lines[near % lane.lines.len()].calm(scale, edge.into());
             let close = [calm.above, calm.until].map(|own| f64::from(own) * (1.0 + off));
             speeds.extend(close.iter().filter(|own| (edge[0]..=edge[1]).contains(own)));
-            // その線だけを越えるところも、いつも見る。
             let near = near % lane.lines.len();
-            let mut spans = spans;
-            spans.push((near.saturating_sub(1), near, 1, 1));
-            for speed in speeds {
-                for (from, to, first, second) in &spans {
-                    let places = [(*from, *first), (*to, *second)];
+            let alone = (near.saturating_sub(1), near, 1, 1);
+            let asked = speeds.iter().flat_map(|speed| spans.iter().map(|span| (*speed, *span)));
+            // その線だけを越えるところは、境のそばと、速さの端から端まで: 境が 2 つあれば、飛ばないはずの範囲の中で飛ぶ。
+            let sweep = (0..=64).map(|step| edge[0] * (edge[1] / edge[0]).powf(f64::from(step) / 64.0));
+            let swept = speeds.iter().copied().chain(sweep).map(|speed| (speed, alone));
+            for (speed, (from, to, first, second)) in asked.chain(swept) {
+                    let places = [(from, first), (to, second)];
                     let places = places.map(|(line, part)| {
                         let line = line % lane.lines.len();
                         let [_, second] = lane.parts(line, speed);
@@ -568,7 +569,6 @@ mod tests {
                         own.leaps(scale, speed, (passed((line, 0)), passed((line, 1))))
                     });
                     prop_assert_eq!(lane.leaps(from, to, speed), want, "{:?} {:?} {}", from, to, speed);
-                }
             }
         }
     }
