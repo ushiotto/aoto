@@ -54,10 +54,11 @@ export const SONG_SHOTS: Shot[] = [
   },
   {
     name: "song-lane-panel",
-    shows: "曲の時間の線の欄から、行の無いマスターのデバイスチェーンを、右に開いたところ",
+    shows:
+      "曲の時間の線の欄: 行の無いマスターの、マクロの線。先の 1 つは自分の線のほうが先なので、そう言う。マスターのデバイスチェーンを、右に開いてある",
     script: "song_lines_master",
     opens: "Song",
-    song: { keys: ["ArrowDown", "a"], track: "Master", panel: true },
+    song: { keys: ["ArrowDown", "a"], track: "Master", value: "● ラック 1 Bloom", panel: true },
   },
   {
     name: "song-lane-drag",

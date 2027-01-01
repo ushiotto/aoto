@@ -47,11 +47,11 @@ test("a compressor with a key, and a fifth rack, are refused with what to do fir
 });
 
 test("a rack is taken apart only where that changes nothing, and says what to do first", () => {
-  expect(ungroupRefusal(only({}))).toBeNull();
-  expect(ungroupRefusal(RACK)).toMatch(/3 本.*先に、1 本だけ/u);
-  expect(ungroupRefusal(only({ gain_db: -3 }))).toMatch(/先に、0 dB/u);
-  expect(ungroupRefusal(only({ muted: true }))).toMatch(/先に、ミュートを外/u);
-  expect(ungroupRefusal({ ...only({}), bypassed: true })).toMatch(/先に、ラックのバイパスを外/u);
+  expect(ungroupRefusal(bare, only({}))).toBeNull();
+  expect(ungroupRefusal(bare, RACK)).toMatch(/3 本.*先に、1 本だけ/u);
+  expect(ungroupRefusal(bare, only({ gain_db: -3 }))).toMatch(/先に、0 dB/u);
+  expect(ungroupRefusal(bare, only({ muted: true }))).toMatch(/先に、ミュートを外/u);
+  expect(ungroupRefusal(bare, { ...only({}), bypassed: true })).toMatch(/先に、ラックのバイパスを外/u);
 });
 
 test("a rack holds four chains, and keeps one, with a device", () => {

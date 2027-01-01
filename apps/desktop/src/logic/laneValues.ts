@@ -3,7 +3,7 @@ import type { Automation, EnvelopeTarget, MixParam, ParamValue, Project } from "
 import { applies, KIND_NAMES, paramsOf, valueOf } from "./devices";
 import { scaleOf, type KnobTarget, type LaneTarget, type Scale } from "./laneScale";
 import type { LineHost } from "./lineHost";
-import { macrosOf } from "./macros";
+import { captionOf, macrosOf } from "./macros";
 import type { ScreenTarget } from "./mapTargets";
 import { envelopeText } from "./mapWords";
 import { labelsOf } from "./routing";
@@ -87,12 +87,23 @@ export function valuesOf(
   return groups.filter(({ options }) => options.length > 0);
 }
 
+/** ラックごとの、マクロの位置。先のデバイスより前に並べる。 */
+const macroGroups = ({ racks = [] }: LineHost, isDrawn: (key: string) => boolean): readonly LaneGroup[] =>
+  racks.flatMap((rack, at) => {
+    const options = macrosOf(rack).map((macro, index): LaneOption => {
+      const target: LaneTarget = { type: "macro", macro: macro.id };
+      const key = laneKey(target);
+      return { key, target, label: captionOf(macro, index), used: true, drawn: isDrawn(key) };
+    });
+    return options.length === 0 ? [] : [{ label: `ラック ${at + 1}`, options }];
+  });
+
 /**
  * `track` の、線で動かせる先のすべて。`isDrawn` は、その名前の線がもうあるか。いまの音源が使わない値は、線が残っているときだけ、
  * そう書いて並べる (音源を戻せば、また動く)。
  */
-export const groupsOf = (project: Project, track: LineHost, isDrawn: (key: string) => boolean): readonly LaneGroup[] =>
-  valuesOf(project, track, (automation) => automation !== "never")
+export function groupsOf(project: Project, track: LineHost, isDrawn: (key: string) => boolean): readonly LaneGroup[] {
+  const [strip, ...devices] = valuesOf(project, track, (automation) => automation !== "never")
     .map(({ label, options }) => ({
       label,
       options: options.flatMap((own) => {
@@ -102,6 +113,8 @@ export const groupsOf = (project: Project, track: LineHost, isDrawn: (key: strin
       }),
     }))
     .filter(({ options }) => options.length > 0);
+  return [...(strip ? [strip] : []), ...macroGroups(track, isDrawn), ...devices];
+}
 /** `track` にしまってある、先 `target` の値。もう無ければ undefined。 */
 export function storedIn(track: LineHost, target: LaneTarget): ParamValue | undefined {
   if (target.type === "track_mix") return track.strip[target.param];
