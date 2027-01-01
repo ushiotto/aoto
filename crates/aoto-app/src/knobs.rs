@@ -475,28 +475,19 @@ impl Knobs {
         // 線だけが動かすことはない。
         let (wholes, knobs): (Vec<&Held>, Vec<&Held>) =
             self.held.iter().partition(|own| own.is_whole());
-        let mut short = Vec::new();
         for own in &knobs {
             let whole = wholes.iter().any(|by| own.is_covered(by, now, &road));
             if whole {
                 let heard = now.performance.in_window(own.heard(&road));
                 done.leave_out_masked(own, now.project, &masked(heard, laid, own.at()).1);
-            } else if let (Err(reason), Some(by)) = (done.draw(own, ground), own.by) {
-                short.push(((own.host, by.r#macro()), reason));
+            } else {
+                done.draw(own, ground);
             }
         }
         for whole in wholes {
             let covered = knobs.iter().filter(|own| own.is_covered(whole, now, &road));
             let covered: Vec<&Held> = covered.copied().collect();
-            let missing = short.iter().find(|own| own.0 == whole.at());
-            let line = match missing {
-                _ if covered.is_empty() => false,
-                Some((at, reason)) => {
-                    done.leave_out(now.project, *at, *reason);
-                    false
-                }
-                None => done.draw(whole, ground) == Ok(true),
-            };
+            let line = !covered.is_empty() && done.draw(whole, ground);
             if line && now.source(whole.host, self.now) == Source::Song {
                 let free = |own: &&&Held| now.line(own.host, own.target).is_none();
                 done.new
@@ -509,7 +500,7 @@ impl Knobs {
 }
 
 impl Lines {
-    /// `own` の線を足す。返すのは、足したか (書くものがなければ、足さない) と、足せなかった理由。
+    /// `own` の線を足す。返すのは、足したか。入らなければ、そのわけも。
     fn draw(
         &mut self,
         own: &Held,
@@ -519,11 +510,11 @@ impl Lines {
             road,
             elapsed,
         }: Ground<'_>,
-    ) -> Result<bool, KnobLeftOutReason> {
+    ) -> bool {
         let at = own.at();
         let Some(value) = now.project.line_value(own.host, own.target) else {
             self.leave_out(now.project, at, KnobLeftOutReason::Gone);
-            return Err(KnobLeftOutReason::Gone);
+            return false;
         };
         let heard = now.performance.in_window(own.heard(road));
         let (heard, hidden) = masked(heard, laid, at);
@@ -541,17 +532,17 @@ impl Lines {
                 (points, own.full.is_some() || missed)
             }
             Written::Until(_, points) => (points, true),
-            Written::Untouched => return Ok(false),
+            Written::Untouched => return false,
             Written::Full => {
                 self.leave_out(now.project, at, KnobLeftOutReason::TooManyPoints);
-                return Err(KnobLeftOutReason::TooManyPoints);
+                return false;
             }
         };
         let lines = now.lines(own.host);
         let is_new = line_to(lines, own.target).is_none();
         if is_new && lines.len() + self.new_lines(now, own.host) >= MAX_ENVELOPES_PER_CLIP {
             self.leave_out(now.project, at, KnobLeftOutReason::TooManyLines);
-            return Err(KnobLeftOutReason::TooManyLines);
+            return false;
         }
         if full {
             self.leave_out(now.project, at, KnobLeftOutReason::TooManyPoints);
@@ -572,7 +563,7 @@ impl Lines {
             },
             since: own.since,
         });
-        Ok(true)
+        true
     }
 
     /// クリップの線が勝つところ `hidden` で動いていたら、そう言う。

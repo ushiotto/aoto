@@ -192,8 +192,8 @@ impl App {
         }
     }
 
-    /// マクロ `whole` と、それに回された先 `own` を書いた線を、`group` に足す。自分の線の要る先が 1 つでも入らなければ、マクロの線も書かない:
-    /// マクロの線だけでは、その先が、聞こえたのと違うものになる。返すのは、書かなかったものと、その理由。
+    /// マクロ `whole` と、それに回された先 `own` を書いた線を、`group` に足す。先の自分の線が先: 新しい線が入らなければ、あとのマクロの線も
+    /// 入らないので、自分の線の要る先を、マクロの線だけが動かすことはない。返すのは、書かなかったものと、その理由。
     fn ready_macro(&self, whole: &Pass, own: &[Pass], group: &mut Group) -> Vec<Refusal> {
         let Ok((_, clip)) = self.place_of(whole) else {
             return vec![(WriteRefusalReason::Gone, Some(whole.own()))];
@@ -206,9 +206,7 @@ impl App {
             refusals.extend(refused.map(|reason| (reason, Some(pass.own()))));
         }
         let mut line = false;
-        if let Some((reason, _)) = refusals.first() {
-            refusals.push((*reason, Some(whole.own())));
-        } else if !covered.is_empty() {
+        if !covered.is_empty() {
             match self.add(whole, group) {
                 Ok(()) => line = true,
                 Err(reason) => refusals.push((reason, Some(whole.own()))),

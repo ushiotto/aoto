@@ -176,6 +176,47 @@ fn a_target_that_the_macro_cannot_speak_for_gets_its_own_line() {
     assert!(line_to(&lines(&rig), whole(&rig)).is_none());
 }
 
+/// マクロを回したあとで、先の 1 つだけを線に戻すと、その先には、戻したところから前の線が鳴る。もう片方は、手が持っていたあいだ、回した値のまま。
+#[test]
+fn a_target_given_back_alone_gets_its_own_line() {
+    let target = LineTargetRef::Macro { r#macro: MACRO };
+    let old = line(LineHome::Song, target, [0.5, 0.75, 0.25]);
+    let mut rig = performing(racked().into_iter().chain([old]));
+    rig.play(BEAT_MS);
+    rig.run(set(0.0));
+    rig.play(BEAT_MS);
+    rig.run(Command::EnvelopeResume {
+        scope: ResumeScope::Value {
+            track: TRACK,
+            target: aim(0),
+        },
+    });
+    rig.play(3 * BEAT_MS / 2);
+    let result = finish(&mut rig);
+    assert_eq!(told(&result), [(true, vec![place(&rig, 0)])]);
+    let project = rig.project();
+    let open = aoto_core::opened(&lines(&rig), &project.tracks[0].racks);
+    let at = |target: usize, beat: f64| {
+        let own = open.iter().find(|own| own.target == place(&rig, target));
+        let points = &own.expect("a line").points;
+        let after = points.partition_point(|own| own.beat <= beat);
+        points[after - 1].value.number().expect("a number")
+    };
+    // 歪みは 24 から 0、音量は -12 から 0。
+    let found = [0.5, 1.5, 2.5, 3.3, 5.0, 7.0].map(|beat| [at(0, beat), at(1, beat)]);
+    assert_eq!(
+        found,
+        [
+            [12.0, -6.0],
+            [24.0, -12.0],
+            [12.0, -12.0],
+            [6.0, -12.0],
+            [6.0, -3.0],
+            [18.0, -9.0]
+        ]
+    );
+}
+
 /// 鳴ったクリップのマクロの線は、曲の線より勝つ。そのところの動きは書かず、先の名前を言う。
 #[test]
 fn a_clip_with_a_line_of_the_macro_keeps_it() {
