@@ -22,25 +22,27 @@
 //!
 //! 線の上では、値はそのまま動く (上からなまらせない)。値が飛ぶところ (hold の段、起動、停止、頭出し、つまみの値へ戻る、計画の中身が
 //! 替わった) だけ、つまみを動かしたときと同じ時間をかけてつなぐ ([`crate::chain::Smoothed::chase`])。飛んだかどうかは、飛ぶところを
-//! いくつ越えたか ([`Segment::breaks`]) で分かる。つなぎの時間で端から端まで動くより急な線は、線の頭での飛びとして扱う
-//! ([`is_steep`])。曲がった線は、急なところだけ ([`bent`])。
+//! 越えたか ([`line::Lane::leaps`]) で分かる。つなぎの時間で端から端まで動くより急な線は、線の頭での飛びとして扱う
+//! ([`line`])。曲がった線は、急なところだけ ([`bent`])。急かどうかは、いま曲が進んでいるテンポで決まる ([`Drive::speed`]): 遅れて読む値も、
+//! 人がテンポを変えたときと同じに、変わったフレームからは、新しいテンポで読む。
 
 mod bent;
+mod line;
 mod run;
 
 use std::sync::Arc;
 
 use aoto_core::{
     Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, Host, LineHome, Master,
-    MixParam, Override, ParamId, ParamValue, PointShape, Range, SampleFrame, SampleRate, Scaling,
-    Smoothing, Track, TrackId,
+    MixParam, Override, ParamId, ParamValue, Range, SampleFrame, SampleRate, Scaling, Smoothing,
+    Track, TrackId,
 };
 
 use crate::lfo::{Instant, SongClock, TrackMods};
 use crate::names::Names;
 use crate::timeline::Timeline;
 
-use bent::{Bent, Piece};
+use line::{Lane, Parts, Place};
 pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
 
 /// 目盛り: つまみの端から端までと、対数か。
@@ -286,235 +288,26 @@ impl Reading {
     }
 }
 
-/// つまみのつなぎ (`scale.ramp` フレームで、多くても端から端まで) より急に動く線か。
-fn is_steep(scale: &Scale, from: f64, to: f64, frames: f64) -> bool {
-    scale.share(from, to) * f64::from(scale.ramp) > frames
-}
-
-/// 区間の中での動き方。
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Shape {
-    Hold,
-    /// 1 tick に動く量。
-    Line(f64),
-    /// 1 tick に掛かる倍率の対数。
-    Curve(f64),
-    /// 曲がった線: `g` tick で、`span * (e^(rate g) - 1)` だけ動く ([`bent`])。
-    Bent {
-        span: f64,
-        rate: f64,
-    },
-    /// 同じく、対数の目盛りのもの: 倍率の対数が、それだけ動く。
-    BentCurve {
-        span: f64,
-        rate: f64,
-    },
-}
-
-/// 線の区間 1 つ。次の区間の頭まで続く。
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Segment {
-    /// クリップか曲の頭からの tick。
-    from: u64,
-    /// 線の頭の tick と、そこの値。曲がった線の急なところのうしろでは、区間の頭より前 ([`bent`])。
-    head: u64,
-    value: ParamValue,
-    /// 線の終わりの値。
-    end: f32,
-    shape: Shape,
-    /// 最初の区間からここまでに、値の飛ぶところがいくつあるか (この区間の頭を含む)。
-    breaks: u32,
-}
-
-impl Segment {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "f32 の 2 つの値のあいだにあるので、あふれない"
-    )]
-    fn at(&self, tick: u64) -> ParamValue {
-        let (Some(start), true) = (self.value.number(), self.shape != Shape::Hold) else {
-            return self.value;
-        };
-        let start = f64::from(start);
-        let gone = tick.saturating_sub(self.head) as f64;
-        let value = match self.shape {
-            Shape::Hold => start,
-            Shape::Line(slope) => start + slope * gone,
-            Shape::Curve(rate) => start * (rate * gone).exp(),
-            Shape::Bent { span, rate } => start + span * (rate * gone).exp_m1(),
-            Shape::BentCurve { span, rate } => start * (span * (rate * gone).exp_m1()).exp(),
-        };
-        let end = f64::from(self.end);
-        // 計算の丸めで、書いた値の範囲から出ない。
-        ParamValue::Number(value.clamp(start.min(end), start.max(end)) as f32)
-    }
-}
-
-/// エンベロープ 1 つの線。
-#[derive(Debug, PartialEq)]
-struct Lane {
-    target: Automated,
-    segments: Box<[Segment]>,
-    /// ループを折り返すところで、値が飛ばないか。
-    seamless: bool,
-}
-
-impl Lane {
-    /// 長さ `length` tick のクリップの線。確保する (制御側で呼ぶ)。
-    fn new(envelope: &Envelope, length: u64, frame_ticks: f64, rate: SampleRate) -> Self {
-        let target = envelope.target;
-        let scale = Scale::of(target, rate);
-        let mut points: Vec<Point> = Vec::new();
-        for point in envelope.points.iter() {
-            let Ok(beat) = Beats::from_f64(point.beat) else {
-                continue;
-            };
-            // 1 tick より近い点は、あとのものだけが残る。
-            points.pop_if(|(tick, ..)| *tick == beat.ticks());
-            points.push((beat.ticks(), point.value, point.shape));
-        }
-        let mut segments: Vec<Segment> = Vec::with_capacity(points.len() + 1);
-        // 鳴る範囲に点が 1 つもなければ (クリップを短くして、どれも隠れた)、動かさない。
-        let mut heard = points.first().filter(|(tick, ..)| *tick < length);
-        if let Some((_, value, _)) = heard.take_if(|(tick, ..)| *tick > 0) {
-            segments.push(Segment {
-                from: 0,
-                head: 0,
-                value: *value,
-                end: value.number().unwrap_or(0.0),
-                shape: Shape::Hold,
-                breaks: 0,
-            });
-        }
-        let next = points.iter().skip(1).map(Some).chain([None]);
-        for (own, next) in points.iter().zip(next) {
-            if own.0 >= length {
-                break;
-            }
-            let made = pieces(own, next, scale, (length, frame_ticks));
-            for (gone, value, end, shape) in made.into_iter().flatten() {
-                let from = own.0 + gone;
-                let mut made = Segment {
-                    from,
-                    head: own.0,
-                    value,
-                    end,
-                    shape,
-                    breaks: 0,
-                };
-                if let Some(last) = segments.last() {
-                    let meets = meets(scale, last.at(from), made.at(from));
-                    made.breaks = last.breaks + u32::from(!meets);
-                }
-                segments.push(made);
-            }
-        }
-        let ends = segments.last().zip(segments.first());
-        Self {
-            target,
-            seamless: ends.is_none_or(|(last, first)| meets(scale, last.at(length), first.at(0))),
-            segments: segments.into_boxed_slice(),
-        }
-    }
-
-    /// `tick` のある区間の番号。`near` は、前に読んだ区間。
-    fn seek(&self, near: usize, tick: u64) -> usize {
-        for at in [near, near + 1] {
-            let own = self.segments.get(at).is_some_and(|own| own.from <= tick);
-            let next = self.segments.get(at + 1);
-            if own && next.is_none_or(|next| tick < next.from) {
-                return at;
-            }
-        }
-        let after = self.segments.partition_point(|own| own.from <= tick);
-        after.saturating_sub(1)
-    }
-
-    /// 飛ぶところの数。
-    fn breaks(&self) -> u32 {
-        self.segments.last().map_or(0, |last| last.breaks)
-    }
-}
-
-/// 点と、次の点までの動き方。
-type Point = (u64, ParamValue, PointShape);
-
-/// 点 `own` から次の点までの区間。曲がった線の急なところだけは、2 つに分かれる ([`bent`])。
-fn pieces(
-    own: &Point,
-    next: Option<&Point>,
-    scale: Option<Scale>,
-    (length, frame_ticks): (u64, f64),
-) -> [Option<Piece>; 2] {
-    let &(from, value, shape) = own;
-    let hold = |end: f32| [Some((0, value, end, Shape::Hold)), None];
-    let ends = value.number().zip(next).zip(scale);
-    let (Some(((start, &(until, to, _)), scale)), PointShape::Line(bend)) = (ends, shape) else {
-        return hold(value.number().unwrap_or(0.0));
-    };
-    let to = to.number().unwrap_or(start);
-    let gone = until.saturating_sub(from);
-    let (ticks, heard) = (gone as f64, length.min(until).saturating_sub(from));
-    let (a, b) = (f64::from(start), f64::from(to));
-    if let Some(rate) = bend.rate(b > a).filter(|_| start.to_bits() != to.to_bits()) {
-        let line = Bent {
-            from: a,
-            to: b,
-            bend,
-            rate,
-            ticks: gone.max(1),
-        };
-        return line.pieces(&scale, frame_ticks, heard);
-    }
-    // 終わりより後ろの点は鳴らないが、そこへ向かう線は、終わりまで書いたとおりに引く。
-    let shown = scale.between(a, b, heard as f64 / ticks.max(1.0));
-    if is_steep(&scale, a, b, ticks / frame_ticks) {
-        [
-            Some((0, ParamValue::Number(shown), shown, Shape::Hold)),
-            None,
-        ]
-    } else if start.to_bits() == to.to_bits() {
-        hold(to)
-    } else if scale.log.is_some() {
-        [
-            Some((0, value, to, Shape::Curve((b / a).ln() / ticks))),
-            None,
-        ]
-    } else {
-        [Some((0, value, to, Shape::Line((b - a) / ticks))), None]
-    }
-}
-
-/// 続けて鳴らして、飛ばない値か (計算の丸めの違いは、飛びではない)。
-fn meets(scale: Option<Scale>, before: ParamValue, after: ParamValue) -> bool {
-    match (scale, before.number(), after.number()) {
-        (Some(scale), Some(a), Some(b)) => {
-            a.to_bits() == b.to_bits() || scale.share(a.into(), b.into()) < 1e-6
-        }
-        _ => before == after,
-    }
-}
-
 /// クリップ 1 つか、トラック 1 つの曲の時間の線。
 #[derive(Debug, PartialEq)]
 pub(crate) struct Lanes(Vec<Lane>);
 
 impl Lanes {
-    /// `clip` の線。1 フレームは `frame_ticks` tick。確保する (制御側で呼ぶ)。
-    pub(crate) fn new(clip: &Clip, frame_ticks: f64, rate: SampleRate) -> Self {
+    /// `clip` の線。確保する (制御側で呼ぶ)。
+    pub(crate) fn new(clip: &Clip, rate: SampleRate) -> Self {
         let length = crate::timeline::Playback::looping(clip).loop_length();
-        Self::of(&clip.envelopes, length.ticks(), frame_ticks, rate)
+        Self::of(&clip.envelopes, length.ticks(), rate)
     }
 
     /// 曲の時間の線 `lines`。曲に終わりはないので、どの点も鳴る。確保する (制御側で呼ぶ)。
-    pub(crate) fn along_the_song(lines: &[Envelope], frame_ticks: f64, rate: SampleRate) -> Self {
-        Self::of(lines, u64::MAX, frame_ticks, rate)
+    pub(crate) fn along_the_song(lines: &[Envelope], rate: SampleRate) -> Self {
+        Self::of(lines, u64::MAX, rate)
     }
 
-    fn of(lines: &[Envelope], length: u64, frame_ticks: f64, rate: SampleRate) -> Self {
+    fn of(lines: &[Envelope], length: u64, rate: SampleRate) -> Self {
         let all = lines.iter();
-        let all = all.map(|own| Lane::new(own, length, frame_ticks, rate));
-        Self(all.filter(|own| !own.segments.is_empty()).collect())
+        let all = all.map(|own| Lane::new(own, length, rate));
+        Self(all.filter(|own| !own.is_empty()).collect())
     }
 
     /// `target` を動かす線の番号。
@@ -967,6 +760,8 @@ pub(crate) struct Drive<'a> {
     pub(crate) mods: &'a TrackMods,
     /// 計画の印。
     pub(crate) stamp: u64,
+    /// いま曲が 1 フレームに進む tick。
+    pub(crate) speed: f64,
 }
 
 impl Drive<'_> {
@@ -998,8 +793,9 @@ pub(crate) enum Motion {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cursor {
     target: Automated,
-    /// 最後に読んだ計画の印。
+    /// 最後に読んだ計画の印と、そのとき曲が 1 フレームに進んだ tick。
     stamp: u64,
+    speed: f64,
     /// 最後に読んだ時計と、その値。エンベロープが動かしていなければ `None`。
     seen: Option<(Tick, ParamValue)>,
     /// いまの計画で、この線のないことが分かっているクリップ (同じクリップを、毎フレーム探さない)。
@@ -1008,10 +804,11 @@ pub(crate) struct Cursor {
     song: Option<Spot>,
     /// いまの計画で、手のものになっている起動 (計画が替わったときに 1 度だけ引く: 上書きの数は、フレームの仕事に入らない)。
     by_hand: [Option<u64>; 2],
-    /// `seen` の線の場所と、区間と、そこまでに飛んだ数。
+    /// `seen` の線の場所と、その中の場所。
     lane: Spot,
-    segment: usize,
-    breaks: u32,
+    at: Place,
+    /// `at` の線の、`speed` での区間。線の場所かテンポが変わったら、消す。
+    parts: Parts,
     /// いまの計画の、この値を揺らす LFO の場所と、最後に揺らしたときのこと。
     knob: Option<usize>,
     swung: Option<Swung>,
@@ -1032,13 +829,14 @@ impl Cursor {
         Self {
             target,
             stamp: 0,
+            speed: 0.0,
             seen: None,
             lacks: None,
             song: None,
             by_hand: [None; 2],
             lane: (LineHome::Song, 0),
-            segment: 0,
-            breaks: 0,
+            at: (0, 0),
+            parts: [None; 2],
             knob: None,
             swung: None,
         }
@@ -1050,9 +848,14 @@ impl Cursor {
     }
 
     /// `lanes` と `mods` に替わり、つまみの値が `stored` になっても、前のフレームで読んだ値が同じか (読んでいなければ、曲の線と
-    /// LFO の有無と、手のものかが同じか)。
-    pub(crate) fn keeps(&self, lanes: &TrackLanes, mods: &TrackMods, stored: f32) -> bool {
-        self.keeps_line(lanes) && self.keeps_sway(mods, stored)
+    /// LFO の有無と、手のものかが同じか)。`speed` は [`Drive::speed`]。
+    pub(crate) fn keeps(
+        &self,
+        (lanes, speed): (&TrackLanes, f64),
+        mods: &TrackMods,
+        stored: f32,
+    ) -> bool {
+        self.keeps_line(lanes, speed) && self.keeps_sway(mods, stored)
     }
 
     fn keeps_sway(&self, mods: &TrackMods, stored: f32) -> bool {
@@ -1068,7 +871,7 @@ impl Cursor {
         knob.swing(base, own.now).to_bits() == own.value.to_bits()
     }
 
-    fn keeps_line(&self, lanes: &TrackLanes) -> bool {
+    fn keeps_line(&self, lanes: &TrackLanes, speed: f64) -> bool {
         let song = lanes.find(LineHome::Song, self.target);
         if self.by_hand != lanes.hands_on(self.target) || self.song.is_some() != song.is_some() {
             return false;
@@ -1078,7 +881,8 @@ impl Cursor {
         };
         lanes.find(seen.home, self.target).is_some_and(|lane| {
             let mut reader = *self;
-            reader.lane = lane;
+            reader.turn_to(lane);
+            reader.speed = speed;
             reader.value(lanes, seen) == Some(value)
         })
     }
@@ -1110,12 +914,23 @@ impl Cursor {
         late: u32,
         stored: impl FnOnce() -> f32,
     ) -> Motion {
-        let replaced = drive.is_some_and(|drive| drive.stamp != self.stamp);
+        let replaced = drive.is_some_and(|drive| !self.knows(&drive));
         let line = self.read_line(drive, at, late, replaced);
         if self.knob.is_none() && self.swung.is_none() {
             return line;
         }
         self.sway(drive, (at, late), stored(), (line, replaced))
+    }
+
+    /// `drive` の計画とテンポで、もう読んだか。
+    fn knows(&self, drive: &Drive<'_>) -> bool {
+        drive.stamp == self.stamp && drive.speed.to_bits() == self.speed.to_bits()
+    }
+
+    /// 線の場所を `lane` にする。
+    const fn turn_to(&mut self, lane: Spot) {
+        self.lane = lane;
+        self.parts = [None; 2];
     }
 
     /// エンベロープを読んだ結果 `line` に、LFO の揺れを足す。
@@ -1171,7 +986,7 @@ impl Cursor {
         }
     }
 
-    /// エンベロープだけを読む: 鳴っているクリップの線か、なければ、鳴らしている曲の線。`replaced` なら、前のフレームから計画が替わっている。
+    /// エンベロープだけを読む: 鳴っているクリップの線か、なければ、鳴らしている曲の線。`replaced` なら、前のフレームから、計画かテンポが替わっている。
     #[inline]
     fn read_line(
         &mut self,
@@ -1214,7 +1029,7 @@ impl Cursor {
         let seen = self.seen.map(|(seen, _)| seen);
         let seen = seen.filter(|seen| !changed && seen.home == tick.home);
         if seen.is_none() {
-            self.lane = match tick.home {
+            let lane = match tick.home {
                 LineHome::Song => self.song?,
                 LineHome::Clip(clip) => {
                     if self.lacks == Some(clip) {
@@ -1225,18 +1040,20 @@ impl Cursor {
                     found?
                 }
             };
+            self.turn_to(lane);
         }
-        let before = self.breaks;
+        let before = self.at;
         let value = self.value(lanes, tick)?;
         let jumps = seen
             .is_none_or(|seen| seen.run != tick.run || self.crosses(lanes, (seen, before), tick));
         Some(((tick, value), jumps))
     }
 
-    /// 計画が替わった: 計画から 1 度だけ引くものを引き直す。返すのは、前のフレームの値が、新しい線では違うか (違えば、つなぐ)。
+    /// 計画かテンポが替わった: 計画から 1 度だけ引くものを引き直す。返すのは、前のフレームの値が、新しい線では違うか (違えば、つなぐ)。
     #[cold]
     fn take_plan(&mut self, drive: Drive<'_>) -> bool {
-        self.stamp = drive.stamp;
+        (self.stamp, self.speed) = (drive.stamp, drive.speed);
+        self.parts = [None; 2];
         self.lacks = None;
         self.song = drive.lanes.find(LineHome::Song, self.target);
         self.by_hand = drive.lanes.hands_on(self.target);
@@ -1246,7 +1063,7 @@ impl Cursor {
         };
         let lane = drive.lanes.find(seen.home, self.target);
         !lane.is_some_and(|lane| {
-            self.lane = lane;
+            self.turn_to(lane);
             self.value(drive.lanes, seen) == Some(value)
         })
     }
@@ -1255,37 +1072,51 @@ impl Cursor {
     /// 最後に越えた点から先の値: その拍のノートも、同じフレームで鳴る。
     fn value(&mut self, lanes: &TrackLanes, tick: Tick) -> Option<ParamValue> {
         let lane = lanes.lane(self.lane)?;
-        self.segment = lane.seek(self.segment, tick.end);
-        let last = lane.segments.get(self.segment)?;
-        self.breaks = last.breaks;
+        let found = lane.seek(self.at.0, tick.end);
+        if found != self.at.0 || self.parts[0].is_none() {
+            self.parts = lane.parts(found, self.speed);
+        }
+        let [own, second] = self.parts;
+        let second = second.filter(|second| second.from <= tick.end);
+        self.at = (found, usize::from(second.is_some()));
+        let last = second.or(own)?;
         let turns = tick.end_lap != tick.lap;
         if !turns && last.from <= tick.at {
             return Some(last.at(tick.at));
         }
-        let first = lane.segments.get(lane.seek(self.segment, tick.at))?;
-        let breaks = if turns {
-            !lane.seamless || last.breaks != 0 || first.breaks != lane.breaks()
+        let found = lane.seek(found, tick.at);
+        let [own, second] = lane.parts(found, self.speed);
+        let second = second.filter(|second| second.from <= tick.at);
+        let place = (found, usize::from(second.is_some()));
+        let first = second.or(own)?;
+        let leaps = if turns {
+            !lane.is_seamless(self.speed)
+                || lane.leaps((0, 0), self.at, self.speed)
+                || lane.leaps(place, lane.last(self.speed), self.speed)
         } else {
-            first.breaks != last.breaks
+            lane.leaps(place, self.at, self.speed)
         };
-        Some(if breaks {
+        Some(if leaps {
             last.at(last.from)
         } else {
             first.at(tick.at)
         })
     }
 
-    /// `seen` の終わり (そこまでに `before` 回飛んだ) から、いま読んだ `tick` の終わりまでに、値の飛ぶところを越えたか。
-    fn crosses(&self, lanes: &TrackLanes, (seen, before): (Tick, u32), tick: Tick) -> bool {
-        if seen.end_lap == tick.end_lap {
-            return before != self.breaks;
+    /// `seen` の終わり (線の中の場所 `before`) から、いま読んだ `tick` の終わりまでに、値の飛ぶところを越えたか。
+    fn crosses(&self, lanes: &TrackLanes, (seen, before): (Tick, Place), tick: Tick) -> bool {
+        if seen.end_lap == tick.end_lap && before == self.at {
+            return false;
         }
         let lane = lanes.lane(self.lane);
         lane.is_none_or(|lane| {
+            if seen.end_lap == tick.end_lap {
+                return lane.leaps(before, self.at, self.speed);
+            }
             tick.end_lap != seen.end_lap + 1
-                || !lane.seamless
-                || self.breaks != 0
-                || before != lane.breaks()
+                || !lane.is_seamless(self.speed)
+                || lane.leaps((0, 0), self.at, self.speed)
+                || lane.leaps(before, lane.last(self.speed), self.speed)
         })
     }
 }
