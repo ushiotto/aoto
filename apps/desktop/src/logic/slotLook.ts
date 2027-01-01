@@ -29,8 +29,8 @@ export interface SlotLook {
   classes: string;
   /** 読み上げる名前。 */
   label: string;
-  /** 重ねると出る説明。 */
-  title: string;
+  /** ポインターを重ねると出る説明。null なら、クリップを作る操作の名前とキー。 */
+  title: string | null;
   selected: boolean;
   recording: boolean;
   /** クリップの名前と、その前に出す印。空なら null。 */

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Focus } from "./keyPress";
-import { resolve } from "./keymap";
+import { resolve } from "../test/defaultKeys";
 import { SLICE_KEYS } from "./keymapSlice";
 import { LOCAL_OPS } from "./localOp";
 

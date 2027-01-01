@@ -1,7 +1,7 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { TakeActions } from "../hooks/useTakes";
 import type { MeterFeed } from "../hooks/useMeters";
 import { barText, lengthText, liveText } from "../logic/recordingText";
-import { tooltipOf } from "../logic/keyHelp";
 import type { Recording, TakeResult, View } from "../types";
 import { LevelMeter } from "./LevelMeter";
 import { OpButton } from "./OpButton";
@@ -41,6 +41,7 @@ function Live({
   takes,
   meters,
 }: Pick<RecordingBarProps, "view" | "takes" | "meters"> & { recording: Recording }) {
+  const { tooltipOf } = useKeyNames();
   const { stoppable } = liveText(recording, view);
   return (
     <>
@@ -63,6 +64,7 @@ function Live({
 }
 
 function Result({ result, takes }: { result: TakeResult; takes: TakeActions }) {
+  const { tooltipOf } = useKeyNames();
   return (
     <>
       <OpButton

@@ -2,7 +2,7 @@
 // モデルは持たない: 送られた Command が台本 (window.aotoStage.steps) の次の手なら、台本に書いてある結果を返す。
 // 結果は Rust のモデルが作ったもの (crates/aoto-harness/tests/gui_scripts.rs)。
 import { aftermathOf } from "./stepAftermath";
-import { expectsCurrent, isAudio, isJob, isOwnRead } from "./fakeOps";
+import { answerKeys, expectsCurrent, isAudio, isJob, isKeys, isOwnRead } from "./fakeOps";
 import type { AudioRequest, DocumentRequest, JobRequest } from "./fakeOps";
 import { performances } from "./fakePerformances";
 import type * as Api from "../src/api";
@@ -155,7 +155,9 @@ function performed(request: Request): Promise<Outcome> {
   const current = stage();
   if (request.op === "show") return Promise.resolve({ ok: true, view: given(current.view) });
   if (isOwnRead(request)) return refuse("rejected", `${request.op} は、read で送ってください。`);
-  current.received.push(request);
+  // 開いたときに 1 度、ひとりでに読む。操作が送ったものには数えない。
+  if (request.op !== "keys") current.received.push(request);
+  if (isKeys(request)) return Promise.resolve(answerKeys(request, given(current.view)));
   if (isJob(request)) {
     return (
       answerScripted(current, request) ??

@@ -1,4 +1,4 @@
-import { tooltipOf } from "../logic/keyHelp";
+import { useKeyNames } from "../hooks/useKeys";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -9,6 +9,7 @@ interface Props {
 
 /** セッションの画面と曲の画面を切り替えるボタン。どちらが開いているかは、`aria-pressed` でも言う。 */
 export function PageButtons({ song, show }: Props) {
+  const { tooltipOf } = useKeyNames();
   return (
     <span className="pages">
       <OpButton

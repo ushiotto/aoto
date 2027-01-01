@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { jobName, jobText } from "../logic/jobs";
-import { tooltipOf } from "../logic/keyHelp";
 import type { Job, JobId } from "../types";
 import { OpButton } from "./OpButton";
 
@@ -11,6 +11,7 @@ interface Props {
 
 /** 進んでいる仕事の進み具合と、やめるボタン。下の帯と、仕事を待っているダイアログに出す。 */
 export function JobProgress({ job, cancel }: Props) {
+  const { tooltipOf } = useKeyNames();
   if (job === null) return null;
   const text = jobText(job);
   return (

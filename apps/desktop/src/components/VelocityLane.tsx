@@ -1,7 +1,7 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { movingIn } from "../logic/rollDrag";
 import type { NoteDrag } from "../hooks/useNoteDrag";
 import { keyArea, keyNote, keyPlays } from "../logic/keyFocus";
-import { shortcutOf } from "../logic/keyHelp";
 import { isChosen, type NoteChoice } from "../logic/noteChoice";
 import { noteName, VELOCITY_HEIGHT, velocityBarHeight, velocityLefts } from "../logic/rollMath";
 import type { Clip } from "../types";
@@ -13,11 +13,10 @@ interface Props {
   choice: NoteChoice | null;
 }
 
-/** 棒に効くキー (登録簿から)。 */
-const LOUDER_KEYS = `${shortcutOf("note_louder")} で変える (${shortcutOf("note_louder_ten")} で 10 ずつ)`;
-
 /** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグするか、フォーカスして ↑↓ で強さを変える。和音の棒は、横に並ぶ。 */
 export function VelocityLane({ clip, noteDrag, choice }: Props) {
+  const { shortcutOf } = useKeyNames();
+  const keys = `${shortcutOf("note_louder")} で変える (${shortcutOf("note_louder_ten")} で 10 ずつ)`;
   const { drag, shown, begin, handlers } = noteDrag;
   const moving = movingIn(drag);
   const lefts = velocityLefts(shown, clip.length_beats);
@@ -39,7 +38,7 @@ export function VelocityLane({ clip, noteDrag, choice }: Props) {
             aria-valuemin={1}
             aria-valuemax={127}
             aria-valuenow={note.velocity}
-            title={`${noteName(note.pitch)} · 強さ ${note.velocity} — ${LOUDER_KEYS}`}
+            title={`${noteName(note.pitch)} · 強さ ${note.velocity} — ${keys}`}
             style={{ left: lefts.get(note.id) }}
             onPointerDown={begin("velocity", note.id)}
             {...keyNote(note.id)}

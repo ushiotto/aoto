@@ -20,16 +20,16 @@ export interface Chord {
   key: string;
   meta?: true;
   shift?: true;
-  /** Option。矢印と Enter とだけ使う: 文字のキーは、Option で別の文字になる。 */
+  /** Option。名前のあるキー (矢印、Enter、F1 など) とだけ使う: 文字のキーは、Option で別の文字になる。 */
   alt?: true;
 }
 
 /** 変換中 (日本語入力) のキーか。変換中のキーは、どの操作にも当てない。 */
 export const isComposing = (press: Press): boolean => press.isComposing || press.keyCode === 229;
 
-/** 押したキーを、表のキーの書き方にする。Ctrl と、矢印と Enter のほかの Option を使う操作は無いので、押されていれば null。 */
+/** 押したキーを、表のキーの書き方にする。Ctrl を使う操作と、Option と文字の組は無いので、押されていれば null。 */
 export function chordOf(press: Press): Chord | null {
-  if (press.ctrlKey || (press.altKey && press.key !== "Enter" && !press.key.startsWith("Arrow"))) return null;
+  if (press.ctrlKey || (press.altKey && press.key.length === 1)) return null;
   const name = press.key.length === 1 ? press.key.toLowerCase() : press.key;
   return {
     key: name,

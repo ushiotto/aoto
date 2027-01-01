@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { keyText } from "./keyText";
+import { OPERATIONS } from "./keymap";
+import { chordsOf, keyText } from "./keyText";
 
 test("a press is written with its modifiers in one order, and a sign without shift", () => {
   expect(keyText({ key: "s", meta: true, shift: true })).toBe("cmd+shift+s");
@@ -8,4 +9,12 @@ test("a press is written with its modifiers in one order, and a sign without shi
   expect(keyText({ key: "?", meta: true, shift: true })).toBe("cmd+?");
   expect(keyText({ key: "+", meta: true })).toBe("cmd++");
   expect(keyText({ key: " ", shift: true })).toBe("shift+space");
+});
+
+test("every default key can be read back from its text", () => {
+  for (const chord of OPERATIONS.flatMap(({ chords }) => chords)) {
+    const text = keyText(chord);
+    expect(chordsOf(text), text).toContainEqual(chord);
+    for (const read of chordsOf(text)) expect(keyText(read)).toBe(text);
+  }
 });

@@ -1,8 +1,15 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Action } from "../logic/action";
 import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
-import { resolve } from "../logic/keymap";
-import { createNoteClipboard, inRoll, type Effect, type KeyState, type UiOp } from "../logic/keyPress";
+import {
+  createNoteClipboard,
+  inRoll,
+  resolveIn,
+  type Effect,
+  type KeyState,
+  type Operation,
+  type UiOp,
+} from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
 import type { Slot } from "../logic/slots";
 import { showKeptFocus } from "./useFocusKeeper";
@@ -11,6 +18,8 @@ import { KEY_TARGETS } from "./useKeyTarget";
 
 /** キーの操作が動かすもの。どれも、画面のボタンが使うのと同じ口。 */
 interface Wiring extends KeyState {
+  /** いまのキーの付いた、操作の表 (src/hooks/useKeys.ts)。 */
+  operations: readonly Operation[];
   /** ダイアログが出ているか (出ているあいだ、うしろの画面のキーは効かない)。 */
   modal: boolean;
   preferences: boolean;
@@ -98,6 +107,10 @@ export function useKeyboard(wiring: Wiring): void {
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const path = seenFrom(event.target instanceof Element ? event.target : null);
+    if (KEY_TARGETS.typed(event, targetsOn(path))) {
+      event.preventDefault();
+      return;
+    }
     const verdict = down(event, path);
     if (verdict === "swallow") {
       event.preventDefault();
@@ -108,7 +121,7 @@ export function useKeyboard(wiring: Wiring): void {
     KEY_TARGETS.pressed(event.key, targetsOn(path), event.repeat);
     const focus = focusOf(path, wiring.modal, KEY_TARGETS);
     const there = inRoll(focus.area) ? wiring.roll : wiring;
-    const resolved = resolve(event, focus, { ...wiring, view: there.view, clipboard });
+    const resolved = resolveIn(wiring.operations, event, focus, { ...wiring, view: there.view, clipboard });
     if (resolved === null && verdict === "pass") return;
     event.preventDefault();
     if (resolved !== null) taken();

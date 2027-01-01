@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { TakeActions } from "../hooks/useTakes";
-import { tooltipOf } from "../logic/keyHelp";
 import { notingText } from "../logic/noting";
 import type { View } from "../types";
 import { OpButton } from "./OpButton";
@@ -13,6 +13,7 @@ interface Props {
 
 /** 弾いた音をノートに録る帯: 進んでいるあいだは、弾いた数と、終えるボタン。終わったら、置いたところと数を、片づけるまで出す。 */
 export function NotingBar({ view, putAway, takes }: Props) {
+  const { tooltipOf } = useKeyNames();
   const { note_recording: live, note_recorded: result } = view;
   const text = notingText(view, putAway);
   if (text === null) return null;

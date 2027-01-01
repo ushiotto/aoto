@@ -8,7 +8,7 @@ import { Lists, type Listing } from "./Lists";
 import { RecoveryDialog } from "./RecoveryDialog";
 import { Shortcuts } from "./Shortcuts";
 
-type Choosing = "shortcuts" | "chooseClose" | "chooseConflict" | "recoveries" | "showShortcuts" | "cancelJob";
+type Choosing = "shortcuts" | "keys" | "chooseClose" | "chooseConflict" | "recoveries" | "showShortcuts" | "cancelJob";
 
 /**
  * 画面の上に重ねるもの。1 度に 1 つだけ: 保存の競合 (閉じる途中の保存でも、こちらが先)、窓を閉じる手順、
@@ -36,6 +36,7 @@ export function Overlays({ session }: { session: Dialogs & Listing & Pick<Sessio
   if (!session.shortcuts) return <Lists session={session} progress={progress} />;
   return (
     <Shortcuts
+      keys={session.keys}
       close={() => {
         session.showShortcuts(false);
       }}

@@ -1,7 +1,8 @@
 // キーの登録簿 (src/logic/keymap.ts) を、人が読む形にする: ボタンのツールチップ、ショートカットの一覧、docs/shortcuts.md。
 // どれも表から作る (キーを、ここにも部品にも書かない)。
 import { FILE_CLI } from "./cliFiles";
-import { OPERATIONS } from "./keymap";
+import { sameChord } from "./chord";
+import { chordsOf, isSign } from "./keyText";
 import { type Chord, TAB_THEN_ENTER, type Area, type Operation, type Produces } from "./keyPress";
 
 const KEY_NAMES: Readonly<Record<string, string>> = {
@@ -22,6 +23,13 @@ export function formatChord(chord: Chord): string {
   const name = KEY_NAMES[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
   return `${chord.alt === true ? "⌥" : ""}${chord.shift === true ? "⇧" : ""}${chord.meta === true ? "⌘" : ""}${name}`;
 }
+
+/** 文字で書いたキー (`cmd+shift+s`) の表示 (`⇧⌘S`)。 */
+export const keyName = (text: string): string =>
+  chordsOf(text)
+    .slice(0, 1)
+    .map((chord) => formatChord(chord))
+    .join("");
 
 export const AREA_NAMES: Readonly<Record<Area, string>> = {
   global: "どこでも",
@@ -74,22 +82,36 @@ function cliOf(produces: Produces): string {
   }
 }
 
-function whereOf(operation: Operation): string {
-  if (operation.produces.kind === "pointer" && operation.chords.length === 0) return operation.produces.how;
-  if (operation.chords.length === 0)
-    return operation.produces.kind === "request" ? operation.produces.how : TAB_THEN_ENTER;
-  return operation.areas.map((area) => AREA_NAMES[area]).join("・");
+/** 文の中の `{clip_cut}` を、その操作のいまのキーにする。人が替えられるキーは、文に直には書かない (src/logic/keyGuard.ts)。 */
+const withKeys = (text: string, operations: readonly Operation[]): string =>
+  text.replaceAll(/\{(\w+)\}/gu, (_, id: string) => shortcutOf(id, operations));
+
+function whereOf(operation: Operation, operations: readonly Operation[]): string {
+  const { produces } = operation;
+  // 人がキーをなくしても、効く場所は残る。
+  if (operation.areas.length > 0) return operation.areas.map((area) => AREA_NAMES[area]).join("・");
+  return produces.kind === "pointer" || produces.kind === "request"
+    ? withKeys(produces.how, operations)
+    : TAB_THEN_ENTER;
 }
 
-const keysOf = ({ chords }: Operation): string => chords.map((chord) => formatChord(chord)).join(" / ");
+/** 人が付けた記号のキーは、⇧ のない形とある形の 2 つになる (src/logic/keyText.ts の `chordsOf`)。見せるのは、前のほうだけ。 */
+const isTwin = (chord: Chord, before: Chord | undefined): boolean =>
+  before !== undefined && isSign(chord.key) && before.shift !== true && sameChord({ ...before, shift: true }, chord);
+
+const keysOf = ({ chords }: Operation): string =>
+  chords
+    .filter((chord, at) => !isTwin(chord, chords[at - 1]))
+    .map((chord) => formatChord(chord))
+    .join(" / ");
 
 /** 一覧 (ショートカットの欄、docs/shortcuts.md) の行。表の順。 */
-export function shortcutRows(operations: readonly Operation[] = OPERATIONS): ShortcutRow[] {
+export function shortcutRows(operations: readonly Operation[]): ShortcutRow[] {
   return operations.map((operation) => ({
     id: operation.id,
     label: operation.label,
     keys: keysOf(operation),
-    where: whereOf(operation),
+    where: whereOf(operation, operations),
     cli: cliOf(operation.produces),
   }));
 }
@@ -98,14 +120,17 @@ export function shortcutRows(operations: readonly Operation[] = OPERATIONS): Sho
 const operationOf = (id: string, operations: readonly Operation[]) =>
   operations.find((operation) => operation.id === id);
 
-/** その操作のキー (`⌘Z`)。キーが無ければ・知らない名前なら、空。 */
-export function shortcutOf(id: string, operations: readonly Operation[] = OPERATIONS): string {
+/** 人がキーをなくした操作の、文の中での書き方。 */
+const KEYLESS = "(キーなし)";
+
+/** 文の中に書く、その操作のキー (`⌘Z`)。 */
+export function shortcutOf(id: string, operations: readonly Operation[]): string {
   const operation = operationOf(id, operations);
-  return operation === undefined ? "" : keysOf(operation);
+  return (operation === undefined ? "" : keysOf(operation)) || KEYLESS;
 }
 
 /** ボタンのツールチップ: 操作の名前と、キー (`保存 (⌘S)`)。 */
-export function tooltipOf(id: string, operations: readonly Operation[] = OPERATIONS): string {
+export function tooltipOf(id: string, operations: readonly Operation[]): string {
   const operation = operationOf(id, operations);
   if (operation === undefined) return "";
   const keys = keysOf(operation);
@@ -122,7 +147,7 @@ const cell = (text: string) => (text === "" ? "—" : text.replaceAll("|", "\\|"
 const code = (text: string) => (text === "" ? "—" : `\`${cell(text)}\``);
 
 /** docs/shortcuts.md の表 (Markdown)。手で書かない: この表から作り、テストが比べる (src/test/shortcutsDoc.test.ts)。 */
-export function shortcutMarkdown(operations: readonly Operation[] = OPERATIONS): string {
+export function shortcutMarkdown(operations: readonly Operation[]): string {
   const rows = shortcutRows(operations).map(
     (row) => `| ${cell(row.label)} | ${cell(row.keys)} | ${cell(row.where)} | ${code(row.cli)} |`,
   );

@@ -1,5 +1,5 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { Action } from "../logic/action";
-import { tooltipOf } from "../logic/keyHelp";
 import { toggleArm } from "../logic/mixer";
 import type { Track } from "../types";
 import { OpButton } from "./OpButton";
@@ -19,6 +19,7 @@ interface Props {
  * フォーカスは動かない。
  */
 export function RecordButton({ track, label, why, record, run }: Props) {
+  const { tooltipOf } = useKeyNames();
   return track.strip.armed ? (
     <OpButton
       operation="record_start"

@@ -1369,6 +1369,18 @@ mod tests {
         report(vec![case])
     }
 
+    /// どのブロックも、締め切りの半分で終わった計測。締め切りとの比べ方を確かめるのに使う: 測ったままの時間だと、混んだ Mac では、
+    /// はじめから締め切りを超えていることがある。
+    fn on_time() -> Report {
+        let mut report = measured();
+        for block in &mut report.cases[0].blocks {
+            block.median_block_us = block.deadline_us / 2.0;
+            block.worst_block_us = block.deadline_us / 2.0;
+            block.worst_block_load = 0.5;
+        }
+        report
+    }
+
     #[test]
     fn every_case_builds_and_has_a_plan_that_divides_into_whole_blocks() {
         let names = case_names().expect("names");
@@ -1468,7 +1480,7 @@ mod tests {
         assert_eq!(measure("x", &playing, silent), Err(MeasureError::NotSilent));
 
         // 中央値が締め切りを超えたブロックは失敗になる (worst だけが超えても失敗にはしない)。
-        let mut blocks = measured().cases[0].blocks.clone();
+        let mut blocks = on_time().cases[0].blocks.clone();
         blocks[0].worst_block_us = blocks[0].deadline_us * 2.0;
         assert_eq!(first_late(&blocks), None);
         blocks[1].median_block_us = blocks[1].deadline_us + 1.0;
@@ -1583,7 +1595,7 @@ mod tests {
 
     #[test]
     fn slower_rendering_later_blocks_more_memory_and_missed_deadlines_are_flagged() {
-        let baseline = measured();
+        let baseline = on_time();
         let within = {
             let mut report = baseline.clone();
             for block in &mut report.cases[0].blocks {

@@ -22,6 +22,8 @@ export interface Aside {
   shelved: number;
   /** 画面の外 (CLI) が、音のフォルダか索引を変えた回数。変わったら、開いている欄が探し直す。 */
   sounded: number;
+  /** 画面の外 (CLI) が、キーの割り当てを変えた回数。変わったら、読み直す。 */
+  keyed: number;
 }
 
 export const NOTHING_ASIDE: Aside = {
@@ -32,6 +34,7 @@ export const NOTHING_ASIDE: Aside = {
   saving: null,
   shelved: 0,
   sounded: 0,
+  keyed: 0,
 };
 
 /** 進んでいる仕事 `job` を、ふつうの仕事と、尋ねるだけのものに分ける。 */
@@ -58,16 +61,24 @@ export function working<S extends Aside & { view: View | null }>(state: S, view:
 }
 
 /** 進んでいる仕事の知らせ `change` から採るもの。 */
-export const jobsTold = ({ job, scan, export: exporting, saving }: JobChange): Omit<Aside, "shelved" | "sounded"> => ({
+export const jobsTold = ({
+  job,
+  scan,
+  export: exporting,
+  saving,
+}: JobChange): Omit<Aside, "shelved" | "sounded" | "keyed"> => ({
   ...apart(job ?? null),
   scan: scan ?? null,
   exporting: exporting ?? null,
   saving: saving ?? null,
 });
 
+const keyedBy = <S extends Aside>(state: S, { op }: Request): S =>
+  op === "keys_set" || op === "keys_reset" ? { ...state, keyed: state.keyed + 1 } : state;
+
 /** 画面の外から来た依頼 `request` のあとの状態。 */
 export const changedBy = <S extends Aside>(state: S, request: Request): S =>
-  soundedBy(shelvedBy(state, request), request);
+  keyedBy(soundedBy(shelvedBy(state, request), request), request);
 
 /** 画面下部に出す、最後に実行した操作。 */
 export interface LastRun {

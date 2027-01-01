@@ -1,7 +1,7 @@
+import { useKeyNames } from "../hooks/useKeys";
 import type { RefObject } from "react";
 import type { AudioSeen } from "../logic/audio";
 import { indicatorText, isSilent, stateText } from "../logic/audioText";
-import { tooltipOf } from "../logic/keyHelp";
 import { OpButton } from "./OpButton";
 
 interface Props {
@@ -31,6 +31,7 @@ export function StatusButtons({
   showBrowser,
   showExport,
 }: Props) {
+  const { tooltipOf } = useKeyNames();
   return (
     <>
       <OpButton

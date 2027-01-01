@@ -16,7 +16,7 @@ export const LANES = [
     "envelope_draw",
     "エンベロープの点を足す・動かす (⇧ で細かく)",
     ["envelope_set_point", "envelope_move_point", "envelope_set"],
-    "エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす",
+    "エンベロープの欄へ Tab で移り、{envelope_previous} / {envelope_next} で点を選んで、矢印で動かす",
   ),
   pointer(
     "envelope_bend_draw",
@@ -35,7 +35,7 @@ export const LANES = [
     "envelope_value",
     "選んだ点の値を打ち込む",
     ["envelope_move_point"],
-    "エンベロープの欄で点を選び、Enter か F2",
+    "エンベロープの欄で点を選び、Enter か {rename}",
   ),
   pointer("envelope_shape", "選んだ点から次の点までを、線か段にする", ["envelope_set_point", "envelope_set"], IN_LANE),
   pointer("envelope_clear", "エンベロープを消す (つまみの値に戻る)", ["envelope_clear"], IN_LANE),

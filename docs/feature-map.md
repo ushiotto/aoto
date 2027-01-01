@@ -1236,7 +1236,15 @@
 | (ウィンドウ全体) | (キー) | `⌘D` | トラックの名前にフォーカスを置いて押す | `track_duplicate` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | トラックの名前にフォーカスを置いて押し、Yes | `track_remove` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackHead › TrackFace | button | `<track> の名前を変える` | 左右にドラッグ | `track_move` |
+| Workspace › Overlays › Shortcuts › Dialog › KeyCell | button | `「新規プロジェクト」のキーを替える (いま ⌘N)` | ⌘/ で開いてクリック | — (画面の中だけ) |
 | Workspace › Overlays › Shortcuts › Dialog | button | `閉じる (Esc)` | ⌘/ で開いてクリック | — (画面の中だけ) |
+| Workspace › Overlays › Shortcuts › Dialog › KeyPanel | button | `足す` | ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押してクリック | — (画面の中だけ) |
+| Workspace › Overlays › Shortcuts › Dialog › KeyPanel | button | `キーなしにする` | ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押してクリック | `keys_set` |
+| Workspace › Overlays › Shortcuts › Dialog › KeyPanel | button | `既定 (⌘S) に戻す` | ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押してクリック | `keys_reset` |
+| Workspace › Overlays › Shortcuts › Dialog › KeyPanel | button | `やめる` | ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押してクリック | — (画面の中だけ) |
+| Workspace › Overlays › Shortcuts › Dialog › KeyPanel › Refused | button | `「プロジェクトを開く」から外して、ここに付ける` | ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押してクリック | `keys_set` |
+| Workspace › Overlays › Shortcuts › Dialog › KeyResetAll | button | `すべて戻す` | ショートカットの一覧で、すべてを既定に戻すときクリック | `keys_reset` |
+| Workspace › Overlays › Shortcuts › Dialog › KeyResetAll | button | `やめる` | ショートカットの一覧で、すべてを既定に戻すときクリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘W` | 保存していない変更が無いとき押す | `quit` |
 | Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存` | 保存していない変更があるとき ⌘W で開いてクリック | `save` `quit` |
 | Workspace › Overlays › CloseDialog › Ask › Dialog | button | `保存しない` | 保存していない変更があるとき ⌘W で開いてクリック | `quit` |
