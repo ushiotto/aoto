@@ -58,7 +58,7 @@ export const FIELDS = [
   { file: "SongSignaturePanel", open: () => openFlag(), name: "拍子の変わる位置", typed: "9:1", shown: "5:1:000" },
   { file: "MappingRange", open: () => prefs("Map"), name: /左端の値$/u, typed: "7", shown: "-1" },
   { file: "AudioInput", open: () => prefs("Input"), name: "録音のずらし (フレーム)", typed: "999999", shown: "0" },
-  { file: "WarpBar", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },
+  { file: "WarpTempo", open: openWarp, name: TEMPO, typed: "1000", shown: "120" },
   { file: "WarpBar", open: openWarp, name: BARS, typed: "9000", shown: "0.5" },
   { file: "PlaceOffset", open: openPlaced, name: "中身の始まり (拍)", typed: "200000000", shown: "0" },
   { file: "PlaceFades", open: openPlaced, name: "入りのフェード (拍)", typed: "33", shown: "0" },

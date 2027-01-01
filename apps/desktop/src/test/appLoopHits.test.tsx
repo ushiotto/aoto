@@ -31,15 +31,18 @@ const loopAt = (start: number) => ({ start, end: 48_000, points: 1 });
 const dipped = () => face().queryByText(/クロスフェードをせず/u) !== null;
 const doubted = () => face().queryByText(/全部は見ていない/u) !== null;
 
-/** 次に読む答えを止める。戻り値を呼ぶと届く。 */
+/** 次に読む絵の答えを止める (テンポは、止めない)。戻り値を呼ぶと届く。 */
 function holdNextRead(): () => void {
   const waiting: (() => void)[] = [];
   const held = new Promise<void>((resolve) => {
     waiting.push(resolve);
   });
   const answered = present(vi.mocked(api.read).getMockImplementation());
-  vi.mocked(api.read).mockImplementationOnce(async (request) => {
-    await held;
+  let holding = true;
+  vi.mocked(api.read).mockImplementation(async (request) => {
+    const own = holding && request.op !== "clip_tempo";
+    if (own) holding = false;
+    if (own) await held;
     return answered(request);
   });
   return present(waiting[0]);

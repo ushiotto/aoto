@@ -17,6 +17,8 @@ import type {
   RefusedRoutes,
   Request,
   Runtime,
+  ClipId,
+  ClipTempo,
   SampleOutline,
   TableOutline,
   View,
@@ -78,6 +80,12 @@ export interface AudioScript {
 /** 文書の台本の 1 手: この依頼を送ると、こう答える。 */
 export type DocumentStep = { request: Request; view: WholeView } | { request: Request; refusal: Refusal };
 
+/** クリップ 1 つの、聞こえたテンポ。 */
+interface HeardTempo {
+  clip: ClipId;
+  tempo: ClipTempo;
+}
+
 /**
  * 文書の台本 (visual/scripts/dialogs.ts): ファイルを扱うアプリの答えで決まる画面 (保存の競合、前の起動が残した作業)。
  * crates/aoto-harness/tests/gui_dialogs.rs が、本物のアプリの答えから作る。
@@ -89,6 +97,8 @@ export interface DocumentScript {
   outlines?: SampleOutline[];
   /** 表にした音声ファイルの、並んだ波形の絵。 */
   tables?: TableOutline[];
+  /** 音の読めているオーディオクリップの、聞こえたテンポ。 */
+  tempos?: HeardTempo[];
   /** 録音の入力に届いている音のメーター。書かなければ、入力は開いていない。 */
   input?: Meter;
   /** 録っている演奏の、曲に並ぶことになるもの。書かなければ、まだ何も鳴っていない。 */
@@ -117,6 +127,7 @@ export interface Stage {
   /** 読み込んである音の、波形の絵。 */
   outlines: SampleOutline[];
   tables: TableOutline[];
+  tempos: HeardTempo[];
   /** 台本に無い依頼にも、状態を変えずに「成功」と答える (機能地図で、どの操作が何を送るかだけを見るとき)。 */
   lenient: boolean;
   /** 画面から届いた依頼 (古い順)。画面が自分で読む表示と波形の絵は、数えない。 */

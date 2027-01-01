@@ -23,7 +23,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
  * 決まりは上と同じ: ここに無い op は、画面のどこかから送られていなければならない。
  */
 export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
-  clip_tempo: "推定したテンポは、クリップのワープの欄に出す (続きの作業)。それまでは CLI だけ",
   meters:
     "画面には、同じ値が、アプリからひとりでに届く (src/api.ts の onMeters)。依頼の答えは、いつもプロジェクト全体を運ぶので、くり返し読むのには使わない",
   midi_send:

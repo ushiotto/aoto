@@ -127,6 +127,14 @@ export interface Together {
 }
 
 /**
+ * いまの中身から、いくつかの Command を作ってまとめて送る操作 ({@link Intent} の {@link Together} 版)。空なら、何も送らない。
+ * クリップの音の場所も書けるので、作る側が、見ていた音のままかを、送る直前の中身で確かめる。
+ */
+export interface Composed {
+  composed: (project: Project) => readonly SentCommand[];
+}
+
+/**
  * 確かめたうえで送る操作。確かめたもの (一緒に消える中身) が、送る直前には変わっていたら、送らずに `changed` を呼ぶ:
  * 確かめ直す (何を当てにしているかは src/logic/premise.ts)。
  */
@@ -174,13 +182,14 @@ export interface Explained {
   refusal: (project: Project) => string | null;
 }
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か、{@link Alone} か、{@link Steps} か、{@link Explained} か、{@link Confirmed}。 */
-export type Action = ScreenCommand | KnobAction | Intent | Together | Alone | Steps | Explained | Confirmed;
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か {@link Composed} か、{@link Alone} か、{@link Steps} か、{@link Explained} か、{@link Confirmed}。 */
+export type Action = ScreenCommand | KnobAction | Intent | Together | Composed | Alone | Steps | Explained | Confirmed;
 
 /** いまの中身から作る操作か ({@link Intent})。ほかは、押したときに見ていたものを当てにしている。 */
 export const isFromNow = (action: Action): boolean =>
   typeof action === "function" ||
   "steps" in action ||
+  "composed" in action ||
   "explained" in action ||
   ("alone" in action && typeof action.alone === "function");
 
@@ -195,6 +204,7 @@ export function commandsOf(action: Action, project: Project): readonly SentComma
   }
   if ("held" in action) return settingAction(action, project) ?? [];
   if ("confirmed" in action) return [action.confirmed];
+  if ("composed" in action) return action.composed(project);
   if ("alone" in action) return commandsOf(action.alone, project);
   if ("steps" in action) return commandsOf(action.steps, project);
   if ("explained" in action) return commandsOf(action.explained, project);

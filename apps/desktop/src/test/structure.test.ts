@@ -136,8 +136,8 @@ test("requests about files go through the one sender that takes only checked one
 test("only the owners of what is read apart from the view read it", () => {
   expect(
     importing("read"),
-    "開いているクリップの中身と波形の絵は、持ち主 (src/logic/openClip.ts・openLine.ts と src/logic/outlineStore.ts) だけが読みます。部品は、表示 (Project.open) か useOutline から受け取ってください。",
-  ).toEqual(["hooks/useOutline.ts"]);
+    "開いているクリップの中身と波形の絵は、持ち主 (src/logic/openClip.ts・openLine.ts と src/logic/outlineStore.ts、聞こえたテンポの src/hooks/useClipTempo.ts) だけが読みます。部品は、表示 (Project.open) か useOutline から受け取ってください。",
+  ).toEqual(["hooks/useClipTempo.ts", "hooks/useOutline.ts"]);
   expect(importing("readClip")).toEqual(["hooks/useEditor.ts"]);
   expect(importing("readLine")).toEqual(["hooks/useEditor.ts"]);
 });

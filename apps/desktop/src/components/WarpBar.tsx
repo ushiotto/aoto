@@ -3,13 +3,14 @@ import type { Submit } from "../hooks/useDrafts";
 import type { Action, ScreenCommand } from "../logic/action";
 import type { SoundClip } from "../logic/clips";
 import { warpFace } from "../logic/warpFace";
-import { scaleWarp, setWarpBars, setWarpTempo, toggleWarp, type WarpAt } from "../logic/warpCommands";
-import type { Asset, Project } from "../types";
+import { setWarpBars, toggleWarp, type WarpAt } from "../logic/warpCommands";
+import type { Asset, View } from "../types";
 import { OpButton } from "./OpButton";
 import { ValueInput } from "./TextFields";
+import { WarpTempo } from "./WarpTempo";
 
 interface Props {
-  project: Project;
+  view: View;
   at: WarpAt;
   clip: SoundClip;
   asset: Asset;
@@ -18,9 +19,9 @@ interface Props {
   children?: ReactNode;
 }
 
-/** ワープの帯: 入り切りと、もとのテンポ (BPM か、区間の小節の数で)。もとのテンポをまだ決めていなければ、小節の数だけを聞く。 */
-export function WarpBar({ project, at, clip, asset, run, children }: Props) {
-  const { on, tempo, bars, about } = warpFace(project, clip, asset);
+/** ワープの帯: 入り切りと、もとのテンポ (BPM か、区間の小節の数で)。もとのテンポをまだ決めていなければ、小節の数を聞き、音から聞こえたテンポを言う。 */
+export function WarpBar({ view, at, clip, asset, run, children }: Props) {
+  const { on, tempo, bars, about } = warpFace(view.project, clip, asset);
   /** 打った文字から作った操作を送る。読めなければ null。 */
   const send = (alone: ScreenCommand | null): Submit | null =>
     alone &&
@@ -36,7 +37,7 @@ export function WarpBar({ project, at, clip, asset, run, children }: Props) {
         disabled={tempo === null}
         title={
           tempo === null
-            ? "先に、鳴らす区間が何小節かを書く (音からは、自動で見つけない)"
+            ? "先に、鳴らす区間が何小節かを書くか、聞こえたテンポを使う"
             : "音を、曲のテンポに合わせて伸び縮みさせる。高さは変わらない"
         }
         onClick={() => {
@@ -55,42 +56,16 @@ export function WarpBar({ project, at, clip, asset, run, children }: Props) {
         />{" "}
         小節
       </label>
-      {tempo === null ? (
-        <span className="dim fit">書くと、曲のテンポについてくる</span>
-      ) : (
-        <>
-          <label className="warp-tempo" title="音のもとのテンポ (最初から最後のマーカーまでの平均)">
-            もとのテンポ{" "}
-            <ValueInput
-              on={about.tempo}
-              label="音のもとのテンポ (BPM)"
-              value={tempo}
-              read={(typed) => send(setWarpTempo(at, typed))}
-            />{" "}
-            BPM
-          </label>
-          <OpButton
-            operation="warp_halve"
-            aria-label="もとのテンポを半分にする"
-            title="もとのテンポを半分にする (倍に読み違えたとき)"
-            onClick={() => {
-              run(scaleWarp(at, "halve"));
-            }}
-          >
-            ÷2
-          </OpButton>
-          <OpButton
-            operation="warp_double"
-            aria-label="もとのテンポを 2 倍にする"
-            title="もとのテンポを 2 倍にする (半分に読み違えたとき)"
-            onClick={() => {
-              run(scaleWarp(at, "double"));
-            }}
-          >
-            ×2
-          </OpButton>
-        </>
-      )}
+      <WarpTempo
+        view={view}
+        at={at}
+        clip={clip}
+        asset={asset.id}
+        tempo={tempo}
+        about={about.tempo}
+        send={send}
+        run={run}
+      />
       <div className="spacer" />
       {children}
     </div>

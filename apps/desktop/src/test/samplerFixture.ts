@@ -1,6 +1,7 @@
 // サンプラーと音声ファイルの、テスト用の中身。
+import { soundClipIn } from "../logic/clips";
 import type { Source } from "../logic/sampler";
-import type { Asset, AssetId, AssetSource, ReadAnswer, Request, View } from "../types";
+import type { Asset, AssetId, AssetSource, ClipTempo, ReadAnswer, Request, View } from "../types";
 
 /** サンプラーの設定の既定値 (パラメータの表から)。 */
 export const SAMPLER = {
@@ -108,6 +109,29 @@ export function outlineOf(
   };
   const outline = { asset: found.id, content, span, ...sound };
   return { document: current.document, revision: current.revision, sample_outline: outline };
+}
+
+/** クリップのテンポを頼まれた答え。読み込んだ音のものだけがある。`pad` は分からない。ほかは 150 BPM で、名前は 75。 */
+export function tempoOf(current: View, { scene }: Extract<Request, { op: "clip_tempo" }>): ReadAnswer | null {
+  const found = typeof scene === "object" && "clip" in scene ? soundClipIn(current.project, scene.clip) : null;
+  const state = current.samples?.find((one) => one.asset === found?.asset.id)?.state;
+  if (found === null || state !== "ready") return null;
+  const { source, id } = found.asset;
+  const heard = { asset: id, content: source.content, span: found.clip.audio.region, sample_rate: source.sample_rate };
+  const clip_tempo: ClipTempo =
+    source.content.sha256 === "pad"
+      ? { ...heard, estimate: { state: "unknown", why: { reason: "too_short" } }, offers: [] }
+      : {
+          ...heard,
+          named_bpm: 75,
+          estimate: { state: "known", bpm: 150, half: 75, double: 300, first_frame: 4800, steady: true },
+          beside_name: "double",
+          offers: [
+            { from: "name", bpm: 75, first_frame: 4800, length_beats: 2 },
+            { from: "estimate", bpm: 150, first_frame: 4800 },
+          ],
+        };
+  return { document: current.document, revision: current.revision, clip_tempo };
 }
 
 /** 表の絵を頼まれた答え。読み込んだ表のものだけがある。はじめの波形は下の端、あとの波形は上の端。 */
