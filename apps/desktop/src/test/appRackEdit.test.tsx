@@ -121,6 +121,22 @@ test("mute is on every row, opens nothing, and two presses return to the start",
   expect(button(muting).getAttribute("aria-pressed")).toBe("true");
 });
 
+const passed = (bypassed: boolean) => ({ command: { type: "rack_set_bypass", ...at, bypassed } });
+test("a whole rack is bypassed from its head, and two presses return to the start", async () => {
+  await openRacks([ONE]);
+  const passing = "Bass ラック 1 をバイパスする";
+  expect(button(passing).getAttribute("aria-pressed")).toBe("false");
+  press(passing);
+  press(passing);
+  await settled();
+  expect(commands()).toMatchObject([passed(true), passed(false)]);
+  press(passing);
+  await settled();
+  expect(button(passing).getAttribute("aria-pressed")).toBe("true");
+  expect(button(passing).closest(".rack")?.classList.contains("bypassed")).toBe(true);
+  expect(why("Bass ラック 1 をほどく")).toMatch(/バイパスを外して/u);
+});
+
 test("a name is typed in the place of the row, and the focus returns to its button", async () => {
   const user = await openRacks([TWO]);
   await user.click(button("Bass ラック 1 チェーン 1 Clean の名前を変える"));

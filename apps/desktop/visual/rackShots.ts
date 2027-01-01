@@ -4,7 +4,8 @@ import type { Shot } from "./shots";
 export const RACK_SHOTS: Shot[] = [
   {
     name: "chain-racks",
-    shows: "ラックが 2 つ。はじめのものは 4 本: 開いているもの、ミュート中のもの、長い名前のもの、空のもの",
+    shows:
+      "ラックが 2 つ。はじめのものは 4 本: 開いているもの、ミュート中のもの、長い名前のもの、空のもの。2 つめは、まるごとバイパス中",
     script: "chain_racks",
     chain: { track: "Kick", device: "3 Drive" },
   },

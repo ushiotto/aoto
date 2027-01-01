@@ -94,6 +94,7 @@ type FromNow =
   | "track_set_monitor"
   | "send_set_pre"
   | "rack_chain_set_mute"
+  | "rack_set_bypass"
   | "device_set_bypass"
   | "device_move"
   | "scene_insert"

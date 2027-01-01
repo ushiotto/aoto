@@ -12,6 +12,7 @@ import {
   groupRefusal,
   renameChain,
   toggleChainMute,
+  toggleRackBypass,
   ungroupRefusal,
 } from "./rackEdit";
 
@@ -79,4 +80,12 @@ test("mute turns the value at the time it is sent; a chain that is gone sends no
   expect(commandOf(toggle, song(A))).toMatchObject({ type: "rack_chain_set_mute", muted: true });
   expect(commandOf(toggle, song({ ...A, muted: true }))).toMatchObject({ muted: false });
   expect(commandOf(toggle, song(B))).toBeNull();
+});
+
+test("the bypass of a rack turns the value at the time it is sent; a rack that is gone sends nothing", () => {
+  const toggle = toggleRackBypass(racked, RACK);
+  const songOf = (bypassed: boolean) => project({ tracks: [{ ...racked, racks: [{ ...RACK, bypassed }] }] });
+  expect(commandOf(toggle, songOf(false))).toMatchObject({ type: "rack_set_bypass", rack: { id: 70 }, bypassed: true });
+  expect(commandOf(toggle, songOf(true))).toMatchObject({ bypassed: false });
+  expect(commandOf(toggle, project({ tracks: [{ ...racked, racks: [] }] }))).toBeNull();
 });

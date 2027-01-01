@@ -248,6 +248,7 @@
 }
 
 /* ミュートしたチェーンは、字を薄くするだけで、読めるままにする。 */
+.rack.bypassed .rack-chain,
 .rack-row.muted .rack-chain {
   color: var(--dim);
   background: var(--panel);
@@ -350,6 +351,7 @@
   border-bottom: var(--bw) solid var(--ink);
 }
 
+.rack.bypassed .rack-title,
 .device.bypassed .device-name {
   color: var(--dim);
   font-weight: 400;
@@ -366,6 +368,7 @@
   touch-action: none;
 }
 
+.rack-head .rack-bypass[aria-pressed="true"],
 .device-head .device-bypass[aria-pressed="true"] {
   color: var(--bg);
   background: var(--ink);

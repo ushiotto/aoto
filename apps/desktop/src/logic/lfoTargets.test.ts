@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { CUTOFF, lfo, lfoSong, lfoTrack } from "../test/lfoFixtures";
+import { chainOfRack, rackOf } from "../test/rackFixtures";
 import { chipsOf, targetGroups } from "./lfoTargets";
 import { lineHostsOf } from "./lineHost";
 
@@ -32,10 +33,20 @@ test("the master offers its volume and its devices, under the names of their par
   ]);
 });
 
+/** 動かすデバイスが、ラックに入っている。 */
+const inside = (own: object) => ({ racks: [{ ...rackOf(70, chainOfRack(71, [CUTOFF.device])), ...own }] });
+
 test("a chip says why its target is not heard", () => {
   expect(chips({})).toEqual([null, null]);
   const devices = lfoTrack().devices.map((device) => Object.assign({}, device, { bypassed: true }));
   expect(chips({ devices })).toEqual(["デバイスがバイパス中なので、聞こえない", null]);
+  expect(chips(inside({}))).toEqual([null, null]);
+  expect(chips(inside({ bypassed: true }))).toEqual(["ラックがバイパス中なので、聞こえない", null]);
+  const master = { ...song.master, devices: lfoTrack().devices, ...inside({ bypassed: true }) };
+  const ofMaster = lineHostsOf({ ...song, master }).filter(({ id }) => id === "master");
+  expect(ofMaster.flatMap((host) => chipsOf(song, host, lfo()).map(({ idle }) => idle))).toContain(
+    "ラックがバイパス中なので、聞こえない",
+  );
   const crush = { type: "device_param", device: 1003, param: "crush_bits" } as const;
   const off = lfo({ targets: [{ target: crush, depth: 0.1 }] });
   expect(chipsOf(song, lfoTrack(), off).map(({ idle }) => idle)).toEqual(["つまみがオフなので、動かない"]);

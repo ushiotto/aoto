@@ -20,9 +20,10 @@ interface Props {
   onPresets: () => void;
 }
 
-/** ラックの見出し: 並べ替えのつまみ、番号、プリセット、マクロを足す、チェーンを足す、ほどく、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
+/** ラックの見出し: 並べ替えのつまみ、番号、プリセット、マクロを足す、チェーンを足す、ほどく、バイパス、消す (その場で確かめる)。ドラッグのあいだは、入れられないわけ。 */
 export function RackHead({ host, line, work, dragging, refusal, onPresets }: Props) {
   const { rack, number } = line;
+  const { bypassed = false } = rack;
   if (work.askingRack)
     return (
       <HeadConfirm
@@ -54,7 +55,7 @@ export function RackHead({ host, line, work, dragging, refusal, onPresets }: Pro
       >
         ≡
       </OpButton>
-      <strong>Rack {number}</strong>
+      <strong className="rack-title">Rack {number}</strong>
       <OpButton
         operation="presets_open"
         className="rack-presets"
@@ -92,6 +93,16 @@ export function RackHead({ host, line, work, dragging, refusal, onPresets }: Pro
       >
         Ungroup
       </WhyButton>
+      <OpButton
+        operation="rack_bypass"
+        className="rack-bypass"
+        aria-label={`${name} をバイパスする`}
+        aria-pressed={bypassed}
+        title={bypassed ? "バイパスをやめる" : "ラックまるごとをバイパスする (音は素通り。中の設定は、そのまま残る)"}
+        onClick={work.bypass}
+      >
+        Byp
+      </OpButton>
       <OpButton
         operation="rack_remove"
         className="rack-remove"

@@ -689,6 +689,11 @@ fn chain_racks() -> Vec<Command> {
         false,
     ));
     commands.extend(racked(track, 2, (6, 7), 1));
+    commands.push(Command::RackSetBypass {
+        track,
+        rack: 2.into(),
+        bypassed: true,
+    });
     commands
 }
 
