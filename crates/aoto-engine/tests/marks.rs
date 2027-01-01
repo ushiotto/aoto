@@ -183,6 +183,8 @@ impl Told {
                 _ => panic!("印では {told:?}、エンジンでは {source:?}"),
             }
         }
+        // 報告にないのは、消えたトラックか、曲から 1 度も離れていないトラック。消えて戻れば、はじめから: 前の世代とは比べない。
+        self.songs.retain(|track, _| real.contains_key(track));
         for (track, source) in &real {
             let Source::Song { launch } = source else {
                 continue;

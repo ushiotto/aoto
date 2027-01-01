@@ -589,6 +589,45 @@ fn a_touch_on_the_very_beat_of_the_return_counts_by_which_came_first() {
     }
 }
 
+/// 手が値を持っているトラックが、消えて、元に戻されたら、戻したところから、線のもの: 手の持ったことは、トラックと一緒に消えている。
+/// 曲に戻すのを待っていても、消えてすぐに戻しても、消えるより前にもう曲に戻していても。
+#[test]
+fn a_track_that_was_gone_comes_back_with_its_line() {
+    let back = || Command::ArrangeReturn {
+        track: Some(1.into()),
+        now: false,
+    };
+    for (asked, returned, gap) in [
+        (false, false, BEAT_MS),
+        (false, false, 0),
+        (true, false, BEAT_MS),
+        (true, false, 0),
+        (false, true, BEAT_MS),
+        (false, true, 0),
+    ] {
+        let line = song_line(1.into(), MixParam::Pan, &["0:0", "3.1:1"]);
+        let mut rig = performing([line]);
+        if returned {
+            rig.run(back());
+        }
+        rig.play(4 * BEAT_MS);
+        rig.run(mix(1, MixParam::Pan, 0.5));
+        rig.play(BEAT_MS / 2);
+        if asked {
+            rig.run(back());
+        }
+        rig.run(Command::TrackRemove { track: 1.into() });
+        rig.play(gap);
+        rig.run(Command::Undo);
+        rig.play(2 * BEAT_MS);
+        let _ = finish(&mut rig);
+        let taken = 4.5 + gap as f64 / BEAT_MS as f64;
+        let found = [3.9, 4.1, 4.4, taken + 0.03, taken + 1.0].map(|beat| pan(&rig, beat));
+        let expected = [1.0, 0.5, 0.5, 1.0, 1.0];
+        assert_eq!(found, expected.map(Some), "{asked} {returned} {gap}");
+    }
+}
+
 /// 時間で動かせない値は、動き出す前に触ったものでも、あとで変わったら、名前を言う。
 #[test]
 fn a_value_that_can_have_no_line_is_named_when_it_was_touched_before_the_start() {
