@@ -422,6 +422,83 @@ proptest! {
     }
 }
 
+/// 再生中の曲を 5 秒鳴らす: 先に貸すのは [`starts`] だけで、あとは頼まれてから `delay` フレームで貸す。まるごとの音と 1 ビットも違わず、
+/// 1 フレームも欠けない。
+fn song_is_whole(pair: &mut Pair, block: usize, delay: usize) {
+    let (mut keeper, kept) = larder(40);
+    pair.lend_starts(&mut keeper);
+    let mut reader = Reader::new(keeper, delay);
+    let [mut whole, mut long] = [(); 2].map(|()| Engine::playing(SR, Play::Song));
+    long.stock(kept);
+    let [one, other] = pair.plans();
+    let mut done = 0;
+    while done < 240_000 {
+        let expected = render(&mut whole, &one, block);
+        let found = render(&mut long, &other, block);
+        for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+            let [found, expected] = [found, expected].map(|own| own.map(f32::to_bits));
+            assert_eq!(found, expected, "{}", done + at);
+        }
+        reader.work(pair, block);
+        done += block;
+    }
+    assert_eq!(reader.late, 0);
+}
+
+/// 曲にだけあるくり返す配置 (スロットは空) の、要るところ 1 つずつ。1 周は 10 拍 = 塊 7 つあまりで、発音が先に頼む 4 つより長い: 先に貸して
+/// いなければ、間に合わない。
+#[test]
+fn a_repeating_placement_has_the_pieces_it_turns_to() {
+    let (track, scene) = (2.into(), 1.into());
+    let beats = SongPosition::Beats;
+    let split = vec![
+        // うしろ半分だけを残す: 周の 3 拍めから始まり、7 拍あとで、クリップの頭へ戻る。
+        Command::ArrangeSplit {
+            track,
+            placement: 1.into(),
+            at: beats(13.0),
+        },
+        Command::ArrangeRemove {
+            track,
+            placement: 1.into(),
+        },
+    ];
+    let jump = vec![
+        // 2 周めの 8 拍めから、2 周めの 3 拍めへ戻る。
+        Command::LoopSet {
+            start: beats(13.0),
+            end: beats(18.0),
+        },
+        Command::LoopSetEnabled { enabled: true },
+    ];
+    for (changes, from) in [(split, 12.0), (jump, 16.0)] {
+        for delay in [0, 4_800] {
+            let mut pair = Pair::new(&[noise(7, 9 * PIECE_FRAMES)], SR);
+            pair.run(Command::ClipSetLength {
+                track,
+                scene: 1.into(),
+                beats: 10.0,
+            });
+            pair.run(Command::ArrangeAdd {
+                track,
+                scene,
+                start: beats(0.0),
+                length: Some(30.0),
+            });
+            pair.run(Command::ClipClear { track, scene });
+            changes
+                .iter()
+                .cloned()
+                .for_each(|command| pair.run(command));
+            pair.run(Command::TransportSeek {
+                position: beats(from),
+            });
+            pair.run(Command::TransportStart);
+            song_is_whole(&mut pair, 512, delay);
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(64))]
 
@@ -472,23 +549,7 @@ proptest! {
         }
         pair.run(Command::TransportSeek { position: beats(from) });
         pair.run(Command::TransportStart);
-        let (mut keeper, kept) = larder(40);
-        pair.lend_starts(&mut keeper);
-        let mut reader = Reader::new(keeper, delay);
-        let [mut whole, mut long] = [Engine::playing(SR, Play::Song), Engine::playing(SR, Play::Song)];
-        long.stock(kept);
-        let [one, other] = pair.plans();
-        let mut done = 0;
-        while done < 240_000 {
-            let expected = render(&mut whole, &one, block);
-            let found = render(&mut long, &other, block);
-            for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
-                prop_assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits), "{}", done + at);
-            }
-            reader.work(&mut pair, block);
-            done += block;
-        }
-        prop_assert_eq!(reader.late, 0);
+        song_is_whole(&mut pair, block, delay);
     }
 }
 
