@@ -168,6 +168,16 @@
   white-space: nowrap;
 }
 
+/* 名前のすぐ下なので、線の印は、値の文字だけを細く囲む (名前にも、つまみの線にも掛からない)。 */
+.macro .dial-value.driven,
+.macro .dial-value.by-hand {
+  align-self: flex-start;
+  padding: 0 3px;
+  line-height: 14px;
+  outline-width: 1px;
+  outline-offset: -1px;
+}
+
 .macro .dial-input {
   width: 100%;
   flex: none;

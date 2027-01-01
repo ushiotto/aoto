@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { PARAMETERS } from "../parameters";
 import { CUTOFF, FILTER, PAN, RATE, SEND, VOLUME } from "../test/laneFixtures";
+import { MACRO } from "../test/macroLineFixtures";
 import type { ParamId, ParamValue } from "../types";
 import { descriptor } from "./chain";
 import { plain, scaleOf } from "./laneScale";
@@ -21,6 +22,21 @@ test("a height gives a value that lies at that height, for every parameter an en
       expect(scale.heightOf(value)).toBeLessThanOrEqual(1);
     }
   }
+});
+
+test("the position of a macro is shown and typed as a percentage, and what the field opens with reads back the same", () => {
+  const scale = scaleOf(MACRO);
+  expect([scale.show(0.5).text, scale.edit(0.5), scale.read("25"), scale.read("25 %")]).toEqual([
+    "50 %",
+    "50",
+    0.25,
+    0.25,
+  ]);
+  for (let at = 0; at <= 1000; at += 1) {
+    const value = scale.valueAt(at / 1000, true);
+    expect(scale.read(scale.edit(value)), `${value}`).toBe(value);
+  }
+  expect([scale.lines, scale.low, scale.high]).toEqual([true, 0, 1]);
 });
 
 test("higher is never lower", () => {

@@ -470,7 +470,7 @@ fn song_lines_master() -> Vec<Command> {
     commands.extend(macro_of(
         Host::Master,
         1,
-        (1, "Open", 0.5),
+        (1, "Bloom", 0.5),
         &[
             (1, ParamId::CutoffHz, 200.0, 9_000.0),
             (1, ParamId::Resonance, 0.0, 0.8),
