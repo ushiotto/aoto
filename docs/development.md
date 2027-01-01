@@ -28,6 +28,12 @@ scripts/check.sh fast -p aoto-engine chain::   # 書いているあいだ。最�
 始めにディスクの空きを見る (`scripts/check-disk.sh`)。15 GB に足りなければ、何を消せばよいかを言って止まる。`target/` は、
 勝手には消さない。
 
+macOS では、リンクの前のオブジェクトファイル (`*.rcgu.o`) を残さない (`Cargo.toml` の `split-debuginfo = "off"`)。残すと、cargo は
+古いものを消さないので、`aoto-core` を 1 行変えるたびに 1 GB 増える。代わりに、バックトレースの途中の行が出ない (パニックの場所は出る)。
+見たいときは: `CARGO_PROFILE_FAST_SPLIT_DEBUGINFO=packed RUST_BACKTRACE=1 scripts/check.sh fast -p aoto-core <テスト>`
+(`fast` でないビルドは `CARGO_PROFILE_DEV_SPLIT_DEBUGINFO`)。この決まりより前のビルドが残したものは、ビルドしていないときに 1 度消してよい:
+`find target/*/build -name '*.rcgu.o' -delete`。
+
 CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼ぶだけなので、手元で通れば CI も通る。
 コンパイラの版も `rust-toolchain.toml` で同じにしてある。検査を足すときは `scripts/check.sh` に足す。
 

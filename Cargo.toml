@@ -59,11 +59,17 @@ mem_forget = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
-# デバッグ情報は、行の表だけ: パニックとバックトレースに、ファイルと行は出る。デバッガで変数の中身は見えない (見たいときだけ
-# cargo --config 'profile.dev.debug="full"')。target/ がディスクを埋めるのを遅らせる (#314)。依存クレートのものをなくしても、
+# デバッグ情報は、行の表だけ。デバッガで変数の中身は見えない (見たいときだけ cargo --config 'profile.dev.debug="full"'
+# --config 'profile.dev.split-debuginfo="packed"')。target/ がディスクを埋めるのを遅らせる (#314)。依存クレートのものをなくしても、
 # それより小さくはならなかった。fast と shard も、これを継ぐ。
+#
+# split-debuginfo は、macOS のため。決めなければ、行の表はリンクの前のオブジェクトファイルに残り、cargo は、ビルドのたびに新しいものを足して、
+# 前のものを消さない: aoto-core を 1 行変えるたびに 1 GB (#392)。"off" なら残らない。パニックの場所 (ファイルと行) は出るが、バックトレースの
+# 途中の行は出ない。見たいときは CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=packed (fast なら CARGO_PROFILE_FAST_...) を付けて、
+# RUST_BACKTRACE=1 で動かす: リンクは遅くなる。Linux は、決めなくても "off"。
 [profile.dev]
 debug = "line-tables-only"
+split-debuginfo = "off"
 
 # proptest 1.12.0 は、f32 の範囲から値を選ぶとき、ごくまれに自分の debug_assert で落ちる (#156)。値は正しいので、proptest だけ
 # 切る。aoto のコードの assertion はそのまま効く。上流が直ったら消す。
