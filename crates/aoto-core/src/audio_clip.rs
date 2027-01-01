@@ -29,7 +29,7 @@ use crate::song_time::Tempo;
 use crate::time::Beats;
 use crate::value_error::ValueError;
 use crate::warp::Warp;
-use crate::AssetSource;
+use crate::{Asset, AssetSource};
 
 /// 区間の端に書けるフレーム番号の上限 (いちばん大きいアセットに入る、いちばん多いフレーム)。
 pub const MAX_ASSET_FRAMES: u64 = MAX_ASSET_BYTES / 2;
@@ -292,6 +292,29 @@ pub(crate) fn natural_beats(source: &AssetSource, bpm: f64) -> f64 {
     )]
     let seconds = source.frames as f64 / f64::from(source.sample_rate);
     whole_beats(seconds * bpm / 60.0)
+}
+
+impl Project {
+    /// `clip` の長さと、音のどこをどう鳴らすかが、スロットに置いたときのままか。長さは曲のテンポから決まるので、そのあとで曲のテンポが
+    /// 変わっていれば、人が決めた長さと見分けられない: 置いたままとは言わない。
+    #[must_use]
+    pub fn is_as_placed(&self, clip: &Clip) -> bool {
+        let slots = self.tracks.iter().flat_map(|track| &track.clips);
+        let in_slot = slots.flatten().any(|own| own.id == clip.id);
+        let Some(audio) = clip.audio().filter(|_| in_slot) else {
+            return false;
+        };
+        let Ok(Asset { id, source }) = self.asset(audio.asset.into()) else {
+            return false;
+        };
+        let whole = AudioClip::whole(*id, source);
+        let natural = natural_beats(source, self.tempo_at_start());
+        clip.envelopes.is_empty()
+            && audio.warp.is_none()
+            && clip.length_beats.same_bits(&natural)
+            && (audio.region, audio.start) == (whole.region, whole.start)
+            && (audio.looping, audio.loop_span) == (whole.looping, whole.loop_span)
+    }
 }
 
 /// `beats` 拍の音を鳴らしきるクリップの長さ: 整数の拍に切り上げる。はみ出しが [`NEARLY_WHOLE_BEATS`] より短ければ、切り捨てる。

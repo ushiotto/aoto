@@ -195,7 +195,9 @@ pub(crate) enum FileAction {
     },
     /// (--live のみ) オーディオクリップの鳴らす区間を聞いて、テンポと 1 拍めを推定し、"`clip_tempo`" に出す。言うだけで、何も変えない。中身は
     /// sound-tempo と同じ ("estimate"、"`named_bpm`"、"`beside_name`")。"`first_frame`" は、ファイルの頭から数えたフレーム。
-    /// 使うなら clip-set-warp-tempo <TRACK> <SCENE> <bpm> と、"`first_frame`" があれば clip-set-start <TRACK> <SCENE> <`first_frame`>。
+    /// 使うなら、"offers" のどれか 1 つを、batch で 1 つの編集にする: clip-set-warp-tempo <TRACK> <SCENE> <bpm> と、"`first_frame`" があれば
+    /// clip-set-start <TRACK> <SCENE> <`first_frame`>、"`length_beats`" があれば clip-set-length <TRACK> <SCENE> <`length_beats`>。
+    /// 人が変えた長さとループを動かす使い方は、出ない。マーカーが 3 つ以上あるクリップには、どれも出ない。
     /// 読み込めていない音 (show の "samples" が ready でない) なら断る
     ClipTempo {
         /// トラックの番号 (1 始まり) か id:<n>

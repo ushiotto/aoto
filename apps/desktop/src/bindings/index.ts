@@ -362,6 +362,8 @@ export type { TempoChange } from "./TempoChange";
 export type { TempoEstimate } from "./TempoEstimate";
 export type { TempoMap } from "./TempoMap";
 export type { TempoMatch } from "./TempoMatch";
+export type { TempoOffer } from "./TempoOffer";
+export type { TempoSource } from "./TempoSource";
 export type { TimeError } from "./TimeError";
 export type { TimeSignature } from "./TimeSignature";
 export type { Track } from "./Track";

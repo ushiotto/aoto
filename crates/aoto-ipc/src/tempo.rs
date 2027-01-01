@@ -31,7 +31,7 @@ pub struct SoundTempo {
 }
 
 /// オーディオクリップの音の、テンポ (`clip_tempo` の答え)。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct ClipTempo {
     pub asset: AssetId,
@@ -50,6 +50,34 @@ pub struct ClipTempo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub beside_name: Option<TempoMatch>,
+    /// 使うなら、どれか 1 つを、そのまま 1 つの `batch` にする。名前のテンポが先。拍を 3 つ以上のマーカーで決めてあるクリップには、
+    /// ない: 人が合わせたものを動かさない。
+    pub offers: Vec<TempoOffer>,
+}
+
+/// テンポの使い方 1 つ: `clip_set_warp_tempo` と、あれば `clip_set_start`、`clip_set_length`。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct TempoOffer {
+    pub from: TempoSource,
+    pub bpm: Bpm,
+    /// 鳴らし始めるフレーム (ファイルのはじめが 0)。1 拍めが分からないときと、動かすと、人の決めたループに入れなくなるときは、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub first_frame: Option<u64>,
+    /// 音を鳴らしきる、整数の拍の長さ。長さとループが、スロットに置いたときのままのときだけ: 人が変えたものは、動かさない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub length_beats: Option<f64>,
+}
+
+/// テンポの出どころ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum TempoSource {
+    Name,
+    Estimate,
 }
 
 /// 推定したテンポと 1 拍め。
