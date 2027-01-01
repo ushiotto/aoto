@@ -90,9 +90,20 @@ pub(crate) struct Answered {
     /// 音が鳴りきる前に、頭へ戻るオーディオクリップ。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) cut_clips: Vec<aoto_core::CutClip>,
-    /// 鳴らすことになっているクリップのエンベロープか、曲の線が動かす値と、そのあいだ聞こえない、つまみの値。
+    /// 鳴らすことになっているクリップのエンベロープか、曲の線が動かす値と、いま鳴っている値と、そのあいだ聞こえない、つまみの値。
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(crate) driven: Vec<aoto_core::DrivenValue>,
+    pub(crate) driven: Vec<Driven>,
+}
+
+/// 線が動かしている値 1 つ。
+#[derive(serde::Serialize)]
+pub(crate) struct Driven {
+    #[serde(flatten)]
+    own: aoto_core::DrivenValue,
+    /// いま鳴っている値。画面のつまみが見せるもの ([`aoto_ipc::MovingChange`]) と同じ。どこが鳴っているか分からなければ (ファイル、
+    /// 音声がまだ 1 度も鳴っていない、位置の変更を待っている)、項目ごと出ない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    heard: Option<aoto_core::ParamValue>,
 }
 
 impl Answered {
@@ -105,6 +116,14 @@ impl Answered {
             |track| playhead.is_on_the_song(track),
             &playhead.overrides,
         );
+        let moving = playhead.moving(&shown.view.project);
+        let heard = |own: &aoto_core::DrivenValue| (moving.as_ref())?(own.track, own.target);
+        let driven = driven.into_iter().map(|own| Driven {
+            heard: heard(&own),
+            own,
+        });
+        let driven = driven.collect();
+        drop(moving);
         Self {
             shown,
             cut_clips,

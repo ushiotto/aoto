@@ -1017,6 +1017,42 @@ fn meters_are_sent_to_the_window_only_while_visible_and_only_when_they_change() 
     assert_eq!(feed.next(true, || level(0.25)), level(0.25));
 }
 
+/// 線が動かしている値も、窓が見えているあいだだけ。見えないあいだは、アプリの錠も取らない。画面が頼めば、変わっていなくても、並びごと。
+#[test]
+fn values_that_lines_move_are_read_only_while_the_window_is_visible() {
+    let (state, mock) = state();
+    let line = Command::EnvelopeSet {
+        track: 1.into(),
+        scene: aoto_core::LineHome::Song,
+        target: "track_mix/pan".parse().expect("a target"),
+        points: vec!["0:0.25".parse().expect("a point")],
+    };
+    handle(&state, &dispatch(line)).expect("a line");
+    let mut feed = aoto_app::MovingFeed::default();
+    let silent = state.moving(&mut feed, true).expect("the empty list");
+    assert_eq!(silent.values, [], "まだ 1 度も鳴っていない");
+    mock.pump(700).expect("a running stream");
+    {
+        // 錠を取れば、ここで止まる。
+        let _held = state.app();
+        assert_eq!(state.moving(&mut feed, false), None);
+    }
+    let whole = state.moving(&mut feed, true).expect("the whole");
+    assert_eq!(whole.values, [Some(0.25.into())]);
+    assert_eq!(whole.targets.as_ref().map(Vec::len), Some(1));
+    assert_eq!(state.moving(&mut feed, true), None);
+    state.want_moving();
+    assert_eq!(state.moving(&mut feed, true).as_ref(), Some(&whole));
+    assert_eq!(state.moving(&mut feed, true), None);
+    assert_eq!(state.moving(&mut feed, false), None);
+    assert_eq!(state.moving(&mut feed, true), Some(whole));
+
+    mock.unplug("mock:a");
+    state.tick_audio();
+    // 流れがなくなっても、曲は、止まったところに立っている: 曲の線の値は、そこのもの (止めたときと同じ)。
+    assert_eq!(state.moving(&mut feed, true), None);
+}
+
 // ---- 窓を閉じる・アプリを終える ----
 
 fn quit(discard: bool) -> Request {

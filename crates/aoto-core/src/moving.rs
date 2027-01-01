@@ -9,7 +9,7 @@
 //! - 止まっているあいだは、曲の線だけ。クリップと配置の線は、何も動かしていない。
 //! - 同じところ (クリップ 1 つか、曲) では、先の線があればそれが、なければ、先を回すマクロの線を開いたもの ([`opened_to`])。
 
-use crate::envelope::{around, line_to, order, value_on};
+use crate::envelope::{around, held_by, line_to, order, value_on};
 use crate::ids::{ClipId, Host, TrackId};
 use crate::launch::ClipOrigin;
 use crate::opened::{aims, mover, through_to};
@@ -35,17 +35,18 @@ impl Movers {
     /// `runtime` は、`report` までを当てたもの ([`crate::Session::runtime_as_of`])。
     #[must_use]
     pub fn of(project: &Project, runtime: &Runtime, report: &LaunchReport) -> Self {
-        let tracks = || project.tracks.iter().map(|own| own.id);
-        let sounding = tracks().filter_map(|id| runtime.sounding_on(id));
-        let clips: Vec<_> = sounding
-            .map(|own| (own.track, own.clip, own.origin))
-            .collect();
-        let away = |id: &TrackId| {
-            report.song_on(*id).is_none() || clips.iter().any(|(track, ..)| track == id)
-        };
+        let (mut clips, mut away) = (Vec::new(), Vec::new());
+        for track in project.tracks.iter().map(|own| own.id) {
+            match runtime.heard_on(project, report, track) {
+                Ok((clip, origin)) => clips.push((track, clip, origin)),
+                Err(true) => continue,
+                Err(false) => {}
+            }
+            away.push(track);
+        }
         Self {
-            away: tracks().filter(away).collect(),
             clips,
+            away,
             overrides: runtime.overrides().to_vec(),
         }
     }
@@ -163,15 +164,7 @@ impl<'a> Moment<'a> {
             let mut overrides = self.movers.overrides.iter();
             overrides.any(|own| (own.track, own.target) == (track, target))
         };
-        target.straight().map_or_else(
-            |id| {
-                let racks = self.project.racks_of(track).iter();
-                let mut macros = racks.flat_map(|own| &own.macros);
-                let own = macros.find(|own| own.id == id);
-                own.is_none_or(|own| own.targets.iter().all(|own| held(own.place())))
-            },
-            held,
-        )
+        held_by(self.project.racks_of(track), target, held)
     }
 
     /// `layer` の線が `target` にする、いまの値。

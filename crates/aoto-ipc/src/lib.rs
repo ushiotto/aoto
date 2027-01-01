@@ -49,6 +49,7 @@ mod long_sounds;
 mod meters;
 mod midi;
 mod midi_file;
+mod moving;
 mod note_recording;
 mod omitted;
 mod opened;
@@ -115,6 +116,7 @@ pub use midi_file::{
     MidiExportOrder, MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTempos,
     MidiTemposPlaced, MidiTrack, MidiWhat, MidiWritten,
 };
+pub use moving::{MovingChange, MovingTarget};
 pub use note_recording::{NoteRecorded, NoteRecording, OverdubChange};
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};
 pub use playhead::{Heard, Playhead, PlayheadChange};

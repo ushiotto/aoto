@@ -176,6 +176,7 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(state);
     closing::listen(&handle);
     performing::listen(&handle);
+    feeds::listen(&handle);
     let inbox = Inbox {
         works,
         writings,

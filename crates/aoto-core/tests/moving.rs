@@ -336,10 +336,7 @@ proptest! {
         let runtime = s.runtime_as_of(&report);
         let project = s.project();
         let first: TrackId = project.tracks[0].id;
-        let straight: Vec<Automated> = [PAN, DRIVE]
-            .iter()
-            .map(|to| target(&s, 1, to).straight().expect("no macro"))
-            .collect();
+        let all = [PAN, DRIVE, MACRO].map(|to| target(&s, 1, to));
         let movers = Movers::of(project, &runtime, &report);
         for beat in beats {
             let song = Beats::from_f64(beat).expect("a beat");
@@ -354,20 +351,19 @@ proptest! {
             // 線の届いている先の並びには、動いている値がすべてあり、ほかは、手が持っている。
             let lined = moment.lined();
             let held = |own: Automated| runtime.overrides().iter().any(|one| one.target == own);
+            // マクロの先は、Drive だけ。
+            let drive = target(&s, 1, DRIVE).straight().expect("no macro");
             for (host, own) in &lined {
                 prop_assert_eq!(*host, Host::Track(first));
-                let value = moment.moving(*host, *own);
-                prop_assert!(value.is_some() || own.straight().map_or(held(target(&s, 1, DRIVE).straight().expect("no macro")), held));
+                prop_assert_eq!(lined.iter().filter(|one| one.1 == *own).count(), 1);
+                let by_hand = held(own.straight().unwrap_or(drive));
+                prop_assert_eq!(moment.moving(*host, *own).is_none(), by_hand);
             }
-            for to in [PAN, DRIVE, MACRO] {
-                let to = target(&s, 1, to);
-                let moves = moment.moving(Host::Track(first), to).is_some();
-                prop_assert!(!moves || lined.iter().filter(|own| own.1 == to).count() == 1);
-            }
-            for own in &straight {
-                let value = moment.moving(Host::Track(first), (*own).into());
+            for own in &all {
+                let value = moment.moving(Host::Track(first), *own);
                 let shown = driven.iter().any(|one| one.target == *own);
                 prop_assert_eq!(value.is_some(), shown, "{:?} {} {:?}", own, beat, value);
+                prop_assert!(!shown || lined.iter().any(|one| one.1 == *own));
                 prop_assert!(value.is_none_or(|own| matches!(own, ParamValue::Number(_))));
             }
         }

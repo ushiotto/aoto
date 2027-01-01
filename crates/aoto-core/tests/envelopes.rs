@@ -4,10 +4,9 @@
 
 use aoto_core::strategies;
 use aoto_core::{
-    driven_values, Automated, Automation, Command, CommandError, DeviceKind, Envelope,
-    EnvelopeError, EnvelopePoint, EnvelopeTargetRef, Host, LineTarget, MixParam, ParamId,
-    ParamValue, PointShape, Ref, Session, MAX_CLIP_BEATS, MAX_ENVELOPES_PER_CLIP,
-    MAX_ENVELOPE_POINTS,
+    driven_values, Automation, Command, CommandError, DeviceKind, Envelope, EnvelopeError,
+    EnvelopePoint, EnvelopeTargetRef, Host, LineTarget, MixParam, ParamId, ParamValue, PointShape,
+    Ref, Session, MAX_CLIP_BEATS, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
 };
 use proptest::prelude::*;
 
@@ -546,7 +545,7 @@ fn driven_values_name_the_stored_value_that_is_not_heard() {
     let driven = driven_values(s.project(), [playing], |_| false, &[]);
     assert_eq!(driven.len(), 1);
     assert_eq!(driven[0].stored, ParamValue::Number(-0.25));
-    assert_eq!(driven[0].target, Automated::TrackMix { param });
+    assert_eq!(driven[0].target, LineTarget::TrackMix { param });
     assert_eq!(driven_values(s.project(), [], |_| false, &[]), []);
 }
 

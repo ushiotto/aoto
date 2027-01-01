@@ -1,12 +1,15 @@
 //! アプリの持ちもの ([`AppState`]) と、その錠。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use aoto_app::{App, Withheld};
+use aoto_app::{App, MovingFeed, Withheld};
 use aoto_core::Session;
-use aoto_ipc::{Meters, Numbered, Numbers, Opened, PlayheadChange, Request, View, Windowed};
+use aoto_ipc::{
+    Meters, MovingChange, Numbered, Numbers, Opened, PlayheadChange, Request, View, Windowed,
+};
 
 use crate::audio_control::Controller;
 use crate::seeing::Seeing;
@@ -30,6 +33,8 @@ pub struct AppState {
     pub opened: Mutex<Opened>,
     /// 画面が、録っている演奏の全体を頼んだか。
     pub wanted: performing::Wanted,
+    /// 画面が、線の動かしている先の並びを頼んだか。
+    pub moving_wanted: AtomicBool,
     /// 画面が止めた音 ([`silence`])。中の錠は、`app` を持ったまま取ってよい。
     pub silence: silence::Silence,
     /// 前回のプロジェクトを覚えるところ ([`reopening`])。
@@ -118,6 +123,7 @@ impl AppState {
             started: Mutex::new(Vec::new()),
             opened: Mutex::default(),
             wanted: performing::Wanted::default(),
+            moving_wanted: AtomicBool::new(false),
             silence: silence::Silence::default(),
             last: reopening::Desk::default(),
             looking: Arc::default(),
@@ -187,6 +193,18 @@ impl AppState {
     pub fn meters(&self) -> Option<Meters> {
         let app = self.app();
         self.audio().meters(app.document()).ok()
+    }
+
+    /// 画面に送る、線が動かしている値 ([`MovingFeed::next`])。窓が見えていなければ、錠も取らない。
+    pub fn moving(&self, feed: &mut MovingFeed, visible: bool) -> Option<MovingChange> {
+        if self.moving_wanted.swap(false, Ordering::AcqRel) || !visible {
+            feed.forget();
+        }
+        visible.then(|| feed.next(&self.app())).flatten()
+    }
+
+    pub fn want_moving(&self) {
+        self.moving_wanted.store(true, Ordering::Release);
     }
 
     /// つまみの動きを書いているところを進める ([`App::tend_writing`])。返すのは、画面に知らせるもの: 書いたものと、書かなかった理由。

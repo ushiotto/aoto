@@ -1365,6 +1365,18 @@ impl Runtime {
         course
     }
 
+    /// `track` で鳴っているクリップと、その頭。なければ、曲を鳴らしているか。[`slots`](Self::slots) と [`sources`](Self::sources) が言うものと同じ。
+    pub(crate) fn heard_on(
+        &self,
+        project: &Project,
+        report: &LaunchReport,
+        track: TrackId,
+    ) -> Result<(ClipId, ClipOrigin), bool> {
+        let course = self.course(project, report, track);
+        let active = course.active.map(|(clip, own)| (clip, own.origin));
+        active.ok_or(course.in_song)
+    }
+
     /// トラックの音の出所。曲を鳴らしていて、何も待っていないトラックは入らない。
     #[must_use]
     pub fn sources(&self, project: &Project, report: &LaunchReport) -> Vec<TrackSource> {
