@@ -176,6 +176,7 @@ impl App {
             Asked::Searched(searched) => self.searched(searched),
             Asked::Read(done) => self.read_done(done),
             Asked::Exported(done) => self.exported(done),
+            Asked::Stored(stored) => self.stored(*stored),
             Asked::Recorded(recorded) => Ok(self.recorded(*recorded)),
         };
         let dropped = self.drop_lost_performance() | self.drop_lost_notes();

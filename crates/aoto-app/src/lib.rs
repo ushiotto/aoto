@@ -152,6 +152,7 @@ mod reasons;
 mod recording;
 mod recovery;
 mod samples;
+mod saves;
 mod searches;
 mod several;
 mod slices;
@@ -206,6 +207,7 @@ use recovery::Recovery;
 pub use recovery::{Journalist, Writing, Written, DRAFT_EVERY, PENDING_LIMIT_BYTES, SYNC_EVERY};
 use samples::Library;
 pub use samples::{gather, Gathered, Load, Loaded, SampleLoader, SAMPLE_BUDGET_BYTES};
+pub use saves::{Store, Stored, Storer};
 pub use searches::{Search, Searched, Searcher, WAITING as MAX_SEARCHES};
 pub use several::SeveralError;
 pub use slices::SliceError;
@@ -266,6 +268,8 @@ pub struct App {
     /// 見つけた音を読む仕事。
     reads: Lane<Read>,
     searches: Lane<Search>,
+    /// 書いている途中の保存 ([`saves`])。
+    saves: saves::Saves,
     /// 音の書き出し ([`exports`])。
     exports: Lane<exports::Exporting>,
     /// つまみの動きを、エンベロープに書いているところ。

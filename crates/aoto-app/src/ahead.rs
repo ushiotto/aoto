@@ -39,6 +39,8 @@ enum What {
     Aim(Aiming),
     /// 別の場所への保存先と、いまの文書の音のフォルダ。
     SaveAs(Aiming, AssetsOf),
+    /// 音のない文書の、別の場所への保存先。
+    SaveTo(Aiming),
 }
 
 /// これから書く先。
@@ -70,6 +72,8 @@ pub(crate) enum Found {
     Journal(Result<Box<Journal>, FileError>),
     Aim(Aim),
     SaveAs(Box<SaveAim>),
+    /// 音のない文書の保存先に、置いてよいか。
+    SaveTo(Result<(), FileError>),
 }
 
 /// 書き出す先を見た結果。断る理由は、依頼を受けるところで、ほかの断りと同じ順に言う。
@@ -202,6 +206,7 @@ impl Ahead {
                 let aim = SaveAim::at(&files, &aiming, of);
                 (Found::SaveAs(Box::new(aim)), None)
             }
+            What::SaveTo(aiming) => (Found::SaveTo(aiming.check(&*files)), None),
         };
         let folder = project.map(|path| opened(&files, path));
         Fetched {
@@ -278,7 +283,13 @@ impl App {
                 ..
             } if self.is_elsewhere(path) => {
                 self.document.expect(*expected).ok()?;
-                let what = What::SaveAs(self.aiming(path), self.assets_of());
+                let aiming = self.aiming(path);
+                // 写す音がなければ、いまのフォルダは見ない: 答えないドライブから、別の場所へ逃げる道になる。
+                let what = if self.stores_alone() {
+                    What::SaveTo(aiming)
+                } else {
+                    What::SaveAs(aiming, self.assets_of())
+                };
                 return Some(self.look_ahead(what));
             }
             _ => return None,
@@ -320,6 +331,19 @@ impl App {
         match found {
             Some(Found::Aim(aim)) => aim,
             _ => Aim::at(&self.files, &self.aiming(out)),
+        }
+    }
+
+    /// 別の場所への保存を、音の仕事にせず、書くだけにできるか ([`crate::saves`])。
+    pub(crate) fn stores_alone(&self) -> bool {
+        self.saves.has_thread() && self.document.session().asset_contents().is_empty()
+    }
+
+    /// 音のない文書の保存先 `path` に、置いてよいか。
+    pub(crate) fn may_save_to(&self, path: &Path, found: Option<Found>) -> Result<(), FileError> {
+        match found {
+            Some(Found::SaveTo(checked)) => checked,
+            _ => self.aiming(path).check(&self.files),
         }
     }
 

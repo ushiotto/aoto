@@ -164,6 +164,7 @@ impl App {
             scans: Scans::default(),
             reads: Lane::new(Line::Reads, JobKind::Outline),
             searches: Lane::new(Line::Searches, JobKind::Sounds),
+            saves: crate::saves::Saves::default(),
             exports: Lane::new(Line::Exports, JobKind::Export),
             writer: writing::Writer::default(),
         };

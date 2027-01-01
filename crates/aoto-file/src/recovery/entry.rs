@@ -47,7 +47,7 @@ impl Origin {
     }
 
     /// `entry` が、この文書のファイルへの保存の始まりなら、それがあるかもしれないと覚える。別の場所への保存は、済んだと分かるまで、
-    /// 文書を動かさない。
+    /// 文書を動かさない。済んだら ([`Entry::Saved`])、そこが、この文書のファイル。
     pub fn see(&mut self, entry: &Entry) {
         match entry {
             Entry::Saving {
@@ -58,6 +58,14 @@ impl Origin {
                 content: Some(*writing),
                 saved: Some(*saved),
             }),
+            Entry::Saved { path, base, saved } => {
+                *self = Self {
+                    path: Some(path.clone()),
+                    base: Some(*base),
+                    saved: Some(*saved),
+                    also: Vec::new(),
+                };
+            }
             _ => {}
         }
     }
@@ -127,6 +135,12 @@ pub enum Entry {
         writing: Identity,
         saved: Position,
     },
+    /// 保存が済んだ: `path` に `base` があり、`saved` の状態と同じ。そのあいだに通った編集は、この行の前にもある。編集ではない。
+    Saved {
+        path: PathBuf,
+        base: Identity,
+        saved: Position,
+    },
 }
 
 /// 記録の行の中身にした [`Entry`]。錠なしで作っておける ([`Journal::append_ready`](super::Journal::append_ready))。
@@ -157,7 +171,7 @@ impl Entry {
 
     /// 編集か。編集でないものは、当てても、プロジェクトも履歴も変えない。
     pub(super) const fn is_edit(&self) -> bool {
-        !self.is_draft() && !matches!(self, Self::Saving { .. })
+        !self.is_draft() && !matches!(self, Self::Saving { .. } | Self::Saved { .. })
     }
 
     pub(super) fn apply(&self, session: &mut Session) -> Result<(), aoto_core::CommandError> {
@@ -167,11 +181,19 @@ impl Entry {
             Self::Draw { lines } => session.draw(lines),
             Self::Perform { performed, lines } => session.perform(performed, lines).map(|_| ()),
             Self::Noted { noted } => session.note(noted).map(|_| ()),
-            Self::Draft { .. } | Self::DraftNotes { .. } => Ok(()),
+            Self::Draft { .. } | Self::DraftNotes { .. } | Self::Saved { .. } => Ok(()),
             Self::Saving { .. } => session.end_gesture_with(|_| Ok(())),
         }
     }
 }
 
 /// 編集でない行 ([`Entry::is_edit`]) の、SHA-256 と空白のうしろの始まり。
-pub(super) const NOT_EDITS: [&[u8]; 3] = [br#"{"draft":"#, br#"{"draft_notes":"#, br#"{"saving":"#];
+pub(super) const NOT_EDITS: [&[u8]; 4] = [
+    br#"{"draft":"#,
+    br#"{"draft_notes":"#,
+    br#"{"saving":"#,
+    SAVED,
+];
+
+/// 済んだ保存 ([`Entry::Saved`]) の、SHA-256 と空白のうしろの始まり。
+pub(super) const SAVED: &[u8] = br#"{"saved":"#;
