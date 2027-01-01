@@ -114,6 +114,10 @@ fn what_another_aoto_wrote_beside_the_keys_stays() {
         text.contains(r#""later":{"a":1}"#) && text.contains(r#""no_more":["cmd+g"]"#),
         "{text}"
     );
+    desk.reset_all().expect("reset");
+    let text = std::fs::read_to_string(desk.file()).expect("the file");
+    assert!(text.contains(r#""later":{"a":1}"#), "{text}");
+    assert!(!text.contains("no_more"), "{text}");
 }
 
 /// アプリと CLI が、同じときに別の操作を替える。

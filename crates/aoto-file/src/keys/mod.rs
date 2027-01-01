@@ -281,7 +281,8 @@ impl KeyHome {
             Ok((entries, _)) if entries.is_empty() => None,
             Ok(_) => {
                 let claim = self.setting.claim(task, &[], Check::Known(&[]))?;
-                claim.replace(task, written(Map::new(), &Entries::new()).as_bytes())?;
+                let (_, whole) = self.read(&task.files).unwrap_or_default();
+                claim.replace(task, written(whole, &Entries::new()).as_bytes())?;
                 None
             }
             // 置いたままにせず、よけるだけで済む: ファイルがないのは、既定のまま。
