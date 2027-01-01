@@ -11,4 +11,5 @@
 pub mod bench;
 pub mod projects;
 pub mod sounds;
+pub mod streamed;
 pub mod versus;

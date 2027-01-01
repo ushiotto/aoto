@@ -132,9 +132,12 @@ static TABLE: LazyLock<(Shelf, Samples)> = LazyLock::new(|| {
     (shelf, samples)
 });
 
-/// `project` に要るもの: [`cycles`] を使うなら、その表だけ。ほかは [`samples`]。表を作る手間は大きいので、使わないものの計測には入れない。
+/// `project` に要るもの: [`cycles`] を使うなら、その表だけ。長い音 ([`crate::streamed`]) なら、その記録だけ。ほかは [`samples`]。表を作る手間は大きいので、使わないものの計測には入れない。
 #[must_use]
 pub fn samples_for(project: &Project) -> &'static Samples {
+    if let Some(long) = crate::streamed::samples_for(project) {
+        return long;
+    }
     let own = cycles();
     if project.assets.iter().any(|asset| asset.source == own) {
         &TABLE.1

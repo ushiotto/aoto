@@ -251,7 +251,11 @@ proptest! {
     fn a_late_piece_makes_no_step_and_the_song_keeps_its_place(
         seed: u32,
         by in -12_i8..=24,
-        loops in prop::option::of((frame(), 20_000_u64..60_000, 0_f32..30.0)),
+        loops in prop::option::of((
+            frame(),
+            prop_oneof![2 => 20_000_u64..60_000, 1 => 30_u64..2_000],
+            prop_oneof![1 => Just(0.0), 2 => 0_f32..30.0],
+        )),
         begin in frame(),
         arrivals in prop::collection::vec(0_usize..50, 4),
         block in 64_usize..1_200,
@@ -316,6 +320,8 @@ struct Reader {
     delay: usize,
     now: usize,
     reading: Vec<(usize, usize)>,
+    /// 読んだ塊の数。
+    read: usize,
     late: u64,
 }
 
@@ -326,6 +332,7 @@ impl Reader {
             delay,
             now: 0,
             reading: Vec::new(),
+            read: 0,
             late: 0,
         }
     }
@@ -355,6 +362,7 @@ impl Reader {
             let piece = pair.pieces[index].take().expect("戻っている");
             let lent = self.keeper.lend(pair.place(index), piece, Stay::Passing);
             lent.expect("room");
+            self.read += 1;
         }
     }
 }
@@ -515,8 +523,8 @@ fn without_pieces_there_is_only_silence() {
 /// 塊の最後のフレームは、次の塊がなくても鳴る。次の塊の頭で、ちょうど消えきっている。
 #[test]
 fn the_last_frame_before_a_missing_piece_still_sounds() {
-    let level = out_level();
-    for begin in [PIECE_FRAMES - 1_000, PIECE_FRAMES - 100] {
+    // いちばん短いものでは、補間の窓の真ん中が、次の塊に入る。
+    for begin in [1_000, 100, 9, 6, 3].map(|left| PIECE_FRAMES - left) {
         let mut pair = Pair::new(&[vec![0.5; 70_000]], SR);
         pair.run(Command::ClipSetStart {
             track: 2.into(),
@@ -526,15 +534,19 @@ fn the_last_frame_before_a_missing_piece_still_sounds() {
         pair.run(launch());
         let (mut keeper, kept) = larder(4);
         pair.lend(&mut keeper, 0);
-        let mut engine = Engine::new(SR);
-        engine.stock(kept);
-        let [_, other] = pair.plans();
-        let out = render(&mut engine, &other, 1_500);
+        let [mut whole, mut long] = [Engine::new(SR), Engine::new(SR)];
+        long.stock(kept);
+        let [one, other] = pair.plans();
+        let expected = render(&mut whole, &one, 1_500);
+        let found = render(&mut long, &other, 1_500);
         let left = PIECE_FRAMES - begin;
-        for (frame, heard) in out.iter().enumerate().skip(60) {
-            let wanted = (left.saturating_sub(frame + 1)).min(FADE) as f32 / FADE as f32;
-            let ratio = heard[0] / level;
-            assert!((ratio - wanted).abs() < 1e-4, "{begin} {frame}: {ratio}");
+        for (frame, (found, expected)) in found.iter().zip(&expected).enumerate() {
+            let gain = (left.saturating_sub(frame + 1)).min(FADE) as f32 / FADE as f32;
+            let wanted = expected[0] * gain;
+            assert!(
+                (found[0] - wanted).abs() < 1e-6,
+                "{begin} {frame}: {found:?} {wanted}"
+            );
         }
     }
 }
@@ -545,4 +557,179 @@ fn out_level() -> f32 {
     pair.run(launch());
     let [one, _] = pair.plans();
     render(&mut Engine::new(SR), &one, 1_000)[900][0]
+}
+
+/// 届かないまま通り過ぎた塊のうしろでも、1 段ずつ立ち上がる。塊のないフレームは、最後の 1 つまで無音。
+#[test]
+fn past_a_piece_that_never_came_it_rises_one_step_at_a_time() {
+    let level = out_level();
+    let mut pair = Pair::new(&[vec![0.5; 3 * PIECE_FRAMES]], SR);
+    pair.run(Command::ClipSetStart {
+        track: 2.into(),
+        scene: 1.into(),
+        frame: PIECE_FRAMES as u64 - 1_000,
+    });
+    pair.run(launch());
+    let (mut keeper, kept) = larder(4);
+    pair.lend(&mut keeper, 0);
+    pair.lend(&mut keeper, 2);
+    let mut engine = Engine::new(SR);
+    engine.stock(kept);
+    let [_, other] = pair.plans();
+    let back = 1_000 + PIECE_FRAMES;
+    let out = render(&mut engine, &other, back + FADE + 100);
+    assert!(out[1_000..back].iter().all(|frame| *frame == [0.0; 2]));
+    for (step, frame) in out[back..].iter().enumerate() {
+        let expected = level * (step + 1).min(FADE) as f32 / FADE as f32;
+        assert!(
+            (frame[0] - expected).abs() < 1e-5,
+            "{step}: {frame:?} {expected}"
+        );
+    }
+}
+
+/// 同じファイルを鳴らすクリップがいくつあっても、塊は 1 度しか読まず、分け合う。
+#[test]
+fn clips_of_one_file_share_their_pieces() {
+    let frames = 5 * PIECE_FRAMES;
+    let mut pair = Pair::new(&[noise(1, frames)], SR);
+    for track in 3..=6 {
+        let scene = 1.into();
+        pair.run(Command::AudioTrackAdd {
+            name: "Same".to_owned(),
+        });
+        pair.run(Command::ClipSetAudio {
+            track: track.into(),
+            scene: 1.into(),
+            asset: 1.into(),
+            name: None,
+        });
+        pair.run(Command::ClipSetLength {
+            track: track.into(),
+            scene,
+            beats: 64.0,
+        });
+        // 少しずつ違うところを鳴らしていても、同じ塊。
+        pair.run(Command::ClipSetStart {
+            track: track.into(),
+            scene: 1.into(),
+            frame: 1_000 * track as u64,
+        });
+    }
+    pair.run(Command::SceneLaunch { scene: 1.into() });
+    let (mut keeper, kept) = larder(5);
+    let first = pair.lend_starts(&mut keeper);
+    assert_eq!(first, 2);
+    let [mut whole, mut long] = [Engine::new(SR), Engine::new(SR)];
+    long.stock(kept);
+    let [one, other] = pair.plans();
+    let mut reader = Reader::new(keeper, 2_000);
+    for _ in 0..frames / 512 {
+        assert_eq!(
+            render(&mut long, &other, 512),
+            render(&mut whole, &one, 512)
+        );
+        reader.work(&mut pair, 512);
+    }
+    assert_eq!((reader.read, reader.late), (5 - first, 0));
+}
+
+/// 重ねないループの折り返しでは、補間がループの両端を読む。片方の塊がなければ、読む前に消えきっている: 鳴っているフレームは、どれも、
+/// まるごとの音の、ちょうど何段めかの大きさ。
+#[test]
+fn an_exact_loop_over_a_missing_piece_never_reads_half_a_window() {
+    let (track, scene) = (2.into(), 1.into());
+    let border = PIECE_FRAMES as u64;
+    let far = 2 * border;
+    for (begin, start, end, lent) in [
+        // 折り返した先の塊がない。
+        (border + 100, border - 500, border + 600, vec![1]),
+        // 折り返した先はあるが、窓の続きの塊がない。
+        (far + 10, border - 3, far + 200, vec![0, 2]),
+    ] {
+        let mut pair = Pair::new(&[vec![0.5; 3 * PIECE_FRAMES]], SR);
+        pair.run(set(ClipParam::Transpose, 1.0));
+        pair.run(set(ClipParam::LoopFadeMs, 0.0));
+        pair.run(Command::ClipSetStart {
+            track,
+            scene,
+            frame: begin,
+        });
+        pair.run(Command::ClipSetLoop {
+            track,
+            scene,
+            start,
+            end,
+        });
+        pair.run(Command::ClipSetLoopEnabled {
+            track,
+            scene,
+            enabled: true,
+        });
+        pair.run(launch());
+        let (mut keeper, kept) = larder(4);
+        for piece in lent {
+            pair.lend(&mut keeper, piece);
+        }
+        let [mut whole, mut long] = [Engine::new(SR), Engine::new(SR)];
+        long.stock(kept);
+        let [one, other] = pair.plans();
+        let expected = render(&mut whole, &one, 1_500);
+        let found = render(&mut long, &other, 1_500);
+        let (mut heard, mut before) = (0, None::<f32>);
+        for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+            if expected[0] < 0.01 {
+                continue;
+            }
+            let step = (found[0] / expected[0] * FADE as f32).round();
+            let wanted = expected[0] * step / FADE as f32;
+            assert!(
+                (found[0] - wanted).abs() < 1e-6,
+                "{begin} {at}: {found:?} {wanted}"
+            );
+            assert!(
+                before.is_none_or(|before| (step - before).abs() <= 1.0),
+                "{begin} {at}"
+            );
+            before = Some(step);
+            heard += usize::from(step > 0.0);
+        }
+        assert!(heard > 100, "{heard}");
+    }
+}
+
+/// 鳴り始めてすぐ、次の塊へ入り、また別の塊へ折り返すループでも、先に貸した塊で足りる。
+#[test]
+fn a_loop_that_turns_at_once_has_its_start_ready() {
+    let (track, scene) = (2.into(), 1.into());
+    let border = PIECE_FRAMES as u64;
+    let mut pair = Pair::new(&[noise(3, 3 * PIECE_FRAMES)], SR);
+    pair.run(Command::ClipSetStart {
+        track,
+        scene,
+        frame: 2 * border - 100,
+    });
+    pair.run(Command::ClipSetLoop {
+        track,
+        scene,
+        start: border - 500,
+        end: 2 * border + 600,
+    });
+    pair.run(Command::ClipSetLoopEnabled {
+        track,
+        scene,
+        enabled: true,
+    });
+    pair.run(launch());
+    let (mut keeper, kept) = larder(5);
+    pair.lend_starts(&mut keeper);
+    let mut engine = Engine::new(SR);
+    engine.stock(kept);
+    let [_, other] = pair.plans();
+    let mut reader = Reader::new(keeper, 4_800);
+    for _ in 0..40 {
+        render(&mut engine, &other, 256);
+        reader.work(&mut pair, 256);
+    }
+    assert_eq!(reader.late, 0);
 }
