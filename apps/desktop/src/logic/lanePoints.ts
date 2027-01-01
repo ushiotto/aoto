@@ -52,7 +52,7 @@ export function shownCount(points: Points, length: number): number {
 /** アプリの時刻の細かさ (Rust の `TICKS_PER_BEAT`) と、鳴らす長さの下限 (`MIN_CLIP_LOOP`)。driven.test.ts が突き合わせる。 */
 const TICKS_PER_BEAT = 9_676_800;
 const LEAST_TICKS = TICKS_PER_BEAT / 480;
-const ticksOf = (beats: number) => Math.round(beats * TICKS_PER_BEAT);
+export const ticksOf = (beats: number) => Math.round(beats * TICKS_PER_BEAT);
 
 /** 鳴る範囲に点があるか (Rust の `Envelope::sounds_in`)。なければ、このエンベロープは何も動かさない。 */
 export const soundsIn = ([first]: Points, length: number): boolean =>

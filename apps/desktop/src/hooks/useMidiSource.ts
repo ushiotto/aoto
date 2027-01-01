@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { pickMidiFile } from "../api";
 import { firstPlaceable } from "../logic/midiFile";
+import type { TempoPlace } from "../logic/midiTempos";
 import { whyNot } from "../logic/refusal";
 import type { Slot } from "../logic/slots";
 import type { MidiListing, View } from "../types";
@@ -16,9 +17,11 @@ export interface MidiSource {
 export interface MidiChoice {
   from: number | null;
   channel: number | null;
+  /** 途中のテンポの変化を置くところ。null なら、置かない。 */
+  tempos: TempoPlace | null;
 }
 
-const FIRST: MidiChoice = { from: null, channel: null };
+const FIRST: MidiChoice = { from: null, channel: null, tempos: null };
 
 /** 選んだファイルと、その中で選んだところ。 */
 export interface MidiSourceActions {

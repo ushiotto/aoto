@@ -58,9 +58,10 @@ describe("MIDI ファイルのトラック", () => {
   });
 
   it("テンポと拍子は、見せるだけ", () => {
-    expect(midiTiming(listing([]))).toBe("ファイルは 174.00 BPM、4/4。プロジェクトのテンポと拍子は変えません");
-    expect(midiTiming(listing([], { tempos: 3, meter: null }))).toContain("174.00 BPM (途中で変わる)。");
-    expect(midiTiming(listing([], { tempo: null, meter: null }))).toBeNull();
+    expect(midiTiming(listing([]), false)).toBe("ファイルは 174.00 BPM、4/4。プロジェクトのテンポと拍子は変えません");
+    expect(midiTiming(listing([], { tempos: 3, meter: null }), false)).toContain("174.00 BPM (途中で変わる)。");
+    expect(midiTiming(listing([], { tempo: null, meter: null }), false)).toBeNull();
+    expect(midiTiming(listing([]), true)).toContain("プロジェクトの拍子は変えません");
   });
 
   it("はじめに選ぶのは、置けるノートのあるトラック", () => {
@@ -108,8 +109,10 @@ describe("MIDI ファイルのトラック", () => {
   it("置く依頼は ID で指し、チャンネルは選んだときだけ書く", () => {
     const order = { path: "/tmp/a.mid", from: 2, track: { id: 10 }, scene: { id: 1 } };
     const at = { track: 10, scene: 1 };
-    expect(midiOrder("/tmp/a.mid", { from: 2, channel: null }, at)).toEqual(order);
-    expect(midiOrder("/tmp/a.mid", { from: 2, channel: 10 }, at)).toEqual({ ...order, channel: 10 });
+    expect(midiOrder("/tmp/a.mid", { from: 2, channel: null, tempos: null }, at)).toEqual(order);
+    expect(midiOrder("/tmp/a.mid", { from: 2, channel: 10, tempos: null }, at)).toEqual({ ...order, channel: 10 });
+    const tempos = { from: "start" as const, at: 0 };
+    expect(midiOrder("/tmp/a.mid", { from: 2, channel: null, tempos }, at)).toEqual({ ...order, tempos_at: 0 });
   });
 
   it("はじめの名前に、フォルダの区切りを入れない", () => {

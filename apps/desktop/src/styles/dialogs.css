@@ -183,6 +183,12 @@
   border-color: var(--accent);
 }
 
+.midi-tempos {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+}
+
 .midi-lost {
   padding-left: 8px;
   font-size: 11px;
