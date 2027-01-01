@@ -49,6 +49,7 @@
 //! 次に動いたものが割り当てになるまで、ほかの割り当ても、新しく弾いた音も止める ([`Surface::learn`])。離したことは通す。
 
 mod bindings;
+mod lines;
 mod operator;
 mod travel;
 

@@ -106,6 +106,15 @@ impl Travel {
         }
     }
 
+    /// 動いたか。同じ位置がもう 1 度届いただけでは、動いていない。
+    pub(super) const fn moved(&self) -> bool {
+        match self {
+            Self::To { low, high, .. } => *low < *high,
+            // 0 目盛りの回しは、届いたところで捨てている。
+            Self::By { .. } => true,
+        }
+    }
+
     /// `pull` の分も動いた。読み方の違うもの (割り当てが替われば、宛先ごと捨てているので、来ない) なら、新しい動きにする。
     pub(super) fn join(&mut self, pull: Pull, now: u64) {
         match (self, pull) {
