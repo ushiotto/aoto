@@ -331,6 +331,12 @@
   padding: 0 5px;
 }
 
+/* 読み上げだけの、フェードの言葉。狭い配置から、はみ出させない (全文は title)。 */
+.song-name .spoken {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 掴める端 (src/logic/songMove.ts の GRAB と同じ幅)。 */
 .song-name.opens::before,
 .song-name.closes::after {

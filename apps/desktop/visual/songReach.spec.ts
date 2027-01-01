@@ -1,6 +1,7 @@
 // 曲の画面: 行を下までスクロールしても、目盛りの行と再生位置の線が、見えているところの全体に残る。
 import { expect, test, type Page } from "@playwright/test";
 import { open } from "./app";
+import { LAYOUT_MESSAGE, layoutProblems } from "./layoutGuard";
 import { SCRIPTS } from "./scripts";
 
 test("the ruler and the playhead stay over the last rows of a long list", async ({ page }) => {
@@ -105,6 +106,15 @@ test("the texts of a halved ruler are whole, as large as elsewhere, and never on
       .map((b) => `${a.text} / ${b.text}`),
   );
   expect(touching).toEqual([]);
+});
+
+test("a long song beside an open pane, 1000 px wide, keeps the rules of the layout", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 779 });
+  const { tempos } = await rulerParts(page);
+  await page.getByRole("button", { name: "音を探す", exact: true }).click();
+  // 狭くなって、旗が 1 つ減る: 次の旗の下になるものは、描かない。
+  await expect(tempos).toHaveCount(2);
+  expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
 });
 
 test("the tools beside the ruler fit in their column", async ({ page }) => {
