@@ -95,8 +95,9 @@ pub enum ValueError {
     TooManyTracks,
     #[error("tempo must be between {MIN_BPM} and {MAX_BPM} BPM")]
     Tempo,
-    #[error("clip length must be above 0 and at most {MAX_CLIP_BEATS} beats")]
-    ClipLength,
+    /// `most` は、その中身のクリップの上限。
+    #[error("the length of this clip must be above 0 and at most {most} beats")]
+    ClipLength { most: f64 },
     #[error("a clip holds at most {MAX_NOTES_PER_CLIP} notes")]
     TooManyNotes,
     #[error("pitch must be 0-127")]

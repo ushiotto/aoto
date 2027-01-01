@@ -4,7 +4,6 @@
 use crate::command::CommandError;
 use crate::devices::check_chain;
 use crate::envelope::check_envelopes;
-use crate::ids::LineHome;
 use crate::project::{
     Clip, ClipContent, Note, Track, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS,
     MIN_BPM,
@@ -26,9 +25,11 @@ pub(crate) fn check_tempo(bpm: f64) -> Result<(), CommandError> {
     Ok(())
 }
 
-pub(crate) fn check_clip_length(beats: f64) -> Result<(), CommandError> {
-    if !beats.is_finite() || beats <= 0.0 || beats > MAX_CLIP_BEATS {
-        return Err(ValueError::ClipLength.into());
+/// `content` のクリップの長さにできるか。
+pub(crate) fn check_clip_length(content: &ClipContent, beats: f64) -> Result<(), CommandError> {
+    let most = content.most_beats();
+    if !beats.is_finite() || beats <= 0.0 || beats > most {
+        return Err(ValueError::ClipLength { most }.into());
     }
     Ok(())
 }
@@ -110,8 +111,8 @@ pub(crate) fn check_note(note: &Note, clip_beats: f64) -> Result<(), CommandErro
 
 /// クリップ 1 つ (長さ、ノートの数、ノートの値、音の区間と値) が、コマンドの範囲に収まっているか。
 pub(crate) fn check_clip(clip: &Clip) -> Result<(), CommandError> {
-    check_clip_length(clip.length_beats)?;
-    check_envelopes(LineHome::Clip(()), &clip.envelopes)?;
+    check_clip_length(&clip.content, clip.length_beats)?;
+    check_envelopes(clip.content.most_beats(), &clip.envelopes)?;
     match &clip.content {
         ClipContent::Notes(notes) => {
             check_note_count(notes.len())?;

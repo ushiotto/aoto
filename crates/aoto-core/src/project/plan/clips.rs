@@ -140,8 +140,8 @@ impl Project {
                 scene,
                 beats,
             } => {
-                check_clip_length(*beats)?;
                 let (track_index, at, clip) = self.clip_position(*track, *scene)?;
+                check_clip_length(&clip.content, *beats)?;
                 let track = track_index + 1;
                 // はみ出すノートを、後ろから順に消してから、長さを変える。
                 let dropped = clip.notes().iter().enumerate().rev();

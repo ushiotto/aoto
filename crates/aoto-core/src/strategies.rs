@@ -789,13 +789,22 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
         )
             .prop_map(|(track, monitor)| Command::TrackSetMonitor { track, monitor }),
         mix_value(MixParam::VolumeDb).prop_map(|volume_db| Command::MasterSetVolume { volume_db }),
-        (track(), clip(), -1.0f64..12.0).prop_map(|(track, scene, beats)| {
-            Command::ClipSetLength {
-                track,
-                scene,
-                beats,
-            }
-        }),
+        (
+            track(),
+            clip(),
+            // 中身ごとの上限の、両側 (`ClipContent::most_beats`)。
+            prop_oneof![
+                4 => -1.0f64..12.0,
+                1 => prop::sample::select(vec![1_024.0, 1_024.5, 9_000.0, 16_384.0, 16_385.0]),
+            ]
+        )
+            .prop_map(|(track, scene, beats)| {
+                Command::ClipSetLength {
+                    track,
+                    scene,
+                    beats,
+                }
+            }),
         (
             track(),
             clip(),
