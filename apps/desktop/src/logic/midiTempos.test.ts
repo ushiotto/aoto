@@ -38,6 +38,11 @@ test("it counts what the app then replaces and places", () => {
 
 const FILE: MidiTempos = { first: 120, written: false, changes: 3, merged: 2, beats: 8 };
 
+test("a change exactly 1/16 beat after the end of the file is not in its way", () => {
+  const near = [8, 8.03125, 8.0625].map((at) => metTempos(song([at]), FILE, 0).near);
+  expect(near).toEqual([true, true, false]);
+});
+
 test("the tempo there, what goes in and what it replaces are told, with the bar as a number", () => {
   const own = song([4, 12]);
   const place = pickedPlace("bar", own, 6.5);
