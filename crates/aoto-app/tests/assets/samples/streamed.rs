@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use aoto_app::{Error, Gathered, Leveling, RenderError, Rendering, Span, WavFormat};
+use aoto_app::{Error, Gathered, Leveling, RenderError, Rendering, Span, Stopped, WavFormat};
 use aoto_core::Runtime;
 use aoto_file::{Before, Disk, Progress, Unloaded};
 use aoto_ipc::{BounceOrder, BounceWhat, ExportReport, SampleState};
@@ -203,10 +203,8 @@ fn a_sound_that_goes_wrong_during_the_export_leaves_no_file() {
     assert_eq!(report.peak_db, None);
 }
 
-/// バウンスも、少しずつ読む音を使え、その名前を言う。まるごと要る音が入らなければ、断る。
-#[test]
-fn a_bounce_reads_a_long_sound_and_names_it() {
-    let bounce = Request::Bounce {
+fn bounce() -> Request {
+    Request::Bounce {
         order: BounceOrder {
             track: 1.into(),
             what: BounceWhat::Clip {
@@ -218,7 +216,13 @@ fn a_bounce_reads_a_long_sound_and_names_it() {
             replace: false,
         },
         expected: ANY,
-    };
+    }
+}
+
+/// バウンスも、少しずつ読む音を使え、その名前を言う。まるごと要る音が入らなければ、断る。
+#[test]
+fn a_bounce_reads_a_long_sound_and_names_it() {
+    let bounce = bounce();
     let mut made = Vec::new();
     for budget in [SAMPLE_BUDGET_BYTES, small()] {
         let mut desk = desk("streamed-bounce", budget);
@@ -244,4 +248,40 @@ fn a_bounce_reads_a_long_sound_and_names_it() {
     let refused = desk.app.execute(&bounce).map(drop).expect_err("warped");
     assert!(refused.to_string().contains("long.wav"), "{refused}");
     assert!(!matches!(refused, Error::Render(_)), "{refused}");
+}
+
+/// 音をそろえているあいだにやめた仕事は、「やめた」と答える。そろわなかった音の名前を、断りの理由にしない。何も書かない。
+#[test]
+fn a_job_cancelled_while_it_gathers_its_sounds_says_cancelled() {
+    let is_cancelled = |error: &Error| {
+        let Error::Job(why) = error else {
+            return false;
+        };
+        let asked = Stopped::Asked;
+        matches!(&**why, Error::Cancelled { why } if *why == asked)
+    };
+    let mut desk = desk("streamed-cancel", small());
+    let (works, work) = channel();
+    let (exports, export) = channel();
+    desk.app = desk.app.with_worker(works).with_exporter(exports);
+    let before = desk.app.view();
+    let stored = desk.workspace.wavs("songs/one.aoto.assets");
+
+    desk.run(&bounce());
+    desk.run(&Request::JobCancel { job: None });
+    let finished = work.try_recv().expect("the bounce").run();
+    let error = desk.app.execute(finished).map(drop).expect_err("cancelled");
+    assert!(is_cancelled(&error), "{error:?}");
+    assert_eq!(desk.app.view().project, before.project);
+    assert_eq!(desk.workspace.wavs("songs/one.aoto.assets"), stored);
+
+    let out = desk.workspace.at("out.wav");
+    std::fs::write(&out, "before").expect("write");
+    desk.run(&order(out.clone(), scene(), false, None));
+    let job = desk.app.export().expect("running").id;
+    desk.run(&Request::JobCancel { job: Some(job) });
+    let finished = export.try_recv().expect("the export").run();
+    let error = desk.app.execute(finished).map(drop).expect_err("cancelled");
+    assert!(is_cancelled(&error), "{error:?}");
+    assert_eq!(std::fs::read(&out).expect("read"), b"before");
 }
