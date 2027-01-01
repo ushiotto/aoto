@@ -1,11 +1,12 @@
 // LFO の先: どれを選べて、もう動かしているものは、どう見せるか。DOM に依存しない。
-import type { Device, DeviceId, Lfo, Project } from "../types";
+import type { Device, Lfo, Project } from "../types";
 import { applies } from "./devices";
 import { laneKey, partIn, storedIn, UNUSED, valuesOf } from "./laneValues";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { depthOf } from "./lfo";
 import type { LineHost } from "./lineHost";
 import { targetText } from "./mapWords";
+import { homeOf } from "./racks";
 
 /** 選べる先 1 つ。`map` は、画面の部品の名前 (`data-map`)。 */
 export interface LfoOption {
@@ -41,8 +42,11 @@ function idleOf(track: LineHost, target: LaneTarget): string | null {
   const isUnused = (own: Device) =>
     target.type === "device_param" && own.id === target.device && !applies(own, target.param);
   if (track.devices.some(isUnused)) return UNUSED;
-  const passed = (id: DeviceId) => track.devices.some((device) => device.id === id && device.bypassed);
-  return target.type === "device_param" && passed(target.device) ? "デバイスがバイパス中なので、聞こえない" : null;
+  if (target.type !== "device_param") return null;
+  const { device: id } = target;
+  if (track.devices.some((device) => device.id === id && device.bypassed))
+    return "デバイスがバイパス中なので、聞こえない";
+  return homeOf(track, id)?.rack.bypassed === true ? "ラックがバイパス中なので、聞こえない" : null;
 }
 export function chipsOf(project: Project, track: LineHost, lfo: Lfo): readonly Chip[] {
   const groups = targetGroups(project, track, lfo);

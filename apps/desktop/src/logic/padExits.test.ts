@@ -82,3 +82,17 @@ test("the exit is set and left by IDs", () => {
   expect(setPadChain({ id: 10 }, PLAIN, 52)).toEqual({ ...at, chain: { id: 52 } });
   expect(setPadChain({ id: 10 }, PLAIN, null)).toEqual({ ...at, chain: null });
 });
+
+test("a bypassed rack keeps the names and says that every pad passes it by", () => {
+  const off = { ...BEHIND, bypassed: true };
+  const host = kit([PLAIN, named(52, 8)], [off]);
+  const pick = exitPick(host, named(52, 8));
+  expect(pick?.chosen).toMatchObject({ chain: 52, name: "2 Drive", resting: false });
+  expect(pick?.choices.map(({ chain }) => chain)).toEqual([51, 52]);
+  const passing = "ラックがバイパス中なので、どのチェーンも通らずに出る";
+  expect([pick?.told, exitPick(host, PLAIN)?.told]).toEqual([passing, passing]);
+  expect([51, 52].map((id) => chainHears(host, off, id))).toEqual([
+    null,
+    expect.stringContaining("1 枚の名指しは休み"),
+  ]);
+});

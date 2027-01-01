@@ -20,7 +20,7 @@ function wordsOf(track: Track, chain: RackChainId): string | null {
 }
 /** その言葉が、`pad` も入ると言っているか。何も言わないのは、どのパッドも入るとき。 */
 function claims(words: string | null, pad: Pad, track: Track, chain: RackChainId): boolean {
-  if (words === null || words.includes("すべてのパッドが入る")) return true;
+  if (words === null || /すべてのパッドが入る|どのパッドも素通し/u.test(words)) return true;
   const exit = exitOf(track, pad);
   if (exit === null || exit.resting) return words.includes("名指しのないパッド");
   return exit.chain === chain && words.includes("名指しした");

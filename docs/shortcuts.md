@@ -237,6 +237,7 @@
 | エフェクトをラック (並列のチェーン) にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-group` |
 | ラックをほどく | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-ungroup` |
 | ラックを、中のデバイスごと並べ替える (つまみをドラッグ) | — | ラックの見出しへ Tab で移り、⌘↑ / ⌘↓ | `aoto --live rack-move` |
+| ラックをまるごとバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-set-bypass` |
 | ラックを、中のデバイスごと消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-remove` |
 | ラックにチェーンを足す (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-add` |
 | ラックのチェーンを、すぐ下に複製する (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-duplicate` |

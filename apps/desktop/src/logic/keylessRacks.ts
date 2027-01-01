@@ -10,6 +10,7 @@ export const RACKS = [
     ["rack_move"],
     "ラックの見出しへ Tab で移り、⌘↑ / ⌘↓",
   ),
+  pointer("rack_bypass", "ラックをまるごとバイパスする・戻す", ["rack_set_bypass"], TAB_THEN_ENTER),
   pointer("rack_remove", "ラックを、中のデバイスごと消す", ["rack_remove"], TAB_THEN_ENTER),
   pointer("rack_chain_add", "ラックにチェーンを足す (ミュートして足す)", ["rack_chain_add"], TAB_THEN_ENTER),
   pointer(

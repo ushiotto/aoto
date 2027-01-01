@@ -124,6 +124,15 @@ export const toggleChainMute =
       : { type: "rack_chain_set_mute", ...inside(host, rack, chain), muted: !found.muted };
   };
 
+/** ラックのバイパスを裏返す。{@link toggleChainMute} と同じく、いまの値から決める。 */
+export const toggleRackBypass =
+  (host: On, rack: Rack): Intent =>
+  (project) => {
+    const now = findHost(project, host.id);
+    const found = now && racksOf(now).find(({ id }) => id === rack.id);
+    return found ? { type: "rack_set_bypass", ...at(host, rack), bypassed: found.bypassed !== true } : null;
+  };
+
 /** 消してよいかの確認。`text` は、見えている言葉、`label` は読み上げの名前。 */
 export interface RackAsk {
   text: string;

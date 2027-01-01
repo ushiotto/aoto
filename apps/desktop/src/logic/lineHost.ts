@@ -3,15 +3,16 @@ import type { Project, Track } from "../types";
 import type { HostId } from "./slots";
 
 /** 線と LFO の持ち主。`Track` は、そのままこれになる。マスターには、パンもセンドも配置もない。 */
-export interface LineHost extends Pick<Track, "name" | "devices" | "sends" | "lines" | "song" | "lfos"> {
+export interface LineHost extends Pick<Track, "name" | "devices" | "racks" | "sends" | "lines" | "song" | "lfos"> {
   id: HostId;
   strip: Pick<Track["strip"], "volume_db"> & Partial<Pick<Track["strip"], "pan">>;
 }
 
-const masterOf = ({ master: { volume_db, devices, lines = [], lfos = [] } }: Project): LineHost => ({
+const masterOf = ({ master: { volume_db, devices, racks = [], lines = [], lfos = [] } }: Project): LineHost => ({
   id: "master",
   name: "Master",
   devices,
+  racks,
   sends: [],
   lines,
   lfos,
