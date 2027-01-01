@@ -158,7 +158,7 @@ fn a_sound_past_the_budget_plays_in_the_app_as_the_whole_one_does() {
     // 24 拍は 12 秒 = 1,200 ブロック。
     let (expected, found) = (whole.play(1_250), long.play(1_250));
     assert!(expected[1_200 * BLOCK * 2..].iter().any(|own| *own != 0.0));
-    assert!(expected == found);
+    assert_eq!(parting(&expected, &found), None);
     for rig in [&whole, &long] {
         rig.run(&Request::AudioRestart {
             refused: aoto_ipc::Expected::default(),
@@ -166,7 +166,7 @@ fn a_sound_past_the_budget_plays_in_the_app_as_the_whole_one_does() {
     }
     let (expected, found) = (whole.play(20), long.play(20));
     assert!(expected.iter().any(|own| *own != 0.0));
-    assert!(expected == found);
+    assert_eq!(parting(&expected, &found), None);
     let sounds = long.state.audio().long_sounds();
     assert_eq!(sounds.reading().troubles().count(), 0);
 }
@@ -205,6 +205,12 @@ fn a_file_that_goes_away_while_it_plays_is_named() {
         status.serial,
         "変わらない"
     );
+}
+
+/// 2 つの音が、初めて違うところ (何番めのサンプルか)。
+fn parting(expected: &[f32], found: &[f32]) -> Option<usize> {
+    assert_eq!(expected.len(), found.len());
+    (0..expected.len()).find(|at| expected[*at].to_bits() != found[*at].to_bits())
 }
 
 /// 曲の 12 秒めの配置 (24 拍から) の途中へ跳ぶか、それを再生位置の真下へ動かす。どちらも、先に貸してあるところではない。
@@ -259,7 +265,7 @@ fn a_jump_asks_for_its_pieces_before_the_engine_gets_there() {
         for block in 0..4 {
             let (expected, found) = (pump(&whole), pump(&long));
             assert!(expected.iter().any(|own| *own != 0.0), "{n}: {block}");
-            assert!(expected == found, "{n}: {block}");
+            assert_eq!(parting(&expected, &found), None, "{n}: {block}");
         }
         assert_eq!(late(&long), 0, "{n}");
     }
@@ -288,9 +294,13 @@ fn a_jump_with_a_slow_reader_is_silent_until_the_piece_is_there() {
         for (found, expected) in found.iter().zip(&expected) {
             assert!(found.abs() <= expected.abs(), "{n}");
         }
-        assert!(expected[whole_from..] == found[whole_from..], "{n}");
+        assert_eq!(
+            parting(&expected[whole_from..], &found[whole_from..]),
+            None,
+            "{n}"
+        );
         let (expected, found) = (pump(&whole), pump(&long));
-        assert!(expected == found, "{n}");
+        assert_eq!(parting(&expected, &found), None, "{n}");
         while sounds.step().expect("goes on").is_zero() {}
         assert_eq!(late(&long), (SLOW * BLOCK) as u64, "{n}");
         long.tick();
@@ -383,7 +393,7 @@ fn the_reader_looks_often_only_while_something_plays() {
     for _ in 0..240 {
         found.extend(often.play(1));
     }
-    assert!(expected == found);
+    assert_eq!(parting(&expected, &found), None);
     assert_eq!(late(&often), 0);
     seldom.play(240);
     assert!(late(&seldom) > 0, "50 ms ごとでは、間に合わない");
