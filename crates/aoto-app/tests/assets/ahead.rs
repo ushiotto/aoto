@@ -203,7 +203,7 @@ fn a_silent_place_is_refused_and_a_silent_folder_of_sounds_does_not_hold_up_a_sa
                 looks.set(looks.get() + 1);
                 let answered = looks.get() <= answers;
                 if answered {
-                    look();
+                    look.run();
                 }
                 answered
             });
@@ -266,7 +266,7 @@ fn sounds_left_by_the_first_save_survive_the_next_start() {
         let fetched = app.ahead(&request).expect("a look").read_by(|look| {
             looks.set(looks.get() + 1);
             if looks.get() == 1 {
-                look();
+                look.run();
             }
             looks.get() == 1
         });

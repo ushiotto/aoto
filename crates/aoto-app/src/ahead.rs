@@ -119,15 +119,15 @@ impl SaveAim {
     /// 先に保存先を見る: 答えなければ `None` で、いまのフォルダは見ない。いまのフォルダのほうが答えなければ、開けないのと同じ:
     /// 答えないドライブから、答えるドライブへ逃げる道を、ふさがない。
     fn at(files: &Disk, aiming: Aiming, of: AssetsOf, run: &impl Fn(Look) -> bool) -> Option<Self> {
-        let own = Arc::clone(files);
-        let (checked, taken, to) = looked(run, move || {
+        let (own, at) = (Arc::clone(files), aiming.path.clone());
+        let (checked, taken, to) = looked(run, &at, move || {
             let path = &aiming.path;
             let to = aoto_file::check_present(&*own, path)
                 .and_then(|()| AssetFolder::of_project(&*own, path));
             (aiming.check(&*own), aoto_file::is_taken(&*own, path), to)
         })?;
         let (own, folder) = (Arc::clone(files), of.clone());
-        let from = looked(run, move || folder.find(&*own).ok()).flatten();
+        let from = looked(run, &of.shown(), move || folder.find(&*own).ok()).flatten();
         Some(Self {
             checked,
             taken,
@@ -161,16 +161,42 @@ pub(crate) enum Beside {
 }
 
 /// 利用者のディスクを見る仕事。答えないドライブでは返らない。見えたものは、待っている側に渡る。
-pub type Look = Box<dyn FnOnce() + Send>;
+#[must_use = "run しなければ、何も見ない"]
+pub struct Look {
+    at: PathBuf,
+    see: Box<dyn FnOnce() + Send>,
+}
 
-/// `look` を `run` に頼んで、見えたもの。待ちきれなければ `None`。遅れて見えたものは、見たスレッドが片づける。
+impl Look {
+    /// `at` を見る仕事 `see`。
+    pub fn new(at: impl Into<PathBuf>, see: impl FnOnce() + Send + 'static) -> Self {
+        let (at, see) = (at.into(), Box::new(see));
+        Self { at, see }
+    }
+
+    /// 見る場所。
+    #[must_use]
+    pub fn at(&self) -> &Path {
+        &self.at
+    }
+
+    /// 見る。
+    pub fn run(self) {
+        (self.see)();
+    }
+}
+
+/// `at` を見る `look` を `run` に頼んで、見えたもの。待ちきれなければ `None`。遅れて見えたものは、見たスレッドが片づける。
 fn looked<T: Send + 'static>(
     run: &impl Fn(Look) -> bool,
+    at: &Path,
     look: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (sender, seen) = channel();
     let look = move || drop(sender.send(look()));
-    run(Box::new(look)).then(|| seen.try_recv().ok()).flatten()
+    run(Look::new(at, look))
+        .then(|| seen.try_recv().ok())
+        .flatten()
 }
 
 /// 記録の相手の、いまの中身と、音のフォルダ。
@@ -191,7 +217,7 @@ impl Ahead {
     #[must_use]
     pub fn read(self) -> Fetched {
         self.read_by(|look| {
-            look();
+            look.run();
             true
         })
     }
@@ -205,7 +231,7 @@ impl Ahead {
             What::Open(path) => {
                 // 時間を決めるのは、そこにあるかを見るところだけ: 答えるなら、大きいプロジェクトを読むのは、いくらでも待つ。
                 let (own, at) = (Arc::clone(&files), path.clone());
-                match looked(&run, move || own.real_path(&at).ok()) {
+                match looked(&run, &path, move || own.real_path(&at).ok()) {
                     Some(place) => {
                         let read = aoto_file::load_identified(&*files, &path).map(Box::new);
                         let project = read.is_ok().then_some(path);
@@ -229,8 +255,8 @@ impl Ahead {
                 };
             }
             What::Aim(aiming) => {
-                let own = Arc::clone(&files);
-                let aim = looked(&run, move || Aim::at(&own, &aiming));
+                let (own, at) = (Arc::clone(&files), aiming.path.clone());
+                let aim = looked(&run, &at, move || Aim::at(&own, &aiming));
                 (aim.map_or(Found::Silent, Found::Aim), None)
             }
             What::SaveAs(aiming, of) => {
@@ -239,7 +265,8 @@ impl Ahead {
                 (found.unwrap_or(Found::Silent), None)
             }
             What::SaveTo(aiming) => {
-                let checked = looked(&run, move || aiming.check(&*files));
+                let at = aiming.path.clone();
+                let checked = looked(&run, &at, move || aiming.check(&*files));
                 let found = checked.map_or(Found::Silent, Found::SaveTo);
                 return Fetched {
                     seen,
@@ -278,13 +305,13 @@ fn look_at(
         let folder = Keeping::new(AssetsOf::Project(path));
         return (Beside::Unasked, Some(folder));
     }
-    let files = files.clone();
+    let (files, at) = (files.clone(), path.clone());
     let look = move || {
         let now = aoto_file::identity_on(&*files, &path);
         let folder = now.is_ok().then(|| opened(&files, path));
         Sight { now, folder }
     };
-    match looked(run, look) {
+    match looked(run, &at, look) {
         Some(mut sight) => {
             let folder = sight.folder.take();
             let now = std::mem::replace(&mut sight.now, Ok(None));
@@ -399,7 +426,7 @@ impl App {
     /// 別の場所への保存先 `path` を見た結果。見ておいたものがないか、いまの文書の音のフォルダが、そのあと替わっていたら、ここで見る。
     pub(crate) fn save_aimed(&self, path: &Path, found: Option<Found>) -> Result<SaveAim, Error> {
         let here = |look: Look| {
-            look();
+            look.run();
             true
         };
         let aim = match found {

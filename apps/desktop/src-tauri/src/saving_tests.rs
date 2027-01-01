@@ -424,6 +424,29 @@ fn opening_from_and_writing_to_a_silent_drive_are_refused_in_time() {
     bench.drive.hush(false);
 }
 
+/// 答えないドライブを何度見ようとしても、答える場所への保存はふさがらない: それが、ただ 1 つの逃げ道。
+#[test]
+fn looks_that_hang_on_a_silent_drive_leave_the_way_to_another_place_open() {
+    let bench = Bench::new("saving-way-out");
+    bench.ask(&tempo(82.0)).expect("an edit");
+    bench.drive.hush(true);
+    std::thread::scope(|scope| {
+        for name in ["one", "two", "three", "four", "five"] {
+            let (state, drive) = (&bench.state, bench.folder.join("drive"));
+            let open = Request::Open {
+                path: drive.join(name),
+                expected: ANY,
+            };
+            scope.spawn(move || answer(state, &open, None).expect_err("silent"));
+        }
+    });
+    let asked = Instant::now();
+    let view = bench.ask(&save(Some(bench.here()))).expect("a way out");
+    assert!(!view.dirty);
+    assert!(asked.elapsed() < Duration::from_secs(4), "without a wait");
+    bench.drive.hush(false);
+}
+
 /// 音のあるドライブが答えなくなっても、別の場所への保存は、そのドライブを待たずに答え、置いてきた音と、そのあるところを言う。
 #[test]
 fn a_save_away_from_a_silent_drive_says_which_sounds_it_left_there() {
