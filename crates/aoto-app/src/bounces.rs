@@ -862,7 +862,7 @@ mod tests {
     fn a_bounce_over_a_change_of_tempo_is_not_warped() {
         let source = Session::demo().project().tracks[0].clone();
         let bpm = |own| Bpm::new(own).expect("a tempo");
-        let rate = 1_000;
+        let rate = 8_000;
         let bounced = |change: f64, end: f64| {
             let end = Beats::from_f64(end).expect("beats");
             let change = TempoChange {
@@ -889,12 +889,12 @@ mod tests {
             });
             (warps.collect::<Vec<_>>(), starts.collect::<Vec<_>>())
         };
-        // 1 拍は、変化の前が 500 フレーム、あとが 1,000。配置は 1,024 拍ごと。
-        let second = 24 * 500 + 1_000 * 1_000;
+        // 1 拍は、変化の前が 4,000 フレーム、あとが 8,000。配置は 1,024 拍ごと。
+        let second = 24 * 4_000 + 1_000 * 8_000;
         assert_eq!(bounced(24.0, 1_030.0), (vec![], vec![0, second]));
-        let straight = (vec![120.0; 2], vec![0, 512_000]);
+        let straight = (vec![120.0; 2], vec![0, 4_096_000]);
         assert_eq!(bounced(1_030.0, 1_030.0), straight);
-        assert_eq!(bounced(1_029.0, 1_030.0), (vec![], vec![0, 512_000]));
+        assert_eq!(bounced(1_029.0, 1_030.0), (vec![], vec![0, 4_096_000]));
     }
 
     /// 「N 周したら」は、書いた周の数で割る。割り切れないものと、ほかのクリップへ移るものは、移さない。
