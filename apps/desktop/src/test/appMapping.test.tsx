@@ -203,3 +203,26 @@ test("closing the panel never stops what another client started to learn meanwhi
     expect(requests()).toMatchObject([{ op: "midi_learn" }, { op: "midi_learn", target: { type: "track_mute" } }]);
   });
 });
+
+/** ほかの誰かが、割り当てを `mappings` にした。 */
+function show(mappings: Mapping[], revision: number) {
+  act(() => {
+    external({ project: { ...SONG, mappings }, revision }, { op: "show" });
+  });
+}
+
+test("the way a knob sends is chosen in its row, and only a value has one", async () => {
+  const { user, panel } = await openMap();
+  const note = /送り方の選び違い/u;
+  show([PAD], 3);
+  expect([panel.queryByRole("combobox"), panel.queryByText(note)]).toEqual([null, null]);
+  show([PAN, PAD], 4);
+  expect(panel.getByText(note)).toBeDefined();
+  const way = panel.getByRole("combobox", { name: /パン の送り方$/u });
+  expect(way).toHaveProperty("value", "cc");
+  await user.selectOptions(way, "相対 1 / 65");
+  const source = { input: "101", channel: 1, control: { cc_sign: 10 } };
+  const command = { type: "mapping_set_source", mapping: { id: 90 }, source } as const;
+  expect(requests()).toEqual([{ op: "dispatch", command, ...seen(4) }]);
+  expect(await screen.findByText(/mapping-set-source id:90 1\/cc-sign\/10\/101/u)).toBeDefined();
+});
