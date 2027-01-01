@@ -742,3 +742,34 @@ proptest! {
         }
     }
 }
+
+/// 残すという書き付けに書き足すどこで止まっても、失敗しても、前に残すと言った音は、片付けられない。書き足せたと言ったなら、足した音も。
+#[test]
+fn a_note_that_keeps_files_holds_the_old_ones_wherever_its_rewriting_stops() {
+    let mut steps = 0;
+    for fault in std::iter::once(Fault::None).chain(every_fault(12)) {
+        let studio = Studio::new("kept");
+        let left: Vec<LeftFile> = [1, 2]
+            .map(|seed| {
+                let path = studio.source("a.wav", &wav(50, seed));
+                let source = studio.import(&Disk, &path).expect("import");
+                LeftFile {
+                    name: asset_file_name(&source.content),
+                    reason: "not read".to_owned(),
+                }
+            })
+            .into();
+        let folder = studio.assets();
+        assets::keep_behind(&Disk, &folder, &left[..1]).expect("the first note");
+        let files = Faulty::new(fault);
+        let noted = assets::keep_behind(&files, &folder, &left);
+        if fault == Fault::None {
+            steps = files.log().len();
+        }
+        assets::retire(&Disk, &folder, None, u64::MAX).expect("the next start");
+        let stays = |own: &LeftFile| studio.dir().join(&own.name).exists();
+        assert!(stays(&left[0]), "{fault:?}");
+        assert!(noted.is_err() || stays(&left[1]), "{fault:?}");
+    }
+    assert!((4..=12).contains(&steps), "{steps}");
+}

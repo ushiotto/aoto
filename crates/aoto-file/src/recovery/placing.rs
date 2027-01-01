@@ -70,7 +70,7 @@ impl Unplaced {
 }
 
 /// `content` を、`dir` の `name` の書きかけとして書き、装置に届かせる。失敗したら、書きかけは残さない。
-pub(super) fn write_aside(
+pub(crate) fn write_aside(
     files: &(impl Files + ?Sized),
     dir: &Dir,
     name: &OsStr,

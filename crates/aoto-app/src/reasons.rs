@@ -59,6 +59,9 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         }),
         Error::SaveRunning { path, .. } => Some(AppReason::SaveRunning { path: shown(path) }),
         Error::SavesStuck { count } => Some(AppReason::SavesStuck { count: *count }),
+        Error::PlaceNotAnswering { path } => Some(AppReason::PlaceNotAnswering {
+            path: path.to_string_lossy().into_owned(),
+        }),
         Error::SavedWithoutNewSounds { path } => {
             Some(AppReason::SavedWithoutNewSounds { path: shown(path) })
         }

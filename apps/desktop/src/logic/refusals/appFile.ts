@@ -48,6 +48,7 @@ const OUTPUT = [
   "empty_range",
   "save_running",
   "saves_stuck",
+  "place_not_answering",
   "saved_without_new_sounds",
 ] as const;
 const FOLDER = ["folder_listed", "folder_nested", "too_many_folders", "not_a_folder", "own_place"] as const;
@@ -87,6 +88,8 @@ function outputText(why: Output): string {
       return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、別の場所に保存してください`;
     case "saves_stuck":
       return `答えないディスクへの保存が ${why.of.count} 個残っているので、始めていません。ディスクをつなぎ直すか、外してください`;
+    case "place_not_answering":
+      return `${named(why.of.path)}のディスクが答えないので、保存していません。つなぎ直すか、別の場所に保存してください`;
     case "saved_without_new_sounds":
       return `${named(why.of.path)}に書きましたが、そのあいだに足した音は、そこに入っていません。もう 1 度、同じ場所に保存してください`;
     default:

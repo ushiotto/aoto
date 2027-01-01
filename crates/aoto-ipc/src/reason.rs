@@ -114,6 +114,10 @@ pub enum AppReason {
     SavesStuck {
         count: usize,
     },
+    /// 別の場所への保存先のディスクが答えないので、始めていない。
+    PlaceNotAnswering {
+        path: String,
+    },
     /// 別の場所に書けたが、そのあいだに足された音は、そこにない。文書は、前の場所のまま。
     SavedWithoutNewSounds {
         path: String,

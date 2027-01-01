@@ -274,7 +274,15 @@ impl AppState {
                 from: From::Cli,
                 asker: None,
             });
-            let result = app.run(finished);
+            let mut goes_on = false;
+            let result = app.run(finished).map(|view| {
+                goes_on = view.as_ref().is_ok_and(|own| own.started == Some(id));
+                view
+            });
+            if goes_on {
+                // 音を写し終えた保存が、書くところに移った。まだ終わっていない: 終わりは、書き終えたスレッドが知らせる。
+                return Told::Nothing;
+            }
             let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
             let at = started.iter().position(|started| started.job == id);
             (result, at.map(|at| started.remove(at)).or(own))
