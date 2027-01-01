@@ -248,6 +248,18 @@ fn changes_up_to_the_end_of_the_file_are_replaced_and_the_later_ones_stay() {
     assert_eq!(desk.tempos(), wanted);
 }
 
+/// 1/16 拍 (30 tick) の中の変化は平均になり、ちょうど終わりで変わるものは、次の区切りの頭になる: 余分な変化は増えない。
+#[test]
+fn a_change_at_the_end_of_a_merged_stretch_starts_the_next_one() {
+    // 半分が 120 BPM、半分が 60 BPM なら、1 拍 0.75 秒。
+    let own = file(PPQ, &[(0, FAST), (15, SLOW), (30, 250_000)], 1_920);
+    let mut desk = Desk::new();
+    let placed = desk.import(&own, Some(START)).expect("placed");
+    let tempos = placed.tempos.expect("tempos");
+    assert_eq!((tempos.placed, tempos.merged), (1, 1));
+    assert_eq!(desk.tempos(), [(0.0, 80.0), (0.0625, 240.0)]);
+}
+
 /// ファイルの変化と重ならない、あいだの変化も、1 つ残らず消える。
 #[test]
 fn no_change_of_the_song_stays_between_those_of_the_file() {
