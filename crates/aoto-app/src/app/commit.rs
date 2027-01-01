@@ -84,9 +84,11 @@ impl App {
             }
             (Commit::MidiRead, Prepared::MidiListing(listing)) => work.midi_listing = Some(listing),
             (Commit::MidiExport, Prepared::MidiWritten(own)) => work.midi_written = Some(own),
-            (Commit::MidiImport(track, scene), Prepared::MidiClip(clip)) => {
-                self.edit_together(clip.commands((track, scene)))?;
-                work.midi_placed = Some(Box::new(clip.placed((track, scene))));
+            (Commit::MidiImport { slot, tempos_at }, Prepared::MidiClip(clip)) => {
+                let project = self.document.session().project();
+                let (commands, placed) = clip.place(project, slot, tempos_at)?;
+                self.edit_together(commands)?;
+                work.midi_placed = Some(Box::new(placed));
             }
             (Commit::ListTakes, Prepared::Takes(listing)) => {
                 work.takes = Some(Box::new(self.recordings.listed(listing)));

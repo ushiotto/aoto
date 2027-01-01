@@ -705,6 +705,16 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::EmptyRange,
         AppReason::UnreadableMidi { path: path() },
         AppReason::TooManyMidiNotes { found: 5_000 },
+        AppReason::MidiTempoOutside {
+            beat: 96.5,
+            bpm: 12.5,
+            count: 3,
+        },
+        AppReason::TooManyMidiTempos {
+            found: 980,
+            others: 40,
+        },
+        AppReason::LongMidiTempos,
         AppReason::NoNoteToWrite,
         AppReason::LongMidi,
         AppReason::LongRest,

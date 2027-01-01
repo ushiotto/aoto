@@ -138,6 +138,7 @@ mod later;
 mod level;
 mod midi_export;
 mod midi_files;
+mod midi_tempos;
 mod note_recording;
 mod noting;
 mod on_file;
