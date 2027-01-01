@@ -163,6 +163,7 @@ const TABLE = [
     areas: ["global", "dialog"],
     repeat: false,
     typing: true,
+    fixed: "dialog",
     produces: { kind: "ui", reason: PART, build: local("cancel") },
   },
   {
@@ -173,6 +174,7 @@ const TABLE = [
     areas: ["global", "dialog"],
     repeat: false,
     typing: true,
+    fixed: "dialog",
     produces: { kind: "ui", reason: PART, build: local("commit", "edit") },
   },
   {
@@ -190,6 +192,7 @@ const TABLE = [
     areas: ["dialog"],
     repeat: true,
     typing: true,
+    fixed: "dialog",
     produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: 1 }) },
   },
   {
@@ -199,6 +202,7 @@ const TABLE = [
     areas: ["dialog"],
     repeat: true,
     typing: true,
+    fixed: "dialog",
     produces: { kind: "ui", reason: FOCUS, build: () => ({ type: "focus", step: -1 }) },
   },
   ...SCENES,

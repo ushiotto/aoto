@@ -748,4 +748,28 @@ requests! {
         #[serde(flatten)]
         change: PreviewChange,
     },
+    /// 画面のキーの割り当てを並べる ([`View::keys`])。割り当ては、プロジェクトの外のファイルにあり、アプリと CLI が同じものを読む。
+    Keys,
+    /// 操作 `operation` のキーを `keys` にする (空なら、キーなし)。プロジェクトにも Undo にも入らない。
+    ///
+    /// 同じ場所でほかの操作が持っているキーは断る ([`crate::AppReason::KeyTaken`])。`take` なら、そこから外して付ける: どちらの操作も、
+    /// ファイルを 1 度書くだけで替わる。
+    KeysSet {
+        operation: String,
+        keys: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+        take: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
+    /// 操作のキーを既定に戻す。`operation` がなければ、すべて: それだけは、ファイルが読めなくても通り、前のファイルを別の名前で残す。
+    KeysReset {
+        operation: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+        take: bool,
+        #[serde(flatten)]
+        expected: Expected,
+    },
 }

@@ -14,5 +14,5 @@ mod work;
 
 pub(crate) use assets::{asset_state, without_folder};
 pub(crate) use hear::LoadRun;
-pub(crate) use setup::{NO_LIBRARY, NO_RECOVERY_FOLDER, NO_SOUNDS};
+pub(crate) use setup::{NO_KEYS, NO_LIBRARY, NO_RECOVERY_FOLDER, NO_SOUNDS};
 pub(crate) use shelves::looked;

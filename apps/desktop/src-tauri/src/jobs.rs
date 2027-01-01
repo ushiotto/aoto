@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    Exporting, LibraryHome, Load, Order, Read, Scan, Search, SoundHome, Store, Work,
+    Exporting, KeyHome, LibraryHome, Load, Order, Read, Scan, Search, SoundHome, Store, Work,
     SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, SamplesChange, View};
@@ -97,6 +97,11 @@ impl AppState {
     /// 利用者のライブラリ (プリセット) を使えるようにする。場所が決められなければ、その理由を、ライブラリの依頼に答える。
     pub fn with_library(self, home: Result<LibraryHome, String>) -> Self {
         self.with(|app| app.with_library(home))
+    }
+
+    /// キーの割り当てを替えられるようにする。場所が決められなければ、その理由を、キーの依頼に答える。
+    pub fn with_keys(self, home: Result<KeyHome, String>) -> Self {
+        self.with(|app| app.with_keys(home))
     }
 
     /// 音のフォルダを使えるようにし、それを見る仕事を、このあと [`crate::background`] が進めるようにする。

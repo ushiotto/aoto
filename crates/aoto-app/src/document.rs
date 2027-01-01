@@ -10,8 +10,8 @@ use aoto_engine::plan::Dub;
 use aoto_file::assets::Ready;
 use aoto_file::recovery::{Entry, Landing, Origin, Recovered};
 use aoto_file::{
-    Belief, Contents, FileError, Files, Identity, LeftFile, LibraryHome, SoundHome, Target,
-    LOCK_WAIT,
+    Belief, Contents, FileError, Files, Identity, KeyHome, LeftFile, LibraryHome, SoundHome,
+    Target, LOCK_WAIT,
 };
 use aoto_ipc::{
     DocumentId, Expected, NotReopened, RecoveredNotes, RecoveredPerformance, RecoveredWork,
@@ -581,6 +581,7 @@ pub struct ProjectFile {
     /// プリセットの依頼が使うライブラリ。
     library: Result<LibraryHome, String>,
     sounds: Result<SoundHome, String>,
+    keys: Result<KeyHome, String>,
 }
 
 impl ProjectFile {
@@ -600,6 +601,7 @@ impl ProjectFile {
             path,
             library,
             sounds,
+            keys: Err(crate::app::NO_KEYS.to_owned()),
         }
     }
 
@@ -613,6 +615,16 @@ impl ProjectFile {
     #[must_use]
     pub fn with_library(self, library: Result<LibraryHome, String>) -> Self {
         Self { library, ..self }
+    }
+
+    /// キーの割り当てのファイルの場所を教える。[`crate::App::with_keys`] と同じ。
+    #[must_use]
+    pub fn with_keys(self, keys: Result<KeyHome, String>) -> Self {
+        Self { keys, ..self }
+    }
+
+    pub(crate) fn keys(&self) -> Result<KeyHome, String> {
+        self.keys.clone()
     }
 
     pub(crate) fn sounds(&self) -> Result<SoundHome, String> {

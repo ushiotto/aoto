@@ -109,6 +109,11 @@ export interface Operation {
    * うしろのクリップが増えたり消えたりしない。欄が自分で使うキーは、書いても効かない ({@link fieldKeeps})。
    */
   typing?: true;
+  /**
+   * 人がキーを替えられないなら、その理由: 同じキーがメニューにある、ダイアログか欄が要る。矢印の向きで、することが変わる行には書かない
+   * (`src/logic/keyRegister.ts` が、キーの並びから見分ける)。
+   */
+  fixed?: "menu" | "dialog";
   produces: Produces;
 }
 
@@ -133,6 +138,7 @@ export const file = <Id extends FileAction>(id: Id, label: string, chords: reado
   areas: ["global"],
   repeat: false,
   typing: true,
+  ...(id === "close" ? { fixed: "menu" } : {}),
   produces: { kind: "file", action: id },
 });
 

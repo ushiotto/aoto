@@ -211,6 +211,23 @@ pub(crate) fn library_set(folder: Option<&str>) -> Request {
     }
 }
 
+pub(crate) fn keys_set(operation: &str, keys: &[&str], take: bool, expected: Expected) -> Request {
+    Request::KeysSet {
+        operation: operation.to_owned(),
+        keys: keys.iter().map(ToString::to_string).collect(),
+        take,
+        expected,
+    }
+}
+
+pub(crate) fn keys_reset(operation: Option<&str>, take: bool) -> Request {
+    Request::KeysReset {
+        operation: operation.map(Into::into),
+        take,
+        expected: Expected::NOTHING,
+    }
+}
+
 pub(crate) fn record_start(track: usize, scene: usize) -> Request {
     Request::RecordStart {
         slot: slot(track, scene),

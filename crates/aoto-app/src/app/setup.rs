@@ -161,6 +161,7 @@ impl App {
             notes: note_recording::NoteRecordings::default(),
             home: Err(NO_LIBRARY.to_owned()),
             sounds: Err(NO_SOUNDS.to_owned()),
+            keys: Err(NO_KEYS.to_owned()),
             scans: Scans::default(),
             reads: Lane::new(Line::Reads),
             searches: Lane::new(Line::Searches),
@@ -238,3 +239,6 @@ pub(crate) const NO_LIBRARY: &str = "this aoto was started without one";
 
 /// [`App::with_sounds`] を呼んでいないアプリが、音のフォルダを扱わない理由。
 pub(crate) const NO_SOUNDS: &str = "this aoto was started without a place to keep the list of them";
+
+/// [`App::with_keys`] を呼んでいないアプリが、キーの割り当てを扱わない理由。
+pub(crate) const NO_KEYS: &str = "this aoto was started without a place to keep them";

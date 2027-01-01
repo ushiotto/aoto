@@ -1,7 +1,7 @@
 // アプリ自身の断り (Rust の `AppReason`。ファイル、書き出し、バウンス、プリセットなど) の、画面での文。何が悪いかと、直し方。
 // Rust に理由が増えると、ここに文を足すまで型が通らない。
 import { CLIP_PARAMETERS, LIMITS } from "../../parameters";
-import type { AppReason, AudioRefusalReason, PresetPlace, StopReason } from "../../types";
+import type { AppReason, AudioRefusalReason, KeyFault, KeyFixed, PresetPlace, StopReason } from "../../types";
 import { fileText, isOfFile, quoted } from "./appFile";
 import { spaced } from "./values";
 
@@ -63,6 +63,19 @@ const AUDIO: Readonly<Record<AudioRefusalReason, string>> = {
   pad_silent: "そのパッドは、いまは鳴りません。ミュートと、音が入っているかを確かめてください",
 };
 
+const FIXED: Readonly<Record<KeyFixed, string>> = {
+  direction: "押した矢印の向きで、することが変わるからです",
+  menu: "macOS のメニューに、同じキーがあるからです",
+  dialog: "ダイアログや文字の欄を、キーボードだけで使えなくなるからです",
+};
+
+const KEY_FAULTS: Readonly<Record<KeyFault, string>> = {
+  unknown: "英字・数字・記号か、矢印や F1 などのキーを押してください",
+  control: "Control は、文字の編集と入力の切り替えに使うので、付けられません",
+  option_with_character: "Option と文字の組は、別の文字になります。Option は、矢印や F1 などと組にしてください",
+  shift_with_sign: "記号と数字には、Shift を付けずに、その文字だけを書いてください",
+};
+
 type Plain = Exclude<WorkReason, { of: unknown }>;
 const PLAIN: Readonly<Record<Plain["name"], string>> = {
   no_note_to_write: "書き出すノートがありません",
@@ -122,6 +135,20 @@ function measuredText(why: Exclude<WorkReason, Plain>): string {
         : `そのテイクに、${why.of.lap} 周めはありません (あるのは ${why.of.laps} 周まで)。一覧を読み直してください`;
     case "pad_sound":
       return `${spaced(why.of.pads)}のパッドの音を使えないので、保存していません`;
+    case "key_taken": {
+      const holders = why.of.holders.map(({ label }) => quoted(label)).join("と");
+      return why.of.holders.some(({ fixed }) => fixed !== undefined)
+        ? `${why.of.key} は、キーを替えられない操作${holders}が使っています。別のキーにしてください`
+        : `${why.of.key} は、${holders}が使っています。別のキーにするか、そこから外して付けてください`;
+    }
+    case "key_reserved":
+      return `${why.of.key} は、メニューか macOS、ボタンやダイアログが使うので、付けられません。別のキーにしてください`;
+    case "key_is_fixed":
+      return `この操作のキーは替えられません。${FIXED[why.of.why]}`;
+    case "bad_key":
+      return `${quoted(why.of.text)}は使えません。${KEY_FAULTS[why.of.why]}`;
+    case "keys_unreadable":
+      return `キーの設定のファイル ${why.of.path} が読めないので、替えていません。すべてを既定に戻すと、いまのファイルを別の名前で残して、作り直します`;
     case "audio":
       return AUDIO[why.of.why];
     case "stopped":

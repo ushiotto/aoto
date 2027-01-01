@@ -22,7 +22,7 @@ pub enum RequestClass {
     /// アプリの設定 (音声デバイス、MIDI の入力) と、弾いた音 (`midi_send`)。プロジェクトにも Undo の履歴にも入らず、プロジェクトの revision を進めない。
     /// プロジェクトファイルに対しては実行できず、起動中のアプリが要る。
     Settings,
-    /// 利用者のライブラリ (プロジェクトの外) だけを変える。プロジェクトの revision を進めず、アプリがなくても実行できる。
+    /// 利用者のライブラリかキーの割り当て (プロジェクトの外) だけを変える。プロジェクトの revision を進めず、アプリがなくても実行できる。
     Library,
 }
 
@@ -105,7 +105,8 @@ impl Request {
             | Self::AudioDevices
             | Self::Meters
             | Self::TakeStatus { .. }
-            | Self::MidiStatus => RequestClass::Read,
+            | Self::MidiStatus
+            | Self::Keys => RequestClass::Read,
             Self::AssetVerify
             | Self::MidiRead { .. }
             | Self::MidiExport { .. }
@@ -123,7 +124,9 @@ impl Request {
             | Self::LibrarySet { .. }
             | Self::SoundFolderAdd { .. }
             | Self::SoundFolderRemove { .. }
-            | Self::SoundScan { .. } => RequestClass::Library,
+            | Self::SoundScan { .. }
+            | Self::KeysSet { .. }
+            | Self::KeysReset { .. } => RequestClass::Library,
             Self::AudioSet { .. }
             | Self::AudioRestart { .. }
             | Self::MidiSet { .. }

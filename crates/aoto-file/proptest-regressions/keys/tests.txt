@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 54e51c910c213b157ed584a112acc78eb4b6f1008807b829f4f232ce6d6687c9 # shrinks to start = {"twice": Array [String("cmd+d")], "zoom": Array [String("cmd+d")]}, steps = [("twice", None, false)]

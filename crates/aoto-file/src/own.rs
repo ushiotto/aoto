@@ -23,7 +23,7 @@ use crate::identity::{Hashing, Stamp};
 use crate::save::{lock, replace_when, Belief, Place, Seen, Target, WriteLock};
 use crate::setting::{is_absent, MAX_SETTING_BYTES};
 use crate::sounds::folded;
-use crate::{removal, FileError, Files};
+use crate::{moves, removal, FileError, Files};
 
 /// 頭を、少なくともどこまで持っておくか。設定は、全部が入る。
 const HEAD_BYTES: u64 = MAX_SETTING_BYTES;
@@ -252,6 +252,42 @@ impl Own {
             lock,
             there,
         })
+    }
+
+    /// aoto のものと読めないものが置き場所にあれば、隣の見える名前によける。消さない。返すのは、よけた場所。
+    ///
+    /// # Errors
+    ///
+    /// 途中のフォルダを開けないとき、排他を取れないとき、名前を変えられないとき。
+    pub(crate) fn make_room<F: Files>(
+        &self,
+        task: &Task<'_, F>,
+    ) -> Result<Option<PathBuf>, OwnError> {
+        let path = self.path();
+        let (dir, missing) = self.descend().map_err(FileError::io(&path))?;
+        if !missing.is_empty() {
+            return Ok(None);
+        }
+        let place = Place::inside(dir, &self.name);
+        let _lock = task.patiently(|wait| lock(&place, wait))?;
+        // 待つあいだに、ほかの aoto が直していれば、よけるものはない。
+        if self.look(task, place.dir(), true).is_ok() {
+            return Ok(None);
+        }
+        let aside = |attempt: u32| {
+            let mut name = self.name.clone();
+            name.push(".unreadable");
+            if attempt > 0 {
+                name.push(format!("-{}", attempt + 1));
+            }
+            name
+        };
+        let name = moves::set_aside(&task.files, place.dir(), &self.name, aside);
+        let name = name.map_err(FileError::io(&path))?;
+        task.files
+            .sync_dir(place.dir())
+            .map_err(FileError::io(&path))?;
+        Ok(Some(path.with_file_name(name)))
     }
 
     /// `dir` のこの名前にあるもの。aoto のものでなければ断る。`whole` なら、中身の指紋まで。
