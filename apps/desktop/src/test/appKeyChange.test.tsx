@@ -1,7 +1,7 @@
 // ショートカットの一覧でキーを替える: 押したキーが付き、すぐ効き、ぶつかれば持ち主を見せ、CLI が替えたものも届く。
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { answering, external, renderApp, requests, serve } from "./appHarness";
+import { answering, external, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
 import { app } from "./appRole";
 import { keyReport } from "./keyModel";
 import { keysAnswer } from "./keyRole";
@@ -127,7 +127,8 @@ test("held, composed and modifier keys choose nothing, and no key reaches anothe
   fireEvent.keyDown(box, { key: "x", repeat: true });
   fireEvent.keyDown(box, { key: "k", isComposing: true });
   expect(requests()).toEqual([]);
-  await user.keyboard("{Meta>}z{/Meta}");
+  // ブラウザの動き (Space のスクロールなど) も起こさない。
+  expect(fireEvent.keyDown(box, { key: " " })).toBe(false);
   expect(requests().map(({ op }) => op)).toEqual(["keys_set"]);
 });
 
@@ -146,6 +147,33 @@ test("a change from the command line reaches the open window", async () => {
   await vi.waitFor(() => {
     expect(keyOf("保存").textContent).toBe("F5");
   });
+});
+
+test("the keys of the last time work from the start, before the list was ever opened", async () => {
+  serve();
+  app.keys = keyReport({ shortcuts: ["cmd+b"] });
+  const user = await renderApp();
+  await vi.waitFor(() => {
+    expect(screen.getByRole("button", { name: "ショートカットの一覧" }).title).toContain("⌘B");
+  });
+  await user.keyboard("{Meta>}/{/Meta}");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await user.keyboard("{Meta>}b{/Meta}");
+  expect(list()).toBeDefined();
+});
+
+test("a late answer leaves alone the operation that was opened after it was asked for", async () => {
+  const user = await start();
+  await open(user, "保存");
+  const deliver = holdNextAnswer();
+  await user.keyboard("{F5}");
+  await user.keyboard("{Escape}");
+  await open(user, LIST);
+  deliver();
+  await vi.waitFor(() => {
+    expect(keyOf("保存").textContent).toBe("F5");
+  });
+  expect(panel()?.textContent).toContain(LIST);
 });
 
 test("a file that was changed behind the app is read when the list opens", async () => {

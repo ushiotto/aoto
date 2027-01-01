@@ -8,6 +8,8 @@ import { usePanes, type Panes } from "./usePanes";
 import { useModal } from "./useModal";
 import { useStores, type Stores } from "./useStores";
 
+export { Keys } from "./useKeys";
+
 export interface Session
   extends
     SessionState,
