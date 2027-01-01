@@ -640,6 +640,13 @@ fn measured_value_errors() -> Vec<ValueError> {
         ValueError::NoSignatureChange { at: f64::NAN },
         ValueError::SignatureChangeThere { at: f64::INFINITY },
         ValueError::TooManySignatureChanges,
+        ValueError::TempoChangeAtStart,
+        ValueError::NoTempoChange { at: f64::NAN },
+        ValueError::TempoChangesTooClose {
+            before: 0.0,
+            at: f64::INFINITY,
+        },
+        ValueError::TooManyTempoChanges,
         ValueError::FadesTooLong {
             rise: f64::NAN,
             fall: f64::NAN,

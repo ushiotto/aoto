@@ -19,6 +19,7 @@ use crate::parameters::ParamValue;
 use crate::project::{MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TRACKS, MIN_BPM};
 use crate::signatures::MAX_SIGNATURE_CHANGES;
 use crate::song::{MAX_OFFSET_BEATS, MAX_PLACEMENTS, MIN_PLACEMENT};
+use crate::tempos::{MAX_TEMPO_CHANGES, MIN_TEMPO_STRETCH};
 use crate::time::{TimeError, TimeSignature, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 use crate::transport::{
     MAX_COUNT_IN_BARS, MAX_METRONOME_DB, MAX_SONG_BEATS, MIN_LOOP_BEATS, MIN_METRONOME_DB,
@@ -319,6 +320,30 @@ pub enum ValueError {
     },
     #[error("a song holds at most {MAX_SIGNATURE_CHANGES} signature changes")]
     TooManySignatureChanges,
+
+    // ---- 途中のテンポの変化 ----
+    #[error("the start of the song takes its tempo from tempo-set, not from a change")]
+    TempoChangeAtStart,
+    #[error("no tempo change at beat {at}")]
+    NoTempoChange {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        at: f64,
+    },
+    #[error(
+        "the tempo change at beat {at} is less than {least} beats after the one at beat {before} (beat 0 is the start of the song)",
+        least = MIN_TEMPO_STRETCH.to_f64()
+    )]
+    TempoChangesTooClose {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        before: f64,
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        at: f64,
+    },
+    #[error("a song holds at most {MAX_TEMPO_CHANGES} tempo changes")]
+    TooManyTempoChanges,
 
     // ---- 位置と範囲と、メトロノーム ----
     #[error("a position must be between 0 and {MAX_SONG_BEATS} beats")]

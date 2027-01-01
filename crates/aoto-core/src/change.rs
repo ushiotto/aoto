@@ -80,7 +80,6 @@ macro_rules! changes {
         $group:ident {
             $(
                 $(#[doc = $doc:tt])*
-                $(#[serde($($own:tt)*)])?
                 $variant:ident {
                     $(
                         $(#[serde($($serde:tt)*)])?
@@ -101,7 +100,6 @@ macro_rules! changes {
         pub(crate) enum Change {
             $($(
                 $(#[doc = $doc])*
-                $(#[serde($($own)*)])?
                 $variant {
                     $(
                         $(#[serde($($serde)*)])?
@@ -129,8 +127,7 @@ changes! {
             before: f64,
             after: f64,
         },
-        /// 途中のテンポの変化の書き換え。並びを丸ごと、前とあとで持つ。置くコマンドができるまで (#306)、ファイルにも書かず、読みもしない。
-        #[serde(skip)]
+        /// 途中のテンポの変化の書き換え。並びを丸ごと、前とあとで持つ。
         Tempos {
             before: Vec<TempoChange>,
             after: Vec<TempoChange>,
