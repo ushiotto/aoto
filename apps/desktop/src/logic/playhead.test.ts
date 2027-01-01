@@ -133,6 +133,9 @@ test("the seconds played stand still with the song, and start again from nothing
   expect(positionAt(counting, 3000).played).toBeCloseTo(0.5);
 });
 
+/** `beats` 拍めから動き出す前に、あと 1 拍を数えている位置。 */
+const counting = (beats: number) => playhead({ beats, rolling: false, count_in_left: 1, at_ms: 77 });
+
 test("the position, the count-in and the seconds played go over a change of tempo", () => {
   // 3 拍めで 120 から 60 BPM へ。
   const tempo = songTempo(120, [{ at: 3, bpm: 60 }]);
@@ -144,7 +147,6 @@ test("the position, the count-in and the seconds played go over a change of temp
     countingIn: false,
   });
   // 数えるのは、曲が動き出すところのテンポで。
-  const counting = (beats: number) => playhead({ beats, rolling: false, count_in_left: 1, at_ms: 77 });
   expect(positionAt(anchor({ tempo, playhead: counting(2) }), 1600).beats).toBeCloseTo(2.2, 10);
   expect(positionAt(anchor({ tempo, playhead: counting(3) }), 1900).countingIn).toBe(true);
   expect(positionAt(anchor({ tempo, playhead: counting(3) }), 2500).beats).toBeCloseTo(3.5, 10);

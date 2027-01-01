@@ -1,21 +1,11 @@
 import { expect, test } from "vitest";
-import { SONG_PLACES } from "../bindings/SONG_PLACES";
 import { project } from "../test/fixtures";
+import { PLACES } from "../test/songPlaces";
 import { msTo, placeAfter, songTempo, tempoOf } from "./songTempo";
 
-const song = songTempo(
-  SONG_PLACES.start,
-  SONG_PLACES.changes.map(([at, bpm]) => ({ at, bpm })),
-);
-
-test.each(SONG_PLACES.places)("from beat %s, looping %j, after %s ms the song is where the engine is", (...place) => {
-  const [from, loop, ms, beat] = place;
-  const turns = loop && { start: loop[0], end: loop[1] };
-  const { beats, unwrapped } = placeAfter(song, from, ms, turns);
+test.each(PLACES)("$name, the song is where the engine is", ({ app, window, laps }) => {
   // アプリの拍は、tick 未満を切り捨てる。
-  expect(beats).toBeCloseTo(beat, 5);
-  // 折り返した分は、ループの長さの何倍か。
-  const laps = turns === null ? 0 : (unwrapped - beats) / (turns.end - turns.start);
+  expect(window).toBeCloseTo(app, 5);
   expect(laps).toBeCloseTo(Math.round(laps), 9);
 });
 
