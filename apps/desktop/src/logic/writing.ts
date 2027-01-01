@@ -1,6 +1,8 @@
 // つまみの動きを、エンベロープに書くところの、画面の文。React にも時計にも依存しない。
 import type { Project, TrackId, View, WriteRefusal } from "../types";
 import type { ScreenCommand } from "./action";
+import { macroText } from "./macros";
+import { macroWrittenText } from "./macrosWritten";
 import { isWriting } from "./touch";
 
 /** 書く・書かないを切り替える。 */
@@ -19,8 +21,8 @@ const REASONS: Readonly<Record<WriteRefusal["reason"], string>> = {
 };
 
 /** 先の名前の、パラメータのところ。 */
-function paramOf(target: NonNullable<WriteRefusal["target"]>): string {
-  if (target.type === "macro") return target.macro;
+function paramOf(project: Project, target: NonNullable<WriteRefusal["target"]>): string {
+  if (target.type === "macro") return macroText(project, target.macro);
   return target.type === "send_level" ? "Send" : target.param;
 }
 
@@ -33,7 +35,7 @@ export function refusalNote({ project, playhead }: Pick<View, "project" | "playh
   const refused = all.at(-1);
   if (refused === undefined) return null;
   const where = refused.track === null ? undefined : trackName(project, refused.track);
-  const what = refused.target === null ? undefined : paramOf(refused.target);
+  const what = refused.target === null ? undefined : paramOf(project, refused.target);
   const names = [where, what].filter((name) => name !== undefined).join(" ");
   const others = all.length > 1 ? ` (ほかに ${all.length - 1} つ)` : "";
   return `線に書いていません${names === "" ? "" : ` (${names})`}: ${REASONS[refused.reason]}${others}`;
@@ -45,6 +47,8 @@ export function writingTitle(view: Pick<View, "project" | "playhead" | "song_rec
   if (hands > 0) return `${hands} つのつまみの動きを、エンベロープに書いています`;
   const note = refusalNote(view);
   if (note !== null) return note;
+  const written = view.playhead.writing?.macros?.at(-1);
+  if (written !== undefined) return macroWrittenText(view.project, written);
   if (view.song_recording !== undefined) {
     return isWriting(view)
       ? "演奏のつまみの動きを、起動したクリップが鳴っていればクリップに、ほかは曲の線に書く (いまは入)"

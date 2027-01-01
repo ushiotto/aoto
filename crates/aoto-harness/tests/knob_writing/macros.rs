@@ -652,6 +652,87 @@ fn a_macro_and_its_target_turned_by_two_controls_are_written_as_heard() {
     assert!(lasts.iter().all(|count| *count > 50), "{lasts:?}");
 }
 
+/// 別の手 2 つが、片方はマクロを、片方はその先の 1 つを、掴んだまま代わる代わる回す。書いた線は、どの瞬間も、聞こえていた値のとおり。
+/// もう片方の先は、ずっとマクロの線のまま。
+#[test]
+fn a_macro_and_its_target_held_by_two_hands_are_written_as_heard() {
+    let steps = prop::collection::vec((any::<bool>(), 0.0f32..=1.0), 2..14);
+    let mut runner = TestRunner::deterministic();
+    for round in 0..80 {
+        let steps = steps.new_tree(&mut runner).expect("steps").current();
+        let mut rig = stage(&[
+            (2, ParamId::DriveDb, 0.0, 24.0),
+            (4, ParamId::Resonance, 0.0, 0.5),
+        ]);
+        let targets = turned(&rig.project()).targets.clone();
+        rig.play(80);
+        let mut heard = Vec::new();
+        for (on_macro, share) in &steps {
+            let (gesture, command, value) = if *on_macro {
+                let set = Command::MacroSet {
+                    track: TRACK,
+                    r#macro: own(1),
+                    value: *share,
+                };
+                ("macro", set, ParamValue::Number(*share))
+            } else {
+                let value = ParamValue::Number(targets[0].at(*share));
+                let set = Command::DeviceSetParam {
+                    track: TRACK,
+                    device: targets[0].device.into(),
+                    param: targets[0].param,
+                    value,
+                };
+                ("target", set, value)
+            };
+            let moved = HandMove {
+                command: 1,
+                at: rig.now(),
+                value,
+            };
+            let touch = Request::Touch {
+                gesture: gesture.into(),
+                grip: HandGrip::Held,
+                commands: vec![command],
+                moves: vec![moved],
+                expected: Expected::NOTHING,
+            };
+            rig.app.execute(&touch).expect("touched");
+            rig.play(50);
+            let elapsed = rig.sounded().expect("playing").elapsed;
+            heard.push((elapsed, at_targets(&rig.project())));
+            rig.play(50);
+        }
+        // どちらも放したことになるまで、編集で終わらせる。
+        rig.run(Command::EnvelopeArm { armed: false });
+        assert_eq!(rig.refused(), None, "{round}");
+        let lines = rig.clip(0).envelopes;
+        let whole = lines.iter().any(|own| own.target.straight().is_err());
+        assert_eq!(whole, steps.iter().any(|own| own.0), "{round}");
+        assert!(line_to(&lines, targets[1].place().into()).is_none());
+        for (beat, values) in &heard {
+            for (target, value) in targets.iter().zip(values) {
+                let value = f64::from(value.number().expect("number"));
+                let Some(found) = rig.at(target.place(), *beat) else {
+                    // マクロを 1 度も回していなければ、もう片方には線がない。
+                    assert!(!whole, "{round}");
+                    continue;
+                };
+                let slack = if target.param == ParamId::DriveDb {
+                    0.13
+                } else {
+                    0.005
+                };
+                assert!(
+                    (found - value).abs() <= slack,
+                    "{round} {beat} {:?}: {found} {value} {steps:?}",
+                    target.param
+                );
+            }
+        }
+    }
+}
+
 /// `rig` と同じプロジェクトで、書きながら鳴らしていて、編集があと 1 つしかできないところ。
 fn nearly_out_of_revisions(rig: &Rig) -> Rig {
     let session = rig.app.document().session();

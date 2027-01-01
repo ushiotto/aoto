@@ -2,6 +2,7 @@
 import type { CommandError } from "./CommandError";
 import type { DocumentId } from "./DocumentId";
 import type { KnobLeftOut } from "./KnobLeftOut";
+import type { MacroWritten } from "./MacroWritten";
 import type { Revision } from "./Revision";
 import type { TakeEnd } from "./TakeEnd";
 
@@ -38,13 +39,17 @@ from_copies: number,
  */
 left_out: number, 
 /**
- * 曲の線になった、手の動かした値の数。
+ * 手の動きを書いた、曲の線の数。マクロの線は 1 本で、先は数えない。
  */
 knobs: number, 
 /**
  * ならなかったもの。なければ、項目ごと出ない。
  */
 knobs_left_out?: Array<KnobLeftOut>, 
+/**
+ * 曲の線になったマクロ。なければ、項目ごと出ない。
+ */
+macros?: Array<MacroWritten>, 
 /**
  * 曲が変わったか。変わっていれば、Undo 1 回で戻る。
  */

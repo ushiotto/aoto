@@ -35,5 +35,10 @@ test("why nothing was written is told with the name of the knob", () => {
   expect(writingTitle({ ...armed(1), playhead: playhead(), song_recording: live })).toMatch(
     /どれも曲の線に.*いまは切/u,
   );
+  // マクロは、マクロの名前で断り、書けたら、どの線になったかを言う。
+  const macro = { type: "macro", macro: 14 } as const;
+  expect(refusalNote(refusing({ reason: "too_many_envelopes", track: id, target: macro }))).toMatch(/\(Lead マクロ\)/u);
+  const macros = [{ track: id, macro: 14, line: true, beside: [target] }];
+  expect(writingTitle(armed(1, { ...ARMED, macros }))).toMatch(/マクロの線 1 本と、「パン」の自分の線 1 本/u);
   expect(armWriting(true)).toEqual({ type: "envelope_arm", armed: true });
 });
