@@ -11,7 +11,7 @@ use aoto_core::{
 };
 use aoto_ipc::{
     AppReason, AudioRefusalReason, DiskRefusal, KeyFault, KeyFixed, KeyHolder, PresetPlace,
-    StopReason,
+    SampleStatus, StopReason,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -846,6 +846,16 @@ pub fn of_the_app() -> Vec<AppReason> {
         AppReason::PlaceNotAnswering { path: path() },
         AppReason::SavedWithoutNewSounds { path: path() },
     ]);
+    let states = [
+        SampleStatus::Missing,
+        SampleStatus::Damaged,
+        SampleStatus::Unreadable,
+        SampleStatus::NoMemory,
+    ];
+    all.extend(states.map(|why| AppReason::SoundNotRead {
+        name: "kick.wav".to_owned(),
+        why,
+    }));
     let audio = [
         AudioRefusalReason::NeedsApp,
         AudioRefusalReason::EmptyChange,

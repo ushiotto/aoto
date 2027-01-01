@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { ExportReport, StemReport } from "../types";
 import { asset } from "../test/samplerFixture";
-import { exportNews, formatLength, leftOut } from "./exportReport";
+import { exportNews, formatLength, namedIn } from "./exportReport";
 
 const report = (change: Partial<ExportReport> = {}): ExportReport => ({
   frames: 48000,
@@ -82,13 +82,21 @@ test("the sounds and tables that were left out are named, a few of them and each
   const assets = ["a.wav", "b.wav", "c.wav", "d.wav"].map((name, at) => asset(at + 1, name));
   const of = (samples: NonNullable<ExportReport["samples"]>) => {
     const answer = report({ samples });
-    return exportNews({ out: "/a.wav", format: "i24", report: answer, left: leftOut(answer, assets) }).warnings;
+    return exportNews({ out: "/a.wav", format: "i24", report: answer, ...namedIn(answer, assets) }).warnings;
   };
   expect(of([unready(2, "sound"), unready(2, "table"), { ...unready(1, "table"), state: "ready" }])).toEqual([
     "使えない音が 2 個 (無音で書き出しました): b.wav",
   ]);
   const [many] = of([1, 2, 3, 4].map((id) => unready(id, "table")));
   expect(many).toContain("4 個 (無音で書き出しました): a.wav、b.wav、c.wav など");
+});
+
+test("the sounds the window calls too large but the file has are named, and are not called silent", () => {
+  const assets = ["a.wav", "b.wav"].map((name, at) => asset(at + 1, name));
+  const answer = report({ samples: [{ ...unready(1, "sound"), state: "streamed" }, unready(2, "sound")] });
+  const news = exportNews({ out: "/a.wav", format: "i24", report: answer, ...namedIn(answer, assets) });
+  expect(news.notes).toContain("画面では上限を超えて鳴らない音 1 個も、少しずつ読んで入れました: a.wav");
+  expect(news.warnings).toEqual(["使えない音が 1 個 (無音で書き出しました): b.wav"]);
 });
 
 const stem = (file: string, change: Partial<StemReport> = {}): StemReport => ({

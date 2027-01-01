@@ -67,7 +67,7 @@ use chain::{Chain, Frame, Resident, Sides, Tables, TailBound};
 use course::Course;
 use envelope::Score;
 pub use export::{
-    render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
+    render_blocks, render_extent, render_fed, render_offline, Export, Extent, Offline, Piece, Tail,
 };
 use inlet::Inlet;
 use jot::{Down, Jotter};

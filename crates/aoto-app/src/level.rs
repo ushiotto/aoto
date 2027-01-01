@@ -8,11 +8,11 @@ use std::io::{Seek, Write};
 use aoto_audiofile::WavWriter;
 use aoto_core::{Project, Runtime};
 use aoto_engine::loudness::{Loudness, LoudnessMeter};
-use aoto_engine::{render_extent, Export, Extent, Levels, Piece, Stats};
+use aoto_engine::{Export, Extent, Levels, Piece, Stats};
 use aoto_file::{ExportError, Progress};
-use aoto_pcm::Samples;
 
 use crate::exports::{Ending, RenderError, Rendering, CHANNELS};
+use crate::samples::Gathered;
 
 /// そろえる先に選べる大きさ (dBFS、LUFS、dBTP のどれも)。
 pub const TARGETS: std::ops::RangeInclusive<f64> = -60.0..=0.0;
@@ -94,7 +94,7 @@ pub(crate) const fn measured_frames(rendering: &Rendering<'_>, extent: &Extent) 
 /// 大きさをそろえるように頼まれていれば、ミックスを 1 度鳴らして、ゲインを決める。`ahead` は、フレーム数を、進み具合のバイト数に直すもの。
 pub(crate) fn measure(
     rendering: &Rendering<'_>,
-    (project, runtime, samples): (&Project, &Runtime, &Samples),
+    (project, runtime, sounds): (&Project, &Runtime, &Gathered),
     extent: Extent,
     progress: &Progress,
     ahead: impl Fn(usize) -> u64,
@@ -124,16 +124,10 @@ pub(crate) fn measure(
     };
     let export = Export {
         stems: false,
-        ..rendering.export(samples)
+        ..rendering.export(sounds.samples())
     };
-    render_extent(
-        project,
-        runtime,
-        rendering.sample_rate,
-        extent,
-        export,
-        hear,
-    )?;
+    let what = (rendering.sample_rate, extent);
+    sounds.render((project, runtime), what, export, hear)?;
     // 上限より早く鳴り終わったぶん。
     progress.advance(ahead(left));
     Ok(Some(rendering.aim.gain(peak, loudness.finish())))

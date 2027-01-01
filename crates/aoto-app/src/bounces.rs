@@ -7,18 +7,18 @@
 //! 曲は、写しに残ったもの (もとのトラックと、その鍵) の配置がすべて終わるまで、止めずに鳴らす: 余韻のあいだも、鍵で下がる。
 //! 終わりの、ちょうど 0 のところは、少し ([`extra`]) だけ書く。
 
+use std::sync::Arc;
+
 use aoto_core::{
     tidy_name, AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError,
     EnvelopePoint, FollowAction, FollowDeed, FollowUnit, Host, Identity, Launch, LineHomeRef,
     MixParam, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef,
     MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
-use aoto_engine::{
-    render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats, Tail,
-};
+use aoto_engine::{song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats, Tail};
 use aoto_file::assets::{prepare_made, AssetFolder, Held, Making, Ready, Task};
-use aoto_file::{FileError, Files};
-use aoto_ipc::{BounceKept, BounceOrder, BounceReport, BounceWhat, SampleStatus};
+use aoto_file::{FileError, Files, Progress};
+use aoto_ipc::{BounceKept, BounceOrder, BounceReport, BounceWhat, SampleState, SampleStatus};
 
 use crate::bounce_lines::{along_the_song, sounding, written_out, Rests};
 use crate::exports::{Ending, Sounds, EXPORT_RATES};
@@ -119,6 +119,8 @@ pub(crate) struct Heard {
     pub(crate) rests: Rests,
     stats: Stats,
     cut_off_db: Option<f64>,
+    /// 上限に入らず、少しずつ読んで鳴らした音の名前。
+    streamed: Vec<String>,
 }
 
 impl Bouncing {
@@ -515,6 +517,7 @@ impl Bouncing {
             peak_db: heard.stats.peak_db,
             samples_over_0db: heard.stats.samples_over_0db as u64,
             cut_off_db: heard.cut_off_db,
+            streamed: heard.streamed.clone(),
             kept: (!self.replace).then(|| {
                 if keyed_by(project, self.source.id).is_empty() {
                     BounceKept::Off
@@ -721,20 +724,25 @@ impl Performance {
     /// 鳴らして書き、アセットにする準備をする。
     pub(crate) fn write<F: Files>(
         self,
-        task: Task<'_, F>,
+        (task, job): (Task<'_, F>, &Arc<Progress>),
         folder: &AssetFolder,
     ) -> Result<(AssetSource, Ready<F>, Heard), Error> {
-        let (samples, states, _gathered) = self.sounds.ready(&task.files, &self.project);
-        let unready = states.iter().filter(|own| own.state != SampleStatus::Ready);
+        let sounds = self.sounds.ready(&task.files, &self.project, job);
+        let plays =
+            |own: &&SampleState| matches!(own.state, SampleStatus::Ready | SampleStatus::Streamed);
         let assets = &self.project.assets;
-        let names = unready.map(|own| {
-            let asset = assets.iter().find(|it| it.id == own.asset);
-            asset.map_or_else(|| own.asset.to_string(), |it| it.source.name.clone())
-        });
         // 音にも表にも使っていれば、続けて 2 つある。名前は 1 度だけ言う。
-        let mut names: Vec<_> = names.collect();
-        names.dedup();
-        let names = names.join(", ");
+        let sources = |wanted: &dyn Fn(&&SampleState) -> bool| {
+            let own = sounds.states().iter().filter(wanted);
+            let names = own.map(|own| {
+                let asset = assets.iter().find(|it| it.id == own.asset);
+                asset.map_or_else(|| own.asset.to_string(), |it| it.source.name.clone())
+            });
+            let mut names: Vec<_> = names.collect();
+            names.dedup();
+            names
+        };
+        let names = sources(&|own| !plays(own)).join(", ");
         if !names.is_empty() {
             return Err(BounceError::Unready { names }.into());
         }
@@ -743,7 +751,7 @@ impl Performance {
         let at = at.map(|(index, _)| index);
         let export = Export {
             click: false,
-            samples: &samples,
+            samples: sounds.samples(),
             play: self.play,
             stems: true,
         };
@@ -769,24 +777,22 @@ impl Performance {
                     ending: Ending::of(most, self.sample_rate),
                     rests: Rests::new(self.sample_rate, SongPace::of(&self.project)),
                 };
-                render_extent(
-                    &self.project,
-                    &self.runtime,
-                    self.sample_rate,
-                    self.extent,
-                    export,
-                    |piece| match piece {
-                        Piece::Passed(_) => kept.making.pass(),
-                        Piece::Stem { index, samples } if Some(index) == at => kept.keep(samples),
-                        Piece::Heard(_) | Piece::Stem { .. } => Ok(()),
-                    },
-                )?;
+                let keep = |piece: Piece<'_>| match piece {
+                    Piece::Passed(_) => kept.making.pass().map_err(Error::from),
+                    Piece::Stem { index, samples } if Some(index) == at => {
+                        kept.keep(samples).map_err(Error::from)
+                    }
+                    Piece::Heard(_) | Piece::Stem { .. } => Ok(()),
+                };
+                let what = (self.sample_rate, self.extent);
+                sounds.render((&self.project, &self.runtime), what, export, keep)?;
                 kept.finish(extra)?;
                 kept.rests.close();
                 let done = Heard {
                     rests: kept.rests,
                     cut_off_db: kept.ending.cut_off_db().filter(|_| kept.trims),
                     stats: kept.levels.stats(self.sample_rate),
+                    streamed: sources(&|own| own.state == SampleStatus::Streamed),
                 };
                 if done.stats.peak_db.is_none() {
                     return Err(Error::from(BounceError::Silent));
