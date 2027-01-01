@@ -23,8 +23,9 @@
 //! 線の上では、値はそのまま動く (上からなまらせない)。値が飛ぶところ (hold の段、起動、停止、頭出し、つまみの値へ戻る、計画の中身が
 //! 替わった) だけ、つまみを動かしたときと同じ時間をかけてつなぐ ([`crate::chain::Smoothed::chase`])。飛んだかどうかは、飛ぶところを
 //! いくつ越えたか ([`Segment::breaks`]) で分かる。つなぎの時間で端から端まで動くより急な線は、線の頭での飛びとして扱う
-//! ([`is_steep`])。
+//! ([`is_steep`])。曲がった線は、急なところだけ ([`bent`])。
 
+mod bent;
 mod run;
 
 use std::sync::Arc;
@@ -39,6 +40,7 @@ use crate::lfo::{Instant, SongClock, TrackMods};
 use crate::names::Names;
 use crate::timeline::Timeline;
 
+use bent::{Bent, Piece};
 pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
 
 /// 目盛り: つまみの端から端までと、対数か。
@@ -297,6 +299,16 @@ enum Shape {
     Line(f64),
     /// 1 tick に掛かる倍率の対数。
     Curve(f64),
+    /// 曲がった線: `g` tick で、`span * (e^(rate g) - 1)` だけ動く ([`bent`])。
+    Bent {
+        span: f64,
+        rate: f64,
+    },
+    /// 同じく、対数の目盛りのもの: 倍率の対数が、それだけ動く。
+    BentCurve {
+        span: f64,
+        rate: f64,
+    },
 }
 
 /// 線の区間 1 つ。次の区間の頭まで続く。
@@ -304,6 +316,8 @@ enum Shape {
 struct Segment {
     /// クリップか曲の頭からの tick。
     from: u64,
+    /// 線の頭の tick と、そこの値。曲がった線の急なところのうしろでは、区間の頭より前 ([`bent`])。
+    head: u64,
     value: ParamValue,
     /// 線の終わりの値。
     end: f32,
@@ -322,11 +336,13 @@ impl Segment {
             return self.value;
         };
         let start = f64::from(start);
-        let gone = tick.saturating_sub(self.from) as f64;
+        let gone = tick.saturating_sub(self.head) as f64;
         let value = match self.shape {
             Shape::Hold => start,
             Shape::Line(slope) => start + slope * gone,
             Shape::Curve(rate) => start * (rate * gone).exp(),
+            Shape::Bent { span, rate } => start + span * (rate * gone).exp_m1(),
+            Shape::BentCurve { span, rate } => start * (span * (rate * gone).exp_m1()).exp(),
         };
         let end = f64::from(self.end);
         // 計算の丸めで、書いた値の範囲から出ない。
@@ -348,7 +364,7 @@ impl Lane {
     fn new(envelope: &Envelope, length: u64, frame_ticks: f64, rate: SampleRate) -> Self {
         let target = envelope.target;
         let scale = Scale::of(target, rate);
-        let mut points: Vec<(u64, ParamValue, PointShape)> = Vec::new();
+        let mut points: Vec<Point> = Vec::new();
         for point in envelope.points.iter() {
             let Ok(beat) = Beats::from_f64(point.beat) else {
                 continue;
@@ -363,6 +379,7 @@ impl Lane {
         if let Some((_, value, _)) = heard.take_if(|(tick, ..)| *tick > 0) {
             segments.push(Segment {
                 from: 0,
+                head: 0,
                 value: *value,
                 end: value.number().unwrap_or(0.0),
                 shape: Shape::Hold,
@@ -370,41 +387,27 @@ impl Lane {
             });
         }
         let next = points.iter().skip(1).map(Some).chain([None]);
-        for ((from, value, shape), next) in points.iter().zip(next) {
-            if *from >= length {
+        for (own, next) in points.iter().zip(next) {
+            if own.0 >= length {
                 break;
             }
-            let hold = (*value, Shape::Hold);
-            let ((value, shape), end) = match (value.number(), next, shape, scale) {
-                (Some(start), Some((until, to, _)), PointShape::Linear, Some(scale)) => {
-                    let to = to.number().unwrap_or(start);
-                    let ticks = until.saturating_sub(*from) as f64;
-                    let (a, b) = (f64::from(start), f64::from(to));
-                    // 終わりより後ろの点は鳴らないが、そこへ向かう線は、終わりまで書いたとおりに引く。
-                    let shown = length.min(*until).saturating_sub(*from) as f64 / ticks.max(1.0);
-                    let shown = scale.between(a, b, shown);
-                    if is_steep(&scale, a, b, ticks / frame_ticks) {
-                        ((ParamValue::Number(shown), Shape::Hold), shown)
-                    } else if start.to_bits() == to.to_bits() {
-                        (hold, to)
-                    } else if scale.log.is_some() {
-                        ((*value, Shape::Curve((b / a).ln() / ticks)), to)
-                    } else {
-                        ((*value, Shape::Line((b - a) / ticks)), to)
-                    }
+            let made = pieces(own, next, scale, (length, frame_ticks));
+            for (gone, value, end, shape) in made.into_iter().flatten() {
+                let from = own.0 + gone;
+                let mut made = Segment {
+                    from,
+                    head: own.0,
+                    value,
+                    end,
+                    shape,
+                    breaks: 0,
+                };
+                if let Some(last) = segments.last() {
+                    let meets = meets(scale, last.at(from), made.at(from));
+                    made.breaks = last.breaks + u32::from(!meets);
                 }
-                (number, ..) => (hold, number.unwrap_or(0.0)),
-            };
-            let (breaks, meets) = segments.last().map_or((0, true), |last: &Segment| {
-                (last.breaks, meets(scale, last.at(*from), value))
-            });
-            segments.push(Segment {
-                from: *from,
-                value,
-                end,
-                shape,
-                breaks: breaks + u32::from(!meets),
-            });
+                segments.push(made);
+            }
         }
         let ends = segments.last().zip(segments.first());
         Self {
@@ -430,6 +433,55 @@ impl Lane {
     /// 飛ぶところの数。
     fn breaks(&self) -> u32 {
         self.segments.last().map_or(0, |last| last.breaks)
+    }
+}
+
+/// 点と、次の点までの動き方。
+type Point = (u64, ParamValue, PointShape);
+
+/// 点 `own` から次の点までの区間。曲がった線の急なところだけは、2 つに分かれる ([`bent`])。
+fn pieces(
+    own: &Point,
+    next: Option<&Point>,
+    scale: Option<Scale>,
+    (length, frame_ticks): (u64, f64),
+) -> [Option<Piece>; 2] {
+    let &(from, value, shape) = own;
+    let hold = |end: f32| [Some((0, value, end, Shape::Hold)), None];
+    let ends = value.number().zip(next).zip(scale);
+    let (Some(((start, &(until, to, _)), scale)), PointShape::Line(bend)) = (ends, shape) else {
+        return hold(value.number().unwrap_or(0.0));
+    };
+    let to = to.number().unwrap_or(start);
+    let gone = until.saturating_sub(from);
+    let (ticks, heard) = (gone as f64, length.min(until).saturating_sub(from));
+    let (a, b) = (f64::from(start), f64::from(to));
+    if let Some(rate) = bend.rate(b > a).filter(|_| start.to_bits() != to.to_bits()) {
+        let line = Bent {
+            from: a,
+            to: b,
+            bend,
+            rate,
+            ticks: gone.max(1),
+        };
+        return line.pieces(&scale, frame_ticks, heard);
+    }
+    // 終わりより後ろの点は鳴らないが、そこへ向かう線は、終わりまで書いたとおりに引く。
+    let shown = scale.between(a, b, heard as f64 / ticks.max(1.0));
+    if is_steep(&scale, a, b, ticks / frame_ticks) {
+        [
+            Some((0, ParamValue::Number(shown), shown, Shape::Hold)),
+            None,
+        ]
+    } else if start.to_bits() == to.to_bits() {
+        hold(to)
+    } else if scale.log.is_some() {
+        [
+            Some((0, value, to, Shape::Curve((b / a).ln() / ticks))),
+            None,
+        ]
+    } else {
+        [Some((0, value, to, Shape::Line((b - a) / ticks))), None]
     }
 }
 

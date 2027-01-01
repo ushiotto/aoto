@@ -58,8 +58,9 @@ pub(crate) fn envelopes(command: Envelopes<'_>) -> Line {
 /// エンベロープの点の書き方。線 (書かなければ、線) も書く。
 fn point_word(point: &aoto_core::EnvelopePoint) -> String {
     let shape = match point.shape {
-        aoto_core::PointShape::Hold => "hold",
-        aoto_core::PointShape::Linear => "linear",
+        aoto_core::PointShape::Hold => "hold".to_owned(),
+        aoto_core::PointShape::Line(bend) if bend.is_none() => "linear".to_owned(),
+        aoto_core::PointShape::Line(bend) => bend.get().to_string(),
     };
     format!("{}:{}:{shape}", point.beat, point.value)
 }

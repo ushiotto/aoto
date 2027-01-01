@@ -81,7 +81,7 @@ fn stage(notes: u32) -> Session {
         points: vec![EnvelopePoint {
             beat: 0.0,
             value: ParamValue::Number(-6.0),
-            shape: PointShape::Linear,
+            shape: PointShape::LINEAR,
         }],
     };
     run(&mut session, &[line, add(1, 0.0), add(1, 4.0)]);
@@ -224,7 +224,7 @@ fn a_line_whose_target_leaves_the_old_track_in_the_same_batch_stays() {
         points: vec![EnvelopePoint {
             beat: 0.0,
             value: ParamValue::Number(-3.0),
-            shape: PointShape::Linear,
+            shape: PointShape::LINEAR,
         }],
     };
     let name = "R".to_owned();

@@ -2,7 +2,7 @@
 
 use aoto_core::{DeviceKind, Filter, ParamId};
 
-use super::super::{DevicePlan, Frame, LayoutPlan};
+use super::super::{DevicePlan, Frame, LayoutPlan, INAUDIBLE};
 use super::tests::{device, idle, RATE};
 use crate::chain::tests::Rig;
 
@@ -260,5 +260,46 @@ fn a_filter_switched_back_on_does_not_replay_what_it_held() {
         let loudest = heard.iter().map(|x| x[0].abs()).fold(0.0, f64::max);
 
         assert!(loudest <= 0.0, "{kind:?}: {loudest}");
+    }
+}
+
+/// 鳴らし終えてすぐに形を変えた。新しい並びがまだ何も出さなくても、前の並びに残っている音は、つなぎ終えるまで覚える:
+/// やまびこは、止めなかったチェーンと同じに返ってくる。
+#[test]
+fn a_silent_new_order_still_remembers_the_sound_left_in_the_old_one() {
+    let [echo, ..] = remembering();
+    let slow = [1, 2, 3].map(|number| idle(number, DeviceKind::Limiter));
+    let [a, b, c] = slow;
+    let serial = LayoutPlan::SERIAL;
+    let muted = LayoutPlan::rack(0, &[(1, 0.0), (2, 0.0)]);
+    for (name, layout, after) in [
+        ("どの道も音量 0 のラックに入れる", muted, [a, b, c, echo]),
+        ("並べ替える", serial.clone(), [c, a, b, echo]),
+    ] {
+        let play = |rings: bool| {
+            let mut rig = Rig::new(RATE);
+            rig.arrange(serial.clone(), &[a, b, c, echo]);
+            // どの音も、まだリミッターの中にある。
+            rig.process(&mut sine(150));
+            rig.arrange(layout.clone(), &after);
+            let mut heard = vec![[0.0; 2]; 8_000];
+            if rings {
+                rig.ring(&mut heard);
+            } else {
+                rig.process(&mut heard);
+            }
+            heard
+        };
+        let (rung, whole) = (play(true), play(false));
+        let echoed = whole[1_000..].iter().map(|x| x[0].abs());
+        let echoed = echoed.fold(0.0, f64::max);
+        assert!(echoed > 0.1, "{name}: 前提: やまびこが返る ({echoed})");
+        for (at, (rung, whole)) in rung.iter().zip(&whole).enumerate() {
+            let apart = (rung[0] - whole[0]).abs();
+            assert!(
+                apart < 4.0 * INAUDIBLE,
+                "{name}: {at}: {rung:?} / {whole:?}"
+            );
+        }
     }
 }

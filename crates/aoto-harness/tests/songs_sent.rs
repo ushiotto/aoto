@@ -52,7 +52,7 @@ fn long_song(tracks: usize, each: u32, lines: bool) -> Session {
                 points: vec![EnvelopePoint {
                     beat: 0.0,
                     value: 0.0.into(),
-                    shape: PointShape::Linear,
+                    shape: PointShape::LINEAR,
                 }],
             };
             if lines {

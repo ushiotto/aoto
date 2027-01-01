@@ -3,6 +3,7 @@
 //! 目盛り・デバイスの遅れ・つなぐ速さは、本体のもの (`Scale`・`Acts`・`Pace`・`Reading`) を借りず、ここに数で書く。本体から借りるのは、
 //! ノートと同じ時計だけ: どのクリップがどこから鳴っているかと、フレームの受け持つ拍 ([`crate::timeline`] のテストが守る)。
 
+mod drawn;
 mod lanes;
 mod no_alloc;
 mod runs;
@@ -10,11 +11,13 @@ mod runs;
 use std::collections::BTreeMap;
 
 use aoto_core::{
-    Automated, BandSwitch, Command, DelayMode, DeviceKind, Envelope, EnvelopePoint,
+    Automated, BandSwitch, Bend, Command, DelayMode, DeviceKind, Envelope, EnvelopePoint,
     EnvelopeTargetRef, Generation, Host, LaunchQuantize, LineHome, LineHomeRef, ParamId,
     ParamValue, PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
+
+use drawn::{breaks, seen, tick};
 
 use super::{Lanes, TrackLanes};
 use crate::chain::{LayoutPlan, Layouts};
@@ -284,82 +287,6 @@ fn looped(project: &Project, home: LineHome<aoto_core::ClipId>) -> Option<f64> {
     Some((clip.length_beats * TICKS_PER_BEAT as f64).round())
 }
 
-fn tick(point: &EnvelopePoint) -> f64 {
-    (point.beat * TICKS_PER_BEAT as f64).round()
-}
-
-/// 線の定義そのもの: 長さ `length` のクリップの、`at` tick での場所。1 フレームは `frame` tick。急すぎる線は、頭での飛び。
-/// 鳴る範囲に点がなければ `None`。
-fn line(envelope: &Envelope, aim: &Aim, (frame, length): (f64, f64), at: f64) -> Option<f64> {
-    let place = |point: &EnvelopePoint| aim.place(f64::from(point.value.number().expect("number")));
-    let points = &envelope.points;
-    if tick(&points[0]) >= length {
-        return None;
-    }
-    // 長さを変えたすぐあとは、もう鳴らないところを読むことがある。そこには線がないので、最後の点まで。
-    let heard = |point: &EnvelopePoint| tick(point) <= at && tick(point) < length;
-    let Some(last) = points.iter().rposition(heard) else {
-        return Some(place(&points[0]));
-    };
-    let own = &points[last];
-    let Some(next) = points
-        .get(last + 1)
-        .filter(|_| own.shape == PointShape::Linear)
-    else {
-        return Some(place(own));
-    };
-    let (a, b) = (place(own), place(next));
-    let ticks = tick(next) - tick(own);
-    if (b - a).abs() * f64::from(aim.ramp) > ticks / frame {
-        // 終わりより後ろへ向かう線は、終わりまで。
-        return Some(a + (b - a) * ((length - tick(own)) / ticks).min(1.0));
-    }
-    Some(a + (b - a) * ((at - tick(own)) / ticks).min(1.0))
-}
-
-/// 飛ぶところの直前 (tick)。線の上なら、ここから動く量は、飛びと見分けられるほど小さい。
-const JUST: f64 = 1e-3;
-/// 線 1 つを読むのに要るもの: 1 フレームの tick と、いまのクリップの長さ (線はこの長さで終わる)。
-type Clock = (f64, f64);
-
-/// `(from, to]` (クリップを起動してからの tick) のどこかで、値が飛ぶか。`length` は、そのときに鳴っていた 1 周の長さ: 長さを
-/// 変えたすぐあとは、いまのクリップの長さと違う。
-fn breaks(
-    envelope: &Envelope,
-    aim: &Aim,
-    clock: Clock,
-    length: f64,
-    (from, to): (f64, f64),
-) -> bool {
-    let line = |at: f64| line(envelope, aim, clock, at).expect("points");
-    let laps = [(from / length).floor(), (to / length).floor()];
-    let mut edges: Vec<(f64, f64)> = Vec::new();
-    for lap in laps {
-        let points = envelope.points.iter().map(tick);
-        let points = points.filter(|at| (1.0..clock.1).contains(at));
-        // 1 周に入らなかった点は、折り返すところで越える。
-        let points = points.map(|at| (lap * length + at.min(length), line(at) - line(at - JUST)));
-        edges.extend(points);
-        edges.push((lap * length, line(0.0) - line(clock.1 - JUST)));
-    }
-    let mut edges = edges.into_iter();
-    edges.any(|(at, step)| from < at && at <= to && step.abs() > 1e-6)
-}
-
-/// フレーム `place` での値の場所。受け持つ拍のどこかで飛ぶなら、最後に越えた点 (か頭) での値。そうでなければ、頭での値。
-fn seen(envelope: &Envelope, aim: &Aim, clock: Clock, place: Place) -> Option<f64> {
-    let length = place.length as f64;
-    let (from, to) = (place.elapsed as f64, place.end as f64);
-    let line = |at: f64| line(envelope, aim, clock, at);
-    line(0.0)?;
-    if !breaks(envelope, aim, clock, length, (from, to)) {
-        return line(from % length);
-    }
-    let points = envelope.points.iter().map(tick);
-    let last = points.filter(|at| *at <= to % length && *at < clock.1);
-    line(last.fold(0.0, f64::max))
-}
-
 impl Model {
     fn new(aim: &'static Aim, target: Automated, late: usize, stored: f64) -> Self {
         Self {
@@ -506,7 +433,7 @@ enum Deed {
     Halt(bool),
     Tempo(f64),
     Loop(Option<(f64, f64)>),
-    Envelope(usize, usize, Vec<(u32, f64, bool)>),
+    Envelope(usize, usize, Vec<(u32, f64, Option<f64>)>),
     Clear(usize, usize),
     Knob(usize, f64),
     Key(bool),
@@ -517,10 +444,23 @@ enum Deed {
     Resume(Option<usize>),
 }
 
-fn lane() -> impl Strategy<Value = Vec<(u32, f64, bool)>> {
+/// まっすぐな線。
+const LINE: Option<f64> = Some(0.0);
+
+/// 段 (`None`) か、線の曲がり。
+fn bend() -> impl Strategy<Value = Option<f64>> {
+    prop_oneof![
+        3 => Just(None),
+        3 => Just(Some(0.0)),
+        4 => (-1.0..=1.0f64).prop_map(Some),
+        1 => prop::sample::select(vec![Some(-1.0), Some(1.0)]),
+    ]
+}
+
+fn lane() -> impl Strategy<Value = Vec<(u32, f64, Option<f64>)>> {
     // 点の間隔は、広いものと、つなぎの時間より短いものと、1 フレームより短いものがある。単位は 1/40000 拍。
     let gap = prop_oneof![4 => 0u32..20_000, 2 => 1u32..400, 1 => 1u32..3];
-    prop::collection::vec((gap, 0.0..1.0f64, any::<bool>()), 1..9).prop_map(|mut own| {
+    prop::collection::vec((gap, 0.0..1.0f64, bend()), 1..9).prop_map(|mut own| {
         let mut at = 0;
         for point in &mut own {
             at += point.0;
@@ -590,15 +530,24 @@ fn commands(deed: &Deed) -> Vec<Command> {
         Deed::Envelope(scene, to, lane) => {
             let own: BTreeMap<u32, _> = lane
                 .iter()
-                .map(|(at, v, hold)| (*at, (*v, *hold)))
+                .map(|(at, v, bend)| (*at, (*v, *bend)))
                 .collect();
-            let words = own.iter().map(|(at, (v, hold))| {
-                let hold = *hold || !TARGETS[*to].line;
-                let shape = if hold { ":hold" } else { "" };
-                format!("{}:{}{shape}", f64::from(*at) / 40_000.0, value(*to, *v))
+            let points = own.iter().map(|(at, (v, bend))| {
+                let bend = bend.filter(|_| TARGETS[*to].line);
+                EnvelopePoint {
+                    beat: f64::from(*at) / 40_000.0,
+                    value: value(*to, *v).into(),
+                    shape: bend.map_or(PointShape::Hold, |own| {
+                        PointShape::Line(Bend::new(own).expect("a bend"))
+                    }),
+                }
             });
-            let words: Vec<_> = words.collect();
-            vec![set(*scene, TARGETS[*to].to, &words.join(" "))]
+            vec![Command::EnvelopeSet {
+                track: 1.into(),
+                scene: home(*scene),
+                target: target(TARGETS[*to].to),
+                points: points.collect(),
+            }]
         }
         Deed::Clear(scene, to) => vec![Command::EnvelopeClear {
             track: 1.into(),
@@ -798,7 +747,7 @@ fn given(session: &Session) -> Hands {
 }
 
 /// 線の書き方: シーン (0 は曲)、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
-type Drawn = (usize, usize, Vec<(u32, f64, bool)>);
+type Drawn = (usize, usize, Vec<(u32, f64, Option<f64>)>);
 
 /// `lanes` を書いたクリップか曲を鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
 fn compare(
@@ -948,6 +897,17 @@ proptest! {
     }
 }
 
+/// もう過ぎた線が、テンポが替わって急になり、頭での飛びになっても、いま鳴っている線は飛ばない。
+#[test]
+fn a_line_already_passed_that_grows_steep_at_a_new_tempo_is_no_jump_here() {
+    // 1 つめの線は、120 BPM で 420 フレーム、300 BPM で 168 フレーム。つなぎは、短くても 192 フレーム。
+    let points = vec![(0, 0.1, LINE), (700, 0.9, LINE), (12_000, 0.2, None)];
+    for to in 0..TARGETS.len() {
+        let deeds = vec![(3_571, Deed::Tempo(300.0))];
+        compare(Start::Clip, &[(1, to, points.clone())], deeds).expect("no jump");
+    }
+}
+
 /// 名前と、[`compare`] に渡すもの。
 type Corner = (Start, &'static str, Vec<Drawn>, Vec<(usize, Deed)>);
 
@@ -956,9 +916,9 @@ fn on_the_song() -> Vec<Corner> {
     let named = |to: &str| TARGETS.iter().position(|own| own.to == to).expect("target");
     // どれも、音が遅れて届く先。
     let (pan, gain) = (named("track_mix/pan"), named("device_param/6/gain_db"));
-    let rising = vec![(0, 0.1, false), (20_000, 0.9, false)];
-    let falling = vec![(0, 0.9, false), (20_000, 0.2, false)];
-    let steps = vec![(0, 0.2, true), (4_000, 0.8, true), (9_000, 0.4, true)];
+    let rising = vec![(0, 0.1, LINE), (20_000, 0.9, LINE)];
+    let falling = vec![(0, 0.9, LINE), (20_000, 0.2, LINE)];
+    let steps = vec![(0, 0.2, None), (4_000, 0.8, None), (9_000, 0.4, None)];
     let song = |name, lanes, deeds| (Start::Song, name, lanes, deeds);
     vec![
         song(
@@ -1024,8 +984,8 @@ fn on_the_song() -> Vec<Corner> {
             // 曲の最初の音は、1200 フレームめから。
             "a knob and a key that move at the frame the first note starts",
             vec![
-                (0, pan, vec![(1, 0.0, false), (2_001, 0.6, false)]),
-                (0, gain, vec![(1, 0.0, false), (2_001, 0.6, false)]),
+                (0, pan, vec![(1, 0.0, LINE), (2_001, 0.6, LINE)]),
+                (0, gain, vec![(1, 0.0, LINE), (2_001, 0.6, LINE)]),
             ],
             vec![(1_200, Deed::Knob(gain, 0.1)), (1_200, Deed::Key(true))],
         ),
@@ -1042,8 +1002,8 @@ fn the_corners_that_random_deeds_rarely_reach() {
     let makeup = named("device_param/2/comp_makeup_db");
     let cutoff = named("device_param/5/cutoff_hz");
     let (pan, send) = (named("track_mix/pan"), named("send_level/3"));
-    let rising = vec![(0, 0.0, false), (40_000, 1.0, false)];
-    let there_and_back = vec![(0, 0.0, false), (5_000, 1.0, false), (10_000, 0.0, false)];
+    let rising = vec![(0, 0.0, LINE), (40_000, 1.0, LINE)];
+    let there_and_back = vec![(0, 0.0, LINE), (5_000, 1.0, LINE), (10_000, 0.0, LINE)];
     let on_clips: Vec<OnClips> = vec![
         (
             // 0.22 拍は 4738.97 フレーム: 最後の点 (4738.4) は、折り返すフレームの中にある。
@@ -1051,7 +1011,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 makeup,
-                vec![(0, 0.0, false), (8_798, 1.0, true), (8_799, 0.0, true)],
+                vec![(0, 0.0, LINE), (8_798, 1.0, None), (8_799, 0.0, None)],
             )],
             vec![(0, Deed::Tempo(133.7)), (0, Deed::Length(1, 0.22))],
         ),
@@ -1060,7 +1020,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 cutoff,
-                vec![(0, 0.9, true), (400, 0.0, false), (840, 0.9, true)],
+                vec![(0, 0.9, None), (400, 0.0, LINE), (840, 0.9, None)],
             )],
             vec![],
         ),
@@ -1099,7 +1059,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 named("device_param/9/lim_ceiling_db"),
-                vec![(0, 0.0, false)],
+                vec![(0, 0.0, LINE)],
             )],
             vec![
                 (0, Deed::Tempo(70.0)),
@@ -1116,7 +1076,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
         (
             // フェーダーは 182 フレーム遅れて読む: 上書きの終わった起動の音が、まだ来る。
             "the last sound of a launch that was by hand",
-            vec![(1, pan, vec![(0, 0.0, false)])],
+            vec![(1, pan, vec![(0, 0.0, LINE)])],
             vec![
                 (1, Deed::Knob(pan, 0.034_335_190_506_833_21)),
                 (2_762, Deed::Stop),
@@ -1130,7 +1090,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
         (
             // 遅れ (72 フレーム) より短いあいだに、2 度起動する: 手が触った起動の音が、まだ来る。
             "two launches within the delay after a hand",
-            vec![(1, named("device_param/6/gain_db"), vec![(0, 0.0, false)])],
+            vec![(1, named("device_param/6/gain_db"), vec![(0, 0.0, LINE)])],
             vec![
                 (
                     1,
@@ -1142,7 +1102,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
         ),
         (
             "a line that starts over within a frame",
-            vec![(1, pan, vec![(0, 0.0, false), (8_799, 1.0, false)])],
+            vec![(1, pan, vec![(0, 0.0, LINE), (8_799, 1.0, LINE)])],
             vec![(0, Deed::Tempo(133.7)), (0, Deed::Length(1, 0.22))],
         ),
         (
@@ -1150,7 +1110,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 pan,
-                vec![(0, 0.0, true), (1, 0.25, true), (9_000, 0.0, true)],
+                vec![(0, 0.0, None), (1, 0.25, None), (9_000, 0.0, None)],
             )],
             vec![(0, Deed::Length(1, 0.3))],
         ),
@@ -1159,7 +1119,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
             vec![(
                 1,
                 pan,
-                vec![(0, 0.5, true), (11_960, 0.5, false), (12_040, 1.0, true)],
+                vec![(0, 0.5, None), (11_960, 0.5, LINE), (12_040, 1.0, None)],
             )],
             vec![(0, Deed::Length(1, 0.3))],
         ),

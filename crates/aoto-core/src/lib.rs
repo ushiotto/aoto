@@ -12,6 +12,7 @@ mod chain_copy;
 mod change;
 mod choices;
 mod command;
+mod curve;
 mod devices;
 mod difference;
 mod dynamics;
@@ -80,6 +81,7 @@ pub use choices::{
     SatShape, WaveTable,
 };
 pub use command::{family, Command, CommandClass, CommandError, Family, Supply};
+pub use curve::Bend;
 pub use devices::{
     AnalogSettings, ArpeggiatorSettings, ChainError, ChainPart, ChordSettings, ChorusSettings,
     CompressorSettings, DelaySettings, Device, DeviceKind, DeviceSettings, EqSettings, FmSettings,

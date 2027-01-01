@@ -16,7 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aoto_core::{HostRef, Identity, LineHomeRef, MapTargetRef, NotesRef, PlacementsRef};
+use aoto_core::{
+    HostRef, Identity, LineHomeRef, MapTargetRef, NotesRef, PlacementsRef, PointShape,
+};
 use aoto_ipc::{
     default_socket_name, default_socket_path, protocol_name, ChannelPair, DocumentId,
     InputChannels, InstanceId, JobId, RequestId, PROTOCOL_VERSION,
@@ -51,6 +53,7 @@ fn samples() -> String {
         "line_home": [both::<LineHomeRef>(json!("song")), both::<LineHomeRef>(json!(1))],
         "notes": [both::<NotesRef>(json!("all")), both::<NotesRef>(json!([1]))],
         "placements": [both::<PlacementsRef>(json!("all")), both::<PlacementsRef>(json!([{"clip": 1}]))],
+        "point_shape": [both::<PointShape>(json!("hold")), both::<PointShape>(json!("linear"))],
         "map_target": both::<MapTargetRef>(json!({"type": "master_volume"})),
     });
     format!(
@@ -78,7 +81,7 @@ fn export_bindings_wire_samples() {
 #[test]
 fn every_handwritten_conversion_has_a_sample_or_a_reason() {
     // 見本 (`samples`) にあるもの。
-    const SAMPLED: [&str; 11] = [
+    const SAMPLED: [&str; 12] = [
         "DocumentId",
         "JobId",
         "RequestId",
@@ -90,6 +93,7 @@ fn every_handwritten_conversion_has_a_sample_or_a_reason() {
         "LineHome",
         "NotesRef",
         "PlacementsRef",
+        "PointShape",
     ];
     // ソケットを渡らないか、どの版でも同じ並びの表 (並ぶものの形は、型にある)。
     const REASONED: [(&str, &str); 5] = [
@@ -114,7 +118,9 @@ fn every_handwritten_conversion_has_a_sample_or_a_reason() {
                 let named = line
                     .split_once("Serialize for ")
                     .filter(|_| line.starts_with("impl"));
-                let declared = line.strip_prefix("pub struct ").filter(|_| converted);
+                let declared = line.strip_prefix("pub struct ");
+                let declared = declared.or(line.strip_prefix("pub enum "));
+                let declared = declared.filter(|_| converted);
                 if let Some(rest) = named.map(|(_, rest)| rest).or(declared) {
                     let own = |letter: char| !letter.is_alphanumeric();
                     found.insert(rest.split(own).next().expect("name").to_owned());

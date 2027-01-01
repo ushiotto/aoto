@@ -154,7 +154,7 @@ impl Start {
                     points: vec![EnvelopePoint {
                         beat: 0.0,
                         value: ParamValue::Number(-3.0),
-                        shape: PointShape::Linear,
+                        shape: PointShape::LINEAR,
                     }],
                 },
                 1 => Command::LfoSetDepth {
