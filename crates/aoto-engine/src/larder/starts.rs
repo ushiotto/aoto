@@ -4,7 +4,7 @@
 //!
 //! - **スロットのクリップの頭。** どれも、いつ起動されるか分からない。起動していなくても数える。
 //! - **クリップの中のループの頭** (つなぎに読む、その手前から)。短いループは、すぐに折り返す。
-//! - **曲の配置の始まり。** 途中から入るなら、そこで読んでいるはずのところ。
+//! - **曲の配置の始まり。** 途中から入るなら、そこで読んでいるはずのところ。クリップより長ければ、くり返すクリップの頭も。
 //! - **曲のループの頭と、再生位置。** そこに配置があれば、その途中。
 //!
 //! それぞれ、読み始める塊と、その次。次まで鳴らすあいだに、残りは頼まれて届く。ここにないところへ跳べば (鳴らしながらの頭出しなど)、届くまで
@@ -73,6 +73,11 @@ pub fn starts(
             continue;
         };
         let lap = Playback::looping(&own.clip).loop_length().ticks().max(1);
+        // 次の周に入るなら、そこでまた、クリップの頭から鳴り始める。
+        let begun = song::origin(own).elapsed(own.start).ticks() % lap;
+        if begun + own.end.ticks() > lap + own.start.ticks() {
+            patch.openings(0, &mut places);
+        }
         let inside = jumps.clone().filter(|at| (own.start..own.end).contains(at));
         for at in std::iter::once(own.start).chain(inside) {
             // クリップの、この周の頭。

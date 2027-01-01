@@ -436,6 +436,7 @@ proptest! {
         around in prop::option::of((0_u8..8, 2_u8..9)),
         tempo in prop::option::of((1_u8..8, 60_u16..240)),
         from in 0_u8..12,
+        emptied: bool,
         block in 64_usize..1_200,
         delay in 0_usize..4_800,
     ) {
@@ -464,6 +465,10 @@ proptest! {
         }
         if let Some((at, bpm)) = tempo {
             pair.run(Command::TempoChangeSet { at: beats(at), bpm: f64::from(bpm) });
+        }
+        // スロットに同じクリップが残っていれば、その頭の塊に助けられてしまう。
+        if emptied {
+            pair.run(Command::ClipClear { track, scene });
         }
         pair.run(Command::TransportSeek { position: beats(from) });
         pair.run(Command::TransportStart);
