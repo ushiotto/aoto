@@ -43,6 +43,7 @@ use crate::routing::TrackSend;
 use crate::scene_follow::SceneFollow;
 use crate::song::{ClipAt, Moved, Placement};
 use crate::song_time::SignatureChange;
+use crate::time::TempoChange;
 use crate::transport::TransportSettings;
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +80,7 @@ macro_rules! changes {
         $group:ident {
             $(
                 $(#[doc = $doc:tt])*
+                $(#[serde($($own:tt)*)])?
                 $variant:ident {
                     $(
                         $(#[serde($($serde:tt)*)])?
@@ -99,6 +101,7 @@ macro_rules! changes {
         pub(crate) enum Change {
             $($(
                 $(#[doc = $doc])*
+                $(#[serde($($own)*)])?
                 $variant {
                     $(
                         $(#[serde($($serde)*)])?
@@ -125,6 +128,12 @@ changes! {
         Tempo {
             before: f64,
             after: f64,
+        },
+        /// 途中のテンポの変化の書き換え。並びを丸ごと、前とあとで持つ。置くコマンドができるまで (#306)、ファイルにも書かず、読みもしない。
+        #[serde(skip)]
+        Tempos {
+            before: Vec<TempoChange>,
+            after: Vec<TempoChange>,
         },
         /// 途中の拍子の変化の書き換え。並びを丸ごと、前とあとで持つ。
         Signatures {
@@ -473,6 +482,7 @@ impl Change {
             | Self::Song { .. }
             | Self::SongMoved { .. } => true,
             Self::Tempo { .. }
+            | Self::Tempos { .. }
             | Self::Signatures { .. }
             | Self::Transport { .. }
             | Self::Launch { .. }
@@ -731,6 +741,7 @@ impl Change {
             | Self::NoteRemoved { .. }
             | Self::Note { .. }
             | Self::Launch { .. }
+            | Self::Tempos { .. }
             | Self::Signatures { .. }
             | Self::Transport { .. } => [None, None],
         }

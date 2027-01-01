@@ -20,6 +20,8 @@ use crate::performed::{Laying, Performed};
 use crate::project::{InvalidProject, Location, Project};
 use crate::runtime::{Before, LaunchReport, Runtime};
 use crate::song::MAX_PARTS;
+use crate::tempos::check_list;
+use crate::time::TempoChange;
 use crate::value_error::ValueError;
 #[cfg(feature = "proptest")]
 use crate::{
@@ -150,6 +152,17 @@ impl Session {
             hands: LastHands::default(),
             unjoined: 0,
         }
+    }
+
+    /// 途中でテンポの変わる、同じ曲 (履歴はない)。置けない並びなら `None`。置くコマンドはまだないので、使うのはテストだけ。
+    /// コマンドができたら消す (#306)。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_tempos(&self, tempos: Vec<TempoChange>) -> Option<Self> {
+        check_list(&tempos).ok()?;
+        let mut own = self.without_history();
+        own.project.tempos = tempos;
+        Some(own)
     }
 
     /// 履歴のない写し。編集が通るかを、当ててみて確かめるためのもの: 同じ編集は、同じ ID の、同じプロジェクトになる。

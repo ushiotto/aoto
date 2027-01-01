@@ -304,7 +304,7 @@ impl Stretch {
         let counted = lane.and_then(|own| Some(own.active?.counted));
         self.every = clip.and_then(|own| {
             let length = Beats::from_f64(own.length_beats).ok()?;
-            let signature = project.time().meter().at(counted.unwrap_or(song));
+            let signature = project.meter().at(counted.unwrap_or(song));
             Some(own.launch.follow?.every(length, signature).ticks())
         });
     }
@@ -372,9 +372,6 @@ fn asked(runtime: &Runtime, own: &Sounding, last: &Last, project: &Project) -> O
         LaunchAction::Withdraw { .. } | LaunchAction::Cancelled => return None,
         LaunchAction::Cut => LaunchQuantize::None,
     };
-    let beat = project
-        .time()
-        .meter()
-        .at_or_after(quantize.grid(), last.song);
+    let beat = project.meter().at_or_after(quantize.grid(), last.song);
     length_at(own.origin, beat, last.song)
 }

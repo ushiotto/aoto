@@ -712,7 +712,7 @@ impl Runtime {
             }
             RuntimeCommand::TransportStop => self.transport.stop(),
             RuntimeCommand::TransportSeek { position } => {
-                let position = position.resolve(project.time().meter())?;
+                let position = position.resolve(&project.meter())?;
                 self.transport.seek(position);
             }
             RuntimeCommand::FollowSetSeed { seed } => self.follow_seed = seed,
