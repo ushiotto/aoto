@@ -77,7 +77,7 @@ impl Stage {
     /// トラック 1 のパンを、0 から 1 で。
     fn pan(&self) -> f64 {
         let project = self.app.document().session().project();
-        (f64::from(project.tracks[0].strip.pan) + 1.0) / 2.0
+        f64::midpoint(f64::from(project.tracks[0].strip.pan), 1.0)
     }
 
     fn depth(&self) -> usize {
@@ -171,7 +171,7 @@ fn a_lower_half_without_an_upper_one_does_nothing() {
     stage.cc(39, 64);
     stage.run();
     assert_eq!((stage.pan(), stage.done), (0.5, 0));
-    assert!(stage.surface.waiting().is_empty());
+    assert_eq!(stage.surface.waiting(), &[]);
 }
 
 /// 14 bit でも、いまの値を通り過ぎるまで動かない。
@@ -187,7 +187,7 @@ fn fourteen_bits_pick_the_value_up_like_seven() {
     stage.cc(39, 3);
     stage.run();
     assert!(near(stage.pan(), share_of_pair(80, 3)));
-    assert!(stage.surface.waiting().is_empty());
+    assert_eq!(stage.surface.waiting(), &[]);
 }
 
 /// 回した量は、画面が変えた値からも、そのまま続く: 拾い上げはない。
@@ -205,7 +205,7 @@ fn an_encoder_goes_on_from_wherever_the_value_is() {
     stage.cc(16, 2);
     stage.run();
     assert!(near(stage.pan(), 0.75 + 2.0 / 128.0));
-    assert!(stage.surface.waiting().is_empty());
+    assert_eq!(stage.surface.waiting(), &[]);
 }
 
 /// 1 度回すのが、Undo 1 回。2 つのつまみで同じ先を回せば、どちらの量も効く。
@@ -248,7 +248,7 @@ proptest! {
     /// 上、下の順に送る機器: どこで当てても、行き過ぎず、2 つそろえば、ちょうどその位置。
     #[test]
     fn a_fourteen_bit_fader_is_followed_exactly(
-        places in prop::collection::vec((0u16..16_384, any::<bool>(), any::<bool>()), 1..60)
+        places in prop::collection::vec((0u8..128, 0u8..128, any::<bool>(), any::<bool>()), 1..60)
     ) {
         let mut stage = Stage::new(&[("1/cc14/7", PAN)]);
         // 両端を通って、つかむ。
@@ -258,9 +258,7 @@ proptest! {
         }
         stage.run();
         prop_assert!(near(stage.pan(), 1.0));
-        let split = |place: u16| ((place >> 7) as u8, (place & 127) as u8);
-        for (place, halfway, whole) in places {
-            let (upper, lower) = split(place);
+        for (upper, lower, halfway, whole) in places {
             let (before, aim) = (stage.pan(), share_of_pair(upper, lower));
             stage.cc(7, upper);
             if halfway {
@@ -273,8 +271,6 @@ proptest! {
             if whole {
                 stage.run();
                 prop_assert!(near(stage.pan(), aim));
-            } else {
-                stage.run();
             }
         }
     }

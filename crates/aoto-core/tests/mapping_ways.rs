@@ -138,6 +138,31 @@ fn what_makes_no_sense_is_refused_and_changes_nothing() {
     }
 }
 
+/// どちらを先に割り当てても、同じ。
+#[test]
+fn a_doubled_knob_is_refused_in_either_order() {
+    let knobs = [
+        "1/cc14/7",
+        "1/cc/7",
+        "1/cc/39",
+        "1/cc-sign/39",
+        "1/cc-twos/7",
+    ];
+    for (first, second) in knobs.iter().flat_map(|a| knobs.map(|b| (*a, b))) {
+        let mut session = Session::demo();
+        map(&mut session, first, "master_volume").expect("the first");
+        let [a, b]: [MapSource; 2] = [first, second].map(|own| own.parse().expect("source"));
+        let doubled = a.control.overlaps(b.control);
+        assert_eq!(doubled, b.control.overlaps(a.control), "{first} {second}");
+        let second = map(&mut session, second, "master_volume");
+        assert_eq!(second.is_err(), doubled, "{first} {second:?}");
+    }
+    let of = |text: &str| text.parse::<MapSource>().expect("source").control;
+    assert!(of("1/cc/39").overlaps(of("1/cc14/7")));
+    assert!(of("1/cc14/7").overlaps(of("1/cc-sign/39")));
+    assert!(!of("1/cc/39").overlaps(of("1/cc/7")));
+}
+
 #[test]
 fn another_knob_another_target_or_a_chosen_input_is_no_double() {
     let mut session = Session::demo();
