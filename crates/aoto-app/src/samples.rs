@@ -17,7 +17,7 @@
 //! # 大きさの上限
 //!
 //! いま要る音 (起動していないクリップの音も: 起動したら、その場で鳴るように) は、合わせて上限 (アプリでは [`SAMPLE_BUDGET_BYTES`]) まで。トラックの順に入るだけ入れ、入らないものは読まずに
-//! `over_budget` と言う。大きさは台帳の値から決めるので、読めた順にも、読めなかった音があるかにもよらず、書き出しと同じ答えになる
+//! `over_budget` と言う。書き出しだけは、入らないクリップの音も、少しずつ読んで鳴らす ([`share`]、[`Gathered`])。大きさは台帳の値から決めるので、読めた順にも、読めなかった音があるかにもよらず、開き直しても同じ答えになる
 //! (台帳の値が実物と違う参照の音は、読み込まれない)。
 //!
 //! いま使っていない音は、同じ上限の余りにだけ残す。取り替えのあいだは、前の音をまだ誰かが鳴らしていることがあるので、置き場
@@ -30,17 +30,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_core::{AssetId, AssetSource, Clip, Identity, Need, Project};
-use aoto_file::{AssetCheck, AssetFolder, Disk, Progress, Unloaded};
+use aoto_file::{AssetCheck, Progress, Unloaded};
 use aoto_ipc::{SampleForm, SampleState, SampleStatus};
 use aoto_pcm::table::WavetableError;
 use aoto_pcm::{Cut, Pcm, Refused, Room, Samples, Shelf, SoundKey, Table};
 
 use crate::jobs::{self, AssetsOf};
+
+mod gathered;
+
+pub(crate) use gathered::gather_until;
+pub use gathered::{gather, Gathered};
 
 /// プロジェクトが 1 度に使える、読み込んだ音の大きさ (バイト)。48 kHz のステレオで約 23 分。
 pub const SAMPLE_BUDGET_BYTES: u64 = 512 << 20;
@@ -347,7 +351,7 @@ fn fitting(project: &Project, budget: u64) -> Vec<Wanted<'_>> {
     share(project, budget, For::Playing).whole
 }
 
-const fn status_of(why: Unloaded) -> SampleStatus {
+pub(crate) const fn status_of(why: Unloaded) -> SampleStatus {
     match why {
         Unloaded::Missing => SampleStatus::Missing,
         Unloaded::Damaged => SampleStatus::Damaged,
@@ -357,17 +361,15 @@ const fn status_of(why: Unloaded) -> SampleStatus {
     }
 }
 
-/// 使っている音の状態。`ask` は、上限に入る音の状態。
+/// 使っている音の状態。`ask` は、上限に入るのに `samples` にない音の状態。
 fn states(
     project: &Project,
-    budget: u64,
+    share: &Share<'_>,
     samples: &Samples,
     ask: impl Fn(&SoundKey) -> SampleStatus,
 ) -> Vec<SampleState> {
-    let fits: BTreeSet<SoundKey> = fitting(project, budget)
-        .into_iter()
-        .map(|wanted| wanted.key)
-        .collect();
+    let fits = share.whole.iter().chain(&share.streamed);
+    let fits: BTreeSet<SoundKey> = fits.map(|wanted| wanted.key).collect();
     let needs = project.tracks.iter().flat_map(aoto_core::Track::sounds);
     let used = needs.filter_map(|need| Wanted::of(project, need));
     // アセットの順。1 つを両方に使っていれば、音、表の順に 2 つ。
@@ -377,6 +379,7 @@ fn states(
         .collect();
     let state = |wanted: Wanted<'_>| {
         let Wanted { asset, source, key } = wanted;
+        let long = samples.streamed(source).filter(|_| !key.is_table());
         let (form, broken) = if key.is_table() {
             let table = samples.table(source);
             (SampleForm::Table, table.map(Table::broken_samples))
@@ -389,11 +392,12 @@ fn states(
             form,
             state: match broken {
                 Some(_) => SampleStatus::Ready,
+                None if long.is_some() => SampleStatus::Streamed,
                 None if fits.contains(&key) => ask(&key),
                 None => SampleStatus::OverBudget,
             },
             bytes: key.bytes(),
-            broken_samples: broken.unwrap_or(0),
+            broken_samples: broken.or(long.map(|own| own.broken_samples())).unwrap_or(0),
         }
     };
     used.into_values().map(state).collect()
@@ -403,13 +407,18 @@ impl Library {
     pub(crate) const fn new() -> Self {
         Self {
             shelf: Shelf::new(0),
-            budget: 0,
+            budget: SAMPLE_BUDGET_BYTES,
             loader: None,
             running: None,
             failed: BTreeMap::new(),
             waiting: false,
             look_again: false,
         }
+    }
+
+    /// いま要る音の、合わせた上限 (バイト)。
+    pub(crate) const fn budget(&self) -> u64 {
+        self.budget
     }
 
     /// 読み込みを `loader` に任せる。いま要る音は、合わせて `budget` バイトまで。
@@ -437,7 +446,8 @@ impl Library {
         if self.loader.is_none() {
             return Vec::new();
         }
-        states(project, self.budget, samples, |key| {
+        let share = share(project, self.budget, For::Playing);
+        states(project, &share, samples, |key| {
             let running = self.running.as_ref();
             match self.failed.get(key) {
                 _ if running.is_some_and(|running| running.reads(key)) => SampleStatus::Loading,
@@ -638,70 +648,13 @@ impl Library {
     }
 }
 
-/// アプリなしで (ファイルの書き出しのために) 読み込んだ音。
-pub struct Gathered {
-    // 捨てる順: 先に借りたものを返し、置き場が最後に解放する。
-    samples: Samples,
-    states: Vec<SampleState>,
-    _shelf: Shelf,
-}
-
-impl Gathered {
-    /// 鳴らす側に渡す音。写したものは、これより先に手放す (残っていると、その音のメモリは返らない)。
-    #[must_use]
-    pub const fn samples(&self) -> &Samples {
-        &self.samples
-    }
-
-    /// 使っている音の状態。[`SampleStatus::Ready`] でないものは、鳴らない。
-    #[must_use]
-    pub fn states(&self) -> &[SampleState] {
-        &self.states
-    }
-}
-
-/// `project` のサンプラーとオーディオクリップが鳴らす音を、音声ファイルのフォルダ `folder` ([`aoto_ipc::View::asset_folder`]) からすべて読む。
-/// 上限 `budget` と、読めないときの扱いは、アプリと同じ。読み終わるまで返らない。
-#[must_use]
-pub fn gather(project: &Project, folder: Option<&Path>, budget: u64) -> Gathered {
-    let mut shelf = Shelf::new(budget);
-    let mut failed = BTreeMap::new();
-    let folder = folder.map(|path| AssetFolder::at(&Disk, path));
-    let fits = fitting(project, budget);
-    for Wanted { source, key, .. } in fits.iter().copied() {
-        let loaded = match &folder {
-            Some(Ok(folder)) => folder.load(&Disk, source, &Progress::default()),
-            Some(Err(_)) => Err(Unloaded::Unreadable),
-            None => Err(Unloaded::Missing),
-        };
-        let loaded = loaded.and_then(|pcm| Fetched::of(&key, pcm));
-        let stored = loaded.and_then(|own| {
-            let room = shelf.reserve(key.bytes());
-            let stored = room.and_then(|room| own.store(&mut shelf, room, &key));
-            stored.map_err(|_| Unloaded::NoMemory)
-        });
-        if let Err(why) = stored {
-            failed.insert(key, why);
-        }
-    }
-    let samples = shelf.lend(fits.iter().map(|wanted| wanted.key));
-    let states = states(project, budget, &samples, |key| {
-        let why = failed.get(key).copied();
-        status_of(why.unwrap_or(Unloaded::Unreadable))
-    });
-    Gathered {
-        samples,
-        states,
-        _shelf: shelf,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::sync::mpsc::channel;
 
     use aoto_core::{Command, Session};
+    use aoto_file::Disk;
     use proptest::prelude::*;
 
     use super::*;

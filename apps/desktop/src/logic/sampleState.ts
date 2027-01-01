@@ -22,6 +22,8 @@ const NOTES: Readonly<Record<SampleStatus, (state: SampleState) => SampleNote | 
     broken === 0 ? null : wait(`数でない値 (NaN・無限大) が ${broken} サンプルあり、0 にして鳴らしています`),
   loading: () => wait("読み込んでいます。終わるまで鳴りません"),
   waiting: () => wait("前の音が鳴り終わって、場所が空くのを待っています。空けば読み込みます"),
+  streamed: ({ bytes }) =>
+    wait(`上限に入らない長い音なので、鳴らしながら少しずつ読みます (まるごとなら ${formatBytes(bytes)})`),
   missing: () => stuck("ファイルが見つからないので、鳴りません。同じ中身のファイルを探してください", "locate", "list"),
   damaged: () =>
     stuck(

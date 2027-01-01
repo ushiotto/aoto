@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use aoto_app::{
-    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporting, Leveling, RenderError,
+    Acknowledged, App, AudioAsk, Disk, Document, Error, Exporting, Gathered, Leveling, RenderError,
     Rendering, Sound, Span, WavFormat,
 };
 use aoto_core::{
@@ -20,7 +20,6 @@ use aoto_ipc::{
     AudioRefusal, AudioReport, ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat,
     FileIdentity, Heard, JobId, JobKind, JobState, Request, StemSilence, StemsReport,
 };
-use aoto_pcm::Samples;
 
 /// 音声の流れが開いていないエンジン ([`Engine`])。
 const CLOSED: u64 = u64::MAX;
@@ -397,7 +396,13 @@ fn the_way_to_the_start_of_a_range_counts_and_can_be_cancelled() {
             Before::at(&aoto_file::Disk, &out),
         );
         let runtime = Runtime::default();
-        order.write(Disk, from, &runtime, &Samples::NONE, (progress, before))
+        order.write(
+            Disk,
+            from,
+            &runtime,
+            &Gathered::default(),
+            (progress, before),
+        )
     };
     let progress = Arc::new(Progress::default());
     assert!(progress.cancel());
@@ -438,7 +443,7 @@ fn stems_stop_on_the_way_to_the_start_of_a_range() {
     assert!(progress.cancel());
     let from = (rig.app.document().session().project(), None);
     let own = (&progress, Before::at(&aoto_file::Disk, &out));
-    let refused = order.write(Disk, from, &Runtime::default(), &Samples::NONE, own);
+    let refused = order.write(Disk, from, &Runtime::default(), &Gathered::default(), own);
     let refused = refused.expect_err("cancelled");
     assert!(matches!(refused, RenderError::File(ExportError::Cancelled)));
     let total = 2 * (20 * 4_000 * 8 + 44);

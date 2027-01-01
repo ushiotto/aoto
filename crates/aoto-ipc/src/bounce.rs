@@ -68,6 +68,10 @@ pub struct BounceReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cut_off_db: Option<f64>,
+    /// 上限に入らないので、少しずつ読んで鳴らした音の名前。画面では「上限を超えた」と言って鳴らないのに、できた音には入っている。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub streamed: Vec<String>,
     /// もとのクリップのフォローアクションを、新しいクリップに移せなかったか。移せるのは、頭から鳴らし直す・止めるだけのもので、
     /// ほかのクリップへ移るものは、新しいトラックには行き先がない。
     pub follow_left: bool,

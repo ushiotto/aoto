@@ -1,5 +1,5 @@
 // アプリ自身の断りのうち、ファイルとフォルダのもの (取り込み、開く、保存、書き出し、音のフォルダ) の文。
-import type { AppReason, DiskRefusal } from "../../types";
+import type { AppReason, DiskRefusal, SampleStatus } from "../../types";
 import { formatBytes } from "../bytes";
 import { plain } from "../plainText";
 
@@ -17,6 +17,13 @@ const DISK: Readonly<Record<DiskRefusal, string>> = {
   read_only: "書き込めないディスクです",
   not_answering: "ディスクが答えません。つながっているか確かめてください",
   other: "ディスクの読み書きに失敗しました",
+};
+
+/** 鳴らしながら読んでいた音が、途中でどうなったか。 */
+const LOST: Readonly<Partial<Record<SampleStatus, string>>> = {
+  missing: "ファイルが見つからなくなりました",
+  damaged: "ファイルの中身が、途中で変わりました",
+  no_memory: "メモリが足りなくなりました",
 };
 
 /** ディスクが断った理由と、すること。どのファイルかは言わない。 */
@@ -46,6 +53,7 @@ const OUTPUT = [
   "stems_need_folder",
   "long_export",
   "empty_range",
+  "sound_not_read",
   "save_running",
   "saves_stuck",
   "place_not_answering",
@@ -84,6 +92,8 @@ function outputText(why: Output): string {
       return `${Math.ceil(why.of.seconds)} 秒になり、1 つの WAV に入る ${Math.floor(why.of.most)} 秒を超えます。範囲を短くするか、ビット数かサンプルレートを下げてください`;
     case "empty_range":
       return "書き出す範囲が空です。終わりを、始まりより後にしてください";
+    case "sound_not_read":
+      return `${quoted(why.of.name)}は上限に入らないので、鳴らしながら読んでいましたが、${LOST[why.of.why] ?? "途中で読めなくなりました"}。何も書いていません`;
     case "save_running":
       return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、下の帯でやめるか、別の場所に保存してください`;
     case "saves_stuck":

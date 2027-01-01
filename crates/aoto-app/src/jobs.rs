@@ -357,14 +357,15 @@ impl Work {
             wait: LOCK_WAIT,
             progress: &progress,
         };
-        let outcome = catch_unwind(AssertUnwindSafe(|| plan.prepare(task)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| plan.prepare(task, &progress)));
         let outcome = outcome.unwrap_or(Err(Error::JobBroke));
         Finished { id, outcome }
     }
 }
 
 impl Plan {
-    fn prepare(self, task: Task<'_, Disk>) -> Result<Prepared, Error> {
+    /// `job` は、`task` のものと同じ。
+    fn prepare(self, task: Task<'_, Disk>, job: &Arc<Progress>) -> Result<Prepared, Error> {
         Ok(match self {
             Self::Import {
                 folder,
@@ -495,7 +496,7 @@ impl Plan {
                 performance,
             } => {
                 let folder = folder.find(&task.files)?;
-                let (source, ready, heard) = performance.write(task, &folder)?;
+                let (source, ready, heard) = performance.write((task, job), &folder)?;
                 Prepared::Bounce(source, ready, heard)
             }
             Self::TableCut(cutting) => Prepared::TableCut(Box::new(cutting.run(task)?)),
