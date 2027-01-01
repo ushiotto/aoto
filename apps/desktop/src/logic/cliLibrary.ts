@@ -80,6 +80,8 @@ export function libraryLine(request: LibraryRequest): string {
       );
     case "sound_outline":
       return liveLine("sound-outline", [request.path], [], ["--seen", request.seen]);
+    case "sound_tempo":
+      return liveLine("sound-tempo", [request.path], [], ["--seen", request.seen]);
     case "sound_play":
       return liveLine(
         "sound-play",

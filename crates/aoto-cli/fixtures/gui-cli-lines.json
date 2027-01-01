@@ -422,6 +422,18 @@
   },
   {
     "request": {
+      "op": "clip_tempo",
+      "track": {
+        "id": 10
+      },
+      "scene": {
+        "clip": 50
+      }
+    },
+    "line": "aoto --live clip-tempo id:10 clip:50"
+  },
+  {
+    "request": {
       "op": "sample_outline",
       "asset": 2
     },
@@ -1349,6 +1361,14 @@
       "seen": "0123456789abcdef0123456789abcdef"
     },
     "line": "aoto --live sound-outline --seen 0123456789abcdef0123456789abcdef '/Volumes/Sound disk/Drums/Kick 1.wav'"
+  },
+  {
+    "request": {
+      "op": "sound_tempo",
+      "path": "/Volumes/Sound disk/Drums/Loop 174bpm.wav",
+      "seen": "0123456789abcdef0123456789abcdef"
+    },
+    "line": "aoto --live sound-tempo --seen 0123456789abcdef0123456789abcdef '/Volumes/Sound disk/Drums/Loop 174bpm.wav'"
   },
   {
     "request": {

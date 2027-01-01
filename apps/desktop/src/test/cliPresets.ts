@@ -87,6 +87,7 @@ export const PRESETS: Request[] = [
   { op: "sound_search", words: "-deep  キック", min_seconds: 0.5, max_seconds: 2, limit: 20 },
   { op: "sound_search", words: "hat", sample_rate: 44100, channels: 2, after: "20-0123456789abcdef0123456789abcdef" },
   { op: "sound_outline", path: "/Volumes/Sound disk/Drums/Kick 1.wav", seen: "0123456789abcdef0123456789abcdef" },
+  { op: "sound_tempo", path: "/Volumes/Sound disk/Drums/Loop 174bpm.wav", seen: "0123456789abcdef0123456789abcdef" },
   {
     op: "sound_play",
     path: "/Volumes/Sound disk/Drums/Kick 1.wav",

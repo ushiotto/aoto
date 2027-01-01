@@ -470,6 +470,7 @@ impl Rig {
             | Request::SampleOutline { .. }
             | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::ClipTempo { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
@@ -512,6 +513,7 @@ impl Rig {
             | Request::SoundFolders
             | Request::SoundSearch { .. }
             | Request::SoundOutline { .. }
+            | Request::SoundTempo { .. }
             | Request::Export { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }

@@ -46,6 +46,7 @@ const REQUESTS: Record<Exclude<AsideRequest["op"], "dispatch" | "monitor_listen"
   audio_restart: { waits: "流れを開き直すもので、設定の続きに当てる" },
   sound_play_set: null,
   sound_outline: null,
+  sound_tempo: null,
   sound_scan: null,
   sound_search: null,
   sound_folders: null,

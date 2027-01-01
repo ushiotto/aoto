@@ -12,7 +12,6 @@ use crate::speaker::Speaker;
 use crate::{jobs, note_recording, song_recording, writing, App, Sound};
 use aoto_core::Session;
 use aoto_file::{Disk, Files, LibraryHome, SoundHome};
-use aoto_ipc::JobKind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -164,10 +163,10 @@ impl App {
             sounds: Err(NO_SOUNDS.to_owned()),
             keys: Err(NO_KEYS.to_owned()),
             scans: Scans::default(),
-            reads: Lane::new(Line::Reads, JobKind::Outline),
-            searches: Lane::new(Line::Searches, JobKind::Sounds),
+            reads: Lane::new(Line::Reads),
+            searches: Lane::new(Line::Searches),
             saves: crate::saves::Saves::default(),
-            exports: Lane::new(Line::Exports, JobKind::Export),
+            exports: Lane::new(Line::Exports),
             writer: writing::Writer::default(),
         };
         app.hold_assets();

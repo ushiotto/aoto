@@ -159,6 +159,7 @@ impl State {
             | Request::SampleOutline { .. }
             | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::ClipTempo { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }
@@ -180,6 +181,7 @@ impl State {
             | Request::SoundFolders
             | Request::SoundSearch { .. }
             | Request::SoundOutline { .. }
+            | Request::SoundTempo { .. }
             | Request::Export { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }

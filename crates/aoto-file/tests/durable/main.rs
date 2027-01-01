@@ -19,5 +19,6 @@ mod sounds;
 mod sounds_outlines;
 mod sounds_paging;
 mod sounds_safety;
+mod sounds_tempos;
 mod takes;
 mod takes_owned;

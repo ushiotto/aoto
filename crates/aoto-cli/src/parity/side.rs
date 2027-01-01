@@ -152,6 +152,17 @@ impl Side {
         order
     }
 
+    /// 見つけた音を読む依頼の、場所としるし。
+    fn listed_here(&self, request: &Request) -> Request {
+        let mut own = request.clone();
+        if let Request::SoundOutline { path, seen } | Request::SoundTempo { path, seen } = &mut own
+        {
+            *seen = self.sound_seen(path, seen);
+            *path = self.dir.join(&*path);
+        }
+        own
+    }
+
     /// 依頼の中の場所 (名前) を、この側のフォルダの中の場所にする。
     pub(crate) fn resolve(&self, request: &Request) -> Request {
         match request {
@@ -205,10 +216,7 @@ impl Side {
                 limit: *limit,
                 after: after.as_ref().map(|after| self.sound_next(after)),
             },
-            Request::SoundOutline { path, seen } => Request::SoundOutline {
-                path: self.dir.join(path),
-                seen: self.sound_seen(path, seen),
-            },
+            Request::SoundOutline { .. } | Request::SoundTempo { .. } => self.listed_here(request),
             Request::Export { order } => Request::Export {
                 order: ExportOrder {
                     out: self.dir.join(&order.out),
@@ -260,6 +268,7 @@ impl Side {
             | Request::SampleOutline { .. }
             | Request::TableOutline { .. }
             | Request::ClipDetail { .. }
+            | Request::ClipTempo { .. }
             | Request::LineDetail { .. }
             | Request::AssetPurge { .. }
             | Request::AssetRestore { .. }

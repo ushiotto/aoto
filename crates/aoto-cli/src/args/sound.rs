@@ -34,7 +34,7 @@ pub(crate) enum SoundAction {
     Scan,
     /// 索引から音を探して、"sounds" の "page" に名前の順で並べる。"matched" が全部の数。続きがあれば "next" が出るので、同じ探し方に
     /// --after を付けて頼む。あいだに索引・フォルダ・探し方が変わっていたら断る。取り込むなら、"path" と "seen" を
-    /// asset-import に渡す
+    /// asset-import に渡す。"`named_bpm`" は、名前に書いてあるテンポ (bpm が隣にある数だけ)
     #[command(name = "sound-search")]
     Search {
         /// 言葉。フォルダと名前のどこかに、どれも含むもの (大文字と小文字は区別しない)。省くと、すべて
@@ -66,6 +66,19 @@ pub(crate) enum SoundAction {
     /// ("`outcome_unknown`"、終了コード 3)。読むだけで何も変えないので、もう 1 度頼んでよい
     #[command(name = "sound-outline")]
     Outline {
+        /// 音 (sound-search の "path")
+        path: PathBuf,
+        /// その音のしるし (sound-search の "seen")。いまのファイルが違えば、断る
+        #[arg(long, value_name = "SEEN")]
+        seen: SoundSeen,
+    },
+    /// 見つけた音のテンポと 1 拍めを推定して、"sounds" の "tempo" に出す。言うだけで、何も変えない。"estimate" の "state" が known なら
+    /// "bpm"・"half"・"double" (半分か倍と取り違えやすい)、小節の頭とみなした拍 "`first_frame`" (場所が分からなければ出ない)、終わりまで同じ
+    /// テンポか "steady"。unknown なら "why" に理由。ファイルの名前に「174bpm」のように書いてあれば "`named_bpm`" に出し、推定がそれと
+    /// 同じか・半分か・倍か・違うかを "`beside_name`" に出す。読み方・控え・--live での代わり方は sound-outline と同じ
+    /// (波形の絵の頼みとも、互いに代わる)
+    #[command(name = "sound-tempo")]
+    Tempo {
         /// 音 (sound-search の "path")
         path: PathBuf,
         /// その音のしるし (sound-search の "seen")。いまのファイルが違えば、断る
@@ -137,6 +150,10 @@ impl SoundAction {
                 after: after.clone(),
             },
             Self::Outline { path, seen } => Request::SoundOutline {
+                path: absolute(path)?,
+                seen: seen.clone(),
+            },
+            Self::Tempo { path, seen } => Request::SoundTempo {
                 path: absolute(path)?,
                 seen: seen.clone(),
             },

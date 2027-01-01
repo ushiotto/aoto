@@ -80,6 +80,7 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         SoundFolderAdd { path, expected } with expected => words(&["sound-folder-add", &path.to_string_lossy()]),
         SoundFolderRemove { path, expected } with expected => words(&["sound-folder-remove", &path.to_string_lossy()]),
         SoundScan { expected } with expected => words(&["sound-scan"]),
+        SoundTempo { path, seen } => words(&["sound-tempo", path.to_str().expect("a path"), "--seen", &seen.0]),
         SoundOutline { path, seen } => words(&["sound-outline", path.to_str().expect("a path"), "--seen", &seen.0]),
         Export { order } => export_words(order),
         SoundPlay { path, seen, over } => {
@@ -119,6 +120,7 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         AssetUnused {} => words(&["asset-unused"]),
         SampleOutline { asset, part } => sample_outline_words(asset, part.as_ref()),
         TableOutline { asset } => words(&["table-outline", &s(asset)]),
+        ClipTempo { track, scene } => line("clip-tempo", [s(track), s(scene)]),
         ClipDetail { track, scene } => line("clip-detail", [s(track), s(scene)]),
         LineDetail { track, target } => line("line-detail", [s(track), s(target)]),
         AssetPurge { expected } with expected => words(&["asset-purge"]),

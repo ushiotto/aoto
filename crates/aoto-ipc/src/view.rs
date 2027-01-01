@@ -6,12 +6,12 @@ use serde::Serialize;
 use crate::decimal;
 use crate::omitted::is_zero;
 use crate::{
-    AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Imported, Job,
-    JobId, KeyReport, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened,
-    NoteRecorded, NoteRecording, OnScreen, Playhead, PresetReport, Protection, Recording,
-    Recoverable, RecoveredWork, Reduction, Request, ResultOf, SampleOutline, SampleState, Saving,
-    SliceReport, SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList,
-    TakeResult, Windowed,
+    AssetReport, AssetState, AudioReport, BounceReport, ClipTempo, DocumentId, ExportReport,
+    Imported, Job, JobId, KeyReport, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
+    NotReopened, NoteRecorded, NoteRecording, OnScreen, Playhead, PresetReport, Protection,
+    Recording, Recoverable, RecoveredWork, Reduction, Request, ResultOf, SampleOutline,
+    SampleState, Saving, SliceReport, SongRecorded, SongRecording, SoundReport, TableCutReport,
+    TableOutline, TakeList, TakeResult, Windowed,
 };
 
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
@@ -113,6 +113,10 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub table_outline: Option<Box<TableOutline>>,
+    /// `clip_tempo` の答え: クリップの音の、推定したテンポ。ほかの依頼への答えには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub clip_tempo: Option<Box<ClipTempo>>,
     /// `clip_detail` の答え: クリップ 1 つの中身。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -271,6 +275,7 @@ pub struct Looked {
     pub asset_help: Option<String>,
     pub sample_outline: Option<Box<SampleOutline>>,
     pub table_outline: Option<Box<TableOutline>>,
+    pub clip_tempo: Option<Box<ClipTempo>>,
 }
 
 impl View {
@@ -283,16 +288,18 @@ impl View {
             asset_help,
             sample_outline,
             table_outline,
+            clip_tempo,
         } = looked;
         self.assets = assets;
         self.asset_folder = asset_folder;
         self.asset_help = asset_help;
         self.sample_outline = sample_outline;
         self.table_outline = table_outline;
+        self.clip_tempo = clip_tempo;
     }
 }
 
-/// 波形の絵を読む依頼 (`sample_outline`、`table_outline`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
+/// 読み込んだ音を見る依頼 (`sample_outline`、`table_outline`、`clip_tempo`) への、画面への答え。表示 ([`View`]) の全体は付けない: 音の多い曲を開くと
 /// 絵を続けて何十枚も読み、大きい曲では、表示の全体のほうがずっと重い。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -306,6 +313,9 @@ pub struct ReadAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub table_outline: Option<Box<TableOutline>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub clip_tempo: Option<Box<ClipTempo>>,
 }
 
 impl From<View> for ReadAnswer {
@@ -315,6 +325,7 @@ impl From<View> for ReadAnswer {
             revision: view.revision,
             sample_outline: view.sample_outline,
             table_outline: view.table_outline,
+            clip_tempo: view.clip_tempo,
         }
     }
 }

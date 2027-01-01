@@ -32,6 +32,7 @@ mod macros;
 mod mapping;
 mod midi;
 mod mixer;
+mod name_tempo;
 mod names;
 mod note_devices;
 mod note_transform;

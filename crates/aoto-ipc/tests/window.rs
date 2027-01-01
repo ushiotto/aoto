@@ -117,7 +117,6 @@ const WINDOW_ONLY: &[&str] = &[
     "PreviewChange",
     "PreviewState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
-    "Bpm",
     "TempoChange",
     "TempoMap",
 ];
@@ -331,6 +330,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         samples: Vec::new(),
         sample_outline: None,
         table_outline: None,
+        clip_tempo: None,
         clip_detail: None,
         line_detail: None,
         asset_help: None,

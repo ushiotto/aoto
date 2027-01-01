@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
+use aoto_core::Bpm;
 use aoto_file::assets::Task;
 use aoto_file::sounds::{
     Folder, FolderState, IndexState, Overview, Page, Problem, Query, Sound, SoundError, SoundHome,
@@ -29,11 +30,11 @@ use aoto_file::{Progress, LOCK_WAIT};
 use aoto_ipc::{
     DiskRefusal, Job, JobId, JobKind, JobState, Request, SoundCount, SoundCursor, SoundEntry,
     SoundFolder, SoundFolderState, SoundIndex, SoundLeftOut, SoundOutline, SoundPage, SoundProblem,
-    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip,
+    SoundQuery, SoundReport, SoundSeen, SoundShape, SoundSkip, SoundTempo, TempoMatch,
 };
 
 use crate::jobs::{Disk, Stopped};
-use crate::Error;
+use crate::{tempos, Error};
 
 /// 設定と索引を読むだけの頼み。利用者のフォルダには触らず、何も書かない。
 pub(crate) enum Seek {
@@ -203,6 +204,41 @@ pub(crate) fn outline(
     })
 }
 
+/// 見つけた音 `path` を終わりまで読んで、テンポを推定する。
+pub(crate) fn tempo(
+    home: &SoundHome,
+    task: &Task<'_, Disk>,
+    path: &Path,
+    seen: SoundSeen,
+) -> Result<SoundReport, Error> {
+    let (found, overview) = home.tempo(task, path, &seen.0.as_str().into())?;
+    let (channels, sample_rate, frames) = found.shape;
+    let estimate = tempos::estimate(found.beat);
+    let named_bpm = named_bpm(path);
+    let tempo = SoundTempo {
+        path: path.to_string_lossy().into_owned(),
+        seen,
+        shape: SoundShape {
+            channels,
+            sample_rate,
+            frames,
+        },
+        named_bpm,
+        estimate,
+        beside_name: TempoMatch::beside(named_bpm, &estimate),
+        not_kept: found.not_kept,
+    };
+    Ok(SoundReport {
+        tempo: Some(tempo),
+        ..report(overview)
+    })
+}
+
+/// 音のファイルの名前に書いてあるテンポ。フォルダの名前は見ない。
+fn named_bpm(path: &Path) -> Option<Bpm> {
+    Bpm::in_file_name(&path.file_name()?.to_string_lossy())
+}
+
 /// 進んでいる、音のフォルダを見る仕事。
 pub(crate) struct Going {
     pub(crate) id: JobId,
@@ -265,6 +301,7 @@ fn report(overview: Overview) -> SoundReport {
         opened: None,
         page: None,
         outline: None,
+        tempo: None,
     }
 }
 
@@ -333,6 +370,7 @@ fn entry(sound: Sound) -> SoundEntry {
             frames,
         });
     SoundEntry {
+        named_bpm: named_bpm(&sound.path),
         path: sound.path.to_string_lossy().into_owned(),
         folder: sound.folder.to_string_lossy().into_owned(),
         seen: SoundSeen(sound.seen.as_str().to_owned()),

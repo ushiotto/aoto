@@ -3,6 +3,7 @@ import type { SoundFolder } from "./SoundFolder";
 import type { SoundIndex } from "./SoundIndex";
 import type { SoundOutline } from "./SoundOutline";
 import type { SoundPage } from "./SoundPage";
+import type { SoundTempo } from "./SoundTempo";
 
 /**
  * 音のフォルダの依頼 (`sound_*`) への答え。
@@ -23,4 +24,8 @@ page?: SoundPage,
 /**
  * `sound_outline` の答え。
  */
-outline?: SoundOutline, };
+outline?: SoundOutline, 
+/**
+ * `sound_tempo` の答え。
+ */
+tempo?: SoundTempo, };

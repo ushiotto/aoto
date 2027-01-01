@@ -120,6 +120,9 @@ pub(crate) fn library() -> Vec<(Request, bool)> {
         (sound_outline("listed-now"), true),
         // 2 度めは、控えてあるもの。
         (sound_outline("listed-now"), true),
+        (sound_tempo("0"), false),
+        (sound_tempo("listed-now"), true),
+        (sound_tempo("listed-now"), true),
         (sound_import("listed-now"), true),
         (sound_import("0"), false),
         ok(Command::Undo),

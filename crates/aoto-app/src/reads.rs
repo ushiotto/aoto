@@ -1,4 +1,4 @@
-//! 見つけた音 1 つを読む仕事: いまは、波形の絵 ([`aoto_ipc::Request::SoundOutline`])。
+//! 見つけた音 1 つを読む仕事: 波形の絵 ([`Request::SoundOutline`]) と、テンポ ([`Request::SoundTempo`])。
 //!
 //! 一覧の中を動いているあいだに頼まれるので、答えが要るのは、いつも最後の 1 つ。だから、ほかの仕事 ([`crate::jobs`]、
 //! [`crate::sounds`]) と並んで進む専用の列で、**新しい頼みが、前の頼みに代わる**。
@@ -57,6 +57,13 @@ impl Reader for Sender<Read> {
     }
 }
 
+/// 音を読んで、何を答えるか。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ReadFor {
+    Outline,
+    Tempo,
+}
+
 /// 始まった、音を読む仕事の、長い部分。
 #[must_use = "run して、返ったものを App::execute に渡すまで、次の音は読まれない"]
 pub struct Read {
@@ -66,6 +73,7 @@ pub struct Read {
     home: SoundHome,
     path: PathBuf,
     seen: SoundSeen,
+    wanted: ReadFor,
 }
 
 /// 終わった、音を読む仕事。
@@ -97,7 +105,11 @@ impl Read {
             wait: KEEP_WAIT,
             progress: &self.progress,
         };
-        let read = || sounds::outline(&self.home, &task, &self.path, self.seen);
+        let make = match self.wanted {
+            ReadFor::Outline => sounds::outline,
+            ReadFor::Tempo => sounds::tempo,
+        };
+        let read = || make(&self.home, &task, &self.path, self.seen);
         let outcome = catch_unwind(AssertUnwindSafe(read)).unwrap_or(Err(Error::JobBroke));
         ReadDone {
             id: self.id,
@@ -120,12 +132,13 @@ impl App {
         self.reads.newest()
     }
 
-    /// 見つけた音の波形の絵を読みはじめる。前の頼みがあれば、それに代わる。
-    pub(crate) fn outline(
+    /// 見つけた音を読みはじめる。前の頼みがあれば、それに代わる。
+    pub(crate) fn read_sound(
         &mut self,
         request: &Request,
         path: &Path,
         seen: &SoundSeen,
+        wanted: ReadFor,
     ) -> Result<Begun, Error> {
         let home = self.sounds.clone().map_err(Error::NoSounds)?;
         if self.reads.is_stuck() {
@@ -143,6 +156,7 @@ impl App {
             home,
             path: path.to_owned(),
             seen: seen.clone(),
+            wanted,
         };
         if !self.reads.has_thread() {
             self.jobs.named(id);
@@ -151,6 +165,10 @@ impl App {
         self.reads.end_all(&mut self.jobs, Error::ReadReplaced);
         self.reads.push(Asked {
             id,
+            kind: match wanted {
+                ReadFor::Outline => JobKind::Outline,
+                ReadFor::Tempo => JobKind::Tempo,
+            },
             request: request.clone(),
             progress,
             held: Some(read),
@@ -163,7 +181,7 @@ impl App {
     pub(crate) fn read_done(&mut self, done: ReadDone) -> Result<View, Error> {
         let ReadDone { id, outcome } = done;
         let asked = self.reads.returned(&mut self.jobs, id)?;
-        let name = (id, JobKind::Outline, asked.progress);
+        let name = (id, asked.kind, asked.progress);
         self.sounds_done(Line::Reads, &asked.request, name, outcome)
     }
 }

@@ -50,8 +50,8 @@ fn every_variant_runs_at_least_once_from_the_cli_with_the_same_bytes_on_disk() {
         .map(|sub| sub.get_name().to_owned())
         // 通るのは仕事が進んでいるあいだだけ: `a_job_can_be_seen_and_cancelled_from_another_command`。
         .filter(|name| !name.starts_with("job-"))
-        // 音を読み込んだアプリにだけある: `the_outline_of_a_loaded_sound_is_printed`。
-        .filter(|name| !["sample-outline", "table-outline"].contains(&&**name))
+        // 音を読み込んだアプリにだけある: `the_outline_of_a_loaded_sound_is_printed` と `the_tempo_of_a_clip_is_printed`。
+        .filter(|name| !["sample-outline", "table-outline", "clip-tempo"].contains(&&**name))
         // 録れるアプリにだけある: `a_take_is_recorded_put_back_and_discarded_from_the_command_line`。
         .filter(|name| {
             ![

@@ -389,3 +389,46 @@ fn many_reads_do_not_push_out_the_result_of_another_job() {
     };
     assert_eq!(run(&mut bench.app, &tempo).read.expect("on").id, ids[39]);
 }
+
+/// テンポは、絵と同じ列: 新しい頼みは、どちらの種類でも、どちらの種類にも代わる。読んでいる途中でも待たせない。
+#[test]
+fn a_tempo_and_an_outline_take_the_place_of_each_other() {
+    let mut bench = Bench::new("tempo");
+    let tempo_of = |outline: &Request| match outline {
+        Request::SoundOutline { path, seen } => Request::SoundTempo {
+            path: path.clone(),
+            seen: seen.clone(),
+        },
+        _ => panic!("an outline"),
+    };
+    let (kick, snare) = (bench.kick.clone(), bench.snare.clone());
+    let (kick_tempo, snare_tempo) = (tempo_of(&kick), tempo_of(&snare));
+    let begun = run(&mut bench.app, &kick_tempo);
+    let first = begun.started.expect("a job");
+    let job = begun.read.expect("the read");
+    assert_eq!((job.id, job.kind), (first, JobKind::Tempo));
+    let reading = bench.handed();
+
+    let second = bench.ask(&snare);
+    assert_eq!(bench.status(first).map(drop), Err(FailureKind::Replaced));
+    let third = bench.ask_beside(&snare_tempo);
+    assert_eq!(bench.status(second).map(drop), Err(FailureKind::Replaced));
+    let error = bench.app.execute(reading.run()).expect_err("replaced");
+    assert_eq!(aoto_app::refusal(&error).kind, FailureKind::Replaced);
+
+    let read = bench.handed();
+    assert_eq!(read.job(), third);
+    let view = bench.app.execute(read.run()).expect("found");
+    let tempo = report(&view).tempo.as_ref().expect("a tempo");
+    assert_eq!(tempo.shape.frames, 60);
+    // 60 フレームの音からは、分からない。それも答え。
+    let too_short = aoto_ipc::TempoEstimate::Unknown {
+        why: aoto_ipc::NoTempo::TooShort,
+    };
+    assert_eq!((tempo.estimate, tempo.beside_name), (too_short, None));
+    assert_eq!(report(&view).outline, None);
+    let status = bench.status(third).expect("done");
+    let job = status.read.clone().expect("the ended read");
+    assert_eq!((job.kind, job.state), (JobKind::Tempo, JobState::Done));
+    assert!(report(&status).tempo.is_some());
+}
