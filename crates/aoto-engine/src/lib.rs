@@ -23,6 +23,7 @@ pub mod exchange;
 mod export;
 mod inlet;
 pub mod jot;
+pub mod larder;
 pub mod launch;
 mod lfo;
 pub mod live;

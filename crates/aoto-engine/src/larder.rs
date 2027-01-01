@@ -1,0 +1,225 @@
+//! 少しずつ読む音の塊 ([`Piece`]) の、読む側と音声スレッドのあいだの貸し借り。
+//!
+//! 読む側は [`Keeper`] で塊を貸し ([`Keeper::lend`])、返してと頼み ([`Keeper::recall`])、戻ったものを受け取る ([`Keeper::reclaim`])。音声スレッドは、
+//! ブロックの頭で 1 度だけ [`Larder::settle`] を呼ぶ。だから、ブロックの途中で、ある塊が増えたり消えたりはしない。
+//!
+//! # 決まり
+//!
+//! - **音声スレッドは、待たず、確保せず、解放しない。** 塊は、列の中を動くだけ。解放するのは、受け取った読む側だけ。
+//! - **鳴っている塊は、返さない。** 前のブロックで誰かが引いた塊 ([`Larder::get`]) は、頼まれても、引かれなくなるまで返さない: 返すと、音が
+//!   そこで切れる。
+//! - **列はあふれない。** 貸せるのは `room` 個まで、同じ塊は 1 つまで、返してと頼むのも 1 度だけなので、列に入る数には限りがある。数えるのは、
+//!   読む側。
+//! - **終わるとき。** [`Larder`] を捨てると、持っている塊をすべて返す。先に [`Keeper`] を捨てたときだけは、`Larder` を捨てるスレッドが解放する。
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+
+use aoto_pcm::{Piece, SoundKey};
+use rtrb::{Consumer, Producer, RingBuffer};
+
+/// どの音の、何番めの塊か。同じファイルなら、いくつのクリップが鳴らしていても同じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    pub sound: SoundKey,
+    pub piece: usize,
+}
+
+#[derive(Debug)]
+enum Order {
+    Lend(Place, Piece),
+    Recall(Place),
+}
+
+/// 貸した塊が、返してと頼んであるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lent {
+    Out,
+    Recalled,
+}
+
+/// 貸せなかった理由。塊は、手もとに戻る。
+#[derive(Debug, PartialEq)]
+pub enum NotLent {
+    /// もう貸してあって、まだ戻っていない。
+    Already(Piece),
+    /// `room` 個を貸している。
+    Full(Piece),
+    /// 音声スレッドの側が、もうない。
+    Gone(Piece),
+}
+
+/// 読む側の口。
+#[derive(Debug)]
+pub struct Keeper {
+    orders: Producer<Order>,
+    back: Consumer<(Place, Piece)>,
+    lent: BTreeMap<Place, Lent>,
+    room: usize,
+}
+
+impl Keeper {
+    /// 塊を貸す。待たない。
+    ///
+    /// # Errors
+    ///
+    /// [`NotLent`]。何も変わらない。
+    pub fn lend(&mut self, place: Place, piece: Piece) -> Result<(), NotLent> {
+        if self.orders.is_abandoned() {
+            return Err(NotLent::Gone(piece));
+        }
+        if self.lent.contains_key(&place) {
+            return Err(NotLent::Already(piece));
+        }
+        if self.lent.len() >= self.room {
+            return Err(NotLent::Full(piece));
+        }
+        match self.orders.push(Order::Lend(place, piece)) {
+            Ok(()) => {
+                self.lent.insert(place, Lent::Out);
+                Ok(())
+            }
+            Err(rtrb::PushError::Full(Order::Lend(_, piece))) => Err(NotLent::Full(piece)),
+            // 入れたものが、そのまま戻る。
+            Err(rtrb::PushError::Full(Order::Recall(_))) => Ok(()),
+        }
+    }
+
+    /// 返してと頼む。戻るのは、鳴らなくなってから。貸していないか、もう頼んであれば、何もしない。
+    pub fn recall(&mut self, place: &Place) {
+        if let Some(lent) = self.lent.get_mut(place) {
+            if *lent == Lent::Out && self.orders.push(Order::Recall(*place)).is_ok() {
+                *lent = Lent::Recalled;
+            }
+        }
+    }
+
+    /// 戻った塊を 1 つ受け取る。
+    pub fn reclaim(&mut self) -> Option<(Place, Piece)> {
+        let (place, piece) = self.back.pop().ok()?;
+        self.lent.remove(&place);
+        Some((place, piece))
+    }
+
+    /// 貸してあるか (返してと頼んだものも、戻るまでは)。
+    #[must_use]
+    pub fn has_lent(&self, place: &Place) -> bool {
+        self.lent.contains_key(place)
+    }
+
+    /// 貸してある数。
+    #[must_use]
+    pub fn lent(&self) -> usize {
+        self.lent.len()
+    }
+}
+
+#[derive(Debug)]
+struct Shelved {
+    place: Place,
+    piece: Piece,
+    /// 最後に引かれたブロック。
+    used: Cell<u64>,
+    recalled: bool,
+}
+
+/// 音声スレッドの側: いま借りている塊。
+#[derive(Debug)]
+pub struct Larder {
+    orders: Consumer<Order>,
+    back: Producer<(Place, Piece)>,
+    /// `place` の順。場所は、先に `room` 個ぶん確保してある。
+    held: Vec<Shelved>,
+    /// いまのブロックの番号。1 から。
+    block: u64,
+}
+
+impl Larder {
+    /// ブロックの頭で呼ぶ: 届いた塊を並べ、頼まれた塊のうち、前のブロックで引かれなかったものを返す。
+    pub fn settle(&mut self) {
+        while let Ok(order) = self.orders.pop() {
+            match order {
+                Order::Lend(place, piece) => {
+                    let at = self.held.partition_point(|own| own.place < place);
+                    self.held.insert(
+                        at,
+                        Shelved {
+                            place,
+                            piece,
+                            used: Cell::new(0),
+                            recalled: false,
+                        },
+                    );
+                }
+                Order::Recall(place) => {
+                    if let Ok(at) = self.find(&place) {
+                        if let Some(own) = self.held.get_mut(at) {
+                            own.recalled = true;
+                        }
+                    }
+                }
+            }
+        }
+        let mut at = 0;
+        while let Some(own) = self.held.get(at) {
+            let idle = own.used.get() < self.block;
+            if own.recalled && idle && !self.back.is_full() {
+                let Shelved { place, piece, .. } = self.held.remove(at);
+                // 空きは、いま見た。入れるのは、このスレッドだけ。
+                let _ = self.back.push((place, piece));
+            } else {
+                at += 1;
+            }
+        }
+        self.block += 1;
+    }
+
+    /// 塊を引く。引いた塊は、次のブロックまでは返さない。
+    #[must_use]
+    pub fn get(&self, place: &Place) -> Option<&Piece> {
+        let own = self.held.get(self.find(place).ok()?)?;
+        own.used.set(self.block);
+        Some(&own.piece)
+    }
+
+    fn find(&self, place: &Place) -> Result<usize, usize> {
+        self.held.binary_search_by(|own| own.place.cmp(place))
+    }
+}
+
+impl Drop for Larder {
+    fn drop(&mut self) {
+        while let Ok(order) = self.orders.pop() {
+            if let Order::Lend(place, piece) = order {
+                let _ = self.back.push((place, piece));
+            }
+        }
+        for own in self.held.drain(..) {
+            let _ = self.back.push((own.place, own.piece));
+        }
+    }
+}
+
+/// 貸し借りの口を作る。同時に貸せるのは `room` 個まで。
+#[must_use]
+pub fn larder(room: usize) -> (Keeper, Larder) {
+    // 1 つの塊について、列に残りうるのは、貸すことと、返してと頼むことの 2 つまで。
+    let (orders, arriving) = RingBuffer::new(room.saturating_mul(2));
+    let (returning, back) = RingBuffer::new(room);
+    let keeper = Keeper {
+        orders,
+        back,
+        lent: BTreeMap::new(),
+        room,
+    };
+    let larder = Larder {
+        orders: arriving,
+        back: returning,
+        held: Vec::with_capacity(room),
+        block: 1,
+    };
+    (keeper, larder)
+}
+
+#[cfg(test)]
+mod tests;
