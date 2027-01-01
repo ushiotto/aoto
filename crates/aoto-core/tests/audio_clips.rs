@@ -8,6 +8,7 @@ use aoto_core::{
     Location, Session, TrackRef, TrackRole,
 };
 use proptest::prelude::*;
+use proptest::strategy::ValueTree as _;
 
 const TRACK: usize = 7;
 
@@ -473,4 +474,23 @@ fn how_long_a_clip_can_be_depends_on_what_it_holds() {
         run(&mut session, &[Command::Redo, Command::Redo]);
         assert_eq!(*session.project(), after);
     }
+}
+
+/// でたらめな編集が、ノートのクリップには長すぎる音のクリップと、その先の線の点まで届く。届かなければ、性質テストは長いクリップを見ていない。
+#[test]
+fn the_random_edits_reach_long_clips() {
+    let mut runner = proptest::test_runner::TestRunner::deterministic();
+    let edits = prop_oneof![4 => audio_clips(), 1 => aoto_core::strategies::envelopes()];
+    let (mut long, mut far) = (0, 0);
+    for _ in 0..4_000 {
+        let command = edits.new_tree(&mut runner).expect("a command").current();
+        let mut session = with_clip();
+        let _ = session.dispatch(&command);
+        long += usize::from(clip(&session).length_beats > 1_024.0);
+        far += usize::from(matches!(
+            &command,
+            Command::EnvelopeSet { points, .. } if points.iter().any(|own| own.beat > 1_024.0)
+        ));
+    }
+    assert!(long > 20 && far > 5, "{long} {far}");
 }
