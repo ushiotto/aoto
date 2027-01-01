@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use aoto_app::{refusal, App, Error, KeyHome, ProjectFile};
-use aoto_core::Session;
+use aoto_core::{Command, Revision, Session};
 use aoto_ipc::{AppReason, Expected, KeyReport, Request, View};
 
 const ANY: Expected = Expected::NOTHING;
@@ -141,23 +141,31 @@ fn a_broken_project_and_a_broken_file_of_keys_do_not_stop_a_full_reset() {
 #[test]
 fn a_named_document_is_checked_before_a_key_changes() {
     let here = Workspace::new("expected");
-    let naming = |document| Request::KeysSet {
+    let naming = |document, revision: Revision| Request::KeysSet {
         operation: "save".to_owned(),
         keys: vec!["cmd+b".to_owned()],
         take: false,
         expected: Expected {
             document: Some(document),
-            revision: None,
+            revision: Some(revision),
         },
     };
-    let another = naming(aoto_ipc::DocumentId::named(b"another"));
+    let another = naming(aoto_ipc::DocumentId::named(b"another"), 0.into());
     here.app().execute(&another).expect_err("another document");
     let path = here.dir.join("song.aoto");
-    aoto_file::save(&path, &Session::demo(), aoto_file::Belief::Unchecked).expect("save");
+    let mut session = Session::demo();
+    session
+        .dispatch(&Command::TempoSet { bpm: 91.0 })
+        .expect("an edit");
+    let now = session.revision();
+    aoto_file::save(&path, &session, aoto_file::Belief::Unchecked).expect("save");
     let file = ProjectFile::at(&path).with_keys(Ok(here.home()));
     file.answer(&another).expect_err("another document");
     assert!(!here.dir.join("keys.json").exists());
-    let done = file.answer(&naming(aoto_app::file_document(&path)));
+    let this = aoto_app::file_document(&path);
+    file.answer(&naming(this, 9.into()))
+        .expect_err("another revision");
+    let done = file.answer(&naming(this, now));
     assert_eq!(keys_of(&report(done.expect("this one")), "save"), ["cmd+b"]);
 }
 
