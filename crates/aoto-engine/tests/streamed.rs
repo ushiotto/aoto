@@ -12,9 +12,9 @@
 mod sampler_support;
 
 use aoto_core::{AssetSource, ClipParam, Command, Generation, SampleRate, SongPosition};
-use aoto_engine::larder::{larder, Keeper, Place};
+use aoto_engine::larder::{larder, starts, Keeper, News, Place, Stay};
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::Engine;
+use aoto_engine::{Engine, Play};
 use aoto_pcm::{Piece, Samples, Seal, Shelf, SoundKey, Survey, Surveyor, PIECE_FRAMES};
 use proptest::prelude::*;
 use sampler_support::*;
@@ -98,7 +98,9 @@ impl Pair {
 
     fn lend(&mut self, keeper: &mut Keeper, piece: usize) {
         if let Some(own) = self.pieces[piece].take() {
-            keeper.lend(self.place(piece), own).expect("room");
+            keeper
+                .lend(self.place(piece), own, Stay::Kept)
+                .expect("room");
         }
     }
 
@@ -108,6 +110,18 @@ impl Pair {
         [&self.studio.samples(), &self.long].map(|samples| {
             RenderPlan::with_samples(Generation::FIRST, project, runtime, samples, SR)
         })
+    }
+
+    /// 鳴り始めうるところの塊を、先に貸す。貸した数を返す。
+    fn lend_starts(&mut self, keeper: &mut Keeper) -> usize {
+        let session = &self.studio.session;
+        let rate = SampleRate::new(SR).expect("rate");
+        let playhead = session.runtime().transport().position();
+        let places = starts(session.project(), &self.long, rate, playhead);
+        for place in &places {
+            self.lend(keeper, place.piece);
+        }
+        places.len()
     }
 
     fn run(&mut self, command: Command) {
@@ -293,6 +307,197 @@ proptest! {
                 before = Some(gain);
             }
         }
+    }
+}
+
+/// 読む側の代わり: 頼まれた塊を、`delay` フレームたってから貸す。
+struct Reader {
+    keeper: Keeper,
+    delay: usize,
+    now: usize,
+    reading: Vec<(usize, usize)>,
+    late: u64,
+}
+
+impl Reader {
+    fn new(keeper: Keeper, delay: usize) -> Self {
+        Self {
+            keeper,
+            delay,
+            now: 0,
+            reading: Vec::new(),
+            late: 0,
+        }
+    }
+
+    /// `passed` フレーム鳴らしたあとの 1 仕事。
+    fn work(&mut self, pair: &mut Pair, passed: usize) {
+        self.now += passed;
+        while let Some((place, piece)) = self.keeper.reclaim() {
+            pair.pieces[place.piece] = Some(piece);
+        }
+        while let Some(news) = self.keeper.news() {
+            match news {
+                News::Wanted { place, .. } => {
+                    let known = self.reading.iter().any(|(_, piece)| *piece == place.piece);
+                    if !known && !self.keeper.has_lent(&place) {
+                        self.reading.push((self.now + self.delay, place.piece));
+                    }
+                }
+                News::Late { sound, frames } => {
+                    assert_eq!(sound, SoundKey::streamed(&pair.source));
+                    self.late += frames;
+                }
+            }
+        }
+        let now = self.now;
+        for (_, index) in self.reading.extract_if(.., |(due, _)| *due <= now) {
+            let piece = pair.pieces[index].take().expect("戻っている");
+            let lent = self.keeper.lend(pair.place(index), piece, Stay::Passing);
+            lent.expect("room");
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(64))]
+
+    /// 先に貸すのは、鳴り始めうるところの塊 ([`starts`]) だけ。あとは頼まれてから、0.1 秒かけて読んでも、どの高さ、どのループでも、1 フレームも欠けない。
+    /// 同時に借りているのは、それと、先の 4 つと、読み終えて戻るところの 2 つまで。
+    #[test]
+    fn what_a_voice_asks_for_is_enough_and_goes_back(
+        seed: u32,
+        by in -24_i8..=24,
+        loops in prop::option::of((frame(), prop_oneof![1_u64..2_000, 1_u64..120_000], 0_f32..60.0)),
+        begin in frame(),
+        block in 32_usize..1_200,
+        delay in 0_usize..4_800,
+    ) {
+        let frames = 5 * PIECE_FRAMES - 3_000;
+        let mut pair = Pair::new(&[noise(seed, frames)], SR);
+        let (track, scene) = (2.into(), 1.into());
+        pair.run(set(ClipParam::Transpose, f32::from(by)));
+        let begin = begin.min(frames as u64 - 1_000);
+        pair.run(Command::ClipSetStart { track, scene, frame: begin });
+        if let Some((start, length, fade)) = loops {
+            pair.run(set(ClipParam::LoopFadeMs, fade));
+            pair.run(Command::ClipSetLoop { track, scene, start, end: start + length });
+            pair.run(Command::ClipSetLoopEnabled { track, scene, enabled: true });
+        }
+        pair.run(launch());
+        let (mut keeper, kept) = larder(12);
+        let most = 6 + pair.lend_starts(&mut keeper);
+        let mut reader = Reader::new(keeper, delay);
+        let [mut whole, mut long] = [Engine::new(SR), Engine::new(SR)];
+        long.stock(kept);
+        let [one, other] = pair.plans();
+        let mut done = 0;
+        while done < 120_000 {
+            let expected = render(&mut whole, &one, block);
+            let found = render(&mut long, &other, block);
+            for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+                prop_assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits), "{}", done + at);
+            }
+            reader.work(&mut pair, block);
+            prop_assert!(reader.keeper.lent() <= most);
+            done += block;
+        }
+        prop_assert_eq!(reader.late, 0);
+    }
+}
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(64))]
+
+    /// 曲でも同じ: 配置の途中から入っても、途中でテンポが変わっても、曲のループで戻っても、どこへ頭出ししてから始めても、
+    /// [`starts`] の塊だけを先に貸せば、1 フレームも欠けない。
+    #[test]
+    fn a_song_starts_anywhere_it_was_told_of(
+        seed: u32,
+        by in -12_i8..=24,
+        places in prop::collection::vec((0_u8..12, 1_u8..12, 0_u8..8), 1..4),
+        lap in 1_u8..9,
+        around in prop::option::of((0_u8..8, 2_u8..9)),
+        tempo in prop::option::of((1_u8..8, 60_u16..240)),
+        from in 0_u8..12,
+        block in 64_usize..1_200,
+        delay in 0_usize..4_800,
+    ) {
+        let frames = 5 * PIECE_FRAMES - 3_000;
+        let mut pair = Pair::new(&[noise(seed, frames)], SR);
+        let (track, scene) = (2.into(), 1.into());
+        let beats = |half: u8| SongPosition::Beats(f64::from(half) / 2.0);
+        pair.run(set(ClipParam::Transpose, f32::from(by)));
+        pair.run(Command::ClipSetLength { track, scene: 1.into(), beats: f64::from(lap) / 2.0 });
+        for (start, length, offset) in places {
+            pair.run(Command::ArrangeAdd {
+                track,
+                scene,
+                start: beats(start),
+                length: Some(f64::from(length) / 2.0),
+            });
+            pair.run(Command::ArrangeOffset {
+                track,
+                placement: 1.into(),
+                beats: f64::from(offset) / 2.0 + 0.1,
+            });
+        }
+        if let Some((start, length)) = around {
+            pair.run(Command::LoopSet { start: beats(start), end: beats(start + length) });
+            pair.run(Command::LoopSetEnabled { enabled: true });
+        }
+        if let Some((at, bpm)) = tempo {
+            pair.run(Command::TempoChangeSet { at: beats(at), bpm: f64::from(bpm) });
+        }
+        pair.run(Command::TransportSeek { position: beats(from) });
+        pair.run(Command::TransportStart);
+        let (mut keeper, kept) = larder(40);
+        pair.lend_starts(&mut keeper);
+        let mut reader = Reader::new(keeper, delay);
+        let [mut whole, mut long] = [Engine::playing(SR, Play::Song), Engine::playing(SR, Play::Song)];
+        long.stock(kept);
+        let [one, other] = pair.plans();
+        let mut done = 0;
+        while done < 240_000 {
+            let expected = render(&mut whole, &one, block);
+            let found = render(&mut long, &other, block);
+            for (at, (found, expected)) in found.iter().zip(&expected).enumerate() {
+                prop_assert_eq!(found.map(f32::to_bits), expected.map(f32::to_bits), "{}", done + at);
+            }
+            reader.work(&mut pair, block);
+            done += block;
+        }
+        prop_assert_eq!(reader.late, 0);
+    }
+}
+
+/// 鳴らせなかったフレームの数は、塊がなかったフレームの数と、ちょうど同じ。
+#[test]
+fn every_missing_frame_is_counted_once() {
+    for (blocks, block) in [(0, 300), (1, 300), (7, 64), (30, 441)] {
+        let mut pair = Pair::new(&[vec![0.5; 80_000]], SR);
+        pair.run(Command::ClipSetStart {
+            track: 2.into(),
+            scene: 1.into(),
+            frame: PIECE_FRAMES as u64 - 1_000,
+        });
+        pair.run(launch());
+        let (mut keeper, kept) = larder(4);
+        pair.lend(&mut keeper, 0);
+        pair.lend(&mut keeper, 2);
+        let mut engine = Engine::new(SR);
+        engine.stock(kept);
+        let [_, other] = pair.plans();
+        let mut reader = Reader::new(keeper, usize::MAX / 2);
+        for turn in 0..120 {
+            if turn == blocks {
+                pair.lend(&mut reader.keeper, 1);
+            }
+            render(&mut engine, &other, block);
+            reader.work(&mut pair, block);
+        }
+        let missing = (blocks * block).saturating_sub(1_000) as u64;
+        assert_eq!(reader.late, missing, "{blocks} x {block}");
     }
 }
 

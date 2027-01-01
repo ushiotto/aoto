@@ -11,7 +11,7 @@ use std::cell::Cell;
 use aoto_core::SampleRate;
 use aoto_pcm::{Piece, Sample, Streamed, PAD_FRAMES, PIECE_FRAMES};
 
-use crate::larder::{Larder, Place};
+use crate::larder::{Larder, News, Place};
 
 /// 発音が鳴らす音。
 #[derive(Debug, Clone, PartialEq)]
@@ -100,6 +100,16 @@ impl Tape for Whole<'_> {
     }
 }
 
+/// `frame` から、次の塊の頭までの長さ (位置の単位。フレームの端数は見ない)。
+pub(super) const fn to_next(frame: i64) -> u64 {
+    (PIECE - frame.rem_euclid(PIECE)).unsigned_abs() << 32
+}
+
+/// ファイルの `frame` フレームめの入った塊の番号。
+pub(super) fn place_of(frame: i64) -> Option<usize> {
+    usize::try_from(frame / PIECE).ok()
+}
+
 /// 塊を引いた答え: 何番めかと、あればその塊。
 type Found<'a> = (i64, Option<&'a Piece>);
 
@@ -138,6 +148,26 @@ impl<'a> Pieces<'a> {
         });
         near.set(Some((index, piece)));
         (index, piece)
+    }
+
+    /// `frame` の入った塊が、あと `due` フレームで要る。
+    pub(super) fn want(&self, frame: i64, due: u64) {
+        if let Some((larder, piece)) = self.larder.zip(place_of(frame)) {
+            let sound = *self.sound.key();
+            larder.want(Place { sound, piece }, due);
+        }
+    }
+
+    /// 塊がなくて `frames` フレーム鳴らせなかったと知らせる。知らせられたかを返す。
+    pub(super) fn tell_late(&self, frames: u64) -> bool {
+        let sound = *self.sound.key();
+        self.larder
+            .is_some_and(|larder| larder.tell(News::Late { sound, frames }))
+    }
+
+    /// いまのブロックの番号。借りる口がなければ 0。
+    pub(super) fn block(&self) -> u64 {
+        self.larder.map_or(0, Larder::block)
     }
 
     pub(super) fn has(&self, frame: i64) -> bool {

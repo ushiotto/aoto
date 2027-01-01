@@ -274,6 +274,7 @@ fn render_pieces(
         return 0;
     };
     let tape = Pieces::new(larder, &sound);
+    gate.ask(voice, &tape);
     let mut lived = 0;
     for (part, done) in out
         .chunks_mut(MIXED_AT_ONCE)
@@ -288,6 +289,7 @@ fn render_pieces(
             + if gate.write(voice, &tape, gains) {
                 voice.render_from(&tape, None, part)
             } else {
+                gate.count_late(voice, &tape, part.len());
                 let mut heard = [[0.0; 2]; MIXED_AT_ONCE];
                 let heard = heard.get_mut(..part.len()).unwrap_or_default();
                 let sounded = voice.render_from(&tape, None, heard);

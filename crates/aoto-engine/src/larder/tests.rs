@@ -66,7 +66,7 @@ proptest! {
         let mut heard = Vec::new();
         for step in steps {
             match step {
-                Step::Lend(n) => match keeper.lend(place(n), piece(n)) {
+                Step::Lend(n) => match keeper.lend(place(n), piece(n), Stay::Kept) {
                     Ok(()) => prop_assert!(out.insert(n) && out.len() <= room),
                     Err(NotLent::Already(own)) => {
                         prop_assert!(out.contains(&n));
@@ -103,14 +103,14 @@ proptest! {
         drop(larder);
         while keeper.reclaim().is_some() {}
         prop_assert_eq!(keeper.lent(), 0);
-        prop_assert!(matches!(keeper.lend(place(0), piece(0)), Err(NotLent::Gone(_))));
+        prop_assert!(matches!(keeper.lend(place(0), piece(0), Stay::Kept), Err(NotLent::Gone(_))));
     }
 }
 
 #[test]
 fn a_recalled_piece_comes_back_only_after_a_block_that_did_not_need_it() {
     let (mut keeper, mut larder) = larder(1);
-    keeper.lend(place(0), piece(5)).expect("room");
+    keeper.lend(place(0), piece(5), Stay::Kept).expect("room");
     assert!(
         larder.get(&place(0)).is_none(),
         "ブロックの頭までは、届かない"
@@ -126,5 +126,40 @@ fn a_recalled_piece_comes_back_only_after_a_block_that_did_not_need_it() {
     assert_eq!(keeper.reclaim(), Some((place(0), piece(5))));
     assert!(larder.get(&place(0)).is_none() && !keeper.has_lent(&place(0)));
     // 1 度返せば、また貸せる。
-    assert_eq!(keeper.lend(place(0), piece(6)), Ok(()));
+    assert_eq!(keeper.lend(place(0), piece(6), Stay::Kept), Ok(()));
+}
+
+/// 先に貸したもの (`Kept`) は、誰も要らなくても残る。通りすがりのものは、要らなくなったら、ひとりでに返る。
+#[test]
+fn a_passing_piece_leaves_by_itself_and_a_kept_one_stays() {
+    let (mut keeper, mut larder) = larder(4);
+    for (n, stay) in [(0, Stay::Kept), (1, Stay::Passing)] {
+        keeper.lend(place(n), piece(n), stay).expect("room");
+    }
+    larder.settle();
+    for _ in 0..4 {
+        larder.want(place(1), 10);
+        larder.settle();
+    }
+    assert!(keeper.reclaim().is_none() && keeper.news().is_none());
+    larder.settle();
+    assert_eq!(keeper.reclaim(), Some((place(1), piece(1))));
+    assert!(keeper.reclaim().is_none() && keeper.has_lent(&place(0)));
+    // ないものは、届くまで頼み続ける。
+    larder.want(place(1), 7);
+    larder.settle();
+    larder.want(place(1), 3);
+    let wanted = |due| News::Wanted {
+        place: place(1),
+        due,
+    };
+    assert_eq!(
+        [keeper.news(), keeper.news()],
+        [7, 3].map(|due| Some(wanted(due)))
+    );
+    // 列があふれても、止まらない。
+    for due in 0..3_000 {
+        larder.want(place(2), due);
+    }
+    assert_eq!(std::iter::from_fn(|| keeper.news()).count(), NEWS);
 }

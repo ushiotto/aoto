@@ -3,6 +3,12 @@
 //! 読む側は [`Keeper`] で塊を貸し ([`Keeper::lend`])、返してと頼み ([`Keeper::recall`])、戻ったものを受け取る ([`Keeper::reclaim`])。音声スレッドは、
 //! ブロックの頭で 1 度だけ [`Larder::settle`] を呼ぶ。だから、ブロックの途中で、ある塊が増えたり消えたりはしない。
 //!
+//! # 頼むのは、鳴らす側
+//!
+//! 次にどの塊が要るかは、ループもフェードも知っている発音が、いちばんよく知っている。だから発音が、先の塊を、あと何フレームで要るかと一緒に頼む
+//! ([`Larder::want`] → [`Keeper::wanted`])。読む側は、急ぐものから読んで貸すだけ。**もう誰も要らない塊は、ひとりでに返る** ([`Stay::Passing`])。
+//! 鳴り始めるところの塊は、頼まれてからでは間に合わないので、先に貸して、返してと頼むまで置いておく ([`Stay::Kept`])。
+//!
 //! # 決まり
 //!
 //! - **音声スレッドは、待たず、確保せず、解放しない。** 塊は、列の中を動くだけ。解放するのは、受け取った読む側だけ。
@@ -12,11 +18,14 @@
 //!   読む側。
 //! - **終わるとき。** [`Larder`] を捨てると、持っている塊をすべて返す。先に [`Keeper`] を捨てたときだけは、`Larder` を捨てるスレッドが解放する。
 
-use std::cell::Cell;
+pub(crate) mod starts;
+
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use aoto_pcm::{Piece, SoundKey};
 use rtrb::{Consumer, Producer, RingBuffer};
+pub use starts::starts;
 
 /// どの音の、何番めの塊か。同じファイルなら、いくつのクリップが鳴らしていても同じ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,9 +34,30 @@ pub struct Place {
     pub piece: usize,
 }
 
+/// いつまで置いておくか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stay {
+    /// 返してと頼まれるまで。
+    Kept,
+    /// 誰も要らなくなるまで。
+    Passing,
+}
+
+/// 鳴らす側から読む側への知らせ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// この塊が、あと `due` フレームで要る (0 なら、もう鳴らすところに来ている)。届くまで、ブロックごとに、また頼む。
+    Wanted { place: Place, due: u64 },
+    /// 塊が間に合わず、鳴らせなかったフレームの数。
+    Late { sound: SoundKey, frames: u64 },
+}
+
+/// 1 ブロックに頼める数の目安: 64 トラックの、交代の途中の 2 つずつが、先の塊を 4 つずつ。あふれたぶんは、次のブロックで頼み直す。
+const NEWS: usize = 1_024;
+
 #[derive(Debug)]
 enum Order {
-    Lend(Place, Piece),
+    Lend(Place, Piece, Stay),
     Recall(Place),
 }
 
@@ -54,6 +84,7 @@ pub enum NotLent {
 pub struct Keeper {
     orders: Producer<Order>,
     back: Consumer<(Place, Piece)>,
+    news: Consumer<News>,
     lent: BTreeMap<Place, Lent>,
     room: usize,
 }
@@ -64,7 +95,7 @@ impl Keeper {
     /// # Errors
     ///
     /// [`NotLent`]。何も変わらない。
-    pub fn lend(&mut self, place: Place, piece: Piece) -> Result<(), NotLent> {
+    pub fn lend(&mut self, place: Place, piece: Piece, stay: Stay) -> Result<(), NotLent> {
         if self.orders.is_abandoned() {
             return Err(NotLent::Gone(piece));
         }
@@ -74,12 +105,12 @@ impl Keeper {
         if self.lent.len() >= self.room {
             return Err(NotLent::Full(piece));
         }
-        match self.orders.push(Order::Lend(place, piece)) {
+        match self.orders.push(Order::Lend(place, piece, stay)) {
             Ok(()) => {
                 self.lent.insert(place, Lent::Out);
                 Ok(())
             }
-            Err(rtrb::PushError::Full(Order::Lend(_, piece))) => Err(NotLent::Full(piece)),
+            Err(rtrb::PushError::Full(Order::Lend(_, piece, _))) => Err(NotLent::Full(piece)),
             // 入れたものが、そのまま戻る。
             Err(rtrb::PushError::Full(Order::Recall(_))) => Ok(()),
         }
@@ -101,6 +132,11 @@ impl Keeper {
         Some((place, piece))
     }
 
+    /// 鳴らす側からの知らせを 1 つ受け取る。同じ塊が、何度も頼まれる: もう貸したか、読んでいる途中のものは、読む側が除く。
+    pub fn news(&mut self) -> Option<News> {
+        self.news.pop().ok()
+    }
+
     /// 貸してあるか (返してと頼んだものも、戻るまでは)。
     #[must_use]
     pub fn has_lent(&self, place: &Place) -> bool {
@@ -120,7 +156,8 @@ struct Shelved {
     piece: Piece,
     /// 最後に引かれたブロック。
     used: Cell<u64>,
-    recalled: bool,
+    /// 誰も要らなくなったら、返す。
+    leaving: bool,
 }
 
 /// 音声スレッドの側: いま借りている塊。
@@ -130,31 +167,34 @@ pub struct Larder {
     back: Producer<(Place, Piece)>,
     /// `place` の順。場所は、先に `room` 個ぶん確保してある。
     held: Vec<Shelved>,
+    news: RefCell<Producer<News>>,
     /// いまのブロックの番号。1 から。
     block: u64,
 }
 
 impl Larder {
-    /// ブロックの頭で呼ぶ: 届いた塊を並べ、頼まれた塊のうち、前のブロックで引かれなかったものを返す。
+    /// ブロックの頭で呼ぶ: 届いた塊を並べ、返してよい塊のうち、前のブロックで誰も要らなかったものを返す。
     pub fn settle(&mut self) {
+        self.block += 1;
         while let Ok(order) = self.orders.pop() {
             match order {
-                Order::Lend(place, piece) => {
+                Order::Lend(place, piece, stay) => {
                     let at = self.held.partition_point(|own| own.place < place);
                     self.held.insert(
                         at,
                         Shelved {
                             place,
                             piece,
-                            used: Cell::new(0),
-                            recalled: false,
+                            // 届いたブロックでは、まだ返さない: 要るかどうかは、これから分かる。
+                            used: Cell::new(self.block),
+                            leaving: stay == Stay::Passing,
                         },
                     );
                 }
                 Order::Recall(place) => {
                     if let Ok(at) = self.find(&place) {
                         if let Some(own) = self.held.get_mut(at) {
-                            own.recalled = true;
+                            own.leaving = true;
                         }
                     }
                 }
@@ -162,8 +202,8 @@ impl Larder {
         }
         let mut at = 0;
         while let Some(own) = self.held.get(at) {
-            let idle = own.used.get() < self.block;
-            if own.recalled && idle && !self.back.is_full() {
+            let idle = own.used.get() + 1 < self.block;
+            if own.leaving && idle && !self.back.is_full() {
                 let Shelved { place, piece, .. } = self.held.remove(at);
                 // 空きは、いま見た。入れるのは、このスレッドだけ。
                 let _ = self.back.push((place, piece));
@@ -171,7 +211,6 @@ impl Larder {
                 at += 1;
             }
         }
-        self.block += 1;
     }
 
     /// 塊を引く。引いた塊は、次のブロックまでは返さない。
@@ -182,6 +221,24 @@ impl Larder {
         Some(&own.piece)
     }
 
+    /// あと `due` フレームで `place` が要る。あれば、次のブロックまで返さない。なければ、読む側に頼む。
+    pub(crate) fn want(&self, place: Place, due: u64) {
+        if self.get(&place).is_none() {
+            self.tell(News::Wanted { place, due });
+        }
+    }
+
+    /// 読む側に知らせる。入れたかを返す。
+    pub(crate) fn tell(&self, news: News) -> bool {
+        let queue = self.news.try_borrow_mut();
+        queue.is_ok_and(|mut queue| queue.push(news).is_ok())
+    }
+
+    /// いまのブロックの番号。
+    pub(crate) const fn block(&self) -> u64 {
+        self.block
+    }
+
     fn find(&self, place: &Place) -> Result<usize, usize> {
         self.held.binary_search_by(|own| own.place.cmp(place))
     }
@@ -190,7 +247,7 @@ impl Larder {
 impl Drop for Larder {
     fn drop(&mut self) {
         while let Ok(order) = self.orders.pop() {
-            if let Order::Lend(place, piece) = order {
+            if let Order::Lend(place, piece, _) = order {
                 let _ = self.back.push((place, piece));
             }
         }
@@ -214,9 +271,11 @@ pub fn larder(room: usize) -> (Keeper, Larder) {
     // 1 つの塊について、列に残りうるのは、貸すことと、返してと頼むことの 2 つまで。
     let (orders, arriving) = RingBuffer::new(room.saturating_mul(2));
     let (returning, back) = RingBuffer::new(room);
+    let (telling, news) = RingBuffer::new(NEWS);
     let keeper = Keeper {
         orders,
         back,
+        news,
         lent: BTreeMap::new(),
         room,
     };
@@ -224,6 +283,7 @@ pub fn larder(room: usize) -> (Keeper, Larder) {
         orders: arriving,
         back: returning,
         held: Vec::with_capacity(room),
+        news: RefCell::new(telling),
         block: 1,
     };
     (keeper, larder)

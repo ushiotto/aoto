@@ -15,6 +15,7 @@ use super::{racks, Cells, ClipPlan, Index, PlannedLaunch, RenderPlan, Rows, Stam
 use crate::chain::{effects_of, DevicePlan, Layouts, Tanks, MAX_ALIVE};
 use crate::course::frames_per_beat;
 use crate::envelope::{Lanes, TrackLanes};
+use crate::larder::starts::sound_of;
 use crate::lfo::TrackMods;
 use crate::names::{name, Names};
 use crate::notes::NoteChain;
@@ -89,18 +90,6 @@ impl Kept {
         self.indexes.truncate(KEPT_INDEXES);
         plan
     }
-}
-
-/// オーディオクリップ `clip` が鳴らす音。まるごと置いてあれば、それ。なければ、少しずつ読むもの (伸び縮みさせるには、まるごと要る)。
-fn sound_of(clip: &Clip, project: &Project, samples: &Samples) -> Option<Sound> {
-    let audio = clip.audio()?;
-    let source = &project.asset(audio.asset.into()).ok()?.source;
-    if let Some(whole) = samples.get(source) {
-        return Some(Sound::Whole(whole.clone()));
-    }
-    let pieces = samples.streamed(source)?;
-    let plain = audio.warped().is_none();
-    plain.then(|| Sound::Pieces(pieces.clone()))
 }
 
 /// 前の計画と、いま作っている計画の、線の控え。
