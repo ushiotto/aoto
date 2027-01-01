@@ -314,6 +314,49 @@ fn a_change_in_the_song_moves_the_echoes_like_a_person_making_it_there() {
     assert_eq!(differs.map(|sample| sample / 2), None);
 }
 
+/// 索引は、曲のいちばん速いところで分ける: 速いところでは 1 フレームに収まる長さのノートも、遅いところから始まる曲で、ちゃんと鳴る。
+/// 速いところでは、フレームの境をまたいだものだけが鳴り、ほかのノートは黙らない。
+#[test]
+fn a_note_shorter_than_a_fast_frame_does_not_silence_the_song() {
+    // 20 BPM の 1 フレームは 67 tick、999 BPM なら 3,356 tick。ノートは 1,000 tick と 1 拍。
+    let tiny = Beats::from_ticks(1_000).to_f64();
+    let mut s = Session::default();
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "Saw".to_owned(),
+        },
+        Command::tune(1, ParamId::Instrument, Instrument::Saw),
+        Command::SceneAdd {
+            name: "1".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Two".to_owned(),
+        },
+    ];
+    commands.extend(
+        [(0.0, tiny), (0.5, 1.0)].map(|(start, length)| Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 60,
+            start,
+            length,
+            velocity: 127,
+        }),
+    );
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    run(&mut s, &commands);
+    // 0.25 拍 (36,000 フレーム) から 999 BPM。0.5 拍は、その 721 フレームあと。
+    let plan = plan(&s, &vec![(0, 20.0), (BEAT / 4, 999.0)]);
+    let mut out = vec![0.0f32; 38_000 * 2];
+    Engine::playing(SR, Play::Launched).render(&plan, &mut out);
+    let loud = |from: usize, to: usize| out[from * 2..to * 2].iter().any(|x| x.abs() > 1e-4);
+    assert!(loud(0, 400), "遅いところの、短いノート");
+    assert!(!loud(30_000, 36_700));
+    assert!(loud(36_721, 37_500), "速いところの、長いノート");
+}
+
 /// 鳴らし方 1 つ。
 #[derive(Debug, Clone)]
 struct Case {
