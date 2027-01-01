@@ -131,6 +131,14 @@ fn mute(lane: usize, muted: bool) -> Command {
     }
 }
 
+fn bypass(bypassed: bool) -> Command {
+    Command::RackSetBypass {
+        track: TRACK,
+        rack: 1.into(),
+        bypassed,
+    }
+}
+
 fn exit(pad: usize, lane: Option<usize>) -> Command {
     Command::PadSetChain {
         track: 1.into(),
@@ -249,6 +257,8 @@ enum Turn {
     Remove(usize),
     /// ラックの前にエフェクトを挿す・抜く: 名指しが休む・戻る。
     Before(bool),
+    /// ラックをまるごとバイパスする・戻す。
+    Bypass(bool),
 }
 
 fn turn() -> impl Strategy<Value = Turn> {
@@ -260,6 +270,7 @@ fn turn() -> impl Strategy<Value = Turn> {
         1 => (0usize..4).prop_map(Turn::Copy),
         2 => (1usize..4).prop_map(Turn::Remove),
         2 => any::<bool>().prop_map(Turn::Before),
+        2 => any::<bool>().prop_map(Turn::Bypass),
     ]
 }
 
@@ -297,6 +308,7 @@ fn take(studio: &mut Studio, turn: Turn) {
             device: 2.into(),
         },
         Turn::Before(_) => return,
+        Turn::Bypass(bypassed) => bypass(bypassed),
     };
     let _ = studio.session.dispatch(&command);
 }
@@ -590,4 +602,52 @@ fn a_slice_does_not_carry_its_neighbour_into_another_chain() {
     assert!(loudest(&same[edge.clone()]) > 0.1);
     assert!(loudest(&apart[edge]) < 0.05);
     assert_eq!(loudest(&apart[3_000 * 2..]), 0.0);
+}
+
+/// 切ったラックは、どのパッドも、名指ししていても、そのまま出す。鳴っている途中で切っても、その音は素通しで鳴り続け、途中で戻せば、自分の
+/// チェーンに戻る。
+#[test]
+fn a_bypassed_rack_lets_every_pad_through_and_gives_the_exits_back() {
+    const TURN: usize = 2_500;
+    /// つなぎ終えるまで。
+    const SETTLED: usize = 600;
+    let notes = [(36, 0.0, 0.2, 100), (37, 0.0, 0.2, 90)];
+    let lanes = [
+        Some(DeviceKind::Gain),
+        Some(DeviceKind::Drive),
+        Some(DeviceKind::Gain),
+    ];
+    let mut on = kit(&notes, &lanes);
+    on.run(&[exit(1, Some(1))]);
+    let mut off = kit(&notes, &lanes);
+    off.run(&[exit(1, Some(1)), bypass(true)]);
+    let mut bare = kit(&notes, &lanes);
+    bare.run(&[Command::RackRemove {
+        track: TRACK,
+        rack: 1.into(),
+    }]);
+    let apart = |a: &[f32], b: &[f32]| {
+        let pairs = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+        pairs.fold(0.0, f32::max)
+    };
+    let (wet, dry) = (render(&on, TURN * 3), render(&bare, TURN * 3));
+    assert!(apart(&wet, &dry) > 0.05);
+    // 名指しされた音は、あとから足すので、足す順のぶんだけ丸めが違う。
+    assert!(apart(&render(&off, TURN * 3), &dry) < 1e-6);
+
+    let mut engine = Engine::new(SR);
+    let mut heard = Vec::new();
+    for studio in [&on, &off, &on] {
+        let mut out = vec![0.0_f32; TURN * 2];
+        engine.render(&studio.plan(), &mut out);
+        heard.push(out);
+    }
+    for (at, wanted) in [&wet, &dry, &wet].into_iter().enumerate() {
+        let from = if at == 0 { 0 } else { SETTLED };
+        let wanted = &wanted[(at * TURN + from) * 2..(at + 1) * TURN * 2];
+        let own = &heard[at][from * 2..];
+        assert!(own.iter().any(|x| x.abs() > 0.05), "{at}: 鳴っていません");
+        let off = apart(own, wanted);
+        assert!(off < 1e-4, "{at}: {off}");
+    }
 }

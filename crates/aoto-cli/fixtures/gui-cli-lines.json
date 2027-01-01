@@ -4615,6 +4615,32 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "rack_set_bypass",
+        "track": 1,
+        "rack": 2,
+        "bypassed": true
+      }
+    },
+    "line": "aoto --live rack-set-bypass 1 2 true"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_set_bypass",
+        "track": "master",
+        "rack": {
+          "id": 30
+        },
+        "bypassed": false
+      }
+    },
+    "line": "aoto --live rack-set-bypass master id:30 false"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "rack_chain_add",
         "track": 1,
         "rack": 1,
@@ -8969,6 +8995,36 @@
       "expected_revision": 12
     },
     "line": "aoto --live rack-move master id:30 1 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_set_bypass",
+        "track": 1,
+        "rack": 2,
+        "bypassed": true
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-set-bypass 1 2 true --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "rack_set_bypass",
+        "track": "master",
+        "rack": {
+          "id": 30
+        },
+        "bypassed": false
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live rack-set-bypass master id:30 false --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

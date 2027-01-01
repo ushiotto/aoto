@@ -39,6 +39,7 @@ fn the_version_3_sample_with_racks_opens_and_comes_back() {
     let preset = decode(SAMPLE).expect("open");
     let expected = [
         RackPlan {
+            bypassed: false,
             macros: Vec::new(),
             chains: vec![
                 lane("Dry", 0.0, false, &[]),
@@ -46,6 +47,7 @@ fn the_version_3_sample_with_racks_opens_and_comes_back() {
             ],
         },
         RackPlan {
+            bypassed: false,
             macros: Vec::new(),
             chains: vec![lane("", 6.0, false, &[4])],
         },
@@ -192,6 +194,7 @@ fn the_largest_racks_leave_room_for_the_devices() {
     };
     let places = MAX_RACKS_PER_HOST * 3;
     let rack = |rack: usize| RackPlan {
+        bypassed: false,
         macros: Vec::new(),
         chains: (0..MAX_CHAINS_PER_RACK)
             .map(|at| match at {
@@ -287,4 +290,36 @@ fn a_preset_of_one_rack_holds_that_rack_and_nothing_else() {
     ] {
         assert!(why.contains(words), "{why:?} does not say {words:?}");
     }
+}
+
+/// 切ったラックだけが、版 9 を要る。切っていなければ、前と同じ形で、同じ版。版 8 までを名乗るファイルに項目があれば、壊れている。
+#[test]
+fn only_a_preset_with_a_bypassed_rack_needs_version_9() {
+    let bypassed = changed(|file| {
+        file["version"] = json!(9);
+        file["payload"]["racks"][1]["bypassed"] = json!(true);
+    });
+    let preset = decode(&bypassed).expect("open");
+    let off: Vec<bool> = preset.racks().iter().map(|own| own.bypassed).collect();
+    assert_eq!(off, [false, true]);
+    let written = encode(&preset);
+    assert_eq!(decode(&written).expect("read back"), preset);
+    let written: Value = serde_json::from_str(&written).expect("json");
+    assert_eq!(written["version"], 9);
+    assert_eq!(written["payload"]["racks"][0].get("bypassed"), None);
+    for version in 3..9 {
+        let why = reason(|file| {
+            file["version"] = json!(version);
+            file["payload"]["racks"][1]["bypassed"] = json!(false);
+        });
+        assert!(
+            why.contains("an unknown field \"bypassed\""),
+            "{version}: {why}"
+        );
+    }
+    let why = reason(|file| {
+        file["version"] = json!(9);
+        file["payload"]["racks"][1]["bypassed"] = json!(1);
+    });
+    assert!(why.contains("the bypassed of a rack"), "{why}");
 }

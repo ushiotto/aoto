@@ -14,6 +14,7 @@ use crate::chain::{effects_of, LaneInput, LayoutPlan, RackInput};
 use crate::plan::RenderPlan;
 use crate::Engine;
 
+mod bypass;
 mod no_alloc;
 
 const SR: u32 = 48_000;

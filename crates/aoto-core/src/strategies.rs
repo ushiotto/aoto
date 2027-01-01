@@ -1294,6 +1294,7 @@ pub const fn needs_racks(command: &Command) -> bool {
             | Command::RackUngroup { .. }
             | Command::RackRemove { .. }
             | Command::RackMove { .. }
+            | Command::RackSetBypass { .. }
             | Command::RackChainAdd { .. }
             | Command::RackChainDuplicate { .. }
             | Command::RackChainRemove { .. }
@@ -1657,6 +1658,7 @@ impl RackSeed {
             let mut rack = Rack {
                 id,
                 chains,
+                bypassed: false,
                 macros: Vec::new(),
             };
             self.wire(&mut rack, &devices, ids)?;
@@ -1775,6 +1777,8 @@ pub fn racking() -> impl Strategy<Value = Command> {
         1 => (host(), rack()).prop_map(|(track, rack)| Command::RackRemove { track, rack }).boxed(),
         3 => (host(), rack(), 1usize..10)
             .prop_map(|(track, rack, position)| Command::RackMove { track, rack, position }).boxed(),
+        2 => (host(), rack(), any::<bool>())
+            .prop_map(|(track, rack, bypassed)| Command::RackSetBypass { track, rack, bypassed }).boxed(),
         4 => (host(), rack(), prop::option::of(name()))
             .prop_map(|(track, rack, name)| Command::RackChainAdd { track, rack, name }).boxed(),
         2 => (host(), rack(), chain())

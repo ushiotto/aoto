@@ -98,8 +98,8 @@ mod tail;
 mod unit;
 
 use aoto_core::{
-    Automated, Device, DeviceId, DeviceSettings, Host, RackChainId, SampleRate, Smoothing, TrackId,
-    MAX_EFFECTS_PER_TRACK,
+    Automated, Device, DeviceId, DeviceSettings, Host, Rack, RackChainId, SampleRate, Smoothing,
+    TrackId, MAX_EFFECTS_PER_TRACK,
 };
 
 use crate::broken::Broken;
@@ -111,7 +111,7 @@ pub use eq::eq_response_db;
 pub(crate) use history::{Tanks, MAX_ALIVE};
 use layers::{longest_cross, Layer, MAX_LAYERS};
 use layout::Layout;
-pub(crate) use layout::{effects_of, exit_of, LayoutPlan, Layouts};
+pub(crate) use layout::{effects_of, exit_of, is_passed, LayoutPlan, Layouts};
 #[cfg(test)]
 pub(crate) use layout::{LaneInput, RackInput};
 pub(crate) use racks::{Racks, Resident};
@@ -176,8 +176,9 @@ pub(crate) struct DevicePlan {
 }
 
 impl DevicePlan {
-    pub(crate) const fn of(
-        device: &Device,
+    /// `racks` は、`device` のいるチェーンのもの。
+    pub(crate) fn of(
+        (device, racks): (&Device, &[Rack]),
         arrived: u64,
         beat: f64,
         delay: u32,
@@ -189,7 +190,7 @@ impl DevicePlan {
             delay,
             cue,
             id: device.id,
-            bypassed: device.bypassed,
+            bypassed: is_passed(racks, device),
             settings: device.settings,
         }
     }

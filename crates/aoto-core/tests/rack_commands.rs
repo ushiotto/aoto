@@ -76,6 +76,13 @@ fn mute(rack: usize, chain: usize, muted: bool) -> Command {
         muted,
     }
 }
+fn bypass(rack: usize, bypassed: bool) -> Command {
+    Command::RackSetBypass {
+        track: HOST,
+        rack: rack.into(),
+        bypassed,
+    }
+}
 fn rename(rack: usize, chain: usize, name: &str) -> Command {
     let name = name.to_owned();
     Command::RackChainRename {
@@ -231,11 +238,13 @@ fn ungrouping_leaves_the_devices_and_is_refused_while_it_would_change_the_sound(
     run(&mut session, &add(1, None));
     run(&mut session, &gain(1, 1, -3.0));
     run(&mut session, &mute(1, 1, true));
+    run(&mut session, &bypass(1, true));
     // 断る文が言うコマンドを、そのまま順に実行すれば、ほどける。
     for (named, way) in [
         ("rack-chain-remove", drop_chain(1, 2)),
         ("rack-chain-set-gain", gain(1, 1, 0.0)),
         ("rack-chain-set-mute", mute(1, 1, false)),
+        ("rack-set-bypass with false", bypass(1, false)),
     ] {
         let error = refused(&mut session, &ungroup(1));
         assert!(error.contains(named), "{error}");
@@ -353,7 +362,13 @@ fn values_out_of_range_and_things_that_are_not_there_are_refused() {
     let error = refused(&mut session, &rename(1, 1, &"n".repeat(256)));
     assert!(error.contains("too long"), "{error}");
     run(&mut session, &rename(1, 1, &"n".repeat(255)));
-    for command in [ungroup(2), remove(0), add(2, None), gain(2, 1, 0.0)] {
+    for command in [
+        ungroup(2),
+        remove(0),
+        add(2, None),
+        gain(2, 1, 0.0),
+        bypass(2, true),
+    ] {
         let error = refused(&mut session, &command);
         assert!(error.contains("has no rack"), "{error}");
     }
@@ -392,6 +407,8 @@ fn a_drag_of_one_chain_gain_is_one_step_and_nothing_else_joins_it() {
         rename(1, 2, "Dry"),
         gain(1, 2, 3.0),
         add(1, None),
+        bypass(1, true),
+        gain(1, 2, 4.0),
     ]) {
         turn(&mut session, std::slice::from_ref(&command), "again");
         assert_eq!(session.undo_depth(), depth + 1 + steps, "{command:?}");
@@ -461,4 +478,52 @@ fn the_racks_of_the_master_take_the_same_commands() {
     );
     assert_eq!(session.project().master.racks.len(), 0);
     assert_eq!(session.project().master.devices.len(), count - 1);
+}
+
+/// 切っても、変わるのはラックの 1 項目だけ。切ってあるあいだの編集は、切っていないときと同じに入り、戻せば、切らなかったのと同じ中身になる。
+#[test]
+fn a_bypass_changes_nothing_else_and_lets_every_edit_through() {
+    let mut session = stage();
+    run(&mut session, &group(2, 4));
+    run(&mut session, &add(1, None));
+    run(&mut session, &mute(1, 1, true));
+    let before = session.project().clone();
+    let depth = session.undo_depth();
+    run(&mut session, &bypass(1, true));
+    run(&mut session, &bypass(1, true));
+    assert_eq!(session.undo_depth(), depth + 1, "同じ値は、段にならない");
+    assert!(racks(&session)[0].bypassed);
+    assert_eq!(
+        session.project().tracks[0].devices,
+        before.tracks[0].devices
+    );
+    assert_eq!(racks(&session)[0].chains, before.tracks[0].racks[0].chains);
+    run(&mut session, &Command::Undo);
+    assert_eq!(*session.project(), before);
+
+    let edits = [
+        gain(1, 2, -6.0),
+        mute(1, 1, false),
+        rename(1, 2, "Dry"),
+        Command::DeviceSetBypass {
+            track: HOST,
+            device: 3.into(),
+            bypassed: true,
+        },
+        Command::RackMove {
+            track: HOST,
+            rack: 1.into(),
+            position: 4,
+        },
+        drop_chain(1, 2),
+    ];
+    let mut plain = session.clone();
+    run(&mut session, &bypass(1, true));
+    for edit in &edits {
+        run(&mut session, edit);
+        run(&mut plain, edit);
+        assert!(racks(&session)[0].bypassed, "{edit:?}");
+    }
+    run(&mut session, &bypass(1, false));
+    assert_eq!(session.project(), plain.project());
 }

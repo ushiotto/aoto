@@ -256,6 +256,7 @@ fn the_largest_macros_stay_well_under_the_limit_of_the_file() {
         (0..MAX_MACROS_PER_RACK).map(own).collect()
     };
     let rack = |rack: usize| RackPlan {
+        bypassed: false,
         chains: (0..MAX_CHAINS_PER_RACK)
             .map(|at| RackLane {
                 name: name.clone(),
