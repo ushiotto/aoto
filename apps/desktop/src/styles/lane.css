@@ -33,6 +33,11 @@
     var(--step) 100%;
 }
 
+/* ⌥ を押していて、線を上・下へ曲げられる。 */
+.lane-plot.bending {
+  cursor: ns-resize;
+}
+
 .lane-plot svg {
   display: block;
   width: 100%;

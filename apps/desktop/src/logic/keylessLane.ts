@@ -18,6 +18,18 @@ export const LANES = [
     ["envelope_set_point", "envelope_move_point", "envelope_set"],
     "エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす",
   ),
+  pointer(
+    "envelope_bend_draw",
+    "点のあいだの線を曲げる (⌥ を押しながら、線のあるところを上・下へ引く。2 度押すと、まっすぐに戻す)",
+    ["envelope_set_point", "envelope_set"],
+    "エンベロープの欄で点を選び、⌥↑ / ⌥↓ (⇧ で細かく)",
+  ),
+  pointer(
+    "envelope_bend_value",
+    "選んだ点から次の点までの曲がりを打ち込む (%。正は上へ)",
+    ["envelope_set_point"],
+    IN_LANE,
+  ),
   pointer("envelope_add", "エンベロープの点を、選んだ点のうしろに足す", ["envelope_set_point"], IN_LANE),
   pointer(
     "envelope_value",

@@ -184,6 +184,9 @@ export function beatText(beat: number, near: readonly number[] = []): string {
 export const hoverText = ({ scale }: Pick<Lane, "scale">, { beat, value }: Pick<EnvelopePoint, "beat" | "value">) =>
   `${beatText(beat)} · ${scale.show(value).text}`;
 
+/** ⌥ を押しているときの、ポインターの下の線の読み。 */
+export const bendHint = (index: number): string => `点 ${index + 1} から ${index + 2} の線 · 上・下へ引くと曲がる`;
+
 /** 動かしている・選んでいる点の読み。 */
 export function readingOf(lane: Lane, points: Points, span: PointSpan | null): string {
   const shown = shownCount(points, lane.length);

@@ -180,6 +180,13 @@ impl Saves {
         open.filter(move |going| going.document == document)
     }
 
+    /// 書いている途中の保存が指す音。どの文書のものでも: 捨てた文書の保存も、これからファイルに届く。いま開いている文書と、
+    /// フォルダが同じこともある (同じファイルを、リンクから開いた)。
+    pub(crate) fn sounds(&self) -> impl Iterator<Item = Identity> + '_ {
+        let open = self.going.iter().filter(|going| going.is_open());
+        open.flat_map(|going| &going.sounds).copied()
+    }
+
     /// 文書 `document` を `path` に保存しはじめてよいか。
     pub(crate) fn may_begin(&self, document: DocumentId, path: &Path) -> Result<(), Error> {
         // 別の場所への保存に代わられたものは、待たない: その場所へ戻る保存は、排他の後ろで、短く待つ。

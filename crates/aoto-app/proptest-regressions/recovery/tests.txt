@@ -9,3 +9,8 @@ cc b87a90a0ca928ed9be55a39181f1d514bc56c9386d6fcbe12c72ee68081b3bf1 # shrinks to
 cc 759e3648bfe646ea343ccdb45e7e46c8cf640729c08f56b0938ba3d5f4acfe52 # shrinks to steps = [Edit, Undo, Show, Show], dies = 1, fails = None
 cc 797611cbfb0f4dc45064442d9f0822651dd90d96f851953df5dc324e62a5ff6c # shrinks to steps = [EditAtOnce, Undo, Redo, Edit, Edit, Edit, Flush, Edit, Flush, Write, Save, Edit, Write, Hand, Edit, Hand, Edit, Edit, Save, Edit, Save, Edit, Edit], dies = 63, fails = Some(52)
 cc 0caa50d30daa5be9bf8048c43ddbc2c122a7b0774e2326a82eda710a32257dcf # shrinks to steps = [Edit, Write, Hand, Edit, Edit, Edit, Edit, Edit, Save], dies = 17, fails = Some(6)
+cc 7c96e0c9fb2dca756be724fafe95de3858acc846364ec81a9790269f5453c64e # shrinks to steps = [Edit, Edit, Undo, Edit, Edit, Edit, Edit, Edit, Write, Edit, Save, Save, EditAtOnce, Edit, Edit, Edit, Save], dies = 46, fails = Some(37)
+cc 46cbcb8109f6f61108a2d3ece785bc7d8770036ee4c0ad478afa9e54c4c4fd79 # shrinks to steps = [EditAtOnce, Edit, Edit, Edit, Edit, Edit, Write, Edit, Hand, Edit, Save], dies = 27, fails = Some(15)
+cc 935d800390830360cdf1b9973adc79ca7e531e5bea1ee5823a9e3d73c7de3055 # shrinks to steps = [Edit, EditAtOnce, Edit, Save, Edit, Save, Edit, Edit, Edit, Edit, Undo, Edit, Edit, Edit, Edit], dies = 1, fails = Some(19)
+cc 37dd5b7f963ddb70c0292c2dc310d78a3cfa0815cd349a9ab527298ec68a7bf6 # shrinks to steps = [EditAtOnce, Edit, Edit, Edit, Edit, Save, Edit, Save], dies = 1, fails = Some(22)
+cc d408076a407965719387bdb2ea045791bb63587306eecc2d15cfd3d3f08a8ec9 # shrinks to steps = [Edit, Write, Lose, Save, Edit, Undo, Edit, Save], dies = 1, fails = Some(20)

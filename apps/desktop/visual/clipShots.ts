@@ -30,11 +30,12 @@ export const CLIP_SHOTS: Shot[] = [
   SCENE_FOLLOW_SHOT,
   {
     name: "envelope",
-    shows: "クリップのエンベロープ: Cutoff の線と段。4 つめの点を選んであり、2 点はクリップの終わりより後ろにある",
+    shows:
+      "クリップのエンベロープ: Cutoff の線と段と、曲がった線。曲がった線のはじめの点 (5 つめ) を選んであり、曲がりのボタンが出ている。2 点はクリップの終わりより後ろにある",
     script: "envelope",
     clicks: ["Bass シーン2 Reese A"],
-    lane: { target: "4 Filter Cutoff", point: 4 },
-    seen: { ...LANE, ".roll-bar button": 8, ".lane-tools button": 5 },
+    lane: { target: "4 Filter Cutoff", point: 5 },
+    seen: { ...LANE, ".roll-bar button": 8, ".lane-tools button": 6 },
   },
   {
     name: "envelope-driven",

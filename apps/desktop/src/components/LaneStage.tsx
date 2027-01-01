@@ -31,7 +31,7 @@ export function LaneStage({ lane, hand, grid, back, children }: Props) {
   const marks = marksOf(points, lane, span, head);
   return (
     <div
-      className={`lane-plot${hand.dragging ? " dragging" : ""}`}
+      className={`lane-plot${hand.dragging ? " dragging" : ""}${hand.bends ? " bending" : ""}`}
       style={grid}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- <select> は、点を線の上に置けず、位置と値を掴んで動かせない
       role="listbox"
@@ -40,7 +40,7 @@ export function LaneStage({ lane, hand, grid, back, children }: Props) {
       aria-activedescendant={head === null ? undefined : `${id}${head + 1}`}
       tabIndex={0}
       data-target={target.type}
-      title={`押すと点を足す、点をドラッグで動かす (⇧ で細かく) — ${KEYS}`}
+      title={`押すと点を足す、点をドラッグで動かす (⇧ で細かく)、⌥ を押しながら線を上・下へ引くと曲がる (2 度押すと、まっすぐ) — ${KEYS}`}
       onPointerDown={hand.press}
       {...hand.handlers}
       {...hand.target}

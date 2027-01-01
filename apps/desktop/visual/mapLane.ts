@@ -32,7 +32,13 @@ async function openSongLine(page: Page, state: Script, target: string) {
 
 /** 絵の中の (拍 / 4, 高さ) の割合の位置から、(dx, dy) だけドラッグする。 */
 const drag =
-  (plot: Locator, [left, top]: readonly [number, number], dx: number, dy: number, modifiers: "Shift"[] = []): Act =>
+  (
+    plot: Locator,
+    [left, top]: readonly [number, number],
+    dx: number,
+    dy: number,
+    modifiers: ("Shift" | "Alt")[] = [],
+  ): Act =>
   async (page) => {
     const box = await plot.boundingBox();
     if (!box) throw new Error("エンベロープの絵が画面に出ていません");
@@ -45,6 +51,12 @@ const drag =
     for (const key of modifiers) await page.keyboard.up(key);
   };
 
+/** 押すと打ち込める部品: 出る欄の名前と、打つもの。 */
+const TYPED: Readonly<Record<string, { name: string; text: string }>> = {
+  選んだ点の値を打ち込む: { name: "選んだ点の新しい値", text: "L20" },
+  次の点までの曲がりを打ち込む: { name: "次の点までの新しい曲がり", text: "50" },
+};
+
 /** その部品にできる操作。map_envelope の台本のパンの線は、拍 0 (C)・1 (R50)・3 (L50) に点を持つ (4 拍)。map_song_line は、その 8 倍 (32 拍)。 */
 function gesturesOf(element: Locator, name: string, role: string): Gesture[] {
   if (role === "listbox")
@@ -52,6 +64,7 @@ function gesturesOf(element: Locator, name: string, role: string): Gesture[] {
       { gesture: "点のないところを押す", act: drag(element, [0.5, 0.1], 0, 0) },
       { gesture: "点をドラッグ", act: drag(element, [0.25, 0.27], 30, 0) },
       { gesture: "⇧ を押して点を選び、まとめてドラッグ", act: drag(element, [0.25, 0.27], 60, 0, ["Shift"]) },
+      { gesture: "⌥ を押して、線を上・下へドラッグ", act: drag(element, [0.4, 0.5], 0, 20, ["Alt"]) },
     ];
   // どれも、2 つは選べる。
   if (role === "combobox")
@@ -62,10 +75,11 @@ function gesturesOf(element: Locator, name: string, role: string): Gesture[] {
       },
     ];
   const press: Gesture = { gesture: "クリック", act: () => element.click() };
-  if (name !== "選んだ点の値を打ち込む") return [press];
+  const field = TYPED[name];
+  if (field === undefined) return [press];
   const act: Act = async (page) => {
     await element.click();
-    await page.getByRole("textbox", { name: "選んだ点の新しい値" }).fill("L20");
+    await page.getByRole("textbox", { name: field.name }).fill(field.text);
     await page.keyboard.press("Enter");
   };
   return [{ gesture: "クリックして入力、Enter", act }];

@@ -4,7 +4,8 @@ import { commandsOf, type Action } from "./action";
 import type { Lane } from "./lane";
 import { adding, choose } from "./laneChoice";
 import { PLOT, yOf } from "./laneDrawing";
-import { addedBy, dragLane, dropLane, liveLaneDrag, pressLane, under, type LaneDrag } from "./laneDrag";
+import { addedBy, dragLane, dropLane, liveLaneDrag, pressLane, type LaneDrag } from "./laneDrag";
+import { under } from "./laneBox";
 
 const BOX = { x: 100, y: 50, width: 400, height: PLOT.height };
 const POINTS = [at(0, 200), at(1, 800), at(2, 400, "hold")];
