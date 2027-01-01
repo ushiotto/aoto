@@ -20,6 +20,7 @@ concurrency:
 jobs:
   pictures:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # ci.yml の visual と同じコンテナ (違うと scripts/tests/ci_test.py が落ちる)。
     container: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:

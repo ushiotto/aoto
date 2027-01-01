@@ -17,9 +17,9 @@ const STOP: Request = Request::SongRecordStop {
 /// 1 ブロックと、時刻の丸め。
 const SLACK: u64 = BLOCK_MS + 1;
 /// 1 拍の長さ (120 BPM)。
-const BEAT_MS: u64 = 500;
+pub const BEAT_MS: u64 = 500;
 
-fn launch(track: usize, scene: usize) -> Command {
+pub fn launch(track: usize, scene: usize) -> Command {
     Command::ClipLaunch {
         track: track.into(),
         scene: scene.into(),
@@ -34,7 +34,7 @@ fn mix(track: usize, param: MixParam, value: f32) -> Command {
     }
 }
 
-const fn resume() -> Command {
+pub const fn resume() -> Command {
     Command::EnvelopeResume {
         scope: ResumeScope::All,
     }
@@ -78,7 +78,7 @@ fn around(start: f64, end: f64) -> [Command; 2] {
 }
 
 /// `before` を済ませてから、曲の頭で録り始める。拍の境界で起動する。
-fn performing(before: impl IntoIterator<Item = Command>) -> Rig {
+pub fn performing(before: impl IntoIterator<Item = Command>) -> Rig {
     let mut rig = Rig::new(4.0);
     rig.run(Command::LaunchSetQuantize {
         quantize: LaunchQuantize::Quarter,
@@ -91,7 +91,7 @@ fn performing(before: impl IntoIterator<Item = Command>) -> Rig {
     rig
 }
 
-fn finish(rig: &mut Rig) -> SongRecorded {
+pub fn finish(rig: &mut Rig) -> SongRecorded {
     let view = rig.app.execute(&STOP).expect("stopped");
     rig.project().validate().expect("valid");
     *view.song_recorded.expect("a result")
@@ -119,7 +119,7 @@ fn pan(rig: &Rig, beat: f64) -> Option<f64> {
 }
 
 /// 曲だけを、頭から `frames` フレーム鳴らした音。演奏と同じに、同じ長さのブロックごとに計画を渡す。
-fn song(rig: &Rig, frames: usize) -> Vec<f32> {
+pub fn song(rig: &Rig, frames: usize) -> Vec<f32> {
     let mut session = Session::default();
     session.dispatch(&Command::TransportStart).expect("start");
     let mut engine = Engine::playing(RATE, Play::Song);
@@ -235,7 +235,8 @@ fn a_clip_with_a_line_of_its_own_keeps_it_and_the_value_is_named() {
     assert_eq!((result.placed, result.knobs), (1, 0));
     let left = &result.knobs_left_out[..];
     let [own] = left else { panic!("{left:?}") };
-    assert_eq!((own.target, own.reason), (PAN, KnobLeftOutReason::ClipLine));
+    assert_eq!(own.target, LineTarget::from(PAN));
+    assert_eq!(own.reason, KnobLeftOutReason::ClipLine);
     assert!(own.message.contains("\"T1\"") && own.message.contains("track_mix/pan"));
     assert!(own.message.contains("envelope-arm true"), "{}", own.message);
     assert_eq!(rig.project().tracks[0].lines, []);
@@ -355,7 +356,7 @@ fn values_that_can_have_no_line_are_named() {
 }
 
 /// サチュレーター 11 個と、その値の曲の線を `count` 本 (32 本まで)。どれも `points` 個の点。
-fn filled(track: usize, count: usize, points: usize) -> Vec<Command> {
+pub fn filled(track: usize, count: usize, points: usize) -> Vec<Command> {
     let saturator = |_| Command::DeviceInsert {
         track: track.into(),
         position: 2,

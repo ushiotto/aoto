@@ -49,6 +49,9 @@ pub struct Macro {
     pub targets: Vec<MacroTarget>,
 }
 
+/// つまみの端から端までの中で、これより離れた先は、マクロからずれている (画面の言うずれと同じ。32-bit の丸めは、ずれに数えない)。
+const DRIFT: f64 = 0.0005;
+
 /// マクロの先 1 つ。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -262,6 +265,15 @@ impl MacroTarget {
     #[must_use]
     pub fn at(&self, value: f32) -> f32 {
         Dial::Param(self.param).at(self.range(), f64::from(value))
+    }
+
+    /// マクロが `share` にあるとき、`value` が、その置くところにあるか。わずかな違いは、ずれに数えない。
+    #[must_use]
+    pub fn is_at(&self, share: f32, value: ParamValue) -> bool {
+        let dial = Dial::Param(self.param);
+        let place = |value: f32| dial.share(dial.full(), value);
+        let value = value.number();
+        value.is_some_and(|value| (place(value) - place(self.at(share))).abs() <= DRIFT)
     }
 
     /// 回すパラメータ。

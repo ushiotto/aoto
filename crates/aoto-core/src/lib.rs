@@ -135,8 +135,8 @@ pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use note_transform::NoteTransform;
 pub use noted::{Noted, NotedAt};
 pub use notes::{NewNote, NotesRef, QuantizeGrid};
-pub use opened::{aims, mover, opened, turned_by_lines, OpenLine};
-pub use overrides::{Hand, Override, ResumeScope, Sounding};
+pub use opened::{aims, mover, opened, opened_to, turned_by_lines, OpenLine};
+pub use overrides::{Hand, Override, ResumeScope, Sounding, Through};
 pub use pad_plan::{check_pad_plans, PadPlan};
 pub use pads::{
     check_pad_chains, check_pads, NoRackChain, Pad, PadCount, PadError, MAX_PADS_PER_TRACK,

@@ -469,6 +469,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 境界のすぐあとに押した起動は、その境界から始まったのと同じ位置を鳴らす。押した時刻のない依頼は変わらない | `aoto-engine/tests/press.rs` | 3 |
 | 割り当てるあいだ、部品を押しても、その操作は送られない。割り当てられる部品は、どれも、あるものを指し、その部品の操作と同じ種類で、パッドは、その部品を押したときと同じコマンドを送る | `apps/desktop/src/test/appMapping.test.tsx`・`mappedCommands.test.tsx` (`visual/scripts/mapped_commands.ts` は Rust が作る)、`src/logic/mapTargets.ts` の型 | 1・3 |
 | CI のジョブはすべて `ci-ok` が見る。`desktop` を省くのは、`main` への push で同じ tree が検査済みのときだけ | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
+| CI のジョブには、どれも時間の上限 (`timeout-minutes`) がある。いつもの時間の 3 倍ほど | `scripts/check.sh ci` (`scripts/tests/ci_test.py`) | 3 |
 | CI で組に分けたテストを合わせると、全部になる (文書のテストも)。時間を見るテストは、ほかのテストと重ならない | CI の `test-complete` (`scripts/ci-tests.py`)、`scripts/tests/ci_test.py` | 3 |
 | Apple シリコンの検査が `main` で落ちたら、直るまでマージできない。結果のない commit は 10 個まで。検査の手順は `desktop` と同じ | `scripts/merge-pr.sh` (`scripts/ci-arm64.py`)、`scripts/tests/ci_test.py` | 3 |
 | マージの衝突の印が、文書にもコードにも残らない | `scripts/check.sh ci` と `.githooks/pre-commit` (`scripts/check-conflict-marks.sh`) | 3 |

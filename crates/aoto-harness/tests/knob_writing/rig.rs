@@ -7,8 +7,9 @@ pub use aoto_app::{
     Acknowledged, App, AudioAsk, Document, Sound, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS,
 };
 pub use aoto_core::{
-    Automated, ClipId, Command, EnvelopeTarget, Generation, Grid, MidiMessage, MixParam,
-    ParamValue, PointShape, Project, PunchWindow, Ref, Runtime, Session, TakeEnd, TrackId,
+    Automated, ClipId, Command, EnvelopeTarget, Generation, Grid, LineTarget, MidiMessage,
+    MixParam, ParamValue, PointShape, Project, PunchWindow, Ref, Runtime, Session, TakeEnd,
+    TrackId,
 };
 pub use aoto_engine::jot::{Jot, JotOrder, Jotted};
 use aoto_engine::live::{LiveDeed, LiveEvent};
@@ -212,6 +213,8 @@ pub struct Rig {
     pub log: Vec<Block>,
     /// トラック 1 の、起動の世代と、頼んだクリップ。
     launched: Vec<(u64, ClipId)>,
+    /// 鳴らしたブロックの数。
+    blocks: u64,
 }
 
 pub const PAN: Automated = EnvelopeTarget::TrackMix {
@@ -302,6 +305,7 @@ impl Rig {
             deck,
             log: Vec::new(),
             launched: Vec::new(),
+            blocks: 0,
         }
     }
 
@@ -373,9 +377,11 @@ impl Rig {
     /// `ms` ミリ秒鳴らし、50 ms ごとに、アプリ本体と同じ見回りをする。
     pub fn play(&mut self, ms: u64) -> Vec<(View, Request)> {
         let mut told = Vec::new();
-        for turn in 0..ms / BLOCK_MS {
+        for _ in 0..ms / BLOCK_MS {
             self.block();
-            if turn % 5 == 4 {
+            self.blocks += 1;
+            // アプリと同じ、50 ms ごと (`feeds::TICK_INTERVAL`)。短く何度も呼ばれても、間は空かない。
+            if self.blocks.is_multiple_of(5) {
                 told.extend(self.app.tend_performance());
                 told.extend(self.app.tend_notes());
                 told.extend(self.app.tend_writing());
@@ -560,7 +566,15 @@ impl Rig {
     pub fn refusals(&self) -> Vec<(WriteRefusalReason, Option<Automated>)> {
         let writing = self.app.playhead().playhead.writing;
         let refused = writing.map_or_default(|own| own.refused);
-        refused.iter().map(|own| (own.reason, own.target)).collect()
+        let knob = |own: LineTarget| own.straight().expect("not a macro");
+        let told = |own: &aoto_ipc::WriteRefusal| (own.reason, own.target.map(knob));
+        refused.iter().map(told).collect()
+    }
+
+    /// 書いたマクロの知らせ。
+    pub fn macros(&self) -> Vec<aoto_ipc::MacroWritten> {
+        let writing = self.app.playhead().playhead.writing;
+        writing.map_or_default(|own| own.macros)
     }
 
     pub fn refused(&self) -> Option<WriteRefusalReason> {
@@ -574,11 +588,22 @@ impl Rig {
         overrides.iter().map(|own| own.track).collect()
     }
 
+    /// トラック 1 の、`scene` 番め (0 始まり) のクリップ。マクロの線は、先ごとの線に開いて。
+    pub fn opened(&self, scene: usize) -> aoto_core::Clip {
+        let mut clip = self.clip(scene);
+        let racks = &self.project().tracks[0].racks;
+        let line = |own: aoto_core::OpenLine| aoto_core::Envelope {
+            target: own.target.into(),
+            points: own.points,
+        };
+        let open = aoto_core::opened(&clip.envelopes, racks);
+        clip.envelopes = open.into_iter().map(line).collect();
+        clip
+    }
+
     /// トラック 1 のシーン 1 のクリップの、`target` の値。
     pub fn at(&self, target: Automated, beat: f64) -> Option<f64> {
-        let project = self.project();
-        let clip = project.tracks[0].clips[0].clone().expect("clip");
-        value_at(&clip, target, beat)
+        value_at(&self.opened(0), target, beat)
     }
 }
 
