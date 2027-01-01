@@ -1053,7 +1053,6 @@ impl Cursor {
     #[cold]
     fn take_plan(&mut self, drive: Drive<'_>) -> bool {
         (self.stamp, self.speed) = (drive.stamp, drive.speed);
-        self.parts = [None; 2];
         self.lacks = None;
         self.song = drive.lanes.find(LineHome::Song, self.target);
         self.by_hand = drive.lanes.hands_on(self.target);
