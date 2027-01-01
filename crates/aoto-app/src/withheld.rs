@@ -5,7 +5,7 @@ use std::sync::Arc;
 use aoto_ipc::{Looked, Numbered, OnScreen, Protection, View};
 
 use crate::keeping::Parting;
-use crate::later::{Later, Looking, Sight};
+use crate::later::{Later, Looking};
 use crate::recovery::Gate;
 
 /// [`crate::App::execute_apart`] の答え。通った編集が、落ちても戻ると決まるまで、取り出せない ([`Withheld::wait`])。
@@ -34,7 +34,7 @@ pub trait Shielded {
     /// 錠を放してから分かったものを入れる。
     fn fill(&mut self, looked: Looked);
 
-    /// 音声ファイルを見終わるのを待たずに渡す ([`Sight::after`])。画面に渡さない表示では、何も言うところがない。
+    /// 音声ファイルを見終わるのを待たずに渡す ([`crate::Sight::after`])。画面に渡さない表示では、何も言うところがない。
     fn still_looking(&mut self, _after: u64) {}
 }
 

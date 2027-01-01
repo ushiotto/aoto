@@ -40,8 +40,9 @@ test("見ている途中の答えは、出していた状態を消さず、見�
   expect(assetMark(after, null)).toBeNull();
 });
 
+const ran = (disk: Partial<View>): SessionEvent => ({ kind: "ran", view: shown(1, disk), line: null, dropped: 0 });
+
 test("同じ状態への 2 つの答えが入れ替わって届いても、前に見たものに戻らない", () => {
-  const ran = (disk: Partial<View>): SessionEvent => ({ kind: "ran", view: shown(1, disk), line: null, dropped: 0 });
   const newer = drawnDisk({ seen: seen(4, file(40, "missing"), file(41, "ok")) });
   const end = [ran(newer), ran(OLD)].reduce((state, event) => sessionReducer(state, event), INITIAL_SESSION);
   expect(end.view).toMatchObject(newer);
