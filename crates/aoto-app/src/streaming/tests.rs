@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use aoto_cases::Folder;
 use aoto_core::{asset_file_name, Command, Generation, Identity, Session, SongPosition};
@@ -6,6 +7,7 @@ use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
 use aoto_file::{Disk as RealDisk, Identify};
 use aoto_pcm::PIECE_FRAMES;
+use proptest::prelude::*;
 
 use super::*;
 use crate::{gather, Gathered};
@@ -124,6 +126,10 @@ fn render((engine, plan): &mut (Engine, RenderPlan), frames: usize) -> Vec<f32> 
     out
 }
 
+fn shown(reading: &Reading) -> LongSounds {
+    reading.shown(SampleRate::new(SR).expect("rate"))
+}
+
 fn is_silent(out: &[f32]) -> bool {
     out.iter().all(|sample| *sample == 0.0)
 }
@@ -214,6 +220,12 @@ fn four_readers_may_hang_and_then_it_says_so() {
         assert!(reading.next(at(begun)).is_none(), "1 度に 1 つ");
         assert_eq!(hang(&mut reading, begun), n + 1 < MOST_STUCK);
         assert!(reading.is_not_answering());
+        let drive = if n + 1 < MOST_STUCK {
+            LongDrive::NotAnswering
+        } else {
+            LongDrive::GaveUp
+        };
+        assert_eq!(shown(&reading).drive, drive, "{n}");
         assert!(reading.next(at(begun + 6_000)).is_none(), "同じフォルダ");
     }
     // 別のフォルダでも、もう増やさない。
@@ -224,6 +236,7 @@ fn four_readers_may_hang_and_then_it_says_so() {
     let mut back = hung.into_iter().map(Errand::run);
     assert!(reading.take(back.next().expect("first"), at(60_000)));
     assert!(!reading.is_not_answering());
+    assert!(shown(&reading).is_calm());
     assert!(work(&mut reading, at(60_000)) > 0);
     assert!(!reading.take(back.next().expect("second"), at(60_000)));
     render(&mut long, 512);
@@ -289,6 +302,42 @@ fn the_piece_under_the_playhead_is_read_before_any_other() {
     reading.follow(desk.here(), heard, (rate, playhead));
     assert!(reading.kept.iter().any(|own| own.piece < 3));
     assert_eq!(reading.next(at(0)).expect("an errand").place.piece, 3);
+}
+
+/// 少しずつ読む音と、そのプロジェクト。書いて確かめるのは、1 度だけ。
+static OPENINGS: LazyLock<(Project, Gathered)> = LazyLock::new(|| {
+    let Desk {
+        session, sounds, ..
+    } = desk("streaming-openings");
+    let [_, long] = sounds;
+    (session.project().clone(), long)
+});
+
+proptest! {
+    #![proptest_config(aoto_cases::usual(256))]
+
+    /// スロットのクリップ 1 つが、先に貸しておいてもらう塊は、数えてある数まで。どこから、どの高さで、どう回っても。
+    #[test]
+    fn a_slot_never_keeps_more_pieces_than_it_is_counted_for(
+        (start, from, length) in (0..FRAMES as u64 - 1, 0..FRAMES as u64 - 2_000, 1_000..100_000_u64),
+        (transpose, rate) in (-24.0_f32..24.0, prop::sample::select(vec![44_100, 48_000, 96_000, 192_000])),
+        looping in any::<bool>(),
+    ) {
+        let (project, sound) = &*OPENINGS;
+        let mut project = project.clone();
+        let clip = project.tracks[0].clips[0].as_mut().expect("a clip");
+        let aoto_core::ClipContent::Audio(audio) = &mut clip.content else {
+            panic!("audio")
+        };
+        audio.start = start;
+        audio.transpose = transpose;
+        audio.looping = looping;
+        audio.loop_span.start = from;
+        audio.loop_span.end = (from + length).min(FRAMES as u64);
+        let rate = SampleRate::new(rate).expect("rate");
+        let places = openings(&project, sound.samples(), rate);
+        prop_assert!((1..=KEPT_A_CLIP).contains(&places.len()), "{places:?}");
+    }
 }
 
 /// 流れが閉じたら、読まない。次の流れには、はじめから貸す。

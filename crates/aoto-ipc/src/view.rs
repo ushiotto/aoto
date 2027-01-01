@@ -7,9 +7,9 @@ use crate::decimal;
 use crate::omitted::is_zero;
 use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, ClipTempo, DocumentId, ExportReport,
-    Imported, Job, JobId, KeyReport, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
-    NotReopened, NoteRecorded, NoteRecording, OnScreen, Playhead, PresetReport, Protection,
-    Recording, Recoverable, RecoveredWork, Reduction, Request, ResultOf, SampleOutline,
+    Imported, Job, JobId, KeyReport, LeftBehind, LineDetail, LongSounds, MidiListing, MidiPlaced,
+    MidiWritten, NotReopened, NoteRecorded, NoteRecording, OnScreen, Playhead, PresetReport,
+    Protection, Recording, Recoverable, RecoveredWork, Reduction, Request, ResultOf, SampleOutline,
     SampleState, Saving, SliceReport, SongRecorded, SongRecording, SoundReport, TableCutReport,
     TableOutline, TakeList, TakeResult, Windowed,
 };
@@ -50,6 +50,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Reduction>>", optional))]
     pub reductions: Vec<Reduction>,
+    /// 鳴らしながら少しずつ読む音の、うまくいっていないこと (この表示を作ったとき)。画面は、変わるたびに届く [`AudioStatus`](crate::AudioStatus)
+    /// から読むので、これは使わない。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "LongSounds::is_calm")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<LongSounds>", optional))]
+    pub long_sounds: LongSounds,
     /// 文書のいちばん新しい編集が、頼まれたことのほかに起こしたこと (外れたもの、置いてきたもの、もとに残ったもの)。次の編集で消える。
     #[serde(flatten)]
     pub aftermath: Aftermath,

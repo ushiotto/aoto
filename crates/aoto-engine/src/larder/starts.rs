@@ -55,6 +55,19 @@ fn streamed<'a>(
     Some((audio, Patch::of_clip(audio, &sound, rate, |_| None)?))
 }
 
+/// スロットのクリップが鳴り始めうるところの塊。いつ起動されても間に合うように、いつも貸しておく ([`super::Stay::Kept`])。
+#[must_use]
+pub fn openings(project: &Project, samples: &Samples, rate: SampleRate) -> BTreeSet<Place> {
+    let mut places = BTreeSet::new();
+    let slots = project.tracks.iter().flat_map(|track| &track.clips);
+    for clip in slots.flatten() {
+        if let Some((_, patch)) = streamed(clip, project, samples, rate) {
+            patch.openings(0, &mut places);
+        }
+    }
+    places
+}
+
 /// `project` を `samples` で、`rate` のエンジンで鳴らすときに、先に貸しておく塊 ([`super::Stay::Kept`])。`playhead` は、
 /// 曲が止まっている (か、いまいる) 位置。そこから [`AHEAD_SECONDS`] 秒のうちに始まる配置までなので、鳴らしているあいだは、聞き直す。
 #[must_use]
@@ -64,13 +77,7 @@ pub fn starts(
     rate: SampleRate,
     playhead: Beats,
 ) -> BTreeSet<Place> {
-    let mut places = BTreeSet::new();
-    let slots = project.tracks.iter().flat_map(|track| &track.clips);
-    for clip in slots.flatten() {
-        if let Some((_, patch)) = streamed(clip, project, samples, rate) {
-            patch.openings(0, &mut places);
-        }
-    }
+    let mut places = openings(project, samples, rate);
     let time = SongTime::of(project);
     let range = project.transport.loop_range;
     let again = Beats::from_f64(range.start).ok().filter(|_| range.enabled);

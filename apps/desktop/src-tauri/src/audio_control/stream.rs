@@ -235,6 +235,19 @@ impl Controller {
     pub fn keep_reading(&mut self, files: SoundFiles, document: &Document) {
         self.sound_files = Some((document.generation(), files));
         self.look_ahead(document);
+        let rate = self.live.as_ref().map(|live| live.wire.sample_rate);
+        if let Some(rate) = rate.and_then(|rate| SampleRate::new(rate).ok()) {
+            let now = self.long.reading().shown(rate);
+            if now != self.long_now {
+                self.long_now = now;
+                self.touch();
+            }
+        }
+    }
+
+    /// 少しずつ読む音の、うまくいっていないこと (最後の刻みで確かめたもの)。
+    pub(super) const fn long_trouble(&self) -> &aoto_ipc::LongSounds {
+        &self.long_now
     }
 
     /// 少しずつ読む音の、これから要るところを、読む側に伝える。文書か流れが替わったらすぐ、曲が進むあいだは [`LOOK_AHEAD_MS`] ごと。

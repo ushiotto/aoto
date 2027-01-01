@@ -185,6 +185,26 @@ fn a_file_that_goes_away_while_it_plays_is_named() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0.name, "long.wav");
     assert_eq!(found[0].1.why, Some(aoto_file::Unloaded::Missing));
+    drop(reading);
+    // `show` にも、画面に届く音声の状態にも、同じものが出る。届くのは、変わったとき。
+    rig.tick();
+    let seen = handle(&rig.state, &Request::Show)
+        .expect("show")
+        .long_sounds;
+    assert_eq!(seen.drive, aoto_ipc::LongDrive::Answers);
+    let [own] = &seen.troubles[..] else {
+        panic!("{seen:?}")
+    };
+    assert_eq!(own.name, "long.wav");
+    assert_eq!(own.unread, Some(SampleStatus::Missing));
+    let status = rig.state.audio().status();
+    assert_eq!(status.long_sounds, seen);
+    rig.tick();
+    assert_eq!(
+        rig.state.audio().status().serial,
+        status.serial,
+        "変わらない"
+    );
 }
 
 /// 曲の 12 秒めの配置 (24 拍から) の途中へ跳ぶか、それを再生位置の真下へ動かす。どちらも、先に貸してあるところではない。
@@ -273,6 +293,12 @@ fn a_jump_with_a_slow_reader_is_silent_until_the_piece_is_there() {
         assert!(expected == found, "{n}");
         while sounds.step().expect("goes on").is_zero() {}
         assert_eq!(late(&long), (SLOW * BLOCK) as u64, "{n}");
+        long.tick();
+        let seen = handle(&long.state, &Request::Show)
+            .expect("show")
+            .long_sounds;
+        assert_eq!(seen.troubles[0].late_ms, 30, "{n}");
+        assert_eq!(seen.troubles[0].unread, None, "{n}");
     }
 }
 

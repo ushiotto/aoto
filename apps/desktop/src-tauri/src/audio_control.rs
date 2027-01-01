@@ -264,6 +264,8 @@ pub struct Controller {
     long: Arc<LongSounds>,
     /// どの文書の音声ファイルが、どこにあるか。刻みごとに確かめ直す。
     sound_files: Option<(Generation, SoundFiles)>,
+    /// 少しずつ読む音の、うまくいっていないこと。刻みごとに確かめ、変わったら知らせる。
+    long_now: aoto_ipc::LongSounds,
     /// 少しずつ読む音を、次に見直す時刻 (ミリ秒)。文書か流れが替わったら、すぐ。
     look_ahead_at: u64,
     /// いまの文書をまだ送っていないなら、その理由 (計画を作れなかった)。
@@ -332,6 +334,7 @@ impl Controller {
             planner: Planner::new(DEFAULT_SAMPLE_RATE),
             long: Arc::default(),
             sound_files: None,
+            long_now: aoto_ipc::LongSounds::default(),
             look_ahead_at: 0,
             unsent: None,
             resume: None,
@@ -400,6 +403,7 @@ impl Controller {
                 .into_iter()
                 .filter_map(|(raised, warning)| raised.then_some(warning))
                 .collect(),
+            long_sounds: self.long_now.clone(),
             monitoring: self.monitoring(),
             preview: self.previews.status(),
         }

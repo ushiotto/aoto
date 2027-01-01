@@ -20,6 +20,7 @@ import type { KeyReport } from "./KeyReport";
 import type { LaunchSettings } from "./LaunchSettings";
 import type { LeftBehind } from "./LeftBehind";
 import type { LineDetail } from "./LineDetail";
+import type { LongSounds } from "./LongSounds";
 import type { Mapping } from "./Mapping";
 import type { Master } from "./Master";
 import type { MidiListing } from "./MidiListing";
@@ -90,6 +91,10 @@ playhead: Playhead,
  * コンプレッサーとリミッターが、いま下げている量 ([`View::reductions`])。1 つもなければ、項目ごと出ない。
  */
 reductions?: Array<Reduction>, 
+/**
+ * 鳴らしながら少しずつ読む音の、うまくいっていないこと ([`View::long_sounds`])。なければ、項目ごと出ない。
+ */
+long_sounds?: LongSounds, 
 /**
  * 前の起動が残した、保存していない作業 ([`View::recovery`])。なければ、項目ごと出ない。
  */

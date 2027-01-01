@@ -5,6 +5,7 @@ import type { AudioRetry } from "./AudioRetry";
 import type { AudioSettings } from "./AudioSettings";
 import type { AudioStream } from "./AudioStream";
 import type { AudioWarning } from "./AudioWarning";
+import type { LongSounds } from "./LongSounds";
 import type { Monitoring } from "./Monitoring";
 import type { Preview } from "./Preview";
 
@@ -40,6 +41,10 @@ events: Array<AudioEvent>,
  * 解決していない注意 (決まった順。無ければ空)。
  */
 warnings: Array<AudioWarning>, 
+/**
+ * 鳴らしながら少しずつ読む音の、うまくいっていないこと。
+ */
+long_sounds: LongSounds, 
 /**
  * 入力の音を聞いているか。
  */

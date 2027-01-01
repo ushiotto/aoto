@@ -41,6 +41,7 @@ use aoto_pcm::table::WavetableError;
 use aoto_pcm::{Cut, Pcm, Refused, Room, Samples, Shelf, SoundKey, Survey, Table};
 
 use crate::jobs::{self, AssetsOf};
+use crate::streaming::{KEPT_A_CLIP, KEPT_FOR_SLOTS};
 
 mod gathered;
 
@@ -349,10 +350,27 @@ fn whole_only(project: &Project) -> BTreeSet<SoundKey> {
         .collect()
 }
 
+/// 中身が `content` の音を鳴らすスロットのクリップが、先に貸しておいてもらう塊の数の上限。同じところから鳴るクリップは、1 つに数える。
+fn kept_for_slots(project: &Project, content: &Identity) -> usize {
+    let clips = project.tracks.iter().flat_map(|track| &track.clips);
+    let clips = clips.flatten().filter_map(Clip::audio).filter(|own| {
+        let asset = project.asset(own.asset.into());
+        asset.is_ok_and(|asset| asset.source.content == *content)
+    });
+    let starts: BTreeSet<_> = clips
+        .map(|own| {
+            let around = own.looping.then_some(own.loop_span);
+            (own.start, around.map(|own| (own.start, own.end)))
+        })
+        .collect();
+    starts.len().saturating_mul(KEPT_A_CLIP)
+}
+
 /// 上限 `budget` を、使っているもので分ける。文書だけから決まり、読めた順にはよらない。
 ///
 /// すべて入るなら、すべてまるごと置く。入らなければ、まるごと要るものが先 (トラックの順)、残りに、そうでないクリップの音を短い順に置き、
-/// あふれたクリップは少しずつ読む: まるごと要るものだけで上限を超えないかぎり、どの音も鳴る。
+/// あふれたクリップは少しずつ読む: まるごと要るものだけで上限を超えないかぎり、どの音も鳴る。ただし、スロットのクリップの頭は、いつ起動されても
+/// 間に合うように先に貸しておくので、それが [`KEPT_FOR_SLOTS`] 個に入らない音は、鳴らせない。
 fn share(project: &Project, budget: u64) -> Share<'_> {
     let mut wanted = needed(project);
     let whole_only = whole_only(project);
@@ -364,12 +382,16 @@ fn share(project: &Project, budget: u64) -> Share<'_> {
     }
     let mut left = budget;
     let mut share = Share::default();
+    let mut kept = KEPT_FOR_SLOTS;
     for own in wanted {
         if let Some(rest) = left.checked_sub(own.key.bytes()) {
             left = rest;
             share.whole.push(own);
         } else if streams(&own) {
-            share.streamed.push(own);
+            if let Some(rest) = kept.checked_sub(kept_for_slots(project, &own.source.content)) {
+                kept = rest;
+                share.streamed.push(own);
+            }
         }
     }
     share
@@ -802,6 +824,37 @@ mod tests {
             (marks(&whole), marks(&streamed)),
             (vec!["2.wav".to_owned()], vec!["1.wav".to_owned()])
         );
+    }
+
+    /// スロットのクリップの頭は、いつも貸しておく。それが入らない音は、少しずつでも鳴らせない。同じところから鳴るクリップは、いくつあっても 1 つ。
+    /// 鳴るものは、トラックの順では決まらず、短い音から。
+    #[test]
+    fn a_sound_whose_slots_begin_in_too_many_places_is_over_the_budget() {
+        let most = KEPT_FOR_SLOTS / KEPT_A_CLIP;
+        let long = |places: usize, twice: bool| {
+            let mut project = project_of(&[(40_000, 2), (30_000, 2)]);
+            let first = project.tracks[0].clips[0].clone();
+            for n in 1..places {
+                let mut clip = first.clone();
+                let clip = clip.as_mut().expect("a clip");
+                let aoto_core::ClipContent::Audio(audio) = &mut clip.content else {
+                    panic!("audio")
+                };
+                audio.start = n as u64;
+                for track in &mut project.tracks[..=usize::from(twice)] {
+                    track.clips.push(Some(clip.clone()));
+                }
+            }
+            let Share { whole, streamed } = share(&project, 1);
+            assert!(whole.is_empty());
+            let names = streamed.iter().map(|own| own.source.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        // 短いほう (2.wav) が 1 つぶん使うので、長いほうは、残り。
+        for twice in [false, true] {
+            assert_eq!(long(most - 1, twice), ["2.wav", "1.wav"]);
+            assert_eq!(long(most, twice), ["2.wav"]);
+        }
     }
 
     /// メモリを確保できなかった音は、ファイルが変わらなくても、置き場が空いたら読み直す。空くまでは、読み直しを繰り返さない。

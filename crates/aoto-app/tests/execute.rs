@@ -430,6 +430,7 @@ impl FakeAudio {
                 retry: None,
                 events: Vec::new(),
                 warnings: Vec::new(),
+                long_sounds: aoto_ipc::LongSounds::default(),
                 monitoring: aoto_ipc::Monitoring::default(),
                 preview: aoto_ipc::Preview::default(),
             },

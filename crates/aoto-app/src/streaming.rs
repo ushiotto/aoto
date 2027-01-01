@@ -17,15 +17,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_core::{AssetSource, Beats, Project, SampleRate};
-use aoto_engine::larder::{larder, starts, underfoot, Keeper, Larder, News, Place, Stay};
+use aoto_engine::larder::{larder, openings, starts, underfoot, Keeper, Larder, News, Place, Stay};
 use aoto_file::{Heard, Progress, Unloaded};
+use aoto_ipc::{LongDrive, LongSounds, LongTrouble};
 use aoto_pcm::{Piece, Samples, SoundKey, Streamed};
 
 use crate::answering::Answering;
 use crate::jobs::{AssetsOf, Disk};
+use crate::samples::status_of;
 
 /// 先に貸しておく塊の数の上限。ステレオの塊は 256 KiB なので、64 MiB。
 const KEPT: usize = 256;
+
+/// 先に貸しておく塊のうち、スロットのクリップが使ってよい数。残りは、曲のもの。
+pub(crate) const KEPT_FOR_SLOTS: usize = 192;
+
+/// スロットのクリップ 1 つが、先に貸しておいてもらう塊の数の上限: 鳴り始めるところと、ループの頭の、それぞれの塊と次の塊。
+pub(crate) const KEPT_A_CLIP: usize = 4;
 
 /// 鳴っている音が頼む塊の数の上限。同じく 64 MiB。
 const PASSING: usize = 256;
@@ -163,10 +171,12 @@ impl Reading {
         self.troubles.retain(|key, _| sounds.contains_key(key));
         self.failed
             .retain(|place, _| sounds.contains_key(&place.sound));
-        let next: BTreeSet<_> = starts(project, samples, rate, playhead)
-            .into_iter()
-            .take(KEPT)
-            .collect();
+        // スロットの頭は、いつも入る (入らない音は、少しずつ読む音にしない)。曲のものは、残りに入るだけ。
+        let mut next = openings(project, samples, rate);
+        let rest = starts(project, samples, rate, playhead);
+        let rest: Vec<_> = rest.difference(&next).copied().collect();
+        let left = KEPT.saturating_sub(next.len());
+        next.extend(rest.into_iter().take(left));
         if let Some(keeper) = &mut self.keeper {
             for place in self.kept.difference(&next) {
                 keeper.recall(place);
@@ -305,6 +315,30 @@ impl Reading {
     #[must_use]
     pub fn is_idle(&self) -> bool {
         self.sounds.is_empty()
+    }
+
+    /// 画面と CLI に見せる形。`rate` は、遅れを数えた流れのレート。
+    #[must_use]
+    pub fn shown(&self, rate: SampleRate) -> LongSounds {
+        let drive = if self.stuck.len() >= MOST_STUCK {
+            LongDrive::GaveUp
+        } else if self.is_not_answering() {
+            LongDrive::NotAnswering
+        } else {
+            LongDrive::Answers
+        };
+        let ms = |frames: u64| frames.saturating_mul(1_000).div_ceil(u64::from(rate.hz()));
+        let mut troubles: Vec<_> = (self.troubles())
+            .filter(|(_, own)| *own != Trouble::default())
+            .map(|(source, own)| LongTrouble {
+                name: source.name.clone(),
+                content: source.content,
+                late_ms: ms(own.late),
+                unread: own.why.map(status_of),
+            })
+            .collect();
+        troubles.sort_by(|a, b| (&a.name, &a.content).cmp(&(&b.name, &b.content)));
+        LongSounds { drive, troubles }
     }
 
     /// 少しずつ読む音の、うまくいっていないこと。
