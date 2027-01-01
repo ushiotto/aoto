@@ -9,13 +9,17 @@
 //!   作り直さない。
 //! - **読むところが求めるもの** ([`Parts`]): いまの線の、いまのテンポでの区間。線に入ったときと、テンポが変わったときだけ求める。
 //!
-//! 値の飛ぶところも、テンポで変わる (急な線は、頭で飛ぶ)。だから、数えておかずに、越えたあいだの線を見る ([`Lane::leaps`])。どのテンポでも
-//! 飛ばないと分かっている線は、計画の印 (`next`) で読み飛ばす。
+//! 値の飛ぶところも、テンポで変わる (急な線は、頭で飛ぶ)。だから、数えておけない。代わりに、線ごとに、飛ばないと
+//! 分かっている速さの範囲を計画に置き、飛ぶかもしれない線だけを、木で探して見る ([`Leaps`])。1 フレームで何千の点を越えても、手間は点の数の
+//! 対数で決まる。
 
-use aoto_core::{Automated, Beats, Envelope, ParamValue, PointShape, SampleRate};
+use aoto_core::{
+    Automated, Beats, Bpm, Envelope, ParamValue, PointShape, SampleRate, MAX_BPM, MIN_BPM,
+};
 
 use super::bent::Bent;
 use super::Scale;
+use crate::course::ticks_at;
 
 /// 区間の中での動き方。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,8 +90,6 @@ struct Line {
     /// 急でないところの動き方。
     shape: Shape,
     steep: Steep,
-    /// これより後ろの、頭か途中で値が飛ぶかもしれない、はじめの線の番号。なければ、線の数。
-    next: usize,
 }
 
 /// 線が、つまみのつなぎ (`Scale::ramp` フレームで、多くても端から端まで) より急に動くのは、どんなときか。
@@ -122,7 +124,6 @@ impl Line {
             end: value.number().unwrap_or(0.0),
             shape: Shape::Hold,
             steep: Steep::Never,
-            next: 0,
         }
     }
 
@@ -208,14 +209,132 @@ impl Line {
         }
     }
 
-    /// どのテンポでも、頭でも途中でも、値が飛ばないか。
-    fn is_smooth(&self, scale: Option<&Scale>) -> bool {
-        let meets = |value| meets(scale, self.before, value);
-        match self.steep {
-            Steep::Never => meets(self.value),
-            Steep::Whole { shown, .. } => meets(self.value) && meets(ParamValue::Number(shown)),
-            Steep::Part { .. } => false,
+    /// 1 フレームに `speed` tick 進むテンポで、頭 (`head`) か、途中の境 (`inside`) で、値が飛ぶか。
+    fn leaps(&self, scale: Option<&Scale>, speed: f64, (head, inside): (bool, bool)) -> bool {
+        let [first, second] = self.parts(scale, speed);
+        let Some(first) = first else {
+            return false;
+        };
+        (head && !meets(scale, self.before, first.value))
+            || (inside
+                && second.is_some_and(|second| {
+                    !meets(scale, first.at(second.from), second.at(second.from))
+                }))
+    }
+
+    /// 値が飛ばないと分かっている速さ。飛びは、速いほど大きい。頭が前の線とつながっていれば、ある速さから飛び始める。つながっていなければ、どの
+    /// 速さでも飛ぶか、ある速さから、急な線の行き先が前の線につながる。だから、境は多くても 1 つ。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "f32 に丸めるぶんは、MARGIN で足りる"
+    )]
+    fn calm(&self, scale: Option<&Scale>, (slowest, fastest): (f64, f64)) -> Calm {
+        let leaps = |speed| self.leaps(scale, speed, (true, true));
+        let ends = (leaps(slowest), leaps(fastest));
+        if ends.0 == ends.1 {
+            return if ends.0 { Calm::NEVER } else { Calm::ALWAYS };
         }
+        let (mut low, mut high) = (slowest, fastest);
+        while high > low * (1.0 + MARGIN / 4.0) {
+            let middle = low.midpoint(high);
+            if leaps(middle) == ends.0 {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        if ends.0 {
+            Calm {
+                above: (high * (1.0 + MARGIN)) as f32,
+                ..Calm::ALWAYS
+            }
+        } else {
+            Calm {
+                until: (low * (1.0 - MARGIN)) as f32,
+                ..Calm::ALWAYS
+            }
+        }
+    }
+}
+
+/// 速さの境を、どれだけ内側に取るか (割合)。境のすぐそばでは、線そのものを見る。
+const MARGIN: f64 = 1e-6;
+
+/// 値が飛ばないと分かっている速さ: `above` より上、`until` まで。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Calm {
+    above: f32,
+    until: f32,
+}
+
+impl Calm {
+    const ALWAYS: Self = Self {
+        above: 0.0,
+        until: f32::INFINITY,
+    };
+    const NEVER: Self = Self {
+        above: f32::INFINITY,
+        until: 0.0,
+    };
+
+    fn holds(self, speed: f64) -> bool {
+        speed > f64::from(self.above) && speed <= f64::from(self.until)
+    }
+
+    /// どちらの線も飛ばない速さ。
+    const fn and(self, other: Self) -> Self {
+        Self {
+            above: self.above.max(other.above),
+            until: self.until.min(other.until),
+        }
+    }
+}
+
+/// 値の飛ぶかもしれない線を探す木。`n` 番めの節の下は、`2n` と `2n + 1`。根は 1。葉は、線の順。
+#[derive(Debug, PartialEq)]
+struct Leaps {
+    nodes: Box<[Calm]>,
+}
+
+impl Leaps {
+    fn new(lines: impl ExactSizeIterator<Item = Calm>) -> Self {
+        let leaves = lines.len().next_power_of_two();
+        let mut nodes = vec![Calm::ALWAYS; leaves];
+        nodes.extend(lines);
+        nodes.resize(2 * leaves, Calm::ALWAYS);
+        for at in (1..leaves).rev() {
+            let under = nodes.get(2 * at).zip(nodes.get(2 * at + 1));
+            let both = under.map(|(one, other)| one.and(*other));
+            if let Some((own, both)) = nodes.get_mut(at).zip(both) {
+                *own = both;
+            }
+        }
+        Self {
+            nodes: nodes.into_boxed_slice(),
+        }
+    }
+
+    fn is_calm(&self, node: usize, speed: f64) -> bool {
+        self.nodes.get(node).is_none_or(|own| own.holds(speed))
+    }
+
+    /// `line` 番めか、それより後ろの、飛ぶかもしれない、はじめの線。
+    fn next(&self, line: usize, speed: f64) -> Option<usize> {
+        let leaves = self.nodes.len() / 2;
+        let mut at = leaves + line;
+        while at < self.nodes.len() && self.is_calm(at, speed) {
+            // 右の端まで上り、その隣へ。
+            at >>= at.trailing_ones();
+            if at == 0 {
+                return None;
+            }
+            at += 1;
+        }
+        while at < leaves {
+            at *= 2;
+            at += usize::from(self.is_calm(at, speed));
+        }
+        (at < self.nodes.len()).then(|| at - leaves)
     }
 }
 
@@ -225,6 +344,7 @@ pub(super) struct Lane {
     pub(super) target: Automated,
     scale: Option<Scale>,
     lines: Box<[Line]>,
+    leaps: Leaps,
     /// クリップの長さ。曲の線では `u64::MAX`。
     length: u64,
 }
@@ -263,16 +383,13 @@ impl Lane {
             }
             lines.push(made);
         }
-        let mut next = lines.len();
-        for (at, line) in lines.iter_mut().enumerate().rev() {
-            line.next = next;
-            if !line.is_smooth(scale.as_ref()) {
-                next = at;
-            }
-        }
+        let speeds = [MIN_BPM, MAX_BPM].map(|bpm| ticks_at(Bpm::clamped(bpm), rate));
+        let calm = lines.iter();
+        let calm = calm.map(|own| own.calm(scale.as_ref(), speeds.into()));
         Self {
             target,
             scale,
+            leaps: Leaps::new(calm),
             lines: lines.into_boxed_slice(),
             length,
         }
@@ -317,32 +434,24 @@ impl Lane {
         if from.1 == 0 && self.leaps_in(from.0, speed, false, true) {
             return true;
         }
-        let after = |line: usize| self.lines.get(line).map_or(to.0, |own| own.next);
-        let mut line = after(from.0);
-        while line < to.0 {
+        let mut after = from.0 + 1;
+        while let Some(line) = self.leaps.next(after, speed).filter(|line| *line < to.0) {
             if self.leaps_in(line, speed, true, true) {
                 return true;
             }
-            line = after(line);
+            after = line + 1;
         }
-        line == to.0 && self.leaps_in(to.0, speed, true, to.1 > 0)
+        self.leaps_in(to.0, speed, true, to.1 > 0)
     }
 
     /// `line` 番めの線の、頭 (`head`) か、途中の境 (`inside`) で、値が飛ぶか。
     fn leaps_in(&self, line: usize, speed: f64, head: bool, inside: bool) -> bool {
-        let Some(own) = self.lines.get(line) else {
-            return false;
-        };
-        let scale = self.scale.as_ref();
-        let [first, second] = own.parts(scale, speed);
-        let Some(first) = first else {
-            return false;
-        };
-        (head && !meets(scale, own.before, first.value))
-            || (inside
-                && second.is_some_and(|second| {
-                    !meets(scale, first.at(second.from), second.at(second.from))
-                }))
+        let leaves = self.leaps.nodes.len() / 2;
+        !self.leaps.is_calm(leaves + line, speed)
+            && self
+                .lines
+                .get(line)
+                .is_some_and(|own| own.leaps(self.scale.as_ref(), speed, (head, inside)))
     }
 
     /// ループの終わりの場所。
@@ -373,5 +482,90 @@ fn meets(scale: Option<&Scale>, before: ParamValue, after: ParamValue) -> bool {
             a.to_bits() == b.to_bits() || scale.share(a.into(), b.into()) < 1e-6
         }
         _ => before == after,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aoto_core::{Bend, EnvelopePoint, MixParam, TICKS_PER_BEAT};
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const RATE: u32 = 48_000;
+
+    /// 点: 前の点からの tick、値の動き、曲がり (なければ段)。1 フレームより短いものも、つなぎの前後の長さのものも、ほとんど動かないものも。
+    fn point() -> impl Strategy<Value = (u64, f32, Option<f64>)> {
+        let gap = prop_oneof![3 => 1u64..400, 2 => 1u64..200_000];
+        let value = prop_oneof![
+            2 => (0u8..3).prop_map(|own| f32::from(own) / 2.0),
+            2 => -1.0f32..1.0,
+            2 => 0.0f32..1e-5,
+            1 => Just(0.0f32),
+        ];
+        let bend =
+            prop_oneof![3 => (-1.0..=1.0f64).prop_map(Some), 2 => Just(Some(0.0)), 1 => Just(None)];
+        (gap, value, bend)
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
+        /// 木で探しても、線を 1 つずつ見ても、飛ぶところは同じ。境のすぐそばの速さでも。
+        #[test]
+        fn the_tree_finds_the_leaps_that_every_line_says(
+            points in prop::collection::vec(point(), 1..40),
+            volume in any::<bool>(),
+            spans in prop::collection::vec((0usize..41, 0usize..41, 0usize..2, 0usize..2), 1..12),
+            tempos in prop::collection::vec(MIN_BPM..=MAX_BPM, 1..6),
+            (near, off) in (0usize..40, -3e-6..3e-6f64),
+        ) {
+            let param = if volume { MixParam::VolumeDb } else { MixParam::Pan };
+            let mut at = 0;
+            let points = points.iter().map(|(gap, value, bend)| {
+                at += gap;
+                EnvelopePoint {
+                    beat: at as f64 / TICKS_PER_BEAT as f64,
+                    value: if volume { value * 30.0 - 30.0 } else { *value }.into(),
+                    shape: bend.map_or(PointShape::Hold, |own| {
+                        PointShape::Line(Bend::new(own).expect("a bend"))
+                    }),
+                }
+            });
+            let envelope = Envelope {
+                target: Automated::TrackMix { param },
+                points: points.collect::<Vec<_>>().into(),
+            };
+            let rate = SampleRate::new(RATE).expect("rate");
+            let lane = Lane::new(&envelope, u64::MAX, rate);
+            let scale = lane.scale.as_ref();
+            let edge = [MIN_BPM, MAX_BPM].map(|bpm| ticks_at(Bpm::clamped(bpm), rate));
+            let mut speeds: Vec<f64> = tempos
+                .iter()
+                .map(|bpm| ticks_at(Bpm::clamped(*bpm), rate))
+                .collect();
+            speeds.extend(edge);
+            // 線のどれかの、境のすぐそば。
+            let calm = lane.lines[near % lane.lines.len()].calm(scale, edge.into());
+            let close = [calm.above, calm.until].map(|own| f64::from(own) * (1.0 + off));
+            speeds.extend(close.iter().filter(|own| (edge[0]..=edge[1]).contains(own)));
+            for speed in speeds {
+                for (from, to, first, second) in &spans {
+                    let places = [(*from, *first), (*to, *second)];
+                    let places = places.map(|(line, part)| {
+                        let line = line % lane.lines.len();
+                        let [_, second] = lane.parts(line, speed);
+                        (line, part.min(usize::from(second.is_some())))
+                    });
+                    let (from, to) = (places[0].min(places[1]), places[0].max(places[1]));
+                    // 越えるのは、`from` より後ろの、`to` までの、どの区間の頭も。
+                    let want = lane.lines.iter().enumerate().any(|(line, own)| {
+                        let passed = |place: Place| from < place && place <= to;
+                        own.leaps(scale, speed, (passed((line, 0)), passed((line, 1))))
+                    });
+                    prop_assert_eq!(lane.leaps(from, to, speed), want, "{:?} {:?} {}", from, to, speed);
+                }
+            }
+        }
     }
 }

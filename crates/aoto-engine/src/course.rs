@@ -90,10 +90,14 @@ pub(crate) fn remainder(since: i64, now: Beats, counted: f64) -> f64 {
     }
 }
 
+/// テンポ `bpm` で、1 フレームに進む tick。
+pub(crate) fn ticks_at(bpm: Bpm, rate: SampleRate) -> f64 {
+    bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(rate.hz())
+}
+
 /// 計画 `plan` の曲が、拍 `at` から、1 フレームに進む tick。
 pub(crate) fn ticks_per_frame(plan: &RenderPlan, at: Beats) -> f64 {
-    let bpm = plan.time().tempo().at(at);
-    bpm.get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(plan.sample_rate().hz())
+    ticks_at(plan.time().tempo().at(at), plan.sample_rate())
 }
 
 /// 1 拍のフレーム数。
