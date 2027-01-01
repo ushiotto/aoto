@@ -18,7 +18,9 @@ use aoto_core::{
 use serde::{Serialize, Serializer};
 
 use crate::summary::LineAt;
-use crate::{AudioReport, DocumentId, FilesSeen, Looked, OnDisk, ProjectSummary, Protection, View};
+use crate::{
+    AudioReport, DocumentId, FilesSeen, Looked, OnDisk, ProjectSummary, Protection, Saving, View,
+};
 
 /// クリップが最後に変わった revision。同じ文書の同じクリップで、番号が同じなら、中身も同じ。
 ///
@@ -307,7 +309,14 @@ impl Numbered {
         self.files = Files::Unseen(after);
     }
 
-    /// 音声の状態だけは、番号を付けたあとに新しくなることがある (設定ファイルに書いたあと)。
+    /// 待っていた保存が長びいて、表示を作ったあとで、見せるものになった。
+    #[must_use]
+    pub fn with_saving(mut self, saving: Option<Saving>) -> Self {
+        self.view.saving = saving;
+        self
+    }
+
+    /// 音声の状態は、番号を付けたあとに新しくなることがある (設定ファイルに書いたあと)。
     pub fn audio_mut(&mut self) -> Option<&mut AudioReport> {
         self.view.audio.as_mut()
     }

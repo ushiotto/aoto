@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import * as api from "../api";
 import { RESUBSCRIBE_MS } from "../hooks/useViewSync";
 import { JOB_SILENCE_MS } from "../logic/jobs";
-import type { Job } from "../types";
+import type { Job, Saving } from "../types";
 import {
   answering,
   askToClose,
@@ -20,6 +20,7 @@ import {
   serve,
   tellJob,
 } from "./appHarness";
+import { app } from "./appRole";
 import { view } from "./fixtures";
 
 vi.mock(import("../api"));
@@ -30,6 +31,15 @@ const running: Job = { id: JOB, kind: "save", state: "running", done_bytes: 256 
 const SAVE = { op: "save", path: "/Users/me/b.aoto", ...seen(4) } as const;
 
 const bar = () => within(screen.getByRole("contentinfo"));
+
+/** アプリが、長びいている保存を知らせてきた (無ければ null)。 */
+function tellSaving(saving: Saving | null) {
+  const { saving: _, ...rest } = app.current;
+  app.current = saving === null ? rest : { ...rest, saving };
+  act(() => {
+    vi.mocked(api.onJobChanged).mock.lastCall?.[0](saving === null ? {} : { saving });
+  });
+}
 
 beforeEach(() => {
   serve(view({ dirty: true, revision: 4 }));
@@ -140,4 +150,15 @@ test("a job can still be cancelled after subscribing failed, and the subscriptio
   );
   tellJob(null);
   expect(bar().queryByRole("button", { name: "やめる" })).toBeNull();
+});
+
+test("a save that takes long says where it is writing until it is over, and can be given up", async () => {
+  const user = await renderApp();
+  tellSaving({ job: JOB, path: "/Volumes/gone/song.aoto" });
+  const text = bar().getByText("song.aoto に、まだ書いています…");
+  expect(text.title).toContain("/Volumes/gone/song.aoto");
+  await user.click(bar().getByRole("button", { name: "やめる" }));
+  expect(lastRequest()).toEqual({ op: "job_cancel", job: JOB });
+  tellSaving(null);
+  expect(bar().queryByText(/まだ書いています/u)).toBeNull();
 });

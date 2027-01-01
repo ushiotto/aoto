@@ -54,10 +54,22 @@ async function jobRow(page: Page, state: Script): Promise<Row> {
   return { ...control, gesture: "仕事が進んでいるときクリック", sends: sendsOf(await takeReceived(page)) };
 }
 
+/** 長びいている保存をやめるボタン (1 秒で済まなかった保存が書いているあいだの、下の帯)。 */
+async function savingRow(page: Page, state: Script): Promise<Row> {
+  await open(page, state, { lenient: true, dialogs: "saving" });
+  const cancel = page.locator(".status .job button");
+  const control = await describeControl(cancel);
+  await takeReceived(page);
+  await cancel.click();
+  await expect(cancel).toBeHidden();
+  return { ...control, gesture: "保存が長びいているときクリック", sends: sendsOf(await takeReceived(page)) };
+}
+
 /** 下の帯のしるしとボタン。どれも、画面を開き直して 1 つずつ。 */
 export const markSurveys = (state: Script): Survey[] => [
   { id: "recovery-mark", size: 1, items: (page) => Promise.resolve([async () => [await markRow(page, state)]]) },
   { id: "broken-mark", size: 1, items: (page) => Promise.resolve([async () => [await brokenRow(page, state)]]) },
   { id: "job", size: 1, items: (page) => Promise.resolve([async () => [await jobRow(page, state)]]) },
+  { id: "saving", size: 1, items: (page) => Promise.resolve([async () => [await savingRow(page, state)]]) },
   behindSurvey(state),
 ];

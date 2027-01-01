@@ -371,6 +371,61 @@ fn back_at_the_old_save_is_not_saved_while_the_new_one_is_being_written() {
     };
     let refused = scene.app.execute(&open).expect_err("being written");
     assert!(matches!(refused, Error::SaveRunning { .. }), "{refused}");
+    // 別の名前から開いても、同じファイル。
+    let link = scene.folder.join("link.aoto");
+    std::os::unix::fs::symlink(scene.place(0), &link).expect("a link");
+    let through = Request::Open {
+        path: link,
+        expected: ANY,
+    };
+    scene.write(0, 0);
+    let refused = scene.app.execute(&through).expect_err("the same file");
+    assert!(matches!(refused, Error::SaveRunning { .. }), "{refused}");
+    assert!(scene.tell(0), "written");
+    scene.app.execute(&through).expect("opened");
+}
+
+/// 長びいていると言われた保存だけを、どこに書いているかと一緒に見せる。代わられた・やめた・済んだあとは、見せない。
+#[test]
+fn only_a_save_that_takes_long_is_shown_and_only_while_it_goes_on() {
+    let mut scene = Scene::new();
+    scene.take(Step::Save(Some(0)));
+    let first = scene.begun[0].0;
+    assert_eq!(scene.app.saving(), None);
+    scene.app.save_takes_long(first);
+    let shown = scene.app.saving().expect("shown");
+    let place = scene.place(0).to_string_lossy().into_owned();
+    assert_eq!((shown.job, shown.path), (first, place));
+
+    scene.take(Step::Save(Some(1)));
+    assert_eq!(scene.app.saving(), None, "another one took its place");
+    let second = scene.begun[1].0;
+    scene.app.save_takes_long(second);
+    scene.app.save_takes_long(first);
+    assert_eq!(scene.app.saving().map(|own| own.job), Some(second));
+    let cancel = Request::JobCancel { job: Some(second) };
+    scene.app.execute(&cancel).expect("given up");
+    assert_eq!(scene.app.saving(), None);
+}
+
+/// 書いている途中でやめれば、前に保存したものが、そのまま残っている。
+#[test]
+fn a_save_given_up_leaves_the_old_one_and_it_can_be_opened() {
+    let mut scene = Scene::new();
+    for step in [
+        Step::Save(Some(0)),
+        Step::Write { which: 0, fails: 0 },
+        Step::Tell(0),
+        Step::Edit,
+        Step::Save(None),
+        Step::Undo,
+    ] {
+        scene.take(step);
+    }
+    let open = Request::Open {
+        path: scene.place(0),
+        expected: ANY,
+    };
     scene.take(Step::Cancel(0));
     assert!(!scene.app.document().dirty(), "the old one is still there");
     scene.app.execute(&open).expect("opened");

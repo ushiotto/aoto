@@ -40,6 +40,7 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
+import type { Saving } from "./Saving";
 import type { ShortBar } from "./ShortBar";
 import type { SliceReport } from "./SliceReport";
 import type { SongRecorded } from "./SongRecorded";
@@ -262,6 +263,11 @@ read?: Job,
  * どの答えにも出る。なければ、項目ごと出ない。
  */
 export?: Job, 
+/**
+ * いまの文書の、長びいている保存 (ドライブが答えないのかもしれない)。待つか、`job_cancel` にこの `job` を書いてやめるか、別の場所に
+ * 保存する。どの答えにも出る。なければ、項目ごと出ない。
+ */
+saving?: Saving, 
 /**
  * 終わった `export` の結果。ほかの依頼への答えには無い。
  */

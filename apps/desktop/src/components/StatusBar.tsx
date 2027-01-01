@@ -4,14 +4,14 @@ import { tooltipOf } from "../logic/keyHelp";
 import { recoveryMark } from "../logic/recoveryDialog";
 import { isCalm, statusLine, statusText, statusTitle, type SessionState } from "../logic/report";
 import type { JobId } from "../types";
-import { JobProgress } from "./JobProgress";
 import { Notices } from "./Notices";
 import { OpButton } from "./OpButton";
+import { RunningJobs } from "./RunningJobs";
 import { StatusButtons } from "./StatusButtons";
 
 interface Props extends Omit<ComponentProps<typeof StatusButtons>, "browser"> {
   /** 最後の操作と、いまの表示 (保存していない編集が書き留められているかを、ここから読む)。 */
-  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job" | "scan" | "browser" | "checked">;
+  status: Pick<SessionState, "last" | "waiting" | "view" | "told" | "job" | "scan" | "saving" | "browser" | "checked">;
   /** 帯に出ている、バウンスの結果。 */
   bounced: ComponentProps<typeof Notices>["bounced"];
   /** 前の起動が残した、保存していない作業の一覧を出す。 */
@@ -25,6 +25,7 @@ interface Props extends Omit<ComponentProps<typeof StatusButtons>, "browser"> {
 /**
  * 下の帯: 最後の操作 (答えを待っているあいだは、その依頼) と同じ意味の CLI コマンドと、その結果。
  * 仕事 (音声ファイルの取り込みなど。音の書き出しは、1 つ上の帯 `ExportBar`) が進んでいるあいだは、進み具合と、やめるボタンも出す。音のフォルダの確認は、音を探す欄が閉じているときに。
+ * 保存が長びいているあいだは、どこに書いているかと、やめるボタンも出す。
  * つまみの動きをエンベロープに書かなかったら、その理由も出す。
  * 右の端は、使えない音声ファイルのしるし (あるときだけ。押すと、一覧が出る)、前の起動が残した作業のしるし (あるときだけ。押すと、一覧が出る)、音を書き出すボタン、音を探す欄を開くボタン、ショートカットの一覧を開くボタンと、音声の状態 (押すと、設定の欄が開く)。
  */
@@ -44,8 +45,7 @@ export function StatusBar({ status, bounced, showRecovery, showAssets, cancelJob
         {result}
       </span>
       <span className="spacer" />
-      <JobProgress job={status.job} cancel={cancelJob} />
-      <JobProgress job={status.browser ? null : status.scan} cancel={cancelJob} />
+      <RunningJobs status={status} cancel={cancelJob} />
       {broken !== null && (
         <OpButton
           operation="assets_open"

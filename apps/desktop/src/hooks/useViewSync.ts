@@ -18,6 +18,7 @@ import type {
   JobEnd,
   PlayheadChange,
   ProtectionChange,
+  Saving,
   SamplesChange,
   SoundsSeen,
   RecordingChange,
@@ -71,7 +72,7 @@ export const RESUBSCRIBE_MS = 2000;
  *
  * 録っている演奏と、重ねて録っているノートの中身だけは、描き直しが画面全体に及ばないよう、返す置き場に入れる。購読したら、その全体も頼む。
  */
-export function useViewSync(job: Job | null, handlers: Handlers): Feeds {
+export function useViewSync(job: Job | Saving | null, handlers: Handlers): Feeds {
   const performed = useFeed(hearPerformed);
   const overdub = useFeed(hearOverdubbed);
   const load = useEffectEvent(handlers.load);

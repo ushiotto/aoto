@@ -1,7 +1,6 @@
 //! アプリの持ちもの ([`AppState`]) と、その錠。
 
 use std::path::Path;
-use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -35,8 +34,8 @@ pub struct AppState {
     pub silence: silence::Silence,
     /// 前回のプロジェクトを覚えるところ ([`reopening`])。
     pub last: reopening::Desk,
-    /// 取り戻す作業のプロジェクトを、答えないドライブで見ているスレッドの数 ([`crate::looking`])。
-    pub looking: Arc<AtomicUsize>,
+    /// 開く・取り戻すファイルと、書く先を見ている場所 ([`crate::looking`])。
+    pub looking: Arc<crate::looking::Places>,
     /// 画面への答えに載せる音声ファイルの状態を見る側 ([`crate::seeing`])。
     pub seeing: Seeing,
 }

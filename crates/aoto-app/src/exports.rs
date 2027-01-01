@@ -611,7 +611,7 @@ impl App {
             dither: order.dither,
         };
         rendering.size(project)?;
-        let aim = self.aimed(&order.out, found);
+        let aim = self.aimed(&order.out, found)?;
         aim.checked?;
         let sounds = self.sounds_of(project);
         let id = self.jobs.name();

@@ -43,6 +43,7 @@ import type { Revision } from "./Revision";
 import type { Runtime } from "./Runtime";
 import type { SampleOutline } from "./SampleOutline";
 import type { SampleState } from "./SampleState";
+import type { Saving } from "./Saving";
 import type { Scene } from "./Scene";
 import type { ShortBar } from "./ShortBar";
 import type { SignatureChange } from "./SignatureChange";
@@ -306,6 +307,10 @@ read?: Job,
  * 進んでいる書き出し ([`View::export`])。
  */
 export?: Job, 
+/**
+ * いまの文書の、長びいている保存 ([`View::saving`])。
+ */
+saving?: Saving, 
 /**
  * 終わった書き出しの結果 ([`View::exported`])。
  */

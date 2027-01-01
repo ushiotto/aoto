@@ -1,5 +1,6 @@
-// 窓を閉じる手順 (src/logic/close.ts) の、待つところ: 期限つきで待つ、終わった操作の行く末を数え続ける。
-import type { Tally } from "./outbox";
+// 窓を閉じる手順 (src/logic/close.ts) の、待つところ: 期限つきで待つ、終わった操作の行く末を数え続ける、長びく保存を待つ。
+import type { View } from "../types";
+import type { Delivery, Tally } from "./outbox";
 
 /** 閉じる手順 1 回 (窓を閉じようとしてから、閉じるか、やめるまで)。何度待っても、同じもの。 */
 export interface Operation {
@@ -50,4 +51,39 @@ export function drained(deps: { idle: () => Promise<Tally> }, operation: Operati
   };
   operation.idle ??= watch();
   return operation.idle;
+}
+
+/** 保存の答えを待つうち、これだけたったら、閉じるのをやめられるようにする (ミリ秒)。答えないディスクでは、いつまでも返らない。 */
+export const LATE_SAVE_MS = 3000;
+
+/** 前の保存が書いているあいだ、済んだかを見るまでの間隔 (ミリ秒)。 */
+export const LOOK_AGAIN_MS = 500;
+
+/** 前の保存がまだ書いているので、断られたか。 */
+export const isStillWriting = (delivery: Delivery): boolean =>
+  delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.app?.name === "save_running";
+
+interface Reading {
+  after: After;
+  read: () => Promise<View | null>;
+}
+
+/** 前の保存が済むのを待って、いまの状態を読む。読めないか、`view` と別の文書に替わったか、`alive` でなくなったら null。 */
+export async function written(deps: Reading, alive: () => boolean, view: View): Promise<View | null> {
+  await new Promise<void>((resolve) => {
+    deps.after(LOOK_AGAIN_MS, resolve);
+  });
+  const now = alive() ? await deps.read() : null;
+  if (!alive() || now?.document !== view.document) return null;
+  return now.saving === undefined ? now : written(deps, alive, view);
+}
+
+/** `waited` を待つ。{@link LATE_SAVE_MS} までに済まなければ、`late` を呼んで、待ちつづける。 */
+export async function lately<T>(after: After, waited: Promise<T>, late: () => void): Promise<T> {
+  const stop = after(LATE_SAVE_MS, late);
+  try {
+    return await waited;
+  } finally {
+    stop();
+  }
 }
