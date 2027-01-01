@@ -521,6 +521,54 @@ fn a_value_touched_again_right_after_the_return_is_held_again() {
     assert_eq!(found, [0.5, 0.5, 1.0, 1.0, -0.5, -0.5].map(Some));
 }
 
+/// 1 度に届いた動きが、取り返した拍をまたいでいたら、前のものは拍まで、後のものは動いたときから、手のもの。
+#[test]
+fn moves_told_together_across_the_return_are_held_on_both_sides_of_it() {
+    let line = song_line(1.into(), MixParam::Pan, &["0:0", "3.1:1"]);
+    let mut rig = performing([line]);
+    rig.play(5 * BEAT_MS);
+    rig.turn_now("hand", 0.5);
+    rig.play(BEAT_MS / 2);
+    rig.run(Command::ArrangeReturn {
+        track: Some(1.into()),
+        now: false,
+    });
+    rig.play(BEAT_MS / 2 + 3 * BLOCK_MS);
+    let now = rig.now();
+    let moves = [(now - 60, 0.25), (now - 10, -0.5)];
+    rig.hand("hand", HandGrip::Held, MixParam::Pan, &moves);
+    rig.play(BEAT_MS);
+    let _ = finish(&mut rig);
+    let found = [5.1, 5.9, 5.96, 6.0, 6.01, 6.07, 7.0].map(|beat| pan(&rig, beat));
+    let expected = [0.5, 0.5, 0.25, 1.0, 1.0, -0.5, -0.5];
+    assert_eq!(found, expected.map(Some));
+}
+
+/// 時間で動かせない値は、動き出す前に触ったものでも、あとで変わったら、名前を言う。
+#[test]
+fn a_value_that_can_have_no_line_is_named_when_it_was_touched_before_the_start() {
+    for undone in [false, true] {
+        let mut rig = Rig::new(4.0);
+        rig.app.execute(&START).expect("recording");
+        rig.run(Command::DeviceSetParam {
+            track: Host::Track(1.into()),
+            device: aoto_core::ParamHome::Device(1.into()),
+            param: aoto_core::ParamId::SmpSustain,
+            value: ParamValue::Number(0.5),
+        });
+        rig.run(Command::TransportStart);
+        rig.play(BEAT_MS);
+        if undone {
+            rig.run(Command::Undo);
+        }
+        rig.play(BEAT_MS);
+        let result = finish(&mut rig);
+        let named = undone.then_some(KnobLeftOutReason::NotAutomatable);
+        assert_eq!(left_out(&result), Vec::from_iter(named));
+        assert_eq!(result.knobs, 0);
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Launch(usize, usize),
