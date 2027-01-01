@@ -166,6 +166,14 @@ impl Tempo {
         Some(elapsed.frames((self.bpm, map.changes()), since, (clock, now)))
     }
 
+    /// 途中で変わる曲で、時計 `clock` のフレーム `now` の頭から、止まらずに `frames` フレーム進んだところの拍。手間は、変化の数によらない。
+    /// 途中で変わらない曲なら `None`: 時計が、ちょうどの答えを持っている。
+    #[must_use]
+    pub fn beats_ahead(&self, clock: &TempoClock, now: SampleFrame, frames: u64) -> Option<Beats> {
+        let (map, elapsed) = &**self.map.as_ref()?;
+        Some(elapsed.ahead((self.bpm, map.changes()), (clock, now), frames))
+    }
+
     /// テンポの並びの印。並びが同じなら同じ、違えば違う。並びを読まずに、前の計画と比べるために使う。
     #[must_use]
     pub fn mark(&self) -> u64 {

@@ -10,12 +10,15 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::{Bpm, SampleFrame, TempoChange, TempoClock, MICRO_SECONDS_PER_MINUTE};
+use super::{Beats, Bpm, SampleFrame, TempoChange, TempoClock, MICRO_SECONDS_PER_MINUTE};
 
 /// 1 秒の細かさ。
 const SECOND: i128 = 1 << 50;
 /// ちょうどとみなす幅: 1 フレームの、これだけ分の 1。
 const SLACK: i128 = 1 << 20;
+
+/// 進む長さを求めるときに、時間から落とす桁 (2 進)。残りは 2^-34 秒まで細かく、いちばん速いテンポでも 1 tick の 100 分の 1。
+const DROPPED: u32 = 16;
 
 /// 数える長さの上限 (tick)。
 const LONGEST: i128 = 1 << 50;
@@ -82,6 +85,31 @@ impl Elapsed {
         // 折り返したフレームの頭は、折り返した先の、まだ手前にいる。
         let parts = parts - clock.short_of(now, SECOND);
         u64::try_from(parts.div_euclid(SECOND) + 1).unwrap_or(0)
+    }
+
+    /// 時計 `clock` のフレーム `now` の頭から、止まらずに `frames` フレーム進んだところ (切り捨て)。ループでは折り返さない。
+    pub(crate) fn ahead(
+        &self,
+        (initial, changes): (Bpm, &[TempoChange]),
+        (clock, now): (&TempoClock, SampleFrame),
+        frames: u64,
+    ) -> Beats {
+        let position = clock.position_at(now);
+        let tick = i64::try_from(position.beats().ticks()).unwrap_or(i64::MAX);
+        let gone = i128::from(frames) * SECOND / i128::from(clock.sample_rate().hz());
+        let time = self.at((initial, changes), tick, position.fraction()) + gone;
+        let passed = self.reached.partition_point(|own| *own <= time);
+        let last = passed.checked_sub(1);
+        let last = last.and_then(|last| changes.get(last).zip(self.reached.get(last)));
+        let (from, bpm, since) = last.map_or((0, initial, 0), |(own, since)| {
+            (own.at.ticks(), own.bpm, *since)
+        });
+        let (minute, pace) = (
+            i128::from(MICRO_SECONDS_PER_MINUTE),
+            i128::from(bpm.ticks_per_span()),
+        );
+        let ticks = ((time - since) >> DROPPED) * pace / (minute * (SECOND >> DROPPED));
+        Beats::from_ticks(from.saturating_add(u64::try_from(ticks).unwrap_or(0)))
     }
 }
 

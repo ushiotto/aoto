@@ -49,6 +49,17 @@ impl<'a> Course<'a> {
         }
     }
 
+    /// フレーム `frame` の頭から、止まらずに `frames` フレーム進むあいだの拍。
+    pub(crate) fn ahead(&self, frame: SampleFrame, frames: u64) -> Beats {
+        let changing = self
+            .tempo
+            .and_then(|tempo| tempo.beats_ahead(self.clock.plain(), frame, frames));
+        let until = changing.unwrap_or_else(|| self.clock.beats_at(frame.saturating_add(frames)));
+        until
+            .checked_sub(self.clock.beats_at(frame))
+            .unwrap_or(Beats::ZERO)
+    }
+
     /// ループを折り返したフレーム `frame` の頭から、範囲の頭 `start` までに、曲が進むはずの長さ: そこで始まるものは、このフレームから鳴る。
     /// 途中で変わらない曲では `None`。
     pub(crate) fn reach(&self, start: Beats, frame: SampleFrame) -> Option<Beats> {
