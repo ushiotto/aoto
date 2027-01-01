@@ -23,10 +23,12 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_core::{Position, Revision};
+use aoto_file::assets::LeftFile;
 use aoto_file::recovery::Entry;
 use aoto_file::{Belief, Contents, Identity, Progress, Unsaved, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request, ResultOf, View};
 
+use crate::app::assets::left_behind;
 use crate::document::Tried;
 use crate::jobs::{shown, AssetsOf, Disk, Jobs, Line, Stopped};
 use crate::keeping::Keeping;
@@ -136,6 +138,8 @@ struct Going {
     belief: Belief,
     /// 写したときに、文書が使っていた音。
     sounds: BTreeSet<Identity>,
+    /// 写していない音と、残っているフォルダ。
+    left: (PathBuf, Vec<LeftFile>),
     /// もう答えたなら、その答え。書いていないと決まっている。
     answered: Option<Arc<Error>>,
     /// 捨てた文書の記録を、書けたと分かるまで残してある。
@@ -345,6 +349,7 @@ impl App {
         request: &Request,
         path: &Path,
         acknowledged: Option<Identity>,
+        left: Vec<LeftFile>,
     ) -> Result<Begun, Error> {
         let document = self.document.id();
         let belief = self.document.belief(path, acknowledged);
@@ -406,6 +411,7 @@ impl App {
             saved: session.position(),
             belief,
             sounds: session.asset_contents(),
+            left: (self.assets_of().shown(), left),
             answered: None,
             left_journal: false,
         });
@@ -435,7 +441,9 @@ impl App {
         let name = (id, JobKind::Save, Arc::clone(&done.progress));
         match outcome {
             Ok(()) => {
+                let (from, left) = done.left;
                 let work = AssetWork {
+                    left_behind: left_behind(&from, left),
                     of: Some(Box::new(ResultOf {
                         document: done.document,
                         path: Some(done.path.to_string_lossy().into_owned()),
@@ -490,6 +498,7 @@ impl App {
                 });
             }
         }
+        let noted = self.document.path().is_some() || self.note_left(&done.left.1);
         self.saves.told_turn = done.turn;
         self.document.took(&Tried {
             path: &done.path,
@@ -499,7 +508,7 @@ impl App {
         });
         if done.left_journal {
             // 終えるところ。記録は、もう片づけた。
-        } else if outcome.is_err() {
+        } else if outcome.is_err() || !noted {
             self.restart_journal();
         } else if self.document.session().revision() != done.revision {
             // 取り消して「保存済み」に戻っていても、やり直せるものは、ファイルにない。

@@ -226,6 +226,69 @@ fn a_silent_place_is_refused_and_a_silent_folder_of_sounds_does_not_hold_up_a_sa
         assert!(!view.dirty && view.path.as_ref() == Some(&target.to_string_lossy().into_owned()));
         let missing = vec![AssetStatus::Missing; usize::from(with_sound)];
         assert_eq!(states(&view), missing);
+        // 写せなかった音の数と、残っているところを言い、ドライブが戻れば、そこから集められる。
+        let Some(left) = view.left_behind else {
+            assert!(!with_sound);
+            continue;
+        };
+        assert_eq!(left.files.len(), 1);
+        assert_eq!(
+            left.from,
+            workspace.at("songs/own.aoto.assets").to_string_lossy()
+        );
+        let collect = Request::AssetCollect {
+            folder: left.from.into(),
+            expected: Expected::NOTHING,
+        };
+        let view = run(&mut app, &collect);
+        assert_eq!(states(&view), [AssetStatus::Ok]);
+        assert!(view.left_behind.is_none());
+    }
+}
+
+/// まだ保存していなかった文書の音のフォルダが答えなかったときも、残した音は、次の起動が片付けない: あとから集められる。錠の中で書いても、
+/// 外で書いても、同じ。
+#[test]
+fn sounds_left_by_the_first_save_survive_the_next_start() {
+    for apart in [false, true] {
+        let workspace = Workspace::new("ahead-left");
+        let mut app = workspace.app();
+        let (sender, stores) = std::sync::mpsc::channel();
+        if apart {
+            app = app.with_storer(sender);
+        }
+        let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+        std::fs::write(workspace.at("kick.wav"), sound).expect("a sound");
+        run(&mut app, &import(workspace.at("kick.wav")));
+        let target = workspace.at("songs/new.aoto");
+        let request = save(Some(target.clone()));
+        let looks = std::cell::Cell::new(0);
+        let fetched = app.ahead(&request).expect("a look").read_by(|look| {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                look();
+            }
+            looks.get() == 1
+        });
+        let mut view = land(&mut app, &request, fetched).expect("saved");
+        if apart {
+            let written = stores.recv().expect("a save").run();
+            view = app.execute(written).expect("saved");
+        }
+        let left = view.left_behind.expect("left");
+        drop(app);
+
+        let mut app = workspace.app();
+        // 隔離もしない: 隔離したものは、期限が来ると消える。
+        let kept = workspace.staging();
+        assert_eq!(workspace.wavs(&kept.to_string_lossy()), 1, "{apart}");
+        run(&mut app, &open(target));
+        let collect = Request::AssetCollect {
+            folder: left.from.into(),
+            expected: Expected::NOTHING,
+        };
+        let view = run(&mut app, &collect);
+        assert_eq!(states(&view), [AssetStatus::Ok], "{apart}");
     }
 }
 

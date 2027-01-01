@@ -183,7 +183,8 @@ impl App {
                 }));
             }
             (Commit::Save { path }, Prepared::SaveAs(target, ready)) => {
-                work.left_behind = self.write(Some(&path), None, Some((target, ready)))?;
+                work.left_behind =
+                    self.write(Some(&path), None, Some((target, ready)), Vec::new())?;
             }
             (
                 Commit::Recover {

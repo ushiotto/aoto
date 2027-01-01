@@ -331,3 +331,41 @@ fn a_save_to_a_new_place_on_a_silent_drive_is_refused_in_time() {
     assert!(!view.dirty);
     bench.drive.hush(false);
 }
+
+/// 音のあるドライブが答えなくなっても、別の場所への保存は、そのドライブを待たずに答え、置いてきた音と、そのあるところを言う。
+#[test]
+fn a_save_away_from_a_silent_drive_says_which_sounds_it_left_there() {
+    let bench = Bench::new("saving-left");
+    let song = bench.folder.join("drive/mine.aoto");
+    let kick = bench.folder.join("kick.wav");
+    let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+    std::fs::write(&kick, sound).expect("a sound");
+    // 仕事のスレッドを持たないアプリは、その場で取り込む。
+    let mut before = aoto_app::App::new(Session::default(), |_| {});
+    let import = Request::AssetImport {
+        path: kick,
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    for request in [save(Some(song.clone())), import, save(None)] {
+        before.execute(&request).expect("prepared");
+    }
+    drop(before);
+    let open = Request::Open {
+        path: song,
+        expected: ANY,
+    };
+    bench.ask(&open).expect("opened");
+
+    bench.drive.hush(true);
+    let asked = Instant::now();
+    let view = bench.ask(&save(Some(bench.here()))).expect("elsewhere");
+    assert!(asked.elapsed() < Duration::from_secs(9));
+    assert!(!view.dirty && view.started.is_none());
+    let left = view.left_behind.expect("left");
+    let folder = bench.folder.join("drive/mine.aoto.assets");
+    assert_eq!(left.from, folder.to_string_lossy());
+    assert_eq!(left.files.len(), 1);
+    bench.drive.hush(false);
+}

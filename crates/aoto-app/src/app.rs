@@ -1,6 +1,6 @@
 //! [`App`] のすること。1 つのファイルが、1 つの話。項目は [`App`] の宣言 (`lib.rs`) にある。
 
-mod assets;
+pub(crate) mod assets;
 mod commit;
 mod disk;
 mod edits;
