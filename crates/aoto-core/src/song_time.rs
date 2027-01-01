@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::project::Project;
 use crate::song::in_beats;
-use crate::time::{Beats, Bpm, Grid, TimeSignature, TICKS_PER_BEAT};
+use crate::time::{Beats, Bpm, Grid, TempoChange, TempoMap, TimeSignature, TICKS_PER_BEAT};
 
 /// 曲のテンポと拍子。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +27,7 @@ impl SongTime {
     #[must_use]
     pub fn constant(bpm: Bpm, signature: TimeSignature) -> Self {
         Self {
-            tempo: Tempo { bpm },
+            tempo: Tempo::constant(bpm),
             meter: Arc::new(Meter::constant(signature)),
         }
     }
@@ -37,9 +37,7 @@ impl SongTime {
     #[must_use]
     pub fn of(project: &Project) -> Self {
         Self {
-            tempo: Tempo {
-                bpm: Bpm::clamped(project.tempo),
-            },
+            tempo: Tempo::constant(Bpm::clamped(project.tempo)),
             meter: Arc::new(Meter::of(project)),
         }
     }
@@ -52,6 +50,13 @@ impl SongTime {
     #[must_use]
     pub fn meter(&self) -> &Meter {
         &self.meter
+    }
+
+    /// テンポだけを替えたもの。プロジェクトには、まだテンポの変化を置けないので、使うのはテストだけ。置けるようになったら消す (#306)。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_tempo(self, tempo: Tempo) -> Self {
+        Self { tempo, ..self }
     }
 
     /// 分け合う拍子 (制御側で使う)。
@@ -104,14 +109,46 @@ pub struct SignatureChange {
 /// 曲のテンポ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tempo {
+    /// 曲の頭のテンポ。
     bpm: Bpm,
+    /// 途中で変わる曲だけが持つ。拍子と同じく、音声スレッドは借りるだけで、最後に手放すのは制御側。
+    map: Option<Arc<TempoMap>>,
 }
 
 impl Tempo {
+    /// 途中で変わらないテンポ。確保しない。
+    #[must_use]
+    pub const fn constant(bpm: Bpm) -> Self {
+        Self { bpm, map: None }
+    }
+
+    /// `map` のとおりに変わるテンポ。
+    #[must_use]
+    pub fn changing(map: TempoMap) -> Self {
+        let bpm = map.initial();
+        let map = (!map.changes().is_empty()).then(|| Arc::new(map));
+        Self { bpm, map }
+    }
+
+    /// 曲のどこでも同じか。
+    #[must_use]
+    pub const fn is_constant(&self) -> bool {
+        self.map.is_none()
+    }
+
     /// 拍 `position` から先のテンポ。
     #[must_use]
-    pub const fn at(&self, _position: Beats) -> Bpm {
-        self.bpm
+    pub fn at(&self, position: Beats) -> Bpm {
+        let map = self.map.as_ref();
+        map.map_or(self.bpm, |map| map.bpm_at(position))
+    }
+
+    /// 拍 `position` より後ろの変化。始まる順。
+    #[must_use]
+    pub fn after(&self, position: Beats) -> &[TempoChange] {
+        let changes = self.map.as_ref().map_or(&[][..], |map| map.changes());
+        let passed = changes.partition_point(|change| change.at <= position);
+        changes.get(passed..).unwrap_or_default()
     }
 
     /// 曲のどこでも同じテンポ。曲の途中で変えられるようになる前に、消す (#306): 使っているのは、拍の長さを計画を作るときに

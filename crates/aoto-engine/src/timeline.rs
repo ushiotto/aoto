@@ -8,6 +8,14 @@
 //!   起点の拍は tick に満たない端数まで持ち越すので、位置は途切れず、変更をまたいでもイベントは増えも減りもせず、
 //!   何度変えても遅れない (終わりの位置は、区間ごとの進みを有理数のまま足して切り捨てた値ちょうど)。
 //!   いまと同じテンポへの変更は、何も変えない。
+//! - **曲の途中のテンポの変化** ([`Timeline::cross`])。変化は、たいていフレームの途中にある。そのフレームは 1 つだけで書き、
+//!   そこだけは、頭から変化までを前のテンポで、残りを新しいテンポで進む時計を使う (1 フレームに変化がいくつあっても 1 つ)。
+//!   次のフレームで、時計を新しいテンポに付け替える。どちらも区間は 1 つなので、拍を求める手間は変わらない。
+//!   ループの折り返し ([`Timeline::turn`]) も同じ: 折り返したフレームの残りは、折り返した先のテンポで進む。
+//!   残った時間をテンポの間で移すときだけ、丸める。向きはいつも進むほうで、大きさは、変化か折り返しを 1 つ越えるたびに
+//!   `1 / (60,000,000 × サンプルレート)` tick を、そこのテンポで進む時間まで (1 フレームの `1 / (9,676,800 × 1,000,000 × BPM)`): 時計は本当の位置より手前には決して来ない。1,000 個の変化の上を 10,000 周しても
+//!   フレームの 1,000 万分の 1 に届かず、フレームも tick も、丸めない計算と同じになる
+//!   (違いうるのは、本当の位置が、次の tick のすぐ手前の、その幅の中にあるときだけ)。変化のない曲は、この計算を通らない。
 //! - **フレームと拍の丸め。** 拍 `b` のイベントは、その拍を含むフレーム ([`Timeline::frame_at`]) で起きる。
 //!   フレーム範囲 `[s, e)` が受け持つ拍は `[beats_at(s), beats_at(e))` で、隣の範囲とすき間も重なりもなくつながる。
 //!   だから、ブロックをどう切っても、同じイベントが同じフレームで起きる。
@@ -45,8 +53,8 @@
 //! 確保するのは [`EventBuffer::new`] だけ。ほかは確保・ロック・I/O をしない。
 
 use aoto_core::{
-    BeatPosition, Beats, Bpm, Clip, FrameRange, Note, SampleFrame, SampleRate, TempoClock, MAX_BPM,
-    MAX_NOTES_PER_CLIP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
+    BeatPosition, Beats, Bpm, Clip, FrameRange, Note, SampleFrame, SampleRate, Tempo, TempoClock,
+    MAX_BPM, MAX_NOTES_PER_CLIP, MIN_SAMPLE_RATE_HZ, TICKS_PER_BEAT,
 };
 
 /// フレームと拍の対応を表にして引く範囲 (走査する範囲の先頭から)。エンジンが 1 度に処理するフレーム数と同じ。
@@ -70,12 +78,14 @@ pub(crate) const EVENT_CAPACITY: usize = MAX_NOTES_PER_CLIP * 4;
 
 /// エンジンの時計。フレーム (再生を始めてからの整数の位置) と拍を、正確に行き来する。
 ///
-/// いまはテンポを 1 つだけ持ち、変わったら [`retempo`](Self::retempo) で付け替える。付け替えた点より前のテンポは持たない。
-/// 拍で並んだ変更の列 (`aoto_core::TempoMap`) を持つようにしても、呼ぶ側が使う変換は同じ。
+/// 持つのは、いまのテンポ 1 つだけ。変化の並び ([`Tempo`]) は計画のもので、越えるところで借りる ([`cross`](Self::cross))。
+/// 付け替えた点より前のテンポは持たない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Timeline {
     /// いまのテンポの時計。頭は、最後にテンポを変えたフレーム (変えていなければフレーム 0)。
     clock: TempoClock,
+    /// `clock` が、テンポの変わるフレームの 1 フレームだけのものなら、そのフレームの頭までの時計。
+    plain: Option<TempoClock>,
     bpm: Bpm,
     /// [`whole_ticks_per_frame`](Self::whole_ticks_per_frame) の値。
     frame_ticks: u64,
@@ -94,6 +104,7 @@ impl Timeline {
     pub fn new(sample_rate: SampleRate, bpm: Bpm) -> Self {
         Self {
             clock: TempoClock::constant(bpm, sample_rate),
+            plain: None,
             bpm,
             frame_ticks: whole_ticks_per_frame(sample_rate, bpm),
         }
@@ -110,6 +121,7 @@ impl Timeline {
     ) -> Self {
         Self {
             clock: TempoClock::anchored(bpm, sample_rate, at, position),
+            plain: None,
             bpm,
             frame_ticks: whole_ticks_per_frame(sample_rate, bpm),
         }
@@ -157,6 +169,7 @@ impl Timeline {
     ///
     /// `at` は、前の変更と同じか、それより後のフレーム (前なら、前の変更のフレームで起きたことにする)。
     pub fn retempo(&mut self, at: SampleFrame, bpm: Bpm) {
+        self.plain = None;
         self.clock.retempo(at, bpm);
         self.bpm = bpm;
         self.frame_ticks = whole_ticks_per_frame(self.clock.sample_rate(), bpm);
@@ -166,6 +179,98 @@ impl Timeline {
     /// (端数を次のフレームで差し引くので、何周しても早くならない。[`TempoClock::wrap`])。確保しない。
     pub fn wrap(&mut self, at: SampleFrame, from: Beats, to: Beats) {
         self.clock.wrap(at, from, to);
+    }
+
+    /// 曲のテンポ `tempo` に従って、フレーム `frame` を書けるようにする: 頭までに変化を越えていれば、そのテンポに付け替え、途中に変化が
+    /// あれば、このフレームだけの時計にする。そのフレームは、1 つだけで書く ([`until_change`](Self::until_change))。
+    /// 同じフレームでもう 1 度呼んでも、何も変わらない。付け替えたら、そこで終わった時計を返す。確保しない。
+    pub(crate) fn cross(&mut self, tempo: &Tempo, frame: SampleFrame) -> Option<TempoClock> {
+        let done = self.plain.is_some() && self.clock.origin() >= frame;
+        if done || (self.plain.is_none() && tempo.is_constant()) {
+            return None;
+        }
+        let now = self.clock.beats_at(frame);
+        let bpm = tempo.at(now);
+        let ended = (self.plain.is_some() || self.bpm != bpm).then(|| self.plain().clone());
+        if ended.is_some() {
+            self.retempo(frame, bpm);
+        }
+        self.blend(tempo, now, frame);
+        ended
+    }
+
+    /// 計画が替わって、曲のテンポが `tempo` になった。フレーム `frame` はまだ書いていないので、そこで前の計画の変化を越えるつもりだったなら、
+    /// なかったことにして、頭から決め直す。
+    pub(crate) fn adopt(&mut self, tempo: &Tempo, frame: SampleFrame) {
+        let bpm = tempo.at(self.clock.beats_at(frame));
+        if self.plain.is_some() || self.bpm != bpm {
+            self.retempo(frame, bpm);
+        }
+        self.cross(tempo, frame);
+    }
+
+    /// 付け替えたばかりか、同じテンポで進んできた時計で、フレーム `frame` の途中の変化を越えるようにする。
+    fn blend(&mut self, tempo: &Tempo, now: Beats, frame: SampleFrame) {
+        if let Some(blended) = self.clock.blended(frame, tempo.after(now)) {
+            self.bend(blended);
+        }
+    }
+
+    fn bend(&mut self, blended: TempoClock) {
+        let start = blended.origin();
+        let next = blended.beats_at(start.saturating_add(1)).ticks();
+        self.frame_ticks = next - blended.beats_at(start).ticks();
+        self.plain = Some(std::mem::replace(&mut self.clock, blended));
+    }
+
+    /// 拍 `from` を含むフレーム `at` で、拍 `to` へ折り返す。`at` の頭が `to` になり、1 周はちょうど `from - to`
+    /// (端数を次のフレームで差し引くので、何周しても早くならない。[`TempoClock::turned`])。確保しない。
+    pub(crate) fn turn(&mut self, at: SampleFrame, from: Beats, to: Beats, tempo: &Tempo) {
+        if tempo.is_constant() {
+            self.wrap(at, from, to);
+            return;
+        }
+        let clock = self.plain();
+        let before = tempo.after(clock.beats_at(at));
+        let turned = clock.turned(
+            at,
+            (from, before, tempo.at(from)),
+            (to, tempo.after(to), tempo.at(to)),
+        );
+        self.bpm = tempo.at(to);
+        self.clock = turned.plain;
+        self.frame_ticks = whole_ticks_per_frame(self.clock.sample_rate(), self.bpm);
+        self.plain = None;
+        if let Some(blended) = turned.blended {
+            self.bend(blended);
+        }
+    }
+
+    /// `frame` ([`cross`](Self::cross) を済ませてある) から、いまの時計のままで書けるフレーム数。もう変化がなければ `None`。
+    pub(crate) fn until_change(&self, tempo: &Tempo, frame: SampleFrame) -> Option<u64> {
+        if self.plain.is_some() {
+            return Some(1);
+        }
+        let next = tempo.after(self.beats_at(frame)).first()?;
+        // 変化の手前の tick を含むフレームが、変化を越えるフレーム。
+        let last = Beats::from_ticks(next.at.ticks().saturating_sub(1));
+        let frames = self.frame_at(last).frames_since(frame).unwrap_or(0);
+        Some(frames.max(1))
+    }
+
+    /// いまのテンポの時計。テンポの変わるフレームでは、そのフレームの頭までの時計。
+    pub(crate) fn plain(&self) -> &TempoClock {
+        self.plain.as_ref().unwrap_or(&self.clock)
+    }
+
+    /// テンポの変わるフレームを、その 1 フレームだけの時計で書いているか。
+    pub(crate) const fn is_blended(&self) -> bool {
+        self.plain.is_some()
+    }
+
+    /// いま使っている時計。
+    pub(crate) const fn clock(&self) -> &TempoClock {
+        &self.clock
     }
 
     /// フレームの頭での拍 (tick 未満は切り捨て)。起点より前のフレームは、起点の拍になる。
@@ -184,13 +289,13 @@ impl Timeline {
     ///
     /// `since` が起点より前 (発音のあとでテンポが変わった) なら、いまのテンポがずっと続いていたものとして数える。
     pub(crate) fn frames_since(&self, since: Beats, now: SampleFrame) -> u64 {
-        self.clock.frames_since(since, now)
+        self.plain().frames_since(since, now)
     }
 
     /// [`frames_since`](Self::frames_since) と同じ。`since` は曲の上の tick で、ループを折り返したあとのクリップでは、
     /// 曲の頭より前 (負) にもなる。
     pub(crate) fn frames_since_tick(&self, since: i64, now: SampleFrame) -> u64 {
-        self.clock.frames_since_tick(since, now)
+        self.plain().frames_since_tick(since, now)
     }
 
     /// `frame` より前のイベントをすべて済ませた時点で鳴っているノート (ノートの並び順)。
