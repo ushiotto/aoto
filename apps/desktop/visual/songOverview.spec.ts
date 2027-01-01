@@ -15,15 +15,24 @@ const sides = async (page: Page, part: string) => {
   if (box === null) throw new Error(`${part} がありません`);
   return [box.x, box.x + box.width].map((x) => Math.round(x));
 };
+/** 帯の左右と、配置を描くところの左右。どちらも、同じときに見る。 */
+const both = (page: Page) => Promise.all([".overview-strip", ".song-lane"].map((part) => sides(page, part)));
 
 for (const width of [MIN_WINDOW.width, 1440])
   test(`the strip stands over the lanes, ${String(width)} px wide, also beside an open pane`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await openSong(page);
-    expect(await sides(page, ".overview-strip")).toEqual(await sides(page, ".song-lane"));
+    const [strip, lanes] = await both(page);
+    expect(strip).toEqual(lanes);
     expect(await layoutProblems(page), LAYOUT_MESSAGE).toEqual([]);
     await page.getByRole("button", { name: "音を探す", exact: true }).click();
-    await expect.poll(() => sides(page, ".overview-strip")).toEqual(await sides(page, ".song-lane"));
+    // 欄が場所を取って、幅が落ち着くまで。
+    await expect
+      .poll(async () => {
+        const [narrow, beside] = await both(page);
+        return { narrower: narrow?.join() !== strip?.join(), over: narrow?.join() === beside?.join() };
+      })
+      .toEqual({ narrower: true, over: true });
   });
 
 test("the strip is there from 780 px of height on", async ({ page }) => {
