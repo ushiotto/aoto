@@ -86,6 +86,13 @@ impl Seat<'_> {
         for (place, lane) in (1..).zip(&plan.chains) {
             edits.extend(mix(track, rack, RackChainRef::Position(place), lane));
         }
+        if plan.bypassed {
+            edits.push(Command::RackSetBypass {
+                track,
+                rack,
+                bypassed: true,
+            });
+        }
     }
 }
 

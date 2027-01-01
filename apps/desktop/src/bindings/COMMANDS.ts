@@ -931,6 +931,14 @@ export const CLI_ORDER = {
       "rack"
     ]
   },
+  "rack_set_bypass": {
+    "flags": [],
+    "words": [
+      "track",
+      "rack",
+      "bypassed"
+    ]
+  },
   "rack_ungroup": {
     "flags": [],
     "words": [

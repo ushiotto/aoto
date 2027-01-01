@@ -51,6 +51,8 @@ export function rackText(why: RackError, names: Names): string {
       return "チェーンの音量が 0 dB でないので、ほどくと音が変わります。先に、0 dB にしてください";
     case "silenced":
       return "チェーンがミュート中なので、ほどくと音が変わります。先に、ミュートを外してください";
+    case "bypassed":
+      return "ラックがバイパス中なので、ほどくと中のデバイスが効き始めます。先に、ラックのバイパスを外すか、ラックごと消してください";
     case "only_chain":
       return "最後のチェーンは消せません。代わりに、ラックを消してください";
     case "last_devices":

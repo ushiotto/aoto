@@ -114,6 +114,13 @@ fn full() -> Session {
         let seed = RackSeed::of(1, first, &lanes).mixed(&mix).named("並列");
         seed.place(&mut session).expect("rack");
     }
+    // 切ったラックも、そのまま行き来する。
+    let bypass = Command::RackSetBypass {
+        track: 2.into(),
+        rack: 3.into(),
+        bypassed: true,
+    };
+    session.dispatch(&bypass).expect("bypass");
     session
 }
 
@@ -126,6 +133,7 @@ fn a_chain_with_racks_replaces_everything_but_the_instrument_in_one_step() {
     let own = &project(&app).tracks[1];
     let saved = look(&own.devices, &own.racks);
     assert_eq!((saved.0.len(), saved.1.len()), (16, 4));
+    assert!(saved.1[2].bypassed);
     let listed = run(&mut app, &Request::PresetList)
         .presets
         .expect("a report");
@@ -214,6 +222,11 @@ fn a_load_does_not_overwrite_the_mix_of_a_rack_that_changed_while_it_was_read() 
             rack,
             chain,
             name: "x".to_owned(),
+        },
+        Command::RackSetBypass {
+            track,
+            rack,
+            bypassed: true,
         },
         Command::MacroAdd {
             track,

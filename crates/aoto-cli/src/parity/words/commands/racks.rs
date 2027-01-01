@@ -16,6 +16,11 @@ pub(crate) fn racks(command: Racks<'_>) -> Line {
             rack,
             position,
         } => ("rack-move", vec![s(track), s(rack), s(position)]),
+        Racks::RackSetBypass {
+            track,
+            rack,
+            bypassed,
+        } => ("rack-set-bypass", vec![s(track), s(rack), s(bypassed)]),
         Racks::RackChainAdd { track, rack, name } => {
             let named = name.iter().map(s);
             let words = [s(track), s(rack)].into_iter().chain(named).collect();

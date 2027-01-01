@@ -142,7 +142,8 @@ fn the_strategies_generate_every_command_in_its_own_class() {
             .get_subcommands()
             .map(|sub| sub.get_name().replace('-', "_"))
             .collect();
-    let generated: BTreeSet<String> = samples(any_command(), 4000).iter().map(kind).collect();
+    // いちばん出にくいものは、2000 回に 1 度ほど。種が替わっても、どれも出るだけ引く。
+    let generated: BTreeSet<String> = samples(any_command(), 16_000).iter().map(kind).collect();
     let missing: Vec<_> = all.difference(&generated).collect();
     assert!(
         missing.is_empty(),

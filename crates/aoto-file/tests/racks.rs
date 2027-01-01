@@ -485,9 +485,13 @@ fn a_long_history_of_a_racked_track_is_checked_quickly() {
         file["payload"]["history"] =
             json!({ "base": 0, "undo": entries, "redo": [], "next_position": 100_001 });
         let session = decode(&file.to_string()).expect("open");
-        let start = Instant::now();
-        validate(&session).expect("valid");
-        start.elapsed()
+        // 1 度きりでは、ほかの仕事がちょうど重なっただけで何倍にもなる。いちばん速いものを比べる。
+        let times = (0..3).map(|_| {
+            let start = Instant::now();
+            validate(&session).expect("valid");
+            start.elapsed()
+        });
+        times.min().expect("a time")
     };
     let (one, all) = (measure(1), measure(MAX_TRACKS + 1));
     println!("100,000 steps: {one:?} with one racked host, {all:?} with every host racked");
