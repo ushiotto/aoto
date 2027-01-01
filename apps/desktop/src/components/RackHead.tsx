@@ -88,7 +88,7 @@ export function RackHead({ host, line, work, dragging, refusal, onPresets }: Pro
         operation="rack_ungroup"
         aria-label={`${name} をほどく`}
         title="ほどく。デバイスは同じ場所に残り、音は変わらない"
-        why={ungroupRefusal(rack)}
+        why={ungroupRefusal(host, rack)}
         onClick={work.ungroup}
       >
         Ungroup

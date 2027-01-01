@@ -125,7 +125,10 @@
   text-align: right;
 }
 
+/* 幅が足りなければ、まず縮む: 全文は title にある。点の読みは、そのあと。 */
 .lane-tools .lane-note {
+  flex-shrink: 1000;
+  min-width: 0;
   margin-left: 6px;
   color: var(--dim);
 }

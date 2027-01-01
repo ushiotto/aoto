@@ -1,9 +1,9 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Driven, Swung, Turned } from "../hooks/useDriven";
+import { Beaten, Driven, Swung, Turned } from "../hooks/useDriven";
 import { useHeard } from "../hooks/useHeard";
 import { PadUnder, SourceUnder } from "../hooks/usePadUnder";
 import { OutputRate } from "../hooks/useLoopHits";
-import { drives } from "../logic/driven";
+import { beatens, drives } from "../logic/driven";
 import { turnedBy } from "../logic/macroMarks";
 import { swingsOf } from "../logic/swing";
 import type { PadLanding } from "../logic/foundPads";
@@ -30,11 +30,13 @@ export function DrivenBy({ view, audio, landing, sourced, children }: Props) {
     <Driven value={drives(view, heard)}>
       <Swung value={{ view, swings: swingsOf(view, heard) }}>
         <Turned value={turnedBy(view.project)}>
-          <OutputRate value={audio?.stream?.sample_rate ?? null}>
-            <PadUnder value={landing}>
-              <SourceUnder value={sourced}>{children}</SourceUnder>
-            </PadUnder>
-          </OutputRate>
+          <Beaten value={beatens(view, heard)}>
+            <OutputRate value={audio?.stream?.sample_rate ?? null}>
+              <PadUnder value={landing}>
+                <SourceUnder value={sourced}>{children}</SourceUnder>
+              </PadUnder>
+            </OutputRate>
+          </Beaten>
         </Turned>
       </Swung>
     </Driven>

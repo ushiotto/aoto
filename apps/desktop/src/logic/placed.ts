@@ -14,8 +14,8 @@ export function placementAt(placements: readonly PlacementSummary[], beat: numbe
   return own !== undefined && beat < own.end ? own : null;
 }
 
-/** 配置の中の線の先のうち、値を動かすもの。鳴る範囲に点のない線 (`silent`) は、何も動かさない。 */
-export function soundingLines({ lines = [], silent = [] }: PlacedClipSummary) {
+/** 配置の中の線。鳴る範囲に点のない線 (`silent`) は、何も動かさない (`sounds` が偽)。 */
+export function placedLines({ lines = [], silent = [] }: PlacedClipSummary) {
   const still = new Set(silent.map((target) => laneKey(target)));
-  return lines.filter((target) => !still.has(laneKey(target)));
+  return lines.map((target) => ({ target, sounds: !still.has(laneKey(target)) }));
 }

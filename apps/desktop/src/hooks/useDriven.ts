@@ -15,6 +15,9 @@ export const Swung = createContext<{ view: View | null; swings: ReadonlyMap<stri
   swings: new Map(),
 });
 
+/** 先の自分の線に負けている線を持つマクロと、そのことの文 (src/logic/driven.ts の `beatens`)。 */
+export const Beaten = createContext<ReadonlyMap<string, string>>(new Map());
+
 /** マクロが回しているつまみと、そのマクロの名前 (src/logic/macroMarks.ts)。 */
 export const Turned = createContext<ReadonlyMap<string, string>>(new Map());
 
@@ -26,7 +29,12 @@ export function useDriven(map: ScreenTarget | undefined) {
   const name = map && targetText(map);
   const swing = name === undefined ? undefined : swings.get(name);
   const macro = name === undefined ? undefined : turned.get(name);
-  const mark = markOf(name === undefined ? undefined : names.get(name), swing && swingText(swing));
+  const beaten = useContext(Beaten);
+  const mark = markOf(
+    name === undefined ? undefined : names.get(name),
+    swing && swingText(swing),
+    name === undefined ? undefined : beaten.get(name),
+  );
   return {
     ...mark,
     say: (text: string) => mark.say(macro === undefined ? text : `${text}。マクロ ${macro} が回す`),

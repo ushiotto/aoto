@@ -4,10 +4,10 @@ import type { Envelope, Override, ParamValue } from "../types";
 import { descriptor, numberRange, type Gauged } from "./chain";
 import { choicesOf } from "./devices";
 import { formatPan, stepped } from "./mixer";
-import { exact, nudged, parseParam, positionOf, showParam, valueAt, type Shown } from "./paramValue";
+import { editText, exact, nudged, parseParam, positionOf, showParam, valueAt, type Shown } from "./paramValue";
 import type { Direction } from "./trackCommands";
 
-/** エンベロープの先。トラックは、いつもクリップのあるトラック。ラックのマクロの線もある (CLI から書く。レーンでは、まだ開けない: #241)。 */
+/** エンベロープの先。トラックは、いつもクリップのあるトラック。ラックのマクロの位置もある。 */
 export type LaneTarget = Envelope["target"];
 /** つまみ 1 つの先: 手と LFO が動かすもの。マクロは、ない。 */
 export type KnobTarget = Override["target"];
@@ -105,7 +105,7 @@ function numberScale(param: Gauged, lines: boolean): Scale {
     },
     edit(value) {
       if (off !== null && value === off) return "off";
-      return param === "pan" ? exactPan(numberOf(value)) : String(exact(numberOf(value)));
+      return param === "pan" ? exactPan(numberOf(value)) : editText(param, numberOf(value));
     },
     read: (typed) => (param === "pan" ? readPan(typed) : parseParam(param, typed)),
     isOff: (value) => off !== null && value === off,

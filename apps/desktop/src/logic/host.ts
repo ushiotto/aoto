@@ -1,9 +1,9 @@
 // デバイスのチェーンの持ち主: トラック (リターン・グループも) か、マスター。欄・つまみ・Command は、どちらかを区別しない。
-import type { Device, Host, Pad, Project, Rack, TrackId, TrackRole } from "../types";
+import type { Device, Host, Pad, Project, Rack, Track, TrackId, TrackRole } from "../types";
 import type { HostId } from "./slots";
 
 /** チェーンの持ち主。`Track` は、そのままこれになる。 */
-export interface ChainHost {
+export interface ChainHost extends Partial<Pick<Track, "clips" | "song" | "lines">> {
   id: HostId;
   name: string;
   role: TrackRole | "master";
@@ -20,6 +20,7 @@ export const masterOf = (project: Project): ChainHost => ({
   role: "master",
   devices: project.master.devices,
   racks: project.master.racks ?? [],
+  lines: project.master.lines ?? [],
 });
 
 /** すべてのチェーンの持ち主。マスターが最後。 */
