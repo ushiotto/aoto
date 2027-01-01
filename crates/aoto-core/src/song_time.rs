@@ -174,6 +174,14 @@ impl Tempo {
         Some(elapsed.ahead((self.bpm, map.changes()), (clock, now), frames))
     }
 
+    /// 途中で変わる曲で、tick `from` (曲の頭より前なら負) から `seconds` 秒のあいだに進む拍。途中で変わらない曲なら `None`。
+    #[must_use]
+    pub fn beats_in(&self, from: i64, seconds: f64) -> Option<f64> {
+        let (map, elapsed) = &**self.map.as_ref()?;
+        let until = elapsed.after((self.bpm, map.changes()), from, seconds);
+        Some((until - i128::from(from)) as f64 / TICKS_PER_BEAT as f64)
+    }
+
     /// テンポの並びの印。並びが同じなら同じ、違えば違う。並びを読まずに、前の計画と比べるために使う。
     #[must_use]
     pub fn mark(&self) -> u64 {
