@@ -1,0 +1,125 @@
+//! 音のテンポと 1 拍めを推定する。**候補を言うだけ**で、何も決めない: 使うかどうかは人が決める。
+//!
+//! 1. 音を頭から 1 度読み、3 つの帯 (低・中・高) の強さを 5 ms ごとに書く ([`curve`])。強さが増えたところが、拍の手がかり。
+//! 2. 増え方を、自分自身とずらして比べ (自己相関)、くり返しの長さから、テンポの候補を比べる ([`period`])。
+//! 3. どの読みがもっともらしいかを、小節の中の埋まり方で決める ([`bar`])。
+//! 4. 小節を 1 つずつたどり、テンポと拍の場所を細かく合わせる ([`grid`])。正確な場所は、打音の頭 ([`crate::HitFinder`]) から決める。
+//! 5. はっきりしなければ、わけを付けて「分からない」と言う ([`NoBeat`])。
+//!
+//! 使う計算は、四則と平方根と比較だけ: どの OS でも同じ答えになる。
+
+mod bar;
+mod curve;
+mod grid;
+mod period;
+
+use aoto_core::SampleRate;
+
+use crate::HitFinder;
+use curve::{Bands, Curve, PER_SECOND};
+
+/// 推定するテンポの範囲 (BPM)。外のテンポの音は、半分か倍として読む。
+pub const BEAT_TEMPOS: (f64, f64) = (60.0, 220.0);
+
+/// 半分でも倍でもない次の候補より、もっともらしさがこれだけ上なら、はっきりしている。小節の頭に打音のない音 (伸びる音) には、
+/// 大きいほう: うなりの周期を、拍と取り違えない。
+const LEAD: f64 = 0.3;
+const SOFT_LEAD: f64 = 2.5;
+/// 打音の裏づけがなく、増え方が拍のこれより広い幅に散らばる音は、拍の場所を言えない ([`bar::spread`])。
+const SOFT: f64 = 0.23;
+
+/// 推定した、テンポと 1 拍め。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Beat {
+    /// もとのテンポ。ゆれる音 (`steady` が `false`) では、平均。
+    pub bpm: f64,
+    /// 小節の頭とみなした、はじめの拍のフレーム。
+    pub first: u64,
+    /// 終わりまで、同じテンポの拍に合っている。
+    pub steady: bool,
+}
+
+/// 推定できないわけ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NoBeat {
+    /// 比べられるだけの長さがない。
+    TooShort,
+    /// くり返しが、偶然と見分けられない。
+    NoPulse,
+    /// 打音がなく、ゆっくりふくらむだけなので、拍がどこにあるか (あるかどうかも) 言えない。
+    Soft,
+    /// 半分でも倍でもない 2 つのテンポが、同じくらい合う。
+    Torn { one: f64, other: f64 },
+    /// テンポが動きすぎて、1 つの数では言えない。
+    Wandering,
+}
+
+/// 音を頭から順に受け取って、拍を推定する。持つのは、1 秒に 200 組の強さと、打音の頭だけ。
+#[derive(Debug)]
+pub struct BeatFinder {
+    bands: Bands,
+    hits: HitFinder,
+    rate: SampleRate,
+}
+
+impl BeatFinder {
+    /// `channels` チャンネル (1 か 2) の音のもの。
+    #[must_use]
+    pub fn new(channels: u16, rate: SampleRate) -> Option<Self> {
+        Some(Self {
+            bands: Bands::new(channels, rate),
+            hits: HitFinder::new(channels, rate)?,
+            rate,
+        })
+    }
+
+    /// チャンネル交互の、次の `samples`。1 フレームの途中では切らない。
+    pub fn push(&mut self, samples: &[f64]) {
+        self.hits.push(samples);
+        let bands = &mut self.bands;
+        crate::in_batches(samples, &mut 0, |samples| bands.push(samples));
+    }
+
+    /// 推定する。
+    ///
+    /// # Errors
+    ///
+    /// はっきりしないとき。わけは [`NoBeat`]。
+    pub fn finish(self) -> Result<Beat, NoBeat> {
+        let Self { bands, hits, rate } = self;
+        let frames = bands.frames();
+        let curve = Curve::new(&bands.finish());
+        let length = curve.whole.len();
+        let span = 0..length.min(PER_SECOND * 20);
+        let pulses = period::pulses(curve.whole.get(span.clone()).unwrap_or_default(), length);
+        let Some(pulse) = pulses.first() else {
+            return Err(NoBeat::TooShort);
+        };
+        if pulse.strength < 0.15 {
+            return Err(NoBeat::NoPulse);
+        }
+        let readings = bar::readings(&curve, span.clone(), &pulses);
+        let reading = readings.first().ok_or(NoBeat::NoPulse)?;
+        let hits = hits.finish();
+        let (beat, confirmed) = grid::fit(&curve, (span.start, reading), &hits, (frames, rate))?;
+        let heard = curve.whole.get(span).unwrap_or_default();
+        if !confirmed && bar::spread(heard, reading.beat) > SOFT {
+            return Err(NoBeat::Soft);
+        }
+        // 半分と倍と、ゆれの中の隣のテンポは、別の答えに数えない。
+        let rival = readings.iter().find(|it| {
+            let times = it.beat / reading.beat;
+            [0.25, 0.5, 1.0, 2.0, 4.0]
+                .iter()
+                .all(|octave| (times / octave - 1.0).abs() > 0.05)
+        });
+        let least = if confirmed { LEAD } else { SOFT_LEAD };
+        match rival.filter(|it| reading.score - it.score < least) {
+            Some(rival) => Err(NoBeat::Torn {
+                one: period::tempo(reading.beat),
+                other: period::tempo(rival.beat),
+            }),
+            None => Ok(beat),
+        }
+    }
+}
