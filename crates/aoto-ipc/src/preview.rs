@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Refusal;
+use aoto_core::Bpm;
+
+use crate::{NoTempo, Refusal, TempoSource};
 
 /// 試し聞きの設定。アプリの設定ファイルに残り、プロジェクトにも Undo にも入らない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +17,10 @@ pub struct PreviewSettings {
     pub level_db: i32,
     /// 画面で音を選んだら、鳴らすか。
     pub on_choosing: bool,
+    /// 曲のテンポに合わせて伸び縮みさせるか。入れていなければ書かない (前の aoto も、設定を読める)。
+    #[serde(default, skip_serializing_if = "crate::omitted::is_false")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub follow_tempo: bool,
 }
 
 impl PreviewSettings {
@@ -27,6 +33,7 @@ impl Default for PreviewSettings {
         Self {
             level_db: -12,
             on_choosing: false,
+            follow_tempo: false,
         }
     }
 }
@@ -42,6 +49,10 @@ pub struct PreviewChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub on_choosing: Option<bool>,
+    /// 次に鳴らす音から効く。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub follow_tempo: Option<bool>,
 }
 
 impl PreviewChange {
@@ -51,6 +62,7 @@ impl PreviewChange {
         PreviewSettings {
             level_db: self.level_db.unwrap_or(settings.level_db),
             on_choosing: self.on_choosing.unwrap_or(settings.on_choosing),
+            follow_tempo: self.follow_tempo.unwrap_or(settings.follow_tempo),
         }
     }
 }
@@ -81,6 +93,36 @@ pub struct PreviewSound {
     pub samples_over_0db: u64,
     /// ディスクが間に合わずに、音が途切れた回数。
     pub gaps: u32,
+    /// 曲のテンポに合わせるように頼まれていたなら、どの速さで鳴らすか。まだ読んでいるあいだは、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tempo: Option<PreviewTempo>,
+}
+
+/// 曲のテンポに合わせるように頼まれた試し聞きの、速さ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "speed", rename_all = "snake_case")]
+pub enum PreviewTempo {
+    /// テンポ `from` の音を、曲のテンポ `song` で鳴らす。`song` は、鳴らし始めたときのもの。高さは変わらない。
+    Followed {
+        from: Bpm,
+        by: TempoSource,
+        song: Bpm,
+    },
+    /// もとの速さのまま。
+    Own { why: OwnSpeed },
+}
+
+/// 曲のテンポに合わせられないわけ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum OwnSpeed {
+    /// 名前に書いてなく、推定でも分からない。
+    NoTempo { why: NoTempo },
+    /// 全部を読んで鳴らすには、長すぎる。
+    TooLong,
 }
 
 /// [`PreviewSound`] の段階。

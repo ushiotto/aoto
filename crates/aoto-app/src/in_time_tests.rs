@@ -1,0 +1,234 @@
+//! 曲のテンポで鳴らす試し聞き: 拍は曲の拍に乗り、高さは変わらない。合わせられない音は、ふつうに読んだものと 1 ビットも違わない。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use aoto_cases::Shape;
+use aoto_ipc::NoTempo;
+use aoto_pcm::Loader;
+
+use super::*;
+
+const RATE: u32 = 48_000;
+
+/// 受け取った音。`most` フレームを超えたら、続けないと言う。
+struct Ears {
+    rate: u32,
+    starts: usize,
+    frames: Vec<[f32; 2]>,
+    most: usize,
+}
+
+impl Ears {
+    const fn new() -> Self {
+        Self {
+            rate: 0,
+            starts: 0,
+            frames: Vec::new(),
+            most: usize::MAX,
+        }
+    }
+}
+
+impl Listener for Ears {
+    fn start(&mut self, rate: u32) -> bool {
+        (self.rate, self.starts) = (rate, self.starts + 1);
+        true
+    }
+
+    fn hear(&mut self, frames: &[[f32; 2]]) -> bool {
+        self.frames.extend_from_slice(frames);
+        self.frames.len() <= self.most
+    }
+}
+
+struct Shelfful(aoto_cases::Folder);
+
+impl Shelfful {
+    fn new(name: &str) -> Self {
+        Self(aoto_cases::Folder::new(&format!("in-time-{name}")))
+    }
+
+    /// モノラル 16 ビットの音。
+    fn sound(&self, name: &str, samples: impl Iterator<Item = i16>) -> PathBuf {
+        let data: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
+        let path = self.0.join(name);
+        std::fs::write(&path, aoto_cases::wav(Shape::MONO, &data)).expect("write");
+        path
+    }
+}
+
+fn play(path: &Path) -> Play {
+    let files: crate::jobs::Disk = Arc::new(aoto_file::Disk);
+    Play::new(&files, path, None)
+}
+
+fn bpm(value: f64) -> Bpm {
+    Bpm::new(value).expect("a tempo")
+}
+
+/// 曲のテンポ `song` で鳴らす。返すのは、渡ったものと、言われた速さと、終わりまで渡したか。
+fn heard(path: &Path, song: f64) -> (Ears, Vec<PreviewTempo>, bool) {
+    let (mut ears, mut told) = (Ears::new(), Vec::new());
+    let rate = SampleRate::new(RATE).expect("a rate");
+    let whole = play(path)
+        .run_in_time((bpm(song), rate), &mut |tempo| told.push(tempo), &mut ears)
+        .expect("read");
+    (ears, told, whole)
+}
+
+fn plain(path: &Path) -> Ears {
+    let mut ears = Ears::new();
+    assert!(play(path).run(&mut ears).expect("read"));
+    ears
+}
+
+fn bits(ears: &Ears) -> Vec<u32> {
+    ears.frames
+        .iter()
+        .flatten()
+        .map(|own| own.to_bits())
+        .collect()
+}
+
+/// 150 BPM の打音を 32 拍。4 つに 1 つが強い。
+fn clicks() -> impl Iterator<Item = i16> {
+    (0..19_200 * 32).map(|frame| {
+        let (beat, at) = (frame / 19_200, frame % 19_200);
+        let size = if beat % 4 == 0 { 30_000 } else { 15_000 };
+        if at < 480 && at / 24 % 2 == 0 {
+            size
+        } else {
+            0
+        }
+    })
+}
+
+/// 途切れない 440 Hz。
+fn tone(frames: usize) -> impl Iterator<Item = i16> {
+    (0..frames).map(|at| {
+        let turn = at as f64 * 440.0 / f64::from(RATE);
+        ((turn * std::f64::consts::TAU).sin() * 12_000.0) as i16
+    })
+}
+
+fn onsets(ears: &Ears) -> Vec<f64> {
+    let rate = SampleRate::new(ears.rate).expect("a rate");
+    let mut loader = Loader::new(ears.frames.len() as u64, 2, rate).expect("room");
+    let flat: Vec<f64> = ears
+        .frames
+        .iter()
+        .flatten()
+        .map(|own| f64::from(*own))
+        .collect();
+    loader.push(&flat);
+    let pcm = loader.finish().expect("a sound");
+    pcm.onsets().iter().map(|at| f64::from(*at)).collect()
+}
+
+#[test]
+fn every_beat_lies_on_the_grid_of_the_song() {
+    let shelf = Shelfful::new("grid");
+    let path = shelf.sound("Loop.wav", clicks());
+    for song in [100.0, 128.0, 174.0] {
+        let (ears, told, whole) = heard(&path, song);
+        assert!(whole);
+        assert_eq!((ears.rate, ears.starts), (RATE, 1));
+        let [PreviewTempo::Followed { from, by, song: at }] = told[..] else {
+            panic!("{told:?}");
+        };
+        assert_eq!((by, at), (TempoSource::Estimate, bpm(song)));
+        assert!((from.get() - 150.0).abs() < 0.1, "{from:?}");
+        let beat = f64::from(RATE) * 60.0 / song;
+        let hits = onsets(&ears);
+        assert_eq!(hits.len(), 32, "{song}: どの拍も、1 度だけ鳴る");
+        for (index, at) in hits.iter().enumerate() {
+            let off = (at - index as f64 * beat).abs() * 1_000.0 / f64::from(RATE);
+            assert!(off < 2.0, "{song}: 拍 {index} が {off} ms ずれた");
+        }
+        // 長さは 32 拍ちょうど。
+        let beats = ears.frames.len() as f64 / beat;
+        assert!((beats - 32.0).abs() < 0.03, "{song}: {beats} 拍");
+    }
+}
+
+#[test]
+fn the_pitch_and_the_size_stay() {
+    let shelf = Shelfful::new("pitch");
+    let path = shelf.sound("Tone 120bpm.wav", tone(RATE as usize * 4));
+    for song in [90.0, 150.0] {
+        let (ears, told, _) = heard(&path, song);
+        let followed = PreviewTempo::Followed {
+            from: bpm(120.0),
+            by: TempoSource::Name,
+            song: bpm(song),
+        };
+        assert_eq!(told, [followed]);
+        // 端の、上げ下げするところを除く。
+        let inside = &ears.frames[4_800..ears.frames.len() - 4_800];
+        let rises = inside
+            .windows(2)
+            .filter(|two| two[0][0] < 0.0 && two[1][0] >= 0.0);
+        let hz = rises.count() as f64 * f64::from(RATE) / inside.len() as f64;
+        assert!((hz - 440.0).abs() < 3.0, "{song}: {hz} Hz");
+        let power: f64 = inside.iter().map(|own| f64::from(own[0]).powi(2)).sum();
+        let rms = (power / inside.len() as f64).sqrt();
+        let wanted = 12_000.0 / 32_768.0 / 2.0_f64.sqrt();
+        assert!((20.0 * (rms / wanted).log10()).abs() < 1.0, "{song}: {rms}");
+    }
+}
+
+#[test]
+fn a_sound_already_at_the_tempo_of_the_song_keeps_its_values() {
+    let shelf = Shelfful::new("same");
+    let path = shelf.sound("Loop 150bpm.wav", clicks());
+    let (ears, told, whole) = heard(&path, 150.0);
+    assert!(whole);
+    assert!(
+        matches!(told[..], [PreviewTempo::Followed { .. }]),
+        "{told:?}"
+    );
+    assert_eq!(bits(&ears), bits(&plain(&path)));
+}
+
+#[test]
+fn a_sound_without_a_tempo_plays_as_it_is_and_says_why() {
+    let shelf = Shelfful::new("none");
+    let path = shelf.sound("Hit.wav", tone(4_800));
+    let (ears, told, whole) = heard(&path, 128.0);
+    assert!(whole);
+    let why = OwnSpeed::NoTempo {
+        why: NoTempo::TooShort,
+    };
+    assert_eq!(told, [PreviewTempo::Own { why }]);
+    assert_eq!(bits(&ears), bits(&plain(&path)));
+}
+
+#[test]
+fn a_sound_too_long_to_hold_plays_as_it_is_without_a_gap() {
+    let shelf = Shelfful::new("long");
+    let frames = usize::try_from(IN_TIME_BYTES / 8).expect("small") + 50_000;
+    let path = shelf.sound("Set 120bpm.wav", (0..frames).map(|at| (at % 997) as i16));
+    let (ears, told, whole) = heard(&path, 128.0);
+    assert!(whole);
+    let why = OwnSpeed::TooLong;
+    assert_eq!(told, [PreviewTempo::Own { why }]);
+    assert_eq!((ears.frames.len(), ears.starts), (frames, 1));
+    assert!(bits(&ears) == bits(&plain(&path)), "途切れも、重なりもない");
+}
+
+#[test]
+fn a_listener_that_has_enough_ends_it() {
+    let shelf = Shelfful::new("enough");
+    let path = shelf.sound("Loop.wav", clicks());
+    for song in [128.0, 150.0] {
+        let mut ears = Ears {
+            most: 10_000,
+            ..Ears::new()
+        };
+        let rate = SampleRate::new(RATE).expect("a rate");
+        let ended = play(&path).run_in_time((bpm(song), rate), &mut |_| {}, &mut ears);
+        assert!(!ended.expect("read"), "{song}");
+        assert!(ears.frames.len() < 20_000, "{song}: すぐにやめる");
+    }
+}

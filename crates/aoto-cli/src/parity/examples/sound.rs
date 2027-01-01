@@ -100,6 +100,7 @@ pub(crate) fn sound() -> Vec<(Request, bool)> {
                 change: PreviewChange {
                     level_db: Some(-20),
                     on_choosing: Some(true),
+                    follow_tempo: Some(true),
                 },
             },
             true,

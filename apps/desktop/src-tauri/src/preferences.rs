@@ -194,6 +194,7 @@ mod tests {
         let preview = PreviewSettings {
             level_db: -20,
             on_choosing: true,
+            follow_tempo: false,
         };
         Settings {
             audio,

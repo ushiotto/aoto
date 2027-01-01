@@ -25,7 +25,7 @@ use aoto_core::{Generation, SampleRate};
 use aoto_engine::preview::{Booth, Dial, Feeder, Level, Phase, Shift, LENT};
 use aoto_ipc::{
     AudioRefusal, AudioRefusalReason, Preview, PreviewChange, PreviewMeter, PreviewSettings,
-    PreviewSound, PreviewState, Refusal,
+    PreviewSound, PreviewState, PreviewTempo, Refusal,
 };
 
 use crate::audio_control::Controller;
@@ -68,6 +68,8 @@ struct Now {
     pulse: Pulse,
     /// 0 dBFS を超えても鳴らす。
     over: bool,
+    /// 曲のテンポに合わせるなら、どの速さで鳴らすか。
+    tempo: Option<PreviewTempo>,
     /// 声に渡してからの数と、そのレート。
     dial: Option<(Dial, SampleRate)>,
     outcome: Option<Outcome>,
@@ -94,7 +96,8 @@ impl Now {
 /// [`Previews::begin`] の答え。
 enum Begin {
     /// 読み始めてよい。
-    Go(Box<Pourer>),
+    /// 曲のテンポに合わせるかと、渡す口。
+    Go(bool, Box<Pourer>),
     /// 声に渡せる場所が、まだ空いていない。
     Wait,
     /// もう、鳴らす音ではない。
@@ -154,6 +157,7 @@ impl Previews {
                     peak_db: now.peak_db(),
                     samples_over_0db: look.map_or(0, |look| look.over),
                     gaps: look.map_or(0, |look| look.gaps),
+                    tempo: now.tempo,
                 }
             }),
         }
@@ -212,6 +216,7 @@ impl Previews {
             state: PreviewState::Reading,
             pulse: play.pulse(),
             over,
+            tempo: None,
             dial: None,
             outcome: None,
         };
@@ -268,7 +273,8 @@ impl Previews {
         if change == PreviewChange::default() {
             return refuse(
                 AudioRefusalReason::EmptyChange,
-                "sound-play-set needs something to change: --level or --on-choosing",
+                "sound-play-set needs something to change: --level, --on-choosing or \
+                 --follow-tempo",
             );
         }
         let wanted = change.applied_to(self.settings);
@@ -337,13 +343,23 @@ impl Previews {
         }
         now.dial = Some((dial, rate));
         self.reading = Some(Vigil::over(now.pulse.clone()));
-        Begin::Go(Box::new(Pourer {
-            feeder,
-            rate,
-            shift: None,
-            out: Vec::new(),
-            pulse: now.pulse.clone(),
-        }))
+        Begin::Go(
+            self.settings.follow_tempo,
+            Box::new(Pourer {
+                feeder,
+                rate,
+                shift: None,
+                out: Vec::new(),
+                pulse: now.pulse.clone(),
+            }),
+        )
+    }
+
+    /// 読むスレッドが、`turn` をどの速さで鳴らすかを決めた。まだ 1 つも鳴っていない。
+    fn paced(&mut self, turn: u32, tempo: PreviewTempo) {
+        if let Some(now) = self.now.as_mut().filter(|now| now.turn == turn) {
+            now.tempo = Some(tempo);
+        }
     }
 
     /// 読むスレッドが、`turn` から返った。
@@ -445,15 +461,23 @@ fn locked(audio: &Mutex<Controller>) -> MutexGuard<'_, Controller> {
 /// 頼まれた音 1 つを、終わりまで読む。もう最後の頼みでなければ、開きもしない。`audio` の錠は、読んでいるあいだは持たない。
 pub fn preview_through(audio: &Mutex<Controller>, errand: Errand) {
     let Errand { turn, play } = errand;
-    let mut pourer = loop {
+    let (follow, mut pourer) = loop {
         let begun = locked(audio).begin_preview(turn);
         match begun {
-            Begin::Go(pourer) => break pourer,
+            Begin::Go(follow, pourer) => break (follow, pourer),
             Begin::Wait => std::thread::sleep(PAUSE),
             Begin::Gone => return,
         }
     };
-    let read = play.run(&mut *pourer);
+    let song = play.song().filter(|_| follow);
+    let read = match song {
+        Some(song) => {
+            let rate = pourer.rate;
+            let mut told = |tempo| locked(audio).previews().0.paced(turn, tempo);
+            play.run_in_time((song, rate), &mut told, &mut *pourer)
+        }
+        None => play.run(&mut *pourer),
+    };
     let outcome = pourer.conclude(read);
     let whole = matches!(outcome, Outcome::Done);
     // 声が終わったと見えたときには、わけも分かっているように、列を閉じる前に伝える。
