@@ -72,7 +72,7 @@ fn the_tempo_is_found_once_and_then_told_without_reading_the_sound() {
     assert!((beat.bpm - 150.0).abs() < 0.5, "{beat:?}");
     let first = beat.first.expect("a place");
     assert!(first.abs_diff(4_800) < 480, "{beat:?}");
-    assert_eq!((found.sample_rate, &found.not_kept), (RATE, &None));
+    assert_eq!((found.shape.1, &found.not_kept), (RATE, &None));
     assert_eq!(tempo(&listed, unread()).expect("kept"), found);
     assert_eq!(everything(&listed.root), before);
     assert_eq!(kept(&listed, "tempos-").len(), 1);

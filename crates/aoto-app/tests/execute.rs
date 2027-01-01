@@ -547,6 +547,7 @@ fn locked_by(request: &Request, before: &Document) -> Option<PathBuf> {
         | Request::SoundFolders
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundTempo { .. }
         | Request::Export { .. }
         | Request::PresetLoad { .. }
         | Request::PresetRename { .. }
@@ -1827,7 +1828,7 @@ proptest! {
  | Request::ClipHear { .. }
                 | Request::RecordStart { .. } | Request::RecordStop { .. } | Request::SongRecordStart { .. } | Request::SongRecordStop { .. } | Request::SongRecordCancel { .. } | Request::TakeStatus { .. } | Request::MidiRead { .. } | Request::TakeList | Request::TakeDiscard { .. }
                 | Request::MonitorListen { .. } | Request::SoundPlay { .. } | Request::SoundStop | Request::MeterReset | Request::SoundPlaySet { .. } | Request::PresetList | Request::PresetSave { .. } | Request::PresetRename { .. } | Request::PresetDelete { .. } | Request::LibrarySet { .. }
-                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::Export { .. } => false,
+                | Request::SoundFolders | Request::SoundFolderAdd { .. } | Request::SoundFolderRemove { .. } | Request::SoundScan { .. } | Request::SoundSearch { .. } | Request::SoundOutline { .. } | Request::SoundTempo { .. } | Request::Export { .. } => false,
                 Request::Dispatch { .. }
                 | Request::Batch { .. } | Request::Touch { .. }
                 | Request::AssetsImport { .. }
@@ -1903,7 +1904,7 @@ proptest! {
                 // このアプリは、音のフォルダを持たない (あるときのことは `tests/sounds.rs`)。
                 Request::SoundFolders
                 | Request::SoundSearch { .. }
-                | Request::SoundOutline { .. } => {
+                | Request::SoundOutline { .. } | Request::SoundTempo { .. } => {
                     prop_assert!(false, "音のフォルダのないアプリで通りました: {:?}", request);
                 }
                 // 書き出しは、文書もほかのファイルも変えない。
@@ -2240,7 +2241,7 @@ proptest! {
                     | Request::PresetList
                     | Request::SoundFolders
                     | Request::SoundSearch { .. }
-                    | Request::SoundOutline { .. }
+                    | Request::SoundOutline { .. } | Request::SoundTempo { .. }
                     | Request::Export { .. }
                     | Request::ClipSlice { order: SliceOrder { dry_run: true, .. }, .. }
                     | Request::TableCut { order: TableCutOrder { dry_run: true, .. }, .. }
@@ -2642,6 +2643,7 @@ impl Workspace {
             | Request::SoundFolders
             | Request::SoundSearch { .. }
             | Request::SoundOutline { .. }
+            | Request::SoundTempo { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }

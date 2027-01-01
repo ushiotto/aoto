@@ -31,8 +31,8 @@ const NOWHERE: u64 = u64::MAX;
 /// 音 1 つの、推定したテンポ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tempo {
-    /// サンプリングレート。1 拍めは、このフレーム。
-    pub sample_rate: u32,
+    /// チャンネル数、サンプリングレート、長さ (フレーム)。
+    pub shape: (u16, u32, u64),
     /// 推定。分からなければ、そのわけ。
     pub beat: Result<Beat, NoBeat>,
     /// 控えられなかったなら、その理由。次に聞くときも、音を終わりまで読む。
@@ -51,11 +51,12 @@ pub(super) fn tempo<F: Files>(
     index: &Own,
     folders: &[PathBuf],
 ) -> Result<Tempo, OwnError> {
-    let (channels, sample_rate, _) = sound.shape();
+    let shape = sound.shape();
+    let (channels, sample_rate, _) = shape;
     let kept = TEMPOS.find(task, index, seen);
     if let Some(beat) = kept.and_then(|kept| decode(&kept)) {
         return Ok(Tempo {
-            sample_rate,
+            shape,
             beat,
             not_kept: None,
         });
@@ -71,7 +72,7 @@ pub(super) fn tempo<F: Files>(
     let beat = finder.map_or(Err(NoBeat::NoPulse), BeatFinder::finish);
     let not_kept = TEMPOS.keep(task, index, folders, seen, encode(&beat))?;
     Ok(Tempo {
-        sample_rate,
+        shape,
         beat,
         not_kept,
     })

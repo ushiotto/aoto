@@ -80,6 +80,7 @@ pub(crate) fn arguments(request: &Request) -> Vec<String> {
         SoundFolderAdd { path, expected } with expected => words(&["sound-folder-add", &path.to_string_lossy()]),
         SoundFolderRemove { path, expected } with expected => words(&["sound-folder-remove", &path.to_string_lossy()]),
         SoundScan { expected } with expected => words(&["sound-scan"]),
+        SoundTempo { path, seen } => words(&["sound-tempo", path.to_str().expect("a path"), "--seen", &seen.0]),
         SoundOutline { path, seen } => words(&["sound-outline", path.to_str().expect("a path"), "--seen", &seen.0]),
         Export { order } => export_words(order),
         SoundPlay { path, seen, over } => {

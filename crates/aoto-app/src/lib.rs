@@ -163,6 +163,7 @@ mod speaker;
 mod stems;
 pub mod surface;
 mod table_cuts;
+mod tempos;
 mod withheld;
 mod writing;
 

@@ -335,7 +335,7 @@ min_seconds?: number, max_seconds?: number,
 /**
  * サンプリングレート (Hz)。
  */
-sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "bounce", order: BounceOrder, 
+sample_rate?: number, channels?: number, } | { "op": "sound_outline", path: string, seen: SoundSeen, } | { "op": "sound_tempo", path: string, seen: SoundSeen, } | { "op": "export", order: ExportOrder, } | { "op": "bounce", order: BounceOrder, 
 /**
  * この文書のときだけ。JSON では `expected_document`。
  */

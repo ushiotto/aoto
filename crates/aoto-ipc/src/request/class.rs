@@ -114,6 +114,7 @@ impl Request {
             | Self::SoundFolders
             | Self::SoundSearch { .. }
             | Self::SoundOutline { .. }
+            | Self::SoundTempo { .. }
             | Self::Export { .. } => RequestClass::Check,
             Self::PresetSave { .. }
             | Self::PresetRename { .. }

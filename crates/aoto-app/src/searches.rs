@@ -119,6 +119,7 @@ impl App {
         }
         self.searches.push(Asked {
             id,
+            kind: JobKind::Sounds,
             request: request.clone(),
             progress,
             held: Some(search),
@@ -131,7 +132,7 @@ impl App {
     pub(crate) fn searched(&mut self, searched: Searched) -> Result<View, Error> {
         let Searched { id, outcome } = searched;
         let asked = self.searches.returned(&mut self.jobs, id)?;
-        let name = (id, JobKind::Sounds, asked.progress);
+        let name = (id, asked.kind, asked.progress);
         self.sounds_done(Line::Searches, &asked.request, name, outcome)
     }
 }

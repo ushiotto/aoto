@@ -123,7 +123,8 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::SoundFolderAdd { .. }
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. } => NEVER,
+        | Request::SoundOutline { .. }
+        | Request::SoundTempo { .. } => NEVER,
     }
 }
 

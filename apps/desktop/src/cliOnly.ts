@@ -29,6 +29,7 @@ export const cliOnlyRequests: Partial<Record<Request["op"], string>> = {
     "鍵盤の代わりに、同じ道へ流すもの。画面からの送り手は、つないだ機器そのもの (届いたものは、音声の設定の欄に出る)",
   sound_folders:
     "フォルダと索引の状態は、sound_search の答えにも入っている。画面は、欄を開いたときに 1 度探して、どちらも読む",
+  sound_tempo: "推定したテンポは、音を探す欄に、選んだ音の波形のあとで出す。それまでは CLI だけ",
   take_status:
     "録音の終わりを名前で待つためのもの。画面には、進みと結果が、アプリからひとりでに届く (src/api.ts の onRecordingChanged)",
 };

@@ -1294,6 +1294,14 @@
   },
   {
     "request": {
+      "op": "sound_tempo",
+      "path": "/Volumes/Sound disk/Drums/Loop 174bpm.wav",
+      "seen": "0123456789abcdef0123456789abcdef"
+    },
+    "line": "aoto --live sound-tempo --seen 0123456789abcdef0123456789abcdef '/Volumes/Sound disk/Drums/Loop 174bpm.wav'"
+  },
+  {
+    "request": {
       "op": "sound_play",
       "path": "/Volumes/Sound disk/Drums/Kick 1.wav",
       "seen": "0123456789abcdef0123456789abcdef",

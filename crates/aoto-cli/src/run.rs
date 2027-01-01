@@ -287,6 +287,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
         | Request::SoundOutline { .. }
+        | Request::SoundTempo { .. }
         | Request::SoundStop
         | Request::MeterReset
         | Request::SoundPlaySet { .. } => request,

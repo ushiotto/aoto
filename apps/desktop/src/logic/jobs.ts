@@ -130,6 +130,7 @@ const NAMES: Readonly<Record<JobKind, string>> = {
   sounds: "音の索引の読み込み",
   scan: "音のフォルダの確認",
   outline: "音の波形の読み込み",
+  tempo: "音のテンポの推定",
   export: "音の書き出し",
   bounce: "トラックのバウンス",
   table_cut: "音から切る表の作成",

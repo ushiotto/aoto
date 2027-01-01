@@ -590,12 +590,21 @@ fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
             path: path.into(),
             seen: seen.into(),
         });
+    let tempo = (
+        prop::sample::select(vec!["a.wav", "/x/é.wav"]),
+        "[0-9a-f]{0,4}",
+    )
+        .prop_map(|(path, seen)| Request::SoundTempo {
+            path: path.into(),
+            seen: seen.into(),
+        });
     prop_oneof![
         1 => Just(Request::SoundFolders),
         1 => add.boxed(),
         1 => remove.boxed(),
         1 => expected().prop_map(|expected| Request::SoundScan { expected }).boxed(),
         1 => outline.boxed(),
+        1 => tempo.boxed(),
         2 => search.boxed(),
     ]
 }

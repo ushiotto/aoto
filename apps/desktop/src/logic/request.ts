@@ -40,6 +40,7 @@ export type OutsideRequest = Extract<
       | "sound_scan"
       | "sound_search"
       | "sound_outline"
+      | "sound_tempo"
       | "sound_play"
       | "sound_stop"
       | "sound_play_set"

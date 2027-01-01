@@ -70,6 +70,7 @@ mod sounds;
 pub mod strategies;
 mod summary;
 mod table_cut;
+mod tempo;
 mod touch;
 mod version;
 mod view;
@@ -154,6 +155,7 @@ pub use summary::{
     SWUNG_POINTS,
 };
 pub use table_cut::{TableCutOrder, TableCutReport, TableCycle, TableSource, TableWave};
+pub use tempo::{NoTempo, SoundTempo, TempoEstimate, TempoMatch};
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };

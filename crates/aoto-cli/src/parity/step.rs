@@ -487,6 +487,7 @@ impl Rig {
             | Request::SoundFolders
             | Request::SoundSearch { .. }
             | Request::SoundOutline { .. }
+            | Request::SoundTempo { .. }
             | Request::Export { .. }
             | Request::PresetLoad { .. }
             | Request::PresetRename { .. }

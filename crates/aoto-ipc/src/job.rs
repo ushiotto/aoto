@@ -100,6 +100,8 @@ pub enum JobKind {
     Scan,
     /// 見つけた音を読んで、波形の絵にする。ほかの仕事とも、音のフォルダの仕事とも並んで進む ([`View::read`])。
     Outline,
+    /// 見つけた音を読んで、テンポを推定する。波形の絵と同じ列 ([`View::read`])。
+    Tempo,
     /// 音を書き出す。ほかのどの仕事とも並んで進む ([`View::export`])。
     Export,
     /// トラックの音を書き出して、新しいオーディオトラックにする。
@@ -134,6 +136,7 @@ impl JobKind {
             Self::Sounds => "sounds",
             Self::Scan => "scan",
             Self::Outline => "outline",
+            Self::Tempo => "tempo",
             Self::Export => "export",
             Self::Bounce => "bounce",
             Self::TableCut => "table_cut",

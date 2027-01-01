@@ -635,6 +635,7 @@ impl App {
         }
         self.exports.push(Asked {
             id,
+            kind: JobKind::Export,
             request: request.clone(),
             progress,
             held: Some(export),
@@ -647,7 +648,7 @@ impl App {
     pub(crate) fn exported(&mut self, done: Exported) -> Result<View, Error> {
         let Exported { id, outcome } = done;
         let asked = self.exports.returned(&mut self.jobs, id)?;
-        let name = (id, JobKind::Export, asked.progress);
+        let name = (id, asked.kind, asked.progress);
         self.beside_done(Line::Exports, &asked.request, name, outcome.map(exported))
     }
 }

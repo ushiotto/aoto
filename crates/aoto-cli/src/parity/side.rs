@@ -203,6 +203,10 @@ impl Side {
                 path: self.dir.join(path),
                 seen: self.sound_seen(path, seen),
             },
+            Request::SoundTempo { path, seen } => Request::SoundTempo {
+                path: self.dir.join(path),
+                seen: self.sound_seen(path, seen),
+            },
             Request::Export { order } => Request::Export {
                 order: ExportOrder {
                     out: self.dir.join(&order.out),

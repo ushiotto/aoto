@@ -58,7 +58,8 @@ export const isRead = (request: Request) =>
   request.op === "take_list" ||
   request.op === "preset_list" ||
   request.op === "sound_search" ||
-  request.op === "sound_outline";
+  request.op === "sound_outline" ||
+  request.op === "sound_tempo";
 
 export const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 

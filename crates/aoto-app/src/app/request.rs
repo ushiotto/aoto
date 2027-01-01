@@ -6,6 +6,7 @@ use crate::later::Later;
 use crate::midi_files::MidiWant;
 use crate::order::Asked;
 use crate::presets::{Act, Spot};
+use crate::reads::ReadFor;
 use crate::recovery::Gate;
 use crate::sounds::{Look, Seek};
 use crate::writing::Touching;
@@ -353,7 +354,8 @@ impl App {
             LibrarySet(folder, expected) begins expected => self.shelve(request, |_| Ok(Act::Choose(folder.clone())))?,
             SoundFolders() => self.search(request, Seek::Folders)?,
             SoundSearch(query, limit, after) => self.search(request, Seek::Sounds(sounds::query(query, *limit, after.as_ref())))?,
-            SoundOutline(path, seen) => self.outline(request, path, seen)?,
+            SoundOutline(path, seen) => self.read_sound(request, path, seen, ReadFor::Outline)?,
+            SoundTempo(path, seen) => self.read_sound(request, path, seen, ReadFor::Tempo)?,
             Export(order) => self.start_export(request, order, found)?,
             SoundFolderRemove(path, expected) begins expected => self.sound_folder_remove(request, path)?,
             SoundFolderAdd(path, expected) => self.look(request, *expected, Look::Add(path.clone()))?,
@@ -471,7 +473,7 @@ fn reaches_the_sound(request: &Request) -> bool {
         | Request::SoundFolderRemove { .. }
         | Request::SoundScan { .. }
         | Request::SoundSearch { .. }
-        | Request::SoundOutline { .. }
+        | Request::SoundOutline { .. } | Request::SoundTempo { .. }
         | Request::Export { .. } => false,
         // 編集・Undo・Redo はプロジェクトを、再生のコマンドは再生の状態を変える。
         // バッチは、中のコマンドがいくつあっても 1 つの依頼なので、渡すのも 1 度。

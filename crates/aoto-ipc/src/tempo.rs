@@ -1,0 +1,123 @@
+//! 音から推定したテンポ。言うだけで、何も決めない: 使うかどうかは、人が決める。
+//!
+//! ここにあるのは型だけ。推定するのは `aoto_pcm::BeatFinder`。
+
+use aoto_core::Bpm;
+use serde::{Deserialize, Serialize};
+
+use crate::{SoundSeen, SoundShape};
+
+/// 見つけた音 1 つの、テンポ (`sound_tempo` の答え)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SoundTempo {
+    /// 頼まれた音。
+    pub path: String,
+    pub seen: SoundSeen,
+    pub shape: SoundShape,
+    /// 名前に書いてあるテンポ ([`crate::SoundEntry::named_bpm`])。あれば、推定より先に見せる。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub named_bpm: Option<Bpm>,
+    pub estimate: TempoEstimate,
+    /// 名前のテンポから見た、推定。どちらかがなければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub beside_name: Option<TempoMatch>,
+    /// 答えを控えられなかったなら、その理由。次に頼まれたときも、音を終わりまで読む。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub not_kept: Option<String>,
+}
+
+/// 推定したテンポと 1 拍め。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum TempoEstimate {
+    Known {
+        bpm: Bpm,
+        /// 半分と倍。推定は、ここを取り違えやすいので、いつも添える。
+        half: Bpm,
+        double: Bpm,
+        /// 小節の頭とみなした、はじめの拍のフレーム (音のはじめが 0)。ゆっくりふくらむ音では、テンポは分かっても、場所は
+        /// 分からない: 項目ごと出ない。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+        first_frame: Option<u64>,
+        /// 終わりまで同じテンポ。`false` なら、テンポがゆれていて、`bpm` は平均。
+        steady: bool,
+    },
+    Unknown {
+        why: NoTempo,
+    },
+}
+
+/// テンポが分からないわけ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum NoTempo {
+    /// 比べられるだけの長さがない。
+    TooShort,
+    /// くり返しが見つからない。
+    NoPulse,
+    /// 打音がなく、ゆっくりふくらむだけ。
+    Soft,
+    /// 半分でも倍でもない 2 つのテンポが、同じくらい合う。
+    Torn { one: Bpm, other: Bpm },
+    /// テンポが動きすぎる。
+    Wandering,
+}
+
+/// 名前のテンポから見た、推定したテンポ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum TempoMatch {
+    /// 1 % までの違い。
+    Same,
+    /// 推定が、名前の半分。
+    Half,
+    /// 推定が、名前の倍。
+    Double,
+    Different,
+}
+
+impl TempoMatch {
+    /// `named` から見た `found`。
+    #[must_use]
+    pub fn of(named: Bpm, found: Bpm) -> Self {
+        let near = |bpm: f64| (found.get() - bpm).abs() <= bpm * 0.01;
+        if near(named.get()) {
+            Self::Same
+        } else if near(named.get() / 2.0) {
+            Self::Half
+        } else if near(named.get() * 2.0) {
+            Self::Double
+        } else {
+            Self::Different
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_half_and_a_double_are_told_from_another_tempo() {
+        let bpm = Bpm::clamped;
+        for (found, expected) in [
+            (174.0, TempoMatch::Same),
+            (175.7, TempoMatch::Same),
+            (172.3, TempoMatch::Same),
+            (175.8, TempoMatch::Different),
+            (87.0, TempoMatch::Half),
+            (348.0, TempoMatch::Double),
+            (116.0, TempoMatch::Different),
+        ] {
+            assert_eq!(TempoMatch::of(bpm(174.0), bpm(found)), expected, "{found}");
+        }
+    }
+}
