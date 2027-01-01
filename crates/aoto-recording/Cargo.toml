@@ -11,6 +11,8 @@ rtrb = "0.4"
 
 [dev-dependencies]
 aoto-cases.workspace = true
+# どのクレートのテストとも、同じ aoto-core を使う (aoto-harness の tests/shared_features.rs)。
+aoto-core = { workspace = true, features = ["proptest"] }
 # 境を出すのは本物のエンジン: 頼みから、テイクの最初のサンプルまでを、通しで確かめる。
 aoto-engine.workspace = true
 assert_no_alloc = { version = "1", default-features = false }

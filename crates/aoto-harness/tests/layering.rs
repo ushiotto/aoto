@@ -26,7 +26,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &["clap", "proptest", "serde", "thiserror", "ts-rs"],
     ),
     // テストだけが使う (`[dev-dependencies]` にだけ書く)。どの層の表にも足さない。
-    ("aoto-cases", &["proptest"]),
+    // rustix・serde・serde_json は、feature をそろえるためだけ (その Cargo.toml)。
+    ("aoto-cases", &["proptest", "rustix", "serde", "serde_json"]),
     // これも、テストだけが使う: ディスクの身代わり。`Files` を知るので、aoto-file の上。
     ("aoto-props", &["aoto-file"]),
     ("aoto-audiofile", &["thiserror"]),
