@@ -329,3 +329,65 @@ fn a_jump_wakes_the_reader() {
         assert!(resting.join().expect("rests"));
     });
 }
+
+/// 塊の終わり近くから 4 オクターブ上で始まるクリップは、次の塊まで 0.04 秒しかない。鳴っているあいだの休みが長いと遅れ、短ければ遅れない。
+/// 止まっているあいだは、長く休む。
+#[test]
+fn the_reader_looks_often_only_while_something_plays() {
+    let fast = |name: &str, budget| {
+        let rig = Rig::new(name, budget);
+        let view = handle(&rig.state, &Request::Show).expect("show");
+        let clip = aoto_core::ClipRef::Clip {
+            clip: view.project.tracks[0].song[1].clip.id,
+        };
+        for command in [
+            Command::ClipSetSound {
+                track: 1.into(),
+                scene: clip,
+                param: aoto_core::ClipParam::Transpose,
+                value: 48.0,
+            },
+            Command::ClipSetStart {
+                track: 1.into(),
+                scene: clip,
+                frame: 3 * PIECE_FRAMES as u64 - 300,
+            },
+            // 刻みの、すぐあとで始まる。
+            Command::ArrangeMove {
+                track: 1.into(),
+                placement: 2.into(),
+                start: SongPosition::Beats(4.002),
+                to_track: None,
+            },
+        ] {
+            rig.run(&Request::dispatch(command));
+        }
+        rig.tick();
+        rig
+    };
+    let pause = |rig: &Rig| rig.state.audio().long_sounds().step().expect("goes on");
+    let [whole, often, seldom] = [
+        ("long-fast-whole", SAMPLE_BUDGET_BYTES),
+        ("long-fast-often", 0),
+        ("long-fast-seldom", 0),
+    ]
+    .map(|(name, budget)| fast(name, budget));
+    assert_eq!(pause(&often).as_millis(), 50, "止まっている");
+    for rig in [&whole, &often, &seldom] {
+        rig.run(&Request::dispatch(Command::TransportStart));
+        rig.tick();
+    }
+    assert!(pause(&often).as_millis() <= 10, "鳴っている");
+    let expected = whole.play(240);
+    let mut found = Vec::new();
+    for _ in 0..240 {
+        found.extend(often.play(1));
+    }
+    assert!(expected == found);
+    assert_eq!(late(&often), 0);
+    seldom.play(240);
+    assert!(late(&seldom) > 0, "50 ms ごとでは、間に合わない");
+    often.run(&Request::dispatch(Command::TransportStop));
+    often.tick();
+    assert_eq!(pause(&often).as_millis(), 50, "止めた");
+}

@@ -274,7 +274,7 @@ impl Controller {
         let heard = (document.session().project(), document.samples());
         let files = files.clone();
         self.long.reading().follow(files, heard, (rate, at));
-        self.long.wake();
+        self.long.wake(state.playing());
         self.look_ahead_at = now.saturating_add(LOOK_AHEAD_MS);
     }
 

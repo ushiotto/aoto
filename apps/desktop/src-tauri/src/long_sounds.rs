@@ -2,15 +2,17 @@
 //!
 //! この錠は、`app` と `audio` の錠の内側で取ることがある。だから、**持ったまま読まない**: 答えないドライブで止まるのは、読むスレッドだけ。
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::Reading;
 
-/// 読むものがないときに、次に見るまで。塊 4 つぶん先まで頼まれているので、これで遅れることはない。
+/// 曲が動いているとき、読むものがなくなってから、次に見るまで。ふつうは塊 4 つぶん (2.7 秒) 先まで頼まれているが、高くして速く読むクリップは、
+/// 次の塊まで 0.04 秒しかないことがある。
 const PAUSE: Duration = Duration::from_millis(5);
 
-/// 少しずつ読む音が、1 つもないとき。
+/// 止まっているか、少しずつ読む音が 1 つもないとき。始まるときも跳ぶときも、呼ばれる ([`LongSounds::wake`])。
 const REST: Duration = Duration::from_millis(50);
 
 /// 読み手が止まっていないかを見回る間。
@@ -21,6 +23,8 @@ pub struct LongSounds {
     /// 急ぐものができたか。休んでいるスレッドを起こす。
     rung: Mutex<bool>,
     bell: Condvar,
+    /// 曲が動いているか。
+    rolls: AtomicBool,
     began: Instant,
 }
 
@@ -30,6 +34,7 @@ impl Default for LongSounds {
             reading: Mutex::default(),
             rung: Mutex::default(),
             bell: Condvar::new(),
+            rolls: AtomicBool::new(false),
             began: Instant::now(),
         }
     }
@@ -46,7 +51,8 @@ impl LongSounds {
             let mut reading = self.reading();
             let errand = reading.next(self.began.elapsed());
             let Some(errand) = errand else {
-                return Some(if reading.is_idle() { REST } else { PAUSE });
+                let quiet = reading.is_idle() || !self.rolls.load(Ordering::Relaxed);
+                return Some(if quiet { REST } else { PAUSE });
             };
             errand
         };
@@ -71,8 +77,9 @@ impl LongSounds {
         *woken.unwrap_or_else(PoisonError::into_inner).0 = false;
     }
 
-    /// 休んでいるなら、すぐ見させる。待たない。
-    pub fn wake(&self) {
+    /// 休んでいるなら、すぐ見させる。待たない。`rolls` は、曲が動いているか。
+    pub fn wake(&self, rolls: bool) {
+        self.rolls.store(rolls, Ordering::Relaxed);
         *self.rung.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.bell.notify_all();
     }
