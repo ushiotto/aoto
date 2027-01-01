@@ -28,7 +28,7 @@ use aoto_core::MAX_TRACKS;
 use aoto_pcm::{Piece, SoundKey};
 pub use feed::Late;
 use rtrb::{Consumer, Producer, RingBuffer};
-pub use starts::starts;
+pub use starts::{starts, AHEAD_SECONDS};
 
 /// どの音の、何番めの塊か。同じファイルなら、いくつのクリップが鳴らしていても同じ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
