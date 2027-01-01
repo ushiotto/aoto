@@ -1,7 +1,6 @@
 // トラックの曲の並びが、表示 (`View`) にそろっているか。無い並びは null (src/logic/heldSongs.ts が、届くまで読む)。DOM に依存しない。
 import type {
   Asset,
-  AssetState,
   PlacementSummary,
   ProjectSummary,
   SampleState,
@@ -11,6 +10,7 @@ import type {
   TrackSummary,
   TransportSettings,
 } from "../types";
+import type { DrawnDisk } from "./onDisk";
 import type { Timed } from "./timed";
 
 /**
@@ -28,11 +28,10 @@ export type DrawnProject = Omit<ProjectSummary, "tempo" | "transport" | "tracks"
   tracks: DrawnTrack[];
   assets?: readonly Asset[];
 };
-export type DrawnView = Omit<SentView, "project" | "samples" | "asset_files"> & {
+export type DrawnView = Omit<SentView, "project" | "samples" | "on_disk"> & {
   project: DrawnProject;
   samples?: readonly SampleState[];
-  asset_files?: readonly AssetState[];
-};
+} & DrawnDisk;
 
 /** 並びの無いトラックがあるか。 */
 export const lacksPlacements = ({ tracks }: DrawnProject): boolean =>

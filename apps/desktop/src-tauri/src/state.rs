@@ -10,6 +10,7 @@ use aoto_core::Session;
 use aoto_ipc::{Meters, Numbered, Numbers, Opened, PlayheadChange, Request, View, Windowed};
 
 use crate::audio_control::Controller;
+use crate::seeing::Seeing;
 use crate::{audio_control, deck, jobs, midi, performing, reopening, silence};
 
 pub struct AppState {
@@ -36,6 +37,8 @@ pub struct AppState {
     pub last: reopening::Desk,
     /// 取り戻す作業のプロジェクトを、答えないドライブで見ているスレッドの数 ([`crate::looking`])。
     pub looking: Arc<AtomicUsize>,
+    /// 画面への答えに載せる音声ファイルの状態を見る側 ([`crate::seeing`])。
+    pub seeing: Seeing,
 }
 
 /// `app` の錠の中にあるもの: アプリと、そこから取り出した表示に番号を付ける側。番号は、錠を持っている者だけが、取り出した順に付けられる。
@@ -119,6 +122,7 @@ impl AppState {
             silence: silence::Silence::default(),
             last: reopening::Desk::default(),
             looking: Arc::default(),
+            seeing: Seeing::default(),
         }
     }
 
@@ -193,7 +197,7 @@ impl AppState {
         let (written, refused) = (app.number(written), app.writing_refused());
         drop(app);
         let written = written.into_iter();
-        let written = written.map(|(view, request)| (view.as_news(), request));
+        let written = written.map(|(view, request)| (self.seeing.finish(view), request));
         (written.collect(), refused)
     }
 

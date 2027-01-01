@@ -34,9 +34,11 @@ impl App {
         }
         let place = self.keeping.as_ref().map(Keeping::shared);
         Some(Arc::new(Look::new(
+            self.document.id(),
             Arc::clone(&self.files),
             place,
             self.document.path().map(Path::to_owned),
+            Arc::clone(&self.looks),
         )))
     }
 

@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::Result as Io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -22,21 +23,27 @@ use super::tests::dispatch;
 use super::AppState;
 
 /// テストが、来ないものを待っているとみなすまで。
-const DEADLINE: Duration = Duration::from_secs(60);
-const ANY: Expected = Expected::NOTHING;
+pub(super) const DEADLINE: Duration = Duration::from_secs(60);
+pub(super) const ANY: Expected = Expected::NOTHING;
 
 /// `drive` というフォルダだけが、頼まれているあいだ、触ったスレッドを返さないディスク。
 #[derive(Clone, Default)]
-struct Silent(Arc<(Mutex<bool>, Condvar)>);
+pub(super) struct Silent(Arc<(Mutex<bool>, Condvar)>, Arc<AtomicBool>);
 
 impl Silent {
-    fn hush(&self, silent: bool) {
+    pub(super) fn hush(&self, silent: bool) {
         *self.0 .0.lock().expect("lock") = silent;
         self.0 .1.notify_all();
     }
 
+    /// 次に触ったスレッドを、落とす。
+    pub(super) fn break_once(&self) {
+        self.1.store(true, Ordering::SeqCst);
+    }
+
     fn touch(&self, path: &Path) {
         if path.components().any(|own| own.as_os_str() == "drive") {
+            assert!(!self.1.swap(false, Ordering::SeqCst), "a broken look");
             let silent = self.0 .0.lock().expect("lock");
             let woken = self.0 .1.wait_timeout_while(silent, DEADLINE, |own| *own);
             drop(woken.expect("lock"));
@@ -76,17 +83,17 @@ impl Over for Silent {
 }
 
 /// `drive` と `here` のあるフォルダと、保存を 1 つに 1 本のスレッドで書くアプリ本体。
-struct Bench {
-    folder: aoto_cases::Folder,
-    drive: Silent,
-    state: Arc<AppState>,
+pub(super) struct Bench {
+    pub(super) folder: aoto_cases::Folder,
+    pub(super) drive: Silent,
+    pub(super) state: Arc<AppState>,
     /// 終わった保存について、画面に知らせること。
-    told: Receiver<Told>,
+    pub(super) told: Receiver<Told>,
 }
 
 impl Bench {
     /// `drive/song.aoto` には、前の起動の、保存していない作業 (テンポ 77) が残っている。
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let folder = aoto_cases::Folder::new(name);
         for own in ["drive", "here"] {
             std::fs::create_dir(folder.join(own)).expect("a folder");
@@ -135,12 +142,12 @@ impl Bench {
         }
     }
 
-    fn ask(&self, request: &Request) -> Result<View, aoto_ipc::Refusal> {
+    pub(super) fn ask(&self, request: &Request) -> Result<View, aoto_ipc::Refusal> {
         answer(&self.state, request, None).map(aoto_ipc::Numbered::into_view)
     }
 
     /// `drive/mine.aoto` を、いま開いているファイルにして、保存していない編集を 1 つ足す。
-    fn on_the_drive(&self) -> PathBuf {
+    pub(super) fn on_the_drive(&self) -> PathBuf {
         let song = self.folder.join("drive/mine.aoto");
         self.ask(&save(Some(song.clone()))).expect("saved");
         assert_eq!(self.told.recv_timeout(DEADLINE), Ok(Told::Nothing));
@@ -148,7 +155,7 @@ impl Bench {
         song
     }
 
-    fn here(&self) -> PathBuf {
+    pub(super) fn here(&self) -> PathBuf {
         self.folder.join("here/song.aoto")
     }
 }
@@ -161,7 +168,7 @@ fn save(path: Option<PathBuf>) -> Request {
     }
 }
 
-fn tempo(bpm: f64) -> Request {
+pub(super) fn tempo(bpm: f64) -> Request {
     dispatch(Command::TempoSet { bpm })
 }
 

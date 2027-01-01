@@ -1,6 +1,6 @@
 //! いまの文書の、音声ファイルのフォルダを開いたまま持つもの ([`Keeping`])。開き直して比べるのは、アプリの錠の外 ([`crate::later`])。
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use aoto_file::assets::{Kept, Seen};
 use aoto_file::Files;
@@ -22,6 +22,10 @@ impl Shared {
 
     pub(crate) fn kept(&self) -> &Kept {
         &self.kept
+    }
+
+    pub(crate) fn to_kept(&self) -> Weak<Kept> {
+        Arc::downgrade(&self.kept)
     }
 
     pub(crate) fn is(&self, other: &Self) -> bool {

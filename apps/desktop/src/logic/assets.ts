@@ -79,12 +79,16 @@ export function assetRequest(aim: AssetAim, current: View, path: string): Docume
     : { ...aim, ...believed };
 }
 
-const STATES: Readonly<Record<AssetStatus, string>> = {
+const STATES: Readonly<Record<Seen, string>> = {
+  looking: "調べています",
   ok: "あり",
   missing: "見つからない",
   changed: "中身が違う",
   unreadable: "読めない",
 };
+
+/** まだ見ていないことも、状態の 1 つ: 「あり」とは言わない。 */
+type Seen = AssetStatus | "looking";
 
 /** 一覧の 1 行。 */
 export interface AssetRow {
@@ -97,9 +101,11 @@ export interface AssetRow {
   whyKept: string | null;
 }
 
+const isBroken = (state: Seen): boolean => state !== "ok" && state !== "looking";
+
 /** ファイル 1 つの状態。`sure` は、中身まで確かめて、よかったか。 */
 interface Condition {
-  state: AssetStatus;
+  state: Seen;
   sure: boolean;
 }
 
@@ -108,7 +114,7 @@ function conditionsOf(view: View, checked: Checked | null): ReadonlyMap<AssetId,
   const states = checkedFor(checked, view)?.states;
   return new Map(
     (view.project.assets ?? []).map(({ id }) => {
-      const now = seenState(view, id) ?? "ok";
+      const now = seenState(view, id) ?? "looking";
       const known = states?.get(id);
       // いま見える状態は、あるかと長さだけ。中身は、確かめたときの結果で言う。
       const state = now === "ok" ? (known ?? now) : now;
@@ -139,7 +145,7 @@ export function assetRows(view: View, checked: Checked | null): AssetRow[] {
   const { assets = [] } = view.project;
   const conditions = conditionsOf(view, checked);
   const rows = assets.map((asset): AssetRow => {
-    const { state, sure } = conditions.get(asset.id) ?? { state: "ok", sure: false };
+    const { state, sure } = conditions.get(asset.id) ?? { state: "looking", sure: false };
     const users = usersOf(view.project, asset.id);
     const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーも、パッドも、クリップも使っていない";
     const used = users.length === 0 ? unused : users.map(({ name }) => name).join("、");
@@ -147,16 +153,18 @@ export function assetRows(view: View, checked: Checked | null): AssetRow[] {
       asset,
       detail: `${formatText(asset.source)} · ${used}`,
       state: `${STATES[state]}${sure ? " (中身も確認済み)" : ""}`,
-      broken: state !== "ok",
+      broken: isBroken(state),
       whyKept: whyKept(view, users),
     };
   });
   return [...rows.filter(({ broken }) => broken), ...rows.filter(({ broken }) => !broken)];
 }
 
-/** 下の帯のしるし (`使えない音声ファイル 2 件`)。すべて使えるなら null。 */
+/** 下の帯のしるし (`使えない音声ファイル 2 件`)。音声ファイルのあるドライブが答えなければ、そう言う。言うことがなければ null。 */
 export function assetMark(view: View | null, checked: Checked | null): string | null {
   if (view === null) return null;
-  const count = Array.from(conditionsOf(view, checked).values()).filter(({ state }) => state !== "ok").length;
-  return count === 0 ? null : `使えない音声ファイル ${count} 件`;
+  const count = Array.from(conditionsOf(view, checked).values()).filter(({ state }) => isBroken(state)).length;
+  const broken = count === 0 ? [] : [`使えない音声ファイル ${count} 件`];
+  const waiting = view.looking === undefined ? [] : ["音声ファイルのドライブの答えを待っています"];
+  return [...broken, ...waiting].join("・") || null;
 }

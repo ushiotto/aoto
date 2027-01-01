@@ -25,16 +25,26 @@ pub const BEAT_TEMPOS: (f64, f64) = (60.0, 220.0);
 /// 大きいほう: うなりの周期を、拍と取り違えない。
 const LEAD: f64 = 0.3;
 const SOFT_LEAD: f64 = 2.5;
-/// 打音の裏づけがなく、増え方が拍のこれより広い幅に散らばる音は、拍の場所を言えない ([`bar::spread`])。
-const SOFT: f64 = 0.23;
+/// くり返しがこれより強いか、打音が 1 秒にこれより多ければ、打音の裏づけがあるのと同じに扱う。うなりは、0.7 と 0.1 まで。
+const STRONG: f64 = 0.8;
+const BUSY: f64 = 1.0;
+/// 裏づけのない音は、ふつうの増え方 1 つが平均のこの倍より大きく (うなりは 6 ほど、和音は 10 ほど)、増え方が拍のこれより狭い幅に
+/// 収まり ([`bar::spread`])、くり返しがこれより強いときだけ、テンポを言う。
+const RISE: f64 = 8.5;
+const SOFT: f64 = 0.31;
+const FAINT: f64 = 0.2;
+/// 打音のない音の増え方が、これより広ければ、テンポは言えても、1 拍めの場所は言えない。
+const PLACED: f64 = 0.17;
+/// 拍のところの 1 度の増え方が、これより長くかかるときも (点の数。25 ms にならしたあとで 60 ms)。
+const SHARP: usize = 12;
 
 /// 推定した、テンポと 1 拍め。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Beat {
     /// もとのテンポ。ゆれる音 (`steady` が `false`) では、平均。
     pub bpm: f64,
-    /// 小節の頭とみなした、はじめの拍のフレーム。
-    pub first: u64,
+    /// 小節の頭とみなした、はじめの拍のフレーム。ゆっくりふくらむ音では、テンポは分かっても、場所は分からない (`None`)。
+    pub first: Option<u64>,
     /// 終わりまで、同じテンポの拍に合っている。
     pub steady: bool,
 }
@@ -101,10 +111,22 @@ impl BeatFinder {
         let readings = bar::readings(&curve, span.clone(), &pulses);
         let reading = readings.first().ok_or(NoBeat::NoPulse)?;
         let hits = hits.finish();
-        let (beat, confirmed) = grid::fit(&curve, (span.start, reading), &hits, (frames, rate))?;
+        let fit = grid::fit(&curve, (span.start, reading), &hits, (frames, rate))?;
+        let mut beat = fit.beat;
         let heard = curve.whole.get(span).unwrap_or_default();
-        if !confirmed && bar::spread(heard, reading.beat) > SOFT {
+        // 小節の頭に打音が見つからなくても、くり返しがとても強いか (つぶれて切れ目のないキック)、打音がたくさんあれば、拍のある音。
+        let seconds = frames as f64 / f64::from(rate.hz());
+        let busy = hits.len() as f64 > seconds * BUSY;
+        let struck = fit.confirmed || busy;
+        let backed = struck || pulse.strength > STRONG;
+        let spread = bar::spread(heard, reading.beat);
+        let swells = curve::usual_hit(heard) > RISE && spread < SOFT && pulse.strength > FAINT;
+        if !backed && !swells {
             return Err(NoBeat::Soft);
+        }
+        // 強いくり返しが裏づけるのは、テンポだけ。
+        if !struck && (spread > PLACED || fit.width > SHARP) {
+            beat.first = None;
         }
         // 半分と倍と、ゆれの中の隣のテンポは、別の答えに数えない。
         let rival = readings.iter().find(|it| {
@@ -113,7 +135,7 @@ impl BeatFinder {
                 .iter()
                 .all(|octave| (times / octave - 1.0).abs() > 0.05)
         });
-        let least = if confirmed { LEAD } else { SOFT_LEAD };
+        let least = if backed { LEAD } else { SOFT_LEAD };
         match rival.filter(|it| reading.score - it.score < least) {
             Some(rival) => Err(NoBeat::Torn {
                 one: period::tempo(reading.beat),

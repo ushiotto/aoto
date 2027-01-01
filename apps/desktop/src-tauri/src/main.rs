@@ -62,6 +62,9 @@ mod scroll;
 mod scroll_tests;
 #[cfg(test)]
 mod search_tests;
+mod seeing;
+#[cfg(test)]
+mod seeing_tests;
 mod silence;
 mod state;
 #[cfg(test)]
@@ -154,6 +157,10 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (state, saves) = state.with_saves();
     let rung = state.audio().previews().0.connect();
     state.launch_audio();
+    state.seeing.told_to({
+        let handle = handle.clone();
+        move |seen| answers::tell_sounds_seen(&handle, &seen)
+    });
     // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
     let inputs = midi_devices::CoreMidi::new();
     state
