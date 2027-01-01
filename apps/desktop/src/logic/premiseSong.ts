@@ -6,6 +6,7 @@ import { sameLines, sameSongs, sameSpans } from "./songSpans";
 import { sameRange } from "./songRuler";
 import { endOfSong } from "./songSight";
 import { changesOf, sameChangeAt, sameChanges } from "./songSignature";
+import { sameTempos } from "./songTempo";
 
 /** 曲に置く操作。 */
 type PutCommand = Extract<SentCommand, { type: "arrange_scene" | "arrange_add" }>;
@@ -80,7 +81,10 @@ const isTime = (command: SentCommand): command is TimeCommand =>
 const holdsTime = ({ type }: TimeCommand, { seen, now }: Between): boolean =>
   sameRange(seen.transport.loop, now.transport.loop) &&
   (type === "arrange_insert_time" ||
-    (sameSongs(seen, now) && sameLines(seen, now) && sameChanges(changesOf(seen), changesOf(now))));
+    (sameSongs(seen, now) &&
+      sameLines(seen, now) &&
+      sameChanges(changesOf(seen), changesOf(now)) &&
+      sameTempos(seen, now)));
 
 type SignatureCommand = Extract<
   SentCommand,

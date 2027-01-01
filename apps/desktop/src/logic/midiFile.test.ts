@@ -84,10 +84,11 @@ describe("MIDI ファイルのトラック", () => {
   });
 
   it("置いたあとも、入らなかったものを言う", () => {
-    const placed = { track: 1, scene: 1, fit: { ...FIT, cut: 1 }, extras: ["program" as const] };
+    const placed = { track: 1, scene: 1, fit: { ...FIT, cut: 1 }, extras: ["program" as const], tempo_changes: 2 };
+    expect(placedNews({ ...placed, tempo_changes: 0 }).notes).toEqual(["音色は入らない"]);
     expect(placedNews(placed)).toEqual({
       text: "12 ノートを置きました",
-      notes: ["音色は入らない"],
+      notes: ["音色は入らない", "途中のテンポの変化 2 個は入れていない"],
       warnings: ["1 個は、クリップの終わりで切れる"],
     });
   });

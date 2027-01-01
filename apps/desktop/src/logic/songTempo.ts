@@ -1,6 +1,6 @@
 // 途中で変わる曲のテンポ: 拍と時間の換算と、鳴らし続けたときにいる拍。Rust の `Tempo` (crates/aoto-core/src/song_time.rs) と、ループを
 // 折り返すエンジンの時計にあたる。どちらも `SONG_PLACES` の表と突き合わせる (songTempo.test.ts)。DOM に依存しない。
-import type { Project } from "../types";
+import type { Project, TempoChange } from "../types";
 import { tempoAtStart } from "./timed";
 
 /** 拍 `start` から先のテンポ。 */
@@ -27,15 +27,27 @@ export function songTempo(atStart: number, changes: readonly { at: number; bpm: 
   return song;
 }
 
+const NONE: readonly TempoChange[] = [];
+/** 途中のテンポの変化。ないときは届かない。プロジェクトを丸ごと受け取る: 一部だけを渡すと、黙って落とす。 */
+export const tempoChangesOf = ({ tempos = NONE }: Project): readonly TempoChange[] => tempos;
+
+const same = (song: SongTempo, atStart: number, changes: readonly TempoChange[]): boolean =>
+  song[0].bpm === atStart &&
+  song.length === changes.length + 1 &&
+  changes.every(({ at, bpm }, index) => song[index + 1]?.start === at && song[index + 1]?.bpm === bpm);
+
 let known = songTempo(120);
-/**
- * `project` のテンポ。同じテンポなら、いつも同じものを返す: 描き直しても、effect は動き直さない。
- * 途中の変化は、まだアプリから届かない (#306)。
- */
+/** `project` のテンポ。同じテンポなら、いつも同じものを返す: 描き直しても、effect は動き直さない。 */
 export function tempoOf(project: Project): SongTempo {
-  const bpm = tempoAtStart(project);
-  if (known[0].bpm !== bpm) known = songTempo(bpm);
+  const [bpm, changes] = [tempoAtStart(project), tempoChangesOf(project)];
+  if (!same(known, bpm, changes)) known = songTempo(bpm, changes);
   return known;
+}
+
+/** テンポの変化が、どちらの中身でも同じか。 */
+export function sameTempos(seen: Project, now: Project): boolean {
+  const [a, b] = [tempoChangesOf(seen), tempoChangesOf(now)];
+  return a.length === b.length && a.every(({ at, bpm }, index) => b[index]?.at === at && b[index]?.bpm === bpm);
 }
 
 /** 曲の頭から `beat` 拍までの時間 (ミリ秒)。 */

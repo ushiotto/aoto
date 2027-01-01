@@ -29,4 +29,9 @@ test("the beat without the turns counts every lap, over the changes inside", () 
 test("the same tempo is the same song, so that nothing starts again when it is drawn again", () => {
   expect(tempoOf(project({ tempo: 97.5 }))).toBe(tempoOf(project({ tempo: 97.5 })));
   expect(msTo(tempoOf(project({ tempo: 60 })), 3)).toBe(3000);
+  const changing = (at: number, bpm: number) => tempoOf(project({ tempo: 60, tempos: [{ at, bpm }] }));
+  expect(changing(2, 120)).toBe(changing(2, 120));
+  // 場所だけ、速さだけが変わっても、別の曲。
+  expect([changing(2, 120), changing(1, 120), changing(1, 30)].map((own) => msTo(own, 3))).toEqual([2500, 2000, 5000]);
+  expect(msTo(tempoOf(project({ tempo: 60 })), 3)).toBe(3000);
 });

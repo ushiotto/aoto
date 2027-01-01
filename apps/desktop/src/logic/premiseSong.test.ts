@@ -150,4 +150,7 @@ test("a range is not taken out of a song whose changes became others", () => {
   const seen = at(change(8, 3));
   const sent = (now: Project) => [command].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen, now }));
   expect([sent(at(change(8, 3))), sent(SEEN), sent(at(change(9, 3)))]).toEqual([[true], [false], [false]]);
+  // テンポの変化も同じ。
+  const paced = (tempos: Project["tempos"]) => sent({ ...seen, tempos });
+  expect([paced([]), paced([{ at: 2, bpm: 90 }])]).toEqual([[true], [false]]);
 });

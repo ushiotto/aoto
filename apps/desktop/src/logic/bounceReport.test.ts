@@ -79,6 +79,18 @@ test("how the track it came from was silenced is told while the bounce is the ne
   expect(bounceNews(off, false).notes).toEqual([]);
 });
 
+test("in a song whose tempo changes, the news says at which tempo the sound was made, or that it will not follow", () => {
+  const changing = viewOf(PLACED);
+  const now = { ...changing, project: { ...changing.project, tempos: [{ at: 4, bpm: 90 }] } };
+  const first = (own: View, report: BounceReport) => bounceNews(ended(own, report), true).notes[0];
+  const clipAt = { ...REPORT, scene: 1, tempo: 137.504 };
+  expect(first(now, clipAt)).toBe("曲の頭のテンポ (137.5 BPM) の音");
+  expect(first(now, REPORT)).toBe("途中でテンポが変わるので、あとでテンポを変えても、この音はついていかない");
+  // 変化が鳴らしたところより後ろの曲と、変わらない曲では、言うことがない。
+  const undo = "Undo 1 回で戻る (音声ファイルは残る)";
+  expect([first(now, { ...REPORT, tempo: 137.5 }), first(changing, clipAt)]).toEqual([undo, undo]);
+});
+
 test("what the removed track took with it is told with the news, while the bounce is the newest edit", () => {
   const now = { ...viewOf(PLACED), bounced: REPORT, dropped_mappings: [MAPPING] };
   const end = ended(now);

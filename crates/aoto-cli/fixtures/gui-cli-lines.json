@@ -4917,6 +4917,57 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "tempo_change_set",
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        },
+        "bpm": 92.5
+      }
+    },
+    "line": "aoto --live tempo-change-set 9:1:0 92.5"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_set",
+        "at": 40.5,
+        "bpm": 174
+      }
+    },
+    "line": "aoto --live tempo-change-set 40.5 174"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_move",
+        "from": 40.5,
+        "to": {
+          "bar": 12,
+          "beat": 1,
+          "tick": 0
+        }
+      }
+    },
+    "line": "aoto --live tempo-change-move 40.5 12:1:0"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_remove",
+        "at": 32
+      }
+    },
+    "line": "aoto --live tempo-change-remove 32"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "loop_set",
         "start": {
           "bar": 2,
@@ -9272,6 +9323,65 @@
       "expected_revision": 12
     },
     "line": "aoto --live signature-change-remove 32 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_set",
+        "at": {
+          "bar": 9,
+          "beat": 1,
+          "tick": 0
+        },
+        "bpm": 92.5
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live tempo-change-set 9:1:0 92.5 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_set",
+        "at": 40.5,
+        "bpm": 174
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live tempo-change-set 40.5 174 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_move",
+        "from": 40.5,
+        "to": {
+          "bar": 12,
+          "beat": 1,
+          "tick": 0
+        }
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live tempo-change-move 40.5 12:1:0 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "tempo_change_remove",
+        "at": 32
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live tempo-change-remove 32 --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

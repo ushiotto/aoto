@@ -122,6 +122,68 @@ proptest! {
     }
 }
 
+/// 小節の途中で 2 度テンポの変わる曲に録る。鍵は、聞こえたところの拍に置かれ、置いたクリップを同じところで鳴らすと、弾いたときと同じ音がする。
+#[test]
+fn notes_played_over_changes_of_tempo_land_on_the_beats_that_sounded() {
+    let mut song = session(120.0);
+    for (at, bpm) in [(1.5, 60.0), (2.5, 240.0)] {
+        let change = Command::TempoChangeSet { at: at.into(), bpm };
+        song.dispatch(&change).expect("a change");
+    }
+    let mut rig = Rig::of(song);
+    // 1 拍は、24,000、48,000、12,000 フレーム: 変わるのは 36,000 と 84,000 フレームめ、小節の終わりは 102,000。
+    let keys = [
+        (30_000, 40_000, 60),
+        (80_000, 90_000, 64),
+        (96_000, 99_000, 67),
+    ];
+    let pressed = keys
+        .iter()
+        .flat_map(|(from, to, pitch)| [key(*from, *pitch, Some(90)), key(*to, *pitch, None)]);
+    hand_over(&rig, pressed.collect());
+    rig.app.execute(&start(1)).expect("started");
+    rig.run(Command::TransportStart);
+    rig.play(100);
+    rig.app.execute(&STOP).expect("stopping");
+    rig.play(3_500);
+    assert!(rig.app.view().note_recording.is_none());
+    let clip = rig.clip(0);
+    assert_eq!(clip.length_beats, 4.0);
+    let wanted = [
+        (1.25, 1.5 + 4.0 / 48.0),
+        (1.5 + 44.0 / 48.0, 3.0),
+        (3.5, 3.75),
+    ];
+    assert_eq!(clip.notes().len(), wanted.len());
+    for (note, (start, end)) in clip.notes().iter().zip(wanted) {
+        let told = (note.start, note.start + note.length);
+        assert!(
+            (told.0 - start).abs() < 1e-4 && (told.1 - end).abs() < 1e-4,
+            "{told:?} is not {start} to {end}"
+        );
+    }
+
+    let mut again = Rig::of(rig.app.document().session().clone());
+    again.run(Command::TransportStop);
+    again.run(Command::TransportSeek {
+        position: aoto_core::SongPosition::Beats(0.0),
+    });
+    again.run(Command::ClipLaunch {
+        track: 1.into(),
+        scene: 1.into(),
+    });
+    again.run(Command::TransportStart);
+    again.play(2_200);
+    let [played, clip] =
+        [&rig, &again].map(|rig| rig.deck.0.lock().expect("stage").out[..102_000 * 2].to_vec());
+    assert!(played.iter().any(|own| own.abs() > 1e-4), "nothing sounded");
+    let apart = played
+        .iter()
+        .zip(&clip)
+        .position(|(a, b)| a.to_bits() != b.to_bits());
+    assert_eq!(apart.map(|at| at / 2), None);
+}
+
 /// 重ねると、鳴っているクリップの、弾いたところに入る。何周めで弾いても。
 #[test]
 fn an_overdub_lands_where_the_clip_was_when_it_was_played() {
