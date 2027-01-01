@@ -1,6 +1,6 @@
 //! 線が動かしている先の、いま鳴っている値 ([`Lines`])。つまみは、しまってある値ではなく、ここから始まる (#585)。
 
-use aoto_core::{BeatRange, Beats, LineTarget, Mapping, Moment, ParamValue, Runtime};
+use aoto_core::{BeatRange, Beats, LineTarget, Mapping, Moment, Movers, ParamValue};
 use aoto_ipc::Heard;
 
 use crate::App;
@@ -9,7 +9,7 @@ use crate::App;
 /// そのあいだに線が動いたぶんだけ、聞こえている値とずれる。
 pub(super) struct Lines {
     heard: Heard,
-    runtime: Runtime,
+    movers: Movers,
     song: Beats,
 }
 
@@ -22,7 +22,11 @@ impl Lines {
         let range = session.project().transport.loop_range.active();
         let turns = range.filter(|own| heard.rolling && heard.position == own.end());
         Some(Self {
-            runtime: session.runtime_as_of(&heard.launches),
+            movers: Movers::of(
+                session.project(),
+                &session.runtime_as_of(&heard.launches),
+                &heard.launches,
+            ),
             song: turns.map_or(heard.position, BeatRange::start),
             heard,
         })
@@ -33,8 +37,7 @@ impl Lines {
         let (track, target): (_, LineTarget) = mapping.line_target()?;
         let moment = Moment {
             project: app.document().session().project(),
-            runtime: &self.runtime,
-            report: &self.heard.launches,
+            movers: &self.movers,
             song: self.song,
             rolling: self.heard.rolling,
         };

@@ -693,24 +693,34 @@ fn line_value(
     )
 }
 
+/// 点の時刻。
+fn tick(own: &EnvelopePoint) -> u64 {
+    Beats::from_f64(own.beat).map_or(u64::MAX, Beats::ticks)
+}
+
+/// `points` のうち、`at` での値を決めるもの: 最後に通った点 (なければ、ない) と、次に来る点 (同じ tick のものは、どれも)。
+pub(crate) fn around(points: &[EnvelopePoint], at: Beats) -> &[EnvelopePoint] {
+    let after = points.partition_point(|own| tick(own) <= at.ticks());
+    let (_, ahead) = points.split_at(after);
+    let next = ahead.first().map(tick);
+    let same = ahead.iter().take_while(|own| Some(tick(own)) == next);
+    let end = after + same.count();
+    points.get(after.saturating_sub(1)..end).unwrap_or_default()
+}
+
 /// `target` を動かす線 `points` の、頭から `at` のところの値。はじめの点より前は、はじめの点の値。点がなければ `None`。
 ///
 /// 値の計算は、線を書くとき・線の途中に時間を入れるときと同じもの ([`stroke`])。エンジンは、区間ごとに作っておいた式で鳴らす
 /// (`aoto-engine` の `envelope/line.rs`): 同じ値になることは、そこのテストが確かめる。
 #[must_use]
 pub fn value_on(target: LineTarget, points: &[EnvelopePoint], at: Beats) -> Option<ParamValue> {
-    let tick = |own: &EnvelopePoint| Beats::from_f64(own.beat).map_or(u64::MAX, Beats::ticks);
-    let after = points.partition_point(|own| tick(own) <= at.ticks());
-    let (passed, ahead) = points.split_at(after);
-    // 1 tick より近い点は、あとのものだけが残る。
-    let next = ahead.first().map(tick);
-    let next = ahead
-        .iter()
-        .take_while(|own| Some(tick(own)) == next)
-        .last();
-    let Some(own) = passed.last() else {
-        return Some(next?.value);
+    let near = around(points, at);
+    let passed = near.first().filter(|own| tick(own) <= at.ticks());
+    let Some(own) = passed else {
+        return Some(near.last()?.value);
     };
+    // 1 tick より近い点は、あとのものだけが残る。
+    let next = near.last().filter(|own| tick(own) > at.ticks());
     let knot = |own: &EnvelopePoint| (tick(own), own.value, own.shape);
     Some(stroke::between(
         target,
