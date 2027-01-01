@@ -679,12 +679,11 @@ fn only_the_removal_module_takes_names_off_the_disk() {
 const CHANGING_TEMPOS: [&str; 3] = ["with_tempo(", "Tempo::changing(", "TempoMap::new("];
 
 /// それを作ってよいところと、わけ。
-const TEMPO_MAKERS: [(&str, &str); 4] = [
+const TEMPO_MAKERS: [(&str, &str); 3] = [
     (
         "crates/aoto-core/src/song_time.rs",
         "プロジェクトの並びから作る、ただ 1 つのところ",
     ),
-    ("crates/aoto-core/src/time.rs", "並びの型"),
     ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
     (
         "crates/aoto-engine/src/plan/planner.rs",

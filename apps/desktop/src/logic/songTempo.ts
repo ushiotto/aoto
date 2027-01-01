@@ -27,9 +27,8 @@ export function songTempo(atStart: number, changes: readonly { at: number; bpm: 
   return song;
 }
 
-const NONE: readonly TempoChange[] = [];
 /** 途中のテンポの変化。ないときは届かない。プロジェクトを丸ごと受け取る: 一部だけを渡すと、黙って落とす。 */
-export const tempoChangesOf = ({ tempos = NONE }: Project): readonly TempoChange[] => tempos;
+export const tempoChangesOf = ({ tempos }: Project): readonly TempoChange[] => tempos ?? [];
 
 const same = (song: SongTempo, atStart: number, changes: readonly TempoChange[]): boolean =>
   song[0].bpm === atStart &&
@@ -47,7 +46,7 @@ export function tempoOf(project: Project): SongTempo {
 /** テンポの変化が、どちらの中身でも同じか。 */
 export function sameTempos(seen: Project, now: Project): boolean {
   const [a, b] = [tempoChangesOf(seen), tempoChangesOf(now)];
-  return a.length === b.length && a.every(({ at, bpm }, index) => b[index]?.at === at && b[index]?.bpm === bpm);
+  return a.length === b.length && a.every(({ at, bpm }, index) => b[index]?.at === at && b[index].bpm === bpm);
 }
 
 /** 曲の頭から `beat` 拍までの時間 (ミリ秒)。 */

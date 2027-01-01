@@ -7,7 +7,7 @@ export const sentTime = (project: Pick<Project, "tempo" | "transport">) => ({
   transport: { ...project.transport, time_signature: signatureAtStart(project) },
 });
 /** 拍子とテンポの変化は、ある曲でだけ届く。 */
-export const sentChanges = ({ signatures = [], tempos = [] }: Partial<Pick<Project, "signatures" | "tempos">>) => ({
+export const sentChanges = (signatures: Project["signatures"] = [], tempos: Project["tempos"] = []) => ({
   ...(tempos.length > 0 && { tempos }),
   ...(signatures.length > 0 && { signatures }),
 });

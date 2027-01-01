@@ -98,9 +98,23 @@ const holdsSignature = (command: SignatureCommand, { seen, now }: Between): bool
     ? sameChangeAt(seen, now, command.from) && sameChangeAt(seen, now, command.to)
     : sameChangeAt(seen, now, command.at);
 
+type TempoChanging = "tempo_change_set" | "tempo_change_remove" | "tempo_change_move";
+type TempoCommand = Extract<SentCommand, { type: TempoChanging }>;
+/** 途中のテンポの変化。どれかが替わっていたら、触らない。 */
+const isTempo = (command: SentCommand): command is TempoCommand =>
+  ["tempo_change_set", "tempo_change_remove", "tempo_change_move"].includes(command.type);
+
 export type SongCommand =
-  SignatureCommand | TimeCommand | PutCommand | MoveCommand | OffsetCommand | FadeCommand | SeveralCommand;
+  | TempoCommand
+  | SignatureCommand
+  | TimeCommand
+  | PutCommand
+  | MoveCommand
+  | OffsetCommand
+  | FadeCommand
+  | SeveralCommand;
 export const isSong = (command: SentCommand): command is SongCommand =>
+  isTempo(command) ||
   isSignature(command) ||
   isTime(command) ||
   isPut(command) ||
@@ -109,6 +123,7 @@ export const isSong = (command: SentCommand): command is SongCommand =>
   isFade(command) ||
   isSeveral(command);
 export function holdsSong(command: SongCommand, between: Between): boolean {
+  if (isTempo(command)) return sameTempos(between.seen, between.now);
   if (isSignature(command)) return holdsSignature(command, between);
   if (isTime(command)) return holdsTime(command, between);
   if (isPut(command)) return holdsPut(command, between);

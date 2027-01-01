@@ -126,7 +126,7 @@ export function summarize(whole: Given, open?: ClipId | null): Project {
   const { open: _, signatures, tempos, ...bareWhole } = { open: undefined, ...whole };
   const { lines, ...bare } = whole.master;
   const master = { ...bare, ...(lines && { lines: lines.map((line) => lineOf(line)) }) };
-  const project = { ...bareWhole, ...sentChanges({ signatures, tempos }), tracks, master };
+  const project = { ...bareWhole, ...sentChanges(signatures, tempos), tracks, master };
   return opening(project, open === undefined ? (wholesIn(project)[0]?.id ?? null) : open);
 }
 

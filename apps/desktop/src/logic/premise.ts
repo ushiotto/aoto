@@ -113,7 +113,7 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
       return sameClip(command, between) && sameClipSound(command, between);
     case "mapping_add":
       return isMappable(now, command.target);
-    // 何も指さない操作。asset_* と、表にする音と、途中のテンポの Command は、画面からは送らない (src/cliOnly.ts)。
+    // 何も指さない操作。asset_* と、表にする音の Command は、画面からは送らない (src/cliOnly.ts)。
     case "track_add":
     case "audio_track_add":
     case "return_add":
@@ -142,9 +142,6 @@ function holds(command: Exclude<SentCommand, Elsewhere>, between: Between): bool
     case "asset_replace":
     case "track_set_table":
     case "track_clear_table":
-    case "tempo_change_set":
-    case "tempo_change_remove":
-    case "tempo_change_move":
       return true;
     default:
       // 書いていない種類があると、ここで型が通らない。

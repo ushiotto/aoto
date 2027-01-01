@@ -151,6 +151,14 @@ test("a range is not taken out of a song whose changes became others", () => {
   const sent = (now: Project) => [command].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen, now }));
   expect([sent(at(change(8, 3))), sent(SEEN), sent(at(change(9, 3)))]).toEqual([[true], [false], [false]]);
   // テンポの変化も同じ。
-  const paced = (tempos: Project["tempos"]) => sent({ ...seen, tempos });
+  const paced = (tempos: NonNullable<Project["tempos"]>) => sent({ ...seen, tempos });
   expect([paced([]), paced([{ at: 2, bpm: 90 }])]).toEqual([[true], [false]]);
+});
+
+test("a change of the tempo is touched only while they are all as they were seen", () => {
+  const seen = { ...SEEN, tempos: [{ at: 8, bpm: 90 }] };
+  const command: ScreenCommand = { type: "tempo_change_move", from: 8, to: 12 };
+  const sent = (now: Project) => [command].filter((one) => isSong(one)).map((one) => holdsSong(one, { seen, now }));
+  expect([sent({ ...seen, tempos: [{ at: 8, bpm: 90 }] }), sent(SEEN)]).toEqual([[true], [false]]);
+  expect(sent({ ...seen, tempos: [{ at: 8, bpm: 91 }] })).toEqual([false]);
 });
