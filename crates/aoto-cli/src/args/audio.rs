@@ -1,5 +1,6 @@
 //! 音声デバイスと MIDI、試し聴き。
 
+use crate::args::keys::KeyAction;
 use crate::args::preset::PresetAction;
 use crate::args::sound::SoundAction;
 use crate::args::take::TakeAction;
@@ -64,6 +65,8 @@ pub(crate) enum AudioAction {
     Preset(PresetAction),
     #[command(flatten)]
     Sound(SoundAction),
+    #[command(flatten)]
+    Keys(KeyAction),
     /// (--live のみ) 音声の流れを、いまの設定で開き直す
     AudioRestart,
     /// (--live のみ) MIDI の入力の状態を JSON で表示する。"midi" に、つながっている入力 ("ports": "id"、名前、使っているか、
@@ -171,6 +174,7 @@ impl AudioAction {
             Self::Take(action) => action.request(expected),
             Self::Preset(action) => action.request(expected)?,
             Self::Sound(action) => action.request(expected)?,
+            Self::Keys(action) => action.request(expected),
             Self::AudioRestart => Request::audio_restart(),
             Self::MidiStatus => Request::MidiStatus,
             Self::MidiSet { inputs } => Request::midi_set(midi_inputs(inputs)),

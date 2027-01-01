@@ -13,6 +13,7 @@ export const BROWSER_KEYS = [
     areas: ["browser"],
     repeat: true,
     typing: true,
+    fixed: "dialog",
     produces: { kind: "ui", reason: PICK, build: local("next") },
   },
   {

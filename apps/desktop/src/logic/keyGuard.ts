@@ -3,25 +3,11 @@ import { FILE_CLI } from "./cliFiles";
 import { hasCliLine } from "./cliOrder";
 import { AREA_NAMES, formatChord } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
+import { isArea } from "./localOp";
 import { appliesIn, type Area, type Chord, type Operation } from "./keyPress";
 
-const CONCRETE_AREAS: readonly Area[] = [
-  "global",
-  "grid",
-  "song",
-  "roll",
-  "velocity",
-  "clip",
-  "lane",
-  "line",
-  "warp",
-  "slice",
-  "table",
-  "lfo",
-  "browser",
-  "chain",
-  "dialog",
-];
+/** 名前のある場所すべて ([`AREA_NAMES`] は、場所を足すと、書くまで型が通らない)。 */
+const CONCRETE_AREAS: readonly Area[] = ["global", ...Object.keys(AREA_NAMES).filter((name) => isArea(name))];
 
 /** 検査のために見る、操作の形 (表の行と同じ。Command の名前は、ただの文字列として見る)。 */
 interface Declared {

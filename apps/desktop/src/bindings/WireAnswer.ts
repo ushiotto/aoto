@@ -16,6 +16,7 @@ import type { ExportReport } from "./ExportReport";
 import type { Imported } from "./Imported";
 import type { Job } from "./Job";
 import type { JobId } from "./JobId";
+import type { KeyReport } from "./KeyReport";
 import type { LaunchSettings } from "./LaunchSettings";
 import type { LeftBehind } from "./LeftBehind";
 import type { LineDetail } from "./LineDetail";
@@ -295,6 +296,10 @@ presets?: PresetReport,
  * 音のフォルダの依頼の答え ([`View::sounds`])。
  */
 sounds?: SoundReport, 
+/**
+ * キーの依頼 (`keys_*`) の答え ([`View::keys`])。
+ */
+keys?: KeyReport, 
 /**
  * 進んでいる、音のフォルダの仕事 ([`View::scan`])。
  */

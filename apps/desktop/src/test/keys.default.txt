@@ -1,0 +1,796 @@
+a | - | song lane line | song_line
+a | - (all offered) | song lane line | song_line = {"type":"local","op":"toggle_line"}
+a | button | song lane line | song_line
+a | button (all offered) | song lane line | song_line = {"type":"local","op":"toggle_line"}
+cmd+a | - | song | placement_all
+cmd+a | - | roll velocity | note_all
+cmd+a | - | lane line | envelope_all
+cmd+a | - (all offered) | song | placement_all = {"type":"local","op":"select_all"}
+cmd+a | - (all offered) | roll velocity | note_all = {"type":"local","op":"select_all"}
+cmd+a | - (all offered) | lane line | envelope_all = {"type":"local","op":"select_all"}
+cmd+a | button | song | placement_all
+cmd+a | button | roll velocity | note_all
+cmd+a | button | lane line | envelope_all
+cmd+a | button (all offered) | song | placement_all = {"type":"local","op":"select_all"}
+cmd+a | button (all offered) | roll velocity | note_all = {"type":"local","op":"select_all"}
+cmd+a | button (all offered) | lane line | envelope_all = {"type":"local","op":"select_all"}
+cmd+c | - | grid | clip_lift = {"type":"lift","lifted":{"way":"copy","clip":50,"from":{"track":10,"scene":1}}}
+cmd+c | - | roll velocity | note_copy
+cmd+c | - (all offered) | grid | clip_lift = {"type":"lift","lifted":{"way":"copy","clip":50,"from":{"track":10,"scene":1}}}
+cmd+c | - (all offered) | roll velocity | note_copy
+cmd+c | button | grid | clip_lift = {"type":"lift","lifted":{"way":"copy","clip":50,"from":{"track":10,"scene":1}}}
+cmd+c | button | roll velocity | note_copy
+cmd+c | button (all offered) | grid | clip_lift = {"type":"lift","lifted":{"way":"copy","clip":50,"from":{"track":10,"scene":1}}}
+cmd+c | button (all offered) | roll velocity | note_copy
+cmd+d | - | grid | clip_duplicate
+cmd+d | - | track | track_duplicate
+cmd+d | - | scene | scene_duplicate
+cmd+d | - | song | placement_duplicate
+cmd+d | - | roll velocity | note_duplicate
+cmd+d | - (all offered) | grid | clip_duplicate
+cmd+d | - (all offered) | track | track_duplicate = {"type":"local","op":"duplicate"}
+cmd+d | - (all offered) | scene | scene_duplicate = {"type":"local","op":"duplicate"}
+cmd+d | - (all offered) | song | placement_duplicate = {"type":"local","op":"duplicate"}
+cmd+d | - (all offered) | roll velocity | note_duplicate
+cmd+d | button | grid | clip_duplicate
+cmd+d | button | track | track_duplicate
+cmd+d | button | scene | scene_duplicate
+cmd+d | button | song | placement_duplicate
+cmd+d | button | roll velocity | note_duplicate
+cmd+d | button (all offered) | grid | clip_duplicate
+cmd+d | button (all offered) | track | track_duplicate = {"type":"local","op":"duplicate"}
+cmd+d | button (all offered) | scene | scene_duplicate = {"type":"local","op":"duplicate"}
+cmd+d | button (all offered) | song | placement_duplicate = {"type":"local","op":"duplicate"}
+cmd+d | button (all offered) | roll velocity | note_duplicate
+cmd+shift+d | - | grid | clip_to_song
+cmd+shift+d | - (all offered) | grid | clip_to_song
+cmd+shift+d | button | grid | clip_to_song
+cmd+shift+d | button (all offered) | grid | clip_to_song
+cmd+e | - | song | placement_split
+cmd+e | - (all offered) | song | placement_split = {"type":"local","op":"split"}
+cmd+e | button | song | placement_split
+cmd+e | button (all offered) | song | placement_split = {"type":"local","op":"split"}
+cmd+shift+e | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+cmd+shift+e | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | export_open = {"type":"export"}
+i | - | roll velocity | note_invert
+i | - (all offered) | roll velocity | note_invert
+i | button | roll velocity | note_invert
+i | button (all offered) | roll velocity | note_invert
+cmd+i | - | song | song_time_insert
+cmd+i | - (all offered) | song | song_time_insert = {"type":"local","op":"time_insert"}
+cmd+i | button | song | song_time_insert
+cmd+i | button (all offered) | song | song_time_insert = {"type":"local","op":"time_insert"}
+cmd+shift+m | - | grid | clip_create
+cmd+shift+m | - | scene | scene_insert
+cmd+shift+m | - (all offered) | grid | clip_create
+cmd+shift+m | - (all offered) | scene | scene_insert = {"type":"local","op":"insert"}
+cmd+shift+m | button | grid | clip_create
+cmd+shift+m | button | scene | scene_insert
+cmd+shift+m | button (all offered) | grid | clip_create
+cmd+shift+m | button (all offered) | scene | scene_insert = {"type":"local","op":"insert"}
+cmd+n | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+n | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | new = new
+cmd+o | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+o | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | open = open
+cmd+q | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+q | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+r | - | roll velocity | note_reverse
+r | - (all offered) | roll velocity | note_reverse
+r | button | roll velocity | note_reverse
+r | button (all offered) | roll velocity | note_reverse
+cmd+s | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+s | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save = save
+cmd+shift+s | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+shift+s | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | save_as = save_as
+cmd+u | - | roll velocity | note_quantize
+cmd+u | - (all offered) | roll velocity | note_quantize
+cmd+u | button | roll velocity | note_quantize
+cmd+u | button (all offered) | roll velocity | note_quantize
+cmd+v | - | grid | clip_paste
+cmd+v | - | roll velocity | note_paste
+cmd+v | - (all offered) | grid | clip_paste
+cmd+v | - (all offered) | roll velocity | note_paste
+cmd+v | button | grid | clip_paste
+cmd+v | button | roll velocity | note_paste
+cmd+v | button (all offered) | grid | clip_paste
+cmd+v | button (all offered) | roll velocity | note_paste
+cmd+w | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+w | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | close = close
+cmd+x | - | grid | clip_cut = {"type":"lift","lifted":{"way":"move","clip":50,"from":{"track":10,"scene":1}}}
+cmd+x | - | roll velocity | note_cut
+cmd+x | - (all offered) | grid | clip_cut = {"type":"lift","lifted":{"way":"move","clip":50,"from":{"track":10,"scene":1}}}
+cmd+x | - (all offered) | roll velocity | note_cut
+cmd+x | button | grid | clip_cut = {"type":"lift","lifted":{"way":"move","clip":50,"from":{"track":10,"scene":1}}}
+cmd+x | button | roll velocity | note_cut
+cmd+x | button (all offered) | grid | clip_cut = {"type":"lift","lifted":{"way":"move","clip":50,"from":{"track":10,"scene":1}}}
+cmd+x | button (all offered) | roll velocity | note_cut
+cmd+z | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | undo
+cmd+z | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | undo
+cmd+z | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | undo
+cmd+z | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | undo
+cmd+shift+z | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | redo
+cmd+shift+z | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | redo
+cmd+shift+z | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | redo
+cmd+shift+z | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | redo
+0 | - | song line | song_whole
+0 | - | clip warp slice | wave_whole
+0 | - (all offered) | song line | song_whole = {"type":"local","op":"zoom_whole"}
+0 | - (all offered) | clip warp slice | wave_whole = {"type":"local","op":"zoom_whole"}
+0 | button | song line | song_whole
+0 | button | clip warp slice | wave_whole
+0 | button (all offered) | song line | song_whole = {"type":"local","op":"zoom_whole"}
+0 | button (all offered) | clip warp slice | wave_whole = {"type":"local","op":"zoom_whole"}
+cmd+1 | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_session = {"type":"page","song":false}
+cmd+1 | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_session = {"type":"page","song":false}
+cmd+1 | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_session = {"type":"page","song":false}
+cmd+1 | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_session = {"type":"page","song":false}
+cmd+2 | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_song = {"type":"page","song":true}
+cmd+2 | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_song = {"type":"page","song":true}
+cmd+2 | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_song = {"type":"page","song":true}
+cmd+2 | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | page_song = {"type":"page","song":true}
+Space | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | play_stop
+Space | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | play_stop
+, | - | song | song_line_back
+, | - (all offered) | song | song_line_back = {"type":"local","op":"line_back"}
+, | button | song | song_line_back
+, | button (all offered) | song | song_line_back = {"type":"local","op":"line_back"}
+cmd+, | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+cmd+, | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | preferences = {"type":"preferences"}
+. | - | song | song_line_next
+. | - (all offered) | song | song_line_next = {"type":"local","op":"line_next"}
+. | button | song | song_line_next
+. | button (all offered) | song | song_line_next = {"type":"local","op":"line_next"}
+cmd+/ | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+cmd+/ | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | shortcuts = {"type":"shortcuts"}
+- | - | song line | song_zoom_out
+- | - | clip warp slice | wave_zoom_out
+- | - (all offered) | song line | song_zoom_out = {"type":"local","op":"zoom_out"}
+- | - (all offered) | clip warp slice | wave_zoom_out = {"type":"local","op":"zoom_out"}
+- | button | song line | song_zoom_out
+- | button | clip warp slice | wave_zoom_out
+- | button (all offered) | song line | song_zoom_out = {"type":"local","op":"zoom_out"}
+- | button (all offered) | clip warp slice | wave_zoom_out = {"type":"local","op":"zoom_out"}
+= | - | song line | song_zoom_in
+= | - | clip warp slice | wave_zoom_in
+= | - (all offered) | song line | song_zoom_in = {"type":"local","op":"zoom_in"}
+= | - (all offered) | clip warp slice | wave_zoom_in = {"type":"local","op":"zoom_in"}
+= | button | song line | song_zoom_in
+= | button | clip warp slice | wave_zoom_in
+= | button (all offered) | song line | song_zoom_in = {"type":"local","op":"zoom_in"}
+= | button (all offered) | clip warp slice | wave_zoom_in = {"type":"local","op":"zoom_in"}
++ | - | song line | song_zoom_in
++ | - | clip warp slice | wave_zoom_in
++ | - (all offered) | song line | song_zoom_in = {"type":"local","op":"zoom_in"}
++ | - (all offered) | clip warp slice | wave_zoom_in = {"type":"local","op":"zoom_in"}
++ | button | song line | song_zoom_in
++ | button | clip warp slice | wave_zoom_in
++ | button (all offered) | song line | song_zoom_in = {"type":"local","op":"zoom_in"}
++ | button (all offered) | clip warp slice | wave_zoom_in = {"type":"local","op":"zoom_in"}
+shift++ | - | song line | song_zoom_in
+shift++ | - | clip warp slice | wave_zoom_in
+shift++ | - (all offered) | song line | song_zoom_in = {"type":"local","op":"zoom_in"}
+shift++ | - (all offered) | clip warp slice | wave_zoom_in = {"type":"local","op":"zoom_in"}
+shift++ | button | song line | song_zoom_in
+shift++ | button | clip warp slice | wave_zoom_in
+shift++ | button (all offered) | song line | song_zoom_in = {"type":"local","op":"zoom_in"}
+shift++ | button (all offered) | clip warp slice | wave_zoom_in = {"type":"local","op":"zoom_in"}
+[ | - | roll velocity | note_halve
+[ | - (all offered) | roll velocity | note_halve
+[ | button | roll velocity | note_halve
+[ | button (all offered) | roll velocity | note_halve
+] | - | roll velocity | note_double
+] | - (all offered) | roll velocity | note_double
+] | button | roll velocity | note_double
+] | button (all offered) | roll velocity | note_double
+ArrowLeft | - | grid | slot_select
+ArrowLeft | - | track | track_previous
+ArrowLeft | - | song | song_pick
+ArrowLeft | - | roll | note_nudge
+ArrowLeft | - | clip chain | param_step
+ArrowLeft | - | lane line | envelope_step
+ArrowLeft | - | warp | warp_marker_step
+ArrowLeft | - | slice | slice_step
+ArrowLeft | - | table | table_range_step
+ArrowLeft | - | lfo | lfo_step
+ArrowLeft | - | browser | sound_stop
+ArrowLeft | - | pads | pad_left
+ArrowLeft | - (all offered) | grid | slot_select
+ArrowLeft | - (all offered) | track | track_previous = {"type":"local","op":"previous"}
+ArrowLeft | - (all offered) | song | song_pick = {"type":"local","op":"pick_back"}
+ArrowLeft | - (all offered) | roll | note_nudge
+ArrowLeft | - (all offered) | clip chain | param_step
+ArrowLeft | - (all offered) | lane line | envelope_step
+ArrowLeft | - (all offered) | warp | warp_marker_step
+ArrowLeft | - (all offered) | slice | slice_step = {"type":"local","op":"move_back"}
+ArrowLeft | - (all offered) | table | table_range_step = {"type":"local","op":"move_back"}
+ArrowLeft | - (all offered) | lfo | lfo_step
+ArrowLeft | - (all offered) | browser | sound_stop = {"type":"local","op":"stop"}
+ArrowLeft | - (all offered) | pads | pad_left = {"type":"local","op":"pick_back"}
+ArrowLeft | button | grid | slot_select
+ArrowLeft | button | track | track_previous
+ArrowLeft | button | song | song_pick
+ArrowLeft | button | roll | note_nudge
+ArrowLeft | button | clip chain | param_step
+ArrowLeft | button | lane line | envelope_step
+ArrowLeft | button | warp | warp_marker_step
+ArrowLeft | button | slice | slice_step
+ArrowLeft | button | table | table_range_step
+ArrowLeft | button | lfo | lfo_step
+ArrowLeft | button | browser | sound_stop
+ArrowLeft | button | pads | pad_left
+ArrowLeft | button (all offered) | grid | slot_select
+ArrowLeft | button (all offered) | track | track_previous = {"type":"local","op":"previous"}
+ArrowLeft | button (all offered) | song | song_pick = {"type":"local","op":"pick_back"}
+ArrowLeft | button (all offered) | roll | note_nudge
+ArrowLeft | button (all offered) | clip chain | param_step
+ArrowLeft | button (all offered) | lane line | envelope_step
+ArrowLeft | button (all offered) | warp | warp_marker_step
+ArrowLeft | button (all offered) | slice | slice_step = {"type":"local","op":"move_back"}
+ArrowLeft | button (all offered) | table | table_range_step = {"type":"local","op":"move_back"}
+ArrowLeft | button (all offered) | lfo | lfo_step
+ArrowLeft | button (all offered) | browser | sound_stop = {"type":"local","op":"stop"}
+ArrowLeft | button (all offered) | pads | pad_left = {"type":"local","op":"pick_back"}
+cmd+ArrowLeft | - | track | track_move
+cmd+ArrowLeft | - | lane line | envelope_previous
+cmd+ArrowLeft | - | warp | warp_marker_previous
+cmd+ArrowLeft | - | slice | slice_previous
+cmd+ArrowLeft | - (all offered) | track | track_move = {"type":"local","op":"move_back"}
+cmd+ArrowLeft | - (all offered) | lane line | envelope_previous = {"type":"local","op":"previous"}
+cmd+ArrowLeft | - (all offered) | warp | warp_marker_previous = {"type":"local","op":"previous"}
+cmd+ArrowLeft | - (all offered) | slice | slice_previous = {"type":"local","op":"previous"}
+cmd+ArrowLeft | button | track | track_move
+cmd+ArrowLeft | button | lane line | envelope_previous
+cmd+ArrowLeft | button | warp | warp_marker_previous
+cmd+ArrowLeft | button | slice | slice_previous
+cmd+ArrowLeft | button (all offered) | track | track_move = {"type":"local","op":"move_back"}
+cmd+ArrowLeft | button (all offered) | lane line | envelope_previous = {"type":"local","op":"previous"}
+cmd+ArrowLeft | button (all offered) | warp | warp_marker_previous = {"type":"local","op":"previous"}
+cmd+ArrowLeft | button (all offered) | slice | slice_previous = {"type":"local","op":"previous"}
+shift+ArrowLeft | - | clip chain | param_step_fine
+shift+ArrowLeft | - | lane line | envelope_step_fine
+shift+ArrowLeft | - | warp | warp_marker_step_fine
+shift+ArrowLeft | - | slice | slice_step_fine
+shift+ArrowLeft | - | table | table_range_fine
+shift+ArrowLeft | - | lfo | lfo_step_fine
+shift+ArrowLeft | - (all offered) | clip chain | param_step_fine
+shift+ArrowLeft | - (all offered) | lane line | envelope_step_fine
+shift+ArrowLeft | - (all offered) | warp | warp_marker_step_fine
+shift+ArrowLeft | - (all offered) | slice | slice_step_fine = {"type":"local","op":"fine_back"}
+shift+ArrowLeft | - (all offered) | table | table_range_fine = {"type":"local","op":"fine_back"}
+shift+ArrowLeft | - (all offered) | lfo | lfo_step_fine
+shift+ArrowLeft | button | clip chain | param_step_fine
+shift+ArrowLeft | button | lane line | envelope_step_fine
+shift+ArrowLeft | button | warp | warp_marker_step_fine
+shift+ArrowLeft | button | slice | slice_step_fine
+shift+ArrowLeft | button | table | table_range_fine
+shift+ArrowLeft | button | lfo | lfo_step_fine
+shift+ArrowLeft | button (all offered) | clip chain | param_step_fine
+shift+ArrowLeft | button (all offered) | lane line | envelope_step_fine
+shift+ArrowLeft | button (all offered) | warp | warp_marker_step_fine
+shift+ArrowLeft | button (all offered) | slice | slice_step_fine = {"type":"local","op":"fine_back"}
+shift+ArrowLeft | button (all offered) | table | table_range_fine = {"type":"local","op":"fine_back"}
+shift+ArrowLeft | button (all offered) | lfo | lfo_step_fine
+cmd+shift+ArrowLeft | - | song | placement_start
+cmd+shift+ArrowLeft | - | lane line | envelope_extend_back
+cmd+shift+ArrowLeft | - (all offered) | song | placement_start = {"type":"local","op":"start_back"}
+cmd+shift+ArrowLeft | - (all offered) | lane line | envelope_extend_back = {"type":"local","op":"extend_previous"}
+cmd+shift+ArrowLeft | button | song | placement_start
+cmd+shift+ArrowLeft | button | lane line | envelope_extend_back
+cmd+shift+ArrowLeft | button (all offered) | song | placement_start = {"type":"local","op":"start_back"}
+cmd+shift+ArrowLeft | button (all offered) | lane line | envelope_extend_back = {"type":"local","op":"extend_previous"}
+alt+ArrowLeft | - | song | placement_step
+alt+ArrowLeft | - | warp | warp_marker_hop
+alt+ArrowLeft | - | slice | slice_hop
+alt+ArrowLeft | - (all offered) | song | placement_step = {"type":"local","op":"move_back"}
+alt+ArrowLeft | - (all offered) | warp | warp_marker_hop
+alt+ArrowLeft | - (all offered) | slice | slice_hop = {"type":"local","op":"hop_back"}
+alt+ArrowLeft | button | song | placement_step
+alt+ArrowLeft | button | warp | warp_marker_hop
+alt+ArrowLeft | button | slice | slice_hop
+alt+ArrowLeft | button (all offered) | song | placement_step = {"type":"local","op":"move_back"}
+alt+ArrowLeft | button (all offered) | warp | warp_marker_hop
+alt+ArrowLeft | button (all offered) | slice | slice_hop = {"type":"local","op":"hop_back"}
+cmd+alt+ArrowLeft | - | song | placement_fade_in
+cmd+alt+ArrowLeft | - (all offered) | song | placement_fade_in = {"type":"local","op":"fade_in_back"}
+cmd+alt+ArrowLeft | button | song | placement_fade_in
+cmd+alt+ArrowLeft | button (all offered) | song | placement_fade_in = {"type":"local","op":"fade_in_back"}
+shift+alt+ArrowLeft | - | song | placement_end
+shift+alt+ArrowLeft | - (all offered) | song | placement_end = {"type":"local","op":"end_back"}
+shift+alt+ArrowLeft | button | song | placement_end
+shift+alt+ArrowLeft | button (all offered) | song | placement_end = {"type":"local","op":"end_back"}
+cmd+shift+alt+ArrowLeft | - | song | placement_fade_out
+cmd+shift+alt+ArrowLeft | - (all offered) | song | placement_fade_out = {"type":"local","op":"fade_out_back"}
+cmd+shift+alt+ArrowLeft | button | song | placement_fade_out
+cmd+shift+alt+ArrowLeft | button (all offered) | song | placement_fade_out = {"type":"local","op":"fade_out_back"}
+ArrowRight | - | grid | slot_select = {"type":"select","slot":{"track":11,"scene":1}}
+ArrowRight | - | track | track_next
+ArrowRight | - | song | song_pick
+ArrowRight | - | roll | note_nudge
+ArrowRight | - | clip chain | param_step
+ArrowRight | - | lane line | envelope_step
+ArrowRight | - | warp | warp_marker_step
+ArrowRight | - | slice | slice_step
+ArrowRight | - | table | table_range_step
+ArrowRight | - | lfo | lfo_step
+ArrowRight | - | browser | sound_play
+ArrowRight | - | pads | pad_right
+ArrowRight | - (all offered) | grid | slot_select = {"type":"select","slot":{"track":11,"scene":1}}
+ArrowRight | - (all offered) | track | track_next = {"type":"local","op":"next"}
+ArrowRight | - (all offered) | song | song_pick = {"type":"local","op":"pick_next"}
+ArrowRight | - (all offered) | roll | note_nudge
+ArrowRight | - (all offered) | clip chain | param_step
+ArrowRight | - (all offered) | lane line | envelope_step
+ArrowRight | - (all offered) | warp | warp_marker_step
+ArrowRight | - (all offered) | slice | slice_step = {"type":"local","op":"move_next"}
+ArrowRight | - (all offered) | table | table_range_step = {"type":"local","op":"move_next"}
+ArrowRight | - (all offered) | lfo | lfo_step
+ArrowRight | - (all offered) | browser | sound_play = {"type":"local","op":"play"}
+ArrowRight | - (all offered) | pads | pad_right = {"type":"local","op":"pick_next"}
+ArrowRight | button | grid | slot_select = {"type":"select","slot":{"track":11,"scene":1}}
+ArrowRight | button | track | track_next
+ArrowRight | button | song | song_pick
+ArrowRight | button | roll | note_nudge
+ArrowRight | button | clip chain | param_step
+ArrowRight | button | lane line | envelope_step
+ArrowRight | button | warp | warp_marker_step
+ArrowRight | button | slice | slice_step
+ArrowRight | button | table | table_range_step
+ArrowRight | button | lfo | lfo_step
+ArrowRight | button | browser | sound_play
+ArrowRight | button | pads | pad_right
+ArrowRight | button (all offered) | grid | slot_select = {"type":"select","slot":{"track":11,"scene":1}}
+ArrowRight | button (all offered) | track | track_next = {"type":"local","op":"next"}
+ArrowRight | button (all offered) | song | song_pick = {"type":"local","op":"pick_next"}
+ArrowRight | button (all offered) | roll | note_nudge
+ArrowRight | button (all offered) | clip chain | param_step
+ArrowRight | button (all offered) | lane line | envelope_step
+ArrowRight | button (all offered) | warp | warp_marker_step
+ArrowRight | button (all offered) | slice | slice_step = {"type":"local","op":"move_next"}
+ArrowRight | button (all offered) | table | table_range_step = {"type":"local","op":"move_next"}
+ArrowRight | button (all offered) | lfo | lfo_step
+ArrowRight | button (all offered) | browser | sound_play = {"type":"local","op":"play"}
+ArrowRight | button (all offered) | pads | pad_right = {"type":"local","op":"pick_next"}
+cmd+ArrowRight | - | track | track_move
+cmd+ArrowRight | - | lane line | envelope_next
+cmd+ArrowRight | - | warp | warp_marker_next
+cmd+ArrowRight | - | slice | slice_next
+cmd+ArrowRight | - (all offered) | track | track_move = {"type":"local","op":"move_next"}
+cmd+ArrowRight | - (all offered) | lane line | envelope_next = {"type":"local","op":"next"}
+cmd+ArrowRight | - (all offered) | warp | warp_marker_next = {"type":"local","op":"next"}
+cmd+ArrowRight | - (all offered) | slice | slice_next = {"type":"local","op":"next"}
+cmd+ArrowRight | button | track | track_move
+cmd+ArrowRight | button | lane line | envelope_next
+cmd+ArrowRight | button | warp | warp_marker_next
+cmd+ArrowRight | button | slice | slice_next
+cmd+ArrowRight | button (all offered) | track | track_move = {"type":"local","op":"move_next"}
+cmd+ArrowRight | button (all offered) | lane line | envelope_next = {"type":"local","op":"next"}
+cmd+ArrowRight | button (all offered) | warp | warp_marker_next = {"type":"local","op":"next"}
+cmd+ArrowRight | button (all offered) | slice | slice_next = {"type":"local","op":"next"}
+shift+ArrowRight | - | clip chain | param_step_fine
+shift+ArrowRight | - | lane line | envelope_step_fine
+shift+ArrowRight | - | warp | warp_marker_step_fine
+shift+ArrowRight | - | slice | slice_step_fine
+shift+ArrowRight | - | table | table_range_fine
+shift+ArrowRight | - | lfo | lfo_step_fine
+shift+ArrowRight | - (all offered) | clip chain | param_step_fine
+shift+ArrowRight | - (all offered) | lane line | envelope_step_fine
+shift+ArrowRight | - (all offered) | warp | warp_marker_step_fine
+shift+ArrowRight | - (all offered) | slice | slice_step_fine = {"type":"local","op":"fine_next"}
+shift+ArrowRight | - (all offered) | table | table_range_fine = {"type":"local","op":"fine_next"}
+shift+ArrowRight | - (all offered) | lfo | lfo_step_fine
+shift+ArrowRight | button | clip chain | param_step_fine
+shift+ArrowRight | button | lane line | envelope_step_fine
+shift+ArrowRight | button | warp | warp_marker_step_fine
+shift+ArrowRight | button | slice | slice_step_fine
+shift+ArrowRight | button | table | table_range_fine
+shift+ArrowRight | button | lfo | lfo_step_fine
+shift+ArrowRight | button (all offered) | clip chain | param_step_fine
+shift+ArrowRight | button (all offered) | lane line | envelope_step_fine
+shift+ArrowRight | button (all offered) | warp | warp_marker_step_fine
+shift+ArrowRight | button (all offered) | slice | slice_step_fine = {"type":"local","op":"fine_next"}
+shift+ArrowRight | button (all offered) | table | table_range_fine = {"type":"local","op":"fine_next"}
+shift+ArrowRight | button (all offered) | lfo | lfo_step_fine
+cmd+shift+ArrowRight | - | song | placement_start
+cmd+shift+ArrowRight | - | lane line | envelope_extend
+cmd+shift+ArrowRight | - (all offered) | song | placement_start = {"type":"local","op":"start_next"}
+cmd+shift+ArrowRight | - (all offered) | lane line | envelope_extend = {"type":"local","op":"extend_next"}
+cmd+shift+ArrowRight | button | song | placement_start
+cmd+shift+ArrowRight | button | lane line | envelope_extend
+cmd+shift+ArrowRight | button (all offered) | song | placement_start = {"type":"local","op":"start_next"}
+cmd+shift+ArrowRight | button (all offered) | lane line | envelope_extend = {"type":"local","op":"extend_next"}
+alt+ArrowRight | - | song | placement_step
+alt+ArrowRight | - | warp | warp_marker_hop
+alt+ArrowRight | - | slice | slice_hop
+alt+ArrowRight | - (all offered) | song | placement_step = {"type":"local","op":"move_next"}
+alt+ArrowRight | - (all offered) | warp | warp_marker_hop
+alt+ArrowRight | - (all offered) | slice | slice_hop = {"type":"local","op":"hop_next"}
+alt+ArrowRight | button | song | placement_step
+alt+ArrowRight | button | warp | warp_marker_hop
+alt+ArrowRight | button | slice | slice_hop
+alt+ArrowRight | button (all offered) | song | placement_step = {"type":"local","op":"move_next"}
+alt+ArrowRight | button (all offered) | warp | warp_marker_hop
+alt+ArrowRight | button (all offered) | slice | slice_hop = {"type":"local","op":"hop_next"}
+cmd+alt+ArrowRight | - | song | placement_fade_in
+cmd+alt+ArrowRight | - (all offered) | song | placement_fade_in = {"type":"local","op":"fade_in_next"}
+cmd+alt+ArrowRight | button | song | placement_fade_in
+cmd+alt+ArrowRight | button (all offered) | song | placement_fade_in = {"type":"local","op":"fade_in_next"}
+shift+alt+ArrowRight | - | song | placement_end
+shift+alt+ArrowRight | - (all offered) | song | placement_end = {"type":"local","op":"end_next"}
+shift+alt+ArrowRight | button | song | placement_end
+shift+alt+ArrowRight | button (all offered) | song | placement_end = {"type":"local","op":"end_next"}
+cmd+shift+alt+ArrowRight | - | song | placement_fade_out
+cmd+shift+alt+ArrowRight | - (all offered) | song | placement_fade_out = {"type":"local","op":"fade_out_next"}
+cmd+shift+alt+ArrowRight | button | song | placement_fade_out
+cmd+shift+alt+ArrowRight | button (all offered) | song | placement_fade_out = {"type":"local","op":"fade_out_next"}
+ArrowUp | - | grid | slot_select
+ArrowUp | - | scene | scene_previous
+ArrowUp | - | song | song_pick
+ArrowUp | - | roll | note_nudge
+ArrowUp | - | velocity | note_louder
+ArrowUp | - | clip chain | param_step
+ArrowUp | - | lane line | envelope_step
+ArrowUp | - | lfo | lfo_step
+ArrowUp | - | browser | sound_previous
+ArrowUp | - | pads | pad_up
+ArrowUp | - (all offered) | grid | slot_select
+ArrowUp | - (all offered) | scene | scene_previous = {"type":"local","op":"previous"}
+ArrowUp | - (all offered) | song | song_pick = {"type":"local","op":"pick_up"}
+ArrowUp | - (all offered) | roll | note_nudge
+ArrowUp | - (all offered) | velocity | note_louder
+ArrowUp | - (all offered) | clip chain | param_step
+ArrowUp | - (all offered) | lane line | envelope_step
+ArrowUp | - (all offered) | lfo | lfo_step
+ArrowUp | - (all offered) | browser | sound_previous = {"type":"local","op":"previous"}
+ArrowUp | - (all offered) | pads | pad_up = {"type":"local","op":"pick_up"}
+ArrowUp | button | grid | slot_select
+ArrowUp | button | scene | scene_previous
+ArrowUp | button | song | song_pick
+ArrowUp | button | roll | note_nudge
+ArrowUp | button | velocity | note_louder
+ArrowUp | button | clip chain | param_step
+ArrowUp | button | lane line | envelope_step
+ArrowUp | button | lfo | lfo_step
+ArrowUp | button | browser | sound_previous
+ArrowUp | button | pads | pad_up
+ArrowUp | button (all offered) | grid | slot_select
+ArrowUp | button (all offered) | scene | scene_previous = {"type":"local","op":"previous"}
+ArrowUp | button (all offered) | song | song_pick = {"type":"local","op":"pick_up"}
+ArrowUp | button (all offered) | roll | note_nudge
+ArrowUp | button (all offered) | velocity | note_louder
+ArrowUp | button (all offered) | clip chain | param_step
+ArrowUp | button (all offered) | lane line | envelope_step
+ArrowUp | button (all offered) | lfo | lfo_step
+ArrowUp | button (all offered) | browser | sound_previous = {"type":"local","op":"previous"}
+ArrowUp | button (all offered) | pads | pad_up = {"type":"local","op":"pick_up"}
+cmd+ArrowUp | - | scene | scene_move
+cmd+ArrowUp | - | chain | device_shift
+cmd+ArrowUp | - (all offered) | scene | scene_move = {"type":"local","op":"move_up"}
+cmd+ArrowUp | - (all offered) | chain | device_shift
+cmd+ArrowUp | button | scene | scene_move
+cmd+ArrowUp | button | chain | device_shift
+cmd+ArrowUp | button (all offered) | scene | scene_move = {"type":"local","op":"move_up"}
+cmd+ArrowUp | button (all offered) | chain | device_shift
+shift+ArrowUp | - | roll | note_octave
+shift+ArrowUp | - | velocity | note_louder_ten
+shift+ArrowUp | - | clip chain | param_step_fine
+shift+ArrowUp | - | lane line | envelope_step_fine
+shift+ArrowUp | - | lfo | lfo_step_fine
+shift+ArrowUp | - (all offered) | roll | note_octave
+shift+ArrowUp | - (all offered) | velocity | note_louder_ten
+shift+ArrowUp | - (all offered) | clip chain | param_step_fine
+shift+ArrowUp | - (all offered) | lane line | envelope_step_fine
+shift+ArrowUp | - (all offered) | lfo | lfo_step_fine
+shift+ArrowUp | button | roll | note_octave
+shift+ArrowUp | button | velocity | note_louder_ten
+shift+ArrowUp | button | clip chain | param_step_fine
+shift+ArrowUp | button | lane line | envelope_step_fine
+shift+ArrowUp | button | lfo | lfo_step_fine
+shift+ArrowUp | button (all offered) | roll | note_octave
+shift+ArrowUp | button (all offered) | velocity | note_louder_ten
+shift+ArrowUp | button (all offered) | clip chain | param_step_fine
+shift+ArrowUp | button (all offered) | lane line | envelope_step_fine
+shift+ArrowUp | button (all offered) | lfo | lfo_step_fine
+cmd+shift+ArrowUp | - | chain | device_cross
+cmd+shift+ArrowUp | - (all offered) | chain | device_cross
+cmd+shift+ArrowUp | button | chain | device_cross
+cmd+shift+ArrowUp | button (all offered) | chain | device_cross
+alt+ArrowUp | - | song | placement_step
+alt+ArrowUp | - | lane line | envelope_bend
+alt+ArrowUp | - (all offered) | song | placement_step = {"type":"local","op":"move_up"}
+alt+ArrowUp | - (all offered) | lane line | envelope_bend
+alt+ArrowUp | button | song | placement_step
+alt+ArrowUp | button | lane line | envelope_bend
+alt+ArrowUp | button (all offered) | song | placement_step = {"type":"local","op":"move_up"}
+alt+ArrowUp | button (all offered) | lane line | envelope_bend
+shift+alt+ArrowUp | - | lane line | envelope_bend_fine
+shift+alt+ArrowUp | - (all offered) | lane line | envelope_bend_fine
+shift+alt+ArrowUp | button | lane line | envelope_bend_fine
+shift+alt+ArrowUp | button (all offered) | lane line | envelope_bend_fine
+ArrowDown | - | grid | slot_select = {"type":"select","slot":{"track":10,"scene":2}}
+ArrowDown | - | scene | scene_next
+ArrowDown | - | song | song_pick
+ArrowDown | - | roll | note_nudge
+ArrowDown | - | velocity | note_louder
+ArrowDown | - | clip chain | param_step
+ArrowDown | - | lane line | envelope_step
+ArrowDown | - | lfo | lfo_step
+ArrowDown | - | browser | sound_next
+ArrowDown | - | pads | pad_down
+ArrowDown | - (all offered) | grid | slot_select = {"type":"select","slot":{"track":10,"scene":2}}
+ArrowDown | - (all offered) | scene | scene_next = {"type":"local","op":"next"}
+ArrowDown | - (all offered) | song | song_pick = {"type":"local","op":"pick_down"}
+ArrowDown | - (all offered) | roll | note_nudge
+ArrowDown | - (all offered) | velocity | note_louder
+ArrowDown | - (all offered) | clip chain | param_step
+ArrowDown | - (all offered) | lane line | envelope_step
+ArrowDown | - (all offered) | lfo | lfo_step
+ArrowDown | - (all offered) | browser | sound_next = {"type":"local","op":"next"}
+ArrowDown | - (all offered) | pads | pad_down = {"type":"local","op":"pick_down"}
+ArrowDown | text (all offered) | browser | sound_next = {"type":"local","op":"next"}
+ArrowDown | button | grid | slot_select = {"type":"select","slot":{"track":10,"scene":2}}
+ArrowDown | button | scene | scene_next
+ArrowDown | button | song | song_pick
+ArrowDown | button | roll | note_nudge
+ArrowDown | button | velocity | note_louder
+ArrowDown | button | clip chain | param_step
+ArrowDown | button | lane line | envelope_step
+ArrowDown | button | lfo | lfo_step
+ArrowDown | button | browser | sound_next
+ArrowDown | button | pads | pad_down
+ArrowDown | button (all offered) | grid | slot_select = {"type":"select","slot":{"track":10,"scene":2}}
+ArrowDown | button (all offered) | scene | scene_next = {"type":"local","op":"next"}
+ArrowDown | button (all offered) | song | song_pick = {"type":"local","op":"pick_down"}
+ArrowDown | button (all offered) | roll | note_nudge
+ArrowDown | button (all offered) | velocity | note_louder
+ArrowDown | button (all offered) | clip chain | param_step
+ArrowDown | button (all offered) | lane line | envelope_step
+ArrowDown | button (all offered) | lfo | lfo_step
+ArrowDown | button (all offered) | browser | sound_next = {"type":"local","op":"next"}
+ArrowDown | button (all offered) | pads | pad_down = {"type":"local","op":"pick_down"}
+cmd+ArrowDown | - | scene | scene_move
+cmd+ArrowDown | - | chain | device_shift
+cmd+ArrowDown | - (all offered) | scene | scene_move = {"type":"local","op":"move_down"}
+cmd+ArrowDown | - (all offered) | chain | device_shift
+cmd+ArrowDown | button | scene | scene_move
+cmd+ArrowDown | button | chain | device_shift
+cmd+ArrowDown | button (all offered) | scene | scene_move = {"type":"local","op":"move_down"}
+cmd+ArrowDown | button (all offered) | chain | device_shift
+shift+ArrowDown | - | roll | note_octave
+shift+ArrowDown | - | velocity | note_louder_ten
+shift+ArrowDown | - | clip chain | param_step_fine
+shift+ArrowDown | - | lane line | envelope_step_fine
+shift+ArrowDown | - | lfo | lfo_step_fine
+shift+ArrowDown | - (all offered) | roll | note_octave
+shift+ArrowDown | - (all offered) | velocity | note_louder_ten
+shift+ArrowDown | - (all offered) | clip chain | param_step_fine
+shift+ArrowDown | - (all offered) | lane line | envelope_step_fine
+shift+ArrowDown | - (all offered) | lfo | lfo_step_fine
+shift+ArrowDown | button | roll | note_octave
+shift+ArrowDown | button | velocity | note_louder_ten
+shift+ArrowDown | button | clip chain | param_step_fine
+shift+ArrowDown | button | lane line | envelope_step_fine
+shift+ArrowDown | button | lfo | lfo_step_fine
+shift+ArrowDown | button (all offered) | roll | note_octave
+shift+ArrowDown | button (all offered) | velocity | note_louder_ten
+shift+ArrowDown | button (all offered) | clip chain | param_step_fine
+shift+ArrowDown | button (all offered) | lane line | envelope_step_fine
+shift+ArrowDown | button (all offered) | lfo | lfo_step_fine
+cmd+shift+ArrowDown | - | chain | device_cross
+cmd+shift+ArrowDown | - (all offered) | chain | device_cross
+cmd+shift+ArrowDown | button | chain | device_cross
+cmd+shift+ArrowDown | button (all offered) | chain | device_cross
+alt+ArrowDown | - | song | placement_step
+alt+ArrowDown | - | lane line | envelope_bend
+alt+ArrowDown | - (all offered) | song | placement_step = {"type":"local","op":"move_down"}
+alt+ArrowDown | - (all offered) | lane line | envelope_bend
+alt+ArrowDown | button | song | placement_step
+alt+ArrowDown | button | lane line | envelope_bend
+alt+ArrowDown | button (all offered) | song | placement_step = {"type":"local","op":"move_down"}
+alt+ArrowDown | button (all offered) | lane line | envelope_bend
+shift+alt+ArrowDown | - | lane line | envelope_bend_fine
+shift+alt+ArrowDown | - (all offered) | lane line | envelope_bend_fine
+shift+alt+ArrowDown | button | lane line | envelope_bend_fine
+shift+alt+ArrowDown | button (all offered) | lane line | envelope_bend_fine
+Enter | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | confirm
+Enter | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | confirm = {"type":"local","op":"commit"}
+Enter | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | confirm
+Enter | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | confirm = {"type":"local","op":"commit"}
+Enter | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | confirm = {"type":"local","op":"commit"}
+alt+Enter | - | song | return_at_once
+alt+Enter | - (all offered) | song | return_at_once = {"type":"local","op":"at_once"}
+alt+Enter | button | song | return_at_once
+alt+Enter | button (all offered) | song | return_at_once = {"type":"local","op":"at_once"}
+Escape | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel
+Escape | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel = {"type":"local","op":"cancel"}
+Escape | text | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel
+Escape | text (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel = {"type":"local","op":"cancel"}
+Escape | select | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel
+Escape | select (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel = {"type":"local","op":"cancel"}
+Escape | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel
+Escape | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain dialog | cancel = {"type":"local","op":"cancel"}
+Tab | - | dialog | focus_next = {"type":"focus","step":1}
+Tab | - (all offered) | dialog | focus_next = {"type":"focus","step":1}
+Tab | text | dialog | focus_next = {"type":"focus","step":1}
+Tab | text (all offered) | dialog | focus_next = {"type":"focus","step":1}
+Tab | select | dialog | focus_next = {"type":"focus","step":1}
+Tab | select (all offered) | dialog | focus_next = {"type":"focus","step":1}
+Tab | button | dialog | focus_next = {"type":"focus","step":1}
+Tab | button (all offered) | dialog | focus_next = {"type":"focus","step":1}
+shift+Tab | - | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | - (all offered) | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | text | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | text (all offered) | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | select | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | select (all offered) | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | button | dialog | focus_previous = {"type":"focus","step":-1}
+shift+Tab | button (all offered) | dialog | focus_previous = {"type":"focus","step":-1}
+Backspace | - | grid | clip_delete
+Backspace | - | track | track_remove
+Backspace | - | scene | scene_remove
+Backspace | - | song | placement_remove
+Backspace | - | roll velocity | note_delete
+Backspace | - | clip chain | param_reset
+Backspace | - | lane line | envelope_remove
+Backspace | - | warp | warp_marker_remove
+Backspace | - | slice | slice_remove
+Backspace | - | lfo | lfo_target_delete
+Backspace | - | pads | pad_remove
+Backspace | - (all offered) | grid | clip_delete
+Backspace | - (all offered) | track | track_remove = {"type":"local","op":"remove"}
+Backspace | - (all offered) | scene | scene_remove = {"type":"local","op":"remove"}
+Backspace | - (all offered) | song | placement_remove = {"type":"local","op":"remove"}
+Backspace | - (all offered) | roll velocity | note_delete
+Backspace | - (all offered) | clip chain | param_reset
+Backspace | - (all offered) | lane line | envelope_remove
+Backspace | - (all offered) | warp | warp_marker_remove
+Backspace | - (all offered) | slice | slice_remove = {"type":"local","op":"remove"}
+Backspace | - (all offered) | lfo | lfo_target_delete
+Backspace | - (all offered) | pads | pad_remove = {"type":"local","op":"remove"}
+Backspace | button | grid | clip_delete
+Backspace | button | track | track_remove
+Backspace | button | scene | scene_remove
+Backspace | button | song | placement_remove
+Backspace | button | roll velocity | note_delete
+Backspace | button | clip chain | param_reset
+Backspace | button | lane line | envelope_remove
+Backspace | button | warp | warp_marker_remove
+Backspace | button | slice | slice_remove
+Backspace | button | lfo | lfo_target_delete
+Backspace | button | pads | pad_remove
+Backspace | button (all offered) | grid | clip_delete
+Backspace | button (all offered) | track | track_remove = {"type":"local","op":"remove"}
+Backspace | button (all offered) | scene | scene_remove = {"type":"local","op":"remove"}
+Backspace | button (all offered) | song | placement_remove = {"type":"local","op":"remove"}
+Backspace | button (all offered) | roll velocity | note_delete
+Backspace | button (all offered) | clip chain | param_reset
+Backspace | button (all offered) | lane line | envelope_remove
+Backspace | button (all offered) | warp | warp_marker_remove
+Backspace | button (all offered) | slice | slice_remove = {"type":"local","op":"remove"}
+Backspace | button (all offered) | lfo | lfo_target_delete
+Backspace | button (all offered) | pads | pad_remove = {"type":"local","op":"remove"}
+cmd+shift+Backspace | - | song | song_time_remove
+cmd+shift+Backspace | - (all offered) | song | song_time_remove = {"type":"local","op":"time_remove"}
+cmd+shift+Backspace | button | song | song_time_remove
+cmd+shift+Backspace | button (all offered) | song | song_time_remove = {"type":"local","op":"time_remove"}
+Delete | - | grid | clip_delete
+Delete | - | track | track_remove
+Delete | - | scene | scene_remove
+Delete | - | song | placement_remove
+Delete | - | roll velocity | note_delete
+Delete | - | clip chain | param_reset
+Delete | - | lane line | envelope_remove
+Delete | - | warp | warp_marker_remove
+Delete | - | slice | slice_remove
+Delete | - | lfo | lfo_target_delete
+Delete | - | pads | pad_remove
+Delete | - (all offered) | grid | clip_delete
+Delete | - (all offered) | track | track_remove = {"type":"local","op":"remove"}
+Delete | - (all offered) | scene | scene_remove = {"type":"local","op":"remove"}
+Delete | - (all offered) | song | placement_remove = {"type":"local","op":"remove"}
+Delete | - (all offered) | roll velocity | note_delete
+Delete | - (all offered) | clip chain | param_reset
+Delete | - (all offered) | lane line | envelope_remove
+Delete | - (all offered) | warp | warp_marker_remove
+Delete | - (all offered) | slice | slice_remove = {"type":"local","op":"remove"}
+Delete | - (all offered) | lfo | lfo_target_delete
+Delete | - (all offered) | pads | pad_remove = {"type":"local","op":"remove"}
+Delete | button | grid | clip_delete
+Delete | button | track | track_remove
+Delete | button | scene | scene_remove
+Delete | button | song | placement_remove
+Delete | button | roll velocity | note_delete
+Delete | button | clip chain | param_reset
+Delete | button | lane line | envelope_remove
+Delete | button | warp | warp_marker_remove
+Delete | button | slice | slice_remove
+Delete | button | lfo | lfo_target_delete
+Delete | button | pads | pad_remove
+Delete | button (all offered) | grid | clip_delete
+Delete | button (all offered) | track | track_remove = {"type":"local","op":"remove"}
+Delete | button (all offered) | scene | scene_remove = {"type":"local","op":"remove"}
+Delete | button (all offered) | song | placement_remove = {"type":"local","op":"remove"}
+Delete | button (all offered) | roll velocity | note_delete
+Delete | button (all offered) | clip chain | param_reset
+Delete | button (all offered) | lane line | envelope_remove
+Delete | button (all offered) | warp | warp_marker_remove
+Delete | button (all offered) | slice | slice_remove = {"type":"local","op":"remove"}
+Delete | button (all offered) | lfo | lfo_target_delete
+Delete | button (all offered) | pads | pad_remove = {"type":"local","op":"remove"}
+cmd+shift+Delete | - | song | song_time_remove
+cmd+shift+Delete | - (all offered) | song | song_time_remove = {"type":"local","op":"time_remove"}
+cmd+shift+Delete | button | song | song_time_remove
+cmd+shift+Delete | button (all offered) | song | song_time_remove = {"type":"local","op":"time_remove"}
+PageUp | - | browser | sound_previous_page
+PageUp | - | pads | pads_higher
+PageUp | - (all offered) | browser | sound_previous_page = {"type":"local","op":"previous_page"}
+PageUp | - (all offered) | pads | pads_higher = {"type":"local","op":"next_page"}
+PageUp | button | browser | sound_previous_page
+PageUp | button | pads | pads_higher
+PageUp | button (all offered) | browser | sound_previous_page = {"type":"local","op":"previous_page"}
+PageUp | button (all offered) | pads | pads_higher = {"type":"local","op":"next_page"}
+PageDown | - | browser | sound_next_page
+PageDown | - | pads | pads_lower
+PageDown | - (all offered) | browser | sound_next_page = {"type":"local","op":"next_page"}
+PageDown | - (all offered) | pads | pads_lower = {"type":"local","op":"previous_page"}
+PageDown | button | browser | sound_next_page
+PageDown | button | pads | pads_lower
+PageDown | button (all offered) | browser | sound_next_page = {"type":"local","op":"next_page"}
+PageDown | button (all offered) | pads | pads_lower = {"type":"local","op":"previous_page"}
+F2 | - | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | rename
+F2 | - (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | rename = {"type":"local","op":"edit"}
+F2 | button | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | rename
+F2 | button (all offered) | global grid track scene song roll velocity clip lane line warp slice table lfo browser pads chain | rename = {"type":"local","op":"edit"}

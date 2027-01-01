@@ -187,6 +187,9 @@ impl State {
             | Request::PresetRename { .. }
             | Request::PresetDelete { .. }
             | Request::LibrarySet { .. }
+            | Request::Keys
+            | Request::KeysSet { .. }
+            | Request::KeysReset { .. }
             | Request::SoundFolderAdd { .. }
             | Request::SoundFolderRemove { .. }
             | Request::SoundScan { .. } => rejected("no library in this test".to_owned()),

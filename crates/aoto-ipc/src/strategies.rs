@@ -3,6 +3,10 @@
 //! `proptest` feature を有効にしたときだけ存在する。`aoto-app` の性質テスト (失敗した依頼は何も変えない) と、
 //! `aoto-cli` の性質テスト (どの依頼も CLI から実行できる) が同じ生成器を使うためのもの。
 
+mod outside;
+
+pub use outside::presets;
+
 use std::path::PathBuf;
 
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
@@ -18,7 +22,7 @@ use crate::{
     Expected, ExportClip, ExportFormat, ExportOrder, ExportTail, ExportWhat, HandGrip, HandMove,
     ImportTarget, InputChange, JobId, MidiExportOrder, MidiInputs, MidiOrder, MidiWhat,
     OutlinePart, PreviewChange, RateChoice, Request, SeveralOrder, SliceBy, SliceOrder, SlotRef,
-    SoundQuery, Spread, TableCutOrder, TableCycle, TableSource,
+    Spread, TableCutOrder, TableCycle, TableSource,
 };
 
 /// 生成器が「いまの文書」の代わりに書く、仮の名前。どのアプリの、どのファイルの文書でもない (出どころが 0)。
@@ -471,147 +475,6 @@ pub fn recording() -> impl Strategy<Value = Request> {
 /// 生成器が書くプリセットの名前: aoto に入っているもの、利用者が付けられるもの、名前にできないもの。
 pub const PRESETS: [&str; 4] = ["factory:Wide Room", "factory:Deep Kick", "Mine", "../out"];
 
-/// プリセットの依頼。ライブラリを持たない実行先では、どれも断られる (通るものは `aoto-app/tests/presets.rs`)。
-/// `paths` は、文書の操作と同じ場所。
-pub fn presets(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
-    let name = || prop::sample::select(PRESETS.to_vec()).prop_map(str::to_owned);
-    let track = || (0_usize..9).prop_map(aoto_core::HostRef::from);
-    let device = || prop::option::of((0_usize..6).prop_map(aoto_core::DeviceRef::from));
-    let rack = || prop::option::of((0_usize..5).prop_map(aoto_core::RackRef::from));
-    let folder = prop::option::of(prop::sample::select(paths));
-    // 前提も、どの腕もヒープに置く ([`any_request`] と同じわけ)。
-    let expected = expected().boxed();
-    let seen = || "[0-9a-f]{32}".prop_map(crate::PresetSeen);
-    let overwrite = prop::option::of(seen());
-    let save = (
-        name(),
-        track(),
-        device(),
-        rack(),
-        overwrite,
-        expected.clone(),
-    )
-        .prop_map(
-            |(name, track, device, rack, overwrite, expected)| Request::PresetSave {
-                name,
-                track,
-                device,
-                rack,
-                overwrite,
-                expected,
-            },
-        );
-    let position = prop::option::of(0_usize..6);
-    let chain = prop::option::of(aoto_core::strategies::chain_place());
-    let load = (
-        name(),
-        track(),
-        position,
-        device(),
-        rack(),
-        chain,
-        expected.clone(),
-    )
-        .prop_map(
-            |(name, track, position, replaces, replaces_rack, chain, expected)| {
-                Request::PresetLoad {
-                    name,
-                    track,
-                    position,
-                    replaces,
-                    replaces_rack,
-                    expected,
-                    chain,
-                }
-            },
-        );
-    let rename =
-        (name(), seen(), name(), expected.clone()).prop_map(|(from, seen, to, expected)| {
-            Request::PresetRename {
-                from,
-                seen,
-                to,
-                expected,
-            }
-        });
-    let delete = (name(), seen(), expected.clone()).prop_map(|(name, seen, expected)| {
-        Request::PresetDelete {
-            name,
-            seen,
-            expected,
-        }
-    });
-    let choose =
-        (folder, expected).prop_map(|(folder, expected)| Request::LibrarySet { folder, expected });
-    prop_oneof![
-        1 => Just(Request::PresetList),
-        2 => save.boxed(),
-        2 => load.boxed(),
-        1 => rename.boxed(),
-        1 => delete.boxed(),
-        1 => choose.boxed(),
-    ]
-}
-
-/// 音のフォルダの依頼。音のフォルダのない実行先では、どれも断られる。
-fn sounds(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
-    let path = || prop::sample::select(paths.clone());
-    let add = (path(), expected())
-        .prop_map(|(path, expected)| Request::SoundFolderAdd { path, expected });
-    let remove = (path(), expected())
-        .prop_map(|(path, expected)| Request::SoundFolderRemove { path, expected });
-    let seconds = || prop::option::of(prop::sample::select(vec![-1.0, 0.0, 0.25, 1.5, 600.0]));
-    let query = (
-        prop::sample::select(vec!["", "kick", "Deep  KICK", "-x", "ガラス"]),
-        seconds(),
-        seconds(),
-        prop::option::of(prop::sample::select(vec![0_u32, 44_100, 48_000])),
-        prop::option::of(0..3_u16),
-    );
-    let query =
-        query.prop_map(
-            |(words, min_seconds, max_seconds, sample_rate, channels)| SoundQuery {
-                words: words.to_owned(),
-                min_seconds,
-                max_seconds,
-                sample_rate,
-                channels,
-            },
-        );
-    let after = prop::option::of(prop::sample::select(vec!["0", "7-00", "-"]));
-    let limit = prop::option::of(prop::sample::select(vec![0_u32, 1, 500, 501]));
-    let search = (query, limit, after).prop_map(|(query, limit, after)| Request::SoundSearch {
-        query,
-        limit,
-        after: after.map(|after| after.to_owned().into()),
-    });
-    let outline = (
-        prop::sample::select(vec!["a.wav", "/x/é.wav"]),
-        "[0-9a-f]{0,4}",
-    )
-        .prop_map(|(path, seen)| Request::SoundOutline {
-            path: path.into(),
-            seen: seen.into(),
-        });
-    let tempo = (
-        prop::sample::select(vec!["a.wav", "/x/é.wav"]),
-        "[0-9a-f]{0,4}",
-    )
-        .prop_map(|(path, seen)| Request::SoundTempo {
-            path: path.into(),
-            seen: seen.into(),
-        });
-    prop_oneof![
-        1 => Just(Request::SoundFolders),
-        1 => add.boxed(),
-        1 => remove.boxed(),
-        1 => expected().prop_map(|expected| Request::SoundScan { expected }).boxed(),
-        1 => outline.boxed(),
-        1 => tempo.boxed(),
-        2 => search.boxed(),
-    ]
-}
-
 /// 書き出し先の名前。プロジェクトの場所 (`paths`) とは別にする: 書き出しは、保存とは違って、そこにあるものを確かめずに置き換える。
 pub const EXPORT_OUT: &str = "mix.wav";
 
@@ -980,6 +843,7 @@ pub fn any_request(paths: Vec<PathBuf>) -> impl Strategy<Value = Request> {
         1 => export().boxed(),
         1 => recording().boxed(),
         1 => presets(paths.clone()).boxed(),
-        1 => sounds(paths).boxed(),
+        1 => outside::sounds(paths).boxed(),
+        1 => outside::keys().boxed(),
     ]
 }

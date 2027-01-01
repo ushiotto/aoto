@@ -1,0 +1,1332 @@
+[
+  {
+    "id": "new",
+    "label": "新規プロジェクト",
+    "keys": [
+      "cmd+n"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "open",
+    "label": "プロジェクトを開く",
+    "keys": [
+      "cmd+o"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "save",
+    "label": "保存",
+    "keys": [
+      "cmd+s"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "save_as",
+    "label": "別名で保存",
+    "keys": [
+      "cmd+shift+s"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "close",
+    "label": "窓を閉じる (アプリを終える)",
+    "keys": [
+      "cmd+w",
+      "cmd+q"
+    ],
+    "areas": [
+      "global"
+    ],
+    "fixed": "menu"
+  },
+  {
+    "id": "undo",
+    "label": "取り消す",
+    "keys": [
+      "cmd+z"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "redo",
+    "label": "やり直す",
+    "keys": [
+      "cmd+shift+z"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "play_stop",
+    "label": "再生する・止める",
+    "keys": [
+      "space"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "clip_create",
+    "label": "選んだ空のスロットにクリップを作る (何も鳴っていないトラックでは、ダブルクリックでも)",
+    "keys": [
+      "cmd+shift+m"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "clip_delete",
+    "label": "選んだスロットのクリップを消す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "clip_cut",
+    "label": "選んだクリップを切り取る (貼り付けるまで、もとのスロットに残る。Esc でやめる)",
+    "keys": [
+      "cmd+x"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "clip_lift",
+    "label": "選んだクリップをコピーする",
+    "keys": [
+      "cmd+c"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "clip_paste",
+    "label": "切り取った・コピーしたクリップを、選んだ空のスロットに置く",
+    "keys": [
+      "cmd+v"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "clip_duplicate",
+    "label": "選んだクリップを、下の最初の空のスロットへ複製する",
+    "keys": [
+      "cmd+d"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "clip_to_song",
+    "label": "選んだクリップを、曲の終わりに置く",
+    "keys": [
+      "cmd+shift+d"
+    ],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "slot_select",
+    "label": "選ぶスロットを隣へ動かす",
+    "keys": [
+      "left",
+      "right",
+      "up",
+      "down"
+    ],
+    "areas": [
+      "grid"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "track_next",
+    "label": "右のトラックの見出しへ移る",
+    "keys": [
+      "right"
+    ],
+    "areas": [
+      "track"
+    ]
+  },
+  {
+    "id": "track_previous",
+    "label": "左のトラックの見出しへ移る",
+    "keys": [
+      "left"
+    ],
+    "areas": [
+      "track"
+    ]
+  },
+  {
+    "id": "track_move",
+    "label": "トラックを 1 つ左・右へ動かす。グループは、中身ごと (ポインターなら、名前をドラッグ)",
+    "keys": [
+      "cmd+left",
+      "cmd+right"
+    ],
+    "areas": [
+      "track"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "track_duplicate",
+    "label": "トラックを、中身ごとすぐ右に複製する (曲を鳴らしていれば、写しも鳴る)",
+    "keys": [
+      "cmd+d"
+    ],
+    "areas": [
+      "track"
+    ]
+  },
+  {
+    "id": "track_remove",
+    "label": "トラックを消す (確かめてから)",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "track"
+    ]
+  },
+  {
+    "id": "scene_next",
+    "label": "下のシーンへ移る",
+    "keys": [
+      "down"
+    ],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "scene_previous",
+    "label": "上のシーンへ移る",
+    "keys": [
+      "up"
+    ],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "scene_move",
+    "label": "シーンを、クリップごと 1 つ上・下へ動かす (ポインターなら、番号をドラッグ)",
+    "keys": [
+      "cmd+up",
+      "cmd+down"
+    ],
+    "areas": [
+      "scene"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "scene_duplicate",
+    "label": "シーンを、クリップごとすぐ下に複製する",
+    "keys": [
+      "cmd+d"
+    ],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "scene_insert",
+    "label": "すぐ下に、空のシーンを挿す",
+    "keys": [
+      "cmd+shift+m"
+    ],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "scene_remove",
+    "label": "シーンを、クリップごと消す (確かめてから)",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "page_session",
+    "label": "セッションの画面を開く",
+    "keys": [
+      "cmd+1"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "page_song",
+    "label": "曲の画面を開く",
+    "keys": [
+      "cmd+2"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "song_zoom_in",
+    "label": "曲を拡大する (曲の上でピンチか、⌘ を押してホイール)",
+    "keys": [
+      "+",
+      "="
+    ],
+    "areas": [
+      "song",
+      "line"
+    ]
+  },
+  {
+    "id": "song_zoom_out",
+    "label": "曲を縮小する",
+    "keys": [
+      "-"
+    ],
+    "areas": [
+      "song",
+      "line"
+    ]
+  },
+  {
+    "id": "song_whole",
+    "label": "曲の全体を見せる",
+    "keys": [
+      "0"
+    ],
+    "areas": [
+      "song",
+      "line"
+    ]
+  },
+  {
+    "id": "song_pick",
+    "label": "選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる)",
+    "keys": [
+      "left",
+      "right",
+      "up",
+      "down"
+    ],
+    "areas": [
+      "song"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "song_line_back",
+    "label": "再生位置を、前の目盛りの線へ移す",
+    "keys": [
+      ","
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "song_line_next",
+    "label": "再生位置を、次の目盛りの線へ移す",
+    "keys": [
+      "."
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "song_line",
+    "label": "曲の時間の線の欄を、クリップの欄と入れ替えて開く・閉じる (配置で Enter かダブルクリックなら、クリップの欄に戻る。線の欄で Escape なら、開いたまま曲へ。エンベロープの欄からは、曲の画面で)",
+    "keys": [
+      "a"
+    ],
+    "areas": [
+      "song",
+      "line",
+      "lane"
+    ]
+  },
+  {
+    "id": "song_time_insert",
+    "label": "ループの範囲と同じ長さの時間を、その頭に入れる (すべてのトラックの、後ろの配置と線が動く)",
+    "keys": [
+      "cmd+i"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "song_time_remove",
+    "label": "ループの範囲を曲から抜いて、すべてのトラックの後ろを詰める (消すものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    "keys": [
+      "cmd+shift+backspace",
+      "cmd+shift+delete"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "return_at_once",
+    "label": "境界を待たずに、曲に戻す",
+    "keys": [
+      "alt+enter"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "placement_all",
+    "label": "曲の配置をすべて選ぶ (見えていないトラックのものも。ポインターなら、⇧ か ⌘ を押しながら押して足す・外す、空いたところから囲む)",
+    "keys": [
+      "cmd+a"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "placement_remove",
+    "label": "選んだ配置を、曲から消す (1 つなら、選択は次の配置へ。いくつもなら、全部)",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "placement_duplicate",
+    "label": "選んだ配置を (いくつもなら、まとめて) すぐ後ろに複製して、そちらを選ぶ (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    "keys": [
+      "cmd+d"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "placement_split",
+    "label": "選んだ配置を、再生位置で分ける",
+    "keys": [
+      "cmd+e"
+    ],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "placement_step",
+    "label": "選んだ配置を (いくつもなら、まとめて)、前・次の線か、上・下のトラックへ動かす (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    "keys": [
+      "alt+left",
+      "alt+right",
+      "alt+up",
+      "alt+down"
+    ],
+    "areas": [
+      "song"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "placement_end",
+    "label": "選んだ配置の終わりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    "keys": [
+      "alt+shift+left",
+      "alt+shift+right"
+    ],
+    "areas": [
+      "song"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "placement_start",
+    "label": "選んだ配置の始まりを、前・次の線へ (切るものがあれば、見せるだけ。もう 1 度押すと決まる)",
+    "keys": [
+      "cmd+shift+left",
+      "cmd+shift+right"
+    ],
+    "areas": [
+      "song"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "placement_fade_in",
+    "label": "選んだ音の配置の、入りのフェードが終わるところを、前・次の線へ (フェードは、配置の全体に 1 度だけ)",
+    "keys": [
+      "cmd+alt+left",
+      "cmd+alt+right"
+    ],
+    "areas": [
+      "song"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "placement_fade_out",
+    "label": "選んだ音の配置の、終わりのフェードが始まるところを、前・次の線へ",
+    "keys": [
+      "cmd+alt+shift+left",
+      "cmd+alt+shift+right"
+    ],
+    "areas": [
+      "song"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "note_delete",
+    "label": "選んだノートを消す (選んでいないノートにフォーカスがあれば、それ)",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_nudge",
+    "label": "選んだノートを動かす (←→ 16 分音符、↑↓ 半音)",
+    "keys": [
+      "left",
+      "right",
+      "up",
+      "down"
+    ],
+    "areas": [
+      "roll"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "note_octave",
+    "label": "選んだノートを 1 オクターブ動かす",
+    "keys": [
+      "shift+up",
+      "shift+down"
+    ],
+    "areas": [
+      "roll"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "note_louder",
+    "label": "選んだノートの強さを 1 変える",
+    "keys": [
+      "up",
+      "down"
+    ],
+    "areas": [
+      "velocity"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "note_louder_ten",
+    "label": "選んだノートの強さを 10 変える",
+    "keys": [
+      "shift+up",
+      "shift+down"
+    ],
+    "areas": [
+      "velocity"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "note_cut",
+    "label": "選んだノートを切り取る",
+    "keys": [
+      "cmd+x"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_copy",
+    "label": "選んだノートをコピーする",
+    "keys": [
+      "cmd+c"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_paste",
+    "label": "コピーしたノートを貼る (同じクリップなら、そのすぐ後ろ。別のクリップなら、同じ拍)",
+    "keys": [
+      "cmd+v"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_duplicate",
+    "label": "選んだノートを、すぐ後ろに複製する",
+    "keys": [
+      "cmd+d"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_quantize",
+    "label": "選んだノートを格子にそろえる (格子と量は、ピアノロールの Quant… で選んだもの)",
+    "keys": [
+      "cmd+u"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_double",
+    "label": "選んだノートの時間を 2 倍にする (いちばん前の始まりは動かない)",
+    "keys": [
+      "]"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_halve",
+    "label": "選んだノートの時間を半分にする (いちばん前の始まりは動かない)",
+    "keys": [
+      "["
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_reverse",
+    "label": "選んだノートの前後を逆にする (いちばん前から、いちばん後ろまでの中で)",
+    "keys": [
+      "r"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_invert",
+    "label": "選んだノートを上下に返す (いちばん高い音と低い音のあいだで)",
+    "keys": [
+      "i"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "note_all",
+    "label": "クリップのノートをすべて選ぶ",
+    "keys": [
+      "cmd+a"
+    ],
+    "areas": [
+      "roll",
+      "velocity"
+    ]
+  },
+  {
+    "id": "envelope_step",
+    "label": "選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み)",
+    "keys": [
+      "left",
+      "right",
+      "up",
+      "down"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "envelope_step_fine",
+    "label": "選んだ点を細かく動かす (←→ 1/100 拍)",
+    "keys": [
+      "shift+left",
+      "shift+right",
+      "shift+up",
+      "shift+down"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "envelope_bend",
+    "label": "選んだ点から次の点までの線を、上・下へ 5 % 曲げる",
+    "keys": [
+      "alt+up",
+      "alt+down"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "envelope_bend_fine",
+    "label": "選んだ点から次の点までの線を、細かく曲げる (1 %)",
+    "keys": [
+      "alt+shift+up",
+      "alt+shift+down"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "envelope_remove",
+    "label": "選んだ点を消す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ]
+  },
+  {
+    "id": "envelope_next",
+    "label": "次の点を選ぶ",
+    "keys": [
+      "cmd+right"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ]
+  },
+  {
+    "id": "envelope_previous",
+    "label": "前の点を選ぶ",
+    "keys": [
+      "cmd+left"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ]
+  },
+  {
+    "id": "envelope_extend",
+    "label": "次の点までを選ぶ",
+    "keys": [
+      "cmd+shift+right"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ]
+  },
+  {
+    "id": "envelope_extend_back",
+    "label": "前の点までを選ぶ",
+    "keys": [
+      "cmd+shift+left"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ]
+  },
+  {
+    "id": "envelope_all",
+    "label": "点をすべて選ぶ",
+    "keys": [
+      "cmd+a"
+    ],
+    "areas": [
+      "lane",
+      "line"
+    ]
+  },
+  {
+    "id": "wave_zoom_in",
+    "label": "オーディオクリップの波形を拡大する (波形の上でピンチか、⌘ を押してホイール)",
+    "keys": [
+      "+",
+      "="
+    ],
+    "areas": [
+      "clip",
+      "warp",
+      "slice"
+    ]
+  },
+  {
+    "id": "wave_zoom_out",
+    "label": "オーディオクリップの波形を縮小する",
+    "keys": [
+      "-"
+    ],
+    "areas": [
+      "clip",
+      "warp",
+      "slice"
+    ]
+  },
+  {
+    "id": "wave_whole",
+    "label": "オーディオクリップの波形を、全体が見えるように戻す",
+    "keys": [
+      "0"
+    ],
+    "areas": [
+      "clip",
+      "warp",
+      "slice"
+    ]
+  },
+  {
+    "id": "warp_marker_step",
+    "label": "選んだワープのマーカーを、音の中で動かす (←→ 10 ms。拍は変わらない)",
+    "keys": [
+      "left",
+      "right"
+    ],
+    "areas": [
+      "warp"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "warp_marker_step_fine",
+    "label": "選んだワープのマーカーを、音の中で細かく動かす (←→ 1 ms)",
+    "keys": [
+      "shift+left",
+      "shift+right"
+    ],
+    "areas": [
+      "warp"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "warp_marker_hop",
+    "label": "選んだワープのマーカーを、前・次の打音の頭へ動かす",
+    "keys": [
+      "alt+left",
+      "alt+right"
+    ],
+    "areas": [
+      "warp"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "warp_marker_remove",
+    "label": "選んだワープのマーカーを消す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "warp"
+    ]
+  },
+  {
+    "id": "warp_marker_next",
+    "label": "次のワープのマーカーを選ぶ",
+    "keys": [
+      "cmd+right"
+    ],
+    "areas": [
+      "warp"
+    ]
+  },
+  {
+    "id": "warp_marker_previous",
+    "label": "前のワープのマーカーを選ぶ",
+    "keys": [
+      "cmd+left"
+    ],
+    "areas": [
+      "warp"
+    ]
+  },
+  {
+    "id": "slice_step",
+    "label": "選んだ切れ目を動かす (←→ 10 ms)",
+    "keys": [
+      "left",
+      "right"
+    ],
+    "areas": [
+      "slice"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "slice_step_fine",
+    "label": "選んだ切れ目を細かく動かす (←→ 1 ms)",
+    "keys": [
+      "shift+left",
+      "shift+right"
+    ],
+    "areas": [
+      "slice"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "slice_hop",
+    "label": "選んだ切れ目を、前・次の打音の頭へ動かす",
+    "keys": [
+      "alt+left",
+      "alt+right"
+    ],
+    "areas": [
+      "slice"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "slice_next",
+    "label": "次の切れ目を選ぶ",
+    "keys": [
+      "cmd+right"
+    ],
+    "areas": [
+      "slice"
+    ]
+  },
+  {
+    "id": "slice_previous",
+    "label": "前の切れ目を選ぶ",
+    "keys": [
+      "cmd+left"
+    ],
+    "areas": [
+      "slice"
+    ]
+  },
+  {
+    "id": "slice_remove",
+    "label": "選んだ切れ目を消す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "slice"
+    ]
+  },
+  {
+    "id": "table_range_step",
+    "label": "音から切る範囲の端を動かす (←→ 音の長さの 1/100)",
+    "keys": [
+      "left",
+      "right"
+    ],
+    "areas": [
+      "table"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "table_range_fine",
+    "label": "音から切る範囲の端を細かく動かす (←→ 1/1000)",
+    "keys": [
+      "shift+left",
+      "shift+right"
+    ],
+    "areas": [
+      "table"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "lfo_step",
+    "label": "LFO の量か始まりを 5 % 動かす",
+    "keys": [
+      "left",
+      "right",
+      "up",
+      "down"
+    ],
+    "areas": [
+      "lfo"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "lfo_step_fine",
+    "label": "LFO の量か始まりを 1 % 動かす",
+    "keys": [
+      "shift+left",
+      "shift+right",
+      "shift+up",
+      "shift+down"
+    ],
+    "areas": [
+      "lfo"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "lfo_target_delete",
+    "label": "フォーカスのある LFO の先を外す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "lfo"
+    ]
+  },
+  {
+    "id": "sound_next",
+    "label": "次の音を選ぶ (探す欄からは、はじめの音へ移る)",
+    "keys": [
+      "down"
+    ],
+    "areas": [
+      "browser"
+    ],
+    "fixed": "dialog"
+  },
+  {
+    "id": "sound_previous",
+    "label": "前の音を選ぶ",
+    "keys": [
+      "up"
+    ],
+    "areas": [
+      "browser"
+    ]
+  },
+  {
+    "id": "sound_next_page",
+    "label": "1 ページ先の音を選ぶ",
+    "keys": [
+      "pagedown"
+    ],
+    "areas": [
+      "browser"
+    ]
+  },
+  {
+    "id": "sound_previous_page",
+    "label": "1 ページ前の音を選ぶ",
+    "keys": [
+      "pageup"
+    ],
+    "areas": [
+      "browser"
+    ]
+  },
+  {
+    "id": "sound_play",
+    "label": "選んだ音を、取り込まずに鳴らす (鳴っているあいだは、頭から)",
+    "keys": [
+      "right"
+    ],
+    "areas": [
+      "browser"
+    ]
+  },
+  {
+    "id": "sound_stop",
+    "label": "鳴らしている音を止める",
+    "keys": [
+      "left"
+    ],
+    "areas": [
+      "browser"
+    ]
+  },
+  {
+    "id": "pad_right",
+    "label": "右のパッドを選ぶ",
+    "keys": [
+      "right"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "pad_left",
+    "label": "左のパッドを選ぶ",
+    "keys": [
+      "left"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "pad_up",
+    "label": "上のパッドを選ぶ",
+    "keys": [
+      "up"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "pad_down",
+    "label": "下のパッドを選ぶ",
+    "keys": [
+      "down"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "pads_higher",
+    "label": "高いほうの 16 個を見せる",
+    "keys": [
+      "pageup"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "pads_lower",
+    "label": "低いほうの 16 個を見せる",
+    "keys": [
+      "pagedown"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "pad_remove",
+    "label": "選んだパッドを消す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "pads"
+    ]
+  },
+  {
+    "id": "param_step",
+    "label": "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",
+    "keys": [
+      "left",
+      "right",
+      "up",
+      "down"
+    ],
+    "areas": [
+      "chain",
+      "clip"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "param_step_fine",
+    "label": "フォーカスのあるつまみを細かく動かす",
+    "keys": [
+      "shift+left",
+      "shift+right",
+      "shift+up",
+      "shift+down"
+    ],
+    "areas": [
+      "chain",
+      "clip"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "param_reset",
+    "label": "フォーカスのあるつまみを既定値に戻す",
+    "keys": [
+      "backspace",
+      "delete"
+    ],
+    "areas": [
+      "chain",
+      "clip"
+    ]
+  },
+  {
+    "id": "device_shift",
+    "label": "フォーカスのあるデバイスか、見出しにフォーカスのあるラックを、1 つ前・1 つうしろへ動かす",
+    "keys": [
+      "cmd+up",
+      "cmd+down"
+    ],
+    "areas": [
+      "chain"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "device_cross",
+    "label": "フォーカスのあるデバイスを、ラックのチェーンへ入れる・次のチェーンへ移す・外へ出す",
+    "keys": [
+      "cmd+shift+up",
+      "cmd+shift+down"
+    ],
+    "areas": [
+      "chain"
+    ],
+    "fixed": "direction"
+  },
+  {
+    "id": "preferences",
+    "label": "音声の設定を開く・閉じる",
+    "keys": [
+      "cmd+,"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "shortcuts",
+    "label": "ショートカットの一覧を開く (Esc で閉じる)",
+    "keys": [
+      "cmd+/"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "export_open",
+    "label": "音を書き出すダイアログを開く (Esc で閉じる)",
+    "keys": [
+      "cmd+shift+e"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "cancel",
+    "label": "やめる (ドラッグ、確認、名前の入力)。開いている欄・ダイアログを閉じる",
+    "keys": [
+      "escape"
+    ],
+    "areas": [
+      "global",
+      "dialog"
+    ],
+    "fixed": "dialog"
+  },
+  {
+    "id": "confirm",
+    "label": "名前や値の入力を確定する。トラック名・つまみの上では、書き換えを始める。見つけた音の上では、選んだ空のスロットに置く。パッドと、切れ目の帯の上では、鳴らす",
+    "keys": [
+      "enter"
+    ],
+    "areas": [
+      "global",
+      "dialog"
+    ],
+    "fixed": "dialog"
+  },
+  {
+    "id": "rename",
+    "label": "トラック名の上で名前を、つまみの上で値を書き換える",
+    "keys": [
+      "f2"
+    ],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "focus_next",
+    "label": "ダイアログの次のボタンか欄へ",
+    "keys": [
+      "tab"
+    ],
+    "areas": [
+      "dialog"
+    ],
+    "fixed": "dialog"
+  },
+  {
+    "id": "focus_previous",
+    "label": "ダイアログの前のボタンか欄へ",
+    "keys": [
+      "shift+tab"
+    ],
+    "areas": [
+      "dialog"
+    ],
+    "fixed": "dialog"
+  }
+]

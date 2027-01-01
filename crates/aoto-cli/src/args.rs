@@ -3,6 +3,7 @@
 pub(crate) mod audio;
 pub(crate) mod file;
 pub(crate) mod help;
+pub(crate) mod keys;
 pub(crate) mod preset;
 pub(crate) mod render;
 pub(crate) mod sound;

@@ -4,7 +4,7 @@ use crate::args::request;
 use crate::error::CliError;
 use crate::live::{run_live, show_progress};
 use crate::Cli;
-use aoto_app::{LibraryHome, SoundHome};
+use aoto_app::{KeyHome, LibraryHome, SoundHome};
 use aoto_core::{Catalog, Command, ProjectView};
 use aoto_ipc::{ExportOrder, MidiExportOrder, MidiOrder, Request, SeveralOrder, Shown};
 use aoto_ipc::{TableCutOrder, TableSource};
@@ -15,6 +15,7 @@ pub(crate) fn run(cli: &Cli) -> Result<String, CliError> {
     let homes = Homes {
         library: LibraryHome::from_env(std::env::var_os("AOTO_LIBRARY"), home()),
         sounds: SoundHome::from_env(std::env::var_os("AOTO_SOUNDS"), home()),
+        keys: KeyHome::from_env(std::env::var_os("AOTO_KEYS"), home()),
     };
     run_in(cli, &aoto_ipc::socket_path(), homes)
 }
@@ -23,6 +24,7 @@ pub(crate) fn run(cli: &Cli) -> Result<String, CliError> {
 pub(crate) struct Homes {
     pub(crate) library: Result<LibraryHome, String>,
     pub(crate) sounds: Result<SoundHome, String>,
+    pub(crate) keys: Result<KeyHome, String>,
 }
 
 /// `socket` は、--live のときに起動中のアプリを探す場所。
@@ -31,7 +33,8 @@ pub(crate) fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, C
     // ファイルモードでは、場所を 1 度だけ決める。読むのも、書くのも、文書の名前も、そこから。
     let file = aoto_app::ProjectFile::at(&cli.project)
         .with_library(homes.library)
-        .with_sounds(homes.sounds);
+        .with_sounds(homes.sounds)
+        .with_keys(homes.keys);
     let shown = if cli.live {
         let answer = run_live(socket, &absolute_paths(request)?, &mut show_progress)?;
         if let Some(audio) = answer.audio {
@@ -69,6 +72,9 @@ pub(crate) fn run_in(cli: &Cli, socket: &Path, homes: Homes) -> Result<String, C
             files,
         }
     };
+    if let Some(report) = &shown.files.keys {
+        return Ok(serde_json::to_string_pretty(report)?);
+    }
     if let Some(report) = &shown.files.exported {
         return Ok(serde_json::to_string_pretty(report)?);
     }
@@ -142,6 +148,17 @@ pub(crate) fn absolute(path: &Path) -> Result<PathBuf, CliError> {
     std::path::absolute(path).map_err(CliError::io(path))
 }
 
+/// 表に切る音の場所を、起動中のアプリに送る形にする。
+fn absolute_source(source: TableSource) -> Result<TableSource, CliError> {
+    Ok(match source {
+        TableSource::File { path, seen } => TableSource::File {
+            path: absolute(&path)?,
+            seen,
+        },
+        asset @ TableSource::Asset { .. } => asset,
+    })
+}
+
 /// 起動中のアプリに送る形にする。
 pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
     Ok(match request {
@@ -171,13 +188,7 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         },
         Request::TableCut { order, expected } => Request::TableCut {
             order: TableCutOrder {
-                source: match order.source {
-                    TableSource::File { path, seen } => TableSource::File {
-                        path: absolute(&path)?,
-                        seen,
-                    },
-                    asset @ TableSource::Asset { .. } => asset,
-                },
+                source: absolute_source(order.source)?,
                 ..order
             },
             expected,
@@ -282,6 +293,9 @@ pub(crate) fn absolute_paths(request: Request) -> Result<Request, CliError> {
         | Request::PresetRename { .. }
         | Request::PresetDelete { .. }
         | Request::LibrarySet { .. }
+        | Request::Keys
+        | Request::KeysSet { .. }
+        | Request::KeysReset { .. }
         | Request::SoundFolders
         | Request::SoundFolderAdd { .. }
         | Request::SoundFolderRemove { .. }

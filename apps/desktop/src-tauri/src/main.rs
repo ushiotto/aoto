@@ -74,7 +74,7 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use aoto_app::{LibraryHome, SoundHome};
+use aoto_app::{KeyHome, LibraryHome, SoundHome};
 use aoto_ipc::{AudioStatus, Refusal, Request, SendTurn};
 use tauri::{Emitter, Manager, RunEvent};
 
@@ -145,6 +145,10 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // CLI と同じ決め方: 画面から保存したプリセットは、`aoto preset-list` にも出る。
     let state = state.with_library(LibraryHome::from_env(
         std::env::var_os("AOTO_LIBRARY"),
+        std::env::var_os("HOME"),
+    ));
+    let state = state.with_keys(KeyHome::from_env(
+        std::env::var_os("AOTO_KEYS"),
         std::env::var_os("HOME"),
     ));
     let (state, scans) = state.with_sounds(SoundHome::from_env(

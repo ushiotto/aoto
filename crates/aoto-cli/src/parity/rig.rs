@@ -77,12 +77,14 @@ impl Rig {
         };
         let app = recovering_app(&recovery("live-recovery"))
             .with_library(Ok(live_side.library()))
-            .with_sounds(Ok(live_side.sounds()));
+            .with_sounds(Ok(live_side.sounds()))
+            .with_keys(Ok(live_side.keys()));
         let live = LiveApp::serving(workspace.dir.join("app.sock"), app);
         let direct = recovering_app(&recovery("direct-recovery"));
         let mut direct = direct
             .with_library(Ok(direct_side.library()))
-            .with_sounds(Ok(direct_side.sounds()));
+            .with_sounds(Ok(direct_side.sounds()))
+            .with_keys(Ok(direct_side.keys()));
 
         let open = Request::Open {
             path: SEED.into(),

@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { registeredCommands, registeredFileActions, registryProblems } from "./keyGuard";
+import { AREA_NAMES } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
+import { isArea } from "./localOp";
 import { FILE_ACTIONS } from "./fileRequests";
 
 const ui = { kind: "ui", reason: "欄を開け閉めするだけで、アプリの状態は変えない" } as const;
@@ -40,6 +42,18 @@ test("a global chord collides with the same chord in any area but a dialog", () 
       { id: "c", chords: [{ ...z, shift: true }], areas: ["grid", "roll"], produces: undo },
     ]),
   ).toEqual([]);
+});
+
+test("a doubled chord is a problem in every area that exists", () => {
+  const areas = Object.keys(AREA_NAMES).filter((name) => isArea(name));
+  expect(areas).toHaveLength(Object.keys(AREA_NAMES).length - 1);
+  for (const area of areas) {
+    const problems = registryProblems([
+      { id: "a", chords: [z], areas: [area], produces: undo },
+      { id: "b", chords: [z], areas: [area], produces: undo },
+    ]);
+    expect(problems, area).toHaveLength(1);
+  }
 });
 
 test("an operation sent to the app must have a CLI line", () => {

@@ -278,6 +278,10 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | フォーカスのあった部品が消えても、フォーカスは画面に残り、消えたものに向けた次の Delete や矢印が、ほかのボタン・つまみ・マス目のクリップに当たらない | `src/test/focus.test.tsx`、`src/test/focusSweep.ts`、`src/test/operationPresses.ts` (あとの 2 つは `operationScreens.ts` のすべての画面) | 3 |
 | 画面が消えたあとに、タイマー・リスナー・購読を残さない。残したテストが、自分で落ちる | `src/test/leaks.ts` (`setup.ts` がすべてのテストのあとに見る)。待つだけなら `src/hooks/useAfter.ts` | 3 |
 | テストは、画面が描き終わる前に読まない。`user.*`・`findBy*`・`waitFor` は、React の仕事が残らず片付いてから返る | `src/test/reactWork.ts` (`setup.ts` が Testing Library に渡す)、`reactWork.test.ts` | 3 |
+| 割り当てを替えていなければ、どのキーも、どの場所と欄でも、表に書いたとおりのことをする | `src/test/keyTable.test.ts` (表は `keys.default.txt`) | 3 |
+| キーを替えても、1 度押して 2 つの操作に当たることはない。通った変更は頼んだとおりになり、断られた変更は何も変えない。手で書いて壊れたファイルから始めても同じ | `aoto-file/src/keys/tests.rs` の `no_press_ever_reaches_two_operations` | 3 |
+| キーの割り当てのファイルは、2 つの書き手が同時に替えても、どこで書き込みが失敗しても、前か新しいかのどちらか。読めないファイルは、消さずに残す | `aoto-file/tests/durable/keys.rs`、`aoto-app/tests/keys.rs` | 3 |
+| キーを替えられる操作は、押したキーで、することを変えない | `src/logic/keyRegister.test.ts` | 3 |
 | 入力欄・選択欄にフォーカスがあるあいだは、`typing: true` と書いた操作のキーしか効かない | `src/logic/keymapTyping.test.ts` (表のすべての行) | 3 |
 | 画面の部品が持つ編集中の状態は、文書が替わると消える | 部品はすべて `<Workspace key={view.document}>` の下 (`src/test/scope.test.ts`)、`src/test/appScope.test.tsx` | 2 |
 | 答えを待たずに続けた相対的な操作は積み重なる (＋ 3 回で 3 つ進む)。新しい表示を見て押した操作は、その表示を前提にする | `Intent` (`src/logic/action.ts`)、`src/logic/outbox.test.ts`、`src/test/appRace.test.tsx` | 3 |

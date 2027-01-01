@@ -28,6 +28,7 @@ pub(crate) fn run_with(cli: &Cli, socket: &Path) -> Result<String, CliError> {
     let homes = Homes {
         library: Err(nowhere()),
         sounds: Err(nowhere()),
+        keys: Err(nowhere()),
     };
     run_in(cli, socket, homes)
 }
