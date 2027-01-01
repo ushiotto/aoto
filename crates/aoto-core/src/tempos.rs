@@ -1,4 +1,4 @@
-//! 曲の途中の、テンポの変化の並び: 置いてよい並びの決まりと、曲の時間を入れる・抜くときの行き先。
+//! 曲の途中の、テンポの変化の編集 (`tempo-change-set`・`-remove`・`-move`) と、置いてよい並びの決まりと、曲の時間を入れる・抜くときの行き先。
 //!
 //! 変化は、拍子の変化 ([`crate::signatures`]) と同じく、拍で指す。ID はない。曲の頭のテンポは、並びには入らない ([`Project::tempo_at_start`])。
 //!
@@ -9,11 +9,13 @@
 //! 曲の時間を抜いて 2 つが近づきすぎたら、前のものが消える: そこから次の変化までの、この長さに満たないあいだだけ、その前のテンポで鳴る。
 
 use crate::change::Change;
-use crate::project::Project;
+use crate::command::CommandError;
+use crate::project::{check_tempo, Project};
 use crate::song::MIN_PLACEMENT;
-use crate::time::{Beats, TempoChange};
+use crate::time::{Beats, Bpm, TempoChange};
 use crate::time_edit::TimeEdit;
-use crate::transport::MAX_SONG_BEATS;
+use crate::transport::{SongPosition, MAX_SONG_BEATS};
+use crate::value_error::ValueError;
 
 /// 1 つの曲に置ける変化の数。拍子の変化 ([`crate::MAX_SIGNATURE_CHANGES`]) と同じ。
 pub const MAX_TEMPO_CHANGES: usize = 1_000;
@@ -100,6 +102,63 @@ impl Project {
         }
     }
 
+    /// `at` から先のテンポを決める。そこに変化があれば、置き換える。
+    pub(crate) fn tempo_change_set(
+        &self,
+        at: SongPosition,
+        bpm: f64,
+    ) -> Result<Vec<Change>, CommandError> {
+        check_tempo(bpm)?;
+        let (at, bpm) = (self.beats_of(at)?, Bpm::clamped(bpm));
+        self.retempoed(|changes| {
+            match changes.binary_search_by_key(&at, |own| own.at) {
+                Ok(index) => changes
+                    .get_mut(index)
+                    .into_iter()
+                    .for_each(|own| own.bpm = bpm),
+                Err(index) => changes.insert(index, TempoChange { at, bpm }),
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn tempo_change_remove(
+        &self,
+        at: SongPosition,
+    ) -> Result<Vec<Change>, CommandError> {
+        let at = self.beats_of(at)?;
+        self.retempoed(|changes| taken(changes, at).map(|_| ()))
+    }
+
+    /// `from` の変化を `to` へ。ほかの変化を越えてもよいが、その上や、近すぎるところには動かさない。
+    pub(crate) fn tempo_change_move(
+        &self,
+        from: SongPosition,
+        to: SongPosition,
+    ) -> Result<Vec<Change>, CommandError> {
+        let (from, to) = (self.beats_of(from)?, self.beats_of(to)?);
+        self.retempoed(|changes| {
+            let own = taken(changes, from)?;
+            let index = changes.partition_point(|own| own.at < to);
+            changes.insert(index, TempoChange { at: to, ..own });
+            Ok(())
+        })
+    }
+
+    /// 変化の並びを `edit` で書き換える変更。
+    fn retempoed(
+        &self,
+        edit: impl FnOnce(&mut Vec<TempoChange>) -> Result<(), CommandError>,
+    ) -> Result<Vec<Change>, CommandError> {
+        let mut after = self.tempos.clone();
+        edit(&mut after)?;
+        check_changes(&after)?;
+        Ok(vec![Change::Tempos {
+            before: self.tempos.clone(),
+            after,
+        }])
+    }
+
     /// 途中のテンポの変化を、なくす: 曲に置かれていないもの (スロットのクリップ) を、曲の頭のテンポのまま鳴らすための写しに使う。
     pub fn hold_the_first_tempo(&mut self) {
         self.tempos.clear();
@@ -124,28 +183,44 @@ impl Project {
     }
 }
 
+fn taken(changes: &mut Vec<TempoChange>, at: Beats) -> Result<TempoChange, CommandError> {
+    let index = changes.iter().position(|own| own.at == at);
+    let index = index.ok_or(ValueError::NoTempoChange { at: at.to_f64() })?;
+    Ok(changes.remove(index))
+}
+
 /// コマンドを通らずに来た並び (ファイル、履歴、復旧用の記録) が、コマンドで作れるものか。悪いところは、番号 (1 始まり) で言う。
 pub(crate) fn check_list(changes: &[TempoChange]) -> Result<(), String> {
-    if changes.len() > MAX_TEMPO_CHANGES {
-        return Err(format!(
-            "a song can have at most {MAX_TEMPO_CHANGES} changes of tempo, found {}",
-            changes.len()
-        ));
-    }
-    let mut last = Beats::ZERO;
-    for (number, own) in (1..).zip(changes) {
-        if crowded(last, own.at) {
+    for (number, pair) in (2..).zip(changes.windows(2)) {
+        if !pair.is_sorted_by(|a, b| a.at < b.at) {
             return Err(format!(
-                "tempo change {number} is less than {} beats after the one before it or the start of the song",
-                MIN_TEMPO_STRETCH.to_f64()
+                "tempo change {number} does not start after the one before it"
             ));
+        }
+    }
+    check_changes(changes).map_err(|error| error.to_string())
+}
+
+/// 始まる順の並びが、置けるものか: 曲の頭にも、曲の終わりより先にもなく、近すぎず、多すぎない。
+fn check_changes(changes: &[TempoChange]) -> Result<(), ValueError> {
+    let mut last = Beats::ZERO;
+    for own in changes {
+        if own.at == Beats::ZERO {
+            return Err(ValueError::TempoChangeAtStart);
         }
         if own.at.to_f64() > MAX_SONG_BEATS {
-            return Err(format!(
-                "tempo change {number} is past the longest song ({MAX_SONG_BEATS} beats)"
-            ));
+            return Err(ValueError::Position);
+        }
+        if crowded(last, own.at) {
+            return Err(ValueError::TempoChangesTooClose {
+                before: last.to_f64(),
+                at: own.at.to_f64(),
+            });
         }
         last = own.at;
+    }
+    if changes.len() > MAX_TEMPO_CHANGES {
+        return Err(ValueError::TooManyTempoChanges);
     }
     Ok(())
 }

@@ -91,6 +91,10 @@ fn before_devices(mut value: Value) -> Value {
                 if let Some(signatures) = fields.remove("signatures") {
                     assert_eq!(signatures, json!([]));
                 }
+                // 途中のテンポの変化は、版 51 から。
+                if let Some(tempos) = fields.remove("tempos") {
+                    assert_eq!(tempos, json!([]));
+                }
                 // 版 6 で足したもの。値を変えていないこと (古いファイルが持てない編集は、使わない)。
                 if let Some(strip) = fields.remove("strip") {
                     assert_eq!(strip, json!(aoto_core::Strip::default()));
@@ -419,8 +423,11 @@ fn fixtures_with_the_same_name_hold_the_same_session_in_every_version() {
         }
         groups.push(versions);
     }
-    assert_eq!(names, ["fades", "sampler", "signatures", "song", "split"]);
-    // 境より前の版のものがない名前 (`split`・`fades`・`signatures`) は、比べる相手がない。
+    assert_eq!(
+        names,
+        ["fades", "sampler", "signatures", "song", "split", "tempos"]
+    );
+    // 境より前の版のものがない名前 (`split`・`fades`・`signatures`・`tempos`) は、比べる相手がない。
     groups.retain(|versions| !versions.is_empty());
     for versions in &groups {
         // ID まで比べる相手: デバイスより前の版どうし、あとの版どうし。
@@ -1674,6 +1681,10 @@ proptest::proptest! {
                 | Command::SignatureChangeSet { .. }
                 | Command::SignatureChangeRemove { .. }
                 | Command::SignatureChangeMove { .. }
+                // 途中のテンポの変化は、版 51 から。
+                | Command::TempoChangeSet { .. }
+                | Command::TempoChangeRemove { .. }
+                | Command::TempoChangeMove { .. }
                 | Command::LoopSet { .. }
                 | Command::LoopSetEnabled { .. }
                 | Command::PunchSet { .. }

@@ -91,6 +91,8 @@ pub struct MidiPlaced {
     pub scene: SceneId,
     pub fit: MidiFit,
     pub extras: Vec<MidiExtra>,
+    /// ファイルの途中でテンポの変わる数。プロジェクトには入れていない: 曲のテンポは、`tempo-change-set` で変える。
+    pub tempo_changes: usize,
 }
 
 /// [`crate::Request::MidiExport`] の頼み方。

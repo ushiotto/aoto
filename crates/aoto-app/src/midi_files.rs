@@ -56,6 +56,8 @@ pub(crate) struct MidiClip {
     pub(crate) name: String,
     pub(crate) fitted: Fitted,
     pub(crate) extras: Vec<MidiExtra>,
+    /// ファイルの途中でテンポの変わる数。
+    pub(crate) tempo_changes: usize,
 }
 
 impl MidiWant {
@@ -82,6 +84,7 @@ impl MidiWant {
                 Prepared::MidiClip(Box::new(MidiClip {
                     name: name.unwrap_or_else(|| "MIDI".to_owned()),
                     extras: extras(own, channel),
+                    tempo_changes: later_tempos(&file),
                     fitted,
                 }))
             }
@@ -118,6 +121,7 @@ impl MidiClip {
             scene,
             fit: self.fitted.fit,
             extras: self.extras,
+            tempo_changes: self.tempo_changes,
         }
     }
 }
@@ -185,6 +189,17 @@ fn fitted(track: &Track, ppq: u16, channel: Option<u8>, meter: TimeSignature) ->
         beats: length,
         fit,
     }
+}
+
+/// はじめのテンポのあとの、違うテンポへの変化の数。頭に何も書いていないファイルは、120 BPM で始まる (MIDI ファイルの決まり)。
+fn later_tempos(file: &MidiFile) -> usize {
+    let mut map = file.tempo_map();
+    map.entry(0).or_insert(500_000);
+    let tempos: Vec<u32> = map.into_values().collect();
+    tempos
+        .windows(2)
+        .filter(|pair| pair.first() != pair.last())
+        .count()
 }
 
 /// クリップに入らないもの。
@@ -468,5 +483,29 @@ mod tests {
             (shown.tempo, shown.tempos, shown.meter),
             (Some(120.0), 1, None)
         );
+    }
+
+    /// 置いたあとに「途中の変化は入れていない」と言う数。はじめのテンポと、同じテンポの書き直しは、数えない。
+    #[test]
+    fn only_later_and_different_tempos_are_told_as_left_out() {
+        for (tempos, wanted) in [
+            (&[][..], 0),
+            (&[(0, 500_000)][..], 0),
+            (&[(0, 500_000), (10, 500_000)][..], 0),
+            (&[(10, 500_000)][..], 0),
+            (&[(10, 400_000)][..], 1),
+            (
+                &[(0, 500_000), (10, 400_000), (15, 400_000), (20, 500_000)][..],
+                2,
+            ),
+        ] {
+            let mut own = track_of(&[(0, 60, 0, 10)], 20);
+            let all = tempos.iter().map(|(tick, tempo)| Event {
+                tick: *tick,
+                kind: Kind::Tempo(*tempo),
+            });
+            own.events.extend(all);
+            assert_eq!(later_tempos(&file_of(vec![own])), wanted, "{tempos:?}");
+        }
     }
 }

@@ -1055,6 +1055,26 @@ export const CLI_ORDER = {
       "denominator"
     ]
   },
+  "tempo_change_move": {
+    "flags": [],
+    "words": [
+      "from",
+      "to"
+    ]
+  },
+  "tempo_change_remove": {
+    "flags": [],
+    "words": [
+      "at"
+    ]
+  },
+  "tempo_change_set": {
+    "flags": [],
+    "words": [
+      "at",
+      "bpm"
+    ]
+  },
   "tempo_set": {
     "flags": [],
     "words": [
@@ -1317,6 +1337,7 @@ export const MERGES = [
   "send_set",
   "send_set_pre",
   "signature_change_set",
+  "tempo_change_set",
   "tempo_set",
   "time_signature_set",
   "track_rename",

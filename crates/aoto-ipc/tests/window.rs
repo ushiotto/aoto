@@ -117,7 +117,6 @@ const WINDOW_ONLY: &[&str] = &[
     "PreviewChange",
     "PreviewState",
     // まだ、どの JSON にも入っていない型 (テンポの地図)。JSON に入れるときは、ここから消える (届くようになる)。
-    "TempoChange",
     "TempoMap",
 ];
 
