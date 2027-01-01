@@ -145,6 +145,7 @@ export const KEYLESS = [
     "aoto --live midi-learn <TARGET> / aoto --live midi-learn off",
   ),
   pointer("mapping_range", "MIDI の割り当ての、値の範囲と向きを変える", ["mapping_set_range"], IN_MAPPINGS),
+  pointer("mapping_way", "MIDI の割り当ての、つまみの送り方を選ぶ", ["mapping_set_source"], IN_MAPPINGS),
   pointer("mapping_remove", "MIDI の割り当てを消す", ["mapping_remove"], IN_MAPPINGS),
   request("close_save", "保存してから、窓を閉じる", ["save", "quit"], "aoto --live save / aoto --live quit"),
   request("close_discard", "保存しないで、窓を閉じる", ["quit"], "aoto --live quit --discard"),
