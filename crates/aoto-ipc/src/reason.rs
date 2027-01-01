@@ -247,6 +247,8 @@ pub enum AppReason {
     ShortLoop,
     LongSound,
     NotLoaded,
+    /// 鳴らしながら少しずつ読む音 (`streamed`) は、パッドにできない。
+    StreamedSound,
 
     // ---- 音から切った表 ----
     SilentCut,

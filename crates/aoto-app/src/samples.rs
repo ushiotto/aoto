@@ -302,6 +302,15 @@ pub(crate) fn has_room_for(project: &Project, content: &Identity) -> bool {
     sounds.any(|wanted| !wanted.key.is_table() && wanted.source.content == *content)
 }
 
+/// 中身が `content` の音が、上限 `budget` に入らず、少しずつ読まれるか。
+pub(crate) fn is_streamed(project: &Project, budget: u64, content: &Identity) -> bool {
+    let share = share(project, budget);
+    share
+        .streamed
+        .iter()
+        .any(|own| own.source.content == *content)
+}
+
 /// 使っているもののうち、鳴らせるもの。どちらにもなければ、上限に入らない。
 #[derive(Default)]
 struct Share<'a> {

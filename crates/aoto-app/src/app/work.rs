@@ -4,7 +4,8 @@ use crate::bounces::Bouncing;
 use crate::imports::Landing;
 use crate::jobs::{Commit, Line, Plan, Running, Stopped, Work};
 use crate::midi_files::MidiWant;
-use crate::slices::Slicing;
+use crate::samples::is_streamed;
+use crate::slices::{SliceError, Slicing};
 use crate::table_cuts::{CutFrom, TableCutting};
 use crate::{bounces, App, AssetWork, AudioAsk, Begun, Error};
 use aoto_file::sounds::Token;
@@ -142,6 +143,15 @@ impl App {
     /// オーディオクリップを切って、ドラムのトラックを足す (`dry_run` なら、切れ目を答えるだけ)。
     pub(crate) fn slice(&mut self, order: &SliceOrder) -> Result<SliceReport, Error> {
         let samples = self.document.samples();
+        let project = self.document.session().project();
+        let clip = project
+            .clip(order.track, aoto_core::ClipRef::Scene(order.scene))
+            .ok();
+        let sound = clip.and_then(|(_, clip)| project.asset(clip.audio()?.asset.into()).ok());
+        let budget = self.library.budget();
+        if sound.is_some_and(|own| is_streamed(project, budget, &own.source.content)) {
+            return Err(SliceError::Streamed.into());
+        }
         let hits = |source: &_| samples.get(source).map(|sound| sound.onsets());
         let slicing = Slicing::of(self.document.session(), order, hits)?;
         if order.dry_run {

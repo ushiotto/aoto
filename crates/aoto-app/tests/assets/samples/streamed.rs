@@ -285,3 +285,56 @@ fn a_job_cancelled_while_it_gathers_its_sounds_says_cancelled() {
     assert!(is_cancelled(&error), "{error:?}");
     assert_eq!(std::fs::read(&out).expect("read"), b"before");
 }
+
+/// 長い音の絵は、まるごと置けたときと同じ。拡大した絵は、それより狭くはならない (粗いぶん、外へ広がるだけ)。
+#[test]
+fn the_wave_of_a_long_sound_is_drawn() {
+    let [whole, long] = [SAMPLE_BUDGET_BYTES, small()].map(|budget| {
+        let mut desk = desk("streamed-wave", budget);
+        let mut draw = |part| {
+            let asset = 4.into();
+            let view = desk.run(&Request::SampleOutline { asset, part });
+            view.sample_outline.expect("an outline")
+        };
+        let part = aoto_ipc::OutlinePart {
+            start: 100_000,
+            end: 110_000,
+            points: 20,
+        };
+        (draw(None), draw(Some(part)))
+    });
+    assert_eq!(whole.0, long.0);
+    for (own, rough) in whole.1.points.iter().zip(&long.1.points) {
+        assert!(
+            rough[0] <= own[0] && own[1] <= rough[1],
+            "{own:?} {rough:?}"
+        );
+    }
+}
+
+/// 少しずつ読む音は、パッドにできない: 打音でも、拍でも、わけを言って断り、何も変えない。まるごと置ければ、切れる。
+#[test]
+fn a_long_sound_is_not_sliced_into_pads_that_cannot_play() {
+    for (budget, streamed) in [(SAMPLE_BUDGET_BYTES, false), (small(), true)] {
+        let mut desk = desk("streamed-slice", budget);
+        let tracks = desk.run(&Request::Show).project.tracks.len();
+        for dry_run in [true, false] {
+            let request = Request::ClipSlice {
+                order: aoto_ipc::SliceOrder {
+                    track: 1.into(),
+                    scene: 1.into(),
+                    by: aoto_ipc::SliceBy::Grid { beats: 1.0 },
+                    dry_run,
+                },
+                expected: aoto_ipc::Expected::default(),
+            };
+            let answer = desk.app.execute(&request);
+            assert_eq!(answer.is_err(), streamed, "{dry_run}");
+            if let Err(error) = answer {
+                let why = aoto_app::refusal(&error).app.map(|why| *why);
+                assert_eq!(why, Some(aoto_ipc::AppReason::StreamedSound));
+                assert_eq!(desk.run(&Request::Show).project.tracks.len(), tracks);
+            }
+        }
+    }
+}

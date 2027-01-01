@@ -95,7 +95,7 @@ test("the sounds the window calls too large but the file has are named, and are 
   const assets = ["a.wav", "b.wav"].map((name, at) => asset(at + 1, name));
   const answer = report({ samples: [{ ...unready(1, "sound"), state: "streamed" }, unready(2, "sound")] });
   const news = exportNews({ out: "/a.wav", format: "i24", report: answer, ...namedIn(answer, assets) });
-  expect(news.notes).toContain("画面では上限を超えて鳴らない音 1 個も、少しずつ読んで入れました: a.wav");
+  expect(news.notes).toContain("上限に入らない長い音 1 個も、少しずつ読んで入れました: a.wav");
   expect(news.warnings).toEqual(["使えない音が 1 個 (無音で書き出しました): b.wav"]);
 });
 

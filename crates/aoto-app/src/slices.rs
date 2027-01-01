@@ -41,6 +41,12 @@ pub enum SliceError {
          slice it in the running app (`aoto --live clip-slice`), or say where to cut (--grid or --at)"
     )]
     NotLoaded,
+    /// パッドは、まるごと読み込んだ音だけを鳴らす。
+    #[error(
+        "the sound of the clip is so long that it is read from the disk while it plays (`show` says \"streamed\"), \
+         and a drum pad needs the whole sound in memory. Cut a shorter file, or free memory by removing other long sounds"
+    )]
+    Streamed,
     #[error("the region of the clip lies outside its sound, so there is nothing to slice")]
     Silent,
     #[error("no hits were found in the part the clip plays. Say where to cut (--grid or --at)")]
