@@ -35,6 +35,8 @@ const PLAIN: Readonly<Record<Plain["name"], string>> = {
   gesture_key: "続けた操作の合言葉の長さが、決まりに合いません",
   follow_chance: `フォローの確率は 0 から ${LIMITS.follow_chance} です`,
   midi_input: "MIDI の入力の名前の長さが、決まりに合いません",
+  knob_presses_nothing:
+    "14 ビットの CC と、回した量で送るつまみは、値だけを動かせます。操作には、ふつうの CC かノートを割り当ててください",
   note_sets_no_value: "ノートで値は動かせません。値には CC を、ノートには操作を割り当ててください",
   mapping_without_range: "値の割り当てには、範囲が要ります",
   mapping_with_range: "操作の割り当てに、範囲はありません",
@@ -124,6 +126,8 @@ function measuredText(why: Measured, names: Names): string {
       return `MIDI のチャンネルは 1 から 16 です。${refusedValue(foundText(why.of.found))}`;
     case "midi_cc":
       return `割り当てられる CC は 0 から ${LIMITS.mapped_cc} です。${foundText(why.of.found)}は、MIDI の決まった用途に使われます`;
+    case "midi_paired_cc":
+      return `14 ビットの CC の番号は、上の 7 ビットの 0 から 31 です (下の 7 ビットは、32 を足した番号で届きます)。${refusedValue(foundText(why.of.found))}`;
     case "midi_note":
       return `MIDI のノートは 0 から 127 です。${refusedValue(foundText(why.of.found))}`;
     case "map_range": {

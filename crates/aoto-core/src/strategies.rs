@@ -656,6 +656,12 @@ pub fn map_source() -> impl Strategy<Value = MapSource> {
     let control = prop_oneof![
         6 => prop::sample::select(vec![0u8, 1, 64, 74, 119, 120]).prop_map(MapControl::Cc),
         3 => prop::sample::select(vec![0u8, 36, 37, 127, 128]).prop_map(MapControl::Note),
+        2 => prop::sample::select(vec![0u8, 1, 31, 32]).prop_map(MapControl::Cc14),
+        3 => (
+            prop::sample::select(vec![1u8, 32, 74, 119, 120]),
+            prop::sample::select(vec![MapControl::CcTwos, MapControl::CcSign, MapControl::CcOffset]),
+        )
+            .prop_map(|(number, way)| way(number)),
     ];
     let input = prop_oneof![
         3 => Just(None),

@@ -55,6 +55,18 @@ impl Key {
         source.matches(self.input.id.as_deref(), self.channel, self.control)
     }
 
+    /// `source` の割り当てを動かす、つまみとしての名前。2 つの番号で届くつまみも 1 つのつまみなので、上の番号にそろえる。
+    pub(super) fn knob(&self, source: &MapSource) -> Self {
+        let control = match source.control {
+            MapControl::Cc14(upper) => MapControl::Cc(upper),
+            _ => self.control,
+        };
+        Self {
+            control,
+            ..self.clone()
+        }
+    }
+
     /// これだけを指す出どころ。`midi-send` から覚えたものは、どの入力でもよい。
     pub(super) fn source(&self) -> MapSource {
         MapSource {
