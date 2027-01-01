@@ -192,6 +192,36 @@ fn a_sound_already_at_the_tempo_of_the_song_keeps_its_values() {
     assert_eq!(bits(&ears), bits(&plain(&path)));
 }
 
+/// 出力とレートの違う音も、ファイルのレートのまま渡す: 合わせるのは、ふつうの試し聞きと同じところ。
+#[test]
+fn a_sound_of_another_rate_at_the_tempo_of_the_song_keeps_its_rate() {
+    let shelf = Shelfful::new("rate");
+    let path = shelf.0.join("Loop 150bpm.wav");
+    let data: Vec<u8> = clicks().flat_map(i16::to_le_bytes).collect();
+    let shape = Shape {
+        rate: 44_100,
+        ..Shape::MONO
+    };
+    std::fs::write(&path, aoto_cases::wav(shape, &data)).expect("write");
+    let (ears, _, _) = heard(&path, 150.0);
+    assert_eq!(ears.rate, 44_100);
+    assert_eq!(bits(&ears), bits(&plain(&path)));
+}
+
+/// 止めたら、もう何も渡さない。受け取る側が、まだ続けると言っていても。
+#[test]
+fn a_stop_before_the_first_block_hands_over_nothing() {
+    let shelf = Shelfful::new("stop");
+    let path = shelf.sound("Loop 150bpm.wav", clicks());
+    let play = play(&path);
+    let pulse = play.pulse();
+    let mut ears = Ears::new();
+    let rate = SampleRate::new(RATE).expect("a rate");
+    let whole = play.run_in_time((bpm(128.0), rate), &mut |_| pulse.cancel(), &mut ears);
+    assert!(!whole.expect("read"));
+    assert_eq!(ears.frames.len(), 0);
+}
+
 #[test]
 fn a_sound_without_a_tempo_plays_as_it_is_and_says_why() {
     let shelf = Shelfful::new("none");
