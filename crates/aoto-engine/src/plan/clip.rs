@@ -262,6 +262,8 @@ pub struct ClipPlan {
     /// 鳴り始めた音も、自分の終わりで離れる。
     pub(crate) long_by_end: Vec<Id>,
     pub(crate) short: StabTree,
+    /// 短いノートすべてを、発音の tick の順 (同じならノートの並び順) に。遅いところのフレームだけが読む ([`crate::scheduler`])。
+    pub(crate) short_by_start: Vec<Id>,
     /// 長いノートを、「発音がある tick より前で、消音がある tick 以降のもの」で引く木 (`long_by_start` の上)。
     /// 途中から鳴らすノートを探すのに使う ([`under_way`](Self::under_way))。
     long_latest: Latest,
@@ -318,15 +320,15 @@ impl ClipPlan {
             });
         let (short, long): (Vec<Span>, Vec<Span>) =
             spans.partition(|span| span.end - span.start <= frame_ticks);
-        let sorted_by = |key: fn(&Span) -> u64| -> Vec<Id> {
-            let mut spans = long.clone();
+        let sorted = |spans: &[Span], key: fn(&Span) -> u64| -> Vec<Id> {
+            let mut spans = spans.to_vec();
             spans.sort_unstable_by_key(|span| (key(span), span.note));
             spans.iter().map(|span| span.note).collect()
         };
         let length_of = |span: &Span| span.end - span.start;
         let mut by_id: Vec<Id> = (0..NONE).take(entries.len()).collect();
         by_id.sort_unstable_by_key(|id| entries.get(usize::from(*id)).map(|entry| (entry.id, *id)));
-        let mut long_by_start = sorted_by(|span| span.start);
+        let mut long_by_start = sorted(&long, |span| span.start);
         long_by_start.retain(|id| {
             let entry = entries.get(usize::from(*id));
             entry.is_some_and(|entry| heard >> (entry.pitch & 127) & 1 == 1)
@@ -338,7 +340,8 @@ impl ClipPlan {
                 entries.get(usize::from(id)).map_or(0, |entry| entry.end)
             }),
             long_by_start,
-            long_by_end: sorted_by(|span| span.end),
+            long_by_end: sorted(&long, |span| span.end),
+            short_by_start: sorted(&short, |span| span.start),
             longest_short: short.iter().map(length_of).max().unwrap_or(0),
             shortest_long: long.iter().map(length_of).min().unwrap_or(u64::MAX),
             short: StabTree::new(short),
@@ -371,7 +374,14 @@ impl ClipPlan {
         self.id
     }
 
-    /// 1 フレームに必ず入る tick 数が `frame_ticks` の時計で、この索引を引けるか
+    /// 1 フレームに必ず入る tick 数が `frame_ticks` の時計で、この索引を引けるか: 長いノートが、どれもそれより長い。短いノートは、
+    /// いくつの境をまたいでもよい ([`crate::scheduler`] の「テンポの変わる曲」)。
+    #[must_use]
+    pub const fn reads(&self, frame_ticks: u64) -> bool {
+        frame_ticks < self.shortest_long
+    }
+
+    /// この索引が、`frame_ticks` で分けたものと同じか
     /// (短いノートがどれも `frame_ticks` 以下、長いノートがどれもそれより長い)。
     #[must_use]
     pub const fn fits(&self, frame_ticks: u64) -> bool {
@@ -439,9 +449,9 @@ impl ClipPlan {
                 let own = self.is_long(note) && first <= key && key <= last;
                 own.then_some((0, note.end, index))
             }
-            Offs::Short { point } => {
+            Offs::Short { point, before } => {
                 let own = note.sounds() && !self.is_long(note);
-                (own && note.start < point && point <= note.end).then(|| {
+                (own && note.start < point && point <= note.end && note.end < before).then(|| {
                     let (depth, place) = self.short.place((note.start, note.end), point);
                     (depth, place, index)
                 })
@@ -456,8 +466,8 @@ impl ClipPlan {
 
     /// 拍 `position` (tick) で鳴っている途中で、次のフレームでも鳴っている**長い**ノートを、発音の順
     /// (同じなら並び順。[`Order::Newest`] なら、その逆) に `limit` 個まで `found` に渡す (添字、ノート、発音の tick)。`next` は、次のフレームの頭の拍:
-    /// 消音がそれより前のノート (このフレームで消音する) は、渡さない。短いノートも、鳴っていても次のフレームまでに
-    /// 消音するので、渡さない。
+    /// 消音がそれより前のノート (このフレームで消音する) は、渡さない。短いノートも、渡さない: 次のフレームまでに消音するか、
+    /// 遅いところでも、曲のいちばん速いところの 1 フレームぶんの拍しか鳴らない。
     ///
     /// 読むノートの数 (`visited` に足す) は `(limit + 2) × 2 × (log2(n) + 1)` 以下で、クリップのノートの数にはよらない。
     pub(crate) fn under_way(

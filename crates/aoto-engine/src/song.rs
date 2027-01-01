@@ -33,7 +33,7 @@ use crate::launch::Entry;
 use crate::names::{name, Names};
 use crate::plan::ClipPlan;
 use crate::timeline::Timeline;
-use aoto_core::SongTime;
+use aoto_core::{SampleRate, SongTime, Tempo};
 use fade::Slope;
 
 /// 何を鳴らすか。
@@ -275,21 +275,29 @@ pub fn song_end(project: &Project) -> Option<Beats> {
 /// 書き出しの時計で、`beat` を含むフレーム。そこで始まるものは、このフレームから鳴る。
 #[must_use]
 pub fn frame_of(project: &Project, beat: Beats, sample_rate: u32) -> u64 {
-    clock(project, sample_rate).frame_at(beat).get()
+    frame_in(SongTime::of(project).tempo(), beat, sample_rate)
 }
 
-fn clock(project: &Project, sample_rate: u32) -> Timeline {
-    let rate = aoto_core::SampleRate::clamped(sample_rate);
-    Timeline::new(rate, SongTime::of(project).tempo().of_the_whole_song())
+/// [`frame_of`] を、テンポ `tempo` の曲で。
+#[must_use]
+pub fn frame_in(tempo: &Tempo, beat: Beats, sample_rate: u32) -> u64 {
+    let clock = Timeline::along(SampleRate::clamped(sample_rate), tempo, beat);
+    clock.frame_at(beat).get()
 }
 
 /// `project` の曲の長さ (フレーム)。拍 0 から、最後の配置の終わりまでで、端数は次のフレームへ切り上げる。配置がなければ `None`。
 #[must_use]
 pub fn song_frames(project: &Project, sample_rate: u32) -> Option<u64> {
     let end = song_end(project)?;
-    let clock = clock(project, sample_rate);
+    Some(frames_to(SongTime::of(project).tempo(), end, sample_rate))
+}
+
+/// テンポ `tempo` の曲の、頭から拍 `end` までのフレーム数。端数は次のフレームへ切り上げる。
+#[must_use]
+pub fn frames_to(tempo: &Tempo, end: Beats, sample_rate: u32) -> u64 {
+    let clock = Timeline::along(SampleRate::clamped(sample_rate), tempo, end);
     let frame = clock.frame_at(end);
-    Some(frame.get() + u64::from(clock.beats_at(frame) < end))
+    frame.get() + u64::from(clock.beats_at(frame) < end)
 }
 
 #[cfg(test)]

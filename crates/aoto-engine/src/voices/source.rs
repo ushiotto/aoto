@@ -6,7 +6,7 @@
 
 use std::f64::consts::TAU;
 
-use aoto_core::{Instrument, Pad, PadId, Project, SampleRate, Track, TICKS_PER_BEAT};
+use aoto_core::{Bpm, Instrument, Pad, PadId, Project, SampleRate, Track, TICKS_PER_BEAT};
 use aoto_pcm::Samples;
 
 use super::analog::{self, Analog};
@@ -74,6 +74,43 @@ pub(crate) struct Tuning {
     pace: f64,
     /// サンプルを読む補間の表 (制御側で作ったものへの参照)。
     kernels: &'static Kernels,
+}
+
+/// 発音したところのテンポでの、1 tick の秒数。途中でテンポの変わらない曲と、曲に置かれていない音では `None`: いまのテンポ。
+///
+/// いまのテンポで代えないのは、テンポの変化をまたいで鳴っているあいだに同じ計画が届いても、音を変えないため。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Paced(Option<f64>);
+
+impl Paced {
+    pub(crate) const NOW: Self = Self(None);
+
+    pub(crate) fn at(bpm: Bpm) -> Self {
+        Self(Some(seconds_per_tick(bpm.get())))
+    }
+}
+
+/// いつ発音したか: 何フレーム前か (次に書くフレームで発音するなら `None`) と、そこのテンポ。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Onset {
+    pub(crate) age: Option<u64>,
+    pub(crate) paced: Paced,
+}
+
+impl Onset {
+    /// 次に書くフレームで、いまのテンポで。
+    pub(crate) const NOW: Self = Self {
+        age: None,
+        paced: Paced::NOW,
+    };
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "1 拍の tick 数は 2^53 よりずっと小さい"
+)]
+fn seconds_per_tick(bpm: f64) -> f64 {
+    60.0 / (bpm * TICKS_PER_BEAT as f64)
 }
 
 /// 音作りの済んだ音源。計画が、トラックごとに 1 つ持つ。
@@ -306,12 +343,7 @@ impl Tuning {
 
     /// テンポを `bpm` にする (ノートの長さを秒にするのに使う)。
     pub(crate) fn set_tempo(&mut self, bpm: f64) {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "1 拍の tick 数は 2^53 よりずっと小さい"
-        )]
-        let ticks_per_minute = bpm * TICKS_PER_BEAT as f64;
-        self.seconds_per_tick = 60.0 / ticks_per_minute;
+        self.seconds_per_tick = seconds_per_tick(bpm);
         self.pace = bpm / 60.0 / self.sample_rate;
     }
 
@@ -339,13 +371,13 @@ impl Tuning {
             .unwrap_or(0.0)
     }
 
-    /// ハットの音量が減る速さ (1 フレームの倍率)。ノートの長さ (いまのテンポで) の 1/4 を時定数にする。
-    fn hat_decay(&self, note: &PlannedNote) -> f64 {
+    /// ハットの音量が減る速さ (1 フレームの倍率)。ノートの長さ (発音したところのテンポで) の 1/4 を時定数にする。
+    fn hat_decay(&self, note: &PlannedNote, paced: Paced) -> f64 {
         #[expect(
             clippy::cast_precision_loss,
             reason = "ノートの長さ (tick) は、ループの長さ以下。秒にする精度には十分"
         )]
-        let seconds = (note.end - note.start) as f64 * self.seconds_per_tick;
+        let seconds = (note.end - note.start) as f64 * paced.0.unwrap_or(self.seconds_per_tick);
         let decay = (seconds / 4.0).clamp(MIN_HAT_DECAY_SECONDS, MAX_HAT_DECAY_SECONDS);
         (-1.0 / (self.sample_rate * decay)).exp()
     }
@@ -498,6 +530,8 @@ pub(super) struct Hat {
     /// 音量の包絡。毎フレーム `decay` 倍に減る。
     level: f64,
     decay: f64,
+    /// 発音したところのテンポ。ループを折り返すと、曲の位置からは引けなくなる。
+    paced: Paced,
     gate: Gate,
     amp: f64,
 }
@@ -700,7 +734,12 @@ impl Voice {
         reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
     )]
     #[inline(always)]
-    pub(super) fn start(source: &Source, note: &PlannedNote, tuning: &Tuning) -> Option<Self> {
+    pub(super) fn start(
+        source: &Source,
+        note: &PlannedNote,
+        tuning: &Tuning,
+        paced: Paced,
+    ) -> Option<Self> {
         let velocity = f64::from(note.velocity) / 127.0;
         let increment = tuning.increment(note.pitch);
         Some(match source {
@@ -731,7 +770,8 @@ impl Voice {
                     noise,
                     previous,
                     level: 1.0,
-                    decay: tuning.hat_decay(note),
+                    decay: tuning.hat_decay(note, paced),
+                    paced,
                     gate: Gate::open(0),
                     amp: velocity * HAT_AMP,
                 };
@@ -780,7 +820,7 @@ impl Voice {
         source: &Source,
         note: &PlannedNote,
         tuning: &Tuning,
-        age: u64,
+        (age, paced): (u64, Paced),
     ) -> Option<Self> {
         match source {
             Source::Sampler(patch) => return Self::sampler(patch.as_ref(), note, tuning, age),
@@ -803,7 +843,7 @@ impl Voice {
             }
             Source::Saw | Source::Kick | Source::Hat | Source::Reel(_) => {}
         }
-        let mut voice = Self::start(source, note, tuning)?;
+        let mut voice = Self::start(source, note, tuning, paced)?;
         #[expect(
             clippy::cast_precision_loss,
             reason = "経過フレーム数は、2^53 (48 kHz で 5900 年) よりずっと小さい"
@@ -841,12 +881,13 @@ impl Voice {
         (!voice.done()).then_some(voice)
     }
 
-    /// 鳴っている途中で、ノートの高さや長さ、テンポが変わった。位相と音量は途切れない (進み方だけが変わる)。
+    /// 鳴っている途中で、ノートの高さや長さか、テンポが変わった。`paced` は、発音したところのテンポが変わったなら、それ。位相と音量は途切れない (進み方だけが変わる)。
     /// 強さは、発音したときのまま。
-    pub(super) fn retune(&mut self, note: &PlannedNote, tuning: &Tuning) {
+    pub(super) fn retune(&mut self, note: &PlannedNote, tuning: &Tuning, paced: Option<Paced>) {
         self.bend(note.pitch, 1.0, tuning);
         if let Self::Hat(hat) = self {
-            hat.decay = tuning.hat_decay(note);
+            hat.paced = paced.unwrap_or(hat.paced);
+            hat.decay = tuning.hat_decay(note, hat.paced);
         }
     }
 

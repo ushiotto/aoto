@@ -679,7 +679,7 @@ fn only_the_removal_module_takes_names_off_the_disk() {
 const CHANGING_TEMPOS: [&str; 3] = ["with_tempo(", "Tempo::changing(", "TempoMap::new("];
 
 /// 途中のテンポの変化は、録音・再生位置・書き出しが正しくなるまで (#306 の T3c)、だれの手にも届かない: 出荷するコードに、それを作るところはない。
-/// 音声スレッドの時計はもう越えられるが、途中から鳴る音も、ワープも、曲の長さも、まだ正しくない。
+/// 音はもう変化を越えられるが、急な線と、録音・バウンス・書き出しは、まだ正しくない。
 #[test]
 fn nobody_can_reach_a_change_of_tempo_yet() {
     let (seen, elsewhere) = callers(
@@ -688,6 +688,10 @@ fn nobody_can_reach_a_change_of_tempo_yet() {
             ("crates/aoto-core/src/song_time.rs", "テストから入れる口"),
             ("crates/aoto-core/src/time.rs", "並びの型"),
             ("crates/aoto-engine/src/plan.rs", "テストから入れる口"),
+            (
+                "crates/aoto-engine/src/plan/planner.rs",
+                "テストから入れる口",
+            ),
         ],
     );
     assert!(

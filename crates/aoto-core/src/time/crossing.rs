@@ -146,6 +146,14 @@ impl TempoClock {
         Turned { plain, blended }
     }
 
+    /// `at` の頭が、読める位置 ([`beats_at`](Self::beats_at)) の手前にいる時間。1 フレームの `whole` 分のいくつか (折り返したフレームだけ)。
+    pub(super) fn short_of(&self, at: SampleFrame, whole: i128) -> i128 {
+        let head = &self.head;
+        let since = head.unbounded(at.0.saturating_sub(head.frame));
+        let short = u128::from(head.behind).saturating_sub(since);
+        i128::try_from(short).unwrap_or(0) * whole / i128::from(head.ticks_per_span)
+    }
+
     /// フレーム `at` の頭から、1 フレームぶん。
     fn walk<'a>(&self, at: SampleFrame, changes: &'a [TempoChange]) -> Walk<'a> {
         let span = u128::from(self.frames_per_span);

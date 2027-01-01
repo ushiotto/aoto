@@ -258,6 +258,21 @@ impl Timeline {
         Some(frames.max(1))
     }
 
+    /// テンポ `tempo` の曲を、頭から止めずに進めて、拍 `beat` を含むフレームを書けるところまで来た時計。手間は、そこまでの変化の数ぶん。
+    pub(crate) fn along(sample_rate: SampleRate, tempo: &Tempo, beat: Beats) -> Self {
+        let mut timeline = Self::new(sample_rate, tempo.at(Beats::ZERO));
+        let mut now = SampleFrame::ZERO;
+        timeline.cross(tempo, now);
+        while let Some(run) = timeline.until_change(tempo, now) {
+            now = now.saturating_add(run);
+            if timeline.beats_at(now) > beat {
+                break;
+            }
+            timeline.cross(tempo, now);
+        }
+        timeline
+    }
+
     /// いまのテンポの時計。テンポの変わるフレームでは、そのフレームの頭までの時計。
     pub(crate) fn plain(&self) -> &TempoClock {
         self.plain.as_ref().unwrap_or(&self.clock)

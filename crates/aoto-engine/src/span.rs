@@ -6,6 +6,7 @@ use aoto_core::{
 
 use crate::broken::Broken;
 use crate::chain::{Around, Chain, Frame, Sides, Tables, TailBound};
+use crate::course::{remainder, Course};
 use crate::envelope::{Drive, Score};
 use crate::inlet::{expect, Inlet};
 use crate::launch::{Entry, Lane};
@@ -24,8 +25,9 @@ use crate::stems::Taps;
 use crate::stream::{self, signed, Entrant, Fingers, Flow, Hand, Moment, Origin, Outlet};
 use crate::strip::{self, Mix, Paces, Strip};
 use crate::timeline::Timeline;
-use crate::voices::{self, Bus, Moves, Moving, Pool, Trails, Tuning};
-use crate::{mix, remainder, Engine, Slots, Work, CHUNK_FRAMES};
+use crate::transport::Lead;
+use crate::voices::{self, Bus, Moves, Moving, Onset, Paced, Pool, Trails, Tuning};
+use crate::{mix, Engine, Slots, Work, CHUNK_FRAMES};
 
 /// 入力の音の門を開け閉めする長さ (1 秒の、これ分の 1)。
 const GATE_PER_SECOND: u32 = 200;
@@ -37,7 +39,7 @@ impl Engine {
     pub(super) fn render_span(
         &mut self,
         plan: &RenderPlan,
-        lead: Beats,
+        lead: Lead,
         heard: &[Frame],
         out: &mut [f32],
     ) {
@@ -55,7 +57,7 @@ impl Engine {
             self.taps.pass(len);
             start = span.block.end();
             offset += len;
-            lead = Beats::ZERO;
+            lead = Lead::default();
         }
         self.finish_span(plan, out);
     }
@@ -69,6 +71,7 @@ impl Engine {
         chunk: &mut [f32],
     ) -> (usize, bool) {
         let timeline = self.transport.timeline();
+        let course = timeline.map(|clock| Course::of(clock, plan.time().tempo()));
         let held = self.transport.position_at(span.block.start());
         let held = held.map_or(Beats::ZERO, BeatPosition::beats);
         let stops = self.transport.applied().stops;
@@ -95,7 +98,7 @@ impl Engine {
         let mut desk = Desk {
             song: Song {
                 timeline,
-                live: timeline.or(self.free.as_ref()),
+                live: course.or(self.free.as_ref().map(Course::free)),
                 held,
                 stamp: plan.stamp().to_raw(),
             },
@@ -279,7 +282,7 @@ struct Span {
     /// 範囲の頭から、何フレームめか。
     offset: usize,
     /// クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
-    lead: Beats,
+    lead: Lead,
 }
 
 /// 曲の、いまのところ。
@@ -287,8 +290,8 @@ struct Span {
 struct Song<'a> {
     /// 動いている曲の時計。
     timeline: Option<&'a Timeline>,
-    /// 流れの時計 ([`stream`])。曲が止まっていても動く。
-    live: Option<&'a Timeline>,
+    /// 流れの時計 ([`stream`]) と、テンポ。曲が止まっていても動く。
+    live: Option<Course<'a>>,
     /// 止まっている曲の位置。
     held: Beats,
     /// 計画の印。
@@ -638,8 +641,9 @@ impl Voices<'_> {
             // 引けない索引 (別のテンポのために作ったもの) は、鳴らさない。エンジンは、計画のテンポで時計を作るので、
             // ここで断られることはない。
             let reads = &mut desk.work.index_reads;
-            let floor = lane.placed(track).map_or(0, |own| own.floor);
-            let from = (lead, floor);
+            let placed = lane.placed(track);
+            let floor = placed.map_or(0, |own| own.floor);
+            let from = (lead.of(placed.is_some()), floor);
             clip.schedule_from(timeline, origin, from, block, reads, &mut stage);
         }
         stage.advance(block.end());
@@ -807,8 +811,8 @@ struct Stage<'a> {
     flow: &'a mut Flow,
     /// 押さえている鍵。
     hands: (&'a Fingers, &'a mut Hand),
-    /// 流れの時計 ([`stream`])。
-    live: Option<&'a Timeline>,
+    /// 流れの時計 ([`stream`]) と、テンポ。
+    live: Option<Course<'a>>,
     /// このフレームの手前まで、アルペジエーターの出来事を済ませた。
     turned: SampleFrame,
     /// 弾いた音とクリップの音が、互いを止めることがあるか (チョーク)。
@@ -826,10 +830,10 @@ impl<'a> Stage<'a> {
             let hands = (self.hands.0, &mut *self.hands.1);
             self.flow.admit(self.notes, hands, now, &mut self.outlet);
         }
-        while let Some((clock, due)) = self.due(frame) {
+        while let Some((course, due)) = self.due(frame) {
             self.write(due);
-            let at = Moment::of(clock, due);
-            self.events += self.flow.tick(self.notes, at, &mut self.outlet);
+            let at = Moment::of(course.clock, due);
+            self.events += self.flow.tick(self.notes, (course, at), &mut self.outlet);
             self.turned = due.saturating_add(1);
         }
         self.turned = self.turned.max(frame);
@@ -837,15 +841,16 @@ impl<'a> Stage<'a> {
     }
 
     /// 次にアルペジエーターの出来事が起きるフレームが、`frame` の手前にあれば、それ。
-    fn due(&self, frame: SampleFrame) -> Option<(&'a Timeline, SampleFrame)> {
+    fn due(&self, frame: SampleFrame) -> Option<(Course<'a>, SampleFrame)> {
         if !self.flow.is_stepped() || self.turned >= frame {
             return None;
         }
-        let clock = self.live?;
+        let course = self.live?;
+        let clock = course.clock;
         let now = signed(clock.beats_at(self.turned).ticks());
         let next = u64::try_from(self.flow.next(self.notes, now)?).unwrap_or(0);
         let due = clock.frame_at(Beats::from_ticks(next)).max(self.turned);
-        (due < frame).then_some((clock, due))
+        (due < frame).then_some((course, due))
     }
 
     /// 弾いた音も、クリップの音と同じ区切りで、[`write`](Self::write) が書くか。
@@ -944,6 +949,12 @@ impl Sink for Stage<'_> {
         let Some(planned) = self.clip.and_then(|clip| clip.note(note)) else {
             return;
         };
+        // 曲を鳴らしているトラックでは、流れの時計も曲の時計。
+        let since = self
+            .clock
+            .map(|(_, origin)| origin.after(Beats::from_ticks(tick)));
+        let paced = since.zip(self.live);
+        let paced = paced.map_or(Paced::NOW, |(since, course)| course.paced(since));
         if self.notes.is_empty() {
             let Outlet {
                 pool,
@@ -952,11 +963,10 @@ impl Sink for Stage<'_> {
                 ..
             } = &mut self.outlet;
             // 拍は、フレームの頭ちょうどとは限らない。
-            let spare = self.clock.map_or(0.0, |(timeline, origin)| {
-                let since = origin.after(Beats::from_ticks(tick));
+            let spare = since.zip(self.clock).map_or(0.0, |(since, (timeline, _))| {
                 remainder(since, timeline.beats_at(frame), 0.0)
             });
-            pool.note_on(note, planned, (tick, spare), source, tuning);
+            pool.note_on(note, planned, (tick, spare, paced), source, tuning);
             return;
         }
         let own = Entrant {
@@ -968,7 +978,7 @@ impl Sink for Stage<'_> {
             planned: *planned,
             bend: 1.0,
             on: stream::NEXT,
-            age: None,
+            onset: Onset { age: None, paced },
         };
         self.flow.wait(self.notes, own, &mut self.outlet);
     }

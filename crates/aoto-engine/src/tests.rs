@@ -2,7 +2,7 @@
 
 use aoto_core::{
     Beats, Bpm, ClipOrigin, Command, DeviceKind, Filter, FrameRange, Instrument, MixParam, ParamId,
-    SampleFrame, SampleRate, Session,
+    SampleFrame, SampleRate, Session, Tempo, TempoChange, TempoMap,
 };
 use proptest::prelude::*;
 
@@ -209,6 +209,13 @@ proptest! {
     }
 }
 
+/// 途中で変わるテンポ (拍, BPM)。空なら、変わらない曲。短いノートが、遅いところでは、いくつものフレームをまたぐ。
+const SONGS: &[&[(f64, f64)]] = &[
+    &[],
+    &[(0.0, 120.0), (40.0, 999.0)],
+    &[(0.0, 20.0), (0.011, 400.0), (0.03, 60.0)],
+];
+
 proptest! {
     #![proptest_config(aoto_cases::usual(256))]
 
@@ -233,6 +240,7 @@ proptest! {
         length in prop::sample::select(&[0.002, 0.01, 0.04, 0.25][..]),
         instrument in prop::sample::select(&[Instrument::Saw, Instrument::Kick, Instrument::Hat, Instrument::Fm, Instrument::Wavetable, Instrument::Analog][..]),
         device in prop::sample::select(&[None, None, Some(DeviceKind::Chord), Some(DeviceKind::Arpeggiator)][..]),
+        tempos in prop::sample::select(SONGS),
         blocks in prop::collection::vec(1usize..700, 1..8),
     ) {
         let notes: Vec<(f64, f64)> = groups
@@ -248,7 +256,19 @@ proptest! {
             let insert = Command::DeviceInsert { track: 1.into(), position: 1, kind, chain: None };
             session.dispatch(&insert).expect("a note device");
         }
-        let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+        let plan = match tempos {
+            [] => RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR),
+            [first, rest @ ..] => {
+                let bpm = |own: f64| Bpm::new(own).expect("a tempo");
+                let changes = rest.iter().map(|(at, own)| TempoChange {
+                    at: Beats::from_f64(*at).expect("a beat"),
+                    bpm: bpm(*own),
+                });
+                let map = TempoMap::new(bpm(first.1), changes.collect()).expect("in order");
+                let heard = (session.runtime(), &aoto_pcm::Samples::NONE);
+                RenderPlan::with_tempo(Tempo::changing(map), Generation::FIRST, session.project(), heard, SR)
+            }
+        };
         let same = plan.clone();
         let mut bulk = Engine::new(SR);
         let mut single = Engine::new(SR);
@@ -306,9 +326,14 @@ fn a_start_in_the_middle_of_a_crowd_counts_only_what_begins_after_it() {
     let session = session(Instrument::Saw, 1.0, &notes);
     let clip = session.project().tracks[0].clips[0].as_ref();
     let clock = Timeline::new(SampleRate::clamped(SR), Bpm::clamped(120.0));
-    let plan = ClipPlan::new(clip.expect("a clip"), clock.whole_ticks_per_frame());
+    let clip = clip.expect("a clip");
     let range = FrameRange::new(SampleFrame::ZERO, SampleFrame::new(1)).expect("a frame");
-    for floor in 0..330 {
+    // この時計の索引と、もっと速いところのある曲の索引。
+    let indexes = [1, 8].map(|times| ClipPlan::new(clip, clock.whole_ticks_per_frame() * times));
+    for (plan, floor) in indexes
+        .iter()
+        .flat_map(|plan| (0..330).map(move |floor| (plan, floor)))
+    {
         let [single, bulk] = [usize::MAX, 8].map(|burst| {
             let mut sink = Counted {
                 burst,
