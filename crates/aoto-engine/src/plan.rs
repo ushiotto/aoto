@@ -66,7 +66,7 @@ use crate::route::{Cue, EdgePlan, Port};
 use crate::song::Row;
 use crate::stream::Flow;
 use crate::strip::StripPlan;
-use aoto_core::{Meter, SongTime};
+use aoto_core::{Meter, SongTime, Tempo};
 
 #[cfg(doc)]
 use crate::timeline::Timeline;
@@ -704,6 +704,15 @@ impl RenderPlan {
     #[must_use]
     pub const fn time(&self) -> &SongTime {
         &self.time
+    }
+
+    /// 同じ曲を、途中で変わるテンポ `tempo` で。プロジェクトには、まだテンポの変化を置けないので、使うのはテストだけ。置けるように
+    /// なったら消す (#306)。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_tempo(mut self, tempo: Tempo) -> Self {
+        self.time = self.time.with_tempo(tempo);
+        self
     }
 
     /// トランスポートのぶん (再生しているか、世代、ループ、メトロノーム)。

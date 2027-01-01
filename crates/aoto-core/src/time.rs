@@ -18,6 +18,10 @@
 //! 変換・分割・反復はメモリを確保しないので、音声スレッドから呼べる。
 //! 確保するのは [`TempoMap`] を作るときだけ。
 
+mod crossing;
+
+pub use crossing::Turned;
+
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
