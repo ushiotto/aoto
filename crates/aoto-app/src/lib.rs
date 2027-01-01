@@ -168,7 +168,7 @@ mod writing;
 
 use std::path::PathBuf;
 
-pub use ahead::{Ahead, Fetched, Look, Sight};
+pub use ahead::{Ahead, Fetched, Look};
 pub use answering::STUCK_AFTER;
 use aoto_file::recovery::Entry;
 pub use aoto_file::sounds::Listener;

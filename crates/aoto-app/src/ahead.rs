@@ -7,8 +7,13 @@
 //! 読んでいるあいだに、いまの文書が編集されたか、保存されたか、別のものに替わっていたら、断る ([`Error::Overtaken`]): 替えると、その編集が失われる。
 //! 続けて 2 つ開いたときに、先のものがあとから読めても、同じ。鳴らす・止める・見るのは、編集ではない。
 //! 書く先を見ただけなら、断らない: 書くのは、錠を取ってからの文書。
+//!
+//! 保存先と、記録の相手のプロジェクトは、時間を決めて見る ([`Look`]): 待ちきれなければ、答えないと断る。画面は、依頼を 1 つずつ送るので、
+//! 返らない依頼は、あとの編集も待たせる。
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
+use std::sync::Arc;
 
 use aoto_core::{Revision, Session};
 use aoto_file::recovery::Recovered;
@@ -74,6 +79,8 @@ pub(crate) enum Found {
     SaveAs(Box<SaveAim>),
     /// 音のない文書の保存先に、置いてよいか。
     SaveTo(Result<(), FileError>),
+    /// 別の場所への保存先のディスクが答えない。
+    Silent,
 }
 
 /// 書き出す先を見た結果。断る理由は、依頼を受けるところで、ほかの断りと同じ順に言う。
@@ -108,17 +115,25 @@ pub(crate) struct SaveAim {
 }
 
 impl SaveAim {
-    fn at(files: &Disk, aiming: &Aiming, of: AssetsOf) -> Self {
-        let path = &aiming.path;
-        let to = aoto_file::check_present(&**files, path)
-            .and_then(|()| AssetFolder::of_project(&**files, path));
-        Self {
-            checked: aiming.check(files),
-            taken: aoto_file::is_taken(&**files, path),
+    /// 先に保存先を見る: 答えなければ `None` で、いまのフォルダは見ない。いまのフォルダのほうが答えなければ、開けないのと同じ:
+    /// 答えないドライブから、答えるドライブへ逃げる道を、ふさがない。
+    fn at(files: &Disk, aiming: Aiming, of: AssetsOf, run: &impl Fn(Look) -> bool) -> Option<Self> {
+        let own = Arc::clone(files);
+        let (checked, taken, to) = looked(run, move || {
+            let path = &aiming.path;
+            let to = aoto_file::check_present(&*own, path)
+                .and_then(|()| AssetFolder::of_project(&*own, path));
+            (aiming.check(&*own), aoto_file::is_taken(&*own, path), to)
+        })?;
+        let (own, folder) = (Arc::clone(files), of.clone());
+        let from = looked(run, move || folder.find(&*own).ok()).flatten();
+        Some(Self {
+            checked,
+            taken,
             to,
-            from: of.find(&**files).ok(),
             of,
-        }
+            from,
+        })
     }
 }
 
@@ -144,23 +159,23 @@ pub(crate) enum Beside {
     Unasked,
 }
 
-/// 記録の相手を見る仕事。答えないドライブでは返らない。
-pub type Look = Box<dyn FnOnce() -> Sight + Send>;
+/// 利用者のディスクを見る仕事。答えないドライブでは返らない。見えたものは、待っている側に渡る。
+pub type Look = Box<dyn FnOnce() + Send>;
 
-/// [`Look`] で見えたもの。
-pub struct Sight {
-    now: Result<Option<Identity>, FileError>,
-    folder: Option<Keeping>,
+/// `look` を `run` に頼んで、見えたもの。待ちきれなければ `None`。遅れて見えたものは、見たスレッドが片づける。
+fn looked<T: Send + 'static>(
+    run: &impl Fn(Look) -> bool,
+    look: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, seen) = channel();
+    let look = move || drop(sender.send(look()));
+    run(Box::new(look)).then(|| seen.try_recv().ok()).flatten()
 }
 
-/// ないものを見た。
-impl Default for Sight {
-    fn default() -> Self {
-        Self {
-            now: Ok(None),
-            folder: None,
-        }
-    }
+/// 記録の相手の、いまの中身と、音のフォルダ。
+struct Sight {
+    now: Result<Option<Identity>, FileError>,
+    folder: Option<Keeping>,
 }
 
 /// 遅れて返って、だれも受け取らなかったフォルダは、押さえを外して閉じる。
@@ -174,12 +189,16 @@ impl Ahead {
     /// 読む。長くかかることがあるので、アプリの錠の外で。
     #[must_use]
     pub fn read(self) -> Fetched {
-        self.read_by(|look| Some(look()))
+        self.read_by(|look| {
+            look();
+            true
+        })
     }
 
-    /// [`Ahead::read`]。記録の相手のプロジェクトは、`run` が見る。`run` が待ちきれずに `None` を返したら、ディスクが答えないとみなす。
+    /// [`Ahead::read`]。保存先と、記録の相手のプロジェクトは、`run` が見る。`run` が待ちきれずに `false` を返したら、ディスクが答えない
+    /// とみなす。
     #[must_use]
-    pub fn read_by(self, run: impl FnOnce(Look) -> Option<Sight>) -> Fetched {
+    pub fn read_by(self, run: impl Fn(Look) -> bool) -> Fetched {
         let Self { files, seen, what } = self;
         let (found, project) = match what {
             What::Open(path) => {
@@ -190,7 +209,7 @@ impl Ahead {
             What::Recover { journal, force } => {
                 let (read, folder) = match aoto_file::recovery::read(&journal) {
                     Ok(recovered) => {
-                        let (target, folder) = look_at(&files, &recovered, force, run);
+                        let (target, folder) = look_at(&files, &recovered, force, &run);
                         (Ok(Box::new(Journal { recovered, target })), folder)
                     }
                     Err(error) => (Err(error.into()), None),
@@ -203,10 +222,19 @@ impl Ahead {
             }
             What::Aim(aiming) => (Found::Aim(Aim::at(&files, &aiming)), None),
             What::SaveAs(aiming, of) => {
-                let aim = SaveAim::at(&files, &aiming, of);
-                (Found::SaveAs(Box::new(aim)), None)
+                let aim = SaveAim::at(&files, aiming, of, &run);
+                let found = aim.map(|aim| Found::SaveAs(Box::new(aim)));
+                (found.unwrap_or(Found::Silent), None)
             }
-            What::SaveTo(aiming) => (Found::SaveTo(aiming.check(&*files)), None),
+            What::SaveTo(aiming) => {
+                let checked = looked(&run, move || aiming.check(&*files));
+                let found = checked.map_or(Found::Silent, Found::SaveTo);
+                return Fetched {
+                    seen,
+                    found,
+                    folder: None,
+                };
+            }
         };
         let folder = project.map(|path| opened(&files, path));
         Fetched {
@@ -229,7 +257,7 @@ fn look_at(
     files: &Disk,
     recovered: &Recovered,
     force: bool,
-    run: impl FnOnce(Look) -> Option<Sight>,
+    run: &impl Fn(Look) -> bool,
 ) -> (Beside, Option<Keeping>) {
     let Some(path) = recovered.origin.path.clone() else {
         return (Beside::Seen(Ok(None)), None);
@@ -244,13 +272,19 @@ fn look_at(
         let folder = now.is_ok().then(|| opened(&files, path));
         Sight { now, folder }
     };
-    match run(Box::new(look)) {
+    match looked(run, look) {
         Some(mut sight) => {
             let folder = sight.folder.take();
             let now = std::mem::replace(&mut sight.now, Ok(None));
             (Beside::Seen(now), folder)
         }
         None => (Beside::Silent, None),
+    }
+}
+
+fn silent(path: &Path) -> Error {
+    Error::PlaceNotAnswering {
+        path: path.to_owned(),
     }
 }
 
@@ -340,19 +374,27 @@ impl App {
     }
 
     /// 音のない文書の保存先 `path` に、置いてよいか。
-    pub(crate) fn may_save_to(&self, path: &Path, found: Option<Found>) -> Result<(), FileError> {
+    pub(crate) fn may_save_to(&self, path: &Path, found: Option<Found>) -> Result<(), Error> {
         match found {
-            Some(Found::SaveTo(checked)) => checked,
-            _ => self.aiming(path).check(&self.files),
+            Some(Found::SaveTo(checked)) => checked?,
+            Some(Found::Silent) => return Err(silent(path)),
+            _ => self.aiming(path).check(&*self.files)?,
         }
+        Ok(())
     }
 
     /// 別の場所への保存先 `path` を見た結果。見ておいたものがないか、いまの文書の音のフォルダが、そのあと替わっていたら、ここで見る。
-    pub(crate) fn save_aimed(&self, path: &Path, found: Option<Found>) -> SaveAim {
-        match found {
-            Some(Found::SaveAs(aim)) if aim.of == self.assets_of() => *aim,
-            _ => SaveAim::at(&self.files, &self.aiming(path), self.assets_of()),
-        }
+    pub(crate) fn save_aimed(&self, path: &Path, found: Option<Found>) -> Result<SaveAim, Error> {
+        let here = |look: Look| {
+            look();
+            true
+        };
+        let aim = match found {
+            Some(Found::SaveAs(aim)) if aim.of == self.assets_of() => Some(*aim),
+            Some(Found::Silent) => None,
+            _ => SaveAim::at(&self.files, self.aiming(path), self.assets_of(), &here),
+        };
+        aim.ok_or_else(|| silent(path))
     }
 
     fn seen(&self) -> Seen {

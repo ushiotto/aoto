@@ -25,6 +25,7 @@ fn is_furniture(name: &OsStr) -> bool {
         .iter()
         .any(|own| name == *own)
         || is_temporary_of(name, OsStr::new(IMPORT))
+        || is_temporary_of(name, OsStr::new(KEPT))
         || quarantine::is_batch_name(name)
 }
 

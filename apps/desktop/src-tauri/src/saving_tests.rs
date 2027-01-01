@@ -104,10 +104,20 @@ impl Bench {
         let state = AppState::starting_from(Session::default(), audio, Ok(&recovery));
         let files = drive.clone();
         let (state, stores) = state.with(|app| app.with_files(files)).with_saves();
+        let (state, works) = state.with_jobs();
         let state = Arc::new(state);
         // 本体の `jobs::save_apart` と同じ: 届いたら、それだけのスレッドで書く。
         let own = Arc::downgrade(&state);
         let (tell, told) = std::sync::mpsc::channel();
+        let (other, copied) = (own.clone(), tell.clone());
+        std::thread::spawn(move || {
+            for work in works {
+                let told = other.upgrade().map(|state| state.work_through(work));
+                if told.is_none_or(|told| copied.send(told).is_err()) {
+                    return;
+                }
+            }
+        });
         std::thread::spawn(move || {
             for store in stores {
                 let (own, tell) = (own.clone(), tell.clone());
@@ -309,4 +319,96 @@ fn a_stop_is_answered_while_a_save_waits_for_its_answer() {
         took < Duration::from_millis(500)
     });
     assert!(at_once);
+}
+
+/// 答えないドライブの新しい場所への保存は、決めた時間で断る。返らないままだと、画面は、あとの依頼をその後ろに並べて待つ。
+#[test]
+fn a_save_to_a_new_place_on_a_silent_drive_is_refused_in_time() {
+    let bench = Bench::new("saving-new-place");
+    bench.ask(&save(Some(bench.here()))).expect("saved");
+    bench.ask(&tempo(79.0)).expect("an edit");
+    bench.drive.hush(true);
+    let asked = Instant::now();
+    let new = bench.folder.join("drive/new.aoto");
+    let refused = bench.ask(&save(Some(new.clone()))).expect_err("silent");
+    // 画面が待つのは、10 秒 (`ANSWER_TIMEOUT_MS`)。
+    assert!(asked.elapsed() < Duration::from_secs(9));
+    let silent = Some(AppReason::PlaceNotAnswering {
+        path: new.to_string_lossy().into_owned(),
+    });
+    assert_eq!(refused.app.map(|why| *why), silent);
+    let view = bench.ask(&save(None)).expect("where it was");
+    assert!(!view.dirty);
+    bench.drive.hush(false);
+}
+
+/// 音のあるドライブが答えなくなっても、別の場所への保存は、そのドライブを待たずに答え、置いてきた音と、そのあるところを言う。
+#[test]
+fn a_save_away_from_a_silent_drive_says_which_sounds_it_left_there() {
+    let bench = Bench::new("saving-left");
+    let song = bench.folder.join("drive/mine.aoto");
+    let kick = bench.folder.join("kick.wav");
+    let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+    std::fs::write(&kick, sound).expect("a sound");
+    // 仕事のスレッドを持たないアプリは、その場で取り込む。
+    let mut before = aoto_app::App::new(Session::default(), |_| {});
+    let import = Request::AssetImport {
+        path: kick,
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    for request in [save(Some(song.clone())), import, save(None)] {
+        before.execute(&request).expect("prepared");
+    }
+    drop(before);
+    let open = Request::Open {
+        path: song,
+        expected: ANY,
+    };
+    bench.ask(&open).expect("opened");
+
+    bench.drive.hush(true);
+    let asked = Instant::now();
+    let view = bench.ask(&save(Some(bench.here()))).expect("elsewhere");
+    assert!(asked.elapsed() < Duration::from_secs(9));
+    assert!(!view.dirty && view.started.is_none());
+    let left = view.left_behind.expect("left");
+    let folder = bench.folder.join("drive/mine.aoto.assets");
+    assert_eq!(left.from, folder.to_string_lossy());
+    assert_eq!(left.files.len(), 1);
+    bench.drive.hush(false);
+}
+
+/// 音を持っていく保存は、写し終えても、まだ終わりではない。画面に終わりを言うのは、ファイルに書けてから、1 度だけ。
+#[test]
+fn a_save_with_sounds_ends_once_when_the_file_is_written() {
+    let bench = Bench::new("saving-sounds");
+    let kick = bench.folder.join("kick.wav");
+    let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+    std::fs::write(&kick, sound).expect("a sound");
+    let ended = |job| match bench.told.recv_timeout(DEADLINE).expect("an end") {
+        Told::Ended(own) => {
+            assert_eq!(Some(own.id), job);
+            own.view.expect("done").into_view()
+        }
+        told => panic!("{told:?}"),
+    };
+    let import = Request::AssetImport {
+        path: kick,
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    assert!(ended(bench.ask(&import).expect("begun").started).dirty);
+
+    let started = bench.ask(&save(Some(bench.here()))).expect("begun").started;
+    assert!(started.is_some());
+    // 写し終えたところでは、何も言わない。
+    assert_eq!(bench.told.recv_timeout(DEADLINE), Ok(Told::Nothing));
+    let view = ended(started);
+    assert!(!view.dirty && view.started.is_none());
+    assert_eq!(view.path, Some(bench.here().to_string_lossy().into_owned()));
+    assert!(bench.here().exists());
+    assert!(bench.told.try_recv().is_err());
 }

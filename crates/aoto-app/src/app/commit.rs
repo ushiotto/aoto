@@ -183,7 +183,8 @@ impl App {
                 }));
             }
             (Commit::Save { path }, Prepared::SaveAs(target, ready)) => {
-                work.left_behind = self.write(Some(&path), None, Some((target, ready)))?;
+                work.left_behind =
+                    self.write(Some(&path), None, Some((target, ready)), Vec::new())?;
             }
             (
                 Commit::Recover {
@@ -218,6 +219,27 @@ impl App {
             return Err(known.unwrap_or(Error::NoSuchJob));
         };
         let (request, name) = (running.request.clone(), running.name());
+        let finished = match (&running.commit, finished.outcome) {
+            // 音を写し終えた保存は、書くところも錠の外。
+            (Commit::Save { path }, Ok(Prepared::SaveAs(target, ready)))
+                if running.stopped.is_none() && self.saves.has_thread() =>
+            {
+                let path = path.clone();
+                return self
+                    .hand_over(running, &path, (target, ready))
+                    .map_err(|error| {
+                        self.unplaced(name.0, &error);
+                        let error = Arc::new(error);
+                        self.jobs
+                            .remember(Line::Jobs, name, Err(Arc::clone(&error)));
+                        Error::Job(error)
+                    });
+            }
+            (_, outcome) => Finished {
+                outcome,
+                ..finished
+            },
+        };
         match self.commit(running, finished) {
             Ok(work) => {
                 let work = AssetWork {

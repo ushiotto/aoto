@@ -179,6 +179,119 @@ fn sounds_are_copied_from_where_they_are_when_the_save_begins() {
     assert!(view.left_behind.is_none());
 }
 
+/// 保存先が答えなければ、始めずに断り、何も変えない。いまのフォルダだけが答えないなら、そこは見えないものとして、保存先に書く:
+/// 答えないドライブから逃げる保存は、そのドライブを待たない。
+#[test]
+fn a_silent_place_is_refused_and_a_silent_folder_of_sounds_does_not_hold_up_a_save() {
+    for with_sound in [false, true] {
+        let workspace = Workspace::new("ahead-silent");
+        let mut app = workspace.app();
+        run(&mut app, &save(Some(workspace.at("songs/own.aoto"))));
+        if with_sound {
+            let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+            std::fs::write(workspace.at("kick.wav"), sound).expect("a sound");
+            run(&mut app, &import(workspace.at("kick.wav")));
+        }
+        let before = run(&mut app, &tempo(99.0));
+        let target = workspace.at("songs/new.aoto");
+        let request = save(Some(target.clone()));
+        // `answers` 回めまでは答えるディスク。返すのは、見られた回数も。
+        let look = |app: &App, answers: usize| {
+            let looks = std::cell::Cell::new(0);
+            let ahead = app.ahead(&request).expect("something to look at");
+            let fetched = ahead.read_by(|look| {
+                looks.set(looks.get() + 1);
+                let answered = looks.get() <= answers;
+                if answered {
+                    look();
+                }
+                answered
+            });
+            (fetched, looks.get())
+        };
+
+        let (fetched, looks) = look(&app, 0);
+        assert_eq!(looks, 1, "保存先が答えなければ、ほかは待たない");
+        let refused = land(&mut app, &request, fetched).expect_err("silent");
+        assert!(
+            matches!(&refused, Error::PlaceNotAnswering { path } if *path == target),
+            "{refused}"
+        );
+        assert_eq!(aoto_app::refusal(&refused).kind, FailureKind::Rejected);
+        assert_eq!(run(&mut app, &Request::Show), before);
+        assert!(!target.exists());
+
+        let (fetched, _) = look(&app, 1);
+        let view = land(&mut app, &request, fetched).expect("saved");
+        assert!(!view.dirty && view.path.as_ref() == Some(&target.to_string_lossy().into_owned()));
+        let missing = vec![AssetStatus::Missing; usize::from(with_sound)];
+        assert_eq!(states(&view), missing);
+        // 写せなかった音の数と、残っているところを言い、ドライブが戻れば、そこから集められる。
+        let Some(left) = view.left_behind else {
+            assert!(!with_sound);
+            continue;
+        };
+        assert_eq!(left.files.len(), 1);
+        assert_eq!(
+            left.from,
+            workspace.at("songs/own.aoto.assets").to_string_lossy()
+        );
+        let collect = Request::AssetCollect {
+            folder: left.from.into(),
+            expected: Expected::NOTHING,
+        };
+        let view = run(&mut app, &collect);
+        assert_eq!(states(&view), [AssetStatus::Ok]);
+        assert!(view.left_behind.is_none());
+    }
+}
+
+/// まだ保存していなかった文書の音のフォルダが答えなかったときも、残した音は、次の起動が片付けない: あとから集められる。錠の中で書いても、
+/// 外で書いても、同じ。
+#[test]
+fn sounds_left_by_the_first_save_survive_the_next_start() {
+    for apart in [false, true] {
+        let workspace = Workspace::new("ahead-left");
+        let mut app = workspace.app();
+        let (sender, stores) = std::sync::mpsc::channel();
+        if apart {
+            app = app.with_storer(sender);
+        }
+        let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+        std::fs::write(workspace.at("kick.wav"), sound).expect("a sound");
+        run(&mut app, &import(workspace.at("kick.wav")));
+        let target = workspace.at("songs/new.aoto");
+        let request = save(Some(target.clone()));
+        let looks = std::cell::Cell::new(0);
+        let fetched = app.ahead(&request).expect("a look").read_by(|look| {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                look();
+            }
+            looks.get() == 1
+        });
+        let mut view = land(&mut app, &request, fetched).expect("saved");
+        if apart {
+            let written = stores.recv().expect("a save").run();
+            view = app.execute(written).expect("saved");
+        }
+        let left = view.left_behind.expect("left");
+        drop(app);
+
+        let mut app = workspace.app();
+        // 隔離もしない: 隔離したものは、期限が来ると消える。
+        let kept = workspace.staging();
+        assert_eq!(workspace.wavs(&kept.to_string_lossy()), 1, "{apart}");
+        run(&mut app, &open(target));
+        let collect = Request::AssetCollect {
+            folder: left.from.into(),
+            expected: Expected::NOTHING,
+        };
+        let view = run(&mut app, &collect);
+        assert_eq!(states(&view), [AssetStatus::Ok], "{apart}");
+    }
+}
+
 /// 書き出しも、同じ。見たのは頼んだときで、仕事が書き始めるときではない。
 #[test]
 fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
@@ -316,6 +429,7 @@ proptest! {
 
 /// 保存を書いているあいだに片付けても、その保存がこれから指す音は、隔離されない: 取り消して、やり直せなくして、もう誰も使っていないように見えても。
 /// その文書を捨てて、同じファイルをリンクから開き直しても (音のフォルダは、リンクの先のもの)。
+/// `tests/saving.rs` の性質テストも片付けるが、この順 (保存・取り消し・別の編集・片付け) は、めったに出ない: 代わりにならない。
 #[test]
 fn a_purge_during_a_save_keeps_the_sounds_that_the_save_will_point_to() {
     for (elsewhere, reopened) in [(false, false), (true, false), (false, true)] {

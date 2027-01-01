@@ -778,6 +778,7 @@ pub fn of_the_app() -> Vec<AppReason> {
     all.extend([
         AppReason::SaveRunning { path: path() },
         AppReason::SavesStuck { count: 4 },
+        AppReason::PlaceNotAnswering { path: path() },
         AppReason::SavedWithoutNewSounds { path: path() },
     ]);
     let audio = [

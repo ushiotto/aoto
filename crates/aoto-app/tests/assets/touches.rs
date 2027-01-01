@@ -38,8 +38,6 @@ const NEVER: Allowed = Allowed {
     commit: None,
 };
 
-/// プロジェクトファイルを書く。
-const WRITES: &str = "書くのは、いまの文書がそのままで、ほかの aoto が書いていないと言えるところ";
 /// 写し終えた音を、参照と一緒に置く。
 const PLACES: &str =
     "写し終えた音を正式な名前にするのは、参照を足す文書が、頼まれたときのままと言えるところ";
@@ -54,12 +52,7 @@ pub fn allowed(request: &Request) -> Allowed {
         commit: Some(why),
         ..NEVER
     };
-    let both = |start, commit| Allowed {
-        start: Some(start),
-        commit: Some(commit),
-    };
     match request {
-        Request::Save { .. } => both(WRITES, WRITES),
         Request::Recover { .. }
         | Request::AssetImport { .. }
         | Request::AssetsImport { .. }
@@ -73,7 +66,9 @@ pub fn allowed(request: &Request) -> Allowed {
         Request::AssetPurge { .. } | Request::AssetRestore { .. } | Request::AssetUnused => {
             commit(MOVES)
         }
-        Request::MidiExport { .. }
+        // 書くのは、アプリ本体では、いつも別のスレッド。
+        Request::Save { .. }
+        | Request::MidiExport { .. }
         | Request::Export { .. }
         | Request::Show
         | Request::Dispatch { .. }
@@ -543,6 +538,8 @@ struct Seen {
     request: Request,
     start: Vec<PathBuf>,
     commit: Vec<PathBuf>,
+    /// 済んだあとの様子。
+    after: Box<View>,
 }
 
 /// 場面のとおりにしたアプリと、触ったところを聞く口と、依頼。
@@ -580,7 +577,8 @@ fn see(setting: Setting) -> Seen {
     let name = setting.0;
     let (mut scene, told, request) = set(setting);
     let (exporter, waiting) = channel();
-    scene.app = scene.app.with_exporter(exporter);
+    let (given, stores) = channel();
+    scene.app = scene.app.with_exporter(exporter).with_storer(given);
     let (answer, start) = ask(&mut scene.app, &told, &request);
     let answer = told.apart(|| answer.wait());
     // 音を鳴らす側のないアプリでは、鳴らすところで断られる。フォルダを探すのは、その前。
@@ -598,14 +596,22 @@ fn see(setting: Setting) -> Seen {
         (None, Some(written)) => Some(scene.app.execute_apart(written)),
         _ => None,
     };
-    let commit = told.since();
+    let mut commit = told.since();
     if let Some(answer) = answer {
-        answer.wait().expect(name);
+        told.apart(|| answer.wait()).expect(name);
+    }
+    // 保存は、写し終えてから始まることもある。
+    if let Ok(store) = stores.try_recv() {
+        let written = told.apart(|| store.run());
+        let answer = scene.app.execute_apart(written);
+        commit.extend(told.since());
+        told.apart(|| answer.wait()).expect(name);
     }
     Seen {
         request,
         start,
         commit,
+        after: Box::new(scene.app.view()),
     }
 }
 
@@ -618,6 +624,7 @@ fn what_touches_the_disk_under_the_lock_is_exactly_what_has_a_reason() {
             request,
             start,
             commit,
+            ..
         } = see(setting);
         let (name, own) = (request.name(), allowed(&request));
         for (part, why, seen) in [("start", own.start, start), ("commit", own.commit, commit)] {
@@ -640,12 +647,21 @@ fn what_touches_the_disk_under_the_lock_is_exactly_what_has_a_reason() {
     );
 }
 
-/// 別の場所への保存は、写す音があるなら、始まりでは触らない: 保存先は、錠の前に見てある。表は依頼の種類ごとなので、ここで確かめる。
+/// 音を写す保存も、始まりでも、写し終えたところでも、確かめるところでも触らない。書いたことも確かめる: 何もしなければ、触らないのは当たり前。
 #[test]
-fn a_save_that_copies_sounds_elsewhere_starts_without_touching_the_disk() {
-    let seen = see(("Save", Kind::SaveAs, |scene| scene.asked()));
-    assert_eq!(seen.start, Vec::<PathBuf>::new());
-    assert_ne!(seen.commit, Vec::<PathBuf>::new());
+fn a_save_that_copies_sounds_elsewhere_never_touches_the_disk_under_the_lock() {
+    let mut song = None;
+    for setting in SETTINGS.iter().filter(|(name, ..)| *name == "Save") {
+        let seen = see(*setting);
+        assert_eq!(seen.start, Vec::<PathBuf>::new());
+        assert_eq!(seen.commit, Vec::<PathBuf>::new());
+        if let Request::Save { path: Some(_), .. } = seen.request {
+            song = Some(seen.after);
+        }
+    }
+    let song = song.expect("saved elsewhere");
+    assert_eq!(song.assets.len(), 2);
+    assert!(!song.dirty);
 }
 
 proptest! {
@@ -661,7 +677,8 @@ proptest! {
         told.spare(&scene.workspace.at("recovery"));
         // 書き出しは、進めない: 書き先は、テストを動かしたフォルダ。
         let (exporter, _exports) = channel();
-        scene.app = scene.app.with_exporter(exporter);
+        let (given, stores) = channel();
+        scene.app = scene.app.with_exporter(exporter).with_storer(given);
         for (request, place) in steps {
             match place {
                 0 => drop(scene.app.execute(&Request::New { expected: ANY })),
@@ -686,6 +703,14 @@ proptest! {
                 drop(answer);
             }
             drop(told.since());
+            while let Ok(store) = stores.try_recv() {
+                let written = told.apart(|| store.run());
+                let answer = scene.app.execute_apart(written);
+                let confirm = told.since();
+                prop_assert!(confirm.is_empty(), "confirm of {:?}: {:?}", request, confirm);
+                drop(answer);
+                drop(told.since());
+            }
             scene.app.flush();
             let flushed = told.since();
             prop_assert!(flushed.is_empty(), "while flushing: {:?}", flushed);

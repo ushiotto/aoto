@@ -33,6 +33,12 @@ impl<F: Files> Ready<F> {
         contents.is_subset(&self.asked)
     }
 
+    /// 写せなかったもの。
+    #[must_use]
+    pub fn left(&self) -> &[LeftFile] {
+        &self.left
+    }
+
     /// 書きかけに、中身の名前を付ける。返すのは、写せなかったもの。
     ///
     /// 短い: 中身は読まない・書かない。ファイル 1 つにつき、確かめる 1 回と rename 1 回、最後にフォルダの書き出しが 1 回。

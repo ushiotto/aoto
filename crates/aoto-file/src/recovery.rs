@@ -67,7 +67,7 @@ mod placing;
 
 pub use entry::{Entry, Landing, Origin, Ready};
 use entry::{NOT_EDITS, SAVED};
-use placing::write_aside;
+pub(crate) use placing::write_aside;
 pub use placing::Unplaced;
 
 /// 記録の形の名前。

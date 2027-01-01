@@ -4,14 +4,24 @@ use crate::ahead::{Beside, Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
 use crate::recovery::Recovery;
+use crate::saves::Writes;
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
-use aoto_file::assets::Ready;
+use aoto_core::asset_file_name;
+use aoto_file::assets::{LeftFile, Ready};
 use aoto_file::recovery::{Entry, Recovered};
 use aoto_file::{FileError, Identity, Target};
 use aoto_ipc::{DiskRefusal, DocumentId, LeftBehind, NotReopened, Request, View};
 use std::path::{Path, PathBuf};
 
 use aoto_ipc::FileIdentity;
+
+/// いまのフォルダを開けなかったので、写していない音。
+fn unreached(content: &Identity) -> LeftFile {
+    LeftFile {
+        name: asset_file_name(content),
+        reason: "its folder could not be opened, or the disk with it does not answer".to_owned(),
+    }
+}
 
 impl App {
     /// 復旧用の記録に足した編集を、ディスクに届くまで書き出す。文書は何も変わらない (依頼ではない)。
@@ -86,18 +96,22 @@ impl App {
         found: Option<Found>,
     ) -> Result<Begun, Error> {
         let elsewhere = path.filter(|path| self.is_elsewhere(path));
+        let mut left = Vec::new();
         if let Some(target) = elsewhere {
             if self.stores_alone() {
                 self.may_save_to(target, found)?;
                 self.saves.may_begin(self.document.id(), target)?;
-                return self.store(request, target, acknowledged);
+                return self.store(request, target, Writes::over(acknowledged, left));
             }
-            let aim = self.save_aimed(target, found);
+            let aim = self.save_aimed(target, found)?;
             aim.checked?;
             let contents = self.document.session().asset_contents();
             // 比べるだけなら、ほかの仕事が進んでいるときは、ここで比べる (読むのは、プロジェクトファイルの上限まで)。
             let long = !contents.is_empty() || (self.jobs.busy().is_none() && aim.taken);
-            // いまのフォルダを開けなくても、保存は止めない (持っていけなかったものは、`View::assets` に出る)。
+            // いまのフォルダを開けなくても、保存は止めない。持っていけなかったものと、どこに残っているかは、答えに出る: あとで、そこから集められる。
+            if aim.from.is_none() {
+                left.extend(contents.iter().map(unreached));
+            }
             if let (true, Some(from)) = (long, aim.from) {
                 self.may_begin(aoto_ipc::Expected::NOTHING)?;
                 let to = aim.to?;
@@ -117,9 +131,9 @@ impl App {
             let own = path.or(self.document.path()).ok_or(FileError::NoFileYet)?;
             let own = own.to_owned();
             self.saves.may_begin(self.document.id(), &own)?;
-            return self.store(request, &own, acknowledged);
+            return self.store(request, &own, Writes::over(acknowledged, left));
         }
-        let left_behind = self.write(path, acknowledged, None)?;
+        let left_behind = self.write(path, acknowledged, None, left)?;
         Ok(Begun::Done(Box::new(AssetWork {
             left_behind,
             ..AssetWork::default()
@@ -137,13 +151,13 @@ impl App {
         path: Option<&Path>,
         acknowledged: Option<Identity>,
         ready: Option<(Target, Ready<jobs::Disk>)>,
+        mut left: Vec<LeftFile>,
     ) -> Result<Option<LeftBehind>, Error> {
         let shown = self.asset_folder().ok();
         let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
         let unsaved = self.document.path().is_none();
         let path = path.or(self.document.path()).ok_or(FileError::NoFileYet)?;
         let path = path.to_owned();
-        let mut left = Vec::new();
         // 触っているつまみも、ここまでを書いて、保存する。
         let held = self.hold_all();
         let (contents, saving) = match self.document.begin_save(&path) {
@@ -165,17 +179,8 @@ impl App {
             }
             return saved.map(|()| None);
         }
-        let mut keep_journal = saved.is_err();
-        if unsaved && !left.is_empty() {
-            // 残すと書き付けられなければ、記録を残す: 記録のあるフォルダは、次の起動も片付けない。
-            if let Ok(recovery) = &mut self.recovery {
-                if let Err(problem) = recovery.keep_behind(self.document.id(), &left) {
-                    recovery.keep_fault(problem);
-                    keep_journal = true;
-                }
-            }
-        }
-        if keep_journal {
+        let noted = !unsaved || self.note_left(&left);
+        if saved.is_err() || !noted {
             // 記録の出どころを、ディスクにいまあるファイルに合わせる。
             self.restart_journal();
         } else {
@@ -183,6 +188,18 @@ impl App {
             self.forget_journal(self.document.id());
         }
         saved.map(|()| left_behind(&shown, left))
+    }
+
+    /// まだ保存していなかった文書のフォルダに、写せなかった `left` を残すと書き付ける。書き付けられなければ `false` で、記録を残す:
+    /// 記録のあるフォルダは、次の起動も片付けない。
+    pub(crate) fn note_left(&mut self, left: &[LeftFile]) -> bool {
+        let Some(recovery) = self.recovery.as_mut().ok().filter(|_| !left.is_empty()) else {
+            return true;
+        };
+        let noted = recovery.keep_behind(self.document.id(), left);
+        noted
+            .map_err(|problem| recovery.keep_fault(problem))
+            .is_ok()
     }
 
     /// 通った編集を、復旧用の記録に書き留める。
