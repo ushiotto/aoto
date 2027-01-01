@@ -38,6 +38,7 @@ export type JobRequest = Extract<
       | "sound_scan"
       | "sound_search"
       | "sound_outline"
+      | "sound_tempo"
       | "export"
       | "job_status"
       | "job_cancel";
@@ -77,10 +78,19 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "sound_scan",
   "sound_search",
   "sound_outline",
+  "sound_tempo",
   "export",
   "job_status",
   "job_cancel",
 ]);
+const OWN_READS: ReadonlySet<string> = new Set<OwnRead["op"]>([
+  "clip_detail",
+  "line_detail",
+  "sample_outline",
+  "table_outline",
+  "clip_tempo",
+]);
+export const isOwnRead = (request: Request): request is OwnRead => OWN_READS.has(request.op);
 export const isJob = (request: Exclude<Request, OwnRead>): request is JobRequest => JOB_OPS.has(request.op);
 export const isAudio = (request: DocumentRequest | AudioRequest): request is AudioRequest => AUDIO_OPS.has(request.op);
 

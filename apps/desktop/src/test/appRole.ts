@@ -58,7 +58,8 @@ export const isRead = (request: Request) =>
   request.op === "take_list" ||
   request.op === "preset_list" ||
   request.op === "sound_search" ||
-  request.op === "sound_outline";
+  request.op === "sound_outline" ||
+  request.op === "sound_tempo";
 
 export const isRefusal = (answer: Answer): answer is Refusal => "kind" in answer;
 
@@ -75,6 +76,8 @@ export const forWindow = (whole: View, all = false): SentView =>
 
 /** 波形の絵を読む依頼への答え。 */
 export function readBy(request: ReadRequest): ReadAnswer | null {
+  // まだ、画面のどこも頼まない。
+  if (request.op === "clip_tempo") return null;
   return request.op === "table_outline" ? tableBy(app.current, request) : outlineOf(app.current, request);
 }
 

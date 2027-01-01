@@ -193,6 +193,16 @@ pub(crate) enum FileAction {
         /// アセットの番号 (1 始まり、show の "assets" の順) か id:<n>
         asset: AssetRef,
     },
+    /// (--live のみ) オーディオクリップの鳴らす区間を聞いて、テンポと 1 拍めを推定し、"`clip_tempo`" に出す。言うだけで、何も変えない。中身は
+    /// sound-tempo と同じ ("estimate"、"`named_bpm`"、"`beside_name`")。"`first_frame`" は、ファイルの頭から数えたフレーム。
+    /// 使うなら clip-set-warp-tempo <TRACK> <SCENE> <bpm> と、"`first_frame`" があれば clip-set-start <TRACK> <SCENE> <`first_frame`>。
+    /// 読み込めていない音 (show の "samples" が ready でない) なら断る
+    ClipTempo {
+        /// トラックの番号 (1 始まり) か id:<n>
+        track: TrackRef,
+        /// シーンの番号 (1 始まり) か id:<n>、または clip:<n>
+        scene: ClipRef,
+    },
     /// クリップ 1 つの中身 (ノートか音、エンベロープ、起動の設定) を、`clip_detail` に表示する。何も変えない
     ClipDetail {
         /// トラックの番号 (1 始まり) か id:<n>
@@ -313,6 +323,10 @@ impl FileAction {
                 }),
             },
             Self::TableOutline { asset } => Request::TableOutline { asset: *asset },
+            Self::ClipTempo { track, scene } => Request::ClipTempo {
+                track: *track,
+                scene: *scene,
+            },
             Self::ClipDetail { track, scene } => Request::ClipDetail {
                 track: *track,
                 scene: *scene,

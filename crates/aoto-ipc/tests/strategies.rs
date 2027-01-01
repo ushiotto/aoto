@@ -32,7 +32,7 @@ fn paths() -> Vec<PathBuf> {
 
 #[test]
 fn the_strategies_generate_every_request_in_every_class() {
-    let all = samples(any_request(paths()), 4000);
+    let all = samples(any_request(paths()), 8000);
     let generated: BTreeSet<&str> = all.iter().map(Request::name).collect();
     let every = Request::NAMES.iter().copied();
     let missing: Vec<&str> = every.filter(|name| !generated.contains(name)).collect();

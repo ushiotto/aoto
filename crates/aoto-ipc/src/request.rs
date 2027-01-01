@@ -335,6 +335,9 @@ requests! {
     /// クリップ 1 つの中身の全部 (ノートか音、エンベロープ、起動の設定) を返す ([`View::clip_detail`])。何も変えない。
     /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
     ClipDetail { track: TrackRef, scene: ClipRef },
+    /// オーディオクリップの鳴らす区間を聞いて、テンポと 1 拍めを推定する ([`View::clip_tempo`])。言うだけで、何も変えない。
+    /// 使うのは、読み込んである音。使うときは `clip_set_warp_tempo` と、場所が分かっていれば `clip_set_start` を、1 つにまとめて送る。
+    ClipTempo { track: TrackRef, scene: ClipRef },
     /// 曲の時間の線 ([`aoto_core::Track::lines`]、[`aoto_core::Master::lines`]) 1 つの、点の全部を返す ([`View::line_detail`])。何も変えない。画面に渡る表示には、
     /// 先と点の数だけが並ぶので、画面は、開いた線の点を、これで読む。
     LineDetail {
@@ -641,6 +644,11 @@ requests! {
     /// 答えるのは、いつも最後の頼み: 新しいものが来たら、前のものはすぐに [`Failure::Replaced`] で終わる。ディスクが答えなければ、
     /// 待たせずに [`Failure::NotAnswering`] で終わる。
     SoundOutline { path: PathBuf, seen: SoundSeen },
+    /// 見つけた音のテンポと 1 拍めを推定する ([`SoundReport::tempo`])。言うだけで、何も変えない。分からないことは、誤りではない。
+    ///
+    /// 読み方も、代わり方も、控えも [`Request::SoundOutline`] と同じで、列も同じ: 新しい頼みは、どちらの種類でも、前の頼みに代わる。
+    /// 絵と別に頼むのは、一緒に作ると絵が遅くなるから。
+    SoundTempo { path: PathBuf, seen: SoundSeen },
     /// 音を WAV に書き出す。書くのは、頼まれたときのプロジェクトの音: 書いているあいだに編集しても、変わらない。文書は変わらない。
     ///
     /// ほかのどの仕事とも、再生とも並んで進む仕事になる ([`View::export`])。結果は [`View::exported`]。1 度に 1 つで、前のものが

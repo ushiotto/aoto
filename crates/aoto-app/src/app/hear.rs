@@ -1,13 +1,13 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
 use crate::app::asset_state;
-use crate::later::{Drawing, Picture};
+use crate::later::{Drawing, Listening, Picture};
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
-    asset_file_name, BandSwitch, ClipContent, ClipRef, FrameSpan, Instrument, Need, PadRef,
-    SceneRef, Track, TrackRef,
+    asset_file_name, BandSwitch, Bpm, ClipContent, ClipRef, CommandError, FrameSpan, Instrument,
+    Need, PadRef, SceneRef, Track, TrackRef,
 };
 use aoto_ipc::{
     AssetDepth, AudioRefusal, OutlinePart, SampleForm, SampleStatus, SamplesChange, View,
@@ -182,6 +182,36 @@ impl App {
         let table = table.filter(|_| used).ok_or(Error::NoTable(asset.id))?;
         let named = (asset.id, asset.source.content);
         self.picture = Some(Picture::Table(named, table.clone()));
+        Ok(self.passed(request, None, &AssetWork::default()))
+    }
+
+    /// [`Request::ClipTempo`]
+    pub(crate) fn clip_tempo(
+        &mut self,
+        request: &Request,
+        track: TrackRef,
+        scene: ClipRef,
+    ) -> Result<View, Error> {
+        let project = self.document.session().project();
+        let (_, clip) = project.clip(track, scene)?;
+        let audio = clip.audio();
+        let audio = audio.ok_or(CommandError::NotAnAudioClip { track, scene })?;
+        let asset = project.asset(audio.asset.into())?;
+        let sound = self.document.samples().get(&asset.source);
+        let sound = sound.ok_or(Error::NoSoundToHear(asset.id))?;
+        let frames = sound.frames();
+        let FrameSpan { start, end } = audio.region;
+        let spans = audio.spans(frames as u64);
+        let span = spans
+            .ok_or(Error::NoSuchPart { start, end, frames })?
+            .region;
+        // 聞くのは、錠を放してから。
+        self.picture = Some(Picture::Tempo(Listening {
+            named: (asset.id, asset.source.content),
+            named_bpm: Bpm::in_file_name(&asset.source.name),
+            sound: sound.clone(),
+            span,
+        }));
         Ok(self.passed(request, None, &AssetWork::default()))
     }
 

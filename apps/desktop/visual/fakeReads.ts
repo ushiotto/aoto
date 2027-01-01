@@ -6,6 +6,8 @@ import type { Stage } from "./stage";
 /** 台本にある、読み込んである音の波形の絵。 */
 export function readBy(current: Stage, request: ReadRequest): ReadAnswer | null {
   const { document, revision } = current.view;
+  // まだ、画面のどこも頼まない。
+  if (request.op === "clip_tempo") return null;
   // 頼まれた範囲のものだけを答える。全体の絵は、範囲のものより前にある。
   const { asset } = request;
   if (request.op === "table_outline") {

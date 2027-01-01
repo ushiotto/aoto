@@ -163,6 +163,36 @@ fn an_outline_replaced_too_many_times_ends_as_unknown_as_its_help_says() {
 }
 
 #[test]
+fn the_tempo_of_a_clip_is_printed() {
+    let workspace = Workspace::new();
+    let sound = workspace.dir.join("Loop 174bpm.wav");
+    std::fs::write(&sound, wav(3)).expect("wav");
+    let (asked, loads) = std::sync::mpsc::channel();
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
+    let app = app.with_loader(asked, aoto_app::SAMPLE_BUDGET_BYTES);
+    let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
+    let run = |arguments: &[&str]| {
+        run_with(&cli(&["--live"], &words(arguments)), &live.socket)
+            .map(|output| serde_json::from_str::<serde_json::Value>(&output).expect("json"))
+            .map_err(|error| crate::report::failure_report(&error).1)
+    };
+    run(&["asset-import", &sound.to_string_lossy()]).expect("import");
+    run(&["audio-track-add", "T"]).expect("track");
+    run(&["scene-add", "S"]).expect("scene");
+    run(&["clip-set-audio", "1", "1", "1"]).expect("clip");
+    let ask = ["clip-tempo", "1", "1"];
+    assert_eq!(run(&ask), Err(crate::report::EXIT_FAILED));
+    let load = loads.try_recv().expect("a load");
+    live.app().loaded(load.run());
+    let told = run(&ask).expect("tempo")["clip_tempo"].clone();
+    assert_eq!(told["named_bpm"], 174.0);
+    assert_eq!(told["estimate"]["why"]["reason"], "too_short");
+    assert!(told["beside_name"].is_null(), "{told}");
+    let without = run(&["show"]).expect("show");
+    assert!(without["clip_tempo"].is_null(), "{without}");
+}
+
+#[test]
 fn the_outline_of_a_loaded_sound_is_printed() {
     let workspace = Workspace::new();
     let sound = workspace.dir.join(KICK);

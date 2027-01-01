@@ -276,7 +276,7 @@ impl App {
             let job = Some(job);
             return Ok(Reply::from(match job.as_ref().map(|job| job.kind) {
                 Some(JobKind::Scan) => View { scan: job, ..view },
-                Some(JobKind::Outline) => View { read: job, ..view },
+                Some(JobKind::Outline | JobKind::Tempo) => View { read: job, ..view },
                 Some(JobKind::Export) => View {
                     export: job,
                     ..view

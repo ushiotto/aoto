@@ -112,6 +112,7 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::InvalidIdentity(_)
         | Error::NoOutline(_)
         | Error::NoTable(_)
+        | Error::NoSoundToHear(_)
         | Error::NoSuchPart { .. }
         | Error::OutlinePoints { .. }
         | Error::OnePart

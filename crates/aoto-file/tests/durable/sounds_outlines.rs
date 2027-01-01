@@ -18,10 +18,10 @@ use crate::sounds_safety::{everything, midway, Before};
 const FRAMES: u16 = 30_000;
 
 /// 調べ終えた、音 1 つのフォルダ。
-struct Listed {
-    shelf: Shelf,
-    root: PathBuf,
-    path: PathBuf,
+pub(crate) struct Listed {
+    pub(crate) shelf: Shelf,
+    pub(crate) root: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 impl Listed {
@@ -29,7 +29,7 @@ impl Listed {
         Self::of(name, &wav(FRAMES, 1))
     }
 
-    fn of(name: &str, sound: &[u8]) -> Self {
+    pub(crate) fn of(name: &str, sound: &[u8]) -> Self {
         let shelf = Shelf::new(name);
         let root = shelf.root("Samples");
         let path = root.join("a.wav");
@@ -39,13 +39,13 @@ impl Listed {
         Self { shelf, root, path }
     }
 
-    fn seen(&self) -> Token {
+    pub(crate) fn seen(&self) -> Token {
         let all = self.shelf.all();
         let sound = all.into_iter().find(|sound| sound.path == self.path);
         sound.expect("listed").seen
     }
 
-    fn draw(&self, files: impl Files) -> Result<Outline, SoundError> {
+    pub(crate) fn draw(&self, files: impl Files) -> Result<Outline, SoundError> {
         let seen = self.seen();
         let drawn = with(files, |task| {
             self.shelf.home.outline(&task, &self.path, &seen)
