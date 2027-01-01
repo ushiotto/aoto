@@ -8,6 +8,9 @@
 
 #![cfg(test)]
 
+#[path = "execute/answer_only.rs"]
+mod answer_only;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -33,9 +36,11 @@ use aoto_ipc::{
     AudioState, AudioStatus, BounceOrder, BounceWhat, BufferChoice, DeviceChoice, DocumentId,
     EditCount, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat, Failure, FailureKind,
     FileIdentity, MidiInputs, Protection, RateChoice, Recoverable, Refusal, Request, RequestClass,
-    Response, SliceBy, SliceOrder, TableCutOrder,
+    Response, SliceBy, SliceOrder, TableCutOrder, TableSource,
 };
 use proptest::prelude::*;
+
+use answer_only::without_the_answer;
 
 /// ディスクにあるファイルと、その中身。
 type Files = BTreeMap<PathBuf, Vec<u8>>;
@@ -1763,9 +1768,8 @@ proptest! {
             let exported = view.exported.clone();
             let bounced = view.bounced.clone();
             let sliced = view.sliced.clone();
-            let view = aoto_ipc::View {
-                audio: None, asset_report: None, left_behind: None, takes: None, clip_detail: None, line_detail: None, exported: None, bounced: None, sliced: None, ..view
-            };
+            let table_cut = view.table_cut.clone();
+            let view = without_the_answer(view);
             let next = app.view();
             // 中身まで見たと言うのは、検証の答えだけ。次の表示は、もう 1 度、あるかと長さだけを見る
             // (生成器のアセットは、どれもファイルがないので、状態は同じ)。
@@ -1776,6 +1780,7 @@ proptest! {
                 prop_assert!(verified.iter().all(|asset| asset.checked == AssetDepth::Content));
             }
             prop_assert_eq!(&view, &next);
+            prop_assert_eq!(&without_the_answer(next.clone()), &next);
             // 通し番号は、読むだけでない依頼が通るたびに 1 増える。読むだけなら、表示は何も変わらない。
             if matches!(request.class(), RequestClass::Read | RequestClass::Check) {
                 prop_assert_eq!(&next, &shown);
@@ -1938,9 +1943,35 @@ proptest! {
                 Request::AssetImport { .. } | Request::AssetsImport { .. } | Request::AssetLocate { .. } => {
                     prop_assert!(false, "音声でないファイルを取り込みました: {:?}", request);
                 }
-                // 生成器の音には、ファイルがない (あるときのことは `tests/assets/cuts.rs`)。
-                Request::TableCut { .. } => {
-                    prop_assert!(false, "ない音を切りました: {:?}", request);
+                // ファイルのある音は、バウンスしたものと、それを切ったものだけ。尋ねただけなら、何も変わらない。切ったなら、編集が 1 つで、
+                // トラックが 1 本増え、切った音が置かれる (波形の中身は `tests/assets/cuts.rs`)。
+                Request::TableCut { order, .. } => {
+                    let TableSource::Asset { asset } = &order.source else {
+                        panic!("音声でないファイルを切りました: {request:?}");
+                    };
+                    let cut = was.project().asset(*asset).expect("the sound").source.content;
+                    prop_assert!(made.contains(&cut), "ない音を切りました: {:?}", request);
+                    let own = session.project().tracks.last().map(|own| own.id);
+                    let told = table_cut.map(|own| own.track);
+                    let now = workspace.files();
+                    let mut expected = files;
+                    if order.dry_run {
+                        prop_assert_eq!(&document, &before);
+                        prop_assert_eq!(told, Some(None));
+                    } else {
+                        prop_assert_eq!(document.generation(), before.generation());
+                        prop_assert_eq!(session.revision().get(), was.revision().get() + 1);
+                        prop_assert_eq!(session.undo_depth(), was.undo_depth() + 1);
+                        prop_assert_eq!(session.project().tracks.len(), was.project().tracks.len() + 1);
+                        prop_assert_eq!(told, Some(own));
+                        made.extend(session.asset_contents().difference(&was.asset_contents()));
+                        if let Some(path) = document.path() {
+                            expected.extend(sounds_brought(path, session, &made, (&expected, &now)));
+                        }
+                        saved.after_an_edit(was, session);
+                        journalled = true;
+                    }
+                    prop_assert_eq!(now, expected);
                 }
                 // 編集が 1 つ。足すトラックは 1 本で、もとは残るか、消える。
                 Request::Bounce { order, .. } => {
