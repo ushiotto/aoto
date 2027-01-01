@@ -9,8 +9,9 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Bpm, Command, DeviceKind, Generation, Host, HostRef, Instrument, ParamId, SampleFrame,
-    Session, SongPosition, Tempo, TempoChange, TempoMap, TICKS_PER_BEAT,
+    Beats, Bend, Bpm, Command, DeviceKind, EnvelopePoint, Generation, Host, HostRef, Instrument,
+    LineHomeRef, ParamId, PointShape, SampleFrame, Session, SongPosition, Tempo, TempoChange,
+    TempoMap, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
@@ -265,7 +266,7 @@ fn a_hat_that_rings_over_a_turn_keeps_the_tempo_it_started_in() {
     assert_eq!(kept, swapped);
 }
 
-/// デモの曲の、どのトラックにも、マスターにも、拍に合わせるディレイを足したもの。
+/// デモの曲の、どのトラックにも、マスターにも、拍に合わせるディレイを足し、どのクリップにも、テンポで急になる線を引いたもの。
 fn echoing() -> Session {
     let mut s = Session::demo();
     let tracks = (1..=s.project().tracks.len()).map(HostRef::from);
@@ -278,13 +279,36 @@ fn echoing() -> Session {
         };
         run(&mut s, &[insert]);
     }
+    // 0.01 拍で端から端へ: 60 BPM では急でなく、240 BPM では急。まっすぐなものと、どちらへも曲がったもの。
+    let points: Vec<EnvelopePoint> = (0..80_u32)
+        .map(|own| EnvelopePoint {
+            beat: f64::from(own / 2) / 10.0 + f64::from(own % 2) / 100.0,
+            value: if own % 2 == 0 { -0.9 } else { 0.9 }.into(),
+            shape: PointShape::Line(Bend::new([0.0, 0.6, -0.6][own as usize % 3]).expect("a bend")),
+        })
+        .collect();
+    let mut drawn = 0;
+    for track in 1..=s.project().tracks.len() {
+        for scene in 1..=s.project().scenes.len() {
+            let line = Command::EnvelopeSet {
+                track: track.into(),
+                scene: LineHomeRef::Clip(scene.into()),
+                target: "track_mix/pan".parse().expect("a target"),
+                points: points.clone(),
+            };
+            // クリップのないところもある。
+            drawn += usize::from(s.dispatch(&line).is_ok());
+        }
+    }
+    assert!(drawn > 4, "{drawn}");
     s
 }
 
-/// 曲に書いたテンポの変化は、フレームの頭にあれば、そこで人がテンポを変えたのと、1 ビットも違わない: ディレイの間隔も、そこから変わる。
+/// 曲に書いたテンポの変化は、フレームの頭にあれば、そこで人がテンポを変えたのと、1 ビットも違わない: ディレイの間隔も、
+/// 急な線も、そこから変わる。
 /// ハットだけは違う (鳴っている音の減り方は、人が変えれば変わり、曲が変われば変わらない) ので、外す。
 #[test]
-fn a_change_in_the_song_moves_the_echoes_like_a_person_making_it_there() {
+fn a_change_in_the_song_moves_echoes_and_lines_like_a_person_making_it_there() {
     let mut s = echoing();
     let hats = s.project().tracks.iter().position(|own| own.name == "Hats");
     run(

@@ -184,6 +184,29 @@ fn a_jump_of_the_master_in_silence_is_joined_the_same_when_equal_plans_arrive() 
     assert_eq!(first_difference(&once, &again), None);
 }
 
+/// 無音のあいだにテンポが上がって、マスターの線が急になり、値が先へ飛んだら、すぐあとに鳴る音は、その値から始まる: 誰も聞いていない
+/// 前のテンポでの値から、滑ってこない。
+#[test]
+fn a_line_of_the_master_that_grows_steep_in_silence_is_not_heard_to_move() {
+    // 0.015 拍は、120 BPM で 360 フレーム、300 BPM で 144 フレーム。音は 0.5 拍から。
+    let quiet = || band(false, 0.5, &[(0.0, 4.0)]);
+    let volume = |points: &str| drawn(quiet(), &[Host::Master], To::Volume, points);
+    let (moving, there) = (
+        volume("0:0:hold 0.49:0 0.505:-60:hold"),
+        volume("0:-60:hold"),
+    );
+    let faster = |at: usize| [(at, vec![Command::TempoSet { bpm: 300.0 }])];
+    for block in [60, 512] {
+        let own = play(moving.clone(), &faster(11_808), block);
+        let want = play(there.clone(), &faster(11_808), block);
+        assert!(want.iter().any(|own| *own != 0.0));
+        assert_eq!(first_difference(&own, &want), None, "{block}");
+    }
+    // 速くしなければ、音が鳴り始めてからも動いている。
+    let slow = play(moving, &[], 512);
+    assert!(first_difference(&slow, &play(there, &[], 512)).is_some());
+}
+
 /// 音が遅れてマスターに着くなら、無音のあいだに届いた計画も、線を遅れのぶん前で読むための時計を忘れない: 配置の頭で飛ぶ線が、その音より先に
 /// 飛ばない。
 #[test]

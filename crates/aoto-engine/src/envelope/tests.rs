@@ -11,9 +11,10 @@ mod runs;
 use std::collections::BTreeMap;
 
 use aoto_core::{
-    Automated, BandSwitch, Bend, Command, DelayMode, DeviceKind, Envelope, EnvelopePoint,
-    EnvelopeTargetRef, Generation, Host, LaunchQuantize, LineHome, LineHomeRef, ParamId,
-    ParamValue, PointShape, Project, ResumeScope, Session, SongPosition, TICKS_PER_BEAT,
+    Automated, BandSwitch, BeatPosition, Beats, Bend, Bpm, Command, DelayMode, DeviceKind,
+    Envelope, EnvelopePoint, EnvelopeTargetRef, Generation, Host, LaunchQuantize, LineHome,
+    LineHomeRef, ParamId, ParamValue, PointShape, Project, ResumeScope, SampleFrame, Session,
+    SongPosition, Tempo, TempoChange, TempoMap, TICKS_PER_BEAT,
 };
 use proptest::prelude::*;
 
@@ -258,6 +259,8 @@ struct Model {
     stored: f64,
     /// 前のフレームに読んだところと値。
     before: Option<(Place, f64)>,
+    /// 前のフレームで、曲が 1 フレームに進んだ tick。
+    ticks: f64,
     fresh: bool,
 }
 
@@ -298,6 +301,7 @@ impl Model {
             home: None,
             stored,
             before: None,
+            ticks: 0.0,
             fresh: true,
         }
     }
@@ -353,7 +357,7 @@ impl Model {
                 && place.elapsed - old.elapsed <= FASTEST;
             // 計画が替わって、前のフレームの値が違うものになった。
             let edited = own(project, old).is_none_or(|now| (now - before).abs() > 1e-6);
-            let edited = edited && !std::ptr::eq(project, earlier);
+            let edited = edited && (self.ticks != frame || !std::ptr::eq(project, earlier));
             let envelope = envelope(project, place.home, self.target).expect("envelope");
             let clock = (frame, looped(project, place.home).expect("clip"));
             let range = (old.end as f64, place.end as f64);
@@ -363,6 +367,7 @@ impl Model {
         if jumps || moved {
             self.left = self.aim.ramp;
         }
+        self.ticks = frame;
         (self.before, self.home, self.stored) = (Some((place, value)), None, stored);
         let most = 1.0 / f64::from(self.aim.ramp);
         let step = (value - self.current) / f64::from(self.left.max(1));
@@ -610,6 +615,25 @@ fn plan(session: &Session) -> RenderPlan {
     RenderPlan::new(Generation::FIRST, project, runtime, SR)
 }
 
+/// 曲の途中のテンポの変化 (1/40000 拍、BPM)。
+type Changes = [(u32, f64)];
+
+/// [`plan`] と同じだが、途中でテンポが変わる。曲の頭は、プロジェクトのテンポ。
+fn winding(session: &Session, changes: &Changes) -> RenderPlan {
+    if changes.is_empty() {
+        return plan(session);
+    }
+    let (project, runtime) = (session.project(), session.runtime());
+    let changes = changes.iter().map(|(at, bpm)| TempoChange {
+        at: Beats::from_f64(f64::from(*at) / 40_000.0).expect("a beat"),
+        bpm: Bpm::new(*bpm).expect("a tempo"),
+    });
+    let first = project.time().tempo().at(Beats::ZERO);
+    let map = TempoMap::new(first, changes.collect()).expect("in order");
+    let heard = (runtime, &aoto_pcm::Samples::NONE);
+    RenderPlan::with_tempo(Tempo::changing(map), Generation::FIRST, project, heard, SR)
+}
+
 /// [`plan`] と同じだが、トラック 1 のエフェクトに、並列のところ `layout` がある。
 fn racked(session: &Session, layout: &LayoutPlan) -> RenderPlan {
     let (project, runtime) = (session.project(), session.runtime());
@@ -749,11 +773,12 @@ fn given(session: &Session) -> Hands {
 /// 線の書き方: シーン (0 は曲)、[`TARGETS`] の番号、点 (1/40000 拍、つまみのどこか、段か)。
 type Drawn = (usize, usize, Vec<(u32, f64, Option<f64>)>);
 
-/// `lanes` を書いたクリップか曲を鳴らし、`deeds` を、書いたフレームでする。すべてのフレームの、すべての値を、単純な実装と比べる。
+/// `lanes` を書いたクリップか曲を鳴らし、`deeds` を、書いたフレームでする。曲のテンポは `changes` で変わる。すべてのフレームの、すべての値を、単純な実装と比べる。
 fn compare(
     start: Start,
     lanes: &[Drawn],
     mut deeds: Vec<(usize, Deed)>,
+    changes: &Changes,
 ) -> Result<usize, TestCaseError> {
     let mut session = stage();
     for (scene, to, lane) in lanes {
@@ -777,7 +802,7 @@ fn compare(
             .collect()
     };
     let mut models = Vec::new();
-    let mut now = plan(&session);
+    let mut now = winding(&session, changes);
     deeds.sort_by_key(|(at, _)| *at);
     let mut deeds = deeds.iter().peekable();
     let mut engine = start.engine();
@@ -807,7 +832,7 @@ fn compare(
             fresh = Some(session.project().clone());
         }
         if fresh.is_some() {
-            now = plan(&session);
+            now = winding(&session, changes);
         }
         let mut out = [0.0; 2];
         engine.render(&now, &mut out);
@@ -842,8 +867,10 @@ fn compare(
                     }
                 }
             }
-            let ticks = now.time().tempo().of_the_whole_song().get() / 60.0 * TICKS_PER_BEAT as f64
-                / f64::from(SR);
+            let there = engine.transport.position_at(SampleFrame::new(frame));
+            let there = there.map_or(Beats::ZERO, BeatPosition::beats);
+            let ticks =
+                now.time().tempo().at(there).get() / 60.0 * TICKS_PER_BEAT as f64 / f64::from(SR);
             for (to, model) in models.iter_mut().enumerate() {
                 let own = hands.iter().filter(|(own, _)| *own == to);
                 let own: Vec<u64> = own.map(|(_, launch)| *launch).collect();
@@ -881,7 +908,7 @@ proptest! {
         lanes in prop::collection::vec((0usize..4, 0..TARGETS.len(), lane()), 1..12),
         deeds in prop::collection::vec((0usize..9_000, deed()), 0..12),
     ) {
-        compare(Start::Clip, &lanes, deeds)?;
+        compare(Start::Clip, &lanes, deeds, &[])?;
     }
 
     /// 曲を鳴らしながら、曲の線・配置の線・手を、少ない先に重ねても同じ。
@@ -893,7 +920,22 @@ proptest! {
     ) {
         let lanes = lanes.into_iter().map(|(scene, to, lane)| (scene, focus[to], lane));
         let deeds = deeds.into_iter().map(|(at, deed)| (at, focused(deed, focus)));
-        compare(Start::Song, &lanes.collect::<Vec<_>>(), deeds.collect())?;
+        compare(Start::Song, &lanes.collect::<Vec<_>>(), deeds.collect(), &[])?;
+    }
+
+    /// 曲の途中でテンポが変わっても同じ: 急かどうかは、いまのテンポで決まる。起動したクリップの線は、曲の、いまいるところのテンポで。
+    #[test]
+    fn every_value_over_changes_of_tempo_is_what_the_reference_says(
+        start in prop_oneof![Just(Start::Clip), Just(Start::Song)],
+        focus in prop::array::uniform3(0..TARGETS.len()),
+        lanes in prop::collection::vec((0usize..3, 0usize..3, lane()), 1..8),
+        deeds in prop::collection::vec((0usize..9_000, deed()), 0..8),
+        changes in prop::collection::btree_map(1u32..20_000, 20.0..300.0f64, 1..8),
+    ) {
+        let lanes = lanes.into_iter().map(|(scene, to, lane)| (scene, focus[to], lane));
+        let deeds = deeds.into_iter().map(|(at, deed)| (at, focused(deed, focus)));
+        let changes: Vec<_> = changes.into_iter().collect();
+        compare(start, &lanes.collect::<Vec<_>>(), deeds.collect(), &changes)?;
     }
 }
 
@@ -904,7 +946,10 @@ fn a_line_already_passed_that_grows_steep_at_a_new_tempo_is_no_jump_here() {
     let points = vec![(0, 0.1, LINE), (700, 0.9, LINE), (12_000, 0.2, None)];
     for to in 0..TARGETS.len() {
         let deeds = vec![(3_571, Deed::Tempo(300.0))];
-        compare(Start::Clip, &[(1, to, points.clone())], deeds).expect("no jump");
+        compare(Start::Clip, &[(1, to, points.clone())], deeds, &[]).expect("no jump");
+        // 曲に書いた変化でも。
+        let (drawn, changes) = ([(1, to, points.clone())], [(5_952, 300.0)]);
+        compare(Start::Clip, &drawn, vec![], &changes).expect("no jump");
     }
 }
 
@@ -1141,7 +1186,7 @@ fn the_corners_that_random_deeds_rarely_reach() {
     let on_clips = on_clips.into_iter();
     let on_clips = on_clips.map(|(name, lanes, deeds)| (Start::Clip, name, lanes, deeds));
     for (start, name, lanes, deeds) in on_clips.chain(on_the_song()) {
-        let sung = compare(start, &lanes, deeds);
+        let sung = compare(start, &lanes, deeds, &[]);
         let sung = sung.unwrap_or_else(|error| panic!("{name}: {error}"));
         // 曲の線が 1 つも動かさないまま、合ったことにしない。
         let enough = if start == Start::Song { 1_000 } else { 0 };
@@ -1423,11 +1468,13 @@ fn points_on_one_tick_are_the_later_one() {
     let rate = aoto_core::SampleRate::new(SR).expect("rate");
     let track = &session.project().tracks[0];
     let lanes = TrackLanes::of(track, &Names::default(), std::iter::empty(), None, |clip| {
-        Lanes::new(clip, 403.2, rate).into()
+        Lanes::new(clip, rate).into()
     });
     let lane = &lanes.clips[0].1 .0[0];
-    assert_eq!((lane.segments.len(), lane.breaks()), (2, 0));
-    assert_eq!(lane.segments[0].value.number(), Some(1.0));
+    assert_eq!(lane.last(403.2), (1, 0));
+    assert!(!lane.leaps((0, 0), (1, 0), 403.2));
+    let [first, _] = lane.parts(0, 403.2);
+    assert_eq!(first.expect("a segment").value.number(), Some(1.0));
 }
 
 /// 上書きは、同じ先でも、トラックごと。
@@ -1446,7 +1493,7 @@ fn a_hand_belongs_to_its_own_track() {
     let by_hand = [hand(0, 7), hand(1, 8)];
     let of = |track: usize, by_hand: &[aoto_core::Override]| {
         let rate = aoto_core::SampleRate::new(SR).expect("rate");
-        let lanes = |clip: &aoto_core::Clip| Lanes::new(clip, 403.2, rate).into();
+        let lanes = |clip: &aoto_core::Clip| Lanes::new(clip, rate).into();
         TrackLanes::of(
             &tracks[track],
             &Names::default(),

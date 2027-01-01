@@ -1492,6 +1492,30 @@ fn a_song_of_many_tempos_costs_the_callback_no_allocation_and_no_free() {
     ] {
         s.dispatch(&c).expect("setup");
     }
+    // テンポで急になる線を、まっすぐなものと曲がったもので、どのクリップにも。1 フレームにいくつも点のあるところも。
+    let points: Vec<_> = (0..600_u32)
+        .map(|own| aoto_core::EnvelopePoint {
+            beat: f64::from(own / 20) / 8.0 + f64::from(own % 20) / 40_000.0,
+            value: [-0.9, 0.9, 0.0][own as usize % 3].into(),
+            shape: aoto_core::PointShape::Line(
+                aoto_core::Bend::new([0.0, 0.6][own as usize % 2]).expect("a bend"),
+            ),
+        })
+        .collect();
+    let mut drawn = 0;
+    for track in 1..=s.project().tracks.len() {
+        for scene in 1..=s.project().scenes.len() {
+            let line = Command::EnvelopeSet {
+                track: track.into(),
+                scene: aoto_core::LineHome::Clip(scene.into()),
+                target: "track_mix/pan".parse().expect("a target"),
+                points: points.clone(),
+            };
+            // クリップのないところもある。
+            drawn += usize::from(s.dispatch(&line).is_ok());
+        }
+    }
+    assert!(drawn > 4, "{drawn}");
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 256];
     let (mut jumps, mut counted, mut now) = (0, false, 1_000_000_000);
