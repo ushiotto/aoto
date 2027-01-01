@@ -27,7 +27,8 @@ true_peak_db: number | null,
  */
 cut_off_db?: number, 
 /**
- * サンプラーが使っている音の状態。`ready` でない音のトラックは、無音で書き出してある。
+ * サンプラーとオーディオクリップが使っている音の状態。`ready` でも `streamed` でもない音は、無音で書き出してある。
+ * `streamed` は、画面では「上限を超えた」と言って鳴らないのに、書き出しには入っている音 (#143 の途中)。
  */
 samples?: Array<SampleState>, 
 /**

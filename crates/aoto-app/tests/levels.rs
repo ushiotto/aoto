@@ -6,7 +6,7 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
-use aoto_app::{Disk, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
+use aoto_app::{Disk, Gathered, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
 use aoto_core::{
     Command, EnvelopeTarget, FollowDeed, FollowUnit, HostRef, LaunchQuantize, LfoRate, LfoShape,
     LineHome, MixParam, Session,
@@ -14,7 +14,6 @@ use aoto_core::{
 use aoto_engine::loudness::{Loudness, LoudnessMeter};
 use aoto_file::{Before, ExportError, Files, Progress};
 use aoto_ipc::ExportTail;
-use aoto_pcm::Samples;
 use aoto_props::Over;
 
 /// テスト 1 つぶんの、空のフォルダ。
@@ -163,7 +162,7 @@ fn run_on(
 ) -> Result<Rendered, RenderError> {
     let from = (session.project(), None);
     let own = (progress, Before::at(&aoto_file::Disk, order.out));
-    order.write(disk, from, session.runtime(), &Samples::NONE, own)
+    order.write(disk, from, session.runtime(), &Gathered::default(), own)
 }
 
 /// WAV の音のところ。

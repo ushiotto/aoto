@@ -10,7 +10,7 @@ import {
   type ExportChoices,
   type Rate,
 } from "../logic/exportOrder";
-import { leftOut, type Exported, type Unexported } from "../logic/exportReport";
+import { namedIn, type Exported, type Unexported } from "../logic/exportReport";
 import { launched } from "../logic/launching";
 import type { Delivery } from "../logic/outbox";
 import { whyNot } from "../logic/refusal";
@@ -60,7 +60,7 @@ function endOf(asked: View["document"], { out, format }: ExportOrder, delivery: 
     const { exported: report, document, project } = delivery.outcome.view;
     if (report === undefined) return null;
     // 書き出しているあいだに文書が替わっていたら、同じ番号は、別の音を指す。
-    return { out, format, report, left: document === asked ? leftOut(report, project.assets) : [] };
+    return { out, format, report, ...namedIn(report, document === asked ? project.assets : []) };
   }
   if (delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "cancelled") return null;
   return { out, why: whyNot(delivery) };
