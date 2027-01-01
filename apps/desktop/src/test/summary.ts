@@ -3,6 +3,7 @@
 //
 // 要約にしたクリップは、もとの中身を、画面のコードからは見えないところに持ち続ける。テストは、中身の全部を書いた `clip()` から
 // プロジェクトを作り、どれが開いているかだけを選べる。
+import { withSentDisk } from "./sentDisk";
 import { isNoteClip } from "../logic/clips";
 import { soundsIn } from "../logic/lanePoints";
 import type { Outcome, SentOutcome } from "../logic/refusal";
@@ -216,13 +217,11 @@ export function createSentSongs() {
       const { placements } = song;
       return { ...track, song: placements !== null && (all || !same) ? { at, placements } : { at } };
     });
-    const { project, samples, asset_files: files, ...rest } = view;
+    const { project, ...rest } = withSentDisk(view);
     const { assets, ...parts } = project;
     // アプリの答えの並びは、いつも新しい。
     return {
       ...rest,
-      ...(samples && { samples: [...samples] }),
-      ...(files && { asset_files: [...files] }),
       project: { ...parts, ...sentTime(project), tracks, ...(assets && { assets: [...assets] }) },
     };
   };

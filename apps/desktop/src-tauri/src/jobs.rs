@@ -288,7 +288,15 @@ impl AppState {
             (result, at.map(|at| started.remove(at)).or(own))
         };
         // 仕事が編集を通していれば、それが落ちても戻ると決まってから知らせる。
-        told(id, result.wait(), started)
+        // CLI が結果を待っていれば、見終えたものを渡す。ほかは、どれも画面への知らせ。
+        let for_cli =
+            (started.as_ref()).is_some_and(|own| own.from == From::Cli && own.asker.is_some());
+        let result = if for_cli {
+            result.wait()
+        } else {
+            self.seeing.finish(result)
+        };
+        told(id, result, started)
     }
 
     /// 進んでいる仕事と録音が片づく (書きかけを消し終える、テイクを閉じる) のを待つ。待つのは `limit` まで。片づいたら `true`。

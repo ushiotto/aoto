@@ -20,6 +20,7 @@ use aoto_app::{App, Withheld};
 use aoto_core::MidiMessage;
 use aoto_ipc::{Numbered, Request};
 
+use crate::seeing::Seeing;
 use crate::state::{AppState, Held};
 
 /// 値を当てる間隔。画面の 1 コマぶん: これより細かくしても、見えず、エンジンが値をならすので聞こえもしない。
@@ -106,10 +107,10 @@ impl Deck {
     }
 
     /// まだ画面に知らせていない、当てた依頼。`App` を持ったまま呼ばない。
-    pub fn take_done(&self) -> Vec<(Numbered, Request)> {
+    pub fn take_done(&self, seeing: &Seeing) -> Vec<(Numbered, Request)> {
         let done = std::mem::take(&mut self.inside().done);
         let done = done.into_iter();
-        done.map(|(view, request)| (view.as_news(), request))
+        done.map(|(view, request)| (seeing.finish(view), request))
             .collect()
     }
 }
@@ -205,7 +206,7 @@ pub fn next(state: &AppState, last: &mut Instant) -> Vec<(Numbered, Request)> {
     if state.deck.with(|surface| surface.due()) != Due::Nothing {
         state.play_deck();
     }
-    state.deck.take_done()
+    state.deck.take_done(&state.seeing)
 }
 
 /// 当てる 1 回ぶん。届くまで、自分で待つ。

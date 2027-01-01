@@ -3,6 +3,8 @@
 use aoto_core::{AssetId, PadId, SceneId, TrackId};
 use serde::{Deserialize, Serialize};
 
+use crate::DocumentId;
+
 /// アセット 1 つの、ディスクでの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -13,6 +15,50 @@ pub struct AssetState {
     pub state: AssetStatus,
     /// `state` を、どこまで見て言っているか。
     pub checked: AssetDepth,
+}
+
+/// 画面に渡す、使っている音声ファイルのディスクでの状態。
+///
+/// 答えないドライブでは、見終わるのを待たずに答える。そのときは「まだ見ていない」で、「1 つもない」とは違う:
+/// 見えたものは、あとから [`SoundsSeen`] で届く。CLI への答えは、いつも見終えてから返すので、ここを通らない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum OnDisk {
+    /// まだ見ている途中。
+    Looking {
+        /// この答えを作るまでに、何回見はじめていたか。[`FilesSeen::look`] がこれより大きいものは、この答えより新しい。
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        after: u64,
+    },
+    Seen(FilesSeen),
+}
+
+/// 1 度に見た、使っている音声ファイルのすべて。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct FilesSeen {
+    /// アプリが始まってから、何回めに見はじめたものか。大きいほうが新しい: 届いた順は、見た順とは限らない。
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub look: u64,
+    /// `project.assets` と同じ順。
+    pub files: Vec<AssetState>,
+    /// 見たフォルダ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub folder: Option<String>,
+    /// 足りないファイルがあるとき: 探したフォルダと、戻し方。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub help: Option<String>,
+}
+
+/// 「まだ見ている途中」と答えたあとで、見終えたことを画面に知らせるイベント。プロジェクトは運ばない。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SoundsSeen {
+    pub document: DocumentId,
+    pub seen: FilesSeen,
 }
 
 /// 音声ファイルを、どこまで確かめたか。

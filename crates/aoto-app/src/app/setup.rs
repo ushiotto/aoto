@@ -156,6 +156,7 @@ impl App {
             library: Library::new(),
             picture: None,
             waiting_look: None,
+            looks: std::sync::Arc::default(),
             recordings: Recordings::new(),
             performing: song_recording::Performing::default(),
             notes: note_recording::NoteRecordings::default(),

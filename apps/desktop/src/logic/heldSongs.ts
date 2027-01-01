@@ -5,6 +5,7 @@
 // 空の並びとは違う。
 //
 // React にも Tauri にも時計にも依存しない (読み方と待ち方は引数で受け取る)。
+import { drawnDisk } from "./onDisk";
 import type { PlacementSummary, SentView, Track, TrackId, View } from "../types";
 import { READ_TIMEOUT_MS, readAgainMs } from "./openPart";
 import type { SentOutcome } from "./refusal";
@@ -47,14 +48,14 @@ export function createHeldSongs({ read, after, filled }: HeldSongsDeps): HeldSon
         held.set(id, { at: song.at, placements: song.placements });
     }
   };
-  const drawn = (sent: SentView, own: ReadonlyMap<TrackId, Held>): View => {
+  const drawn = ({ on_disk: disk, ...sent }: SentView, own: ReadonlyMap<TrackId, Held>): View => {
     const tracks = sent.project.tracks.map(({ song, ...track }): Track => {
       if (song === undefined) return track;
       const known = own.get(track.id);
       const placements = song.placements ?? (known?.at === song.at ? known.placements : null);
       return { ...track, song: { at: song.at, placements } };
     });
-    return { ...sent, project: { ...sent.project, tracks } };
+    return { ...sent, ...drawnDisk(disk), project: { ...sent.project, tracks } };
   };
   /** いちばん新しい表示に無い並びを読む。読めなければ、間をあけて (`tries` 回めは、倍ずつ延ばして) 読み直す。 */
   const ask = (tries: number) => {

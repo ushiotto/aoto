@@ -5,17 +5,20 @@
 //! 答えを取り出すときのもの: 依頼を実行したときより、古いことはない。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 
 use aoto_core::{AssetId, FrameSpan, Identity, Project};
-use aoto_file::{assets::Seen, AssetCheck};
-use aoto_ipc::{AssetDepth, AssetState, AssetStatus, Looked, SampleOutline, TableOutline};
+use aoto_file::assets::{Kept, Seen};
+use aoto_file::AssetCheck;
+use aoto_ipc::{
+    AssetDepth, AssetState, AssetStatus, DocumentId, Looked, SampleOutline, TableOutline,
+};
 use aoto_pcm::{Sample, Table};
 
 use crate::app::asset_state;
 use crate::jobs::Disk;
-use crate::keeping::Shared;
+use crate::keeping::{Parting, Shared};
 
 /// 答えの、まだしていない仕上げ。
 #[derive(Clone)]
@@ -47,6 +50,8 @@ impl Later {
 
 /// 音声ファイルを、どこで見るか。見るのは 1 度だけ: 取り出すのを待っている知らせは、同じものを分け合う ([`crate::App::news`])。
 pub(crate) struct Look {
+    /// 答えを作ったときの文書。
+    document: DocumentId,
     files: Disk,
     /// 答えを作ったときの文書のフォルダ。置く場所がなければ `None`。
     place: Option<Shared>,
@@ -54,16 +59,29 @@ pub(crate) struct Look {
     project_file: Option<PathBuf>,
     /// 見はじめたか。
     begun: AtomicBool,
+    /// アプリが、何回見たか。見はじめるときに、番号を取る ([`Looked::look`])。
+    looks: Arc<AtomicU64>,
+    /// この答えを作るまでに、何回見はじめていたか。
+    after: u64,
     seen: OnceLock<Looked>,
 }
 
 impl Look {
-    pub(crate) fn new(files: Disk, place: Option<Shared>, project_file: Option<PathBuf>) -> Self {
+    pub(crate) fn new(
+        document: DocumentId,
+        files: Disk,
+        place: Option<Shared>,
+        project_file: Option<PathBuf>,
+        looks: Arc<AtomicU64>,
+    ) -> Self {
         Self {
+            document,
             files,
             place,
             project_file,
             begun: AtomicBool::new(false),
+            after: looks.load(Ordering::SeqCst),
+            looks,
             seen: OnceLock::new(),
         }
     }
@@ -77,7 +95,11 @@ impl Look {
     fn at(&self, project: &Project) -> Looked {
         let seen = self.seen.get_or_init(|| {
             self.begun.store(true, Ordering::SeqCst);
-            self.look(project)
+            let look = self.looks.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+            Looked {
+                look: Some(look),
+                ..self.look(project)
+            }
         });
         seen.clone()
     }
@@ -101,6 +123,7 @@ impl Look {
         let seen = seen.as_deref();
         let folder = seen.and_then(Seen::path);
         Looked {
+            look: None,
             asset_help: seen.and_then(|seen| self.help(seen, project, &states)),
             asset_folder: folder.map(|path| path.to_string_lossy().into_owned()),
             assets: states,
@@ -136,6 +159,79 @@ impl Look {
             ));
         }
         Some(help.join(" "))
+    }
+}
+
+/// 答えから切り離した、まだ見ていない音声ファイルと、閉じていない前のフォルダ ([`crate::Withheld::apart`])。
+///
+/// **手放すのも、止まってよいスレッドで。** 答えないドライブでは、見ることだけでなく、フォルダを閉じることも返らない。
+#[must_use = "run するか、止まってよいスレッドで手放す"]
+pub struct Looking {
+    pub(crate) look: Option<(Arc<Look>, Arc<Project>)>,
+    pub(crate) parting: Vec<Parting>,
+}
+
+/// [`Looking`] が、どこの何を見るか。持っていても、フォルダを開いたままにしない。
+#[derive(Debug, Clone)]
+pub struct Sight {
+    /// どの文書のものか。
+    pub document: DocumentId,
+    /// この答えを作るまでに、何回見はじめていたか ([`aoto_ipc::OnDisk::Looking`])。
+    pub after: u64,
+    place: Option<Weak<Kept>>,
+    project: Arc<Project>,
+}
+
+impl Sight {
+    /// 同じフォルダを見るか。
+    #[must_use]
+    pub fn is_same_place(&self, other: &Self) -> bool {
+        match (&self.place, &other.place) {
+            (Some(own), Some(other)) => own.ptr_eq(other),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// 使っている音声ファイルがないか。見るのは、フォルダを押さえるためだけ。
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.project.assets.is_empty()
+    }
+
+    /// 見えたものを、そのまま `other` の答えにも使えるか: 同じフォルダの、同じ音声ファイル。
+    #[must_use]
+    pub fn serves(&self, other: &Self) -> bool {
+        self.is_same_place(other) && self.project.assets == other.project.assets
+    }
+}
+
+impl Looking {
+    /// 見るもの。閉じるだけなら `None`。
+    #[must_use]
+    pub fn sight(&self) -> Option<Sight> {
+        let (look, project) = self.look.as_ref()?;
+        Some(Sight {
+            document: look.document,
+            after: look.after,
+            place: look.place.as_ref().map(Shared::to_kept),
+            project: Arc::clone(project),
+        })
+    }
+
+    /// 何もすることがないか。
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.look.is_none() && self.parting.is_empty()
+    }
+
+    /// 見る。終わったら `seen` に渡し、そのあとで、前のフォルダを閉じる。
+    pub fn run(self, seen: impl FnOnce(Looked)) {
+        let Self { look, parting } = self;
+        if let Some((look, project)) = look {
+            seen(look.at(&project));
+        }
+        drop(parting);
     }
 }
 

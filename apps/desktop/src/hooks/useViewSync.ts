@@ -9,6 +9,7 @@ import {
   onProtectionChanged,
   onRecordingChanged,
   onSamplesChanged,
+  onSoundsSeen,
 } from "../api";
 import type {
   ExternalChange,
@@ -18,6 +19,7 @@ import type {
   PlayheadChange,
   ProtectionChange,
   SamplesChange,
+  SoundsSeen,
   RecordingChange,
 } from "../types";
 import { useJobWatch } from "./useJobWatch";
@@ -44,6 +46,8 @@ interface Handlers {
   onJobEnd: (end: JobEnd) => void;
   /** サンプラーの音の、読み込みの状態が変わった。 */
   onSamples: (change: SamplesChange) => void;
+  /** 「まだ見ている途中」だった音声ファイルの状態が見えた。 */
+  onSeen: (change: SoundsSeen) => void;
 }
 
 /** 録っているあいだだけ届くものの置き場。 */
@@ -79,6 +83,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): Feeds {
   const onRecording = useEffectEvent(handlers.onRecording);
   const onJobEnd = useEffectEvent(handlers.onJobEnd);
   const onSamples = useEffectEvent(handlers.onSamples);
+  const onSeen = useEffectEvent(handlers.onSeen);
   useEffect(() => {
     let unmounted = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -110,6 +115,7 @@ export function useViewSync(job: Job | null, handlers: Handlers): Feeds {
       () => onOverdubChanged(overdub.hear),
       () => onJobEnded(onJobEnd),
       () => onSamplesChanged(onSamples),
+      () => onSoundsSeen(onSeen),
     ]);
     return () => {
       unmounted = true;
