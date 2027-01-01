@@ -219,6 +219,7 @@ impl std::error::Error for Crowded {}
 
 /// クリップの索引を分ける tick 数。途中でテンポの変わる曲では、いちばん速いところの 1 フレームが受け持つ tick 数 (端数で増える 1 を入れて)
 /// より長くする: どのフレームでも (変化を途中に持つフレームや、ループを折り返すフレームでも)、長いノートは必ず境をまたぐ。
+/// 足す 2 のうち、端数の 1 より多いぶんは用心で、それが要る例は、まだ見つかっていない。
 fn index_ticks(rate: SampleRate, tempo: &Tempo) -> u64 {
     let widest = whole_ticks_per_frame(rate, tempo.fastest());
     widest + if tempo.is_constant() { 0 } else { 2 }
