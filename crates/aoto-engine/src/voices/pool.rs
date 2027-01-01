@@ -6,7 +6,7 @@ use super::analog::choir;
 use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::PadStrike;
-use super::source::{Bus, Fade, Source, Tuning, Voice};
+use super::source::{Bus, Fade, Onset, Paced, Source, Tuning, Voice};
 use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS, TAPS};
 use crate::notes::{Marks, Tone};
@@ -138,12 +138,11 @@ impl Queue {
     }
 }
 
-/// `age` フレーム前に発音していた音。0 なら、いま発音する。
-fn sprout(source: &Source, note: &PlannedNote, tuning: &Tuning, age: u64) -> Option<Voice> {
-    if age == 0 {
-        Voice::start(source, note, tuning)
-    } else {
-        Voice::resume(source, note, tuning, age)
+/// `onset` に発音していた音。0 フレーム前なら、いま発音する。
+fn sprout(source: &Source, note: &PlannedNote, tuning: &Tuning, onset: Onset) -> Option<Voice> {
+    match onset.age {
+        None | Some(0) => Voice::start(source, note, tuning, onset.paced),
+        Some(age) => Voice::resume(source, note, tuning, (age, onset.paced)),
     }
 }
 
@@ -651,7 +650,7 @@ impl Pool {
         &mut self,
         index: usize,
         note: &PlannedNote,
-        (on, spare): (u64, f64),
+        (on, spare, paced): (u64, f64, Paced),
         source: &Source,
         tuning: &Tuning,
     ) {
@@ -659,7 +658,7 @@ impl Pool {
             if let Some(patch) = patch {
                 self.enter(index, note, on, (patch, 0, spare), tuning);
             }
-        } else if let Some(voice) = Voice::start(source, note, tuning) {
+        } else if let Some(voice) = Voice::start(source, note, tuning, paced) {
             self.hold((index, Cause::Note), note, on, voice, tuning);
         }
     }
@@ -674,31 +673,31 @@ impl Pool {
         on: u64,
         source: &Source,
         tuning: &Tuning,
-        (age, spare): (u64, f64),
+        (age, spare, paced): (u64, f64, Paced),
     ) {
         if let Source::Reel(patch) = source {
             if let Some(patch) = patch {
                 self.enter(index, note, on, (patch, age, spare), tuning);
             }
-        } else if let Some(voice) = Voice::resume(source, note, tuning, age) {
+        } else if let Some(voice) = Voice::resume(source, note, tuning, (age, paced)) {
             self.hold((index, Cause::Note), note, on, voice, tuning);
         }
     }
 
-    /// 鍵を、`age` フレーム前に弾いた。高さは、ノート番号の周波数の `bend` 倍。
+    /// 鍵を、`onset` に弾いた。高さは、ノート番号の周波数の `bend` 倍。
     pub(crate) fn strike(
         &mut self,
         strike: Strike,
         bend: f64,
         (source, tuning): (&Source, &Tuning),
-        age: u64,
+        onset: Onset,
     ) {
         let note = PlannedNote {
             pitch: strike.pitch,
             velocity: strike.velocity,
             ..PLAYED
         };
-        if let Some(mut voice) = sprout(source, &note, tuning, age) {
+        if let Some(mut voice) = sprout(source, &note, tuning, onset) {
             voice.bend(note.pitch, bend, tuning);
             self.hold(
                 (strike.index, Cause::Note),
@@ -724,15 +723,15 @@ impl Pool {
         }
     }
 
-    /// 添字 `index` のノート `note` (発音の拍は `on`) から作った音 `tones` を、次に書くフレームで鳴らす。`age` があれば、
-    /// そのフレーム数だけ前に発音していたものとして、途中から。同じノートが前に作った音を押さえていれば、先に離す。
+    /// 添字 `index` のノート `note` (発音の拍は `on`) から作った音 `tones` を、次に書くフレームで鳴らす。`onset` が前なら、
+    /// そこで発音していたものとして、途中から。同じノートが前に作った音を押さえていれば、先に離す。
     pub(crate) fn make(
         &mut self,
         (index, on): (usize, u64),
         note: &PlannedNote,
         tones: &[Tone],
         (source, tuning): (&Source, &Tuning),
-        age: u64,
+        onset: Onset,
     ) {
         self.unmake(
             |slot| slot.cause != Cause::Step && slot.index == index,
@@ -740,24 +739,24 @@ impl Pool {
         );
         for tone in tones {
             let note = tone.of(note);
-            if let Some(voice) = sprout(source, &note, tuning, age) {
+            if let Some(voice) = sprout(source, &note, tuning, onset) {
                 self.hold((index, Cause::Made), &note, on, voice, tuning);
             }
         }
     }
 
-    /// `age` フレーム前に弾いた鍵から作った音 `tones` を鳴らす。高さは `bend` 倍。
+    /// `onset` に弾いた鍵から作った音 `tones` を鳴らす。高さは `bend` 倍。
     pub(crate) fn make_struck(
         &mut self,
         (index, tag): (usize, u64),
         bend: f64,
         tones: &[Tone],
         (source, tuning): (&Source, &Tuning),
-        age: u64,
+        onset: Onset,
     ) {
         for tone in tones {
             let note = tone.of(&PLAYED);
-            if let Some(mut voice) = sprout(source, &note, tuning, age) {
+            if let Some(mut voice) = sprout(source, &note, tuning, onset) {
                 voice.bend(note.pitch, bend, tuning);
                 self.hold((index, Cause::Made), &note, tag, voice, tuning);
             }
@@ -766,20 +765,20 @@ impl Pool {
 
     /// アルペジエーターのステップの音 `tone` (鳴る長さは `length` tick) を鳴らす。離すのは [`end_step`](Self::end_step)。
     /// `id`・`tag`・`bend` は、もとのノートか鍵のもの (鍵のノートは [`NoteId::PLAYED`]、クリップの音の印とベンドは 0 と 1)。
-    /// `age` は [`make`](Self::make) と同じ。
+    /// `onset` は [`make`](Self::make) と同じ。
     pub(crate) fn step(
         &mut self,
         (tone, length): (Tone, u64),
         (id, tag, bend): (NoteId, u64, f64),
         (source, tuning): (&Source, &Tuning),
-        age: u64,
+        onset: Onset,
     ) {
         let note = tone.of(&PlannedNote {
             id,
             end: length,
             ..PLAYED
         });
-        if let Some(mut voice) = sprout(source, &note, tuning, age) {
+        if let Some(mut voice) = sprout(source, &note, tuning, onset) {
             voice.bend(note.pitch, bend, tuning);
             self.hold((STEP, Cause::Step), &note, tag, voice, tuning);
             self.stepping = true;
@@ -968,6 +967,9 @@ impl Pool {
     /// ノートが再生位置の外へ動いた)、離す。発音し直すことはない: 動かしたノートがもう一度鳴るのは、
     /// 発音の拍が再生位置を通ったとき。
     ///
+    /// `paced` は、クリップの頭からの tick の、そこのテンポ。曲のテンポが前の計画と同じなら `None`: ループを折り返したあとでは、曲の
+    /// 位置から引き直すと、鳴り始めたところとは別のテンポになる。
+    ///
     /// 返すのは、`clip` に入ったところか (前に合わせたときは、止まっていたか、別のクリップを鳴らしていた)。
     /// そのとき、呼ぶ側が、鳴っている途中のノートを途中から鳴らす ([`resume`](Self::resume))。
     pub(crate) fn reconcile(
@@ -975,6 +977,7 @@ impl Pool {
         clip: Option<&ClipPlan>,
         position: u64,
         tuning: &Tuning,
+        paced: impl Fn(u64) -> Option<Paced>,
     ) -> bool {
         let same = clip.filter(|clip| Some(clip.id()) == self.clip);
         let base = same.map_or(0, |clip| clip.first_base(position));
@@ -1023,7 +1026,7 @@ impl Pool {
                     slot.on = base.saturating_add(note.start);
                     slot.pitch = note.pitch;
                     if let Some(voice) = slot.voice.as_mut() {
-                        voice.retune(&note, tuning);
+                        voice.retune(&note, tuning, paced(slot.on));
                     }
                     if let (Some(Voice::Reel(reel)), Some(patch)) =
                         (slot.voice.as_mut(), same.and_then(ClipPlan::patch))
@@ -1124,7 +1127,7 @@ impl Pool {
 mod tests {
     use aoto_core::{SampleRate, Session};
 
-    use super::{ClipPlan, Pool, Source, Tuning};
+    use super::{ClipPlan, Paced, Pool, Source, Tuning};
 
     /// 消音は、同じ拍で発音したものだけを離す: 前の起動や、前の回の消音があとから来ても、新しい発音は鳴り続ける。
     /// いまのエンジンの呼ぶ順では起きないが、発音の見分け方の決まりなので、ここで確かめる。
@@ -1138,9 +1141,15 @@ mod tests {
         let again = clip.length + note.start;
         let playing = || {
             let mut pool = Pool::new();
-            pool.reconcile(Some(&clip), 0, &tuning);
-            pool.note_on(0, &note, (note.start, 0.0), &Source::Saw, &tuning);
-            pool.note_on(0, &note, (again, 0.0), &Source::Saw, &tuning);
+            pool.reconcile(Some(&clip), 0, &tuning, |_| None);
+            pool.note_on(
+                0,
+                &note,
+                (note.start, 0.0, Paced::NOW),
+                &Source::Saw,
+                &tuning,
+            );
+            pool.note_on(0, &note, (again, 0.0, Paced::NOW), &Source::Saw, &tuning);
             assert_eq!(pool.held().count(), 1);
             pool
         };

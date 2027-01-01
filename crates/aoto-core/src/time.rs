@@ -19,8 +19,10 @@
 //! 確保するのは [`TempoMap`] を作るときだけ。
 
 mod crossing;
+mod elapsed;
 
 pub use crossing::Turned;
+pub(crate) use elapsed::Elapsed;
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -303,6 +305,11 @@ impl Bpm {
     #[must_use]
     pub fn get(self) -> f64 {
         f64::from(self.0) / MICRO
+    }
+
+    /// 100 万分の 1 BPM の数。
+    pub(crate) const fn micro(self) -> u32 {
+        self.0
     }
 
     /// `MICRO_SECONDS_PER_MINUTE * サンプルレート` フレームあたりの tick 数。

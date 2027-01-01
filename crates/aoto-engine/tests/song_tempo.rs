@@ -200,6 +200,71 @@ fn a_hat_after_a_change_decays_at_the_tempo_it_starts_in() {
     assert_eq!(through, straight);
 }
 
+/// 起動したクリップは、ループを折り返しても自分の時計で続く。折り返しをまたいで鳴っているハットは、曲の位置からはもう引けない
+/// ところで始まっていて、同じ計画が届いても、減り方を変えない。
+#[test]
+fn a_hat_that_rings_over_a_turn_keeps_the_tempo_it_started_in() {
+    // ループは 4 から 6 拍 (起動は小節の頭で起きる)。その手前 (折り返したあとで、鳴り始めの拍に見えるところ) は、ずっと速い。
+    let tempos = vec![(0, 600.0), (4 * BEAT, 60.0)];
+    let mut s = Session::default();
+    let track = Command::TrackAdd {
+        name: "Hats".to_owned(),
+    };
+    let scene = Command::SceneAdd {
+        name: "A".to_owned(),
+    };
+    let clip = Command::ClipSet {
+        track: 1.into(),
+        scene: 1.into(),
+        name: "one".to_owned(),
+    };
+    let long = Command::ClipSetLength {
+        track: 1.into(),
+        scene: 1.into(),
+        beats: 8.0,
+    };
+    let note = Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 60,
+        start: 1.9,
+        length: 1.0,
+        velocity: 100,
+    };
+    run(
+        &mut s,
+        &[
+            track,
+            Command::tune(1, ParamId::Instrument, Instrument::Hat),
+            scene,
+            clip,
+            long,
+            note,
+            Command::LoopSet {
+                start: at(4.0),
+                end: at(6.0),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            Command::TransportSeek { position: at(4.0) },
+            Command::SceneLaunch { scene: 1.into() },
+        ],
+    );
+    let heard = |swaps: bool| {
+        let mut engine = Engine::playing(SR, Play::Launched);
+        // 5.9 拍で鳴り始め、6 拍 (96,000 フレーム) で折り返す。
+        let mut out = vec![0.0f32; 110_000 * 2];
+        let first = plan(&s, &tempos);
+        let (before, after) = out.split_at_mut(100_000 * 2);
+        engine.render(&first, before);
+        let again = plan(&s, &tempos);
+        engine.render(if swaps { &again } else { &first }, after);
+        out
+    };
+    let (kept, swapped) = (heard(false), heard(true));
+    assert!(kept[100_000 * 2..].iter().any(|x| x.abs() > 0.01));
+    assert!(kept == swapped);
+}
+
 /// 鳴らし方 1 つ。
 #[derive(Debug, Clone)]
 struct Case {
@@ -246,14 +311,12 @@ fn case() -> impl Strategy<Value = Case> {
 proptest! {
     #![proptest_config(aoto_cases::usual(48))]
 
-    /// どのトラックも鳴っている曲で。鳴っているハットの減り方と、伸び縮みするクリップの速さは、変化を越えるところではまだ直らず、
-    /// 計画を取り替えると直るので、入れていない (#306 の T2 で入れる)。
+    /// どのトラックも鳴っている曲で。伸び縮みするクリップの速さは、変化を越えるところではまだ直らず、計画を取り替えると直るので、
+    /// 入れていない (#306 の T2 で入れる)。
     #[test]
     fn cuts_and_swaps_change_nothing_over_a_change_of_tempo(case in case()) {
         let mut s = Session::demo();
-        let hats = s.project().tracks.iter().position(|own| own.name == "Hats");
         run(&mut s, &[
-            Command::TrackRemove { track: (hats.expect("hats") + 1).into() },
             Command::MetronomeSetEnabled { enabled: true },
             Command::TransportSeek { position: at(Beats::from_ticks(case.from).to_f64()) },
             Command::SceneLaunch { scene: 3.into() },

@@ -54,11 +54,12 @@
 
 use aoto_core::{Beats, DeviceId, NoteId, SampleFrame, MAX_NOTES_PER_CLIP};
 
+use crate::course::Course;
 use crate::live::{Group, Strike, KEYS};
 use crate::notes::{Arp, Maps, Marks, NoteChain, Tone, Tones};
 use crate::plan::{ClipPlan, PlannedNote};
 use crate::timeline::Timeline;
-use crate::voices::{Pool, Source, Tuning, PLAYED, VOICES_PER_TRACK};
+use crate::voices::{Onset, Pool, Source, Tuning, PLAYED, VOICES_PER_TRACK};
 
 /// アルペジエーター 1 つが持てる音の数。
 const FINGERS: usize = VOICES_PER_TRACK;
@@ -522,8 +523,8 @@ pub(crate) struct Outlet<'a> {
     pub(crate) tuning: &'a Tuning,
 }
 
-/// 鳴り始めた時刻 (流れの時計の、そのフレームの頭)、いま書くフレーム、途中から入れたなら、鳴り始めてからのフレーム数。
-pub(crate) type Begun = (i64, SampleFrame, Option<u64>);
+/// 鳴り始めた時刻 (流れの時計の、そのフレームの頭)、いま書くフレーム、いつ鳴り始めたか。
+pub(crate) type Begun = (i64, SampleFrame, Onset);
 
 /// 次に書くフレームで鳴り始める音の時刻。流れに入るときに決まる。
 pub(crate) const NEXT: i64 = i64::MAX;
@@ -535,9 +536,10 @@ pub(crate) struct Entrant {
     /// もとのノート。弾いた鍵なら、長さは仮のもの。
     pub(crate) planned: PlannedNote,
     pub(crate) bend: f64,
-    /// 鳴り始めた時刻 (流れの時計の、そのフレームの頭。次に書くフレームなら [`NEXT`]) と、途中から入れたなら、鳴り始めてからのフレーム数。
+    /// 鳴り始めた時刻 (流れの時計の、そのフレームの頭。次に書くフレームなら [`NEXT`])。
     pub(crate) on: i64,
-    pub(crate) age: Option<u64>,
+    /// いつ鳴り始めたか。`age` があるのは、途中から入れたものだけ。
+    pub(crate) onset: Onset,
 }
 
 impl Entrant {
@@ -557,28 +559,35 @@ impl Entrant {
 
     /// 加工した音 `tones` を、もとのノートか鍵が押さえている発音として鳴らす。
     fn make(&self, tones: &[Tone], out: &mut Outlet<'_>) {
-        let (sound, age) = ((out.source, out.tuning), self.age.unwrap_or(0));
+        let (sound, onset) = ((out.source, out.tuning), self.onset);
         match self.origin {
             Origin::Clip { index, on, .. } => {
-                out.pool.make((index, on), &self.planned, tones, sound, age);
+                out.pool
+                    .make((index, on), &self.planned, tones, sound, onset);
             }
             Origin::Key { index, tag } => {
                 out.played
-                    .make_struck((index, tag), self.bend, tones, sound, age);
+                    .make_struck((index, tag), self.bend, tones, sound, onset);
             }
         }
     }
 
     /// 加工せずに、そのまま鳴らす。
     fn sound(&self, out: &mut Outlet<'_>) {
-        let age = self.age.unwrap_or(0);
+        let Onset { age, paced } = self.onset;
         match self.origin {
             Origin::Clip { index, on, .. } => {
                 let (source, tuning) = (out.source, out.tuning);
                 // 半端が要るのはオーディオクリップだけで、ここへは来ない: 音源のないトラックには、ノートのデバイスを置けない
                 // (`aoto_core::ChainError::NoPlaceForNotes`)。
-                out.pool
-                    .resume(index, &self.planned, on, source, tuning, (age, 0.0));
+                out.pool.resume(
+                    index,
+                    &self.planned,
+                    on,
+                    source,
+                    tuning,
+                    (age.unwrap_or(0), 0.0, paced),
+                );
             }
             Origin::Key { index, tag } => {
                 let strike = Strike {
@@ -588,7 +597,7 @@ impl Entrant {
                     velocity: self.planned.velocity,
                 };
                 let sound = (out.source, out.tuning);
-                out.played.strike(strike, self.bend, sound, age);
+                out.played.strike(strike, self.bend, sound, self.onset);
             }
         }
     }
@@ -623,8 +632,7 @@ struct Arrival<'a> {
     on: i64,
     place: Place,
     frame: SampleFrame,
-    /// 途中から入れたなら、鳴り始めてからのフレーム数。
-    age: Option<u64>,
+    onset: Onset,
     /// 鳴る長さ (tick)。
     length: u64,
 }
@@ -641,7 +649,7 @@ impl Arrival<'_> {
         let tones = newest(self.tones.as_slice(), limit);
         let note_of = |from: u8| self.notes.get(usize::from(from));
         if let Some(player) = player {
-            player.entering |= self.age.is_some() && !tones.is_empty();
+            player.entering |= self.onset.age.is_some() && !tones.is_empty();
             // 持てる数を超えるぶんは、どうせ捨てられる。
             for (tone, nth) in newest(tones, FINGERS).iter().zip(0..) {
                 if let Some(note) = note_of(tone.from) {
@@ -669,8 +677,12 @@ impl Arrival<'_> {
                 Origin::Key { tag, .. } => (&mut *out.played, NoteId::PLAYED, tag),
             };
             let sound = (out.source, out.tuning);
-            let age = self.age.unwrap_or(0);
-            pool.step((*tone, self.length), (id, tag, note.bend), sound, age);
+            pool.step(
+                (*tone, self.length),
+                (id, tag, note.bend),
+                sound,
+                self.onset,
+            );
         }
     }
 }
@@ -791,20 +803,20 @@ impl Flow {
         &mut self,
         chain: &NoteChain,
         (fingers, hand): (&Fingers, &mut Hand),
-        (clock, frame, midway): (Option<&Timeline>, SampleFrame, bool),
+        (course, frame, midway): (Option<Course<'_>>, SampleFrame, bool),
         out: &mut Outlet<'_>,
     ) {
-        let begins = clock.map_or(0, |clock| signed(clock.beats_at(frame).ticks()));
+        let begins = course.map_or(0, |own| signed(own.clock.beats_at(frame).ticks()));
         let mut batch = std::mem::take(&mut self.batch);
         self.waiting.retain(|own| {
-            let now = !midway || own.age.is_some();
+            let now = !midway || own.onset.age.is_some();
             if now {
                 let on = own.on.min(begins);
                 batch.push(Entrant { on, ..*own });
             }
             !now
         });
-        hand.enter(fingers, (clock, frame, midway), |own| batch.push(own));
+        hand.enter(fingers, (course, frame, midway), |own| batch.push(own));
         batch.sort_unstable_by_key(Entrant::rank);
         if chain.is_empty() {
             // ノートのデバイスが、このフレームでなくなった。
@@ -866,7 +878,7 @@ impl Flow {
                 on: own.on,
                 place: own.origin.place(),
                 frame,
-                age: own.age,
+                onset: own.onset,
                 length: 0,
             };
             arrival.land(self.players.first_mut(), limit, &mut self.budget, out);
@@ -1017,7 +1029,7 @@ impl Flow {
         &mut self,
         chain: &NoteChain,
         from: usize,
-        (clock, frame): (&Timeline, SampleFrame),
+        (course, frame): (Course<'_>, SampleFrame),
         out: &mut Outlet<'_>,
     ) {
         let Some((before, rest)) = self.players.split_at_mut_checked(from) else {
@@ -1028,9 +1040,8 @@ impl Flow {
             return;
         };
         if last.off.is_some() {
-            let age = clock.frames_since_tick(last.head, frame);
-            let on = floored(clock, last.head);
-            let step = (on, frame, Some(age));
+            let on = floored(course.clock, last.head);
+            let step = (on, frame, course.onset(last.head, frame));
             pass_on(
                 last,
                 &part.after,
@@ -1046,17 +1057,17 @@ impl Flow {
     pub(crate) fn begin(
         &mut self,
         chain: &NoteChain,
-        (clock, frame): (&Timeline, SampleFrame),
+        (course, frame): (Course<'_>, SampleFrame),
         out: &mut Outlet<'_>,
     ) {
-        let at = Moment::of(clock, frame);
+        let at = Moment::of(course.clock, frame);
         for (index, part) in chain.arps.iter().enumerate() {
             let Some((own, rest)) = split_from(&mut self.players, index) else {
                 return;
             };
             if own.begin(&part.arp, at) {
-                let age = clock.frames_since_tick(own.head, frame);
-                let step = (floored(clock, own.head), frame, Some(age));
+                let on = floored(course.clock, own.head);
+                let step = (on, frame, course.onset(own.head, frame));
                 pass_on(
                     own,
                     &part.after,
@@ -1077,7 +1088,12 @@ impl Flow {
     }
 
     /// フレーム `at` で起きることを、前のアルペジエーターから順に起こす。起きた数を返す。
-    pub(crate) fn tick(&mut self, chain: &NoteChain, at: Moment, out: &mut Outlet<'_>) -> u64 {
+    pub(crate) fn tick(
+        &mut self,
+        chain: &NoteChain,
+        (course, at): (Course<'_>, Moment),
+        out: &mut Outlet<'_>,
+    ) -> u64 {
         let mut events = 0;
         for (index, part) in chain.arps.iter().enumerate() {
             let Some((own, rest)) = split_from(&mut self.players, index) else {
@@ -1097,7 +1113,11 @@ impl Flow {
             }
             if begun {
                 events += 1;
-                let step = (at.now, at.frame, None);
+                let onset = Onset {
+                    age: None,
+                    paced: course.paced(own.head),
+                };
+                let step = (at.now, at.frame, onset);
                 pass_on(
                     own,
                     &part.after,
@@ -1121,7 +1141,7 @@ fn split_from(players: &mut [Player], index: usize) -> Option<(&mut Player, &mut
 fn pass_on(
     own: &Player,
     after: &Maps,
-    (on, frame, age): Begun,
+    (on, frame, onset): Begun,
     next: Option<&mut Player>,
     budget: &mut Budget,
     out: &mut Outlet<'_>,
@@ -1137,7 +1157,7 @@ fn pass_on(
         on,
         place: (false, 0, 0, 0),
         frame,
-        age,
+        onset,
         length: own
             .off
             .unwrap_or(own.head)
@@ -1248,7 +1268,7 @@ impl Hand {
     fn enter(
         &mut self,
         fingers: &Fingers,
-        (clock, frame, midway): (Option<&Timeline>, SampleFrame, bool),
+        (course, frame, midway): (Option<Course<'_>>, SampleFrame, bool),
         mut found: impl FnMut(Entrant),
     ) {
         let now = if midway { self.again } else { self.entering };
@@ -1256,7 +1276,7 @@ impl Hand {
             let Some(own) = own.filter(|_| now >> index & 1 == 1) else {
                 continue;
             };
-            let again = clock.filter(|_| self.again >> index & 1 == 1);
+            let again = course.filter(|_| self.again >> index & 1 == 1);
             found(Entrant {
                 origin: Origin::Key {
                     index,
@@ -1269,7 +1289,7 @@ impl Hand {
                 },
                 bend: own.bend,
                 on: own.on,
-                age: again.map(|clock| clock.frames_since_tick(own.on, frame)),
+                onset: again.map_or(Onset::NOW, |course| course.onset(own.on, frame)),
             });
         }
         self.entering &= !now;

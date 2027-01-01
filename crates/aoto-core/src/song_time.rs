@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::project::Project;
 use crate::song::in_beats;
-use crate::time::{Beats, Bpm, Grid, TempoChange, TempoMap, TimeSignature, TICKS_PER_BEAT};
+use crate::time::{
+    Beats, Bpm, Elapsed, Grid, SampleFrame, TempoChange, TempoClock, TempoMap, TimeSignature,
+    TICKS_PER_BEAT,
+};
 
 /// 曲のテンポと拍子。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +115,7 @@ pub struct Tempo {
     /// 曲の頭のテンポ。
     bpm: Bpm,
     /// 途中で変わる曲だけが持つ。拍子と同じく、音声スレッドは借りるだけで、最後に手放すのは制御側。
-    map: Option<Arc<TempoMap>>,
+    map: Option<Arc<(TempoMap, Elapsed)>>,
 }
 
 impl Tempo {
@@ -126,7 +129,10 @@ impl Tempo {
     #[must_use]
     pub fn changing(map: TempoMap) -> Self {
         let bpm = map.initial();
-        let map = (!map.changes().is_empty()).then(|| Arc::new(map));
+        let map = (!map.changes().is_empty()).then(|| {
+            let elapsed = Elapsed::new(bpm, map.changes());
+            Arc::new((map, elapsed))
+        });
         Self { bpm, map }
     }
 
@@ -140,15 +146,31 @@ impl Tempo {
     #[must_use]
     pub fn at(&self, position: Beats) -> Bpm {
         let map = self.map.as_ref();
-        map.map_or(self.bpm, |map| map.bpm_at(position))
+        map.map_or(self.bpm, |own| own.0.bpm_at(position))
     }
 
     /// 拍 `position` より後ろの変化。始まる順。
     #[must_use]
     pub fn after(&self, position: Beats) -> &[TempoChange] {
-        let changes = self.map.as_ref().map_or(&[][..], |map| map.changes());
+        let changes = self.map.as_ref().map_or(&[][..], |own| own.0.changes());
         let passed = changes.partition_point(|change| change.at <= position);
         changes.get(passed..).unwrap_or_default()
+    }
+
+    /// 途中で変わる曲で、tick `since` (曲の頭より前なら負) のイベントから、時計 `clock` のフレーム `now` の頭までに進んだフレーム数。
+    /// 手間は、変化の数によらない。途中で変わらない曲なら `None`: そのテンポの時計が、ちょうどの答えを持っている
+    /// ([`TempoClock::frames_since_tick`](crate::TempoClock::frames_since_tick))。
+    #[must_use]
+    pub fn frames_between(&self, since: i64, clock: &TempoClock, now: SampleFrame) -> Option<u64> {
+        let (map, elapsed) = &**self.map.as_ref()?;
+        Some(elapsed.frames((self.bpm, map.changes()), since, (clock, now)))
+    }
+
+    /// テンポの並びの印。並びが同じなら同じ、違えば違う。並びを読まずに、前の計画と比べるために使う。
+    #[must_use]
+    pub fn mark(&self) -> u64 {
+        let own = self.map.as_ref();
+        own.map_or(u64::from(self.bpm.micro()), |own| own.1.mark)
     }
 
     /// 曲のどこでも同じテンポ。曲の途中で変えられるようになる前に、消す (#306): 使っているのは、拍の長さを計画を作るときに
