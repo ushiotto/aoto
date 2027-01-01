@@ -191,10 +191,13 @@ fn fitted(track: &Track, ppq: u16, channel: Option<u8>, meter: TimeSignature) ->
     }
 }
 
-/// はじめのテンポのあとの、違うテンポへの変化の数。
+/// はじめのテンポのあとの、違うテンポへの変化の数。頭に何も書いていないファイルは、120 BPM で始まる (MIDI ファイルの決まり)。
 fn later_tempos(file: &MidiFile) -> usize {
-    let map: Vec<u32> = file.tempo_map().into_values().collect();
-    map.windows(2)
+    let mut map = file.tempo_map();
+    map.entry(0).or_insert(500_000);
+    let tempos: Vec<u32> = map.into_values().collect();
+    tempos
+        .windows(2)
         .filter(|pair| pair.first() != pair.last())
         .count()
 }
@@ -489,6 +492,8 @@ mod tests {
             (&[][..], 0),
             (&[(0, 500_000)][..], 0),
             (&[(0, 500_000), (10, 500_000)][..], 0),
+            (&[(10, 500_000)][..], 0),
+            (&[(10, 400_000)][..], 1),
             (
                 &[(0, 500_000), (10, 400_000), (15, 400_000), (20, 500_000)][..],
                 2,
