@@ -146,6 +146,8 @@ export const FIRST: Readonly<Record<string, { keys: readonly string[]; reply?: r
     clip_create: { keys: ["ArrowDown"], gesture: "空のスロットを選んで押す" },
     envelope_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
     envelope_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "点を選んで押す" },
+    envelope_bend: { keys: ["Meta+ArrowRight"], gesture: "線のはじめの点を選んで押す" },
+    envelope_bend_fine: { keys: ["Meta+ArrowRight"], gesture: "線のはじめの点を選んで押す" },
     envelope_remove: { keys: ["Meta+ArrowRight"], gesture: "点を選んで押す" },
     warp_marker_step: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },
     warp_marker_step_fine: { keys: ["Meta+ArrowRight", "Meta+ArrowRight"], gesture: "ワープのマーカーを選んで押す" },

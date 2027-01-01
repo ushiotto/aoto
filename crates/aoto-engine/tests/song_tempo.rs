@@ -9,8 +9,8 @@
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Bpm, Command, Generation, Instrument, ParamId, SampleFrame, Session, SongPosition,
-    Tempo, TempoChange, TempoMap, TICKS_PER_BEAT,
+    Beats, Bpm, Command, DeviceKind, Generation, Host, HostRef, Instrument, ParamId, SampleFrame,
+    Session, SongPosition, Tempo, TempoChange, TempoMap, TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::{Engine, Play};
@@ -34,8 +34,8 @@ fn tempo(tempos: &Tempos) -> Tempo {
 }
 
 fn plan(s: &Session, tempos: &Tempos) -> RenderPlan {
-    let plan = RenderPlan::new(Generation::FIRST, s.project(), s.runtime(), SR);
-    plan.with_tempo(tempo(tempos))
+    let heard = (s.runtime(), &aoto_pcm::Samples::NONE);
+    RenderPlan::with_tempo(tempo(tempos), Generation::FIRST, s.project(), heard, SR)
 }
 
 fn run(s: &mut Session, commands: &[Command]) {
@@ -200,6 +200,163 @@ fn a_hat_after_a_change_decays_at_the_tempo_it_starts_in() {
     assert_eq!(through, straight);
 }
 
+/// 起動したクリップは、ループを折り返しても自分の時計で続く。折り返しをまたいで鳴っているハットは、曲の位置からはもう引けない
+/// ところで始まっていて、同じ計画が届いても、減り方を変えない。
+#[test]
+fn a_hat_that_rings_over_a_turn_keeps_the_tempo_it_started_in() {
+    // ループは 4 から 6 拍 (起動は小節の頭で起きる)。その手前 (折り返したあとで、鳴り始めの拍に見えるところ) は、ずっと速い。
+    let tempos = vec![(0, 600.0), (4 * BEAT, 60.0)];
+    let mut s = Session::default();
+    let track = Command::TrackAdd {
+        name: "Hats".to_owned(),
+    };
+    let scene = Command::SceneAdd {
+        name: "A".to_owned(),
+    };
+    let clip = Command::ClipSet {
+        track: 1.into(),
+        scene: 1.into(),
+        name: "one".to_owned(),
+    };
+    let long = Command::ClipSetLength {
+        track: 1.into(),
+        scene: 1.into(),
+        beats: 8.0,
+    };
+    let note = Command::NoteAdd {
+        track: 1.into(),
+        scene: 1.into(),
+        pitch: 60,
+        start: 1.9,
+        length: 1.0,
+        velocity: 100,
+    };
+    run(
+        &mut s,
+        &[
+            track,
+            Command::tune(1, ParamId::Instrument, Instrument::Hat),
+            scene,
+            clip,
+            long,
+            note,
+            Command::LoopSet {
+                start: at(4.0),
+                end: at(6.0),
+            },
+            Command::LoopSetEnabled { enabled: true },
+            Command::TransportSeek { position: at(4.0) },
+            Command::SceneLaunch { scene: 1.into() },
+        ],
+    );
+    let heard = |swaps: bool| {
+        let mut engine = Engine::playing(SR, Play::Launched);
+        // 5.9 拍で鳴り始め、6 拍 (96,000 フレーム) で折り返す。
+        let mut out = vec![0.0f32; 110_000 * 2];
+        let first = plan(&s, &tempos);
+        let (before, after) = out.split_at_mut(100_000 * 2);
+        engine.render(&first, before);
+        let again = plan(&s, &tempos);
+        engine.render(if swaps { &again } else { &first }, after);
+        out
+    };
+    let (kept, swapped) = (heard(false), heard(true));
+    assert!(kept[100_000 * 2..].iter().any(|x| x.abs() > 0.01));
+    assert_eq!(kept, swapped);
+}
+
+/// デモの曲の、どのトラックにも、マスターにも、拍に合わせるディレイを足したもの。
+fn echoing() -> Session {
+    let mut s = Session::demo();
+    let tracks = (1..=s.project().tracks.len()).map(HostRef::from);
+    for track in tracks.chain([Host::Master]) {
+        let insert = Command::DeviceInsert {
+            track,
+            position: if track == Host::Master { 1 } else { 2 },
+            kind: DeviceKind::Delay,
+            chain: None,
+        };
+        run(&mut s, &[insert]);
+    }
+    s
+}
+
+/// 曲に書いたテンポの変化は、フレームの頭にあれば、そこで人がテンポを変えたのと、1 ビットも違わない: ディレイの間隔も、そこから変わる。
+/// ハットだけは違う (鳴っている音の減り方は、人が変えれば変わり、曲が変われば変わらない) ので、外す。
+#[test]
+fn a_change_in_the_song_moves_the_echoes_like_a_person_making_it_there() {
+    let mut s = echoing();
+    let hats = s.project().tracks.iter().position(|own| own.name == "Hats");
+    run(
+        &mut s,
+        &[
+            Command::TrackRemove {
+                track: (hats.expect("hats") + 1).into(),
+            },
+            Command::SceneLaunch { scene: 3.into() },
+            Command::TempoSet { bpm: 120.0 },
+        ],
+    );
+    // 2.5 拍 (60,000 フレーム) から 60 BPM、3 拍 (84,000) から 240 BPM。
+    let tempos = vec![(0, 120.0), (5 * BEAT / 2, 60.0), (3 * BEAT, 240.0)];
+    let mut written = vec![0.0f32; 130_000 * 2];
+    Engine::playing(SR, Play::Launched).render(&plan(&s, &tempos), &mut written);
+    let mut person = vec![0.0f32; 130_000 * 2];
+    let mut engine = Engine::playing(SR, Play::Launched);
+    let mut rest = &mut person[..];
+    for (bpm, frames) in [(120.0, 60_000), (60.0, 24_000), (240.0, 46_000)] {
+        run(&mut s, &[Command::TempoSet { bpm }]);
+        let (part, later) = rest.split_at_mut(frames * 2);
+        engine.render(&plan(&s, &vec![(0, bpm)]), part);
+        rest = later;
+    }
+    let differs = written.iter().zip(&person).position(|(a, b)| a != b);
+    assert_eq!(differs.map(|sample| sample / 2), None);
+}
+
+/// 索引は、曲のいちばん速いところで分ける: 速いところでは 1 フレームに収まる長さのノートも、遅いところから始まる曲で、ちゃんと鳴る。
+/// 速いところでは、フレームの境をまたいだものだけが鳴り、ほかのノートは黙らない。
+#[test]
+fn a_note_shorter_than_a_fast_frame_does_not_silence_the_song() {
+    // 20 BPM の 1 フレームは 67 tick、999 BPM なら 3,356 tick。ノートは 1,000 tick と 1 拍。
+    let tiny = Beats::from_ticks(1_000).to_f64();
+    let mut s = Session::default();
+    let mut commands = vec![
+        Command::TrackAdd {
+            name: "Saw".to_owned(),
+        },
+        Command::tune(1, ParamId::Instrument, Instrument::Saw),
+        Command::SceneAdd {
+            name: "1".to_owned(),
+        },
+        Command::ClipSet {
+            track: 1.into(),
+            scene: 1.into(),
+            name: "Two".to_owned(),
+        },
+    ];
+    commands.extend(
+        [(0.0, tiny), (0.5, 1.0)].map(|(start, length)| Command::NoteAdd {
+            track: 1.into(),
+            scene: 1.into(),
+            pitch: 60,
+            start,
+            length,
+            velocity: 127,
+        }),
+    );
+    commands.push(Command::SceneLaunch { scene: 1.into() });
+    run(&mut s, &commands);
+    // 0.25 拍 (36,000 フレーム) から 999 BPM。0.5 拍は、その 721 フレームあと。
+    let plan = plan(&s, &vec![(0, 20.0), (BEAT / 4, 999.0)]);
+    let mut out = vec![0.0f32; 38_000 * 2];
+    Engine::playing(SR, Play::Launched).render(&plan, &mut out);
+    let loud = |from: usize, to: usize| out[from * 2..to * 2].iter().any(|x| x.abs() > 1e-4);
+    assert!(loud(0, 400), "遅いところの、短いノート");
+    assert!(!loud(30_000, 36_700));
+    assert!(loud(36_721, 37_500), "速いところの、長いノート");
+}
+
 /// 鳴らし方 1 つ。
 #[derive(Debug, Clone)]
 struct Case {
@@ -246,14 +403,12 @@ fn case() -> impl Strategy<Value = Case> {
 proptest! {
     #![proptest_config(aoto_cases::usual(48))]
 
-    /// どのトラックも鳴っている曲で。鳴っているハットの減り方と、伸び縮みするクリップの速さは、変化を越えるところではまだ直らず、
-    /// 計画を取り替えると直るので、入れていない (#306 の T2 で入れる)。
+    /// どのトラックも鳴っている曲で。伸び縮みするクリップの速さは、変化を越えるところではまだ直らず、計画を取り替えると直るので、
+    /// 入れていない (#306 の T2 で入れる)。
     #[test]
     fn cuts_and_swaps_change_nothing_over_a_change_of_tempo(case in case()) {
-        let mut s = Session::demo();
-        let hats = s.project().tracks.iter().position(|own| own.name == "Hats");
+        let mut s = echoing();
         run(&mut s, &[
-            Command::TrackRemove { track: (hats.expect("hats") + 1).into() },
             Command::MetronomeSetEnabled { enabled: true },
             Command::TransportSeek { position: at(Beats::from_ticks(case.from).to_f64()) },
             Command::SceneLaunch { scene: 3.into() },

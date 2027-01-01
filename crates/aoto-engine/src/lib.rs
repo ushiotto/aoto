@@ -17,6 +17,7 @@
 
 mod broken;
 pub mod chain;
+mod course;
 mod envelope;
 pub mod exchange;
 mod export;
@@ -62,6 +63,7 @@ use aoto_core::{
 };
 use broken::Broken;
 use chain::{Chain, Frame, Resident, Sides, Tables, TailBound};
+use course::Course;
 use envelope::Score;
 pub use export::{
     render_blocks, render_extent, render_offline, Export, Extent, Offline, Piece, Tail,
@@ -82,13 +84,13 @@ use route::Cue;
 use row::RowClock;
 use serde::Serialize;
 use slots::{Clock, Slots, Whose};
-pub use song::{frame_of, song_end, song_frames, Play};
+pub use song::{frame_in, frame_of, frames_to, song_end, song_frames, Play};
 use stems::Taps;
 use stream::{signed, Flow};
 use strip::{Master, Paces, Quiet};
 use timeline::Timeline;
-use transport::{Applied, Jump, Resume, Transport, Turn};
-use voices::{Census, Pool, Trails, Tuning};
+use transport::{Applied, Jump, Lead, Resume, Transport, Turn};
+use voices::{Census, Onset, Pool, Trails, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
 /// (どこで切っても出力は同じ)。
@@ -186,6 +188,8 @@ pub struct Engine {
     tail: TailBound,
     /// 発音を作るのに使う、サンプルレートとテンポで決まる値。
     tuning: Tuning,
+    /// 前に合わせた計画の、テンポの並びの印。
+    tempo_mark: Option<u64>,
     /// 弾いて、押さえている鍵。
     keys: Keys,
     /// 聞くために鳴らして、離すのを待っているパッド。
@@ -269,6 +273,7 @@ impl Engine {
             paces: Paces::new(rate),
             tail: TailBound::at(rate),
             tuning: Tuning::new(rate),
+            tempo_mark: None,
             keys: Keys::NEW,
             presses: Presses::NEW,
             free: None,
@@ -797,13 +802,16 @@ impl Engine {
         let position = self.transport.position_at(self.frame);
         let position = position.map_or(transport.origin, BeatPosition::beats);
         let bpm = plan.time().tempo().at(position);
-        self.tuning.set_tempo(bpm.get());
+        self.set_tempo(plan, bpm);
         self.slots.seat(plan);
         if halted || sought || turn == Turn::Retriggered {
             self.pass_from(position, false);
         } else if let Some((before, now)) = before.as_ref().zip(self.transport.timeline()) {
             if before.plain() != now.plain() {
                 self.past.push(before.plain().clone());
+                if !plan.time().tempo().is_constant() {
+                    self.keep_time(plan, None);
+                }
             }
         }
         let hearing = output.zip(self.transport.timeline());
@@ -851,24 +859,18 @@ impl Engine {
         let moved = sought || began || turn == Turn::Retriggered;
         let moved = moved && quiet != Quiet::Sounding;
         let quiet = if moved { Quiet::Moved } else { quiet };
-        self.enter(plan, whose, Beats::ZERO, quiet);
-    }
-
-    /// 曲の時計のテンポを、発音の側にも伝える。同じ中身の計画を、いま受け取ったときと同じになる。
-    fn follow_tempo(&mut self) {
-        if let Some(timeline) = self.transport.timeline() {
-            self.tuning.set_tempo(timeline.bpm().get());
-        }
+        self.enter(plan, whose, Lead::default(), quiet);
     }
 
     /// このフレームで起きることを済ませる (多くても 2 つ)。返すのは、ループを折り返したなら、その始まりと戻した長さと、
     /// クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
-    fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Beats) {
+    fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Lead) {
         if let Some(ended) = self.transport.cross(plan.time(), self.frame) {
             self.past.push(ended);
-            self.follow_tempo();
+            self.follow_tempo(plan);
+            self.keep_time(plan, None);
         }
-        let (mut wrapped, mut lead) = (None, Beats::ZERO);
+        let (mut wrapped, mut lead) = (None, Lead::default());
         for _ in 0..2 {
             let Some(jump) = self
                 .transport
@@ -877,7 +879,7 @@ impl Engine {
                 break;
             };
             self.work.jumps += 1;
-            self.follow_tempo();
+            self.follow_tempo(plan);
             match jump {
                 Jump::Rolled => self.pass_here(),
                 Jump::Aligned { from, to } => {
@@ -903,6 +905,9 @@ impl Engine {
                         }
                     }
                     self.slots.row.wrap(plan.rows(), by, start);
+                    if !plan.time().tempo().is_constant() {
+                        self.keep_time(plan, Some(before));
+                    }
                     // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
                     self.shift_live(-signed(by.ticks()));
                     self.beat = signed(start.ticks());
@@ -1234,24 +1239,28 @@ impl Engine {
     ///
     /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
     /// やり直しにも飛ばしにもならない。`quiet` は、合わせる前に、鳴っているものがなかったか ([`Self::quiet`])。
-    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Beats, quiet: Quiet) {
+    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Lead, quiet: Quiet) {
         if whose == Whose::Retriggered {
             for pool in &mut self.slots.pools {
                 pool.release_all(&self.tuning);
             }
         }
         self.clock_in(plan, false);
+        let tempo = plan.time().tempo();
         let clock = self.transport.timeline().map(|timeline| Clock {
             timeline,
             frame: self.frame,
             lead,
         });
-        let live = self.transport.timeline().or(self.free.as_ref());
+        let course = clock.map(|own| Course::of(own.timeline, tempo));
+        let live = course.or(self.free.as_ref().map(Course::free));
+        let mark = Some(tempo.mark());
+        let retimed = std::mem::replace(&mut self.tempo_mark, mark) != mark;
         self.slots.adopt(
             plan,
             whose,
             (clock, live, self.frame),
-            &self.tuning,
+            (&self.tuning, retimed),
             (&mut self.chains, &mut self.flows),
             &mut self.work.index_reads,
         );
@@ -1336,7 +1345,7 @@ impl Player for Band<'_> {
                 let plain = track.notes.is_empty();
                 hand.press(struck.index, !plain);
                 if plain {
-                    played.strike(struck, bend, (&track.source, self.tuning), 0);
+                    played.strike(struck, bend, (&track.source, self.tuning), Onset::NOW);
                     // デバイスのあるトラックでは、押したフレームのうちに離した鍵は鳴らない ([`Hand::release`])。
                     self.jotter.hear(track.id, Down::from(&struck));
                 }
@@ -1390,21 +1399,6 @@ impl Player for Mute {
     fn release(&mut self, _: usize, _: u64) {}
     fn stop(&mut self, _: Group) {}
     fn bend(&mut self, _: u8, _: f64) {}
-}
-
-/// 曲の上の tick `since` から `now` までの拍から、`counted` 拍 (数え終えたフレームのぶん) を引いた残り。1 フレームに満たない。
-///
-/// 位置は tick の単位でしか分からないので、1 tick に満たない残りは、位置ではなく丸めの誤差: 0 にする。残すと、拍がフレームの頭
-/// ちょうどのときに、頭から鳴らし続けた音と、丸めの向きが変わる。
-fn remainder(since: i64, now: Beats, counted: f64) -> f64 {
-    let ticks = now.ticks().cast_signed().saturating_sub(since);
-    let beats = Beats::from_ticks(ticks.unsigned_abs()).to_f64();
-    let rest = if ticks < 0 { -beats } else { beats } - counted;
-    if rest.abs() <= Beats::from_ticks(1).to_f64() {
-        0.0
-    } else {
-        rest
-    }
 }
 
 /// トラックの音 `wet` を、`chunk` に足す。

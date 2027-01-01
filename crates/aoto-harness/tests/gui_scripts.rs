@@ -425,11 +425,11 @@ fn song_line(track: usize, target: &str, points: &str) -> Command {
     }
 }
 
-/// [`song`] に、曲の時間の線: 手で上書きした音量 (1 本め)、線と段のある音量 (2 本め)、曲から離れているトラックのパン (3 本め)。
+/// [`song`] に、曲の時間の線: 手で上書きした、曲がった線のある音量 (1 本め)、線と段のある音量 (2 本め)、曲から離れているトラックのパン (3 本め)。
 fn song_lines() -> Vec<Command> {
     let mut commands = song();
     commands.extend([
-        song_line(1, "track_mix/volume_db", "0:-18 16:0 48:0 64:-24"),
+        song_line(1, "track_mix/volume_db", "0:-18:0.5 16:0 48:0 64:-24"),
         song_line(
             2,
             "track_mix/volume_db",
@@ -1243,9 +1243,9 @@ fn envelope(track: usize, scene: usize, target: &str, points: &str) -> Command {
     }
 }
 
-/// Bass の 2 つめのクリップ (4 拍) の Cutoff に線と段、パンに揺れ。Cutoff の 2 点は、クリップの終わりより後ろ。
+/// Bass の 2 つめのクリップ (4 拍) の Cutoff に線と段と曲がった線、パンに揺れ。Cutoff の 2 点は、クリップの終わりより後ろ。
 fn enveloped() -> Vec<Command> {
-    let cutoff = "0:180 1:2400 1.5:600:hold 2:5200:hold 2.5:900 3.5:7800 5:300 6:300";
+    let cutoff = "0:180 1:2400 1.5:600:hold 2:5200:hold 2.5:900:-0.6 3.5:7800 5:300 6:300";
     vec![
         envelope(2, 2, "device_param/4/cutoff_hz", cutoff),
         envelope(2, 2, "track_mix/pan", "0:-0.4 2:0.4 4:-0.4"),

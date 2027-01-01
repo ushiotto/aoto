@@ -1,0 +1,99 @@
+//! 曲の頭からの時間 ([`Elapsed`])。途中でテンポの変わる曲で、ある拍からいままでに何フレームたったかを、変化の数によらない手間で求める。
+//!
+//! 変化ごとに、曲の頭からそこまでの時間を、制御側で足しておく。音声スレッドは、2 つの拍をそれぞれ 1 度引いて、差を取るだけ。
+//!
+//! # 丸め
+//!
+//! 時間は [`SECOND`] 分の 1 秒の整数で、変化 1 つにつき 1 単位まで短い。時計のほうは、変化を 1 つ越えるたびに、わずかに先へ進む
+//! ([`super::crossing`])。どちらも [`SLACK`] よりずっと小さく、1 tick は、いちばん速いテンポでも `SLACK` の 100 倍より長い。だから、
+//! フレームの境から `SLACK` より近ければ、ちょうど境とみなしてよい。
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use super::{Bpm, SampleFrame, TempoChange, TempoClock, MICRO_SECONDS_PER_MINUTE};
+
+/// 1 秒の細かさ。
+const SECOND: i128 = 1 << 50;
+/// ちょうどとみなす幅: 1 フレームの、これだけ分の 1。
+const SLACK: i128 = 1 << 20;
+
+/// 数える長さの上限 (tick)。
+const LONGEST: i128 = 1 << 50;
+
+/// テンポの変化ごとの、曲の頭からの時間。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Elapsed {
+    reached: Vec<i128>,
+    /// テンポの並びの印 (`Tempo::mark`)。
+    pub(crate) mark: u64,
+}
+
+impl Elapsed {
+    /// 確保する (制御側で使う)。`changes` は始まる順。
+    pub(crate) fn new(initial: Bpm, changes: &[TempoChange]) -> Self {
+        let (mut from, mut bpm, mut time) = (0, initial, 0);
+        let reached = changes.iter().map(|change| {
+            let at = i128::from(change.at.ticks());
+            time += lasts(at - from, 0, bpm);
+            (from, bpm) = (at, change.bpm);
+            time
+        });
+        let reached = reached.collect();
+        // 鍵の決まったハッシュなので、同じ並びは、どの計画でも同じ印になる。
+        let mut mark = DefaultHasher::new();
+        (initial, changes.len()).hash(&mut mark);
+        for own in changes {
+            (own.at, own.bpm).hash(&mut mark);
+        }
+        Self {
+            reached,
+            mark: mark.finish(),
+        }
+    }
+
+    /// 曲の頭から、tick `tick` と端数 `fraction` (2^64 分のいくつか) までの時間。曲の頭より前 (負) は、はじめのテンポが続いていたものと
+    /// して数える。
+    fn at(&self, (initial, changes): (Bpm, &[TempoChange]), tick: i64, fraction: u64) -> i128 {
+        let passed = changes.partition_point(|change| {
+            u64::try_from(tick).is_ok_and(|tick| change.at.ticks() <= tick)
+        });
+        let last = passed.checked_sub(1);
+        let last = last.and_then(|last| changes.get(last).zip(self.reached.get(last)));
+        let (from, bpm, time) = last.map_or((0, initial, 0), |(change, time)| {
+            (i128::from(change.at.ticks()), change.bpm, *time)
+        });
+        time + lasts(i128::from(tick) - from, fraction, bpm)
+    }
+
+    /// tick `since` から、時計 `clock` のフレーム `now` の頭までに進んだフレーム数。`since` を含むフレームから数える。
+    ///
+    /// 時計は、フレームの頭を tick に切り捨てて読む。だから、`since` が済んでいるのは、頭が次の tick に届いたフレームから。
+    pub(crate) fn frames(
+        &self,
+        map: (Bpm, &[TempoChange]),
+        since: i64,
+        (clock, now): (&TempoClock, SampleFrame),
+    ) -> u64 {
+        let position = clock.position_at(now);
+        let tick = i64::try_from(position.beats().ticks()).unwrap_or(i64::MAX);
+        let time =
+            self.at(map, tick, position.fraction()) - self.at(map, since.saturating_add(1), 0);
+        let parts = time * i128::from(clock.sample_rate().hz()) + SECOND / SLACK;
+        // 折り返したフレームの頭は、折り返した先の、まだ手前にいる。
+        let parts = parts - clock.short_of(now, SECOND);
+        u64::try_from(parts.div_euclid(SECOND) + 1).unwrap_or(0)
+    }
+}
+
+/// テンポ `bpm` で、`ticks` と端数 `fraction` だけ進む時間 (切り捨て)。
+fn lasts(ticks: i128, fraction: u64, bpm: Bpm) -> i128 {
+    // 2^50 tick は 1 億拍より長い。その先は、あふれさせずに止める。
+    let ticks = ticks.clamp(-LONGEST, LONGEST);
+    let (minute, pace) = (
+        i128::from(MICRO_SECONDS_PER_MINUTE),
+        i128::from(bpm.ticks_per_span()),
+    );
+    // 端数は、上の 32 桁で足りる (1 tick の 40 億分の 1)。
+    let part = (i128::from(fraction >> 32) * minute * (SECOND >> 32)).div_euclid(pace);
+    (ticks * minute * SECOND).div_euclid(pace) + part
+}

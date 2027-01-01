@@ -27,7 +27,7 @@ use aoto_core::{
     TICKS_PER_BEAT,
 };
 use aoto_engine::plan::RenderPlan;
-use aoto_engine::{frame_of, song_frames, Engine, Play};
+use aoto_engine::{frame_in, frame_of, frames_to, song_frames, Engine, Play};
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use sampler_support::*;
@@ -235,8 +235,8 @@ struct Checked {
     frames: usize,
     /// 比べた音 (折り返しや頭出しのたびに数える)。
     sounds: usize,
-    /// 比べなかった音 ([`Case::entered_over_a_change`])。
-    left_out: usize,
+    /// そのうち、始まりよりあと、テンポの変化もあとのところから鳴らしたもの。
+    midway: usize,
 }
 
 /// 0 から 8 拍の、きりのよいところと、よくないところ。
@@ -492,8 +492,7 @@ impl Case {
         }
     }
 
-    /// この曲の計画。
-    fn plan(&self, studio: &Studio) -> RenderPlan {
+    fn song_tempo(&self) -> Tempo {
         let bpm = |tempo| Bpm::new(f64::from(tempo) / 100.0).expect("a tempo");
         let changes = self.reader().tempos.into_iter().skip(1);
         let changes = changes.map(|(from, tempo)| TempoChange {
@@ -501,15 +500,19 @@ impl Case {
             bpm: bpm(tempo),
         });
         let map = TempoMap::new(bpm(self.tempo), changes.collect()).expect("in order");
-        let plan = studio.plan_at(self.rate);
-        plan.with_tempo(Tempo::changing(map))
+        Tempo::changing(map)
     }
 
-    /// 途中から鳴らしたのに、始まりとそこの間でテンポの変わる音か。経過を、いまのテンポだけで数えるので、まだ正しくない (#306 の T2 で消す)。
-    fn entered_over_a_change(&self, leg: &Leg, start: u64) -> bool {
-        let tempos = self.reader().tempos;
-        let mut changes = tempos.iter().skip(1).map(|(from, _)| *from);
-        changes.any(|from| start < from && from <= leg.beat)
+    /// この曲の計画。
+    fn plan(&self, studio: &Studio) -> RenderPlan {
+        let tempo = self.song_tempo();
+        RenderPlan::with_tempo(
+            tempo,
+            aoto_core::Generation::FIRST,
+            studio.session.project(),
+            (studio.session.runtime(), &studio.samples()),
+            self.rate,
+        )
     }
 
     fn check(&self, voice: Voice) -> Result<Checked, TestCaseError> {
@@ -556,11 +559,11 @@ impl Case {
         for (leg, end) in legs.iter().zip(ends) {
             for &(start, stop) in &self.sounds {
                 let (first, past) = (leg.holds(&reader, start), leg.holds(&reader, stop));
-                if self.entered_over_a_change(leg, start) {
-                    checked.left_out += usize::from(leg.frame < past.min(end));
-                    continue;
-                }
-                checked.sounds += usize::from(leg.frame.max(first) < past.min(end));
+                let heard_here = leg.frame.max(first) < past.min(end);
+                let mut later = reader.tempos.iter().skip(1).map(|(from, _)| *from);
+                let midway = later.any(|from| start < from && from <= leg.beat);
+                checked.sounds += usize::from(heard_here);
+                checked.midway += usize::from(heard_here && midway);
                 // 途中から鳴る音は、1 ms で立ち上がる。
                 for frame in (leg.frame.max(first) + self.rise(voice))..past.min(end) {
                     let place = usize::try_from(frame).expect("inside");
@@ -635,9 +638,27 @@ proptest! {
         let frame = frame_of(project, Beats::from_ticks(spot), case.rate);
         prop_assert_eq!(i128::from(frame), Leg::at(0, 0).holds(&reader, spot));
     }
+
+    /// 途中でテンポの変わる曲でも。変化のある拍そのものと、その隣の tick も見る。
+    #[test]
+    fn a_song_of_changing_tempo_is_as_long_as_the_reader_says(
+        case in changing(),
+        spots in prop::collection::vec(place(40), 1..6),
+    ) {
+        let (reader, tempo) = (case.reader(), case.song_tempo());
+        let changes = reader.tempos.iter().skip(1).flat_map(|(at, _)| [at - 1, *at, at + 1]);
+        for spot in changes.chain(spots) {
+            let beat = Beats::from_ticks(spot);
+            let long = i128::from(frames_to(&tempo, beat, case.rate));
+            prop_assert_eq!(long, reader.time(spot).ceil(), "{}", spot);
+            let frame = i128::from(frame_in(&tempo, beat, case.rate));
+            prop_assert_eq!(frame, Leg::at(0, 0).holds(&reader, spot), "{}", spot);
+        }
+    }
 }
 
-/// テンポの途中で変わる曲でも、同じ。比べなかった音の数も見る: 除く条件が広すぎれば、ここで分かる。
+/// テンポの途中で変わる曲でも、同じ。変化をまたいで途中から鳴る音も比べていることは、決まった曲で見る
+/// (`the_comparison_hears_sounds_entered_over_a_change`)。
 fn over_changes(voice: Voice) {
     let all = Cell::new(Checked::default());
     let mut runner = TestRunner::new(Config {
@@ -649,14 +670,13 @@ fn over_changes(voice: Voice) {
         all.set(Checked {
             frames: sum.frames + own.frames,
             sounds: sum.sounds + own.sounds,
-            left_out: sum.left_out + own.left_out,
+            midway: sum.midway + own.midway,
         });
         Ok(())
     });
     ran.unwrap_or_else(|error| panic!("{voice:?}: {error}"));
     let all = all.get();
     println!("{voice:?}: {all:?}");
-    assert!(all.left_out * 4 < all.sounds * 3, "{voice:?}: {all:?}");
 }
 
 #[test]
@@ -765,5 +785,47 @@ fn the_comparison_hears_something_on_every_kind_of_way() {
     for voice in [Voice::Audio, Voice::Notes] {
         let checked = case.check(voice).expect("the same");
         assert!(checked.frames > 190_000, "{voice:?}: {checked:?}");
+    }
+}
+
+/// 始まりとのあいだでテンポの変わるところから鳴らす音も、比べている: 頭出しでも、折り返した先でも。
+#[test]
+fn the_comparison_hears_sounds_entered_over_a_change() {
+    let beat = TICKS_PER_BEAT;
+    let case = Case {
+        rate: SR,
+        tempo: 13_700,
+        changes: vec![(beat, 20_300), (beat / 2, 6_100)],
+        sounds: vec![(beat / 2, 4 * beat)],
+        turns: Some((2 * beat, 5 * beat)),
+        seeks: vec![(30_000, 2 * beat), (30_000, 3 * beat)],
+        blocks: vec![128],
+        swaps: false,
+    };
+    for voice in [Voice::Audio, Voice::Notes] {
+        let checked = case.check(voice).expect("the same");
+        assert!(checked.midway >= 2, "{voice:?}: {checked:?}");
+        assert!(checked.frames > 60_000, "{voice:?}: {checked:?}");
+    }
+}
+
+/// 折り返すフレームは、範囲の頭の手前も受け持つ。その長さは時間で決まる: 手前が遅ければ、tick では短い。終わりの手前 (999 BPM) の
+/// 長さで数えると、頭の 500 tick 手前 (20 BPM で 7 フレームあまり) で始まる音が、折り返すフレームで始まることになる。
+#[test]
+fn a_turn_reaches_back_before_the_start_at_the_tempo_there() {
+    let beat = TICKS_PER_BEAT;
+    let case = Case {
+        rate: SR,
+        tempo: 2_000,
+        changes: vec![(beat, 99_900)],
+        sounds: vec![(beat - 500, 3 * beat)],
+        turns: Some((beat, 2 * beat + 1_600)),
+        seeks: vec![(100, beat)],
+        blocks: vec![128],
+        swaps: false,
+    };
+    for voice in [Voice::Audio, Voice::Notes] {
+        let checked = case.check(voice).expect("the same");
+        assert!(checked.midway > 30, "{voice:?}: {checked:?}");
     }
 }

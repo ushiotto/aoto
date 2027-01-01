@@ -49,6 +49,7 @@ use aoto_core::{
     TransportState,
 };
 
+use crate::course::Course;
 use crate::launch::Launches;
 use crate::timeline::Timeline;
 use aoto_core::{Meter, SongTime};
@@ -113,6 +114,25 @@ pub enum Turn {
     Retriggered,
 }
 
+/// 折り返したフレームが、折り返す前に受け持つ長さ (1 フレームぶんより短い)。テンポが一定なら、どちらも同じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lead {
+    /// 自分の時計で続くクリップ: 範囲の終わりの手前の長さ。
+    pub clip: Beats,
+    /// 曲に置いたもの: 同じ時間に、範囲の頭の手前のテンポで進む長さ。
+    pub song: Beats,
+}
+
+impl Lead {
+    pub(crate) const fn of(self, placed: bool) -> Beats {
+        if placed {
+            self.song
+        } else {
+            self.clip
+        }
+    }
+}
+
 /// フレームの頭で起きたこと ([`Transport::due`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Jump {
@@ -121,12 +141,7 @@ pub enum Jump {
     /// 止まっていた拍 `from` から、直前の境界 `to` へ戻って、曲が動き出した。
     Aligned { from: Beats, to: Beats },
     /// ループを折り返して、拍 `start` (範囲の頭) へ、範囲の長さ `by` だけ戻った。
-    Wrapped {
-        start: Beats,
-        by: Beats,
-        /// 折り返したフレームの頭が、範囲の終わりよりどれだけ前にあったか (1 フレームぶんより短い)。
-        lead: Beats,
-    },
+    Wrapped { start: Beats, by: Beats, lead: Lead },
 }
 
 /// 位置の持ち方。
@@ -471,10 +486,15 @@ impl Transport {
         }
         let lead = range.end().ticks() - timeline.beats_at(frame).ticks();
         timeline.turn(frame, range.end(), range.start(), time.tempo());
+        let clip = Beats::from_ticks(lead);
+        let song = Course::of(timeline, time.tempo()).reach(range.start(), frame);
         Some(Jump::Wrapped {
             start: range.start(),
             by: Beats::from_ticks(range.end().ticks() - range.start().ticks()),
-            lead: Beats::from_ticks(lead),
+            lead: Lead {
+                clip,
+                song: song.unwrap_or(clip),
+            },
         })
     }
 

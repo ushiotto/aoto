@@ -129,19 +129,19 @@ impl Studio {
     }
 
     pub fn plan_at(&self, rate: u32) -> RenderPlan {
+        let (project, runtime) = (self.session.project(), self.session.runtime());
+        RenderPlan::with_samples(Generation::FIRST, project, runtime, &self.samples(), rate)
+    }
+
+    /// 計画に渡す音。
+    pub fn samples(&self) -> aoto_pcm::Samples {
         let assets = &self.session.project().assets;
         let sources = assets.iter().map(|asset| &asset.source);
         let sounds = sources
             .clone()
             .map(SoundKey::from)
             .chain(sources.filter_map(SoundKey::table));
-        RenderPlan::with_samples(
-            Generation::FIRST,
-            self.session.project(),
-            self.session.runtime(),
-            &self.shelf.lend(sounds),
-            rate,
-        )
+        self.shelf.lend(sounds)
     }
 }
 

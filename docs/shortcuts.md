@@ -78,6 +78,8 @@
 | クリップのノートをすべて選ぶ | ⌘A | ピアノロール・強さの欄 | — |
 | 選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み) | ← / → / ↑ / ↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
 | 選んだ点を細かく動かす (←→ 1/100 拍) | ⇧← / ⇧→ / ⇧↑ / ⇧↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-move-point / aoto --live envelope-set` |
+| 選んだ点から次の点までの線を、上・下へ 5 % 曲げる | ⌥↑ / ⌥↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-set-point / aoto --live envelope-set` |
+| 選んだ点から次の点までの線を、細かく曲げる (1 %) | ⌥⇧↑ / ⌥⇧↓ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-set-point / aoto --live envelope-set` |
 | 選んだ点を消す | ⌫ / ⌦ | エンベロープの欄・曲の線の欄 | `aoto --live envelope-remove-point / aoto --live envelope-set / aoto --live envelope-clear` |
 | 次の点を選ぶ | ⌘→ | エンベロープの欄・曲の線の欄 | — |
 | 前の点を選ぶ | ⌘← | エンベロープの欄・曲の線の欄 | — |
@@ -243,6 +245,8 @@
 | マクロの設定を開く・たたむ | — | Tab でボタンへ移り、Enter か Space | — |
 | エンベロープの欄を開く・閉じる・先を選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | エンベロープの点を足す・動かす (⇧ で細かく) | — | エンベロープの欄へ Tab で移り、⌘← / ⌘→ で点を選んで、矢印で動かす | `aoto --live envelope-set-point / aoto --live envelope-move-point / aoto --live envelope-set` |
+| 点のあいだの線を曲げる (⌥ を押しながら、線のあるところを上・下へ引く。2 度押すと、まっすぐに戻す) | — | エンベロープの欄で点を選び、⌥↑ / ⌥↓ (⇧ で細かく) | `aoto --live envelope-set-point / aoto --live envelope-set` |
+| 選んだ点から次の点までの曲がりを打ち込む (%。正は上へ) | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point` |
 | エンベロープの点を、選んだ点のうしろに足す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point` |
 | 選んだ点の値を打ち込む | — | エンベロープの欄で点を選び、Enter か F2 | `aoto --live envelope-move-point` |
 | 選んだ点から次の点までを、線か段にする | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point / aoto --live envelope-set` |

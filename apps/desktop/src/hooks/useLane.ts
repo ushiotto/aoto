@@ -1,13 +1,13 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import type { Lane } from "../logic/lane";
 import { adding, choose, everything, liveChoice, neighbour, pickedBy, type Choice } from "../logic/laneChoice";
-import { addedBy, dragLane, dropLane, liveLaneDrag, pressLane, under, type LaneDrag } from "../logic/laneDrag";
+import { addedBy, dragLane, dropLane, liveLaneDrag, pressLane, type LaneDrag } from "../logic/laneDrag";
 import type { PickedPoints } from "../logic/lanePicked";
 import { samePoints, type Added, type Points, type PointSpan } from "../logic/lanePoints";
 import { useBound } from "./useBound";
 import { useKeyTarget } from "./useKeyTarget";
+import { useLineBend, type LaneWay, type LineBend } from "./useLineBend";
 import { boxOf, useLineDrag, type LineDrag, type Pointer } from "./useLineDrag";
-import type { Way } from "./useOnWay";
 
 export interface LaneHand {
   /** 描く点。動かしているあいだは、途中の姿。 */
@@ -20,7 +20,11 @@ export interface LaneHand {
   /** 選んでいる点のうち、いま動かしている端。 */
   head: number | null;
   /** 何も掴んでいないポインターの下の、拍と値。 */
-  hovered: ReturnType<typeof under> | null;
+  hovered: LineBend["hovered"];
+  /** ⌥ を押しているポインターの下の、曲げられる線の、はじめの点の番号。 */
+  bendable: number | null;
+  /** 線を曲げているか、⌥ を押していて、押せば曲げられるか。 */
+  bends: boolean;
   press: (e: Pointer) => void;
   handlers: LineDrag<LaneDrag>["handlers"];
   /** 点を足し、届いたら、それを選ぶ。足せなければ (null)、何もしない。 */
@@ -36,13 +40,8 @@ const at = (e: Pointer) => ({ x: e.clientX, y: e.clientY });
  * 別の先・別のクリップを開いた、だれかが点を変えた、クリップの長さが変わったら、ドラッグはそこで終わる。`lane` は、答えを待つものを重ねたもの
  * ({@link useOnWay})。
  */
-export function useLane(
-  lane: Lane,
-  edit: (picked: PickedPoints | null) => void,
-  way: Pick<Way<Points>, "send">,
-): LaneHand {
+export function useLane(lane: Lane, edit: (picked: LaneHand["picked"]) => void, way: LaneWay): LaneHand {
   const [choice, setChoice] = useBound<Choice>((held) => liveChoice(held, lane));
-  const [hovered, setHovered] = useState<LaneHand["hovered"]>(null);
   /** いまの押しは、⇧ で選ぶ範囲を広げたものか。 */
   const extended = useRef(false);
   const chosen = pickedBy(choice, lane);
@@ -52,27 +51,27 @@ export function useLane(
     setChoice(added.choice);
     return added;
   };
+  const bend = useLineBend(lane, choice, way);
   const { drag, grab, handlers } = useLineDrag<Points, LaneDrag>({
     way,
     live: (held) => liveLaneDrag(held, lane),
     to: (held, e, box) => dragLane(held, at(e), box, e.shiftKey, lane),
     drop: (last) => {
+      if (last.moved) bend.forget();
       if (last.picked === null) return add(addedBy(last));
       if (!last.moved && !extended.current) setChoice(choose(lane, last.grip, { from: choice }));
       const action = dropLane(last);
       return action && { to: last.to, action };
     },
-    hover: (e) => {
-      setHovered(e && under(lane, at(e), boxOf(e), e.shiftKey));
-    },
+    hover: bend.hover,
   });
   const picked = drag === null ? chosen : null;
   const press = (e: Pointer) => {
     if (e.button !== 0) return;
-    const next = pressLane(lane, choice, at(e), boxOf(e), e.shiftKey);
+    const next = e.altKey ? bend.press(e) : pressLane(lane, choice, at(e), boxOf(e), e.shiftKey);
     if (next === null || !grab(e, next)) return;
-    extended.current = e.shiftKey;
-    setHovered(null);
+    extended.current = e.shiftKey && !e.altKey;
+    bend.hover(null);
     setChoice(next.choice);
   };
 
@@ -98,7 +97,9 @@ export function useLane(
     span: drag ?? chosen,
     picked,
     head: drag?.grip ?? (chosen && choice?.head) ?? null,
-    hovered: drag === null ? hovered : null,
+    hovered: drag === null ? bend.hovered : null,
+    bendable: drag === null ? bend.under : null,
+    bends: drag === null ? bend.under !== null : drag.bends === true,
     press,
     handlers,
     add: (next) => {

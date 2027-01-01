@@ -72,7 +72,8 @@ export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">
   envelope_move_point: "steps",
   envelope_remove_point: "once",
   envelope_set: "steps",
-  envelope_set_point: "once",
+  // 線を曲げるキーだけが、続けて送る。足す・形を替えるのは、どれも `Alone`。
+  envelope_set_point: "steps",
   launch_set_empty_slots: "once",
   launch_set_quantize: "once",
   lfo_set_depth: "steps",
@@ -150,7 +151,12 @@ export function gestureTarget(command: SentCommand): string | null {
   if (command.type === "clip_set_region" || command.type === "clip_set_start" || command.type === "clip_set_loop")
     return `${command.type}:${clipName(command.scene)}`;
   if (command.type === "clip_set_sound") return `clip:${clipName(command.scene)}:${command.param}`;
-  if (command.type === "envelope_set" || command.type === "envelope_move_point") return lineName(command);
+  if (
+    command.type === "envelope_set" ||
+    command.type === "envelope_set_point" ||
+    command.type === "envelope_move_point"
+  )
+    return lineName(command);
   if (command.type === "lfo_set_depth" || command.type === "lfo_set_phase") return lfoName(command);
   if (command.type === "warp_marker_move") return `marker:${clipName(command.scene)}:${command.marker}`;
   if (command.type === "note_move" || command.type === "notes_move") return noteName(command);
