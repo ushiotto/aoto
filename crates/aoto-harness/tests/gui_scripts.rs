@@ -1895,6 +1895,39 @@ fn driven_cases() -> String {
         arrange(2, 3, 8.0, 4.0),
         arrange(3, 3, 6.0, 4.0),
     ]);
+    // マクロの線。先の 1 つは自分の線のほうが勝ち、もう 1 つの自分の線は、クリップの終わりに隠れていて、何も動かさない。
+    let turning = last + 1;
+    setup.push(Command::TrackAdd {
+        name: "Macro".into(),
+    });
+    setup.extend([2, 3].map(|position| insert(turning, position, DeviceKind::Saturator)));
+    setup.extend(racked(Host::Track(turning.into()), 1, (2, 3), 1));
+    let (drive, mix) = (ParamId::SatDriveDb, ParamId::SatMix);
+    setup.extend(macro_of(
+        Host::Track(turning.into()),
+        1,
+        (1, "Push", 0.5),
+        &[
+            (2, drive, 0.0, 12.0),
+            (2, mix, 1.0, 0.0),
+            (3, drive, 0.0, 6.0),
+        ],
+    ));
+    setup.push(clip_set(turning, 1, "Turning"));
+    setup.extend([
+        envelope(turning, 1, "macro/1.1", "0:0.5"),
+        envelope(turning, 1, "device_param/2/sat_drive_db", "1:3"),
+        envelope(turning, 1, "device_param/2/sat_mix", "4:0.5"),
+        arrange(turning, 1, 4.0, 4.0),
+    ]);
+    for (target, points) in [("macro/1.1", "0:0"), ("device_param/3/sat_drive_db", "0:1")] {
+        setup.push(Command::EnvelopeSet {
+            track: turning.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("target"),
+            points: vec![points.parse().expect("a point")],
+        });
+    }
     for command in &setup {
         session.dispatch(command).expect("command");
     }
@@ -1952,7 +1985,11 @@ fn driven_cases() -> String {
         ])
         .map(|(rolling, phase, overrides, sources)| Playhead {
             rolling,
-            slots: vec![slot(2, 2, phase), slot(3, 3, SlotPhase::Playing)],
+            slots: vec![
+                slot(2, 2, phase),
+                slot(3, 3, SlotPhase::Playing),
+                slot(turning, 1, phase),
+            ],
             overrides,
             sources,
             ..still.clone()

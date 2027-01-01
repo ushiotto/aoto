@@ -1,11 +1,12 @@
 // 曲の画面の下の欄に開く、曲の時間の線: どのトラックの、どの値か。画面だけの状態で、プロジェクトにも Undo にも CLI にも入らない。
 // DOM に依存しない。
-import type { PlacementSummary, Project, View } from "../types";
+import type { Project, View } from "../types";
 import { groupsOf, laneKey, valueAt, type LaneGroup, type LaneValue } from "./laneValues";
 import type { LinePlace } from "./lineContent";
 import { findLineHost, lineHostsOf, type LineHost } from "./lineHost";
 import type { Chosen, HostId } from "./slots";
-import { placementAt, soundingLines } from "./placed";
+import { taken } from "./macroLines";
+import { placedLines, placementAt } from "./placed";
 import type { SongRowShown } from "./songRows";
 import { songTracks } from "./songSight";
 import type { Sight } from "./window";
@@ -82,9 +83,6 @@ export function lineBands(
   return from === -1 ? [] : bandsOf(shown({ from, to: from + 1 })[0]);
 }
 
-/** 配置の中に、その先を動かす線があるか。 */
-const hasLine = ({ clip }: PlacementSummary, key: string) => soundingLines(clip).some((own) => laneKey(own) === key);
-
 /**
  * 開いている線が、拍 `beat` で値を動かしていないなら、そのわけ。線が無いか、動かしていれば null。手での上書きは、「線に戻す」ボタンが言う。
  * 止まっているあいだは、クリップは鳴らないので、線が動かしている。
@@ -95,7 +93,10 @@ export function whyResting({ playhead }: Pick<View, "playhead">, { track, value 
     return "曲から離れています。いまは、この線では動きません";
   if (!playhead.rolling) return null;
   const here = placementAt(track.song?.placements ?? [], beat);
-  return here !== null && hasLine(here, value.key) ? `ここは、配置「${here.clip.name}」の中の線が先です` : null;
+  const taking = here && taken(placedLines(here.clip), track, value.target);
+  if (here === null || taking === null) return null;
+  const part = taking === "all" ? "の線が先です" : "の線が、マクロの先の一部を動かしています";
+  return `ここは、配置「${here.clip.name}」の中${part}`;
 }
 
 export const NO_LINES = "曲の時間の線。配置を動かしても、線は動きません";

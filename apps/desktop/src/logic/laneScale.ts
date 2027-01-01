@@ -7,7 +7,7 @@ import { formatPan, stepped } from "./mixer";
 import { exact, nudged, parseParam, positionOf, showParam, valueAt, type Shown } from "./paramValue";
 import type { Direction } from "./trackCommands";
 
-/** エンベロープの先。トラックは、いつもクリップのあるトラック。ラックのマクロの線もある (CLI から書く。レーンでは、まだ開けない: #241)。 */
+/** エンベロープの先。トラックは、いつもクリップのあるトラック。ラックのマクロの位置もある。 */
 export type LaneTarget = Envelope["target"];
 /** つまみ 1 つの先: 手と LFO が動かすもの。マクロは、ない。 */
 export type KnobTarget = Override["target"];

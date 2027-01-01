@@ -2,11 +2,12 @@
 //
 // わけは、モデル (crates/aoto-core/src/racks.rs) が断るときと同じことを、次に何をすればよいかと一緒に言う
 // (答え合わせ: src/test/rackEdits.test.ts)。
-import { CHAIN_PARTS, RACK_LIMITS } from "../parameters";
+import { CHAIN_PARTS, LIMITS, RACK_LIMITS } from "../parameters";
 import type { Device, Macro, Rack, RackChain, RackChainId } from "../types";
 import type { Intent, IntentCommand, ScreenCommand } from "./action";
 import { findHost, pointAt, type ChainHost } from "./host";
 import { captionOf, macrosOf } from "./macros";
+import { overfull } from "./macroLines";
 import { homeOf, membersOf, racksOf } from "./racks";
 
 type On = Pick<ChainHost, "id">;
@@ -35,16 +36,21 @@ export const groupDevice = (host: On, { id }: Device): ScreenCommand => ({
 });
 
 /** ほどくと音が変わるので、ほどけないわけと、先にすること。ほどけるなら null。 */
-export function ungroupRefusal({ chains, bypassed = false }: Rack): string | null {
+export function ungroupRefusal(host: ChainHost, rack: Rack): string | null {
+  const { chains, bypassed = false } = rack;
   if (chains.length > 1)
     return `チェーンが ${chains.length} 本あり、ほどくと音が変わります。先に、1 本だけ残して消してください`;
   const [only] = chains;
   if (only !== undefined && only.gain_db !== 0)
     return "チェーンの音量が 0 dB でないので、ほどくと音が変わります。先に、0 dB にしてください";
   if (only?.muted === true) return "チェーンがミュート中なので、ほどくと音が変わります。先に、ミュートを外してください";
-  return bypassed
-    ? "ラックがバイパス中なので、ほどくと中のデバイスが効き始めます。先に、ラックのバイパスを外してください"
-    : null;
+  if (bypassed)
+    return "ラックがバイパス中なので、ほどくと中のデバイスが効き始めます。先に、ラックのバイパスを外してください";
+  const over = overfull(host, rack);
+  return (
+    over &&
+    `ほどくと、マクロの線が先ごとの線に分かれ、${over.where}の線が ${over.count} 本になります (${LIMITS.envelopes} 本まで)。先に、線を減らしてください`
+  );
 }
 
 export const ungroupRack = (host: On, rack: Rack): ScreenCommand => ({ type: "rack_ungroup", ...at(host, rack) });

@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
 import { playhead, slotState, track as trackOf } from "../test/fixtures";
 import { at, CUTOFF, drawn, PAN, SEND, VOLUME } from "../test/laneFixtures";
+import { MACRO, MACRO_NAME, RESONANCE, song } from "../test/macroLineFixtures";
 import { DRIVEN_CASES, DRIVEN_SUMMARY } from "../../visual/scripts/driven";
-import type { Playhead, SlotPhase, SourceKind } from "../types";
+import type { Override, Playhead, SlotPhase, SourceKind } from "../types";
+import type { LaneTarget } from "./laneScale";
 import { drives, markOf, nameOf, type Drive } from "./driven";
 
 const project = drawn([
@@ -53,8 +55,11 @@ test("the screen and the core name the same targets, in every phase", () => {
   expect(new Set(DRIVEN_CASES.map(({ driven }) => driven.length)).size).toBeGreaterThan(2);
   for (const { playhead: now, driven } of DRIVEN_CASES) {
     const expected = driven.map(({ track, target }) => nameOf(track, target));
-    const shown = Array.from(drives({ project: DRIVEN_SUMMARY, playhead: now })).filter(([, own]) => own === "driven");
-    expect(new Set(shown.map(([name]) => name))).toEqual(new Set(expected));
+    const shown = Array.from(drives({ project: DRIVEN_SUMMARY, playhead: now })).filter(([, own]) => own !== "by_hand");
+    // マクロの位置は、画面だけが言う: アプリが言うのは、その先。
+    expect(new Set(shown.map(([name]) => name).filter((name) => !name.startsWith("macro/")))).toEqual(
+      new Set(expected),
+    );
   }
 });
 
@@ -81,4 +86,25 @@ test("the mark says why, and an unmarked part stays as it was", () => {
   expect(markOf("by_hand").say("800 Hz")).toMatch(/^800 Hz。エンベロープを手で上書き/u);
   expect(markOf("by_hand").classOf("dial-value")).toBe("dial-value by-hand");
   expect([markOf("by_hand"), markOf("driven")].map(({ byHand }) => byHand)).toEqual([true, false]);
+});
+
+const marks = (held: Override["target"][], ...lines: LaneTarget[]) => {
+  const overrides = held.map((target) => ({ track: 10, target, launch: 1 }));
+  const now = { project: song(...lines), playhead: playhead({ overrides }) };
+  return Object.fromEntries(drives(now));
+};
+const CUTOFF_NAME = "device_param/id:10/id:1004/cutoff_hz";
+const RESONANCE_NAME = "device_param/id:10/id:1004/resonance";
+
+test("a knob says whose line moves it, and a macro whether the hand has all of it or a part", () => {
+  expect(marks([], MACRO, CUTOFF)).toEqual({
+    [CUTOFF_NAME]: "driven",
+    [RESONANCE_NAME]: "by_macro",
+    [MACRO_NAME]: "driven",
+  });
+  expect(marks([RESONANCE], MACRO)).toMatchObject({ [MACRO_NAME]: "partly", [CUTOFF_NAME]: "by_macro" });
+  expect(marks([RESONANCE, CUTOFF], MACRO)).toMatchObject({ [MACRO_NAME]: "by_hand" });
+  // マクロの線が動かさない先を手で回しても、マクロの線は、そのまま。
+  expect(marks([CUTOFF], MACRO, CUTOFF)).toMatchObject({ [MACRO_NAME]: "driven", [CUTOFF_NAME]: "by_hand" });
+  expect([markOf("partly"), markOf("by_macro")].map(({ byHand }) => byHand)).toEqual([true, false]);
 });

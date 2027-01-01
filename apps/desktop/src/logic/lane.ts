@@ -5,6 +5,7 @@ import { clipIn, contentOf, isNoteClip } from "./clips";
 import type { Grid, Points } from "./lanePoints";
 import { groupsOf, laneKey, partIn, valueAt, type LaneGroup, type LaneValue } from "./laneValues";
 import { findLineHost, type LineHost } from "./lineHost";
+import { rivalText } from "./macroLines";
 import { STEP_BEATS } from "./rollMath";
 import type { HostId } from "./slots";
 import type { Sight } from "./window";
@@ -49,6 +50,8 @@ export interface Lane extends LaneValue {
   step: Grid;
   /** 波形の上に出ているか (波形の横は音のファイルの中の位置で、線とは並ばない)。 */
   onWave: boolean;
+  /** マクロとその先の、どちらの線が勝つか ({@link rivalText})。言うことがなければ null。 */
+  rival: string | null;
 }
 
 /** `track` の `clip` の、`key` のレーン。先が、そのトラックになければ null。 */
@@ -63,6 +66,7 @@ export function laneOf(project: Project, track: Track, clip: Clip, key: string |
       sight: { start: 0, end: clip.length_beats },
       step: STEP_BEATS,
       onWave: !isNoteClip(clip),
+      rival: rivalText(track.racks, clip.envelopes ?? [], value.target),
     }
   );
 }
@@ -88,7 +92,16 @@ export function songLaneOf(
   const mine = open?.track === track.id && laneKey(open.line.target) === value.key ? open.line.points : null;
   const points = drawn.has(value.key) ? mine : [];
   if (points === null) return "unread";
-  return { ...value, ...sight, at: { track: track.id, clip: "song" }, points, length: SONG_LIMIT, onWave: false };
+  const rival = rivalText(track.racks, track.lines ?? [], value.target);
+  return {
+    ...value,
+    ...sight,
+    at: { track: track.id, clip: "song" },
+    points,
+    length: SONG_LIMIT,
+    onWave: false,
+    rival,
+  };
 }
 
 /** いまの中身での、同じレーン。クリップか先が、もう無い・中身を持っていないなら null。 */
