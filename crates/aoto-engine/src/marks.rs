@@ -8,6 +8,8 @@
 //!   途切れずに回り続けることも、曲の配置の境を越えることも、違いではない。
 //! - **はじめは、どのトラックも曲を鳴らしていたものとする。** 録り始めたときに起動したものが鳴っている (か、止めてある) トラックは、
 //!   最初の印になる。曲を鳴らしているだけのトラックには、印が付かない。鳴らしたまま消えたトラックは、曲に戻ったことになる。
+//! - **曲を鳴らしているトラックを、曲に戻したとき** も、印を付ける ([`Marked::Returned`])。鳴るものは替わらないが、手の持っていた値を、曲の線が
+//!   取り返す。
 //! - **拍は、境界の拍ちょうど。** フレームの頭の拍は、境界の拍より、多くて 1 フレームぶん手前にある。
 //! - **折り返し** は、印 1 つ ([`Marked::Wrapped`])。クリップは自分の時計で続くので、そのトラックの印は出ない: 頭が、範囲の長さだけ前へ動く。
 //! - **終わり** は、曲を止めた・位置を動かした・別の文書になった・頼まれた、のうち、はじめに起きたフレーム。
@@ -67,6 +69,8 @@ pub enum Marked {
     Began,
     /// トラック `track` が、ここから `now` を鳴らす。トラックが消えたら、[`Played::Song`]。
     Source { track: TrackId, now: Played },
+    /// 曲を鳴らしているトラック `track` が、ここで、もう 1 度曲に戻った。
+    Returned { track: TrackId },
     /// 拍 `end` で折り返して、印の拍 (ループの頭) に戻った。
     Wrapped { end: Beats },
     /// ここで終わった。これより後の印はない。
@@ -98,6 +102,8 @@ pub(crate) struct Sight {
 struct Seat {
     track: Option<TrackId>,
     played: Played,
+    /// 曲に戻した依頼の世代。曲を鳴らしていなければ `None`。
+    song: Option<u64>,
     /// いま見ているフレームにも、いるか。
     here: bool,
 }
@@ -106,6 +112,7 @@ impl Seat {
     const EMPTY: Self = Self {
         track: None,
         played: Played::Song,
+        song: None,
         here: false,
     };
 }
@@ -251,6 +258,10 @@ impl Marker {
             let own = Seat {
                 track: Some(track.id),
                 played: now,
+                song: match lane.source {
+                    Source::Song { launch } => Some(launch),
+                    Source::Session(_) | Source::Stopped => None,
+                },
                 here: true,
             };
             let Some(seat) = self.seen.get_mut(slot) else {
@@ -262,12 +273,19 @@ impl Marker {
             if !same {
                 self.leave(before, at);
             }
-            if now != (if same { before.played } else { Played::Song }) {
-                let within = (at.position..at.next).contains(&lane.since);
-                let beat = if within { lane.since } else { at.position };
-                let track = track.id;
-                self.push(mark(beat, Marked::Source { track, now }));
-            }
+            let returned = same && before.song.is_some() && before.song != own.song;
+            let what = if now != (if same { before.played } else { Played::Song }) {
+                Marked::Source {
+                    track: track.id,
+                    now,
+                }
+            } else if returned {
+                Marked::Returned { track: track.id }
+            } else {
+                continue;
+            };
+            let within = (at.position..at.next).contains(&lane.since);
+            self.push(mark(if within { lane.since } else { at.position }, what));
         }
         for slot in 0..self.seen.len() {
             let gone = self.seen.get_mut(slot).filter(|own| !own.here);

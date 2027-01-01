@@ -44,11 +44,13 @@ struct Sounding {
     now: Played,
 }
 
-/// トラックの音の出所が、進んだ長さ `at` で替わった。
+/// トラックの音の出所が、進んだ長さ `at` で替わった。曲を鳴らしているトラックを、曲に戻したときも ([`Marked::Returned`])。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Turned {
     pub(crate) at: u64,
     pub(crate) now: Source,
+    /// 何番めに聞いたものか (1 から、どのトラックのものも通して)。
+    pub(crate) order: u64,
 }
 
 /// トラックが鳴らしているものの種類。
@@ -74,6 +76,8 @@ pub struct Performance {
     road: Vec<Passage>,
     /// トラックごとに、出所の替わった順。古いものは捨てる ([`Performance::forget`])。
     sources: BTreeMap<TrackId, Vec<Turned>>,
+    /// いままでに聞いた、出所の替わり目の数。
+    turns: u64,
     began: Option<Beats>,
     ended: Option<(Beats, TakeEnd)>,
     now: BTreeMap<TrackId, Sounding>,
@@ -166,21 +170,21 @@ impl Performance {
                 self.from = Some(mark.beat);
             }
             Marked::Source { track, now } => {
-                let turned = Turned {
-                    at: self.elapsed(mark.beat),
-                    now: match now {
-                        Played::Song => Source::Song,
-                        Played::Stopped => Source::Stopped,
-                        Played::Clip { .. } => Source::Clip,
-                    },
+                let source = match now {
+                    Played::Song => Source::Song,
+                    Played::Stopped => Source::Stopped,
+                    Played::Clip { .. } => Source::Clip,
                 };
-                self.sources.entry(track).or_default().push(turned);
+                self.turn(track, mark.beat, source);
                 self.close(track, mark.beat);
                 if let Played::Clip { clip, .. } = now {
                     self.copies.entry(clip).or_default();
                 }
                 let since = mark.beat;
                 self.now.insert(track, Sounding { since, now });
+            }
+            Marked::Returned { track } => {
+                self.turn(track, mark.beat, Source::Song);
             }
             Marked::Wrapped { end } => {
                 self.close_all(end);
@@ -204,6 +208,18 @@ impl Performance {
                 self.ended = Some((mark.beat, why));
             }
         }
+    }
+
+    fn turn(&mut self, track: TrackId, beat: Beats, now: Source) {
+        self.turns += 1;
+        let (at, order) = (self.elapsed(beat), self.turns);
+        let turned = Turned { at, now, order };
+        self.sources.entry(track).or_default().push(turned);
+    }
+
+    /// いままでに聞いた、出所の替わり目の数 ([`Turned::order`])。
+    pub(crate) const fn turns(&self) -> u64 {
+        self.turns
     }
 
     /// いまの周で拍 `position` にいるときの、進んだ長さ。

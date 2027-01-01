@@ -2,11 +2,12 @@
 
 #![cfg(test)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aoto_core::{
-    Beats, ClipId, ClipOrigin, Command, FollowDeed, FollowUnit, Generation, LaunchQuantize,
-    SampleRate, Session, SongPosition, TakeEnd, TrackId, MAX_BPM, MAX_TRACKS,
+    Beats, ClipId, ClipOrigin, Command, EnvelopeTarget, FollowDeed, FollowUnit, Generation,
+    LaunchQuantize, LineHome, MixParam, SampleRate, Session, SongPosition, TakeEnd, TrackId,
+    MAX_BPM, MAX_TRACKS,
 };
 use aoto_engine::launch::Source;
 use aoto_engine::marks::{most_marks, Marked, Played, PlayedMark, MARKED_FRAMES};
@@ -118,6 +119,9 @@ struct Told {
     begun: bool,
     ended: bool,
     now: BTreeMap<TrackId, Played>,
+    /// 前に見比べたときの、曲を鳴らしているトラックの世代と、そのあとで、もう 1 度曲に戻ったもの。
+    songs: BTreeMap<TrackId, u64>,
+    returned: BTreeSet<TrackId>,
 }
 
 impl Told {
@@ -128,7 +132,13 @@ impl Told {
             Marked::Source { track, now } => {
                 assert!(self.begun, "始まりの前に {mark:?}");
                 let before = self.now.insert(track, now);
+                self.songs.remove(&track);
                 assert_ne!(before.unwrap_or(Played::Song), now, "替わっていない");
+            }
+            Marked::Returned { track } => {
+                let before = self.now.get(&track).copied().unwrap_or(Played::Song);
+                assert_eq!(before, Played::Song, "曲を鳴らしていないのに {mark:?}");
+                self.returned.insert(track);
             }
             Marked::Wrapped { end } => {
                 let by = Beats::from_ticks(end.ticks() - mark.beat.ticks());
@@ -145,7 +155,7 @@ impl Told {
     }
 
     /// エンジンの報告と同じか。
-    fn check(&self, engine: &Engine) {
+    fn check(&mut self, engine: &Engine) {
         if !self.begun || self.ended {
             return;
         }
@@ -173,6 +183,15 @@ impl Told {
                 _ => panic!("印では {told:?}、エンジンでは {source:?}"),
             }
         }
+        for (track, source) in &real {
+            let Source::Song { launch } = source else {
+                continue;
+            };
+            if let Some(before) = self.songs.insert(*track, *launch) {
+                assert_eq!(before != *launch, self.returned.contains(track), "{track}");
+            }
+        }
+        self.returned.clear();
         for (track, told) in &self.now {
             assert!(
                 *told == Played::Song || real.contains_key(track),
@@ -262,6 +281,7 @@ fn short(session: &Session, marks: &[PlayedMark]) -> Vec<Seen> {
         Marked::Began => "began".to_owned(),
         Marked::Wrapped { end } => format!("wrapped at {}", end.to_f64()),
         Marked::Ended(why) => format!("ended: {}", why.name()),
+        Marked::Returned { track } => format!("{} song again", number(track)),
         Marked::Source { track, now } => match now {
             Played::Song => format!("{} song", number(track)),
             Played::Stopped => format!("{} stopped", number(track)),
@@ -318,6 +338,47 @@ fn a_launch_a_stop_and_a_return_are_told_on_their_boundary() {
             (3 * BEAT, 3.0, "2 stopped"),
             (4 * BEAT, 4.0, "2 song"),
             (5 * BEAT + 100, 5.0 + 100.0 / 24_000.0, "ended: asked"),
+        ],
+    );
+}
+
+/// 曲を鳴らしているトラックを曲に戻すと、鳴るものは替わらないが、手の値を線が取り返す境界に、印が付く。頼むたびに 1 つ。
+#[test]
+fn giving_back_a_track_that_plays_the_song_is_told_on_its_boundary() {
+    let mut session = band(2, 4.0);
+    let pan = MixParam::Pan;
+    let line = Command::EnvelopeSet {
+        track: 1.into(),
+        scene: LineHome::Song,
+        target: EnvelopeTarget::TrackMix { param: pan },
+        points: vec!["0:0.25".parse().expect("a point")],
+    };
+    session.dispatch(&line).expect("a line");
+    let turn = |value| {
+        Step::Do(Command::TrackSetMix {
+            track: 1.into(),
+            param: pan,
+            value,
+        })
+    };
+    let steps = [
+        (0, Step::Do(back(1))),
+        (0, START),
+        (0, Step::Mark),
+        (BEAT, turn(0.5)),
+        (BEAT + 100, Step::Do(back(1))),
+        (2 * BEAT + 50, turn(-0.5)),
+        (2 * BEAT + 100, Step::Do(back(1))),
+        (2 * BEAT + 200, Step::Do(launch(2, 1))),
+    ];
+    // 録り始めたときに、もう戻っていたものは、言わない。
+    expect(
+        &seen(&session, &steps, 6 * BEAT),
+        &[
+            (0, 0.0, "began"),
+            (2 * BEAT, 2.0, "1 song again"),
+            (3 * BEAT, 3.0, "1 song again"),
+            (3 * BEAT, 3.0, "2 scene 1 from 3"),
         ],
     );
 }

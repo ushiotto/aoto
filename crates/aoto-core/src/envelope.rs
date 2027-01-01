@@ -33,6 +33,7 @@ use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_AUDIO_CLIP_BEATS};
 use crate::racks::Rack;
+use crate::stroke;
 use crate::target::{Automated, EnvelopeTarget, EnvelopeTargetRef, LineTarget, LineTargetRef};
 use crate::time::Beats;
 use crate::transport::MAX_SONG_BEATS;
@@ -678,6 +679,33 @@ fn line_value(
         },
         stored,
     )
+}
+
+/// `target` を動かす線 `points` の、頭から `at` のところの値。はじめの点より前は、はじめの点の値。点がなければ `None`。
+///
+/// 値の計算は、線を書くとき・線の途中に時間を入れるときと同じもの ([`stroke`])。エンジンは、区間ごとに作っておいた式で鳴らす
+/// (`aoto-engine` の `envelope/line.rs`): 同じ値になることは、そこのテストが確かめる。
+#[must_use]
+pub fn value_on(target: LineTarget, points: &[EnvelopePoint], at: Beats) -> Option<ParamValue> {
+    let tick = |own: &EnvelopePoint| Beats::from_f64(own.beat).map_or(u64::MAX, Beats::ticks);
+    let after = points.partition_point(|own| tick(own) <= at.ticks());
+    let (passed, ahead) = points.split_at(after);
+    // 1 tick より近い点は、あとのものだけが残る。
+    let next = ahead.first().map(tick);
+    let next = ahead
+        .iter()
+        .take_while(|own| Some(tick(own)) == next)
+        .last();
+    let Some(own) = passed.last() else {
+        return Some(next?.value);
+    };
+    let knot = |own: &EnvelopePoint| (tick(own), own.value, own.shape);
+    Some(stroke::between(
+        target,
+        knot(own),
+        next.map(knot),
+        at.ticks(),
+    ))
 }
 
 /// `lines` の、先が `target` のもの。

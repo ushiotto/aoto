@@ -6,6 +6,7 @@ use aoto_core::{Command, MappedTo, Mapping, MappingId, ParamValue, Revision};
 use aoto_ipc::{Expected, HandMove, Request, View};
 
 use super::bindings::{Aim, Key};
+use super::lines::Lines;
 use super::travel::Travel;
 use super::{Move, Portion, Step, NEAR, TOGETHER_NS, TURN_ENDS_NS};
 use crate::{App, Error, Order, Withheld};
@@ -99,9 +100,15 @@ impl Turn {
     }
 
     /// この回しで動かした先を、すべて、いまの値にする依頼。`fresh` は、いま動いたもの。つまみの動きを書くことになっていれば、`trails`
-    /// (先と、途中の値と、その時刻) も言う。`now` は、同じ時計のいま。
-    fn requests(&self, app: &App, fresh: &[Sent], trails: &[Trail], now: u64) -> Vec<Request> {
-        let Some(unix_ms) = app.writing_clock() else {
+    /// (先と、途中の値と、その時刻) も言う。`now` は、同じ時計のいま。`touched` は、書かなくても手の動きとして送るときの、いまの UNIX 時刻。
+    fn requests(
+        &self,
+        app: &App,
+        (fresh, trails): (&[Sent], &[Trail]),
+        now: u64,
+        touched: Option<u64>,
+    ) -> Vec<Request> {
+        let Some(unix_ms) = app.writing_clock().or(touched) else {
             let commands = commands_of(&self.commands);
             return vec![request_of(commands, Some(self.gesture.clone()))];
         };
@@ -294,14 +301,14 @@ impl Operator {
         })
     }
 
-    /// `own` が、いまの値をつかんでいるか、通り過ぎたか。
-    fn catches(&self, own: &Move, app: &App, current: ParamValue) -> bool {
+    /// `own` が、いまの値をつかんでいるか、通り過ぎたか。線が動かしているなら (`moving`)、線の値を: 前につかんでいても、もう離れている。
+    fn catches(&self, own: &Move, current: ParamValue, moving: Option<ParamValue>) -> bool {
         // 回した量で動かすつまみには、位置がない: いつでも、いまの値から。
         let Travel::To { low, high, .. } = own.travel else {
             return true;
         };
-        let held = self.holds(own, current);
-        let place = own.aim.mapping().place(app.document().session().project());
+        let held = moving.is_none() && self.holds(own, current);
+        let place = own.aim.mapping().place(moving.unwrap_or(current));
         held || place.is_some_and(|place| (low - NEAR..=high + NEAR).contains(&place))
     }
 
@@ -309,6 +316,9 @@ impl Operator {
         // 同じ先を動かすつまみが 2 つあれば、あとに届いたほうが残る。
         moves.sort_by_key(|own| own.arrived);
         let writes = app.writing_clock().is_some();
+        let lines = Lines::now(app);
+        // 線から取るのに、値がしまってあるままのもの: 編集では何も変わらないので、手の動きとして送る。
+        let mut unchanged = false;
         let mut fresh: Vec<(Sent, bool)> = Vec::new();
         let mut caught: Vec<(&Move, ParamValue)> = Vec::new();
         let mut trails: Vec<Trail> = Vec::new();
@@ -321,7 +331,10 @@ impl Operator {
             // マクロが回した値から: どこで区切って当てても、同じ。
             let mut sooner = reached.iter().rev();
             let base = sooner.find_map(|(moved, value)| mapping.led_by(project, *moved, *value));
-            let base = base.or(current);
+            // この依頼の中でマクロか別のつまみが先に動かしたら、線はもう離れている。
+            let moving = lines.as_ref().and_then(|own| own.moving(app, mapping));
+            let heard = moving.filter(|_| base.is_none());
+            let base = base.or(heard).or(current);
             let value = match &own.travel {
                 Travel::To { last, .. } => mapping.value_at_share(*last),
                 Travel::By { steps, .. } => base.and_then(|base| mapping.stepped(base, *steps)),
@@ -330,20 +343,25 @@ impl Operator {
                 continue;
             };
             self.waiting.retain(|id| *id != mapping.id);
-            if !self.catches(own, app, current) {
+            // 線は動いていくので、動かないつまみの上を通ることもある。それは、つかんだことにしない。
+            let still = heard.is_some() && !own.travel.moved();
+            if still || !self.catches(own, current, heard) {
                 self.grips.remove(&own.hold());
                 self.waiting.push(mapping.id);
                 continue;
             }
             if let Some(command) = mapping.set(value) {
-                let trail = own.passed(mapping, base, self.holds(own, current));
+                let held = heard.is_none() && self.holds(own, current);
+                let trail = own.passed(mapping, base, held);
                 reached.retain(|(target, _)| *target != mapping.target);
                 reached.push((mapping.target, value));
                 // 動いて戻ったことも、書くことになっていれば、動き。
                 let went = writes && trail.iter().any(|(_, passed)| *passed != current);
                 trails.push((mapping.target, trail));
                 fresh.retain(|((target, _), _)| *target != mapping.target);
-                fresh.push(((mapping.target, command), value != current || went));
+                let takes = moving.is_some();
+                unchanged |= takes && value == current;
+                fresh.push(((mapping.target, command), value != current || went || takes));
                 caught.push((own, value));
             }
         }
@@ -365,7 +383,8 @@ impl Operator {
             for (target, command) in &fresh {
                 turn.put(*target, command.clone());
             }
-            for request in turn.requests(app, &fresh, &trails, now) {
+            let touched = lines.as_ref().filter(|_| unchanged).map(Lines::unix_ms);
+            for request in turn.requests(app, (&fresh, &trails), now, touched) {
                 if !ran.record(app, request, None) {
                     return;
                 }
