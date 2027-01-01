@@ -23,7 +23,6 @@ fn namesake(planner: &Planner) -> Planner {
             envelopes: own.envelopes.clone(),
             // どの長さとも違うので、使い回されない。
             length_bits: u64::MAX,
-            bpm: own.bpm,
             lanes: own.lanes.clone(),
         };
         (*id, own)

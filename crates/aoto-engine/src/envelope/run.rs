@@ -9,7 +9,8 @@
 
 use aoto_core::{LineHome, ParamValue, MAX_LFOS_PER_TRACK};
 
-use super::{Cursor, Drive, Motion, Pace, Segment, Shape, Swung, Tick};
+use super::line::{Segment, Shape};
+use super::{Cursor, Drive, Motion, Pace, Swung, Tick};
 use crate::chain::Smoothed;
 use crate::lfo::{Instant, Knob, Wave};
 
@@ -253,8 +254,8 @@ impl Cursor {
         stored: f32,
         out: &mut [f64],
     ) -> Run {
-        // 計画が替わったところは、`read` が引き直す。
-        if drive.stamp != self.stamp || self.knob.is_some() != self.swung.is_some() {
+        // 計画かテンポが替わったところは、`read` が引き直す。
+        if !self.knows(drive) || self.knob.is_some() != self.swung.is_some() {
             return Run::Nothing;
         }
         let line = if let Some((seen, _)) = self.seen {
@@ -316,13 +317,13 @@ impl Cursor {
     }
 
     /// 線の、いまの区間と、`from` フレームめから何フレームその中にいるか。`seen` は、最後に読んだ時計。
-    fn along<'a>(
+    fn along(
         &self,
-        drive: &Drive<'a>,
+        drive: &Drive<'_>,
         page: &Page,
         from: usize,
         seen: Tick,
-    ) -> Option<(&'a Segment, usize)> {
+    ) -> Option<(Segment, usize)> {
         let own = page.stretch(seen.home);
         own.first.filter(|first| {
             (seen.home, seen.launch, seen.run) == (first.home, first.launch, first.run)
@@ -335,11 +336,15 @@ impl Cursor {
         };
         let (heads, ends) = (&own.heads, own.ends.get(from..steady)?);
         let lane = drive.lanes.lane(self.lane)?;
-        let own = lane.segments.get(self.segment)?;
-        let next = lane.segments.get(self.segment + 1);
-        let count = next.map_or(ends.len(), |next| {
-            ends.iter().take_while(|end| **end < next.from).count()
-        });
+        let (place, part) = self.at;
+        let own = self.parts.get(part).copied().flatten()?;
+        let [_, second] = self.parts;
+        let border = second.filter(|_| part == 0).map(|second| second.from);
+        let count = border
+            .or_else(|| lane.until(place))
+            .map_or(ends.len(), |next| {
+                ends.iter().take_while(|end| **end < next).count()
+            });
         // 区間の頭をまたぐフレームは、`read` が読む。ふつうはもう読んであるが、鳴り始めは、遅れが溜まるまで同じフレームを読み続けるので、
         // その中に線の角があると、溜まって初めてのフレームも、またいでいる。
         let started = heads.get(from).is_some_and(|head| own.from <= *head);
@@ -367,10 +372,7 @@ impl Cursor {
 
     /// `page` の先頭から `len` フレームのあいだ、何も動かさず、何も起きないか。
     pub(crate) fn idles(&self, drive: &Drive<'_>, page: &Page, len: usize) -> bool {
-        drive.stamp == self.stamp
-            && !self.is_driven()
-            && self.knob.is_none()
-            && len <= self.idle(page, 0)
+        self.knows(drive) && !self.is_driven() && self.knob.is_none() && len <= self.idle(page, 0)
     }
 
     /// 選択肢のように、あいだの値がなく、設定から読む値 `now` が、`page` の先頭から何フレームそのままか。
