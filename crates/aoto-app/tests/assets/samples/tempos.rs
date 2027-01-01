@@ -88,6 +88,23 @@ fn the_tempo_of_a_clip_is_told_from_the_start_of_the_file_and_changes_nothing() 
     assert_eq!(found.beside_name, Some(TempoMatch::Double));
 }
 
+/// 答えを使う: テンポと、1 拍めから鳴らすこと。
+fn press(bpm: f64, frame: u64) -> Request {
+    let (track, scene) = (1.into(), 1.into());
+    Request::Batch {
+        commands: vec![
+            Command::ClipSetWarpTempo { track, scene, bpm },
+            Command::ClipSetStart {
+                track,
+                scene,
+                frame,
+            },
+        ],
+        expected: ANY,
+        gesture: None,
+    }
+}
+
 /// 答えを使うときは、2 つのコマンドを 1 つにまとめる: 利用者の決めたループも、区間も、長さも変わらず、1 度の取り消しで元どおり。
 #[test]
 fn using_the_tempo_keeps_the_loop_and_is_one_undo() {
@@ -116,22 +133,7 @@ fn using_the_tempo_keeps_the_loop_and_is_one_undo() {
     else {
         panic!("{found:?}");
     };
-    let used = desk.run(&Request::Batch {
-        commands: vec![
-            Command::ClipSetWarpTempo {
-                track,
-                scene,
-                bpm: bpm.get(),
-            },
-            Command::ClipSetStart {
-                track,
-                scene,
-                frame,
-            },
-        ],
-        expected: ANY,
-        gesture: None,
-    });
+    let used = desk.run(&press(bpm.get(), frame));
     let (old, new) = (clip(&before), clip(&used));
     assert_eq!(new.start, frame);
     let warp = new.warp.as_ref().expect("warped");
@@ -178,4 +180,66 @@ fn what_has_no_sound_to_hear_is_refused_and_what_is_too_short_is_said_so() {
         }
     );
     assert_eq!(*desk.app.document(), before);
+}
+
+/// 音とは違うテンポの曲で、答えを使ってから書き出すと、はじめの拍も、終わりに近い拍も、曲の拍の上に鳴る。使わなければ、外れる。
+#[test]
+fn after_the_tempo_is_used_the_beats_lie_on_the_grid_of_the_song() {
+    for (song, used) in [(128.0, true), (174.0, true), (128.0, false)] {
+        let name = format!("clip-tempo-grid-{song}-{used}");
+        let mut desk = desk(&name, "Loop.wav");
+        desk.edit(Command::TempoSet { bpm: song });
+        desk.edit(place(1, 1, 4));
+        desk.settle();
+        let TempoEstimate::Known {
+            bpm,
+            first_frame: Some(frame),
+            ..
+        } = told(&mut desk).estimate
+        else {
+            panic!("no tempo");
+        };
+        if used {
+            desk.run(&press(bpm.get(), frame));
+        }
+        let bounced = desk.run(&Request::Bounce {
+            order: aoto_ipc::BounceOrder {
+                track: 1.into(),
+                what: aoto_ipc::BounceWhat::Clip {
+                    scene: 1.into(),
+                    turns: 1,
+                    settled: false,
+                },
+                replace: false,
+                sample_rate: Some(RATE),
+            },
+            expected: ANY,
+        });
+        let report = bounced.bounced.expect("a report");
+        desk.settle();
+        let document = desk.app.document();
+        let assets = &document.session().project().assets;
+        let source = &assets
+            .iter()
+            .find(|own| own.id == report.asset)
+            .expect("asset")
+            .source;
+        let samples = document.samples();
+        let sound = samples.get(source).expect("loaded");
+        let beat = f64::from(RATE) * 60.0 / song;
+        let hits = sound.onsets().iter().map(|hit| f64::from(*hit) / beat);
+        // 鳴った拍と、いちばん近い曲の拍からのずれ (ミリ秒)。
+        let heard: Vec<(f64, f64)> = hits
+            .map(|at| (at.round(), (at - at.round()).abs() * 60_000.0 / song))
+            .collect();
+        let worst = heard.iter().map(|own| own.1).fold(0.0, f64::max);
+        if used {
+            let beats: Vec<f64> = heard.iter().take(28).map(|own| own.0).collect();
+            let all: Vec<f64> = (0..28).map(f64::from).collect();
+            assert_eq!(beats, all, "{song}: どの拍も鳴る");
+            assert!(worst < 1.0, "{song}: {worst} ms");
+        } else {
+            assert!(worst > 100.0, "{song}: {worst} ms");
+        }
+    }
 }
