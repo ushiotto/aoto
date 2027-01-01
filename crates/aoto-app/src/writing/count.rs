@@ -267,13 +267,15 @@ mod tests {
     /// 曲のテンポを書き換えると、前の報告のところから、新しい進み方で続く。
     #[test]
     fn an_edit_of_the_tempo_goes_on_from_the_last_report() {
-        let before = Pace::new(&song(&[(2.0, 60.0)]), None);
-        let after = Pace::new(&song(&[(2.0, 240.0)]), None);
-        let mut count = Count::begun(&heard(1.0, 0), ticks(1.0), None, before);
-        count.follow(&heard(2.0, 500), ticks(2.0), &after, false);
-        count.follow(&heard(4.0, 1_000), ticks(4.0), &after, false);
+        let before = Pace::new(&song(&[(2.5, 60.0)]), None);
+        let after = Pace::new(&song(&[(3.0, 240.0)]), None);
+        let mut count = Count::begun(&heard(1.0, 0), ticks(1.0), None, before.clone());
+        count.follow(&heard(2.0, 500), ticks(2.0), &before, false);
+        // 2 拍めから書き換わって、3 拍めまでは 120 BPM のまま。
+        count.follow(&heard(3.0, 1_000), ticks(3.0), &after, false);
+        count.follow(&heard(5.0, 1_500), ticks(5.0), &after, false);
         let reached = |ms: u64| count.at(ms).expect("known") as f64 / TICKS_PER_BEAT as f64;
-        for (ms, own) in [(0, 1.0), (750, 3.0), (1_000, 4.0)] {
+        for (ms, own) in [(0, 1.0), (750, 2.5), (1_000, 3.0), (1_250, 4.0)] {
             assert!((reached(ms) - own).abs() < 1e-5, "{ms}: {}", reached(ms));
         }
     }
@@ -319,6 +321,32 @@ mod tests {
                 last = now;
             }
             prop_assert!(late || count.spans.len() == 1, "{:?}", count.spans);
+        }
+
+        /// 長さとミリ秒は、行って戻ると同じ。着く拍は、変化と折り返しを 1 つずつ越えたところ。
+        #[test]
+        fn a_pace_goes_there_and_back(
+            changes in prop::collection::btree_map(1u32..160, 20.0..999.0f64, 0..8),
+            turns in prop::option::of((0u32..60, 4u32..60)),
+            from in 0u32..80,
+            ms in 0.0..60_000.0f64,
+        ) {
+            let quarter = |own: u32| f64::from(own) / 4.0;
+            let changes: Vec<_> = changes.iter().map(|(at, bpm)| (quarter(*at), *bpm)).collect();
+            let turns = turns.map(|(start, lasts)| (quarter(start), quarter(start + lasts)));
+            let range = turns.map(|(start, end)| (beats(start), beats(end)));
+            let pace = Pace::new(&song(&changes), range);
+            let (gone, there) = walk(&changes, turns, quarter(from), ms);
+            let from = beats(quarter(from));
+            let near = |own: f64, other: f64| (own - other).abs() < 1e-3;
+            let own = pace.after(from, ms);
+            prop_assert!(near(Beats::from_ticks(own).to_f64(), gone), "{own} {gone}");
+            prop_assert!(near(pace.ms(from, own), ms), "{} {ms}", pace.ms(from, own));
+            // 折り返すちょうどのところは、丸めで決まる。
+            let border = turns.is_some_and(|(start, end)| near(there, start) || near(there, end));
+            let place = pace.place(from, own).to_f64();
+            // どこでも同じ曲では、折り返さない。
+            prop_assert!(border || changes.is_empty() || near(place, there), "{place} {there}");
         }
     }
 }
