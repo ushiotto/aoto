@@ -3,7 +3,8 @@ import type { LaneDesk } from "../hooks/useLaneDesk";
 import type { Action, Alone } from "../logic/action";
 import { addPoint, deletePoints, shapePoints } from "../logic/laneCommands";
 import type { PickedPoints } from "../logic/lanePicked";
-import { hoverText, laneNotes, readingOf, SHAPE_NAMES, SHAPES } from "../logic/laneDrawing";
+import { isLine } from "../logic/pointShape";
+import { hoverText, laneNotes, otherShape, readingOf, shapeName } from "../logic/laneDrawing";
 import { OpButton } from "./OpButton";
 import { LaneValue } from "./LaneValue";
 import { LaneResume } from "./ResumeButton";
@@ -40,13 +41,13 @@ export function LaneTools({ lane, hand, typing, clear, run, children }: Props) {
         <OpButton
           operation="envelope_shape"
           aria-label="次の点まで段にする"
-          aria-pressed={own.shape === "hold"}
+          aria-pressed={!isLine(own.shape)}
           title="次の点までの動き方: 線は、つまみの目盛りの上でまっすぐ。段は、次の点まで動かない (off につながるところは、段だけ)"
           onClick={() => {
-            once((now) => shapePoints(now, SHAPES[own.shape]));
+            once((now) => shapePoints(now, otherShape(own.shape)));
           }}
         >
-          {SHAPE_NAMES[own.shape]}
+          {shapeName(own.shape)}
         </OpButton>
       )}
       <LaneResume lane={lane} run={run} />

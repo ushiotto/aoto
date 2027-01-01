@@ -4,6 +4,8 @@ import type { EnvelopePoint, PointShape } from "../types";
 import type { Lane } from "./lane";
 import { lineAt, shownCount, soundsIn, type Points, type PointSpan } from "./lanePoints";
 import type { Scale } from "./laneScale";
+import { percentEdit } from "./percent";
+import { bendOf, heightIn, HOLD, isLine, LINE } from "./pointShape";
 import { shareAt, type Sight } from "./window";
 
 /** 絵の大きさ。上下の端の点が切れないように、`pad` だけ空ける。 */
@@ -16,6 +18,9 @@ const CORNERS = 2 * PLOT.width;
 /** 高さ (0 が下) の、絵の中での縦の位置。 */
 export const yOf = (height: number): number => PLOT.pad + (1 - height) * (PLOT.height - 2 * PLOT.pad);
 const short = (value: number) => Number(value.toFixed(2));
+
+/** 曲がった線を折れ線で描くときの、角の間隔 (横の目盛り)。 */
+const FINE = 2;
 
 type Corner = readonly [x: number, y: number];
 
@@ -59,15 +64,26 @@ export function lanePath(points: Points, length: number, scale: Scale, sight: Si
   const end = lineAt(points, sight.end, scale, length);
   if (start === null || end === null) return "";
   const corners: Corner[] = [[0, y(start.value)]];
-  const before = points[from - 1];
-  let held: number | null = before?.shape === "hold" ? y(before.value) : null;
-  for (const { beat, value, shape } of points.slice(from, to)) {
-    const own = y(value);
-    if (held !== null) corners.push([x(beat), held]);
-    corners.push([x(beat), own]);
-    held = shape === "hold" ? own : null;
+  /** `before` から `after` までの、両端を除いた角: 段なら 1 つ、曲がった線なら、見えるところに {@link FINE} おき。 */
+  const between = (before: EnvelopePoint | undefined, after: EnvelopePoint | undefined): Corner[] => {
+    if (before === undefined || after === undefined) return [];
+    const [left, right, low, high] = [x(before.beat), x(after.beat), y(before.value), y(after.value)];
+    if (!isLine(before.shape)) return right <= PLOT.width ? [[right, low]] : [];
+    if (bendOf(before.shape) === 0 || low === high) return [];
+    const [first, last] = [Math.max(0, left), Math.min(PLOT.width, right)];
+    const count = Math.max(0, Math.ceil((last - first) / FINE) - 1);
+    return Array.from({ length: count }, (_, index): Corner => {
+      const across = first + (index + 1) * FINE;
+      const share = (across - left) / (right - left);
+      return [across, low + (high - low) * heightIn(before.shape, high < low, share)];
+    });
+  };
+  for (let index = from; index < to; index += 1) {
+    const own = points[index];
+    if (own === undefined) break;
+    corners.push(...between(points[index - 1], own), [x(own.beat), y(own.value)]);
   }
-  corners.push([PLOT.width, y(end.value)]);
+  corners.push(...between(points[to - 1], points[to]), [PLOT.width, y(end.value)]);
   return thinned(corners)
     .map(([across, down], index) => `${index === 0 ? "M" : "L"}${short(across)} ${short(down)}`)
     .join("");
@@ -126,14 +142,25 @@ export function marksOf(
       // 端の点の印も、欄からはみ出さない。
       left: `clamp(5px, ${shareAt(sight, beat) * 100}%, calc(100% - 5px))`,
       top: `${(yOf(scale.heightOf(value)) / PLOT.height) * 100}%`,
-      label: `${beatText(beat, besides(points, index))}、${scale.show(value).full}、${SHAPE_NAMES[shape]}`,
+      label: `${beatText(beat, besides(points, index))}、${scale.show(value).full}、${shapeText(shape)}`,
     };
   });
 }
 
-/** 点の形の、画面での名前と、押したときに替わる先。 */
-export const SHAPE_NAMES: Readonly<Record<PointShape, string>> = { linear: "線", hold: "段" };
-export const SHAPES: Readonly<Record<PointShape, PointShape>> = { linear: "hold", hold: "linear" };
+/** 点の形の、画面での短い名前。 */
+export function shapeName(shape: PointShape): string {
+  const bend = bendOf(shape);
+  if (bend === null) return "段";
+  return bend === 0 ? "線" : "曲線";
+}
+/** 読み上げの、点の形。曲がった線は、どちらへどれだけかも (`曲線 上へ 50 %`)。 */
+export function shapeText(shape: PointShape): string {
+  const bend = bendOf(shape) ?? 0;
+  if (bend === 0) return shapeName(shape);
+  return `${shapeName(shape)} ${bend > 0 ? "上へ" : "下へ"} ${percentEdit(Math.abs(bend))} %`;
+}
+/** 押したときに替わる先: 線 (曲がっていても) は段に、段はまっすぐな線に。 */
+export const otherShape = (shape: PointShape): PointShape => (isLine(shape) ? HOLD : LINE);
 
 /** 1 拍を 100 より細かく分けたところの桁は、ここまで増やす。 */
 const MOST_DIGITS = 12;

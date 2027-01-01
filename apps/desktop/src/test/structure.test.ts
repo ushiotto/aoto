@@ -220,3 +220,16 @@ test("sounds and their states are looked up by id through the index", () => {
   ])
     expect(SEARCH.test(line), line).toBe(true);
 });
+
+/** 点の形を、文字と比べるか、文字で書くところ。曲がった線を見落とさないように、見分けるのは src/logic/pointShape.ts だけ。 */
+const tellingShapes = files.filter(
+  (path) =>
+    isCode(path) &&
+    !isTest(path) &&
+    !path.startsWith("bindings/") &&
+    path !== "logic/pointShape.ts" &&
+    /\bshape\??(:| [=!]==) "(linear|hold)"|"(linear|hold)" [=!]== [\w.?]*\bshape\b/u.test(read(path)),
+);
+test("only one module tells the shapes of a line apart", () => {
+  expect(tellingShapes).toEqual([]);
+});

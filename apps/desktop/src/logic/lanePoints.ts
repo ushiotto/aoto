@@ -2,6 +2,7 @@
 // 2 つはない。点に ID はないので、「何番めか」で指す: 画面から動かす点は、隣の点を越えない (番号が変わらない)。
 import type { EnvelopePoint, ParamValue, PointShape } from "../types";
 import type { Scale } from "./laneScale";
+import { heightIn, HOLD, isLine, LINE, sameShape, split } from "./pointShape";
 import { STEP_BEATS } from "./rollMath";
 import { alongLines, type Pull } from "./laneShift";
 import { gapAt, lineNear, type Lines } from "./songLines";
@@ -38,7 +39,7 @@ export const sameValue = (a: ParamValue, b: ParamValue): boolean =>
   typeof a === "number" && typeof b === "number" ? Math.fround(a) === Math.fround(b) : a === b;
 
 const samePoint = (a: EnvelopePoint, b: EnvelopePoint | undefined) =>
-  b !== undefined && a.beat === b.beat && a.shape === b.shape && sameValue(a.value, b.value);
+  b !== undefined && a.beat === b.beat && sameShape(a.shape, b.shape) && sameValue(a.value, b.value);
 export const samePoints = (a: Points, b: Points): boolean =>
   a === b || (a.length === b.length && a.every((point, index) => samePoint(point, b[index])));
 
@@ -57,7 +58,7 @@ const ticksOf = (beats: number) => Math.round(beats * TICKS_PER_BEAT);
 export const soundsIn = ([first]: Points, length: number): boolean =>
   first !== undefined && ticksOf(first.beat) < Math.max(LEAST_TICKS, ticksOf(length));
 
-/** 長さ `length` のクリップの、`beat` での線の値と、そこの形。何も動かさない (鳴る範囲に点がない) なら null。 */
+/** 長さ `length` のクリップの、`beat` での線の値と、そこから先の形 (線の途中なら、残りのぶんの曲がり)。何も動かさない (鳴る範囲に点がない) なら null。 */
 export function lineAt(
   points: Points,
   beat: number,
@@ -70,20 +71,20 @@ export function lineAt(
   const [first] = points;
   if (first === undefined) return null;
   // 最初の点より前は、最初の点の値。
-  if (from === undefined) return { value: first.value, shape: scale.lines ? "linear" : "hold" };
+  if (from === undefined) return { value: first.value, shape: scale.lines ? LINE : HOLD };
   const to = points[after];
-  if (from.shape === "hold" || to === undefined) return { value: from.value, shape: from.shape };
+  if (!isLine(from.shape) || to === undefined) return { value: from.value, shape: from.shape };
   const [low, high] = [scale.heightOf(from.value), scale.heightOf(to.value)];
   const share = (beat - from.beat) / (to.beat - from.beat);
   return {
-    value: share === 0 ? from.value : scale.valueAt(low + (high - low) * share, true),
-    shape: from.shape,
+    value: share === 0 ? from.value : scale.valueAt(low + (high - low) * heightIn(from.shape, high > low, share), true),
+    shape: split(from.shape, share)[1],
   };
 }
 
 /** `index` 番めの点が、線の端か (そこからか、そこへ、線が引いてある)。 */
 const onLine = (points: Points, index: number) =>
-  points[index - 1]?.shape === "linear" || (points[index]?.shape === "linear" && index + 1 < points.length);
+  isLine(points[index - 1]?.shape) || (isLine(points[index]?.shape) && index + 1 < points.length);
 
 /** 線の端は「オフ」になれない (アプリが断る)。なりそうなら、隣の値にとどめる。 */
 const landing = (points: Points, index: number, value: ParamValue, { isOff, besideOff }: Scale): ParamValue =>
@@ -177,8 +178,8 @@ export function raised(points: Points, span: PointSpan, direction: Direction, fi
 const mended = (points: Points, { isOff }: Scale): Points =>
   points.map((point, index) => {
     const next = points[index + 1];
-    const broken = next !== undefined && point.shape === "linear" && (isOff(point.value) || isOff(next.value));
-    return broken ? { ...point, shape: "hold" } : point;
+    const broken = next !== undefined && isLine(point.shape) && (isOff(point.value) || isOff(next.value));
+    return broken ? { ...point, shape: HOLD } : point;
   });
 
 export const without = (points: Points, { first, last }: PointSpan, scale: Scale): Points =>
@@ -190,7 +191,7 @@ export const without = (points: Points, { first, last }: PointSpan, scale: Scale
 /** `span` の点から先の形を替える。線の引けないところ (「オフ」の隣) は、段のまま。 */
 export const shaped = (points: Points, span: PointSpan, shape: PointShape, scale: Scale): Points =>
   mended(
-    replaced(points, span, () => ({ shape: scale.lines ? shape : "hold" })),
+    replaced(points, span, () => ({ shape: scale.lines ? shape : HOLD })),
     scale,
   );
 
@@ -201,7 +202,7 @@ export interface Added {
 }
 
 /**
- * `beat` に、値 `value` の点を足したもの。その先の形は、そこにあった形のまま。同じ拍に点があれば null。「オフ」からの線になってしまうなら、
+ * `beat` に、値 `value` の点を足したもの。その先の形は、そこにあった形のままで、線の曲がりは、足した点の前と後ろに分ける。同じ拍に点があれば null。「オフ」からの線になってしまうなら、
  * 前の点は段にする (最後の点は、「オフ」でも線の形を持てる)。
  */
 export function added(points: Points, beat: number, value: ParamValue, scale: Scale): Added | null {
@@ -210,17 +211,20 @@ export function added(points: Points, beat: number, value: ParamValue, scale: Sc
   const index = after === -1 ? points.length : after;
   const next = points[index];
   const before = points[index - 1];
-  if (before?.shape === "linear" && scale.isOff(before.value)) {
-    const held = points.with(index - 1, { ...before, shape: "hold" });
-    return { points: held.toSpliced(index, 0, { beat, value, shape: "hold" }), index };
+  if (before !== undefined && isLine(before.shape) && scale.isOff(before.value)) {
+    const held = points.with(index - 1, { ...before, shape: HOLD });
+    return { points: held.toSpliced(index, 0, { beat, value, shape: HOLD }), index };
   }
   // 線の途中に足すなら、線のまま: 値は「オフ」になれない。
-  if (before?.shape === "linear") {
+  if (before !== undefined && isLine(before.shape)) {
     const inside = scale.isOff(value) ? (scale.besideOff ?? value) : value;
-    return { points: points.toSpliced(index, 0, { beat, value: inside, shape: "linear" }), index };
+    const share = next === undefined ? 0 : (beat - before.beat) / (next.beat - before.beat);
+    const [head, tail] = next === undefined ? [before.shape, before.shape] : split(before.shape, share);
+    const cut = points.with(index - 1, { ...before, shape: head });
+    return { points: cut.toSpliced(index, 0, { beat, value: inside, shape: tail }), index };
   }
   const toOff = scale.isOff(value) || (next !== undefined && scale.isOff(next.value));
-  const shape = before?.shape ?? (scale.lines && !toOff ? "linear" : "hold");
+  const shape = before?.shape ?? (scale.lines && !toOff ? LINE : HOLD);
   return { points: points.toSpliced(index, 0, { beat, value, shape }), index };
 }
 

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { curve, drawn } from "../test/bends";
 import { at, CUTOFF, FILTER, laneFor, PAN, RATE } from "../test/laneFixtures";
 import {
   dotsPath,
@@ -8,9 +9,12 @@ import {
   lanePath,
   MARKS,
   marksOf,
+  otherShape,
   PLOT,
   readingOf,
   restLine,
+  shapeName,
+  shapeText,
   yOf,
 } from "./laneDrawing";
 
@@ -119,4 +123,37 @@ test("a part of the song shows only its own points, and the line goes on to both
   expect(marks[0]?.left).toContain("25%");
   // 見えているところに点が無くても、線はある。段の途中なら、その高さ。
   expect(lanePath(points, 1000, scale, { start: 52, end: 60 })).toBe(`M0 ${y(400)}L1000 ${y(400)}`);
+});
+
+const bentLine = (bend: number) => [at(0, 200, curve(bend)), at(4, 8000)];
+const WHOLE = { start: 0, end: 4 };
+test("a curve is drawn along its line, bent up or down, and only where it is seen", () => {
+  const straight = (y(200) + y(8000)) / 2;
+  const middleOf = (bend: number) => drawn(bentLine(bend), scale, WHOLE).find(({ across }) => across === 500)?.down;
+  // 小さい y が上。
+  expect(middleOf(0.5)).toBeLessThan(straight - 5);
+  expect(middleOf(-0.5)).toBeGreaterThan(straight + 5);
+  for (const { down, heard } of drawn(bentLine(0.9), scale, WHOLE)) expect(Math.abs(down - heard)).toBeLessThan(0.1);
+  // 1 拍目から 2 拍目だけを見る: 線は途中から始まり、途中で終わる。
+  const part = drawn(bentLine(0.5), scale, { start: 1, end: 2 });
+  expect(part.length).toBeGreaterThan(400);
+  expect(part.filter(({ across }) => across > PLOT.width)).toEqual([]);
+  for (const { down, heard } of part) expect(Math.abs(down - heard)).toBeLessThan(0.1);
+  // まっすぐな線には、途中の角がない。
+  expect(drawn(bentLine(0), scale, WHOLE).map(({ across }) => across)).toEqual([0, 0, 1000, 1000]);
+});
+
+test("the words say which way a line bends, and the button takes a curve to steps", () => {
+  expect(["hold" as const, "linear" as const, { curve: 0.5 }, { curve: -0.25 }].map((own) => shapeText(own))).toEqual([
+    "段",
+    "線",
+    "曲線 上へ 50 %",
+    "曲線 下へ 25 %",
+  ]);
+  expect([shapeName({ curve: 0.5 }), otherShape({ curve: 0.5 }), otherShape("linear"), otherShape("hold")]).toEqual([
+    "曲線",
+    "hold",
+    "hold",
+    "linear",
+  ]);
 });

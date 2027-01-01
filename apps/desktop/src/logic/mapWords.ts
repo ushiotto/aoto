@@ -11,6 +11,7 @@ import type {
   SceneId,
   TrackId,
 } from "../types";
+import { shapeWord } from "./pointShape";
 
 /** 割り当ての先。番号でも ID でも指せる (CLI から来たもの)。 */
 export type AnyTarget = MapTarget<Ref<TrackId>, Ref<DeviceId>, Ref<SceneId>, MacroRef>;
@@ -66,8 +67,8 @@ export function envelopeText(target: EnvelopeTarget<Ref<DeviceId>, Ref<TrackId>>
   }
 }
 
-/** エンベロープの点 1 つ。`2.5:8000:hold`。 */
-export const pointText = ({ beat, value, shape }: EnvelopePoint): string => [beat, value, shape].join(":");
+/** エンベロープの点 1 つ。`2.5:8000:hold`。曲がった線は、形のところが数 (`0:200:0.5`)。 */
+export const pointText = ({ beat, value, shape }: EnvelopePoint): string => [beat, value, shapeWord(shape)].join(":");
 
 /** `1/cc/74` か、決まった入力だけなら `1/cc/74/<入力の ID>`。 */
 export function sourceText({ input, channel, control }: MapSource): string {
