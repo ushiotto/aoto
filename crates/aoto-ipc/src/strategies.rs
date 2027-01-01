@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use aoto_core::strategies::{any_command, batch as commands, gesture, map_target};
 use aoto_core::PadRef;
 use aoto_core::{
-    AssetSource, Command, EnvelopeTargetRef, Identity, MixParam, ParamId, ParamValue, Revision,
+    AssetSource, Command, Identity, LineTargetRef, MixParam, ParamId, ParamValue, Revision,
     SongPosition,
 };
 use proptest::prelude::*;
@@ -187,12 +187,12 @@ pub const AUDIO_DEVICES: [&str; 3] = ["mock:a", "mock:b", "mock:gone"];
 pub const INPUT_DEVICES: [&str; 2] = ["mock:mic", "mock:gone"];
 
 /// 曲の時間の線の先。
-fn line_target() -> impl Strategy<Value = EnvelopeTargetRef> {
-    let mix = |param| EnvelopeTargetRef::TrackMix { param };
+fn line_target() -> impl Strategy<Value = LineTargetRef> {
+    let mix = |param| LineTargetRef::TrackMix { param };
     prop_oneof![
         Just(mix(MixParam::Pan)),
         Just(mix(MixParam::VolumeDb)),
-        Just(EnvelopeTargetRef::DeviceParam {
+        Just(LineTargetRef::DeviceParam {
             device: 1.into(),
             param: ParamId::CutoffHz,
         }),

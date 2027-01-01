@@ -15,6 +15,8 @@ test("a command points by ID", () => {
   expect(pointingAt(CUTOFF)).toEqual({ ...CUTOFF, device: { id: 1004 } });
   expect(pointingAt(SEND)).toEqual({ type: "send_level", to: { id: 20 } });
   expect(pointingAt(PAN)).toEqual(PAN);
+  expect(pointingAt({ type: "macro", macro: 30 })).toEqual({ type: "macro", macro: { id: 30 } });
+  expect(laneKey({ type: "macro", macro: 30 })).toBe("macro/id:30");
 });
 
 test("the master offers its volume and what its devices can move, and no pan and no send", () => {

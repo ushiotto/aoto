@@ -2,7 +2,7 @@
 import type { Device, Lfo, Project } from "../types";
 import { applies } from "./devices";
 import { laneKey, partIn, storedIn, UNUSED, valuesOf } from "./laneValues";
-import { scaleOf, type LaneTarget } from "./laneScale";
+import { scaleOf, type KnobTarget } from "./laneScale";
 import { depthOf } from "./lfo";
 import type { LineHost } from "./lineHost";
 import { targetText } from "./mapWords";
@@ -11,7 +11,7 @@ import { homeOf } from "./racks";
 /** 選べる先 1 つ。`map` は、画面の部品の名前 (`data-map`)。 */
 export interface LfoOption {
   key: string;
-  target: LaneTarget;
+  target: KnobTarget;
   label: string;
   map: string;
   moved: boolean;
@@ -31,12 +31,12 @@ export const targetGroups = (project: Project, track: LineHost, lfo: Lfo) =>
 /** 先 1 つの札。`idle` は、いま動かしても聞こえない理由。 */
 export interface Chip {
   key: string;
-  target: LaneTarget;
+  target: KnobTarget;
   name: string;
   depth: number;
   idle: string | null;
 }
-function idleOf(track: LineHost, target: LaneTarget): string | null {
+function idleOf(track: LineHost, target: KnobTarget): string | null {
   const stored = storedIn(track, target);
   if (stored !== undefined && scaleOf(target).isOff(stored)) return "つまみがオフなので、動かない";
   const isUnused = (own: Device) =>

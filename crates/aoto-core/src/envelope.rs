@@ -19,7 +19,6 @@
 //! 最初の点より前は最初の点の値、最後の点より後は最後の点の値。クリップの終わりより後ろの点は、消えずに残り、鳴らない:
 //! ノートと違って、終わりをまたぐ線の傾きを決めているので、消すと、残ったところの音まで変わる。
 
-use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -28,13 +27,15 @@ use serde::{Deserialize, Serialize};
 use crate::command::{Command, CommandError};
 use crate::curve::Bend;
 use crate::ids::{
-    driven_device, ClipId, DeviceId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw,
-    TrackId, TrackRef,
+    ClipId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw, TrackId, TrackRef,
 };
 use crate::mixer::{Master, MixParam};
+use crate::opened::{mover, opened};
 use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_CLIP_BEATS};
+use crate::racks::Rack;
+use crate::target::{Automated, EnvelopeTarget, EnvelopeTargetRef, LineTarget, LineTargetRef};
 use crate::time::Beats;
 use crate::transport::MAX_SONG_BEATS;
 use crate::value_error::ValueError;
@@ -43,27 +44,6 @@ use crate::value_error::ValueError;
 pub const MAX_ENVELOPE_POINTS: usize = 4_096;
 /// クリップ 1 つの、また、トラック 1 本かマスターの曲の、エンベロープの数の上限。
 pub const MAX_ENVELOPES_PER_CLIP: usize = 32;
-
-/// エンベロープが動かす先。`D` / `T` は、デバイスとリターンの指し方: プロジェクトの中では ID、コマンドでは番号か ID。
-///
-/// `/` で区切って書く (CLI): `device_param/3/cutoff_hz`、`track_mix/volume_db`、`send_level/7`。
-/// トラックは書かない: いつも、クリップのあるトラック。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EnvelopeTarget<D, T> {
-    /// デバイスのパラメータ。
-    DeviceParam { device: D, param: ParamId },
-    /// ストリップの音量・パン。
-    TrackMix { param: MixParam },
-    /// リターンへのセンドの量 (もうあるセンドだけ)。
-    SendLevel { to: T },
-}
-
-/// プロジェクトの中の先 (ID で指す)。
-pub type Automated = EnvelopeTarget<DeviceId, TrackId>;
-/// コマンドの中の先 (番号か ID で指す)。
-pub type EnvelopeTargetRef = EnvelopeTarget<DeviceRef, TrackRef>;
 
 /// 点から、次の点までの動き方。
 ///
@@ -172,7 +152,7 @@ impl PartialEq for EnvelopePoint {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct Envelope {
-    pub target: Automated,
+    pub target: LineTarget,
     /// `Arc` で持つ理由は、[`crate::ClipContent::Notes`] と同じ。
     pub points: Arc<Vec<EnvelopePoint>>,
 }
@@ -225,7 +205,7 @@ pub enum EnvelopeError {
         found: f64,
     },
     #[error("there is no envelope for {target}")]
-    NoEnvelope { target: Automated },
+    NoEnvelope { target: LineTarget },
     /// マスターに、クリップはない。
     #[error(
         "the master has no clips: its values move only along the song (write `song` for the scene)"
@@ -233,16 +213,16 @@ pub enum EnvelopeError {
     OnMaster,
     /// マスターに、パンとセンドはない。
     #[error("the master has no {target}: a line moves its volume (track_mix/volume_db) or a parameter of its devices")]
-    NotOnMaster { target: Automated },
+    NotOnMaster { target: LineTarget },
     #[error("the envelope has no point {point}: it has {count}")]
     NoSuchPoint { point: usize, count: usize },
     #[error("the envelope for {target} has nothing to move there")]
-    NoSuchTarget { target: Automated },
+    NoSuchTarget { target: LineTarget },
     #[error("there are two envelopes for {target}")]
-    Twice { target: Automated },
+    Twice { target: LineTarget },
     /// 並び順が違う (コマンドでは作れない)。
     #[error("the envelopes are not in their order: {target} comes too late")]
-    Unsorted { target: Automated },
+    Unsorted { target: LineTarget },
 }
 
 /// 別のトラックへ移した・写したクリップが、置いてきたエンベロープ 1 つ。先が、そのトラックにはない。
@@ -253,7 +233,7 @@ pub struct DroppedEnvelope {
     pub clip: ClipId,
     /// もとのトラック。
     pub track: TrackId,
-    pub target: Automated,
+    pub target: LineTarget,
 }
 
 /// いま、エンベロープが動かしている値 1 つ。つまみの値 (`stored`) は、そのあいだ聞こえない。手で動かすと、つまみの値が鳴り、
@@ -282,98 +262,47 @@ pub fn driven_values(
         let Some(track) = track else { continue };
         let clip = track.every_clip().find(|clip| clip.id == clip_id);
         let Some(clip) = clip else { continue };
-        let sounding = clip.envelopes.iter();
-        for envelope in sounding.filter(|own| own.sounds_in(clip.length_beats)) {
-            let own = (Host::Track(track_id), envelope.target);
-            let by_hand = |one: &Override| (one.track, one.target) == own;
-            if overrides.iter().any(by_hand) {
+        for own in opened(&clip.envelopes, &track.racks) {
+            let envelope = mover(&clip.envelopes, &track.racks, own.target);
+            if !envelope.is_some_and(|own| own.sounds_in(clip.length_beats)) {
                 continue;
             }
-            if let Some(stored) = track.stored(envelope.target) {
+            if let Some(stored) = track.stored(own.target) {
                 driven.push(DrivenValue {
                     track: Host::Track(track_id),
                     clip: Some(clip_id),
-                    target: envelope.target,
+                    target: own.target,
                     stored,
                 });
             }
         }
     }
-    for (track, line) in project.song_lines() {
+    let tracks = project.tracks.iter().map(|own| Host::Track(own.id));
+    for track in tracks.chain([Host::Master]) {
         if track.track().is_some_and(|track| !on_the_song(track)) {
             continue;
         }
-        let own = (track, line.target);
-        let by_clip = driven.iter().any(|one| (one.track, one.target) == own);
-        if by_clip || overrides.iter().any(|one| (one.track, one.target) == own) {
-            continue;
-        }
-        if let Some(stored) = project.stored(track, line.target) {
-            driven.push(DrivenValue {
-                track,
-                clip: None,
-                target: line.target,
-                stored,
-            });
+        let lines = project.lines_of(track).unwrap_or_default();
+        for own in opened(lines, project.racks_of(track)) {
+            let is_same = |one: &DrivenValue| (one.track, one.target) == (track, own.target);
+            if driven.iter().any(is_same) {
+                continue;
+            }
+            if let Some(stored) = project.stored(track, own.target) {
+                driven.push(DrivenValue {
+                    track,
+                    clip: None,
+                    target: own.target,
+                    stored,
+                });
+            }
         }
     }
+    driven.retain(|own| {
+        let is_same = |one: &Override| (one.track, one.target) == (own.track, own.target);
+        !overrides.iter().any(is_same)
+    });
     driven
-}
-
-impl<D: fmt::Display, T: fmt::Display> fmt::Display for EnvelopeTarget<D, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DeviceParam { device, param } => write!(f, "device_param/{device}/{param}"),
-            Self::TrackMix { param } => write!(f, "track_mix/{param}"),
-            Self::SendLevel { to } => write!(f, "send_level/{to}"),
-        }
-    }
-}
-
-/// 同じ先を、ID で指す。
-impl From<Automated> for EnvelopeTargetRef {
-    fn from(target: Automated) -> Self {
-        match target {
-            EnvelopeTarget::DeviceParam { device, param } => Self::DeviceParam {
-                device: device.into(),
-                param,
-            },
-            EnvelopeTarget::TrackMix { param } => Self::TrackMix { param },
-            EnvelopeTarget::SendLevel { to } => Self::SendLevel { to: to.into() },
-        }
-    }
-}
-
-impl FromStr for EnvelopeTargetRef {
-    type Err = InvalidSelector;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let wrong = || {
-            InvalidSelector::expected(
-                "a target as device_param/<device>/<param>, track_mix/<param> or send_level/<return track>",
-                text,
-            )
-        };
-        let words: Vec<&str> = text.split('/').collect();
-        Ok(match words.as_slice() {
-            ["device_param", device, param] => Self::DeviceParam {
-                device: driven_device(device)?,
-                param: ParamId::all()
-                    .find(|own| own.name() == *param)
-                    .ok_or_else(wrong)?,
-            },
-            ["track_mix", param] => Self::TrackMix {
-                param: MixParam::ALL
-                    .into_iter()
-                    .find(|own| own.name() == *param)
-                    .ok_or_else(wrong)?,
-            },
-            ["send_level", to] => Self::SendLevel {
-                to: to.parse().map_err(|_| wrong())?,
-            },
-            _ => return Err(wrong()),
-        })
-    }
 }
 
 impl FromStr for PointShape {
@@ -421,6 +350,7 @@ impl Automated {
         match self {
             Self::DeviceParam { param, .. } => param.descriptor().automation,
             Self::TrackMix { .. } | Self::SendLevel { .. } => Automation::Linear,
+            Self::Macro { r#macro } => match *r#macro {},
         }
     }
 
@@ -438,6 +368,7 @@ impl Automated {
             }
             Self::TrackMix { param } => *param,
             Self::SendLevel { .. } => MixParam::VolumeDb,
+            Self::Macro { r#macro } => match *r#macro {},
         };
         Ok(ParamValue::Number(mix_value(param, value)?))
     }
@@ -462,14 +393,14 @@ impl Envelope {
     /// # Errors
     ///
     /// 動かせない値、範囲の外の値、線の引けない値の線、順でない点、多すぎる点、点がないとき。
-    pub fn new(target: Automated, points: &[EnvelopePoint]) -> Result<Self, CommandError> {
+    pub fn new(target: LineTarget, points: &[EnvelopePoint]) -> Result<Self, CommandError> {
         Self::of(LineHome::Clip(()), target, points)
     }
 
     /// [`Envelope::new`] の、`home` のもの。
     pub(crate) fn of(
         home: LineHome<()>,
-        target: Automated,
+        target: LineTarget,
         points: &[EnvelopePoint],
     ) -> Result<Self, CommandError> {
         let mut own = Vec::with_capacity(points.len());
@@ -490,9 +421,9 @@ impl Envelope {
 
     /// `home` のものとして、決まりに合っているか (先があるかは見ない)。
     pub(crate) fn check(&self, home: LineHome<()>) -> Result<(), CommandError> {
+        let param = self.target.param();
         let automation = self.target.automation();
-        if let (Automated::DeviceParam { param, .. }, Automation::Never) = (self.target, automation)
-        {
+        if let (Some(param), Automation::Never) = (param, automation) {
             return Err(EnvelopeError::NotAutomatable { param }.into());
         }
         if self.points.is_empty() {
@@ -520,8 +451,8 @@ impl Envelope {
                     return Err(EnvelopeError::BendOutOfRange { found }.into());
                 }
             }
-            if let (Automated::DeviceParam { param, .. }, Automation::Hold, PointShape::Line(_)) =
-                (self.target, automation, point.shape)
+            if let (Some(param), Automation::Hold, PointShape::Line(_)) =
+                (param, automation, point.shape)
             {
                 return Err(EnvelopeError::OnlyHolds { param }.into());
             }
@@ -529,7 +460,7 @@ impl Envelope {
         let lines = self.points.windows(2);
         let mut lines = lines
             .filter(|pair| matches!(pair, [from, _] if matches!(from.shape, PointShape::Line(_))));
-        if let Automated::DeviceParam { param, .. } = self.target {
+        if let Some(param) = param {
             if lines.any(|pair| pair.iter().any(|point| param.is_off(point.value))) {
                 return Err(EnvelopeError::LineToOff { param }.into());
             }
@@ -563,7 +494,7 @@ pub(crate) fn with_point(points: &[EnvelopePoint], point: EnvelopePoint) -> Vec<
 
 /// `target` のエンベロープの `points` から、番号 `point` (1 始まり) の点を抜いたものと、抜いた点。
 pub(crate) fn without_point(
-    target: Automated,
+    target: LineTarget,
     points: Option<&[EnvelopePoint]>,
     point: usize,
 ) -> Result<(Vec<EnvelopePoint>, EnvelopePoint), EnvelopeError> {
@@ -610,7 +541,7 @@ pub(crate) fn check_targets(track: &Track) -> Result<(), (Spot, EnvelopeError)> 
     for (spot, clip) in track.spots() {
         for envelope in &clip.envelopes {
             let target = envelope.target;
-            if track.stored(target).is_none() {
+            if track.line_value(target).is_none() {
                 return Err((spot, EnvelopeError::NoSuchTarget { target }));
             }
         }
@@ -620,13 +551,13 @@ pub(crate) fn check_targets(track: &Track) -> Result<(), (Spot, EnvelopeError)> 
 
 /// `track` の曲の線 ([`Track::lines`]) が、決まりに合っていて、先がどれもそのトラックにあるか。
 pub(crate) fn check_song_lines(track: &Track) -> Result<(), CommandError> {
-    check_lines(&track.lines, |target| track.stored(target))
+    check_lines(&track.lines, |target| track.line_value(target))
 }
 
 /// 曲の線の並び `lines` が、決まりに合っていて、先がどれも `stored` にあるか。
 fn check_lines(
     lines: &[Envelope],
-    stored: impl Fn(Automated) -> Option<ParamValue>,
+    stored: impl Fn(LineTarget) -> Option<ParamValue>,
 ) -> Result<(), CommandError> {
     check_envelopes(LineHome::Song, lines)?;
     let mut targets = lines.iter().map(|own| own.target);
@@ -655,16 +586,28 @@ impl Master {
         }
     }
 
+    /// 線の先 `target` の、つまみの値。マスターになければ `None`。
+    #[must_use]
+    pub fn line_value(&self, target: LineTarget) -> Option<ParamValue> {
+        line_value(&self.racks, target, |own| self.stored(own))
+    }
+
     /// 曲の線が、決まりに合っているか ([`check_song_lines`] と同じ)。
     pub(crate) fn check_lines(&self) -> Result<(), CommandError> {
-        check_lines(&self.lines, |target| self.stored(target))
+        check_lines(&self.lines, |target| self.line_value(target))
     }
 }
 
 impl Track {
+    /// 線の先 `target` の、つまみの値。このトラックになければ `None`。
+    #[must_use]
+    pub fn line_value(&self, target: LineTarget) -> Option<ParamValue> {
+        line_value(&self.racks, target, |own| self.stored(own))
+    }
+
     /// 先が `target` の、曲の線。
     #[must_use]
-    pub fn line(&self, target: Automated) -> Option<&Envelope> {
+    pub fn line(&self, target: LineTarget) -> Option<&Envelope> {
         self.lines.iter().find(|own| own.target == target)
     }
 
@@ -687,19 +630,19 @@ impl Track {
 impl Clip {
     /// 先が `target` のエンベロープ。
     #[must_use]
-    pub fn envelope(&self, target: Automated) -> Option<&Envelope> {
+    pub fn envelope(&self, target: LineTarget) -> Option<&Envelope> {
         self.envelopes.iter().find(|own| own.target == target)
     }
 
     /// 先が `target` のエンベロープを `envelope` に替える (`None` なら消す)。並びは、先の順: 足した順によらず、消して戻しても
     /// 同じ並びになる。
-    pub(crate) fn put_envelope(&mut self, target: Automated, envelope: Option<Envelope>) {
+    pub(crate) fn put_envelope(&mut self, target: LineTarget, envelope: Option<Envelope>) {
         put_line(&mut self.envelopes, target, envelope);
     }
 }
 
 /// `lines` の、先が `target` のものを `line` に替える (`None` なら消す)。並びは、先の順。
-pub(crate) fn put_line(lines: &mut Vec<Envelope>, target: Automated, line: Option<Envelope>) {
+pub(crate) fn put_line(lines: &mut Vec<Envelope>, target: LineTarget, line: Option<Envelope>) {
     lines.retain(|own| own.target != target);
     if let Some(line) = line {
         let place = order(target);
@@ -709,11 +652,12 @@ pub(crate) fn put_line(lines: &mut Vec<Envelope>, target: Automated, line: Optio
 }
 
 /// エンベロープと、LFO の先の並び順。
-pub(crate) fn order(target: Automated) -> (u8, u64, &'static str) {
+pub(crate) fn order(target: LineTarget) -> (u8, u64, &'static str) {
     match target {
         EnvelopeTarget::DeviceParam { device, param } => (0, device.raw(), param.name()),
         EnvelopeTarget::TrackMix { param } => (1, 0, param.name()),
         EnvelopeTarget::SendLevel { to } => (2, to.raw(), ""),
+        EnvelopeTarget::Macro { r#macro } => (3, r#macro.raw(), ""),
     }
 }
 
@@ -724,7 +668,7 @@ fn left_by<'a>(
     to: &'a Track,
 ) -> impl Iterator<Item = DroppedEnvelope> + 'a {
     let gone = clip.envelopes.iter().map(|own| own.target);
-    gone.filter(|target| to.stored(*target).is_none())
+    gone.filter(|target| to.line_value(*target).is_none())
         .map(|target| DroppedEnvelope {
             clip: clip.id,
             track: own.id,
@@ -732,9 +676,25 @@ fn left_by<'a>(
         })
 }
 
+/// `target` の、つまみの値。マクロなら、位置。
+fn line_value(
+    racks: &[Rack],
+    target: LineTarget,
+    stored: impl Fn(Automated) -> Option<ParamValue>,
+) -> Option<ParamValue> {
+    target.straight().map_or_else(
+        |id| {
+            let mut all = racks.iter().flat_map(|own| &own.macros);
+            let own = all.find(|own| own.id == id)?;
+            Some(ParamValue::Number(own.value))
+        },
+        stored,
+    )
+}
+
 /// `lines` の、先が `target` のもの。
 #[must_use]
-pub fn line_to(lines: &[Envelope], target: Automated) -> Option<&Envelope> {
+pub fn line_to(lines: &[Envelope], target: LineTarget) -> Option<&Envelope> {
     lines.iter().find(|own| own.target == target)
 }
 
@@ -760,6 +720,29 @@ impl Project {
         }
     }
 
+    /// `host` の、線の先 `target` のつまみの値。どちらかがなければ `None`。
+    #[must_use]
+    pub fn line_value(&self, host: Host<TrackId>, target: LineTarget) -> Option<ParamValue> {
+        match host {
+            Host::Master => self.master.line_value(target),
+            Host::Track(id) => {
+                let track = self.tracks.iter().find(|own| own.id == id)?;
+                track.line_value(target)
+            }
+        }
+    }
+
+    /// `host` のラック。
+    pub(crate) fn racks_of(&self, host: Host<TrackId>) -> &[Rack] {
+        match host {
+            Host::Master => &self.master.racks,
+            Host::Track(id) => {
+                let track = self.tracks.iter().find(|own| own.id == id);
+                track.map_or(&[], |own| &own.racks)
+            }
+        }
+    }
+
     /// 曲の時間の線のすべてと、その持ち主。トラックの順で、マスターは最後。
     pub fn song_lines(&self) -> impl Iterator<Item = (Host<TrackId>, &Envelope)> {
         let tracks = self.tracks.iter();
@@ -776,14 +759,32 @@ impl Project {
     pub fn song_line(
         &self,
         host: HostRef,
-        target: EnvelopeTargetRef,
+        target: LineTargetRef,
     ) -> Result<(Host<TrackId>, &Envelope), CommandError> {
-        let (own, target) = (self.chain(host)?.id, self.line_target(host, target)?);
+        let (own, target) = (self.chain(host)?.id, self.line_place(host, target)?);
         let line = line_to(self.lines_of(own).unwrap_or_default(), target);
         Ok((own, line.ok_or(EnvelopeError::NoEnvelope { target })?))
     }
 
-    /// 曲の時間の線の先を、ID にする。マスターなら、音量か、デバイスのパラメータだけ。
+    /// 線の先を、ID にする。マクロのほかは、[`Self::line_target`]。
+    ///
+    /// # Errors
+    ///
+    /// トラックか、先がないとき。
+    pub fn line_place(
+        &self,
+        host: HostRef,
+        target: LineTargetRef,
+    ) -> Result<LineTarget, CommandError> {
+        match target.straight() {
+            Ok(own) => Ok(self.line_target(host, own)?.into()),
+            Err(own) => Ok(LineTarget::Macro {
+                r#macro: self.find_macro(host, own)?.id,
+            }),
+        }
+    }
+
+    /// マクロのほかの、線の先を、ID にする。マスターなら、音量か、デバイスのパラメータだけ。
     ///
     /// # Errors
     ///
@@ -808,7 +809,9 @@ impl Project {
         };
         let known = self.master.stored(found).is_some();
         let known = known.then_some(found);
-        Ok(known.ok_or(EnvelopeError::NotOnMaster { target: found })?)
+        Ok(known.ok_or(EnvelopeError::NotOnMaster {
+            target: found.into(),
+        })?)
     }
 
     /// `host` のデバイスのパラメータを、先にする。

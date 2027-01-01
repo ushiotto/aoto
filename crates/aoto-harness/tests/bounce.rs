@@ -5,9 +5,9 @@
 use std::convert::Infallible;
 
 use aoto_core::{
-    Command, DeviceKind, DeviceRef, EnvelopePoint, EnvelopeTarget, Instrument, LaunchQuantize,
-    LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, Project, Runtime, Session,
-    TrackId,
+    Command, DeviceKind, DeviceRef, EnvelopePoint, EnvelopeTarget, EnvelopeTargetRef, Instrument,
+    LaunchQuantize, LfoRate, LfoShape, MixParam, ParamId, ParamValue, PointShape, Project, Runtime,
+    Session, TrackId,
 };
 use aoto_engine::{render_extent, Export, Extent, Piece};
 use aoto_harness::{projects, sounds};
@@ -352,13 +352,14 @@ fn what_moves_the_strip_is_not_in_the_sound() {
         rate: LfoRate::Hz(7.0),
     };
     run(&mut moved, [add]);
-    let depth = |target| Command::LfoSetDepth {
+    let depth = |target: EnvelopeTargetRef| Command::LfoSetDepth {
         track: SOURCE.into(),
         lfo: 1.into(),
         target,
         depth: 0.4,
     };
-    run(&mut moved, [pan, send].map(depth));
+    let strip = [pan, send].map(|own| own.straight().expect("not a macro"));
+    run(&mut moved, strip.map(depth));
     assert_same("moved strip", &chain("moved", &moved, SOURCE), &expected);
     let device = EnvelopeTarget::DeviceParam {
         device: moved.project().tracks[SOURCE - 1].devices.len().into(),

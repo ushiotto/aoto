@@ -6,10 +6,11 @@ use crate::change::find::{broken, track_by_id};
 use crate::change::places::{placed_clip, Places};
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
-use crate::envelope::{check_envelopes, line_to, put_line, Automated, Envelope, EnvelopeError};
+use crate::envelope::{check_envelopes, line_to, put_line, Envelope, EnvelopeError};
 use crate::ids::{ClipId, Host, LineHome, TrackId};
 use crate::points::PointsEdit;
 use crate::project::Project;
+use crate::target::LineTarget;
 use std::sync::Arc;
 
 impl Lines<'_> {
@@ -128,7 +129,7 @@ impl Lines<'_> {
 /// `track_id` の、`target` を動かす曲の線を `before` から `after` にする変更。
 pub(crate) fn line_change(
     track_id: Host<TrackId>,
-    target: Automated,
+    target: LineTarget,
     before: Option<&Envelope>,
     after: Option<&Envelope>,
 ) -> Change {
@@ -144,11 +145,11 @@ pub(crate) fn line_change(
 /// `host` の、`target` を動かす曲の線に、`edit` を当てる。
 fn put_song_line(
     project: &mut Project,
-    (host, target): (Host<TrackId>, Automated),
+    (host, target): (Host<TrackId>, LineTarget),
     edit: &PointsEdit,
     direction: Direction,
 ) -> Result<(), CommandError> {
-    let known = project.stored(host, target).is_some();
+    let known = project.line_value(host, target).is_some();
     let lines = match host {
         Host::Master => &mut project.master.lines,
         Host::Track(track_id) => &mut track_by_id(project, track_id)?.lines,
@@ -180,7 +181,7 @@ fn put_song_line(
 fn put_envelope(
     project: &mut Project,
     places: &mut Places,
-    (clip_id, target): (ClipId, Automated),
+    (clip_id, target): (ClipId, LineTarget),
     from: Option<&Envelope>,
     to: Option<&Envelope>,
 ) -> Result<(), CommandError> {
@@ -188,7 +189,7 @@ fn put_envelope(
     let (track, at) = places.of(project, clip_id).ok_or_else(missing)?;
     let track = project.tracks.get_mut(track).ok_or_else(missing)?;
     // 新しく指すようになるのは、入れる線の先だけ。ほかのクリップは変わらないので、見直さない。
-    if to.is_some_and(|own| track.stored(own.target).is_none()) {
+    if to.is_some_and(|own| track.line_value(own.target).is_none()) {
         return Err(broken(EnvelopeError::NoSuchTarget { target }.to_string()));
     }
     let clip = placed_clip(track, at).ok_or_else(missing)?;

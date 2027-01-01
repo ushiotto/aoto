@@ -18,12 +18,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::{line_change, Change};
 use crate::command::{Command, CommandError};
-use crate::envelope::{Automated, Envelope, EnvelopePoint, PointShape};
+use crate::envelope::{Envelope, EnvelopePoint, PointShape};
 use crate::ids::{ClipId, IdAllocator, TrackId};
 use crate::parameters::ParamValue;
 use crate::project::{Project, Track};
 use crate::song::{clear, Laid, Moved, Placement, SongPlace};
 use crate::stroke;
+use crate::target::LineTarget;
 use crate::time::Beats;
 use crate::transport::{check_span, Span, MAX_SONG_BEATS};
 use crate::value_error::ValueError;
@@ -132,7 +133,7 @@ fn point(beat: Beats, value: ParamValue, shape: PointShape) -> EnvelopePoint {
 
 /// `from` から `to` への線の、`at` での値。`to` がなければ、`from` のまま。
 fn value(
-    target: Automated,
+    target: LineTarget,
     from: &EnvelopePoint,
     to: Option<&EnvelopePoint>,
     at: Beats,
@@ -150,7 +151,7 @@ fn share(from: &EnvelopePoint, to: &EnvelopePoint, at: Beats) -> Result<f64, Com
 
 /// 線の点を、継ぎ目の左、消えるところ、右に分けたもの。
 struct Parts<'a> {
-    target: Automated,
+    target: LineTarget,
     left: &'a [EnvelopePoint],
     inside: &'a [EnvelopePoint],
     right: &'a [EnvelopePoint],

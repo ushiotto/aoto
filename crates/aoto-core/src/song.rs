@@ -236,7 +236,7 @@ impl Placement {
             return Err("a clip in the song has no launch settings".to_owned());
         }
         let mut targets = self.clip.envelopes.iter().map(|own| own.target);
-        match targets.find(|target| track.stored(*target).is_none()) {
+        match targets.find(|target| track.line_value(*target).is_none()) {
             Some(target) => Err(format!(
                 "its envelope moves {target}, which is not on this track"
             )),
@@ -674,7 +674,7 @@ impl Project {
             let there = there.filter(|_| from.track_id != to.track_id);
             let left = there.into_iter().flat_map(|track| {
                 let lines = own.clip.envelopes.iter();
-                lines.filter(|line| track.stored(line.target).is_none())
+                lines.filter(|line| track.line_value(line.target).is_none())
             });
             changes.extend(left.map(|line| Change::Envelope {
                 clip_id: own.clip.id,

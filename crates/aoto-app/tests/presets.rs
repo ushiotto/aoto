@@ -385,7 +385,7 @@ fn a_load_says_how_many_envelopes_went_with_the_devices_and_undo_restores_them()
                 Command::EnvelopeSet {
                     track: 1.into(),
                     scene: home,
-                    target,
+                    target: target.into(),
                     points: vec![EnvelopePoint { beat, value, shape }],
                 },
             );

@@ -20,7 +20,7 @@ fn pan_line(points: &str) -> Command {
     Command::EnvelopeSet {
         track: 1.into(),
         scene: 1.into(),
-        target: PAN_REF,
+        target: PAN_REF.into(),
         points: points
             .split(' ')
             .map(|own| own.parse().expect("point"))
@@ -184,7 +184,7 @@ fn a_batch_must_have_seen_the_line_each_of_its_commands_meets() {
         Command::EnvelopeClear {
             track: 1.into(),
             scene: 3.into(),
-            target: PAN_REF,
+            target: PAN_REF.into(),
         },
     ]);
     assert!(rig.app.execute(&request).is_err());
@@ -203,7 +203,7 @@ fn a_move_and_a_release_in_the_same_millisecond_is_a_move() {
     rig.release("a");
     assert_eq!(rig.lines(), [(0, PAN)]);
     let clip = rig.clip(0);
-    let points = &clip.envelope(PAN).expect("line").points;
+    let points = &clip.envelope(PAN.into()).expect("line").points;
     let own: Vec<f64> = points.iter().map(|own| own.beat).collect();
     let values: Vec<ParamValue> = points.iter().map(|own| own.value).collect();
     assert_eq!(values, [0.0_f32, 0.5, 0.0].map(ParamValue::Number));
@@ -365,7 +365,7 @@ fn a_long_trail_told_at_once_is_not_squeezed_into_one_place() {
     rig.release("a");
     assert_eq!(rig.refused(), None);
     let clip = rig.clip(0);
-    let points = &clip.envelope(PAN).expect("line").points;
+    let points = &clip.envelope(PAN.into()).expect("line").points;
     assert!(points.len() > 2_400, "{}", points.len());
     assert!(close(Some(points[1].beat), 1.0), "{:?}", points[1]);
 
@@ -376,7 +376,7 @@ fn a_long_trail_told_at_once_is_not_squeezed_into_one_place() {
     rig.release("a");
     assert_eq!(rig.refused(), Some(WriteRefusalReason::TooManyPoints));
     let clip = rig.clip(0);
-    let points = &clip.envelope(PAN).expect("line").points;
+    let points = &clip.envelope(PAN.into()).expect("line").points;
     assert!(points.len() > 4_000, "{}", points.len());
 
     // 覚えているより前のことは、書けない。
@@ -388,7 +388,7 @@ fn a_long_trail_told_at_once_is_not_squeezed_into_one_place() {
     rig.release("a");
     assert_eq!(rig.refused(), Some(WriteRefusalReason::Late));
     let clip = rig.clip(0);
-    let points = &clip.envelope(PAN).expect("line").points;
+    let points = &clip.envelope(PAN.into()).expect("line").points;
     let peak = |own: &aoto_core::EnvelopePoint| own.value == ParamValue::Number(0.9);
     assert!(
         points
@@ -443,7 +443,7 @@ fn a_release_with_an_impossible_time_still_lets_go() {
         rig.hand("a", HandGrip::Released { at }, MixParam::Pan, &[]);
         assert_eq!(rig.hands(), 0, "{off}");
         let clip = rig.clip(0);
-        let points = &clip.envelope(PAN).expect("line").points;
+        let points = &clip.envelope(PAN.into()).expect("line").points;
         assert!(
             points
                 .iter()
@@ -525,7 +525,7 @@ fn the_spacing_of_the_moves_is_the_spacing_of_the_hand() {
     }
     rig.release("a");
     let clip = rig.clip(0);
-    let points = &clip.envelope(PAN).expect("line").points;
+    let points = &clip.envelope(PAN.into()).expect("line").points;
     let first = points[1].beat;
     for (step, point) in points[1..].iter().take(12).enumerate() {
         let step = step as u64;
@@ -696,7 +696,7 @@ fn a_full_line_says_so_and_keeps_the_rest() {
     rig.release("a");
     assert_eq!(rig.refused(), Some(WriteRefusalReason::TooManyPoints));
     let clip = rig.clip(0);
-    let points = &clip.envelope(PAN).expect("line").points;
+    let points = &clip.envelope(PAN.into()).expect("line").points;
     assert_eq!(points.len(), 4_096);
     assert!(close(rig.at(PAN, 2.500_1), 0.0) || close(rig.at(PAN, 2.500_1), 0.1));
 }
@@ -728,7 +728,7 @@ fn a_full_document_says_so_and_writes_nothing() {
         let line = |points: usize| Command::EnvelopeSet {
             track: 2.into(),
             scene: 2.into(),
-            target: PAN_REF,
+            target: PAN_REF.into(),
             points: (0..points)
                 .map(|index| aoto_core::EnvelopePoint {
                     beat: f64::from(u32::try_from(index).expect("small")) / 1_024.0,

@@ -33,9 +33,9 @@ mod run;
 use std::sync::Arc;
 
 use aoto_core::{
-    Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, Host, LineHome, Master,
-    MixParam, Override, ParamId, ParamValue, Range, SampleFrame, SampleRate, Scaling, Smoothing,
-    Track, TrackId,
+    aims, opened, Automated, Automation, Beats, Clip, ClipId, ClipOrigin, Envelope, Host, LineHome,
+    Master, MixParam, OpenLine, Override, ParamId, ParamValue, Rack, Range, SampleFrame,
+    SampleRate, Scaling, Smoothing, Track, TrackId,
 };
 
 use crate::lfo::{Instant, SongClock, TrackMods};
@@ -294,17 +294,18 @@ pub(crate) struct Lanes(Vec<Lane>);
 
 impl Lanes {
     /// `clip` の線。確保する (制御側で呼ぶ)。
-    pub(crate) fn new(clip: &Clip, rate: SampleRate) -> Self {
+    pub(crate) fn new(clip: &Clip, racks: &[Rack], rate: SampleRate) -> Self {
         let length = crate::timeline::Playback::looping(clip).loop_length();
-        Self::of(&clip.envelopes, length.ticks(), rate)
+        Self::of(opened(&clip.envelopes, racks), length.ticks(), rate)
     }
 
     /// 曲の時間の線 `lines`。曲に終わりはないので、どの点も鳴る。確保する (制御側で呼ぶ)。
-    pub(crate) fn along_the_song(lines: &[Envelope], rate: SampleRate) -> Self {
-        Self::of(lines, u64::MAX, rate)
+    pub(crate) fn along_the_song(lines: &[Envelope], racks: &[Rack], rate: SampleRate) -> Self {
+        Self::of(opened(lines, racks), u64::MAX, rate)
     }
 
-    fn of(lines: &[Envelope], length: u64, rate: SampleRate) -> Self {
+    /// マクロの線は、もう先ごとの線に開いてある ([`opened`]): ここから先は、マクロを知らない。
+    fn of(lines: Vec<OpenLine>, length: u64, rate: SampleRate) -> Self {
         let all = lines.iter();
         let all = all.map(|own| Lane::new(own, length, rate));
         Self(all.filter(|own| !own.is_empty()).collect())
@@ -340,7 +341,7 @@ impl TrackLanes {
         Self {
             clips: Vec::new(),
             song,
-            targets: master.lines.iter().map(|own| own.target).collect(),
+            targets: aims(&master.lines, &master.racks).collect(),
             by_hand: by_hand.map(|own| (own.target, own.launch)).collect(),
         }
     }
@@ -359,10 +360,12 @@ impl TrackLanes {
         let mut clips: Vec<&Clip> = clips.filter(|clip| !clip.envelopes.is_empty()).collect();
         clips.sort_by_key(|clip| clip.id);
         let mut targets: Vec<Automated> = Vec::new();
-        let along = clips.iter().flat_map(|clip| &clip.envelopes);
-        for envelope in along.chain(&track.lines) {
-            if !targets.contains(&envelope.target) {
-                targets.push(envelope.target);
+        let along = clips
+            .iter()
+            .flat_map(|clip| aims(&clip.envelopes, &track.racks));
+        for target in along.chain(aims(&track.lines, &track.racks)) {
+            if !targets.contains(&target) {
+                targets.push(target);
             }
         }
         let mut clips: Vec<(ClipId, Arc<Lanes>)> = clips

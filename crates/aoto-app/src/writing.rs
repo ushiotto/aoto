@@ -59,8 +59,8 @@ pub(crate) mod pace;
 
 use aoto_core::{
     merged, Automated, Automation, Beats, Clip, ClipId, Command, CommandClass, CommandError, Drawn,
-    EnvelopeTarget, EnvelopeTargetRef, Hand, Host, HostRef, LineHomeRef, ParamValue, Position,
-    Project, Ref, ResumeScope, Session, Stroke, TrackId, ValueError, Written,
+    EnvelopeTarget, EnvelopeTargetRef, Hand, Host, HostRef, LineHomeRef, LineTargetRef, ParamValue,
+    Position, Project, Ref, ResumeScope, Session, Stroke, TrackId, ValueError, Written,
     MAX_ENVELOPES_PER_CLIP,
 };
 use aoto_ipc::{
@@ -716,7 +716,7 @@ impl App {
             let resume = Command::EnvelopeResume {
                 scope: ResumeScope::Value {
                     track: Host::Track(Ref::Id { id: own.track }),
-                    target: named(own.target),
+                    target: named(own.target).into(),
                 },
             };
             drop(self.document.dispatch(&resume, None, &launches));
@@ -766,7 +766,7 @@ impl App {
         let project = self.document.session().project();
         let clip = clip_of(project, pass.track, pass.clip).ok_or(WriteRefusalReason::Gone)?;
         let end = Beats::from_ticks(pass.end.unwrap_or(pass.last.1));
-        let old = clip.envelope(pass.target);
+        let old = clip.envelope(pass.target.into());
         let mut new = others.iter().filter(|own| own.new_in == Some(pass.clip));
         let taken = clip.envelopes.len() + new.by_ref().count();
         if old.is_none() && taken >= MAX_ENVELOPES_PER_CLIP {
@@ -788,7 +788,7 @@ impl App {
                 command: Command::EnvelopeSet {
                     track: pass.track.into(),
                     scene: pass.clip.into(),
-                    target: named(pass.target),
+                    target: named(pass.target).into(),
                     points,
                 },
                 since: pass.since,
@@ -1046,10 +1046,11 @@ impl Writer {
             // まだ書いていない、同じクリップの新しい線も、上限に数える。
             let mut new: Vec<Automated> = Vec::new();
             for pass in self.passes.iter().filter(|pass| pass.clip == clip.id) {
-                let known = clip.envelope(pass.target).is_some() || new.contains(&pass.target);
+                let known =
+                    clip.envelope(pass.target.into()).is_some() || new.contains(&pass.target);
                 new.extend((!known).then_some(pass.target));
             }
-            let has = clip.envelope(hand.target).is_some() || new.contains(&hand.target);
+            let has = clip.envelope(hand.target.into()).is_some() || new.contains(&hand.target);
             if !has && clip.envelopes.len() + new.len() >= MAX_ENVELOPES_PER_CLIP {
                 return Err(WriteRefusalReason::TooManyEnvelopes);
             }
@@ -1062,7 +1063,7 @@ impl Writer {
                 held: false,
                 before: own.before,
                 since: own.since,
-                stroke: Stroke::new(hand.target),
+                stroke: Stroke::new(hand.target.into()),
                 last: (at, place.elapsed),
                 news: now,
                 end: None,
@@ -1092,6 +1093,8 @@ fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, Automate
     // 曲の時間の線には、まだ書き込まない (#51)。
     let (track, scene) = (track.track()?, scene.clip()?);
     let clip = project.clip(track, scene).ok()?.1.id;
+    // 書き込むのは先ごとの線だけなので、マクロの線とは重ならない。
+    let target = target.straight().ok()?;
     Some((clip, project.envelope_target(track, target).ok()?))
 }
 
@@ -1100,7 +1103,7 @@ fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, Automate
     clippy::wildcard_enum_match_arm,
     reason = "線を名指しして変えるコマンドだけ。ほかのコマンドの変えるものは、線を見ていなくても分かる"
 )]
-fn line_of(command: &Command) -> Option<(HostRef, LineHomeRef, EnvelopeTargetRef)> {
+fn line_of(command: &Command) -> Option<(HostRef, LineHomeRef, LineTargetRef)> {
     match *command {
         Command::EnvelopeSet {
             track,

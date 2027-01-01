@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::AssetSource;
 use crate::audio_clip::{ClipParam, ClipParamError};
 use crate::devices::{ChainError, DeviceKind, LEGACY_CHAIN};
-use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint, EnvelopeTargetRef};
+use crate::envelope::{mix_value, EnvelopeError, EnvelopePoint};
 use crate::families::families;
 use crate::follow::{FollowDeed, FollowUnit};
 use crate::ids::{
@@ -26,6 +26,7 @@ use crate::racks::RackError;
 use crate::routing::{RoutingError, TrackRole};
 use crate::scene_follow::{SceneDeed, SceneFollowUnit};
 use crate::song::MAX_PARTS;
+use crate::target::{EnvelopeTargetRef, LineTargetRef};
 use crate::transport::SongPosition;
 use crate::value_error::ValueError;
 use crate::warp::{WarpError, WarpScale};
@@ -636,10 +637,13 @@ commands! {
         /// 同じ先に、鳴っているクリップの線があれば、そちらが動かす。トラックが曲を鳴らしているあいだだけ動かし (リターンとグループは、いつも)、
         /// 曲を止めれば、止めた拍の値のまま。マスターで動かせるのは、音量 (`track_mix/volume_db`) と、デバイスのパラメータ。
         /// 例: `envelope-set master song track_mix/volume_db 0:0 64:-60`
+        ///
+        /// target を `macro/<ラック>.<マクロ>` (`macro/1.2` か `macro/id:30`) にすると、1 本の線が、そのマクロの先のすべてを、それぞれの範囲で動かす。
+        /// 値はマクロの位置 (0 から 1)。同じクリップか曲に先の線があれば、そこだけは、その線が動かす。例: `envelope-set 1 song macro/1.2 0:0 16:1`
         EnvelopeSet {
             track: HostRef,
             scene: LineHomeRef,
-            target: EnvelopeTargetRef,
+            target: LineTargetRef,
             /// 点 (拍の順)。1 つは要る
             points: Vec<EnvelopePoint>,
         },
@@ -647,20 +651,20 @@ commands! {
         EnvelopeClear {
             track: HostRef,
             scene: LineHomeRef,
-            target: EnvelopeTargetRef,
+            target: LineTargetRef,
         },
         /// エンベロープに点を足す。同じ拍に点があれば置き換え、エンベロープがなければ作る。scene は、曲の時間の線なら `song`
         EnvelopeSetPoint {
             track: HostRef,
             scene: LineHomeRef,
-            target: EnvelopeTargetRef,
+            target: LineTargetRef,
             point: EnvelopePoint,
         },
         /// エンベロープの点を動かす。point は番号 (1 始まり、拍の順)。ほかの点を越えると、番号が替わる。次の点までの動き方は変わらない。scene は、曲の時間の線なら `song`
         EnvelopeMovePoint {
             track: HostRef,
             scene: LineHomeRef,
-            target: EnvelopeTargetRef,
+            target: LineTargetRef,
             point: usize,
             beat: f64,
             #[cfg_attr(feature = "cli", arg(allow_hyphen_values = true))]
@@ -670,7 +674,7 @@ commands! {
         EnvelopeRemovePoint {
             track: HostRef,
             scene: LineHomeRef,
-            target: EnvelopeTargetRef,
+            target: LineTargetRef,
             point: usize,
         },
     }
@@ -1111,7 +1115,8 @@ commands! {
             first: DeviceRef,
             last: DeviceRef,
         },
-        /// ラックをほどく。デバイスは、同じ場所に残る。音が変わらないとき (チェーンが 1 本で、0 dB で、ミュートしていない) だけできる
+        /// ラックをほどく。デバイスは、同じ場所に残る。音が変わらないとき (チェーンが 1 本で、0 dB で、ミュートしていない) だけできる。
+        /// マクロを動かす線は、先ごとの線に書き出される (クリップか曲の線が上限を超えるなら、断る)
         RackUngroup { track: HostRef, rack: RackRef },
         /// ラックを、中のデバイスごと消す。rack は前からの番号 (1 始まり) か id:<n>。一覧は show の racks
         RackRemove { track: HostRef, rack: RackRef },
@@ -1265,7 +1270,7 @@ commands! {
             lfo: LfoRef,
             seed: u32,
         },
-        /// LFO が target を動かす量を決める。まだ動かしていなければ、足す。target の書き方は envelope-set と同じ (線の引ける値だけ)。
+        /// LFO が target を動かす量を決める。まだ動かしていなければ、足す。target の書き方は envelope-set と同じ (線の引ける値だけ。マクロは指せない)。
         /// depth は、つまみの端から端までを 1 とした割合 (-1 から 1。負なら逆向き)。もとの値 (手の上書き、なければエンベロープ、なければ
         /// つまみ) に足し、全部の LFO を足してから範囲に収める。つまみの値もエンベロープも変わらない。例: `lfo-set-depth 1 1 device_param/4/cutoff_hz 0.2`
         LfoSetDepth {

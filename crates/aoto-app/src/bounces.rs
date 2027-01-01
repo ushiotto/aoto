@@ -10,8 +10,8 @@
 use aoto_core::{
     tidy_name, AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError,
     EnvelopePoint, FollowAction, FollowDeed, FollowUnit, Host, Identity, Launch, LineHomeRef,
-    MixParam, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track, TrackId, TrackRef,
-    MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
+    LineTarget, MixParam, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track,
+    TrackId, TrackRef, MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
 use aoto_engine::{
     render_extent, song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats, Tail,
@@ -380,10 +380,10 @@ impl Bouncing {
                     b: own.b,
                     chance_b: own.chance_b,
                 }));
-                let is_here = |target: &Automated| match target {
-                    Automated::DeviceParam { .. } => false,
-                    Automated::TrackMix { .. } => true,
-                    Automated::SendLevel { to } => now.sends.iter().any(|send| send.to == *to),
+                let is_here = |target: &LineTarget| match target {
+                    LineTarget::DeviceParam { .. } | LineTarget::Macro { .. } => false,
+                    LineTarget::TrackMix { .. } => true,
+                    LineTarget::SendLevel { to } => now.sends.iter().any(|send| send.to == *to),
                 };
                 let lines = sounding(clip).filter(|own| is_here(&own.target));
                 all.extend(lines.map(|own| Command::EnvelopeSet {

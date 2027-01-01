@@ -2,12 +2,13 @@
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
 import type { Host } from "./Host";
+import type { NoMacro } from "./NoMacro";
 import type { TrackId } from "./TrackId";
 
 /**
  * 手で上書きした値 1 つ。
  */
-export type Override = { track: Host<TrackId>, target: EnvelopeTarget<DeviceId, TrackId>, 
+export type Override = { track: Host<TrackId>, target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, 
 /**
  * どの起動のあいだか ([`crate::LaunchRequest::launch`])。曲なら、曲に戻した依頼のもの (1 度も離れていなければ 0)。
  */

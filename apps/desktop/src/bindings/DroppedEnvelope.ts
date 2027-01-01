@@ -2,6 +2,7 @@
 import type { ClipId } from "./ClipId";
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
+import type { MacroId } from "./MacroId";
 import type { TrackId } from "./TrackId";
 
 /**
@@ -15,4 +16,4 @@ clip: ClipId,
 /**
  * もとのトラック。
  */
-track: TrackId, target: EnvelopeTarget<DeviceId, TrackId>, };
+track: TrackId, target: EnvelopeTarget<DeviceId, TrackId, MacroId>, };

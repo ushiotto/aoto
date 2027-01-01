@@ -35,11 +35,12 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::envelope::{order, Automated};
+use crate::envelope::order;
 use crate::ids::{Host, InvalidSelector, LfoId, TrackId};
 use crate::mixer::Master;
 use crate::parameters::{Automation, ParamValue};
 use crate::project::{Project, SameBits, Track};
+use crate::target::Automated;
 
 /// トラック 1 つの LFO の数の上限。
 pub const MAX_LFOS_PER_TRACK: usize = 8;
@@ -272,10 +273,10 @@ impl Lfo {
             if !(-1.0..=1.0).contains(depth) {
                 return Err(LfoError::Depth { found: *depth });
             }
-            if before.is_some_and(|before| before >= order(target)) {
+            if before.is_some_and(|before| before >= order(target.into())) {
                 return Err(LfoError::Unsorted { target });
             }
-            before = Some(order(target));
+            before = Some(order(target.into()));
         }
         Ok(())
     }
@@ -291,9 +292,9 @@ impl Lfo {
     pub(crate) fn aim(&mut self, target: Automated, depth: Option<f32>) {
         self.targets.retain(|own| own.target != target);
         if let Some(depth) = depth {
-            let place = order(target);
+            let place = order(target.into());
             let mut at = self.targets.iter();
-            let at = at.position(|own| order(own.target) > place);
+            let at = at.position(|own| order(own.target.into()) > place);
             let at = at.unwrap_or(self.targets.len());
             self.targets.insert(at, LfoTarget { target, depth });
         }
