@@ -248,6 +248,24 @@ fn changes_up_to_the_end_of_the_file_are_replaced_and_the_later_ones_stay() {
     assert_eq!(desk.tempos(), wanted);
 }
 
+/// ファイルの変化と重ならない、あいだの変化も、1 つ残らず消える。
+#[test]
+fn no_change_of_the_song_stays_between_those_of_the_file() {
+    let own = file(PPQ, &[(0, SLOW), (1_920, FAST)], 3_840);
+    for at in [0.0, 2.0] {
+        let mut desk = Desk::new();
+        for own in [1.0, 2.5, 6.5] {
+            desk.change(at + own, 200.0);
+        }
+        let placed = desk.import(&own, Some(SongPosition::Beats(at)));
+        let tempos = placed.expect("placed").tempos.expect("tempos");
+        assert_eq!(tempos.replaced, 3);
+        let found = desk.tempos();
+        assert_eq!(found[found.len() - 2..], [(at, 60.0), (at + 4.0, 120.0)]);
+        assert_eq!(found.len(), if at > 0.0 { 3 } else { 2 });
+    }
+}
+
 /// ファイルの最後の変化が、残る曲の変化と同じところか、すぐ手前に来たら、曲のものが残る。
 #[test]
 fn the_song_keeps_its_change_where_the_last_one_of_the_file_would_crowd_it() {

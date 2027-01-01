@@ -177,11 +177,11 @@ fn spread(steps: &[(Beats, u32)]) -> Vec<(Beats, f64)> {
     };
     loop {
         let close = at.saturating_add(MIN_TEMPO_STRETCH);
-        // 区切りの中の時間。整数で足すので、丸めない。
+        // 区切りの中の時間。整数で足すので、丸めない。ちょうど終わりで変わるものも入れてよい: 時間は変わらず、次の区切りのテンポになる。
         let mut spent = 0_u128;
         let mut from = at;
         let mut crowded = false;
-        while let Some((next, after)) = rest.next_if(|own| own.0 < close) {
+        while let Some((next, after)) = rest.next_if(|own| own.0 <= close) {
             spent += u128::from(next.ticks() - from.ticks()) * u128::from(micros);
             (from, micros, crowded) = (next, after, true);
         }
@@ -193,10 +193,6 @@ fn spread(steps: &[(Beats, u32)]) -> Vec<(Beats, f64)> {
             )]
             let mean = spent as f64 / MIN_TEMPO_STRETCH.ticks() as f64;
             found.push((at, bpm(mean)));
-            // ちょうど区切りの終わりで変わるなら、次はそこから。
-            if let Some((_, after)) = rest.next_if(|own| own.0 == close) {
-                micros = after;
-            }
             at = close;
             continue;
         }
