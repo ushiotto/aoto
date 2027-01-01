@@ -1,7 +1,7 @@
 //! 編集を実行して、書き留める。
 
 use crate::{App, Error};
-use aoto_core::{Command, CommandClass, Position};
+use aoto_core::{Command, CommandClass, Hand, Position};
 use aoto_file::recovery::Entry;
 
 use crate::writing::Touching;
@@ -168,6 +168,20 @@ impl App {
         };
         self.turn_knobs(touching, since);
         self.after_touching(touching, since, heard);
+        self.take_touched(touching);
         Ok(())
+    }
+
+    /// 動いた手は、しまってある値のところで止まっても、線からつまみを取る。値を変えた手は、編集がもう取っている。
+    fn take_touched(&mut self, touching: Touching<'_>) {
+        let moved = |own: &&Hand| {
+            touching
+                .moves
+                .iter()
+                .any(|at| at.command == own.command + 1)
+        };
+        let hands = self.document.session().hands().iter();
+        let hands: Vec<Hand> = hands.filter(moved).copied().collect();
+        self.document.take_over(&hands);
     }
 }

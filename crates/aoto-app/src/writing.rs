@@ -377,6 +377,11 @@ impl App {
         (writing != Writing::default()).then(|| Box::new(writing))
     }
 
+    /// 音声スレッドが最後に書いた位置。
+    pub(crate) fn heard(&self) -> Option<Heard> {
+        self.sound.playhead(&self.document)
+    }
+
     /// つまみの動きを書くことになっているなら、いまの時刻 (UNIX 時刻のミリ秒)。
     pub(crate) fn writing_clock(&self) -> Option<u64> {
         let armed = self.document.session().runtime().is_writing();

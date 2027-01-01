@@ -227,9 +227,10 @@ fn two_encoders_on_one_target_add_up_in_one_step_of_undo() {
     assert_eq!(stage.pan(), 0.5);
 }
 
-/// 線が動かしている先は、線のいまの値からではなく、しまってある値 (画面のつまみが出しているもの) から数える。触ったところから、手の上書き。
+/// 音声の流れがなければ、線がいまどこか分からないので、しまってある値から数える。触ったところから、手の上書き。流れがあるときは
+/// `surface_lines.rs`。
 #[test]
-fn an_encoder_on_a_line_counts_from_the_stored_value() {
+fn an_encoder_on_a_line_counts_from_the_stored_value_without_a_stream() {
     let mut stage = Stage::new(&[("1/cc-twos/16", PAN)]);
     // 曲の線は、止まっていても動かしている。
     stage.edit(Command::EnvelopeSet {

@@ -43,6 +43,7 @@ use crate::mixer::MixParam;
 use crate::parameters::{ParamError, ParamId, ParamValue, Range, Scaling};
 use crate::project::{Project, SameBits};
 use crate::routing::RoutingError;
+use crate::target::LineTarget;
 use crate::value_error::ValueError;
 
 pub use source::{control_of, share_of, share_of_pair, MapControl, MapSource};
@@ -515,9 +516,38 @@ impl Mapping {
     /// 先のいまの値の、範囲の中の位置 (0 から 1。範囲の外の値は、近いほうの端)。操作の割り当てか、先がなければ `None`。
     #[must_use]
     pub fn place(&self, project: &Project) -> Option<f64> {
+        self.place_of(self.current(project)?)
+    }
+
+    /// 先の値が `value` のときの、範囲の中の位置 ([`place`](Self::place))。
+    #[must_use]
+    pub fn place_of(&self, value: ParamValue) -> Option<f64> {
         let (dial, range) = (self.target.dial()?, self.range?);
-        let current = self.current(project)?;
-        Some(dial.share(range, Self::number_of(dial, current)?))
+        Some(dial.share(range, Self::number_of(dial, value)?))
+    }
+
+    /// 先を、線の先として。操作の割り当てなら `None`。
+    #[must_use]
+    pub fn line_target(&self) -> Option<(Host<TrackId>, LineTarget)> {
+        Some(match self.target {
+            MapTarget::DeviceParam {
+                track,
+                device,
+                param,
+            } => (track, LineTarget::DeviceParam { device, param }),
+            MapTarget::TrackMix { track, param } => {
+                (Host::Track(track), LineTarget::TrackMix { param })
+            }
+            MapTarget::SendLevel { track, to } => {
+                (Host::Track(track), LineTarget::SendLevel { to })
+            }
+            MapTarget::MasterVolume => {
+                let param = MixParam::VolumeDb;
+                (Host::Master, LineTarget::TrackMix { param })
+            }
+            MapTarget::Macro { track, r#macro } => (track, LineTarget::Macro { r#macro }),
+            _ => return None,
+        })
     }
 
     /// 値の数。選択肢なら、番号 (1 始まり)。
