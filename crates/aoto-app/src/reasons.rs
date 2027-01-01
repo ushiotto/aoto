@@ -25,6 +25,7 @@ use crate::exports::RenderError;
 use crate::midi_export::MidiExportError;
 use crate::midi_files::MidiFileError;
 use crate::presets::Misfit;
+use crate::samples::status_of;
 use crate::slices::SliceError;
 use crate::table_cuts::TableCutError;
 use crate::{Error, Stopped};
@@ -382,7 +383,12 @@ fn render(error: &RenderError) -> Option<AppReason> {
         }
         RenderError::StemsNeedFolder { .. } => Some(AppReason::StemsNeedFolder),
         RenderError::File(error) => export(error),
+        RenderError::SoundNotRead { name, why } => Some(AppReason::SoundNotRead {
+            name: name.clone(),
+            why: status_of(*why),
+        }),
         RenderError::TooLong { .. }
+        | RenderError::SoundLate { .. }
         | RenderError::Position(_)
         | RenderError::Length
         | RenderError::Tail

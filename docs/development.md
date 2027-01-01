@@ -440,6 +440,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | サンプルは、台帳と合うものだけが鳴る。ない・壊れた・大きすぎるものは、無音と状態になる | `aoto-file/tests/samples.rs`、`aoto-app/tests/assets/samples.rs` | 3 |
 | 長い音の塊は、どう切って読んでも、まるごと読んだ音の同じところと 1 ビットも違わない。確かめたあとで替わった中身は、どこが替わっても渡さない。聞くあいだに持つのは塊 1 つぶん | `aoto-pcm/src/pieces/tests.rs`、`aoto-file/tests/samples.rs`、`aoto-pcm/tests/survey_memory.rs` | 3 |
 | 塊から鳴らすクリップは、塊が間に合えば、まるごとの音と 1 ビットも違わない (高さ・ループ・フェード・テンポの変化・途中から・ブロックの切り方のどれでも)。遅れても段差はなく、位置はずれず、欠けた数だけ数える。先に貸す塊と、発音の頼む塊だけで足りる。音声スレッドは、借りても返しても確保も解放もしない | `aoto-engine/tests/streamed.rs`、`tests/streamed_realtime.rs`、`src/larder/tests.rs` | 3 |
+| 上限に入らない音の書き出しは、まるごと置けたときと 1 バイトも違わない。塊は鳴る少し前に読み、ためこまない。途中で読めなくなれば、何も書かない。いま鳴る音は、書き出しでも鳴る。少しずつ読んだ音は、答えが名前を言う | `aoto-engine/tests/streamed_export.rs`、`aoto-app/src/samples.rs` の `nothing_heard_today_falls_silent_in_an_export`、`aoto-app/tests/assets/samples/streamed.rs` | 3 |
 | 逐次書き出しの WAV と JSON が旧方式に一致 | `aoto-harness/tests/golden_audio.rs` の `streamed_export_matches_legacy_wav_and_json` | 3 |
 | 音が意図せず変わらない | `aoto-harness/tests/golden_audio.rs` (音の指紋) | 3 |
 | 鳴らしながら編集したチェーンの音 (バイパス、並べ替え、挿す・抜く、余韻、動く値、つなぎの途中の編集、鳴らし直し) を、エフェクトの種類ごとに、1 ビットも変えない | `aoto-harness/tests/migrated_audio.rs` (`migrated/edited.rs`) | 3 |

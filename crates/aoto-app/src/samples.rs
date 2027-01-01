@@ -17,7 +17,7 @@
 //! # 大きさの上限
 //!
 //! いま要る音 (起動していないクリップの音も: 起動したら、その場で鳴るように) は、合わせて上限 (アプリでは [`SAMPLE_BUDGET_BYTES`]) まで。トラックの順に入るだけ入れ、入らないものは読まずに
-//! `over_budget` と言う。大きさは台帳の値から決めるので、読めた順にも、読めなかった音があるかにもよらず、書き出しと同じ答えになる
+//! `over_budget` と言う。書き出しだけは、入らないクリップの音も、少しずつ読んで鳴らす ([`share`]、[`Gathered`])。大きさは台帳の値から決めるので、読めた順にも、読めなかった音があるかにもよらず、開き直しても同じ答えになる
 //! (台帳の値が実物と違う参照の音は、読み込まれない)。
 //!
 //! いま使っていない音は、同じ上限の余りにだけ残す。取り替えのあいだは、前の音をまだ誰かが鳴らしていることがあるので、置き場
@@ -30,17 +30,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use aoto_core::{AssetId, AssetSource, Identity, Need, Project};
-use aoto_file::{AssetCheck, AssetFolder, Disk, Progress, Unloaded};
+use aoto_core::{AssetId, AssetSource, Clip, Identity, Need, Project};
+use aoto_file::{AssetCheck, Progress, Unloaded};
 use aoto_ipc::{SampleForm, SampleState, SampleStatus};
 use aoto_pcm::table::WavetableError;
 use aoto_pcm::{Cut, Pcm, Refused, Room, Samples, Shelf, SoundKey, Table};
 
 use crate::jobs::{self, AssetsOf};
+
+mod gathered;
+
+pub(crate) use gathered::gather_until;
+pub use gathered::{gather, Gathered};
 
 /// プロジェクトが 1 度に使える、読み込んだ音の大きさ (バイト)。48 kHz のステレオで約 23 分。
 pub const SAMPLE_BUDGET_BYTES: u64 = 512 << 20;
@@ -275,26 +279,79 @@ fn needed(project: &Project) -> Vec<Wanted<'_>> {
         .collect()
 }
 
-/// 中身が `content` の音が、`project` の使う音の上限に入るか。
+/// 中身が `content` の音が、`project` を鳴らしながら使う音の上限に入るか。
 pub(crate) fn has_room_for(project: &Project, content: &Identity) -> bool {
     let fits = fitting(project, SAMPLE_BUDGET_BYTES);
     let mut sounds = fits.iter().filter(|wanted| !wanted.key.is_table());
     sounds.any(|wanted| wanted.source.content == *content)
 }
 
-/// 使っているもののうち、上限 `budget` に入るもの。
-fn fitting(project: &Project, budget: u64) -> Vec<Wanted<'_>> {
-    let mut left = budget;
-    let mut fits = needed(project);
-    fits.retain(|wanted| {
-        let rest = left.checked_sub(wanted.key.bytes());
-        left = rest.unwrap_or(left);
-        rest.is_some()
-    });
-    fits
+/// 何のために分けるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum For {
+    /// 鳴らしながら。少しずつ読む相手がまだいないので (#143 の途中)、入らない音は鳴らない。
+    Playing,
+    /// 書き出すため。入らないクリップは、少しずつ読む。
+    Export,
 }
 
-const fn status_of(why: Unloaded) -> SampleStatus {
+/// 使っているもののうち、鳴らせるもの。どちらにもなければ、上限に入らない。
+#[derive(Default)]
+struct Share<'a> {
+    /// まるごと置くもの。
+    whole: Vec<Wanted<'a>>,
+    /// 少しずつ読んで鳴らすもの。
+    streamed: Vec<Wanted<'a>>,
+}
+
+/// まるごと置かなければ鳴らせない音: サンプラー、パッド、表、伸び縮みさせるクリップが使うもの。
+fn whole_only(project: &Project) -> BTreeSet<SoundKey> {
+    let clips = project.tracks.iter().flat_map(|track| {
+        let slots = track.clips.iter().flatten();
+        slots.chain(track.song.iter().map(|own| &own.clip))
+    });
+    let warped = clips
+        .filter_map(Clip::audio)
+        .filter(|own| own.warped().is_some());
+    let warped = warped.map(|own| Need::Sound(own.asset));
+    let played = project.tracks.iter().flat_map(aoto_core::Track::played);
+    let needs = played.chain(warped);
+    needs
+        .filter_map(|need| Some(Wanted::of(project, need)?.key))
+        .collect()
+}
+
+/// 上限 `budget` を、使っているもので分ける。文書だけから決まり、読めた順にはよらない。
+///
+/// すべて入るなら、すべてまるごと置く。入らなければ、書き出しでは、まるごと要るものが先 (トラックの順)、残りに、そうでないクリップの音を短い順に置き、
+/// あふれたクリップは少しずつ読む: まるごと要るものだけで上限を超えないかぎり、どの音も鳴る。
+fn share(project: &Project, budget: u64, why: For) -> Share<'_> {
+    let mut wanted = needed(project);
+    let whole_only = whole_only(project);
+    let streams = |wanted: &Wanted<'_>| !whole_only.contains(&wanted.key);
+    if why == For::Export {
+        // まるごと要るもののあいだの順は変わらない。
+        wanted.sort_by_key(|own| streams(own).then(|| own.key.bytes()));
+    }
+    let mut left = budget;
+    let mut share = Share::default();
+    for own in wanted {
+        if let Some(rest) = left.checked_sub(own.key.bytes()) {
+            left = rest;
+            share.whole.push(own);
+        } else if why == For::Export && streams(&own) {
+            share.streamed.push(own);
+        }
+    }
+    share
+}
+
+/// 鳴らしながら使うもののうち、上限 `budget` に入るもの。
+fn fitting(project: &Project, budget: u64) -> Vec<Wanted<'_>> {
+    share(project, budget, For::Playing).whole
+}
+
+pub(crate) const fn status_of(why: Unloaded) -> SampleStatus {
     match why {
         Unloaded::Missing => SampleStatus::Missing,
         Unloaded::Damaged => SampleStatus::Damaged,
@@ -304,17 +361,15 @@ const fn status_of(why: Unloaded) -> SampleStatus {
     }
 }
 
-/// 使っている音の状態。`ask` は、上限に入る音の状態。
+/// 使っている音の状態。`ask` は、上限に入るのに `samples` にない音の状態。
 fn states(
     project: &Project,
-    budget: u64,
+    share: &Share<'_>,
     samples: &Samples,
     ask: impl Fn(&SoundKey) -> SampleStatus,
 ) -> Vec<SampleState> {
-    let fits: BTreeSet<SoundKey> = fitting(project, budget)
-        .into_iter()
-        .map(|wanted| wanted.key)
-        .collect();
+    let fits = share.whole.iter().chain(&share.streamed);
+    let fits: BTreeSet<SoundKey> = fits.map(|wanted| wanted.key).collect();
     let needs = project.tracks.iter().flat_map(aoto_core::Track::sounds);
     let used = needs.filter_map(|need| Wanted::of(project, need));
     // アセットの順。1 つを両方に使っていれば、音、表の順に 2 つ。
@@ -324,6 +379,7 @@ fn states(
         .collect();
     let state = |wanted: Wanted<'_>| {
         let Wanted { asset, source, key } = wanted;
+        let long = samples.streamed(source).filter(|_| !key.is_table());
         let (form, broken) = if key.is_table() {
             let table = samples.table(source);
             (SampleForm::Table, table.map(Table::broken_samples))
@@ -336,11 +392,12 @@ fn states(
             form,
             state: match broken {
                 Some(_) => SampleStatus::Ready,
+                None if long.is_some() => SampleStatus::Streamed,
                 None if fits.contains(&key) => ask(&key),
                 None => SampleStatus::OverBudget,
             },
             bytes: key.bytes(),
-            broken_samples: broken.unwrap_or(0),
+            broken_samples: broken.or(long.map(|own| own.broken_samples())).unwrap_or(0),
         }
     };
     used.into_values().map(state).collect()
@@ -350,13 +407,18 @@ impl Library {
     pub(crate) const fn new() -> Self {
         Self {
             shelf: Shelf::new(0),
-            budget: 0,
+            budget: SAMPLE_BUDGET_BYTES,
             loader: None,
             running: None,
             failed: BTreeMap::new(),
             waiting: false,
             look_again: false,
         }
+    }
+
+    /// いま要る音の、合わせた上限 (バイト)。
+    pub(crate) const fn budget(&self) -> u64 {
+        self.budget
     }
 
     /// 読み込みを `loader` に任せる。いま要る音は、合わせて `budget` バイトまで。
@@ -384,7 +446,8 @@ impl Library {
         if self.loader.is_none() {
             return Vec::new();
         }
-        states(project, self.budget, samples, |key| {
+        let share = share(project, self.budget, For::Playing);
+        states(project, &share, samples, |key| {
             let running = self.running.as_ref();
             match self.failed.get(key) {
                 _ if running.is_some_and(|running| running.reads(key)) => SampleStatus::Loading,
@@ -585,72 +648,133 @@ impl Library {
     }
 }
 
-/// アプリなしで (ファイルの書き出しのために) 読み込んだ音。
-pub struct Gathered {
-    // 捨てる順: 先に借りたものを返し、置き場が最後に解放する。
-    samples: Samples,
-    states: Vec<SampleState>,
-    _shelf: Shelf,
-}
-
-impl Gathered {
-    /// 鳴らす側に渡す音。写したものは、これより先に手放す (残っていると、その音のメモリは返らない)。
-    #[must_use]
-    pub const fn samples(&self) -> &Samples {
-        &self.samples
-    }
-
-    /// 使っている音の状態。[`SampleStatus::Ready`] でないものは、鳴らない。
-    #[must_use]
-    pub fn states(&self) -> &[SampleState] {
-        &self.states
-    }
-}
-
-/// `project` のサンプラーとオーディオクリップが鳴らす音を、音声ファイルのフォルダ `folder` ([`aoto_ipc::View::asset_folder`]) からすべて読む。
-/// 上限 `budget` と、読めないときの扱いは、アプリと同じ。読み終わるまで返らない。
-#[must_use]
-pub fn gather(project: &Project, folder: Option<&Path>, budget: u64) -> Gathered {
-    let mut shelf = Shelf::new(budget);
-    let mut failed = BTreeMap::new();
-    let folder = folder.map(|path| AssetFolder::at(&Disk, path));
-    let fits = fitting(project, budget);
-    for Wanted { source, key, .. } in fits.iter().copied() {
-        let loaded = match &folder {
-            Some(Ok(folder)) => folder.load(&Disk, source, &Progress::default()),
-            Some(Err(_)) => Err(Unloaded::Unreadable),
-            None => Err(Unloaded::Missing),
-        };
-        let loaded = loaded.and_then(|pcm| Fetched::of(&key, pcm));
-        let stored = loaded.and_then(|own| {
-            let room = shelf.reserve(key.bytes());
-            let stored = room.and_then(|room| own.store(&mut shelf, room, &key));
-            stored.map_err(|_| Unloaded::NoMemory)
-        });
-        if let Err(why) = stored {
-            failed.insert(key, why);
-        }
-    }
-    let samples = shelf.lend(fits.iter().map(|wanted| wanted.key));
-    let states = states(project, budget, &samples, |key| {
-        let why = failed.get(key).copied();
-        status_of(why.unwrap_or(Unloaded::Unreadable))
-    });
-    Gathered {
-        samples,
-        states,
-        _shelf: shelf,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::sync::mpsc::channel;
 
     use aoto_core::{Command, Session};
+    use aoto_file::Disk;
+    use proptest::prelude::*;
 
     use super::*;
+
+    /// 使い方 1 つ: 長さ (フレーム) と、サンプラーか、ワープのあるクリップか、ないクリップか、同じ音のサンプラーとクリップか。
+    fn project_of(uses: &[(u64, u8)]) -> Project {
+        let mut session = Session::default();
+        let run = |session: &mut Session, command: Command| {
+            session.dispatch(&command).expect("command");
+            session.project().tracks.len()
+        };
+        let own = &mut session;
+        let scene = Command::SceneAdd {
+            name: "A".to_owned(),
+        };
+        run(own, scene);
+        for (index, (frames, how)) in uses.iter().enumerate() {
+            let mark = u8::try_from(index + 1).expect("small");
+            let source = Box::new(AssetSource {
+                name: format!("{mark}.wav"),
+                content: Identity::from_digest(1_000_000, [mark; 32]),
+                channels: 1,
+                sample_rate: 48_000,
+                frames: *frames,
+            });
+            run(own, Command::AssetAdd { source });
+            let asset = index + 1;
+            let name = "T".to_owned();
+            if matches!(how, 0 | 3) {
+                let track = run(own, Command::TrackAdd { name: name.clone() }).into();
+                let asset = asset.into();
+                run(own, Command::TrackSetSample { track, asset });
+            }
+            if matches!(how, 1..=3) {
+                let track = run(own, Command::AudioTrackAdd { name });
+                let clip = Command::ClipSetAudio {
+                    track: track.into(),
+                    scene: 1.into(),
+                    asset: asset.into(),
+                    name: None,
+                };
+                run(own, clip);
+                if *how == 1 {
+                    let warp = Command::ClipSetWarpTempo {
+                        track: track.into(),
+                        scene: 1.into(),
+                        bpm: 100.0,
+                    };
+                    run(own, warp);
+                }
+            }
+        }
+        session.project().clone()
+    }
+
+    fn keys(own: &[Wanted<'_>]) -> BTreeSet<SoundKey> {
+        own.iter().map(|own| own.key).collect()
+    }
+
+    proptest! {
+        #![proptest_config(aoto_cases::usual(256))]
+
+        /// いま鳴る音は、書き出しでも鳴る。鳴らなくなりうるのは、まるごと要るものだけで上限を超えるときの、まるごと要るものだけ。
+        /// すべて入るなら、何も変わらない。まるごと置くものは、いつも上限まで。
+        #[test]
+        fn nothing_heard_today_falls_silent_in_an_export(
+            uses in prop::collection::vec((1_u64..40_000, 0_u8..4), 1..9),
+            budget in 1_000_u64..400_000,
+        ) {
+            let project = project_of(&uses);
+            let live = share(&project, budget, For::Playing);
+            prop_assert!(live.streamed.is_empty());
+            let today = keys(&live.whole);
+            let Share { whole, streamed } = share(&project, budget, For::Export);
+            // 何番めの音かは、中身に書いてある。
+            let only = needed(&project).into_iter().filter(|own| {
+                let index = own.source.name.trim_end_matches(".wav").parse::<usize>();
+                uses[index.expect("number") - 1].1 != 2
+            });
+            let only: BTreeSet<_> = only.map(|own| own.key).collect();
+            let bytes = |keys: &BTreeSet<SoundKey>| keys.iter().map(SoundKey::bytes).sum::<u64>();
+            let (whole, streamed) = (keys(&whole), keys(&streamed));
+            let all = keys(&needed(&project));
+            prop_assert!(bytes(&whole) <= budget);
+            prop_assert!(whole.is_disjoint(&streamed) && streamed.is_disjoint(&only));
+            if bytes(&all) <= budget {
+                prop_assert_eq!(&whole, &all);
+                prop_assert_eq!(&today, &all);
+            }
+            let heard: BTreeSet<_> = whole.union(&streamed).copied().collect();
+            let silent: BTreeSet<_> = all.difference(&heard).copied().collect();
+            prop_assert!(silent.is_subset(&only));
+            if bytes(&only) <= budget {
+                prop_assert!(silent.is_empty());
+            }
+            // そうでないクリップは、短いものから、まるごと置く。
+            let plain = whole.difference(&only).map(SoundKey::bytes).max();
+            prop_assert!(streamed.iter().all(|own| plain.is_none_or(|most| own.bytes() >= most)));
+        }
+    }
+
+    /// 1 本めのトラックの長いクリップが、いまは 2 本めのサンプラーを黙らせている。書き出しでは、両方が鳴る。
+    #[test]
+    fn a_long_clip_makes_room_for_a_sampler_behind_it() {
+        let project = project_of(&[(30_000, 2), (20_000, 0)]);
+        let bytes: Vec<_> = needed(&project).iter().map(|own| own.key.bytes()).collect();
+        let budget = bytes[0].max(bytes[1]) + 100;
+        let marks = |own: &[Wanted<'_>]| -> Vec<String> {
+            own.iter().map(|own| own.source.name.clone()).collect()
+        };
+        assert_eq!(
+            marks(&share(&project, budget, For::Playing).whole),
+            ["1.wav"]
+        );
+        let Share { whole, streamed } = share(&project, budget, For::Export);
+        assert_eq!(
+            (marks(&whole), marks(&streamed)),
+            (vec!["2.wav".to_owned()], vec!["1.wav".to_owned()])
+        );
+    }
 
     /// メモリを確保できなかった音は、ファイルが変わらなくても、置き場が空いたら読み直す。空くまでは、読み直しを繰り返さない。
     #[test]

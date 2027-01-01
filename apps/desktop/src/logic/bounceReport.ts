@@ -2,7 +2,7 @@
 import type { BounceReport, DocumentId, Revision, View } from "../types";
 import { BOUNCE_LIMITS } from "../parameters";
 import { aftermathText } from "./aftermath";
-import { formatLength, type ExportNews } from "./exportReport";
+import { formatLength, streamedText, type ExportNews } from "./exportReport";
 import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
 import type { Chosen } from "./slots";
@@ -86,21 +86,24 @@ const pacedAs = ({ scene, tempo }: BounceReport): string[] => [
 export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
   if ("why" in end) return { text: `${end.from} をバウンスできませんでした`, notes: [], warnings: [end.why] };
   const { report, name, lost, changing } = end;
-  const { peak_db: peak, samples_over_0db: over, cut_off_db: cut } = report;
+  const { peak_db: peak, samples_over_0db: over, cut_off_db: cut, streamed = [] } = report;
   return {
     text: [
       `${name} を作りました`,
       formatLength(report.frames / report.sample_rate),
       peak === null ? "無音" : `ピーク ${db(peak)}`,
     ].join(" · "),
-    notes: latest
-      ? [
-          ...(changing ? pacedAs(report) : []),
-          ...keptAs(report),
-          ...(lost === null ? [] : [lost]),
-          "Undo 1 回で戻る (音声ファイルは残る)",
-        ]
-      : [],
+    notes: [
+      ...(latest
+        ? [
+            ...(changing ? pacedAs(report) : []),
+            ...keptAs(report),
+            ...(lost === null ? [] : [lost]),
+            "Undo 1 回で戻る (音声ファイルは残る)",
+          ]
+        : []),
+      ...(streamed.length === 0 ? [] : [streamedText(streamed.length, streamed)]),
+    ],
     warnings: [
       ...(over > 0 ? [`0 dB を超えた値が ${over} 個 (音声ファイルには、そのまま入っています)`] : []),
       ...(cut === undefined

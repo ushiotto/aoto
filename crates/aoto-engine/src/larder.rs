@@ -18,6 +18,7 @@
 //!   読む側。
 //! - **終わるとき。** [`Larder`] を捨てると、持っている塊をすべて返す。先に [`Keeper`] を捨てたときだけは、`Larder` を捨てるスレッドが解放する。
 
+pub(crate) mod feed;
 pub(crate) mod starts;
 
 use std::cell::{Cell, RefCell};
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 
 use aoto_core::MAX_TRACKS;
 use aoto_pcm::{Piece, SoundKey};
+pub use feed::Late;
 use rtrb::{Consumer, Producer, RingBuffer};
 pub use starts::starts;
 
@@ -64,13 +66,16 @@ const MISSED: usize = 2 * MAX_TRACKS;
 enum Order {
     Lend(Place, Piece, Stay),
     Recall(Place),
+    /// 返さずに、置いておく。
+    Keep(Place),
 }
 
-/// 貸した塊が、返してと頼んであるか。
+/// 貸した塊を、どう頼んであるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lent {
-    Out,
-    Recalled,
+    Kept,
+    /// 要らなくなったら、返すことになっている。
+    Leaving,
 }
 
 /// 貸せなかった理由。塊は、手もとに戻る。
@@ -112,22 +117,37 @@ impl Keeper {
         }
         match self.orders.push(Order::Lend(place, piece, stay)) {
             Ok(()) => {
-                self.lent.insert(place, Lent::Out);
+                let lent = match stay {
+                    Stay::Kept => Lent::Kept,
+                    Stay::Passing => Lent::Leaving,
+                };
+                self.lent.insert(place, lent);
                 Ok(())
             }
             Err(rtrb::PushError::Full(Order::Lend(_, piece, _))) => Err(NotLent::Full(piece)),
             // 入れたものが、そのまま戻る。
-            Err(rtrb::PushError::Full(Order::Recall(_))) => Ok(()),
+            Err(rtrb::PushError::Full(Order::Recall(_) | Order::Keep(_))) => Ok(()),
         }
     }
 
-    /// 返してと頼む。戻るのは、鳴らなくなってから。貸していないか、もう頼んであれば、何もしない。
+    /// 返してと頼む。戻るのは、鳴らなくなってから。貸していないか、もう返ることになっていれば、何もしない。
     pub fn recall(&mut self, place: &Place) {
-        if let Some(lent) = self.lent.get_mut(place) {
-            if *lent == Lent::Out && self.orders.push(Order::Recall(*place)).is_ok() {
-                *lent = Lent::Recalled;
-            }
+        self.ask(place, Lent::Leaving, Order::Recall);
+    }
+
+    /// 返るはずのものを、やはり置いておく。貸してあるかを返す。入れ違いに返ってくることもある: そうなれば、もう 1 度貸す。
+    pub(crate) fn keep(&mut self, place: &Place) -> bool {
+        self.ask(place, Lent::Kept, Order::Keep)
+    }
+
+    fn ask(&mut self, place: &Place, how: Lent, order: fn(Place) -> Order) -> bool {
+        let Some(lent) = self.lent.get_mut(place) else {
+            return false;
+        };
+        if *lent != how && self.orders.push(order(*place)).is_ok() {
+            *lent = how;
         }
+        true
     }
 
     /// 戻った塊を 1 つ受け取る。
@@ -199,13 +219,8 @@ impl Larder {
                         },
                     );
                 }
-                Order::Recall(place) => {
-                    if let Ok(at) = self.find(&place) {
-                        if let Some(own) = self.held.get_mut(at) {
-                            own.leaving = true;
-                        }
-                    }
-                }
+                Order::Recall(place) => self.mark(&place, true),
+                Order::Keep(place) => self.mark(&place, false),
             }
         }
         let mut at = 0;
@@ -217,6 +232,15 @@ impl Larder {
                 let _ = self.back.push((place, piece));
             } else {
                 at += 1;
+            }
+        }
+    }
+
+    /// 要らなくなったら返すかを決める。もう返したものなら、何もしない。
+    fn mark(&mut self, place: &Place, leaving: bool) {
+        if let Ok(at) = self.find(place) {
+            if let Some(own) = self.held.get_mut(at) {
+                own.leaving = leaving;
             }
         }
     }

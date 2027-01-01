@@ -1,6 +1,6 @@
 //! 音の書き出し: 何を・どれだけ・どの形で ([`Rendering`]) を確かめ、鳴らし、WAV に書く ([`Rendering::write`])。
 //!
-//! 鳴らすのは [`aoto_engine::render_extent`]、書き込みは [`aoto_file::Export`]。ここは、長さと大きさを決めて、両方をつなぐ。
+//! 鳴らすのは [`Gathered::render`]、書き込みは [`aoto_file::Export`]。ここは、長さと大きさを決めて、両方をつなぐ。
 //! 使うメモリは、長さによらない: 音は 2,048 フレームずつ作って、そのつど書く。
 //!
 //! 長さの上限は、1 つの WAV に入る大きさ (4 GiB) だけ。書いてみて分かるのではなく、始める前に断る。
@@ -12,10 +12,8 @@ use std::sync::Arc;
 
 use aoto_audiofile::Format;
 use aoto_core::{Beats, CommandError, Launch, Project, Runtime, SongPosition};
-use aoto_engine::{
-    frame_of, render_extent, song_end, song_frames, Export, Extent, Piece, Play, Tail,
-};
-use aoto_file::{Before, ExportError, Files, Progress};
+use aoto_engine::{frame_of, song_end, song_frames, Export, Extent, Piece, Play, Tail};
+use aoto_file::{Before, ExportError, Files, Progress, Unloaded};
 use aoto_ipc::{
     ExportFormat, ExportOrder, ExportReport, ExportTail, ExportWhat, Job, JobId, JobKind, Request,
     SampleState, SampleStatus, View,
@@ -26,7 +24,7 @@ use crate::ahead::Found;
 use crate::jobs::{AssetsOf, Disk, Line, Stopped};
 use crate::lane::Asked;
 use crate::level::{self, Leveling, Measured, Take, TARGETS};
-use crate::samples::{gather, Gathered, SAMPLE_BUDGET_BYTES};
+use crate::samples::{gather_until, Gathered};
 use crate::song_pace::SongPace;
 use crate::stems;
 use crate::{App, AssetWork, Begun, Error};
@@ -90,6 +88,16 @@ pub enum RenderError {
     FloatDither,
     #[error("sample rate must be between {} and {}", EXPORT_RATES.start(), EXPORT_RATES.end())]
     SampleRate,
+    #[error(
+        "{name} does not fit in memory, so it is read while it plays, and that failed: {why}. \
+         Nothing was written"
+    )]
+    SoundNotRead { name: String, why: Unloaded },
+    #[error(
+        "{name} was not read in time, and {frames} frames of it would be silent. \
+         Nothing was written. This is a fault in aoto"
+    )]
+    SoundLate { name: String, frames: u64 },
     #[error(transparent)]
     File(#[from] ExportError),
     #[error(transparent)]
@@ -320,12 +328,12 @@ impl Rendering<'_> {
         files: impl Files,
         (project, source): (&Project, Option<&Path>),
         runtime: &Runtime,
-        samples: &Samples,
+        sounds: &Gathered,
         (progress, before): (&Arc<Progress>, Before),
     ) -> Result<Rendered, RenderError> {
         if self.stems {
             // 何もないところにだけ書くので、`source` も `before` も見なくてよい。
-            return stems::write(self, files, project, runtime, samples, progress);
+            return stems::write(self, files, (project, runtime, sounds), progress);
         }
         let (extent, bytes) = self.size(project)?;
         let file = aoto_file::Export::begin(files, self.out, source, bytes)?;
@@ -336,10 +344,10 @@ impl Rendering<'_> {
         let first = ahead(level::measured_frames(self, &extent));
         let before = first.saturating_add(ahead(extent.from));
         let file = file.watched_by(Arc::clone(progress), bytes, before);
-        let sound = (project, runtime, samples);
+        let sound = (project, runtime, sounds);
         let gain = level::measure(self, sound, extent, progress, ahead)?;
         let mut take = Take::new(file, self, &extent, gain, self.dither.then_some(0))?;
-        let export = self.export(samples);
+        let export = self.export(sounds.samples());
         let write = |piece: Piece<'_>| match piece {
             Piece::Passed(_) if progress.is_cancelled() => {
                 Err(RenderError::File(ExportError::Cancelled))
@@ -351,7 +359,8 @@ impl Rendering<'_> {
             Piece::Stem { .. } => Ok(()),
             Piece::Heard(samples) => take.write(samples),
         };
-        render_extent(project, runtime, self.sample_rate, extent, export, write)?;
+        let what = (self.sample_rate, extent);
+        sounds.render((project, runtime), what, export, write)?;
         let (file, mix) = take.finish()?;
         file.finish()?;
         Ok(Rendered {
@@ -387,8 +396,8 @@ impl Exporter for Sender<Exporting> {
 pub(crate) enum Sounds {
     /// アプリがもう読んであるもの。
     Lent(Samples, Vec<SampleState>),
-    /// 読んでいないものがある (か、読まないアプリ)。このフォルダを探して、読み直す。
-    Folder(AssetsOf),
+    /// 読んでいないものがある (か、読まないアプリ)。このフォルダを探して、この上限 (バイト) で読み直す。
+    Folder(AssetsOf, u64),
 }
 
 /// 始まった書き出しの、長い部分。頼まれたときの写しだけを持つので、あとの編集では変わらない。
@@ -436,18 +445,18 @@ const fn span(what: &ExportWhat) -> Span {
 }
 
 impl Sounds {
-    /// `project` の音をそろえる。返す [`Gathered`] は、鳴らし終わるまで持つもの。
+    /// `project` の音をそろえる。返るものは、鳴らし終わるまで持つ。`job` がやめられたら、そろえるのもやめる。
     pub(crate) fn ready(
         self,
         files: &(impl Files + ?Sized),
         project: &Project,
-    ) -> (Samples, Vec<SampleState>, Option<Gathered>) {
+        job: &Arc<Progress>,
+    ) -> Gathered {
         match self {
-            Self::Lent(samples, states) => (samples, states, None),
-            Self::Folder(place) => {
+            Self::Lent(samples, states) => Gathered::lent(samples, states),
+            Self::Folder(place, budget) => {
                 let folder = place.find(files).ok().map(|folder| folder.path());
-                let own = gather(project, folder.as_deref(), SAMPLE_BUDGET_BYTES);
-                (own.samples().clone(), own.states().to_vec(), Some(own))
+                gather_until(project, folder.as_deref(), budget, job)
             }
         }
     }
@@ -472,7 +481,9 @@ impl Exporting {
     }
 
     fn write(self) -> Result<ExportReport, Error> {
-        let (samples, states, _gathered) = self.sounds.ready(&self.files, &self.project);
+        let sounds = self
+            .sounds
+            .ready(&self.files, &self.project, &self.progress);
         let rendering = Rendering {
             out: &self.order.out,
             span: span(&self.order.what),
@@ -489,7 +500,7 @@ impl Exporting {
             self.files,
             from,
             &self.runtime,
-            &samples,
+            &sounds,
             (&self.progress, self.before),
         );
         let done = done.map_err(|error| match error {
@@ -519,7 +530,7 @@ impl Exporting {
             gain_db: done.gain_db,
             short_lu: done.short_lu,
             cut_off_db: cut_off_db.filter(|_| whole),
-            samples: states,
+            samples: sounds.states().to_vec(),
             stems: (self.order.stems).then(|| stems::report(&self.project, done.stems, whole)),
         })
     }
@@ -584,7 +595,7 @@ impl App {
         if !states.is_empty() && states.iter().all(is_ready) {
             return Sounds::Lent(self.document.samples().clone(), states);
         }
-        Sounds::Folder(self.assets_of())
+        Sounds::Folder(self.assets_of(), self.library.budget())
     }
 
     /// 書き出しを始める。長さと形は、始める前に確かめる。
