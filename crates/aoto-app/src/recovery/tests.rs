@@ -408,6 +408,46 @@ fn a_journal_that_took_no_more_lines_knows_the_next_save() {
     die_on_the_way(&steps, 17, Some(6));
 }
 
+/// 夜の乱数テストで見つかった並び (#545。#538 と同じ誤り): 操作が 1 つ失敗した保存のあとの、次の保存。
+#[test]
+fn the_nightly_finds_about_a_save_after_a_failure_come_back() {
+    use Step::{Edit, EditAtOnce, Hand, Lose, Save, Undo, Write};
+    let finds: [(&[Step], usize, usize); 5] = [
+        (
+            &[
+                Edit, Edit, Undo, Edit, Edit, Edit, Edit, Edit, Write, Edit, Save, Save,
+                EditAtOnce, Edit, Edit, Edit, Save,
+            ],
+            46,
+            37,
+        ),
+        (
+            &[
+                EditAtOnce, Edit, Edit, Edit, Edit, Edit, Write, Edit, Hand, Edit, Save,
+            ],
+            27,
+            15,
+        ),
+        (
+            &[
+                Edit, EditAtOnce, Edit, Save, Edit, Save, Edit, Edit, Edit, Edit, Undo, Edit, Edit,
+                Edit, Edit,
+            ],
+            1,
+            19,
+        ),
+        (
+            &[EditAtOnce, Edit, Edit, Edit, Edit, Save, Edit, Save],
+            1,
+            22,
+        ),
+        (&[Edit, Write, Lose, Save, Edit, Undo, Edit, Save], 1, 20),
+    ];
+    for (steps, dies, fails) in finds {
+        die_on_the_way(steps, dies, Some(fails));
+    }
+}
+
 /// Linux の CI で見つかった並び。消えたファイルの i ノードの番号は、すぐに次のファイルのものになる: 置き換えた曲の番号を、次の記録が
 /// もらい、電源が切れたときの曲の中身が、記録の中身だとされた ([`disk`] の間違いで、アプリのものではない)。
 #[test]

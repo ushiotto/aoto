@@ -164,7 +164,7 @@ impl App {
             (Commit::Purge, Prepared::Survey(survey)) => {
                 let folder = self.asset_folder()?;
                 let (document, recovery) = (&self.document, &self.recovery);
-                let references = || references(document, recovery);
+                let references = || references(document, recovery, &self.saves);
                 let held = &mut *self.kept()?.held();
                 let done = match document.path() {
                     Some(path) => {
