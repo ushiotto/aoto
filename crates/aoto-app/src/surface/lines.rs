@@ -1,6 +1,6 @@
 //! 線が動かしている先の、いま鳴っている値 ([`Lines`])。つまみは、しまってある値ではなく、ここから始まる (#585)。
 
-use aoto_core::{Beats, LineTarget, Mapping, Moment, ParamValue, Runtime};
+use aoto_core::{BeatRange, Beats, LineTarget, Mapping, Moment, ParamValue, Runtime};
 use aoto_ipc::Heard;
 
 use crate::App;
@@ -23,7 +23,7 @@ impl Lines {
         let turns = range.filter(|own| heard.rolling && heard.position == own.end());
         Some(Self {
             runtime: session.runtime_as_of(&heard.launches),
-            song: turns.map_or(heard.position, |own| own.start()),
+            song: turns.map_or(heard.position, BeatRange::start),
             heard,
         })
     }

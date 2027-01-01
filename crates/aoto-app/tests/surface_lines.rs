@@ -2,13 +2,14 @@
 
 #![cfg(test)]
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 use aoto_app::surface::{Input, Operator, Sight, Surface, NEAR};
 use aoto_app::{Acknowledged, App, AudioAsk, Document, Sound};
 use aoto_core::{
     share_of, Beats, Command, Host, LaunchReport, LineHome, MidiMessage, MixParam, ParamId,
-    ResumeScope, Session,
+    ParamValue, ResumeScope, Session,
 };
 use aoto_ipc::{AudioRefusal, AudioReport, Heard, Request};
 use proptest::prelude::*;
@@ -18,7 +19,14 @@ const PAN: &str = "track_mix/1/pan";
 
 /// 音声の代わり: 言われた位置を言う。
 #[derive(Clone, Default)]
-struct Ear(Arc<Mutex<Option<Heard>>>);
+struct Ear(Arc<Said>);
+
+#[derive(Default)]
+struct Said {
+    /// 位置 (tick)。0 なら、流れがない: 曲の頭は 1 とする。
+    tick: AtomicU64,
+    pending: AtomicBool,
+}
 
 impl Sound for Ear {
     fn publish(&mut self, _: &Document) {}
@@ -32,7 +40,18 @@ impl Sound for Ear {
         }
     }
     fn playhead(&self, _: &Document) -> Option<Heard> {
-        self.0.lock().expect("lock").clone()
+        let tick = self.0.tick.load(Ordering::Relaxed).checked_sub(1)?;
+        Some(Heard {
+            position: Beats::from_ticks(tick),
+            rolling: true,
+            count_in_left: None,
+            played_seconds: None,
+            at_ms: 1,
+            unix_ms: 1_000_000,
+            grain_ms: 1,
+            pending: self.0.pending.load(Ordering::Relaxed),
+            launches: LaunchReport::default(),
+        })
     }
 }
 
@@ -90,17 +109,8 @@ impl Stage {
 
     /// 曲は、いま `beat` 拍のところ。
     fn at(&self, beat: f64) {
-        *self.ear.0.lock().expect("lock") = Some(Heard {
-            position: Beats::from_f64(beat).expect("beat"),
-            rolling: true,
-            count_in_left: None,
-            played_seconds: None,
-            at_ms: 1,
-            unix_ms: 1_000_000,
-            grain_ms: 1,
-            pending: false,
-            launches: LaunchReport::default(),
-        });
+        let tick = Beats::from_f64(beat).expect("beat").ticks();
+        self.ear.0.tick.store(tick + 1, Ordering::Relaxed);
     }
 
     fn cc(&mut self, controller: u8, value: u8) {
@@ -237,8 +247,7 @@ fn without_a_known_position_it_starts_from_the_stored_value() {
         let mut stage = Stage::new(&[("1/cc-twos/16", PAN), ("1/cc/17", PAN)]);
         if pending {
             stage.at(8.0);
-            let mut heard = stage.ear.0.lock().expect("lock");
-            heard.as_mut().expect("heard").pending = true;
+            stage.ear.0.pending.store(true, Ordering::Relaxed);
         }
         stage.turn(17, 50);
         stage.turn(17, 70);
@@ -323,7 +332,7 @@ fn a_line_of_a_macro_is_where_both_knobs_start() {
         let project = stage.app.document().session().project();
         let place = f64::from(project.tracks[0].racks[0].macros[0].value);
         let drive = project.tracks[0].devices[1].settings.get(param);
-        let drive = f64::from(drive.and_then(|own| own.number()).expect("number"));
+        let drive = f64::from(drive.and_then(ParamValue::number).expect("number"));
         let turned = f64::from(u8::from(own)) * 8.0 / 128.0;
         let descriptor = param.descriptor().range;
         let aoto_core::Range::Number { min, max, .. } = descriptor else {

@@ -513,15 +513,9 @@ impl Mapping {
         }
     }
 
-    /// 先のいまの値の、範囲の中の位置 (0 から 1。範囲の外の値は、近いほうの端)。操作の割り当てか、先がなければ `None`。
+    /// 先の値が `value` のときの、範囲の中の位置 (0 から 1。範囲の外の値は、近いほうの端)。操作の割り当てなら `None`。
     #[must_use]
-    pub fn place(&self, project: &Project) -> Option<f64> {
-        self.place_of(self.current(project)?)
-    }
-
-    /// 先の値が `value` のときの、範囲の中の位置 ([`place`](Self::place))。
-    #[must_use]
-    pub fn place_of(&self, value: ParamValue) -> Option<f64> {
+    pub fn place(&self, value: ParamValue) -> Option<f64> {
         let (dial, range) = (self.target.dial()?, self.range?);
         Some(dial.share(range, Self::number_of(dial, value)?))
     }

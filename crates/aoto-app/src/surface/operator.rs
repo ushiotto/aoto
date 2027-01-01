@@ -302,25 +302,13 @@ impl Operator {
     }
 
     /// `own` が、いまの値をつかんでいるか、通り過ぎたか。線が動かしているなら (`moving`)、線の値を: 前につかんでいても、もう離れている。
-    fn catches(
-        &self,
-        own: &Move,
-        app: &App,
-        current: ParamValue,
-        moving: Option<ParamValue>,
-    ) -> bool {
+    fn catches(&self, own: &Move, current: ParamValue, moving: Option<ParamValue>) -> bool {
         // 回した量で動かすつまみには、位置がない: いつでも、いまの値から。
         let Travel::To { low, high, .. } = own.travel else {
             return true;
         };
-        let mapping = own.aim.mapping();
-        let (held, place) = match moving {
-            Some(value) => (false, mapping.place_of(value)),
-            None => {
-                let place = mapping.place(app.document().session().project());
-                (self.holds(own, current), place)
-            }
-        };
+        let held = moving.is_none() && self.holds(own, current);
+        let place = own.aim.mapping().place(moving.unwrap_or(current));
         held || place.is_some_and(|place| (low - NEAR..=high + NEAR).contains(&place))
     }
 
@@ -357,7 +345,7 @@ impl Operator {
             self.waiting.retain(|id| *id != mapping.id);
             // 線は動いていくので、動かないつまみの上を通ることもある。それは、つかんだことにしない。
             let still = heard.is_some() && !own.travel.moved();
-            if still || !self.catches(own, app, current, heard) {
+            if still || !self.catches(own, current, heard) {
                 self.grips.remove(&own.hold());
                 self.waiting.push(mapping.id);
                 continue;
