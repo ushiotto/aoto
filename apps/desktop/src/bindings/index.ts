@@ -159,6 +159,7 @@ export type { Macro } from "./Macro";
 export type { MacroId } from "./MacroId";
 export type { MacroRef } from "./MacroRef";
 export type { MacroTarget } from "./MacroTarget";
+export type { MacroWritten } from "./MacroWritten";
 export type { MapControl } from "./MapControl";
 export type { MapRange } from "./MapRange";
 export type { MapSource } from "./MapSource";

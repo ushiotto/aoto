@@ -364,7 +364,8 @@ fn a_turn_is_one_hand_for_each_target() {
     let hands: Vec<_> = session.hands_of(&both).collect();
     let commands: Vec<usize> = hands.iter().map(|own| own.command).collect();
     assert_eq!(commands, [0, 0, 0, 1, 1]);
-    let through: Vec<_> = hands.iter().filter_map(|own| own.through).collect();
+    let through = hands.iter().filter_map(|own| own.through);
+    let through: Vec<_> = through.map(|own| own.target).collect();
     let all: Vec<_> = [first.clone(), second].into_iter().collect();
     let all: Vec<_> = all.into_iter().flat_map(|own| own.targets).collect();
     assert_eq!(through, all);

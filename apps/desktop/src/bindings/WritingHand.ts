@@ -2,10 +2,10 @@
 import type { ClipId } from "./ClipId";
 import type { DeviceId } from "./DeviceId";
 import type { EnvelopeTarget } from "./EnvelopeTarget";
-import type { NoMacro } from "./NoMacro";
+import type { MacroId } from "./MacroId";
 import type { TrackId } from "./TrackId";
 
 /**
  * いま触っているもの 1 つ。
  */
-export type WritingHand = { track: TrackId, clip: ClipId, target: EnvelopeTarget<DeviceId, TrackId, NoMacro>, };
+export type WritingHand = { track: TrackId, clip: ClipId, target: EnvelopeTarget<DeviceId, TrackId, MacroId>, };

@@ -27,7 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
-use crate::ids::{ClipId, Host, HostRef, ParamHome, TrackId};
+use crate::ids::{ClipId, Host, HostRef, MacroId, ParamHome, TrackId};
 use crate::launch::ClipOrigin;
 use crate::macros::MacroTarget;
 use crate::mixer::MixParam;
@@ -143,8 +143,17 @@ pub struct Hand {
     pub before: ParamValue,
     /// 動かしたか。まとめて送られた編集で、値が前と同じものは、偽 (途中で動いて、戻ったのかもしれない)。
     pub moved: bool,
-    /// マクロで回したなら、その先と範囲。手の動き (`HandMove`) の値は、マクロの位置。
-    pub through: Option<MacroTarget>,
+    /// マクロで回したなら、どのマクロのどの先か。手の動き (`HandMove`) の値は、マクロの位置。
+    pub through: Option<Through>,
+}
+
+/// マクロを通して回したところ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Through {
+    pub r#macro: MacroId,
+    /// 回す前の、マクロの位置。
+    pub before: f32,
+    pub target: MacroTarget,
 }
 
 impl Hand {
@@ -158,7 +167,8 @@ impl Hand {
             return self.target.accept(value);
         };
         let share = macro_share(value)?;
-        self.target.accept(ParamValue::Number(through.at(share)))
+        self.target
+            .accept(ParamValue::Number(through.target.at(share)))
     }
 
     /// `project` での値が、触る前と違うか。
@@ -198,7 +208,11 @@ pub(crate) fn hands_of(project: &Project, index: usize, command: &Command) -> Ve
             target,
             before: project.stored(host.id, target)?,
             moved: true,
-            through: Some(*through),
+            through: Some(Through {
+                r#macro: own.id,
+                before: own.value,
+                target: *through,
+            }),
         })
     };
     own.targets.iter().filter_map(hand).collect()

@@ -94,6 +94,23 @@ pub fn mover<'a>(lines: &'a [Envelope], racks: &[Rack], target: Automated) -> Op
     })
 }
 
+/// `lines` の中で `target` を動かす線 ([`mover`]) を、`target` の値の線にしたもの。
+#[must_use]
+pub fn opened_to(lines: &[Envelope], racks: &[Rack], target: Automated) -> Option<Envelope> {
+    let line = mover(lines, racks, target)?;
+    let own = line.target.straight().err().and_then(|_| {
+        let turning = crate::macros::turning(racks, target)?;
+        turning.targets.iter().find(|own| own.place() == target)
+    });
+    Some(own.map_or_else(
+        || line.clone(),
+        |own| Envelope {
+            target: target.into(),
+            points: Arc::new(through(own, &line.points)),
+        },
+    ))
+}
+
 /// マクロの位置の点 `points` を、`target` の値にしたもの。
 fn through(target: &MacroTarget, points: &[EnvelopePoint]) -> Vec<EnvelopePoint> {
     let flips = target.to < target.from;
