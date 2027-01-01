@@ -27,7 +27,7 @@ use crate::assets::{Asset, AssetSource};
 use crate::audio_clip::AudioClip;
 use crate::command::CommandError;
 use crate::devices::Device;
-use crate::envelope::{Automated, Envelope};
+use crate::envelope::Envelope;
 use crate::families::families;
 use crate::ids::{AssetId, ClipId, DeviceId, Host, MacroId, PadId, SceneId, TrackId};
 use crate::launch::{ClipLaunchSettings, LaunchSettings};
@@ -43,6 +43,7 @@ use crate::routing::TrackSend;
 use crate::scene_follow::SceneFollow;
 use crate::song::{ClipAt, Moved, Placement};
 use crate::song_time::SignatureChange;
+use crate::target::LineTarget;
 use crate::time::TempoChange;
 use crate::transport::TransportSettings;
 use serde::{Deserialize, Serialize};
@@ -381,14 +382,14 @@ changes! {
         /// クリップのエンベロープ 1 つの書き換え。`None` は、エンベロープがないこと。宛先は、位置ではなくクリップの ID。
         Envelope {
             clip_id: ClipId,
-            target: Automated,
+            target: LineTarget,
             before: Option<Envelope>,
             after: Option<Envelope>,
         },
         /// 曲の時間の線 ([`Track::lines`]、[`crate::Master::lines`]) 1 つの書き換え。長くなるので、違う点だけを持つ。線を作る・消すのも、これ。
         SongLine {
             track_id: Host<TrackId>,
-            target: Automated,
+            target: LineTarget,
             edit: PointsEdit,
         },
     }

@@ -163,3 +163,28 @@ fn a_passing_piece_leaves_by_itself_and_a_kept_one_stays() {
     }
     assert_eq!(std::iter::from_fn(|| keeper.news()).count(), NEWS);
 }
+
+/// 返るはずの塊も、置いておくと頼めば、何ブロック引かれなくても残る。もう返っていれば、そう答える。
+#[test]
+fn a_piece_that_was_to_leave_can_be_kept_after_all() {
+    for recalled in [false, true] {
+        let (mut keeper, mut larder) = larder(2);
+        let stay = if recalled { Stay::Kept } else { Stay::Passing };
+        keeper.lend(place(0), piece(0), stay).expect("room");
+        larder.settle();
+        if recalled {
+            keeper.recall(&place(0));
+        }
+        assert!(keeper.keep(&place(0)));
+        for _ in 0..5 {
+            larder.settle();
+            assert!(keeper.reclaim().is_none());
+        }
+        keeper.recall(&place(0));
+        for _ in 0..3 {
+            larder.settle();
+        }
+        assert_eq!(keeper.reclaim(), Some((place(0), piece(0))));
+        assert!(!keeper.keep(&place(0)));
+    }
+}

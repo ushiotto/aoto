@@ -41,7 +41,9 @@ fn master(scene: LineHomeRef, to: &str, at: &str) -> Command {
 
 /// マスターにない先 (番号ではなく ID で指したもの)。
 fn not_there(target: Automated) -> EnvelopeError {
-    EnvelopeError::NotOnMaster { target }
+    EnvelopeError::NotOnMaster {
+        target: target.into(),
+    }
 }
 
 fn clear(track: usize, to: &str) -> Command {
@@ -132,7 +134,8 @@ fn what_a_line_along_the_song_cannot_be_is_refused_and_changes_nothing() {
     let missing = EnvelopeError::NoEnvelope {
         target: Automated::TrackMix {
             param: MixParam::VolumeDb,
-        },
+        }
+        .into(),
     };
     let late = EnvelopeError::OutOfTime {
         found: MAX_SONG_BEATS + 1.0,

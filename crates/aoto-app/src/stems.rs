@@ -6,13 +6,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use aoto_core::{Heard, Master, Project, Runtime, Track};
-use aoto_engine::{render_extent, Piece};
+use aoto_engine::Piece;
 use aoto_file::{Bundle, ExportError, Files, Progress};
 use aoto_ipc::{StemReport, StemSilence, StemsReport};
-use aoto_pcm::Samples;
 
 use crate::exports::{RenderError, Rendered, Rendering, CHANNELS};
 use crate::level::{self, Measured, Take};
+use crate::samples::Gathered;
 
 /// ミックスのファイル。番号は、どのトラックよりも前。
 const MIX: &str = "00 Master.wav";
@@ -48,9 +48,7 @@ fn file_names(project: &Project) -> Vec<String> {
 pub(crate) fn write(
     rendering: &Rendering<'_>,
     files: impl Files,
-    project: &Project,
-    runtime: &Runtime,
-    samples: &Samples,
+    (project, runtime, sounds): (&Project, &Runtime, &Gathered),
     progress: &Arc<Progress>,
 ) -> Result<Rendered, RenderError> {
     let rate = rendering.sample_rate;
@@ -64,7 +62,7 @@ pub(crate) fn write(
     let first = ahead(level::measured_frames(rendering, &extent));
     let before = first.saturating_add(ahead(extent.from));
     let mut folder = folder.watched_by(Arc::clone(progress), before);
-    let sound = (project, runtime, samples);
+    let sound = (project, runtime, sounds);
     let gain = level::measure(rendering, sound, extent, progress, ahead)?;
     let heard = project.heard();
     let mut all = Vec::with_capacity(names.len());
@@ -93,8 +91,8 @@ pub(crate) fn write(
         };
         all.get_mut(at).map_or(Ok(()), |own| own.write(samples))
     };
-    let export = rendering.export(samples);
-    render_extent(project, runtime, rate, extent, export, write)?;
+    let export = rendering.export(sounds.samples());
+    sounds.render((project, runtime), (rate, extent), export, write)?;
     let mut measured = Vec::with_capacity(all.len());
     for own in all {
         measured.push(own.finish()?.1);

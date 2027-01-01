@@ -5,11 +5,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use aoto_app::{Disk, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
+use aoto_app::{Disk, Gathered, Leveling, RenderError, Rendered, Rendering, Span, WavFormat};
 use aoto_core::{Command, LaunchQuantize, Session};
 use aoto_file::{Before, ExportError, Progress};
 use aoto_ipc::ExportTail;
-use aoto_pcm::Samples;
 
 /// テスト 1 つぶんの、空のフォルダ。
 struct Folder(aoto_cases::Folder);
@@ -93,7 +92,7 @@ fn render_until(
     };
     let from = (session.project(), None);
     let own = (progress, Before::at(&aoto_file::Disk, out));
-    order.write(Disk, from, session.runtime(), &Samples::NONE, own)
+    order.write(Disk, from, session.runtime(), &Gathered::default(), own)
 }
 
 /// ミックスは、ステムなしの書き出しと 1 バイトも違わない。どのファイルも同じ長さ。同じ名前や、ファイル名に書けない名前でも、全部そろう。

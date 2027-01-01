@@ -16,6 +16,7 @@ use proptest::prelude::*;
 
 use crate::studio::*;
 
+mod streamed;
 mod tables;
 mod tempos;
 
@@ -246,7 +247,9 @@ fn the_song_never_pushes_the_sound_of_a_slot_out_of_the_budget() {
     assert_eq!(found, [(of(0), over), (of(1), ready), (of(2), ready)]);
     let folder = view.asset_folder.as_deref().map(std::path::Path::new);
     let offline = aoto_app::gather(&view.project, folder, budget);
-    assert_eq!(offline.states(), view.samples.as_slice());
+    // 書き出しでは、どれも鳴る。まるごと置くのは、やはりスロットの音が先で、曲だけが使う音は、少しずつ読む。
+    let states: Vec<_> = offline.states().iter().map(|own| own.state).collect();
+    assert_eq!(states, [SampleStatus::Streamed, ready, ready]);
 }
 
 /// オーディオクリップの音も、置いたときに読む (起動するまで待たない)。1 つの音は、いくつのクリップが使っても 1 度だけ読み、
@@ -278,11 +281,12 @@ fn a_clip_loads_its_sound_as_a_sampler_does() {
     let states = status(&desk.settle());
     let (ready, over) = (SampleStatus::Ready, SampleStatus::OverBudget);
     assert_eq!(states, [ready, ready, over]);
-    // 書き出しも同じ答え。
+    // 書き出しでは、まるごと要るサンプラーの音が先で、入らないクリップの音は、少しずつ読む。
     let view = desk.app.view();
     let folder = view.asset_folder.as_deref().map(std::path::Path::new);
     let offline = aoto_app::gather(&view.project, folder, budget);
-    assert_eq!(offline.states(), view.samples.as_slice());
+    let states: Vec<_> = offline.states().iter().map(|own| own.state).collect();
+    assert_eq!(states, [ready, SampleStatus::Streamed, ready]);
 
     desk.edit(Command::ClipClear {
         track: 1.into(),
@@ -817,11 +821,16 @@ proptest! {
         }
         let ready = view.samples.iter().filter(|it| it.state == SampleStatus::Ready);
         prop_assert!(ready.map(|it| it.bytes).sum::<u64>() <= budget);
-        // 書き出しも、同じ答え (なくなったファイルの音を、アプリがまだ持っている場合のほかは)。
+        // いま鳴る音は、書き出しでも鳴る (なくなったファイルの音を、アプリがまだ持っている場合のほかは)。
         if there {
             let folder = view.asset_folder.as_deref().map(std::path::Path::new);
             let offline = aoto_app::gather(&view.project, folder, budget);
-            prop_assert_eq!(offline.states(), view.samples.as_slice());
+            prop_assert_eq!(offline.states().len(), view.samples.len());
+            for (found, live) in offline.states().iter().zip(&view.samples) {
+                prop_assert_eq!((found.asset, found.bytes), (live.asset, live.bytes));
+                let plays = matches!(found.state, SampleStatus::Ready | SampleStatus::Streamed);
+                prop_assert!(plays || live.state != SampleStatus::Ready, "{:?}", found);
+            }
         }
     }
 }

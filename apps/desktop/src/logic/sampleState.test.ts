@@ -15,9 +15,19 @@ test("a sound that plays needs no words, unless some of its samples were not num
 });
 
 test("waiting states ask nothing of the user, the others say what can be done", () => {
-  const all: SampleStatus[] = ["loading", "waiting", "missing", "damaged", "unreadable", "over_budget", "no_memory"];
+  const all: SampleStatus[] = [
+    "loading",
+    "streamed",
+    "waiting",
+    "missing",
+    "damaged",
+    "unreadable",
+    "over_budget",
+    "no_memory",
+  ];
   expect(all.map((state) => [state, note(state)?.stuck, note(state)?.remedies.join(" ")])).toEqual([
     ["loading", false, ""],
+    ["streamed", false, ""],
     ["waiting", false, ""],
     ["missing", true, "locate list"],
     ["damaged", true, "locate verify"],

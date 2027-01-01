@@ -335,7 +335,7 @@ impl FileAction {
             },
             Self::LineDetail { track, target } => Request::LineDetail {
                 track: *track,
-                target: *target,
+                target: (*target).into(),
             },
             Self::AssetPurge => Request::AssetPurge { expected },
             Self::AssetRestore { folder } => Request::AssetRestore {

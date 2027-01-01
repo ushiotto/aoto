@@ -119,7 +119,7 @@ fn orders(act: &Act) -> Vec<Command> {
             vec![Command::EnvelopeSet {
                 track: track.into(),
                 scene: home(*scene),
-                target: target(to),
+                target: target(to).into(),
                 points: points(&words.collect::<Vec<_>>().join(" ")),
             }]
         }
@@ -399,7 +399,7 @@ fn the_first_frame_starts_at_the_line_and_does_not_slide_there() {
     let lines = FAR.map(|(to, far)| Command::EnvelopeSet {
         track: 1.into(),
         scene: 1.into(),
-        target: target(to),
+        target: target(to).into(),
         points: points(&format!("0:{far}")),
     });
     run(&mut session, &lines);

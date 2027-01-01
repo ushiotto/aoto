@@ -69,7 +69,7 @@ fn the_next_turn_sounds_like_the_hand_did() {
     let grip = HandGrip::Released { at };
     rig.hand("a", grip, MixParam::VolumeDb, &[]);
     let clip = rig.project().tracks[0].clips[0].clone().expect("clip");
-    let points = clip.envelope(VOLUME).expect("written").points.len();
+    let points = clip.envelope(VOLUME.into()).expect("written").points.len();
     assert!(points < 20, "まっすぐな動きは、少ない点になる: {points}");
     // 書いた線が鳴り始めるところの、つまみの値への切り替わりが終わってから比べる。
     let second = rig.deck.0.lock().expect("stage").out.len();
@@ -697,7 +697,7 @@ fn a_wall_clock_that_jumps_neither_moves_nor_loses_the_line() {
             assert!(close(rig.at(PAN, 2.2), -0.5), "{why}");
             let project = rig.project();
             let clip = project.tracks[0].clips[0].as_ref().expect("clip");
-            let points = &clip.envelope(PAN).expect("line").points;
+            let points = &clip.envelope(PAN.into()).expect("line").points;
             assert!(
                 points.windows(2).all(|own| own[0].beat < own[1].beat),
                 "{why}"

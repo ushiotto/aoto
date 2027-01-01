@@ -10,11 +10,10 @@ use std::fs::File;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{Disk, Leveling, Rendering, Span, WavFormat};
+use aoto_app::{Disk, Gathered, Leveling, Rendering, Span, WavFormat};
 use aoto_core::{Command, Session, MAX_TRACKS};
 use aoto_file::{Before, Dir, Files};
 use aoto_ipc::ExportTail;
-use aoto_pcm::Samples;
 use aoto_props::Over;
 use cap::Cap;
 
@@ -99,7 +98,7 @@ fn render(session: &Session, bars: f64, stems: bool, normalize: Option<f64>) -> 
     };
     let from = (session.project(), None);
     let own = (&Arc::default(), Before::at(&aoto_file::Disk, order.out));
-    let done = order.write(Nowhere, from, session.runtime(), &Samples::NONE, own);
+    let done = order.write(Nowhere, from, session.runtime(), &Gathered::default(), own);
     let stats = done.expect("render").mix.stats;
     assert!(stats.rms_db.is_some_and(|db| db > -60.0), "鳴り続けている");
     let most = HEAP.max_allocated();

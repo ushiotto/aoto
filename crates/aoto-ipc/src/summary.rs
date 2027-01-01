@@ -10,10 +10,10 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use aoto_core::{
-    line_to, Asset, AssetId, AudioClip, Automated, Clip, ClipContent, ClipId, ClipLaunchSettings,
-    Device, Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, Mapping, Master, Pad,
-    Placement, Project, ProjectFields, Rack, Revision, Scene, SignatureChange, Strip, TempoChange,
-    Track, TrackId, TrackRole, TrackSend, TransportSettings,
+    line_to, Asset, AssetId, AudioClip, Clip, ClipContent, ClipId, ClipLaunchSettings, Device,
+    Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, LineTarget, Mapping, Master,
+    Pad, Placement, Project, ProjectFields, Rack, Revision, Scene, SignatureChange, Strip,
+    TempoChange, Track, TrackId, TrackRole, TrackSend, TransportSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -155,7 +155,7 @@ pub struct TrackSummary {
 pub struct LineSummary {
     /// 最後に変わった revision。同じ文書の同じトラックの同じ先で、これが同じなら、点も同じ。
     pub at: Revision,
-    pub target: Automated,
+    pub target: LineTarget,
     pub points: usize,
 }
 
@@ -199,12 +199,12 @@ pub struct PlacedClipSummary {
     pub content: ContentSummary,
     /// 線の先。別のトラックへ移すと、そこに無いものは消える。線がなければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Automated>>", optional))]
-    pub lines: Vec<Automated>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineTarget>>", optional))]
+    pub lines: Vec<LineTarget>,
     /// `lines` のうち、鳴る範囲に点がなく、何も動かさないもの ([`Envelope::sounds_in`])。なければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Automated>>", optional))]
-    pub silent: Vec<Automated>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineTarget>>", optional))]
+    pub silent: Vec<LineTarget>,
 }
 
 /// クリップ 1 つの要約: 一覧に描くのと、行き先を決めるのに要るものだけ。
@@ -248,7 +248,7 @@ pub struct AudioSummary {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct EnvelopeSummary {
-    pub target: Automated,
+    pub target: LineTarget,
     /// 鳴る範囲に点があるか ([`Envelope::sounds_in`])。
     pub sounds: bool,
     /// 点の並び。同じトラックの LFO も動かしている先にだけ付く: つまみの帯は、開いていないクリップが鳴っていても、線の上の値の
@@ -309,7 +309,7 @@ impl ProjectSummary {
 }
 
 /// 曲の時間の線の場所: 持ち主と、先。
-pub(crate) type LineAt = (Host<TrackId>, Automated);
+pub(crate) type LineAt = (Host<TrackId>, LineTarget);
 
 /// `track` の、`target` の線。もう無ければ `None`。
 fn line_of(project: &Project, (track, target): LineAt) -> Option<LineDetail> {
@@ -472,9 +472,9 @@ impl ClipSummary {
             content,
             envelopes,
         } = clip;
-        let swung = |target: Automated| {
+        let swung = |target: LineTarget| {
             let mut pulls = lfos.iter().flat_map(|lfo| &lfo.targets);
-            pulls.any(|pull| pull.target == target && pull.depth.abs() > 0.0)
+            pulls.any(|pull| LineTarget::from(pull.target) == target && pull.depth.abs() > 0.0)
         };
         let of_envelope = |envelope: &Envelope| {
             let sounds = envelope.sounds_in(*length_beats);

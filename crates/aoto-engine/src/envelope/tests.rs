@@ -5,6 +5,7 @@
 
 mod drawn;
 mod lanes;
+mod macros;
 mod no_alloc;
 mod runs;
 
@@ -66,7 +67,7 @@ fn set(scene: usize, to: &str, at: &str) -> Command {
     Command::EnvelopeSet {
         track: 1.into(),
         scene: home(scene),
-        target: target(to),
+        target: target(to).into(),
         points: points(at),
     }
 }
@@ -274,7 +275,7 @@ fn envelope(
         LineHome::Song => &track.lines,
         LineHome::Clip(clip) => &track.every_clip().find(|own| own.id == clip)?.envelopes,
     };
-    lines.iter().find(|own| own.target == target)
+    lines.iter().find(|own| own.target == target.into())
 }
 
 /// 曲の長さ (tick): どの点よりも先。
@@ -550,14 +551,14 @@ fn commands(deed: &Deed) -> Vec<Command> {
             vec![Command::EnvelopeSet {
                 track: 1.into(),
                 scene: home(*scene),
-                target: target(TARGETS[*to].to),
+                target: target(TARGETS[*to].to).into(),
                 points: points.collect(),
             }]
         }
         Deed::Clear(scene, to) => vec![Command::EnvelopeClear {
             track: 1.into(),
             scene: home(*scene),
-            target: target(TARGETS[*to].to),
+            target: target(TARGETS[*to].to).into(),
         }],
         Deed::Key(on) => vec![Command::DeviceSetKey {
             track: 1.into(),
@@ -585,7 +586,7 @@ fn commands(deed: &Deed) -> Vec<Command> {
                 None => ResumeScope::Track { track: 1.into() },
                 Some(to) => ResumeScope::Value {
                     track: 1.into(),
-                    target: target(TARGETS[*to].to),
+                    target: target(TARGETS[*to].to).into(),
                 },
             },
         }],
@@ -1361,7 +1362,7 @@ fn a_reading_moves_with_the_sound_before_there_is_a_line() {
                 Command::EnvelopeClear {
                     track: 1.into(),
                     scene: 1.into(),
-                    target: target(to),
+                    target: target(to).into(),
                 },
                 Command::SendSet {
                     track: 2.into(),
@@ -1468,7 +1469,7 @@ fn points_on_one_tick_are_the_later_one() {
     let rate = aoto_core::SampleRate::new(SR).expect("rate");
     let track = &session.project().tracks[0];
     let lanes = TrackLanes::of(track, &Names::default(), std::iter::empty(), None, |clip| {
-        Lanes::new(clip, rate).into()
+        Lanes::new(clip, &[], rate).into()
     });
     let lane = &lanes.clips[0].1 .0[0];
     assert_eq!(lane.last(403.2), (1, 0));
@@ -1493,7 +1494,7 @@ fn a_hand_belongs_to_its_own_track() {
     let by_hand = [hand(0, 7), hand(1, 8)];
     let of = |track: usize, by_hand: &[aoto_core::Override]| {
         let rate = aoto_core::SampleRate::new(SR).expect("rate");
-        let lanes = |clip: &aoto_core::Clip| Lanes::new(clip, rate).into();
+        let lanes = |clip: &aoto_core::Clip| Lanes::new(clip, &[], rate).into();
         TrackLanes::of(
             &tracks[track],
             &Names::default(),
@@ -1611,7 +1612,7 @@ fn a_switch_moved_by_a_line_sounds_like_one_moved_by_hand() {
                 let clear = Command::EnvelopeClear {
                     track: 1.into(),
                     scene: 1.into(),
-                    target: target(&to),
+                    target: target(&to).into(),
                 };
                 if drawn.dispatch(&clear).is_err() {
                     break;

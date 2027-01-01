@@ -114,7 +114,7 @@ impl Bent {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{Automated, Envelope, EnvelopePoint, MixParam, PointShape, SampleRate};
+    use aoto_core::{Automated, EnvelopePoint, MixParam, OpenLine, PointShape, SampleRate};
     use proptest::prelude::*;
 
     use super::super::line::{Lane, Shape};
@@ -138,9 +138,10 @@ mod tests {
                 shape,
             };
             let shape = PointShape::Line(Bend::new(bend).expect("a bend"));
-            let envelope = Envelope {
+            let envelope = OpenLine {
                 target: Automated::TrackMix { param: MixParam::Pan },
                 points: vec![point(start, from, shape), point(start + ticks, to, PointShape::Hold)].into(),
+                r#macro: None,
             };
             let rate = SampleRate::new(48_000).expect("a rate");
             let lane = Lane::new(&envelope, u64::MAX, rate);

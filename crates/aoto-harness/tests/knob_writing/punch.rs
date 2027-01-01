@@ -109,7 +109,7 @@ fn placed(track: &Track, beat: Beats) -> Option<(Vec<u8>, u64)> {
 
 fn pan_line(track: &Track) -> Option<&Envelope> {
     let mut lines = track.lines.iter();
-    lines.find(|own| own.target == PAN)
+    lines.find(|own| own.target == PAN.into())
 }
 
 /// 段の線の、`beat` での値。

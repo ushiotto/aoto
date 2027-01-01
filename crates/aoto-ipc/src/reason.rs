@@ -8,7 +8,7 @@
 use aoto_core::ClipParam;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioRefusalReason, KeyFault, KeyFixed, KeyHolder};
+use crate::{AudioRefusalReason, KeyFault, KeyFixed, KeyHolder, SampleStatus};
 
 /// ディスクが断った理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +190,11 @@ pub enum AppReason {
         most: f64,
     },
     EmptyRange,
+    /// 上限に入らず、鳴らしながら読んでいた音を、途中で読めなくなった。何も書いていない。
+    SoundNotRead {
+        name: String,
+        why: SampleStatus,
+    },
 
     // ---- MIDI ファイル ----
     UnreadableMidi {

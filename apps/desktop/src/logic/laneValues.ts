@@ -1,8 +1,9 @@
 // 線で動かせる値: 持ち主 (トラックかマスター) に何があり、いま、いくつか。DOM に依存しない。
-import type { Automation, MixParam, ParamValue, Project } from "../types";
+import type { Automation, EnvelopeTarget, MixParam, ParamValue, Project } from "../types";
 import { applies, KIND_NAMES, paramsOf, valueOf } from "./devices";
-import { scaleOf, type LaneTarget, type Scale } from "./laneScale";
+import { scaleOf, type KnobTarget, type LaneTarget, type Scale } from "./laneScale";
 import type { LineHost } from "./lineHost";
+import { macrosOf } from "./macros";
 import type { ScreenTarget } from "./mapTargets";
 import { envelopeText } from "./mapWords";
 import { labelsOf } from "./routing";
@@ -21,18 +22,25 @@ export interface LaneOption {
   /** もうエンベロープがあるか。 */
   drawn: boolean;
 }
+/** つまみ 1 つの、{@link LaneOption}。 */
+type KnobOption = Omit<LaneOption, "drawn" | "target"> & { target: KnobTarget };
 export interface LaneGroup {
   label: string;
   options: readonly LaneOption[];
 }
 
+type Id = Readonly<Record<"id", number>>;
 /** Command での先の指し方: いつも ID。 */
-export function pointingAt(target: LaneTarget) {
+export function pointingAt(target: KnobTarget): EnvelopeTarget<Id, Id>;
+export function pointingAt(target: LaneTarget): EnvelopeTarget<Id, Id, Id>;
+export function pointingAt(target: LaneTarget): EnvelopeTarget<Id, Id, Id> {
   switch (target.type) {
     case "device_param":
       return { ...target, device: { id: target.device } };
     case "send_level":
       return { ...target, to: { id: target.to } };
+    case "macro":
+      return { ...target, macro: { id: target.macro } };
     case "track_mix":
       return target;
     default:
@@ -47,7 +55,7 @@ export function partIn(host: HostId, target: LaneTarget): ScreenTarget {
 }
 export const laneKey = (target: LaneTarget): string => envelopeText(pointingAt(target));
 
-const option = (target: LaneTarget, label: string, used = true) => ({ key: laneKey(target), target, label, used });
+const option = (target: KnobTarget, label: string, used = true) => ({ key: laneKey(target), target, label, used });
 /** 音源を替えて、使われなくなった値を動かすものが、残っているわけ。 */
 export const UNUSED = "いまの音源は使わない値なので、動かない";
 
@@ -56,7 +64,7 @@ export function valuesOf(
   { tracks }: Project,
   track: LineHost,
   takes: (automation: Automation) => boolean,
-): readonly { label: string; options: readonly Omit<LaneOption, "drawn">[] }[] {
+): readonly { label: string; options: readonly KnobOption[] }[] {
   const names = labelsOf(tracks);
   const groups = [
     {
@@ -98,6 +106,8 @@ export const groupsOf = (project: Project, track: LineHost, isDrawn: (key: strin
 export function storedIn(track: LineHost, target: LaneTarget): ParamValue | undefined {
   if (target.type === "track_mix") return track.strip[target.param];
   if (target.type === "send_level") return track.sends.find(({ to }) => to === target.to)?.level_db;
+  if (target.type === "macro")
+    return track.racks?.flatMap((rack) => macrosOf(rack)).find(({ id }) => id === target.macro)?.value;
   const device = track.devices.find(({ id }) => id === target.device);
   return device && valueOf(device, target.param);
 }

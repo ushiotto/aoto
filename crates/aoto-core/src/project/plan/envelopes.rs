@@ -4,11 +4,12 @@ use crate::change::{line_change, Change};
 use crate::command::family::Envelopes;
 use crate::command::CommandError;
 use crate::envelope::{
-    line_to, with_point, without_point, Automated, Envelope, EnvelopeError, EnvelopePoint,
-    EnvelopeTargetRef, MAX_ENVELOPES_PER_CLIP,
+    line_to, with_point, without_point, Envelope, EnvelopeError, EnvelopePoint,
+    MAX_ENVELOPES_PER_CLIP,
 };
 use crate::ids::{HostRef, LineHome, LineHomeRef};
 use crate::project::Project;
+use crate::target::{LineTarget, LineTargetRef};
 
 impl Project {
     pub(super) fn plan_envelopes(
@@ -78,9 +79,9 @@ impl Project {
     fn reshape(
         &self,
         (track, home): (HostRef, LineHomeRef),
-        target: EnvelopeTargetRef,
+        target: LineTargetRef,
         edit: impl FnOnce(
-            Automated,
+            LineTarget,
             Option<&[EnvelopePoint]>,
         ) -> Result<Option<Vec<EnvelopePoint>>, CommandError>,
     ) -> Result<Vec<Change>, CommandError> {
@@ -94,7 +95,7 @@ impl Project {
         };
         let lines = clip.map(|clip| clip.envelopes.as_slice());
         let lines = lines.or_else(|| self.lines_of(own)).unwrap_or_default();
-        let target = self.line_target(track, target)?;
+        let target = self.line_place(track, target)?;
         let before = line_to(lines, target);
         let points = edit(target, before.map(|own| own.points.as_slice()))?;
         if before.is_none() && points.is_some() && lines.len() >= MAX_ENVELOPES_PER_CLIP {

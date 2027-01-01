@@ -15,11 +15,12 @@ use std::collections::{HashMap, HashSet};
 use crate::change::{broken, Change};
 use crate::command::CommandError;
 use crate::difference::relies_on;
-use crate::envelope::{order, Automated, Envelope};
+use crate::envelope::{order, Envelope};
 use crate::ids::{IdAllocator, Raw, TrackId, TrackRef};
 use crate::macros::MacroTarget;
 use crate::mixer::{Monitor, Strip};
 use crate::project::{Clip, Project, Track};
+use crate::target::{Automated, LineTarget};
 
 /// もとの ID から、写しの ID への表。
 #[derive(Default)]
@@ -49,9 +50,18 @@ impl Twins {
         }
     }
 
+    fn line_target(&self, target: LineTarget) -> LineTarget {
+        match target.straight() {
+            Ok(own) => self.target(own).into(),
+            Err(own) => LineTarget::Macro {
+                r#macro: self.of(own),
+            },
+        }
+    }
+
     fn lines(&self, lines: &mut [Envelope]) {
         for own in lines.iter_mut() {
-            own.target = self.target(own.target);
+            own.target = self.line_target(own.target);
         }
         // 並びは先の ID の順。もとの ID と写しの ID の大小は、同じとは限らない。
         lines.sort_by_key(|own| order(own.target));
@@ -197,7 +207,7 @@ impl Twins {
             for aimed in &mut own.targets {
                 aimed.target = self.target(aimed.target);
             }
-            own.targets.sort_by_key(|aimed| order(aimed.target));
+            own.targets.sort_by_key(|aimed| order(aimed.target.into()));
         }
         for clip in copy.clips.iter_mut().flatten() {
             self.clip(clip);

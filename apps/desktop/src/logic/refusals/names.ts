@@ -21,7 +21,7 @@ import { assetIn } from "../soundIndex";
 import { finderIn, quoted, type Named } from "./find";
 import { labelOf, spaced } from "./values";
 
-type Target = EnvelopeTarget<DeviceId, TrackId>;
+type Target = EnvelopeTarget<DeviceId, TrackId, MacroId>;
 
 const isGone = ({ ref, known }: Named): boolean => known === undefined && typeof ref !== "number";
 
@@ -52,6 +52,7 @@ export function namesIn(project: Project) {
   /** 先の、いちばん外側のもの (トラックの音量とパンには、ない)。 */
   const holderOf = (target: Target): Named | null => {
     if (target.type === "device_param") return deviceNamed(target.device);
+    if (target.type === "macro") return macroNamed(target.macro);
     return target.type === "send_level" ? trackNamed({ id: target.to }) : null;
   };
   const target = (own: Target): string => {
@@ -62,6 +63,8 @@ export function namesIn(project: Project) {
         return quoted(MIX_NAMES[own.param]);
       case "send_level":
         return `${trackId(own.to)}へのセンド`;
+      case "macro":
+        return callOf(macroNamed(own.macro));
       default:
         return own satisfies never;
     }

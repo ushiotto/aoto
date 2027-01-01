@@ -19,9 +19,10 @@
 //! ([`along_the_song`])。決まりは同じ。
 
 use crate::curve::Bend;
-use crate::envelope::{Automated, Envelope, EnvelopePoint, PointShape, MAX_ENVELOPE_POINTS};
+use crate::envelope::{Envelope, EnvelopePoint, PointShape, MAX_ENVELOPE_POINTS};
 use crate::mixer::MixParam;
 use crate::parameters::{Automation, ParamValue, Range, Scaling};
+use crate::target::LineTarget;
 use crate::time::{Beats, MIN_CLIP_LOOP};
 
 /// 捨ててよい違い: つまみの端から端までの、これだけ。画面のつまみを、細かく動かす 1 刻み。
@@ -53,20 +54,21 @@ struct Scale {
 
 impl Scale {
     /// `target` の目盛り。数でないもの (選択肢) は `None`。
-    fn of(target: Automated) -> Option<Self> {
+    fn of(target: LineTarget) -> Option<Self> {
         let (min, max, scaling) = match target {
-            Automated::DeviceParam { param, .. } => {
+            LineTarget::DeviceParam { param, .. } => {
                 let own = param.descriptor();
                 let Range::Number { min, max, .. } = own.range else {
                     return None;
                 };
                 (min, max, own.scaling)
             }
-            Automated::TrackMix { param } => {
+            LineTarget::TrackMix { param } => {
                 let own = param.descriptor();
                 (own.min, own.max, own.scaling)
             }
-            Automated::SendLevel { .. } => {
+            LineTarget::Macro { .. } => (0.0, 1.0, Scaling::Linear),
+            LineTarget::SendLevel { .. } => {
                 let own = MixParam::VolumeDb.descriptor();
                 (own.min, own.max, own.scaling)
             }
@@ -104,7 +106,7 @@ impl Scale {
 }
 
 /// 線の、`from` から `to` への途中の `tick` での値。
-pub(crate) fn between(target: Automated, from: Knot, to: Option<Knot>, tick: u64) -> ParamValue {
+pub(crate) fn between(target: LineTarget, from: Knot, to: Option<Knot>, tick: u64) -> ParamValue {
     let line = || {
         let (scale, to) = (Scale::of(target)?, to?);
         let (a, b) = (from.1.number()?, to.1.number()?);
@@ -128,7 +130,7 @@ const ANY: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 /// 1 つのつまみに触ってからの動き。時刻は、クリップが鳴り始めてから進んだ長さ (ループを折り返しても戻らない)。
 #[derive(Debug, Clone)]
 pub struct Stroke {
-    target: Automated,
+    target: LineTarget,
     scale: Option<Scale>,
     /// 決まった動き。捨ててよいものは、もうない。
     knots: Vec<Knot>,
@@ -142,7 +144,7 @@ pub struct Stroke {
 
 impl Stroke {
     #[must_use]
-    pub fn new(target: Automated) -> Self {
+    pub fn new(target: LineTarget) -> Self {
         Self {
             target,
             scale: Scale::of(target),
@@ -246,8 +248,10 @@ impl Stroke {
 
     fn is_off(&self, value: ParamValue) -> bool {
         match self.target {
-            Automated::DeviceParam { param, .. } => param.is_off(value),
-            Automated::TrackMix { .. } | Automated::SendLevel { .. } => false,
+            LineTarget::DeviceParam { param, .. } => param.is_off(value),
+            LineTarget::TrackMix { .. }
+            | LineTarget::SendLevel { .. }
+            | LineTarget::Macro { .. } => false,
         }
     }
 
@@ -321,7 +325,7 @@ struct Line<'a> {
     points: Vec<(u64, &'a EnvelopePoint)>,
     /// 鳴る点: 1 tick より近い点は、あとのものだけ。長さの中に 1 つもなければ、空 (何も動かさない)。
     heard: Vec<Knot>,
-    target: Automated,
+    target: LineTarget,
     /// 線が何も動かさないところの値。
     stored: ParamValue,
 }
@@ -329,7 +333,7 @@ struct Line<'a> {
 impl<'a> Line<'a> {
     fn new(
         before: Option<&'a Envelope>,
-        target: Automated,
+        target: LineTarget,
         stored: ParamValue,
         length: u64,
     ) -> Self {
@@ -704,7 +708,7 @@ impl Passed {
 }
 
 /// `knots` の、`from` から `to` の手前まで。`lap` は、その周の頭。
-fn heard(target: Automated, knots: &[Knot], lap: u64, (from, to): (u64, u64)) -> Piece<'_> {
+fn heard(target: LineTarget, knots: &[Knot], lap: u64, (from, to): (u64, u64)) -> Piece<'_> {
     let low = knots.partition_point(|own| own.0 <= from);
     let high = knots.partition_point(|own| own.0 < to).max(low);
     let next = knots.get(high).copied();

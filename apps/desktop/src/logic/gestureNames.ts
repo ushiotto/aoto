@@ -8,6 +8,7 @@ export const clipName = (scene: Extract<SentCommand, { type: "clip_set_sound" }>
 /** 線か LFO の先の、合言葉での名前。 */
 function targetName(target: Extract<SentCommand, { type: "envelope_set" | "lfo_set_depth" }>["target"]): string {
   if (target.type === "device_param") return `${target.device.id}:${target.param}`;
+  if (target.type === "macro") return "id" in target.macro ? `m${target.macro.id}` : "macro";
   return target.type === "send_level" ? `s${target.to.id}` : target.param;
 }
 

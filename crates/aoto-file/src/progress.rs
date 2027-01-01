@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::fs::File;
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
 
 use crate::Files;
 
@@ -22,6 +23,8 @@ pub struct Progress {
     found: AtomicU64,
     /// [`GOING`]・[`CANCELLED`]・[`COMMITTED`] のどれか。`GOING` から、1 度だけ変わる。
     outcome: AtomicU8,
+    /// これを含む仕事。
+    job: Option<Arc<Progress>>,
 }
 
 const GOING: u8 = 0;
@@ -31,6 +34,15 @@ const CANCELLED: u8 = 1;
 const COMMITTED: u8 = 2;
 
 impl Progress {
+    /// 仕事 `job` の中の、べつに数える一部。`job` がやめられたら、これもやめる。
+    #[must_use]
+    pub fn within(job: &Arc<Self>) -> Self {
+        Self {
+            job: Some(Arc::clone(job)),
+            ..Self::default()
+        }
+    }
+
     /// やめさせる。読み書きは、次のひとかたまり (256 KiB まで) の前で止まる。取り消せない。
     /// 返すのは、やめさせられたか: 確定する瞬間 ([`Progress::commit`]) を過ぎていれば、何もせず `false`。
     pub fn cancel(&self) -> bool {
@@ -54,6 +66,7 @@ impl Progress {
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.outcome.load(Ordering::SeqCst) == CANCELLED
+            || self.job.as_ref().is_some_and(|job| job.is_cancelled())
     }
 
     /// 済んだバイト数と、合計 (まだ分からなければ `None`)。
@@ -204,6 +217,18 @@ mod tests {
         assert!(!cancelled.commit(), "やめたものを、確定した");
         assert!(cancelled.cancel());
         assert!(cancelled.is_cancelled());
+    }
+
+    /// 仕事をやめれば、その一部もやめる。数は、べつ。
+    #[test]
+    fn cancelling_a_job_cancels_what_is_within_it() {
+        let job = Arc::new(Progress::default());
+        let part = Progress::within(&job);
+        part.expect(10);
+        part.advance(4);
+        assert_eq!((job.bytes(), part.is_cancelled()), ((0, None), false));
+        job.cancel();
+        assert!(part.is_cancelled());
     }
 
     #[test]

@@ -4,12 +4,12 @@ use crate::change::Change;
 use crate::command::family::Tracks;
 use crate::command::CommandError;
 use crate::devices::LEGACY_CHAIN;
-use crate::envelope::Automated;
 use crate::ids::{DeviceId, Host, IdAllocator, Raw, TrackId, TrackRef};
 use crate::mapping::MapTarget;
 use crate::mixer::MixParam;
 use crate::project::{Project, Track};
 use crate::routing::{RoutingError, TrackRole, TrackSend};
+use crate::target::LineTarget;
 
 impl Project {
     pub(super) fn plan_tracks(
@@ -72,7 +72,7 @@ impl Project {
                 let to = self.track(*to)?.id;
                 let mut changes =
                     self.unmapped(|mapped| *mapped == MapTarget::SendLevel { track: from, to });
-                let sent = Automated::SendLevel { to };
+                let sent = LineTarget::SendLevel { to };
                 changes.extend(self.unautomated(Host::Track(from), |target| target == sent));
                 changes.extend(removed);
                 Ok(changes)
@@ -146,7 +146,7 @@ impl Project {
             | MapTarget::TransportStop => false,
         });
         for from in &self.tracks {
-            let sent = Automated::SendLevel { to: target.id };
+            let sent = LineTarget::SendLevel { to: target.id };
             changes.extend(self.unautomated(Host::Track(from.id), |own| own == sent));
             changes.extend(from.send_to(target.id).map(|send| Change::Send {
                 track_id: from.id,

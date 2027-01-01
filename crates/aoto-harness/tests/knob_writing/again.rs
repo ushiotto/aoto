@@ -22,7 +22,7 @@ fn sounding(rig: &Rig) -> f64 {
 
 fn pan_points(rig: &Rig, scene: usize) -> Vec<(f64, ParamValue)> {
     let clip = rig.clip(scene);
-    let line = clip.envelope(PAN).expect("line");
+    let line = clip.envelope(PAN.into()).expect("line");
     let own = line.points.iter();
     own.map(|own| (own.beat, own.value)).collect()
 }

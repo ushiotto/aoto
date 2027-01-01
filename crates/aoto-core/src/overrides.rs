@@ -27,14 +27,15 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
-use crate::envelope::{line_to, Automated, EnvelopeTarget, EnvelopeTargetRef};
 use crate::ids::{ClipId, Host, HostRef, ParamHome, TrackId};
 use crate::launch::ClipOrigin;
 use crate::macros::MacroTarget;
 use crate::mixer::MixParam;
+use crate::opened::mover;
 use crate::parameters::ParamValue;
 use crate::project::{Clip, Project};
 use crate::runtime::LaunchReport;
+use crate::target::{Automated, EnvelopeTarget, LineTargetRef};
 use crate::value_error::ValueError;
 
 /// 手で上書きした値 1 つ。
@@ -60,8 +61,23 @@ pub enum ResumeScope {
     /// 値 1 つ。
     Value {
         track: HostRef,
-        target: EnvelopeTargetRef,
+        target: LineTargetRef,
     },
+}
+
+/// `target` を線に戻すときに、手から離すもの。手がマクロを回すと先をまとめて取るので、戻すのもまとめて。
+pub(crate) fn held_by(
+    project: &Project,
+    track: HostRef,
+    target: LineTargetRef,
+) -> Result<Vec<Automated>, CommandError> {
+    Ok(match target.straight() {
+        Ok(own) => vec![project.line_target(track, own)?],
+        Err(own) => {
+            let own = project.find_macro(track, own)?;
+            own.targets.iter().map(MacroTarget::place).collect()
+        }
+    })
 }
 
 /// CLI での書き方: 続く引数を、書いたところまで (`envelope-resume [TRACK [TARGET]]`)。
@@ -69,14 +85,14 @@ pub enum ResumeScope {
 mod cli {
     use clap::{ArgMatches, Args, Command, Error, FromArgMatches};
 
-    use super::{EnvelopeTargetRef, HostRef, ResumeScope};
+    use super::{HostRef, LineTargetRef, ResumeScope};
 
     #[derive(Args)]
     struct Words {
         /// 戻すトラック (master でマスター)
         track: Option<HostRef>,
         /// 値 1 つだけを戻すなら、その先 (envelope-set と同じ書き方)
-        target: Option<EnvelopeTargetRef>,
+        target: Option<LineTargetRef>,
     }
 
     impl FromArgMatches for ResumeScope {
@@ -233,10 +249,13 @@ pub(crate) fn take_over(
 ) {
     for &Hand { track, target, .. } in hands {
         let drives = |clip: &Clip| {
-            let envelope = clip.envelope(target);
+            let envelope = mover(&clip.envelopes, project.racks_of(track), target);
             envelope.is_some_and(|own| own.sounds_in(clip.length_beats))
         };
-        let along = || line_to(project.lines_of(track).unwrap_or_default(), target).is_some();
+        let along = || {
+            let lines = project.lines_of(track).unwrap_or_default();
+            mover(lines, project.racks_of(track), target).is_some()
+        };
         let (launch, by_line) = match track {
             // 曲から離れないので、世代は、いつもはじめのもの ([`settle`])。
             Host::Master => (0, along()),
@@ -277,11 +296,12 @@ pub(crate) fn reconcile(overrides: &mut Vec<Override>, project: &Project) {
         let lines = project.lines_of(own.track).unwrap_or_default();
         let mut tracks = project.tracks.iter();
         let track = tracks.find(|track| Host::Track(track.id) == own.track);
-        let by_song = line_to(lines, own.target).is_some();
+        let racks = project.racks_of(own.track);
+        let by_song = mover(lines, racks, own.target).is_some();
         let by_clip = track.is_some_and(|track| {
             let song = track.song.iter().map(|own| &own.clip);
             let mut clips = track.clips.iter().flatten().chain(song);
-            clips.any(|clip| clip.envelope(own.target).is_some())
+            clips.any(|clip| mover(&clip.envelopes, racks, own.target).is_some())
         });
         by_song || by_clip
     });

@@ -96,12 +96,13 @@ fn every_handwritten_conversion_has_a_sample_or_a_reason() {
         "PointShape",
     ];
     // ソケットを渡らないか、どの版でも同じ並びの表 (並ぶものの形は、型にある)。
-    const REASONED: [(&str, &str); 5] = [
+    const REASONED: [(&str, &str); 6] = [
         ("Windowed", "画面だけに渡る"),
         ("Bpm", "まだ、どの JSON にも入っていない"),
         ("ClipCatalog", "`ClipParamDescriptor` の並び"),
         ("MixCatalog", "`MixDescriptor` の並び"),
         ("Catalog", "`ParamDescriptor` の並び"),
+        ("NoMacro", "値のない型"),
     ];
     let mut found = BTreeSet::new();
     for folder in ["../aoto-core/src", "src"] {

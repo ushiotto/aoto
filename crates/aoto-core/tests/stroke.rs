@@ -199,7 +199,7 @@ fn bend() -> impl Strategy<Value = Option<f64>> {
 }
 
 fn stroke(target: Automated, moves: &[(Beats, ParamValue)], joined: u64) -> Stroke {
-    let mut own = Stroke::new(target);
+    let mut own = Stroke::new(target.into());
     let mut last = 0;
     for (at, value) in moves {
         let near = at.ticks() - last <= joined;
@@ -227,7 +227,8 @@ fn check(
         .collect();
     points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
     points.dedup_by(|a, b| a.beat.to_bits() == b.beat.to_bits());
-    let before = (!points.is_empty()).then(|| Envelope::new(knob.target, &points).expect("old"));
+    let before =
+        (!points.is_empty()).then(|| Envelope::new(knob.target.into(), &points).expect("old"));
     let stored = knob.value(0.3);
     let moves: Vec<(Beats, ParamValue)> = moves
         .iter()
@@ -240,7 +241,7 @@ fn check(
     else {
         panic!("not whole");
     };
-    Envelope::new(knob.target, &new).expect("a valid envelope");
+    Envelope::new(knob.target.into(), &new).expect("a valid envelope");
     let written = new.clone();
     let (new, old, length) = (ticks(&new), ticks(&points), length * UNIT);
     let start = moves[0].0.ticks();
@@ -397,7 +398,7 @@ fn holds(own: impl IntoIterator<Item = (f64, f32)>) -> Envelope {
         shape: PointShape::Hold,
     };
     let points: Vec<_> = own.into_iter().map(point).collect();
-    Envelope::new(PAN, &points).expect("an envelope")
+    Envelope::new(PAN.into(), &points).expect("an envelope")
 }
 
 fn whole(written: Written) -> Vec<EnvelopePoint> {
@@ -499,7 +500,7 @@ fn off_is_never_the_end_of_a_line() {
     ];
     let own = stroke(target, &moves, beats(0.2).ticks());
     let points = whole(merged(None, max.into(), Beats::whole(4), &own, beats(0.03)));
-    Envelope::new(target, &points).expect("valid");
+    Envelope::new(target.into(), &points).expect("valid");
     let drawn = points.iter().filter(|own| own.value == off.into());
     assert_eq!(drawn.count(), 1);
 }
@@ -563,7 +564,7 @@ fn the_longest_part_that_fits_is_found_though_a_shorter_one_does_not() {
 #[test]
 fn a_stroke_never_grows_beyond_its_bound() {
     let length = Beats::whole(8);
-    let mut own = Stroke::new(PAN);
+    let mut own = Stroke::new(PAN.into());
     let mut most = 0;
     let mut crowded = 0;
     // 1 周に 4,000 個、10 周。
@@ -583,7 +584,7 @@ fn a_stroke_never_grows_beyond_its_bound() {
     let points = whole(merged(None, 0.0.into(), length, &own, end));
     assert_eq!(points.len(), 4_000);
 
-    let mut own = Stroke::new(PAN);
+    let mut own = Stroke::new(PAN.into());
     let mut at = 0_u32;
     while !own.is_crowded(length) {
         own.push(
@@ -604,7 +605,7 @@ fn a_stroke_never_grows_beyond_its_bound() {
 
 #[test]
 fn a_move_before_the_last_one_is_not_taken() {
-    let mut own = Stroke::new(PAN);
+    let mut own = Stroke::new(PAN.into());
     assert!(own.push(beats(1.0), 0.5.into(), false));
     assert!(!own.push(beats(0.5), 0.9.into(), false));
     assert!(
@@ -627,7 +628,7 @@ fn exactly_as_many_moves_as_fit_are_written() {
             (Beats::from_ticks((at as u64 + 1) * UNIT), value.into())
         });
         let own: Vec<(Beats, ParamValue)> = own.collect();
-        let mut stroke = Stroke::new(PAN);
+        let mut stroke = Stroke::new(PAN.into());
         for (at, value) in &own {
             assert!(!stroke.is_crowded(beats(16.0)), "{count}");
             assert!(stroke.push(*at, *value, false));
@@ -700,7 +701,7 @@ proptest! {
         }).collect();
         points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
         points.dedup_by(|a, b| a.beat.to_bits() == b.beat.to_bits());
-        let before = (!points.is_empty()).then(|| Envelope::new(knob.target, &points).expect("old"));
+        let before = (!points.is_empty()).then(|| Envelope::new(knob.target.into(), &points).expect("old"));
         let mut at = began;
         let moves: Vec<(Beats, ParamValue)> = moves.iter().map(|(gap, share)| {
             at += gap;
@@ -722,7 +723,7 @@ proptest! {
             prop_assert!(passages.is_empty(), "{written:?}");
             return Ok(());
         };
-        Envelope::new(knob.target, &new).expect("a valid envelope");
+        Envelope::new(knob.target.into(), &new).expect("a valid envelope");
         let (new, old) = (ticks(&new), ticks(&points));
         let end = passages.last().map_or(0, |own| own.at.ticks() + own.to.ticks() - own.from.ticks());
         for (at, passed) in (0_u64..).zip(&last) {

@@ -3,7 +3,7 @@
 import type { Aftermath, ChainHearing, DroppedMapping, PadCount, Project, RemovedTime, TrackId } from "../types";
 import { masterOf } from "./host";
 import type { LaneTarget } from "./laneScale";
-import { captionOf, paramText } from "./macros";
+import { captionOf, macroText, paramText } from "./macros";
 import { sourceText } from "./mapWords";
 import { MIX_NAMES } from "./laneValues";
 import { beatsText } from "./songFade";
@@ -44,6 +44,8 @@ export function lineText(project: Project, target: LaneTarget): string {
       return MIX_NAMES[target.param];
     case "send_level":
       return `→ ${trackName(project, target.to)}`;
+    case "macro":
+      return macroText(project, target.macro);
     default:
       return target satisfies never;
   }

@@ -625,7 +625,7 @@ impl Track {
     /// `clip` のエンベロープのうち、先がこのトラックにあるもの。
     pub(crate) fn fitting(&self, clip: &Clip) -> Vec<Envelope> {
         let own = clip.envelopes.iter();
-        let kept = own.filter(|own| self.stored(own.target).is_some());
+        let kept = own.filter(|own| self.line_value(own.target).is_some());
         let mut kept: Vec<Envelope> = kept.cloned().collect();
         // 履歴の大きさは中身で数えるので、中身より大きな容量を取らない。
         kept.shrink_to_fit();

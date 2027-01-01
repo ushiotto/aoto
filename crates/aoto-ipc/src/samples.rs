@@ -150,6 +150,8 @@ pub enum SampleStatus {
     Waiting,
     /// 鳴らせる。
     Ready,
+    /// 鳴らせる。上限に入らない長い音なので、鳴らしながら少しずつ読む。
+    Streamed,
     /// ファイルがない。
     Missing,
     /// ファイルの中身が、参照の言う音ではない。
