@@ -429,6 +429,7 @@ proptest! {
 
 /// 保存を書いているあいだに片付けても、その保存がこれから指す音は、隔離されない: 取り消して、やり直せなくして、もう誰も使っていないように見えても。
 /// その文書を捨てて、同じファイルをリンクから開き直しても (音のフォルダは、リンクの先のもの)。
+/// `tests/saving.rs` の性質テストも片付けるが、この順 (保存・取り消し・別の編集・片付け) は、めったに出ない: 代わりにならない。
 #[test]
 fn a_purge_during_a_save_keeps_the_sounds_that_the_save_will_point_to() {
     for (elsewhere, reopened) in [(false, false), (true, false), (false, true)] {

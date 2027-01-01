@@ -315,6 +315,8 @@ impl Scene {
 proptest! {
     #![proptest_config(aoto_cases::usual(300))]
 
+    /// 書いている途中の保存の音を片付けないことは、ここではめったに試されない: 見るのは `tests/assets/ahead.rs` の
+    /// `a_purge_during_a_save_keeps_the_sounds_that_the_save_will_point_to`。
     #[test]
     fn saved_is_said_only_of_what_is_in_the_file(
         steps in proptest::collection::vec(step(), 1..40),

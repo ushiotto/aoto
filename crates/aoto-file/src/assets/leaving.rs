@@ -11,7 +11,9 @@ use super::{AssetFolder, LeftFile, KEPT};
 use crate::dir::Found;
 use crate::identity::Stamp;
 use crate::progress::Progress;
-use crate::{quarantine, removal, FileError, Files};
+use crate::recovery::write_aside;
+use crate::save::temporary_name;
+use crate::{moves, quarantine, removal, FileError, Files};
 
 /// [`KEPT`] の中身。
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -36,6 +38,7 @@ pub fn keep_behind(
     };
     let io = || FileError::io_at_owned(folder.path());
     let mut names: BTreeSet<String> = left.iter().map(|left| left.name.clone()).collect();
+    let mut before_it = None;
     match dir.find(OsStr::new(KEPT), None).map_err(io())? {
         Found::Missing => {}
         Found::File(file, now) => {
@@ -47,8 +50,7 @@ pub fn keep_behind(
                 return Ok(());
             }
             names.extend(before.files);
-            // 書き直すあいだに落ちてもよい: 呼ぶのは保存を書く前で、文書の記録がまだある ([`retire`] は、記録のない文書だけ)。
-            removal::kept_note(files, &dir, &Stamp::of(&now)).map_err(io())?;
+            before_it = Some(Stamp::of(&now));
         }
         Found::Other(_) => return Ok(()),
     }
@@ -57,13 +59,19 @@ pub fn keep_behind(
         files: names,
     };
     let text = serde_json::to_vec_pretty(&kept).map_err(FileError::Encode)?;
-    let mut file = match files.create(&dir, OsStr::new(KEPT), 0o600) {
-        // 前に書き付けたものが残っている。片付けないことに変わりはない。
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-        file => file.map_err(io())?,
+    // 隣に書いてから、置き換える: どこで落ちても、前の書き付けか、新しい書き付けがある。復旧用の記録は、書けていないことがある。
+    let name = OsStr::new(KEPT);
+    let (_, sealed) = write_aside(files, &dir, name, &text).map_err(io())?;
+    let placed = match before_it {
+        Some(seen) => moves::overwrite(files, &dir, &sealed, name, Some(seen)),
+        None => moves::promote(files, &dir, &sealed, name, |attempt| {
+            temporary_name(name, attempt)
+        }),
     };
-    files.write(&mut file, &text).map_err(io())?;
-    files.sync(&file).map_err(io())?;
+    if let Err(error) = placed {
+        let _ = removal::own_temporary(files, &dir, &sealed);
+        return Err(io()(error));
+    }
     files.sync_dir(&dir).map_err(io())
 }
 
