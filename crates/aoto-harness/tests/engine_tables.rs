@@ -50,6 +50,8 @@ mod wave_shapes;
 
 use std::path::PathBuf;
 
+use digits::steady;
+
 use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, LfoRate, ParamId, ParamValue,
@@ -485,7 +487,7 @@ fn clips() -> Vec<ClipRow> {
             let tempo = own * f64::from(700 + next(700)) / 1_000.0;
             let tempo = if parts == 1 { own } else { tempo };
             beat += (to - from) as f64 / f64::from(rate) * tempo / 60.0;
-            markers.push(json!({ "frame": to, "beat": beat }));
+            markers.push(json!({ "frame": to, "beat": steady(beat) }));
         }
         let warp = json!({ "enabled": index % 5 != 0, "mode": "beats", "markers": markers });
         audio.warp = serde_json::from_value(warp).expect("a map in range");
@@ -512,7 +514,7 @@ fn inner_markers() -> Vec<ClipRow> {
                 let markers: Vec<_> = places
                     .into_iter()
                     .zip(beats)
-                    .map(|(frame, beat)| json!({ "frame": frame, "beat": beat * seconds }))
+                    .map(|(frame, beat)| json!({ "frame": frame, "beat": steady(beat * seconds) }))
                     .collect();
                 let warp = json!({ "enabled": true, "mode": "beats", "markers": markers });
                 audio.warp = serde_json::from_value(warp).expect("a map in range");
@@ -582,8 +584,7 @@ fn crossed() -> Vec<(ClipRow, Vec<u64>, u32)> {
                     audio.start = from;
                 }
                 let beats = FRAMES as f64 / f64::from(rate) * own / 60.0;
-                let markers =
-                    json!([{ "frame": 0, "beat": 0.0 }, { "frame": FRAMES, "beat": beats }]);
+                let markers = json!([{ "frame": 0, "beat": 0.0 }, { "frame": FRAMES, "beat": steady(beats) }]);
                 let warp = json!({ "enabled": true, "mode": "beats", "markers": markers });
                 audio.warp = serde_json::from_value(warp).expect("a map in range");
                 let hits = heads.iter().map(|back| from - back);
@@ -620,7 +621,8 @@ fn crowded() -> Vec<(ClipRow, Vec<u64>, u32)> {
             end: 4_900 * GAP + tail,
         };
         let beats = FRAMES as f64 / f64::from(RATE) * 150.0 / 60.0;
-        let markers = json!([{ "frame": 0, "beat": 0.0 }, { "frame": FRAMES, "beat": beats }]);
+        let markers =
+            json!([{ "frame": 0, "beat": 0.0 }, { "frame": FRAMES, "beat": steady(beats) }]);
         let warp = json!({ "enabled": true, "mode": "beats", "markers": markers });
         audio.warp = serde_json::from_value(warp).expect("a map in range");
         rows.push(((FRAMES, RATE, audio, 120.0), hits.clone(), output));
@@ -637,6 +639,11 @@ fn warp_join() -> String {
         same,
         reaches,
     } = WarpJoin::new();
+    // 画面は、百万分の 1 のゆとりを持って比べる。
+    let reaches: Vec<_> = reaches
+        .into_iter()
+        .map(|(fastest, half)| (steady(fastest), half))
+        .collect();
     format!(
         "{}/**\n * 伸び縮みさせるループの、つなぎ方を決める値 (エンジンの `voices::WarpJoin` の写し)。\n \
          * 重ねる時間は `longest` まで、`shortest` に満たなければ重ねない。打音の頭からは `away` 離す (どれも秒)。\n \
@@ -726,12 +733,12 @@ fn clip_regions() -> String {
                 json!(repeated.map(|repeated| join_of(repeated.join))),
                 lap.map_or_else(
                     || "null".to_owned(),
-                    |lap| format!("[{}, {}]", join_of(lap.join), lap.heard)
+                    |lap| format!("[{}, {}]", join_of(lap.join), steady(lap.heard))
                 ),
-                json!(clip_slopes(audio, &sample, out, *tempo)),
-                json!(audio.beats(&source, *tempo)),
-                json!(halfway(audio, &source, *tempo)),
-                json!(audio.warp.as_ref().map(|warp| warp.tempo(&source))),
+                json!(clip_slopes(audio, &sample, out, *tempo).map(|slopes| slopes.map(steady))),
+                json!(audio.beats(&source, *tempo).map(steady)),
+                json!(halfway(audio, &source, *tempo).map(steady)),
+                json!(audio.warp.as_ref().map(|warp| steady(warp.tempo(&source)))),
             )
         })
         .collect();

@@ -11,12 +11,20 @@ function targetName(target: Extract<SentCommand, { type: "envelope_set" | "lfo_s
   return target.type === "send_level" ? `s${target.to.id}` : target.param;
 }
 
+/** 直す点の、合言葉での名前: 動かすなら番号、書くなら拍。まるごと書くなら、ない。 */
+function pointName(command: Parameters<typeof lineName>[0]): string {
+  if (command.type === "envelope_move_point") return String(command.point);
+  return command.type === "envelope_set_point" ? `@${Number(command.point.beat.toFixed(6))}` : "";
+}
+
 /**
- * エンベロープの、合言葉での名前。1 点を動かすなら、その点の番号も。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
+ * エンベロープの、合言葉での名前。1 点を直すなら、どの点かも。デバイスの値なら、クリップは書かない (合言葉は 64 文字まで): アプリが
  * まとめるのは、同じクリップの同じ先が続いたときだけ。
  */
-export function lineName(command: Extract<SentCommand, { type: "envelope_set" | "envelope_move_point" }>): string {
-  const point = command.type === "envelope_move_point" ? command.point : "";
+export function lineName(
+  command: Extract<SentCommand, { type: "envelope_set" | "envelope_set_point" | "envelope_move_point" }>,
+): string {
+  const point = pointName(command);
   const home = command.scene === "song" ? "song" : clipName(command.scene);
   const clip = command.target.type === "device_param" ? "" : `${home}:`;
   return `line:${clip}${targetName(command.target)}:${point}`;

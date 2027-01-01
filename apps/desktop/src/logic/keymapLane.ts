@@ -1,7 +1,8 @@
 // エンベロープの欄のキー (src/logic/keymap.ts の表の一部)。欄はフォーカスを 1 つだけ持ち、どの点を選んでいるかは、その欄が言う。
 import type { Action } from "./action";
+import { bendPoints } from "./laneBendCommands";
 import { deletePoints, raisePoints, stepPoints } from "./laneCommands";
-import { ARROWS, cmd, DELETE, FINE_ARROWS, shiftCmd, type Context, type Operation } from "./keyPress";
+import { ARROWS, cmd, DELETE, FINE_ARROWS, option, shiftCmd, type Context, type Operation } from "./keyPress";
 import { local } from "./localOps";
 
 const nudgePoints =
@@ -16,6 +17,17 @@ const nudgePoints =
     };
     return Object.entries(steps).flatMap(([name, step]) => (name === key ? [step] : []));
   };
+
+const bendPicked =
+  (fine: boolean) =>
+  ({ key, focus: { picked } }: Context): readonly Action[] =>
+    picked ? [bendPoints(picked, key === "ArrowUp" ? 1 : -1, fine)] : [];
+
+const BENDS = [option("ArrowUp"), option("ArrowDown")];
+const FINE_BENDS = [
+  { key: "ArrowUp", alt: true, shift: true },
+  { key: "ArrowDown", alt: true, shift: true },
+] as const;
 
 const removePicked = ({ focus: { picked } }: Context): readonly Action[] => (picked ? [deletePoints(picked)] : []);
 
@@ -37,6 +49,22 @@ export const LANE_KEYS = [
     areas: ["lane", "line"],
     repeat: true,
     produces: { kind: "actions", commands: ["envelope_move_point", "envelope_set"], build: nudgePoints(true) },
+  },
+  {
+    id: "envelope_bend",
+    label: "選んだ点から次の点までの線を、上・下へ 5 % 曲げる",
+    chords: BENDS,
+    areas: ["lane", "line"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["envelope_set_point", "envelope_set"], build: bendPicked(false) },
+  },
+  {
+    id: "envelope_bend_fine",
+    label: "選んだ点から次の点までの線を、細かく曲げる (1 %)",
+    chords: FINE_BENDS,
+    areas: ["lane", "line"],
+    repeat: true,
+    produces: { kind: "actions", commands: ["envelope_set_point", "envelope_set"], build: bendPicked(true) },
   },
   {
     id: "envelope_remove",

@@ -49,17 +49,22 @@ function pointWritten(lane: Lane, { points, index }: Added): ScreenCommand | nul
 }
 
 /** 並びの替え方 1 つ。`to` は、替わったあとの並び。点が減って、番号の続かないものなら、無い。 */
-interface Change {
+export interface Change {
   command: ScreenCommand;
   to?: Points;
 }
 
-/** 選んだ点を、`to` の並びにある位置と値へ動かす。動いていなければ null。 */
-function movedTo({ lane, first, last }: PickedPoints, to: Points): Change | null {
+/** 選んだ点を、`to` の並びにある位置と値と形にする。変わらなければ null。 */
+export function movedTo({ lane, first, last }: PickedPoints, to: Points): Change | null {
   const own = to[first];
   if (own === undefined || samePoints(lane.points, to)) return null;
   if (first !== last) return { command: rewritten(lane, to), to };
   const { beat, value } = own;
+  // 動いただけなら、形は書かない。
+  if (!samePoints(lane.points.with(first, { ...own, shape: lane.points[first]?.shape ?? own.shape }), to)) {
+    const command = pointWritten(lane, { points: to, index: first });
+    return command && { command, to };
+  }
   return { command: { type: "envelope_move_point", ...refs(lane), point: first + 1, beat, value: plain(value) }, to };
 }
 
@@ -107,12 +112,8 @@ function typedInto(picked: PickedPoints, typed: string): Change | null {
 }
 
 /** 選んだ点から先を、線か段にする。変わらなければ null。 */
-function reshaped({ lane, first, last }: PickedPoints, shape: PointShape): Change | null {
-  const next = shaped(lane.points, { first, last }, shape, lane.scale);
-  if (samePoints(next, lane.points)) return null;
-  const command = first === last ? pointWritten(lane, { points: next, index: first }) : rewritten(lane, next);
-  return command && { command, to: next };
-}
+const reshaped = (picked: PickedPoints, shape: PointShape): Change | null =>
+  movedTo(picked, shaped(picked.lane.points, picked, shape, picked.lane.scale));
 
 /** ボタンで足す点: 選んだ点のうしろの隙間に、いま鳴る値で (足しただけでは、音は変わらない)。隙間がなければ null。 */
 export function addPoint(lane: Lane, picked: PickedPoints | null): Added | null {
@@ -125,12 +126,14 @@ export function addPoint(lane: Lane, picked: PickedPoints | null): Added | null 
 export interface Typing {
   picked: PickedPoints;
   point: EnvelopePoint;
+  /** 値か、次の点までの曲がりか。 */
+  what: "value" | "bend";
 }
 /** 1 つだけ選んでいる点の値を、打ち込みはじめる。選ぶ値の点なら、打ち込まない (選択欄がある)。 */
 export function typingAt(picked: PickedPoints | null): Typing | null {
   const point = picked?.lane.points[picked.first];
   if (picked === null || point === undefined || picked.first !== picked.last) return null;
-  return picked.lane.scale.choices.length > 0 ? null : { picked, point };
+  return picked.lane.scale.choices.length > 0 ? null : { picked, point, what: "value" };
 }
 /** 打ちかけは、はじめたときの点に対してだけのもの: 動いた・値が変わった・並びが替わったら、捨てる。 */
 export function liveTyping(typing: Typing, lane: Lane): Typing | null {
@@ -143,7 +146,7 @@ export function liveTyping(typing: Typing, lane: Lane): Typing | null {
  * 送る直前の並びで作る。見ていた並びから、自分の操作だけで来たのでなければ、番号は別の点を指す: 何も送らない。送ったら、替わったあとの並びも
  * 自分のもの。通らなければ、忘れる。
  */
-function onPicked(picked: PickedPoints, build: (now: PickedPoints) => Change | null): Ends & { alone: Intent } {
+export function onPicked(picked: PickedPoints, build: (now: PickedPoints) => Change | null): Ends & { alone: Intent } {
   let to: Points | undefined;
   let attempt: ReturnType<PickedPoints["becomes"]> | undefined;
   return {
@@ -161,7 +164,7 @@ function onPicked(picked: PickedPoints, build: (now: PickedPoints) => Change | n
   };
 }
 /** 続けて押すと、Undo の 1 段にまとまる。 */
-function stepping(picked: PickedPoints, next: (now: PickedPoints) => Points | null): Steps {
+export function stepping(picked: PickedPoints, next: (now: PickedPoints) => Points | null): Steps {
   const { alone: steps, ...ends } = onPicked(picked, (now) => {
     const to = next(now);
     return to && movedTo(now, to);

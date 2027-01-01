@@ -29,7 +29,7 @@ export function LaneValue({ value, scale, picked, typing, once }: Props) {
         }}
       />
     );
-  if (typing.open)
+  if (typing.open === "value")
     return (
       <EditInput
         className="lane-value"

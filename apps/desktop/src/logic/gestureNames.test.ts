@@ -21,6 +21,8 @@ test("a line is named by its clip and target, a device value without the clip, a
   expect(lineName({ type: "envelope_move_point", track, scene, target, point: 2, beat: 1, value: 0 })).toBe(
     "line:5:gain_db:2",
   );
+  const point = { beat: 2, value: 0, shape: "linear" } as const;
+  expect(lineName({ type: "envelope_set_point", track, scene, target, point })).toBe("line:5:gain_db:@2");
 });
 
 test("an LFO is named by its ID, and its depth by the target too", () => {

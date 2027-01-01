@@ -19,7 +19,7 @@ export function bendOf(shape: PointShape): number | null {
 }
 
 /** 曲がり `bend` の線。0 は、まっすぐな線。 */
-const bent = (bend: number): PointShape => (bend === 0 ? "linear" : { curve: bend });
+export const curved = (bend: number): PointShape => (bend === 0 ? "linear" : { curve: bend });
 
 export const sameShape = (a: PointShape, b: PointShape): boolean => bendOf(a) === bendOf(b);
 
@@ -34,7 +34,7 @@ export function split(shape: PointShape, share: number): readonly [PointShape, P
   const bend = bendOf(shape);
   if (bend === null) return [shape, shape];
   const head = bend * Math.min(1, Math.max(0, share)) + bend - bend;
-  return [bent(head), bent(bend - head)];
+  return [curved(head), curved(bend - head)];
 }
 
 /** CLI での書き方: `hold`、`linear`、曲がりの数。 */
