@@ -647,6 +647,43 @@ fn hits_stay_on_the_beat_through_turns_between_tempos() {
     assert_eq!(differs, None);
 }
 
+/// 変化を越えた次のフレームに、ちょうど同じ計画が届いても、ずれの直し方は変わらない: 1 フレームごとに取り替えて確かめる。
+#[test]
+fn a_plan_for_every_frame_changes_nothing_around_a_change_inside_a_frame() {
+    let mut studio = with_clip(mono(tone(220.0, 0.5, 200_000)), 32.0);
+    studio.run(&[source_tempo(120.0), launch(1)]);
+    // 1 拍は 91.7 BPM で 31,406.8 フレーム: 変化は、どれもフレームの途中。
+    let plan = || over(&studio, 91.7, &[(0.05, 263.3), (0.1, 71.9), (0.15, 20.3)]);
+    let whole = render(&mut Engine::new(SR), &plan(), 6_000);
+    let mut engine = Engine::new(SR);
+    let each: Vec<_> = (0..6_000)
+        .flat_map(|_| render(&mut engine, &plan(), 1))
+        .collect();
+    let differs = whole.iter().zip(&each).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
+}
+
+/// ループの中でテンポが変わらなければ、変化がほかのところにあっても、ずっと変わらない曲と 1 ビットも違わない。
+#[test]
+fn a_loop_inside_one_tempo_sounds_as_if_the_song_never_changed() {
+    let mut studio = with_clip(mono(tone(220.0, 0.5, 400_000)), 64.0);
+    studio.run(&[
+        source_tempo(120.0),
+        tempo(91.7),
+        Command::LoopSet {
+            start: SongPosition::from(0.0),
+            end: SongPosition::from(1.0),
+        },
+        Command::LoopSetEnabled { enabled: true },
+        launch(1),
+    ]);
+    let never = play(&studio, 200_000);
+    let later = over(&studio, 91.7, &[(40.0, 200.0)]);
+    let later = render(&mut Engine::new(SR), &later, 200_000);
+    let differs = never.iter().zip(&later).position(|(a, b)| a != b);
+    assert_eq!(differs, None);
+}
+
 /// 同じテンポから離れて、戻っても、位置は曲についていく。
 #[test]
 fn leaving_and_returning_to_the_own_tempo_stays_in_time() {
