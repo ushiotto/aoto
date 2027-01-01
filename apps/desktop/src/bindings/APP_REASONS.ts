@@ -42,6 +42,7 @@ export const APP_REASONS: readonly AppReason[] = [
   {"name":"short_loop"},
   {"name":"long_sound"},
   {"name":"not_loaded"},
+  {"name":"streamed_sound"},
   {"name":"preset_taken","of":{"name":"Warm"}},
   {"name":"bad_preset_name"},
   {"name":"newer_preset","of":{"name":"Warm"}},
