@@ -5,21 +5,29 @@
 //!
 //! 読むのは頭から 1 度だけで、音にするバイト列そのものの指紋を取る ([`Fingerprinting`]。アセットの検査と同じもの)。
 //! 確かめたものと鳴らすものが別になるすきまがないので、読んでいる途中で書き換えられても、時刻や長さから見抜く必要がない。
+//!
+//! メモリに置けない長い音は、同じ読み取りで確かめながら、塊ごとのしるしだけを取っておき ([`AssetFolder::survey`])、あとで塊を 1 つずつ
+//! 読み直す ([`AssetFolder::piece`])。しるしと違えば、渡さない: 確かめたあとで替わったファイルの音も、鳴ることはない。
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
 use aoto_audiofile::WavReader;
 use aoto_core::{asset_file_name, AssetSource, SampleRate};
-use aoto_pcm::{resident_bytes, Loader, Pcm};
+use aoto_pcm::{resident_bytes, Loader, Pcm, Piece, Seal, Survey, Surveyor};
+use sha2::{Digest, Sha256};
 
 use crate::assets::{AssetError, AssetFolder, Original};
 use crate::dir::{is_exhausted, Dir, Found};
 use crate::identity::Fingerprinting;
-use crate::progress::{Metered, Part, Progress};
+use crate::progress::{Metered, Progress};
 use crate::sounds::Token;
 use crate::{FileError, Files};
+
+/// ディスクから 1 度に読むバイト数。
+const BUFFER: usize = 64 * 1024;
 
 /// 音を読み込めなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -53,11 +61,93 @@ impl AssetFolder {
         source: &AssetSource,
         progress: &Progress,
     ) -> Result<Pcm, Unloaded> {
-        let bytes = source.content.bytes();
-        progress.expect(bytes);
-        let part = progress.part(bytes);
-        let loaded = match self.open(files) {
-            Ok(Some(dir)) => load(files, &dir, source, &part),
+        let make = |rate| Loader::new(source.frames, source.channels, rate);
+        let sound = self.hear_whole(files, source, progress, (make, Loader::push))?;
+        sound.finish().ok_or(Unloaded::Damaged)
+    }
+
+    /// アセット `source` を終わりまで 1 度だけ聞いて、確かめる。音は持たずに、少しずつ読んで鳴らすときに要る記録を返す
+    /// ([`AssetFolder::piece`])。断るときの理由は [`AssetFolder::load`] と同じ。長くかかる。
+    ///
+    /// # Errors
+    ///
+    /// 参照が言うとおりの音を、最後まで読めなかったとき。
+    pub fn survey(
+        &self,
+        files: &(impl Files + ?Sized),
+        source: &AssetSource,
+        progress: &Progress,
+    ) -> Result<Survey, Unloaded> {
+        let make = |rate| Surveyor::new(source.frames, source.channels, rate);
+        let push = |surveyor: &mut Surveyor, samples: &[f64]| surveyor.push(samples, seal);
+        let heard = self.hear_whole(files, source, progress, (make, push))?;
+        heard.finish(seal).ok_or(Unloaded::Damaged)
+    }
+
+    /// `survey` を作った音 `source` の、塊 `index` を読む。返すのは、そのとき確かめた中身と 1 ビットも違わないものだけ。
+    ///
+    /// 呼ぶたびに開いて、閉じる: 鳴らしているあいだも、ファイルを付け替えることも、ドライブを外すこともできる。
+    ///
+    /// # Errors
+    ///
+    /// 読めないとき、確かめたあとで中身が変わっていたとき ([`Unloaded::Damaged`])。
+    pub fn piece(
+        &self,
+        files: &(impl Files + ?Sized),
+        source: &AssetSource,
+        (survey, index): (&Survey, usize),
+        progress: &Progress,
+    ) -> Result<Piece, Unloaded> {
+        self.read(files, source, progress, |file| {
+            let mut wav = WavReader::new(BufReader::with_capacity(BUFFER, file)).map_err(failed)?;
+            shape(&wav, source)?;
+            let there = index < survey.pieces();
+            there.then_some(()).ok_or(Unloaded::Damaged)?;
+            let mut loader = survey.piece(index).ok_or(Unloaded::NoMemory)?;
+            let wanted = loader.frames();
+            wav.skip(wanted.start).map_err(failed)?;
+            let samples = (wanted.end - wanted.start) * u64::from(source.channels);
+            let samples = usize::try_from(samples).map_err(|_| Unloaded::NoMemory)?;
+            let mut block = vec![0.0; samples];
+            let read = wav.read(&mut block).map_err(failed)?;
+            loader.push(block.get(..read).unwrap_or_default());
+            let piece = loader.finish().ok_or(Unloaded::Damaged)?;
+            let same = survey.knows(&piece, seal(&piece));
+            same.then_some(piece).ok_or(Unloaded::Damaged)
+        })
+    }
+
+    /// アセット `source` を頭から 1 度だけ読み、`make` で作ったものに `push` で渡す。返すのは、読んだバイト列の指紋が、参照の
+    /// ものだったときだけ。
+    fn hear_whole<T>(
+        &self,
+        files: &(impl Files + ?Sized),
+        source: &AssetSource,
+        progress: &Progress,
+        (make, push): (
+            impl FnOnce(SampleRate) -> Option<T>,
+            impl FnMut(&mut T, &[f64]),
+        ),
+    ) -> Result<T, Unloaded> {
+        progress.expect(source.content.bytes());
+        self.read(files, source, progress, |file| {
+            decode(file, source, make, push)
+        })
+    }
+
+    /// アセット `source` のファイルを開いて、`read` に読ませる。
+    fn read<F: Files + ?Sized, T>(
+        &self,
+        files: &F,
+        source: &AssetSource,
+        progress: &Progress,
+        read: impl FnOnce(Metered<'_, F>) -> Result<T, Unloaded>,
+    ) -> Result<T, Unloaded> {
+        let part = progress.part(source.content.bytes());
+        let done = match self.open(files) {
+            Ok(Some(dir)) => {
+                open(&dir, source).and_then(|file| read(Metered::new(files, file, &part)))
+            }
             Ok(None) => Err(Unloaded::Missing),
             Err(_) => Err(Unloaded::Unreadable),
         };
@@ -65,16 +155,12 @@ impl AssetFolder {
         if progress.is_cancelled() {
             return Err(Unloaded::Cancelled);
         }
-        loaded
+        done
     }
 }
 
-fn load(
-    files: &(impl Files + ?Sized),
-    dir: &Dir,
-    source: &AssetSource,
-    part: &Part<'_>,
-) -> Result<Pcm, Unloaded> {
+/// `dir` の中の、アセット `source` のファイル。長さは確かめてある。
+fn open(dir: &Dir, source: &AssetSource) -> Result<File, Unloaded> {
     let name = OsString::from(asset_file_name(&source.content));
     let (file, found) = match dir.find(&name, None) {
         Ok(Found::File(file, found)) => (file, found),
@@ -85,7 +171,7 @@ fn load(
     if found.len() != source.content.bytes() {
         return Err(Unloaded::Damaged);
     }
-    decode(Metered::new(files, file, part), source)
+    Ok(file)
 }
 
 /// ファイルのせいではない失敗 (開けるファイルの数が尽きた) も、いまは「読めない」。どちらも、あとで読み直せる。
@@ -97,29 +183,58 @@ fn unreadable(error: &std::io::Error) -> Unloaded {
     }
 }
 
-/// `file` を頭から 1 度だけ読んで、音にする。渡すのは、読んだバイト列の指紋が、参照のものだったときだけ。
-fn decode(file: impl Read, source: &AssetSource) -> Result<Pcm, Unloaded> {
-    let failed = |error| match error {
+/// WAV として読めなかった理由。
+fn failed(error: aoto_audiofile::Error) -> Unloaded {
+    match error {
         aoto_audiofile::Error::Io(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
             Unloaded::Unreadable
         }
         _ => Unloaded::Damaged,
-    };
-    let bytes = Fingerprinting::new(file, source.content.bytes());
-    let input = BufReader::with_capacity(64 * 1024, bytes);
-    let wav = WavReader::forward(input).map_err(failed)?;
+    }
+}
+
+/// 開いたばかりの `wav` の形式と長さが、参照の言うとおりか。
+fn shape<R: Read>(wav: &WavReader<R>, source: &AssetSource) -> Result<SampleRate, Unloaded> {
     let declared = (wav.channels(), wav.sample_rate(), wav.frames());
     if declared != (source.channels, source.sample_rate, source.frames) {
         return Err(Unloaded::Damaged);
     }
-    let rate = SampleRate::new(source.sample_rate).map_err(|_| Unloaded::Damaged)?;
-    let mut loader = Loader::new(source.frames, source.channels, rate).ok_or(Unloaded::NoMemory)?;
-    let input = each_block(wav, |samples| loader.push(samples)).map_err(failed)?;
+    SampleRate::new(source.sample_rate).map_err(|_| Unloaded::Damaged)
+}
+
+/// `file` を頭から 1 度だけ読んで、`make` で作ったものに渡す。返すのは、読んだバイト列の指紋が、参照のものだったときだけ。
+fn decode<T>(
+    file: impl Read,
+    source: &AssetSource,
+    make: impl FnOnce(SampleRate) -> Option<T>,
+    mut push: impl FnMut(&mut T, &[f64]),
+) -> Result<T, Unloaded> {
+    let bytes = Fingerprinting::new(file, source.content.bytes());
+    let wav = WavReader::forward(BufReader::with_capacity(BUFFER, bytes)).map_err(failed)?;
+    let rate = shape(&wav, source)?;
+    let mut sound = make(rate).ok_or(Unloaded::NoMemory)?;
+    let input = each_block(wav, |samples| push(&mut sound, samples)).map_err(failed)?;
     let bytes = input.into_inner();
     if bytes.finish().map_err(|error| unreadable(&error))? != Some(source.content) {
         return Err(Unloaded::Damaged);
     }
-    loader.finish().ok_or(Unloaded::Damaged)
+    Ok(sound)
+}
+
+/// 塊の、鳴らす値の指紋。左の列、右の列の順。
+fn seal(piece: &Piece) -> Seal {
+    let (left, right) = piece.padded();
+    let mut hashing = Sha256::new();
+    let mut bytes = [0_u8; 4 * 1024];
+    for column in [Some(left), right].into_iter().flatten() {
+        for samples in column.chunks(bytes.len() / 4) {
+            for (to, sample) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(samples) {
+                *to = sample.to_le_bytes();
+            }
+            hashing.update(bytes.get(..samples.len() * 4).unwrap_or_default());
+        }
+    }
+    Seal(hashing.finalize().into())
 }
 
 /// プロジェクトの外の、読んだ音。
