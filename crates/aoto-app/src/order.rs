@@ -5,6 +5,7 @@ use crate::exports::Exported;
 use crate::jobs::Finished;
 use crate::reads::ReadDone;
 use crate::recording::Recorded;
+use crate::saves::Stored;
 use crate::searches::Searched;
 use crate::sounds::Scanned;
 use aoto_ipc::Request;
@@ -23,6 +24,7 @@ pub(crate) enum Asked<'r> {
     Read(ReadDone),
     Searched(Searched),
     Exported(Exported),
+    Stored(Box<Stored>),
     Recorded(Box<Recorded>),
 }
 
@@ -65,6 +67,12 @@ impl From<Searched> for Order<'_> {
 impl From<Exported> for Order<'_> {
     fn from(exported: Exported) -> Self {
         Self(Asked::Exported(exported))
+    }
+}
+
+impl From<Stored> for Order<'_> {
+    fn from(stored: Stored) -> Self {
+        Self(Asked::Stored(Box::new(stored)))
     }
 }
 

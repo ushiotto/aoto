@@ -63,6 +63,8 @@ pub(crate) fn launching() -> Vec<(Request, bool)> {
         }),
         ok(Command::ClipClearFollow { track, scene: clip }),
         ok(envelope_set("track_mix/volume_db", "0:-12 2:0:hold 9:-3")),
+        ok(envelope_set("track_mix/volume_db", "0:-12:0.5 2:0:-1 9:-3")),
+        no(envelope_set("track_mix/volume_db", "0:-12:1.5 2:0")),
         no(envelope_set("track_mix/volume_db", "2:0 1:0")),
         no(envelope_set("device_param/1/instrument", "0:kick:hold")),
         ok(song_line(1.into(), "0:-12 2000:0:hold")),

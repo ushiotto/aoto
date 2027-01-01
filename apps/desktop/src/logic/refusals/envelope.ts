@@ -22,6 +22,8 @@ export function envelopeText(why: EnvelopeError, names: Names): string {
       return `点を置けるのは 0 拍から${midText(why.of.last, "拍")}までです。${foundText(why.of.found, "拍")}には置けません`;
     case "out_of_order":
       return `点は時間の順に、1 つの拍に 1 つです。${foundText(why.of.found, "拍")}の点が、${foundText(why.of.after, "拍")}の点のあとに来ています`;
+    case "bend_out_of_range":
+      return `線の曲がりは -100 % から 100 % までです (CLI では -1 から 1)。${foundText(why.of.found, "")}にはできません`;
     case "no_envelope":
       return `${names.target(why.of.target)}のエンベロープはありません`;
     case "on_master":

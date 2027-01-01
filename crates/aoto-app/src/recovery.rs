@@ -691,6 +691,43 @@ impl Recovery {
         }
     }
 
+    /// 保存が済んだこと ([`Entry::Saved`]) を書いて、ディスクに届かせる。`origin` は、済んだあとの出どころ。
+    ///
+    /// 記録がなければ、書くことはない (次の編集が、`origin` から始める)。書けなければ、始め直す。
+    pub(crate) fn settled(
+        &mut self,
+        saved: &Entry,
+        document: DocumentId,
+        origin: &Origin,
+        session: &Session,
+    ) {
+        self.tidy();
+        let written = saved.ready().and_then(|line| {
+            if let Some(attempt) = &mut self.attempt {
+                attempt.keep(vec![line.clone()]);
+            }
+            let Some(journal) = &mut self.journal else {
+                return Ok(());
+            };
+            self.since_sync = 0;
+            journal.append_ready(&*self.files, &line)?;
+            journal.sync(&*self.files)
+        });
+        if written.is_err() {
+            self.restart(document, origin, session);
+        }
+    }
+
+    /// いまの文書の記録を、書き出してから手放す。ファイルは残る。
+    pub(crate) fn leave(&mut self) {
+        self.flush();
+        self.journal = None;
+        self.since_sync = 0;
+        self.lose_draft();
+        self.retry_beyond = 0;
+        self.give_up();
+    }
+
     /// いまの文書の記録を始めておらず、守りが弱まってもいないか。
     pub(crate) const fn is_idle(&self) -> bool {
         self.journal.is_none() && self.attempt.is_none() && self.fault.is_none()

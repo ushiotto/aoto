@@ -106,6 +106,18 @@ pub enum AppReason {
         path: String,
         why: DiskRefusal,
     },
+    /// 同じ場所への前の保存が、まだ済んでいない。
+    SaveRunning {
+        path: String,
+    },
+    /// 返ってこない保存が、`count` 個残っている。
+    SavesStuck {
+        count: usize,
+    },
+    /// 別の場所に書けたが、そのあいだに足された音は、そこにない。文書は、前の場所のまま。
+    SavedWithoutNewSounds {
+        path: String,
+    },
     /// 取り戻そうとした作業のプロジェクトファイルを、見られない。見ずに取り戻すなら、`force` を付けて頼み直す。
     ProjectNotRead {
         path: String,

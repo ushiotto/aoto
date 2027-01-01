@@ -701,6 +701,8 @@ pub(crate) enum Line {
     Searches,
     /// 音を書き出す ([`crate::exports`])。
     Exports,
+    /// 保存を書く ([`crate::saves`])。
+    Saves,
 }
 
 /// 終わった仕事。

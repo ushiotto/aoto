@@ -213,6 +213,9 @@ fn envelope_errors() -> Vec<EnvelopeError> {
             found: f64::INFINITY,
             after: f64::INFINITY,
         },
+        EnvelopeError::BendOutOfRange {
+            found: f64::INFINITY,
+        },
         EnvelopeError::NoEnvelope {
             target: json(json!({"type": "track_mix", "param": "pan"})),
         },
@@ -772,6 +775,11 @@ pub fn of_the_app() -> Vec<AppReason> {
     ];
     all.extend(disk.map(|why| AppReason::Disk { path: path(), why }));
     all.extend(disk.map(|why| AppReason::ProjectNotRead { path: path(), why }));
+    all.extend([
+        AppReason::SaveRunning { path: path() },
+        AppReason::SavesStuck { count: 4 },
+        AppReason::SavedWithoutNewSounds { path: path() },
+    ]);
     let audio = [
         AudioRefusalReason::NeedsApp,
         AudioRefusalReason::EmptyChange,

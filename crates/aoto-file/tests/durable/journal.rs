@@ -44,7 +44,7 @@ fn record(journal: &mut Journal, live: &mut Session, entry: &Entry) {
         Entry::Draw { lines } => live.draw(lines),
         Entry::Perform { performed, lines } => live.perform(performed, lines).map(|_| ()),
         Entry::Noted { noted } => live.note(noted).map(|_| ()),
-        Entry::Draft { .. } | Entry::DraftNotes { .. } => Ok(()),
+        Entry::Draft { .. } | Entry::DraftNotes { .. } | Entry::Saved { .. } => Ok(()),
         Entry::Saving { .. } => live.end_gesture_with(|_| Ok(())),
     }
     .expect("edit");
@@ -198,6 +198,11 @@ fn any_entry() -> impl Strategy<Value = Entry> {
             writing: Identity::of(b"elsewhere"),
             saved: Session::demo().position(),
         }),
+        2 => (0_u8..3).prop_map(|place| Entry::Saved {
+            path: format!("/somewhere/{place}.aoto").into(),
+            base: Identity::of(&[place]),
+            saved: Session::demo().position(),
+        }),
     ]
 }
 
@@ -217,8 +222,19 @@ proptest! {
         let (mut written, mut edits) = (0, 0);
         let mut draft: Option<(Entry, Session)> = None;
         let mut notes: Option<aoto_core::Noted> = None;
+        let mut from = origin();
         for entry in &entries {
             let passed = match entry {
+                // 済んだ保存は、出どころだけを移す: 状態も、続いているジェスチャーも、そのまま。
+                Entry::Saved { path, base, saved } => {
+                    from = Origin {
+                        path: Some(path.clone()),
+                        base: Some(*base),
+                        saved: Some(*saved),
+                        also: Vec::new(),
+                    };
+                    true
+                }
                 Entry::Draft { .. } => {
                     draft = (*entry != EMPTY).then(|| (entry.clone(), live.clone()));
                     notes = None;
@@ -243,7 +259,8 @@ proptest! {
             if passed {
                 journal.append(&Disk, entry).expect("append");
                 written += 1;
-                edits += u64::from(!entry.is_draft() && !matches!(entry, Entry::Saving { .. }));
+                let about_a_save = matches!(entry, Entry::Saving { .. } | Entry::Saved { .. });
+                edits += u64::from(!entry.is_draft() && !about_a_save);
                 if matches!(entry, Entry::Perform { .. } | Entry::Noted { .. }) {
                     (draft, notes) = (None, None);
                 }
@@ -285,8 +302,9 @@ proptest! {
             } else {
                 prop_assert_eq!(saved_form(&read.session), saved_form(&live));
             }
-            prop_assert_eq!((read.entries, read.torn, &read.origin), (edits, false, &origin()));
-            prop_assert_eq!(outline(&path).expect("outline").entries, Some(edits));
+            prop_assert_eq!((read.entries, read.torn, &read.origin), (edits, false, &from));
+            let listed = outline(&path).expect("outline");
+            prop_assert_eq!((listed.entries, listed.origin.path), (Some(edits), from.path.clone()));
         }
         prop_assert_eq!(journal.entries(), written);
     }

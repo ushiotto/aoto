@@ -242,6 +242,26 @@ pub enum Error {
          Wait for one of them, and try again"
     )]
     ManySearches,
+    /// 同じ場所への前の保存が、まだ済んでいない。始めていない。
+    #[error(
+        "the previous save to {} (job {job}) has not finished: its drive may not be answering. Nothing was started. \
+         Wait for it, cancel it (`aoto --live job-cancel {job}`), or save somewhere else",
+        path.display()
+    )]
+    SaveRunning { job: JobId, path: PathBuf },
+    /// 返ってこない保存が、もうたくさん残っている。始めていない。
+    #[error(
+        "{count} saves are still waiting for a drive that does not answer. Nothing was started. \
+         Bring the drive back, or disconnect it, and save again"
+    )]
+    SavesStuck { count: usize },
+    /// 別の場所への保存は書けたが、そのあいだに音が足されていて、それは写していない。文書は、前の場所のまま。
+    #[error(
+        "{} was written, but a sound was added to the project meanwhile, and it is not beside that file. \
+         The project stays where it was: save it there again",
+        path.display()
+    )]
+    SavedWithoutNewSounds { path: PathBuf },
     /// やめると言われたが、仕事はもう確定した。やめたことにはしない。
     #[error(
         "job {job} has already made its change and is about to end, so it was not cancelled. \
@@ -303,6 +323,14 @@ impl Error {
             Self::Library(error) => error.is_done(),
             Self::MidiExport(error) => error.is_written(),
             _ => false,
+        }
+    }
+
+    /// 失敗したが、ファイルは置き換わっているなら、そこにある中身。
+    pub(crate) fn written(&self) -> Option<aoto_file::Identity> {
+        match self.cause() {
+            Self::File(error) => error.written(),
+            _ => None,
         }
     }
 

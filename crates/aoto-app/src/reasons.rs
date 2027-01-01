@@ -57,6 +57,11 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             name: name.clone(),
             why: place(why)?,
         }),
+        Error::SaveRunning { path, .. } => Some(AppReason::SaveRunning { path: shown(path) }),
+        Error::SavesStuck { count } => Some(AppReason::SavesStuck { count: *count }),
+        Error::SavedWithoutNewSounds { path } => {
+            Some(AppReason::SavedWithoutNewSounds { path: shown(path) })
+        }
         Error::ProjectNotRead { path, why, .. } => Some(AppReason::ProjectNotRead {
             path: shown(path),
             why: *why,

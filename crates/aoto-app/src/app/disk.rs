@@ -51,8 +51,11 @@ impl App {
     /// 取り込んだ音声ファイルは、終える依頼では消えないので、そのままある
     /// (書けなければ、守りが弱まったと [`View::protection`] に出る)。
     pub fn resume(&mut self) {
-        if std::mem::take(&mut self.quitting) && self.document.dirty() {
-            self.restart_journal();
+        if std::mem::take(&mut self.quitting) {
+            self.saves.take_journal_back(self.document.id());
+            if self.document.dirty() {
+                self.restart_journal();
+            }
         }
     }
 
@@ -84,6 +87,11 @@ impl App {
     ) -> Result<Begun, Error> {
         let elsewhere = path.filter(|path| self.is_elsewhere(path));
         if let Some(target) = elsewhere {
+            if self.stores_alone() {
+                self.may_save_to(target, found)?;
+                self.saves.may_begin(self.document.id(), target)?;
+                return self.store(request, target, acknowledged);
+            }
             let aim = self.save_aimed(target, found);
             aim.checked?;
             let contents = self.document.session().asset_contents();
@@ -104,6 +112,12 @@ impl App {
                 let path = target.to_owned();
                 return self.begin(request, Commit::Save { path }, plan);
             }
+        }
+        if self.saves.has_thread() {
+            let own = path.or(self.document.path()).ok_or(FileError::NoFileYet)?;
+            let own = own.to_owned();
+            self.saves.may_begin(self.document.id(), &own)?;
+            return self.store(request, &own, acknowledged);
         }
         let left_behind = self.write(path, acknowledged, None)?;
         Ok(Begun::Done(Box::new(AssetWork {
@@ -140,6 +154,7 @@ impl App {
             }
         };
         let lines = self.keep(held);
+        self.give_up_saves();
         let journalled = self.journal_saving(&lines, &saving);
         let own = (path.as_path(), &contents);
         let saved = (self.document).save(&*self.files, own, acknowledged, ready, &mut left);
@@ -191,7 +206,7 @@ impl App {
     /// (書けなかったことは [`View::protection`] に出る)。
     ///
     /// 記録がまだなければ、何もしない: 保存が通れば要らず、断られたら、そのときに始めれば足りる。返すのは、書き留めたか。
-    fn journal_saving(&mut self, lines: &[Entry], saving: &Entry) -> bool {
+    pub(crate) fn journal_saving(&mut self, lines: &[Entry], saving: &Entry) -> bool {
         if self.recovery.as_ref().map_or(true, Recovery::is_idle) {
             return false;
         }
@@ -208,16 +223,30 @@ impl App {
         true
     }
 
+    /// 保存が済んだことを、記録に書き留める。あいだに通った編集は、もうそこにある。
+    pub(crate) fn journal_saved(&mut self, saved: &Entry) {
+        if let Ok(recovery) = &mut self.recovery {
+            let document = &self.document;
+            recovery.settled(saved, document.id(), &document.origin(), document.session());
+        }
+    }
+
     /// いまの文書の記録を消す (保存した。新規・開く・終えるで、保存していない変更を捨てた)。`document` は、その文書の名前。
+    ///
+    /// 書けたか分からない保存があれば、消さずに手放す: 書けたら消し ([`App::stored`])、書けなければ、次の起動が、前の起動の作業として並べる。
     pub(crate) fn forget_journal(&mut self, document: DocumentId) {
         if let Ok(recovery) = &mut self.recovery {
-            recovery.forget(document);
+            if self.saves.leave_journal(document) {
+                recovery.leave();
+            } else {
+                recovery.forget(document);
+            }
         }
     }
 
     /// いまの文書の記録を、いまの状態と、いまのファイルから始め直す (置き換えは済んだが、書き出しを確かめられなかった保存のあと:
     /// 記録の出どころを、ディスクにいまある中身に合わせる)。書けなければ、守りが弱まったと知らせる。
-    fn restart_journal(&mut self) {
+    pub(crate) fn restart_journal(&mut self) {
         if let Ok(recovery) = &mut self.recovery {
             let document = &self.document;
             recovery.restart(document.id(), &document.origin(), document.session());
@@ -317,7 +346,11 @@ impl App {
         // ここから先は失敗しない。
         self.document.recover(journal, recovered, matches);
         self.writer.drop_passes();
-        recovery.erase(replaced);
+        if self.saves.leave_journal(replaced) {
+            // 書けたか分からない保存がある: ファイルは、書けたと分かるまで残す ([`App::forget_journal`])。
+        } else {
+            recovery.erase(replaced);
+        }
         let kept = if left.is_empty() {
             Ok(())
         } else {
@@ -367,6 +400,7 @@ impl App {
             return Err(Error::Overtaken);
         };
         let (session, identity) = *read?;
+        self.saves.may_open(path)?;
         self.document.open(path, session, identity);
         self.writer.drop_passes();
         self.forget_journal(replaced);
