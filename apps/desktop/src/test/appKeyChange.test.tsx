@@ -135,7 +135,7 @@ test("held, composed and modifier keys choose nothing, and no key reaches anothe
 test("an operation with a fixed key offers no change", async () => {
   await start();
   expect(within(list()).queryByRole("button", { name: /^「プロジェクトを閉じる/u })).toBeNull();
-  expect(within(list()).queryAllByRole("button", { name: /のキーを替える/u })).toHaveLength(82);
+  expect(within(list()).queryAllByRole("button", { name: /のキーを替える/u })).toHaveLength(84);
 });
 
 test("a change from the command line reaches the open window", async () => {

@@ -112,3 +112,9 @@ export function drawsAlike(
     );
   });
 }
+
+/** トラックごとの並びが、どれも同じに描けるか。 */
+export const allDrawAlike = (
+  one: readonly (readonly PlacementSummary[] | null)[],
+  other: readonly (readonly PlacementSummary[] | null)[],
+): boolean => one.length === other.length && one.every((song, at) => drawsAlike(song, other[at]));

@@ -1,0 +1,76 @@
+/* 曲の全体の帯。配置を描くところと左右をそろえ、縦には流れない。 */
+.song-overview {
+  flex: none;
+  display: flex;
+  height: var(--song-row-h);
+  background: var(--panel);
+  border-bottom: var(--bw) solid var(--ink);
+}
+
+.overview-name {
+  flex: none;
+  width: var(--song-head-w);
+  padding: 6px 8px;
+  color: var(--dim);
+  border-right: var(--bw) solid var(--ink);
+}
+
+.overview-strip {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.overview-strip > * {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+}
+
+.overview-blocks {
+  fill: var(--ink);
+  opacity: 0.55;
+}
+
+.overview-ticks {
+  stroke: var(--ink);
+}
+
+.overview-loop {
+  height: 3px;
+  background: var(--dim);
+  opacity: 0.5;
+}
+
+.overview-loop.on {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.overview-frame {
+  height: 100%;
+  border: 2px solid var(--accent);
+  background: var(--clip);
+}
+
+/* 全体を見ているあいだは、枠が帯いっぱい: 端の線だけにして、選ばれた欄のようには見せない。 */
+.overview-frame.whole {
+  border-width: 0 2px;
+  background: none;
+}
+
+.overview-head {
+  height: 100%;
+  width: 1px;
+  background: var(--accent);
+}
+
+.overview-strip.pulling {
+  cursor: grabbing;
+}
+
+.overview-strip.pulling.start,
+.overview-strip.pulling.end {
+  cursor: ew-resize;
+}

@@ -90,9 +90,7 @@ function whereOf(operation: Operation, operations: readonly Operation[]): string
   const { produces } = operation;
   // 人がキーをなくしても、効く場所は残る。
   if (operation.areas.length > 0) return operation.areas.map((area) => AREA_NAMES[area]).join("・");
-  return produces.kind === "pointer" || produces.kind === "request"
-    ? withKeys(produces.how, operations)
-    : TAB_THEN_ENTER;
+  return "how" in produces ? withKeys(produces.how, operations) : TAB_THEN_ENTER;
 }
 
 /** 人が付けた記号のキーは、⇧ のない形とある形の 2 つになる (src/logic/keyText.ts の `chordsOf`)。見せるのは、前のほうだけ。 */
