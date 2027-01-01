@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import type { FoundWave } from "../logic/foundOutline";
+import type { FoundTempo, FoundWave } from "../logic/foundOutline";
 import { foundTargets, unusable, whyNotImport, type FoundTarget } from "../logic/foundImport";
 import { choiceIn } from "../logic/soundChoice";
 import type { View } from "../types";
@@ -13,6 +13,7 @@ export interface Found {
   list: FoundList;
   targets: readonly FoundTarget[];
   wave: FoundWave;
+  tempo: FoundTempo;
   /** 波形を、もう 1 度読む。 */
   again: () => void;
   /** 選んでいる音を、取り込まずに聞くこと。 */
@@ -36,7 +37,7 @@ export function useFound(
 ): Found {
   const choice = choiceIn(sounds.list, sounds.chosen);
   const usable = choice !== null && unusable(choice) === null ? choice.sound : null;
-  const { wave, again } = useFoundOutline(usable, sounds.jobs);
+  const { wave, tempo, again } = useFoundOutline(usable, sounds.jobs);
   const hear = usePreview({ sound, audio }, usable, view);
   const { last } = imports;
   const why = choice && whyNotImport(choice, wave, last?.busy === true);
@@ -54,5 +55,5 @@ export function useFound(
     picked: hear.picked,
   });
   const isIts = last?.sound.path === choice?.sound.path && last?.sound.seen === choice?.sound.seen;
-  return { list, targets, wave, again, hear, told: isIts ? last : null, why, start };
+  return { list, targets, wave, tempo, again, hear, told: isIts ? last : null, why, start };
 }

@@ -389,6 +389,12 @@
   flex: 0 1 auto;
 }
 
+/* 長い断りでも、名前に半分は残す。 */
+.found-tempo {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+
 .found-head output {
   flex: 1 1 0;
   min-width: 0;

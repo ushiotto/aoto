@@ -6,6 +6,7 @@ import { pressPreset } from "./listRows";
 import { grabAndMove, grippable, takeReceived } from "./pointer";
 import { AUDIO_SCRIPTS } from "./scripts/audio";
 import { DIALOG_SCRIPTS } from "./scripts/dialogs";
+import { readable } from "./readable";
 import type { Arranged, DocumentScript, HeldDevice, NoteAct, Place, Press, Script, Stage } from "./stage";
 
 export { bringFiles, grippable, takeReceived } from "./pointer";
@@ -68,8 +69,7 @@ export async function open(
     audioSteps: AUDIO_SCRIPTS[audio].steps,
     steps: script.steps,
     documentSteps: scripted?.steps ?? [],
-    outlines: scripted?.outlines ?? [],
-    tables: scripted?.tables ?? [],
+    ...readable(scripted),
     ...(scripted?.input && { input: scripted.input }),
     ...(scripted?.performed && { performed: scripted.performed }),
     lenient,

@@ -1,7 +1,7 @@
 //! クリップの音のテンポを尋ねる。答えるだけで、何も変えない。
 
 use aoto_core::AudioClip;
-use aoto_ipc::{ClipTempo, NoTempo, TempoEstimate, TempoMatch};
+use aoto_ipc::{ClipTempo, NoTempo, TempoEstimate, TempoMatch, TempoOffer, TempoSource};
 
 use super::*;
 
@@ -88,7 +88,44 @@ fn the_tempo_of_a_clip_is_told_from_the_start_of_the_file_and_changes_nothing() 
     assert_eq!(found.beside_name, Some(TempoMatch::Double));
 }
 
-/// 答えを使うときは、2 つのコマンドを 1 つにまとめる: 利用者の決めたループも、区間も、長さも変わらず、1 度の取り消しで元どおり。
+/// 使い方 1 つを、1 つの編集にする。画面のボタンも同じ。
+fn press(offer: TempoOffer) -> Request {
+    let (track, scene) = (1.into(), 1.into());
+    let bpm = offer.bpm.get();
+    let start = offer.first_frame.map(|frame| Command::ClipSetStart {
+        track,
+        scene,
+        frame,
+    });
+    let length = offer.length_beats.map(|beats| Command::ClipSetLength {
+        track,
+        scene,
+        beats,
+    });
+    let tempo = Command::ClipSetWarpTempo { track, scene, bpm };
+    Request::Batch {
+        commands: std::iter::once(tempo).chain(start).chain(length).collect(),
+        expected: ANY,
+        gesture: None,
+    }
+}
+
+/// 名前にテンポのない音の、ただ 1 つの使い方。
+fn offer(desk: &mut Desk) -> TempoOffer {
+    let found = told(desk);
+    let [offer] = found.offers[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(offer.from, TempoSource::Estimate);
+    offer
+}
+
+fn beats(view: &View) -> f64 {
+    let clip = view.project.tracks[0].clips[0].as_ref();
+    clip.expect("a clip").length_beats
+}
+
+/// 人がループを決めたクリップ: 使っても、ループも、区間も、長さも変わらず、1 度の取り消しで元どおり。
 #[test]
 fn using_the_tempo_keeps_the_loop_and_is_one_undo() {
     let mut desk = desk("clip-tempo-use", "Loop.wav");
@@ -107,31 +144,10 @@ fn using_the_tempo_keeps_the_loop_and_is_one_undo() {
         scene,
         enabled: true,
     });
-    let found = told(&mut desk);
-    let TempoEstimate::Known {
-        bpm,
-        first_frame: Some(frame),
-        ..
-    } = found.estimate
-    else {
-        panic!("{found:?}");
-    };
-    let used = desk.run(&Request::Batch {
-        commands: vec![
-            Command::ClipSetWarpTempo {
-                track,
-                scene,
-                bpm: bpm.get(),
-            },
-            Command::ClipSetStart {
-                track,
-                scene,
-                frame,
-            },
-        ],
-        expected: ANY,
-        gesture: None,
-    });
+    let offer = offer(&mut desk);
+    assert_eq!(offer.length_beats, None);
+    let (bpm, frame) = (offer.bpm, offer.first_frame.expect("a place"));
+    let used = desk.run(&press(offer));
     let (old, new) = (clip(&before), clip(&used));
     assert_eq!(new.start, frame);
     let warp = new.warp.as_ref().expect("warped");
@@ -144,11 +160,7 @@ fn using_the_tempo_keeps_the_loop_and_is_one_undo() {
         ..new
     };
     assert_eq!(back, old, "ほかは変わらない");
-    let length = |view: &View| {
-        let clip = view.project.tracks[0].clips[0].as_ref();
-        clip.expect("a clip").length_beats
-    };
-    assert_eq!(length(&used), length(&before));
+    assert_eq!(beats(&used), beats(&before));
     assert_eq!(desk.edit(Command::Undo).project, before.project);
 }
 
@@ -178,4 +190,214 @@ fn what_has_no_sound_to_hear_is_refused_and_what_is_too_short_is_said_so() {
         }
     );
     assert_eq!(*desk.app.document(), before);
+}
+
+/// 音とは違うテンポの曲で、答えを使ってから書き出すと、はじめの拍も、終わりに近い拍も、曲の拍の上に鳴る。使わなければ、外れる。
+#[test]
+fn after_the_tempo_is_used_the_beats_lie_on_the_grid_of_the_song() {
+    for (song, used) in [(128.0, true), (174.0, true), (128.0, false)] {
+        let name = format!("clip-tempo-grid-{song}-{used}");
+        let mut desk = desk(&name, "Loop.wav");
+        desk.edit(Command::TempoSet { bpm: song });
+        desk.edit(place(1, 1, 4));
+        desk.settle();
+        if used {
+            let offer = offer(&mut desk);
+            let view = desk.run(&press(offer));
+            assert_eq!(beats(&view), 32.0, "音の終わりまで鳴る");
+        }
+        let bounced = desk.run(&Request::Bounce {
+            order: aoto_ipc::BounceOrder {
+                track: 1.into(),
+                what: aoto_ipc::BounceWhat::Clip {
+                    scene: 1.into(),
+                    turns: 1,
+                    settled: false,
+                },
+                replace: false,
+                sample_rate: Some(RATE),
+            },
+            expected: ANY,
+        });
+        let report = bounced.bounced.expect("a report");
+        desk.settle();
+        let document = desk.app.document();
+        let assets = &document.session().project().assets;
+        let source = &assets
+            .iter()
+            .find(|own| own.id == report.asset)
+            .expect("asset")
+            .source;
+        let samples = document.samples();
+        let sound = samples.get(source).expect("loaded");
+        let beat = f64::from(RATE) * 60.0 / song;
+        let hits = sound.onsets().iter().map(|hit| f64::from(*hit) / beat);
+        // 鳴った拍と、いちばん近い曲の拍からのずれ (ミリ秒)。
+        let heard: Vec<(f64, f64)> = hits
+            .map(|at| (at.round(), (at - at.round()).abs() * 60_000.0 / song))
+            .collect();
+        let worst = heard.iter().map(|own| own.1).fold(0.0, f64::max);
+        if used {
+            let beats: Vec<f64> = heard.iter().take(32).map(|own| own.0).collect();
+            let all: Vec<f64> = (0..32).map(f64::from).collect();
+            assert_eq!(beats, all, "{song}: どの拍も鳴る");
+            assert!(worst < 1.0, "{song}: {worst} ms");
+        } else {
+            assert!(worst > 100.0, "{song}: {worst} ms");
+        }
+    }
+}
+
+/// 名前のテンポが推定と違えば、両方の使い方が、名前を先に並ぶ。同じなら、推定だけ。
+#[test]
+fn a_tempo_in_the_name_is_offered_first_when_it_differs() {
+    for (file, expected) in [
+        (
+            "Loop 75bpm.wav",
+            &[
+                (TempoSource::Name, 75.0, 16.0),
+                (TempoSource::Estimate, 150.0, 32.0),
+            ][..],
+        ),
+        ("Loop 150bpm.wav", &[(TempoSource::Estimate, 150.0, 32.0)]),
+    ] {
+        let mut desk = desk("clip-tempo-name", file);
+        desk.edit(place(1, 1, 4));
+        desk.settle();
+        let offers = told(&mut desk).offers;
+        let offers: Vec<_> = offers
+            .iter()
+            .map(|own| (own.from, own.bpm.get(), own.length_beats.expect("a length")))
+            .collect();
+        assert_eq!(offers, expected, "{file}");
+    }
+}
+
+/// 長さを言うのは、置いたときのままのクリップだけ。置いたあとで曲のテンポが変わったものも、人が決めた長さと見分けられない。
+#[test]
+fn only_a_clip_left_as_it_was_placed_gets_a_length() {
+    let (track, scene) = (1.into(), 1.into());
+    let region = |start, end| Command::ClipSetRegion {
+        track,
+        scene,
+        start,
+        end,
+    };
+    let whole = whole_frames();
+    for (change, kept) in [
+        (None, false),
+        (
+            Some(Command::ClipSetSound {
+                track,
+                scene,
+                param: aoto_core::ClipParam::GainDb,
+                value: -3.0,
+            }),
+            false,
+        ),
+        (Some(Command::TempoSet { bpm: 97.0 }), true),
+        (
+            Some(Command::ClipSetLength {
+                track,
+                scene,
+                beats: 8.0,
+            }),
+            true,
+        ),
+        (
+            Some(Command::ClipSetStart {
+                track,
+                scene,
+                frame: 1,
+            }),
+            true,
+        ),
+        (
+            Some(Command::ClipSetLoopEnabled {
+                track,
+                scene,
+                enabled: true,
+            }),
+            true,
+        ),
+        (
+            Some(Command::ClipSetLoop {
+                track,
+                scene,
+                start: 0,
+                end: whole - 1,
+            }),
+            true,
+        ),
+        (Some(region(0, whole - 1)), true),
+        (
+            Some(Command::ClipSetWarpTempo {
+                track,
+                scene,
+                bpm: 150.0,
+            }),
+            true,
+        ),
+    ] {
+        let mut desk = desk("clip-tempo-hand", "Loop.wav");
+        desk.edit(place(1, 1, 4));
+        desk.settle();
+        let said = format!("{change:?}");
+        if let Some(change) = change {
+            desk.edit(change);
+        }
+        assert_eq!(offer(&mut desk).length_beats.is_none(), kept, "{said}");
+    }
+}
+
+/// 1 拍めがループの終わりより先なら、場所は言わない: そこから鳴らすと、くり返さなくなる。
+#[test]
+fn a_loop_is_never_left_behind() {
+    let (track, scene) = (1.into(), 1.into());
+    for (end, placed) in [(LEAD - 1_000, false), (LEAD + BEAT, true)] {
+        let mut desk = desk("clip-tempo-loop", "Loop.wav");
+        desk.edit(place(1, 1, 4));
+        desk.edit(Command::ClipSetLoop {
+            track,
+            scene,
+            start: 0,
+            end,
+        });
+        desk.edit(Command::ClipSetLoopEnabled {
+            track,
+            scene,
+            enabled: true,
+        });
+        desk.settle();
+        let offer = offer(&mut desk);
+        assert_eq!(offer.first_frame.is_some(), placed, "{end}");
+        let used = desk.run(&press(offer));
+        let spans = clip(&used).spans(whole_frames()).expect("spans");
+        assert!(spans.repeated.is_some(), "{end}");
+    }
+}
+
+const fn whole_frames() -> u64 {
+    LEAD + BEAT * 32
+}
+
+/// 人がマーカーを足したクリップには、使い方を言わない。
+#[test]
+fn markers_set_by_hand_are_left_alone() {
+    let (track, scene) = (1.into(), 1.into());
+    let mut desk = desk("clip-tempo-markers", "Loop.wav");
+    desk.edit(place(1, 1, 4));
+    desk.settle();
+    let first = offer(&mut desk);
+    desk.run(&press(first));
+    assert_eq!(told(&mut desk).offers.len(), 1, "2 つなら、まだ言う");
+    desk.edit(Command::WarpMarkerAdd {
+        track,
+        scene,
+        frame: LEAD + BEAT * 7,
+        beat: None,
+    });
+    let found = told(&mut desk);
+    assert!(matches!(found.estimate, TempoEstimate::Known { .. }));
+    assert_eq!(found.offers, [] as [TempoOffer; 0]);
 }

@@ -34,7 +34,7 @@ export function ClipWarp({ view, track, clip, asset, picture, turning, prefix, r
   );
   return (
     <>
-      <WarpBar project={view.project} at={at} clip={clip} asset={asset} run={run}>
+      <WarpBar view={view} at={at} clip={clip} asset={asset} run={run}>
         {row && <MarkerTools row={row} hand={hand} />}
         <WaveZoom hand={sight} />
       </WarpBar>
