@@ -172,6 +172,13 @@ export const SHOTS: Shot[] = [
     keys: { press: ["Meta+/"], dialog: "ショートカット" },
   },
   {
+    name: "shortcuts-taken",
+    shows:
+      "ショートカットの一覧で「新規プロジェクト」のキーに ⌘O を押した: 持っている操作を言い、そこから外して付けるボタンが出る",
+    script: "demo",
+    keys: { press: ["Meta+/", "Tab", "Tab", "Enter", "Meta+o"], dialog: "ショートカット" },
+  },
+  {
     name: "preferences-lost",
     shows: "固定したデバイスがいなくなって、音が止まっている。開き直しても、まだ見つからない",
     script: "demo",

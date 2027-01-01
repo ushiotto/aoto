@@ -1,4 +1,5 @@
 // 画面の依頼を、偽のアプリ (fakeApi.ts) の答え方で分ける。
+export { answerKeys, isKeys } from "./fakeKeys";
 import type { ClipRequest, LineRequest, ReadRequest } from "../src/logic/request";
 import type { Request } from "../src/types";
 import type { WholeView } from "./stage";
@@ -33,9 +34,6 @@ export type JobRequest = Extract<
       | "take_list"
       | "preset_list"
       | "sound_folders"
-      | "keys"
-      | "keys_set"
-      | "keys_reset"
       | "sound_folder_add"
       | "sound_folder_remove"
       | "sound_scan"
@@ -49,7 +47,9 @@ export type JobRequest = Extract<
 >;
 /** 画面が、操作されなくても自分で読むもの。 */
 type OwnRead = Extract<Request, { op: "show" | ClipRequest["op"] | LineRequest["op"] | ReadRequest["op"] }>;
-export type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead>;
+/** キーの割り当て (visual/fakeKeys.ts が答える)。 */
+type KeyRequest = Extract<Request, { op: "keys" | "keys_set" | "keys_reset" }>;
+export type DocumentRequest = Exclude<Request, AudioRequest | JobRequest | OwnRead | KeyRequest>;
 
 const AUDIO_OPS: ReadonlySet<string> = new Set<AudioRequest["op"]>([
   "audio_status",
@@ -76,9 +76,6 @@ const JOB_OPS: ReadonlySet<string> = new Set<JobRequest["op"]>([
   "take_list",
   "preset_list",
   "sound_folders",
-  "keys",
-  "keys_set",
-  "keys_reset",
   "sound_folder_add",
   "sound_folder_remove",
   "sound_scan",

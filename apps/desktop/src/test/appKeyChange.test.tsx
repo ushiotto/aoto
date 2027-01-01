@@ -3,7 +3,8 @@ import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { app } from "./appRole";
-import { keyReport, keysAnswer } from "./keyRole";
+import { keyReport } from "./keyModel";
+import { keysAnswer } from "./keyRole";
 
 vi.mock(import("../api"));
 
@@ -142,6 +143,16 @@ test("a change from the command line reaches the open window", async () => {
   act(() => {
     external({}, { op: "keys_set", operation: "save", keys: ["f5"] });
   });
+  await vi.waitFor(() => {
+    expect(keyOf("保存").textContent).toBe("F5");
+  });
+});
+
+test("a file that was changed behind the app is read when the list opens", async () => {
+  const user = await start();
+  await user.keyboard("{Escape}");
+  app.keys = keyReport({ save: ["f5"] });
+  await user.keyboard("{Meta>}/{/Meta}");
   await vi.waitFor(() => {
     expect(keyOf("保存").textContent).toBe("F5");
   });

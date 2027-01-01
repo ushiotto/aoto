@@ -36,6 +36,8 @@ interface Wiring extends Pick<DocumentSession, "send"> {
   keyed: number;
   /** はじめの表示が届いたか。 */
   ready: boolean;
+  /** ショートカットの一覧が開いているか。 */
+  listed: boolean;
 }
 
 /** いまのキーを読む。依頼は 1 つずつ進むので、答えは頼んだ順に届く。読めなければ、前のまま。 */
@@ -45,8 +47,8 @@ async function readKeys(send: DocumentSession["send"]): Promise<(before: KeyRepo
   return (before) => report ?? before;
 }
 
-/** 人が選んだキー。はじめに 1 度読み、画面の外が替えたら読み直す。 */
-export function useKeys({ send, keyed, ready }: Wiring): OwnKeys {
+/** 人が選んだキー。はじめに 1 度読み、画面の外が替えたとき・一覧を開いたときに読み直す。 */
+export function useKeys({ send, keyed, ready, listed }: Wiring): OwnKeys {
   const [report, setReport] = useState<KeyReport | null>(null);
   const read = useEffectEvent(() => {
     void readKeys(send).then(setReport);
@@ -56,6 +58,10 @@ export function useKeys({ send, keyed, ready }: Wiring): OwnKeys {
   useEffect(() => {
     if (turn > 0) read();
   }, [turn]);
+  // アプリを通さずにファイルを替えた CLI (`--live` なし) からは、知らせが来ない。一覧を開いたら、いまのファイルを見せる。
+  useEffect(() => {
+    if (listed) read();
+  }, [listed]);
   const operations = useMemo(() => bound(OPERATIONS, report), [report]);
   const change = useCallback(
     async (request: KeyRequest) => {

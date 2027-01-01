@@ -3,7 +3,8 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import type { KeyReport } from "../types";
 import { answering, external } from "./appHarness";
 import { app } from "./appRole";
-import { keyReport, keysAnswer } from "./keyRole";
+import { keyReport } from "./keyModel";
+import { keysAnswer } from "./keyRole";
 import { press, shown } from "./screenSteps";
 
 /** 替えられるキーが 2 つの一覧: 残りの行も同じ部品なので、ボタンは 2 つで足りる。 */
