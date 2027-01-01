@@ -14,6 +14,7 @@ jobs:
     # dependabot の PR は本文を自分で書けない。検証は CI の結果そのもの。
     if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - env:

@@ -164,7 +164,8 @@ pub use tempo::{
     ClipTempo, NoTempo, SoundTempo, TempoEstimate, TempoMatch, TempoOffer, TempoSource,
 };
 pub use touch::{
-    HandGrip, HandMove, InvalidHandGrip, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
+    HandGrip, HandMove, InvalidHandGrip, MacroWritten, WriteRefusal, WriteRefusalReason, Writing,
+    WritingHand,
 };
 pub use version::{written as protocol_name, PROTOCOL_MADE, PROTOCOL_VERSION};
 pub use view::{ExternalChange, Looked, ReadAnswer, View};

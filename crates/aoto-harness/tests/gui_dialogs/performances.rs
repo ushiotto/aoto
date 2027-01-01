@@ -221,7 +221,7 @@ fn knobs() -> Value {
         let device = device.expect("a device").id;
         KnobLeftOut {
             track: Host::Track(track.id),
-            target: Automated::DeviceParam { device, param },
+            target: Automated::DeviceParam { device, param }.into(),
             reason,
             message: String::new(),
         }

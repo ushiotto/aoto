@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use aoto_core::{Automated, ClipId, ParamValue, TrackId};
+use aoto_core::{Automated, ClipId, Host, LineTarget, MacroId, ParamValue, TrackId};
 use serde::{Deserialize, Serialize};
 
 /// 手がつまみに触っているか。時刻は、どれも UNIX 時刻のミリ秒: 頼む側とアプリが同じ機械にいるので、依頼が待たされても、動かしたときが
@@ -81,6 +81,23 @@ pub struct Writing {
     pub hands: Vec<WritingHand>,
     /// 触ったものを、書かなかった・途中までしか書かなかった理由。先 1 つに 1 つ。触り直すと消える。
     pub refused: Vec<WriteRefusal>,
+    /// 書いたマクロ。触り直すと消える。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<MacroWritten>>", optional))]
+    pub macros: Vec<MacroWritten>,
+}
+
+/// マクロを回した動きを、線にしたもの。マクロの線では聞こえたとおりにならない先は、自分の線を持つ: もう自分の線があった先、触る前に
+/// マクロの位置からずれていた先、じかにも動かした先。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct MacroWritten {
+    pub track: Host<TrackId>,
+    pub r#macro: MacroId,
+    /// マクロの線を書いたか。どの先にも自分の線が要ったなら、書いていない。
+    pub line: bool,
+    /// 自分の線を書いた先。
+    pub beside: Vec<Automated>,
 }
 
 /// いま触っているもの 1 つ。
@@ -89,7 +106,7 @@ pub struct Writing {
 pub struct WritingHand {
     pub track: TrackId,
     pub clip: ClipId,
-    pub target: Automated,
+    pub target: LineTarget,
 }
 
 /// 書かなかった理由と、何に触ったか。
@@ -99,7 +116,7 @@ pub struct WriteRefusal {
     pub reason: WriteRefusalReason,
     /// トラックの値でなければ `null`。
     pub track: Option<TrackId>,
-    pub target: Option<Automated>,
+    pub target: Option<LineTarget>,
 }
 
 /// エンベロープに書かなかった理由。つまみの値は、どれでも、いつものとおり変わっている。

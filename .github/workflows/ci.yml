@@ -21,10 +21,12 @@ env:
 # コンパイラの版は rust-toolchain.toml が決める。
 # Rust のキャッシュを保存するのは main だけ (save-if)。PR が保存したものは、その PR でしか使えないのに、
 # 全体の上限 (10 GB) を使い、main のキャッシュを追い出す。
+# timeout-minutes は、いつもの時間の 3 倍ほど (短いものは 5 分)。書かなければ 6 時間で、固まったジョブを誰かが止めるまで待つ。
 jobs:
   # コアと CLI は OS に依存しないので、安い Linux ランナーで回す。
   core:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
@@ -43,6 +45,7 @@ jobs:
       matrix:
         shard: [1/4, 2/4, 3/4, 4/4]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
@@ -83,6 +86,7 @@ jobs:
 
   deny:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
@@ -94,6 +98,7 @@ jobs:
   # apps/desktop の `npm run check` (整形・型情報つき lint・CSS の lint・型検査・テスト・ビルド)。
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -106,6 +111,7 @@ jobs:
   # `npm run visual` (画面のスクリーンショット・機能地図・デザインの決まり)。
   visual:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # 画面のスクリーンショットを基準の画像と比べるので、ブラウザとフォントが決まっているコンテナで動かす。
     # 版は apps/desktop/package.json の @playwright/test と同じにする (違うと src/test/visual.test.ts が落ちる)。
     container: mcr.microsoft.com/playwright:v1.66.1-noble
@@ -160,6 +166,7 @@ jobs:
       !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.desktop-proof.result == 'success' && needs.desktop-proof.outputs.decision == 'verified')
     runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
@@ -171,6 +178,7 @@ jobs:
   # 計測が動くことを見るだけなので、Linux でよい (macOS の実行機は少なく、使うのは desktop だけにする)。
   bench:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
@@ -186,6 +194,7 @@ jobs:
     if: always()
     needs: [core, test, test-complete, deny, frontend, visual, desktop-proof, desktop, bench]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - env:

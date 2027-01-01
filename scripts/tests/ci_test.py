@@ -56,6 +56,14 @@ def log(*merges):
     return "".join(f"{fetch} +{merge}:refs/remotes/pull/97/merge\n" for merge in merges)
 
 
+def read_workflow(text):
+    """ワークフローの定義 (YAML)。Python の標準ライブラリは読めないので、Ruby (macOS と CI の Linux に入っている) に読ませる。"""
+    return json.loads(subprocess.run(
+        ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
+        input=text, capture_output=True, text=True, check=True,
+    ).stdout)
+
+
 class Repository:
     """main に 2 つ commit があるリポジトリ。1 つめが、main で最後に desktop が通った commit。"""
 
@@ -367,12 +375,7 @@ class Workflow(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # Python の標準ライブラリは YAML を読めない。Ruby (macOS と CI の Linux に入っている) に読ませる。
-        text = subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
-            input=(ROOT / CI).read_text(), capture_output=True, text=True, check=True,
-        ).stdout
-        cls.workflow = json.loads(text)
+        cls.workflow = read_workflow((ROOT / CI).read_text(encoding="utf-8"))
         cls.jobs = cls.workflow["jobs"]
 
     def test_ci_ok_needs_every_other_job(self):
@@ -466,15 +469,50 @@ class Workflow(unittest.TestCase):
                 )
 
 
+# 書かなかったときに GitHub が止める時間 (分)。これより短くなければ、決めたことにならない。
+UNLIMITED = 360
+
+
+def without_limit(jobs):
+    """`timeout-minutes` を、数で決めていないジョブ。"""
+    return [name for name, value in jobs.items()
+            if type(value.get("timeout-minutes")) is not int or not 0 < value["timeout-minutes"] < UNLIMITED]
+
+
+class Limits(unittest.TestCase):
+    """どのジョブにも、時間の上限がある。実行機が固まると、ジョブは、何も始めないまま 6 時間待つ (#392)。"""
+
+    def test_every_job_has_a_time_limit(self):
+        files = sorted(path for path in (ROOT / ".github/workflows").iterdir() if path.suffix in (".yml", ".yaml"))
+        self.assertTrue(files)
+        for path in files:
+            self.assertEqual(
+                without_limit(read_workflow(path.read_text(encoding="utf-8"))["jobs"]), [],
+                f"{path.name}: 上のジョブに timeout-minutes を書いてください。いつもの時間の 3 倍ほどの分 (短いものは 5)。",
+            )
+
+    def test_a_job_without_a_real_limit_is_found(self):
+        jobs = read_workflow("""
+jobs:
+  good: {runs-on: x, timeout-minutes: 20}
+  none: {runs-on: x}
+  only-a-step: {runs-on: x, steps: [{run: "true", timeout-minutes: 5}]}
+  default: {runs-on: x, timeout-minutes: 360}
+  zero: {runs-on: x, timeout-minutes: 0}
+  words: {runs-on: x, timeout-minutes: "${{ inputs.minutes }}"}
+  yes: {runs-on: x, timeout-minutes: true}
+  empty: {runs-on: x, timeout-minutes: }
+""")["jobs"]
+        # YAML の `yes` は、読むと真偽値になる。
+        self.assertEqual(without_limit(jobs), ["none", "only-a-step", "default", "zero", "words", "true", "empty"])
+
+
 class Pictures(unittest.TestCase):
     """画像だけを撮る実行 (pictures.yml) と、その画像を基準にする scripts/update-visual.sh。"""
 
     @staticmethod
     def workflow(name):
-        return json.loads(subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
-            input=(ROOT / ".github/workflows" / name).read_text(), capture_output=True, text=True, check=True,
-        ).stdout)
+        return read_workflow((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
     def test_it_is_started_by_hand_and_is_no_check_of_a_pull_request(self):
         pictures = self.workflow("pictures.yml")
@@ -961,18 +999,16 @@ class Arm64(unittest.TestCase):
 
     def test_the_job_checks_the_same_as_desktop_and_always_runs_after_a_merge(self):
         text = (ROOT / ".github/workflows/desktop-arm64.yml").read_text(encoding="utf-8")
-        workflow = json.loads(subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read))"],
-            input=text, capture_output=True, text=True, check=True,
-        ).stdout)
-        jobs = json.loads(subprocess.run(
-            ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load(STDIN.read)['jobs'])"],
-            input=(ROOT / CI).read_text(encoding="utf-8"), capture_output=True, text=True, check=True,
-        ).stdout)
+        workflow = read_workflow(text)
+        jobs = read_workflow((ROOT / CI).read_text(encoding="utf-8"))["jobs"]
+        desktop = jobs["desktop"]
         self.assertEqual(
             workflow["jobs"],
-            {self.script.JOB: {"runs-on": "macos-latest", "steps": [*jobs["desktop"]["steps"], jobs["bench"]["steps"][-1]]}},
-            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測を続けたものにしてください。",
+            {self.script.JOB: {
+                "runs-on": "macos-latest", "timeout-minutes": desktop["timeout-minutes"],
+                "steps": [*desktop["steps"], jobs["bench"]["steps"][-1]],
+            }},
+            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測を続けたものにしてください。時間の上限も同じに。",
         )
         # YAML の `on` は、読むと true になる。
         self.assertEqual(workflow["true"], {"push": {"branches": ["main"]}, "workflow_dispatch": None})

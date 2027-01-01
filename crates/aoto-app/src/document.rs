@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    Automated, ClipId, Command, CommandError, Drawn, Generation, Hand, Performed, Position,
+    ClipId, Command, CommandError, Drawn, Generation, Hand, LineTarget, Performed, Position,
     Revision, Session,
 };
 use aoto_engine::plan::Dub;
@@ -65,7 +65,7 @@ pub(crate) struct Overtaken {
     first: Revision,
     last: Revision,
     /// 書いた線。
-    lines: Vec<(ClipId, Automated)>,
+    lines: Vec<(ClipId, LineTarget)>,
 }
 
 impl Document {
@@ -180,7 +180,7 @@ impl Document {
 
     /// アプリが、つまみの動きを `lines` に書いた。その前の revision は `before`。頼む側がまだ `before` を見ていても、そのあと
     /// 変わったのは、手が書いた線だけなので、断らない。
-    pub(crate) fn overtake(&mut self, before: Revision, lines: Vec<(ClipId, Automated)>) {
+    pub(crate) fn overtake(&mut self, before: Revision, lines: Vec<(ClipId, LineTarget)>) {
         let last = self.session.revision();
         let known = self.overtaken.take().filter(|own| own.last == before);
         let mut own = known.unwrap_or(Overtaken {
@@ -255,7 +255,7 @@ impl Document {
     }
 
     /// そのとき書いた線。そのあとほかの編集があれば、`None`。
-    pub(crate) fn written_since(&self) -> Option<&[(ClipId, Automated)]> {
+    pub(crate) fn written_since(&self) -> Option<&[(ClipId, LineTarget)]> {
         let own = self.overtaken.as_ref()?;
         (own.last == self.session.revision()).then_some(&own.lines)
     }

@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use aoto_core::{
-    Beats, ClipId, Command, CommandClass, CommandError, Laying, Performed, Position, PunchWindow,
-    Revision, SampleFrame, Session, TakeEnd,
+    Beats, ClipId, Command, CommandClass, CommandError, Hand, Laying, Performed, Position,
+    PunchWindow, Revision, SampleFrame, Session, TakeEnd,
 };
 use aoto_engine::marks::{Marked, PlayedMark};
 use aoto_file::recovery::Ready;
@@ -27,6 +27,7 @@ use aoto_ipc::{
 
 use crate::knobs::{Knobs, Lines, Now, Turn};
 use crate::performance::Performance;
+use crate::writing::grip::grips;
 use crate::writing::{moves_of, Touching};
 use crate::{App, Entry, Error, Withheld};
 
@@ -108,6 +109,7 @@ fn result(
         left_out: 0,
         knobs: 0,
         knobs_left_out: Vec::new(),
+        macros: Vec::new(),
         changed: false,
         revision,
         problem: None,
@@ -348,8 +350,9 @@ impl App {
         };
         let edits = !touching.commands.is_empty() && touching.commands.iter().all(is_turn);
         if !self.performing.has_begun() {
-            let hands = self.document.session().hands().iter();
-            let hands = hands.filter(|own| edits && own.moved).copied();
+            let session = self.document.session();
+            let hands = grips(session.project(), session.hands()).into_iter();
+            let hands = hands.filter(|own| edits && own.moved);
             self.performing.knobs.touched_early(hands, since);
             return;
         }
@@ -359,12 +362,13 @@ impl App {
         if let Some(heard) = heard.filter(|own| edits && own.rolling) {
             let session = self.document.session();
             let mut turns = Vec::new();
-            for hand in session.hands() {
-                let stored = session.project().stored(hand.track, hand.target);
-                let moves = moves_of(touching, hand, stored, heard.unix_ms);
-                turns.extend(moves.map(|moves| Turn { hand: *hand, moves }));
+            for hand in grips(session.project(), session.hands()) {
+                let stored = session.project().line_value(hand.host, hand.target);
+                let moves = moves_of(touching, &hand, stored, heard.unix_ms);
+                turns.extend(moves.map(|moves| Turn { hand, moves }));
             }
-            let hands: Vec<_> = turns.iter().map(|own| own.hand).collect();
+            let taken = |own: &&Hand| turns.iter().any(|turn| turn.hand.is_of(own));
+            let hands: Vec<Hand> = session.hands().iter().filter(taken).copied().collect();
             // 値の戻った手も、鳴っている線から、つまみを取っている。
             self.document.take_over(&hands);
             let session = self.document.session();
@@ -541,6 +545,7 @@ impl App {
                     result.from_copies = laying.from_copies;
                     result.left_out = laying.left_out;
                     result.knobs = lines.drawn.len();
+                    result.macros = std::mem::take(&mut lines.macros);
                     result.changed = changed;
                 }
                 Err(error) => {
