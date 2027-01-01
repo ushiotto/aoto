@@ -46,6 +46,9 @@ const OUTPUT = [
   "stems_need_folder",
   "long_export",
   "empty_range",
+  "save_running",
+  "saves_stuck",
+  "saved_without_new_sounds",
 ] as const;
 const FOLDER = ["folder_listed", "folder_nested", "too_many_folders", "not_a_folder", "own_place"] as const;
 type Input = Extract<AppReason, { name: (typeof INPUT)[number] }>;
@@ -80,6 +83,12 @@ function outputText(why: Output): string {
       return `${Math.ceil(why.of.seconds)} 秒になり、1 つの WAV に入る ${Math.floor(why.of.most)} 秒を超えます。範囲を短くするか、ビット数かサンプルレートを下げてください`;
     case "empty_range":
       return "書き出す範囲が空です。終わりを、始まりより後にしてください";
+    case "save_running":
+      return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、別の場所に保存してください`;
+    case "saves_stuck":
+      return `答えないディスクへの保存が ${why.of.count} 個残っているので、始めていません。ディスクをつなぎ直すか、外してください`;
+    case "saved_without_new_sounds":
+      return `${named(why.of.path)}に書きましたが、そのあいだに足した音は、そこに入っていません。もう 1 度、同じ場所に保存してください`;
     default:
       return why satisfies never;
   }

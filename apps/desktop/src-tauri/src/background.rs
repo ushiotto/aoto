@@ -20,7 +20,7 @@ mod tests;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use aoto_app::{Exporting, Load, Read, Scan, Scribing, Search, Work, Writing};
+use aoto_app::{Exporting, Load, Read, Scan, Scribing, Search, Store, Work, Writing};
 use tauri::{AppHandle, Manager};
 
 use crate::answers::tell_window;
@@ -39,6 +39,7 @@ pub struct Inbox {
     pub reads: Receiver<Read>,
     pub searches: Receiver<Search>,
     pub exports: Receiver<Exporting>,
+    pub saves: Receiver<Store>,
     /// 試し聞きの頼みがあることだけが届く (中身は `Controller` が持つ)。
     pub rung: Receiver<()>,
     /// 前回のプロジェクトを開き直すこと。なければ `None`。
@@ -74,6 +75,9 @@ pub fn start(handle: &AppHandle, inbox: Inbox) -> std::io::Result<()> {
     })?;
     each(on, "export", inbox.exports, |handle, _, export| {
         jobs::export_behind(handle, export);
+    })?;
+    each(on, "saves", inbox.saves, |handle, _, store| {
+        jobs::save_apart(handle, store);
     })?;
     each(on, "samples", inbox.loads, jobs::load_and_tell)?;
     each(on, "recorder", inbox.scribings, |_, state, scribing| {

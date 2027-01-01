@@ -1,5 +1,7 @@
 //! 画面と CLI からの依頼に答え、CLI から来た変更を画面に知らせる。
 
+use std::time::Duration;
+
 use aoto_app::Order;
 use aoto_ipc::{
     ExternalChange, Failure, Numbered, ReadAnswer, Refusal, Request, RequestClass, SendTurn,
@@ -9,6 +11,9 @@ use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
 use crate::{closing, deck, jobs, report};
+
+/// 保存を頼んだ接続が、書き終わるのを待つ時間。
+const SAVE_PATIENCE: Duration = Duration::from_secs(1);
 
 /// GUI からも CLI からも、すべての操作は必ずここを通る。
 ///
@@ -37,6 +42,7 @@ fn in_turn(
     let ahead = state.app().ahead(request);
     let look = |look| crate::looking::within_limit(&state.looking, look);
     let fetched = ahead.map(|ahead| ahead.read_by(look));
+    let saving;
     let mut view = {
         let mut app = state.app();
         if turn.is_some_and(|turn| state.silence.covers(turn)) {
@@ -45,12 +51,15 @@ fn in_turn(
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
         let order = Order::with(after.as_ref().unwrap_or(request), fetched);
+        let mut started = None;
         let view = app.run(order).map(|view| {
             if let Ok(view) = &view {
                 state.job_started(view, request, from);
+                started = view.started;
             }
             view
         });
+        saving = started.and_then(|job| state.asks_for_save(&app.app, job));
         drop(app);
         applied.map(deck::Applied::told);
         // 画面は、絵だけを受け取る ([`Given::Read`])。音が多いと、絵のたびに、すべてのファイルを見ることになる。
@@ -62,6 +71,12 @@ fn in_turn(
         let view = if picture { view.without_look() } else { view };
         view.wait()?
     };
+    if let Some(asked) = saving {
+        // ふつうの保存は、すぐに済む: 答えは、済んだもの。済まなければ、始まったとだけ答える (画面も CLI も、仕事として待つ)。
+        if let Some(saved) = state.wait_for_save(&asked, SAVE_PATIENCE) {
+            return saved;
+        }
+    }
     if matches!(request, Request::MidiSend { .. }) {
         // 流したものが割り当てを動かすなら、答える前に当てる: 続けて `show` すれば、もう動いている。
         state.play_deck();

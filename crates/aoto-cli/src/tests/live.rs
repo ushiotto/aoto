@@ -306,3 +306,59 @@ fn an_app_that_cannot_be_found_may_be_another_version() {
         assert!(error.contains(part), "{error:?} lacks {part:?}");
     }
 }
+
+/// 保存の競合が、始まったと答えたあとで見つかっても、CLI が出すものは、すぐに断られたときと同じ: 同じ 1 行 (見つけた版が付く) と、
+/// 同じ終了コード。終わるまでは、終わったと言わない。
+#[test]
+fn a_conflict_at_the_late_end_of_a_save_is_reported_like_one_at_once() {
+    let folder = temp("late-conflict");
+    let project = folder.join("song.aoto");
+    let job = aoto_ipc::JobId::fresh();
+    let conflict = || Failure::Conflict {
+        message: "the file changed".to_owned(),
+        found: Some(aoto_ipc::FileIdentity {
+            bytes: 12,
+            sha256: "ab".repeat(32),
+        }),
+    };
+    let save = Request::Save {
+        path: Some(project.clone()),
+        overwrite: None,
+        expected: aoto_ipc::Expected::NOTHING,
+    };
+    let socket = folder.join("socket");
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let server = aoto_ipc::serve(&socket, move |request| {
+        let mut answer = opened(&project);
+        match request {
+            Request::Save { .. } => answer.started = Some(job),
+            Request::JobStatus { job: wanted } => {
+                assert_eq!(wanted, job);
+                // 1 度めは、まだ書いている。
+                if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                    return aoto_ipc::Response::Error(conflict());
+                }
+                answer.job = Some(Box::new(aoto_ipc::Job {
+                    id: job,
+                    kind: aoto_ipc::JobKind::Save,
+                    state: aoto_ipc::JobState::Running,
+                    done_bytes: 0,
+                    total_bytes: None,
+                    found: None,
+                }));
+            }
+            other => panic!("{other:?}"),
+        }
+        aoto_ipc::Response::Ok(Box::new(answer))
+    })
+    .expect("a server");
+    let mut going = 0;
+    let late = crate::live::run_live(&socket, &save, &mut |progress| {
+        going += usize::from(matches!(progress, Progress::Going(_)));
+    });
+    drop(server);
+    let late = failure_report(&late.expect_err("a conflict"));
+    assert_eq!(going, 1);
+    assert_eq!(late, failure_report(&CliError::App(conflict())));
+    assert!(late.0.contains(&"ab".repeat(32)), "{}", late.0);
+}

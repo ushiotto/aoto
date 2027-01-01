@@ -447,6 +447,51 @@ pub fn save_contents(
     save::replace(files, &lock, &place, contents.text.as_bytes(), target)
 }
 
+/// 別のスレッドでする保存 ([`save_unless_cancelled`]) が、途中でやめたか、失敗した。
+#[derive(Debug, thiserror::Error)]
+pub enum Unsaved {
+    /// 名前を付け替える前に、やめると言われた。保存先は変わっていない。
+    #[error("the save was cancelled")]
+    Cancelled,
+    #[error(transparent)]
+    File(#[from] FileError),
+}
+
+/// [`save_contents`]。ただし、名前を付け替える直前まで、`progress` でやめられる。
+///
+/// `late` は、同じ文書の前の保存が書こうとして、書けたかどうかまだ分からない中身。保存先にそれがあれば、`belief` と違っても置き換える:
+/// この文書の、前の状態なので、誰の変更も消えない。
+///
+/// # Errors
+///
+/// [`save`] と同じ。やめたとき ([`Unsaved::Cancelled`])。
+pub fn save_unless_cancelled(
+    files: &(impl Files + ?Sized),
+    wait: Duration,
+    (path, contents): (&Path, &Contents),
+    (belief, late): (Belief, &[Identity]),
+    progress: &Progress,
+) -> Result<Identity, Unsaved> {
+    let going = |done: bool| done.then_some(()).ok_or(Unsaved::Cancelled);
+    let place = save::resolve(files, path)?;
+    going(!progress.is_cancelled())?;
+    let lock = save::lock(&place, wait)?;
+    going(!progress.is_cancelled())?;
+    let part = progress.part(0);
+    let compare = |belief| Target::compare(files, &place, belief, None, contents.identity, &part);
+    let target = match compare(belief) {
+        Err(FileError::Conflict {
+            found: Some(own), ..
+        }) if late.contains(&own) => compare(Belief::Holds(own)),
+        compared => compared,
+    };
+    let (target, _) = target?;
+    let text = contents.text.as_bytes();
+    save::replace_when(files, &lock, &place, text, target, || {
+        going(progress.commit())
+    })
+}
+
 /// プロジェクトファイルに書く中身と、その指紋。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contents {

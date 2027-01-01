@@ -772,6 +772,11 @@ pub fn of_the_app() -> Vec<AppReason> {
     ];
     all.extend(disk.map(|why| AppReason::Disk { path: path(), why }));
     all.extend(disk.map(|why| AppReason::ProjectNotRead { path: path(), why }));
+    all.extend([
+        AppReason::SaveRunning { path: path() },
+        AppReason::SavesStuck { count: 4 },
+        AppReason::SavedWithoutNewSounds { path: path() },
+    ]);
     let audio = [
         AudioRefusalReason::NeedsApp,
         AudioRefusalReason::EmptyChange,

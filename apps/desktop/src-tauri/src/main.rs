@@ -55,6 +55,8 @@ mod recorder_tests;
 mod reopening;
 #[cfg(test)]
 mod reopening_tests;
+#[cfg(test)]
+mod saving_tests;
 mod scroll;
 #[cfg(test)]
 mod scroll_tests;
@@ -149,6 +151,7 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (state, reads) = state.with_reads();
     let (state, searches) = state.with_searches();
     let (state, exports) = state.with_exports();
+    let (state, saves) = state.with_saves();
     let rung = state.audio().previews().0.connect();
     state.launch_audio();
     // メインスレッドで: つなぎ・抜きは、ここの実行ループに届く ([`midi_devices::CoreMidi`])。
@@ -168,6 +171,7 @@ fn set_up(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         reads,
         searches,
         exports,
+        saves,
         rung,
         reopening,
     };

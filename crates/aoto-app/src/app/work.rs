@@ -185,6 +185,7 @@ impl App {
         ended.extend((self.searches).tend(&mut self.jobs, now, Error::IndexNotAnswering));
         // 書き出しは、止まったとみなさない: 音を作るあいだも、何 GB も書き出し切るあいだも、ディスクは長く答えない。
         ended.extend(self.exports.told());
+        ended.extend(self.saves.told());
         ended
     }
 
@@ -193,6 +194,7 @@ impl App {
         let mut ended = self.reads.told();
         ended.extend(self.searches.told());
         ended.extend(self.exports.told());
+        ended.extend(self.saves.told());
         ended
     }
 
@@ -266,6 +268,7 @@ impl App {
             self.read(),
             self.export(),
             self.searches.find(job),
+            self.saves.find(job),
         ];
         if running.iter().flatten().all(|running| running.id != job) {
             let (job, work) = self.jobs.result(job).ok_or(Error::NoSuchJob)??;
@@ -281,8 +284,8 @@ impl App {
                 _ => View { job, ..view },
             }));
         }
-        if let Some(search) = self.searches.find(job) {
-            let job = Some(search);
+        if let Some(own) = self.searches.find(job).or_else(|| self.saves.find(job)) {
+            let job = Some(own);
             return Ok(Reply::from(View {
                 job,
                 ..self.passed(request, None, &AssetWork::default())
@@ -293,6 +296,9 @@ impl App {
 
     /// [`Request::JobCancel`]
     pub(crate) fn job_cancel(&mut self, job: Option<JobId>) -> Result<(), Error> {
+        if self.cancel_save(job)? {
+            return Ok(());
+        }
         let (jobs, reads, searches) = (&mut self.jobs, &mut self.reads, &mut self.searches);
         let exports = &mut self.exports;
         if reads.cancel(jobs, job)? || searches.cancel(jobs, job)? || exports.cancel(jobs, job)? {

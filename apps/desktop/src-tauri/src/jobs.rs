@@ -14,12 +14,13 @@
 //! 音を書き出す仕事 ([`Exporting`]) も、また別のスレッドで進める: 何分もかかるあいだ、保存も取り込みも待たせない。
 //! 音の索引を探す仕事 ([`Search`]) も、また別のスレッドで進める: 打つたびに頼まれるので、ほかの仕事を断らせない。
 
-use std::sync::mpsc::Receiver;
-use std::sync::PoisonError;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aoto_app::{
-    Exporting, LibraryHome, Load, Order, Read, Scan, Search, SoundHome, Work, SAMPLE_BUDGET_BYTES,
+    Exporting, LibraryHome, Load, Order, Read, Scan, Search, SoundHome, Store, Work,
+    SAMPLE_BUDGET_BYTES,
 };
 use aoto_ipc::{JobEnd, JobId, Numbered, Refusal, Request, SamplesChange, View};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
@@ -53,6 +54,14 @@ pub struct Started {
     job: JobId,
     request: Request,
     from: From,
+    /// 答えを待っている、頼んだ接続 ([`AppState::wait_for_save`])。
+    asker: Option<Sender<Result<Numbered, aoto_app::Error>>>,
+}
+
+/// 頼んだ接続が待っている保存。
+pub struct SaveAsked {
+    job: JobId,
+    answer: Receiver<Result<Numbered, aoto_app::Error>>,
 }
 
 /// 画面が始めた仕事の終わり。画面に渡すときに [`JobEnd`] になる。
@@ -137,8 +146,55 @@ impl AppState {
                 job,
                 request: request.clone(),
                 from,
+                asker: None,
             });
         }
+    }
+
+    /// 保存を、このあと [`crate::background`] が、1 つに 1 本のスレッドで書くようにする。
+    pub fn with_saves(self) -> (Self, Receiver<Store>) {
+        let (saves, received) = std::sync::mpsc::channel();
+        (self.with(|app| app.with_storer(saves)), received)
+    }
+
+    /// 始まった保存 `job` の結果を、頼んだ接続が待てるようにする。保存でなければ `None`。`app` の錠を持ったまま、
+    /// [`AppState::job_started`] のあとで呼ぶ (まだ終わっていないと分かっているうちに)。
+    pub fn asks_for_save(&self, app: &aoto_app::App, job: JobId) -> Option<SaveAsked> {
+        if !app.is_saving_as(job) {
+            return None;
+        }
+        let (asker, answer) = std::sync::mpsc::channel();
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = started.iter_mut().find(|started| started.job == job)?;
+        own.asker = Some(asker);
+        Some(SaveAsked { job, answer })
+    }
+
+    /// 保存が終わるのを、`limit` まで待つ。返すのは、それまでに終わったなら、その結果。終わらなければ、いつもの仕事と同じに、
+    /// 終わりをあとで知らせる。
+    pub fn wait_for_save(
+        &self,
+        asked: &SaveAsked,
+        limit: Duration,
+    ) -> Option<Result<Numbered, aoto_app::Error>> {
+        if let Ok(result) = asked.answer.recv_timeout(limit) {
+            return Some(result);
+        }
+        let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(own) = started.iter_mut().find(|own| own.job == asked.job) {
+            own.asker = None;
+            return None;
+        }
+        drop(started);
+        // ちょうど終わった: 結果は、もうこちらに渡すことになっている。
+        asked.answer.recv().ok()
+    }
+
+    /// 保存を 1 つ書いて、結果を伝える。
+    pub fn store_through(&self, store: Store) -> Told {
+        let id = store.job();
+        let stored = store.run();
+        self.conclude(id, stored)
     }
 
     /// 仕事を 1 つ、終わりまで進めて、結果を確定する。
@@ -216,6 +272,7 @@ impl AppState {
                 job,
                 request: request.clone(),
                 from: From::Cli,
+                asker: None,
             });
             let result = app.run(finished);
             let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
@@ -233,7 +290,10 @@ impl AppState {
             if self
                 .app_within(limit.saturating_sub(started.elapsed()))
                 .is_some_and(|app| {
-                    app.job().is_none() && !app.is_recording() && !app.is_exporting()
+                    app.job().is_none()
+                        && !app.is_recording()
+                        && !app.is_exporting()
+                        && !app.is_saving()
                 })
             {
                 return true;
@@ -246,9 +306,20 @@ impl AppState {
 
 /// `started` が始めた仕事 `id` の結果 `result` について、画面に知らせること。
 fn told(id: JobId, result: Result<Numbered, aoto_app::Error>, started: Option<Started>) -> Told {
-    let Some(Started { request, from, .. }) = started else {
+    let Some(Started {
+        request,
+        from,
+        asker,
+        ..
+    }) = started
+    else {
         return Told::Nothing;
     };
+    if let Some(asker) = asker {
+        // 頼んだ接続が、待っている。知らせるのも、そちら。
+        let _ = asker.send(result);
+        return Told::Nothing;
+    }
     match (from, result) {
         (From::Window, result) => {
             let (view, refusal) = match result {
@@ -273,6 +344,31 @@ pub fn export_behind(handle: &tauri::AppHandle, export: Exporting) {
     behind_the_others(move || {
         tell(&handle, handle.state::<AppState>().export_through(export));
     });
+}
+
+/// 保存 1 つを、それだけのスレッドで書き、結果を知らせる。前の保存が答えないドライブで止まっていても、次は進む。止まりうるので、
+/// アプリを終えるときも、決めた時間しか待たない ([`AppState::jobs_settle`])。何本まで残るかは、`App` が決める。
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ひとりで終わる。止まったものは、起こした側からは止められない"
+)]
+pub fn save_apart(handle: &tauri::AppHandle, store: Store) {
+    let held = Arc::new(Mutex::new(Some(store)));
+    let run = {
+        let (handle, held) = (handle.clone(), Arc::clone(&held));
+        move || {
+            let store = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(store) = store {
+                tell(&handle, handle.state::<AppState>().store_through(store));
+            }
+        }
+    };
+    let again = run.clone();
+    let thread = std::thread::Builder::new().name("aoto save".to_owned());
+    if thread.spawn(run).is_err() {
+        // スレッドを起こせない。ここで書く。
+        again();
+    }
 }
 
 /// 何分も計算し続ける `work` を、音声のスレッドと画面より後に回る別のスレッド (`QoS` の utility) で行う。終わりは待たない。
