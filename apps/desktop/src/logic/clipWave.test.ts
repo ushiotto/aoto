@@ -31,7 +31,7 @@ test("the picture shows the frames the engine plays, joins the loop as it does, 
     const { tempo } = row;
     const drawing = clipDrawing(row.audio, source, halved(row));
     const regions = clipRegions(row.audio, source, tempo, hitsIn(row));
-    const found = [regions, clipTime(row.audio, source, tempo), drawing] as const;
+    const found = [regions, clipTime(row.audio, source, { length: 1, tempo }), drawing] as const;
     expect(pictured(row, ...found)).toEqual(played(row));
   }
 });

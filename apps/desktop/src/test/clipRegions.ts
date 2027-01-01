@@ -1,6 +1,7 @@
 // エンジンが作った、オーディオクリップの鳴る区間の答えの表と、画面の式の答えを同じ形にするもの。答え合わせだけに使い、アプリには入れない。
 import { CLIP_REGIONS } from "../bindings/CLIP_REGIONS";
-import type { clipDrawing, clipRegions, ClipTime } from "../logic/clipWave";
+import type { ClipTime } from "../logic/clipPass";
+import type { clipDrawing, clipRegions } from "../logic/clipWave";
 import { hitsOf, NO_HITS, type Hits, type Lap } from "../logic/warpJoin";
 import type { FrameSpan, SampleOutline } from "../types";
 import { joinOf } from "./sampleRegions";
