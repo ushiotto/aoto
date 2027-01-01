@@ -34,6 +34,11 @@ pub struct Bend(f64);
 impl Bend {
     pub const NONE: Self = Self(0.0);
 
+    /// 書かれたとおりの曲がり。範囲に入るかは、拍や値と同じく、線を作るところが確かめる ([`crate::Envelope::new`])。
+    pub(crate) fn written(bend: f64) -> Self {
+        Self(bend + 0.0)
+    }
+
     /// `bend` の曲がり。範囲の外と、数でないものは `None`。
     #[must_use]
     pub fn new(bend: f64) -> Option<Self> {
