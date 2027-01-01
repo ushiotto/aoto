@@ -69,7 +69,7 @@ pub type EnvelopeTargetRef = EnvelopeTarget<DeviceRef, TrackRef>;
 ///
 /// `==` はない: 線かどうかは `matches!` で、曲がりのある線も含めて見る。まっすぐな線とだけ比べると、曲がった線を段のように扱ってしまう。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(try_from = "WrittenShape", into = "WrittenShape")]
+#[serde(from = "WrittenShape", into = "WrittenShape")]
 pub enum PointShape {
     /// 次の点まで、この点の値のまま。
     Hold,
@@ -86,8 +86,7 @@ enum WrittenShape {
     Hold,
     /// 次の点まで、つまみの目盛りの上でまっすぐ。
     Linear,
-    /// 曲がった線。ファイルの版 50 からのもの: まだ書けず、読めば断る。
-    #[cfg_attr(feature = "ts", ts(skip))]
+    /// 次の点まで、曲がった線で。曲がりは -1 から 1 で、正は上へ ([`crate::Bend`])。
     Curve(f64),
 }
 
@@ -134,21 +133,19 @@ impl From<PointShape> for WrittenShape {
     }
 }
 
-impl TryFrom<WrittenShape> for PointShape {
-    type Error = &'static str;
-
-    fn try_from(shape: WrittenShape) -> Result<Self, Self::Error> {
+impl From<WrittenShape> for PointShape {
+    fn from(shape: WrittenShape) -> Self {
         match shape {
-            WrittenShape::Hold => Ok(Self::Hold),
-            WrittenShape::Linear => Ok(Self::LINEAR),
-            WrittenShape::Curve(_) => Err("a point holds or is linear"),
+            WrittenShape::Hold => Self::Hold,
+            WrittenShape::Linear => Self::LINEAR,
+            WrittenShape::Curve(bend) => Self::Line(Bend::written(bend)),
         }
     }
 }
 
 /// エンベロープの点 1 つ。
 ///
-/// CLI では `<拍>:<値>` か `<拍>:<値>:hold` (`0:200`、`2.5:8000:hold`、`0:lowpass:hold`)。
+/// CLI では `<拍>:<値>` か `<拍>:<値>:hold` (`0:200`、`2.5:8000:hold`、`0:lowpass:hold`) か、曲がりを書いた `<拍>:<値>:<曲がり>` (`0:200:0.5`)。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(deny_unknown_fields)]
@@ -219,6 +216,13 @@ pub enum EnvelopeError {
         #[serde(with = "crate::found::double")]
         #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
         after: f64,
+    },
+    /// 曲がりが、範囲の外。
+    #[error("the bend of a line must be between -1 and 1, found {found}")]
+    BendOutOfRange {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        found: f64,
     },
     #[error("there is no envelope for {target}")]
     NoEnvelope { target: Automated },
@@ -379,7 +383,12 @@ impl FromStr for PointShape {
         match text {
             "hold" => Ok(Self::Hold),
             "linear" => Ok(Self::LINEAR),
-            _ => Err(InvalidSelector::expected("hold or linear", text)),
+            _ => {
+                let bend = text.parse().map_err(|_| {
+                    InvalidSelector::expected("hold, linear or a bend from -1 to 1", text)
+                })?;
+                Ok(Self::Line(Bend::written(bend)))
+            }
         }
     }
 }
@@ -388,8 +397,9 @@ impl FromStr for EnvelopePoint {
     type Err = InvalidSelector;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let wrong =
-            || InvalidSelector::expected("a point as <beat>:<value> or <beat>:<value>:hold", text);
+        let wrong = || {
+            InvalidSelector::expected("a point as <beat>:<value>, <beat>:<value>:hold or <beat>:<value>:<bend from -1 to 1>", text)
+        };
         let words: Vec<&str> = text.split(':').collect();
         let (beat, value, shape) = match words.as_slice() {
             [beat, value] => (beat, value, PointShape::default()),
@@ -504,6 +514,12 @@ impl Envelope {
             }
             before = Some(found);
             self.target.accept(point.value)?;
+            if let PointShape::Line(bend) = point.shape {
+                let found = bend.get();
+                if Bend::new(found).is_none() {
+                    return Err(EnvelopeError::BendOutOfRange { found }.into());
+                }
+            }
             if let (Automated::DeviceParam { param, .. }, Automation::Hold, PointShape::Line(_)) =
                 (self.target, automation, point.shape)
             {

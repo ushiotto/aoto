@@ -53,7 +53,7 @@ fn samples() -> String {
         "line_home": [both::<LineHomeRef>(json!("song")), both::<LineHomeRef>(json!(1))],
         "notes": [both::<NotesRef>(json!("all")), both::<NotesRef>(json!([1]))],
         "placements": [both::<PlacementsRef>(json!("all")), both::<PlacementsRef>(json!([{"clip": 1}]))],
-        "point_shape": [both::<PointShape>(json!("hold")), both::<PointShape>(json!("linear"))],
+        "point_shape": [both::<PointShape>(json!("hold")), both::<PointShape>(json!("linear")), both::<PointShape>(json!({"curve": 0.5}))],
         "map_target": both::<MapTargetRef>(json!({"type": "master_volume"})),
     });
     format!(

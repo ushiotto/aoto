@@ -27,6 +27,7 @@
 //! - `PAD_LIMITS.ts` — トラック 1 つの、ドラムのパッドの数の上限と、聞くときの強さ。
 //! - `WAVE_SHAPES.ts` — ウェーブテーブルの表の絵。
 //! - `CLIP_LIMIT.ts` — クリップの長さの上限。
+//! - `BENDS.ts` — 曲がった線の高さ (`aoto_core::Bend::height`)。画面の式は `apps/desktop/src/logic/pointShape.ts`。
 //! - `SONG_LIMIT.ts` — 曲の限り (曲の時間の線の、点を置ける終わり)。
 //!
 //! `aoto-ipc` は `aoto-engine` に依存できない (層) ので、表はここで作る。`scripts/gen-types.sh` が実行し、
@@ -34,6 +35,10 @@
 
 #![cfg(test)]
 
+#[path = "engine_tables/bends.rs"]
+mod bends;
+#[path = "engine_tables/digits.rs"]
+mod digits;
 #[path = "engine_tables/limits.rs"]
 mod limits;
 #[path = "engine_tables/macro_reaches.rs"]
@@ -1312,10 +1317,15 @@ fn export_bindings_engine_tables() {
         ("WARP_ROOMS.ts", warp_rooms()),
         ("SONG_CUTS.ts", song_cuts::song_cuts(header())),
         ("MIN_PLACEMENT.ts", song_cuts::min_placement(header())),
+        ("BENDS.ts", bends::bends(header())),
         ("SONG_LIMIT.ts", song_limit()),
         ("CLIP_LIMIT.ts", clip_limit()),
         ("WAVE_SHAPES.ts", wave_shapes::wave_shapes(header())),
     ];
+    for (name, text) in &tables {
+        digits::check(name, text);
+    }
+    digits::check_the_list(&tables);
     let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else {
         return;
     };

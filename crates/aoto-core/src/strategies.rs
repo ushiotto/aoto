@@ -6,6 +6,7 @@
 use clap::ValueEnum;
 use proptest::prelude::*;
 
+use crate::curve::Bend;
 use crate::ids::{IdAllocator, Raw};
 use crate::mapping::Dial;
 use crate::{
@@ -608,7 +609,13 @@ fn envelope_point(value: BoxedStrategy<ParamValue>) -> impl Strategy<Value = Env
         4 => 0.0f64..5.0,
         1 => prop::sample::select(vec![-0.0, -1.0, 1024.0, 1024.5, 1_000_001.0]),
     ];
-    let shape = prop_oneof![Just(PointShape::Hold), Just(PointShape::LINEAR)];
+    let shape = prop_oneof![
+        8 => Just(PointShape::Hold),
+        8 => Just(PointShape::LINEAR),
+        8 => (-1.0..=1.0f64).prop_map(|own| PointShape::Line(Bend::written(own))),
+        1 => prop::sample::select(vec![1.0, -1.0, 1e-300, 1.000_1, -2.0])
+            .prop_map(|own| PointShape::Line(Bend::written(own))),
+    ];
     (beat, value, shape).prop_map(|(beat, value, shape)| EnvelopePoint { beat, value, shape })
 }
 

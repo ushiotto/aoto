@@ -154,6 +154,7 @@ export const REFUSALS: readonly { readonly why: CommandError; readonly message: 
   { "why": {"name":"envelope","of":{"name":"too_many_envelopes","of":{"found":3}}}, "message": "a clip, or the song of a track or of the master, can have at most 32 envelopes, found 3" },
   { "why": {"name":"envelope","of":{"name":"out_of_time","of":{"found":"inf","last":"inf"}}}, "message": "a point must be between beat 0 and inf, found inf" },
   { "why": {"name":"envelope","of":{"name":"out_of_order","of":{"found":"inf","after":"inf"}}}, "message": "the points of an envelope must be in order, one per beat: found beat inf after beat inf" },
+  { "why": {"name":"envelope","of":{"name":"bend_out_of_range","of":{"found":"inf"}}}, "message": "the bend of a line must be between -1 and 1, found inf" },
   { "why": {"name":"envelope","of":{"name":"no_envelope","of":{"target":{"type":"track_mix","param":"pan"}}}}, "message": "there is no envelope for track_mix/pan" },
   { "why": {"name":"envelope","of":{"name":"on_master"}}, "message": "the master has no clips: its values move only along the song (write `song` for the scene)" },
   { "why": {"name":"envelope","of":{"name":"not_on_master","of":{"target":{"type":"track_mix","param":"pan"}}}}, "message": "the master has no track_mix/pan: a line moves its volume (track_mix/volume_db) or a parameter of its devices" },

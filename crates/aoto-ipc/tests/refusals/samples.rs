@@ -213,6 +213,9 @@ fn envelope_errors() -> Vec<EnvelopeError> {
             found: f64::INFINITY,
             after: f64::INFINITY,
         },
+        EnvelopeError::BendOutOfRange {
+            found: f64::INFINITY,
+        },
         EnvelopeError::NoEnvelope {
             target: json(json!({"type": "track_mix", "param": "pan"})),
         },
