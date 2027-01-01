@@ -1,4 +1,4 @@
-// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、利用者のディスクにあるもの (プリセット、ライブラリ、音のフォルダ)。
+// 押して回るテスト (src/test/operationScreens.ts) の画面のうち、利用者のディスクにあるもの (プリセット、ライブラリ、音のフォルダ、キーの割り当て)。
 import { screen } from "@testing-library/react";
 import { answering } from "./appHarness";
 import {
@@ -10,6 +10,7 @@ import {
   openFilterPresets,
   presetApp,
 } from "./presetScene";
+import { KEY_SCREENS } from "./keyScreens";
 import { button } from "./screenSteps";
 import { SOUND_SCREENS } from "./soundScreens";
 import { RACK_SCREENS } from "./rackScreens";
@@ -23,6 +24,7 @@ async function library(open: () => Promise<void>) {
 export const PRESET_SCREENS: Record<string, () => Promise<unknown>> = {
   ...RACK_SCREENS,
   ...SOUND_SCREENS,
+  ...KEY_SCREENS,
   "the presets of a chain": async () => {
     await library(openChainPresets);
     await button("Bass を当てる");

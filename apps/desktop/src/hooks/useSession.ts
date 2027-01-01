@@ -51,7 +51,7 @@ export function useSession(): Session {
   const stores = useStores({ read, sendFile, send, line, after, notice, failed, session });
   const modal = useModal(session);
   // キーの操作は、ボタンと同じ口 (run / runFile) を通る (src/hooks/useKeyboard.ts)。
-  const keys = useKeys({ send, keyed: session.keyed });
+  const keys = useKeys({ send, keyed: session.keyed, ready: session.view !== null });
   useKeyboard({
     operations: keys.operations,
     view: session.view,

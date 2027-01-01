@@ -107,6 +107,10 @@ export function useKeyboard(wiring: Wiring): void {
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     const path = seenFrom(event.target instanceof Element ? event.target : null);
+    if (KEY_TARGETS.typed(event, targetsOn(path))) {
+      event.preventDefault();
+      return;
+    }
     const verdict = down(event, path);
     if (verdict === "swallow") {
       event.preventDefault();

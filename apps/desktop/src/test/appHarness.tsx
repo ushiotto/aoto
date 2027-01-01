@@ -51,6 +51,7 @@ export function serve(initial = view(), audio = audioReport()) {
   app.unlisted = null;
   app.takes = { takes: [], unreadable: [], bytes: 0 };
   app.library = NO_PRESETS;
+  app.keys = null;
   vi.mocked(api.execute).mockImplementation((request) => {
     const outcome = answerTo(request);
     return Promise.resolve(outcome.ok ? { ok: true, view: forWindow(outcome.view, request.op === "show") } : outcome);

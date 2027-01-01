@@ -1,7 +1,9 @@
-import { createContext, useContext, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { bound } from "../logic/keyBinding";
 import { shortcutOf, tooltipOf } from "../logic/keyHelp";
 import { OPERATIONS, type OperationId } from "../logic/keymap";
+import type { KeyRequest } from "../logic/keyChange";
+import type { Delivery } from "../logic/outbox";
 import type { Operation } from "../logic/keyPress";
 import type { KeyReport } from "../types";
 import type { DocumentSession } from "./useDocumentSession";
@@ -25,11 +27,15 @@ export interface OwnKeys {
   /** アプリの答え。まだ読めていないか、読めなかったら null (既定のキーで動く)。 */
   report: KeyReport | null;
   operations: readonly Operation[];
+  /** キーを替える。通ったら、答えのキーが、すぐ効く。 */
+  change: (request: KeyRequest) => Promise<Delivery>;
 }
 
 interface Wiring extends Pick<DocumentSession, "send"> {
   /** 画面の外 (CLI) が、キーの割り当てを変えた回数。 */
   keyed: number;
+  /** はじめの表示が届いたか。 */
+  ready: boolean;
 }
 
 /** いまのキーを読む。依頼は 1 つずつ進むので、答えは頼んだ順に届く。読めなければ、前のまま。 */
@@ -40,17 +46,24 @@ async function readKeys(send: DocumentSession["send"]): Promise<(before: KeyRepo
 }
 
 /** 人が選んだキー。はじめに 1 度読み、画面の外が替えたら読み直す。 */
-export function useKeys({ send, keyed }: Wiring): OwnKeys {
+export function useKeys({ send, keyed, ready }: Wiring): OwnKeys {
   const [report, setReport] = useState<KeyReport | null>(null);
   const read = useEffectEvent(() => {
     void readKeys(send).then(setReport);
   });
+  // はじめの表示が届くまで、依頼は送られない。届いたら 1 度、そのあとは、画面の外が替えるたびに。
+  const turn = ready ? keyed + 1 : 0;
   useEffect(() => {
-    read();
-  }, []);
-  useEffect(() => {
-    if (keyed > 0) read();
-  }, [keyed]);
+    if (turn > 0) read();
+  }, [turn]);
   const operations = useMemo(() => bound(OPERATIONS, report), [report]);
-  return { report, operations };
+  const change = useCallback(
+    async (request: KeyRequest) => {
+      const delivery = await send(() => request);
+      if (delivery.sent && delivery.outcome.ok) setReport(delivery.outcome.view.keys ?? null);
+      return delivery;
+    },
+    [send],
+  );
+  return { report, operations, change };
 }

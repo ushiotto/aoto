@@ -2,7 +2,7 @@
 // どれも表から作る (キーを、ここにも部品にも書かない)。
 import { FILE_CLI } from "./cliFiles";
 import { sameChord } from "./chord";
-import { isSign } from "./keyText";
+import { chordsOf, isSign } from "./keyText";
 import { type Chord, TAB_THEN_ENTER, type Area, type Operation, type Produces } from "./keyPress";
 
 const KEY_NAMES: Readonly<Record<string, string>> = {
@@ -23,6 +23,13 @@ export function formatChord(chord: Chord): string {
   const name = KEY_NAMES[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
   return `${chord.alt === true ? "⌥" : ""}${chord.shift === true ? "⇧" : ""}${chord.meta === true ? "⌘" : ""}${name}`;
 }
+
+/** 文字で書いたキー (`cmd+shift+s`) の表示 (`⇧⌘S`)。 */
+export const keyName = (text: string): string =>
+  chordsOf(text)
+    .slice(0, 1)
+    .map((chord) => formatChord(chord))
+    .join("");
 
 export const AREA_NAMES: Readonly<Record<Area, string>> = {
   global: "どこでも",

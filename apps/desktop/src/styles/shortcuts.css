@@ -37,3 +37,44 @@
   white-space: nowrap;
   color: var(--accent);
 }
+
+.key-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.key-panel {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: var(--bw) solid var(--accent);
+}
+
+.key-press {
+  padding: 4px 12px;
+  color: var(--accent);
+  border: var(--bw) dashed var(--accent);
+}
+
+.key-press:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.key-refused {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+
+.key-note {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dim);
+  white-space: normal;
+}

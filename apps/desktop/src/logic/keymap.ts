@@ -11,7 +11,7 @@ import { crossBorder, KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } fro
 import { CLIP_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { NOTE_KEYS } from "./keymapNotes";
-import { PART_KEYS, PLACE_KEYS, SCENE_KEYS, SCENES, SONG_KEYS, SONGS, TRACK_KEYS } from "./keymapParts";
+import { KEY_CHANGES, PART_KEYS, PLACE_KEYS, SCENE_KEYS, SCENES, SONG_KEYS, SONGS, TRACK_KEYS } from "./keymapParts";
 import { local } from "./localOps";
 import { ARROWS, cmd, DELETE, FINE_ARROWS, file, key, shiftCmd, type Operation } from "./keyPress";
 import { REDO, UNDO } from "./trackCommands";
@@ -194,6 +194,7 @@ const TABLE = [
   ...SCENES,
   ...SONGS,
   ...KEYLESS,
+  ...KEY_CHANGES,
 ] as const satisfies readonly Operation[];
 
 /** 表にある操作の名前。ボタン (src/components/OpButton.tsx) は、このどれかを名乗る。 */

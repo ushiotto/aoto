@@ -375,3 +375,6 @@
 | デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |
+| 操作のキーを替える・足す・なくす (ショートカットの一覧で、キーを押す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-set <操作> <キー> / aoto --live keys-clear <操作>` |
+| ほかの操作が使っているキーを、そこから外して付ける | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-set <操作> <キー> --take / aoto --live keys-reset <操作> --take` |
+| 操作のキーを既定に戻す・すべてを戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-reset [<操作>]` |

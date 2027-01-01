@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
 import type { KeyReport, KeyRow } from "../types";
-import type { Press } from "./chord";
+import type { Chord, Press } from "./chord";
 import { bound } from "./keyBinding";
 import { shortcutOf, tooltipOf } from "./keyHelp";
 import { OPERATIONS } from "./keymap";
-import { resolveIn, type Focus } from "./keyPress";
-import { keyRegister } from "./keyRegister";
+import { resolveIn, type Focus, type Operation } from "./keyPress";
+import { view } from "../test/fixtures";
+import { LOCAL_OPS, type Area } from "./localOp";
+import { fixedBy, keyRegister } from "./keyRegister";
 
 const GRID: Focus = { area: "grid", field: null, note: null, local: [] };
 const STATE = { view: null, selected: { track: 1, scene: 1 }, lifted: null };
@@ -74,3 +76,28 @@ test("every form that the app writes can be pressed", () => {
 test("a key is not taken while a word is being composed", () => {
   expect(hit({ save: ["b"] }, press("b", { isComposing: true }))).toBeNull();
 });
+
+// キーを替えても、することは同じ: 矢印の向きのように、押したキーから決まる操作は、替えられない行 (fixed) になっていなければならない。
+const isChangeable = (row: Operation) => row.chords.length > 0 && fixedBy(row) === null;
+const CHANGEABLE = OPERATIONS.filter((row) => isChangeable(row));
+const placeOf = (area: Area): Focus => ({ ...GRID, area: area === "global" ? "grid" : area, local: LOCAL_OPS });
+const pressOf = ({ key, meta, shift, alt }: Chord) =>
+  press(key, { metaKey: meta === true, shiftKey: shift === true, altKey: alt === true });
+const THERE = { ...STATE, view: view(), selected: { track: 10, scene: 1 } };
+
+test("82 operations can change their key", () => {
+  expect(CHANGEABLE).toHaveLength(82);
+});
+
+test.each(CHANGEABLE.map(({ id, areas, chords }) => ({ id, areas, chords })))(
+  "$id does on a new key exactly what it does on its own, everywhere it works",
+  ({ id, areas, chords }) => {
+    const moved = bound(OPERATIONS, report({ [id]: ["f9"] }));
+    for (const focus of areas.map((area) => placeOf(area))) {
+      const now = resolveIn(moved, press("F9"), focus, THERE);
+      expect(now?.id).toBe(id);
+      for (const chord of chords)
+        expect(JSON.stringify(now)).toBe(JSON.stringify(resolveIn(OPERATIONS, pressOf(chord), focus, THERE)));
+    }
+  },
+);
