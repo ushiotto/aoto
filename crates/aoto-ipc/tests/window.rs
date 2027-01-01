@@ -316,6 +316,7 @@ fn the_sequence_number_reaches_the_window_as_exact_decimal_text() {
         scan: None,
         read: None,
         export: None,
+        saving: None,
         exported: None,
         bounced: None,
         sliced: None,

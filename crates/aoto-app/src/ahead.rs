@@ -8,7 +8,7 @@
 //! 続けて 2 つ開いたときに、先のものがあとから読めても、同じ。鳴らす・止める・見るのは、編集ではない。
 //! 書く先を見ただけなら、断らない: 書くのは、錠を取ってからの文書。
 //!
-//! 保存先と、記録の相手のプロジェクトは、時間を決めて見る ([`Look`]): 待ちきれなければ、答えないと断る。画面は、依頼を 1 つずつ送るので、
+//! 書く先と、開くファイルと、記録の相手のプロジェクトは、時間を決めて見る ([`Look`]): 待ちきれなければ、答えないと断る。画面は、依頼を 1 つずつ送るので、
 //! 返らない依頼は、あとの編集も待たせる。
 
 use std::path::{Path, PathBuf};
@@ -73,13 +73,14 @@ pub struct Fetched {
 }
 
 pub(crate) enum Found {
-    Project(Result<Box<(Session, Identity)>, FileError>),
+    /// 読んだプロジェクトと、そのファイルの、リンクをたどった場所。
+    Project(Result<Box<(Session, Identity)>, FileError>, Option<PathBuf>),
     Journal(Result<Box<Journal>, FileError>),
     Aim(Aim),
     SaveAs(Box<SaveAim>),
     /// 音のない文書の保存先に、置いてよいか。
     SaveTo(Result<(), FileError>),
-    /// 別の場所への保存先のディスクが答えない。
+    /// 書く先か、開くファイルのディスクが答えない。
     Silent,
 }
 
@@ -195,16 +196,23 @@ impl Ahead {
         })
     }
 
-    /// [`Ahead::read`]。保存先と、記録の相手のプロジェクトは、`run` が見る。`run` が待ちきれずに `false` を返したら、ディスクが答えない
+    /// [`Ahead::read`]。書く先と、開くファイルがあるかと、記録の相手のプロジェクトは、`run` が見る。`run` が待ちきれずに `false` を返したら、ディスクが答えない
     /// とみなす。
     #[must_use]
     pub fn read_by(self, run: impl Fn(Look) -> bool) -> Fetched {
         let Self { files, seen, what } = self;
         let (found, project) = match what {
             What::Open(path) => {
-                let read = aoto_file::load_identified(&*files, &path).map(Box::new);
-                let project = read.is_ok().then_some(path);
-                (Found::Project(read), project)
+                // 時間を決めるのは、そこにあるかを見るところだけ: 答えるなら、大きいプロジェクトを読むのは、いくらでも待つ。
+                let (own, at) = (Arc::clone(&files), path.clone());
+                match looked(&run, move || own.real_path(&at).ok()) {
+                    Some(place) => {
+                        let read = aoto_file::load_identified(&*files, &path).map(Box::new);
+                        let project = read.is_ok().then_some(path);
+                        (Found::Project(read, place), project)
+                    }
+                    None => (Found::Silent, None),
+                }
             }
             What::Recover { journal, force } => {
                 let (read, folder) = match aoto_file::recovery::read(&journal) {
@@ -220,7 +228,11 @@ impl Ahead {
                     folder,
                 };
             }
-            What::Aim(aiming) => (Found::Aim(Aim::at(&files, &aiming)), None),
+            What::Aim(aiming) => {
+                let own = Arc::clone(&files);
+                let aim = looked(&run, move || Aim::at(&own, &aiming));
+                (aim.map_or(Found::Silent, Found::Aim), None)
+            }
             What::SaveAs(aiming, of) => {
                 let aim = SaveAim::at(&files, aiming, of, &run);
                 let found = aim.map(|aim| Found::SaveAs(Box::new(aim)));
@@ -282,7 +294,7 @@ fn look_at(
     }
 }
 
-fn silent(path: &Path) -> Error {
+pub(crate) fn silent(path: &Path) -> Error {
     Error::PlaceNotAnswering {
         path: path.to_owned(),
     }
@@ -361,10 +373,11 @@ impl App {
     }
 
     /// 書き出す先 `out` を見た結果。見ておいたものがなければ、ここで見る。
-    pub(crate) fn aimed(&self, out: &Path, found: Option<Found>) -> Aim {
+    pub(crate) fn aimed(&self, out: &Path, found: Option<Found>) -> Result<Aim, Error> {
         match found {
-            Some(Found::Aim(aim)) => aim,
-            _ => Aim::at(&self.files, &self.aiming(out)),
+            Some(Found::Aim(aim)) => Ok(aim),
+            Some(Found::Silent) => Err(silent(out)),
+            _ => Ok(Aim::at(&self.files, &self.aiming(out))),
         }
     }
 

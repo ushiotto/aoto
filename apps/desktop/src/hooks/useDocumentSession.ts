@@ -119,37 +119,40 @@ export function useDocumentSession(): DocumentSession {
 
   const { sendFile, aside, line, pressed, jobEnded } = useSendFile({ execute, after, outbox, editor, show });
 
-  const { performed, overdub } = useViewSync(state.job ?? state.asking ?? state.scan ?? state.exporting, {
-    load() {
-      void read();
+  const { performed, overdub } = useViewSync(
+    state.job ?? state.asking ?? state.scan ?? state.exporting ?? state.saving,
+    {
+      load() {
+        void read();
+      },
+      onExternal: ({ request, ...change }) => {
+        const seen = arrived(change.view);
+        editor.heard(seen, request);
+        emit({ kind: "external", request, view: seen });
+      },
+      onMoved: (change) => {
+        emit({ kind: "moved", change });
+      },
+      onProtection: (change) => {
+        emit({ kind: "protection", change });
+      },
+      onJob: (change) => {
+        emit({ kind: "job", change });
+      },
+      onRecording: (change) => {
+        emit({ kind: "recording", change });
+      },
+      onJobEnd: (end) => {
+        jobEnded(endOf(end));
+      },
+      onSamples: (change) => {
+        emit({ kind: "samples", change });
+      },
+      onSeen: (change) => {
+        emit({ kind: "seen", change });
+      },
     },
-    onExternal: ({ request, ...change }) => {
-      const seen = arrived(change.view);
-      editor.heard(seen, request);
-      emit({ kind: "external", request, view: seen });
-    },
-    onMoved: (change) => {
-      emit({ kind: "moved", change });
-    },
-    onProtection: (change) => {
-      emit({ kind: "protection", change });
-    },
-    onJob: ({ job, scan, export: exporting }) => {
-      emit({ kind: "job", job: job ?? null, scan: scan ?? null, exporting: exporting ?? null });
-    },
-    onRecording: (change) => {
-      emit({ kind: "recording", change });
-    },
-    onJobEnd: (end) => {
-      jobEnded(endOf(end));
-    },
-    onSamples: (change) => {
-      emit({ kind: "samples", change });
-    },
-    onSeen: (change) => {
-      emit({ kind: "seen", change });
-    },
-  });
+  );
 
   const failed = useCallback((error: string) => {
     emit({ kind: "failed", line: "aoto --live", error, dropped: 0 });

@@ -23,13 +23,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use aoto_core::{Position, Revision};
 use aoto_file::assets::{AssetError, LeftFile, Ready};
 use aoto_file::recovery::Entry;
 use aoto_file::{Belief, Contents, FileError, Identity, Progress, Target, Unsaved, LOCK_WAIT};
-use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request, ResultOf, View};
+use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request, ResultOf, Saving, View};
 
 use crate::app::assets::left_behind;
 use crate::document::Tried;
@@ -73,6 +73,8 @@ pub struct Store {
     bringing: Option<Bringing>,
     /// 文書が移る先なら、その音のフォルダも、ここで開いておく。
     moves: bool,
+    /// いまあるファイルの、リンクをたどった場所を、書く前に入れる。
+    real: Arc<OnceLock<PathBuf>>,
 }
 
 impl Store {
@@ -96,6 +98,10 @@ impl Store {
 
     fn write(self) -> (Result<Identity, Error>, Option<Keeping>) {
         let (path, late) = (self.path.as_path(), self.late.as_slice());
+        if let Ok(real) = self.files.real_path(path) {
+            // 入れるのは、ここだけ。
+            let _ = self.real.set(real);
+        }
         let (files, progress) = (&*self.files, &*self.progress);
         let saved = if let Some(bringing) = self.bringing {
             let own = (path, &self.contents, &bringing.sounds);
@@ -191,6 +197,10 @@ struct Going {
     answered: Option<Arc<Error>>,
     /// 捨てた文書の記録を、書けたと分かるまで残してある。
     left_journal: bool,
+    /// 長びいているので、人に見せる。
+    shown: bool,
+    /// 書く先の、リンクをたどった場所 ([`Store::write`])。
+    real: Arc<OnceLock<PathBuf>>,
 }
 
 impl Going {
@@ -253,10 +263,14 @@ impl Saves {
         Ok(())
     }
 
-    /// `path` を開いてよいか。書いている途中なら、読んだものが、すぐに替わる。
-    pub(crate) fn may_open(&self, path: &Path) -> Result<(), Error> {
+    /// `path` (リンクをたどると `real`) を開いてよいか。書いている途中なら、読んだものが、すぐに替わる。
+    pub(crate) fn may_open(&self, path: &Path, real: Option<&Path>) -> Result<(), Error> {
         let mut open = self.going.iter().filter(|going| going.is_open());
-        let writing = open.find(|going| going.path == path);
+        let same = |going: &Going| {
+            going.path == path
+                || real.is_some_and(|real| going.real.get().is_some_and(|own| own == real))
+        };
+        let writing = open.find(|going| same(going));
         writing.map_or(Ok(()), |going| Err(going.is_running()))
     }
 
@@ -352,6 +366,24 @@ impl App {
     #[must_use]
     pub fn is_saving_as(&self, job: JobId) -> bool {
         self.saves.find(job).is_some()
+    }
+
+    /// 保存 `job` が長びいているので、これからは [`View::saving`] に出す。
+    pub fn save_takes_long(&mut self, job: JobId) {
+        let own = self.saves.going.iter_mut().find(|going| going.id == job);
+        if let Some(going) = own {
+            going.shown = true;
+        }
+    }
+
+    /// いまの文書の、長びいている保存。
+    #[must_use]
+    pub fn saving(&self) -> Option<Saving> {
+        let newest = self.saves.open_of(self.document.id()).last();
+        newest.filter(|going| going.shown).map(|going| Saving {
+            job: going.id,
+            path: going.path.to_string_lossy().into_owned(),
+        })
     }
 
     /// 文書の、進んでいる保存をやめさせる: 別の場所への保存が代わる。
@@ -454,6 +486,7 @@ impl App {
             Note::Failed
         };
         let is_new = named.is_none();
+        let real = Arc::default();
         let (id, progress) = named.unwrap_or_else(|| (self.jobs.name(), Arc::default()));
         let writing = contents.identity();
         let store = Store {
@@ -466,6 +499,7 @@ impl App {
             late,
             bringing,
             moves: self.is_elsewhere(path),
+            real: Arc::clone(&real),
         };
         let started = match &mut self.saves.start {
             Some(storer) => storer.start(store),
@@ -497,6 +531,9 @@ impl App {
             note,
             answered: None,
             left_journal: false,
+            // 音を写す仕事の続きは、もう仕事として見えている。
+            shown: !is_new,
+            real,
         });
         self.say_what_is_written();
         Ok(Begun::Started(id))

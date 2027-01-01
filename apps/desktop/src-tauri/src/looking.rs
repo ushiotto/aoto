@@ -6,12 +6,15 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aoto_app::{Look, STUCK_AFTER};
 
-/// 返らないスレッドが、これだけ残っていたら、もう起こさない: 答えないとみなす。
+/// 同時に見ているスレッドは、これだけ。ふさがっていたら、空くのを待つ: 待ちきれなければ、答えないとみなす。
 const MOST: usize = 4;
+
+/// 空いたかを見るまでの間隔。
+const STEP: Duration = Duration::from_millis(5);
 
 /// `look` を、待ちきれるあいだだけ待つ。返すのは、見終えたか。
 pub fn within_limit(looking: &Arc<AtomicUsize>, look: Look) -> bool {
@@ -20,6 +23,26 @@ pub fn within_limit(looking: &Arc<AtomicUsize>, look: Look) -> bool {
 
 /// 見ているあいだ、1 つ数える。
 struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    /// 空きがあれば、1 つ数える。
+    fn one(looking: &Arc<AtomicUsize>) -> Option<Self> {
+        let more = |now: usize| (now < MOST).then_some(now.saturating_add(1));
+        let taken = looking.try_update(Ordering::SeqCst, Ordering::SeqCst, more);
+        taken.is_ok().then(|| Self(Arc::clone(looking)))
+    }
+
+    /// 空くまで、`until` まで待つ。
+    fn by(looking: &Arc<AtomicUsize>, until: Instant) -> Option<Self> {
+        loop {
+            let counted = Self::one(looking);
+            if counted.is_some() || Instant::now() >= until {
+                return counted;
+            }
+            std::thread::sleep(STEP);
+        }
+    }
+}
 
 impl Drop for Counted {
     fn drop(&mut self) {
@@ -32,11 +55,10 @@ impl Drop for Counted {
     reason = "ひとりで終わる。アプリを終えるときも待たない: 見るだけで、何も書かない"
 )]
 fn within(looking: &Arc<AtomicUsize>, look: Look, limit: Duration) -> bool {
-    let before = looking.fetch_add(1, Ordering::SeqCst);
-    let counted = Counted(Arc::clone(looking));
-    if before >= MOST {
+    let until = Instant::now() + limit;
+    let Some(counted) = Counted::by(looking, until) else {
         return false;
-    }
+    };
     let (sender, receiver) = channel();
     let run = move || {
         look();
@@ -44,7 +66,10 @@ fn within(looking: &Arc<AtomicUsize>, look: Look, limit: Duration) -> bool {
         let _ = sender.send(());
     };
     let thread = std::thread::Builder::new().name("aoto looks at a project".to_owned());
-    thread.spawn(run).is_ok() && receiver.recv_timeout(limit).is_ok()
+    thread.spawn(run).is_ok()
+        && receiver
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .is_ok()
 }
 
 #[cfg(test)]
@@ -74,5 +99,26 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(within(&looking, Box::new(|| {}), limit));
+    }
+
+    /// 一度にたくさん頼まれても、答えるディスクを、答えないとは言わない。
+    #[test]
+    fn many_looks_at_once_take_turns() {
+        let looking = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..MOST * 8 {
+                scope.spawn(|| {
+                    let (own, most) = (Arc::clone(&looking), Arc::clone(&most));
+                    let look = Box::new(move || {
+                        most.fetch_max(own.load(Ordering::SeqCst), Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(2));
+                    });
+                    assert!(within(&looking, look, Duration::from_secs(60)));
+                });
+            }
+        });
+        assert!((1..=MOST).contains(&most.load(Ordering::SeqCst)));
+        assert_eq!(looking.load(Ordering::SeqCst), 0);
     }
 }

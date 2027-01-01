@@ -183,6 +183,9 @@ impl AppState {
         let mut started = self.started.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(own) = started.iter_mut().find(|own| own.job == asked.job) {
             own.asker = None;
+            drop(started);
+            // もう済んでいれば、何もしない。
+            self.app().app.save_takes_long(asked.job);
             return None;
         }
         drop(started);

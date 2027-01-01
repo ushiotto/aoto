@@ -10,8 +10,9 @@ use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Failure,
     Imported, Job, JobId, JobState, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten,
     NotReopened, NoteRecorded, NoteRecording, Playhead, PresetReport, Protection, Recording,
-    Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, SliceReport, SongRecorded,
-    SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult, View,
+    Recoverable, RecoveredWork, Reduction, SampleOutline, SampleState, Saving, SliceReport,
+    SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult,
+    View,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,6 +201,10 @@ pub struct AssetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub export: Option<Job>,
+    /// いまの文書の、長びいている保存 ([`View::saving`])。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub saving: Option<Saving>,
     /// 終わった書き出しの結果 ([`View::exported`])。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -285,6 +290,7 @@ impl From<&View> for AssetAnswer {
             scan: view.scan.clone(),
             read: view.read.clone(),
             export: view.export.clone(),
+            saving: view.saving.clone(),
             exported: view.exported.clone(),
             bounced: view.bounced.clone(),
             sliced: view.sliced.clone(),
