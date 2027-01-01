@@ -12,6 +12,8 @@
 //!    書く前に戻す。
 //! 4. **線に重ねる** ([`aoto_core::merged`]): 触っていないところは前と同じ値で、触ったところは聞こえたとおり。
 //!
+//! マクロを回した動きは、マクロの線 1 本と、それでは聞こえたとおりにならない先の、自分の線になる ([`grip`]、[`draw`])。
+//!
 //! # 時刻と、ずれ
 //!
 //! 動かしたときは、頼む側が UNIX 時刻で言う ([`HandMove::at`])。列や錠で待たされても、ずれない。使うのは「届くまでに、どれだけ
@@ -54,22 +56,25 @@
 //! 持つ量も、書くときの仕事も、つまみの数だけで決まる。
 
 pub(crate) mod count;
+mod draw;
+pub(crate) mod grip;
 mod heard;
 pub(crate) mod pace;
 
 use aoto_core::{
-    merged, Automated, Automation, Beats, Clip, ClipId, Command, CommandClass, CommandError, Drawn,
-    EnvelopeTarget, EnvelopeTargetRef, Hand, Host, HostRef, LineHomeRef, LineTargetRef, ParamValue,
-    Position, Project, Ref, ResumeScope, Session, Stroke, TrackId, ValueError, Written,
-    MAX_ENVELOPES_PER_CLIP,
+    Automation, Beats, Clip, ClipId, Command, CommandClass, CommandError, Hand, Host, HostRef,
+    LineHomeRef, LineTarget, LineTargetRef, ParamValue, Position, Project, Session, Stroke,
+    TrackId, ValueError, MAX_ENVELOPES_PER_CLIP,
 };
 use aoto_ipc::{
-    DocumentId, Expected, HandGrip, HandMove, Heard, PlayheadChange, Request, RequestClass, View,
-    WriteRefusal, WriteRefusalReason, Writing, WritingHand,
+    DocumentId, Expected, HandGrip, HandMove, Heard, MacroWritten, PlayheadChange, Request,
+    RequestClass, View, WriteRefusal, WriteRefusalReason, Writing, WritingHand,
 };
 
 use crate::document::Overtaken;
 use crate::{App, Entry, Error, Withheld};
+use draw::{length, needed};
+use grip::{grips, touched, Grip, Riding};
 use heard::{Ended, Nowhere, Place, Record};
 
 pub use heard::REMEMBERED_MS;
@@ -83,7 +88,7 @@ pub const LET_GO_HELD_MS: u64 = 60_000;
 pub const LATE_MS: u64 = 500;
 /// これより近い動きのあいだは、線で書く。画面 (1 秒に 60 回) も MIDI も、続けて動いているあいだは、これより細かく届く。
 pub const JOINED_MS: u64 = 20;
-/// 書かなかった理由を覚えておく数。
+/// 書かなかった理由と、書いたマクロを覚えておく数。
 const REFUSALS: usize = 16;
 
 /// 触ってから、書くまで。
@@ -103,9 +108,13 @@ struct Pass {
     /// 手の合言葉。言わない依頼 (`dispatch`) のものは `None`。
     hand: Option<String>,
     track: TrackId,
-    target: Automated,
+    target: LineTarget,
+    /// つまみを、ずっとマクロだけが動かしているなら。
+    by: Option<Riding>,
     clip: ClipId,
     launch: u64,
+    /// 触り始めたところの長さ。
+    from: u64,
     held: bool,
     /// 触る前の、つまみの値。
     before: ParamValue,
@@ -124,13 +133,18 @@ struct Pass {
 }
 
 impl Pass {
-    const fn own(&self) -> (TrackId, Automated) {
+    const fn own(&self) -> (TrackId, LineTarget) {
         (self.track, self.target)
     }
 
     /// 手の側の言い方での [`own`](Self::own)。
-    const fn at(&self) -> (Host<TrackId>, Automated) {
+    const fn at(&self) -> (Host<TrackId>, LineTarget) {
         (Host::Track(self.track), self.target)
+    }
+
+    /// マクロの位置か。どの線になるかは、回された先のほうが決める。
+    fn is_whole(&self) -> bool {
+        self.target.straight().is_err()
     }
 
     fn is_over(&self) -> bool {
@@ -179,9 +193,11 @@ pub(crate) struct Writer {
     /// 触り始めた順。
     passes: Vec<Pass>,
     refused: Vec<WriteRefusal>,
-    /// `refused` は、どの文書でのことか。
+    /// 書いたマクロ。
+    macros: Vec<MacroWritten>,
+    /// `refused` と `macros` は、どの文書でのことか。
     of: Option<DocumentId>,
-    /// `refused` を、まだ画面に知らせていないか。
+    /// `refused` と `macros` を、まだ画面に知らせていないか。
     news: bool,
     /// 書いたもの。まだ画面に知らせていない。
     written: Vec<Request>,
@@ -196,6 +212,7 @@ struct Before {
     overtaken: Option<Overtaken>,
     passes: Vec<Pass>,
     refused: Vec<WriteRefusal>,
+    macros: Vec<MacroWritten>,
     news: bool,
     /// 知らせる前のものの数。
     told: usize,
@@ -204,7 +221,7 @@ struct Before {
 }
 
 /// 画面に出す理由。
-type Refusal = (WriteRefusalReason, Option<(TrackId, Automated)>);
+type Refusal = (WriteRefusalReason, Option<(TrackId, LineTarget)>);
 
 impl Writer {
     /// 別の文書になった。保存していない作業と一緒に、触っているものも捨てる。
@@ -226,6 +243,18 @@ impl Writer {
         self.refused.push(refusal);
         let over = self.refused.len().saturating_sub(REFUSALS);
         self.refused.drain(..over);
+    }
+
+    /// マクロを書いた。1 つのマクロに、知らせは 1 つ。
+    fn wrote(&mut self, macros: Vec<MacroWritten>) {
+        for new in macros {
+            self.news = true;
+            self.macros
+                .retain(|own| (own.track, own.r#macro) != (new.track, new.r#macro));
+            self.macros.push(new);
+            let over = self.macros.len().saturating_sub(REFUSALS);
+            self.macros.drain(..over);
+        }
     }
 
     /// 時刻 `now` までに終わっていて、遅れて届くものも、もう待たないものは、書いてよい。黙った手が、ほかの先をまだ動かしているなら、一緒に
@@ -316,20 +345,6 @@ fn is_of_master(command: &Command) -> bool {
     )
 }
 
-/// コマンドでの、先の指し方。
-fn named(target: Automated) -> EnvelopeTargetRef {
-    match target {
-        EnvelopeTarget::DeviceParam { device, param } => EnvelopeTarget::DeviceParam {
-            device: Ref::Id { id: device },
-            param,
-        },
-        EnvelopeTarget::TrackMix { param } => EnvelopeTarget::TrackMix { param },
-        EnvelopeTarget::SendLevel { to } => EnvelopeTarget::SendLevel {
-            to: Ref::Id { id: to },
-        },
-    }
-}
-
 /// 手の動きのくわしいところ。言わない依頼 (`dispatch`・`batch`) では、いま動いて、いつ放すか分からない。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Touching<'a> {
@@ -358,21 +373,28 @@ impl App {
     /// 書くところの知らせ ([`aoto_ipc::Playhead::writing`])。
     pub(crate) fn writing(&self) -> Option<Box<Writing>> {
         let now = self.writer.record.now();
-        let open = self.writer.passes.iter().filter(|pass| pass.is_going(now));
-        let hands = open.map(|pass| WritingHand {
-            track: pass.track,
-            clip: pass.clip,
-            target: pass.target,
-        });
+        let project = self.document.session().project();
+        let mut hands: Vec<WritingHand> = Vec::new();
+        for pass in self.writer.passes.iter().filter(|pass| pass.is_going(now)) {
+            // マクロの線で足りる先は、マクロとして数える。
+            let clip = clip_of(project, pass.track, pass.clip);
+            let hand = WritingHand {
+                track: pass.track,
+                clip: pass.clip,
+                target: clip.map_or(pass.target, |clip| needed(pass, clip)),
+            };
+            if !pass.is_whole() && !hands.contains(&hand) {
+                hands.push(hand);
+            }
+        }
         let here = self.writer.of == Some(self.document.id());
         let writing = Writing {
             armed: self.is_armed(),
-            hands: hands.collect(),
-            refused: if here {
-                self.writer.refused.clone()
-            } else {
-                Vec::new()
-            },
+            hands,
+            refused: here
+                .then(|| self.writer.refused.clone())
+                .unwrap_or_default(),
+            macros: here.then(|| self.writer.macros.clone()).unwrap_or_default(),
         };
         (writing != Writing::default()).then(|| Box::new(writing))
     }
@@ -440,6 +462,7 @@ impl App {
         let document = Some(self.document.id());
         if self.writer.of != document {
             self.writer.refused.clear();
+            self.writer.macros.clear();
             self.writer.of = document;
         }
         let heard = self.listen();
@@ -469,9 +492,11 @@ impl App {
         };
         let session = self.document.session();
         let hands: Vec<_> = session.hands_of(commands).collect();
+        // 動く前に見るので、動いたかは、まだ分からない。要るのは、どのコマンドのものかだけ。
+        let hands = grips(session.project(), &hands);
         let writer = &mut self.writer;
         for pass in writer.passes.iter_mut().filter(|pass| pass.is_over()) {
-            let own = |hand: &&Hand| (hand.track, hand.target) == pass.at();
+            let own = |hand: &&Grip| hand.at() == pass.at();
             let Some(hand) = hands.iter().find(own) else {
                 continue;
             };
@@ -519,12 +544,7 @@ impl App {
     /// 触っているもののうち、コマンド `commands` が終わらせるものを、先に書く。同じ値を、別の手が触るのも、前の手の終わり。
     pub(crate) fn hold_for(&mut self, commands: &[Command], gesture: Option<&str>) -> Held {
         let ends_all = !commands.iter().all(goes_with_writing);
-        let touched: Vec<_> = self
-            .document
-            .session()
-            .hands_of(commands)
-            .map(|hand| (hand.track, hand.target))
-            .collect();
+        let touched = touched(self.document.session().hands_of(commands));
         self.hold(|pass| {
             ends_all || pass.hand.as_deref() != gesture && touched.contains(&pass.at())
         })
@@ -550,6 +570,7 @@ impl App {
             overtaken: self.document.overtaken().cloned(),
             passes: self.writer.passes.clone(),
             refused: self.writer.refused.clone(),
+            macros: self.writer.macros.clone(),
             news: self.writer.news,
             told: self.writer.written.len(),
             entries: Vec::new(),
@@ -579,6 +600,7 @@ impl App {
             self.document.give_back(before.session, before.overtaken);
             self.writer.passes = before.passes;
             self.writer.refused = before.refused;
+            self.writer.macros = before.macros;
             self.writer.news = before.news;
             self.writer.written.truncate(before.told);
         }
@@ -654,148 +676,6 @@ impl App {
         self.journal(&entries);
     }
 
-    /// 書いてよいものを書く。1 つの手のものは、まとめて 1 つの編集にする。返すのは、記録に書き留めるもの。
-    fn draw_done(&mut self) -> Vec<Entry> {
-        let passes = std::mem::take(&mut self.writer.passes);
-        let (done, open): (Vec<Pass>, _) = passes.into_iter().partition(Pass::is_done);
-        self.writer.passes = open;
-        let before = self.document.session().revision();
-        // 同じ線は、触った順に、1 つずつ重ねる。
-        let mut groups: Vec<Vec<Pass>> = Vec::new();
-        for pass in done {
-            let same = |own: &Pass| (own.clip, own.target) == (pass.clip, pass.target);
-            let again = groups.iter().flatten().any(same);
-            let hands = |own: &&mut Vec<Pass>| own.iter().all(|own| own.hand == pass.hand);
-            match groups.iter_mut().rfind(hands).filter(|_| !again) {
-                Some(group) => group.push(pass),
-                None => groups.push(vec![pass]),
-            }
-        }
-        let mut entries = Vec::new();
-        let mut lines = Vec::new();
-        for group in groups {
-            let own: Vec<_> = group.iter().map(|own| (own.clip, own.target)).collect();
-            if let Some(entry) = self.draw(group) {
-                entries.push(entry);
-                lines.extend(own);
-            }
-        }
-        if !entries.is_empty() {
-            self.document.overtake(before, lines);
-        }
-        entries
-    }
-
-    /// 手 1 つの線を、まとめて書く。
-    fn draw(&mut self, group: Vec<Pass>) -> Option<Entry> {
-        let mut own: Vec<Ready> = Vec::with_capacity(group.len());
-        for pass in group {
-            match self.ready(&pass, &own) {
-                Ok(ready) => own.push(ready),
-                Err(reason) => self.writer.refuse((reason, Some(pass.own()))),
-            }
-        }
-        let (Some(first), launches) = (own.first(), self.sound.launches(&self.document)) else {
-            return None;
-        };
-        let hand = first.hand.clone();
-        let lines: Vec<Drawn> = own.iter().map(|own| own.line.clone()).collect();
-        if let Err(error) = self.document.draw(&lines, &launches) {
-            let reason = match error {
-                CommandError::TooManyParts { .. } => WriteRefusalReason::DocumentFull,
-                _ => WriteRefusalReason::Gone,
-            };
-            for own in &own {
-                self.writer.refuse((reason, Some((own.track, own.target))));
-            }
-            return None;
-        }
-        let since = self.document.session().position();
-        for own in &own {
-            // ここからは、書いた線が鳴る。先もトラックも、いま書いたところにある。
-            let resume = Command::EnvelopeResume {
-                scope: ResumeScope::Value {
-                    track: Host::Track(Ref::Id { id: own.track }),
-                    target: named(own.target).into(),
-                },
-            };
-            drop(self.document.dispatch(&resume, None, &launches));
-            if own.full {
-                let reason = WriteRefusalReason::TooManyPoints;
-                self.writer.refuse((reason, Some((own.track, own.target))));
-            }
-            // 同じつまみに、もう触っているもの: ここまでの値は、いまの段のもの。
-            let at = (Host::Track(own.track), own.target);
-            let passes = self.writer.passes.iter_mut();
-            for pass in passes.filter(|pass| pass.at() == at) {
-                pass.since = since;
-            }
-        }
-        let mut commands: Vec<Command> = lines.iter().map(|own| own.command.clone()).collect();
-        let expected = Expected::NOTHING;
-        let told = match commands.pop() {
-            Some(command) if commands.is_empty() => Request::Dispatch {
-                command,
-                expected,
-                gesture: hand,
-            },
-            last => {
-                commands.extend(last);
-                Request::Batch {
-                    commands,
-                    expected,
-                    gesture: hand,
-                }
-            }
-        };
-        self.writer.written.push(told);
-        Some(Entry::Draw { lines })
-    }
-
-    /// 同じつまみ `targets` に触っているもの: ここまでの値は、いま書いた段のもの。
-    pub(crate) fn begin_passes_anew(&mut self, targets: &[(Host<TrackId>, Automated)]) {
-        let since = self.document.session().position();
-        let passes = self.writer.passes.iter_mut();
-        for pass in passes.filter(|pass| targets.contains(&pass.at())) {
-            pass.since = since;
-        }
-    }
-
-    /// `pass` を書いた線。`others` は、一緒に書くもの。
-    fn ready(&self, pass: &Pass, others: &[Ready]) -> Result<Ready, WriteRefusalReason> {
-        let project = self.document.session().project();
-        let clip = clip_of(project, pass.track, pass.clip).ok_or(WriteRefusalReason::Gone)?;
-        let end = Beats::from_ticks(pass.end.unwrap_or(pass.last.1));
-        let old = clip.envelope(pass.target.into());
-        let mut new = others.iter().filter(|own| own.new_in == Some(pass.clip));
-        let taken = clip.envelopes.len() + new.by_ref().count();
-        if old.is_none() && taken >= MAX_ENVELOPES_PER_CLIP {
-            return Err(WriteRefusalReason::TooManyEnvelopes);
-        }
-        let (points, full) = match merged(old, pass.before, length(clip), &pass.stroke, end) {
-            Written::Whole(points) => (points, pass.full),
-            Written::Until(_, points) => (points, true),
-            Written::Full => return Err(WriteRefusalReason::TooManyPoints),
-            Written::Untouched => return Err(WriteRefusalReason::Late),
-        };
-        Ok(Ready {
-            hand: pass.hand.clone(),
-            track: pass.track,
-            target: pass.target,
-            new_in: old.is_none().then_some(pass.clip),
-            full,
-            line: Drawn {
-                command: Command::EnvelopeSet {
-                    track: pass.track.into(),
-                    scene: pass.clip.into(),
-                    target: named(pass.target).into(),
-                    points,
-                },
-                since: pass.since,
-            },
-        })
-    }
-
     /// 依頼が通ったあと。手が触ったものを溜め、放したなら書く。`since` は、依頼の前の、履歴の位置。
     pub(crate) fn after_touching(
         &mut self,
@@ -852,22 +732,27 @@ impl App {
         }
         // 触り直したら、前の理由は消える。
         let fresh = self.writer.passes.iter().all(|pass| pass.end.is_some());
-        for hand in hands {
+        for grip in grips(self.document.session().project(), hands) {
+            let hand = &grip;
+            let taken = hands.iter().find(|own| hand.is_of(own)).copied();
             let stored = self.document.session().project();
-            let stored = stored.stored(hand.track, hand.target);
+            let stored = stored.line_value(hand.host, hand.target);
             let unix = heard.map_or(0, |own| own.unix_ms);
             let Some(moves) = moves_of(touching, hand, stored, unix) else {
                 continue;
             };
             if fresh {
                 self.writer.refused.clear();
+                self.writer.macros.clear();
             }
             // マスターの値は、クリップには書けない (わけは、上で言った)。上書きにはなる。
-            let Host::Track(id) = hand.track else {
-                self.document.take_over(std::slice::from_ref(hand));
+            let Host::Track(id) = hand.host else {
+                self.document.take_over(taken.as_slice());
                 continue;
             };
             let own = (id, hand.target);
+            // マクロだけが回したもののことは、マクロの名前で言う。
+            let told = (id, hand.by.map_or(hand.target, |own| own.r#macro()));
             self.writer
                 .refused
                 .retain(|refusal| (refusal.track, refusal.target) != (Some(own.0), Some(own.1)));
@@ -878,9 +763,9 @@ impl App {
                 }
                 Some(heard) => self.gather((id, hand), &moves, touching, since, heard),
             };
-            refusals.extend(missed.map(|reason| (reason, Some(own))));
+            refusals.extend(missed.map(|reason| (reason, Some(told))));
             // 値の戻った手も、鳴っている線から、つまみを取っている。
-            self.document.take_over(std::slice::from_ref(hand));
+            self.document.take_over(taken.as_slice());
         }
         // 演奏を録っているあいだは、クリップに書けないものは、曲に書く ([`crate::knobs`])。
         let along = self.performing.has_begun();
@@ -897,7 +782,7 @@ impl App {
     /// 手 1 つの動き `moves` (UNIX 時刻と値) を、鳴っていたところに足す。返すのは、足さなかった動きの、最後の理由。
     fn gather(
         &mut self,
-        (track, hand): (TrackId, &Hand),
+        (track, hand): (TrackId, &Grip),
         moves: &[(u64, ParamValue)],
         touching: Touching<'_>,
         since: Position,
@@ -907,13 +792,21 @@ impl App {
         let writer = &mut self.writer;
         let mut missed = None;
         let mut value = hand.before;
+        let mut by = hand.by;
         for (at, next) in moves {
             let before = std::mem::replace(&mut value, *next);
+            let riding = by;
+            // 1 度動けば、マクロの置いたところにある。
+            by = by.map(|own| Riding {
+                aligned: true,
+                ..own
+            });
             let own = Moved {
                 track,
                 at: told(*at, heard),
                 before,
                 value: *next,
+                by: riding,
                 since,
             };
             missed = writer.moved(project, hand, touching, &own).err().or(missed);
@@ -925,15 +818,15 @@ impl App {
 /// 手 `hand` の動き (UNIX 時刻と、先の値)。`stored` は、いまの値。一緒に送られてきただけで、動いていなければ `None`。
 pub(crate) fn moves_of(
     touching: Touching<'_>,
-    hand: &Hand,
+    hand: &Grip,
     stored: Option<ParamValue>,
     unix_ms: u64,
 ) -> Option<Vec<(u64, ParamValue)>> {
     let own = touching.moves.iter();
     let mut moves: Vec<(u64, ParamValue)> = own
         .filter(|own| own.command == hand.command + 1)
-        // マクロの動きは、つまみの位置。ここから先は、先ごとの値で、ふつうのつまみと同じ。値は、もう確かめてある (`check_moves`)。
-        .filter_map(|own| Some((own.at, hand.reached(own.value).ok()?)))
+        // マクロの先では、位置ではなく、先の値。値は、もう確かめてある (`check_moves`)。
+        .filter_map(|own| Some((own.at, hand.reached(own.value)?)))
         .collect();
     if moves.is_empty() && !touching.moves.is_empty() && !hand.moved {
         return None;
@@ -945,17 +838,6 @@ pub(crate) fn moves_of(
     Some(moves)
 }
 
-/// 書くばかりになった線 1 つ。
-struct Ready {
-    hand: Option<String>,
-    track: TrackId,
-    target: Automated,
-    /// 新しい線なら、足すクリップ。
-    new_in: Option<ClipId>,
-    full: bool,
-    line: Drawn,
-}
-
 /// 動き 1 つ。
 struct Moved {
     track: TrackId,
@@ -964,6 +846,7 @@ struct Moved {
     /// 前の値と、動かした値。
     before: ParamValue,
     value: ParamValue,
+    by: Option<Riding>,
     since: Position,
 }
 
@@ -972,7 +855,7 @@ impl Writer {
     fn moved(
         &mut self,
         project: &Project,
-        hand: &Hand,
+        hand: &Grip,
         touching: Touching<'_>,
         own: &Moved,
     ) -> Result<(), WriteRefusalReason> {
@@ -988,6 +871,12 @@ impl Writer {
         let length = length(clip);
         let pass = self.pass_at(hand, touching, own, at, place, clip)?;
         pass.held = touching.grip == HandGrip::Held;
+        // 先のほうだけも動いたら、もう、マクロだけのものではない。
+        let same = |by: &Riding| {
+            own.by
+                .is_some_and(|own| own.through.target == by.through.target)
+        };
+        pass.by = pass.by.filter(same);
         if pass.full {
             // 理由は、書くときに言う。
             pass.last.0 = pass.last.0.max(at);
@@ -1016,7 +905,7 @@ impl Writer {
     /// 手が、時刻 `at` に、場所 `place` で触っているもの。
     fn pass_at(
         &mut self,
-        hand: &Hand,
+        hand: &Grip,
         touching: Touching<'_>,
         own: &Moved,
         at: u64,
@@ -1044,26 +933,31 @@ impl Writer {
                 pass.finish(&self.record, now);
             }
             // まだ書いていない、同じクリップの新しい線も、上限に数える。
-            let mut new: Vec<Automated> = Vec::new();
-            for pass in self.passes.iter().filter(|pass| pass.clip == clip.id) {
-                let known =
-                    clip.envelope(pass.target.into()).is_some() || new.contains(&pass.target);
-                new.extend((!known).then_some(pass.target));
+            let mut new: Vec<LineTarget> = Vec::new();
+            let here = self.passes.iter();
+            let here = here.filter(|pass| pass.clip == clip.id && !pass.is_whole());
+            for target in here.map(|pass| needed(pass, clip)) {
+                let known = clip.envelope(target).is_some() || new.contains(&target);
+                new.extend((!known).then_some(target));
             }
-            let has = clip.envelope(hand.target.into()).is_some() || new.contains(&hand.target);
-            if !has && clip.envelopes.len() + new.len() >= MAX_ENVELOPES_PER_CLIP {
+            let has = clip.envelope(hand.target).is_some() || new.contains(&hand.target);
+            // マクロの線と、先の自分の線は、どれが要るかが書くときに決まる。入らなければ、そのときに言う。
+            let counts = own.by.is_none() && !hand.is_whole();
+            if counts && !has && clip.envelopes.len() + new.len() >= MAX_ENVELOPES_PER_CLIP {
                 return Err(WriteRefusalReason::TooManyEnvelopes);
             }
             self.passes.push(Pass {
                 hand: touching.gesture.map(str::to_owned),
                 track: own.track,
                 target: hand.target,
+                by: own.by,
                 clip: clip.id,
                 launch: place.launch,
+                from: place.elapsed,
                 held: false,
                 before: own.before,
                 since: own.since,
-                stroke: Stroke::new(hand.target.into()),
+                stroke: Stroke::new(hand.target),
                 last: (at, place.elapsed),
                 news: now,
                 end: None,
@@ -1083,19 +977,13 @@ fn clip_of(project: &Project, track: TrackId, clip: ClipId) -> Option<&Clip> {
     track.clips.iter().flatten().find(|own| own.id == clip)
 }
 
-fn length(clip: &Clip) -> Beats {
-    Beats::from_f64(clip.length_beats).unwrap_or(Beats::ZERO)
-}
-
 /// `command` が変える線 (クリップと先)。
-fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, Automated)> {
+fn envelope_of(project: &Project, command: &Command) -> Option<(ClipId, LineTarget)> {
     let (track, scene, target) = line_of(command)?;
     // 曲の時間の線には、まだ書き込まない (#51)。
     let (track, scene) = (track.track()?, scene.clip()?);
     let clip = project.clip(track, scene).ok()?.1.id;
-    // 書き込むのは先ごとの線だけなので、マクロの線とは重ならない。
-    let target = target.straight().ok()?;
-    Some((clip, project.envelope_target(track, target).ok()?))
+    Some((clip, project.line_place(track.into(), target).ok()?))
 }
 
 /// `command` が線を変えるコマンドなら、その名指し。

@@ -1,9 +1,9 @@
 //! 演奏を曲に録っていることと、その結果。
 
-use aoto_core::{Automated, Beats, ClipId, CommandError, Host, Revision, TakeEnd, TrackId};
+use aoto_core::{Beats, ClipId, CommandError, Host, LineTarget, Revision, TakeEnd, TrackId};
 use serde::{Deserialize, Serialize};
 
-use crate::DocumentId;
+use crate::{DocumentId, MacroWritten};
 
 /// 演奏を曲に録っている。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -17,7 +17,7 @@ pub struct SongRecording {
     pub began: Option<f64>,
     /// いま終えたら曲に並ぶ、クリップの数 (鳴り続けているものは、まだ入らない)。
     pub clips: usize,
-    /// 手が触った値の数 (曲の線にできるもの)。
+    /// 手が触った値の数 (曲の線にできるもの)。マクロは、先がいくつでも 1 つ。
     pub knobs: usize,
     /// パンチを入れて始めたら、曲に並ぶ範囲。始めたときのもので、あとで動かしても変わらない。入れていなければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,7 +38,7 @@ pub struct PunchedRange {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct KnobLeftOut {
     pub track: Host<TrackId>,
-    pub target: Automated,
+    pub target: LineTarget,
     pub reason: KnobLeftOutReason,
     /// どの値が、なぜ、どうすればよいか (英語)。
     pub message: String,
@@ -85,12 +85,16 @@ pub struct SongRecorded {
     pub from_copies: usize,
     /// 置けなかった数: 1/16 拍より短い、トラックか音がもうない。
     pub left_out: usize,
-    /// 曲の線になった、手の動かした値の数。
+    /// 手の動きを書いた、曲の線の数。マクロの線は 1 本で、先は数えない。
     pub knobs: usize,
     /// ならなかったもの。なければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<KnobLeftOut>>", optional))]
     pub knobs_left_out: Vec<KnobLeftOut>,
+    /// 曲の線になったマクロ。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<MacroWritten>>", optional))]
+    pub macros: Vec<MacroWritten>,
     /// 曲が変わったか。変わっていれば、Undo 1 回で戻る。
     pub changed: bool,
     /// 終わったときの revision。[`View::revision`](crate::View::revision) がこれより進んでいたら、いま Undo で戻るのは、別の編集。

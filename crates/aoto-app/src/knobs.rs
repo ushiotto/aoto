@@ -11,17 +11,21 @@
 //! - **クリップと曲の、どちらか一方。** 書くことにしてあって (`envelope-arm`)、起動したクリップが鳴っていれば、クリップに。ほかは曲に。
 //! - **クリップが自分の線を持つところには書かない。** 曲の線より勝つので、書いても鳴らない。名前を言う ([`KnobLeftOutReason::ClipLine`])。
 //!
+//! - **マクロ** は、マクロの線 1 本。それでは聞こえたとおりにならない先だけが、自分の線を持つ ([`crate::writing::grip`])。クリップに書くときの
+//!   わけのほかに、手のものだったところが、マクロのほかの先と違うときも: 先の 1 つだけを、途中で線に戻した。
+//!
 //! 時刻から曲の拍を求めるのは、報告 (`Heard`) と印 ([`Performance`]) から。音声スレッドには、何も足さない。拍は、多くて 1 ブロックずれる。
 
 use aoto_core::{
-    along_the_song, Automated, Automation, Beats, Command, Drawn, Envelope, Hand, Host, LineHome,
-    Override, ParamValue, Passage, Position, Project, Stroke, TrackId, Written,
-    MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
+    along_the_song, line_to, opened_to, Automated, Automation, Beats, Command, Drawn, Envelope,
+    Hand, Host, LineHome, LineTarget, MacroTarget, Override, ParamValue, Passage, Position,
+    Project, Rack, Stroke, TrackId, Written, MAX_ENVELOPES_PER_CLIP, MAX_ENVELOPE_POINTS,
 };
-use aoto_ipc::{Heard, KnobLeftOut, KnobLeftOutReason};
+use aoto_ipc::{Heard, KnobLeftOut, KnobLeftOutReason, MacroWritten};
 
 use crate::performance::{Performance, Source};
 use crate::writing::count::Count;
+use crate::writing::grip::{driving, Grip, Riding};
 use crate::writing::pace::Pace;
 use crate::writing::{told, JOINED_MS, REMEMBERED_MS};
 
@@ -29,7 +33,11 @@ use crate::writing::{told, JOINED_MS, REMEMBERED_MS};
 #[derive(Debug, Clone)]
 struct Held {
     host: Host<TrackId>,
-    target: Automated,
+    target: LineTarget,
+    /// つまみを、ずっとマクロだけが動かしているなら。
+    by: Option<Riding>,
+    /// 触り始めた時刻。
+    first: Option<u64>,
     /// 触る前の、履歴の位置と、つまみの値。
     since: Position,
     before: ParamValue,
@@ -46,13 +54,15 @@ struct Held {
 }
 
 impl Held {
-    fn new(hand: &Hand, since: Position, last: u64) -> Self {
+    fn new(hand: &Grip, since: Position, last: u64) -> Self {
         Self {
-            host: hand.track,
+            host: hand.host,
             target: hand.target,
+            by: hand.by,
+            first: None,
             since,
             before: hand.before,
-            stroke: Stroke::new(hand.target.into()),
+            stroke: Stroke::new(hand.target),
             last,
             ours: Vec::new(),
             open: None,
@@ -61,8 +71,38 @@ impl Held {
         }
     }
 
-    fn is_at(&self, host: Host<TrackId>, target: Automated) -> bool {
+    fn is_at(&self, host: Host<TrackId>, target: LineTarget) -> bool {
         (self.host, self.target) == (host, target)
+    }
+
+    const fn at(&self) -> (Host<TrackId>, LineTarget) {
+        (self.host, self.target)
+    }
+
+    /// 線を足したあとも、つまみの値で鳴らしておく手。マクロなら `None`: 先ごとにある。
+    fn hand(&self) -> Option<Hand> {
+        Some(Hand {
+            command: 0,
+            track: self.host,
+            target: self.target.straight().ok()?,
+            before: self.stroke.value()?,
+            moved: true,
+            through: None,
+        })
+    }
+
+    fn is_whole(&self) -> bool {
+        self.target.straight().is_err()
+    }
+
+    /// マクロ `whole` の線を書けば、この値も、聞こえたとおりになるか。
+    fn is_covered(&self, whole: &Self, now: Now<'_>, road: &[Passage]) -> bool {
+        let rides = self.by.is_some_and(|own| {
+            (self.host, own.r#macro()) == (whole.host, whole.target)
+                && own.still(now.racks(self.host))
+                && !own.needs_own(now.lines(self.host))
+        });
+        rides && self.first == whole.first && self.heard(road) == whole.heard(road)
     }
 
     /// `at` で、`value` になった。`joined` は、前の動きから続いているか。
@@ -73,6 +113,7 @@ impl Held {
         joined: bool,
         road: impl FnOnce() -> Vec<Passage>,
     ) {
+        self.first.get_or_insert(at);
         if let Some(from) = self.full {
             let road = road();
             if self.stroke.keep(&road) {
@@ -130,8 +171,59 @@ pub(crate) struct Now<'a> {
 }
 
 impl Now<'_> {
-    fn line(&self, host: Host<TrackId>, target: Automated) -> Option<&Envelope> {
-        line_of(self.project, host, target)
+    fn lines(&self, host: Host<TrackId>) -> &[Envelope] {
+        self.project.lines_of(host).unwrap_or_default()
+    }
+
+    fn racks(&self, host: Host<TrackId>) -> &[Rack] {
+        racks_of(self.project, host)
+    }
+
+    /// 曲の中で、`target` を動かす線。マクロの先なら、マクロの線のことも。
+    fn line(&self, host: Host<TrackId>, target: LineTarget) -> Option<&Envelope> {
+        driving(self.lines(host), self.racks(host), target)
+    }
+
+    /// [`Self::line`] を、`target` の値で。
+    fn opened(&self, host: Host<TrackId>, target: LineTarget) -> Option<Envelope> {
+        let (lines, racks) = (self.lines(host), self.racks(host));
+        target.straight().map_or_else(
+            |_| line_to(lines, target).cloned(),
+            |own| opened_to(lines, racks, own),
+        )
+    }
+
+    /// マクロ `whole` の知らせ。`line` は、マクロの線を書いたか、`drawn` は、ほかに書いた線。
+    fn written(
+        &self,
+        whole: &Held,
+        line: bool,
+        drawn: &[(Host<TrackId>, LineTarget)],
+    ) -> Option<MacroWritten> {
+        let r#macro = whole.target.straight().err()?;
+        let mut macros = self.racks(whole.host).iter().flat_map(|own| &own.macros);
+        let turned = macros.find(|own| own.id == r#macro)?.targets.iter();
+        let beside: Vec<Automated> = turned
+            .map(MacroTarget::place)
+            .filter(|own| drawn.contains(&(whole.host, (*own).into())))
+            .collect();
+        (line || !beside.is_empty()).then_some(MacroWritten {
+            track: whole.host,
+            r#macro,
+            line,
+            beside,
+        })
+    }
+
+    /// 先の値 `value` が、いまもマクロの置いたところなら、`by` のまま。マクロと一緒にではなく、先だけが動いたり戻ったりしたら `None`。
+    fn still_put(
+        &self,
+        host: Host<TrackId>,
+        by: Option<Riding>,
+        value: ParamValue,
+    ) -> Option<Riding> {
+        let share = self.project.line_value(host, by?.r#macro())?;
+        by.filter(|own| own.puts(share, value))
     }
 
     /// `at` での出所。リターン・グループ・マスターは、いつも曲。
@@ -141,16 +233,28 @@ impl Now<'_> {
     }
 
     /// 曲を鳴らしているところで、つまみの値が鳴っているか: 線がないか、手が上書きしている。
-    fn is_ours(&self, host: Host<TrackId>, target: Automated) -> bool {
-        let mut overrides = self.overrides.iter();
+    /// マクロなら、その線の動かす先の、どれか 1 つでも。
+    fn is_ours(&self, host: Host<TrackId>, target: LineTarget) -> bool {
+        let own = target.straight().ok();
+        let turned = aims_of(self.lines(host), self.racks(host), target);
+        let mut overrides = self.overrides.iter().filter(|own| own.track == host);
         self.line(host, target).is_none()
-            || overrides.any(|own| (own.track, own.target) == (host, target))
+            || overrides.any(|by| own == Some(by.target) || turned.contains(&by.target))
     }
+}
+
+/// 線を置くところ。`laid` は、演奏したクリップを並べたあとの文書、`road` は、どの拍を最後にいつ通ったか、`elapsed` は、いままでに進んだ長さ。
+#[derive(Clone, Copy)]
+struct Ground<'a> {
+    now: Now<'a>,
+    laid: &'a Project,
+    road: &'a [Passage],
+    elapsed: u64,
 }
 
 /// 動かした手 1 つ。`moves` は、UNIX 時刻と、先の値。
 pub(crate) struct Turn {
-    pub(crate) hand: Hand,
+    pub(crate) hand: Grip,
     pub(crate) moves: Vec<(u64, ParamValue)>,
 }
 
@@ -165,9 +269,9 @@ pub(crate) struct Knobs {
     now: u64,
     held: Vec<Held>,
     /// 曲が動き出す前に触った値と、触る前の、履歴の位置。
-    waiting: Vec<(Hand, Position)>,
+    waiting: Vec<(Grip, Position)>,
     /// 時間で動かせない値。
-    never: Vec<(Host<TrackId>, Automated)>,
+    never: Vec<(Host<TrackId>, LineTarget)>,
 }
 
 /// 曲の線と、ならなかったもの。
@@ -175,16 +279,18 @@ pub(crate) struct Knobs {
 pub(crate) struct Lines {
     pub(crate) drawn: Vec<Drawn>,
     /// `drawn` の、それぞれの先。
-    pub(crate) targets: Vec<(Host<TrackId>, Automated)>,
+    pub(crate) targets: Vec<(Host<TrackId>, LineTarget)>,
     pub(crate) left_out: Vec<KnobLeftOut>,
     /// 前には線がなかった先のうち、いま曲を鳴らしていて、つまみの値で鳴っているもの。
     pub(crate) new: Vec<Hand>,
+    /// 書いたマクロ。
+    pub(crate) macros: Vec<MacroWritten>,
 }
 
 impl Knobs {
-    /// 曲の線にできる値の数。
-    pub(crate) const fn count(&self) -> usize {
-        self.held.len()
+    /// 曲の線にできる値の数。マクロだけが回した先は、数えない。
+    pub(crate) fn count(&self) -> usize {
+        self.held.iter().filter(|own| own.by.is_none()).count()
     }
 
     /// 報告 `heard` を読む。印を聞いたすぐあとで呼ぶ。
@@ -236,11 +342,11 @@ impl Knobs {
     }
 
     /// 曲が動き出す前に、手が触った。
-    pub(crate) fn touched_early(&mut self, hands: impl Iterator<Item = Hand>, since: Position) {
+    pub(crate) fn touched_early(&mut self, hands: impl Iterator<Item = Grip>, since: Position) {
         for hand in hands {
-            let same = |own: &(Hand, _)| (own.0.track, own.0.target) == (hand.track, hand.target);
-            if !self.waiting.iter().any(same) {
-                self.waiting.push((hand, since));
+            match self.waiting.iter_mut().find(|own| own.0.at() == hand.at()) {
+                Some((own, _)) => own.by = own.by.filter(|_| hand.by.is_some()),
+                None => self.waiting.push((hand, since)),
             }
         }
     }
@@ -251,11 +357,12 @@ impl Knobs {
             return;
         };
         for (hand, since) in std::mem::take(&mut self.waiting) {
-            let (host, target) = (hand.track, hand.target);
+            let (host, target) = hand.at();
             let held = now.line(host, target).is_some() && now.is_ours(host, target);
-            let value = now.project.stored(host, target).filter(|_| held);
+            let value = now.project.line_value(host, target).filter(|_| held);
             if let Some(value) = value {
                 let mut own = Held::new(&hand, since, 0);
+                own.by = now.still_put(host, own.by, value);
                 own.stroke.push(began, value, false);
                 own.open = Some(began.ticks());
                 self.held.push(own);
@@ -272,7 +379,7 @@ impl Knobs {
         now: Now<'_>,
     ) {
         for Turn { hand, moves } in turns {
-            let (host, target) = (hand.track, hand.target);
+            let (host, target) = hand.at();
             if target.automation() == Automation::Never {
                 if !self.never.contains(&(host, target)) {
                     self.never.push((host, target));
@@ -294,6 +401,12 @@ impl Knobs {
                 let Some(held) = self.held.get_mut(index) else {
                     continue;
                 };
+                // 先のほうだけも動いたか、範囲が変わったら、もう、マクロだけのものではない。
+                let same = |own: &Riding| {
+                    let by = hand.by.map(|by| by.through.target);
+                    by == Some(own.through.target)
+                };
+                held.by = held.by.filter(same);
                 let near = clock.saturating_sub(held.last) <= JOINED_MS;
                 held.push(at, value, near, || now.performance.road(at));
                 held.last = clock;
@@ -311,12 +424,14 @@ impl Knobs {
         self.now = at;
         for own in &mut self.held {
             let (host, target) = (own.host, own.target);
-            let Some(value) = now.project.stored(host, target) else {
+            let Some(value) = now.project.line_value(host, target) else {
                 continue;
             };
             // 溜めるのをやめていたら、値が同じでも、空いたかを見る。
             if own.full.is_some() || own.stroke.value() != Some(value) {
                 own.push(at, value, false, || now.performance.road(at));
+                // マクロと一緒に戻ったのでなければ、先だけが動いた。
+                own.by = now.still_put(host, own.by, value);
             }
             let Some(from) = own.open.filter(|_| now.line(host, target).is_some()) else {
                 continue;
@@ -350,77 +465,127 @@ impl Knobs {
             );
         }
         let road = now.performance.road(self.now);
-        for own in &self.held {
-            let at = (own.host, own.target);
-            let Some(value) = now.project.stored(own.host, own.target) else {
-                done.leave_out(now.project, at, KnobLeftOutReason::Gone);
-                continue;
-            };
-            let heard = now.performance.in_window(own.heard(&road));
-            let (heard, masked) = masked(heard, laid, at);
-            if masked.iter().any(|part| own.stroke.moves_in(part)) {
-                done.leave_out(now.project, at, KnobLeftOutReason::ClipLine);
+        let ground = Ground {
+            now,
+            laid,
+            road: &road,
+            elapsed: self.now,
+        };
+        // 先の自分の線が先で、マクロの線はあと: 文書に入りきらなければ、うしろからやめる ([`Lines::drop_last`]) ので、自分の線の要る先を、マクロの
+        // 線だけが動かすことはない。
+        let (wholes, knobs): (Vec<&Held>, Vec<&Held>) =
+            self.held.iter().partition(|own| own.is_whole());
+        let mut short = Vec::new();
+        for own in &knobs {
+            let whole = wholes.iter().any(|by| own.is_covered(by, now, &road));
+            if whole {
+                let heard = now.performance.in_window(own.heard(&road));
+                done.leave_out_masked(own, now.project, &masked(heard, laid, own.at()).1);
+            } else if let (Err(reason), Some(by)) = (done.draw(own, ground), own.by) {
+                short.push(((own.host, by.r#macro()), reason));
             }
-            let line = now.line(own.host, own.target);
-            let end = Beats::from_ticks(own.full.unwrap_or(u64::MAX));
-            // パンチの外は、触る前と同じに鳴る。
-            let punched = now.performance.window().is_some();
-            let after = if punched { own.before } else { value };
-            let written = along_the_song(line, (own.before, after), &own.stroke, &heard, end);
-            let (points, full) = match written {
-                Written::Whole(points) => {
-                    let missed = own.missed.iter().any(|part| is_on(&heard, *part));
-                    (points, own.full.is_some() || missed)
+        }
+        for whole in wholes {
+            let covered = knobs.iter().filter(|own| own.is_covered(whole, now, &road));
+            let covered: Vec<&Held> = covered.copied().collect();
+            let missing = short.iter().find(|own| own.0 == whole.at());
+            let line = match missing {
+                _ if covered.is_empty() => false,
+                Some((at, reason)) => {
+                    done.leave_out(now.project, *at, *reason);
+                    false
                 }
-                Written::Until(_, points) => (points, true),
-                Written::Untouched => continue,
-                Written::Full => {
-                    done.leave_out(now.project, at, KnobLeftOutReason::TooManyPoints);
-                    continue;
-                }
+                None => done.draw(whole, ground) == Ok(true),
             };
-            let lines = now.project.lines_of(own.host).unwrap_or_default().len();
-            let new = done.new_lines(now, own.host);
-            if line.is_none() && lines + new >= MAX_ENVELOPES_PER_CLIP {
-                done.leave_out(now.project, at, KnobLeftOutReason::TooManyLines);
-                continue;
+            if line && now.source(whole.host, self.now) == Source::Song {
+                let free = |own: &&&Held| now.line(own.host, own.target).is_none();
+                done.new
+                    .extend(covered.iter().filter(free).filter_map(|own| own.hand()));
             }
-            if full {
-                done.leave_out(now.project, at, KnobLeftOutReason::TooManyPoints);
-            }
-            if line.is_none() && now.source(own.host, self.now) == Source::Song {
-                done.new.push(Hand {
-                    command: 0,
-                    track: own.host,
-                    target: own.target,
-                    before: value,
-                    moved: true,
-                    through: None,
-                });
-            }
-            if punched && line.is_none() && value != own.before {
-                done.leave_out(now.project, at, KnobLeftOutReason::OutsidePunch);
-            }
-            done.targets.push(at);
-            done.drawn.push(Drawn {
-                command: Command::EnvelopeSet {
-                    track: host_ref(own.host),
-                    scene: LineHome::Song,
-                    target: own.target.into(),
-                    points,
-                },
-                since: own.since,
-            });
+            done.macros.extend(now.written(whole, line, &done.targets));
         }
         done
     }
 }
 
 impl Lines {
+    /// `own` の線を足す。返すのは、足したか (書くものがなければ、足さない) と、足せなかった理由。
+    fn draw(
+        &mut self,
+        own: &Held,
+        Ground {
+            now,
+            laid,
+            road,
+            elapsed,
+        }: Ground<'_>,
+    ) -> Result<bool, KnobLeftOutReason> {
+        let at = own.at();
+        let Some(value) = now.project.line_value(own.host, own.target) else {
+            self.leave_out(now.project, at, KnobLeftOutReason::Gone);
+            return Err(KnobLeftOutReason::Gone);
+        };
+        let heard = now.performance.in_window(own.heard(road));
+        let (heard, hidden) = masked(heard, laid, at);
+        self.leave_out_masked(own, now.project, &hidden);
+        let line = now.opened(own.host, own.target);
+        let line = line.as_ref();
+        let end = Beats::from_ticks(own.full.unwrap_or(u64::MAX));
+        // パンチの外は、触る前と同じに鳴る。
+        let punched = now.performance.window().is_some();
+        let after = if punched { own.before } else { value };
+        let written = along_the_song(line, (own.before, after), &own.stroke, &heard, end);
+        let (points, full) = match written {
+            Written::Whole(points) => {
+                let missed = own.missed.iter().any(|part| is_on(&heard, *part));
+                (points, own.full.is_some() || missed)
+            }
+            Written::Until(_, points) => (points, true),
+            Written::Untouched => return Ok(false),
+            Written::Full => {
+                self.leave_out(now.project, at, KnobLeftOutReason::TooManyPoints);
+                return Err(KnobLeftOutReason::TooManyPoints);
+            }
+        };
+        let lines = now.lines(own.host);
+        let is_new = line_to(lines, own.target).is_none();
+        if is_new && lines.len() + self.new_lines(now, own.host) >= MAX_ENVELOPES_PER_CLIP {
+            self.leave_out(now.project, at, KnobLeftOutReason::TooManyLines);
+            return Err(KnobLeftOutReason::TooManyLines);
+        }
+        if full {
+            self.leave_out(now.project, at, KnobLeftOutReason::TooManyPoints);
+        }
+        if line.is_none() && now.source(own.host, elapsed) == Source::Song {
+            self.new.extend(own.hand());
+        }
+        if punched && line.is_none() && value != own.before {
+            self.leave_out(now.project, at, KnobLeftOutReason::OutsidePunch);
+        }
+        self.targets.push(at);
+        self.drawn.push(Drawn {
+            command: Command::EnvelopeSet {
+                track: host_ref(own.host),
+                scene: LineHome::Song,
+                target: own.target.into(),
+                points,
+            },
+            since: own.since,
+        });
+        Ok(true)
+    }
+
+    /// クリップの線が勝つところ `hidden` で動いていたら、そう言う。
+    fn leave_out_masked(&mut self, own: &Held, project: &Project, hidden: &[Passage]) {
+        if hidden.iter().any(|part| own.stroke.moves_in(part)) {
+            self.leave_out(project, own.at(), KnobLeftOutReason::ClipLine);
+        }
+    }
+
     pub(crate) fn leave_out(
         &mut self,
         project: &Project,
-        (track, target): (Host<TrackId>, Automated),
+        (track, target): (Host<TrackId>, LineTarget),
         reason: KnobLeftOutReason,
     ) {
         let message = message(project, (track, target), reason);
@@ -437,7 +602,12 @@ impl Lines {
         let (Some(_), Some(at)) = (self.drawn.pop(), self.targets.pop()) else {
             return false;
         };
-        self.new.retain(|own| (own.track, own.target) != at);
+        self.new.retain(|own| (own.track, own.target.into()) != at);
+        for own in self.macros.iter_mut().filter(|own| own.track == at.0) {
+            own.line &= Err(own.r#macro) != at.1.straight();
+            own.beside.retain(|own| Ok(*own) != at.1.straight());
+        }
+        self.macros.retain(|own| own.line || !own.beside.is_empty());
         // 途中までだった、と言うことは、もうない。
         self.left_out.retain(|own| {
             (own.track, own.target) != at
@@ -453,7 +623,8 @@ impl Lines {
     /// `host` に足す、新しい線の数。
     fn new_lines(&self, now: Now<'_>, host: Host<TrackId>) -> usize {
         let own = self.targets.iter().filter(|own| own.0 == host);
-        own.filter(|own| now.line(own.0, own.1).is_none()).count()
+        own.filter(|own| line_to(now.lines(own.0), own.1).is_none())
+            .count()
     }
 }
 
@@ -473,7 +644,7 @@ fn taken_back(now: Now<'_>, host: Host<TrackId>, (from, to): (u64, u64)) -> u64 
 fn masked(
     heard: Vec<Passage>,
     laid: &Project,
-    (host, target): (Host<TrackId>, Automated),
+    (host, target): (Host<TrackId>, LineTarget),
 ) -> (Vec<Passage>, Vec<Passage>) {
     let mut tracks = laid.tracks.iter();
     let track = tracks.find(|own| host == Host::Track(own.id));
@@ -481,7 +652,7 @@ fn masked(
     let clips: Vec<(u64, u64)> = song
         .iter()
         .filter(|own| {
-            let line = own.clip.envelope(target.into());
+            let line = driving(&own.clip.envelopes, racks_of(laid, host), target);
             line.is_some_and(|line| line.sounds_in(own.clip.length_beats))
         })
         .map(|own| (own.start.ticks(), own.end.ticks()))
@@ -512,9 +683,23 @@ fn masked(
     (ours, theirs)
 }
 
-fn line_of(project: &Project, host: Host<TrackId>, target: Automated) -> Option<&Envelope> {
-    let mut lines = project.lines_of(host)?.iter();
-    lines.find(|own| own.target == target.into())
+fn racks_of(project: &Project, host: Host<TrackId>) -> &[Rack] {
+    match host {
+        Host::Master => &project.master.racks,
+        Host::Track(id) => {
+            let own = project.tracks.iter().find(|own| own.id == id);
+            own.map_or_default(|own| own.racks.as_slice())
+        }
+    }
+}
+
+/// マクロ `target` の線が `lines` にあるとき、それが動かす先。マクロでなければ、空。
+fn aims_of(lines: &[Envelope], racks: &[Rack], target: LineTarget) -> Vec<Automated> {
+    let mut macros = racks.iter().flat_map(|own| &own.macros);
+    let own = macros.find(|own| target.straight() == Err(own.id));
+    let turned = own.map_or_default(|own| own.targets.as_slice()).iter();
+    let free = |own: &Automated| line_to(lines, (*own).into()).is_none();
+    turned.map(MacroTarget::place).filter(free).collect()
 }
 
 fn host_ref(host: Host<TrackId>) -> aoto_core::HostRef {
@@ -526,7 +711,7 @@ fn host_ref(host: Host<TrackId>) -> aoto_core::HostRef {
 
 fn message(
     project: &Project,
-    (host, target): (Host<TrackId>, Automated),
+    (host, target): (Host<TrackId>, LineTarget),
     reason: KnobLeftOutReason,
 ) -> String {
     let track = project
@@ -563,6 +748,7 @@ fn message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::writing::grip::grips;
     use aoto_core::MixParam;
 
     /// 1 周の長さと、動きの間 (tick)。1 周で、点の上限の 3 倍動ける。
@@ -592,6 +778,7 @@ mod tests {
             moved: true,
             through: None,
         };
+        let hand = grips(&Project::default(), &[hand])[0];
         Held::new(&hand, aoto_core::Session::default().position(), 0)
     }
 

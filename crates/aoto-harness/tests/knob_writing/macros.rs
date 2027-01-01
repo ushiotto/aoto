@@ -1,14 +1,16 @@
-//! マクロを回した動きは、その先を 1 つずつ、同じだけ手で回したのと、同じ線を書き、同じ音を出す。
+//! マクロを回した動きは、マクロの線 1 本になり、その先を 1 つずつ、同じだけ手で回したのと、同じ値を鳴らす。
 
-use aoto_core::{Host, HostRef, Macro, MacroRef, ParamId};
+use aoto_core::{
+    line_to, EnvelopePoint, Host, HostRef, Macro, MacroRef, MacroTarget, ParamId, Scaling,
+};
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 use super::rig::*;
 
-const TRACK: HostRef = Host::Track(Ref::Position(1));
+pub const TRACK: HostRef = Host::Track(Ref::Position(1));
 
-fn own(at: usize) -> MacroRef {
+pub fn own(at: usize) -> MacroRef {
     MacroRef::Within {
         rack: 1.into(),
         r#macro: at.into(),
@@ -16,7 +18,15 @@ fn own(at: usize) -> MacroRef {
 }
 
 /// トラック 1 のエフェクトをラックにし、マクロに先 `aims` (範囲つき) を付けて、書きながら鳴らしているところ。
-fn stage(aims: &[(usize, ParamId, f32, f32)]) -> Rig {
+fn stage(aims: &[Aim]) -> Rig {
+    stage_after(aims, |_| {})
+}
+
+/// デバイスの番号と、パラメータと、範囲。
+type Aim = (usize, ParamId, f32, f32);
+
+/// 書き始める前に、`before` を済ませておく。
+fn stage_after(aims: &[Aim], before: impl FnOnce(&mut Rig)) -> Rig {
     let mut rig = Rig::new(4.0);
     rig.run(Command::RackGroup {
         track: TRACK,
@@ -44,6 +54,7 @@ fn stage(aims: &[(usize, ParamId, f32, f32)]) -> Rig {
         r#macro: own(1),
         value: 0.5,
     });
+    before(&mut rig);
     rig.run(Command::EnvelopeArm { armed: true });
     rig.run(Command::ClipLaunch {
         track: 1.into(),
@@ -53,13 +64,17 @@ fn stage(aims: &[(usize, ParamId, f32, f32)]) -> Rig {
     rig
 }
 
-fn turned(project: &Project) -> &Macro {
+pub fn turned(project: &Project) -> &Macro {
     &project.tracks[0].racks[0].macros[0]
 }
 
-/// マクロの位置を忘れたもの。
+/// マクロの位置と、線を忘れたもの。
 fn sounding(mut project: Project) -> String {
-    project.tracks[0].racks[0].macros[0].value = 0.0;
+    let track = &mut project.tracks[0];
+    track.racks[0].macros[0].value = 0.0;
+    for clip in track.clips.iter_mut().flatten() {
+        clip.envelopes.clear();
+    }
     serde_json::to_string(&project).expect("json")
 }
 
@@ -93,8 +108,61 @@ fn touch(rig: &mut Rig, grip: HandGrip, (commands, moves): (Vec<Command>, Vec<Ha
     assert!(done.is_ok(), "{:?}", done.err());
 }
 
+/// 先ごとの、回す前のようす。
+#[derive(Debug, Clone, Copy)]
+struct Was {
+    /// もう自分の線がある。
+    line: bool,
+    /// マクロの置くところから、ずれている。
+    off: bool,
+}
+
+/// マクロの先 `target` の線の、`beat` での、つまみの端から端までの中の位置。
+fn place_at(rig: &Rig, target: &MacroTarget, beat: f64) -> Option<f64> {
+    let own = target.param.descriptor();
+    let aoto_core::Range::Number { min, max, .. } = own.range else {
+        panic!("a number");
+    };
+    let place = |value: f32| {
+        let [value, min, max] = [value, min, max].map(f64::from);
+        let share = match own.scaling {
+            Scaling::Logarithmic => (value / min).ln() / (max / min).ln(),
+            _ => (value - min) / (max - min),
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "0 から 1")]
+        let share = share as f32;
+        ParamValue::Number(share)
+    };
+    let mut clip = rig.opened(0);
+    for line in &mut clip.envelopes {
+        let points = line.points.iter().map(|own| EnvelopePoint {
+            value: own.value.number().map_or(own.value, place),
+            ..*own
+        });
+        line.points = points.collect::<Vec<_>>().into();
+    }
+    value_at(&clip, target.place(), beat)
+}
+
+/// 回す前の線。先のものか、マクロのもの。
+fn a_line(target: LineTarget, at: [f32; 2]) -> Command {
+    let point = |beat, value| EnvelopePoint {
+        beat,
+        value: ParamValue::Number(value),
+        shape: PointShape::LINEAR,
+    };
+    Command::EnvelopeSet {
+        track: TRACK,
+        scene: 1.into(),
+        target: target.into(),
+        points: vec![point(0.5, at[0]), point(3.0, at[1])],
+    }
+}
+
+/// マクロの線 1 本と、それでは聞こえたとおりにならない先の、自分の線だけになる。どの先も、先を 1 つずつ手で回したときと同じ値を、触った
+/// ところでも、触っていないところでも鳴らす。
 #[test]
-fn a_macro_writes_the_lines_and_the_sound_of_its_targets_turned_by_hand() {
+fn a_macro_writes_one_line_and_sounds_as_its_targets_turned_by_hand() {
     let all = [
         (2, ParamId::DriveDb, 24.0, 0.0),
         (4, ParamId::CutoffHz, 200.0, 8_000.0),
@@ -103,15 +171,44 @@ fn a_macro_writes_the_lines_and_the_sound_of_its_targets_turned_by_hand() {
     ];
     // 回す前に鳴らす長さと、そのあいだの動き (0 から 1)。
     let sweeps = prop::collection::vec(
-        (30u64..260, prop::collection::vec(0.0f32..=1.0, 1..4)),
+        (80u64..260, prop::collection::vec(0.0f32..=1.0, 1..4)),
         1..6,
     );
+    let odd = || prop::bool::weighted(0.25);
+    let was = (odd(), odd()).prop_map(|(line, off)| Was { line, off });
+    let round = (sweeps, prop::array::uniform4(was), odd());
     let mut runner = TestRunner::deterministic();
-    let mut written = [0; 5];
-    for round in 0..40 {
-        let count = round % (all.len() + 1);
-        let sweeps = sweeps.new_tree(&mut runner).expect("sweeps").current();
-        let [mut knob, mut hand] = [0, 1].map(|_| stage(&all[..count]));
+    // マクロの線だけ、自分の線も、自分の線だけ。
+    let mut seen = [0; 3];
+    for turn in 0..60 {
+        let count = turn % (all.len() + 1);
+        let (sweeps, was, line) = round.new_tree(&mut runner).expect("round").current();
+        let was = &was[..count];
+        let line = line && count > 0;
+        let prepare = |rig: &mut Rig| {
+            let own = turned(&rig.project()).clone();
+            if line {
+                let target = LineTarget::Macro { r#macro: own.id };
+                rig.run(a_line(target, [0.125, 0.875]));
+            }
+            for (aim, was) in all.iter().zip(was) {
+                let place = |own: &&MacroTarget| own.param == aim.1;
+                let target = own.targets.iter().find(place).expect("a target");
+                if was.line {
+                    let at = [target.at(0.75), target.at(0.25)];
+                    rig.run(a_line(target.place().into(), at));
+                }
+                if was.off {
+                    rig.run(Command::DeviceSetParam {
+                        track: TRACK,
+                        device: target.device.into(),
+                        param: target.param,
+                        value: target.at(0.9).into(),
+                    });
+                }
+            }
+        };
+        let [mut knob, mut hand] = [0, 1].map(|_| stage_after(&all[..count], prepare));
         let before = knob.project();
         let depth = knob.app.document().session().undo_depth();
         let targets = turned(&before).clone();
@@ -150,33 +247,49 @@ fn a_macro_writes_the_lines_and_the_sound_of_its_targets_turned_by_hand() {
             rig.play(200);
             assert_eq!(rig.refused(), None);
         }
-        let lines = knob.lines();
-        assert_eq!(lines.len(), count, "{sweeps:?}");
         assert_eq!(sounding(knob.project()), sounding(hand.project()));
-        // 書いた線を、もう 1 周。
-        for _ in 0..60 {
-            for rig in [&mut knob, &mut hand] {
-                rig.play(BLOCK_MS);
-            }
-            let [own, other] = [&knob, &hand].map(|rig| {
-                let stage = rig.deck.0.lock().expect("stage");
-                stage
-                    .out
-                    .iter()
-                    .map(|own| own.to_bits())
-                    .collect::<Vec<_>>()
-            });
-            assert_eq!(own, other);
+        let note = format!("{was:?} {line} {sweeps:?}");
+
+        // どの線があるか。
+        let alone = |was: &Was| was.line || was.off && !line;
+        let beside = was.iter().filter(|own| alone(own)).count();
+        let covers = beside < count;
+        let lines = knob.clip(0).envelopes;
+        assert_eq!(lines.len(), beside + usize::from(line || covers), "{note}");
+        let r#macro = targets.id;
+        assert_eq!(
+            line_to(&lines, LineTarget::Macro { r#macro }).is_some(),
+            line || covers,
+            "{note}"
+        );
+        let told = knob.macros();
+        if count == 0 {
+            assert_eq!(told, []);
+        } else {
+            let [own] = &told[..] else {
+                panic!("{told:?}");
+            };
+            assert_eq!(
+                (own.r#macro, own.line, own.beside.len()),
+                (r#macro, covers, beside)
+            );
+            seen[usize::from(beside > 0) + usize::from(!covers)] += 1;
         }
-        let stage = knob.deck.0.lock().expect("stage");
-        assert!(stage
-            .out
-            .iter()
-            .rev()
-            .take(48_000)
-            .any(|own| own.abs() > 0.01));
-        drop(stage);
-        written[count] += 1;
+
+        // 先を 1 つずつ手で回したものと、同じ値か。線を間引くときの 1 刻みが、両方に 1 つずつ。
+        for target in &targets.targets {
+            for at in 0..400 {
+                let beat = f64::from(at) * 0.01;
+                let [own, other] = [&knob, &hand].map(|rig| place_at(rig, target, beat));
+                let (own, other) = (own.expect("a line"), other.expect("a line"));
+                assert!(
+                    (own - other).abs() <= 2.5 * aoto_core::STEP,
+                    "{:?} at {beat}: {own} {other} {note}",
+                    target.param
+                );
+            }
+        }
+
         // 1 度触ったことは、先がいくつでも 1 段: 値も、位置も、線も、触る前に戻る。
         let after = knob.project();
         assert_eq!(knob.app.document().session().undo_depth(), depth + 1);
@@ -185,7 +298,8 @@ fn a_macro_writes_the_lines_and_the_sound_of_its_targets_turned_by_hand() {
         knob.run(Command::Redo);
         assert_eq!(knob.project(), after);
     }
-    assert_eq!(written, [8; 5]);
+    println!("macro alone, with own lines, own lines alone: {seen:?}");
+    assert!(seen.iter().all(|own| *own > 2), "{seen:?}");
 }
 
 /// マスターのマクロは、値だけが動く。線は書かないと、わけを言う。
@@ -295,63 +409,131 @@ fn a_move_outside_the_macro_is_refused_whatever_it_turns() {
     }
 }
 
-/// 線を書けたのが、先の片方だけのとき。線の段の Undo は、その先の値と一緒に、マクロの位置も戻す。書けなかった先は、回したままで、
-/// もう 1 度の Undo で戻る。
+/// マクロの線は 1 本と数える。1 本分だけ空いていれば、先が 2 つでも入る。ずれた先の線も要るなら、書けるのはその線だけで、マクロの線は書かない。
+/// どちらのことも言う。書いた段の Undo は、書いた先の値とマクロの位置を戻し、書けなかった先は、もう 1 度の Undo で戻る。
 #[test]
-fn a_line_of_one_target_takes_the_macro_back_and_leaves_the_other_target() {
-    let mut rig = stage(&[
-        (2, ParamId::DriveDb, 0.0, 24.0),
-        (4, ParamId::Resonance, 0.0, 0.5),
-    ]);
-    rig.fill_envelopes(1);
-    let before = rig.project();
-    let targets = turned(&before).targets.clone();
-    let value = |project: &Project, target: &aoto_core::MacroTarget| {
-        let mut devices = project.tracks[0].devices.iter();
-        let device = devices.find(|own| own.id == target.device).expect("device");
-        device.settings.get(target.param)
-    };
-    let lines = rig.lines().len();
-    let depth = rig.app.document().session().undo_depth();
-    rig.play(100);
-    let moves = [HandMove {
-        command: 1,
-        at: rig.now(),
-        value: ParamValue::Number(1.0),
-    }];
-    let set = Command::MacroSet {
-        track: TRACK,
-        r#macro: own(1),
-        value: 1.0,
-    };
-    touch(&mut rig, HandGrip::Held, (vec![set], moves.to_vec()));
-    rig.play(100);
-    let at = rig.now();
-    touch(
-        &mut rig,
-        HandGrip::Released { at },
-        (Vec::new(), Vec::new()),
-    );
-    let after = rig.project();
-    assert_eq!(rig.lines().len(), lines + 1);
-    let reasons: Vec<_> = rig.refusals().iter().map(|own| own.0).collect();
-    assert_eq!(reasons, [WriteRefusalReason::TooManyEnvelopes]);
-    assert_eq!(rig.app.document().session().undo_depth(), depth + 2);
+fn a_macro_takes_one_place_and_says_what_did_not_fit() {
+    for off in [false, true] {
+        let aims = [
+            (2, ParamId::DriveDb, 0.0, 24.0),
+            (4, ParamId::Resonance, 0.0, 0.5),
+        ];
+        let mut rig = stage_after(&aims, |rig| {
+            if off {
+                rig.run(Command::DeviceSetParam {
+                    track: TRACK,
+                    device: 4.into(),
+                    param: ParamId::Resonance,
+                    value: 0.05.into(),
+                });
+            }
+        });
+        rig.fill_envelopes(1);
+        let before = rig.project();
+        let lines = rig.lines().len();
+        let depth = rig.app.document().session().undo_depth();
+        rig.play(100);
+        let moves = vec![HandMove {
+            command: 1,
+            at: rig.now(),
+            value: ParamValue::Number(1.0),
+        }];
+        let set = Command::MacroSet {
+            track: TRACK,
+            r#macro: own(1),
+            value: 1.0,
+        };
+        touch(&mut rig, HandGrip::Held, (vec![set], moves));
+        rig.play(100);
+        let at = rig.now();
+        touch(
+            &mut rig,
+            HandGrip::Released { at },
+            (Vec::new(), Vec::new()),
+        );
+        let r#macro = LineTarget::Macro {
+            r#macro: turned(&before).id,
+        };
+        let writing = rig.app.playhead().playhead.writing.expect("writing");
+        let refusals = writing.refused.iter().map(|own| (own.reason, own.target));
+        let refusals: Vec<_> = refusals.collect();
+        let written = rig.clip(0).envelopes;
+        if off {
+            let reason = WriteRefusalReason::TooManyEnvelopes;
+            assert_eq!(refusals, [(reason, Some(r#macro))]);
+            assert_eq!(written.len(), lines + 1);
+            assert!(line_to(&written, r#macro).is_none());
+            let told = rig.macros();
+            assert_eq!((told[0].line, told[0].beside.len()), (false, 1));
+        } else {
+            assert_eq!(refusals, []);
+            assert_eq!(written.len(), lines + 1);
+            assert!(line_to(&written, r#macro).is_some());
+        }
+        let now = rig.project();
+        assert_eq!(at_targets(&now), [24.0, 0.5].map(ParamValue::Number));
+        let steps = 1 + usize::from(off);
+        assert_eq!(rig.app.document().session().undo_depth(), depth + steps);
+        for step in 1..=steps {
+            rig.run(Command::Undo);
+            let share = turned(&rig.project()).value;
+            assert_eq!(share.to_bits(), turned(&before).value.to_bits());
+            assert_eq!(rig.project() == before, step == steps);
+        }
+        for _ in 0..steps {
+            rig.run(Command::Redo);
+        }
+        assert_eq!(rig.project(), now);
+    }
+}
 
-    rig.run(Command::Undo);
-    let halfway = rig.project();
-    assert_eq!(rig.lines().len(), lines);
-    assert_eq!(turned(&halfway).value.to_bits(), 0.5f32.to_bits());
-    let back = |target: &&aoto_core::MacroTarget| value(&halfway, target) == value(&before, target);
-    let kept = |target: &&aoto_core::MacroTarget| value(&halfway, target) == value(&after, target);
-    assert_eq!(targets.iter().filter(back).count(), 1);
-    assert_eq!(targets.iter().filter(kept).count(), 1);
-    rig.run(Command::Undo);
-    assert_eq!(rig.project(), before);
-    rig.run(Command::Redo);
-    assert_eq!(rig.project(), halfway);
-    rig.run(Command::Redo);
-    assert_eq!(rig.project(), after);
+/// 先だけを手で回すと、その先は自分の線を持つ。触っていないところでは、いままでのマクロの線の動きを、そのまま残す。
+#[test]
+fn a_target_turned_alone_keeps_the_movement_of_the_macro_around_it() {
+    let aims = [
+        (2, ParamId::DriveDb, 24.0, 0.0),
+        (4, ParamId::CutoffHz, 200.0, 8_000.0),
+    ];
+    let mut rig = stage_after(&aims, |rig| {
+        let r#macro = turned(&rig.project()).id;
+        rig.run(a_line(LineTarget::Macro { r#macro }, [0.0, 1.0]));
+    });
+    let targets = turned(&rig.project()).targets.clone();
+    let grid: Vec<f64> = (0..400).map(|at| f64::from(at) * 0.01).collect();
+    let places = |rig: &Rig, target: &MacroTarget| -> Vec<f64> {
+        let at = |beat: &f64| place_at(rig, target, *beat).expect("a line");
+        grid.iter().map(at).collect()
+    };
+    let before: Vec<_> = targets.iter().map(|own| places(&rig, own)).collect();
+    rig.play(480);
+    let from = rig.sounded().expect("playing").elapsed;
+    rig.run(Command::DeviceSetParam {
+        track: TRACK,
+        device: 2.into(),
+        param: ParamId::DriveDb,
+        value: 23.0.into(),
+    });
+    rig.play(300);
+    rig.app
+        .execute(&Request::Dispatch {
+            command: Command::TransportStop,
+            expected: Expected::NOTHING,
+            gesture: None,
+        })
+        .expect("stopped");
+    let to = from + 0.7;
+    assert_eq!(rig.clip(0).envelopes.len(), 2);
+    let after: Vec<_> = targets.iter().map(|own| places(&rig, own)).collect();
+    assert_eq!(before[1], after[1], "もう片方は、マクロの線のまま");
+    let mut moved = 0;
+    for ((beat, was), now) in grid.iter().zip(&before[0]).zip(&after[0]) {
+        if *beat < from - 0.03 || *beat > to + 0.03 {
+            assert!((was - now).abs() < 1e-3, "{beat}: {was} {now}");
+        } else if (was - now).abs() > 0.01 {
+            moved += 1;
+        }
+    }
+    assert!(moved > 20, "{moved}");
 }
 
 /// マクロ (先は Drive と Cutoff) につまみ 20 を、その先の Drive につまみ 21 を割り当てて、書きながら鳴らしているところ。
@@ -393,11 +575,7 @@ fn at_targets(project: &Project) -> Vec<ParamValue> {
 
 fn lines_of(project: &Project) -> Vec<Automated> {
     let targets = turned(project).targets.iter();
-    let line = |own: &aoto_core::MacroTarget| Automated::DeviceParam {
-        device: own.device,
-        param: own.param,
-    };
-    targets.map(line).collect()
+    targets.map(MacroTarget::place).collect()
 }
 
 /// 書きながら、マクロと、その先の 1 つを、別々のつまみで一緒に回す。どの瞬間も、2 つが取り合う値は、あとに動いたほうのもので、書いた線は、
@@ -444,8 +622,11 @@ fn a_macro_and_its_target_turned_by_two_controls_are_written_as_heard() {
         }
         rig.play(LATE_MS + LET_GO_MS + 200);
         assert_eq!(rig.refused(), None, "{round}");
-        let written: Vec<_> = rig.lines().into_iter().map(|(_, target)| target).collect();
+        // どちらも動かした先は自分の線、もう片方はマクロの線。
+        let written = rig.clip(0).envelopes;
         assert_eq!(written.len(), 2, "{round}: {written:?}");
+        assert!(line_to(&written, lines[0].into()).is_some(), "{round}");
+        assert!(line_to(&written, lines[1].into()).is_none(), "{round}");
         for (beat, values) in &heard {
             for (line, value) in lines.iter().zip(values) {
                 let value = f64::from(value.number().expect("number"));
