@@ -6,6 +6,7 @@ import { formatLength, type ExportNews } from "./exportReport";
 import type { Delivery } from "./outbox";
 import { whyNot } from "./refusal";
 import type { Chosen } from "./slots";
+import { tempoChangesOf } from "./songTempo";
 
 /** できたバウンス。 */
 export interface Bounced {
@@ -14,6 +15,8 @@ export interface Bounced {
   name: string;
   /** 一緒になくしたもの (もとを消したとき)。無ければ null。 */
   lost: string | null;
+  /** 曲の途中でテンポが変わるか。 */
+  changing: boolean;
   /** どの文書の、どの編集でできたか。 */
   document: DocumentId;
   revision: Revision;
@@ -34,7 +37,8 @@ export function bouncedIn(view: View): Bounced | null {
   const { bounced: report, document, revision, project } = view;
   if (report === undefined) return null;
   const name = project.tracks.find(({ id }) => id === report.track)?.name ?? "";
-  return { report, name, lost: aftermathText(view), document, revision };
+  const changing = tempoChangesOf(project).length > 0;
+  return { report, name, lost: aftermathText(view), changing, document, revision };
 }
 
 /** 始まったバウンス (`from` のもの) の終わりを、知らせにする。利用者がやめたもの (`cancelled`) は、知らせない。 */
@@ -72,10 +76,16 @@ function keptAs({ kept }: BounceReport): string[] {
     : ["もとのトラックは、ほかのトラックの鍵なので、オフではなくミュートにした"];
 }
 
+/** テンポの変わる曲で、どのテンポの音になったか。 */
+const pacedAs = ({ scene, tempo }: BounceReport): string[] => [
+  ...(tempo === undefined ? ["途中でテンポが変わるので、あとでテンポを変えても、この音はついていかない"] : []),
+  ...(tempo !== undefined && scene !== undefined ? [`曲の頭のテンポ (${Number(tempo.toFixed(2))} BPM) の音`] : []),
+];
+
 /** 知らせの文。`latest` は、いちばん新しい編集が、そのバウンスか。 */
 export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
   if ("why" in end) return { text: `${end.from} をバウンスできませんでした`, notes: [], warnings: [end.why] };
-  const { report, name, lost } = end;
+  const { report, name, lost, changing } = end;
   const { peak_db: peak, samples_over_0db: over, cut_off_db: cut } = report;
   return {
     text: [
@@ -83,7 +93,14 @@ export function bounceNews(end: BounceEnd, latest: boolean): ExportNews {
       formatLength(report.frames / report.sample_rate),
       peak === null ? "無音" : `ピーク ${db(peak)}`,
     ].join(" · "),
-    notes: latest ? [...keptAs(report), ...(lost === null ? [] : [lost]), "Undo 1 回で戻る (音声ファイルは残る)"] : [],
+    notes: latest
+      ? [
+          ...(changing ? pacedAs(report) : []),
+          ...keptAs(report),
+          ...(lost === null ? [] : [lost]),
+          "Undo 1 回で戻る (音声ファイルは残る)",
+        ]
+      : [],
     warnings: [
       ...(over > 0 ? [`0 dB を超えた値が ${over} 個 (音声ファイルには、そのまま入っています)`] : []),
       ...(cut === undefined

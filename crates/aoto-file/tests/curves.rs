@@ -73,6 +73,9 @@ fn an_older_version_has_no_curves() {
     for kept in ["project", "history/undo", "history/redo"] {
         let mut file = sample.clone();
         file["version"] = json!(49);
+        // 途中のテンポの変化は、版 51 から。
+        let project = file["payload"]["project"].as_object_mut();
+        project.expect("a project").remove("tempos");
         let mut curves = 0;
         for at in ["project", "history/undo", "history/redo"] {
             let part = file.pointer_mut(&format!("/payload/{at}")).expect("a part");
@@ -95,6 +98,8 @@ fn an_older_version_has_no_curves() {
     let mut old = lined("0:-12");
     let now = opened(&old).expect("version 50");
     old["version"] = json!(49);
+    let project = old["payload"]["project"].as_object_mut();
+    project.expect("a project").remove("tempos");
     let read = opened(&old).expect("version 49");
     assert_eq!(read.project(), now.project());
 }

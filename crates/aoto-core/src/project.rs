@@ -320,9 +320,7 @@ impl Scene {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub struct Project {
     pub(crate) tempo: f64,
-    /// 途中のテンポの変化。始まる順で、曲の頭には置けない。置くコマンドができるまで (#306)、ファイルにも画面にも出さない。
-    #[serde(skip)]
-    #[cfg_attr(feature = "ts", ts(skip))]
+    /// 途中のテンポの変化。始まる順で、曲の頭には置けない。
     pub(crate) tempos: Vec<TempoChange>,
     /// 途中の拍子の変化。始まる順で、曲の頭には置けない。
     pub(crate) signatures: Vec<SignatureChange>,

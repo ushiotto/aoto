@@ -297,6 +297,48 @@ fn a_song_file_holds_every_change_of_the_signature() {
     assert_eq!(told(&alone), [(0, 4, 2)]);
 }
 
+/// 曲のファイルには、途中のテンポの変化が、拍子の変化と混ざって、全部入る。クリップのファイルは、曲の頭のテンポだけ。
+#[test]
+fn a_song_file_holds_every_change_of_the_tempo() {
+    let mut session = session_of(&[(40, 0.0, 1.0)], 4.0);
+    place(&mut session, 0.0, 16.0);
+    let tempo = |at: f64, bpm| Command::TempoChangeSet { at: at.into(), bpm };
+    let signature = |at: f64| Command::SignatureChangeSet {
+        at: at.into(),
+        numerator: 3,
+        denominator: 4,
+    };
+    for change in [
+        tempo(4.0, 60.0),
+        tempo(9.5, 999.0),
+        tempo(9.5625, 20.0),
+        signature(4.0),
+        signature(7.0),
+    ] {
+        session.dispatch(&change).expect("a change");
+    }
+    let told = |file: &MidiFile| file.tempo_map().into_iter().collect::<Vec<_>>();
+    let (file, _) = song_file(session.project()).expect("a song");
+    let ppq = u64::from(PPQ);
+    let wanted = [
+        (0, 500_000),
+        (4 * ppq, 1_000_000),
+        (19 * ppq / 2, 60_060),
+        (153 * ppq / 16, 3_000_000),
+    ];
+    let mut bytes = Vec::new();
+    smf::write(&mut bytes, &file, false).expect("written");
+    let again = smf::read(bytes.as_slice()).expect("read");
+    for file in [&file, &again] {
+        assert_eq!(told(file), wanted);
+        let meters: Vec<_> = file.time_signature_map().into_keys().collect();
+        assert_eq!(meters, [0, 4 * ppq, 7 * ppq]);
+    }
+    let clip = session.project().tracks[0].clips[0].as_ref().expect("clip");
+    let (alone, _) = clip_file(session.project(), clip).expect("a clip");
+    assert_eq!(told(&alone), [(0, 500_000)]);
+}
+
 #[test]
 fn a_rest_longer_than_a_file_can_say_is_refused() {
     // 4 バイトで書ける、いちばん長い間は、279620.26 拍。

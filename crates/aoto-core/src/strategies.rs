@@ -981,6 +981,9 @@ fn sound_and_notes() -> impl Strategy<Value = Command> {
                 numerator,
                 denominator
             }),
+        (position(), 10.0..1_100.0_f64).prop_map(|(at, bpm)| Command::TempoChangeSet { at, bpm }),
+        position().prop_map(|at| Command::TempoChangeRemove { at }),
+        (position(), position()).prop_map(|(from, to)| Command::TempoChangeMove { from, to }),
         position().prop_map(|at| Command::SignatureChangeRemove { at }),
         (position(), position()).prop_map(|(from, to)| Command::SignatureChangeMove { from, to }),
         (position(), position()).prop_map(|(start, end)| Command::LoopSet { start, end }),

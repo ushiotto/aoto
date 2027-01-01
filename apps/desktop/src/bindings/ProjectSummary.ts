@@ -7,6 +7,7 @@ import type { Mapping } from "./Mapping";
 import type { MasterSummary } from "./MasterSummary";
 import type { Scene } from "./Scene";
 import type { SignatureChange } from "./SignatureChange";
+import type { TempoChange } from "./TempoChange";
 import type { TrackSummary } from "./TrackSummary";
 import type { TransportSettings } from "./TransportSettings";
 
@@ -14,6 +15,10 @@ import type { TransportSettings } from "./TransportSettings";
  * [`Project`] の、クリップを要約にしたもの。
  */
 export type ProjectSummary = { tempo: number, 
+/**
+ * 途中のテンポの変化。始まる順。なければ、項目ごと出ない。
+ */
+tempos?: Array<TempoChange>, 
 /**
  * 途中の拍子の変化。始まる順。なければ、項目ごと出ない。
  */

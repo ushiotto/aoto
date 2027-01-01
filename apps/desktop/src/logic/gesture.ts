@@ -108,6 +108,7 @@ export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">
   send_set: "steps",
   send_set_pre: "once",
   signature_change_set: "once",
+  tempo_change_set: "once",
   tempo_set: "steps",
   time_signature_set: "once",
   track_rename: "once",

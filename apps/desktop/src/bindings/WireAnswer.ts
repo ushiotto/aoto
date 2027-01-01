@@ -57,6 +57,7 @@ import type { TableCutReport } from "./TableCutReport";
 import type { TableOutline } from "./TableOutline";
 import type { TakeList } from "./TakeList";
 import type { TakeResult } from "./TakeResult";
+import type { TempoChange } from "./TempoChange";
 import type { Track } from "./Track";
 import type { TransportSettings } from "./TransportSettings";
 
@@ -138,6 +139,10 @@ mix_parameters: Array<MixDescriptor>,
  * オーディオクリップの値の決まりの一覧。プロジェクトによらず同じ。
  */
 clip_parameters: Array<ClipParamDescriptor>, tempo: number, 
+/**
+ * 途中のテンポの変化。始まる順で、曲の頭には置けない。
+ */
+tempos: Array<TempoChange>, 
 /**
  * 途中の拍子の変化。始まる順で、曲の頭には置けない。
  */

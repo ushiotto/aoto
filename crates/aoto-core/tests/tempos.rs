@@ -1,12 +1,11 @@
-//! 曲の途中のテンポの変化 (#306): 時間を入れる・抜くときの行き先、取り消し、置けない並び。
+//! 曲の途中のテンポの変化 (#306): 置く・消す・動かす、時間を入れる・抜くときの行き先、取り消し、置けない並び。
 //!
 //! 模型は、1/32 拍を 1 つずつ書き出した表で、そこのテンポだけを持つ。ずらす・抜くは、表の並びをそのまま入れる・抜く。
 
 #![cfg(test)]
 
 use aoto_core::{
-    Beats, Bpm, Command, CommandError, Session, TempoChange, ValueError, MAX_TEMPO_CHANGES,
-    MIN_TEMPO_STRETCH,
+    Beats, Command, CommandError, Session, ValueError, MAX_TEMPO_CHANGES, MIN_TEMPO_STRETCH,
 };
 use proptest::prelude::*;
 
@@ -17,18 +16,35 @@ fn beats(steps: usize) -> f64 {
     f64::from(u32::try_from(steps).expect("small")) / 32.0
 }
 
-fn change(at: f64, bpm: f64) -> TempoChange {
-    TempoChange {
-        at: Beats::from_f64(at).expect("beats"),
-        bpm: Bpm::new(bpm).expect("a tempo"),
+fn set(at: f64, bpm: f64) -> Command {
+    Command::TempoChangeSet { at: at.into(), bpm }
+}
+
+fn shift(from: f64, to: f64) -> Command {
+    Command::TempoChangeMove {
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+/// 断られて、何も変わらない。
+fn refused(session: &mut Session, command: &Command) -> ValueError {
+    let before = session.clone();
+    let error = session.dispatch(command).expect_err("refused");
+    assert_eq!(*session, before, "{command:?} が何かを変えた");
+    match error {
+        CommandError::InvalidValue(own) => own,
+        other => panic!("{command:?}: {other}"),
     }
 }
 
 /// 120 BPM で始まり、`changes` (1/32 拍、BPM) で変わる曲。
 fn song(changes: &[(usize, f64)]) -> Session {
-    let all = changes.iter().map(|(at, bpm)| change(beats(*at), *bpm));
-    let song = Session::default().with_tempos(all.collect());
-    song.expect("a list that can be there")
+    let mut session = Session::default();
+    for (at, bpm) in changes {
+        run(&mut session, &set(beats(*at), *bpm));
+    }
+    session
 }
 
 fn run(session: &mut Session, command: &Command) {
@@ -156,48 +172,97 @@ fn of_two_changes_brought_too_close_the_earlier_goes() {
     assert_eq!(lost(&session), 0);
 }
 
+/// 断るときは、何も変えない。曲の頭、許されるいちばん長い曲より先、近すぎるところ、数の上限、範囲の外のテンポ。
 #[test]
-fn a_list_that_cannot_be_there_is_refused() {
-    let list = |all: &[(f64, f64)]| {
-        let all = all.iter().map(|(at, bpm)| change(*at, *bpm)).collect();
-        Session::default().with_tempos(all).is_some()
-    };
+fn what_cannot_be_a_change_is_refused() {
     let least = MIN_TEMPO_STRETCH.to_f64();
-    assert!(list(&[
-        (least, 60.0),
-        (least * 2.0, 90.0),
-        (1_000_000.0, 75.0)
-    ]));
-    for wrong in [
-        vec![(0.0, 60.0)],
-        vec![(least / 2.0, 60.0)],
-        vec![(4.0, 60.0), (4.0, 90.0)],
-        vec![(4.0, 60.0), (3.0, 90.0)],
-        vec![(4.0, 60.0), (4.0 + least / 2.0, 90.0)],
-        vec![(1_000_000.5, 60.0)],
-    ] {
-        assert!(!list(&wrong), "{wrong:?}");
-    }
-    let many = |count: usize| {
-        (1..=count)
-            .map(|at| (beats(at * 32), 90.0))
-            .collect::<Vec<_>>()
-    };
-    assert!(list(&many(MAX_TEMPO_CHANGES)));
-    assert!(!list(&many(MAX_TEMPO_CHANGES + 1)));
-
-    // 時間を入れて、変化が終わりを越える。断って、何も変えない。
-    let mut session = Session::default()
-        .with_tempos(vec![change(1_000_000.0, 75.0)])
-        .expect("the last beat");
-    let before = session.project().clone();
-    let past = session.dispatch(&insert(0, 32));
-    let past = matches!(
-        past,
-        Err(CommandError::InvalidValue(ValueError::PastTheSong { .. }))
+    let close = |before, at| ValueError::TempoChangesTooClose { before, at };
+    let mut s = Session::default();
+    assert_eq!(
+        refused(&mut s, &set(0.0, 60.0)),
+        ValueError::TempoChangeAtStart
     );
-    assert!(past);
-    assert_eq!(*session.project(), before);
+    assert_eq!(
+        refused(&mut s, &set(1_000_000.5, 60.0)),
+        ValueError::Position
+    );
+    assert_eq!(
+        refused(&mut s, &set(least / 2.0, 60.0)),
+        close(0.0, least / 2.0)
+    );
+    for bpm in [19.9, 999.1, f64::NAN] {
+        assert_eq!(refused(&mut s, &set(4.0, bpm)), ValueError::Tempo);
+    }
+    for at in [least, 4.0, 4.0 + least, 1_000_000.0] {
+        run(&mut s, &set(at, 60.0));
+    }
+    let middle = 4.0 + least / 2.0;
+    assert_eq!(refused(&mut s, &set(middle, 90.0)), close(4.0, middle));
+    assert_eq!(
+        refused(&mut s, &set(4.0 - least / 2.0, 90.0)),
+        close(4.0 - least / 2.0, 4.0)
+    );
+    // ほかの変化の上は、いちばん近い。自分のいたところは、空く。
+    assert_eq!(refused(&mut s, &shift(1_000_000.0, 4.0)), close(4.0, 4.0));
+    assert_eq!(
+        refused(&mut s, &shift(4.0, 0.0)),
+        ValueError::TempoChangeAtStart
+    );
+    run(&mut s, &shift(4.0, 4.0 - least / 2.0));
+    for gone in [
+        shift(4.0, 9.0),
+        Command::TempoChangeRemove { at: 4.0.into() },
+    ] {
+        assert_eq!(
+            refused(&mut s, &gone),
+            ValueError::NoTempoChange { at: 4.0 }
+        );
+    }
+    // 時間を入れて、変化が終わりを越える。
+    let past = refused(&mut s, &insert(0, 32));
+    assert!(matches!(past, ValueError::PastTheSong { .. }), "{past:?}");
+
+    let mut many = Session::default();
+    for at in 1..=MAX_TEMPO_CHANGES {
+        run(&mut many, &set(beats(at * 32), 90.0));
+    }
+    assert_eq!(
+        refused(&mut many, &set(0.5, 90.0)),
+        ValueError::TooManyTempoChanges
+    );
+    // 置き換えは、増えない。
+    run(&mut many, &set(1.0, 60.0));
+}
+
+/// 置く・置き換える・動かす・消す。どれも Undo の 1 段。
+#[test]
+fn a_change_can_be_put_replaced_moved_and_removed() {
+    let mut session = Session::default();
+    let steps = [
+        (set(8.0, 90.0), vec![(8.0, 90.0)]),
+        (set(4.0, 60.0), vec![(4.0, 60.0), (8.0, 90.0)]),
+        (set(8.0, 80.0), vec![(4.0, 60.0), (8.0, 80.0)]),
+        (set(8.0, 100.0), vec![(4.0, 60.0), (8.0, 100.0)]),
+        // ほかの変化を越える。
+        (shift(4.0, 12.5), vec![(8.0, 100.0), (12.5, 60.0)]),
+        (
+            Command::TempoChangeRemove { at: 8.0.into() },
+            vec![(12.5, 60.0)],
+        ),
+        // 曲の頭のテンポを変えても、変化は動かない。
+        (Command::TempoSet { bpm: 77.0 }, vec![(12.5, 60.0)]),
+    ];
+    let mut seen = vec![session.project().clone()];
+    for (command, changes) in &steps {
+        run(&mut session, command);
+        assert_eq!(&told(&session).1, changes, "{command:?}");
+        seen.push(session.project().clone());
+    }
+    seen.pop();
+    while let Some(before) = seen.pop() {
+        run(&mut session, &Command::Undo);
+        assert_eq!(*session.project(), before);
+    }
 }
 
 fn changes() -> impl Strategy<Value = Vec<(usize, f64)>> {

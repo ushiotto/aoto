@@ -96,7 +96,8 @@ fn an_older_version_has_no_table_of_its_own() {
     let mut old: Value = serde_json::from_str(
         &written
             .replace(",\"table\":null", "")
-            .replace(",\"signatures\":[]", ""),
+            .replace(",\"signatures\":[]", "")
+            .replace(",\"tempos\":[]", ""),
     )
     .expect("json");
     old["version"] = json!(47);
