@@ -147,6 +147,7 @@ impl App {
                 ..Playhead::of(session.project(), &runtime, heard)
             },
             reductions: self.sound.reductions(&self.document),
+            long_sounds: self.sound.long_sounds(),
             aftermath: session.aftermath().clone(),
             runtime,
             path: self

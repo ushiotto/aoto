@@ -1,5 +1,15 @@
 // 音声の状態を、画面に出す言葉にする。React にも Tauri にも依存しない (依頼の組み立てと選択肢は src/logic/audio.ts)。
-import type { AudioEventKind, AudioFailure, AudioStatus, AudioStream, AudioWarning, ChannelPair } from "../types";
+import type {
+  AudioEventKind,
+  AudioFailure,
+  AudioStatus,
+  AudioStream,
+  AudioWarning,
+  ChannelPair,
+  LongDrive,
+  LongTrouble,
+  SampleStatus,
+} from "../types";
 import { FIRST_PAIR, type AudioSeen } from "./audio";
 
 /** 設定の欄に出す、一覧を読めなかった理由。読めていれば null。 */
@@ -34,15 +44,25 @@ const EVENTS: Readonly<Record<AudioEventKind, string>> = {
   preferences_not_saved: "設定ファイルに書けませんでした (設定は、アプリを終えるまで効きます)",
 };
 
-/** 下の帯の小さな表示。動いていればレート、止まっていれば ✕。 */
+/** 下の帯の小さな表示。動いていればレート (長い音を読めなければ ! つき)、止まっていれば ✕。 */
 export function indicatorText(status: AudioStatus | null): string {
   if (status === null) return "audio …";
-  if (status.state === "running") return `audio ${(status.stream?.sample_rate ?? 0) / 1000}k`;
+  if (status.state === "running") {
+    return `audio ${(status.stream?.sample_rate ?? 0) / 1000}k${cannotRead(status) ? " !" : ""}`;
+  }
   return status.state === "failed" ? "audio ✕" : "audio —";
 }
 
 /** 音が出ない状態か (表示を目立たせる)。 */
 export const isSilent = (status: AudioStatus | null): boolean => status !== null && status.state !== "running";
+
+/** 鳴らしながら読む長い音を、いま読めないか。前に間に合わなかっただけなら、当てはまらない。 */
+const cannotRead = ({ long_sounds: long }: AudioStatus): boolean =>
+  long.drive !== "answers" || long.troubles.some(({ unread }) => unread !== null);
+
+/** 下の帯の表示を、目立たせるか。 */
+export const needsNotice = (status: AudioStatus | null): boolean =>
+  isSilent(status) || (status !== null && cannotRead(status));
 
 /** 音が出ているチャンネル。選んである組と違えば、選んである組も。 */
 function outputText({ pair }: AudioStream, chosen: ChannelPair): string {
@@ -81,3 +101,32 @@ const WARNINGS: Readonly<Record<AudioWarning, string>> = {
  */
 export const warningTexts = (status: AudioStatus | null): readonly string[] =>
   (status?.warnings ?? []).map((warning) => WARNINGS[warning]);
+
+const DRIVES: Readonly<Record<LongDrive, string | null>> = {
+  answers: null,
+  not_answering:
+    "音声ファイルのあるドライブが答えないので、長い音の続きは鳴りません。答えるか、別のところに保存し直せば、また鳴ります",
+  gave_up:
+    "答えないドライブが多いので、長い音を読むのをやめています。どれかが答えるのを待つか、アプリを起動し直してください",
+};
+
+const UNREAD: Partial<Readonly<Record<SampleStatus, string>>> = {
+  missing: "ファイルが見つかりません",
+  damaged: "ファイルの中身が、取り込んだときと違います",
+  no_memory: "メモリが足りません",
+};
+
+/** 長い音 1 つの、鳴らなかったところ。 */
+function troubleText({ name, late_ms: late, unread }: LongTrouble): string {
+  const silent = `${name}: 読むのが間に合わず、合わせて ${late} ms 鳴りませんでした`;
+  if (unread === null) return silent;
+  return `${name}: ${UNREAD[unread] ?? "ファイルを読めません"}。続きは鳴りません`;
+}
+
+/** 鳴らしながら少しずつ読む長い音の、うまくいっていないこと。なければ空。 */
+export function longSoundTexts(status: AudioStatus | null): readonly string[] {
+  if (status === null) return [];
+  const { drive, troubles } = status.long_sounds;
+  const told = DRIVES[drive];
+  return [...(told === null ? [] : [told]), ...troubles.map((trouble) => troubleText(trouble))];
+}

@@ -1,7 +1,7 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
 use crate::app::asset_state;
-use crate::later::{Drawing, Listening, Picture};
+use crate::later::{Drawing, Drawn, Listening, Picture};
 use crate::plays::{HearError, Play};
 use crate::samples::Loaded;
 use crate::tempos::Hand;
@@ -159,7 +159,7 @@ impl App {
             .tracks
             .iter()
             .any(|track| track.sounds().any(|need| need == Need::Sound(asset.id)));
-        let sound = self.document.samples().get(&asset.source).filter(|_| used);
+        let sound = Drawn::of(self.document.samples(), &asset.source).filter(|_| used);
         let sound = sound.ok_or(Error::NoOutline(asset.id))?;
         let named = (asset.id, asset.source.content);
         // 描くのは、錠を放してから。
@@ -279,7 +279,7 @@ impl App {
 /// 読み込んだ音 `sound` の、頼まれたところの絵。描けないものは、ここで断る。
 fn picture(
     named: (aoto_core::AssetId, aoto_core::Identity),
-    sound: &aoto_pcm::Sample,
+    sound: Drawn,
     part: Option<OutlinePart>,
 ) -> Result<Drawing, Error> {
     let frames = sound.frames();
@@ -302,7 +302,7 @@ fn picture(
     };
     Ok(Drawing {
         named,
-        sound: sound.clone(),
+        sound,
         span,
         points,
     })

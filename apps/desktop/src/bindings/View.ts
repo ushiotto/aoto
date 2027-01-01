@@ -16,6 +16,7 @@ import type { JobId } from "./JobId";
 import type { KeyReport } from "./KeyReport";
 import type { LeftBehind } from "./LeftBehind";
 import type { LineDetail } from "./LineDetail";
+import type { LongSounds } from "./LongSounds";
 import type { MidiListing } from "./MidiListing";
 import type { MidiPlaced } from "./MidiPlaced";
 import type { MidiWritten } from "./MidiWritten";
@@ -96,6 +97,11 @@ playhead: Playhead,
  * ものから読むので、これは使わない。1 つもないか、音声の流れを持たなければ、項目ごと出ない。
  */
 reductions?: Array<Reduction>, 
+/**
+ * 鳴らしながら少しずつ読む音の、うまくいっていないこと (この表示を作ったとき)。画面は、変わるたびに届く [`AudioStatus`](crate::AudioStatus)
+ * から読むので、これは使わない。なければ、項目ごと出ない。
+ */
+long_sounds?: LongSounds, 
 /**
  * 開いているファイル。まだ保存していなければ null。
  */

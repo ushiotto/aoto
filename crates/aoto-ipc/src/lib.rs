@@ -45,6 +45,7 @@ mod identity;
 mod job;
 mod keys;
 mod limits;
+mod long_sounds;
 mod meters;
 mod midi;
 mod midi_file;
@@ -105,6 +106,7 @@ pub use identity::{
 pub use job::{InvalidJobId, Job, JobChange, JobEnd, JobId, JobKind, JobState, Saving};
 pub use keys::{KeyFault, KeyFixed, KeyHolder, KeyLost, KeyReport, KeyRow, KeySkipped};
 pub use limits::{Limits, ServeError, ServerPanicked};
+pub use long_sounds::{LongDrive, LongSounds, LongTrouble};
 pub use meters::{LiveLoudness, Meter, Meters, Reduction, TrackMeter};
 pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,

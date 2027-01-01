@@ -51,6 +51,7 @@ use std::sync::Arc;
 use aoto_core::{BeatPosition, Beats, Generation, SampleFrame, SampleRate};
 use aoto_engine::exchange::{handback, Giver, Receiver, Taker};
 use aoto_engine::jot::{Jot, JotOrder};
+use aoto_engine::larder::Larder;
 use aoto_engine::launch::{Launches, LAUNCH_WORDS};
 use aoto_engine::live::LiveEvent;
 use aoto_engine::loudness::heard::Hop;
@@ -690,6 +691,15 @@ impl Renderer {
             measured,
         };
         (renderer, returned)
+    }
+
+    /// 少しずつ読む音の塊を、`larder` から借りて鳴らす。流れを開く前に呼ぶ。
+    #[must_use]
+    pub fn stocked(mut self, larder: Larder) -> Self {
+        if let Some(core) = &mut self.core {
+            core.engine.stock(larder);
+        }
+        self
     }
 
     /// 次のコールバックで鳴らす計画 (テスト用: デバイスを開かずに、届いたものを見る)。

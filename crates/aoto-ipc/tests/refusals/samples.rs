@@ -748,6 +748,7 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::ShortLoop,
         AppReason::LongSound,
         AppReason::NotLoaded,
+        AppReason::StreamedSound,
         AppReason::PresetTaken {
             name: "Warm".to_owned(),
         },

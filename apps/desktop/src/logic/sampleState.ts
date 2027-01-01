@@ -69,8 +69,11 @@ export interface OutlineOf {
 export const outlineOf = (view: View, asset: Asset): OutlineOf => ({
   asset: asset.id,
   sha256: asset.source.content.sha256,
-  ready: stateOf(view, asset.id)?.state === "ready",
+  ready: isDrawable(stateOf(view, asset.id)),
 });
+
+/** 絵があるか。少しずつ読む音も、確かめたときに作った絵がある。 */
+const isDrawable = (state: SampleState | undefined): boolean => state?.state === "ready" || state?.state === "streamed";
 
 /** 絵を描く表。 */
 export const tableOutlineOf = (view: View, asset: Asset): OutlineOf => ({

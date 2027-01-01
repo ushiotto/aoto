@@ -106,6 +106,7 @@ impl aoto_app::Sound for FakeAudio {
                 retry: None,
                 events: Vec::new(),
                 warnings: Vec::new(),
+                long_sounds: aoto_ipc::LongSounds::default(),
                 monitoring: aoto_ipc::Monitoring {
                     state: if self.listening {
                         aoto_ipc::MonitorState::Idle

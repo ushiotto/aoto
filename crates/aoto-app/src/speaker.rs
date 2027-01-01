@@ -5,7 +5,7 @@
 use aoto_core::{Beats, ClipId, TakeEnd, TrackId};
 use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
-use aoto_ipc::{AudioRefusal, AudioReport, Heard, Reduction};
+use aoto_ipc::{AudioRefusal, AudioReport, Heard, LongSounds, Reduction};
 use aoto_recording::{Husk, Reel};
 
 use crate::note_recording::NoteRecordings;
@@ -61,6 +61,10 @@ impl Speaker {
 
     pub(crate) fn reductions(&self, document: &Document) -> Vec<Reduction> {
         self.0.reductions(document)
+    }
+
+    pub(crate) fn long_sounds(&self) -> LongSounds {
+        self.0.long_sounds()
     }
 
     pub(crate) fn noting_at(&self) -> Option<Beats> {

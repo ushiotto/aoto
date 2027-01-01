@@ -17,7 +17,8 @@ use clap::Subcommand;
 #[derive(Debug, PartialEq, Subcommand)]
 pub(crate) enum AudioAction {
     /// (--live のみ) 音声の状態を JSON で表示する: いまのデバイス・サンプルレート・バッファ・チャンネル数・左右を出している組、
-    /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")
+    /// 動いているか ("state": running / stopped / failed と "reason")、間に合わなかった回数 ("xruns")、最近起きたこと ("events")、
+    /// 鳴らしながら少しずつ読む音の、鳴らなかったところと読めない理由 (`long_sounds`)
     AudioStatus,
     /// (--live のみ) 出力デバイスの一覧と、それぞれで選べるサンプルレート・バッファの大きさを JSON で表示する
     AudioDevices,

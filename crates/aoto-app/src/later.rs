@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
-use aoto_core::{AssetId, Bpm, FrameSpan, Identity, Project};
+use aoto_core::{AssetId, AssetSource, Bpm, FrameSpan, Identity, Project};
 use aoto_file::assets::{Kept, Seen};
 use aoto_file::AssetCheck;
 use aoto_ipc::{
     AssetDepth, AssetState, AssetStatus, ClipTempo, DocumentId, Looked, SampleOutline,
     TableOutline, TempoMatch,
 };
-use aoto_pcm::{Sample, Table};
+use aoto_pcm::{Sample, Samples, Streamed, Table};
 
 use crate::app::asset_state;
 use crate::jobs::Disk;
@@ -251,11 +251,33 @@ pub(crate) enum Picture {
     Tempo(Listening),
 }
 
+/// 絵のもとになる音。
+#[derive(Clone)]
+pub(crate) enum Drawn {
+    Whole(Sample),
+    /// 少しずつ読む音の記録。拡大すると粗い (1,024 フレームごとの最小と最大から描く)。
+    Pieces(Streamed),
+}
+
+impl Drawn {
+    pub(crate) fn of(samples: &Samples, source: &AssetSource) -> Option<Self> {
+        let whole = samples.get(source).cloned().map(Self::Whole);
+        whole.or_else(|| samples.streamed(source).cloned().map(Self::Pieces))
+    }
+
+    pub(crate) fn frames(&self) -> usize {
+        match self {
+            Self::Whole(sound) => sound.frames(),
+            Self::Pieces(record) => record.frames(),
+        }
+    }
+}
+
 /// 描く波形。
 #[derive(Clone)]
 pub(crate) struct Drawing {
     pub(crate) named: (AssetId, Identity),
-    pub(crate) sound: Sample,
+    pub(crate) sound: Drawn,
     pub(crate) span: FrameSpan,
     /// 点の数。`None` なら、全体の、作ってある絵。
     pub(crate) points: Option<u16>,
@@ -271,11 +293,14 @@ impl Drawing {
         } = self;
         let frames = sound.frames();
         let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
-        let points = match points {
-            Some(points) => sound.outline_of(&(at(span.start)..at(span.end)), points.into()),
-            None => sound.outline().to_vec(),
+        let part = at(span.start)..at(span.end);
+        let (points, onsets) = match (&sound, points) {
+            (Drawn::Whole(sound), Some(n)) => (sound.outline_of(&part, n.into()), sound.onsets()),
+            (Drawn::Whole(sound), None) => (sound.outline().to_vec(), sound.onsets()),
+            (Drawn::Pieces(own), Some(n)) => (own.outline_of(&part, n.into()), own.onsets()),
+            (Drawn::Pieces(own), None) => (own.outline().to_vec(), own.onsets()),
         };
-        SampleOutline::new(named, span, points, sound.onsets())
+        SampleOutline::new(named, span, points, onsets)
     }
 }
 

@@ -11,7 +11,7 @@ use aoto_file::{AssetFolder, Disk, Progress, Unloaded};
 use aoto_ipc::SampleState;
 use aoto_pcm::{Piece as SoundPiece, Samples, Shelf, SoundKey};
 
-use super::{share, states, status_of, Fetched, For, Share, Wanted};
+use super::{share, states, status_of, Fetched, Wanted};
 use crate::exports::RenderError;
 
 /// アプリなしで (ファイルの書き出しのために) 読み込んだ音。
@@ -126,12 +126,8 @@ pub(crate) fn gather_until(
     budget: u64,
     job: &Arc<Progress>,
 ) -> Gathered {
-    let Share { whole, streamed } = share(project, budget, For::Export);
-    let records = streamed.iter().map(|own| SoundKey::streamed(own.source));
-    let records: Vec<_> = records.collect();
-    // 記録は、1 時間のステレオでも 2 MB に届かないので、上限の外に数える。
-    let extra = records.iter().map(SoundKey::bytes);
-    let mut shelf = Shelf::new(extra.fold(budget, u64::saturating_add));
+    let share = share(project, budget);
+    let mut shelf = Shelf::new(budget);
     let mut failed = BTreeMap::new();
     let folder = folder.map(|path| AssetFolder::at(&Disk, path));
     let place = match &folder {
@@ -139,35 +135,24 @@ pub(crate) fn gather_until(
         Some(Err(_)) => Err(Unloaded::Unreadable),
         None => Err(Unloaded::Missing),
     };
-    for Wanted { source, key, .. } in whole.iter().copied() {
-        let loaded = place.and_then(|own| own.load(&Disk, source, &Progress::within(job)));
-        let loaded = loaded.and_then(|pcm| Fetched::of(&key, pcm));
+    let mut long = BTreeMap::new();
+    for Wanted { source, key, .. } in share.stored() {
+        let progress = Progress::within(job);
+        let loaded = place.and_then(|own| Fetched::from(own, &Disk, (source, &key), &progress));
         let stored = loaded.and_then(|own| {
-            let room = shelf.reserve(key.bytes());
+            let size = if key.is_streamed() { 0 } else { key.bytes() };
+            let room = shelf.reserve(size);
             let stored = room.and_then(|room| own.store(&mut shelf, room, &key));
             stored.map_err(|_| Unloaded::NoMemory)
         });
-        if let Err(why) = stored {
-            failed.insert(key, why);
-        }
-    }
-    let mut long = BTreeMap::new();
-    for Wanted { source, key, .. } in streamed.iter().copied() {
-        let heard = place.and_then(|own| own.survey(&Disk, source, &Progress::within(job)));
-        let record = SoundKey::streamed(source);
-        let stored = heard.and_then(|survey| {
-            let room = shelf.reserve(record.bytes());
-            let stored = room.and_then(|room| shelf.insert_survey(room, source.content, survey));
-            stored.map_err(|_| Unloaded::NoMemory)
-        });
         match stored {
-            Ok(()) => drop(long.insert(record, source.clone())),
+            Ok(()) if key.is_streamed() => drop(long.insert(key, source.clone())),
+            Ok(()) => {}
             Err(why) => drop(failed.insert(key, why)),
         }
     }
-    let samples = shelf.lend(whole.iter().map(|own| own.key).chain(records));
-    let shared = Share { whole, streamed };
-    let states = states(project, &shared, &samples, |key| {
+    let samples = shelf.lend(share.stored().map(|own| own.key));
+    let states = states(project, &share, &samples, |key| {
         let why = failed.get(key).copied();
         status_of(why.unwrap_or(Unloaded::Unreadable))
     });

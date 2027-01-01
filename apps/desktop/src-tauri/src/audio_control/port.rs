@@ -7,7 +7,7 @@ use aoto_app::{Acknowledged, AudioAsk, Document, InputEnd, Play, Sound};
 use aoto_core::{Beats, ClipId, TakeEnd, TrackId};
 use aoto_engine::jot::Jot;
 use aoto_engine::marks::PlayedMark;
-use aoto_ipc::{AudioRefusal, AudioReport, Heard, Reduction};
+use aoto_ipc::{AudioRefusal, AudioReport, Heard, LongSounds, Reduction};
 use aoto_recording::{Husk, Reel};
 
 use crate::deck::Deck;
@@ -183,6 +183,11 @@ impl Sound for Port {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .reductions(document)
+    }
+
+    fn long_sounds(&self) -> LongSounds {
+        let audio = self.audio.lock().unwrap_or_else(PoisonError::into_inner);
+        audio.long_trouble().clone()
     }
 
     fn launches(&self, document: &Document) -> Acknowledged {

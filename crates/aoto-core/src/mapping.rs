@@ -26,6 +26,7 @@
 //! 回した量で送るつまみ (端のないエンコーダー) は、**いまの値から** 動かす ([`Mapping::stepped`]): 位置がないので、跳ばない。
 
 mod source;
+mod target_now;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -512,12 +513,11 @@ impl Mapping {
         }
     }
 
-    /// 先のいまの値の、範囲の中の位置 (0 から 1。範囲の外の値は、近いほうの端)。操作の割り当てか、先がなければ `None`。
+    /// 先の値が `value` のときの、範囲の中の位置 (0 から 1。範囲の外の値は、近いほうの端)。操作の割り当てなら `None`。
     #[must_use]
-    pub fn place(&self, project: &Project) -> Option<f64> {
+    pub fn place(&self, value: ParamValue) -> Option<f64> {
         let (dial, range) = (self.target.dial()?, self.range?);
-        let current = self.current(project)?;
-        Some(dial.share(range, Self::number_of(dial, current)?))
+        Some(dial.share(range, Self::number_of(dial, value)?))
     }
 
     /// 値の数。選択肢なら、番号 (1 始まり)。
@@ -556,41 +556,6 @@ impl Mapping {
         let mut targets = own.targets.iter();
         let led = targets.find(|led| led.device == device && led.param == param)?;
         Some(ParamValue::Number(led.at(value.number()?)))
-    }
-
-    /// 先の、いまの値。操作の割り当てか、先がなければ `None`。
-    #[must_use]
-    pub fn current(&self, project: &Project) -> Option<ParamValue> {
-        let track = |id: TrackId| project.tracks.iter().find(|track| track.id == id);
-        match self.target {
-            MapTarget::DeviceParam {
-                track: on,
-                device,
-                param,
-            } => {
-                let chain = match on {
-                    Host::Master => &project.master.devices,
-                    Host::Track(on) => &track(on)?.devices,
-                };
-                let found = chain.iter().find(|own| own.id == device)?;
-                found.settings.get(param)
-            }
-            MapTarget::TrackMix { track: on, param } => {
-                Some(ParamValue::Number(track(on)?.strip.get(param)))
-            }
-            MapTarget::SendLevel { track: on, to } => {
-                Some(ParamValue::Number(track(on)?.send_to(to)?.level_db))
-            }
-            MapTarget::MasterVolume => Some(ParamValue::Number(project.master.volume_db)),
-            MapTarget::Macro {
-                track: on,
-                r#macro: id,
-            } => {
-                let found = project.find_macro(on.into(), MacroRef::Id { id }).ok()?;
-                Some(ParamValue::Number(found.value))
-            }
-            _ => None,
-        }
     }
 
     /// 先を `value` にするコマンド。画面のつまみが送るものと同じ。操作の割り当てなら `None`。

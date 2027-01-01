@@ -1,7 +1,15 @@
 import { expect, test } from "vitest";
 import { audioLost, audioReport, audioStatus } from "../test/fixtures";
-import type { AudioEventKind, AudioFailure } from "../types";
-import { indicatorText, isSilent, lastEventText, stateText, warningTexts } from "./audioText";
+import type { AudioEventKind, AudioFailure, AudioStatus } from "../types";
+import {
+  indicatorText,
+  isSilent,
+  lastEventText,
+  longSoundTexts,
+  needsNotice,
+  stateText,
+  warningTexts,
+} from "./audioText";
 
 const report = audioReport();
 
@@ -89,4 +97,27 @@ test("a warning about the preferences file is told for as long as the status car
     "設定ファイルを読めないので、既定の設定で始めました",
     "設定ファイルに書けません (設定は、アプリを終えるまで効きます)",
   ]);
+});
+
+const long = (long_sounds: Partial<AudioStatus["long_sounds"]>) =>
+  audioStatus({ long_sounds: { drive: "answers", troubles: [], ...long_sounds } });
+
+test("what a long sound could not play is told, and only what cannot be read now stands out below", () => {
+  const trouble = { name: "long.wav", content: { bytes: 1, sha256: "a" }, late_ms: 30, unread: null };
+  const late = long({ troubles: [trouble] });
+  expect(longSoundTexts(null)).toEqual([]);
+  expect(longSoundTexts(long({}))).toEqual([]);
+  expect(longSoundTexts(late)).toEqual(["long.wav: 読むのが間に合わず、合わせて 30 ms 鳴りませんでした"]);
+  expect(needsNotice(late)).toBe(false);
+  expect(indicatorText(late)).toBe("audio 48k");
+  const unread = (["missing", "damaged", "unreadable", "no_memory"] as const).map((why) =>
+    long({ troubles: [{ ...trouble, unread: why }] }),
+  );
+  expect(new Set(unread.flatMap((status) => longSoundTexts(status))).size).toBe(4);
+  const stuck = [long({ drive: "not_answering" }), long({ drive: "gave_up" })];
+  expect(new Set(stuck.flatMap((status) => longSoundTexts(status))).size).toBe(2);
+  for (const status of [...unread, ...stuck]) {
+    expect(needsNotice(status)).toBe(true);
+    expect(indicatorText(status)).toBe("audio 48k !");
+  }
 });

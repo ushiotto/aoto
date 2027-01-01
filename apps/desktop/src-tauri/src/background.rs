@@ -18,12 +18,14 @@ mod falls;
 mod tests;
 
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_app::{Exporting, Load, Read, Scan, Scribing, Search, Store, Work, Writing};
 use tauri::{AppHandle, Manager};
 
 use crate::answers::tell_window;
+use crate::long_sounds::{self, LongSounds};
 use crate::reopening::Reopening;
 use crate::state::AppState;
 use crate::{deck, feeds, jobs, previews};
@@ -80,6 +82,17 @@ pub fn start(handle: &AppHandle, inbox: Inbox) -> std::io::Result<()> {
         jobs::save_apart(handle, store);
     })?;
     each(on, "samples", inbox.loads, jobs::load_and_tell)?;
+    let sounds = handle.state::<AppState>().audio().long_sounds();
+    read_long_sounds(&sounds)?;
+    let watch = WaitFirst(long_sounds::WATCH_INTERVAL);
+    again(on, "long sounds watch", watch, move |_, _| {
+        // 前のスレッドは、答えないドライブを待ったまま。代わりを起こす。
+        if sounds.tend() {
+            if let Err(e) = read_long_sounds(&sounds) {
+                crate::report(format_args!("could not go on reading long sounds: {e}"));
+            }
+        }
+    })?;
     each(on, "recorder", inbox.scribings, |_, state, scribing| {
         state.record_through(scribing);
     })?;
@@ -105,6 +118,12 @@ pub fn start(handle: &AppHandle, inbox: Inbox) -> std::io::Result<()> {
     again(on, "deck", Itself, deck::playing())?;
     let tick = WaitFirst(feeds::TICK_INTERVAL);
     again(on, "tick", tick, feeds::ticking())
+}
+
+/// 少しずつ読む音を読むスレッドを、1 つ起こす。
+fn read_long_sounds(sounds: &Arc<LongSounds>) -> std::io::Result<()> {
+    let sounds = Arc::clone(sounds);
+    spawn("long sounds", move || sounds.read())
 }
 
 /// `received` に来たものを、来た順に 1 つずつ `step` に渡し続ける。
