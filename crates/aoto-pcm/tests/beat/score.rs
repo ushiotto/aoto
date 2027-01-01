@@ -2,8 +2,8 @@
 
 use super::material::{Group, Truth};
 
-/// 推定の答え: テンポ (BPM) と、1 拍め (秒)。
-pub type Answer = Option<(f64, f64)>;
+/// 推定の答え: テンポ (BPM) と、1 拍め (秒)。テンポだけ分かって、場所は分からないこともある。
+pub type Answer = Option<(f64, Option<f64>)>;
 
 /// 拍が合っているとみなすずれ (秒)。
 const NEAR: f64 = 0.030;
@@ -25,6 +25,8 @@ pub struct Mark {
     /// どの拍も、終わりまで合っている。
     pub grid: bool,
     pub answered: bool,
+    /// 1 拍めの場所も答えた。
+    pub placed: bool,
 }
 
 impl Mark {
@@ -34,6 +36,7 @@ impl Mark {
         };
         let answered = Self {
             answered: true,
+            placed: first.is_some(),
             ..Self::default()
         };
         let Some(truth) = truth else {
@@ -41,22 +44,25 @@ impl Mark {
         };
         let wide = if truth.steady { 0.01 } else { 0.02 };
         let is = |times: f64| (bpm / (truth.bpm * times) - 1.0).abs() <= wide;
-        let (off, beat) = nearest(&truth.beats, first);
+        let place = first.map(|first| nearest(&truth.beats, first));
         let exact = is(1.0);
-        let on_beat = off <= NEAR;
+        let on_beat = place.is_some_and(|(off, _)| off <= NEAR);
         Self {
             exact,
             octave: is(0.5) || is(2.0),
             on_beat,
-            on_bar: on_beat && beat.rem_euclid(4) == 0,
-            grid: exact && truth.steady && holds(&truth.beats, bpm, first),
+            on_bar: on_beat && place.is_some_and(|(_, beat)| beat.rem_euclid(4) == 0),
+            grid: exact
+                && truth.steady
+                && first.is_some_and(|first| holds(&truth.beats, bpm, first)),
             ..answered
         }
     }
 
-    /// 自信を持って間違えた: 半分でも倍でもない違うテンポか、拍から外れた 1 拍め。
+    /// 自信を持って間違えた: 半分でも倍でもない違うテンポか、拍から外れた 1 拍め。場所を言わなければ、場所では間違えない
+    /// (1 拍めの線には、届かなかったほうに数える)。
     pub fn is_wrong(self) -> bool {
-        self.answered && !((self.exact || self.octave) && self.on_beat)
+        self.answered && !((self.exact || self.octave) && (self.on_beat || !self.placed))
     }
 }
 
@@ -143,6 +149,8 @@ pub struct Tally {
     pub on_bar: usize,
     pub grid: usize,
     pub answered: usize,
+    /// 1 拍めの場所も答えたもの。
+    pub placed: usize,
     pub wrong: usize,
 }
 
@@ -157,6 +165,7 @@ impl Tally {
             on_bar: count(|it| (it.exact || it.octave) && it.on_bar),
             grid: count(|it| it.grid),
             answered: count(|it| it.answered),
+            placed: count(|it| it.placed),
             wrong: count(|it| it.is_wrong()),
         }
     }
