@@ -54,6 +54,12 @@ export const choosingToggle = ({ preview: { settings } }: AudioStatus): OutsideR
   on_choosing: !settings.on_choosing,
 });
 
+/** 「曲に合わせる」を、入れる・切る。 */
+export const followToggle = ({ preview: { settings } }: AudioStatus): OutsideRequest => ({
+  op: "sound_play_set",
+  follow_tempo: settings.follow_tempo !== true,
+});
+
 /** どの音も、いま鳴らせないわけ。鳴らせるなら null。 */
 export function whySilent(
   audio: Pick<AudioStatus, "state"> | null,

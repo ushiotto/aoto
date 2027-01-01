@@ -11,4 +11,8 @@ level_db: number,
 /**
  * 画面で音を選んだら、鳴らすか。
  */
-on_choosing: boolean, };
+on_choosing: boolean, 
+/**
+ * 曲のテンポに合わせて伸び縮みさせるか。入れていなければ書かない (前の aoto も、設定を読める)。
+ */
+follow_tempo?: boolean, };

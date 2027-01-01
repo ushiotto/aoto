@@ -98,7 +98,7 @@ export const PRESETS: Request[] = [
   { op: "sound_stop" },
   { op: "meter_reset" },
   { op: "sound_play_set", level_db: -20 },
-  { op: "sound_play_set", level_db: 0, on_choosing: true },
+  { op: "sound_play_set", level_db: 0, on_choosing: true, follow_tempo: true },
   { op: "asset_import", path: "/Volumes/Sound disk/Drums/Kick 1.wav", seen: "0123456789abcdef0123456789abcdef" },
   { op: "asset_import", path: "/tmp/hat.wav", into: { type: "pad", track: { id: 7 }, pad: { id: 9 } }, ...SEEN },
   { op: "asset_import", path: "/tmp/-hat.wav", into: { type: "new_pad", track: 2, note: 0 } },

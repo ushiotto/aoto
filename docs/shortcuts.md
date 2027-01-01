@@ -294,6 +294,7 @@
 | LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space | — |
 | 取り込む前の音を鳴らす大きさを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --level=<DB>` |
 | 選んだら鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --on-choosing=<true\|false>` |
+| 取り込む前の音を、曲のテンポに合わせて鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --follow-tempo=<true\|false>` |
 | 見つけた音を選んで、波形を見る (「選んだら鳴らす」が入なら、鳴らす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN> / aoto --live sound-play <PATH> --seen <SEEN> / aoto --live sound-stop` |
 | 選んだ音の波形を、もう 1 度読む | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-outline <PATH> --seen <SEEN>` |
 | 見つけた音を、名前の出ている行き先へ取り込むか、切り分けてドラムのトラックにする (音を探す欄で音を選び、Tab でボタンへ移り、Enter か Space) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> --seen <SEEN> [--track <TRACK> --scene <SCENE>] / aoto --live sound-slice <PATH> <SCENE> --seen <SEEN>` |

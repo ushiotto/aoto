@@ -35,7 +35,7 @@ export function FoundPeak({ preview, path, meters }: { preview: Preview; path: s
 }
 
 /** 鳴らす大きさと、「選んだら鳴らす」と、止まったわけ・鳴らせないわけ。 */
-export function FoundSettings({ hear: { preview, why, said, step, toggle } }: { hear: Previewing }) {
+export function FoundSettings({ hear: { preview, why, said, step, toggle, follow } }: { hear: Previewing }) {
   if (preview === null) return null;
   const told = why === null ? said : { text: why, full: why };
   return (
@@ -48,6 +48,15 @@ export function FoundSettings({ hear: { preview, why, said, step, toggle } }: { 
           value={levelText(preview)}
           onStep={step}
         />
+        <OpButton
+          operation="sound_follow_tempo"
+          className={preview.settings.follow_tempo === true ? "fit on" : "fit"}
+          aria-pressed={preview.settings.follow_tempo === true}
+          title="次に鳴らす音から、曲のテンポに合わせて伸び縮みさせる (高さは変わらない)。テンポの分からない音は、もとの速さで鳴る"
+          onClick={follow}
+        >
+          曲に合わせる
+        </OpButton>
         <OpButton
           operation="sound_on_choosing"
           className={preview.settings.on_choosing ? "fit on" : "fit"}

@@ -147,6 +147,7 @@ impl aoto_app::Sound for FakeAudio {
             peak_db: None,
             samples_over_0db: 0,
             gaps: 0,
+            tempo: None,
         });
         Ok(report)
     }
