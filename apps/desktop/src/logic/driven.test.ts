@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { playhead, slotState, track as trackOf } from "../test/fixtures";
+import { clip, playhead, slotState, track as trackOf } from "../test/fixtures";
 import { at, CUTOFF, drawn, PAN, SEND, VOLUME } from "../test/laneFixtures";
 import { MACRO, MACRO_NAME, RESONANCE, song } from "../test/macroLineFixtures";
+import { summarize } from "../test/summary";
 import { DRIVEN_CASES, DRIVEN_SUMMARY } from "../../visual/scripts/driven";
 import type { Override, Playhead, SlotPhase, SourceKind } from "../types";
 import type { LaneTarget } from "./laneScale";
@@ -13,8 +14,8 @@ const project = drawn([
   // 終わりより後ろの点だけの線は、何も動かさない。
   { target: PAN, points: [at(4, 1)] },
 ]);
-const names = (phase: SlotPhase, rolling = true, clip = 50) =>
-  Array.from(drives({ project, playhead: playhead({ rolling, slots: [slotState(10, clip, phase)] }) }).keys());
+const names = (phase: SlotPhase, rolling = true, sounding = 50) =>
+  Array.from(drives({ project, playhead: playhead({ rolling, slots: [slotState(10, sounding, phase)] }) }).keys());
 
 test("the envelopes of a sounding clip drive their targets", () => {
   expect(names("playing")).toEqual(["device_param/id:10/id:1004/cutoff_hz", "send_level/id:10/id:20"]);
@@ -109,16 +110,16 @@ test("a knob says whose line moves it, and a macro whether the hand has all of i
   expect([markOf("partly"), markOf("by_macro")].map(({ byHand }) => byHand)).toEqual([true, false]);
 });
 
-test("where a clip and the song both move a knob, the mark is that of the clip", () => {
+/** クリップの線 `inClip` と曲の線 `inSong` が、どちらも Resonance を動かすときの印。 */
+function heldBy(inClip: LaneTarget, inSong: LaneTarget) {
+  const along = song(inSong);
+  const clips = [clip({ envelopes: [{ target: inClip, points: [at(0, 0.5)] }] })];
+  const tracks = along.tracks.map((own) => ({ ...own, clips }));
   const now = playhead({ rolling: true, slots: [slotState(10, 50, "playing")] });
-  const both = (inClip: LaneTarget, inSong: LaneTarget) => {
-    const along = song(inSong);
-    const tracks = along.tracks.map((own) => ({
-      ...own,
-      clips: own.clips.map((clip) => clip && { ...clip, envelopes: [{ target: inClip, sounds: true }] }),
-    }));
-    return drives({ project: { ...along, tracks }, playhead: now }).get(RESONANCE_NAME);
-  };
-  expect(both(RESONANCE, MACRO)).toBe("driven");
-  expect(both(MACRO, RESONANCE)).toBe("by_macro");
+  return drives({ project: summarize({ ...along, tracks }, null), playhead: now }).get(RESONANCE_NAME);
+}
+
+test("where a clip and the song both move a knob, the mark is that of the clip", () => {
+  expect(heldBy(RESONANCE, MACRO)).toBe("driven");
+  expect(heldBy(MACRO, RESONANCE)).toBe("by_macro");
 });
