@@ -486,7 +486,9 @@ fn the_random_edits_reach_long_clips() {
         let command = edits.new_tree(&mut runner).expect("a command").current();
         let mut session = with_clip();
         let _ = session.dispatch(&command);
-        long += usize::from(clip(&session).length_beats > 1_024.0);
+        let slot = session.project().tracks.get(TRACK - 1);
+        let slot = slot.and_then(|own| own.clips.first()?.as_ref());
+        long += usize::from(slot.is_some_and(|own| own.length_beats > 1_024.0));
         far += usize::from(matches!(
             &command,
             Command::EnvelopeSet { points, .. } if points.iter().any(|own| own.beat > 1_024.0)
