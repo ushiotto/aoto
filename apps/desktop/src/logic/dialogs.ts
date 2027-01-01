@@ -33,10 +33,10 @@ export const isModal = (state: Dialogs & Lists & { shortcuts: boolean }): boolea
   state.placing !== null ||
   topDialog(state) !== null;
 
-/** 一覧と欄の開け閉め: ショートカット、音声ファイル、テイク、音を探す欄、音の書き出し。 */
+/** 一覧の開け閉め: ショートカット、音声ファイル、テイク、音の書き出し。 */
 export type ListNotice = {
-  [K in "shortcuts" | "assets" | "takes" | "browser" | "export"]: { kind: K; open: boolean };
-}["shortcuts" | "assets" | "takes" | "browser" | "export"];
+  [K in "shortcuts" | "assets" | "takes" | "export"]: { kind: K; open: boolean };
+}["shortcuts" | "assets" | "takes" | "export"];
 
 /** トラック `track` のバウンスのダイアログを開く (null なら、閉じる)。 */
 export interface BounceNotice {
@@ -51,7 +51,7 @@ export interface MidiNotice {
 }
 
 /** {@link Lists} を変える知らせ。 */
-type ListEvent = Exclude<ListNotice, { kind: "browser" }> | BounceNotice | MidiNotice;
+type ListEvent = ListNotice | BounceNotice | MidiNotice;
 
 /** 一覧と欄の、開いているもの。画面だけの状態。 */
 export interface Lists {

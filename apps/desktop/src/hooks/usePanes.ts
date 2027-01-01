@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { cancelJobRequest } from "../logic/jobs";
 import type { JobId } from "../types";
 import type { DocumentSession } from "./useDocumentSession";
+import { useWide } from "./useWide";
 
 /** 画面に重ねる欄の開け閉めと、待っている仕事をやめること。 */
 export interface Panes {
@@ -14,6 +15,7 @@ export interface Panes {
 }
 
 export function usePanes({ send, notice }: Pick<DocumentSession, "send" | "notice">): Panes {
+  useWide(notice);
   const showShortcuts = useCallback(
     (open: boolean) => {
       notice({ kind: "shortcuts", open });

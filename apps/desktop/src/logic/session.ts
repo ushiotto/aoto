@@ -30,7 +30,7 @@ export type { BounceNotice, ListNotice, MidiNotice } from "./dialogs";
 export type { BehindNotice } from "./sessionFiles";
 export type { RecordingNotice } from "./recording";
 export type { LastRun } from "./aside";
-export type { Chosen, HostId, Lifted, LineChange, PanelFace, Slot, StripFold } from "./picked";
+export type { Chosen, HostId, Lifted, LineChange, PanelFace, SideNotice, Slot, StripFold } from "./picked";
 import { recordingAfter, type Heard, type RecordingNotice } from "./recording";
 import { NO_NEWS, toldNews, withNews, type News, type NewsEvent } from "./news";
 import { completed, isNewer, isOlderNotice, isSame, refreshed } from "./viewOrder";
@@ -55,8 +55,6 @@ export interface SessionState extends Dialogs, Lists, Picked, Aside, FileNotes, 
   preferences: boolean;
   /** ショートカットの一覧を開いているか。画面だけの状態。文書が替わっても、開いたまま。 */
   shortcuts: boolean;
-  /** 音を探す欄を開いているか。画面だけの状態。右の欄と同じ場所に出るので、どちらか 1 つ。文書が替わっても、開いたまま。 */
-  browser: boolean;
   /** `view` より新しい、録音の知らせ (無ければ null)。`view` の録音のところは、もうこれにしてある。 */
   heard: Heard | null;
   /** この起動のあいだに片づけた録音の結果 (テイクの名前)。あとから届いた知らせで、前に片づけたものが戻ってこない。新しいものから 64 個。 */
@@ -78,7 +76,6 @@ export const INITIAL_SESSION: SessionState = {
   audio: NO_AUDIO,
   preferences: false,
   shortcuts: false,
-  browser: false,
   heard: null,
   putAway: [],
   ...NO_DIALOGS,
@@ -212,11 +209,10 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
     case "lifted":
     case "song":
     case "line":
-      return repicked(state, event);
     case "chain":
-      return { ...state, ...pick(state, event), browser: event.host === null && state.browser };
     case "browser":
-      return { ...state, browser: event.open, chain: event.open ? null : state.chain };
+    case "wide":
+      return repicked(state, event);
     case "shortcuts":
     case "assets":
     case "takes":

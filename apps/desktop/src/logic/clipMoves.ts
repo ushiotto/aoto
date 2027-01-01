@@ -1,7 +1,7 @@
 // クリップを別のスロットへ移す・写す・下へ複製する操作: ドラッグの途中、切り取り・コピーで持っているもの、置けるかどうか、送る Command。
 // DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ
 // (答え合わせ: src/test/clipPlaces.test.ts)。
-import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, View } from "../types";
+import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, TrackId, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { PadPlace } from "./foundPads";
 import { clipIn, isNoteClip } from "./clips";
@@ -46,6 +46,8 @@ export interface Pointing {
   over: Slot | null;
   /** その下の、ドラムのパッドのマス。クリップは、そこには置けない。 */
   pad?: PadPlace | null;
+  /** その下の、音源の中身のトラック (src/logic/foundSource.ts)。クリップは、そこには置けない。 */
+  source?: TrackId | null;
   copying: boolean;
 }
 

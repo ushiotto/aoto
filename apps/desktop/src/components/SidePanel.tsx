@@ -20,23 +20,29 @@ interface Props extends Omit<
   closeBrowser: () => void;
 }
 
-/** 画面の右の欄: 音を探す欄か、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。どちらか 1 つだけが出る。 */
+/**
+ * 画面の右の欄: 音を探す欄と、その右に、トラックかマスターの欄 (デバイスチェーンか、音の行き先)。広い窓では並び、狭い窓では、開いているのは
+ * どちらか 1 つ (src/logic/sides.ts)。並びの場所は決まっているので、片方を開け閉めしても、もう片方は作り直されない。
+ */
 export function SidePanel({ session, host, grip, closeBrowser, ...rest }: Props) {
-  if (session.browser) {
-    return <BrowserPanel session={session} view={rest.view} meters={rest.meters} grip={grip} close={closeBrowser} />;
-  }
-  if (host === undefined) return null;
-  const { audio, assets, presets, face, sound } = session;
+  const { browser, audio, assets, presets, face, sound } = session;
   return (
-    <TrackPanel
-      key={host.id}
-      {...rest}
-      host={host}
-      face={face}
-      audio={audio.status}
-      assets={assets}
-      presets={presets}
-      hear={sound.send}
-    />
+    <>
+      {browser && (
+        <BrowserPanel session={session} view={rest.view} meters={rest.meters} grip={grip} close={closeBrowser} />
+      )}
+      {host !== undefined && (
+        <TrackPanel
+          key={host.id}
+          {...rest}
+          host={host}
+          face={face}
+          audio={audio.status}
+          assets={assets}
+          presets={presets}
+          hear={sound.send}
+        />
+      )}
+    </>
   );
 }

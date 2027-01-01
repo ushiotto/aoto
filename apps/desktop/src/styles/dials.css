@@ -5,6 +5,38 @@
   padding: 8px;
 }
 
+/* 音の入る音源の中身。運んでいる音が上にいるあいだの印は、スロットと同じ。 */
+.source-place {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.source-place.landing {
+  outline: 3px dashed var(--accent);
+  outline-offset: 2px;
+}
+
+.source-place.refused {
+  outline: 3px dashed var(--warn);
+  outline-offset: 2px;
+}
+
+.source-told {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 4px 6px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--clip);
+  pointer-events: none;
+}
+
+.refused > .source-told {
+  color: var(--warn);
+}
+
 .dials {
   display: flex;
   flex-direction: column;

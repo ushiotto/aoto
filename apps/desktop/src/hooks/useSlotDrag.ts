@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { flushSync } from "react-dom";
 import type { Pointing } from "../logic/clipMoves";
 import { PAD_ATTRIBUTE, parsePad } from "../logic/foundPads";
+import { parseSource, SOURCE_ATTRIBUTE } from "../logic/foundSource";
 import { parseSlot, SLOT_ATTRIBUTE } from "../logic/slots";
 import { useBound } from "./useBound";
 import { useKeyTarget } from "./useKeyTarget";
@@ -30,11 +31,12 @@ export interface SlotDrag<H> {
   wasDragged: (detail: number) => boolean;
 }
 
-/** その点の下のスロットか、パッドのマス。ファイルのドラッグ (src/hooks/useFileDrop.ts) も使う。掴んだ要素がポインターを握っているので、位置から探す。 */
+/** その点の下のスロットか、パッドのマスか、音源の中身。ファイルのドラッグ (src/hooks/useFileDrop.ts) も使う。掴んだ要素がポインターを握っているので、位置から探す。 */
 export const pointingAt = (point: Point, copying: boolean): Pointing => {
   const under = document.elementFromPoint(point.x, point.y);
   const named = (attribute: string) => under?.closest(`[${attribute}]`)?.getAttribute(attribute);
-  return { point, over: parseSlot(named(SLOT_ATTRIBUTE)), pad: parsePad(named(PAD_ATTRIBUTE)), copying };
+  const source = parseSource(named(SOURCE_ATTRIBUTE));
+  return { point, over: parseSlot(named(SLOT_ATTRIBUTE)), pad: parsePad(named(PAD_ATTRIBUTE)), source, copying };
 };
 const pointOf = ({ clientX, clientY }: Pointer): Point => ({ x: clientX, y: clientY });
 
