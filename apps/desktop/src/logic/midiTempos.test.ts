@@ -43,6 +43,14 @@ test("a change exactly 1/16 beat after the end of the file is not in its way", (
   expect(near).toEqual([true, true, false]);
 });
 
+test("a place too near is named like every place of the window, also between the beats", () => {
+  // 9.95 拍は、3 小節めの 2 拍めの、0.95 拍 (480 分の 456) うしろ。
+  expect(metTempos(song([9.95]), FILE, 10).why).toBe(
+    "曲の 3:2:456 にあるテンポの変化に近すぎるので、ここからは入れられません。入れなければ、ノートは置けます",
+  );
+  expect(metTempos(song([]), FILE, 0.05).why).toContain("曲の頭に近すぎる");
+});
+
 test("the tempo there, what goes in and what it replaces are told, with the bar as a number", () => {
   const own = song([4, 12]);
   const place = pickedPlace("bar", own, 6.5);

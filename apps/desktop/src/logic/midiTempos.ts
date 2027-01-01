@@ -6,6 +6,7 @@ import { appText } from "./refusals/app";
 import { shortTempo } from "./songPace";
 import { bpmAt, tempoChangesOf, tempoOf } from "./songTempo";
 import { barHolding, meterOf } from "./timed";
+import { formatPosition } from "./transport";
 
 /** ファイルの頭を合わせるところ。`at` は曲の頭からの拍で、選んだときに決まる: 再生位置が進んでも、動かない。 */
 export interface TempoPlace {
@@ -63,7 +64,7 @@ export function metTempos(project: Project, { beats, changes }: MidiTempos, at: 
   if (!near && found + kept.length > LIMITS.tempo_changes)
     return { ...met, why: appText({ name: "too_many_midi_tempos", of: { found, others: kept.length } }) };
   if (from > 0 && from - ticksOf(before) < close) {
-    const there = before === 0 ? "曲の頭" : `曲の ${String(before)} 拍にあるテンポの変化`;
+    const there = before === 0 ? "曲の頭" : `曲の ${formatPosition(before, meterOf(project))} にあるテンポの変化`;
     return { ...met, why: `${there}に近すぎるので、ここからは入れられません。入れなければ、ノートは置けます` };
   }
   return { ...met, why: null };
