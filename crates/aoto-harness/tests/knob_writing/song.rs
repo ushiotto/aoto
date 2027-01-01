@@ -544,6 +544,51 @@ fn moves_told_together_across_the_return_are_held_on_both_sides_of_it() {
     assert_eq!(found, expected.map(Some));
 }
 
+/// 取り返した拍ちょうどに触った手は、取り返したあとに触ったのなら、そこからまた持ち、前に触ったのなら、そこで取り返される。
+#[test]
+fn a_touch_on_the_very_beat_of_the_return_counts_by_which_came_first() {
+    let given_back = |touched: bool| {
+        let line = song_line(1.into(), MixParam::Pan, &["0:0", "3.1:1"]);
+        let mut rig = performing([line]);
+        rig.play(5 * BEAT_MS);
+        if touched {
+            rig.turn_now("hand", 0.5);
+        }
+        rig.play(BEAT_MS / 2);
+        rig.run(Command::ArrangeReturn {
+            track: Some(1.into()),
+            now: false,
+        });
+        rig.play(BEAT_MS / 2);
+        rig
+    };
+    let beats = [5.1, 5.99, 6.0, 6.03, 6.5, 6.97, 7.03];
+    let heard = |rig: &Rig| beats.map(|beat| pan(rig, beat).expect("a line"));
+
+    // 取り返したあとで届いた、ちょうどその拍の動き。1 拍あとで線に戻す。
+    let mut rig = given_back(true);
+    rig.play(3 * BLOCK_MS);
+    let at = rig.now() - 3 * BLOCK_MS;
+    rig.hand("hand", HandGrip::Held, MixParam::Pan, &[(at, -0.5)]);
+    rig.play(BEAT_MS - 3 * BLOCK_MS);
+    rig.run(resume());
+    rig.play(BEAT_MS);
+    let _ = finish(&mut rig);
+    assert_eq!(heard(&rig), [0.5, 0.5, -0.5, -0.5, -0.5, -0.5, 1.0]);
+
+    // 次に書くブロックの頭が、その拍: 触ってから、取り返す。はじめて触ったのなら、鳴らなかった。
+    for touched in [true, false] {
+        let mut rig = given_back(touched);
+        rig.run(mix(1, MixParam::Pan, -0.5));
+        rig.play(2 * BEAT_MS);
+        let _ = finish(&mut rig);
+        let before = if touched { 0.5 } else { 1.0 };
+        let after = [1.0; 5];
+        assert_eq!(heard(&rig)[..2], [before; 2], "{touched}");
+        assert_eq!(heard(&rig)[2..], after, "{touched}");
+    }
+}
+
 /// 時間で動かせない値は、動き出す前に触ったものでも、あとで変わったら、名前を言う。
 #[test]
 fn a_value_that_can_have_no_line_is_named_when_it_was_touched_before_the_start() {

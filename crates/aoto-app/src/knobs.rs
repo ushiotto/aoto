@@ -50,6 +50,8 @@ struct Held {
     /// つまみの値で鳴っていたところ。最後のものは、まだ続いているなら `open`。
     ours: Vec<(u64, u64)>,
     open: Option<u64>,
+    /// 最後に持ち始めたときまでに聞いていた、出所の替わり目の数 ([`Performance::turns`])。
+    opened: u64,
     /// 点の上限に届いて、溜めるのをやめたところ。あとの周が古い動きを置き換えて空いたら、また溜める。
     full: Option<u64>,
     /// 溜めるのをやめていたあいだ。まだ曲に残っているものだけ。
@@ -69,6 +71,7 @@ impl Held {
             last,
             ours: Vec::new(),
             open: None,
+            opened: 0,
             full: None,
             missed: Vec::new(),
         }
@@ -148,15 +151,24 @@ impl Held {
         let turned = performance.turned(track).iter();
         let backs = turned.filter(|own| own.now == Source::Song && own.at <= until);
         for back in backs {
-            if self.open.is_some_and(|from| from < back.at) {
+            // 同じ時刻なら、持ち始めたときに、もう聞いていた印は、その前のこと。
+            let takes = |from| from < back.at || (from == back.at && back.order > self.opened);
+            if self.open.is_some_and(takes) {
                 self.close(back.at);
+                continue;
             }
             // 取り返したと、報告のほうが先に言っていた。
-            if let Some((from, to)) = self.ours.last_mut() {
-                if (*from..*to).contains(&back.at) {
-                    *to = back.at.max(*from);
-                }
+            let last = self.ours.last_mut();
+            if let Some((_, to)) = last.filter(|own| takes(own.0) && back.at < own.1) {
+                *to = back.at;
             }
+        }
+    }
+
+    /// `at` から、つまみの値で鳴っている。もう持っていれば、前から。
+    fn hold(&mut self, at: u64, performance: &Performance) {
+        if self.open.is_none() {
+            (self.open, self.opened) = (Some(at), performance.turns());
         }
     }
 
@@ -386,7 +398,7 @@ impl Knobs {
                 let mut own = Held::new(&hand, since, 0);
                 own.by = now.still_put(host, own.by, value);
                 own.stroke.push(began, value, false);
-                own.open = Some(began.ticks());
+                own.hold(began.ticks(), now.performance);
                 if now.line(host, target).is_some() {
                     self.held.push(own);
                 } else {
@@ -457,7 +469,7 @@ impl Knobs {
                 held.push(at, value, near, || now.performance.road(at));
                 held.last = clock;
                 if source != Source::Song || now.is_ours(host, target) {
-                    held.open.get_or_insert(at);
+                    held.hold(at, now.performance);
                 }
             }
         }
