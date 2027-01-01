@@ -599,3 +599,49 @@ fn the_window_hears_what_changed_and_can_ask_for_all_of_it() {
     assert_eq!((again.turn, again.number, again.whole), (2, 1, true));
     assert_eq!(again.tracks, []);
 }
+
+/// 途中で 2 度テンポの変わる、ノート 1 つの MIDI ファイル (96 tick)。頭には何も書いていない: 1 拍めから 60 BPM、2 拍めから 240 BPM。
+const PACED: &[u8] = b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x1a\0\x90\x3c\x64\
+    \x60\xff\x51\x03\x0f\x42\x40\x60\xff\x51\x03\x03\xd0\x90\x60\x80\x3c\0\0\xff\x2f\0";
+
+/// 録っているあいだに MIDI ファイルのテンポを置いても、`tempo-change-set` を 1 つずつしたのと同じ: 断らず、録り続ける。
+#[test]
+fn the_tempos_of_a_file_arrive_during_a_take_like_tempo_changes_by_hand() {
+    let folder = aoto_cases::Folder::new("paced");
+    let path = folder.join("a.mid");
+    std::fs::write(&path, PACED).expect("written");
+    let import = Request::MidiImport {
+        order: aoto_ipc::MidiOrder {
+            path,
+            from: 1,
+            channel: None,
+            track: 1.into(),
+            scene: 3.into(),
+            tempos_at: Some(aoto_core::SongPosition::START),
+        },
+        expected: ANY,
+    };
+    let change = |at: f64, bpm| Command::TempoChangeSet {
+        at: aoto_core::SongPosition::Beats(at),
+        bpm,
+    };
+    let mut ends = Vec::new();
+    for by_hand in [false, true] {
+        let mut stage = Stage::rolling();
+        stage.edit(Command::SceneAdd { name: "3".into() });
+        if by_hand {
+            stage.edit(change(1.0, 60.0));
+            stage.edit(change(2.0, 240.0));
+        } else {
+            let placed = stage.ask(&import).expect("placed").midi_placed;
+            assert_eq!(placed.expect("placed").tempos.expect("tempos").placed, 2);
+        }
+        stage.launch(4.0, stage.clip(2));
+        stage.at(8.0);
+        let result = result(stage.ask(&STOP).expect("stopped"));
+        let tempo = stage.app.document().session().project().song_tempo();
+        assert!(!tempo.is_constant());
+        ends.push((result.end, result.placed, stage.song(), tempo));
+    }
+    assert_eq!(ends[0], ends[1]);
+}

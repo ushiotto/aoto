@@ -333,7 +333,7 @@ fn table_cut(error: &TableCutError) -> Option<AppReason> {
     })
 }
 
-fn midi_file(error: &MidiFileError) -> Option<AppReason> {
+pub(crate) fn midi_file(error: &MidiFileError) -> Option<AppReason> {
     match error {
         MidiFileError::Unreadable { path, source } => match source {
             aoto_midifile::Error::Io(source) => Some(disk(path, source)),
@@ -347,6 +347,16 @@ fn midi_file(error: &MidiFileError) -> Option<AppReason> {
         MidiFileError::TooManyNotes { found } => {
             Some(AppReason::TooManyMidiNotes { found: *found })
         }
+        MidiFileError::TempoOutside { beat, bpm, count } => Some(AppReason::MidiTempoOutside {
+            beat: *beat,
+            bpm: *bpm,
+            count: *count,
+        }),
+        MidiFileError::TooManyTempos { found, others } => Some(AppReason::TooManyMidiTempos {
+            found: *found,
+            others: *others,
+        }),
+        MidiFileError::LongTempos => Some(AppReason::LongMidiTempos),
         MidiFileError::NoSuchTrack { .. } | MidiFileError::NoNotes { .. } => None,
     }
 }

@@ -200,6 +200,19 @@ pub enum AppReason {
     UnreadableMidi {
         path: String,
     },
+    /// MIDI ファイルに、曲に許さないテンポが `count` 個ある。はじめのものは、ファイルの `beat` 拍めの `bpm`。
+    MidiTempoOutside {
+        beat: f64,
+        bpm: f64,
+        count: usize,
+    },
+    /// MIDI ファイルのテンポの変化 `found` 個と、曲に残るもの `others` 個で、上限を超える。
+    TooManyMidiTempos {
+        found: usize,
+        others: usize,
+    },
+    /// MIDI ファイルが長すぎて、テンポの変化を置けない。
+    LongMidiTempos,
     TooManyMidiNotes {
         found: usize,
     },

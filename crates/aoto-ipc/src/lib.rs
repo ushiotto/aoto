@@ -110,8 +110,8 @@ pub use midi::{
     midi_messages, MidiInputs, MidiPort, MidiPortState, MidiStatus, MAX_MIDI_SEND_BYTES,
 };
 pub use midi_file::{
-    MidiExportOrder, MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTrack, MidiWhat,
-    MidiWritten,
+    MidiExportOrder, MidiExtra, MidiFit, MidiListing, MidiOrder, MidiPlaced, MidiTempos,
+    MidiTemposPlaced, MidiTrack, MidiWhat, MidiWritten,
 };
 pub use note_recording::{NoteRecorded, NoteRecording, OverdubChange};
 pub use opened::{Changes, Numbered, Numbers, Opened, Windowed};

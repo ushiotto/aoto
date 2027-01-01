@@ -7,15 +7,16 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use aoto_core::{
-    tidy_name, ClipRef, Command, NewNote, SceneId, SceneRef, TimeSignature, TrackId,
-    MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP,
+    tidy_name, Beats, ClipRef, Command, NewNote, Project, SceneId, SceneRef, TimeSignature,
+    TrackId, MAX_BPM, MAX_CLIP_BEATS, MAX_NOTES_PER_CLIP, MAX_TEMPO_CHANGES, MIN_BPM,
 };
 use aoto_file::Progress;
-use aoto_ipc::{MidiExtra, MidiFit, MidiListing, MidiPlaced, MidiTrack};
+use aoto_ipc::{MidiExtra, MidiFit, MidiListing, MidiPlaced, MidiTempos, MidiTrack};
 use aoto_midifile::{Kind, MidiFile, Track, MAX_BYTES};
 
 use crate::imports::track_name;
 use crate::jobs::Prepared;
+use crate::midi_tempos::{steps, FileTempos};
 use crate::Error;
 
 /// 答えに載せるトラックの数の上限。ファイルは、ずっと多く書ける。
@@ -38,6 +39,18 @@ pub enum MidiFileError {
          Nothing was imported: split the track in the program that wrote it, or take one channel (--channel)"
     )]
     TooManyNotes { found: usize },
+    #[error(
+        "the file changes to a tempo a song cannot have at {count} places, first to {bpm:.2} BPM at beat {beat} of the file \
+         (a song takes {MIN_BPM} to {MAX_BPM} BPM). Nothing was imported: the notes can still be imported without the tempos"
+    )]
+    TempoOutside { beat: f64, bpm: f64, count: usize },
+    #[error(
+        "the file has {found} tempo changes to place beside {others} that the song keeps, and a song holds at most \
+         {MAX_TEMPO_CHANGES}. Nothing was imported: the notes can still be imported without the tempos"
+    )]
+    TooManyTempos { found: usize, others: usize },
+    #[error("the file is too long to place its tempo changes")]
+    LongTempos,
 }
 
 fn on_channel(channel: Option<u8>) -> String {
@@ -47,8 +60,8 @@ fn on_channel(channel: Option<u8>) -> String {
 /// ファイルから読むもの。
 pub(crate) enum MidiWant {
     Listing,
-    /// トラックの番号と、チャンネル (どちらも 1 始まり)。
-    Clip(usize, Option<u8>),
+    /// トラックの番号と、チャンネル (どちらも 1 始まり) と、テンポの変化も置くか。
+    Clip(usize, Option<u8>, bool),
 }
 
 /// 置くと決まったクリップ。
@@ -58,6 +71,8 @@ pub(crate) struct MidiClip {
     pub(crate) extras: Vec<MidiExtra>,
     /// ファイルの途中でテンポの変わる数。
     pub(crate) tempo_changes: usize,
+    /// 曲に置く、途中の変化。頼まれていないか、途中で変わらないなら `None`。
+    pub(crate) tempos: Option<FileTempos>,
 }
 
 impl MidiWant {
@@ -76,15 +91,17 @@ impl MidiWant {
         })?;
         Ok(match self {
             Self::Listing => Prepared::MidiListing(Box::new(listing(&file, meter))),
-            Self::Clip(number, channel) => {
+            Self::Clip(number, channel, tempos) => {
                 let fitted = clip_of(&file, number, channel, meter)?;
                 let own = track(&file, number)?;
+                let tempos = tempos.then(|| FileTempos::of(&file)).transpose()?;
                 let named = Some(name(own)).filter(|name| !name.is_empty());
                 let name = named.or_else(|| track_name(path));
                 Prepared::MidiClip(Box::new(MidiClip {
                     name: name.unwrap_or_else(|| "MIDI".to_owned()),
                     extras: extras(own, channel),
                     tempo_changes: later_tempos(&file),
+                    tempos: tempos.flatten(),
                     fitted,
                 }))
             }
@@ -93,8 +110,34 @@ impl MidiWant {
 }
 
 impl MidiClip {
-    /// クリップを置く編集。1 つのまとまりとして実行する。
-    pub(crate) fn commands(&self, (track, scene): (TrackId, SceneId)) -> Vec<Command> {
+    /// 置く編集 (1 つのまとまりとして実行する) と、その答え。`at` は、ファイルの頭を合わせる曲の位置。
+    pub(crate) fn place(
+        self,
+        project: &Project,
+        slot: (TrackId, SceneId),
+        at: Option<Beats>,
+    ) -> Result<(Vec<Command>, MidiPlaced), Error> {
+        let mut commands = self.commands(slot);
+        let tempos = self.tempos.as_ref().zip(at);
+        let tempos = tempos.map(|(own, at)| own.commands(project, at));
+        let tempos = tempos.transpose()?.map(|(own, told)| {
+            commands.extend(own);
+            told
+        });
+        let (track, scene) = slot;
+        let placed = MidiPlaced {
+            track,
+            scene,
+            fit: self.fitted.fit,
+            extras: self.extras,
+            tempo_changes: self.tempo_changes,
+            tempos,
+        };
+        Ok((commands, placed))
+    }
+
+    /// クリップを置く編集。
+    fn commands(&self, (track, scene): (TrackId, SceneId)) -> Vec<Command> {
         let (track, clip) = (track.into(), ClipRef::from(SceneRef::from(scene)));
         vec![
             Command::ClipSet {
@@ -113,16 +156,6 @@ impl MidiClip {
                 notes: self.fitted.notes.clone(),
             },
         ]
-    }
-
-    pub(crate) fn placed(self, (track, scene): (TrackId, SceneId)) -> MidiPlaced {
-        MidiPlaced {
-            track,
-            scene,
-            fit: self.fitted.fit,
-            extras: self.extras,
-            tempo_changes: self.tempo_changes,
-        }
     }
 }
 
@@ -193,13 +226,7 @@ fn fitted(track: &Track, ppq: u16, channel: Option<u8>, meter: TimeSignature) ->
 
 /// はじめのテンポのあとの、違うテンポへの変化の数。頭に何も書いていないファイルは、120 BPM で始まる (MIDI ファイルの決まり)。
 fn later_tempos(file: &MidiFile) -> usize {
-    let mut map = file.tempo_map();
-    map.entry(0).or_insert(500_000);
-    let tempos: Vec<u32> = map.into_values().collect();
-    tempos
-        .windows(2)
-        .filter(|pair| pair.first() != pair.last())
-        .count()
+    steps(file).len().saturating_sub(1)
 }
 
 /// クリップに入らないもの。
@@ -272,6 +299,17 @@ fn listed(track: &Track, number: usize, ppq: u16, meter: TimeSignature) -> Optio
     })
 }
 
+/// 途中で変わるファイルの、曲に置くとどうなるか。
+fn told_tempos(file: &MidiFile) -> Option<MidiTempos> {
+    match FileTempos::of(file) {
+        Ok(own) => own.map(|own| own.told()),
+        Err(error) => Some(MidiTempos {
+            refused: crate::reasons::midi_file(&error),
+            ..MidiTempos::default()
+        }),
+    }
+}
+
 /// 読んだファイルの、ノートのあるトラック。
 fn listing(file: &MidiFile, meter: TimeSignature) -> MidiListing {
     let numbered = file.tracks.iter().zip(1..);
@@ -289,6 +327,7 @@ fn listing(file: &MidiFile, meter: TimeSignature) -> MidiListing {
             Some((own.numerator, denominator))
         }),
         meters: meters.len(),
+        changes: told_tempos(file),
     }
 }
 

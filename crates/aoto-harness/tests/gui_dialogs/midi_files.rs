@@ -86,6 +86,7 @@ fn placed() -> Value {
             path,
             from: 2,
             channel: None,
+            tempos_at: None,
             track: Ref::Id { id: lead },
             scene: Ref::Id { id: scene },
         },

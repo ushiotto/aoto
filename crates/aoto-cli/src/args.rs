@@ -18,7 +18,7 @@ use crate::args::table::TableAction;
 use crate::args::values::{batch_commands, slice_by};
 use crate::error::CliError;
 use crate::Cli;
-use aoto_core::{ClipRef, Command, SceneRef, TrackRef};
+use aoto_core::{ClipRef, Command, SceneRef, SongPosition, TrackRef};
 use aoto_ipc::{
     BounceOrder, BounceWhat, Expected, HandGrip, MidiExportOrder, MidiOrder, MidiWhat, Request,
     SliceOrder,
@@ -109,7 +109,8 @@ pub(crate) enum Action {
     /// MIDI ファイル (.mid) の、ノートのあるトラックを並べる (何も変えない)
     ///
     /// 結果は JSON の "`midi_listing`": トラックの番号 (midi-import の --from)、名前、置けるノートと落ちるノートの数、チャンネル。
-    /// テンポと拍子は見せるだけで、プロジェクトのものは変えない
+    /// テンポと拍子は見せるだけで、プロジェクトのものは変えない。途中でテンポが変わるなら、"changes" が、曲に置く (midi-import の
+    /// --tempos-at) と、そこでのテンポがいくつになり ("first"。ファイルに書いていなければ 120)、いくつ置けるかを言う
     MidiRead {
         /// 読む .mid (16 MiB まで)
         path: PathBuf,
@@ -117,7 +118,7 @@ pub(crate) enum Action {
     /// MIDI ファイル (.mid) のトラック 1 つを、空のスロットに、ノートのクリップとして置く (Undo 1 回で戻る)
     ///
     /// 位置と長さは、格子に寄せず、そのまま。クリップの長さは、小節に切り上げる (1024 拍まで。そこから先で始まるノートは落とす)。
-    /// ノートが 4096 を超えるなら、断る。入れるのはノートだけで、テンポ・拍子・コントローラー・ピッチベンドは入らない。
+    /// ノートが 4096 を超えるなら、断る。入れるのはノートだけで、拍子・コントローラー・ピッチベンドは入らない。テンポの変化は、--tempos-at を付けたときだけ。
     /// 結果は JSON の "`midi_placed`" (置いた数と、わけごとの落とした数)
     MidiImport {
         /// 読む .mid (16 MiB まで)
@@ -132,6 +133,12 @@ pub(crate) enum Action {
         /// このチャンネル (1 から 16) のノートだけを置く
         #[arg(long, value_name = "CHANNEL")]
         channel: Option<u8>,
+        /// ファイルの途中のテンポの変化も、曲に置く。ファイルの頭を、曲のこの位置に合わせる (0 か 1:1 が曲の頭)
+        ///
+        /// この位置からファイルの終わりまでにある曲の変化は、置き換わる (この位置ちょうどのものも。終わりちょうどのものは残る)。1/16 拍より
+        /// 近い変化は、時間が変わらないように、まとめる。置く前の数と、そこでのテンポは、midi-read の "changes"。クリップは曲に並ばない
+        #[arg(long, value_name = "POSITION")]
+        tempos_at: Option<SongPosition>,
     },
     /// クリップか曲のノートを、MIDI ファイル (.mid) に書く (プロジェクトは変えない)
     ///
@@ -263,6 +270,7 @@ pub(crate) fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, C
             scene,
             from,
             channel,
+            tempos_at,
         } => Request::MidiImport {
             order: MidiOrder {
                 path: path.clone(),
@@ -270,6 +278,7 @@ pub(crate) fn request(cli: &Cli, input: impl std::io::Read) -> Result<Request, C
                 channel: *channel,
                 track: *track,
                 scene: *scene,
+                tempos_at: *tempos_at,
             },
             expected,
         },

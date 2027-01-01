@@ -50,7 +50,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_core::{AssetId, AssetSource, Revision, SceneId, TakeTurn, TimeSignature, TrackId};
+use aoto_core::{AssetId, AssetSource, Beats, Revision, SceneId, TakeTurn, TimeSignature, TrackId};
 use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::sounds::Token;
@@ -536,7 +536,11 @@ pub(crate) enum Commit {
     ListTakes,
     MidiRead,
     /// クリップを置くスロット。
-    MidiImport(TrackId, SceneId),
+    MidiImport {
+        slot: (TrackId, SceneId),
+        /// テンポの変化も置くなら、ファイルの頭を合わせる曲の位置。
+        tempos_at: Option<Beats>,
+    },
     /// 済んだことを答えるだけ。
     MidiExport,
     /// 済んだことを答えるだけ。
@@ -581,7 +585,7 @@ impl Commit {
             Self::Import { .. } | Self::Several(_) => JobKind::Import,
             Self::Take { .. } => JobKind::Take,
             Self::ListTakes => JobKind::Takes,
-            Self::MidiRead | Self::MidiImport(..) | Self::MidiExport => JobKind::Midi,
+            Self::MidiRead | Self::MidiImport { .. } | Self::MidiExport => JobKind::Midi,
             Self::Library => JobKind::Library,
             Self::Sounds => JobKind::Sounds,
             Self::Preset { .. } => JobKind::Preset,

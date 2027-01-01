@@ -214,6 +214,7 @@ const SETTINGS: [Setting; 42] = [
             channel: None,
             track: project.tracks.len().into(),
             scene: project.scenes.len().into(),
+            tempos_at: None,
         };
         Request::MidiImport {
             order,
