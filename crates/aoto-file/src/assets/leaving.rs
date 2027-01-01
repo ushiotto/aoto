@@ -9,6 +9,7 @@ use aoto_core::Identity;
 use super::unused::survey;
 use super::{AssetFolder, LeftFile, KEPT};
 use crate::dir::Found;
+use crate::identity::Stamp;
 use crate::progress::Progress;
 use crate::{quarantine, removal, FileError, Files};
 
@@ -20,7 +21,7 @@ struct Kept {
 }
 
 /// まだ保存していなかった文書のフォルダ `folder` に、行き先に写せなかったもの `left` を残すと書き付ける。
-/// 書き付けのあるものは、[`retire`] も隔離しない。
+/// 書き付けのあるものは、[`retire`] も隔離しない。前の書き付けがあれば、そこにあるものも残す。
 ///
 /// # Errors
 ///
@@ -34,9 +35,26 @@ pub fn keep_behind(
         return Ok(());
     };
     let io = || FileError::io_at_owned(folder.path());
+    let mut names: BTreeSet<String> = left.iter().map(|left| left.name.clone()).collect();
+    match dir.find(OsStr::new(KEPT), None).map_err(io())? {
+        Found::Missing => {}
+        Found::File(file, now) => {
+            // 読めない書き付けのあるフォルダは、片付けない。そのままでよい。
+            let Ok(before) = serde_json::from_reader::<_, Kept>(BufReader::new(file)) else {
+                return Ok(());
+            };
+            if names.is_subset(&before.files) {
+                return Ok(());
+            }
+            names.extend(before.files);
+            // 書き直すあいだに落ちてもよい: 呼ぶのは保存を書く前で、文書の記録がまだある ([`retire`] は、記録のない文書だけ)。
+            removal::kept_note(files, &dir, &Stamp::of(&now)).map_err(io())?;
+        }
+        Found::Other(_) => return Ok(()),
+    }
     let kept = Kept {
         why: "these files could not be copied to where the project was saved".to_owned(),
-        files: left.iter().map(|left| left.name.clone()).collect(),
+        files: names,
     };
     let text = serde_json::to_vec_pretty(&kept).map_err(FileError::Encode)?;
     let mut file = match files.create(&dir, OsStr::new(KEPT), 0o600) {
@@ -47,6 +65,22 @@ pub fn keep_behind(
     files.write(&mut file, &text).map_err(io())?;
     files.sync(&file).map_err(io())?;
     files.sync_dir(&dir).map_err(io())
+}
+
+/// [`keep_behind`] の書き付けを取り下げる。なければ、何もしない。
+///
+/// # Errors
+///
+/// 消せないとき。
+pub fn forget_behind(files: &(impl Files + ?Sized), folder: &AssetFolder) -> Result<(), FileError> {
+    let Some(dir) = folder.open(files)? else {
+        return Ok(());
+    };
+    let io = || FileError::io_at_owned(folder.path());
+    match dir.find(OsStr::new(KEPT), None).map_err(io())? {
+        Found::File(_, now) => removal::kept_note(files, &dir, &Stamp::of(&now)).map_err(io()),
+        _ => Ok(()),
+    }
 }
 
 /// もう誰の作業でもない (記録のない) 文書のフォルダを片付ける: 残っているアセットを隔離し、期限の来たものを消し、

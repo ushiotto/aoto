@@ -59,7 +59,7 @@ pub use importing::{
     prepare_import, prepare_import_several, prepare_import_with_hits, prepare_take,
 };
 pub use kept::{Kept, Seen};
-pub use leaving::{keep_behind, retire};
+pub use leaving::{forget_behind, keep_behind, retire};
 pub use looking::Looking;
 pub use making::{prepare_made, Making};
 pub(crate) use original::{examine, still_listed, Facts, Original};
@@ -246,7 +246,7 @@ pub(crate) const IMPORT: &str = "import";
 pub(crate) const LOCK_FILE: &str = ".import.lock";
 
 /// 写せなかったものを、片付けずに残すという書き付け ([`keep_behind`])。
-const KEPT: &str = "kept.json";
+pub(crate) const KEPT: &str = "kept.json";
 
 /// 中身の名前 `name` にあった、中身の違うファイルをよける名前。
 fn aside(name: &OsStr, attempt: u32) -> OsString {

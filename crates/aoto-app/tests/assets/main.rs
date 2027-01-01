@@ -17,6 +17,7 @@ mod reachable;
 mod requests;
 mod samples;
 mod several;
+mod storing;
 mod studio;
 mod targets;
 mod touches;

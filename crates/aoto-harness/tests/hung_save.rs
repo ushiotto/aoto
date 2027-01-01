@@ -397,3 +397,143 @@ fn only_so_many_saves_wait_for_a_drive_that_does_not_answer() {
     let left = [".d.aoto.lock", ".song.aoto.lock", "d.aoto", "song.aoto"];
     assert_eq!(drive, left);
 }
+
+/// 音 2 つを使う曲が、答えるところに保存してあり、どこからも使われていない音が 1 つ、その隣にある。
+struct Sounds {
+    scene: Scene,
+    works: Receiver<aoto_app::Work>,
+}
+
+impl Sounds {
+    fn new() -> Self {
+        let mut scene = Scene::new("hung-sounds");
+        let own = scene.here("own.aoto");
+        scene.save_through(Some(own)).expect("saved");
+        let (given, works) = channel();
+        scene.app = std::mem::replace(&mut scene.app, App::new(Session::default(), |_| {}))
+            .with_worker(given);
+        let mut own = Self { scene, works };
+        for seed in [1, 2, 3] {
+            own.import(seed).expect("imported");
+        }
+        // 3 つめは、取り消して、やり直せなくする。
+        own.ask(&Request::dispatch(Command::Undo)).expect("undone");
+        own.ask(&tempo(91.0)).expect("an edit");
+        own.scene.save_through(None).expect("saved");
+        own
+    }
+
+    /// 仕事なら、ここのスレッドで済ませる: ドライブに触れば、数えられる。
+    fn ask(&mut self, request: &Request) -> Result<View, Error> {
+        let view = self.scene.app.execute(request)?;
+        match self.works.try_recv() {
+            Ok(work) => self.scene.app.execute(work.run()),
+            Err(_) => Ok(view),
+        }
+    }
+
+    fn import(&mut self, seed: u8) -> Result<View, Error> {
+        let path = self.scene.folder.join(format!("{seed}.wav"));
+        std::fs::write(
+            &path,
+            aoto_cases::wav(aoto_cases::Shape::MONO, &[seed; 100]),
+        )
+        .expect("wav");
+        self.ask(&Request::AssetImport {
+            path,
+            into: None,
+            seen: None,
+            expected: ANY,
+        })
+    }
+
+    /// ドライブへの保存を始めて、音を写し終える。返すのは、書くところ。
+    fn copied(&mut self) -> Store {
+        let request = save(Some(self.scene.folder.join("drive/new.aoto")));
+        let seen = self.scene.app.ahead(&request).map(aoto_app::Ahead::read);
+        let order = Order::with(&request, seen);
+        let begun = self.scene.app.execute_apart(order).wait().expect("begun");
+        let work = self.works.try_recv().expect("the copying");
+        let finished = std::thread::scope(|scope| {
+            let copying = scope.spawn(|| {
+                WRITES.set(true);
+                work.run()
+            });
+            copying.join().expect("joined")
+        });
+        let view = self.scene.app.execute(finished).expect("copied");
+        assert!(view.started.is_some() && view.started == begun.started);
+        self.scene.stores.try_recv().expect("the writing")
+    }
+
+    fn operations() -> usize {
+        let mut own = Self::new();
+        let store = own.copied();
+        let before = own.scene.drive.done();
+        let stored = std::thread::spawn(|| write(store)).join().expect("joined");
+        own.scene.app.execute(stored).expect("saved");
+        own.scene.drive.done() - before
+    }
+}
+
+/// 曲 `path` の音が、すべてそろっているか。中身まで見る。
+fn sounds_are_whole(path: &Path, count: usize) {
+    let session = aoto_file::load(path).expect("a project");
+    let contents = session.asset_contents();
+    assert_eq!(contents.len(), count, "{}", path.display());
+    let folder = aoto_file::AssetFolder::of_project(&Disk, path).expect("a folder");
+    let states = folder.check(&Disk, &contents, aoto_file::Depth::Full);
+    assert!(
+        states.iter().all(|own| *own == aoto_file::AssetCheck::Ok),
+        "{states:?}"
+    );
+}
+
+/// 音を写し終えた保存が、書いているどこで止まっても、いまの曲の音は片付けられ、戻せ、取り込める。どれもドライブに触らず、
+/// 保存の指す音は、どちらの場所でもそろっている。取り込んだ音は新しい場所にないので、曲は、そのときはもとの場所に残る。
+#[test]
+fn sounds_are_tidied_restored_and_imported_while_a_save_with_sounds_hangs_anywhere() {
+    for at in 1..=Sounds::operations() {
+        for imports in [false, true] {
+            let case = format!("stopped at {at}, imports: {imports}");
+            let mut own = Sounds::new();
+            let store = own.copied();
+            let (arrived, free) = own.scene.drive.stop_at(at);
+            let writing = std::thread::spawn(|| write(store));
+            arrived.recv_timeout(DEADLINE).expect("it hangs");
+
+            let purged = own.ask(&Request::AssetPurge { expected: ANY });
+            let report = purged.expect(&case).asset_report.expect("a report");
+            let folder = report.moved_to.expect("something was tidied");
+            let restored = own.ask(&Request::AssetRestore {
+                folder: Some(folder),
+                expected: ANY,
+            });
+            let report = restored.expect(&case).asset_report.expect("a report");
+            assert_eq!(report.restored.len(), 1, "{case}");
+            if imports {
+                assert_eq!(own.import(4).expect(&case).assets.len(), 3);
+            }
+            assert_eq!(own.scene.drive.touched(), Vec::<String>::new(), "{case}");
+
+            drop(free);
+            let answer = own.scene.app.execute(writing.join().expect("joined"));
+            let refused = matches!(&answer, Err(Error::Job(error))
+                if matches!(**error, Error::SavedWithoutNewSounds { .. }));
+            assert_eq!(refused, imports, "{case}: {:?}", answer.err());
+            let (old, new) = (
+                own.scene.here("own.aoto"),
+                own.scene.folder.join("drive/new.aoto"),
+            );
+            let now = own.scene.app.document().path().map(Path::to_owned);
+            assert_eq!(now.as_ref(), Some(if imports { &old } else { &new }));
+            for path in [&old, &new] {
+                sounds_are_whole(path, 2);
+            }
+            if imports {
+                own.scene.save_through(None).expect("saved");
+                sounds_are_whole(&old, 3);
+            }
+        }
+    }
+}

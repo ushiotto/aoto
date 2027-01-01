@@ -14,23 +14,26 @@
 //!   文書がまだその場所にいるときだけ、文書に伝える ([`Saves::may_tell`])。
 //! - 書けたか分からない中身は、この文書のもの。文書が覚えていて ([`Origin::also`](aoto_file::recovery::Origin::also))、
 //!   あいだに始まった記録にも入り、同じ場所への次の保存は、それを人の変更とみなさない ([`Saves::late`])。
-//! - 音声ファイルを持っていく保存は、ここを通らない ([`crate::jobs`])。
+//! - 音声ファイルを持っていく保存は、写すところまでが、ふつうの仕事 ([`crate::jobs`])。写し終えたら、同じ名前のまま、ここへ移る
+//!   ([`App::hand_over`]): 写す → 書く → 確かめる、で 1 つの仕事に見える。音に正式な名前を付けるのも、「書く」の中。
+//! - 置いてきた音 (まだ保存していなかった文書のもの) は、書く前に書き付ける: 置き換えてから確かめるまでのあいだに落ちても、次の起動は片付けない。
+//!   書かずに終わったら、取り下げる。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use aoto_core::{Position, Revision};
-use aoto_file::assets::LeftFile;
+use aoto_file::assets::{AssetError, LeftFile, Ready};
 use aoto_file::recovery::Entry;
-use aoto_file::{Belief, Contents, Identity, Progress, Unsaved, LOCK_WAIT};
+use aoto_file::{Belief, Contents, FileError, Identity, Progress, Target, Unsaved, LOCK_WAIT};
 use aoto_ipc::{DocumentId, Job, JobId, JobKind, JobState, Request, ResultOf, View};
 
 use crate::app::assets::left_behind;
 use crate::document::Tried;
-use crate::jobs::{shown, AssetsOf, Disk, Jobs, Line, Stopped};
+use crate::jobs::{shown, AssetsOf, Disk, Jobs, Line, Running, Stopped};
 use crate::keeping::Keeping;
 use crate::{App, AssetWork, Begun, Error};
 
@@ -66,6 +69,8 @@ pub struct Store {
     contents: Contents,
     belief: Belief,
     late: Vec<Identity>,
+    /// 写し終えた音。
+    bringing: Option<Bringing>,
     /// 文書が移る先なら、その音のフォルダも、ここで開いておく。
     moves: bool,
 }
@@ -90,15 +95,18 @@ impl Store {
     }
 
     fn write(self) -> (Result<Identity, Error>, Option<Keeping>) {
-        let own = (self.path.as_path(), &self.contents);
-        let accepted = (self.belief, self.late.as_slice());
-        let saved = aoto_file::save_unless_cancelled(
-            &*self.files,
-            LOCK_WAIT,
-            own,
-            accepted,
-            &self.progress,
-        );
+        let (path, late) = (self.path.as_path(), self.late.as_slice());
+        let (files, progress) = (&*self.files, &*self.progress);
+        let saved = if let Some(bringing) = self.bringing {
+            let own = (path, &self.contents, &bringing.sounds);
+            let (accepted, ready) = ((bringing.target, late), bringing.ready);
+            aoto_file::save_bringing_unless_cancelled(
+                files, LOCK_WAIT, own, accepted, ready, progress,
+            )
+        } else {
+            let own = (path, &self.contents);
+            aoto_file::save_unless_cancelled(files, LOCK_WAIT, own, (self.belief, late), progress)
+        };
         let saved = saved.map_err(|error| match error {
             Unsaved::Cancelled => Error::Cancelled {
                 why: Stopped::Asked,
@@ -113,6 +121,43 @@ impl Store {
         });
         (saved, folder)
     }
+}
+
+/// 保存先に写し終えた音と、保存先を比べた結果。
+struct Bringing {
+    target: Target,
+    ready: Ready<Disk>,
+    /// 書く中身が使う音。
+    sounds: BTreeSet<Identity>,
+}
+
+/// 保存の、書き方。
+pub(crate) struct Writes {
+    acknowledged: Option<Identity>,
+    /// 写せなかった音。
+    left: Vec<LeftFile>,
+    /// 写し終えた仕事の続きなら、その名前と進み具合と、写したもの。
+    job: Option<(JobId, Arc<Progress>, Target, Ready<Disk>)>,
+}
+
+impl Writes {
+    pub(crate) const fn over(acknowledged: Option<Identity>, left: Vec<LeftFile>) -> Self {
+        Self {
+            acknowledged,
+            left,
+            job: None,
+        }
+    }
+}
+
+/// まだ保存していなかった文書の、置いてきた音を残すという書き付け。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Note {
+    /// 書き付けるものがない。
+    Needless,
+    Written,
+    /// 書き付けられなかった。記録を残す。
+    Failed,
 }
 
 /// 書き終えた (書けなかった) 保存。
@@ -140,6 +185,8 @@ struct Going {
     sounds: BTreeSet<Identity>,
     /// 写していない音と、残っているフォルダ。
     left: (PathBuf, Vec<LeftFile>),
+    /// 置いてきた音を残すという書き付け。
+    note: Note,
     /// もう答えたなら、その答え。書いていないと決まっている。
     answered: Option<Arc<Error>>,
     /// 捨てた文書の記録を、書けたと分かるまで残してある。
@@ -163,6 +210,8 @@ pub(crate) struct Saves {
     told_turn: u64,
     /// スレッドが返る前に答えたもの。始めた側に、まだ伝えていない。
     ended: Vec<(JobId, Arc<Error>)>,
+    /// 書けた保存が、置いてきた音の書き付けに頼っている文書。
+    noted: HashSet<DocumentId>,
 }
 
 impl Saves {
@@ -348,11 +397,34 @@ impl App {
         &mut self,
         request: &Request,
         path: &Path,
-        acknowledged: Option<Identity>,
-        left: Vec<LeftFile>,
+        writes: Writes,
     ) -> Result<Begun, Error> {
+        let Writes {
+            acknowledged,
+            left,
+            job,
+        } = writes;
         let document = self.document.id();
-        let belief = self.document.belief(path, acknowledged);
+        let sounds = self.document.session().asset_contents();
+        let (named, bringing) = match job {
+            Some((id, progress, target, ready)) => {
+                if !ready.covers(&sounds) {
+                    return Err(FileError::from(AssetError::MoreAssets).into());
+                }
+                let sounds = sounds.clone();
+                let bringing = Bringing {
+                    target,
+                    ready,
+                    sounds,
+                };
+                (Some((id, progress)), Some(bringing))
+            }
+            None => (None, None),
+        };
+        let belief = match &bringing {
+            Some(bringing) => bringing.target.belief(),
+            None => self.document.belief(path, acknowledged),
+        };
         let held = self.hold_all();
         let (contents, saving) = match self.document.begin_save(path) {
             Ok(begun) => begun,
@@ -374,8 +446,15 @@ impl App {
             self.sequence = self.sequence.saturating_add(1);
             self.sound.publish(&mut self.document, &mut self.notes);
         }
-        let id = self.jobs.name();
-        let progress = Arc::new(Progress::default());
+        let note = if self.document.path().is_some() || left.is_empty() {
+            Note::Needless
+        } else if self.note_left(&left) {
+            Note::Written
+        } else {
+            Note::Failed
+        };
+        let is_new = named.is_none();
+        let (id, progress) = named.unwrap_or_else(|| (self.jobs.name(), Arc::default()));
         let writing = contents.identity();
         let store = Store {
             id,
@@ -385,6 +464,7 @@ impl App {
             contents,
             belief,
             late,
+            bringing,
             moves: self.is_elsewhere(path),
         };
         let started = match &mut self.saves.start {
@@ -396,7 +476,9 @@ impl App {
             // 自分からは口を閉じない。だから、ここまでに変えたもの (代わられた保存、書き留めた行) を、戻す道は作らない。
             return Err(Error::NoWorker(problem));
         }
-        self.jobs.named(id);
+        if is_new {
+            self.jobs.named(id);
+        }
         self.saves.turns = self.saves.turns.saturating_add(1);
         let session = self.document.session();
         self.saves.going.push(Going {
@@ -410,13 +492,53 @@ impl App {
             writing,
             saved: session.position(),
             belief,
-            sounds: session.asset_contents(),
+            sounds,
             left: (self.assets_of().shown(), left),
+            note,
             answered: None,
             left_journal: false,
         });
         self.say_what_is_written();
         Ok(Begun::Started(id))
+    }
+
+    /// 音を写し終えた仕事 `running` を、書く保存に移す。名前は変わらない: 頼んだ者には、1 つの仕事のまま。返すのは、まだ済んでいない答え。
+    pub(crate) fn hand_over(
+        &mut self,
+        running: Running,
+        path: &Path,
+        (target, ready): (Target, Ready<Disk>),
+    ) -> Result<View, Error> {
+        self.saves.may_begin(self.document.id(), path)?;
+        let writes = Writes {
+            acknowledged: None,
+            left: ready.left().to_vec(),
+            job: Some((running.id, running.progress, target, ready)),
+        };
+        drop(self.store(&running.request, path, writes)?);
+        // 始めたときの答えと同じ。まだ何も変わっていない。
+        Ok(View {
+            started: Some(running.id),
+            ..self.bare_view()
+        })
+    }
+
+    /// 保存が終わった。どこにも書かなかったなら、置いてきたものはないので、書き付けを取り下げる。同じ書き付けに頼る保存が、
+    /// ほかに書いている途中か、もう書けているなら、残す。
+    fn settle_note(&mut self, done: &Going, landed: bool) {
+        if done.note != Note::Written {
+            return;
+        }
+        if landed {
+            self.saves.noted.insert(done.document);
+            return;
+        }
+        let mut others = self.saves.going.iter();
+        let needed = self.saves.noted.contains(&done.document)
+            || others.any(|own| own.document == done.document && own.note == Note::Written);
+        if let Some(recovery) = self.recovery.as_ref().ok().filter(|_| !needed) {
+            recovery.forget_behind(done.document);
+        }
     }
 
     /// 書き終えた保存を、確かめる。
@@ -431,6 +553,8 @@ impl App {
             self.adopt(folder, false);
             return Err(Error::NoSuchJob);
         };
+        let landed = (outcome.as_ref()).map_or_else(|error| error.written().is_some(), |_| true);
+        self.settle_note(&done, landed);
         if let Some(error) = done.answered {
             self.adopt(folder, false);
             return Err(Error::Job(error));
@@ -498,7 +622,6 @@ impl App {
                 });
             }
         }
-        let noted = self.document.path().is_some() || self.note_left(&done.left.1);
         self.saves.told_turn = done.turn;
         self.document.took(&Tried {
             path: &done.path,
@@ -508,7 +631,7 @@ impl App {
         });
         if done.left_journal {
             // 終えるところ。記録は、もう片づけた。
-        } else if outcome.is_err() || !noted {
+        } else if outcome.is_err() || done.note == Note::Failed {
             self.restart_journal();
         } else if self.document.session().revision() != done.revision {
             // 取り消して「保存済み」に戻っていても、やり直せるものは、ファイルにない。

@@ -104,10 +104,20 @@ impl Bench {
         let state = AppState::starting_from(Session::default(), audio, Ok(&recovery));
         let files = drive.clone();
         let (state, stores) = state.with(|app| app.with_files(files)).with_saves();
+        let (state, works) = state.with_jobs();
         let state = Arc::new(state);
         // 本体の `jobs::save_apart` と同じ: 届いたら、それだけのスレッドで書く。
         let own = Arc::downgrade(&state);
         let (tell, told) = std::sync::mpsc::channel();
+        let (other, copied) = (own.clone(), tell.clone());
+        std::thread::spawn(move || {
+            for work in works {
+                let told = other.upgrade().map(|state| state.work_through(work));
+                if told.is_none_or(|told| copied.send(told).is_err()) {
+                    return;
+                }
+            }
+        });
         std::thread::spawn(move || {
             for store in stores {
                 let (own, tell) = (own.clone(), tell.clone());
@@ -368,4 +378,37 @@ fn a_save_away_from_a_silent_drive_says_which_sounds_it_left_there() {
     assert_eq!(left.from, folder.to_string_lossy());
     assert_eq!(left.files.len(), 1);
     bench.drive.hush(false);
+}
+
+/// 音を持っていく保存は、写し終えても、まだ終わりではない。画面に終わりを言うのは、ファイルに書けてから、1 度だけ。
+#[test]
+fn a_save_with_sounds_ends_once_when_the_file_is_written() {
+    let bench = Bench::new("saving-sounds");
+    let kick = bench.folder.join("kick.wav");
+    let sound = aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100]);
+    std::fs::write(&kick, sound).expect("a sound");
+    let ended = |job| match bench.told.recv_timeout(DEADLINE).expect("an end") {
+        Told::Ended(own) => {
+            assert_eq!(Some(own.id), job);
+            own.view.expect("done").into_view()
+        }
+        told => panic!("{told:?}"),
+    };
+    let import = Request::AssetImport {
+        path: kick,
+        into: None,
+        seen: None,
+        expected: ANY,
+    };
+    assert!(ended(bench.ask(&import).expect("begun").started).dirty);
+
+    let started = bench.ask(&save(Some(bench.here()))).expect("begun").started;
+    assert!(started.is_some());
+    // 写し終えたところでは、何も言わない。
+    assert_eq!(bench.told.recv_timeout(DEADLINE), Ok(Told::Nothing));
+    let view = ended(started);
+    assert!(!view.dirty && view.started.is_none());
+    assert_eq!(view.path, Some(bench.here().to_string_lossy().into_owned()));
+    assert!(bench.here().exists());
+    assert!(bench.told.try_recv().is_err());
 }

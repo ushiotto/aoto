@@ -791,6 +791,12 @@ impl Recovery {
         kept.map_err(|error| error.to_string())
     }
 
+    /// [`Recovery::keep_behind`] の書き付けを取り下げる。できなくても、片付けないものが増えるだけ。
+    pub(crate) fn forget_behind(&self, document: DocumentId) {
+        let folder = self.assets_of(document);
+        let _ = folder.and_then(|folder| assets::forget_behind(&*self.files, &folder));
+    }
+
     /// 記録の後始末ができなかった理由を覚えておく。
     pub(crate) fn keep_fault(&mut self, problem: Problem) {
         self.fault = Some(problem);

@@ -4,6 +4,7 @@ use crate::ahead::{Beside, Found, Journal};
 use crate::app::assets::left_behind;
 use crate::jobs::{Commit, Plan};
 use crate::recovery::Recovery;
+use crate::saves::Writes;
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
 use aoto_core::asset_file_name;
 use aoto_file::assets::{LeftFile, Ready};
@@ -100,7 +101,7 @@ impl App {
             if self.stores_alone() {
                 self.may_save_to(target, found)?;
                 self.saves.may_begin(self.document.id(), target)?;
-                return self.store(request, target, acknowledged, left);
+                return self.store(request, target, Writes::over(acknowledged, left));
             }
             let aim = self.save_aimed(target, found)?;
             aim.checked?;
@@ -130,7 +131,7 @@ impl App {
             let own = path.or(self.document.path()).ok_or(FileError::NoFileYet)?;
             let own = own.to_owned();
             self.saves.may_begin(self.document.id(), &own)?;
-            return self.store(request, &own, acknowledged, left);
+            return self.store(request, &own, Writes::over(acknowledged, left));
         }
         let left_behind = self.write(path, acknowledged, None, left)?;
         Ok(Begun::Done(Box::new(AssetWork {
