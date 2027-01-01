@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 8416873ef782a35ff94456ca544f018a90fc833f95719d2cd91aa44c4296c848 # shrinks to steps = [(48001, Do(TrackRemove { track: Position(1) })), (0, Do(ClipLaunch { track: Position(1), scene: Scene(Position(1)) }))], sizes = [1]
+cc 691566332e4f3d48f7057b82584ad6925cd20c3fadf80f204456e0af084e2ff7 # shrinks to steps = [(0, Do(ArrangeReturn { track: Some(Position(2)), now: false })), (1, Do(TrackRemove { track: Position(2) })), (16977, Do(Undo)), (48001, Do(TrackStop { track: Position(2) }))], sizes = [1]

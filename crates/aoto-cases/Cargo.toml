@@ -8,5 +8,22 @@ publish.workspace = true
 [dependencies]
 proptest = "1"
 
+# ここから下は、コードでは使わない。外のクレートの feature を、どの `-p` の組でビルドしても同じにするため。
+#
+# cargo は、頼まれたクレートが求める feature だけを合わせる。1 つでも違えば、その上にあるものを全部、別にビルドして、両方を
+# target/ に残す (`-p aoto-file` に `-p aoto-ipc` を足すだけで、途中の結果が 2 倍になっていた。#392)。このクレートは、どのテストの
+# ビルドにも入り、製品には入らないので、ここで求めれば、どの組でもそろう。
+#
+# 新しい依存がまた組を分けたら、aoto-harness の tests/shared_features.rs が、足すものを言って落ちる。
+# `resolver.feature-unification` が安定版に入ったら、これは要らなくなる。
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { workspace = true, features = ["rc"] }
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
+
+# マクロのクレートが使うもの。cargo は、マクロの依存の feature を別に合わせるので、ビルドの依存として求める
+# (build.rs はなくてよい: feature は、それでもそろう)。
+[build-dependencies]
+syn = { version = "3", features = ["extra-traits", "fold", "full", "visit"] }
+
 [lints]
 workspace = true
