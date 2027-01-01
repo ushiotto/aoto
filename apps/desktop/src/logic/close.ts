@@ -4,7 +4,7 @@
 // が通ったときだけで、保存していない変更を捨てるのは、人が「保存しない」を選んで `discard` を付けた依頼だけ。
 import type { View } from "../types";
 import type { Laid } from "./layFirst";
-import { drained, newOperation, within, type Operation } from "./closeWait";
+import { drained, isStillWriting, lately, newOperation, within, written, type Operation } from "./closeWait";
 import type { Delivery, Pending, Tally } from "./outbox";
 import { READ_WAIT_MS, whyNot } from "./refusal";
 import { stated, type Stated } from "./premiseFiles";
@@ -34,7 +34,7 @@ const MAX_ROUNDS = 3;
  *   送られなかった・断られた・答えの無い操作があった。どちらも、数を出して、人に決めてもらう。
  * - `confirm`: 保存していない変更がある。保存する・保存しない・やめるを選んでもらう。`error` は、直前の終了が
  *   通らなかった理由か、録っていた演奏を曲に並べられなかった理由 (それだけなら、`dirty` は偽)。
- * - `working`: 保存か、終える依頼の答えを待っている。
+ * - `working`: 保存か、終える依頼の答えを待っている。`late` は、保存が長びいている: 閉じるのをやめられる (保存は続く)。
  * - `closed`: 終える依頼が通った (アプリが窓を閉じる)。
  * - `aborted`: 閉じるのをやめた。`reason` は、その理由。もう 1 度閉じれば、はじめから確かめる。
  */
@@ -45,7 +45,7 @@ export type CloseState =
   | { phase: "unfinished"; cause: "timeout"; pending: number }
   | { phase: "unfinished"; cause: "lost"; unsent: number; refused: number; unknown: number }
   | { phase: "confirm"; path: string | null; dirty: boolean; error: string | null }
-  | { phase: "working"; doing: "saving" | "closing" }
+  | { phase: "working"; doing: "saving" | "closing"; late?: true }
   | { phase: "closed" }
   | { phase: "aborted"; reason: string };
 
@@ -192,8 +192,15 @@ async function settle(run: Run): Promise<void> {
   else await decide(run);
 }
 
+/** 保存 `waited` を待つ。長びいたら、閉じるのをやめられるようにする。 */
+const patiently = <T>(run: Run, waited: Promise<T>): Promise<T> =>
+  lately(run.deps.after, waited, () => {
+    if (run.alive()) run.set({ phase: "working", doing: "saving", late: true });
+  });
+
 /**
  * 保存してから、終える。競合として断られたら、どうするかを選んでもらい、保存できたときだけ終える。
+ * 前の保存がまだ書いていれば、済むのを待って、残った変更があるときだけ、もう 1 度保存する。
  * 保存が通ったと分からなければ、終えるのをやめて、理由を出す。
  */
 async function save(run: Run, view: View): Promise<void> {
@@ -205,9 +212,14 @@ async function save(run: Run, view: View): Promise<void> {
     run.ask(view, null);
     return;
   }
-  const delivery = await run.deps.send(view, stated(request, view, view));
+  const delivery = await patiently(run, run.deps.send(view, stated(request, view, view)));
   if (!run.alive()) return;
-  if (delivery.sent && delivery.outcome.ok) await quit(run, delivery.outcome.view, false, 0);
+  if (isStillWriting(delivery)) {
+    const now = await patiently(run, written(run.deps, run.alive, view));
+    if (!run.alive()) return;
+    if (now === null) abort(run, "保存が済むのを待つあいだに、別の文書に替わったか、いまの状態を読めなくなりました");
+    else await (now.dirty ? save(run, now) : quit(run, now, false, 0));
+  } else if (delivery.sent && delivery.outcome.ok) await quit(run, delivery.outcome.view, false, 0);
   else if (delivery.sent && !delivery.outcome.ok && delivery.outcome.refusal.kind === "conflict") {
     const saved = await run.deps.resolve(view, delivery);
     if (!run.alive()) return;
@@ -274,7 +286,8 @@ export function createCloser(deps: CloseDeps): Closer {
       start(settle);
     },
     choose(choice) {
-      if (state.phase === "idle" || state.phase === "working" || state.phase === "closed") return;
+      if (state.phase === "idle" || state.phase === "closed") return;
+      if (state.phase === "working" && state.late !== true) return;
       if (choice === "cancel") {
         turn += 1;
         set(NOT_CLOSING);

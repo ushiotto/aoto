@@ -114,7 +114,7 @@ pub enum AppReason {
     SavesStuck {
         count: usize,
     },
-    /// 別の場所への保存先のディスクが答えないので、始めていない。
+    /// 書く先か、開くファイルのディスクが答えないので、始めていない。
     PlaceNotAnswering {
         path: String,
     },

@@ -1,7 +1,8 @@
 // 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備)。その結果を待つところと、下の帯に出す文。
 // React にも Tauri にも時計にも依存しない。
 import type { Refused } from "./refusals/command";
-import type { Job, JobEnd, JobId, JobKind, Request, View } from "../types";
+import type { Job, JobEnd, JobId, JobKind, Request, Saving, View } from "../types";
+import { fileName } from "./cli";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
 import type { Outcome } from "./refusal";
@@ -140,6 +141,13 @@ const NAMES: Readonly<Record<JobKind, string>> = {
 const MIB = 1024 * 1024;
 
 export const jobName = ({ kind }: Job): string => NAMES[kind];
+
+/** 長びいている保存の文。 */
+export const savingText = ({ path }: Saving): string => `${fileName(path)} に、まだ書いています…`;
+
+/** その文にポインターを重ねると出るもの: どうできるか。 */
+export const savingHelp = ({ path }: Saving): string =>
+  `${path} のディスクが、答えないのかもしれません。待つか、やめるか、「Save As」で別の場所に保存できます`;
 
 /** 進み具合の文 (`音声ファイルの取り込み 42% (430 / 1024 MiB)`)。合計が分からないあいだは、数を出さない。 */
 export function jobText({ kind, state, done_bytes: done, total_bytes: total }: Job): string {

@@ -174,6 +174,16 @@ pub struct Job {
     pub found: Option<u64>,
 }
 
+/// 長びいている保存。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct Saving {
+    /// やめるときに書く名前 ([`crate::Request::JobCancel`])。
+    pub job: JobId,
+    /// 書いている先。
+    pub path: String,
+}
+
 /// いま進んでいる仕事を、画面に知らせるイベント。知らせるのは 1 か所 (アプリの刻み) だけなので、起きた順に届く。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -194,6 +204,10 @@ pub struct JobChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub export: Option<Job>,
+    /// いまの文書の、長びいている保存。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub saving: Option<Saving>,
 }
 
 /// 画面が始めた仕事が終わったことを、画面に知らせるイベント。`view` か `refusal` の、どちらか 1 つがある。

@@ -38,8 +38,13 @@ let hearMeters: (meters: Meters) => void = () => {};
 
 /** 進んでいる仕事を画面に知らせる (アプリ本体では、刻みが知らせる。答えの `job` は、画面は読まない)。 */
 let hearJob: Parameters<typeof Api.onJobChanged>[0] = () => {};
-const tellJob = ({ view: { job, scan, export: exporting } }: Stage) => {
-  hearJob({ ...(job && { job }), ...(scan && { scan }), ...(exporting && { export: exporting }) });
+const tellJob = ({ view: { job, scan, export: exporting, saving } }: Stage) => {
+  hearJob({
+    ...(job && { job }),
+    ...(scan && { scan }),
+    ...(exporting && { export: exporting }),
+    ...(saving && { saving }),
+  });
 };
 
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */

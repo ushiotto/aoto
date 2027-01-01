@@ -1315,6 +1315,7 @@
 | Workspace › Overlays › RecoveryDialog › Ask › Dialog | button | `閉じる` | 残った作業を取り戻したあとクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar | button | `未保存の作業 3 件` | 前の起動の作業が残っているときクリック | — (画面の中だけ) |
 | Workspace › Footer › StatusBar | button | `使えない音声ファイル 1 件` | 使えない音声ファイルがあるときクリック | — (画面の中だけ) |
-| Workspace › Footer › StatusBar › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |
+| Workspace › Footer › StatusBar › RunningJobs › JobProgress | button | `やめる` | 仕事が進んでいるときクリック | `job_cancel` |
+| Workspace › Footer › StatusBar › RunningJobs › SavingMark | button | `やめる` | 保存が長びいているときクリック | `job_cancel` |
 | Workspace › Footer › MadeBars › BehindBar › JobNews | button | `集める` | クリック | `asset_collect` |
 | Workspace › Footer › MadeBars › BehindBar › JobNews | button | `写せなかった音声ファイルの知らせを片づける` | クリック | — (画面の中だけ) |

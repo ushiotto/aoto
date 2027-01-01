@@ -1,5 +1,5 @@
 // 文書の外で起きていること (進んでいる仕事、ディスクの上のライブラリと音のフォルダ) の、画面の状態。
-import type { Job, Request, View } from "../types";
+import type { Job, JobChange, Request, Saving, View } from "../types";
 import { shelvedBy } from "./presets";
 import { soundedBy } from "./sounds";
 import { isNewer, jobSeen } from "./viewOrder";
@@ -16,13 +16,23 @@ export interface Aside {
   scan: Job | null;
   /** 並んで進んでいる、音の書き出し。無ければ null。 */
   exporting: Job | null;
+  /** いまの文書の、長びいている保存。無ければ null。 */
+  saving: Saving | null;
   /** 画面の外 (CLI) が、ライブラリを変えた回数。変わったら、開いているプリセットの一覧を読み直す。 */
   shelved: number;
   /** 画面の外 (CLI) が、音のフォルダか索引を変えた回数。変わったら、開いている欄が探し直す。 */
   sounded: number;
 }
 
-export const NOTHING_ASIDE: Aside = { job: null, asking: null, scan: null, exporting: null, shelved: 0, sounded: 0 };
+export const NOTHING_ASIDE: Aside = {
+  job: null,
+  asking: null,
+  scan: null,
+  exporting: null,
+  saving: null,
+  shelved: 0,
+  sounded: 0,
+};
 
 /** 進んでいる仕事 `job` を、ふつうの仕事と、尋ねるだけのものに分ける。 */
 export const apart = (job: Job | null): Pick<Aside, "job" | "asking"> =>
@@ -37,10 +47,23 @@ export function working<S extends Aside & { view: View | null }>(state: S, view:
   const { job, asking } = apart(jobSeen(state.job ?? state.asking, view));
   const scan = jobSeen(state.scan, { job: view.scan });
   const exporting = jobSeen(state.exporting, { job: view.export });
+  const saving = view.saving ?? null;
   const isSettled =
-    job === state.job && asking === state.asking && scan === state.scan && exporting === state.exporting;
-  return isSettled ? state : { ...state, job, asking, scan, exporting };
+    job === state.job &&
+    asking === state.asking &&
+    scan === state.scan &&
+    exporting === state.exporting &&
+    saving === state.saving;
+  return isSettled ? state : { ...state, job, asking, scan, exporting, saving };
 }
+
+/** 進んでいる仕事の知らせ `change` から採るもの。 */
+export const jobsTold = ({ job, scan, export: exporting, saving }: JobChange): Omit<Aside, "shelved" | "sounded"> => ({
+  ...apart(job ?? null),
+  scan: scan ?? null,
+  exporting: exporting ?? null,
+  saving: saving ?? null,
+});
 
 /** 画面の外から来た依頼 `request` のあとの状態。 */
 export const changedBy = <S extends Aside>(state: S, request: Request): S =>

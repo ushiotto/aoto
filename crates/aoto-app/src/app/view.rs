@@ -182,6 +182,7 @@ impl App {
             scan: self.scan(),
             read: self.read(),
             export: self.export(),
+            saving: self.saving(),
             exported: None,
             bounced: None,
             sliced: None,

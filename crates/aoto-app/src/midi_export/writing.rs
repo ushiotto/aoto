@@ -77,7 +77,7 @@ impl App {
             }
             MidiWhat::Song => Score::Song(Box::new(project.clone())),
         };
-        let aim = self.aimed(out, found);
+        let aim = self.aimed(out, found)?;
         aim.checked?;
         let writing = MidiWriting {
             out: out.to_owned(),

@@ -49,3 +49,11 @@ test("what the outside changed is counted for the list that shows it", () => {
   expect(after({ op: "sound_scan" })).toEqual([0, 1]);
   expect(after({ op: "sound_search" })).toEqual([0, 0]);
 });
+
+test("a save that takes long is followed, and is gone when the app no longer names it", () => {
+  const saving = { job: "a.4", path: "/drive/song.aoto" };
+  const running = working(START, view({ sequence: "5", saving }));
+  expect(running.saving).toEqual(saving);
+  expect(working(running, view({ sequence: "4" }))).toBe(running);
+  expect(working(running, view({ sequence: "5" })).saving).toBeNull();
+});

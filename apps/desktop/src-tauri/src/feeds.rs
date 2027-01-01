@@ -82,11 +82,13 @@ pub fn ticking() -> impl FnMut(&AppHandle, &AppState) + Send {
                 scan: app.scan(),
                 read: app.read(),
                 export: app.export(),
+                saving: app.saving(),
             }
         };
         let running = [&now.job, &now.scan, &now.read, &now.export]
             .into_iter()
-            .any(Option::is_some);
+            .any(Option::is_some)
+            || now.saving.is_some();
         if let Err(e) = feed.tell(now, running, |now| handle.emit(jobs::JOB_CHANGED, now)) {
             report(format_args!("could not notify the window: {e}"));
         }

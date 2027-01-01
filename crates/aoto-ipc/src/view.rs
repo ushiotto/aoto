@@ -9,7 +9,7 @@ use crate::{
     AssetReport, AssetState, AudioReport, BounceReport, DocumentId, ExportReport, Imported, Job,
     JobId, LeftBehind, LineDetail, MidiListing, MidiPlaced, MidiWritten, NotReopened, NoteRecorded,
     NoteRecording, OnScreen, Playhead, PresetReport, Protection, Recording, Recoverable,
-    RecoveredWork, Reduction, Request, ResultOf, SampleOutline, SampleState, SliceReport,
+    RecoveredWork, Reduction, Request, ResultOf, SampleOutline, SampleState, Saving, SliceReport,
     SongRecorded, SongRecording, SoundReport, TableCutReport, TableOutline, TakeList, TakeResult,
     Windowed,
 };
@@ -222,6 +222,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub export: Option<Job>,
+    /// いまの文書の、長びいている保存 (ドライブが答えないのかもしれない)。待つか、`job_cancel` にこの `job` を書いてやめるか、別の場所に
+    /// 保存する。どの答えにも出る。なければ、項目ごと出ない。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub saving: Option<Saving>,
     /// 終わった `export` の結果。ほかの依頼への答えには無い。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]

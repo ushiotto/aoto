@@ -487,7 +487,7 @@ fn unsaved_work_is_recovered_without_the_drive_of_its_project() {
         let ahead = app.ahead(&request).expect("something to read");
         let fetched = ahead.read_by(|look| {
             if !silent {
-                look();
+                look.run();
             }
             !silent
         });

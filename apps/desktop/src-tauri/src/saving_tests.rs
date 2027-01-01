@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use aoto_core::{Command, Session};
 use aoto_file::{Dir, Disk, Files, Which};
-use aoto_ipc::{AppReason, DiskRefusal, Expected, FailureKind, JobState, Request, View};
+use aoto_ipc::{
+    AppReason, DiskRefusal, Expected, ExportFormat, ExportOrder, ExportTail, ExportWhat,
+    FailureKind, JobState, MidiExportOrder, MidiWhat, Request, Saving, View,
+};
 use aoto_props::Over;
 
 use super::answers::{answer, handle};
@@ -220,6 +223,13 @@ fn work_is_taken_back_from_a_silent_drive_and_saved_elsewhere() {
     let view = bench.ask(&save(None)).expect("begun");
     let job = view.started.expect("it goes on by itself");
     assert!(view.dirty);
+    let place = bench.folder.join("drive/song.aoto");
+    let saving = Some(Saving {
+        job,
+        path: place.to_string_lossy().into_owned(),
+    });
+    assert_eq!(view.saving, saving);
+    assert_eq!(bench.ask(&Request::Show).expect("shown").saving, saving);
     let again = bench.ask(&save(None)).expect_err("one at a time");
     assert!(
         matches!(again.app.as_deref(), Some(AppReason::SaveRunning { .. })),
@@ -231,7 +241,7 @@ fn work_is_taken_back_from_a_silent_drive_and_saved_elsewhere() {
         .expect("a stop");
 
     let view = bench.ask(&save(Some(bench.here()))).expect("elsewhere");
-    assert!(!view.dirty && view.started.is_none());
+    assert!(!view.dirty && view.started.is_none() && view.saving.is_none());
     assert_eq!(tempo_in(&bench.here()).to_bits(), 78.0_f64.to_bits());
     let status = bench
         .ask(&Request::JobStatus { job })
@@ -346,6 +356,94 @@ fn a_save_to_a_new_place_on_a_silent_drive_is_refused_in_time() {
     assert_eq!(refused.app.map(|why| *why), silent);
     let view = bench.ask(&save(None)).expect("where it was");
     assert!(!view.dirty);
+    bench.drive.hush(false);
+}
+
+/// 答えないドライブのプロジェクトを開く・そこへ書き出す依頼も、決めた時間で断り、何も変えない。
+#[test]
+fn opening_from_and_writing_to_a_silent_drive_are_refused_in_time() {
+    let bench = Bench::new("saving-silent-others");
+    let before = bench.ask(&tempo(81.0)).expect("an edit");
+    bench.drive.hush(true);
+    let at = |name: &str| bench.folder.join("drive").join(name);
+    let open = Request::Open {
+        path: at("song.aoto"),
+        expected: ANY,
+    };
+    let export = Request::Export {
+        order: ExportOrder {
+            out: at("song.wav"),
+            // 空の曲は、書き出す先を見る前に断られる。
+            what: ExportWhat::Playing { bars: 1.0 },
+            tail: ExportTail::NONE,
+            click: false,
+            seed: None,
+            sample_rate: 8_000,
+            format: ExportFormat::I24,
+            stems: false,
+            normalize: None,
+            lufs: None,
+            true_peak: None,
+            dither: false,
+        },
+    };
+    let midi = Request::MidiExport {
+        order: MidiExportOrder {
+            out: at("song.mid"),
+            what: MidiWhat::Song,
+        },
+    };
+    let asked = Instant::now();
+    // 3 つとも、同じ時間を待つ: 並べて頼む。
+    std::thread::scope(|scope| {
+        for (request, name) in [
+            (open, "song.aoto"),
+            (export, "song.wav"),
+            (midi, "song.mid"),
+        ] {
+            let (state, folder) = (&bench.state, &bench.folder);
+            scope.spawn(move || {
+                let silent = Some(AppReason::PlaceNotAnswering {
+                    path: folder
+                        .join("drive")
+                        .join(name)
+                        .to_string_lossy()
+                        .into_owned(),
+                });
+                let refused = answer(state, &request, None).expect_err("silent");
+                assert_eq!(refused.app.map(|why| *why), silent);
+            });
+        }
+    });
+    assert!(asked.elapsed() < Duration::from_secs(9));
+    let after = bench.ask(&Request::Show).expect("shown");
+    assert_eq!(
+        (after.document, after.sequence),
+        (before.document, before.sequence)
+    );
+    bench.drive.hush(false);
+}
+
+/// 答えないドライブを何度見ようとしても、答える場所への保存はふさがらない: それが、ただ 1 つの逃げ道。
+#[test]
+fn looks_that_hang_on_a_silent_drive_leave_the_way_to_another_place_open() {
+    let bench = Bench::new("saving-way-out");
+    bench.ask(&tempo(82.0)).expect("an edit");
+    bench.drive.hush(true);
+    std::thread::scope(|scope| {
+        for name in ["one", "two", "three", "four", "five"] {
+            let (state, drive) = (&bench.state, bench.folder.join("drive"));
+            let open = Request::Open {
+                path: drive.join(name),
+                expected: ANY,
+            };
+            scope.spawn(move || answer(state, &open, None).expect_err("silent"));
+        }
+    });
+    let asked = Instant::now();
+    let view = bench.ask(&save(Some(bench.here()))).expect("a way out");
+    assert!(!view.dirty);
+    assert!(asked.elapsed() < Duration::from_secs(4), "without a wait");
     bench.drive.hush(false);
 }
 

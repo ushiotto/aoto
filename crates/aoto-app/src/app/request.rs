@@ -217,6 +217,7 @@ impl App {
             export: view
                 .export
                 .filter(|job| job.state == JobState::Done || self.export().is_some()),
+            saving: self.saving(),
             ..view
         })
     }
