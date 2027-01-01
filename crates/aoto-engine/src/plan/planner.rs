@@ -13,6 +13,7 @@ use super::clip::Ear;
 use super::dub::{Dub, Dubbed, Passed};
 use super::{racks, Cells, ClipPlan, Index, PlannedLaunch, RenderPlan, Rows, Stamp, TrackPlan};
 use crate::chain::{effects_of, DevicePlan, Layouts, Tanks, MAX_ALIVE};
+use crate::course::frames_per_beat;
 use crate::envelope::{Lanes, TrackLanes};
 use crate::lfo::TrackMods;
 use crate::names::{name, Names};
@@ -334,7 +335,7 @@ impl Planner {
         let time = SongTime::of(project);
         let meter = time.shared_meter();
         let bpm = time.tempo().of_the_whole_song();
-        let beat = 60.0 * f64::from(self.rate.hz()) / bpm.get();
+        let beat = frames_per_beat(self.rate, bpm);
         let frame_ticks = whole_ticks_per_frame(self.rate, bpm);
         let mut kept = BTreeMap::new();
         let dubbed = Dubbed::new(dub, project);

@@ -1479,6 +1479,12 @@ fn a_song_of_many_tempos_costs_the_callback_no_allocation_and_no_free() {
         Command::LoopSetEnabled { enabled: true },
         Command::MetronomeSetEnabled { enabled: true },
         Command::CountInSet { bars: 1 },
+        Command::DeviceInsert {
+            track: 1.into(),
+            position: 2,
+            kind: DeviceKind::Delay,
+            chain: None,
+        },
         Command::TransportSeek {
             position: 2.5.into(),
         },
@@ -2226,9 +2232,16 @@ fn copies_of_short_loops_cost_the_callback_no_allocation_and_no_free() {
 /// 写しは、発音がまだ読んでいるあいだに、制御側の控えから外れる。
 #[test]
 fn warped_clips_cost_the_callback_no_allocation_and_no_free() {
-    use aoto_core::{ClipParam, ClipRef};
+    use aoto_core::{Beats, Bpm, ClipParam, ClipRef, Tempo, TempoChange, TempoMap};
     use sampler_support::{sound, Studio, SR};
 
+    let bpm = |value: u32| Bpm::new(f64::from(value)).expect("a tempo");
+    // 1/50 拍ごとに変わる曲。
+    let changes = (1..900_u32).map(|step| TempoChange {
+        at: Beats::from_f64(f64::from(step) / 50.0).expect("a beat"),
+        bpm: bpm(60 + step * 37 % 300),
+    });
+    let map = TempoMap::new(bpm(120), changes.collect()).expect("in order");
     let (track, scene) = (2.into(), ClipRef::from(1));
     let mut studio = Studio::new(4.0, &[]);
     // 0.1 秒ごとの打音と、そのあいだの音。
@@ -2310,6 +2323,12 @@ fn warped_clips_cost_the_callback_no_allocation_and_no_free() {
             plan.expect("room")
         } else {
             studio.plan()
+        };
+        // 8 回ごとに、途中でテンポの変わる曲と、変わらない曲。
+        let plan = if round / 8 % 2 == 0 {
+            plan
+        } else {
+            plan.with_tempo(Tempo::changing(map.clone()))
         };
         sender.send(plan);
         assert_no_alloc(|| {

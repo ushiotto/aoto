@@ -299,6 +299,15 @@ impl DeviceSlot {
         self.unit.tune(&self.plan, &self.values, rate);
     }
 
+    /// [`super::Chain::keep_time`]。
+    pub(super) fn keep_time(&mut self, beat: f64, rate: SampleRate) {
+        let counts = matches!(self.plan.settings, DeviceSettings::Delay(_));
+        if counts && self.plan.beat.to_bits() != beat.to_bits() {
+            self.plan.beat = beat;
+            self.tune(rate);
+        }
+    }
+
     /// 同じデバイス (同じ ID で、あいだに消えておらず、同じ種類) の置き場か。
     pub(super) fn is_of(&self, other: &Self) -> bool {
         (self.plan.id, self.plan.arrived) == (other.plan.id, other.plan.arrived)

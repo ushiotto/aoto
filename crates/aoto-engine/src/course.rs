@@ -3,7 +3,7 @@
 //! 時計 ([`Timeline`]) が知っているのは、最後にテンポが変わってからだけ。その前に鳴り始めた音を、いまのテンポがずっと続いていたものとして
 //! 数えると、途中から鳴らしたときだけ、音の進み方がずれる。
 
-use aoto_core::{Beats, SampleFrame, Tempo, TICKS_PER_BEAT};
+use aoto_core::{Beats, Bpm, SampleFrame, SampleRate, Tempo, TICKS_PER_BEAT};
 
 use crate::plan::RenderPlan;
 use crate::timeline::Timeline;
@@ -90,11 +90,27 @@ pub(crate) fn remainder(since: i64, now: Beats, counted: f64) -> f64 {
     }
 }
 
+/// 1 拍のフレーム数。
+pub(crate) fn frames_per_beat(rate: SampleRate, bpm: Bpm) -> f64 {
+    60.0 * f64::from(rate.hz()) / bpm.get()
+}
+
 impl Engine {
-    /// 曲の時計のテンポを、発音の側にも伝える。同じ中身の計画を、いま受け取ったときと同じになる。
-    pub(super) fn follow_tempo(&mut self) {
-        if let Some(timeline) = self.transport.timeline() {
-            self.tuning.set_tempo(timeline.bpm().get());
+    /// 曲の時計のテンポを、発音とデバイスの側にも伝える。同じ中身の計画を、いま受け取ったときと同じになる。
+    pub(super) fn follow_tempo(&mut self, plan: &RenderPlan) {
+        if let Some(bpm) = self.transport.timeline().map(Timeline::bpm) {
+            self.set_tempo(plan, bpm);
+        }
+    }
+
+    /// いまのテンポを `bpm` にする。途中で変わらない曲のデバイスは、計画が持ってきたもので合っている。
+    pub(super) fn set_tempo(&mut self, plan: &RenderPlan, bpm: Bpm) {
+        self.tuning.set_tempo(bpm.get());
+        if !plan.time().tempo().is_constant() {
+            let beat = frames_per_beat(self.rate, bpm);
+            self.chains
+                .iter_mut()
+                .for_each(|chain| chain.keep_time(beat));
         }
     }
 

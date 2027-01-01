@@ -802,7 +802,7 @@ impl Engine {
         let position = self.transport.position_at(self.frame);
         let position = position.map_or(transport.origin, BeatPosition::beats);
         let bpm = plan.time().tempo().at(position);
-        self.tuning.set_tempo(bpm.get());
+        self.set_tempo(plan, bpm);
         self.slots.seat(plan);
         if halted || sought || turn == Turn::Retriggered {
             self.pass_from(position, false);
@@ -867,7 +867,7 @@ impl Engine {
     fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Lead) {
         if let Some(ended) = self.transport.cross(plan.time(), self.frame) {
             self.past.push(ended);
-            self.follow_tempo();
+            self.follow_tempo(plan);
             self.keep_time(plan, None);
         }
         let (mut wrapped, mut lead) = (None, Lead::default());
@@ -879,7 +879,7 @@ impl Engine {
                 break;
             };
             self.work.jumps += 1;
-            self.follow_tempo();
+            self.follow_tempo(plan);
             match jump {
                 Jump::Rolled => self.pass_here(),
                 Jump::Aligned { from, to } => {
