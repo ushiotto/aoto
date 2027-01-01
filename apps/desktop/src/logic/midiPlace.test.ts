@@ -3,7 +3,7 @@ import { clip, project, track, view } from "../test/fixtures";
 import { midiPlacing } from "./midiPlace";
 
 const AT = { track: 10, scene: 1 };
-const CHOSEN = { from: 2, channel: null };
+const CHOSEN = { from: 2, channel: null, tempos: null };
 const blank = view({ project: project({ tracks: [track({ id: 10, clips: [null, null] })] }) });
 const place = (now = blank) => midiPlacing("/tmp/a.mid", CHOSEN, AT, { seen: blank, now });
 

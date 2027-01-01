@@ -49,7 +49,7 @@ export function MidiDialog({ view, at, midi, progress }: Props) {
       <p className="fit" title={path}>
         {fileName(path)}
       </p>
-      {listing !== null && <MidiTracks listing={listing} midi={midi} />}
+      {listing !== null && <MidiTracks view={view} listing={listing} midi={midi} />}
       <MidiAim project={view.project} at={at} aim={aim} />
       {listing === null && problem === null && <p className="dim">読んでいます…</p>}
       {listing !== null && why !== null && <p>{why}</p>}

@@ -142,7 +142,11 @@ export function midiFileLine(request: Extract<Request, { op: `midi_${"read" | "i
       ? liveLine("midi-export", [out], [], ["--song"])
       : liveLine("midi-export", [out, argument(what.track), argument(what.scene)]);
   }
-  const { path, from, channel, track, scene } = request.order;
-  const words = [`--from=${from}`, ...(channel === undefined ? [] : [`--channel=${channel}`])];
+  const { path, from, channel, track, scene, tempos_at: at } = request.order;
+  const words = [
+    `--from=${from}`,
+    ...(channel === undefined ? [] : [`--channel=${channel}`]),
+    ...(at === undefined ? [] : [`--tempos-at=${argument(at)}`]),
+  ];
   return liveLine("midi-import", [path, argument(track), argument(scene)], optionWords(request), words);
 }
