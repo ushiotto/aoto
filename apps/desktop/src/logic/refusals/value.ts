@@ -82,7 +82,7 @@ const codeOf = (letter: number): string => `U+${letter.toString(16).toUpperCase(
 function measuredText(why: Measured, names: Names): string {
   switch (why.name) {
     case "clip_length":
-      return `このクリップの長さは、0 より大きく ${why.of.most} 拍までです`;
+      return `このクリップの長さは、0 より大きく${midText(why.of.most, "拍")}までです`;
     case "time":
       return TIMES[why.of.name];
     case "note":

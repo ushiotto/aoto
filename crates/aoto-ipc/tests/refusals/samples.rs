@@ -530,7 +530,7 @@ fn plain_value_errors() -> Vec<ValueError> {
         ValueError::TooManyTracks,
         ValueError::Tempo,
         ValueError::ClipLength {
-            most: aoto_core::MAX_AUDIO_CLIP_BEATS,
+            most: f64::INFINITY,
         },
         ValueError::TooManyNotes,
         ValueError::Pitch,

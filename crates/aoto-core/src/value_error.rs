@@ -97,7 +97,11 @@ pub enum ValueError {
     Tempo,
     /// `most` は、その中身のクリップの上限。
     #[error("the length of this clip must be above 0 and at most {most} beats")]
-    ClipLength { most: f64 },
+    ClipLength {
+        #[serde(with = "crate::found::double")]
+        #[cfg_attr(feature = "ts", ts(as = "crate::found::FoundNumber"))]
+        most: f64,
+    },
     #[error("a clip holds at most {MAX_NOTES_PER_CLIP} notes")]
     TooManyNotes,
     #[error("pitch must be 0-127")]

@@ -16,6 +16,12 @@ test("the limits are those of the tables", () => {
   expect(say({ name: "metronome_level" })).toBe("メトロノームの音量は -60 から 6 dB です");
 });
 
+test("the length of a clip names the limit of what the clip holds", () => {
+  const long = (most: number) => say({ name: "clip_length", of: { most } });
+  expect(long(1024)).toBe("このクリップの長さは、0 より大きく 1024 拍までです");
+  expect(long(16_384)).toBe("このクリップの長さは、0 より大きく 16384 拍までです");
+});
+
 test("a note says which one it is, and then what is wrong with it", () => {
   expect([note("clip"), note("new"), note("copy")]).toEqual([
     "ノート 3: 音の高さは 0 から 127 です",
