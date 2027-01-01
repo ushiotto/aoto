@@ -12,6 +12,8 @@ mod score;
 #[path = "beat/sounds.rs"]
 mod sounds;
 
+use aoto_core::SampleRate;
+use aoto_pcm::BeatFinder;
 use material::{case, Case, Group};
 use score::{limits, Answer, Mark, Tally, WRONG};
 use sounds::{whole, Side};
@@ -35,8 +37,12 @@ const WITH_BEAT: [Group; 11] = [
 const WITHOUT: [Group; 4] = [Group::Noise, Group::Drone, Group::Speech, Group::Scatter];
 
 /// 推定に尋ねる。
-fn answer(_case: &Case) -> Answer {
-    None
+fn answer(case: &Case) -> Answer {
+    let rate = SampleRate::new(case.rate).expect("rate");
+    let mut finder = BeatFinder::new(1, rate).expect("mono");
+    finder.push(&case.samples);
+    let beat = finder.finish().ok()?;
+    Some((beat.bpm, beat.first as f64 / f64::from(case.rate)))
 }
 
 /// 種類 1 つを測り、1 行で出す。`AOTO_BEAT_CASES` があれば、外した素材も並べる。
@@ -47,7 +53,7 @@ fn measure(side: Side, group: Group) -> Tally {
         let said = answer(&case);
         let mark = Mark::of(case.truth.as_ref(), said);
         let fine = mark.exact && mark.on_bar && (mark.grid || group == Group::Drift);
-        if verbose && fine != case.truth.is_some() {
+        if verbose && !(fine || case.truth.is_none() && said.is_none()) {
             println!("  {said:?} {mark:?} {}", case.name);
         }
         mark
@@ -139,11 +145,38 @@ fn the_score_tells_right_from_half_and_from_wrong() {
     assert!(Mark::of(None, Some((120.0, 0.0))).answered);
 }
 
-/// 作るあいだに見る組。`cargo test --profile fast -p aoto-pcm --test beat -- --ignored --nocapture tune`
-#[test]
-#[ignore = "推定を作るときに見る組。合否は the_judge_set で決める"]
-fn the_tune_set() {
-    println!("{:#?}", shortfalls(Side::Tune));
+/// 作るあいだに見る組。種類ごとに 1 つのテストなので、並んで進む。合否は決めない。
+/// `cargo test --profile fast -p aoto-pcm --test beat -- --ignored --nocapture tune`
+mod tune {
+    use super::{measure, Group, Side};
+
+    macro_rules! tune {
+        ($($name:ident $group:ident)*) => {$(
+            #[test]
+            #[ignore = "推定を作るときに見る組。合否は the_judge_set で決める"]
+            fn $name() {
+                measure(Side::Tune, Group::$group);
+            }
+        )*};
+    }
+
+    tune! {
+        straight Straight
+        half_time HalfTime
+        breakbeat Breakbeat
+        hard Hard
+        swung Swung
+        bass Bass
+        pads Pads
+        drift Drift
+        loops Loops
+        tailed_loops TailedLoops
+        front Front
+        noise Noise
+        drone Drone
+        speech Speech
+        scatter Scatter
+    }
 }
 
 /// 合否を決める組。動かした回数と結果は、すべて PR に書く。
