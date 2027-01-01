@@ -25,6 +25,10 @@ use sampler_support::*;
 const FADE: usize = 240;
 /// 離した音が消えるまでのフレーム数。
 const RELEASE: u64 = 240;
+/// 交代の長さ。前の音と次の音の、両方が鳴る。
+const TURN: u64 = 48;
+/// 止め方と、止めたフレームから決まる、そのあとに欠けるフレームの数。
+type Ending = (Option<Command>, fn(u64) -> u64);
 
 /// 同じ 1 つのクリップを、まるごと鳴らす計画と、少しずつ鳴らす計画。
 struct Pair {
@@ -744,10 +748,7 @@ fn a_loop_that_turns_at_once_has_its_start_ready() {
 fn what_was_missed_just_before_the_end_is_counted_too() {
     let track = 2.into();
     let border = PIECE_FRAMES as u64;
-    // 交代の 1 ms は、前の音と次の音の両方が鳴る。
-    const TURN: u64 = 48;
-    // 止めてから (`at` フレームめ)、あと何フレーム欠けるか。
-    let ways: [(Option<Command>, fn(u64) -> u64); 5] = [
+    let ways: [Ending; 5] = [
         (None, |at| 6_000 - at),
         (Some(Command::TrackRemove { track }), |_| 0),
         // 離してから消えるまで。
