@@ -1,13 +1,13 @@
+import type { ComponentProps } from "react";
 import type { SongHand } from "../hooks/useSongHand";
 import type { SongEdits } from "../hooks/useSongTime";
-import { usePlayhead } from "../hooks/usePlayhead";
 import { tooltipOf } from "../logic/keyHelp";
-import { roughBeat } from "../logic/songSight";
 import type { View } from "../types";
 import type { Action } from "../logic/action";
-import { AddSignature } from "./AddSignature";
+import { AddFlags } from "./AddFlags";
 import { OpButton } from "./OpButton";
 import { ReturnAll } from "./ReturnButton";
+import { ToPlayhead } from "./ToPlayhead";
 
 interface Props {
   hand: SongHand;
@@ -19,12 +19,12 @@ interface Props {
   lined: boolean;
   toggleLine: () => void;
   time: SongEdits["time"];
-  /** 拍子の変化を置いて、欄を開く。 */
-  addSignature: (at: number) => void;
+  /** 目盛りの上の、拍子とテンポの変化。 */
+  top: ComponentProps<typeof AddFlags>["top"];
 }
 
-/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、拍子の変化を置くボタンと、すべてを曲に戻すボタン。 */
-export function SongZoom({ hand, view, away, run, lined, toggleLine, time, addSignature }: Props) {
+/** 曲の拡大・縮小・全体と、再生位置へ動くボタンと、線の欄を開け閉めするボタンと、ループの範囲の時間を入れる・抜くボタンと、拍子とテンポの変化を置くボタンと、すべてを曲に戻すボタン。 */
+export function SongZoom({ hand, view, away, run, lined, toggleLine, time, top }: Props) {
   return (
     <div className="song-zoom">
       <OpButton
@@ -77,26 +77,8 @@ export function SongZoom({ hand, view, away, run, lined, toggleLine, time, addSi
       >
         抜
       </OpButton>
-      <AddSignature view={view} add={addSignature} />
+      <AddFlags view={view} top={top} />
       <ReturnAll away={away} run={run} />
     </div>
-  );
-}
-
-/** 再生位置へ動くボタン。動いているあいだの位置は、1 拍ごとに新しくする。 */
-function ToPlayhead({ view, reveal }: { view: View; reveal: SongHand["reveal"] }) {
-  const beat = Number(usePlayhead(view, ({ beats }) => roughBeat(beats)));
-  return (
-    <OpButton
-      className="song-tool"
-      operation="song_playhead"
-      aria-label="再生位置へ動く"
-      title={tooltipOf("song_playhead")}
-      onClick={() => {
-        reveal(beat);
-      }}
-    >
-      ▸|
-    </OpButton>
   );
 }

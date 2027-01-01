@@ -2,10 +2,10 @@ import type { PerformedFeed } from "../hooks/usePerformed";
 import type { LineDesk } from "../hooks/useSongLine";
 import { useSongWindow, type SongDesk } from "../hooks/useSongWindow";
 import { keyArea } from "../logic/keyFocus";
+import { SongFlagPanels } from "./SongFlagPanels";
 import { SongLinePanel } from "./SongLinePanel";
 import { SongPlayhead } from "./SongPlayhead";
 import { SongRow } from "./SongRow";
-import { SongSignaturePanel } from "./SongSignaturePanel";
 import { SongTold } from "./SongTold";
 import { SongTop } from "./SongTop";
 
@@ -87,7 +87,7 @@ export function SongView({ unread, host, showChain, performed, ...props }: Props
           <output className={count > 1 ? "song-count" : "spoken"}>{count > 1 ? `${count} 個を選択` : fades}</output>
         </div>
       </main>
-      <SongSignaturePanel project={project} hand={top.signature} run={run} />
+      <SongFlagPanels project={project} top={top} run={run} />
       {line.open && (
         <SongLinePanel
           {...{ view, line, selected, unread, showLine, bands, run, host, showChain }}

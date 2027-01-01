@@ -3,22 +3,15 @@ import type { TopHand } from "../hooks/useSongTop";
 import { SongRuler } from "./SongRuler";
 import { SongZoom } from "./SongZoom";
 
-type Props = Omit<ComponentProps<typeof SongZoom>, "addSignature"> & { top: TopHand };
+type Props = ComponentProps<typeof SongZoom> & { top: TopHand };
 
 /** 曲の画面の上の行: 道具のボタンと、目盛り。 */
-export function SongTop({ top: { ruler, signature }, ...zoom }: Props) {
-  const { hand, view } = zoom;
+export function SongTop(props: Props) {
+  const { top, hand, view } = props;
   return (
     <div className="song-top">
-      <SongZoom {...zoom} addSignature={signature.add} />
-      <SongRuler
-        lane={hand.lane}
-        hand={ruler}
-        seen={hand.seen}
-        width={hand.width}
-        project={view.project}
-        signature={signature}
-      />
+      <SongZoom {...props} />
+      <SongRuler lane={hand.lane} top={top} seen={hand.seen} width={hand.width} project={view.project} />
     </div>
   );
 }
