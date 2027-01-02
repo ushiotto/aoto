@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Action } from "../logic/action";
-import { kitShown, UNREAD_KIT, type ShownKit } from "../logic/kitShown";
+import { kitShown, unreadKit, type ShownKit } from "../logic/kitShown";
 import type { Track, View } from "../types";
 
 /** パッドのマス目に出すものと、そこでの操作の口。 */
@@ -18,8 +18,8 @@ export function useKnownKit(view: View, track: Track, run: (action: Action) => v
   // 描いている途中で覚え直す: 描き直すのはここだけで、マス目は 1 度しか描かない。
   if (kit?.busy === false && before?.view !== view) setBefore(kit);
   if (kit === null) return null;
-  const refuse = () => {
-    run(UNREAD_KIT);
+  const refuse = (action: Action) => {
+    run(unreadKit(action));
   };
   return { ...kit, run: kit.busy ? refuse : run };
 }

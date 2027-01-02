@@ -179,7 +179,7 @@ export interface Steps extends Ends {
 }
 
 /** {@link Intent} のうち、することが無いときに、わけがあれば下の帯で言うもの。わけも、送る直前の中身で決める。 */
-export interface Explained {
+export interface Explained extends Ends {
   explained: Intent;
   /** できないわけ。言うことが無ければ (端にいる、対象がもう無い) null。 */
   refusal: (project: Project) => string | null;
@@ -188,6 +188,10 @@ export interface Explained {
 /** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か {@link Composed} か、{@link Alone} か、{@link Steps} か、{@link Stepped} か、{@link Explained} か、{@link Confirmed}。 */
 export type Action =
   ScreenCommand | KnobAction | Intent | Stepped | Together | Composed | Alone | Steps | Explained | Confirmed;
+
+/** 操作の行く末を待っているところ。 */
+export const endsOf = (action: Action): Ends =>
+  "alone" in action || "steps" in action || "confirmed" in action || "explained" in action ? action : {};
 
 /** いまの中身から作る操作か ({@link Intent})。ほかは、押したときに見ていたものを当てにしている。 */
 export const isFromNow = (action: Action): boolean =>

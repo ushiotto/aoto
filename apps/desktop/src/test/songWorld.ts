@@ -5,7 +5,9 @@ import { completed, isNewer } from "../logic/viewOrder";
 import type { SentView, View } from "../types";
 import { tick } from "./closeHarness";
 import { clip, project, track, view } from "./fixtures";
-import { createSentLists, summarize } from "./summary";
+import { padOn } from "./padFixture";
+import { createSentLists } from "./sentLists";
+import { summarize } from "./summary";
 
 /** トラックごとの、配置の始まり。空なら、曲がない。 */
 type Songs = Readonly<Record<number, readonly number[]>>;
@@ -17,6 +19,8 @@ interface Role {
   sequence: number;
   songs: Songs;
   slots: Slots;
+  /** トラックごとの、パッドの ID。書いていないか空なら、パッドがない。 */
+  pads: Slots;
 }
 
 const placed = (start: number) => ({
@@ -29,12 +33,13 @@ const placed = (start: number) => ({
 });
 
 /** アプリ役の状態の、並びのそろった表示。 */
-function whole({ document, sequence, songs, slots }: Role): View {
+function whole({ document, sequence, songs, slots, pads }: Role): View {
   const { song: _, ...bare } = track({ clips: [] });
   const tracks = Object.entries(songs).map(([id, starts]) =>
     Object.assign(
       { ...bare, id: Number(id), clips: slots[Number(id)]?.map((own) => clip({ id: own })) ?? [null] },
       starts.length > 0 && { song: starts.map((start) => placed(start)) },
+      { pads: (pads[Number(id)] ?? []).map((own) => padOn(own, own, null)) },
     ),
   );
   return view({
@@ -56,8 +61,14 @@ const idsIn = (shown: View): Record<string, readonly (number | null)[] | null> =
   Object.fromEntries(
     shown.project.tracks.map(({ id, clips }) => [id, clips.list?.map((own) => own?.id ?? null) ?? null]),
   );
-/** 並びのすべて: 曲と、スロット。 */
-const listsIn = (shown: View) => ({ songs: startsIn(shown), slots: idsIn(shown) });
+const padsIn = (shown: View): Record<string, readonly number[] | null> =>
+  Object.fromEntries(
+    shown.project.tracks.flatMap(({ id, pads }) =>
+      pads === undefined ? [] : [[id, pads.list?.map((own) => own.id) ?? null]],
+    ),
+  );
+/** 並びのすべて: 曲と、スロットと、パッド。 */
+const listsIn = (shown: View) => ({ songs: startsIn(shown), slots: idsIn(shown), pads: padsIn(shown) });
 
 /** `sent` の番号のまま、並びは付けずに、`as` の文書の表示にしたもの。 */
 export function withoutLists(sent: SentView, { document, sequence }: SentView): SentView {
@@ -76,7 +87,7 @@ export function songWorld() {
   const wire: SentView[] = [];
   /** 通し番号ごとの、アプリの並び。 */
   const truth = new Map<string, ReturnType<typeof listsIn>>();
-  let role: Role = { document: 1, sequence: 0, songs: { 1: [0, 4], 2: [8] }, slots: {} };
+  let role: Role = { document: 1, sequence: 0, songs: { 1: [0, 4], 2: [8] }, slots: {}, pads: {} };
   const songs = createSentLists();
   const reads: ((outcome: SentOutcome) => void)[] = [];
   const timers = new Set<{ ms: number; run: () => void }>();
@@ -115,8 +126,10 @@ export function songWorld() {
     songs: () => shown && startsIn(shown),
     /** 出ているスロットのクリップ。無い並びは null。 */
     slots: () => shown && idsIn(shown),
+    /** 出ているパッド。無い並びは null。 */
+    pads: () => shown && padsIn(shown),
     /** 無い並びがある。 */
-    lacks: () => shown !== null && [startsIn(shown), idsIn(shown)].some((lists) => Object.values(lists).includes(null)),
+    lacks: () => shown !== null && Object.values(listsIn(shown)).some((lists) => Object.values(lists).includes(null)),
     sequence: () => shown?.sequence,
     /** アプリが変わって、答えを出す (まだ届かない)。 */
     change(change: Partial<Role>): SentView {
@@ -151,7 +164,7 @@ export function songWorld() {
     if (shown === null) return;
     const now = listsIn(shown);
     const wanted = truth.get(shown.sequence);
-    for (const name of ["songs", "slots"] as const) {
+    for (const name of ["songs", "slots", "pads"] as const) {
       const all = wanted?.[name] ?? {};
       if (Object.keys(now[name]).join() !== Object.keys(all).join()) problems.push(`other tracks have ${name}`);
       for (const [id, list] of Object.entries(now[name]))
@@ -168,11 +181,12 @@ export function songWorld() {
     const id = pick(3) + 1;
     const { [id]: _, ...rest } = role.songs;
     const start = pick(6);
-    const which = pick(16);
+    const which = pick(20);
     if (which === 0) {
       seen.replaced += 1;
-      return { document: role.document + 1, songs: { 1: [start] }, slots: {} };
+      return { document: role.document + 1, songs: { 1: [start] }, slots: {}, pads: {} };
     }
+    if (which > 15) return { pads: { ...role.pads, [id]: which === 16 ? [] : [40 + start, 40 + which] } };
     if (which > 11) return { slots: { ...role.slots, [id]: which === 12 ? [] : [100 + start, 100 + which] } };
     if (which < 4) return {};
     if (which === 4) return { songs: rest };

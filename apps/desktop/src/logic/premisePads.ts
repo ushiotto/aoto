@@ -22,7 +22,9 @@ export function holdsParam(
   return findPad(now, id) !== null && (!isPlace(param) || padSound(now, id) === padSound(seen, id));
 }
 
-type Id = { id: number };
+interface Id {
+  id: number;
+}
 const padsIn = (project: Project, track: Id) => knownPads(trackIn(project, track) ?? {});
 /** そのドラムのパッドがまだあり、音源も、選んである音も、見ていたまま。 */
 export function samePad({ track, pad }: { track: Id; pad: Id }, between: Between): boolean {

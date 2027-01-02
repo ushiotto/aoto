@@ -1,6 +1,6 @@
 // パッドのマス目に、どの表示を出すか。DOM に依存しない。
 import type { Track, View } from "../types";
-import type { Explained } from "./action";
+import { endsOf, type Action, type Explained } from "./action";
 import { PADS_UNREAD } from "./foundPads";
 import { isKit, type Kit } from "./pads";
 
@@ -19,5 +19,15 @@ export function kitShown(view: View, track: Track, before: ShownKit | null): Sho
   return isSame ? { ...before, busy: true } : null;
 }
 
-/** 前のマス目の上でした操作。いまのパッドを見ていないので、送らずに、わけを言う。 */
-export const UNREAD_KIT: Explained = { explained: () => null, refusal: () => `${PADS_UNREAD}。何もしていません` };
+/** 前のマス目の上でした操作 `action` の代わり: いまのパッドを見ていないので、送らずに、わけを言う。待っている欄には、通らなかったと知らせる。 */
+export function unreadKit(action: Action): Explained {
+  // 行く末だけを写す。`action` そのものを広げると、送る Command まで付いてくる。
+  const { asked, passed, refused } = endsOf(action);
+  return {
+    ...(asked && { asked }),
+    ...(passed && { passed }),
+    ...(refused && { refused }),
+    explained: () => null,
+    refusal: () => `${PADS_UNREAD}。何もしていません`,
+  };
+}

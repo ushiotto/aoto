@@ -3,10 +3,9 @@
 //
 // 要約にしたクリップは、もとの中身を、画面のコードからは見えないところに持ち続ける。テストは、中身の全部を書いた `clip()` から
 // プロジェクトを作り、どれが開いているかだけを選べる。
-import { withSentDisk } from "./sentDisk";
 import { isNoteClip } from "../logic/clips";
 import { soundsIn } from "../logic/lanePoints";
-import type { Outcome, SentOutcome } from "../logic/refusal";
+import type { Outcome } from "../logic/refusal";
 import type { ClipRequest } from "../logic/request";
 import type {
   Clip,
@@ -19,14 +18,12 @@ import type {
   Placement,
   PlacementSummary,
   Project,
-  SentView,
-  TrackList,
   Track,
   View,
 } from "../types";
 import { lineOf } from "./linesSent";
 import { padsSent } from "./sentPads";
-import { sentChanges, sentTime } from "./sentTime";
+import { sentChanges } from "./sentTime";
 
 const CONTENT: unique symbol = Symbol("content");
 type Kept<Summary> = Summary & { [CONTENT]: Clip };
@@ -191,49 +188,6 @@ export function createOpened() {
       given = { id, changed_at };
       return { ok: true, view: windowed(shown, id) };
     },
-  };
-}
-
-/** 1 つの並びの、番号と中身。 */
-type Numbered = ReadonlyMap<string, { at: number; text: string }>;
-/**
- * アプリ役が、画面に渡した並びの覚え (Rust の `aoto_ipc::Opened` と同じ決まり): トラックの並びは、変わったときと、いまの状態を読んだ答え
- * (`all`) にだけ付く。
- */
-export function createSentLists() {
-  let given: Numbered = new Map();
-  let of = "";
-  const send = (view: View, all = false): SentView => {
-    const before: Numbered = of === view.document ? given : new Map();
-    const now = new Map<string, { at: number; text: string }>();
-    const told = <T>(name: string, { list }: { list: T[] | null }): TrackList<T> => {
-      const text = JSON.stringify(list);
-      const old = before.get(name);
-      const same = old?.text === text;
-      const at = same ? old.at : Math.max(view.revision, (old?.at ?? -1) + 1);
-      now.set(name, { at, text });
-      return list !== null && (all || !same) ? { at, list } : { at };
-    };
-    of = view.document;
-    const tracks = view.project.tracks.map(({ clips, song, pads, ...track }) => ({
-      ...track,
-      clips: told(`${track.id} clips`, clips),
-      ...(song && { song: told(`${track.id} song`, song) }),
-      ...(pads && { pads: told(`${track.id} pads`, pads) }),
-    }));
-    given = now;
-    const { project, ...rest } = withSentDisk(view);
-    const { assets, ...parts } = project;
-    // アプリの答えの並びは、いつも新しい。
-    return {
-      ...rest,
-      project: { ...parts, ...sentTime(project), tracks, ...(assets && { assets: [...assets] }) },
-    };
-  };
-  return {
-    send,
-    answer: (outcome: Outcome, all = false): SentOutcome =>
-      outcome.ok ? { ok: true, view: send(outcome.view, all) } : outcome,
   };
 }
 
