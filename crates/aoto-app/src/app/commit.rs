@@ -53,7 +53,7 @@ impl App {
         if what.moves_sounds() {
             self.hold_assets_anew();
         }
-        let left = sounds.as_mut().map(Laid::take_left).unwrap_or_default();
+        let left = (sounds.as_mut()).map_or_else(Vec::new, Laid::take_left);
         let here = sounds.as_ref().map(Laid::of);
         let done = match here.filter(|of| **of != self.place_for(&commit)) {
             // 参照を足す文書のフォルダではない。
