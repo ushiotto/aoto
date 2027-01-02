@@ -11,7 +11,7 @@ use aoto_ipc::{
 };
 use aoto_props::Over;
 
-use super::answers::{answer, apart, give};
+use super::answers::{answer, apart, give, reply_to_cli};
 use super::state::AppState;
 use super::tests::state;
 
@@ -234,5 +234,86 @@ fn a_setting_given_up_by_the_window_never_undoes_a_newer_one() {
     ] {
         send(db, &passes).expect("set");
         assert_eq!(heard_level(&state), db);
+    }
+}
+
+/// 音を 1 つ使う、保存した曲を開いているアプリ。
+fn with_a_sound(name: &str) -> (Arc<AppState>, Door, aoto_cases::Folder) {
+    let folder = aoto_cases::Folder::new(name);
+    let door = Door::default();
+    let (state, _mock) = state();
+    let files = door.clone();
+    let state = Arc::new(state.with(|app| app.with_files(files)));
+    let sound = folder.join("kick.wav");
+    std::fs::write(&sound, aoto_cases::wav(aoto_cases::Shape::MONO, &[1; 100])).expect("a sound");
+    for request in [
+        Request::Save {
+            path: Some(folder.join("one.aoto")),
+            overwrite: None,
+            expected: Expected::NOTHING,
+        },
+        Request::AssetImport {
+            path: sound,
+            into: None,
+            seen: None,
+            expected: Expected::NOTHING,
+        },
+    ] {
+        give(&state, &request, None).map(drop).expect("done");
+    }
+    (state, door, folder)
+}
+
+fn tempo(bpm: f64) -> Request {
+    Request::dispatch(Command::TempoSet { bpm })
+}
+
+/// CLI の編集は、答えないドライブでその CLI がまだ待っていても、画面に届く。届くのは 1 度だけ。
+#[test]
+fn the_window_hears_of_an_edit_while_the_command_line_still_waits_for_the_drive() {
+    let (state, door, _folder) = with_a_sound("told-hung");
+    let (arrived, free) = door.shut();
+    let (told, heard) = channel();
+    let asked = {
+        let state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            let tell = |view| told.send(view).expect("heard");
+            drop(reply_to_cli(&state, &tempo(91.0), tell, |_| {}));
+        })
+    };
+    arrived.recv_timeout(DEADLINE).expect("it looks");
+    let view = heard.recv_timeout(DEADLINE).expect("told");
+    assert!((view.project.tempo_at_start() - 91.0).abs() < 1e-9);
+    assert!(!asked.is_finished(), "the command line still waits");
+    drop(free);
+    asked.join().expect("joined");
+    assert!(heard.try_recv().is_err(), "told once");
+}
+
+/// 答えるドライブでは、編集 1 つに 1 度、した順に、見えたものも入って届く。断られた依頼と、読んだだけの依頼は届かない。
+#[test]
+fn on_a_healthy_drive_the_window_hears_of_each_edit_once_in_order_and_with_its_sounds() {
+    let (state, _door, _folder) = with_a_sound("told-healthy");
+    let told = std::cell::RefCell::new(Vec::new());
+    let run = |request: &Request| {
+        let tell = |view| told.borrow_mut().push(view);
+        drop(reply_to_cli(&state, request, tell, |_| {}));
+    };
+    let looks = || answer(&state, &Request::Show, None).map(aoto_ipc::Numbered::into_view);
+    let before = looks().expect("shown");
+    for bpm in [91.0, 92.0, 93.0] {
+        run(&tempo(bpm));
+    }
+    run(&tempo(-1.0));
+    run(&Request::Show);
+    let told = told.into_inner();
+    let tempos: Vec<_> = told
+        .iter()
+        .map(|view| view.project.tempo_at_start())
+        .collect();
+    assert_eq!(tempos, [91.0, 92.0, 93.0]);
+    assert!(told.is_sorted_by(|one, next| one.sequence < next.sequence));
+    for view in &told {
+        assert_eq!(view.assets, before.assets);
     }
 }

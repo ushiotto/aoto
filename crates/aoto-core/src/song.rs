@@ -20,7 +20,9 @@
 //! 分けた左右に、同じ値が入る。**「同じ組のもの」という意味ではない**: 真ん中を上書きされて離れた 2 つも、そのあと別々に動かした 2 つも、
 //! 同じ株を持つ。音をつないでよいのは、株と中身が同じで、**すき間なく接していて、位相が続いている** (`start - offset` が同じ) ものだけ。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod moves;
+
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,9 @@ use crate::project::{check_clip, Clip, Project, Track};
 use crate::time::{Beats, MIN_CLIP_LOOP, TICKS_PER_BEAT};
 use crate::transport::MAX_SONG_BEATS;
 use crate::value_error::ValueError;
+
+use moves::look;
+pub(crate) use moves::{move_in_song, Moved, SongPlace};
 
 /// 配置の数の上限 (文書の全体で)。
 pub const MAX_PLACEMENTS: usize = 4_096;
@@ -327,112 +332,6 @@ pub(crate) fn put_song(
     Ok(())
 }
 
-/// 曲の中の、配置 1 つの場所: 動かす・端を切る・`offset` かフェードを替えると変わるもの。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SongPlace {
-    pub(crate) track_id: TrackId,
-    #[serde(with = "in_beats")]
-    pub(crate) start: Beats,
-    #[serde(with = "in_beats")]
-    pub(crate) end: Beats,
-    #[serde(with = "in_beats")]
-    pub(crate) offset: Beats,
-    #[serde(default, skip_serializing_if = "is_zero", with = "in_beats")]
-    pub(crate) fade_in: Beats,
-    #[serde(default, skip_serializing_if = "is_zero", with = "in_beats")]
-    pub(crate) fade_out: Beats,
-}
-
-/// 中身はそのままで、場所の変わった配置。
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Moved {
-    pub(crate) clip_id: ClipId,
-    pub(crate) before: SongPlace,
-    pub(crate) after: SongPlace,
-}
-
-/// 曲の配置を、いっぺんに動かす: `moves` のクリップを、どれも前の場所から外してから、後の場所に置く。[`Change::SongMoved`] の適用。
-///
-/// 確かめることをすべて済ませてから書き換えるので、断るときは何も変わらない。
-pub(crate) fn move_in_song(
-    project: &mut Project,
-    moves: &[(ClipId, SongPlace, SongPlace)],
-) -> Result<(), CommandError> {
-    let bound: HashMap<ClipId, SongPlace> = moves.iter().map(|(id, _, to)| (*id, *to)).collect();
-    let from: HashMap<ClipId, SongPlace> = moves.iter().map(|(id, at, _)| (*id, *at)).collect();
-    if bound.len() != moves.len() {
-        return Err(broken("one placement moves twice at once".to_owned()));
-    }
-    let mut spans: BTreeMap<TrackId, Vec<Span>> = BTreeMap::new();
-    let mut found = 0;
-    for track in &project.tracks {
-        for own in &track.song {
-            let Some(to) = bound.get(&own.clip.id) else {
-                continue;
-            };
-            if from.get(&own.clip.id) != Some(&own.place(track.id)) {
-                return Err(broken(format!(
-                    "placement {} is not where it was recorded",
-                    own.clip.id
-                )));
-            }
-            found += 1;
-            let there = project.track_of(to.track_id);
-            let there =
-                there.ok_or_else(|| broken(format!("there is no track {}", to.track_id)))?;
-            to.check_times()?;
-            let checked = own
-                .check_on(there)
-                .and_then(|()| own.check_fades(to.fades()));
-            checked.map_err(|problem| broken(format!("track {}: {problem}", to.track_id)))?;
-            let on = spans.entry(to.track_id).or_default();
-            on.push((to.start, to.end));
-        }
-    }
-    if found != moves.len() {
-        return Err(broken("a placement that moves is not there".to_owned()));
-    }
-    for (track_id, mut spans) in spans {
-        let stay = project.track_of(track_id).into_iter();
-        let stay = stay.flat_map(|track| &track.song);
-        let stay = stay.filter(|own| !bound.contains_key(&own.clip.id));
-        spans.extend(stay.map(|own| (own.start, own.end)));
-        spans.sort_unstable();
-        check_spans(spans.into_iter())
-            .map_err(|(number, problem)| broken(format!("placement {number}: {problem}")))?;
-    }
-    let mut out: BTreeMap<TrackId, Vec<Placement>> = BTreeMap::new();
-    for track in &mut project.tracks {
-        if !track
-            .song
-            .iter()
-            .any(|own| bound.contains_key(&own.clip.id))
-        {
-            continue;
-        }
-        for own in std::mem::take(&mut track.song) {
-            match bound.get(&own.clip.id) {
-                None => track.song.push(own),
-                Some(to) => out.entry(to.track_id).or_default().push(Placement {
-                    start: to.start,
-                    end: to.end,
-                    offset: to.offset,
-                    fade_in: to.fade_in,
-                    fade_out: to.fade_out,
-                    ..own
-                }),
-            }
-        }
-    }
-    for track in &mut project.tracks {
-        if let Some(new) = out.remove(&track.id) {
-            track.song.extend(new);
-            track.song.sort_by_key(|own| own.start);
-        }
-    }
-    Ok(())
-}
-
 /// トラック 1 本の曲の、変わった配置だけ。どちらも始まりの順。
 #[derive(Debug, Default)]
 pub(crate) struct Laid {
@@ -468,6 +367,26 @@ fn rests(under: &Placement, holes: &[Span]) -> Vec<Span> {
     rests.push((from, under.end));
     rests.retain(|(from, to)| *from < *to && between(*from, *to) >= MIN_PLACEMENT);
     rests
+}
+
+/// `song` のうち、`holes` に掛かりうるもの: いちばん前の始まりから、いちばん後ろの終わりまで。[`clear`] は、ほかのものを変えない。
+fn under<'a>(song: &'a [Placement], holes: &[Span]) -> &'a [Placement] {
+    let from = holes.iter().map(|(start, _)| *start).min();
+    let to = holes.iter().map(|(_, end)| *end).max();
+    let (Some(from), Some(to)) = (from, to) else {
+        return &[];
+    };
+    let first = song.partition_point(|own| {
+        look(1);
+        own.end <= from
+    });
+    let last = song.partition_point(|own| {
+        look(1);
+        own.start < to
+    });
+    let under = song.get(first..last).unwrap_or_default();
+    look(under.len());
+    under
 }
 
 /// `song` の `holes` (始まりの順で、重ならない) を空ける。
@@ -689,7 +608,7 @@ impl Project {
                 continue;
             };
             holes.sort_unstable();
-            let stay = track.song.iter();
+            let stay = under(&track.song, &holes).iter();
             let stay = stay.filter(|own| !gone.contains(&own.clip.id));
             let laid = clear(stay, &holes, ids)?;
             if !laid.removed.is_empty() {
