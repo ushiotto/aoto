@@ -34,6 +34,10 @@ fn swings(lfos: &[Lfo], face: &[ParamId]) -> Swings {
     Swings::of(lfos, face.iter().copied().map(target), rate())
 }
 
+fn signed(frames: usize) -> i64 {
+    i64::try_from(frames).expect("a short time")
+}
+
 /// 1 フレームに進む拍。
 fn pace(bpm: f64) -> f64 {
     bpm / 60.0 / f64::from(RATE)
@@ -145,7 +149,7 @@ fn curve(lfo: &Lfo, seconds: f64, beats: f64) -> f64 {
             // 0 から上がって、1/4 で 1、3/4 で -1。
             1.0 - 4.0 * ((phase + 0.25).rem_euclid(1.0) - 0.5).abs()
         }
-        _ => unreachable!("a shape with corners"),
+        _ => panic!("a shape with corners"),
     }
 }
 
@@ -158,7 +162,7 @@ fn ends(param: ParamId) -> (f64, f64, bool) {
         ParamId::WtPosition | ParamId::WtWarp | ParamId::AnResonance => (0.0, 1.0, false),
         ParamId::AnWidth => (0.02, 0.98, false),
         ParamId::AnCutoffHz => (20.0, 20_000.0, true),
-        other => unreachable!("{other} is not moved by notes"),
+        other => panic!("{other} is not moved by notes"),
     }
 }
 
@@ -290,7 +294,7 @@ proptest! {
         let mut own = Sway::IDLE;
         own.begin(&old, &birth.head(0, pace(bpm)));
         rows(&mut own, &old, birth.head(0, pace(bpm)), at, &[BATCH]);
-        let now = at as i64;
+        let now = signed(at);
         let last = own.now(at as u64);
         birth.retime(now, (pace(bpm), pace(next)));
         own.meet(&new, &birth.head(now, pace(next)));
@@ -301,13 +305,13 @@ proptest! {
         let mut twice = own;
         let whole = rows(&mut own, &new, birth.head(now, pace(next)), 1_000, &[BATCH]);
         let mut heard = rows(&mut twice, &new, birth.head(now, pace(next)), again, &[BATCH]);
-        let later = birth.head(now + again as i64, pace(next));
+        let later = birth.head(now + signed(again), pace(next));
         twice.meet(&new, &later);
         heard.extend(rows(&mut twice, &new, later, 1_000 - again, &[BATCH]));
         prop_assert_eq!(bits(&whole), bits(&heard));
         // つなぎ (5 ms) のあと。
-        let after = 240 + STEP as usize;
-        let late = birth.head(now + after as i64, pace(next));
+        let after = 240 + 16;
+        let late = birth.head(now + signed(after), pace(next));
         own.begin(&new, &late);
         prop_assert_eq!(bits(&whole[after..]), bits(&rows(&mut own, &new, late, 1_000 - after, &[BATCH])));
     }

@@ -398,9 +398,8 @@ fn a_stolen_note_goes_on_from_where_it_was() {
         start: LfoStart::Note,
         depths: vec![(ParamId::FmIndex, depth)],
     };
-    let full: Vec<Key> = (0..VOICES_PER_TRACK)
-        .map(|own| (40 + own as u8, own / 8, 64))
-        .collect();
+    let pitches = (40u8..).take(VOICES_PER_TRACK).enumerate();
+    let full: Vec<Key> = pitches.map(|(own, pitch)| (pitch, own / 8, 64)).collect();
     let new = (90, 9, 64);
     let more = [&full[..], &[new]].concat();
     let (still, deep, shallow) = (vec![], vec![lfo(0.8)], vec![lfo(0.2)]);
