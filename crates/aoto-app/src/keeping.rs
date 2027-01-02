@@ -3,9 +3,9 @@
 use std::sync::{Arc, Weak};
 
 use aoto_file::assets::{Kept, Seen};
-use aoto_file::Files;
+use aoto_file::{AssetFolder, Files};
 
-use crate::jobs::AssetsOf;
+use crate::jobs::{AssetsOf, Prepared};
 
 /// 文書の行き先と、そのフォルダ。
 #[derive(Clone)]
@@ -57,14 +57,24 @@ impl Keeping {
     }
 
     /// 文書が、別の行き先に移った。返したものは、アプリの錠を放してから手放す。
-    pub(crate) fn part(self) -> Parting {
+    pub(crate) fn part(self) -> Leaving {
         self.0.kept.leave();
-        Parting(self.0)
+        Leaving::Folder(Parting(self.0))
     }
 }
 
+/// アプリの錠を放してから手放すもの: 手放すときに、利用者のドライブに触る。[`crate::Withheld`] が運ぶ。
+#[expect(dead_code, reason = "中身は、手放すためだけに持つ")]
+pub(crate) enum Leaving {
+    Folder(Parting),
+    /// 別の場所への保存のために、錠を取る前に開いたフォルダ。断った保存でも、ここで閉じる。
+    Opened(Arc<AssetFolder>),
+    /// 確定しなかった仕事の、準備したもの。書きかけが消える。
+    Prepared(Box<Prepared>),
+}
+
 /// 移ったあとの、前の行き先のもの。手放すと、押さえを外して、フォルダを閉じる: 答えないドライブでは返らないことがあるので、
-/// アプリの錠の外で ([`crate::Withheld`] が運ぶ)。
+/// アプリの錠の外で ([`Leaving`])。
 pub(crate) struct Parting(Shared);
 
 impl Drop for Parting {
