@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::aftermath::Aftermath;
@@ -10,6 +12,7 @@ use crate::exits::Exits;
 use crate::history::{
     Dial, Grouping, History, InvalidHistory, Position, HISTORY_BYTE_BUDGET, MAX_GESTURE_BYTES,
 };
+use crate::identity::Identity;
 use crate::ids::{AssetId, HostRef, IdAllocator, LineHome, Revision, MAX_COUNTER};
 use crate::macros;
 use crate::macros::MacroTarget;
@@ -75,6 +78,19 @@ pub struct Session {
     /// [`Session::unjoined_steps`]。保存しない。
     #[serde(skip)]
     unjoined: u64,
+    /// [`Session::bar`]。保存しない。
+    #[serde(skip)]
+    barred: Barred,
+}
+
+/// いま片付けている中身。セッションの外で起きていることなので、比べるときは見ない。
+#[derive(Debug, Clone, Default)]
+struct Barred(BTreeSet<Identity>);
+
+impl PartialEq for Barred {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// 実行の途中の段が、これより大きくなったら、途中でも前と後の違いにする (バイト)。
@@ -151,6 +167,7 @@ impl Session {
             aftermath: Aftermath::default(),
             hands: LastHands::default(),
             unjoined: 0,
+            barred: Barred::default(),
         }
     }
 
@@ -168,6 +185,7 @@ impl Session {
             hands: LastHands::default(),
             aftermath: Aftermath::default(),
             unjoined: self.unjoined,
+            barred: self.barred.clone(),
         }
     }
 
@@ -339,6 +357,36 @@ impl Session {
         let current = self.project.assets.iter().map(|asset| &asset.source);
         let sources = current.chain(self.history.assets());
         sources.map(|source| source.content).collect()
+    }
+
+    /// `contents` のファイルを、いま片付けている: 空に戻すまで、それを指す編集は断る ([`CommandError::SoundLeaving`])。
+    ///
+    /// Undo / Redo は、断らない。履歴だけが指すものも、片付けるものに入りうるが、失うものはない。仕事の前から履歴にあるなら、ファイルは、
+    /// あれば仕事がそのまま使っていて (片付けるのは、仕事が置いたものだけ)、なければ、仕事がなかったときと同じ、ないまま。仕事の
+    /// あいだに履歴に入ったなら、1 度はプロジェクトが指していたので、呼び手が残す。
+    pub fn bar(&mut self, contents: BTreeSet<Identity>) {
+        self.barred = Barred(contents);
+    }
+
+    /// `edit` がする変更。片付けている中身を指すなら断る。変更が指す中身は、履歴が数えるのと同じところ ([`Change::assets`]) から見るので、
+    /// 音を指すコマンドを足しても、ここは漏れない。
+    fn planned(
+        &self,
+        edit: &Command,
+        next_id: &mut IdAllocator,
+    ) -> Result<Vec<Change>, CommandError> {
+        let planned = self.project.plan(edit, next_id)?;
+        // 抜くほうは、指さない。替えるほうは、替えたあとのものだけ。
+        let adds = |own: &&Change| !matches!(own, Change::AssetRemoved { .. });
+        let named = planned.iter().filter(adds);
+        let named = named.filter_map(|own| own.assets().into_iter().flatten().last());
+        for source in named {
+            if self.barred.0.contains(&source.content) {
+                let name = source.name.clone();
+                return Err(CommandError::SoundLeaving { name });
+            }
+        }
+        Ok(planned)
     }
 
     /// Undo できる回数。
@@ -663,7 +711,7 @@ impl Session {
         apply_all(&changes, &mut self.project, Direction::Forward)?;
         for Drawn { command, .. } in lines {
             let planned = match command.route() {
-                Route::Edit(edit) => self.project.plan(edit, &mut next_id),
+                Route::Edit(edit) => self.planned(edit, &mut next_id),
                 Route::Undo | Route::Redo | Route::Runtime(_) => Err(CommandError::NotAnEdit),
             };
             let applied = planned.and_then(|planned| {
@@ -738,7 +786,7 @@ impl Session {
         for (index, command) in commands.iter().enumerate() {
             let touched = hands_of(&self.project, index, command);
             let applied = match command.route() {
-                Route::Edit(edit) => self.project.plan(edit, &mut next_id).and_then(|planned| {
+                Route::Edit(edit) => self.planned(edit, &mut next_id).and_then(|planned| {
                     aftermath.note(&self.project, command, &planned);
                     apply_all(&planned, &mut self.project, Direction::Forward).map(|()| planned)
                 }),

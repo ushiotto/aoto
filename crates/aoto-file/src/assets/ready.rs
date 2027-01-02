@@ -51,7 +51,7 @@ impl<F: Files> Ready<F> {
     /// ([`AssetError::DestinationChanged`])。どちらも、何も名前を付けていない。名前を付けられない・書き出せないとき
     /// (付けた名前は取り下げる。それもできなければ、どこからも使われていない完全なファイルとして残りうる)。
     pub fn commit(self, folder: &AssetFolder) -> Result<Vec<LeftFile>, FileError> {
-        self.place(folder).map(Placed::keep)
+        self.place(folder).map(|mut placed| placed.keep())
     }
 
     /// [`Ready::commit`] と同じく名前を付けるが、参照を足すまでは、仮のもの: [`Placed::keep`] せずに手放すと、取り下げる。
@@ -60,6 +60,12 @@ impl<F: Files> Ready<F> {
     ///
     /// [`Ready::commit`] と同じ。
     pub fn place(self, folder: &AssetFolder) -> Result<Placed<F>, FileError> {
+        let (placed, done) = self.lay(folder);
+        done.map(|()| placed)
+    }
+
+    /// [`Ready::place`] と同じ。ただし、途中で失敗しても、そこまでに名前を付けたものを返す: 取り下げてよいかを、呼び手が決める。
+    pub fn lay(self, folder: &AssetFolder) -> (Placed<F>, Result<(), FileError>) {
         let Self {
             writing,
             pieces,
@@ -71,26 +77,10 @@ impl<F: Files> Ready<F> {
             put: Vec::new(),
             writing,
             left,
-            _held: held,
+            held,
         };
-        let Some(writing) = &mut placed.writing else {
-            return Ok(placed);
-        };
-        belongs(&writing.files, folder, writing.dir())?;
-        let acts = pieces.iter().map(|piece| writing.recheck(piece));
-        let acts = acts.collect::<Result<Vec<Act>, FileError>>()?;
-        for (piece, act) in pieces.iter().zip(acts) {
-            // 失敗したら、ここまでに付けた名前は、`placed` を手放すときに取り下げる。
-            writing.place(piece, act)?;
-            if let Some(sealed) = piece.sealed.clone().filter(|_| act != Act::Use) {
-                placed.put.push((piece.content, sealed));
-            }
-        }
-        if pieces.iter().any(|piece| piece.sealed.is_some()) {
-            let synced = writing.files.sync_dir(writing.place.dir());
-            synced.map_err(FileError::io(writing.place.dir().path()))?;
-        }
-        Ok(placed)
+        let done = placed.fill(&pieces, folder);
+        (placed, done)
     }
 }
 
@@ -105,37 +95,68 @@ pub struct Placed<F: Files> {
     // 手放す順: 名前 (`Drop`)、書きかけと排他、押さえ。
     writing: Option<Writing<F>>,
     left: Vec<LeftFile>,
-    _held: Held,
+    held: Held,
 }
 
 impl<F: Files> Placed<F> {
-    /// 名前を付けた先が、いまの `folder` か。
-    ///
-    /// # Errors
-    ///
-    /// 違うとき ([`AssetError::FolderChanged`])。
-    pub fn is_in(&self, folder: &AssetFolder) -> Result<(), FileError> {
-        match &self.writing {
-            Some(writing) => belongs(&writing.files, folder, writing.dir()),
-            None => Ok(()),
-        }
+    /// 仕事の押さえ。文書が引き継ぐ ([`super::Kept::take_over`])。
+    pub fn take_held(&mut self) -> Held {
+        std::mem::take(&mut self.held)
     }
 
-    /// 残す。参照を足したあとに呼ぶ。返すのは、写せなかったもの。
-    pub fn keep(mut self) -> Vec<LeftFile> {
+    /// 書きかけ `pieces` に、中身の名前を付ける。
+    fn fill(&mut self, pieces: &[Piece], folder: &AssetFolder) -> Result<(), FileError> {
+        let Some(writing) = &mut self.writing else {
+            return Ok(());
+        };
+        belongs(&writing.files, folder, writing.dir())?;
+        let acts = pieces.iter().map(|piece| writing.recheck(piece));
+        let acts = acts.collect::<Result<Vec<Act>, FileError>>()?;
+        for (piece, act) in pieces.iter().zip(acts) {
+            // 失敗したら、ここまでに付けた名前は、これを手放すときに取り下げる。
+            writing.place(piece, act)?;
+            if let Some(sealed) = piece.sealed.clone().filter(|_| act != Act::Use) {
+                self.put.push((piece.content, sealed));
+            }
+        }
+        if pieces.iter().any(|piece| piece.sealed.is_some()) {
+            let synced = writing.files.sync_dir(writing.place.dir());
+            synced.map_err(FileError::io(writing.place.dir().path()))?;
+        }
+        Ok(())
+    }
+
+    /// 取り下げずに残すものを決める: `named` は、もう誰かが指しているので、手放しても消さない。返すのは、手放すと消すもの。
+    pub fn spare(&mut self, named: &BTreeSet<Identity>) -> BTreeSet<Identity> {
+        self.put.retain(|(content, _)| !named.contains(content));
+        self.put.iter().map(|(content, _)| *content).collect()
+    }
+
+    /// 残す。参照を足したあとに呼ぶ。返すのは、写せなかったもの。フォルダの排他と押さえは、手放すまで持っている。
+    pub fn keep(&mut self) -> Vec<LeftFile> {
         self.put.clear();
+        self.take_left()
+    }
+
+    /// 写せなかったものを、取り出す。
+    pub fn take_left(&mut self) -> Vec<LeftFile> {
         std::mem::take(&mut self.left)
+    }
+
+    /// 残すと決めていないものを、いま取り下げる。フォルダの排他は、手放すまで持っている。
+    pub fn take_back(&mut self) {
+        let Some(writing) = &self.writing else { return };
+        for (content, sealed) in std::mem::take(&mut self.put) {
+            let name = OsString::from(asset_file_name(&content));
+            // 消せなければ、どこからも使われていない、完全なファイルとして残る (`asset-unused` に出る)。
+            let _ = removal::taken_back(&writing.files, writing.dir(), &name, &sealed);
+        }
     }
 }
 
 impl<F: Files> Drop for Placed<F> {
     fn drop(&mut self) {
-        let Some(writing) = &self.writing else { return };
-        for (content, sealed) in &self.put {
-            let name = OsString::from(asset_file_name(content));
-            // 消せなければ、どこからも使われていない、完全なファイルとして残る (`asset-unused` に出る)。
-            let _ = removal::taken_back(&writing.files, writing.dir(), &name, sealed);
-        }
+        self.take_back();
     }
 }
 

@@ -512,10 +512,10 @@ fn recorded_in_a_saved_song(desk: &mut Desk) -> Locked {
     locked
 }
 
-/// 録り終えたテイクは、だれも頼まなくても、ひとりでに曲へ入る。始まりは、曲のあるドライブに触らない: 答えないドライブでも、止まるのは
-/// この仕事だけで、演奏も編集も続く。確定は、ほかの取り込みと同じで、写し終えた音を置くところだけ触る。
+/// 録り終えたテイクは、だれも頼まなくても、ひとりでに曲へ入る。始まりも確定も、曲のあるドライブに触らない: 答えないドライブでも、
+/// 止まるのはこの仕事だけで、演奏も編集も続く。
 #[test]
-fn a_take_that_goes_in_by_itself_does_not_touch_the_drive_of_the_song_at_its_start() {
+fn a_take_that_goes_in_by_itself_does_not_touch_the_drive_of_the_song_under_the_lock() {
     let mut desk = Desk::new(Jobs::ByHand);
     let locked = recorded_in_a_saved_song(&mut desk);
     let mut scribing = desk.pen.lock().expect("lock").take().expect("scribing");
@@ -528,7 +528,7 @@ fn a_take_that_goes_in_by_itself_does_not_touch_the_drive_of_the_song_at_its_sta
     let work = desk.works.lock().expect("lock").remove(0);
     let finished = work.run();
     let (answer, commit) = locked.run(|| desk.app.execute_apart(finished));
-    assert!(!commit.is_empty(), "確定は、いまは触る");
+    assert_eq!(commit, [] as [Touch; 0], "確定");
     assert!(answer.wait().is_ok());
     assert!(desk.filled());
 }

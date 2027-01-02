@@ -68,6 +68,8 @@ impl App {
         } else {
             expected
         };
+        let going = self.going.of(&self.assets_of().shown());
+        self.document.bar(going);
         let held = self.hold_for(commands, gesture.as_deref());
         let since = self.document.session().position();
         let done = self.expect_edits(expected, commands).and_then(|()| {
@@ -101,6 +103,9 @@ impl App {
         if let Err(error) = done {
             self.give_back(held);
             return Err(error);
+        }
+        if let Some(running) = &mut self.jobs.running {
+            running.named.note(self.document.session().project());
         }
         if commands.contains(&Command::TransportStop) {
             self.sound.hush();

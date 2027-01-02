@@ -22,7 +22,7 @@ use aoto_core::{
     PadPlan, ParamHome, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan, RackRef,
     Track, TrackId, TrackRef, TrackRole, WaveTable,
 };
-use aoto_file::assets::{Placed, Task};
+use aoto_file::assets::Task;
 use aoto_file::library::{
     Entry, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse as Use,
 };
@@ -33,7 +33,8 @@ use aoto_ipc::{
     PresetSeen, PresetState, SoundDepth, SoundUse,
 };
 
-use crate::jobs::{AssetsOf, Disk, Stopped};
+use crate::jobs::{AssetsOf, Disk, Prepared, Stopped};
+use crate::placing::Made;
 use crate::preset_racks::{seat, turn, Base, Seat};
 use crate::Error;
 
@@ -156,34 +157,35 @@ impl Act {
 /// ライブラリから読んだ、当てるばかりのプリセット。
 pub(crate) struct PresetReady {
     pub(crate) preset: Preset,
-    /// 要る音。プロジェクトのフォルダに、もう置いてある。参照を足さずに手放せば、取り下げられる。
-    pub(crate) sounds: Option<(Vec<AssetSource>, Placed<Disk>)>,
+    /// 要る音。
+    pub(crate) sounds: Vec<AssetSource>,
     /// ライブラリのフォルダ。
     pub(crate) folder: String,
 }
 
-/// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に置く。
+/// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に写す。
 pub(crate) fn fetch(
     home: &LibraryHome,
     name: &str,
     folder: AssetsOf,
     task: Task<'_, Disk>,
-) -> Result<PresetReady, Error> {
+) -> Result<Made, Error> {
     let library = home.library()?;
     let preset = library.read(name)?;
     let wanted = preset.sounds();
-    let sounds = if wanted.is_empty() {
-        None
+    let (sources, sounds) = if wanted.is_empty() {
+        (Vec::new(), None)
     } else {
-        let folder = folder.find(&task.files)?;
-        let (sources, ready) = library.lend(task, &wanted, &folder)?;
-        Some((sources, ready.place(&folder)?))
+        let found = folder.find(&task.files)?;
+        let (sources, ready) = library.lend(task, &wanted, &found)?;
+        (sources, Some((folder, ready)))
     };
-    Ok(PresetReady {
+    let what = Prepared::Preset(Box::new(PresetReady {
         preset,
-        sounds,
+        sounds: sources,
         folder: shown(&library),
-    })
+    }));
+    Ok(Made { what, sounds })
 }
 
 fn shown(library: &Library) -> String {

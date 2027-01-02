@@ -105,7 +105,7 @@ impl App {
         self.begin(request, commit, Plan::Preset { home, name, folder })
     }
 
-    /// 読んだプリセットを、編集として当てる。音は、もう置いてある: 当てられなければ、手放して取り下げる。
+    /// 読んだプリセットを、編集として当てる。音は、もう置いてある。
     pub(crate) fn apply_preset(
         &mut self,
         name: String,
@@ -117,10 +117,6 @@ impl App {
             sounds,
             folder,
         } = ready;
-        let (sources, placed) = sounds.unzip();
-        if let Some(placed) = &placed {
-            placed.is_in(&self.asset_folder()?)?;
-        }
         let project = self.document.session().project();
         if spot.overwrites_an_edit(project, &preset) {
             let why = Stopped::ChainChanged;
@@ -130,13 +126,7 @@ impl App {
             name: name.clone(),
             why,
         };
-        let edits = presets::edits(
-            project,
-            spot,
-            &preset,
-            sources.as_deref().unwrap_or_default(),
-        )
-        .map_err(refused)?;
+        let edits = presets::edits(project, spot, &preset, &sounds).map_err(refused)?;
         let envelopes = presets::envelopes(project);
         let mut pulls = presets::pulls(project);
         if !edits.is_empty() {
@@ -149,9 +139,6 @@ impl App {
                 Error::Command(error) => refused(Misfit::Refused(presets::plainly(error))),
                 other => other,
             })?;
-        }
-        if let Some(placed) = placed {
-            placed.keep();
         }
         // 当てる編集は、エンベロープを足さない。減った分が、抜いたデバイスのもの。
         let project = self.document.session().project();

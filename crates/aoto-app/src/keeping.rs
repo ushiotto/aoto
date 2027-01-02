@@ -6,6 +6,7 @@ use aoto_file::assets::{Kept, Seen};
 use aoto_file::{AssetFolder, Files};
 
 use crate::jobs::{AssetsOf, Prepared};
+use crate::placing::Settled;
 
 /// 文書の行き先と、そのフォルダ。
 #[derive(Clone)]
@@ -18,6 +19,11 @@ impl Shared {
     /// 開き直して、いま持っているものと比べる ([`Kept::look`])。
     pub(crate) fn look(&self, files: &(impl Files + ?Sized)) -> Arc<Seen> {
         self.kept.look(files, || self.of.find(files))
+    }
+
+    /// [`Shared::look`] の、アプリの錠の中から待たないもの ([`Kept::look_now`])。
+    pub(crate) fn look_now(&self, files: &(impl Files + ?Sized)) {
+        self.kept.look_now(files, || self.of.find(files));
     }
 
     pub(crate) fn kept(&self) -> &Kept {
@@ -71,6 +77,8 @@ pub(crate) enum Leaving {
     Opened(Arc<AssetFolder>),
     /// 確定しなかった仕事の、準備したもの。書きかけが消える。
     Prepared(Box<Prepared>),
+    /// 仕事が置いた音。残さないものが消える。
+    Sounds(Box<Settled>),
 }
 
 /// 移ったあとの、前の行き先のもの。手放すと、押さえを外して、フォルダを閉じる: 答えないドライブでは返らないことがあるので、

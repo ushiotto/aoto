@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use super::{AssetFolder, Held, Looking};
 use crate::{FileError, Files};
@@ -91,26 +91,54 @@ impl Kept {
         files: &(impl Files + ?Sized),
         find: impl Fn() -> Result<AssetFolder, FileError>,
     ) -> Arc<Seen> {
-        // 繰り返すのは、開いているあいだに、ほかの見直しが持ち替えたときだけ: どちらが新しいか分からないので、開き直す。
+        // 押さえは待ってもらえるので、1 度で決まる。
         loop {
-            let (kept, turn) = self.now();
-            let found = Seen::of(files, find());
-            if self.has_left() {
-                return if kept.inside.is_open() {
-                    kept
-                } else {
-                    Arc::new(found)
-                };
-            }
-            if let Some(seen) = self.settle(&kept, turn, found) {
+            if let Some(seen) = self.look_with(files, &find, || Some(self.wait_for_held())) {
                 return seen;
             }
         }
     }
 
+    /// [`Kept::look`] と同じ。ただし、ほかの見直しが押さえを動かしている最中なら、待たずに、それに任せる。呼ぶ側の錠の中から。
+    pub fn look_now(
+        &self,
+        files: &(impl Files + ?Sized),
+        find: impl Fn() -> Result<AssetFolder, FileError>,
+    ) {
+        self.look_with(files, &find, || self.held_now());
+    }
+
+    /// `take` が押さえをくれなかったら `None`。
+    fn look_with<'a>(
+        &'a self,
+        files: &(impl Files + ?Sized),
+        find: &impl Fn() -> Result<AssetFolder, FileError>,
+        take: impl Fn() -> Option<MutexGuard<'a, Held>>,
+    ) -> Option<Arc<Seen>> {
+        // 繰り返すのは、開いているあいだに、ほかの見直しが持ち替えたときだけ: どちらが新しいか分からないので、開き直す。
+        loop {
+            let (kept, turn) = self.now();
+            let found = Seen::of(files, find());
+            if self.has_left() {
+                return Some(if kept.inside.is_open() {
+                    kept
+                } else {
+                    Arc::new(found)
+                });
+            }
+            if let Some(seen) = self.settle(take()?, (&kept, turn), found) {
+                return Some(seen);
+            }
+        }
+    }
+
     /// `turn` のときに持っていた `kept` を、開いて見えた `found` に合わせる。そのあいだに持ち替えられていたら、何もせず `None`。
-    fn settle(&self, kept: &Arc<Seen>, turn: u64, found: Seen) -> Option<Arc<Seen>> {
-        let mut held = self.held();
+    fn settle(
+        &self,
+        mut held: MutexGuard<'_, Held>,
+        (kept, turn): (&Arc<Seen>, u64),
+        found: Seen,
+    ) -> Option<Arc<Seen>> {
         if self.now().1 != turn {
             return None;
         }
@@ -149,9 +177,27 @@ impl Kept {
         (Arc::clone(&now.seen), now.turn)
     }
 
-    /// 押さえ。持っているあいだ、見直しは押さえを動かさない。
-    pub fn held(&self) -> MutexGuard<'_, Held> {
+    /// 押さえ。持っているあいだ、見直しは押さえを動かさない。見直しの途中なら待つので、呼ぶ側の錠の外で: 答えないドライブでは、終わらない。
+    pub fn wait_for_held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 押さえ。見直しの途中なら、待たずに `None`。
+    pub fn held_now(&self) -> Option<MutexGuard<'_, Held>> {
+        match self.held.try_lock() {
+            Ok(held) => Some(held),
+            Err(TryLockError::Poisoned(held)) => Some(held.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// 仕事が押さえていた `own` を引き継ぐ: 仕事が作ったフォルダを、文書がまだ押さえていないとき。もう押さえていれば、`own` は手放す。
+    /// 移すだけなので、フォルダを探しも開きもしない。見直しの途中なら待つので、呼ぶ側の錠の外で。
+    pub fn take_over(&self, own: Held) {
+        let mut held = self.wait_for_held();
+        if !held.holds() && !self.has_left() {
+            *held = own;
+        }
     }
 
     /// 文書が、別の行き先に移った。このあとの見直しは、何も持ち替えない。ディスクには触らない。
@@ -165,7 +211,7 @@ impl Kept {
 
     /// 押さえを手放す。ほかの片付けが、すぐに進める。見直しの途中なら、待たない: それが終わって、これを持つ者がいなくなったときに外れる。
     pub fn let_go(&self) {
-        if let Ok(mut held) = self.held.try_lock() {
+        if let Some(mut held) = self.held_now() {
             held.release();
         }
     }
@@ -277,6 +323,23 @@ mod tests {
         assert!(song.is_free(), "まだ見ていない");
         assert!(song.look(&kept).inside.is_open());
         assert!(!song.is_free());
+    }
+
+    /// 見直しの途中でも、呼ぶ側の錠の中からのものは、待たない (待てば、このテストは終わらない)。終われば、ふつうに押さえる。
+    #[test]
+    fn nothing_from_under_the_lock_waits_for_a_look_that_is_going_on() {
+        let song = Song::new("kept-going-on");
+        let kept = Kept::default();
+        let going = kept.wait_for_held();
+        assert!(kept.held_now().is_none());
+        kept.look_now(&Disk, || song.find());
+        kept.let_go();
+        assert_eq!(kept.now().1, 0, "任せた");
+        drop(going);
+        kept.look_now(&Disk, || song.find());
+        assert_eq!(kept.now().1, 1);
+        assert!(!song.is_free());
+        assert!(kept.held_now().is_some());
     }
 
     /// 開けなかっただけなら、押さえも、持っているフォルダも、手放さない。

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver};
 
-use aoto_app::{App, Finished, Work};
+use aoto_app::{App, Document, Finished, Work};
 use aoto_core::{asset_file_name, Command, Session};
 use aoto_file::{Identify, Identity};
 use aoto_ipc::Request;
@@ -22,6 +22,8 @@ const SOURCES: [&str; 3] = ["kick.wav", "hat.wav", "snare.wav"];
 #[derive(Debug, Clone)]
 enum Step {
     Import(usize),
+    /// 文書のフォルダにもうある音を、写さずに指す (`asset-add`)。仕事が置いて、まだ確定していないものも (1 つのセッションのときだけ)。
+    Name(usize),
     Edit(u32),
     Undo,
     Redo,
@@ -56,6 +58,7 @@ enum Step {
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         5 => (0..SOURCES.len()).prop_map(Step::Import),
+        3 => (0..SOURCES.len()).prop_map(Step::Name),
         2 => (60_u32..200).prop_map(Step::Edit),
         4 => Just(Step::Undo),
         2 => Just(Step::Redo),
@@ -144,6 +147,14 @@ impl Seat {
         let journal = app.view().recovery.first().map(|pending| pending.journal);
         let request = match step {
             Step::Import(source) => import(workspace.at(SOURCES[*source])),
+            Step::Name(source) => {
+                let bytes = std::fs::read(workspace.at(SOURCES[*source])).expect("read");
+                let folder = folder_of(app.document(), &self.recovery);
+                if !folder.join(asset_file_name(&Identity::of(&bytes))).exists() {
+                    return false;
+                }
+                dispatch(crate::placed::naming(&workspace.at(SOURCES[*source])))
+            }
             Step::Edit(bpm) => dispatch(Command::TempoSet {
                 bpm: f64::from(*bpm),
             }),
@@ -236,12 +247,20 @@ fn is_there(folder: &Path, content: &Identity) -> bool {
     })
 }
 
+/// プロジェクトファイル `song` の音のフォルダ。
+fn beside(song: &Path) -> PathBuf {
+    let name = song.file_name().expect("name").to_string_lossy();
+    song.with_file_name(format!("{name}.assets"))
+}
+
+/// 開いている文書の音のフォルダ。
+fn folder_of(document: &Document, recovery: &Path) -> PathBuf {
+    let staging = || recovery.join(format!("{}.assets", document.id()));
+    document.path().map_or_else(staging, beside)
+}
+
 /// 指されているものすべて: どこから、どのフォルダの、どの中身を。
 fn references(workspace: &Workspace, seats: &[Seat]) -> Vec<(String, PathBuf, BTreeSet<Identity>)> {
-    let beside = |song: &Path| {
-        let name = song.file_name().expect("name").to_string_lossy();
-        song.with_file_name(format!("{name}.assets"))
-    };
     let mut found = Vec::new();
     for song in SONGS {
         let path = workspace.at(song);
@@ -252,9 +271,7 @@ fn references(workspace: &Workspace, seats: &[Seat]) -> Vec<(String, PathBuf, BT
     for (index, seat) in seats.iter().enumerate() {
         let document = seat.app.as_ref().expect("running").document();
         let staging = |id: &str| seat.recovery.join(format!("{id}.assets"));
-        let folder = document
-            .path()
-            .map_or_else(|| staging(&document.id().to_string()), beside);
+        let folder = folder_of(document, &seat.recovery);
         let contents = document.session().asset_contents();
         found.push((format!("session {index}"), folder, contents));
         for entry in std::fs::read_dir(&seat.recovery)
@@ -336,7 +353,8 @@ proptest! {
         play(&workspace, &mut seats, &steps)?;
     }
 
-    /// 2 つのセッション (復旧用のフォルダは別か、同じ)。日はたたない: 見えない相手の記録は、隔離の 30 日が守る。
+    /// 2 つのセッション (復旧用のフォルダは別か、同じ)。日はたたない: 見えない相手の記録は、隔離の 30 日が守る。相手の仕事が
+    /// 置いて、まだ確定していない音を、手で指すこともしない: 取り下げる側からは見えない。
     #[test]
     fn two_sessions_never_lose_audio_that_either_uses(
         steps in prop::collection::vec((0_usize..2, step()), 0..40),
@@ -347,7 +365,7 @@ proptest! {
         let mut seats = [Seat::new(workspace.at("recovery")), Seat::new(workspace.at(second))];
         let steps: Vec<_> = steps
             .into_iter()
-            .filter(|(_, step)| !matches!(step, Step::Days(_)))
+            .filter(|(_, step)| !matches!(step, Step::Days(_) | Step::Name(_)))
             .collect();
         play(&workspace, &mut seats, &steps)?;
     }

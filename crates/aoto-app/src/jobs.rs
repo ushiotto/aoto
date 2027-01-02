@@ -70,6 +70,7 @@ use crate::imports::Landing;
 use crate::keeping::Shared;
 use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
+use crate::placing::{Copied, Laid, Made, Named};
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::several::Landings;
 use crate::table_cuts::{TableCutting, TableReady};
@@ -117,7 +118,7 @@ pub struct Work {
 /// 準備ですること。
 ///
 /// いまの文書のフォルダは、文書を開いているあいだ `App` が押さえている。写す先は、準備が書きはじめる前に自分でも押さえ、
-/// 確定するか手放すまで放さない ([`Ready`])。
+/// 確定のあと、アプリの錠が放されるまで放さない ([`crate::placing`])。
 pub(crate) enum Plan {
     Import {
         folder: AssetsOf,
@@ -146,7 +147,7 @@ pub(crate) enum Plan {
     },
     Bring {
         from: AssetFolder,
-        to: AssetFolder,
+        to: AssetsOf,
         contents: BTreeSet<Identity>,
     },
     /// 別の場所への保存: 保存先を読んで `belief` と比べてから、音声ファイルを写す。
@@ -247,16 +248,17 @@ impl AssetsOf {
     }
 }
 
-/// 準備できたもの。手放せば、書きかけは消える。
+/// 準備できたもの。曲のフォルダに置く音は、別に持つ ([`Made`])。
 pub(crate) enum Prepared {
     /// 音と、頼まれたなら、その中の打音の頭。
-    Import(AssetSource, Vec<u32>, Ready<Disk>),
+    Import(AssetSource, Vec<u32>),
     /// ファイルの順。
-    Several(Vec<AssetSource>, Ready<Disk>),
-    Locate(Located, Ready<Disk>),
-    /// 見つかったフォルダと、そこから写したもの。
-    Collect(PathBuf, Ready<Disk>),
-    Bring(Ready<Disk>),
+    Several(Vec<AssetSource>),
+    Locate(Located),
+    /// 見つかったフォルダ。
+    Collect(PathBuf),
+    Bring,
+    /// 置くのは、プロジェクトファイルと一緒。
     SaveAs(Target, Ready<Disk>),
     Verify(BTreeMap<Identity, AssetCheck>),
     Survey(Survey<Disk>),
@@ -266,7 +268,7 @@ pub(crate) enum Prepared {
     Library(Box<PresetReport>),
     Sounds(Box<SoundReport>),
     Preset(Box<PresetReady>),
-    Bounce(AssetSource, Ready<Disk>, Heard),
+    Bounce(AssetSource, Heard),
     TableCut(Box<TableReady>),
     MidiListing(Box<MidiListing>),
     MidiClip(Box<MidiClip>),
@@ -274,36 +276,15 @@ pub(crate) enum Prepared {
 }
 
 impl Prepared {
-    /// 文書のフォルダの音を、準備が押さえているか (写した・戻す・片付ける)。確定は、それを文書の押さえに引き継ぐ。
-    pub(crate) fn holds_sounds(&self) -> bool {
-        match self {
-            Self::Import(..)
-            | Self::Several(..)
-            | Self::Locate(..)
-            | Self::Collect(..)
-            | Self::Bring(_)
-            | Self::SaveAs(..)
-            | Self::Survey(_)
-            | Self::Restore(_)
-            | Self::Take(_)
-            | Self::Bounce(..) => true,
-            Self::Preset(ready) => ready.sounds.is_some(),
-            Self::TableCut(ready) => ready.made.is_some(),
-            Self::Verify(_)
-            | Self::Takes(_)
-            | Self::Library(_)
-            | Self::Sounds(_)
-            | Self::MidiListing(_)
-            | Self::MidiClip(_)
-            | Self::MidiWritten(_) => false,
-        }
+    /// 確定が、文書のフォルダの音を動かすか。動かす前に、文書のものとして押さえる。
+    pub(crate) const fn moves_sounds(&self) -> bool {
+        matches!(self, Self::SaveAs(..) | Self::Survey(_) | Self::Restore(_))
     }
 }
 
 /// 取り込む準備のできたテイク。
 pub(crate) struct TakeReady {
     pub(crate) source: AssetSource,
-    pub(crate) ready: Ready<Disk>,
     /// クリップにする周。テイクの全部なら `None`。
     pub(crate) turn: Option<TakeTurn>,
     /// 読んでから確定するまで、テイクを押さえておくもの。
@@ -312,11 +293,13 @@ pub(crate) struct TakeReady {
 
 /// 準備の終わった仕事。[`crate::App::execute`] に渡すと、確定する (か、やめた・失敗したことが記録される)。
 ///
-/// 渡さずに手放すと、書きかけは消えるが、`App` は仕事が進んでいると思ったままになる。
+/// 渡さずに手放すと、`App` は仕事が進んでいると思ったままになる。置いた音は、残る: もう指されているかもしれない。
 #[must_use = "App::execute に渡すまで、仕事は終わらない"]
 pub struct Finished {
     pub(crate) id: JobId,
     pub(crate) outcome: Result<Prepared, Error>,
+    /// 準備が置いた音。準備が失敗していても、途中まで置いたもの。
+    pub(crate) sounds: Option<Laid>,
 }
 
 impl Finished {
@@ -334,11 +317,12 @@ impl Work {
         self.id
     }
 
-    /// 準備を、前に済ませた `prepared` で済ませる。
-    pub(crate) fn with(self, prepared: Prepared) -> Finished {
-        Finished {
+    /// 準備を、前に済ませた `made` で済ませる。
+    pub(crate) fn with(self, made: Made) -> Copied {
+        Copied {
             id: self.id,
-            outcome: Ok(prepared),
+            files: self.files,
+            outcome: Ok(made),
         }
     }
 
@@ -346,6 +330,11 @@ impl Work {
     ///
     /// 中で panic しても、失敗した仕事として返る (進んでいる仕事が、いつまでも残らない)。
     pub fn run(self) -> Finished {
+        self.prepare().placed()
+    }
+
+    /// [`Work::run`] の、音を置く前まで。続けるには [`Copied::placed`]。
+    pub fn prepare(self) -> Copied {
         let Self {
             id,
             files,
@@ -353,41 +342,45 @@ impl Work {
             plan,
         } = self;
         let task = Task {
-            files,
+            files: Arc::clone(&files),
             wait: LOCK_WAIT,
             progress: &progress,
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| plan.prepare(task, &progress)));
         let outcome = outcome.unwrap_or(Err(Error::JobBroke));
-        Finished { id, outcome }
+        Copied { id, files, outcome }
     }
 }
 
 impl Plan {
     /// `job` は、`task` のものと同じ。
-    fn prepare(self, task: Task<'_, Disk>, job: &Arc<Progress>) -> Result<Prepared, Error> {
-        Ok(match self {
+    fn prepare(self, task: Task<'_, Disk>, job: &Arc<Progress>) -> Result<Made, Error> {
+        let with = |what, of, ready| Made {
+            what,
+            sounds: Some((of, ready)),
+        };
+        let what = match self {
             Self::Import {
                 folder,
                 path,
                 seen,
                 hits,
             } => {
-                let folder = folder.find(&task.files)?;
+                let found = folder.find(&task.files)?;
                 let (held, seen) = (Held::default(), seen.as_ref());
-                if hits {
-                    let (source, hits, ready) =
-                        assets::prepare_import_with_hits(task, &folder, held, &path, seen)?;
-                    return Ok(Prepared::Import(source, hits, ready));
-                }
-                let (source, ready) = assets::prepare_import(task, &folder, held, &path, seen)?;
-                Prepared::Import(source, Vec::new(), ready)
+                let (source, hits, ready) = if hits {
+                    assets::prepare_import_with_hits(task, &found, held, &path, seen)?
+                } else {
+                    let (source, ready) = assets::prepare_import(task, &found, held, &path, seen)?;
+                    (source, Vec::new(), ready)
+                };
+                return Ok(with(Prepared::Import(source, hits), folder, ready));
             }
             Self::Several { folder, files } => {
-                let folder = folder.find(&task.files)?;
+                let found = folder.find(&task.files)?;
                 let held = Held::default();
-                let (sources, ready) = assets::prepare_import_several(task, &folder, held, &files)?;
-                Prepared::Several(sources, ready)
+                let (sources, ready) = assets::prepare_import_several(task, &found, held, &files)?;
+                return Ok(with(Prepared::Several(sources), folder, ready));
             }
             Self::Locate {
                 folder,
@@ -395,16 +388,10 @@ impl Plan {
                 wanted,
                 replace,
             } => {
-                let folder = folder.find(&task.files)?;
-                let (located, ready) = assets::prepare_locate(
-                    task,
-                    &folder,
-                    Held::default(),
-                    &path,
-                    &wanted,
-                    replace,
-                )?;
-                Prepared::Locate(located, ready)
+                let found = folder.find(&task.files)?;
+                let (located, ready) =
+                    assets::prepare_locate(task, &found, Held::default(), &path, &wanted, replace)?;
+                return Ok(with(Prepared::Locate(located), folder, ready));
             }
             Self::Collect { from, to, contents } => {
                 let from = AssetFolder::at(&task.files, &from)?;
@@ -412,17 +399,15 @@ impl Plan {
                     let missing = std::io::ErrorKind::NotFound.into();
                     return Err(FileError::io_at(&from.path())(missing).into());
                 }
-                let to = to.find(&task.files)?;
-                let ready = assets::prepare_bring(task, &from, &to, Held::default(), &contents)?;
-                Prepared::Collect(from.path(), ready)
+                let found = to.find(&task.files)?;
+                let ready = assets::prepare_bring(task, &from, &found, Held::default(), &contents)?;
+                return Ok(with(Prepared::Collect(from.path()), to, ready));
             }
-            Self::Bring { from, to, contents } => Prepared::Bring(assets::prepare_bring(
-                task,
-                &from,
-                &to,
-                Held::default(),
-                &contents,
-            )?),
+            Self::Bring { from, to, contents } => {
+                let found = to.find(&task.files)?;
+                let ready = assets::prepare_bring(task, &from, &found, Held::default(), &contents)?;
+                return Ok(with(Prepared::Bring, to, ready));
+            }
             Self::SaveAs {
                 path,
                 belief,
@@ -455,7 +440,7 @@ impl Plan {
                 };
                 let is_purge = purging.is_some();
                 if let Some(own) = purging {
-                    let mut held = own.kept().held();
+                    let mut held = own.kept().wait_for_held();
                     assets::may_purge(&task.files, &folder, &mut held, &references)?;
                 }
                 let survey = assets::prepare_survey(task, &folder, &references.keep, is_purge)?;
@@ -467,7 +452,7 @@ impl Plan {
                 take,
                 lap,
             } => {
-                let folder = folder.find(&task.files)?;
+                let found = folder.find(&task.files)?;
                 let hold = takes.hold(&take)?;
                 let stored = hold.take();
                 if stored.frames == 0 {
@@ -476,30 +461,26 @@ impl Plan {
                 let name = recording::sound_name(&stored.about.track_name);
                 let turn = recording::picked(stored, lap)?;
                 let (source, ready) =
-                    assets::prepare_take(task, &folder, Held::default(), hold.sound()?, &name)?;
-                Prepared::Take(Box::new(TakeReady {
-                    source,
-                    ready,
-                    turn,
-                    hold,
-                }))
+                    assets::prepare_take(task, &found, Held::default(), hold.sound()?, &name)?;
+                let take = TakeReady { source, turn, hold };
+                return Ok(with(Prepared::Take(Box::new(take)), folder, ready));
             }
             Self::Sounds { home, path } => {
                 Prepared::Sounds(Box::new(sounds::remove(&home, &task, &path)?))
             }
             Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
             Self::Preset { home, name, folder } => {
-                Prepared::Preset(Box::new(fetch(&home, &name, folder, task)?))
+                return fetch(&home, &name, folder, task);
             }
             Self::Bounce {
                 folder,
                 performance,
             } => {
-                let folder = folder.find(&task.files)?;
-                let (source, ready, heard) = performance.write((task, job), &folder)?;
-                Prepared::Bounce(source, ready, heard)
+                let found = folder.find(&task.files)?;
+                let (source, ready, heard) = performance.write((task, job), &found)?;
+                return Ok(with(Prepared::Bounce(source, heard), folder, ready));
             }
-            Self::TableCut(cutting) => Prepared::TableCut(Box::new(cutting.run(task)?)),
+            Self::TableCut(cutting) => return cutting.run(task),
             Self::Midi { path, want, meter } => want.read(&path, meter, task.progress)?,
             Self::MidiExport(writing) => {
                 Prepared::MidiWritten(Box::new(writing.run(task.files, task.progress)?))
@@ -514,7 +495,8 @@ impl Plan {
                     assets::prepare_restore(task, &folder, Held::default(), batch.as_deref())?;
                 Prepared::Restore(found)
             }
-        })
+        };
+        Ok(what.into())
     }
 }
 
@@ -623,7 +605,7 @@ pub enum Stopped {
     )]
     SamplerChanged,
     #[error(
-        "the track was edited meanwhile, and replacing it would have thrown that edit away, so nothing was changed: bounce it again"
+        "the track was edited meanwhile, and replacing it would have thrown that edit away, so the project was left as it is: bounce it again"
     )]
     SourceEdited,
     #[error("the scene it was for was removed, so nothing was added")]
@@ -649,6 +631,8 @@ pub(crate) struct Running {
     /// 頼まれたときの文書と、その場所。
     pub(crate) document: DocumentId,
     pub(crate) path: Option<PathBuf>,
+    /// 確定しなくても、取り下げない音。
+    pub(crate) named: Named,
     pub(crate) stopped: Option<Stopped>,
 }
 

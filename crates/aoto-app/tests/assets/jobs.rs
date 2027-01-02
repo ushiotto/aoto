@@ -1066,11 +1066,11 @@ fn a_destination_that_changed_after_it_was_checked_is_not_referenced() {
         .join(asset_file_name(&Identity::of(&bytes)));
     std::fs::write(&there, &bytes).expect("write");
     let (_, work) = scene.begin();
-    let finished = work.run();
+    let copied = work.prepare();
     let other = long_wav(9, 5_000);
     assert_eq!(other.len(), bytes.len());
     std::fs::write(&there, &other).expect("write");
-    scene.app.execute(finished).expect_err("it changed");
+    scene.app.execute(copied.placed()).expect_err("it changed");
     assert_eq!(scene.project().assets.len(), 2);
     assert_eq!(std::fs::read(&there).expect("read"), other);
     assert_no_leftovers(&tree(&scene.workspace.dir), "changed");
@@ -1082,13 +1082,31 @@ fn a_folder_that_was_swapped_meanwhile_gets_no_reference() {
     let mut scene = Scene::new(Kind::Import, 5_000);
     let folder = scene.workspace.at(FOLDER);
     let (_, work) = scene.begin();
-    let finished = work.run();
+    let copied = work.prepare();
     std::fs::rename(&folder, scene.workspace.at("moved")).expect("rename");
     std::fs::create_dir(&folder).expect("dir");
-    scene.app.execute(finished).expect_err("another folder");
+    scene
+        .app
+        .execute(copied.placed())
+        .expect_err("another folder");
     assert_eq!(scene.project().assets.len(), 2);
     assert_eq!(scene.workspace.wavs(FOLDER), 0);
     assert_no_leftovers(&tree(&scene.workspace.dir), "swapped");
+}
+
+/// 置いたあとで替わったフォルダには、気付かずに参照を足す。答えが、足りない音だと言う: 保存した曲の音を、あとで動かしたときと同じ。
+#[test]
+fn a_folder_that_was_swapped_after_the_sound_was_placed_is_told_in_the_answer() {
+    let mut scene = Scene::new(Kind::Import, 5_000);
+    let folder = scene.workspace.at(FOLDER);
+    let (_, work) = scene.begin();
+    let finished = work.run();
+    std::fs::rename(&folder, scene.workspace.at("moved")).expect("rename");
+    std::fs::create_dir(&folder).expect("dir");
+    let view = scene.app.execute(finished).expect("added");
+    assert_eq!(states(&view), [aoto_ipc::AssetStatus::Missing; 3]);
+    assert_eq!(scene.workspace.wavs("moved"), 3);
+    assert_no_leftovers(&tree(&scene.workspace.dir), "swapped later");
 }
 
 /// 使われているかは、移す直前に数え直す: 調べているあいだに使われはじめたファイルは、並べないし、移さない。
