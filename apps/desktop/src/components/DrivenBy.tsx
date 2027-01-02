@@ -1,6 +1,7 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useMemo, type ComponentProps, type ReactNode } from "react";
 import { Beaten, Driven, Swung, Turned } from "../hooks/useDriven";
 import { useHeard } from "../hooks/useHeard";
+import { Moving, useMovingFeed } from "../hooks/useMoving";
 import { PadUnder, SourceUnder } from "../hooks/usePadUnder";
 import { OutputRate } from "../hooks/useLoopHits";
 import { beatens, drives } from "../logic/driven";
@@ -26,6 +27,8 @@ interface Props {
  */
 export function DrivenBy({ view, audio, landing, sourced, children }: Props) {
   const heard = useHeard(view);
+  const feed = useMovingFeed();
+  const moving = useMemo(() => ({ document: view.document, feed }), [view.document, feed]);
   return (
     <Driven value={drives(view, heard)}>
       <Swung value={{ view, swings: swingsOf(view, heard) }}>
@@ -33,7 +36,9 @@ export function DrivenBy({ view, audio, landing, sourced, children }: Props) {
           <Beaten value={beatens(view, heard)}>
             <OutputRate value={audio?.stream?.sample_rate ?? null}>
               <PadUnder value={landing}>
-                <SourceUnder value={sourced}>{children}</SourceUnder>
+                <SourceUnder value={sourced}>
+                  <Moving value={moving}>{children}</Moving>
+                </SourceUnder>
               </PadUnder>
             </OutputRate>
           </Beaten>

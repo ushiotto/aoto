@@ -191,6 +191,8 @@ const fake: typeof Api = {
     handler(metersNow(stage()));
     return Promise.resolve(() => {});
   },
+  onMoving: () => Promise.resolve(() => {}),
+  wantMoving: () => Promise.resolve(),
   // 撮影では、窓を閉じる操作はキー (⌘W) から始める。アプリからの知らせは来ない。
   onCloseRequested: () => Promise.resolve(() => {}),
 
@@ -223,6 +225,8 @@ export const {
   onSamplesChanged,
   onSoundsSeen,
   onMeters,
+  onMoving,
+  wantMoving,
   onFileDrag,
   onCloseRequested,
   execute,
