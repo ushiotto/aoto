@@ -357,6 +357,7 @@ impl Lists {
             id: _,
             shape: _,
             rate: _,
+            start: _,
             phase: _,
             seed: _,
             targets,

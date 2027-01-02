@@ -1,6 +1,7 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import { cmd, key, option, pointer, shiftCmd, TAB_THEN_ENTER, type Operation, type Produces } from "./keyPress";
+import { cmd, key, option, shiftCmd, type Operation, type Produces } from "./keyPress";
+import { pointer, TAB_THEN_ENTER } from "./keyRow";
 import { turns } from "./keyTurns";
 import { SIGHT_KEYS, SIGHTS } from "./keymapSight";
 import { SIGNATURES } from "./keymapSignature";

@@ -1,5 +1,5 @@
 // キーの無い操作のうち、トラックのバウンス (src/logic/keylessRecording.ts の続き)。
-import { request, screenOnly } from "./keyPress";
+import { request, screenOnly } from "./keyRow";
 
 const CHOICE = "何をどう書くかを選ぶだけで、まだ何も送らない (CLI では、aoto bounce の引数)";
 

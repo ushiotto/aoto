@@ -53,6 +53,17 @@
   align-items: center;
 }
 
+.key-kind {
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+  border-radius: 0;
+}
+
 .key-panel {
   display: grid;
   gap: 8px;

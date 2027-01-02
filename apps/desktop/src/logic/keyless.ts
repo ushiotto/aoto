@@ -1,15 +1,15 @@
 // キーボードの操作の登録簿 (src/logic/keymap.ts) のうち、キーの無い行: 画面のボタン・つまみ・ノート。
 // ショートカットの一覧に、キーボードでの行き方と、同じことをする CLI が出る。
-import { button, pointer, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
-import { addGroup, addReturn } from "./routing";
+import { SELECTED } from "./keySelected";
+import { VALUES } from "./keyValues";
+import type { Operation } from "./keyPress";
+import { pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 import { PRESETS } from "./keylessPresets";
 import { RACKS } from "./keylessRacks";
 import { RECORDING } from "./keylessRecording";
 import { SOUNDS } from "./keylessSounds";
 import { NOTE_POINTERS } from "./keymapNotes";
 import { PARTS } from "./keymapParts";
-import { addAudioTrack, addScene, addTrack, stepTempo } from "./trackCommands";
-import { START, stepNumerator, STOP, toggleClick, toggleLoop } from "./transport";
 
 /** メトロノームの設定の欄にあるボタンへの行き方。 */
 const IN_CLICK_PANEL = `「メトロノームの設定」を開き、${TAB_THEN_ENTER}`;
@@ -28,33 +28,9 @@ export const KEYLESS = [
   ...PRESETS,
   ...RACKS,
   ...PARTS,
-  // ---- キーの無い操作 (ボタン)。値が決まっているので、あとからキーを付けられる ----
-  button("tempo_up", "テンポを 1 上げる", ["tempo_set"], stepTempo(1)),
-  button("tempo_down", "テンポを 1 下げる", ["tempo_set"], stepTempo(-1)),
-  button("transport_start", "再生する (再生中は、いまの位置から鳴らし直す)", ["transport_start"], START),
-  button("transport_stop", "止める (止まっているときは、頭に戻す)", ["transport_stop"], STOP),
-  button("loop_toggle", "ループを入れる・切る", ["loop_set_enabled"], toggleLoop),
-  button("metronome_toggle", "メトロノームを入れる・切る", ["metronome_set_enabled"], toggleClick),
-  button("signature_up", "拍子の分子を 1 上げる", ["time_signature_set"], stepNumerator(1)),
-  button("signature_down", "拍子の分子を 1 下げる", ["time_signature_set"], stepNumerator(-1)),
-  button("track_add", "トラックを足す", ["track_add"], addTrack),
-  button(
-    "audio_track_add",
-    "オーディオトラックを足す (音声ファイルをクリップとして鳴らす)",
-    ["audio_track_add"],
-    addAudioTrack,
-  ),
-  button("return_add", "リターンを足す (センドを受けるトラック)", ["return_add"], addReturn),
-  button("group_add", "グループを足す (ほかのトラックを集めるトラック)", ["group_add"], addGroup),
-  button("scene_add", "シーンを足す", ["scene_add"], addScene),
+  ...VALUES,
+  ...SELECTED,
   // ---- キーが値を決められない操作 (対象や値は、押したボタン・ポインターの位置で決まる) ----
-  pointer(
-    "slot_click",
-    "クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ)",
-    ["clip_launch", "track_stop", "track_stop_now"],
-    TAB_THEN_ENTER,
-  ),
-  pointer("scene_launch", "シーンを鳴らす", ["scene_launch"], TAB_THEN_ENTER),
   pointer("track_rename", "トラックの名前を変える", ["track_rename"], "トラック名へ Tab で移り、Enter か {rename}"),
   pointer("device_param", "音作りの値を変える (音源、歪み、フィルター、音量)", ["device_set_param"], TAB_THEN_ENTER),
   pointer(
@@ -99,10 +75,6 @@ export const KEYLESS = [
   pointer("follow_count", "フォローアクションの間隔を変える", ["clip_set_follow"], IN_FOLLOW_PANEL),
   pointer("loop_range", "ループの範囲を変える", ["loop_set"], "範囲の入力欄へ Tab で移り、書いて Enter"),
   pointer("track_mix", "トラックの音量とパンを変える", ["track_set_mix"], TAB_THEN_ENTER),
-  pointer("track_mute", "トラックをミュートする・戻す", ["track_set_mute"], TAB_THEN_ENTER),
-  pointer("track_solo", "トラックをソロにする・戻す", ["track_set_solo"], TAB_THEN_ENTER),
-  pointer("track_off", "トラックをオフにする (音も計算も止める)・戻す", ["track_set_off"], TAB_THEN_ENTER),
-  pointer("track_arm", "トラックを、MIDI の入力と録音の対象にする・外す", ["track_set_arm"], TAB_THEN_ENTER),
   pointer(
     "track_output",
     "出力の先 (マスターかグループ) を選ぶ",

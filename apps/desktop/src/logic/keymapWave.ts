@@ -1,5 +1,6 @@
 // 波形の見ている範囲のキー (src/logic/keymap.ts の表の一部)。範囲は画面だけのもので、アプリには何も送らない。
-import { key, screenOnly, shift, type Operation } from "./keyPress";
+import { key, shift, type Operation } from "./keyPress";
+import { screenOnly } from "./keyRow";
 import { local } from "./localOps";
 
 const SIGHT = "波形のどこを見ているかは、画面だけの状態 (スクロールと同じ)";

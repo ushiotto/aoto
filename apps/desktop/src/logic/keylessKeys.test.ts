@@ -7,6 +7,7 @@ test("changing, taking and resetting a key are complete rows, and need no key th
   expect(KEY_CHANGES.map(({ id, produces, chords }) => [id, produces, chords])).toMatchObject([
     ["key_change", { ops: ["keys_set"] }, []],
     ["key_take", { ops: ["keys_set", "keys_reset"] }, []],
+    ["key_find", { kind: "ui" }, []],
     ["key_reset", { ops: ["keys_reset"] }, []],
   ]);
 });

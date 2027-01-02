@@ -518,6 +518,14 @@ export const CLI_ORDER = {
       "shape"
     ]
   },
+  "lfo_set_start": {
+    "flags": [],
+    "words": [
+      "track",
+      "lfo",
+      "start"
+    ]
+  },
   "loop_set": {
     "flags": [],
     "words": [
@@ -1318,6 +1326,7 @@ export const MERGES = [
   "lfo_set_rate",
   "lfo_set_seed",
   "lfo_set_shape",
+  "lfo_set_start",
   "loop_set",
   "loop_set_enabled",
   "macro_set",

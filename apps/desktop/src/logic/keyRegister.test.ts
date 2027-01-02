@@ -4,7 +4,7 @@ import type { Operation } from "./keyPress";
 import { OPERATIONS } from "./keymap";
 import { keyRegister } from "./keyRegister";
 
-const withKeys = OPERATIONS.filter(({ chords }) => chords.length > 0);
+const withKeys = OPERATIONS.filter(({ areas }) => areas.length > 0);
 const counted = (why: NonNullable<Operation["fixed"]> | "free") =>
   withKeys.filter(({ fixed = "free" }) => fixed === why).length;
 
@@ -15,6 +15,6 @@ test("the list that the app and the CLI read is the one made from the registry",
   ).toMatchFileSnapshot("../../../../crates/aoto-file/src/keys/register.json");
 });
 
-test("162 operations can have other keys, and the others say why not", () => {
-  expect([counted("free"), counted("menu"), counted("dialog")]).toEqual([162, 1, 5]);
+test("222 operations can have other keys, and the others say why not", () => {
+  expect([counted("free"), counted("menu"), counted("dialog")]).toEqual([222, 1, 5]);
 });

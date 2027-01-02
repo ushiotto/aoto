@@ -1,6 +1,6 @@
 // 押して回るテスト (src/test/operationScreens.ts) の画面のうち、録音のものと、曲の画面、音の書き出し、バウンス。
 import { act, fireEvent } from "@testing-library/react";
-import { external } from "./appHarness";
+import { external, tellJob, tellMeters } from "./appHarness";
 import { recordingBecomes } from "./recordingHarness";
 import { kept, monitored, openEmptySlot, openTakes, recording, takeResult } from "./recordingScene";
 import { view } from "./fixtures";
@@ -18,6 +18,18 @@ export const RECORDING_SCREENS: Record<string, () => Promise<unknown>> = {
     await press("音声の設定");
     await press("Input");
     await button("テイク…");
+  },
+  "a job that runs, and the loudness of the master": async () => {
+    tellJob({ id: "00000000000000b1.3", kind: "import", state: "running", done_bytes: 1, total_bytes: 4 });
+    const silent = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 } as const;
+    const loudness = { momentary_lufs: -9, short_term_lufs: -10, integrated_lufs: -11, true_peak_db: 0, missing_ms: 0 };
+    await tellMeters({
+      tracks: [],
+      master: { ...silent, peak_db: [null, null], rms_db: [null, null] },
+      reductions: [],
+      loudness,
+    });
+    await button("マスターの大きさを測り直す");
   },
   "the punch range": async () => {
     await press("パンチの範囲");

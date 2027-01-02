@@ -6,13 +6,18 @@
 //!
 //! 音源はチェーンの頭にあるので、時計は遅らせずに読む。読み方とつなぎ方は、チェーンのデバイスの値と同じ ([`Cursor`]、[`Smoothed`])。
 //!
+//! ノートの頭から始まる LFO だけは、別: 発音が、ここで書いた値に、自分の揺れを足して聞く ([`super::sway`])。そのあいだは、値が動いて
+//! いなくても書く。
+//!
 //! 何も動いていなければ、何も書かない: 発音は、最後に聞いた値 (なければ、ノートを始めたときのつまみの値) のまま鳴る。
 
 use std::ops::Range;
 
 use aoto_core::{Automated, DeviceId, ParamId, ParamValue, SampleRate, Track};
 
+use super::amp::BATCH;
 use super::source::Source;
+use super::sway::{Swell, Swings, Tide};
 use crate::chain::Smoothed;
 use crate::envelope::{glide, Cursor, Drive, Pace, Page, TrackLanes, RUN, SHORTEST};
 use crate::lfo::TrackMods;
@@ -44,11 +49,19 @@ struct Dial {
 pub(crate) struct Dials {
     device: Option<DeviceId>,
     own: Vec<Dial>,
-    /// どれかを指す線か LFO があるか。
+    /// どれかを指す線か、トラックの時計で回る LFO があるか。
     driven: bool,
+    /// ノートの頭から始まる LFO。動く値のない音源では `None`。
+    swings: Option<Swings>,
 }
 
 impl Dials {
+    /// 発音が聞く、ノートの頭から始まる LFO。`pace` は、いま 1 フレームに進む拍。
+    pub(crate) fn tide(&self, pace: f64) -> Option<Tide<'_>> {
+        let swings = self.swings.as_ref()?;
+        Some(Tide { swings, pace })
+    }
+
     pub(crate) fn of(
         track: &Track,
         source: &Source,
@@ -83,6 +96,11 @@ impl Dials {
             device: Some(device.id),
             own: params.iter().filter_map(dial).collect(),
             driven: params.iter().any(moves),
+            swings: Some(Swings::of(
+                &track.lfos,
+                params.iter().copied().map(target),
+                rate,
+            )),
         }
     }
 }
@@ -146,11 +164,11 @@ impl Moving {
         }
     }
 
-    /// ブロックの `len` フレームの値を `trails` に書く。動いているものがなければ、書かずに `None`。
+    /// ブロックの `len` フレームの値を `trails` に書く。動いているものがなく、発音が自分で揺れてもいない (`swaying`) なら、書かずに `None`。
     pub(crate) fn write<'a>(
         &mut self,
         dials: &Dials,
-        drive: Option<&Drive<'_>>,
+        (drive, swaying): (Option<&Drive<'_>>, bool),
         trails: &'a mut Trails,
         len: usize,
     ) -> Option<Moves<'a>> {
@@ -163,8 +181,17 @@ impl Moving {
         }
         let drive = drive.filter(|_| dials.driven);
         let moves = |hand: &Hand| hand.cursor.is_driven() || hand.value.ramping();
-        if dials.own.is_empty() || (drive.is_none() && !self.hands.iter().flatten().any(moves)) {
+        let still = drive.is_none() && !self.hands.iter().flatten().any(moves);
+        let first = dials.own.first()?.param;
+        if still && !swaying {
             return None;
+        }
+        if still {
+            for (hand, trail) in self.hands.iter().flatten().zip(&mut trails.0) {
+                let trail = trail.get_mut(..len).unwrap_or_default();
+                trail.fill(hand.value.current());
+            }
+            return Some(trails.moves(first, len));
         }
         let mut at = 0;
         while at < len {
@@ -193,18 +220,20 @@ impl Moving {
             at += count;
             fresh = false;
         }
-        let first = dials.own.first()?.param;
         Some(trails.moves(first, len))
     }
 }
 
-/// 動く値の、ブロックのフレームごとの値を書くところ。
-pub(crate) struct Trails([Vec<f64>; MAX_DIALS]);
+/// 動く値の、ブロックのフレームごとの値を書くところ。うしろは、FM の、細かいずれまで掛けた比。
+pub(crate) struct Trails([Vec<f64>; MAX_DIALS], Vec<f64>);
 
 impl Trails {
     /// `frames` フレームまでのブロックのための置き場。確保する。
     pub(crate) fn new(frames: usize) -> Self {
-        Self(std::array::from_fn(|_| vec![0.0; frames]))
+        Self(
+            std::array::from_fn(|_| vec![0.0; frames]),
+            vec![0.0; frames],
+        )
     }
 
     /// `first` から始まる値を持つ音源の値として読む。
@@ -229,17 +258,20 @@ impl Trails {
 
     /// FM の値として読む: 高さの比に、細かいずれをかけておく。
     fn bending(&mut self, len: usize) -> Bending<'_> {
-        let [ratio, fine, index] = &mut self.0;
+        let Self([plain, fine, index], bent) = self;
         let mut last = (0.0_f64, 1.0);
-        for (ratio, cents) in ratio.iter_mut().zip(fine.iter()).take(len) {
+        let places = bent.iter_mut().zip(plain.iter()).zip(fine.iter());
+        for ((bent, plain), cents) in places.take(len) {
             if cents.to_bits() != last.0.to_bits() {
                 last = (*cents, detune(*cents));
             }
-            *ratio *= last.1;
+            *bent = *plain * last.1;
         }
         Bending {
-            ratio: ratio.get(..len).unwrap_or_default(),
+            ratio: bent.get(..len).unwrap_or_default(),
             index: index.get(..len).unwrap_or_default(),
+            plain: plain.get(..len).unwrap_or_default(),
+            fine: fine.get(..len).unwrap_or_default(),
         }
     }
 }
@@ -248,6 +280,18 @@ impl Trails {
 pub(super) fn detune(cents: f64) -> f64 {
     (cents / 1_200.0).exp2()
 }
+
+/// [`detune`] を、発音ごとに、フレームごとに求めるための多項式。つまみの範囲 (±100) での誤差は 1e-12 より小さい。分岐がないので、
+/// まとめて計算できる。
+#[inline]
+fn slight(cents: f64) -> f64 {
+    let x = cents * (std::f64::consts::LN_2 / 1_200.0);
+    let rest = [1.0 / 120.0, 1.0 / 24.0, 1.0 / 6.0, 0.5, 1.0, 1.0];
+    rest.into_iter().fold(1.0 / 720.0, |sum, own| sum * x + own)
+}
+
+/// 揺れた値を、発音 1 つのために書くところ。
+pub(super) type Own = [[f64; BATCH]; MAX_DIALS];
 
 /// 動いている値の、フレームごとの値。発音が読む。音源を替えた直後は、前の音源の発音がまだ鳴っているので、
 /// どの音源の値かを区別する: 前の音源の発音は、最後に聞いた値のまま鳴る。
@@ -297,7 +341,24 @@ pub(crate) struct Shaping<'a> {
     pub(super) resonance: &'a [f64],
 }
 
-impl Shaping<'_> {
+impl<'a> Shaping<'a> {
+    /// 発音 1 つの揺れ `swell` を足す。[`BATCH`] フレームまで。
+    pub(super) fn swung<'b>(self, swell: &Swell<'_>, own: &'b mut Own) -> Shaping<'b>
+    where
+        'a: 'b,
+    {
+        let count = self.width.len();
+        let [width, cutoff, resonance] = own;
+        swell.lean(0, self.width, width);
+        swell.lean(1, self.cutoff, cutoff);
+        swell.lean(2, self.resonance, resonance);
+        Shaping {
+            width: width.get(..count).unwrap_or_default(),
+            cutoff: cutoff.get(..count).unwrap_or_default(),
+            resonance: resonance.get(..count).unwrap_or_default(),
+        }
+    }
+
     pub(super) fn part(self, range: Range<usize>) -> Self {
         Self {
             width: self.width.get(range.clone()).unwrap_or_default(),
@@ -314,7 +375,22 @@ pub(crate) struct Waving<'a> {
     pub(super) warp: &'a [f64],
 }
 
-impl Waving<'_> {
+impl<'a> Waving<'a> {
+    /// [`Shaping::swung`] と同じ。
+    pub(super) fn swung<'b>(self, swell: &Swell<'_>, own: &'b mut Own) -> Waving<'b>
+    where
+        'a: 'b,
+    {
+        let count = self.position.len();
+        let [position, warp, _] = own;
+        swell.lean(0, self.position, position);
+        swell.lean(1, self.warp, warp);
+        Waving {
+            position: position.get(..count).unwrap_or_default(),
+            warp: warp.get(..count).unwrap_or_default(),
+        }
+    }
+
     pub(super) fn part(self, range: Range<usize>) -> Self {
         Self {
             position: self.position.get(range.clone()).unwrap_or_default(),
@@ -330,13 +406,45 @@ pub(crate) struct Bending<'a> {
     pub(super) ratio: &'a [f64],
     /// FM の、変調の深さ。
     pub(super) index: &'a [f64],
+    /// `ratio` のもと: 細かいずれの入っていない比と、細かいずれ。
+    pub(super) plain: &'a [f64],
+    pub(super) fine: &'a [f64],
 }
 
-impl Bending<'_> {
+impl<'a> Bending<'a> {
+    /// [`Shaping::swung`] と同じ。
+    pub(super) fn swung<'b>(self, swell: &Swell<'_>, own: &'b mut Own) -> Bending<'b>
+    where
+        'a: 'b,
+    {
+        let count = self.index.len();
+        let [ratio, fine, index] = own;
+        swell.lean(2, self.index, index);
+        // 揺れていないところは、トラックのどの発音とも同じ、ちょうどの比を聞く。
+        let bent = swell.reach(0).max(swell.reach(1)).min(count);
+        if bent > 0 {
+            swell.lean(0, self.plain, ratio);
+            swell.lean(1, self.fine, fine);
+            for (ratio, fine) in ratio.iter_mut().zip(fine.iter()) {
+                *ratio *= slight(*fine);
+            }
+        }
+        for (own, heard) in ratio.iter_mut().zip(self.ratio).skip(bent) {
+            *own = *heard;
+        }
+        Bending {
+            ratio: ratio.get(..count).unwrap_or_default(),
+            index: index.get(..count).unwrap_or_default(),
+            ..self
+        }
+    }
+
     pub(super) fn part(self, range: Range<usize>) -> Self {
         Self {
             ratio: self.ratio.get(range.clone()).unwrap_or_default(),
-            index: self.index.get(range).unwrap_or_default(),
+            index: self.index.get(range.clone()).unwrap_or_default(),
+            plain: self.plain.get(range.clone()).unwrap_or_default(),
+            fine: self.fine.get(range).unwrap_or_default(),
         }
     }
 }
@@ -370,7 +478,7 @@ mod tests {
 
     fn index(moving: &mut Moving, dials: &Dials, frames: usize) -> Option<Vec<f64>> {
         let mut trails = Trails::new(512);
-        let moves = moving.write(dials, None, &mut trails, frames)?;
+        let moves = moving.write(dials, (None, false), &mut trails, frames)?;
         Some(moves.fm().expect("fm").index.to_vec())
     }
 
@@ -383,6 +491,16 @@ mod tests {
             moves.collect::<Vec<_>>(),
             [&OF_FM[..], &OF_WAVETABLE, &OF_ANALOG].concat()
         );
+    }
+
+    /// 発音ごとの細かいずれの多項式は、つまみの範囲のどこでも、定義と同じ。
+    #[test]
+    fn the_slight_detune_is_the_detune() {
+        for step in -1_000..=1_000 {
+            let cents = f64::from(step) / 10.0;
+            let apart = slight(cents) / detune(cents) - 1.0;
+            assert!(apart.abs() < 1e-12, "{cents}: {apart}");
+        }
     }
 
     /// つまみは、書いてある時間をかけて、まっすぐ動く。着いたら、もう書かない。

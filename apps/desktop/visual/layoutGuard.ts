@@ -9,6 +9,7 @@
 //   6. トラックの帯 (.strip) の上の端は、px の境目にある。半端だと、中の文字の丸めが、その前の配置で変わり、同じ画面が開くたびに違って見える。
 import type { Page } from "@playwright/test";
 import { CONTROLS } from "./controls";
+import { unseenButtons } from "./keyedButtons";
 
 export const LAYOUT_MESSAGE = [
   "配置が崩れている要素があります (下の一覧)。apps/desktop/src/styles/ の CSS を直してください。",
@@ -22,6 +23,7 @@ export const LAYOUT_MESSAGE = [
   "  案内が 1 行に収まらない: 下の欄の案内 (.roll-empty) の文を短くする。",
   "  半端な位置: 帯の上の欄か、下の欄 (.roll) の中の高さに端数がある。文字の行の高さ (line-height) を、倍率ではなく、割り切れる px で書く。",
   "  重なっている: 同じ行の部品に、縮む順 (flex) と最小の幅を決める。窓の最小の大きさ (visual/windows.ts) で収まること。",
+  "  キーで押せるボタンが隠れている: キーは、CSS で隠しただけのボタンを見分けずに押す。隠すのではなく、描かない。",
 ].join("\n");
 
 /** 位置の比較で許す誤差 (px)。小数の位置の丸めのぶん。 */
@@ -217,5 +219,6 @@ export async function layoutProblems(page: Page): Promise<string[]> {
     ...(await page.evaluate(boxProblems, SLACK)),
     ...(await page.evaluate(controlProblems, { selector: CONTROLS, slack: SLACK })),
     ...(await page.evaluate(halfPixels)),
+    ...(await unseenButtons(page)),
   ];
 }

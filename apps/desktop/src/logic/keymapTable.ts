@@ -1,5 +1,6 @@
 // 音から表を切る欄のキーとボタン (src/logic/keymap.ts の表の一部)。選ぶだけなら、画面だけのもの。切るのは、依頼 1 つ。
-import { request, screenOnly, type Operation, type Produces } from "./keyPress";
+import type { Operation, Produces } from "./keyPress";
+import { request, screenOnly } from "./keyRow";
 import { turns } from "./keyTurns";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";

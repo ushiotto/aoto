@@ -1,16 +1,7 @@
 // シーンの行のキー (src/logic/keymap.ts の表の一部)。行のどのボタンにフォーカスがあっても、そのシーンに効く: 中身を決めるのは
 // 行の部品 (src/components/SceneRow.tsx)。同じキーは、マス目では、選んだクリップに効く (効く場所が違う)。
-import {
-  cmd,
-  DELETE,
-  key,
-  pointer,
-  screenOnly,
-  shiftCmd,
-  TAB_THEN_ENTER,
-  type Operation,
-  type Produces,
-} from "./keyPress";
+import { cmd, DELETE, key, shiftCmd, type Operation, type Produces } from "./keyPress";
+import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 import { turns } from "./keyTurns";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";

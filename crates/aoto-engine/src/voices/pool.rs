@@ -2,16 +2,20 @@
 
 use aoto_core::{Beats, ClipId, NoteId, MAX_NOTES_PER_CLIP, TICKS_PER_BEAT};
 
-use super::analog::choir;
-use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::PadStrike;
 use super::source::{Bus, Fade, Onset, Paced, Source, Tuning, Voice};
+use super::sway::Birth;
 use super::{Census, Patch, VOICES_PER_TRACK};
 use crate::live::{Group, Strike, KEYS, TAPS};
 use crate::notes::{Marks, Tone};
 use crate::plan::{ClipPlan, PlannedNote};
 use crate::scheduler::Offs;
+
+mod sing;
+mod sways;
+
+use sways::Sways;
 
 /// 「ない」の印 (列のつなぎ、ノートを押さえている発音)。
 const NONE: u8 = u8::MAX;
@@ -62,6 +66,8 @@ struct Slot {
     velocity: u8,
     /// 発音した拍 (クリップの頭からの tick。何回めのループかを含む)。消音は、同じ拍で発音したものだけを離す。
     on: u64,
+    /// 発音の頭。
+    birth: Birth,
     /// 同じ列 (押さえている順、離した順) の前と後ろ。
     prev: u8,
     next: u8,
@@ -78,6 +84,7 @@ impl Slot {
         pitch: 0,
         velocity: 0,
         on: 0,
+        birth: Birth::UNBORN,
         prev: NONE,
         next: NONE,
     };
@@ -220,7 +227,8 @@ fn join(clip: &mut Pool, keys: &mut Pool, hits: &Hits) {
 pub(crate) struct Pool {
     slots: Vec<Slot>,
     /// 横取りされて、消えていく途中の発音の置き場 ([`VOICES_PER_TRACK`] 個。発音の置き場とは別)。
-    tails: Vec<Option<(Voice, Fade)>>,
+    tails: Vec<Option<(Voice, Fade, Birth)>>,
+    sways: Sways,
     /// ノートの添字ごとの、そのノートを押さえている発音の番号 (いなければ [`NONE`])。
     holder: Vec<u8>,
     /// 押さえている発音 (発音した順) と、離した発音 (離した順)。
@@ -266,6 +274,7 @@ impl Pool {
         Self {
             slots: vec![Slot::FREE; VOICES_PER_TRACK],
             tails: vec![None; VOICES_PER_TRACK],
+            sways: Sways::new(),
             holder: vec![NONE; notes],
             held: Queue::EMPTY,
             released: Queue::EMPTY,
@@ -612,8 +621,10 @@ impl Pool {
                 return None;
             };
             let fade = Fade::over(tuning.fade_frames);
-            *tail = slot.voice.take().map(|voice| (voice, fade));
+            let birth = slot.birth;
+            *tail = slot.voice.take().map(|voice| (voice, fade, birth));
             self.fading |= bit(place);
+            self.sways.hand_down(victim, place);
         }
         let held = slot.held;
         self.vacate(victim, held);
@@ -655,12 +666,12 @@ impl Pool {
                 self.enter(index, note, on, (patch, 0, spare), tuning);
             }
         } else if let Some(voice) = Voice::start(source, note, tuning, paced) {
-            self.hold((index, Cause::Note), note, on, voice, tuning);
+            self.hold((index, Cause::Note), note, (on, Onset::NOW), voice, tuning);
         }
     }
 
-    /// 添字 `index` のノート `note` は、`age` フレーム前に発音していた。次に書くフレームで、途中から鳴らし始める。
-    /// `spare` は、`age` に丸めた残り (拍。オーディオクリップが使う)。
+    /// 添字 `index` のノート `note` は、`onset` に発音していた。次に書くフレームで、途中から鳴らし始める。
+    /// `spare` は、フレーム数に丸めた残り (拍。オーディオクリップが使う)。
     /// もう鳴り終わっているはずなら、鳴らさない。
     pub(crate) fn resume(
         &mut self,
@@ -669,14 +680,15 @@ impl Pool {
         on: u64,
         source: &Source,
         tuning: &Tuning,
-        (age, spare, paced): (u64, f64, Paced),
+        (onset, spare): (Onset, f64),
     ) {
+        let (age, paced) = (onset.age.unwrap_or(0), onset.paced);
         if let Source::Reel(patch) = source {
             if let Some(patch) = patch {
                 self.enter(index, note, on, (patch, age, spare), tuning);
             }
         } else if let Some(voice) = Voice::resume(source, note, tuning, (age, paced)) {
-            self.hold((index, Cause::Note), note, on, voice, tuning);
+            self.hold((index, Cause::Note), note, (on, onset), voice, tuning);
         }
     }
 
@@ -698,7 +710,7 @@ impl Pool {
             self.hold(
                 (strike.index, Cause::Note),
                 &note,
-                strike.tag,
+                (strike.tag, onset),
                 voice,
                 tuning,
             );
@@ -715,7 +727,13 @@ impl Pool {
     ) {
         let note = PlannedNote { velocity, ..PLAYED };
         if let Some(voice) = Voice::tapped(patch, &note, tuning) {
-            self.hold((index, Cause::Note), &note, tag, voice, tuning);
+            self.hold(
+                (index, Cause::Note),
+                &note,
+                (tag, Onset::NOW),
+                voice,
+                tuning,
+            );
         }
     }
 
@@ -736,7 +754,7 @@ impl Pool {
         for tone in tones {
             let note = tone.of(note);
             if let Some(voice) = sprout(source, &note, tuning, onset) {
-                self.hold((index, Cause::Made), &note, on, voice, tuning);
+                self.hold((index, Cause::Made), &note, (on, onset), voice, tuning);
             }
         }
     }
@@ -754,7 +772,7 @@ impl Pool {
             let note = tone.of(&PLAYED);
             if let Some(mut voice) = sprout(source, &note, tuning, onset) {
                 voice.bend(note.pitch, bend, tuning);
-                self.hold((index, Cause::Made), &note, tag, voice, tuning);
+                self.hold((index, Cause::Made), &note, (tag, onset), voice, tuning);
             }
         }
     }
@@ -776,7 +794,7 @@ impl Pool {
         });
         if let Some(mut voice) = sprout(source, &note, tuning, onset) {
             voice.bend(note.pitch, bend, tuning);
-            self.hold((STEP, Cause::Step), &note, tag, voice, tuning);
+            self.hold((STEP, Cause::Step), &note, (tag, onset), voice, tuning);
             self.stepping = true;
         }
     }
@@ -854,7 +872,7 @@ impl Pool {
         }
     }
 
-    /// `voice` を、添字 `index` のノート `note` を押さえている発音として置く。
+    /// `voice` を、添字 `index` のノート `note` を押さえている、`onset` に始まった発音として置く。
     #[expect(
         clippy::inline_always,
         reason = "発音は大きいので、作ったものを置き場まで値で渡すと、そのたびに丸ごと写す (短いノートの洪水で、手間の 2 割)"
@@ -864,7 +882,7 @@ impl Pool {
         &mut self,
         (index, cause): (usize, Cause),
         note: &PlannedNote,
-        on: u64,
+        (on, onset): (u64, Onset),
         voice: Voice,
         tuning: &Tuning,
     ) {
@@ -872,7 +890,9 @@ impl Pool {
             self.release_holder(index, tuning);
         }
         if let Some(place) = self.allocate(tuning) {
-            self.put(place, (index, cause), note, on, voice);
+            self.keep_pace(tuning.pace());
+            let birth = self.sways.birth(onset);
+            self.put(place, (index, cause), note, (on, birth), voice);
         }
     }
 
@@ -894,7 +914,7 @@ impl Pool {
         place: u8,
         (index, cause): (usize, Cause),
         note: &PlannedNote,
-        on: u64,
+        (on, birth): (u64, Birth),
         voice: Voice,
     ) {
         let Some(slot) = self.slots.get_mut(usize::from(place)) else {
@@ -910,6 +930,8 @@ impl Pool {
         slot.velocity = note.velocity;
         slot.cause = cause;
         slot.on = on;
+        slot.birth = birth;
+        self.sways.forget(place);
         match cause {
             Cause::Note => {
                 if let Some(holder) = self.holder.get_mut(index) {
@@ -955,7 +977,13 @@ impl Pool {
             (place, reel)
         };
         reel.turn_to(patch, (age, spare), tuning);
-        self.put(place, (index, Cause::Note), note, on, Voice::Reel(reel));
+        self.put(
+            place,
+            (index, Cause::Note),
+            note,
+            (on, Birth::UNBORN),
+            Voice::Reel(reel),
+        );
     }
 
     /// 鳴り終わったオーディオクリップの発音を、次のためにしまう。音は手放す。
@@ -1055,37 +1083,12 @@ impl Pool {
         clip.is_some_and(|clip| same.is_none() || silent(clip))
     }
 
-    /// 横に並べて鳴らす発音 (アナログ) の、次の `out` の長さだけのフレームを足す。順は [`render`](Self::render) と同じで、
-    /// 鳴り終わった置き場は、そちらが空ける。返すものも同じ。
-    fn sing(&mut self, out: &mut Bus<'_>) -> usize {
-        // ほかの音源のトラックでは、鳴っているものを 1 度ずつ見るだけ。
-        let marked = |bits: u64| (0..64_usize).filter(move |index| bits >> index & 1 == 1);
-        let held = marked(self.voiced).any(|index: usize| {
-            let voice = self.slots.get(index).and_then(|own| own.voice.as_ref());
-            voice.is_some_and(Voice::is_analog)
-        });
-        let tail = marked(self.fading).any(|index: usize| {
-            let voice = self.tails.get(index).and_then(|own| own.as_ref());
-            voice.is_some_and(|(own, _)| own.is_analog())
-        });
-        if !held && !tail {
-            return 0;
-        }
-        let held = self.slots.iter_mut().filter_map(|own| own.voice.as_mut());
-        let tails = self.tails.iter_mut().flatten();
-        let held = held.filter_map(|own| Some((own.analog()?, None)));
-        let tails = tails.filter_map(|(own, fade)| Some((own.analog()?, Some(fade))));
-        choir(
-            held.chain(tails),
-            out.moves.and_then(Moves::analog),
-            out.mono,
-        )
-    }
-
     /// 鳴っている発音の、次の `out` の長さだけのフレームを、置き場の番号の順に `out` に足す (押さえている発音と余韻が先、
     /// 横取りされて消えていく発音が後)。鳴り終わった置き場は空ける。
     /// 返すのは、音を足したフレーム数 (最後の発音が鳴り終わるまで。まだ鳴っていれば `out` の長さ)。
     pub(crate) fn render(&mut self, out: &mut Bus<'_>) -> usize {
+        self.ready(out.tide);
+        let now = self.sways.now;
         let mut lived = self.sing(out);
         let mut bits = self.voiced;
         while bits != 0 {
@@ -1099,7 +1102,8 @@ impl Pool {
             };
             let mut ended = false;
             if let Some(voice) = slot.voice.as_mut() {
-                lived = lived.max(voice.render(out));
+                let sweep = self.sways.of(0, index, out.tide, &slot.birth, now);
+                lived = lived.max(voice.render(out, sweep));
                 self.work += voice.fading();
                 ended = voice.done();
                 slot.fresh &= out.is_empty();
@@ -1118,14 +1122,16 @@ impl Pool {
             let Some(tail) = self.tails.get_mut(usize::from(index)) else {
                 continue;
             };
-            if let Some((voice, fade)) = tail.as_mut() {
-                lived = lived.max(voice.render_fading(fade, out));
+            if let Some((voice, fade, birth)) = tail.as_mut() {
+                let sweep = self.sways.of(1, index, out.tide, birth, now);
+                lived = lived.max(voice.render_fading((fade, sweep), out));
                 if fade.is_over() || voice.done() {
                     *tail = None;
                     self.fading &= !bit(index);
                 }
             }
         }
+        self.sways.pass(out.mono.len());
         lived
     }
 }

@@ -5556,6 +5556,22 @@
     "request": {
       "op": "dispatch",
       "command": {
+        "type": "lfo_set_start",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "start": "note"
+      }
+    },
+    "line": "aoto --live lfo-set-start id:7 id:30 note"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
         "type": "lfo_set_phase",
         "track": {
           "id": 7
@@ -10177,6 +10193,24 @@
       "expected_revision": 12
     },
     "line": "aoto --live lfo-set-rate id:7 id:30 0.5hz --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
+  },
+  {
+    "request": {
+      "op": "dispatch",
+      "command": {
+        "type": "lfo_set_start",
+        "track": {
+          "id": 7
+        },
+        "lfo": {
+          "id": 30
+        },
+        "start": "note"
+      },
+      "expected_document": "9f3c2a1b00e4d571.2",
+      "expected_revision": 12
+    },
+    "line": "aoto --live lfo-set-start id:7 id:30 note --expected-document 9f3c2a1b00e4d571.2 --expected-revision 12"
   },
   {
     "request": {

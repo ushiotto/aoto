@@ -1,6 +1,7 @@
 // ドラムのパッドの 4×4 のキー (src/logic/keymap.ts の表の一部)。マス目はフォーカスを 1 つだけ持ち、どのマスを選んでいるかは、その部品が言う。
 // Enter (選んだパッドを鳴らす) は、表の「確定する」。選ぶだけでは、何も鳴らない。
-import { DELETE, key, pointer, request, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { DELETE, key, type Operation } from "./keyPress";
+import { pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 import { local } from "./localOps";
 
 const PICK = "選んでいるパッドは、画面だけの状態 (CLI は、パッドを番号か ID で直に指す)";

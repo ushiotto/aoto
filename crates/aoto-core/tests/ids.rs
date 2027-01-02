@@ -1113,7 +1113,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             )
         ),
         (
-            110,
+            111,
             52,
             42,
             (4, 7),
@@ -1123,7 +1123,7 @@ fn the_id_translation_used_by_the_equivalence_test_covers_every_selector() {
             1,
             3,
             3,
-            (2, 7, 7),
+            (2, 8, 7),
             (14, [11, 6, 5, 1, 1])
         ),
         "{kinds:?}"

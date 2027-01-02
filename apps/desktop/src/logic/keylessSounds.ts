@@ -1,5 +1,5 @@
 // キーの無い操作のうち、音声ファイルを使うもの: サンプラーの音、オーディオクリップ、ファイルの取り込みと一覧。
-import { pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
+import { pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 
 /** サンプラーの欄にあるボタンへの行き方。 */
 const IN_SAMPLER = `デバイスチェーンでサンプラーの「音を選ぶ…」を開き、${TAB_THEN_ENTER}`;

@@ -5,7 +5,8 @@
 
 use aoto_core::strategies::param_value;
 use aoto_core::{
-    Automation, ChainPart, DeviceKind, DeviceSettings, LfoRate, LfoShape, ParamId, ParamValue,
+    Automation, ChainPart, DeviceKind, DeviceSettings, LfoRate, LfoShape, LfoStart, ParamId,
+    ParamValue,
 };
 use aoto_file::presets::{
     decode, encode, Preset, PresetDevice, PresetError, PresetLfo, PresetPull, CURRENT_VERSION,
@@ -94,6 +95,7 @@ proptest! {
         let lfo = |shape, rate| PresetLfo {
             shape,
             rate,
+            start: LfoStart::Track,
             phase: 0.3,
             seed: u32::MAX,
             targets: pulls.clone().take(8).collect(),
@@ -317,6 +319,38 @@ fn an_lfo_on_the_instrument_is_written_as_a_version_older_ones_call_newer() {
         }
     }
     assert_eq!(version(&swaying(2, |_| {})), Some(2));
+}
+
+/// ノートの頭から始まる LFO は、版 10 から。前の版と名乗れば断り、トラックの時計のものは、前の版のまま、`start` を書かない。
+#[test]
+fn an_lfo_from_the_head_of_each_note_is_written_as_a_newer_version() {
+    let by_note = |version: u64, param: &str, start: Value| {
+        let mut file: Value = serde_json::from_str(&swaying_source(7, "fm", param)).expect("json");
+        file["version"] = json!(version);
+        file["payload"]["lfos"][0]["start"] = start;
+        file.to_string()
+    };
+    let text = encode(&decode(&by_note(10, "fm_index", json!("note"))).expect("open"));
+    let written: Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(written["version"], json!(10));
+    assert_eq!(written["payload"]["lfos"][0]["start"], json!("note"));
+    let plain = encode(&decode(&by_note(10, "fm_index", json!("track"))).expect("open"));
+    assert!(
+        !plain.contains("\"start\"") && plain.contains("\"version\":7"),
+        "{plain}"
+    );
+    for old in 2..10 {
+        let error = refusal(&by_note(old, "fm_index", json!("note"))).to_string();
+        let known = old >= 7;
+        assert!(error.contains("start") || !known, "{old}: {error}");
+    }
+    let newer = refusal(&by_note(10, "fm_index", json!("bar")));
+    assert!(matches!(newer, PresetError::Newer { .. }), "{newer:?}");
+    // 音源のない先は、読むところで断る。
+    let mut drive: Value = serde_json::from_str(&swaying(10, |_| {})).expect("json");
+    drive["payload"]["lfos"][0]["start"] = json!("note");
+    let error = refusal(&drive.to_string()).to_string();
+    assert!(error.contains("head of each note"), "{error}");
 }
 
 /// シンセを使わないプリセットは、その設定を書かない: 知らない aoto でも読める。使うものは、音源の名前で新しいと分かる。

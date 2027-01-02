@@ -12,7 +12,7 @@ use crate::ids::{
     SceneRef, TrackId, TrackRef,
 };
 use crate::launch::{EmptySlots, LaunchMode, LaunchQuantize};
-use crate::lfo::{LfoError, LfoRate, LfoShape};
+use crate::lfo::{LfoError, LfoRate, LfoShape, LfoStart};
 use crate::mapping::{MapSource, MapTargetRef};
 use crate::mixer::{MixError, MixParam, Monitor};
 use crate::note_transform::NoteTransform;
@@ -1257,6 +1257,16 @@ commands! {
             track: HostRef,
             lfo: LfoRef,
             rate: LfoRate,
+        },
+        /// LFO の周を、どこから数えるかを決める。`track` は曲の時計から (どのノートも同じ値を聞く)、`note` はノート 1 つずつの頭から
+        /// (あとから弾いたノートは、自分の頭から揺れる)。`note` で動かせるのは、鳴っている音にも効く音源の値だけ (FM の `fm_ratio`・`fm_fine`・`fm_index`、
+        /// ウェーブテーブルの `wt_position`・`wt_warp`、アナログの `an_width`・`an_cutoff_hz`・`an_resonance`)。ほかを動かしている LFO と、マスターの LFO は断る。
+        /// `sample_hold` の並びは、どのノートでも頭から同じ。例: `lfo-set-start 1 1 note`
+        LfoSetStart {
+            track: HostRef,
+            lfo: LfoRef,
+            #[cfg_attr(feature = "cli", arg(value_enum))]
+            start: LfoStart,
         },
         /// LFO を、周のどこから始めるかを決める (1 周を 1 とした割合。0 から 1)
         LfoSetPhase {

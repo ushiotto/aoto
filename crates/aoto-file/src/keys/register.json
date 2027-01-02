@@ -1756,5 +1756,487 @@
       "dialog"
     ],
     "fixed": "dialog"
+  },
+  {
+    "id": "scene_follow_open",
+    "label": "行のフォローアクションの欄を開く・閉じる",
+    "keys": [],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "song_playhead",
+    "label": "曲の画面で、再生位置のところへ動く",
+    "keys": [],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "song_signature_add",
+    "label": "再生位置の小節から、拍子を変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す",
+    "keys": [],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "song_tempo_add",
+    "label": "再生位置の小節から、テンポを変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す",
+    "keys": [],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "song_return",
+    "label": "すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない)",
+    "keys": [],
+    "areas": [
+      "song"
+    ]
+  },
+  {
+    "id": "scene_to_song",
+    "label": "シーンを、曲の終わりに置く",
+    "keys": [],
+    "areas": [
+      "scene"
+    ]
+  },
+  {
+    "id": "clip_loop",
+    "label": "オーディオクリップの音をくり返す・くり返さない",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "sounds_open",
+    "label": "音を探す欄を開く・閉じる (Esc は、探す言葉を消してから閉じる)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "bounce_open",
+    "label": "トラックをバウンスするダイアログを開く (トラックの欄の I/O の面)",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "record_start",
+    "label": "選んだスロットに録音を始める (録音の対象にしたトラックだけ)。オーディオトラックなら入力の音、音源のトラックなら弾いた音。ノートのクリップには重ねる",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "record_stop",
+    "label": "録音を、次の境界で終える",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "song_record_start",
+    "label": "起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ。パンチを入れていれば、その範囲だけ)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "song_record_stop",
+    "label": "演奏を録り終えて、曲に並べる (まだ動き出していなければ、何も並べない)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "punch_open",
+    "label": "パンチの範囲の欄を開く・閉じる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "punch_toggle",
+    "label": "パンチ (範囲の中だけを録る) を入れる・切る",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "rack_ungroup",
+    "label": "ラックをほどく",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "rack_bypass",
+    "label": "ラックをまるごとバイパスする・戻す",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "rack_remove",
+    "label": "ラックを、中のデバイスごと消す",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "rack_chain_add",
+    "label": "ラックにチェーンを足す (ミュートして足す)",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "macro_add",
+    "label": "ラックにマクロを足す",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "envelope_arm",
+    "label": "つまみの動きを、鳴っているクリップのエンベロープに書く・書かない",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "envelope_resume_all",
+    "label": "手で上書きした値を、すべてエンベロープに戻す",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "clip_warp",
+    "label": "オーディオクリップを、曲のテンポに合わせて伸び縮みさせる・させない",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "warp_halve",
+    "label": "オーディオクリップの、もとのテンポを半分にする",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "warp_double",
+    "label": "オーディオクリップの、もとのテンポを 2 倍にする",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "warp_marker_add",
+    "label": "ワープのマーカーを足す",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "slice_open",
+    "label": "オーディオクリップを切り分ける段を開く・閉じる",
+    "keys": [],
+    "areas": [
+      "clip"
+    ]
+  },
+  {
+    "id": "lfo_add",
+    "label": "LFO を足す (1 小節のサイン)",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "lfo_fold",
+    "label": "LFO の段をたたむ・開く",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "tempo_up",
+    "label": "テンポを 1 上げる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "tempo_down",
+    "label": "テンポを 1 下げる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "transport_start",
+    "label": "再生する (再生中は、いまの位置から鳴らし直す)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "transport_stop",
+    "label": "止める (止まっているときは、頭に戻す)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "loop_toggle",
+    "label": "ループを入れる・切る",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "metronome_toggle",
+    "label": "メトロノームを入れる・切る",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "signature_up",
+    "label": "拍子の分子を 1 上げる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "signature_down",
+    "label": "拍子の分子を 1 下げる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "track_add",
+    "label": "トラックを足す",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "audio_track_add",
+    "label": "オーディオトラックを足す (音声ファイルをクリップとして鳴らす)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "return_add",
+    "label": "リターンを足す (センドを受けるトラック)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "group_add",
+    "label": "グループを足す (ほかのトラックを集めるトラック)",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "scene_add",
+    "label": "シーンを足す",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "slot_click",
+    "label": "クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ)",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "scene_launch",
+    "label": "シーンを鳴らす",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "track_mute",
+    "label": "トラックをミュートする・戻す",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "track_solo",
+    "label": "トラックをソロにする・戻す",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "track_off",
+    "label": "トラックをオフにする (音も計算も止める)・戻す",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "track_arm",
+    "label": "トラックを、MIDI の入力と録音の対象にする・外す",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "device_remove",
+    "label": "デバイスをチェーンから消す",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "device_bypass",
+    "label": "デバイスをバイパスする・戻す",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "notes_clear",
+    "label": "クリップのノートをすべて消す",
+    "keys": [],
+    "areas": [
+      "roll"
+    ]
+  },
+  {
+    "id": "clip_clear",
+    "label": "クリップを消す",
+    "keys": [],
+    "areas": [
+      "roll",
+      "clip"
+    ]
+  },
+  {
+    "id": "quantize_open",
+    "label": "ノートをそろえる欄を開く・閉じる",
+    "keys": [],
+    "areas": [
+      "roll"
+    ]
+  },
+  {
+    "id": "meter_reset",
+    "label": "マスターの全体の大きさとピークを測り直す",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "job_cancel",
+    "label": "進んでいる仕事 (音声ファイルの取り込みなど) をやめる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "click_open",
+    "label": "メトロノームの設定の欄を開く・閉じる",
+    "keys": [],
+    "areas": [
+      "global"
+    ]
+  },
+  {
+    "id": "follow_open",
+    "label": "フォローアクションの欄を開く・閉じる",
+    "keys": [],
+    "areas": [
+      "roll",
+      "clip"
+    ]
+  },
+  {
+    "id": "strip_fold",
+    "label": "トラックの音作りのつまみをたたむ・出す",
+    "keys": [],
+    "areas": [
+      "grid"
+    ]
+  },
+  {
+    "id": "chain_close",
+    "label": "トラックかマスターの欄 (デバイスチェーンか行き先) を閉じる",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
+  },
+  {
+    "id": "device_open",
+    "label": "デバイスのつまみを開く",
+    "keys": [],
+    "areas": [
+      "chain"
+    ]
   }
 ]

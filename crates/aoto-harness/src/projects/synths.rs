@@ -1,8 +1,8 @@
 //! シンセでいちばん重い状態: 上限の数のトラックすべてで、上限の数の発音が鳴り続ける。
 
 use aoto_core::{
-    AnalogFilter, AnalogWave, Command, EnvelopeTarget, Instrument, LfoRate, LfoShape, ParamId,
-    ParamValue, Session, WaveTable, MAX_TRACKS,
+    AnalogFilter, AnalogWave, Command, EnvelopeTarget, Instrument, LfoRate, LfoShape, LfoStart,
+    ParamId, ParamValue, Session, WaveTable, MAX_TRACKS,
 };
 use aoto_engine::voices::VOICES_PER_TRACK;
 
@@ -26,10 +26,16 @@ pub enum Synth {
     AnalogLadder,
     /// 同じものの、波を 2 つともパルスにして、カットオフ・レゾナンス・幅を LFO が動かす。
     AnalogMoving,
+    /// 揺らせる値のすべてを、ノート 1 つずつの頭から始まる LFO が動かす。
+    FmByNote,
+    WavetableByNote,
+    AnalogByNote,
+    /// 同じアナログの、よくある大きさ: 16 トラックで 8 音ずつ。
+    UsualByNote,
 }
 
 impl Synth {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 13] = [
         Self::Fm,
         Self::FmMoving,
         Self::Wavetable,
@@ -39,6 +45,10 @@ impl Synth {
         Self::Analog,
         Self::AnalogLadder,
         Self::AnalogMoving,
+        Self::FmByNote,
+        Self::WavetableByNote,
+        Self::AnalogByNote,
+        Self::UsualByNote,
     ];
 
     /// 計測の名前。
@@ -54,17 +64,44 @@ impl Synth {
             Self::Analog => "all_voices_analog",
             Self::AnalogLadder => "all_voices_analog_ladder",
             Self::AnalogMoving => "all_voices_analog_moving",
+            Self::FmByNote => "all_voices_fm_by_note",
+            Self::WavetableByNote => "all_voices_wavetable_by_note",
+            Self::AnalogByNote => "all_voices_analog_by_note",
+            Self::UsualByNote => "usual_voices_analog_by_note",
         }
     }
 
     const fn instrument(self) -> Instrument {
         match self {
-            Self::Fm | Self::FmMoving => Instrument::Fm,
+            Self::Fm | Self::FmMoving | Self::FmByNote => Instrument::Fm,
             Self::Wavetable
             | Self::WavetableShaped
             | Self::WavetableMoving
+            | Self::WavetableByNote
             | Self::WavetableOwn => Instrument::Wavetable,
-            Self::Analog | Self::AnalogLadder | Self::AnalogMoving => Instrument::Analog,
+            Self::Analog
+            | Self::AnalogLadder
+            | Self::AnalogMoving
+            | Self::AnalogByNote
+            | Self::UsualByNote => Instrument::Analog,
+        }
+    }
+
+    /// トラックの数と、1 トラックの発音の数。
+    const fn size(self) -> (usize, usize) {
+        match self {
+            Self::UsualByNote => (16, 8),
+            _ => (MAX_TRACKS, VOICES_PER_TRACK),
+        }
+    }
+
+    /// LFO の周を、どこから数えるか。
+    const fn start(self) -> LfoStart {
+        match self {
+            Self::FmByNote | Self::WavetableByNote | Self::AnalogByNote | Self::UsualByNote => {
+                LfoStart::Note
+            }
+            _ => LfoStart::Track,
         }
     }
 
@@ -92,15 +129,17 @@ impl Synth {
         let pulses =
             [ParamId::AnWave1, ParamId::AnWave2].map(|own| (own, AnalogWave::Pulse.into()));
         match self {
-            Self::Fm | Self::FmMoving => vec![(ParamId::FmIndex, 12.0.into())],
+            Self::Fm | Self::FmMoving | Self::FmByNote => vec![(ParamId::FmIndex, 12.0.into())],
             Self::Wavetable => wavetable.to_vec(),
             Self::WavetableOwn => vec![(ParamId::WtPosition, 0.3.into())],
-            Self::WavetableShaped | Self::WavetableMoving => {
+            Self::WavetableShaped | Self::WavetableMoving | Self::WavetableByNote => {
                 wavetable.into_iter().chain(shaped).collect()
             }
             Self::Analog => Vec::new(),
             Self::AnalogLadder => full.to_vec(),
-            Self::AnalogMoving => full.into_iter().chain(pulses).collect(),
+            Self::AnalogMoving | Self::AnalogByNote | Self::UsualByNote => {
+                full.into_iter().chain(pulses).collect()
+            }
         }
     }
 
@@ -108,22 +147,32 @@ impl Synth {
     const fn moving(self) -> &'static [ParamId] {
         match self {
             Self::FmMoving => &[ParamId::FmIndex, ParamId::FmRatio],
-            Self::WavetableMoving => &[ParamId::WtPosition, ParamId::WtWarp],
-            Self::AnalogMoving => &[ParamId::AnCutoffHz, ParamId::AnResonance, ParamId::AnWidth],
+            Self::FmByNote => &[ParamId::FmIndex, ParamId::FmRatio, ParamId::FmFine],
+            Self::WavetableMoving | Self::WavetableByNote => {
+                &[ParamId::WtPosition, ParamId::WtWarp]
+            }
+            Self::AnalogMoving | Self::AnalogByNote | Self::UsualByNote => {
+                &[ParamId::AnCutoffHz, ParamId::AnResonance, ParamId::AnWidth]
+            }
             _ => &[],
         }
     }
 }
 
-/// `synth` を、上限の数のトラックで、上限の数の発音ずつ鳴らし続ける。シンセだけの重さを見るので、うしろのエフェクトはバイパスする。
+/// `synth` を、上限の数のトラックで、上限の数の発音ずつ ([`Synth::UsualByNote`] だけは少なく) 鳴らし続ける。シンセだけの重さを見るので、うしろのエフェクトはバイパスする。
 ///
 /// # Errors
 ///
 /// 値の範囲が変わって、この状態がコマンドでは作れなくなったとき。
 pub fn all_voices_synthesized(synth: Synth) -> Result<Session, BuildError> {
-    let stress = every_track_playing(Stress::FULL, |_| {
+    let (tracks, voices) = synth.size();
+    let stress = Stress {
+        tracks,
+        ..Stress::FULL
+    };
+    let stress = every_track_playing(stress, |_| {
         (36_u8..)
-            .take(VOICES_PER_TRACK)
+            .take(voices)
             .map(|pitch| Tone {
                 pitch,
                 start: 0.0,
@@ -138,7 +187,7 @@ pub fn all_voices_synthesized(synth: Synth) -> Result<Session, BuildError> {
             source: Box::new(crate::sounds::cycles()),
         });
     }
-    for number in 1..=MAX_TRACKS {
+    for number in 1..=tracks {
         let track = number.into();
         commands.push(Command::tune(
             number,
@@ -165,6 +214,13 @@ pub fn all_voices_synthesized(synth: Synth) -> Result<Session, BuildError> {
                 shape: LfoShape::Sine,
                 rate: LfoRate::Beats(1.0),
             });
+            if synth.start() == LfoStart::Note {
+                commands.push(Command::LfoSetStart {
+                    track,
+                    lfo: 1.into(),
+                    start: LfoStart::Note,
+                });
+            }
         }
         commands.extend(synth.moving().iter().map(|param| Command::LfoSetDepth {
             track,
@@ -191,10 +247,10 @@ mod tests {
             let session = all_voices_synthesized(synth).expect("build");
             aoto_file::validation::validate(&session).expect("a valid file");
             let tracks = &session.project().tracks;
-            assert_eq!(tracks.len(), MAX_TRACKS);
+            assert_eq!(tracks.len(), synth.size().0);
             for track in tracks {
                 let clip = track.clips[0].as_ref().expect("a clip");
-                assert_eq!(clip.notes().len(), VOICES_PER_TRACK);
+                assert_eq!(clip.notes().len(), synth.size().1);
                 assert!(clip
                     .notes()
                     .iter()

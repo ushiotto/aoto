@@ -117,7 +117,7 @@ pub use launch::{
     ClipLaunchSettings, ClipOrigin, EmptySlots, LaunchMode, LaunchQuantize, LaunchSettings,
 };
 pub use lfo::{
-    Lfo, LfoError, LfoRate, LfoShape, LfoTarget, LFO_BEATS, LFO_HZ, MAX_LFOS_PER_TRACK,
+    Lfo, LfoError, LfoRate, LfoShape, LfoStart, LfoTarget, LFO_BEATS, LFO_HZ, MAX_LFOS_PER_TRACK,
     MAX_LFO_TARGETS,
 };
 pub use macros::{
