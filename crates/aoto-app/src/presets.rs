@@ -424,6 +424,7 @@ fn carried(lfo: &Lfo, devices: &[Device]) -> Option<PresetLfo> {
     (!targets.is_empty()).then_some(PresetLfo {
         shape: lfo.shape,
         rate: lfo.rate,
+        start: lfo.start,
         phase: lfo.phase,
         seed: lfo.seed,
         targets,
@@ -957,6 +958,11 @@ fn sway(
                 track,
                 shape: own.shape,
                 rate: own.rate,
+            },
+            Command::LfoSetStart {
+                track,
+                lfo,
+                start: own.start,
             },
             Command::LfoSetPhase {
                 track,

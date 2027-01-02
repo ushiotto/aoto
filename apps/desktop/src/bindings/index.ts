@@ -149,6 +149,7 @@ export type { LfoError } from "./LfoError";
 export type { LfoId } from "./LfoId";
 export type { LfoRate } from "./LfoRate";
 export type { LfoShape } from "./LfoShape";
+export type { LfoStart } from "./LfoStart";
 export type { LfoTarget } from "./LfoTarget";
 export type { LimiterSettings } from "./LimiterSettings";
 export type { LineDetail } from "./LineDetail";

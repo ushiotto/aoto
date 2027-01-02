@@ -2,12 +2,17 @@
 import type { LfoId } from "./LfoId";
 import type { LfoRate } from "./LfoRate";
 import type { LfoShape } from "./LfoShape";
+import type { LfoStart } from "./LfoStart";
 import type { LfoTarget } from "./LfoTarget";
 
 /**
  * LFO 1 つ。
  */
 export type Lfo = { id: LfoId, shape: LfoShape, rate: LfoRate, 
+/**
+ * 周をどこから数えるか。トラックの時計からなら、JSON には現れない。
+ */
+start?: LfoStart, 
 /**
  * 周のどこから始めるか (1 周を 1 とした割合)。
  */

@@ -493,6 +493,16 @@ mod tests {
         );
     }
 
+    /// 発音ごとの細かいずれの多項式は、つまみの範囲のどこでも、定義と同じ。
+    #[test]
+    fn the_slight_detune_is_the_detune() {
+        for step in -1_000..=1_000 {
+            let cents = f64::from(step) / 10.0;
+            let apart = slight(cents) / detune(cents) - 1.0;
+            assert!(apart.abs() < 1e-12, "{cents}: {apart}");
+        }
+    }
+
     /// つまみは、書いてある時間をかけて、まっすぐ動く。着いたら、もう書かない。
     #[test]
     fn a_turned_knob_takes_its_time_and_then_rests() {

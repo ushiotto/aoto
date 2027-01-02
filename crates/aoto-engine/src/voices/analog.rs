@@ -135,6 +135,13 @@ impl Analog {
         self.amp.is_done()
     }
 
+    /// 自分の揺れのある発音の [`feed`](Self::feed)。揺れないノートの道には混ぜない。
+    #[inline(never)]
+    fn swaying(&mut self, moves: Shaping<'_>, sweep: &mut Sweep<'_>, count: usize) -> Rows {
+        let mut own = Own::default();
+        self.feed(Some(moves.swung(&sweep.next(count), &mut own)), count)
+    }
+
     /// 次の `count` フレームの、フィルターに入るもの。`moves` があれば、そのフレームごとの値を聞く。
     fn feed(&mut self, moves: Option<Shaping<'_>>, count: usize) -> Rows {
         let mut widths = [self.patch.width; SPAN];
@@ -335,12 +342,11 @@ fn sing(
             *part = voice.amp.levels(fade.as_deref_mut(), chunk.len());
             let from = index * BATCH;
             let moves = moves.map(|own| own.part(from..from + part.1));
-            let mut own = Own::default();
-            let moves = match moves.zip(sweep.as_mut()) {
-                Some((moves, sweep)) => Some(moves.swung(&sweep.next(part.1), &mut own)),
-                None => moves,
+            let rows = match moves.zip(sweep.as_mut()) {
+                Some((moves, sweep)) => voice.swaying(moves, sweep, part.1),
+                None => voice.feed(moves, part.1),
             };
-            let [waves, warps, resonances] = voice.feed(moves, part.1);
+            let [waves, warps, resonances] = rows;
             let feeds = waves.into_iter().zip(warps).zip(resonances);
             let feeds = feeds.map(|((wave, warp), resonance)| Feed {
                 wave,

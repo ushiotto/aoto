@@ -1236,13 +1236,27 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
             .expect("depth");
     }
 
+    // 同じものを、ノート 1 つずつの頭から揺らした計画。
+    let by_note = |own: &Session| {
+        let mut own = own.clone();
+        own.dispatch(&Command::LfoSetStart {
+            track: 1.into(),
+            lfo: 1.into(),
+            start: aoto_core::LfoStart::Note,
+        })
+        .expect("by note");
+        own
+    };
+    let [fms, tables, ladders] = [&turned, &other, &ladder].map(by_note);
+
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 257 * 2];
     let plans = [
-        &s, &hats, &fm, &turned, &waves, &other, &waves, &analog, &ladder, &analog, &stopped, &s,
+        &s, &hats, &fm, &turned, &fms, &waves, &tables, &other, &waves, &analog, &ladders, &ladder,
+        &analog, &stopped, &s,
     ];
-    for round in 0..360 {
+    for round in 0..30 * plans.len() {
         if round % 30 == 0 {
             sender.send(plan(plans[round / 30]));
         }

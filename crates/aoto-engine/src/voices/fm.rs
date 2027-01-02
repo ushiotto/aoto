@@ -130,21 +130,40 @@ impl Fm {
     pub(super) fn render(
         &mut self,
         fade: Option<&mut Fade>,
-        (moves, mut sweep): (Option<Bending<'_>>, Option<Sweep<'_>>),
+        (moves, sweep): (Option<Bending<'_>>, Option<Sweep<'_>>),
         out: &mut [f64],
     ) -> usize {
+        if let (Some(moves), Some(sweep)) = (moves, sweep) {
+            return self.swaying(fade, (moves, sweep), out);
+        }
         let mut amp = self.amp;
         let written = amp.render(fade, out, |range| {
             let count = range.len();
-            let moves = moves.map(|own| own.part(range));
-            let mut own = Own::default();
-            if let Some((moves, sweep)) = moves.zip(sweep.as_mut()) {
-                let swell = sweep.next(count);
-                return self.waves(Some(moves.swung(&swell, &mut own)), count);
-            }
-            self.waves(moves, count)
+            self.waves(moves.map(|own| own.part(range)), count)
         });
         self.amp = amp;
+        written
+    }
+
+    /// 自分の揺れのある発音の [`render`](Self::render)。揺れないノートの道に、この計算を混ぜない (混ぜると、揺れのない曲が 2〜4 % 重くなる)。
+    #[inline(never)]
+    fn swaying(
+        &mut self,
+        mut fade: Option<&mut Fade>,
+        (moves, mut sweep): (Bending<'_>, Sweep<'_>),
+        out: &mut [f64],
+    ) -> usize {
+        let mut written = 0;
+        for chunk in out.chunks_mut(BATCH) {
+            let mut own = Own::default();
+            let moves = moves.part(written..written + chunk.len());
+            let moves = moves.swung(&sweep.next(chunk.len()), &mut own);
+            let count = self.render(fade.as_deref_mut(), (Some(moves), None), chunk);
+            written += count;
+            if count < chunk.len() {
+                break;
+            }
+        }
         written
     }
 

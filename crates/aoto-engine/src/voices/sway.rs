@@ -151,7 +151,7 @@ pub(crate) struct Tide<'a> {
 pub(crate) type Heard<'a> = (Option<Moves<'a>>, Option<Tide<'a>>);
 
 /// `heard` のうち、`range` のフレームで聞くもの。
-pub(crate) fn part_of<'a>((moves, tide): Heard<'a>, range: Range<usize>) -> Heard<'a> {
+pub(crate) fn part_of((moves, tide): Heard<'_>, range: Range<usize>) -> Heard<'_> {
     (moves.map(|own| own.part(range)), tide)
 }
 

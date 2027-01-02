@@ -252,6 +252,10 @@ fn lfo_errors() -> Vec<LfoError> {
         LfoError::NotLinear {
             target: json(json!({"type": "track_mix", "param": "pan"})),
         },
+        LfoError::NotOfNotes {
+            target: json(json!({"type": "track_mix", "param": "pan"})),
+        },
+        LfoError::NoNotes,
         LfoError::TooMany { found: 3 },
         LfoError::TooManyTargets { found: 3 },
         LfoError::NoTarget {

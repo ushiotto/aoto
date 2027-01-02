@@ -169,6 +169,8 @@ export const REFUSALS: readonly { readonly why: CommandError; readonly message: 
   { "why": {"name":"lfo","of":{"name":"phase","of":{"found":"NaN"}}}, "message": "the phase of an LFO must be between 0 and 1 of a turn, found NaN" },
   { "why": {"name":"lfo","of":{"name":"depth","of":{"found":"NaN"}}}, "message": "the depth of an LFO must be between -1 and 1 of the travel of the knob, found NaN" },
   { "why": {"name":"lfo","of":{"name":"not_linear","of":{"target":{"type":"track_mix","param":"pan"}}}}, "message": "an LFO cannot move track_mix/pan: it has no values in between, or only takes effect on the next note" },
+  { "why": {"name":"lfo","of":{"name":"not_of_notes","of":{"target":{"type":"track_mix","param":"pan"}}}}, "message": "an LFO that starts at the head of each note can only move the values of the instrument that act on sounding notes, not track_mix/pan" },
+  { "why": {"name":"lfo","of":{"name":"no_notes"}}, "message": "the master has no notes, so its LFOs can only run on the clock of the song" },
   { "why": {"name":"lfo","of":{"name":"too_many","of":{"found":3}}}, "message": "a track (or the master) can have at most 8 LFOs, found 3" },
   { "why": {"name":"lfo","of":{"name":"too_many_targets","of":{"found":3}}}, "message": "an LFO can move at most 8 values, found 3" },
   { "why": {"name":"lfo","of":{"name":"no_target","of":{"target":{"type":"track_mix","param":"pan"}}}}, "message": "the LFO does not move track_mix/pan" },

@@ -4,8 +4,9 @@
 
 use aoto_core::strategies;
 use aoto_core::{
-    Automated, Automation, Command, CommandError, DeviceKind, Host, Lfo, LfoError, LfoRate,
-    LfoShape, MixParam, ParamId, Ref, Session, Track, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
+    Automated, Automation, Command, CommandError, DeviceKind, Host, HostRef, Lfo, LfoError,
+    LfoRate, LfoShape, LfoStart, MixParam, ParamId, Ref, Session, Track, MAX_LFOS_PER_TRACK,
+    MAX_LFO_TARGETS,
 };
 use proptest::prelude::*;
 
@@ -540,4 +541,117 @@ fn a_batch_that_meets_a_limit_changes_nothing() {
         assert_eq!(session, start);
         assert_eq!(session.project(), start.project());
     }
+}
+
+fn from(track: impl Into<HostRef>, lfo: usize, start: LfoStart) -> Command {
+    Command::LfoSetStart {
+        track: track.into(),
+        lfo: lfo.into(),
+        start,
+    }
+}
+
+/// ノートの頭から始まる LFO が動かせるのは、鳴っている音にも効く音源の値、8 つだけ。ほかを動かしている LFO は始まり方を替えられず、
+/// 替えたあとは、ほかの先を足せない。戻せば足せる。
+#[test]
+fn an_lfo_from_the_head_of_each_note_moves_only_what_sounding_notes_hear() {
+    let mut s = session();
+    run(
+        &mut s,
+        &[add(1, LfoShape::Sine, "0.5"), from(1, 1, LfoStart::Note)],
+    );
+    let mut taken = Vec::new();
+    for (index, device) in track(&s, 1).devices.clone().iter().enumerate() {
+        for param in device.kind().params() {
+            if param.descriptor().automation != Automation::Linear {
+                continue;
+            }
+            let target = format!("device_param/{}/{param}", index + 1);
+            let set = depth(1, 1, &target, 0.5);
+            if s.dispatch(&set).is_ok() {
+                // 先の数の上限に当たらないように、1 つずつ外す。
+                let (track, lfo) = (1.into(), 1.into());
+                let target = target.parse().unwrap();
+                run(&mut s, &[Command::LfoClearTarget { track, lfo, target }]);
+                taken.push(param.name());
+            } else {
+                assert!(matches!(
+                    refused_as(&mut s, &set),
+                    LfoError::NotOfNotes { .. }
+                ));
+            }
+        }
+    }
+    let eight = [
+        "fm_ratio",
+        "fm_fine",
+        "fm_index",
+        "wt_position",
+        "wt_warp",
+        "an_width",
+        "an_cutoff_hz",
+        "an_resonance",
+    ];
+    assert_eq!(taken, eight);
+    for param in eight {
+        let target = format!("device_param/1/{param}");
+        run(&mut s, &[depth(1, 1, &target, 0.5)]);
+    }
+    run(
+        &mut s,
+        &[add(1, LfoShape::Sine, "1"), from(1, 2, LfoStart::Note)],
+    );
+    for other in ["track_mix/pan", "send_level/4"] {
+        let error = refused_as(&mut s, &depth(1, 2, other, 0.5));
+        assert!(matches!(error, LfoError::NotOfNotes { .. }), "{error}");
+    }
+    run(
+        &mut s,
+        &[
+            add(1, LfoShape::Sine, "1"),
+            depth(1, 3, "track_mix/pan", 0.5),
+        ],
+    );
+    let error = refused_as(&mut s, &from(1, 3, LfoStart::Note));
+    assert!(matches!(error, LfoError::NotOfNotes { .. }), "{error}");
+    run(&mut s, &[from(1, 1, LfoStart::Track)]);
+    assert_eq!(lfos(&s)[0].targets.len(), 8);
+    run(
+        &mut s,
+        &[
+            add(1, LfoShape::Sine, "1"),
+            depth(1, 4, "track_mix/pan", 0.5),
+        ],
+    );
+}
+
+/// マスターにはノートがない。替えるのは Undo 1 段で、トラックの時計のものは、書いた JSON に項目がない。
+#[test]
+fn the_start_is_one_step_and_the_master_has_no_notes() {
+    let mut s = session();
+    let master = Command::LfoAdd {
+        track: Host::Master,
+        shape: LfoShape::Sine,
+        rate: LfoRate::Hz(1.0),
+    };
+    run(&mut s, &[add(1, LfoShape::Square, "1"), master]);
+    assert_eq!(
+        refused_as(&mut s, &from(HostRef::Master, 1, LfoStart::Note)),
+        LfoError::NoNotes
+    );
+    refused(&mut s, &from(HostRef::Master, 2, LfoStart::Note));
+    run(&mut s, &[from(HostRef::Master, 1, LfoStart::Track)]);
+    let written = |s: &Session| serde_json::to_value(&lfos(s)[0]).unwrap();
+    assert!(written(&s).get("start").is_none());
+    let steps = s.undo_depth();
+    run(&mut s, &[from(1, 1, LfoStart::Note)]);
+    assert_eq!(s.undo_depth(), steps + 1);
+    assert_eq!(written(&s)["start"], "note");
+    run(&mut s, &[from(1, 1, LfoStart::Note)]);
+    assert_eq!(s.undo_depth(), steps + 1, "nothing changed");
+    run(&mut s, &[Command::Undo]);
+    assert_eq!(lfos(&s)[0].start, LfoStart::Track);
+    let mut broken = s.project().clone();
+    broken.master.lfos[0].start = LfoStart::Note;
+    assert!(broken.validate().is_err());
 }
