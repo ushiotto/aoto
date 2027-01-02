@@ -1938,7 +1938,7 @@ fn beaten_by_lines(beaten: usize) -> Vec<Command> {
         },
         insert(beaten, 2, DeviceKind::Saturator),
     ];
-    setup.extend(racked(host.clone(), 1, (2, 2), 1));
+    setup.extend(racked(host, 1, (2, 2), 1));
     let targets = [
         (2, ParamId::SatDriveDb, 0.0, 12.0),
         (2, ParamId::SatMix, 1.0, 0.0),
@@ -1959,26 +1959,12 @@ fn beaten_by_lines(beaten: usize) -> Vec<Command> {
     setup
 }
 
-/// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
-fn driven_cases() -> String {
-    let mut session = Session::demo();
-    let mut setup = enveloped();
-    // 終わりちょうどの点だけの線は、何も動かさない。
-    setup.push(envelope(2, 2, "track_mix/volume_db", "4:-6"));
-    setup.push(envelope(3, 3, "track_mix/pan", "3.9:1"));
-    // 時刻の細かさ (tick) より終わりに近い点は、終わりちょうどと同じ。1 tick でも手前なら、動かす。
-    setup.push(envelope(3, 3, "track_mix/volume_db", "3.99999999:-6"));
-    setup.push(envelope(
-        2,
-        2,
-        "device_param/3/crush_bits",
-        "3.99999994:8:hold",
-    ));
+/// 曲の線と配置。リターンを、`last` 番めに足す。
+fn along_the_song(last: usize) -> Vec<Command> {
     // 曲の時間の線: クリップと同じ先、クリップに無い先、クリップの鳴らないトラック、リターン。
-    setup.push(Command::ReturnAdd {
+    let mut setup = vec![Command::ReturnAdd {
         name: "Delay".into(),
-    });
-    let last = session.project().tracks.len() + 1;
+    }];
     for (track, target) in [
         (2, "track_mix/volume_db"),
         (2, "device_param/3/crush_bits"),
@@ -2000,6 +1986,26 @@ fn driven_cases() -> String {
         arrange(2, 3, 8.0, 4.0),
         arrange(3, 3, 6.0, 4.0),
     ]);
+    setup
+}
+
+/// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
+fn driven_cases() -> String {
+    let mut session = Session::demo();
+    let mut setup = enveloped();
+    // 終わりちょうどの点だけの線は、何も動かさない。
+    setup.push(envelope(2, 2, "track_mix/volume_db", "4:-6"));
+    setup.push(envelope(3, 3, "track_mix/pan", "3.9:1"));
+    // 時刻の細かさ (tick) より終わりに近い点は、終わりちょうどと同じ。1 tick でも手前なら、動かす。
+    setup.push(envelope(3, 3, "track_mix/volume_db", "3.99999999:-6"));
+    setup.push(envelope(
+        2,
+        2,
+        "device_param/3/crush_bits",
+        "3.99999994:8:hold",
+    ));
+    let last = session.project().tracks.len() + 1;
+    setup.extend(along_the_song(last));
     let turning = last + 1;
     setup.extend(turned_by_lines(turning));
     setup.extend(beaten_by_lines(turning + 1));
