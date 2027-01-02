@@ -19,7 +19,7 @@ pub enum Sounding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
-pub enum Setting {
+pub enum AppSetting {
     /// 音声のデバイス・レート・バッファと、流れの開き直し。
     Audio,
     /// 使う MIDI の入力。
@@ -48,5 +48,5 @@ pub struct SendTurn {
     pub stops: Vec<Sounding>,
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub sets: Option<Setting>,
+    pub sets: Option<AppSetting>,
 }

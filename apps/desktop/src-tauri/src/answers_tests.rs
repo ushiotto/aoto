@@ -7,7 +7,7 @@ use std::time::Duration;
 use aoto_core::Command;
 use aoto_file::{Dir, Files, Which};
 use aoto_ipc::{
-    AppReason, Expected, FailureKind, PreviewChange, Request, SendTurn, Setting, Sounding,
+    AppReason, AppSetting, Expected, FailureKind, PreviewChange, Request, SendTurn, Sounding,
 };
 use aoto_props::Over;
 
@@ -210,8 +210,8 @@ fn a_setting_given_up_by_the_window_never_undoes_a_newer_one() {
             let run = apart(move || give(&state, &request, Some(&own)).map(drop));
             tauri::async_runtime::spawn(run)
         };
-        let old = spawn(level(-20), of(&page, 1, Setting::Preview));
-        let new = spawn(level(-6), of(&page, 2, Setting::Preview));
+        let old = spawn(level(-20), of(&page, 1, AppSetting::Preview));
+        let new = spawn(level(-6), of(&page, 2, AppSetting::Preview));
         drop(held);
         let [old, new] = [old, new].map(|own| tauri::async_runtime::block_on(own).expect("joined"));
         new.expect("the newer one always passes");
@@ -221,14 +221,14 @@ fn a_setting_given_up_by_the_window_never_undoes_a_newer_one() {
         assert_eq!(heard_level(&state), -6);
     }
     let send = |db, own: &SendTurn| give(&state, &level(db), Some(own)).map(drop);
-    send(-3, &of("one", 5, Setting::Preview)).expect("set");
-    assert!(send(-9, &of("one", 4, Setting::Preview)).is_err());
+    send(-3, &of("one", 5, AppSetting::Preview)).expect("set");
+    assert!(send(-9, &of("one", 4, AppSetting::Preview)).is_err());
     assert_eq!(heard_level(&state), -3);
     // ほかの設定、あとで送ったもの、読み込み直した画面のものは通る。
     for (db, passes) in [
-        (-9, of("one", 4, Setting::Midi)),
-        (-8, of("one", 6, Setting::Preview)),
-        (-7, of("two", 1, Setting::Preview)),
+        (-9, of("one", 4, AppSetting::Midi)),
+        (-8, of("one", 6, AppSetting::Preview)),
+        (-7, of("two", 1, AppSetting::Preview)),
     ] {
         send(db, &passes).expect("set");
         assert_eq!(heard_level(&state), db);

@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use aoto_app::Error;
-use aoto_ipc::{SendTurn, Setting, Sounding};
+use aoto_ipc::{AppSetting, SendTurn, Sounding};
 
 /// 届いたあとは、前に送られたものを断るもの。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Mark {
     Stopped(Sounding),
-    Set(Setting),
+    Set(AppSetting),
 }
 
 /// 画面が最後に止めた番号と、最後に設定を替えた番号。覚えるのは、いまの画面のものだけ。

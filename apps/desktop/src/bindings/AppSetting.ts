@@ -3,4 +3,4 @@
 /**
  * プロジェクトの外の設定。文書の版を前提にしないので、順番は、送った順だけが決める。
  */
-export type Setting = "audio" | "midi" | "preview";
+export type AppSetting = "audio" | "midi" | "preview";

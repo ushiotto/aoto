@@ -1,6 +1,6 @@
 // 音を止める依頼と、音を出す依頼の表。止める依頼は、前の依頼の答えが返らなくても送る (src/logic/hurry.ts)。React にも Tauri にも依存しない。
 import type { PLAYBACK } from "../parameters";
-import type { SendTurn, Request, Setting, Sounding } from "../types";
+import type { SendTurn, Request, AppSetting, Sounding } from "../types";
 import type { AsideRequest } from "./request";
 
 /**
@@ -13,7 +13,7 @@ export type Voice =
   | { stops: readonly Sounding[] }
   | { turns: Sounding }
   | { waits: string }
-  | { sets: Setting; waits: string }
+  | { sets: AppSetting; waits: string }
   | null;
 
 const NOT_STARTING = { waits: "止まっている曲を、鳴らし始めない" };
@@ -123,7 +123,7 @@ export function unconditional(request: Request, voice: Voice): Request {
 }
 
 /** 替える設定。 */
-const setsOf = (voice: Voice): Setting | undefined => (voice !== null && "sets" in voice ? voice.sets : undefined);
+const setsOf = (voice: Voice): AppSetting | undefined => (voice !== null && "sets" in voice ? voice.sets : undefined);
 
 /** 送る依頼に、送った順と、音をどうするか、どの設定を替えるかを添える口。`page` は、この画面の名前。アプリは、もう止めた音を、あとから出さず、設定を、前に頼んだものに戻さない。 */
 export function createTurns(page: string): (request: Request) => SendTurn {
