@@ -8,17 +8,19 @@ import { padsKept } from "../logic/presetPads";
 import { project } from "./fixtures";
 import { drumTrack, padOn } from "./padFixture";
 import { chainOfRack, rackOf } from "./rackFixtures";
+import { asset } from "./samplerFixture";
 
-const KIT = drumTrack([padOn(1, 36, null), padOn(2, 38, null)]);
+const KIT = drumTrack([padOn(1, 36, 40), padOn(2, 38, null)]);
 const UNREAD = { ...KIT, pads: { at: 9, list: null } };
-const SONG = project({ tracks: [KIT] });
-const HALF = project({ tracks: [UNREAD] });
+const assets = [asset(40, "kick.wav")];
+const SONG = project({ tracks: [KIT], assets });
+const HALF = project({ tracks: [UNREAD], assets });
 
 test("a value of a pad is kept until it is known that the pad is gone", () => {
   const held = holding(SONG, padKey(1));
-  expect([isThere(HALF, held.owner), stillOn(held, ["pad_pan"], HALF)]).toEqual([true, true]);
-  const none = project({ tracks: [drumTrack([])] });
-  expect(isThere(none, held.owner)).toBe(false);
+  expect([isThere(HALF, held.owner), stillOn(held, ["smp_start"], HALF)]).toEqual([true, true]);
+  const none = project({ tracks: [drumTrack([])], assets });
+  expect([isThere(none, held.owner), stillOn(held, ["smp_start"], none)]).toEqual([false, false]);
 });
 
 test("a preset is told to take the pads along, and a chain does not count them, while they are not known", () => {
