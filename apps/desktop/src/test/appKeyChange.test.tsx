@@ -141,7 +141,7 @@ test("the list says, before anything is changed, that a key goes by its characte
 test("an operation with a fixed key offers no change", async () => {
   await start();
   expect(within(list()).queryByRole("button", { name: /^「プロジェクトを閉じる/u })).toBeNull();
-  expect(within(list()).queryAllByRole("button", { name: /のキーを替える/u })).toHaveLength(162);
+  expect(within(list()).queryAllByRole("button", { name: /のキーを替える/u })).toHaveLength(222);
 });
 
 test("a change from the command line reaches the open window", async () => {

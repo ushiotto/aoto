@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Action } from "../logic/action";
-import { cycle, focusOf, seenFrom, targetsOn } from "../logic/keyFocus";
+import { AREA_ATTRIBUTE, cycle, focusOf, OWNER_ATTRIBUTE, seenFrom, targetsOn } from "../logic/keyFocus";
 import {
   createNoteClipboard,
   inRoll,
@@ -11,6 +11,7 @@ import {
   type UiOp,
 } from "../logic/keyPress";
 import type { FileAction } from "../logic/fileRequests";
+import type { Within } from "../logic/localOp";
 import type { Slot } from "../logic/slots";
 import { showKeptFocus } from "./useFocusKeeper";
 import { useHeldKey } from "./useHeldKey";
@@ -60,6 +61,24 @@ function moveFocus(step: 1 | -1): void {
   next?.focus();
 }
 
+/** 探す広さの、いちばん外側の要素。 */
+function rootOf(within: Within, from: Element | null): ParentNode | null {
+  if (within === "window") return document;
+  return from?.closest(`[${within === "owner" ? OWNER_ATTRIBUTE : AREA_ATTRIBUTE}]`) ?? null;
+}
+
+/**
+ * 操作 `operation` の画面のボタンを、キーで押す。`from` は、フォーカスのある要素。ボタンは、自分で名乗った操作の名前だけで探す
+ * (src/components/OpButton.tsx)。無い・2 つ以上ある・押せない・ダイアログのうしろにあるなら、何もしない。
+ * フォーカスは動かさない (ポインターで押すと、ボタンに移る)。
+ */
+function pressOperation(operation: string, within: Within, from: Element | null): void {
+  const found = rootOf(within, from)?.querySelectorAll<HTMLButtonElement>(`button[data-operation="${operation}"]`);
+  const [button] = found ?? [];
+  if (button === undefined || found?.length !== 1 || button.closest("[inert]") !== null) return;
+  button.click();
+}
+
 /**
  * 窓のキー入力を受け取る、ただ 1 つのところ。どのキーが何をするかは src/logic/keymap.ts の表が決め、ここは、
  * その結果を、ボタンと同じ口 (`run` / `runFile`、選択、欄の開け閉め) に渡すだけ。キー専用の送り口は無い。
@@ -68,7 +87,7 @@ function moveFocus(step: 1 | -1): void {
  * src/hooks/useKeyTarget.ts で宣言する。
  */
 export function useKeyboard(wiring: Wiring): void {
-  const perform = (op: UiOp, path: readonly string[]) => {
+  const perform = (op: UiOp, path: readonly string[], from: Element | null) => {
     switch (op.type) {
       case "preferences":
         wiring.showPreferences(!wiring.preferences);
@@ -94,6 +113,9 @@ export function useKeyboard(wiring: Wiring): void {
       case "local":
         KEY_TARGETS.handlerFor(op.op, path, wiring.modal)?.();
         return;
+      case "press":
+        pressOperation(op.operation, op.within, from);
+        return;
       case "focus":
         moveFocus(op.step);
         return;
@@ -106,7 +128,8 @@ export function useKeyboard(wiring: Wiring): void {
   const [clipboard] = useState(createNoteClipboard);
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    const path = seenFrom(event.target instanceof Element ? event.target : null);
+    const from = event.target instanceof Element ? event.target : null;
+    const path = seenFrom(from);
     if (KEY_TARGETS.typed(event, targetsOn(path))) {
       event.preventDefault();
       return;
@@ -128,7 +151,7 @@ export function useKeyboard(wiring: Wiring): void {
     const effect = resolved?.effect ?? null;
     if (effect === null || (verdict === "guarded" && changesPart(effect))) return;
     if (effect.kind === "file") wiring.runFile(effect.action);
-    else if (effect.kind === "ui") perform(effect.op, targetsOn(path));
+    else if (effect.kind === "ui") perform(effect.op, targetsOn(path), from);
     else for (const action of effect.actions) there.run(action);
   });
 

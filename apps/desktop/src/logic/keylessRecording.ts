@@ -1,5 +1,5 @@
 // キーの無い操作のうち、録音と、音の書き出し (src/logic/keyless.ts の続き)。
-import { button, pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyPress";
+import { button, pointer, request, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 import { BOUNCES } from "./keylessBounces";
 import { EXPORTS } from "./keylessExports";
 import { MIDI_FILES } from "./keylessMidi";

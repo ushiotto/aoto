@@ -180,7 +180,7 @@ export const SHOTS: Shot[] = [
       "ショートカットの一覧で「新規プロジェクト」のキーに ⌘O を押した: 持っている操作を言い、そこから外して付けるボタンが出る",
     script: "demo",
     keys: {
-      press: ["Meta+/", "Tab", "Tab", "Enter", "Meta+o"],
+      press: ["Meta+/", "Tab", "Tab", "Tab", "Tab", "Enter", "Meta+o"],
       dialog: "ショートカット",
       sends: ["aoto --live keys-set new cmd+o"],
     },

@@ -1,6 +1,7 @@
 // ワープのマーカーの帯のキー (src/logic/keymap.ts の表の一部)。帯はフォーカスを 1 つだけ持ち、どれを選んでいるかは、その帯が言う。
 import type { Action } from "./action";
-import { cmd, DELETE, pointer, request, TAB_THEN_ENTER, type Operation, type Produces } from "./keyPress";
+import { cmd, DELETE, type Operation, type Produces } from "./keyPress";
+import { pointer, request, TAB_THEN_ENTER } from "./keyRow";
 import { turns } from "./keyTurns";
 import { WAVE_KEYS } from "./keymapWave";
 import { local } from "./localOps";

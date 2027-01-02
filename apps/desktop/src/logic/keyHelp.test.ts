@@ -37,7 +37,10 @@ test("the list has one row per operation, in the table's order, with keys, place
   expect(row("lfo_step_up")).toMatchObject({ keys: "→ / ↑", where: "LFO のつまみ" });
   expect(row("cancel")).toMatchObject({ keys: "Esc", where: "どこでも・ダイアログ", cli: "" });
   // キーの無い操作は、キーボードでの行き方が出る。
-  expect(row("track_add")).toMatchObject({ keys: "", where: "Tab でボタンへ移り、Enter か Space" });
+  expect(row("track_add")).toMatchObject({
+    keys: "",
+    where: "Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも",
+  });
   expect(row("note_add")).toMatchObject({ keys: "", where: "ポインターで位置を決める。キーボードからは CLI" });
 });
 
@@ -73,7 +76,9 @@ test("the Markdown table has a row per operation and marks what is missing with 
   expect(lines).toHaveLength(OPERATIONS.length + 2);
   expect(lines[0]).toBe("| 操作 | キー | 効く場所 / キーボードでの行き方 | 同じ操作の CLI |");
   expect(lines).toContain("| 保存 | ⌘S | どこでも | `aoto --live save` |");
-  expect(lines).toContain("| トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |");
+  expect(lines).toContain(
+    "| トラックを足す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live track-add` |",
+  );
   expect(lines.find((line) => line.startsWith("| 音声の設定を開く・閉じる"))).toBe(
     "| 音声の設定を開く・閉じる | ⌘, | どこでも | — |",
   );

@@ -1,5 +1,5 @@
 // キーの無い操作のうち、音の書き出し (src/logic/keylessRecording.ts の続き)。
-import { request, screenOnly } from "./keyPress";
+import { request, screenOnly } from "./keyRow";
 
 const CHOICE = "何をどう書き出すかを選ぶだけで、まだ何も送らない (CLI では、aoto render の引数)";
 

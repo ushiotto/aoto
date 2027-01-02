@@ -1,6 +1,7 @@
 // 切れ目の線の帯のキー (src/logic/keymap.ts の表の一部)。線は、切るまで画面だけのもの。帯はフォーカスを 1 つだけ持ち、どれを選んでいるかは、
 // その帯が言う。Enter (選んだ切れ目から次までを聞く) は、表の「確定する」。
-import { cmd, DELETE, pointer, request, screenOnly, type Operation, type Produces } from "./keyPress";
+import { cmd, DELETE, type Operation, type Produces } from "./keyPress";
+import { pointer, request, screenOnly } from "./keyRow";
 import { turns } from "./keyTurns";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";

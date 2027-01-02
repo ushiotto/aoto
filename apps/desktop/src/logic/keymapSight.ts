@@ -1,5 +1,6 @@
 // 曲の見ている範囲を動かすキーと、手つき (src/logic/keymapSong.ts の一部)。どれも画面だけのもので、依頼にはならない。
-import { key, screenOnly, shift, type Operation } from "./keyPress";
+import { key, shift, type Operation } from "./keyPress";
+import { screenOnly } from "./keyRow";
 import { local } from "./localOps";
 
 const SIGHT = "曲のどこを見ているかは、画面だけの状態 (スクロールと同じ)";

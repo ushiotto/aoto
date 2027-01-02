@@ -1,6 +1,7 @@
 // トラックの見出しのキー (src/logic/keymap.ts の表の一部)。見出しのどのボタンにフォーカスがあっても、そのトラックに効く: 中身を
 // 決めるのは見出しの部品 (src/components/TrackHead.tsx)。同じキーは、マス目では、選んだクリップに効く (効く場所が違う)。
-import { cmd, DELETE, key, TAB_THEN_ENTER, type Operation, type Produces } from "./keyPress";
+import { cmd, DELETE, key, type Operation, type Produces } from "./keyPress";
+import { TAB_THEN_ENTER } from "./keyRow";
 import { turns } from "./keyTurns";
 import type { LocalOp } from "./localOp";
 import { local } from "./localOps";

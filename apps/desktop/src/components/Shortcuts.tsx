@@ -1,49 +1,17 @@
-import { useContext } from "react";
-import { keyRow, useKeyDesk } from "../hooks/useKeyDesk";
+import { useContext, useState } from "react";
+import { useKeyDesk } from "../hooks/useKeyDesk";
 import { Keys, type OwnKeys } from "../hooks/useKeys";
-import { BY_CHARACTER, isChanged, keyNotes, keysText, lostText, resets } from "../logic/keyChange";
-import { shortcutRows } from "../logic/keyHelp";
-import type { KeyReport } from "../types";
+import { BY_CHARACTER, keyNotes, resets } from "../logic/keyChange";
+import { EVERY_KEY, foundRows } from "../logic/keyFind";
 import { Dialog, type DialogChoice } from "./Dialog";
+import { KeyCell } from "./KeyCell";
+import { KeyFinder } from "./KeyFinder";
 import { KeyPanel, KeyResetAll } from "./KeyPanel";
 import { OpButton } from "./OpButton";
 
 const CLOSE: readonly DialogChoice<"close">[] = [
   { choice: "close", operation: "cancel", label: "閉じる (Esc)", primary: true },
 ];
-
-interface KeyCellProps {
-  /** 替えられる操作なら、そのキー。替えられないか、まだ読めていなければ、字だけを出す。 */
-  report: KeyReport | null;
-  id: string;
-  keys: string;
-  edit: (operation: string) => void;
-}
-
-/** 一覧のキーのマス。押すと、替える欄が開く。 */
-function KeyCell({ report, id, keys, edit }: KeyCellProps) {
-  const own = report?.operations.find(({ operation }) => operation === id);
-  if (report === null || own === undefined || own.fixed !== undefined) return keys;
-  const lost = lostText(own, report);
-  return (
-    <>
-      <OpButton
-        operation="key_change"
-        {...keyRow(id)}
-        className="key-pick"
-        aria-label={`「${own.label}」のキーを替える (いま ${keysText(own.keys)})`}
-        title="キーを替える"
-        onClick={() => {
-          edit(id);
-        }}
-      >
-        {keysText(own.keys)}
-      </OpButton>
-      {isChanged(own) && <div className="key-note">既定は {keysText(own.default)}</div>}
-      {lost !== "" && <div className="key-note">{lost}</div>}
-    </>
-  );
-}
 
 interface Props {
   keys: Pick<OwnKeys, "report" | "change">;
@@ -59,6 +27,8 @@ export function Shortcuts({ keys, close }: Props) {
   const { report } = keys;
   const desk = useKeyDesk(keys);
   const { editing, row } = desk;
+  const [find, setFind] = useState(EVERY_KEY);
+  const rows = foundRows(operations, report, find);
   return (
     <Dialog title="ショートカット" buttons={CLOSE} escape="close" onChoose={close}>
       <p className="key-note">{BY_CHARACTER}</p>
@@ -82,6 +52,7 @@ export function Shortcuts({ keys, close }: Props) {
           </OpButton>
         </div>
       )}
+      <KeyFinder find={find} change={setFind} count={rows.length} />
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 長い表は、ここがスクロールする。Tab でここへ来て、矢印・Space で送れるようにする */}
       <section ref={desk.root} className="shortcuts" aria-label="ショートカットの表" tabIndex={0}>
         <table>
@@ -94,7 +65,7 @@ export function Shortcuts({ keys, close }: Props) {
             </tr>
           </thead>
           <tbody>
-            {shortcutRows(operations).map(({ id, label, keys: shown, where, cli }) => (
+            {rows.map(({ id, label, keys: shown, where, cli }) => (
               <tr key={id}>
                 <td>{label}</td>
                 <td className="keys">

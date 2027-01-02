@@ -1,5 +1,6 @@
 // LFO の欄のキー (src/logic/keymap.ts の表の一部)。効くのは、量と始まりのつまみの上: どれのことかは、そのつまみが言う。
-import { DELETE, key, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { DELETE, key, shift, type Operation } from "./keyPress";
+import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 import { clearTarget, stepPart } from "./lfo";
 import type { Direction } from "./trackCommands";
 

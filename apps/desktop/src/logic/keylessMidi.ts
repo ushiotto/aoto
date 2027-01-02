@@ -1,5 +1,5 @@
 // キーの無い操作のうち、MIDI ファイル (src/logic/keylessRecording.ts の続き)。
-import { request, screenOnly } from "./keyPress";
+import { request, screenOnly } from "./keyRow";
 
 export const MIDI_FILES = [
   request(

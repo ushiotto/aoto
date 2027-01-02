@@ -1303,6 +1303,8 @@
 | (ウィンドウ全体) | (キー) | `⌘D` | トラックの名前にフォーカスを置いて押す | `track_duplicate` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | トラックの名前にフォーカスを置いて押し、Yes | `track_remove` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackHead › TrackFace | button | `<track> の名前を変える` | 左右にドラッグ | `track_move` |
+| Workspace › Overlays › Shortcuts › Dialog › KeyFinder › SearchInput | textbox | `操作を、名前・キー・CLI で探す` | ⌘/ で開いて入力 | — (画面の中だけ) |
+| Workspace › Overlays › Shortcuts › Dialog › KeyFinder | combobox | `キーの付き方で絞る` | ⌘/ で開いて選択 | — (画面の中だけ) |
 | Workspace › Overlays › Shortcuts › Dialog › KeyCell | button | `「新規プロジェクト」のキーを替える (いま ⌘N)` | ⌘/ で開いてクリック | — (画面の中だけ) |
 | Workspace › Overlays › Shortcuts › Dialog | button | `閉じる (Esc)` | ⌘/ で開いてクリック | — (画面の中だけ) |
 | Workspace › Overlays › Shortcuts › Dialog › KeyPanel | button | `足す` | ショートカットの一覧で「保存」のキーを替え、ほかの操作のキーを押してクリック | — (画面の中だけ) |

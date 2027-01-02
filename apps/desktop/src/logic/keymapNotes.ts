@@ -1,6 +1,7 @@
 // ピアノロールのノートのキー (src/logic/keymap.ts の表の一部)。
 import type { NoteTransform } from "../types";
-import { cmd, DELETE, key, pointer, POINTER_ONLY, screenOnly, type Operation, type Produces } from "./keyPress";
+import { cmd, DELETE, key, type Operation, type Produces } from "./keyPress";
+import { pointer, POINTER_ONLY, screenOnly } from "./keyRow";
 import { turns } from "./keyTurns";
 import { local } from "./localOps";
 import {

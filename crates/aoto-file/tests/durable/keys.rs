@@ -97,8 +97,8 @@ fn a_refused_change_makes_no_file_and_leaves_the_bytes_of_one() {
     desk.set("open", &["cmd+b"]).expect_err("taken");
     desk.set("cancel", &["cmd+j"]).expect_err("fixed");
     desk.set("open", &["ctrl+j"]).expect_err("no key");
-    desk.set("tempo_up", &["cmd+j"])
-        .expect_err("no keys of its own");
+    desk.set("device_move", &["cmd+j"])
+        .expect_err("a drag: nothing a key could do");
     assert_eq!(std::fs::read(desk.file()).expect("the file"), before);
 }
 
