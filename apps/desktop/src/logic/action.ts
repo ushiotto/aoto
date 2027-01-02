@@ -1,4 +1,5 @@
 // 画面が送る操作の形。対象 (トラック・シーン・クリップ・ノート・デバイス) は、ID でしか指せない。
+import type { Stepped } from "./stepped";
 import type { Command, Project, SongPosition, View } from "../types";
 import type { Delivery } from "./outbox";
 import { settingAction, type KnobAction } from "./knobAction";
@@ -184,13 +185,15 @@ export interface Explained {
   refusal: (project: Project) => string | null;
 }
 
-/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か {@link Composed} か、{@link Alone} か、{@link Steps} か、{@link Explained} か、{@link Confirmed}。 */
-export type Action = ScreenCommand | KnobAction | Intent | Together | Composed | Alone | Steps | Explained | Confirmed;
+/** 画面の操作 1 つ: 値の決まった Command か、いまの値から決まる {@link Intent} か、つまみの値を決める {@link KnobAction} か、まとめて送る {@link Together} か {@link Composed} か、{@link Alone} か、{@link Steps} か、{@link Stepped} か、{@link Explained} か、{@link Confirmed}。 */
+export type Action =
+  ScreenCommand | KnobAction | Intent | Stepped | Together | Composed | Alone | Steps | Explained | Confirmed;
 
 /** いまの中身から作る操作か ({@link Intent})。ほかは、押したときに見ていたものを当てにしている。 */
 export const isFromNow = (action: Action): boolean =>
   typeof action === "function" ||
   "steps" in action ||
+  "stepped" in action ||
   "composed" in action ||
   "explained" in action ||
   ("alone" in action && typeof action.alone === "function");
@@ -209,6 +212,7 @@ export function commandsOf(action: Action, project: Project): readonly SentComma
   if ("composed" in action) return action.composed(project);
   if ("alone" in action) return commandsOf(action.alone, project);
   if ("steps" in action) return commandsOf(action.steps, project);
+  if ("stepped" in action) return commandsOf(action.stepped, project);
   if ("explained" in action) return commandsOf(action.explained, project);
   return "together" in action ? action.together : [action];
 }

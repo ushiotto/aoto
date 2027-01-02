@@ -62,7 +62,13 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       after,
       waiting,
     });
-    const editor = createEditor({ outbox, after, now: Date.now, changed: setHand, heardIn: moving.under });
+    const editor = createEditor({
+      outbox,
+      after,
+      now: Date.now,
+      changed: setHand,
+      heard: moving,
+    });
     return { execute: ask, openClip, openLine, arrived, endOf, outbox, editor };
   });
   return { ...desk, after, hand, moving };

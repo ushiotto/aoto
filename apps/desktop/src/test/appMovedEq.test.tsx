@@ -1,5 +1,5 @@
 // 線が動かしている EQ: 曲線とハンドルは、いま鳴っている値のところにある。ホイールも、そこから始まる。
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { DOC, external } from "./appHarness";
 import { down, handleOf, move, settled, turnsSent, up } from "./chainHarness";
@@ -103,4 +103,19 @@ test("a drag holds both, and the one with a line keeps the value that is heard",
   up(handle, 110, 50);
   expect(named()).toEqual(["eq_bell1_hz eq_bell1_db"]);
   expect(turnsSent()[0]?.values).toContain("eq_bell1_db=7.5");
+});
+
+test("a band that a line switches off leaves the curve, and its button turns it on again", async () => {
+  await opened();
+  const still = curve();
+  const button = screen.getByRole("button", { name: "Bass 6 EQ Bell 1" });
+  const target = { type: "device_param", device: id, param: "eq_bell1" } as const;
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  await tellMoving({ document: DOC, list: 1, targets: [{ track: 10, target }], values: ["disabled"] });
+  expect(curve()).not.toBe(still);
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  expect(button.title).toContain("しまってある値は 入。");
+  fireEvent.click(button);
+  await settled();
+  expect(turnsSent().map(({ values }) => values)).toEqual(["eq_bell1=enabled"]);
 });

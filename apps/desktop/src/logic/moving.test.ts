@@ -69,4 +69,22 @@ describe("線が動かしている値の知らせ", () => {
       scope: { type: "value", track: { id: 7 }, target: { type: "macro", macro: { id: 40 } } },
     });
   });
+
+  it("選ぶパラメータは、種類で引ける。数と、手が上書きしたものは、引けない", () => {
+    const feed = createMovingFeed();
+    const seen = view();
+    const on = { type: "device_param", device: 30, param: "eq_bell1" } as const;
+    const hz = { ...on, param: "eq_bell1_hz" } as const;
+    const targets = [on, hz].map((target) => ({ track: 7, target }));
+    feed.put({ document: seen.document, list: 1, targets, values: ["disabled", 500] });
+    const kindAt = feed.kindAt(seen);
+    expect([kindAt(30, "eq_bell1"), kindAt(30, "eq_bell1_hz"), kindAt(31, "eq_bell1")]).toEqual([
+      "disabled",
+      null,
+      null,
+    ]);
+    const overrides = [{ track: 7, target: on, launch: 1 }];
+    const held = { ...seen, playhead: { ...seen.playhead, overrides } };
+    expect(feed.kindAt(held)(30, "eq_bell1")).toBeNull();
+  });
 });
