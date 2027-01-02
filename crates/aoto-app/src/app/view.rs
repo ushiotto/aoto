@@ -123,7 +123,7 @@ impl App {
             look,
             picture: None,
         };
-        Withheld::new(view, None, Some(later), std::mem::take(&mut self.parting))
+        Withheld::new(view, None, Some(later), std::mem::take(&mut self.leaving))
     }
 
     /// [`App::view`] から、錠を放してから分かるもの ([`aoto_ipc::Looked`]) を除いたもの。アプリの中では、こちらを使う:

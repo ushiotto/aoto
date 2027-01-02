@@ -19,6 +19,7 @@ use rustix::io::Errno;
 use crate::files::Replace;
 use crate::identity::Stamp;
 use crate::removal::Permit;
+use crate::watched::{touched, touched_open};
 
 /// 排他 (`flock`) を掛けてあるファイル。手放すと、排他をはっきり外す。
 ///
@@ -42,6 +43,7 @@ impl Locked {
 
 impl Drop for Locked {
     fn drop(&mut self) {
+        touched_open("lock", &self.0);
         let _ = self.0.unlock();
     }
 }
@@ -98,6 +100,7 @@ fn mode(bits: u32) -> Mode {
 
 /// `path` のファイルを読むために開く。リンクはたどる。パイプや装置でも、開くときに待たない。
 pub(crate) fn open_to_read(path: &Path) -> std::io::Result<File> {
+    touched("open", path);
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
     Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
 }
@@ -145,6 +148,7 @@ impl Dir {
     ///
     /// フォルダがない・開けないとき。
     pub fn open(path: &Path) -> std::io::Result<Self> {
+        touched("open", path);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let fd = rustix::fs::open(path, flags, Mode::empty())?;
         Ok(Self {
@@ -155,6 +159,7 @@ impl Dir {
 
     /// `path` のフォルダを開く。`path` そのものがシンボリックリンクなら、開かない。
     pub(crate) fn open_exactly(path: &Path) -> std::io::Result<Self> {
+        touched("open", path);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let fd = rustix::fs::open(path, flags, Mode::empty())?;
         Ok(Self {
@@ -168,6 +173,7 @@ impl Dir {
     pub(crate) fn open_whole(path: &Path) -> std::io::Result<Self> {
         /// `O_NOFOLLOW_ANY` (`sys/fcntl.h`): パスのどの部分も、リンクならたどらずに失敗する。
         const NOFOLLOW_ANY: OFlags = OFlags::from_bits_retain(0x2000_0000);
+        touched("open", path);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | NOFOLLOW_ANY;
         let fd = rustix::fs::open(path, flags, Mode::empty())?;
         Ok(Self {
@@ -192,11 +198,13 @@ impl Dir {
 
     /// どのフォルダか (デバイスと i ノード)。
     pub(crate) fn id(&self) -> std::io::Result<(u64, u64)> {
+        touched("look", &self.path);
         Ok(Stamp::of_stat(&rustix::fs::fstat(&self.fd)?).file())
     }
 
     /// このフォルダと、それが入っているフォルダを上までたどった、それぞれがどのフォルダか。パスの書き方によらない。
     pub(crate) fn lineage(&self) -> std::io::Result<Vec<(u64, u64)>> {
+        touched("look", &self.path);
         let mut found = vec![self.id()?];
         let mut up = PathBuf::from("..");
         while found.len() < MOST_ANCESTORS {
@@ -217,6 +225,7 @@ impl Dir {
 
     /// このフォルダから見た `relative` のフォルダを開く (絶対パスなら、そのフォルダ)。
     pub(crate) fn enter(&self, relative: &Path) -> std::io::Result<Self> {
+        touched("open", &self.path);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let fd = rustix::fs::openat(&self.fd, relative, flags, Mode::empty())?;
         Ok(Self {
@@ -227,6 +236,7 @@ impl Dir {
 
     /// このフォルダの `name` のフォルダを開く。`name` がシンボリックリンクなら、開かない。
     pub(crate) fn enter_exactly(&self, name: &OsStr) -> std::io::Result<Self> {
+        touched("open", &self.path);
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let fd = rustix::fs::openat(&self.fd, name, flags, Mode::empty())?;
         Ok(Self {
@@ -237,16 +247,19 @@ impl Dir {
 
     /// `name` という空のフォルダを作る。その名前に何かあれば失敗する (`AlreadyExists`)。
     pub(crate) fn make(&self, name: &OsStr) -> std::io::Result<()> {
+        touched("make", &self.path);
         Ok(rustix::fs::mkdirat(&self.fd, name, mode(0o777))?)
     }
 
     /// `name` の空のフォルダを消す。許しを持っているのは [`crate::removal`] だけ。
     pub(crate) fn unlink_folder(&self, name: &OsStr, _permit: Permit) -> std::io::Result<()> {
+        touched("remove", &self.path);
         Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::REMOVEDIR)?)
     }
 
     /// `name` にあるものを、開かずに見る (ファイルを開ける数を使わない)。リンクはたどらない。
     pub(crate) fn look(&self, name: &OsStr) -> std::io::Result<Look> {
+        touched("look", &self.path);
         match rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(found) if rustix::fs::FileType::from_raw_mode(found.st_mode).is_file() => {
                 Ok(Look::File(Stamp::of_stat(&found)))
@@ -259,6 +272,7 @@ impl Dir {
 
     /// `name` の中身が、手元にないか ([`DATALESS`])。開かずに見る。なければ `false`。
     pub(crate) fn is_dataless(&self, name: &OsStr) -> std::io::Result<bool> {
+        touched("look", &self.path);
         match rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(found) => Ok(flags_of_stat(&found) & DATALESS != 0),
             Err(Errno::NOENT) => Ok(false),
@@ -268,6 +282,7 @@ impl Dir {
 
     /// `name` がフォルダか (リンクは違う)。
     pub(crate) fn is_folder(&self, name: &OsStr) -> bool {
+        touched("look", &self.path);
         rustix::fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW)
             .is_ok_and(|found| rustix::fs::FileType::from_raw_mode(found.st_mode).is_dir())
     }
@@ -299,11 +314,13 @@ impl Dir {
         fn count(value: impl TryInto<u64>) -> u64 {
             value.try_into().unwrap_or(0)
         }
+        touched("look", &self.path);
         let found = rustix::fs::fstatfs(&self.fd)?;
         Ok(count(found.f_bavail).saturating_mul(count(found.f_bsize)))
     }
 
     pub(crate) fn metadata(&self) -> std::io::Result<Metadata> {
+        touched("look", &self.path);
         File::from(self.fd.try_clone()?).metadata()
     }
 
@@ -340,6 +357,7 @@ impl Dir {
     }
 
     fn flock(&self, operation: rustix::fs::FlockOperation) -> std::io::Result<Taken> {
+        touched("lock", &self.path);
         loop {
             match rustix::fs::flock(&self.fd, operation) {
                 Ok(()) => return Ok(Taken::Yes),
@@ -353,6 +371,7 @@ impl Dir {
     /// `name` に、新しいファイルを作って、書くために開く。その名前にもう何かあれば (リンクでも) 失敗する (`AlreadyExists`)。
     /// 権限は、作るときに決まる (あとから変えない)。
     pub(crate) fn create(&self, name: &OsStr, permissions: u32) -> std::io::Result<File> {
+        touched("create", &self.path);
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let fd = rustix::fs::openat(&self.fd, name, flags, mode(permissions))?;
@@ -361,6 +380,7 @@ impl Dir {
 
     /// `name` のファイルを、うしろに足すために開く (前の中身には書けない)。リンクはたどらず、なければ失敗する。
     pub(crate) fn open_to_append(&self, name: &OsStr) -> std::io::Result<File> {
+        touched("open", &self.path);
         let flags = OFlags::WRONLY | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let fd = rustix::fs::openat(&self.fd, name, flags, Mode::empty())?;
         Ok(File::from(fd))
@@ -369,6 +389,7 @@ impl Dir {
     /// `name` を、読むためだけに開く。リンクはたどらず、パイプでも待たない。なければ作る (`create` のとき)。
     /// 返したファイルには、書けない。
     fn open_read_only(&self, name: &OsStr, create: Option<u32>) -> Result<OwnedFd, Errno> {
+        touched("open", &self.path);
         let mut flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         if create.is_some() {
             flags |= OFlags::CREATE;
@@ -407,6 +428,7 @@ impl Dir {
 
     /// `name` のファイルに書き込めるか (中身は変えない)。
     pub(crate) fn check_writable(&self, name: &OsStr) -> std::io::Result<()> {
+        touched("open", &self.path);
         let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         rustix::fs::openat(&self.fd, name, flags, Mode::empty())?;
         Ok(())
@@ -414,6 +436,7 @@ impl Dir {
 
     /// `name` がシンボリックリンクなら、その先。リンクでなければ (なくても) `None`。
     pub(crate) fn link(&self, name: &OsStr) -> std::io::Result<Option<PathBuf>> {
+        touched("look", &self.path);
         match rustix::fs::readlinkat(&self.fd, name, Vec::new()) {
             Ok(to) => Ok(Some(PathBuf::from(OsString::from_vec(to.into_bytes())))),
             Err(Errno::INVAL | Errno::NOENT) => Ok(None),
@@ -423,6 +446,7 @@ impl Dir {
 
     /// `from` を `to` という名前にする。`to` にもう何かあるときのことは、`replace` のとおり。
     pub(crate) fn rename(&self, from: &OsStr, to: &OsStr, replace: Replace) -> std::io::Result<()> {
+        touched("rename", &self.path);
         let flags = match replace {
             Replace::Existing => return Ok(rustix::fs::renameat(&self.fd, from, &self.fd, to)?),
             Replace::Never => rustix::fs::RenameFlags::NOREPLACE,
@@ -445,6 +469,7 @@ impl Dir {
     /// `from` を、別のフォルダ `to_dir` の `to` という名前にする。`to` に何かあれば失敗する (`AlreadyExists`)。
     /// 「なければ」を 1 つの操作でできないファイルシステムと、ボリュームをまたぐときは、何もせずに失敗する。
     pub(crate) fn relocate(&self, from: &OsStr, to_dir: &Self, to: &OsStr) -> std::io::Result<()> {
+        touched("rename", &self.path);
         let flags = rustix::fs::RenameFlags::NOREPLACE;
         Ok(rustix::fs::renameat_with(
             &self.fd, from, &to_dir.fd, to, flags,
@@ -453,11 +478,13 @@ impl Dir {
 
     /// `name` のファイルを消す (リンクなら、リンクを消す)。許しを持っているのは [`crate::removal`] だけ。
     pub(crate) fn unlink(&self, name: &OsStr, _permit: Permit) -> std::io::Result<()> {
+        touched("remove", &self.path);
         Ok(rustix::fs::unlinkat(&self.fd, name, AtFlags::empty())?)
     }
 
     /// このフォルダの中の名前の変更 (作った・置き換えた・消した) を、ディスクに届くまで書き出す。
     pub(crate) fn sync(&self) -> std::io::Result<()> {
+        touched("sync", &self.path);
         durable(&self.fd)
     }
 
@@ -467,6 +494,7 @@ impl Dir {
     ///
     /// 読めないとき。
     pub fn names(&self) -> std::io::Result<Vec<OsString>> {
+        touched("list", &self.path);
         let mut names = Vec::new();
         for entry in rustix::fs::Dir::read_from(&self.fd)? {
             let entry = entry?;
@@ -476,6 +504,14 @@ impl Dir {
             }
         }
         Ok(names)
+    }
+}
+
+/// 閉じるのも、答えないドライブでは返らないことがある。数えるのは、テストだけ。
+#[cfg(feature = "watched")]
+impl Drop for Dir {
+    fn drop(&mut self) {
+        touched("close", &self.path);
     }
 }
 

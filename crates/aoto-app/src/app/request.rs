@@ -99,7 +99,7 @@ impl App {
         let done = self.carry(order.into().0);
         self.answered(false);
         let later = self.later(&done);
-        Withheld::new(done, None, later, std::mem::take(&mut self.parting)).wait()
+        Withheld::new(done, None, later, std::mem::take(&mut self.leaving)).wait()
     }
 
     /// [`App::execute`] と同じ。ただし、記録の頭は錠の外で書き ([`App::with_journalist`])、書き終えるまで言えない答えは、
@@ -120,7 +120,7 @@ impl App {
         let done = self.carry(asked);
         let gate = self.answered(tells);
         let later = self.later(&done);
-        Withheld::new(done, gate, later, std::mem::take(&mut self.parting))
+        Withheld::new(done, gate, later, std::mem::take(&mut self.leaving))
     }
 
     /// [`App::execute_apart`] と同じ。ただし、だれも答えを待っていない依頼 (割り当てたつまみ) のためのもの: 通ったら、答えは、
@@ -230,6 +230,8 @@ impl App {
         mut fetched: Option<Fetched>,
     ) -> Result<View, Error> {
         let folder = fetched.as_mut().and_then(|own| own.folder.take());
+        let opened = fetched.iter().flat_map(|own| own.found.opened());
+        self.leaving.extend(opened);
         let ready = match &fetched {
             Some(own) => self.not_overtaken(own),
             None => Ok(()),

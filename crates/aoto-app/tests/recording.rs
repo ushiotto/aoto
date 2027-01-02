@@ -9,7 +9,6 @@
     reason = "デバイスの側と書くスレッドの側を、テストが App の外から進める"
 )]
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,7 +22,8 @@ use aoto_recording::{
     record, Format, Husk, InputSide, Microphone, OutputSide, Pick, Reel, Speaker,
 };
 
-use aoto_props::{Told, Touched};
+use aoto_file::watched::Touch;
+use aoto_props::Locked;
 
 const ANY: Expected = Expected::NOTHING;
 const RATE: u32 = 48_000;
@@ -493,8 +493,8 @@ fn a_recording_becomes_a_clip_in_one_edit_and_undo_keeps_the_sound() {
     assert_eq!(again.project.assets.len(), 1);
 }
 
-/// 保存した曲で録り終えて、結果が届くところまで。返すのは、触ったところを聞く口。
-fn recorded_in_a_saved_song(desk: &mut Desk) -> Touched {
+/// 保存した曲で録り終えて、結果が届くところまで。返すのは、錠の中を包むもの。
+fn recorded_in_a_saved_song(desk: &mut Desk) -> Locked {
     let songs = desk.folder.0.join("songs");
     std::fs::create_dir(&songs).expect("dir");
     desk.run(&Request::Save {
@@ -502,15 +502,14 @@ fn recorded_in_a_saved_song(desk: &mut Desk) -> Touched {
         overwrite: None,
         expected: ANY,
     });
-    let (files, mut told) = Told::new();
-    told.spare(&desk.folder.0.join("recovery"));
-    let empty = App::new(Session::default(), |_| {});
-    desk.app = std::mem::replace(&mut desk.app, empty).with_files(files);
-    desk.begin();
-    desk.stop();
-    assert_eq!(told.since(), [] as [PathBuf; 0], "録っているあいだ");
+    let locked = Locked::sparing(&desk.folder.0.join("recovery"));
+    let ((), seen) = locked.run(|| {
+        desk.begin();
+        desk.stop();
+    });
+    assert_eq!(seen, [] as [Touch; 0], "録っているあいだ");
     desk.end(TakeEnd::Asked);
-    told
+    locked
 }
 
 /// 録り終えたテイクは、だれも頼まなくても、ひとりでに曲へ入る。始まりは、曲のあるドライブに触らない: 答えないドライブでも、止まるのは
@@ -518,17 +517,18 @@ fn recorded_in_a_saved_song(desk: &mut Desk) -> Touched {
 #[test]
 fn a_take_that_goes_in_by_itself_does_not_touch_the_drive_of_the_song_at_its_start() {
     let mut desk = Desk::new(Jobs::ByHand);
-    let told = recorded_in_a_saved_song(&mut desk);
+    let locked = recorded_in_a_saved_song(&mut desk);
     let mut scribing = desk.pen.lock().expect("lock").take().expect("scribing");
     assert!(scribing.step(Duration::from_millis(desk.block * 10)));
-    let answer = desk.app.execute_apart(scribing.finish());
-    assert_eq!(told.since(), [] as [PathBuf; 0], "始まり");
+    let done = scribing.finish();
+    let (answer, start) = locked.run(|| desk.app.execute_apart(done));
+    assert_eq!(start, [] as [Touch; 0], "始まり");
     assert_eq!(desk.waiting(), 1);
     drop(answer);
     let work = desk.works.lock().expect("lock").remove(0);
-    let finished = told.apart(|| work.run());
-    let answer = desk.app.execute_apart(finished);
-    assert!(!told.since().is_empty(), "確定は、いまは触る");
+    let finished = work.run();
+    let (answer, commit) = locked.run(|| desk.app.execute_apart(finished));
+    assert!(!commit.is_empty(), "確定は、いまは触る");
     assert!(answer.wait().is_ok());
     assert!(desk.filled());
 }
@@ -537,7 +537,7 @@ fn a_take_that_goes_in_by_itself_does_not_touch_the_drive_of_the_song_at_its_sta
 #[test]
 fn a_take_whose_song_has_lost_its_folder_is_kept_and_says_why() {
     let mut desk = Desk::new(Jobs::ByHand);
-    let _told = recorded_in_a_saved_song(&mut desk);
+    let _locked = recorded_in_a_saved_song(&mut desk);
     let songs = desk.folder.0.join("songs");
     std::fs::rename(&songs, desk.folder.0.join("away")).expect("gone");
     let gone = aoto_file::AssetFolder::of_project(&aoto_file::Disk, &songs.join("one.aoto"));

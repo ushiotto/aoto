@@ -21,7 +21,7 @@ use aoto_file::{AssetFolder, Before, FileError, Files, Identity};
 use aoto_ipc::{DocumentId, Request};
 
 use crate::jobs::{AssetsOf, Disk};
-use crate::keeping::Keeping;
+use crate::keeping::{Keeping, Leaving};
 use crate::{App, Error};
 
 /// 依頼を実行する前に読むもの。
@@ -84,6 +84,19 @@ pub(crate) enum Found {
     Silent,
 }
 
+impl Found {
+    /// 見るために開いたフォルダ。使わずに断っても、錠を放してから閉じるように、先に取っておく。
+    pub(crate) fn opened(&self) -> impl Iterator<Item = Leaving> + use<> {
+        let aim = match self {
+            Self::SaveAs(aim) => Some(aim),
+            _ => None,
+        };
+        let to = aim.and_then(|aim| aim.to.as_ref().ok().cloned());
+        let from = aim.and_then(|aim| aim.from.clone());
+        to.into_iter().chain(from).map(Leaving::Opened)
+    }
+}
+
 /// 書き出す先を見た結果。断る理由は、依頼を受けるところで、ほかの断りと同じ順に言う。
 pub(crate) struct Aim {
     pub(crate) checked: Result<(), FileError>,
@@ -109,10 +122,10 @@ pub(crate) struct SaveAim {
     /// 保存先に、もう何かあるか。
     pub(crate) taken: bool,
     /// 保存先の、音のフォルダ。保存先が、読まずに分かる理由で断られるなら、その理由。
-    pub(crate) to: Result<AssetFolder, FileError>,
+    pub(crate) to: Result<Arc<AssetFolder>, FileError>,
     /// 音を写すもとのフォルダと、それが誰のものか。開けなければ `None`。
     of: AssetsOf,
-    pub(crate) from: Option<AssetFolder>,
+    pub(crate) from: Option<Arc<AssetFolder>>,
 }
 
 impl SaveAim {
@@ -123,11 +136,15 @@ impl SaveAim {
         let (checked, taken, to) = looked(run, &at, move || {
             let path = &aiming.path;
             let to = aoto_file::check_present(&*own, path)
-                .and_then(|()| AssetFolder::of_project(&*own, path));
+                .and_then(|()| AssetFolder::of_project(&*own, path))
+                .map(Arc::new);
             (aiming.check(&*own), aoto_file::is_taken(&*own, path), to)
         })?;
         let (own, folder) = (Arc::clone(files), of.clone());
-        let from = looked(run, &of.shown(), move || folder.find(&*own).ok()).flatten();
+        let from = looked(run, &of.shown(), move || {
+            folder.find(&*own).ok().map(Arc::new)
+        })
+        .flatten();
         Some(Self {
             checked,
             taken,
@@ -466,6 +483,6 @@ impl App {
         } else {
             Some(folder)
         };
-        self.parting.extend(spare.map(Keeping::part));
+        self.leaving.extend(spare.map(Keeping::part));
     }
 }

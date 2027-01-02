@@ -11,6 +11,7 @@ use std::fs::File;
 use crate::dir::Dir;
 use crate::identity::Stamp;
 use crate::save::temporary_name;
+use crate::watched::touched_open;
 use crate::Files;
 
 /// 書きかけを置く名前を、いくつまで試すか。
@@ -88,6 +89,7 @@ impl Draft {
     /// 書き終えた。装置に届くまで書き出し、そのときの見た目を覚える。
     pub(crate) fn seal(&self, files: &(impl Files + ?Sized)) -> std::io::Result<Sealed> {
         files.sync(&self.file)?;
+        touched_open("look", &self.file);
         Ok(Sealed {
             name: self.name.clone(),
             stamp: Stamp::of(&self.file.metadata()?),
@@ -97,6 +99,7 @@ impl Draft {
     /// このファイルに、まだ名前があるか (どこかに移されただけで、消されても、上書きされてもいない)。
     pub(crate) fn is_named(&self) -> bool {
         use std::os::unix::fs::MetadataExt as _;
+        touched_open("look", &self.file);
         self.file.metadata().is_ok_and(|found| found.nlink() > 0)
     }
 
@@ -116,6 +119,7 @@ impl Own for Draft {
     }
 
     fn is_file(&self, now: &Stamp) -> bool {
+        touched_open("look", &self.file);
         let mine = self.file.metadata();
         mine.is_ok_and(|mine| Stamp::of(&mine).file() == now.file())
     }

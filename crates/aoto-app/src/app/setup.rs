@@ -150,7 +150,7 @@ impl App {
             jobs: Jobs::new(),
             quitting: false,
             keeping: None,
-            parting: Vec::new(),
+            leaving: Vec::new(),
             recovery_area: None,
             library: Library::new(),
             picture: None,

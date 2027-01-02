@@ -254,7 +254,7 @@ pub struct App {
     keeping: Option<keeping::Keeping>,
     /// 前の行き先のもの。空にするのは、答え ([`Withheld`]): 行き先を替えた依頼や、仕事の確定の答えが、自分で運び出す。答えのない
     /// ところ (断られたつまみの依頼) で入ったものは、次の答えまで待つ。答えがもう来なければ、[`App`] と一緒に手放される。
-    parting: Vec<keeping::Parting>,
+    leaving: Vec<keeping::Leaving>,
     /// 復旧用の記録のフォルダ (使えなかったときも)。この中には保存しない。
     recovery_area: Option<PathBuf>,
     /// サンプラーが鳴らす音の、置き場と読み込み。
