@@ -341,7 +341,7 @@ impl Recorder {
 }
 
 impl Engine {
-    /// 録音を頼む ([`record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
+    /// 録音を頼む ([`crate::record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
     /// (呼ぶ側が、1 度に 1 本にする)。
     pub const fn record(&mut self, order: RecordOrder) {
         self.recorder.begin(order);

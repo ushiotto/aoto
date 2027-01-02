@@ -139,7 +139,7 @@ impl Engine {
         self.keys.apply(deed, &mut band);
     }
 
-    /// `track` のドラムのパッド `pad` を、次に書くフレームで 1 度鳴らす ([`live`])。鳴らないパッドなら、何もしない。
+    /// `track` のドラムのパッド `pad` を、次に書くフレームで 1 度鳴らす ([`crate::live`])。鳴らないパッドなら、何もしない。
     fn tap(&mut self, plan: &RenderPlan, (track, pad): (TrackId, PadId), velocity: u8) {
         let tracks = plan.tracks().iter().zip(self.chains.iter_mut());
         let mut tracks = tracks.zip(&self.slots.route);

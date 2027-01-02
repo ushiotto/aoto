@@ -327,7 +327,7 @@ fn played(track: &TrackPlan, lane: &Lane) -> Played {
 }
 
 impl Engine {
-    /// 演奏の印を頼む ([`marks`])。次の `render` から、終わりの印まで。前の頼みが終わっていなければ、それは印なしで忘れられる。
+    /// 演奏の印を頼む ([`crate::marks`])。次の `render` から、終わりの印まで。前の頼みが終わっていなければ、それは印なしで忘れられる。
     pub fn mark_played(&mut self, asked: AskedAt) {
         self.marker.begin(asked);
     }
