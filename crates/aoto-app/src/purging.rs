@@ -39,7 +39,7 @@ pub(crate) struct PutAway {
 
 impl PutAway {
     pub(crate) fn run(self, files: &Disk, progress: &Progress) -> Result<Unused, Error> {
-        let mut held = self.held.kept().wait_for_held();
+        let mut lent = self.held.kept().lend();
         // 指されているものは、もう数えた。プロジェクトファイルが指すものは、独り占めしてから足す。
         let references = || Ok::<_, Error>(self.references);
         match &self.project {
@@ -47,12 +47,13 @@ impl PutAway {
                 self.survey,
                 (COMMIT_WAIT, progress),
                 path,
-                &mut held,
+                &mut lent.held,
                 references,
             ),
             None => {
                 let folder = self.folder.find(files)?;
-                self.survey.purge(&folder, progress, &mut held, references)
+                self.survey
+                    .purge(&folder, progress, &mut lent.held, references)
             }
         }
     }

@@ -778,7 +778,8 @@ proptest! {
             let (answer, start) = ask(&mut scene.app, &locked, &request);
             prop_assert!(own.start.is_some() || start.is_empty(), "start of {:?}: {:?}", request, start);
             drop(answer);
-            if let Ok(work) = scene.works.try_recv() {
+            // 片付けは、2 度準備する。
+            while let Ok(work) = scene.works.try_recv() {
                 let job = Some(work.job());
                 let finished = work.run();
                 let stopped = stop && scene.app.execute(&Request::JobCancel { job }).is_ok();
