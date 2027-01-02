@@ -159,8 +159,8 @@ fn moves(project: &Project, all: Option<i64>, seeds: &[Seed]) -> Vec<Move> {
             12 | 13 => to.offset = by(from.offset, *a),
             14 | 15 => to.fade_in = by(from.fade_in, *a),
             16 | 17 => {
-                let other = tracks().nth(a.unsigned_abs() as usize % 3);
-                to.track_id = other.expect("three tracks").id;
+                let other = tracks().cycle().skip(3).zip(-3..).find(|(_, at)| at == a);
+                to.track_id = other.expect("a track").0.id;
                 (to.start, to.end) = (by(from.start, *b), by(from.end, *b));
             }
             18 => from.start = by(from.start, *a),
