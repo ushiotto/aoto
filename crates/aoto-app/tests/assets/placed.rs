@@ -271,3 +271,36 @@ fn a_finished_job_that_never_reaches_the_app_leaves_its_sound() {
     assert_eq!(sounds(&song).len(), before + 1);
     assert_eq!(drafts(&scene.workspace), [] as [PathBuf; 0]);
 }
+
+/// 参照を足した音のフォルダは、仕事の押さえから文書の押さえへ、切れめなく移る: ほかの aoto の片付けが、あいだに入れない。
+///
+/// 初めての音を入れる曲で見る。そのフォルダは、仕事が作るので、文書はまだ押さえていない。
+#[test]
+fn the_folder_of_a_first_sound_is_never_free_for_another_to_clear() {
+    for _ in 0..20 {
+        let mut scene = Scene::on(Kind::Import, 5_000, Disk);
+        let song = scene.workspace.at("songs/first.aoto");
+        run(&mut scene.app, &Request::New { expected: ANY });
+        run(&mut scene.app, &save(Some(song.clone())));
+        let (_, work) = scene.begin();
+        let finished = work.run();
+        let folder = std::fs::File::open(song.with_extension("aoto.assets")).expect("open");
+        let done = AtomicBool::new(false);
+        let taken = std::thread::scope(|scope| {
+            let other = scope.spawn(|| loop {
+                let last = done.load(Ordering::SeqCst);
+                if folder.try_lock().is_ok() {
+                    return true;
+                }
+                if last {
+                    return false;
+                }
+            });
+            let answer = scene.app.execute(finished).map(drop);
+            done.store(true, Ordering::SeqCst);
+            answer.expect("imported");
+            other.join().expect("looked")
+        });
+        assert!(!taken, "ほかの誰かが、独り占めできた");
+    }
+}
