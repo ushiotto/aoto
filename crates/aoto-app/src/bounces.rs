@@ -21,10 +21,11 @@ use aoto_file::{FileError, Files, Progress};
 use aoto_ipc::{BounceKept, BounceOrder, BounceReport, BounceWhat, SampleState, SampleStatus};
 
 use crate::bounce_lines::{along_the_song, sounding, written_out, Rests};
+use crate::bounce_marks::{fits_whole, Marks, Pacing};
 use crate::exports::{Ending, Sounds, EXPORT_RATES};
 use crate::jobs::Stopped;
 use crate::recording::sound_name;
-use crate::samples::has_room_for;
+use crate::samples::{has_room_for, SAMPLE_BUDGET_BYTES};
 use crate::song_pace::SongPace;
 use crate::Error;
 
@@ -351,7 +352,11 @@ impl Bouncing {
         all.extend(strip(now, track, lines));
         let asset = project.assets.len() + 1;
         match &self.what {
-            What::Song { end } => all.extend(self.placed(*end, (track, asset), made)),
+            What::Song { end } => {
+                let end = self.whole_beats(*end, made);
+                let pacing = self.pacing(project, end, made);
+                all.extend(self.placed(end, (track, asset), (made, &pacing)));
+            }
             What::Clip {
                 scene,
                 clip,
@@ -361,7 +366,8 @@ impl Bouncing {
                 let turns = if *settled { 1 } else { *turns };
                 let scene = SceneRef::from(*scene);
                 let length = laps(clip, turns).to_f64();
-                all.extend(self.sounding((track, scene), asset, (length, self.pace.steady())));
+                let pacing = self.pace.steady().map_or(Pacing::Fixed, Pacing::Steady);
+                all.extend(self.sounding((track, scene), asset, (length, &pacing)));
                 all.push(Command::ClipSetLaunchMode {
                     track,
                     scene: scene.into(),
@@ -425,14 +431,12 @@ impl Bouncing {
 
     /// 空のスロットに、`asset` を頭から `beats` 拍鳴らすクリップを置く編集。
     ///
-    /// 鳴らしたテンポ `steady` が 1 つなら、それを音のテンポにしてワープを入れる: 曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴り、
-    /// あとでテンポを変えれば、ついていく。途中で変わったなら (`None`)、入れない: 書いた音がそのまま鳴るが、あとでテンポを変えても、
-    /// ついていかない。
+    /// `pacing` のワープを入れる: 曲と同じあいだは、伸び縮みさせず、書いた音がそのまま鳴り、あとでテンポを変えれば、ついていく。
     fn sounding(
         &self,
         (track, scene): (TrackRef, SceneRef),
         asset: usize,
-        (beats, steady): (f64, Option<f64>),
+        (beats, pacing): (f64, &Pacing),
     ) -> Vec<Command> {
         let mut all = vec![Command::ClipSetAudio {
             track,
@@ -440,11 +444,7 @@ impl Bouncing {
             asset: asset.into(),
             name: Some(tidy_name(&self.source.name, "")),
         }];
-        all.extend(steady.map(|bpm| Command::ClipSetWarpTempo {
-            track,
-            scene: scene.into(),
-            bpm,
-        }));
+        all.extend(pacing.commands(track, scene.into()));
         all.push(Command::ClipSetLength {
             track,
             scene: scene.into(),
@@ -453,22 +453,38 @@ impl Bouncing {
         all
     }
 
-    /// 曲の頭から、もとの終わり `end` か、余韻の終わり (を含む拍) まで置く編集。クリップの長さの上限ごとに分け、どれも同じ音の続きを鳴らす。
-    fn placed(
-        &self,
-        end: Beats,
-        (track, asset): (TrackRef, usize),
-        made: &AssetSource,
-    ) -> Vec<Command> {
-        let frame = |beat| self.pace.frame(beat, made.sample_rate);
-        let whole = self.pace.beats(made.frames, made.sample_rate);
-        let end = if made.frames > frame(end) {
-            whole.ceil()
+    /// もとの終わり `end` か、余韻の終わり (を含む拍)。
+    fn whole_beats(&self, end: Beats, made: &AssetSource) -> f64 {
+        if made.frames > self.pace.frame(end, made.sample_rate) {
+            self.pace.beats(made.frames, made.sample_rate).ceil()
         } else {
             end.to_f64()
-        };
+        }
+    }
+
+    /// 曲の頭から拍 `end` までの音 `made` を、`project` でどう曲の拍に合わせるか。
+    ///
+    /// 途中でテンポの変わる音は、ワープを入れればまるごと置かなければ鳴らせない。入らない長さなら入れない: 少しずつ読めば鳴る。
+    fn pacing(&self, project: &Project, end: f64, made: &AssetSource) -> Pacing {
         let steady = Beats::from_f64(end).ok();
-        let steady = steady.and_then(|end| self.pace.steady_until(end));
+        if let Some(bpm) = steady.and_then(|end| self.pace.steady_until(end)) {
+            return Pacing::Steady(bpm);
+        }
+        let gone = self.replace.then_some(self.source.id);
+        if !fits_whole(project, gone, (made, SAMPLE_BUDGET_BYTES)) {
+            return Pacing::Fixed;
+        }
+        Marks::along(&self.pace, made).map_or(Pacing::Fixed, Pacing::Changing)
+    }
+
+    /// 曲の頭から拍 `end` まで置く編集。クリップの長さの上限ごとに分け、どれも同じ音の続きを鳴らす。
+    fn placed(
+        &self,
+        end: f64,
+        (track, asset): (TrackRef, usize),
+        (made, pacing): (&AssetSource, &Pacing),
+    ) -> Vec<Command> {
+        let frame = |beat| self.pace.frame(beat, made.sample_rate);
         // 曲の配置は、スロットのクリップの写し。置いたら、スロットは空ける。
         let scene = SceneRef::from(1);
         let mut all = Vec::new();
@@ -479,7 +495,7 @@ impl Bouncing {
                 break;
             }
             let length = (end - start).clamp(MIN_PLACEMENT.to_f64(), MAX_AUDIO_CLIP_BEATS);
-            all.extend(self.sounding((track, scene), asset, (length, steady)));
+            all.extend(self.sounding((track, scene), asset, (length, pacing)));
             all.push(Command::ClipSetStart {
                 track,
                 scene: scene.into(),
@@ -504,12 +520,15 @@ impl Bouncing {
     pub(crate) fn report(&self, project: &Project, heard: &Heard) -> Option<BounceReport> {
         let track = project.tracks.last()?;
         let mut made = track.every_clip().filter_map(Clip::audio);
-        let warped = made.any(|own| own.warp.is_some());
+        let warp = made.find_map(|own| own.warp.as_ref());
         Some(BounceReport {
             asset: project.assets.last()?.id,
             track: track.id,
-            // ワープが入るのは、鳴らしたところが、ずっと曲の頭のテンポのときだけ ([`Self::sounding`])。
-            tempo: warped.then(|| project.tempo_at_start()),
+            // 途中のマーカーは、鳴らしたところで変わるテンポのもの ([`Pacing`])。
+            tempo: warp
+                .filter(|own| own.markers.len() == 2)
+                .map(|_| project.tempo_at_start()),
+            follows_tempo: warp.is_some(),
             scene: match &self.what {
                 What::Song { .. } => None,
                 What::Clip { scene, .. } => Some(*scene),
@@ -871,9 +890,10 @@ mod tests {
 
     use super::*;
 
-    /// 曲のバウンスは、鳴らしたところでテンポが変わるときだけ、ワープを入れない。続きの配置は、どちらでも、書いた音の、その拍のフレームから鳴る。
+    /// 曲のバウンスは、鳴らしたところでテンポが変わるなら、変化ごとのマーカーを入れる。続きの配置も同じマーカーで、書いた音の、その拍の
+    /// フレームから鳴る。
     #[test]
-    fn a_bounce_over_a_change_of_tempo_is_not_warped() {
+    fn a_bounce_over_a_change_of_tempo_has_a_marker_there() {
         let source = Session::demo().project().tracks[0].clone();
         let bpm = |own| Bpm::new(own).expect("a tempo");
         let rate = 8_000;
@@ -892,9 +912,14 @@ mod tests {
                 sample_rate: rate,
             };
             let made = own.stand_in(own.pace.frame(end, rate));
-            let all = own.placed(end, (1.into(), 1), &made);
+            let whole = own.whole_beats(end, &made);
+            let pacing = own.pacing(&Project::default(), whole, &made);
+            let all = own.placed(whole, (1.into(), 1), (&made, &pacing));
             let warps = all.iter().filter_map(|own| match own {
-                Command::ClipSetWarpTempo { bpm, .. } => Some(*bpm),
+                Command::ClipSetWarpTempo { bpm, .. } if pacing == Pacing::Steady(*bpm) => {
+                    Some((0, *bpm))
+                }
+                Command::WarpMarkerAdd { frame, beat, .. } => Some((*frame, beat.unwrap_or(0.0))),
                 _ => None,
             });
             let starts = all.iter().filter_map(|own| match own {
@@ -904,11 +929,14 @@ mod tests {
             (warps.collect::<Vec<_>>(), starts.collect::<Vec<_>>())
         };
         // 1 拍は、変化の前が 4,000 フレーム、あとが 8,000。配置は 16,384 拍ごと。
+        let changed = vec![(65_556_000, 16_389.0); 2];
+        let starts = vec![0, 65_536_000];
+        assert_eq!(bounced(16_389.0, 16_390.0), (changed, starts.clone()));
+        let straight = (vec![(0, 120.0); 2], starts);
+        assert_eq!(bounced(16_390.0, 16_390.0), straight);
+        // メモリにまるごと入らない長さなら、入れない: 少しずつ読めば鳴る。
         let second = 24 * 4_000 + 16_360 * 8_000;
         assert_eq!(bounced(24.0, 16_390.0), (vec![], vec![0, second]));
-        let straight = (vec![120.0; 2], vec![0, 65_536_000]);
-        assert_eq!(bounced(16_390.0, 16_390.0), straight);
-        assert_eq!(bounced(16_389.0, 16_390.0), (vec![], vec![0, 65_536_000]));
     }
 
     /// 「N 周したら」は、書いた周の数で割る。割り切れないものと、ほかのクリップへ移るものは、移さない。

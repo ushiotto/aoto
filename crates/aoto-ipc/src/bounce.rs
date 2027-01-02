@@ -52,11 +52,13 @@ pub struct BounceReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub scene: Option<SceneId>,
-    /// 音を作ったテンポ (BPM)。できたクリップには、このテンポのワープが入り、あとのテンポの編集についていく。スロットのクリップは、いつも曲の頭のもの。
-    /// 鳴らした曲の途中でテンポが変わるなら、項目ごと出ない: ワープは入らず、あとでテンポを変えても、ついていかない。
+    /// 音を作ったテンポ (BPM)。スロットのクリップは、いつも曲の頭のもの。鳴らした曲の途中でテンポが変わるなら、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub tempo: Option<f64>,
+    /// できたクリップに、鳴らしたテンポ (途中で変わるなら、その変化も) のワープが入り、あとのテンポの編集についていくか。入らないのは、テンポの
+    /// 途中で変わる曲で、音がメモリにまるごと入らない長さか、となりのテンポとの比が大きすぎるときだけ。
+    pub follows_tempo: bool,
     pub sample_rate: u32,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub frames: u64,
