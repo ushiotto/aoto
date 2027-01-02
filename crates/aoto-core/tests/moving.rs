@@ -4,8 +4,8 @@
 
 use aoto_core::{
     driven_values, ActiveReport, Automated, Beats, ClipOrigin, Command, Host, LaneReport,
-    LaunchAction, LaunchReport, LineTarget, LineTargetRef, MixParam, Moment, ParamId, ParamValue,
-    ResumeScope, RowReport, Session, TrackId,
+    LaunchAction, LaunchReport, LineTarget, LineTargetRef, MixParam, Moment, Movers, ParamId,
+    ParamValue, ResumeScope, RowReport, Session, TrackId,
 };
 use proptest::prelude::*;
 
@@ -127,8 +127,7 @@ fn heard(s: &Session, to: &str, beat: f64, rolling: bool) -> Option<f32> {
     let report = report(s, 2.0);
     let moment = Moment {
         project: s.project(),
-        runtime: &s.runtime_as_of(&report),
-        report: &report,
+        movers: &Movers::of(s.project(), &s.runtime_as_of(&report), &report),
         song: Beats::from_f64(beat).expect("a beat"),
         rolling,
     };
@@ -337,10 +336,8 @@ proptest! {
         let runtime = s.runtime_as_of(&report);
         let project = s.project();
         let first: TrackId = project.tracks[0].id;
-        let straight: Vec<Automated> = [PAN, DRIVE]
-            .iter()
-            .map(|to| target(&s, 1, to).straight().expect("no macro"))
-            .collect();
+        let all = [PAN, DRIVE, MACRO].map(|to| target(&s, 1, to));
+        let movers = Movers::of(project, &runtime, &report);
         for beat in beats {
             let song = Beats::from_f64(beat).expect("a beat");
             let on_the_song = |id| report.song_on(id).is_some() && runtime.sounding_on(id).is_none();
@@ -350,11 +347,23 @@ proptest! {
             });
             let playing = clip.filter(|_| rolling).map(|clip| (first, clip));
             let driven = driven_values(project, playing, on_the_song, runtime.overrides());
-            let moment = Moment { project, runtime: &runtime, report: &report, song, rolling };
-            for own in &straight {
-                let value = moment.moving(Host::Track(first), (*own).into());
+            let moment = Moment { project, movers: &movers, song, rolling };
+            // 線の届いている先の並びには、動いている値がすべてあり、ほかは、手が持っている。
+            let lined = moment.lined();
+            let held = |own: Automated| runtime.overrides().iter().any(|one| one.target == own);
+            // マクロの先は、Drive だけ。
+            let drive = target(&s, 1, DRIVE).straight().expect("no macro");
+            for (host, own) in &lined {
+                prop_assert_eq!(*host, Host::Track(first));
+                prop_assert_eq!(lined.iter().filter(|one| one.1 == *own).count(), 1);
+                let by_hand = held(own.straight().unwrap_or(drive));
+                prop_assert_eq!(moment.moving(*host, *own).is_none(), by_hand);
+            }
+            for own in &all {
+                let value = moment.moving(Host::Track(first), *own);
                 let shown = driven.iter().any(|one| one.target == *own);
                 prop_assert_eq!(value.is_some(), shown, "{:?} {} {:?}", own, beat, value);
+                prop_assert!(!shown || lined.iter().any(|one| one.1 == *own));
                 prop_assert!(value.is_none_or(|own| matches!(own, ParamValue::Number(_))));
             }
         }

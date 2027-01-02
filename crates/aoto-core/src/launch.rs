@@ -56,6 +56,14 @@ impl ClipOrigin {
         self.0.saturating_add_unsigned(elapsed.ticks())
     }
 
+    /// [`Self::to_f64`] の逆。表せない拍なら `None`。
+    #[must_use]
+    pub fn from_f64(beats: f64) -> Option<Self> {
+        let ticks = Beats::from_f64(beats.abs()).ok()?.ticks();
+        let ticks = i64::try_from(ticks).ok()?;
+        Some(Self(if beats < 0.0 { -ticks } else { ticks }))
+    }
+
     /// 拍 (曲の頭より前なら負)。
     #[must_use]
     pub fn to_f64(self) -> f64 {
