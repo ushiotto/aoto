@@ -112,7 +112,8 @@ impl Controller {
         self.look_ahead(document);
         let (previews, booth) = self.previews();
         let is_playing = document.session().runtime().transport().playing();
-        if previews.keep_to(booth, document.generation(), is_playing) {
+        let ended = previews.keep_to(booth, document.generation(), is_playing);
+        if self.refit_preview(document, true) || ended {
             self.touch();
         }
         if let Some(live) = &mut self.live {
@@ -142,6 +143,13 @@ impl Controller {
         }
     }
 
+    /// 曲の拍を待っている試し聞きを、いまの曲のテンポに合わせる ([`Previews::refit`](crate::previews::Previews::refit))。
+    fn refit_preview(&mut self, document: &Document, changed: bool) -> bool {
+        let tempo = document.session().project().song_tempo();
+        let (previews, booth) = self.previews();
+        previews.refit(booth, &tempo, changed)
+    }
+
     /// 片づけの刻み。待ちの計画を送り、戻ってきた計画を解放し、流れが届けた知らせと、デバイスのいまの形を読んで、
     /// 要れば立て直す。予定した開き直しの時刻が来ていれば、やる。デバイスの一覧は、立て直すときにしか調べない。
     pub fn tick(&mut self, document: &Document) {
@@ -151,7 +159,8 @@ impl Controller {
         self.tend_input(document);
         let (previews, booth) = self.previews();
         let meter = document.session().project().meter();
-        if previews.tick(booth, Duration::from_millis(now), &meter) {
+        let changed = previews.tick(booth, Duration::from_millis(now), &meter);
+        if self.refit_preview(document, false) || changed {
             self.touch();
         }
         let Some(live) = &mut self.live else {

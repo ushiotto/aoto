@@ -57,14 +57,18 @@
 //! 頼みに格子が付いていれば ([`Booth::play_on`])、声は、鳴らせるだけたまってから、次の境界を待つ ([`Stage::awaits`])。境界がどのフレームに
 //! 来るかを知っているのはエンジンで ([`crate::boundary`])、コールバックが両方をつなぐ。待っているあいだに止めれば、1 フレームも鳴らない。
 //!
+//! 待っている声をやめさせたい制御側 ([`Booth::withdraw`]) と、鳴り始める声は、同じ番号を 1 度の比較と交換で取り合う: 声は [`BEGUN`] を付け、
+//! 制御側は 0 にする。勝つのはどちらか 1 つなので、鳴り始めた音を、まだ待っていると思って切ることはない。
+//!
 //! 黙っているあいだは、大きさは移らずに、すぐ替わる: 移っていくところが、聞こえない。
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
-use aoto_core::{Beats, Generation, Grid, SampleRate};
+use aoto_core::{Beats, Generation, SampleRate};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::boundary::Call;
 use crate::chain::db_to_gain;
 use crate::to_sample;
 
@@ -158,6 +162,9 @@ struct Notes {
     /// 待っている境界の拍 (tick)。分からなければ [`NOWHERE`]。
     due: AtomicU64,
 }
+
+/// 鳴らしてよい番号に付ける印: 曲の境界を待っていた声が、鳴り始めた。番号は、ここまで増えない。
+const BEGUN: u64 = 1 << 63;
 
 /// [`Notes::due`] が、まだ分からないこと。この拍まで続く曲はない。
 const NOWHERE: u64 = u64::MAX;
@@ -439,7 +446,7 @@ struct Errand {
     turn: u64,
     document: Generation,
     /// 曲のどの境界を待つか。
-    wait: Option<Grid>,
+    wait: Option<Call>,
     reel: Reel,
 }
 
@@ -517,7 +524,7 @@ impl Booth {
         self.play_on(document, None, reel)
     }
 
-    /// [`play`](Self::play) と同じだが、`wait` があれば、曲のその格子の、次の境界から鳴らす。前の音は、待たずに下げきって終わる。
+    /// [`play`](Self::play) と同じだが、`wait` があれば、曲のその格子の、次の境界から (早めに頼まれていれば、その分だけ前から) 鳴らす。前の音は、待たずに下げきって終わる。
     /// 鳴らせるだけたまる前に来た境界は、見送る: 遅れて、拍から外れて鳴ることはない。曲が止まっているあいだは、待つ。
     ///
     /// # Errors
@@ -525,7 +532,7 @@ impl Booth {
     pub fn play_on(
         &mut self,
         document: Generation,
-        wait: Option<Grid>,
+        wait: Option<Call>,
         reel: Reel,
     ) -> Result<(), Refused> {
         self.reclaim();
@@ -554,6 +561,15 @@ impl Booth {
     /// 鳴っているものも、待っているものも、止める。
     pub fn stop(&self) {
         self.allowed.store(0, Ordering::Release);
+    }
+
+    /// 最後に渡した音が、まだ曲の境界を待っているなら、鳴らさずに終わらせて `true`。もう鳴り始めていれば、何もせずに `false`。
+    /// 止めてあるときも `false`。境界を待たずに渡した音には、使わない。
+    #[must_use]
+    pub fn withdraw(&self) -> bool {
+        let allowed = &self.allowed;
+        self.turn != 0
+            && (allowed.compare_exchange(self.turn, 0, Ordering::AcqRel, Ordering::Acquire)).is_ok()
     }
 
     /// 終わって戻ってきた音を、ここ (呼んだスレッド) で解放する。
@@ -640,7 +656,7 @@ struct Voice {
     turn: u64,
     document: Generation,
     /// まだ来ていない、曲の境界。来るまでは、1 フレームも読まない。
-    wait: Option<Grid>,
+    wait: Option<Call>,
     reel: Reel,
     /// 門の開き。[`Pace::full`] で全部。
     gate: u32,
@@ -675,6 +691,15 @@ impl Voice {
             over: 0,
             gaps: 0,
         }
+    }
+
+    /// 待っていた境界が来た。先にやめさせられていたら ([`Booth::withdraw`])、鳴らない。
+    fn begin(&mut self, allowed: &AtomicU64) {
+        self.wait = None;
+        let begun = self.turn | BEGUN;
+        self.leaving = self.leaving
+            || (allowed.compare_exchange(self.turn, begun, Ordering::AcqRel, Ordering::Acquire))
+                .is_err();
     }
 
     /// `out` に足す。終わったら、次の声が始まるフレームを返す。
@@ -785,7 +810,7 @@ pub struct Stage {
 impl Stage {
     /// 声が、曲のどの境界を待っているか。ブロックを鳴らす前に呼び、そのブロックの中で境界が来たら、次の [`mix`](Self::mix) の前に
     /// [`reach`](Self::reach) を呼ぶ。鳴らせるだけたまるまでは `None`: 境界が来ても、鳴らせない。
-    pub fn awaits(&mut self, document: Generation) -> Option<Grid> {
+    pub fn awaits(&mut self, document: Generation) -> Option<Call> {
         if self.voice.is_none() {
             self.voice = self.take(document);
         }
@@ -815,7 +840,7 @@ impl Stage {
         let mut rest = out.as_chunks_mut::<2>().0;
         self.dismiss(document);
         if let Some((voice, from)) = self.voice.as_mut().zip(self.from.take()) {
-            voice.wait = None;
+            voice.begin(&self.allowed);
             // 待っているあいだにだめになった音は、境界が来ても、鳴らない: 頭で終わり、次の頼みを見る。
             if !voice.leaving {
                 rest = rest.get_mut(from..).unwrap_or_default();
@@ -845,8 +870,8 @@ impl Stage {
     /// 声が、もう鳴ってはいけないなら、そう決める。1 度だめになったら、番号や文書が戻っても、鳴らし続けない。
     fn dismiss(&mut self, document: Generation) {
         if let Some(voice) = &mut self.voice {
-            voice.leaving |=
-                voice.turn != self.allowed.load(Ordering::Acquire) || voice.document != document;
+            voice.leaving |= voice.turn != self.allowed.load(Ordering::Acquire) & !BEGUN
+                || voice.document != document;
         }
     }
 
@@ -895,6 +920,29 @@ mod tests {
         assert_eq!(stage.errands.slots(), 2);
         stage.mix(Generation::FIRST, &mut [0.0; 16]);
         assert_eq!(stage.errands.slots(), 0);
+    }
+
+    /// やめさせるのと鳴り始めるのが、どちらの順で来ても、勝つのは 1 つだけ。コールバックが番号を見たあとに、やめさせられても。
+    #[test]
+    fn a_voice_either_begins_or_is_withdrawn() {
+        for is_first in [true, false] {
+            let (mut booth, mut stage) = preview(SampleRate::clamped(48_000));
+            let (mut feeder, reel, _dial) = booth.reel(Level::DEFAULT, false);
+            feeder.pour(&vec![[0.5; 2]; 4_800]);
+            let wait = Some(Call::from(aoto_core::Grid::Quarter));
+            let played = booth.play_on(Generation::FIRST, wait, reel);
+            played.expect("played");
+            assert!(stage.awaits(Generation::FIRST).is_some());
+            stage.dismiss(Generation::FIRST);
+            assert!(!is_first || booth.withdraw());
+            let voice = stage.voice.as_mut().expect("a voice");
+            voice.begin(&stage.allowed);
+            assert_eq!(voice.leaving, is_first);
+            assert!(!booth.withdraw(), "もう、どちらかに決まった");
+            let mut out = [0.0; 16];
+            stage.mix(Generation::FIRST, &mut out);
+            assert_eq!(out.iter().any(|value| *value != 0.0), !is_first);
+        }
     }
 
     const LOUD: [[f32; 2]; 1] = [[100.0; 2]];
