@@ -77,9 +77,9 @@ function keptAs({ kept }: BounceReport): string[] {
     : ["もとのトラックは、ほかのトラックの鍵なので、オフではなくミュートにした"];
 }
 
-/** テンポの変わる曲で、どのテンポの音になったか。 */
-const pacedAs = ({ scene, tempo }: BounceReport): string[] => [
-  ...(tempo === undefined ? ["途中でテンポが変わるので、あとでテンポを変えても、この音はついていかない"] : []),
+/** テンポの変わる曲で、どのテンポの音になったか、あとの編集についていかないか。 */
+const pacedAs = ({ scene, tempo, follows_tempo: follows }: BounceReport): string[] => [
+  ...(follows ? [] : ["途中でテンポが変わるので、あとでテンポを変えても、この音はついていかない"]),
   ...(tempo !== undefined && scene !== undefined ? [`曲の頭のテンポ (${Number(tempo.toFixed(2))} BPM) の音`] : []),
 ];
 

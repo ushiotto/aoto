@@ -572,7 +572,9 @@ fn a_song_over_a_change_of_tempo_sounds_the_same_after_its_bounce() {
     let length = SR as usize * 12;
     let before = heard(&app, SOURCE, None, length);
     let (view, report) = bounce(&mut app, order(BounceWhat::Song));
-    assert_eq!((warped(&view), report.tempo), (vec![false], None));
+    // 変化ごとのマーカーが入り、どの区間ももとの速さなので、書いた音がそのまま鳴る。
+    assert_eq!((warped(&view), report.tempo), (vec![true], None));
+    assert!(report.follows_tempo);
     let after = heard(&app, view.project.tracks.len(), None, length);
     let (gap, at) = worst(&before.chain, &after.chain);
     // 余韻の終わりのほかは、1 ビットも違わない。

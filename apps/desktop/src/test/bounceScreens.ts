@@ -13,6 +13,7 @@ const REPORT: BounceReport = {
   frames: 96000,
   peak_db: -6,
   samples_over_0db: 0,
+  follows_tempo: true,
   follow_left: false,
 };
 
