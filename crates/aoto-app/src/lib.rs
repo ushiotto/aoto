@@ -148,6 +148,7 @@ mod order;
 mod overdub;
 mod overdub_seen;
 pub mod performance;
+mod placing;
 mod plays;
 mod preset_racks;
 mod presets;
@@ -209,6 +210,7 @@ pub use midi_files::MidiFileError;
 pub use moving::MovingFeed;
 pub use on_file::execute_on_file;
 pub use order::Order;
+pub use placing::Copied;
 pub use plays::{Beside, HearError, Play, Pulse, Vigil};
 pub use presets::Misfit;
 pub use protection::ProtectionWatch;
@@ -255,6 +257,8 @@ pub struct App {
     /// 前の行き先のもの。空にするのは、答え ([`Withheld`]): 行き先を替えた依頼や、仕事の確定の答えが、自分で運び出す。答えのない
     /// ところ (断られたつまみの依頼) で入ったものは、次の答えまで待つ。答えがもう来なければ、[`App`] と一緒に手放される。
     leaving: Vec<keeping::Leaving>,
+    /// いま片付けている音。終わるまで、指す編集を断る。
+    going: aoto_file::assets::Going,
     /// 復旧用の記録のフォルダ (使えなかったときも)。この中には保存しない。
     recovery_area: Option<PathBuf>,
     /// サンプラーが鳴らす音の、置き場と読み込み。

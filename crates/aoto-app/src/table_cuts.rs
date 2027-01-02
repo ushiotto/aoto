@@ -62,27 +62,30 @@ pub(crate) struct TableCutting {
     pub(crate) order: TableCutOrder,
 }
 
-/// 切り終えたもの。尋ねただけなら、ファイルはない。
+/// 切り終えたもの。尋ねただけなら、音はない。
 pub(crate) struct TableReady {
-    pub(crate) made: Option<(AssetSource, Ready<Disk>)>,
+    pub(crate) made: Option<AssetSource>,
     pub(crate) report: TableCutReport,
 }
 
 impl TableCutting {
-    pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<TableReady, Error> {
+    pub(crate) fn run(
+        self,
+        task: Task<'_, Disk>,
+    ) -> Result<(TableReady, Option<(AssetsOf, Ready<Disk>)>), Error> {
         let Self { from, into, order } = self;
         let LooseSound { name, sound, seen } = from.read(&task.files, task.progress)?;
         let (cycles, mut report) = cut(&sound, name, &order, task.progress)?;
         report.seen = seen.map(|seen| SoundSeen(seen.as_str().to_owned()));
         let Some(into) = into else {
-            return Ok(TableReady { made: None, report });
+            return Ok((TableReady { made: None, report }, None));
         };
         let folder = into.find(&task.files)?;
         let stem = std::path::Path::new(&report.name).file_stem();
         let stem = stem.map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
         let named = sound_name(&aoto_core::tidy_name(&stem, " table"));
         let frames = (cycles.len() * WAVETABLE_SIZE) as u64;
-        let made = prepare_made(
+        let (source, ready) = prepare_made(
             task,
             &folder,
             Held::default(),
@@ -95,10 +98,8 @@ impl TableCutting {
                 Ok::<_, Error>(())
             },
         )?;
-        Ok(TableReady {
-            made: Some(made),
-            report,
-        })
+        let made = Some(source);
+        Ok((TableReady { made, report }, Some((into, ready))))
     }
 }
 

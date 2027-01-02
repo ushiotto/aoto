@@ -2,7 +2,7 @@
 
 use crate::ahead::{silent, Beside, Found, Journal};
 use crate::app::assets::left_behind;
-use crate::jobs::{Commit, Plan};
+use crate::jobs::{AssetsOf, Commit, Plan};
 use crate::recovery::Recovery;
 use crate::saves::Writes;
 use crate::{jobs, App, AssetWork, Begun, Error, Withheld, Written};
@@ -318,7 +318,7 @@ impl App {
         let contents = recovered.session.asset_contents();
         if recovered.origin.path.is_none() && !contents.is_empty() {
             let from = recovery.assets_of(journal)?;
-            let to = recovery.assets_of(self.document.next_id())?;
+            let to = AssetsOf::Unsaved(recovery.path().to_owned(), self.document.next_id());
             self.may_begin(aoto_ipc::Expected::NOTHING)?;
             let commit = Commit::Recover {
                 journal,
@@ -328,21 +328,21 @@ impl App {
             let plan = Plan::Bring { from, to, contents };
             return self.begin(request, commit, plan);
         }
-        let left_behind = self.replace_with(journal, recovered, matches, None)?;
+        let left_behind = self.replace_with(journal, recovered, matches, Vec::new())?;
         Ok(Begun::Done(Box::new(AssetWork {
             left_behind,
             ..AssetWork::default()
         })))
     }
 
-    /// 取り戻した作業を、いまの文書にする。`ready` は、新しい文書のフォルダに写し終えた音声ファイル。
-    /// 返すのは、写せなかったもの。もとのフォルダに残る。
+    /// 取り戻した作業を、いまの文書にする。音声ファイルは、もう新しい文書のフォルダに置いてある。
+    /// `left` は、写せなかったもの。もとのフォルダに残る。
     pub(crate) fn replace_with(
         &mut self,
         journal: DocumentId,
         recovered: Recovered,
         matches: bool,
-        ready: Option<Ready<jobs::Disk>>,
+        left: Vec<LeftFile>,
     ) -> Result<Option<LeftBehind>, Error> {
         let missing = || Error::NoSuchJournal { journal };
         let recovery = self.recovery.as_mut().map_err(|_| missing())?;
@@ -352,11 +352,7 @@ impl App {
         let (replaced, next) = (self.document.id(), self.document.next_id());
         let mut origin = recovered.origin.clone();
         origin.saved = origin.saved.filter(|_| matches);
-        let left = match ready {
-            Some(ready) => ready.commit(&recovery.assets_of(next)?)?,
-            None => Vec::new(),
-        };
-        // 記録を置けなければ、写したものは誰も指さない。次の起動が隔離する。
+        // 記録を置けなければ、写したものは誰も指さない。呼び手が取り下げる。
         if let Err(problem) = recovery.start(next, &origin, &recovered.session) {
             return Err(Error::NotJournalled { journal, problem });
         }

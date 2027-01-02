@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use aoto_app::{App, Work};
-use aoto_core::{AssetSource, Command};
+use aoto_app::{Error, Work};
+use aoto_core::{AssetSource, Command, CommandError, MAX_ASSETS};
 use aoto_file::{Disk, Identify, Identity};
 use aoto_ipc::{AssetStatus, JobId, Request};
 use aoto_props::Locked;
@@ -94,18 +94,15 @@ fn naming(path: &Path) -> Command {
     }
 }
 
-/// 仕事を確定させない依頼の並び。どれも、いまの曲は保存してある。
-fn stops(app: &App, elsewhere: PathBuf, job: JobId) -> [Vec<Request>; 3] {
-    assert!(app.document().path().is_some());
+/// 仕事を確定させない依頼。
+fn stops(job: JobId) -> [Request; 2] {
     [
-        vec![Request::JobCancel { job: Some(job) }],
-        vec![Request::New { expected: ANY }],
-        vec![save(Some(elsewhere))],
+        Request::JobCancel { job: Some(job) },
+        Request::New { expected: ANY },
     ]
 }
 
-/// 置いてから確定するまでに、ほかの依頼が同じ中身を指したら、確定しなくても、その音は残る。やめたときも、ほかの曲にしたときも、
-/// 別の場所に保存したときも。
+/// 置いてから確定するまでに、ほかの依頼が同じ中身を指したら、確定しなくても、その音は残る。やめたときも、ほかの曲にしたときも。
 #[test]
 fn a_sound_named_meanwhile_is_never_taken_from_under_its_reference() {
     let mut placing = BTreeSet::new();
@@ -113,7 +110,7 @@ fn a_sound_named_meanwhile_is_never_taken_from_under_its_reference() {
         if !PLACING.contains(&setting.0) {
             continue;
         }
-        for way in 0..3 {
+        for way in 0..2 {
             let Some(mut put) = put(setting) else {
                 break;
             };
@@ -126,11 +123,7 @@ fn a_sound_named_meanwhile_is_never_taken_from_under_its_reference() {
                 run(app, &dispatch(naming(path)));
             }
             run(app, &save(None));
-            let elsewhere = put.scene.workspace.at("songs/two.aoto");
-            for stop in &stops(app, elsewhere, put.job)[way] {
-                run(app, stop);
-                // 音を写す保存は、仕事になるので、いまの仕事のあいだは断られる。
-            }
+            run(app, &stops(put.job)[way]);
             let (answer, _) = put.locked.run(|| app.execute_apart(put.finished));
             answer.wait().expect_err("not committed");
             let view = run(app, &open(put.song.clone()));
@@ -145,4 +138,83 @@ fn a_sound_named_meanwhile_is_never_taken_from_under_its_reference() {
         }
     }
     assert_eq!(placing, BTreeSet::from(PLACING));
+}
+
+/// 参照を足さなかった仕事の音は、答えを取り出すとき (錠の外) に消える。消し終えるまでは、それを指す編集を、そのわけを言って断る:
+/// 1 つでも、まとめても。ほかの編集は通る。
+#[test]
+fn a_sound_being_put_away_cannot_be_named_until_it_is_gone() {
+    for setting in SETTINGS {
+        if !PLACING.contains(&setting.0) {
+            continue;
+        }
+        let Some(mut put) = put(setting) else {
+            continue;
+        };
+        let app = &mut put.scene.app;
+        let commands: Vec<Command> = put.placed.iter().map(|path| naming(path)).collect();
+        assert!(!commands.is_empty(), "{} put nothing", setting.0);
+        run(app, &Request::JobCancel { job: Some(put.job) });
+        let before = app.document().session().clone();
+        let (answer, seen) = put.locked.run(|| app.execute_apart(put.finished));
+        assert_eq!(seen, [], "{}", setting.0);
+        assert!(put.placed.iter().all(|path| path.exists()));
+        for command in &commands {
+            let batch = Request::Batch {
+                commands: vec![Command::TempoSet { bpm: 77.0 }, command.clone()],
+                expected: ANY,
+                gesture: None,
+            };
+            for request in [dispatch(command.clone()), batch] {
+                let error = app.execute(&request).expect_err("it is going");
+                let Error::Command(why) = error else {
+                    panic!("{error}");
+                };
+                let why = match why {
+                    CommandError::InBatch { source, .. } => *source,
+                    why => why,
+                };
+                let name = "named.wav".to_owned();
+                assert_eq!(why, CommandError::SoundLeaving { name });
+                assert_eq!(app.document().session(), &before);
+            }
+        }
+        run(app, &dispatch(Command::TempoSet { bpm: 91.0 }));
+        answer.wait().expect_err("cancelled");
+        assert!(
+            put.placed.iter().all(|path| !path.exists()),
+            "{}",
+            setting.0
+        );
+        assert!(drafts(&put.scene.workspace).is_empty());
+        // 済んだので、指せる (ファイルは、もうない)。
+        run(app, &dispatch(commands[0].clone()));
+    }
+}
+
+/// 仕事の確定を、編集が断ることもある。そのときも、仕事のあいだに指された音は残る。
+#[test]
+fn a_refused_edit_does_not_take_a_sound_from_under_its_reference() {
+    let setting = SETTINGS.iter().find(|own| own.0 == "AssetImport");
+    let mut put = put(*setting.expect("one")).expect("a job");
+    let app = &mut put.scene.app;
+    let path = put.placed.first().expect("one").clone();
+    run(app, &dispatch(naming(&path)));
+    // 音の数を、上限まで増やす。
+    let held = app.document().session().project().assets.len();
+    let more = (held..MAX_ASSETS).map(|_| naming(&path)).collect();
+    run(
+        app,
+        &Request::Batch {
+            commands: more,
+            expected: ANY,
+            gesture: None,
+        },
+    );
+    let before = app.document().session().clone();
+    let (answer, _) = put.locked.run(|| app.execute_apart(put.finished));
+    let error = answer.wait().expect_err("no room").to_string();
+    assert!(error.contains("at most"), "{error}");
+    assert_eq!(app.document().session(), &before);
+    assert!(path.exists());
 }

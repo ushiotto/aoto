@@ -21,12 +21,14 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use aoto_core::Session;
+use aoto_file::assets::Ready;
 use aoto_file::sounds::Token;
 use aoto_file::{Edited, Identity};
 use aoto_ipc::{Request, View};
 
 use crate::document::ProjectFile;
-use crate::jobs::{AssetsOf, Disk, Finished, Plan, Prepared, Work};
+use crate::jobs::{AssetsOf, Disk, Plan, Work};
+use crate::placing::{Copied, Made};
 use crate::{App, Error};
 
 /// 排他せずに準備してみる回数。
@@ -53,22 +55,22 @@ pub(super) fn prepared_apart(
         };
         let source = Source::of(&work.plan);
         let ready = Left::usable(left.take(), source.as_ref());
-        let mut finished = Some(match ready {
+        let mut copied = Some(match ready {
             Some(ready) => work.with(ready),
-            None => work.run(),
+            None => work.prepare(),
         });
         // 準備ができなかったなら、排他するまでもない。
-        if let Some(Finished { outcome, .. }) = finished.take_if(|own| own.outcome.is_err()) {
+        if let Some(Copied { outcome, .. }) = copied.take_if(|own| own.outcome.is_err()) {
             return outcome.map(|_| None);
         }
         let done = aoto_file::edit_unchanged(&**files, ROUND_WAIT, file.path(), belief, || {
-            let view = app.conclude(finished.take().ok_or(Error::JobBroke)?)?;
+            let view = app.conclude(copied.take().ok_or(Error::JobBroke)?)?;
             Ok::<_, Error>((app.document.into_session(), view))
         })?;
         match done {
             // 音声ファイルを見るのは、プロジェクトの排他を手放してから。
             Edited::Done(view) => return Ok(Some(view.as_news())),
-            Edited::Changed => left = Left::of(source, finished),
+            Edited::Changed => left = Left::of(source, copied),
             // 相手は、こちらの持つフォルダの排他を待っているのかもしれない。手放す。
             Edited::Busy => {}
         }
@@ -107,19 +109,19 @@ fn begun(
 /// 先を越された回が、写し終えていたもの。フォルダの排他も持ったままなので、次の回まで、ほかの取り込みには越されない。
 struct Left {
     source: Source,
-    prepared: Prepared,
+    made: Made<Ready<Disk>>,
 }
 
 impl Left {
-    fn of(source: Option<Source>, finished: Option<Finished>) -> Option<Self> {
-        let prepared = finished?.outcome.ok()?;
-        source.map(|source| Self { source, prepared })
+    fn of(source: Option<Source>, copied: Option<Copied>) -> Option<Self> {
+        let made = copied?.outcome.ok()?;
+        source.map(|source| Self { source, made })
     }
 
     /// 次の回が写すのも同じものなら、それ。違えば手放す (書きかけは消える)。
-    fn usable(left: Option<Self>, wanted: Option<&Source>) -> Option<Prepared> {
+    fn usable(left: Option<Self>, wanted: Option<&Source>) -> Option<Made<Ready<Disk>>> {
         let left = left.filter(|left| wanted == Some(&left.source))?;
-        Some(left.prepared)
+        Some(left.made)
     }
 }
 

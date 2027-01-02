@@ -51,7 +51,7 @@ impl<F: Files> Ready<F> {
     /// ([`AssetError::DestinationChanged`])。どちらも、何も名前を付けていない。名前を付けられない・書き出せないとき
     /// (付けた名前は取り下げる。それもできなければ、どこからも使われていない完全なファイルとして残りうる)。
     pub fn commit(self, folder: &AssetFolder) -> Result<Vec<LeftFile>, FileError> {
-        self.place(folder).map(Placed::keep)
+        self.place(folder).map(|mut placed| placed.keep())
     }
 
     /// [`Ready::commit`] と同じく名前を付けるが、参照を足すまでは、仮のもの: [`Placed::keep`] せずに手放すと、取り下げる。
@@ -109,33 +109,37 @@ pub struct Placed<F: Files> {
 }
 
 impl<F: Files> Placed<F> {
-    /// 名前を付けた先が、いまの `folder` か。
-    ///
-    /// # Errors
-    ///
-    /// 違うとき ([`AssetError::FolderChanged`])。
-    pub fn is_in(&self, folder: &AssetFolder) -> Result<(), FileError> {
-        match &self.writing {
-            Some(writing) => belongs(&writing.files, folder, writing.dir()),
-            None => Ok(()),
-        }
+    /// 取り下げずに残すものを決める: `named` は、もう誰かが指しているので、手放しても消さない。返すのは、手放すと消すもの。
+    pub fn spare(&mut self, named: &BTreeSet<Identity>) -> BTreeSet<Identity> {
+        self.put.retain(|(content, _)| !named.contains(content));
+        self.put.iter().map(|(content, _)| *content).collect()
     }
 
-    /// 残す。参照を足したあとに呼ぶ。返すのは、写せなかったもの。
-    pub fn keep(mut self) -> Vec<LeftFile> {
+    /// 残す。参照を足したあとに呼ぶ。返すのは、写せなかったもの。フォルダの排他と押さえは、手放すまで持っている。
+    pub fn keep(&mut self) -> Vec<LeftFile> {
         self.put.clear();
+        self.take_left()
+    }
+
+    /// 写せなかったものを、取り出す。
+    pub fn take_left(&mut self) -> Vec<LeftFile> {
         std::mem::take(&mut self.left)
+    }
+
+    /// 残すと決めていないものを、いま取り下げる。フォルダの排他は、手放すまで持っている。
+    pub fn take_back(&mut self) {
+        let Some(writing) = &self.writing else { return };
+        for (content, sealed) in std::mem::take(&mut self.put) {
+            let name = OsString::from(asset_file_name(&content));
+            // 消せなければ、どこからも使われていない、完全なファイルとして残る (`asset-unused` に出る)。
+            let _ = removal::taken_back(&writing.files, writing.dir(), &name, &sealed);
+        }
     }
 }
 
 impl<F: Files> Drop for Placed<F> {
     fn drop(&mut self) {
-        let Some(writing) = &self.writing else { return };
-        for (content, sealed) in &self.put {
-            let name = OsString::from(asset_file_name(content));
-            // 消せなければ、どこからも使われていない、完全なファイルとして残る (`asset-unused` に出る)。
-            let _ = removal::taken_back(&writing.files, writing.dir(), &name, sealed);
-        }
+        self.take_back();
     }
 }
 

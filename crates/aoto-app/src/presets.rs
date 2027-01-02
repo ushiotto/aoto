@@ -22,7 +22,7 @@ use aoto_core::{
     PadPlan, ParamHome, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan, RackRef,
     Track, TrackId, TrackRef, TrackRole, WaveTable,
 };
-use aoto_file::assets::{Placed, Task};
+use aoto_file::assets::{Ready, Task};
 use aoto_file::library::{
     Entry, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse as Use,
 };
@@ -156,34 +156,36 @@ impl Act {
 /// ライブラリから読んだ、当てるばかりのプリセット。
 pub(crate) struct PresetReady {
     pub(crate) preset: Preset,
-    /// 要る音。プロジェクトのフォルダに、もう置いてある。参照を足さずに手放せば、取り下げられる。
-    pub(crate) sounds: Option<(Vec<AssetSource>, Placed<Disk>)>,
+    /// 要る音。
+    pub(crate) sounds: Vec<AssetSource>,
     /// ライブラリのフォルダ。
     pub(crate) folder: String,
 }
 
-/// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に置く。
+/// プリセット `name` を読み、要る音を `folder` (プロジェクトのアセットのフォルダ) に写す。
 pub(crate) fn fetch(
     home: &LibraryHome,
     name: &str,
-    folder: AssetsOf,
+    folder: &AssetsOf,
     task: Task<'_, Disk>,
-) -> Result<PresetReady, Error> {
+) -> Result<(PresetReady, Option<Ready<Disk>>), Error> {
     let library = home.library()?;
     let preset = library.read(name)?;
     let wanted = preset.sounds();
-    let sounds = if wanted.is_empty() {
-        None
+    let (sounds, ready) = if wanted.is_empty() {
+        (Vec::new(), None)
     } else {
         let folder = folder.find(&task.files)?;
         let (sources, ready) = library.lend(task, &wanted, &folder)?;
-        Some((sources, ready.place(&folder)?))
+        (sources, Some(ready))
     };
-    Ok(PresetReady {
+    let folder = shown(&library);
+    let preset = PresetReady {
         preset,
         sounds,
-        folder: shown(&library),
-    })
+        folder,
+    };
+    Ok((preset, ready))
 }
 
 fn shown(library: &Library) -> String {

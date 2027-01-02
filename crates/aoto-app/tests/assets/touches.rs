@@ -39,9 +39,6 @@ const NEVER: Allowed = Allowed {
     commit: None,
 };
 
-/// 写し終えた音を、参照と一緒に置く。
-const PLACES: &str =
-    "写し終えた音を正式な名前にするのは、参照を足す文書が、頼まれたときのままと言えるところ";
 /// 片付ける・戻す・どれを片付けられるかを答える。
 const MOVES: &str = "使われていない音かは、参照がもう増えないところでしか決まらない";
 
@@ -54,16 +51,6 @@ pub fn allowed(request: &Request) -> Allowed {
         ..NEVER
     };
     match request {
-        Request::Recover { .. }
-        | Request::AssetImport { .. }
-        | Request::AssetsImport { .. }
-        | Request::AssetLocate { .. }
-        | Request::AssetCollect { .. }
-        | Request::TakeRecover { .. }
-        | Request::Bounce { .. }
-        | Request::PresetLoad { .. } => commit(PLACES),
-        // 尋ねるだけなら、何も置かない。
-        Request::TableCut { order, .. } if !order.dry_run => commit(PLACES),
         Request::AssetPurge { .. } | Request::AssetRestore { .. } | Request::AssetUnused => {
             commit(MOVES)
         }
@@ -106,6 +93,15 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::TakeDiscard { .. }
         | Request::ClipSlice { .. }
         | Request::TableCut { .. }
+        // 音を置くのは、準備の終わり。
+        | Request::Recover { .. }
+        | Request::AssetImport { .. }
+        | Request::AssetsImport { .. }
+        | Request::AssetLocate { .. }
+        | Request::AssetCollect { .. }
+        | Request::TakeRecover { .. }
+        | Request::Bounce { .. }
+        | Request::PresetLoad { .. }
         | Request::ClipHear { .. }
         | Request::AssetVerify
         | Request::MidiRead { .. }
