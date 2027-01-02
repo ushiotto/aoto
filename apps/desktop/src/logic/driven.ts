@@ -18,7 +18,7 @@ import { pointAt } from "./host";
 import { pointingAt } from "./laneValues";
 import type { LaneTarget } from "./laneScale";
 import { targetText } from "./mapWords";
-import { aimsOf, beatenText } from "./macroLines";
+import { aimsOf, beatenText, placesOf } from "./macroLines";
 import { placedLines, placementAt } from "./placed";
 import type { HostId } from "./slots";
 
@@ -47,7 +47,8 @@ export function heardAt({ project, playhead }: Pick<View, "project" | "playhead"
 
 /**
  * つまみの値と、鳴っている値の関係: 自分の線が動かしているか、回しているマクロの線が動かしているか、手が上書きしているか。マクロの位置には、
- * 自分の線があれば `driven`、その先のすべてか一部を手が上書きしていれば `by_hand` か `partly`。
+ * 自分の線があれば `driven` (先がどれも自分の線で動いていても、位置は動く)、その先のすべてを手が上書きしていれば `by_hand`、マクロの線が動かす先の
+ * 一部なら `partly`。
  */
 export type Drive = "driven" | "by_macro" | "by_hand" | "partly";
 
@@ -70,21 +71,26 @@ const movingIn = (view: Seen, heard: readonly ClipId[]): readonly Moving[] => [
 export function drives(view: Seen, heard = heardAt(view, view.playhead.beats)): ReadonlyMap<string, Drive> {
   const { overrides = [] } = view.playhead;
   const all = new Map<string, Drive>();
-  const turned = new Map<string, string[]>();
-  for (const { host, racks, lines } of movingIn(view, heard))
+  const turned = new Map<string, { places: readonly string[]; moved: string[] }>();
+  for (const { host, racks, lines } of movingIn(view, heard)) {
+    for (const { target, sounds } of lines) {
+      if (target.type !== "macro" || !sounds) continue;
+      const places = placesOf(racks, target.macro).map((place) => nameOf(host, place));
+      const name = nameOf(host, target);
+      if (places.length > 0) turned.set(name, { places, moved: turned.get(name)?.moved ?? [] });
+    }
     for (const { target, line, macro } of aimsOf(racks, lines)) {
       if (!line.sounds) continue;
       const name = nameOf(host, target);
       all.set(name, macro === null ? "driven" : "by_macro");
-      if (macro === null) continue;
-      const own = nameOf(host, { type: "macro", macro });
-      turned.set(own, [...(turned.get(own) ?? []), name]);
+      if (macro !== null) turned.get(nameOf(host, { type: "macro", macro }))?.moved.push(name);
     }
+  }
   for (const { track, target } of overrides) all.set(nameOf(track, target), "by_hand");
-  for (const [macro, names] of turned) {
-    const held = names.filter((name) => all.get(name) === "by_hand").length;
-    const part = held === 0 ? "driven" : "partly";
-    all.set(macro, held === names.length ? "by_hand" : part);
+  const held = (name: string) => all.get(name) === "by_hand";
+  for (const [macro, { places, moved }] of turned) {
+    const part = moved.some((name) => held(name)) ? "partly" : "driven";
+    all.set(macro, places.every((name) => held(name)) ? "by_hand" : part);
   }
   return all;
 }

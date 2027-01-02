@@ -1929,6 +1929,36 @@ fn turned_by_lines(turning: usize) -> Vec<Command> {
     setup
 }
 
+/// 足すと `beaten` 番めになるトラックの、位置だけを動かすマクロの線: 先のどれもが、曲に自分の線を持つ。
+fn beaten_by_lines(beaten: usize) -> Vec<Command> {
+    let host = Host::Track(beaten.into());
+    let mut setup = vec![
+        Command::TrackAdd {
+            name: "Beaten".into(),
+        },
+        insert(beaten, 2, DeviceKind::Saturator),
+    ];
+    setup.extend(racked(host.clone(), 1, (2, 2), 1));
+    let targets = [
+        (2, ParamId::SatDriveDb, 0.0, 12.0),
+        (2, ParamId::SatMix, 1.0, 0.0),
+    ];
+    setup.extend(macro_of(host, 1, (1, "Push", 0.5), &targets));
+    for (target, points) in [
+        ("macro/1.1", "0:0"),
+        ("device_param/2/sat_drive_db", "0:1"),
+        ("device_param/2/sat_mix", "0:0.5"),
+    ] {
+        setup.push(Command::EnvelopeSet {
+            track: beaten.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("target"),
+            points: vec![points.parse().expect("a point")],
+        });
+    }
+    setup
+}
+
 /// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
 fn driven_cases() -> String {
     let mut session = Session::demo();
@@ -1972,6 +2002,7 @@ fn driven_cases() -> String {
     ]);
     let turning = last + 1;
     setup.extend(turned_by_lines(turning));
+    setup.extend(beaten_by_lines(turning + 1));
     for command in &setup {
         session.dispatch(command).expect("command");
     }
@@ -1996,6 +2027,16 @@ fn driven_cases() -> String {
             .expect("target"),
         launch: 1,
     };
+    // マクロの先の 1 つだけを手が持っても、マクロの線は、まだその位置を動かしている。
+    let beaten = Host::Track(project.tracks[turning].id);
+    let drive = "device_param/2/sat_drive_db".parse().expect("target");
+    let on_a_target = Override {
+        track: beaten,
+        target: project
+            .envelope_target((turning + 1).into(), drive)
+            .expect("target"),
+        launch: 1,
+    };
     let source = |track: usize, source| TrackSource {
         track: project.tracks[track - 1].id,
         source,
@@ -2008,7 +2049,12 @@ fn driven_cases() -> String {
         .into_iter()
         .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new(), Vec::new())))
         .chain([
-            (true, SlotPhase::Playing, vec![by_hand], Vec::new()),
+            (
+                true,
+                SlotPhase::Playing,
+                vec![by_hand, on_a_target],
+                Vec::new(),
+            ),
             // 曲から離れたトラックの、曲の線は、何も動かさない。離れるのを待っているあいだは、まだ動かす。
             (
                 true,
