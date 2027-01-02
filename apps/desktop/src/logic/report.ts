@@ -33,8 +33,8 @@ export function reportOf(delivery: Delivery, quiet = false): { event: SessionEve
     // 帯には、種類で言える文だけ。アプリの英語の文は、ポインターを重ねると出る。
     const { short, full } = briefly(outcome.refusal);
     const error = short ?? full;
-    // 止めたのは、本人。失敗ではないので、そう見せない。
-    const calm = outcome.refusal.app?.name === "silenced";
+    // 止めたのも、選び直したのも、本人。失敗ではないので、そう見せない。
+    const calm = ["silenced", "setting_overtaken"].includes(outcome.refusal.app?.name ?? "");
     return {
       event: { kind: "failed", line, error, ...(full === error ? {} : { full }), ...(calm && { calm }), dropped },
       reload: reloadsAfter(outcome.refusal) && !(quiet && outcome.refusal.kind === "stale"),

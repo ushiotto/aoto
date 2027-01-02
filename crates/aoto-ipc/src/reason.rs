@@ -341,6 +341,8 @@ pub enum AppReason {
     // ---- 録音 ----
     /// 頼んだあとに、画面が音を止めたので、鳴らさなかった。
     Silenced,
+    /// あとから頼んだ同じ設定が、もう届いていた。古いほうは、当てていない。
+    SettingOvertaken,
     PunchIsOver,
     /// 弾いた音を録るクリップか文書に、もう 1 つもノートが入らない。
     NoRoomForNotes,

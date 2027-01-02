@@ -143,7 +143,7 @@ pub use samples::{
     OutlinePart, SampleForm, SampleOutline, SampleState, SampleStatus, SamplesChange, TableOutline,
     MAX_OUTLINE_ONSETS, MAX_OUTLINE_POINTS,
 };
-pub use send_turn::{SendTurn, Sounding};
+pub use send_turn::{SendTurn, Setting, Sounding};
 pub use server::{serve, serve_with, Reply, Server};
 pub use several::{SeveralOrder, Spread, MAX_FILES_AT_ONCE};
 pub use slice::{SliceBy, SliceCut, SliceOrder, SliceReport};

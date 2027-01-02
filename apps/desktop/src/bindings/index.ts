@@ -316,6 +316,7 @@ export type { SceneFollow } from "./SceneFollow";
 export type { SceneFollowUnit } from "./SceneFollowUnit";
 export type { SceneId } from "./SceneId";
 export type { SendTurn } from "./SendTurn";
+export type { Setting } from "./Setting";
 export type { SeveralOrder } from "./SeveralOrder";
 export type { ShortBar } from "./ShortBar";
 export type { SignatureChange } from "./SignatureChange";

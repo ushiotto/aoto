@@ -27,7 +27,7 @@ pub fn handle(
     in_turn(state, request, from, None)
 }
 
-/// [`handle`]。画面が送った順 `turn` が分かっていれば、もう止めた音を出す依頼を断る ([`crate::silence`])。
+/// [`handle`]。画面が送った順 `turn` が分かっていれば、もう止めた音を出す依頼と、設定を前のものに戻す依頼を断る ([`crate::silence`])。
 fn in_turn(
     state: &AppState,
     request: &Request,
@@ -45,9 +45,7 @@ fn in_turn(
     let saving;
     let (view, shown) = {
         let mut app = state.app();
-        if turn.is_some_and(|turn| state.silence.covers(turn)) {
-            return Err(aoto_app::Error::Silenced);
-        }
+        turn.map_or(Ok(()), |turn| state.silence.in_time(turn))?;
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
         let order = Order::with(after.as_ref().unwrap_or(request), fetched);

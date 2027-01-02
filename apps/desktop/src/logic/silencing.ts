@@ -1,14 +1,20 @@
 // 音を止める依頼と、音を出す依頼の表。止める依頼は、前の依頼の答えが返らなくても送る (src/logic/hurry.ts)。React にも Tauri にも依存しない。
 import type { PLAYBACK } from "../parameters";
-import type { SendTurn, Request, Sounding } from "../types";
+import type { SendTurn, Request, Setting, Sounding } from "../types";
 import type { AsideRequest } from "./request";
 
 /**
  * 依頼が、音をどうするか。`starts` は出す、`stops` は止める、`turns` は逆にする。`waits` は、音に関わるが、列の順番のまま送るもので、
- * 書くのは、そのわけ。null は、音に関わらない。
+ * 書くのは、そのわけ。`sets` は、プロジェクトの外の設定を替えるもの: 版を前提にしないので、アプリは、あとから送った同じ設定より前のものを断る。
+ * null は、音に関わらない。
  */
 export type Voice =
-  { starts: Sounding } | { stops: readonly Sounding[] } | { turns: Sounding } | { waits: string } | null;
+  | { starts: Sounding }
+  | { stops: readonly Sounding[] }
+  | { turns: Sounding }
+  | { waits: string }
+  | { sets: Setting; waits: string }
+  | null;
 
 const NOT_STARTING = { waits: "止まっている曲を、鳴らし始めない" };
 const ONE_TRACK = {
@@ -42,9 +48,9 @@ const REQUESTS: Record<Exclude<AsideRequest["op"], "dispatch" | "monitor_listen"
   song_record_stop: { waits: "演奏を録り終えるもので、鳴っている音は止めない" },
   song_record_cancel: { waits: "演奏を捨てるもので、鳴っている音は止めない" },
   song_record_start: NOT_STARTING,
-  audio_set: { waits: "流れを開き直す設定で、続けて選んだ順に当てる" },
-  audio_restart: { waits: "流れを開き直すもので、設定の続きに当てる" },
-  sound_play_set: null,
+  audio_set: { sets: "audio", waits: "流れを開き直す設定で、続けて選んだ順に当てる" },
+  audio_restart: { sets: "audio", waits: "流れを開き直すもので、設定の続きに当てる" },
+  sound_play_set: { sets: "preview", waits: "試し聞きの設定で、続けて選んだ順に当てる" },
   sound_outline: null,
   sound_tempo: null,
   clip_tempo: null,
@@ -68,7 +74,7 @@ const REQUESTS: Record<Exclude<AsideRequest["op"], "dispatch" | "monitor_listen"
   audio_status: null,
   audio_devices: null,
   midi_status: null,
-  midi_set: null,
+  midi_set: { sets: "midi", waits: "MIDI の入力の設定で、続けて選んだ順に当てる" },
   midi_learn: null,
   clip_slice: null,
   table_cut: null,
@@ -116,13 +122,17 @@ export function unconditional(request: Request, voice: Voice): Request {
   return bare;
 }
 
-/** 送る依頼に、送った順と、音をどうするかを添える口。`page` は、この画面の名前。アプリは、もう止めた音を、あとから出さない。 */
+/** 替える設定。 */
+const setsOf = (voice: Voice): Setting | undefined => (voice !== null && "sets" in voice ? voice.sets : undefined);
+
+/** 送る依頼に、送った順と、音をどうするか、どの設定を替えるかを添える口。`page` は、この画面の名前。アプリは、もう止めた音を、あとから出さず、設定を、前に頼んだものに戻さない。 */
 export function createTurns(page: string): (request: Request) => SendTurn {
   let number = 0;
   return (request) => {
     number += 1;
     const voice = voiceOf(request);
     const starts = startsOf(voice);
-    return { page, number, stops: [...stopsOf(voice)], ...(starts && { starts }) };
+    const sets = setsOf(voice);
+    return { page, number, stops: [...stopsOf(voice)], ...(starts && { starts }), ...(sets && { sets }) };
   };
 }

@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use aoto_core::Command;
 use aoto_file::{Dir, Files, Which};
-use aoto_ipc::{AppReason, Expected, FailureKind, Request, SendTurn, Sounding};
+use aoto_ipc::{
+    AppReason, Expected, FailureKind, PreviewChange, Request, SendTurn, Setting, Sounding,
+};
 use aoto_props::Over;
 
-use super::answers::{apart, give};
+use super::answers::{answer, apart, give};
+use super::state::AppState;
 use super::tests::state;
 
 /// テストが、来ないものを待っているとみなすまで。
@@ -120,6 +123,7 @@ fn turn(page: &str, number: u64, starts: Option<Sounding>, stops: &[Sounding]) -
         number,
         starts,
         stops: stops.to_vec(),
+        sets: None,
     }
 }
 
@@ -173,5 +177,60 @@ fn only_an_earlier_start_of_the_same_sound_from_the_same_page_is_refused() {
         preview,
     ] {
         send(&start, &passes).expect("started");
+    }
+}
+
+/// 試し聞きの大きさ。
+fn heard_level(state: &AppState) -> i32 {
+    let view = answer(state, &Request::AudioStatus, None).expect("the status");
+    let report = view.into_view().audio.expect("audio");
+    report.status.preview.settings.level_db
+}
+
+/// 画面が待つのを諦めた設定が、あとから選んだ設定のあとで実行されても、元に戻さない。錠をどちらが先に取っても、同じ。
+#[test]
+fn a_setting_given_up_by_the_window_never_undoes_a_newer_one() {
+    let (state, _mock) = state();
+    let state = Arc::new(state);
+    let level = |db| Request::SoundPlaySet {
+        change: PreviewChange {
+            level_db: Some(db),
+            ..PreviewChange::default()
+        },
+    };
+    let of = |page: &str, number, sets| SendTurn {
+        sets: Some(sets),
+        ..turn(page, number, None, &[])
+    };
+    for round in 0..20 {
+        let page = format!("page {round}");
+        let held = state.app();
+        let spawn = |request: Request, own: SendTurn| {
+            let state = Arc::clone(&state);
+            let run = apart(move || give(&state, &request, Some(&own)).map(drop));
+            tauri::async_runtime::spawn(run)
+        };
+        let old = spawn(level(-20), of(&page, 1, Setting::Preview));
+        let new = spawn(level(-6), of(&page, 2, Setting::Preview));
+        drop(held);
+        let [old, new] = [old, new].map(|own| tauri::async_runtime::block_on(own).expect("joined"));
+        new.expect("the newer one always passes");
+        if let Err(refusal) = old {
+            assert_eq!(refusal.app.as_deref(), Some(&AppReason::SettingOvertaken));
+        }
+        assert_eq!(heard_level(&state), -6);
+    }
+    let send = |db, own: &SendTurn| give(&state, &level(db), Some(own)).map(drop);
+    send(-3, &of("one", 5, Setting::Preview)).expect("set");
+    assert!(send(-9, &of("one", 4, Setting::Preview)).is_err());
+    assert_eq!(heard_level(&state), -3);
+    // ほかの設定、あとで送ったもの、読み込み直した画面のものは通る。
+    for (db, passes) in [
+        (-9, of("one", 4, Setting::Midi)),
+        (-8, of("one", 6, Setting::Preview)),
+        (-7, of("two", 1, Setting::Preview)),
+    ] {
+        send(db, &passes).expect("set");
+        assert_eq!(heard_level(&state), db);
     }
 }
