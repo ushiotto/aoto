@@ -117,3 +117,16 @@ test("a field that chooses shows the kind that is heard, and choosing sends the 
   await settled();
   expect(values()).toEqual([chosen]);
 });
+
+test("a kind held by hand is the stored one, whatever a late report says", async () => {
+  await opened();
+  const field = screen.getByRole<HTMLSelectElement>("combobox", { name: "Bass の歪みの種類" });
+  const stored = field.value;
+  const target = { type: "device_param", device: 1002, param: "distortion" } as const;
+  act(() => {
+    external({ playhead: rolling({ overrides: [{ track: 10, target, launch: 1 }] }) }, { op: "show" });
+  });
+  await hear({ track: 10, target }, "clip");
+  expect(field.value).toBe(stored);
+  expect(field.title).not.toContain("しまってある値");
+});

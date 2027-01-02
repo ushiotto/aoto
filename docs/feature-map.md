@@ -63,24 +63,24 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › Slots › SlotButton | button | `<track> シーン2 空` | ダブルクリック | `clip_set` `track_stop` `track_stop_now` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › StripTop › Choice | combobox | `<track> の音源` | 選択 | `device_set_param` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › StripTop | button | `<track> のデバイスチェーン` | クリック | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のDriveを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › Stepper | button | `<track> のDriveを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のビット数を下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のビット数を上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › Stepper | button | `<track> のクラッシャーのレートを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper › Choice | combobox | `<track> のフィルター` | 選択 | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のカットオフを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のカットオフを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のレゾナンスを下げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › Stepper | button | `<track> のレゾナンスを上げる` | クリック | `device_set_param` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> の音量を下げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> の音量を上げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを下げる` | クリック | `track_set_mix` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › Stepper | button | `<track> のパンを上げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › HeardStepper › Stepper | button | `<track> のGainを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › HeardStepper › Stepper | button | `<track> のGainを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › HeardStepper › Stepper › Choice | combobox | `<track> の歪みの種類` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › HeardStepper › Stepper | button | `<track> のDriveを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › HeardStepper › Stepper | button | `<track> のDriveを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › HeardStepper › Stepper | button | `<track> のビット数を下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › HeardStepper › Stepper | button | `<track> のビット数を上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › HeardStepper › Stepper | button | `<track> のクラッシャーのレートを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › CrushSteppers › HeardStepper › Stepper | button | `<track> のクラッシャーのレートを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › HeardStepper › Stepper › Choice | combobox | `<track> のフィルター` | 選択 | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › HeardStepper › Stepper | button | `<track> のカットオフを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › HeardStepper › Stepper | button | `<track> のカットオフを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › HeardStepper › Stepper | button | `<track> のレゾナンスを下げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › DeviceSteppers › FilterSteppers › HeardStepper › Stepper | button | `<track> のレゾナンスを上げる` | クリック | `device_set_param` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › HeardStepper › Stepper | button | `<track> の音量を下げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › HeardStepper › Stepper | button | `<track> の音量を上げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › HeardStepper › Stepper | button | `<track> のパンを下げる` | クリック | `track_set_mix` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer › HeardStepper › Stepper | button | `<track> のパンを上げる` | クリック | `track_set_mix` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のミュート` | クリック | `track_set_mute` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> のソロ` | クリック | `track_set_solo` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackStrip › TrackMixer | button | `<track> の録音と MIDI の対象` | クリック | `track_set_arm` |
@@ -102,8 +102,8 @@
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › FoldButton | button | `トラックの音作りのつまみ` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Return` | クリック | `return_add` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Busses › AddButton | button | `+ Group` | クリック | `group_add` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
-| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › HeardStepper › Stepper | button | `マスターの音量を下げる` | クリック | `master_set_volume` |
+| Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip › HeardStepper › Stepper | button | `マスターの音量を上げる` | クリック | `master_set_volume` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › SceneColumn › MasterStrip | button | `Master のデバイスチェーン` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls | button | `フォローアクション` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › ClipBar › FollowControls › QuantizeControls | button | `ノートをそろえる` | クリック | — (画面の中だけ) |

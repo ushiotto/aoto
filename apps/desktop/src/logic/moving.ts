@@ -1,5 +1,5 @@
 // 線が動かしている値の知らせ (`MovingChange`) から、部品の名前ごとの、いま鳴っている値を引く表を作る。数えるのはアプリ (Rust の `Moment::moving`) で、ここでは数えない。
-import type { DocumentId, MovingChange, MovingTarget, ParamValue, View } from "../types";
+import type { DeviceId, DocumentId, MovingChange, MovingTarget, ParamId, ParamValue, View } from "../types";
 import type { SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { nameOf } from "./driven";
@@ -54,12 +54,26 @@ function isKnob({ track, target }: MovingTarget, owner: Owner, param: KnobParam)
   return target.type === "send_level" && track !== "master" && sendKey(track, target.to) === owner;
 }
 
-/** 部品 `name` の、いま鳴っている数。線が動かしていない・手が上書きしているなら null。 */
-function heardNumber(moved: Moved | null, view: View, name: string): number | null {
+/** 部品 `name` の、いま鳴っている値。線が動かしていない・手が上書きしているなら null。 */
+function heardValue(moved: Moved | null, view: View, name: string): ParamValue | null {
   // 手が上書きしたことは、答えで先に分かる。知らせは、50 ms まで遅れる。
   const held = (view.playhead.overrides ?? []).some((own) => nameOf(own.track, own.target) === name);
-  const value = held ? null : movedValue(moved, view.document, name);
+  return held ? null : movedValue(moved, view.document, name);
+}
+
+/** {@link heardValue} のうち、数。 */
+function heardNumber(moved: Moved | null, view: View, name: string): number | null {
+  const value = heardValue(moved, view, name);
   return typeof value === "number" ? value : null;
+}
+
+/** デバイスの、選ぶパラメータの、いま鳴っている種類。 */
+function heardKind(moved: Moved | null, view: View, device: DeviceId, param: ParamId): string | null {
+  const at = moved?.targets.find(
+    ({ target }) => target.type === "device_param" && target.device === device && target.param === param,
+  );
+  const value = at === undefined ? null : heardValue(moved, view, nameOf(at.track, at.target));
+  return typeof value === "string" ? value : null;
 }
 
 function linedUnder(moved: Moved | null, view: View, owner: Owner, param: KnobParam): Lined | null {
@@ -77,6 +91,8 @@ export interface MovingFeed {
   under: (view: View) => (owner: Owner, param: KnobParam) => Lined | null;
   /** `view` を見ているときの、部品 `name` の、いま鳴っている数。{@link MovingFeed.under} と同じ決まり。 */
   numberAt: (view: View) => (name: string) => number | null;
+  /** デバイスの、選ぶパラメータの、いま鳴っている種類。同じ決まり。 */
+  kindAt: (view: View) => (device: DeviceId, param: ParamId) => string | null;
   put: (change: MovingChange) => void;
 }
 
@@ -93,6 +109,7 @@ export function createMovingFeed(): MovingFeed {
     of: (document, name) => movedValue(moved, document, name),
     under: (view) => (owner, param) => linedUnder(moved, view, owner, param),
     numberAt: (view) => (name) => heardNumber(moved, view, name),
+    kindAt: (view) => (device, param) => heardKind(moved, view, device, param),
     put(change) {
       const next = received(moved, change);
       if (next === moved) return;
