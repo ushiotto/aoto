@@ -19,6 +19,13 @@ use crate::{
 
 pub use class::RequestClass;
 
+#[cfg(doc)]
+use crate::{
+    AudioRefusalReason, AudioStatus, Failure, LiveLoudness, Meters, MidiStatus, Monitoring,
+    PresetDone, PresetEntry, PreviewSettings, PreviewState, ProjectSummary, SongRecording,
+    SoundEntry, SoundPage, SoundReport, Spread, TakeFate, View,
+};
+
 /// スロットの指し方: トラックと、シーン。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

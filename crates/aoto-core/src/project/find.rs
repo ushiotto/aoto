@@ -21,6 +21,9 @@ use crate::song::ClipAt;
 use crate::time::{Beats, TimeSignature};
 use crate::transport::{check_span, SongPosition};
 
+#[cfg(doc)]
+use crate::Command;
+
 impl Project {
     // ここから clip_position までが、selector (番号か ID) を「いまの状態での位置」にする唯一の場所。
     pub(crate) fn track_index(&self, track: TrackRef) -> Result<usize, CommandError> {

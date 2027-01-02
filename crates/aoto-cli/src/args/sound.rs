@@ -7,6 +7,9 @@ use aoto_ipc::{Expected, PreviewChange, Request, SoundCursor, SoundQuery, SoundS
 use clap::Subcommand;
 use std::path::PathBuf;
 
+#[cfg(doc)]
+use crate::args::take::TakeAction;
+
 /// 音のフォルダ。別の型なのは、[`TakeAction`] と同じ理由。
 #[derive(Debug, PartialEq, Subcommand)]
 pub(crate) enum SoundAction {

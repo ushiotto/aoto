@@ -13,6 +13,7 @@
 #   ci        CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプト (scripts/ci-*)。衝突の印が残っていないか
 #   fmt       cargo fmt --check
 #   clippy    clippy (アプリ本体以外。Cargo.toml の [workspace.lints] と clippy.toml が中身)
+#   doc       コメントのリンク ([`名前`]) が、いまある名前を指しているか (アプリ本体以外。Cargo.toml の [workspace.lints.rustdoc])
 #   test      Rust のテスト全部 (アプリ本体以外。性質テスト・層の検査・音の指紋・文書のテストを含む)。
 #             cargo-nextest があれば使い (速い)、なければ cargo test。動くテストは同じ
 #   types     Rust から生成した TypeScript の型が、コミット済みのものと一致するか
@@ -22,12 +23,12 @@
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
 #   map       機能地図だけ (画像は撮らない)。画面の部品を足した・消した・名前や送るものを変えたら、push の前に。中身は visual に含まれる
 #   pictures  画面の画像を撮るだけ (.github/workflows/pictures.yml)。基準の画像とは比べない。中身は visual に含まれる
-#   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
+#   desktop   アプリ本体 (aoto-desktop) の clippy・コメントのリンク・テスト。macOS でだけ動く
 #   desktop-types  アプリ本体が、テストまで clippy を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
 #             クレートを変えたブランチだけ。.githooks/pre-push が呼ぶ。中身は desktop に含まれる
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
-#   rust      fmt clippy test types
+#   rust      fmt clippy doc test types
 #   all       ci rust deny frontend visual desktop bench (既定)
 set -eu
 cd "$(dirname "$0")/.."
@@ -89,6 +90,15 @@ run_fast() {
   [ "$watched" = 0 ] || exit "$watched"
 }
 
+# コメントのリンクを確かめる。リンクだけに要る名前は、`#[cfg(doc)] use …;` で入れる。
+links() {
+  cargo doc "$@" --no-deps --document-private-items --locked --keep-going || {
+    echo "error: コメントの [\`名前\`] が、どこも指していません。名前が変わったのなら、文も、まだ本当かを読み直してください。" >&2
+    echo "       名前がそのファイルで見えないだけなら、\`#[cfg(doc)] use …;\` を足してください。" >&2
+    exit 1
+  }
+}
+
 # テストの 1 組。1 組めは確保を見張るテストと文書のテスト (最適化なし)、残りの組は、ほかの全部を分ける (最適化つき)。
 # 途中で落ちても最後まで動かし、落ちたものをすべて見せる。
 run_shard() {
@@ -147,6 +157,11 @@ run() {
       step "clippy"
       # shellcheck disable=SC2086
       cargo clippy $PORTABLE --all-targets --locked -- -D warnings
+      ;;
+    doc)
+      step "doc"
+      # shellcheck disable=SC2086
+      links $PORTABLE
       ;;
     test)
       step "test"
@@ -222,6 +237,7 @@ run() {
       # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない (画面のビルドは frontend が確かめる)。
       mkdir -p apps/desktop/dist
       cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
+      links -p aoto-desktop
       # 書き出した音のビット (migrated_audio) は OS と CPU ごとに記録してある。macOS の記録を確かめるのは、このジョブ
       # (Linux の記録は、test のジョブが確かめる)。1 度に頼む: 分けると、どちらも使うクレートを 2 度ビルドする。
       cargo test -p aoto-desktop -p aoto-harness --bin aoto-desktop --test migrated_audio --locked --no-fail-fast
@@ -246,13 +262,13 @@ run() {
       ./scripts/bench.sh --smoke
       ;;
     rust)
-      for name in fmt clippy test types; do run "$name"; done
+      for name in fmt clippy doc test types; do run "$name"; done
       ;;
     all)
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-types bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy doc test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-types bench rust all)" >&2
       exit 2
       ;;
   esac

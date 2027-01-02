@@ -23,7 +23,7 @@
 //! 線の上では、値はそのまま動く (上からなまらせない)。値が飛ぶところ (hold の段、起動、停止、頭出し、つまみの値へ戻る、計画の中身が
 //! 替わった) だけ、つまみを動かしたときと同じ時間をかけてつなぐ ([`crate::chain::Smoothed::chase`])。飛んだかどうかは、飛ぶところを
 //! 越えたか ([`line::Lane::leaps`]) で分かる。つなぎの時間で端から端まで動くより急な線は、線の頭での飛びとして扱う
-//! ([`line`])。曲がった線は、急なところだけ ([`bent`])。急かどうかは、いま曲が進んでいるテンポで決まる ([`Drive::speed`]): 遅れて読む値も、
+//! ([`mod@line`])。曲がった線は、急なところだけ ([`bent`])。急かどうかは、いま曲が進んでいるテンポで決まる ([`Drive::speed`]): 遅れて読む値も、
 //! 人がテンポを変えたときと同じに、変わったフレームからは、新しいテンポで読む。
 
 mod bent;
@@ -44,6 +44,9 @@ use crate::timeline::Timeline;
 
 use line::{Lane, Parts, Place};
 pub(crate) use run::{coast, glide, Course, Page, Trail, RUN, SHORTEST};
+
+#[cfg(doc)]
+use crate::envelope::line::Segment;
 
 /// 目盛り: つまみの端から端までと、対数か。
 #[derive(Debug, Clone, Copy, PartialEq)]

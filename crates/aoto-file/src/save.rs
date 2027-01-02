@@ -1,4 +1,4 @@
-//! ファイルを、壊さずに置き換える。プロジェクトファイルの保存 ([`crate::save`]、[`crate::edit`]) と、
+//! ファイルを、壊さずに置き換える。プロジェクトファイルの保存 ([`crate::save()`]、[`crate::edit`]) と、
 //! 復旧用の記録 ([`crate::recovery`]) が、同じ手順を使う。
 //!
 //! 手順は、この順に進む ([`replace`])。
@@ -91,6 +91,9 @@ use crate::temporary::{Draft, Own, Sealed};
 use crate::validation::check_size;
 use crate::watched::touched_open;
 use crate::{AssetFolder, Displaced, FileError, Files, Identify, Identity, Which};
+
+#[cfg(doc)]
+use crate::Disk;
 
 /// 排他を、ふだん待つ時間の上限。書き手は、読んで・変えて・書くあいだしか排他を持たないので、
 /// これだけ待っても取れないのは、相手が止まっているとき。

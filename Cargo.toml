@@ -31,6 +31,14 @@ unsafe_code = "forbid"
 # ここで deny したものは scripts/check.sh (= CI) が `-D warnings` つきで検査する。
 # 例外が要るときは、その場所に `#[expect(clippy::..., reason = "...")]` を書く
 # (`#[allow]` と理由なしの例外は下の lint が止める)。
+# コメントの [`…`] が、いまある名前を指すこと (scripts/check.sh doc)。名前を変えたり消したりすると、ここで分かる。
+# 非公開のものへのリンクは、よい (文書は非公開のものまで作る)。`<音程>` のような書き方は HTML ではない。
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "allow"
+invalid_html_tags = "allow"
+redundant_explicit_links = "allow"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }

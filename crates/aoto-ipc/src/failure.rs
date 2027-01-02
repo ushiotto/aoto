@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 use crate::version;
 use crate::{AppReason, AudioRefusalReason, DocumentId, FileIdentity};
 
+#[cfg(doc)]
+use crate::call;
+#[cfg(doc)]
+use crate::{Envelope, Expected, ImportTarget, Limits, Request, PROTOCOL_MADE};
+
 /// リクエストが通らなかった理由。`kind` で見分ける (`{"error":{"kind":"busy"}}`)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, rename = "WireFailure"))]

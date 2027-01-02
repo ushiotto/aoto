@@ -10,6 +10,9 @@ use crate::answers::notify_window;
 use crate::state::AppState;
 use crate::{jobs, performing, report};
 
+#[cfg(doc)]
+use aoto_ipc::Request;
+
 /// 待ちの計画を送り、戻ってきた計画を解放し、音声の流れの知らせを読む間隔。次の依頼を待たずに片づけ、
 /// デバイスがいなくなったことなどに、依頼がなくても気づくためのもの。
 pub const TICK_INTERVAL: Duration = Duration::from_millis(50);

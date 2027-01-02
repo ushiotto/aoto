@@ -12,6 +12,11 @@ use aoto_ipc::{AudioRefusal, AudioRefusalReason, Heard, LiveLoudness, Meter, Met
 use super::resolve::refusal;
 use super::{unix_ms, Controller, Correction, DEFAULT_SAMPLE_RATE};
 
+#[cfg(doc)]
+use crate::audio_control::Live;
+#[cfg(doc)]
+use aoto_app::Sound;
+
 #[expect(
     clippy::cast_possible_truncation,
     reason = "見せる値。大きさは、f32 で足りる細かさ"

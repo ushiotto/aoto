@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
 
+#[cfg(doc)]
+use crate::Failure;
+
 /// 依頼が前提にする、文書とその revision。どちらも、見たもの (`show` や前の応答の `document` / `revision`) を
 /// そのまま添える。添えたものがいまと違えば、依頼は何も変えずに断られる ([`Failure::Stale`])。
 ///

@@ -465,6 +465,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 性能の計測が動き続ける (基準値は読める形でコミットされている) | `scripts/check.sh bench`、`aoto-harness/src/bench.rs` のテスト | 3 |
 | IPC のサーバーは、長すぎる行・終わらない行・読まない相手・多すぎる接続を型つきのエラー (`Failure`) で断り、黙っている接続がほかを待たせない | `aoto-ipc/tests/server.rs` | 3 |
 | IPC のハンドラーは 1 度に 1 つ。どんなバイト列でもサーバーは panic せず止まらない。止めるとスレッドもソケットも残らない | 同 `many_concurrent_clients_...` / `arbitrary_bytes_never_panic_or_hang_the_server` / `shutdown_leaves_nothing_behind_...` | 3 |
+| コメントのリンク (``[`名前`]``) が、いまある名前を指す。リンクだけに要る名前は `#[cfg(doc)] use` で入れる | rustdoc の `broken_intra_doc_links` (`scripts/check.sh doc`、アプリ本体は `desktop`) | 2 |
 | 生成した TypeScript の型が Rust と一致 | `scripts/check.sh types` | 3 |
 | 依存のライセンス・脆弱性 | `scripts/check.sh deny` | 3 |
 | `main` へ直接 push しない | `.githooks/pre-push`、`.claude/settings.json` の deny | 3 |

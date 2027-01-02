@@ -4,6 +4,9 @@ use aoto_core::{QuantizeGrid, SceneRef, TrackRef};
 use aoto_ipc::{Expected, Request, SlotRef};
 use clap::Subcommand;
 
+#[cfg(doc)]
+use crate::args::Action;
+
 /// 録音とテイク。[`Action`] と別の型なのは、clap が作る関数を分けて、最適化していないビルドで使うスタックを抑えるため。
 #[derive(Debug, PartialEq, Subcommand)]
 pub(crate) enum TakeAction {

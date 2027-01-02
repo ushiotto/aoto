@@ -11,6 +11,9 @@ use crate::project::{
 use crate::racks::check_racks;
 use crate::value_error::ValueError;
 
+#[cfg(doc)]
+use crate::Project;
+
 pub(crate) fn check_track_count(count: usize) -> Result<(), CommandError> {
     if count > MAX_TRACKS {
         return Err(ValueError::TooManyTracks.into());

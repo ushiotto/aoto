@@ -708,7 +708,8 @@ impl Flow {
     }
 
     /// 同じトラックの前の流れ `old` から続ける: 前からの並びが同じアルペジエーターの状態は、そのまま引き継ぐ。
-    /// 並びが変わったところから後ろは、前のデバイスが違うので、持っている音も違う ([`rebuild`](Self::rebuild) が作り直す)。
+    /// 並びが変わったところから後ろは、前のデバイスが違うので、持っている音も違う: 変わったところを呼び手に渡し
+    /// ([`take_changed`](Self::take_changed))、呼び手が作り直す ([`hand_over`](Self::hand_over) と [`begin`](Self::begin))。
     pub(crate) fn follow(&mut self, old: &mut Self) {
         (self.intake, self.budget) = (old.intake, old.budget);
         std::mem::swap(&mut self.waiting, &mut old.waiting);

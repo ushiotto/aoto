@@ -7,6 +7,9 @@ use super::slot::{DeviceSlot, Joint};
 use super::{ceiling, pass, Around, Chain, Frame, Smoothed, MAX_EFFECTS, PIECE};
 use crate::route::{slowest_device, SWITCH};
 
+#[cfg(doc)]
+use crate::chain::history::Tanks;
+
 /// 並べ替えの途中で、つなぎ終えていない前の並びを、いくつまで鳴らしておくか。埋まっているあいだは、いまの並びはつなぎ始めずに待つ:
 /// 次に変わったら、まだ聞こえていない、いまの並びが置き換わる。[`SWITCH`] のあいだにこれより多く並べ替えなければ、待たない。
 pub(super) const MAX_LAYERS: usize = 5;
