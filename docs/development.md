@@ -26,7 +26,8 @@ scripts/check.sh fast -p aoto-engine chain::   # 書いているあいだ。最�
 `fast` は途中の確認用 (文書のテストは動かない)。PR の前には `scripts/check.sh` を通す。
 
 始めにディスクの空きを見る (`scripts/check-disk.sh`)。15 GB に足りなければ、何を消せばよいかを言って止まる。`target/` は、
-勝手には消さない。
+勝手には消さない。自分たちのクレートの古いビルドは `scripts/trim-target.py` で消せる (最後に取り込んだ `main` より前に作ったものだけ。
+そのままでは、どれだけ空くかを言うだけで、`--remove` を付けると消す)。
 
 macOS では、リンクの前のオブジェクトファイル (`*.rcgu.o`) を残さない (`Cargo.toml` の `split-debuginfo = "off"`)。残すと、cargo は
 古いものを消さないので、`aoto-core` を 1 行変えるたびに 1 GB 増える。代わりに、バックトレースの途中の行が出ない (パニックの場所は出る)。
