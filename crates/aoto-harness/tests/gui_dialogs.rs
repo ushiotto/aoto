@@ -882,7 +882,7 @@ fn dense_commands() -> Vec<Command> {
 }
 
 /// サンプラーと、オーディオクリップの欄の台本 (名前と中身)。`map_` で始まるものは、機能地図用。
-fn samplers() -> [(&'static str, Value); 20] {
+fn samplers() -> [(&'static str, Value); 21] {
     const FILES: [&str; 3] = [
         "Break 174 bpm (resampled, long take).wav",
         "kick 909.wav",
@@ -911,6 +911,8 @@ fn samplers() -> [(&'static str, Value); 20] {
             own_table("<track>", &TABLES, Fate::Missing),
         ),
         ("clips", clips("Loops", "Break", &FILES, kept, all)),
+        // 上限に入らず、少しずつ読む音。波形は、まるごと置いた音と同じに出る。
+        ("clips_streamed", clips("Loops", "Break", &FILES, kept, 1)),
         (
             "clips_missing",
             clips("Loops", "Break", &FILES, Fate::Missing, all),

@@ -25,7 +25,7 @@ use crate::command::CommandError;
 use crate::project::{SameBits, MAX_BPM, MIN_BPM};
 use crate::time::{Bpm, TimeSignature, MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ};
 
-/// マーカーの数の上限。いちばん長いクリップ (1,024 拍) の、1 拍に 1 つ。
+/// マーカーの数の上限。1,024 拍までのクリップなら、1 拍に 1 つ。もっと長い音は、間をあけて置く。
 pub const MAX_WARP_MARKERS: usize = 1_024;
 /// マーカーの拍の、0 からの遠さの上限。
 pub const MAX_WARP_BEATS: f64 = 1_048_576.0;

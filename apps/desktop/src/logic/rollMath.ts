@@ -149,6 +149,16 @@ export function stepCount(clipBeats: number): number {
   return Math.max(1, Math.round(clipBeats / STEP_BEATS));
 }
 
+/** レーンの格子の数の上限。これより細かいと、線がつながって塗りつぶされる。 */
+const MOST_LANE_STEPS = 512;
+
+/** クリップの線のレーンに引く格子の数。長いクリップでは、16 分音符から拍、4 拍、16 拍と、4 つずつまとめる。 */
+export function laneSteps(clipBeats: number): number {
+  let steps = stepCount(clipBeats);
+  while (steps > MOST_LANE_STEPS) steps /= 4;
+  return steps;
+}
+
 /** グリッドの線の間隔。CSS 変数として `.roll-grid` に渡す。 */
 export function gridLines(steps: number): { "--step": string; "--beat": string; "--row": string } {
   return { "--step": `${100 / steps}%`, "--beat": `${400 / steps}%`, "--row": `${ROW_HEIGHT}px` };

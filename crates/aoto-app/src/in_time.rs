@@ -6,9 +6,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
-use aoto_core::{
-    AssetSource, Bpm, Command, Identity, Launch, Runtime, SampleRate, Session, MAX_CLIP_BEATS,
-};
+use aoto_core::{AssetSource, Bpm, Command, Identity, Launch, Runtime, SampleRate, Session};
 use aoto_engine::{render_blocks, Export};
 use aoto_file::sounds::Listener;
 use aoto_ipc::{OwnSpeed, PreviewTempo, Refusal, TempoEstimate, TempoSource};
@@ -16,6 +14,10 @@ use aoto_pcm::{resident_bytes, Loader, Pcm, Samples, Shelf, SoundKey};
 
 use crate::plays::{Play, Pulse};
 use crate::{refusal, tempos, Error};
+
+/// 合わせて鳴らす音の、長さの上限 (拍)。音をまるごと書き出してから鳴らすので、置けるクリップの上限より短く切って、待つ時間とメモリを
+/// 抑える。これより長い音は、もとの速さで鳴らす。
+const MOST_BEATS: f64 = 1_024.0;
 
 /// 曲のテンポで鳴らすために読む音の、大きさの上限。
 pub const IN_TIME_BYTES: u64 = 64 << 20;
@@ -130,7 +132,7 @@ fn in_time(
     let beats = pcm.frames() as f64 / f64::from(gather.rate) * from.get() / 60.0;
     // 終わりで頭へ戻って、また鳴り始めないように、音より必ず長くする。
     let length = beats.floor() + 1.0;
-    if length > MAX_CLIP_BEATS {
+    if length > MOST_BEATS {
         return Ok(gather.at_own_speed(OwnSpeed::TooLong));
     }
     gather.frames = Vec::new();

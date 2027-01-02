@@ -3,7 +3,7 @@
 //! # 置き場所と先
 //!
 //! エンベロープは **クリップの一部** ([`crate::Clip::envelopes`]) か、**曲の時間のもの** ([`crate::Track::lines`]。拍は、曲の頭から。
-//! 配置を動かしても動かない)。どちらも、形も決まりも同じで、違うのは、点を置ける拍の終わりだけ ([`LineHome::last_beat`])。
+//! 配置を動かしても動かない)。どちらも、形も決まりも同じで、違うのは、点を置ける拍の終わりだけ (曲は [`MAX_SONG_BEATS`]、クリップは [`crate::ClipContent::most_beats`])。
 //!
 //! 1 つの先 ([`EnvelopeTarget`]) に 1 つで、先は、クリップのある
 //! トラックのものだけ: デバイスのパラメータ、ストリップの音量とパン、もうあるセンドの量。だから、先はトラックを言わない。
@@ -27,14 +27,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, CommandError};
 use crate::curve::Bend;
-use crate::ids::{
-    ClipId, DeviceRef, Host, HostRef, InvalidSelector, LineHome, Raw, TrackId, TrackRef,
-};
+use crate::ids::{ClipId, DeviceRef, Host, HostRef, InvalidSelector, Raw, TrackId, TrackRef};
 use crate::mixer::{Master, MixParam};
 use crate::opened::{aims, mover};
 use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
-use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_CLIP_BEATS};
+use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_AUDIO_CLIP_BEATS};
 use crate::racks::Rack;
 use crate::stroke;
 use crate::target::{Automated, EnvelopeTarget, EnvelopeTargetRef, LineTarget, LineTargetRef};
@@ -425,18 +423,19 @@ pub(crate) fn mix_value(param: MixParam, value: ParamValue) -> Result<f32, Comma
 }
 
 impl Envelope {
-    /// 通る値のエンベロープ。点の値は、つまみと同じ形にそろえる。
+    /// 通る値のエンベロープ。点の値は、つまみと同じ形にそろえる。拍は、音のクリップに置けるところまで: ノートのクリップに入れるときは、
+    /// そこで確かめ直す。
     ///
     /// # Errors
     ///
     /// 動かせない値、範囲の外の値、線の引けない値の線、順でない点、多すぎる点、点がないとき。
     pub fn new(target: LineTarget, points: &[EnvelopePoint]) -> Result<Self, CommandError> {
-        Self::of(LineHome::Clip(()), target, points)
+        Self::of(MAX_AUDIO_CLIP_BEATS, target, points)
     }
 
-    /// [`Envelope::new`] の、`home` のもの。
+    /// [`Envelope::new`] の、点を `last` 拍まで置けるもの。
     pub(crate) fn of(
-        home: LineHome<()>,
+        last: f64,
         target: LineTarget,
         points: &[EnvelopePoint],
     ) -> Result<Self, CommandError> {
@@ -452,12 +451,12 @@ impl Envelope {
             target,
             points: Arc::new(own),
         };
-        envelope.check(home)?;
+        envelope.check(last)?;
         Ok(envelope)
     }
 
-    /// `home` のものとして、決まりに合っているか (先があるかは見ない)。
-    pub(crate) fn check(&self, home: LineHome<()>) -> Result<(), CommandError> {
+    /// 点を `last` 拍まで置けるものとして、決まりに合っているか (先があるかは見ない)。
+    pub(crate) fn check(&self, last: f64) -> Result<(), CommandError> {
         let param = self.target.param();
         let automation = self.target.automation();
         if let (Some(param), Automation::Never) = (param, automation) {
@@ -470,7 +469,6 @@ impl Envelope {
             let found = self.points.len();
             return Err(EnvelopeError::TooManyPoints { found }.into());
         }
-        let last = home.last_beat();
         let mut before: Option<f64> = None;
         for point in self.points.iter() {
             let found = point.beat;
@@ -544,23 +542,13 @@ pub(crate) fn without_point(
     Ok((rest, own))
 }
 
-impl LineHome<()> {
-    /// 点を置ける、最後の拍。
-    const fn last_beat(self) -> f64 {
-        match self {
-            Self::Song => MAX_SONG_BEATS,
-            Self::Clip(()) => MAX_CLIP_BEATS,
-        }
-    }
-}
-
-/// `home` のエンベロープの並び `lines` が、決まりに合っているか (先があるかは見ない)。
-pub(crate) fn check_envelopes(home: LineHome<()>, lines: &[Envelope]) -> Result<(), CommandError> {
+/// 点を `last` 拍まで置けるエンベロープの並び `lines` が、決まりに合っているか (先があるかは見ない)。
+pub(crate) fn check_envelopes(last: f64, lines: &[Envelope]) -> Result<(), CommandError> {
     let found = lines.len();
     if found > MAX_ENVELOPES_PER_CLIP {
         return Err(EnvelopeError::TooManyEnvelopes { found }.into());
     }
-    lines.iter().try_for_each(|own| own.check(home))?;
+    lines.iter().try_for_each(|own| own.check(last))?;
     let next = lines.iter().skip(1);
     for (own, next) in lines.iter().zip(next) {
         let target = next.target;
@@ -596,7 +584,7 @@ fn check_lines(
     lines: &[Envelope],
     stored: impl Fn(LineTarget) -> Option<ParamValue>,
 ) -> Result<(), CommandError> {
-    check_envelopes(LineHome::Song, lines)?;
+    check_envelopes(MAX_SONG_BEATS, lines)?;
     let mut targets = lines.iter().map(|own| own.target);
     let lost = targets.find(|target| stored(*target).is_none());
     lost.map_or(Ok(()), |target| {

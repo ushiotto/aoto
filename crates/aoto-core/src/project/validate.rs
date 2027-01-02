@@ -6,7 +6,7 @@ use crate::assets::{asset_uses, check_asset_count, dangling};
 use crate::command::CommandError;
 use crate::devices::{check_chain, check_histories, ChainError};
 use crate::envelope::{check_envelopes, check_song_lines, check_targets};
-use crate::ids::{Host, LineHome, SceneId};
+use crate::ids::{Host, SceneId};
 use crate::lfo::check_lfos;
 use crate::mixer::MixParam;
 use crate::pads::{check_pad_chains, check_pads};
@@ -397,7 +397,7 @@ fn validate_clip(track: usize, spot: Spot, clip: &Clip) -> Result<(), InvalidPro
     located(
         here,
         &clip.length_beats,
-        check_clip_length(clip.length_beats),
+        check_clip_length(&clip.content, clip.length_beats),
     )?;
     if let Some(audio) = clip.audio() {
         audio.check().map_err(|error| InvalidProject {
@@ -414,7 +414,7 @@ fn validate_clip(track: usize, spot: Spot, clip: &Clip) -> Result<(), InvalidPro
         located(here, &n.start, check_start(n.start, clip.length_beats))?;
         located(here, &n.length, check_length(n.length))?;
     }
-    check_envelopes(LineHome::Clip(()), &clip.envelopes).map_err(|error| InvalidProject {
+    check_envelopes(clip.content.most_beats(), &clip.envelopes).map_err(|error| InvalidProject {
         location: here,
         problem: error.to_string(),
     })
