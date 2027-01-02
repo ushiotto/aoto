@@ -1,7 +1,6 @@
 import type { LfoMap } from "../hooks/useLfoMap";
 import type { Action } from "../logic/action";
 import {
-  LFO_NAMES,
   loopNote,
   partMark,
   partName,
@@ -15,8 +14,8 @@ import {
 } from "../logic/lfo";
 import type { Lfo, LfoId, Project } from "../types";
 import { Choice } from "./Choice";
-import { LfoDial } from "./LfoDial";
 import { LfoRate } from "./LfoRate";
+import { LfoStart } from "./LfoStart";
 import { LfoTargets } from "./LfoTargets";
 import { OpButton } from "./OpButton";
 import { ValueInput } from "./TextFields";
@@ -62,13 +61,7 @@ export function LfoRow({ project, track, lfo, number, map, run, reveal }: Props)
         </OpButton>
       </div>
       <div className="lfo-line">
-        <LfoDial
-          at={{ ...at, part: "phase" }}
-          label={`${label}の${LFO_NAMES.phase}`}
-          caption={LFO_NAMES.phase}
-          value={lfo.phase}
-          run={run}
-        />
+        <LfoStart project={project} track={track} lfo={lfo} at={at} label={label} run={run} />
         {lfo.shape === "sample_hold" && (
           <span className="lfo-seed">
             <span className="dim">種</span>

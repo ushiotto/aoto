@@ -103,3 +103,9 @@ test("the ninth LFO of the master is not offered, and the reason names the maste
   expect(button("＋ LFO").disabled).toBe(true);
   expect(button("＋ LFO").title).toBe("LFO は、マスターに 8 個まで");
 });
+
+test("the master has no notes, so its LFO has no choice of how to sway", async () => {
+  await opened([SWAYING]);
+  expect(panel().getByRole("slider", { name: "LFO 1 の始まり" })).toBeTruthy();
+  expect(panel().queryByRole("combobox", { name: "LFO 1 の揺れ方" })).toBeNull();
+});

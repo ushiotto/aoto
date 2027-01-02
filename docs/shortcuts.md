@@ -338,6 +338,7 @@
 | LFO を足す (1 小節のサイン) | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live lfo-add` |
 | LFO を消す | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-remove` |
 | LFO の形を選ぶ | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-shape` |
+| LFO を、トラックで 1 つ揺らすか、ノートごとに揺らすかを選ぶ | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-start` |
 | LFO の速さを選ぶか、打ち込む | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-rate` |
 | サンプル & ホールドの種を打ち込む | — | LFO の段の「種」の欄へ Tab で移り、書いて Enter | `aoto --live lfo-set-seed` |
 | LFO の量か始まりを、つまみで動かすか打ち込む | — | つまみへ Tab で移り、→ / ↑ と ← / ↓ で動かすか、Enter で打ち込む | `aoto --live lfo-set-depth / aoto --live lfo-set-phase` |

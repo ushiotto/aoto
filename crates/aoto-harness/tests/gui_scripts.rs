@@ -13,12 +13,12 @@ use std::path::PathBuf;
 use aoto_core::{
     driven_values, Aftermath, ArpStyle, AssetSource, BandSwitch, ChainPlace, Command, DelayMode,
     DelaySync, DeviceId, DeviceKind, Distortion, Filter, FollowDeed, FollowUnit, Generation, Host,
-    HostRef, Instrument, LaunchQuantize, LfoRate, LfoShape, LineHome, MacroRef, MapControl,
-    MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue, Project,
-    RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot, ScaleType, SceneDeed,
-    SceneFollowUnit, Session, SlotPhase, SlotState, SongPosition, SourceKind, Track, TrackRef,
-    TrackSource, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK, MAX_RETURNS,
-    MAX_TRACKS,
+    HostRef, Instrument, LaunchQuantize, LfoRate, LfoShape, LfoStart, LineHome, MacroRef,
+    MapControl, MapSource, MapTarget, MapTargetRef, MixParam, Override, ParamId, ParamValue,
+    Project, RackChainRef, RackRef, Revision, SampleRate, SatShape, ScaleRoot, ScaleType,
+    SceneDeed, SceneFollowUnit, Session, SlotPhase, SlotState, SongPosition, SourceKind, Track,
+    TrackRef, TrackSource, MAX_DEVICES_PER_TRACK, MAX_GROUP_DEPTH, MAX_MACROS_PER_RACK,
+    MAX_RETURNS, MAX_TRACKS,
 };
 use aoto_engine::loudness::heard::Loud;
 use aoto_engine::meters::{Board, Level};
@@ -1516,12 +1516,14 @@ fn scripts() -> Vec<Script> {
             .heard(TAKEN),
         script("map_lfo", Session::default()).setup({
             let mut commands = map_names();
+            // 先は、ノートごとにも揺らせる値: 揺れ方も選べる。
+            commands.push(set(1, 4, ParamId::Instrument, Instrument::Fm));
             commands.extend(lfo(
                 1,
                 1,
                 LfoShape::SampleHold,
                 "4",
-                &[("track_mix/pan", 0.2)],
+                &[("device_param/4/fm_index", 0.2)],
             ));
             commands
         }),
@@ -1542,7 +1544,23 @@ fn scripts() -> Vec<Script> {
         script("chain_delay", Session::demo()).setup(chain_delay()),
         script("chain_reverb", Session::demo()).setup(chain_reverb()),
         script("chain_chorus", Session::demo()).setup(chain_chorus()),
-        script("chain_fm", Session::demo()).setup(chain_fm()),
+        // 深さを、ノートごとに揺らす: どの音のものでもない、1 つの「いまの値」はないので、帯だけ。
+        script("chain_fm", Session::demo()).setup({
+            let mut commands = chain_fm();
+            commands.extend(lfo(
+                2,
+                1,
+                LfoShape::Sine,
+                "0.5",
+                &[("device_param/1/fm_index", 0.1)],
+            ));
+            commands.push(Command::LfoSetStart {
+                track: 2.into(),
+                lfo: 1.into(),
+                start: LfoStart::Note,
+            });
+            commands
+        }),
         script("chain_wavetable", Session::demo()).setup(chain_wavetable()),
         script("chain_analog", Session::demo()).setup(chain_analog()),
         script("chain_compressor", Session::demo()).setup(chain_compressor()),
