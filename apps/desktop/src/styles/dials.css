@@ -121,9 +121,13 @@
 
 .dial-value {
   position: relative;
-  text-align: right;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/* 走っている数は、幅をそろえた中で右に寄せる。 */
+.dial-value.driven {
+  text-align: right;
 }
 
 /* EQ のバンドの行: つまみ 3 つが 1 行に入るよう、名前を 1 文字ぶん詰める。 */
