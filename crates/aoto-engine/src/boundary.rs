@@ -99,10 +99,14 @@ impl Engine {
     }
 
     /// いま頼めば、どの拍で起きるか。次に書くフレームがちょうど境界なら、そこ。境界より前で曲のループが終わるなら、ループの頭。
-    /// 曲が動いていなければ `None`。
+    /// カウントインを数えていれば、曲が動き出すところから数える。曲が止まっていれば `None`。
     #[must_use]
     pub fn boundary_ahead(&self, plan: &RenderPlan, grid: Grid) -> Option<Beats> {
-        let position = self.transport.timeline()?.beats_at(self.frame);
+        let position = match self.transport.timeline() {
+            Some(timeline) => timeline.beats_at(self.frame),
+            None if self.transport.is_counting_in() => self.beat_position()?.beats(),
+            None => return None,
+        };
         let beat = plan.time().meter().at_or_after(grid, position);
         let range = plan.transport().loop_range;
         let wraps = range.filter(|range| position < range.end() && range.end() <= beat);

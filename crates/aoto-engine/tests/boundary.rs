@@ -235,12 +235,15 @@ fn a_song_that_stands_still_has_no_boundary() {
     assert_eq!(render(&still, 5 * BEAT), (None, None));
     run(&mut session, &Command::TransportStart);
     let counting = plan(&session);
-    assert_eq!(render(&counting, 4 * BEAT - 1), (None, None));
+    // はじめのブロックの前は、まだ数え始めていない。
+    assert_eq!(render(&counting, 1), (None, None));
+    let ahead = Some(Beats::ZERO);
+    assert_eq!(render(&counting, 4 * BEAT - 2), (ahead, None));
     let start = Reached {
         offset: 1,
         beat: Beats::ZERO,
     };
-    assert_eq!(render(&counting, 100), (None, Some(start)));
+    assert_eq!(render(&counting, 100), (ahead, Some(start)));
 }
 
 /// やめたら、来ない。

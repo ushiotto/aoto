@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_core::Bpm;
+use aoto_core::{Bpm, LaunchQuantize};
 use aoto_file::sounds::{hear, Listener};
 use aoto_file::{Heard, Progress};
 use aoto_ipc::{Refusal, SoundSeen};
@@ -32,6 +32,8 @@ pub struct Play {
     only: Option<Range<u64>>,
     /// 頼まれたときの、再生位置での曲のテンポ。曲に合わせて鳴らせないもの (クリップの音の一部) なら `None`。
     song: Option<Bpm>,
+    /// 頼まれたとき、曲が動いていたなら、起動が待つ境界。待たないなら `None`。
+    beat: Option<LaunchQuantize>,
 }
 
 /// 切る前のスライスを聞けない理由。何も鳴らしていない。
@@ -57,6 +59,7 @@ impl Play {
             seen: seen.cloned(),
             only: None,
             song: None,
+            beat: None,
         }
     }
 
@@ -70,10 +73,18 @@ impl Play {
         }
     }
 
-    /// 曲のテンポ `song` に合わせて鳴らせるもの ([`Play::run_in_time`])。合わせるかは、設定しだい。
-    pub(crate) const fn beside(mut self, song: Bpm) -> Self {
+    /// 曲のテンポ `song` に合わせて鳴らせるもの ([`Play::run_in_time`])。曲が動いていれば、起動と同じ境界 `beat` を待てる。
+    /// 合わせるかは、設定しだい。
+    pub(crate) fn beside(mut self, song: Bpm, beat: Option<LaunchQuantize>) -> Self {
         self.song = Some(song);
+        self.beat = beat.filter(|own| *own != LaunchQuantize::None);
         self
+    }
+
+    /// 曲に合わせるなら、どの境界から鳴らすか。すぐ鳴らすなら `None`。
+    #[must_use]
+    pub const fn beat(&self) -> Option<LaunchQuantize> {
+        self.beat
     }
 
     /// 曲に合わせるなら、どのテンポか。
