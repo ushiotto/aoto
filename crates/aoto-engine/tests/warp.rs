@@ -12,6 +12,8 @@
 
 #[expect(dead_code, reason = "ここでは、サンプラーの音源は鳴らさない")]
 mod sampler_support;
+#[path = "warp/sections.rs"]
+mod sections;
 
 use std::f64::consts::TAU;
 
@@ -1738,6 +1740,8 @@ struct Due {
     changes: Vec<(usize, (f64, f32))>,
     /// そのほかも含めた、区切りのフレーム (昇順)。
     steps: Vec<usize>,
+    /// もとの速さの区間が、ループか区間の終わりを読むフレーム: ワープを切ったときと同じで、外の音の、補間の裾だけが聞こえる。
+    seams: Vec<usize>,
 }
 
 /// 立ち上げの重みを割り戻したもの ([`Scene::lift`])。
@@ -1793,6 +1797,12 @@ impl Scene {
                 hits.push(hit);
             }
         }
+        // もとの速さの区間の折り返しは、ワープを切ったときと同じで、打音があっても設定の長さだけ重ねる: 消えていくところの打音は小さくなる。
+        // 打音は終わりから 200 フレームより離してあるので、重ねるのを、それより短くする。
+        let plays = self
+            .cents_heard()
+            .any(|(bpm, cents)| self.runs_plainly(span.0, last, (bpm, cents)));
+        let fade = if plays { self.fade.min(4.0) } else { self.fade };
         let mut studio = with_clip(mono(samples), 1_000.0);
         let [start, end] = [span.0, span.1].map(|at| at as u64);
         studio.run(&[
@@ -1805,7 +1815,7 @@ impl Scene {
             source_tempo(self.source_bpm),
             sound_of(ClipParam::Transpose, self.semitones),
             sound_of(ClipParam::Fine, self.cents),
-            sound_of(ClipParam::LoopFadeMs, self.fade),
+            sound_of(ClipParam::LoopFadeMs, fade),
             Command::LaunchSetQuantize {
                 quantize: aoto_core::LaunchQuantize::None,
             },
@@ -1824,6 +1834,7 @@ impl Scene {
         let mut engine = Engine::new(SR);
         let (mut out, mut expected, mut nearly) = (Vec::new(), Vec::new(), Vec::new());
         let (mut mixed, mut seeks, mut steps) = (Vec::new(), Vec::new(), Vec::new());
+        let mut seams = Vec::new();
         let beats = |frames: usize| frames as f64 / RATE * self.source_bpm / 60.0;
         // 打音の拍: 区間の頭から。ループなら、折り返すたびに。
         let from = |beat: f64| {
@@ -1936,6 +1947,22 @@ impl Scene {
                     }
                 }
             }
+            if self.runs_plainly(span.0, looped.map_or(span.1, |(_, end)| end), (*bpm, cents)) {
+                let first = beats(looped.map_or(span.1, |(_, end)| end) - span.0);
+                let around = looped.map_or(f64::INFINITY, |(start, end)| beats(end - start));
+                let ends = (0..).map(|lap| {
+                    if lap == 0 {
+                        first
+                    } else {
+                        first + f64::from(lap) * around
+                    }
+                });
+                let until = beat + (*frames as f64 + 60.0) * stride;
+                let near = ends
+                    .take_while(|end| *end < until)
+                    .filter(|end| *end > beat - 2.0 * stride);
+                seams.extend(near.map(|end| out.len() + whole(((end - beat) / stride).max(0.0))));
+            }
             let mut left_over = *frames;
             while left_over > 0 {
                 let run = blocks.next().unwrap_or(1).min(left_over);
@@ -1955,9 +1982,63 @@ impl Scene {
                 seeks,
                 changes,
                 steps,
+                seams,
             },
             slack,
         )
+    }
+
+    /// 区切りごとの、テンポと微調整。
+    fn cents_heard(&self) -> impl Iterator<Item = (f64, f32)> + '_ {
+        self.steps.iter().scan(self.cents, |cents, (_, bpm, turn)| {
+            if let Some(Turn::Fine(more)) = turn {
+                *cents = (*cents + more).clamp(-100.0, 100.0);
+            }
+            Some((*bpm, *cents))
+        })
+    }
+
+    /// テンポ `bpm` で、`start` から `end` までを通して、もとの速さの音が曲から 1 フレームも離れないか: 離れなければ、伸び縮みさせない。
+    fn runs_plainly(&self, start: usize, end: usize, (bpm, cents): (f64, f32)) -> bool {
+        let speed = (f64::from(self.semitones + cents / 100.0) / 12.0).exp2();
+        let long = (end - start) as f64;
+        (long * self.source_bpm / bpm - long / speed).abs() < 1.001
+    }
+
+    /// ワープを切った音が、外の音 ([`OUTSIDE`]) の手前 `n` フレームで、補間に拾う大きさ。読む位置と刻みのずれは、どれもありうるので、
+    /// 少しずつずらした縁を並べて、いちばん大きいものを取る。
+    fn let_through(&self) -> Vec<f64> {
+        const WIDE: usize = 200;
+        let samples = (0..240 * WIDE).map(|n| if n / WIDE % 2 == 0 { 0.0 } else { OUTSIDE });
+        let samples: Vec<f64> = samples.collect();
+        let long = samples.len();
+        // 1 より速いか遅いかで、補間の表が替わる: 同じ側でずらす。
+        let side = if self.cents > 0.0 { 1.0 } else { -1.0 };
+        let away = if self.cents.abs() > 99.0 { -0.37 } else { 0.37 };
+        let cents = self.cents + side * away;
+        let mut studio = with_clip(mono(samples), 1_000.0);
+        studio.run(&[
+            sound_of(ClipParam::Transpose, self.semitones),
+            sound_of(ClipParam::Fine, cents),
+            launch(1),
+        ]);
+        let speed = (f64::from(self.semitones + cents / 100.0) / 12.0).exp2();
+        let frames = whole((long - 2 * WIDE) as f64 / speed);
+        let out = left(&render(&mut Engine::new(SR), &studio.plan(), frames));
+        let mut most = vec![0.0_f64; 46];
+        for (n, x) in out.iter().enumerate() {
+            let place = n as f64 * speed;
+            let block = whole((place / WIDE as f64).floor());
+            let far = (((block + 1) * WIDE) as f64 - place) / speed;
+            if block % 2 == 0 && far < 42.0 {
+                // `allowed` が、終わりを 2 フレーム先から数える。そのぶんと、もう 2 フレームのずれ。
+                let own = whole(far.floor());
+                for most in &mut most[own..=own + 4] {
+                    *most = most.max(x.abs());
+                }
+            }
+        }
+        most
     }
 
     /// 打音のまわりの、補間の裾と、拍を待つ 1 ms が聞こえうる長さ。低く読めば、そのぶん広い。
@@ -2058,6 +2139,7 @@ impl Scene {
             nearly,
             mixed,
             seeks,
+            seams,
             ..
         } = lists;
         let speed = f64::from(self.semitones + self.cents / 100.0) / 12.0;
@@ -2071,6 +2153,18 @@ impl Scene {
                 *quiet = f64::max(*quiet, most);
             }
         };
+        // 読む位置が刻みの間なら、終わりの手前の補間に、外の音の裾が入る: ワープを切ったときに入るだけ。読むところは 1 フレームまで、
+        // 終わりの丸めも 1 フレームまでずれる。
+        let past = if seams.is_empty() {
+            Vec::new()
+        } else {
+            self.let_through()
+        };
+        for at in seams {
+            for (far, most) in past.iter().enumerate() {
+                loud((at + 2).saturating_sub(far), 0, most * 1.05 + 1e-4);
+            }
+        }
         // 山 (`lobe`) は、カーネルが初めて 0 になるまで。
         for at in expected.iter().chain(mixed) {
             loud(*at, far, 0.1);
@@ -2176,6 +2270,8 @@ impl Scene {
             let around = &flat[n.saturating_sub(wide)..(n + wide + 1).min(out.len())];
             let top = around.iter().fold(0.0_f64, |most, x| most.max(x.abs()));
             let apart = heard.last().is_none_or(|last| n - last > wide);
+            // 終わりから 200 フレームのうちに、打音はない ([`Self::stage`])。外の音の裾を、打音と数えない。
+            let apart = apart && !lists.seams.iter().any(|seam| (n..n + 46).contains(seam));
             if apart && flat[n].abs() >= level * 0.45 && flat[n].abs() >= top {
                 heard.push(n);
             }
@@ -2933,5 +3029,75 @@ proptest! {
         let _ = render(&mut whole, &studio.plan(), 1_000);
         let rest = render(&mut whole, &studio.plan(), 1_000);
         prop_assert!(rest.iter().all(|frame| *frame == [0.0; 2]));
+    }
+}
+
+/// 1 セントより小さくずれた音は、もとの速さで鳴らすほうに入る。そのときのループの終わりは、ワープを切ったときと同じに鳴る (#551)。
+#[test]
+fn a_loop_end_read_plainly_lets_no_more_through_than_without_the_warp() {
+    let first = Scene {
+        gaps: vec![3270, 9307, 11147, 11660, 9938],
+        source_bpm: 77.874_554_288_083_16,
+        semitones: 0.0,
+        cents: -35.900_455,
+        region: (0.570_138_066_413_905_2, 0.654_399_999_363_187_5),
+        looped: Some((0.118_511_022_765_503_54, 0.345_732_311_533_996_03)),
+        fade: 17.859_707,
+        steps: vec![
+            (362, 218.144_614_256_477_4, Some(Turn::Fine(18.583_338))),
+            (5490, 60.0, None),
+            (247, 77.874_554_288_083_16, Some(Turn::Fine(17.820_301))),
+        ],
+        snap: vec![None, None, None],
+        blocks: vec![1],
+    };
+    let second = Scene {
+        gaps: vec![2687],
+        source_bpm: 60.0,
+        semitones: 0.0,
+        cents: -0.350_459_5,
+        region: (0.0, 1.0),
+        looped: Some((0.0, 0.0)),
+        fade: 3.245_078_8,
+        steps: vec![(2_600, 60.0, None)],
+        snap: vec![None],
+        blocks: vec![1],
+    };
+    // 設定の重なりの中に来る打音。
+    let third = Scene {
+        gaps: vec![4786, 12993, 11303, 7443, 7626],
+        source_bpm: 862.654_684_770_795_9,
+        semitones: 0.0,
+        cents: -0.214_776_38,
+        region: (0.836_432_324_582_465_1, 0.913_251_494_881_077_8),
+        looped: Some((0.833_858_915_586_632_4, 0.861_870_207_516_974_6)),
+        fade: 52.576_706,
+        steps: vec![
+            (1, 862.654_684_770_795_9, None),
+            (3, 862.654_684_770_795_9, None),
+        ],
+        snap: vec![Some(1), None],
+        blocks: vec![1],
+    };
+    // わずかに高い音: 補間の表が、低い音とは違う。
+    let fourth = Scene {
+        gaps: vec![5912],
+        cents: 0.261_397_12,
+        region: (0.0, 0.321_445_784_002_054_65),
+        fade: 42.399_426,
+        steps: vec![(2_487, 60.0, None)],
+        ..second.clone()
+    };
+    let fifth = Scene {
+        gaps: vec![2_600],
+        cents: 0.123_221_88,
+        fade: 4.396_269,
+        steps: vec![(603, 60.0, Some(Turn::Seek(5.351_758_638_526_424)))],
+        ..second.clone()
+    };
+    for scene in [first, second, third, fourth, fifth] {
+        if let Err(error) = scene.check() {
+            panic!("{error}: {scene:?}");
+        }
     }
 }

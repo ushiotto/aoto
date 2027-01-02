@@ -127,6 +127,7 @@ mod reel;
 mod regions;
 mod ring;
 mod sampler;
+mod section;
 mod shade;
 mod source;
 mod stretch;

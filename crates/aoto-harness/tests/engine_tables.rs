@@ -634,6 +634,47 @@ fn crowded() -> Vec<(ClipRow, Vec<u64>, u32)> {
     rows
 }
 
+/// 折り返しを鳴らすのは、ループの終わりを含む、マーカーのあいだの読み方: そこが、もとの速さから 1 フレームも離れないなら、ほかの区間が
+/// 伸び縮みしていても、もとの音のまま折り返す。分かれ目の両側と、区間の頭やループの終わりで切った長さで決まるもの。
+fn by_section() -> Vec<(ClipRow, Vec<u64>, u32)> {
+    const FRAMES: u64 = 120_000;
+    let mut rows = Vec::new();
+    for (rate, output) in [(48_000, 48_000), (44_100, 48_000), (96_000, 48_000)] {
+        // 120 BPM の曲で、もとの速さのとき、1 フレームに進む拍。
+        let own = 2.0 / f64::from(rate);
+        for (middle, off, end) in [
+            // (あいだのマーカーのフレーム、あとの区間のずれ (出力のフレーム)、ループの終わり)。
+            (50_000_u64, 0.0, 90_000_u64),
+            (50_000, 0.9, FRAMES),
+            (50_000, -0.9, FRAMES),
+            (50_000, 1.1, FRAMES),
+            (50_000, -1.1, FRAMES),
+            // 区間の全体では 1 フレームを超えるが、ループの終わりまでなら、超えない。
+            (50_000, 1.5, 90_000),
+            // ループの終わりは、伸び縮みさせるほうの区間にある。
+            (100_000, 0.0, 90_000),
+            // ちょうどマーカーの上で終わる。
+            (90_000, 0.0, 90_000),
+        ] {
+            let asset = serde_json::from_value(json!(1)).expect("an id");
+            let mut audio = AudioClip::whole(asset, &source(FRAMES, rate));
+            (audio.looping, audio.loop_fade_ms) = (true, 30.0);
+            audio.loop_span = FrameSpan { start: 30_000, end };
+            let first = middle as f64 * own * 1.25;
+            let second = (FRAMES - middle) as f64 * own + off * 2.0 / f64::from(output);
+            let markers = json!([
+                { "frame": 0, "beat": 0.0 },
+                { "frame": middle, "beat": steady(first) },
+                { "frame": FRAMES, "beat": steady(first + second) },
+            ]);
+            let warp = json!({ "enabled": true, "mode": "beats", "markers": markers });
+            audio.warp = serde_json::from_value(warp).expect("a map in range");
+            rows.push(((FRAMES, rate, audio, 120.0), Vec::new(), output));
+        }
+    }
+    rows
+}
+
 /// 伸び縮みさせるループのつなぎ方を決める長さ。
 fn warp_join() -> String {
     let WarpJoin {
@@ -641,6 +682,7 @@ fn warp_join() -> String {
         shortest,
         away,
         same,
+        miss,
         reaches,
     } = WarpJoin::new();
     // 画面は、百万分の 1 のゆとりを持って比べる。
@@ -651,11 +693,12 @@ fn warp_join() -> String {
     format!(
         "{}/**\n * 伸び縮みさせるループの、つなぎ方を決める値 (エンジンの `voices::WarpJoin` の写し)。\n \
          * 重ねる時間は `longest` まで、`shortest` に満たなければ重ねない。打音の頭からは `away` 離す (どれも秒)。\n \
-         * 音の速さとテンポの違い (割合) が `same` より小さければ、伸び縮みさせない。\n \
+         * 音の速さとテンポの違い (割合) が、どこでも `same` より小さければ、伸び縮みさせない。マーカーのあいだを、もとの速さで読んだときの\n \
+         * ずれが `miss` (出力のフレーム) に満たなければ、そこは伸び縮みさせない。\n \
          * `reaches` は、読む速さの上限と、そこまでの速さで片側に読むフレーム数 (遅いものから)。\n */\n\
          export const WARP_JOIN: {{\n  readonly longest: number;\n  readonly shortest: number;\n  readonly away: number;\n  \
-         readonly same: number;\n  readonly reaches: ReadonlyArray<readonly [fastest: number, half: number]>;\n}} = \
-         {{ longest: {longest}, shortest: {shortest}, away: {away}, same: {same}, reaches: {} }};\n",
+         readonly same: number;\n  readonly miss: number;\n  readonly reaches: ReadonlyArray<readonly [fastest: number, half: number]>;\n}} = \
+         {{ longest: {longest}, shortest: {shortest}, away: {away}, same: {same}, miss: {miss:?}, reaches: {} }};\n",
         header(),
         json!(reaches)
     )
@@ -686,6 +729,7 @@ fn clip_regions() -> String {
     });
     let rows: Vec<String> = plain
         .chain(crossed())
+        .chain(by_section())
         .chain(crowded())
         .map(|((frames, rate, audio, tempo), hits, output)| {
             let out = SampleRate::new(output).expect("a rate in range");

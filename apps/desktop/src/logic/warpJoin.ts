@@ -7,6 +7,7 @@ import { WARP_JOIN } from "../parameters";
 import type { AssetSource, AudioClip, FrameSpan, SampleOutline, WarpMarker } from "../types";
 import { secondsText } from "./sampler";
 import { markerMap, speedOf } from "./warp";
+import type { BeatMap } from "./warp";
 import type { Join } from "./waveform";
 
 /** つなぎ方を決めるもののうち、クリップとファイルの大きさからは分からないもの。 */
@@ -69,6 +70,27 @@ function runsAlong(markers: readonly WarpMarker[], perBeat: number): boolean {
   return first !== undefined && isNear(first, perBeat) && slopes.every((slope) => isNear(slope, first));
 }
 
+/**
+ * ループの終わりを含む、マーカーのあいだを、もとの速さで読んでも、曲から離れないか。離れないなら、エンジンはそこを伸び縮みさせず、折り返しも
+ * もとの音のまま鳴らす (`voices::section`)。区間は、鳴らすところの頭 `from` と、ループの終わり `end` で切る (ファイルのフレーム)。
+ *
+ * `pace` と `speed` は、出力の 1 フレームに進む拍と、読むファイルのフレーム数。
+ */
+function endsPlainly(
+  markers: readonly WarpMarker[],
+  map: BeatMap,
+  [from, end]: readonly [from: number, end: number],
+  { pace, speed }: { pace: number; speed: number },
+): boolean {
+  const last = map.beatAt(end);
+  const inner = markers.slice(1, -1).map(({ beat }) => beat);
+  const turn = last - pace / 2;
+  const begins = Math.max(map.beatAt(from), inner.findLast((beat) => beat <= turn) ?? -Infinity);
+  const ends = Math.min(last, inner.find((beat) => beat > turn) ?? Infinity);
+  const drift = (ends - begins) / pace - (map.frameAt(ends) - map.frameAt(begins)) / speed;
+  return Math.abs(drift) < WARP_JOIN.miss;
+}
+
 /** 速さ `speed` で読むときに、片側に読むフレーム数。 */
 const halfAt = (speed: number): number =>
   (WARP_JOIN.reaches.find(([fastest]) => speed <= fastest * (1 + 1e-6)) ?? WARP_JOIN.reaches.at(-1))?.[1] ?? 0;
@@ -81,7 +103,7 @@ export interface Looped {
   plain: Join;
 }
 
-/** `tempo` の曲で、伸び縮みさせてくり返すときのつなぎ方。伸び縮みさせないなら null。 */
+/** `tempo` の曲で、伸び縮みさせてくり返すときのつなぎ方。折り返すところを伸び縮みさせないなら null。 */
 export function lapOf(
   audio: AudioClip,
   { sample_rate: rate }: AssetSource,
@@ -96,6 +118,8 @@ export function lapOf(
   const heardAt = output ?? rate;
   /** 出力の 1 フレームに読む、ファイルのフレーム数。エンジンは 1/2³² きざみに丸めて数えるので、割り切れる比でも、端数の側が決まる。 */
   const speed = Math.round(((own * rate) / heardAt) * STEPS) / STEPS;
+  const pace = tempo / 60 / heardAt;
+  if (endsPlainly(markers, map, [from, end], { pace, speed })) return null;
   const frames = (seconds: number) => Math.max(1, Math.round(seconds * heardAt));
   // 打音の頭のすぐ後ろは、補間が頭にかからないところまで空ける。
   const clear = frames(WARP_JOIN.away) + halfAt(speed);
