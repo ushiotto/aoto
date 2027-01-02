@@ -412,7 +412,7 @@ class Workflow(unittest.TestCase):
         ran = {name for value in self.jobs.values() for step in value["steps"]
                if (step.get("run") or "").startswith("scripts/check.sh ") for name in step["run"].split()[1:]}
         text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
-        every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy types").split()
+        every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy doc types").split()
         self.assertEqual(ran - {'"test:$SHARD"'}, set(every), "手元の `scripts/check.sh` と、CI のジョブが動かす検査は、同じにしてください。")
 
     def test_the_window_has_one_list_of_lints(self):
