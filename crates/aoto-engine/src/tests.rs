@@ -292,7 +292,10 @@ proptest! {
 
 /// 流れの状態のすべて: アルペジエーターが持つ音、鳴らしている音、時計、残りの枠。「持っているかもしれない」印 (`marks`) だけは除く:
 /// まとめて消音すると余分に残るが、次の消音が 1 度余分に見るだけで、何も変えない。
-fn held_in_flows(engine: &Engine) -> String {
+fn held_in_flows(engine: &mut Engine) -> String {
+    // 来た音を、押さえている音に加えるのは、次に何かが起きるとき: まとめて消音すると、それが早い。
+    let frame = engine.frame;
+    engine.flows.iter_mut().for_each(|flow| flow.turn(frame));
     let all = format!("{:?}", engine.flows);
     let parts = all.split("marks: Marks([").enumerate();
     let parts = parts.map(|(at, part)| match part.split_once("])") {
@@ -367,7 +370,7 @@ proptest! {
             let bits = |out: &[f32]| out.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
             prop_assert_eq!(bits(&heard[0]), bits(&heard[1]));
             prop_assert_eq!(bulk.census(), single.census());
-            prop_assert_eq!(held_in_flows(&bulk), held_in_flows(&single));
+            prop_assert_eq!(held_in_flows(&mut bulk), held_in_flows(&mut single));
             given = [given[0] + bulk.work().events, given[1] + single.work().events];
         }
         prop_assert!(given[0] < given[1], "どの例でも、数だけで断ったものがある: {:?}", given);

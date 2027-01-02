@@ -754,6 +754,12 @@ impl Flow {
         !self.waiting.is_empty()
     }
 
+    /// 次に書くフレーム `frame` で何かが起きるときに、いつも先に済ませること ([`Player::turn`]) を、いま済ませる。比べるため。
+    #[cfg(test)]
+    pub(crate) fn turn(&mut self, frame: SampleFrame) {
+        self.players.iter_mut().for_each(|own| own.turn(frame));
+    }
+
     /// 待っているノートを捨てる。あれば真: 途中から入れたあと、1 フレームも書かないうちに、計画か位置が変わった。いまの計画と位置から、入れ直す。
     pub(crate) fn forget_waiting(&mut self) -> bool {
         let any = self.is_waiting();
