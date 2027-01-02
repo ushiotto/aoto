@@ -1,10 +1,10 @@
 // トラックの帯の音作りのつまみをたたむ: 低い窓で下の欄が開いているあいだは、はじめからたたむ。選んだら、選んだとおり。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { external, renderApp, requests, serve } from "./appHarness";
+import { external, renderApp, requests, serve, tellAudio } from "./appHarness";
 import { down, move, settled } from "./chainHarness";
 import { grip, openClip as openSound } from "./clipHarness";
-import { clip, project, track, view } from "./fixtures";
+import { audioStatus, clip, project, track, view } from "./fixtures";
 import { lowWindow } from "./lowWindow";
 
 vi.mock(import("../api"));
@@ -42,6 +42,30 @@ test("in a low window the knobs are folded while the lower panel is open, and on
   act(() => {
     external({ project: song(false), revision: 9 }, { op: "show" });
   });
+  await settled();
+  expect(shown()).toBe(true);
+});
+
+test("in a low window the knobs are folded while the settings say why a long sound was silent, and only then", async () => {
+  lowWindow.set(true);
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "音声の設定" }));
+  await settled();
+  expect(shown()).toBe(true);
+  const tell = async (drive: "gave_up" | "answers", serial: number) => {
+    act(() => {
+      tellAudio(audioStatus({ serial, long_sounds: { drive, troubles: [] } }));
+    });
+    await settled();
+  };
+  await tell("gave_up", 2);
+  expect(screen.getByRole("status", { name: "長い音の知らせ" }).childElementCount).toBe(1);
+  expect(shown()).toBe(false);
+  await tell("answers", 3);
+  expect(screen.queryByRole("status", { name: "長い音の知らせ" })).toBeNull();
+  expect(shown()).toBe(true);
+  await tell("gave_up", 4);
+  fireEvent.click(screen.getByRole("button", { name: "音声の設定を閉じる" }));
   await settled();
   expect(shown()).toBe(true);
 });

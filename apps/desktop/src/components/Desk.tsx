@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { useArrivals } from "../hooks/useArrivals";
 import type { Session } from "../hooks/useSession";
 import { useStripFold } from "../hooks/useStripFold";
+import { longSoundTexts } from "../logic/audioText";
 import { findHost } from "../logic/host";
 import { opensBelow } from "../logic/slots";
 import { Board } from "./Board";
@@ -20,7 +21,9 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
   const { arrival, landing, sourced, note, grip } = useArrivals(session, view);
-  const fold = useStripFold(opensBelow(project, selected));
+  // 音声の設定の欄に長い音の知らせが並ぶときも、低い窓では、つまみを出したままだと入りきらない。
+  const noticed = session.preferences && longSoundTexts(session.audio.status).length > 0;
+  const fold = useStripFold(noticed || opensBelow(project, selected));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (
