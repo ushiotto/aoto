@@ -6,7 +6,8 @@
 //!
 //! 時間は [`SECOND`] 分の 1 秒の整数で、変化 1 つにつき 1 単位まで短い。時計のほうは、変化を 1 つ越えるたびに、わずかに先へ進む
 //! ([`super::crossing`])。どちらも [`SLACK`] よりずっと小さく、1 tick は、いちばん速いテンポでも `SLACK` の 100 倍より長い。だから、
-//! フレームの境から `SLACK` より近ければ、ちょうど境とみなしてよい。
+//! フレームの境から `SLACK` より近ければ、ちょうど境とみなしてよい。本当に境の手前にいることもあり (100 万回に 1 回ほど)、そのときは 1 フレーム
+//! 多く数える。ただし、いまのフレームで始まるもの (0) だけは、時計が読む tick で決めるので、間違えない。
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -82,6 +83,11 @@ impl Elapsed {
     ) -> u64 {
         let position = clock.position_at(now);
         let tick = i64::try_from(position.beats().ticks()).unwrap_or(i64::MAX);
+        // まだ済んでいない: いまのフレームで始まるものは、いつもちょうど 0。足した時間で決めると、頭が次の tick の `SLACK` 手前にいる
+        // とき 1 になり、鳴っている途中に入れたクリップでは、始まる音が、途中からの音とみなされる。
+        if since >= tick {
+            return 0;
+        }
         let time =
             self.at(map, tick, position.fraction()) - self.at(map, since.saturating_add(1), 0);
         let parts = time * i128::from(clock.sample_rate().hz()) + SECOND / SLACK;

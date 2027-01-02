@@ -43,6 +43,9 @@ export function Knob({ ref, param, caption, value, label, map, drift = "", turni
   };
   const target = useKeyTarget({ edit: type });
   const running = now.stored === null ? null : showRunning(param, now.shown);
+  // LFO の揺れのまん中。線が動かしていて、鳴っている値がまだ届いていなければ、分からない。
+  const unheard = driven.swing?.lined === true && !held && now.stored === null;
+  const base = unheard ? null : now.shown;
   const number = running?.text ?? showParam(param, value).text;
   const said = showParam(param, now.said).full;
   const stored =
@@ -79,7 +82,7 @@ export function Knob({ ref, param, caption, value, label, map, drift = "", turni
     >
       <span className="dial-fill" style={{ width: fillOf(param, now.shown) }} />
       {now.stored !== null && <span className="stored-mark" style={{ left: markOn(param, now.stored) }} />}
-      {driven.swing && <SwingMark swing={driven.swing} value={value} />}
+      {driven.swing && <SwingMark swing={driven.swing} base={base} />}
       <span className="dial-name">
         {caption}
         {driven.macro !== undefined && <span className="macro-mark">{driven.macro}</span>}
