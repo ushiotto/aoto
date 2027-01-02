@@ -551,7 +551,7 @@ impl Stretcher {
         let crossed = match cycle.seam {
             Seam::Cross(_) => {
                 let clear = ((to - self.overlap_from(&cycle)) << 32) / self.step;
-                clear.min(self.lengths.join).min(self.last_room() / 3)
+                clear.min(self.lengths.join).min(self.last_room())
             }
             Seam::Exact | Seam::Dip => 0,
         };
@@ -598,12 +598,24 @@ impl Stretcher {
         clear.clamp(from, start)
     }
 
-    /// ループの終わりの、最後の打音のあとに、つなぎ直しに使える音が、何フレームぶんあるか。前の周によらない。
+    /// ループの終わりの、最後の打音のあとで、つなぎ直しと、ループの頭を重ねるのに、それぞれ使ってよいフレーム数。前の周によらない。
+    ///
+    /// 読める音の 1/3 まで。曲が進むより遅く読む音 (低くした音と、もとより速い曲) は、読み終わるより先に折り返すので、折り返すまでの時間から
+    /// 打音の頭のぶんを除いた、その半分も超えない: 2 つを合わせても打音に届かず、打音の頭は、いつもそのまま聞こえる (#616)。
     fn last_room(&self) -> i64 {
         let start = self.round.map_or(0, |it| it.cycle.start >> 32);
         let hit = self.onset_before(self.limit()).unwrap_or(0);
-        let from = hit.max(start.cast_signed()) + self.lengths.away + self.kernel_half();
-        ((self.limit() - from) << 32) / self.step
+        let hit = hit.max(start.cast_signed());
+        let clear = self.lengths.away + self.kernel_half();
+        let beat = |at: i64| self.map.beat_at(self.patch.frame_of(at << 32));
+        let time = (beat(self.limit()) - beat(hit)) / self.clock.pace;
+        let time = round(time.floor()) - clear;
+        let read = ((self.limit() - hit - clear) << 32) / self.step;
+        #[cfg(test)]
+        if tests::goes_by_the_sound_alone() {
+            return read / 3;
+        }
+        (read / 3).min(time.div_euclid(2))
     }
 
     /// いまの周で、フレーム `frame` に来るはずの位置。
@@ -697,7 +709,7 @@ impl Stretcher {
             .filter(|_| !self.aimed && self.arrival.is_none())?;
         let crossed = matches!(next.turn, Turn::Lap { dip: false, .. }) && next.over > 0;
         let begin = next.at - next.over;
-        let join = self.lengths.join.min(self.last_room() / 3);
+        let join = self.lengths.join.min(self.last_room());
         crossed.then_some((begin - join, begin))
     }
 
@@ -1204,68 +1216,4 @@ impl Stretcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use aoto_core::{
-        AssetSource, AudioClip, Command, Identity, Session, Warp, WarpMarker, WarpMarkers, WarpMode,
-    };
-
-    use super::*;
-    use crate::voices::guide::tests::sample;
-    use crate::voices::map::Lender;
-    use crate::voices::Sound;
-
-    /// 高く読んで、次の頭までの音が短くても、探す回数は、決まった割合より増えない (仕事の量は、鳴らす音の中身によらない)。
-    #[test]
-    fn a_high_pitch_does_not_search_without_end() {
-        let rate = SampleRate::new(48_000).expect("rate");
-        let mut samples = vec![0.0; 96_000];
-        for (n, x) in samples.iter_mut().enumerate() {
-            *x = (n as f64 * 0.05).sin() * 0.5 * (-((n % 6_000) as f64) / 900.0).exp();
-        }
-        let sample = sample(&samples, None);
-        let source = AssetSource {
-            name: "x.wav".to_owned(),
-            content: Identity::from_digest(1 << 20, [1; 32]),
-            channels: 1,
-            sample_rate: 48_000,
-            frames: 96_000,
-        };
-        let mut session = Session::default();
-        let add = Command::AssetAdd {
-            source: Box::new(source.clone()),
-        };
-        session.dispatch(&add).expect("asset");
-        for (transpose, most) in [(0.0, 18), (12.0, 34), (24.0, 68), (36.0, 124)] {
-            let marker = |frame, beat| WarpMarker { frame, beat };
-            let markers = vec![marker(0, 0.0), marker(96_000, 6.0)];
-            let audio = AudioClip {
-                transpose,
-                warp: Some(Warp {
-                    enabled: true,
-                    mode: WarpMode::Beats,
-                    markers: WarpMarkers::new(markers).expect("markers"),
-                }),
-                ..AudioClip::whole(session.project().assets[0].id, &source)
-            };
-            let mut lender = Lender::default();
-            let mut map = None;
-            let patch = Patch::of_clip(&audio, &Sound::Whole(sample.clone()), rate, |warp| {
-                map = Some(lender.lend(warp));
-                map.clone()
-            });
-            let (patch, map) = (patch.expect("patch"), map.expect("map"));
-            // 120 BPM: 1.5 倍に伸びる。
-            let start = (rate, 1.0 / 24_000.0);
-            let from = (0, 0.0, true);
-            let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, from, true);
-            let mut voice = voice.expect("voice");
-            let mut out = vec![[0.0; 2]; 48_000];
-            // 打音 (6,000 フレームめ → 9,000) の直前では、頭へ移っていく切れ端も読む。仕事の量に数える。
-            let (before, after) = out.split_at_mut(8_980);
-            voice.render(before);
-            assert!((1..=2).contains(&voice.joining()));
-            voice.render(after);
-            assert!(voice.searched <= most, "{transpose}: {}", voice.searched);
-        }
-    }
-}
+mod tests;
