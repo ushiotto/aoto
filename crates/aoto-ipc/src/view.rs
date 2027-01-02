@@ -46,7 +46,8 @@ pub struct View {
     /// 再生位置 (この答えを作ったときのもの)。画面は、ここから先を自分で進める。
     pub playhead: Playhead,
     /// コンプレッサーとリミッターが、いま下げている量 (この表示を作ったとき)。画面は、動き続ける値を [`Request::Meters`] と同じ
-    /// ものから読むので、これは使わない。1 つもないか、音声の流れを持たなければ、項目ごと出ない。
+    /// ものから読むので、これは使わない。1 つもないか、音声の流れを持たないか、
+    /// 書き込みと重なって、まだ 1 度も読めていなければ、項目ごと出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Reduction>>", optional))]
     pub reductions: Vec<Reduction>,
