@@ -89,6 +89,7 @@ use crate::progress::{Metered, Part, Progress};
 use crate::removal::{self, Cleared};
 use crate::temporary::{Draft, Own, Sealed};
 use crate::validation::check_size;
+use crate::watched::touched_open;
 use crate::{AssetFolder, Displaced, FileError, Files, Identify, Identity, Which};
 
 /// 排他を、ふだん待つ時間の上限。書き手は、読んで・変えて・書くあいだしか排他を持たないので、
@@ -452,6 +453,7 @@ pub(crate) fn lock(place: &Place, wait: Duration) -> Result<WriteLock, FileError
         Found::Other(what) => return Err(place.foreign(&name, what)),
         Found::Missing => return Err(place.foreign(&name, "gone as soon as it was made")),
     };
+    touched_open("lock", &file);
     let started = Instant::now();
     loop {
         match file.try_lock() {

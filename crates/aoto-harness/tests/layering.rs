@@ -358,7 +358,7 @@ const REMOVALS: [(&str, &str); 5] = [
 const REMOVING_CALLS: [&str; 4] = ["remove_file", "remove_dir", "unlinkat", "fs::unlink"];
 
 /// ファイルの名前を付け替えてよいコードと、その理由。何を・どこへ付け替えてよいかを決めるのは、`moves.rs` だけ。
-const RENAMES: [(&str, &str); 6] = [
+const RENAMES: [(&str, &str); 5] = [
     ("crates/aoto-file/src/dir.rs", "いちばん下の操作"),
     (
         "crates/aoto-file/src/files.rs",
@@ -367,10 +367,6 @@ const RENAMES: [(&str, &str); 6] = [
     (
         "crates/aoto-props/src/lib.rs",
         "テストの、ディスクの身代わり。頼まれたものを、下に渡すだけ",
-    ),
-    (
-        "crates/aoto-props/src/told.rs",
-        "触ったところを知らせる身代わりが、本物に渡す",
     ),
     (
         "crates/aoto-file/src/moves.rs",

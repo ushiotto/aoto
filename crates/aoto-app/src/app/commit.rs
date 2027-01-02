@@ -2,6 +2,7 @@
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
 use crate::jobs::{Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
+use crate::keeping::Leaving;
 use crate::table_cuts::TableReady;
 use crate::{jobs, App, AssetWork, Error, Withheld};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
@@ -12,7 +13,7 @@ use std::sync::Arc;
 impl App {
     /// 準備の終わった仕事 `running` を確定する。短い: 音声の中身は、読みも書きもしない。
     ///
-    /// やめた仕事なら、準備したものを手放すだけ (書きかけが消える)。
+    /// やめた仕事なら、準備したものを手放すだけ (錠を放してから。書きかけが消える)。
     #[expect(clippy::too_many_lines, reason = "仕事の種類ごとに分けるまで (#392)")]
     pub(crate) fn commit(
         &mut self,
@@ -25,6 +26,7 @@ impl App {
             Commit::Library | Commit::Sounds | Commit::MidiExport
         ) && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
         if let Some(why) = running.stopped.filter(|_| !done) {
+            self.let_go(finished.outcome);
             return Err(Error::Cancelled { why });
         }
         let prepared = finished.outcome?;
@@ -200,6 +202,12 @@ impl App {
         Ok(work)
     }
 
+    /// 確定しない仕事の準備したもの `outcome` を、錠を放してから手放す。
+    fn let_go(&mut self, outcome: Result<Prepared, Error>) {
+        let prepared = outcome.ok().map(Box::new);
+        self.leaving.extend(prepared.map(Leaving::Prepared));
+    }
+
     /// 準備の終わった仕事を、始めた依頼の続きとして確定する (ファイルモード)。答えも断りも、仕事に分けずに実行したときのもの。
     pub(crate) fn conclude(&mut self, finished: Finished) -> Result<Withheld<View>, Error> {
         let running = self.jobs.running.take().ok_or(Error::NoSuchJob)?;
@@ -217,6 +225,7 @@ impl App {
             .take_if(|running| running.id == finished.id);
         // 知らない仕事の準備は、手放す (書きかけが消える)。場所を譲った仕事には、もう答えがある。
         let Some(running) = running else {
+            self.let_go(finished.outcome);
             let known = self.jobs.result(finished.id).and_then(Result::err);
             return Err(known.unwrap_or(Error::NoSuchJob));
         };

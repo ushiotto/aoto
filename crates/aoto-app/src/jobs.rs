@@ -155,8 +155,8 @@ pub(crate) enum Plan {
         belief: Belief,
         /// 書くつもりの中身。
         writing: Identity,
-        from: AssetFolder,
-        to: AssetFolder,
+        from: Arc<AssetFolder>,
+        to: Arc<AssetFolder>,
         contents: BTreeSet<Identity>,
     },
     Verify {
