@@ -30,7 +30,7 @@ fn a_file_put_in_the_place_of_a_copy_is_neither_given_its_name_nor_removed() {
                 let mut scene = Scene::new(kind, 5_000);
                 let before = scene.project();
                 let (id, work) = scene.begin();
-                let finished = work.run();
+                let copied = work.prepare();
                 let mine = temporaries(&scene.workspace.dir);
                 assert!(!mine.is_empty(), "{kind:?}");
                 let theirs = if same_length {
@@ -46,7 +46,11 @@ fn a_file_put_in_the_place_of_a_copy_is_neither_given_its_name_nor_removed() {
                 if cancel {
                     run(&mut scene.app, &Request::JobCancel { job: Some(id) });
                 }
-                scene.app.execute(finished).map(drop).expect_err(&label);
+                scene
+                    .app
+                    .execute(copied.placed())
+                    .map(drop)
+                    .expect_err(&label);
                 for path in &mine {
                     let now = std::fs::read(path).expect("消しました");
                     assert_eq!(now, theirs, "{label}");

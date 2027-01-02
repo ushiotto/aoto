@@ -33,6 +33,11 @@ impl Held {
         let _ = self.take(files, folder);
     }
 
+    /// 押さえているか。
+    pub(super) const fn holds(&self) -> bool {
+        self.dir.is_some()
+    }
+
     /// 何も押さえない。
     pub fn release(&mut self) {
         *self = Self::default();

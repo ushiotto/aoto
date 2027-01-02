@@ -151,6 +151,7 @@ impl App {
             quitting: false,
             keeping: None,
             leaving: Vec::new(),
+            going: aoto_file::assets::Going::default(),
             recovery_area: None,
             library: Library::new(),
             picture: None,

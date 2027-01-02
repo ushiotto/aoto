@@ -95,6 +95,8 @@ function ownText(why: OwnReason, names: Names): string {
       return `${names.slot(why.of.track, why.of.scene)}は空です`;
     case "asset_in_use":
       return `その音は、${names.place(why.of.by)}で使っています。先に、そちらを外してください`;
+    case "sound_leaving":
+      return `「${why.of.name}」のファイルは、どこからも使われていなかったので、いま片付けているところです。少し待って、もう一度試してください`;
     case "invalid_mix":
       return mixText(MIX_NAMES[why.of.param], why.of.param, why.of.found);
     case "slot_taken":

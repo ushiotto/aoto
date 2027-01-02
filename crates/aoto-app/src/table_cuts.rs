@@ -5,14 +5,15 @@
 
 use aoto_core::AssetSource;
 use aoto_engine::synth::pitch_to_hz;
-use aoto_file::assets::{prepare_made, Held, Ready, Task};
+use aoto_file::assets::{prepare_made, Held, Task};
 use aoto_file::sounds::Token;
 use aoto_file::{read_sound, LooseSound, Progress, Unloaded};
 use aoto_ipc::{SoundSeen, TableCutOrder, TableCutReport, TableCycle, TableWave};
 use aoto_pcm::table::WAVETABLE_SIZE;
 use aoto_pcm::{resident_bytes, CutError, Cutter, Cutting, CycleLength, Pcm};
 
-use crate::jobs::{AssetsOf, Disk, Stopped};
+use crate::jobs::{AssetsOf, Disk, Prepared, Stopped};
+use crate::placing::Made;
 use crate::recording::sound_name;
 use crate::samples::SAMPLE_BUDGET_BYTES;
 use crate::Error;
@@ -62,27 +63,28 @@ pub(crate) struct TableCutting {
     pub(crate) order: TableCutOrder,
 }
 
-/// 切り終えたもの。尋ねただけなら、ファイルはない。
+/// 切り終えたもの。尋ねただけなら、音はない。
 pub(crate) struct TableReady {
-    pub(crate) made: Option<(AssetSource, Ready<Disk>)>,
+    pub(crate) made: Option<AssetSource>,
     pub(crate) report: TableCutReport,
 }
 
 impl TableCutting {
-    pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<TableReady, Error> {
+    pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<Made, Error> {
         let Self { from, into, order } = self;
         let LooseSound { name, sound, seen } = from.read(&task.files, task.progress)?;
         let (cycles, mut report) = cut(&sound, name, &order, task.progress)?;
         report.seen = seen.map(|seen| SoundSeen(seen.as_str().to_owned()));
+        let done = |made, report| Prepared::TableCut(Box::new(TableReady { made, report }));
         let Some(into) = into else {
-            return Ok(TableReady { made: None, report });
+            return Ok(done(None, report).into());
         };
         let folder = into.find(&task.files)?;
         let stem = std::path::Path::new(&report.name).file_stem();
         let stem = stem.map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
         let named = sound_name(&aoto_core::tidy_name(&stem, " table"));
         let frames = (cycles.len() * WAVETABLE_SIZE) as u64;
-        let made = prepare_made(
+        let (source, ready) = prepare_made(
             task,
             &folder,
             Held::default(),
@@ -95,9 +97,9 @@ impl TableCutting {
                 Ok::<_, Error>(())
             },
         )?;
-        Ok(TableReady {
-            made: Some(made),
-            report,
+        Ok(Made {
+            what: done(Some(source), report),
+            sounds: Some((into, ready)),
         })
     }
 }

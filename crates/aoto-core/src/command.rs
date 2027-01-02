@@ -1508,6 +1508,9 @@ pub enum CommandError {
     /// アセットが使われているので、消せない。何も変えていない。
     #[error("asset {asset} is used by {by}: remove that use first")]
     AssetInUse { asset: AssetId, by: Location },
+    /// 足す音の中身のファイルを、いま片付けている ([`crate::Session::bar`])。終われば、足せる。何も変えていない。
+    #[error("the audio file of {name} is being put away right now, because nothing used it: try again in a moment")]
+    SoundLeaving { name: String },
     /// パラメータの値が通らない (範囲の外、数でない、そのデバイスにないパラメータ)。何も変えていない。
     #[error("invalid parameter: {0}")]
     InvalidParam(#[from] ParamError),

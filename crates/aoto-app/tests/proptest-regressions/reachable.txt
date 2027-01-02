@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc b9a4576aacff4eb3ff9bea1e5b750c3942fa7b5d6699df75c29806308ca567fd # shrinks to steps = [(0, Edit(60)), (0, Full(6)), (0, SaveAs(0)), (0, Room), (0, Import(0))]
+cc 835aaa3ee6d51424dcc1783e474c99b50a904c03bb2e3b85fa2c3b7b4d7d5d50 # shrinks to steps = [(0, Later), (0, Import(1)), (0, Prepare), (0, Name(1)), (0, Crash)]
