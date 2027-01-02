@@ -3046,7 +3046,11 @@ fn every_hit_sounds_once_on_its_beat_and_nothing_else() {
         sum.risen, sum.faint, sum.covered
     );
     // ゆるめて見た場面ばかりになったら、この試験は何も見ていない。
-    assert!((crowded + held) * 20 <= all, "{crowded} + {held} / {all}");
+    aoto_cases::met([(
+        "ゆるめずに見た場面",
+        all.saturating_sub(crowded + held),
+        all - all / 20,
+    )]);
 }
 
 /// 鳴らしている途中の操作。

@@ -209,8 +209,7 @@ fn every_mapping_that_goes_with_its_target_is_told_once() {
     });
     done.unwrap_or_else(|error| panic!("{error}"));
     let met = met.into_inner();
-    println!("MET {met:?}");
-    for what in [
+    let wanted = [
         "refused",
         "step",
         "removed by hand",
@@ -218,12 +217,8 @@ fn every_mapping_that_goes_with_its_target_is_told_once() {
         "macro",
         "send",
         "track",
-    ] {
-        assert!(
-            met.get(what).is_some_and(|count| *count > 5),
-            "{what}: {met:?}"
-        );
-    }
+    ];
+    aoto_cases::met(wanted.map(|what| (what, met.get(what).copied().unwrap_or_default(), 6)));
 }
 
 /// まとめて実行すると、1 つの編集: 途中で消えたものも、すべて出る。途中で失敗すれば、前の編集のぶんのまま。

@@ -487,7 +487,7 @@ fn a_streamed_clip_is_told_the_same_tempo_without_the_offers() {
             Ok(())
         })
         .expect("the same");
-    assert!(known.get() > 3, "テンポの分かる区間が少ない");
+    aoto_cases::met([("テンポの分かる区間", known.get(), 4)]);
 }
 
 /// 仕事になり、文書は変えず、終わった答えは、あとから尋ねても同じ。

@@ -459,10 +459,9 @@ fn any_edits_keep_the_table_sound_and_the_history_exact() {
         Ok(())
     });
     checked.expect("the property holds");
-    let counts = (passed.get(), batches.get(), full.get());
-    println!("passed, batches, full = {counts:?}");
-    assert!(
-        counts.0 > 500 && counts.1 > 50 && counts.2 > 50,
-        "{counts:?}"
-    );
+    aoto_cases::met([
+        ("passed", passed.get(), 501),
+        ("batches passed", batches.get(), 51),
+        ("more than 36 pads", full.get(), 51),
+    ]);
 }
